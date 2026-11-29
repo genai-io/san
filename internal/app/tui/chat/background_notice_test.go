@@ -33,11 +33,11 @@ func TestBackgroundIdentityAndSeverity(t *testing.T) {
 		for _, expanded := range []bool{false, true} {
 			params.ToolCallsExpanded = expanded
 			launch := RenderToolCalls(params)
-			want := "Bash(go test ./...) · Run tests"
+			want := "Bash(go test ./...)"
 			if expanded {
-				want = "Bash · Run tests"
+				want = "Bash"
 			}
-			if !strings.Contains(launch, identity.Render(want)) || !strings.Contains(ansi.Strip(launch), "go test ./...") {
+			if !strings.Contains(launch, identity.Render(want)) || !strings.Contains(ansi.Strip(launch), "go test ./...") || !strings.Contains(ansi.Strip(launch), " (Run tests)") {
 				t.Fatalf("launch lost identity or command: %q", launch)
 			}
 		}

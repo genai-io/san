@@ -58,8 +58,22 @@ func TestSkillCompactReceipt(t *testing.T) {
 	}
 	data.Expanded = true
 	p.ResultMap[call.ID] = data
-	if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "Compare published results.") {
-		t.Fatalf("skill expansion lost instructions: %q", got)
+	if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "skill: benchmark-review") || !strings.Contains(got, "Compare published results.") {
+		t.Fatalf("skill expansion lost its input or instructions: %q", got)
+	}
+	p.ResultMap[call.ID] = ToolResultData{ToolName: call.Name, Content: `<skill-already-loaded name="benchmark-review">` + "\nFollow those instructions directly.\n</skill-already-loaded>"}
+	if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · Already loaded\n" {
+		t.Fatalf("redundant load must not claim a fresh load: %q", got)
+	}
+}
+
+func TestBackgroundShellKeepsCommandWhenDescriptionIsLong(t *testing.T) {
+	call := core.ToolCall{ID: "launch", Name: tool.ToolBash, Input: `{"command":"pnpm test","description":"Run the full workspace suite with coverage enabled"}`}
+	data := ToolResultData{ToolName: call.Name, Details: toolresult.BashDetails{TaskID: "task-a12"}}
+	p := ToolCallsParams{Width: 50, ToolCalls: []core.ToolCall{call}, ResultMap: map[string]ToolResultData{call.ID: data}}
+	got := ansi.Strip(RenderToolCalls(p))
+	if strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "● Bash(pnpm test) (Run") || !strings.HasSuffix(got, " · Background\n") || ansi.StringWidth(strings.TrimSuffix(got, "\n")) > p.Width {
+		t.Fatalf("a long description must shorten instead of pushing the command into a block: %q", got)
 	}
 }
 
@@ -73,7 +87,7 @@ func TestBackgroundLaunchCompactAndExpanded(t *testing.T) {
 		{tool.ToolAgent, `{"name":"reviewer","description":"Verify sources"}`, "", "● reviewer: Verify sources · Background", toolresult.AgentDetails{TaskID: taskID}},
 		{tool.ToolAgent, `{"name":"reviewer","description":"Verify sources"}`, "Agent started in background.\nTask ID: " + taskID, "● reviewer: Verify sources · Background", nil},
 		{tool.ToolBash, `{"command":"pnpm test"}`, "", "● zsh(pnpm test) · Background", toolresult.BashDetails{TaskID: taskID, ShellLabel: "zsh"}},
-		{tool.ToolPowerShell, `{"command":"Get-Content ./results.json -Raw\n  Write-Output 'Keep   spacing'","description":"Export report"}`, "", "● pwsh · Export report · Background", toolresult.BashDetails{TaskID: taskID, ShellLabel: "pwsh"}},
+		{tool.ToolPowerShell, `{"command":"Get-Content ./results.json -Raw\n  Write-Output 'Keep   spacing'","description":"Export report"}`, "", "● pwsh (Export report) · Background", toolresult.BashDetails{TaskID: taskID, ShellLabel: "pwsh"}},
 	} {
 		call := core.ToolCall{ID: "launch", Name: tc.name, Input: tc.input}
 		data := ToolResultData{ToolName: tc.name, Content: tc.content, Details: tc.details}

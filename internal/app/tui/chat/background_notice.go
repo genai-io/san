@@ -27,24 +27,13 @@ func renderBackgroundShellCall(toolName, input, taskID string, width int, detail
 	if width <= 0 {
 		width = 80
 	}
+	style := toolCallStyle.Foreground(backgroundIdentityColor(taskID))
+	if detail != "" {
+		return renderStyledShellCall(style, toolName, input, width, "●", detail)
+	}
+	// Expanded, judged, and failed launches keep the command block for the result below.
 	command, description := extractBashCommand(input)
-	color := backgroundIdentityColor(taskID)
-	if detail != "" && strings.TrimSpace(command) != "" && !strings.ContainsAny(command, "\r\n\t") && ansi.Strip(command) == command {
-		label := toolName + "(" + command + ")"
-		if description != "" {
-			label += " · " + description
-		}
-		if widgets.ToolIconWidth+ansi.StringWidth(label+detail) <= width {
-			return renderAgentColoredLine(label, width, "●", color) + detail + "\n"
-		}
-	}
-	label := toolName
-	if description != "" {
-		label += " · " + description
-	}
-	label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth-ansi.StringWidth(detail)))
-	header := renderAgentColoredLine(label, width, "●", color)
-	return header + detail + "\n" + widgets.RenderCommandBlock(command, width)
+	return renderShellCommandBlock(style, toolName, command, description, width, "●", "")
 }
 
 func backgroundStatusStyle(status string) lipgloss.Style {

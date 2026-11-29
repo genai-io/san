@@ -3,13 +3,7 @@ package chat
 import (
 	"strconv"
 	"strings"
-
-	"github.com/genai-io/san/internal/tool"
 )
-
-func isWebTool(name string) bool {
-	return name == tool.ToolWebSearch || name == tool.ToolWebFetch
-}
 
 // The generated header precedes provider snippets and is kept on replay.
 // Count matches from that header, not from the length of the snippets.

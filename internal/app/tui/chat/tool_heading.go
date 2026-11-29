@@ -45,7 +45,7 @@ func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row s
 	case tool.ToolWebFetch:
 		summary = formatToolResultSize(tc.Name, withoutRecall(data.Content))
 	case tool.ToolSkill:
-		summary = "Loaded"
+		summary = skillLoadStatus(data.Content)
 	}
 	if summary == "" {
 		return "", false
@@ -108,6 +108,24 @@ func renderDiagnosticPreview(content string, width int) string {
 
 func diagnosticLine(line string) string {
 	return strings.ReplaceAll(visibleLine(line), "\t", "    ")
+}
+
+// Web and Skill calls show their target and outcome on one row; expanding one
+// shows its full input instead.
+func hasCompactReceipt(name string) bool {
+	switch name {
+	case tool.ToolWebSearch, tool.ToolWebFetch, tool.ToolSkill:
+		return true
+	}
+	return false
+}
+
+// A redundant Skill call finds the skill already inlined and loads nothing.
+func skillLoadStatus(content string) string {
+	if strings.HasPrefix(content, "<skill-already-loaded") {
+		return "Already loaded"
+	}
+	return "Loaded"
 }
 
 func compactToolLabel(tc core.ToolCall) string {

@@ -903,8 +903,8 @@ func RenderToolCalls(params ToolCallsParams) string {
 			resultData.statusInHeading = detail != ""
 		} else if params.ToolCallsExpanded && tool.IsShellTool(tc.Name) {
 			command, description := extractBashCommand(tc.Input)
-			sb.WriteString(renderShellCommandBlock(shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
-		} else if params.ToolCallsExpanded || resultData.Expanded && isWebTool(tc.Name) {
+			sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
+		} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
 			toolLine := renderToolLine(tc.Name, params.Width)
 			sb.WriteString(toolLine + "\n")
 			var p map[string]any
@@ -943,7 +943,7 @@ func RenderToolCalls(params ToolCallsParams) string {
 			} else if tool.IsShellTool(tc.Name) {
 				row = renderShellToolCall(shellCallTitle(tc, params), tc.Input, params.Width, icon, detail)
 				detail = ""
-			} else if isWebTool(tc.Name) || tc.Name == tool.ToolSkill {
+			} else if hasCompactReceipt(tc.Name) {
 				row = renderCompactToolRow(compactToolLabel(tc), detail, params.Width, icon)
 				detail = ""
 			} else {

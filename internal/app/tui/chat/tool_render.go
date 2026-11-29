@@ -1276,15 +1276,6 @@ func renderAgentHeading(label string, width int, iconText string, color widgets.
 	return lipgloss.JoinHorizontal(lipgloss.Top, icon, text)
 }
 
-func renderAgentColoredLine(label string, width int, iconText string, color widgets.AdaptiveColor) string {
-	style := toolCallStyle.Foreground(color)
-	icon := style.Width(widgets.ToolIconWidth).Render(iconText)
-	if width > 0 {
-		label = xansi.Hardwrap(label, max(1, width-widgets.ToolIconWidth), true)
-	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, icon, style.Render(label))
-}
-
 func agentColor(color string) widgets.AdaptiveColor {
 	switch strings.ToLower(strings.TrimSpace(color)) {
 	case "blue":
