@@ -101,7 +101,7 @@ func TestCompletionNoticeKeepsItsRowDuringShellExecution(t *testing.T) {
 		launchRow, noticeRow, shellRow := -1, -1, -1
 		for i, line := range strings.Split(out, "\n") {
 			switch {
-			case strings.Contains(line, "Started in background"):
+			case strings.Contains(line, "check file · Background"):
 				launchRow = i
 			case strings.Contains(line, "check file · Completed"):
 				noticeRow = i

@@ -43,14 +43,17 @@ on `*model`, never reaching down into root from a sub-model. Source 2
 
 ### Tool transcript
 
-Compact tool rows put short results next to the call: read counts, file-change
-summaries, and routine failure statuses. A short diagnostic can appear inline
-only if it fits without displacing the target. Otherwise, the conversation
-shows up to three diagnostic rows and marks any omission; expand the tool in
-History to see the full result. Edit and Write still show inline, numbered
-diffs in the conversation. Running Agent rows show
-elapsed time and recent activity; settled rows show status and findings rather
-than stale progress. Expanded and judged calls keep their separate evidence.
+Compact tool rows put short results next to the call: read counts, web search
+result counts, fetched output sizes, skill load status, and file-change summaries.
+A short diagnostic can appear inline only if it fits without displacing the
+target. Otherwise, the conversation shows up to three diagnostic rows and marks
+any omission. Edit and Write still show inline, numbered diffs.
+
+A successful background handoff is marked `Background` on its launch row; it
+is not a live status. Commands remain visible, using a command block when they
+cannot fit on the same row. The task tracker shows current activity and elapsed
+time; completion notices show the final outcome. History retains tool results
+and launch IDs, and expanded and judged calls keep their separate evidence.
 
 ### Extension reload
 

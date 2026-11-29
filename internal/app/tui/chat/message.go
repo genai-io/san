@@ -830,11 +830,22 @@ func RenderToolCalls(params ToolCallsParams) string {
 				heading.Name = AgentDisplayName(identity, params.AgentIdentities)
 				color = agentIdentityColor(identity, params.AgentColors)
 			}
+			taskID := ""
+			if hasResult && tc.Name == tool.ToolAgent {
+				taskID = backgroundAgentTaskID(resultData)
+				if taskID != "" && !identified {
+					color = backgroundIdentityColor(taskID)
+				}
+			}
 			label := formatAgentLabel(heading)
 			rowWidth := params.Width
 			detail := ""
 			if tc.Name != tool.ToolSendMessage {
-				if details, ok := resultData.Details.(toolresult.AgentDetails); hasResult && ok && details.TaskID == "" &&
+				if taskID != "" {
+					name, _, _ := strings.Cut(label, ": ")
+					detail = backgroundLaunchDetail(name, resultData, params)
+					resultData.statusInHeading = detail != ""
+				} else if details, ok := resultData.Details.(toolresult.AgentDetails); hasResult && ok && details.TaskID == "" &&
 					!params.ToolCallsExpanded && !resultData.Expanded && resultData.Decision == nil {
 					name, _, _ := strings.Cut(label, ": ")
 					status, reason, style := compactAgentStatus(resultData, details)
@@ -885,12 +896,15 @@ func RenderToolCalls(params ToolCallsParams) string {
 			}
 		} else if tc.Name == tool.ToolAskUserQuestion {
 			sb.WriteString(renderAskUserCall(tc.Input, toolCallIcon(tc, params), params.Width))
-		} else if result, ok := params.ResultMap[tc.ID].Details.(toolresult.BashDetails); tool.IsShellTool(tc.Name) && ok && result.TaskID != "" {
-			sb.WriteString(renderBackgroundShellCall(shellCallTitle(tc, params), tc.Input, result.TaskID, params.Width))
+		} else if result, ok := resultData.Details.(toolresult.BashDetails); tool.IsShellTool(tc.Name) && ok && result.TaskID != "" {
+			name := shellCallTitle(tc, params)
+			detail := backgroundLaunchDetail(name, resultData, params)
+			sb.WriteString(renderBackgroundShellCall(name, tc.Input, result.TaskID, params.Width, detail))
+			resultData.statusInHeading = detail != ""
 		} else if params.ToolCallsExpanded && tool.IsShellTool(tc.Name) {
 			command, description := extractBashCommand(tc.Input)
-			sb.WriteString(renderShellCommandBlock(shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
-		} else if params.ToolCallsExpanded {
+			sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
+		} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
 			toolLine := renderToolLine(tc.Name, params.Width)
 			sb.WriteString(toolLine + "\n")
 			var p map[string]any
@@ -928,6 +942,9 @@ func RenderToolCalls(params ToolCallsParams) string {
 				row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
 			} else if tool.IsShellTool(tc.Name) {
 				row = renderShellToolCall(shellCallTitle(tc, params), tc.Input, params.Width, icon, detail)
+				detail = ""
+			} else if hasCompactReceipt(tc.Name) {
+				row = renderCompactToolRow(compactToolLabel(tc), detail, params.Width, icon)
 				detail = ""
 			} else {
 				args := extractToolArgs(tc.Input)

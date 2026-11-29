@@ -16,18 +16,24 @@ func backgroundIdentityColor(id string) widgets.AdaptiveColor {
 	return memberColor(id, nil)
 }
 
-func renderBackgroundShellCall(toolName, input, taskID string, width int) string {
+func backgroundLaunchDetail(name string, result ToolResultData, params ToolCallsParams) string {
+	if result.IsError || params.ToolCallsExpanded || result.Expanded || result.Decision != nil {
+		return ""
+	}
+	return compactOutcome(name, "Background", params.Width)
+}
+
+func renderBackgroundShellCall(toolName, input, taskID string, width int, detail string) string {
 	if width <= 0 {
 		width = 80
 	}
-	command, description := extractBashCommand(input)
-	label := toolName
-	if description != "" {
-		label += " · " + description
+	style := toolCallStyle.Foreground(backgroundIdentityColor(taskID))
+	if detail != "" {
+		return renderStyledShellCall(style, toolName, input, width, "●", detail)
 	}
-	label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth))
-	header := renderAgentColoredLine(label, width, "●", backgroundIdentityColor(taskID))
-	return header + "\n" + widgets.RenderCommandBlock(command, width)
+	// Expanded, judged, and failed launches keep the command block for the result below.
+	command, description := extractBashCommand(input)
+	return renderShellCommandBlock(style, toolName, command, description, width, "●", "")
 }
 
 func backgroundStatusStyle(status string) lipgloss.Style {

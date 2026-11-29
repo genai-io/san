@@ -13,28 +13,33 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
-// renderShellToolCall renders a shell tool call without ever truncating its
+func renderShellToolCall(toolName, input string, width int, icon, detail string) string {
+	return renderStyledShellCall(toolCallStyle, toolName, input, width, icon, detail)
+}
+
+// renderStyledShellCall renders a shell tool call without ever truncating its
 // command. A single-line command stays in Bash(command) form only when that
 // complete label fits; its optional description may be shortened to keep the
 // row within the terminal. Commands that contain a newline or do not fit become
 // a full command block below the Bash header and soft-wrap without ellipses.
-func renderShellToolCall(toolName, input string, width int, icon, detail string) string {
+// style colors the icon and label; the description stays dim.
+func renderStyledShellCall(style lipgloss.Style, toolName, input string, width int, icon, detail string) string {
 	command, description := extractBashCommand(input)
 
 	if strings.TrimSpace(command) != "" && !strings.Contains(command, "\n") {
 		labelWidth := max(1, bashPreviewLabelWidth(width)-lipgloss.Width(detail))
 		commandLabel := fmt.Sprintf("%s(%s)", toolName, command)
 		if lipgloss.Width(commandLabel) <= labelWidth {
-			label := toolCallStyle.Render(commandLabel)
+			label := style.Render(commandLabel)
 			label += renderBashDescription(description, labelWidth-lipgloss.Width(commandLabel))
-			iconCell := toolCallStyle.Width(widgets.ToolIconWidth).Render(icon)
+			iconCell := style.Width(widgets.ToolIconWidth).Render(icon)
 			return lipgloss.JoinHorizontal(lipgloss.Top, iconCell, label) + detail + "\n"
 		}
 	}
-	return renderShellCommandBlock(toolName, command, description, width, icon, detail)
+	return renderShellCommandBlock(style, toolName, command, description, width, icon, detail)
 }
 
-func renderShellCommandBlock(toolName, command, description string, width int, icon, detail string) string {
+func renderShellCommandBlock(style lipgloss.Style, toolName, command, description string, width int, icon, detail string) string {
 	if strings.TrimSpace(command) == "" {
 		command = "(no command)"
 	}
@@ -42,8 +47,8 @@ func renderShellCommandBlock(toolName, command, description string, width int, i
 	var sb strings.Builder
 
 	displayName := xansi.Truncate(toolName, labelWidth, "…")
-	header := toolCallStyle.Render(displayName) + renderBashDescription(description, labelWidth-lipgloss.Width(displayName))
-	iconCell := toolCallStyle.Width(widgets.ToolIconWidth).Render(icon)
+	header := style.Render(displayName) + renderBashDescription(description, labelWidth-lipgloss.Width(displayName))
+	iconCell := style.Width(widgets.ToolIconWidth).Render(icon)
 	sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, iconCell, header) + detail + "\n")
 
 	sb.WriteString(widgets.RenderCommandBlock(command, width))
@@ -84,6 +89,9 @@ func renderBashToolResultInline(data ToolResultData) string {
 	content := data.Content
 	details, hasDetails := data.Details.(toolresult.BashDetails)
 	if details.TaskID != "" {
+		if data.statusInHeading {
+			return ""
+		}
 		body := ""
 		if data.Expanded {
 			body = renderBashOutput(content, data.Width, toolResultStyle, false)
