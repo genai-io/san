@@ -84,8 +84,8 @@ Contributor, plus:
 - Requirements:
   - A track record of multiple non-trivial merged PRs in the area.
   - Demonstrated knowledge of the relevant packages and of the
-    [dependency rules](docs/reference/dependency-rules.md) and
-    [design principles](docs/design/principles.md).
+    [dependency rules](docs/operations/dependency-rules.md) and
+    [design principles](docs/concepts/principles.md).
   - Timely, constructive reviews.
 - Privileges:
   - Their review is a strong signal toward merging a change in their area.

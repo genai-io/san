@@ -116,7 +116,7 @@ internal/app/cli/print_test.go           — effective print-mode tools and perm
 ## See Also
 
 - Code: `internal/setting/`
-- Reference: [`reference/configuration.md`](../reference/configuration.md)
+- Reference: [`guides/configuration.md`](../guides/configuration.md)
 - Concepts: [`concepts/permission-model.md`](../concepts/permission-model.md)
 - Permission consumers: [`packages/tool.md`](tool.md), [`packages/hook.md`](hook.md)
 - Layer: `feature`

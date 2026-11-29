@@ -127,7 +127,7 @@ ACP loads session-local registries at new/load; TUI reload commands do not apply
 
 ## See Also
 
-- [`concepts/harness-channels.md`](harness-channels.md) — how skill /
+- [Model request layout](context-management.md#request-layout) — how skill /
   reminder content reaches the model.
 - [`concepts/permission-model.md`](permission-model.md) — how a
   subagent's `allowed-tools` interacts with the permission gate.

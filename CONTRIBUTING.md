@@ -33,16 +33,16 @@ changes are skipped — format those manually with `make format`.
 
 ```
 cmd/               # Binary entrypoints (cmd/san)
-docs/              # Documentation (architecture.md + packages/ + concepts/ + reference/ + guides/ + operations/)
-internal/          # All Go code; see docs/reference/package-map.md for the full table
+docs/              # Documentation (architecture.md + packages/ + concepts/ + features/ + guides/ + operations/)
+internal/          # All Go code; see docs/packages/package-map.md for the full table
 tools/             # Developer tooling (layercheck, …)
 tests/integration/ # Cross-package behavioral tests
 notes/             # Work-in-progress plans (not durable docs)
 ```
 
 See [`docs/architecture.md`](docs/architecture.md) for primitives and
-the runtime model. See [`docs/reference/package-map.md`](docs/reference/package-map.md)
-and [`docs/reference/dependency-rules.md`](docs/reference/dependency-rules.md)
+the runtime model. See [`docs/packages/package-map.md`](docs/packages/package-map.md)
+and [`docs/operations/dependency-rules.md`](docs/operations/dependency-rules.md)
 for the full package list, layer assignment, and import rules. New
 package contributions also need a [`docs/packages/<name>.md`](docs/packages/)
 following [`docs/packages/TEMPLATE.md`](docs/packages/TEMPLATE.md).

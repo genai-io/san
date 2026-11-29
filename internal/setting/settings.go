@@ -34,7 +34,7 @@ const (
 	// shows the waiting star and the settled turn a single
 	// "✦ Thought for 3.2s" line. Opt in when a reasoning model's transcript is
 	// mostly thinking and it buries the operations and the answer — committed
-	// scrollback is permanent (ADR-0002), so the noise cannot be cleaned up
+	// native scrollback is permanent, so the noise cannot be cleaned up
 	// after the fact.
 	ThinkingDisplayCollapsed = "collapsed"
 	// ThinkingDisplayHidden draws nothing at all, not even the

@@ -88,4 +88,4 @@ acquire a writer to inspect a running session. Never present bounded unvalidated
 text as accepted history or infer a tool's outcome from a missing finish.
 
 See the [user guide](../guides/inspector.md), [session package](session.md) and
-[package map](../reference/package-map.md).
+[package map](package-map.md).

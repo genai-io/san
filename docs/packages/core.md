@@ -187,4 +187,4 @@ internal/core/message_test.go       — message value equality and copying.
 - Code: `internal/core/`
 - Consumer: [`packages/runtime.md`](runtime.md) (`internal/runtime` wraps `core.Agent`)
 - Subsystem implementations: [`packages/tool.md`](tool.md), [`packages/llm.md`](llm.md), [`packages/subagent.md`](subagent.md)
-- Layer: `core` (see [`reference/dependency-rules.md`](../reference/dependency-rules.md))
+- Layer: `core` (see [`operations/dependency-rules.md`](../operations/dependency-rules.md))

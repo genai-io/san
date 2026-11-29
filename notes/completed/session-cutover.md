@@ -1,7 +1,7 @@
 # Session cutover plan
 
 Implements the unified native `sessions/<sid>/` backend from
-[PROP-0005](../../docs/design/proposal-0005-session-management.md). Production hosts
+[PROP-0005](../../docs/features/session-management.md). Production hosts
 now target canonical `session.Store` / `Session`; the old persistence package,
 records, projector and constructors have been removed. This is an intentional
 format break: no fallback, automatic conversion or dual write is provided.

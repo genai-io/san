@@ -70,7 +70,7 @@ caller; reset and shutdown close the transport logically and reject late deliver
 Worker permission metadata comes from its backend-prepared context, not the
 parent's cwd or grants. Only once/reject is offered for worker approvals.
 `ask.PreparePermission` and `Permission` handle preparation and resolution
-under the [shared contract](../reference/dependency-rules.md#rules). TUI supplies
+under the [shared contract](../operations/dependency-rules.md#rules). TUI supplies
 option labels, grant/audit callbacks and persistence notices.
 `interactions_renderer_test.go` drives real modal keys and verifies that worker
 tool execution and the next inference receive the decision/answer.
@@ -79,7 +79,7 @@ tool execution and the next inference receive the decision/answer.
 
 `san acp` enters `acp.Run` (`internal/app/acp`), a separate package that never
 imports the CLI print host, TUI root or Bubble Tea. For shared host helpers and their owners, see
-[Package Map](../reference/package-map.md#application-shell). Stdout is
+[Package Map](package-map.md#application-shell). Stdout is
 reserved for SDK ACP frames; diagnostics use stderr. The SDK owns initialization,
 request admission, session cancellation, transport limits and response barriers.
 `acp.go` composes independent native sessions, settings policies, hooks, reminders
@@ -238,7 +238,7 @@ the first frame survives normalization.
 ### Return recaps
 
 The TUI schedules preparation while the terminal is unfocused using the
-[Recap settings in `/reflect`](../reference/aside.md#recap). `internal/reflect/recap`
+[Recap settings in `/reflect`](../concepts/aside.md#recap). `internal/reflect/recap`
 builds the instructions and handles the model response. Showing an automatic
 recap requires both the away time and the configured number of completed user
 turns (defaults: five minutes and three turns). The same turn threshold applies
@@ -442,7 +442,7 @@ pending, and completed plan items; rendering leaves task records intact.
 - **Configuration:** `/settings` → Appearance → STATUS BAR groups Context usage
   and Git information in compact Off / On controls. Left / Right previews; Enter
   saves the focused preference. `gitBar` defaults off; `input.GitBarSavedMsg`
-  reloads the effective setting. See [configuration](../reference/configuration.md).
+  reloads the effective setting. See [configuration](../guides/configuration.md).
 - **Flow:** `model_git_bar.go` reads through `proc.ReadGitStatus` in a bounded
   `tea.Cmd`; `chat.RenderGitBar` draws a plain-text snapshot beneath the normal
   status line. `renderFooter` accounts for its height and composer cursor.

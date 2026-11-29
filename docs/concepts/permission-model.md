@@ -5,7 +5,7 @@ This page documents the inputs, the decision pipeline, and how the
 foreground TUI and subagents differ.
 
 For the Claude-Code-compatible rule syntax see
-[`reference/claude-permission-compat.md`](../reference/claude-permission-compat.md).
+[`guides/claude-permission-compat.md`](../guides/claude-permission-compat.md).
 
 ## Vocabulary
 
@@ -238,4 +238,4 @@ terms — there is no PowerShell parser, so every judgment errs one way:
 ## See Also
 
 - Packages: [`setting`](../packages/setting.md), [`tool`](../packages/tool.md), [`runtime`](../packages/runtime.md), [`subagent`](../packages/subagent.md), [`hook`](../packages/hook.md)
-- Compatibility note for Claude Code rule files: [`reference/claude-permission-compat.md`](../reference/claude-permission-compat.md)
+- Compatibility note for Claude Code rule files: [`guides/claude-permission-compat.md`](../guides/claude-permission-compat.md)

@@ -201,7 +201,7 @@ RenderMessageAt ─┤
 ```
 
 Reasoning is gated by the `thinkingDisplay` preference
-([configuration.md](../reference/configuration.md)), and the gate sits on **both**
+([configuration.md](../guides/configuration.md)), and the gate sits on **both**
 surfaces: `RenderAssistantMessage` for the live tail and `FlushStreamingBlocks`
 for the scrollback commit. `full` (the default) draws the body; `collapsed` draws
 the body nowhere and commits one `✦ Thought for 3.2 s` line instead; `hidden`
@@ -494,7 +494,7 @@ scroll live rows into history under the old geometry), rebuilds the markdown
 renderer at the new width, and lets Bubble Tea repaint the bottom strip. It does
 not reprint committed messages: the terminal rewraps what it already holds on its
 own, and a row that reached the top of the screen cannot be taken back — see
-[ADR-0002](../design/decision-0002-native-scrollback-commit-protocol.md), whose
+[Native scrollback commit protocol](native-scrollback-commit-protocol.md), whose
 invariant 6 covers the rewrap arithmetic the redraw depends on.
 
 Recent settled rows have not entered native history yet. Resize rewraps these

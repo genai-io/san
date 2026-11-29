@@ -81,7 +81,7 @@ silently skipped.
 
 ## Outcomes and interrupted work
 
-Request and response rows link to each other. An [Aside](../reference/aside.md)
+Request and response rows link to each other. An [Aside](../concepts/aside.md)
 is labeled **Model Request · Aside — Auto Memory** and
 **Model Response · Aside — Auto Memory**, or **Model Request · Aside — Auto Skill**
 and **Model Response · Aside — Auto Skill**. For Auto Memory, the Event details
@@ -155,4 +155,4 @@ cache files. Server shutdown drains requests; each stream stops with its request
 
 - [Inspector package](../packages/inspector.md) — contracts, tests and internals
 - [Sessions](../packages/session.md) — events, request blobs and lifecycle
-- [Compaction](../concepts/compaction.md) — active context versus full history
+- [Compaction and resume](../concepts/context-management.md#compaction-and-resume) — active context versus full history

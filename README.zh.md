@@ -123,10 +123,10 @@ san --resume                 # 选择历史会话恢复
 
 ## 文档
 
-- [开始使用](docs/index.md#get-started) —— 安装、配置、命令与权限。
-- [功能](docs/features.zh.md) —— 功能清单与详细文档。
-- [定制与扩展](docs/index.md#customize-and-extend) —— 提示词、persona、技能与集成。
-- [开发与贡献](docs/index.md#develop-and-contribute) —— 架构、开发流程与设计。
+- [开始使用](docs/guides/getting-started.md) —— 安装 San，运行第一个会话。
+- [功能清单](docs/features.zh.md) · [功能博客](docs/blogs/index.md) —— 按功能浏览，或从实际场景入手。
+- [操作指南](docs/guides/index.md) —— 配置和扩展 San。
+- [文档总览](docs/index.md) —— 查找概念说明、包实现和贡献者资料。
 
 ## 相关项目
 
