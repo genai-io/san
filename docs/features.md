@@ -2,41 +2,24 @@
 
 [简体中文](features.zh.md)
 
-**Design notes**
+[San blog](blogs/index.md) · [Minimal overhead (Chinese)](concepts/minimal-overhead.zh.md) · [Context management](concepts/context-management.md)
 
-1. [Minimal Overhead (Chinese)](concepts/minimal-overhead.zh.md) — Why San keeps runtime and model input lean.
-2. [Context Management](reference/context-management.md) — How San keeps prompts stable for caching while applying live updates.
+Browse by capability:
 
-```text
-+-----+
-| San |
-+--+--+
-   |
-   +-- [ Memory and learning ]
-   |   Auto memory / Project instructions / Self-learning
-   |
-   +-- [ Agent and session collaboration ]
-   |   Subagents / Agent messaging / Session groups / Flow
-   |
-   +-- [ Sessions, tasks, and automation ]
-   |   Sessions / Tasks and processes / Autopilot / Scheduling
-   |
-   +-- [ Tools and extensions ]
-   |   Built-in tools / Web search / Skills / Plugins
-   |   MCP / Hooks / Slash commands
-   |
-   +-- [ Models, behavior, and permissions ]
-   |   Models and providers / Personas / Settings / Permissions
-   |
-   +-- [ Interaction and inspection ]
-       CLI / ACP / Inspector
-```
+- [Memory and learning](#memory-and-learning) — memory, instructions, and skills learned from work.
+- [Agent and session collaboration](#agent-and-session-collaboration) — delegate, exchange messages, or run a blueprint.
+- [Sessions, tasks, and automation](#sessions-tasks-and-automation) — resume work, schedule prompts, and supervise jobs.
+- [Tools and extensions](#tools-and-extensions) — skills, plugins, MCP, hooks, and commands.
+- [Models, behavior, and permissions](#models-behavior-and-permissions) — configure the agent and its limits.
+- [Interaction and inspection](#interaction-and-inspection) — CLI, ACP, and Inspector.
+
+For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Memory and learning
 
 - [Auto Memory](concepts/auto-memory.md) — Recall finds relevant notes and Update reviews completed turns. Both can look beyond the `MEMORY.md` preview without sending the index to the main conversation. Configure them in `/reflect`, run a one-off update with `/reflect memory`, or browse notes and instruction files with `/memory`.
 
-- [Project instructions](reference/context-management.md#reminders-and-hot-reload) — Keeps repository conventions in files so they can be reviewed alongside code. San reads user instructions, then the `AGENTS.md` chain from repo root to working directory, plus rules and local overrides. It sends them as reminders under a shared size limit.
+- [Project instructions](concepts/context-management.md#reminders-and-hot-reload) — Keeps repository conventions in files so they can be reviewed alongside code. San reads user instructions, then the `AGENTS.md` chain from repo root to working directory, plus rules and local overrides. It sends them as reminders under a shared size limit.
 
   `User files + project files + local overrides -> bounded reminders`
 
@@ -54,11 +37,11 @@
 
   `Addressed message -> in-process broker -> recipient inbox`
 
-- [Session groups](design/proposal-0003-session-groups.md) — Lets independent San sessions collaborate on the same machine without sharing a process. `/group` registers members in a roster on disk. Sending writes to a member's inbox directory, so messages can wait while the recipient is offline.
+- [Session groups](blogs/session-groups.md) — When one terminal changes an API and another owns its caller, let the two sessions exchange the new contract directly. Each keeps its own conversation, and messages can wait while a member is offline.
 
   `[Sending session] --> [Member inbox on disk] --> [Receiving session]`
 
-- [Flow: collaboration blueprints](packages/flow.md) — Declares which steps depend on each other instead of relying on one agent to remember the order. The scheduler can launch independent ready steps through San's existing task system. Step checkpoints let retries or resumes reuse completed work outside the rerun scope.
+- [Flow: collaboration blueprints](blogs/flow.md) — Declares which steps depend on each other instead of relying on one agent to remember the order. The scheduler can launch independent ready steps through San's existing task system. Step checkpoints let retries or resumes reuse completed work outside the rerun scope.
 
   ```text
   [Blueprint] --> [Scheduler]
@@ -68,7 +51,7 @@
 
 ## Sessions, tasks, and automation
 
-- [Sessions](packages/session.md) — Uses committed event batches as the source of truth rather than storing only the latest prompt. Validated replay reconstructs conversation history and the active model context. Compaction changes what the model sees on the next turn without erasing the history.
+- [Sessions](blogs/session-management.md) — Resume a conversation after closing San, or fork it to try a different approach without changing the original thread. Compaction shortens what the model sees next without erasing earlier messages from the history.
 
   `Committed events -> validated replay -> history and active context`
 
@@ -80,7 +63,7 @@
 
   `Turn ends -> mission and limit check -> judge -> next instruction or wait`
 
-- [Scheduling](packages/cron.md) — Turns a time trigger into an ordinary conversation turn. While San runs, its scheduler checks which cron jobs are due; the UI submits a prompt when idle or queues it when busy. Durable job definitions survive restart, but there is no separate daemon.
+- [Scheduling prompts with `/loop`](blogs/loop.md) — Ask San to check CI in twenty minutes, or repeat the check until you stop it. A scheduled prompt enters the same conversation and waits if the session is busy. `/loop` jobs last only for the session; [cron](packages/cron.md) also supports durable job definitions.
 
   `Cron tick -> due prompt -> run now or queue until idle`
 
@@ -139,13 +122,13 @@
 
 ## Interaction and inspection
 
-- [Aside](reference/aside.md) — A focused model call outside the main conversation. See when Auto Memory, Auto Skill, By the Way, AutoPilot, Recap, Suggestion, and Flow Draft run and what they return.
+- [Aside](concepts/aside.md) — A focused model call outside the main conversation. See when Auto Memory, Auto Skill, By the Way, AutoPilot, Recap, Suggestion, and Flow Draft run and what they return.
 
 - [CLI](guides/getting-started.md) — Offers both interactive work and one-shot use from scripts. `san` opens the terminal UI, where turns can pause for input or approvals. `san -p` or piped input selects the headless path, which runs one request and writes the answer to stdout.
 
   `Input -> interactive UI or one-shot run -> stdout for print mode`
 
-- [ACP: Agent Client Protocol](packages/app.md#acp-stdio-host) — Separates the client interface from San's native agent runtime. A compatible desktop client can start `san acp` over stdin/stdout to send prompts, receive streamed text and tool progress, and answer approval requests. A phone or other remote client can use the same integration if it provides a bridge to the machine running San. `san acp` itself does not expose a network endpoint or synchronize live sessions across devices.
+- [ACP: Agent Client Protocol](blogs/acp.md) — Separates the client interface from San's native agent runtime. A compatible desktop client can start `san acp` over stdin/stdout to send prompts, receive streamed text and tool progress, and answer approval requests. A phone or other remote client can use the same integration if it provides a bridge to the machine running San. `san acp` itself does not expose a network endpoint or synchronize live sessions across devices.
 
   ```text
   [Desktop ACP client] ---------------------------+
@@ -161,3 +144,7 @@
 - [Inspector](packages/inspector.md) — Reads the original run record instead of maintaining a separate debug history. `san inspector` serves a read-only browser UI on loopback, using the native store to replay committed events and reconstruct requests. New committed batches reach the browser over SSE.
 
   `Native event store -> replay and SSE -> local browser`
+
+## Design exploration
+
+[An autonomous development team](blogs/autonomous-development.md) follows a bug from triage through release and asks who owns each handoff. This is a proposed workflow, not a feature you can enable today.

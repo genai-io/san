@@ -1,6 +1,6 @@
 // Package flow parses collaboration blueprints and schedules their subagent turns.
 // Blueprints are markdown documents with a mermaid flowchart for topology
-// (docs/design/proposal-0001-workflow-orchestration.md).
+// (docs/features/workflow-orchestration.md).
 //
 // The graph engine — parse.go, expand.go, run.go, view.go and authoring.go —
 // imports nothing from San: nodes execute through the NodeRunner seam, so the

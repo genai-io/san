@@ -21,8 +21,8 @@ package owns definition format, dependency validation, scheduling, checkpoints,
 run storage and final summary. Native child task/session references live in
 checkpoints and attempt history, so inspection uses existing task detail.
 Design and rationale:
-[`design/proposal-0001-workflow-orchestration.md`](../design/proposal-0001-workflow-orchestration.md);
-user-facing behaviour: [`concepts/flow.md`](../concepts/flow.md).
+[`features/workflow-orchestration.md`](../features/workflow-orchestration.md);
+user-facing behaviour: [`guides/flow.md`](../guides/flow.md).
 
 Natural-language authoring is explicit: `AuthoringPrompt` (from the embedded
 `authoring.md`) and `UnwrapDraft` live here; the app owns the one side completion,
@@ -218,7 +218,7 @@ The graph engine (`parse.go`, `expand.go`, `run.go`, `view.go`,
 - Native subagents keep their tools, permissions, session history and output.
   Managed children register through `CreateChildAgentTask`; the app renders
   them, and the scheduler's display-only receipts and full final report, as
-  described in [`concepts/flow.md`](../concepts/flow.md#how-it-runs).
+  described in [`guides/flow.md`](../guides/flow.md#how-it-runs).
   `ParentTaskID` keeps recovery scheduler-owned.
 
 `tests/integration/flow/` covers the node ↔ subagent-turn seam the
@@ -284,4 +284,4 @@ tests/integration/flow/flow_test.go — real subagent executor with scripted mod
 - Related packages: [`subagent`](subagent.md) (what runs a node),
   [`task`](task.md) (the background task a run lives under),
   [`tool`](tool.md) (registration and the parent-only rule)
-- Concepts: [`concepts/flow.md`](../concepts/flow.md)
+- User guide: [`guides/flow.md`](../guides/flow.md)

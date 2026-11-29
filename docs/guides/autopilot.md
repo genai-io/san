@@ -28,7 +28,7 @@ and `Esc` saves and closes. Saving never starts a run.
 **Suggest** works in every mode. It offers ghost-text next input after each
 turn, or proposes the next step when Autopilot drives a mission.
 
-[Recap](../reference/aside.md#recap) also works in every mode. Configure it in
+[Recap](../concepts/aside.md#recap) also works in every mode. Configure it in
 `/reflect`; by default it requires 5 minutes away and 3 completed user turns
 since the last recap (or since session start before the first).
 

@@ -92,4 +92,4 @@ internal/<pkg>/<sub>_test.go    — edge cases for <subcomponent>.
 - Code: `internal/<pkg>/`
 - Related packages: [`packages/<other>.md`](<other>.md)
 - Concepts: [`concepts/<topic>.md`](../concepts/<topic>.md)
-- Reference: [`reference/<fact>.md`](../reference/<fact>.md)
+- Reference: [`features.md`](../features.md)

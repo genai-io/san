@@ -109,7 +109,7 @@ Worth knowing beyond the names:
   through `EffectiveContextWindow` — the user's `/context limit` override, then
   this provider's cache, then the largest figure cached anywhere for the ID —
   and both compact at `ContextBudget`: the window less the reply's `OutputCap`.
-  Issue #338 was the two disagreeing. See `reference/token-limits.md`.
+  Issue #338 was the two disagreeing. See `concepts/token-limits.md`.
 - **`ModelInfo.Reasoning`** carries live supported/default effort values when a
   provider advertises them; `effort.go` prefers that metadata and falls back to
   `ThinkingEffortProvider`, which answers from San's model data for listings
@@ -128,7 +128,7 @@ Worth knowing beyond the names:
 - Construction: `Initialize()` loads user connections and the effective model
   through `NewStoreForCwd(cwd)`.
 - Switching: `/models` seeds the user default once, then saves project-only
-  choices. See [model selection](../reference/configuration.md#model-selection).
+  choices. See [model selection](../guides/configuration.md#model-selection).
 - Per-call: `NewClient(model, maxTokens)` produces a `*Client` for one
   inference; the client wraps `Provider.Infer`.
 

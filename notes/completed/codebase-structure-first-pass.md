@@ -8,6 +8,6 @@ Delivered:
 - Stable documentation paths and `devtools/layercheck` enforcement.
 
 Current references: [docs](../../docs/index.md),
-[package map](../../docs/reference/package-map.md) and
-[dependency rules](../../docs/reference/dependency-rules.md).
+[package map](../../docs/packages/package-map.md) and
+[dependency rules](../../docs/operations/dependency-rules.md).
 Further lifecycle refactoring is tracked in [technical debt](../tech-debt.md).

@@ -114,7 +114,7 @@ san --continue                       # resume the last session
 | Project | `<project>/AGENTS.md` (and one per subdirectory) | Auto-loaded as project instructions |
 | Project | `<project>/AGENTS.local.md` | Same, but git-ignored |
 
-See [`reference/configuration.md`](../reference/configuration.md) for the
+See [`guides/configuration.md`](configuration.md) for the
 full schema.
 
 ## What to Read Next
@@ -123,5 +123,5 @@ full schema.
 - [Writing a subagent](writing-a-subagent.md) — define a parallel agent.
 - [Writing a plugin](writing-a-plugin.md) — bundle skills + agents + commands.
 - [`docs/concepts/architecture.md`](../concepts/architecture.md) — how the system is built.
-- [`reference/slash-commands.md`](../reference/slash-commands.md) —
+- [`guides/slash-commands.md`](slash-commands.md) —
   every `/command`.

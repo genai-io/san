@@ -1,7 +1,7 @@
 ---
 name: qa
 description: >-
-  Regression test a San feature by name. Looks for a feature doc in docs/reference/ or
+  Regression test a San feature by name. Looks for a feature doc in docs/features/ or
   docs/packages/, runs automated Go tests and interactive tmux tests, then
   produces a pass/fail report.
   Use this skill when the user says "qa", "regression test", "test feature X", "verify feature",
@@ -31,7 +31,7 @@ Run automated and interactive regression tests for a San feature by name.
 
 Look for the feature in this order:
 
-1. `docs/reference/<feature>.md` — reference docs, may have **Automated Tests** and **Interactive Tests (tmux)** sections
+1. `docs/features/<feature>.md` — reference docs, may have **Automated Tests** and **Interactive Tests (tmux)** sections
 2. `docs/packages/<feature>.md` — feature package docs, has a `## Tests` section
 
 Read the file. Extract:

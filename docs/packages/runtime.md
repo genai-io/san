@@ -229,4 +229,4 @@ worth adding (logged in `notes/tech-debt.md`).
   interface and the inbox/outbox event model)
 - Background agents: [`packages/subagent.md`](subagent.md)
 - Permission model: [`concepts/permission-model.md`](../concepts/permission-model.md)
-- Layer: `feature` (see [`reference/dependency-rules.md`](../reference/dependency-rules.md))
+- Layer: `feature` (see [`operations/dependency-rules.md`](../operations/dependency-rules.md))

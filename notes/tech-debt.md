@@ -50,7 +50,7 @@ This file tracks structural follow-ups that are not tied to a single feature.
   `getting-started.md`, `writing-a-skill.md`, `writing-a-subagent.md`,
   `writing-a-plugin.md`.
 - ~~No architecture decision records.~~ Added
-  `docs/design/decision-0001-layered-package-architecture.md`.
+  `docs/concepts/layered-package-architecture.md`.
 - ~~Infrastructure packages (`log`, `secret`, `filecache`, `markdown`)
   have no `docs/packages/*.md` page.~~ Added all four.
 

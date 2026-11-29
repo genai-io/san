@@ -171,7 +171,7 @@ RenderMessageAt ─┤
 ```
 
 思考过程由 `thinkingDisplay` 偏好决定
-（[configuration.md](../reference/configuration.md)），而且这个开关落在**两个**
+（[configuration.md](../guides/configuration.md)），而且这个开关落在**两个**
 面上：实时视图的 `RenderAssistantMessage`，以及提交 scrollback 的
 `FlushStreamingBlocks`。`full`（默认）画正文；`collapsed` 两处都不画正文，
 只提交一行 `✦ Thought for 3.2 s`；`hidden` 什么都不画。在被抑制的模式下，
@@ -449,7 +449,7 @@ CommittedCount = 3                           // 追上
 （否则 `insertAbove` 会在旧几何下把实时行滚进历史），按新宽度重建 markdown
 渲染器，然后交给 Bubble Tea 重画底部条。它**不会**重新打印已 commit 的消息：
 终端自己会重排它已经持有的内容，而滚到屏幕顶部的行再也收不回来——见
-[ADR-0002](../design/decision-0002-native-scrollback-commit-protocol.md)，
+[原生滚屏提交协议](native-scrollback-commit-protocol.md)，
 其不变式 6 覆盖了重画依赖的换行算术。
 
 最近的已完成行尚未进入原生历史。缩放会重排这些渲染行，按输入框上方的

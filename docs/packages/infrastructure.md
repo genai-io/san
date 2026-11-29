@@ -9,7 +9,7 @@ own business logic.
 Documented together because each surface is small and the role is the
 same.
 
-Layer: `infrastructure` (see [`../reference/dependency-rules.md`](../reference/dependency-rules.md)).
+Layer: `infrastructure` (see [`../operations/dependency-rules.md`](../operations/dependency-rules.md)).
 
 ## `internal/infra/log`
 
@@ -74,7 +74,7 @@ func Build(c *Cache) string  // see restore.go; cap 5 files / 5,000 lines per fi
 - `Touch` is goroutine-safe (mutex).
 - Consumers: `internal/tool/fs/` (touch on Read/Write/Edit),
   `internal/app/tui/chat/compact.go` (build on compaction). See also
-  [`../concepts/harness-channels.md`](../concepts/harness-channels.md).
+  [Compaction and resume](../concepts/context-management.md#compaction-and-resume).
 - Code: `internal/infra/filecache/`.
 
 ## `internal/infra/markdown`
@@ -172,5 +172,5 @@ failed reads as clean or display raw remote URLs.
 
 ## See Also
 
-- Layer: [`../reference/dependency-rules.md`](../reference/dependency-rules.md)
-- Package map: [`../reference/package-map.md`](../reference/package-map.md)
+- Layer: [`../operations/dependency-rules.md`](../operations/dependency-rules.md)
+- Package map: [`package-map.md`](package-map.md)

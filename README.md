@@ -123,10 +123,10 @@ Comparable feature sets — the gap is client-side overhead, not capability. [`d
 
 ## Documentation
 
-- [Get started](docs/index.md#get-started) — setup, configuration, commands, and permissions.
-- [Features](docs/features.md) — capabilities and detailed documentation.
-- [Customize and extend](docs/index.md#customize-and-extend) — prompts, personas, skills, and integrations.
-- [Develop and contribute](docs/index.md#develop-and-contribute) — architecture, development, and design.
+- [Get started](docs/guides/getting-started.md) — install San and run your first session.
+- [Features](docs/features.md) · [San blog](docs/blogs/index.md) — browse capabilities or see them in use.
+- [Guides](docs/guides/index.md) — configure and extend San.
+- [Documentation index](docs/index.md) — find concepts, package internals, and contributor resources.
 
 ## Related Projects
 

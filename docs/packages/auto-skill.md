@@ -5,7 +5,7 @@ layer: feature
 
 # Auto Skill
 
-Auto Skill turns a useful workflow from a completed turn into an agent-owned skill. It uses an [Aside](../reference/aside.md), not the main model's system prompt or a separate review session. It does not save facts as memory; that is [Auto Memory](../concepts/auto-memory.md).
+Auto Skill turns a useful workflow from a completed turn into an agent-owned skill. It uses an [Aside](../concepts/aside.md), not the main model's system prompt or a separate review session. It does not save facts as memory; that is [Auto Memory](../concepts/auto-memory.md).
 
 ## Settings
 

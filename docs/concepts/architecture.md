@@ -7,8 +7,8 @@ subagents.
 
 This page is the system-level overview. For per-package design see
 [`packages/`](../packages/). For dependency rules and package-layer assignments
-see [`reference/dependency-rules.md`](../reference/dependency-rules.md) and
-[`reference/package-map.md`](../reference/package-map.md).
+see [`operations/dependency-rules.md`](../operations/dependency-rules.md) and
+[`packages/package-map.md`](../packages/package-map.md).
 
 ## Overview diagram
 
@@ -29,7 +29,7 @@ For a grouped capability list, see the [feature overview](../features.md).
 4. **Sessions** — canonical project identity, typed event persistence, resume,
    fork and native projections (`internal/session`), replayable read-only in the
    inspector (`internal/app/inspector`). The
-   [session management design](../design/proposal-0005-session-management.md)
+   [session management design](../features/session-management.md)
    defines Project → Session → Events, with workspace as a session attribute and
    file-backed committed JSONL batches. All hosts use this backend; older
    transcript files are neither read nor converted.
@@ -96,8 +96,8 @@ cmd  →  app  →  feature  →  core  →  infrastructure
 | `infrastructure` | `internal/infra/{atomicfile,confdir,filecache,log,markdown,proc,secret}` |
 
 Full membership list and allowed-edge rules live in
-[`reference/dependency-rules.md`](../reference/dependency-rules.md) and
-[`reference/package-map.md`](../reference/package-map.md). Both files are the
+[`operations/dependency-rules.md`](../operations/dependency-rules.md) and
+[`packages/package-map.md`](../packages/package-map.md). Both files are the
 source of truth — update them together when a package moves or a new package
 is added.
 
@@ -107,9 +107,9 @@ is added.
 |---|---|
 | One specific package | [`packages/<name>.md`](../packages/) |
 | A cross-cutting concept (extension model, prompt slots, permissions) | [`concepts/`](./) |
-| A fact (slash command list, config field, env var, token limits) | [`reference/`](../reference/) |
-| Why a decision was made | [Decision records](../design/index.md#decision-records) |
-| A design not yet built | [Proposals](../design/index.md#proposals) |
+| A fact (slash command list, config field, env var, token limits) | [`features.md`](../features.md) |
+| Why a decision was made | [Decision records](../features.md) |
+| A design not yet built | [Proposals](../features.md) |
 | How to accomplish a task | [`guides/`](../guides/) |
 | Build, test, release the repo | [`operations/`](../operations/) |
 
@@ -120,8 +120,8 @@ flow, or extension behavior, update the corresponding document in the same
 pull request.
 
 - Adding or moving a top-level package: update
-  [`reference/package-map.md`](../reference/package-map.md) and
-  [`reference/dependency-rules.md`](../reference/dependency-rules.md).
+  [`packages/package-map.md`](../packages/package-map.md) and
+  [`operations/dependency-rules.md`](../operations/dependency-rules.md).
 - Changing a package's public interface: update
   [`packages/<name>.md`](../packages/) Contract section.
 - Adding a new cross-cutting concept: write a

@@ -196,6 +196,6 @@ The implementation is grouped by capability: `store.go` / `session.go`,
 
 Run `go test -race ./internal/session` for focused validation; use the repository
 CI commands for cross-package and dependency checks. See
-[PROP-0005](../design/proposal-0005-session-management.md) and
+[Session management and file-backed persistence](../features/session-management.md) and
 [the completed cutover](../../notes/completed/session-cutover.md) for the design
 and validation record.

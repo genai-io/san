@@ -1,7 +1,7 @@
 # Packages
 
-Implementation notes, listed by package. See the [package map](../reference/package-map.md)
-and [dependency rules](../reference/dependency-rules.md) for ownership and layers.
+Implementation notes, listed by package. See the [package map](package-map.md)
+and [dependency rules](../operations/dependency-rules.md) for ownership and layers.
 
 | Package | Purpose |
 |---|---|

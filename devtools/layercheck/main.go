@@ -1,5 +1,5 @@
 // Command layercheck verifies that the repository's internal package imports
-// obey the layer ordering documented in docs/reference/dependency-rules.md.
+// obey the layer ordering documented in docs/operations/dependency-rules.md.
 //
 // Layers (top of stack → bottom):
 //
@@ -38,7 +38,7 @@ var rank = map[string]int{
 }
 
 func main() {
-	layerOf, err := loadLayerMap("docs/reference/package-map.md")
+	layerOf, err := loadLayerMap("docs/packages/package-map.md")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "layercheck:", err)
 		os.Exit(2)
@@ -91,7 +91,7 @@ func main() {
 			ks = append(ks, k)
 		}
 		sort.Strings(ks)
-		fmt.Fprintln(os.Stderr, "layercheck: unmapped internal packages (add to docs/reference/package-map.md):")
+		fmt.Fprintln(os.Stderr, "layercheck: unmapped internal packages (add to docs/packages/package-map.md):")
 		for _, k := range ks {
 			fmt.Fprintln(os.Stderr, "  "+k)
 		}
@@ -120,7 +120,7 @@ func main() {
 	os.Exit(1)
 }
 
-// loadLayerMap reads docs/reference/package-map.md and returns the package
+// loadLayerMap reads docs/packages/package-map.md and returns the package
 // layer assignment. Subpackages inherit from the nearest mapped ancestor.
 func loadLayerMap(path string) (map[string]string, error) {
 	b, err := os.ReadFile(path)
