@@ -749,7 +749,7 @@ func TestRenderActiveContentShowsRunningStateForPendingWebFetch(t *testing.T) {
 	params.InlinedResults = PrecomputeInlinedResults(params.Messages, 0)
 
 	rendered := stripANSI(RenderActiveContent(params))
-	if !strings.Contains(rendered, "⋯ WebFetch(https://github.com/features/copilot/plans)") {
+	if !strings.Contains(rendered, "⋯ WebFetch github.com/features/copilot/plans") {
 		t.Fatalf("RenderActiveContent() = %q, want pending WebFetch spinner", rendered)
 	}
 }
@@ -823,14 +823,8 @@ func TestRenderToolCallsShowsCompletedIconForResultEvenWhenPending(t *testing.T)
 	}
 
 	rendered := stripANSI(RenderToolCalls(params))
-	if !strings.Contains(rendered, "● WebFetch(https://github.com/features/copilot/plans)") {
-		t.Fatalf("RenderToolCalls() = %q, want completed WebFetch icon", rendered)
-	}
-	if strings.Contains(rendered, "⋯ WebFetch") {
-		t.Fatalf("RenderToolCalls() = %q, should not show spinner for completed result", rendered)
-	}
-	if strings.Count(rendered, "WebFetch") != 1 || !strings.Contains(rendered, "  └ 4 B\n") {
-		t.Fatalf("nested WebFetch should not repeat its tool name, got %q", rendered)
+	if rendered != "● WebFetch github.com/features/copilot/plans · 4 B\n" {
+		t.Fatalf("RenderToolCalls() = %q, want the settled fetch on one line", rendered)
 	}
 }
 

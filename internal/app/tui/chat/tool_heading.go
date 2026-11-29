@@ -34,12 +34,28 @@ func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row s
 	if data.IsError {
 		return renderSettledToolFailure(tc, withoutRecall(data.Content), width), true
 	}
-	if tc.Name == tool.ToolRead {
+	var summary string
+	switch tc.Name {
+	case tool.ToolRead:
 		label := compactToolLabel(tc)
 		detail := optionalToolDetail(label, formatReadResultSummary(withoutRecall(data.Content)), width)
 		return renderCompactToolHeading(label, detail, width), true
+	case tool.ToolWebSearch:
+		summary = webSearchSummary(data.Content)
+	case tool.ToolWebFetch:
+		summary = formatToolResultSize(tc.Name, withoutRecall(data.Content))
+	case tool.ToolSkill:
+		summary = "Loaded"
 	}
-	return "", false
+	if summary == "" {
+		return "", false
+	}
+	detail := compactOutcome(tc.Name, summary, width)
+	label := compactToolLabel(tc)
+	if width > 0 && width-widgets.ToolIconWidth-lipgloss.Width(detail) <= lipgloss.Width(tc.Name)+1 {
+		label = tc.Name // Keep the name intact rather than eliding an absent target.
+	}
+	return renderCompactToolHeading(label, detail, width), true
 }
 
 func renderSettledToolFailure(tc core.ToolCall, content string, width int) string {
@@ -96,6 +112,9 @@ func diagnosticLine(line string) string {
 
 func compactToolLabel(tc core.ToolCall) string {
 	if args := extractToolArgs(tc.Input); args != "" {
+		if tc.Name == tool.ToolWebFetch {
+			args = strings.TrimPrefix(strings.TrimPrefix(args, "https://"), "http://")
+		}
 		args = strings.NewReplacer("\n", "␊", "\r", "␍", "\t", "␉").Replace(xansi.Strip(args))
 		return tc.Name + " " + args
 	}
@@ -103,10 +122,22 @@ func compactToolLabel(tc core.ToolCall) string {
 }
 
 func renderCompactToolHeading(label, detail string, width int) string {
+	return renderCompactToolRow(label, detail, width, "●")
+}
+
+func renderCompactToolRow(label, detail string, width int, icon string) string {
+	if width > 0 && width <= widgets.ToolIconWidth {
+		return xansi.Truncate(toolCallStyle.Render(icon), width, "") + "\n"
+	}
 	if width > 0 {
 		label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth-lipgloss.Width(detail)))
 	}
-	return toolCallStyle.Width(widgets.ToolIconWidth).Render("●") + toolCallStyle.Render(label) + detail + "\n"
+	return toolCallStyle.Width(widgets.ToolIconWidth).Render(icon) + toolCallStyle.Render(label) + detail + "\n"
+}
+
+func compactOutcome(name, outcome string, width int) string {
+	detail, _ := toolStatusDetail(name, outcome, "", toolResultStyle, width)
+	return detail
 }
 
 func optionalToolDetail(label, summary string, width int) string {

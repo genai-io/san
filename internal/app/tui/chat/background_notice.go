@@ -16,18 +16,35 @@ func backgroundIdentityColor(id string) widgets.AdaptiveColor {
 	return memberColor(id, nil)
 }
 
-func renderBackgroundShellCall(toolName, input, taskID string, width int) string {
+func backgroundLaunchDetail(name string, result ToolResultData, params ToolCallsParams) string {
+	if result.IsError || params.ToolCallsExpanded || result.Expanded || result.Decision != nil {
+		return ""
+	}
+	return compactOutcome(name, "Background", params.Width)
+}
+
+func renderBackgroundShellCall(toolName, input, taskID string, width int, detail string) string {
 	if width <= 0 {
 		width = 80
 	}
 	command, description := extractBashCommand(input)
+	color := backgroundIdentityColor(taskID)
+	if detail != "" && strings.TrimSpace(command) != "" && !strings.ContainsAny(command, "\r\n\t") && ansi.Strip(command) == command {
+		label := toolName + "(" + command + ")"
+		if description != "" {
+			label += " · " + description
+		}
+		if widgets.ToolIconWidth+ansi.StringWidth(label+detail) <= width {
+			return renderAgentColoredLine(label, width, "●", color) + detail + "\n"
+		}
+	}
 	label := toolName
 	if description != "" {
 		label += " · " + description
 	}
-	label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth))
-	header := renderAgentColoredLine(label, width, "●", backgroundIdentityColor(taskID))
-	return header + "\n" + widgets.RenderCommandBlock(command, width)
+	label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth-ansi.StringWidth(detail)))
+	header := renderAgentColoredLine(label, width, "●", color)
+	return header + detail + "\n" + widgets.RenderCommandBlock(command, width)
 }
 
 func backgroundStatusStyle(status string) lipgloss.Style {

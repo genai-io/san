@@ -597,7 +597,27 @@ func renderSkillResultInline(data ToolResultData) string {
 	return sb.String()
 }
 
+func backgroundAgentTaskID(data ToolResultData) string {
+	if data.IsError {
+		return ""
+	}
+	if details, ok := data.Details.(toolresult.AgentDetails); ok {
+		return details.TaskID
+	}
+	// Older sessions recorded the receipt as result text.
+	if strings.HasPrefix(data.Content, "Agent started in background.\n") {
+		return extractField(data.Content, "Task ID: ", "")
+	}
+	return ""
+}
+
 func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string {
+	if taskID := backgroundAgentTaskID(data); taskID != "" {
+		if data.statusInHeading {
+			return ""
+		}
+		return renderAgentBackgroundStart(taskID, data.Width)
+	}
 	if details, ok := data.Details.(toolresult.AgentDetails); ok {
 		return renderAgentResultDetails(data, details, mdRenderer)
 	}
@@ -610,12 +630,6 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 			return renderNestedFailure(data)
 		}
 		return renderGenericToolResultInline(data)
-	}
-
-	taskID := extractField(content, "Task ID: ", "")
-	isBackground := strings.Contains(content, "started in background")
-	if isBackground && taskID != "" {
-		return renderAgentBackgroundStart(taskID, data.Width)
 	}
 
 	toolUses := extractIntField(content, "ToolUses: ")
@@ -682,9 +696,6 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 }
 
 func renderAgentResultDetails(data ToolResultData, details toolresult.AgentDetails, mdRenderer *MDRenderer) string {
-	if details.TaskID != "" {
-		return renderAgentBackgroundStart(details.TaskID, data.Width)
-	}
 	if !data.Expanded {
 		status, reason, style := compactAgentStatus(data, details)
 		if details.Stopped || data.IsError {
@@ -1199,7 +1210,12 @@ func formatToolResultSize(toolName, content string) string {
 	switch toolName {
 	case tool.ToolRead:
 		return formatReadResultSummary(content)
-	case "WebFetch":
+	case tool.ToolWebSearch:
+		if summary := webSearchSummary(content); summary != "" {
+			return summary
+		}
+		return formatLineCount(content)
+	case tool.ToolWebFetch:
 		return toolresult.FormatSize(int64(len(content)))
 	case "Write", "Edit":
 		return extractTrailingParenContent(content, "completed")

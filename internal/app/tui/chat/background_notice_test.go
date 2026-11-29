@@ -33,7 +33,11 @@ func TestBackgroundIdentityAndSeverity(t *testing.T) {
 		for _, expanded := range []bool{false, true} {
 			params.ToolCallsExpanded = expanded
 			launch := RenderToolCalls(params)
-			if !strings.Contains(launch, identity.Render("Bash · Run tests")) || !strings.Contains(ansi.Strip(launch), "go test ./...") {
+			want := "Bash(go test ./...) · Run tests"
+			if expanded {
+				want = "Bash · Run tests"
+			}
+			if !strings.Contains(launch, identity.Render(want)) || !strings.Contains(ansi.Strip(launch), "go test ./...") {
 				t.Fatalf("launch lost identity or command: %q", launch)
 			}
 		}
@@ -81,9 +85,9 @@ func TestBackgroundIdentityAndSeverity(t *testing.T) {
 
 func TestBackgroundShellCallDefaultWidth(t *testing.T) {
 	input := `{"command":"go test ./...","description":"Run tests"}`
-	want := renderBackgroundShellCall("Bash", input, "task-a12", 80)
+	want := renderBackgroundShellCall("Bash", input, "task-a12", 80, "")
 	for _, width := range []int{0, -1} {
-		if got := renderBackgroundShellCall("Bash", input, "task-a12", width); got != want {
+		if got := renderBackgroundShellCall("Bash", input, "task-a12", width, ""); got != want {
 			t.Fatalf("width %d should use the default, got %q", width, got)
 		}
 	}

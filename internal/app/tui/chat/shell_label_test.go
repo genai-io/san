@@ -75,7 +75,7 @@ func TestShellCallRecordedTitles(t *testing.T) {
 					}
 				}
 				for _, width := range []int{12, 40, 80} {
-					for _, rendered := range []string{renderShellToolCall(want, call.Input, width, "●", ""), renderBackgroundShellCall(want, call.Input, "task", width)} {
+					for _, rendered := range []string{renderShellToolCall(want, call.Input, width, "●", ""), renderBackgroundShellCall(want, call.Input, "task", width, "")} {
 						if !strings.Contains(rendered, want) {
 							t.Fatalf("missing title %q: %q", want, rendered)
 						}

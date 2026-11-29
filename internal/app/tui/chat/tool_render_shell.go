@@ -84,6 +84,9 @@ func renderBashToolResultInline(data ToolResultData) string {
 	content := data.Content
 	details, hasDetails := data.Details.(toolresult.BashDetails)
 	if details.TaskID != "" {
+		if data.statusInHeading {
+			return ""
+		}
 		body := ""
 		if data.Expanded {
 			body = renderBashOutput(content, data.Width, toolResultStyle, false)
