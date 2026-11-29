@@ -3,6 +3,11 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.7] - 2026-11-29
+
+### Fixed
+- Use a more widely supported memory marker for recalls, reads, and updates in the terminal UI ([@yanmxa](https://github.com/yanmxa) in [#854](https://github.com/genai-io/san/pull/854))
+
 ## [v1.25.6] - 2026-11-28
 
 ### Added
