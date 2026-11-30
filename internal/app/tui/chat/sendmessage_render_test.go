@@ -58,6 +58,51 @@ func TestSendMessageBrokerReceiptIsInline(t *testing.T) {
 	}
 }
 
+func TestSendMessageGroupReceiptsAreInline(t *testing.T) {
+	call := core.ToolCall{ID: "message", Name: tool.ToolSendMessage, Input: `{"to":"web","subject":"API · schema","message":"Full first line\n  Second indented line"}`}
+	for _, tc := range []struct{ receipt, timing string }{
+		{"offline", "Recipient offline"},
+		{"waits for its user", "Held for user input"},
+		{"waits on its user's approval", "Recipient awaiting approval"},
+		{"reads it between steps", "Delivery between tool calls"},
+		{"awaiting next turn", "Delivery on the next turn"},
+	} {
+		t.Run(tc.receipt, func(t *testing.T) {
+			data := ToolResultData{ToolName: call.Name, Content: "Queued · " + tc.receipt + "; @web will read this later."}
+			// A replay need not have the member roster to display @web.
+			p := ToolCallsParams{ToolCalls: []core.ToolCall{call}, Width: 80, ResultMap: map[string]ToolResultData{call.ID: data}}
+			want := "● To @web: API · schema · Queued (" + tc.timing + ")\n"
+			if got := ansi.Strip(RenderToolCalls(p)); got != want {
+				t.Fatalf("compact receipt = %q, want %q", got, want)
+			}
+			p.Width = 42
+			if got := ansi.Strip(RenderToolCalls(p)); got != "● To @web: API · schema · Queued\n" {
+				t.Fatalf("drop the qualifier before cutting the subject: %q", got)
+			}
+			p.Width = 18
+			if got := ansi.Strip(RenderToolCalls(p)); got != "● To @web · Queued\n" {
+				t.Fatalf("narrow row should keep recipient and primary status: %q", got)
+			}
+			p.Width = 100
+			data.Decision = &core.JudgeDecision{Approved: true}
+			p.ResultMap[call.ID] = data
+			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved\n  └ Queued · "+tc.receipt+"\n") {
+				t.Fatalf("decision must precede queue receipt: %q", got)
+			}
+			data.Decision = nil
+			for _, expandAll := range []bool{false, true} {
+				data.Expanded = !expandAll
+				p.ToolCallsExpanded = expandAll
+				p.ResultMap[call.ID] = data
+				got := ansi.Strip(RenderToolCalls(p))
+				if !strings.HasPrefix(got, "● To @web: API · schema\n") || !strings.Contains(got, "Subject: API · schema\n  ┊ Full first line\n  ┊   Second indented line\n") || !strings.Contains(got, data.Content) {
+					t.Fatalf("expanded message should preserve the subject, body and receipt: %q", got)
+				}
+			}
+		})
+	}
+}
+
 func TestSendMessageKeepsOtherResultsAndExpandedReceipt(t *testing.T) {
 	call := core.ToolCall{ID: "message", Name: tool.ToolSendMessage, Input: `{"to":"worker-1","subject":"Follow up"}`}
 	for _, tc := range []struct {
@@ -70,7 +115,7 @@ func TestSendMessageKeepsOtherResultsAndExpandedReceipt(t *testing.T) {
 		{name: "failed", content: "Error: worker stopped", want: "worker stopped", isError: true},
 		{name: "continuation", content: "Message accepted; agent worker-1 started its next execution in the original session.", want: "Message accepted"},
 		{name: "expanded continuation", content: "Message accepted; agent worker-1 started its next execution in the original session.", want: "started its next execution", expand: true},
-		{name: "group offline", content: "Queued · offline; @worker-1 sees it when its session resumes.", want: "offline"},
+		{name: "expanded group receipt", content: "Queued · offline; @worker-1 sees it when its session resumes.", want: "sees it when its session resumes", expand: true},
 		{name: "expanded receipt", content: "Message accepted and queued for worker-1; the recipient reads it at its next step.", want: "reads it at its next step", expand: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -28,32 +28,14 @@ func (e agentEnvelope) summary(width int) string {
 	}
 	switch e.kind {
 	case envelopeGroup:
-		// The headers say who and what: "From @api: <subject>".
-		head, _, _ := strings.Cut(e.content, "\n\n")
-		var from, subject, unattended string
-		for line := range strings.SplitSeq(head, "\n") {
-			if v, ok := strings.CutPrefix(line, "From: "); ok {
-				from = v
-			} else if v, ok := strings.CutPrefix(line, "Subject: "); ok {
-				subject = v
-			} else if v, ok := strings.CutPrefix(line, "Unattended-Turns: "); ok {
-				unattended = v
-			}
-		}
+		from, subject, note := e.groupMessageHeading()
 		if from != "" {
-			line := "From " + from
+			line := "From @" + from
 			if subject != "" {
 				line += ": " + subject
 			}
-			var notes []string
-			if count, _ := strconv.Atoi(envelopeAttr(e.tag, "count")); count > 1 {
-				notes = append(notes, fmt.Sprintf("(+%d more)", count-1))
-			}
-			if turns, _ := strconv.Atoi(unattended); turns >= 2 {
-				notes = append(notes, fmt.Sprintf("unattended %d", turns))
-			}
-			if len(notes) > 0 {
-				line += " · " + strings.Join(notes, ", ")
+			if note != "" {
+				line += " · " + note
 			}
 			return line
 		}
@@ -116,6 +98,30 @@ func (e agentEnvelope) renderDisplayNotice(p RenderContext) string {
 	return renderAgentView(v, p)
 }
 
+// Keep the subject and delivery notes separate so punctuation in a subject
+// cannot be rendered as status. A batched envelope previews the first message.
+func (e agentEnvelope) groupMessageHeading() (from, subject, note string) {
+	head, _, _ := strings.Cut(e.content, "\n\n")
+	var unattended int
+	for line := range strings.SplitSeq(head, "\n") {
+		if v, ok := strings.CutPrefix(line, "From: @"); ok {
+			from = v
+		} else if v, ok := strings.CutPrefix(line, "Subject: "); ok {
+			subject = v
+		} else if v, ok := strings.CutPrefix(line, "Unattended-Turns: "); ok {
+			unattended, _ = strconv.Atoi(v)
+		}
+	}
+	var notes []string
+	if count, _ := strconv.Atoi(envelopeAttr(e.tag, "count")); count > 1 {
+		notes = append(notes, fmt.Sprintf("(+%d more)", count-1))
+	}
+	if unattended >= 2 {
+		notes = append(notes, fmt.Sprintf("unattended %d", unattended))
+	}
+	return from, subject, strings.Join(notes, ", ")
+}
+
 func (e agentEnvelope) renderWithIdentity(p RenderContext) string {
 	if e.isScheduler() {
 		return e.renderFlowNotice(p)
@@ -124,8 +130,18 @@ func (e agentEnvelope) renderWithIdentity(p RenderContext) string {
 		p.Width = 80
 	}
 	if e.kind == envelopeMessage && e.attributed && e.from != "" {
-		body := strings.Join(strings.Fields(e.text()), " ")
-		return renderAgentMessageLine("●", "From", e.from, body, p.Width, p.AgentIdentities, p.AgentColors, p.MemberColors) + "\n"
+		subject := e.subject
+		// Broker subjects include a sender label for the model. The row already
+		// identifies the sender, so omit that label when presenting the subject.
+		if rest, ok := strings.CutPrefix(subject, "From "); ok {
+			_, subject, _ = strings.Cut(rest, ": ")
+		} else if strings.HasPrefix(subject, "Message from ") {
+			subject = ""
+		}
+		if subject == "" {
+			subject = e.text()
+		}
+		return renderAgentMessageLine("●", "From", e.from, subject, p.Width, p.AgentIdentities, p.AgentColors, p.MemberColors) + "\n"
 	}
 	if e.kind == envelopeTask && e.attributed {
 		identity, found := p.AgentIdentities[e.taskID]
@@ -144,11 +160,15 @@ func (e agentEnvelope) renderWithIdentity(p RenderContext) string {
 // renderAgentEnvelope derives severity from structured terminal status, never
 // from a word such as "failed" in an agent's prose or task description.
 func (e agentEnvelope) render(width int, colors map[string]int) string {
-	summary := e.summary(width)
+	if e.kind == envelopeGroup {
+		if from, subject, note := e.groupMessageHeading(); from != "" {
+			return renderMemberLine("●", "From", from, subject, width, colors, note) + "\n"
+		}
+	}
 	if e.kind == envelopeTask && e.attributed {
 		return e.renderTaskNotice(width, e.description, "", backgroundIdentityColor(e.taskID))
 	}
-	return RenderAgentNotice(summary, width, colors)
+	return RenderAgentNotice(e.summary(width), width, colors)
 }
 
 func (e agentEnvelope) isScheduler() bool {

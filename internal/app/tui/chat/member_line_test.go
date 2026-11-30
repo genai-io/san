@@ -23,9 +23,9 @@ func TestBackgroundNoticeUsesAccentOnlyOnMarker(t *testing.T) {
 }
 
 func TestMemberLinesFitOneLineAndKeepTheNote(t *testing.T) {
-	body := strings.Repeat("字段名和单位都要对齐 ", 10) + " · waits for you"
+	subject := strings.Repeat("字段名和单位都要对齐 · ", 10)
 	for _, width := range []int{40, 49, 120} {
-		line := renderMemberLine("◆", "From", "api", body, width, nil)
+		line := renderMemberLine("◆", "From", "api", subject, width, nil, "waits for you")
 		if w := lipgloss.Width(line); w > width || strings.Contains(line, "\n") {
 			t.Errorf("width %d: line is %d wide or wraps: %q", width, w, xansi.Strip(line))
 		}

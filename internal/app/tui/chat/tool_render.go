@@ -1018,13 +1018,6 @@ func agentDescription(name, desc string) string {
 	return desc
 }
 
-// sendMessageParts extracts the recipient and a single-line subject for the call row.
-func sendMessageParts(input string) (to, subject string) {
-	var p struct{ To, Subject string }
-	_ = json.Unmarshal([]byte(input), &p)
-	return strings.TrimPrefix(strings.TrimSpace(p.To), "@"), strings.Join(strings.Fields(p.Subject), " ")
-}
-
 // memberPalette tells group members apart: "To @api" and "From @api" share
 // @api's colour, so one exchange reads as a thread.
 var memberPalette = []widgets.AdaptiveColor{
@@ -1048,32 +1041,50 @@ func memberColor(name string, colors map[string]int) widgets.AdaptiveColor {
 }
 
 // renderMemberLine draws one message to or from a group member as a single
-// line: the icon and @name in the member's colour, then the body cut to the
-// width, keeping a trailing " · note" whole.
-func renderMemberLine(icon, dir, name, body string, width int, colors map[string]int) string {
-	return renderIdentityMessageLine(icon, dir, "@"+name, body, width, memberColor(name, colors), toolCallStyle)
+// line, with the icon and @name in the member's colour.
+func renderMemberLine(icon, dir, name, subject string, width int, colors map[string]int, notes ...string) string {
+	return renderIdentityMessageLine(icon, dir, "@"+name, subject, width, memberColor(name, colors), notes...)
 }
 
-func renderIdentityMessageLine(icon, dir, name, body string, width int, tone widgets.AdaptiveColor, bodyStyle lipgloss.Style) string {
+func renderIdentityMessageLine(icon, dir, name, subject string, width int, tone widgets.AdaptiveColor, notes ...string) string {
 	if width <= 0 {
 		width = 80
 	}
 	color := lipgloss.NewStyle().Foreground(tone)
-	note := ""
-	if i := strings.LastIndex(body, " · "); i >= 0 {
-		body, note = body[:i], toolResultStyle.Render(body[i:])
-	}
 	leading := color.Render(icon+" ") + toolCallStyle.Render(dir+" ")
-	head := leading + color.Bold(true).Render(name)
-	headWidth := width - lipgloss.Width(note)
-	room := headWidth - lipgloss.Width(head) - 3 // colon, space, and one column of slack
-	if body == "" || room < 8 {
-		if note != "" && headWidth >= lipgloss.Width(leading)+2 {
-			return widgets.TruncateText(head, headWidth) + note
+	head := leading + color.Bold(true).Render(messagePreview(name))
+	subject = messagePreview(subject)
+	headWidth := width
+	detail := ""
+	for _, note := range notes {
+		if note == "" {
+			continue
 		}
-		return widgets.TruncateText(head+note, width)
+		minHead := lipgloss.Width(head)
+		var suffix string
+		if detail == "" {
+			// Keep the primary note even if the name needs shortening.
+			suffix = " · " + note
+			minHead = min(minHead, lipgloss.Width(leading)+2)
+		} else {
+			// A qualifier belongs to the same receipt. Drop it before hiding
+			// the recipient or leaving only a sliver of the subject.
+			suffix = " (" + note + ")"
+			if subject != "" {
+				minHead += 2 + min(8, lipgloss.Width(subject))
+			}
+		}
+		if headWidth-lipgloss.Width(suffix) < minHead {
+			break
+		}
+		detail += toolResultStyle.Render(suffix)
+		headWidth -= lipgloss.Width(suffix)
 	}
-	return head + toolCallStyle.Render(":") + bodyStyle.Render(" "+widgets.TruncateText(body, room)) + note
+	room := headWidth - lipgloss.Width(head) - 2 // colon and space
+	if subject == "" || room < 2 {
+		return widgets.TruncateText(head, headWidth) + detail
+	}
+	return head + toolCallStyle.Render(": "+widgets.TruncateText(subject, room)) + detail
 }
 
 func conciseAgentDescription(desc string) string {
