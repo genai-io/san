@@ -530,7 +530,7 @@ flowchart TB
 - **`Group`** is off by default and on while in a group, so joining starts from `/group join` (or `/tools`). It manages this session's membership: `join` / `leave` / `hold`, the same as the slash commands. Called only on the user's request, never a member's; every call needs confirmation.
 - **`kick` and `disband` are not in the tool**: they act on other sessions, and a single member message could talk the model into them, so only the user runs them, as slash commands.
 - While in a group, the **main agent** has SendMessage turned on; it goes back off on leaving (it is off by default).
-- `to` is a member's name; the body is wrapped in `<group-message>`; the call shows as `● To @web: <subject>` and arrives as `◆ From @api: <subject>`; without a subject, just `● To @web` / `◆ From @api`. Neither side cuts a line out of the body. The definition and every result are under "Everything the model sees".
+- `to` is a member's name; the body is wrapped in `<group-message>`. The sender sees `● To @web: <subject> · Queued`; when space permits, the receipt includes delivery context, as in `Queued (Recipient offline)`. `Queued` does not mean read or acknowledged. The recipient sees `● From @api: <subject>`. If there is no subject, neither side substitutes a line from the body. Expand the message in History to read the body. The model-facing results are listed under “Everything the model sees”.
 - **Subagents cannot message members.** Member addresses are open to the main
   agent only; a subagent that needs to reach one reports to the main agent,
   which decides whether to pass it on.

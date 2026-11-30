@@ -624,15 +624,17 @@ func renderSideExchange(circle, question, body string, width int) string {
 
 // RenderAgentNotice renders an unstructured notice without guessing its outcome.
 func RenderAgentNotice(content string, width int, colors map[string]int) string {
-	// A group member's message mirrors "To @api": "From @api: <subject>", or
-	// just "From @api" when it came without one; a " · note" may follow.
+	// Older textual notices may carry a group sender and a delivery note.
 	if rest, ok := strings.CutPrefix(content, "From @"); ok {
-		name, body, _ := strings.Cut(rest, ": ")
-		if n, note, ok := strings.Cut(name, " · "); ok {
-			name, body = n, " · "+note
+		name, subject, _ := strings.Cut(rest, ": ")
+		name, note, found := strings.Cut(name, " · ")
+		if !found {
+			if i := strings.LastIndex(subject, " · "); i >= 0 {
+				subject, note = subject[:i], subject[i+len(" · "):]
+			}
 		}
 		if name != "" && !strings.Contains(name, " ") {
-			return renderMemberLine("●", "From", name, body, width, colors) + "\n"
+			return renderMemberLine("●", "From", name, subject, width, colors, note) + "\n"
 		}
 	}
 	content = strings.Join(strings.Fields(content), " ")
@@ -812,6 +814,21 @@ func RenderToolCalls(params ToolCallsParams) string {
 		}
 		if resultData.statusInHeading {
 			// The file-change heading is already written; keep its diff below.
+		} else if message := parseSendMessage(tc); message.to != "" {
+			expanded := params.ToolCallsExpanded || resultData.Expanded
+			status, timing := sendMessageReceipt(resultData)
+			var notes []string
+			if hasResult && !expanded && resultData.Decision == nil && status != "" {
+				notes = []string{status, timing}
+			}
+			sb.WriteString(message.render(params, timing != "", notes...))
+			if len(notes) > 0 {
+				continue
+			}
+			if expanded {
+				sb.WriteString(message.renderInput(params.Width))
+				resultData.Expanded = true
+			}
 		} else if tool.IsAgentToolName(tc.Name) {
 			if sb.Len() > 0 && tc.Name != tool.ToolSendMessage {
 				sb.WriteString("\n")
@@ -862,20 +879,7 @@ func RenderToolCalls(params ToolCallsParams) string {
 			if (params.CompactAgentLabel || hasResult && !params.ToolCallsExpanded) && rowWidth > 0 {
 				label = widgets.TruncateText(label, max(1, rowWidth-widgets.ToolIconWidth))
 			}
-			if to, body := sendMessageParts(tc.Input); tc.Name == tool.ToolSendMessage && to != "" {
-				result := params.ResultMap[tc.ID]
-				// Only fold a plain broker receipt. Keep expanded results, errors,
-				// judge decisions, group delivery notes, and continuation details.
-				queued := hasResult && !params.ToolCallsExpanded && !result.Expanded && !result.IsError && result.Decision == nil &&
-					strings.HasPrefix(result.Content, toolresult.SendMessageQueuedPrefix)
-				if queued {
-					body += " · Queued"
-				}
-				sb.WriteString(renderAgentMessageLine("●", "To", to, body, params.Width, params.AgentIdentities, params.AgentColors, params.MemberColors) + "\n")
-				if queued {
-					continue
-				}
-			} else if hasResult {
+			if hasResult {
 				sb.WriteString(appendRowDetail(renderAgentHeading(label, rowWidth, "●", color)+"\n", detail))
 			} else {
 				// The live dot breathes off the frame counter; on the call a

@@ -110,6 +110,41 @@ func TestAGroupMessageSummarizesToItsSender(t *testing.T) {
 	}
 }
 
+func TestIncomingMessagesKeepSubjectSeparateFromBodyAndNotes(t *testing.T) {
+	for _, tc := range []struct{ name, content, heading string }{
+		{
+			"agent subject", `<agent-message from="worker-1" subject="From reviewer (task worker-1): API · schema">` + "Full findings\nMore details</agent-message>",
+			"● From reviewer: API · schema",
+		},
+		{
+			"agent without subject", `<agent-message from="worker-1" subject="Message from reviewer (task worker-1)">Full findings</agent-message>`,
+			"● From reviewer: Full findings",
+		},
+		{
+			"group with notes", "<group-message>\nFrom: @api\nSubject: API · schema\nUnattended-Turns: 2\n\nFull findings\nMore details\n</group-message>",
+			"● From @api: API · schema · unattended 2",
+		},
+		{
+			"group without subject", "<group-message>\nFrom: @api\n\nFull findings\n</group-message>",
+			"● From @api",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := RenderContext{
+				Width: 80, Messages: []core.ChatMessage{{Role: core.ChatUser, Content: tc.content}},
+				AgentIdentities: map[string]AgentDisplay{"worker-1": {ID: "worker-1", Name: "reviewer"}},
+			}
+			if got := strings.TrimSpace(stripANSI(RenderSingleMessage(ctx, 0))); got != tc.heading {
+				t.Fatalf("compact message = %q, want %q", got, tc.heading)
+			}
+			ctx.Messages[0].Expanded = true
+			if got := stripANSI(RenderSingleMessage(ctx, 0)); !strings.Contains(got, "┊ Full findings") {
+				t.Fatalf("expanded message lost the body: %q", got)
+			}
+		})
+	}
+}
+
 func TestGroupBatchSummaryKeepsMetadataForLongSubjects(t *testing.T) {
 	content := "<group-messages count=\"2\">\n<group-message>\nFrom: @api\nSubject: " + strings.Repeat("接口更新 ", 20) + "\nUnattended-Turns: 2\n\nfindings\n</group-message>\n</group-messages>"
 	for _, width := range []int{40, 80} {

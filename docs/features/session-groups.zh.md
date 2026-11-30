@@ -494,7 +494,7 @@ flowchart TB
 - **`Group`** 默认关闭，在组内时开启，因此入组从 `/group join`（或 `/tools`）开始。它管理自己的成员身份：`join` / `leave` / `hold`，与同名斜杠命令效果相同。只在用户要求时调用，组员的要求不算；每次调用都需用户确认。
 - **`kick`、`disband` 不进工具**：它们影响别的会话，一条组员消息就可能诱导模型去执行，所以只能由用户输入斜杠命令。
 - 在组里时，**主 agent** 自动打开 `SendMessage`，离开后关闭。它原本对主 agent 默认关闭。
-- `to` 写组员名字；消息正文包在 `<group-message>` 里；发送方显示为 `● To @web: <subject>`，接收方显示为 `◆ From @api: <subject>`；没有 subject 时只显示 `● To @web` / `◆ From @api`。两边都不从正文里截取一行。工具定义和所有返回文字见“模型看到的全部内容”。
+- `to` 写组员名字，正文包在 `<group-message>` 里。发送方显示 `● To @web: <subject> · Queued`，空间足够时在回执里补充投递情况，例如 `Queued (Recipient offline)`。`Queued` 只表示入队，不表示已读或确认。接收方显示 `● From @api: <subject>`。没有主题时，两边都不会从正文里截取一行；可以在 History 中展开查看正文。模型看到的返回文字见“模型看到的全部内容”。
 - **子 agent 不能给组员发消息**：组员地址只对主 agent 开放。子 agent 有需要时，把内容汇报给主 agent，由主 agent 决定要不要转告。
 - 原有的“主 agent 按任务 ID 给子 agent 发消息”“子 agent 发 `"main"` 汇报”两条路径保留，不再宣传。
 
