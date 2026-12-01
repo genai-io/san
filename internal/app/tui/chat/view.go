@@ -93,6 +93,7 @@ type RenderContext struct {
 	// Live waiting is rendered separately from the transcript.
 	suppressWaitingRow bool
 	compactLayout      bool
+	toolGaps           *int
 }
 
 type toolBlock struct {
@@ -418,6 +419,7 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		Width:              p.Width,
 		Interactive:        p.Interactive,
 		compactLayout:      p.compactLayout,
+		toolGaps:           p.toolGaps,
 	}))
 
 	return sb.String()
@@ -662,10 +664,13 @@ func RenderActiveBody(p RenderContext) string {
 
 // RenderActiveBodyWithin drops optional tool separators before the caller
 // clips content or switches to the height-constrained worker layout.
+// Committed history keeps the separators; only the bounded live tail drops them.
 func RenderActiveBodyWithin(p RenderContext, rows int) string {
+	var gaps int
+	p.toolGaps = &gaps
 	body := RenderActiveBody(p)
-	if strings.Count(body, "\n") >= rows && strings.Contains(body, "\n\n") {
-		p.compactLayout = true
+	if gaps > 0 && strings.Count(body, "\n") >= rows {
+		p.compactLayout, p.toolGaps = true, nil
 		return RenderActiveBody(p)
 	}
 	return body

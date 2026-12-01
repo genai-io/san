@@ -188,7 +188,8 @@ func (m *model) chatTailAbove(bottom string, params chat.RenderContext) string {
 	if available <= 0 {
 		return ""
 	}
-	section := m.renderChatSection(chat.RenderActiveBodyWithin(params, available))
+	lead := m.chatLead(true)
+	section := joinChatSection(lead, chat.RenderActiveBodyWithin(params, available-rowCount(lead)))
 	var content string
 	if m.handingOff() {
 		// The oldest row not yet in history stays on top until it scrolls off.
@@ -405,12 +406,18 @@ func hangComposerRows(view string) string {
 // renderChatSection assembles recent settled rows and active messages.
 // The caller limits its height with tailLines.
 func (m *model) renderChatSection(activeContent string) string {
+	return joinChatSection(m.chatLead(true), activeContent)
+}
+
+// chatLead is what the chat section draws above the live tail. Settled rows
+// are optional because flushVisibleOverflow hands them to history to make room.
+func (m *model) chatLead(settled bool) string {
 	var parts []string
 
 	if pending := m.pendingScrollbackView(); pending != "" {
 		parts = append(parts, pending)
 	}
-	if len(m.flush.visible) > 0 {
+	if settled && len(m.flush.visible) > 0 {
 		parts = append(parts, uv.Lines(wrapScrollbackLines(m.flush.visible, m.env.Width)).Render())
 	}
 
@@ -418,11 +425,14 @@ func (m *model) renderChatSection(activeContent string) string {
 		// Messages supply the blank row, matching the banner's settled rendering.
 		parts = append(parts, banner)
 	}
-
-	if activeContent != "" {
-		parts = append(parts, activeContent)
-	}
 	return strings.Join(parts, "\n")
+}
+
+func joinChatSection(lead, activeContent string) string {
+	if lead == "" || activeContent == "" {
+		return lead + activeContent
+	}
+	return lead + "\n" + activeContent
 }
 
 // Activity uses only the rows left by the composer or docked modal.

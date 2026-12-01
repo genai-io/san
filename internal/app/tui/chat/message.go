@@ -703,6 +703,8 @@ type ToolCallsParams struct {
 	CompactAgentLabel bool
 	Interactive       bool
 	compactLayout     bool
+	// toolGaps counts the separators compactLayout would drop.
+	toolGaps *int
 }
 
 // expandHints reports whether "(ctrl+o to expand)" affordances belong on this
@@ -790,6 +792,9 @@ func RenderToolCalls(params ToolCallsParams) string {
 		}
 		if needsSeparator && !params.compactLayout {
 			sb.WriteByte('\n')
+			if params.toolGaps != nil {
+				*params.toolGaps++
+			}
 		}
 		text := block.String()
 		sb.WriteString(text)

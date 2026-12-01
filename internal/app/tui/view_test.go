@@ -942,3 +942,19 @@ func TestTailLines(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveToolGapYieldsToSettledRows(t *testing.T) {
+	m := fixedComposerModel(80, 24)
+	calls := []core.ToolCall{
+		{ID: "first", Name: "Bash", Input: `{"command":"printf first"}`},
+		{ID: "next", Name: "Bash", Input: `{"command":"pwd"}`},
+	}
+	m.conv.Messages = []core.ChatMessage{{Role: core.ChatAssistant, ToolCalls: calls}}
+	m.flush.visible = scrollbackPhysicalLines("SETTLED_ROW", 0)
+	// The body alone fits; with the settled row above it, only the gap can go.
+	rows := rowCount(chat.RenderActiveBody(m.messageRenderParams()))
+	out := ansi.Strip(m.chatTailAbove(strings.Repeat("\n", m.env.Height-rows), m.messageRenderParams()))
+	if !strings.Contains(out, "SETTLED_ROW") || !strings.Contains(out, "printf first") || !strings.Contains(out, "(pwd)") {
+		t.Fatalf("settled row clipped instead of the tool gap:\n%s", out)
+	}
+}

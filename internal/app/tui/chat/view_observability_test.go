@@ -72,8 +72,8 @@ func TestLiveToolStartsBelowAgentActivity(t *testing.T) {
 		t.Fatalf("want a blank row after Agent activity, not inside the shell block: %q", view)
 	}
 
-	compact, active := RenderActiveWorkers(p, 6)
-	if compact = ansi.Strip(compact); !active || strings.Contains(compact, "\n\n") || !strings.Contains(compact, "Read(Makefile)") || !strings.Contains(compact, "git diff") {
+	compact := ansi.Strip(RenderActiveBodyWithin(p, strings.Count(view, "\n")))
+	if !strings.Contains(compact, "Read(Makefile)\n") || strings.Contains(compact, "Read(Makefile)\n\n") || !strings.Contains(compact, "git diff") {
 		t.Fatalf("tight layout should keep activity and command without a blank row: %q", compact)
 	}
 }
