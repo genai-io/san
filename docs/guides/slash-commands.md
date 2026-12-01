@@ -10,7 +10,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/models` | Select model and manage provider connections |
 | `/persona` | Switch the active persona (alias: `/identity`) |
 | `/clear` | Clear chat history |
-| `/fork` | Fork the current session |
+| `/fork` | Fork the current conversation; running background tasks stay in the original session |
 | `/resume` | Resume a previous session |
 | `/history` | Browse session history and expand tool results |
 | `/help` | Show available commands |

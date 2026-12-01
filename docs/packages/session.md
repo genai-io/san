@@ -162,10 +162,12 @@ Before returning a writer, both reopen the published log and verify its tail
 against the last staged commit.
 
 `Fork` copies a validated event prefix into an independent session, retaining
-native message IDs, provenance and unfinished operations. It changes creation
-identity, clears parent/group links, verifies referenced request blobs and copies
-named display assets. A fork is not a child; children have their own creation
-parent link. Deleting the source does not invalidate the fork.
+native message IDs, provenance and unfinished operation records. It changes
+creation identity, clears parent/group links, verifies referenced request blobs
+and copies named display assets. Live background tasks stay with the source.
+A trailing state update hides their unfinished tracker entries in the fork,
+reserving the tracker IDs while keeping plan items and settled outcomes. Deleting
+the source does not invalidate the fork.
 
 `SetAttrs` uses short metadata coordination rather than the writer lease.
 `Delete` requires a closed, unpinned session and atomically moves its whole

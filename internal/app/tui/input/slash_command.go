@@ -424,7 +424,7 @@ func (c *SlashCommandController) handleForkCommand(_ context.Context, _ string) 
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to fork session: %w", err)
 	}
-	return fmt.Sprintf("Forked conversation. You are now in the fork.\nTo resume the original: san -r %s", originalID), nil, nil
+	return fmt.Sprintf("Forked conversation. Background tasks are not copied.\nUse /resume to switch back to %s.", originalID), nil, nil
 }
 
 func (c *SlashCommandController) handleResumeCommand(_ context.Context, _ string) (string, tea.Cmd, error) {
