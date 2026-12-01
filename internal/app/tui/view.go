@@ -397,33 +397,31 @@ func hangComposerRows(view string) string {
 }
 
 type transcriptLayout struct {
-	pendingPrint string
-	settledRows  []uv.Line
-	welcome      string
-	live         string
-	overflowRows int
+	pending, welcome, active string
+	settled                  []uv.Line
+	overflow                 int // number of settled rows to move to scrollback
 }
 
 func (l transcriptLayout) render() string {
-	return composeTranscript(l.pendingPrint, l.settledRows, l.welcome, l.live)
+	return composeTranscript(l.pending, l.settled, l.welcome, l.active)
 }
 
 // layoutTranscript shares the viewport budget between rendering and scrollback.
 // Pending scrollback and the welcome banner are not eligible for eviction.
-func (m *model) layoutTranscript(params chat.RenderContext, availableRows int, settledRows []uv.Line) transcriptLayout {
-	pendingPrint, welcome := m.pendingScrollbackView(), m.liveWelcome()
+func (m *model) layoutTranscript(params chat.RenderContext, available int, settled []uv.Line) transcriptLayout {
+	pending, welcome := m.pendingScrollbackView(), m.liveWelcome()
 	welcomeRows := rowCount(welcome)
-	liveRows := availableRows - rowCount(pendingPrint) - welcomeRows - len(settledRows)
-	live, gapsRemoved := chat.FitActiveBody(params, liveRows)
+	room := available - rowCount(pending) - welcomeRows - len(settled)
+	active, gapsRemoved := chat.FitActiveBody(params, room)
 	// The pending print is transient; charging it to settled rows would queue
 	// another print merely because the first one has not landed yet.
-	keepRows := availableRows - welcomeRows - rowCount(live)
+	keep := available - welcomeRows - rowCount(active)
 	if !gapsRemoved {
 		// Preserve the ordinary handoff margin unless tool gaps freed space.
-		keepRows--
+		keep--
 	}
-	overflowRows := max(0, len(settledRows)-max(0, keepRows))
-	return transcriptLayout{pendingPrint: pendingPrint, welcome: welcome, live: live, settledRows: settledRows, overflowRows: overflowRows}
+	overflow := max(0, len(settled)-max(0, keep))
+	return transcriptLayout{pending: pending, welcome: welcome, active: active, settled: settled, overflow: overflow}
 }
 
 func (m *model) renderChatSection(active string) string {

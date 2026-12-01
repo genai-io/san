@@ -325,13 +325,13 @@ func (m *model) flushVisibleOverflow() tea.Cmd {
 		return nil
 	}
 	bottom, params := m.frameBottom()
-	settledRows := wrapScrollbackLines(m.flush.visible, m.env.Width)
-	overflowRows := m.layoutTranscript(params, m.transcriptRows(bottom), settledRows).overflowRows
-	if overflowRows == 0 {
+	settled := wrapScrollbackLines(m.flush.visible, m.env.Width)
+	overflow := m.layoutTranscript(params, m.transcriptRows(bottom), settled).overflow
+	if overflow == 0 {
 		return nil
 	}
-	m.flush.dropVisibleRows(settledRows[:overflowRows])
-	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: settledRows[:overflowRows], width: m.env.Width})
+	m.flush.dropVisibleRows(settled[:overflow])
+	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: settled[:overflow], width: m.env.Width})
 }
 
 // dropVisibleRows takes rows, the leading wrapped rows of visible, off it.
