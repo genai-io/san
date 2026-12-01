@@ -662,18 +662,17 @@ func RenderActiveBody(p RenderContext) string {
 	return strings.TrimRight(renderActiveMessageRange(p), "\n")
 }
 
-// RenderActiveBodyWithin drops optional tool separators before the caller
-// clips content or switches to the height-constrained worker layout.
-// Committed history keeps the separators; only the bounded live tail drops them.
-func RenderActiveBodyWithin(p RenderContext, rows int) string {
+// FitActiveBody drops optional tool separators before the caller clips content.
+// The second result reports whether the compact layout reclaimed any rows.
+func FitActiveBody(p RenderContext, rows int) (string, bool) {
 	var gaps int
 	p.toolGaps = &gaps
 	body := RenderActiveBody(p)
 	if gaps > 0 && strings.Count(body, "\n") >= rows {
 		p.compactLayout, p.toolGaps = true, nil
-		return RenderActiveBody(p)
+		return RenderActiveBody(p), true
 	}
-	return body
+	return body, false
 }
 
 // WaitPriority determines whether other indicators can replace a foreground wait.

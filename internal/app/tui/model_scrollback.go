@@ -325,9 +325,8 @@ func (m *model) flushVisibleOverflow() tea.Cmd {
 		return nil
 	}
 	bottom, params := m.frameBottom()
-	keep := max(0, m.env.Height-rowCount(bottom)-rowCount(chat.RenderActiveBodyWithin(params, m.chatRows(bottom)-rowCount(m.chatLead(false)))))
 	rows := wrapScrollbackLines(m.flush.visible, m.env.Width)
-	overflow := len(rows) - keep
+	overflow := m.layoutTranscript(params, m.chatRows(bottom), rows).overflow
 	if overflow <= 0 {
 		return nil
 	}
@@ -515,9 +514,8 @@ func (m *model) frameBottom() (string, chat.RenderContext) {
 	trackerView, history := m.renderTrackerList()
 	params := m.messageRenderParams()
 	if ov, active := m.activeOverlay(); active && isDockedModal(ov) {
-		bottom := "\n\n" + ov.Render()
 		params.DockedModalActive = true
-		return m.renderChatIndicators(trackerView, bottom) + bottom, params
+		return m.renderDockedBottom(ov, "", trackerView), params
 	}
 	bottom, _ := m.renderNormalBottom("", trackerView, history)
 	return bottom, params

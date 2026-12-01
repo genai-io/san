@@ -97,20 +97,19 @@ func (m *model) viewString() (string, *tea.Cursor) {
 // screen, which is worse than showing no text at all.
 func (m *model) renderDockedModalView(ov overlayPanel, separator, trackerView string) string {
 	m.resizeApprovalPanel()
+	bottom := m.renderDockedBottom(ov, separator, trackerView)
+	params := m.messageRenderParams()
+	params.DockedModalActive = true
+	return m.renderTranscriptViewport(bottom, params) + bottom
+}
+
+func (m *model) renderDockedBottom(ov overlayPanel, separator, trackerView string) string {
 	modal := "\n" + separator + "\n"
 	if context := m.userPromptQueueContext(); context != "" {
 		modal += context + "\n"
 	}
 	modal += ov.Render()
-
-	params := m.messageRenderParams()
-	// Only this branch renders under a modal, so it is the one place that knows
-	// the turn is parked on an answer — everything animated holds still.
-	params.DockedModalActive = true
-
-	indicators := m.renderChatIndicators(trackerView, modal)
-	bottom := indicators + modal
-	return m.chatTailAbove(bottom, params) + bottom
+	return m.renderChatIndicators(trackerView, modal) + modal
 }
 
 // isDockedModal reports whether the active overlay docks above the input area
@@ -133,7 +132,7 @@ func isDockedModal(ov overlayPanel) bool {
 // Padding the unused space keeps the composer at the bottom as content changes.
 func (m *model) renderNormalView(separator, trackerView, history string) (string, *tea.Cursor) {
 	bottom, inputRow := m.renderNormalBottom(separator, trackerView, history)
-	chatSection := m.chatTailAbove(bottom, m.messageRenderParams())
+	chatSection := m.renderTranscriptViewport(bottom, m.messageRenderParams())
 	if chatSection == "" && rowCount(bottom) > m.env.Height && strings.HasPrefix(bottom, "\n") {
 		bottom = strings.TrimPrefix(bottom, "\n")
 		inputRow--
@@ -175,21 +174,15 @@ func (m *model) renderNormalBottom(separator, trackerView, history string) (stri
 	return above + separator + footer.after, strings.Count(above, "\n") + 1
 }
 
-// chatTailAbove renders the live chat tail to fill the rows the bottom-anchored
-// block leaves free — the footer in the normal layout, the modal in the docked
-// one. Both layouts anchor to the bottom of the screen, so this is the single
-// place the height budget is decided: the tail is capped to what is left, and
-// its earliest lines are the ones that scroll off.
-func (m *model) chatTailAbove(bottom string, params chat.RenderContext) string {
-	// A non-positive budget means the bottom block is taller than the screen on
-	// its own. tailLines would drop the tail anyway; bailing here skips the
-	// render that produced it, which is the whole cost on a short terminal.
+// renderTranscriptViewport renders the transcript in the rows left by the composer or
+// docked prompt. layoutTranscript decides which rows fit before clipping.
+func (m *model) renderTranscriptViewport(bottom string, params chat.RenderContext) string {
 	available := m.chatRows(bottom)
 	if available <= 0 {
 		return ""
 	}
-	lead := m.chatLead(true)
-	section := joinChatSection(lead, chat.RenderActiveBodyWithin(params, available-rowCount(lead)))
+	settled := wrapScrollbackLines(m.flush.visible, m.env.Width)
+	section := m.layoutTranscript(params, available, settled).render()
 	var content string
 	if m.handingOff() {
 		// The oldest row not yet in history stays on top until it scrolls off.
@@ -403,36 +396,53 @@ func hangComposerRows(view string) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderChatSection assembles recent settled rows and active messages.
-// The caller limits its height with tailLines.
-func (m *model) renderChatSection(activeContent string) string {
-	return joinChatSection(m.chatLead(true), activeContent)
+type transcriptLayout struct {
+	pending, welcome, active string
+	settled                  []uv.Line
+	overflow                 int
 }
 
-// chatLead is what the chat section draws above the live tail. Settled rows
-// are optional because flushVisibleOverflow hands them to history to make room.
-func (m *model) chatLead(settled bool) string {
-	var parts []string
+func (l transcriptLayout) render() string {
+	return composeTranscript(l.pending, l.settled, l.welcome, l.active)
+}
 
-	if pending := m.pendingScrollbackView(); pending != "" {
+// layoutTranscript shares the viewport budget between rendering and scrollback.
+// Pending scrollback and the welcome banner are not eligible for eviction.
+func (m *model) layoutTranscript(params chat.RenderContext, available int, settled []uv.Line) transcriptLayout {
+	pending, welcome := m.pendingScrollbackView(), m.liveWelcome()
+	welcomeRows := rowCount(welcome)
+	active, compact := chat.FitActiveBody(params, available-rowCount(pending)-welcomeRows-len(settled))
+	// The pending print is transient; charging it to settled rows would queue
+	// another print merely because the first one has not landed yet.
+	keep := available - welcomeRows - rowCount(active)
+	if !compact {
+		// Preserve the handoff margin of the ordinary scrollback layout. Do not
+		// spend a reclaimed tool gap on the margin instead of transcript content.
+		keep--
+	}
+	overflow := max(0, len(settled)-max(0, keep))
+	return transcriptLayout{pending: pending, welcome: welcome, active: active, settled: settled, overflow: overflow}
+}
+
+func (m *model) renderChatSection(active string) string {
+	return composeTranscript(m.pendingScrollbackView(), wrapScrollbackLines(m.flush.visible, m.env.Width), m.liveWelcome(), active)
+}
+
+func composeTranscript(pending string, settled []uv.Line, welcome, active string) string {
+	var parts []string
+	if pending != "" {
 		parts = append(parts, pending)
 	}
-	if settled && len(m.flush.visible) > 0 {
-		parts = append(parts, uv.Lines(wrapScrollbackLines(m.flush.visible, m.env.Width)).Render())
+	if len(settled) > 0 {
+		parts = append(parts, uv.Lines(settled).Render())
 	}
-
-	if banner := m.liveWelcome(); banner != "" {
-		// Messages supply the blank row, matching the banner's settled rendering.
-		parts = append(parts, banner)
+	if welcome != "" {
+		parts = append(parts, welcome)
+	}
+	if active != "" {
+		parts = append(parts, active)
 	}
 	return strings.Join(parts, "\n")
-}
-
-func joinChatSection(lead, activeContent string) string {
-	if lead == "" || activeContent == "" {
-		return lead + activeContent
-	}
-	return lead + "\n" + activeContent
 }
 
 // Activity uses only the rows left by the composer or docked modal.

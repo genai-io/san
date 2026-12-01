@@ -951,10 +951,20 @@ func TestLiveToolGapYieldsToSettledRows(t *testing.T) {
 	}
 	m.conv.Messages = []core.ChatMessage{{Role: core.ChatAssistant, ToolCalls: calls}}
 	m.flush.visible = scrollbackPhysicalLines("SETTLED_ROW", 0)
-	// The body alone fits; with the settled row above it, only the gap can go.
-	rows := rowCount(chat.RenderActiveBody(m.messageRenderParams()))
-	out := ansi.Strip(m.chatTailAbove(strings.Repeat("\n", m.env.Height-rows), m.messageRenderParams()))
+	bottom, params := m.frameBottom()
+	m.env.Height -= m.chatRows(bottom) - rowCount(chat.RenderActiveBody(params))
+	bottom, params = m.frameBottom()
+	if cmd := m.flushVisibleOverflow(); cmd != nil || len(m.flush.visible) != 1 || len(m.flush.pendingPrints) != 0 {
+		t.Fatal("settled row should remain visible once the tool gap is removed")
+	}
+	out := ansi.Strip(m.renderTranscriptViewport(bottom, params))
 	if !strings.Contains(out, "SETTLED_ROW") || !strings.Contains(out, "printf first") || !strings.Contains(out, "(pwd)") {
 		t.Fatalf("settled row clipped instead of the tool gap:\n%s", out)
+	}
+
+	m.env.Height--
+	m.flushVisibleOverflow()
+	if len(m.flush.visible) != 0 || len(m.flush.pendingPrints) != 1 {
+		t.Fatal("settled row should enter scrollback once the compact transcript cannot fit")
 	}
 }

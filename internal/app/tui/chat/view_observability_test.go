@@ -72,9 +72,10 @@ func TestLiveToolStartsBelowAgentActivity(t *testing.T) {
 		t.Fatalf("want a blank row after Agent activity, not inside the shell block: %q", view)
 	}
 
-	compact := ansi.Strip(RenderActiveBodyWithin(p, strings.Count(view, "\n")))
-	if !strings.Contains(compact, "Read(Makefile)\n") || strings.Contains(compact, "Read(Makefile)\n\n") || !strings.Contains(compact, "git diff") {
-		t.Fatalf("tight layout should keep activity and command without a blank row: %q", compact)
+	body, compact := FitActiveBody(p, strings.Count(view, "\n"))
+	body = ansi.Strip(body)
+	if !compact || !strings.Contains(body, "Read(Makefile)\n") || strings.Contains(body, "Read(Makefile)\n\n") || !strings.Contains(body, "git diff") {
+		t.Fatalf("tight layout should keep activity and command without a blank row: %q", body)
 	}
 }
 
@@ -122,11 +123,12 @@ func TestShortLiveViewDropsToolGapBeforeContent(t *testing.T) {
 	p := RenderContext{Width: 80, Messages: []core.ChatMessage{{Role: core.ChatAssistant, ToolCalls: calls}}}
 	full := RenderActiveBody(p)
 	rows := strings.Count(full, "\n") + 1
-	if got := RenderActiveBodyWithin(p, rows); got != full {
+	if got, compact := FitActiveBody(p, rows); compact || got != full {
 		t.Fatalf("layout changed even though all rows fit: %q", got)
 	}
-	tight := ansi.Strip(RenderActiveBodyWithin(p, rows-1))
-	if strings.Count(tight, "\n") != rows-2 || !strings.Contains(tight, "printf first") || !strings.Contains(tight, "printf last") || !strings.Contains(tight, "(pwd)") {
+	body, compact := FitActiveBody(p, rows-1)
+	tight := ansi.Strip(body)
+	if !compact || strings.Count(tight, "\n") != rows-2 || !strings.Contains(tight, "printf first") || !strings.Contains(tight, "printf last") || !strings.Contains(tight, "(pwd)") {
 		t.Fatalf("tight layout should drop only the separator: %q", tight)
 	}
 	if strings.Count(ansi.Strip(full), "\n\n") != strings.Count(tight, "\n\n")+1 {
