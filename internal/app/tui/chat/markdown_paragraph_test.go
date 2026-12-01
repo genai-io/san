@@ -138,7 +138,7 @@ func TestMDRendererCJKParagraphLeavesOtherBlocksNative(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := trimStyledBlankLines(native)
+			want := trimLinePadding(trimStyledBlankLines(native))
 			if !strings.Contains(out, want) {
 				t.Fatalf("block changed:\nwant %q\ngot %q", want, out)
 			}
@@ -299,5 +299,13 @@ func TestMDRendererCJKReferenceParagraphStaysNative(t *testing.T) {
 	}
 	if got != want {
 		t.Fatal("reference definitions must remain with their paragraph")
+	}
+}
+
+func TestHasParagraphCJKMatchesRuneScan(t *testing.T) {
+	for _, s := range []string{"", "plain ascii", "naïve café", "emoji 🚀", "中文", "mixed 日本語 text", "한국어", "ｆｕｌｌ", "tab\tand\nlines"} {
+		if got, want := hasParagraphCJK(s), strings.ContainsFunc(s, paragraphCJK); got != want {
+			t.Errorf("hasParagraphCJK(%q) = %v, want %v", s, got, want)
+		}
 	}
 }

@@ -409,6 +409,7 @@ func (l transcriptLayout) render() string {
 // layoutTranscript shares the viewport budget between rendering and scrollback.
 // Pending scrollback and the welcome banner are not eligible for eviction.
 func (m *model) layoutTranscript(params chat.RenderContext, available int, settled []uv.Line) transcriptLayout {
+	params.ViewportRows = available
 	pending, welcome := m.pendingScrollbackView(), m.liveWelcome()
 	welcomeRows := rowCount(welcome)
 	room := available - rowCount(pending) - welcomeRows - len(settled)

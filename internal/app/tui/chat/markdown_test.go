@@ -681,3 +681,31 @@ func TestRenderKeepsOneBlankRowBetweenBlocks(t *testing.T) {
 		prevBlank = blank
 	}
 }
+
+func TestMDRendererDropsInvisibleRowPadding(t *testing.T) {
+	r := NewMDRenderer(80)
+	out, err := r.Render("- first item\n- second item\n\n```go\nfunc main() {}\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if plain := stripANSI(line); plain != strings.TrimRight(plain, " ") {
+			t.Fatalf("row keeps padding: %q", line)
+		}
+	}
+	if plain := stripANSI(out); !strings.Contains(plain, "second item") || !strings.Contains(plain, "func main() {}") {
+		t.Fatalf("trimming removed text: %q", plain)
+	}
+
+	for _, tc := range []struct{ in, want string }{
+		{"\x1b[31mitem\x1b[m\x1b[31m \x1b[m", "\x1b[31mitem\x1b[m"},
+		{"\x1b[38;5;241m// note\x1b[0m\x1b[38;2;1;2;3m \x1b[m", "\x1b[38;5;241m// note\x1b[m"},
+		{"code\x1b[48;5;236m  \x1b[m", "code\x1b[48;5;236m  \x1b[m"},
+		{"link\x1b[4m \x1b[m", "link\x1b[4m \x1b[m"},
+		{"\x1b[31m   \x1b[m", ""},
+	} {
+		if got := trimRowPadding(tc.in); got != tc.want {
+			t.Errorf("trimRowPadding(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

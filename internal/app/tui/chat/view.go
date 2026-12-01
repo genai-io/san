@@ -61,6 +61,9 @@ type RenderContext struct {
 	BashPreviewLines int
 	// AgentPreviewLines bounds the Agent activity and result preview.
 	AgentPreviewLines int
+	// ViewportRows bounds streaming text to the rows that can reach the screen.
+	// Zero lays out all of it.
+	ViewportRows int
 
 	// ── Per-tick UI state ───────────────────────────────────────
 	SpinnerView  string
@@ -370,6 +373,7 @@ func renderAssistantWithTools(p RenderContext, msg core.ChatMessage, idx int, is
 		ThinkingDuration:     msg.ThinkingDuration,
 		WaitStartedAt:        p.StreamStartedAt,
 		hideInlineWait:       p.Inferring || p.hideInlineWait,
+		ViewportRows:         p.ViewportRows,
 	}
 	base := RenderAssistantMessage(params)
 
@@ -660,20 +664,27 @@ func RenderActiveBody(p RenderContext) string {
 	return strings.TrimRight(renderActiveMessageRange(p), "\n")
 }
 
-// FitActiveBody drops optional tool separators before the caller clips content.
-// The second result reports whether tool gaps were omitted.
+// FitActiveBody drops tool separators, earliest first, until the body fits in
+// rows. Each extra row costs one separator, so the rows move like a scroll
+// instead of every separator vanishing at once. The second result reports
+// whether any separator was dropped.
 func FitActiveBody(p RenderContext, rows int) (string, bool) {
-	var hasToolGap bool
+	gaps := 0
 	p.allowToolGap = func() bool {
-		hasToolGap = true
+		gaps++
 		return true
 	}
 	body := RenderActiveBody(p)
-	if hasToolGap && strings.Count(body, "\n") >= rows {
-		p.allowToolGap = func() bool { return false }
-		return RenderActiveBody(p), true
+	drop := min(gaps, strings.Count(body, "\n")+1-rows)
+	if drop <= 0 {
+		return body, false
 	}
-	return body, false
+	seen := 0
+	p.allowToolGap = func() bool {
+		seen++
+		return seen > drop
+	}
+	return RenderActiveBody(p), true
 }
 
 // WaitPriority determines whether other indicators can replace a foreground wait.

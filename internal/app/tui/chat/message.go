@@ -227,6 +227,9 @@ type AssistantParams struct {
 	ThinkingCommittedLen int
 	BulletEmitted        bool
 	ThinkingEmitted      bool
+
+	// ViewportRows bounds the plain streaming tail; zero lays out all of it.
+	ViewportRows int
 }
 
 // InterruptedMarker is the literal suffix MarkStreamInterrupted appends to an
@@ -333,6 +336,35 @@ func mutedThinkingBody(thinking string, width int, md *MDRenderer) string {
 	return strings.Join(lines, "\n")
 }
 
+// streamsPlainText reports whether the content is the live tail drawn as
+// plain wrapped text rather than markdown.
+func (p AssistantParams) streamsPlainText() bool {
+	return p.StreamActive && p.IsLast && len(p.ToolCalls) == 0
+}
+
+// streamTail returns the plain streaming text that can reach the viewport and
+// whether earlier lines were cut. Each source line takes at least one row, so
+// one line more than the viewport keeps the visible rows and the overflow.
+func (p AssistantParams) streamTail() (string, bool) {
+	if !p.streamsPlainText() || p.ViewportRows <= 0 {
+		return p.Content, false
+	}
+	return lastLines(p.Content, p.ViewportRows+1)
+}
+
+// lastLines returns the final n lines of s and whether earlier lines were cut.
+func lastLines(s string, n int) (string, bool) {
+	end := len(s)
+	for range n {
+		i := strings.LastIndexByte(s[:end], '\n')
+		if i < 0 {
+			return s, false
+		}
+		end = i
+	}
+	return s[end+1:], true
+}
+
 // sliceFrom returns the portion of s past the first n bytes — the not-yet-
 // committed remainder of a streaming field. n out of range collapses to the
 // natural answer (whole string for n<=0, empty once n has caught up to len).
@@ -383,10 +415,6 @@ func RenderAssistantMessage(params AssistantParams) string {
 	params.Thinking = sliceFrom(params.Thinking, params.ThinkingCommittedLen)
 	params.Content = sliceFrom(params.Content, params.ContentCommittedLen)
 
-	// The first content of a turn leads with "● "; once a block has been
-	// committed the bullet is spent and the remainder aligns under a gutter.
-	aiIcon := contentGutter(!params.BulletEmitted)
-
 	interrupted := false
 	switch {
 	case strings.HasSuffix(params.Content, " "+InterruptedMarker):
@@ -414,6 +442,10 @@ func RenderAssistantMessage(params AssistantParams) string {
 	if row := params.waitingRow(); row != "" {
 		sb.WriteString(row + "\n")
 	} else if content := formatAssistantContent(params); content != "" {
+		// The first content of a turn leads with "● "; once a block has been
+		// committed the bullet is spent and the remainder aligns under a gutter.
+		_, cut := params.streamTail()
+		aiIcon := contentGutter(!params.BulletEmitted && !cut)
 		sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, aiIcon, content) + "\n")
 	}
 
@@ -427,8 +459,13 @@ func RenderAssistantMessage(params AssistantParams) string {
 // renderStreamingText keeps live CJK text on the same Unicode line boundaries
 // as settled paragraphs. Expand tabs before measuring their display width.
 func renderStreamingText(content string, width int) string {
+	return wrapStreamingText(content, width, hasParagraphCJK(content))
+}
+
+// wrapStreamingText uses paragraph line breaking when unicodeWrap is set.
+func wrapStreamingText(content string, width int, unicodeWrap bool) string {
 	style := lipgloss.NewStyle()
-	if strings.ContainsFunc(content, paragraphCJK) {
+	if unicodeWrap {
 		content = wrapParagraph(style.Render(content), width)
 	}
 	return style.Width(width).Render(content)
@@ -436,7 +473,7 @@ func renderStreamingText(content string, width int) string {
 
 // formatAssistantContent formats the assistant message content based on streaming state.
 func formatAssistantContent(params AssistantParams) string {
-	if params.StreamActive && params.IsLast && len(params.ToolCalls) == 0 {
+	if params.streamsPlainText() {
 		if params.Content == "" {
 			if params.hideInlineWait {
 				// The independent inference status already owns the placeholder.
@@ -449,7 +486,10 @@ func formatAssistantContent(params AssistantParams) string {
 		// Plain-wrap the streaming tail so its \n-line count matches the height
 		// calc; reserve streamWrapReserve cols (gutter + last-column slack).
 		wrapWidth := max(params.Width-streamWrapReserve, minWrapWidth)
-		return renderStreamingText(params.Content, wrapWidth)
+		// The full text picks the line breaking, so a cut cannot reflow the
+		// rows that stay visible.
+		tail, _ := params.streamTail()
+		return wrapStreamingText(tail, wrapWidth, hasParagraphCJK(params.Content))
 	}
 
 	if params.Content == "" {

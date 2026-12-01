@@ -195,7 +195,7 @@ func (r *MDRenderer) Render(content string) (string, error) {
 	if len(parts) > 1 {
 		result = collapseBlankLines(result)
 	}
-	out := strings.Trim(result, "\n")
+	out := strings.Trim(trimLinePadding(result), "\n")
 	if len(r.cache) >= mdCacheMax {
 		clear(r.cache)
 	}
@@ -326,7 +326,7 @@ func leadingSpaces(line string) int {
 // ASCII-only wrap can't break, and the only reason we render a block ourselves.
 func containsCJK(lines []string) bool {
 	for _, line := range lines {
-		if strings.ContainsFunc(line, paragraphCJK) {
+		if hasParagraphCJK(line) {
 			return true
 		}
 	}
@@ -589,7 +589,7 @@ func (r *MDRenderer) renderList(content string) string {
 		contentWidth := max(r.width-len(indent)-markerWidth, minWrapWidth/2)
 		styled := renderInlineMarkdown(itemText)
 		var flowed string
-		if strings.ContainsFunc(xansi.Strip(styled), paragraphCJK) {
+		if hasParagraphCJK(xansi.Strip(styled)) {
 			flowed = wrapParagraph(styled, contentWidth)
 		} else {
 			flowed = xansi.Wrap(styled, contentWidth, " ,.;-+|")
@@ -856,6 +856,91 @@ func isBlankRow(line string) bool {
 		line = xansi.Strip(line)
 	}
 	return strings.TrimSpace(line) == ""
+}
+
+// trimLinePadding drops the spaces glamour pads every row to its wrap width.
+// Each space carries its own style codes, so the padding would otherwise make
+// up most of the output that every frame lays out and scrollback stores.
+func trimLinePadding(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = trimRowPadding(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// trimRowPadding removes trailing spaces, and the style codes among them, while
+// the active style draws nothing on a space. It closes any style left open.
+func trimRowPadding(line string) string {
+	cut, hasSpace, visible := -1, false, false
+	for i := 0; i < len(line); {
+		if line[i] == ' ' {
+			if visible {
+				cut, hasSpace = -1, false
+			} else if cut < 0 {
+				cut = i
+			}
+			hasSpace = hasSpace || !visible
+			i++
+			continue
+		}
+		if params, n := sgrAt(line[i:]); n > 0 {
+			switch {
+			case params == "" || params == "0":
+				visible = false
+			case !invisibleOnSpace(params):
+				visible = true
+			}
+			if cut < 0 {
+				cut = i
+			}
+			i += n
+			continue
+		}
+		cut, hasSpace = -1, false
+		i++
+	}
+	if cut < 0 || !hasSpace {
+		return line
+	}
+	if strings.IndexByte(line[cut:], '\x1b') >= 0 && cut > 0 {
+		return line[:cut] + "\x1b[m"
+	}
+	return line[:cut]
+}
+
+// sgrAt returns the parameters and length of the SGR sequence starting s.
+func sgrAt(s string) (string, int) {
+	if !strings.HasPrefix(s, "\x1b[") {
+		return "", 0
+	}
+	end := strings.IndexFunc(s[2:], func(r rune) bool { return r < '0' || r > ';' })
+	if end < 0 || s[2+end] != 'm' {
+		return "", 0
+	}
+	return s[2 : 2+end], end + 3
+}
+
+// invisibleOnSpace reports whether SGR parameters only set foreground color,
+// weight or slant. Backgrounds, underlines and inverse video show on a space.
+func invisibleOnSpace(params string) bool {
+	if strings.Trim(params, "0123456789;") != "" {
+		return false
+	}
+	codes := strings.Split(params, ";")
+	for i := 0; i < len(codes); i++ {
+		code, _ := strconv.Atoi(codes[i])
+		switch {
+		case code == 38 && i+1 < len(codes) && codes[i+1] == "5":
+			i += 2
+		case code == 38 && i+1 < len(codes) && codes[i+1] == "2":
+			i += 4
+		case code <= 3, code == 22, code == 23, code == 39, code >= 30 && code <= 37, code >= 90 && code <= 97:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // collapseBlankLines keeps one blank row between blocks. Glamour's blank rows

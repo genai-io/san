@@ -1849,3 +1849,27 @@ func TestRenderOutputPreviewCutsLongLines(t *testing.T) {
 		t.Fatalf("a long line should be one cut row: %q", out)
 	}
 }
+
+func TestStreamingTailLaysOutOnlyViewportRows(t *testing.T) {
+	long := "The quick-brown fox jumps over https://example.com/a/very/long/path/that/keeps/going/and/going and well-known words"
+	for name, content := range map[string]string{
+		"code":    "```go\n" + strings.Repeat("\tx := compute(a, b) // comment\n", 300),
+		"unicode": "中文开头\n" + strings.Repeat(long+"\n", 80),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := AssistantParams{Content: content, StreamActive: true, IsLast: true, Width: 60}
+			full := strings.Split(strings.TrimRight(RenderAssistantMessage(p), "\n"), "\n")
+			p.ViewportRows = 20
+			bounded := strings.Split(strings.TrimRight(RenderAssistantMessage(p), "\n"), "\n")
+			if len(bounded) <= p.ViewportRows || len(bounded) >= len(full) {
+				t.Fatalf("bounded tail has %d rows, full %d", len(bounded), len(full))
+			}
+			if got, want := strings.Join(bounded[len(bounded)-p.ViewportRows:], "\n"), strings.Join(full[len(full)-p.ViewportRows:], "\n"); got != want {
+				t.Fatalf("visible rows changed:\ngot  %q\nwant %q", got, want)
+			}
+			if strings.Contains(bounded[0], "●") {
+				t.Fatalf("a cut tail must not restart the bullet: %q", bounded[0])
+			}
+		})
+	}
+}
