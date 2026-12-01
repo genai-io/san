@@ -3,6 +3,15 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.8] - 2026-11-30
+
+### Added
+- Compact web, skill, and background receipts ([@yanmxa](https://github.com/yanmxa) in [#857](https://github.com/genai-io/san/pull/857))
+### Changed
+- Bump the go-minor-and-patch group with 3 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#859](https://github.com/genai-io/san/pull/859))
+- Organize documentation around features and reader tasks ([@yanmxa](https://github.com/yanmxa) in [#856](https://github.com/genai-io/san/pull/856))
+### Fixed
+- Unify agent message receipts ([@yanmxa](https://github.com/yanmxa) in [#858](https://github.com/genai-io/san/pull/858))
 ## [v1.25.7] - 2026-11-29
 
 ### Fixed
