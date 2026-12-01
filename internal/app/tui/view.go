@@ -132,12 +132,12 @@ func isDockedModal(ov overlayPanel) bool {
 // Padding the unused space keeps the composer at the bottom as content changes.
 func (m *model) renderNormalView(separator, trackerView, history string) (string, *tea.Cursor) {
 	bottom, inputRow := m.renderNormalBottom(separator, trackerView, history)
-	chatSection := m.renderTranscriptViewport(bottom, m.messageRenderParams())
-	if chatSection == "" && rowCount(bottom) > m.env.Height && strings.HasPrefix(bottom, "\n") {
+	transcript := m.renderTranscriptViewport(bottom, m.messageRenderParams())
+	if transcript == "" && rowCount(bottom) > m.env.Height && strings.HasPrefix(bottom, "\n") {
 		bottom = strings.TrimPrefix(bottom, "\n")
 		inputRow--
 	}
-	return chatSection + bottom, m.inputCursor(strings.Count(chatSection, "\n") + inputRow)
+	return transcript + bottom, m.inputCursor(strings.Count(transcript, "\n") + inputRow)
 }
 
 func (m *model) renderNormalBottom(separator, trackerView, history string) (string, int) {
@@ -177,7 +177,7 @@ func (m *model) renderNormalBottom(separator, trackerView, history string) (stri
 // renderTranscriptViewport renders the transcript in the rows left by the composer or
 // docked prompt. layoutTranscript decides which rows fit before clipping.
 func (m *model) renderTranscriptViewport(bottom string, params chat.RenderContext) string {
-	available := m.chatRows(bottom)
+	available := m.transcriptRows(bottom)
 	if available <= 0 {
 		return ""
 	}
@@ -200,9 +200,9 @@ func (m *model) renderTranscriptViewport(bottom string, params chat.RenderContex
 	return content
 }
 
-// chatRows is how many rows the chat tail gets above bottom, the block anchored
-// to the foot of the screen.
-func (m *model) chatRows(bottom string) int {
+// transcriptRows is the number of rows available above the bottom block. Its
+// first newline joins the block to the transcript, so it is not counted twice.
+func (m *model) transcriptRows(bottom string) int {
 	return m.env.Height - strings.Count(bottom, "\n")
 }
 
@@ -397,31 +397,33 @@ func hangComposerRows(view string) string {
 }
 
 type transcriptLayout struct {
-	pending, welcome, active string
-	settled                  []uv.Line
-	overflow                 int
+	pendingPrint string
+	settledRows  []uv.Line
+	welcome      string
+	live         string
+	overflowRows int
 }
 
 func (l transcriptLayout) render() string {
-	return composeTranscript(l.pending, l.settled, l.welcome, l.active)
+	return composeTranscript(l.pendingPrint, l.settledRows, l.welcome, l.live)
 }
 
 // layoutTranscript shares the viewport budget between rendering and scrollback.
 // Pending scrollback and the welcome banner are not eligible for eviction.
-func (m *model) layoutTranscript(params chat.RenderContext, available int, settled []uv.Line) transcriptLayout {
-	pending, welcome := m.pendingScrollbackView(), m.liveWelcome()
+func (m *model) layoutTranscript(params chat.RenderContext, availableRows int, settledRows []uv.Line) transcriptLayout {
+	pendingPrint, welcome := m.pendingScrollbackView(), m.liveWelcome()
 	welcomeRows := rowCount(welcome)
-	active, compact := chat.FitActiveBody(params, available-rowCount(pending)-welcomeRows-len(settled))
+	liveRows := availableRows - rowCount(pendingPrint) - welcomeRows - len(settledRows)
+	live, gapsRemoved := chat.FitActiveBody(params, liveRows)
 	// The pending print is transient; charging it to settled rows would queue
 	// another print merely because the first one has not landed yet.
-	keep := available - welcomeRows - rowCount(active)
-	if !compact {
-		// Preserve the handoff margin of the ordinary scrollback layout. Do not
-		// spend a reclaimed tool gap on the margin instead of transcript content.
-		keep--
+	keepRows := availableRows - welcomeRows - rowCount(live)
+	if !gapsRemoved {
+		// Preserve the ordinary handoff margin unless tool gaps freed space.
+		keepRows--
 	}
-	overflow := max(0, len(settled)-max(0, keep))
-	return transcriptLayout{pending: pending, welcome: welcome, active: active, settled: settled, overflow: overflow}
+	overflowRows := max(0, len(settledRows)-max(0, keepRows))
+	return transcriptLayout{pendingPrint: pendingPrint, welcome: welcome, live: live, settledRows: settledRows, overflowRows: overflowRows}
 }
 
 func (m *model) renderChatSection(active string) string {

@@ -952,7 +952,7 @@ func TestLiveToolGapYieldsToSettledRows(t *testing.T) {
 	m.conv.Messages = []core.ChatMessage{{Role: core.ChatAssistant, ToolCalls: calls}}
 	m.flush.visible = scrollbackPhysicalLines("SETTLED_ROW", 0)
 	bottom, params := m.frameBottom()
-	m.env.Height -= m.chatRows(bottom) - rowCount(chat.RenderActiveBody(params))
+	m.env.Height -= m.transcriptRows(bottom) - rowCount(chat.RenderActiveBody(params))
 	bottom, params = m.frameBottom()
 	if cmd := m.flushVisibleOverflow(); cmd != nil || len(m.flush.visible) != 1 || len(m.flush.pendingPrints) != 0 {
 		t.Fatal("settled row should remain visible once the tool gap is removed")

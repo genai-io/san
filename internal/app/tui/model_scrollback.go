@@ -325,13 +325,13 @@ func (m *model) flushVisibleOverflow() tea.Cmd {
 		return nil
 	}
 	bottom, params := m.frameBottom()
-	rows := wrapScrollbackLines(m.flush.visible, m.env.Width)
-	overflow := m.layoutTranscript(params, m.chatRows(bottom), rows).overflow
-	if overflow <= 0 {
+	settledRows := wrapScrollbackLines(m.flush.visible, m.env.Width)
+	overflowRows := m.layoutTranscript(params, m.transcriptRows(bottom), settledRows).overflowRows
+	if overflowRows == 0 {
 		return nil
 	}
-	m.flush.dropVisibleRows(rows[:overflow])
-	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: rows[:overflow], width: m.env.Width})
+	m.flush.dropVisibleRows(settledRows[:overflowRows])
+	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: settledRows[:overflowRows], width: m.env.Width})
 }
 
 // dropVisibleRows takes rows, the leading wrapped rows of visible, off it.
@@ -433,7 +433,7 @@ func (m *model) startScrollbackPrint(id uint64) tea.Cmd {
 		return m.insertChunk(id, content, m.View())
 	}
 	bottom, _ := m.frameBottom()
-	rows := m.chatRows(bottom)
+	rows := m.transcriptRows(bottom)
 	if rows <= 0 {
 		return m.insertChunkAboveOneRow(id)
 	}
