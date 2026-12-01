@@ -78,7 +78,7 @@ func TestLiveToolStartsBelowAgentActivity(t *testing.T) {
 	}
 }
 
-func TestToolBatchSpacingFollowsVisibleRows(t *testing.T) {
+func TestToolBatchSeparatesVisibleCalls(t *testing.T) {
 	bash := core.ToolCall{ID: "bash", Name: "Bash", Input: `{"command":"pwd"}`}
 	multiline := bash
 	multiline.ID = "multiline"
@@ -89,12 +89,11 @@ func TestToolBatchSpacingFollowsVisibleRows(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		call core.ToolCall
-		gap  string
 	}{
-		{"short receipt", read, ""},
-		{"command with internal blank", multiline, "\n"},
-		{"live output", running, "\n"},
-		{"file diff", write, "\n"},
+		{"short receipt", read},
+		{"command with internal blank", multiline},
+		{"live output", running},
+		{"file diff", write},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := ToolCallsParams{Width: 80, BashPreviewLines: 2, ToolProgress: map[string]ToolProgress{
@@ -108,7 +107,7 @@ func TestToolBatchSpacingFollowsVisibleRows(t *testing.T) {
 			last := RenderToolCalls(p)
 			// Invisible tracker bookkeeping must not become a group of its own.
 			p.ToolCalls = []core.ToolCall{tc.call, {ID: "task", Name: "TaskUpdate"}, bash}
-			if got, want := RenderToolCalls(p), first+tc.gap+last; got != want {
+			if got, want := RenderToolCalls(p), first+"\n"+last; got != want {
 				t.Fatalf("tool block spacing: got %q, want %q", got, want)
 			}
 		})

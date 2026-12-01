@@ -92,7 +92,7 @@ type RenderContext struct {
 
 	// Live waiting is rendered separately from the transcript.
 	suppressWaitingRow bool
-	tightToolSpacing   bool
+	compactLayout      bool
 }
 
 type toolBlock struct {
@@ -417,7 +417,7 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		MDRenderer:         p.MDRenderer,
 		Width:              p.Width,
 		Interactive:        p.Interactive,
-		tightToolSpacing:   p.tightToolSpacing,
+		compactLayout:      p.compactLayout,
 	}))
 
 	return sb.String()
@@ -665,7 +665,7 @@ func RenderActiveBody(p RenderContext) string {
 func RenderActiveBodyWithin(p RenderContext, rows int) string {
 	body := RenderActiveBody(p)
 	if strings.Count(body, "\n") >= rows && strings.Contains(body, "\n\n") {
-		p.tightToolSpacing = true
+		p.compactLayout = true
 		return RenderActiveBody(p)
 	}
 	return body

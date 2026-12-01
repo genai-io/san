@@ -702,7 +702,7 @@ type ToolCallsParams struct {
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
 	CompactAgentLabel bool
 	Interactive       bool
-	tightToolSpacing  bool
+	compactLayout     bool
 }
 
 // expandHints reports whether "(ctrl+o to expand)" affordances belong on this
@@ -788,16 +788,16 @@ func RenderToolCalls(params ToolCallsParams) string {
 		if block.Len() == 0 {
 			continue
 		}
-		text := block.String()
-		if params.Width > 0 {
-			// Keep command/parameter spaces intact and count physical rows.
-			text = xansi.Hardwrap(text, params.Width, true)
-		}
-		if needsSeparator && !params.tightToolSpacing {
+		if needsSeparator && !params.compactLayout {
 			sb.WriteByte('\n')
 		}
+		text := block.String()
 		sb.WriteString(text)
-		needsSeparator = strings.Contains(strings.TrimRight(text, "\n"), "\n") && !strings.HasSuffix(text, "\n\n")
+		needsSeparator = !strings.HasSuffix(text, "\n\n")
+	}
+	if params.Width > 0 {
+		// Keep command and parameter spaces intact.
+		return xansi.Hardwrap(sb.String(), params.Width, true)
 	}
 	return sb.String()
 }
