@@ -780,12 +780,14 @@ type ToolResultData struct {
 // RenderToolCalls renders the tool calls section of an assistant core.
 func RenderToolCalls(params ToolCallsParams) string {
 	var sb strings.Builder
+	previousAgentActivity := false
 
 	for _, tc := range params.ToolCalls {
 		// Reads stay beside the call that used the memory. Other bookkeeping
 		// stays quiet until the turn's change summary.
 		if op, ok := parseMemoryOp(params.AutoMemoryStore, tc.Name, tc.Input); ok && !params.ToolCallsExpanded && !params.ResultMap[tc.ID].IsError {
 			if op.verb == "Read" && !op.index {
+				previousAgentActivity = false
 				sb.WriteString(renderMemoryRead(tc, op, params))
 			}
 			continue
@@ -801,6 +803,12 @@ func RenderToolCalls(params ToolCallsParams) string {
 				continue
 			}
 		}
+		// The activity rows belong to the Agent, not the next top-level tool.
+		// Agent headings already separate themselves from preceding rows.
+		if previousAgentActivity && (!tool.IsAgentToolName(tc.Name) || tc.Name == tool.ToolSendMessage) {
+			sb.WriteString("\n")
+		}
+		previousAgentActivity = false
 		resultData, hasResult := params.ResultMap[tc.ID]
 		resultNote := ""
 		if hasResult && !params.ToolCallsExpanded && !tool.IsAgentToolName(tc.Name) {
@@ -980,7 +988,9 @@ func RenderToolCalls(params ToolCallsParams) string {
 			} else if !params.agentExecuting(tc) {
 				sb.WriteString(renderAgentLocalBody("Pending", params.Width))
 			} else {
-				sb.WriteString(renderAgentActivityInline(tc, params.PendingCalls, params.TaskActivity, params.ToolCallsExpanded, params.Width, params.AgentPreviewLines))
+				activity := renderAgentActivityInline(tc, params.PendingCalls, params.TaskActivity, params.ToolCallsExpanded, params.Width, params.AgentPreviewLines)
+				sb.WriteString(activity)
+				previousAgentActivity = activity != ""
 			}
 		}
 	}
