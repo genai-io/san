@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	sdksession "github.com/genai-io/sdk-go/pkg/session"
 )
@@ -118,6 +119,59 @@ func TestForkCopiesThePrefixAndStaysIndependent(t *testing.T) {
 	}
 	if ov, _ := store.overview(ctx, "fork"); ov.LastActive != forkNow.UnixMilli() || ov.ForkedFrom != "src" {
 		t.Fatalf("a new fork is activity now: %+v", ov)
+	}
+}
+
+func TestForkOmitsUnfinishedBackgroundTasksFromTracker(t *testing.T) {
+	ctx := t.Context()
+	store, err := openStoreIn(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	src := forkSource(t, store)
+	items := []todo.Item{
+		{ID: "1", Subject: "Plan", Status: todo.StatusPending, BlockedBy: []string{"3"}},
+		{ID: "2", Subject: "Earlier outcome", Status: todo.StatusCompleted, Metadata: map[string]any{"background_task_id": "finished"}},
+		{ID: "3", Subject: "Background agent", Status: todo.StatusInProgress, Metadata: map[string]any{"background_task_id": "agent-task"}},
+		{ID: "4", Subject: "Queued worker", Status: todo.StatusPending, Metadata: map[string]any{"background_task_id": "queued-task"}},
+	}
+	update := testEvent(6, "", SessionUpdatePayload{State: &StatePatch{Todos: SetField(items)}})
+	p, err := src.prepareEventBatch("tracker", []Event{update}, EventValidationContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.commitEventBatch(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	before := eventBytes(t, src)
+	fork, err := store.forkSession(ctx, "src", "task-fork", 0, forkNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fork.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := store.Read(ctx, "task-fork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, eventBytes(t, src)) {
+		t.Fatal("fork changed the source's tracker")
+	}
+	if replayed.State().GroupHint != nil || len(replayed.Events()) != 7 {
+		t.Fatal("fork should detach the group and unfinished tasks in one event")
+	}
+	tracker := todo.NewStore()
+	tracker.Import(*replayed.State().Todos)
+	if rows := tracker.List(); len(rows) != 2 || rows[0].Subject != "Plan" || rows[1].Subject != "Earlier outcome" {
+		t.Fatalf("fork tracker should keep only the plan and settled worker: %+v", tracker.Export())
+	}
+	if blockers := tracker.OpenBlockers("1"); len(blockers) != 0 {
+		t.Fatalf("old worker still blocks the new plan: %v", blockers)
+	}
+	if next := tracker.Create("New fork work", "", "", nil); next.ID != "5" {
+		t.Fatalf("fork reused a tracker ID from copied history: %s", next.ID)
 	}
 }
 

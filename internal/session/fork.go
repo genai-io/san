@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/genai-io/san/internal/todo"
 )
 
 // forkSession copies the first atSeq events of a live session into a new
@@ -15,10 +17,10 @@ import (
 // the cut stay unfinished.
 //
 // Only the creation event changes: it records the fork and drops the parent
-// link, since a fork is not a child. A group hint is cleared by one trailing
-// session.update. Blobs the copied events reference are copied and verified;
-// a missing or damaged blob fails the fork. Like Create, the fork is built in a
-// staging directory and published by one rename.
+// link, since a fork is not a child. A trailing session.update drops state tied
+// to the source's live runtime. Blobs the copied events reference are copied
+// and verified; a missing or damaged blob fails the fork. Like Create, the fork
+// is built in a staging directory and published by one rename.
 func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint64, now time.Time) (*eventSession, error) {
 	if err := ValidateStorageID(newID); err != nil {
 		return nil, err
@@ -66,9 +68,27 @@ func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint
 				return err
 			}
 		}
-		if opened.state.projection.State().GroupHint != nil {
-			clear := Event{Seq: atSeq + 1, Type: EventSessionUpdate, SchemaVersion: 1, Time: now.UnixMilli(), Payload: SessionUpdatePayload{State: &StatePatch{GroupHint: ClearField[GroupHint]()}}}
-			return commit("fork-group", []Event{clear}, EventValidationContext{})
+		state := opened.state.projection.State()
+		var patch StatePatch
+		if state.GroupHint != nil {
+			patch.GroupHint = ClearField[GroupHint]()
+		}
+		if state.Todos != nil {
+			for i := range *state.Todos {
+				item := &(*state.Todos)[i]
+				if todo.BackgroundTaskID(item) == "" || (item.Status != todo.StatusInProgress && item.Status != todo.StatusPending) {
+					continue
+				}
+				// The fork does not own the worker. Keep a tombstone so a new
+				// task cannot reuse the tracker ID from the copied history.
+				item.Status = todo.StatusDeleted
+				item.UpdatedAt, item.StatusChangedAt = now, now
+				patch.Todos = SetField(*state.Todos)
+			}
+		}
+		if patch.GroupHint.Present || patch.Todos.Present {
+			update := Event{Seq: atSeq + 1, Type: EventSessionUpdate, SchemaVersion: 1, Time: now.UnixMilli(), Payload: SessionUpdatePayload{State: &patch}}
+			return commit("fork-state", []Event{update}, EventValidationContext{})
 		}
 		return nil
 	})
