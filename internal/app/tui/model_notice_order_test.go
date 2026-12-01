@@ -32,7 +32,7 @@ func TestCompletionNoticeAboveLiveAgentAcrossCommit(t *testing.T) {
 		}
 	}
 	check("first frame")
-	short := ansi.Strip(m.chatTailAbove(strings.Repeat("\n", 38), m.messageRenderParams()))
+	short := ansi.Strip(m.renderTranscriptViewport(strings.Repeat("\n", 38), m.messageRenderParams()))
 	if notice, worker := strings.Index(short, "notice-token"), strings.Index(short, "live-worker"); notice < 0 || worker <= notice || strings.Count(short, "notice-token") != 1 {
 		t.Fatalf("first compact frame: %s", short)
 	}

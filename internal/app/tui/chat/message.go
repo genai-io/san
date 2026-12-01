@@ -204,9 +204,9 @@ type AssistantParams struct {
 	MDRenderer        *MDRenderer
 	Width             int
 	WaitStartedAt     time.Time // when the wait began; the waiting row shows its elapsed time
-	// The conversation's independent inference status owns the live indicator
-	// when present, including after text or notices have already been printed.
-	SuppressWaitingRow bool
+	// hideInlineWait omits both the message's waiting indicator and its empty
+	// streaming placeholder when the caller handles waiting separately.
+	hideInlineWait bool
 
 	// ThinkingDisplay is the resolved reasoning-display mode, one of the
 	// setting.ThinkingDisplay* constants. Only "full" draws the reasoning body;
@@ -438,7 +438,7 @@ func renderStreamingText(content string, width int) string {
 func formatAssistantContent(params AssistantParams) string {
 	if params.StreamActive && params.IsLast && len(params.ToolCalls) == 0 {
 		if params.Content == "" {
-			if params.SuppressWaitingRow {
+			if params.hideInlineWait {
 				// The independent inference status already owns the placeholder.
 				return ""
 			}
@@ -478,7 +478,7 @@ func renderMarkdownContent(mdRenderer *MDRenderer, content string) string {
 // message until the reply's first text, even while reasoning streams above
 // it. The breathing star marks UI liveness, not model progress.
 func (p AssistantParams) waitingRow() string {
-	if p.SuppressWaitingRow || !p.StreamActive || !p.IsLast || p.Content != "" || p.BulletEmitted || len(p.ToolCalls) > 0 {
+	if p.hideInlineWait || !p.StreamActive || !p.IsLast || p.Content != "" || p.BulletEmitted || len(p.ToolCalls) > 0 {
 		return ""
 	}
 	if p.DockedModalActive {
@@ -702,6 +702,7 @@ type ToolCallsParams struct {
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
 	CompactAgentLabel bool
 	Interactive       bool
+	allowToolGap      func() bool
 }
 
 // expandHints reports whether "(ctrl+o to expand)" affordances belong on this
@@ -780,216 +781,226 @@ type ToolResultData struct {
 // RenderToolCalls renders the tool calls section of an assistant core.
 func RenderToolCalls(params ToolCallsParams) string {
 	var sb strings.Builder
-
+	var needsSeparator bool
 	for _, tc := range params.ToolCalls {
-		// Reads stay beside the call that used the memory. Other bookkeeping
-		// stays quiet until the turn's change summary.
-		if op, ok := parseMemoryOp(params.AutoMemoryStore, tc.Name, tc.Input); ok && !params.ToolCallsExpanded && !params.ResultMap[tc.ID].IsError {
-			if op.verb == "Read" && !op.index {
-				sb.WriteString(renderMemoryRead(tc, op, params))
-			}
+		var block strings.Builder
+		renderToolCall(&block, tc, params)
+		if block.Len() == 0 {
 			continue
 		}
-		switch tc.Name {
-		case tool.ToolTaskCreate, tool.ToolTaskUpdate:
-			continue
-		case tool.ToolTaskGet:
-			// A bare TaskGet (no taskId) lists every task; that overview is
-			// already shown in the tracker panel, so skip the row as the old
-			// silent TaskList did. A single-task lookup still renders below.
-			if taskGetIsList(tc.Input) {
-				continue
-			}
+		if needsSeparator && (params.allowToolGap == nil || params.allowToolGap()) {
+			sb.WriteByte('\n')
 		}
-		resultData, hasResult := params.ResultMap[tc.ID]
-		resultNote := ""
-		if hasResult && !params.ToolCallsExpanded && !tool.IsAgentToolName(tc.Name) {
-			if row, ok := settledToolHeading(tc, resultData, params.Width); ok {
-				sb.WriteString(row)
-				if tc.Name != tool.ToolEdit && tc.Name != tool.ToolWrite {
-					continue
-				}
-				resultData.statusInHeading = true
-			}
-		}
-		if resultData.statusInHeading {
-			// The file-change heading is already written; keep its diff below.
-		} else if message := parseSendMessage(tc); message.to != "" {
-			expanded := params.ToolCallsExpanded || resultData.Expanded
-			status, timing := sendMessageReceipt(resultData)
-			var notes []string
-			if hasResult && !expanded && resultData.Decision == nil && status != "" {
-				notes = []string{status, timing}
-			}
-			sb.WriteString(message.render(params, timing != "", notes...))
-			if len(notes) > 0 {
-				continue
-			}
-			if expanded {
-				sb.WriteString(message.renderInput(params.Width))
-				resultData.Expanded = true
-			}
-		} else if tool.IsAgentToolName(tc.Name) {
-			if sb.Len() > 0 && tc.Name != tool.ToolSendMessage {
-				sb.WriteString("\n")
-			}
-			agent := parseAgentInput(tc.Input)
-			heading := agent
-			color := agentColor(configuredAgentColor(agent, params.AgentColors))
-			identity, identified := params.AgentIdentities[tc.ID]
-			if identified {
-				heading.Description = agentDescription(identity.Name, heading.Description)
-				if agent.Description != "" {
-					heading.Prompt = ""
-				} else {
-					heading.Prompt = agentDescription(identity.Name, heading.Prompt)
-				}
-				heading.Name = AgentDisplayName(identity, params.AgentIdentities)
-				color = agentIdentityColor(identity, params.AgentColors)
-			}
-			taskID := ""
-			if hasResult && tc.Name == tool.ToolAgent {
-				taskID = backgroundAgentTaskID(resultData)
-				if taskID != "" && !identified {
-					color = backgroundIdentityColor(taskID)
-				}
-			}
-			label := formatAgentLabel(heading)
-			rowWidth := params.Width
-			detail := ""
-			if tc.Name != tool.ToolSendMessage {
-				if taskID != "" {
-					name, _, _ := strings.Cut(label, ": ")
-					detail = backgroundLaunchDetail(name, resultData, params)
-					resultData.statusInHeading = detail != ""
-				} else if details, ok := resultData.Details.(toolresult.AgentDetails); hasResult && ok && details.TaskID == "" &&
-					!params.ToolCallsExpanded && !resultData.Expanded && resultData.Decision == nil {
-					name, _, _ := strings.Cut(label, ": ")
-					status, reason, style := compactAgentStatus(resultData, details)
-					detail, resultNote = toolStatusDetail(name, status, compactFailureReason(reason, rowWidth), style, rowWidth)
-					resultData.statusInHeading = detail != ""
-				} else if !hasResult && params.agentExecuting(tc) && !params.parkedOnUser(tc.ID) {
-					detail = runningRowDetail(tc, params)
-					if rowWidth > 0 && lipgloss.Width(detail) > max(0, rowWidth-lipgloss.Width("● Agent")) {
-						detail = ""
-					}
-				}
-				rowWidth = toolHeadingWidth(rowWidth, detail)
-			}
-			if (params.CompactAgentLabel || hasResult && !params.ToolCallsExpanded) && rowWidth > 0 {
-				label = widgets.TruncateText(label, max(1, rowWidth-widgets.ToolIconWidth))
-			}
-			if hasResult {
-				sb.WriteString(appendRowDetail(renderAgentHeading(label, rowWidth, "●", color)+"\n", detail))
-			} else {
-				// The live dot breathes off the frame counter; on the call a
-				// permission prompt is asking about that would advertise a
-				// subagent as working before it was allowed to spawn.
-				icon := "●"
-				if params.agentExecuting(tc) && !params.parkedOnUser(tc.ID) {
-					if identified {
-						icon = lipgloss.NewStyle().Foreground(color).Faint(params.Frame%6 < 2).Render("●")
-					} else {
-						icon = widgets.LiveDot(params.Frame)
-					}
-				}
-				sb.WriteString(appendRowDetail(renderAgentHeading(label, rowWidth, icon, color)+"\n", detail))
-			}
-			if params.ToolCallsExpanded && !hasResult && tc.Name != tool.ToolSendMessage {
-				sb.WriteString(formatAgentDefinition(agent, params.Width))
-			}
-		} else if tc.Name == tool.ToolAskUserQuestion {
-			sb.WriteString(renderAskUserCall(tc.Input, toolCallIcon(tc, params), params.Width))
-		} else if result, ok := resultData.Details.(toolresult.BashDetails); tool.IsShellTool(tc.Name) && ok && result.TaskID != "" {
-			name := shellCallTitle(tc, params)
-			detail := backgroundLaunchDetail(name, resultData, params)
-			sb.WriteString(renderBackgroundShellCall(name, tc.Input, result.TaskID, params.Width, detail))
-			resultData.statusInHeading = detail != ""
-		} else if params.ToolCallsExpanded && tool.IsShellTool(tc.Name) {
-			command, description := extractBashCommand(tc.Input)
-			sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
-		} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
-			toolLine := renderToolLine(tc.Name, params.Width)
-			sb.WriteString(toolLine + "\n")
-			var p map[string]any
-			if err := json.Unmarshal([]byte(tc.Input), &p); err == nil {
-				indent := strings.Repeat(" ", toolResultExpandedStyle.GetPaddingLeft())
-				style := toolResultExpandedStyle.PaddingLeft(0)
-				for k, v := range p {
-					if s, ok := v.(string); ok {
-						prefix := indent + k + ": "
-						if len(s) > 80 || params.Width > 0 && lipgloss.Width(prefix) >= params.Width {
-							sb.WriteString(renderGutteredLine(indent, indent, style, k+":", params.Width))
-							sb.WriteString(renderGutteredLine(indent, indent, style, s, params.Width))
-						} else {
-							continuation := strings.Repeat(" ", lipgloss.Width(prefix))
-							sb.WriteString(renderGutteredLine(prefix, continuation, style, s, params.Width))
-						}
-					}
-				}
-			}
-		} else {
-			icon := toolCallIcon(tc, params)
-			detail := runningRowDetail(tc, params)
-			rowWidth := params.Width
-			if rowWidth > 0 {
-				name := tc.Name
-				if tool.IsShellTool(tc.Name) {
-					name = shellCallTitle(tc, params)
-				}
-				detail = xansi.Truncate(detail, max(0, rowWidth-lipgloss.Width("● "+name)), "")
-				rowWidth = max(1, rowWidth-lipgloss.Width(detail))
-			}
-			var row string
-			if tc.Name == tool.ToolTaskGet && params.TaskOwnerMap != nil {
-				args := extractTaskGetDisplay(tc.Input, params.TaskOwnerMap)
-				row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
-			} else if tool.IsShellTool(tc.Name) {
-				row = renderShellToolCall(shellCallTitle(tc, params), tc.Input, params.Width, icon, detail)
-				detail = ""
-			} else if hasCompactReceipt(tc.Name) {
-				row = renderCompactToolRow(compactToolLabel(tc), detail, params.Width, icon)
-				detail = ""
-			} else {
-				args := extractToolArgs(tc.Input)
-				row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
-			}
-			sb.WriteString(appendRowDetail(row, detail))
-			if _, done := params.ResultMap[tc.ID]; !done && tool.IsShellTool(tc.Name) {
-				progress := params.ToolProgress[tc.ID]
-				sb.WriteString(renderOutputPreview(progress.Tail, params.BashPreviewLines, params.Width,
-					toolresult.BashDetails{LineCount: progress.LineCount, TailTruncated: progress.TailTruncated}, false))
-			}
-		}
-
-		if hasResult {
-			resultData.ToolInput = tc.Input
-			resultData.Interactive = params.expandHints()
-			resultData.Width = params.Width
-			resultData.BashPreviewLines = params.BashPreviewLines
-			resultData.AgentPreviewLines = params.AgentPreviewLines
-			resultData.Nested = true
-			// Decision sits between the call and its result, mirroring the
-			// order things happened: judged → ran → produced this output.
-			sb.WriteString(renderDecision(resultData.Decision))
-			sb.WriteString(renderAgentLocalBody(resultNote, params.Width))
-			sb.WriteString(RenderToolResultInline(resultData, params.MDRenderer))
-		} else if tool.IsAgentToolName(tc.Name) && tc.Name != tool.ToolSendMessage { // a message runs no agent
-			if params.awaitsApproval(tc.ID) {
-				sb.WriteString(renderAgentLocalBody("Waiting for approval", params.Width))
-			} else if !params.agentExecuting(tc) {
-				sb.WriteString(renderAgentLocalBody("Pending", params.Width))
-			} else {
-				sb.WriteString(renderAgentActivityInline(tc, params.PendingCalls, params.TaskActivity, params.ToolCallsExpanded, params.Width, params.AgentPreviewLines))
-			}
-		}
+		text := block.String()
+		sb.WriteString(text)
+		needsSeparator = !strings.HasSuffix(text, "\n\n")
 	}
-
 	if params.Width > 0 {
-		// Spaces inside commands and string parameters must survive wrapping.
+		// Keep command and parameter spaces intact.
 		return xansi.Hardwrap(sb.String(), params.Width, true)
 	}
 	return sb.String()
+}
+
+func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParams) {
+	// Reads stay beside the call that used the memory. Other bookkeeping
+	// stays quiet until the turn's change summary.
+	if op, ok := parseMemoryOp(params.AutoMemoryStore, tc.Name, tc.Input); ok && !params.ToolCallsExpanded && !params.ResultMap[tc.ID].IsError {
+		if op.verb == "Read" && !op.index {
+			sb.WriteString(renderMemoryRead(tc, op, params))
+		}
+		return
+	}
+	switch tc.Name {
+	case tool.ToolTaskCreate, tool.ToolTaskUpdate:
+		return
+	case tool.ToolTaskGet:
+		// A bare TaskGet (no taskId) lists every task; that overview is
+		// already shown in the tracker panel, so skip the row as the old
+		// silent TaskList did. A single-task lookup still renders below.
+		if taskGetIsList(tc.Input) {
+			return
+		}
+	}
+	resultData, hasResult := params.ResultMap[tc.ID]
+	resultNote := ""
+	if hasResult && !params.ToolCallsExpanded && !tool.IsAgentToolName(tc.Name) {
+		if row, ok := settledToolHeading(tc, resultData, params.Width); ok {
+			sb.WriteString(row)
+			if tc.Name != tool.ToolEdit && tc.Name != tool.ToolWrite {
+				return
+			}
+			resultData.statusInHeading = true
+		}
+	}
+	if resultData.statusInHeading {
+		// The file-change heading is already written; keep its diff below.
+	} else if message := parseSendMessage(tc); message.to != "" {
+		expanded := params.ToolCallsExpanded || resultData.Expanded
+		status, timing := sendMessageReceipt(resultData)
+		var notes []string
+		if hasResult && !expanded && resultData.Decision == nil && status != "" {
+			notes = []string{status, timing}
+		}
+		sb.WriteString(message.render(params, timing != "", notes...))
+		if len(notes) > 0 {
+			return
+		}
+		if expanded {
+			sb.WriteString(message.renderInput(params.Width))
+			resultData.Expanded = true
+		}
+	} else if tool.IsAgentToolName(tc.Name) {
+		agent := parseAgentInput(tc.Input)
+		heading := agent
+		color := agentColor(configuredAgentColor(agent, params.AgentColors))
+		identity, identified := params.AgentIdentities[tc.ID]
+		if identified {
+			heading.Description = agentDescription(identity.Name, heading.Description)
+			if agent.Description != "" {
+				heading.Prompt = ""
+			} else {
+				heading.Prompt = agentDescription(identity.Name, heading.Prompt)
+			}
+			heading.Name = AgentDisplayName(identity, params.AgentIdentities)
+			color = agentIdentityColor(identity, params.AgentColors)
+		}
+		taskID := ""
+		if hasResult && tc.Name == tool.ToolAgent {
+			taskID = backgroundAgentTaskID(resultData)
+			if taskID != "" && !identified {
+				color = backgroundIdentityColor(taskID)
+			}
+		}
+		label := formatAgentLabel(heading)
+		rowWidth := params.Width
+		detail := ""
+		if tc.Name != tool.ToolSendMessage {
+			if taskID != "" {
+				name, _, _ := strings.Cut(label, ": ")
+				detail = backgroundLaunchDetail(name, resultData, params)
+				resultData.statusInHeading = detail != ""
+			} else if details, ok := resultData.Details.(toolresult.AgentDetails); hasResult && ok && details.TaskID == "" &&
+				!params.ToolCallsExpanded && !resultData.Expanded && resultData.Decision == nil {
+				name, _, _ := strings.Cut(label, ": ")
+				status, reason, style := compactAgentStatus(resultData, details)
+				detail, resultNote = toolStatusDetail(name, status, compactFailureReason(reason, rowWidth), style, rowWidth)
+				resultData.statusInHeading = detail != ""
+			} else if !hasResult && params.agentExecuting(tc) && !params.parkedOnUser(tc.ID) {
+				detail = runningRowDetail(tc, params)
+				if rowWidth > 0 && lipgloss.Width(detail) > max(0, rowWidth-lipgloss.Width("● Agent")) {
+					detail = ""
+				}
+			}
+			rowWidth = toolHeadingWidth(rowWidth, detail)
+		}
+		if (params.CompactAgentLabel || hasResult && !params.ToolCallsExpanded) && rowWidth > 0 {
+			label = widgets.TruncateText(label, max(1, rowWidth-widgets.ToolIconWidth))
+		}
+		if hasResult {
+			sb.WriteString(appendRowDetail(renderAgentHeading(label, rowWidth, "●", color)+"\n", detail))
+		} else {
+			// The live dot breathes off the frame counter; on the call a
+			// permission prompt is asking about that would advertise a
+			// subagent as working before it was allowed to spawn.
+			icon := "●"
+			if params.agentExecuting(tc) && !params.parkedOnUser(tc.ID) {
+				if identified {
+					icon = lipgloss.NewStyle().Foreground(color).Faint(params.Frame%6 < 2).Render("●")
+				} else {
+					icon = widgets.LiveDot(params.Frame)
+				}
+			}
+			sb.WriteString(appendRowDetail(renderAgentHeading(label, rowWidth, icon, color)+"\n", detail))
+		}
+		if params.ToolCallsExpanded && !hasResult && tc.Name != tool.ToolSendMessage {
+			sb.WriteString(formatAgentDefinition(agent, params.Width))
+		}
+	} else if tc.Name == tool.ToolAskUserQuestion {
+		sb.WriteString(renderAskUserCall(tc.Input, toolCallIcon(tc, params), params.Width))
+	} else if result, ok := resultData.Details.(toolresult.BashDetails); tool.IsShellTool(tc.Name) && ok && result.TaskID != "" {
+		name := shellCallTitle(tc, params)
+		detail := backgroundLaunchDetail(name, resultData, params)
+		sb.WriteString(renderBackgroundShellCall(name, tc.Input, result.TaskID, params.Width, detail))
+		resultData.statusInHeading = detail != ""
+	} else if params.ToolCallsExpanded && tool.IsShellTool(tc.Name) {
+		command, description := extractBashCommand(tc.Input)
+		sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
+	} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
+		toolLine := renderToolLine(tc.Name, params.Width)
+		sb.WriteString(toolLine + "\n")
+		var p map[string]any
+		if err := json.Unmarshal([]byte(tc.Input), &p); err == nil {
+			indent := strings.Repeat(" ", toolResultExpandedStyle.GetPaddingLeft())
+			style := toolResultExpandedStyle.PaddingLeft(0)
+			for k, v := range p {
+				if s, ok := v.(string); ok {
+					prefix := indent + k + ": "
+					if len(s) > 80 || params.Width > 0 && lipgloss.Width(prefix) >= params.Width {
+						sb.WriteString(renderGutteredLine(indent, indent, style, k+":", params.Width))
+						sb.WriteString(renderGutteredLine(indent, indent, style, s, params.Width))
+					} else {
+						continuation := strings.Repeat(" ", lipgloss.Width(prefix))
+						sb.WriteString(renderGutteredLine(prefix, continuation, style, s, params.Width))
+					}
+				}
+			}
+		}
+	} else {
+		icon := toolCallIcon(tc, params)
+		detail := runningRowDetail(tc, params)
+		rowWidth := params.Width
+		if rowWidth > 0 {
+			name := tc.Name
+			if tool.IsShellTool(tc.Name) {
+				name = shellCallTitle(tc, params)
+			}
+			detail = xansi.Truncate(detail, max(0, rowWidth-lipgloss.Width("● "+name)), "")
+			rowWidth = max(1, rowWidth-lipgloss.Width(detail))
+		}
+		var row string
+		if tc.Name == tool.ToolTaskGet && params.TaskOwnerMap != nil {
+			args := extractTaskGetDisplay(tc.Input, params.TaskOwnerMap)
+			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
+		} else if tool.IsShellTool(tc.Name) {
+			row = renderShellToolCall(shellCallTitle(tc, params), tc.Input, params.Width, icon, detail)
+			detail = ""
+		} else if hasCompactReceipt(tc.Name) {
+			row = renderCompactToolRow(compactToolLabel(tc), detail, params.Width, icon)
+			detail = ""
+		} else {
+			args := extractToolArgs(tc.Input)
+			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
+		}
+		sb.WriteString(appendRowDetail(row, detail))
+		if _, done := params.ResultMap[tc.ID]; !done && tool.IsShellTool(tc.Name) {
+			progress := params.ToolProgress[tc.ID]
+			sb.WriteString(renderOutputPreview(progress.Tail, params.BashPreviewLines, params.Width,
+				toolresult.BashDetails{LineCount: progress.LineCount, TailTruncated: progress.TailTruncated}, false))
+		}
+	}
+
+	if hasResult {
+		resultData.ToolInput = tc.Input
+		resultData.Interactive = params.expandHints()
+		resultData.Width = params.Width
+		resultData.BashPreviewLines = params.BashPreviewLines
+		resultData.AgentPreviewLines = params.AgentPreviewLines
+		resultData.Nested = true
+		// Decision sits between the call and its result, mirroring the
+		// order things happened: judged → ran → produced this output.
+		sb.WriteString(renderDecision(resultData.Decision))
+		sb.WriteString(renderAgentLocalBody(resultNote, params.Width))
+		sb.WriteString(RenderToolResultInline(resultData, params.MDRenderer))
+	} else if tool.IsAgentToolName(tc.Name) && tc.Name != tool.ToolSendMessage { // a message runs no agent
+		if params.awaitsApproval(tc.ID) {
+			sb.WriteString(renderAgentLocalBody("Waiting for approval", params.Width))
+		} else if !params.agentExecuting(tc) {
+			sb.WriteString(renderAgentLocalBody("Pending", params.Width))
+		} else {
+			sb.WriteString(renderAgentActivityInline(tc, params.PendingCalls, params.TaskActivity, params.ToolCallsExpanded, params.Width, params.AgentPreviewLines))
+		}
+	}
 }
 
 // Prefer execution metadata. Only live queued calls can use the configured

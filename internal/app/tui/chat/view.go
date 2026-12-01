@@ -84,14 +84,15 @@ type RenderContext struct {
 	// not making progress.
 	DockedModalActive bool
 
-	// Interactive marks the live render pass (RenderActiveContent): the
-	// uncommitted tail the user can still act on. "(ctrl+o to expand)" hints
-	// show only here — once a message is frozen into native scrollback the
-	// key no longer reaches it.
+	// Interactive enables expansion hints for content the user can still act on.
 	Interactive bool
 
-	// Live waiting is rendered separately from the transcript.
-	suppressWaitingRow bool
+	// The live transcript renders its foreground waiting row separately.
+	hideInlineWait bool
+
+	// allowToolGap is called at each tool boundary that could use a blank row.
+	// A nil policy keeps the default spacing.
+	allowToolGap func() bool
 }
 
 type toolBlock struct {
@@ -368,7 +369,7 @@ func renderAssistantWithTools(p RenderContext, msg core.ChatMessage, idx int, is
 		ThinkingDisplay:      p.ThinkingDisplay,
 		ThinkingDuration:     msg.ThinkingDuration,
 		WaitStartedAt:        p.StreamStartedAt,
-		SuppressWaitingRow:   p.Inferring || p.suppressWaitingRow,
+		hideInlineWait:       p.Inferring || p.hideInlineWait,
 	}
 	base := RenderAssistantMessage(params)
 
@@ -416,6 +417,7 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		MDRenderer:         p.MDRenderer,
 		Width:              p.Width,
 		Interactive:        p.Interactive,
+		allowToolGap:       p.allowToolGap,
 	}))
 
 	return sb.String()
@@ -654,11 +656,27 @@ func RenderActiveContent(p RenderContext) string {
 // RenderActiveBody leaves all foreground waiting feedback to the caller.
 func RenderActiveBody(p RenderContext) string {
 	p.Interactive = true
-	p.suppressWaitingRow = true
+	p.hideInlineWait = true
 	return strings.TrimRight(renderActiveMessageRange(p), "\n")
 }
 
-// WaitPriority determines which other indicators can replace a foreground wait.
+// FitActiveBody drops optional tool separators before the caller clips content.
+// The second result reports whether tool gaps were omitted.
+func FitActiveBody(p RenderContext, rows int) (string, bool) {
+	var hasToolGap bool
+	p.allowToolGap = func() bool {
+		hasToolGap = true
+		return true
+	}
+	body := RenderActiveBody(p)
+	if hasToolGap && strings.Count(body, "\n") >= rows {
+		p.allowToolGap = func() bool { return false }
+		return RenderActiveBody(p), true
+	}
+	return body, false
+}
+
+// WaitPriority determines whether other indicators can replace a foreground wait.
 type WaitPriority uint8
 
 const (

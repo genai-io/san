@@ -325,14 +325,13 @@ func (m *model) flushVisibleOverflow() tea.Cmd {
 		return nil
 	}
 	bottom, params := m.frameBottom()
-	keep := max(0, m.env.Height-rowCount(bottom)-rowCount(chat.RenderActiveBody(params)))
-	rows := wrapScrollbackLines(m.flush.visible, m.env.Width)
-	overflow := len(rows) - keep
-	if overflow <= 0 {
+	settled := wrapScrollbackLines(m.flush.visible, m.env.Width)
+	overflow := m.layoutTranscript(params, m.transcriptRows(bottom), settled).overflow
+	if overflow == 0 {
 		return nil
 	}
-	m.flush.dropVisibleRows(rows[:overflow])
-	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: rows[:overflow], width: m.env.Width})
+	m.flush.dropVisibleRows(settled[:overflow])
+	return m.flush.enqueueScrollback(pendingScrollbackPrint{rows: settled[:overflow], width: m.env.Width})
 }
 
 // dropVisibleRows takes rows, the leading wrapped rows of visible, off it.
@@ -434,7 +433,7 @@ func (m *model) startScrollbackPrint(id uint64) tea.Cmd {
 		return m.insertChunk(id, content, m.View())
 	}
 	bottom, _ := m.frameBottom()
-	rows := m.chatRows(bottom)
+	rows := m.transcriptRows(bottom)
 	if rows <= 0 {
 		return m.insertChunkAboveOneRow(id)
 	}
@@ -515,9 +514,8 @@ func (m *model) frameBottom() (string, chat.RenderContext) {
 	trackerView, history := m.renderTrackerList()
 	params := m.messageRenderParams()
 	if ov, active := m.activeOverlay(); active && isDockedModal(ov) {
-		bottom := "\n\n" + ov.Render()
 		params.DockedModalActive = true
-		return m.renderChatIndicators(trackerView, bottom) + bottom, params
+		return m.renderDockedBottom(ov, "", trackerView), params
 	}
 	bottom, _ := m.renderNormalBottom("", trackerView, history)
 	return bottom, params
