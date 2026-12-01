@@ -74,6 +74,22 @@ must not be replaced with a generic approval prompt. This cleanup does
 not change `Agent.run_in_background` or task lifecycle metadata. See
 [task](task.md#shell-jobs-and-services) for service and session ownership rules.
 
+## WebFetch proxy
+
+`WebFetch` uses `HTTPS_PROXY` for HTTPS URLs, `HTTP_PROXY` for HTTP URLs,
+and `NO_PROXY` for direct connections to matching hosts. Set these in the
+terminal before starting San. For example, if the proxy listens on port 7890
+and is reachable from the terminal at `127.0.0.1`:
+
+```sh
+HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 san
+```
+
+In WSL, use an address reachable from the distro; Windows localhost is not
+always shared. Direct connections still check the resolved IP. When a proxy
+resolves the target hostname, it owns that check, so configure only a trusted
+proxy that restricts outbound requests to public destinations.
+
 ## Internals
 
 - `Registry` (`registry.go`) — name → `Tool` map plus alias map. The

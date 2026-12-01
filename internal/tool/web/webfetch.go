@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
-	"syscall"
 	"time"
 
 	md "github.com/JohannesKaufmann/html-to-markdown"
@@ -19,19 +17,6 @@ const (
 	maxResponseSize = 5 * 1024 * 1024 // 5MB
 	httpTimeout     = 30 * time.Second
 )
-
-// publicDialer checks the IP actually dialed, so DNS rebinding can't slip past
-// it; IsGlobalUnicast also rejects unspecified, loopback and link-local addresses.
-var publicDialer = &net.Dialer{
-	Timeout: 10 * time.Second,
-	Control: func(_, address string, _ syscall.RawConn) error {
-		host, _, _ := net.SplitHostPort(address)
-		if ip := net.ParseIP(host); ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
-			return fmt.Errorf("blocked: request to private/internal address %s", host)
-		}
-		return nil
-	},
-}
 
 // WebFetchTool fetches content from URLs
 type WebFetchTool struct{}
@@ -57,8 +42,8 @@ func (t *WebFetchTool) Execute(ctx context.Context, params map[string]any, cwd s
 		format = f
 	}
 
-	// Create HTTP client with SSRF protection, timeout, and redirect validation
-	transport := &http.Transport{DialContext: publicDialer.DialContext}
+	transport := newWebFetchTransport()
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   httpTimeout,
