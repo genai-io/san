@@ -325,7 +325,7 @@ func (m *model) flushVisibleOverflow() tea.Cmd {
 		return nil
 	}
 	bottom, params := m.frameBottom()
-	keep := max(0, m.env.Height-rowCount(bottom)-rowCount(chat.RenderActiveBody(params)))
+	keep := max(0, m.env.Height-rowCount(bottom)-rowCount(chat.RenderActiveBodyWithin(params, m.chatRows(bottom))))
 	rows := wrapScrollbackLines(m.flush.visible, m.env.Width)
 	overflow := len(rows) - keep
 	if overflow <= 0 {

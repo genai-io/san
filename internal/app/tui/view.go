@@ -188,7 +188,7 @@ func (m *model) chatTailAbove(bottom string, params chat.RenderContext) string {
 	if available <= 0 {
 		return ""
 	}
-	section := m.renderChatSection(chat.RenderActiveBody(params))
+	section := m.renderChatSection(chat.RenderActiveBodyWithin(params, available))
 	var content string
 	if m.handingOff() {
 		// The oldest row not yet in history stays on top until it scrolls off.

@@ -92,6 +92,7 @@ type RenderContext struct {
 
 	// Live waiting is rendered separately from the transcript.
 	suppressWaitingRow bool
+	tightToolSpacing   bool
 }
 
 type toolBlock struct {
@@ -416,6 +417,7 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		MDRenderer:         p.MDRenderer,
 		Width:              p.Width,
 		Interactive:        p.Interactive,
+		tightToolSpacing:   p.tightToolSpacing,
 	}))
 
 	return sb.String()
@@ -658,7 +660,18 @@ func RenderActiveBody(p RenderContext) string {
 	return strings.TrimRight(renderActiveMessageRange(p), "\n")
 }
 
-// WaitPriority determines which other indicators can replace a foreground wait.
+// RenderActiveBodyWithin drops optional tool separators before the caller
+// clips content or switches to the height-constrained worker layout.
+func RenderActiveBodyWithin(p RenderContext, rows int) string {
+	body := RenderActiveBody(p)
+	if strings.Count(body, "\n") >= rows && strings.Contains(body, "\n\n") {
+		p.tightToolSpacing = true
+		return RenderActiveBody(p)
+	}
+	return body
+}
+
+// WaitPriority determines whether other indicators can replace a foreground wait.
 type WaitPriority uint8
 
 const (
