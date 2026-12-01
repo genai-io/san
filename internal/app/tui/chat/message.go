@@ -204,9 +204,9 @@ type AssistantParams struct {
 	MDRenderer        *MDRenderer
 	Width             int
 	WaitStartedAt     time.Time // when the wait began; the waiting row shows its elapsed time
-	// The conversation's independent inference status owns the live indicator
-	// when present, including after text or notices have already been printed.
-	SuppressWaitingRow bool
+	// hideInlineWait omits both the message's waiting indicator and its empty
+	// streaming placeholder when the caller handles waiting separately.
+	hideInlineWait bool
 
 	// ThinkingDisplay is the resolved reasoning-display mode, one of the
 	// setting.ThinkingDisplay* constants. Only "full" draws the reasoning body;
@@ -438,7 +438,7 @@ func renderStreamingText(content string, width int) string {
 func formatAssistantContent(params AssistantParams) string {
 	if params.StreamActive && params.IsLast && len(params.ToolCalls) == 0 {
 		if params.Content == "" {
-			if params.SuppressWaitingRow {
+			if params.hideInlineWait {
 				// The independent inference status already owns the placeholder.
 				return ""
 			}
@@ -478,7 +478,7 @@ func renderMarkdownContent(mdRenderer *MDRenderer, content string) string {
 // message until the reply's first text, even while reasoning streams above
 // it. The breathing star marks UI liveness, not model progress.
 func (p AssistantParams) waitingRow() string {
-	if p.SuppressWaitingRow || !p.StreamActive || !p.IsLast || p.Content != "" || p.BulletEmitted || len(p.ToolCalls) > 0 {
+	if p.hideInlineWait || !p.StreamActive || !p.IsLast || p.Content != "" || p.BulletEmitted || len(p.ToolCalls) > 0 {
 		return ""
 	}
 	if p.DockedModalActive {
@@ -702,9 +702,7 @@ type ToolCallsParams struct {
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
 	CompactAgentLabel bool
 	Interactive       bool
-	compactLayout     bool
-	// toolGaps counts the separators compactLayout would drop.
-	toolGaps *int
+	allowToolGap      func() bool
 }
 
 // expandHints reports whether "(ctrl+o to expand)" affordances belong on this
@@ -790,11 +788,8 @@ func RenderToolCalls(params ToolCallsParams) string {
 		if block.Len() == 0 {
 			continue
 		}
-		if needsSeparator && !params.compactLayout {
+		if needsSeparator && (params.allowToolGap == nil || params.allowToolGap()) {
 			sb.WriteByte('\n')
-			if params.toolGaps != nil {
-				*params.toolGaps++
-			}
 		}
 		text := block.String()
 		sb.WriteString(text)
