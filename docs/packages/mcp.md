@@ -48,6 +48,11 @@ or restore an empty set with `ResetDefault`.
 - Per-connect: `ConnectAll(ctx)` connects enabled servers in order. On a connection
   failure it closes the owned clients and returns an error.
 - Reload: `/mcp` slash command edits config and reconnects.
+- On `2026-07-28`, the Go SDK opens `subscriptions/listen` only when a server
+  advertises `tools.listChanged`. San re-lists tools on notification and keeps the
+  last successful catalog if refresh fails. Legacy transports keep their existing
+  lifecycle. San reads its own catalog snapshot between refreshes; SDK cache
+  expiry alone does not trigger a catalog refresh.
 - Concurrency: the server set is mutex-protected; per-client message routing
   is goroutine-safe.
 
