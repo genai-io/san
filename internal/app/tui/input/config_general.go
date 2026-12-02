@@ -29,8 +29,8 @@ type autoUpdateOption struct {
 }
 
 var autoUpdateOptions = []autoUpdateOption{
-	{label: "On", desc: "install new releases in the background; they run on next launch", on: true},
-	{label: "Off", desc: "stay on this version (san update to upgrade by hand)", on: false},
+	{label: "On", desc: "Install new releases in the background; they run on next launch", on: true},
+	{label: "Off", desc: "Stay on this version; run san update to upgrade by hand", on: false},
 }
 
 type generalPanel struct {
@@ -82,7 +82,7 @@ func (p *generalPanel) HintLine() string { return radioHintLine() }
 func (p *generalPanel) Render(width, _ int) string {
 	var b strings.Builder
 	b.WriteString(renderAppearanceSection("AUTO UPDATE", width))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
 	for i, opt := range autoUpdateOptions {
 		b.WriteString(renderRadioRow(opt.label, opt.desc, i == p.cursor, opt.on == p.baseline))
 		b.WriteString("\n")

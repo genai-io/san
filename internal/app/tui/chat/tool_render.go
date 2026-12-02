@@ -1260,7 +1260,7 @@ func renderToolLine(label string, width int) string {
 }
 
 func renderToolLineWithIcon(label string, width int, iconText string) string {
-	icon := toolCallStyle.Width(widgets.ToolIconWidth).Render(iconText)
+	icon := toolIconCell(toolCallStyle, iconText)
 	return lipgloss.JoinHorizontal(lipgloss.Top, icon, toolCallStyle.Render(truncateToolLabel(label, width)))
 }
 

@@ -64,7 +64,7 @@ func renderPreviewStepper(opt appearanceOption, hovered bool, width int) string 
 func appearanceRowHead(opt appearanceOption, hovered bool) (string, lipgloss.Style) {
 	caret, label, selected := "  ", appearanceLabelStyle.Render(opt.label), appearanceToggleSelectedStyle
 	if hovered {
-		caret, label, selected = appearanceCursorStyle.Render("▸ "), appearanceCursorStyle.Render(opt.label), appearanceToggleFocusedStyle
+		caret, label, selected = widgets.Cursor(true), appearanceCursorStyle.Render(opt.label), appearanceToggleFocusedStyle
 	}
 	return caret + label + strings.Repeat(" ", max(18-lipgloss.Width(opt.label), 1)), selected
 }

@@ -98,7 +98,7 @@ func (p *AutopilotSelector) renderMenu(width int) string {
 
 func (p *AutopilotSelector) cursorMark(i int) string {
 	if i == p.cursor {
-		return apCursorStyle.Render("▸ ")
+		return widgets.Cursor(true)
 	}
 	return "  "
 }

@@ -269,13 +269,13 @@ func (s *SearchSelector) Render() string {
 	sb.WriteString(panel.SeparatorLine())
 	sb.WriteString("\n")
 	if s.apiKeyActive {
-		sb.WriteString(dimStyle.Render("Paste API key · Enter confirm · Esc cancel"))
+		sb.WriteString(widgets.HintLine("Paste API key · Enter confirm · Esc cancel"))
 	} else {
 		hint := "↑/↓ navigate · Enter select · Esc cancel"
 		if s.selectedHasEnvVars() {
 			hint = "↑/↓ navigate · Enter select · e edit key · Esc cancel"
 		}
-		sb.WriteString(dimStyle.Render(hint))
+		sb.WriteString(widgets.HintLine(hint))
 	}
 
 	return panel.Wrap(sb.String())

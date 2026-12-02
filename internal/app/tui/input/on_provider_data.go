@@ -35,6 +35,7 @@ func (s *ProviderSelector) Enter(ctx context.Context, width, height int) (tea.Cm
 		return nil, err
 	}
 	s.rebuildVisibleItems()
+	s.focusCurrentModel()
 	return cmd, nil
 }
 
@@ -318,6 +319,9 @@ func (s *ProviderSelector) rebuildModelsTab() {
 // everything below it.
 type modelColumnWidths struct {
 	name int
+	// effort fits the longest reasoning level listed, without its ‹ › arrows;
+	// zero when no listed model has a ladder.
+	effort int
 }
 
 const (
@@ -330,10 +334,12 @@ const (
 	// modelWindowColumnWidth fits the widest window any catalog states
 	// ("204.8k") and never varies, so windows line up on their units.
 	modelWindowColumnWidth = 6
-	// modelRowFixedWidth is everything on a row that is not the name: the
-	// selection prefix, the "[ ]" indicator, and the gaps around the window
-	// column.
-	modelRowFixedWidth = 4 + 3 + 2 + 2 + modelWindowColumnWidth
+	// modelRowFixedWidth is everything on a row that is not the name or the
+	// effort column: the selection prefix, the ○/● mark, and the gaps around
+	// the window column.
+	modelRowFixedWidth = 4 + 1 + 2 + 2 + modelWindowColumnWidth
+	// modelEffortChrome is the effort column's gap and "‹ " … " ›" arrows.
+	modelEffortChrome = 2 + 4
 )
 
 // measureModelColumns sizes the grid to the rows it will hold, then shrinks the
@@ -345,10 +351,17 @@ func measureModelColumns(items []providerListItem, contentWidth int) modelColumn
 			continue
 		}
 		widths.name = max(widths.name, lipgloss.Width(modelDisplayName(*item.Model)))
+		for _, effort := range item.Model.Efforts {
+			widths.effort = max(widths.effort, lipgloss.Width(effort))
+		}
 	}
 	widths.name = min(widths.name, modelNameColumnMax)
 
-	if room := contentWidth - modelRowFixedWidth; room < widths.name {
+	fixed := modelRowFixedWidth
+	if widths.effort > 0 {
+		fixed += modelEffortChrome + widths.effort
+	}
+	if room := contentWidth - fixed; room < widths.name {
 		widths.name = max(room, modelNameColumnMin)
 	}
 	return widths

@@ -51,6 +51,9 @@ func (m *model) panelContext() input.PanelContext {
 			m.env.LoadThinkingEffortFromStore()
 		},
 		ReloadModelStore: reloadModelStore,
+		// The picker saves a model's reasoning level through its own Store;
+		// re-read it so the status line and the next request use it.
+		ReloadThinkingEffort: m.env.LoadThinkingEffortFromStore,
 		// No welcome reprint on model switch: the live status line already
 		// shows the current model, and the startup brand line is a one-time
 		// splash (re-emitting it duplicated the banner / leaked blank lines).

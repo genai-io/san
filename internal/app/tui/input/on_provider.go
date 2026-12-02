@@ -9,6 +9,7 @@ package input
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -81,10 +82,15 @@ type providerModelItem struct {
 	Replacement   string
 	TextOnly      bool
 	Thinks        bool
+	// Efforts is the model's reasoning ladder, low to high, and DefaultEffort
+	// the level it runs at until one is chosen; empty when the catalog does
+	// not describe one.
+	Efforts       []string
+	DefaultEffort string
 }
 
 func newProviderModelItem(mdl llm.ModelInfo, providerName string, authMethod llm.AuthMethod, current *llm.CurrentModelInfo) providerModelItem {
-	return providerModelItem{
+	item := providerModelItem{
 		ID:            mdl.ID,
 		Name:          mdl.Name,
 		DisplayName:   mdl.DisplayName,
@@ -99,6 +105,11 @@ func newProviderModelItem(mdl llm.ModelInfo, providerName string, authMethod llm
 		TextOnly:      mdl.TextOnly,
 		Thinks:        mdl.Reasoning != nil,
 	}
+	if mdl.Reasoning != nil {
+		item.Efforts = slices.Clone(mdl.Reasoning.SupportedEfforts)
+		item.DefaultEffort = mdl.Reasoning.DefaultEffort
+	}
+	return item
 }
 
 // ProviderSelector holds the state for the unified model & provider widgets.
@@ -198,6 +209,14 @@ func NewProviderSelector() ProviderSelector {
 // IsActive returns whether the selector is active.
 func (s *ProviderSelector) IsActive() bool {
 	return s.active
+}
+
+// providerThinkingEffortChangedMsg reports that ←/→ on a Models row saved a
+// new reasoning level for that model, so the session can pick it up when the
+// row is the model in use.
+type providerThinkingEffortChangedMsg struct {
+	ModelID string
+	Effort  string
 }
 
 // providerModelSelectedMsg is sent when a model is selected.
@@ -304,6 +323,14 @@ func UpdateProvider(panel PanelContext, state *ProviderState, msg tea.Msg) (tea.
 		return cmd, true
 	case providerModelSelectedMsg:
 		return handleProviderModelSelected(panel, state, msg), true
+	case providerThinkingEffortChangedMsg:
+		if panel.ReloadModelStore != nil {
+			panel.ReloadModelStore()
+		}
+		if panel.ReloadThinkingEffort != nil {
+			panel.ReloadThinkingEffort()
+		}
+		return nil, true
 	case providerModelsLoadedMsg:
 		state.Selector.HandleModelsLoaded(msg)
 		if panel.ReloadModelStore != nil {

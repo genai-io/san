@@ -88,7 +88,7 @@ approve once, `A` to approve-all for this session.
 | Expand tool details | `Ctrl+O` |
 | Cancel in-flight turn | `Ctrl+C` |
 | Exit | `Ctrl+D` or `/exit` |
-| List all slash commands | `/help` |
+| List commands, skills and keys | `/help` |
 | Switch model | `/models` |
 | Switch persona | `/persona` |
 | Save / resume session | `san --continue`, `san --resume` |

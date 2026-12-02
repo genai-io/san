@@ -66,7 +66,7 @@ func TestAppearanceBarPreviewDoesNotChangeOtherPreference(t *testing.T) {
 	if p.options[p.cursor].kind != kindGitBar || p.options[p.cursor].barOn || p.Dirty() {
 		t.Fatal("context preview leaked into the Git toggle")
 	}
-	if !strings.Contains(ansi.Strip(p.HintLine()), "←→") {
+	if !strings.Contains(ansi.Strip(p.HintLine()), "←/→") {
 		t.Fatal("compact toggle must advertise its Off/On keys")
 	}
 	p.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight})
@@ -134,7 +134,7 @@ func TestAppearanceBodyRecordsPositions(t *testing.T) {
 	for i, opt := range p.options {
 		p.cursor = i
 		body := p.renderBody(70)
-		if row := ansi.Strip(body.lines[body.cursorRow]); !strings.Contains(row, opt.label) || !strings.HasPrefix(row, "▸ ") {
+		if row := ansi.Strip(body.lines[body.cursorRow]); !strings.Contains(row, opt.label) || !strings.HasPrefix(row, "▎ ") {
 			t.Fatalf("cursor metadata does not point to %s: %q", opt.label, row)
 		}
 		if heading := ansi.Strip(body.lines[body.sectionRow]); !strings.HasPrefix(heading, opt.section) {

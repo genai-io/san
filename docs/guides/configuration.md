@@ -114,6 +114,10 @@ registration itself does not grant trust or restore historical authorizations.
   `~/.san/providers.json` if no user default exists.
 - `Ctrl+G` sets the highlighted model as the user default, keeping project
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
+- The picker opens on the model in use. Each row shows the reasoning level that
+  model runs at; `←` / `→` step the highlighted model's level and save it per
+  model, the same preference `Ctrl+T` changes for the current model. `Tab`
+  switches to Providers.
 - Startup prefers the project model, then the user default. Connections and
   credentials remain user-wide.
 - Repository-supplied overrides require workspace trust; untracked personal

@@ -4,7 +4,6 @@ package input
 
 import (
 	"strings"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -182,30 +181,10 @@ func (f *skillConfigForm) renderScopeControl() string {
 	return "Skill save scope: " + seg(setting.ScopeUser) + sep + seg(setting.ScopeProject)
 }
 
-// keycap renders a key label as a bg-filled pill so it doesn't read as
-// a checkbox. The fill is the kit's neutral search-input gray so the
-// keycap feels like a physical key cap, not a [ ] toggle.
+// keycap renders a key label exactly as widgets.HintLine does, so composed
+// hint rows match every other panel footer.
 func keycap(s string) string {
-	return selflearnKeycapStyle.Render(" " + capitalizeKeyLabel(s) + " ")
-}
-
-// capitalizeKeyLabel title-cases each part of a key combo so hints read as
-// proper key names: "ctrl+r" → "Ctrl+R", "enter" → "Enter". Arrow glyphs
-// (↑↓, ←→) and other non-letters pass through unchanged.
-func capitalizeKeyLabel(s string) string {
-	if len([]rune(s)) == 1 {
-		return s // a bare letter key: "D" would read as shift+d
-	}
-	parts := strings.Split(s, "+")
-	for i, p := range parts {
-		if p == "" {
-			continue
-		}
-		r := []rune(p)
-		r[0] = unicode.ToUpper(r[0])
-		parts[i] = string(r)
-	}
-	return strings.Join(parts, "+")
+	return widgets.HintKey(s)
 }
 
 // ── Row rendering ───────────────────────────────────────────────────────
@@ -226,7 +205,7 @@ func contentCol(indent int) int { return indent * indentStep }
 
 func (f *skillConfigForm) cursorMark(i int) string {
 	if i == f.cursor {
-		return selflearnCursorStyle.Render("▸ ")
+		return widgets.Cursor(true)
 	}
 	return strings.Repeat(" ", cursorWidth)
 }
@@ -361,12 +340,6 @@ var (
 	selflearnScopeIdleStyle = lipgloss.NewStyle().
 				Foreground(widgets.CurrentTheme.TextDim).
 				Padding(0, 1)
-
-	// Keycap pill — neutral gray bg + bold text so it reads as a physical key.
-	selflearnKeycapStyle = lipgloss.NewStyle().
-				Background(widgets.SearchBg).
-				Foreground(widgets.CurrentTheme.Text).
-				Bold(true)
 
 	// Save button — a neutral filled pill; the cursor caret marks focus.
 	// Dimmed when the snapshot fails validation.

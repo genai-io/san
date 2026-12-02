@@ -3,6 +3,7 @@ package command
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -400,5 +401,21 @@ func TestPluginCommandScope(t *testing.T) {
 	}
 	if pc.Scope != scopeProjectPlugin {
 		t.Errorf("scope = %d, want %d (scopeProjectPlugin for IsProject=true)", pc.Scope, scopeProjectPlugin)
+	}
+}
+
+func TestMatchingRanksPrefixBeforeSubsequence(t *testing.T) {
+	r := &Registry{cachedCustomCommands: []CustomCommand{
+		{Name: "release"}, {Name: "settings"}, {Name: "search"}, {Name: "greet", Namespace: "se"},
+	}}
+	var got []string
+	for _, info := range r.Matching("/se") {
+		if info.Name == "release" || info.Name == "settings" || info.Name == "search" || info.Name == "se:greet" {
+			got = append(got, info.Name)
+		}
+	}
+	want := []string{"se:greet", "search", "settings", "release"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("Matching(/se) order = %v, want %v", got, want)
 	}
 }

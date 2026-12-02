@@ -32,6 +32,7 @@ func PreparePermission(req *runtime.PermGateRequest, cwd, mode string, settings 
 		}
 	}
 	view.ID = req.RequestID
+	view.Arguments = req.Input
 	view.WorkingDirectory = cwd
 	view.PermissionMode = mode
 	view.AllowRules = settings.AlwaysAllowRules(req.ToolName, req.Input, grants)

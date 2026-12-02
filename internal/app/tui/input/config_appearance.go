@@ -294,24 +294,26 @@ func renderRadioRow(label, desc string, hovered, current bool) string {
 	caret := "  "
 	rendered := appearanceLabelStyle.Render(label)
 	if hovered {
-		caret = appearanceCursorStyle.Render("▸ ")
+		caret = widgets.Cursor(true)
 		rendered = appearanceCursorStyle.Render(label)
 	}
 
-	radio := appearanceRadioOffStyle.Render("○")
+	radio := widgets.RadioMark(current)
 	tag := ""
 	if current {
-		radio = appearanceRadioOnStyle.Render("●")
 		tag = "  " + appearanceCurrentStyle.Render("current")
 	}
 
-	labelCell := rendered + strings.Repeat(" ", max(10-lipgloss.Width(label), 1))
+	labelCell := rendered + strings.Repeat(" ", max(radioLabelWidth-lipgloss.Width(label), 2))
 	return caret + radio + " " + labelCell + appearanceDescStyle.Render(desc) + tag
 }
 
+// radioLabelWidth fits the longest radio label ("Collapsed") plus a gutter.
+const radioLabelWidth = 12
+
 // radioHintLine is the shared bottom hint for a radio-group panel.
 func radioHintLine() string {
-	return keycap("↑↓") + " move  " + keycap("enter") + " apply"
+	return widgets.HintLine("↑/↓ navigate", "Enter apply")
 }
 
 // isCurrent reports whether opt matches the persisted value for its group.
@@ -344,13 +346,11 @@ func indexOfTheme(value string) int {
 }
 
 var (
-	appearanceSectionStyle  = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent).Bold(true)
-	appearanceRuleStyle     = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Faint(true)
-	appearanceCursorStyle   = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent).Bold(true)
-	appearanceLabelStyle    = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Text)
-	appearanceDescStyle     = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
-	appearanceCurrentStyle  = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Success)
-	appearanceRadioOnStyle  = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Success)
-	appearanceRadioOffStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
-	appearanceErrorStyle    = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Error)
+	appearanceSectionStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent).Bold(true)
+	appearanceRuleStyle    = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Faint(true)
+	appearanceCursorStyle  = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent).Bold(true)
+	appearanceLabelStyle   = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Text)
+	appearanceDescStyle    = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
+	appearanceCurrentStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Italic(true)
+	appearanceErrorStyle   = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Error)
 )

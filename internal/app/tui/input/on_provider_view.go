@@ -2,6 +2,7 @@ package input
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -250,7 +251,7 @@ func (s *ProviderSelector) renderEmptyState() string {
 		warningStyle.Render("  ⚠  No Models Available") + "\n\n" +
 		msgStyle.Render("  No LLM provider is connected yet.") + "\n" +
 		msgStyle.Render("  Press ") + cmdStyle.Render("Tab") + msgStyle.Render(" to switch to Providers tab and connect one.") + "\n\n" +
-		widgets.DimStyle().Render("←/→/Tab switch · Esc cancel")
+		widgets.HintLine("Tab switch tab · Esc cancel")
 
 	return s.panel().Wrap(content)
 }
@@ -271,13 +272,6 @@ func (s *ProviderSelector) renderProviderHeader(item providerListItem) string {
 func (s *ProviderSelector) renderModelRow(item providerListItem, isSelected bool) string {
 	m := item.Model
 
-	indicator := "[ ]"
-	indicatorStyle := widgets.SelectorStatusNone()
-	if m.IsCurrent {
-		indicator = "[*]"
-		indicatorStyle = widgets.SelectorStatusConnected()
-	}
-
 	// A grid, not a sentence. The name and the window each take a column of
 	// their own, so the windows line up on their units; only the labels, which
 	// have no shape to align, trail as free text.
@@ -292,8 +286,11 @@ func (s *ProviderSelector) renderModelRow(item providerListItem, isSelected bool
 	}
 
 	line := fmt.Sprintf("%s  %s  %s",
-		indicatorStyle.Render(indicator), name,
+		widgets.RadioMark(m.IsCurrent), name,
 		windowStyle.Render(padLeft(window, modelWindowColumnWidth)))
+	if cols.effort > 0 {
+		line += "  " + s.renderEffortCell(*m, isSelected, cols.effort)
+	}
 
 	// Then what the catalog says about the model, in whatever room is left on
 	// the row, so a long list of labels never wraps.
@@ -334,10 +331,59 @@ func modelLabels(m providerModelItem) string {
 	if m.TextOnly {
 		labels = append(labels, "text-only")
 	}
-	if m.Thinks {
+	if m.Thinks && len(m.Efforts) == 0 {
 		labels = append(labels, "thinking")
 	}
 	return strings.Join(labels, " · ")
+}
+
+func (s *ProviderSelector) focusedModelHasEfforts() bool {
+	if s.selectedIdx < 0 || s.selectedIdx >= len(s.visibleItems) {
+		return false
+	}
+	item := s.visibleItems[s.selectedIdx]
+	return item.Kind == providerItemModel && item.Model != nil && len(item.Model.Efforts) > 0
+}
+
+// modelEffort is the reasoning level a model row runs at: the one saved for
+// it when the ladder still offers it, else the catalog default.
+func (s *ProviderSelector) modelEffort(m providerModelItem) string {
+	if s.store != nil {
+		if saved := s.store.ThinkingEffort(m.ID); slices.Contains(m.Efforts, saved) {
+			return saved
+		}
+	}
+	if slices.Contains(m.Efforts, m.DefaultEffort) {
+		return m.DefaultEffort
+	}
+	if len(m.Efforts) > 0 {
+		return m.Efforts[0]
+	}
+	return ""
+}
+
+// renderEffortCell draws a row's reasoning level as a stepper. The focused
+// row shows ‹ › on whichever sides ←/→ can still move; other rows show the
+// bare level, so the arrows mark the one row the keys act on.
+func (s *ProviderSelector) renderEffortCell(m providerModelItem, focused bool, width int) string {
+	effort := s.modelEffort(m)
+	if effort == "" {
+		return strings.Repeat(" ", width+4)
+	}
+	cell := padRight(effort, width)
+	if !focused {
+		return widgets.DimStyle().Render("  " + cell + "  ")
+	}
+	i := slices.Index(m.Efforts, effort)
+	left, right := "  ", "  "
+	arrow := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Focus)
+	if i > 0 {
+		left = arrow.Render("‹") + " "
+	}
+	if i < len(m.Efforts)-1 {
+		right = " " + arrow.Render("›")
+	}
+	return left + lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextBright).Render(cell) + right
 }
 
 // ── Providers tab rows ──────────────────────────────────────────────────────
@@ -478,41 +524,44 @@ func (s *ProviderSelector) renderConfirmRemove() string {
 
 func (s *ProviderSelector) renderHints() string {
 	if s.customFormActive {
-		return widgets.DimStyle().Render("Tab/↑/↓ switch field · Enter save & connect · Esc cancel")
+		return widgets.HintLine("Tab/↑/↓ switch field · Enter save & connect · Esc cancel")
 	}
 	if s.ollamaFormActive {
-		return widgets.DimStyle().Render("Enter save & connect · Esc cancel")
+		return widgets.HintLine("Enter save & connect · Esc cancel")
 	}
 	if s.credForm.active {
 		if len(s.credForm.inputs) > 1 {
-			return widgets.DimStyle().Render("Enter connect · Tab next field · Esc cancel")
+			return widgets.HintLine("Enter connect · Tab next field · Esc cancel")
 		}
-		return widgets.DimStyle().Render("Paste API key · Enter confirm · Esc cancel")
+		return widgets.HintLine("Paste API key · Enter confirm · Esc cancel")
 	}
 	if s.confirmRemoveActive {
-		return widgets.DimStyle().Render("y confirm · any other key cancel")
+		return widgets.HintLine("y confirm · any other key cancel")
 	}
 
 	// A sign-in waiting on the browser takes the footer once the modals above
 	// have had their say — their keys are documented nowhere else, while the
 	// device code can still be recovered from the log.
 	if prompt := s.renderLoginPrompt(); prompt != "" {
-		return prompt + widgets.DimStyle().Render(" · Esc cancel")
+		return prompt + widgets.HintLine(" · Esc cancel")
 	}
 
 	var parts []string
 	parts = append(parts, "↑/↓ navigate")
 	if s.activeTab == providerTabProviders {
-		parts = append(parts, "Ctrl+E edit", "Ctrl+D remove", "Enter connect/refresh")
+		parts = append(parts, "Ctrl+E edit", "Ctrl+D remove", "Enter connect/refresh", "←/→/Tab switch tab")
 	} else {
-		enterHint := "Enter project"
-		if s.store != nil && s.store.UserDefaultModel() == nil {
-			enterHint = "Enter user default"
+		if s.focusedModelHasEfforts() {
+			parts = append(parts, "←/→ thinking")
 		}
-		parts = append(parts, "Space mark", enterHint, "Ctrl+G user default")
+		enterHint := "Enter use in project"
+		if s.store != nil && s.store.UserDefaultModel() == nil {
+			enterHint = "Enter use as user default"
+		}
+		parts = append(parts, enterHint, "Ctrl+G set user default", "Tab providers")
 	}
-	parts = append(parts, "←/→/Tab switch", "Esc cancel")
-	return widgets.DimStyle().Render(strings.Join(parts, " · "))
+	parts = append(parts, "Esc cancel")
+	return widgets.HintLine(parts...)
 }
 
 // renderLoginPrompt renders where to complete an interactive sign-in that is

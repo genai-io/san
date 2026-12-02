@@ -99,7 +99,7 @@ func (p *autoSkillPanel) renderItemRow(i, width int) string {
 	caret := strings.Repeat(" ", cursorWidth)
 	nameStyle := skillNameStyle
 	if focused {
-		caret = selflearnCursorStyle.Render("▸ ")
+		caret = widgets.Cursor(true)
 		nameStyle = skillNameFocusStyle
 	}
 

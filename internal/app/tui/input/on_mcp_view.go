@@ -58,9 +58,9 @@ func (s *MCPSelector) renderErrorAndFooter(sb *strings.Builder, hint string) {
 	}
 	sb.WriteString("\n")
 	if s.connecting {
-		sb.WriteString(widgets.SelectorHintStyle().Render("Connecting... (Esc to cancel)"))
+		sb.WriteString(widgets.SelectorHint("Connecting… · Esc cancel"))
 	} else {
-		sb.WriteString(widgets.SelectorHintStyle().Render(hint))
+		sb.WriteString(widgets.SelectorHint(hint))
 	}
 }
 
@@ -132,7 +132,7 @@ func (s *MCPSelector) renderList() string {
 		}
 	}
 
-	s.renderErrorAndFooter(&sb, "↑↓ navigate . Enter details . ^N add . ^D remove . Esc close")
+	s.renderErrorAndFooter(&sb, "↑↓ navigate · Enter details · ^N add · ^D remove · Esc close")
 	return s.renderBox(sb.String())
 }
 
@@ -214,7 +214,7 @@ func (s *MCPSelector) renderDetail() string {
 		sb.WriteString("\n")
 	}
 
-	s.renderErrorAndFooter(&sb, "↑↓ navigate . Enter execute . Esc back")
+	s.renderErrorAndFooter(&sb, "↑↓ navigate · Enter execute · Esc back")
 	return s.renderBox(sb.String())
 }
 

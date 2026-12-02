@@ -41,8 +41,8 @@ type yoloOption struct {
 // yoloOptions is the row list, in display order. Allowed comes first so the
 // cursor parks on the default at Enter.
 var yoloOptions = []yoloOption{
-	{label: "Allowed", desc: "shift+tab reaches YOLO mode — no permission prompts", allowed: true},
-	{label: "Locked", desc: "shift+tab stops at autopilot", allowed: false},
+	{label: "Allowed", desc: "Shift+Tab can reach YOLO mode, which skips permission prompts", allowed: true},
+	{label: "Locked", desc: "Shift+Tab stops at autopilot", allowed: false},
 }
 
 type permissionsPanel struct {
@@ -118,7 +118,7 @@ func (p *permissionsPanel) Render(width, _ int) string {
 	var b strings.Builder
 
 	b.WriteString(renderAppearanceSection("YOLO MODE", width))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
 	for i, opt := range yoloOptions {
 		b.WriteString(renderRadioRow(opt.label, opt.desc, i == p.cursor, opt.allowed == p.baseline))
 		b.WriteString("\n")
@@ -126,10 +126,10 @@ func (p *permissionsPanel) Render(width, _ int) string {
 
 	b.WriteString("\n")
 	b.WriteString(appearanceDescStyle.Render(
-		"Deny rules and the / · ~ circuit breaker still hold. Other confirmations do not."))
+		"In YOLO mode, deny rules and the guard against deleting / or ~ still apply; other prompts are skipped."))
 	b.WriteString("\n")
 	b.WriteString(appearanceDescStyle.Render(
-		"Locking gates the shift+tab cycle only — subagents set to bypass are unaffected."))
+		"Locking only changes the Shift+Tab cycle; subagents configured for bypass still run unrestricted."))
 	b.WriteString("\n")
 
 	if p.saveErr != nil {

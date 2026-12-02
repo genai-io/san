@@ -268,3 +268,18 @@ func BenchmarkSessionSelectorFilterAndRender(b *testing.B) {
 		_ = s.Render()
 	}
 }
+
+func TestResumeRowsReadAsDistinctSessions(t *testing.T) {
+	untitled := session.ListItem{Overview: session.Overview{Title: session.UntitledTitle, LastPrompt: "see [Image #1: /var/folders/x/paste.png]"}}
+	if title, preview := sessionRowText(untitled); title != "see [Image #1]" || preview != "" {
+		t.Fatalf("untitled row = %q / %q", title, preview)
+	}
+	cut := session.ListItem{Overview: session.Overview{Title: "look [Image #2: /var/folders/t9/hxx...", LastPrompt: "x"}}
+	if title, _ := sessionRowText(cut); title != "look [Image #2]" {
+		t.Fatalf("truncated title = %q", title)
+	}
+	fork := session.ListItem{Overview: session.Overview{Title: "notes", ForkedFrom: "src", Messages: 3}}
+	if meta := sessionFormatCompactMetadata(fork); !strings.HasPrefix(meta, "fork · 3 msgs") {
+		t.Fatalf("fork metadata = %q", meta)
+	}
+}

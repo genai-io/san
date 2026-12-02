@@ -4,10 +4,13 @@ package input
 
 import (
 	"fmt"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
+	"go.uber.org/zap"
 
 	"github.com/genai-io/san/internal/app/tui/widgets"
+	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
 )
 
@@ -135,10 +138,26 @@ func (s *ProviderSelector) HandleKeypress(key tea.KeyMsg) tea.Cmd {
 	}
 
 	// Navigation is arrow-driven and works regardless of the search query:
-	// ↑/↓ (and ctrl+p/ctrl+n) move the list, ←/→ (and tab/shift+tab) switch
-	// tabs. Switching tabs clears the query (switchTab).
+	// ↑/↓ (and ctrl+p/ctrl+n) move the list and tab/shift+tab switch tabs. On
+	// the Models tab ←/→ step the focused model's reasoning level; elsewhere
+	// they switch tabs too. Switching tabs clears the query (switchTab).
 	switch key.String() {
-	case "tab", "right":
+	case "left", "right":
+		if s.activeTab == providerTabModels {
+			step := 1
+			if key.String() == "left" {
+				step = -1
+			}
+			return s.stepThinkingEffort(step)
+		}
+		if key.String() == "right" {
+			s.NextTab()
+		} else if !s.GoBack() {
+			s.PrevTab()
+		}
+		return nil
+
+	case "tab":
 		s.NextTab()
 		return nil
 
@@ -164,12 +183,6 @@ func (s *ProviderSelector) HandleKeypress(key tea.KeyMsg) tea.Cmd {
 				m := item.Model
 				return s.selectModelFromIDs(m.ID, m.ProviderName, m.AuthMethod, true)
 			}
-		}
-		return nil
-
-	case "left":
-		if !s.GoBack() {
-			s.PrevTab()
 		}
 		return nil
 
@@ -212,6 +225,44 @@ func (s *ProviderSelector) HandleKeypress(key tea.KeyMsg) tea.Cmd {
 	}
 
 	return nil
+}
+
+// stepThinkingEffort moves the focused model's reasoning level one rung along
+// its ladder and saves it for that model, the same per-model preference
+// Ctrl+T writes for the model in use. The ends clamp rather than wrap, as a
+// stepper does. Rows without a ladder ignore the keys.
+func (s *ProviderSelector) stepThinkingEffort(step int) tea.Cmd {
+	if s.selectedIdx < 0 || s.selectedIdx >= len(s.visibleItems) {
+		return nil
+	}
+	item := s.visibleItems[s.selectedIdx]
+	if item.Kind != providerItemModel || item.Model == nil || len(item.Model.Efforts) == 0 {
+		return nil
+	}
+	m := *item.Model
+	i := slices.Index(m.Efforts, s.modelEffort(m)) + step
+	if i < 0 || i >= len(m.Efforts) || s.ensureStore() != nil {
+		return nil
+	}
+	effort := m.Efforts[i]
+	if err := s.store.SetThinkingEffort(m.ID, effort); err != nil {
+		log.Logger().Warn("persist thinking effort", zap.String("model", m.ID), zap.String("effort", effort), zap.Error(err))
+		return nil
+	}
+	return func() tea.Msg { return providerThinkingEffortChangedMsg{ModelID: m.ID, Effort: effort} }
+}
+
+// focusCurrentModel parks the cursor on the model in use, so opening the
+// picker shows where you are rather than the top of the list.
+func (s *ProviderSelector) focusCurrentModel() {
+	for i, item := range s.visibleItems {
+		if item.Kind == providerItemModel && item.Model != nil && item.Model.IsCurrent {
+			s.selectedIdx = i
+			s.searchFocused = false
+			s.ensureVisible()
+			return
+		}
+	}
 }
 
 func (s *ProviderSelector) Select() tea.Cmd {

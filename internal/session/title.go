@@ -10,6 +10,8 @@ import (
 const (
 	maxTitleLen          = 60
 	MinSubstantiveLength = 6
+	// UntitledTitle is the title of a session with no user text yet.
+	UntitledTitle = "Untitled Session"
 )
 
 func GenerateTitle(msgs []core.Message) string {
@@ -29,7 +31,7 @@ func GenerateTitle(msgs []core.Message) string {
 	if fallback != "" {
 		return truncateTitle(fallback)
 	}
-	return "Untitled Session"
+	return UntitledTitle
 }
 
 func truncateTitle(s string) string {

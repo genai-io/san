@@ -15,6 +15,7 @@ type PermissionRequest struct {
 	BashMeta         *BashMetadata  // Bash metadata (for Bash tool)
 	SkillMeta        *SkillMetadata // Skill metadata (for Skill tool)
 	AgentMeta        *AgentMetadata // Agent metadata (for Agent tool)
+	Arguments        map[string]any `json:"-"` // Call input, previewed when no metadata above applies
 }
 
 // DiffMetadata contains diff information for file modifications.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 func TestThemeContrast(t *testing.T) {
@@ -50,4 +51,24 @@ func contrastRatio(a, b string) float64 {
 	}
 	x, y := luminance(a), luminance(b)
 	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+func TestNeutralsStayGrayOn256Colors(t *testing.T) {
+	gray := func(hex string) bool {
+		r, g, b, _ := colorprofile.ANSI256.Convert(neutral256(hex)).RGBA()
+		return r == g && g == b
+	}
+	theme := CurrentTheme
+	for _, c := range []AdaptiveColor{theme.Text, theme.TextDim, theme.Muted, theme.TextBright, theme.Primary, theme.Border} {
+		for _, hex := range []string{c.Light, c.Dark} {
+			if !gray(hex) {
+				t.Errorf("neutral %s downsamples to a hue on 256 colors", hex)
+			}
+		}
+	}
+	for _, hex := range []string{theme.Focus.Light, theme.Success.Dark, theme.Error.Light, theme.SuccessBg.Dark, theme.ErrorBg.Dark} {
+		if neutral256(hex) != lipgloss.Color(hex) {
+			t.Errorf("non-neutral %s was grayed", hex)
+		}
+	}
 }

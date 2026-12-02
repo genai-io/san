@@ -1,7 +1,9 @@
 package input
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -271,7 +273,7 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 		if p.pending.Persist {
 			preview = "Save exact allow rules: " + strings.Join(p.request.AllowRules, ", ") + "\nProject-local .san/settings.local.json"
 		} else {
-			preview = "Allow future calls to " + p.request.ToolName + " for this session, beyond this command. This does not allow all tools. Safety checks and explicit ask rules still apply."
+			preview = "Allow future calls to " + widgets.ToolDisplayName(p.request.ToolName) + " for this session, beyond this command. This does not allow all tools. Safety checks and explicit ask rules still apply."
 			preview = chat.WrapProse(preview, width)
 		}
 	} else if p.diffPreview != nil {
@@ -284,15 +286,15 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 	} else if p.request != nil && p.request.AgentMeta != nil {
 		preview = renderAgentApproval(p.request.AgentMeta, width)
 	} else {
-		preview = p.request.Description
+		preview = renderApprovalArguments(p.request, width)
 	}
 	// Keep the compact header, but make the complete requester/title available
 	// in the scrollable region rather than losing safety-relevant identity.
 	if ansi.StringWidth("● "+p.getTitle()) > width {
 		preview = p.getTitle() + "\n" + preview
 	}
-	if compact {
-		preview += "\n" + p.request.PermissionMode + " · cwd: " + strconv.QuoteToGraphic(p.request.WorkingDirectory)
+	if context := p.contextLine(); compact && context != "" {
+		preview += "\n" + context
 	}
 	p.previewKey = key
 	p.previewLines = strings.Split(strings.TrimRight(ansi.Hardwrap(preview, width, true), "\n"), "\n")
@@ -308,7 +310,10 @@ func (p *ApprovalModel) renderInline() string {
 	if h <= 0 {
 		h = 24
 	}
-	header := []string{approvalTitleStyle().Render(widgets.TruncateText("● "+p.getTitle(), w)), approvalHintStyle().Render(widgets.TruncateText(p.request.PermissionMode+" · cwd: "+strconv.QuoteToGraphic(p.request.WorkingDirectory), w))}
+	header := []string{approvalTitleStyle().Render(widgets.TruncateText("● "+p.getTitle(), w))}
+	if context := p.contextLine(); context != "" {
+		header = append(header, approvalHintStyle().Render(widgets.TruncateText(context, w)))
+	}
 	compact := h < len(header)+len(p.options())+2
 	if compact {
 		// On very short panels, keep the operation inspectable before cwd chrome.
@@ -317,17 +322,13 @@ func (p *ApprovalModel) renderInline() string {
 	lines := p.wrappedPreview(w, compact)
 	var menu []string
 	for i, row := range p.options() {
-		prefix := "  "
-		if i == p.selectedIdx {
-			prefix = "> "
-		}
-		label := widgets.TruncateText(fmt.Sprintf("%s%d. %s", prefix, i+1, row.Label), w)
+		label := widgets.TruncateText(fmt.Sprintf("%d. %s", i+1, row.Label), max(1, w-2))
 		if i == p.selectedIdx {
 			label = approvalSelectedStyle().Render(label)
 		} else {
 			label = approvalUnselectedStyle().Render(label)
 		}
-		menu = append(menu, label)
+		menu = append(menu, widgets.Cursor(i == p.selectedIdx)+label)
 	}
 	// Reserve the decision rows and hint first. A scroll notice consumes a
 	// row only when needed; never force a preview row past the panel budget.
@@ -341,15 +342,15 @@ func (p *ApprovalModel) renderInline() string {
 	end := min(len(lines), p.scroll+budget)
 	var hint string
 	if p.screen > 0 {
-		hint = "Enter confirm · Esc back"
+		hint = widgets.HintLine("Enter confirm", "Esc back")
 	} else {
-		hint = "Enter · Y once · N/Esc deny"
+		hint = widgets.HintLine("Enter select", "y allow once", "n/Esc deny")
 	}
 	if !scrollNotice && len(lines) > budget {
 		if p.screen == 0 {
-			hint = "Y once · Esc deny · PgDn"
+			hint = widgets.HintLine("y allow once", "Esc deny", "PgDn more")
 		} else {
-			hint = "Enter · Esc back · PgDn"
+			hint = widgets.HintLine("Enter confirm", "Esc back", "PgDn more")
 		}
 	}
 	out := append(header, lines[p.scroll:end]...)
@@ -381,13 +382,87 @@ func (p *ApprovalModel) getTitle() string {
 		// "Message @web in group shop: <body>" — the body is previewed below.
 		title, _, _ = strings.Cut(p.request.Description, ": ")
 	default:
-		title = p.request.ToolName
+		title = widgets.ToolDisplayName(p.request.ToolName)
+		if widgets.IsMCPToolName(p.request.ToolName) {
+			title += " (MCP)"
+		}
 	}
 
 	if p.request.CallerAgent != "" {
 		title = "@" + p.request.CallerAgent + " · " + title
 	}
 	return title
+}
+
+// contextLine names the policy and directory a worker request runs under. A
+// main-session request runs in the project and mode the status bar already
+// shows, so repeating them would only push the operation down.
+func (p *ApprovalModel) contextLine() string {
+	if p.request == nil || p.request.CallerAgent == "" {
+		return ""
+	}
+	var parts []string
+	if mode := approvalModeLabel(p.request.PermissionMode); mode != "" {
+		parts = append(parts, mode)
+	}
+	if p.request.WorkingDirectory != "" {
+		parts = append(parts, "cwd: "+strconv.QuoteToGraphic(p.request.WorkingDirectory))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// approvalModeLabel spells an operation mode's persisted name the way the
+// status bar does.
+func approvalModeLabel(mode string) string {
+	switch mode {
+	case "normal":
+		return "default mode"
+	case "auto-accept":
+		return "accept edits"
+	case "auto-pilot":
+		return "autopilot"
+	case "bypass":
+		return "YOLO"
+	case "dont-ask":
+		return "don't ask"
+	}
+	return mode
+}
+
+// renderApprovalArguments previews a call without richer metadata — MCP and
+// web tools — as its arguments, which is what the user is approving. The
+// routine "mode: … requires confirmation" reason is dropped; a specific
+// reason (a confirmation tier, a hook, an out-of-tree path) stays.
+func renderApprovalArguments(req *perm.PermissionRequest, width int) string {
+	keyStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
+	var lines []string
+	keys := make([]string, 0, len(req.Arguments))
+	for k := range req.Arguments {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		var value string
+		switch v := req.Arguments[k].(type) {
+		case string:
+			value = v
+		default:
+			data, err := json.Marshal(v)
+			if err != nil {
+				continue
+			}
+			value = string(data)
+		}
+		value = strings.Join(strings.Fields(value), " ")
+		lines = append(lines, chat.WrapProse(keyStyle.Render(k+": ")+value, width))
+	}
+	if reason := strings.TrimSpace(req.Description); reason != "" && !strings.HasPrefix(reason, "mode: ") {
+		lines = append(lines, approvalHintStyle().Render(chat.WrapProse(reason, width)))
+	}
+	if len(lines) == 0 {
+		return strings.TrimSpace(req.Description)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // approvalOption describes a permission outcome or navigation row.
@@ -404,7 +479,7 @@ type approvalOption struct {
 func buildApprovalOptionRows(req *perm.PermissionRequest) []approvalOption {
 	rows := []approvalOption{{Label: "Allow once", Approved: true}}
 	if req != nil && !req.OnceOnly {
-		rows = append(rows, approvalOption{Label: "Allow " + req.ToolName + " for this session…", Approved: true, AllowAll: true})
+		rows = append(rows, approvalOption{Label: "Allow " + widgets.ToolDisplayName(req.ToolName) + " for this session…", Approved: true, AllowAll: true})
 	}
 	if req != nil && !req.OnceOnly && len(req.AllowRules) > 0 {
 		rows = append(rows, approvalOption{Label: alwaysAllowLabel(req.AllowRules), Approved: true, Persist: true})

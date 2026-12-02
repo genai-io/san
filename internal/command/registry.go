@@ -20,46 +20,54 @@ import (
 type Info struct {
 	Name        string
 	Description string
+	// Group places a built-in under a /help heading (see HelpGroups).
+	Group string
+	// AliasOf names the command this one dispatches to; /help lists the alias
+	// beside its target instead of as a separate row.
+	AliasOf string
 }
+
+// HelpGroups orders the /help headings that built-in commands belong to.
+var HelpGroups = []string{"Session", "Model & context", "Agents & automation", "Memory & instructions", "Extensions", "Settings"}
 
 // builtinCommands returns the static set of built-in command metadata.
 // This is the single source of truth for command names and descriptions.
 func builtinCommands() []Info {
 	return []Info{
-		{Name: "models", Description: "Select model and manage provider connections"},
-		{Name: "clear", Description: "Clear chat history"},
-		{Name: "fork", Description: "Fork current conversation into a new session"},
-		{Name: "resume", Description: "Resume a previous session (opens session selector)"},
-		{Name: "history", Description: "Browse session history and expand tool results"},
-		{Name: "tasks", Description: "Inspect background tasks, review approvals and stop a task"},
-		{Name: "help", Description: "Show available commands"},
-		{Name: "tools", Description: "Manage available tools (enable/disable)"},
-		{Name: "skills", Description: "Manage skills (enable/disable/activate)"},
-		{Name: "agents", Description: "Manage available agents (enable/disable)"},
-		{Name: "identity", Description: "Alias of /persona — switch the active persona (/identity <name>, or /identity to open the picker)"},
-		{Name: "persona", Description: "Switch the active persona (/persona <name>, or /persona to open the picker)"},
-		{Name: "context", Description: "Show what fills the context window · /context limit <window> <output> | reset to override it"},
-		{Name: "compact", Description: "Summarize conversation to reduce context size"},
-		{Name: "btw", Description: "Ask a side question, even mid-turn, without adding it to the conversation"},
-		{Name: "recap", Description: "Recap where this session stands: the goal, now, and the next step"},
-		{Name: "init", Description: "Initialize instruction files (AGENTS.md, local, rules)"},
-		{Name: "memory", Description: "Browse instruction files and repository memory (browse/list/show/edit/on/off)"},
-		{Name: "reflect", Description: "Configure Auto Memory, Auto Skill, and Recap, or run a memory update"},
-		{Name: "mcp", Description: "Manage MCP servers (add/edit/remove/connect/list)"},
-		{Name: "plugin", Description: "Manage plugins (list/install/marketplace/enable/disable/info)"},
-		{Name: "reload-plugins", Description: "Reload plugins and refresh plugin-backed skills, agents, MCP, and hooks"},
-		{Name: "quota", Description: "Show the current model's subscription quota"},
-		{Name: "think", Description: "Toggle provider-native thinking effort"},
-		{Name: "loop", Description: "Schedule recurring or one-shot prompts and manage loop jobs"},
-		{Name: "flow", Description: "Describe a goal to draft a Flow; review, run and recover saved blueprints"},
-		{Name: "search", Description: "Select search engine for web search"},
-		{Name: "settings", Description: "Configure appearance, permissions and other settings"},
-		{Name: "autopilot", Description: "Configure the autopilot copilot (steers, system prompt, mission)"},
-		{Name: "goal", Description: "State a goal and let autopilot drive until it's met (/goal <text>, /goal clear)"},
-		{Name: "trust", Description: "Trust this folder so its own hooks, MCP servers, plugins and allow rules apply"},
-		{Name: "name", Description: "Name this session; in a group also your member name (--role TEXT: what it owns)"},
-		{Name: "group", Description: "Team up with your other sessions and message them"},
-		{Name: "quit", Description: "Exit the application (/exit also works)"},
+		{Name: "models", Description: "Select model and manage provider connections", Group: "Model & context"},
+		{Name: "clear", Description: "Clear chat history", Group: "Session"},
+		{Name: "fork", Description: "Fork current conversation into a new session", Group: "Session"},
+		{Name: "resume", Description: "Resume a previous session (opens session selector)", Group: "Session"},
+		{Name: "history", Description: "Browse session history and expand tool results", Group: "Session"},
+		{Name: "tasks", Description: "Inspect background tasks, review approvals and stop a task", Group: "Agents & automation"},
+		{Name: "help", Description: "Show available commands", Group: "Settings"},
+		{Name: "tools", Description: "Manage available tools (enable/disable)", Group: "Extensions"},
+		{Name: "skills", Description: "Manage skills (enable/disable/activate)", Group: "Extensions"},
+		{Name: "agents", Description: "Manage available agents (enable/disable)", Group: "Agents & automation"},
+		{Name: "identity", Description: "Switch the active persona (/identity <name>, or /identity to open the picker)", Group: "Agents & automation", AliasOf: "persona"},
+		{Name: "persona", Description: "Switch the active persona (/persona <name>, or /persona to open the picker)", Group: "Agents & automation"},
+		{Name: "context", Description: "Show what fills the context window · /context limit <window> <output> | reset to override it", Group: "Model & context"},
+		{Name: "compact", Description: "Summarize conversation to reduce context size", Group: "Model & context"},
+		{Name: "btw", Description: "Ask a side question, even mid-turn, without adding it to the conversation", Group: "Session"},
+		{Name: "recap", Description: "Recap where this session stands: the goal, now, and the next step", Group: "Session"},
+		{Name: "init", Description: "Initialize instruction files (AGENTS.md, local, rules)", Group: "Memory & instructions"},
+		{Name: "memory", Description: "Browse instruction files and repository memory (browse/list/show/edit/on/off)", Group: "Memory & instructions"},
+		{Name: "reflect", Description: "Configure Auto Memory, Auto Skill, and Recap, or run a memory update", Group: "Memory & instructions"},
+		{Name: "mcp", Description: "Manage MCP servers (add/edit/remove/connect/list)", Group: "Extensions"},
+		{Name: "plugin", Description: "Manage plugins (list/install/marketplace/enable/disable/info)", Group: "Extensions"},
+		{Name: "reload-plugins", Description: "Reload plugins and refresh plugin-backed skills, agents, MCP, and hooks", Group: "Extensions"},
+		{Name: "quota", Description: "Show the current model's subscription quota", Group: "Model & context"},
+		{Name: "think", Description: "Toggle provider-native thinking effort", Group: "Model & context"},
+		{Name: "loop", Description: "Schedule recurring or one-shot prompts and manage loop jobs", Group: "Agents & automation"},
+		{Name: "flow", Description: "Describe a goal to draft a Flow; review, run and recover saved blueprints", Group: "Agents & automation"},
+		{Name: "search", Description: "Select search engine for web search", Group: "Model & context"},
+		{Name: "settings", Description: "Configure appearance, permissions and other settings", Group: "Settings"},
+		{Name: "autopilot", Description: "Configure the autopilot copilot (steers, system prompt, mission)", Group: "Agents & automation"},
+		{Name: "goal", Description: "State a goal and let autopilot drive until it's met (/goal <text>, /goal clear)", Group: "Agents & automation"},
+		{Name: "trust", Description: "Trust this folder so its own hooks, MCP servers, plugins and allow rules apply", Group: "Settings"},
+		{Name: "name", Description: "Name this session; in a group also your member name (--role TEXT: what it owns)", Group: "Session"},
+		{Name: "group", Description: "Team up with your other sessions and message them", Group: "Agents & automation"},
+		{Name: "quit", Description: "Exit the application (/exit also works)", Group: "Session"},
 	}
 }
 
@@ -203,36 +211,36 @@ func (s *Registry) Matching(prefix string) []Info {
 		return matchingSubcommands(query)
 	}
 	matches := make([]Info, 0)
-	seen := make(map[string]bool)
-
-	builtins := s.BuiltinNames()
-	for name, cmd := range builtins {
-		if fuzzyMatch(name, query) {
+	ranks := make(map[string]int)
+	add := func(cmd Info) {
+		if _, seen := ranks[cmd.Name]; seen {
+			return
+		}
+		if rank := matchRank(strings.ToLower(cmd.Name), query); rank >= 0 {
 			matches = append(matches, cmd)
-			seen[name] = true
+			ranks[cmd.Name] = rank
 		}
 	}
 
+	for _, cmd := range s.BuiltinNames() {
+		add(cmd)
+	}
 	for _, provider := range s.getDynamicInfoProviders() {
 		for _, cmd := range provider() {
-			if fuzzyMatch(strings.ToLower(cmd.Name), query) && !seen[cmd.Name] {
-				matches = append(matches, cmd)
-				seen[cmd.Name] = true
-			}
+			add(cmd)
 		}
 	}
-
-	customCmds := s.CustomCommands()
-	for _, cmd := range customCmds {
-		if fuzzyMatch(strings.ToLower(cmd.Name), query) {
-			if !seen[cmd.Name] {
-				matches = append(matches, cmd)
-				seen[cmd.Name] = true
-			}
-		}
+	for _, cmd := range s.CustomCommands() {
+		add(cmd)
 	}
 
+	// Closer matches first, so "/se" offers /search and /settings before
+	// /release; ties stay alphabetical.
 	sort.Slice(matches, func(i, j int) bool {
+		ri, rj := ranks[matches[i].Name], ranks[matches[j].Name]
+		if ri != rj {
+			return ri < rj
+		}
 		return matches[i].Name < matches[j].Name
 	})
 
@@ -264,6 +272,15 @@ func (s *Registry) CustomCommands() []Info {
 		})
 	}
 	return infos
+}
+
+// DynamicCommands lists provider-backed commands such as invocable skills.
+func (s *Registry) DynamicCommands() []Info {
+	var out []Info
+	for _, provider := range s.getDynamicInfoProviders() {
+		out = append(out, provider()...)
+	}
+	return out
 }
 
 func (s *Registry) getDynamicInfoProviders() []func() []Info {
@@ -405,6 +422,30 @@ func defaultCustomCommand(path, defaultNamespace string) *CustomCommand {
 }
 
 // fuzzyMatch returns true if every character in pattern appears in str in order.
+// matchRank scores how closely name matches query: 0 exact, 1 prefix, 2 prefix
+// of a later word ("gre" in "myplugin:greet"), 3 substring, 4 in-order
+// subsequence, -1 no match.
+func matchRank(name, query string) int {
+	switch {
+	case name == query:
+		return 0
+	case strings.HasPrefix(name, query):
+		return 1
+	}
+	for i, r := range name {
+		if (r == '-' || r == ':' || r == '_' || r == ' ') && strings.HasPrefix(name[i+1:], query) {
+			return 2
+		}
+	}
+	switch {
+	case strings.Contains(name, query):
+		return 3
+	case fuzzyMatch(name, query):
+		return 4
+	}
+	return -1
+}
+
 func fuzzyMatch(str, pattern string) bool {
 	for _, r := range pattern {
 		var found bool

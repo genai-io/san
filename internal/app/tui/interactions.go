@@ -138,6 +138,10 @@ func (m *model) showActiveUserPrompt() tea.Cmd {
 				return m.advanceUserPrompts()
 			}
 		}
+		if view.CallerAgent == "" {
+			// Name the worker in the prompt; a main-session request has no label.
+			view.CallerAgent = req.Source.Label()
+		}
 		m.userPrompts.permission = view
 		m.syncApprovalToolState()
 		m.userPrompts.approval = ask.NewPermission(req, m.conv.AgentToUI, view,

@@ -226,7 +226,13 @@ type OperationModeParams struct {
 // RenderModeStatus renders the combined mode status line.
 func RenderModeStatus(params OperationModeParams) string {
 	mode, hint := modeIndicator(params.Mode, params.JudgeApprovals, params.JudgeEscalations, params.AutopilotThinking)
-	if params.ModeHint {
+	switch {
+	case params.ModeHint && mode == "":
+		// Default mode has no standing label; for the same moment the other
+		// modes show their hint, name it and point at the two entry points a
+		// new user cannot otherwise discover.
+		mode = "  " + lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted).Render("default mode (shift+tab to cycle · / for commands)")
+	case params.ModeHint:
 		mode += hint
 	}
 	left := withGroupStatus(mode, params)

@@ -18,7 +18,7 @@ func TestRenderPreview(t *testing.T) {
 	c := NewReflectionSelector(ReflectionSources{Workspace: func() (string, *setting.Settings) { return cwd, svc }})
 	c.Enter(50, 25)
 	ansi := regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
-	for _, want := range [][]string{{"Recall", "Update", "options", "esc close · tab panels"}, {"Create new skills"}} {
+	for _, want := range [][]string{{"Recall", "Update", "options", "Esc close · Tab switch tab"}, {"Create new skills"}} {
 		clean := ansi.ReplaceAllString(c.Render(), "")
 		for _, label := range append([]string{"AUTO SKILL", "AUTO MEMORY"}, want...) {
 			if !strings.Contains(clean, label) {

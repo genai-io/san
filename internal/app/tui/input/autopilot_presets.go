@@ -122,7 +122,7 @@ func (p *AutopilotSelector) renderImport() string {
 		mark := "  "
 		label := apLabelStyle.Render(name)
 		if i == p.importCursor {
-			mark = apCursorStyle.Render("▸ ")
+			mark = widgets.Cursor(true)
 			label = apBreadcrumbSubStyle.Render(name)
 		}
 		b.WriteString(mark + label + "\n")

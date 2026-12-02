@@ -1036,7 +1036,7 @@ func TestLoginPromptDoesNotHideModalHints(t *testing.T) {
 	// A sign-in can be pending for 15 minutes; a modal opened during it owns the
 	// footer, because its keys are documented nowhere else.
 	m.confirmRemoveActive = true
-	if got := m.renderHints(); !strings.Contains(got, "y confirm") {
+	if got := xansi.Strip(m.renderHints()); !strings.Contains(got, "y confirm") {
 		t.Errorf("hints = %q, want the confirm-remove keys while its modal is open", got)
 	}
 }
@@ -1096,7 +1096,7 @@ func TestModelRowShowsTheGrid(t *testing.T) {
 	s, items := selectorWithModels(t, 100, models)
 
 	current := xansi.Strip(s.renderModelRow(items[0], true))
-	if !strings.Contains(current, "[*]") {
+	if !strings.Contains(current, "●") {
 		t.Errorf("the current model is not marked: %q", current)
 	}
 	for _, want := range []string{"Claude Opus 5", "1.0M", "thinking"} {

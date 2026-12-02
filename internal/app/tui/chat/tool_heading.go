@@ -53,7 +53,7 @@ func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row s
 	detail := compactOutcome(tc.Name, summary, width)
 	label := compactToolLabel(tc)
 	if width > 0 && width-widgets.ToolIconWidth-lipgloss.Width(detail) <= lipgloss.Width(tc.Name)+1 {
-		label = tc.Name // Keep the name intact rather than eliding an absent target.
+		label = widgets.ToolDisplayName(tc.Name) // Keep the name intact rather than eliding an absent target.
 	}
 	return renderCompactToolHeading(label, detail, width), true
 }
@@ -134,9 +134,9 @@ func compactToolLabel(tc core.ToolCall) string {
 			args = strings.TrimPrefix(strings.TrimPrefix(args, "https://"), "http://")
 		}
 		args = strings.NewReplacer("\n", "␊", "\r", "␍", "\t", "␉").Replace(xansi.Strip(args))
-		return tc.Name + " " + args
+		return widgets.ToolDisplayName(tc.Name) + " " + args
 	}
-	return tc.Name
+	return widgets.ToolDisplayName(tc.Name)
 }
 
 func renderCompactToolHeading(label, detail string, width int) string {
@@ -145,12 +145,12 @@ func renderCompactToolHeading(label, detail string, width int) string {
 
 func renderCompactToolRow(label, detail string, width int, icon string) string {
 	if width > 0 && width <= widgets.ToolIconWidth {
-		return xansi.Truncate(toolCallStyle.Render(icon), width, "") + "\n"
+		return xansi.Truncate(toolIconCell(toolCallStyle, icon), width, "") + "\n"
 	}
 	if width > 0 {
 		label = widgets.TruncateText(label, max(1, width-widgets.ToolIconWidth-lipgloss.Width(detail)))
 	}
-	return toolCallStyle.Width(widgets.ToolIconWidth).Render(icon) + toolCallStyle.Render(label) + detail + "\n"
+	return toolIconCell(toolCallStyle, icon) + toolCallStyle.Render(label) + detail + "\n"
 }
 
 func compactOutcome(name, outcome string, width int) string {
@@ -208,4 +208,14 @@ func compactAgentStatus(data ToolResultData, details toolresult.AgentDetails) (s
 		reason = ""
 	}
 	return status, reason, style
+}
+
+// toolIconCell renders a tool row's icon column. Rows in the default tool
+// style get the receding toolIconStyle; rows tinted for a reason (failure,
+// identity) keep their tint on the icon.
+func toolIconCell(style lipgloss.Style, icon string) string {
+	if style.GetForeground() == toolCallStyle.GetForeground() {
+		style = toolIconStyle
+	}
+	return style.Width(widgets.ToolIconWidth).Render(icon)
 }

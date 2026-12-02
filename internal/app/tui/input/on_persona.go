@@ -199,20 +199,13 @@ func (s *PersonaSelector) Render() string {
 		item := s.items[i]
 		isSelected := i == s.nav.Selected
 
-		marker := "[ ]"
-		markerStyle := widgets.SelectorStatusNone()
-		if item.IsCurrent {
-			marker = "[*]"
-			markerStyle = widgets.SelectorStatusConnected()
-		}
-
 		meta := item.Scope
 		if item.Description != "" {
 			meta = item.Scope + " · " + item.Description
 		}
 		meta = widgets.TruncateText(meta, metaMax)
 
-		line := widgets.FormatAlignedRow(markerStyle.Render(marker), item.Name, nameCol, dimStyle.Render(meta))
+		line := widgets.FormatAlignedRow(widgets.RadioMark(item.IsCurrent), item.Name, nameCol, dimStyle.Render(meta))
 		body.WriteString(widgets.RenderSelectableRow(line, isSelected))
 		body.WriteString("\n")
 	}
@@ -225,7 +218,7 @@ func (s *PersonaSelector) Render() string {
 		warn := lipgloss.NewStyle().Foreground(widgets.AdaptiveColor{Dark: "#F87171", Light: "#DC2626"})
 		sb.WriteString(warn.Render("Delete persona '" + it.Name + "' from disk?  y = yes · any other key = no"))
 	} else {
-		sb.WriteString(dimStyle.Render("↑/↓ navigate · Enter switch · Ctrl+O open · Ctrl+D delete · Esc cancel"))
+		sb.WriteString(widgets.HintLine("↑/↓ navigate · Enter switch · Ctrl+O open · Ctrl+D delete · Esc cancel"))
 	}
 
 	return panel.Wrap(sb.String())
