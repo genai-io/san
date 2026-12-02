@@ -3,6 +3,7 @@ package chat
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/glamour/v2"
 	xansi "github.com/charmbracelet/x/ansi"
@@ -31,7 +32,7 @@ func newBlockRenderer(width int, dark bool, documentColor *string) *blockRendere
 }
 
 func (r *blockRenderer) Render(content string) (string, error) {
-	if !strings.ContainsFunc(content, paragraphCJK) {
+	if !hasParagraphCJK(content) {
 		return r.native.Render(content)
 	}
 	source := []byte(content)
@@ -52,7 +53,7 @@ func (r *blockRenderer) Render(content string) (string, error) {
 		lines := node.Lines()
 		start, end := lines.At(0).Start, lines.At(lines.Len()-1).Stop
 		paragraph := content[start:end]
-		if !strings.ContainsFunc(paragraph, paragraphCJK) {
+		if !hasParagraphCJK(paragraph) {
 			continue
 		}
 		if start > offset {
@@ -86,6 +87,23 @@ func (r *blockRenderer) Render(content string) (string, error) {
 
 func paragraphCJK(r rune) bool {
 	return isCJK(r) || unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+}
+
+// hasParagraphCJK reports whether s needs paragraph line breaking. ASCII bytes
+// skip the Unicode table lookups, which dominate scans of long English text.
+func hasParagraphCJK(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if paragraphCJK(r) {
+			return true
+		}
+		i += size
+	}
+	return false
 }
 
 // WrapProse wraps natural language at Unicode line boundaries, preserving

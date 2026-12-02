@@ -968,3 +968,38 @@ func TestLiveToolGapYieldsToSettledRows(t *testing.T) {
 		t.Fatal("settled row should enter scrollback once the compact transcript cannot fit")
 	}
 }
+
+func TestLiveToolRowsMoveOneRowAtATime(t *testing.T) {
+	m := fixedComposerModel(80, 22)
+	m.env.BashPreviewLines = 20
+	var calls []core.ToolCall
+	for i := range 4 {
+		calls = append(calls, core.ToolCall{ID: fmt.Sprint("sh", i), Name: "Bash", Input: fmt.Sprintf(`{"command":"run %d"}`, i)})
+	}
+	m.conv.Append(core.ChatMessage{Role: core.ChatAssistant, ToolCalls: calls})
+	m.conv.Tool.Track(calls)
+	m.conv.Stream.Active = true
+	m.conv.Tool.Progress = map[string]chat.ToolProgress{}
+	for _, call := range calls {
+		m.conv.Tool.MarkStarted(call.ID)
+		m.conv.Tool.Progress[call.ID] = chat.ToolProgress{Tail: "out\n", LineCount: 1}
+	}
+	var prev map[string]int
+	// Only the last command prints, one line per frame, from fitting to overflowing.
+	for lines := 1; lines <= 12; lines++ {
+		m.conv.Tool.Progress["sh3"] = chat.ToolProgress{Tail: strings.Repeat("out\n", lines), LineCount: lines}
+		frame, _ := m.viewString()
+		rows := map[string]int{}
+		for i, line := range strings.Split(ansi.Strip(frame), "\n") {
+			if _, name, ok := strings.Cut(line, "● "); ok {
+				rows[name] = i
+			}
+		}
+		for name, row := range rows {
+			if before, ok := prev[name]; ok && (row-before > 1 || before-row > 1) {
+				t.Fatalf("%s jumped from row %d to %d after one output line:\n%s", name, before, row, ansi.Strip(frame))
+			}
+		}
+		prev = rows
+	}
+}
