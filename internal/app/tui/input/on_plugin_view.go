@@ -662,7 +662,7 @@ func (s *PluginSelector) renderActions(sb *strings.Builder) {
 			// The active action carries its own status inline: the spinner while
 			// the op runs, then the ✓/⚠ result — so feedback stays on this row
 			// rather than dropping to the footer.
-			sb.WriteString(accentStyle.Render("❯ " + action.Label))
+			sb.WriteString(widgets.Cursor(true) + accentStyle.Render(action.Label))
 			sb.WriteString(s.inlineActionStatus())
 		} else {
 			sb.WriteString(normalStyle.Render("  " + action.Label))
@@ -708,7 +708,7 @@ func (s *PluginSelector) renderFooter(sb *strings.Builder, hint string) {
 			sb.WriteString("\n")
 		}
 	}
-	sb.WriteString(widgets.DimStyle().Render(hint))
+	sb.WriteString(widgets.HintLine(hint))
 }
 
 // ── Viewport ──────────────────────────────────────────────────────────────

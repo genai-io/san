@@ -114,6 +114,11 @@ continuation for an eligible completed or failed Agent task in its existing chil
 session. It does not replay commands directly, bypass approval, or continue a
 deliberately stopped/killed task.
 
+The approval header names the operation in reader terms (`codegraph ·
+explore (MCP)` rather than `mcp__codegraph__explore`). Tools without a richer
+preview show their arguments; a routine `mode: … requires confirmation` reason
+is omitted, while specific reasons stay. Only worker requests add a mode and
+cwd line, since a main-session request runs where the status bar says.
 Base approvals offer **Allow once**, **Deny**, and, only when eligible, **More
 permissions**. Broader grants require a separate confirmation defaulting to
 **Back**. Tab and Shift-Tab navigate; they never grant immediately. Esc backs out

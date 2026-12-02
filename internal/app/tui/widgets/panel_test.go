@@ -27,3 +27,18 @@ func TestRenderPanelTabsCount(t *testing.T) {
 		t.Fatalf("a zero count should not be rendered, got:\n%q", out)
 	}
 }
+
+func TestHintLineSpellsKeysOneWay(t *testing.T) {
+	for in, want := range map[string]string{
+		"esc close · enter details":         "Esc close · Enter details",
+		"↑↓ navigate . Enter details":       "↑/↓ navigate . Enter details",
+		"^N add · ctrl+o open · pgup/dn":    "Ctrl+N add · Ctrl+O open · PgUp/PgDn",
+		"Type to filter · y allow once":     "Type to filter · y allow once",
+		"shift+tab cycle · n/esc deny":      "Shift+Tab cycle · n/Esc deny",
+		"↑↓ select · enter\ns stop · esc x": "↑/↓ select · Enter\ns stop · Esc x",
+	} {
+		if got := strings.ReplaceAll(strings.TrimRight(ansi.Strip(HintLine(in)), " "), "    \n", "\n"); got != want {
+			t.Errorf("HintLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

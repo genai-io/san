@@ -58,6 +58,9 @@ type PanelPopup struct {
 	panels  []Panel
 	index   int
 	entered []bool // initialized during this opening; tab changes preserve drafts
+	// bodyFloor is the tallest body shown since Enter; shorter tabs pad to it
+	// so switching tabs does not move the centered card.
+	bodyFloor int
 
 	active bool
 	width  int
@@ -95,7 +98,34 @@ func (c *PanelPopup) Enter(width, height int) {
 		c.index = 0
 	}
 	c.entered = make([]bool, len(c.panels))
+	c.bodyFloor = 0
 	c.enterPanel()
+	c.measureBodyFloor()
+}
+
+// measureBodyFloor sizes the card to its tallest tab up front, entering each
+// panel as a visit would, so the card opens at the height it keeps.
+func (c *PanelPopup) measureBodyFloor() {
+	active := c.index
+	for i, p := range c.panels {
+		if panelIsModal(p) {
+			continue
+		}
+		c.index = i
+		c.enterPanel()
+		_, bodyHeight := c.bodyBudget(p)
+		c.bodyFloor = max(c.bodyFloor, min(bodyHeight, strings.Count(p.Render(c.innerWidth(), bodyHeight), "\n")+1))
+	}
+	c.index = active
+}
+
+// bodyBudget returns the hint and the rows left for a panel's body after the
+// header, the hairline, the blank lines, the hint, and the card's border +
+// padding + a screen margin.
+func (c *PanelPopup) bodyBudget(p Panel) (hint string, bodyHeight int) {
+	header := c.renderHeader(c.innerWidth())
+	hint = c.renderHint(p.HintLine())
+	return hint, max(4, c.height-(strings.Count(header, "\n")+1)-12-strings.Count(hint, "\n"))
 }
 
 func (c *PanelPopup) enterPanel() {
@@ -188,15 +218,16 @@ func (c *PanelPopup) Render() string {
 	w := c.innerWidth()
 
 	header := c.renderHeader(w)
-	hint := c.renderHint(p.HintLine())
-	headerLines := strings.Count(header, "\n") + 1
-	// Rows left for the body after the header, the hairline, the blank lines,
-	// the hint, and the card's border + padding + a screen margin.
-	bodyHeight := max(4, c.height-headerLines-12-strings.Count(hint, "\n"))
+	hint, bodyHeight := c.bodyBudget(p)
 
 	rule := popupRuleStyle.Render(strings.Repeat("─", w))
 
 	body := p.Render(w, bodyHeight)
+	if rows := strings.Count(body, "\n") + 1; rows < c.bodyFloor && !panelIsModal(p) {
+		body += strings.Repeat("\n", max(0, min(c.bodyFloor, bodyHeight)-rows))
+	} else {
+		c.bodyFloor = rows
+	}
 
 	var b strings.Builder
 	b.WriteString(header)
@@ -291,9 +322,9 @@ func (c *PanelPopup) renderHint(panelHint string) string {
 	if panelIsModal(c.activePanel()) {
 		return widgets.HintLine(panelHint)
 	}
-	shell := []string{"esc close"}
+	shell := []string{"Esc close"}
 	if len(c.panels) > 1 {
-		shell = append(shell, "tab panels")
+		shell = append(shell, "Tab switch tab")
 	}
 	if panelHint == "" {
 		return widgets.HintLine(shell...)

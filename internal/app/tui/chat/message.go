@@ -58,9 +58,9 @@ var (
 				Foreground(widgets.CurrentTheme.Focus).
 				Bold(true)
 
-	// A settled bullet is the body text color, the same as a tool row's, so
-	// every finished ● in the conversation reads alike. The conversation body
-	// stays monochrome — the focus color is reserved for the user's "❭" marker.
+	// A settled reply bullet is the body text color; tool bullets use the
+	// dimmer toolIconStyle. The conversation body stays monochrome — the focus
+	// color is reserved for the user's "❭" marker.
 	bulletStyle = lipgloss.NewStyle().
 			Foreground(widgets.CurrentTheme.Text)
 
@@ -89,6 +89,12 @@ var (
 	// this line while the call is in flight.
 	toolCallStyle = lipgloss.NewStyle().
 			Foreground(widgets.CurrentTheme.Text)
+
+	// A settled tool bullet recedes one step so the assistant's own ● — what
+	// it says rather than what it did — stands out when scanning a turn. The
+	// label beside it keeps the readable toolCallStyle.
+	toolIconStyle = lipgloss.NewStyle().
+			Foreground(widgets.CurrentTheme.TextDim)
 
 	// AskUserQuestion reads as a question in the transcript, not a tool label.
 	questionCallStyle = lipgloss.NewStyle().
@@ -967,7 +973,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		command, description := extractBashCommand(tc.Input)
 		sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
 	} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
-		toolLine := renderToolLine(tc.Name, params.Width)
+		toolLine := renderToolLine(widgets.ToolDisplayName(tc.Name), params.Width)
 		sb.WriteString(toolLine + "\n")
 		var p map[string]any
 		if err := json.Unmarshal([]byte(tc.Input), &p); err == nil {
@@ -1010,7 +1016,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 			detail = ""
 		} else {
 			args := extractToolArgs(tc.Input)
-			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
+			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", widgets.ToolDisplayName(tc.Name), args), rowWidth, icon) + "\n"
 		}
 		sb.WriteString(appendRowDetail(row, detail))
 		if _, done := params.ResultMap[tc.ID]; !done && tool.IsShellTool(tc.Name) {

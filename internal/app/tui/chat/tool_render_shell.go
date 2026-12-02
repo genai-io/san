@@ -32,7 +32,7 @@ func renderStyledShellCall(style lipgloss.Style, toolName, input string, width i
 		if lipgloss.Width(commandLabel) <= labelWidth {
 			label := style.Render(commandLabel)
 			label += renderBashDescription(description, labelWidth-lipgloss.Width(commandLabel))
-			iconCell := style.Width(widgets.ToolIconWidth).Render(icon)
+			iconCell := toolIconCell(style, icon)
 			return lipgloss.JoinHorizontal(lipgloss.Top, iconCell, label) + detail + "\n"
 		}
 	}
@@ -48,7 +48,7 @@ func renderShellCommandBlock(style lipgloss.Style, toolName, command, descriptio
 
 	displayName := xansi.Truncate(toolName, labelWidth, "…")
 	header := style.Render(displayName) + renderBashDescription(description, labelWidth-lipgloss.Width(displayName))
-	iconCell := style.Width(widgets.ToolIconWidth).Render(icon)
+	iconCell := toolIconCell(style, icon)
 	sb.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, iconCell, header) + detail + "\n")
 
 	sb.WriteString(widgets.RenderCommandBlock(command, width))

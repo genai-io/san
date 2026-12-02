@@ -18,7 +18,7 @@ func TestGroupStatusSitsLeftAfterTheMode(t *testing.T) {
 	if got := line(setting.ModeBypassPermissions, 0); !strings.HasPrefix(got, "  ⏵⏵ YOLO (shift+tab to cycle)  ◆ shop/api") {
 		t.Errorf("after the mode: %q", got)
 	}
-	if got := line(setting.ModeNormal, 2); !strings.HasPrefix(got, "  ◆ shop/api · 2 waiting") {
+	if got := line(setting.ModeNormal, 2); !strings.HasPrefix(got, "  default mode (shift+tab to cycle · / for commands)  ◆ shop/api · 2 waiting") {
 		t.Errorf("no mode: %q", got)
 	}
 }
@@ -31,6 +31,12 @@ func TestShiftTabHintShowsOnlyForAMoment(t *testing.T) {
 	}
 	if !strings.Contains(line(true), "(shift+tab to cycle)") || strings.Contains(line(false), "shift+tab") {
 		t.Errorf("hint on: %q, off: %q", line(true), line(false))
+	}
+	normal := func(hint bool) string {
+		return xansi.Strip(RenderModeStatus(OperationModeParams{Mode: setting.ModeNormal, ModeHint: hint, ModelName: "M", Width: 100}))
+	}
+	if !strings.HasPrefix(normal(true), "  default mode (shift+tab to cycle") || strings.Contains(normal(false), "default mode") {
+		t.Errorf("default hint on: %q, off: %q", normal(true), normal(false))
 	}
 }
 

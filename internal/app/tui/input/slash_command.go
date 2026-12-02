@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -349,30 +350,110 @@ func formatSlashInvocation(name, args string) string {
 }
 
 func (c *SlashCommandController) handleHelpCommand(_ context.Context, _ string) (string, tea.Cmd, error) {
+	return renderHelp(c.env.Command, c.env.Width), nil, nil
+}
+
+// helpKeys are the composer shortcuts that work outside any panel.
+var helpKeys = []command.Info{
+	{Name: "Enter", Description: "Send; while a turn runs, queue the message"},
+	{Name: "Shift+Enter", Description: "Insert a newline (Alt+Enter or Ctrl+J where Shift+Enter is not reported)"},
+	{Name: "Shift+Tab", Description: "Cycle the permission mode"},
+	{Name: "Ctrl+T", Description: "Cycle the thinking effort"},
+	{Name: "Esc", Description: "Interrupt the running turn"},
+	{Name: "Ctrl+O", Description: "Browse history; twice while streaming expands tool output"},
+	{Name: "Ctrl+E", Description: "Expand or collapse tool output"},
+	{Name: "↑/↓", Description: "Recall earlier prompts"},
+	{Name: "@", Description: "Attach a file"},
+	{Name: "Ctrl+V", Description: "Paste an image from the clipboard"},
+	{Name: "Ctrl+L", Description: "Clear the conversation"},
+	{Name: "Ctrl+C", Description: "Clear the input; press twice when idle to quit"},
+}
+
+// renderHelp lists built-in commands under task headings, then skills,
+// custom commands, and keys. Descriptions wrap under their own column so a
+// long line never breaks into the name column. The message gutter adds two
+// columns on the left.
+func renderHelp(registry *command.Registry, width int) string {
+	width = max(40, width-2)
+	if width > 100 {
+		width = 100
+	}
+	heading := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextBright).Bold(true)
 	var sb strings.Builder
-	sb.WriteString("Available Commands:\n\n")
-	builtins := c.env.Command.BuiltinNames()
-	names := make([]string, 0, len(builtins))
-	for name := range builtins {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		info := builtins[name]
-		fmt.Fprintf(&sb, "  /%s - %s\n", info.Name, info.Description)
-	}
-	pluginCmds := c.env.Command.CustomCommands()
-	if len(pluginCmds) > 0 {
-		sb.WriteString("\nCustom Commands:\n\n")
-		for _, cmd := range pluginCmds {
-			desc := cmd.Description
+	section := func(title string, rows []command.Info, slash, brief bool) {
+		if len(rows) == 0 {
+			return
+		}
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(heading.Render(title) + "\n")
+		nameWidth := 0
+		names := make([]string, len(rows))
+		for i, row := range rows {
+			names[i] = row.Name
+			if slash {
+				names[i] = "/" + row.Name
+			}
+			nameWidth = max(nameWidth, lipgloss.Width(names[i]))
+		}
+		nameWidth = min(nameWidth, 20)
+		descWidth := max(16, width-2-nameWidth-2)
+		pad := strings.Repeat(" ", 2+nameWidth+2)
+		for i, row := range rows {
+			desc := row.Description
 			if desc == "" {
 				desc = "(no description)"
 			}
-			fmt.Fprintf(&sb, "  /%s - %s\n", cmd.Name, desc)
+			if brief {
+				// Skill descriptions are written for the model to match on and
+				// run to paragraphs; a reference list needs the first sentence.
+				if first, _, ok := strings.Cut(desc, ". "); ok {
+					desc = first + "."
+				}
+				desc = widgets.TruncateText(desc, descWidth*2-1)
+			}
+			lines := strings.Split(xansi.Wrap(desc, descWidth, ""), "\n")
+			name := names[i]
+			if lipgloss.Width(name) > nameWidth {
+				sb.WriteString("  " + name + "\n")
+				name = ""
+			}
+			sb.WriteString("  " + name + strings.Repeat(" ", nameWidth-lipgloss.Width(name)+2) + lines[0] + "\n")
+			for _, line := range lines[1:] {
+				sb.WriteString(pad + line + "\n")
+			}
 		}
 	}
-	return sb.String(), nil, nil
+
+	builtins := registry.BuiltinNames()
+	aliases := map[string][]string{}
+	for _, info := range builtins {
+		if info.AliasOf != "" {
+			aliases[info.AliasOf] = append(aliases[info.AliasOf], "/"+info.Name)
+		}
+	}
+	for _, group := range command.HelpGroups {
+		var rows []command.Info
+		for _, info := range builtins {
+			if info.Group != group || info.AliasOf != "" {
+				continue
+			}
+			if names := aliases[info.Name]; len(names) > 0 {
+				sort.Strings(names)
+				info.Description += " (alias " + strings.Join(names, ", ") + ")"
+			}
+			rows = append(rows, info)
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+		section(group, rows, true, false)
+	}
+	skills := registry.DynamicCommands()
+	sort.Slice(skills, func(i, j int) bool { return skills[i].Name < skills[j].Name })
+	section("Skills", skills, true, true)
+	section("Custom commands", registry.CustomCommands(), true, true)
+	section("Keys", helpKeys, false, false)
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func (c *SlashCommandController) handleClearCommand(_ context.Context, _ string) (string, tea.Cmd, error) {

@@ -13,7 +13,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/fork` | Fork the current conversation; running background tasks stay in the original session |
 | `/resume` | Resume a previous session |
 | `/history` | Browse session history and expand tool results |
-| `/help` | Show available commands |
+| `/help` | Show commands grouped by task, then skills, custom commands and keys |
 | `/tools` | Enable / disable tools |
 | `/plan` | Enter plan mode |
 | `/skills` | Manage skill states |

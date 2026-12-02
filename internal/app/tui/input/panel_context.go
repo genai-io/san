@@ -21,6 +21,7 @@ type PanelContext struct {
 	SwitchProvider          func(llm.Provider, func() error) error
 	SetCurrentModel         func(*llm.CurrentModelInfo)
 	ReloadModelStore        func()
+	ReloadThinkingEffort    func()
 	ClearCachedInstructions func()
 	RefreshMemoryContext    func(cwd, reason string)
 	FireFileChanged         func(path, tool string)

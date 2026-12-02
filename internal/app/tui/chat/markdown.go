@@ -786,10 +786,7 @@ func renderInlineMarkdown(text string) string {
 // adaptiveColorHex resolves an AdaptiveColor to its hex string based on the
 // current terminal background. Used for glamour StyleConfig which requires *string.
 func adaptiveColorHex(c widgets.AdaptiveColor) string {
-	if widgets.IsDarkBackground() {
-		return c.Dark
-	}
-	return c.Light
+	return c.Hex()
 }
 
 // customizeStyle adjusts glamour's default style for a clean, unified look.

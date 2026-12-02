@@ -36,6 +36,7 @@ func (s *Registry) Matching(prefix string) []Info
 func (s *Registry) LookupPromptCommand(cmd string) (*CustomCommand, bool)
 func (s *Registry) BuiltinNames() map[string]Info
 func (s *Registry) CustomCommands() []Info
+func (s *Registry) DynamicCommands() []Info
 
 // Quoted arguments shared by execution, completion, and generated commands.
 func ScanArguments(args string) ([]Argument, error)
@@ -60,7 +61,11 @@ func ResetDefaultRegistry()          // test-only
   - **Custom** — markdown files under `~/.san/commands/` and
     `<project>/.san/commands/`, plus plugin-scoped paths returned by
     `PluginCommandPaths`.
-- `Info` carries name, description, namespace, source path.
+- `Info` carries name and description; built-ins also carry their `/help`
+  heading (`Group`, ordered by `HelpGroups`) and `AliasOf` for aliases, which
+  `/help` lists beside their target.
+- `Matching` ranks results: exact, prefix, prefix of a later word (`:` `-`
+  `_` boundaries), substring, then in-order subsequence; ties sort by name.
 - `subcommands.go` — static command paths and descriptions for the slash
   palette. The app adds suggestions that require live state: `/group` values
   and saved names after `/flow show` or `/flow run`. Each handler

@@ -24,7 +24,7 @@ func TestQueuedSlashCommandsWaitForTurnBoundary(t *testing.T) {
 		raw, notice string
 		overlay     bool
 	}{
-		{raw: "/help", notice: "Available Commands:"},
+		{raw: "/help", notice: "Session"},
 		{raw: "/settings", overlay: true},
 		{raw: "/compact", notice: input.NoProviderMsg},
 		{raw: "/not-a-command", notice: "Unknown command: /not-a-command"},

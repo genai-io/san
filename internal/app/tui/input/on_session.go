@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -170,7 +171,32 @@ func (s *SessionSelector) HandleKeypress(key tea.KeyMsg) tea.Cmd {
 }
 
 func sessionFormatCompactMetadata(sess session.ListItem) string {
-	return widgets.Plural(sess.Messages, "msg") + " · " + sessionFormatRelativeTime(time.UnixMilli(sess.LastActive))
+	meta := widgets.Plural(sess.Messages, "msg") + " · " + sessionFormatRelativeTime(time.UnixMilli(sess.LastActive))
+	if sess.ForkedFrom != "" {
+		// A fork starts with its source's messages; without the mark the two
+		// rows look like a duplicate.
+		meta = "fork · " + meta
+	}
+	return meta
+}
+
+// sessionImageRef matches the "[Image #1: /tmp/…/paste.png]" placeholder a
+// pasted image leaves in a prompt; the path is noise in a one-line preview.
+// A title cut short may have lost the closing bracket.
+var sessionImageRef = regexp.MustCompile(`\[Image #(\d+): (?:[^\]]*\]|[^\]]*$)`)
+
+// sessionRowText returns a row's title and preview. A session that never got
+// a generated title shows its latest prompt as the title instead of a column
+// of identical "Untitled Session" rows.
+func sessionRowText(sess session.ListItem) (title, preview string) {
+	title, preview = sess.DisplayTitle(), sessionImageRef.ReplaceAllString(sess.LastPrompt, "[Image #$1]")
+	if (title == "" || title == session.UntitledTitle) && preview != "" {
+		return preview, ""
+	}
+	if title == "" {
+		title = session.UntitledTitle
+	}
+	return sessionImageRef.ReplaceAllString(title, "[Image #$1]"), preview
 }
 
 func sessionTruncateToFirstLine(content string, maxLen int) string {
@@ -190,7 +216,7 @@ func (s *SessionSelector) renderSession(sess session.ListItem, isSelected bool, 
 	// selected rows ("  ▎ "). We account for that below so the row is
 	// exactly boxWidth columns wide with metadata flush right.
 
-	displayTitle := sess.DisplayTitle()
+	displayTitle, preview := sessionRowText(sess)
 
 	metadata := sessionFormatCompactMetadata(sess)
 	mdWidth := lipgloss.Width(metadata)
@@ -207,7 +233,7 @@ func (s *SessionSelector) renderSession(sess session.ListItem, isSelected bool, 
 	padding := strings.Repeat(" ", gap)
 	sb.WriteString(widgets.RenderSelectableRow(title+padding+metadata, isSelected) + "\n")
 
-	if lastMsg := sessionTruncateToFirstLine(sess.LastPrompt, calculateSessionPreviewLength(s.width)); lastMsg != "" {
+	if lastMsg := sessionTruncateToFirstLine(preview, calculateSessionPreviewLength(s.width)); lastMsg != "" {
 		previewStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
 		sb.WriteString(previewStyle.Render(fmt.Sprintf("    %s", lastMsg)))
 	}
@@ -269,7 +295,7 @@ func (s *SessionSelector) Render() string {
 			hint = "↑/↓ navigate · " + hint
 		}
 	}
-	sb.WriteString("\n" + widgets.SelectorHintStyle().Render(hint))
+	sb.WriteString("\n" + widgets.SelectorHint(hint))
 	return sb.String()
 }
 

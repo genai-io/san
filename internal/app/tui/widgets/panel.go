@@ -158,9 +158,83 @@ func MoreBelow() string {
 	return DimStyle().PaddingLeft(2).Render("↓ more below")
 }
 
-// HintLine renders a footer hint line in dim style.
+// HintLine renders a dim footer of "key action" hints joined by " · ". Each
+// hint's key is spelled one way everywhere (Esc, Enter, Tab, Space, Ctrl+N,
+// ↑/↓, PgUp/PgDn), whatever the caller wrote. A part may already hold several
+// hints joined by " · " or lines split by "\n"; pre-styled parts pass through.
 func HintLine(parts ...string) string {
-	return DimStyle().Render(strings.Join(parts, " · "))
+	joined := strings.Join(parts, " · ")
+	if strings.Contains(joined, "\x1b") {
+		return DimStyle().Render(joined)
+	}
+	lines := strings.Split(joined, "\n")
+	for i, line := range lines {
+		segs := strings.Split(line, " · ")
+		for j, seg := range segs {
+			if key, action, _ := strings.Cut(seg, " "); isHintKey(key) {
+				segs[j] = strings.TrimSuffix(normalizeHintKey(key)+" "+action, " ")
+			}
+		}
+		lines[i] = strings.Join(segs, " · ")
+	}
+	return DimStyle().Render(strings.Join(lines, "\n"))
+}
+
+var hintKeyNames = map[string]string{
+	"esc": "Esc", "enter": "Enter", "tab": "Tab", "space": "Space", "home": "Home", "end": "End",
+	"pgup": "PgUp", "pgdn": "PgDn", "pgdown": "PgDn", "dn": "PgDn", "ctrl": "Ctrl", "shift": "Shift",
+	"alt": "Alt", "backspace": "Backspace", "del": "Del", "↑↓": "↑/↓", "←→": "←/→",
+}
+
+// isHintKey reports whether a hint's first word names a key rather than
+// starting a sentence such as "Type to filter".
+func isHintKey(word string) bool {
+	if word == "" {
+		return false
+	}
+	if strings.ContainsAny(word, "↑↓←→^") || len([]rune(word)) == 1 {
+		return true
+	}
+	for _, part := range strings.FieldsFunc(word, func(r rune) bool { return r == '/' || r == '+' }) {
+		if _, ok := hintKeyNames[strings.ToLower(part)]; !ok && len([]rune(part)) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeHintKey(key string) string {
+	if name, ok := hintKeyNames[strings.ToLower(key)]; ok {
+		return name
+	}
+	if strings.EqualFold(key, "pgup/dn") {
+		return "PgUp/PgDn"
+	}
+	if rest, ok := strings.CutPrefix(key, "^"); ok && len(rest) == 1 {
+		return "Ctrl+" + strings.ToUpper(rest)
+	}
+	var b strings.Builder
+	afterPlus := false
+	for i := 0; i < len(key); {
+		j := strings.IndexAny(key[i:], "/+")
+		if j < 0 {
+			j = len(key) - i
+		}
+		word := key[i : i+j]
+		if name, ok := hintKeyNames[strings.ToLower(word)]; ok {
+			word = name
+		} else if afterPlus && len([]rune(word)) == 1 {
+			word = strings.ToUpper(word)
+		}
+		b.WriteString(word)
+		i += j
+		if i < len(key) {
+			afterPlus = key[i] == '+'
+			b.WriteByte(key[i])
+			i++
+		}
+	}
+	return b.String()
 }
 
 // BadgeStyle returns the style used for inline source/scope badges
@@ -169,4 +243,15 @@ func BadgeStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		Foreground(CurrentTheme.TextDim).
 		Faint(true)
+}
+
+// SelectorHint is HintLine set one blank row below a selector's list.
+func SelectorHint(parts ...string) string {
+	return lipgloss.NewStyle().MarginTop(1).Render(HintLine(parts...))
+}
+
+// HintKey renders one key name the way HintLine draws its keys, for panels
+// that compose their own hint rows.
+func HintKey(key string) string {
+	return DimStyle().Render(normalizeHintKey(key))
 }

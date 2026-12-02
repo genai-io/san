@@ -254,13 +254,13 @@ func TestProviderScopeFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := scopeSelector(store, "scope-footer")
-	if hints := s.renderHints(); !strings.Contains(hints, "Enter user default") || !strings.Contains(hints, "Ctrl+G user default") {
+	if hints := s.renderHints(); !strings.Contains(hints, "Enter use as user default") || !strings.Contains(hints, "Ctrl+G set user default") {
 		t.Fatalf("empty default hints = %q", hints)
 	}
 	if err := store.SetUserDefaultModel("default", llm.OpenAI, llm.AuthAPIKey); err != nil {
 		t.Fatal(err)
 	}
-	if hints := s.renderHints(); !strings.Contains(hints, "Enter project") || !strings.Contains(hints, "Ctrl+G user default") {
+	if hints := s.renderHints(); !strings.Contains(hints, "Enter use in project") || !strings.Contains(hints, "Ctrl+G set user default") {
 		t.Fatalf("hints = %q", hints)
 	}
 	s.activeTab = providerTabProviders

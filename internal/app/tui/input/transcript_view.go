@@ -230,13 +230,13 @@ func (h *TranscriptViewer) Render() string {
 
 // hint lists the keys and, when the body scrolls, the visible line range.
 func (h *TranscriptViewer) hint() string {
-	parts := []string{"↑/↓ scroll", "pgup/dn", "home/end", "esc close"}
+	parts := []string{"↑/↓ scroll", "PgUp/PgDn", "Home/End", "Esc close"}
 	if len(h.tools) > 0 {
 		action := "expand"
 		if h.entries[h.tools[h.selected]].expanded {
 			action = "collapse"
 		}
-		parts = []string{"←/→ tool", "enter " + action, "↑/↓ scroll", "pgup/dn", "esc close"}
+		parts = []string{"←/→ tool", "Enter " + action, "↑/↓ scroll", "PgUp/PgDn", "Esc close"}
 	}
 	if total := h.body.TotalLineCount(); total > h.body.Height() {
 		first := h.body.YOffset() + 1

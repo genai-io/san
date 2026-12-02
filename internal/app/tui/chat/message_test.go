@@ -135,7 +135,7 @@ func Test_renderBashToolCallSingleLineStylesDescriptionAsDimmed(t *testing.T) {
 		t.Fatalf("single-line command should render as one preview row, got %q", out)
 	}
 	if raw != lipgloss.JoinHorizontal(lipgloss.Top,
-		toolCallStyle.Width(2).Render("●"),
+		toolIconStyle.Width(2).Render("●"),
 		toolCallStyle.Render("Bash(git status)"),
 		toolResultStyle.Render(" (inspect repository)"),
 	)+"\n" {

@@ -167,7 +167,7 @@ func (p *AutopilotSelector) renderModel() string {
 		}
 		mark, label := "  ", apLabelStyle.Render(text)
 		if i == p.modelCursor {
-			mark, label = apCursorStyle.Render("▸ "), apBreadcrumbSubStyle.Render(text)
+			mark, label = widgets.Cursor(true), apBreadcrumbSubStyle.Render(text)
 		}
 		b.WriteString(mark + label + "\n")
 	}

@@ -613,11 +613,7 @@ func (s *State) renderfileSuggestions(width int) string {
 		}
 	}
 
-	hint := "Tab/Enter to select · Esc to cancel"
-	if total > viewSize {
-		hint = "↑/↓ scroll · Tab/Enter · Esc"
-	}
-	lines = append(lines, "", commandDescStyle().Render(hint))
+	lines = append(lines, "", widgets.HintLine("↑/↓ navigate", "Tab/Enter select", "Esc cancel"))
 
 	content := strings.Join(lines, "\n")
 	return suggestionBoxStyle().Width(boxWidth).Render(content)
@@ -642,10 +638,7 @@ func (s *State) renderCommandSuggestions(width int) string {
 
 	var lines []string
 	headerStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Bold(true)
-	header := "Commands"
-	if total > viewSize {
-		header = fmt.Sprintf("Commands  %d/%d", s.selectedIdx+1, total)
-	}
+	header := fmt.Sprintf("Commands  %d/%d", s.selectedIdx+1, total)
 	lines = append(lines, headerStyle.Render(header), "")
 
 	// Align descriptions into a column: pad every command name to the widest
@@ -676,11 +669,7 @@ func (s *State) renderCommandSuggestions(width int) string {
 		}
 	}
 
-	hint := "Tab/Enter to select · Esc to cancel"
-	if total > viewSize {
-		hint = "↑/↓ scroll · Tab/Enter · Esc"
-	}
-	lines = append(lines, "", commandDescStyle().Render(hint))
+	lines = append(lines, "", widgets.HintLine("↑/↓ navigate", "Tab/Enter select", "Esc cancel"))
 
 	content := strings.Join(lines, "\n")
 	return suggestionBoxStyle().Width(boxWidth).Render(content)

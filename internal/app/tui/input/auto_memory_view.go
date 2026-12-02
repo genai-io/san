@@ -96,7 +96,7 @@ func renderMemoryPanelRow(row memoryPanelRow, width int, selected, wide bool) st
 	label := widgets.TruncateText(row.label, labelWidth)
 	prefix, name := "  ", label
 	if selected {
-		prefix, name = focus.Render("▸ "), focus.Render(label)
+		prefix, name = widgets.Cursor(true), focus.Render(label)
 	}
 	left := prefix + name
 	if wide {

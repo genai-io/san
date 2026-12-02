@@ -386,7 +386,7 @@ func (m *MemorySelector) Render() string {
 func (m *MemorySelector) renderRow(i int, item memoryItem, width int) string {
 	mark := "  "
 	if i == m.selectedIdx {
-		mark = apCursorStyle.Render("▸ ")
+		mark = widgets.Cursor(true)
 	}
 	label := mark + apLabelStyle.Render(apPad(item.Label, apLabelWidth))
 	valueStyle := apLabelStyle

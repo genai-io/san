@@ -2,9 +2,13 @@ package widgets
 
 import (
 	"fmt"
+	"image/color"
+	"math"
 	"os"
+	"sync"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 // AdaptiveColor picks a Light or Dark color based on the detected terminal
@@ -21,7 +25,63 @@ func (a AdaptiveColor) RGBA() (r, g, b, alpha uint32) {
 	if IsDarkBackground() {
 		hex = a.Dark
 	}
+	if lipgloss.Writer.Profile == colorprofile.ANSI256 {
+		return neutral256(hex).RGBA()
+	}
 	return lipgloss.Color(hex).RGBA()
+}
+
+// Hex is the "#RRGGBB" the color resolves to right now, for renderers such as
+// glamour that take a string rather than a color.Color.
+func (a AdaptiveColor) Hex() string {
+	r, g, b, _ := a.RGBA()
+	return fmt.Sprintf("#%02X%02X%02X", r>>8, g>>8, b>>8)
+}
+
+var neutral256Cache sync.Map
+
+// neutral256 keeps the theme's slate neutrals gray on 256-color terminals.
+// The xterm palette has no slate, so nearest-color downsampling turns body
+// text such as #1F2937 into navy (17) and #64748B into teal (66). A blue-hued,
+// low-chroma color becomes the gray of equal OKLab lightness instead; tinted
+// backgrounds of other hues and saturated accents pass through unchanged.
+func neutral256(hex string) color.Color {
+	if c, ok := neutral256Cache.Load(hex); ok {
+		return c.(color.Color)
+	}
+	c := lipgloss.Color(hex)
+	r, g, b, _ := c.RGBA()
+	lr, lg, lb := srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)
+	l := math.Cbrt(0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb)
+	m := math.Cbrt(0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb)
+	s := math.Cbrt(0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb)
+	okL := 0.2104542553*l + 0.7936177850*m - 0.0040720468*s
+	okA := 1.9779984951*l - 2.4285922050*m + 0.4505937099*s
+	okB := 0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+	hue := math.Mod(math.Atan2(okB, okA)*180/math.Pi+360, 360)
+	if math.Hypot(okA, okB) < 0.06 && hue >= 200 && hue <= 290 {
+		v := linearToSRGB(okL * okL * okL)
+		c = color.RGBA{R: v, G: v, B: v, A: 0xff}
+	}
+	neutral256Cache.Store(hex, c)
+	return c
+}
+
+func srgbToLinear(v uint32) float64 {
+	c := float64(v>>8) / 255
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func linearToSRGB(c float64) uint8 {
+	if c <= 0.0031308 {
+		c *= 12.92
+	} else {
+		c = 1.055*math.Pow(c, 1/2.4) - 0.055
+	}
+	return uint8(math.Round(math.Max(0, math.Min(1, c)) * 255))
 }
 
 type Theme struct {

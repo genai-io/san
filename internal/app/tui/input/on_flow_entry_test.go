@@ -232,7 +232,7 @@ func TestFlowRunFocusControls(t *testing.T) {
 				t.Errorf("unexpected %q:\n%s", absent, out)
 			}
 		}
-		check([]string{"Following", "Esc close", "s stop", "↑↓ pin"}, "f follow")
+		check([]string{"Following", "Esc close", "s stop", "↑/↓ pin"}, "f follow")
 		v.HandleKeypress(flowKey("j"))
 		id := v.nodeID()
 		v.Update(flowTick{v.generation})
