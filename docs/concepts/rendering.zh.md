@@ -91,10 +91,12 @@ Edit/Write 结果保留完整的带行号内联 diff、语义背景，以及与 
 继续指令，并在原有子会话内执行；不会直接重放命令、绕过审批，或继续已被
 主动停止／强制终止的任务。
 
-基础审批提供 **Allow once**、**Deny**，以及仅在符合条件时出现的
-**More permissions**。扩大授权范围必须另行确认，默认选中 **Back**。
-Tab 和 Shift-Tab 只移动焦点，绝不立即授权。Esc 在子页面返回，在基础审批
-页面拒绝。Worker 审批保持 `OnceOnly`；持久授权以精确 `AllowRules` 写入
+Shell 审批有命令描述时直接用它做标题，实际命令仍显示在下方。
+审批在操作预览下方直接列出所有符合条件的选项：**Allow once**、**Deny**、
+**Allow [tool] for this session** 和 **Allow and save project rule**。较宽的授权
+在当前面板展示范围，按 `c` 确认，不进入子菜单。Tab 和 Shift-Tab 只移动焦点，
+不会立即授权。Esc 取消待确认的授权；没有待确认项时则拒绝本次请求。
+Worker 审批保持 `OnceOnly`；持久授权以精确 `AllowRules` 写入
 `.san/settings.local.json`，不能隐式扩大信任范围。
 
 入口是根 app 的交互路由和 `/tasks` 命令；`internal/app/tui/input` 负责提示框，

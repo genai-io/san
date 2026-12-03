@@ -3,7 +3,6 @@ package input
 import (
 	"strings"
 
-	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/widgets"
 	"github.com/genai-io/san/internal/tool/perm"
 )
@@ -21,11 +20,8 @@ func (b *approvalBashPreview) render(width int) string {
 	}
 	var rows []string
 	if b.bashMeta.RunBackground {
-		rows = append(rows, "[background]")
+		rows = append(rows, widgets.DimStyle().PaddingLeft(2).Render("[background]"))
 	}
 	rows = append(rows, strings.TrimSuffix(widgets.RenderCommandBlock(b.bashMeta.Command, width), "\n"))
-	if b.bashMeta.Description != "" {
-		rows = append(rows, chat.WrapProse(b.bashMeta.Description, max(1, width)))
-	}
 	return strings.Join(rows, "\n")
 }

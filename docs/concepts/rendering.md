@@ -115,15 +115,18 @@ session. It does not replay commands directly, bypass approval, or continue a
 deliberately stopped/killed task.
 
 The approval header names the operation in reader terms (`codegraph ·
-explore (MCP)` rather than `mcp__codegraph__explore`). Tools without a richer
-preview show their arguments; a routine `mode: … requires confirmation` reason
-is omitted, while specific reasons stay. Only worker requests add a mode and
-cwd line, since a main-session request runs where the status bar says.
-Base approvals offer **Allow once**, **Deny**, and, only when eligible, **More
-permissions**. Broader grants require a separate confirmation defaulting to
-**Back**. Tab and Shift-Tab navigate; they never grant immediately. Esc backs out
-of nested choices and denies at the base prompt. Worker approvals remain
-`OnceOnly`; persistent grants are exact `AllowRules` written to
+explore (MCP)` rather than `mcp__codegraph__explore`). Shell approvals use their
+command description as the title when present, with the actual command below.
+Tools without a richer preview show their arguments. Routine `mode: … requires
+confirmation` reasons are omitted, while specific reasons stay. Only worker
+requests add a mode and cwd line, since a main-session request runs where the
+status bar says.
+Approvals show all eligible choices below the operation preview: **Allow once**,
+**Deny**, **Allow [tool] for this session**, and **Allow and save project rule**.
+Broader choices show their scope inline and require `c` to confirm without
+opening a submenu. Tab and Shift-Tab navigate without granting. Esc
+cancels an unconfirmed broader choice, or denies if none is pending. Worker
+approvals remain `OnceOnly`; persistent grants are exact `AllowRules` written to
 `.san/settings.local.json`, not broad implicit trust.
 
 Entrypoints are the root app interaction router and `/tasks` command, with

@@ -33,7 +33,10 @@ func TestApprovalPreviewCacheMatchesFreshRender(t *testing.T) {
 		got := p.Render()
 		fresh := NewApproval()
 		fresh.Show(request, p.width, p.height)
-		fresh.screen, fresh.pending, fresh.selectedIdx, fresh.scroll = p.screen, p.pending, p.selectedIdx, p.scroll
+		if p.pending != nil {
+			fresh.activate(p.selectedIdx)
+		}
+		fresh.selectedIdx, fresh.scroll = p.selectedIdx, p.scroll
 		if want := fresh.Render(); got != want {
 			t.Fatalf("cached preview differs from fresh layout: got %q, want %q", got, want)
 		}
@@ -49,11 +52,12 @@ func TestApprovalPreviewCacheMatchesFreshRender(t *testing.T) {
 	check()
 	p.Resize(32, 6)
 	check()
-	p.screen, p.pending = 2, approvalOption{AllowAll: true}
+	p.activate(2)
 	check()
-	p.pending = approvalOption{Persist: true}
+	approvalKey(&p, "esc")
+	p.activate(3)
 	check()
-	p.screen = 0
+	approvalKey(&p, "esc")
 	check()
 	widgets.InitTheme("light")
 	check()
@@ -72,11 +76,11 @@ func TestApprovalPreviewCacheMatchesFreshRender(t *testing.T) {
 }
 
 func TestApprovalSessionExplanationWrapsWords(t *testing.T) {
-	const explanation = "Allow future calls to Bash for this session, beyond this command. This does not allow all tools. Safety checks and explicit ask rules still apply."
+	const explanation = "Allow future calls to Bash for this session, beyond this request. Safety checks and explicit ask rules still apply."
 	for _, width := range []int{31, 39, 99} {
 		p := NewApproval()
 		p.Show(&perm.PermissionRequest{ToolName: "Bash"}, width, 24)
-		p.screen, p.pending = 2, approvalOption{AllowAll: true}
+		p.activate(2)
 		lines := p.wrappedPreview(width, false)
 		if got := strings.Join(strings.Fields(strings.Join(lines, "\n")), " "); got != explanation {
 			t.Fatalf("width %d split a word in permission explanation: %q", width, got)

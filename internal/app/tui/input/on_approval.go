@@ -20,26 +20,27 @@ import (
 
 // ApprovalModel manages the permission request UI with Claude Code style.
 type ApprovalModel struct {
-	active       bool
-	request      *perm.PermissionRequest
-	diffPreview  *approvalDiffPreview
-	bashPreview  *approvalBashPreview
-	skillPreview *approvalSkillPreview
-	width        int
-	selectedIdx  int
-	height       int
-	screen       int // 0: current call, 1: more permissions, 2: scope confirmation
-	pending      approvalOption
-	scroll       int
-	previewKey   approvalPreviewKey
-	previewLines []string
+	active         bool
+	request        *perm.PermissionRequest
+	diffPreview    *approvalDiffPreview
+	bashPreview    *approvalBashPreview
+	skillPreview   *approvalSkillPreview
+	width          int
+	selectedIdx    int
+	height         int
+	rows           []approvalOption
+	pending        *approvalOption
+	scroll         int
+	previousScroll int
+	previewKey     approvalPreviewKey
+	previewLines   []string
 }
 
 // Preview content is fixed for a shown request; only layout and colors vary.
 type approvalPreviewKey struct {
-	width, screen          int
-	persist, compact, dark bool
-	profile                colorprofile.Profile
+	width                              int
+	confirming, persist, compact, dark bool
+	profile                            colorprofile.Profile
 }
 
 // NewApproval creates a new ApprovalModel instance
@@ -53,9 +54,9 @@ func (p *ApprovalModel) setRequest(req *perm.PermissionRequest, width int) {
 	p.active = true
 	p.request = req
 	p.width = width
-	p.selectedIdx = 0
-	p.screen, p.scroll = 0, 0
-	p.pending = approvalOption{}
+	p.rows = buildApprovalOptionRows(req)
+	p.selectedIdx, p.scroll = 0, 0
+	p.pending = nil
 	p.previewLines = nil
 
 	if req.DiffMeta != nil {
@@ -95,6 +96,8 @@ func (p *ApprovalModel) Hide() {
 	p.diffPreview = nil
 	p.bashPreview = nil
 	p.skillPreview = nil
+	p.rows = nil
+	p.pending = nil
 	p.previewLines = nil
 }
 
@@ -103,9 +106,9 @@ func (p *ApprovalModel) IsActive() bool {
 	return p.active
 }
 
-// TogglePreview advances the scrollable preview by one page.
 func (p *ApprovalModel) previewPageSize() int {
-	return max(1, p.height-2-len(p.options())-2)
+	_, _, budget := p.previewLayout()
+	return max(1, budget)
 }
 
 func (p *ApprovalModel) TogglePreview() {
@@ -139,90 +142,62 @@ func (p *ApprovalModel) handleKeypress(msg tea.KeyMsg) (tea.Cmd, *ApprovalRespon
 	if !p.active || msg.Key().IsRepeat {
 		return nil, nil
 	}
-	rows := p.options()
 	s := msg.String()
+	switch s {
+	case "pgdown", "ctrl+o":
+		p.TogglePreview()
+		return nil, nil
+	case "pgup":
+		p.scroll = max(0, p.scroll-p.previewPageSize())
+		return nil, nil
+	}
+	if p.pending != nil {
+		// Only an explicit confirmation key can apply a broader grant.
+		switch s {
+		case "c", "C":
+			if _, _, budget := p.previewLayout(); budget > 0 {
+				return p.respond(*p.pending)
+			}
+		case "esc", "ctrl+c", "n", "N":
+			p.pending = nil
+			p.scroll = p.previousScroll
+		}
+		return nil, nil
+	}
 	switch s {
 	case "up", "ctrl+p", "shift+tab":
 		p.selectedIdx = max(0, p.selectedIdx-1)
 	case "down", "ctrl+n", "tab":
-		p.selectedIdx = min(len(rows)-1, p.selectedIdx+1)
-	case "pgdown", "ctrl+o":
-		p.scroll += p.previewPageSize()
-	case "pgup":
-		p.scroll = max(0, p.scroll-p.previewPageSize())
-	case "esc", "ctrl+c":
-		if p.screen > 0 {
-			p.screen--
-			p.selectedIdx = 0
-			p.scroll = 0
-		} else {
-			return p.respondAt(rows, 1)
-		}
+		p.selectedIdx = min(len(p.rows)-1, p.selectedIdx+1)
+	case "esc", "ctrl+c", "n", "N":
+		return p.respond(p.rows[1])
+	case "y", "Y":
+		return p.respond(p.rows[0])
 	case "enter", "space", " ":
-		return p.activate(rows, p.selectedIdx)
+		return p.activate(p.selectedIdx)
 	default:
 		if len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
-			return p.activate(rows, int(s[0]-'1'))
-		}
-		if p.screen == 0 {
-			switch s {
-			case "y", "Y":
-				return p.respondAt(rows, 0)
-			case "n", "N":
-				return p.respondAt(rows, 1)
-			}
+			return p.activate(int(s[0] - '1'))
 		}
 	}
 	return nil, nil
 }
 
-func (p *ApprovalModel) options() []approvalOption {
-	switch p.screen {
-	case 1:
-		rows := buildApprovalOptionRows(p.request)
-		return append([]approvalOption{{Label: "Back"}}, rows[1:len(rows)-1]...)
-	case 2:
-		return []approvalOption{{Label: "Back"}, {Label: "Confirm permission", Approved: true, AllowAll: p.pending.AllowAll, Persist: p.pending.Persist}}
-	default:
-		rows := []approvalOption{{Label: "Allow once", Approved: true}, {Label: "Deny"}}
-		if p.request != nil && !p.request.OnceOnly {
-			rows = append(rows, approvalOption{Label: "More permissions…"})
-		}
-		return rows
+func (p *ApprovalModel) activate(i int) (tea.Cmd, *ApprovalResponseMsg) {
+	if i < 0 || i >= len(p.rows) {
+		return nil, nil
 	}
+	opt := &p.rows[i]
+	if opt.AllowAll || opt.Persist {
+		p.pending = opt
+		p.selectedIdx = i
+		p.previousScroll, p.scroll = p.scroll, 0
+		return nil, nil
+	}
+	return p.respond(*opt)
 }
 
-func (p *ApprovalModel) activate(rows []approvalOption, i int) (tea.Cmd, *ApprovalResponseMsg) {
-	if i < 0 || i >= len(rows) {
-		return nil, nil
-	}
-	if p.screen == 0 && i == 2 {
-		p.screen = 1
-		p.selectedIdx = 0
-		p.scroll = 0
-		return nil, nil
-	}
-	if p.screen > 0 && i == 0 {
-		p.screen--
-		p.selectedIdx = 0
-		p.scroll = 0
-		return nil, nil
-	}
-	if p.screen == 1 {
-		p.pending = rows[i]
-		p.screen = 2
-		p.selectedIdx = 0
-		p.scroll = 0
-		return nil, nil
-	}
-	return p.respondAt(rows, i)
-}
-
-func (p *ApprovalModel) respondAt(options []approvalOption, i int) (tea.Cmd, *ApprovalResponseMsg) {
-	if i < 0 || i >= len(options) {
-		return nil, nil
-	}
-	opt := options[i]
+func (p *ApprovalModel) respond(opt approvalOption) (tea.Cmd, *ApprovalResponseMsg) {
 	req := p.request
 	p.Hide()
 	return nil, &ApprovalResponseMsg{
@@ -263,20 +238,13 @@ func approvalTitleStyle() lipgloss.Style {
 }
 
 func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
-	key := approvalPreviewKey{width: width, screen: p.screen, persist: p.pending.Persist,
+	key := approvalPreviewKey{width: width, confirming: p.pending != nil, persist: p.pending != nil && p.pending.Persist,
 		compact: compact, dark: widgets.IsDarkBackground(), profile: lipgloss.Writer.Profile}
 	if p.previewLines != nil && p.previewKey == key {
 		return p.previewLines
 	}
 	var preview string
-	if p.screen == 2 {
-		if p.pending.Persist {
-			preview = "Save exact allow rules: " + strings.Join(p.request.AllowRules, ", ") + "\nProject-local .san/settings.local.json"
-		} else {
-			preview = "Allow future calls to " + widgets.ToolDisplayName(p.request.ToolName) + " for this session, beyond this command. This does not allow all tools. Safety checks and explicit ask rules still apply."
-			preview = chat.WrapProse(preview, width)
-		}
-	} else if p.diffPreview != nil {
+	if p.diffPreview != nil {
 		p.diffPreview.expanded = true
 		preview = p.diffPreview.render(width)
 	} else if p.bashPreview != nil {
@@ -287,6 +255,15 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 		preview = renderAgentApproval(p.request.AgentMeta, width)
 	} else {
 		preview = renderApprovalArguments(p.request, width)
+	}
+	if p.pending != nil {
+		var scope string
+		if p.pending.Persist {
+			scope = "Save exact allow rules: " + p.pending.Hint + "\nProject-local .san/settings.local.json"
+		} else {
+			scope = "Allow future calls to " + widgets.ToolDisplayName(p.request.ToolName) + " for this session, beyond this request. Safety checks and explicit ask rules still apply."
+		}
+		preview = chat.WrapProse(scope, width) + "\n\n" + preview
 	}
 	// Keep the compact header, but make the complete requester/title available
 	// in the scrollable region rather than losing safety-relevant identity.
@@ -301,65 +278,97 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 	return p.previewLines
 }
 
+// previewLayout reserves the numbered choices and key hints before allocating
+// space for the operation, so scrolling and rendering use the same page size.
+func (p *ApprovalModel) previewLayout() (compact bool, lines []string, budget int) {
+	budget = p.height - len(p.rows) - 2 // operation title and shortcut line
+	if p.contextLine() != "" {
+		compact = budget < 2
+		if !compact {
+			budget--
+		}
+	}
+	return compact, p.wrappedPreview(max(1, p.width), compact), max(0, budget)
+}
+
 func (p *ApprovalModel) renderInline() string {
 	if !p.active || p.request == nil {
 		return ""
 	}
 	w := max(1, p.width)
-	h := p.height
-	if h <= 0 {
-		h = 24
-	}
-	header := []string{approvalTitleStyle().Render(widgets.TruncateText("● "+p.getTitle(), w))}
-	if context := p.contextLine(); context != "" {
-		header = append(header, approvalHintStyle().Render(widgets.TruncateText(context, w)))
-	}
-	compact := h < len(header)+len(p.options())+2
-	if compact {
-		// On very short panels, keep the operation inspectable before cwd chrome.
-		header = header[:1]
-	}
-	lines := p.wrappedPreview(w, compact)
-	var menu []string
-	for i, row := range p.options() {
-		label := widgets.TruncateText(fmt.Sprintf("%d. %s", i+1, row.Label), max(1, w-2))
-		if i == p.selectedIdx {
-			label = approvalSelectedStyle().Render(label)
-		} else {
-			label = approvalUnselectedStyle().Render(label)
-		}
-		menu = append(menu, widgets.Cursor(i == p.selectedIdx)+label)
-	}
-	// Reserve the decision rows and hint first. A scroll notice consumes a
-	// row only when needed; never force a preview row past the panel budget.
-	budget := max(0, h-len(header)-len(menu)-1)
-	// A scroll label must never consume the last inspectable operation row.
-	scrollNotice := len(lines) > budget && budget > 1
-	if scrollNotice {
-		budget--
+	compact, lines, budget := p.previewLayout()
+	out := []string{approvalTitleStyle().Render(widgets.TruncateText("● "+p.getTitle(), w))}
+	if context := p.contextLine(); !compact && context != "" {
+		out = append(out, approvalHintStyle().Render(widgets.TruncateText(context, w)))
 	}
 	p.scroll = min(p.scroll, max(0, len(lines)-max(1, budget)))
 	end := min(len(lines), p.scroll+budget)
-	var hint string
-	if p.screen > 0 {
-		hint = widgets.HintLine("Enter confirm", "Esc back")
-	} else {
-		hint = widgets.HintLine("Enter select", "y allow once", "n/Esc deny")
+	out = append(out, lines[p.scroll:end]...)
+	// Breathing room on a roomy panel; the preview gets the rows first.
+	if budget > len(lines) {
+		out = append(out, "")
 	}
-	if !scrollNotice && len(lines) > budget {
-		if p.screen == 0 {
-			hint = widgets.HintLine("y allow once", "Esc deny", "PgDn more")
-		} else {
-			hint = widgets.HintLine("Enter confirm", "Esc back", "PgDn more")
+	out = append(out, p.renderChoices(w)...)
+	if budget > len(lines)+1 {
+		out = append(out, "")
+	}
+	if p.pending != nil && budget == 0 {
+		hint := widgets.HintLine("  Resize to review scope", "Esc cancel")
+		return strings.Join(append(out, widgets.TruncateText(hint, w)), "\n")
+	}
+	return strings.Join(append(out, p.renderApprovalHint(w, budget > 0 && len(lines) > budget)), "\n")
+}
+
+func (p *ApprovalModel) renderChoices(w int) []string {
+	const prefixWidth = 5 // cursor and "1. "
+	labelWidth := 0
+	labels := make([]string, len(p.rows))
+	for i, row := range p.rows {
+		label := row.Label
+		if row.AllowAll && prefixWidth+ansi.StringWidth(label) > w {
+			label = "Allow tool for this session"
+		}
+		labels[i] = label
+		labelWidth = max(labelWidth, ansi.StringWidth(label))
+	}
+	detailWidth := w - prefixWidth - labelWidth - 2
+	menu := make([]string, 0, len(p.rows))
+	for i, row := range p.rows {
+		selected := i == p.selectedIdx
+		style := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Text)
+		if selected {
+			style = approvalSelectedStyle()
+		}
+		label := labels[i]
+		line := widgets.Cursor(selected) + style.Render(fmt.Sprintf("%d. %s", i+1, label))
+		if row.Hint != "" && detailWidth >= 12 {
+			line += strings.Repeat(" ", labelWidth-ansi.StringWidth(label)+2) + widgets.DimStyle().Render(widgets.TruncateText(row.Hint, detailWidth))
+		}
+		menu = append(menu, widgets.TruncateText(line, w))
+	}
+	return menu
+}
+
+func (p *ApprovalModel) renderApprovalHint(w int, scrollable bool) string {
+	hints := []string{"↑/↓ move · Enter select · y allow once · Esc deny", "Enter select · Esc deny", "Enter · Esc deny"}
+	if p.pending != nil {
+		hints = []string{"c confirm · Esc cancel", "c confirm · Esc"}
+	}
+	if scrollable {
+		for _, scroll := range []string{"PgUp/PgDn scroll", "PgDn scroll", "PgDn"} {
+			for _, hint := range hints {
+				if text := "  " + hint + " · " + scroll; ansi.StringWidth(text) <= w {
+					return widgets.HintLine(text)
+				}
+			}
 		}
 	}
-	out := append(header, lines[p.scroll:end]...)
-	out = append(out, menu...)
-	out = append(out, widgets.TruncateText(hint, w))
-	if scrollNotice {
-		out = append(out, widgets.TruncateText(fmt.Sprintf("PgUp/PgDown/Ctrl+O scroll %d/%d", p.scroll+1, len(lines)), w))
+	for _, hint := range hints {
+		if text := "  " + hint; ansi.StringWidth(text) <= w {
+			return widgets.HintLine(text)
+		}
 	}
-	return strings.Join(out, "\n")
+	return widgets.HintLine(widgets.TruncateText(hints[len(hints)-1], w))
 }
 
 func (p *ApprovalModel) getTitle() string {
@@ -371,8 +380,12 @@ func (p *ApprovalModel) getTitle() string {
 		title = "Write to file"
 	case tool.ToolBash, tool.ToolPowerShell:
 		title = p.request.ToolName + " command"
-		if p.request.BashMeta != nil && p.request.BashMeta.ShellLabel != "" {
-			title = p.request.BashMeta.ShellLabel + " command"
+		if meta := p.request.BashMeta; meta != nil {
+			if description := strings.Join(strings.Fields(ansi.Strip(meta.Description)), " "); description != "" {
+				title = description
+			} else if meta.ShellLabel != "" {
+				title = meta.ShellLabel + " command"
+			}
 		}
 	case tool.ToolSkill:
 		title = "Load skill"
@@ -465,7 +478,8 @@ func renderApprovalArguments(req *perm.PermissionRequest, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// approvalOption describes a permission outcome or navigation row.
+// approvalOption describes an eligible outcome and its scope, if it extends
+// beyond this request.
 type approvalOption struct {
 	Label    string
 	Hint     string
@@ -474,34 +488,33 @@ type approvalOption struct {
 	Persist  bool
 }
 
-// buildApprovalOptionRows lists eligible outcomes for tracing and the More menu.
-// Session and persistent outcomes require a separate scope confirmation in the UI.
+// buildApprovalOptionRows lists eligible outcomes in display and shortcut order.
 func buildApprovalOptionRows(req *perm.PermissionRequest) []approvalOption {
-	rows := []approvalOption{{Label: "Allow once", Approved: true}}
+	rows := []approvalOption{{Label: "Allow once", Approved: true}, {Label: "Deny"}}
 	if req != nil && !req.OnceOnly {
-		rows = append(rows, approvalOption{Label: "Allow " + widgets.ToolDisplayName(req.ToolName) + " for this session…", Approved: true, AllowAll: true})
+		rows = append(rows, approvalOption{Label: "Allow " + widgets.ToolDisplayName(req.ToolName) + " for this session", Approved: true, AllowAll: true})
+		if len(req.AllowRules) > 0 {
+			label := "Allow and save project rule"
+			if len(req.AllowRules) > 1 {
+				label += "s"
+			}
+			rows = append(rows, approvalOption{Label: label, Hint: strings.Join(req.AllowRules, ", "), Approved: true, Persist: true})
+		}
 	}
-	if req != nil && !req.OnceOnly && len(req.AllowRules) > 0 {
-		rows = append(rows, approvalOption{Label: alwaysAllowLabel(req.AllowRules), Approved: true, Persist: true})
-	}
-	return append(rows, approvalOption{Label: "Deny"})
+	return rows
 }
 
-// BuildApprovalOptions returns eligible outcome labels for the trace writer.
-// Navigation rows and the scope-confirmation screen are intentionally omitted.
+// BuildApprovalOptions returns eligible outcome labels and scopes for tracing.
 func BuildApprovalOptions(req *perm.PermissionRequest) []string {
 	rows := buildApprovalOptionRows(req)
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.Label
+		if r.Hint != "" {
+			out[i] += " · " + r.Hint
+		}
 	}
 	return out
-}
-
-// alwaysAllowLabel names the rule the option saves, so what is granted is
-// what the user reads.
-func alwaysAllowLabel(rules []string) string {
-	return "Always allow " + strings.Join(rules, ", ")
 }
 
 // Render renders the permission prompt (calls renderInline)
