@@ -12,19 +12,27 @@ import (
 func TestApprovalPreviewHeightBudget(t *testing.T) {
 	for _, height := range []int{8, 9, 12, 24} {
 		p := NewApproval()
-		p.Show(&perm.PermissionRequest{ToolName: "Write", Description: strings.Repeat("long preview 中文\n", 80)}, 40, height)
-		for screen := 0; screen < 3; screen++ {
-			p.screen = screen
-			p.pending = approvalOption{AllowAll: true}
+		p.Show(&perm.PermissionRequest{ToolName: "Write", Description: strings.Repeat("long preview 中文\n", 80), AllowRules: []string{"Write(example.txt)"}}, 40, height)
+		for _, key := range []string{"", "3", "4"} {
+			if key != "" {
+				approvalKey(&p, key)
+			}
 			for _, scroll := range []int{0, 1000} {
 				p.scroll = scroll
 				view := ansi.Strip(p.Render())
 				if got := len(strings.Split(view, "\n")); got > height {
-					t.Fatalf("height %d screen %d: got %d rows", height, screen, got)
+					t.Fatalf("height %d, choice %q: got %d rows", height, key, got)
 				}
-				if !strings.Contains(view, "Enter") {
-					t.Fatalf("missing decision hint: %s", view)
+				hint := "Enter"
+				if key != "" {
+					hint = "c confirm"
 				}
+				if !strings.Contains(view, hint) || !strings.Contains(view, "4. Allow and save project rule") {
+					t.Fatalf("missing decision controls: %s", view)
+				}
+			}
+			if key != "" {
+				approvalKey(&p, "esc")
 			}
 		}
 	}
