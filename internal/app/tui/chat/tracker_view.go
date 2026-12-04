@@ -42,9 +42,9 @@ type TrackerListParams struct {
 	WorkerStatus     func(taskID string) task.TaskInfo
 }
 
-// RenderTrackerList returns the current task rows and a plain-text summary of
-// announced background task failures, stops, and interruptions.
-func RenderTrackerList(params TrackerListParams) (rows, history string) {
+// RenderTrackerList puts task history on the list heading. When there are no
+// current rows to show, it returns the plain-text history for the composer instead.
+func RenderTrackerList(params TrackerListParams) (rows, composerHistory string) {
 	if len(params.Items) == 0 {
 		return "", ""
 	}
@@ -66,7 +66,7 @@ func RenderTrackerList(params TrackerListParams) (rows, history string) {
 		}
 		items = append(items, t)
 	}
-	history = summarizeTrackerHistory(failed, stopped, interrupted)
+	history := summarizeTrackerHistory(failed, stopped, interrupted)
 	plansDone, plans := PlanProgress(params.Items)
 	if len(items) == 0 || (!params.StreamActive && plansDone == len(items)) {
 		return "", history
@@ -156,7 +156,27 @@ func RenderTrackerList(params TrackerListParams) (rows, history string) {
 			header += mutedStyle.Render(progress)
 		}
 	}
-	return margin + widgets.TruncateText(header, width) + "\n" + sb.String(), history
+	header = margin + widgets.TruncateText(header, width)
+	// Match the right edge of the composer rule without using the terminal's last column.
+	available := params.Width - 1 - lipgloss.Width(header)
+	if hint := RenderTaskHistoryHint(history, available-3); hint != "" {
+		header += strings.Repeat(" ", available-lipgloss.Width(hint)) + hint
+	}
+	return header + "\n" + sb.String(), ""
+}
+
+// RenderTaskHistoryHint keeps the /tasks entry point when the counts don't fit.
+func RenderTaskHistoryHint(history string, available int) string {
+	const command = "/tasks"
+	if history == "" || len(command) > available {
+		return ""
+	}
+	hint := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Render(command)
+	label := " · " + history
+	if len(command)+lipgloss.Width(label) <= available {
+		hint += lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted).Render(label)
+	}
+	return hint
 }
 
 func summarizeTrackerHistory(failed, stopped, interrupted int) string {
