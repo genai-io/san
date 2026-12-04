@@ -3,6 +3,18 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.9] - 2026-12-04
+
+### Added
+- Rank slash-command completions by relevance, group `/help` by task, and let users adjust each model’s reasoning level from `/models` ([@yanmxa](https://github.com/yanmxa) in [#867](https://github.com/genai-io/san/pull/867))
+
+### Changed
+- Reduce live terminal rendering work during long streams and collapse tool separators one row at a time as space runs out ([@yanmxa](https://github.com/yanmxa) in [#866](https://github.com/genai-io/san/pull/866))
+
+### Fixed
+- Show all eligible approval choices inline, including the exact rules project grants save, and confirm broader grants in the same panel ([@yanmxa](https://github.com/yanmxa) in [#868](https://github.com/genai-io/san/pull/868))
+- Keep spacing between tool calls consistent and remove gaps before clipping tool content in tight views ([@yanmxa](https://github.com/yanmxa) in [#863](https://github.com/genai-io/san/pull/863))
+
 ## [v1.25.8] - 2026-11-30
 
 ### Added
