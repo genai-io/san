@@ -217,6 +217,7 @@ func TestRenderTrackerListLimitsBackgroundTasks(t *testing.T) {
 		wantIDs       []string
 		wantSummaries []string
 		wantHistory   string
+		wantHint      string
 	}{
 		{
 			name:    "at the limit",
@@ -269,7 +270,7 @@ func TestRenderTrackerListLimitsBackgroundTasks(t *testing.T) {
 			overrides:     map[int]string{11: "failed"},
 			wantIDs:       []string{"3", "4", "5", "6", "7", "8", "9", "10"},
 			wantSummaries: []string{"2 more in progress"},
-			wantHistory:   "1 failed",
+			wantHint:      "/tasks · 1 failed",
 		},
 	}
 	rowRE := regexp.MustCompile(`\bTask (\d+)\b`)
@@ -305,6 +306,12 @@ func TestRenderTrackerListLimitsBackgroundTasks(t *testing.T) {
 				t.Fatalf("history = %q, want %q", history, tc.wantHistory)
 			}
 			plain := stripANSI(rows)
+			if tc.wantHint != "" {
+				heading, _, _ := strings.Cut(plain, "\n")
+				if !strings.HasSuffix(heading, tc.wantHint) {
+					t.Fatalf("missing task history hint %q in heading %q", tc.wantHint, heading)
+				}
+			}
 			var ids []string
 			for _, match := range rowRE.FindAllStringSubmatch(plain, -1) {
 				ids = append(ids, match[1])

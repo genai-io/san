@@ -427,12 +427,14 @@ Inference output uses a stable message ID; each retry gets a new one.
 Completion notices and output records remain available. Resumed completed
 records whose workers are absent have no live notice to wait for. Announced
 failed, stopped, killed, and interrupted workers become a right-aligned hint
-on the composer status row, such as `/tasks · 2 failed · 2 stopped`. Killed
-workers count as stopped; interruptions have their own label. Narrow terminals
-keep just `/tasks` if it fits without displacing foreground activity. Docked
-prompts omit the hint, and successful completions need no summary. Until the
-notice appears, terminal rows retain their status and final reason. All results
-remain in the task viewer's History (`h`).
+on the `≣ Tasks` heading, such as `/tasks · 2 failed · 2 stopped`. Without
+current task rows, the hint stays on the composer status row (omitted in docked
+prompts). Killed workers count as stopped; interruptions have their own label.
+Narrow terminals keep just `/tasks` if it fits without displacing the heading
+or foreground activity. The heading hint never takes a separate row, and
+successful completions need no summary. Until the notice appears, terminal rows
+retain their status and final reason. All results remain in the task viewer's
+History (`h`).
 Plan items keep their IDs and `Tasks` progress heading, and a finished plan hides
 when the main agent becomes idle. In-progress items take priority, followed by
 failed or interrupted items, pending items, and completed plan items. Within

@@ -37,7 +37,16 @@ func TestTrackerHistoryWaitsForFailureNotice(t *testing.T) {
 }
 
 func TestTrackerHistoryIsSecondaryToCurrentWork(t *testing.T) {
-	for _, width := range []int{32, 40, 100} {
+	for _, tc := range []struct {
+		width int
+		hint  string
+	}{
+		{21, ""},
+		{32, "/tasks"},
+		{40, "/tasks · 30 failed"},
+		{100, "/tasks · 30 failed"},
+	} {
+		width := tc.width
 		store := todo.NewStore()
 		for i := range 30 {
 			info := task.TaskInfo{ID: fmt.Sprint(i), Description: "Past work", Status: task.StatusRunning}
@@ -52,10 +61,15 @@ func TestTrackerHistoryIsSecondaryToCurrentWork(t *testing.T) {
 			}
 		}
 		rows, history := RenderTrackerList(TrackerListParams{Items: store.List(), Width: width, Executing: func(*todo.Item) bool { return true }})
-		if history != "30 failed" {
-			t.Fatalf("width %d: got history %q, want 30 failed", width, history)
+		if history != "" {
+			t.Fatalf("width %d: active list left duplicate composer history %q", width, history)
 		}
 		plain := ansi.Strip(rows)
+		heading, _, _ := strings.Cut(plain, "\n")
+		suffix, ok := strings.CutPrefix(strings.TrimSpace(heading), "≣ Tasks (0%)")
+		if !ok || strings.TrimSpace(suffix) != tc.hint || tc.hint != "" && ansi.StringWidth(heading) != width-1 {
+			t.Fatalf("width %d: got heading %q, want plan progress with %q", width, heading, tc.hint)
+		}
 		for _, want := range []string{"Current review", "Pending plan"} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("width %d lost %q:\n%s", width, want, plain)

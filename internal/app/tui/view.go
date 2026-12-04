@@ -333,26 +333,18 @@ func (m *model) renderFooterHint(available int, history string) string {
 		available -= len(restart)
 	}
 
-	muted := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
-	var hint string
-	if history != "" {
-		const command = "/tasks"
-		historyBudget := available
-		if showUpdate {
-			historyBudget -= len(footerStatusGap)
-		}
-		if len(command) <= historyBudget {
-			hint = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim).Render(command)
-			label := " · " + history
-			if len(command)+lipgloss.Width(label) <= historyBudget {
-				hint += muted.Render(label)
-			}
-			available = historyBudget - lipgloss.Width(hint)
-		}
+	historyBudget := available
+	if showUpdate {
+		historyBudget -= len(footerStatusGap)
+	}
+	hint := chat.RenderTaskHistoryHint(history, historyBudget)
+	if hint != "" {
+		available = historyBudget - lipgloss.Width(hint)
 	}
 
 	right := hint
 	if showUpdate {
+		muted := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
 		version := "v" + m.updateInstalled + " installed · "
 		notice := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Success).Render(restart)
 		if lipgloss.Width(version) <= available {

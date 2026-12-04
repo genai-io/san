@@ -86,9 +86,9 @@ func TestTaskHistoryStaysDiscoverableWhenIdle(t *testing.T) {
 	}
 }
 
-func TestFooterIntegratedHistoryQueueAndInferenceOrder(t *testing.T) {
+func TestTaskHeadingHistoryKeepsLiveRowsNextToComposer(t *testing.T) {
 	for _, width := range []int{100, 40, 32} {
-		for _, height := range []int{24, 12, 8} {
+		for _, height := range []int{24, 12, 8, 7} {
 			t.Run(fmt.Sprintf("%dx%d", width, height), func(t *testing.T) {
 				m := modelWithInferenceProgress(height)
 				m.env.Width = width
@@ -104,29 +104,33 @@ func TestFooterIntegratedHistoryQueueAndInferenceOrder(t *testing.T) {
 				if strings.Contains(plain, "✦") || lines[at+1] != strings.Repeat("─", width-1) {
 					t.Fatalf("visible live task should replace routine inference feedback:\n%s", plain)
 				}
-				wantHint := "/tasks"
-				if width == 100 {
-					wantHint += " · 1 failed · 1 stopped · 1 interrupted"
+				if !strings.Contains(lines[at], "active-footer-worker") {
+					t.Fatalf("live task should be directly above the composer rule:\n%s", plain)
 				}
-				if !strings.HasSuffix(lines[at], wantHint) || strings.Count(plain, "/tasks") != 1 {
-					t.Fatalf("history must appear once above the composer divider:\n%s", plain)
-				}
-				for _, label := range []string{"Tasks", "active-footer-worker", "pending-msg"} {
-					if index := strings.Index(plain, label); index >= 0 && index >= strings.Index(plain, lines[at]) {
-						t.Fatalf("%s placed below the composer rule:\n%s", label, plain)
+				if height == 7 {
+					if strings.Contains(plain, "Tasks") || strings.Contains(plain, "/tasks") {
+						t.Fatalf("tight viewport should drop history with the heading:\n%s", plain)
 					}
-					if height == 24 && !strings.Contains(plain, label) {
-						t.Fatalf("roomy integrated footer lost %s:\n%s", label, plain)
+				} else {
+					wantHint := "/tasks"
+					if width == 100 {
+						wantHint += " · 1 failed · 1 stopped · 1 interrupted"
+					}
+					heading := lines[at-1]
+					if !strings.HasPrefix(strings.TrimSpace(heading), "≣ Tasks ") || !strings.HasSuffix(heading, wantHint) || ansi.StringWidth(heading) != width-1 || strings.Count(plain, "/tasks") != 1 {
+						t.Fatalf("history must be right-aligned on the Tasks heading only:\n%s", plain)
 					}
 				}
 				pendingAt := strings.Index(plain, "pending-msg")
 				if pendingAt < 0 {
 					t.Fatalf("integrated footer lost pending message:\n%s", plain)
 				}
-				for _, label := range []string{"Tasks", "active-footer-worker"} {
-					if index := strings.Index(plain, label); index >= 0 && index < pendingAt {
-						t.Fatalf("pending message placed below %s:\n%s", label, plain)
-					}
+				firstTaskRow := at
+				if height > 7 {
+					firstTaskRow--
+				}
+				if strings.Index(plain, lines[firstTaskRow]) < pendingAt {
+					t.Fatalf("pending message placed below Tasks:\n%s", plain)
 				}
 				if strings.Contains(plain, "past fixture error") || strings.Contains(plain, "subject-old") {
 					t.Fatalf("historical failure rows still crowd the live footer:\n%s", plain)
