@@ -42,14 +42,16 @@ func (m sendMessageInput) renderInput(width int) string {
 	return input + renderNestedToolBody(m.body, width)
 }
 
-// Recognize only the broker and Session Group receipts recorded by SendMessage.
-// Continuations and unrecognized results keep their own result row.
+// Recognize successful SendMessage receipts, including saved results without details.
 func sendMessageReceipt(result ToolResultData) (status, timing string) {
 	if result.IsError {
 		return "", ""
 	}
 	if strings.HasPrefix(result.Content, toolresult.SendMessageQueuedPrefix) {
 		return "Queued", ""
+	}
+	if strings.HasPrefix(result.Content, toolresult.SendMessageResumedPrefix) {
+		return "Resumed", ""
 	}
 	header, _, _ := strings.Cut(result.Content, "; ")
 	switch header {

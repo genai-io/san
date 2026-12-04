@@ -336,7 +336,7 @@ func (t *SendMessageTool) continueWorker(ctx context.Context, info task.TaskInfo
 	}
 	return toolresult.ToolResult{
 		Success: true,
-		Output:  fmt.Sprintf("Message accepted; agent %s started its next execution in the original session. Completion will be notified separately.", info.ID),
+		Output:  toolresult.SendMessageResumedPrefix + info.ID + " started its next execution in the original session. Completion will be notified separately.",
 		Details: toolresult.AgentDetails{TaskID: info.ID, Identity: next.Identity},
 		HookResponse: map[string]any{
 			"backgroundTask": map[string]any{
