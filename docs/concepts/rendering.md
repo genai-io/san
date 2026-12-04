@@ -78,7 +78,10 @@ than a success checkmark; its outcome arrives as one concise existing
 notification, not another Agent block or a second stop receipt. Terminal task
 details drop stale progress and routine cancellation errors, retaining meaningful
 findings and genuine reasons. Explicit expansion retains original content and
-usage details; telemetry and persisted results are unchanged.
+usage details; telemetry and persisted results are unchanged. Compact
+`SendMessage` receipts put `Queued` or `Resumed` after the subject on the same
+line. `Resumed` means another execution started in the existing child session,
+not that it finished. Expanded receipts retain the original text.
 Errors, exit codes, and test results remain actionable output, not metadata to
 suppress. Keep distinct `✢ Memory` and `※ Recap` markers and meaningful
 recap facts; do not add repeated transcript-access hints.

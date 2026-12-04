@@ -103,6 +103,33 @@ func TestSendMessageGroupReceiptsAreInline(t *testing.T) {
 	}
 }
 
+func TestSendMessageContinuationReceiptIsInline(t *testing.T) {
+	call := core.ToolCall{ID: "message", Name: tool.ToolSendMessage, Input: `{"to":"worker-1","subject":"Follow up on the remaining metadata"}`}
+	data := ToolResultData{ToolName: call.Name, Content: "Message accepted; agent worker-1 started its next execution in the original session. Completion will be notified separately."}
+	p := ToolCallsParams{
+		ToolCalls:       []core.ToolCall{call},
+		Width:           80,
+		AgentIdentities: map[string]AgentDisplay{"worker-1": {ID: "worker-1", Name: "gateway-openapi"}},
+		ResultMap:       map[string]ToolResultData{call.ID: data},
+	}
+	if got := ansi.Strip(RenderToolCalls(p)); got != "● To gateway-openapi: Follow up on the remaining metadata · Resumed\n" {
+		t.Fatalf("expected one row with the resumed status: %q", got)
+	}
+	for _, width := range []int{24, 32, 40} {
+		p.Width = width
+		got := ansi.Strip(RenderToolCalls(p))
+		if !strings.HasSuffix(got, " · Resumed\n") || strings.Contains(got, ": ·") || strings.Count(got, "\n") != 1 || ansi.StringWidth(strings.TrimSuffix(got, "\n")) > width {
+			t.Errorf("width %d: the recipient and status should stay on one clean row: %q", width, got)
+		}
+	}
+	p.Width = 120
+	data.Decision = &core.JudgeDecision{Approved: true}
+	p.ResultMap[call.ID] = data
+	if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved\n  └ Message accepted\n") {
+		t.Fatalf("decision should still precede the receipt: %q", got)
+	}
+}
+
 func TestSendMessageKeepsOtherResultsAndExpandedReceipt(t *testing.T) {
 	call := core.ToolCall{ID: "message", Name: tool.ToolSendMessage, Input: `{"to":"worker-1","subject":"Follow up"}`}
 	for _, tc := range []struct {
@@ -113,7 +140,7 @@ func TestSendMessageKeepsOtherResultsAndExpandedReceipt(t *testing.T) {
 		expand  bool
 	}{
 		{name: "failed", content: "Error: worker stopped", want: "worker stopped", isError: true},
-		{name: "continuation", content: "Message accepted; agent worker-1 started its next execution in the original session.", want: "Message accepted"},
+		{name: "unrecognized receipt", content: "Message accepted for review", want: "Message accepted for review"},
 		{name: "expanded continuation", content: "Message accepted; agent worker-1 started its next execution in the original session.", want: "started its next execution", expand: true},
 		{name: "expanded group receipt", content: "Queued · offline; @worker-1 sees it when its session resumes.", want: "sees it when its session resumes", expand: true},
 		{name: "expanded receipt", content: "Message accepted and queued for worker-1; the recipient reads it at its next step.", want: "reads it at its next step", expand: true},

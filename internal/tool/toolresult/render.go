@@ -73,8 +73,11 @@ type AgentDetails struct {
 	TaskID       string // set only for a background launch
 }
 
-// SendMessageQueuedPrefix identifies an ordinary broker receipt in live and saved results.
-const SendMessageQueuedPrefix = "Message accepted and queued for "
+// SendMessage receipt prefixes identify outcomes in live and saved results.
+const (
+	SendMessageQueuedPrefix  = "Message accepted and queued for "
+	SendMessageResumedPrefix = "Message accepted; agent "
+)
 
 // ToolResult represents the result of a tool execution
 type ToolResult struct {
