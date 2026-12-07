@@ -23,9 +23,7 @@ var (
 			BorderForeground(widgets.CurrentTheme.Border).
 			Padding(0, 1)
 
-	truncatedStyle = lipgloss.NewStyle().
-			Foreground(widgets.CurrentTheme.Muted).
-			Italic(true)
+	diffOmissionStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
 
 	errorStyle = lipgloss.NewStyle().
 			Foreground(widgets.CurrentTheme.Error)
@@ -263,11 +261,7 @@ func renderNestedFileChangeResultInline(data ToolResultData) string {
 
 	if details, ok := data.Details.(toolresult.FileChangeDetails); ok {
 		if !data.CollapseDiff {
-			block, _ := renderStoredFileDiffIndented(details.UnifiedDiff, width, 0, "  ")
-			sb.WriteString(block)
-			if details.TruncatedDiffLines > 0 {
-				sb.WriteString(truncatedStyle.Render(fmt.Sprintf("  … diff truncated (%d more lines)", details.TruncatedDiffLines)) + "\n")
-			}
+			sb.WriteString(renderFileChangeDiff(details, width))
 		}
 		if !data.statusInHeading {
 			sb.WriteString(renderNestedToolTrailer(fileChangeSummary(details), toolResultStyle))
@@ -419,19 +413,25 @@ func renderFileChangeResultInline(data ToolResultData) string {
 		return sb.String()
 	}
 
-	width := data.Width
+	sb.WriteString(renderFileChangeDiff(details, data.Width))
+	return sb.String()
+}
+
+func renderFileChangeDiff(details toolresult.FileChangeDetails, width int) string {
 	if width <= 0 {
 		width = 80
 	}
-	// The diff renders in full: scrollback freezes, so anything hidden here
-	// would be lost for good. The only bound is the cap applied when the
-	// diff was stored, reported below from its structured count.
+	// Scrollback shows every saved diff line; the footer describes the storage cap.
 	block, _ := RenderStoredFileDiff(details.UnifiedDiff, width, 0)
-	sb.WriteString(block)
-	if details.TruncatedDiffLines > 0 {
-		sb.WriteString(truncatedStyle.Render(fmt.Sprintf("     … diff truncated (%d more lines)", details.TruncatedDiffLines)) + "\n")
+	count := details.TruncatedDiffLines
+	if count <= 0 {
+		return block
 	}
-	return sb.String()
+
+	footer := "… " + formatLineCountValue(count) + " omitted from diff preview"
+	inset := strings.Repeat(" ", min(2, max(0, width-2)))
+	wrapped := xansi.Wrap(footer, width-len(inset), "")
+	return block + diffOmissionStyle.Render(inset+strings.ReplaceAll(wrapped, "\n", "\n"+inset)) + "\n"
 }
 
 func renderGenericToolResultInline(data ToolResultData) string {

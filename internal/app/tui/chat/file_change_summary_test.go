@@ -12,6 +12,34 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
+func TestFileChangeDiffOmissionFooter(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		want  string
+	}{
+		{0, ""},
+		{1, "  … 1 line omitted from diff preview\n"},
+		{108, "  … 108 lines omitted from diff preview\n"},
+	} {
+		for _, nested := range []bool{false, true} {
+			data := ToolResultData{ToolName: "Edit", Nested: nested, Width: 80,
+				Details: toolresult.FileChangeDetails{
+					UnifiedDiff: "@@ -1 +1 @@\n-old\n+new\n", TruncatedDiffLines: tc.count,
+				},
+			}
+			plain := ansi.Strip(RenderToolResultInline(data, nil))
+			_, after, ok := strings.Cut(plain, "+ new")
+			if !ok {
+				t.Fatalf("missing diff row: %q", plain)
+			}
+			_, after, _ = strings.Cut(after, "\n")
+			if !strings.HasPrefix(after, tc.want) || strings.Contains(after[len(tc.want):], "omitted from diff preview") {
+				t.Fatalf("count=%d nested=%v: footer after diff = %q, want %q", tc.count, nested, after, tc.want)
+			}
+		}
+	}
+}
+
 func TestFileChangeSummaryProduction(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
