@@ -107,11 +107,11 @@ func TestRenderContextLabel(t *testing.T) {
 
 func TestRenderContextLabelStaysCompact(t *testing.T) {
 	visible := stripANSI(RenderModeStatus(OperationModeParams{
-		ModelName:     "gpt-test",
-		ContextTokens: 0,
-		ContextWindow: 272_000,
-		ContextBudget: 272_000,
-		Width:         120,
+		ModelName:           "gpt-test",
+		ContextTokens:       0,
+		ContextWindow:       272_000,
+		CompactionThreshold: 272_000,
+		Width:               120,
 	}))
 	if !strings.Contains(visible, "· 0/272.0k") {
 		t.Fatalf("RenderModeStatus() = %q, want the compact context label, unpadded", visible)
@@ -298,11 +298,11 @@ func TestModelStatusLabel(t *testing.T) {
 // with and /context limit sets — not the earlier point where compaction fires.
 func TestContextLabelCountsAgainstTheWindow(t *testing.T) {
 	visible := stripANSI(RenderModeStatus(OperationModeParams{
-		ModelName:     "gpt-test",
-		ContextTokens: 120_000,
-		ContextWindow: 272_000,
-		ContextBudget: 240_000,
-		Width:         120,
+		ModelName:           "gpt-test",
+		ContextTokens:       120_000,
+		ContextWindow:       272_000,
+		CompactionThreshold: 240_000,
+		Width:               120,
 	}))
 	if !strings.Contains(visible, "120.0k/272.0k") {
 		t.Fatalf("status = %q, want the window as the denominator", visible)

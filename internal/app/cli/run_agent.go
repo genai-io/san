@@ -37,6 +37,7 @@ type AgentRunOptions struct {
 // policy before any worker can be admitted. A nil parent is a top-level run.
 func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Data, store *session.Store, registry *subagent.Registry, tasks *task.RunSet) (*subagent.Executor, error) {
 	executor := subagent.NewExecutor(provider, cwd, model, nil)
+	executor.SetCompactionPolicy(setting.New(settings).Compaction)
 	executor.SetMessaging(false)
 	if err := executor.SetSessions(store, nil); err != nil {
 		return nil, err

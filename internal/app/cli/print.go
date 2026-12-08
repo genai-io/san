@@ -87,12 +87,13 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 	}
 	policy := runtime.PermissionPolicy{Settings: settings, Session: permissions}
 	return runtime.BuildParams{
-		AutoMemory:    runtime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
-		ModelID:       settings.Model,
-		MaxTokens:     setting.DefaultMaxTokens,
-		CWD:           cwd,
-		Persona:       parts,
-		DisabledTools: setting.WithDefaultDisabledTools(settings.DisabledTools),
+		AutoMemory:       runtime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
+		CompactionPolicy: setting.New(settings).Compaction,
+		ModelID:          settings.Model,
+		MaxTokens:        setting.DefaultMaxTokens,
+		CWD:              cwd,
+		Persona:          parts,
+		DisabledTools:    setting.WithDefaultDisabledTools(settings.DisabledTools),
 		// Headless uses the same effective policy; prompts become refusals.
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,

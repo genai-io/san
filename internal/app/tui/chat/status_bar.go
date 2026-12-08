@@ -201,26 +201,26 @@ func fitStatusSegments(segments []statusSegment, maxWidth, sepWidth int) []strin
 
 // OperationModeParams holds the parameters needed for rendering mode status.
 type OperationModeParams struct {
-	Mode              setting.OperationMode
-	ContextTokens     int // how much of the window the conversation fills: last prompt plus reply
-	ContextWindow     int // the model's context window, what the label counts against; 0 = unknown
-	ContextBudget     int // prompt size at which auto-compaction fires; 0 = unknown
-	ModelName         string
-	StatusMessage     string
-	SubscriptionUsage string // account limits; optional, yields first on narrow screens
-	ConversationCost  llm.CostTotal
-	Compressions      int  // session compact count, drives the "compacted ×N" badge
-	ShowContextBar    bool // render the visual [██████░░░░] 71% bar (opt-in)
-	Width             int
-	JudgeApprovals    int      // judge approvals this session, shown next to the mode
-	JudgeEscalations  int      // judge escalations to the user this session
-	AutopilotThinking bool     // the copilot is mid-decision — show "thinking…" on the mode indicator
-	Group             string   // this session's group, "" outside one
-	GroupSelf         string   // this session's member name in it
-	GroupHold         bool     // this member holds the others' messages
-	ModeHint          bool     // show "(shift+tab to cycle)": briefly, after start or a switch
-	GroupWaiting      int      // member messages waiting for the person's next input
-	GroupApproval     []string // other members whose turn waits on their user's approval
+	Mode                setting.OperationMode
+	ContextTokens       int // how much of the window the conversation fills: last prompt plus reply
+	ContextWindow       int // the model's context window, what the label counts against; 0 = unknown
+	CompactionThreshold int // proactive compaction trigger; 0 = unknown
+	ModelName           string
+	StatusMessage       string
+	SubscriptionUsage   string // account limits; optional, yields first on narrow screens
+	ConversationCost    llm.CostTotal
+	Compressions        int  // session compact count, drives the "compacted ×N" badge
+	ShowContextBar      bool // render the visual [██████░░░░] 71% bar (opt-in)
+	Width               int
+	JudgeApprovals      int      // judge approvals this session, shown next to the mode
+	JudgeEscalations    int      // judge escalations to the user this session
+	AutopilotThinking   bool     // the copilot is mid-decision — show "thinking…" on the mode indicator
+	Group               string   // this session's group, "" outside one
+	GroupSelf           string   // this session's member name in it
+	GroupHold           bool     // this member holds the others' messages
+	ModeHint            bool     // show "(shift+tab to cycle)": briefly, after start or a switch
+	GroupWaiting        int      // member messages waiting for the person's next input
+	GroupApproval       []string // other members whose turn waits on their user's approval
 }
 
 // RenderModeStatus renders the combined mode status line.
@@ -325,8 +325,8 @@ func renderStatusCluster(p OperationModeParams) string {
 	// the auto-compact hint as a near-full warning.
 	if p.ShowContextBar {
 		bar := RenderContextBar(p.ContextTokens, p.ContextWindow)
-		if p.ContextBudget > 0 {
-			if hint := compactStatusHint(float64(p.ContextTokens) / float64(p.ContextBudget) * 100); hint != "" {
+		if p.CompactionThreshold > 0 {
+			if hint := compactStatusHint(float64(p.ContextTokens) / float64(p.CompactionThreshold) * 100); hint != "" {
 				bar += sep + muted.Render(hint)
 			}
 		}

@@ -14,6 +14,12 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
+// contextLimits uses cached model metadata so opening settings or rendering the
+// status bar never triggers a model listing. The output cap belongs to the session.
+func (m *model) contextLimits() (window, budget int) {
+	return widgets.GetContextLimits(m.features.LLM.Store(), m.env.CurrentModel, m.sessionMaxOutput())
+}
+
 // contextUsage measures the running agent wherever there is one: System() and
 // Tools() are the values actually being sent, and its chain already carries the
 // harness reminders attached to past user turns. Building the prompt fresh
@@ -26,12 +32,13 @@ import (
 // and no breakdown, so the split has to be derived from the text itself.
 func (m *model) contextUsage() chat.ContextUsage {
 	store, current := m.features.LLM.Store(), m.env.CurrentModel
-	window, budget := widgets.GetContextLimits(store, current)
+	window, budget := m.contextLimits()
 	usage := chat.ContextUsage{
-		ModelName:     m.env.GetModelDisplayName(),
-		ContextWindow: window,
-		ContextBudget: budget,
-		ContextTokens: m.env.ContextTokens,
+		ModelName:           m.env.GetModelDisplayName(),
+		ContextWindow:       window,
+		ContextBudget:       budget,
+		CompactionThreshold: m.features.Setting.Compaction().Threshold(window, budget),
+		ContextTokens:       m.env.ContextTokens,
 	}
 	if store != nil && current != nil {
 		_, _, usage.Overridden = store.ContextLimit(current.ModelID)

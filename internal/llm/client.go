@@ -234,10 +234,22 @@ func storeIdentity(store *Store, p Provider) (ProviderID, AuthMethod) {
 	return provider, auth
 }
 
-// ContextBudget is how large the prompt may grow before auto-compaction: the
-// window less the reply this client asks room for. 0 means unknown.
+// ContextBudget is the largest prompt that leaves room for the requested reply.
 func (l *Client) ContextBudget() int {
 	return ContextBudget(l.ContextWindow(), l.effectiveMaxTokens())
+}
+
+// CompactionThresholdFunc resolves the current policy and model limits at each
+// preflight. Nil policy uses the default, including for unconfigured hosts.
+func (l *Client) CompactionThresholdFunc(policy func() core.CompactionPolicy) func() int {
+	return func() int {
+		var p core.CompactionPolicy
+		if policy != nil {
+			p = policy()
+		}
+		window := l.ContextWindow()
+		return p.Threshold(window, ContextBudget(window, l.effectiveMaxTokens()))
+	}
 }
 
 // effectiveMaxTokens is the max_tokens every request carries: the caller's cap,

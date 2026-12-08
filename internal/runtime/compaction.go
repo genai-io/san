@@ -25,6 +25,7 @@ type CompactRequest struct {
 	Client       *llm.Client
 	Messages     []core.Message
 	SummaryFocus string
+	PromptText   string // blank uses the built-in prompt
 	PreCompact   func(context.Context) hook.HookOutcome
 	Trigger      string
 	Completion   *session.Completion
@@ -75,7 +76,7 @@ func (r CompactRequest) Run() (result CompactResult) {
 		result.Err = err
 		return result
 	}
-	result.Summary, result.OriginalCount, result.Err = CompactConversation(r.Ctx, r.Client, r.Messages, focus, r.Completion.Admission())
+	result.Summary, result.OriginalCount, result.Err = compactConversation(r.Ctx, r.Client, r.Messages, focus, r.PromptText, r.Completion.Admission())
 	if result.Err == nil {
 		result.Err = r.Ctx.Err()
 	}
@@ -83,6 +84,10 @@ func (r CompactRequest) Run() (result CompactResult) {
 }
 
 func CompactConversation(ctx context.Context, c *llm.Client, msgs []core.Message, focus string, admission llm.CompletionAdmission) (summary string, count int, err error) {
+	return compactConversation(ctx, c, msgs, focus, "", admission)
+}
+
+func compactConversation(ctx context.Context, c *llm.Client, msgs []core.Message, focus, prompt string, admission llm.CompletionAdmission) (summary string, count int, err error) {
 	count = len(msgs)
 	if count < core.MinMessagesToCompact {
 		return "", count, ErrNothingToCompact
@@ -91,7 +96,10 @@ func CompactConversation(ctx context.Context, c *llm.Client, msgs []core.Message
 	if focus != "" {
 		conversationText += fmt.Sprintf("\n\n**Important**: Focus the summary on: %s", focus)
 	}
-	response, err := c.Complete(ctx, system.CompactPrompt(), []core.Message{core.UserMessage(conversationText, nil)}, nil, core.CompactMaxTokens, admission)
+	if prompt == "" {
+		prompt = system.CompactPrompt()
+	}
+	response, err := c.Complete(ctx, prompt, []core.Message{core.UserMessage(conversationText, nil)}, nil, core.CompactMaxTokens, admission)
 	if err != nil {
 		return "", count, fmt.Errorf("failed to generate summary: %w", err)
 	}

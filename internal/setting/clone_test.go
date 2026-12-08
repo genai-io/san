@@ -3,6 +3,8 @@ package setting
 import (
 	"reflect"
 	"testing"
+
+	"github.com/genai-io/san/internal/core"
 )
 
 // TestCloneCopiesEveryField guards against Clone() drift that would silently
@@ -35,6 +37,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		StreamFirstChunkTimeout: "5m",
 		StreamIdleTimeout:       "2m",
 		HookUITimeout:           "30s",
+		Compaction:              &core.CompactionPolicy{Percent: 75, TokensK: 100},
 		ContextBar:              &yes,
 		GitBar:                  &yes,
 		ThinkingDisplay:         ThinkingDisplayCollapsed,

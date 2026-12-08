@@ -452,6 +452,24 @@ func TestContextBudgetLeavesRoomForTheReply(t *testing.T) {
 	}
 }
 
+func TestCompactionThresholdUsesLivePolicyAndReplyReserve(t *testing.T) {
+	const model = "compaction-threshold-test"
+	p := &mockLLMProvider{models: []ModelInfo{{ID: model, ContextWindow: 200_000}}}
+	client := NewClient(p, model, 32_000)
+	if got := client.CompactionThresholdFunc(nil)(); got != 168_000 {
+		t.Fatalf("default exceeds the safe prompt budget: got %d", got)
+	}
+	policy := core.CompactionPolicy{Percent: 75, TokensK: 155}
+	threshold := client.CompactionThresholdFunc(func() core.CompactionPolicy { return policy })
+	if got := threshold(); got != 150_000 {
+		t.Fatalf("percentage should win: got %d", got)
+	}
+	policy.TokensK = 120
+	if got := threshold(); got != 120_000 {
+		t.Fatalf("updated token cap should win without a rebuild: got %d", got)
+	}
+}
+
 // The client asks for no more than the reserve, whatever the model allows.
 func TestEffectiveMaxTokensHeldToTheReserve(t *testing.T) {
 	mp := &mockLLMProvider{models: []ModelInfo{{ID: "m", ContextWindow: 200_000, MaxOutput: 64_000}}}

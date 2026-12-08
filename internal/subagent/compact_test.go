@@ -9,13 +9,17 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 )
 
-type summaryProvider struct{}
+type summaryProvider struct{ driver *aitest.Driver }
 
-func (summaryProvider) Client(string, map[string]string) (*ai.Client, error) {
+func (p summaryProvider) Client(string, map[string]string) (*ai.Client, error) {
+	if p.driver != nil {
+		return p.driver.Client(), nil
+	}
 	return aitest.Always(aitest.Says("did steps 1-3")).Client(), nil
 }
 func (summaryProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
@@ -47,7 +51,7 @@ func TestSubagentCompactionRetainsChildWriterAndOriginalTask(t *testing.T) {
 	if err := child.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: messages}}); err != nil {
 		t.Fatal(err)
 	}
-	compact := subagentCompactFunc(llm.NewClient(summaryProvider{}, "m", 0), task, child)
+	compact := subagentCompactFunc(llm.NewClient(summaryProvider{}, "m", 0), task, child, nil)
 	result, err := compact(t.Context(), messages)
 	if err != nil {
 		t.Fatal(err)
@@ -76,14 +80,24 @@ func TestSubagentCompactionRetainsChildWriterAndOriginalTask(t *testing.T) {
 // paraphrase — and exactly once, however many times it is compacted.
 func TestSubagentCompactionKeepsTaskVerbatim(t *testing.T) {
 	const task = "Audit internal/llm for unchecked errors; report file:line only."
-	compact := subagentCompactFunc(llm.NewClient(summaryProvider{}, "m", 0), task, nil)
+	driver := aitest.Always(aitest.Says("did steps 1-3"))
+	var policy core.CompactionPolicy
+	compact := subagentCompactFunc(llm.NewClient(summaryProvider{driver}, "m", 0), task, nil, func() core.CompactionPolicy { return policy })
 
 	msgs := []core.Message{core.UserMessage(task, nil), core.UserMessage("progress", nil)}
 	for round := 1; round <= 2; round++ {
+		wantPrompt := system.CompactPrompt()
+		if round == 2 {
+			wantPrompt = "Keep worker progress."
+			policy = core.CompactionPolicy{Prompt: "Worker", Prompts: map[string]string{"Worker": wantPrompt}}
+		}
 		result, err := compact(context.Background(), msgs)
 		summary := result.Summary
 		if err != nil {
 			t.Fatalf("round %d: %v", round, err)
+		}
+		if got := driver.Last().System; got != wantPrompt {
+			t.Fatalf("round %d: compaction prompt = %q, want %q", round, got, wantPrompt)
 		}
 		if !strings.HasPrefix(summary, "did steps 1-3") || strings.Count(summary, task) != 1 {
 			t.Fatalf("round %d: summary lost or duplicated the task:\n%s", round, summary)

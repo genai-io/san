@@ -26,7 +26,7 @@ func (p compactRecordingProvider) ListModels(context.Context) ([]llm.ModelInfo, 
 }
 
 func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
-	for _, mode := range []string{"accepted", "closed", "empty", "provider-error"} {
+	for _, mode := range []string{"accepted", "overflow", "closed", "empty", "provider-error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			store, err := session.OpenStore(t.Context(), t.TempDir())
@@ -46,7 +46,12 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 			if err := owner.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: messages}}); err != nil {
 				t.Fatal(err)
 			}
+			const selected = "Use concise bullet points."
+			var policy core.CompactionPolicy
 			first := func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+				if r.System != selected {
+					t.Errorf("automatic compaction prompt = %q, want %q", r.System, selected)
+				}
 				text := "condensed"
 				if mode == "empty" {
 					text = " "
@@ -69,10 +74,15 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				}
 				return aitest.Says("done")(ctx, req)
 			}
-			driver := aitest.New(first, follow)
+			steps := []aitest.Turn{first, follow}
+			if mode == "overflow" {
+				steps = append([]aitest.Turn{aitest.Fails(&ai.Error{Kind: ai.KindContextExceeded, Status: 400, Message: "prompt is too long"})}, steps...)
+			}
+			driver := aitest.New(steps...)
 			boundaries := 0
 			ag, gate, err := buildAgent(BuildParams{Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
-				GroupRoster: func() string { return roster },
+				GroupRoster:      func() string { return roster },
+				CompactionPolicy: func() core.CompactionPolicy { return policy },
 				PermissionRules: func(string, map[string]any) PermDecisionResult {
 					return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
 				},
@@ -91,6 +101,7 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer gate.Close()
+			policy = core.CompactionPolicy{DisableAuto: mode == "overflow", Prompt: "Bullets", Prompts: map[string]string{"Bullets": selected}}
 			ag.SetMessages(messages)
 			_, err = ag.ThinkAct(t.Context())
 			if mode == "closed" {
@@ -99,11 +110,11 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || driver.Calls() != 2 {
+			if err != nil || driver.Calls() != len(steps) {
 				t.Fatalf("err=%v model calls=%d", err, driver.Calls())
 			}
 			want := 0
-			if mode == "accepted" {
+			if mode == "accepted" || mode == "overflow" {
 				want = 1
 			}
 			if boundaries != want {

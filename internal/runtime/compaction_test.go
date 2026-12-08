@@ -42,11 +42,14 @@ func TestCompactRequestHookAndSummary(t *testing.T) {
 		}
 		return hook.HookOutput{HookSpecificOutput: &hook.HookSpecificOutput{AdditionalContext: "hook guidance"}}, nil
 	}})
-	got := (CompactRequest{Ctx: t.Context(), Client: llm.NewClient(headlessProvider{driver}, "fake", 0), Messages: compactMessages(), SummaryFocus: "focus", PreCompact: engine.Prepare(hook.PreCompact, hook.HookInput{Trigger: "manual", CustomInstructions: "focus"}), Trigger: "manual"}).Run()
+	got := (CompactRequest{Ctx: t.Context(), Client: llm.NewClient(headlessProvider{driver}, "fake", 0), Messages: compactMessages(), SummaryFocus: "focus", PromptText: "Keep decisions intact.", PreCompact: engine.Prepare(hook.PreCompact, hook.HookInput{Trigger: "manual", CustomInstructions: "focus"}), Trigger: "manual"}).Run()
 	if got.Err != nil || !strings.HasPrefix(got.Summary, "concise summary") || got.OriginalCount != core.MinMessagesToCompact || got.Trigger != "manual" || calls != 1 {
 		t.Fatalf("result: %+v, hooks=%d", got, calls)
 	}
 	request := driver.Last()
+	if request.System != "Keep decisions intact." {
+		t.Fatalf("unexpected compaction system prompt: %q", request.System)
+	}
 	if len(request.Messages) != 1 || !strings.Contains(request.Messages[0].Text(), "Focus the summary on: focus\nhook guidance") || !strings.Contains(request.Messages[0].Text(), "keep this request") {
 		t.Fatalf("request: %+v", request)
 	}
