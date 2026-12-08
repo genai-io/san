@@ -74,6 +74,15 @@ func Build(scope core.Scope, opts ...Option) core.System {
 	return sys
 }
 
-// CompactPrompt returns the standalone prompt for the conversation compactor.
-// Compaction is a one-shot LLM call, not a long-lived System.
+// CompactPrompt returns the built-in prompt for a one-shot compaction call.
 func CompactPrompt() string { return cachedCompact }
+
+// ResolveCompactPrompt uses the selected prompt or falls back to CompactPrompt.
+func ResolveCompactPrompt(policy func() core.CompactionPolicy) string {
+	if policy != nil {
+		if text := policy().PromptText(); text != "" {
+			return text
+		}
+	}
+	return CompactPrompt()
+}

@@ -82,10 +82,12 @@ func GetContextWindow(store *llm.Store, currentModel *llm.CurrentModelInfo) int 
 	return store.EffectiveContextWindow(currentModel.Provider, auth, currentModel.ModelID)
 }
 
-// GetContextLimits returns the model's context window and the prompt size
-// within it at which auto-compaction fires, computed as llm.Client computes
-// it; both 0 when the window is unknown.
-func GetContextLimits(store *llm.Store, currentModel *llm.CurrentModelInfo) (window, budget int) {
+// GetContextLimits returns the cached model window and the maximum prompt size
+// after reserving room for the session's reply cap, or the model cap when unset.
+func GetContextLimits(store *llm.Store, currentModel *llm.CurrentModelInfo, maxOutput int) (window, budget int) {
 	window = GetContextWindow(store, currentModel)
-	return window, llm.ContextBudget(window, getMaxOutput(store, currentModel))
+	if maxOutput <= 0 {
+		maxOutput = getMaxOutput(store, currentModel)
+	}
+	return window, llm.ContextBudget(window, maxOutput)
 }

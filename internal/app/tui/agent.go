@@ -130,6 +130,7 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 		return agentruntime.BuildParams{}, fmt.Errorf("main-session runtime requires a permission policy")
 	}
 	params := m.promptParams()
+	params.CompactionPolicy = m.features.Setting.Compaction
 
 	rec, err := m.openCurrentSession()
 	if err != nil {
@@ -661,6 +662,7 @@ func (m *model) ReconfigureAgentTool() {
 		return
 	}
 	settings, bridge := m.features.Setting, m.conv.AgentToUI
+	executor.SetCompactionPolicy(settings.Compaction)
 	executor.ConfigureOwner(m.features.Task, m.features.Subagent, func(child *session.Session, _ bool, source tool.AgentInteractionSource) tool.Resolver {
 		return newWorkerResolver(settings, perms, bridge, child, source)
 	}, nil)

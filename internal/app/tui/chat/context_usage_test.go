@@ -160,9 +160,19 @@ func TestRenderContextUsageOmitsEmptyCategories(t *testing.T) {
 	}
 }
 
+func TestContextUsageShowsSeparateCompactionThresholdAndReplyReserve(t *testing.T) {
+	u := ContextUsage{ContextWindow: 200_000, ContextBudget: 168_000, CompactionThreshold: 120_000}
+	if got := u.limitLine(); got != "auto-compacts at 120.0k · 32.0k kept for the reply" {
+		t.Fatal(got)
+	}
+	u.ContextWindow = 0
+	if got := u.limitLine(); !strings.HasPrefix(got, "auto-compacts at 120.0k · window unknown") {
+		t.Fatal(got)
+	}
+}
+
 // An unknown window has nothing to take a percentage of, so the bar, the
-// percentage column, and free space all drop out rather than render against
-// a guessed denominator.
+// percentage column, and free space drop out rather than using a guess.
 func TestRenderContextUsageWithoutLimitDropsPercentages(t *testing.T) {
 	out := xansi.Strip(RenderContextUsage(ContextUsage{
 		ModelName: "some-local-model", ContextTokens: 41200, SystemPrompt: 5300, Messages: 13700,

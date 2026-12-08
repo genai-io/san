@@ -37,6 +37,7 @@ func mergeSettings(base, overlay *Data) *Data {
 	result.MemoryPreviewLines = coalesceInt(overlay.MemoryPreviewLines, base.MemoryPreviewLines)
 	result.MemoryPreviewKB = coalesceInt(overlay.MemoryPreviewKB, base.MemoryPreviewKB)
 	result.MemoryUpdate = coalescePtr(overlay.MemoryUpdate, base.MemoryUpdate)
+	result.Compaction = cloneCompactionPolicy(coalescePtr(overlay.Compaction, base.Compaction))
 	result.ContextBar = coalescePtr(overlay.ContextBar, base.ContextBar)
 	result.GitBar = coalescePtr(overlay.GitBar, base.GitBar)
 	result.ThinkingDisplay = coalesce(overlay.ThinkingDisplay, base.ThinkingDisplay)

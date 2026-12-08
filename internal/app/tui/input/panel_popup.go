@@ -73,16 +73,44 @@ func newPanelPopup(glyph, title, tagline string, panels ...Panel) PanelPopup {
 	return PanelPopup{glyph: glyph, title: title, tagline: tagline, panels: panels}
 }
 
-// NewSettingsSelector builds the /settings popup: Appearance, Permissions and
-// General.
+// NewSettingsSelector builds the /settings popup.
 func NewSettingsSelector(settings *setting.Settings) PanelPopup {
-	return newPanelPopup("⚙", "Settings", "appearance, permissions & general",
-		newAppearancePanel(settings), newPermissionsPanel(settings), newGeneralPanel(settings))
+	return newPanelPopup("⚙", "Settings", "configure San",
+		newAppearancePanel(settings), newPermissionsPanel(settings), newGeneralPanel(settings),
+		&compactionPanel{settings: settings})
+}
+
+// SetCompactionPreview supplies the current model window and the prompt room
+// left after reserving the reply.
+func (c *PanelPopup) SetCompactionPreview(preview func() (window, budget int)) {
+	if p := c.compactionPanel(); p != nil {
+		p.preview = preview
+	}
+}
+
+func (c *PanelPopup) compactionPanel() *compactionPanel {
+	for _, panel := range c.panels {
+		if p, ok := panel.(*compactionPanel); ok {
+			return p
+		}
+	}
+	return nil
+}
+
+// RefreshCompaction reconciles the panel with reloaded settings after an edit.
+func (c *PanelPopup) RefreshCompaction() {
+	if p := c.compactionPanel(); c.active && p != nil {
+		p.refresh()
+	}
 }
 
 // SetSettings rebinds the Settings panels while keeping the active tab and popup state.
 func (c *PanelPopup) SetSettings(settings *setting.Settings) {
+	previous := c.compactionPanel()
 	c.panels = NewSettingsSelector(settings).panels
+	if previous != nil {
+		c.SetCompactionPreview(previous.preview)
+	}
 	if c.active {
 		c.Enter(c.width, c.height)
 	}

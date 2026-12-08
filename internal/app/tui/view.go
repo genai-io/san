@@ -639,28 +639,28 @@ func (m model) renderModeStatus() string {
 	if !m.userInput.LastCtrlC.IsZero() {
 		statusMessage = ctrlCExitHint
 	}
-	window, budget := widgets.GetContextLimits(m.features.LLM.Store(), m.env.CurrentModel)
+	window, budget := m.contextLimits()
 	return chat.RenderModeStatus(chat.OperationModeParams{
-		Mode:              m.env.OperationMode,
-		ContextTokens:     m.env.ContextTokens,
-		ContextWindow:     window,
-		ContextBudget:     budget,
-		ModelName:         modelName,
-		StatusMessage:     statusMessage,
-		SubscriptionUsage: m.subscriptionUsageLabel(),
-		ConversationCost:  m.env.ConversationCost,
-		Compressions:      m.env.Compressions,
-		ShowContextBar:    m.env.ShowContextBar,
-		Width:             m.env.Width,
-		JudgeApprovals:    judgeApprovals,
-		JudgeEscalations:  judgeEscalations,
-		AutopilotThinking: m.autopilotDeciding,
-		ModeHint:          time.Now().Before(m.modeHintUntil),
-		Group:             m.grp.name,
-		GroupSelf:         m.groupSelfName(),
-		GroupHold:         m.groupHolds(),
-		GroupWaiting:      len(m.grp.announced),
-		GroupApproval:     m.membersAwaitingApproval(),
+		Mode:                m.env.OperationMode,
+		ContextTokens:       m.env.ContextTokens,
+		ContextWindow:       window,
+		CompactionThreshold: m.features.Setting.Compaction().Threshold(window, budget),
+		ModelName:           modelName,
+		StatusMessage:       statusMessage,
+		SubscriptionUsage:   m.subscriptionUsageLabel(),
+		ConversationCost:    m.env.ConversationCost,
+		Compressions:        m.env.Compressions,
+		ShowContextBar:      m.env.ShowContextBar,
+		Width:               m.env.Width,
+		JudgeApprovals:      judgeApprovals,
+		JudgeEscalations:    judgeEscalations,
+		AutopilotThinking:   m.autopilotDeciding,
+		ModeHint:            time.Now().Before(m.modeHintUntil),
+		Group:               m.grp.name,
+		GroupSelf:           m.groupSelfName(),
+		GroupHold:           m.groupHolds(),
+		GroupWaiting:        len(m.grp.announced),
+		GroupApproval:       m.membersAwaitingApproval(),
 	})
 }
 

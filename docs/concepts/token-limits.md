@@ -15,7 +15,8 @@ So the prompt a request can carry depends on how much it keeps for the reply:
 | Figure | Rule | Where |
 |---|---|---|
 | `max_tokens` sent | `min(max output, 32k)`; 8192 when unknown | `llm.OutputCap` |
-| Auto-compact point | `window − max_tokens` | `llm.ContextBudget` |
+| Safe prompt budget | `window − max_tokens` | `llm.ContextBudget` |
+| Auto-compact point | Earliest configured trigger, capped by the safe prompt budget | `core.CompactionPolicy` |
 | Prompt size | the provider's count for the last call + an estimate of what followed | `core.promptMeasure` |
 
 A reply cut off at `max_tokens` is continued, not lost, so holding the cap to
@@ -25,8 +26,20 @@ window itself — the figure the model is sold with and `/context limit` sets �
 and hints "auto-compact near" as it closes on the compact point; `/context`
 shows both.
 
-An unknown window stays unknown: no proactive compaction, the prompt-too-long
-retry recovers, and the status bar shows `--`.
+### Compaction settings
+
+Open `/settings` → **Compaction**:
+
+- **When:** Set a window percentage, a token threshold (e.g. `120k`), or both.
+  The earlier limit wins, subject to the space reserved for the reply. Leave
+  both blank to use 90% of the window. If the window is unknown, only a fixed
+  token threshold can trigger automatic compaction.
+- **How:** Press Enter to select a prompt. Use `+ New prompt` to copy and edit
+  Default, then Ctrl+S to save it. The selected prompt applies to automatic
+  compaction, `/compact`, and overflow recovery.
+
+The panel saves to `~/.san/settings.json`. Higher-priority settings can replace
+its `compaction` block. `disableAuto: true` skips threshold checks only.
 
 ## Where the figures come from
 

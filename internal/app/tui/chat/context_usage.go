@@ -32,11 +32,11 @@ type ContextUsage struct {
 	// counts still render.
 	ContextWindow int
 
-	// ContextBudget is the prompt size at which auto-compaction fires: the
-	// window less the room kept for the reply. Overridden marks a window set
-	// by hand with /context limit.
-	ContextBudget int
-	Overridden    bool
+	// ContextBudget is the prompt capacity after reserving room for the reply.
+	// CompactionThreshold can be earlier, or be known even if the window isn't.
+	ContextBudget       int
+	CompactionThreshold int
+	Overridden          bool
 
 	// ContextTokens is the conversation size the provider reported for the last
 	// call — its prompt plus its reply, the same number the status bar shows
@@ -146,15 +146,19 @@ func contextUsageHeader(modelName string, used, limit int) string {
 // limitLine says where auto-compaction fires and whether the window was set by
 // hand, so the reading comes with how to change it.
 func (u ContextUsage) limitLine() string {
+	var parts []string
+	if u.CompactionThreshold > 0 {
+		parts = append(parts, "auto-compacts at "+widgets.FormatTokenCount(u.CompactionThreshold))
+	}
 	if u.ContextWindow <= 0 {
-		return "window unknown · set one with /context limit <window> <output>"
+		parts = append(parts, "window unknown", "set one with /context limit <window> <output>")
+	} else {
+		parts = append(parts, widgets.FormatTokenCount(u.ContextWindow-u.ContextBudget)+" kept for the reply")
 	}
-	line := fmt.Sprintf("auto-compacts at %s · %s kept for the reply",
-		widgets.FormatTokenCount(u.ContextBudget), widgets.FormatTokenCount(u.ContextWindow-u.ContextBudget))
 	if u.Overridden {
-		line += " · set by hand (/context limit reset)"
+		parts = append(parts, "set by hand (/context limit reset)")
 	}
-	return line
+	return strings.Join(parts, " · ")
 }
 
 // footer names which numbers above it are measured and which are estimated, so

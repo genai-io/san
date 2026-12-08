@@ -457,6 +457,14 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.conv.AddNotice("Agent preview: " + preview)
 		return m, nil
+	case input.CompactionSavedMsg:
+		if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+			log.Logger().Warn("reload settings after compaction save failed", zap.Error(err))
+			m.conv.AddNotice("Saved, but couldn't re-read settings — restart for it to take effect")
+			return m, nil
+		}
+		m.userInput.Settings.RefreshCompaction()
+		return m, nil
 	case input.AutoUpdateSavedMsg:
 		if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 			log.Logger().Warn("reload settings after auto-update save failed", zap.Error(err))

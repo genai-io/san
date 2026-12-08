@@ -49,6 +49,7 @@ type Executor struct {
 	cwd                        string
 	parentModelID              string // Parent conversation's model ID (used when inheriting)
 	defaultModel               string // Configured model for the default worker; empty inherits.
+	compactionPolicy           func() core.CompactionPolicy
 	parentPermissionModeGetter func() PermissionMode
 	hooks                      hook.Handler
 	childHooks                 func(*session.Session, llm.Provider, string) (hook.Handler, func(llm.Provider, string), func())
@@ -93,6 +94,11 @@ func NewExecutor(llmProvider llm.Provider, cwd string, parentModelID string, hoo
 		parentModelID: parentModelID,
 		hooks:         hookEngine,
 	}
+}
+
+// SetCompactionPolicy supplies the owner's live policy before launching workers.
+func (e *Executor) SetCompactionPolicy(policy func() core.CompactionPolicy) {
+	e.compactionPolicy = policy
 }
 
 // SetTracker shares the owner's task tracker with workers before launching runs.
@@ -704,8 +710,8 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 			Options:       llmClient.CallOptions,
 		},
 		Compaction: core.CompactionConfig{
-			Budget:    llmClient.ContextBudget,
-			Summarize: subagentCompactFunc(llmClient, run.originalPrompt, run.recording, run.reminders...),
+			Budget:    llmClient.CompactionThresholdFunc(e.compactionPolicy),
+			Summarize: subagentCompactFunc(llmClient, run.originalPrompt, run.recording, e.compactionPolicy, run.reminders...),
 		},
 		System:    sys,
 		Tools:     tools,
@@ -771,12 +777,12 @@ func fileReadToolGuidance(schemas []core.ToolSchema, mode PermissionMode) string
 // long subagent runs survive context-window pressure instead of dying on
 // prompt-too-long. The task is re-attached verbatim after the summary: it is
 // the one message a one-shot worker cannot afford to have paraphrased.
-func subagentCompactFunc(client *llm.Client, task string, owner *session.Session, reminders ...string) func(context.Context, []core.Message) (core.Compaction, error) {
+func subagentCompactFunc(client *llm.Client, task string, owner *session.Session, policy func() core.CompactionPolicy, reminders ...string) func(context.Context, []core.Message) (core.Compaction, error) {
 	return func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := owner.Completion(session.PurposeCompaction)
 		result := scope.Compaction("")
 		text := core.BuildCompactionText(msgs)
-		resp, err := client.Complete(ctx, system.CompactPrompt(), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
+		resp, err := client.Complete(ctx, system.ResolveCompactPrompt(policy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
 		}

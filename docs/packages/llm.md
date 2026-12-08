@@ -104,12 +104,9 @@ Worth knowing beyond the names:
   wherever it is needed — including for an error no driver ever wrapped. San
   keeps no second copy of the tables and no place for a failure to arrive
   untagged.
-- **`modelcache.go` owns the window.** The status bar's percentage and the
-  agent's auto-compaction trigger are the same number, so both resolve it
-  through `EffectiveContextWindow` — the user's `/context limit` override, then
-  this provider's cache, then the largest figure cached anywhere for the ID —
-  and both compact at `ContextBudget`: the window less the reply's `OutputCap`.
-  Issue #338 was the two disagreeing. See `concepts/token-limits.md`.
+- **`modelcache.go` owns the window.** The status bar and agent share
+  `EffectiveContextWindow`. `ContextBudget` reserves reply space and caps the
+  [auto-compaction threshold](../concepts/token-limits.md#compaction-settings).
 - **`ModelInfo.Reasoning`** carries live supported/default effort values when a
   provider advertises them; `effort.go` prefers that metadata and falls back to
   `ThinkingEffortProvider`, which answers from San's model data for listings

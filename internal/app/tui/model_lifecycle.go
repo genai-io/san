@@ -34,6 +34,7 @@ func newModel(opts setting.RunOptions) (*model, error) {
 	m.userInput.Autopilot.SetEngagedSource(m.autopilotEngaged)
 	m.userInput.Autopilot.SetModelSource(m.autopilotModelRefs)
 	m.userInput.Autopilot.SetEffortSource(m.autopilotModelEfforts)
+	m.userInput.Settings.SetCompactionPreview(m.contextLimits)
 	m.wireReminderProviders()
 	if err := m.applyRunOptions(opts); err != nil {
 		return nil, err

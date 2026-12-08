@@ -25,8 +25,86 @@ func (p compactRecordingProvider) ListModels(context.Context) ([]llm.ModelInfo, 
 	return []llm.ModelInfo{{ID: "model", ContextWindow: 1000, MaxOutput: 64}}, nil
 }
 
+type thresholdRecordingProvider struct{ driver *aitest.Driver }
+
+func (p thresholdRecordingProvider) Name() string { return "compaction-threshold-test" }
+func (p thresholdRecordingProvider) Client(string, map[string]string) (*ai.Client, error) {
+	return ai.NewClientWithDriver(p.driver, ai.Model{ID: "threshold-fixture"}), nil
+}
+func (p thresholdRecordingProvider) ListModels(context.Context) ([]llm.ModelInfo, error) {
+	return []llm.ModelInfo{{ID: "threshold-fixture", ContextWindow: 20_000, MaxOutput: 2_000}}, nil
+}
+
+func TestCompactionPreflightThresholdBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy core.CompactionPolicy
+		limit  int
+	}{
+		{"percent first", core.CompactionPolicy{Percent: 50, TokensK: 12}, 10_000},
+		{"tokens first", core.CompactionPolicy{Percent: 90, TokensK: 12}, 12_000},
+		{"reply reservation first", core.CompactionPolicy{Percent: 95, TokensK: 19}, 18_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, boundary := range []struct {
+				name    string
+				delta   int
+				compact bool
+			}{{"below", -1, false}, {"at", 0, true}, {"above", 1, true}} {
+				t.Run(boundary.name, func(t *testing.T) {
+					t.Setenv("HOME", t.TempDir())
+					first, next := core.UserMessage("start", nil), core.UserMessage("continue", nil)
+					nextEstimate := (&ai.Request{Messages: []core.Message{next}}).EstimateTokens()
+					// Use reported usage, including cached tokens and the previous reply,
+					// to put the next measured request exactly at the desired boundary.
+					const cached, output = 100, 3
+					usage := ai.Usage{Input: tc.limit + boundary.delta - nextEstimate - cached - output, CacheRead: cached, Output: output}
+					turns := []aitest.Turn{aitest.Replies(ai.Response{Content: ai.TextContent("ready"), Usage: usage})}
+					if boundary.compact {
+						turns = append(turns, aitest.Says("handoff"))
+					}
+					driver := aitest.New(append(turns, aitest.Says("continued"))...)
+					compactions := 0
+					ag, gate, err := buildAgent(BuildParams{
+						Provider: thresholdRecordingProvider{driver}, ModelID: "threshold-fixture", MaxTokens: 2_000,
+						CWD: t.TempDir(), CompactionPolicy: func() core.CompactionPolicy { return tc.policy },
+						OnEvent: func(event core.Event) {
+							if compact, ok := event.(core.Compacted); ok {
+								compactions++
+								if compact.Trigger != "auto" || !strings.Contains(compact.Summary, "handoff") {
+									t.Errorf("unexpected compaction: %+v", compact)
+								}
+							}
+						},
+					}, withoutOutbox())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer gate.Close()
+					ag.Append(first)
+					if _, err := ag.ThinkAct(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					ag.Append(next)
+					result, err := ag.ThinkAct(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := 0
+					if boundary.compact {
+						want = 1
+					}
+					if compactions != want || driver.Calls() != 2+want || result.Content != "continued" {
+						t.Fatalf("compactions=%d, calls=%d, response=%q; want %d compactions, %d calls and continued response", compactions, driver.Calls(), result.Content, want, 2+want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
-	for _, mode := range []string{"accepted", "closed", "empty", "provider-error"} {
+	for _, mode := range []string{"accepted", "overflow", "closed", "empty", "provider-error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			store, err := session.OpenStore(t.Context(), t.TempDir())
@@ -46,7 +124,12 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 			if err := owner.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: messages}}); err != nil {
 				t.Fatal(err)
 			}
+			const selected = "Use concise bullet points."
+			var policy core.CompactionPolicy
 			first := func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+				if r.System != selected {
+					t.Errorf("automatic compaction prompt = %q, want %q", r.System, selected)
+				}
 				text := "condensed"
 				if mode == "empty" {
 					text = " "
@@ -69,10 +152,15 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				}
 				return aitest.Says("done")(ctx, req)
 			}
-			driver := aitest.New(first, follow)
+			steps := []aitest.Turn{first, follow}
+			if mode == "overflow" {
+				steps = append([]aitest.Turn{aitest.Fails(&ai.Error{Kind: ai.KindContextExceeded, Status: 400, Message: "prompt is too long"})}, steps...)
+			}
+			driver := aitest.New(steps...)
 			boundaries := 0
 			ag, gate, err := buildAgent(BuildParams{Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
-				GroupRoster: func() string { return roster },
+				GroupRoster:      func() string { return roster },
+				CompactionPolicy: func() core.CompactionPolicy { return policy },
 				PermissionRules: func(string, map[string]any) PermDecisionResult {
 					return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
 				},
@@ -91,6 +179,7 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer gate.Close()
+			policy = core.CompactionPolicy{DisableAuto: mode == "overflow", Prompt: "Bullets", Prompts: map[string]string{"Bullets": selected}}
 			ag.SetMessages(messages)
 			_, err = ag.ThinkAct(t.Context())
 			if mode == "closed" {
@@ -99,11 +188,11 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || driver.Calls() != 2 {
+			if err != nil || driver.Calls() != len(steps) {
 				t.Fatalf("err=%v model calls=%d", err, driver.Calls())
 			}
 			want := 0
-			if mode == "accepted" {
+			if mode == "accepted" || mode == "overflow" {
 				want = 1
 			}
 			if boundaries != want {

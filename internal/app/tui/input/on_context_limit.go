@@ -46,7 +46,7 @@ func setContextLimit(store *llm.Store, current *llm.CurrentModelInfo, args strin
 	if err := store.SetContextLimit(current.ModelID, window, output); err != nil {
 		return "Error: " + err.Error(), nil
 	}
-	return fmt.Sprintf("%s: window %s · max output %s · auto-compacts at %s",
+	return fmt.Sprintf("%s: window %s · max output %s · safe prompt budget %s",
 		current.ModelID, widgets.FormatTokenCount(window), widgets.FormatTokenCount(output),
 		widgets.FormatTokenCount(llm.ContextBudget(window, output))), &ContextLimitUpdatedMsg{Provider: string(current.Provider), ModelID: current.ModelID, MaxTokens: output}
 }

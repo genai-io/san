@@ -132,6 +132,7 @@ func (m *model) BuildCompactRequest(focus, trigger string) runtime.CompactReques
 		// and the conversation keeps images even when the model can't read them.
 		Messages:     messages,
 		SummaryFocus: focus,
+		PromptText:   m.features.Setting.Compaction().PromptText(),
 		PreCompact:   preCompact,
 		Trigger:      trigger,
 		Completion:   recording,
