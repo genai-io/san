@@ -27,6 +27,8 @@ func CreateProvider(name ProviderName) Provider {
 		return NewBraveProvider(secret.Resolve(braveEnvKey))
 	case ProviderTavily:
 		return NewTavilyProvider(secret.Resolve(tavilyEnvKey))
+	case ProviderKeenable:
+		return NewKeenableProvider(secret.Resolve(keenableEnvKey))
 	case ProviderExa:
 		fallthrough
 	default:

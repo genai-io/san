@@ -29,6 +29,7 @@ Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscript
 | Tavily search | `TAVILY_API_KEY` |
 | Brave search | `BRAVE_API_KEY` |
 | Serper search | `SERPER_API_KEY` |
+| Keenable search | None (optional `KEENABLE_API_KEY`) |
 
 Anthropic and Google also support Vertex AI. For Google, use
 `gcloud auth application-default login` with `GOOGLE_CLOUD_PROJECT`.

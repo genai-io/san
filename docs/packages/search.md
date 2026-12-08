@@ -53,6 +53,7 @@ const (
     ProviderTavily ProviderName = "tavily"
     ProviderSerper ProviderName = "serper"
     ProviderBrave  ProviderName = "brave"
+    ProviderKeenable ProviderName = "keenable"
 )
 
 func AllProviders() []Meta   // metadata for the selector UI
@@ -74,7 +75,7 @@ check), the value types are flat structs, and there is no singleton.
 
 - `factory.go` — name → constructor map. `New(name)` returns a
   `Provider` for the named backend.
-- `exa.go`, `tavily.go`, `brave.go`, `serper.go` — backend
+- `exa.go`, `tavily.go`, `brave.go`, `serper.go`, `keenable.go` — backend
   implementations. Each handles its provider's auth, request shape, and
   response normalization.
 - `types.go` — `Provider`, `SearchResult`, `SearchOptions`, and the
