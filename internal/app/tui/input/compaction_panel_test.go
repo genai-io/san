@@ -81,7 +81,10 @@ func TestCompactionTabPreviewAndSave(t *testing.T) {
 		}
 		popup.RefreshCompaction()
 	}
-	viewHas("When", "Window usage", "90%", "Token usage", "How", "● Default", "+ New prompt")
+	viewHas("When", "Window usage", "90%", "Token usage", "180K (auto)", "How", "● Default", "+ New prompt")
+	budget = 168_000
+	viewHas("168K (auto)")
+	budget = 190_000
 	press(tea.KeyEnter)
 	press(tea.KeyTab)
 	if !panel().Modal() {
@@ -100,8 +103,20 @@ func TestCompactionTabPreviewAndSave(t *testing.T) {
 	press(tea.KeyEnter)
 	popup.HandlePaste("120k")
 	persisted(press(tea.KeyEnter), core.CompactionPolicy{Percent: 90, TokensK: 120})
-	viewHas("120K", "● Default")
-	for range 2 {
+	viewHas("120K", "When · Triggers at 120K", "● Default")
+	press(tea.KeyUp)
+	press(tea.KeyEnter)
+	replace("50%")
+	viewHas("When · Triggers at 100K")
+	persisted(press(tea.KeyEnter), core.CompactionPolicy{Percent: 50, TokensK: 120})
+	viewHas("50%", "120K", "When · Triggers at 100K")
+	budget = 80_000
+	viewHas("When · Triggers at 80K")
+	budget = 190_000
+	press(tea.KeyEnter)
+	replace("90%")
+	persisted(press(tea.KeyEnter), core.CompactionPolicy{Percent: 90, TokensK: 120})
+	for range 3 {
 		press(tea.KeyDown)
 	}
 	press(tea.KeyEnter)

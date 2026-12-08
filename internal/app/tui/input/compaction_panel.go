@@ -336,13 +336,22 @@ func (p *compactionPanel) Render(width, height int) string {
 
 func (p *compactionPanel) rows(width, height int) []string {
 	when := "When"
+	var automatic string
 	if p.policy.DisableAuto {
 		when += " · Paused"
-	} else if p.edit == compactThreshold && p.preview != nil {
+	} else if p.preview != nil {
+		policy := p.policy
+		var err error
+		if p.edit == compactThreshold {
+			policy, err = p.draftThreshold()
+		}
 		window, budget := p.preview()
-		if policy, err := p.draftThreshold(); err == nil {
-			if trigger := policy.Threshold(window, budget); trigger > 0 {
-				when += " · " + widgets.FormatTokenCount(trigger)
+		if trigger := policy.Threshold(window, budget); err == nil && trigger > 0 {
+			count := formatCompactionThreshold(trigger)
+			if p.edit == compactThreshold || policy.TokensK > 0 {
+				when += " · Triggers at " + count
+			} else {
+				automatic = count + " (auto)"
 			}
 		}
 	}
@@ -354,6 +363,9 @@ func (p *compactionPanel) rows(width, height int) []string {
 			value = p.input.View()
 		} else if value == "" {
 			value = "—"
+			if i == compactionTokens && automatic != "" {
+				value = automatic
+			}
 		} else if i == compactionPercent {
 			value += "%"
 		} else {
@@ -381,6 +393,12 @@ func (p *compactionPanel) rows(width, height int) []string {
 	}
 	start := max(0, selected-height+1)
 	return lines[start:min(len(lines), start+height)]
+}
+
+func formatCompactionThreshold(tokens int) string {
+	count := strings.ToUpper(widgets.FormatTokenCount(tokens))
+	number := strings.TrimRight(count, "KM")
+	return strings.TrimSuffix(number, ".0") + count[len(number):]
 }
 
 func (p *compactionPanel) promptRow(label, name, active string, row int) string {

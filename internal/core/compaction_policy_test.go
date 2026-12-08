@@ -34,6 +34,9 @@ func TestCompactionPolicyThreshold(t *testing.T) {
 			if got := tc.policy.Threshold(tc.window, tc.budget); got != tc.want {
 				t.Fatalf("Threshold = %d, want %d", got, tc.want)
 			}
+			if tc.want > 0 && (NeedsCompaction(tc.want-1, tc.want) || !NeedsCompaction(tc.want, tc.want)) {
+				t.Fatalf("expected compaction to start at exactly %d tokens", tc.want)
+			}
 		})
 	}
 }
