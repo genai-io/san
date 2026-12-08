@@ -22,7 +22,7 @@ func TestCompactionFieldValidation(t *testing.T) {
 		{compactionTokens, "120K", 120}, {compactionTokens, "0k", -1}, {compactionTokens, "-1", -1},
 		{compactionTokens, "k", -1}, {compactionTokens, "9999999999999999999999k", -1},
 	} {
-		got, err := parseCompactionField(tc.field, tc.text)
+		got, err := parseThreshold(tc.field, tc.text)
 		if (err != nil) != (tc.want == -1) || (err == nil && got != tc.want) {
 			t.Errorf("field %d, %q: got (%d, %v), want %d (-1 means invalid)", tc.field, tc.text, got, err, tc.want)
 		}
@@ -122,7 +122,7 @@ func TestCompactionTabPreviewAndSave(t *testing.T) {
 	press(tea.KeyEnter)
 	popup.HandlePaste("Debugging")
 	press(tea.KeyEnter)
-	panel().body.SetValue("Keep errors and next steps.")
+	panel().promptEditor.SetValue("Keep errors and next steps.")
 	want := core.CompactionPolicy{Percent: 90, TokensK: 120, Prompts: map[string]string{"Debugging": "Keep errors and next steps."}}
 	persisted(popup.HandleKeypress(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}), want)
 	viewHas("● Default", "○ Debugging")

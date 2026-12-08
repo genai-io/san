@@ -26,27 +26,20 @@ window itself — the figure the model is sold with and `/context limit` sets �
 and hints "auto-compact near" as it closes on the compact point; `/context`
 shows both.
 
-### Setting the auto-compaction point
+### Compaction settings
 
-Open `/settings` → **Compaction**. By default San compacts at **90% of the model's
-context window**, or earlier if the reply reservation leaves a smaller prompt budget.
-Set a percentage, a whole number of thousands of tokens (e.g. `120k`), or both;
-whichever limit is reached first triggers compaction. Clearing the percentage while
-keeping a token cap uses only the cap. Clearing both restores the default.
-Confirm threshold edits with Enter. Under **How**, select the built-in prompt
-or a named custom prompt; `+ New prompt` starts a copy of Default. Save prompt
-text with Ctrl+S, then press Enter on its row to activate it. The active prompt
-applies to manual compaction, threshold-based compaction, and overflow recovery.
-These settings live in `~/.san/settings.json`:
+Open `/settings` → **Compaction**:
 
-```json
-{ "compaction": { "percent": 90, "tokensK": 120 } }
-```
+- **When:** Set a window percentage, a token threshold (e.g. `120k`), or both.
+  The earlier limit wins, subject to the space reserved for the reply. Leave
+  both blank to use 90% of the window. If the window is unknown, only a fixed
+  token threshold can trigger automatic compaction.
+- **How:** Press Enter to select a prompt. Use `+ New prompt` to copy and edit
+  Default, then Ctrl+S to save it. The selected prompt applies to automatic
+  compaction, `/compact`, and overflow recovery.
 
-A higher-priority settings file can override the entire `compaction` block.
-Setting `disableAuto` to `true` skips threshold-based compaction, not overflow
-recovery or manual `/compact`. With an unknown model window, only an explicit
-token threshold can trigger proactively.
+The panel saves to `~/.san/settings.json`. Higher-priority settings can replace
+its `compaction` block. `disableAuto: true` skips threshold checks only.
 
 ## Where the figures come from
 

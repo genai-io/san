@@ -94,8 +94,7 @@ Client func(msgs []Message) (*ai.Client, error)
 // The settings a person can change mid-session — the reasoning rung, the
 // output cap — asked for fresh on every inference.
 CallOptions func() []ai.Option
-// The prompt size at which auto-compaction fires. The host resolves this
-// from the model window and the configured compaction policy. Zero skips preflight.
+// Auto-compaction threshold in tokens. Zero skips the preflight check.
 Budget func() int
 ```
 
