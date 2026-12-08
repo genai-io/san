@@ -3,6 +3,20 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.10] - 2026-12-07
+
+### Added
+- Configure when conversations compact and which prompt summarizes them in `/settings` ([@yanmxa](https://github.com/yanmxa) in [#874](https://github.com/genai-io/san/pull/874))
+- Add Keenable as an opt-in web search provider ([@KGKallasmaa](https://github.com/KGKallasmaa) in [#872](https://github.com/genai-io/san/pull/872))
+
+### Changed
+- Update the Markdown renderer, MCP SDK, and shell parser dependencies ([#873](https://github.com/genai-io/san/pull/873))
+
+### Fixed
+- Show resumed message receipts inline ([@yanmxa](https://github.com/yanmxa) in [#870](https://github.com/genai-io/san/pull/870))
+- Move task history into the Tasks heading ([@yanmxa](https://github.com/yanmxa) in [#871](https://github.com/genai-io/san/pull/871))
+- Clarify when lines are omitted from the diff preview ([@yanmxa](https://github.com/yanmxa) in [#875](https://github.com/genai-io/san/pull/875))
+
 ## [v1.25.9] - 2026-12-04
 
 ### Added
