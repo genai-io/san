@@ -1490,28 +1490,31 @@ func TestRenderToolCallsNestsReadFailure(t *testing.T) {
 	}
 }
 
+func TestAutopilotContinuationMark(t *testing.T) {
+	p := RenderContext{Width: 80, Messages: []core.ChatMessage{{
+		Role: core.ChatUser, Content: "Check the next page", AutopilotNote: "2/5",
+	}}}
+	if got := stripANSI(RenderSingleMessage(p, 0)); !strings.HasSuffix(got, "Check the next page\n  ↳  autopilot · 2/5") {
+		t.Fatalf("continuation should use the same mark directly below the prompt: %q", got)
+	}
+}
+
 func TestRenderDecision(t *testing.T) {
-	// No decision → no annotation line at all.
-	if got := renderDecision(nil); got != "" {
+	if got := renderDecision(nil, true); got != "" {
 		t.Errorf("nil decision should render nothing, got %q", got)
 	}
-
-	approved := stripANSI(renderDecision(&core.JudgeDecision{Approved: true, Reason: "read-only ls, no side effects"}))
-	for _, want := range []string{"↳", "auto-approved", "read-only ls, no side effects"} {
-		if !strings.Contains(approved, want) {
-			t.Errorf("approved decision missing %q: %q", want, approved)
+	for _, tc := range []struct {
+		decision   core.JudgeDecision
+		showReason bool
+		want       string
+	}{
+		{core.JudgeDecision{Approved: true, Reason: "only reads instructions"}, true, "approved · only reads instructions"},
+		{core.JudgeDecision{Approved: true}, true, "approved"},
+		{core.JudgeDecision{Reason: "needs your confirmation"}, false, "escalated · needs your confirmation"},
+	} {
+		if got := stripANSI(renderDecision(&tc.decision, tc.showReason)); got != "  ↳  autopilot · "+tc.want+"\n" {
+			t.Errorf("decision should use the shared mark: %q", got)
 		}
-	}
-
-	escalated := stripANSI(renderDecision(&core.JudgeDecision{Approved: false, Reason: "writes outside the project"}))
-	if !strings.Contains(escalated, "escalated") {
-		t.Errorf("escalated decision should say so: %q", escalated)
-	}
-
-	// A blank reason drops the separator rather than leaving a dangling "·".
-	bare := stripANSI(renderDecision(&core.JudgeDecision{Approved: true}))
-	if strings.Contains(bare, "·") {
-		t.Errorf("blank reason should not render a separator: %q", bare)
 	}
 }
 

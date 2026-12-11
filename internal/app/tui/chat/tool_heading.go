@@ -12,10 +12,10 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
-// settledToolHeading folds compact results into their call header. Expanded
-// and judged calls retain separate evidence, except for routine Skill approvals.
+// settledToolHeading folds compact results into their call header. Judged
+// calls keep separate results except for successful Skill receipts.
 func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row string, ok bool) {
-	if data.Expanded || data.Decision != nil && (tc.Name != tool.ToolSkill || data.IsError || !data.Decision.Approved) {
+	if data.Expanded || data.Decision != nil && (tc.Name != tool.ToolSkill || data.IsError) {
 		return "", false
 	}
 	switch tc.Name {
@@ -54,12 +54,6 @@ func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row s
 	label := compactToolLabel(tc)
 	if width > 0 && width-widgets.ToolIconWidth-lipgloss.Width(detail) <= lipgloss.Width(tc.Name)+1 {
 		label = widgets.ToolDisplayName(tc.Name) // Keep the name intact rather than eliding an absent target.
-	}
-	if data.Decision != nil && detail != "" {
-		approval := toolResultStyle.Render(" · ") + decisionApprovedStyle.Render(autoApprovedLabel)
-		if width <= 0 || widgets.ToolIconWidth+lipgloss.Width(label+approval+detail) <= width {
-			detail = approval + detail
-		}
 	}
 	return renderCompactToolHeading(label, detail, width), true
 }

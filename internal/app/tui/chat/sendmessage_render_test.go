@@ -86,7 +86,7 @@ func TestSendMessageGroupReceiptsAreInline(t *testing.T) {
 			p.Width = 100
 			data.Decision = &core.JudgeDecision{Approved: true}
 			p.ResultMap[call.ID] = data
-			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved\n  └ Queued · "+tc.receipt+"\n") {
+			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "  ↳  autopilot · approved\n  └ Queued · "+tc.receipt+"\n") {
 				t.Fatalf("decision must precede queue receipt: %q", got)
 			}
 			data.Decision = nil
@@ -125,7 +125,7 @@ func TestSendMessageContinuationReceiptIsInline(t *testing.T) {
 	p.Width = 120
 	data.Decision = &core.JudgeDecision{Approved: true}
 	p.ResultMap[call.ID] = data
-	if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved\n  └ Message accepted\n") {
+	if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "  ↳  autopilot · approved\n  └ Message accepted\n") {
 		t.Fatalf("decision should still precede the receipt: %q", got)
 	}
 }

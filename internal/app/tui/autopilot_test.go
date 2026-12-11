@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/core"
@@ -275,7 +276,7 @@ func TestTurnEndHandbackNotice(t *testing.T) {
 			}
 			added := m.conv.Messages[n:]
 			if tc.notice {
-				if len(added) != 1 || added[0].Content != autopilotHandback("") {
+				if len(added) != 1 || ansi.Strip(added[0].Content) != "↳  autopilot · over to you" {
 					t.Fatalf("unexpected notices: %v", added)
 				}
 			} else if len(added) != 0 {

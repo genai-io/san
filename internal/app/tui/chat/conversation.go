@@ -159,8 +159,7 @@ func (m *ConversationModel) SetStreamThinkingSignature(sig string) {
 	m.Messages[idx].ThinkingSignature = sig
 }
 
-// SetLastAutopilotNote hangs a "⎿ autopilot · <note>" mark under the last
-// message when it is a user turn.
+// SetLastAutopilotNote adds Autopilot attribution to the last user turn.
 func (m *ConversationModel) SetLastAutopilotNote(note string) {
 	if len(m.Messages) == 0 {
 		return

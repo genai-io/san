@@ -35,7 +35,7 @@ func TestWebSearchCompactResults(t *testing.T) {
 			data := p.ResultMap[call.ID]
 			data.Decision = &core.JudgeDecision{Approved: true}
 			p.ResultMap[call.ID] = data
-			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved\n  └ "+tc.summary+"\n") {
+			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "  ↳  autopilot · approved\n  └ "+tc.summary+"\n") {
 				t.Fatalf("judge decision must precede the result: %q", got)
 			}
 			data.Decision = nil
@@ -76,17 +76,23 @@ func TestSkillAutoApprovedReceipt(t *testing.T) {
 		t.Run(tc.status, func(t *testing.T) {
 			data := ToolResultData{ToolName: call.Name, Content: tc.content,
 				Decision: &core.JudgeDecision{Approved: true, Reason: "only reads instructions"}}
-			p := ToolCallsParams{Width: 80, ToolCalls: []core.ToolCall{call}, ResultMap: map[string]ToolResultData{call.ID: data}}
-			if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · auto-approved · "+tc.status+"\n" {
-				t.Fatalf("auto-approved load must fit on one line: %q", got)
+			p := ToolCallsParams{ToolCalls: []core.ToolCall{call}, ResultMap: map[string]ToolResultData{call.ID: data}}
+			want := "● Skill benchmark-review · " + tc.status + "\n  ↳  autopilot · approved\n"
+			for _, width := range []int{80, 42} {
+				p.Width = width
+				if got := ansi.Strip(RenderToolCalls(p)); got != want {
+					t.Fatalf("width %d: expected one Skill row and one Autopilot note: %q", width, got)
+				}
 			}
-			p.Width = 42
-			if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · "+tc.status+"\n" {
-				t.Fatalf("narrow receipt lost the load status or wrapped: %q", got)
-			}
-			data.Expanded = true
+			data.Decision = &core.JudgeDecision{Reason: "needs your confirmation"}
 			p.Width, p.ResultMap[call.ID] = 80, data
-			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved · only reads instructions\n  ⎿  "+tc.status+": benchmark-review\n") {
+			if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · "+tc.status+"\n  ↳  autopilot · escalated · needs your confirmation\n" {
+				t.Fatalf("escalation must keep the reason and load status: %q", got)
+			}
+			data.Decision = &core.JudgeDecision{Approved: true, Reason: "only reads instructions"}
+			data.Expanded = true
+			p.ResultMap[call.ID] = data
+			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "  ↳  autopilot · approved · only reads instructions\n  ⎿  "+tc.status+": benchmark-review\n") {
 				t.Fatalf("expanded receipt lost the reason or actual load status: %q", got)
 			}
 		})
