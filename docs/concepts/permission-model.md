@@ -186,6 +186,13 @@ whole command, but cannot create an exact allow rule or be pre-approved by a
 hook or existing grant. Outside Autopilot it requires human confirmation
 unless bypass is active.
 
+For Git publication, Autopilot can review a standalone, non-force push to one
+explicit task branch, with tag following and submodule pushes disabled. The
+running mission must authorize the repository and branch. The runtime checks
+the configured push destination without contacting it, rechecks after review,
+and records approval for that call only. Paused missions, ambiguous targets,
+and broader push forms don't qualify for automatic publication.
+
 The judge itself lives in `internal/autopilot/judge/`.
 
 ## Hooks Can Mutate Permissions

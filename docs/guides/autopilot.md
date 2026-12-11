@@ -41,12 +41,14 @@ While it drives — these act only in Autopilot mode, and are drawn dim outside 
   rules are fixed and always apply.
 - **Model** — optional; pick provider, model, then thinking rung. Stored as
   `vendor/model`, so it keeps its provider when the session model changes.
-- **Approve** — on by default. Routine changes needed for the task, such as
-  project edits and ordinary local Git operations, can proceed without a
-  separate prompt, as can clear read-only queries to the expected service.
-  If a call cannot be approved but a safer approach would still make progress,
-  the judge blocks the original call and suggests that approach to the agent.
-  Explicit ask and deny rules and human-only safety checks still apply.
+- **Approve** — on by default. Routine project edits and Git work (local
+  branches, staging, commits, and ordinary fetches) can proceed without a
+  separate prompt. A running mission that explicitly asks to publish to a
+  named task branch on an expected remote can authorize a one-branch push.
+  The approval is for that call only. Force pushes, remote deletes and updates
+  to shared branches aren't routine. When a safer approach still advances the
+  task, the judge suggests it instead of asking. Explicit ask and deny rules
+  and human-only safety checks still apply.
 - **Answer** — answers `AskUserQuestion` and a command's `[y/N]` prompts.
 - **Continue** — after each turn of a running mission, sends the next step until
   it is done or the limit (default 20) is reached.

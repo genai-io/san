@@ -219,6 +219,9 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 		return policy.Judge(ctx, name, args, reason, agentruntime.JudgeSnapshot{
 			Engaged: m.autopilotEngaged(), Enabled: rt.cfg.Steers.PermissionOn(),
 			CWD: rt.cwd, UnderGit: rt.underGit, Mission: rt.cfg.ActiveMission(),
+			MissionCurrent: func() bool {
+				return rt.cfg.MissionState == setting.MissionRunning && m.autopilot.Load() == rt && m.autopilotEngaged()
+			},
 			Judge: rt.judge.Permission, Observe: m.recordDecision, Recording: rec,
 		})
 	}

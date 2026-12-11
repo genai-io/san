@@ -207,6 +207,19 @@ func Test_GitEvidenceThreadedIntoPermission(t *testing.T) {
 	}
 }
 
+func TestGitPushEvidenceInPermission(t *testing.T) {
+	push := &GitPushTarget{Remote: "origin", Repository: "example.test/team/fork", Branch: "feat/preview"}
+	active := renderPermission(Request{ToolName: "Bash", MissionRunning: true, GitPush: push})
+	for _, want := range []string{`"missionRunning": true`, `"gitPushTarget": {`, `"repository": "example.test/team/fork"`, `"branch": "feat/preview"`} {
+		if !strings.Contains(active, want) {
+			t.Errorf("review input is missing %q: %s", want, active)
+		}
+	}
+	if paused := renderPermission(Request{ToolName: "Bash", Mission: "publish the task"}); strings.Contains(paused, `"gitPushTarget"`) || strings.Contains(paused, `"missionRunning"`) {
+		t.Errorf("a saved mission got publication evidence: %s", paused)
+	}
+}
+
 func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 	s := &stubProvider{content: `{"decision":"allow","reason":"ok"}`}
 	r := New(s, "model")

@@ -37,6 +37,7 @@ type PermJudgeResult struct {
 	Allow  bool
 	Revise bool
 	Reason string
+	Scope  string
 	Err    error
 	Finish perm.RecordDecision
 }
@@ -201,7 +202,7 @@ func (pg *PermissionGate) Resolve(ctx context.Context, name string, input map[st
 			return perm.Resolution{Decision: "deny", By: "judge", Reason: rv.Reason, Finish: rv.Finish}
 		}
 		if rv.Allow {
-			return perm.Resolution{Decision: "allow", By: "judge", Reason: rv.Reason, Finish: rv.Finish}
+			return perm.Resolution{Decision: "allow", By: "judge", Scope: rv.Scope, Reason: rv.Reason, Finish: rv.Finish}
 		}
 	}
 
