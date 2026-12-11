@@ -1,18 +1,18 @@
 package skill
 
 import (
-	"github.com/genai-io/sdk-go/pkg/ai"
-
 	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 const (
@@ -126,103 +126,96 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill is disabled: %s", sk.FullName()))
 	}
 
-	if alreadyInlined(ctx, sk.FullName()) {
-		duration := time.Since(start)
-		return toolresult.ToolResult{
-			Success: true,
-			Output: fmt.Sprintf("<skill-already-loaded name=%q>\nThis skill's body is already inlined in the current user message under <skill-invocation name=%q>. Follow those instructions directly.\n</skill-already-loaded>",
-				sk.FullName(), sk.FullName()),
-			Metadata: toolresult.ResultMetadata{
-				Title:    t.Name(),
-				Icon:     t.Icon(),
-				Subtitle: sk.FullName() + " (already inlined)",
-				Duration: duration,
-			},
-			SkillInfo: &toolresult.SkillResultInfo{SkillName: sk.FullName()},
+	name := sk.FullName()
+	prompt := sk.InvocationPrompt()
+	if prompt == "" {
+		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill has no instructions: %s", name))
+	}
+
+	subtitle := name
+	scriptCount, refCount := len(sk.Scripts), len(sk.References)
+	var output string
+	if alreadyLoaded(ctx, name, prompt) {
+		output = fmt.Sprintf("<skill-already-loaded name=%q>\nThe full skill instructions are already in the conversation. Follow them for the current request.\n", name)
+		if args != "" {
+			output += "User arguments: " + args + "\n"
 		}
+		output += "</skill-already-loaded>"
+		subtitle += " (already loaded)"
+		scriptCount, refCount = 0, 0
+	} else {
+		output = withArgs(prompt, args)
 	}
-
-	// Load full instructions
-	instructions := sk.Instructions()
-	if instructions == "" {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill has no instructions: %s", sk.FullName()))
-	}
-
-	// Build skill invocation context
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("<skill-invocation name=\"%s\">\n", sk.FullName()))
-
-	// Include arguments if provided
-	if args != "" {
-		sb.WriteString(fmt.Sprintf("User arguments: %s\n\n", args))
-	}
-
-	// Include skill directory info for scripts/references/assets
-	if sk.SkillDir != "" {
-		if len(sk.Scripts) > 0 {
-			sb.WriteString("Available scripts (use Bash to execute):\n")
-			for _, script := range sk.Scripts {
-				sb.WriteString(fmt.Sprintf("  - %s/scripts/%s\n", sk.SkillDir, script))
-			}
-			sb.WriteString("\n")
-		}
-		if len(sk.References) > 0 {
-			sb.WriteString("Reference files (use Read when needed):\n")
-			for _, ref := range sk.References {
-				sb.WriteString(fmt.Sprintf("  - %s/references/%s\n", sk.SkillDir, ref))
-			}
-			sb.WriteString("\n")
-		}
-	}
-
-	// Add instructions
-	sb.WriteString(instructions)
-	sb.WriteString("\n</skill-invocation>")
-
-	duration := time.Since(start)
-
-	// Count resources for display
-	scriptCount := len(sk.Scripts)
-	refCount := len(sk.References)
 
 	return toolresult.ToolResult{
 		Success: true,
-		Output:  sb.String(),
+		Output:  output,
 		Metadata: toolresult.ResultMetadata{
 			Title:     t.Name(),
 			Icon:      t.Icon(),
-			Subtitle:  sk.FullName(),
-			Duration:  duration,
+			Subtitle:  subtitle,
+			Duration:  time.Since(start),
 			ItemCount: scriptCount + refCount,
 		},
-		// Store skill-specific info for custom rendering
 		SkillInfo: &toolresult.SkillResultInfo{
-			SkillName:   sk.FullName(),
+			SkillName:   name,
 			ScriptCount: scriptCount,
 			RefCount:    refCount,
 		},
 	}
 }
 
-// alreadyInlined reports whether the most recent user message starts with
-// the <command-name> tag for this skill — meaning the slash-command path
-// already inlined the body and the tool call is redundant. Anchored at the
-// start so a quoted/pasted occurrence in later prose can't false-trigger.
-func alreadyInlined(ctx context.Context, fullName string) bool {
+func withArgs(prompt, args string) string {
+	if args == "" {
+		return prompt
+	}
+	return strings.Replace(prompt, "\n", "\nUser arguments: "+args+"\n\n", 1)
+}
+
+// alreadyLoaded checks the latest invocation of this skill in active history
+// against the current full prompt. Listings, summaries and receipts don't count.
+func alreadyLoaded(ctx context.Context, name, prompt string) bool {
 	getter := tool.GetMessagesGetter(ctx)
 	if getter == nil {
 		return false
 	}
-	msgs := getter()
-	tag := "<command-name>" + fullName + "</command-name>"
-	for _, m := range slices.Backward(msgs) {
-
-		// Want the most recent user-typed turn; a tool result is also RoleUser
-		// (it carries a ToolResult), so skip those to avoid stopping on one.
-		if m.Role != ai.RoleUser || len(m.ToolResults()) > 0 {
+	header, _, _ := strings.Cut(prompt, "\n")
+	header += "\n"
+	command := "<command-name>" + name + "</command-name>\n\n"
+	messages := getter()
+	for i, m := range slices.Backward(messages) {
+		if m.Role != ai.RoleUser {
 			continue
 		}
-		return strings.HasPrefix(strings.TrimSpace(m.Text()), tag)
+		results := m.ToolResults()
+		if len(results) == 0 {
+			if inline, ok := strings.CutPrefix(m.Text(), command); ok && strings.HasPrefix(inline, header) {
+				const closeTag = "</skill-invocation>"
+				end := strings.LastIndex(inline, closeTag+"\n\n")
+				return end >= 0 && inline[:end+len(closeTag)] == prompt
+			}
+			continue
+		}
+		for _, result := range slices.Backward(results) {
+			if result.IsError || result.ToolName != tool.ToolSkill {
+				continue
+			}
+			text := result.Text()
+			if !strings.HasPrefix(text, header) {
+				continue
+			}
+			// A batch of results follows its calls. Reconstruct the expected
+			// output with the old arguments so they aren't treated as instructions.
+			if i > 0 && messages[i-1].Role == ai.RoleAssistant {
+				for _, call := range messages[i-1].ToolCalls() {
+					if call.ID == result.ToolCallID && call.Name == tool.ToolSkill {
+						params, err := core.ParseToolInput(call.Input)
+						return err == nil && text == withArgs(prompt, tool.GetString(params, "args"))
+					}
+				}
+			}
+			return false
+		}
 	}
 	return false
 }

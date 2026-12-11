@@ -101,6 +101,10 @@ func ResetDefaultRegistry()           // test-only
 
 - Construction: `Initialize(Options{CWD})` at app startup, before
   `internal/command` builds its slash-command list. Singleton thereafter.
+- The `Skill` tool reuses matching full instructions (including resource paths)
+  from active conversation history, whether they came from a tool result or a
+  slash command. It loads the current instructions if they changed or are no
+  longer present; an `Already loaded` receipt still carries any new arguments.
 - Mutation: `SetEnabled` writes through to user or project store
   immediately; in-memory `skills` slice is updated in place.
 - Plugin sources are added post-init by `internal/plugin` via
