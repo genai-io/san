@@ -31,14 +31,14 @@ func TestAutopilotNarrowFrameDoesNotOverflowTerminal(t *testing.T) {
 	}
 }
 
-func TestAutopilotSuggestShowsPauseNote(t *testing.T) {
+func TestAutopilotSuggestShowsModeNote(t *testing.T) {
 	p := NewAutopilotSelector()
 	p.SetEngagedSource(func() bool { return true })
 	p.Enter(60, 28)
 
 	rendered := p.Render()
-	if !strings.Contains(rendered, "paused in Autopilot") || strings.Contains(rendered, "Tab to accept") {
-		t.Fatal("Suggest should explain the pause instead of showing the accept shortcut")
+	if !strings.Contains(rendered, "while you drive") || strings.Contains(rendered, "Tab to accept") {
+		t.Fatal("Suggest should show when it applies instead of showing the accept shortcut")
 	}
 	if got := lipgloss.Width(rendered); got != 60 {
 		t.Fatalf("rendered width = %d, want 60", got)

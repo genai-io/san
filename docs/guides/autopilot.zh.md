@@ -25,7 +25,7 @@ WHILE IT DRIVES · shift+tab to drive
 `esc` 保存并关闭。保存不会启动任务。
 
 **Suggest** 开关在任何模式下都可编辑，但只有在 Autopilot 以外的模式下才会生成输入框灰字。
-在 Autopilot 模式下不发送建议请求，面板显示 `paused in Autopilot`。任务的开始或继续提示不受影响。
+在 Autopilot 模式下不发送建议请求，面板显示 `while you drive`。任务的开始或继续提示不受影响。
 
 ### Recap
 

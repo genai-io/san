@@ -311,7 +311,7 @@ func (p *AutopilotSelector) rows() []apRow {
 	}
 
 	drivingHeader := apRow{kind: apRowSection, label: "While it drives"}
-	suggestDesc := "paused in Autopilot"
+	suggestDesc := "while you drive"
 	if !p.driving {
 		drivingHeader.desc = "shift+tab to drive"
 		suggestDesc = "your next input · Tab to accept"
