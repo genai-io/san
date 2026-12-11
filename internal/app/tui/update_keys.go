@@ -102,7 +102,8 @@ func (m *model) handleTextareaShortcut(msg tea.KeyMsg) (tea.Cmd, bool) {
 		// already took it in routeKeypress; the command popup is the one
 		// caller that reaches this far.
 		if !m.userInput.Suggestions.IsVisible() {
-			return m.cycleOperationMode(), true
+			m.cycleOperationMode()
+			return nil, true
 		}
 
 	case "ctrl+t":

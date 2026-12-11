@@ -15,20 +15,12 @@ import (
 	"github.com/genai-io/san/internal/tool"
 )
 
-func (m *model) cycleOperationMode() tea.Cmd {
+func (m *model) cycleOperationMode() {
 	allowBypass := m.features.Setting.AllowBypass()
 	m.env.OperationMode = m.env.OperationMode.NextWithBypass(allowBypass)
 	m.modeHintUntil = time.Now().Add(modeHintFor)
 	m.applyOperationMode()
 	m.persistOperationMode()
-	// Landing on AutoPilot surfaces the opening proposal (Suggest) — but debounce
-	// it: the cycle wraps through AutoPilot, so a gesture that only passes through
-	// it must not fire a wasted LLM call. Confirm the user actually rested here
-	// (handleAutopilotModeSettled).
-	if m.env.OperationMode == setting.ModeAutoPilot {
-		return tea.Tick(autopilotSettleDelay, func(time.Time) tea.Msg { return autopilotModeSettledMsg{} })
-	}
-	return nil
 }
 
 // applyOperationMode re-applies the current mode's permission posture and hook
@@ -36,6 +28,9 @@ func (m *model) cycleOperationMode() tea.Cmd {
 func (m *model) applyOperationMode() {
 	m.env.ApplyModePermissions(m.env.CWD)
 	m.features.Hook.SetPermissionMode(m.env.OperationModeName())
+	if !m.promptSuggestionEnabled() {
+		m.clearPromptSuggestion()
+	}
 }
 
 func (m *model) persistOperationMode() {
@@ -51,30 +46,6 @@ func (m *model) enterAutoPilotMode() {
 	m.env.OperationMode = setting.ModeAutoPilot
 	m.applyOperationMode()
 	m.persistOperationMode()
-}
-
-// autopilotSettleDelay is how long the mode must rest on AutoPilot before the
-// kick/suggest fires — long enough to skip a pass-through cycle, short enough to
-// feel immediate when the user deliberately stops here.
-const autopilotSettleDelay = 250 * time.Millisecond
-
-// autopilotModeSettledMsg fires autopilotSettleDelay after landing on AutoPilot.
-type autopilotModeSettledMsg struct{}
-
-// handleAutopilotModeSettled surfaces the Suggest steer's opening proposal once
-// the mode has rested on AutoPilot. A mission waiting to start or resume shows
-// its offer instead (see missionOfferVisible), so no proposal is fetched. It
-// no-ops if the user has since cycled away, so a pass-through cycle costs
-// nothing.
-//
-// A mid-turn landing skips it: the proposal is ghost text for an idle textarea
-// (HandlePromptSuggestion drops it while streaming anyway), and OnTurnEnd
-// re-arms the hint once the turn is over.
-func (m *model) handleAutopilotModeSettled() tea.Cmd {
-	if !m.autopilotEngaged() || m.conv.Stream.Active || m.missionOfferVisible() {
-		return nil
-	}
-	return m.startPromptSuggestion()
 }
 
 func (m *model) updateMode(msg tea.Msg) (tea.Cmd, bool) {

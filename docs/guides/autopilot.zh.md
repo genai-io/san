@@ -6,7 +6,7 @@
 ## 面板
 
 ```
-ALWAYS
+OUTSIDE AUTOPILOT
 ▸ [✓] Suggest   your next input · Tab to accept
 
 WHILE IT DRIVES · shift+tab to drive
@@ -24,12 +24,12 @@ WHILE IT DRIVES · shift+tab to drive
 `enter` 或 `space` 编辑或切换，`←`/`→` 调整 Continue 的上限，
 `esc` 保存并关闭。保存不会启动任务。
 
-**Suggest** 在任何模式下都生效：每轮结束后在输入框里用灰字建议下一条输入。
-Autopilot 驾驶 mission 时，改为提议朝 mission 推进的下一步。
+**Suggest** 只在 Autopilot 以外的模式下生效，轮次结束后可在输入框里用灰字建议下一条输入。
+进入 Autopilot 会跳过建议请求，但不会改变设置，也不影响任务的开始或继续提示。
 
 ### Recap
 
-Recap 也适用于任何模式。在 `/reflect` 中按 `Tab` 切换到 **Recap**，用
+Recap 适用于任何模式。在 `/reflect` 中按 `Tab` 切换到 **Recap**，用
 `↑`/`↓` 选择设置，按 `Enter` 编辑或保存：
 
 | 设置 | 默认值 | 含义 |

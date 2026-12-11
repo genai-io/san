@@ -1,11 +1,9 @@
-// Suggest: the next input, predicted after each turn and shown as ghost text
-// (Tab accepts it). It is a side request, so it reads the whole conversation
-// at the price of a cache hit.
+// Suggest predicts the next input outside AutoPilot and shows it as ghost text
+// (Tab accepts it). The side request reuses the main conversation's prompt.
 package tui
 
 import (
 	"context"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,13 +12,17 @@ import (
 	"github.com/genai-io/san/internal/session"
 )
 
-// startPromptSuggestion fires the input hint. With Suggest off it never runs,
-// in or out of AutoPilot mode.
-// Under AutoPilot with a mission it proposes the next step toward it;
-// otherwise it predicts the human's next input, once the conversation has
-// something to go on.
+func (m *model) promptSuggestionEnabled() bool {
+	return m.env.AutoPilot.Steers.SuggestOn() && !m.autopilotEngaged()
+}
+
+func (m *model) clearPromptSuggestion() {
+	m.suggestOwed = false
+	m.userInput.PromptSuggestion.Clear()
+}
+
 func (m *model) startPromptSuggestion() tea.Cmd {
-	if m.env.LLMProvider == nil || !m.env.AutoPilot.Steers.SuggestOn() {
+	if m.env.LLMProvider == nil || !m.promptSuggestionEnabled() {
 		return nil
 	}
 	// Nobody reads ghost text in an unfocused terminal; it is fetched on return.
@@ -28,15 +30,10 @@ func (m *model) startPromptSuggestion() tea.Cmd {
 		m.suggestOwed = true
 		return nil
 	}
-	mission := m.drivenMission()
-	var steering string
-	if mission != "" {
-		steering = m.autopilotSteeringInstructions()
-	} else if m.assistantReplies() < 2 {
+	if m.assistantReplies() < 2 {
 		return nil
 	}
-	prompt, details := autopilot.SuggestionPrompt(steering, mission)
-	req := m.newAsideRequest(session.PurposeSuggest, true, prompt, details)
+	req := m.newAsideRequest(session.PurposeSuggest, true, autopilot.SuggestionPrompt())
 	return m.userInput.PromptSuggestion.Start(func(ctx context.Context) (string, error) {
 		resp, err := req.complete(ctx)
 		if err != nil {
@@ -59,16 +56,6 @@ func (m *model) owedSuggestion() tea.Cmd {
 		return nil
 	}
 	return m.startPromptSuggestion()
-}
-
-// drivenMission is the live mission while AutoPilot drives, else "": what
-// Suggest proposes the next step toward and Recap states as the goal. Read
-// fresh every call, so clearing the mission takes effect immediately.
-func (m *model) drivenMission() string {
-	if !m.autopilotEngaged() {
-		return ""
-	}
-	return strings.TrimSpace(m.env.AutoPilot.ActiveMission())
 }
 
 // assistantReplies counts the assistant's messages in the conversation.

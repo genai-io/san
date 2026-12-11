@@ -274,14 +274,9 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case input.PromptSuggestionMsg:
-		// A request can finish just after the user switched Suggest off. The
-		// setting is the final authority, so a stale completion cannot restore
-		// ghost text after Clear cancelled it.
-		if !m.env.AutoPilot.Steers.SuggestOn() {
-			m.userInput.PromptSuggestion.Clear()
-			return m, nil
+		if m.promptSuggestionEnabled() {
+			input.HandlePromptSuggestion(&m.userInput, m.conv.Stream.Active, m.userInput.Textarea.Value(), msg)
 		}
-		input.HandlePromptSuggestion(&m.userInput, m.conv.Stream.Active, m.userInput.Textarea.Value(), msg)
 		return m, nil
 	case widgets.DismissedMsg:
 		// Sync env state with llm.Default. Credential removal (Ctrl+D in
@@ -330,9 +325,6 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case autopilotRecoverMsg:
 		// The backoff after a failed turn elapsed; see whether the run can resume.
 		return m, m.handleAutopilotRecover(msg)
-	case autopilotModeSettledMsg:
-		// The mode has rested on AutoPilot long enough to open it hands-free.
-		return m, m.handleAutopilotModeSettled()
 	case input.AutopilotSavedMsg:
 		// Apply the edit to the live session (persists/resumes with the session),
 		// hot-swap the running judge so the new model/prompt/steers take effect at
@@ -341,10 +333,8 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		before := m.env.AutoPilot
 		m.applyAutopilotConfig(msg.Config)
 		m.persistAutopilotDefault()
-		// Suggest is the input hint's feature switch. Clear both visible and
-		// in-flight hints immediately when it is turned off.
-		if !m.env.AutoPilot.Steers.SuggestOn() {
-			m.userInput.PromptSuggestion.Clear()
+		if !m.promptSuggestionEnabled() {
+			m.clearPromptSuggestion()
 		}
 		if m.autopilotEngaged() || !drivingChanged(before, msg.Config) {
 			m.conv.AddNotice("Autopilot config saved")

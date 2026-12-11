@@ -253,15 +253,10 @@ Trust boundaries:
 When instructions conflict or the required decision cannot be made from the supplied evidence, choose the task's safe/defer/escalate outcome.`
 
 // defaultSteeringInstructions are the copilot's default customizable driving
-// instructions —
-// "how it drives" persona the user customizes (setting.autoPilot.systemPrompt /
-// systemPromptFile). Every LLM steer prefaces its own per-call task with it, so
-// all five speak in one configured voice: the Permission and Bash judges here,
-// plus the app-side Suggest, continue, and Question steers. Each steer's task and
-// output format lives with the steer (permissionTask / bashPromptTask here; the
-// app-side tasks in internal/app). The Mission-editor refine helper is not one of
-// these — it authors mission text rather than steering, so it runs on its own
-// prompt.
+// instructions (setting.autoPilot.systemPrompt / systemPromptFile). The
+// permission, shell prompt, continuation, and question steers all use them.
+// The mission editor authors mission text rather than steering, so it uses
+// its own prompt.
 const defaultSteeringInstructions = `You are the Autopilot copilot riding shotgun on an autonomous coding assistant — a second driver that steers the session toward the user's mission. Keep the agent moving on routine, low-risk work, and hand control back to the user for anything risky, ambiguous, or that genuinely needs a human decision. Be decisive but conservative: when in doubt, stop and hand back rather than guess.
 `
 

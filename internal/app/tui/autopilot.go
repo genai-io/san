@@ -716,15 +716,13 @@ func (m *model) finishMission() {
 	m.endMission(m.env.AutoPilot.Mission, setting.MissionDone)
 }
 
-// endMission closes out a run: the configuration /goal replaced comes back (if
-// any), the mission is left as given, and hints pointing at it are cleared.
+// endMission closes out a run, restoring any configuration /goal replaced.
 func (m *model) endMission(mission string, state setting.MissionState) {
 	if m.beforeGoal != nil {
 		m.env.AutoPilot = *m.beforeGoal
 		m.beforeGoal = nil
 	}
 	m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = mission, state
-	m.userInput.PromptSuggestion.Clear()
 	m.rebuildAutopilotJudge()
 }
 
@@ -737,9 +735,8 @@ func (m *model) pauseMission() {
 	}
 }
 
-// missionOfferVisible reports whether the idle composer offers to start (not
-// started) or resume (paused) the mission. It is drawn as ghost text and costs nothing,
-// so it shows whenever it applies rather than after a settle delay.
+// missionOfferVisible reports whether the idle composer offers to start a
+// ready mission or resume a paused one.
 func (m *model) missionOfferVisible() bool {
 	ar := m.env.AutoPilot
 	if ar.MissionState != "" && ar.MissionState != setting.MissionPaused {

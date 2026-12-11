@@ -274,6 +274,14 @@ func (m *model) showRecap(r recapReadyMsg) tea.Cmd {
 	return tea.Batch(m.CommitMessages()...)
 }
 
+// drivenMission is the live mission while AutoPilot drives, else "".
+func (m *model) drivenMission() string {
+	if !m.autopilotEngaged() {
+		return ""
+	}
+	return strings.TrimSpace(m.env.AutoPilot.ActiveMission())
+}
+
 // recapGoal is the first line of the mission AutoPilot drives; "" leaves the
 // goal to the model.
 func (m *model) recapGoal() string {

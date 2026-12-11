@@ -31,9 +31,8 @@ func TestAutopilotNarrowFrameDoesNotOverflowTerminal(t *testing.T) {
 	}
 }
 
-// The menu is one page: what always runs, then what runs only while it drives,
-// and the System row says outright that it is the (editable part of the)
-// system prompt.
+// The menu separates input suggestions from driving controls. The System row
+// labels the editable portion of the system prompt.
 func TestAutopilotMenuGroups(t *testing.T) {
 	p := NewAutopilotSelector()
 	p.Enter(120, 40)
@@ -42,7 +41,7 @@ func TestAutopilotMenuGroups(t *testing.T) {
 	if strings.Contains(rendered, "Recap") {
 		t.Error("Recap settings belong in /reflect, not Autopilot")
 	}
-	for _, want := range []string{"ALWAYS", "WHILE IT DRIVES", "shift+tab to drive", "(system prompt)", "Continue", "Load preset…"} {
+	for _, want := range []string{"OUTSIDE AUTOPILOT", "WHILE IT DRIVES", "shift+tab to drive", "(system prompt)", "Continue", "Load preset…"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("menu is missing %q", want)
 		}
