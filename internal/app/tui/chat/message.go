@@ -114,18 +114,12 @@ var (
 	agentLabelStyle = lipgloss.NewStyle().
 			Foreground(widgets.CurrentTheme.Success)
 
-	// Judge decision labels: green when the judge auto-approved a
-	// gray-zone tool call, amber when it escalated the call back to the user.
-	decisionApprovedStyle = lipgloss.NewStyle().
+	// Autopilot notes are green for actions it handled, amber for warnings
+	// and handbacks to the user.
+	autopilotActionStyle = lipgloss.NewStyle().
 				Foreground(widgets.CurrentTheme.Success)
-	decisionEscalatedStyle = lipgloss.NewStyle().
+	autopilotWarningStyle = lipgloss.NewStyle().
 				Foreground(widgets.CurrentTheme.Warning)
-
-	// The autopilot continuation header: green like an auto-approved decision —
-	// the copilot drove this turn forward — with a downward arrow that points at
-	// the "❭" line right below it.
-	autopilotStepStyle = lipgloss.NewStyle().
-				Foreground(widgets.CurrentTheme.Success)
 
 	trackerPendingStyle = lipgloss.NewStyle().
 				Foreground(widgets.CurrentTheme.Muted)
@@ -137,14 +131,14 @@ var (
 				Foreground(widgets.CurrentTheme.Primary)
 )
 
-// RenderAutopilotMark is the "⎿ autopilot · <note>" annotation a copilot-produced
-// turn wears — a continuation ("2/5") or a rewrite ("refined") — drawn tight
-// below its "❭" line: the trailer corner hangs the note under the instruction to
-// say the copilot, not the human, typed it (the same "⎿" trailer a tool result
-// hangs under the call it came from).
-func RenderAutopilotMark(note string) string {
-	return autopilotStepStyle.Render("  ⎿  autopilot") +
-		toolResultStyle.Render(" · "+note) + "\n"
+// RenderAutopilotNote is the shared chat annotation, without row indentation
+// or a trailing newline so it also fits a system notice.
+func RenderAutopilotNote(note string, warning bool) string {
+	style := autopilotActionStyle
+	if warning {
+		style = autopilotWarningStyle
+	}
+	return style.Render("↳  autopilot") + toolResultStyle.Render(" · "+note)
 }
 
 // RenderUserMessage renders a user message with prompt and optional images.
@@ -688,25 +682,20 @@ func RenderAgentNotice(content string, width int, colors map[string]int) string 
 	return widgets.TruncateText(line, max(1, width)) + "\n"
 }
 
-// renderDecision renders the judge outcome as a one-line annotation
-// between a tool call and its result: a "↳" arrow plus the decision — green
-// "auto-approved" when the judge let it through, amber "escalated" when it
-// handed the call back to the user — and the judge's (few-word) reason dimmed
-// after it. Returns "" when the call was not judged. The "  ↳" indent aligns the
-// arrow with the "⎿" result trailer on the line below.
-func renderDecision(v *core.JudgeDecision) string {
+// renderDecision attributes a permission decision to Autopilot. Compact
+// receipts can omit routine approval reasons, but escalations explain why.
+func renderDecision(v *core.JudgeDecision, showReason bool) string {
 	if v == nil {
 		return ""
 	}
-	label, style := "escalated", decisionEscalatedStyle
+	note := "escalated"
 	if v.Approved {
-		label, style = "auto-approved", decisionApprovedStyle
+		note = "approved"
 	}
-	line := style.Render("  ↳ " + label)
-	if v.Reason != "" {
-		line += toolResultStyle.Render(" · " + v.Reason)
+	if v.Reason != "" && (showReason || !v.Approved) {
+		note += " · " + v.Reason
 	}
-	return line + "\n"
+	return "  " + RenderAutopilotNote(note, !v.Approved) + "\n"
 }
 
 // ToolCallsParams holds the parameters for rendering tool calls.
@@ -817,8 +806,7 @@ type ToolResultData struct {
 	// Nested indicates this result is rendering immediately below its tool call.
 	// Nested results show a terminal state without repeating the tool name.
 	Nested bool
-	// Decision is the judge decision for this call (nil if it was not
-	// judged), drawn as a colored line between the call and its result.
+	// Decision is the judge decision for this call (nil if it was not judged).
 	Decision *core.JudgeDecision
 	// statusInHeading suppresses an already-rendered status, not result content.
 	statusInHeading bool
@@ -874,6 +862,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		if row, ok := settledToolHeading(tc, resultData, params.Width); ok {
 			sb.WriteString(row)
 			if tc.Name != tool.ToolEdit && tc.Name != tool.ToolWrite {
+				sb.WriteString(renderDecision(resultData.Decision, false))
 				return
 			}
 			resultData.statusInHeading = true
@@ -1035,7 +1024,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		resultData.Nested = true
 		// Decision sits between the call and its result, mirroring the
 		// order things happened: judged → ran → produced this output.
-		sb.WriteString(renderDecision(resultData.Decision))
+		sb.WriteString(renderDecision(resultData.Decision, true))
 		sb.WriteString(renderAgentLocalBody(resultNote, params.Width))
 		sb.WriteString(RenderToolResultInline(resultData, params.MDRenderer))
 	} else if tool.IsAgentToolName(tc.Name) && tc.Name != tool.ToolSendMessage { // a message runs no agent

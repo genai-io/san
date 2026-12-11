@@ -116,8 +116,7 @@ func (m *model) dispatchSubmissionScoped(raw string, completion *session.Complet
 		return cmd
 	}
 
-	// Capture the copilot's note now, before the flag resets, so the built
-	// message can wear its "⎿ autopilot · N/M" continuation annotation.
+	// Capture the continuation count for the transcript before resetting the flag.
 	autopilotNote := ""
 	if m.autopilotContinuing {
 		autopilotNote = m.continuationCount()

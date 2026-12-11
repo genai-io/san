@@ -580,7 +580,7 @@ func renderSkillResultInline(data ToolResultData) string {
 		}
 	}
 
-	result := fmt.Sprintf("Loaded: %s", skillName)
+	result := fmt.Sprintf("%s: %s", skillLoadStatus(data.Content), skillName)
 	if len(resources) > 0 {
 		result += fmt.Sprintf(" [%s]", strings.Join(resources, ", "))
 	}
@@ -911,11 +911,17 @@ func buildDoneStats(toolUses, tokens int, duration, model string) string {
 
 func parseSkillResultContent(content string) (skillName string, scriptCount, refCount int) {
 	skillName = "skill"
-	if idx := strings.Index(content, `<skill-invocation name="`); idx != -1 {
-		start := idx + len(`<skill-invocation name="`)
-		if end := strings.Index(content[start:], `"`); end != -1 {
-			skillName = content[start : start+end]
+	prefix := `<skill-invocation name="`
+	if strings.HasPrefix(content, reusedSkillPrefix) {
+		prefix = reusedSkillPrefix
+	}
+	if rest, ok := strings.CutPrefix(content, prefix); ok {
+		if name, _, ok := strings.Cut(rest, `"`); ok && name != "" {
+			skillName = name
 		}
+	}
+	if prefix == reusedSkillPrefix {
+		return skillName, 0, 0
 	}
 
 	if idx := strings.Index(content, "Available scripts"); idx != -1 {

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"go.uber.org/zap"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -207,50 +206,13 @@ func (m *model) autopilotEngaged() bool {
 	return m.env.SessionPermissions.CurrentMode() == setting.ModeAutoPilot
 }
 
-var (
-	autopilotHintMark = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Warning)
-	autopilotHintDim  = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
-	autopilotDoneMark = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Success)
-)
-
-// autopilotHint formats a plain amber "⏵ autopilot · <detail>" notice — the
-// neutral copilot mark (same brand as the mode indicator). Used for the one-off
-// "start failed" message; the handback / action / mission-done notices below
-// carry their own arrow + colour.
-func autopilotHint(detail string) string {
-	return autopilotHintMark.Render("⏵ autopilot") + autopilotHintDim.Render(" · "+detail)
-}
-
-// autopilotReturn formats the amber "↩ autopilot · <detail>" notice — the arrow
-// curves back to the human because control is going with it. Callers supply the
-// words so the line stays one clause long.
-func autopilotReturn(detail string) string {
-	return autopilotHintMark.Render("↩ autopilot") + autopilotHintDim.Render(" · "+detail)
-}
-
-// autopilotHandback is the notice shown when the copilot stops mid-mission
-// (needs a decision, or spent its continuation budget). A non-empty detail
-// (e.g. the decide error) rides dimmed after it.
+// autopilotHandback reports why the copilot gave control back to the user.
 func autopilotHandback(detail string) string {
-	if detail == "" {
-		return autopilotReturn("over to you")
+	note := "over to you"
+	if detail != "" {
+		note += " · " + detail
 	}
-	return autopilotReturn("over to you · " + detail)
-}
-
-// autopilotAction is the green notice for something the copilot handled itself
-// (answered a question for you) — green = it kept the session moving, matching
-// the ⎿ continuation mark and the auto-approved decision hint.
-func autopilotAction(detail string) string {
-	return autopilotDoneMark.Render("⏵ autopilot") + autopilotHintDim.Render(" · "+detail)
-}
-
-// autopilotMissionDone is the green notice shown when the copilot judges the
-// mission fully accomplished — a success terminal, distinct from the amber
-// handback. AutoPilot stays on (retireAutopilotMission drops to the passive
-// baseline), so the human keeps the auto-approve safety net.
-func autopilotMissionDone() string {
-	return autopilotDoneMark.Render("✓ autopilot") + autopilotHintDim.Render(" · mission complete")
+	return chat.RenderAutopilotNote(note, true)
 }
 
 // autopilotWithoutSessionFields returns the config with its per-session fields
@@ -587,7 +549,7 @@ func (m *model) handleAutopilotDecision(msg autopilotDecisionMsg) tea.Cmd {
 		}
 	}
 	if msg.err == nil && msg.done {
-		m.conv.AddNotice(autopilotMissionDone())
+		m.conv.AddNotice(chat.RenderAutopilotNote("mission complete", false))
 		m.finishMission()
 		return m.autopilotStandDown(msg.trigger)
 	}
@@ -603,7 +565,7 @@ func (m *model) handleAutopilotDecision(msg autopilotDecisionMsg) tea.Cmd {
 		// A kick that found nothing to open stays quiet — it never took the helm,
 		// so there is nothing to hand back — but a kick that *errored* says so.
 		if detail != "" {
-			m.conv.AddNotice(autopilotHint("start failed · " + detail))
+			m.conv.AddNotice(chat.RenderAutopilotNote("start failed · "+detail, true))
 		}
 		return nil
 	}
@@ -667,7 +629,7 @@ func (m *model) autopilotRecoverCmd(err error) tea.Cmd {
 	m.autopilotRecoveries++
 	delay := time.Duration(m.autopilotRecoveries) * autopilotRecoveryBackoff
 	failure := widgets.TruncateText(err.Error(), 200)
-	m.conv.AddNotice(autopilotHint(fmt.Sprintf("turn failed · retrying in %s", delay)))
+	m.conv.AddNotice(chat.RenderAutopilotNote(fmt.Sprintf("turn failed · retrying in %s", delay), true))
 	r := m.newAutopilotRequest()
 	return tea.Tick(delay, func(time.Time) tea.Msg { return autopilotRecoverMsg{failure: failure, request: r} })
 }
@@ -742,7 +704,7 @@ func (m *model) clearGoal() {
 		return
 	}
 	m.endMission("", "")
-	m.conv.AddNotice(autopilotReturn("goal cleared"))
+	m.conv.AddNotice(chat.RenderAutopilotNote("goal cleared", true))
 }
 
 // finishMission marks the mission done: it stays on record but is never driven
@@ -819,9 +781,9 @@ func (m *model) startMission() tea.Cmd {
 		return nil
 	}
 	if resuming {
-		m.conv.AddNotice(autopilotAction("mission resumed"))
+		m.conv.AddNotice(chat.RenderAutopilotNote("mission resumed", false))
 	} else {
-		m.conv.AddNotice(autopilotAction("mission started"))
+		m.conv.AddNotice(chat.RenderAutopilotNote("mission started", false))
 	}
 	return cmd
 }
@@ -1082,7 +1044,7 @@ func (m *model) handleAutopilotQuestion(msg autopilotQuestionMsg) tea.Cmd {
 		return nil
 	}
 	m.conv.Modal.Question.Hide()
-	m.conv.AddNotice(autopilotAction("answered for you"))
+	m.conv.AddNotice(chat.RenderAutopilotNote("answered for you", false))
 	return m.handleQuestionResponse(chat.QuestionResponseMsg{
 		Request:  msg.req,
 		Response: &tool.QuestionResponse{RequestID: msg.req.ID, Answers: msg.answers},

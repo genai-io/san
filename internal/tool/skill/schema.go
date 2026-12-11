@@ -6,11 +6,11 @@ import "github.com/genai-io/san/internal/core"
 func (t *SkillTool) Schema() core.ToolSchema {
 	return core.ToolSchema{
 		Name: "Skill",
-		Description: `Invoke a skill by exact name (no leading slash; plugin skills as "plugin:skill").
+		Description: `Load a skill's instructions by exact name from the skills directory.
 
-- Available skills are listed in <system-reminder> messages; only invoke one that appears there. A "/name" (slash command) in a user message refers to a skill — but not built-in CLI commands like /help or /clear.
-- When a skill matches the task, invoke it BEFORE generating any other response about the task, unless the user explicitly opts out.
-- Don't invoke a skill that is already running. If the user message carries a <command-name> tag, the skill body is already inlined — follow it instead of calling this tool again.`,
+When a skill applies, follow its instructions before acting unless the user explicitly opts out.
+Reuse the full instructions already in context. Call Skill only if they are missing,
+known to have changed, or the user asks to reload.`,
 		Definition: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

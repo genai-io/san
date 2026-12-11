@@ -12,10 +12,10 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
-// settledToolHeading folds compact results into their call header. Judged and
-// expanded calls retain the separate result so the evidence stays in order.
+// settledToolHeading folds compact results into their call header. Judged
+// calls keep separate results except for successful Skill receipts.
 func settledToolHeading(tc core.ToolCall, data ToolResultData, width int) (row string, ok bool) {
-	if data.Expanded || data.Decision != nil {
+	if data.Expanded || data.Decision != nil && (tc.Name != tool.ToolSkill || data.IsError) {
 		return "", false
 	}
 	switch tc.Name {
@@ -120,9 +120,10 @@ func hasCompactReceipt(name string) bool {
 	return false
 }
 
-// A redundant Skill call finds the skill already inlined and loads nothing.
+const reusedSkillPrefix = `<skill-already-loaded name="`
+
 func skillLoadStatus(content string) string {
-	if strings.HasPrefix(content, "<skill-already-loaded") {
+	if strings.HasPrefix(content, reusedSkillPrefix) {
 		return "Already loaded"
 	}
 	return "Loaded"

@@ -277,12 +277,6 @@ func renderMessageBody(p RenderContext, idx int, isStreaming bool) string {
 	}
 	var sb strings.Builder
 
-	// A copilot-produced turn (continuation or rewrite) wears a "⎿ autopilot ·
-	// <note>" annotation hugging its "❭" line from below (no blank between) so
-	// the trailer corner hangs it under the instruction; the normal blank line
-	// above still separates it from the turn before.
-	autopilotDriven := msg.Role == core.ChatUser && msg.ToolResult == nil && msg.AutopilotNote != ""
-
 	if msg.ToolResult == nil && !adjacentCompletionNotice(p, idx) {
 		sb.WriteString("\n")
 	}
@@ -323,8 +317,8 @@ func renderMessageBody(p RenderContext, idx int, isStreaming bool) string {
 			}
 		default:
 			sb.WriteString(RenderUserMessage(msg.Content, msg.DisplayContent, msg.Images, p.MDRenderer, p.Width))
-			if autopilotDriven {
-				sb.WriteString(RenderAutopilotMark(msg.AutopilotNote))
+			if msg.AutopilotNote != "" {
+				sb.WriteString("  " + RenderAutopilotNote(msg.AutopilotNote, false) + "\n")
 			}
 		}
 	case core.ChatNotice:

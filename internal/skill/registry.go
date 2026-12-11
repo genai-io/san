@@ -314,28 +314,31 @@ func (r *Registry) SkillInvocationPrompt(name string) string {
 		return ""
 	}
 
-	instructions := skill.Instructions()
+	return skill.InvocationPrompt()
+}
+
+// InvocationPrompt renders the skill's instructions and resource paths without arguments.
+func (s *Skill) InvocationPrompt() string {
+	instructions := s.Instructions()
 	if instructions == "" {
 		return ""
 	}
 
 	var sb strings.Builder
-	// Use FullName in the XML tag
-	fmt.Fprintf(&sb, "<skill-invocation name=\"%s\">\n", skill.FullName())
+	fmt.Fprintf(&sb, "<skill-invocation name=\"%s\">\n", s.FullName())
 
-	// Include script and reference paths so LLM knows correct locations
-	if skill.SkillDir != "" {
-		if len(skill.Scripts) > 0 {
+	if s.SkillDir != "" {
+		if len(s.Scripts) > 0 {
 			sb.WriteString("Available scripts (use Bash to execute):\n")
-			for _, script := range skill.Scripts {
-				fmt.Fprintf(&sb, "  - %s/scripts/%s\n", skill.SkillDir, script)
+			for _, script := range s.Scripts {
+				fmt.Fprintf(&sb, "  - %s/scripts/%s\n", s.SkillDir, script)
 			}
 			sb.WriteString("\n")
 		}
-		if len(skill.References) > 0 {
+		if len(s.References) > 0 {
 			sb.WriteString("Reference files (use Read when needed):\n")
-			for _, ref := range skill.References {
-				fmt.Fprintf(&sb, "  - %s/references/%s\n", skill.SkillDir, ref)
+			for _, ref := range s.References {
+				fmt.Fprintf(&sb, "  - %s/references/%s\n", s.SkillDir, ref)
 			}
 			sb.WriteString("\n")
 		}
