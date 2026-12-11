@@ -94,9 +94,9 @@ Edit/Write 结果保留完整的带行号内联 diff、语义背景，以及与 
 主动停止／强制终止的任务。
 
 Shell 审批有命令描述时直接用它做标题，实际命令仍显示在下方。
-审批在操作预览下方直接列出所有符合条件的选项：**Allow once**、**Deny**、
-**Allow [tool] for this session** 和 **Allow and save project rule**。较宽的授权
-在当前面板展示范围，按 `c` 确认，不进入子菜单。Tab 和 Shift-Tab 只移动焦点，
+审批在操作预览下方依次列出 **Allow once**、**Allow for session**、
+**Always allow (project)** 和 **Deny**，不适用的授权选项不显示。较宽的授权
+在当前面板展示确切范围，按 `c` 确认，不进入子菜单。Tab 和 Shift-Tab 只移动焦点，
 不会立即授权。Esc 取消待确认的授权；没有待确认项时则拒绝本次请求。
 Worker 审批保持 `OnceOnly`；持久授权以精确 `AllowRules` 写入
 `.san/settings.local.json`，不能隐式扩大信任范围。

@@ -124,9 +124,9 @@ Tools without a richer preview show their arguments. Routine `mode: … requires
 confirmation` reasons are omitted, while specific reasons stay. Only worker
 requests add a mode and cwd line, since a main-session request runs where the
 status bar says.
-Approvals show all eligible choices below the operation preview: **Allow once**,
-**Deny**, **Allow [tool] for this session**, and **Allow and save project rule**.
-Broader choices show their scope inline and require `c` to confirm without
+Approvals list **Allow once**, **Allow for session**, **Always allow (project)**,
+and **Deny** below the operation preview, omitting ineligible grants.
+Broader choices show their exact scope inline and require `c` to confirm without
 opening a submenu. Tab and Shift-Tab navigate without granting. Esc
 cancels an unconfirmed broader choice, or denies if none is pending. Worker
 approvals remain `OnceOnly`; persistent grants are exact `AllowRules` written to

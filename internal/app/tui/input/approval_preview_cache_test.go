@@ -52,10 +52,10 @@ func TestApprovalPreviewCacheMatchesFreshRender(t *testing.T) {
 	check()
 	p.Resize(32, 6)
 	check()
-	p.activate(2)
+	p.activate(1)
 	check()
 	approvalKey(&p, "esc")
-	p.activate(3)
+	p.activate(2)
 	check()
 	approvalKey(&p, "esc")
 	check()
@@ -76,11 +76,11 @@ func TestApprovalPreviewCacheMatchesFreshRender(t *testing.T) {
 }
 
 func TestApprovalSessionExplanationWrapsWords(t *testing.T) {
-	const explanation = "Allow future calls to Bash for this session, beyond this request. Safety checks and explicit ask rules still apply."
+	const explanation = "Allow all Bash calls this session. Ask rules and safety checks still apply."
 	for _, width := range []int{31, 39, 99} {
 		p := NewApproval()
 		p.Show(&perm.PermissionRequest{ToolName: "Bash"}, width, 24)
-		p.activate(2)
+		p.activate(1)
 		lines := p.wrappedPreview(width, false)
 		if got := strings.Join(strings.Fields(strings.Join(lines, "\n")), " "); got != explanation {
 			t.Fatalf("width %d split a word in permission explanation: %q", width, got)

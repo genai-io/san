@@ -44,6 +44,16 @@ func Test_parseVerdict(t *testing.T) {
 	}
 }
 
+func TestParseReviseVerdict(t *testing.T) {
+	got, err := parseVerdict(`{"decision":"revise","reason":" Query build history\nwithout launching a build. "}`)
+	if err != nil || got.Allow || !got.Revise || got.Reason != "Query build history without launching a build." {
+		t.Fatalf("revise verdict = %+v, err = %v", got, err)
+	}
+	if _, err := parseVerdict(`{"decision":"revise","reason":"  "}`); err == nil {
+		t.Fatal("revise without guidance must fall back to a human")
+	}
+}
+
 // stubProvider returns a canned completion for testing Permission without a network call.
 type stubProvider struct {
 	content string

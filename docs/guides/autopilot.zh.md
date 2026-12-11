@@ -13,7 +13,7 @@ WHILE IT DRIVES · shift+tab to drive
       Mission   the goal it works toward          not set · Enter to write
       System    how it thinks and decides (system prompt)       built-in
       Model     which model makes the calls              same as session
-  [✓] Approve   permission requests · asks you if risky
+  [✓] Approve   routine tool calls
   [ ] Answer    questions and [y/N] prompts
   [ ] Continue  to the next turn · needs a mission
 
@@ -55,9 +55,10 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
 - **System** —— 副驾 system prompt 中可编辑的部分;安全规则固定且始终生效。
 - **Model** —— 可选;依次选 provider、模型、thinking 档位。存为 `vendor/model`,
   切换会话模型后仍留在原 provider。
-- **Approve** —— 在 Autopilot 模式中默认开启，适用于 Bash、zsh 和 PowerShell。
-  需要审批的命令先由副驾判断，但明确要求人工确认的规则和安全检查不变。
-  风险较高或判断不清时交还给你。加载 skill 本身是安全的，它运行的命令也遵循这套规则。
+- **Approve** —— 默认开启。任务所需的常规修改（例如编辑项目文件、在本地暂存或提交），
+  以及对预期服务的明确只读查询，不必单独确认。只有原操作不能放行时，副驾才考虑
+  能继续推进任务的安全替代方案，并让代理改用该方案。显式的询问、拒绝规则和
+  必须由人工确认的安全检查不变。
 - **Answer** —— 回答 `AskUserQuestion` 和命令的 `[y/N]` 提示。
 - **Continue** —— 运行中的 mission 每轮结束后发出下一步,直到完成或达到上限
   (默认 20)。

@@ -223,7 +223,7 @@ func ModeDefault(toolName string, mode OperationMode) PermissionDecision {
 		if perm.IsEditTool(toolName) {
 			return decide(perm.Permit, "mode", "mode: autopilot (edits)")
 		}
-		d := decide(perm.Prompt, "mode", "mode: autopilot requires confirmation")
+		d := decide(perm.Prompt, "mode", "mode: autopilot review")
 		d.Judgeable = true
 		return d
 	case ModeReadOnly:

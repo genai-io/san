@@ -14,7 +14,7 @@ WHILE IT DRIVES · shift+tab to drive
       Mission   the goal it works toward          not set · Enter to write
       System    how it thinks and decides (system prompt)       built-in
       Model     which model makes the calls              same as session
-  [✓] Approve   permission requests · asks you if risky
+  [✓] Approve   routine tool calls
   [ ] Answer    questions and [y/N] prompts
   [ ] Continue  to the next turn · needs a mission
 
@@ -41,10 +41,12 @@ While it drives — these act only in Autopilot mode, and are drawn dim outside 
   rules are fixed and always apply.
 - **Model** — optional; pick provider, model, then thinking rung. Stored as
   `vendor/model`, so it keeps its provider when the session model changes.
-- **Approve** — on by default in Autopilot, including for Bash, zsh, and
-  PowerShell. Commands that need approval go to the judge first unless a rule
-  or safety check requires a human. Risky or unclear requests go back to you.
-  Loading a skill is safe; any shell commands it runs follow the same policy.
+- **Approve** — on by default. Routine changes needed for the task, such as
+  project edits and ordinary local Git operations, can proceed without a
+  separate prompt, as can clear read-only queries to the expected service.
+  If a call cannot be approved but a safer approach would still make progress,
+  the judge blocks the original call and suggests that approach to the agent.
+  Explicit ask and deny rules and human-only safety checks still apply.
 - **Answer** — answers `AskUserQuestion` and a command's `[y/N]` prompts.
 - **Continue** — after each turn of a running mission, sends the next step until
   it is done or the limit (default 20) is reached.

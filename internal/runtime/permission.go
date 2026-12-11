@@ -31,9 +31,11 @@ type PermDecisionResult struct {
 // PermDecisionFunc evaluates whether a tool call is allowed, denied, or needs prompting.
 type PermDecisionFunc func(name string, args map[string]any) PermDecisionResult
 
-// PermJudgeResult approves, escalates, or aborts on an accounting error.
+// PermJudgeResult approves, returns the call to the agent for revision, or
+// escalates (neither flag set). An accounting error aborts the call.
 type PermJudgeResult struct {
 	Allow  bool
+	Revise bool
 	Reason string
 	Err    error
 	Finish perm.RecordDecision
@@ -188,12 +190,15 @@ func (pg *PermissionGate) Resolve(ctx context.Context, name string, input map[st
 		decision.Description = decision.Reason
 	}
 
-	// Gray-zone review: offer a judgeable Prompt to the judge before the user.
-	// Allow short-circuits; anything else falls through to the human prompt.
+	// Let the judge approve or return a safer approach without prompting.
+	// Only judgeable calls reach this branch; a nondecision still asks the user.
 	if decision.Judgeable && pg.judgeFn != nil {
 		rv := pg.judgeFn(ctx, name, input, decision.Reason)
 		if rv.Err != nil {
 			return perm.Resolution{Err: rv.Err}
+		}
+		if rv.Revise {
+			return perm.Resolution{Decision: "deny", By: "judge", Reason: rv.Reason, Finish: rv.Finish}
 		}
 		if rv.Allow {
 			return perm.Resolution{Decision: "allow", By: "judge", Reason: rv.Reason, Finish: rv.Finish}

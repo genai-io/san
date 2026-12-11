@@ -89,13 +89,15 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	scope := r.Recording.Completion(session.PurposeJudge)
 	verdict, err := r.Judge(judgeCtx, judge.Request{ToolName: name, Args: args, Reason: reason,
 		CWD: r.CWD, Mission: r.Mission, UnderGit: r.UnderGit, Admission: scope.Admission()})
-	// A provider may return a verdict after cancellation; it must not create grants.
+	// A provider may return after cancellation; do not apply that verdict.
 	if err == nil {
 		err = judgeCtx.Err()
 	}
+	allow := err == nil && verdict.Allow && !verdict.Revise
+	revise := err == nil && verdict.Revise && !verdict.Allow
 	log.Logger().Debug("judge verdict", zap.String("tool", name),
-		zap.Bool("allow", err == nil && verdict.Allow), zap.String("reason", verdict.Reason), zap.Error(err))
-	if err != nil || !verdict.Allow {
+		zap.Bool("allow", allow), zap.Bool("revise", revise), zap.String("reason", verdict.Reason), zap.Error(err))
+	if !allow && !revise {
 		closeErr := scope.Close()
 		var admission *ai.AdmissionError
 		var recording *llm.RecordingError
@@ -108,6 +110,13 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 		}
 		observe(false, reason)
 		return PermJudgeResult{}
+	}
+	if revise {
+		result := PermJudgeResult{Revise: true, Reason: "autopilot: revise this call — " + verdict.Reason}
+		if scope != nil {
+			result.Finish = scope.FinishPermission
+		}
+		return result
 	}
 	approve := func() {
 		for _, rule := range setting.ExactAllowRules(name, args) {

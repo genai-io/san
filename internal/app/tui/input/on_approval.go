@@ -170,9 +170,9 @@ func (p *ApprovalModel) handleKeypress(msg tea.KeyMsg) (tea.Cmd, *ApprovalRespon
 	case "down", "ctrl+n", "tab":
 		p.selectedIdx = min(len(p.rows)-1, p.selectedIdx+1)
 	case "esc", "ctrl+c", "n", "N":
-		return p.respond(p.rows[1])
+		return p.activate(len(p.rows) - 1)
 	case "y", "Y":
-		return p.respond(p.rows[0])
+		return p.activate(0)
 	case "enter", "space", " ":
 		return p.activate(p.selectedIdx)
 	default:
@@ -259,9 +259,9 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 	if p.pending != nil {
 		var scope string
 		if p.pending.Persist {
-			scope = "Save exact allow rules: " + p.pending.Hint + "\nProject-local .san/settings.local.json"
+			scope = "Always allow: " + p.pending.Scope + "\nThis project only · .san/settings.local.json"
 		} else {
-			scope = "Allow future calls to " + widgets.ToolDisplayName(p.request.ToolName) + " for this session, beyond this request. Safety checks and explicit ask rules still apply."
+			scope = "Allow all " + p.pending.Scope + " calls this session.\nAsk rules and safety checks still apply."
 		}
 		preview = chat.WrapProse(scope, width) + "\n\n" + preview
 	}
@@ -309,9 +309,6 @@ func (p *ApprovalModel) renderInline() string {
 		out = append(out, "")
 	}
 	out = append(out, p.renderChoices(w)...)
-	if budget > len(lines)+1 {
-		out = append(out, "")
-	}
 	if p.pending != nil && budget == 0 {
 		hint := widgets.HintLine("  Resize to review scope", "Esc cancel")
 		return strings.Join(append(out, widgets.TruncateText(hint, w)), "\n")
@@ -320,18 +317,6 @@ func (p *ApprovalModel) renderInline() string {
 }
 
 func (p *ApprovalModel) renderChoices(w int) []string {
-	const prefixWidth = 5 // cursor and "1. "
-	labelWidth := 0
-	labels := make([]string, len(p.rows))
-	for i, row := range p.rows {
-		label := row.Label
-		if row.AllowAll && prefixWidth+ansi.StringWidth(label) > w {
-			label = "Allow tool for this session"
-		}
-		labels[i] = label
-		labelWidth = max(labelWidth, ansi.StringWidth(label))
-	}
-	detailWidth := w - prefixWidth - labelWidth - 2
 	menu := make([]string, 0, len(p.rows))
 	for i, row := range p.rows {
 		selected := i == p.selectedIdx
@@ -339,18 +324,14 @@ func (p *ApprovalModel) renderChoices(w int) []string {
 		if selected {
 			style = approvalSelectedStyle()
 		}
-		label := labels[i]
-		line := widgets.Cursor(selected) + style.Render(fmt.Sprintf("%d. %s", i+1, label))
-		if row.Hint != "" && detailWidth >= 12 {
-			line += strings.Repeat(" ", labelWidth-ansi.StringWidth(label)+2) + widgets.DimStyle().Render(widgets.TruncateText(row.Hint, detailWidth))
-		}
+		line := widgets.Cursor(selected) + style.Render(fmt.Sprintf("%d. %s", i+1, row.Label))
 		menu = append(menu, widgets.TruncateText(line, w))
 	}
 	return menu
 }
 
 func (p *ApprovalModel) renderApprovalHint(w int, scrollable bool) string {
-	hints := []string{"↑/↓ move · Enter select · y allow once · Esc deny", "Enter select · Esc deny", "Enter · Esc deny"}
+	hints := []string{"↑/↓ move · Enter select · Esc deny", "Enter select · Esc deny", "Enter · Esc deny"}
 	if p.pending != nil {
 		hints = []string{"c confirm · Esc cancel", "c confirm · Esc"}
 	}
@@ -482,26 +463,23 @@ func renderApprovalArguments(req *perm.PermissionRequest, width int) string {
 // beyond this request.
 type approvalOption struct {
 	Label    string
-	Hint     string
+	Scope    string
 	Approved bool
 	AllowAll bool
 	Persist  bool
 }
 
 // buildApprovalOptionRows lists eligible outcomes in display and shortcut order.
+// Allow once and Deny bookend the optional grants for the y and Esc shortcuts.
 func buildApprovalOptionRows(req *perm.PermissionRequest) []approvalOption {
-	rows := []approvalOption{{Label: "Allow once", Approved: true}, {Label: "Deny"}}
+	rows := []approvalOption{{Label: "Allow once", Approved: true}}
 	if req != nil && !req.OnceOnly {
-		rows = append(rows, approvalOption{Label: "Allow " + widgets.ToolDisplayName(req.ToolName) + " for this session", Approved: true, AllowAll: true})
+		rows = append(rows, approvalOption{Label: "Allow for session", Scope: widgets.ToolDisplayName(req.ToolName), Approved: true, AllowAll: true})
 		if len(req.AllowRules) > 0 {
-			label := "Allow and save project rule"
-			if len(req.AllowRules) > 1 {
-				label += "s"
-			}
-			rows = append(rows, approvalOption{Label: label, Hint: strings.Join(req.AllowRules, ", "), Approved: true, Persist: true})
+			rows = append(rows, approvalOption{Label: "Always allow (project)", Scope: strings.Join(req.AllowRules, ", "), Approved: true, Persist: true})
 		}
 	}
-	return rows
+	return append(rows, approvalOption{Label: "Deny"})
 }
 
 // BuildApprovalOptions returns eligible outcome labels and scopes for tracing.
@@ -510,8 +488,8 @@ func BuildApprovalOptions(req *perm.PermissionRequest) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.Label
-		if r.Hint != "" {
-			out[i] += " · " + r.Hint
+		if r.Scope != "" {
+			out[i] += " · " + r.Scope
 		}
 	}
 	return out

@@ -329,7 +329,7 @@ func (p *AutopilotSelector) rows() []apRow {
 			act: (*AutopilotSelector).openSystemPrompt},
 		{kind: apRowEntry, label: "Model", desc: "which model makes the calls", value: modelValue(s), idle: !p.driving,
 			act: (*AutopilotSelector).beginModelPick},
-		{kind: apRowToggle, label: "Approve", desc: "permission requests · asks you if risky", on: s.Steers.PermissionOn(), idle: !p.driving,
+		{kind: apRowToggle, label: "Approve", desc: "routine tool calls", on: s.Steers.PermissionOn(), idle: !p.driving,
 			act: func(p *AutopilotSelector) { flip(&p.snap.Steers.Permission, p.snap.Steers.PermissionOn()) }},
 		{kind: apRowToggle, label: "Answer", desc: "questions and [y/N] prompts", on: answerOn(s), idle: !p.driving,
 			act: func(p *AutopilotSelector) {
