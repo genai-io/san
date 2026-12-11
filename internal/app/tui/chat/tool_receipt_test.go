@@ -67,6 +67,32 @@ func TestSkillCompactReceipt(t *testing.T) {
 	}
 }
 
+func TestSkillAutoApprovedReceipt(t *testing.T) {
+	call := core.ToolCall{ID: "skill", Name: tool.ToolSkill, Input: `{"skill":"benchmark-review"}`}
+	for _, tc := range []struct{ status, content string }{
+		{"Loaded", `<skill-invocation name="benchmark-review">` + "\nCompare published results.\n</skill-invocation>"},
+		{"Already loaded", `<skill-already-loaded name="benchmark-review">` + "\nFollow those instructions directly.\n</skill-already-loaded>"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			data := ToolResultData{ToolName: call.Name, Content: tc.content,
+				Decision: &core.JudgeDecision{Approved: true, Reason: "only reads instructions"}}
+			p := ToolCallsParams{Width: 80, ToolCalls: []core.ToolCall{call}, ResultMap: map[string]ToolResultData{call.ID: data}}
+			if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · auto-approved · "+tc.status+"\n" {
+				t.Fatalf("auto-approved load must fit on one line: %q", got)
+			}
+			p.Width = 42
+			if got := ansi.Strip(RenderToolCalls(p)); got != "● Skill benchmark-review · "+tc.status+"\n" {
+				t.Fatalf("narrow receipt lost the load status or wrapped: %q", got)
+			}
+			data.Expanded = true
+			p.Width, p.ResultMap[call.ID] = 80, data
+			if got := ansi.Strip(RenderToolCalls(p)); !strings.Contains(got, "auto-approved · only reads instructions\n  ⎿  "+tc.status+": benchmark-review\n") {
+				t.Fatalf("expanded receipt lost the reason or actual load status: %q", got)
+			}
+		})
+	}
+}
+
 func TestBackgroundShellKeepsCommandWhenDescriptionIsLong(t *testing.T) {
 	call := core.ToolCall{ID: "launch", Name: tool.ToolBash, Input: `{"command":"pnpm test","description":"Run the full workspace suite with coverage enabled"}`}
 	data := ToolResultData{ToolName: call.Name, Details: toolresult.BashDetails{TaskID: "task-a12"}}

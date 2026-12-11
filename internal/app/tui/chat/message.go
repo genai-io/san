@@ -688,6 +688,8 @@ func RenderAgentNotice(content string, width int, colors map[string]int) string 
 	return widgets.TruncateText(line, max(1, width)) + "\n"
 }
 
+const autoApprovedLabel = "auto-approved"
+
 // renderDecision renders the judge outcome as a one-line annotation
 // between a tool call and its result: a "↳" arrow plus the decision — green
 // "auto-approved" when the judge let it through, amber "escalated" when it
@@ -700,7 +702,7 @@ func renderDecision(v *core.JudgeDecision) string {
 	}
 	label, style := "escalated", decisionEscalatedStyle
 	if v.Approved {
-		label, style = "auto-approved", decisionApprovedStyle
+		label, style = autoApprovedLabel, decisionApprovedStyle
 	}
 	line := style.Render("  ↳ " + label)
 	if v.Reason != "" {
