@@ -11,6 +11,7 @@ import (
 type PromptSuggestionMsg struct {
 	Text string
 	Err  error
+	ctx  context.Context
 }
 
 type PromptSuggestionState struct {
@@ -33,12 +34,13 @@ func (s *PromptSuggestionState) Start(predict func(context.Context) (string, err
 	s.cancel = cancel
 	return func() tea.Msg {
 		text, err := predict(ctx)
-		return PromptSuggestionMsg{Text: text, Err: err}
+		return PromptSuggestionMsg{Text: text, Err: err, ctx: ctx}
 	}
 }
 
 func HandlePromptSuggestion(state *Model, active bool, inputValue string, msg PromptSuggestionMsg) {
-	if msg.Err != nil {
+	// Clear can retire a result even after its command has returned.
+	if msg.Err != nil || (msg.ctx != nil && msg.ctx.Err() != nil) {
 		return
 	}
 	if inputValue != "" || active {

@@ -311,13 +311,15 @@ func (p *AutopilotSelector) rows() []apRow {
 	}
 
 	drivingHeader := apRow{kind: apRowSection, label: "While it drives"}
+	suggestDesc := "while you drive"
 	if !p.driving {
 		drivingHeader.desc = "shift+tab to drive"
+		suggestDesc = "your next input · Tab to accept"
 	}
 
 	return []apRow{
 		{kind: apRowSection, label: "Always"},
-		{kind: apRowToggle, label: "Suggest", desc: "your next input · Tab to accept", on: s.Steers.SuggestOn(),
+		{kind: apRowToggle, label: "Suggest", desc: suggestDesc, on: s.Steers.SuggestOn(),
 			act: func(p *AutopilotSelector) { flip(&p.snap.Steers.Suggest, p.snap.Steers.SuggestOn()) }},
 		{kind: apRowSpacer},
 		drivingHeader,

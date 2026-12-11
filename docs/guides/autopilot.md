@@ -25,10 +25,12 @@ WHILE IT DRIVES · shift+tab to drive
 `Enter` or `Space` edits or toggles a row, `←`/`→` adjusts Continue's limit,
 and `Esc` saves and closes. Saving never starts a run.
 
-**Suggest** works in every mode. It offers ghost-text next input after each
-turn, or proposes the next step when Autopilot drives a mission.
+**Suggest** is editable in every mode. It offers ghost-text next input after a
+turn outside Autopilot. When Autopilot is active, no suggestion request is sent
+and the panel says `while you drive`. Mission start and resume offers are
+unaffected.
 
-[Recap](../concepts/aside.md#recap) also works in every mode. Configure it in
+[Recap](../concepts/aside.md#recap) works in every mode. Configure it in
 `/reflect`; by default it requires 5 minutes away and 3 completed user turns
 since the last recap (or since session start before the first).
 

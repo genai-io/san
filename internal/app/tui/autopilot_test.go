@@ -16,6 +16,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime"
@@ -211,7 +212,6 @@ func TestGoalFinishRestoresTheConfigItFound(t *testing.T) {
 // user's settings, and the done mission stops steering decisions.
 func TestFinishMissionKeepsSwitches(t *testing.T) {
 	m := &model{autopilot: &atomic.Pointer[autopilotSnapshot]{}}
-	m.userInput.PromptSuggestion.Text = "stale mission hint"
 	suggestOn := true
 	m.env.AutoPilot = setting.AutoPilotSettings{
 		Mission: "ship it", MissionState: setting.MissionRunning,
@@ -225,9 +225,6 @@ func TestFinishMissionKeepsSwitches(t *testing.T) {
 	}
 	if ar.ActiveMission() != "" {
 		t.Error("a done mission still steers decisions")
-	}
-	if m.userInput.PromptSuggestion.Text != "" {
-		t.Error("finish left a stale mission suggestion on screen")
 	}
 }
 
@@ -332,83 +329,86 @@ func newSuggestionModel(t *testing.T, suggest bool, mode setting.OperationMode) 
 	return m
 }
 
-// The Suggest steer is the input hint's feature switch in every mode: when
-// explicitly off the hint never fires — including outside AutoPilot, where
-// generic prediction used to be unconditional.
-func TestPromptSuggestionGatedOnSuggestSteerInEveryMode(t *testing.T) {
-	if cmd := newSuggestionModel(t, false, setting.ModeNormal).startPromptSuggestion(); cmd != nil {
-		t.Error("suggest steer off: the hint still fired outside AutoPilot")
-	}
-	if cmd := newSuggestionModel(t, false, setting.ModeAutoPilot).startPromptSuggestion(); cmd != nil {
-		t.Error("suggest steer off: the hint still fired in AutoPilot mode")
-	}
-	if cmd := newSuggestionModel(t, true, setting.ModeNormal).startPromptSuggestion(); cmd == nil {
-		t.Error("suggest steer on: no hint outside AutoPilot")
-	}
-}
-
-func TestPromptSuggestionMissionVsGeneralInput(t *testing.T) {
-	const mission = "ship the test release"
+func TestPromptSuggestionGatedByModeAndSetting(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		mode        setting.OperationMode
-		wantMission bool
+		name    string
+		mode    setting.OperationMode
+		suggest bool
+		mission string
+		want    bool
 	}{
-		{"mission", setting.ModeAutoPilot, true},
-		{"general", setting.ModeNormal, false},
+		{name: "normal", mode: setting.ModeNormal, suggest: true, want: true},
+		{name: "disabled", mode: setting.ModeNormal},
+		{name: "accept edits", mode: setting.ModeAutoAccept, suggest: true, want: true},
+		{name: "autopilot without a mission", mode: setting.ModeAutoPilot, suggest: true},
+		{name: "autopilot with a mission", mode: setting.ModeAutoPilot, suggest: true, mission: "ship the release"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := newSuggestionModel(t, true, tc.mode)
-			m.env.AutoPilot.Mission = mission
-			m.env.AutoPilot.MissionState = setting.MissionRunning
-			cmd := m.startPromptSuggestion()
-			if cmd == nil {
-				t.Fatal("missing suggestion request")
+			m := newSuggestionModel(t, tc.suggest, tc.mode)
+			if tc.mission != "" {
+				m.env.AutoPilot.Mission = tc.mission
+				m.env.AutoPilot.MissionState = setting.MissionRunning
 			}
-			if msg := cmd().(input.PromptSuggestionMsg); msg.Err != nil {
-				t.Fatal(msg.Err)
-			}
-			var sent strings.Builder
-			for _, msg := range m.env.LLMProvider.(*autopilotStubProvider).lastOptions().Messages {
-				sent.WriteString(msg.Text())
-			}
-			text := sent.String()
-			if strings.Contains(text, "propose the SINGLE next instruction") != tc.wantMission || strings.Contains(text, mission) != tc.wantMission || strings.Contains(text, "predict what the user will type next") == tc.wantMission {
-				t.Errorf("unexpected suggestion input: %q", text)
+			if got := m.startPromptSuggestion() != nil; got != tc.want {
+				t.Errorf("suggestion scheduled = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-// Shift+Tab can now land on AutoPilot mid-turn. The opening proposal is ghost
-// text for a textarea the user cannot type into yet, so it must not cost an LLM
-// call — OnTurnEnd re-arms the hint once the turn is over.
-func TestAutopilotModeSettledSkipsSuggestionMidTurn(t *testing.T) {
-	m := newSuggestionModel(t, true, setting.ModeAutoPilot)
+func TestEnteringAutopilotRetiresPromptSuggestion(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := newSuggestionModel(t, true, setting.ModeAutoAccept)
+	m.env.CWD = t.TempDir()
+	m.features.Hook = hook.NewEngine(setting.NewData(), "", m.env.CWD, "")
+	m.userInput = input.New("", 80, nil, input.SelectorBindings{})
 
-	if cmd := m.handleAutopilotModeSettled(); cmd == nil {
-		t.Fatal("settling on AutoPilot while idle did not start the proposal")
+	var requestCtx context.Context
+	pending := m.userInput.PromptSuggestion.Start(func(ctx context.Context) (string, error) {
+		requestCtx = ctx
+		return "run the tests", nil
+	})()
+	m.userInput.PromptSuggestion.Text = "stale hint"
+	m.suggestOwed = true
+
+	shiftTab := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	if cmd, ok := m.handleTextareaShortcut(shiftTab); !ok || cmd != nil || !m.autopilotEngaged() {
+		t.Fatal("Shift+Tab should enter AutoPilot without scheduling an opening suggestion")
+	}
+	if requestCtx.Err() != context.Canceled || m.userInput.PromptSuggestion.Text != "" || m.suggestOwed {
+		t.Fatal("entering AutoPilot did not clear, cancel, and discard deferred suggestions")
+	}
+	m.dispatch(input.PromptSuggestionMsg{Text: "run the tests"})
+	if m.userInput.PromptSuggestion.Text != "" {
+		t.Fatal("AutoPilot displayed a suggestion result")
 	}
 
-	m.conv.Stream.Active = true
-	if cmd := m.handleAutopilotModeSettled(); cmd != nil {
-		t.Fatal("settling on AutoPilot mid-turn started the proposal anyway")
+	m.handleTextareaShortcut(shiftTab)
+	if m.autopilotEngaged() {
+		t.Fatal("Shift+Tab did not leave AutoPilot")
+	}
+	m.dispatch(pending)
+	if m.userInput.PromptSuggestion.Text != "" {
+		t.Fatal("a retired suggestion reappeared after leaving AutoPilot")
+	}
+	if cmd := m.startPromptSuggestion(); cmd == nil {
+		t.Fatal("leaving AutoPilot did not restore suggestions")
 	}
 }
 
-// A ready mission shows a start offer in the idle composer instead of a
-// proposal; typing steps it aside and esc dismisses it.
+// Start and resume offers are separate from input predictions.
 func TestMissionOfferInComposer(t *testing.T) {
 	m := newSuggestionModel(t, true, setting.ModeAutoPilot)
 	m.userInput = input.New("", 80, nil, input.SelectorBindings{})
 	m.env.AutoPilot.Mission = "ship the release"
 	m.env.AutoPilot.MissionState = "" // not started
 
-	if !m.missionOfferVisible() {
+	if !strings.Contains(m.renderInputView(), "Start the mission?") {
 		t.Fatal("a ready mission did not offer to start")
 	}
-	if cmd := m.handleAutopilotModeSettled(); cmd != nil {
-		t.Fatal("settling fetched a proposal while the start offer owns the composer")
+	m.env.AutoPilot.MissionState = setting.MissionPaused
+	if !strings.Contains(m.renderInputView(), "Resume the mission?") {
+		t.Fatal("a paused mission did not offer to resume")
 	}
 
 	m.userInput.Textarea.SetValue("run the tests first")
