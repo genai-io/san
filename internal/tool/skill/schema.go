@@ -8,7 +8,7 @@ func (t *SkillTool) Schema() core.ToolSchema {
 		Name: "Skill",
 		Description: `Load a skill's instructions by exact name from the skills directory.
 
-When a skill applies and the user hasn't opted out, follow its instructions before acting.
+When a skill applies, follow its instructions before acting unless the user explicitly opts out.
 Reuse the full instructions already in context. Call Skill only if they are missing,
 known to have changed, or the user asks to reload.`,
 		Definition: map[string]any{
