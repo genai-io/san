@@ -7,7 +7,7 @@ something needs you. Configure it with `/autopilot`, engage it with `shift+tab`
 ## The panel
 
 ```
-OUTSIDE AUTOPILOT
+ALWAYS
 ▸ [✓] Suggest   your next input · Tab to accept
 
 WHILE IT DRIVES · shift+tab to drive
@@ -25,9 +25,9 @@ WHILE IT DRIVES · shift+tab to drive
 `Enter` or `Space` edits or toggles a row, `←`/`→` adjusts Continue's limit,
 and `Esc` saves and closes. Saving never starts a run.
 
-**Suggest** offers ghost-text next input after a turn outside Autopilot mode.
-Entering Autopilot skips the suggestion request without changing your setting.
-Mission start and resume offers are unaffected.
+**Suggest** is editable in every mode. It offers ghost-text next input after a
+turn outside Autopilot. When Autopilot is active, no suggestion request is sent
+and the panel says `paused in Autopilot`. Mission start and resume offers are unaffected.
 
 [Recap](../concepts/aside.md#recap) works in every mode. Configure it in
 `/reflect`; by default it requires 5 minutes away and 3 completed user turns

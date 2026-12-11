@@ -280,7 +280,7 @@ type apRow struct {
 	value    string                               // apRowEntry: right-aligned current value
 	on       bool                                 // apRowToggle: checked
 	disabled bool                                 // drawn dim; act explains why instead
-	idle     bool                                 // inactive in this mode; dim but still editable
+	idle     bool                                 // drawn dim but still editable: takes effect once driving
 	act      func(*AutopilotSelector)             // enter/space
 	adjust   func(p *AutopilotSelector, step int) // ←/→, when the row has a value to step
 }
@@ -311,13 +311,15 @@ func (p *AutopilotSelector) rows() []apRow {
 	}
 
 	drivingHeader := apRow{kind: apRowSection, label: "While it drives"}
+	suggestDesc := "paused in Autopilot"
 	if !p.driving {
 		drivingHeader.desc = "shift+tab to drive"
+		suggestDesc = "your next input · Tab to accept"
 	}
 
 	return []apRow{
-		{kind: apRowSection, label: "Outside Autopilot"},
-		{kind: apRowToggle, label: "Suggest", desc: "your next input · Tab to accept", on: s.Steers.SuggestOn(), idle: p.driving,
+		{kind: apRowSection, label: "Always"},
+		{kind: apRowToggle, label: "Suggest", desc: suggestDesc, on: s.Steers.SuggestOn(),
 			act: func(p *AutopilotSelector) { flip(&p.snap.Steers.Suggest, p.snap.Steers.SuggestOn()) }},
 		{kind: apRowSpacer},
 		drivingHeader,

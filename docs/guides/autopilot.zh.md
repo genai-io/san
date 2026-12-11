@@ -6,7 +6,7 @@
 ## 面板
 
 ```
-OUTSIDE AUTOPILOT
+ALWAYS
 ▸ [✓] Suggest   your next input · Tab to accept
 
 WHILE IT DRIVES · shift+tab to drive
@@ -24,8 +24,8 @@ WHILE IT DRIVES · shift+tab to drive
 `enter` 或 `space` 编辑或切换，`←`/`→` 调整 Continue 的上限，
 `esc` 保存并关闭。保存不会启动任务。
 
-**Suggest** 只在 Autopilot 以外的模式下生效，轮次结束后可在输入框里用灰字建议下一条输入。
-进入 Autopilot 会跳过建议请求，但不会改变设置，也不影响任务的开始或继续提示。
+**Suggest** 开关在任何模式下都可编辑，但只有在 Autopilot 以外的模式下才会生成输入框灰字。
+在 Autopilot 模式下不发送建议请求，面板显示 `paused in Autopilot`。任务的开始或继续提示不受影响。
 
 ### Recap
 
