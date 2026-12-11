@@ -23,11 +23,22 @@ func TestAutopilotResizeKeepsFrameWithinTerminal(t *testing.T) {
 }
 
 func TestAutopilotNarrowFrameDoesNotOverflowTerminal(t *testing.T) {
-	p := NewAutopilotSelector()
-	p.Enter(60, 28)
-
-	if got := lipgloss.Width(p.Render()); got != 60 {
-		t.Fatalf("rendered width = %d, want 60", got)
+	labels := []string{"Review tool calls", "Shell prompts", "Answer agent questions", "Advance mission"}
+	for _, width := range []int{48, 60, 68, 120} {
+		p := NewAutopilotSelector()
+		p.Enter(width, 28)
+		rendered := p.Render()
+		if got := lipgloss.Width(rendered); got != width {
+			t.Errorf("rendered width = %d, want %d", got, width)
+		}
+		rest := rendered
+		for _, label := range labels {
+			var found bool
+			_, rest, found = strings.Cut(rest, label)
+			if !found {
+				t.Fatalf("width %d: missing or out-of-order label %q", width, label)
+			}
+		}
 	}
 }
 
@@ -55,7 +66,7 @@ func TestAutopilotMenuGroups(t *testing.T) {
 	if strings.Contains(rendered, "Recap") {
 		t.Error("Recap settings belong in /reflect, not Autopilot")
 	}
-	for _, want := range []string{"ALWAYS", "your next input · Tab to accept", "WHILE IT DRIVES", "shift+tab to drive", "(system prompt)", "Continue", "Load preset…"} {
+	for _, want := range []string{"ALWAYS", "your next input · Tab to accept", "WHILE IT DRIVES", "shift+tab to drive", "(system prompt)", "Advance mission", "Load preset…"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("menu is missing %q", want)
 		}

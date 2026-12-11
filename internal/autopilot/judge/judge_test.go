@@ -82,48 +82,48 @@ func (s *stubProvider) lastSystem() string {
 func (s *stubProvider) ListModels(_ context.Context) ([]llm.ModelInfo, error) { return nil, nil }
 func (s *stubProvider) Name() string                                          { return "stub" }
 
-func Test_Permission(t *testing.T) {
+func TestReviewToolCall(t *testing.T) {
 	req := Request{ToolName: "Bash", Args: map[string]any{"command": "go test ./..."}, CWD: "/repo"}
 
 	t.Run("allow", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"decision":"allow","reason":"runs tests"}`}, "model")
-		v, err := r.Permission(context.Background(), req)
+		v, err := r.ReviewToolCall(context.Background(), req)
 		if err != nil || !v.Allow {
-			t.Fatalf("Permission() = %+v, err=%v; want Allow", v, err)
+			t.Fatalf("ReviewToolCall() = %+v, err=%v; want Allow", v, err)
 		}
 	})
 
 	t.Run("escalate", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"decision":"escalate","reason":"risky"}`}, "model")
-		v, err := r.Permission(context.Background(), req)
+		v, err := r.ReviewToolCall(context.Background(), req)
 		if err != nil || v.Allow {
-			t.Fatalf("Permission() = %+v, err=%v; want escalate", v, err)
+			t.Fatalf("ReviewToolCall() = %+v, err=%v; want escalate", v, err)
 		}
 	})
 
 	t.Run("provider error fails closed", func(t *testing.T) {
 		r := New(&stubProvider{err: errors.New("timeout")}, "model")
-		if _, err := r.Permission(context.Background(), req); err == nil {
-			t.Fatal("Permission() err = nil, want error so caller escalates")
+		if _, err := r.ReviewToolCall(context.Background(), req); err == nil {
+			t.Fatal("ReviewToolCall() err = nil, want error so caller escalates")
 		}
 	})
 
 	t.Run("garbage response errors", func(t *testing.T) {
 		r := New(&stubProvider{content: "no verdict here"}, "model")
-		if _, err := r.Permission(context.Background(), req); err == nil {
-			t.Fatal("Permission() err = nil, want error")
+		if _, err := r.ReviewToolCall(context.Background(), req); err == nil {
+			t.Fatal("ReviewToolCall() err = nil, want error")
 		}
 	})
 
 	t.Run("nil provider errors", func(t *testing.T) {
 		r := New(nil, "model")
-		if _, err := r.Permission(context.Background(), req); err == nil {
-			t.Fatal("Permission() err = nil, want error")
+		if _, err := r.ReviewToolCall(context.Background(), req); err == nil {
+			t.Fatal("ReviewToolCall() err = nil, want error")
 		}
 	})
 }
 
-func Test_parseBashPromptReply(t *testing.T) {
+func Test_parseProcessReply(t *testing.T) {
 	tests := []struct {
 		name       string
 		content    string
@@ -142,36 +142,36 @@ func Test_parseBashPromptReply(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseBashPromptReply(tt.content)
+			got, err := parseProcessReply(tt.content)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("parseBashPromptReply(%q) err=%v, wantErr=%v", tt.content, err, tt.wantErr)
+				t.Fatalf("parseProcessReply(%q) err=%v, wantErr=%v", tt.content, err, tt.wantErr)
 			}
 			if err == nil && (got.Answer != tt.wantAnswer || got.Input != tt.wantInput) {
-				t.Errorf("parseBashPromptReply(%q) = %+v, want answer=%v input=%q", tt.content, got, tt.wantAnswer, tt.wantInput)
+				t.Errorf("parseProcessReply(%q) = %+v, want answer=%v input=%q", tt.content, got, tt.wantAnswer, tt.wantInput)
 			}
 		})
 	}
 }
 
-func Test_BashPrompt(t *testing.T) {
+func Test_ReplyToProcess(t *testing.T) {
 	t.Run("answer", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"action":"answer","input":"y"}`}, "model")
-		got, err := r.BashPrompt(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
+		got, err := r.ReplyToProcess(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
 		if err != nil || !got.Answer || got.Input != "y" {
-			t.Fatalf("BashPrompt() = %+v, err=%v; want answer y", got, err)
+			t.Fatalf("ReplyToProcess() = %+v, err=%v; want answer y", got, err)
 		}
 	})
 	t.Run("skip", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"action":"skip"}`}, "model")
-		got, err := r.BashPrompt(context.Background(), "", "cmd", "Overwrite? [y/N]", nil)
+		got, err := r.ReplyToProcess(context.Background(), "", "cmd", "Overwrite? [y/N]", nil)
 		if err != nil || got.Answer {
-			t.Fatalf("BashPrompt() = %+v, err=%v; want skip", got, err)
+			t.Fatalf("ReplyToProcess() = %+v, err=%v; want skip", got, err)
 		}
 	})
 	t.Run("provider error", func(t *testing.T) {
 		r := New(&stubProvider{err: errors.New("boom")}, "model")
-		if _, err := r.BashPrompt(context.Background(), "", "cmd", "prompt", nil); err == nil {
-			t.Fatal("BashPrompt() err = nil, want error so caller skips")
+		if _, err := r.ReplyToProcess(context.Background(), "", "cmd", "prompt", nil); err == nil {
+			t.Fatal("ReplyToProcess() err = nil, want error so caller skips")
 		}
 	})
 }
@@ -182,19 +182,19 @@ func Test_MissionThreadedIntoRenders(t *testing.T) {
 	if !strings.Contains(perm, mission) {
 		t.Errorf("renderPermission dropped the mission:\n%s", perm)
 	}
-	bash := renderBashPrompt(mission, "git push", "Continue? [Y/n]")
+	bash := renderProcessPrompt(mission, "git push", "Continue? [Y/n]")
 	if !strings.Contains(bash, mission) {
-		t.Errorf("renderBashPrompt dropped the mission:\n%s", bash)
+		t.Errorf("renderProcessPrompt dropped the mission:\n%s", bash)
 	}
 	// No mission → no mission line, so an unset mission never adds noise.
-	if got := renderBashPrompt("", "git push", "Continue? [Y/n]"); strings.Contains(got, "Session mission") {
-		t.Errorf("renderBashPrompt added a mission line for an empty mission:\n%s", got)
+	if got := renderProcessPrompt("", "git push", "Continue? [Y/n]"); strings.Contains(got, "Session mission") {
+		t.Errorf("renderProcessPrompt added a mission line for an empty mission:\n%s", got)
 	}
 }
 
 // The judge is told whether the working tree is under git — its recoverability
 // evidence — and the rubric that reads it travels with the task.
-func Test_GitEvidenceThreadedIntoPermission(t *testing.T) {
+func Test_GitEvidenceThreadedIntoReviewToolCall(t *testing.T) {
 	under := renderPermission(Request{ToolName: "Write", Args: map[string]any{"file_path": "main.go"}, UnderGit: true})
 	if !strings.Contains(under, `"workingDirectoryUnderGit": true`) {
 		t.Errorf("renderPermission dropped the git evidence:\n%s", under)
@@ -207,7 +207,7 @@ func Test_GitEvidenceThreadedIntoPermission(t *testing.T) {
 	}
 }
 
-func TestGitPushEvidenceInPermission(t *testing.T) {
+func TestGitPushEvidenceInReviewToolCall(t *testing.T) {
 	push := &GitPushTarget{Remote: "origin", Repository: "example.test/team/fork", Branch: "feat/preview"}
 	active := renderPermission(Request{ToolName: "Bash", GitPush: push})
 	for _, want := range []string{`"gitPushTarget": {`, `"repository": "example.test/team/fork"`, `"branch": "feat/preview"`} {
@@ -230,7 +230,7 @@ func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 	req := Request{ToolName: "Bash", Args: map[string]any{"command": "date"}}
 
 	// The built-in system prompt is used until overridden.
-	_, _ = r.Permission(context.Background(), req)
+	_, _ = r.ReviewToolCall(context.Background(), req)
 	if s.lastSystem() != ComposeSystemPrompt(defaultSystemSteering) {
 		t.Errorf("Permission used %q, want the built-in system prompt", s.lastSystem())
 	}
@@ -238,7 +238,7 @@ func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 	// A custom steering prompt is wrapped in the immutable policy rather than
 	// replacing the safety and trust-boundary contract.
 	r.SetSteeringInstructions("MY CUSTOM SYSTEM PROMPT")
-	_, _ = r.Permission(context.Background(), req)
+	_, _ = r.ReviewToolCall(context.Background(), req)
 	wantCustom := ComposeSystemPrompt("MY CUSTOM SYSTEM PROMPT")
 	if s.lastSystem() != wantCustom {
 		t.Errorf("Permission used %q, want guarded custom prompt %q", s.lastSystem(), wantCustom)
@@ -249,7 +249,7 @@ func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 
 	// BashPrompt shares the same customizable steering instructions — only the per-call
 	// task differs, and that rides in the user message.
-	_, _ = r.BashPrompt(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
+	_, _ = r.ReplyToProcess(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
 	if s.lastSystem() != wantCustom {
 		t.Errorf("BashPrompt used %q, want the shared custom system prompt", s.lastSystem())
 	}
@@ -301,7 +301,7 @@ func Test_RenderedInputsUseJSONDataEnvelope(t *testing.T) {
 		t.Fatalf("permission mission round trip = %q, want %q", decoded.Mission, mission)
 	}
 
-	bash := renderBashPrompt(mission, "go test ./...", "Continue? [Y/n]")
+	bash := renderProcessPrompt(mission, "go test ./...", "Continue? [Y/n]")
 	if !strings.HasPrefix(bash, prefix+"{") {
 		t.Fatalf("bash payload is not a JSON data envelope:\n%s", bash)
 	}
@@ -312,7 +312,7 @@ func Test_ThinkingEffortLiftsVerdictCap(t *testing.T) {
 	sp := &stubProvider{content: `{"decision":"allow","reason":"read-only"}`}
 	r := New(sp, "model")
 
-	if _, err := r.Permission(context.Background(), req); err != nil {
+	if _, err := r.ReviewToolCall(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 	if got := sp.driver.Last(); got.MaxTokens != maxVerdictTokens || got.Effort != "" {
@@ -320,7 +320,7 @@ func Test_ThinkingEffortLiftsVerdictCap(t *testing.T) {
 	}
 
 	r.SetThinkingEffort("low")
-	if _, err := r.Permission(context.Background(), req); err != nil {
+	if _, err := r.ReviewToolCall(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 	if got := sp.driver.Last(); got.MaxTokens != 0 || got.Effort != "low" {

@@ -339,6 +339,8 @@ func (m *MemorySelector) cancelMemoryWithMsg() tea.Cmd {
 	}
 }
 
+const memoryLabelWidth = 8
+
 // Render draws the panel in the /autopilot card style: an INSTRUCTIONS
 // section for the AGENTS.md files the user writes, an AUTO MEMORY section for
 // the stores San writes.
@@ -359,7 +361,7 @@ func (m *MemorySelector) Render() string {
 		}
 		b.WriteString(m.renderRow(i, item, w) + "\n")
 		if i == m.selectedIdx && m.editingDir {
-			b.WriteString(strings.Repeat(" ", 2+apLabelWidth+2) + m.dirInput.View() + "\n")
+			b.WriteString(strings.Repeat(" ", 2+memoryLabelWidth+2) + m.dirInput.View() + "\n")
 		}
 	}
 	if m.err != nil {
@@ -388,7 +390,7 @@ func (m *MemorySelector) renderRow(i int, item memoryItem, width int) string {
 	if i == m.selectedIdx {
 		mark = widgets.Cursor(true)
 	}
-	label := mark + apLabelStyle.Render(apPad(item.Label, apLabelWidth))
+	label := mark + apLabelStyle.Render(apPad(item.Label, memoryLabelWidth))
 	valueStyle := apLabelStyle
 	if !item.Exists || (item.isAuto() && !m.settings.AutoMemory()) {
 		valueStyle = apSummaryStyle

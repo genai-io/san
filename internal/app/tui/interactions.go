@@ -157,7 +157,7 @@ func (m *model) showActiveUserPrompt() tea.Cmd {
 		// Worker questions require the human; the parent's copilot cannot grant
 		// or invent answers in a different worker's policy scope.
 		if req.Source.AgentID == "" {
-			return m.autopilotAnswerQuestionCmd(req.Question.Request)
+			return m.answerAgentQuestionCmd(req.Question.Request)
 		}
 	case req.Secret != nil:
 		m.userInput.Secret.ShowRequest(req.Secret.Prompt, m.env.Width, req.ID)

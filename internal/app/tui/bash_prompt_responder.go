@@ -31,8 +31,8 @@ func (r bashPromptResponder) RequestAnswer(ctx context.Context, command, prompt 
 		return "", false
 	}
 	scope := r.recording.Completion(session.PurposeAutopilot)
-	reply, err := aside.Decide(ctx, scope, func(ctx context.Context, admission llm.CompletionAdmission) (judge.BashPromptReply, error) {
-		return rt.judge.BashPrompt(ctx, rt.cfg.ActiveMission(), command, prompt, admission)
+	reply, err := aside.Decide(ctx, scope, func(ctx context.Context, admission llm.CompletionAdmission) (judge.ProcessReply, error) {
+		return rt.judge.ReplyToProcess(ctx, rt.cfg.ActiveMission(), command, prompt, admission)
 	})
 	var recordErr *llm.RecordingError
 	if errors.As(err, &recordErr) {

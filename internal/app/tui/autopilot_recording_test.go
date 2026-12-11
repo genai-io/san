@@ -57,7 +57,7 @@ func TestAutopilotRecordingParseAttempts(t *testing.T) {
 	})
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	cont, _, instruction, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
+	cont, _, instruction, err := decideNextStep(r.ctx, provider, "alias", "system", "mission", "evidence", "")
 	if err != nil || !cont || instruction != "run final tests" {
 		t.Fatalf("decision: %v %q %v", cont, instruction, err)
 	}
@@ -96,7 +96,7 @@ func TestAutopilotRecordingClosedAdmissionStopsRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &autopilotStubProvider{content: `{"done":true}`}
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
+	_, _, _, err := decideNextStep(r.ctx, provider, "m", "system", "mission", "evidence", "")
 	var admission *ai.AdmissionError
 	if !errors.As(err, &admission) || provider.calls() != 0 {
 		t.Fatalf("closed recording dispatched: %d %v", provider.calls(), err)
@@ -113,7 +113,7 @@ func TestAutopilotRecordingParseCloseFailureStopsRetry(t *testing.T) {
 	})
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
+	_, _, _, err := decideNextStep(r.ctx, provider, "m", "system", "mission", "evidence", "")
 	var recordingErr *llm.RecordingError
 	if !errors.As(err, &recordingErr) || driver.Calls() != 1 {
 		t.Fatalf("recording failure retried: %d %v", driver.Calls(), err)
@@ -194,7 +194,7 @@ func TestAutopilotRecordingPartialProviderFailure(t *testing.T) {
 	driver := aitest.New(aitest.Replies(ai.Response{Content: ai.TextContent("partial"), Usage: ai.Usage{Input: 19, Output: 2}, Err: boom}))
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
+	_, _, _, err := decideNextStep(r.ctx, provider, "alias", "system", "mission", "evidence", "")
 	if !errors.Is(err, boom) {
 		t.Fatalf("lost provider error: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestAutopilotRecordingCancelledWhileInFlight(t *testing.T) {
 	r := m.newAutopilotRequest()
 	done := make(chan error, 1)
 	go func() {
-		_, _, _, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
+		_, _, _, err := decideNextStep(r.ctx, provider, "alias", "system", "mission", "evidence", "")
 		done <- err
 	}()
 	<-entered
@@ -243,7 +243,7 @@ func TestAutopilotRecordingDoneProgress(t *testing.T) {
 	m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "mission", setting.MissionRunning
 	provider := &autopilotStubProvider{content: `{"done":true}`}
 	r := m.newAutopilotRequest()
-	cont, done, instruction, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
+	cont, done, instruction, err := decideNextStep(r.ctx, provider, "m", "system", "mission", "evidence", "")
 	if err != nil {
 		t.Fatal(err)
 	}

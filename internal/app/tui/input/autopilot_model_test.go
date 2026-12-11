@@ -127,22 +127,40 @@ func TestAutopilotEnterWorksTheRow(t *testing.T) {
 	}
 }
 
-func TestAutopilotAnswerDrivesBothSteers(t *testing.T) {
+func TestAutopilotAnswerSwitchesAreIndependent(t *testing.T) {
 	p := newModelPickPanel()
-	p.cursor = rowIndex(t, &p, "Answer")
+	shell := rowIndex(t, &p, "Shell prompts")
+	question := rowIndex(t, &p, "Answer agent questions")
+
+	p.cursor = shell
 	press(&p, keySpace)
-	if !p.snap.Steers.Question || !p.snap.Steers.BashPrompt {
-		t.Fatalf("Answer on should set both steers: %+v", p.snap.Steers)
+	if !p.rows()[shell].on || p.rows()[question].on {
+		t.Fatal("enabling shell replies should leave agent questions off")
 	}
+	p.cursor = question
+	press(&p, keyEnter)
+	if !p.rows()[shell].on || !p.rows()[question].on {
+		t.Fatal("enabling agent answers should leave shell replies on")
+	}
+	p.cursor = shell
 	press(&p, keySpace)
-	if p.snap.Steers.Question || p.snap.Steers.BashPrompt {
-		t.Fatalf("Answer off should clear both steers: %+v", p.snap.Steers)
+	if p.rows()[shell].on || !p.rows()[question].on {
+		t.Fatal("disabling shell replies should leave agent answers on")
+	}
+
+	cmd := p.HandleKeypress(keyEsc)
+	if cmd == nil {
+		t.Fatal("changing the answer switches should save")
+	}
+	msg, ok := cmd().(AutopilotSavedMsg)
+	if !ok || msg.Config.Steers.BashPrompt || !msg.Config.Steers.Question {
+		t.Fatalf("saved config should keep the switches independent: %+v", msg)
 	}
 }
 
 func TestAutopilotContinueNeedsMissionAndStepsItsCap(t *testing.T) {
 	p := newModelPickPanel()
-	p.cursor = rowIndex(t, &p, "Continue")
+	p.cursor = rowIndex(t, &p, "Advance mission")
 	press(&p, keySpace)
 	if p.snap.Steers.TurnEnd {
 		t.Fatal("Continue turned on without a mission")

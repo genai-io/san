@@ -97,7 +97,7 @@ func TestAutopilotRecentTranscriptSkipsEmptyCompactSummary(t *testing.T) {
 	}
 }
 
-func TestAutopilotDecideContinueRejectsContradictoryStates(t *testing.T) {
+func TestDecideNextStepRejectsContradictoryStates(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
@@ -115,9 +115,9 @@ func TestAutopilotDecideContinueRejectsContradictoryStates(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			noSteerBackoff(t)
-			_, _, _, err := autopilotDecideContinue(context.Background(), &autopilotStubProvider{content: tt.content}, "model", "system", "mission", "evidence", "")
+			_, _, _, err := decideNextStep(context.Background(), &autopilotStubProvider{content: tt.content}, "model", "system", "mission", "evidence", "")
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("autopilotDecideContinue() err = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("decideNextStep() err = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -132,16 +132,16 @@ func noSteerBackoff(t *testing.T) {
 	t.Cleanup(func() { autopilotSteerBackoff = previous })
 }
 
-func TestAutopilotDecideContinueRetriesAnUnusableReply(t *testing.T) {
+func TestDecideNextStepRetriesAnUnusableReply(t *testing.T) {
 	noSteerBackoff(t)
 	provider := &autopilotStubProvider{replies: []string{
 		"I think we should keep going!", // prose, not JSON — a transient model slip
 		`{"continue":true,"done":false,"instruction":"Run the tests."}`,
 	}}
 
-	cont, done, instruction, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "mission", "evidence", "")
+	cont, done, instruction, err := decideNextStep(context.Background(), provider, "model", "system", "mission", "evidence", "")
 	if err != nil {
-		t.Fatalf("autopilotDecideContinue() err = %v, want nil after retry", err)
+		t.Fatalf("decideNextStep() err = %v, want nil after retry", err)
 	}
 	if !cont || done || instruction != "Run the tests." {
 		t.Fatalf("got cont=%v done=%v instruction=%q, want the retried decision", cont, done, instruction)
@@ -151,25 +151,25 @@ func TestAutopilotDecideContinueRetriesAnUnusableReply(t *testing.T) {
 	}
 }
 
-func TestAutopilotDecideContinueGivesUpAfterAttemptsAreSpent(t *testing.T) {
+func TestDecideNextStepGivesUpAfterAttemptsAreSpent(t *testing.T) {
 	noSteerBackoff(t)
 	provider := &autopilotStubProvider{content: "still not JSON"}
 
-	if _, _, _, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "mission", "evidence", ""); err == nil {
-		t.Fatal("autopilotDecideContinue() err = nil, want the last parse failure")
+	if _, _, _, err := decideNextStep(context.Background(), provider, "model", "system", "mission", "evidence", ""); err == nil {
+		t.Fatal("decideNextStep() err = nil, want the last parse failure")
 	}
 	if provider.calls() != autopilotSteerAttempts {
 		t.Errorf("provider calls = %d, want %d", provider.calls(), autopilotSteerAttempts)
 	}
 }
 
-func TestAutopilotDecideContinueCarriesTheSituation(t *testing.T) {
+func TestDecideNextStepCarriesTheSituation(t *testing.T) {
 	noSteerBackoff(t)
 	provider := &autopilotStubProvider{content: `{"continue":false,"done":false,"instruction":""}`}
 
-	if _, _, _, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "", "evidence",
+	if _, _, _, err := decideNextStep(context.Background(), provider, "model", "system", "", "evidence",
 		"the previous turn hit its step limit"); err != nil {
-		t.Fatalf("autopilotDecideContinue() err = %v", err)
+		t.Fatalf("decideNextStep() err = %v", err)
 	}
 	sent := provider.lastOptions().Messages[0].Text()
 	if !strings.Contains(sent, "the previous turn hit its step limit") {

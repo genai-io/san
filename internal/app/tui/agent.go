@@ -222,7 +222,7 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 			MissionCurrent: func() bool {
 				return rt.cfg.MissionState == setting.MissionRunning && m.autopilot.Load() == rt && m.autopilotEngaged()
 			},
-			Judge: rt.judge.Permission, Observe: m.recordDecision, Recording: rec,
+			Judge: rt.judge.ReviewToolCall, Observe: m.recordDecision, Recording: rec,
 		})
 	}
 	params.ResultFilter = agentruntime.ResultLimiter{Store: owner.Store, SessionID: owner.Session.ID()}.Filter

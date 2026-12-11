@@ -10,19 +10,20 @@ ALWAYS
 ▸ [✓] Suggest   your next input · Tab to accept
 
 WHILE IT DRIVES · shift+tab to drive
-      Mission   the goal it works toward          not set · Enter to write
-      System    how it thinks and decides (system prompt)       built-in
-      Model     which model makes the calls              same as session
-  [✓] Approve   routine tool calls
-  [ ] Answer    questions and [y/N] prompts
-  [ ] Continue  to the next turn · needs a mission
+      Mission                 the goal it works toward           not set · Enter to write
+      System                  how it thinks and decides (system prompt)         built-in
+      Model                   which model makes the calls                same as session
+  [✓] Review tool calls       within permission rules
+  [ ] Shell prompts           reply to running commands
+  [ ] Answer agent questions  choose on your behalf
+  [ ] Advance mission         needs a mission
 
-      Save preset…  reuse this setup in other sessions
-      Load preset…  3 saved
+      Save preset…            reuse this setup in other sessions
+      Load preset…            3 saved
 ```
 
-`enter` 或 `space` 编辑或切换，`←`/`→` 调整 Continue 的上限，
-`esc` 保存并关闭。保存不会启动任务。
+`Enter` 或 `Space` 编辑或切换。`←`/`→` 调整 **Advance mission** 的轮数上限。
+`Esc` 保存并关闭，不会启动任务。
 
 **Suggest** 开关在任何模式下都可编辑，但只有在 Autopilot 以外的模式下才会生成输入框灰字。
 在 Autopilot 模式下不发送建议请求，面板显示 `while you drive`。任务的开始或继续提示不受影响。
@@ -55,14 +56,17 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
 - **System** —— 副驾 system prompt 中可编辑的部分;安全规则固定且始终生效。
 - **Model** —— 可选;依次选 provider、模型、thinking 档位。存为 `vendor/model`,
   切换会话模型后仍留在原 provider。
-- **Approve** —— 默认开启。项目内的常规修改、创建本地工作分支、暂存、提交和普通
+- **Review tool calls** —— 默认开启。项目内的常规修改、创建本地工作分支、暂存、提交和普通
   `git fetch` 不必单独确认。运行中的 mission 如果明确要求把改动推到预期远端的指定
   任务分支，副驾可以单次放行该推送，不留下会话授权。强推、删除远端分支和更新共享
   分支不属于常规操作。能改用更安全的办法继续时，副驾先让代理换做法；显式的询问、
   拒绝规则和必须由人工确认的安全检查不变。
-- **Answer** —— 回答 `AskUserQuestion` 和命令的 `[y/N]` 提示。
-- **Continue** —— 运行中的 mission 每轮结束后发出下一步,直到完成或达到上限
-  (默认 20)。
+- **Shell prompts** —— 回复正在运行的命令发出的 `[y/N]` 等提示，不授予新权限，
+  也不代填凭证。
+- **Answer agent questions** —— 用户意图明确时，从主 Agent 的 `AskUserQuestion`
+  所提供的选项中代选答案。
+- **Advance mission** —— 运行中的任务每轮结束后发出下一步，直到完成或达到轮数上限
+  （默认 20）。
 
 ## 执行 mission
 
@@ -84,8 +88,8 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
 /goal add table-driven tests for internal/setting until go test ./... passes
 ```
 
-直接让 mission 进入 running,打开 Answer 和 Continue 且不限次数,然后开始。
-`/goal clear` 撤销。两种结束方式都会让开关回到 `/goal` 之前的样子。
+直接启动任务，开启 **Shell prompts**、**Answer agent questions** 和 **Advance mission**，
+不设轮数上限。`/goal clear` 可清除任务。任务完成或被清除时，这些开关恢复到 `/goal` 之前的状态。
 
 ## 配置
 
@@ -98,10 +102,10 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
     "maxContinuations": 20,                // -1 = 不限
     "steers": {
       "suggest": true,     // Suggest
-      "permission": true,  // Approve
-      "question": true,    // Answer
-      "bashPrompt": true,  // Answer
-      "turnEnd": true      // Continue
+      "permission": true,  // Review tool calls
+      "question": true,    // Answer agent questions
+      "bashPrompt": true,  // Shell prompts
+      "turnEnd": true      // Advance mission
     }
   }
 }

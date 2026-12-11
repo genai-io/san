@@ -68,32 +68,38 @@ func (p *AutopilotSelector) header(sub string) string {
 
 // ── Menu ────────────────────────────────────────────────────────────────
 
-// apLabelWidth aligns the descriptions: every label is padded to the widest.
-const apLabelWidth = 8
-
 func (p *AutopilotSelector) renderMenu(width int) string {
-	var b strings.Builder
-	for i, row := range p.rows() {
+	rows := p.rows()
+	labelWidth := 0
+	for _, row := range rows {
+		if row.selectable() {
+			labelWidth = max(labelWidth, lipgloss.Width(row.label))
+		}
+	}
+	// On narrow panels skip column padding so long labels don't crowd out values.
+	if width < 2*labelWidth+6 {
+		labelWidth = 0
+	}
+	lines := make([]string, 0, len(rows)+2)
+	for i, row := range rows {
+		var line string
 		switch row.kind {
 		case apRowSection:
-			b.WriteString(apSectionStyle.Render(strings.ToUpper(row.label)))
+			line = apSectionStyle.Render(strings.ToUpper(row.label))
 			if row.desc != "" {
-				b.WriteString(apSummaryStyle.Render(" · " + row.desc))
+				line += apSummaryStyle.Render(" · " + row.desc)
 			}
 		case apRowEntry:
-			b.WriteString(p.renderEntry(i, row, width))
+			line = p.renderEntry(i, row, width, labelWidth)
 		case apRowToggle:
-			b.WriteString(p.renderToggle(i, row))
-		case apRowSpacer:
-			// blank line
+			line = p.renderToggle(i, row, labelWidth)
 		}
-		b.WriteString("\n")
+		lines = append(lines, widgets.TruncateText(line, width))
 	}
 	if p.status != "" {
-		b.WriteString("\n")
-		b.WriteString(apSummaryStyle.Render(p.status))
+		lines = append(lines, "", apSummaryStyle.Render(widgets.TruncateText(p.status, width)))
 	}
-	return b.String()
+	return strings.Join(lines, "\n")
 }
 
 func (p *AutopilotSelector) cursorMark(i int) string {
@@ -106,27 +112,33 @@ func (p *AutopilotSelector) cursorMark(i int) string {
 // renderEntry draws "▸ Mission   the goal it works toward …   ship it · ready":
 // label, muted description, and the current value right-aligned. The
 // description is truncated first on a narrow card so the value always shows.
-func (p *AutopilotSelector) renderEntry(i int, row apRow, width int) string {
+func (p *AutopilotSelector) renderEntry(i int, row apRow, width, labelWidth int) string {
 	labelStyle, descStyle := apLabelStyle, apDescStyle
 	if row.idle {
 		labelStyle, descStyle = apSummaryStyle, apSummaryStyle
 	}
 	// The blank where a toggle draws its "[✓] " keeps every label in one column.
-	label := p.cursorMark(i) + "    " + labelStyle.Render(apPad(row.label, apLabelWidth))
-	right := apSummaryStyle.Render(row.value)
+	label := p.cursorMark(i) + "    " + labelStyle.Render(apPad(row.label, labelWidth))
+	var right string
+	if room := width - lipgloss.Width(label) - 1; room > 0 {
+		right = apSummaryStyle.Render(widgets.TruncateText(row.value, room))
+	}
 	room := width - lipgloss.Width(label) - lipgloss.Width(right) - 4
 	desc := ""
 	if row.desc != "" && room > 0 {
 		desc = "  " + descStyle.Render(widgets.TruncateText(row.desc, room))
 	}
 	left := label + desc
+	if right == "" {
+		return left
+	}
 	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return left + strings.Repeat(" ", gap) + right
 }
 
 // renderToggle draws "▸ [✓] Suggest   your next input · Tab to accept". A
 // disabled or idle row is drawn dim end to end; an idle one keeps its check.
-func (p *AutopilotSelector) renderToggle(i int, row apRow) string {
+func (p *AutopilotSelector) renderToggle(i int, row apRow, labelWidth int) string {
 	mark, labelStyle, descStyle := "[ ]", apLabelStyle, apDescStyle
 	if row.on && !row.disabled {
 		mark = "[✓]"
@@ -137,7 +149,7 @@ func (p *AutopilotSelector) renderToggle(i int, row apRow) string {
 	case row.on:
 		mark = apCheckStyle.Render(mark)
 	}
-	return p.cursorMark(i) + mark + " " + labelStyle.Render(apPad(row.label, apLabelWidth)) + "  " + descStyle.Render(row.desc)
+	return p.cursorMark(i) + mark + " " + labelStyle.Render(apPad(row.label, labelWidth)) + "  " + descStyle.Render(row.desc)
 }
 
 // apPad pads a label to w cells; a longer one is left whole.
