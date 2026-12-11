@@ -110,10 +110,19 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	defer cancel()
 	push, isPush := setting.InspectGitPush(name, args)
 	target := r.gitPushTarget(judgeCtx, push)
+	if isPush && target == nil {
+		pushReason := "Git push scope is unverified under the running mission"
+		if !r.hasRunningMission() {
+			pushReason = "Git push has no running mission"
+		}
+		if reason != "" {
+			reason += "; "
+		}
+		reason += pushReason
+	}
 	scope := r.Recording.Completion(session.PurposeJudge)
 	verdict, err := r.Judge(judgeCtx, judge.Request{ToolName: name, Args: args, Reason: reason,
-		CWD: r.CWD, Mission: r.Mission, UnderGit: r.UnderGit, GitPush: target,
-		MissionRunning: isPush && r.hasRunningMission(), Admission: scope.Admission()})
+		CWD: r.CWD, Mission: r.Mission, UnderGit: r.UnderGit, GitPush: target, Admission: scope.Admission()})
 	// A provider may return after cancellation; do not apply that verdict.
 	if err == nil {
 		err = judgeCtx.Err()

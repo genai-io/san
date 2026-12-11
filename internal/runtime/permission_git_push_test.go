@@ -60,8 +60,17 @@ func TestAutopilotGitPushIsOneShot(t *testing.T) {
 				Mission: "Push feat/preview to origin (example.test/team/fork)", MissionCurrent: func() bool { return running },
 				Judge: func(_ context.Context, req judge.Request) (judge.Verdict, error) {
 					calls++
-					if (req.GitPush != nil) != tc.wantTarget || req.MissionRunning != running {
-						t.Fatalf("publication evidence = %+v, mission running = %v", req.GitPush, req.MissionRunning)
+					if (req.GitPush != nil) != tc.wantTarget {
+						t.Fatalf("publication target = %+v", req.GitPush)
+					}
+					if req.GitPush == nil {
+						why := "Git push scope is unverified under the running mission"
+						if !running {
+							why = "Git push has no running mission"
+						}
+						if req.Reason != "review; "+why {
+							t.Fatalf("wrong review reason: %q", req.Reason)
+						}
 					}
 					if req.GitPush != nil && *req.GitPush != (judge.GitPushTarget{Remote: "origin", Repository: "example.test/team/fork", Branch: "feat/preview"}) {
 						t.Fatalf("wrong publication target: %+v", req.GitPush)

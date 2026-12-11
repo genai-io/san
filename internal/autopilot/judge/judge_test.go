@@ -202,21 +202,25 @@ func Test_GitEvidenceThreadedIntoPermission(t *testing.T) {
 	if outside := renderPermission(Request{ToolName: "Write"}); !strings.Contains(outside, `"workingDirectoryUnderGit": false`) {
 		t.Errorf("renderPermission should state the absence of git, not omit it:\n%s", outside)
 	}
-	if !strings.Contains(permissionTask, "workingDirectoryUnderGit") {
-		t.Error("permissionTask never tells the judge what to do with the git evidence")
+	if !strings.Contains(permissionReviewUserTask, "workingDirectoryUnderGit") {
+		t.Error("permissionReviewUserTask never tells the judge what to do with the git evidence")
 	}
 }
 
 func TestGitPushEvidenceInPermission(t *testing.T) {
 	push := &GitPushTarget{Remote: "origin", Repository: "example.test/team/fork", Branch: "feat/preview"}
-	active := renderPermission(Request{ToolName: "Bash", MissionRunning: true, GitPush: push})
-	for _, want := range []string{`"missionRunning": true`, `"gitPushTarget": {`, `"repository": "example.test/team/fork"`, `"branch": "feat/preview"`} {
+	active := renderPermission(Request{ToolName: "Bash", GitPush: push})
+	for _, want := range []string{`"gitPushTarget": {`, `"repository": "example.test/team/fork"`, `"branch": "feat/preview"`} {
 		if !strings.Contains(active, want) {
 			t.Errorf("review input is missing %q: %s", want, active)
 		}
 	}
-	if paused := renderPermission(Request{ToolName: "Bash", Mission: "publish the task"}); strings.Contains(paused, `"gitPushTarget"`) || strings.Contains(paused, `"missionRunning"`) {
-		t.Errorf("a saved mission got publication evidence: %s", paused)
+	if strings.Contains(active, `"missionRunning"`) {
+		t.Errorf("publication target should not duplicate mission state: %s", active)
+	}
+	paused := renderPermission(Request{ToolName: "Bash", Mission: "publish the task", Reason: "Git push has no running mission"})
+	if strings.Contains(paused, `"gitPushTarget"`) || !strings.Contains(paused, `"reviewReason": "Git push has no running mission"`) {
+		t.Errorf("a saved mission should carry the reason, not a publication target: %s", paused)
 	}
 }
 
@@ -227,7 +231,7 @@ func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 
 	// The built-in system prompt is used until overridden.
 	_, _ = r.Permission(context.Background(), req)
-	if s.lastSystem() != ComposeSystemPrompt(defaultSteeringInstructions) {
+	if s.lastSystem() != ComposeSystemPrompt(defaultSystemSteering) {
 		t.Errorf("Permission used %q, want the built-in system prompt", s.lastSystem())
 	}
 
