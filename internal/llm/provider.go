@@ -105,11 +105,15 @@ func (e *RecordingError) Unwrap() error { return e.Err }
 
 // CompletionOptions is one turn, as San hands it over.
 type CompletionOptions struct {
-	Model          string
-	Messages       []core.Message
-	MaxTokens      int
-	Temperature    float64
-	Tools          []ToolSchema
+	Model       string
+	Messages    []core.Message
+	MaxTokens   int
+	Temperature float64
+	// Tools is nil to inherit the client default; an empty slice removes tools.
+	Tools []ToolSchema
+	// Schema requests native JSON output where supported. Callers still own
+	// prompt guidance and response validation.
+	Schema         *ai.Schema
 	SystemPrompt   string
 	ThinkingEffort string
 	ToolChoice     ai.ToolChoice
@@ -184,6 +188,8 @@ func Complete(ctx context.Context, provider Provider, opts CompletionOptions) (C
 	callOpts := []ai.Option{ai.WithSystem(opts.SystemPrompt)}
 	if len(opts.Tools) > 0 {
 		callOpts = append(callOpts, ai.WithTools(opts.Tools...))
+	} else if opts.Tools != nil {
+		callOpts = append(callOpts, ai.WithTools(), ai.WithToolChoice(ai.ToolChoiceAuto))
 	}
 	if opts.ToolChoice != (ai.ToolChoice{}) {
 		callOpts = append(callOpts, ai.WithToolChoice(opts.ToolChoice))
@@ -192,16 +198,31 @@ func Complete(ctx context.Context, provider Provider, opts CompletionOptions) (C
 		callOpts = append(callOpts, ai.WithCacheRetention(opts.CacheRetention))
 	}
 	callOpts = append(callOpts, callOptions(opts.MaxTokens, opts.ThinkingEffort, opts.Temperature)...)
-	return complete(ctx, provider, opts.Model, opts.Messages, opts.Admission, callOpts...)
+	return complete(ctx, provider, opts.Model, opts.Messages, opts.Admission, opts.Schema, callOpts...)
 }
 
 // CompleteRequest makes an independent completion with a captured SDK request.
 // It does not continue the original inference or share its transport state.
 func CompleteRequest(ctx context.Context, provider Provider, model string, request *ai.Request, admission CompletionAdmission) (CompletionResponse, error) {
-	return complete(ctx, provider, model, request.Messages, admission, func(r *ai.Request) { *r = *request })
+	return complete(ctx, provider, model, request.Messages, admission, nil, func(r *ai.Request) { *r = *request })
 }
 
-func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, callOpts ...ai.Option) (CompletionResponse, error) {
+func supportsNativeSchema(model ai.Model) bool {
+	if model.Unsupported.Schema {
+		return false
+	}
+	// Only opt in on SDK transports that encode a native schema. Both
+	// Vertex drivers reuse their respective first-party request encoders.
+	switch model.API {
+	case ai.APIOpenAIChat, ai.APIOpenAIResponses, ai.APIAnthropicMessages,
+		ai.APIAnthropicVertex, ai.APIGoogleGenAI, ai.APIGoogleVertex:
+		return true
+	default:
+		return false
+	}
+}
+
+func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, callOpts ...ai.Option) (CompletionResponse, error) {
 	headers := TurnHeaders(provider, messages)
 	var client *ai.Client
 	var err error
@@ -212,6 +233,22 @@ func complete(ctx context.Context, provider Provider, model string, messages []c
 	}
 	if err != nil {
 		return CompletionResponse{}, err
+	}
+	if schema != nil {
+		resolved := client.Model()
+		if supportsNativeSchema(resolved) {
+			withSchema := ai.WithSchema(schema)
+			if resolved.Unsupported.SchemaWithTools {
+				// Inspect the effective tools, including any client defaults.
+				callOpts = append(callOpts, func(req *ai.Request) {
+					if len(req.Tools) == 0 {
+						withSchema(req)
+					}
+				})
+			} else {
+				callOpts = append(callOpts, withSchema)
+			}
+		}
 	}
 	if admission != nil {
 		var finish CompletionFinish

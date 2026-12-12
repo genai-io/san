@@ -213,16 +213,15 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 	params.CanApproveByHook = policy.CanApproveByHook
 	params.PermissionJudge = func(ctx context.Context, name string, args map[string]any, reason string) agentruntime.PermJudgeResult {
 		rt := m.autopilot.Load()
-		if rt == nil {
+		if rt == nil || rt.sessionID != params.SessionID {
 			return agentruntime.PermJudgeResult{}
 		}
+		current := func() bool { return m.autopilot.Load() == rt && m.autopilotEngaged() }
 		return policy.Judge(ctx, name, args, reason, agentruntime.JudgeSnapshot{
 			Engaged: m.autopilotEngaged(), Enabled: rt.cfg.Steers.PermissionOn(),
-			CWD: rt.cwd, UnderGit: rt.underGit, Mission: rt.cfg.ActiveMission(),
-			MissionCurrent: func() bool {
-				return rt.cfg.MissionState == setting.MissionRunning && m.autopilot.Load() == rt && m.autopilotEngaged()
-			},
-			Judge: rt.judge.ReviewToolCall, Observe: m.recordDecision, Recording: rec,
+			CWD: rt.cwd, UnderGit: rt.underGit, Mission: rt.cfg.ActiveMission(), Current: current,
+			MissionCurrent: func() bool { return rt.cfg.MissionState == setting.MissionRunning && current() },
+			Judge:          rt.judge.ReviewToolCall, Observe: m.recordDecision, Recording: rec,
 		})
 	}
 	params.ResultFilter = agentruntime.ResultLimiter{Store: owner.Store, SessionID: owner.Session.ID()}.Filter

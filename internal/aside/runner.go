@@ -15,7 +15,8 @@ import (
 // recording for admission. The caller resolves the recording after deciding
 // whether to apply the result.
 func Complete(ctx context.Context, provider llm.Provider, opts llm.CompletionOptions, recording *session.Completion) (llm.CompletionResponse, error) {
-	opts.Tools = nil
+	opts.Tools = []llm.ToolSchema{}
+	opts.ToolChoice = ai.ToolChoiceAuto
 	opts.Admission = recording.Admission()
 	return llm.Complete(ctx, provider, opts)
 }

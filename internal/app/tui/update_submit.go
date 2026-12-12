@@ -22,26 +22,25 @@ import (
 	"github.com/genai-io/san/internal/session"
 )
 
-// handleSubmit is the Enter handler. Reads the textarea; if a turn is
-// already streaming or compacting, queues for later; otherwise runs the submission
-// pipeline.
-func (m *model) handleSubmitScoped(completion *session.Completion) tea.Cmd {
-	if m.conv.Stream.Active || m.conv.Compact.Active || !m.pendingMessages.CanDeliver(false) || m.pendingMessages.Len() != 0 {
+// submitAutopilotInstruction submits plain guidance to the agent. Unlike a
+// keyboard submission, it cannot invoke UI commands or attach local files.
+func (m *model) submitAutopilotInstruction(instruction string, completion *session.Completion, trigger autopilotTrigger) tea.Cmd {
+	if blocked, reason := m.runPromptSubmitHook(context.Background(), instruction); blocked {
 		closeAutopilot(completion)
-		m.autopilotContinuing = false
-		m.userInput.Reset()
-		return nil
-	}
-	raw := strings.TrimSpace(m.userInput.FullValue())
-	if raw == "" {
-		closeAutopilot(completion)
-		return nil
+		m.pauseMission()
+		m.conv.AddNotice("Prompt blocked: " + reason)
+		return tea.Batch(m.autopilotStandDown(trigger), tea.Batch(m.CommitMessages()...))
 	}
 	m.userInput.PromptSuggestion.Clear()
 	m.conv.Compact.ClearResult()
-	return m.dispatchSubmissionScoped(raw, completion)
+	m.autopilotContinuations++
+	msg := m.conv.Append(core.ChatMessage{Role: core.ChatUser, Content: instruction, AutopilotNote: m.continuationCount()})
+	message, _ := msg.ToMessage()
+	return m.submit(pendingMessage{Message: message, FromUser: true, Synthetic: true, Completion: completion})
 }
 
+// handleSubmit reads the composer and queues input while a turn or compaction
+// is active; otherwise it runs the keyboard submission pipeline.
 func (m *model) handleSubmit() tea.Cmd {
 	m.userInput.PromptSuggestion.Clear()
 
@@ -106,21 +105,9 @@ func (m *model) enqueueInput(raw string) tea.Cmd {
 // prompt-hook gate → history → slash command? → otherwise send to
 // agent. Shared by the Enter handler and sendNextQueuedInputIfIdle.
 func (m *model) dispatchSubmission(raw string) tea.Cmd {
-	return m.dispatchSubmissionScoped(raw, nil)
-}
-
-func (m *model) dispatchSubmissionScoped(raw string, completion *session.Completion) tea.Cmd {
-	defer func() { closeAutopilot(completion) }()
 	if input.IsExitRequest(raw) {
 		cmd, _ := m.QuitWithCancel()
 		return cmd
-	}
-
-	// Capture the continuation count for the transcript before resetting the flag.
-	autopilotNote := ""
-	if m.autopilotContinuing {
-		autopilotNote = m.continuationCount()
-		m.autopilotContinuing = false
 	}
 
 	if blocked, reason := m.runPromptSubmitHook(context.Background(), raw); blocked {
@@ -137,11 +124,8 @@ func (m *model) dispatchSubmissionScoped(raw string, completion *session.Complet
 		}
 	}
 
-	// The human's own message is their turn, not the mission's: a running
-	// mission pauses and waits for them to resume it.
-	if autopilotNote == "" {
-		m.pauseMission()
-	}
+	// The human's own message takes the helm from a running mission.
+	m.pauseMission()
 
 	msg, ok := m.buildUserMessage(raw)
 	if !ok {
@@ -152,13 +136,10 @@ func (m *model) dispatchSubmissionScoped(raw string, completion *session.Complet
 	// MCP tool to inspect the file) instead of refusing the turn. The appended
 	// message keeps its images; only inference input drops them.
 	msg.Content = m.describeImages(msg.Content, msg.Images)
-	msg.AutopilotNote = autopilotNote
 	msg = m.conv.Append(msg)
 	m.userInput.Reset()
 	message, _ := msg.ToMessage()
-	p := pendingMessage{Message: message, FromUser: true, Synthetic: autopilotNote != "", Completion: completion}
-	completion = nil
-	return m.submit(p)
+	return m.submit(pendingMessage{Message: message, FromUser: true})
 }
 
 // isSlashCommand excludes leading image paths, which also start with "/".

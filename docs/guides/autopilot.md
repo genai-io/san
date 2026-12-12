@@ -50,12 +50,21 @@ While it drives — these act only in Autopilot mode, and are drawn dim outside 
   to shared branches aren't routine. When a safer approach still advances the
   task, the judge suggests it instead of asking. Explicit ask and deny rules
   and human-only safety checks still apply.
-- **Shell prompts** — replies to a running command's prompts, such as `[y/N]`.
-  It doesn't grant new permissions or answer credential prompts.
-- **Answer agent questions** — picks among the options in a main-agent
-  `AskUserQuestion` when the user's intent is clear.
-- **Advance mission** — after each turn of a running mission, sends the next
-  step until it is done or the limit (default 20) is reached.
+- **Shell prompts** — chooses only from explicit yes/no prompts such as `[y/N]`
+  for a command already running. San maps the choice to the input. Free-form,
+  uncertain, or out-of-scope prompts are skipped; credentials stay human-only.
+- **Answer agent questions** — makes one short attempt before opening the modal.
+  It selects offered option IDs for routine main-agent questions. Preferences,
+  costly choices, unusable replies, and timeouts go to you. Worker questions
+  always go to you.
+- **Advance mission** — chooses the first step on start, picks up unfinished work
+  on resume, and reassesses after a turn ends or fails recoverably. It continues,
+  marks the mission done, or pauses for you. The turn limit (default 20) still applies.
+
+The copilot makes decisions, not tool calls. San uses native output schemas when
+supported and validates every reply, including plain JSON on other models. A
+valid reply is not authorization: the main agent still runs through the ordinary
+permission checks.
 
 ## Running a mission
 

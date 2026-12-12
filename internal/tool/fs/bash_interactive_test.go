@@ -36,6 +36,74 @@ func (f *fakeResponder) RequestSecret(_ context.Context, prompt string) (string,
 	return f.secret, f.secretOK
 }
 
+type choiceResponder struct {
+	choose func(context.Context, string) coretool.BashPromptChoice
+	secret string
+}
+
+func (r choiceResponder) Choose(ctx context.Context, _, prompt string) coretool.BashPromptChoice {
+	return r.choose(ctx, prompt)
+}
+
+func (r choiceResponder) RequestSecret(context.Context, string) (string, bool) {
+	return r.secret, r.secret != ""
+}
+
+func TestRunInteractiveTypedChoice(t *testing.T) {
+	for _, tt := range []struct {
+		prompt string
+		choice coretool.BashPromptChoice
+		want   string
+		calls  int
+	}{
+		{"Continue? [Y/n]", coretool.BashPromptYes, "got=y", 1},
+		{"Continue? (Y/N):", coretool.BashPromptNo, "got=n", 1},
+		{"Continue? [YES/no]", coretool.BashPromptYes, "got=yes", 1},
+		{"Continue? (yes/NO)", coretool.BashPromptNo, "got=no", 1},
+		{"Continue? y/n:", coretool.BashPromptYes, "eof", 0},
+		{"Continue? [y/n/all]", coretool.BashPromptYes, "eof", 0},
+		{"Your name:", coretool.BashPromptYes, "eof", 0},
+		{"Continue? [y/N]", coretool.BashPromptChoice("y\nother"), "eof", 1},
+		{"Continue? [y/N]", "", "eof", 1},
+		{"Password [yes/no]:", coretool.BashPromptNo, "got=from-human", 0},
+	} {
+		t.Run(tt.prompt+"/"+tt.want, func(t *testing.T) {
+			calls := 0
+			r := choiceResponder{secret: "from-human", choose: func(_ context.Context, prompt string) coretool.BashPromptChoice {
+				calls++
+				if prompt != tt.prompt {
+					t.Errorf("prompt = %q, want %q", prompt, tt.prompt)
+				}
+				return tt.choice
+			}}
+			out := runScript(t, `if read -r -p "`+tt.prompt+` " a; then echo "got=$a"; else echo eof; fi`, r)
+			if !strings.HasSuffix(out, tt.want+"\n") || calls != tt.calls {
+				t.Fatalf("out=%q, calls=%d; want suffix %q, calls=%d", out, calls, tt.want, tt.calls)
+			}
+		})
+	}
+}
+
+func TestRunInteractiveDiscardsSupersededChoice(t *testing.T) {
+	for _, stale := range []coretool.BashPromptChoice{coretool.BashPromptYes, ""} {
+		t.Run(string(stale), func(t *testing.T) {
+			calls := 0
+			r := choiceResponder{choose: func(_ context.Context, prompt string) coretool.BashPromptChoice {
+				calls++
+				if strings.HasPrefix(prompt, "First?") {
+					time.Sleep(time.Second)
+					return stale
+				}
+				return coretool.BashPromptNo
+			}}
+			out := runScript(t, `read -t 1 -p 'First? [y/n] ' a; printf '\n'; if read -p 'Second? [yes/no] ' b; then echo "second=$b"; else echo eof; fi`, r)
+			if !strings.HasSuffix(out, "second=no\n") || calls != 2 {
+				t.Fatalf("expected two prompts and only the second reply, got calls=%d, out=%q", calls, out)
+			}
+		})
+	}
+}
+
 func runScript(t *testing.T, script string, r BashPromptResponder) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

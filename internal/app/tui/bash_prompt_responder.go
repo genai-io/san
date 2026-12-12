@@ -5,14 +5,12 @@ import (
 	"errors"
 	"time"
 
-	"go.uber.org/zap"
-
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/aside"
-	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/tool"
 )
 
 type bashPromptResponder struct {
@@ -22,37 +20,41 @@ type bashPromptResponder struct {
 	sessionID string
 }
 
-// RequestAnswer reads live steering only within the originating session.
-func (r bashPromptResponder) RequestAnswer(ctx context.Context, command, prompt string) (string, bool) {
+// Choose decides only while the originating Autopilot snapshot is current.
+func (r bashPromptResponder) Choose(ctx context.Context, command, prompt string) tool.BashPromptChoice {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rt := r.model.autopilot.Load()
-	if rt == nil || rt.sessionID != r.sessionID || ctx.Err() != nil {
-		return "", false
+	current := func() bool {
+		return ctx.Err() == nil && rt != nil && rt.judge != nil && rt.sessionID == r.sessionID &&
+			rt.cfg.Steers.BashPrompt && r.model.autopilotEngaged() && r.model.autopilot.Load() == rt
+	}
+	if !current() {
+		return ""
 	}
 	scope := r.recording.Completion(session.PurposeAutopilot)
-	reply, err := aside.Decide(ctx, scope, func(ctx context.Context, admission llm.CompletionAdmission) (judge.ProcessReply, error) {
+	reply, err := aside.Decide(ctx, scope, func(ctx context.Context, admission llm.CompletionAdmission) (tool.BashPromptChoice, error) {
 		return rt.judge.ReplyToProcess(ctx, rt.cfg.ActiveMission(), command, prompt, admission)
 	})
 	var recordErr *llm.RecordingError
 	if errors.As(err, &recordErr) {
-		log.Logger().Error("record Bash prompt decision", zap.Error(recordErr))
-		return "", false
+		log.Logger().Error("failed to record Bash prompt decision")
 	}
-	log.Logger().Debug("judge prompt answer",
-		zap.Bool("answer", err == nil && reply.Answer),
-		zap.String("prompt", prompt),
-		zap.Error(err))
-	if err != nil || ctx.Err() != nil || !reply.Answer {
-		return "", false
+	if err != nil || !current() {
+		return ""
 	}
-	return reply.Input, true
+	switch reply {
+	case tool.BashPromptYes, tool.BashPromptNo:
+		return reply
+	default:
+		return ""
+	}
 }
 
 func (r bashPromptResponder) RequestSecret(ctx context.Context, prompt string) (string, bool) {
 	secret, ok, err := r.bridge.RequestSecret(ctx, prompt)
 	if err != nil {
-		log.Logger().Debug("secret prompt failed", zap.Error(err))
+		log.Logger().Debug("secret prompt failed")
 		return "", false
 	}
 	return secret, ok

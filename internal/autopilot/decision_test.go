@@ -28,14 +28,20 @@ func TestParseDecision(t *testing.T) {
 		want        Decision
 		invalid     bool
 	}{
-		{"fenced instruction", "```json\n{\"continue\":true,\"instruction\":\"  run tests  \"}\n```", Decision{Continue: true, Instruction: "run tests"}, false},
-		{"complete", `{"done":true}`, Decision{Done: true}, false},
-		{"implicit handback", `{}`, Decision{}, false},
-		{"missing instruction", `{"continue":true,"instruction":"  "}`, Decision{}, true},
-		{"contradictory", `{"done":true,"continue":true,"instruction":"go"}`, Decision{}, true},
-		{"done with work", `{"done":true,"instruction":"go"}`, Decision{}, true},
-		{"handback with work", `{"instruction":"go"}`, Decision{}, true},
-		{"wrong type", `{"continue":"true"}`, Decision{}, true},
+		{"continue", `{"action":"continue","instruction":"  run tests  "}`, Decision{Action: ContinueMission, Instruction: "run tests"}, false},
+		{"complete", `{"action":"done"}`, Decision{Action: CompleteMission}, false},
+		{"pause with null instruction", `{"action":"pause","instruction":null}`, Decision{Action: PauseMission}, false},
+		{"missing action", `{}`, Decision{}, true},
+		{"invalid action", `{"action":"stop"}`, Decision{}, true},
+		{"legacy booleans", `{"done":true,"continue":false}`, Decision{}, true},
+		{"fenced", "```json\n{\"action\":\"done\"}\n```", Decision{}, true},
+		{"blank instruction", `{"action":"continue","instruction":"  "}`, Decision{}, true},
+		{"missing instruction", `{"action":"continue"}`, Decision{}, true},
+		{"null instruction", `{"action":"continue","instruction":null}`, Decision{}, true},
+		{"duplicate", `{"action":"pause","action":"continue","instruction":"go"}`, Decision{}, true},
+		{"done with work", `{"action":"done","instruction":"go"}`, Decision{}, true},
+		{"pause with work", `{"action":"pause","instruction":"go"}`, Decision{}, true},
+		{"wrong type", `{"action":true}`, Decision{}, true},
 		{"no object", "later", Decision{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

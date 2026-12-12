@@ -57,6 +57,8 @@ type JudgeSnapshot struct {
 	CWD      string
 	UnderGit bool
 	Mission  string
+	// Current fences verdicts from a replaced or disabled steering snapshot.
+	Current func() bool
 	// MissionCurrent confirms that this same mission is still running. A saved
 	// or paused mission can guide routine work but cannot authorize publication.
 	MissionCurrent func() bool
@@ -126,6 +128,9 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	// A provider may return after cancellation; do not apply that verdict.
 	if err == nil {
 		err = judgeCtx.Err()
+	}
+	if err == nil && r.Current != nil && !r.Current() {
+		err = errors.New("Autopilot review is no longer current")
 	}
 	allow := err == nil && verdict.Allow && !verdict.Revise
 	revise := err == nil && verdict.Revise && !verdict.Allow

@@ -26,7 +26,11 @@ func (m *model) cycleOperationMode() {
 // applyOperationMode re-applies the current mode's permission posture and hook
 // mode — the shared tail of any mode change.
 func (m *model) applyOperationMode() {
+	wasDriving := m.env.SessionPermissions != nil && m.autopilotEngaged()
 	m.env.ApplyModePermissions(m.env.CWD)
+	if m.autopilot != nil && wasDriving != m.autopilotEngaged() {
+		m.refreshAutopilotSnapshot() // mode changes invalidate in-flight decisions
+	}
 	m.features.Hook.SetPermissionMode(m.env.OperationModeName())
 	if !m.promptSuggestionEnabled() {
 		m.clearPromptSuggestion()

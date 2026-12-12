@@ -14,6 +14,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/tool"
 )
 
 const (
@@ -22,7 +23,8 @@ const (
 	promptStallDelay = 400 * time.Millisecond
 	// maxAutoAnswers bounds how many prompts one command may raise, so a
 	// misbehaving process can't loop us forever.
-	maxAutoAnswers = 12
+	maxAutoAnswers     = 12
+	maxPromptLineBytes = 4096
 	// eofByte is Ctrl-D: written to the pty it signals end-of-input to a command
 	// blocked on read, without closing the master (which would not reliably wake
 	// our reader on darwin) or killing a command that is not reading stdin.
@@ -147,15 +149,44 @@ loop:
 				continue
 			}
 
+			if ctx.Err() != nil {
+				continue
+			}
 			var input string
 			var ok bool
 			if answers < maxAutoAnswers {
 				answers++
-				if isSecretPrompt(prompt) {
+				switch {
+				case isSecretPrompt(prompt):
 					input, ok = responder.RequestSecret(ctx, prompt)
-				} else {
-					input, ok = responder.RequestAnswer(ctx, command, prompt)
+				default:
+					if human, hasHuman := responder.(tool.BashHumanPromptResponder); hasHuman {
+						input, ok = human.RequestAnswer(ctx, command, prompt)
+					} else if chooser, hasChooser := responder.(tool.BashPromptChooser); hasChooser && pending.Len() < maxPromptLineBytes {
+						// A truncated line might have lost a credential marker.
+						if mapChoice := bashChoiceInput(prompt); mapChoice != nil {
+							input = mapChoice(chooser.Choose(ctx, command, prompt))
+							ok = input != ""
+						}
+					}
 				}
+			}
+			// A reply may arrive after the command has already continued. Do not
+			// write input (including EOF) once newer output has been observed.
+			select {
+			case b, open := <-chunks:
+				if !open {
+					break loop
+				}
+				_, _ = capture.Write(b)
+				pending.Write(b)
+				trimToLine(&pending)
+				rearm()
+				continue
+			default:
+			}
+			if ctx.Err() != nil || !processAlive(cmd) {
+				continue
 			}
 			if ok {
 				_, _ = ptmx.Write([]byte(input + "\n"))
@@ -240,9 +271,9 @@ func trimToLine(pending *bytes.Buffer) {
 		pending.Reset()
 		pending.Write(tail)
 	}
-	if pending.Len() > 4096 {
+	if pending.Len() > maxPromptLineBytes {
 		b := pending.Bytes()
-		pending.Truncate(copy(b, b[len(b)-4096:]))
+		pending.Truncate(copy(b, b[len(b)-maxPromptLineBytes:]))
 	}
 }
 

@@ -118,14 +118,10 @@ type model struct {
 	// directly — it Loads this snapshot instead (single-word swap is race-free).
 	autopilot *atomic.Pointer[autopilotSnapshot]
 
-	// autopilotContinuations counts the running mission's auto-continuations
-	// (reset when a mission starts fresh); autopilotContinuing tags the
-	// in-flight submit as copilot-driven so that reset skips it.
+	// autopilotContinuations counts steps submitted for the current mission.
 	autopilotContinuations int
-	autopilotContinuing    bool
 
-	// autopilotDeciding is true while a turn-end/kick decision is in flight, so
-	// the mode indicator shows "thinking…" instead of a transcript notice.
+	// autopilotDeciding shows "thinking…" while a mission decision is in flight.
 	autopilotDeciding bool
 	autopilotRequest  *autopilotRequest
 	// autopilotOfferDismissed hides the start/resume offer after esc, until the
