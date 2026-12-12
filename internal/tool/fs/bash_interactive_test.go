@@ -84,6 +84,36 @@ func TestRunInteractiveTypedChoice(t *testing.T) {
 	}
 }
 
+func TestDeferredPromptReplyRejectsAmbiguousOutput(t *testing.T) {
+	for _, text := range []string{"\n", "partial", "Continue? [y/n]\nstatus\n", "Password required\n", "progress\rstatus\n"} {
+		r := deferredPromptReply{choice: "yes", output: []byte(text)}
+		if r.canResume() {
+			t.Errorf("would reuse a prior choice after %q", text)
+		}
+	}
+}
+
+func TestRunInteractiveStatusDuringChoice(t *testing.T) {
+	for _, tc := range []struct {
+		choice coretool.BashPromptChoice
+		want   string
+	}{
+		{coretool.BashPromptYes, "got=y"},
+		{"", "eof"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			r := choiceResponder{choose: func(context.Context, string) coretool.BashPromptChoice {
+				time.Sleep(time.Second)
+				return tc.choice
+			}}
+			out := runScript(t, `(sleep 0.8; echo status >&2) & if read -p 'Continue? [y/n] ' a; then echo "got=$a"; else echo eof; fi`, r)
+			if !strings.HasSuffix(out, "status\n"+tc.want+"\n") {
+				t.Fatalf("status output stranded the reader: %q", out)
+			}
+		})
+	}
+}
+
 func TestRunInteractiveDiscardsSupersededChoice(t *testing.T) {
 	for _, stale := range []coretool.BashPromptChoice{coretool.BashPromptYes, ""} {
 		t.Run(string(stale), func(t *testing.T) {

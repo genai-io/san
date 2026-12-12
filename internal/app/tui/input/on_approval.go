@@ -34,6 +34,7 @@ type ApprovalModel struct {
 	previousScroll int
 	previewKey     approvalPreviewKey
 	previewLines   []string
+	scopeRows      int // exact grant at the top of the cached preview, excluding explanatory text
 }
 
 // Preview content is fixed for a shown request; only layout and colors vary.
@@ -155,7 +156,7 @@ func (p *ApprovalModel) handleKeypress(msg tea.KeyMsg) (tea.Cmd, *ApprovalRespon
 		// Only an explicit confirmation key can apply a broader grant.
 		switch s {
 		case "c", "C":
-			if _, _, budget := p.previewLayout(); budget > 0 {
+			if _, _, budget := p.previewLayout(); p.scopeVisible(budget) {
 				return p.respond(*p.pending)
 			}
 		case "esc", "ctrl+c", "n", "N":
@@ -256,19 +257,22 @@ func (p *ApprovalModel) wrappedPreview(width int, compact bool) []string {
 	} else {
 		preview = renderApprovalArguments(p.request, width)
 	}
-	if p.pending != nil {
-		var scope string
-		if p.pending.Persist {
-			scope = "Always allow: " + p.pending.Scope + "\nThis project only · .san/settings.local.json"
-		} else {
-			scope = "Allow all " + p.pending.Scope + " calls this session.\nAsk rules and safety checks still apply."
-		}
-		preview = chat.WrapProse(scope, width) + "\n\n" + preview
-	}
 	// Keep the compact header, but make the complete requester/title available
 	// in the scrollable region rather than losing safety-relevant identity.
 	if ansi.StringWidth("● "+p.getTitle()) > width {
 		preview = p.getTitle() + "\n" + preview
+	}
+	p.scopeRows = 0
+	if p.pending != nil {
+		scope := "Allow all " + p.pending.Scope + " calls this session."
+		note := "Ask rules and safety checks still apply."
+		if p.pending.Persist {
+			scope = "Always allow: " + p.pending.Scope
+			note = "This project only · .san/settings.local.json"
+		}
+		scope = ansi.Hardwrap(chat.WrapProse(scope, width), width, true)
+		p.scopeRows = strings.Count(scope, "\n") + 1
+		preview = scope + "\n" + chat.WrapProse(note, width) + "\n\n" + preview
 	}
 	if context := p.contextLine(); compact && context != "" {
 		preview += "\n" + context
@@ -291,6 +295,12 @@ func (p *ApprovalModel) previewLayout() (compact bool, lines []string, budget in
 	return compact, p.wrappedPreview(max(1, p.width), compact), max(0, budget)
 }
 
+// A long grant may span pages. Confirm only on the page containing its end,
+// not while the user is looking at an unrelated part of the operation.
+func (p *ApprovalModel) scopeVisible(budget int) bool {
+	return p.scroll < p.scopeRows && p.scroll+budget >= p.scopeRows
+}
+
 func (p *ApprovalModel) renderInline() string {
 	if !p.active || p.request == nil {
 		return ""
@@ -309,8 +319,14 @@ func (p *ApprovalModel) renderInline() string {
 		out = append(out, "")
 	}
 	out = append(out, p.renderChoices(w)...)
-	if p.pending != nil && budget == 0 {
-		hint := widgets.HintLine("  Resize to review scope", "Esc cancel")
+	if p.pending != nil && !p.scopeVisible(budget) {
+		action := "PgDn"
+		if budget == 0 {
+			action = "Resize"
+		} else if p.scroll >= p.scopeRows {
+			action = "PgUp"
+		}
+		hint := widgets.HintLine("  "+action+" to review scope", "Esc cancel")
 		return strings.Join(append(out, widgets.TruncateText(hint, w)), "\n")
 	}
 	return strings.Join(append(out, p.renderApprovalHint(w, budget > 0 && len(lines) > budget)), "\n")

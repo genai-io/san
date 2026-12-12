@@ -71,7 +71,7 @@ func (r JudgeSnapshot) hasRunningMission() bool {
 	return r.MissionCurrent != nil && strings.TrimSpace(r.Mission) != "" && r.MissionCurrent()
 }
 
-func (r JudgeSnapshot) gitPushTarget(ctx context.Context, push setting.GitPushScope) *judge.GitPushTarget {
+func (r JudgeSnapshot) gitPushDestination(ctx context.Context, push setting.GitPushScope) *proc.GitPushDestination {
 	if push.Remote == "" || !r.UnderGit || !r.hasRunningMission() {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (r JudgeSnapshot) gitPushTarget(ctx context.Context, push setting.GitPushSc
 	if !ok || strings.EqualFold(dst.DefaultBranch, push.Branch) || push.FromHEAD && dst.CurrentBranch != push.Branch || checkCtx.Err() != nil || !r.hasRunningMission() {
 		return nil
 	}
-	return &judge.GitPushTarget{Remote: push.Remote, Repository: dst.Repository, Branch: push.Branch}
+	return &dst
 }
 
 func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[string]any, reason string, r JudgeSnapshot) PermJudgeResult {
@@ -111,8 +111,11 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	judgeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	push, isPush := setting.InspectGitPush(name, args)
-	target := r.gitPushTarget(judgeCtx, push)
-	if isPush && target == nil {
+	destination := r.gitPushDestination(judgeCtx, push)
+	var target *judge.GitPushTarget
+	if destination != nil {
+		target = &judge.GitPushTarget{Remote: push.Remote, Repository: destination.Repository, Branch: push.Branch}
+	} else if isPush {
 		pushReason := "Git push scope is unverified under the running mission"
 		if !r.hasRunningMission() {
 			pushReason = "Git push has no running mission"
@@ -137,7 +140,7 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	if allow && isPush {
 		// Neither a model verdict nor stale mission/remote evidence can turn a
 		// broader push into a publishable one.
-		if current := r.gitPushTarget(judgeCtx, push); target == nil || current == nil || *target != *current {
+		if current := r.gitPushDestination(judgeCtx, push); destination == nil || current == nil || *destination != *current {
 			allow = false
 			verdict.Reason = "Git push needs confirmation for this destination"
 		}

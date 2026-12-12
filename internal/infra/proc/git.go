@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"net/url"
 	"os"
 	"os/exec"
@@ -58,6 +59,8 @@ type GitPushDestination struct {
 	Repository    string
 	DefaultBranch string
 	CurrentBranch string
+	// Include the exact effective URL in equality checks, not in the display label.
+	pushURLHash [sha256.Size]byte
 }
 
 // ReadGitPushDestination resolves the actual push URL, including pushurl and
@@ -75,13 +78,17 @@ func ReadGitPushDestination(ctx context.Context, cwd, remote string) (GitPushDes
 	if label == "" {
 		return GitPushDestination{}, false
 	}
-	destination := GitPushDestination{Repository: label}
-	if head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", "HEAD"); err == nil {
-		destination.CurrentBranch, _ = strings.CutPrefix(strings.TrimSpace(string(head)), "refs/heads/")
-	}
 	prefix := "refs/remotes/" + remote + "/"
-	if head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil {
-		destination.DefaultBranch, _ = strings.CutPrefix(strings.TrimSpace(string(head)), prefix)
+	head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", prefix+"HEAD")
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), prefix)
+	if err != nil || !ok || branch == "" {
+		return GitPushDestination{}, false
+	}
+	destination := GitPushDestination{Repository: label, DefaultBranch: branch, pushURLHash: sha256.Sum256(out)}
+	if head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		if current, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "refs/heads/"); ok {
+			destination.CurrentBranch = current
+		}
 	}
 	return destination, true
 }

@@ -15,13 +15,15 @@ import (
 func TestAutopilotGitPushIsOneShot(t *testing.T) {
 	const command = "git push --no-follow-tags --recurse-submodules=no origin HEAD:refs/heads/feat/preview"
 	for _, tc := range []struct {
-		name, command, branch               string
-		paused, pauseOnReview, retarget     bool
+		name, command, branch, retarget     string
+		paused, pauseOnReview, noRemoteHEAD bool
 		extraPushURL, wantTarget, wantAllow bool
 	}{
 		{name: "current mission", command: command, wantTarget: true, wantAllow: true},
 		{name: "paused mission", command: command, paused: true},
-		{name: "remote changed while reviewing", command: command, retarget: true, wantTarget: true},
+		{name: "missing remote HEAD", command: command, noRemoteHEAD: true},
+		{name: "remote changed while reviewing", command: command, retarget: "git@example.test:another/fork.git", wantTarget: true},
+		{name: "SSH user changed with same label", command: command, retarget: "other@example.test:team/fork.git", wantTarget: true},
 		{name: "mission paused while reviewing", command: command, pauseOnReview: true, wantTarget: true},
 		{name: "explicit force", command: strings.Replace(command, "push ", "push --force-with-lease ", 1)},
 		{name: "unknown remote", command: strings.Replace(command, "origin", "other", 1)},
@@ -46,7 +48,9 @@ func TestAutopilotGitPushIsOneShot(t *testing.T) {
 			}
 			git("symbolic-ref", "HEAD", "refs/heads/"+branch)
 			git("remote", "add", "origin", "git@example.test:team/fork.git")
-			git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/custom-default")
+			if !tc.noRemoteHEAD {
+				git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/custom-default")
+			}
 			if tc.extraPushURL {
 				git("config", "--add", "remote.origin.pushurl", "git@example.test:team/fork.git")
 				git("config", "--add", "remote.origin.pushurl", "git@example.test:another/fork.git")
@@ -75,8 +79,8 @@ func TestAutopilotGitPushIsOneShot(t *testing.T) {
 					if req.GitPush != nil && *req.GitPush != (judge.GitPushTarget{Remote: "origin", Repository: "example.test/team/fork", Branch: "feat/preview"}) {
 						t.Fatalf("wrong publication target: %+v", req.GitPush)
 					}
-					if tc.retarget {
-						git("remote", "set-url", "origin", "git@example.test:another/fork.git")
+					if tc.retarget != "" {
+						git("remote", "set-url", "origin", tc.retarget)
 					}
 					if tc.pauseOnReview {
 						running = false

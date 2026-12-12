@@ -145,6 +145,37 @@ func TestApprovalConfirmationRequiresVisiblePreview(t *testing.T) {
 	}
 }
 
+func TestApprovalScopePrecedesLongTitle(t *testing.T) {
+	p := NewApproval()
+	req := &perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(go test ./...)"},
+		BashMeta: &perm.BashMetadata{Description: strings.Repeat("Run tests ", 10), Command: "go test ./..."}}
+	p.Show(req, 79, 7) // only one preview row
+	approvalKey(&p, "3")
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Always allow: Bash(go test ./...)") || !strings.Contains(view, "c confirm") {
+		t.Fatal(view)
+	}
+	p.TogglePreview()
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "PgUp to review scope") || approvalKey(&p, "c") != nil {
+		t.Fatalf("confirmed while scrolled past scope: %s", view)
+	}
+}
+
+func TestApprovalLongScopeRequiresReview(t *testing.T) {
+	p := NewApproval()
+	p.Show(&perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(go build)", "Bash(go test)"}}, 32, 7)
+	approvalKey(&p, "3")
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "PgDn to review scope") || approvalKey(&p, "c") != nil {
+		t.Fatalf("confirmed before final rule: %s", view)
+	}
+	p.TogglePreview()
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Bash(go test)") || !strings.Contains(view, "c confirm") {
+		t.Fatal(view)
+	}
+	if r := approvalKey(&p, "c"); r == nil || !r.Persist {
+		t.Fatal("cannot confirm after reviewing scope")
+	}
+}
+
 func TestApprovalCommandUsesSharedInsetSurface(t *testing.T) {
 	command := "  echo " + strings.Repeat("token-with-spaces ", 30)
 	preview := newApprovalBashPreview(&perm.BashMetadata{Command: command})

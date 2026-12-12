@@ -126,8 +126,9 @@ requests add a mode and cwd line, since a main-session request runs where the
 status bar says.
 Approvals list **Allow once**, **Allow for session**, **Always allow (project)**,
 and **Deny** below the operation preview, omitting ineligible grants.
-Broader choices show their exact scope inline and require `c` to confirm without
-opening a submenu. Tab and Shift-Tab navigate without granting. Esc
+Broader choices show their exact scope first in the preview. Press `c` to confirm
+while the last line of the scope is visible; use PgUp/PgDn to review long grants.
+Tab and Shift-Tab navigate without granting. Esc
 cancels an unconfirmed broader choice, or denies if none is pending. Worker
 approvals remain `OnceOnly`; persistent grants are exact `AllowRules` written to
 `.san/settings.local.json`, not broad implicit trust.

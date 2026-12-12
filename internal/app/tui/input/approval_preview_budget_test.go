@@ -26,6 +26,9 @@ func TestApprovalPreviewHeightBudget(t *testing.T) {
 				hint := "Enter"
 				if key != "" {
 					hint = "c confirm"
+					if scroll != 0 {
+						hint = "PgUp to review scope"
+					}
 				}
 				if !strings.Contains(view, hint) || !strings.Contains(view, "3. Always allow (project)") || !strings.Contains(view, "4. Deny") {
 					t.Fatalf("missing decision controls: %s", view)

@@ -188,9 +188,10 @@ unless bypass is active.
 
 For Git publication, Autopilot can review a standalone, non-force push to one
 explicit task branch, with tag following and submodule pushes disabled. The
-running mission must authorize the repository and branch. The runtime checks
-the configured push destination without contacting it, rechecks after review,
-and records approval for that call only. Paused missions, ambiguous targets,
+running mission must authorize the repository and branch. The runtime requires
+local evidence of the remote's default branch, and rechecks the full effective
+push URL after review without contacting the remote. Only the sanitized label
+reaches the judge. Approval applies to that call only. Paused missions, ambiguous targets,
 and broader push forms don't qualify for automatic publication.
 
 The judge itself lives in `internal/autopilot/judge/`.
