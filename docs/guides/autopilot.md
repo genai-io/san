@@ -61,9 +61,10 @@ While it drives — these act only in Autopilot mode, and are drawn dim outside 
   on resume, and reassesses after a turn ends or fails recoverably. It continues,
   marks the mission done, or pauses for you. The turn limit (default 20) still applies.
 
-The copilot makes decisions, not tool calls. San uses native output schemas when
-supported and validates every reply, including plain JSON on other models. A
-valid reply is not authorization: the main agent still runs through the ordinary
+The copilot makes decisions, not tool calls. San sends a native output schema by
+default unless the resolved model is marked as incompatible. In that case it
+asks for JSON in the prompt instead. Both paths validate the reply locally. A
+valid reply is not authorization: the main agent still uses the ordinary
 permission checks.
 
 ## Running a mission

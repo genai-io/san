@@ -95,13 +95,32 @@ func TestCompletionNativeSchema(t *testing.T) {
 	}
 }
 
+func TestCompletionDefaultsToRequestedSchema(t *testing.T) {
+	schema := &ai.Schema{Name: "decision", Definition: map[string]any{"type": "object"}}
+	driver := aitest.New(aitest.Says("{}"), aitest.Says("plain text"))
+	// A custom driver need not use one of the built-in protocol identifiers.
+	p := &preparedCompletionProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "custom"})}
+	if _, err := Complete(t.Context(), p, CompletionOptions{Schema: schema}); err != nil {
+		t.Fatal(err)
+	}
+	if req := driver.Last(); !reflect.DeepEqual(req.Schema, schema) || len(req.Tools) != 0 {
+		t.Fatalf("expected the requested schema and no tools, got %+v", req)
+	}
+	if _, err := Complete(t.Context(), p, CompletionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if req := driver.Last(); req.Schema != nil {
+		t.Fatalf("plain completion gained a schema: %+v", req.Schema)
+	}
+}
+
 func TestCompletionSchemaWithDefaultToolsAndReplay(t *testing.T) {
 	schema := &ai.Schema{Name: "decision", Definition: map[string]any{"type": "object"}}
 	driver := aitest.New(aitest.Says("{}"), aitest.Says("{}"))
 	model := ai.Model{ID: "resolved", API: ai.APIOpenAIChat}
 	model.Unsupported.SchemaWithTools = true
 	tool := ai.Schema{Name: "lookup", Definition: map[string]any{"type": "object"}}
-	p := &preparedCompletionProvider{client: ai.NewClientWithDriver(driver, model, ai.WithTools(tool))}
+	p := &preparedCompletionProvider{client: ai.NewClientWithDriver(driver, model, ai.WithTools(tool), ai.WithSchema(schema))}
 	if _, err := Complete(t.Context(), p, CompletionOptions{Schema: schema}); err != nil {
 		t.Fatal(err)
 	}

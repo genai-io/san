@@ -111,8 +111,8 @@ type CompletionOptions struct {
 	Temperature float64
 	// Tools is nil to inherit the client default; an empty slice removes tools.
 	Tools []ToolSchema
-	// Schema requests native JSON output where supported. Callers still own
-	// prompt guidance and response validation.
+	// Schema requests native JSON output unless the resolved model explicitly
+	// disallows it. Callers still own prompt guidance and response validation.
 	Schema         *ai.Schema
 	SystemPrompt   string
 	ThinkingEffort string
@@ -207,21 +207,6 @@ func CompleteRequest(ctx context.Context, provider Provider, model string, reque
 	return complete(ctx, provider, model, request.Messages, admission, nil, func(r *ai.Request) { *r = *request })
 }
 
-func supportsNativeSchema(model ai.Model) bool {
-	if model.Unsupported.Schema {
-		return false
-	}
-	// Only opt in on SDK transports that encode a native schema. Both
-	// Vertex drivers reuse their respective first-party request encoders.
-	switch model.API {
-	case ai.APIOpenAIChat, ai.APIOpenAIResponses, ai.APIAnthropicMessages,
-		ai.APIAnthropicVertex, ai.APIGoogleGenAI, ai.APIGoogleVertex:
-		return true
-	default:
-		return false
-	}
-}
-
 func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, callOpts ...ai.Option) (CompletionResponse, error) {
 	headers := TurnHeaders(provider, messages)
 	var client *ai.Client
@@ -235,20 +220,17 @@ func complete(ctx context.Context, provider Provider, model string, messages []c
 		return CompletionResponse{}, err
 	}
 	if schema != nil {
-		resolved := client.Model()
-		if supportsNativeSchema(resolved) {
-			withSchema := ai.WithSchema(schema)
-			if resolved.Unsupported.SchemaWithTools {
-				// Inspect the effective tools, including any client defaults.
-				callOpts = append(callOpts, func(req *ai.Request) {
-					if len(req.Tools) == 0 {
-						withSchema(req)
-					}
-				})
-			} else {
-				callOpts = append(callOpts, withSchema)
+		unsupported := client.Model().Unsupported
+		withSchema := ai.WithSchema(schema)
+		callOpts = append(callOpts, func(req *ai.Request) {
+			// Use the schema by default. A tools conflict depends on the final
+			// tool set, including any client defaults.
+			if unsupported.Schema || (unsupported.SchemaWithTools && len(req.Tools) > 0) {
+				req.Schema = nil
+				return
 			}
-		}
+			withSchema(req)
+		})
 	}
 	if admission != nil {
 		var finish CompletionFinish
