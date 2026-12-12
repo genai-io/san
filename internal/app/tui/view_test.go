@@ -640,7 +640,7 @@ func TestActivityReservesComposerAndModalSpace(t *testing.T) {
 	modal := dockedModalModel(t, "why this command is needed")
 	addTallFlowActivity(t, modal)
 	frame, _ = modal.viewString()
-	if rowCount(frame) != modal.env.Height || !strings.Contains(ansi.Strip(frame), "1. Allow once") || !strings.Contains(ansi.Strip(frame), "2. Deny") {
+	if rowCount(frame) != modal.env.Height || !strings.Contains(ansi.Strip(frame), "1. Allow once") || !strings.Contains(ansi.Strip(frame), "3. Deny") {
 		t.Fatalf("flow displaced approval options:\n%s", ansi.Strip(frame))
 	}
 }
@@ -795,7 +795,7 @@ func TestDockedModalStaysWithinTerminalHeight(t *testing.T) {
 	}
 	// The options are the last thing in the modal: if they survived the cap,
 	// nothing below the chat tail was pushed off screen.
-	if !strings.Contains(ansi.Strip(frame), "1. Allow once") || !strings.Contains(ansi.Strip(frame), "2. Deny") {
+	if !strings.Contains(ansi.Strip(frame), "1. Allow once") || !strings.Contains(ansi.Strip(frame), "3. Deny") {
 		t.Fatalf("modal frame lost its question to the chat tail:\n%s", frame)
 	}
 }

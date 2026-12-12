@@ -13,7 +13,7 @@ func TestApprovalPreviewHeightBudget(t *testing.T) {
 	for _, height := range []int{8, 9, 12, 24} {
 		p := NewApproval()
 		p.Show(&perm.PermissionRequest{ToolName: "Write", Description: strings.Repeat("long preview 中文\n", 80), AllowRules: []string{"Write(example.txt)"}}, 40, height)
-		for _, key := range []string{"", "3", "4"} {
+		for _, key := range []string{"", "2", "3"} {
 			if key != "" {
 				approvalKey(&p, key)
 			}
@@ -26,8 +26,11 @@ func TestApprovalPreviewHeightBudget(t *testing.T) {
 				hint := "Enter"
 				if key != "" {
 					hint = "c confirm"
+					if scroll != 0 {
+						hint = "PgUp to review scope"
+					}
 				}
-				if !strings.Contains(view, hint) || !strings.Contains(view, "4. Allow and save project rule") {
+				if !strings.Contains(view, hint) || !strings.Contains(view, "3. Always allow (project)") || !strings.Contains(view, "4. Deny") {
 					t.Fatalf("missing decision controls: %s", view)
 				}
 			}

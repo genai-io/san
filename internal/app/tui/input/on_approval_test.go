@@ -17,6 +17,8 @@ func approvalKey(p *ApprovalModel, s string) *ApprovalResponseMsg {
 		k.Code = tea.KeyEnter
 	case "esc":
 		k.Code = tea.KeyEscape
+	case "ctrl+c":
+		k.Code, k.Mod = 'c', tea.ModCtrl
 	default:
 		k.Code = []rune(s)[0]
 		k.Text = s
@@ -28,7 +30,7 @@ func TestApprovalScopeConfirmation(t *testing.T) {
 	for _, tc := range []struct {
 		key     string
 		persist bool
-	}{{"3", false}, {"4", true}} {
+	}{{"2", false}, {"3", true}} {
 		p := NewApproval()
 		req := &perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(ls)", "Bash(pwd)"}}
 		p.Show(req, 40, 10)
@@ -36,7 +38,7 @@ func TestApprovalScopeConfirmation(t *testing.T) {
 			t.Fatal("scope skipped confirmation")
 		}
 		view := ansi.Strip(p.Render())
-		if !strings.Contains(view, "4. Allow and save project rule") || !strings.Contains(view, "c confirm") {
+		if !strings.Contains(view, "3. Always allow (project)") || !strings.Contains(view, "c confirm") {
 			t.Fatalf("confirmation displaced the choices: %s", view)
 		}
 		if tc.persist && !strings.Contains(view, "Bash(ls)") {
@@ -58,7 +60,7 @@ func TestApprovalNavigationAndReplacement(t *testing.T) {
 	if _, r := p.handleKeypress(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}); r != nil || p.selectedIdx != 0 {
 		t.Fatal("shift-tab must only move the selection")
 	}
-	approvalKey(&p, "3")
+	approvalKey(&p, "2")
 	replacement := &perm.PermissionRequest{ToolName: "Write", OnceOnly: true, AllowRules: []string{"Write(example.txt)"}}
 	p.Show(replacement, 32, 12)
 	if p.pending != nil || p.selectedIdx != 0 || len(p.rows) != 2 || approvalKey(&p, "3") != nil || approvalKey(&p, "4") != nil {
@@ -104,9 +106,9 @@ func TestApprovalCancelAndExactPersistentScope(t *testing.T) {
 	p := NewApproval()
 	req := &perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(ls)", "Bash(pwd)"}}
 	p.Show(req, 100, 24)
-	approvalKey(&p, "4")
+	approvalKey(&p, "3")
 	view := ansi.Strip(p.Render())
-	for _, text := range []string{"Save exact allow rules: Bash(ls), Bash(pwd)", ".san/settings.local.json", "Esc cancel"} {
+	for _, text := range []string{"Always allow: Bash(ls), Bash(pwd)", "This project only · .san/settings.local.json", "Esc cancel"} {
 		if !strings.Contains(view, text) {
 			t.Fatalf("missing %q: %s", text, view)
 		}
@@ -130,7 +132,7 @@ func TestApprovalCancelAndExactPersistentScope(t *testing.T) {
 func TestApprovalConfirmationRequiresVisiblePreview(t *testing.T) {
 	p := NewApproval()
 	p.Show(&perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(ls)"}}, 80, 6)
-	approvalKey(&p, "4")
+	approvalKey(&p, "3")
 	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Resize to review scope") || strings.Contains(view, "c confirm") {
 		t.Fatal(view)
 	}
@@ -140,6 +142,37 @@ func TestApprovalConfirmationRequiresVisiblePreview(t *testing.T) {
 	p.Resize(80, 12)
 	if r := approvalKey(&p, "c"); r == nil || !r.Persist {
 		t.Fatal("could not confirm after resizing")
+	}
+}
+
+func TestApprovalScopePrecedesLongTitle(t *testing.T) {
+	p := NewApproval()
+	req := &perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(go test ./...)"},
+		BashMeta: &perm.BashMetadata{Description: strings.Repeat("Run tests ", 10), Command: "go test ./..."}}
+	p.Show(req, 79, 7) // only one preview row
+	approvalKey(&p, "3")
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Always allow: Bash(go test ./...)") || !strings.Contains(view, "c confirm") {
+		t.Fatal(view)
+	}
+	p.TogglePreview()
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "PgUp to review scope") || approvalKey(&p, "c") != nil {
+		t.Fatalf("confirmed while scrolled past scope: %s", view)
+	}
+}
+
+func TestApprovalLongScopeRequiresReview(t *testing.T) {
+	p := NewApproval()
+	p.Show(&perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(go build)", "Bash(go test)"}}, 32, 7)
+	approvalKey(&p, "3")
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "PgDn to review scope") || approvalKey(&p, "c") != nil {
+		t.Fatalf("confirmed before final rule: %s", view)
+	}
+	p.TogglePreview()
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Bash(go test)") || !strings.Contains(view, "c confirm") {
+		t.Fatal(view)
+	}
+	if r := approvalKey(&p, "c"); r == nil || !r.Persist {
+		t.Fatal("cannot confirm after reviewing scope")
 	}
 }
 
@@ -188,20 +221,50 @@ func TestApprovalDiffRemainsNumberedAndScrollable(t *testing.T) {
 func TestBuildApprovalOptionsListsScopeInShortcutOrder(t *testing.T) {
 	req := &perm.PermissionRequest{ToolName: "Bash", AllowRules: []string{"Bash(ls)"}}
 	got := strings.Join(BuildApprovalOptions(req), "\n")
-	want := "Allow once\nDeny\nAllow Bash for this session\nAllow and save project rule · Bash(ls)"
+	want := "Allow once\nAllow for session · Bash\nAlways allow (project) · Bash(ls)\nDeny"
 	if got != want {
 		t.Fatalf("trace options = %q, want %q", got, want)
+	}
+}
+
+func TestApprovalShortcutsFollowEligibleChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name, last string
+		onceOnly   bool
+		rules      []string
+	}{
+		{name: "once only", last: "2", onceOnly: true},
+		{name: "session", last: "3"},
+		{name: "project", last: "4", rules: []string{"Bash(ls)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewApproval()
+			req := &perm.PermissionRequest{ToolName: "Bash", OnceOnly: tc.onceOnly, AllowRules: tc.rules}
+			for _, key := range []string{tc.last, "esc", "n", "ctrl+c"} {
+				p.Show(req, 80, 12)
+				if r := approvalKey(&p, key); r == nil || r.Approved || r.AllowAll || r.Persist || r.Request != req {
+					t.Fatalf("%s should deny, got %+v", key, r)
+				}
+			}
+			for _, key := range []string{"1", "y"} {
+				p.Show(req, 80, 12)
+				p.selectedIdx = len(p.rows) - 1
+				if r := approvalKey(&p, key); r == nil || !r.Approved || r.AllowAll || r.Persist || r.Request != req {
+					t.Fatalf("%s should allow once, got %+v", key, r)
+				}
+			}
+		})
 	}
 }
 
 func TestApprovalSessionLabelKeepsScopeOnNarrowPanels(t *testing.T) {
 	p := NewApproval()
 	p.Show(&perm.PermissionRequest{ToolName: "PowerShell"}, 32, 10)
-	if view := ansi.Strip(p.Render()); !strings.Contains(view, "3. Allow tool for this session") {
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "2. Allow for session") {
 		t.Fatal(view)
 	}
-	p.Resize(80, 10)
-	if view := ansi.Strip(p.Render()); !strings.Contains(view, "3. Allow PowerShell for this session") {
+	approvalKey(&p, "2")
+	if view := ansi.Strip(p.Render()); !strings.Contains(view, "Allow all PowerShell calls") {
 		t.Fatal(view)
 	}
 }
@@ -212,7 +275,7 @@ func TestApprovalFlatLayout(t *testing.T) {
 		BashMeta: &perm.BashMetadata{ShellLabel: "zsh", Description: "输出测试文本", Command: "printf approval-preview"}}
 	p.Show(req, 80, 12)
 	view := ansi.Strip(p.Render())
-	want := []string{"● 输出测试文本", "  $ printf approval-preview", "▎ 1. Allow once", "  2. Deny", "  3. Allow Bash for this session", "  4. Allow and save project rule  Bash(printf approval-preview)", "  ↑/↓ move"}
+	want := []string{"● 输出测试文本", "  $ printf approval-preview", "▎ 1. Allow once", "  2. Allow for session", "  3. Always allow (project)", "  4. Deny", "  ↑/↓ move · Enter select · Esc deny"}
 	next := 0
 	for _, line := range strings.Split(view, "\n") {
 		if next < len(want) && strings.HasPrefix(line, want[next]) {

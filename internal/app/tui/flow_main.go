@@ -331,7 +331,7 @@ func (m *model) startFlowMainNode() tea.Cmd {
 		m.failFlowMain(err)
 		return start
 	}
-	send := m.sendToAgent(pendingMessage{Message: message})
+	send := m.sendToAgent(message)
 	if m.pendingMessages.Len() > 0 {
 		m.discardPendingMessages()
 		m.pendingMessages.Hold(nil)

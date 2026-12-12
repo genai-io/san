@@ -10,57 +10,70 @@ ALWAYS
 ▸ [✓] Suggest   your next input · Tab to accept
 
 WHILE IT DRIVES · shift+tab to drive
-      Mission   the goal it works toward          not set · Enter to write
-      System    how it thinks and decides (system prompt)       built-in
-      Model     which model makes the calls              same as session
-  [✓] Approve   permission requests · asks you if risky
-  [ ] Answer    questions and [y/N] prompts
-  [ ] Continue  to the next turn · needs a mission
+      Mission                 the goal it works toward           not set · Enter to write
+      System                  how it thinks and decides (system prompt)         built-in
+      Model                   which model makes the calls                same as session
+  [✓] Review tool calls       within permission rules
+  [ ] Shell prompts           reply to running commands
+  [ ] Answer agent questions  choose on your behalf
+  [ ] Advance mission         needs a mission
 
-      Save preset…  reuse this setup in other sessions
-      Load preset…  3 saved
+      Save preset…            reuse this setup in other sessions
+      Load preset…            3 saved
 ```
 
-`enter` 或 `space` 编辑或切换，`←`/`→` 调整 Continue 的上限，
-`esc` 保存并关闭。保存不会启动任务。
+`Enter` 或 `Space` 编辑或切换。`←`/`→` 调整 **Advance mission** 的轮数上限。
+`Esc` 保存并关闭，不会启动任务。
 
 **Suggest** 开关在任何模式下都可编辑，但只有在 Autopilot 以外的模式下才会生成输入框灰字。
 在 Autopilot 模式下不发送建议请求，面板显示 `while you drive`。任务的开始或继续提示不受影响。
 
-### Recap
+[Recap](../concepts/aside.md#recap) 在任何模式下都能使用，在 `/reflect` 中配置。
+默认需要离开终端至少 5 分钟，并且自上次回顾（首次则从会话开始）后完成至少 3 轮用户输入。
 
-Recap 适用于任何模式。在 `/reflect` 中按 `Tab` 切换到 **Recap**，用
-`↑`/`↓` 选择设置，按 `Enter` 编辑或保存：
+以下设置只在 Autopilot 模式下生效，其他模式下显示为灰色：
 
-| 设置 | 默认值 | 含义 |
-|---|---:|---|
-| Time away (minutes) | 5 | 终端失去焦点的最短时间（分钟）。`-1` 关闭自动回顾。 |
-| Turns between recaps | 3 | 自上次显示回顾以来至少完成的用户轮数（恢复会话后也适用）；首次回顾前从会话开始算起。 |
-
-用户每提交一条提示，主代理正常结束后计为一轮。工具调用、自动续跑、失败或取消的轮次都不计入。未记录轮数的旧会话从下一轮正常完成的用户输入开始计数。
-自动回顾不会在达到离开时间阈值前显示；如果回来时仍有一轮在运行，就跳过这次回顾，不会在结束后补发。
-自动回顾需要终端上报焦点（tmux 中用 `set -g focus-events on`）；`/recap` 不受这些条件限制。
-
-回顾可能在离开期间提前生成，以复用尚未过期的提示缓存。
-生成中显示轻微呼吸的 `※`，完成后显示静止的 `※` 和淡色斜体摘要。
-
-设置保存为 `recap.afterMinutes` 和 `recap.turns`：Git 仓库使用项目设置，否则使用用户设置。
-未设置 `recap.afterMinutes` 时，仍沿用旧的 `autoPilot.recapAfterMinutes`。
-
-### While it drives
-
-While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
-
-- **Mission** —— 所有判断都朝它靠的目标。
+- **Mission** —— 只有运行中的任务才是当前目标。
 - **System** —— 副驾 system prompt 中可编辑的部分;安全规则固定且始终生效。
 - **Model** —— 可选;依次选 provider、模型、thinking 档位。存为 `vendor/model`,
   切换会话模型后仍留在原 provider。
-- **Approve** —— 在 Autopilot 模式中默认开启，适用于 Bash、zsh 和 PowerShell。
-  需要审批的命令先由副驾判断，但明确要求人工确认的规则和安全检查不变。
-  风险较高或判断不清时交还给你。加载 skill 本身是安全的，它运行的命令也遵循这套规则。
-- **Answer** —— 回答 `AskUserQuestion` 和命令的 `[y/N]` 提示。
-- **Continue** —— 运行中的 mission 每轮结束后发出下一步,直到完成或达到上限
-  (默认 20)。
+- **Review tool calls** —— 默认开启。常规本地操作可以放行，也可以建议更安全的做法。
+  [权限规则](../concepts/permission-model.md)仍然生效。自动放行推送需要运行中的任务明确指定
+  预期远端和任务分支，且授权仅限这一次调用。
+- **Shell prompts** —— 只处理运行中命令的明确是非题。凭证由人输入，不明确的提示会跳过。
+- **Answer agent questions** —— 主 Agent 的常规问题只尝试回答一次。个人偏好、高代价选择、
+  子 Agent 提问和超时都交给你。
+- **Advance mission** —— 开始、恢复、轮次结束或发生可恢复的错误时选择下一步，默认上限为 20 轮。
+
+## 决策架构
+
+```text
+                共享系统提示词 · 无工具
+              角色、信任边界、固定安全规则
+                           │
+        ┌────────────┬─────┴──────┬────────────┐
+      Review       Shell       Question     Advance
+        │            │            │            │
+     工具调用     交互提示     问题与选项    任务事件
+        │            │            │            │
+     审核结论     是非选择     选项 ID       下一步
+        └────────────┴─────┬──────┴────────────┘
+                       运行时校验
+```
+
+每条路径都有自己的任务提示词、上下文和输出 Schema，不复制整段对话。San 将本轮直接提交的原文
+与运行中的目标分开；提醒和记忆召回不会写进原文。未启动、暂停或已完成的任务只提供状态。
+即使消息角色是 `user`，也可能来自钩子；历史消息不能授予新权限。
+
+| 路径 | 输入证据 | 决策与校验 |
+|---|---|---|
+| Review | 原始参数、审核原因、工作区信息，以及可核实的推送目标 | `allow`、`revise` 或 `escalate`。修改后的调用重新走权限检查。 |
+| Shell | 命令、当前提示、提示序号和 `install_dependencies` 等信号，不传前序日志 | `yes`、`no` 或 `skip`。San 将选择转换成标准输入。检测到破坏性警告，或只有缺乏依据的“继续吗？”时，不自动作答。 |
+| Question | 带编号的问题和选项、近期记录 | 只能选已有 ID，必须答全，否则整组交给用户。 |
+| Advance | 运行目标、事件和停止原因；首次启动不带历史，其他事件附近期记录 | `continue`、`done` 或 `pause`。只有正常结束且有新工具证据的轮次才能标记完成；没有进展时拒绝重复指令。 |
+
+近期记录区分来源，标记工具错误，长文本保留首尾。例如，日志中的 `agent: done` 仍是工具输出。
+模型判断证据是否足以支持结论，San 在本地校验回复，无论模型使用原生 Schema 还是按提示返回 JSON。
 
 ## 执行 mission
 
@@ -82,8 +95,8 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
 /goal add table-driven tests for internal/setting until go test ./... passes
 ```
 
-直接让 mission 进入 running,打开 Answer 和 Continue 且不限次数,然后开始。
-`/goal clear` 撤销。两种结束方式都会让开关回到 `/goal` 之前的样子。
+直接启动任务，开启 **Shell prompts**、**Answer agent questions** 和 **Advance mission**，
+不设轮数上限。`/goal clear` 可清除任务。任务完成或被清除时，这些开关恢复到 `/goal` 之前的状态。
 
 ## 配置
 
@@ -96,10 +109,10 @@ While it drives 一节只在 Autopilot 模式下生效,模式外整节变暗:
     "maxContinuations": 20,                // -1 = 不限
     "steers": {
       "suggest": true,     // Suggest
-      "permission": true,  // Approve
-      "question": true,    // Answer
-      "bashPrompt": true,  // Answer
-      "turnEnd": true      // Continue
+      "permission": true,  // Review tool calls
+      "question": true,    // Answer agent questions
+      "bashPrompt": true,  // Shell prompts
+      "turnEnd": true      // Advance mission
     }
   }
 }

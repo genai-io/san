@@ -109,7 +109,7 @@ func TestFlowDraftSlashUpdateRoute(t *testing.T) {
 				if scenario == "hub" {
 					prompt = "/flow"
 				}
-				program.Send(initialPromptMsg(prompt))
+				program.Send(initialPromptMsg{text: prompt})
 				opened := next()
 				if _, ok := opened.msg.(initialPromptMsg); !ok || !opened.active {
 					t.Fatalf("slash did not open Flow: %+v", opened)

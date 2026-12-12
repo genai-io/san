@@ -187,6 +187,10 @@ func (m *model) handleTextareaShortcut(msg tea.KeyMsg) (tea.Cmd, bool) {
 		if m.conv.Stream.Active || m.memoryInput != nil || m.pendingStopHook != nil || m.pendingCompaction != nil {
 			return m.handleStreamCancel(), true
 		}
+		if m.autopilotDeciding && m.autopilotRequest != nil {
+			m.pauseMission()
+			m.autopilotRequest.cancel()
+		}
 		return nil, true
 
 	case "up":

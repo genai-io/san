@@ -119,7 +119,7 @@ func (m *model) applyRunOptions(opts setting.RunOptions) error {
 	}
 
 	if opts.Prompt != "" {
-		m.env.InitialPrompt = opts.Prompt
+		m.env.initialPrompt = initialPromptMsg{text: opts.Prompt}
 	}
 	m.env.Version = opts.Version
 

@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"net/url"
 	"os"
 	"os/exec"
@@ -50,6 +51,74 @@ func ReadGitStatus(ctx context.Context, cwd string) (GitStatus, error) {
 		}
 	}
 	return status, nil
+}
+
+// GitPushDestination is local configuration evidence, not a network probe.
+// Repository contains no URL userinfo, query, or fragment.
+type GitPushDestination struct {
+	Repository    string
+	DefaultBranch string
+	CurrentBranch string
+	// Include the exact effective URL in equality checks, not in the display label.
+	pushURLHash [sha256.Size]byte
+}
+
+// ReadGitPushDestination resolves the actual push URL, including pushurl and
+// pushInsteadOf. Ambiguous destinations and nonstandard transports are not
+// evidence for an automatic push. It never contacts the remote.
+func ReadGitPushDestination(ctx context.Context, cwd, remote string) (GitPushDestination, bool) {
+	if cwd == "" || os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_COMMON_DIR") != "" {
+		return GitPushDestination{}, false
+	}
+	out, err := gitOutput(ctx, cwd, "remote", "get-url", "--push", "--all", "--", remote)
+	if err != nil {
+		return GitPushDestination{}, false
+	}
+	label := gitPushRemoteLabel(strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r"))
+	if label == "" {
+		return GitPushDestination{}, false
+	}
+	prefix := "refs/remotes/" + remote + "/"
+	head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", prefix+"HEAD")
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), prefix)
+	if err != nil || !ok || branch == "" {
+		return GitPushDestination{}, false
+	}
+	destination := GitPushDestination{Repository: label, DefaultBranch: branch, pushURLHash: sha256.Sum256(out)}
+	if head, err := gitOutput(ctx, cwd, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		if current, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "refs/heads/"); ok {
+			destination.CurrentBranch = current
+		}
+	}
+	return destination, true
+}
+
+func gitPushRemoteLabel(raw string) string {
+	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "ssh") || u.Hostname() == "" ||
+			u.User != nil && u.Scheme == "https" || u.RawQuery != "" || u.Fragment != "" {
+			return ""
+		}
+		if u.User != nil {
+			if _, hasPassword := u.User.Password(); hasPassword {
+				return ""
+			}
+		}
+		if path := strings.TrimSuffix(strings.Trim(u.EscapedPath(), "/"), ".git"); path != "" {
+			return u.Host + "/" + path
+		}
+		return ""
+	}
+	// Accept ordinary SCP-style SSH remotes, but not helpers or local paths.
+	host, path, ok := strings.Cut(raw, ":")
+	if !ok || len(host) < 2 || strings.ContainsAny(host, `/\`) || path == "" || strings.ContainsAny(path, ":@?#") {
+		return ""
+	}
+	return gitRemoteLabel(raw)
 }
 
 func gitOutput(ctx context.Context, cwd string, args ...string) ([]byte, error) {

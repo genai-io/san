@@ -142,7 +142,7 @@ override a backend `deny`.
   silently grants permission or waits on an unpolled channel.
 - Existing worker safety/confirmation hard denials, read-only boundaries and
   constrained tool rules remain authoritative, including after a user approval.
-- Worker approvals offer **Yes / No** for that invocation only. They do not
+- Worker approvals offer **Allow once** and **Deny** for that invocation only. They do not
   add parent-session or persistent rules. The UI records the worker's identity,
   tool-call correlation, working directory and effective mode.
 - Real `AskUserQuestion` requests still need an answer in YOLO. The parent's
@@ -171,11 +171,14 @@ and the judge has no say in it:
 - `PermissionDecision.Judgeable` (`internal/setting/permission.go`) marks a
   prompt the judge may weigh.
 - The mode default and judgeable confirmation checks set it only in Autopilot mode.
-- `PermissionGate.Check` (`internal/runtime/permission.go`) offers a judgeable
-  prompt to the judge; `allow` short-circuits, anything else falls through to
-  the human prompt.
-- The judge fails closed: `PermJudgeFunc` must return the zero value on any
-  error, so a broken or slow judge escalates rather than approves.
+- `PermissionGate.Resolve` (`internal/runtime/permission.go`) offers judgeable
+  prompts to the judge. `allow` runs the call; `revise` blocks it and returns a
+  safer alternative to the agent without asking the user or creating a grant.
+  Any new call goes through the same permission pipeline. `escalate` asks the
+  user.
+- The judge fails closed: an invalid, unavailable or timed-out review cannot
+  approve a call. Ordinary errors fall back to the human prompt; recording
+  errors abort.
 
 The circuit breaker and human-only confirmation checks never reach the judge.
 Native zsh syntax (including `$(...)`) can reach Autopilot for review of the
@@ -183,7 +186,15 @@ whole command, but cannot create an exact allow rule or be pre-approved by a
 hook or existing grant. Outside Autopilot it requires human confirmation
 unless bypass is active.
 
-The judge itself lives in `internal/autopilot/judge/`.
+For Git publication, Autopilot can review a standalone, non-force push to one
+explicit task branch, with tag following and submodule pushes disabled. The
+running mission must authorize the repository and branch. The runtime requires
+local evidence of the remote's default branch, and rechecks the full effective
+push URL after review without contacting the remote. Only the sanitized label
+reaches the judge. Approval applies to that call only. Paused missions, ambiguous targets,
+and broader push forms don't qualify for automatic publication.
+
+See [How Autopilot decisions work](../guides/autopilot.md#how-decisions-work) for the judge's inputs and validation.
 
 ## Hooks Can Mutate Permissions
 

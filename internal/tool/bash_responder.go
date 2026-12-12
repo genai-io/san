@@ -2,15 +2,36 @@ package tool
 
 import "context"
 
-// BashPromptResponder supplies the input for an interactive prompt a tool raises
-// while it runs, returning the line to feed the prompt and ok=false to decline.
-// RequestAnswer handles an ordinary prompt whose reply may be decided
-// autonomously; RequestSecret handles a credential prompt whose value must come
-// from a person. A secret must be written directly to the child process and must
-// not be logged, recorded, or sent to an LLM.
+// BashPromptResponder handles credential prompts using human input only.
+// Secrets must go directly to the process, never to logs, recordings, or an LLM.
 type BashPromptResponder interface {
-	RequestAnswer(ctx context.Context, command, prompt string) (input string, ok bool)
 	RequestSecret(ctx context.Context, prompt string) (secret string, ok bool)
+}
+
+// BashHumanPromptResponder optionally supplies free-text answers from a person.
+type BashHumanPromptResponder interface {
+	RequestAnswer(ctx context.Context, command, prompt string) (input string, ok bool)
+}
+
+// BashPromptChoice is an explicit yes/no decision. Its zero value means skip.
+type BashPromptChoice string
+
+const (
+	BashPromptYes BashPromptChoice = "yes"
+	BashPromptNo  BashPromptChoice = "no"
+)
+
+// BashPrompt describes one yes/no prompt within a command. Signals
+// contain only allowlisted categories, never excerpts from preceding output.
+type BashPrompt struct {
+	Text    string
+	Index   int // 1-based, including earlier human or secret prompts
+	Signals []string
+}
+
+// BashPromptChooser optionally decides recognized yes/no prompts in Autopilot.
+type BashPromptChooser interface {
+	Choose(ctx context.Context, command string, prompt BashPrompt) BashPromptChoice
 }
 
 // BashPromptResponderProvider returns the responder for a specific tool execution.

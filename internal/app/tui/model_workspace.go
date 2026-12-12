@@ -68,8 +68,8 @@ func (m *model) reloadPersonasIfChanged(filePath string) {
 }
 
 func (m *model) applyStartupHookOutcome(outcome hook.HookOutcome) {
-	if outcome.InitialUserMessage != "" && m.env.InitialPrompt == "" && len(m.conv.Messages) == 0 {
-		m.env.InitialPrompt = outcome.InitialUserMessage
+	if outcome.InitialUserMessage != "" && m.env.initialPrompt.text == "" && len(m.conv.Messages) == 0 {
+		m.env.initialPrompt = initialPromptMsg{text: outcome.InitialUserMessage, fromHook: true}
 	}
 	if len(outcome.WatchPaths) == 0 {
 		return

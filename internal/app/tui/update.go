@@ -99,7 +99,10 @@ func (m *model) activeOverlay() (overlayPanel, bool) {
 	return nil, false
 }
 
-type initialPromptMsg string
+type initialPromptMsg struct {
+	text     string
+	fromHook bool
+}
 
 // Update wraps the dispatch below so a few things are observed across every
 // branch of it: an overlay closing, which is what restarts a held scrollback
@@ -179,8 +182,11 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case initialPromptMsg:
-		m.userInput.Textarea.SetValue(string(msg))
-		return m, m.handleSubmit()
+		if msg.fromHook {
+			return m, m.submitStartupHook(msg.text)
+		}
+		m.userInput.Textarea.SetValue(msg.text)
+		return m, m.submitComposer(false)
 	case updateInstalledMsg:
 		m.updateInstalled = string(msg)
 		return m, nil

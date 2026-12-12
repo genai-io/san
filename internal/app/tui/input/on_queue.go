@@ -19,6 +19,7 @@ type QueueItem struct {
 	ID                   int
 	Content              string
 	Images               []core.Attachment
+	NonInteractive       bool // Preloaded startup text, not a direct composer submission.
 	NeedsPromptAdmission bool // Flow-captured input not yet admitted as a user prompt.
 }
 
@@ -34,11 +35,16 @@ func NewQueue() Queue {
 }
 
 func (q *Queue) Enqueue(content string, images []core.Attachment) int {
+	return q.EnqueueItem(QueueItem{Content: content, Images: images})
+}
+
+func (q *Queue) EnqueueItem(item QueueItem) int {
 	if len(q.items) >= maxQueueSize {
 		return -1
 	}
 	q.nextID++
-	q.items = append(q.items, QueueItem{ID: q.nextID, Content: content, Images: images})
+	item.ID = q.nextID
+	q.items = append(q.items, item)
 	return q.nextID
 }
 

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -10,6 +11,7 @@ import (
 	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -50,14 +52,36 @@ func (p PermissionPolicy) CanApproveByHook(name string, args map[string]any) boo
 // JudgeSnapshot is a live snapshot supplied for each gray-zone decision.
 // Observe retains tool-call context for UI annotations without owning presentation.
 type JudgeSnapshot struct {
-	Engaged   bool
-	Enabled   bool
-	CWD       string
-	UnderGit  bool
-	Mission   string
-	Judge     func(context.Context, judge.Request) (judge.Verdict, error)
-	Observe   func(context.Context, bool, string)
-	Recording *session.Session
+	Engaged  bool
+	Enabled  bool
+	CWD      string
+	UnderGit bool
+	judge.Intent
+	// Current fences verdicts from a replaced or disabled steering snapshot.
+	Current func() bool
+	// MissionCurrent confirms that this same mission is still running. A saved
+	// or paused mission can guide routine work but cannot authorize publication.
+	MissionCurrent func() bool
+	Judge          func(context.Context, judge.Request) (judge.Verdict, error)
+	Observe        func(context.Context, bool, string)
+	Recording      *session.Session
+}
+
+func (r JudgeSnapshot) hasRunningMission() bool {
+	return r.MissionState == string(setting.MissionRunning) && r.MissionCurrent != nil && strings.TrimSpace(r.Mission) != "" && r.MissionCurrent()
+}
+
+func (r JudgeSnapshot) gitPushDestination(ctx context.Context, push setting.GitPushScope) *proc.GitPushDestination {
+	if push.Remote == "" || !r.UnderGit || !r.hasRunningMission() {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	dst, ok := proc.ReadGitPushDestination(checkCtx, r.CWD, push.Remote)
+	if !ok || strings.EqualFold(dst.DefaultBranch, push.Branch) || push.FromHEAD && dst.CurrentBranch != push.Branch || checkCtx.Err() != nil || !r.hasRunningMission() {
+		return nil
+	}
+	return &dst
 }
 
 func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[string]any, reason string, r JudgeSnapshot) PermJudgeResult {
@@ -86,16 +110,44 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	}
 	judgeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	push, isPush := setting.InspectGitPush(name, args)
+	destination := r.gitPushDestination(judgeCtx, push)
+	var target *judge.GitPushTarget
+	if destination != nil {
+		target = &judge.GitPushTarget{Remote: push.Remote, Repository: destination.Repository, Branch: push.Branch}
+	} else if isPush {
+		pushReason := "Git push scope is unverified under the running mission"
+		if !r.hasRunningMission() {
+			pushReason = "Git push has no running mission"
+		}
+		if reason != "" {
+			reason += "; "
+		}
+		reason += pushReason
+	}
 	scope := r.Recording.Completion(session.PurposeJudge)
 	verdict, err := r.Judge(judgeCtx, judge.Request{ToolName: name, Args: args, Reason: reason,
-		CWD: r.CWD, Mission: r.Mission, UnderGit: r.UnderGit, Admission: scope.Admission()})
-	// A provider may return a verdict after cancellation; it must not create grants.
+		CWD: r.CWD, Intent: r.Intent, UnderGit: r.UnderGit, GitPush: target, Admission: scope.Admission()})
+	// A provider may return after cancellation; do not apply that verdict.
 	if err == nil {
 		err = judgeCtx.Err()
 	}
+	if err == nil && r.Current != nil && !r.Current() {
+		err = errors.New("Autopilot review is no longer current")
+	}
+	allow := err == nil && verdict.Allow && !verdict.Revise
+	revise := err == nil && verdict.Revise && !verdict.Allow
+	if allow && isPush {
+		// Neither a model verdict nor stale mission/remote evidence can turn a
+		// broader push into a publishable one.
+		if current := r.gitPushDestination(judgeCtx, push); destination == nil || current == nil || *destination != *current {
+			allow = false
+			verdict.Reason = "Git push needs confirmation for this destination"
+		}
+	}
 	log.Logger().Debug("judge verdict", zap.String("tool", name),
-		zap.Bool("allow", err == nil && verdict.Allow), zap.String("reason", verdict.Reason), zap.Error(err))
-	if err != nil || !verdict.Allow {
+		zap.Bool("allow", allow), zap.Bool("revise", revise), zap.String("reason", verdict.Reason), zap.Error(err))
+	if !allow && !revise {
 		closeErr := scope.Close()
 		var admission *ai.AdmissionError
 		var recording *llm.RecordingError
@@ -109,13 +161,25 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 		observe(false, reason)
 		return PermJudgeResult{}
 	}
+	if revise {
+		result := PermJudgeResult{Revise: true, Reason: "autopilot: revise this call — " + verdict.Reason}
+		if scope != nil {
+			result.Finish = scope.FinishPermission
+		}
+		return result
+	}
 	approve := func() {
-		for _, rule := range setting.ExactAllowRules(name, args) {
-			p.Session.AllowPattern(rule)
+		if !isPush {
+			for _, rule := range setting.ExactAllowRules(name, args) {
+				p.Session.AllowPattern(rule)
+			}
 		}
 		observe(true, verdict.Reason)
 	}
 	result := PermJudgeResult{Allow: true, Reason: "autopilot: " + verdict.Reason}
+	if isPush {
+		result.Scope = "once" // Never reuse authorization to publish on another call.
+	}
 	if scope == nil {
 		approve()
 	} else {

@@ -22,27 +22,47 @@ import (
 	"github.com/genai-io/san/internal/session"
 )
 
-// handleSubmit is the Enter handler. Reads the textarea; if a turn is
-// already streaming or compacting, queues for later; otherwise runs the submission
-// pipeline.
-func (m *model) handleSubmitScoped(completion *session.Completion) tea.Cmd {
-	if m.conv.Stream.Active || m.conv.Compact.Active || !m.pendingMessages.CanDeliver(false) || m.pendingMessages.Len() != 0 {
+// submitAutopilotInstruction submits plain guidance to the agent. Unlike a
+// keyboard submission, it cannot invoke UI commands or attach local files.
+func (m *model) submitAutopilotInstruction(instruction string, completion *session.Completion, trigger autopilotTrigger) tea.Cmd {
+	if blocked, reason := m.runPromptSubmitHook(context.Background(), instruction); blocked {
 		closeAutopilot(completion)
-		m.autopilotContinuing = false
-		m.userInput.Reset()
-		return nil
-	}
-	raw := strings.TrimSpace(m.userInput.FullValue())
-	if raw == "" {
-		closeAutopilot(completion)
-		return nil
+		m.pauseMission()
+		m.conv.AddNotice("Prompt blocked: " + reason)
+		return tea.Batch(m.autopilotStandDown(trigger), tea.Batch(m.CommitMessages()...))
 	}
 	m.userInput.PromptSuggestion.Clear()
 	m.conv.Compact.ClearResult()
-	return m.dispatchSubmissionScoped(raw, completion)
+	m.autopilotContinuations++
+	msg := m.conv.Append(core.ChatMessage{Role: core.ChatUser, Content: instruction, AutopilotNote: m.continuationCount()})
+	message, _ := msg.ToMessage()
+	return m.submit(pendingMessage{Message: message, FromUser: true, Synthetic: true, Completion: completion})
 }
 
-func (m *model) handleSubmit() tea.Cmd {
+// handleSubmit reads the composer and queues input while a turn or compaction
+// is active; otherwise it runs the keyboard submission pipeline.
+func (m *model) handleSubmit() tea.Cmd { return m.submitComposer(true) }
+
+// A startup hook contributes plain text, never a local command or an attachment.
+func (m *model) submitStartupHook(text string) tea.Cmd {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	if blocked, reason := m.runPromptSubmitHook(context.Background(), text); blocked {
+		m.conv.AddNotice("Prompt blocked: " + reason)
+		return tea.Batch(m.CommitMessages()...)
+	}
+	item := asyncHookRewake{ContinuationPrompt: text}
+	if m.conv.Stream.Active || m.conv.Compact.Active {
+		m.asyncHookQueue.push(item)
+		return nil
+	}
+	return m.injectAsyncHookContinuation(item)
+}
+
+// Only a direct submission supplies intent, not a preloaded startup prompt.
+func (m *model) submitComposer(direct bool) tea.Cmd {
 	m.userInput.PromptSuggestion.Clear()
 
 	raw := strings.TrimSpace(m.userInput.FullValue())
@@ -54,7 +74,7 @@ func (m *model) handleSubmit() tea.Cmd {
 	m.grp.unattended, m.grp.userTyped = 0, true
 
 	if m.flowMainCapturing() && !m.isSlashCommand(raw) && !input.IsExitRequest(raw) {
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	if m.conv.Stream.Active {
@@ -72,24 +92,24 @@ func (m *model) handleSubmit() tea.Cmd {
 			return tea.Batch(cmd, m.deliverNotice(mainNotice{Display: result}))
 		}
 		log.Logger().Sugar().Debugf("handleSubmit: stream active, enqueue %q", raw)
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	// Keep input outside the history being summarized until its replacement is applied.
 	if m.conv.Compact.Active {
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	log.Logger().Sugar().Debugf("handleSubmit: stream idle, normal submit %q", raw)
 	m.conv.Compact.ClearResult()
-	return m.dispatchSubmission(raw)
+	return m.dispatchSubmission(raw, direct)
 }
 
 // enqueueInput parks input and resets the textarea. Safe boundaries and edit
 // exit drain it automatically unless cancellation holds it for explicit input.
-func (m *model) enqueueInput(raw string) tea.Cmd {
+func (m *model) enqueueInput(raw string, direct bool) tea.Cmd {
 	images := m.userInput.PendingImages()
-	id := m.userInput.Queue.Enqueue(raw, images)
+	id := m.userInput.Queue.EnqueueItem(input.QueueItem{Content: raw, Images: images, NonInteractive: !direct})
 	if id < 0 {
 		m.conv.AddNotice("Input queue is full. Please wait for the current turn to complete.")
 		return nil
@@ -105,22 +125,10 @@ func (m *model) enqueueInput(raw string) tea.Cmd {
 // dispatchSubmission runs the submission pipeline: exit shortcut →
 // prompt-hook gate → history → slash command? → otherwise send to
 // agent. Shared by the Enter handler and sendNextQueuedInputIfIdle.
-func (m *model) dispatchSubmission(raw string) tea.Cmd {
-	return m.dispatchSubmissionScoped(raw, nil)
-}
-
-func (m *model) dispatchSubmissionScoped(raw string, completion *session.Completion) tea.Cmd {
-	defer func() { closeAutopilot(completion) }()
+func (m *model) dispatchSubmission(raw string, direct bool) tea.Cmd {
 	if input.IsExitRequest(raw) {
 		cmd, _ := m.QuitWithCancel()
 		return cmd
-	}
-
-	// Capture the continuation count for the transcript before resetting the flag.
-	autopilotNote := ""
-	if m.autopilotContinuing {
-		autopilotNote = m.continuationCount()
-		m.autopilotContinuing = false
 	}
 
 	if blocked, reason := m.runPromptSubmitHook(context.Background(), raw); blocked {
@@ -137,11 +145,8 @@ func (m *model) dispatchSubmissionScoped(raw string, completion *session.Complet
 		}
 	}
 
-	// The human's own message is their turn, not the mission's: a running
-	// mission pauses and waits for them to resume it.
-	if autopilotNote == "" {
-		m.pauseMission()
-	}
+	// The human's own message takes the helm from a running mission.
+	m.pauseMission()
 
 	msg, ok := m.buildUserMessage(raw)
 	if !ok {
@@ -152,13 +157,18 @@ func (m *model) dispatchSubmissionScoped(raw string, completion *session.Complet
 	// MCP tool to inspect the file) instead of refusing the turn. The appended
 	// message keeps its images; only inference input drops them.
 	msg.Content = m.describeImages(msg.Content, msg.Images)
-	msg.AutopilotNote = autopilotNote
 	msg = m.conv.Append(msg)
 	m.userInput.Reset()
 	message, _ := msg.ToMessage()
-	p := pendingMessage{Message: message, FromUser: true, Synthetic: autopilotNote != "", Completion: completion}
-	completion = nil
-	return m.submit(p)
+	return m.submit(composerInput(message, raw, direct))
+}
+
+func composerInput(message core.Message, raw string, direct bool) pendingMessage {
+	p := pendingMessage{Message: message, FromUser: true}
+	if direct {
+		p.UserRequest = raw
+	}
+	return p
 }
 
 // isSlashCommand excludes leading image paths, which also start with "/".
@@ -292,7 +302,7 @@ func (m *model) dispatchQueuedInput(item input.QueueItem) tea.Cmd {
 	draftImages := slices.Clone(m.userInput.Images.Pending)
 	draftNextID := m.userInput.Images.NextID
 	m.userInput.RestoreQueuedImages(item.Content, item.Images)
-	cmd := m.dispatchSubmission(item.Content)
+	cmd := m.dispatchSubmission(item.Content, !item.NonInteractive)
 	if current := m.userInput.Textarea.Value(); current == "" || current == draft {
 		if current == "" {
 			m.userInput.Textarea.SetValue(draft)

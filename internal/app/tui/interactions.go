@@ -14,11 +14,13 @@ import (
 )
 
 type userPromptState struct {
-	queue      ask.Queue
-	active     *chat.UserPromptRequest
-	shown      bool
-	permission *perm.PermissionRequest
-	approval   *ask.Permission
+	queue             ask.Queue
+	active            *chat.UserPromptRequest
+	shown             bool
+	permission        *perm.PermissionRequest
+	approval          *ask.Permission
+	questionAttempted bool
+	questionDecision  *autopilotRequest
 }
 
 func (m *model) validUserPrompt(req *chat.UserPromptRequest) bool {
@@ -119,8 +121,21 @@ func (m *model) showActiveUserPrompt() tea.Cmd {
 	if req == nil || m.userPrompts.shown || len(m.flush.pendingPrints) > 0 {
 		return nil
 	}
+	if r := m.userPrompts.questionDecision; r != nil {
+		if m.currentQuestionDecision(r) {
+			return nil
+		}
+		r.close()
+		m.userPrompts.questionDecision = nil
+	}
 	if _, overlay := m.activeOverlay(); overlay {
 		return nil
+	}
+	if req.Question != nil && !m.userPrompts.questionAttempted {
+		m.userPrompts.questionAttempted = true
+		if cmd := m.answerAgentQuestionCmd(req); cmd != nil {
+			return cmd
+		}
 	}
 	m.userPrompts.shown = true
 	switch {
@@ -154,11 +169,6 @@ func (m *model) showActiveUserPrompt() tea.Cmd {
 		m.resizeApprovalPanel()
 	case req.Question != nil:
 		m.conv.Modal.Question.ShowFrom(req.Question.Request, m.env.Width, req.Source.Label())
-		// Worker questions require the human; the parent's copilot cannot grant
-		// or invent answers in a different worker's policy scope.
-		if req.Source.AgentID == "" {
-			return m.autopilotAnswerQuestionCmd(req.Question.Request)
-		}
 	case req.Secret != nil:
 		m.userInput.Secret.ShowRequest(req.Secret.Prompt, m.env.Width, req.ID)
 	}
@@ -177,6 +187,9 @@ func (m *model) resizeApprovalPanel() {
 }
 
 func (m *model) finishUserPrompt() {
+	m.userPrompts.questionDecision.close()
+	m.userPrompts.questionDecision = nil
+	m.userPrompts.questionAttempted = false
 	if req := m.userPrompts.active; req != nil {
 		switch {
 		case req.Permission != nil:

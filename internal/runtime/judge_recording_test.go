@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +30,9 @@ func (v judgeRecordingTool) Run(context.Context, ai.ToolCall) (sdkagent.Result, 
 
 // Exercise the real judge completion, gate, recorder and SDK dispatch together.
 func TestJudgeRecordingDispatch(t *testing.T) {
-	for _, mode := range []string{"allow", "escalate", "invalid", "provider-error", "admission-failure", "finish-failure", "escalate-finish-failure", "late-allow"} {
+	const reviseReason = "Query build history without launching a build."
+	const reviseVerdict = `{"decision":"revise","reason":"` + reviseReason + `"}`
+	for _, mode := range []string{"allow", "revise", "escalate", "invalid", "provider-error", "admission-failure", "finish-failure", "revise-finish-failure", "escalate-finish-failure", "late-allow"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -51,14 +54,19 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 				text := `{"decision":"allow","reason":"routine"}`
 				var callErr error
 				switch mode {
+				case "revise":
+					text = reviseVerdict
 				case "escalate":
 					text = `{"decision":"escalate","reason":"ask human"}`
 				case "invalid":
 					text = "not a verdict"
 				case "provider-error":
 					callErr = errors.New("provider offline")
-				case "finish-failure", "escalate-finish-failure":
-					if mode == "escalate-finish-failure" {
+				case "finish-failure", "revise-finish-failure", "escalate-finish-failure":
+					switch mode {
+					case "revise-finish-failure":
+						text = reviseVerdict
+					case "escalate-finish-failure":
 						text = `{"decision":"escalate","reason":"ask human"}`
 					}
 					if err := owner.Close(); err != nil {
@@ -72,6 +80,13 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 			reviewer := judge.New(headlessProvider{review}, "fake")
 			gate := NewPermissionGate(policy.Decide)
 			defer gate.Close()
+			mission, input := "verify tests", `{"command":"go test ./..."}`
+			switch mode {
+			case "allow":
+				mission, input = "stage the README update", `{"command":"git add README.md"}`
+			case "revise", "revise-finish-failure":
+				input = `{"command":"ci-tool run; ci-tool history"}`
+			}
 			var positives atomic.Int32
 			gate.SetJudge(func(ctx context.Context, name string, args map[string]any, reason string) PermJudgeResult {
 				if mode == "admission-failure" {
@@ -79,17 +94,17 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 						t.Error(err)
 					}
 				}
-				return policy.Judge(ctx, name, args, reason, JudgeSnapshot{Engaged: true, Enabled: true, CWD: "/workspace", UnderGit: true, Mission: "verify tests", Judge: reviewer.Permission, Recording: owner, Observe: func(_ context.Context, allow bool, _ string) {
+				return policy.Judge(ctx, name, args, reason, JudgeSnapshot{Engaged: true, Enabled: true, CWD: "/workspace", UnderGit: true, Intent: judge.Intent{MissionState: "running", Mission: mission}, Judge: reviewer.ReviewToolCall, Recording: owner, Observe: func(_ context.Context, allow bool, _ string) {
 					if allow {
 						positives.Add(1)
 					}
 				}})
 			})
 			rec := session.NewRecorder(owner, "fake")
-			main := aitest.New(aitest.Asks(ai.ToolCall{ID: "call-judge", Name: "Bash", Input: `{"command":"go test ./..."}`}), aitest.Says("done"))
+			main := aitest.New(aitest.Asks(ai.ToolCall{ID: "call-judge", Name: "Bash", Input: input}), aitest.Says("done"))
 			var runs atomic.Int32
 			ag := core.NewAgent(core.Config{System: core.NewSystem(), Tools: core.NewTools(judgeRecordingTool{&runs}), Inference: core.InferenceConfig{ResolveClient: func([]core.Message) (*ai.Client, error) { return main.Client(), nil }}, Gate: tool.HookedPermission(nil, gate, rec.RecordPermission), InferenceAdmission: rec.InferenceAdmission, ToolAdmission: rec.ToolAdmission, OutputAdmission: rec.OutputAdmission, OnEvent: rec.RecordEvent, OutboxBuf: -1, MaxSteps: 3})
-			ag.Append(core.UserMessage("verify", nil))
+			ag.Append(core.UserMessage(mission, nil))
 			done := make(chan error, 1)
 			go func() { _, err := ag.ThinkAct(ctx); done <- err }()
 			fallback := mode == "escalate" || mode == "invalid" || mode == "provider-error"
@@ -112,7 +127,7 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("dispatch did not complete")
 			}
-			fatal := mode == "admission-failure" || mode == "finish-failure" || mode == "escalate-finish-failure" || mode == "late-allow"
+			fatal := mode == "admission-failure" || strings.HasSuffix(mode, "finish-failure") || mode == "late-allow"
 			if fatal {
 				if err == nil || runs.Load() != 0 || main.Calls() != 1 || positives.Load() != 0 || len(permissions.Snapshot().AllowedPatterns) != 0 {
 					t.Fatalf("failed open: err=%v runs=%d calls=%d positive=%d grants=%v", err, runs.Load(), main.Calls(), positives.Load(), permissions.Snapshot().AllowedPatterns)
@@ -136,8 +151,24 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || runs.Load() != 1 || main.Calls() != 2 {
+			wantRuns, wantDecision := int32(1), "allow"
+			if mode == "revise" {
+				wantRuns, wantDecision = 0, "deny"
+			}
+			if err != nil || runs.Load() != wantRuns || main.Calls() != 2 {
 				t.Fatalf("err=%v runs=%d calls=%d", err, runs.Load(), main.Calls())
+			}
+			if mode == "revise" {
+				select {
+				case <-gate.requests:
+					t.Fatal("a revision asked the user")
+				default:
+				}
+				messages := main.Last().Messages
+				results := messages[len(messages)-1].ToolResults()
+				if len(results) != 1 || !strings.Contains(results[0].Content.Text(), reviseReason) {
+					t.Fatal("the agent did not receive the safer alternative")
+				}
 			}
 			var starts, finishes, decisions int
 			var judgeSource uint64
@@ -183,15 +214,19 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 					if fallback && event.Source != nil || !fallback && (event.Source == nil || event.Source.Seq != judgeSource) {
 						t.Fatalf("misattributed final decision: %+v", event.Source)
 					}
-					if p.By != want || p.Decision != "allow" || p.CallID != "call-judge" {
+					if p.By != want || p.Decision != wantDecision || p.CallID != "call-judge" {
 						t.Fatalf("wrong final authority: %+v", p)
+					}
+					if mode == "revise" && (p.Asked != nil || !strings.Contains(p.Reason, reviseReason)) {
+						t.Fatalf("wrong revision record: %+v", p)
 					}
 				}
 			}
 			if starts != 1 || finishes != 1 || decisions != 1 || len(snapshot.Unfinished().Inferences) != 0 {
 				t.Fatalf("starts=%d finishes=%d decisions=%d", starts, finishes, decisions)
 			}
-			if (positives.Load() == 1) != (!fallback) || (len(permissions.Snapshot().AllowedPatterns) > 0) != (!fallback) {
+			judgeApproved := !fallback && mode != "revise"
+			if (positives.Load() == 1) != judgeApproved || (len(permissions.Snapshot().AllowedPatterns) > 0) != judgeApproved {
 				t.Fatal("judge grant/observation does not match committed authority")
 			}
 		})

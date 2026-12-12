@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/genai-io/san/internal/app/tui/input"
+	"github.com/genai-io/san/internal/autopilot"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
@@ -51,16 +52,17 @@ func TestAutopilotRecordingParseAttempts(t *testing.T) {
 		calls++
 		text := "not JSON"
 		if calls == 2 {
-			text = `{"continue":true,"instruction":"run final tests"}`
+			text = `{"action":"continue","instruction":"run final tests"}`
 		}
 		return aitest.Replies(ai.Response{Content: ai.TextContent(text), Usage: ai.Usage{Input: 17, Output: 4}})(ctx, req)
 	})
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	cont, _, instruction, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
-	if err != nil || !cont || instruction != "run final tests" {
-		t.Fatalf("decision: %v %q %v", cont, instruction, err)
+	decision, err := decideNextStep(r.ctx, provider, "alias", "system", testStep)
+	if err != nil || decision.Action != autopilot.ContinueMission || decision.Instruction != "run final tests" {
+		t.Fatalf("decision: %+v %v", decision, err)
 	}
+	instruction := decision.Instruction
 	p := owner.Snapshot()
 	events := p.Events()
 	if len(events) != 4 || events[1].Type != session.EventInferenceStart || events[2].Type != session.EventInferenceFinish || events[3].Type != session.EventInferenceStart {
@@ -95,8 +97,8 @@ func TestAutopilotRecordingClosedAdmissionStopsRetry(t *testing.T) {
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	provider := &autopilotStubProvider{content: `{"done":true}`}
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
+	provider := &autopilotStubProvider{content: `{"action":"done"}`}
+	_, err := decideNextStep(r.ctx, provider, "m", "system", testStep)
 	var admission *ai.AdmissionError
 	if !errors.As(err, &admission) || provider.calls() != 0 {
 		t.Fatalf("closed recording dispatched: %d %v", provider.calls(), err)
@@ -113,7 +115,7 @@ func TestAutopilotRecordingParseCloseFailureStopsRetry(t *testing.T) {
 	})
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
+	_, err := decideNextStep(r.ctx, provider, "m", "system", testStep)
 	var recordingErr *llm.RecordingError
 	if !errors.As(err, &recordingErr) || driver.Calls() != 1 {
 		t.Fatalf("recording failure retried: %d %v", driver.Calls(), err)
@@ -194,7 +196,7 @@ func TestAutopilotRecordingPartialProviderFailure(t *testing.T) {
 	driver := aitest.New(aitest.Replies(ai.Response{Content: ai.TextContent("partial"), Usage: ai.Usage{Input: 19, Output: 2}, Err: boom}))
 	provider := &compactHTTPProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "resolved"})}
 	r := m.newAutopilotRequest()
-	_, _, _, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
+	_, err := decideNextStep(r.ctx, provider, "alias", "system", testStep)
 	if !errors.Is(err, boom) {
 		t.Fatalf("lost provider error: %v", err)
 	}
@@ -220,7 +222,7 @@ func TestAutopilotRecordingCancelledWhileInFlight(t *testing.T) {
 	r := m.newAutopilotRequest()
 	done := make(chan error, 1)
 	go func() {
-		_, _, _, err := autopilotDecideContinue(r.ctx, provider, "alias", "system", "mission", "evidence", "")
+		_, err := decideNextStep(r.ctx, provider, "alias", "system", testStep)
 		done <- err
 	}()
 	<-entered
@@ -233,48 +235,65 @@ func TestAutopilotRecordingCancelledWhileInFlight(t *testing.T) {
 	if len(events) != 3 || len(p.Unfinished().Inferences) != 0 || events[2].Payload.(*session.InferenceFinishPayload).Outcome != session.OutcomeCancelled {
 		t.Fatalf("cancel not accounted: %+v", events)
 	}
-	if cmd := m.handleAutopilotDecision(autopilotDecisionMsg{request: r, cont: true, instruction: "old"}); cmd != nil || len(p.Messages()) != 0 {
+	if cmd := m.handleAutopilotDecision(autopilotDecisionMsg{request: r, decision: autopilot.Decision{Action: autopilot.ContinueMission, Instruction: "old"}}); cmd != nil || len(p.Messages()) != 0 {
 		t.Fatal("cancelled result submitted")
 	}
 }
 
-func TestAutopilotRecordingDoneProgress(t *testing.T) {
-	m, owner := autopilotRecordingModel(t)
-	m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "mission", setting.MissionRunning
-	provider := &autopilotStubProvider{content: `{"done":true}`}
-	r := m.newAutopilotRequest()
-	cont, done, instruction, err := autopilotDecideContinue(r.ctx, provider, "m", "system", "mission", "evidence", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.handleAutopilotDecision(autopilotDecisionMsg{request: r, cont: cont, done: done, instruction: instruction})
-	p := owner.Snapshot()
-	events := p.Events()
-	if len(events) != 4 || events[2].Type != session.EventSessionUpdate || events[3].Type != session.EventInferenceFinish || len(p.Messages()) != 0 {
-		t.Fatalf("progress events: %+v", events)
-	}
-	if events[2].Source == nil || events[3].Source == nil || *events[2].Source != *events[3].Source || m.env.AutoPilot.MissionState != setting.MissionDone {
-		t.Fatal("progress did not join inference acceptance")
-	}
-	before := len(m.conv.Messages)
-	m.handleAutopilotDecision(autopilotDecisionMsg{request: r, cont: cont, done: done, instruction: instruction})
-	if len(m.conv.Messages) != before || m.env.AutoPilot.MissionState != setting.MissionDone {
-		t.Fatal("completed request acted again")
+func TestAutopilotRecordingMissionProgress(t *testing.T) {
+	for _, action := range []autopilot.MissionAction{autopilot.CompleteMission, autopilot.PauseMission} {
+		t.Run(string(action), func(t *testing.T) {
+			m, owner := autopilotRecordingModel(t)
+			m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "Verify the parser tests", setting.MissionRunning
+			m.conv.Append(core.ChatMessage{Role: core.ChatUser, ToolResult: &core.ToolResult{
+				ToolName: "Bash", Content: ai.TextContent("ok  example.org/parser  0.03s"),
+			}})
+			m.env.AutoPilot.Steers.TurnEnd = true
+			m.env.LLMProvider = &autopilotStubProvider{content: fmt.Sprintf(`{"action":%q,"instruction":null}`, action)}
+			msg := m.autopilotContinueCmd(core.Result{StopReason: core.StopEndTurn})().(autopilotDecisionMsg)
+			if msg.err != nil {
+				t.Fatal(msg.err)
+			}
+			if cmd := m.handleAutopilotDecision(msg); cmd == nil || m.pendingStopHook == nil {
+				t.Fatal("handback did not release the deferred idle hooks")
+			}
+			p := owner.Snapshot()
+			events := p.Events()
+			if len(events) != 4 || events[2].Type != session.EventSessionUpdate || events[3].Type != session.EventInferenceFinish || len(p.Messages()) != 0 {
+				t.Fatalf("progress events: %+v", events)
+			}
+			want := setting.MissionPaused
+			if action == autopilot.CompleteMission {
+				want = setting.MissionDone
+			}
+			if events[2].Source == nil || events[3].Source == nil || *events[2].Source != *events[3].Source || m.env.AutoPilot.MissionState != want {
+				t.Fatal("progress did not join inference acceptance")
+			}
+			before := len(m.conv.Messages)
+			m.handleAutopilotDecision(msg)
+			if len(m.conv.Messages) != before || m.env.AutoPilot.MissionState != want {
+				t.Fatal("completed request acted again")
+			}
+		})
 	}
 }
 
 func TestAutopilotRecordingExpiredCurrentDecision(t *testing.T) {
-	for _, done := range []bool{false, true} {
-		t.Run(fmt.Sprint(done), func(t *testing.T) {
+	for _, action := range []autopilot.MissionAction{autopilot.ContinueMission, autopilot.CompleteMission} {
+		t.Run(string(action), func(t *testing.T) {
 			m, owner := autopilotRecordingModel(t)
+			m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "mission", setting.MissionRunning
 			r := m.newAutopilotRequest()
 			ctx, cancel := context.WithCancel(r.ctx)
 			cancel()
 			r.ctx = ctx
 			m.autopilotDeciding = true
 			m.conv.Compact.Active = true
-			m.env.AutoPilot.MissionState = setting.MissionRunning
-			if cmd := m.handleAutopilotDecision(autopilotDecisionMsg{request: r, cont: !done, done: done, instruction: "expired"}); cmd != nil {
+			msg := autopilotDecisionMsg{request: r, trigger: autopilotTrigger{event: autopilot.MissionStart}, decision: autopilot.Decision{Action: action}}
+			if action == autopilot.ContinueMission {
+				msg.decision.Instruction = "expired"
+			}
+			if cmd := m.handleAutopilotDecision(msg); cmd != nil {
 				t.Fatal("expired verdict deferred")
 			}
 			p := owner.Snapshot()
@@ -383,7 +402,7 @@ func TestAutopilotRecordingStaleBeforeCompactionDeferral(t *testing.T) {
 	successor := m.newAutopilotRequest()
 	m.autopilotDeciding = true
 	m.conv.Compact.Active = true
-	cmd := m.handleAutopilotDecision(autopilotDecisionMsg{request: old, cont: true, instruction: "stale"})
+	cmd := m.handleAutopilotDecision(autopilotDecisionMsg{request: old, decision: autopilot.Decision{Action: autopilot.ContinueMission, Instruction: "stale"}})
 	if cmd != nil || !m.autopilotDeciding || m.autopilotRequest != successor || m.userInput.FullValue() != "" {
 		t.Fatal("stale request touched successor")
 	}

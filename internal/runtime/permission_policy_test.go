@@ -79,7 +79,7 @@ func TestPermissionPolicyMemoryWriteUsesNormalRules(t *testing.T) {
 }
 
 func TestPermissionPolicyJudge(t *testing.T) {
-	for _, outcome := range []string{"allow", "deny", "error", "cancel", "missing", "disabled", "disengaged", "breaker", "unrecoverable"} {
+	for _, outcome := range []string{"allow", "deny", "error", "cancel", "stale", "missing", "disabled", "disengaged", "breaker", "unrecoverable"} {
 		t.Run(outcome, func(t *testing.T) {
 			data := setting.NewData()
 			session := &setting.SessionPermissions{Mode: setting.ModeAutoPilot}
@@ -96,7 +96,9 @@ func TestPermissionPolicyJudge(t *testing.T) {
 			ctx, cancel := context.WithCancel(core.WithToolCallID(context.Background(), "call-1"))
 			defer cancel()
 			calls := 0
-			r := JudgeSnapshot{Engaged: outcome != "disengaged", Enabled: outcome != "disabled", CWD: "/workspace", UnderGit: true, Mission: "verify",
+			current := true
+			r := JudgeSnapshot{Engaged: outcome != "disengaged", Enabled: outcome != "disabled", CWD: "/workspace", UnderGit: true, Intent: judge.Intent{Mission: "verify", MissionState: "running"},
+				Current: func() bool { return current },
 				Observe: func(ctx context.Context, allow bool, reason string) {
 					order = append(order, "observe")
 					if core.ToolCallIDFromContext(ctx) != "call-1" || reason == "" || allow != (outcome == "allow") {
@@ -114,6 +116,9 @@ func TestPermissionPolicyJudge(t *testing.T) {
 					}
 					if outcome == "cancel" {
 						cancel()
+					}
+					if outcome == "stale" {
+						current = false
 					}
 					if outcome == "error" {
 						return judge.Verdict{Allow: true}, errors.New("offline")

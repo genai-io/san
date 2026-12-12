@@ -289,20 +289,17 @@ func (r apRow) selectable() bool { return r.kind == apRowEntry || r.kind == apRo
 
 func (p *AutopilotSelector) rows() []apRow {
 	s := p.snap
-	var continueRow apRow
-	if strings.TrimSpace(s.Mission) != "" {
-		continueRow = apRow{
-			kind: apRowToggle, label: "Continue", on: s.Steers.TurnEnd,
-			desc:   "to the next turn · " + continueLimit(s),
-			act:    func(p *AutopilotSelector) { p.snap.Steers.TurnEnd = !p.snap.Steers.TurnEnd },
-			adjust: stepContinuations, idle: !p.driving,
-		}
-	} else {
-		continueRow = apRow{
-			kind: apRowToggle, label: "Continue", disabled: true,
-			desc: "to the next turn · needs a mission",
-			act:  func(p *AutopilotSelector) { p.status = "write a mission first — Continue drives toward it" },
-		}
+	advanceRow := apRow{
+		kind: apRowToggle, label: "Advance mission", on: s.Steers.TurnEnd,
+		desc: continueLimit(s), idle: !p.driving,
+		act:    func(p *AutopilotSelector) { p.snap.Steers.TurnEnd = !p.snap.Steers.TurnEnd },
+		adjust: stepContinuations,
+	}
+	if strings.TrimSpace(s.Mission) == "" {
+		advanceRow.disabled = true
+		advanceRow.desc = "needs a mission"
+		advanceRow.act = func(p *AutopilotSelector) { p.status = "Write a mission first" }
+		advanceRow.adjust = nil
 	}
 
 	loadDesc := strconv.Itoa(len(p.presets)) + " saved"
@@ -329,14 +326,13 @@ func (p *AutopilotSelector) rows() []apRow {
 			act: (*AutopilotSelector).openSystemPrompt},
 		{kind: apRowEntry, label: "Model", desc: "which model makes the calls", value: modelValue(s), idle: !p.driving,
 			act: (*AutopilotSelector).beginModelPick},
-		{kind: apRowToggle, label: "Approve", desc: "permission requests · asks you if risky", on: s.Steers.PermissionOn(), idle: !p.driving,
+		{kind: apRowToggle, label: "Review tool calls", desc: "within permission rules", on: s.Steers.PermissionOn(), idle: !p.driving,
 			act: func(p *AutopilotSelector) { flip(&p.snap.Steers.Permission, p.snap.Steers.PermissionOn()) }},
-		{kind: apRowToggle, label: "Answer", desc: "questions and [y/N] prompts", on: answerOn(s), idle: !p.driving,
-			act: func(p *AutopilotSelector) {
-				on := !answerOn(p.snap)
-				p.snap.Steers.Question, p.snap.Steers.BashPrompt = on, on
-			}},
-		continueRow,
+		{kind: apRowToggle, label: "Shell prompts", desc: "reply to running commands", on: s.Steers.BashPrompt, idle: !p.driving,
+			act: func(p *AutopilotSelector) { p.snap.Steers.BashPrompt = !p.snap.Steers.BashPrompt }},
+		{kind: apRowToggle, label: "Answer agent questions", desc: "choose on your behalf", on: s.Steers.Question, idle: !p.driving,
+			act: func(p *AutopilotSelector) { p.snap.Steers.Question = !p.snap.Steers.Question }},
+		advanceRow,
 		{kind: apRowSpacer},
 		{kind: apRowEntry, label: "Save preset…", desc: "reuse this setup in other sessions",
 			act: (*AutopilotSelector).beginExport},
@@ -352,15 +348,10 @@ func flip(p **bool, current bool) {
 	*p = &v
 }
 
-// answerOn reports the Answer toggle, which drives both answering steers: the
-// agent's questions and a running command's prompts. Either one on reads as on
-// so a legacy config with just one set still shows it.
-func answerOn(s setting.AutoPilotSettings) bool { return s.Steers.Question || s.Steers.BashPrompt }
-
-// continuationLadder is what ←/→ steps the Continue cap through; -1 is no limit.
+// continuationLadder is what ←/→ steps the mission's turn limit through; -1 is no limit.
 var continuationLadder = []int{5, 10, 20, 50, 100, setting.AutoPilotUnlimitedContinuations}
 
-// stepContinuations moves the Continue cap one rung along continuationLadder. A
+// stepContinuations moves the mission's turn limit one rung along the ladder. A
 // hand-set value off the ladder steps to its nearest neighbor.
 func stepContinuations(p *AutopilotSelector, step int) {
 	cur := p.snap.MaxContinuations
@@ -402,7 +393,7 @@ func continueLimit(s setting.AutoPilotSettings) string {
 	if s.ContinuationsUnlimited() {
 		return "no limit"
 	}
-	return "up to " + strconv.Itoa(s.ResolvedMaxContinuations())
+	return strconv.Itoa(s.ResolvedMaxContinuations()) + "-turn limit"
 }
 
 // missionValue is the Mission row's value: the text and where its run stands,

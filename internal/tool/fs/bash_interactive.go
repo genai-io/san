@@ -14,6 +14,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/tool"
 )
 
 const (
@@ -22,7 +23,8 @@ const (
 	promptStallDelay = 400 * time.Millisecond
 	// maxAutoAnswers bounds how many prompts one command may raise, so a
 	// misbehaving process can't loop us forever.
-	maxAutoAnswers = 12
+	maxAutoAnswers     = 12
+	maxPromptLineBytes = 4096
 	// eofByte is Ctrl-D: written to the pty it signals end-of-input to a command
 	// blocked on read, without closing the master (which would not reliably wake
 	// our reader on darwin) or killing a command that is not reading stdin.
@@ -99,8 +101,11 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 	var out outputCapture
 	capture := progress.tee(&out)
 	var pending bytes.Buffer
+	var signals promptSignals
+	chooser, hasChooser := responder.(tool.BashPromptChooser)
 	answers := 0
 	stoppedAnswering := false
+	var deferred *deferredPromptReply
 
 	timer := time.NewTimer(promptStallDelay)
 	defer timer.Stop()
@@ -112,6 +117,43 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 			}
 		}
 		timer.Reset(promptStallDelay)
+	}
+	recordOutput := func(b []byte) {
+		_, _ = capture.Write(b)
+		pending.Write(b)
+		if hasChooser && !stoppedAnswering && !signals.unsafe {
+			if i := bytes.LastIndexAny(pending.Bytes(), "\r\n"); i >= 0 {
+				signals.observe(string(pending.Bytes()[:i]))
+			}
+		}
+		trimToLine(&pending)
+		if pending.Len() == maxPromptLineBytes {
+			// A truncated line could have hidden a destructive warning.
+			signals.unsafe = true
+		}
+		if deferred != nil && deferred.choice != "" {
+			if len(deferred.output)+len(b) > maxPromptLineBytes {
+				deferred.choice = "" // cannot classify truncated output
+			} else {
+				deferred.output = append(deferred.output, b...)
+			}
+		}
+		rearm()
+	}
+	writeReply := func(input string, ok bool) {
+		if ctx.Err() != nil || !processAlive(cmd) {
+			return
+		}
+		if ok {
+			_, _ = ptmx.Write([]byte(input + "\n"))
+		} else {
+			// EOF unblocks a waiting reader without killing a working command.
+			_, _ = ptmx.Write([]byte{eofByte})
+			stoppedAnswering = true
+		}
+		pending.Reset()
+		signals = promptSignals{}
+		rearm()
 	}
 
 loop:
@@ -128,10 +170,7 @@ loop:
 			if !ok {
 				break loop // process finished and closed the pty
 			}
-			_, _ = capture.Write(b)
-			pending.Write(b)
-			trimToLine(&pending)
-			rearm()
+			recordOutput(b)
 
 		case <-timer.C:
 			// Output went quiet. Only a tail that heuristically looks like a prompt
@@ -142,32 +181,57 @@ loop:
 				continue
 			}
 			prompt := lastLine(pending.String())
+			reply := deferred
+			deferred = nil
 			if !looksLikePrompt(prompt) {
-				rearm()
+				if reply != nil {
+					// Fail closed on ambiguous output without stranding the reader.
+					writeReply(reply.choice, reply.canResume())
+				} else {
+					rearm()
+				}
 				continue
 			}
 
+			if ctx.Err() != nil {
+				continue
+			}
 			var input string
-			var ok bool
+			var ok, typedChoice bool
 			if answers < maxAutoAnswers {
 				answers++
-				if isSecretPrompt(prompt) {
+				switch {
+				case isSecretPrompt(prompt):
 					input, ok = responder.RequestSecret(ctx, prompt)
-				} else {
-					input, ok = responder.RequestAnswer(ctx, command, prompt)
+				default:
+					if human, hasHuman := responder.(tool.BashHumanPromptResponder); hasHuman {
+						input, ok = human.RequestAnswer(ctx, command, prompt)
+					} else if hasChooser && pending.Len() < maxPromptLineBytes {
+						// A truncated line might have lost a credential marker.
+						input = signals.choose(ctx, chooser, command, prompt, answers)
+						ok = input != ""
+						typedChoice = ok
+					}
 				}
 			}
-			if ok {
-				_, _ = ptmx.Write([]byte(input + "\n"))
-			} else {
-				// Declined, or the answer budget is spent: send EOF so a real
-				// prompt reads empty and aborts, while a command not reading stdin
-				// is unaffected — we never kill a working command. Stop here.
-				_, _ = ptmx.Write([]byte{eofByte})
-				stoppedAnswering = true
+			// A replacement prompt can arrive in several chunks. Never carry
+			// credentials or free text over to a potentially different reader.
+			select {
+			case b, open := <-chunks:
+				if !open {
+					break loop
+				}
+				// A replacement must not inherit the previous prompt or its signals.
+				pending.Reset()
+				signals = promptSignals{}
+				deferred = &deferredPromptReply{}
+				if typedChoice {
+					deferred.choice = input
+				}
+				recordOutput(b)
+			default:
+				writeReply(input, ok)
 			}
-			pending.Reset()
-			rearm()
 		}
 	}
 
@@ -240,9 +304,9 @@ func trimToLine(pending *bytes.Buffer) {
 		pending.Reset()
 		pending.Write(tail)
 	}
-	if pending.Len() > 4096 {
+	if pending.Len() > maxPromptLineBytes {
 		b := pending.Bytes()
-		pending.Truncate(copy(b, b[len(b)-4096:]))
+		pending.Truncate(copy(b, b[len(b)-maxPromptLineBytes:]))
 	}
 }
 
@@ -262,6 +326,29 @@ func lastLine(s string) string {
 		start--
 	}
 	return strings.TrimSpace(s[start:end])
+}
+
+// Output can span several pipe reads. Wait for the quiet tail before deciding
+// whether a replacement prompt superseded the original typed choice.
+type deferredPromptReply struct {
+	choice string
+	output []byte
+}
+
+func (r *deferredPromptReply) canResume() bool {
+	if r.choice == "" || !bytes.HasSuffix(r.output, []byte("\n")) {
+		return false
+	}
+	text := strings.TrimSpace(string(r.output))
+	if text == "" || isSecretPrompt(text) || destructiveOutput(text) || strings.Contains(text, "\r") {
+		return false
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if looksLikePrompt(strings.TrimSpace(line)) {
+			return false
+		}
+	}
+	return true
 }
 
 // looksLikePrompt is a heuristic — it reports whether a stalled line's tail

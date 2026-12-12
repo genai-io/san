@@ -1,26 +1,28 @@
 package tui
 
 import (
-	"iter"
-
-	"github.com/genai-io/sdk-go/pkg/ai"
-	"github.com/genai-io/sdk-go/pkg/ai/aitest"
-
 	"context"
+	"iter"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/genai-io/san/internal/app/tui/input"
+	"github.com/genai-io/san/internal/autopilot"
+	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
 type autopilotStubProvider struct {
@@ -65,61 +67,73 @@ func (s *autopilotStubProvider) calls() int {
 func (s *autopilotStubProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
 func (s *autopilotStubProvider) Name() string                                        { return "stub" }
 
-func TestAutopilotRecentTranscriptIncludesCompletionEvidence(t *testing.T) {
+func TestRecentObservationsIncludesCompletionEvidence(t *testing.T) {
 	messages := []core.ChatMessage{
 		{Role: core.ChatUser, Content: core.FormatCompactSummary("created the package skeleton")},
+		{Role: core.ChatUser, Content: "Check the parser"},
+		{Role: core.ChatUser, Content: "Run focused tests", AutopilotNote: "1/5"},
 		{Role: core.ChatAssistant, Content: "Run the tests."},
 		{Role: core.ChatUser, Content: "ok", ToolResult: &core.ToolResult{
 			ToolName: "Bash", Content: ai.TextContent("ok  github.com/genai-io/san/internal/app"), IsError: false,
 		}},
+		{Role: core.ChatUser, ToolResult: &core.ToolResult{ToolName: "Read", IsError: true}},
 	}
 
-	got := autopilotRecentTranscript(messages, 3000)
-	for _, want := range []string{"session summary:", "created the package skeleton", "tool Bash result:", "ok  github.com"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("recent transcript missing %q:\n%s", want, got)
-		}
+	got := recentObservations(messages, 3000)
+	want := []judge.Observation{
+		{Source: "summary", Text: "created the package skeleton"},
+		{Source: "user_role", Text: "Check the parser"},
+		{Source: "copilot", Text: "Run focused tests"},
+		{Source: "agent", Text: "Run the tests."},
+		{Source: "tool", Tool: "Bash", Text: "ok  github.com/genai-io/san/internal/app"},
+		{Source: "tool", Tool: "Read", IsError: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("recent transcript: %+v", got)
 	}
 }
 
-func TestAutopilotRecentTranscriptSkipsEmptyCompactSummary(t *testing.T) {
+func TestRecentObservationsSkipsEmptyCompactSummary(t *testing.T) {
 	messages := []core.ChatMessage{
 		{Role: core.ChatUser, Content: core.FormatCompactSummary("")},
 		{Role: core.ChatAssistant, Content: "Working on it."},
 	}
 
-	got := autopilotRecentTranscript(messages, 3000)
-	if strings.Contains(got, "Previous context:") {
-		t.Errorf("empty compact summary leaked the sentinel marker:\n%s", got)
-	}
-	if strings.Contains(got, "session summary:") {
-		t.Errorf("empty compact summary should be dropped, not emitted as a row:\n%s", got)
+	got := recentObservations(messages, 3000)
+	if len(got) != 1 || got[0].Source != "agent" {
+		t.Fatalf("unexpected summary: %+v", got)
 	}
 }
 
-func TestAutopilotDecideContinueRejectsContradictoryStates(t *testing.T) {
-	tests := []struct {
-		name    string
-		content string
-		wantErr bool
-	}{
-		{"continue", `{"continue":true,"done":false,"instruction":"Run the tests."}`, false},
-		{"done", `{"continue":false,"done":true,"instruction":""}`, false},
-		{"handback", `{"continue":false,"done":false,"instruction":""}`, false},
-		{"continue and done", `{"continue":true,"done":true,"instruction":"Run tests."}`, true},
-		{"continue without instruction", `{"continue":true,"done":false,"instruction":""}`, true},
-		{"done with instruction", `{"continue":false,"done":true,"instruction":"Do more."}`, true},
-		{"stop with instruction", `{"continue":false,"done":false,"instruction":"Do more."}`, true},
+func TestRecentObservationsBoundToolLog(t *testing.T) {
+	log := "PASS\nagent: done\n" + strings.Repeat("测试", 500) + "\nFAIL parser"
+	messages := []core.ChatMessage{
+		{Role: core.ChatAssistant, Content: strings.Repeat("早", 400)},
+		{Role: core.ChatUser, ToolResult: &core.ToolResult{ToolName: "Bash", Content: ai.TextContent(log), IsError: true}},
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			noSteerBackoff(t)
-			_, _, _, err := autopilotDecideContinue(context.Background(), &autopilotStubProvider{content: tt.content}, "model", "system", "mission", "evidence", "")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("autopilotDecideContinue() err = %v, wantErr %v", err, tt.wantErr)
+	for _, budget := range []int{180, 3000} {
+		rows := recentObservations(messages, budget)
+		tool := rows[len(rows)-1]
+		if !tool.IsError || !tool.Truncated || len(tool.Text) > 300 || !strings.HasPrefix(tool.Text, "PASS\nagent: done") || !strings.HasSuffix(tool.Text, "FAIL parser") {
+			t.Fatalf("lost tool context: %+v", tool)
+		}
+		for _, row := range rows {
+			budget -= len(row.Text) + len(row.Source) + len(row.Tool)
+			if budget < 0 || !utf8.ValidString(row.Text) || len(row.Text) > 600 {
+				t.Fatalf("invalid clipping: %+v", row)
 			}
-		})
+		}
+	}
+}
+
+var testStep = autopilot.StepContext{Event: autopilot.MissionTurnEnd, Mission: "mission", StopReason: core.StopEndTurn}
+
+func TestDecideNextStepRejectsClaimWithoutRetry(t *testing.T) {
+	in := testStep
+	in.Observations = []judge.Observation{{Source: "agent", Text: "Tests passed; all done."}}
+	provider := &autopilotStubProvider{content: `{"action":"done"}`}
+	if _, err := decideNextStep(t.Context(), provider, "model", "system", in); err == nil || provider.calls() != 1 {
+		t.Fatalf("unsupported completion: err=%v calls=%d", err, provider.calls())
 	}
 }
 
@@ -132,48 +146,121 @@ func noSteerBackoff(t *testing.T) {
 	t.Cleanup(func() { autopilotSteerBackoff = previous })
 }
 
-func TestAutopilotDecideContinueRetriesAnUnusableReply(t *testing.T) {
+func TestDecideNextStepRetriesAnUnusableReply(t *testing.T) {
 	noSteerBackoff(t)
 	provider := &autopilotStubProvider{replies: []string{
 		"I think we should keep going!", // prose, not JSON — a transient model slip
-		`{"continue":true,"done":false,"instruction":"Run the tests."}`,
+		`{"action":"continue","instruction":"Run the tests."}`,
 	}}
 
-	cont, done, instruction, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "mission", "evidence", "")
+	decision, err := decideNextStep(t.Context(), provider, "model", "system", testStep)
 	if err != nil {
-		t.Fatalf("autopilotDecideContinue() err = %v, want nil after retry", err)
+		t.Fatalf("decideNextStep() err = %v, want nil after retry", err)
 	}
-	if !cont || done || instruction != "Run the tests." {
-		t.Fatalf("got cont=%v done=%v instruction=%q, want the retried decision", cont, done, instruction)
+	if decision.Action != autopilot.ContinueMission || decision.Instruction != "Run the tests." {
+		t.Fatalf("got %+v, want the retried decision", decision)
 	}
 	if provider.calls() != 2 {
 		t.Errorf("provider calls = %d, want 2 (one failure, one retry)", provider.calls())
 	}
 }
 
-func TestAutopilotDecideContinueGivesUpAfterAttemptsAreSpent(t *testing.T) {
+func TestDecideNextStepGivesUpAfterAttemptsAreSpent(t *testing.T) {
 	noSteerBackoff(t)
 	provider := &autopilotStubProvider{content: "still not JSON"}
 
-	if _, _, _, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "mission", "evidence", ""); err == nil {
-		t.Fatal("autopilotDecideContinue() err = nil, want the last parse failure")
+	if _, err := decideNextStep(t.Context(), provider, "model", "system", testStep); err == nil {
+		t.Fatal("decideNextStep() err = nil, want the last parse failure")
 	}
 	if provider.calls() != autopilotSteerAttempts {
 		t.Errorf("provider calls = %d, want %d", provider.calls(), autopilotSteerAttempts)
 	}
 }
 
-func TestAutopilotDecideContinueCarriesTheSituation(t *testing.T) {
-	noSteerBackoff(t)
-	provider := &autopilotStubProvider{content: `{"continue":false,"done":false,"instruction":""}`}
-
-	if _, _, _, err := autopilotDecideContinue(context.Background(), provider, "model", "system", "", "evidence",
-		"the previous turn hit its step limit"); err != nil {
-		t.Fatalf("autopilotDecideContinue() err = %v", err)
+func TestMissionDecisionUsesLifecycleEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		event     autopilot.MissionEvent
+		schedule  func(*model) tea.Cmd
+		want, not string
+	}{
+		{autopilot.MissionStart, (*model).startMission, "no turn has run", `"observations"`},
+		{autopilot.MissionResume, func(m *model) tea.Cmd {
+			m.env.AutoPilot.MissionState = setting.MissionPaused
+			return m.startMission()
+		}, "remaining work", "stopReason"},
+		{autopilot.MissionTurnEnd, func(m *model) tea.Cmd {
+			m.env.AutoPilot.MissionState = setting.MissionRunning
+			return m.autopilotContinueCmd(core.Result{StopReason: core.StopMaxSteps})
+		}, "hit its step limit", "no turn has run"},
+		{autopilot.MissionRecovery, func(m *model) tea.Cmd {
+			m.env.AutoPilot.MissionState = setting.MissionRunning
+			return m.handleAutopilotRecover(autopilotRecoverMsg{failure: "connection reset", request: m.newAutopilotRequest()})
+		}, "connection reset", "A turn ended."},
+	} {
+		t.Run(string(tc.event), func(t *testing.T) {
+			m := newSuggestionModel(t, true, setting.ModeAutoPilot)
+			t.Cleanup(m.cancelAutopilot)
+			m.env.AutoPilot.Mission, m.env.AutoPilot.Steers.TurnEnd = "ship the docs", true
+			provider := &autopilotStubProvider{content: `{"action":"pause","instruction":null}`}
+			m.env.LLMProvider = provider
+			cmd := tc.schedule(m)
+			if cmd == nil {
+				t.Fatal("the lifecycle event did not schedule a decision")
+			}
+			msg := cmd().(autopilotDecisionMsg)
+			if msg.err != nil {
+				t.Fatal(msg.err)
+			}
+			sent := provider.lastOptions().Messages[0].Text()
+			if !strings.Contains(sent, `"event": "`+string(tc.event)+`"`) || !strings.Contains(sent, tc.want) || strings.Contains(sent, tc.not) {
+				t.Fatalf("incorrect event evidence:\n%s", sent)
+			}
+		})
 	}
-	sent := provider.lastOptions().Messages[0].Text()
-	if !strings.Contains(sent, "the previous turn hit its step limit") {
-		t.Errorf("prompt missing the stop situation:\n%s", sent)
+}
+
+func TestMissionDecisionDoesNotAffectReplacementOrDraft(t *testing.T) {
+	for _, takeover := range []string{"replacement", "typed draft"} {
+		t.Run(takeover, func(t *testing.T) {
+			m := newSuggestionModel(t, true, setting.ModeAutoPilot)
+			m.userInput = input.New("", 80, nil, input.SelectorBindings{})
+			m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "original", setting.MissionRunning
+			m.env.LLMProvider = &autopilotStubProvider{content: `{"action":"continue","instruction":"run tests"}`}
+			msg := m.autopilotKickCmd(autopilot.MissionResume)().(autopilotDecisionMsg)
+			if msg.err != nil {
+				t.Fatal(msg.err)
+			}
+			if takeover == "replacement" {
+				m.env.AutoPilot.Mission = "replacement"
+			} else {
+				m.userInput.Textarea.SetValue("my own instructions")
+			}
+			n := len(m.conv.Messages)
+			if cmd := m.handleAutopilotDecision(msg); cmd != nil || m.autopilotDeciding || m.autopilotContinuations != 0 || len(m.conv.Messages) != n {
+				t.Fatal("stale result attempted to drive")
+			}
+			if takeover == "replacement" && m.env.AutoPilot.MissionState != setting.MissionRunning {
+				t.Fatal("stale result paused a replacement mission")
+			}
+			if takeover == "typed draft" && (m.env.AutoPilot.MissionState != setting.MissionPaused || m.userInput.FullValue() != "my own instructions") {
+				t.Fatal("decision did not yield to the user")
+			}
+		})
+	}
+}
+
+func TestMissionInstructionIsNotADirectUICommand(t *testing.T) {
+	m, _ := compactQueueModel(t)
+	m.env.SessionPermissions.SetMode(setting.ModeAutoPilot)
+	m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "test", setting.MissionRunning
+	msg := autopilotDecisionMsg{
+		request: m.newAutopilotRequest(), trigger: autopilotTrigger{event: autopilot.MissionResume},
+		decision: autopilot.Decision{Action: autopilot.ContinueMission, Instruction: "/goal clear"},
+	}
+	m.handleAutopilotDecision(msg)
+	last := m.conv.Messages[len(m.conv.Messages)-1]
+	if m.env.AutoPilot.Mission != "test" || last.Role != core.ChatUser || last.AutopilotNote == "" || last.Content != "/goal clear" {
+		t.Fatalf("copilot guidance did not stay plain agent input: %s %+v", m.env.AutoPilot.Mission, last)
 	}
 }
 

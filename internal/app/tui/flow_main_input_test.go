@@ -22,6 +22,9 @@ func TestFlowMainWriterInputConsumesOnlyOnAdmission(t *testing.T) {
 	if err != nil || admit == nil || !strings.Contains(message.Text(), "用图书馆作例子") || !strings.Contains(message.Text(), "Write the next revision.") {
 		t.Fatalf("queued amendment or full prompt missing from initial writer input: %v", err)
 	}
+	if message.UserRequest != "用图书馆作例子" {
+		t.Fatalf("writer prompt mixed into user intent: %q", message.UserRequest)
+	}
 	if display := m.conv.Messages[len(m.conv.Messages)-1].DisplayContent; display != "Flow step · writer#2\n\n用图书馆作例子" {
 		t.Fatalf("writer input display is not concise: %q", display)
 	}
