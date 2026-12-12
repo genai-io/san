@@ -20,6 +20,14 @@ Build targets do not rewrite source files. `make format` is the explicit
 mutating command; `make release` runs `format-check` and fails when the tree
 needs formatting.
 
+## Live Autopilot checks
+
+To evaluate [all four decisions](../guides/autopilot.md#how-decisions-work), set a connected `vendor/model`. This sends synthetic prompts to the provider, may incur charges and never runs tools. The test skips by default.
+
+```bash
+SAN_AUTOPILOT_EVAL_MODEL=vendor/model go test ./internal/app/tui -run '^TestAutopilotLiveDecisions$' -count=1 -v
+```
+
 ## Sandbox-Friendly Test Command
 
 Some environments block writes to the default Go build cache. Use a writable

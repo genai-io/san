@@ -41,7 +41,28 @@ func (m *model) submitAutopilotInstruction(instruction string, completion *sessi
 
 // handleSubmit reads the composer and queues input while a turn or compaction
 // is active; otherwise it runs the keyboard submission pipeline.
-func (m *model) handleSubmit() tea.Cmd {
+func (m *model) handleSubmit() tea.Cmd { return m.submitComposer(true) }
+
+// A startup hook contributes plain text, never a local command or an attachment.
+func (m *model) submitStartupHook(text string) tea.Cmd {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	if blocked, reason := m.runPromptSubmitHook(context.Background(), text); blocked {
+		m.conv.AddNotice("Prompt blocked: " + reason)
+		return tea.Batch(m.CommitMessages()...)
+	}
+	item := asyncHookRewake{ContinuationPrompt: text}
+	if m.conv.Stream.Active || m.conv.Compact.Active {
+		m.asyncHookQueue.push(item)
+		return nil
+	}
+	return m.injectAsyncHookContinuation(item)
+}
+
+// Only a direct submission supplies intent, not a preloaded startup prompt.
+func (m *model) submitComposer(direct bool) tea.Cmd {
 	m.userInput.PromptSuggestion.Clear()
 
 	raw := strings.TrimSpace(m.userInput.FullValue())
@@ -53,7 +74,7 @@ func (m *model) handleSubmit() tea.Cmd {
 	m.grp.unattended, m.grp.userTyped = 0, true
 
 	if m.flowMainCapturing() && !m.isSlashCommand(raw) && !input.IsExitRequest(raw) {
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	if m.conv.Stream.Active {
@@ -71,24 +92,24 @@ func (m *model) handleSubmit() tea.Cmd {
 			return tea.Batch(cmd, m.deliverNotice(mainNotice{Display: result}))
 		}
 		log.Logger().Sugar().Debugf("handleSubmit: stream active, enqueue %q", raw)
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	// Keep input outside the history being summarized until its replacement is applied.
 	if m.conv.Compact.Active {
-		return m.enqueueInput(raw)
+		return m.enqueueInput(raw, direct)
 	}
 
 	log.Logger().Sugar().Debugf("handleSubmit: stream idle, normal submit %q", raw)
 	m.conv.Compact.ClearResult()
-	return m.dispatchSubmission(raw)
+	return m.dispatchSubmission(raw, direct)
 }
 
 // enqueueInput parks input and resets the textarea. Safe boundaries and edit
 // exit drain it automatically unless cancellation holds it for explicit input.
-func (m *model) enqueueInput(raw string) tea.Cmd {
+func (m *model) enqueueInput(raw string, direct bool) tea.Cmd {
 	images := m.userInput.PendingImages()
-	id := m.userInput.Queue.Enqueue(raw, images)
+	id := m.userInput.Queue.EnqueueItem(input.QueueItem{Content: raw, Images: images, NonInteractive: !direct})
 	if id < 0 {
 		m.conv.AddNotice("Input queue is full. Please wait for the current turn to complete.")
 		return nil
@@ -104,7 +125,7 @@ func (m *model) enqueueInput(raw string) tea.Cmd {
 // dispatchSubmission runs the submission pipeline: exit shortcut →
 // prompt-hook gate → history → slash command? → otherwise send to
 // agent. Shared by the Enter handler and sendNextQueuedInputIfIdle.
-func (m *model) dispatchSubmission(raw string) tea.Cmd {
+func (m *model) dispatchSubmission(raw string, direct bool) tea.Cmd {
 	if input.IsExitRequest(raw) {
 		cmd, _ := m.QuitWithCancel()
 		return cmd
@@ -139,7 +160,15 @@ func (m *model) dispatchSubmission(raw string) tea.Cmd {
 	msg = m.conv.Append(msg)
 	m.userInput.Reset()
 	message, _ := msg.ToMessage()
-	return m.submit(pendingMessage{Message: message, FromUser: true})
+	return m.submit(composerInput(message, raw, direct))
+}
+
+func composerInput(message core.Message, raw string, direct bool) pendingMessage {
+	p := pendingMessage{Message: message, FromUser: true}
+	if direct {
+		p.UserRequest = raw
+	}
+	return p
 }
 
 // isSlashCommand excludes leading image paths, which also start with "/".
@@ -273,7 +302,7 @@ func (m *model) dispatchQueuedInput(item input.QueueItem) tea.Cmd {
 	draftImages := slices.Clone(m.userInput.Images.Pending)
 	draftNextID := m.userInput.Images.NextID
 	m.userInput.RestoreQueuedImages(item.Content, item.Images)
-	cmd := m.dispatchSubmission(item.Content)
+	cmd := m.dispatchSubmission(item.Content, !item.NonInteractive)
 	if current := m.userInput.Textarea.Value(); current == "" || current == draft {
 		if current == "" {
 			m.userInput.Textarea.SetValue(draft)

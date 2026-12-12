@@ -220,9 +220,8 @@ func (m *model) Init() tea.Cmd {
 		m.syncSubscriptionUsage(),
 		func() tea.Msg { return copilotQuotaTick{} },
 	}
-	if m.env.InitialPrompt != "" {
-		prompt := m.env.InitialPrompt
-		cmds = append(cmds, func() tea.Msg { return initialPromptMsg(prompt) })
+	if prompt := m.env.initialPrompt; prompt.text != "" {
+		cmds = append(cmds, func() tea.Msg { return prompt })
 	}
 	return tea.Batch(cmds...)
 }

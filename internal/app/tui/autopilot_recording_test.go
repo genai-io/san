@@ -244,7 +244,10 @@ func TestAutopilotRecordingMissionProgress(t *testing.T) {
 	for _, action := range []autopilot.MissionAction{autopilot.CompleteMission, autopilot.PauseMission} {
 		t.Run(string(action), func(t *testing.T) {
 			m, owner := autopilotRecordingModel(t)
-			m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "mission", setting.MissionRunning
+			m.env.AutoPilot.Mission, m.env.AutoPilot.MissionState = "Verify the parser tests", setting.MissionRunning
+			m.conv.Append(core.ChatMessage{Role: core.ChatUser, ToolResult: &core.ToolResult{
+				ToolName: "Bash", Content: ai.TextContent("ok  example.org/parser  0.03s"),
+			}})
 			m.env.AutoPilot.Steers.TurnEnd = true
 			m.env.LLMProvider = &autopilotStubProvider{content: fmt.Sprintf(`{"action":%q,"instruction":null}`, action)}
 			msg := m.autopilotContinueCmd(core.Result{StopReason: core.StopEndTurn})().(autopilotDecisionMsg)

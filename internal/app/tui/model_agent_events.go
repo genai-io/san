@@ -109,6 +109,7 @@ func (m *model) OnTurnEnd(result core.Result) tea.Cmd {
 		result.Finalization.Acknowledge(errors.New("opened session replaced before turn finalization"))
 		return m.ListenForAgentEvents()
 	}
+	m.setUserRequest("")
 	m.pendingStopHook = nil
 	finalizationErr := core.ErrTurnCompleted
 	defer func() {
@@ -206,6 +207,7 @@ func (m *model) OnTurnEnd(result core.Result) tea.Cmd {
 }
 
 func (m *model) OnAgentStop(err error) tea.Cmd {
+	m.setUserRequest("")
 	if m.flowMainRequest != nil {
 		m.pendingMessages.Hold(nil)
 		failure := err

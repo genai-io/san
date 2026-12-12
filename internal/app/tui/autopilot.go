@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -144,11 +145,12 @@ func (m *model) cancelAutopilot() {
 // rebuildAutopilotJudge swaps it as one unit so the judge and steer gates
 // can never skew.
 type autopilotSnapshot struct {
-	sessionID string
-	judge     *judge.Judge
-	cfg       setting.AutoPilotSettings
-	cwd       string
-	underGit  bool
+	sessionID   string
+	userRequest string
+	judge       *judge.Judge
+	cfg         setting.AutoPilotSettings
+	cwd         string
+	underGit    bool
 }
 
 // rebuildAutopilotJudge builds the autopilot judge from the live session
@@ -166,7 +168,15 @@ func (m *model) rebuildAutopilotJudge() {
 	// Publish the judge and the config it resolved from as one snapshot so the
 	// agent goroutine (steer gates + judge) never sees a judge/config skew;
 	// Clone keeps the snapshot independent of later UI-goroutine edits.
-	m.autopilot.Store(&autopilotSnapshot{sessionID: m.sessionID(), judge: rev, cfg: ar.Clone(), cwd: m.env.CWD, underGit: m.env.IsGit})
+	m.publishAutopilotSnapshot(rev)
+}
+
+func (m *model) publishAutopilotSnapshot(rev *judge.Judge) {
+	next := &autopilotSnapshot{sessionID: m.sessionID(), judge: rev, cfg: m.env.AutoPilot.Clone(), cwd: m.env.CWD, underGit: m.env.IsGit}
+	if rt := m.autopilot.Load(); rt != nil && next.sessionID == rt.sessionID {
+		next.userRequest = rt.userRequest
+	}
+	m.autopilot.Store(next)
 }
 
 // refreshAutopilotSnapshot republishes the runtime snapshot with the live config
@@ -176,11 +186,9 @@ func (m *model) rebuildAutopilotJudge() {
 // steers). Cheaper than rebuildAutopilotJudge, which would rebuild the judge
 // and re-read the system-prompt file for nothing.
 func (m *model) refreshAutopilotSnapshot() {
-	rt := m.autopilot.Load()
-	if rt == nil {
-		return
+	if rt := m.autopilot.Load(); rt != nil {
+		m.publishAutopilotSnapshot(rt.judge)
 	}
-	m.autopilot.Store(&autopilotSnapshot{sessionID: m.sessionID(), judge: rt.judge, cfg: m.env.AutoPilot.Clone(), cwd: m.env.CWD, underGit: m.env.IsGit})
 }
 
 // autopilotSteeringInstructions resolves the customizable "how it drives" portion of
@@ -420,7 +428,7 @@ func (m *model) autopilotDecideCmd(trigger autopilotTrigger) tea.Cmd {
 	}
 	in := autopilot.StepContext{Event: trigger.event, Mission: mission, StopReason: trigger.result.StopReason, Detail: trigger.detail}
 	if trigger.event != autopilot.MissionStart {
-		in.Evidence = autopilotRecentTranscript(m.conv.Messages, 3000)
+		in.Observations = recentObservations(m.conv.Messages, 3000)
 	}
 	systemPrompt := m.autopilotSystemPrompt()
 	r := m.newAutopilotRequest()
@@ -431,49 +439,55 @@ func (m *model) autopilotDecideCmd(trigger autopilotTrigger) tea.Cmd {
 	}
 }
 
-// autopilotRecentTranscript keeps the latest bounded observations, oldest
+// recentObservations keeps the latest bounded observations, oldest
 // first. Tool rows earn less space than messages so one log can't displace them.
-func autopilotRecentTranscript(messages []core.ChatMessage, budget int) string {
+func recentObservations(messages []core.ChatMessage, budget int) []judge.Observation {
 	const turnCap, toolCap = 600, 300
-	var lines []string
+	var rows []judge.Observation
 	for i := len(messages) - 1; i >= 0 && budget > 0; i-- {
 		msg := messages[i]
-		var label, text string
+		row := judge.Observation{Text: msg.Content}
 		limit := turnCap
 		switch {
-		case core.IsCompactSummary(msg.Content):
-			label, text = "session summary", strings.TrimPrefix(msg.Content, core.CompactSummaryPrefix)
 		case msg.ToolResult != nil:
-			label, text, limit = "tool "+msg.ToolResult.ToolName+" result", msg.ToolResult.Content.Text(), toolCap
-			if msg.ToolResult.IsError {
-				label += " (error)"
-			}
+			result := msg.ToolResult
+			row.Source, row.Tool, row.IsError = "tool", clipText(result.ToolName, 80), result.IsError
+			row.Text, limit = result.Content.Text(), toolCap
+		case msg.Role == core.ChatUser && msg.AutopilotNote != "":
+			row.Source = "copilot"
+		case msg.Role == core.ChatUser && core.IsCompactSummary(msg.Content):
+			row.Source, row.Text = "summary", strings.TrimPrefix(msg.Content, core.CompactSummaryPrefix)
 		case msg.Role == core.ChatUser:
-			label, text = "user-role message", msg.Content
-			if msg.AutopilotNote != "" {
-				label = "copilot message"
-			}
+			row.Source = "user_role"
 		case msg.Role == core.ChatAssistant:
-			label, text = "agent", msg.Content
+			row.Source = "agent"
 		default:
 			continue
 		}
-		text = strings.TrimSpace(text)
-		if text == "" {
+		text := strings.TrimSpace(row.Text)
+		if text == "" && !row.IsError {
 			continue
 		}
-		line := clipEvidence(label+": "+clipEvidence(text, limit), budget)
-		lines = append(lines, line)
-		budget -= len(line) + 1 // reserve the newline for the next row
+		// Charge metadata too, including a fixed allowance for JSON keys so
+		// even a stream of empty errors has a bounded row count.
+		budget -= 40 + len(row.Source) + len(row.Tool)
+		if budget < 0 {
+			break
+		}
+		row.Text = clipText(text, min(limit, budget))
+		row.Truncated = row.Text != text
+		if row.Text == "" && !row.IsError {
+			break
+		}
+		rows = append(rows, row)
+		budget -= len(row.Text)
 	}
-	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
-		lines[i], lines[j] = lines[j], lines[i]
-	}
-	return strings.Join(lines, "\n")
+	slices.Reverse(rows)
+	return rows
 }
 
-// clipEvidence caps bytes, including zero-width characters and multiline logs.
-func clipEvidence(s string, limit int) string {
+// clipText caps bytes, including zero-width characters and multiline logs.
+func clipText(s string, limit int) string {
 	s = strings.ToValidUTF8(s, "�")
 	if len(s) <= limit {
 		return s
@@ -482,18 +496,29 @@ func clipEvidence(s string, limit int) string {
 	if limit < len(ellipsis) {
 		return ""
 	}
-	i := limit - len(ellipsis)
+	i := (limit - len(ellipsis)) / 2
 	for !utf8.RuneStart(s[i]) {
 		i--
 	}
-	return s[:i] + ellipsis
+	j := len(s) - (limit - len(ellipsis) - i)
+	for j < len(s) && !utf8.RuneStart(s[j]) {
+		j++
+	}
+	return s[:i] + ellipsis + s[j:]
 }
 
 func decideNextStep(ctx context.Context, provider llm.Provider, modelID, systemPrompt string, in autopilot.StepContext) (autopilot.Decision, error) {
-	return autopilotSteer(ctx, autopilotInference{
+	d, err := autopilotSteer(ctx, autopilotInference{
 		provider: provider, model: modelID, system: systemPrompt, user: autopilot.StepPrompt(in),
 		maxTokens: 400, schema: autopilot.DecisionSchema,
 	}, autopilot.ParseDecision)
+	if err == nil {
+		err = in.ValidateDecision(d)
+	}
+	if err != nil {
+		return autopilot.Decision{}, err
+	}
+	return d, nil
 }
 
 const (
@@ -623,7 +648,7 @@ func (m *model) autopilotRecoverCmd(err error) tea.Cmd {
 	}
 	m.autopilotRecoveries++
 	delay := time.Duration(m.autopilotRecoveries) * autopilotRecoveryBackoff
-	failure := clipEvidence(err.Error(), 200)
+	failure := clipText(err.Error(), 200)
 	m.conv.AddNotice(chat.RenderAutopilotNote(fmt.Sprintf("turn failed · reassessing in %s", delay), true))
 	r := m.newAutopilotRequest()
 	return tea.Tick(delay, func(time.Time) tea.Msg { return autopilotRecoverMsg{failure: failure, request: r} })

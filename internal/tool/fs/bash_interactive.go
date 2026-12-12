@@ -101,6 +101,8 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 	var out outputCapture
 	capture := progress.tee(&out)
 	var pending bytes.Buffer
+	var signals promptSignals
+	chooser, hasChooser := responder.(tool.BashPromptChooser)
 	answers := 0
 	stoppedAnswering := false
 	var deferred *deferredPromptReply
@@ -119,7 +121,16 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 	recordOutput := func(b []byte) {
 		_, _ = capture.Write(b)
 		pending.Write(b)
+		if hasChooser && !stoppedAnswering && !signals.unsafe {
+			if i := bytes.LastIndexAny(pending.Bytes(), "\r\n"); i >= 0 {
+				signals.observe(string(pending.Bytes()[:i]))
+			}
+		}
 		trimToLine(&pending)
+		if pending.Len() == maxPromptLineBytes {
+			// A truncated line could have hidden a destructive warning.
+			signals.unsafe = true
+		}
 		if deferred != nil && deferred.choice != "" {
 			if len(deferred.output)+len(b) > maxPromptLineBytes {
 				deferred.choice = "" // cannot classify truncated output
@@ -141,6 +152,7 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 			stoppedAnswering = true
 		}
 		pending.Reset()
+		signals = promptSignals{}
 		rearm()
 	}
 
@@ -194,13 +206,11 @@ loop:
 				default:
 					if human, hasHuman := responder.(tool.BashHumanPromptResponder); hasHuman {
 						input, ok = human.RequestAnswer(ctx, command, prompt)
-					} else if chooser, hasChooser := responder.(tool.BashPromptChooser); hasChooser && pending.Len() < maxPromptLineBytes {
+					} else if hasChooser && pending.Len() < maxPromptLineBytes {
 						// A truncated line might have lost a credential marker.
-						if mapChoice := bashChoiceInput(prompt); mapChoice != nil {
-							input = mapChoice(chooser.Choose(ctx, command, prompt))
-							ok = input != ""
-							typedChoice = ok
-						}
+						input = signals.choose(ctx, chooser, command, prompt, answers)
+						ok = input != ""
+						typedChoice = ok
 					}
 				}
 			}
@@ -211,6 +221,9 @@ loop:
 				if !open {
 					break loop
 				}
+				// A replacement must not inherit the previous prompt or its signals.
+				pending.Reset()
+				signals = promptSignals{}
 				deferred = &deferredPromptReply{}
 				if typedChoice {
 					deferred.choice = input
@@ -327,7 +340,7 @@ func (r *deferredPromptReply) canResume() bool {
 		return false
 	}
 	text := strings.TrimSpace(string(r.output))
-	if text == "" || isSecretPrompt(text) || strings.Contains(text, "\r") {
+	if text == "" || isSecretPrompt(text) || destructiveOutput(text) || strings.Contains(text, "\r") {
 		return false
 	}
 	for line := range strings.SplitSeq(text, "\n") {

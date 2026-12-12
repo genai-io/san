@@ -35,8 +35,8 @@ func (m *model) answerAgentQuestionCmd(prompt *chat.UserPromptRequest) tea.Cmd {
 	}
 	r := m.prepareAutopilotRequest(parent, agentQuestionBudget)
 	m.userPrompts.questionDecision = r
-	mission := m.env.AutoPilot.ActiveMission()
-	evidence := autopilotRecentTranscript(m.conv.Messages, 2000)
+	intent := rt.intent()
+	observations := recentObservations(m.conv.Messages, 2000)
 	req := prompt.Question.Request
 	return func() tea.Msg {
 		msg := autopilotQuestionMsg{request: r, prompt: prompt}
@@ -46,7 +46,7 @@ func (m *model) answerAgentQuestionCmd(prompt *chat.UserPromptRequest) tea.Cmd {
 		go func(msg autopilotQuestionMsg) {
 			recording, err := r.attempt()
 			if err == nil {
-				msg.answers, err = rt.judge.AnswerAgentQuestion(r.ctx, req, mission, evidence, recording.Admission())
+				msg.answers, err = rt.judge.AnswerAgentQuestion(r.ctx, req, intent, observations, recording.Admission())
 			}
 			msg.err = err
 			result <- msg

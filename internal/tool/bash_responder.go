@@ -21,9 +21,17 @@ const (
 	BashPromptNo  BashPromptChoice = "no"
 )
 
+// BashPrompt describes one yes/no prompt within a command. Signals
+// contain only allowlisted categories, never excerpts from preceding output.
+type BashPrompt struct {
+	Text    string
+	Index   int // 1-based, including earlier human or secret prompts
+	Signals []string
+}
+
 // BashPromptChooser optionally decides recognized yes/no prompts in Autopilot.
 type BashPromptChooser interface {
-	Choose(ctx context.Context, command, prompt string) BashPromptChoice
+	Choose(ctx context.Context, command string, prompt BashPrompt) BashPromptChoice
 }
 
 // BashPromptResponderProvider returns the responder for a specific tool execution.

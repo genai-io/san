@@ -61,7 +61,7 @@ func TestAutopilotGitPushIsOneShot(t *testing.T) {
 			running := !tc.paused
 			calls := 0
 			snapshot := JudgeSnapshot{Engaged: true, Enabled: true, CWD: cwd, UnderGit: true,
-				Mission: "Push feat/preview to origin (example.test/team/fork)", MissionCurrent: func() bool { return running },
+				Intent: judge.Intent{MissionState: "running", Mission: "Push feat/preview to origin (example.test/team/fork)"}, MissionCurrent: func() bool { return running },
 				Judge: func(_ context.Context, req judge.Request) (judge.Verdict, error) {
 					calls++
 					if (req.GitPush != nil) != tc.wantTarget {

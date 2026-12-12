@@ -94,7 +94,7 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 						t.Error(err)
 					}
 				}
-				return policy.Judge(ctx, name, args, reason, JudgeSnapshot{Engaged: true, Enabled: true, CWD: "/workspace", UnderGit: true, Mission: mission, Judge: reviewer.ReviewToolCall, Recording: owner, Observe: func(_ context.Context, allow bool, _ string) {
+				return policy.Judge(ctx, name, args, reason, JudgeSnapshot{Engaged: true, Enabled: true, CWD: "/workspace", UnderGit: true, Intent: judge.Intent{MissionState: "running", Mission: mission}, Judge: reviewer.ReviewToolCall, Recording: owner, Observe: func(_ context.Context, allow bool, _ string) {
 					if allow {
 						positives.Add(1)
 					}

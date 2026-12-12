@@ -97,7 +97,7 @@ func TestPermissionPolicyJudge(t *testing.T) {
 			defer cancel()
 			calls := 0
 			current := true
-			r := JudgeSnapshot{Engaged: outcome != "disengaged", Enabled: outcome != "disabled", CWD: "/workspace", UnderGit: true, Mission: "verify",
+			r := JudgeSnapshot{Engaged: outcome != "disengaged", Enabled: outcome != "disabled", CWD: "/workspace", UnderGit: true, Intent: judge.Intent{Mission: "verify", MissionState: "running"},
 				Current: func() bool { return current },
 				Observe: func(ctx context.Context, allow bool, reason string) {
 					order = append(order, "observe")

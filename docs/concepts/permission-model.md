@@ -194,7 +194,7 @@ push URL after review without contacting the remote. Only the sanitized label
 reaches the judge. Approval applies to that call only. Paused missions, ambiguous targets,
 and broader push forms don't qualify for automatic publication.
 
-The judge itself lives in `internal/autopilot/judge/`.
+See [How Autopilot decisions work](../guides/autopilot.md#how-decisions-work) for the judge's inputs and validation.
 
 ## Hooks Can Mutate Permissions
 

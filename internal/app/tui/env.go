@@ -20,7 +20,7 @@ type env struct {
 	Width         int
 	Height        int
 	Ready         bool
-	InitialPrompt string
+	initialPrompt initialPromptMsg
 	Version       string // build version of the running binary
 
 	// ── Provider (mutable — changes via SwitchProvider) ─────────

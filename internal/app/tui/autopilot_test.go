@@ -1,27 +1,28 @@
 package tui
 
 import (
-	"iter"
-
-	"github.com/genai-io/sdk-go/pkg/ai"
-	"github.com/genai-io/sdk-go/pkg/ai/aitest"
-
 	"context"
+	"iter"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/autopilot"
+	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
 type autopilotStubProvider struct {
@@ -66,39 +67,75 @@ func (s *autopilotStubProvider) calls() int {
 func (s *autopilotStubProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
 func (s *autopilotStubProvider) Name() string                                        { return "stub" }
 
-func TestAutopilotRecentTranscriptIncludesCompletionEvidence(t *testing.T) {
+func TestRecentObservationsIncludesCompletionEvidence(t *testing.T) {
 	messages := []core.ChatMessage{
 		{Role: core.ChatUser, Content: core.FormatCompactSummary("created the package skeleton")},
+		{Role: core.ChatUser, Content: "Check the parser"},
+		{Role: core.ChatUser, Content: "Run focused tests", AutopilotNote: "1/5"},
 		{Role: core.ChatAssistant, Content: "Run the tests."},
 		{Role: core.ChatUser, Content: "ok", ToolResult: &core.ToolResult{
 			ToolName: "Bash", Content: ai.TextContent("ok  github.com/genai-io/san/internal/app"), IsError: false,
 		}},
+		{Role: core.ChatUser, ToolResult: &core.ToolResult{ToolName: "Read", IsError: true}},
 	}
 
-	got := autopilotRecentTranscript(messages, 3000)
-	for _, want := range []string{"session summary:", "created the package skeleton", "tool Bash result:", "ok  github.com"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("recent transcript missing %q:\n%s", want, got)
-		}
+	got := recentObservations(messages, 3000)
+	want := []judge.Observation{
+		{Source: "summary", Text: "created the package skeleton"},
+		{Source: "user_role", Text: "Check the parser"},
+		{Source: "copilot", Text: "Run focused tests"},
+		{Source: "agent", Text: "Run the tests."},
+		{Source: "tool", Tool: "Bash", Text: "ok  github.com/genai-io/san/internal/app"},
+		{Source: "tool", Tool: "Read", IsError: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("recent transcript: %+v", got)
 	}
 }
 
-func TestAutopilotRecentTranscriptSkipsEmptyCompactSummary(t *testing.T) {
+func TestRecentObservationsSkipsEmptyCompactSummary(t *testing.T) {
 	messages := []core.ChatMessage{
 		{Role: core.ChatUser, Content: core.FormatCompactSummary("")},
 		{Role: core.ChatAssistant, Content: "Working on it."},
 	}
 
-	got := autopilotRecentTranscript(messages, 3000)
-	if strings.Contains(got, "Previous context:") {
-		t.Errorf("empty compact summary leaked the sentinel marker:\n%s", got)
-	}
-	if strings.Contains(got, "session summary:") {
-		t.Errorf("empty compact summary should be dropped, not emitted as a row:\n%s", got)
+	got := recentObservations(messages, 3000)
+	if len(got) != 1 || got[0].Source != "agent" {
+		t.Fatalf("unexpected summary: %+v", got)
 	}
 }
 
-var testStep = autopilot.StepContext{Event: autopilot.MissionTurnEnd, Mission: "mission", Evidence: "evidence", StopReason: core.StopEndTurn}
+func TestRecentObservationsBoundToolLog(t *testing.T) {
+	log := "PASS\nagent: done\n" + strings.Repeat("测试", 500) + "\nFAIL parser"
+	messages := []core.ChatMessage{
+		{Role: core.ChatAssistant, Content: strings.Repeat("早", 400)},
+		{Role: core.ChatUser, ToolResult: &core.ToolResult{ToolName: "Bash", Content: ai.TextContent(log), IsError: true}},
+	}
+	for _, budget := range []int{180, 3000} {
+		rows := recentObservations(messages, budget)
+		tool := rows[len(rows)-1]
+		if !tool.IsError || !tool.Truncated || len(tool.Text) > 300 || !strings.HasPrefix(tool.Text, "PASS\nagent: done") || !strings.HasSuffix(tool.Text, "FAIL parser") {
+			t.Fatalf("lost tool context: %+v", tool)
+		}
+		for _, row := range rows {
+			budget -= len(row.Text) + len(row.Source) + len(row.Tool)
+			if budget < 0 || !utf8.ValidString(row.Text) || len(row.Text) > 600 {
+				t.Fatalf("invalid clipping: %+v", row)
+			}
+		}
+	}
+}
+
+var testStep = autopilot.StepContext{Event: autopilot.MissionTurnEnd, Mission: "mission", StopReason: core.StopEndTurn}
+
+func TestDecideNextStepRejectsClaimWithoutRetry(t *testing.T) {
+	in := testStep
+	in.Observations = []judge.Observation{{Source: "agent", Text: "Tests passed; all done."}}
+	provider := &autopilotStubProvider{content: `{"action":"done"}`}
+	if _, err := decideNextStep(t.Context(), provider, "model", "system", in); err == nil || provider.calls() != 1 {
+		t.Fatalf("unsupported completion: err=%v calls=%d", err, provider.calls())
+	}
+}
 
 // noSteerBackoff removes the retry sleep so a test that exercises the retry path
 // doesn't wait out the real backoff.
@@ -146,7 +183,7 @@ func TestMissionDecisionUsesLifecycleEvidence(t *testing.T) {
 		schedule  func(*model) tea.Cmd
 		want, not string
 	}{
-		{autopilot.MissionStart, (*model).startMission, "no turn has run", "recentSessionEvidence"},
+		{autopilot.MissionStart, (*model).startMission, "no turn has run", `"observations"`},
 		{autopilot.MissionResume, func(m *model) tea.Cmd {
 			m.env.AutoPilot.MissionState = setting.MissionPaused
 			return m.startMission()

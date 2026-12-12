@@ -37,7 +37,7 @@ func TestAnswerAgentQuestionValidatesAllSelections(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &stubProvider{content: tc.reply}
-			got, err := New(provider, "model").AnswerAgentQuestion(t.Context(), prompt, "update the docs", "earlier evidence", nil)
+			got, err := New(provider, "model").AnswerAgentQuestion(t.Context(), prompt, Intent{UserRequest: "update the docs"}, []Observation{{Source: "agent", Text: "earlier evidence"}}, nil)
 			if (err != nil) != tc.invalid || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("AnswerAgentQuestion = %v, %v; want %v, error=%t", got, err, tc.want, tc.invalid)
 			}

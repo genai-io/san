@@ -23,12 +23,12 @@ type flowMainInput struct {
 // closure runs on the UI goroutine only after native input admission succeeds;
 // checkpoint/admission failure leaves the queued amendments untouched. Only
 // accepted amendments enter the lease snapshot used by the next critic.
-func (m *model) flowMainWriterInput(prompt string) (core.Message, tea.Cmd, func() tea.Cmd, error) {
+func (m *model) flowMainWriterInput(prompt string) (pendingMessage, tea.Cmd, func() tea.Cmd, error) {
 	if blocked, reason := m.runPromptSubmitHook(context.Background(), prompt); blocked {
-		return core.Message{}, nil, nil, fmt.Errorf("Flow writer prompt blocked: %s", reason)
+		return pendingMessage{}, nil, nil, fmt.Errorf("Flow writer prompt blocked: %s", reason)
 	}
 	if m.userInput.Queue.SelectIdx == 0 {
-		return core.Message{}, nil, nil, fmt.Errorf("queued writer input is still being edited")
+		return pendingMessage{}, nil, nil, fmt.Errorf("queued writer input is still being edited")
 	}
 	draft := m.userInput.Textarea.Value()
 	images := slices.Clone(m.userInput.Images.Pending)
@@ -38,19 +38,22 @@ func (m *model) flowMainWriterInput(prompt string) (core.Message, tea.Cmd, func(
 		m.userInput.Images.Pending, m.userInput.Images.NextID = images, nextID
 	}()
 
-	var amendments []string
+	var amendments, direct []string
 	var prepared []input.QueueItem
 	var attachments []core.Attachment
 	for _, item := range m.flowMainAmendments() {
 		if blocked, reason := m.runPromptSubmitHook(context.Background(), item.Content); blocked {
-			return core.Message{}, nil, nil, fmt.Errorf("queued writer input blocked: %s", reason)
+			return pendingMessage{}, nil, nil, fmt.Errorf("queued writer input blocked: %s", reason)
 		}
 		m.userInput.RestoreQueuedImages(item.Content, item.Images)
 		chat, ok := m.buildUserMessage(item.Content)
 		if !ok {
-			return core.Message{}, nil, nil, fmt.Errorf("queued writer attachment could not be prepared")
+			return pendingMessage{}, nil, nil, fmt.Errorf("queued writer attachment could not be prepared")
 		}
 		amendments = append(amendments, m.describeImages(chat.Content, chat.Images))
+		if !item.NonInteractive {
+			direct = append(direct, item.Content)
+		}
 		prepared = append(prepared, item)
 		attachments = append(attachments, chat.Images...)
 	}
@@ -60,12 +63,12 @@ func (m *model) flowMainWriterInput(prompt string) (core.Message, tea.Cmd, func(
 	var start tea.Cmd
 	if !m.features.Agent.Active() {
 		if m.env.LLMProvider == nil {
-			return core.Message{}, nil, nil, fmt.Errorf("main writer has no provider configured")
+			return pendingMessage{}, nil, nil, fmt.Errorf("main writer has no provider configured")
 		}
 		var err error
 		start, err = m.ensureAgentRuntime()
 		if err != nil {
-			return core.Message{}, nil, nil, err
+			return pendingMessage{}, nil, nil, err
 		}
 	}
 	display := "Flow step"
@@ -78,9 +81,10 @@ func (m *model) flowMainWriterInput(prompt string) (core.Message, tea.Cmd, func(
 	chat := m.conv.Append(core.ChatMessage{Role: core.ChatUser, Content: prompt, DisplayContent: display, Images: attachments})
 	message, ok := chat.ToMessage()
 	if !ok {
-		return core.Message{}, nil, nil, fmt.Errorf("Flow writer input could not be prepared")
+		return pendingMessage{}, nil, nil, fmt.Errorf("Flow writer input could not be prepared")
 	}
-	return message, start, m.acceptFlowMainInput(m.flowMainLease(), prepared, strings.Join(amendments, "\n\n"), nil, true), nil
+	p := pendingMessage{Message: message, UserRequest: strings.Join(direct, "\n\n")}
+	return p, start, m.acceptFlowMainInput(m.flowMainLease(), prepared, strings.Join(amendments, "\n\n"), nil, true), nil
 }
 
 // flowMainAmendments is the queued prefix a writer revision consumes; a
@@ -166,7 +170,7 @@ func (m *model) releaseFlowMainStepInput() (tea.Cmd, bool) {
 		m.pendingMessages.Hold(nil)
 		return nil, false
 	}
-	p := pendingMessage{Message: message, FromUser: true}
+	p := composerInput(message, head.Content, !head.NonInteractive)
 	if m.memoryInput != nil {
 		return nil, true
 	}
@@ -197,7 +201,7 @@ func (m *model) sendFlowMainStepInput(r *flowMainRequest, head input.QueueItem, 
 	p.RecallQuery = p.Message.Text()
 	p.Message = m.attachPendingReminders(p.Message)
 	canSend := r == m.flowMainRequest && m.flowMainWriterActive() && r.msg.ctx.Err() == nil
-	if !canSend || m.features.Agent.SendInput(p) != nil {
+	if !canSend || m.sendAgentInput(p) != nil {
 		closeMemoryInput(p.Completion)
 		m.pendingMessages.Hold(nil)
 		return nil, false

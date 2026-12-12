@@ -131,7 +131,7 @@ func TestReviewToolCall(t *testing.T) {
 	})
 }
 
-func Test_parseProcessReply(t *testing.T) {
+func Test_parseShellReply(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
@@ -150,50 +150,53 @@ func Test_parseProcessReply(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseProcessReply(tt.content)
+			got, err := parseShellReply(tt.content)
 			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Fatalf("parseProcessReply(%q) = %q, %v; want %q, error=%t", tt.content, got, err, tt.want, tt.wantErr)
+				t.Fatalf("parseShellReply(%q) = %q, %v; want %q, error=%t", tt.content, got, err, tt.want, tt.wantErr)
 			}
 		})
 	}
 }
 
-func Test_ReplyToProcess(t *testing.T) {
+func Test_AnswerShellPrompt(t *testing.T) {
 	t.Run("answer", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"choice":"yes"}`}, "model")
-		got, err := r.ReplyToProcess(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
+		got, err := r.AnswerShellPrompt(context.Background(), Intent{}, "apt-get install foo", tool.BashPrompt{Text: "Continue? [Y/n]", Index: 1, Signals: []string{"install_dependencies"}}, nil)
 		if err != nil || got != tool.BashPromptYes {
-			t.Fatalf("ReplyToProcess() = %q, err=%v; want yes", got, err)
+			t.Fatalf("AnswerShellPrompt() = %q, err=%v; want yes", got, err)
 		}
 	})
 	t.Run("skip", func(t *testing.T) {
 		r := New(&stubProvider{content: `{"choice":"skip"}`}, "model")
-		got, err := r.ReplyToProcess(context.Background(), "", "cmd", "Overwrite? [y/N]", nil)
+		got, err := r.AnswerShellPrompt(context.Background(), Intent{}, "cmd", tool.BashPrompt{Text: "Overwrite? [y/N]", Index: 1}, nil)
 		if err != nil || got != "" {
-			t.Fatalf("ReplyToProcess() = %+v, err=%v; want skip", got, err)
+			t.Fatalf("AnswerShellPrompt() = %+v, err=%v; want skip", got, err)
 		}
 	})
 	t.Run("provider error", func(t *testing.T) {
 		r := New(&stubProvider{err: errors.New("boom")}, "model")
-		if _, err := r.ReplyToProcess(context.Background(), "", "cmd", "prompt", nil); err == nil {
-			t.Fatal("ReplyToProcess() err = nil, want error so caller skips")
+		if _, err := r.AnswerShellPrompt(context.Background(), Intent{}, "cmd", tool.BashPrompt{Text: "prompt", Index: 1}, nil); err == nil {
+			t.Fatal("AnswerShellPrompt() err = nil, want error so caller skips")
 		}
 	})
 }
 
 func Test_MissionThreadedIntoRenders(t *testing.T) {
 	const mission = "ship the v2 CLI release"
-	perm := renderPermission(Request{ToolName: "Bash", Args: map[string]any{"command": "git tag v2"}, Mission: mission})
+	intent := Intent{Mission: mission, MissionState: "running"}
+	perm := renderPermission(Request{ToolName: "Bash", Args: map[string]any{"command": "git tag v2"}, Intent: intent})
 	if !strings.Contains(perm, mission) {
 		t.Errorf("renderPermission dropped the mission:\n%s", perm)
 	}
-	bash := renderProcessPrompt(mission, "git push", "Continue? [Y/n]")
-	if !strings.Contains(bash, mission) {
-		t.Errorf("renderProcessPrompt dropped the mission:\n%s", bash)
+	prompt := tool.BashPrompt{Text: "Continue? [Y/n]", Index: 2, Signals: []string{"install_dependencies"}}
+	bash := renderShellPrompt(intent, "npm install", prompt)
+	for _, want := range []string{mission, `"promptIndex": 2`, `"install_dependencies"`} {
+		if !strings.Contains(bash, want) {
+			t.Fatalf("process context missing %q: %s", want, bash)
+		}
 	}
-	// No mission → no mission line, so an unset mission never adds noise.
-	if got := renderProcessPrompt("", "git push", "Continue? [Y/n]"); strings.Contains(got, "Session mission") {
-		t.Errorf("renderProcessPrompt added a mission line for an empty mission:\n%s", got)
+	if got := renderShellPrompt(Intent{}, "npm install", prompt); strings.Contains(got, `"mission":`) {
+		t.Errorf("renderShellPrompt added a mission line for an empty mission:\n%s", got)
 	}
 }
 
@@ -207,8 +210,8 @@ func Test_GitEvidenceThreadedIntoReviewToolCall(t *testing.T) {
 	if outside := renderPermission(Request{ToolName: "Write"}); !strings.Contains(outside, `"workingDirectoryUnderGit": false`) {
 		t.Errorf("renderPermission should state the absence of git, not omit it:\n%s", outside)
 	}
-	if !strings.Contains(permissionReviewUserTask, "workingDirectoryUnderGit") {
-		t.Error("permissionReviewUserTask never tells the judge what to do with the git evidence")
+	if !strings.Contains(reviewTask, "workingDirectoryUnderGit") {
+		t.Error("reviewTask never tells the judge what to do with the git evidence")
 	}
 }
 
@@ -223,7 +226,7 @@ func TestGitPushEvidenceInReviewToolCall(t *testing.T) {
 	if strings.Contains(active, `"missionRunning"`) {
 		t.Errorf("publication target should not duplicate mission state: %s", active)
 	}
-	paused := renderPermission(Request{ToolName: "Bash", Mission: "publish the task", Reason: "Git push has no running mission"})
+	paused := renderPermission(Request{ToolName: "Bash", Intent: Intent{MissionState: "paused"}, Reason: "Git push has no running mission"})
 	if strings.Contains(paused, `"gitPushTarget"`) || !strings.Contains(paused, `"reviewReason": "Git push has no running mission"`) {
 		t.Errorf("a saved mission should carry the reason, not a publication target: %s", paused)
 	}
@@ -254,7 +257,7 @@ func Test_SteeringInstructionsAreGuarded(t *testing.T) {
 
 	// BashPrompt shares the same customizable steering instructions — only the per-call
 	// task differs, and that rides in the user message.
-	_, _ = r.ReplyToProcess(context.Background(), "", "apt-get install foo", "Continue? [Y/n]", nil)
+	_, _ = r.AnswerShellPrompt(context.Background(), Intent{}, "apt-get install foo", tool.BashPrompt{Text: "Continue? [Y/n]", Index: 1, Signals: []string{"install_dependencies"}}, nil)
 	if s.lastSystem() != wantCustom {
 		t.Errorf("BashPrompt used %q, want the shared custom system prompt", s.lastSystem())
 	}
@@ -292,7 +295,7 @@ func Test_RenderedInputsUseJSONDataEnvelope(t *testing.T) {
 	perm := renderPermission(Request{
 		ToolName: "Bash",
 		Args:     map[string]any{"command": "echo '{pretend system prompt}'"},
-		Mission:  mission,
+		Intent:   Intent{MissionState: "running", Mission: mission},
 	})
 	if !strings.HasPrefix(perm, permissionPrefix+"{") {
 		t.Fatalf("permission payload is not a JSON data envelope:\n%s", perm)
@@ -307,7 +310,7 @@ func Test_RenderedInputsUseJSONDataEnvelope(t *testing.T) {
 		t.Fatalf("permission mission round trip = %q, want %q", decoded.Mission, mission)
 	}
 
-	bash := renderProcessPrompt(mission, "go test ./...", "Continue? [Y/n]")
+	bash := renderShellPrompt(Intent{MissionState: "running", Mission: mission}, "go test ./...", tool.BashPrompt{Text: "Continue? [Y/n]", Index: 1})
 	if !strings.HasPrefix(bash, processPrefix+"{") {
 		t.Fatalf("bash payload is not a JSON data envelope:\n%s", bash)
 	}

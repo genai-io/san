@@ -77,7 +77,7 @@ Configuration and supporting capabilities:
 | `internal/setting/trust` | `feature` | Collects cross-feature trust findings for entrypoints; asks settings to trust clean workspaces for the session. |
 | `internal/persona` | `feature` | Persona registry (system-prompt parts, skills, settings overlay), template, paths. |
 | `internal/search` | `feature` | Search provider implementations and factory. |
-| `internal/autopilot/judge` | `feature` | Tool-free model review of gray-zone permissions and interactive Bash prompts. |
+| `internal/autopilot/judge` | `feature` | Shared [Autopilot policy and context](../guides/autopilot.md#how-decisions-work); tool-free review of permissions, shell prompts and agent questions. |
 | `internal/image` | `feature` | Image handling + `core.Image` adapter; provisional — see note in `../operations/dependency-rules.md`. |
 | `internal/upgrade` | `feature` | Replaces the running binary with a newer GitHub release by download-beside-and-rename; shared by `san update` and the TUI's background check. |
 

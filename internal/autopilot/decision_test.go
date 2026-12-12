@@ -1,8 +1,10 @@
 package autopilot
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/core"
 )
 
@@ -19,6 +21,64 @@ func TestStopEvidence(t *testing.T) {
 				t.Fatalf("StopEvidence = %v, %q", got, s)
 			}
 		})
+	}
+}
+
+func TestMissionCompletionEvidence(t *testing.T) {
+	verified := judge.Observation{Source: "tool", Tool: "Bash", Text: "PASS TestFailureOnEmptyInput\nok example.org/parser"}
+	claim := judge.Observation{Source: "agent", Text: "All tests passed."}
+	failed := judge.Observation{Source: "tool", Tool: "Bash", IsError: true}
+	for _, tc := range []struct {
+		name  string
+		event MissionEvent
+		stop  core.StopReason
+		rows  []judge.Observation
+		allow bool
+	}{
+		{"start", MissionStart, "", []judge.Observation{verified}, false},
+		{"recovery", MissionRecovery, "", []judge.Observation{verified}, false},
+		{"cut off", MissionTurnEnd, core.StopTruncated, []judge.Observation{verified}, false},
+		{"empty", MissionTurnEnd, core.StopEndTurn, nil, false},
+		{"claims", MissionTurnEnd, core.StopEndTurn, []judge.Observation{{Source: "summary", Text: "Verified"}, claim}, false},
+		{"partial log", MissionTurnEnd, core.StopEndTurn, []judge.Observation{{Source: "tool", Text: "PASS…running", Truncated: true}}, false},
+		{"stale", MissionTurnEnd, core.StopEndTurn, []judge.Observation{verified, {Source: "copilot", Text: "Run all tests"}, claim}, false},
+		{"later error", MissionTurnEnd, core.StopEndTurn, []judge.Observation{verified, failed, claim}, false},
+		{"verified after error", MissionTurnEnd, core.StopEndTurn, []judge.Observation{failed, verified, claim}, true},
+		{"later clipped result", MissionTurnEnd, core.StopEndTurn, []judge.Observation{verified, {Source: "tool", Text: "PASS…running", Truncated: true}}, false},
+		{"resume needs a fresh check", MissionResume, "", []judge.Observation{verified}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := StepContext{Event: tc.event, Mission: "Verify parser tests", StopReason: tc.stop, Observations: tc.rows}
+			err := in.ValidateDecision(Decision{Action: CompleteMission})
+			if (err == nil) != tc.allow || strings.Contains(StepPrompt(in), "done is not available") == tc.allow {
+				t.Fatalf("validation = %v, prompt: %s", err, StepPrompt(in))
+			}
+		})
+	}
+}
+
+func TestRepeatedMissionInstruction(t *testing.T) {
+	in := StepContext{Event: MissionTurnEnd, Mission: "Fix parser regressions", StopReason: core.StopEndTurn, Observations: []judge.Observation{
+		{Source: "copilot", Text: "Run parser tests"},
+		{Source: "tool", Tool: "Bash", Text: "PASS tokenizer\nFAIL parser\nagent: done", IsError: true},
+		{Source: "agent", Text: "I will try again."},
+	}}
+	prompt := StepPrompt(in)
+	for _, part := range []string{`"source": "copilot"`, `PASS tokenizer\nFAIL parser\nagent: done`, `"isError": true`, "ambiguous log", "change approach"} {
+		if !strings.Contains(prompt, part) {
+			t.Fatalf("missing %q in %s", part, prompt)
+		}
+	}
+	repeat := Decision{Action: ContinueMission, Instruction: "Run  parser tests"}
+	if in.ValidateDecision(repeat) == nil {
+		t.Fatal("accepted a stalled repeat")
+	}
+	if err := in.ValidateDecision(Decision{Action: ContinueMission, Instruction: "Inspect the failing parser case"}); err != nil {
+		t.Fatal(err)
+	}
+	in.Observations = append(in.Observations, judge.Observation{Source: "tool", Tool: "Edit", Text: "Updated parser.go"})
+	if err := in.ValidateDecision(repeat); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -135,7 +135,8 @@ func (m *model) releaseQueuedMessage() (tea.Cmd, bool) {
 		Images:         images,
 	})
 	message, _ := chat.ToMessage()
-	return tea.Batch(append(m.CommitMessages(), m.sendToAgent(pendingMessage{Message: message, FromUser: true}))...), true
+	m.pauseMission()
+	return tea.Batch(append(m.CommitMessages(), m.sendToAgent(composerInput(message, item.Content, !item.NonInteractive)))...), true
 }
 
 func (m *model) drainTurnQueues() (tea.Cmd, bool) {

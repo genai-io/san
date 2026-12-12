@@ -219,7 +219,7 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 		current := func() bool { return m.autopilot.Load() == rt && m.autopilotEngaged() }
 		return policy.Judge(ctx, name, args, reason, agentruntime.JudgeSnapshot{
 			Engaged: m.autopilotEngaged(), Enabled: rt.cfg.Steers.PermissionOn(),
-			CWD: rt.cwd, UnderGit: rt.underGit, Mission: rt.cfg.ActiveMission(), Current: current,
+			CWD: rt.cwd, UnderGit: rt.underGit, Intent: rt.intent(), Current: current,
 			MissionCurrent: func() bool { return rt.cfg.MissionState == setting.MissionRunning && current() },
 			Judge:          rt.judge.ReviewToolCall, Observe: m.recordDecision, Recording: rec,
 		})
@@ -499,7 +499,7 @@ func (m *model) sendPendingMessagesSince(startedAt time.Time) tea.Cmd {
 			m.features.Agent.SetPluginRoot(m.pendingPluginRoot)
 			m.pendingPluginRoot = ""
 		}
-		if err := m.pendingMessages.DeliverFirst(m.features.Agent.SendInput, m.attachPendingReminders); err != nil {
+		if err := m.pendingMessages.DeliverFirst(m.sendAgentInput, m.attachPendingReminders); err != nil {
 			return tea.Batch(append(cmds, func() tea.Msg { return agentSendFailedMsg{err: err} })...)
 		}
 		if !m.conv.Stream.Active {
@@ -558,6 +558,7 @@ func (m *model) StopAgentRuntime() error {
 		log.Logger().Warn("agent runtime shutdown incomplete", zap.Error(err))
 		return fmt.Errorf("stop agent runtime: %w", err)
 	}
+	m.setUserRequest("")
 	m.teardownAutoSkill()
 	return nil
 }
@@ -576,6 +577,7 @@ func (m *model) ResetAgentRuntime() error {
 		log.Logger().Warn("agent runtime reset incomplete", zap.Error(err))
 		return fmt.Errorf("reset agent runtime: %w", err)
 	}
+	m.setUserRequest("")
 	m.pendingMessages.ResetAdmission()
 	m.pendingPluginRoot = ""
 	m.resetUserPrompts()

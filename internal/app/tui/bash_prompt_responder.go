@@ -21,7 +21,7 @@ type bashPromptResponder struct {
 }
 
 // Choose decides only while the originating Autopilot snapshot is current.
-func (r bashPromptResponder) Choose(ctx context.Context, command, prompt string) tool.BashPromptChoice {
+func (r bashPromptResponder) Choose(ctx context.Context, command string, prompt tool.BashPrompt) tool.BashPromptChoice {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rt := r.model.autopilot.Load()
@@ -34,7 +34,7 @@ func (r bashPromptResponder) Choose(ctx context.Context, command, prompt string)
 	}
 	scope := r.recording.Completion(session.PurposeAutopilot)
 	reply, err := aside.Decide(ctx, scope, func(ctx context.Context, admission llm.CompletionAdmission) (tool.BashPromptChoice, error) {
-		return rt.judge.ReplyToProcess(ctx, rt.cfg.ActiveMission(), command, prompt, admission)
+		return rt.judge.AnswerShellPrompt(ctx, rt.intent(), command, prompt, admission)
 	})
 	var recordErr *llm.RecordingError
 	if errors.As(err, &recordErr) {

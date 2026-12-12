@@ -37,35 +37,54 @@ since the last recap (or since session start before the first).
 
 While it drives — these act only in Autopilot mode, and are drawn dim outside it:
 
-- **Mission** — the goal every decision leans on.
+- **Mission** — the goal, active only while running.
 - **System** — the editable part of the copilot's system prompt. The safety
   rules are fixed and always apply.
 - **Model** — optional; pick provider, model, then thinking rung. Stored as
   `vendor/model`, so it keeps its provider when the session model changes.
-- **Review tool calls** — on by default. Routine project edits and Git work (local
-  branches, staging, commits, and ordinary fetches) can proceed without a
-  separate prompt. A running mission that explicitly asks to publish to a
-  named task branch on an expected remote can authorize a one-branch push.
-  The approval is for that call only. Force pushes, remote deletes and updates
-  to shared branches aren't routine. When a safer approach still advances the
-  task, the judge suggests it instead of asking. Explicit ask and deny rules
-  and human-only safety checks still apply.
-- **Shell prompts** — chooses only from explicit yes/no prompts such as `[y/N]`
-  for a command already running. San maps the choice to the input. Free-form,
-  uncertain, or out-of-scope prompts are skipped; credentials stay human-only.
-- **Answer agent questions** — makes one short attempt before opening the modal.
-  It selects offered option IDs for routine main-agent questions. Preferences,
-  costly choices, unusable replies, and timeouts go to you. Worker questions
-  always go to you.
-- **Advance mission** — chooses the first step on start, picks up unfinished work
-  on resume, and reassesses after a turn ends or fails recoverably. It continues,
-  marks the mission done, or pauses for you. The turn limit (default 20) still applies.
+- **Review tool calls** — on by default. Routine local work can proceed; the judge
+  can suggest a safer alternative. [Permission rules](../concepts/permission-model.md)
+  still apply. Automatic push approval requires a running mission explicitly
+  targeting the expected remote and task branch. It covers one call only.
+- **Shell prompts** — handles explicit yes/no choices for running commands.
+  Credentials stay human-only; ambiguous prompts are skipped.
+- **Answer agent questions** — tries once on routine main-agent questions.
+  Preferences, costly choices, worker questions and timeouts go to you.
+- **Advance mission** — chooses the next step on start, resume, turn end or
+  recoverable failure. The default limit is 20 turns.
 
-The copilot makes decisions, not tool calls. San sends a native output schema by
-default unless the resolved model is marked as incompatible. In that case it
-asks for JSON in the prompt instead. Both paths validate the reply locally. A
-valid reply is not authorization: the main agent still uses the ordinary
-permission checks.
+## How decisions work
+
+```text
+              Shared system prompt · no tools
+         Role, trust boundaries, fixed safety rules
+                           │
+        ┌────────────┬─────┴──────┬────────────┐
+      Review       Shell       Question     Advance
+        │            │            │            │
+     tool call     prompt       options     mission event
+        │            │            │            │
+     verdict       choice       selections  next step
+        └────────────┴─────┬──────┴────────────┘
+                   Runtime validation
+```
+
+Each path gets its own task, context and output schema, not the full conversation.
+San separates the current turn's direct input (before reminders or recalled
+context) from the running goal. Saved, paused and completed goals provide state
+only. A user-role message can come from a hook; history never grants permission.
+
+| Path | Evidence | Decision and checks |
+|---|---|---|
+| Review | Exact arguments, review reason, workspace and verified push target when available | `allow`, `revise` or `escalate`. A revision goes through permission checks again. |
+| Shell | Command, current prompt, its index and signals such as `install_dependencies`, not preceding logs | `yes`, `no` or `skip`. San maps the choice to stdin. Destructive warnings and a bare “Continue?” without supporting evidence block automatic replies. |
+| Question | Numbered questions and options, recent observations | Answer every question using offered IDs or defer the entire batch. |
+| Advance | Running goal, event and stop details; recent observations except at startup | `continue`, `done` or `pause`. Completion requires a normally ended turn with fresh tool evidence. A repeated instruction without progress is rejected. |
+
+Observations preserve source, tool errors and the beginning and end of long
+messages. A log line saying `agent: done` stays tool output. The judge assesses
+what the results prove; San checks the reply locally, whether the model supports
+native schemas or returns prompted JSON.
 
 ## Running a mission
 

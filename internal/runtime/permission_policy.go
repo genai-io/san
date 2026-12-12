@@ -56,7 +56,7 @@ type JudgeSnapshot struct {
 	Enabled  bool
 	CWD      string
 	UnderGit bool
-	Mission  string
+	judge.Intent
 	// Current fences verdicts from a replaced or disabled steering snapshot.
 	Current func() bool
 	// MissionCurrent confirms that this same mission is still running. A saved
@@ -68,7 +68,7 @@ type JudgeSnapshot struct {
 }
 
 func (r JudgeSnapshot) hasRunningMission() bool {
-	return r.MissionCurrent != nil && strings.TrimSpace(r.Mission) != "" && r.MissionCurrent()
+	return r.MissionState == string(setting.MissionRunning) && r.MissionCurrent != nil && strings.TrimSpace(r.Mission) != "" && r.MissionCurrent()
 }
 
 func (r JudgeSnapshot) gitPushDestination(ctx context.Context, push setting.GitPushScope) *proc.GitPushDestination {
@@ -127,7 +127,7 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 	}
 	scope := r.Recording.Completion(session.PurposeJudge)
 	verdict, err := r.Judge(judgeCtx, judge.Request{ToolName: name, Args: args, Reason: reason,
-		CWD: r.CWD, Mission: r.Mission, UnderGit: r.UnderGit, GitPush: target, Admission: scope.Admission()})
+		CWD: r.CWD, Intent: r.Intent, UnderGit: r.UnderGit, GitPush: target, Admission: scope.Admission()})
 	// A provider may return after cancellation; do not apply that verdict.
 	if err == nil {
 		err = judgeCtx.Err()

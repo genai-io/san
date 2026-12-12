@@ -17,6 +17,7 @@ type PendingInput struct {
 	Source      *session.EventRef   // Child event whose result is being delivered.
 	Destination *session.Session    // Original receiving owner; required with Source.
 	MemoryReady bool                // Preparation finished for this user input.
+	UserRequest string              // Direct TUI input before expansion; never derived from the message role.
 	RecallQuery string              // Original user text when submission was expanded by a host.
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/genai-io/san/internal/autopilot/judge"
@@ -61,7 +62,8 @@ func TestBashPromptRecording(t *testing.T) {
 			if mode == "answer" {
 				want = tool.BashPromptYes
 			}
-			if got := responder.Choose(ctx, "go test ./...", "Continue? [Y/n]"); got != want {
+			prompt := tool.BashPrompt{Text: "Continue? [Y/n]", Index: 2, Signals: []string{"install_dependencies"}}
+			if got := responder.Choose(ctx, "apt-get install foo", prompt); got != want {
 				t.Fatalf("prompt choice = %q, want %q", got, want)
 			}
 			if mode == "closed-admission" || mode == "stale-session" || mode == "disabled-steer" {
@@ -69,6 +71,13 @@ func TestBashPromptRecording(t *testing.T) {
 					t.Fatal("prompt dispatched after rejection")
 				}
 				return
+			}
+			if mode == "answer" {
+				messages := driver.Last().Messages
+				text := messages[len(messages)-1].Content.Text()
+				if !strings.Contains(text, `"promptIndex": 2`) || !strings.Contains(text, "install_dependencies") {
+					t.Error("judge request missing normalized prompt context")
+				}
 			}
 			if mode == "closed-finish" {
 				return
