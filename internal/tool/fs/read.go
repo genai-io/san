@@ -20,10 +20,11 @@ const (
 	maxReadLines = 2000
 	maxLineLen   = 2000
 
-	// maxReadBytes caps the total content one Read emits into the context.
-	// The line and line-length caps alone still admit ~4MB (2000 lines ×
-	// 2000 chars); a busy minified file would blow the context in one call.
-	maxReadBytes = 256 * 1024
+	// maxReadBytes caps the total content one Read emits into the context
+	// (2000 lines or 50KB, whichever is hit first). Staying well below the
+	// 100KB post-tool overflow threshold ensures Read paginates cleanly via
+	// offset/limit instead of spilling a duplicate copy of an on-disk file.
+	maxReadBytes = 50 * 1024
 
 	// lineTruncationMarker ends every line that was cut at maxLineLen. It
 	// is documented in the Read schema so the model knows the marker is not

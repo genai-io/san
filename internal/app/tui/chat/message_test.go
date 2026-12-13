@@ -1403,8 +1403,27 @@ func TestRenderToolCallsCollapsesReadResultByDefault(t *testing.T) {
 		Width: 100,
 	}))
 
-	if rendered != "● Read internal/app/tui/chat/message.go · 2 lines\n" {
-		t.Fatalf("compact Read should show only its path and line count, got %q", rendered)
+	if rendered != "● Read internal/app/tui/chat/message.go:510-511 · 2 lines\n" {
+		t.Fatalf("compact Read should show its path, range, and line count, got %q", rendered)
+	}
+}
+
+func TestFormatReadRange(t *testing.T) {
+	tests := map[string]string{
+		`{"file_path":"a.go"}`:                            "",
+		`{"file_path":"a.go","offset":510,"limit":2}`:     ":510-511",
+		`{"file_path":"a.go","offset":510.0,"limit":2.0}`: ":510-511",
+		`{"file_path":"a.go","offset":510,"limit":1}`:     ":510",
+		`{"file_path":"a.go","offset":510}`:               ":510+",
+		`{"file_path":"a.go","offset":510,"limit":0}`:     "",
+		`{"file_path":"a.go","limit":50}`:                 ":1-50",
+		`{"file_path":"a.go","limit":1}`:                  ":1",
+		`{"file_path":"a.go","offset":0,"limit":0}`:       "",
+	}
+	for input, want := range tests {
+		if got := formatReadRange(input); got != want {
+			t.Errorf("formatReadRange(%s) = %q, want %q", input, got, want)
+		}
 	}
 }
 
@@ -1418,6 +1437,9 @@ func TestRenderToolCallsExpandsReadResultAlignedWithSummary(t *testing.T) {
 		Width: 100,
 	}))
 
+	if !strings.Contains(rendered, "● Read(internal/app/tui/chat/message.go:510-511)\n") {
+		t.Fatalf("expanded Read header should show its path and range, got %q", rendered)
+	}
 	if !strings.Contains(rendered, "  ┊    510    type ToolResultData struct {\n  ┊    511        ToolName string\n  └ 2 lines\n") {
 		t.Fatalf("expanded Read rows should align with the nested result summary, got %q", rendered)
 	}

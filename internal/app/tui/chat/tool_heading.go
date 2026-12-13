@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -133,11 +136,50 @@ func compactToolLabel(tc core.ToolCall) string {
 	if args := extractToolArgs(tc.Input); args != "" {
 		if tc.Name == tool.ToolWebFetch {
 			args = strings.TrimPrefix(strings.TrimPrefix(args, "https://"), "http://")
+		} else if tc.Name == tool.ToolRead {
+			args += formatReadRange(tc.Input)
 		}
 		args = strings.NewReplacer("\n", "␊", "\r", "␍", "\t", "␉").Replace(xansi.Strip(args))
 		return widgets.ToolDisplayName(tc.Name) + " " + args
 	}
 	return widgets.ToolDisplayName(tc.Name)
+}
+
+func formatReadRange(input string) string {
+	var params struct {
+		Offset *float64 `json:"offset"`
+		Limit  *float64 `json:"limit"`
+	}
+	if json.Unmarshal([]byte(input), &params) != nil {
+		return ""
+	}
+	offset := 0
+	if params.Offset != nil {
+		if *params.Offset > math.MaxInt32 {
+			return ""
+		}
+		if *params.Offset > 0 {
+			offset = int(*params.Offset)
+		}
+	}
+	if params.Limit == nil {
+		if offset <= 0 {
+			return ""
+		}
+		return fmt.Sprintf(":%d+", offset)
+	}
+	if *params.Limit <= 0 || *params.Limit > math.MaxInt32 {
+		return ""
+	}
+	limit := int(*params.Limit)
+	if limit <= 0 {
+		return ""
+	}
+	start := max(1, offset)
+	if limit == 1 {
+		return fmt.Sprintf(":%d", start)
+	}
+	return fmt.Sprintf(":%d-%d", start, int64(start)+int64(limit)-1)
 }
 
 func renderCompactToolHeading(label, detail string, width int) string {
