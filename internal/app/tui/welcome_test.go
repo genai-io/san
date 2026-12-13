@@ -22,10 +22,8 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 	}()
 
 	info := welcomeInfo{
-		Version: "1.25.10",
-		Model:   "claude-sonnet-4-6 (high)",
-		CWD:     "/workspace/genai-io/san",
-		Width:   80,
+		CWD:   "/workspace/genai-io/san",
+		Width: 80,
 	}
 
 	plain := plainWelcome(info)
@@ -39,6 +37,9 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 	plainRows := strings.Split(plain, "\n")
 	if len(plainRows) != 4 { // leading blank + 3 emblem rows
 		t.Fatalf("plainWelcome row count = %d, want 4:\n%s", len(plainRows), plain)
+	}
+	if plainRows[1] != "▀▀▀▀▀▀▀▀" || plainRows[2] != "▀▀▀  ▀▀▀   /workspace/genai-io/san" || plainRows[3] != "▀▀ ▀▀ ▀▀" {
+		t.Fatalf("unexpected plainWelcome layout:\n%s", plain)
 	}
 	for i, row := range plainRows {
 		if row != strings.TrimRight(row, " ") {
@@ -79,7 +80,7 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 			t.Fatalf("%s scrollback physical rows = %d, want %d", theme, len(phys), len(plainRows))
 		}
 		rebuilt := ansi.Strip(renderScrollbackLines(phys))
-		for _, want := range []string{"▀▀▀▀▀▀▀▀", "▀▀▀  ▀▀▀", "▀▀ ▀▀ ▀▀", "San", "v1.25.10", "claude-sonnet-4-6 (high)", "/workspace/genai-io/san"} {
+		for _, want := range []string{"▀▀▀▀▀▀▀▀", "▀▀▀  ▀▀▀", "▀▀ ▀▀ ▀▀", "/workspace/genai-io/san"} {
 			if !strings.Contains(rebuilt, want) {
 				t.Errorf("%s scrollback round-trip lost %q:\n%s", theme, want, rebuilt)
 			}
@@ -88,15 +89,19 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 	if renderedByTheme[0] == renderedByTheme[1] {
 		t.Error("renderWelcome did not adapt colors between dark and light themes")
 	}
+
+	// Empty CWD emits the emblem cleanly with no trailing gap spaces.
+	empty := plainWelcome(welcomeInfo{Width: 80})
+	if empty != "\n▀▀▀▀▀▀▀▀\n▀▀▀  ▀▀▀\n▀▀ ▀▀ ▀▀" {
+		t.Fatalf("empty CWD welcome = %q", empty)
+	}
 }
 
 func TestWelcomeBannerNarrowWidthFallbackAndTruncation(t *testing.T) {
-	// Ultra-narrow terminal drops to a single-line mark.
+	// Ultra-narrow terminal drops to a single-line mark with the workspace leaf.
 	narrow := renderWelcome(welcomeInfo{
-		Version: "1.25.10",
-		Model:   "claude-sonnet-4-6-very-long-model-name",
-		CWD:     "/Users/someone/Workspace/genai-io/san",
-		Width:   24,
+		CWD:   "/Users/someone/Workspace/genai-io/san",
+		Width: 24,
 	})
 	rows := strings.Split(narrow, "\n")
 	if len(rows) != 2 { // leading blank + 1 line
@@ -105,14 +110,15 @@ func TestWelcomeBannerNarrowWidthFallbackAndTruncation(t *testing.T) {
 	if w := ansi.StringWidth(rows[1]); w >= 24 {
 		t.Fatalf("narrow width row = %d cols, want < 24: %q", w, ansi.Strip(rows[1]))
 	}
+	if !strings.Contains(ansi.Strip(rows[1]), "san") {
+		t.Fatalf("narrow fallback lost leaf directory: %q", ansi.Strip(rows[1]))
+	}
 
-	// Medium-narrow terminal keeps the 3-row emblem and truncates long right-side
-	// fields cleanly without wrapping.
+	// Medium-narrow terminal keeps the 3-row emblem and truncates long paths
+	// cleanly without wrapping.
 	medium := renderWelcome(welcomeInfo{
-		Version: "1.25.10",
-		Model:   "claude-sonnet-4-6-with-very-long-suffix (high)",
-		CWD:     "/Users/someone/Workspace/deeply/nested/genai-io/san",
-		Width:   40,
+		CWD:   "/Users/someone/Workspace/deeply/nested/genai-io/san",
+		Width: 40,
 	})
 	for i, row := range strings.Split(medium, "\n") {
 		if w := ansi.StringWidth(row); w >= 40 {
@@ -145,19 +151,5 @@ func TestWelcomePathHomeFoldingAndTruncation(t *testing.T) {
 	// Constrained width preserves the trailing folder name.
 	if got := welcomePath(sub, 16); !strings.HasSuffix(got, "san") || ansi.StringWidth(got) > 16 {
 		t.Errorf("welcomePath(sub, 16) = %q, want <= 16 cols ending with san", got)
-	}
-}
-
-func TestFormatWelcomeVersion(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"", ""},
-		{"1.25.10", "v1.25.10"},
-		{"v1.25.10", "v1.25.10"},
-		{"dev", "dev"},
-	}
-	for _, tc := range tests {
-		if got := formatWelcomeVersion(tc.in); got != tc.want {
-			t.Errorf("formatWelcomeVersion(%q) = %q, want %q", tc.in, got, tc.want)
-		}
 	}
 }

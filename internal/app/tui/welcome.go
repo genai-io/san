@@ -1,11 +1,8 @@
 // Interactive-mode splash: a three-row half-block emblem ("one begets two, two
-// begets three") beside the brand name, version, model, and workspace path.
-// Rendered to a string and shown in the live view from launch (see view.go's
-// liveWelcome), then frozen into scrollback on the first commit (see
-// model_scrollback.go). Drawing it live keeps it visible immediately while
-// still letting it reflect the model the user actually picks rather than
-// freezing whatever was selected at launch. Bubbletea draws inline, so the
-// committed splash stays in scrollback above the live view.
+// begets three") beside the workspace path. Rendered to a string and shown in
+// the live view from launch (see view.go's liveWelcome), then frozen into
+// scrollback on the first commit (see model_scrollback.go). Bubbletea draws
+// inline, so the committed splash stays in scrollback above the live view.
 package tui
 
 import (
@@ -21,10 +18,8 @@ import (
 )
 
 type welcomeInfo struct {
-	Version string
-	Model   string
-	CWD     string
-	Width   int
+	CWD   string
+	Width int
 }
 
 // welcomeBanner returns the splash as a string for deferred emission into
@@ -67,11 +62,7 @@ const (
 	welcomeBrandPlainName = "San"
 )
 
-var (
-	brandTitleStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextBright).Bold(true)
-	brandModelStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Text)
-	brandMutedStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
-)
+var brandMutedStyle = lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
 
 // brandMark renders the compact single-line wordmark in the logo's three hues,
 // used on the cold-start loading line and ultra-narrow terminals.
@@ -99,7 +90,10 @@ func formatWelcome(info welcomeInfo, colored bool) string {
 		budget = max(1, info.Width-1-welcomeLogoWidth-welcomeLogoGap)
 	}
 
-	meta := buildWelcomeMeta(info, budget, colored)
+	cwd := welcomePath(info.CWD, budget)
+	if colored && cwd != "" {
+		cwd = brandMutedStyle.Render(cwd)
+	}
 	gap := strings.Repeat(" ", welcomeLogoGap)
 
 	lines := make([]string, len(sanLogoRows))
@@ -108,8 +102,8 @@ func formatWelcome(info welcomeInfo, colored bool) string {
 		if colored {
 			logo = lipgloss.NewStyle().Foreground(row.color).Render(logo)
 		}
-		if i < len(meta) && meta[i] != "" {
-			lines[i] = logo + gap + meta[i]
+		if i == 1 && cwd != "" {
+			lines[i] = logo + gap + cwd
 		} else {
 			lines[i] = logo
 		}
@@ -127,11 +121,16 @@ func formatNarrowWelcome(info welcomeInfo, colored bool) string {
 		sep = brandMutedStyle.Render(sep)
 	}
 	parts := []string{brand}
-	if info.Model != "" {
-		if colored {
-			parts = append(parts, brandMutedStyle.Render(info.Model))
-		} else {
-			parts = append(parts, info.Model)
+	if info.CWD != "" {
+		budget := 0
+		if info.Width > 0 {
+			budget = max(1, info.Width-1-ansi.StringWidth(welcomeBrandPlainName)-ansi.StringWidth("  ·  "))
+		}
+		if cwd := welcomePath(info.CWD, budget); cwd != "" {
+			if colored {
+				cwd = brandMutedStyle.Render(cwd)
+			}
+			parts = append(parts, cwd)
 		}
 	}
 	line := strings.Join(parts, sep)
@@ -139,60 +138,6 @@ func formatNarrowWelcome(info welcomeInfo, colored bool) string {
 		line = ansi.Truncate(line, info.Width-1, "…")
 	}
 	return "\n" + line
-}
-
-func buildWelcomeMeta(info welcomeInfo, budget int, colored bool) []string {
-	meta := []string{
-		formatWelcomeTitle(formatWelcomeVersion(info.Version), budget, colored),
-	}
-	if info.Model != "" {
-		model := info.Model
-		if budget > 0 {
-			model = widgets.TruncateText(model, budget)
-		}
-		if colored {
-			model = brandModelStyle.Render(model)
-		}
-		meta = append(meta, model)
-	}
-	if cwd := welcomePath(info.CWD, budget); cwd != "" {
-		if colored {
-			cwd = brandMutedStyle.Render(cwd)
-		}
-		meta = append(meta, cwd)
-	}
-	return meta
-}
-
-func formatWelcomeTitle(ver string, budget int, colored bool) string {
-	name := welcomeBrandPlainName
-	if budget > 0 && ver != "" && ansi.StringWidth(name+"  "+ver) > budget {
-		ver = ""
-	}
-	if budget > 0 && ansi.StringWidth(name) > budget {
-		name = widgets.TruncateText(name, budget)
-	}
-	if !colored {
-		if ver == "" {
-			return name
-		}
-		return name + "  " + ver
-	}
-	if ver == "" {
-		return brandTitleStyle.Render(name)
-	}
-	return brandTitleStyle.Render(name) + brandMutedStyle.Render("  "+ver)
-}
-
-func formatWelcomeVersion(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return ""
-	}
-	if v[0] >= '0' && v[0] <= '9' {
-		return "v" + v
-	}
-	return v
 }
 
 // welcomePath formats the working directory for the splash — folding $HOME to

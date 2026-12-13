@@ -792,15 +792,13 @@ func (m *model) takeWelcomeBanner() string {
 	return m.welcomeBannerText()
 }
 
-// welcomeBannerText renders the startup splash for the current model and cwd.
+// welcomeBannerText renders the startup splash for the current workspace and width.
 // It backs both the live banner (liveWelcome) and the scrollback freeze
 // (takeWelcomeBanner) so the two always read identically.
 func (m model) welcomeBannerText() string {
 	return welcomeBanner(welcomeInfo{
-		Version: m.env.Version,
-		Model:   chat.ModelStatusLabel(m.env.GetModelDisplayName(), m.env.EffectiveThinkingEffort()),
-		CWD:     m.env.CWD,
-		Width:   m.env.Width,
+		CWD:   m.env.CWD,
+		Width: m.env.Width,
 	})
 }
 
