@@ -11,7 +11,7 @@ import (
 
 // Only prompt commands are supported: no TUI settings or process-global actions.
 func (s *acpSession) commandPrompt(text string) (string, string, error) {
-	name, _, slash := command.ParseCommand(text)
+	name, args, slash := command.ParseCommand(text)
 	if !slash {
 		return text, "", nil
 	}
@@ -23,6 +23,7 @@ func (s *acpSession) commandPrompt(text string) (string, string, error) {
 	if body == "" {
 		return "", "", fmt.Errorf("command /%s has no instructions", name)
 	}
+	body = command.ExpandTemplate(body, args)
 	return "<command-name>" + c.FullName() + "</command-name>\n\n" + command.WrapInvocation(c.FullName(), body) + "\n\n" + text, s.runtimeBuildParams.Plugins.RootForPath(c.FilePath), nil
 }
 

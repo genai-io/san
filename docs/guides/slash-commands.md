@@ -67,3 +67,14 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 - `/loop` has a dedicated reference page: see [Loop Scheduling Command](./loop.md).
 
 See [Testing slash commands](../operations/command-testing.md#slash-commands) for package tests and interactive checks.
+
+## Custom command templates
+
+Markdown files under `~/.san/commands/` and `.san/commands/` expand positional placeholders before submission (using shell-style quoting):
+
+- `$1`, `$2`, … — positional arguments
+- `$@` / `$ARGUMENTS` — all arguments joined by spaces
+- `${1:-default}`, `${@:-default}` — fallback when missing or empty
+- `${@:N}`, `${@:N:L}` — argument slices from 1-based index `N`
+
+Unrecognized `$VAR` references are left untouched.
