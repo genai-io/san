@@ -86,11 +86,22 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 	details := make(map[string][]byte)
 	var memoryUpdates map[uint64]bool
 	last := ""
-	for _, event := range projection.data.Events {
+	branchEvents := projection.data.Events
+	if len(projection.data.BranchSeqs) > 0 {
+		branchEvents = make([]Event, 0, len(projection.data.BranchSeqs))
+		for _, seq := range projection.data.BranchSeqs {
+			if ev := projection.event(seq); ev != nil {
+				branchEvents = append(branchEvents, *ev)
+			}
+		}
+	}
+	for _, event := range branchEvents {
 		switch p := event.Payload.(type) {
 		case *MessageAppendPayload:
 			last = p.Messages[len(p.Messages)-1].ID
 		case *ContextCompactPayload:
+			last = p.Summary.ID
+		case *BranchCompactPayload:
 			last = p.Summary.ID
 		case *InferenceStartPayload:
 			if p.Purpose == PurposeMemoryUpdate {

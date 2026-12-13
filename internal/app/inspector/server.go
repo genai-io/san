@@ -75,6 +75,18 @@ func (s *Server) handleSessionRoute(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(parts) == 2 && parts[1] == "summary":
 		s.handleSessionSummary(w, r, id)
+	case len(parts) == 2 && parts[1] == "tree":
+		view, err := s.readTree(r.Context(), id)
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, view)
 	case len(parts) == 2 && parts[1] == "records":
 		batches, err := s.readBatches(r.Context(), id)
 		if os.IsNotExist(err) {

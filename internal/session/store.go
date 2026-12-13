@@ -17,6 +17,7 @@ type Store struct {
 	projectDir string
 	project    *projectIdentity
 	workspace  string
+	memory     *memoryStore
 	closed     atomic.Bool
 }
 
@@ -143,8 +144,22 @@ func (s *Store) create(ctx context.Context, opts CreateOptions, draft bool) (*Se
 			return nil, err
 		}
 		writer := prepared.owner
+		writer.memory = s.memory
 		writer.state.projection, writer.state.validation = prepared.projection, prepared.validation
 		return &Session{store: s, writer: writer, draft: true}, nil
+	}
+	if s.isMemory() {
+		prepared, err := s.prepareSession(ctx, "create", opts.ID, create, validation)
+		if err != nil {
+			return nil, err
+		}
+		writer := prepared.owner
+		writer.memory = s.memory
+		writer.state.projection, writer.state.validation = prepared.projection, prepared.validation
+		if err := s.memory.create(opts.ID, prepared.projection, prepared.validation); err != nil {
+			return nil, err
+		}
+		return &Session{store: s, writer: writer}, nil
 	}
 	var writer *eventSession
 	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
@@ -164,6 +179,16 @@ func (s *Store) Open(ctx context.Context, id string) (*Session, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
+	if s.isMemory() {
+		proj, val, err := s.memory.openWriter(id)
+		if err != nil {
+			return nil, err
+		}
+		st := newEventState()
+		st.projection, st.validation = proj, val
+		writer := &eventSession{id: id, path: "", memory: s.memory, state: st}
+		return &Session{store: s, writer: writer}, nil
+	}
 	var writer *eventSession
 	err := (library{root: s.projectDir}).withLock(ctx, id, func() error {
 		var err error
@@ -176,10 +201,13 @@ func (s *Store) Open(ctx context.Context, id string) (*Session, error) {
 	return &Session{store: s, writer: writer}, nil
 }
 
-// ForkOptions selects an inclusive event prefix; Seq zero copies the whole log.
+// ForkOptions selects a fork point. Seq zero defaults to the active Head
+// (or all events when FullTree is true). By default FullTree is false and Fork
+// extracts only the clean ancestor path 1 -> ... -> Seq.
 type ForkOptions struct {
-	ID  string // generated when omitted
-	Seq uint64
+	ID       string // generated when omitted
+	Seq      uint64
+	FullTree bool
 }
 
 // Fork publishes the current session if needed, then copies its committed history.
@@ -197,10 +225,13 @@ func (s *Store) Fork(ctx context.Context, id string, opts ForkOptions) (*Session
 	if opts.ID == "" {
 		opts.ID = NewSessionID()
 	}
+	if s.isMemory() {
+		return s.forkMemorySession(ctx, id, opts)
+	}
 	var writer *eventSession
 	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
 		var err error
-		writer, err = s.forkSession(ctx, id, opts.ID, opts.Seq, time.Now())
+		writer, err = s.forkSession(ctx, id, opts.ID, opts.Seq, opts.FullTree, time.Now())
 		return err
 	})
 	if err != nil {
@@ -209,11 +240,72 @@ func (s *Store) Fork(ctx context.Context, id string, opts ForkOptions) (*Session
 	return &Session{store: s, writer: writer}, nil
 }
 
+func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOptions) (*Session, error) {
+	if err := ValidateStorageID(opts.ID); err != nil {
+		return nil, err
+	}
+	proj, val, err := s.memory.read(srcID)
+	if err != nil {
+		return nil, err
+	}
+	srcAttrs, err := s.memory.attrs(srcID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	prefix, _, remap, err := buildForkEvents(proj, srcID, opts.Seq, opts.FullTree, now)
+	if err != nil {
+		return nil, err
+	}
+	forkVal := EventValidationContext{
+		ForeignEvents: val.ForeignEvents,
+		ForkPrefixes:  map[string]uint64{srcID: uint64(len(proj.data.Events))},
+	}
+	forkProj, err := ReplayEventBatches(opts.ID, [][]Event{prefix[:1]}, forkVal)
+	if err != nil {
+		return nil, err
+	}
+	if len(prefix) > 1 {
+		forkProj, err = ApplyEventBatch(forkProj, opts.ID, prefix[1:], EventValidationContext{})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := s.memory.create(opts.ID, forkProj, forkVal); err != nil {
+		return nil, err
+	}
+	// Copy referenced blobs and remapped labels.
+	for _, e := range prefix {
+		if in, ok := e.Payload.(*InferenceStartPayload); ok && in.Input.Standalone != "" {
+			if data, err := s.memory.getBlob(srcID, in.Input.Standalone); err == nil {
+				_, _ = s.memory.putBlob(opts.ID, data)
+			}
+		}
+	}
+	if labels := remapLabels(srcAttrs.Labels, remap); len(labels) > 0 {
+		patch := AttrsPatch{Labels: map[uint64]PatchField[string]{}}
+		for seq, lbl := range labels {
+			patch.Labels[seq] = SetField(lbl)
+		}
+		_ = s.memory.setAttrs(opts.ID, patch)
+	}
+	st := newEventState()
+	st.projection, st.validation = forkProj, forkVal
+	return &Session{store: s, writer: &eventSession{id: opts.ID, memory: s.memory, state: st}}, nil
+}
+
 // Get reads a live session's generated overview without taking its writer.
 // User-chosen titles and other attributes are available on ListItem.
 func (s *Store) Get(ctx context.Context, id string) (Overview, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return Overview{}, err
+	}
+	if s.isMemory() {
+		proj, _, err := s.memory.read(id)
+		if err != nil {
+			return Overview{}, err
+		}
+		return overviewOf(id, proj), nil
 	}
 	return s.overview(ctx, id)
 }
@@ -221,6 +313,9 @@ func (s *Store) Get(ctx context.Context, id string) (Overview, error) {
 func (s *Store) List(ctx context.Context, query ListQuery) (ListPage, error) {
 	if err := s.check(ctx); err != nil {
 		return ListPage{}, err
+	}
+	if s.isMemory() {
+		return s.listMemoryOverviews(ctx, query)
 	}
 	return s.listOverviews(ctx, query)
 }
@@ -238,6 +333,9 @@ func (s *Store) SetAttrs(ctx context.Context, id string, patch AttrsPatch) error
 	if err := s.checkID(ctx, id); err != nil {
 		return err
 	}
+	if s.isMemory() {
+		return s.memory.setAttrs(id, patch)
+	}
 	return (library{root: s.projectDir}).withLock(ctx, id, func() error {
 		if _, err := os.Stat(s.eventsPath(id)); err != nil {
 			return err
@@ -252,12 +350,18 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if err := s.checkID(ctx, id); err != nil {
 		return err
 	}
+	if s.isMemory() {
+		return s.memory.trash(id, time.Now())
+	}
 	return (library{root: s.projectDir}).trash(ctx, id, time.Now())
 }
 
 func (s *Store) Restore(ctx context.Context, id string) error {
 	if err := s.checkID(ctx, id); err != nil {
 		return err
+	}
+	if s.isMemory() {
+		return s.memory.restore(id)
 	}
 	return (library{root: s.projectDir}).restore(ctx, id)
 }

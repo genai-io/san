@@ -31,10 +31,11 @@ var (
 
 // cliOpts holds all CLI flag values in one place.
 var cliOpts struct {
-	print  string // -p/--print: non-interactive print mode
-	output string // --output: text or json (with --print)
-	cont   bool   // --continue
-	resume bool   // --resume
+	print     string // -p/--print: non-interactive print mode
+	output    string // --output: text or json (with --print)
+	cont      bool   // --continue
+	resume    bool   // --resume
+	noSession bool   // --no-session
 
 	pluginDir string
 	persona   string // --persona: persona name to activate on startup
@@ -50,6 +51,7 @@ func init() {
 	rootCmd.Flags().StringVar(&cliOpts.output, "output", "text", "Output format for --print mode: text or json")
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
+	rootCmd.Flags().BoolVar(&cliOpts.noSession, "no-session", false, "Run an ephemeral session in memory without writing to disk")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
 
@@ -124,6 +126,7 @@ Non-interactive mode:
 			Continue:  cliOpts.cont,
 			Resume:    cliOpts.resume,
 			ResumeID:  resumeID,
+			NoSession: cliOpts.noSession,
 			Version:   version,
 		}
 		if err := run(printPrompt, outFormat, opts); err != nil {

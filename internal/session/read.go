@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
@@ -20,6 +19,9 @@ func (s *Store) Attrs(ctx context.Context, id string) (Attrs, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return Attrs{}, err
 	}
+	if s.isMemory() {
+		return s.memory.attrs(id)
+	}
 	if _, err := os.Stat(s.eventsPath(id)); err != nil {
 		return Attrs{}, err
 	}
@@ -31,6 +33,13 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return Projection{}, err
 	}
+	if s.isMemory() {
+		proj, _, err := s.memory.read(id)
+		if err != nil {
+			return Projection{}, err
+		}
+		return *proj, nil
+	}
 	state, err := s.readEvents(ctx, id, nil)
 	if err != nil {
 		return Projection{}, err
@@ -38,27 +47,38 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 	return *state.projection, nil
 }
 
-// ContextRequest returns native active context at an inclusive event sequence.
-// Sequence zero selects the latest committed prefix. Full history is on Projection.Messages.
+// ReadTree returns the immutable session tree (with Attrs.Labels attached)
+// without claiming a writer or repairing files.
+func (s *Store) ReadTree(ctx context.Context, id string) (*Tree, error) {
+	p, err := s.Read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	attrs, err := s.Attrs(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	tree := p.Tree(attrs.Labels)
+	return &tree, nil
+}
+
+// ContextRequest returns native active context at an inclusive tree node seq.
+// Sequence zero selects the active Head. Full history is on Projection.Messages.
 func (s *Store) ContextRequest(ctx context.Context, id string, seq uint64) (*ai.Request, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
-	state, err := s.readEvents(ctx, id, nil)
+	p, err := s.Read(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	p := state.projection
 	if seq != 0 {
-		if seq > uint64(len(p.data.Events)) {
-			return nil, fmt.Errorf("event sequence out of range")
-		}
-		p, err = ReplayEventBatches(id, [][]Event{p.data.Events[:seq]}, state.validation)
+		p, err = p.ProjectAt(seq)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return conversationRequest(p, nil), nil
+	return conversationRequest(&p, nil), nil
 }
 
 // InferenceRequest rebuilds an admitted request without opening its session writer.

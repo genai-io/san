@@ -24,13 +24,16 @@ const (
 )
 
 type sessionListItem struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	Size       int64     `json:"size"`
-	AttrsError string    `json:"attrsError,omitempty"`
-	Subagent   bool      `json:"subagent,omitempty"`
-	Parent     string    `json:"parent,omitempty"`
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	UpdatedAt  time.Time         `json:"updatedAt"`
+	Size       int64             `json:"size"`
+	AttrsError string            `json:"attrsError,omitempty"`
+	Subagent   bool              `json:"subagent,omitempty"`
+	Parent     string            `json:"parent,omitempty"`
+	Head       uint64            `json:"head,omitempty"`
+	Branches   int               `json:"branches,omitempty"`
+	Labels     map[uint64]string `json:"labels,omitempty"`
 }
 
 type sessionPage struct {
@@ -162,6 +165,9 @@ func (s *Server) describeSession(ctx context.Context, item *sessionListItem, bud
 		item.AttrsError = err.Error()
 	} else {
 		item.Title = strings.TrimSpace(attrs.Title)
+		if len(attrs.Labels) > 0 {
+			item.Labels = attrs.Labels
+		}
 	}
 	if item.Size <= 0 || item.Size > *budget {
 		return
@@ -171,6 +177,9 @@ func (s *Server) describeSession(ctx context.Context, item *sessionListItem, bud
 	if err != nil {
 		return
 	}
+	tree := projection.Tree()
+	item.Head = projection.Head()
+	item.Branches = tree.BranchCount()
 	identity := projection.Identity()
 	if identity.Parent != nil {
 		item.Parent = identity.Parent.Session

@@ -100,6 +100,7 @@ type SlashCommandEnv struct {
 	BeginCompact            func()
 	SpinnerTickCmd          func() tea.Cmd
 	OpenHistory             func() tea.Cmd
+	OpenTree                func(args string) (string, tea.Cmd, error)
 	OpenTasks               func() tea.Cmd
 	ResetCronQueue          func()
 	ForkSession             func() (originalSessionID string, err error)
@@ -129,6 +130,7 @@ func builtinCommandHandlers() map[string]slashCommandHandler {
 	return map[string]slashCommandHandler{
 		"models":  (*SlashCommandController).handleModelCommand,
 		"clear":   (*SlashCommandController).handleClearCommand,
+		"tree":    (*SlashCommandController).handleTreeCommand,
 		"fork":    (*SlashCommandController).handleForkCommand,
 		"resume":  (*SlashCommandController).handleResumeCommand,
 		"history": (*SlashCommandController).handleHistoryCommand,
@@ -534,6 +536,13 @@ func (c *SlashCommandController) handleConfigCommand(ctx context.Context, args s
 // handleHistoryCommand opens the same transcript viewer as idle Ctrl+O.
 func (c *SlashCommandController) handleHistoryCommand(_ context.Context, _ string) (string, tea.Cmd, error) {
 	return "", c.env.OpenHistory(), nil
+}
+
+func (c *SlashCommandController) handleTreeCommand(_ context.Context, args string) (string, tea.Cmd, error) {
+	if c.env.OpenTree == nil {
+		return "Session tree is unavailable.", nil, nil
+	}
+	return c.env.OpenTree(args)
 }
 
 func (c *SlashCommandController) handleTasksCommand(_ context.Context, _ string) (string, tea.Cmd, error) {

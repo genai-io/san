@@ -51,9 +51,17 @@ func (p *Projection) orderHistoryMessage(id string, accepted bool) {
 func (p *Projection) consumedMessages() []ai.Message {
 	var messages []ai.Message
 	for _, id := range p.data.ActiveIDs {
-		if p.data.Accepted[id] == 0 {
-			messages = append(messages, p.message(id))
+		if p.data.Accepted[id] != 0 {
+			continue
 		}
+		msg := cloneMessage(p.message(id))
+		if upd, ok := p.data.ContextUpdates[id]; ok {
+			if upd.Content.Value == nil {
+				continue
+			}
+			msg.Content = cloneContent(*upd.Content.Value)
+		}
+		messages = append(messages, msg)
 	}
 	return messages
 }

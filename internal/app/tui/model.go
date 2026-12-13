@@ -53,6 +53,7 @@ type model struct {
 
 	// ── Sub-models (one per event source / concern) ─────────────
 	userInput input.Model // Source 1: user keyboard input
+	tree      treePanel   // Interactive /tree branch navigator overlay
 	// mainNotices is the TUI's notice-staging channel (Source 2) — NOT the main
 	// agent's inbox. Broker messages routed to "main" (subagent completions,
 	// interim messages) and display-only notices land here. Only notices with

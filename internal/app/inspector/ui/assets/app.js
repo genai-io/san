@@ -12,8 +12,11 @@ const timeline = $('#timeline'), detail = $('#detail-body');
 const eventViews = new Map([
   ['session.create', {label:'Session · Start', kind:'state'}],
   ['session.update', {label:'Session · Update', kind:'state'}],
+  ['branch.update', {label:'Branch · Switch', kind:'state'}],
+  ['branch.compact', {label:'Branch · Summary', kind:'message'}],
   ['message.append', {label:'Message', kind:'message'}],
   ['context.compact', {label:'Context · Compaction', kind:'message'}],
+  ['context.update', {label:'Context · Update', kind:'state'}],
   ['inference.start', {label:'Model · Request', kind:'inference'}],
   ['inference.finish', {label:'Model · Response', kind:'inference'}],
   ['permission.decide', {label:'Permission', kind:'permission'}],
@@ -239,14 +242,14 @@ function inferenceStart(rec) {
   return start?.type === 'inference.start' && supported(start) ? start : null;
 }
 function indexInference(rec) {
-  if (!supported(rec) || !['inference.finish', 'message.append', 'context.compact', 'annotation.add'].includes(rec.type)) return;
+  if (!supported(rec) || !['inference.finish', 'message.append', 'context.compact', 'branch.compact', 'annotation.add'].includes(rec.type)) return;
   const start = inferenceStart(rec);
   if (!start) return;
   let pair = state.inferences.get(start.seq);
   if (!pair) state.inferences.set(start.seq, pair = {messages: [], annotations: []});
   if (rec.type === 'inference.finish') pair.finish = rec;
   else if (rec.type === 'annotation.add' && typeof rec.payload?.text === 'string' && rec.payload.text.trim()) pair.annotations.push(rec);
-  else if (rec.type === 'context.compact' && rec.payload?.summary) pair.messages.push(rec);
+  else if ((rec.type === 'context.compact' || rec.type === 'branch.compact') && rec.payload?.summary) pair.messages.push(rec);
   else if (Array.isArray(rec.payload?.messages) && rec.payload.messages.length) pair.messages.push(rec);
 }
 const asides = new Map([
@@ -349,8 +352,11 @@ function timelineOverview(rec, label) {
       const changes = {...p.config, ...p.state};
       return {preview:Object.keys(changes).map(key => key.replaceAll('_', ' ')).join(', ')};
     }
+    case 'branch.update': return {preview:p.head ? 'Head #' + p.head : ''};
+    case 'branch.compact': return {preview:p.from ? 'Summary of #' + p.from : ''};
     case 'message.append': return messageOverview(p);
     case 'context.compact': return {preview:p.through ? 'Through #' + p.through : ''};
+    case 'context.update': return {preview:join(p.target && '#' + p.target, p.content == null ? 'omitted' : 'replaced', p.reason)};
     case 'inference.start': return {label:inferenceLabel(rec, label), preview:join(p.request?.model,
       p.input?.standalone ? 'standalone' : p.input?.conversation ? 'conversation' : '')};
     case 'inference.finish': return {label:inferenceLabel(rec, label),

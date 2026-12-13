@@ -33,6 +33,8 @@ type Overview struct {
 	LastPrompt string `json:"last_prompt,omitempty"`
 	Model      string `json:"model,omitempty"`
 	Messages   int    `json:"messages"`
+	Head       uint64 `json:"head,omitempty"`
+	Branches   int    `json:"branches,omitempty"`
 	CreatedAt  int64  `json:"created_at"`
 	// LastActive is the later of creation and the last message.append. Catalogue,
 	// state and annotation events, opening and reading do not count.
@@ -43,8 +45,17 @@ const lastPromptRunes = 200
 
 func overviewOf(sessionID string, p *Projection) Overview {
 	id, state, cfg := p.Identity(), p.State(), p.Config()
-	s := Overview{SessionID: sessionID, AgentID: id.AgentID, Workspace: id.Workspace, InitialCWD: id.InitialCWD,
-		Messages: len(p.data.Messages), CreatedAt: p.data.Events[0].Time}
+	tree := p.Tree()
+	s := Overview{
+		SessionID:  sessionID,
+		AgentID:    id.AgentID,
+		Workspace:  id.Workspace,
+		InitialCWD: id.InitialCWD,
+		Messages:   len(p.data.Messages),
+		Head:       p.Head(),
+		Branches:   tree.BranchCount(),
+		CreatedAt:  p.data.Events[0].Time,
+	}
 	if id.Parent != nil {
 		s.Parent = id.Parent.Session
 	}
@@ -191,7 +202,7 @@ func stampOf(path string) (stamp, error) {
 // overviewCacheVersion changes whenever overviewOf derives a field
 // differently, so entries built by an older binary rebuild instead of serving
 // stale rows.
-const overviewCacheVersion = 3
+const overviewCacheVersion = 4
 
 type overviewCacheFile struct {
 	Version  int      `json:"version,omitempty"`

@@ -43,6 +43,9 @@ func (s *Session) Save(ctx context.Context) error {
 	if !s.draft {
 		return nil
 	}
+	if s.store.isMemory() {
+		return s.flushDraft(ctx)
+	}
 	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
 		return s.flushDraft(ctx)
 	})
@@ -55,6 +58,16 @@ func (s *Session) flushDraft(ctx context.Context) error {
 }
 
 func (s *Session) publishDraft(ctx context.Context, p *Projection, validation EventValidationContext) error {
+	if s.store.isMemory() {
+		if err := s.store.memory.create(s.ID(), p, validation); err != nil {
+			return err
+		}
+		s.writer.mu.Lock()
+		s.writer.state.projection, s.writer.state.validation = p, validation
+		s.writer.mu.Unlock()
+		s.draft = false
+		return nil
+	}
 	// Write the entire draft as the initial batch.
 	opened := &eventSession{id: s.ID(), path: s.Path(), state: newEventState()}
 	prepared, err := opened.prepareEventBatch("create", p.data.Events, validation)

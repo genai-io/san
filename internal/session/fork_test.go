@@ -69,7 +69,7 @@ func TestForkCopiesThePrefixAndStaysIndependent(t *testing.T) {
 	defer store.Close()
 	src := forkSource(t, store)
 	before := eventBytes(t, src)
-	fork, err := store.forkSession(ctx, "src", "fork", 0, forkNow)
+	fork, err := store.forkSession(ctx, "src", "fork", 0, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestForkOmitsUnfinishedBackgroundTasksFromTracker(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := eventBytes(t, src)
-	fork, err := store.forkSession(ctx, "src", "task-fork", 0, forkNow)
+	fork, err := store.forkSession(ctx, "src", "task-fork", 0, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestForkAtAnEarlierPoint(t *testing.T) {
 	store, _ := openStoreIn(t.TempDir())
 	defer store.Close()
 	forkSource(t, store)
-	fork, err := store.forkSession(ctx, "src", "early", 2, forkNow)
+	fork, err := store.forkSession(ctx, "src", "early", 2, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestForkAtAnEarlierPoint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(store.sessionDir("early"), "blobs")); !os.IsNotExist(err) {
 		t.Fatal("blobs the prefix does not reference were copied")
 	}
-	only, err := store.forkSession(ctx, "src", "just-create", 1, forkNow)
+	only, err := store.forkSession(ctx, "src", "just-create", 1, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestCreateAndForkCompeteForDestination(t *testing.T) {
 	}()
 	go func() {
 		<-start
-		s, err := store.forkSession(ctx, src.ID(), "dest", 1, forkNow)
+		s, err := store.forkSession(ctx, src.ID(), "dest", 1, false, forkNow)
 		results <- result{true, s, err}
 	}()
 	close(start)
@@ -265,7 +265,7 @@ func TestForkFailuresLeaveNothing(t *testing.T) {
 		"bad id":         {"src", "../x", 0},
 		"existing":       {"src", "src", 0},
 	} {
-		if _, err := store.forkSession(ctx, c.src, c.dst, c.at, forkNow); err == nil {
+		if _, err := store.forkSession(ctx, c.src, c.dst, c.at, false, forkNow); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
 	}
@@ -273,7 +273,7 @@ func TestForkFailuresLeaveNothing(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(store.sessionDir("src"), "blobs")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.forkSession(ctx, "src", "dangling", 0, forkNow); err == nil {
+	if _, err := store.forkSession(ctx, "src", "dangling", 0, false, forkNow); err == nil {
 		t.Fatal("forked with a missing blob")
 	}
 	entries, _ := os.ReadDir(store.sessionsRoot())

@@ -8,5 +8,6 @@ type RunOptions struct {
 	Continue  bool   // resume most recent session
 	Resume    bool   // open session selector or resume by ID
 	ResumeID  string // specific session ID to resume
+	NoSession bool   // run with an ephemeral in-memory session store (no disk writes)
 	Version   string // build version of the running binary, for the background auto-update
 }

@@ -261,6 +261,35 @@ func SplitCompaction(msgs []Message, keepTokens int) (toSummarize, kept []Messag
 	return msgs[:cut], slices.Clone(msgs[cut:])
 }
 
+// SplitTurnCompaction first tries SplitCompaction on a clean user-turn
+// boundary, and when a single oversized user turn exceeds keepTokens, falls
+// back to a split-turn cut at an assistant boundary (never splitting a
+// tool-call/tool-result pair).
+func SplitTurnCompaction(msgs []Message, keepTokens int) (toSummarize, kept []Message, splitTurn bool) {
+	if toSum, k := SplitCompaction(msgs, keepTokens); len(k) > 0 {
+		return toSum, k, false
+	}
+	if keepTokens <= 0 || len(msgs) <= MinMessagesToCompact {
+		return msgs, nil, false
+	}
+	cut := -1
+	keptTokens := 0
+	for i := len(msgs) - 1; i >= MinMessagesToCompact; i-- {
+		keptTokens += (&ai.Request{Messages: []Message{msgs[i]}}).EstimateTokens()
+		if msgs[i].Role == ai.RoleAssistant {
+			if keptTokens <= keepTokens {
+				cut = i
+			} else {
+				break
+			}
+		}
+	}
+	if cut < MinMessagesToCompact {
+		return msgs, nil, false
+	}
+	return msgs[:cut], slices.Clone(msgs[cut:]), true
+}
+
 // CompactSummaryPrefix marks a user message as the post-compaction summary, so
 // the UI draws a notice rather than a user turn. The model and the store keep
 // the full text.

@@ -78,8 +78,9 @@ func (s *Session) StartInference(ctx context.Context, opts InferenceOptions) (*I
 			start.Input.Standalone = digest
 		}
 		now := time.Now()
-		through := uint64(len(p.data.Events))
-		handle = &Inference{owner: s, ref: EventRef{Seq: through + 1}, started: now, through: through}
+		through := p.Head()
+		nextSeq := uint64(len(p.data.Events)) + 1
+		handle = &Inference{owner: s, ref: EventRef{Seq: nextSeq}, started: now, through: through}
 		return append(accepted, Event{Time: now.UnixMilli(), Payload: start}), nil
 	})
 	if err != nil {
@@ -106,7 +107,11 @@ func sameJSON(a, b any) bool {
 
 func conversationRequest(p *Projection, extra []ai.Message) *ai.Request {
 	system := core.NewSystem()
-	for _, e := range p.data.Events {
+	for _, seq := range p.data.BranchSeqs {
+		e := p.event(seq)
+		if e == nil {
+			continue
+		}
 		update, ok := e.Payload.(*InstructionsUpdatePayload)
 		if !ok {
 			continue
@@ -140,7 +145,7 @@ func (i *Inference) Finish(ctx context.Context, response *ai.Response, callErr e
 		callErr = response.Err
 	}
 	return i.owner.write(ctx, func(p *Projection) ([]Event, error) {
-		if !p.data.UnfinishedInferences[i.ref.Seq] {
+		if !p.data.SessionUnfinished[i.ref.Seq] {
 			return nil, fmt.Errorf("inference is not unfinished")
 		}
 		duration := time.Since(i.started).Milliseconds()
@@ -173,7 +178,7 @@ func (i *Inference) Finish(ctx context.Context, response *ai.Response, callErr e
 				return nil, fmt.Errorf("nil inference result")
 			}
 			kind := result.Payload.eventType()
-			if kind == EventMessageAppend || kind == EventContextCompact {
+			if kind == EventMessageAppend || kind == EventContextCompact || kind == EventBranchCompact {
 				if callErr != nil {
 					return nil, fmt.Errorf("failed inference cannot publish conversation output")
 				}
@@ -254,11 +259,15 @@ func reconstructInferenceRequest(id string, snapshot Projection, seq uint64, blo
 	start := event.Payload.(*InferenceStartPayload)
 	var r *ai.Request
 	if start.Input.Conversation != nil {
-		prefix, err := ReplayEventBatches(id, [][]Event{snapshot.data.Events[:seq-1]}, validation)
+		parentSeq := event.Parent
+		if parentSeq == 0 && seq > 1 {
+			parentSeq = seq - 1
+		}
+		prefix, err := snapshot.ProjectAt(parentSeq)
 		if err != nil {
 			return nil, err
 		}
-		r = conversationRequest(prefix, start.Input.Conversation.Append)
+		r = conversationRequest(&prefix, start.Input.Conversation.Append)
 	} else {
 		blob, err := blobs.Request(start.Input.Standalone)
 		if err != nil {

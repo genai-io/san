@@ -59,7 +59,7 @@ func (s *Session) Append(ctx context.Context, events ...Event) error {
 func (s *Session) write(ctx context.Context, build func(*Projection) ([]Event, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	run := func() error {
 		if err := s.writer.Err(); err != nil {
 			return err
 		}
@@ -72,7 +72,11 @@ func (s *Session) write(ctx context.Context, build func(*Projection) ([]Event, e
 			return err
 		}
 		return s.appendLocked(ctx, events)
-	})
+	}
+	if s.store.isMemory() {
+		return run()
+	}
+	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), run)
 }
 
 func (s *Session) appendLocked(ctx context.Context, events []Event) error {
@@ -88,6 +92,30 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 	snapshot := s.Snapshot()
 	events = slices.Clone(events)
 	now := time.Now().UnixMilli()
+	curHead := snapshot.Head()
+	onCurBranch := func(seq uint64) bool {
+		if curHead == snapshot.Head() {
+			return snapshot.onBranch(seq)
+		}
+		for c := curHead; c != 0; {
+			if c == seq {
+				return true
+			}
+			if c == 1 {
+				break
+			}
+			if c <= uint64(len(snapshot.data.Events)) {
+				c = snapshot.data.Events[c-1].Parent
+				continue
+			}
+			idx := int(c) - len(snapshot.data.Events) - 1
+			if idx < 0 || idx >= len(events) {
+				break
+			}
+			c = events[idx].Parent
+		}
+		return false
+	}
 	for i := range events {
 		e := &events[i]
 		if e.Payload == nil || (reflect.ValueOf(e.Payload).Kind() == reflect.Pointer && reflect.ValueOf(e.Payload).IsNil()) {
@@ -107,6 +135,33 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 		}
 		if e.Time == 0 {
 			e.Time = now
+		}
+		switch e.Type {
+		case EventBranchUpdate:
+			e.Parent = 0
+			switch p := e.Payload.(type) {
+			case BranchUpdatePayload:
+				curHead = p.Head
+			case *BranchUpdatePayload:
+				if p != nil {
+					curHead = p.Head
+				}
+			}
+		case EventInferenceFinish:
+			if e.Source != nil && e.Source.Session == "" && !onCurBranch(e.Source.Seq) {
+				// Detached finish for an inference started on another branch.
+				e.Parent = 0
+			} else {
+				if e.Parent == 0 {
+					e.Parent = curHead
+				}
+				curHead = e.Seq
+			}
+		default:
+			if e.Parent == 0 {
+				e.Parent = curHead
+			}
+			curHead = e.Seq
 		}
 	}
 	// Detach native payloads before validating references or reading blobs.
@@ -143,6 +198,9 @@ func (s *Session) PutRequest(ctx context.Context, request StandaloneRequest) (st
 	if err := s.store.check(ctx); err != nil {
 		return "", err
 	}
+	if s.store.isMemory() {
+		return s.putRequestLocked(ctx, request)
+	}
 	var digest string
 	err := (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
 		var err error
@@ -158,6 +216,13 @@ func (s *Session) putRequestLocked(ctx context.Context, request StandaloneReques
 			return "", err
 		}
 	}
+	if s.store.isMemory() {
+		data, err := json.Marshal(request)
+		if err != nil {
+			return "", err
+		}
+		return s.store.memory.putBlob(s.ID(), data)
+	}
 	return s.requests().PutRequest(request)
 }
 
@@ -170,6 +235,17 @@ func (s *Session) Request(ctx context.Context, digest string) (StandaloneRequest
 	}
 	if err := s.store.check(ctx); err != nil {
 		return StandaloneRequest{}, err
+	}
+	if s.store.isMemory() {
+		data, err := s.store.memory.getBlob(s.ID(), digest)
+		if err != nil {
+			return StandaloneRequest{}, err
+		}
+		var req StandaloneRequest
+		if err := strictEventJSON(data, &req); err != nil {
+			return StandaloneRequest{}, err
+		}
+		return req, nil
 	}
 	return s.requests().Request(digest)
 }
@@ -185,7 +261,11 @@ func (s *Session) validation(ctx context.Context, events []Event) (EventValidati
 	foreign := map[string]*Projection{}
 	for _, e := range events {
 		if start, ok := e.Payload.(*InferenceStartPayload); ok && start.Input.Standalone != "" {
-			if _, err := s.requests().Request(start.Input.Standalone); err != nil {
+			if s.store.isMemory() {
+				if _, err := s.store.memory.getBlob(s.ID(), start.Input.Standalone); err != nil {
+					return out, fmt.Errorf("standalone request: %w", err)
+				}
+			} else if _, err := s.requests().Request(start.Input.Standalone); err != nil {
 				return out, fmt.Errorf("standalone request: %w", err)
 			}
 		}

@@ -88,10 +88,23 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 </html>
 `))
 
+// ExportOptions configures CLI session export.
+type ExportOptions struct {
+	Format   session.ExportFormat // html (default) or jsonl
+	FullTree bool                 // include all branches when Format is jsonl
+	OutPath  string
+}
+
 // ExportSession writes a session from cwd's project store as a standalone HTML
 // file and returns the output path. Empty sessionID exports the latest session;
 // empty outPath writes san-session-<id>.html in cwd.
 func ExportSession(ctx context.Context, cwd, sessionID, outPath string) (written string, err error) {
+	return Export(ctx, cwd, sessionID, ExportOptions{Format: session.ExportHTML, OutPath: outPath})
+}
+
+// Export writes a session from cwd's project store as HTML or JSONL (active
+// branch by default, or all branches when opts.FullTree is set).
+func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (written string, err error) {
 	store, err := session.OpenStore(ctx, cwd)
 	if err != nil {
 		return "", err
@@ -108,15 +121,37 @@ func ExportSession(ctx context.Context, cwd, sessionID, outPath string) (written
 		}
 		sessionID = page.Items[0].SessionID
 	}
+	format := opts.Format
+	if format == "" {
+		format = session.ExportHTML
+	}
+	outPath := opts.OutPath
 	if outPath == "" {
-		outPath = filepath.Join(cwd, fmt.Sprintf("san-session-%s.html", sessionID))
+		ext := "html"
+		if format == session.ExportJSONL {
+			ext = "jsonl"
+		}
+		outPath = filepath.Join(cwd, fmt.Sprintf("san-session-%s.%s", sessionID, ext))
 	}
-	var buf bytes.Buffer
-	if err := ExportHTML(ctx, store, sessionID, &buf); err != nil {
-		return "", err
-	}
-	if err := atomicfile.WriteFile(outPath, buf.Bytes(), 0o600); err != nil {
-		return "", err
+	switch format {
+	case session.ExportHTML:
+		var buf bytes.Buffer
+		if err := ExportHTML(ctx, store, sessionID, &buf); err != nil {
+			return "", err
+		}
+		if err := atomicfile.WriteFile(outPath, buf.Bytes(), 0o600); err != nil {
+			return "", err
+		}
+	case session.ExportJSONL:
+		data, err := store.Export(ctx, sessionID, session.ExportOptions{Format: session.ExportJSONL, FullTree: opts.FullTree})
+		if err != nil {
+			return "", err
+		}
+		if err := atomicfile.WriteFile(outPath, data, 0o600); err != nil {
+			return "", err
+		}
+	default:
+		return "", fmt.Errorf("unsupported export format %q (use html or jsonl)", format)
 	}
 	return outPath, nil
 }

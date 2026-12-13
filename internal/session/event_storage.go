@@ -37,8 +37,9 @@ type preparedEventBatch struct {
 type eventSession struct {
 	mu     sync.Mutex
 	id     string
-	path   string // events file
+	path   string // events file (empty for memory store)
 	log    *eventLog
+	memory *memoryStore
 	state  *eventState
 	err    error // a failed write leaves the writer unfit to commit more
 	closed bool
@@ -68,6 +69,10 @@ func (s *eventSession) Close() error {
 		return nil
 	}
 	s.closed = true
+	if s.memory != nil {
+		s.memory.release(s.id)
+		return nil
+	}
 	if s.log != nil {
 		return s.log.close()
 	}
@@ -359,6 +364,15 @@ func (s *eventSession) commitEventBatch(ctx context.Context, p *preparedEventBat
 	}
 	if err := ctx.Err(); err != nil {
 		return sdksession.Receipt{}, err
+	}
+	if s.memory != nil {
+		if !retry {
+			state.projection = p.projection
+			state.validation = p.validation
+			state.batches[p.batch.ID] = p.batch.Expected
+			s.memory.commit(s.id, p.projection, p.validation)
+		}
+		return sdksession.Receipt{}, nil
 	}
 	// Admission is cancellable; an admitted atomic commit must finish so its
 	// receipt and projection cannot diverge from a synced SDK batch.

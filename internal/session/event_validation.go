@@ -152,12 +152,14 @@ func (p *Projection) messageIDsOf(e *Event) []string {
 		return ids
 	case *ContextCompactPayload:
 		return []string{v.Summary.ID}
+	case *BranchCompactPayload:
+		return []string{v.Summary.ID}
 	}
 	return nil
 }
 
 // closeInference ties an inference.finish to its unfinished local start.
-func (p *Projection) closeInference(e Event) (*InferenceStartPayload, error) {
+func (p *Projection) closeInference(e Event, replaying bool) (*InferenceStartPayload, error) {
 	if e.Source == nil || e.Source.Session != "" {
 		return nil, invalidEvent("finish needs a local source")
 	}
@@ -165,14 +167,19 @@ func (p *Projection) closeInference(e Event) (*InferenceStartPayload, error) {
 	if start == nil || start.Type != EventInferenceStart {
 		return nil, invalidEvent("finish source must be inference.start")
 	}
-	if !p.data.UnfinishedInferences[start.Seq] {
+	if replaying {
+		delete(p.data.UnfinishedInferences, start.Seq)
+		return start.Payload.(*InferenceStartPayload), nil
+	}
+	if !p.data.SessionUnfinished[start.Seq] {
 		return nil, invalidEvent("duplicate terminal result")
 	}
+	delete(p.data.SessionUnfinished, start.Seq)
 	delete(p.data.UnfinishedInferences, start.Seq)
 	return start.Payload.(*InferenceStartPayload), nil
 }
 
-func (p *Projection) apply(e Event, validation EventValidationContext) error {
+func (p *Projection) apply(e *Event, validation EventValidationContext) error {
 	if e.Seq != uint64(len(p.data.Events))+1 {
 		return invalidEvent("noncontiguous sequence")
 	}
@@ -185,56 +192,164 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 	if (e.Seq == 1) != (e.Type == EventSessionCreate) {
 		return invalidEvent("session.create must be exactly the first event")
 	}
-	srcType, _, srcLocal, err := p.source(e, validation)
+	if e.Seq == 1 {
+		if e.Parent != 0 {
+			return invalidEvent("session.create cannot have a parent")
+		}
+		if err := p.applyBranchPayload(*e, validation, false); err != nil {
+			return err
+		}
+		p.data.Head = 1
+		p.data.BranchSeqs = []uint64{1}
+		p.data.BranchSet[1] = true
+		return nil
+	}
+
+	// Session-wide meta event: branch.update moves active head without adding a tree node.
+	if e.Type == EventBranchUpdate {
+		if e.Parent != 0 {
+			return invalidEvent("branch.update must have parent 0")
+		}
+		if e.Source != nil {
+			return invalidEvent("branch.update cannot carry a source")
+		}
+		v := e.Payload.(*BranchUpdatePayload)
+		if v.Head == 0 || v.Head >= e.Seq || !p.isTreeEvent(v.Head) {
+			return invalidEvent("branch.update head %d must name an earlier tree node", v.Head)
+		}
+		return p.rebuildBranch(v.Head, validation)
+	}
+
+	// Detached inference.finish: closes an inference started on another branch
+	// without disturbing the active branch's head or messages.
+	if e.Type == EventInferenceFinish && e.Parent == 0 && e.Source != nil && e.Source.Session == "" && p.data.SessionUnfinished[e.Source.Seq] && !p.data.UnfinishedInferences[e.Source.Seq] {
+		return p.applyInferenceFinish(*e, e.Payload.(*InferenceFinishPayload), false)
+	}
+
+	// Tree node event: assign active head when omitted by direct callers, then
+	// validate parent and switch branch if parent differs from current head.
+	if e.Parent == 0 {
+		e.Parent = p.data.Head
+	}
+	if e.Parent == 0 || e.Parent >= e.Seq || !p.isTreeEvent(e.Parent) {
+		return invalidEvent("parent %d must name an earlier tree node", e.Parent)
+	}
+	if e.Parent != p.data.Head {
+		if err := p.rebuildBranch(e.Parent, validation); err != nil {
+			return err
+		}
+	}
+	if err := p.applyBranchPayload(*e, validation, false); err != nil {
+		return err
+	}
+	p.data.Head = e.Seq
+	p.data.BranchSeqs = append(p.data.BranchSeqs, e.Seq)
+	p.data.BranchSet[e.Seq] = true
+	return nil
+}
+
+func (p *Projection) applyInferenceFinish(e Event, v *InferenceFinishPayload, replaying bool) error {
+	start, err := p.closeInference(e, replaying)
 	if err != nil {
 		return err
+	}
+	if v.Output != nil && (start.Purpose == PurposeTurn || v.Outcome != OutcomeSuccess || len(v.Output.Text) > maxInferenceOutput) {
+		return invalidEvent("invalid model output")
+	}
+	if err := validateTerminal(v.Outcome, v.Error, v.Reason, v.DurationMS); err != nil {
+		return err
+	}
+	if !replaying && v.Usage != nil {
+		p.data.TotalUsage.Add(*v.Usage)
+	}
+	return nil
+}
+
+func (p *Projection) applyBranchPayload(e Event, validation EventValidationContext, replaying bool) error {
+	var srcType EventType
+	var srcLocal bool
+	if !replaying {
+		var err error
+		srcType, _, srcLocal, err = p.source(e, validation)
+		if err != nil {
+			return err
+		}
 	}
 	switch v := e.Payload.(type) {
 	case *SessionCreatePayload:
 		if v.ProjectID == "" || v.AgentID == "" || !filepath.IsAbs(v.Workspace) || !filepath.IsAbs(v.InitialCWD) {
 			return invalidEvent("invalid creation identity")
 		}
-		if v.Parent != nil {
-			ancestors, ok := validation.ParentAncestors[v.Parent.Session]
-			if !ok || !slices.Contains(ancestors, v.Parent.Session) || slices.Contains(ancestors, p.data.SessionID) {
-				return invalidEvent("unvalidated or cyclic parent")
+		if !replaying {
+			if v.Parent != nil {
+				ancestors, ok := validation.ParentAncestors[v.Parent.Session]
+				if !ok || !slices.Contains(ancestors, v.Parent.Session) || slices.Contains(ancestors, p.data.SessionID) {
+					return invalidEvent("unvalidated or cyclic parent")
+				}
 			}
-		}
-		if f := v.Fork; f != nil && (f.Session == p.data.SessionID || f.Seq == 0 || validation.ForkPrefixes[f.Session] < f.Seq) {
-			return invalidEvent("unvalidated fork prefix")
+			if f := v.Fork; f != nil && (f.Session == p.data.SessionID || f.Seq == 0 || validation.ForkPrefixes[f.Session] < f.Seq) {
+				return invalidEvent("unvalidated fork prefix")
+			}
 		}
 		if v.Config != nil {
 			if err := validateEventConfig(*v.Config); err != nil {
 				return err
 			}
-			p.data.Config = *v.Config
+			p.data.Config = cloneEventConfig(*v.Config)
 		}
-		p.data.Identity = *v
+		p.data.Identity = cloneSessionCreate(*v)
 		cwd := v.InitialCWD
 		p.data.State.ExecutionCWD = &cwd
 	case *SessionUpdatePayload:
 		if v.Config == nil && v.State == nil {
 			return invalidEvent("empty session update")
 		}
-		beforeConfig, beforeState := eventCopy(p.data.Config), eventCopy(p.data.State)
+		beforeConfig, beforeState := cloneEventConfig(p.data.Config), cloneEventState(p.data.State)
 		if v.Config != nil {
 			applyConfigPatch(&p.data.Config, *v.Config)
 		}
 		if v.State != nil {
 			applyStatePatch(&p.data.State, *v.State)
 		}
-		if reflect.DeepEqual(beforeConfig, p.data.Config) && reflect.DeepEqual(beforeState, p.data.State) {
+		if !replaying && reflect.DeepEqual(beforeConfig, p.data.Config) && reflect.DeepEqual(beforeState, p.data.State) {
 			return invalidEvent("unchanged session update")
 		}
 		if err := validateEventConfig(p.data.Config); err != nil {
 			return err
 		}
 		return validateEventState(p.data.State)
+	case *BranchCompactPayload:
+		if !replaying {
+			if v.From == 0 || v.From >= e.Seq || !p.isTreeEvent(v.From) {
+				return invalidEvent("branch.compact from %d must name an earlier tree node", v.From)
+			}
+			if e.Source != nil {
+				if !srcLocal || e.Source.Session != "" {
+					return invalidEvent("branch summary source must be a local compaction inference.start")
+				}
+				source := p.event(e.Source.Seq)
+				start, ok := source.Payload.(*InferenceStartPayload)
+				if !ok || (start.Purpose != PurposeBranchCompaction && start.Purpose != PurposeCompaction) {
+					return invalidEvent("branch summary source must be a local compaction inference.start")
+				}
+			}
+		}
+		if err := p.addMessage(v.Summary, e.Seq); err != nil {
+			return err
+		}
+		at := len(p.data.ActiveIDs)
+		if len(p.data.Accepted) != 0 {
+			if pending := slices.IndexFunc(p.data.ActiveIDs, func(id string) bool { return p.data.Accepted[id] != 0 }); pending >= 0 {
+				at = pending
+			}
+		}
+		p.data.ActiveIDs = slices.Insert(p.data.ActiveIDs, at, v.Summary.ID)
+		p.orderHistoryMessage(v.Summary.ID, false)
 	case *MessageAppendPayload:
 		if len(v.Messages) == 0 {
 			return invalidEvent("empty message batch")
 		}
-		if e.Source != nil && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact {
+		if !replaying && e.Source != nil && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact && srcType != EventBranchCompact {
 			return invalidEvent("invalid message source family")
 		}
 		for _, m := range v.Messages {
@@ -242,14 +357,14 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 				return invalidEvent("accepted input must be a native user message")
 			}
 			if accepted := p.data.Accepted[m.ID]; accepted != 0 {
-				if v.Accepted || e.Source == nil || e.Source.Session != "" || e.Source.Seq != accepted || !sameJSON(p.message(m.ID), m) {
+				if v.Accepted || e.Source == nil || e.Source.Session != "" || e.Source.Seq != accepted || (!replaying && !sameJSON(p.message(m.ID), m)) {
 					return invalidEvent("consumption must exactly match its accepted input")
 				}
 				delete(p.data.Accepted, m.ID)
 				p.data.MessageSeq[m.ID] = e.Seq
 				p.data.ActiveIDs = slices.DeleteFunc(p.data.ActiveIDs, func(id string) bool { return id == m.ID })
 			} else {
-				if m.Role == ai.RoleAssistant && e.Source == nil {
+				if !replaying && m.Role == ai.RoleAssistant && e.Source == nil {
 					return invalidEvent("assistant message needs explicit provenance")
 				}
 				if err := p.addMessage(m, e.Seq); err != nil {
@@ -271,10 +386,13 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 			p.orderHistoryMessage(m.ID, v.Accepted)
 		}
 	case *ContextCompactPayload:
-		if v.Through == 0 || v.Through >= e.Seq {
-			return invalidEvent("compaction through must name a committed event")
+		if v.Through == 0 || v.Through >= e.Seq || !p.onBranch(v.Through) {
+			return invalidEvent("compaction through must name a committed event on the active branch")
 		}
-		if e.Source != nil {
+		if v.TokensBefore < 0 {
+			return invalidEvent("negative tokens_before")
+		}
+		if !replaying && e.Source != nil {
 			if !srcLocal || e.Source.Session != "" {
 				return invalidEvent("summary source must be a local compaction inference.start")
 			}
@@ -302,20 +420,35 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 			return err
 		}
 		p.data.ActiveIDs = active
+	case *ContextUpdatePayload:
+		if v.Target == 0 || v.Target >= e.Seq || !p.onBranch(v.Target) {
+			return invalidEvent("context.update target %d must be on the active branch", v.Target)
+		}
+		if v.MessageID == "" || p.data.MessageSeq[v.MessageID] != v.Target {
+			return invalidEvent("context.update message %q does not belong to event %d", v.MessageID, v.Target)
+		}
+		if !v.Content.Present {
+			return invalidEvent("context.update requires content patch")
+		}
+		if len(v.Reason) > maxReason {
+			return invalidEvent("unbounded context.update reason")
+		}
+		cp := *v
+		if v.Content.Value != nil {
+			blocks := cloneContent(*v.Content.Value)
+			cp.Content.Value = &blocks
+		}
+		p.data.ContextUpdates[v.MessageID] = cp
 	case *InferenceStartPayload:
-		if err := p.validateInferenceStart(*v); err != nil {
-			return err
+		if !replaying {
+			if err := p.validateInferenceStart(*v); err != nil {
+				return err
+			}
+			p.data.SessionUnfinished[e.Seq] = true
 		}
 		p.data.UnfinishedInferences[e.Seq] = true
 	case *InferenceFinishPayload:
-		start, err := p.closeInference(e)
-		if err != nil {
-			return err
-		}
-		if v.Output != nil && (start.Purpose == PurposeTurn || v.Outcome != OutcomeSuccess || len(v.Output.Text) > maxInferenceOutput) {
-			return invalidEvent("invalid model output")
-		}
-		return validateTerminal(v.Outcome, v.Error, v.Reason, v.DurationMS)
+		return p.applyInferenceFinish(e, v, replaying)
 	case *PermissionDecidePayload:
 		call, ok := p.data.ToolCalls[v.CallID]
 		if !ok {
@@ -403,7 +536,7 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 
 func (p *Projection) validateInferenceStart(v InferenceStartPayload) error {
 	switch v.Purpose {
-	case PurposeTurn, PurposeFlow, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+	case PurposeTurn, PurposeFlow, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeBranchCompaction, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
 	default:
 		return invalidEvent("unknown inference purpose %q", v.Purpose)
 	}
@@ -578,7 +711,14 @@ func (p *Projection) validateToolPairs(ids []string) error {
 	calls := map[string]string{}
 	done := map[string]bool{}
 	for _, id := range ids {
-		for _, b := range p.message(id).Content {
+		if upd, ok := p.data.ContextUpdates[id]; ok && upd.Content.Value == nil {
+			continue
+		}
+		content := p.message(id).Content
+		if upd, ok := p.data.ContextUpdates[id]; ok && upd.Content.Value != nil {
+			content = *upd.Content.Value
+		}
+		for _, b := range content {
 			if b.Type == ai.BlockToolCall {
 				if b.ToolCall == nil || calls[b.ToolCall.ID] != "" {
 					return invalidEvent("duplicate tool call in active context")

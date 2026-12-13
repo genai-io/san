@@ -1,0 +1,266 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	sdksession "github.com/genai-io/sdk-go/pkg/session"
+)
+
+// memoryStore holds all session state in RAM for ephemeral runs (--no-session)
+// and fast unit tests, matching the single-writer and projection semantics of
+// a disk-backed Store without touching the filesystem.
+type memoryStore struct {
+	mu       sync.Mutex
+	sessions map[string]*memoryRecord
+	trashed  map[string]*memoryRecord
+	open     map[string]bool
+}
+
+type memoryRecord struct {
+	projection *Projection
+	validation EventValidationContext
+	attrs      Attrs
+	blobs      map[string][]byte
+	deletedAt  time.Time
+}
+
+func newMemoryStore() *memoryStore {
+	return &memoryStore{
+		sessions: map[string]*memoryRecord{},
+		trashed:  map[string]*memoryRecord{},
+		open:     map[string]bool{},
+	}
+}
+
+// OpenMemoryStore returns an ephemeral Store that never writes to disk.
+// Useful for --no-session runs and fast tests.
+func OpenMemoryStore(projectID, workspace, cwd string) *Store {
+	if projectID == "" {
+		projectID = "memory"
+	}
+	if workspace == "" {
+		workspace = "/memory"
+	}
+	if cwd == "" {
+		cwd = workspace
+	}
+	return &Store{
+		cwd:       cwd,
+		projectID: projectID,
+		workspace: workspace,
+		memory:    newMemoryStore(),
+	}
+}
+
+func (s *Store) isMemory() bool { return s.memory != nil }
+
+func (m *memoryStore) create(id string, p *Projection, v EventValidationContext) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.sessions[id]; exists {
+		return fmt.Errorf("session %s already exists", id)
+	}
+	m.sessions[id] = &memoryRecord{
+		projection: p,
+		validation: v,
+		blobs:      map[string][]byte{},
+	}
+	m.open[id] = true
+	return nil
+}
+
+func (m *memoryStore) openWriter(id string) (*Projection, EventValidationContext, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return nil, EventValidationContext{}, os.ErrNotExist
+	}
+	if m.open[id] {
+		return nil, EventValidationContext{}, sdksession.ErrBusy
+	}
+	m.open[id] = true
+	return rec.projection, rec.validation, nil
+}
+
+func (m *memoryStore) release(id string) {
+	m.mu.Lock()
+	delete(m.open, id)
+	m.mu.Unlock()
+}
+
+func (m *memoryStore) commit(id string, p *Projection, v EventValidationContext) {
+	m.mu.Lock()
+	if rec, ok := m.sessions[id]; ok {
+		rec.projection = p
+		rec.validation = v
+	}
+	m.mu.Unlock()
+}
+
+func (m *memoryStore) read(id string) (*Projection, EventValidationContext, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return nil, EventValidationContext{}, os.ErrNotExist
+	}
+	return rec.projection, rec.validation, nil
+}
+
+func (m *memoryStore) putBlob(id string, data []byte) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	digest := blobDigest(data)
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	rec.blobs[digest] = cp
+	return digest, nil
+}
+
+func (m *memoryStore) getBlob(id, digest string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	data, ok := rec.blobs[digest]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	return cp, nil
+}
+
+func (m *memoryStore) attrs(id string) (Attrs, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return Attrs{}, os.ErrNotExist
+	}
+	return rec.attrs, nil
+}
+
+func (m *memoryStore) setAttrs(id string, patch AttrsPatch) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return os.ErrNotExist
+	}
+	next := rec.attrs.apply(patch)
+	if !next.valid() {
+		return fmt.Errorf("invalid session attributes")
+	}
+	rec.attrs = next
+	return nil
+}
+
+func (m *memoryStore) trash(id string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[id]
+	if !ok {
+		return os.ErrNotExist
+	}
+	if m.open[id] {
+		return sdksession.ErrBusy
+	}
+	if rec.attrs.Pinned {
+		return ErrPinned
+	}
+	if _, exists := m.trashed[id]; exists {
+		return fmt.Errorf("session %s is already in the trash: %w", id, ErrExists)
+	}
+	rec.deletedAt = now
+	m.trashed[id] = rec
+	delete(m.sessions, id)
+	return nil
+}
+
+func (m *memoryStore) restore(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.trashed[id]
+	if !ok {
+		return os.ErrNotExist
+	}
+	if _, exists := m.sessions[id]; exists {
+		return ErrExists
+	}
+	rec.deletedAt = time.Time{}
+	m.sessions[id] = rec
+	delete(m.trashed, id)
+	return nil
+}
+
+func (s *Store) listMemoryOverviews(ctx context.Context, q ListQuery) (ListPage, error) {
+	if err := ctx.Err(); err != nil {
+		return ListPage{}, err
+	}
+	limit := q.Limit
+	if limit == 0 {
+		limit = defaultListLimit
+	}
+	vis := q.Visibility
+	if vis == "" {
+		vis = VisibleLive
+	}
+	now := q.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	s.memory.mu.Lock()
+	var items []ListItem
+	if vis != VisibleTrash {
+		for id, rec := range s.memory.sessions {
+			ov := overviewOf(id, rec.projection)
+			if q.WithMessages && ov.Messages == 0 {
+				continue
+			}
+			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs})
+		}
+	}
+	if vis != VisibleLive {
+		for id, rec := range s.memory.trashed {
+			ov := overviewOf(id, rec.projection)
+			if q.WithMessages && ov.Messages == 0 {
+				continue
+			}
+			t := Trashed{ID: id, DeletedAt: rec.deletedAt}
+			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs, Trashed: &t})
+		}
+	}
+	s.memory.mu.Unlock()
+
+	kept := items[:0]
+	for _, it := range items {
+		if s.listed(it, q, now) {
+			kept = append(kept, it)
+		}
+	}
+	items = kept
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].LastActive != items[j].LastActive {
+			return items[i].LastActive > items[j].LastActive
+		}
+		return items[i].SessionID > items[j].SessionID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return ListPage{Items: items}, nil
+}
