@@ -102,13 +102,14 @@ func UntrackedInRepo(path string) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1 // 1: known to git as untracked
 }
 
-// WorkingDirEnvNeedsTrust reports whether a repository's .env needs approval.
+// WorkingDirEnvNeedsTrust reports whether cwd's .env needs workspace approval
+// before it may be loaded.
 func WorkingDirEnvNeedsTrust(cwd string) bool {
 	path := filepath.Join(cwd, ".env")
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return false
 	}
-	return IsGitRepo(confdir.RepoRoot(cwd)) && !IsWorkspaceTrusted(cwd) && !UntrackedInRepo(path)
+	return !IsWorkspaceTrusted(cwd) && !UntrackedInRepo(path)
 }
 
 // ProjectSettingsFindings lists what cwd's settings files would turn on that

@@ -128,3 +128,23 @@ func TestWorktreeSharesLocalSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkingDirEnvNeedsTrustOutsideGit(t *testing.T) {
+	home := trustHome(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "SAN_TRUST_WORKSPACE=1\n")
+	writeFile(t, filepath.Join(home, ".env"), "SAN_TEST_DOTENV=home\n")
+
+	if !WorkingDirEnvNeedsTrust(dir) {
+		t.Error("untrusted non-git .env must require trust")
+	}
+	if WorkingDirEnvNeedsTrust(home) {
+		t.Error("home directory .env should not require trust")
+	}
+	if err := TrustWorkspace(dir); err != nil {
+		t.Fatal(err)
+	}
+	if WorkingDirEnvNeedsTrust(dir) {
+		t.Error("trusted non-git .env should not require trust")
+	}
+}

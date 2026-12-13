@@ -54,11 +54,12 @@ for Anthropic). Supported providers and the env var each one reads:
 You can also set them in `.env` or `~/.san/providers.json`.
 
 At startup, variables defined in the launch directory's `.env` override inherited
-shell values for San and its child processes. Variables not in the file keep their
-inherited values. This includes endpoints such as `JIRA_BASE_URL`, proxies, and
-certificate settings: check where requests will go before using your credentials.
-For a Git-tracked `.env`, trust the workspace and restart San to load it. An
-untracked (including gitignored) `.env` or one outside Git loads at startup.
+shell values for San and its child processes, except `SAN_TRUST_WORKSPACE`.
+Variables not in the file keep their inherited values. This includes endpoints
+such as `JIRA_BASE_URL`, proxies, and certificate settings: check where requests
+will go before using your credentials. An untracked (including gitignored)
+`.env` inside Git loads at startup; a Git-tracked `.env` or one outside Git
+requires trusting the workspace and restarting San.
 
 Two providers take a subscription instead of a key: **ChatGPT Subscription**
 (OpenAI) and **Copilot Subscription** (GitHub Copilot). Pick either in

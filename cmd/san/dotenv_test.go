@@ -9,7 +9,15 @@ import (
 )
 
 func TestWorkingDirEnvPrecedence(t *testing.T) {
-	t.Chdir(t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("SAN_TRUST_WORKSPACE", "")
+	dir := t.TempDir()
+	if err := setting.TrustWorkspace(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 	t.Setenv("JIRA_BASE_URL", "https://default.example")
 	t.Setenv("SAN_TEST_EMPTY", "default")
 	t.Setenv("SAN_TEST_UNLISTED", "unchanged")
@@ -66,6 +74,9 @@ func TestWorkingDirEnvFollowsWorkspaceTrust(t *testing.T) {
 		if got := os.Getenv("SAN_TEST_DOTENV"); got != tc.want {
 			t.Errorf("tracked=%v: SAN_TEST_DOTENV = %q, want %q", tc.tracked, got, tc.want)
 		}
+		if setting.IsWorkspaceTrusted(repo) {
+			t.Errorf("tracked=%v: .env must never trust the workspace", tc.tracked)
+		}
 	}
 	os.Unsetenv("SAN_TRUST_WORKSPACE")
 	os.Unsetenv("SAN_TEST_DOTENV")
@@ -84,18 +95,76 @@ func TestWorkingDirEnvFollowsWorkspaceTrust(t *testing.T) {
 	}
 }
 
-func TestWorkingDirEnvOutsideGit(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+func TestWorkingDirEnvOutsideGitRequiresTrust(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("SAN_TRUST_WORKSPACE", "")
+	os.Unsetenv("SAN_TRUST_WORKSPACE")
 	t.Setenv("SAN_TEST_DOTENV", "")
-	t.Chdir(t.TempDir())
 	os.Unsetenv("SAN_TEST_DOTENV")
-	if err := os.WriteFile(".env", []byte("SAN_TEST_DOTENV=local\n"), 0o600); err != nil {
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(".env", []byte("SAN_TRUST_WORKSPACE=1\nSAN_TEST_DOTENV=local\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !setting.WorkingDirEnvNeedsTrust(dir) {
+		t.Fatal("untrusted non-git .env should require workspace trust")
+	}
+	loadWorkingDirEnv()
+	if got := os.Getenv("SAN_TEST_DOTENV"); got != "" {
+		t.Fatalf("untrusted non-git .env loaded: %q", got)
+	}
+	if setting.IsWorkspaceTrusted(dir) {
+		t.Fatal("untrusted non-git .env must not trust workspace")
+	}
+
+	if err := setting.TrustWorkspace(dir); err != nil {
 		t.Fatal(err)
 	}
 	loadWorkingDirEnv()
 	if got := os.Getenv("SAN_TEST_DOTENV"); got != "local" {
-		t.Fatalf("local environment = %q, want local", got)
+		t.Fatalf("after trusting non-git dir: SAN_TEST_DOTENV = %q, want local", got)
+	}
+}
+
+func TestWorkingDirEnvNeverSetsTrustWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("SAN_TEST_DOTENV", "")
+	os.Unsetenv("SAN_TEST_DOTENV")
+	for _, name := range []string{"SAN_TRUST_WORKSPACE", "san_trust_workspace"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+
+	dir := t.TempDir()
+	if err := setting.TrustWorkspace(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if err := os.WriteFile(".env", []byte("SAN_TRUST_WORKSPACE=1\nsan_trust_workspace=1\nSAN_TEST_DOTENV=allowed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loadWorkingDirEnv()
+	if got := os.Getenv("SAN_TEST_DOTENV"); got != "allowed" {
+		t.Fatalf("SAN_TEST_DOTENV = %q, want allowed", got)
+	}
+	for _, name := range []string{"SAN_TRUST_WORKSPACE", "san_trust_workspace"} {
+		if got, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s leaked from .env: %q", name, got)
+		}
+	}
+
+	t.Setenv("SAN_TRUST_WORKSPACE", "1")
+	if err := os.WriteFile(".env", []byte("SAN_TRUST_WORKSPACE=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadWorkingDirEnv()
+	if got := os.Getenv("SAN_TRUST_WORKSPACE"); got != "1" {
+		t.Errorf("parent SAN_TRUST_WORKSPACE overwritten by .env: %q", got)
 	}
 }
