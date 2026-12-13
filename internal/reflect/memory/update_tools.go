@@ -302,32 +302,33 @@ func checkEditSize(path string, args map[string]any, limit int) error {
 	rawEdits, _ := args["edits"].([]any)
 	var text string
 	loaded := false
-	totalReplacement := 0
+	totalExpanded := 0
 	for _, item := range rawEdits {
 		entry, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
 		replacement, _ := entry["new_string"].(string)
-		totalReplacement += len(replacement)
-		if len(replacement) > limit || totalReplacement > 2*limit {
+		if len(replacement) > limit {
 			return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
 		}
+		expanded := len(replacement)
 		all, _ := entry["replace_all"].(bool)
 		old, _ := entry["old_string"].(string)
-		if !all || old == "" || len(replacement) <= len(old) {
-			continue
-		}
-		if !loaded {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
+		if all && old != "" && len(replacement) > len(old) {
+			if !loaded {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				text = strings.ReplaceAll(string(data), "\r\n", "\n")
+				loaded = true
 			}
-			text = strings.ReplaceAll(string(data), "\r\n", "\n")
-			loaded = true
+			old = strings.ReplaceAll(old, "\r\n", "\n")
+			expanded = max(1, strings.Count(text, old)) * len(replacement)
 		}
-		old = strings.ReplaceAll(old, "\r\n", "\n")
-		if max(1, strings.Count(text, old))*len(replacement) > 2*limit {
+		totalExpanded += expanded
+		if totalExpanded > 2*limit {
 			return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
 		}
 	}

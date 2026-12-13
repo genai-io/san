@@ -178,6 +178,87 @@ func TestEditMatchedAgainstOriginalNotIncrementally(t *testing.T) {
 	}
 }
 
+func TestEditAdjacentNestedIdenticalAndAtomicFailure(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "spans.txt")
+	original := "alpha beta gamma\n"
+	if err := os.WriteFile(filePath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readForEdit(t, filePath, tmpDir)
+
+	// Nested and identical spans must fail deterministically without touching disk.
+	for _, tc := range []struct {
+		name  string
+		edits []any
+		want  string
+	}{
+		{
+			name: "nested",
+			edits: []any{
+				map[string]any{"old_string": "alpha beta gamma", "new_string": "ALL"},
+				map[string]any{"old_string": "beta", "new_string": "BETA"},
+			},
+			want: "edits[0] and edits[1] overlap",
+		},
+		{
+			name: "identical",
+			edits: []any{
+				map[string]any{"old_string": "beta", "new_string": "B1"},
+				map[string]any{"old_string": "beta", "new_string": "B2"},
+			},
+			want: "edits[0] and edits[1] overlap",
+		},
+		{
+			name: "later miss keeps file unchanged",
+			edits: []any{
+				map[string]any{"old_string": "alpha", "new_string": "ALPHA"},
+				map[string]any{"old_string": "missing", "new_string": "NOPE"},
+			},
+			want: "edits[1]:",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
+				"file_path": filePath,
+				"edits":     tc.edits,
+			}, tmpDir)
+			if res.Success || !strings.Contains(res.Error, tc.want) {
+				t.Fatalf("got %+v, want error containing %q", res, tc.want)
+			}
+			got, _ := os.ReadFile(filePath)
+			if string(got) != original {
+				t.Fatalf("failed edit modified file: %q", got)
+			}
+		})
+	}
+
+	// Adjacent spans (curr.start == prev.end) must succeed atomically.
+	res := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{"old_string": "alpha ", "new_string": "ALPHA "},
+			map[string]any{"old_string": "beta", "new_string": "BETA"},
+		},
+	}, tmpDir)
+	if !res.Success {
+		t.Fatalf("adjacent edits failed: %+v", res)
+	}
+	got, _ := os.ReadFile(filePath)
+	if string(got) != "ALPHA BETA gamma\n" {
+		t.Fatalf("adjacent content = %q", got)
+	}
+	// Single-edit calls preserve legacy HookResponse keys alongside edits[].
+	single := editOnce(filePath, "gamma", "GAMMA", tmpDir)
+	if !single.Success {
+		t.Fatalf("single edit failed: %+v", single)
+	}
+	hr, _ := single.HookResponse.(map[string]any)
+	if hr["oldString"] != "gamma" || hr["newString"] != "GAMMA" || hr["edits"] == nil {
+		t.Fatalf("unexpected single-edit HookResponse: %#v", hr)
+	}
+}
+
 func TestEditRejectsIdenticalStrings(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "noop.txt")

@@ -130,6 +130,18 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 			"replaceAll": e.replaceAll,
 		}
 	}
+	hookResponse := map[string]any{
+		"filePath":        filePath,
+		"edits":           hookEdits,
+		"originalFile":    oldContent,
+		"structuredPatch": []any{},
+		"userModified":    false,
+	}
+	if len(edits) == 1 {
+		hookResponse["oldString"] = edits[0].oldString
+		hookResponse["newString"] = edits[0].newString
+		hookResponse["replaceAll"] = edits[0].replaceAll
+	}
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  output,
@@ -141,14 +153,8 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 			UnifiedDiff:        storedDiff,
 			TruncatedDiffLines: truncatedDiffLines,
 		},
-		HookResponse: map[string]any{
-			"filePath":        filePath,
-			"edits":           hookEdits,
-			"originalFile":    oldContent,
-			"structuredPatch": []any{},
-			"userModified":    false,
-		},
-		Metadata: toolresult.ResultMetadata{Title: t.Name(), Icon: t.Icon(), Subtitle: filePath, Duration: time.Since(start)},
+		HookResponse: hookResponse,
+		Metadata:     toolresult.ResultMetadata{Title: t.Name(), Icon: t.Icon(), Subtitle: filePath, Duration: time.Since(start)},
 	}
 }
 
@@ -216,7 +222,10 @@ func applyEdits(content string, edits []editReplacement) (string, int, error) {
 		if a.start != b.start {
 			return a.start - b.start
 		}
-		return a.end - b.end
+		if a.end != b.end {
+			return a.end - b.end
+		}
+		return a.editIndex - b.editIndex
 	})
 	for i := 1; i < len(spans); i++ {
 		prev, curr := spans[i-1], spans[i]
