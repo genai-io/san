@@ -132,8 +132,8 @@ type Data struct {
 	// AutoSkill configures background Auto Skill review.
 	AutoSkill AutoSkillSettings `json:"autoSkill,omitzero" yaml:"autoSkill,omitempty"`
 
-	// AutoSkillEnabled opts in to automatic Auto Skill reviews. Nil inherits; absent defaults off.
-	AutoSkillEnabled *bool `json:"autoSkillEnabled,omitempty" yaml:"autoSkillEnabled,omitempty"`
+	// SkillUpdate opts in to automatic Auto Skill reviews. Nil inherits; absent defaults off.
+	SkillUpdate *bool `json:"skillUpdate,omitempty" yaml:"skillUpdate,omitempty"`
 	// Recap configures when automatic session summaries are shown.
 	Recap RecapSettings `json:"recap,omitzero"`
 	// AutoPilot configures the autopilot copilot: which lifecycle points it
@@ -856,7 +856,7 @@ func (s *Data) Clone() *Data {
 	dst.AutoUpdate = clonePtr(s.AutoUpdate)
 	dst.AutoMemory = clonePtr(s.AutoMemory)
 	dst.MemoryUpdate = clonePtr(s.MemoryUpdate)
-	dst.AutoSkillEnabled = clonePtr(s.AutoSkillEnabled)
+	dst.SkillUpdate = clonePtr(s.SkillUpdate)
 	dst.Compaction = cloneCompactionPolicy(s.Compaction)
 	dst.ContextBar = clonePtr(s.ContextBar)
 	dst.GitBar = clonePtr(s.GitBar)

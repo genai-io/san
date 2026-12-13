@@ -38,7 +38,7 @@ func (c *learnedStoreContext) Update(cwd string, settings *setting.Settings) {
 
 // resolveAutoSkillConfig gates the Auto Skill reviewer.
 func (m *model) resolveAutoSkillConfig() (reflectskill.Config, error) {
-	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.AutoSkillEnabled() {
+	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.SkillUpdate() {
 		return reflectskill.Config{}, nil
 	}
 	return reflectskill.ResolveSettings(m.features.Setting.AutoSkill())
@@ -63,7 +63,7 @@ func (m *model) wireAutoSkill(params runtime.BuildParams) {
 	settings, config := m.features.Setting, m.features.Setting.AutoSkill()
 	authorizeWrite := func() bool {
 		return reviewCtx.Err() == nil && runtime.Active() && !setting.AutoSkillDisabledByEnv() &&
-			settings.AutoSkillEnabled() && settings.AutoSkill() == config
+			settings.SkillUpdate() && settings.AutoSkill() == config
 	}
 	review := func(permissions reflectskill.SkillPermissions, snapshot []core.Message) {
 		if !authorizeWrite() {

@@ -22,7 +22,7 @@ import (
 
 func TestAutoSkillConfigHonorsHardDisable(t *testing.T) {
 	data := setting.NewData()
-	data.AutoSkillEnabled = new(true)
+	data.SkillUpdate = new(true)
 	m := &model{features: appFeatures{Setting: setting.New(data)}}
 
 	t.Setenv("SAN_DISABLE_SELF_LEARN", "")
@@ -42,7 +42,7 @@ func TestAutoSkillAndAutoMemoryEnableIndependently(t *testing.T) {
 	for _, memoryOn := range []bool{false, true} {
 		for _, skillOn := range []bool{false, true} {
 			data := setting.NewData()
-			data.AutoSkillEnabled = new(true)
+			data.SkillUpdate = new(true)
 			data.AutoMemory = &memoryOn
 			data.AutoSkill.Skills = setting.AutoSkillPermissions{
 				DenyCreate: !skillOn, DenyUpdate: !skillOn, DenyDelete: !skillOn,
@@ -61,7 +61,7 @@ func TestAutoSkillAndAutoMemoryEnableIndependently(t *testing.T) {
 
 	t.Setenv("SAN_DISABLE_AUTO_MEMORY", "1")
 	data := setting.NewData()
-	data.AutoSkillEnabled = new(true)
+	data.SkillUpdate = new(true)
 	m := &model{features: appFeatures{Setting: setting.New(data)}}
 	cfg, err := m.resolveAutoSkillConfig()
 	if err != nil || m.features.Setting.AutoMemory() || !cfg.Enabled() {
@@ -74,7 +74,7 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 	t.Setenv("SAN_TRUST_WORKSPACE", "1")
 	m, _ := resumedModel(t, nil)
 	settingsPath := filepath.Join(m.env.CWD, ".san", "settings.json")
-	writeTestFile(t, settingsPath, `{"autoSkillEnabled":true}`)
+	writeTestFile(t, settingsPath, `{"skillUpdate":true}`)
 	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 		t.Fatal("review did not start")
 	}
 	// Reload directly so this exercises the write-time guard, not cancellation.
-	writeTestFile(t, settingsPath, `{"autoSkillEnabled":false}`)
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
 	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestAutoSkillConfigRejectsInvalidSettings(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	writeTestFile(t, filepath.Join(cwd, ".san", "settings.json"),
-		`{"autoSkillEnabled":true,"autoSkill":{"skills":{"enabled":true,"denyUpdate":true}}}`)
+		`{"skillUpdate":true,"autoSkill":{"skills":{"enabled":true,"denyUpdate":true}}}`)
 
 	settings := &setting.Settings{}
 	if err := settings.Reload(cwd); err != nil {

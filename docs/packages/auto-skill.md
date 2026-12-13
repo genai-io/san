@@ -9,7 +9,7 @@ Auto Skill turns a useful workflow from a completed turn into an agent-owned ski
 
 ## Settings
 
-Open `/reflect` and use Tab to switch to **Auto Skill**. Auto Skill is independent of Auto Memory and requires at least one allowed skill action (create, update, or delete). The panel edits the strategy and permissions and lets you browse learned skills. Choose a save scope and select **Save** to apply changes. Settings are saved under `autoSkill`; existing `selfLearn` settings are read for compatibility.
+Open `/reflect` and use Tab to switch to **Auto Skill**. Auto Skill is independent of Auto Memory and is off by default (`skillUpdate: false`). Enabling at least one skill action (create, update, or delete) and saving sets `skillUpdate: true`. The panel edits the strategy and permissions and lets you browse learned skills. Settings are saved under `skillUpdate` and `autoSkill`.
 
 ## Review
 

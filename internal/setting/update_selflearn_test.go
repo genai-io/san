@@ -56,7 +56,7 @@ func TestUpdateAutoSkillAtPersistsDisable(t *testing.T) {
 	}
 }
 
-func TestUpdateAutoSkillAtSyncsAutoSkillEnabled(t *testing.T) {
+func TestUpdateAutoSkillAtSyncsSkillUpdate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -85,8 +85,8 @@ func TestUpdateAutoSkillAtSyncsAutoSkillEnabled(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := New(d).AutoSkillEnabled(); got != tc.enabled {
-				t.Fatalf("AutoSkillEnabled = %v, want %v", got, tc.enabled)
+			if got := New(d).SkillUpdate(); got != tc.enabled {
+				t.Fatalf("SkillUpdate = %v, want %v", got, tc.enabled)
 			}
 		})
 	}
@@ -159,7 +159,7 @@ func TestUpdateAutoSkillAtPreservesOtherSettings(t *testing.T) {
 	if d.AutoSkill.Strategy != "custom" {
 		t.Fatalf("selfLearn not written: %+v", d.AutoSkill)
 	}
-	if d.AutoSkillEnabled == nil || !*d.AutoSkillEnabled || !d.DisabledTools["Bash"] {
-		t.Fatalf("AutoSkillEnabled should be true without changing other tools: enabled=%v disabledTools=%+v", d.AutoSkillEnabled, d.DisabledTools)
+	if d.SkillUpdate == nil || !*d.SkillUpdate || !d.DisabledTools["Bash"] {
+		t.Fatalf("SkillUpdate should be true without changing other tools: enabled=%v disabledTools=%+v", d.SkillUpdate, d.DisabledTools)
 	}
 }

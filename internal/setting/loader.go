@@ -298,7 +298,7 @@ func UpdateAutoSkillAt(cfg AutoSkillSettings, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) {
 		d.AutoSkill = cfg
 		enabled := cfg.Skills.Active()
-		d.AutoSkillEnabled = &enabled
+		d.SkillUpdate = &enabled
 	})
 }
 

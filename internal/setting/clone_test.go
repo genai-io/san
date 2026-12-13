@@ -45,7 +45,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		AgentPreviewLines:       &three,
 		Persona:                 "ml-researcher",
 		AutoSkill:               skill,
-		AutoSkillEnabled:        &yes,
+		SkillUpdate:             &yes,
 		AutoPilot:               AutoPilotSettings{Model: "openai/gpt"},
 		Recap:                   RecapSettings{AfterMinutes: 9, Turns: 7},
 		LastOperationMode:       "auto",

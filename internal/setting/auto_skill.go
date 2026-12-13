@@ -53,12 +53,12 @@ func AutoSkillDisabledByEnv() bool {
 	return v == "1" || strings.EqualFold(v, "true")
 }
 
-// AutoSkillEnabled reports whether automatic Auto Skill reviews are opted in.
+// SkillUpdate reports whether automatic Auto Skill reviews are opted in.
 // Absent defaults to false.
-func (s *Settings) AutoSkillEnabled() bool {
+func (s *Settings) SkillUpdate() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data != nil && s.data.AutoSkillEnabled != nil && *s.data.AutoSkillEnabled
+	return s.data != nil && s.data.SkillUpdate != nil && *s.data.SkillUpdate
 }
 
 func (s AutoSkillPermissions) MarshalYAML() (any, error) {
