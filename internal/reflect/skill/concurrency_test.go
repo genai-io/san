@@ -19,7 +19,7 @@ func TestReviewCopiesOnlyLatestExchange(t *testing.T) {
 	r := NewSessionReviewer(t.Context(), Config{Skills: AllowAllSkillActions()}, review)
 
 	original := []core.Message{core.UserMessage("previous", nil), core.UserMessage("latest", nil)}
-	r.Observe(core.Result{StopReason: core.StopEndTurn, Messages: original}, false, true)
+	r.Observe(core.Result{StopReason: core.StopEndTurn, ToolUses: 1, Messages: original}, false)
 	original[1] = core.UserMessage("replacement", nil)
 	close(release)
 	select {
@@ -59,7 +59,7 @@ func TestConcurrentObserveIsRaceFree(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range perG {
-				r.Observe(endTurn(1), false, true)
+				r.Observe(endTurn(1), false)
 			}
 		}()
 	}

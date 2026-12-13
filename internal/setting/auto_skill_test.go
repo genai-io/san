@@ -72,8 +72,8 @@ func TestAutoSkillMixedLayersAndSaveMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.AutoSkill.Strategy != "project" || got.AutoSkill.Skills.Active() || !got.DisabledTools[reviewSkillTool] {
-		t.Fatalf("layering lost strategy or restrictions: %+v, disabledTools=%v", got.AutoSkill, got.DisabledTools)
+	if got.AutoSkill.Strategy != "project" || got.AutoSkill.Skills.Active() {
+		t.Fatalf("layering lost strategy or restrictions: %+v", got.AutoSkill)
 	}
 	if raw, err := os.ReadFile(userPath); err != nil || string(raw) != legacy {
 		t.Fatalf("load rewrote legacy file: %s, err=%v", raw, err)
@@ -92,7 +92,7 @@ func TestAutoSkillMixedLayersAndSaveMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.AutoSkill.Strategy != "user" || saved.AutoSkill.Skills.Active() || !saved.DisabledTools[reviewSkillTool] || saved.Theme != "dark" {
+	if saved.AutoSkill.Strategy != "user" || saved.AutoSkill.Skills.Active() || saved.Theme != "dark" {
 		t.Fatalf("migration lost settings: %+v", saved)
 	}
 }

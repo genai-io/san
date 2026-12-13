@@ -80,67 +80,65 @@ func waitInFlightClear(t *testing.T, r *Reviewer) {
 	}
 }
 
-// TestSkillsScopedByUse: on a requested turn the skills pass is scoped by the
+// TestSkillsScopedByUse: on an eligible turn the skills pass is scoped by the
 // objective fact of skill use — skill-free → create, skill-use → update+delete.
 func TestSkillsScopedByUse(t *testing.T) {
 	cfg := Config{Skills: AllowAllSkillActions()}
 
-	t.Run("skill-free request scopes to create", func(t *testing.T) {
+	t.Run("skill-free tool turn scopes to create", func(t *testing.T) {
 		r, fired := newTestReviewer(cfg)
-		r.Observe(endTurn(1), false, true)
+		r.Observe(endTurn(1), false)
 		if f := waitFire(t, fired); f.skillPerms != (SkillPermissions{AllowCreate: true}) {
 			t.Fatalf("got %+v, want create-only", f.skillPerms)
 		}
 	})
-	t.Run("skill-use request scopes to update+delete", func(t *testing.T) {
+	t.Run("skill-use turn scopes to update+delete", func(t *testing.T) {
 		r, fired := newTestReviewer(cfg)
-		r.Observe(endTurn(1), true, true)
+		r.Observe(endTurn(1), true)
 		if f := waitFire(t, fired); f.skillPerms != (SkillPermissions{AllowUpdate: true, AllowDelete: true}) {
 			t.Fatalf("got %+v, want update+delete", f.skillPerms)
 		}
 	})
 }
 
-// TestNoRequestNeverFires: without evolveRequested nothing fires, however much
-// work happened — the model's call is the only trigger.
-func TestNoRequestNeverFires(t *testing.T) {
+// TestSkipsToolFreeNonSkillTurn: pure text turns with no tool execution and no
+// skill use never fire a background review.
+func TestSkipsToolFreeNonSkillTurn(t *testing.T) {
 	r, fired := newTestReviewer(Config{Skills: AllowAllSkillActions()})
-	for range 10 {
-		r.Observe(endTurn(5), false, false)
-		r.Observe(endTurn(1), true, false)
+	for range 5 {
+		r.Observe(endTurn(0), false)
 	}
 	assertNoFire(t, fired)
 }
 
-// TestRequestBoundedByPermissions: a skill-use request with update/delete denied
-// yields nothing due; a skill-free request still creates.
+// TestRequestBoundedByPermissions: a skill-use turn with update/delete denied
+// yields nothing due; a skill-free tool turn still creates.
 func TestRequestBoundedByPermissions(t *testing.T) {
 	r, fired := newTestReviewer(Config{Skills: SkillPermissions{AllowCreate: true}})
-	r.Observe(endTurn(1), true, true) // skill used, update/delete denied → nothing to do
+	r.Observe(endTurn(1), true) // skill used, update/delete denied → nothing to do
 	assertNoFire(t, fired)
-	r.Observe(endTurn(1), false, true) // skill-free → create allowed
+	r.Observe(endTurn(1), false) // skill-free with tool work → create allowed
 	if f := waitFire(t, fired); f.skillPerms != (SkillPermissions{AllowCreate: true}) {
 		t.Fatalf("got %+v, want create-only", f.skillPerms)
 	}
 }
 
-// TestSkipsNonEndTurn: cancelled / max-steps turns never fire, even when the
-// model requested a review.
+// TestSkipsNonEndTurn: cancelled / max-steps turns never fire.
 func TestSkipsNonEndTurn(t *testing.T) {
 	r, fired := newTestReviewer(Config{Skills: AllowAllSkillActions()})
 
-	r.Observe(core.Result{StopReason: core.StopCanceled}, false, true)
-	r.Observe(core.Result{StopReason: core.StopMaxSteps}, false, true)
+	r.Observe(core.Result{StopReason: core.StopCanceled, ToolUses: 1}, false)
+	r.Observe(core.Result{StopReason: core.StopMaxSteps, ToolUses: 1}, false)
 	assertNoFire(t, fired)
 
-	r.Observe(endTurn(0), false, true)
+	r.Observe(endTurn(1), false)
 	if f := waitFire(t, fired); !f.skillPerms.AllowCreate {
 		t.Fatalf("want create pass, got %+v", f.skillPerms)
 	}
 }
 
-// TestSingleFlightDropsConcurrent: a request arriving while a prior review runs
-// is dropped (not queued). Once it clears, a fresh request fires normally.
+// TestSingleFlightDropsConcurrent: a turn arriving while a prior review runs
+// is dropped (not queued). Once it clears, a fresh turn fires normally.
 func TestSingleFlightDropsConcurrent(t *testing.T) {
 	fired := make(chan fireRec, 4)
 	release := make(chan struct{})
@@ -151,10 +149,10 @@ func TestSingleFlightDropsConcurrent(t *testing.T) {
 		fired <- fireRec{p}
 	})
 
-	r.Observe(endTurn(0), false, true) // fires review #1 (now in-flight, blocked)
+	r.Observe(endTurn(1), false) // fires review #1 (now in-flight, blocked)
 	mustStart(t, started)
 
-	r.Observe(endTurn(0), false, true) // arrives while #1 in-flight → dropped
+	r.Observe(endTurn(1), false) // arrives while #1 in-flight → dropped
 	select {
 	case <-started:
 		t.Fatal("a second review started while one was in flight")
@@ -165,8 +163,8 @@ func TestSingleFlightDropsConcurrent(t *testing.T) {
 	waitFire(t, fired)
 	waitInFlightClear(t, r)
 
-	// A fresh request after the prior clears fires normally.
-	r.Observe(endTurn(0), false, true)
+	// A fresh turn after the prior clears fires normally.
+	r.Observe(endTurn(1), false)
 	mustStart(t, started)
 	waitFire(t, fired)
 }

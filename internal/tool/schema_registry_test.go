@@ -66,21 +66,6 @@ func TestGroupControlIsNotAModelTool(t *testing.T) {
 	}
 }
 
-func TestManageableToolsIncludeConditionalReviewSkill(t *testing.T) {
-	if _, ok := tool.Get("Evolve"); ok {
-		t.Fatal("the old name must not resolve in the registry")
-	}
-	if !tool.IsParentOnlyTool(tool.ToolReviewSkill) {
-		t.Fatal("ReviewSkill must be reserved for the main conversation")
-	}
-	if _, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), tool.ToolReviewSkill); ok {
-		t.Fatal("ReviewSkill must remain conditional in the model-facing default schemas")
-	}
-	if _, ok := findSchema(tool.GetManageableToolSchemasWith(tool.SchemaOptions{}), tool.ToolReviewSkill); !ok {
-		t.Fatal("ReviewSkill is missing from the /tools-manageable schema set")
-	}
-}
-
 // TestBuiltinToolsAllRegistered guards the invariant the self-describing
 // refactor establishes: every name in the presentation order resolves to a
 // registered tool that describes itself, so a tool can't silently vanish from
@@ -123,13 +108,9 @@ func TestBuiltinOrderCoversEveryRegisteredTool(t *testing.T) {
 		presented[s.Name] = true
 	}
 
-	// Tools deliberately kept out of builtinToolOrder. ReviewSkill is injected
-	// per-turn with capability-tailored parameters (SchemaOptions.ExtraTools),
-	// never through the registry-sourced order. A new entry here must be a
-	// conscious decision, not a forgotten wiring step.
-	exempt := map[string]bool{
-		tool.ToolReviewSkill: true,
-	}
+	// Tools deliberately kept out of builtinToolOrder. A new entry here must be
+	// a conscious decision, not a forgotten wiring step.
+	exempt := map[string]bool{}
 
 	for _, name := range tool.List() {
 		// Resolve each registry entry back to its tool and compare on the

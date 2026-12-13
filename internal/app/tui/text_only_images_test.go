@@ -194,7 +194,6 @@ func TestCanceledStreamDrainPreservesQueuedAndDraftImages(t *testing.T) {
 	m.userInput = input.New("", 80, nil, input.SelectorBindings{})
 	m.features.Setting = setting.New(setting.NewData())
 	m.features.Hook = hook.NewEngine(nil, "", "", "")
-	m.agentReviewCaps = m.autoSkillCapabilities()
 	m.agentDisabledToolsSignature = m.disabledToolsSignature()
 	m.autoMemory = m.currentAutoMemory()
 	queued := chartImage()

@@ -14,7 +14,6 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/san/internal/tool/reviewskill"
 )
 
 // learnedStoreContext supplies the live workspace to Reflection. It is
@@ -37,9 +36,9 @@ func (c *learnedStoreContext) Update(cwd string, settings *setting.Settings) {
 	c.settings = settings
 }
 
-// resolveAutoSkillConfig gates both the reviewer and the ReviewSkill tool.
+// resolveAutoSkillConfig gates the Auto Skill reviewer.
 func (m *model) resolveAutoSkillConfig() (reflectskill.Config, error) {
-	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.ReviewSkillEnabled() {
+	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.AutoSkillEnabled() {
 		return reflectskill.Config{}, nil
 	}
 	return reflectskill.ResolveSettings(m.features.Setting.AutoSkill())
@@ -64,7 +63,7 @@ func (m *model) wireAutoSkill(params runtime.BuildParams) {
 	settings, config := m.features.Setting, m.features.Setting.AutoSkill()
 	authorizeWrite := func() bool {
 		return reviewCtx.Err() == nil && runtime.Active() && !setting.AutoSkillDisabledByEnv() &&
-			settings.ReviewSkillEnabled() && settings.AutoSkill() == config
+			settings.AutoSkillEnabled() && settings.AutoSkill() == config
 	}
 	review := func(permissions reflectskill.SkillPermissions, snapshot []core.Message) {
 		if !authorizeWrite() {
@@ -162,25 +161,4 @@ func (m *model) teardownAutoSkill() {
 		active.cancel()
 		m.features.AutoSkill.session = nil
 	}
-}
-
-// autoSkillCapabilities determines which actions the ReviewSkill tool exposes.
-func (m *model) autoSkillCapabilities() reviewskill.Capabilities {
-	cfg, err := m.resolveAutoSkillConfig()
-	if err != nil {
-		return reviewskill.Capabilities{}
-	}
-	return reviewskill.Capabilities{
-		CreateSkills: cfg.Skills.AllowCreate,
-		UpdateSkills: cfg.Skills.AllowUpdate,
-		DeleteSkills: cfg.Skills.AllowDelete,
-	}
-}
-
-func (m *model) autoSkillExtraTools() []core.ToolSchema {
-	caps := m.autoSkillCapabilities()
-	if !caps.Active() {
-		return nil
-	}
-	return []core.ToolSchema{reviewskill.Schema(caps)}
 }

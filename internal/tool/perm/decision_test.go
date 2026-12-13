@@ -3,7 +3,7 @@ package perm
 import "testing"
 
 func TestIsSafeTool(t *testing.T) {
-	safe := []string{"AskUserQuestion", "LSP", "ReviewSkill"}
+	safe := []string{"AskUserQuestion", "LSP"}
 	for _, name := range safe {
 		if !IsSafeTool(name) {
 			t.Errorf("IsSafeTool(%q) = false, want true", name)

@@ -19,8 +19,6 @@ const (
 	ToolSkill           = "Skill"
 	ToolCron            = "Cron"
 	ToolAskUserQuestion = "AskUserQuestion"
-
-	ToolReviewSkill = core.ReviewSkillToolName
 )
 
 // IsShellTool reports whether name is a tool that runs shell commands: Bash
@@ -42,13 +40,6 @@ type SchemaOptions struct {
 	MCPTools     func() []core.ToolSchema
 	AgentCatalog func() string // summaries of enabled predefined agents
 	ShellDirHelp string        // host-specific cwd persistence guidance
-
-	// ExtraTools are caller-supplied schemas appended to the registered set —
-	// the hook for conditionally-present tools whose schema the caller builds
-	// (e.g. the Auto Skill review trigger, built by reviewskill.Schema and
-	// injected only by the main agent). They pass through the same
-	// disabled/allow filtering as every other tool.
-	ExtraTools []core.ToolSchema
 }
 
 // builtinToolOrder is the canonical order the built-in tools are presented to
@@ -56,11 +47,10 @@ type SchemaOptions struct {
 // tool's own Schema, so this list controls ordering only — a tool's wire
 // contract lives with its implementation. Every name here must resolve to a
 // registered tool (guarded by TestBuiltinToolsAllRegistered); tools that are
-// intentionally never exposed (e.g. TaskOutput) or injected per-turn with
-// tailored parameters (e.g. ReviewSkill) are simply left out of this list rather
-// than skipped at runtime. TestBuiltinOrderCoversEveryRegisteredTool guards
-// the reverse: a registered tool must not be missing from this order. Bash and
-// PowerShell share a slot; whichever the platform lacks is skipped.
+// intentionally never exposed (e.g. TaskOutput) are simply left out of this
+// list rather than skipped at runtime. TestBuiltinOrderCoversEveryRegisteredTool
+// guards the reverse: a registered tool must not be missing from this order.
+// Bash and PowerShell share a slot; whichever the platform lacks is skipped.
 var builtinToolOrder = []string{
 	ToolRead, ToolWebFetch, ToolWebSearch, ToolEdit, ToolWrite, ToolBash, ToolPowerShell, ToolAskUserQuestion,
 	ToolSkill,
@@ -68,32 +58,9 @@ var builtinToolOrder = []string{
 	ToolCron,
 }
 
-// manageableExtraToolOrder is the canonical order for conditional registered
-// tools that stay out of the model's default schema set but must remain visible
-// in /tools so users can enable or disable them. Their runtime gates still
-// decide whether they are otherwise active.
-var manageableExtraToolOrder = []string{
-	ToolReviewSkill,
-}
-
 // GetManageableToolSchemasWith returns every tool the /tools panel can manage.
-// It starts with the normal built-in and MCP schemas, then adds conditional
-// registered tools such as ReviewSkill without making them unconditional model tools.
 func GetManageableToolSchemasWith(opts SchemaOptions) []core.ToolSchema {
-	tools := GetToolSchemasWith(opts)
-	present := make(map[string]bool, len(tools))
-	for _, schema := range tools {
-		present[schema.Name] = true
-	}
-	for _, name := range manageableExtraToolOrder {
-		if present[name] {
-			continue
-		}
-		if t, ok := Get(name); ok {
-			tools = append(tools, t.Schema())
-		}
-	}
-	return tools
+	return GetToolSchemasWith(opts)
 }
 
 // GetToolSchemasWith returns tool schemas with dynamic content from opts.
@@ -104,7 +71,7 @@ func GetToolSchemasWith(opts SchemaOptions) []core.ToolSchema {
 	if opts.AgentCatalog != nil {
 		agentCatalog = opts.AgentCatalog()
 	}
-	tools := make([]core.ToolSchema, 0, len(builtinToolOrder)+len(opts.ExtraTools)+8)
+	tools := make([]core.ToolSchema, 0, len(builtinToolOrder)+8)
 	for _, name := range builtinToolOrder {
 		t, ok := Get(name)
 		if !ok {
@@ -126,8 +93,6 @@ func GetToolSchemasWith(opts SchemaOptions) []core.ToolSchema {
 		}
 		tools = append(tools, t.Schema())
 	}
-
-	tools = append(tools, opts.ExtraTools...)
 
 	if opts.MCPTools != nil {
 		tools = append(tools, opts.MCPTools()...)

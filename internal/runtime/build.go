@@ -70,11 +70,6 @@ type BuildParams struct {
 	// Empty keeps the default for hosts that apply directory changes.
 	ShellDirHelp string
 
-	// ExtraTools are caller-built conditional tool schemas appended to the
-	// toolset (e.g. the self-learning Evolve trigger, injected only when
-	// self-learning is active). Nil ⇒ no extra tools.
-	ExtraTools []core.ToolSchema
-
 	// PermissionRules and PermissionJudge are the two stages of the
 	// pre-execution permission gate: the rules stage applies the static rules
 	// (permit/reject/prompt); the judge stage is the LLM judge consulted
@@ -161,7 +156,6 @@ func (p BuildParams) Schemas() []core.ToolSchema {
 		Disabled:     p.DisabledTools,
 		AgentCatalog: p.AgentCatalog,
 		ShellDirHelp: p.ShellDirHelp,
-		ExtraTools:   p.ExtraTools,
 	}).Tools()
 }
 

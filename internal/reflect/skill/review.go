@@ -173,8 +173,7 @@ func latestExchange(messages []core.Message) []core.Message {
 	return nil
 }
 
-// Exclude tool outputs, images and reasoning. ReviewSkill's reason is
-// useful evidence, not authorization to write.
+// Exclude tool outputs, images and reasoning.
 func reviewEvidence(snapshot []core.Message) ([]reviewExcerpt, []string) {
 	turn := latestExchange(snapshot)
 	if len(turn) == 0 || !aside.UserAuthored(turn[0]) {
@@ -182,7 +181,6 @@ func reviewEvidence(snapshot []core.Message) ([]reviewExcerpt, []string) {
 	}
 	out := []reviewExcerpt{{ai.RoleUser, core.UTF8Prefix(turn[0].Content.Text(), 4*1024)}}
 	var names []string
-	var reason string
 	seen := make(map[string]bool)
 	succeeded := make(map[string]bool)
 	for _, m := range turn[1:] {
@@ -195,13 +193,11 @@ func reviewEvidence(snapshot []core.Message) ([]reviewExcerpt, []string) {
 			continue
 		}
 		for _, call := range m.Content.ToolCalls() {
-			if (call.Name != "Skill" && call.Name != "ReviewSkill") || !succeeded[call.ID] {
+			if call.Name != "Skill" || !succeeded[call.ID] {
 				continue
 			}
 			in, _ := core.ParseToolInput(call.Input)
-			if call.Name == "ReviewSkill" {
-				reason, _ = in["reason"].(string)
-			} else if name, ok := in["skill"].(string); ok && skillNameRe.MatchString(name) && !seen[name] && len(names) < 16 {
+			if name, ok := in["skill"].(string); ok && skillNameRe.MatchString(name) && !seen[name] && len(names) < 16 {
 				names = append(names, name)
 				seen[name] = true
 			}
@@ -214,9 +210,6 @@ func reviewEvidence(snapshot []core.Message) ([]reviewExcerpt, []string) {
 				out = append(out, reviewExcerpt{ai.RoleAssistant, core.UTF8Prefix(text, 1536)})
 			}
 		}
-	}
-	if reason != "" {
-		out = append(out, reviewExcerpt{ai.RoleAssistant, "ReviewSkill reason: " + core.UTF8Prefix(reason, 512)})
 	}
 	return out, names
 }

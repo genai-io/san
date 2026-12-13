@@ -1,6 +1,19 @@
 package tool
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/genai-io/san/internal/core"
+)
+
+func schemasContain(schemas []core.ToolSchema, name string) bool {
+	for _, s := range schemas {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
+}
 
 // Cron is parent-only: scheduling creates state that outlives the worker and
 // belongs to the session owner. Even an explicit allow list cannot opt a

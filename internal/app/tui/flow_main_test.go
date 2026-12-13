@@ -146,7 +146,6 @@ func testFlowMainNativeRuntime(t *testing.T, warm bool) {
 		if err := m.features.Agent.Start(agentruntime.BuildParams{Provider: p, ModelID: "m", Recording: opened, PermissionRules: (agentruntime.PermissionPolicy{}).Decide}, m.features.Agent.Messages()); err != nil {
 			t.Fatal(err)
 		}
-		m.agentReviewCaps = m.autoSkillCapabilities()
 		m.agentDisabledToolsSignature = m.disabledToolsSignature()
 		m.autoMemory = m.currentAutoMemory()
 	} else if m.features.Agent.Active() {
