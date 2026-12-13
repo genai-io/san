@@ -12,7 +12,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/subagent"
@@ -273,37 +272,33 @@ func trimLinePadding(s string) string {
 	return strings.Join(rows, "\n")
 }
 
-// The live welcome banner is visible from launch and tracks the model the user
-// picks after launch — the regression behind #252, where the banner froze "no
-// model selected" because it was committed to scrollback before any selection.
-func TestLiveWelcomeTracksModelSelection(t *testing.T) {
-	m := &model{env: env{Width: 80}, conv: chat.NewModel(80), welcomePending: true}
+// The live welcome banner is visible from launch and reflects workspace updates
+// until it is frozen into scrollback on the first commit.
+func TestLiveWelcomeTracksWorkspaceCWD(t *testing.T) {
+	m := &model{env: env{Width: 80, CWD: "/workspace/initial"}, conv: chat.NewModel(80), welcomePending: true}
 
-	// At launch, before a model is picked, the splash is already on screen.
-	if got := m.liveWelcome(); !strings.Contains(got, "no model selected") {
-		t.Fatalf("liveWelcome before selection = %q, want it to mention %q", got, "no model selected")
+	if got := m.liveWelcome(); !strings.Contains(got, "/workspace/initial") {
+		t.Fatalf("liveWelcome before update = %q, want it to mention %q", got, "/workspace/initial")
 	}
 
-	// Picking a model updates the live banner — it is not frozen.
-	m.env.CurrentModel = &llm.CurrentModelInfo{ModelID: "claude-opus-4-8"}
+	m.env.CWD = "/workspace/updated"
 	got := m.liveWelcome()
-	if strings.Contains(got, "no model selected") {
-		t.Fatalf("liveWelcome after selection still shows %q: %q", "no model selected", got)
+	if strings.Contains(got, "/workspace/initial") {
+		t.Fatalf("liveWelcome after update still shows old path: %q", got)
 	}
-	if !strings.Contains(got, "claude-opus-4-8") {
-		t.Fatalf("liveWelcome after selection = %q, want it to mention the picked model", got)
+	if !strings.Contains(got, "/workspace/updated") {
+		t.Fatalf("liveWelcome after update = %q, want it to mention the updated path", got)
 	}
 }
 
-// On the first commit the banner is frozen into scrollback with the selected
-// model, and the live view stops drawing it (no duplicate).
+// On the first commit the banner is frozen into scrollback with the workspace
+// path, and the live view stops drawing it (no duplicate).
 func TestTakeWelcomeBannerFreezesAndClears(t *testing.T) {
-	m := &model{env: env{Width: 80}, conv: chat.NewModel(80), welcomePending: true}
-	m.env.CurrentModel = &llm.CurrentModelInfo{ModelID: "claude-opus-4-8"}
+	m := &model{env: env{Width: 80, CWD: "/workspace/genai-io/san"}, conv: chat.NewModel(80), welcomePending: true}
 
 	banner := m.takeWelcomeBanner()
-	if !strings.Contains(banner, "claude-opus-4-8") {
-		t.Fatalf("frozen banner = %q, want it to mention the selected model", banner)
+	if !strings.Contains(banner, "/workspace/genai-io/san") {
+		t.Fatalf("frozen banner = %q, want it to mention the workspace path", banner)
 	}
 	if m.welcomePending {
 		t.Fatal("welcomePending should be cleared once the banner is frozen")
