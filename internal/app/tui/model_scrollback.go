@@ -797,8 +797,10 @@ func (m *model) takeWelcomeBanner() string {
 // (takeWelcomeBanner) so the two always read identically.
 func (m model) welcomeBannerText() string {
 	return welcomeBanner(welcomeInfo{
-		Model: m.env.GetModelDisplayName(),
-		CWD:   m.env.CWD,
+		Version: m.env.Version,
+		Model:   chat.ModelStatusLabel(m.env.GetModelDisplayName(), m.env.EffectiveThinkingEffort()),
+		CWD:     m.env.CWD,
+		Width:   m.env.Width,
 	})
 }
 
