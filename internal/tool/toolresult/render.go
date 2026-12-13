@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 // FileChangeDetails describes an applied Edit or Write for UI rendering.
@@ -86,6 +88,7 @@ type ToolResult struct {
 	Error        string           // Error message if failed
 	Metadata     ResultMetadata   // Result metadata
 	Lines        []ContentLine    // Formatted content lines (optional)
+	Images       []ai.Image       // Multimodal image blocks attached to the result (optional)
 	SkillInfo    *SkillResultInfo // Skill-specific info (for Skill tool)
 	HookResponse any              // Structured response for PostToolUse hooks (CC-compatible)
 	Details      any              // Structured result data for UI rendering

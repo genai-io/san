@@ -2,7 +2,9 @@ package filecache
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -81,6 +83,15 @@ func readFileForRestore(filePath string) (content string, lines int, tokens int)
 
 	info, err := file.Stat()
 	if err != nil || info.IsDir() {
+		return "", 0, 0
+	}
+
+	// Skip binary files (e.g. images) so raw bytes are never restored as text.
+	header := make([]byte, 512)
+	if n, _ := file.Read(header); n > 0 && bytes.IndexByte(header[:n], 0) >= 0 {
+		return "", 0, 0
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", 0, 0
 	}
 
