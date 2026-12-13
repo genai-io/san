@@ -317,31 +317,31 @@ func (a AutoPilotSettings) Equal(b AutoPilotSettings) bool {
 		a.Steers.TurnEnd == b.Steers.TurnEnd
 }
 
-// AutoSkillSettings configures skill self-learning, triggered by the model
-// through the ReviewSkill tool. Memory is separate: see Data.AutoMemory.
+// AutoSkillSettings configures background Auto Skill review. Memory is separate:
+// see Data.AutoMemory.
 type AutoSkillSettings struct {
 	Skills AutoSkillPermissions `json:"skills" yaml:"skills"`
 
 	// Strategy, when non-empty, replaces the built-in learning strategy in the
-	// reviewer prompt (edited via the /evolve Strategy entry). Empty ⇒ built-in.
+	// reviewer prompt (edited via /reflect). Empty ⇒ built-in.
 	Strategy string `json:"strategy,omitempty" yaml:"strategy,omitempty"`
 }
 
-// AutoSkillPermissions controls skill-evolving. Triggering is model-decided (the
-// ReviewSkill tool); these fields only bound what a triggered review may do. The
-// review is scoped by skill use: a turn that used a skill weighs UPDATE /
-// DELETE of that skill, a skill-free turn weighs CREATE.
+// AutoSkillPermissions bounds what a background Auto Skill review may do when
+// Data.SkillUpdate is enabled. The review is scoped by skill use: a turn that
+// used a skill weighs UPDATE / DELETE of that skill, while a skill-free turn
+// with tool work weighs CREATE.
 //
-// There is no separate on/off toggle: skill-evolving is Active when at least
-// one action is allowed. Action gates are encoded as Deny* booleans so the
-// zero value is "allow" — the Go idiom of "zero value should be a sensible
-// default" — and an omitted field gets the permissive default. (The JSON
-// codecs below still read/write an explicit `enabled` marker for
+// There is no separate on/off toggle inside AutoSkillPermissions: it is Active
+// when at least one action is allowed. Action gates are encoded as Deny*
+// booleans so the zero value is "allow" — the Go idiom of "zero value should be
+// a sensible default" — and an omitted field gets the permissive default. (The
+// JSON codecs below still read/write an explicit `enabled` marker for
 // compatibility with the pre-permission schema.)
 type AutoSkillPermissions struct {
 	// DenyCreate / DenyUpdate / DenyDelete gate the corresponding action on
 	// agent-created skills. Zero ⇒ allowed; set to true to disable that action.
-	// They bound what a model-triggered review may do to the skill set.
+	// They bound what an Auto Skill review may do to the skill set.
 	DenyCreate bool `json:"denyCreate,omitempty"`
 	DenyUpdate bool `json:"denyUpdate,omitempty"`
 	DenyDelete bool `json:"denyDelete,omitempty"`
