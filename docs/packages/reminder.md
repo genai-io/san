@@ -13,7 +13,7 @@ Hosts use `reminder.NewQueue()` to create a `*reminder.Queue` for a conversation
 - [`internal/runtime/reminder/input.go`](../../internal/runtime/reminder/input.go) owns conversation preparation, reset and restore. `PrepareInput` renders initial provider context, appends pending blocks and drains the queue. `Prepared()` means prepared, not delivered: the input queue retains the prepared message if delivery is rejected.
 - `/clear` resets preparation. After resume or automatic compaction, active context seeds deduplication so the next input sends only missing or changed provider snapshots. See [Compaction and resume](../concepts/context-management.md#compaction-and-resume).
 
-Provider context includes the volatile environment (`date`, `cwd`), the skills directory, user and project instructions, and selected memory recall. `memory-auto` remains a source ID for older sessions; current `MEMORY.md` previews use [Auto Memory Asides](../concepts/auto-memory.md#index-preview).
+Provider context includes `date`/`cwd`, the skills directory, user and project instructions, and selected memory recall. `memory-auto` remains a source ID for older sessions; current `MEMORY.md` previews use [Auto Memory Asides](../concepts/auto-memory.md#index-preview).
 
 ## Shared message format
 

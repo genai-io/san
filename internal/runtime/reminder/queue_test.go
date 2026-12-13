@@ -319,7 +319,7 @@ func TestFormatEnvironment(t *testing.T) {
 		t.Fatalf("empty fields should render empty, got %q", got)
 	}
 	got := FormatEnvironment("/tmp/work", "2026-12-13")
-	want := "<environment>\ndate: 2026-12-13\ncwd: /tmp/work\n</environment>"
+	want := "date: 2026-12-13\ncwd: /tmp/work"
 	if got != want {
 		t.Fatalf("FormatEnvironment = %q, want %q", got, want)
 	}

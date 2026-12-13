@@ -73,8 +73,8 @@ func TestBuildAgentParamsLiveReviewWorkspace(t *testing.T) {
 			t.Fatal("workspace switch must not mutate the cached system prompt")
 		}
 		prepared := m.attachPendingReminders(core.UserMessage("check", nil)).Text()
-		if !strings.Contains(prepared, `source="environment"`) || !strings.Contains(prepared, "cwd: "+cwd+"\n") {
-			t.Fatalf("workspace switch must deliver cwd via environment reminder, got %q", prepared)
+		if !strings.Contains(prepared, `source="environment"`) || !strings.Contains(prepared, "cwd: "+cwd+"\n") || strings.Contains(prepared, "<environment>") {
+			t.Fatalf("workspace switch must deliver bare cwd via environment reminder, got %q", prepared)
 		}
 	}
 	check(gitCwd, true)

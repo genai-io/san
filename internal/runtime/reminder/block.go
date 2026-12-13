@@ -61,8 +61,10 @@ func Today() string {
 	return time.Now().Format("2006-01-02")
 }
 
-// FormatEnvironment renders volatile execution context (date and cwd) for
-// ProviderEnvironment reminders. Returns "" when both fields are empty.
+// FormatEnvironment renders volatile execution context (date and cwd) as plain
+// key-value lines for ProviderEnvironment reminders. Keeping it bare avoids
+// duplicating the system prompt's <environment> tag. Returns "" when both
+// fields are empty.
 func FormatEnvironment(cwd, date string) string {
 	var lines []string
 	if date != "" {
@@ -71,10 +73,7 @@ func FormatEnvironment(cwd, date string) string {
 	if cwd != "" {
 		lines = append(lines, "cwd: "+cwd)
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return "<environment>\n" + strings.Join(lines, "\n") + "\n</environment>"
+	return strings.Join(lines, "\n")
 }
 
 // Wrap returns body wrapped in <system-reminder>...</system-reminder>. Empty
