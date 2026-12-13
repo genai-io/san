@@ -17,8 +17,8 @@ import (
 const maxCachedTermImages = 64
 
 type termImageKey struct {
-	digest    [32]byte
-	availCols int
+	digest  [32]byte
+	maxCols int
 }
 
 // termImageCache transmits Kitty virtual placements once via tea.Raw and caches
@@ -73,7 +73,7 @@ func (c *termImageCache) allocIDLocked() uint32 {
 	return id
 }
 
-func termImageAvailCols(termWidth int) int {
+func inlineImageMaxCols(termWidth int) int {
 	if termWidth <= 4 {
 		return 0
 	}
@@ -81,14 +81,14 @@ func termImageAvailCols(termWidth int) int {
 	return min(chat.MaxInlineImageCols, termWidth-4)
 }
 
-func makeTermImageKey(img ai.Image, availCols int) termImageKey {
+func termImageCacheKey(img ai.Image, maxCols int) termImageKey {
 	h := sha256.New()
 	h.Write([]byte(img.MediaType))
 	h.Write([]byte{0})
 	h.Write([]byte(img.Data))
 	var sum [32]byte
 	h.Sum(sum[:0])
-	return termImageKey{digest: sum, availCols: availCols}
+	return termImageKey{digest: sum, maxCols: maxCols}
 }
 
 // Prepare ensures img has been transmitted for termWidth, returning a tea.Raw
@@ -97,11 +97,11 @@ func (c *termImageCache) Prepare(img ai.Image, termWidth int) (tea.Cmd, bool) {
 	if !c.Enabled() || img.Data == "" {
 		return nil, false
 	}
-	availCols := termImageAvailCols(termWidth)
-	if availCols <= 0 {
+	maxCols := inlineImageMaxCols(termWidth)
+	if maxCols <= 0 {
 		return nil, false
 	}
-	key := makeTermImageKey(img, availCols)
+	key := termImageCacheKey(img, maxCols)
 
 	c.mu.Lock()
 	if _, ok := c.entries[key]; ok {
@@ -111,7 +111,7 @@ func (c *termImageCache) Prepare(img ai.Image, termWidth int) (tea.Cmd, bool) {
 	id := c.allocIDLocked()
 	c.mu.Unlock()
 
-	transmit, grid, _, _, ok := chat.EncodeKittyInlineImage(img, id, availCols, chat.MaxInlineImageRows)
+	transmit, grid, _, _, ok := chat.EncodeKittyInlineImage(img, id, maxCols, chat.MaxInlineImageRows)
 	if !ok {
 		return nil, false
 	}
@@ -122,12 +122,13 @@ func (c *termImageCache) Prepare(img ai.Image, termWidth int) (tea.Cmd, bool) {
 		return nil, true
 	}
 	if len(c.order) >= maxCachedTermImages {
-		evict := c.order[0]
-		c.order = c.order[1:]
-		delete(c.entries, evict)
+		delete(c.entries, c.order[0])
+		copy(c.order, c.order[1:])
+		c.order[len(c.order)-1] = key
+	} else {
+		c.order = append(c.order, key)
 	}
 	c.entries[key] = grid
-	c.order = append(c.order, key)
 	c.mu.Unlock()
 
 	return tea.Raw(transmit), true
@@ -138,11 +139,11 @@ func (c *termImageCache) Lookup(img ai.Image, termWidth int) string {
 	if !c.Enabled() || img.Data == "" {
 		return ""
 	}
-	availCols := termImageAvailCols(termWidth)
-	if availCols <= 0 {
+	maxCols := inlineImageMaxCols(termWidth)
+	if maxCols <= 0 {
 		return ""
 	}
-	key := makeTermImageKey(img, availCols)
+	key := termImageCacheKey(img, maxCols)
 	c.mu.Lock()
 	grid := c.entries[key]
 	c.mu.Unlock()
