@@ -32,6 +32,7 @@ var (
 // cliOpts holds all CLI flag values in one place.
 var cliOpts struct {
 	print  string // -p/--print: non-interactive print mode
+	output string // --output: text or json (with --print)
 	cont   bool   // --continue
 	resume bool   // --resume
 
@@ -46,6 +47,7 @@ func init() {
 
 	// Register flags
 	rootCmd.Flags().StringVarP(&cliOpts.print, "print", "p", "", "Non-interactive print mode with prompt")
+	rootCmd.Flags().StringVar(&cliOpts.output, "output", "text", "Output format for --print mode: text or json")
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
@@ -78,8 +80,9 @@ var rootCmd = &cobra.Command{
 Bring your model, tools, skills, plugins, MCP servers, and subagents.
 
 Non-interactive mode:
-  san -p "your prompt"     Print response and exit
-  echo "msg" | san -p ""   Pipe stdin in print mode`,
+  san -p "your prompt"               Print response and exit
+  san -p "your prompt" --output json Stream JSONL events and exit
+  echo "msg" | san -p ""             Pipe stdin in print mode`,
 	Args: cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		printPrompt := cliOpts.print
@@ -93,6 +96,15 @@ Non-interactive mode:
 		}
 		if cmd.Flags().Changed("print") && strings.TrimSpace(printPrompt) == "" {
 			fmt.Fprintln(os.Stderr, "Error: --print requires a prompt or non-empty stdin")
+			os.Exit(1)
+		}
+		outFormat, err := cli.ParsePrintFormat(cliOpts.output)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		if printPrompt == "" && outFormat != cli.PrintFormatText {
+			fmt.Fprintf(os.Stderr, "Error: --output %q is only supported with --print\n", cliOpts.output)
 			os.Exit(1)
 		}
 
@@ -114,7 +126,7 @@ Non-interactive mode:
 			ResumeID:  resumeID,
 			Version:   version,
 		}
-		if err := run(printPrompt, opts); err != nil {
+		if err := run(printPrompt, outFormat, opts); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -127,7 +139,7 @@ func warnShellFallback() {
 	}
 }
 
-func run(printPrompt string, opts setting.RunOptions) error {
+func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions) error {
 	warnShellFallback()
 	if opts.Persona != "" {
 		cwd, _ := os.Getwd()
@@ -137,7 +149,7 @@ func run(printPrompt string, opts setting.RunOptions) error {
 		}
 	}
 	if printPrompt != "" {
-		return cli.Print(printPrompt, opts.Persona)
+		return cli.Print(printPrompt, opts.Persona, outFormat)
 	}
 	return tui.Run(opts)
 }
@@ -222,8 +234,9 @@ Usage:
   san [command]              Run a command
 
 Print Mode (non-interactive):
-  san -p "your prompt"       Print response and exit
-  echo "data" | san -p ""    Use piped stdin as the prompt
+  san -p "your prompt"               Print response and exit
+  san -p "your prompt" --output json Stream JSONL events and exit
+  echo "data" | san -p ""            Use piped stdin as the prompt
 
 Interactive Mode:
   san                        Start chat

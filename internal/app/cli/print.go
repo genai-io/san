@@ -18,7 +18,11 @@ import (
 )
 
 // Print streams one response and shuts down tasks started by the turn.
-func Print(userMessage, personaName string) (err error) {
+func Print(userMessage, personaName string, format PrintFormat) (err error) {
+	outFormat, err := ParsePrintFormat(string(format))
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if stopErr := task.Default().Shutdown(); stopErr != nil {
 			err = errors.Join(err, stopErr)
@@ -51,6 +55,9 @@ func Print(userMessage, personaName string) (err error) {
 		}
 	}
 	params.Provider, params.ModelID = llmProvider, modelID
+	if outFormat == PrintFormatJSON {
+		return runPrintJSON(ctx, params, core.UserMessage(userMessage, nil), os.Stdout)
+	}
 	res, err := runRecordedPrint(ctx, params, core.UserMessage(userMessage, nil), func(text string) { fmt.Print(text) })
 	if err != nil {
 		return err

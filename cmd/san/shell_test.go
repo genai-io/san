@@ -32,6 +32,8 @@ func TestShellWarningDispatch(t *testing.T) {
 	}{
 		{"agent run", "--prompt is required", 0},
 		{"--print=", "--print requires a prompt", 0},
+		{"--output=json", "only supported with --print", 0},
+		{"--print=test --output=xml", "unsupported --output format", 0},
 		{"agent run --prompt test", "", 1},
 		{"--print=test", "", 1},
 		{"acp", "", 1},
