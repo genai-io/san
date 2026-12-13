@@ -91,7 +91,6 @@ func TestBuiltinToolsAllRegistered(t *testing.T) {
 		tool.ToolRead, tool.ToolWebFetch, tool.ToolWebSearch,
 		tool.ToolEdit, tool.ToolWrite, tool.ToolAskUserQuestion,
 		tool.ToolSkill, tool.ToolAgent, tool.ToolAgentStop, tool.ToolSendMessage,
-		tool.ToolTaskCreate, tool.ToolTaskGet, tool.ToolTaskUpdate,
 		tool.ToolCron,
 	} {
 		if _, ok := findSchema(schemas, name); !ok {

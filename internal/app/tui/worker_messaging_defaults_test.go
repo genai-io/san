@@ -6,6 +6,7 @@ import (
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -27,5 +28,29 @@ func TestOrdinaryMainRuntimeOffersWorkerMessaging(t *testing.T) {
 		if offered == explicitlyDisabled {
 			t.Fatalf("ordinary main session SendMessage offered=%v, explicit disable=%v", offered, explicitlyDisabled)
 		}
+	}
+}
+
+func TestMainRuntimePrunesUnavailableSkillAndSendMessage(t *testing.T) {
+	group.Release()
+
+	// Without enabled skills, Skill is pruned.
+	m := &model{features: appFeatures{Setting: setting.New(setting.NewData()), Skill: skill.NewRegistry()}}
+	if !m.disabledTools()[tool.ToolSkill] {
+		t.Fatal("Skill should be pruned when no skills are enabled")
+	}
+
+	// Enabling a skill exposes Skill again.
+	m.features.Skill = skill.NewRegistryForTest(map[string]*skill.Skill{"demo": {Name: "demo", State: skill.StateEnable}}, nil, nil)
+	if m.disabledTools()[tool.ToolSkill] {
+		t.Fatal("Skill should be available when at least one skill is enabled")
+	}
+
+	// Disabling Agent also prunes SendMessage outside a group.
+	data := setting.NewData()
+	data.DisabledTools = map[string]bool{tool.ToolAgent: true}
+	m.features.Setting = setting.New(data)
+	if !m.disabledTools()[tool.ToolSendMessage] {
+		t.Fatal("SendMessage should be pruned when Agent is disabled outside a group")
 	}
 }

@@ -103,6 +103,10 @@ func (m *model) applyPersonaAgents() {
 // prompt-shaping input added here reaches the inspector for free, where a
 // second hand-written literal would silently under-report.
 func (m *model) promptParams() agentruntime.BuildParams {
+	var mcpTools []core.Tool
+	if m.features.MCP != nil {
+		mcpTools = mcp.AsCoreTools(m.features.MCP.ToolSchemas(), m.features.MCP)
+	}
 	return agentruntime.BuildParams{
 		CWD:     m.env.CWD,
 		Persona: m.personaPrompt(),
@@ -113,7 +117,7 @@ func (m *model) promptParams() agentruntime.BuildParams {
 			return m.features.Subagent.AgentCatalog()
 		},
 		DisabledTools: m.disabledTools(),
-		MCPTools:      mcp.AsCoreTools(m.features.MCP.ToolSchemas(), m.features.MCP),
+		MCPTools:      mcpTools,
 
 		// Inject the ReviewSkill trigger tool (tailored to the enabled capabilities)
 		// so the model can queue its own self-learning reviews.
@@ -344,10 +348,20 @@ func firstValidDuration(vals ...string) time.Duration {
 // Agent lifecycle (delegates to services.Agent)
 // ============================================================
 
-// disabledTools respects configured worker-messaging disables. Group sessions
-// additionally hold SendMessage on so their members remain reachable.
+// disabledTools computes the effective disabled tool set for the main agent.
+// It prunes Skill when no skills are active and SendMessage when Agent is off
+// (unless the session is in a group, which holds SendMessage on).
 func (m *model) disabledTools() map[string]bool {
 	disabled := maps.Clone(m.features.Setting.DisabledTools())
+	if disabled == nil {
+		disabled = make(map[string]bool)
+	}
+	if m.features.Skill == nil || len(m.features.Skill.ListEnabled()) == 0 {
+		disabled[tool.ToolSkill] = true
+	}
+	if disabled[tool.ToolAgent] {
+		disabled[tool.ToolSendMessage] = true
+	}
 	for name := range toolsHeldOn() {
 		delete(disabled, name)
 	}
@@ -703,13 +717,15 @@ func (m *model) ReconfigureAgentTool() {
 
 	adapter := subagent.NewExecutorAdapter(executor)
 	type executorSetter interface{ SetExecutor(tool.AgentExecutor) }
-	for _, name := range []string{tool.ToolAgent, tool.ToolSendMessage} {
-		t, ok := m.features.Tool.Get(name)
-		if !ok {
-			continue
-		}
-		if setter, ok := t.(executorSetter); ok {
-			setter.SetExecutor(adapter)
+	if m.features.Tool != nil {
+		for _, name := range []string{tool.ToolAgent, tool.ToolSendMessage} {
+			t, ok := m.features.Tool.Get(name)
+			if !ok {
+				continue
+			}
+			if setter, ok := t.(executorSetter); ok {
+				setter.SetExecutor(adapter)
+			}
 		}
 	}
 	if m.features.Flow != nil {

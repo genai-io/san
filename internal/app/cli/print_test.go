@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/persona"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 )
 
@@ -38,6 +39,10 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, schema := range params.Schemas() {
+			switch schema.Name {
+			case tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent, tool.ToolSendMessage:
+				t.Fatalf("headless print exposed unavailable tool %s", schema.Name)
+			}
 			if schema.Name == "Read" || (name != "" && schema.Name == "Edit") {
 				t.Errorf("persona %q still offers disabled %s", name, schema.Name)
 			}

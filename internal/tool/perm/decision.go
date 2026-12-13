@@ -71,9 +71,6 @@ var readOnlyTools = map[string]bool{
 
 var safeTools = func() map[string]bool {
 	m := map[string]bool{
-		"TaskCreate":      true,
-		"TaskGet":         true,
-		"TaskUpdate":      true,
 		"AskUserQuestion": true,
 		// ReviewSkill only requests an Auto Skill review; it does not edit skills.
 		"ReviewSkill": true,

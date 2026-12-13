@@ -77,7 +77,6 @@ type RenderContext struct {
 	AgentColors     map[string]string
 	MemberColors    map[string]int // group member → palette slot, fixed for the session
 	TaskActivity    map[int][]string
-	TaskOwnerMap    map[string]string
 	ManagedAgents   []AgentView
 
 	// ── Modal interlock — suppress chrome under a tool prompt ───
@@ -411,7 +410,6 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		AgentColors:        p.AgentColors,
 		MemberColors:       p.MemberColors,
 		SpinnerView:        p.SpinnerView,
-		TaskOwnerMap:       p.TaskOwnerMap,
 		MDRenderer:         p.MDRenderer,
 		Width:              p.Width,
 		Interactive:        p.Interactive,

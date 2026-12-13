@@ -400,12 +400,6 @@ func sanitizePresetName(name string) string {
 // default here.
 var defaultDisabledTools = map[string]bool{
 	"Cron": true,
-	// Task tracker: the plan panel and its tools ship off by default. The
-	// workflow guidance lives in the tools' own schemas, so re-enabling them
-	// from the /tool panel brings the guidance back with them.
-	"TaskCreate": true,
-	"TaskGet":    true,
-	"TaskUpdate": true,
 	// Stopping a background agent is uncommon and destructive. It remains
 	// available through /tool when a user wants the model to manage workers.
 	"AgentStop": true,

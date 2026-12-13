@@ -281,7 +281,11 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			if !h.forms {
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
-		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Skill", "Agent", "TaskCreate", "TaskGet", "TaskUpdate":
+		case "Skill":
+			if skills == nil || len(skills.ListEnabled()) == 0 {
+				s.runtimeBuildParams.DisabledTools[schema.Name] = true
+			}
+		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Agent":
 		default:
 			s.runtimeBuildParams.DisabledTools[schema.Name] = true
 		}
