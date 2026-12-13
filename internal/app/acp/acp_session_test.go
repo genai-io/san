@@ -27,7 +27,7 @@ func TestACPMemoryLanguageReachesMain(t *testing.T) {
 				t.Fatalf("response=%+v err=%v", response, err)
 			}
 			messages := f.host.sessions[id].runtime.Messages()
-			if driver.Calls() != 1 || len(messages) != 2 || messages[0].Text() != input || messages[1].Text() != "main response" {
+			if driver.Calls() != 1 || len(messages) != 2 || len(messages[0].Content) == 0 || messages[0].Content[0].Text != input || messages[1].Text() != "main response" {
 				t.Fatalf("main calls=%d messages=%+v", driver.Calls(), messages)
 			}
 		})

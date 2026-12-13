@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/autopilot/judge"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
@@ -29,6 +30,7 @@ func TestBuildAgentParamsLiveReviewWorkspace(t *testing.T) {
 	m.env.SessionPermissions.SetMode(setting.ModeAutoPilot)
 	provider := &autopilotStubProvider{content: `{"decision":"escalate","reason":"test"}`}
 	m.env.LLMProvider = provider
+	m.wireReminderProviders()
 	params, err := m.buildAgentParams()
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +39,10 @@ func TestBuildAgentParamsLiveReviewWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	sys := m.features.Agent.System()
-	stable, _, _ := strings.Cut(sys.Prompt(), "<environment>")
+	initialPrompt := sys.Prompt()
+	if strings.Contains(initialPrompt, "cwd:") || strings.Contains(initialPrompt, "date:") {
+		t.Fatalf("main system prompt must not embed volatile cwd/date: %s", initialPrompt)
+	}
 	owner := m.features.Session
 	before := m.autopilot.Load().judge
 	check := func(cwd string, underGit bool) {
@@ -64,21 +69,13 @@ func TestBuildAgentParamsLiveReviewWorkspace(t *testing.T) {
 		if params.CWDFunc() != cwd {
 			t.Fatal("tools and judge disagree")
 		}
-		prefix, environment, found := strings.Cut(sys.Prompt(), "<environment>")
-		if !found || prefix != stable || !strings.Contains(environment, "cwd: "+cwd+"\n") {
-			t.Fatal("workspace switch must update only the environment section")
+		if sys.Prompt() != initialPrompt {
+			t.Fatal("workspace switch must not mutate the cached system prompt")
 		}
-		body, _, closed := strings.Cut(environment, "</environment>")
-		if !closed {
-			t.Fatal("environment section is not closed")
+		prepared := m.attachPendingReminders(core.UserMessage("check", nil)).Text()
+		if !strings.Contains(prepared, `source="environment"`) || !strings.Contains(prepared, "cwd: "+cwd+"\n") {
+			t.Fatalf("workspace switch must deliver cwd via environment reminder, got %q", prepared)
 		}
-		projection := owner.Snapshot()
-		for _, section := range projection.Instructions() {
-			if section.Name == "environment" && section.Content == "<environment>"+body+"</environment>" {
-				return
-			}
-		}
-		t.Fatal("workspace switch must record the effective environment")
 	}
 	check(gitCwd, true)
 	m.changeCwd(plainCwd)

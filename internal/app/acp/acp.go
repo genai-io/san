@@ -227,6 +227,9 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			log.Logger().Warn("task tracker storage unavailable", zap.Error(err))
 		}
 	}
+	s.reminders.Register(reminder.ProviderEnvironment, func() string {
+		return reminder.FormatEnvironment(s.runtimeBuildParams.CWD, reminder.Today())
+	})
 	s.reminders.Register(reminder.ProviderSkillsDirectory, skills.PromptSection)
 	if err := s.nativeSession.Validate(); err != nil {
 		_ = servers.Close()

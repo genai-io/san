@@ -518,6 +518,9 @@ func (m *model) sendPendingMessagesSince(startedAt time.Time) tea.Cmd {
 // channel to deliver session/project context (skills, memory, one-time notices)
 // without invalidating the system-prompt cache prefix.
 func (m *model) attachPendingReminders(msg core.Message) core.Message {
+	// Refresh volatile environment (date, cwd) before draining so midnight
+	// rollovers reach the next turn without invalidating the system prompt.
+	m.features.Reminder.RequeueProvider(reminder.ProviderEnvironment)
 	// Reminders (the roster among them) precede held member messages.
 	return m.attachWaitingMessages(m.features.Reminder.PrepareInput(msg))
 }
@@ -528,10 +531,16 @@ func (m *model) attachPendingReminders(msg core.Message) core.Message {
 // — that way settings reload and skill toggles surface in the next emission
 // without ever mutating the cached system prompt.
 func (m *model) wireReminderProviders() {
+	m.features.Reminder.Register(reminder.ProviderEnvironment, func() string {
+		return reminder.FormatEnvironment(m.env.CWD, reminder.Today())
+	})
 	// Skill.PromptSection already produces a self-introduced body
 	// ("Use the Skill tool to invoke these capabilities: ...") so it goes
 	// inside <system-reminder> verbatim, matching Claude Code's shape.
 	m.features.Reminder.Register(reminder.ProviderSkillsDirectory, func() string {
+		if m.features.Skill == nil {
+			return ""
+		}
 		return m.features.Skill.PromptSection()
 	})
 	m.features.Reminder.Register(reminder.ProviderMemoryUser, func() string {

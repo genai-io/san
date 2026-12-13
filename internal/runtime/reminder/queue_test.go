@@ -313,3 +313,60 @@ func TestPendingDoesNotDrain(t *testing.T) {
 		t.Errorf("Drain after Pending returned %d entries, want 1", len(got))
 	}
 }
+
+func TestFormatEnvironment(t *testing.T) {
+	if got := FormatEnvironment("", ""); got != "" {
+		t.Fatalf("empty fields should render empty, got %q", got)
+	}
+	got := FormatEnvironment("/tmp/work", "2026-12-13")
+	want := "<environment>\ndate: 2026-12-13\ncwd: /tmp/work\n</environment>"
+	if got != want {
+		t.Fatalf("FormatEnvironment = %q, want %q", got, want)
+	}
+}
+
+func TestRequeueProviderRefreshesOnlyNamedProvider(t *testing.T) {
+	s := NewQueue()
+	date, cwd := "2026-12-13", "/tmp/a"
+	otherCalls := 0
+	s.Register(ProviderEnvironment, func() string { return FormatEnvironment(cwd, date) })
+	s.Register(ProviderSkillsDirectory, func() string {
+		otherCalls++
+		return "skills"
+	})
+
+	// Before initial preparation, RequeueProvider is a no-op so PrepareInput
+	// preserves full provider registration order.
+	s.RequeueProvider(ProviderEnvironment)
+	if !s.Empty() {
+		t.Fatal("RequeueProvider should not queue before initial PrepareInput")
+	}
+
+	first := s.PrepareInput(core.UserMessage("first", nil)).Text()
+	if !strings.Contains(first, "date: 2026-12-13") || !strings.Contains(first, "cwd: /tmp/a") {
+		t.Fatalf("first turn missing environment: %q", first)
+	}
+	if otherCalls != 1 {
+		t.Fatalf("otherCalls = %d, want 1", otherCalls)
+	}
+
+	// Unchanged environment skips emission and does not re-run other providers.
+	s.RequeueProvider(ProviderEnvironment)
+	if got := s.PrepareInput(core.UserMessage("second", nil)).Text(); got != "second" {
+		t.Fatalf("unchanged environment should not re-emit, got %q", got)
+	}
+	if otherCalls != 1 {
+		t.Fatalf("RequeueProvider should not invoke other providers, otherCalls=%d", otherCalls)
+	}
+
+	// Date rollover triggers re-emission of environment only.
+	date = "2026-12-14"
+	s.RequeueProvider(ProviderEnvironment)
+	third := s.PrepareInput(core.UserMessage("third", nil)).Text()
+	if !strings.Contains(third, `source="environment"`) || !strings.Contains(third, "date: 2026-12-14") {
+		t.Fatalf("date rollover should re-emit environment, got %q", third)
+	}
+	if strings.Contains(third, `source="skills-directory"`) || otherCalls != 1 {
+		t.Fatalf("unexpected skills re-emission on environment refresh: %q (otherCalls=%d)", third, otherCalls)
+	}
+}

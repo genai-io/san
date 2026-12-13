@@ -13,7 +13,7 @@ const (
 	SlotIdentity    Slot = iota // who you are (replaceable per persona / subagent charter)
 	SlotBehavior                // how you communicate and work (style + engineering)
 	SlotRules                   // safety contract + tool / task / git protocols
-	SlotEnvironment             // cwd, date, platform, shell
+	SlotEnvironment             // platform, shell (plus cwd/date for short-lived subagents)
 )
 
 // Source labels where a section originated, for debugging and provenance.

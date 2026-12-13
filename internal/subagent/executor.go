@@ -631,7 +631,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	// pattern as the main agent.
 	sys := system.Build(core.ScopeSubagent,
 		system.WithSubagentIdentity(brief),
-		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Shell: proc.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Date: time.Now().Format("2006-01-02"), Shell: proc.DefaultShellName()}),
 	)
 	run.system = sys
 	var ag core.Agent

@@ -15,10 +15,10 @@ San keeps the start of each request unchanged when it can, so the provider can r
 | Request field | What goes in it |
 |---|---|
 | `tools` | Schemas for the tools San advertises, including enabled MCP tools. |
-| `system` | **Agent instructions** first: identity, behavior, and San's rules. Then the **execution environment**: working directory, date, platform, and shell. A Persona can add guidance but cannot remove San's base rules. |
-| `messages` | User input, assistant replies, tool results, and reminders such as project instructions, skill descriptions, or recalled note previews. |
+| `system` | **Agent instructions** first: identity, behavior, and San's rules. Then the **static execution environment**: platform and shell. A Persona can add guidance but cannot remove San's base rules. |
+| `messages` | User input, assistant replies, tool results, and reminders such as the volatile environment (`date`, `cwd`), project instructions, skill descriptions, or recalled note previews. |
 
-A working directory change updates the environment without rewriting the agent instructions. Check the live Git branch and working tree on demand rather than freezing them in the prompt. The environment doesn't yet have a separate cache entry: sdk-go serializes the Anthropic system prompt as one block. Anthropic caches prefixes in `tools → system → messages` order. Changing a tool schema can invalidate the rest of the prefix; changing the environment can invalidate the system block. A cache breakpoint after the agent instructions needs SDK support. Use `cache_read` to verify reuse.
+Volatile environment fields (`date`, `cwd`) travel as `reminder.ProviderEnvironment` blocks on user messages rather than in the main system prompt, so a working directory change or midnight rollover never invalidates the cached system prefix. Check the live Git branch and working tree on demand rather than freezing them in the prompt. Short-lived subagents still carry `cwd` and `date` in their own system prompt because they do not use `reminder.Queue`. Anthropic caches prefixes in `tools → system → messages` order: changing a tool schema can invalidate the rest of the prefix. Use `cache_read` to verify reuse.
 
 ## Reminders and hot reload
 

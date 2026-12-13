@@ -5,9 +5,7 @@
 package tui
 
 import (
-	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/hook"
-	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/persona"
 )
 
@@ -20,12 +18,10 @@ func (m *model) changeCwd(newCwd string) {
 	m.env.IsGit = m.features.Setting.IsGitRepo(newCwd)
 	// Publish only after both facts are resolved. The running agent's tools
 	// and reviewer must see the new workspace without waiting for a rebuild.
+	// The volatile cwd reaches the model through reminder.ProviderEnvironment
+	// when ReloadProjectContext requeues system reminders, leaving the cached
+	// system prompt untouched.
 	m.refreshAutopilotSnapshot()
-	if m.features.Agent != nil {
-		if sys := m.features.Agent.System(); sys != nil {
-			sys.Use(system.EnvironmentSection(system.Environment{Cwd: newCwd, Shell: proc.DefaultShellName()}), "cwd_changed")
-		}
-	}
 	m.userInput.HandleCwdChange(newCwd)
 	m.env.ClearCachedInstructions()
 	m.refreshMemoryContext(newCwd, "cwd_changed")

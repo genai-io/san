@@ -125,7 +125,7 @@ type BuildParams struct {
 func (p BuildParams) System() core.System {
 	return system.Build(core.ScopeMain,
 		system.WithPersona(p.Persona),
-		system.WithEnvironment(system.Environment{Cwd: p.CWD, Shell: proc.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{Shell: proc.DefaultShellName()}),
 	)
 }
 
@@ -347,6 +347,12 @@ func (p BuildParams) MemoryRecaller() Recaller {
 	return r
 }
 
+// environmentReminder formats volatile execution context (date, cwd) for
+// headless runs and post-compaction restoration.
+func environmentReminder(cwd string) string {
+	return reminder.WrapWithSource(reminder.FormatEnvironment(cwd, reminder.Today()), reminder.ProviderEnvironment)
+}
+
 // instructionReminders reads the same user and project instructions as the TUI.
 func instructionReminders(cwd string) []string {
 	user, project := system.FormatInstructions(system.LoadMemoryFiles(cwd))
@@ -357,10 +363,11 @@ func instructionReminders(cwd string) []string {
 }
 
 // postCompactReminders is what an automatic compaction re-attaches: the
-// instructions, and the files most recently read or edited when files is set —
-// as many as fit in a quarter of a known budget, so compaction still shrinks.
+// current environment, instructions, and the files most recently read or edited
+// when files is set — as many as fit in a quarter of a known budget, so
+// compaction still shrinks.
 func postCompactReminders(cwd string, files *filecache.Cache, budget int) []string {
-	reminders := instructionReminders(cwd)
+	reminders := append([]string{environmentReminder(cwd)}, instructionReminders(cwd)...)
 	if files == nil {
 		return reminders
 	}

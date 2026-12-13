@@ -161,7 +161,7 @@ func (r *preparedRun) finishCwdHandoff(ctx context.Context, id string, canceled 
 	r.cwd = r.batchCwd
 	r.cwdMu.Unlock()
 	if r.system != nil {
-		r.system.Use(system.EnvironmentSection(system.Environment{Cwd: r.batchCwd, Shell: proc.DefaultShellName()}), "subagent:cwd")
+		r.system.Use(system.EnvironmentSection(system.Environment{Cwd: r.batchCwd, Date: time.Now().Format("2006-01-02"), Shell: proc.DefaultShellName()}), "subagent:cwd")
 	}
 	r.batchCwd = ""
 }
