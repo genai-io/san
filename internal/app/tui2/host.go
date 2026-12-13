@@ -1,0 +1,554 @@
+package tui2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/genai-io/san/internal/app/ext"
+	"github.com/genai-io/san/internal/app/tui2/chat"
+	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/infra/filecache"
+	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/mcp"
+	"github.com/genai-io/san/internal/persona"
+	"github.com/genai-io/san/internal/plugin"
+	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/runtime/reminder"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/skill"
+	"github.com/genai-io/san/internal/subagent"
+	"github.com/genai-io/san/internal/task"
+	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/fs"
+	_ "github.com/genai-io/san/internal/tool/register"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
+)
+
+// Options configures the tui2 interactive Host.
+type Options struct {
+	Run      setting.RunOptions
+	Mode     tui.Mode
+	Terminal term.Terminal // nil uses term.NewTTY()
+}
+
+// Host is the single-owner interactive TUI host that wires San's runtime,
+// session, permissions, and commands onto tui.Engine.
+type Host struct {
+	engine   *tui.Engine
+	layout   *Layout
+	runOpts  setting.RunOptions
+	cwd      string
+	mode     setting.OperationMode
+	thinking chat.ThinkingMode
+	expanded bool
+	showBar  bool
+
+	// Feature handles
+	settings     *setting.Settings
+	sessionPerms *setting.SessionPermissions
+	llmConn      *llm.Conn
+	store        *llm.Store
+	sessions     *session.Store
+	session      *session.Session
+	runtime      *runtime.Runtime
+	tools        *tool.Registry
+	hooks        *hook.Engine
+	skills       *skill.Registry
+	subagents    *subagent.Registry
+	commands     *command.Registry
+	tasks        *task.RunSet
+	tracker      *todo.Store
+	mcp          *mcp.ServerSet
+	plugins      *plugin.Registry
+	personas     *persona.Registry
+	reminders    *reminder.Queue
+	fileCache    *filecache.Cache
+	fileViews    *fs.FileViews
+
+	// Active conversation state (UI goroutine owned)
+	provider        llm.Provider
+	currentModel    *llm.CurrentModelInfo
+	thinkingEffort  string
+	contextTokens   int
+	cost            llm.CostTotal
+	streaming       bool
+	activeAssistant *chat.AssistantMessage
+	activeTools     map[string]*chat.ToolCall
+	allTools        []*chat.ToolCall
+	allAssistants   []*chat.AssistantMessage
+	activeOverlay   *tui.OverlayHandle
+	outboxCancel    context.CancelFunc
+	permCancel      context.CancelFunc
+	spinnerStop     chan struct{}
+	lastCtrlC       time.Time
+}
+
+// Run initializes San's services and runs the tui-go interactive Host.
+func Run(opts Options) (runErr error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if err := initServices(cwd); err != nil {
+		return err
+	}
+	defer func() {
+		if shutErr := task.Default().Shutdown(); shutErr != nil {
+			runErr = errors.Join(runErr, shutErr)
+		}
+	}()
+
+	host, err := NewHost(cwd, opts)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		runErr = errors.Join(runErr, host.Close())
+	}()
+
+	err = host.Run(context.Background())
+	if hint := formatExitHint(host.session); hint != "" {
+		fmt.Println()
+		fmt.Println(hint)
+		fmt.Println()
+	}
+	return err
+}
+
+func initServices(cwd string) error {
+	setting.Initialize(setting.Options{CWD: cwd})
+	llm.Initialize()
+
+	_ = plugin.Initialize(context.Background(), plugin.Options{CWD: cwd})
+	source := ext.Plugin{Registry: plugin.Default()}
+	skill.Initialize(skill.Options{CWD: cwd, PluginSkillPaths: source.SkillPaths})
+	persona.Initialize(cwd)
+	command.Initialize(command.Options{CWD: cwd, PluginCommandPaths: source.CommandPaths})
+	_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
+	_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
+
+	runtime.Initialize()
+	_ = task.Initialize(task.Options{})
+	cron.Initialize(cron.Options{
+		StoragePath: filepath.Join(confdir.Dir(cwd), "scheduled_tasks.json"),
+	})
+	_ = cron.Default().LoadDurable()
+	fs.SetEnvProvider(plugin.PluginEnv)
+	plugin.SetRootProvider(func() string { return runtime.Default().PluginRoot() })
+	return nil
+}
+
+// NewHost constructs a wired Host without starting the event loop (also used
+// directly in headless tests).
+func NewHost(cwd string, opts Options) (*Host, error) {
+	store, err := session.OpenStore(context.Background(), cwd)
+	if err != nil {
+		return nil, err
+	}
+	llmStore := llm.Default().Store()
+	if llmStore == nil {
+		llmStore, _ = llm.NewStoreForCwd(cwd)
+	}
+
+	tasks := task.Default()
+	settings := setting.Default()
+	h := &Host{
+		runOpts:      opts.Run,
+		cwd:          cwd,
+		mode:         setting.ModeNormal,
+		thinking:     chat.ThinkingCollapsed,
+		showBar:      true,
+		settings:     settings,
+		sessionPerms: setting.NewSessionPermissions(),
+		llmConn:      llm.Default(),
+		store:        llmStore,
+		sessions:     store,
+		runtime:      runtime.Default(),
+		tools:        tool.Default(),
+		hooks:        hook.DefaultEngine(),
+		skills:       skill.Default(),
+		subagents:    subagent.Default(),
+		commands:     command.Default(),
+		tasks:        tasks,
+		tracker:      todo.NewStoreWithTasks(tasks),
+		mcp:          mcp.Default(),
+		plugins:      plugin.Default(),
+		personas:     persona.Default(),
+		reminders:    reminder.NewQueue(),
+		fileCache:    filecache.New(),
+		fileViews:    fs.NewFileViews(),
+		activeTools:  make(map[string]*chat.ToolCall),
+	}
+	h.sessionPerms.AddWorkingDirectory(cwd)
+
+	// Resolve saved provider/model if available.
+	if llmStore != nil {
+		if resolved, ok := llm.ResolveProvider(context.Background(), llmStore); ok {
+			h.provider = resolved.Provider
+			h.currentModel = llmStore.CurrentModel()
+			if h.currentModel == nil && resolved.ModelID != "" {
+				pid, _, _ := strings.Cut(resolved.Provider.Name(), ":")
+				h.currentModel = &llm.CurrentModelInfo{
+					Provider:   llm.ProviderID(pid),
+					AuthMethod: resolved.AuthMethod,
+					ModelID:    resolved.ModelID,
+				}
+			}
+			if h.currentModel != nil {
+				h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, llmStore, h.currentModel, "")
+			}
+		}
+	}
+
+	welcome := chat.NewWelcome(opts.Run.Version, h.modelDisplayName(), cwd)
+	h.layout = newLayout(welcome, chat.ComposerOptions{
+		OnSubmit:    h.Submit,
+		OnInterrupt: h.Interrupt,
+		OnCycleMode: h.CycleOperationMode,
+		Completer:   h.completeCommand,
+	})
+
+	initialTheme := theme.DefaultDark()
+	if setting.LoadTheme() == "light" {
+		initialTheme = theme.DefaultLight()
+	}
+
+	h.engine = tui.New(tui.Options{
+		Terminal:   opts.Terminal,
+		Mode:       opts.Mode,
+		ExitOutput: tui.ExitDumpTranscript,
+		Theme:      initialTheme,
+		OnColorScheme: func(dark bool) {
+			if dark {
+				h.engine.SetTheme(theme.DefaultDark())
+			} else {
+				h.engine.SetTheme(theme.DefaultLight())
+			}
+			h.refreshStatus()
+		},
+		OnOpenURL: func(url string) {
+			_ = proc.OpenURL(url)
+		},
+	})
+	h.engine.SetRoot(h.layout.Root)
+	h.engine.SetFocus(h.layout.Composer)
+	h.engine.AddKeyListener(h.handleGlobalKey)
+
+	if err := h.openOrResumeSession(context.Background()); err != nil {
+		log.Logger().Warn("tui2 session open fallback", zap.Error(err))
+	}
+	h.refreshStatus()
+	return h, nil
+}
+
+// Engine exposes the underlying tui.Engine for tests.
+func (h *Host) Engine() *tui.Engine { return h.engine }
+
+// Layout exposes the root Layout for tests.
+func (h *Host) Layout() *Layout { return h.layout }
+
+// Run starts the spinner loop, optional initial prompt, and blocks on tui.Engine.Run.
+func (h *Host) Run(ctx context.Context) error {
+	h.startSpinnerLoop()
+	defer h.stopSpinnerLoop()
+
+	if h.runOpts.Resume && h.runOpts.ResumeID == "" {
+		h.engine.Post(func() { h.openSessionPicker() })
+	} else if strings.TrimSpace(h.runOpts.Prompt) != "" {
+		prompt := strings.TrimSpace(h.runOpts.Prompt)
+		h.engine.Post(func() { h.Submit(prompt) })
+	}
+
+	return h.engine.Run(ctx)
+}
+
+// Close tears down background pumps, runtime, and session recording cleanly.
+func (h *Host) Close() error {
+	h.stopPumps()
+	var err error
+	if h.runtime != nil && h.runtime.Active() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = errors.Join(err, h.runtime.Stop(stopCtx))
+		cancel()
+	}
+	if h.session != nil {
+		err = errors.Join(err, h.session.Close())
+		h.session = nil
+	}
+	if h.sessions != nil {
+		err = errors.Join(err, h.sessions.Close())
+		h.sessions = nil
+	}
+	return err
+}
+
+func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
+	switch e.String() {
+	case "ctrl+c":
+		if h.streaming {
+			h.Interrupt()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if h.layout.Composer.Text() != "" {
+			h.layout.Composer.SetText("")
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		now := time.Now()
+		if !h.lastCtrlC.IsZero() && now.Sub(h.lastCtrlC) < time.Second {
+			return tui.KeyResult{Handled: true, Quit: true}
+		}
+		h.lastCtrlC = now
+		h.refreshStatusWithHint("Press Ctrl+C again to exit")
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+d":
+		if h.engine.Theme().Appearance == theme.AppearanceDark {
+			h.engine.SetTheme(theme.DefaultLight())
+		} else {
+			h.engine.SetTheme(theme.DefaultDark())
+		}
+		h.refreshStatus()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+f":
+		h.engine.StartSearch()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+p":
+		h.openCommandPalette()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+t":
+		h.ToggleTUIMode()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+o":
+		h.ToggleToolsExpanded()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+e":
+		h.CycleThinkingDisplay()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "alt+up":
+		h.engine.JumpPrevPrompt()
+		return tui.KeyResult{Handled: true}
+
+	case "alt+down":
+		h.engine.JumpNextPrompt()
+		return tui.KeyResult{Handled: true}
+	}
+	return tui.KeyResult{}
+}
+
+// ToggleTUIMode switches live between ModeFullscreen and ModeInline.
+func (h *Host) ToggleTUIMode() {
+	if h.engine.Mode() == tui.ModeFullscreen {
+		h.engine.SetMode(tui.ModeInline)
+	} else {
+		h.engine.SetMode(tui.ModeFullscreen)
+	}
+	h.refreshStatus()
+}
+
+// ToggleToolsExpanded expands or collapses every ToolCall in the conversation
+// history in place.
+func (h *Host) ToggleToolsExpanded() {
+	h.expanded = !h.expanded
+	for _, tc := range h.allTools {
+		tc.SetExpanded(h.expanded)
+	}
+	h.engine.RequestRender()
+}
+
+// CycleThinkingDisplay toggles collapsed -> expanded -> hidden across all
+// historical and active assistant messages.
+func (h *Host) CycleThinkingDisplay() {
+	switch h.thinking {
+	case chat.ThinkingCollapsed:
+		h.thinking = chat.ThinkingExpanded
+	case chat.ThinkingExpanded:
+		h.thinking = chat.ThinkingHidden
+	default:
+		h.thinking = chat.ThinkingCollapsed
+	}
+	for _, am := range h.allAssistants {
+		am.SetThinkingMode(h.thinking)
+	}
+	h.engine.RequestRender()
+}
+
+// CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
+func (h *Host) CycleOperationMode() {
+	allowBypass := h.settings != nil && h.settings.AllowBypass()
+	h.mode = h.mode.NextWithBypass(allowBypass)
+	if h.sessionPerms != nil {
+		h.sessionPerms.SetMode(h.mode)
+		if h.mode == setting.ModeAutoAccept {
+			h.sessionPerms.GrantEditPosture(h.cwd)
+		} else {
+			h.sessionPerms.ResetPosture()
+		}
+	}
+	h.refreshStatus()
+}
+
+func (h *Host) modelDisplayName() string {
+	if h.currentModel == nil {
+		return ""
+	}
+	if h.store != nil {
+		if name := h.store.CachedModelDisplayName(h.currentModel.ModelID); name != "" {
+			return name
+		}
+	}
+	return h.currentModel.ModelID
+}
+
+func (h *Host) contextWindow() int {
+	if h.currentModel == nil || h.store == nil {
+		return 0
+	}
+	return h.store.EffectiveContextWindow(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
+}
+
+func (h *Host) refreshStatus() {
+	h.refreshStatusWithHint("")
+}
+
+func (h *Host) refreshStatusWithHint(hint string) {
+	if h.layout == nil {
+		return
+	}
+	h.layout.StatusBar.Update(chat.StatusSnapshot{
+		OperationMode: h.mode,
+		TUIMode:       h.engine.Mode(),
+		ModelName:     h.modelDisplayName(),
+		Thinking:      h.thinkingEffort,
+		ContextTokens: h.contextTokens,
+		ContextWindow: h.contextWindow(),
+		Cost:          h.cost,
+		StatusHint:    hint,
+		ShowBar:       h.showBar,
+	})
+	if h.layout.Welcome != nil {
+		h.layout.Welcome.SetModel(h.modelDisplayName())
+	}
+}
+
+func (h *Host) addNotice(kind chat.NoticeKind, text string) {
+	h.layout.Document.Add(chat.NewNotice(kind, text))
+	h.layout.Transcript.ScrollToEnd()
+	h.engine.RequestRender()
+}
+
+func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
+	h.dismissOverlay()
+	h.activeOverlay = h.engine.ShowOverlay(comp, opts)
+}
+
+func (h *Host) dismissOverlay() {
+	if h.activeOverlay != nil {
+		h.activeOverlay.Hide()
+		h.activeOverlay = nil
+	}
+}
+
+func (h *Host) startSpinnerLoop() {
+	h.spinnerStop = make(chan struct{})
+	stop := h.spinnerStop
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				h.engine.Post(func() {
+					changed := false
+					if h.layout.waiting {
+						h.layout.Wait.Tick()
+						changed = true
+					}
+					for _, tc := range h.activeTools {
+						tc.Tick()
+						changed = true
+					}
+					if h.refreshTracker() {
+						changed = true
+					}
+					if changed {
+						h.engine.RequestRender()
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (h *Host) stopSpinnerLoop() {
+	if h.spinnerStop != nil {
+		close(h.spinnerStop)
+		h.spinnerStop = nil
+	}
+}
+
+func (h *Host) refreshTracker() bool {
+	if h.tracker == nil {
+		return false
+	}
+	todos := h.tracker.List()
+	items := make([]chat.TrackerItem, 0, len(todos))
+	for _, it := range todos {
+		items = append(items, chat.TrackerItem{
+			Label:   it.Subject,
+			Running: it.Status == todo.StatusInProgress,
+			Done:    it.Status == todo.StatusCompleted,
+		})
+	}
+	had := h.layout.Tracker.HasItems()
+	h.layout.Tracker.SetItems(items)
+	if len(items) > 0 {
+		h.layout.Tracker.Tick()
+	}
+	return had || len(items) > 0
+}
+
+func (h *Host) stopPumps() {
+	if h.outboxCancel != nil {
+		h.outboxCancel()
+		h.outboxCancel = nil
+	}
+	if h.permCancel != nil {
+		h.permCancel()
+		h.permCancel = nil
+	}
+}
+
+func formatExitHint(sess *session.Session) string {
+	if sess == nil {
+		return ""
+	}
+	snap := sess.Snapshot()
+	if !snap.HasMessages() {
+		return ""
+	}
+	return fmt.Sprintf("Resume this session with: san -r %s", sess.ID())
+}

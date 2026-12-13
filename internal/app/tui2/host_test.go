@@ -1,0 +1,168 @@
+package tui2
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/genai-io/san/internal/app/tui2/chat"
+	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/setting"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/term"
+)
+
+func newTestHost(t *testing.T, width, height int) (*Host, *term.Headless) {
+	t.Helper()
+	ht := term.NewHeadless(width, height)
+	tmp := t.TempDir()
+	h, err := NewHost(tmp, Options{
+		Run:      setting.RunOptions{Version: "test"},
+		Mode:     tui.ModeFullscreen,
+		Terminal: ht,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	h.Engine().RenderNow()
+	return h, ht
+}
+
+func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
+	h, ht := newTestHost(t, 80, 24)
+
+	// 1. Simulate a full streaming assistant turn with thinking + Markdown table + tool call.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
+		Type:  ai.EventBlockDelta,
+		Block: ai.Block{Type: ai.BlockThinking, Text: "analyzing repository structure"},
+	}})
+	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
+		Type:  ai.EventBlockDelta,
+		Block: ai.Block{Type: ai.BlockText, Text: "Here is the **plan**:\n\n| Step | Status |\n| --- | --- |\n| Core | Done |"},
+	}})
+	resp := &ai.Response{
+		Content: ai.Content{
+			ai.ToolCallBlock(ai.ToolCall{
+				ID:    "call-1",
+				Name:  "Bash",
+				Input: `{"command":"go test ./..."}`,
+			}),
+		},
+	}
+	h.applyOutboxEvent(sdkagent.InferenceEnd{Response: resp})
+	h.applyOutboxEvent(sdkagent.ToolEnd{
+		ID:     "call-1",
+		Name:   "Bash",
+		Result: sdkagent.Result{Content: ai.TextContent("line 1 ok\nline 2 details\nline 3 done")},
+	})
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "Bash") || !strings.Contains(screen, "go test ./...") {
+		t.Fatalf("expected streamed markdown and tool call on screen:\n%s", screen)
+	}
+	if strings.Contains(screen, "line 2 details") {
+		t.Fatalf("expected collapsed tool result before Ctrl+O:\n%s", screen)
+	}
+
+	// 2. Ctrl+O expands historical tool calls in place!
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'o', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	expandedScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(expandedScreen, "line 2 details") {
+		t.Fatalf("expected Ctrl+O to expand tool output in place:\n%s", expandedScreen)
+	}
+
+	// 3. Ctrl+E cycles thinking display to expanded across history!
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "analyzing repository structure") {
+		t.Fatalf("expected Ctrl+E to expand thinking body")
+	}
+
+	// 4. Ctrl+P opens Command Palette overlay, Esc dismisses and restores Composer focus.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'p', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "Command Palette") {
+		t.Fatalf("expected Command Palette overlay")
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
+	h.Engine().RenderNow()
+	if h.Engine().Focused() != h.Layout().Composer {
+		t.Fatalf("expected Composer focus restored after palette Esc")
+	}
+}
+
+func TestHostApprovalOverlayResolvesPermissionGate(t *testing.T) {
+	h, ht := newTestHost(t, 80, 20)
+	// Add a preceding assistant message to confirm rationale stays visible above BottomCenter modal.
+	am := chat.NewAssistantMessage(chat.ThinkingCollapsed)
+	am.SetText("Running tests to verify changes.")
+	am.Finish(false)
+	h.Layout().Document.Add(am)
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+
+	replyCh := make(chan runtime.PermGateResponse, 1)
+	req := &runtime.PermGateRequest{
+		Context:     context.Background(),
+		RequestID:   "req-1",
+		ToolCallID:  "call-bash",
+		ToolName:    "Bash",
+		Description: "Run go test",
+		Input:       map[string]any{"command": "go test ./..."},
+		Response:    replyCh,
+	}
+	h.presentApproval(req)
+	h.Engine().RenderNow()
+
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "Permission Required") || !strings.Contains(screen, "go test ./...") {
+		t.Fatalf("expected approval overlay on screen:\n%s", screen)
+	}
+	if !strings.Contains(screen, "Running tests to verify changes.") {
+		t.Fatalf("expected assistant rationale visible above docked approval overlay:\n%s", screen)
+	}
+
+	// Press 'y' -> approves once and sends response.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'y'})
+	h.Engine().RenderNow()
+
+	select {
+	case resp := <-replyCh:
+		if !resp.Allow || resp.Scope != "once" {
+			t.Fatalf("unexpected approval response: %+v", resp)
+		}
+	default:
+		t.Fatalf("expected permission response on replyCh")
+	}
+}
+
+func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
+	h, ht := newTestHost(t, 80, 20)
+	h.Submit("/help")
+	h.Engine().RenderNow()
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "Commands:") {
+		t.Fatalf("expected /help notice")
+	}
+
+	// Switch to Inline mode via /mode.
+	h.Submit("/mode")
+	h.Engine().RenderNow()
+	if h.Engine().Mode() != tui.ModeInline {
+		t.Fatalf("expected ModeInline after /mode")
+	}
+
+	// Switch theme via /theme.
+	before := h.Engine().Theme().Name
+	h.Submit("/theme")
+	h.Engine().RenderNow()
+	if h.Engine().Theme().Name == before {
+		t.Fatalf("expected theme to toggle from %q", before)
+	}
+}

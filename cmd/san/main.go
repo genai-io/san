@@ -13,11 +13,13 @@ import (
 
 	"github.com/genai-io/san/internal/app/cli"
 	"github.com/genai-io/san/internal/app/tui"
+	"github.com/genai-io/san/internal/app/tui2"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/task"
+	tuigo "github.com/genai-io/tui-go"
 )
 
 var version = "1.25.10"
@@ -39,6 +41,8 @@ var cliOpts struct {
 
 	pluginDir string
 	persona   string // --persona: persona name to activate on startup
+	tuiV2     bool   // --tui-v2: run the tui-go interactive host
+	tuiMode   string // --tui-mode: fullscreen|inline (used with --tui-v2)
 }
 
 func init() {
@@ -52,6 +56,8 @@ func init() {
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
 	rootCmd.Flags().BoolVar(&cliOpts.noSession, "no-session", false, "Run an ephemeral session in memory without writing to disk")
+	rootCmd.Flags().BoolVar(&cliOpts.tuiV2, "tui-v2", false, "Use the next-generation tui-go interactive host")
+	rootCmd.Flags().StringVar(&cliOpts.tuiMode, "tui-mode", "fullscreen", "Screen mode for --tui-v2 (fullscreen or inline)")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
 
@@ -157,6 +163,13 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 			Format:    outFormat,
 			NoSession: opts.NoSession,
 		})
+	}
+	if cliOpts.tuiV2 || strings.EqualFold(os.Getenv("SAN_TUI"), "v2") {
+		mode := tuigo.ModeFullscreen
+		if strings.EqualFold(cliOpts.tuiMode, "inline") {
+			mode = tuigo.ModeInline
+		}
+		return tui2.Run(tui2.Options{Run: opts, Mode: mode})
 	}
 	return tui.Run(opts)
 }
