@@ -33,43 +33,43 @@ func ParsePrintFormat(raw string) (PrintFormat, error) {
 	}
 }
 
-type jsonEvent struct {
-	Type       string     `json:"type"`
-	SessionID  string     `json:"session_id,omitempty"`
-	Text       string     `json:"text,omitempty"`
-	ID         string     `json:"id,omitempty"`
-	Name       string     `json:"name,omitempty"`
-	Input      string     `json:"input,omitempty"`
-	Output     string     `json:"output,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	IsError    bool       `json:"is_error,omitempty"`
-	Content    string     `json:"content,omitempty"`
-	StopReason string     `json:"stop_reason,omitempty"`
-	Steps      int        `json:"steps,omitempty"`
-	ToolUses   int        `json:"tool_uses,omitempty"`
-	Usage      *jsonUsage `json:"usage,omitempty"`
+type printJSONEvent struct {
+	Type       string          `json:"type"`
+	SessionID  string          `json:"session_id,omitempty"`
+	Text       string          `json:"text,omitempty"`
+	ID         string          `json:"id,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	Input      string          `json:"input,omitempty"`
+	Output     string          `json:"output,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	IsError    bool            `json:"is_error,omitempty"`
+	Content    string          `json:"content,omitempty"`
+	StopReason string          `json:"stop_reason,omitempty"`
+	Steps      int             `json:"steps,omitempty"`
+	ToolUses   int             `json:"tool_uses,omitempty"`
+	Usage      *printJSONUsage `json:"usage,omitempty"`
 }
 
-type jsonUsage struct {
+type printJSONUsage struct {
 	Input      int `json:"input"`
 	Output     int `json:"output"`
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
 }
 
-type jsonStream struct {
+type jsonEventStream struct {
 	mu  sync.Mutex
 	enc *json.Encoder
 	err error
 }
 
-func newJSONStream(w io.Writer) *jsonStream {
+func newJSONEventStream(w io.Writer) *jsonEventStream {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	return &jsonStream{enc: enc}
+	return &jsonEventStream{enc: enc}
 }
 
-func (s *jsonStream) emit(ev jsonEvent) {
+func (s *jsonEventStream) emit(ev printJSONEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -78,26 +78,26 @@ func (s *jsonStream) emit(ev jsonEvent) {
 	s.err = s.enc.Encode(ev)
 }
 
-func (s *jsonStream) Err() error {
+func (s *jsonEventStream) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
 }
 
 func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.Message, out io.Writer) error {
-	stream := newJSONStream(out)
+	stream := newJSONEventStream(out)
 	prevOnEvent := params.OnEvent
 	params.OnEvent = func(ev core.Event) {
 		switch e := ev.(type) {
 		case sdkagent.ToolStart:
-			stream.emit(jsonEvent{Type: "tool_start", ID: e.ID, Name: e.Name, Input: e.Args})
+			stream.emit(printJSONEvent{Type: "tool_start", ID: e.ID, Name: e.Name, Input: e.Args})
 		case sdkagent.ToolEnd:
 			var errMsg string
 			isErr := e.Err != nil
 			if isErr {
 				errMsg = e.Err.Error()
 			}
-			stream.emit(jsonEvent{
+			stream.emit(printJSONEvent{
 				Type:    "tool_end",
 				ID:      e.ID,
 				Name:    e.Name,
@@ -110,23 +110,23 @@ func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.
 			prevOnEvent(ev)
 		}
 	}
-	sessionID, res, err := runRecordedPrintWithID(ctx, params, message, func(text string) {
-		stream.emit(jsonEvent{Type: "text_delta", Text: text})
+	sessionID, res, err := runRecordedPrintSession(ctx, params, message, func(text string) {
+		stream.emit(printJSONEvent{Type: "text_delta", Text: text})
 	})
 	if err != nil {
 		return errors.Join(err, stream.Err())
 	}
 	if res != nil {
-		var usage *jsonUsage
+		var usage *printJSONUsage
 		if res.Usage.Input > 0 || res.Usage.Output > 0 || res.Usage.CacheRead > 0 || res.Usage.CacheWrite > 0 {
-			usage = &jsonUsage{
+			usage = &printJSONUsage{
 				Input:      res.Usage.Input,
 				Output:     res.Usage.Output,
 				CacheRead:  res.Usage.CacheRead,
 				CacheWrite: res.Usage.CacheWrite,
 			}
 		}
-		stream.emit(jsonEvent{
+		stream.emit(printJSONEvent{
 			Type:       "result",
 			SessionID:  sessionID,
 			Content:    res.Content,

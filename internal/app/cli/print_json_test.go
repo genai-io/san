@@ -71,9 +71,9 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var events []jsonEvent
+	var events []printJSONEvent
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		var ev jsonEvent
+		var ev printJSONEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			t.Fatalf("invalid jsonl line %q: %v", line, err)
 		}
