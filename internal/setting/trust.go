@@ -139,6 +139,9 @@ func ProjectSettingsFindings(cwd string) []string {
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}
+		if d.SkillUpdate != nil && *d.SkillUpdate {
+			out = append(out, "automatically update skills  ("+file+")")
+		}
 	}
 	return out
 }

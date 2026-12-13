@@ -96,3 +96,44 @@ func TestAutoSkillMixedLayersAndSaveMigration(t *testing.T) {
 		t.Fatalf("migration lost settings: %+v", saved)
 	}
 }
+
+func TestSkillUpdatePersistenceAndTrust(t *testing.T) {
+	trustHome(t)
+	cwd := t.TempDir()
+	s := New(nil)
+	check := func(want bool) {
+		t.Helper()
+		if err := s.Reload(cwd); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.SkillUpdate(); got != want {
+			t.Fatalf("SkillUpdate() = %v, want %v", got, want)
+		}
+	}
+	writeScope := func(scope Scope, body string) {
+		t.Helper()
+		path := filepath.Join(NewLoaderForCwd(cwd).dir(scope), "settings.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check(false)
+	writeScope(ScopeProject, `{"skillUpdate":true}`)
+	check(false) // Untrusted project settings cannot opt in.
+	if got := strings.Join(ProjectSettingsFindings(cwd), "\n"); !strings.Contains(got, "automatically update skills") {
+		t.Fatalf("missing project skillUpdate review finding: %q", got)
+	}
+	TrustWorkspaceForSession(cwd)
+	check(true)
+
+	// Explicit project false overrides user opt-in; absent project inherits user.
+	writeScope(ScopeUser, `{"skillUpdate":true}`)
+	writeScope(ScopeProject, `{"skillUpdate":false}`)
+	check(false)
+	writeScope(ScopeProject, `{}`)
+	check(true)
+}

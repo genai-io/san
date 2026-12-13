@@ -47,6 +47,7 @@ func (m *model) resolveAutoSkillConfig() (reflectskill.Config, error) {
 // wireAutoSkill binds the reviewer to the current session, model and strategy.
 func (m *model) wireAutoSkill(params runtime.BuildParams) {
 	m.teardownAutoSkill()
+	m.recordAutoSkillWiring()
 	cfg, err := m.resolveAutoSkillConfig()
 	if err != nil {
 		log.Logger().Warn("Auto Skill config rejected", zap.Error(err))
@@ -108,6 +109,9 @@ func queueAutoSkillNotice(ctx context.Context, notices chan<- mainNotice, owner 
 func (m *model) notifyAutoSkillOverride(msg input.ConfigSavedMsg) {
 	live := m.features.Setting.AutoSkill().Skills
 	var actions []string
+	if msg.Scope == setting.ScopeUser && msg.SavedAutoSkill.Skills.Active() != m.features.Setting.SkillUpdate() {
+		actions = append(actions, "Auto Skill")
+	}
 	if msg.SavedAutoSkill.Skills.AllowCreate() != live.AllowCreate() {
 		actions = append(actions, "Skill create")
 	}
@@ -156,9 +160,43 @@ func newLearnedSkillStore(source func() (string, *setting.Settings)) input.Learn
 	}
 }
 
+func (m *model) recordAutoSkillWiring() {
+	m.features.AutoSkill.wired = true
+	if m.features.Setting == nil {
+		m.features.AutoSkill.enabled = false
+		m.features.AutoSkill.config = setting.AutoSkillSettings{}
+		return
+	}
+	m.features.AutoSkill.enabled = !setting.AutoSkillDisabledByEnv() && m.features.Setting.SkillUpdate()
+	m.features.AutoSkill.config = m.features.Setting.AutoSkill()
+}
+
+// syncAutoSkill rebinds the background reviewer when settings drifted externally
+// (e.g. an edited settings.json or persona reload) without restarting the agent.
+func (m *model) syncAutoSkill() {
+	if m.features.Setting == nil || m.features.Session == nil {
+		return
+	}
+	enabled := !setting.AutoSkillDisabledByEnv() && m.features.Setting.SkillUpdate()
+	config := m.features.Setting.AutoSkill()
+	state := m.features.AutoSkill
+	if state.wired && state.enabled == enabled && state.config == config {
+		return
+	}
+	if enabled && m.env.LLMProvider == nil {
+		return
+	}
+	m.wireAutoSkill(runtime.BuildParams{
+		Provider:       m.env.LLMProvider,
+		ModelID:        m.env.GetModelID(),
+		ThinkingEffort: m.env.EffectiveThinkingEffort(),
+	})
+}
+
 func (m *model) teardownAutoSkill() {
 	if active := m.features.AutoSkill.session; active != nil {
 		active.cancel()
 		m.features.AutoSkill.session = nil
 	}
+	m.features.AutoSkill.wired = false
 }

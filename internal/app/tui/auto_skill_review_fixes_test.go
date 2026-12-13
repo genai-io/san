@@ -177,6 +177,70 @@ func TestNotifyAutoSkillOverrideChecksIndividualSkillActions(t *testing.T) {
 	}
 }
 
+func TestNotifyAutoSkillOverrideReportsProjectSkillUpdateOverride(t *testing.T) {
+	t.Setenv("SAN_TRUST_WORKSPACE", "1")
+	home := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeTestFile(t, filepath.Join(home, ".san", "settings.json"), `{"skillUpdate":true}`)
+	writeTestFile(t, filepath.Join(cwd, ".san", "settings.json"), `{"skillUpdate":false}`)
+
+	settings := &setting.Settings{}
+	if err := settings.Reload(cwd); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{
+		features: appFeatures{Setting: settings},
+		conv:     chat.NewModel(80),
+	}
+	m.notifyAutoSkillOverride(input.ConfigSavedMsg{
+		Scope:          setting.ScopeUser,
+		SavedAutoSkill: setting.AutoSkillSettings{},
+	})
+	if len(m.conv.Messages) != 1 || !strings.Contains(m.conv.Messages[0].Content, "Auto Skill") || !strings.Contains(m.conv.Messages[0].Content, "project-level") {
+		t.Fatalf("project skillUpdate override notice missing: %+v", m.conv.Messages)
+	}
+}
+
+func TestSyncAutoSkillRewiresOnExternalSettingsDrift(t *testing.T) {
+	t.Setenv("SAN_TRUST_WORKSPACE", "1")
+	m, _ := resumedModel(t, nil)
+	settingsPath := filepath.Join(m.env.CWD, ".san", "settings.json")
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.env.LLMProvider = &finalizationProvider{client: aitest.New(aitest.Says("ok")).Client()}
+	if err := m.features.Agent.Start(runtime.BuildParams{Provider: m.env.LLMProvider, ModelID: "m", Recording: m.features.Session, PermissionRules: (runtime.PermissionPolicy{}).Decide}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.StopAgentRuntime() })
+
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session != nil {
+		t.Fatal("Auto Skill should stay unwired while skillUpdate is false")
+	}
+
+	writeTestFile(t, settingsPath, `{"skillUpdate":true}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session == nil {
+		t.Fatal("syncAutoSkill did not wire reviewer after external skillUpdate enable")
+	}
+
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session != nil {
+		t.Fatal("syncAutoSkill did not tear down reviewer after external skillUpdate disable")
+	}
+}
+
 func TestLearnedStoresFollowLiveWorkspace(t *testing.T) {
 	home := t.TempDir()
 	cwdA := t.TempDir()

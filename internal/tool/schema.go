@@ -58,11 +58,6 @@ var builtinToolOrder = []string{
 	ToolCron,
 }
 
-// GetManageableToolSchemasWith returns every tool the /tools panel can manage.
-func GetManageableToolSchemasWith(opts SchemaOptions) []core.ToolSchema {
-	return GetToolSchemasWith(opts)
-}
-
 // GetToolSchemasWith returns tool schemas with dynamic content from opts.
 // Built-in schemas are sourced from each registered tool's Schema (the single
 // source of truth), in builtinToolOrder.

@@ -402,6 +402,7 @@ func (m *model) ensureAgentRuntime() (tea.Cmd, error) {
 		if !m.agentReloadPending &&
 			m.disabledToolsSignature() == m.agentDisabledToolsSignature &&
 			m.currentAutoMemory() == m.autoMemory {
+			m.syncAutoSkill()
 			return nil, nil
 		}
 		if err := m.StopAgentRuntime(); err != nil {

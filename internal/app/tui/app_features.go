@@ -52,6 +52,9 @@ type appFeatures struct {
 
 type autoSkillReviewState struct {
 	session *autoSkillSession
+	wired   bool
+	enabled bool
+	config  setting.AutoSkillSettings
 }
 
 type autoSkillSession struct {
