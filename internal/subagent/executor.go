@@ -643,7 +643,15 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	if rc.provider != nil {
 		subProvider = rc.provider.Name()
 	}
-	runtimeEnv := setting.RuntimeEnv(subSessionID, subProvider, rc.modelID, subTranscript)
+	configDir, skillsDir := setting.UserEnvDirs()
+	runtimeMeta := setting.RuntimeEnvMeta{
+		SessionID:      subSessionID,
+		Provider:       subProvider,
+		Model:          rc.modelID,
+		TranscriptPath: subTranscript,
+		ConfigDir:      configDir,
+		SkillsDir:      skillsDir,
+	}
 
 	var ag core.Agent
 	var callDirs sync.Map
@@ -662,7 +670,9 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 			if e.toolContext != nil {
 				ctx = e.toolContext(ctx, rc.config.SourceFile)
 			}
-			ctx = fs.AppendShellEnv(ctx, runtimeEnv...)
+			meta := runtimeMeta
+			meta.ProjectDir = run.currentCwd()
+			ctx = fs.AppendShellEnv(ctx, setting.RuntimeEnv(meta)...)
 			ctx = tool.WithMessageSource(ctx, "", 0)
 			snapshot := run.recording.Snapshot()
 			if source, ok := snapshot.ToolCallSource(core.ToolCallIDFromContext(ctx)); ok {

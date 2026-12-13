@@ -96,7 +96,13 @@ func TestAppendShellEnv(t *testing.T) {
 	prev := extraEnvProvider.Swap(func(context.Context) []string {
 		return []string{"SAN_TEST_GLOBAL=leak"}
 	})
-	t.Cleanup(func() { extraEnvProvider.Swap(prev) })
+	t.Cleanup(func() {
+		if prev == nil {
+			SetEnvProvider(nil)
+		} else {
+			extraEnvProvider.Swap(prev)
+		}
+	})
 
 	// Preserves an existing scoped provider and appends new entries.
 	base := WithShellEnvProvider(context.Background(), func(context.Context) []string {

@@ -7,6 +7,9 @@ package setting
 
 import (
 	"os"
+	"path/filepath"
+
+	"github.com/genai-io/san/internal/infra/confdir"
 )
 
 const (
@@ -44,22 +47,55 @@ func EnvPairs(kvs ...string) []string {
 	return out
 }
 
-// RuntimeEnv returns the session-scoped runtime metadata exported to child
-// shell processes (SAN_SESSION_ID, SAN_PROVIDER, SAN_MODEL, SAN_TRANSCRIPT_PATH
-// plus their CLAUDE_* aliases). Empty values are omitted.
-func RuntimeEnv(sessionID, provider, model, transcriptPath string) []string {
+// RuntimeEnvMeta holds session and workspace metadata exported to child shell
+// processes as SAN_* variables (plus CLAUDE_* aliases).
+type RuntimeEnvMeta struct {
+	SessionID      string
+	Provider       string
+	Model          string
+	TranscriptPath string
+	ProjectDir     string
+	ConfigDir      string
+	SkillsDir      string
+}
+
+// UserEnvDirs returns the user-level config and skills directories
+// (~/.san and ~/.san/skills), or empty strings if the home directory is unavailable.
+func UserEnvDirs() (configDir, skillsDir string) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", ""
+	}
+	configDir = confdir.Dir(home)
+	return configDir, filepath.Join(configDir, "skills")
+}
+
+// RuntimeEnv returns the session, workspace, and skill metadata exported to
+// child shell processes (SAN_SESSION_ID, SAN_PROVIDER, SAN_MODEL,
+// SAN_TRANSCRIPT_PATH, SAN_PROJECT_DIR, SAN_CONFIG_DIR, SAN_SKILLS_DIR plus
+// their CLAUDE_* aliases). Empty values are omitted.
+func RuntimeEnv(meta RuntimeEnvMeta) []string {
 	var out []string
-	if sessionID != "" {
-		out = append(out, EnvPair("SESSION_ID", sessionID)...)
+	if meta.SessionID != "" {
+		out = append(out, EnvPair("SESSION_ID", meta.SessionID)...)
 	}
-	if provider != "" {
-		out = append(out, EnvPair("PROVIDER", provider)...)
+	if meta.Provider != "" {
+		out = append(out, EnvPair("PROVIDER", meta.Provider)...)
 	}
-	if model != "" {
-		out = append(out, EnvPair("MODEL", model)...)
+	if meta.Model != "" {
+		out = append(out, EnvPair("MODEL", meta.Model)...)
 	}
-	if transcriptPath != "" {
-		out = append(out, EnvPair("TRANSCRIPT_PATH", transcriptPath)...)
+	if meta.TranscriptPath != "" {
+		out = append(out, EnvPair("TRANSCRIPT_PATH", meta.TranscriptPath)...)
+	}
+	if meta.ProjectDir != "" {
+		out = append(out, EnvPair("PROJECT_DIR", meta.ProjectDir)...)
+	}
+	if meta.ConfigDir != "" {
+		out = append(out, EnvPair("CONFIG_DIR", meta.ConfigDir)...)
+	}
+	if meta.SkillsDir != "" {
+		out = append(out, EnvPair("SKILLS_DIR", meta.SkillsDir)...)
 	}
 	return out
 }
