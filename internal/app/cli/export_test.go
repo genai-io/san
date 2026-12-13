@@ -1,0 +1,168 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/task"
+	"github.com/genai-io/san/internal/tool/perm"
+	_ "github.com/genai-io/san/internal/tool/register"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
+)
+
+func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "note.txt"), []byte("hello from note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	driver := aitest.New(
+		aitest.Replies(ai.Response{
+			Content: ai.Content{
+				ai.ThinkingBlock("inspecting files", ""),
+				ai.TextBlock("Let me check both files."),
+				ai.ToolCallBlock(ai.ToolCall{ID: "call-1", Name: "Read", Input: `{"file_path":"note.txt"}`}),
+				ai.ToolCallBlock(ai.ToolCall{ID: "call-2", Name: "Read", Input: `{"file_path":"missing.txt"}`}),
+			},
+			StopReason: ai.StopToolUse,
+		}),
+		aitest.Replies(ai.Response{
+			Content:    ai.TextContent("Finished reviewing."),
+			StopReason: ai.StopEndTurn,
+		}),
+	)
+	params := runtime.BuildParams{
+		Provider: staticTestProvider{client: driver.Client()},
+		ModelID:  "claude-4",
+		CWD:      cwd,
+		Tasks:    task.NewRunSet(),
+		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+		},
+	}
+	userMsg := ai.Message{
+		Role: ai.RoleUser,
+		Content: ai.Content{
+			ai.TextBlock("<system-reminder source=\"environment\">\ncwd: /tmp\n</system-reminder>\n\nCheck <script>alert(1)</script>"),
+		},
+	}
+	if _, err := runRecordedPrint(context.Background(), params, userMsg, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := session.OpenStore(context.Background(), cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	page, err := store.List(context.Background(), session.ListQuery{Limit: 1, WithMessages: true})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("list sessions: items=%v err=%v", page.Items, err)
+	}
+	sid := page.Items[0].SessionID
+
+	owner, err := store.Open(context.Background(), sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageMsg := ai.Message{
+		ID:   core.NewMessageID(),
+		Role: ai.RoleUser,
+		Content: ai.Content{
+			ai.TextBlock("See screenshot:"),
+			ai.ImageBlock(ai.Image{MediaType: "image/png", Data: "aW1n"}),
+		},
+	}
+	if err := owner.Append(context.Background(),
+		session.Event{Payload: session.SessionUpdatePayload{State: &session.StatePatch{Title: session.SetField("Debug <login>")}}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{imageMsg}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := ExportHTML(context.Background(), store, sid, &buf); err != nil {
+		t.Fatal(err)
+	}
+	html := buf.String()
+	for _, want := range []string{
+		sid,
+		"claude-4",
+		"Debug &lt;login&gt;",
+		"&lt;script&gt;alert(1)&lt;/script&gt;",
+		"[Image #1]",
+		"<summary>Thinking</summary>",
+		"inspecting files",
+		"Let me check both files.",
+		"<summary>Tool call: Read</summary>",
+		`<section class="msg tool">`,
+		"<summary>Tool result: Read</summary>",
+		"hello from note",
+		`<summary class="err">Tool result: Read (error)</summary>`,
+		"Finished reviewing.",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in HTML:\n%s", want, html)
+		}
+	}
+	for _, forbid := range []string{
+		"<script>alert(1)</script>",
+		"system-reminder",
+	} {
+		if strings.Contains(html, forbid) {
+			t.Fatalf("unexpected %q in HTML:\n%s", forbid, html)
+		}
+	}
+
+	// Custom output path with latest session default.
+	outPath := filepath.Join(t.TempDir(), "out.html")
+	written, err := ExportSession(context.Background(), cwd, "", outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written != outPath {
+		t.Fatalf("written = %q, want %q", written, outPath)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("exported file missing: %v", err)
+	}
+
+	// Default output path in cwd.
+	defaultWritten, err := ExportSession(context.Background(), cwd, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDefault := filepath.Join(cwd, fmt.Sprintf("san-session-%s.html", sid))
+	if defaultWritten != wantDefault {
+		t.Fatalf("default written = %q, want %q", defaultWritten, wantDefault)
+	}
+	if _, err := os.Stat(wantDefault); err != nil {
+		t.Fatalf("default exported file missing: %v", err)
+	}
+}
+
+func TestExportSessionErrors(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+
+	if _, err := ExportSession(context.Background(), cwd, "", ""); err == nil || !strings.Contains(err.Error(), "no sessions found") {
+		t.Fatalf("empty store err = %v, want no sessions found", err)
+	}
+	if _, err := ExportSession(context.Background(), cwd, "nonexistent-session", ""); err == nil {
+		t.Fatal("expected error for unknown session ID")
+	}
+}
