@@ -3,8 +3,20 @@ package docs
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestIndexMatchesEmbeddedFiles(t *testing.T) {
+	var indexed []string
+	for _, g := range Index() {
+		indexed = append(indexed, g.Paths...)
+	}
+	slices.Sort(indexed)
+	if !slices.Equal(indexed, Entries()) {
+		t.Fatalf("Index() = %v, want %v", indexed, Entries())
+	}
+}
 
 func TestEnsureDirMaterializesAndCleansStaleDocs(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "docs")

@@ -17,26 +17,38 @@ import (
 	"sync"
 )
 
-// Files contains the curated user-facing documentation shipped in the binary.
+// Files contains the curated, non-overlapping user-facing docs shipped in the
+// binary for on-demand reading. Contributor, migration, and internal-design
+// docs are deliberately excluded.
 //
-//go:embed features.md
-//go:embed guides/autopilot.md
-//go:embed guides/claude-permission-compat.md
 //go:embed guides/configuration.md
-//go:embed guides/flow.md
-//go:embed guides/inspector.md
-//go:embed guides/loop.md
 //go:embed guides/slash-commands.md
-//go:embed guides/writing-a-plugin.md
-//go:embed guides/writing-a-provider.md
-//go:embed guides/writing-a-skill.md
-//go:embed guides/writing-a-subagent.md
-//go:embed concepts/auto-memory.md
-//go:embed concepts/context-management.md
-//go:embed concepts/extension-model.md
 //go:embed concepts/permission-model.md
 //go:embed concepts/persona.md
+//go:embed concepts/auto-memory.md
+//go:embed guides/writing-a-skill.md
+//go:embed guides/writing-a-subagent.md
+//go:embed guides/writing-a-plugin.md
+//go:embed guides/flow.md
+//go:embed guides/loop.md
+//go:embed guides/autopilot.md
 var Files embed.FS
+
+// Group organizes embedded docs by topic for the compact system-prompt index.
+type Group struct {
+	Label string
+	Paths []string
+}
+
+// Index returns the embedded documentation grouped by topic.
+func Index() []Group {
+	return []Group{
+		{Label: "Config & commands", Paths: []string{"guides/configuration.md", "guides/slash-commands.md"}},
+		{Label: "Permissions, personas & memory", Paths: []string{"concepts/permission-model.md", "concepts/persona.md", "concepts/auto-memory.md"}},
+		{Label: "Extensions", Paths: []string{"guides/writing-a-skill.md", "guides/writing-a-subagent.md", "guides/writing-a-plugin.md"}},
+		{Label: "Automation", Paths: []string{"guides/flow.md", "guides/loop.md", "guides/autopilot.md"}},
+	}
+}
 
 const fingerprintFile = ".fingerprint"
 

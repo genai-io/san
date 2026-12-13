@@ -255,28 +255,10 @@ func docsSection(dir string) core.Section {
 }
 
 func renderDocs(dir string) string {
-	var guides, concepts, other []string
-	for _, entry := range docs.Entries() {
-		switch {
-		case strings.HasPrefix(entry, "guides/"):
-			guides = append(guides, strings.TrimPrefix(entry, "guides/"))
-		case strings.HasPrefix(entry, "concepts/"):
-			concepts = append(concepts, strings.TrimPrefix(entry, "concepts/"))
-		default:
-			other = append(other, entry)
-		}
-	}
 	var b strings.Builder
-	b.WriteString("San documentation (read on demand with Read only when asked about San itself — configuration, hooks, plugins, personas, MCP, permissions, flows, autopilot, skills, or commands):\n")
-	fmt.Fprintf(&b, "- Root: %s", dir)
-	if len(guides) > 0 {
-		fmt.Fprintf(&b, "\n- Guides (guides/): %s", strings.Join(guides, ", "))
-	}
-	if len(concepts) > 0 {
-		fmt.Fprintf(&b, "\n- Concepts (concepts/): %s", strings.Join(concepts, ", "))
-	}
-	if len(other) > 0 {
-		fmt.Fprintf(&b, "\n- Overview: %s", strings.Join(other, ", "))
+	fmt.Fprintf(&b, "San docs under %s (Read on demand only when asked about San itself):", dir)
+	for _, g := range docs.Index() {
+		fmt.Fprintf(&b, "\n- %s: %s", g.Label, strings.Join(g.Paths, ", "))
 	}
 	return wrap("docs", nil, b.String())
 }
