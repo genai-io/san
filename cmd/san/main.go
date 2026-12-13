@@ -32,6 +32,7 @@ var (
 // cliOpts holds all CLI flag values in one place.
 var cliOpts struct {
 	print  string // -p/--print: non-interactive print mode
+	output string // --output: text or json (with --print)
 	cont   bool   // --continue
 	resume bool   // --resume
 
@@ -46,6 +47,7 @@ func init() {
 
 	// Register flags
 	rootCmd.Flags().StringVarP(&cliOpts.print, "print", "p", "", "Non-interactive print mode with prompt")
+	rootCmd.Flags().StringVar(&cliOpts.output, "output", "text", "Output format for --print mode: text or json")
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
@@ -78,8 +80,9 @@ var rootCmd = &cobra.Command{
 Bring your model, tools, skills, plugins, MCP servers, and subagents.
 
 Non-interactive mode:
-  san -p "your prompt"     Print response and exit
-  echo "msg" | san -p ""   Pipe stdin in print mode`,
+  san -p "your prompt"               Print response and exit
+  san -p "your prompt" --output json Stream JSONL events and exit
+  echo "msg" | san -p ""             Pipe stdin in print mode`,
 	Args: cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		printPrompt := cliOpts.print
@@ -137,7 +140,10 @@ func run(printPrompt string, opts setting.RunOptions) error {
 		}
 	}
 	if printPrompt != "" {
-		return cli.Print(printPrompt, opts.Persona)
+		return cli.Print(printPrompt, opts.Persona, cli.PrintFormat(cliOpts.output))
+	}
+	if cliOpts.output != "" && cliOpts.output != string(cli.PrintFormatText) {
+		return fmt.Errorf("--output %q is only supported with --print", cliOpts.output)
 	}
 	return tui.Run(opts)
 }
