@@ -881,7 +881,7 @@ func TestDontAskMode(t *testing.T) {
 		},
 		{
 			"dontAsk: safe tools still allowed",
-			"TaskCreate", map[string]any{},
+			"AskUserQuestion", map[string]any{},
 			perm.Permit,
 		},
 	}
@@ -1023,7 +1023,6 @@ func TestSafeToolAllowlist(t *testing.T) {
 	// in perm.IsSafeTool (tool/perm); this asserts the gate honors it.
 	allSafeTools := []string{
 		"Read", "WebFetch", "WebSearch", "LSP",
-		"TaskCreate", "TaskGet", "TaskUpdate",
 		"AskUserQuestion",
 	}
 

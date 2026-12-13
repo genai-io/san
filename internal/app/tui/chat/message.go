@@ -731,7 +731,6 @@ type ToolCallsParams struct {
 	AgentIdentities    map[string]AgentDisplay
 	MemberColors       map[string]int
 	SpinnerView        string
-	TaskOwnerMap       map[string]string
 	MDRenderer         *MDRenderer
 	Width              int
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
@@ -844,17 +843,6 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 			sb.WriteString(renderMemoryRead(tc, op, params))
 		}
 		return
-	}
-	switch tc.Name {
-	case tool.ToolTaskCreate, tool.ToolTaskUpdate:
-		return
-	case tool.ToolTaskGet:
-		// A bare TaskGet (no taskId) lists every task; that overview is
-		// already shown in the tracker panel, so skip the row as the old
-		// silent TaskList did. A single-task lookup still renders below.
-		if taskGetIsList(tc.Input) {
-			return
-		}
 	}
 	resultData, hasResult := params.ResultMap[tc.ID]
 	resultNote := ""
@@ -994,10 +982,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 			rowWidth = max(1, rowWidth-lipgloss.Width(detail))
 		}
 		var row string
-		if tc.Name == tool.ToolTaskGet && params.TaskOwnerMap != nil {
-			args := extractTaskGetDisplay(tc.Input, params.TaskOwnerMap)
-			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", tc.Name, args), rowWidth, icon) + "\n"
-		} else if tool.IsShellTool(tc.Name) {
+		if tool.IsShellTool(tc.Name) {
 			row = renderShellToolCall(shellCallTitle(tc, params), tc.Input, params.Width, icon, detail)
 			detail = ""
 		} else if hasCompactReceipt(tc.Name) {

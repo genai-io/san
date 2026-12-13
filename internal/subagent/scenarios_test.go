@@ -164,9 +164,9 @@ func TestPermissionScenarios(t *testing.T) {
 
 		// ── parent-only and Skill ──
 		{
-			name: "tracker write denied for worker even in bypass mode",
+			name: "agent spawn denied for worker even in bypass mode",
 			mode: PermissionBypass,
-			tool: "TaskCreate", input: map[string]any{"subject": "x", "description": "y"},
+			tool: "Agent", input: map[string]any{"prompt": "subtask"},
 			want: false, wantMatch: "reserved for the main conversation",
 		},
 		{

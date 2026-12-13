@@ -25,17 +25,15 @@ func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 		t.Fatalf("unexpected map: %#v", got)
 	}
 
-	// The task tracker tools ship disabled by default, and re-enabling one from
-	// the /tool panel (an explicit false) overrides that.
+	// Cron ships disabled by default, and re-enabling it from /tool (an
+	// explicit false) overrides that.
 	got = WithDefaultDisabledTools(nil)
-	for _, name := range []string{"TaskCreate", "TaskGet", "TaskUpdate"} {
-		if !got[name] {
-			t.Fatalf("%s should be disabled by default", name)
-		}
+	if !got["Cron"] {
+		t.Fatal("Cron should be disabled by default")
 	}
-	got = WithDefaultDisabledTools(map[string]bool{"TaskCreate": false})
-	if got["TaskCreate"] {
-		t.Fatal("explicit enable must override the task-tracker default")
+	got = WithDefaultDisabledTools(map[string]bool{"Cron": false})
+	if got["Cron"] {
+		t.Fatal("explicit enable must override the Cron default")
 	}
 
 	// Steering local workers is available without joining a group, but users

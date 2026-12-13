@@ -1,5 +1,5 @@
 // Package task tracks background bash and subagent tasks for the TUI's
-// task panel and the agent's TaskGet tool. Exposes *RunSet directly.
+// task panel. Exposes *RunSet directly.
 package task
 
 // Options holds all dependencies for initialization.

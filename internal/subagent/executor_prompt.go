@@ -7,7 +7,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/skill"
-	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -80,12 +79,9 @@ var toolActivityParams = map[string]string{
 	"PowerShell": "command",
 	"WebFetch":   "url",
 	"WebSearch":  "query",
-	"TaskCreate": "subject",
-	"TaskUpdate": "taskId",
-	"TaskGet":    "taskId",
 }
 
-func formatToolActivityLimit(tracker *todo.Store, toolName string, params map[string]any, maxChars int) string {
+func formatToolActivityLimit(toolName string, params map[string]any, maxChars int) string {
 	if toolName == "Agent" {
 		if label := formatAgentActivity(params); label != "" {
 			return label
@@ -103,11 +99,6 @@ func formatToolActivityLimit(tracker *todo.Store, toolName string, params map[st
 			label += ": " + subject
 		}
 		return truncateToolActivity(label, maxChars)
-	}
-
-	// Task tools: show "TaskXxx(#id subject)" by looking up subject from store
-	if label := formatTaskToolActivity(tracker, toolName, params); label != "" {
-		return label
 	}
 
 	paramKey, ok := toolActivityParams[toolName]
@@ -131,43 +122,6 @@ func truncateToolActivity(value string, maxChars int) string {
 		return string(text[:maxChars-1]) + "…"
 	}
 	return value
-}
-
-// formatTaskToolActivity formats task tool calls with "#id subject" display.
-func formatTaskToolActivity(tracker *todo.Store, toolName string, params map[string]any) string {
-	switch toolName {
-	case "TaskCreate":
-		subject, _ := params["subject"].(string)
-		if subject == "" {
-			return ""
-		}
-		if len(subject) > 50 {
-			subject = subject[:47] + "..."
-		}
-		return fmt.Sprintf("TaskCreate(%s)", subject)
-
-	case "TaskUpdate", "TaskGet":
-		taskID, _ := params["taskId"].(string)
-		if taskID == "" {
-			return ""
-		}
-		subject := ""
-		if tracker != nil {
-			if t, ok := tracker.Get(taskID); ok {
-				subject = t.Subject
-			}
-		}
-		if subject != "" {
-			if len(subject) > 40 {
-				subject = subject[:37] + "..."
-			}
-			return fmt.Sprintf("%s(#%s %s)", toolName, taskID, subject)
-		}
-		return fmt.Sprintf("%s(#%s)", toolName, taskID)
-
-	default:
-		return ""
-	}
 }
 
 func formatAgentActivity(params map[string]any) string {

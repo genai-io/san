@@ -14,6 +14,7 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/task"
+	"github.com/genai-io/san/internal/tool"
 )
 
 // Print streams one response and shuts down tasks started by the turn.
@@ -86,6 +87,15 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 		memory = setting.MemoryStoreFor(cwd)
 	}
 	policy := runtime.PermissionPolicy{Settings: settings, Session: permissions}
+	disabled := setting.WithDefaultDisabledTools(settings.DisabledTools)
+	// Headless print mode has no interactive user, skill registry, subagent
+	// executor, cron loop, or group membership; prune tools that can never succeed.
+	for _, name := range []string{
+		tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent,
+		tool.ToolAgentStop, tool.ToolSendMessage, tool.ToolCron,
+	} {
+		disabled[name] = true
+	}
 	return runtime.BuildParams{
 		AutoMemory:       runtime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
 		CompactionPolicy: setting.New(settings).Compaction,
@@ -94,7 +104,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 		CWD:              cwd,
 		DocsDir:          runtime.EnsureDocsDir(),
 		Persona:          parts,
-		DisabledTools:    setting.WithDefaultDisabledTools(settings.DisabledTools),
+		DisabledTools:    disabled,
 		// Headless uses the same effective policy; prompts become refusals.
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,

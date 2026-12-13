@@ -9,23 +9,13 @@ import (
 // parentOnlyTools are tools that only the main conversation can use.
 // Subagents never get these regardless of their allow list. Agent is here
 // because the agent model is flat: only main spawns workers.
-//
-// The task tracker tools are parent-only for the same reason: the tracker is
-// the main conversation's plan, and every conversation shares the one
-// process-global todo store. A subagent calling TaskCreate/TaskUpdate would
-// leak its private planning into the main panel (showing up as extra rows next
-// to the worker item that already represents it), and TaskGet would hand it
-// back the main plan it has no business reading.
-// Cron is parent-only for the same reason again: scheduling creates state
-// that outlives the worker and belongs to the session owner. ReviewSkill
-// requests a review of the main conversation's completed turn.
+// Cron is parent-only because scheduling creates state that outlives the
+// worker and belongs to the session owner. ReviewSkill requests a review of
+// the main conversation's completed turn.
 var parentOnlyTools = map[string]bool{
 	ToolReviewSkill: true,
 	ToolAgent:       true,
 	ToolAgentStop:   true,
-	ToolTaskCreate:  true,
-	ToolTaskUpdate:  true,
-	ToolTaskGet:     true,
 	ToolCron:        true,
 }
 

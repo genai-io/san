@@ -17,7 +17,7 @@ func TestSendMessageActivityShowsRecipientAndSubject(t *testing.T) {
 		{"main", "发布准备完毕", 12, "To main: 发布…"},
 		{"", "Missing recipient", 0, "SendMessage"},
 	} {
-		got := formatToolActivityLimit(nil, tool.ToolSendMessage, map[string]any{
+		got := formatToolActivityLimit(tool.ToolSendMessage, map[string]any{
 			"to": tc.to, "subject": tc.subject, "message": "Full message body must stay out of the activity preview.",
 		}, tc.limit)
 		if got != tc.want {

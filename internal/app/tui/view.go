@@ -769,7 +769,6 @@ func (m model) messageRenderParams() chat.RenderContext {
 		MemberColors:    m.grp.colors,
 		TaskActivity:    m.conv.TaskActivity,
 		ManagedAgents:   managedAgents,
-		TaskOwnerMap:    buildTaskOwnerMap(m.features.Tracker.List()),
 
 		// Modal interlock is left false here and set by
 		// renderDockedModalView, the only caller rendering under a modal.
@@ -792,20 +791,4 @@ func buildAgentColors(configs []*subagent.AgentConfig) map[string]string {
 		colors[strings.ToLower(cfg.Name)] = cfg.Color
 	}
 	return colors
-}
-
-func buildTaskOwnerMap(tasks []*todo.Item) map[string]string {
-	if len(tasks) == 0 {
-		return nil
-	}
-	ownerMap := make(map[string]string, len(tasks))
-	for _, t := range tasks {
-		if t.Owner != "" {
-			ownerMap[t.ID] = t.Owner
-		}
-	}
-	if len(ownerMap) == 0 {
-		return nil
-	}
-	return ownerMap
 }

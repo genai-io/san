@@ -17,9 +17,6 @@ const (
 	ToolSendMessage = "SendMessage"
 
 	ToolSkill           = "Skill"
-	ToolTaskCreate      = "TaskCreate"
-	ToolTaskGet         = "TaskGet"
-	ToolTaskUpdate      = "TaskUpdate"
 	ToolCron            = "Cron"
 	ToolAskUserQuestion = "AskUserQuestion"
 
@@ -68,7 +65,6 @@ var builtinToolOrder = []string{
 	ToolRead, ToolWebFetch, ToolWebSearch, ToolEdit, ToolWrite, ToolBash, ToolPowerShell, ToolAskUserQuestion,
 	ToolSkill,
 	ToolAgent, ToolAgentStop, ToolSendMessage,
-	ToolTaskCreate, ToolTaskGet, ToolTaskUpdate,
 	ToolCron,
 }
 

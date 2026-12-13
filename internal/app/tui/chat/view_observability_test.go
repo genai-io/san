@@ -106,8 +106,7 @@ func TestToolBatchSeparatesVisibleCalls(t *testing.T) {
 			first := RenderToolCalls(p)
 			p.ToolCalls = []core.ToolCall{bash}
 			last := RenderToolCalls(p)
-			// Invisible tracker bookkeeping must not become a group of its own.
-			p.ToolCalls = []core.ToolCall{tc.call, {ID: "task", Name: "TaskUpdate"}, bash}
+			p.ToolCalls = []core.ToolCall{tc.call, bash}
 			if got, want := RenderToolCalls(p), first+"\n"+last; got != want {
 				t.Fatalf("tool block spacing: got %q, want %q", got, want)
 			}
