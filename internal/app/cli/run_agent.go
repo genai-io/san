@@ -20,7 +20,6 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/task"
-	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 )
@@ -49,7 +48,6 @@ func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Dat
 		policy := runtime.PermissionPolicy{Settings: setting.ScopedPermissions{Data: settings, CWD: cwd}, Session: permissions}
 		return permissionResolver{policy: policy}
 	}, nil)
-	executor.SetTracker(todo.NewStoreWithTasks(tasks))
 	executor.SetDisabledTools(setting.WithDefaultDisabledTools(settings.DisabledTools))
 	executor.SetChildHooks(func(owner *session.Session, provider llm.Provider, model string) (hook.Handler, func(llm.Provider, string), func()) {
 		projection := owner.Snapshot()

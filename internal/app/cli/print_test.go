@@ -19,7 +19,7 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{
-		"disabledTools":{"Read":true},
+		"disabledTools":{"Read":true,"Cron":false,"AgentStop":false},
 		"permissions":{"allow":["Bash(echo:*)"],"deny":["Write(**/.env)"]}
 	}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 		}
 		for _, schema := range params.Schemas() {
 			switch schema.Name {
-			case tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent, tool.ToolSendMessage:
+			case tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent, tool.ToolAgentStop, tool.ToolSendMessage, tool.ToolCron:
 				t.Fatalf("headless print exposed unavailable tool %s", schema.Name)
 			}
 			if schema.Name == "Read" || (name != "" && schema.Name == "Edit") {

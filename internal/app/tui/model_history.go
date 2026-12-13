@@ -158,7 +158,7 @@ func (m *model) historyEntries(messages []core.ChatMessage) []input.TranscriptEn
 					AgentColors:       params.AgentColors, MemberColors: params.MemberColors,
 				})
 			}
-			// Tracker-only tools deliberately draw no conversation row.
+			// Skip tool calls that render no visible conversation row.
 			if strings.TrimSpace(render(m.env.Width, false)) != "" {
 				entries = append(entries, input.TranscriptEntry{Label: call.Name, Tool: true, Render: render})
 			}

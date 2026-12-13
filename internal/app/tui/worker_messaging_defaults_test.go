@@ -46,11 +46,12 @@ func TestMainRuntimePrunesUnavailableSkillAndSendMessage(t *testing.T) {
 		t.Fatal("Skill should be available when at least one skill is enabled")
 	}
 
-	// Disabling Agent also prunes SendMessage outside a group.
+	// Disabling Agent also prunes SendMessage and AgentStop outside a group.
 	data := setting.NewData()
-	data.DisabledTools = map[string]bool{tool.ToolAgent: true}
+	data.DisabledTools = map[string]bool{tool.ToolAgent: true, tool.ToolAgentStop: false}
 	m.features.Setting = setting.New(data)
-	if !m.disabledTools()[tool.ToolSendMessage] {
-		t.Fatal("SendMessage should be pruned when Agent is disabled outside a group")
+	disabled := m.disabledTools()
+	if !disabled[tool.ToolSendMessage] || !disabled[tool.ToolAgentStop] {
+		t.Fatalf("SendMessage and AgentStop should be pruned when Agent is disabled: %+v", disabled)
 	}
 }

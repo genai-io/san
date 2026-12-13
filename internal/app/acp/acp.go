@@ -256,7 +256,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		MCPTools:  mcp.AsCoreTools(servers.ToolSchemas(), servers),
 		FileViews: fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,
 		ToolResponse: func(callID string, response any) { s.toolResponses.Store(callID, response) },
-		Tasks:        tasks, NativeTools: tasks.Tools(), Tracker: s.tracker,
+		Tasks:        tasks, NativeTools: tasks.Tools(),
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,
 		HookEngine:       s.hooks, Recording: opened,

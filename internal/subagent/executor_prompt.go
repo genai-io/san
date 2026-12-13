@@ -7,7 +7,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/skill"
-	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -82,7 +81,7 @@ var toolActivityParams = map[string]string{
 	"WebSearch":  "query",
 }
 
-func formatToolActivityLimit(tracker *todo.Store, toolName string, params map[string]any, maxChars int) string {
+func formatToolActivityLimit(toolName string, params map[string]any, maxChars int) string {
 	if toolName == "Agent" {
 		if label := formatAgentActivity(params); label != "" {
 			return label
@@ -102,7 +101,6 @@ func formatToolActivityLimit(tracker *todo.Store, toolName string, params map[st
 		return truncateToolActivity(label, maxChars)
 	}
 
-	// Task tools: show "TaskXxx(#id subject)" by looking up subject from store
 	paramKey, ok := toolActivityParams[toolName]
 	if !ok {
 		return fmt.Sprintf("%s()", toolName)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -212,5 +214,27 @@ func TestACPBackgroundCancelAndDisconnect(t *testing.T) {
 				t.Fatal("task survived cancellation")
 			}
 		})
+	}
+}
+
+func TestACPSkillToolPrunedWhenNoSkillsEnabled(t *testing.T) {
+	f := newACPFixture(t, aitest.New(aitest.Says("ok")), nil)
+	emptyCWD := t.TempDir()
+	emptyID := f.session(t, emptyCWD)
+	if !f.host.sessions[emptyID].runtimeBuildParams.DisabledTools["Skill"] {
+		t.Fatal("Skill should be pruned over ACP when no skills are enabled")
+	}
+
+	withSkillCWD := t.TempDir()
+	skillDir := filepath.Join(withSkillCWD, ".san", "skills", "demo")
+	if err := os.MkdirAll(skillDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: demo\ndescription: demo skill\n---\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skillID := f.session(t, withSkillCWD)
+	if f.host.sessions[skillID].runtimeBuildParams.DisabledTools["Skill"] {
+		t.Fatal("Skill should be offered over ACP when a skill is enabled")
 	}
 }

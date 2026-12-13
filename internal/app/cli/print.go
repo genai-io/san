@@ -89,8 +89,11 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 	policy := runtime.PermissionPolicy{Settings: settings, Session: permissions}
 	disabled := setting.WithDefaultDisabledTools(settings.DisabledTools)
 	// Headless print mode has no interactive user, skill registry, subagent
-	// executor, or group membership; prune tools that can never succeed.
-	for _, name := range []string{tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent, tool.ToolSendMessage} {
+	// executor, cron loop, or group membership; prune tools that can never succeed.
+	for _, name := range []string{
+		tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent,
+		tool.ToolAgentStop, tool.ToolSendMessage, tool.ToolCron,
+	} {
 		disabled[name] = true
 	}
 	return runtime.BuildParams{

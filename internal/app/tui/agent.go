@@ -177,7 +177,6 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 	params.MaxTokens = m.sessionMaxOutput()
 	params.ThinkingEffort = m.env.EffectiveThinkingEffort()
 	params.FileCache = m.env.FileCache
-	params.Tracker = m.features.Tracker
 	params.CWDFunc = func() string { return m.autopilot.Load().cwd }
 
 	bridge := m.conv.AgentToUI
@@ -361,6 +360,7 @@ func (m *model) disabledTools() map[string]bool {
 	}
 	if disabled[tool.ToolAgent] {
 		disabled[tool.ToolSendMessage] = true
+		disabled[tool.ToolAgentStop] = true
 	}
 	for name := range toolsHeldOn() {
 		delete(disabled, name)
@@ -698,7 +698,6 @@ func (m *model) ReconfigureAgentTool() {
 	executor.ConfigureOwner(m.features.Task, m.features.Subagent, func(child *session.Session, _ bool, source tool.AgentInteractionSource) tool.Resolver {
 		return newWorkerResolver(settings, perms, bridge, child, source)
 	}, nil)
-	executor.SetTracker(m.features.Tracker)
 	parentHooks := m.features.Hook
 	executor.SetChildHooks(func(owner *session.Session, provider llm.Provider, model string) (hook.Handler, func(llm.Provider, string), func()) {
 		return apphook.BindChild(apphook.ForChild(parentHooks, owner), provider, owner, model)
