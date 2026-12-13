@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	sanimage "github.com/genai-io/san/internal/image"
+	"github.com/genai-io/san/internal/image"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -243,7 +243,7 @@ func readCappedLine(r *bufio.Reader, capBytes int) (line string, cut bool, err e
 }
 
 func (t *ReadTool) readImage(ctx context.Context, filePath string, info os.FileInfo, start time.Time) toolresult.ToolResult {
-	att, err := sanimage.Load(filePath)
+	att, err := image.Load(filePath)
 	if err != nil {
 		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("failed to read image %s: %v", filePath, err))
 	}

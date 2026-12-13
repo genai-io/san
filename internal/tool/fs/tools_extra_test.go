@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	stdimage "image"
+	"image"
 	"image/color"
 	"image/png"
 	"os"
@@ -152,10 +152,10 @@ func TestReadCapsTotalOutput(t *testing.T) {
 	}
 }
 
-func TestReadImageFileReturnsImageAttachment(t *testing.T) {
+func TestReadImageFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "shot.png")
-	img := stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2))
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	img.Set(0, 0, color.RGBA{R: 255, A: 255})
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
