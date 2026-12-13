@@ -21,7 +21,5 @@ San uses <system-reminder> blocks below user messages for harness-injected conte
 </rules>
 
 <environment>
-date: YYYY-MM-DD
-cwd: /home/user/myproject
 platform: PLATFORM/ARCH
 </environment>

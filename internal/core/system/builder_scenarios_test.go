@@ -24,10 +24,11 @@ type scenario struct {
 }
 
 func testScenarios() []scenario {
-	// The scenario cwd is not a real repo on the test machine, so the branch
-	// line is deterministically absent from golden files.
-	mainEnv := Environment{Cwd: "/home/user/myproject"}
-	subEnv := Environment{Cwd: "/home/user/myproject"}
+	// Main sessions keep only static execution facts in the system prompt
+	// (cwd and date ride on user messages as reminder.ProviderEnvironment).
+	// Short-lived subagents carry cwd and date directly in SlotEnvironment.
+	mainEnv := Environment{}
+	subEnv := Environment{Cwd: "/home/user/myproject", Date: "2026-01-01"}
 
 	return []scenario{
 		{

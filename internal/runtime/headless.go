@@ -87,11 +87,12 @@ func RunHeadless(ctx context.Context, p BuildParams, message core.Message, onTex
 	return ag.ThinkAct(ctx)
 }
 
-// withInstructions attaches the AGENTS.md chain to the message that opens a
-// headless run, as a reminder rather than a prompt section — the same shape
-// and the same scopes the interactive path uses, so what the model is told
-// does not depend on which one asked.
+// withInstructions attaches the volatile environment and AGENTS.md chain to
+// the message that opens a headless run, as reminders rather than prompt
+// sections — the same shape and the same scopes the interactive path uses, so
+// what the model is told does not depend on which one asked.
 func withInstructions(cwd string, msg core.Message) core.Message {
-	msg.Content = reminder.AppendBlocks(msg.Content, instructionReminders(cwd)...)
+	blocks := append([]string{environmentReminder(cwd)}, instructionReminders(cwd)...)
+	msg.Content = reminder.AppendBlocks(msg.Content, blocks...)
 	return msg
 }

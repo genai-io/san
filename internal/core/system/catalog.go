@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/genai-io/san/internal/core"
 )
@@ -26,7 +25,7 @@ import (
 //	You are a coding agent, …         (identity, raw preamble)
 //	<behavior> … </behavior>          (scope-specific working style)
 //	<rules> … </rules>
-//	<environment> … </environment>    (volatile footer)
+//	<environment> … </environment>    (execution environment footer)
 //
 // Identity is bare because Anthropic's standard preamble shape starts with
 // "You are X". The other parts live in a named XML envelope so the model can
@@ -239,19 +238,26 @@ func modeDescription(mode string) string {
 	}
 }
 
-// Part: environment (slot 3, volatile)
+// Part: environment (slot 3)
 
-// Environment is the volatile prompt footer: cwd, platform, shell, and date.
-// Keep it after the stable sections; cache boundaries depend on the driver.
+// Environment describes the execution environment rendered in SlotEnvironment.
+// Main sessions supply only static fields (Shell; platform is always rendered)
+// and send volatile fields (date, cwd) via reminder.ProviderEnvironment so
+// directory changes and midnight rollovers never invalidate the cached system
+// prompt. Short-lived subagents may include Cwd and Date directly.
 type Environment struct {
 	Cwd string
+	// Date is the calendar date (YYYY-MM-DD) when included in the system
+	// prompt. Leave empty for main sessions so midnight rollovers do not
+	// invalidate the cached system prompt.
+	Date string
 	// Shell names what shell commands run under, e.g. "bash" or
 	// "Windows PowerShell 5.1"; empty when there is none.
 	Shell string
 }
 
 // WithEnvironment registers the initial environment section. Replace it with
-// EnvironmentSection when the cwd changes.
+// EnvironmentSection when a subagent's cwd changes.
 func WithEnvironment(env Environment) Option {
 	return func(cfg *buildConfig) {
 		e := env
@@ -259,8 +265,7 @@ func WithEnvironment(env Environment) Option {
 	}
 }
 
-// EnvironmentSection replaces only the volatile environment, leaving the
-// agent's identity and safety constraints intact.
+// EnvironmentSection builds the SlotEnvironment section from env.
 func EnvironmentSection(env Environment) core.Section {
 	return core.Section{
 		Slot: core.SlotEnvironment, Name: "environment", Source: core.Dynamic,
@@ -269,11 +274,16 @@ func EnvironmentSection(env Environment) core.Section {
 }
 
 func renderEnvironment(env Environment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "date: %s\ncwd: %s", time.Now().Format("2006-01-02"), env.Cwd)
-	fmt.Fprintf(&b, "\nplatform: %s/%s", runtime.GOOS, runtime.GOARCH)
-	if env.Shell != "" {
-		fmt.Fprintf(&b, "\nshell: %s", env.Shell)
+	var lines []string
+	if env.Date != "" {
+		lines = append(lines, "date: "+env.Date)
 	}
-	return wrap("environment", nil, b.String())
+	if env.Cwd != "" {
+		lines = append(lines, "cwd: "+env.Cwd)
+	}
+	lines = append(lines, fmt.Sprintf("platform: %s/%s", runtime.GOOS, runtime.GOARCH))
+	if env.Shell != "" {
+		lines = append(lines, "shell: "+env.Shell)
+	}
+	return wrap("environment", nil, strings.Join(lines, "\n"))
 }

@@ -15,10 +15,10 @@ San keeps the start of each request unchanged when it can, so the provider can r
 | Request field | What goes in it |
 |---|---|
 | `tools` | Schemas for the tools San advertises, including enabled MCP tools. |
-| `system` | **Agent instructions** first: identity, behavior, and San's rules. Then the **execution environment**: working directory, date, platform, and shell. A Persona can add guidance but cannot remove San's base rules. |
-| `messages` | User input, assistant replies, tool results, and reminders such as project instructions, skill descriptions, or recalled note previews. |
+| `system` | **Agent instructions** (identity, behavior, San's rules) and the **static environment** (platform, shell). A Persona can add guidance but cannot remove San's base rules. |
+| `messages` | User input, assistant replies, tool results, and reminders (volatile `date`/`cwd`, project instructions, skill descriptions, recalled note previews). |
 
-A working directory change updates the environment without rewriting the agent instructions. Check the live Git branch and working tree on demand rather than freezing them in the prompt. The environment doesn't yet have a separate cache entry: sdk-go serializes the Anthropic system prompt as one block. Anthropic caches prefixes in `tools → system → messages` order. Changing a tool schema can invalidate the rest of the prefix; changing the environment can invalidate the system block. A cache breakpoint after the agent instructions needs SDK support. Use `cache_read` to verify reuse.
+In main sessions, `date` and `cwd` travel as `environment` reminders rather than in `system`, so directory changes and midnight rollovers do not invalidate the cached prefix (subagents still carry them in their own `system`). Check Git branch and status on demand. Anthropic caches prefixes in `tools → system → messages` order: changing a tool schema can invalidate the rest. Use `cache_read` to verify reuse.
 
 ## Reminders and hot reload
 

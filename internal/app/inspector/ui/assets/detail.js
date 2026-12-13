@@ -193,6 +193,7 @@ function contentBlock(block) {
 }
 
 const reminderTitles = new Map([
+  ['environment', 'Environment'],
   ['memory-user', 'User instructions'], ['memory-project', 'Project instructions'],
   ['memory-auto', 'Auto Memory index'], ['memory-recall', 'Auto Memory recall'],
   ['skills-directory', 'Skills directory'], ['group', 'Session group'],

@@ -169,8 +169,10 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 						boundaries++
 						p := owner.Snapshot()
 						active := p.ActiveMessages()
-						if len(active) != 1 || active[0].ID != info.SummaryMessageID || len(active[0].Content) != 2 ||
-							active[0].Content[0].Text != core.FormatCompactSummary(info.Summary) || !strings.Contains(active[0].Content[1].Text, roster) {
+						if len(active) != 1 || active[0].ID != info.SummaryMessageID || len(active[0].Content) != 3 ||
+							active[0].Content[0].Text != core.FormatCompactSummary(info.Summary) ||
+							!strings.Contains(active[0].Content[1].Text, `source="environment"`) ||
+							!strings.Contains(active[0].Content[2].Text, roster) {
 							t.Error("published compaction before committing the exact summary and its separate reminder")
 						}
 					}

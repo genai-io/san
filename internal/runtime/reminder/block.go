@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
@@ -12,6 +13,10 @@ import (
 // Standard provider IDs used by the harness. Constants keep ID strings out
 // of caller code so renames stay typo-free and refactors are mechanical.
 const (
+	// ProviderEnvironment carries volatile execution context (date, cwd) on
+	// user messages so directory changes and midnight rollovers never invalidate
+	// the cached system prompt.
+	ProviderEnvironment     = "environment"
 	ProviderSkillsDirectory = "skills-directory"
 	ProviderMemoryUser      = "memory-user"
 	ProviderMemoryProject   = "memory-project"
@@ -50,6 +55,26 @@ const (
 var blockRe = regexp.MustCompile(`(?s)` + Pattern)
 
 var tagEscaper = strings.NewReplacer(tagOpen, "&lt;system-reminder", "</system-reminder", "&lt;/system-reminder")
+
+// Today returns the current local calendar date in YYYY-MM-DD form.
+func Today() string {
+	return time.Now().Format("2006-01-02")
+}
+
+// FormatEnvironment renders volatile execution context (date and cwd) as plain
+// key-value lines for ProviderEnvironment reminders. Keeping it bare avoids
+// duplicating the system prompt's <environment> tag. Returns "" when both
+// fields are empty.
+func FormatEnvironment(cwd, date string) string {
+	var lines []string
+	if date != "" {
+		lines = append(lines, "date: "+date)
+	}
+	if cwd != "" {
+		lines = append(lines, "cwd: "+cwd)
+	}
+	return strings.Join(lines, "\n")
+}
 
 // Wrap returns body wrapped in <system-reminder>...</system-reminder>. Empty
 // body returns "".

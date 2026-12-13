@@ -28,6 +28,16 @@ func TestBuildEnvironmentOmitsGitBranch(t *testing.T) {
 	}
 }
 
+func TestBuildEnvironmentStaticOmitsVolatileFields(t *testing.T) {
+	body := renderEnvironment(Environment{Shell: "bash"})
+	if !strings.Contains(body, "platform:") || !strings.Contains(body, "shell: bash") {
+		t.Fatalf("static environment lost platform/shell: %q", body)
+	}
+	if strings.Contains(body, "date:") || strings.Contains(body, "cwd:") {
+		t.Fatalf("static environment must omit volatile date/cwd: %q", body)
+	}
+}
+
 func TestBuildPromptCaching(t *testing.T) {
 	sys := Build(core.ScopeMain,
 		WithEnvironment(Environment{Cwd: "/tmp/test"}),

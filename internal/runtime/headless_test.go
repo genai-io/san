@@ -28,11 +28,16 @@ func TestAHeadlessRunCarriesTheProjectsInstructions(t *testing.T) {
 	}
 }
 
-func TestNothingToSayAddsNothing(t *testing.T) {
+func TestNothingToSayAddsNoInstructionReminders(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
 	msg := core.UserMessage("hello", nil)
-	out := withInstructions(t.TempDir(), msg)
-	if out.Text() != "hello" {
-		t.Errorf("an empty project injected %q", out.Text())
+	out := withInstructions(dir, msg)
+	text := out.Text()
+	if strings.Contains(text, `source="memory-user"`) || strings.Contains(text, `source="memory-project"`) {
+		t.Errorf("an empty project injected instruction reminders: %q", text)
+	}
+	if !strings.Contains(text, `source="environment"`) || !strings.Contains(text, "cwd: "+dir) {
+		t.Errorf("headless run missing environment reminder: %q", text)
 	}
 }

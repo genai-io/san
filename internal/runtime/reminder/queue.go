@@ -132,6 +132,25 @@ func (s *Queue) RequeueSystemReminders() {
 	s.requeueSystemRemindersLocked()
 }
 
+// RequeueProvider refreshes one registered provider once the conversation has
+// completed initial preparation. Unchanged renders are skipped by dedup.
+func (s *Queue) RequeueProvider(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.prepared {
+		return
+	}
+	for _, p := range s.providers {
+		if p.id == id {
+			s.pending = slices.DeleteFunc(s.pending, func(e pendingEntry) bool {
+				return e.providerID == id
+			})
+			s.queueProviderLocked(p.id, p.render())
+			return
+		}
+	}
+}
+
 func (s *Queue) requeueSystemRemindersLocked() {
 	if len(s.providers) == 0 {
 		return
