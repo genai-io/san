@@ -127,9 +127,38 @@ func (p *Projection) Tools() []ai.Schema {
 	return eventCopy(out)
 }
 
-// MessageSeq returns the event seq that appended message id, or 0 if absent.
-func (p *Projection) MessageSeq(id string) uint64 {
-	return p.data.MessageSeq[id]
+// CompactionThrough returns the event seq cut that drops summarized and keeps
+// kept when committed via ContextCompactPayload. Prior compaction summaries in
+// summarized are superseded regardless of seq. Returns (0, false) when no
+// single seq boundary cleanly separates the two slices.
+func (p *Projection) CompactionThrough(summarized, kept []ai.Message) (uint64, bool) {
+	if len(summarized) == 0 || len(kept) == 0 {
+		return 0, false
+	}
+	var maxSummarized uint64
+	for _, m := range summarized {
+		seq := p.data.MessageSeq[m.ID]
+		if seq == 0 {
+			return 0, false
+		}
+		if ev := p.event(seq); ev != nil && ev.Type == EventContextCompact {
+			continue
+		}
+		maxSummarized = max(maxSummarized, seq)
+	}
+	if maxSummarized == 0 {
+		return 0, false
+	}
+	for _, m := range kept {
+		seq := p.data.MessageSeq[m.ID]
+		if seq == 0 || seq <= maxSummarized {
+			return 0, false
+		}
+		if ev := p.event(seq); ev != nil && ev.Type == EventContextCompact {
+			return 0, false
+		}
+	}
+	return maxSummarized, true
 }
 
 // CatalogueDigests includes known empty catalogues. Digests are SHA-256 of the

@@ -17,7 +17,7 @@ So the prompt a request can carry depends on how much it keeps for the reply:
 | `max_tokens` sent | `min(max output, 32k)`; 8192 when unknown | `llm.OutputCap` |
 | Safe prompt budget | `window − max_tokens` | `llm.ContextBudget` |
 | Auto-compact point | Earliest configured trigger, capped by the safe prompt budget | `core.CompactionPolicy` |
-| Kept recent turns | Up to 20k tokens (capped at 25% of safe prompt budget) on clean turn boundaries | `core.SplitCompaction` |
+| Kept recent turns | Up to 20k tokens (capped at 25% of effective compaction budget) on clean turn boundaries | `core.SplitCompaction` |
 | Prompt size | the provider's count for the last call + an estimate of what followed | `core.promptMeasure` |
 
 A reply cut off at `max_tokens` is continued, not lost, so holding the cap to

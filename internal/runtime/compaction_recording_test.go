@@ -313,3 +313,102 @@ func TestAutoCompactionKeepsRecentTurnsAndDisablesCacheWrites(t *testing.T) {
 		t.Fatalf("session projection active messages diverged from live kept turns: %+v", active)
 	}
 }
+
+func TestAutoCompactionRepeatedKeepsOnlyLatestSummary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := session.OpenStore(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	owner, err := store.Create(t.Context(), session.CreateOptions{ID: "repeat-compact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	appendMsg := func(text string) core.Message {
+		msg := core.UserMessage(text, nil)
+		msg.ID = core.NewMessageID()
+		if err := owner.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{msg}}}); err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+
+	m1 := appendMsg(strings.Repeat("phase one ", 600))
+	m2 := appendMsg("phase one follow-up")
+	m3 := appendMsg("phase one close")
+	m4 := appendMsg("kept from compaction one")
+
+	var secondReq []ai.Message
+	driver := aitest.New(
+		// Compaction 1
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			return aitest.Replies(ai.Response{Content: ai.TextContent("summary-one")})(ctx, r)
+		},
+		// Turn 1 reply
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			return aitest.Says("reply-one")(ctx, r)
+		},
+		// Compaction 2
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			return aitest.Replies(ai.Response{Content: ai.TextContent("summary-two")})(ctx, r)
+		},
+		// Turn 2 reply
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			secondReq = r.Messages
+			return aitest.Says("reply-two")(ctx, r)
+		},
+	)
+	ag, gate, err := buildAgent(BuildParams{
+		Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
+		CompactionPolicy: func() core.CompactionPolicy { return core.CompactionPolicy{TokensK: 1} },
+		PermissionRules: func(string, map[string]any) PermDecisionResult {
+			return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
+		},
+		CWD: t.TempDir(), Recording: owner,
+	}, withoutOutbox())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+
+	// Trigger compaction 1.
+	ag.SetMessages([]core.Message{m1, m2, m3, m4})
+	if _, err := ag.ThinkAct(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add more turns and trigger compaction 2.
+	m5 := appendMsg(strings.Repeat("phase two ", 600))
+	m6 := appendMsg("kept from compaction two")
+	ag.SetMessages(append(ag.Messages(), m5, m6))
+	if _, err := ag.ThinkAct(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Live request after compaction 2 must have only summary-two + kept turn (no summary-one).
+	if len(secondReq) != 2 || !strings.Contains(secondReq[0].Text(), "summary-two") ||
+		secondReq[1].Text() != "kept from compaction two" {
+		t.Fatalf("second post-compaction request unexpected: %+v", secondReq)
+	}
+
+	// Session projection must match live memory: [summary-two, kept turn, reply-two] — never summary-one.
+	snap := owner.Snapshot()
+	active := snap.ActiveMessages()
+	if len(active) != 3 {
+		t.Fatalf("expected 3 active messages after second compaction, got %d: %+v", len(active), active)
+	}
+	if !strings.Contains(active[0].Text(), "summary-two") || strings.Contains(active[0].Text(), "summary-one") {
+		t.Fatalf("active[0] should be summary-two only, got %q", active[0].Text())
+	}
+	for i, msg := range active {
+		if strings.Contains(msg.Text(), "summary-one") {
+			t.Fatalf("stale summary-one leaked into active[%d]: %q", i, msg.Text())
+		}
+	}
+	if active[1].Text() != "kept from compaction two" || active[2].Text() != "reply-two" {
+		t.Fatalf("unexpected active tail after second compaction: %+v", active[1:])
+	}
+}

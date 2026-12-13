@@ -174,7 +174,7 @@ func (a *agent) acceptCompaction(ctx context.Context, c Compaction, originalCoun
 	publish(Compacted{
 		Summary:          c.Summary,
 		Reminders:        c.Reminders,
-		OriginalCount:    originalCount,
+		OriginalCount:    max(0, originalCount-len(c.Kept)),
 		SummaryMessageID: msg.ID,
 		Trigger:          trigger,
 	})

@@ -34,7 +34,7 @@ On reload, unchanged reminder text isn't appended again. A new value supersedes 
 summarize dialogue → commit context.compact → replace active messages → continue
 ```
 
-Auto-compact can run near the [context limit](token-limits.md) or after a provider rejects an oversized request. It keeps up to 20k tokens (capped at a quarter of the prompt budget) of the newest complete turns verbatim, summarizes only the older prefix with prompt-cache writes disabled, and attaches fresh reminders before continuing. When no clean turn boundary leaves enough older messages to summarize, it compacts the full conversation. Manual `/compact` summarizes the full conversation so the next user input starts from the summary.
+Auto-compact can run near the [context limit](token-limits.md) or after a provider rejects an oversized request. It keeps up to 20k tokens (capped at a quarter of the effective compaction budget) of the newest complete turns verbatim, summarizes only the older prefix with prompt-cache writes disabled, and attaches fresh reminders before continuing. When no clean turn boundary leaves enough older messages to summarize, it compacts the full conversation. Manual `/compact` summarizes the full conversation so the next user input starts from the summary.
 
 The full transcript stays intact. Resume loads only the active messages, adds any missing or changed reminders, and doesn't rerun old tools. The TUI reports changes to recorded agent instructions, not environment-only changes.
 

@@ -305,18 +305,21 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	compactFunc := func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := p.Recording.Completion(session.PurposeCompaction)
 		budget := client.ContextBudget()
+		threshold := client.CompactionThresholdFunc(p.CompactionPolicy)()
+		keepBudget := budget
+		if threshold > 0 && (keepBudget == 0 || threshold < keepBudget) {
+			keepBudget = threshold
+		}
 		keep := core.KeepRecentTokens
-		if budget > 0 {
-			keep = min(keep, budget/4)
+		if keepBudget > 0 {
+			keep = min(keep, keepBudget/4)
 		}
 		toSummarize, kept := core.SplitCompaction(msgs, keep)
 		var through uint64
 		if len(kept) > 0 && p.Recording != nil {
 			snap := p.Recording.Snapshot()
-			lastSummarized := snap.MessageSeq(toSummarize[len(toSummarize)-1].ID)
-			firstKept := snap.MessageSeq(kept[0].ID)
-			if lastSummarized > 0 && firstKept > lastSummarized {
-				through = lastSummarized
+			if cut, ok := snap.CompactionThrough(toSummarize, kept); ok {
+				through = cut
 			} else {
 				toSummarize, kept = msgs, nil
 			}

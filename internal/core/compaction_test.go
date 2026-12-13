@@ -355,12 +355,20 @@ func TestCompactionPreservesKeptMessages(t *testing.T) {
 		UserMessage("recent request", nil),
 		{Role: ai.RoleAssistant, Content: ai.TextContent("recent reply")},
 	}
-	a := compactionTestAgent(t, Config{})
+	var event Compacted
+	a := compactionTestAgent(t, Config{OnEvent: func(e Event) {
+		if c, ok := e.(Compacted); ok {
+			event = c
+		}
+	}})
 	if err := a.applyCompaction(context.Background(), Compaction{Summary: "earlier summary", Kept: kept}, 5, "auto"); err != nil {
 		t.Fatal(err)
 	}
 	got := a.Messages()
 	if len(got) != 3 || got[0].Text() != FormatCompactSummary("earlier summary") || got[1].Text() != "recent request" || got[2].Text() != "recent reply" {
 		t.Fatalf("kept messages lost: %+v", got)
+	}
+	if event.OriginalCount != 3 {
+		t.Fatalf("OriginalCount = %d, want 3 summarized messages", event.OriginalCount)
 	}
 }

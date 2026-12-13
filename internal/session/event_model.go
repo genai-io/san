@@ -164,8 +164,9 @@ type MessageAppendPayload struct {
 	Accepted bool `json:"accepted,omitempty"`
 }
 
-// ContextCompactPayload replaces the active context with Summary plus every
-// message appended after Through. History keeps everything.
+// ContextCompactPayload replaces the active context (including any prior
+// compaction summary) with Summary plus every non-summary message appended
+// after Through. History keeps everything.
 type ContextCompactPayload struct {
 	Summary ai.Message `json:"summary"`
 	Through uint64     `json:"through"`
