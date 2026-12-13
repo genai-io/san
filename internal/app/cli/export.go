@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/session"
-	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 type exportPage struct {
@@ -26,7 +25,7 @@ type exportPage struct {
 }
 
 type exportMessage struct {
-	Role   string
+	Role   string // user, assistant, tool, notice
 	Blocks []exportBlock
 }
 
@@ -53,6 +52,7 @@ header h1{margin:0 0 6px;font-size:18px}
 .meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px}
 .msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
 .msg.user{border-left:3px solid var(--user)}
+.msg.notice{border-style:dashed;color:var(--muted)}
 .role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
 pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
@@ -79,7 +79,7 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
 {{if eq .Kind "thinking"}}<details><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool_call"}}<details><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
-{{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
 </section>
 {{end}}
@@ -115,7 +115,7 @@ func ExportSession(ctx context.Context, cwd, sessionID, outPath string) (written
 	if err := ExportHTML(ctx, store, sessionID, &buf); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(outPath, buf.Bytes(), 0o600); err != nil {
+	if err := atomicfile.WriteFile(outPath, buf.Bytes(), 0o600); err != nil {
 		return "", err
 	}
 	return outPath, nil
@@ -142,39 +142,59 @@ func ExportHTML(ctx context.Context, store *session.Store, sessionID string, w i
 	if st := proj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
 		page.Title = strings.TrimSpace(*st.Title)
 	}
-	for _, m := range proj.Messages() {
-		em := exportMessage{Role: string(m.Role)}
-		for _, b := range m.Content {
-			switch b.Type {
-			case ai.BlockText:
-				text := b.Text
-				if m.Role == ai.RoleUser {
-					text = strings.TrimSpace(core.StripSystemReminders(text))
-				}
-				if text != "" {
-					em.Blocks = append(em.Blocks, exportBlock{Kind: "text", Text: text})
-				}
-			case ai.BlockThinking:
-				if strings.TrimSpace(b.Text) != "" {
-					em.Blocks = append(em.Blocks, exportBlock{Kind: "thinking", Text: b.Text})
-				}
-			case ai.BlockToolCall:
-				if b.ToolCall != nil {
-					em.Blocks = append(em.Blocks, exportBlock{Kind: "tool_call", Name: b.ToolCall.Name, Text: b.ToolCall.Input})
-				}
-			case ai.BlockToolResult:
-				if b.ToolResult != nil {
-					em.Blocks = append(em.Blocks, exportBlock{
-						Kind:    "tool_result",
-						Text:    b.ToolResult.Content.Text(),
-						IsError: b.ToolResult.IsError,
-					})
-				}
-			}
-		}
+	for _, row := range store.ChatRows(proj) {
+		em := chatRowToExportMessage(row)
 		if len(em.Blocks) > 0 {
 			page.Messages = append(page.Messages, em)
 		}
 	}
 	return exportTmpl.Execute(w, page)
+}
+
+func chatRowToExportMessage(row core.ChatMessage) exportMessage {
+	if row.ToolResult != nil {
+		return exportMessage{
+			Role: "tool",
+			Blocks: []exportBlock{{
+				Kind:    "tool_result",
+				Name:    row.ToolResult.ToolName,
+				Text:    row.ToolResult.Content.Text(),
+				IsError: row.ToolResult.IsError,
+			}},
+		}
+	}
+	switch row.Role {
+	case core.ChatUser:
+		text := strings.TrimSpace(row.DisplayContent)
+		if text == "" {
+			return exportMessage{}
+		}
+		return exportMessage{
+			Role:   "user",
+			Blocks: []exportBlock{{Kind: "text", Text: text}},
+		}
+	case core.ChatAssistant:
+		em := exportMessage{Role: "assistant"}
+		if strings.TrimSpace(row.Thinking) != "" {
+			em.Blocks = append(em.Blocks, exportBlock{Kind: "thinking", Text: row.Thinking})
+		}
+		if strings.TrimSpace(row.Content) != "" {
+			em.Blocks = append(em.Blocks, exportBlock{Kind: "text", Text: row.Content})
+		}
+		for _, tc := range row.ToolCalls {
+			em.Blocks = append(em.Blocks, exportBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
+		}
+		return em
+	case core.ChatNotice:
+		text := strings.TrimSpace(row.Content)
+		if text == "" {
+			return exportMessage{}
+		}
+		return exportMessage{
+			Role:   "notice",
+			Blocks: []exportBlock{{Kind: "text", Text: text}},
+		}
+	default:
+		return exportMessage{}
+	}
 }

@@ -239,6 +239,7 @@ Session:
 Commands:
   version      Print version and build information
   agent run    Run a headless agent
+  export       Export a session to a standalone HTML file
   update       Check for san updates and install if available
   help         Show this help message
 
