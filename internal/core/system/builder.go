@@ -30,6 +30,7 @@ type Persona struct {
 type buildConfig struct {
 	scope    core.Scope
 	env      *Environment   // volatile footer; nil when not supplied
+	docsDir  string         // local directory of materialized San docs (main only)
 	persona  Persona        // per-part overrides; empty fields use the default
 	subagent *SubagentBrief // non-nil for a subagent charter
 }
@@ -67,6 +68,9 @@ func Build(scope core.Scope, opts ...Option) core.System {
 	// lives in tool schemas, so the rules part does not vary by scope or tool
 	// availability.
 	sys.Use(rulesSection(cfg.persona.Rules), caller)
+	if scope == core.ScopeMain && cfg.docsDir != "" {
+		sys.Use(docsSection(cfg.docsDir), caller)
+	}
 	if cfg.env != nil {
 		sys.Use(EnvironmentSection(*cfg.env), caller)
 	}

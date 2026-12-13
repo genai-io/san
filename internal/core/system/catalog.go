@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/genai-io/san/docs"
 	"github.com/genai-io/san/internal/core"
 )
 
@@ -236,6 +237,30 @@ func modeDescription(mode string) string {
 	default:
 		return "read and analysis tools only; mutating tools are denied unless an allow rule covers them"
 	}
+}
+
+// WithDocsDir advertises the local directory containing San's materialized
+// user-facing documentation so main sessions can read guides on demand.
+func WithDocsDir(dir string) Option {
+	return func(cfg *buildConfig) {
+		cfg.docsDir = dir
+	}
+}
+
+func docsSection(dir string) core.Section {
+	return core.Section{
+		Slot: core.SlotRules, Name: "docs", Source: core.Predefined,
+		Render: func() string { return renderDocs(dir) },
+	}
+}
+
+func renderDocs(dir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "San docs under %s (Read on demand only when asked about San itself):", dir)
+	for _, g := range docs.Index() {
+		fmt.Fprintf(&b, "\n- %s: %s", g.Label, strings.Join(g.Paths, ", "))
+	}
+	return wrap("docs", nil, b.String())
 }
 
 // Part: environment (slot 3)

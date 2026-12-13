@@ -66,12 +66,13 @@ A system prompt only ever answers four questions:
 | Who am I? | `identity` | role / persona ("You are …") |
 | How do I act? | `behavior` | communication style + engineering method |
 | What rules do I follow? | `rules` | safety contract + harness protocols |
-| Where/when am I? | `environment` | cwd / date / branch / platform (computed at runtime) |
+| Where/when am I? | `environment` | platform / shell (plus cwd / date) |
 
-That is the whole prompt. So the design is: **the system prompt is these four
-parts, and each prose part is replaceable by a file. If the persona provides
-`system/<part>.md`, use it; otherwise fall back to the built-in default.**
-No special cases — not even safety (see the safety note below).
+That is the whole prompt. For `identity` and `behavior`, if the persona provides
+`system/<part>.md`, San uses it; otherwise it falls back to the built-in default.
+For `rules`, persona `system/rules.md` is **appended** alongside San's invariant
+harness rules — a persona can add guidance, but cannot remove San's base safety
+or system-reminder rules.
 
 ### Resolution (per part)
 
@@ -103,7 +104,9 @@ under `internal/core/system/prompts/`:
 | `rules` | `rules.txt` | always |
 | `environment` | computed (`renderEnvironment`) | — |
 
-A persona that overrides `rules.md` replaces that whole part.
+A persona's `rules.md` is appended after San's invariant harness rules rather
+than replacing them; persona rules apply only where they do not conflict with
+the harness rules.
 
 ### Why `behavior` and `rules` (naming)
 
@@ -111,20 +114,11 @@ A persona that overrides `rules.md` replaces that whole part.
 `rules` = constraints imposed on it (safety, protocols). `identity / behavior /
 rules / environment` reads as *who / how / what-rules / where*.
 
-### Safety note: why "all parts replaceable" is safe
+### Safety note
 
-`rules` (which contains the safety contract) is replaceable like any other part —
-a persona *could* ship a `rules.md` that drops the safety language. This is
-acceptable because of **defense in depth**:
-
-> The system prompt is *advisory* — guidance the model reads. The *enforcement*
-> lives in the permission engine (the `settings.json` overlay, §4, where `deny`
-> rules only ever accumulate). Even a persona whose `rules.md` removes all safety
-> prose cannot grant itself a tool permission the settings layer denies.
-
-Personas are local, user-authored files — same trust level as the user. Giving the
-user full authority over the prose their own persona shows the model is correct;
-the hard floor stays in the permission layer and in `managed-settings.json`.
+Harness safety rules stay in the prompt regardless of persona overrides, and
+hard enforcement lives in the permission engine (the `settings.json` overlay,
+§4, where `deny` rules only ever accumulate) and in `managed-settings.json`.
 
 ---
 
@@ -143,7 +137,7 @@ mirroring how skills already resolve scope:
 ├── system/
 │   ├── identity.md          ← optional; overrides the identity part
 │   ├── behavior.md          ← optional; overrides the behavior part
-│   └── rules.md             ← optional; overrides the rules part
+│   └── rules.md             ← optional; appended after San's harness rules
 ├── skills/
 │   └── <skill>/SKILL.md     ← persona-scoped skills (standard skill layout)
 └── settings.json            ← optional; config overlay + persona metadata

@@ -122,6 +122,7 @@ func (m *model) promptParams() agentruntime.BuildParams {
 		AutoMemory:  m.currentAutoMemory(),
 		Skills:      m.features.Skill,
 		GroupRoster: group.Roster,
+		DocsDir:     agentruntime.EnsureDocsDir(),
 	}
 }
 
