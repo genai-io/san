@@ -15,28 +15,28 @@ import (
 	"github.com/genai-io/san/internal/session"
 )
 
-type exportPage struct {
+type sessionExportDocument struct {
 	SessionID string
 	Title     string
 	Provider  string
 	Model     string
 	CWD       string
-	Messages  []exportMessage
+	Messages  []sessionExportMessage
 }
 
-type exportMessage struct {
+type sessionExportMessage struct {
 	Role   string // user, assistant, tool, notice
-	Blocks []exportBlock
+	Blocks []sessionExportBlock
 }
 
-type exportBlock struct {
+type sessionExportBlock struct {
 	Kind    string // text, thinking, tool_call, tool_result
 	Name    string
 	Text    string
 	IsError bool
 }
 
-var exportTmpl = template.Must(template.New("export").Parse(`<!doctype html>
+var sessionExportTemplate = template.Must(template.New("session-export").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -123,39 +123,38 @@ func ExportSession(ctx context.Context, cwd, sessionID, outPath string) (written
 
 // ExportHTML renders sessionID from store as a standalone HTML document.
 func ExportHTML(ctx context.Context, store *session.Store, sessionID string, w io.Writer) error {
-	proj, err := store.Read(ctx, sessionID)
+	projection, err := store.Read(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	cfg := proj.Config()
-	page := exportPage{
-		SessionID: proj.SessionID(),
-		Title:     proj.SessionID(),
-		CWD:       proj.ExecutionCWD(),
+	cfg := projection.Config()
+	doc := sessionExportDocument{
+		SessionID: projection.SessionID(),
+		Title:     projection.SessionID(),
+		CWD:       projection.ExecutionCWD(),
 	}
 	if cfg.Provider != nil {
-		page.Provider = *cfg.Provider
+		doc.Provider = *cfg.Provider
 	}
 	if cfg.Model != nil {
-		page.Model = *cfg.Model
+		doc.Model = *cfg.Model
 	}
-	if st := proj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
-		page.Title = strings.TrimSpace(*st.Title)
+	if state := projection.State(); state.Title != nil && strings.TrimSpace(*state.Title) != "" {
+		doc.Title = strings.TrimSpace(*state.Title)
 	}
-	for _, row := range store.ChatRows(proj) {
-		em := chatRowToExportMessage(row)
-		if len(em.Blocks) > 0 {
-			page.Messages = append(page.Messages, em)
+	for _, row := range store.ChatRows(projection) {
+		if msg := chatRowToExportMessage(row); len(msg.Blocks) > 0 {
+			doc.Messages = append(doc.Messages, msg)
 		}
 	}
-	return exportTmpl.Execute(w, page)
+	return sessionExportTemplate.Execute(w, doc)
 }
 
-func chatRowToExportMessage(row core.ChatMessage) exportMessage {
+func chatRowToExportMessage(row core.ChatMessage) sessionExportMessage {
 	if row.ToolResult != nil {
-		return exportMessage{
+		return sessionExportMessage{
 			Role: "tool",
-			Blocks: []exportBlock{{
+			Blocks: []sessionExportBlock{{
 				Kind:    "tool_result",
 				Name:    row.ToolResult.ToolName,
 				Text:    row.ToolResult.Content.Text(),
@@ -167,34 +166,34 @@ func chatRowToExportMessage(row core.ChatMessage) exportMessage {
 	case core.ChatUser:
 		text := strings.TrimSpace(row.DisplayContent)
 		if text == "" {
-			return exportMessage{}
+			return sessionExportMessage{}
 		}
-		return exportMessage{
+		return sessionExportMessage{
 			Role:   "user",
-			Blocks: []exportBlock{{Kind: "text", Text: text}},
+			Blocks: []sessionExportBlock{{Kind: "text", Text: text}},
 		}
 	case core.ChatAssistant:
-		em := exportMessage{Role: "assistant"}
+		msg := sessionExportMessage{Role: "assistant"}
 		if strings.TrimSpace(row.Thinking) != "" {
-			em.Blocks = append(em.Blocks, exportBlock{Kind: "thinking", Text: row.Thinking})
+			msg.Blocks = append(msg.Blocks, sessionExportBlock{Kind: "thinking", Text: row.Thinking})
 		}
 		if strings.TrimSpace(row.Content) != "" {
-			em.Blocks = append(em.Blocks, exportBlock{Kind: "text", Text: row.Content})
+			msg.Blocks = append(msg.Blocks, sessionExportBlock{Kind: "text", Text: row.Content})
 		}
 		for _, tc := range row.ToolCalls {
-			em.Blocks = append(em.Blocks, exportBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
+			msg.Blocks = append(msg.Blocks, sessionExportBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
 		}
-		return em
+		return msg
 	case core.ChatNotice:
 		text := strings.TrimSpace(row.Content)
 		if text == "" {
-			return exportMessage{}
+			return sessionExportMessage{}
 		}
-		return exportMessage{
+		return sessionExportMessage{
 			Role:   "notice",
-			Blocks: []exportBlock{{Kind: "text", Text: text}},
+			Blocks: []sessionExportBlock{{Kind: "text", Text: text}},
 		}
 	default:
-		return exportMessage{}
+		return sessionExportMessage{}
 	}
 }
