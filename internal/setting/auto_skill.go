@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/genai-io/san/internal/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -48,24 +47,18 @@ func (d *Data) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-const reviewSkillTool = core.ReviewSkillToolName
-
 // AutoSkillDisabledByEnv reports whether the legacy hard-disable switch is set.
 func AutoSkillDisabledByEnv() bool {
 	v := Getenv("DISABLE_SELF_LEARN")
 	return v == "1" || strings.EqualFold(v, "true")
 }
 
-// ReviewSkillEnabled reports whether the review trigger is enabled in settings.
-func (s *Settings) ReviewSkillEnabled() bool {
+// SkillUpdate reports whether automatic Auto Skill reviews are opted in.
+// Absent defaults to false.
+func (s *Settings) SkillUpdate() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.data != nil {
-		if off, ok := s.data.DisabledTools[reviewSkillTool]; ok {
-			return !off
-		}
-	}
-	return !IsDefaultDisabledTool(reviewSkillTool)
+	return s.data != nil && s.data.SkillUpdate != nil && *s.data.SkillUpdate
 }
 
 func (s AutoSkillPermissions) MarshalYAML() (any, error) {

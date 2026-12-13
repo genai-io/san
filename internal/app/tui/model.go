@@ -34,7 +34,6 @@ import (
 	agentruntime "github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/san/internal/tool/reviewskill"
 )
 
 const defaultWidth = 80
@@ -156,17 +155,6 @@ type model struct {
 	// update/delete of that skill, a skill-free turn weighs create. Set in
 	// OnToolResult, read + cleared at OnTurnEnd.
 	skillUsedThisTurn bool
-
-	// skillReviewRequested records whether the current turn called the
-	// ReviewSkill tool — the model's Auto Skill review request.
-	// OnToolResult, read + cleared at OnTurnEnd.
-	skillReviewRequested bool
-
-	// agentReviewCaps records the self-learning capabilities the live agent's
-	// toolset was built with. ensureAgentRuntime compares them against the
-	// current settings on every turn start and rebuilds on drift — covering
-	// /memory saves and external settings edits with one mechanism.
-	agentReviewCaps reviewskill.Capabilities
 
 	// autoMemory is the configuration captured by the live agent.
 	autoMemory agentruntime.AutoMemoryConfig

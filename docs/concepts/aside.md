@@ -10,7 +10,7 @@ User asks a question      -> Auto Memory / Recall  -> Note previews in an eligib
 Completed turn or command -> Auto Memory / Update  -> Validated store change, then display-only Notice
 User asks /btw            -> By the Way             -> Display-only Notice
 Eligible turn ends        -> AutoPilot              -> Proposed next step; runtime decides
-ReviewSkill and a clean turn   -> Auto Skill             -> Validated skill change, then Notice
+Completed turn with tool/skill work -> Auto Skill        -> Validated skill change, then Notice
 ```
 
 Asides stay in the same session for Inspector. Only accepted model-facing results enter the main context.
@@ -20,7 +20,7 @@ Asides stay in the same session for Inspector. Only accepted model-facing result
 | **Auto Memory · Recall** | A user message with enabled Recall and new candidates or a truncated index. | None. San reads the repository store locally. | The first request contains the index preview, already-covered IDs, and the question. | Up to five selected note IDs. San attaches note previews to an eligible main request. |
 | **By the Way** | Explicit `/btw <question>`. | The active main conversation's tool schemas, including enabled MCP tools, for prefix reuse. The Aside cannot execute them. | Main system prompt and active history, then a separate user message with the side instruction and question. | A text answer shown as a Notice, not sent to the main model. |
 | [Autopilot](../guides/autopilot.md#how-decisions-work) | An enabled review, shell prompt, agent question or mission event. | None. | Shared system prompt, one decision-specific task and its evidence. | A structured decision subject to runtime checks. |
-| **Auto Skill** | At least one skill action is allowed, and a clean turn ends after a `ReviewSkill` request. | None. | A review prompt, configured strategy, and a bounded excerpt of the settled turn and relevant skills. | San validates at most one change to an agent-owned skill. The change is recorded separately from the main model's history. |
+| **Auto Skill** | At least one skill action is allowed, and a clean turn ends after tool or skill execution. | None. | A review prompt, configured strategy, and a bounded excerpt of the settled turn and relevant skills. | San validates at most one change to an agent-owned skill. The change is recorded separately from the main model's history. |
 | **Recap** | Explicit `/recap`, or an eligible absence. San can prepare a recap while the terminal is unfocused. | Main tool schemas for reuse; none executed. | Main system prompt and history, then a short recap instruction and relevant status facts. | A brief status and next action shown in the UI. A prepared recap is reused only while it still describes the current conversation. |
 | **Suggestion** | Outside Autopilot, when suggestions are enabled and a completed turn leaves enough context; deferred while the terminal is unfocused. | Main tool schemas for reuse; none executed. | Main system prompt and history, then an instruction to predict the user's next input. | An editable input hint, never submitted automatically. |
 | **Flow Draft** | Explicit `/flow <goal>`. | None. | Main system prompt and history, then the drafting instructions, available agents and skills, and the user's goal. | An unsaved draft in Review. Saving and running are separate user actions. |

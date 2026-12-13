@@ -136,7 +136,7 @@ func TestReflectionTogglesRepositoryMemory(t *testing.T) {
 	}
 	press(tea.KeyTab)
 	p := c.ActivePanel().(*autoSkillPanel)
-	if got := p.skillStatus(); got != "off · ReviewSkill disabled" {
+	if got := p.skillStatus(); got != "off" {
 		t.Fatalf("default Auto Skill status = %q", got)
 	}
 	if err := setting.UpdateAutoSkillAt(setting.AutoSkillSettings{}, setting.ScopeUser); err != nil {

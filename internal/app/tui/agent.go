@@ -119,10 +119,6 @@ func (m *model) promptParams() agentruntime.BuildParams {
 		DisabledTools: m.disabledTools(),
 		MCPTools:      mcpTools,
 
-		// Inject the ReviewSkill trigger tool (tailored to the enabled capabilities)
-		// so the model can queue its own self-learning reviews.
-		ExtraTools: m.autoSkillExtraTools(),
-
 		AutoMemory:  m.currentAutoMemory(),
 		Skills:      m.features.Skill,
 		GroupRoster: group.Roster,
@@ -399,15 +395,14 @@ func (m *model) disabledToolsSignature() string {
 // ensureAgentRuntime starts the agent with its retained native conversation.
 func (m *model) ensureAgentRuntime() (tea.Cmd, error) {
 	if m.features.Agent.Active() {
-		// The toolset is fixed at agent-build time. If the enabled ReviewSkill
-		// capabilities or the disabled-tool set drifted since the build (a
-		// /memory save, a /tool toggle, an external settings edit), stop the
-		// stale session and fall through to rebuild with the current toolset —
-		// the one choke point every turn passes through, so all drift sources
-		// are covered uniformly.
-		if !m.agentReloadPending && m.autoSkillCapabilities() == m.agentReviewCaps &&
+		// The toolset is fixed at agent-build time. If the disabled-tool set
+		// or Auto Memory settings drifted since the build (a /tool toggle, a
+		// /reflect save, an external settings edit), stop the stale session and
+		// fall through to rebuild with the current configuration.
+		if !m.agentReloadPending &&
 			m.disabledToolsSignature() == m.agentDisabledToolsSignature &&
 			m.currentAutoMemory() == m.autoMemory {
+			m.syncAutoSkill()
 			return nil, nil
 		}
 		if err := m.StopAgentRuntime(); err != nil {
@@ -443,7 +438,6 @@ func (m *model) ensureAgentRuntime() (tea.Cmd, error) {
 	m.agentSession = m.features.Session
 	m.agentReloadPending = false
 	// Record what the toolset was built with, for the drift check above.
-	m.agentReviewCaps = m.autoSkillCapabilities()
 	m.agentDisabledToolsSignature = m.disabledToolsSignature()
 	m.autoMemory = params.AutoMemory
 	m.conv.AutoMemoryStore = params.AutoMemory.Store

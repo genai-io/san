@@ -13,7 +13,6 @@ func TestAsyncHookContinuationKeepsContextInDeliveredTurn(t *testing.T) {
 	m, provider := noticeDeliveryModel(t)
 	m.env.LLMProvider = provider
 	m.features.Setting = setting.New(setting.NewData())
-	m.agentReviewCaps = m.autoSkillCapabilities()
 	m.agentDisabledToolsSignature = m.disabledToolsSignature()
 	m.autoMemory = m.currentAutoMemory()
 	cmd := m.injectAsyncHookContinuation(asyncHookRewake{

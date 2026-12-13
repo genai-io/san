@@ -14,7 +14,6 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/san/internal/tool/reviewskill"
 )
 
 // learnedStoreContext supplies the live workspace to Reflection. It is
@@ -37,9 +36,9 @@ func (c *learnedStoreContext) Update(cwd string, settings *setting.Settings) {
 	c.settings = settings
 }
 
-// resolveAutoSkillConfig gates both the reviewer and the ReviewSkill tool.
+// resolveAutoSkillConfig gates the Auto Skill reviewer.
 func (m *model) resolveAutoSkillConfig() (reflectskill.Config, error) {
-	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.ReviewSkillEnabled() {
+	if m.features.Setting == nil || setting.AutoSkillDisabledByEnv() || !m.features.Setting.SkillUpdate() {
 		return reflectskill.Config{}, nil
 	}
 	return reflectskill.ResolveSettings(m.features.Setting.AutoSkill())
@@ -48,6 +47,7 @@ func (m *model) resolveAutoSkillConfig() (reflectskill.Config, error) {
 // wireAutoSkill binds the reviewer to the current session, model and strategy.
 func (m *model) wireAutoSkill(params runtime.BuildParams) {
 	m.teardownAutoSkill()
+	m.recordAutoSkillWiring()
 	cfg, err := m.resolveAutoSkillConfig()
 	if err != nil {
 		log.Logger().Warn("Auto Skill config rejected", zap.Error(err))
@@ -64,7 +64,7 @@ func (m *model) wireAutoSkill(params runtime.BuildParams) {
 	settings, config := m.features.Setting, m.features.Setting.AutoSkill()
 	authorizeWrite := func() bool {
 		return reviewCtx.Err() == nil && runtime.Active() && !setting.AutoSkillDisabledByEnv() &&
-			settings.ReviewSkillEnabled() && settings.AutoSkill() == config
+			settings.SkillUpdate() && settings.AutoSkill() == config
 	}
 	review := func(permissions reflectskill.SkillPermissions, snapshot []core.Message) {
 		if !authorizeWrite() {
@@ -109,6 +109,9 @@ func queueAutoSkillNotice(ctx context.Context, notices chan<- mainNotice, owner 
 func (m *model) notifyAutoSkillOverride(msg input.ConfigSavedMsg) {
 	live := m.features.Setting.AutoSkill().Skills
 	var actions []string
+	if msg.Scope == setting.ScopeUser && msg.SavedAutoSkill.Skills.Active() != m.features.Setting.SkillUpdate() {
+		actions = append(actions, "Auto Skill")
+	}
 	if msg.SavedAutoSkill.Skills.AllowCreate() != live.AllowCreate() {
 		actions = append(actions, "Skill create")
 	}
@@ -157,30 +160,43 @@ func newLearnedSkillStore(source func() (string, *setting.Settings)) input.Learn
 	}
 }
 
+func (m *model) recordAutoSkillWiring() {
+	m.features.AutoSkill.wired = true
+	if m.features.Setting == nil {
+		m.features.AutoSkill.enabled = false
+		m.features.AutoSkill.config = setting.AutoSkillSettings{}
+		return
+	}
+	m.features.AutoSkill.enabled = !setting.AutoSkillDisabledByEnv() && m.features.Setting.SkillUpdate()
+	m.features.AutoSkill.config = m.features.Setting.AutoSkill()
+}
+
+// syncAutoSkill rebinds the background reviewer when settings drifted externally
+// (e.g. an edited settings.json or persona reload) without restarting the agent.
+func (m *model) syncAutoSkill() {
+	if m.features.Setting == nil || m.features.Session == nil {
+		return
+	}
+	enabled := !setting.AutoSkillDisabledByEnv() && m.features.Setting.SkillUpdate()
+	config := m.features.Setting.AutoSkill()
+	state := m.features.AutoSkill
+	if state.wired && state.enabled == enabled && state.config == config {
+		return
+	}
+	if enabled && m.env.LLMProvider == nil {
+		return
+	}
+	m.wireAutoSkill(runtime.BuildParams{
+		Provider:       m.env.LLMProvider,
+		ModelID:        m.env.GetModelID(),
+		ThinkingEffort: m.env.EffectiveThinkingEffort(),
+	})
+}
+
 func (m *model) teardownAutoSkill() {
 	if active := m.features.AutoSkill.session; active != nil {
 		active.cancel()
 		m.features.AutoSkill.session = nil
 	}
-}
-
-// autoSkillCapabilities determines which actions the ReviewSkill tool exposes.
-func (m *model) autoSkillCapabilities() reviewskill.Capabilities {
-	cfg, err := m.resolveAutoSkillConfig()
-	if err != nil {
-		return reviewskill.Capabilities{}
-	}
-	return reviewskill.Capabilities{
-		CreateSkills: cfg.Skills.AllowCreate,
-		UpdateSkills: cfg.Skills.AllowUpdate,
-		DeleteSkills: cfg.Skills.AllowDelete,
-	}
-}
-
-func (m *model) autoSkillExtraTools() []core.ToolSchema {
-	caps := m.autoSkillCapabilities()
-	if !caps.Active() {
-		return nil
-	}
-	return []core.ToolSchema{reviewskill.Schema(caps)}
+	m.features.AutoSkill.wired = false
 }

@@ -13,45 +13,26 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
-func TestFailedReviewSkillResultDoesNotRequestAutoSkill(t *testing.T) {
-	m := &model{features: appFeatures{
-		Tool: tool.NewRegistry(),
-		Hook: hook.NewEngine(setting.NewData(), "", t.TempDir(), ""),
-	}}
-
-	m.OnToolResult(core.ToolResult{ToolName: tool.ToolReviewSkill, IsError: true})
-	if m.skillReviewRequested {
-		t.Fatal("failed ReviewSkill result requested autonomous learning")
-	}
-
-	m.OnToolResult(core.ToolResult{ToolName: tool.ToolReviewSkill})
-	if !m.skillReviewRequested {
-		t.Fatal("successful ReviewSkill result did not request learning")
-	}
-}
-
-func TestAutoSkillCapabilitiesHonorHardDisable(t *testing.T) {
+func TestAutoSkillConfigHonorsHardDisable(t *testing.T) {
 	data := setting.NewData()
-	data.DisabledTools[tool.ToolReviewSkill] = false
+	data.SkillUpdate = new(true)
 	m := &model{features: appFeatures{Setting: setting.New(data)}}
 
 	t.Setenv("SAN_DISABLE_SELF_LEARN", "")
-	if caps := m.autoSkillCapabilities(); !caps.Active() {
-		t.Fatal("enabled ReviewSkill should advertise the allowed actions")
+	if cfg, err := m.resolveAutoSkillConfig(); err != nil || !cfg.Enabled() {
+		t.Fatalf("enabled Auto Skill should resolve active config, got %+v err=%v", cfg, err)
 	}
 
 	t.Setenv("SAN_DISABLE_SELF_LEARN", "1")
-	if caps := m.autoSkillCapabilities(); caps.Active() {
-		t.Fatalf("hard-disabled self-learning advertised ReviewSkill: %+v", caps)
+	if cfg, err := m.resolveAutoSkillConfig(); err != nil || cfg.Enabled() {
+		t.Fatalf("hard-disabled Auto Skill stayed active: %+v err=%v", cfg, err)
 	}
 }
 
@@ -61,14 +42,18 @@ func TestAutoSkillAndAutoMemoryEnableIndependently(t *testing.T) {
 	for _, memoryOn := range []bool{false, true} {
 		for _, skillOn := range []bool{false, true} {
 			data := setting.NewData()
-			data.DisabledTools[tool.ToolReviewSkill] = false
+			data.SkillUpdate = new(true)
 			data.AutoMemory = &memoryOn
 			data.AutoSkill.Skills = setting.AutoSkillPermissions{
 				DenyCreate: !skillOn, DenyUpdate: !skillOn, DenyDelete: !skillOn,
 			}
 			svc := setting.New(data)
 			m := &model{features: appFeatures{Setting: svc}}
-			if gotMemory, gotSkill := svc.AutoMemory(), len(m.autoSkillExtraTools()) != 0; gotMemory != memoryOn || gotSkill != skillOn {
+			cfg, err := m.resolveAutoSkillConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotMemory, gotSkill := svc.AutoMemory(), cfg.Enabled(); gotMemory != memoryOn || gotSkill != skillOn {
 				t.Fatalf("Auto Memory = %v, Auto Skill = %v; want memory = %v, skill = %v", gotMemory, gotSkill, memoryOn, skillOn)
 			}
 		}
@@ -76,10 +61,11 @@ func TestAutoSkillAndAutoMemoryEnableIndependently(t *testing.T) {
 
 	t.Setenv("SAN_DISABLE_AUTO_MEMORY", "1")
 	data := setting.NewData()
-	data.DisabledTools[tool.ToolReviewSkill] = false
+	data.SkillUpdate = new(true)
 	m := &model{features: appFeatures{Setting: setting.New(data)}}
-	if m.features.Setting.AutoMemory() || len(m.autoSkillExtraTools()) == 0 {
-		t.Fatal("forcing Auto Memory off should not disable Auto Skill")
+	cfg, err := m.resolveAutoSkillConfig()
+	if err != nil || m.features.Setting.AutoMemory() || !cfg.Enabled() {
+		t.Fatalf("forcing Auto Memory off should not disable Auto Skill: cfg=%+v err=%v", cfg, err)
 	}
 }
 
@@ -88,7 +74,7 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 	t.Setenv("SAN_TRUST_WORKSPACE", "1")
 	m, _ := resumedModel(t, nil)
 	settingsPath := filepath.Join(m.env.CWD, ".san", "settings.json")
-	writeTestFile(t, settingsPath, `{"disabledTools":{"ReviewSkill":false}}`)
+	writeTestFile(t, settingsPath, `{"skillUpdate":true}`)
 	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +99,7 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 	if reviewer == nil {
 		t.Fatal("reviewer not wired")
 	}
-	reviewer.reviewer.Observe(core.Result{StopReason: core.StopEndTurn, Messages: []core.Message{core.UserMessage("Write tests", nil)}}, false, true)
+	reviewer.reviewer.Observe(core.Result{StopReason: core.StopEndTurn, ToolUses: 1, Messages: []core.Message{core.UserMessage("Write tests", nil)}}, false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	select {
@@ -122,7 +108,7 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 		t.Fatal("review did not start")
 	}
 	// Reload directly so this exercises the write-time guard, not cancellation.
-	writeTestFile(t, settingsPath, `{"disabledTools":{"ReviewSkill":true}}`)
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
 	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 		t.Fatal(err)
 	}
@@ -144,22 +130,22 @@ func TestAutoSkillRechecksAuthorizationBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestAutoSkillCapabilitiesRejectInvalidSettings(t *testing.T) {
+func TestAutoSkillConfigRejectsInvalidSettings(t *testing.T) {
 	t.Setenv("SAN_TRUST_WORKSPACE", "1") // project settings apply in a trusted folder
 	home := t.TempDir()
 	cwd := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	writeTestFile(t, filepath.Join(cwd, ".san", "settings.json"),
-		`{"disabledTools":{"ReviewSkill":false},"autoSkill":{"skills":{"enabled":true,"denyUpdate":true}}}`)
+		`{"skillUpdate":true,"autoSkill":{"skills":{"enabled":true,"denyUpdate":true}}}`)
 
 	settings := &setting.Settings{}
 	if err := settings.Reload(cwd); err != nil {
 		t.Fatal(err)
 	}
 	m := &model{features: appFeatures{Setting: settings}}
-	if caps := m.autoSkillCapabilities(); caps.Active() {
-		t.Fatalf("invalid settings advertised ReviewSkill: %+v", caps)
+	if cfg, err := m.resolveAutoSkillConfig(); err == nil || cfg.Enabled() {
+		t.Fatalf("invalid settings should be rejected: cfg=%+v err=%v", cfg, err)
 	}
 }
 
@@ -188,6 +174,70 @@ func TestNotifyAutoSkillOverrideChecksIndividualSkillActions(t *testing.T) {
 
 	if len(m.conv.Messages) != 1 || !strings.Contains(m.conv.Messages[0].Content, "Skill create") {
 		t.Fatalf("per-action override notice missing: %+v", m.conv.Messages)
+	}
+}
+
+func TestNotifyAutoSkillOverrideReportsProjectSkillUpdateOverride(t *testing.T) {
+	t.Setenv("SAN_TRUST_WORKSPACE", "1")
+	home := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeTestFile(t, filepath.Join(home, ".san", "settings.json"), `{"skillUpdate":true}`)
+	writeTestFile(t, filepath.Join(cwd, ".san", "settings.json"), `{"skillUpdate":false}`)
+
+	settings := &setting.Settings{}
+	if err := settings.Reload(cwd); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{
+		features: appFeatures{Setting: settings},
+		conv:     chat.NewModel(80),
+	}
+	m.notifyAutoSkillOverride(input.ConfigSavedMsg{
+		Scope:          setting.ScopeUser,
+		SavedAutoSkill: setting.AutoSkillSettings{},
+	})
+	if len(m.conv.Messages) != 1 || !strings.Contains(m.conv.Messages[0].Content, "Auto Skill") || !strings.Contains(m.conv.Messages[0].Content, "project-level") {
+		t.Fatalf("project skillUpdate override notice missing: %+v", m.conv.Messages)
+	}
+}
+
+func TestSyncAutoSkillRewiresOnExternalSettingsDrift(t *testing.T) {
+	t.Setenv("SAN_TRUST_WORKSPACE", "1")
+	m, _ := resumedModel(t, nil)
+	settingsPath := filepath.Join(m.env.CWD, ".san", "settings.json")
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.env.LLMProvider = &finalizationProvider{client: aitest.New(aitest.Says("ok")).Client()}
+	if err := m.features.Agent.Start(runtime.BuildParams{Provider: m.env.LLMProvider, ModelID: "m", Recording: m.features.Session, PermissionRules: (runtime.PermissionPolicy{}).Decide}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.StopAgentRuntime() })
+
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session != nil {
+		t.Fatal("Auto Skill should stay unwired while skillUpdate is false")
+	}
+
+	writeTestFile(t, settingsPath, `{"skillUpdate":true}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session == nil {
+		t.Fatal("syncAutoSkill did not wire reviewer after external skillUpdate enable")
+	}
+
+	writeTestFile(t, settingsPath, `{"skillUpdate":false}`)
+	if err := m.features.Setting.Reload(m.env.CWD); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAutoSkill()
+	if m.features.AutoSkill.session != nil {
+		t.Fatal("syncAutoSkill did not tear down reviewer after external skillUpdate disable")
 	}
 }
 

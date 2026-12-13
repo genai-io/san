@@ -56,7 +56,7 @@ func TestUpdateAutoSkillAtPersistsDisable(t *testing.T) {
 	}
 }
 
-func TestUpdateAutoSkillAtSyncsReviewSkillTool(t *testing.T) {
+func TestUpdateAutoSkillAtSyncsSkillUpdate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -64,18 +64,18 @@ func TestUpdateAutoSkillAtSyncsReviewSkillTool(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte(`{"disabledTools":null}`), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	denied := AutoSkillPermissions{DenyCreate: true, DenyUpdate: true, DenyDelete: true}
 	for _, tc := range []struct {
-		name     string
-		cfg      AutoSkillSettings
-		disabled bool
+		name    string
+		cfg     AutoSkillSettings
+		enabled bool
 	}{
-		{"off", AutoSkillSettings{Skills: denied}, true},
-		{"skills", AutoSkillSettings{}, false},
-		{"off again", AutoSkillSettings{Skills: denied}, true},
+		{"off", AutoSkillSettings{Skills: denied}, false},
+		{"skills", AutoSkillSettings{}, true},
+		{"off again", AutoSkillSettings{Skills: denied}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := UpdateAutoSkillAt(tc.cfg, ScopeUser); err != nil {
@@ -85,11 +85,8 @@ func TestUpdateAutoSkillAtSyncsReviewSkillTool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if disabled, ok := d.DisabledTools[reviewSkillTool]; !ok || disabled != tc.disabled {
-				t.Fatalf("ReviewSkill disabled = %v (explicit: %v), want %v", disabled, ok, tc.disabled)
-			}
-			if WithDefaultDisabledTools(d.DisabledTools)[reviewSkillTool] != tc.disabled {
-				t.Fatal("saved toggle did not override the ReviewSkill factory default")
+			if got := New(d).SkillUpdate(); got != tc.enabled {
+				t.Fatalf("SkillUpdate = %v, want %v", got, tc.enabled)
 			}
 		})
 	}
@@ -162,7 +159,7 @@ func TestUpdateAutoSkillAtPreservesOtherSettings(t *testing.T) {
 	if d.AutoSkill.Strategy != "custom" {
 		t.Fatalf("selfLearn not written: %+v", d.AutoSkill)
 	}
-	if d.DisabledTools[reviewSkillTool] || !d.DisabledTools["Bash"] {
-		t.Fatalf("ReviewSkill should be enabled without changing other tools: %+v", d.DisabledTools)
+	if d.SkillUpdate == nil || !*d.SkillUpdate || !d.DisabledTools["Bash"] {
+		t.Fatalf("SkillUpdate should be true without changing other tools: enabled=%v disabledTools=%+v", d.SkillUpdate, d.DisabledTools)
 	}
 }

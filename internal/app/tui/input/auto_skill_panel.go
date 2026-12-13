@@ -190,8 +190,8 @@ func (p *autoSkillPanel) skillStatus() string {
 	if !cfg.Skills.Active() {
 		return "off · no skill permissions"
 	}
-	if !svc.ReviewSkillEnabled() {
-		return "off · ReviewSkill disabled"
+	if !svc.SkillUpdate() {
+		return "off"
 	}
 	return "on"
 }

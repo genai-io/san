@@ -47,10 +47,8 @@ func TestFlowIsNotAModelTool(t *testing.T) {
 	if _, ok := tool.Get("Flow"); ok {
 		t.Fatal("Flow must not register a model tool")
 	}
-	for _, schemas := range [][]core.ToolSchema{tool.GetToolSchemasWith(tool.SchemaOptions{}), tool.GetManageableToolSchemasWith(tool.SchemaOptions{})} {
-		if _, ok := findSchema(schemas, "Flow"); ok {
-			t.Fatal("Flow must not appear in model or manageable tool schemas")
-		}
+	if _, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), "Flow"); ok {
+		t.Fatal("Flow must not appear in tool schemas")
 	}
 	if tool.IsParentOnlyTool("Flow") {
 		t.Fatal("Flow must not remain in the tool policy registry")
@@ -61,23 +59,8 @@ func TestGroupControlIsNotAModelTool(t *testing.T) {
 	if _, ok := tool.Get("Group"); ok {
 		t.Fatal("group control must not register a model tool")
 	}
-	if _, ok := findSchema(tool.GetManageableToolSchemasWith(tool.SchemaOptions{}), "Group"); ok {
+	if _, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), "Group"); ok {
 		t.Fatal("group control must not appear in the tool catalog")
-	}
-}
-
-func TestManageableToolsIncludeConditionalReviewSkill(t *testing.T) {
-	if _, ok := tool.Get("Evolve"); ok {
-		t.Fatal("the old name must not resolve in the registry")
-	}
-	if !tool.IsParentOnlyTool(tool.ToolReviewSkill) {
-		t.Fatal("ReviewSkill must be reserved for the main conversation")
-	}
-	if _, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), tool.ToolReviewSkill); ok {
-		t.Fatal("ReviewSkill must remain conditional in the model-facing default schemas")
-	}
-	if _, ok := findSchema(tool.GetManageableToolSchemasWith(tool.SchemaOptions{}), tool.ToolReviewSkill); !ok {
-		t.Fatal("ReviewSkill is missing from the /tools-manageable schema set")
 	}
 }
 
@@ -123,13 +106,9 @@ func TestBuiltinOrderCoversEveryRegisteredTool(t *testing.T) {
 		presented[s.Name] = true
 	}
 
-	// Tools deliberately kept out of builtinToolOrder. ReviewSkill is injected
-	// per-turn with capability-tailored parameters (SchemaOptions.ExtraTools),
-	// never through the registry-sourced order. A new entry here must be a
-	// conscious decision, not a forgotten wiring step.
-	exempt := map[string]bool{
-		tool.ToolReviewSkill: true,
-	}
+	// Tools deliberately kept out of builtinToolOrder. A new entry here must be
+	// a conscious decision, not a forgotten wiring step.
+	exempt := map[string]bool{}
 
 	for _, name := range tool.List() {
 		// Resolve each registry entry back to its tool and compare on the

@@ -31,9 +31,8 @@ type Reviewer struct {
 }
 
 // NewSessionReviewer builds a Reviewer from cfg's arm config. review is invoked
-// on its own goroutine when the model requests a review (via the ReviewSkill
-// tool); disabled arms never fire. ctx bounds pending settlement waits to the
-// session lifetime.
+// on its own goroutine after eligible completed turns; disabled configs never
+// fire. ctx bounds pending settlement waits to the session lifetime.
 func NewSessionReviewer(ctx context.Context, cfg Config, review ReviewFunc) *Reviewer {
 	return &Reviewer{
 		ctx:        ctx,
@@ -42,17 +41,22 @@ func NewSessionReviewer(ctx context.Context, cfg Config, review ReviewFunc) *Rev
 	}
 }
 
-// Observe processes one completed turn. Triggering is model-decided: a review
-// fires only when the main agent called the ReviewSkill tool this turn
-// (evolveRequested). The pass is scoped by skillUsed (a skill-use turn weighs update/delete of that
-// skill, a skill-free turn weighs create), bounded by the permission gates.
+// Observe processes one completed turn. Like Auto Memory Update, review runs
+// automatically after cleanly-ended turns without a model-facing trigger tool.
+// Pure text turns with no skill use and no tool execution are skipped so
+// casual Q&A does not spend background calls. The pass is scoped by skillUsed
+// (a skill-use turn weighs update/delete of that skill; a skill-free turn with
+// tool work weighs create), bounded by the permission gates.
 //
 // Only cleanly-ended turns count; cancelled / interrupted / max-steps turns are
 // skipped (never review work the user abandoned). At most one review is in
-// flight per Reviewer — a request arriving while a prior review runs is dropped
+// flight per Reviewer — a turn arriving while a prior review runs is dropped
 // rather than queued.
-func (r *Reviewer) Observe(result core.Result, skillUsed, evolveRequested bool) {
-	if result.StopReason != core.StopEndTurn || !evolveRequested {
+func (r *Reviewer) Observe(result core.Result, skillUsed bool) {
+	if result.StopReason != core.StopEndTurn {
+		return
+	}
+	if !skillUsed && result.ToolUses == 0 {
 		return
 	}
 

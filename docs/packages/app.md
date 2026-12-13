@@ -177,7 +177,7 @@ and TaskOutput/TaskStop, subject to disabled tools and native permission rules.
   flows are unsupported. Never enter secrets in ordinary forms.
 
 Non-text prompts, session listing/resume-without-replay, WebFetch/WebSearch,
-Workflow, Cron and ReviewSkill are not offered. Each session owns its background
+Workflow and Cron are not offered. Each session owns its background
 task tracker, stored under `~/.san/tasks/<session-id>/`. ACP is not a
 replacement for the TUI.
 

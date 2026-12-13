@@ -9,11 +9,11 @@ Auto Skill turns a useful workflow from a completed turn into an agent-owned ski
 
 ## Settings
 
-Open `/reflect` and use Tab to switch to **Auto Skill**. Auto Skill is independent of Auto Memory. It requires at least one allowed skill action and an enabled `ReviewSkill` tool. Use `ReviewSkill` in tool rules and hook matchers. The panel edits the strategy and permissions (create, update, delete) and lets you browse learned skills. Choose a save scope and select **Save** to apply changes. Settings are saved under `autoSkill`; existing `selfLearn` settings are read for compatibility.
+Open `/reflect` and use Tab to switch to **Auto Skill**. Auto Skill is independent of Auto Memory and is off by default (`skillUpdate: false`). Enabling at least one skill action (create, update, or delete) and saving sets `skillUpdate: true`. The panel edits the strategy and permissions and lets you browse learned skills. Settings are saved under `skillUpdate` and `autoSkill`.
 
 ## Review
 
-1. The main agent can call `ReviewSkill` to flag a turn worth reviewing. A review starts only after a clean turn end whose latest user message has user-authored text (not only a system reminder); cancelled and incomplete turns do not trigger it. Only one review runs at a time.
+1. After a clean turn end, Auto Skill automatically starts a background review when the turn used a skill or ran at least one tool (and its latest user message has user-authored text). Pure text turns, cancelled turns, and incomplete turns are skipped. Only one review runs at a time.
 2. The Aside sends its own stable system prompt, the configured strategy, a bounded excerpt of the completed turn, and relevant skill information. It sends no executable tools. A turn without skill use can propose a new skill; one that used a skill can propose an update or retirement within the configured permissions.
 3. `Editor` validates and applies at most one proposal. Changes to existing skills require agent-owned provenance and a matching revision. User-authored skills are not editable through Auto Skill.
 4. A saved change appears in the session as a display-only notice and in the learned inventory. Inspector pairs **Model Request · Aside — Auto Skill** with **Model Response · Aside — Auto Skill** and shows what was accepted. The review messages do not enter main history.

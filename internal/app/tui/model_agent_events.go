@@ -79,11 +79,6 @@ func (m *model) OnToolResult(tr core.ToolResult) *core.ToolResult {
 	if tr.ToolName == tool.ToolSkill {
 		m.skillUsedThisTurn = true
 	}
-	// The ReviewSkill tool is the model-decided self-learning trigger: its call
-	// this turn queues a review at turn end.
-	if tr.ToolName == tool.ToolReviewSkill && !tr.IsError {
-		m.skillReviewRequested = true
-	}
 
 	sideEffect := tool.PopSideEffect(tr.ToolCallID)
 	agentruntime.PostTool(tr, sideEffect, m.features.Hook, agentruntime.WorkspaceCallbacks{
@@ -136,12 +131,11 @@ func (m *model) OnTurnEnd(result core.Result) tea.Cmd {
 	// from is behind us — give a later failure its full recovery budget again.
 	m.autopilotRecoveries = 0
 	m.features.Agent.SetPluginRoot("")
-	// Review only settled turns that requested Auto Skill.
+	// Review settled turns that used a skill or ran tools.
 	if s := m.features.AutoSkill.session; s != nil {
-		s.reviewer.Observe(result, m.skillUsedThisTurn, m.skillReviewRequested)
+		s.reviewer.Observe(result, m.skillUsedThisTurn)
 	}
 	m.skillUsedThisTurn = false
-	m.skillReviewRequested = false
 	// Reads and recalls are already shown at their tool steps. Only memory
 	// changes get a turn-end summary, and a read-only turn adds no empty notice.
 	entries := m.conv.TurnMemory(m.turnOpenedBy, nil)

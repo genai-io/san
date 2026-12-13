@@ -307,9 +307,6 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if err := m.features.Setting.Reload(m.env.CWD); err != nil {
 			log.Logger().Warn("reload settings after tool toggle failed", zap.Error(err))
 		}
-		if !m.features.Setting.ReviewSkillEnabled() {
-			m.teardownAutoSkill()
-		}
 		return m, nil
 	case memberMsg:
 		return m, m.handleMemberMsg(msg)
@@ -364,7 +361,7 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.conv.AddNotice("Auto Skill settings saved (" + string(msg.Scope) + ")")
 		m.notifyAutoSkillOverride(msg)
-		// Rewire Auto Skill now; the next turn reconciles ReviewSkill availability.
+		// Rewire Auto Skill now with the saved settings.
 		if m.features.Agent.Active() {
 			params, err := m.buildAgentParams()
 			if err != nil {

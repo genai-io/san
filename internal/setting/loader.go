@@ -289,19 +289,16 @@ func mutateSettingsPath(path string, mutate func(*Data)) error {
 }
 
 // UpdateAutoSkillAt persists the Auto Skill config at the requested
-// settings level, syncing the ReviewSkill tool toggle with the enabled actions.
-// Returns Validate's error verbatim if the new config is illegal (§3.1) so the
-// caller can surface it inline before touching disk.
+// settings level. Returns Validate's error verbatim if the new config is
+// illegal so the caller can surface it inline before touching disk.
 func UpdateAutoSkillAt(cfg AutoSkillSettings, scope Scope) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	return updateSettingsFile(scope, func(d *Data) {
 		d.AutoSkill = cfg
-		if d.DisabledTools == nil {
-			d.DisabledTools = make(map[string]bool)
-		}
-		d.DisabledTools[reviewSkillTool] = !cfg.Skills.Active()
+		enabled := cfg.Skills.Active()
+		d.SkillUpdate = &enabled
 	})
 }
 
@@ -403,8 +400,6 @@ var defaultDisabledTools = map[string]bool{
 	// Stopping a background agent is uncommon and destructive. It remains
 	// available through /tool when a user wants the model to manage workers.
 	"AgentStop": true,
-	// Auto Skill is opt-in; saving its permissions enables the review trigger.
-	reviewSkillTool: true,
 }
 
 // IsDefaultDisabledTool reports whether the tool ships disabled. The /tool

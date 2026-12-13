@@ -495,7 +495,6 @@ func TestSubmissionShowsSpinnerBeforeAgentEvents(t *testing.T) {
 	defer stopRuntime(t, m.features.Agent)
 	m.env.LLMProvider = provider
 	m.features.Reminder = reminder.NewQueue()
-	m.agentReviewCaps = m.autoSkillCapabilities()
 	m.agentDisabledToolsSignature = m.disabledToolsSignature()
 	m.autoMemory = m.currentAutoMemory()
 	m.welcomePending = true

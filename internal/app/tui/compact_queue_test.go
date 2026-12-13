@@ -60,7 +60,6 @@ func compactQueueModel(t *testing.T) (*model, *textOnlyStubProvider) {
 	if err := m.features.Agent.Start(runtime.BuildParams{Provider: provider, ModelID: "m", Recording: m.features.Session, PermissionRules: (runtime.PermissionPolicy{}).Decide}, m.features.Agent.Messages()); err != nil {
 		t.Fatal(err)
 	}
-	m.agentReviewCaps = m.autoSkillCapabilities()
 	m.agentDisabledToolsSignature = m.disabledToolsSignature()
 	m.autoMemory = m.currentAutoMemory()
 	return m, provider

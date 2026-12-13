@@ -10,13 +10,11 @@ import (
 // Subagents never get these regardless of their allow list. Agent is here
 // because the agent model is flat: only main spawns workers.
 // Cron is parent-only because scheduling creates state that outlives the
-// worker and belongs to the session owner. ReviewSkill requests a review of
-// the main conversation's completed turn.
+// worker and belongs to the session owner.
 var parentOnlyTools = map[string]bool{
-	ToolReviewSkill: true,
-	ToolAgent:       true,
-	ToolAgentStop:   true,
-	ToolCron:        true,
+	ToolAgent:     true,
+	ToolAgentStop: true,
+	ToolCron:      true,
 }
 
 // IsParentOnlyTool reports whether the tool is reserved for the main
@@ -38,7 +36,6 @@ type Set struct {
 	Allow        []string                 // agent allow list (nil = all tools, non-nil = only these)
 	Disallow     []string                 // agent deny list (excluded after allow filtering)
 	IsAgent      bool                     // true for subagent tool sets (excludes parent-only tools)
-	ExtraTools   []core.ToolSchema        // caller-built conditional tools (e.g. ReviewSkill; main agent only)
 	disallowSet  map[string]bool          // eagerly-initialized normalized lookup cache for Disallow
 }
 
@@ -69,7 +66,6 @@ func (s *Set) defaultTools() []core.ToolSchema {
 		MCPTools:     s.MCP,
 		AgentCatalog: s.AgentCatalog,
 		ShellDirHelp: s.ShellDirHelp,
-		ExtraTools:   s.ExtraTools,
 	})
 
 	filtered := make([]core.ToolSchema, 0, len(tools))

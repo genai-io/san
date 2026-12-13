@@ -23,9 +23,9 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `User files + project files + local overrides -> bounded reminders`
 
-- [Auto Skill](packages/auto-skill.md) — Turns a reusable workflow into an agent-owned skill. When a skill action is allowed, a `ReviewSkill` request on a completed turn can start a separate review. It cannot edit user-authored skills.
+- [Auto Skill](packages/auto-skill.md) — Turns a reusable workflow into an agent-owned skill. When a skill action is allowed, a clean completed turn with tool or skill work starts a separate background review. It cannot edit user-authored skills.
 
-  `Completed turn + ReviewSkill -> Aside review -> validated skill change`
+  `Completed turn -> Aside review -> validated skill change`
 
 ## Agent and session collaboration
 
