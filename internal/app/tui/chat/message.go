@@ -1005,6 +1005,9 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 			detail = ""
 		} else {
 			args := extractToolArgs(tc.Input)
+			if tc.Name == tool.ToolRead && args != "" {
+				args += formatReadRange(tc.Input)
+			}
 			row = renderToolLineWithIcon(fmt.Sprintf("%s(%s)", widgets.ToolDisplayName(tc.Name), args), rowWidth, icon) + "\n"
 		}
 		sb.WriteString(appendRowDetail(row, detail))
