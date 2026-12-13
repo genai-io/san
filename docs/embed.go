@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Files contains the curated user-facing documentation shipped in the binary.
@@ -39,34 +40,44 @@ var Files embed.FS
 
 const fingerprintFile = ".fingerprint"
 
+var (
+	cachedEntries = sync.OnceValue(func() []string {
+		var paths []string
+		_ = fs.WalkDir(Files, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			paths = append(paths, p)
+			return nil
+		})
+		slices.Sort(paths)
+		return paths
+	})
+
+	cachedFingerprint = sync.OnceValue(func() string {
+		h := sha256.New()
+		for _, p := range cachedEntries() {
+			data, err := Files.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			_, _ = h.Write([]byte(p))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write(data)
+			_, _ = h.Write([]byte{0})
+		}
+		return hex.EncodeToString(h.Sum(nil))
+	})
+)
+
 // Entries returns the sorted relative paths of all embedded documentation files.
 func Entries() []string {
-	var paths []string
-	_ = fs.WalkDir(Files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		paths = append(paths, p)
-		return nil
-	})
-	slices.Sort(paths)
-	return paths
+	return slices.Clone(cachedEntries())
 }
 
 // Fingerprint returns a deterministic SHA-256 hex digest of all embedded docs.
 func Fingerprint() string {
-	h := sha256.New()
-	for _, p := range Entries() {
-		data, err := Files.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		_, _ = h.Write([]byte(p))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(data)
-		_, _ = h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return cachedFingerprint()
 }
 
 // EnsureDir materializes Files into dir when missing or out of date.
