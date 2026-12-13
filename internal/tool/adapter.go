@@ -238,10 +238,17 @@ func (a *toolAdapter) Run(ctx context.Context, call ai.ToolCall) (agent.Result, 
 	}
 
 	// Details ride on the result, where the interface and the transcript
-	// recorder both read them off ToolEnd; the model is told only the text.
+	// recorder both read them off ToolEnd; the model receives text plus any
+	// multimodal image attachments.
 	text := result.FormatForLLM()
-	res := agent.TextResult(text)
-	res.Details = result.Details
+	var content ai.Content
+	if text != "" {
+		content = append(content, ai.TextBlock(text))
+	}
+	for _, img := range result.Images {
+		content = append(content, ai.ImageBlock(img))
+	}
+	res := agent.Result{Content: content, Details: result.Details}
 	if !result.Success {
 		// Keep full output in Content, and use only the reason in error notices.
 		if result.Error != "" {

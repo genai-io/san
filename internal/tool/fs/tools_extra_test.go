@@ -1,14 +1,20 @@
 package fs
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	stdimage "image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 // TestRead_LineLimit_LargeFile verifies that Read respects the limit parameter
@@ -146,21 +152,50 @@ func TestReadCapsTotalOutput(t *testing.T) {
 	}
 }
 
-func TestReadImageFileSaysSo(t *testing.T) {
+func TestReadImageFileReturnsImageAttachment(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "shot.png")
-	// A null byte marks it binary; the extension marks it as an image.
-	if err := os.WriteFile(filePath, []byte{0x89, 'P', 'N', 'G', 0x00, 0x01}, 0o644); err != nil {
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	result := (&ReadTool{}).Execute(context.Background(), map[string]any{"file_path": filePath}, tmpDir)
+	readTool := &ReadTool{}
+	result := readTool.Execute(context.Background(), map[string]any{"file_path": filePath}, tmpDir)
 	if !result.Success {
 		t.Fatalf("read failed: %s", result.Error)
 	}
+	if len(result.Images) != 1 || result.Images[0].MediaType != "image/png" || result.Images[0].Data == "" {
+		t.Fatalf("expected one png attachment, got %+v", result.Images)
+	}
 	out := result.FormatForLLM()
-	if !strings.Contains(out, "image file") || !strings.Contains(out, "attach the image") {
-		t.Fatalf("image read should explain the gap and the alternative, got %q", out)
+	if !strings.HasPrefix(out, "image file: ") || !strings.Contains(out, "image/png") {
+		t.Fatalf("unexpected image summary: %q", out)
+	}
+
+	// Verify toolAdapter forwards both the text label and the image block.
+	adapted := tool.AdaptTool(readTool, readTool.Schema(), func() string { return tmpDir })
+	res, err := adapted.Run(context.Background(), ai.ToolCall{ID: "call-img", Name: "Read", Input: `{"file_path":"shot.png"}`})
+	if err != nil {
+		t.Fatalf("adapted read failed: %v", err)
+	}
+	if !res.Content.Has(ai.BlockText) || !res.Content.Has(ai.BlockImage) {
+		t.Fatalf("adapted result missing text or image block: %+v", res.Content)
+	}
+
+	// Corrupt image files return a clear error rather than raw binary garbage.
+	corrupt := filepath.Join(tmpDir, "bad.png")
+	if err := os.WriteFile(corrupt, []byte{0x89, 'P', 'N', 'G', 0x00, 0x01}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badRes := readTool.Execute(context.Background(), map[string]any{"file_path": corrupt}, tmpDir)
+	if badRes.Success || !strings.Contains(badRes.Error, "failed to read image") {
+		t.Fatalf("corrupt image should fail cleanly, got %+v", badRes)
 	}
 }
 
