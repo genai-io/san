@@ -153,18 +153,14 @@ func (l *Client) ThinkingEffort() string {
 	return l.thinkingEffort
 }
 
-// Complete sends a one-shot completion, for utility calls that may reuse the
-// session's prompt cache (e.g. Asides). tools is what the model is offered,
-// nil for none; maxTokens 0 keeps the client's own cap.
+// Complete sends a one-shot completion. maxTokens 0 keeps the client's cap.
 func (l *Client) Complete(ctx context.Context,
 	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, admission ...CompletionAdmission,
 ) (CompletionResponse, error) {
 	return l.complete(ctx, sysPrompt, msgs, tools, maxTokens, "", admission...)
 }
 
-// CompleteUncached sends a one-shot completion with prompt-cache writes
-// disabled (ai.CacheNone), for one-off prompts such as compaction summaries
-// that will not be reused.
+// CompleteUncached sends a one-shot completion with cache writes disabled.
 func (l *Client) CompleteUncached(ctx context.Context,
 	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, admission ...CompletionAdmission,
 ) (CompletionResponse, error) {

@@ -127,8 +127,7 @@ func (p *Projection) Tools() []ai.Schema {
 	return eventCopy(out)
 }
 
-// MessageSeq returns the event sequence number that appended message id, or 0
-// when id is not in the projection.
+// MessageSeq returns the event seq that appended message id, or 0 if absent.
 func (p *Projection) MessageSeq(id string) uint64 {
 	return p.data.MessageSeq[id]
 }

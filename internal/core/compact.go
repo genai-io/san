@@ -232,18 +232,15 @@ func (m *promptMeasure) prompt(msgs []Message, estimate int) int {
 // CompactMaxTokens is the max output tokens for compaction LLM calls.
 const CompactMaxTokens = 4096
 
-// DefaultKeepRecentTokens is the target token budget of recent verbatim turns
-// preserved after automatic compaction so the model keeps immediate working
-// context instead of re-reading everything it just touched.
-const DefaultKeepRecentTokens = 20_000
+// KeepRecentTokens is the default token budget of recent turns kept verbatim
+// during automatic compaction.
+const KeepRecentTokens = 20_000
 
-// SplitForCompaction partitions msgs into an older prefix to summarize and a
-// recent verbatim tail within keepRecentTokens. Cuts land only on clean
-// user-turn boundaries (never inside a tool-call/tool-result exchange) and
-// require at least MinMessagesToCompact messages in toSummarize; otherwise
-// kept is nil and the full conversation is summarized.
-func SplitForCompaction(msgs []Message, keepRecentTokens int) (toSummarize, kept []Message) {
-	if keepRecentTokens <= 0 || len(msgs) <= MinMessagesToCompact {
+// SplitCompaction splits msgs on a clean user-turn boundary into an older
+// prefix to summarize and a recent tail within keepTokens. Returns (msgs, nil)
+// when no boundary leaves at least MinMessagesToCompact messages to summarize.
+func SplitCompaction(msgs []Message, keepTokens int) (toSummarize, kept []Message) {
+	if keepTokens <= 0 || len(msgs) <= MinMessagesToCompact {
 		return msgs, nil
 	}
 	cut := -1
@@ -251,7 +248,7 @@ func SplitForCompaction(msgs []Message, keepRecentTokens int) (toSummarize, kept
 	for i := len(msgs) - 1; i >= MinMessagesToCompact; i-- {
 		keptTokens += (&ai.Request{Messages: []Message{msgs[i]}}).EstimateTokens()
 		if msgs[i].Role == ai.RoleUser && len(msgs[i].ToolResults()) == 0 {
-			if keptTokens <= keepRecentTokens {
+			if keptTokens <= keepTokens {
 				cut = i
 			} else {
 				break

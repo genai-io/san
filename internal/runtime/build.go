@@ -305,11 +305,11 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	compactFunc := func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := p.Recording.Completion(session.PurposeCompaction)
 		budget := client.ContextBudget()
-		keepRecent := core.DefaultKeepRecentTokens
+		keep := core.KeepRecentTokens
 		if budget > 0 {
-			keepRecent = min(keepRecent, budget/4)
+			keep = min(keep, budget/4)
 		}
-		toSummarize, kept := core.SplitForCompaction(msgs, keepRecent)
+		toSummarize, kept := core.SplitCompaction(msgs, keep)
 		var through uint64
 		if len(kept) > 0 && p.Recording != nil {
 			snap := p.Recording.Snapshot()
@@ -318,11 +318,10 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			if lastSummarized > 0 && firstKept > lastSummarized {
 				through = lastSummarized
 			} else {
-				// Cannot align the cut point to a recorded event boundary; fall back to full compaction.
 				toSummarize, kept = msgs, nil
 			}
 		}
-		result := scope.CompactionThrough("", through)
+		result := scope.Compaction("", through)
 		text := core.BuildCompactionText(toSummarize)
 		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {

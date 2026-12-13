@@ -310,7 +310,7 @@ func TestCompactionRecoveryPropagatesPersistenceError(t *testing.T) {
 	}
 }
 
-func TestSplitForCompaction(t *testing.T) {
+func TestSplitCompaction(t *testing.T) {
 	toolCall := ai.Message{
 		Role:    ai.RoleAssistant,
 		Content: ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "c1", Name: "Read", Input: `{}`})},
@@ -331,20 +331,20 @@ func TestSplitForCompaction(t *testing.T) {
 	}
 
 	// Generous budget keeps turn 2 and turn 3 while leaving >= MinMessagesToCompact to summarize.
-	toSum, kept := SplitForCompaction(msgs, 500)
+	toSum, kept := SplitCompaction(msgs, 500)
 	if len(toSum) != 4 || len(kept) != 4 || kept[0].Text() != "turn 2" || kept[3].Text() != "reply 3" {
 		t.Fatalf("unexpected split: toSum=%d kept=%d firstKept=%q", len(toSum), len(kept), kept[0].Text())
 	}
 
 	// Zero budget falls back to full compaction.
-	toSum, kept = SplitForCompaction(msgs, 0)
+	toSum, kept = SplitCompaction(msgs, 0)
 	if len(toSum) != len(msgs) || len(kept) != 0 {
 		t.Fatalf("zero budget should summarize all: toSum=%d kept=%d", len(toSum), len(kept))
 	}
 
 	// Tool-result messages are never chosen as a cut boundary.
 	onlyOneTurn := msgs[:4]
-	toSum, kept = SplitForCompaction(onlyOneTurn, 500)
+	toSum, kept = SplitCompaction(onlyOneTurn, 500)
 	if len(toSum) != len(onlyOneTurn) || len(kept) != 0 {
 		t.Fatalf("must not cut inside tool exchange: toSum=%d kept=%d", len(toSum), len(kept))
 	}
