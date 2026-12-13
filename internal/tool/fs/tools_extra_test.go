@@ -118,11 +118,11 @@ func TestReadPastEndReportsFileLength(t *testing.T) {
 func TestReadCapsTotalOutput(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "huge.txt")
-	// 400 lines x ~1KB each = ~400KB, above the 256KB output cap but far
+	// 100 lines x ~1KB each = ~100KB, above the 50KB output cap but far
 	// below the 2000-line cap.
 	line := strings.Repeat("x", 1024)
 	var sb strings.Builder
-	for range 400 {
+	for range 100 {
 		sb.WriteString(line)
 		sb.WriteByte('\n')
 	}
@@ -134,10 +134,13 @@ func TestReadCapsTotalOutput(t *testing.T) {
 	if !result.Success {
 		t.Fatalf("read failed: %s", result.Error)
 	}
-	if !result.Metadata.Truncated || len(result.Lines) >= 400 {
+	if !result.Metadata.Truncated || len(result.Lines) >= 100 {
 		t.Fatalf("read should stop at the byte cap, got %d lines, truncated=%v", len(result.Lines), result.Metadata.Truncated)
 	}
 	out := result.FormatForLLM()
+	if len(out) >= 100_000 {
+		t.Fatalf("read output (%d bytes) should stay well below the 100KB spillover threshold", len(out))
+	}
 	if !strings.Contains(out, "output truncated at line") || !strings.Contains(out, "continue with offset=") {
 		t.Fatalf("truncated read must tell the model where to continue, got tail %q", out[len(out)-120:])
 	}
