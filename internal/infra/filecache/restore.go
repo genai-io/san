@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -90,7 +91,7 @@ func readFileForRestore(filePath string) (content string, lines int, tokens int)
 	if n, _ := file.Read(header); n > 0 && bytes.IndexByte(header[:n], 0) >= 0 {
 		return "", 0, 0
 	}
-	if _, err := file.Seek(0, 0); err != nil {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", 0, 0
 	}
 

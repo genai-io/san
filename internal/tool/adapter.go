@@ -242,7 +242,7 @@ func (a *toolAdapter) Run(ctx context.Context, call ai.ToolCall) (agent.Result, 
 	// multimodal image attachments.
 	text := result.FormatForLLM()
 	var content ai.Content
-	if text != "" {
+	if text != "" || len(result.Images) == 0 {
 		content = append(content, ai.TextBlock(text))
 	}
 	for _, img := range result.Images {
