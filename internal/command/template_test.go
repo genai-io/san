@@ -12,12 +12,17 @@ func TestExpandTemplate(t *testing.T) {
 		{"default used", "Focus on ${1:-correctness} in ${2:-repo}.", "", "Focus on correctness in repo."},
 		{"default overridden", "Focus on ${1:-correctness} in ${2:-repo}.", "security cmd", "Focus on security in cmd."},
 		{"all args", "Args: $@ | $ARGUMENTS", "one two three", "Args: one two three | one two three"},
+		{"arguments preserves quotes", "Parsed: $@ | Raw: $ARGUMENTS", `compare "foo bar" baz`, `Parsed: compare foo bar baz | Raw: compare "foo bar" baz`},
+		{"unclosed apostrophe prose", "Fix $1 / $2: $ARGUMENTS", "user's login bug", "Fix user's / login: user's login bug"},
 		{"all default", "Run ${@:-all tests}", "", "Run all tests"},
+		{"all default empty quoted args", "Run ${@:-all tests}", `"" ""`, "Run all tests"},
+		{"arguments default", "Run ${ARGUMENTS:-all tests}", "", "Run all tests"},
 		{"slice tail", "Rest: ${@:2}", "a b c d", "Rest: b c d"},
 		{"slice length", "Mid: ${@:2:2}", "a b c d", "Mid: b c"},
 		{"slice past end", "Rest: ${@:5}", "a b", "Rest: "},
 		{"no re-expansion", "$1 and $2", "$2 literal", "$2 and literal"},
-		{"preserves shell vars", "Keep $HOME and ${PATH} and $ARGUMENTS_EXTRA.", "x", "Keep $HOME and ${PATH} and $ARGUMENTS_EXTRA."},
+		{"escaped placeholders", `awk '{print \$1}' and \$@ and \$ARGUMENTS and \${1:-x}`, "val", `awk '{print $1}' and $@ and $ARGUMENTS and ${1:-x}`},
+		{"preserves shell vars and escapes", `Keep $HOME, \$HOME, ${PATH}, $$, and $ARGUMENTS_EXTRA.`, "x", `Keep $HOME, \$HOME, ${PATH}, $$, and $ARGUMENTS_EXTRA.`},
 		{"no dollar fast path", "plain text", "a b", "plain text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/plugin"
+	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/sdk-go/pkg/acp/protocol"
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
@@ -154,5 +156,27 @@ func TestACPPluginCommandsAndAgents(t *testing.T) {
 	}
 	if !advertised {
 		t.Fatal("ACP command catalog missing")
+	}
+}
+
+func TestACPCommandPromptExpandsTemplateArgs(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, ".san", "commands", "focus.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("---\ndescription: Focus review\n---\nInspect $1 in ${2:-repo}.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &acpSession{
+		commands:           command.NewRegistry(command.Options{CWD: cwd}),
+		runtimeBuildParams: runtime.BuildParams{Plugins: plugin.NewRegistry()},
+	}
+	prompt, _, err := s.commandPrompt(`/focus "auth bug"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "Inspect auth bug in repo.") {
+		t.Fatalf("expanded prompt missing expected substitution: %q", prompt)
 	}
 }

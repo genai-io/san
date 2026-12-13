@@ -7,74 +7,100 @@ import (
 
 // ExpandTemplate substitutes positional placeholders ($1, $@, $ARGUMENTS,
 // ${1:-default}, ${@:-default}, ${@:N}, ${@:N:L}) in body using arguments
-// parsed by ScanArguments. Substitutions run in one pass so argument values
-// are never re-expanded, and unrecognized $var references are left intact.
+// parsed by ScanArguments (falling back to whitespace splitting when quotes
+// are unclosed, such as prose apostrophes). $ARGUMENTS preserves the raw
+// trimmed argument string; $@ joins parsed arguments with spaces. Prefix a
+// recognized placeholder with a backslash (e.g. \$1, \$@) to keep it literal.
+// Substitutions run in one pass so argument values are never re-expanded, and
+// unrecognized $var references are left intact.
 func ExpandTemplate(body, rawArgs string) string {
 	if !strings.ContainsRune(body, '$') {
 		return body
 	}
-	scanned, _ := ScanArguments(rawArgs)
-	args := make([]string, len(scanned))
-	for i, a := range scanned {
-		args[i] = a.Value
-	}
+	args := parseTemplateArgs(rawArgs)
 	all := strings.Join(args, " ")
+	raw := strings.TrimSpace(rawArgs)
 
 	var b strings.Builder
 	b.Grow(len(body))
 	for i := 0; i < len(body); {
-		if body[i] != '$' || i+1 >= len(body) {
-			b.WriteByte(body[i])
-			i++
-			continue
-		}
-		if body[i+1] == '{' {
-			if end := strings.IndexByte(body[i+2:], '}'); end >= 0 {
-				expr := body[i+2 : i+2+end]
-				if val, ok := evalBraceExpr(expr, args, all); ok {
-					b.WriteString(val)
-					i += end + 3
-					continue
-				}
-			}
-			b.WriteByte('$')
-			i++
-			continue
-		}
-		if body[i+1] == '@' {
-			b.WriteString(all)
-			i += 2
-			continue
-		}
-		if strings.HasPrefix(body[i+1:], "ARGUMENTS") && !isIdentContinue(body, i+10) {
-			b.WriteString(all)
-			i += 10
-			continue
-		}
-		if body[i+1] >= '1' && body[i+1] <= '9' {
-			j := i + 1
-			for j < len(body) && body[j] >= '0' && body[j] <= '9' {
-				j++
-			}
-			if n, err := strconv.Atoi(body[i+1 : j]); err == nil && n >= 1 {
-				if n <= len(args) {
-					b.WriteString(args[n-1])
-				}
-				i = j
+		if body[i] == '\\' && i+1 < len(body) && body[i+1] == '$' {
+			if _, next, ok := expandPlaceholder(body, i+1, args, all, raw); ok {
+				b.WriteString(body[i+1 : next])
+				i = next
 				continue
 			}
 		}
-		b.WriteByte('$')
+		if body[i] == '$' {
+			if val, next, ok := expandPlaceholder(body, i, args, all, raw); ok {
+				b.WriteString(val)
+				i = next
+				continue
+			}
+		}
+		b.WriteByte(body[i])
 		i++
 	}
 	return b.String()
 }
 
-func evalBraceExpr(expr string, args []string, all string) (string, bool) {
+func parseTemplateArgs(rawArgs string) []string {
+	scanned, err := ScanArguments(rawArgs)
+	if err != nil {
+		return strings.Fields(rawArgs)
+	}
+	args := make([]string, len(scanned))
+	for i, a := range scanned {
+		args[i] = a.Value
+	}
+	return args
+}
+
+func expandPlaceholder(body string, pos int, args []string, all, raw string) (string, int, bool) {
+	if pos+1 >= len(body) {
+		return "", pos, false
+	}
+	if body[pos+1] == '{' {
+		if end := strings.IndexByte(body[pos+2:], '}'); end >= 0 {
+			expr := body[pos+2 : pos+2+end]
+			if val, ok := evalBraceExpr(expr, args, all, raw); ok {
+				return val, pos + end + 3, true
+			}
+		}
+		return "", pos, false
+	}
+	if body[pos+1] == '@' {
+		return all, pos + 2, true
+	}
+	if strings.HasPrefix(body[pos+1:], "ARGUMENTS") && !isIdentContinue(body, pos+10) {
+		return raw, pos + 10, true
+	}
+	if body[pos+1] >= '1' && body[pos+1] <= '9' {
+		j := pos + 1
+		for j < len(body) && body[j] >= '0' && body[j] <= '9' {
+			j++
+		}
+		if n, err := strconv.Atoi(body[pos+1 : j]); err == nil && n >= 1 {
+			if n <= len(args) {
+				return args[n-1], j, true
+			}
+			return "", j, true
+		}
+	}
+	return "", pos, false
+}
+
+func evalBraceExpr(expr string, args []string, all, raw string) (string, bool) {
 	if lhs, def, ok := strings.Cut(expr, ":-"); ok {
-		if lhs == "@" || lhs == "ARGUMENTS" {
-			if all != "" {
+		if lhs == "@" {
+			if hasNonEmptyArg(args) {
 				return all, true
+			}
+			return def, true
+		}
+		if lhs == "ARGUMENTS" {
+			if raw != "" {
+				return raw, true
 			}
 			return def, true
 		}
@@ -108,8 +134,11 @@ func evalBraceExpr(expr string, args []string, all string) (string, bool) {
 		}
 		return strings.Join(slice, " "), true
 	}
-	if expr == "@" || expr == "ARGUMENTS" {
+	if expr == "@" {
 		return all, true
+	}
+	if expr == "ARGUMENTS" {
+		return raw, true
 	}
 	if n, ok := parsePositional(expr); ok {
 		if n <= len(args) {
@@ -118,6 +147,15 @@ func evalBraceExpr(expr string, args []string, all string) (string, bool) {
 		return "", true
 	}
 	return "", false
+}
+
+func hasNonEmptyArg(args []string) bool {
+	for _, a := range args {
+		if a != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func parsePositional(s string) (int, bool) {

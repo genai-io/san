@@ -70,11 +70,12 @@ See [Testing slash commands](../operations/command-testing.md#slash-commands) fo
 
 ## Custom command templates
 
-Markdown files under `~/.san/commands/` and `.san/commands/` expand positional placeholders before submission (using shell-style quoting):
+Markdown files under `~/.san/commands/` and `.san/commands/` expand positional placeholders before submission (using shell-style quoting, with whitespace fallback when quotes are unclosed):
 
 - `$1`, `$2`, … — positional arguments
-- `$@` / `$ARGUMENTS` — all arguments joined by spaces
-- `${1:-default}`, `${@:-default}` — fallback when missing or empty
+- `$@` — parsed arguments joined by spaces
+- `$ARGUMENTS` — raw trimmed argument string
+- `${1:-default}`, `${@:-default}`, `${ARGUMENTS:-default}` — fallback when missing or empty
 - `${@:N}`, `${@:N:L}` — argument slices from 1-based index `N`
 
-Unrecognized `$VAR` references are left untouched.
+Prefix a recognized placeholder with `\` (for example `\$1`, `\$@`) to keep it literal. Unrecognized `$VAR` references are left untouched.
