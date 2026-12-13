@@ -127,6 +127,24 @@ func TestBuildPromptEmptyOptionsExcluded(t *testing.T) {
 	if strings.Contains(prompt, "<agents>") {
 		t.Error("empty agents should not produce <agents> tag")
 	}
+	if strings.Contains(prompt, "<docs>") {
+		t.Error("empty docsDir should not produce <docs> tag")
+	}
+}
+
+func TestBuildDocsSectionMainOnly(t *testing.T) {
+	mainPrompt := Build(core.ScopeMain, WithDocsDir("/home/user/.san/docs")).Prompt()
+	if !strings.Contains(mainPrompt, "<docs>") ||
+		!strings.Contains(mainPrompt, "- Root: /home/user/.san/docs") ||
+		!strings.Contains(mainPrompt, "configuration.md") ||
+		!strings.Contains(mainPrompt, "persona.md") {
+		t.Fatalf("main prompt missing docs index: %s", mainPrompt)
+	}
+
+	subPrompt := Build(core.ScopeSubagent, WithDocsDir("/home/user/.san/docs")).Prompt()
+	if strings.Contains(subPrompt, "<docs>") {
+		t.Fatalf("subagent prompt should omit <docs>: %s", subPrompt)
+	}
 }
 
 func TestBuildScopeSubagent_OmitsMainOnlyGuidelines(t *testing.T) {

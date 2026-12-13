@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/genai-io/san/docs"
 	"github.com/genai-io/san/internal/core"
 )
 
@@ -236,6 +237,48 @@ func modeDescription(mode string) string {
 	default:
 		return "read and analysis tools only; mutating tools are denied unless an allow rule covers them"
 	}
+}
+
+// WithDocsDir advertises the local directory containing San's materialized
+// user-facing documentation so main sessions can read guides on demand.
+func WithDocsDir(dir string) Option {
+	return func(cfg *buildConfig) {
+		cfg.docsDir = dir
+	}
+}
+
+func docsSection(dir string) core.Section {
+	return core.Section{
+		Slot: core.SlotRules, Name: "docs", Source: core.Predefined,
+		Render: func() string { return renderDocs(dir) },
+	}
+}
+
+func renderDocs(dir string) string {
+	var guides, concepts, other []string
+	for _, entry := range docs.Entries() {
+		switch {
+		case strings.HasPrefix(entry, "guides/"):
+			guides = append(guides, strings.TrimPrefix(entry, "guides/"))
+		case strings.HasPrefix(entry, "concepts/"):
+			concepts = append(concepts, strings.TrimPrefix(entry, "concepts/"))
+		default:
+			other = append(other, entry)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("San documentation (read on demand with Read only when asked about San itself — configuration, hooks, plugins, personas, MCP, permissions, flows, autopilot, skills, or commands):\n")
+	fmt.Fprintf(&b, "- Root: %s", dir)
+	if len(guides) > 0 {
+		fmt.Fprintf(&b, "\n- Guides (guides/): %s", strings.Join(guides, ", "))
+	}
+	if len(concepts) > 0 {
+		fmt.Fprintf(&b, "\n- Concepts (concepts/): %s", strings.Join(concepts, ", "))
+	}
+	if len(other) > 0 {
+		fmt.Fprintf(&b, "\n- Overview: %s", strings.Join(other, ", "))
+	}
+	return wrap("docs", nil, b.String())
 }
 
 // Part: environment (slot 3)

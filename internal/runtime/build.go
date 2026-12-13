@@ -3,13 +3,18 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/genai-io/san/docs"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
+	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
@@ -22,6 +27,7 @@ import (
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/fs"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
+	"go.uber.org/zap"
 )
 
 // BuildParams contains all values needed to construct a core.Agent.
@@ -109,6 +115,9 @@ type BuildParams struct {
 	FileCache *filecache.Cache
 	// GroupRoster supplies the main session's current group reminder, if any.
 	GroupRoster func() string
+	// DocsDir points to San's materialized local docs directory (e.g. ~/.san/docs)
+	// so main sessions can read San documentation on demand.
+	DocsDir string
 	// FileViews tracks read versions for Read-before-Edit/Write checks, not content.
 	// Hosts retain it across runtime rebuilds; nil uses the TUI's default views.
 	FileViews *fs.FileViews
@@ -119,12 +128,28 @@ type BuildParams struct {
 	ToolResponse func(callID string, response any)
 }
 
+// EnsureDocsDir materializes San's embedded documentation under ~/.san/docs
+// and returns the directory path, or "" if the directory cannot be prepared.
+func EnsureDocsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	dir := filepath.Join(confdir.Dir(home), "docs")
+	if err := docs.EnsureDir(dir); err != nil {
+		log.Logger().Warn("failed to materialize san docs", zap.String("dir", dir), zap.Error(err))
+		return ""
+	}
+	return dir
+}
+
 // System returns the system prompt these params build. Exported so a caller
 // can inspect the prompt — its size, its sections — before any session exists;
 // buildAgent renders from this same function, so the two cannot drift.
 func (p BuildParams) System() core.System {
 	return system.Build(core.ScopeMain,
 		system.WithPersona(p.Persona),
+		system.WithDocsDir(p.DocsDir),
 		system.WithEnvironment(system.Environment{Shell: proc.DefaultShellName()}),
 	)
 }

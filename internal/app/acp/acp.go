@@ -251,7 +251,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		memory = setting.MemoryStoreFor(req.CWD)
 	}
 	policy := s.permissions.ForDirectory(req.CWD)
-	s.runtimeBuildParams = agentruntime.BuildParams{SessionID: opened.ID(), CWD: req.CWD, Provider: h.provider, ModelID: modelID,
+	s.runtimeBuildParams = agentruntime.BuildParams{SessionID: opened.ID(), CWD: req.CWD, DocsDir: agentruntime.EnsureDocsDir(), Provider: h.provider, ModelID: modelID,
 		MaxTokens: setting.DefaultMaxTokens, Skills: skills, Plugins: plugins, PluginRoot: s.runtime.PluginRoot,
 		MCPTools:  mcp.AsCoreTools(servers.ToolSchemas(), servers),
 		FileViews: fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,

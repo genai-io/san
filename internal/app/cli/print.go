@@ -92,6 +92,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 		ModelID:          settings.Model,
 		MaxTokens:        setting.DefaultMaxTokens,
 		CWD:              cwd,
+		DocsDir:          runtime.EnsureDocsDir(),
 		Persona:          parts,
 		DisabledTools:    setting.WithDefaultDisabledTools(settings.DisabledTools),
 		// Headless uses the same effective policy; prompts become refusals.
