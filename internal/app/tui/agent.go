@@ -232,7 +232,7 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 			Judge:          rt.judge.ReviewToolCall, Observe: m.recordDecision, Recording: rec,
 		})
 	}
-	params.ResultFilter = agentruntime.ResultLimiter{Store: owner.Store, SessionID: owner.Session.ID()}.Filter
+	params.ResultFilter = agentruntime.ToolOutputPolicy{Store: owner.Store, SessionID: owner.Session.ID()}.Filter
 	return params, nil
 }
 

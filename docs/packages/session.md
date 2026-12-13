@@ -142,7 +142,7 @@ its baseline, so resuming does not count the same turns twice. Older sessions
 without this field start counting with the next completed user turn.
 
 `PersistToolResult` writes the complete output beneath the selected session,
-and `ToolResultPath` returns its absolute on-disk path so `ResultLimiter` can
+and `ToolResultPath` returns its absolute on-disk path so `ToolOutputPolicy` can
 give the model a readable path (`use Read to inspect`). Forked native sessions
 and older `blobs/tool-result/<sid>/<call-id>` markers both rehydrate inside the
 active session's own `blobs/tool-result/` directory.

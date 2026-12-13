@@ -15,14 +15,14 @@ import (
 // A result the window can hold is passed through untouched: nil means "leave
 // it alone", and returning a copy instead would rewrite every tool call for
 // nothing.
-func TestResultLimiterBoundaryAndFailedPersistence(t *testing.T) {
+func TestToolOutputPolicyBoundaryAndFailedPersistence(t *testing.T) {
 	mainSession := mainSessionFixture(t)
-	limiter := ResultLimiter{Store: mainSession.Store, SessionID: mainSession.Session.ID()}
-	out, err := limiter.Filter(context.Background(), sdkagent.PostToolContext{Result: sdkagent.TextResult(strings.Repeat("x", 100_000))})
+	policy := ToolOutputPolicy{Store: mainSession.Store, SessionID: mainSession.Session.ID()}
+	out, err := policy.Filter(context.Background(), sdkagent.PostToolContext{Result: sdkagent.TextResult(strings.Repeat("x", 100_000))})
 	if err != nil || out != nil {
 		t.Fatal("threshold result was rewritten")
 	}
-	out, err = limiter.Filter(context.Background(), sdkagent.PostToolContext{
+	out, err = policy.Filter(context.Background(), sdkagent.PostToolContext{
 		Call:   ai.ToolCall{ID: "../invalid"},
 		Result: sdkagent.Result{Content: ai.TextContent(strings.Repeat("界", 40_000)), Details: "kept"},
 	})
@@ -36,12 +36,12 @@ func TestResultLimiterBoundaryAndFailedPersistence(t *testing.T) {
 	}
 }
 
-func TestResultLimiterPersistsUnderNativeOwner(t *testing.T) {
+func TestToolOutputPolicyPersistsUnderNativeOwner(t *testing.T) {
 	fixture := mainSessionFixture(t)
-	limiter := ResultLimiter{Store: fixture.Store, SessionID: fixture.Session.ID()}
+	policy := ToolOutputPolicy{Store: fixture.Store, SessionID: fixture.Session.ID()}
 	full := strings.Repeat("界", 40_000)
 	original := sdkagent.Result{Content: ai.TextContent(full), Details: "raw details"}
-	out, err := limiter.Filter(t.Context(), sdkagent.PostToolContext{Call: ai.ToolCall{ID: "native-call"}, Result: original})
+	out, err := policy.Filter(t.Context(), sdkagent.PostToolContext{Call: ai.ToolCall{ID: "native-call"}, Result: original})
 	if err != nil || out == nil {
 		t.Fatalf("filter=%+v err=%v", out, err)
 	}
@@ -59,14 +59,14 @@ func TestResultLimiterPersistsUnderNativeOwner(t *testing.T) {
 	}
 }
 
-func TestResultLimiterKeepsTailForShellTools(t *testing.T) {
+func TestToolOutputPolicyKeepsTailForShellTools(t *testing.T) {
 	fixture := mainSessionFixture(t)
-	limiter := ResultLimiter{Store: fixture.Store, SessionID: fixture.Session.ID()}
+	policy := ToolOutputPolicy{Store: fixture.Store, SessionID: fixture.Session.ID()}
 	head := "HEAD_SENTINEL\n" + strings.Repeat("界", 40_000)
 	tail := "\nFAIL: TestSomething (0.12s)\n"
 	full := head + tail
 
-	out, err := limiter.Filter(t.Context(), sdkagent.PostToolContext{
+	out, err := policy.Filter(t.Context(), sdkagent.PostToolContext{
 		Call:   ai.ToolCall{ID: "shell-call", Name: "Bash"},
 		Result: sdkagent.TextResult(full),
 	})
@@ -93,8 +93,8 @@ func TestResultLimiterKeepsTailForShellTools(t *testing.T) {
 }
 
 func TestAResultThatFitsIsLeftAlone(t *testing.T) {
-	limiter := ResultLimiter{}
-	out, err := limiter.Filter(context.Background(), sdkagent.PostToolContext{
+	policy := ToolOutputPolicy{}
+	out, err := policy.Filter(context.Background(), sdkagent.PostToolContext{
 		Result: sdkagent.Result{Content: ai.TextContent(strings.Repeat("x", 1000))},
 	})
 	if err != nil || out != nil {
@@ -106,9 +106,9 @@ func TestAResultThatFitsIsLeftAlone(t *testing.T) {
 // the guard used to edit the copy the interface draws, which stopped reaching
 // the model once the agent held its own conversation.
 func TestAResultTooLargeIsReplacedForTheModel(t *testing.T) {
-	limiter := ResultLimiter{}
+	policy := ToolOutputPolicy{}
 	full := strings.Repeat("y", 200_000)
-	out, err := limiter.Filter(context.Background(), sdkagent.PostToolContext{
+	out, err := policy.Filter(context.Background(), sdkagent.PostToolContext{
 		Call:   ai.ToolCall{ID: "tc-1"},
 		Result: sdkagent.Result{Content: ai.TextContent(full)},
 	})
