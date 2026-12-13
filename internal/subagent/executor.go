@@ -25,6 +25,7 @@ import (
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/fs"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -634,6 +635,16 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Date: time.Now().Format("2006-01-02"), Shell: proc.DefaultShellName()}),
 	)
 	run.system = sys
+	var subSessionID, subProvider, subTranscript string
+	if run.recording != nil {
+		subSessionID = run.recording.ID()
+		subTranscript = run.recording.Path()
+	}
+	if rc.provider != nil {
+		subProvider = rc.provider.Name()
+	}
+	runtimeEnv := setting.RuntimeEnv(subSessionID, subProvider, rc.modelID, subTranscript)
+
 	var ag core.Agent
 	var callDirs sync.Map
 	adaptOpts := []tool.AdaptOption{
@@ -651,6 +662,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 			if e.toolContext != nil {
 				ctx = e.toolContext(ctx, rc.config.SourceFile)
 			}
+			ctx = fs.AppendShellEnv(ctx, runtimeEnv...)
 			ctx = tool.WithMessageSource(ctx, "", 0)
 			snapshot := run.recording.Snapshot()
 			if source, ok := snapshot.ToolCallSource(core.ToolCallIDFromContext(ctx)); ok {

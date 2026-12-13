@@ -44,6 +44,26 @@ func EnvPairs(kvs ...string) []string {
 	return out
 }
 
+// RuntimeEnv returns the session-scoped runtime metadata exported to child
+// shell processes (SAN_SESSION_ID, SAN_PROVIDER, SAN_MODEL, SAN_TRANSCRIPT_PATH
+// plus their CLAUDE_* aliases). Empty values are omitted.
+func RuntimeEnv(sessionID, provider, model, transcriptPath string) []string {
+	var out []string
+	if sessionID != "" {
+		out = append(out, EnvPair("SESSION_ID", sessionID)...)
+	}
+	if provider != "" {
+		out = append(out, EnvPair("PROVIDER", provider)...)
+	}
+	if model != "" {
+		out = append(out, EnvPair("MODEL", model)...)
+	}
+	if transcriptPath != "" {
+		out = append(out, EnvPair("TRANSCRIPT_PATH", transcriptPath)...)
+	}
+	return out
+}
+
 // Getenv reads the canonical SAN_<suffix> variable.
 func Getenv(suffix string) string {
 	return os.Getenv(prefix + suffix)

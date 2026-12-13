@@ -14,6 +14,8 @@ Built-ins register at init time. `Execute(name, params, cwd)` resolves the tool,
 checks permissions, and returns output, side effects, and audit metadata.
 
 Shell selection: `SAN_SHELL` → supported Unix `$SHELL` → platform default.
+Shell commands receive session metadata via `SAN_SESSION_ID`, `SAN_PROVIDER`,
+`SAN_MODEL`, and `SAN_TRANSCRIPT_PATH` (plus `CLAUDE_*` aliases).
 Prompts name the interpreter; execution titles use stored labels (`bash`, `zsh`,
 `pwsh`, `PS`). Tool/rule identifiers remain `Bash` (including zsh) or `PowerShell`.
 Windows offers its other shell via `/tools`.
