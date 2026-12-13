@@ -13,19 +13,25 @@ import (
 	"github.com/genai-io/san/internal/task"
 )
 
-// runRecordedPrint owns persistence until the one-shot runtime, tasks and hooks
+func runRecordedPrint(ctx context.Context, params runtime.BuildParams, message core.Message, onText func(string)) (*core.Result, error) {
+	_, result, err := runRecordedPrintWithID(ctx, params, message, onText)
+	return result, err
+}
+
+// runRecordedPrintWithID owns persistence until the one-shot runtime, tasks and hooks
 // have drained. No model call or tool admission precedes the durable identity.
-func runRecordedPrint(ctx context.Context, params runtime.BuildParams, message core.Message, onText func(string)) (result *core.Result, err error) {
+func runRecordedPrintWithID(ctx context.Context, params runtime.BuildParams, message core.Message, onText func(string)) (sessionID string, result *core.Result, err error) {
 	store, err := session.OpenStore(ctx, params.CWD)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	owner, err := store.Create(ctx, session.CreateOptions{InitialCWD: params.CWD, Config: &session.EventConfig{Provider: new(params.Provider.Name()), Model: new(params.ModelID), Mode: new("normal"), GenerationOptions: &session.GenerationOptions{Version: 1, MaxTokens: new(params.MaxTokens)}}})
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	params.SessionID, params.Recording = owner.ID(), owner
+	sessionID = owner.ID()
+	params.SessionID, params.Recording = sessionID, owner
 	if params.Skills == nil {
 		params.Skills = skill.DefaultIfInit()
 	}
@@ -57,5 +63,6 @@ func runRecordedPrint(ctx context.Context, params runtime.BuildParams, message c
 		}
 		err = errors.Join(err, owner.Err(), owner.Close())
 	}()
-	return runtime.RunHeadless(ctx, params, message, onText)
+	result, err = runtime.RunHeadless(ctx, params, message, onText)
+	return sessionID, result, err
 }

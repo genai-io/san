@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"sync"
 
@@ -19,13 +21,27 @@ const (
 	PrintFormatJSON PrintFormat = "json"
 )
 
+// ParsePrintFormat validates a --output value, defaulting empty to text.
+func ParsePrintFormat(raw string) (PrintFormat, error) {
+	switch PrintFormat(raw) {
+	case "", PrintFormatText:
+		return PrintFormatText, nil
+	case PrintFormatJSON:
+		return PrintFormatJSON, nil
+	default:
+		return "", fmt.Errorf("unsupported --output format %q (use text or json)", raw)
+	}
+}
+
 type jsonEvent struct {
 	Type       string     `json:"type"`
+	SessionID  string     `json:"session_id,omitempty"`
 	Text       string     `json:"text,omitempty"`
 	ID         string     `json:"id,omitempty"`
 	Name       string     `json:"name,omitempty"`
 	Input      string     `json:"input,omitempty"`
 	Output     string     `json:"output,omitempty"`
+	Error      string     `json:"error,omitempty"`
 	IsError    bool       `json:"is_error,omitempty"`
 	Content    string     `json:"content,omitempty"`
 	StopReason string     `json:"stop_reason,omitempty"`
@@ -44,6 +60,7 @@ type jsonUsage struct {
 type jsonStream struct {
 	mu  sync.Mutex
 	enc *json.Encoder
+	err error
 }
 
 func newJSONStream(w io.Writer) *jsonStream {
@@ -55,7 +72,16 @@ func newJSONStream(w io.Writer) *jsonStream {
 func (s *jsonStream) emit(ev jsonEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = s.enc.Encode(ev)
+	if s.err != nil {
+		return
+	}
+	s.err = s.enc.Encode(ev)
+}
+
+func (s *jsonStream) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }
 
 func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.Message, out io.Writer) error {
@@ -66,22 +92,29 @@ func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.
 		case sdkagent.ToolStart:
 			stream.emit(jsonEvent{Type: "tool_start", ID: e.ID, Name: e.Name, Input: e.Args})
 		case sdkagent.ToolEnd:
-			output := e.Result.Content.Text()
+			var errMsg string
 			isErr := e.Err != nil
-			if isErr && output == "" {
-				output = e.Err.Error()
+			if isErr {
+				errMsg = e.Err.Error()
 			}
-			stream.emit(jsonEvent{Type: "tool_end", ID: e.ID, Name: e.Name, Output: output, IsError: isErr})
+			stream.emit(jsonEvent{
+				Type:    "tool_end",
+				ID:      e.ID,
+				Name:    e.Name,
+				Output:  e.Result.Content.Text(),
+				Error:   errMsg,
+				IsError: isErr,
+			})
 		}
 		if prevOnEvent != nil {
 			prevOnEvent(ev)
 		}
 	}
-	res, err := runRecordedPrint(ctx, params, message, func(text string) {
+	sessionID, res, err := runRecordedPrintWithID(ctx, params, message, func(text string) {
 		stream.emit(jsonEvent{Type: "text_delta", Text: text})
 	})
 	if err != nil {
-		return err
+		return errors.Join(err, stream.Err())
 	}
 	if res != nil {
 		var usage *jsonUsage
@@ -95,6 +128,7 @@ func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.
 		}
 		stream.emit(jsonEvent{
 			Type:       "result",
+			SessionID:  sessionID,
 			Content:    res.Content,
 			StopReason: string(res.StopReason),
 			Steps:      res.Steps,
@@ -102,5 +136,5 @@ func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.
 			Usage:      usage,
 		})
 	}
-	return nil
+	return stream.Err()
 }

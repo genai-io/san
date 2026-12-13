@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,24 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
+func TestParsePrintFormat(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		want    PrintFormat
+		wantErr bool
+	}{
+		{"", PrintFormatText, false},
+		{"text", PrintFormatText, false},
+		{"json", PrintFormatJSON, false},
+		{"xml", "", true},
+	} {
+		got, err := ParsePrintFormat(tc.in)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Fatalf("ParsePrintFormat(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
 func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	cwd := t.TempDir()
@@ -27,6 +46,10 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 	driver := aitest.New(
 		aitest.Replies(ai.Response{
 			Content:    ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "c1", Name: "Read", Input: `{"file_path":"note.txt"}`})},
+			StopReason: ai.StopToolUse,
+		}),
+		aitest.Replies(ai.Response{
+			Content:    ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "c2", Name: "Read", Input: `{"file_path":"missing.txt"}`})},
 			StopReason: ai.StopToolUse,
 		}),
 		aitest.Replies(ai.Response{
@@ -56,7 +79,7 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 		}
 		events = append(events, ev)
 	}
-	var sawToolStart, sawToolEnd, sawDelta, sawResult bool
+	var sawToolStart, sawToolEnd, sawToolErr, sawDelta, sawResult bool
 	for _, ev := range events {
 		switch ev.Type {
 		case "tool_start":
@@ -64,20 +87,49 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 				sawToolStart = true
 			}
 		case "tool_end":
-			if ev.ID == "c1" && ev.Name == "Read" && strings.Contains(ev.Output, "hello") && !ev.IsError {
+			if ev.ID == "c1" && ev.Name == "Read" && strings.Contains(ev.Output, "hello") && !ev.IsError && ev.Error == "" {
 				sawToolEnd = true
+			}
+			if ev.ID == "c2" && ev.Name == "Read" && ev.IsError && ev.Error != "" {
+				sawToolErr = true
 			}
 		case "text_delta":
 			if strings.Contains(ev.Text, "done reading") {
 				sawDelta = true
 			}
 		case "result":
-			if ev.Content == "done reading" && ev.ToolUses == 1 && ev.Usage != nil && ev.Usage.Input == 100 && ev.Usage.Output == 20 {
+			if ev.SessionID != "" && ev.Content == "done reading" && ev.ToolUses == 2 && ev.Usage != nil && ev.Usage.Input == 100 && ev.Usage.Output == 20 {
 				sawResult = true
 			}
 		}
 	}
-	if !sawToolStart || !sawToolEnd || !sawDelta || !sawResult {
-		t.Fatalf("missing expected jsonl events (start=%v end=%v delta=%v result=%v): %s", sawToolStart, sawToolEnd, sawDelta, sawResult, buf.String())
+	if !sawToolStart || !sawToolEnd || !sawToolErr || !sawDelta || !sawResult {
+		t.Fatalf("missing expected jsonl events (start=%v end=%v err=%v delta=%v result=%v): %s", sawToolStart, sawToolEnd, sawToolErr, sawDelta, sawResult, buf.String())
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestRunPrintJSONReturnsWriteError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	driver := aitest.New(aitest.Replies(ai.Response{
+		Content:    ai.TextContent("hello"),
+		StopReason: ai.StopEndTurn,
+	}))
+	params := runtime.BuildParams{
+		Provider: staticTestProvider{client: driver.Client()},
+		ModelID:  "fake",
+		CWD:      cwd,
+		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+		},
+	}
+	writeErr := errors.New("broken pipe")
+	err := runPrintJSON(context.Background(), params, core.UserMessage("hi", nil), failingWriter{err: writeErr})
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("err = %v, want %v", err, writeErr)
 	}
 }

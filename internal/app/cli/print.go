@@ -18,13 +18,10 @@ import (
 )
 
 // Print streams one response and shuts down tasks started by the turn.
-func Print(userMessage, personaName string, format ...PrintFormat) (err error) {
-	outFormat := PrintFormatText
-	if len(format) > 0 && format[0] != "" {
-		outFormat = format[0]
-	}
-	if outFormat != PrintFormatText && outFormat != PrintFormatJSON {
-		return fmt.Errorf("unsupported --output format %q (use text or json)", outFormat)
+func Print(userMessage, personaName string, format PrintFormat) (err error) {
+	outFormat, err := ParsePrintFormat(string(format))
+	if err != nil {
+		return err
 	}
 	defer func() {
 		if stopErr := task.Default().Shutdown(); stopErr != nil {
@@ -65,6 +62,9 @@ func Print(userMessage, personaName string, format ...PrintFormat) (err error) {
 	if err != nil {
 		return err
 	}
+	// A turn that ended on tools alone streamed nothing; say what it settled on
+	// rather than exiting silent, which is what this path used to do on every
+	// tool call.
 	if res != nil && strings.TrimSpace(res.Content) == "" {
 		fmt.Print(res.Content)
 	}
