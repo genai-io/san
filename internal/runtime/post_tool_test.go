@@ -26,6 +26,7 @@ func TestPostTool(t *testing.T) {
 		{"Edit", map[string]any{"filePath": "file"}, []string{"reload:file", "touch:file"}, true},
 		{"Read", map[string]any{"file": map[string]any{"filePath": "file"}}, []string{"touch:file"}, false},
 		{"Read", map[string]any{"file": map[string]any{"filePath": 42}}, []string{"touch:42"}, false},
+		{"Read", map[string]any{"type": "image", "file": map[string]any{"filePath": "shot.png"}}, nil, false},
 		{"Read", map[string]any{"filePath": "file"}, nil, false},
 		{"Write", map[string]any{"filePath": nil}, nil, false},
 		{"Other", map[string]any{"cwd": "/next"}, nil, false},

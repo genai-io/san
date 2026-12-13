@@ -36,9 +36,11 @@ func PostTool(tr core.ToolResult, sideEffect any, hooks *hook.Engine, workspace 
 				}
 			}
 		case "Read":
-			if file, ok := resp["file"].(map[string]any); ok {
-				if path := resultString(file, "filePath"); path != "" && workspace.TouchFile != nil {
-					workspace.TouchFile(path)
+			if resultString(resp, "type") != "image" {
+				if file, ok := resp["file"].(map[string]any); ok {
+					if path := resultString(file, "filePath"); path != "" && workspace.TouchFile != nil {
+						workspace.TouchFile(path)
+					}
 				}
 			}
 		}

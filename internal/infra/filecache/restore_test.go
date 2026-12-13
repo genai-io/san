@@ -22,3 +22,15 @@ func TestRestoredLineCount(t *testing.T) {
 		t.Errorf("wrong restored line count: %s", got)
 	}
 }
+
+func TestRestoreSkipsBinaryFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(path, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache := New()
+	cache.Touch(path)
+	if files, tokens := cache.RestoreRecent(); len(files) != 0 || tokens != 0 {
+		t.Fatalf("binary file should not be restored as text: files=%+v tokens=%d", files, tokens)
+	}
+}
