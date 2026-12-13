@@ -66,29 +66,34 @@ func TestToolOutputPolicyKeepsTailForShellTools(t *testing.T) {
 	tail := "\nFAIL: TestSomething (0.12s)\n"
 	full := head + tail
 
-	out, err := policy.Filter(t.Context(), sdkagent.PostToolContext{
-		Call:   ai.ToolCall{ID: "shell-call", Name: "Bash"},
-		Result: sdkagent.TextResult(full),
-	})
-	if err != nil || out == nil {
-		t.Fatalf("filter=%+v err=%v", out, err)
-	}
-	got := out.Content.Text()
-	if !utf8.ValidString(got) {
-		t.Fatal("tail truncation split a UTF-8 rune")
-	}
-	if !strings.HasPrefix(got, "[Showing last ") {
-		t.Fatalf("shell truncation should label tail preview, got %q", got[:min(80, len(got))])
-	}
-	if !strings.Contains(got, "FAIL: TestSomething (0.12s)") {
-		t.Fatalf("shell truncation dropped trailing error: %q", got)
-	}
-	if strings.Contains(got, "HEAD_SENTINEL") {
-		t.Fatal("shell truncation should keep tail, not head")
-	}
-	wantPath := fixture.Store.ToolResultPath(fixture.Session.ID(), "shell-call")
-	if !strings.Contains(got, wantPath) {
-		t.Fatalf("missing readable absolute path %q in %q", wantPath, got)
+	for _, toolName := range []string{"Bash", "PowerShell"} {
+		t.Run(toolName, func(t *testing.T) {
+			callID := "shell-call-" + toolName
+			out, err := policy.Filter(t.Context(), sdkagent.PostToolContext{
+				Call:   ai.ToolCall{ID: callID, Name: toolName},
+				Result: sdkagent.TextResult(full),
+			})
+			if err != nil || out == nil {
+				t.Fatalf("filter=%+v err=%v", out, err)
+			}
+			got := out.Content.Text()
+			if !utf8.ValidString(got) {
+				t.Fatal("tail truncation split a UTF-8 rune")
+			}
+			if !strings.HasPrefix(got, "[Showing last ") {
+				t.Fatalf("shell truncation should label tail preview, got %q", got[:min(80, len(got))])
+			}
+			if !strings.Contains(got, "FAIL: TestSomething (0.12s)") {
+				t.Fatalf("shell truncation dropped trailing error: %q", got)
+			}
+			if strings.Contains(got, "HEAD_SENTINEL") {
+				t.Fatal("shell truncation should keep tail, not head")
+			}
+			wantPath := fixture.Store.ToolResultPath(fixture.Session.ID(), callID)
+			if !strings.Contains(got, wantPath) {
+				t.Fatalf("missing readable absolute path %q in %q", wantPath, got)
+			}
+		})
 	}
 }
 

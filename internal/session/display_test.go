@@ -183,8 +183,9 @@ func TestNativeDisplayPreviewDetailsAndWriterFreeRead(t *testing.T) {
 	if rows[0].ToolResult.Content[0].Text != "complete output" {
 		t.Fatalf("result=%+v", rows)
 	}
-	// Current absolute-path markers rehydrate through the session's own store.
-	absPreview := "[Showing last 7 of 15 bytes]\n\npreview\n\n[Full output persisted to " + store.ToolResultPath("display", "call") + " — use Read to inspect]"
+	// Current absolute-path markers rehydrate through the session's own store,
+	// even if the preview itself mentions the marker prefix or has a trailing reminder.
+	absPreview := "[Showing last 7 of 15 bytes]\n\npreview\n\n[Full output persisted to blobs/tool-result/invalid\n\n[Full output persisted to " + store.ToolResultPath("other-session", "call") + " — use Read to inspect]\n\n<system-reminder>recalled</system-reminder>"
 	absMsg := core.ToolResultMessage(ai.ToolResult{ToolCallID: "call", ToolName: "Bash", Content: ai.TextContent(absPreview)})
 	absRows := store.ChatRows(Projection{data: projectionData{SessionID: "display", Messages: []ai.Message{absMsg}}})
 	if absRows[0].ToolResult.Content[0].Text != "complete output" {

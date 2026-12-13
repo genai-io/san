@@ -9,6 +9,9 @@ import (
 // UTF8Prefix returns at most limit bytes without splitting a UTF-8 rune.
 // It does not normalize invalid input.
 func UTF8Prefix(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	if len(s) <= limit {
 		return s
 	}
@@ -21,6 +24,9 @@ func UTF8Prefix(s string, limit int) string {
 // UTF8Suffix returns at most limit trailing bytes without splitting a UTF-8 rune.
 // It does not normalize invalid input.
 func UTF8Suffix(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	if len(s) <= limit {
 		return s
 	}

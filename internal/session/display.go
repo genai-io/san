@@ -126,10 +126,11 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			if block.Type != ai.BlockText {
 				continue
 			}
-			_, suffix, ok := strings.Cut(block.Text, markerPrefix)
-			if !ok {
+			idx := strings.LastIndex(block.Text, markerPrefix)
+			if idx < 0 {
 				continue
 			}
+			suffix := block.Text[idx+len(markerPrefix):]
 			// Resolve only inside this session, never by following an arbitrary
 			// path or another session's directory from the marker.
 			id := persistedToolResultID(suffix, result.ToolCallID)
@@ -169,7 +170,7 @@ func persistedToolResultID(markerSuffix, callID string) string {
 		return id
 	}
 	// Current absolute-path marker: <path> — use Read to inspect]
-	if !strings.Contains(markerSuffix, "]") || ValidateStorageID(callID) != nil {
+	if !strings.Contains(markerSuffix, " — use Read to inspect]") || ValidateStorageID(callID) != nil {
 		return ""
 	}
 	return callID

@@ -143,11 +143,11 @@ without this field start counting with the next completed user turn.
 
 `PersistToolResult` writes the complete output beneath the selected session,
 and `ToolResultPath` returns its absolute on-disk path so `ToolOutputPolicy` can
-give the model a readable path (`use Read to inspect`). Forked native sessions
-and older `blobs/tool-result/<sid>/<call-id>` markers both rehydrate inside the
-active session's own `blobs/tool-result/` directory.
-messages retain that marker, but hydration reads only the selected session's own
-copied assets. `ImagesDir` exposes its named image directory. Named assets are
+give the model a readable path (`use Read to inspect`). Forked native messages
+retain their original marker (current absolute-path or legacy
+`blobs/tool-result/<sid>/<call-id>`), and hydration reads only the selected
+session's own copied assets under `blobs/tool-result/`. `ImagesDir` exposes its
+named image directory. Named assets are
 separate from digest-addressed request blobs and are not blob-GC candidates.
 
 `session.update` holds config and product state, never a replacement message

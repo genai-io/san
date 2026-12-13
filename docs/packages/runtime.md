@@ -84,9 +84,10 @@ func Default() *Runtime
   `BuildParams`, the sole runtime configuration. Stop extension work before rebinding
   its session callbacks; the builder does not own extension lifetimes.
 - `tool_output.go` owns the main-agent output policy: text above 100,000 bytes is
-  persisted under the captured session owner, with a UTF-8-safe 10,000-byte preview.
-  Failed persistence explicitly says the full content was not saved. Result metadata
-  and the existing blob handoff format are unchanged; recall is attached after paging.
+  persisted under the captured session owner, with a UTF-8-safe 10,000-byte preview
+  (tail for shell tools, head otherwise) and the absolute on-disk path so the model
+  can inspect full output with `Read`. Failed persistence explicitly says the full
+  content was not saved. Result metadata is preserved; recall is attached after paging.
   These native components are not an ACP endpoint or a complete headless host:
   callers still drain events, handle human permissions, manage recall/background work,
   record application state and stop/close their resources. Successful runtime stop
