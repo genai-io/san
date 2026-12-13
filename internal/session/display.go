@@ -111,7 +111,7 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			details[p.CallID] = slices.Clone(p.Details)
 		}
 	}
-	marker := "\n\n[Full output persisted to blobs/tool-result/"
+	const markerPrefix = "\n\n[Full output persisted to "
 	for i := range rows {
 		result := rows[i].ToolResult
 		if result == nil {
@@ -126,18 +126,14 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			if block.Type != ai.BlockText {
 				continue
 			}
-			_, suffix, ok := strings.Cut(block.Text, marker)
+			_, suffix, ok := strings.Cut(block.Text, markerPrefix)
 			if !ok {
 				continue
 			}
-			// Forked messages keep their original marker; resolve only inside
-			// this session, never by following the marker's session directory.
-			origin, suffix, ok := strings.Cut(suffix, "/")
-			if !ok || ValidateStorageID(origin) != nil {
-				continue
-			}
-			id, _, ok := strings.Cut(suffix, "]")
-			if !ok || ValidateStorageID(id) != nil {
+			// Resolve only inside this session, never by following an arbitrary
+			// path or another session's directory from the marker.
+			id := persistedToolResultID(suffix, result.ToolCallID)
+			if id == "" {
 				continue
 			}
 			if data, err := os.ReadFile(filepath.Join(s.toolResultsDir(projection.SessionID()), id)); err == nil {
@@ -159,8 +155,37 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 	return out
 }
 
+func persistedToolResultID(markerSuffix, callID string) string {
+	// Legacy relative marker: blobs/tool-result/<origin-session>/<call-id>]
+	if rest, legacy := strings.CutPrefix(markerSuffix, "blobs/tool-result/"); legacy {
+		origin, after, ok := strings.Cut(rest, "/")
+		if !ok || ValidateStorageID(origin) != nil {
+			return ""
+		}
+		id, _, ok := strings.Cut(after, "]")
+		if !ok || ValidateStorageID(id) != nil {
+			return ""
+		}
+		return id
+	}
+	// Current absolute-path marker: <path> — use Read to inspect]
+	if !strings.Contains(markerSuffix, "]") || ValidateStorageID(callID) != nil {
+		return ""
+	}
+	return callID
+}
+
 func (s *Store) toolResultsDir(id string) string {
 	return filepath.Join(s.sessionDir(id), "blobs", "tool-result")
+}
+
+// ToolResultPath returns the absolute on-disk path where a persisted tool
+// result is stored, or "" if either identifier is invalid.
+func (s *Store) ToolResultPath(sessionID, callID string) string {
+	if ValidateStorageID(sessionID) != nil || ValidateStorageID(callID) != nil {
+		return ""
+	}
+	return filepath.Join(s.toolResultsDir(sessionID), callID)
 }
 
 // ImagesDir publishes the current session if needed and returns its image directory.

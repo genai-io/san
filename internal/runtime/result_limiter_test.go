@@ -48,14 +48,47 @@ func TestResultLimiterPersistsUnderNativeOwner(t *testing.T) {
 	if out.Details != "raw details" || original.Content.Text() != full || !utf8.ValidString(out.Content.Text()) {
 		t.Fatal("preview changed original result or details")
 	}
-	marker := "[Full output persisted to blobs/tool-result/" + fixture.Session.ID() + "/native-call]"
-	if !strings.HasSuffix(out.Content.Text(), marker) {
-		t.Fatalf("marker changed: %q", out.Content.Text()[len(out.Content.Text())-len(marker):])
-	}
 	path := filepath.Join(filepath.Dir(fixture.Session.Path()), "blobs", "tool-result", "native-call")
+	marker := "[Full output persisted to " + path + " — use Read to inspect]"
+	if !strings.HasSuffix(out.Content.Text(), marker) {
+		t.Fatalf("marker mismatch: got %q, want suffix %q", out.Content.Text(), marker)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != full {
 		t.Fatalf("native asset=%d err=%v", len(data), err)
+	}
+}
+
+func TestResultLimiterKeepsTailForShellTools(t *testing.T) {
+	fixture := mainSessionFixture(t)
+	limiter := ResultLimiter{Store: fixture.Store, SessionID: fixture.Session.ID()}
+	head := "HEAD_SENTINEL\n" + strings.Repeat("界", 40_000)
+	tail := "\nFAIL: TestSomething (0.12s)\n"
+	full := head + tail
+
+	out, err := limiter.Filter(t.Context(), sdkagent.PostToolContext{
+		Call:   ai.ToolCall{ID: "shell-call", Name: "Bash"},
+		Result: sdkagent.TextResult(full),
+	})
+	if err != nil || out == nil {
+		t.Fatalf("filter=%+v err=%v", out, err)
+	}
+	got := out.Content.Text()
+	if !utf8.ValidString(got) {
+		t.Fatal("tail truncation split a UTF-8 rune")
+	}
+	if !strings.HasPrefix(got, "[Showing last ") {
+		t.Fatalf("shell truncation should label tail preview, got %q", got[:min(80, len(got))])
+	}
+	if !strings.Contains(got, "FAIL: TestSomething (0.12s)") {
+		t.Fatalf("shell truncation dropped trailing error: %q", got)
+	}
+	if strings.Contains(got, "HEAD_SENTINEL") {
+		t.Fatal("shell truncation should keep tail, not head")
+	}
+	wantPath := fixture.Store.ToolResultPath(fixture.Session.ID(), "shell-call")
+	if !strings.Contains(got, wantPath) {
+		t.Fatalf("missing readable absolute path %q in %q", wantPath, got)
 	}
 }
 

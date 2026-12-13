@@ -183,6 +183,13 @@ func TestNativeDisplayPreviewDetailsAndWriterFreeRead(t *testing.T) {
 	if rows[0].ToolResult.Content[0].Text != "complete output" {
 		t.Fatalf("result=%+v", rows)
 	}
+	// Current absolute-path markers rehydrate through the session's own store.
+	absPreview := "[Showing last 7 of 15 bytes]\n\npreview\n\n[Full output persisted to " + store.ToolResultPath("display", "call") + " — use Read to inspect]"
+	absMsg := core.ToolResultMessage(ai.ToolResult{ToolCallID: "call", ToolName: "Bash", Content: ai.TextContent(absPreview)})
+	absRows := store.ChatRows(Projection{data: projectionData{SessionID: "display", Messages: []ai.Message{absMsg}}})
+	if absRows[0].ToolResult.Content[0].Text != "complete output" {
+		t.Fatalf("absolute-path marker did not rehydrate: %+v", absRows)
+	}
 	if details, ok := rows[0].ToolDetails.(toolresult.BashDetails); !ok || details.LineCount != 17 {
 		t.Fatalf("details=%+v", rows[0].ToolDetails)
 	}

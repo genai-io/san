@@ -6,6 +6,7 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/tool"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
@@ -26,11 +27,18 @@ func (p ResultLimiter) Filter(_ context.Context, c sdkagent.PostToolContext) (*s
 	if len(full) <= overflowThreshold {
 		return nil, nil
 	}
-	preview := core.UTF8Prefix(full, previewSize)
+	var preview string
+	if tool.IsShellTool(c.Call.Name) {
+		tail := core.UTF8Suffix(full, previewSize)
+		preview = fmt.Sprintf("[Showing last %d of %d bytes]\n\n%s", len(tail), len(full), tail)
+	} else {
+		preview = core.UTF8Prefix(full, previewSize)
+	}
 	out := c.Result
 	if p.Store != nil && p.SessionID != "" {
 		if err := p.Store.PersistToolResult(p.SessionID, c.Call.ID, full); err == nil {
-			out.Content = ai.TextContent(fmt.Sprintf("%s\n\n[Full output persisted to blobs/tool-result/%s/%s]", preview, p.SessionID, c.Call.ID))
+			savedPath := p.Store.ToolResultPath(p.SessionID, c.Call.ID)
+			out.Content = ai.TextContent(fmt.Sprintf("%s\n\n[Full output persisted to %s — use Read to inspect]", preview, savedPath))
 			return &out, nil
 		}
 	}

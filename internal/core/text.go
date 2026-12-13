@@ -18,6 +18,19 @@ func UTF8Prefix(s string, limit int) string {
 	return s[:limit]
 }
 
+// UTF8Suffix returns at most limit trailing bytes without splitting a UTF-8 rune.
+// It does not normalize invalid input.
+func UTF8Suffix(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	start := len(s) - limit
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
 // ValidLabel checks a required single-line model-proposed field with a byte limit.
 func ValidLabel(s string, maxBytes int) bool {
 	return s != "" && len(s) <= maxBytes && strings.TrimSpace(s) == s && strings.IndexFunc(s, unicode.IsControl) < 0
