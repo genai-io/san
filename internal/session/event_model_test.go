@@ -266,6 +266,39 @@ func TestEventCompactKeepsLaterMessagesAndPairs(t *testing.T) {
 		t.Fatal("consecutive compaction lost history or kept context")
 	}
 
+	// A second partial compaction supersedes the first summary even when its
+	// Through seq is older than the first compaction event.
+	h := newEventFixture(t)
+	h.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("m1", ai.RoleUser, "one")}}))
+	seq1 := h.tail()
+	h.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("m2", ai.RoleUser, "two")}}))
+	seq2 := h.tail()
+	h.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("m3", ai.RoleUser, "three")}}))
+	h.commit(t, spec(ContextCompactPayload{Summary: eventText("s1", ai.RoleUser, "sum1"), Through: seq1}))
+	h.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("m4", ai.RoleUser, "four")}}))
+
+	active := h.p.ActiveMessages() // [s1, m2, m3, m4]
+	cut, ok := h.p.CompactionThrough(active[:2], active[2:])
+	if !ok || cut != seq2 {
+		t.Fatalf("CompactionThrough(s1+m2, m3+m4) = (%d, %v), want (%d, true)", cut, ok, seq2)
+	}
+	h.commit(t, spec(ContextCompactPayload{Summary: eventText("s2", ai.RoleUser, "sum2"), Through: cut}))
+	var after []string
+	for _, m := range h.p.ActiveMessages() {
+		after = append(after, m.ID)
+	}
+	if !reflect.DeepEqual(after, []string{"s2", "m3", "m4"}) {
+		t.Fatalf("second partial compaction must drop prior summary s1: got %v", after)
+	}
+
+	// Same-event batch cannot be split by a scalar Through cut.
+	b := newEventFixture(t)
+	b.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("a", ai.RoleUser, "a"), eventText("b", ai.RoleUser, "b")}}))
+	bMsgs := b.p.ActiveMessages()
+	if cut, ok := b.p.CompactionThrough(bMsgs[:1], bMsgs[1:]); ok {
+		t.Fatalf("expected same-event split to fail, got through=%d", cut)
+	}
+
 	g := newEventFixture(t)
 	start := g.commit(t, spec(g.turnStart(PurposeTurn)))[0]
 	call := ai.Message{ID: "c", Role: ai.RoleAssistant, Content: ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "call", Name: "Read", Input: `{}`})}}

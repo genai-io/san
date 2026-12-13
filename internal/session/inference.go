@@ -191,20 +191,24 @@ func (i *Inference) Finish(ctx context.Context, response *ai.Response, callErr e
 			}
 			switch v := result.Payload.(type) {
 			case ContextCompactPayload:
-				if v.Through != 0 && v.Through != i.through {
-					return nil, fmt.Errorf("compaction through differs from captured prefix")
+				if v.Through > i.through {
+					return nil, fmt.Errorf("compaction through exceeds captured prefix")
 				}
-				v.Through = i.through
+				if v.Through == 0 {
+					v.Through = i.through
+				}
 				result.Payload = v
 			case *ContextCompactPayload:
 				if v == nil {
 					return nil, fmt.Errorf("nil compaction")
 				}
 				copy := *v
-				if copy.Through != 0 && copy.Through != i.through {
-					return nil, fmt.Errorf("compaction through differs from captured prefix")
+				if copy.Through > i.through {
+					return nil, fmt.Errorf("compaction through exceeds captured prefix")
 				}
-				copy.Through = i.through
+				if copy.Through == 0 {
+					copy.Through = i.through
+				}
 				result.Payload = copy
 			}
 			ref := i.ref

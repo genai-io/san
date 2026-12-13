@@ -25,7 +25,8 @@ import (
 // make Close idempotent and must not commit when Finish returns an error.
 type Compaction struct {
 	Summary   string
-	Reminders []string // live context, separate from the summary text
+	Reminders []string  // live context, separate from the summary text
+	Kept      []Message // recent verbatim turns preserved after the summary
 	Finish    func(context.Context, Message) error
 	Close     func() error
 }
@@ -173,11 +174,14 @@ func (a *agent) acceptCompaction(ctx context.Context, c Compaction, originalCoun
 	publish(Compacted{
 		Summary:          c.Summary,
 		Reminders:        c.Reminders,
-		OriginalCount:    originalCount,
+		OriginalCount:    max(0, originalCount-len(c.Kept)),
 		SummaryMessageID: msg.ID,
 		Trigger:          trigger,
 	})
-	return []Message{msg}, nil
+	out := make([]Message, 0, 1+len(c.Kept))
+	out = append(out, msg)
+	out = append(out, c.Kept...)
+	return out, nil
 }
 
 // promptMeasure anchors the prompt size on the provider's own count. The SDK's
@@ -227,6 +231,35 @@ func (m *promptMeasure) prompt(msgs []Message, estimate int) int {
 
 // CompactMaxTokens is the max output tokens for compaction LLM calls.
 const CompactMaxTokens = 4096
+
+// KeepRecentTokens is the default token budget of recent turns kept verbatim
+// during automatic compaction.
+const KeepRecentTokens = 20_000
+
+// SplitCompaction splits msgs on a clean user-turn boundary into an older
+// prefix to summarize and a recent tail within keepTokens. Returns (msgs, nil)
+// when no boundary leaves at least MinMessagesToCompact messages to summarize.
+func SplitCompaction(msgs []Message, keepTokens int) (toSummarize, kept []Message) {
+	if keepTokens <= 0 || len(msgs) <= MinMessagesToCompact {
+		return msgs, nil
+	}
+	cut := -1
+	keptTokens := 0
+	for i := len(msgs) - 1; i >= MinMessagesToCompact; i-- {
+		keptTokens += (&ai.Request{Messages: []Message{msgs[i]}}).EstimateTokens()
+		if msgs[i].Role == ai.RoleUser && len(msgs[i].ToolResults()) == 0 {
+			if keptTokens <= keepTokens {
+				cut = i
+			} else {
+				break
+			}
+		}
+	}
+	if cut < MinMessagesToCompact {
+		return msgs, nil
+	}
+	return msgs[:cut], slices.Clone(msgs[cut:])
+}
 
 // CompactSummaryPrefix marks a user message as the post-compaction summary, so
 // the UI draws a notice rather than a user turn. The model and the store keep

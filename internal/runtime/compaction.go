@@ -99,7 +99,7 @@ func compactConversation(ctx context.Context, c *llm.Client, msgs []core.Message
 	if prompt == "" {
 		prompt = system.CompactPrompt()
 	}
-	response, err := c.Complete(ctx, prompt, []core.Message{core.UserMessage(conversationText, nil)}, nil, core.CompactMaxTokens, admission)
+	response, err := c.CompleteUncached(ctx, prompt, []core.Message{core.UserMessage(conversationText, nil)}, nil, core.CompactMaxTokens, admission)
 	if err != nil {
 		return "", count, fmt.Errorf("failed to generate summary: %w", err)
 	}

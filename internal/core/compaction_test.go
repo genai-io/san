@@ -309,3 +309,66 @@ func TestCompactionRecoveryPropagatesPersistenceError(t *testing.T) {
 		t.Fatalf("recovery=%v err=%v", recovery, err)
 	}
 }
+
+func TestSplitCompaction(t *testing.T) {
+	toolCall := ai.Message{
+		Role:    ai.RoleAssistant,
+		Content: ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "c1", Name: "Read", Input: `{}`})},
+	}
+	toolResult := ai.Message{
+		Role:    ai.RoleUser,
+		Content: ai.Content{ai.ToolResultBlock(ai.ToolResult{ToolCallID: "c1", Content: ai.TextContent("file body")})},
+	}
+	msgs := []Message{
+		UserMessage("turn 1", nil),
+		toolCall,
+		toolResult,
+		{Role: ai.RoleAssistant, Content: ai.TextContent("reply 1")},
+		UserMessage("turn 2", nil),
+		{Role: ai.RoleAssistant, Content: ai.TextContent("reply 2")},
+		UserMessage("turn 3", nil),
+		{Role: ai.RoleAssistant, Content: ai.TextContent("reply 3")},
+	}
+
+	// Generous budget keeps turn 2 and turn 3 while leaving >= MinMessagesToCompact to summarize.
+	toSum, kept := SplitCompaction(msgs, 500)
+	if len(toSum) != 4 || len(kept) != 4 || kept[0].Text() != "turn 2" || kept[3].Text() != "reply 3" {
+		t.Fatalf("unexpected split: toSum=%d kept=%d firstKept=%q", len(toSum), len(kept), kept[0].Text())
+	}
+
+	// Zero budget falls back to full compaction.
+	toSum, kept = SplitCompaction(msgs, 0)
+	if len(toSum) != len(msgs) || len(kept) != 0 {
+		t.Fatalf("zero budget should summarize all: toSum=%d kept=%d", len(toSum), len(kept))
+	}
+
+	// Tool-result messages are never chosen as a cut boundary.
+	onlyOneTurn := msgs[:4]
+	toSum, kept = SplitCompaction(onlyOneTurn, 500)
+	if len(toSum) != len(onlyOneTurn) || len(kept) != 0 {
+		t.Fatalf("must not cut inside tool exchange: toSum=%d kept=%d", len(toSum), len(kept))
+	}
+}
+
+func TestCompactionPreservesKeptMessages(t *testing.T) {
+	kept := []Message{
+		UserMessage("recent request", nil),
+		{Role: ai.RoleAssistant, Content: ai.TextContent("recent reply")},
+	}
+	var event Compacted
+	a := compactionTestAgent(t, Config{OnEvent: func(e Event) {
+		if c, ok := e.(Compacted); ok {
+			event = c
+		}
+	}})
+	if err := a.applyCompaction(context.Background(), Compaction{Summary: "earlier summary", Kept: kept}, 5, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	got := a.Messages()
+	if len(got) != 3 || got[0].Text() != FormatCompactSummary("earlier summary") || got[1].Text() != "recent request" || got[2].Text() != "recent reply" {
+		t.Fatalf("kept messages lost: %+v", got)
+	}
+	if event.OriginalCount != 3 {
+		t.Fatalf("OriginalCount = %d, want 3 summarized messages", event.OriginalCount)
+	}
+}

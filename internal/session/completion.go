@@ -155,13 +155,17 @@ func (c *Completion) FinishMessage(ctx context.Context, message core.Message) er
 	return c.Finish(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{message}}})
 }
 
-// Compaction defers the context boundary until core supplies the accepted native
-// summary, including its final instructions, formatting and stable message ID.
-func (c *Completion) Compaction(summary string) core.Compaction {
+// Compaction defers the context boundary until core supplies the accepted
+// summary. An optional through seq keeps later messages verbatim.
+func (c *Completion) Compaction(summary string, through ...uint64) core.Compaction {
+	var cut uint64
+	if len(through) > 0 {
+		cut = through[0]
+	}
 	result := core.Compaction{Summary: summary}
 	if c != nil {
 		result.Finish = func(ctx context.Context, message core.Message) error {
-			return c.Finish(ctx, Event{Payload: ContextCompactPayload{Summary: message}})
+			return c.Finish(ctx, Event{Payload: ContextCompactPayload{Summary: message, Through: cut}})
 		}
 		result.Close = c.Close
 	}

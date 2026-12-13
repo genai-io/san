@@ -794,7 +794,7 @@ func subagentCompactFunc(client *llm.Client, task string, owner *session.Session
 		scope := owner.Completion(session.PurposeCompaction)
 		result := scope.Compaction("")
 		text := core.BuildCompactionText(msgs)
-		resp, err := client.Complete(ctx, system.ResolveCompactPrompt(policy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
+		resp, err := client.CompleteUncached(ctx, system.ResolveCompactPrompt(policy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
 		}

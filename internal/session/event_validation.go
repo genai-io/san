@@ -290,7 +290,11 @@ func (p *Projection) apply(e Event, validation EventValidationContext) error {
 		p.orderHistoryMessage(v.Summary.ID, false)
 		active := []string{v.Summary.ID}
 		for _, id := range p.data.ActiveIDs {
-			if p.data.MessageSeq[id] > v.Through || p.data.Accepted[id] != 0 {
+			seq := p.data.MessageSeq[id]
+			if ev := p.event(seq); ev != nil && ev.Type == EventContextCompact {
+				continue // newer compaction always supersedes prior summaries
+			}
+			if seq > v.Through || p.data.Accepted[id] != 0 {
 				active = append(active, id)
 			}
 		}
