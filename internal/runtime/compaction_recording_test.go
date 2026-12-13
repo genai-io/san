@@ -226,3 +226,90 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoCompactionKeepsRecentTurnsAndDisablesCacheWrites(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := session.OpenStore(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	owner, err := store.Create(t.Context(), session.CreateOptions{ID: "keep-recent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	// Append older messages in one event, then a recent user turn in its own
+	// event so the cut point aligns with a recorded event sequence.
+	older := []core.Message{
+		core.UserMessage(strings.Repeat("older work ", 600), nil),
+		core.UserMessage("older follow-up 1", nil),
+		core.UserMessage("older follow-up 2", nil),
+	}
+	recent := []core.Message{
+		core.UserMessage("latest user question", nil),
+	}
+	for i := range older {
+		older[i].ID = core.NewMessageID()
+	}
+	for i := range recent {
+		recent[i].ID = core.NewMessageID()
+	}
+	if err := owner.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: older}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Append(t.Context(), session.Event{Payload: session.MessageAppendPayload{Messages: recent}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var compactCache ai.CacheRetention
+	var compactPrompt string
+	var nextMessages []ai.Message
+	driver := aitest.New(
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			compactCache = r.CacheRetention
+			compactPrompt = r.Messages[0].Text()
+			return aitest.Replies(ai.Response{Content: ai.TextContent("condensed older turns")})(ctx, r)
+		},
+		func(ctx context.Context, r *ai.Request) iter.Seq2[ai.Delta, error] {
+			nextMessages = r.Messages
+			return aitest.Says("continued")(ctx, r)
+		},
+	)
+	ag, gate, err := buildAgent(BuildParams{
+		Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
+		CompactionPolicy: func() core.CompactionPolicy { return core.CompactionPolicy{TokensK: 1} },
+		PermissionRules: func(string, map[string]any) PermDecisionResult {
+			return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
+		},
+		CWD: t.TempDir(), Recording: owner,
+	}, withoutOutbox())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+
+	ag.SetMessages(append(older, recent...))
+	if _, err := ag.ThinkAct(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if compactCache != ai.CacheNone {
+		t.Fatalf("compaction CacheRetention = %q, want %q", compactCache, ai.CacheNone)
+	}
+	if strings.Contains(compactPrompt, "latest user question") {
+		t.Fatalf("compaction prompt should exclude kept recent turn: %q", compactPrompt)
+	}
+	if len(nextMessages) != 2 || !strings.Contains(nextMessages[0].Text(), "condensed older turns") ||
+		nextMessages[1].Text() != "latest user question" {
+		t.Fatalf("post-compaction request lost kept turns: %+v", nextMessages)
+	}
+	// Reloaded session projection must match the live conversation: summary + kept turn + new reply.
+	snap := owner.Snapshot()
+	active := snap.ActiveMessages()
+	if len(active) < 2 || !strings.Contains(active[0].Text(), "condensed older turns") ||
+		active[1].Text() != "latest user question" {
+		t.Fatalf("session projection active messages diverged from live kept turns: %+v", active)
+	}
+}

@@ -158,10 +158,18 @@ func (c *Completion) FinishMessage(ctx context.Context, message core.Message) er
 // Compaction defers the context boundary until core supplies the accepted native
 // summary, including its final instructions, formatting and stable message ID.
 func (c *Completion) Compaction(summary string) core.Compaction {
+	return c.CompactionThrough(summary, 0)
+}
+
+// CompactionThrough is like Compaction but commits a cut-point sequence number
+// through (<= the captured inference prefix) so messages appended after through
+// remain verbatim in the active context. A zero through summarizes up to the
+// captured prefix.
+func (c *Completion) CompactionThrough(summary string, through uint64) core.Compaction {
 	result := core.Compaction{Summary: summary}
 	if c != nil {
 		result.Finish = func(ctx context.Context, message core.Message) error {
-			return c.Finish(ctx, Event{Payload: ContextCompactPayload{Summary: message}})
+			return c.Finish(ctx, Event{Payload: ContextCompactPayload{Summary: message, Through: through}})
 		}
 		result.Close = c.Close
 	}

@@ -304,9 +304,27 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	cache := p.FileCache
 	compactFunc := func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := p.Recording.Completion(session.PurposeCompaction)
-		result := scope.Compaction("")
-		text := core.BuildCompactionText(msgs)
-		resp, err := compactClient.Complete(ctx, system.ResolveCompactPrompt(p.CompactionPolicy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
+		budget := client.ContextBudget()
+		keepRecent := core.DefaultKeepRecentTokens
+		if budget > 0 {
+			keepRecent = min(keepRecent, budget/4)
+		}
+		toSummarize, kept := core.SplitForCompaction(msgs, keepRecent)
+		var through uint64
+		if len(kept) > 0 && p.Recording != nil {
+			snap := p.Recording.Snapshot()
+			lastSummarized := snap.MessageSeq(toSummarize[len(toSummarize)-1].ID)
+			firstKept := snap.MessageSeq(kept[0].ID)
+			if lastSummarized > 0 && firstKept > lastSummarized {
+				through = lastSummarized
+			} else {
+				// Cannot align the cut point to a recorded event boundary; fall back to full compaction.
+				toSummarize, kept = msgs, nil
+			}
+		}
+		result := scope.CompactionThrough("", through)
+		text := core.BuildCompactionText(toSummarize)
+		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
 		}
@@ -314,8 +332,12 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		if summary == "" {
 			return result, fmt.Errorf("compaction produced empty summary")
 		}
-		budget := client.ContextBudget()
-		result.Summary = core.WithRecentRequests(summary, msgs, budget)
+		if len(kept) == 0 {
+			result.Summary = core.WithRecentRequests(summary, msgs, budget)
+		} else {
+			result.Summary = summary
+			result.Kept = kept
+		}
 		result.Reminders = postCompactReminders(cwdFunc(), cache, budget)
 		if p.Skills != nil {
 			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.Skills.PromptSection(), reminder.ProviderSkillsDirectory))

@@ -153,16 +153,34 @@ func (l *Client) ThinkingEffort() string {
 	return l.thinkingEffort
 }
 
-// Complete sends a one-shot completion, for utility calls like compaction.
-// tools is what the model is offered, nil for none; maxTokens 0 keeps the
-// client's own cap.
+// Complete sends a one-shot completion, for utility calls that may reuse the
+// session's prompt cache (e.g. Asides). tools is what the model is offered,
+// nil for none; maxTokens 0 keeps the client's own cap.
 func (l *Client) Complete(ctx context.Context,
 	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, admission ...CompletionAdmission,
+) (CompletionResponse, error) {
+	return l.complete(ctx, sysPrompt, msgs, tools, maxTokens, "", admission...)
+}
+
+// CompleteUncached sends a one-shot completion with prompt-cache writes
+// disabled (ai.CacheNone), for one-off prompts such as compaction summaries
+// that will not be reused.
+func (l *Client) CompleteUncached(ctx context.Context,
+	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, admission ...CompletionAdmission,
+) (CompletionResponse, error) {
+	return l.complete(ctx, sysPrompt, msgs, tools, maxTokens, ai.CacheNone, admission...)
+}
+
+func (l *Client) complete(ctx context.Context,
+	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, cacheRetention ai.CacheRetention, admission ...CompletionAdmission,
 ) (CompletionResponse, error) {
 	if len(admission) > 1 {
 		return CompletionResponse{}, errors.New("llm: at most one completion admission is allowed")
 	}
 	opts := l.completionOpts(msgs, tools, sysPrompt)
+	if cacheRetention != "" {
+		opts.CacheRetention = cacheRetention
+	}
 	if len(admission) == 1 {
 		opts.Admission = admission[0]
 	}

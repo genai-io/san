@@ -127,6 +127,12 @@ func (p *Projection) Tools() []ai.Schema {
 	return eventCopy(out)
 }
 
+// MessageSeq returns the event sequence number that appended message id, or 0
+// when id is not in the projection.
+func (p *Projection) MessageSeq(id string) uint64 {
+	return p.data.MessageSeq[id]
+}
+
 // CatalogueDigests includes known empty catalogues. Digests are SHA-256 of the
 // deterministic, name-sorted native JSON definitions, not runtime installation.
 func (p *Projection) CatalogueDigests() (instructions, tools string) {
