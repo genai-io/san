@@ -198,22 +198,21 @@ func TestEditPreservesBomAndCrlf(t *testing.T) {
 	}
 	readForEdit(t, filePath, tmpDir)
 
-	// Sequential edits, the way multiple changes land under the CC-shaped
-	// schema. old_string/new_string arrive LF-normalized like model output.
+	// Batch disjoint edits in one call; old_string/new_string arrive
+	// LF-normalized like model output.
 	result := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
-		"file_path":  filePath,
-		"old_string": "title: old\n",
-		"new_string": "title: new\n",
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{"old_string": "title: old\n", "new_string": "title: new\n"},
+			map[string]any{"old_string": "second: keep", "new_string": "second: new"},
+		},
 	}, tmpDir)
 	if !result.Success {
-		t.Fatalf("first edit failed: %s", result.FormatForLLM())
+		t.Fatalf("edit failed: %s", result.FormatForLLM())
 	}
 	details, ok := result.Details.(toolresult.FileChangeDetails)
-	if !ok || details.EditCount != 1 || details.AddedLines != 1 || details.RemovedLines != 1 {
+	if !ok || details.EditCount != 2 || details.AddedLines != 2 || details.RemovedLines != 2 {
 		t.Fatalf("Edit details = %#v", result.Details)
-	}
-	if res := editOnce(filePath, "second: keep", "second: new", tmpDir); !res.Success {
-		t.Fatalf("second edit failed: %s", res.Error)
 	}
 	content, err := os.ReadFile(filePath)
 	if err != nil {

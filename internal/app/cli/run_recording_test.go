@@ -91,7 +91,7 @@ func TestPrintUpdatesProjectInstructionsWithoutMemoryUpdate(t *testing.T) {
 	}
 	driver := aitest.New(
 		aitest.Asks(ai.ToolCall{ID: "read", Name: "Read", Input: `{"file_path":"AGENTS.md"}`}),
-		aitest.Asks(ai.ToolCall{ID: "edit", Name: "Edit", Input: `{"file_path":"AGENTS.md","old_string":"Use make for builds.","new_string":"Use ninja for builds."}`}),
+		aitest.Asks(ai.ToolCall{ID: "edit", Name: "Edit", Input: `{"file_path":"AGENTS.md","edits":[{"old_string":"Use make for builds.","new_string":"Use ninja for builds."}]}`}),
 		aitest.Says("Updated the repository instructions."),
 	)
 	params, err := buildPrintParams(cwd, "")

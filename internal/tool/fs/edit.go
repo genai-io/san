@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,16 +21,22 @@ const IconEdit = "✏️"
 // rewrite doesn't bloat the session transcript; the UI shows the cap notice.
 const maxStoredDiffLines = 400
 
-// EditTool performs exact string replacement on a file. The parameter shape
-// (file_path, old_string, new_string, replace_all) is the one models know
-// from training, which matters more for call reliability than any schema
-// documentation.
+// EditTool performs one or more atomic exact string replacements on a file.
+// Every edit is matched against the original file content, verified not to
+// overlap any other edit, and written in a single atomic replacement.
 type EditTool struct{}
 
 type editReplacement struct {
 	oldString  string
 	newString  string
 	replaceAll bool
+}
+
+type editSpan struct {
+	editIndex int
+	start     int
+	end       int
+	newString string
 }
 
 func (t *EditTool) Name() string        { return "Edit" }
@@ -39,7 +46,7 @@ func (t *EditTool) Icon() string        { return IconEdit }
 func (t *EditTool) RequiresPermission() bool { return true }
 
 func (t *EditTool) PreparePermission(ctx context.Context, params map[string]any, cwd string) (*perm.PermissionRequest, error) {
-	filePath, edit, err := parseEditRequest(params)
+	filePath, edits, err := parseEditRequest(params)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +62,7 @@ func (t *EditTool) PreparePermission(ctx context.Context, params map[string]any,
 	if _, err := requireObservedView(filePath, ctx); err != nil {
 		return nil, &tool.ToolError{Message: err.Error()}
 	}
-	newContent, _, err := applyEdit(string(content), edit)
+	newContent, _, err := applyEdits(string(content), edits)
 	if err != nil {
 		return nil, &tool.ToolError{Message: err.Error()}
 	}
@@ -71,7 +78,7 @@ func (t *EditTool) PreparePermission(ctx context.Context, params map[string]any,
 
 func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
 	start := time.Now()
-	filePath, edit, err := parseEditRequest(params)
+	filePath, edits, err := parseEditRequest(params)
 	if err != nil {
 		return toolresult.NewErrorResult(t.Name(), err.Error())
 	}
@@ -87,7 +94,7 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 	}
 
 	oldContent := string(content)
-	newContent, replaceCount, err := applyEdit(oldContent, edit)
+	newContent, replaceCount, err := applyEdits(oldContent, edits)
 	if err != nil {
 		// A stale view turns a match failure ambiguous: old_string may be
 		// wrong, or the target may have been changed under the model. Name
@@ -115,6 +122,14 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 	} else {
 		output += "; file state is current — no need to re-read"
 	}
+	hookEdits := make([]map[string]any, len(edits))
+	for i, e := range edits {
+		hookEdits[i] = map[string]any{
+			"oldString":  e.oldString,
+			"newString":  e.newString,
+			"replaceAll": e.replaceAll,
+		}
+	}
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  output,
@@ -128,9 +143,7 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 		},
 		HookResponse: map[string]any{
 			"filePath":        filePath,
-			"oldString":       edit.oldString,
-			"newString":       edit.newString,
-			"replaceAll":      edit.replaceAll,
+			"edits":           hookEdits,
 			"originalFile":    oldContent,
 			"structuredPatch": []any{},
 			"userModified":    false,
@@ -139,35 +152,47 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 	}
 }
 
-func parseEditRequest(params map[string]any) (string, editReplacement, error) {
+func parseEditRequest(params map[string]any) (string, []editReplacement, error) {
 	filePath, err := tool.RequireString(params, "file_path")
 	if err != nil {
-		return "", editReplacement{}, err
+		return "", nil, err
 	}
-	oldString, ok := params["old_string"].(string)
-	if !ok || oldString == "" {
-		return "", editReplacement{}, &tool.ToolError{Message: "old_string must be a non-empty string"}
+	rawEdits, ok := params["edits"].([]any)
+	if !ok || len(rawEdits) == 0 {
+		return "", nil, &tool.ToolError{Message: "edits must be a non-empty array of {old_string, new_string} objects"}
 	}
-	newString, ok := params["new_string"].(string)
-	if !ok {
-		return "", editReplacement{}, &tool.ToolError{Message: "new_string is required (use an empty string to delete old_string)"}
+	edits := make([]editReplacement, 0, len(rawEdits))
+	for i, item := range rawEdits {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return "", nil, &tool.ToolError{Message: fmt.Sprintf("edits[%d]: must be an object", i)}
+		}
+		oldString, ok := entry["old_string"].(string)
+		if !ok || oldString == "" {
+			return "", nil, &tool.ToolError{Message: fmt.Sprintf("edits[%d]: old_string must be a non-empty string", i)}
+		}
+		newString, ok := entry["new_string"].(string)
+		if !ok {
+			return "", nil, &tool.ToolError{Message: fmt.Sprintf("edits[%d]: new_string is required (use an empty string to delete old_string)", i)}
+		}
+		oldString = normalizeLineEndings(oldString)
+		newString = normalizeLineEndings(newString)
+		if newString == oldString {
+			return "", nil, &tool.ToolError{Message: fmt.Sprintf("edits[%d]: new_string must be different from old_string", i)}
+		}
+		edits = append(edits, editReplacement{
+			oldString:  oldString,
+			newString:  newString,
+			replaceAll: tool.GetBool(entry, "replace_all"),
+		})
 	}
-	oldString = normalizeLineEndings(oldString)
-	newString = normalizeLineEndings(newString)
-	if newString == oldString {
-		return "", editReplacement{}, &tool.ToolError{Message: "new_string must be different from old_string"}
-	}
-	return filePath, editReplacement{
-		oldString:  oldString,
-		newString:  newString,
-		replaceAll: tool.GetBool(params, "replace_all"),
-	}, nil
+	return filePath, edits, nil
 }
 
-// applyEdit performs the replacement on content, preserving a BOM and
-// Windows line endings. It returns the new content and how many occurrences
-// were replaced.
-func applyEdit(content string, edit editReplacement) (string, int, error) {
+// applyEdits resolves every edit against the original content, verifies no two
+// matched regions overlap, and applies all replacements atomically while
+// preserving a BOM and Windows line endings.
+func applyEdits(content string, edits []editReplacement) (string, int, error) {
 	bom := ""
 	if after, ok := strings.CutPrefix(content, "\ufeff"); ok {
 		bom, content = "\ufeff", after
@@ -178,37 +203,92 @@ func applyEdit(content string, edit editReplacement) (string, int, error) {
 	}
 	content = normalizeLineEndings(content)
 
-	content, replaceCount, err := replaceInContent(content, edit)
-	if err != nil {
-		return "", 0, err
+	var spans []editSpan
+	for i, edit := range edits {
+		matched, err := findEditSpans(content, i, edit)
+		if err != nil {
+			return "", 0, fmt.Errorf("edits[%d]: %w", i, err)
+		}
+		spans = append(spans, matched...)
 	}
+
+	slices.SortFunc(spans, func(a, b editSpan) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return a.end - b.end
+	})
+	for i := 1; i < len(spans); i++ {
+		prev, curr := spans[i-1], spans[i]
+		if curr.start < prev.end {
+			return "", 0, fmt.Errorf("edits[%d] and edits[%d] overlap in the original file; merge nearby edits into one", prev.editIndex, curr.editIndex)
+		}
+	}
+
+	var b strings.Builder
+	cursor := 0
+	for _, span := range spans {
+		b.WriteString(content[cursor:span.start])
+		b.WriteString(span.newString)
+		cursor = span.end
+	}
+	b.WriteString(content[cursor:])
+	result := b.String()
 
 	if windowsLineEndings {
-		content = strings.ReplaceAll(content, "\n", "\r\n")
+		result = strings.ReplaceAll(result, "\n", "\r\n")
 	}
-	return bom + content, replaceCount, nil
+	return bom + result, len(spans), nil
 }
 
-func replaceInContent(content string, edit editReplacement) (string, int, error) {
+func findEditSpans(content string, editIndex int, edit editReplacement) ([]editSpan, error) {
 	occurrences := strings.Count(content, edit.oldString)
 	if edit.replaceAll && occurrences > 0 {
-		return strings.ReplaceAll(content, edit.oldString, edit.newString), occurrences, nil
+		spans := make([]editSpan, 0, occurrences)
+		offset := 0
+		for {
+			idx := strings.Index(content[offset:], edit.oldString)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			end := start + len(edit.oldString)
+			spans = append(spans, editSpan{
+				editIndex: editIndex,
+				start:     start,
+				end:       end,
+				newString: edit.newString,
+			})
+			offset = end
+		}
+		return spans, nil
 	}
 
 	switch occurrences {
 	case 1:
-		return strings.Replace(content, edit.oldString, edit.newString, 1), 1, nil
+		start := strings.Index(content, edit.oldString)
+		return []editSpan{{
+			editIndex: editIndex,
+			start:     start,
+			end:       start + len(edit.oldString),
+			newString: edit.newString,
+		}}, nil
 	case 0:
 		// Zero exact matches usually means a whitespace transcription slip;
 		// the tolerant ladder recovers or diagnoses it. This also serves
 		// replace_all — a unique tolerant match is the only occurrence.
 		match, err := resolveTolerantMatch(content, edit.oldString)
 		if err != nil {
-			return "", 0, err
+			return nil, err
 		}
-		return content[:match.start] + edit.newString + content[match.end:], 1, nil
+		return []editSpan{{
+			editIndex: editIndex,
+			start:     match.start,
+			end:       match.end,
+			newString: edit.newString,
+		}}, nil
 	default:
-		return "", 0, fmt.Errorf("old_string matches %d locations; add surrounding context to make it unique, or set replace_all to change every occurrence", occurrences)
+		return nil, fmt.Errorf("old_string matches %d locations; add surrounding context to make it unique, or set replace_all to change every occurrence", occurrences)
 	}
 }
 

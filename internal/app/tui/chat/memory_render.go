@@ -287,11 +287,19 @@ func (m *ConversationModel) TurnMemory(openedBy string, recalled []string) []Mem
 				continue
 			}
 			var edit struct {
-				Old string `json:"old_string"`
+				Old   string `json:"old_string"`
+				Edits []struct {
+					Old string `json:"old_string"`
+				} `json:"edits"`
 			}
 			_ = json.Unmarshal([]byte(tc.Input), &edit)
 			for _, l := range indexLink.FindAllStringSubmatch(edit.Old, -1) {
 				dropped[filepath.Join(filepath.Dir(op.path), l[2])] = l[1] // a forgotten memory keeps its title
+			}
+			for _, e := range edit.Edits {
+				for _, l := range indexLink.FindAllStringSubmatch(e.Old, -1) {
+					dropped[filepath.Join(filepath.Dir(op.path), l[2])] = l[1]
+				}
 			}
 		}
 	}

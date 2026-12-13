@@ -59,7 +59,7 @@ func TestMemoryUpdateWritesThroughAside(t *testing.T) {
 func testMemoryUpdateWrite(t *testing.T, automatic bool) {
 	t.Helper()
 	read := ai.ToolCall{ID: "read", Name: "Read", Input: `{"file_path":"fixture-build.md"}`}
-	edit := ai.ToolCall{ID: "edit", Name: "Edit", Input: `{"file_path":"fixture-build.md","old_string":"Build with go build.","new_string":"Use make for project builds."}`}
+	edit := ai.ToolCall{ID: "edit", Name: "Edit", Input: `{"file_path":"fixture-build.md","edits":[{"old_string":"Build with go build.","new_string":"Use make for project builds."}]}`}
 	m, driver, messages, path := memoryUpdateFixture(t, aitest.Asks(read), aitest.Asks(edit))
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)

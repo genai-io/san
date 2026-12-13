@@ -118,7 +118,7 @@ func TestProposeContext(t *testing.T) {
 var (
 	addProposal    = ai.ToolCall{ID: "add", Name: tool.ToolWrite, Input: `{"file_path":"build.md","content":"---\nname: Build\ndescription: Build command\ntype: project\n---\nUse make."}`}
 	readBuild      = readNote("build.md")
-	updateProposal = ai.ToolCall{ID: "edit", Name: tool.ToolEdit, Input: `{"file_path":"build.md","old_string":"Use make.","new_string":"Use go build."}`}
+	updateProposal = ai.ToolCall{ID: "edit", Name: tool.ToolEdit, Input: `{"file_path":"build.md","edits":[{"old_string":"Use make.","new_string":"Use go build."}]}`}
 	forgetProposal = ai.ToolCall{ID: "forget", Name: tool.ToolBash, Input: `{"command":"rm build.md"}`}
 )
 
@@ -282,18 +282,22 @@ func TestUpdateKeepsNoteAndIndexInSync(t *testing.T) {
 		invalidBatch, invalidPatch bool
 	}{
 		{name: "exact batch", edits: []map[string]any{
-			{"old_string": "The release nickname is amber.", "new_string": "The release nickname is violet."},
-			{"old_string": "Use amber in release summaries.", "new_string": "Use violet in release summaries."},
+			{"edits": []map[string]any{
+				{"old_string": "The release nickname is amber.", "new_string": "The release nickname is violet."},
+				{"old_string": "Use amber in release summaries.", "new_string": "Use violet in release summaries."},
+			}},
 		}},
-		{name: "replace all", edits: []map[string]any{{"old_string": "amber", "new_string": "violet", "replace_all": true}}},
+		{name: "replace all", edits: []map[string]any{{"edits": []map[string]any{{"old_string": "amber", "new_string": "violet", "replace_all": true}}}}},
 		{name: "invalid second edit", invalidPatch: true, edits: []map[string]any{
-			{"old_string": "Use amber", "new_string": "Use violet"},
-			{"old_string": "text that does not exist", "new_string": "another value"},
+			{"edits": []map[string]any{
+				{"old_string": "Use amber", "new_string": "Use violet"},
+				{"old_string": "text that does not exist", "new_string": "another value"},
+			}},
 		}},
-		{name: "type change", invalidPatch: true, edits: []map[string]any{{"old_string": "type: project", "new_string": "type: reference"}}},
+		{name: "type change", invalidPatch: true, edits: []map[string]any{{"edits": []map[string]any{{"old_string": "type: project", "new_string": "type: reference"}}}}},
 		{name: "second file", invalidBatch: true, edits: []map[string]any{
-			{"old_string": "Use amber", "new_string": "Use violet"},
-			{"file_path": "other.md", "old_string": "Other", "new_string": "Changed"},
+			{"edits": []map[string]any{{"old_string": "Use amber", "new_string": "Use violet"}}},
+			{"file_path": "other.md", "edits": []map[string]any{{"old_string": "Other", "new_string": "Changed"}}},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -356,8 +360,9 @@ func TestUpdateBatchAndDirectIndex(t *testing.T) {
 			note := filepath.Join(dir, "build.md")
 			put(t, index, original)
 			put(t, note, "Use make.")
-			indexEdit := ai.ToolCall{ID: "index", Name: tool.ToolEdit, Input: requestJSON(t, map[string]string{
-				"file_path": system.AutoMemoryIndexName, "old_string": original, "new_string": tc.replacement,
+			indexEdit := ai.ToolCall{ID: "index", Name: tool.ToolEdit, Input: requestJSON(t, map[string]any{
+				"file_path": system.AutoMemoryIndexName,
+				"edits":     []map[string]any{{"old_string": original, "new_string": tc.replacement}},
 			})}
 			add := ai.ToolCall{ID: "add", Name: tool.ToolWrite, Input: requestJSON(t, map[string]string{
 				"file_path": "demo.md", "content": "---\nname: Demo environment\ndescription: Demo conventions\ntype: project\n---\nCall it Violet.\n",

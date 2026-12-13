@@ -55,9 +55,13 @@ func TestFileToolsKeepSymlinkAndPermissions(t *testing.T) {
 
 func editOnce(filePath, oldString, newString, cwd string) toolresult.ToolResult {
 	return (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
-		"file_path":  filePath,
-		"old_string": oldString,
-		"new_string": newString,
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{
+				"old_string": oldString,
+				"new_string": newString,
+			},
+		},
 	}, cwd)
 }
 
@@ -77,10 +81,14 @@ func TestEditReplaceAll(t *testing.T) {
 	}
 
 	result := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
-		"file_path":   filePath,
-		"old_string":  "count",
-		"new_string":  "total",
-		"replace_all": true,
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{
+				"old_string":  "count",
+				"new_string":  "total",
+				"replace_all": true,
+			},
+		},
 	}, tmpDir)
 	if !result.Success || !strings.Contains(result.Output, "3 replacement(s)") {
 		t.Fatalf("replace_all should report every occurrence, got: %+v", result)
@@ -88,6 +96,85 @@ func TestEditReplaceAll(t *testing.T) {
 	got, _ := os.ReadFile(filePath)
 	if string(got) != "total := 1\nprint(total)\nreturn total\n" {
 		t.Fatalf("file content = %q", got)
+	}
+}
+
+func TestEditMultipleDisjointAtomically(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "app.go")
+	original := "package app\n\nimport \"fmt\"\n\nfunc a() {\n\tfmt.Println(\"oldA\")\n}\n\nfunc b() {\n\tfmt.Println(\"oldB\")\n}\n"
+	if err := os.WriteFile(filePath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readForEdit(t, filePath, tmpDir)
+
+	// Edits supplied out of file order still resolve against the original file
+	// and apply atomically in one pass.
+	res := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{"old_string": "\"oldB\"", "new_string": "\"newB\""},
+			map[string]any{"old_string": "\"oldA\"", "new_string": "\"newA\""},
+		},
+	}, tmpDir)
+	if !res.Success || !strings.Contains(res.Output, "2 replacement(s)") {
+		t.Fatalf("multi-edit failed: %+v", res)
+	}
+	got, _ := os.ReadFile(filePath)
+	want := "package app\n\nimport \"fmt\"\n\nfunc a() {\n\tfmt.Println(\"newA\")\n}\n\nfunc b() {\n\tfmt.Println(\"newB\")\n}\n"
+	if string(got) != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+func TestEditRejectsOverlappingEditsWithoutModifyingFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "overlap.txt")
+	original := "alpha beta gamma\n"
+	if err := os.WriteFile(filePath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readForEdit(t, filePath, tmpDir)
+
+	res := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{"old_string": "alpha beta", "new_string": "ALPHA BETA"},
+			map[string]any{"old_string": "beta gamma", "new_string": "BETA GAMMA"},
+		},
+	}, tmpDir)
+	if res.Success || !strings.Contains(res.Error, "overlap") {
+		t.Fatalf("overlapping edits should fail, got: %+v", res)
+	}
+	got, _ := os.ReadFile(filePath)
+	if string(got) != original {
+		t.Fatalf("failed overlapping edit modified file: %q", got)
+	}
+}
+
+func TestEditMatchedAgainstOriginalNotIncrementally(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "swap.txt")
+	original := "first\nsecond\n"
+	if err := os.WriteFile(filePath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readForEdit(t, filePath, tmpDir)
+
+	// Swapping two values works because each edit matches the original file.
+	res := (&EditTool{}).ExecuteApproved(context.Background(), map[string]any{
+		"file_path": filePath,
+		"edits": []any{
+			map[string]any{"old_string": "first", "new_string": "second"},
+			map[string]any{"old_string": "second", "new_string": "first"},
+		},
+	}, tmpDir)
+	if !res.Success {
+		t.Fatalf("swap edit failed: %+v", res)
+	}
+	got, _ := os.ReadFile(filePath)
+	if string(got) != "second\nfirst\n" {
+		t.Fatalf("swap content = %q, want %q", got, "second\nfirst\n")
 	}
 }
 

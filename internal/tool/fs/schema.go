@@ -47,11 +47,11 @@ func (t *ReadTool) Schema() core.ToolSchema {
 func (t *EditTool) Schema() core.ToolSchema {
 	return core.ToolSchema{
 		Name: "Edit",
-		Description: `Performs exact string replacement in a file.
+		Description: `Performs one or more exact string replacements in a single file atomically.
 
 - Requires a current view: Read first, unless successful Write/Edit already observed the file this session. Re-read after external changes.
+- Batch disjoint changes to one file in a single call using edits[]. Every edits[].old_string is matched against the original file (not incrementally) and must not overlap other edits; merge nearby changes into one edit instead of including large unchanged regions.
 - old_string must match the file exactly after stripping Read's line-number prefix (preserve indentation) and must be unique — add surrounding context if not, or set replace_all to change every occurrence. Trailing-whitespace-only mismatches apply automatically; other whitespace slips fail with the actual lines echoed.
-- Apply several changes to one file with multiple Edit calls in one message; they run in order.
 - Do not Read and Edit the same file in one message.`,
 		Definition: map[string]any{
 			"type": "object",
@@ -60,20 +60,31 @@ func (t *EditTool) Schema() core.ToolSchema {
 					"type":        "string",
 					"description": "Path to the file to modify. Relative paths are resolved from the current session working directory.",
 				},
-				"old_string": map[string]any{
-					"type":        "string",
-					"description": "The exact text to replace",
-				},
-				"new_string": map[string]any{
-					"type":        "string",
-					"description": "The replacement text (must differ from old_string)",
-				},
-				"replace_all": map[string]any{
-					"type":        "boolean",
-					"description": "Replace every occurrence of old_string (default false)",
+				"edits": map[string]any{
+					"type":        "array",
+					"minItems":    1,
+					"description": "One or more targeted replacements matched against the original file. Must not overlap or nest.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"old_string": map[string]any{
+								"type":        "string",
+								"description": "The exact text to replace",
+							},
+							"new_string": map[string]any{
+								"type":        "string",
+								"description": "The replacement text (must differ from old_string; use empty string to delete)",
+							},
+							"replace_all": map[string]any{
+								"type":        "boolean",
+								"description": "Replace every occurrence of old_string (default false)",
+							},
+						},
+						"required": []string{"old_string", "new_string"},
+					},
 				},
 			},
-			"required": []string{"file_path", "old_string", "new_string"},
+			"required": []string{"file_path", "edits"},
 		},
 	}
 }
