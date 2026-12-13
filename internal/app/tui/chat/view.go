@@ -64,6 +64,9 @@ type RenderContext struct {
 	// ViewportRows bounds streaming text to the rows that can reach the screen.
 	// Zero lays out all of it.
 	ViewportRows int
+	// ImagePreview looks up a prepared terminal placeholder grid for tool-result
+	// images. Nil disables inline image previews and preserves text-only rows.
+	ImagePreview ImagePreviewFunc
 
 	// ── Per-tick UI state ───────────────────────────────────────
 	SpinnerView  string
@@ -166,6 +169,7 @@ func PrecomputeInlinedResults(messages []core.ChatMessage, from int, pending ...
 			results[callID] = ToolResultData{
 				ToolName: next.ToolResult.ToolName,
 				Content:  next.ToolResult.Content.Text(),
+				Images:   extractResultImages(next.ToolResult.Content),
 				IsError:  next.ToolResult.IsError,
 				Expanded: next.Expanded,
 				Decision: next.Decision,
@@ -285,13 +289,15 @@ func renderMessageBody(p RenderContext, idx int, isStreaming bool) string {
 		switch {
 		case msg.ToolResult != nil:
 			sb.WriteString(RenderToolResultInline(ToolResultData{
-				ToolName:    msg.ToolResult.ToolName,
-				Content:     msg.ToolResult.Content.Text(),
-				IsError:     msg.ToolResult.IsError,
-				Expanded:    msg.Expanded,
-				Interactive: p.Interactive,
-				Width:       p.Width,
-				Details:     msg.ToolDetails,
+				ToolName:     msg.ToolResult.ToolName,
+				Content:      msg.ToolResult.Content.Text(),
+				Images:       extractResultImages(msg.ToolResult.Content),
+				ImagePreview: p.ImagePreview,
+				IsError:      msg.ToolResult.IsError,
+				Expanded:     msg.Expanded,
+				Interactive:  p.Interactive,
+				Width:        p.Width,
+				Details:      msg.ToolDetails,
 			}, p.MDRenderer))
 		case core.IsCompactSummary(msg.Content):
 			// The post-compaction summary is injected as a user message (the
@@ -412,6 +418,7 @@ func renderMessageTools(p RenderContext, msg core.ChatMessage, idx int) string {
 		SpinnerView:        p.SpinnerView,
 		MDRenderer:         p.MDRenderer,
 		Width:              p.Width,
+		ImagePreview:       p.ImagePreview,
 		Interactive:        p.Interactive,
 		allowToolGap:       p.allowToolGap,
 	}))

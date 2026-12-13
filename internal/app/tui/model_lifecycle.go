@@ -74,6 +74,7 @@ func newBaseModel() model {
 		judgeApprovals:   new(atomic.Int64),
 		judgeEscalations: new(atomic.Int64),
 		pendingDecisions: new(sync.Map),
+		termImages:       newDefaultTermImageCache(),
 		autopilot:        new(atomic.Pointer[autopilotSnapshot]),
 	}
 	m.bindMCPTools()

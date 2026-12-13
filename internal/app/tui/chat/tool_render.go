@@ -96,6 +96,7 @@ func renderNestedReadResultInline(data ToolResultData) string {
 		sb.WriteString(renderNestedToolBody(visibleReadSource(content), data.Width))
 	}
 	sb.WriteString(renderNestedToolTrailer(formatReadResultSummary(content), toolResultStyle))
+	sb.WriteString(renderToolResultImages(data.Images, data.ImagePreview, data.Width))
 	return sb.String()
 }
 
@@ -196,6 +197,7 @@ func renderNestedGenericToolResultInline(data ToolResultData) string {
 		toolName = "Tool"
 	}
 	sb.WriteString(renderNestedToolTrailer(formatToolResultSize(toolName, data.Content), toolResultStyle))
+	sb.WriteString(renderToolResultImages(data.Images, data.ImagePreview, data.Width))
 	return sb.String()
 }
 
@@ -463,6 +465,9 @@ func renderGenericToolResultInline(data ToolResultData) string {
 			}
 			sb.WriteString(toolResultExpandedStyle.Render(line) + "\n")
 		}
+	}
+	if !data.IsError {
+		sb.WriteString(renderToolResultImages(data.Images, data.ImagePreview, data.Width))
 	}
 	return sb.String()
 }

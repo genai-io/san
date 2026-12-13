@@ -57,6 +57,9 @@ func (m *model) handleWindowResize(msg tea.WindowSizeMsg) tea.Cmd {
 
 	m.userInput.Textarea.SetWidth(msg.Width - 4 - 2)
 	m.flush.fitPendingRows(msg.Width)
+	if imgCmds := m.prepareInlineImages(); len(imgCmds) > 0 {
+		return tea.Batch(imgCmds...)
+	}
 	return nil
 }
 

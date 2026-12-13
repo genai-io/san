@@ -755,6 +755,7 @@ func (m model) messageRenderParams() chat.RenderContext {
 		ThinkingDisplay:   m.env.ThinkingDisplay,
 		BashPreviewLines:  m.env.BashPreviewLines,
 		AgentPreviewLines: m.env.AgentPreviewLines,
+		ImagePreview:      m.imagePreviewFunc(),
 
 		// Per-tick UI state
 		SpinnerView:  m.conv.Spinner.View(),
@@ -773,6 +774,13 @@ func (m model) messageRenderParams() chat.RenderContext {
 		// Modal interlock is left false here and set by
 		// renderDockedModalView, the only caller rendering under a modal.
 	}
+}
+
+func (m model) imagePreviewFunc() chat.ImagePreviewFunc {
+	if !m.termImages.Enabled() {
+		return nil
+	}
+	return m.termImages.Lookup
 }
 
 func (m model) agentColors() map[string]string {

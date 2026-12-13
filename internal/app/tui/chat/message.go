@@ -18,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 const (
@@ -733,6 +734,7 @@ type ToolCallsParams struct {
 	SpinnerView        string
 	MDRenderer         *MDRenderer
 	Width              int
+	ImagePreview       ImagePreviewFunc
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
 	CompactAgentLabel bool
 	Interactive       bool
@@ -788,13 +790,15 @@ func (p ToolCallsParams) agentExecuting(tc core.ToolCall) bool {
 
 // ToolResultData holds the data needed to render a tool result inline.
 type ToolResultData struct {
-	ToolName    string
-	Content     string
-	IsError     bool
-	Interactive bool
-	Expanded    bool
-	ToolInput   string
-	Width       int
+	ToolName     string
+	Content      string
+	Images       []ai.Image
+	ImagePreview ImagePreviewFunc
+	IsError      bool
+	Interactive  bool
+	Expanded     bool
+	ToolInput    string
+	Width        int
 	// BashPreviewLines is how many lines a finished shell result may show unfolded.
 	BashPreviewLines int
 	// AgentPreviewLines bounds the Agent activity and result preview.
@@ -851,6 +855,9 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 			sb.WriteString(row)
 			if tc.Name != tool.ToolEdit && tc.Name != tool.ToolWrite {
 				sb.WriteString(renderDecision(resultData.Decision, false))
+				if !resultData.IsError {
+					sb.WriteString(renderToolResultImages(resultData.Images, params.ImagePreview, params.Width))
+				}
 				return
 			}
 			resultData.statusInHeading = true
@@ -1007,6 +1014,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		resultData.ToolInput = tc.Input
 		resultData.Interactive = params.expandHints()
 		resultData.Width = params.Width
+		resultData.ImagePreview = params.ImagePreview
 		resultData.BashPreviewLines = params.BashPreviewLines
 		resultData.AgentPreviewLines = params.AgentPreviewLines
 		resultData.Nested = true

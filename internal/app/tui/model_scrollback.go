@@ -288,7 +288,16 @@ func (m *model) commitAllMessages() []tea.Cmd {
 	return m.renderAndCommit(false)
 }
 
+func (m *model) prepareInlineImages() []tea.Cmd {
+	if !m.termImages.Enabled() || m.env.Width <= 0 {
+		return nil
+	}
+	start := max(0, min(m.conv.CommittedCount, len(m.conv.Messages)))
+	return m.termImages.PrepareMessages(m.conv.Messages[start:], m.env.Width)
+}
+
 func (m *model) renderAndCommit(checkReady bool) []tea.Cmd {
+	imgCmds := m.prepareInlineImages()
 	params := m.messageRenderParams()
 	// Once sized, queueScrollbackPrint measures the retained rows itself.
 	preCommitRows := 0
@@ -299,12 +308,19 @@ func (m *model) renderAndCommit(checkReady bool) []tea.Cmd {
 	parts := m.conv.CommitRows(params, checkReady)
 
 	if len(parts) == 0 {
-		return nil
+		return imgCmds
 	}
 	if banner := m.takeWelcomeBanner(); banner != "" {
 		parts = append([]string{banner}, parts...)
 	}
-	return []tea.Cmd{m.queueScrollbackPrint(strings.Join(parts, "\n"), preCommitRows)}
+	printCmd := m.queueScrollbackPrint(strings.Join(parts, "\n"), preCommitRows)
+	if len(imgCmds) == 0 {
+		return []tea.Cmd{printCmd}
+	}
+	if printCmd == nil {
+		return imgCmds
+	}
+	return []tea.Cmd{tea.Sequence(append(imgCmds, printCmd)...)}
 }
 
 // Keep the latest settled rows visible; only overflow enters immutable history.

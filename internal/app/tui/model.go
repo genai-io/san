@@ -111,6 +111,10 @@ type model struct {
 	// value-receiver copies of the model.
 	pendingDecisions *sync.Map // tool call ID → core.JudgeDecision
 
+	// termImages transmits and caches Kitty Unicode placeholder previews for
+	// tool-result images (nil when unsupported). Pointer so value copies share it.
+	termImages *termImageCache
+
 	// autopilot holds the live autopilot snapshot (judge + resolved config),
 	// hot-swapped when the /autopilot panel saves so model/prompt/steer changes
 	// take effect without an agent restart. m.env.AutoPilot is UI-goroutine-owned
