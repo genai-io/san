@@ -332,7 +332,8 @@ func (c SlashCommandController) executeSkillSlashCommand(sk *skill.Skill, args s
 
 func (c SlashCommandController) executeCustomCommand(pc *command.CustomCommand, args string) string {
 	if instructions := pc.Instructions(); instructions != "" {
-		c.env.Input.Skill.SetPending(pc.FullName(), command.WrapInvocation(pc.FullName(), instructions))
+		expanded := command.ExpandTemplate(instructions, args)
+		c.env.Input.Skill.SetPending(pc.FullName(), command.WrapInvocation(pc.FullName(), expanded))
 	}
 	if c.env.Plugin != nil {
 		c.env.Input.Skill.PendingPluginRoot = plugin.FindPluginRootForPath(pc.FilePath)
