@@ -1,0 +1,180 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/sdk-go/pkg/ai"
+)
+
+type exportPage struct {
+	SessionID string
+	Title     string
+	Provider  string
+	Model     string
+	CWD       string
+	Messages  []exportMessage
+}
+
+type exportMessage struct {
+	Role   string
+	Blocks []exportBlock
+}
+
+type exportBlock struct {
+	Kind    string // text, thinking, tool_call, tool_result
+	Name    string
+	Text    string
+	IsError bool
+}
+
+var exportTmpl = template.Must(template.New("export").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}} — San Session</title>
+<style>
+:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--err:#ef4444}
+@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--err:#dc2626}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
+main{max-width:900px;margin:0 auto;padding:24px 16px 64px}
+header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
+header h1{margin:0 0 6px;font-size:18px}
+.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px}
+.msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.msg.user{border-left:3px solid var(--user)}
+.role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
+pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.err{color:var(--err)}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>{{.Title}}</h1>
+<div class="meta">
+<span>Session: {{.SessionID}}</span>
+{{if .Provider}}<span>Provider: {{.Provider}}</span>{{end}}
+{{if .Model}}<span>Model: {{.Model}}</span>{{end}}
+{{if .CWD}}<span>CWD: {{.CWD}}</span>{{end}}
+<span>Messages: {{len .Messages}}</span>
+</div>
+</header>
+{{range .Messages}}
+<section class="msg {{.Role}}">
+<div class="role">{{.Role}}</div>
+{{range .Blocks}}
+{{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
+{{if eq .Kind "thinking"}}<details><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_call"}}<details><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>
+`))
+
+// ExportSession writes a session from cwd's project store as a standalone HTML
+// file and returns the output path. Empty sessionID exports the latest session;
+// empty outPath writes san-session-<id>.html in cwd.
+func ExportSession(ctx context.Context, cwd, sessionID, outPath string) (written string, err error) {
+	store, err := session.OpenStore(ctx, cwd)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+
+	if sessionID == "" {
+		page, err := store.List(ctx, session.ListQuery{Limit: 1, WithMessages: true})
+		if err != nil {
+			return "", err
+		}
+		if len(page.Items) == 0 {
+			return "", fmt.Errorf("no sessions found for %s", cwd)
+		}
+		sessionID = page.Items[0].SessionID
+	}
+	if outPath == "" {
+		outPath = filepath.Join(cwd, fmt.Sprintf("san-session-%s.html", sessionID))
+	}
+	var buf bytes.Buffer
+	if err := ExportHTML(ctx, store, sessionID, &buf); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(outPath, buf.Bytes(), 0o600); err != nil {
+		return "", err
+	}
+	return outPath, nil
+}
+
+// ExportHTML renders sessionID from store as a standalone HTML document.
+func ExportHTML(ctx context.Context, store *session.Store, sessionID string, w io.Writer) error {
+	proj, err := store.Read(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	cfg := proj.Config()
+	page := exportPage{
+		SessionID: proj.SessionID(),
+		Title:     proj.SessionID(),
+		CWD:       proj.ExecutionCWD(),
+	}
+	if cfg.Provider != nil {
+		page.Provider = *cfg.Provider
+	}
+	if cfg.Model != nil {
+		page.Model = *cfg.Model
+	}
+	if st := proj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
+		page.Title = strings.TrimSpace(*st.Title)
+	}
+	for _, m := range proj.Messages() {
+		em := exportMessage{Role: string(m.Role)}
+		for _, b := range m.Content {
+			switch b.Type {
+			case ai.BlockText:
+				text := b.Text
+				if m.Role == ai.RoleUser {
+					text = strings.TrimSpace(core.StripSystemReminders(text))
+				}
+				if text != "" {
+					em.Blocks = append(em.Blocks, exportBlock{Kind: "text", Text: text})
+				}
+			case ai.BlockThinking:
+				if strings.TrimSpace(b.Text) != "" {
+					em.Blocks = append(em.Blocks, exportBlock{Kind: "thinking", Text: b.Text})
+				}
+			case ai.BlockToolCall:
+				if b.ToolCall != nil {
+					em.Blocks = append(em.Blocks, exportBlock{Kind: "tool_call", Name: b.ToolCall.Name, Text: b.ToolCall.Input})
+				}
+			case ai.BlockToolResult:
+				if b.ToolResult != nil {
+					em.Blocks = append(em.Blocks, exportBlock{
+						Kind:    "tool_result",
+						Text:    b.ToolResult.Content.Text(),
+						IsError: b.ToolResult.IsError,
+					})
+				}
+			}
+		}
+		if len(em.Blocks) > 0 {
+			page.Messages = append(page.Messages, em)
+		}
+	}
+	return exportTmpl.Execute(w, page)
+}

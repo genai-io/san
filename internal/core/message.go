@@ -436,6 +436,9 @@ const (
 //
 // Reminders (skills, memory, one-time notices) re-emit fresh after compaction,
 // so the summary should capture only real conversation turns.
+// StripSystemReminders removes trailing <system-reminder> blocks from content.
+func StripSystemReminders(content string) string { return stripSystemReminders(content) }
+
 func stripSystemReminders(content string) string {
 	for {
 		trimmed := strings.TrimRight(content, " \t\r\n")
