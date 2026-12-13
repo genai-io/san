@@ -90,7 +90,7 @@ func (t updateTools) proposal(calls []ai.ToolCall, dir string, notes []noteRevis
 	case name == tool.ToolWrite && t.write:
 		p.Action, maxCalls, fields = actionRemember, 1, []string{"content"}
 	case name == tool.ToolEdit && t.edit:
-		p.Action, maxCalls, fields = actionUpdate, 1, []string{"old_string", "new_string", "replace_all"}
+		p.Action, maxCalls, fields = actionUpdate, 1, []string{"edits"}
 	default:
 		return proposal{}, errInvalidProposal
 	}
@@ -135,9 +135,24 @@ func (t updateTools) proposal(calls []ai.ToolCall, dir string, notes []noteRevis
 			}
 			p.File, p.Params = file, append(p.Params, args)
 		case actionUpdate:
-			if all, present := args["replace_all"]; present {
-				if enabled, ok := all.(bool); !ok || (indexEdit && enabled) {
+			rawEdits, ok := args["edits"].([]any)
+			if !ok || len(rawEdits) == 0 {
+				return proposal{}, errInvalidProposal
+			}
+			for _, item := range rawEdits {
+				entry, ok := item.(map[string]any)
+				if !ok {
 					return proposal{}, errInvalidProposal
+				}
+				for field := range entry {
+					if field != "old_string" && field != "new_string" && field != "replace_all" {
+						return proposal{}, errInvalidProposal
+					}
+				}
+				if all, present := entry["replace_all"]; present {
+					if enabled, ok := all.(bool); !ok || (indexEdit && enabled) {
+						return proposal{}, errInvalidProposal
+					}
 				}
 			}
 			p.File, p.Params = file, append(p.Params, args)
@@ -284,23 +299,38 @@ func (f *updateFiles) change(ctx context.Context, p *proposal) error {
 
 // Bound expansion before the shared Edit tool builds the replacement and diff.
 func checkEditSize(path string, args map[string]any, limit int) error {
-	replacement, _ := args["new_string"].(string)
-	if len(replacement) > limit {
-		return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
-	}
-	all, _ := args["replace_all"].(bool)
-	old, _ := args["old_string"].(string)
-	if !all || old == "" || len(replacement) <= len(old) {
-		return nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	old = strings.ReplaceAll(old, "\r\n", "\n")
-	if max(1, strings.Count(text, old))*len(replacement) > 2*limit {
-		return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
+	rawEdits, _ := args["edits"].([]any)
+	var text string
+	loaded := false
+	totalExpanded := 0
+	for _, item := range rawEdits {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		replacement, _ := entry["new_string"].(string)
+		if len(replacement) > limit {
+			return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
+		}
+		expanded := len(replacement)
+		all, _ := entry["replace_all"].(bool)
+		old, _ := entry["old_string"].(string)
+		if all && old != "" && len(replacement) > len(old) {
+			if !loaded {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				text = strings.ReplaceAll(string(data), "\r\n", "\n")
+				loaded = true
+			}
+			old = strings.ReplaceAll(old, "\r\n", "\n")
+			expanded = max(1, strings.Count(text, old)) * len(replacement)
+		}
+		totalExpanded += expanded
+		if totalExpanded > 2*limit {
+			return fmt.Errorf("memory note would exceed size limit: %w", errInvalidProposal)
+		}
 	}
 	return nil
 }
