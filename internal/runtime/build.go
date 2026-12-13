@@ -196,6 +196,23 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		cwdFunc = func() string { return cwd }
 	}
 
+	var providerName, transcriptPath string
+	if p.Provider != nil {
+		providerName = p.Provider.Name()
+	}
+	if p.Recording != nil {
+		transcriptPath = p.Recording.Path()
+	}
+	configDir, skillsDir := setting.UserEnvDirs()
+	runtimeMeta := setting.RuntimeEnvMeta{
+		SessionID:      p.SessionID,
+		Provider:       providerName,
+		Model:          p.ModelID,
+		TranscriptPath: transcriptPath,
+		ConfigDir:      configDir,
+		SkillsDir:      skillsDir,
+	}
+
 	schemas := p.Schemas()
 	var adaptOpts []tool.AdaptOption
 	toolContext := func(ctx context.Context) context.Context {
@@ -216,6 +233,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			}
 			ctx = fs.WithShellEnvProvider(ctx, plugin.PluginEnv)
 		}
+		meta := runtimeMeta
+		meta.ProjectDir = cwdFunc()
+		ctx = fs.AppendShellEnv(ctx, setting.RuntimeEnv(meta)...)
 		if p.Skills != nil {
 			ctx = skill.WithRegistry(ctx, p.Skills)
 		}

@@ -164,6 +164,10 @@ func (m *model) buildAgentParams() (agentruntime.BuildParams, error) {
 
 	params.Provider = m.env.LLMProvider
 	params.Recording = rec
+	params.Plugins = m.features.Plugin
+	if m.features.Agent != nil {
+		params.PluginRoot = m.features.Agent.PluginRoot
+	}
 	params.ModelID = m.env.GetModelID()
 	params.MaxTokens = m.sessionMaxOutput()
 	params.ThinkingEffort = m.env.EffectiveThinkingEffort()

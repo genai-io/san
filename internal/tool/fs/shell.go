@@ -579,6 +579,28 @@ func WithShellEnvProvider(ctx context.Context, fn func(context.Context) []string
 	return context.WithValue(ctx, shellEnvKey{}, fn)
 }
 
+// AppendShellEnv adds session-owned environment entries on top of any scoped
+// provider already attached to ctx without falling back to the global provider.
+func AppendShellEnv(ctx context.Context, extra ...string) context.Context {
+	if len(extra) == 0 {
+		return ctx
+	}
+	copied := append([]string(nil), extra...)
+	prev := ctx.Value(shellEnvKey{})
+	return WithShellEnvProvider(ctx, func(callCtx context.Context) []string {
+		var out []string
+		switch scoped := prev.(type) {
+		case []string:
+			out = append(out, scoped...)
+		case func(context.Context) []string:
+			if scoped != nil {
+				out = append(out, scoped(callCtx)...)
+			}
+		}
+		return append(out, copied...)
+	})
+}
+
 func shellEnv(ctx context.Context) []string {
 	env := os.Environ()
 	// Nudge common tools onto their non-interactive path so they fail fast
