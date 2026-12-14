@@ -770,3 +770,31 @@ func TestModelPickerDataSwitchModelAndCompositeRepair(t *testing.T) {
 		t.Fatalf("expected fallback provider to pair with its own model, got %+v", h.currentModel)
 	}
 }
+
+func TestComposerAndUserMessageNormalizeCRPaste(t *testing.T) {
+	h, ht := newTestHost(t, 140, 24)
+
+	// Simulate a macOS terminal bracketed paste containing standalone CR (\r) + CJK.
+	h.Engine().DispatchEvent(term.PasteEvent{
+		Text: "请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true），问我想重点测试哪些交互",
+	})
+	h.Engine().RenderNow()
+
+	if got := h.Layout().Composer.Text(); strings.ContainsRune(got, '\r') {
+		t.Fatalf("composer retained literal CR: %q", got)
+	}
+	composerScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(composerScreen, "请调用 AskUserQuestion") || !strings.Contains(composerScreen, "题为多选（multiSelect: true）") {
+		t.Fatalf("CR paste corrupted composer rendering:\n%s", composerScreen)
+	}
+
+	// Even if a UserMessage receives raw CR content directly (e.g. from CLI args or history),
+	// it must render cleanly on separate lines without overwriting column 0.
+	h.Layout().Document.Add(chat.NewUserMessage("请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true）"))
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	docScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(docScreen, "请调用 AskUserQuestion") || !strings.Contains(docScreen, "题为多选（multiSelect: true）") {
+		t.Fatalf("CR content corrupted UserMessage rendering:\n%s", docScreen)
+	}
+}

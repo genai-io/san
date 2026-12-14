@@ -35,11 +35,12 @@ type Composer struct {
 
 func NewComposer(opts ComposerOptions) *Composer {
 	ed := widget.NewEditor(widget.EditorOptions{
-		Prompt:      userPromptGlyph,
-		Placeholder: opts.Placeholder,
-		OnSubmit:    opts.OnSubmit,
-		OnChange:    opts.OnChange,
-		Completer:   opts.Completer,
+		Prompt:          userPromptGlyph,
+		Placeholder:     opts.Placeholder,
+		MaxVisibleLines: 8,
+		OnSubmit:        opts.OnSubmit,
+		OnChange:        opts.OnChange,
+		Completer:       opts.Completer,
 	})
 	return &Composer{
 		editor:            ed,

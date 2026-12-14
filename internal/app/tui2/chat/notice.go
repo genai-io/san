@@ -48,7 +48,7 @@ func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 		innerW := max(1, cols-2-prefixW)
 		contPad := "  " + strings.Repeat(" ", prefixW)
 
-		rawLines := strings.Split(strings.ReplaceAll(n.text, "\r\n", "\n"), "\n")
+		rawLines := strings.Split(normalizeNewlines(n.text), "\n")
 		out := make([]string, 0, len(rawLines)+1)
 		first := true
 		for _, raw := range rawLines {

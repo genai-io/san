@@ -14,6 +14,13 @@ import (
 
 const userPromptGlyph = "❭ "
 
+func normalizeNewlines(s string) string {
+	if !strings.ContainsRune(s, '\r') {
+		return s
+	}
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+}
+
 // UserMessage renders a submitted user prompt with OSC 133;A PromptStartMarker
 // so fullscreen prompt navigation can jump directly between turns.
 type UserMessage struct {
@@ -56,7 +63,7 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		gutter := strings.Repeat(" ", promptW)
 		innerW := max(1, cols-promptW)
 
-		rawLines := strings.Split(strings.ReplaceAll(u.content, "\r\n", "\n"), "\n")
+		rawLines := strings.Split(normalizeNewlines(u.content), "\n")
 		var out []string
 		for i, raw := range rawLines {
 			wrapped := ansi.Wrap(th.Fg(th.Text, raw), innerW)
