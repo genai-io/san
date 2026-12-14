@@ -32,6 +32,7 @@ type SummarizeBranchRequest struct {
 	Ctx         context.Context
 	Owner       *session.Session
 	Client      *llm.Client
+	Completion  *session.Completion
 	Target      uint64
 	From        uint64
 	Focus       string
@@ -65,11 +66,15 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 	}
 	abandoned := tree.Abandoned(from, r.Target)
 	msgs, prevRead, prevMod := abandonedBranchMessages(abandoned)
+	comp := r.Completion
+	if comp == nil {
+		comp = r.Owner.Completion(session.PurposeBranchSummary)
+	}
 	if len(msgs) == 0 {
 		if err := r.Owner.SwitchBranch(r.Ctx, r.Target); err != nil {
-			return SummarizeBranchResult{}, err
+			return SummarizeBranchResult{}, errors.Join(err, comp.Close())
 		}
-		return SummarizeBranchResult{Projection: r.Owner.Snapshot()}, nil
+		return SummarizeBranchResult{Projection: r.Owner.Snapshot()}, comp.Close()
 	}
 
 	budget := r.TokenBudget
@@ -79,7 +84,6 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 	input := core.PrepareBranchSummary(msgs, prevRead, prevMod, budget)
 	promptText := core.BuildBranchSummaryText(input, r.Focus)
 
-	comp := r.Owner.Completion(session.PurposeBranchSummary)
 	response, err := r.Client.CompleteUncached(
 		r.Ctx,
 		core.BranchSummaryPrompt,
@@ -126,11 +130,25 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 }
 
 func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevRead, prevMod []string) {
-	// Honor latest context.edit within the abandoned span.
+	// Pass 1: honor latest context.edit, deduplicate queued+consumed inputs,
+	// and find the latest compaction boundary within the abandoned span.
 	edits := map[string]session.ContextEditPayload{}
-	for _, e := range events {
-		if edit, ok := e.Payload.(*session.ContextEditPayload); ok {
-			edits[edit.MessageID] = *edit
+	consumed := map[string]bool{}
+	latestCompactIdx := -1
+	var latestCompactThrough uint64
+	for i, e := range events {
+		switch p := e.Payload.(type) {
+		case *session.ContextEditPayload:
+			edits[p.MessageID] = *p
+		case *session.MessageAppendPayload:
+			if !p.Accepted {
+				for _, m := range p.Messages {
+					consumed[m.ID] = true
+				}
+			}
+		case *session.ContextCompactPayload:
+			latestCompactIdx = i
+			latestCompactThrough = p.Through
 		}
 	}
 	applyEdit := func(m ai.Message) (ai.Message, bool) {
@@ -144,10 +162,16 @@ func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevR
 		m.Content = edit.Content.Value.Clone()
 		return m, true
 	}
-	for _, e := range events {
+	for i, e := range events {
 		switch p := e.Payload.(type) {
 		case *session.MessageAppendPayload:
+			if !p.Accepted && latestCompactIdx >= 0 && e.Seq <= latestCompactThrough {
+				continue
+			}
 			for _, m := range p.Messages {
+				if p.Accepted && consumed[m.ID] {
+					continue
+				}
 				if out, keep := applyEdit(m); keep {
 					msgs = append(msgs, out)
 				}
@@ -157,6 +181,9 @@ func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevR
 				prevRead = append(prevRead, p.Details.ReadFiles...)
 				prevMod = append(prevMod, p.Details.ModifiedFiles...)
 			}
+			if i < latestCompactIdx {
+				continue
+			}
 			if out, keep := applyEdit(p.Summary); keep {
 				msgs = append(msgs, out)
 			}
@@ -164,6 +191,9 @@ func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevR
 			if p.Details != nil {
 				prevRead = append(prevRead, p.Details.ReadFiles...)
 				prevMod = append(prevMod, p.Details.ModifiedFiles...)
+			}
+			if latestCompactIdx >= 0 && e.Seq <= latestCompactThrough {
+				continue
 			}
 			if out, keep := applyEdit(p.Summary); keep {
 				msgs = append(msgs, out)

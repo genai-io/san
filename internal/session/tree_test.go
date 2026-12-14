@@ -398,3 +398,113 @@ func TestExportJSONLAndHTML(t *testing.T) {
 		t.Fatalf("unexpected HTML export:\n%s", html)
 	}
 }
+
+func TestAppendInvalidSelfParentDoesNotHang(t *testing.T) {
+	ctx := context.Background()
+	store := OpenMemoryStore("mem-proj", "/mem", "/mem")
+	defer store.Close()
+
+	s, err := store.Create(ctx, CreateOptions{ID: "cycle-guard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Next seq is 2; passing Parent: 2 followed by inference.finish exercises
+	// onCurBranch before ApplyEventBatch validation runs.
+	err = s.Append(ctx,
+		Event{Parent: 2, Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "bad")}}},
+		Event{Source: &EventRef{Seq: 1}, Payload: InferenceFinishPayload{Outcome: OutcomeSuccess}},
+	)
+	if err == nil {
+		t.Fatal("expected validation error for self-parent event")
+	}
+}
+
+func TestContextEditPreservesToolCallPairing(t *testing.T) {
+	ctx := context.Background()
+	store := OpenMemoryStore("mem-proj", "/mem", "/mem")
+	defer store.Close()
+
+	s, err := store.Create(ctx, CreateOptions{ID: "tool-pair-edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// seq 2: user prompt
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "run tool")}}}); err != nil {
+		t.Fatal(err)
+	}
+	inf, err := s.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "turn-1",
+		Provider: "test",
+		Model:    ai.Model{ID: "m1"},
+		Request:  &ai.Request{Messages: []ai.Message{eventText("u1", ai.RoleUser, "run tool")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callMsg := ai.Message{
+		ID:   "a1",
+		Role: ai.RoleAssistant,
+		Content: ai.Content{
+			ai.TextBlock("calling tool"),
+			ai.ToolCallBlock(ai.ToolCall{ID: "call-1", Name: "Read", Input: `{"path":"a.go"}`}),
+		},
+	}
+	if err := inf.Finish(ctx, &ai.Response{Content: callMsg.Content, StopReason: ai.StopToolUse}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{callMsg}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	callSnap := s.Snapshot()
+	callSeq := callSnap.MessageSeq("a1")
+	resultMsg := ai.Message{
+		ID:   "tr1",
+		Role: ai.RoleUser,
+		Content: ai.Content{
+			ai.ToolResultBlock(ai.ToolResult{ToolCallID: "call-1", ToolName: "Read", Content: ai.TextContent("body")}),
+		},
+	}
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{resultMsg}}}); err != nil {
+		t.Fatal(err)
+	}
+	resultSnap := s.Snapshot()
+	resultSeq := resultSnap.MessageSeq("tr1")
+
+	// Omitting the assistant message while its tool_result is active must fail.
+	if err := s.EditContext(ctx, ContextEditPayload{
+		Target:    callSeq,
+		MessageID: "a1",
+		Content:   ClearField[ai.Content](),
+		Reason:    "bad-omit",
+	}); err == nil {
+		t.Fatal("expected error when omitting assistant message with active tool_result")
+	}
+	// Omitting the tool_result while its tool_call is active must also fail.
+	if err := s.EditContext(ctx, ContextEditPayload{
+		Target:    resultSeq,
+		MessageID: "tr1",
+		Content:   ClearField[ai.Content](),
+		Reason:    "bad-omit-result",
+	}); err == nil {
+		t.Fatal("expected error when omitting tool_result with active tool_call")
+	}
+	// Editing text while preserving the tool_result block is allowed.
+	if err := s.EditContext(ctx, ContextEditPayload{
+		Target:    resultSeq,
+		MessageID: "tr1",
+		Content: SetField(ai.Content{
+			ai.ToolResultBlock(ai.ToolResult{ToolCallID: "call-1", ToolName: "Read", Content: ai.TextContent("trimmed")}),
+		}),
+		Reason: "trim-result",
+	}); err != nil {
+		t.Fatalf("editing tool_result body while keeping pairing should succeed: %v", err)
+	}
+	snap := s.Snapshot()
+	if snap.BranchCount() != s.Tree().BranchCount() {
+		t.Fatalf("BranchCount mismatch: proj=%d tree=%d", snap.BranchCount(), s.Tree().BranchCount())
+	}
+}

@@ -157,10 +157,6 @@ type InferenceConfig struct {
 type CompactionConfig struct {
 	Budget    func() int // prompt token limit; nil or zero disables preflight compaction
 	Summarize func(context.Context, []Message) (Compaction, error)
-	// OmitMessage persists a non-destructive context omission (context.edit
-	// with ClearField) for a failed or truncated assistant attempt before
-	// recovery compaction and retry. Nil disables omission recording.
-	OmitMessage func(ctx context.Context, messageID, reason string) error
 }
 
 // Config builds an agent. Inference.ResolveClient, System and Tools are required.

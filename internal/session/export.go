@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
-	"time"
 
 	"github.com/genai-io/san/internal/core"
 )
@@ -57,8 +56,7 @@ func (s *Store) Export(ctx context.Context, id string, opts ExportOptions) ([]by
 				return nil, err
 			}
 		}
-		rows := s.ChatRows(target)
-		return exportHTML(target, attrs, rows)
+		return exportHTML(target, attrs, s.ChatRows(target))
 	default:
 		return nil, fmt.Errorf("unsupported export format %q", format)
 	}
@@ -90,111 +88,162 @@ func exportJSONL(proj Projection, opts ExportOptions) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-type exportHTMLData struct {
-	Title     string
+type htmlDoc struct {
 	SessionID string
+	Title     string
+	Provider  string
 	Model     string
+	CWD       string
 	Head      uint64
 	Branches  int
-	Exported  string
-	Rows      []exportHTMLRow
+	Messages  []htmlMessage
 }
 
-type exportHTMLRow struct {
-	Role     string
-	Text     string
-	Thinking string
-	Tools    []string
+type htmlMessage struct {
+	Role   string // user, assistant, tool, notice
+	Blocks []htmlBlock
 }
 
-var exportHTMLTmpl = template.Must(template.New("session-export").Parse(`<!DOCTYPE html>
+type htmlBlock struct {
+	Kind    string // text, thinking, tool_call, tool_result
+	Name    string
+	Text    string
+	IsError bool
+}
+
+var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}} — San Session</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1.25rem; color: #1c1e21; line-height: 1.55; }
-  header { border-bottom: 1px solid #d0d7de; padding-bottom: 1rem; margin-bottom: 1.5rem; }
-  .meta { color: #57606a; font-size: 0.9rem; }
-  .row { margin: 1rem 0; padding: 0.85rem 1rem; border-radius: 8px; border: 1px solid #e1e4e8; }
-  .row.user { background: #f6f8fa; }
-  .row.assistant { background: #ffffff; }
-  .row.notice { background: #fff8c5; border-color: #eed888; }
-  .role { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; color: #57606a; margin-bottom: 0.35rem; }
-  pre { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; margin: 0.35rem 0 0; }
-  details { margin-top: 0.5rem; }
-  summary { cursor: pointer; color: #57606a; font-size: 0.85rem; }
+:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--err:#ef4444}
+@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--err:#dc2626}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
+main{max-width:900px;margin:0 auto;padding:24px 16px 64px}
+header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
+header h1{margin:0 0 6px;font-size:18px}
+.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px}
+.msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.msg.user{border-left:3px solid var(--user)}
+.msg.notice{border-style:dashed;color:var(--muted)}
+.role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
+pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.err{color:var(--err)}
 </style>
 </head>
 <body>
+<main>
 <header>
-  <h1>{{.Title}}</h1>
-  <div class="meta">Session {{.SessionID}} · Model {{.Model}} · Head #{{.Head}} ({{.Branches}} branch(es)) · Exported {{.Exported}}</div>
-</header>
-{{range .Rows}}
-<div class="row {{.Role}}">
-  <div class="role">{{.Role}}</div>
-  {{if .Thinking}}<details><summary>Thinking</summary><pre>{{.Thinking}}</pre></details>{{end}}
-  {{if .Text}}<pre>{{.Text}}</pre>{{end}}
-  {{range .Tools}}<details><summary>Tool</summary><pre>{{.}}</pre></details>{{end}}
+<h1>{{.Title}}</h1>
+<div class="meta">
+<span>Session: {{.SessionID}}</span>
+{{if .Provider}}<span>Provider: {{.Provider}}</span>{{end}}
+{{if .Model}}<span>Model: {{.Model}}</span>{{end}}
+{{if .CWD}}<span>CWD: {{.CWD}}</span>{{end}}
+{{if .Head}}<span>Head: #{{.Head}}</span>{{end}}
+{{if gt .Branches 1}}<span>Branches: {{.Branches}}</span>{{end}}
+<span>Messages: {{len .Messages}}</span>
 </div>
+</header>
+{{range .Messages}}
+<section class="msg {{.Role}}">
+<div class="role">{{.Role}}</div>
+{{range .Blocks}}
+{{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
+{{if eq .Kind "thinking"}}<details><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_call"}}<details><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
+</section>
+{{end}}
+</main>
 </body>
 </html>
 `))
 
 func exportHTML(proj Projection, attrs Attrs, rows []core.ChatMessage) ([]byte, error) {
-	title := attrs.Title
-	if title == "" {
-		if st := proj.State(); st.Title != nil && *st.Title != "" {
-			title = *st.Title
-		} else if prompt := proj.FirstUserPrompt(); prompt != "" {
-			title = prompt
-		} else {
-			title = proj.SessionID()
-		}
+	cfg := proj.Config()
+	doc := htmlDoc{
+		SessionID: proj.SessionID(),
+		Title:     proj.SessionID(),
+		CWD:       proj.ExecutionCWD(),
+		Head:      proj.Head(),
+		Branches:  proj.BranchCount(),
 	}
-	model := "unknown"
-	if cfg := proj.Config(); cfg.Model != nil && *cfg.Model != "" {
-		model = *cfg.Model
+	if cfg.Provider != nil {
+		doc.Provider = *cfg.Provider
 	}
-	tree := proj.Tree()
-	outRows := make([]exportHTMLRow, 0, len(rows))
-	for _, r := range rows {
-		role := "assistant"
-		switch r.Role {
-		case core.ChatUser:
-			role = "user"
-		case core.ChatNotice:
-			role = "notice"
+	if cfg.Model != nil {
+		doc.Model = *cfg.Model
+	}
+	if title := strings.TrimSpace(attrs.Title); title != "" {
+		doc.Title = title
+	} else if st := proj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
+		doc.Title = strings.TrimSpace(*st.Title)
+	}
+	for _, row := range rows {
+		if msg := toHTMLMessage(row); len(msg.Blocks) > 0 {
+			doc.Messages = append(doc.Messages, msg)
 		}
-		text := r.DisplayContent
-		if text == "" {
-			text = r.Content
-		}
-		var tools []string
-		for _, tc := range r.ToolCalls {
-			tools = append(tools, fmt.Sprintf("%s(%s)", tc.Name, strings.TrimSpace(tc.Input)))
-		}
-		if r.ToolResult != nil {
-			tools = append(tools, fmt.Sprintf("result[%s]: %s", r.ToolResult.ToolCallID, r.ToolResult.Content.Text()))
-		}
-		outRows = append(outRows, exportHTMLRow{
-			Role:     role,
-			Text:     text,
-			Thinking: r.Thinking,
-			Tools:    tools,
-		})
 	}
 	var buf bytes.Buffer
-	err := exportHTMLTmpl.Execute(&buf, exportHTMLData{
-		Title:     title,
-		SessionID: proj.SessionID(),
-		Model:     model,
-		Head:      proj.Head(),
-		Branches:  tree.BranchCount(),
-		Exported:  time.Now().UTC().Format(time.RFC3339),
-		Rows:      outRows,
-	})
-	return buf.Bytes(), err
+	if err := htmlTemplate.Execute(&buf, doc); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func toHTMLMessage(row core.ChatMessage) htmlMessage {
+	if row.ToolResult != nil {
+		return htmlMessage{
+			Role: "tool",
+			Blocks: []htmlBlock{{
+				Kind:    "tool_result",
+				Name:    row.ToolResult.ToolName,
+				Text:    row.ToolResult.Content.Text(),
+				IsError: row.ToolResult.IsError,
+			}},
+		}
+	}
+	switch row.Role {
+	case core.ChatUser:
+		text := strings.TrimSpace(row.DisplayContent)
+		if text == "" {
+			text = strings.TrimSpace(row.Content)
+		}
+		if text == "" {
+			return htmlMessage{}
+		}
+		return htmlMessage{
+			Role:   "user",
+			Blocks: []htmlBlock{{Kind: "text", Text: text}},
+		}
+	case core.ChatAssistant:
+		msg := htmlMessage{Role: "assistant"}
+		if strings.TrimSpace(row.Thinking) != "" {
+			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "thinking", Text: row.Thinking})
+		}
+		if strings.TrimSpace(row.Content) != "" {
+			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "text", Text: row.Content})
+		}
+		for _, tc := range row.ToolCalls {
+			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
+		}
+		return msg
+	case core.ChatNotice:
+		text := strings.TrimSpace(row.Content)
+		if text == "" {
+			return htmlMessage{}
+		}
+		return htmlMessage{
+			Role:   "notice",
+			Blocks: []htmlBlock{{Kind: "text", Text: text}},
+		}
+	default:
+		return htmlMessage{}
+	}
 }

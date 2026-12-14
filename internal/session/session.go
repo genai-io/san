@@ -104,15 +104,20 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 			if c == 1 {
 				break
 			}
+			var next uint64
 			if c <= uint64(len(snapshot.data.Events)) {
-				c = snapshot.data.Events[c-1].Parent
-				continue
+				next = snapshot.data.Events[c-1].Parent
+			} else {
+				idx := int(c) - len(snapshot.data.Events) - 1
+				if idx < 0 || idx >= len(events) {
+					break
+				}
+				next = events[idx].Parent
 			}
-			idx := int(c) - len(snapshot.data.Events) - 1
-			if idx < 0 || idx >= len(events) {
+			if next >= c {
 				break
 			}
-			c = events[idx].Parent
+			c = next
 		}
 		return false
 	}
@@ -236,15 +241,7 @@ func (s *Session) Request(ctx context.Context, digest string) (StandaloneRequest
 		return StandaloneRequest{}, err
 	}
 	if s.store.isMemory() {
-		data, err := s.store.memory.getBlob(s.ID(), digest)
-		if err != nil {
-			return StandaloneRequest{}, err
-		}
-		var req StandaloneRequest
-		if err := strictEventJSON(data, &req); err != nil {
-			return StandaloneRequest{}, err
-		}
-		return req, nil
+		return s.store.memory.readRequest(s.ID(), digest)
 	}
 	return s.requests().Request(digest)
 }

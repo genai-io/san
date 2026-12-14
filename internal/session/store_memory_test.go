@@ -3,8 +3,10 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	sdksession "github.com/genai-io/sdk-go/pkg/session"
 )
@@ -68,5 +70,71 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 	reopenedSnap := reopened.Snapshot()
 	if got := reopenedSnap.ActiveMessages(); len(got) != 1 || got[0].Text() != "hi" {
 		t.Fatalf("reopened messages = %+v", got)
+	}
+
+	// Standalone InferenceRequest reconstruction works on both Session and Store.
+	inf, err := reopened.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeRecap,
+		Provider: "test",
+		Model:    ai.Model{ID: "m1"},
+		Request:  &ai.Request{System: "recap-sys", Messages: []ai.Message{eventText("r1", ai.RoleUser, "recap")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inf.Finish(ctx, &ai.Response{Content: ai.TextContent("ok"), StopReason: ai.StopEndTurn}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reopened.InferenceRequest(ctx, inf.Ref().Seq); err != nil || got.System != "recap-sys" {
+		t.Fatalf("Session.InferenceRequest = %+v, %v", got, err)
+	}
+	if got, err := store.InferenceRequest(ctx, "m1", inf.Ref().Seq); err != nil || got.System != "recap-sys" {
+		t.Fatalf("Store.InferenceRequest = %+v, %v", got, err)
+	}
+
+	// Attrs returns an isolated copy of Labels.
+	if err := store.SetAttrs(ctx, "m1", AttrsPatch{Labels: map[uint64]PatchField[string]{2: SetField("checkpoint")}}); err != nil {
+		t.Fatal(err)
+	}
+	attrsCopy, err := store.Attrs(ctx, "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrsCopy.Labels[2] = "mutated"
+	attrsFresh, err := store.Attrs(ctx, "m1")
+	if err != nil || attrsFresh.Labels[2] != "checkpoint" {
+		t.Fatalf("Attrs mutated internal map: %+v, %v", attrsFresh.Labels, err)
+	}
+
+	// PersistToolResult never touches disk on a memory store.
+	if err := store.PersistToolResult("m1", "call-1", "data"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PersistToolResult on memory store = %v, want os.ErrNotExist", err)
+	}
+
+	// Fork on memory store clears GroupHint and tombstones unfinished background todos.
+	bgItem := todo.Item{
+		ID:       "t1",
+		Subject:  "bg worker",
+		Status:   todo.StatusInProgress,
+		Metadata: map[string]any{"background_task_id": "bg-1"},
+	}
+	if err := reopened.Append(ctx, Event{Payload: SessionUpdatePayload{State: &StatePatch{
+		GroupHint: SetField(GroupHint{GroupID: "team", MemberID: "lead"}),
+		Todos:     SetField([]todo.Item{bgItem}),
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	forked, err := store.Fork(ctx, "m1", ForkOptions{ID: "m1-fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer forked.Close()
+	forkSnap := forked.Snapshot()
+	forkState := forkSnap.State()
+	if forkState.GroupHint != nil {
+		t.Fatalf("memory fork retained GroupHint: %+v", forkState.GroupHint)
+	}
+	if forkState.Todos == nil || len(*forkState.Todos) != 1 || (*forkState.Todos)[0].Status != todo.StatusDeleted {
+		t.Fatalf("memory fork did not tombstone background todo: %+v", forkState.Todos)
 	}
 }

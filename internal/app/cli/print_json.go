@@ -84,7 +84,7 @@ func (s *jsonEventStream) Err() error {
 	return s.err
 }
 
-func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.Message, out io.Writer) error {
+func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.Message, noSession bool, out io.Writer) error {
 	stream := newJSONEventStream(out)
 	prevOnEvent := params.OnEvent
 	params.OnEvent = func(ev core.Event) {
@@ -110,7 +110,7 @@ func runPrintJSON(ctx context.Context, params runtime.BuildParams, message core.
 			prevOnEvent(ev)
 		}
 	}
-	sessionID, res, err := runRecordedPrintSession(ctx, params, message, func(text string) {
+	sessionID, res, err := runPrint(ctx, params, message, noSession, func(text string) {
 		stream.emit(printJSONEvent{Type: "text_delta", Text: text})
 	})
 	if err != nil {

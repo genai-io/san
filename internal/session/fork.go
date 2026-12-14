@@ -37,7 +37,7 @@ func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint
 		return nil, err
 	}
 
-	prefix, forkSeq, remap, err := buildForkEvents(src.projection, srcID, atSeq, fullTree, now)
+	prefix, _, remap, err := buildForkEvents(src.projection, srcID, atSeq, fullTree, now)
 	if err != nil {
 		return nil, err
 	}
@@ -73,41 +73,45 @@ func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint
 				return err
 			}
 		}
-		state := opened.state.projection.State()
-		var patch StatePatch
-		if state.GroupHint != nil {
-			patch.GroupHint = ClearField[GroupHint]()
-		}
-		if state.Todos != nil {
-			for i := range *state.Todos {
-				item := &(*state.Todos)[i]
-				if todo.BackgroundTaskID(item) == "" || (item.Status != todo.StatusInProgress && item.Status != todo.StatusPending) {
-					continue
-				}
-				// The fork does not own the worker. Keep a tombstone so a new
-				// task cannot reuse the tracker ID from the copied history.
-				item.Status = todo.StatusDeleted
-				item.UpdatedAt, item.StatusChangedAt = now, now
-				patch.Todos = SetField(*state.Todos)
-			}
-		}
-		if patch.GroupHint.Present || patch.Todos.Present {
-			head := opened.state.projection.Head()
-			if forkSeq == 0 {
-				forkSeq = head
-			}
-			update := Event{
-				Seq:           uint64(len(prefix)) + 1,
-				Parent:        head,
-				Type:          EventSessionUpdate,
-				SchemaVersion: 1,
-				Time:          now.UnixMilli(),
-				Payload:       SessionUpdatePayload{State: &patch},
-			}
+		if update, ok := forkDetachEvent(opened.state.projection, uint64(len(prefix))+1, now); ok {
 			return commit("fork-state", []Event{update})
 		}
 		return nil
 	})
+}
+
+// forkDetachEvent builds the trailing session.update that clears live group
+// membership and tombstones unfinished background workers copied into a fork.
+func forkDetachEvent(proj *Projection, nextSeq uint64, now time.Time) (Event, bool) {
+	state := proj.State()
+	var patch StatePatch
+	if state.GroupHint != nil {
+		patch.GroupHint = ClearField[GroupHint]()
+	}
+	if state.Todos != nil {
+		for i := range *state.Todos {
+			item := &(*state.Todos)[i]
+			if todo.BackgroundTaskID(item) == "" || (item.Status != todo.StatusInProgress && item.Status != todo.StatusPending) {
+				continue
+			}
+			// The fork does not own the worker. Keep a tombstone so a new
+			// task cannot reuse the tracker ID from the copied history.
+			item.Status = todo.StatusDeleted
+			item.UpdatedAt, item.StatusChangedAt = now, now
+			patch.Todos = SetField(*state.Todos)
+		}
+	}
+	if !patch.GroupHint.Present && !patch.Todos.Present {
+		return Event{}, false
+	}
+	return Event{
+		Seq:           nextSeq,
+		Parent:        proj.Head(),
+		Type:          EventSessionUpdate,
+		SchemaVersion: 1,
+		Time:          now.UnixMilli(),
+		Payload:       SessionUpdatePayload{State: &patch},
+	}, true
 }
 
 func buildForkEvents(proj *Projection, srcID string, atSeq uint64, fullTree bool, now time.Time) ([]Event, uint64, map[uint64]uint64, error) {

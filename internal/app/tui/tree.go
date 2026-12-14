@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -42,7 +43,15 @@ type treePanel struct {
 	statusMsg     string
 }
 
+type pendingBranchSummary struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	owner      *session.Session
+	completion *session.Completion
+}
+
 type branchSummarizedMsg struct {
+	ctx        context.Context
 	owner      *session.Session
 	target     uint64
 	editorText string
@@ -347,7 +356,7 @@ func (p *treePanel) Render() string {
 
 	b.WriteString("\n")
 	switch {
-	case p.editing:
+	case p.editing && p.selected >= 0 && p.selected < len(p.rows):
 		b.WriteString(fmt.Sprintf("  Label #%d: %s▏  %s\n", p.rows[p.selected].seq, p.labelBuf, dimStyle.Render("(Enter save · empty clears · Esc cancel)")))
 	case p.searching:
 		b.WriteString(fmt.Sprintf("  Search: /%s▏  %s\n", p.searchBuf, dimStyle.Render("(Enter apply · Esc clear)")))
@@ -489,7 +498,7 @@ func describeTreeNode(e session.Event) (kind, preview string) {
 
 func (m *model) treeCommand(args string) (string, tea.Cmd, error) {
 	trimmed := strings.TrimSpace(args)
-	if strings.HasPrefix(trimmed, "label") {
+	if trimmed == "label" || strings.HasPrefix(trimmed, "label ") {
 		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "label"))
 		if rest == "" {
 			return "Usage: /tree label <name> | /tree label clear", nil, nil
@@ -512,7 +521,7 @@ func (m *model) treeCommand(args string) (string, tea.Cmd, error) {
 	if trimmed != "" {
 		return "Usage: /tree | /tree label <name|clear>", nil, nil
 	}
-	if m.conv.Stream.Active || m.pendingCompaction != nil {
+	if m.conv.Stream.Active || m.pendingCompaction != nil || m.pendingBranchSummary != nil {
 		return "Wait for the current turn to finish before navigating the session tree.", nil, nil
 	}
 	opened, err := m.openCurrentSession()
@@ -521,6 +530,22 @@ func (m *model) treeCommand(args string) (string, tea.Cmd, error) {
 	}
 	m.tree.open(m, opened.Tree())
 	return "", nil, nil
+}
+
+func (m *model) cancelBranchSummary() error {
+	p := m.pendingBranchSummary
+	if p == nil {
+		return nil
+	}
+	p.cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), agentStopTimeout)
+	defer cancel()
+	err := p.completion.DiscardAndWait(ctx)
+	m.pendingBranchSummary = nil
+	if err != nil {
+		return fmt.Errorf("join branch summary: %w", err)
+	}
+	return nil
 }
 
 func (m *model) setNodeLabel(seq uint64, label string) error {
@@ -538,7 +563,7 @@ func (m *model) setNodeLabel(seq uint64, label string) error {
 }
 
 func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
-	if m.conv.Stream.Active || m.pendingCompaction != nil {
+	if m.conv.Stream.Active || m.pendingCompaction != nil || m.pendingBranchSummary != nil {
 		m.conv.AddNotice("Wait for the current turn to finish before switching branches.")
 		return nil
 	}
@@ -558,17 +583,26 @@ func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
 		return nil
 	}
 	if summarize && len(tree.Abandoned(fromHead, target.Head)) > 0 && m.env.LLMProvider != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		comp := opened.Completion(session.PurposeBranchSummary)
+		m.pendingBranchSummary = &pendingBranchSummary{
+			ctx:        ctx,
+			cancel:     cancel,
+			owner:      opened,
+			completion: comp,
+		}
 		req := agentruntime.SummarizeBranchRequest{
-			Ctx:    context.Background(),
-			Owner:  opened,
-			Client: m.buildLLMClient(),
-			Target: target.Head,
-			From:   fromHead,
+			Ctx:        ctx,
+			Owner:      opened,
+			Client:     m.buildLLMClient(),
+			Completion: comp,
+			Target:     target.Head,
+			From:       fromHead,
 		}
 		m.conv.AddNotice("Summarizing abandoned branch…")
 		return func() tea.Msg {
 			res, err := req.Run()
-			return branchSummarizedMsg{owner: opened, target: target.Head, editorText: target.EditorText, result: res, err: err}
+			return branchSummarizedMsg{ctx: ctx, owner: opened, target: target.Head, editorText: target.EditorText, result: res, err: err}
 		}
 	}
 	if err := opened.SwitchBranch(context.Background(), target.Head); err != nil {
@@ -579,16 +613,25 @@ func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
 }
 
 func (m *model) handleBranchSummarized(msg branchSummarizedMsg) tea.Cmd {
-	if m.features.Session != msg.owner {
+	pending := m.pendingBranchSummary
+	if pending == nil || pending.ctx != msg.ctx || m.features.Session != msg.owner {
 		return nil
 	}
+	pending.cancel()
+	m.pendingBranchSummary = nil
 	if msg.err != nil {
-		m.conv.AddNotice("Branch summary failed: " + msg.err.Error())
-		return nil
+		if !errors.Is(msg.err, context.Canceled) {
+			m.conv.AddNotice("Branch summary failed: " + msg.err.Error())
+		}
+		return tea.Batch(append(m.CommitMessages(), m.sendNextQueuedInputIfIdle())...)
 	}
-	return m.applyBranchProjection(msg.result.Projection, msg.editorText)
+	cmd := m.applyBranchProjection(msg.result.Projection, msg.editorText)
+	return tea.Batch(cmd, m.sendNextQueuedInputIfIdle())
 }
 
+// applyBranchProjection reloads active messages, chat rows, reminders, and
+// tracker todos for the selected branch. The live model and working directory
+// intentionally remain as currently selected by the user.
 func (m *model) applyBranchProjection(proj session.Projection, editorText string) tea.Cmd {
 	active := proj.ActiveMessages()
 	if m.features.Agent != nil {
@@ -607,6 +650,7 @@ func (m *model) applyBranchProjection(proj session.Projection, editorText string
 			m.features.Tracker.Import(*st.Todos)
 		}
 	}
+	m.env.ResetContextDisplay()
 	if editorText != "" {
 		m.userInput.Textarea.SetValue(editorText)
 	}

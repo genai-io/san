@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -67,6 +68,13 @@ func (a Attrs) apply(p AttrsPatch) Attrs {
 		} else {
 			a.Labels = next
 		}
+	}
+	return a
+}
+
+func (a Attrs) clone() Attrs {
+	if len(a.Labels) > 0 {
+		a.Labels = maps.Clone(a.Labels)
 	}
 	return a
 }

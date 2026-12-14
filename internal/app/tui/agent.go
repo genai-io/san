@@ -426,6 +426,9 @@ func (m *model) ensureAgentRuntime() (tea.Cmd, error) {
 	if err := m.cancelManualCompaction(); err != nil {
 		return nil, err
 	}
+	if err := m.cancelBranchSummary(); err != nil {
+		return nil, err
+	}
 	projection := m.features.Session.Snapshot()
 	if len(projection.ActiveMessages())+len(projection.Instructions())+len(projection.Tools())+len(projection.Skills()) > 0 {
 		_, err = m.features.Agent.Resume(params)
@@ -573,6 +576,9 @@ func (m *model) StopAgentRuntime() error {
 	if err := m.cancelManualCompaction(); err != nil {
 		return err
 	}
+	if err := m.cancelBranchSummary(); err != nil {
+		return err
+	}
 	m.pendingStopHook = nil
 	ctx, cancel := context.WithTimeout(context.Background(), agentStopTimeout)
 	defer cancel()
@@ -590,6 +596,9 @@ func (m *model) ResetAgentRuntime() error {
 	m.cancelMemoryInput()
 	m.cancelAutopilot()
 	if err := m.cancelManualCompaction(); err != nil {
+		return err
+	}
+	if err := m.cancelBranchSummary(); err != nil {
 		return err
 	}
 	m.pendingStopHook = nil

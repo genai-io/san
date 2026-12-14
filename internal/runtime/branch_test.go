@@ -58,3 +58,48 @@ func TestAbandonedBranchMessagesHonorsContextUpdateAndCumulativeFiles(t *testing
 	}
 	_ = core.KeepRecentTokens
 }
+
+func TestAbandonedBranchMessagesDeduplicatesAcceptedAndCompacted(t *testing.T) {
+	ctx := context.Background()
+	store := session.OpenMemoryStore("proj", "/ws", "/ws")
+	defer store.Close()
+
+	s, err := store.Create(ctx, session.CreateOptions{ID: "rt-dedup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	uBase := ai.Message{ID: "u-base", Role: ai.RoleUser, Content: ai.TextContent("base")}
+	uOld := ai.Message{ID: "u-old", Role: ai.RoleUser, Content: ai.TextContent("old before compact")}
+	uQueued := ai.Message{ID: "u-q", Role: ai.RoleUser, Content: ai.TextContent("queued once")}
+	sum := ai.Message{ID: "sum-1", Role: ai.RoleUser, Content: ai.TextContent(core.FormatCompactSummary("compacted old"))}
+	if err := s.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{uBase}}}, // seq 2
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{uOld}}},  // seq 3
+		session.Event{Payload: session.ContextCompactPayload{
+			Summary: sum,
+			Through: 3,
+			Details: &session.CompactDetails{ReadFiles: []string{"old.go"}},
+		}}, // seq 4
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{uQueued}, Accepted: true}}, // seq 5
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(ctx, session.Event{
+		Source:  &session.EventRef{Seq: 5},
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{uQueued}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tree := s.Tree()
+	abandoned := tree.Abandoned(s.Head(), 2)
+	msgs, prevRead, _ := abandonedBranchMessages(abandoned)
+	if len(msgs) != 2 || msgs[0].ID != "sum-1" || msgs[1].ID != "u-q" {
+		t.Fatalf("abandoned messages = %+v, want [sum-1 u-q]", msgs)
+	}
+	if len(prevRead) != 1 || prevRead[0] != "old.go" {
+		t.Fatalf("prevRead = %v, want [old.go]", prevRead)
+	}
+}

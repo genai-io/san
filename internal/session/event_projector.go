@@ -95,6 +95,33 @@ func (p *Projection) State() EventState              { return cloneEventState(p.
 func (p *Projection) Skills() map[string]string      { return maps.Clone(p.data.Skills) }
 func (p *Projection) TotalUsage() ai.Usage           { return p.data.TotalUsage }
 
+// BranchCount returns the number of branch tips (leaf nodes) in the session
+// tree without cloning events.
+func (p *Projection) BranchCount() int {
+	if p == nil || len(p.data.Events) == 0 {
+		return 0
+	}
+	hasChild := make([]bool, len(p.data.Events)+1)
+	for _, e := range p.data.Events {
+		if e.Seq != 1 && e.Parent == 0 {
+			continue
+		}
+		if e.Parent > 0 && int(e.Parent) < len(hasChild) {
+			hasChild[e.Parent] = true
+		}
+	}
+	leaves := 0
+	for _, e := range p.data.Events {
+		if e.Seq != 1 && e.Parent == 0 {
+			continue
+		}
+		if !hasChild[e.Seq] {
+			leaves++
+		}
+	}
+	return leaves
+}
+
 // BranchEvents returns events strictly along the active branch (root -> Head).
 func (p *Projection) BranchEvents() []Event {
 	out := make([]Event, 0, len(p.data.BranchSeqs))

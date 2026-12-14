@@ -45,7 +45,6 @@ const lastPromptRunes = 200
 
 func overviewOf(sessionID string, p *Projection) Overview {
 	id, state, cfg := p.Identity(), p.State(), p.Config()
-	tree := p.Tree()
 	s := Overview{
 		SessionID:  sessionID,
 		AgentID:    id.AgentID,
@@ -53,7 +52,7 @@ func overviewOf(sessionID string, p *Projection) Overview {
 		InitialCWD: id.InitialCWD,
 		Messages:   len(p.data.Messages),
 		Head:       p.Head(),
-		Branches:   tree.BranchCount(),
+		Branches:   p.BranchCount(),
 		CreatedAt:  p.data.Events[0].Time,
 	}
 	if id.Parent != nil {

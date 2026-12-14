@@ -177,9 +177,8 @@ func (s *Server) describeSession(ctx context.Context, item *sessionListItem, bud
 	if err != nil {
 		return
 	}
-	tree := projection.Tree()
 	item.Head = projection.Head()
-	item.Branches = tree.BranchCount()
+	item.Branches = projection.BranchCount()
 	identity := projection.Identity()
 	if identity.Parent != nil {
 		item.Parent = identity.Parent.Session

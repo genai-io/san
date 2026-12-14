@@ -111,10 +111,34 @@ func TestTreeCommandOpenSwitchAndLabel(t *testing.T) {
 		t.Fatalf("/tree label clear = %q, handled=%v", out, handled)
 	}
 
+	// Unknown subcommand starting with "label" must return usage, not set a label.
+	if out, _, handled := m.executeCommand(ctx, "/tree labelxyz"); !handled || !strings.Contains(out, "Usage:") {
+		t.Fatalf("/tree labelxyz = %q, handled=%v, want usage", out, handled)
+	}
+
 	// Streaming guards against tree navigation mid-turn.
 	m.conv.Stream.Active = true
 	if out, _, handled := m.executeCommand(ctx, "/tree"); !handled || !strings.Contains(out, "Wait for the current turn") || m.tree.IsActive() {
 		t.Fatalf("expected streaming guard, got %q active=%v", out, m.tree.IsActive())
+	}
+	m.conv.Stream.Active = false
+
+	// Pending branch summary also guards /tree and cancels cleanly.
+	sumCtx, sumCancel := context.WithCancel(context.Background())
+	m.pendingBranchSummary = &pendingBranchSummary{
+		ctx:        sumCtx,
+		cancel:     sumCancel,
+		owner:      s,
+		completion: s.Completion(session.PurposeBranchSummary),
+	}
+	if out, _, handled := m.executeCommand(ctx, "/tree"); !handled || !strings.Contains(out, "Wait for the current turn") || m.tree.IsActive() {
+		t.Fatalf("expected pendingBranchSummary guard, got %q active=%v", out, m.tree.IsActive())
+	}
+	if err := m.cancelBranchSummary(); err != nil {
+		t.Fatalf("cancelBranchSummary failed: %v", err)
+	}
+	if m.pendingBranchSummary != nil || sumCtx.Err() == nil {
+		t.Fatalf("cancelBranchSummary did not clear/cancel: pending=%v ctxErr=%v", m.pendingBranchSummary, sumCtx.Err())
 	}
 }
 

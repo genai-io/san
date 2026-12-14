@@ -309,17 +309,31 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		if keepBudget > 0 {
 			keep = min(keep, keepBudget/4)
 		}
-		toSummarize, kept := core.SplitCompaction(msgs, keep)
+		toSummarize, kept, splitTurn := core.SplitTurnCompaction(msgs, keep)
 		var through uint64
 		if len(kept) > 0 && p.Recording != nil {
 			snap := p.Recording.Snapshot()
 			if cut, ok := snap.CompactionThrough(toSummarize, kept); ok {
 				through = cut
 			} else {
-				toSummarize, kept = msgs, nil
+				toSummarize, kept, splitTurn = msgs, nil, false
 			}
 		}
-		result := scope.Compaction("", through)
+		readFiles, modifiedFiles := core.TrackedFiles(toSummarize, nil, nil)
+		var details *session.CompactDetails
+		if splitTurn || len(readFiles) > 0 || len(modifiedFiles) > 0 {
+			details = &session.CompactDetails{
+				ReadFiles:     readFiles,
+				ModifiedFiles: modifiedFiles,
+				SplitTurn:     splitTurn,
+			}
+		}
+		tokensBefore := (&ai.Request{Messages: msgs}).EstimateTokens()
+		result := scope.Compaction("", session.CompactionOptions{
+			Through:      through,
+			TokensBefore: tokensBefore,
+			Details:      details,
+		})
 		text := core.BuildCompactionText(toSummarize)
 		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
@@ -363,22 +377,6 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		Compaction: core.CompactionConfig{
 			Budget:    client.CompactionThresholdFunc(p.CompactionPolicy),
 			Summarize: compactFunc,
-			OmitMessage: func(ctx context.Context, messageID, reason string) error {
-				if p.Recording == nil {
-					return nil
-				}
-				snap := p.Recording.Snapshot()
-				target := snap.MessageSeq(messageID)
-				if target == 0 {
-					return nil
-				}
-				return p.Recording.EditContext(ctx, session.ContextEditPayload{
-					Target:    target,
-					MessageID: messageID,
-					Content:   session.ClearField[ai.Content](),
-					Reason:    reason,
-				})
-			},
 		},
 		System: sys,
 		Tools:  tools,

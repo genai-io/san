@@ -222,6 +222,9 @@ func (s *Store) PersistToolResult(sessionID, callID, content string) error {
 	if err := s.checkID(context.Background(), sessionID); err != nil {
 		return err
 	}
+	if s.isMemory() {
+		return os.ErrNotExist
+	}
 	if err := ValidateStorageID(callID); err != nil {
 		return err
 	}

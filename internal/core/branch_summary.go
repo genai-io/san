@@ -22,15 +22,10 @@ type BranchSummaryInput struct {
 	Tokens        int
 }
 
-// PrepareBranchSummary performs a two-pass collection over abandoned branch
-// messages:
-//  1. Scans ALL messages to extract cumulative read/modified file operations
-//     (merged with prevRead/prevModified from nested branch summaries) so
-//     file tracking is preserved even if older messages exceed tokenBudget.
-//  2. Walks newest-to-oldest within tokenBudget, skipping raw toolResult
-//     bodies (intent is carried by assistant tool calls) and keeping prior
-//     summary messages with priority.
-func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, tokenBudget int) BranchSummaryInput {
+// TrackedFiles scans messages for Read/Edit/Write tool calls and merges them
+// with prior read/modified sets. Files that were modified appear only in
+// modified to avoid duplication.
+func TrackedFiles(msgs []Message, prevRead, prevModified []string) (read, modified []string) {
 	readSet := map[string]bool{}
 	modSet := map[string]bool{}
 	for _, f := range prevRead {
@@ -43,15 +38,25 @@ func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, token
 			modSet[f] = true
 		}
 	}
-
-	// Pass 1: collect file operations across the entire abandoned branch.
 	for _, m := range msgs {
 		extractFileOps(m, readSet, modSet)
 	}
-	// Files that were modified belong only in ModifiedFiles to avoid duplication.
 	for f := range modSet {
 		delete(readSet, f)
 	}
+	return sortedKeys(readSet), sortedKeys(modSet)
+}
+
+// PrepareBranchSummary performs a two-pass collection over abandoned branch
+// messages:
+//  1. Scans ALL messages to extract cumulative read/modified file operations
+//     (merged with prevRead/prevModified from nested branch summaries) so
+//     file tracking is preserved even if older messages exceed tokenBudget.
+//  2. Walks newest-to-oldest within tokenBudget, skipping raw toolResult
+//     bodies (intent is carried by assistant tool calls) and keeping prior
+//     summary messages with priority.
+func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, tokenBudget int) BranchSummaryInput {
+	readFiles, modifiedFiles := TrackedFiles(msgs, prevRead, prevModified)
 
 	// Pass 2: collect messages from newest to oldest within tokenBudget.
 	var selected []Message
@@ -79,8 +84,8 @@ func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, token
 
 	return BranchSummaryInput{
 		Messages:      selected,
-		ReadFiles:     sortedKeys(readSet),
-		ModifiedFiles: sortedKeys(modSet),
+		ReadFiles:     readFiles,
+		ModifiedFiles: modifiedFiles,
 		Tokens:        totalTokens,
 	}
 }

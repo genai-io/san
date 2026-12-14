@@ -135,6 +135,9 @@ func (m *model) replaceSession(opened *session.Session) error {
 		if err := m.cancelManualCompaction(); err != nil {
 			return err
 		}
+		if err := m.cancelBranchSummary(); err != nil {
+			return err
+		}
 		if oldHooks := m.features.Hook; oldHooks != nil {
 			next := oldHooks.ForSession(opened.ID(), m.env.CWD, opened.Path())
 			oldHooks.Shutdown()

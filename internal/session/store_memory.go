@@ -92,6 +92,13 @@ func (m *memoryStore) release(id string) {
 	m.mu.Unlock()
 }
 
+func (m *memoryStore) discard(id string) {
+	m.mu.Lock()
+	delete(m.sessions, id)
+	delete(m.open, id)
+	m.mu.Unlock()
+}
+
 func (m *memoryStore) commit(id string, p *Projection) {
 	m.mu.Lock()
 	if rec, ok := m.sessions[id]; ok {
@@ -140,6 +147,18 @@ func (m *memoryStore) getBlob(id, digest string) ([]byte, error) {
 	return cp, nil
 }
 
+func (m *memoryStore) readRequest(id, digest string) (StandaloneRequest, error) {
+	data, err := m.getBlob(id, digest)
+	if err != nil {
+		return StandaloneRequest{}, err
+	}
+	var req StandaloneRequest
+	if err := strictEventJSON(data, &req); err != nil {
+		return StandaloneRequest{}, err
+	}
+	return req, nil
+}
+
 func (m *memoryStore) attrs(id string) (Attrs, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -147,7 +166,7 @@ func (m *memoryStore) attrs(id string) (Attrs, error) {
 	if !ok {
 		return Attrs{}, os.ErrNotExist
 	}
-	return rec.attrs, nil
+	return rec.attrs.clone(), nil
 }
 
 func (m *memoryStore) setAttrs(id string, patch AttrsPatch) error {
@@ -228,7 +247,7 @@ func (s *Store) listMemoryOverviews(ctx context.Context, q ListQuery) (ListPage,
 			if q.WithMessages && ov.Messages == 0 {
 				continue
 			}
-			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs})
+			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs.clone()})
 		}
 	}
 	if vis != VisibleLive {
@@ -238,7 +257,7 @@ func (s *Store) listMemoryOverviews(ctx context.Context, q ListQuery) (ListPage,
 				continue
 			}
 			t := Trashed{ID: id, DeletedAt: rec.deletedAt}
-			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs, Trashed: &t})
+			items = append(items, ListItem{Overview: ov, Attrs: rec.attrs.clone(), Trashed: &t})
 		}
 	}
 	s.memory.mu.Unlock()

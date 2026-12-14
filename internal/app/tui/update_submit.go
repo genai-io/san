@@ -54,7 +54,7 @@ func (m *model) submitStartupHook(text string) tea.Cmd {
 		return tea.Batch(m.CommitMessages()...)
 	}
 	item := asyncHookRewake{ContinuationPrompt: text}
-	if m.conv.Stream.Active || m.conv.Compact.Active {
+	if m.conv.Stream.Active || m.conv.Compact.Active || m.pendingBranchSummary != nil {
 		m.asyncHookQueue.push(item)
 		return nil
 	}
@@ -96,7 +96,7 @@ func (m *model) submitComposer(direct bool) tea.Cmd {
 	}
 
 	// Keep input outside the history being summarized until its replacement is applied.
-	if m.conv.Compact.Active {
+	if m.conv.Compact.Active || m.pendingBranchSummary != nil {
 		return m.enqueueInput(raw, direct)
 	}
 
@@ -267,7 +267,7 @@ func (m *model) sendQueuedInputs(explicit bool) (tea.Cmd, bool) {
 				return tea.Batch(cmds...), true
 			}
 		}
-		if !m.pendingMessages.CanDeliver(explicit) || m.conv.Compact.Active || m.conv.Stream.Active || m.userInput.Queue.SelectIdx == 0 {
+		if !m.pendingMessages.CanDeliver(explicit) || m.conv.Compact.Active || m.pendingBranchSummary != nil || m.conv.Stream.Active || m.userInput.Queue.SelectIdx == 0 {
 			break
 		}
 		if _, active := m.activeOverlay(); active {
@@ -281,7 +281,7 @@ func (m *model) sendQueuedInputs(explicit bool) (tea.Cmd, bool) {
 		explicit = false
 		if !isCommand || name == "exit" || name == "quit" ||
 			m.features.Session != previousSession || m.AgentOutbox() != previousOutbox ||
-			m.conv.Stream.Active || m.conv.Compact.Active || m.pendingMessages.Len() > 0 {
+			m.conv.Stream.Active || m.conv.Compact.Active || m.pendingBranchSummary != nil || m.pendingMessages.Len() > 0 {
 			return tea.Batch(cmds...), true
 		}
 		if _, active := m.activeOverlay(); active {
@@ -335,7 +335,7 @@ func (m *model) submit(p pendingMessage) tea.Cmd {
 			closeAutopilot(p.Completion)
 			return m.notifyNoProvider()
 		}
-		if !m.pendingMessages.CanDeliver(false) || m.pendingMessages.Len() != 0 || m.conv.Stream.Active || m.conv.Compact.Active {
+		if !m.pendingMessages.CanDeliver(false) || m.pendingMessages.Len() != 0 || m.conv.Stream.Active || m.conv.Compact.Active || m.pendingBranchSummary != nil {
 			closeAutopilot(p.Completion)
 			return nil
 		}

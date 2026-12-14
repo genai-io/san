@@ -152,7 +152,11 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 		}
 	}
 	if printPrompt != "" {
-		return cli.Print(printPrompt, opts.Persona, outFormat)
+		return cli.Print(printPrompt, cli.PrintOptions{
+			Persona:   opts.Persona,
+			Format:    outFormat,
+			NoSession: opts.NoSession,
+		})
 	}
 	return tui.Run(opts)
 }

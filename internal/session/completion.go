@@ -155,17 +155,31 @@ func (c *Completion) FinishMessage(ctx context.Context, message core.Message) er
 	return c.Finish(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{message}}})
 }
 
+// CompactionOptions supplies optional compaction cut and structured metadata
+// recorded on context.compact.
+type CompactionOptions struct {
+	Through      uint64
+	TokensBefore int
+	Details      *CompactDetails
+}
+
 // Compaction defers the context boundary until core supplies the accepted
-// summary. An optional through seq keeps later messages verbatim.
-func (c *Completion) Compaction(summary string, through ...uint64) core.Compaction {
-	var cut uint64
-	if len(through) > 0 {
-		cut = through[0]
+// summary. Optional CompactionOptions specify Through, TokensBefore and Details.
+func (c *Completion) Compaction(summary string, opts ...CompactionOptions) core.Compaction {
+	var opt CompactionOptions
+	if len(opts) > 0 {
+		opt = opts[0]
 	}
 	result := core.Compaction{Summary: summary}
 	if c != nil {
+		details := cloneCompactDetails(opt.Details)
 		result.Finish = func(ctx context.Context, message core.Message) error {
-			return c.Finish(ctx, Event{Payload: ContextCompactPayload{Summary: message, Through: cut}})
+			return c.Finish(ctx, Event{Payload: ContextCompactPayload{
+				Summary:      message,
+				Through:      opt.Through,
+				TokensBefore: opt.TokensBefore,
+				Details:      cloneCompactDetails(details),
+			}})
 		}
 		result.Close = c.Close
 	}

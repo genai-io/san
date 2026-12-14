@@ -250,3 +250,17 @@ func TestProjectIDIsDerivedFromPlaceNotFromRegistry(t *testing.T) {
 		t.Fatal("description not refreshed")
 	}
 }
+
+func TestDeriveProjectIDLengthCap(t *testing.T) {
+	longPath := "/" + strings.Repeat("segment-with-中文/", 25)
+	id := deriveProjectID("directory", longPath)
+	if len(id) > maxProjectIDBytes {
+		t.Fatalf("len(id) = %d, exceeds %d", len(id), maxProjectIDBytes)
+	}
+	if !strings.HasPrefix(id, "--") || !strings.HasSuffix(id, "--") {
+		t.Fatalf("capped id = %q, want --...--", id)
+	}
+	if id != deriveProjectID("directory", longPath) {
+		t.Fatal("deriveProjectID is not deterministic for long paths")
+	}
+}

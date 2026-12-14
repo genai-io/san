@@ -317,6 +317,11 @@ func (p *Projection) applyBranchPayload(e Event, replaying bool) error {
 		if len(v.Reason) > maxReason {
 			return invalidEvent("unbounded context.edit reason")
 		}
+		if !replaying {
+			if err := p.validateContextEdit(v); err != nil {
+				return err
+			}
+		}
 		cp := *v
 		if v.Content.Value != nil {
 			blocks := cloneContent(*v.Content.Value)
@@ -620,6 +625,104 @@ func (p *Projection) validateToolPairs(ids []string) error {
 	for id := range calls {
 		if !done[id] {
 			return invalidEvent("unpaired tool call in compacted context")
+		}
+	}
+	return nil
+}
+
+// validateContextEdit ensures a context.edit neither introduces malformed tool
+// blocks for the message role nor orphans an active tool call or tool result
+// elsewhere on the active branch.
+func (p *Projection) validateContextEdit(v *ContextEditPayload) error {
+	orig := p.message(v.MessageID)
+	oldContent := orig.Content
+	if prev, ok := p.data.ContextEdits[v.MessageID]; ok {
+		if prev.Content.Value == nil {
+			oldContent = nil
+		} else {
+			oldContent = *prev.Content.Value
+		}
+	}
+	var newContent ai.Content
+	if v.Content.Value != nil {
+		newContent = *v.Content.Value
+	}
+
+	oldCalls, oldResults := map[string]string{}, map[string]bool{}
+	for _, b := range oldContent {
+		if b.Type == ai.BlockToolCall && b.ToolCall != nil {
+			oldCalls[b.ToolCall.ID] = b.ToolCall.Name
+		}
+		if b.Type == ai.BlockToolResult && b.ToolResult != nil {
+			oldResults[b.ToolResult.ToolCallID] = true
+		}
+	}
+	newCalls, newResults := map[string]string{}, map[string]bool{}
+	for _, b := range newContent {
+		if b.Type == ai.BlockToolCall {
+			if orig.Role != ai.RoleAssistant || b.ToolCall == nil || b.ToolCall.ID == "" || b.ToolCall.Name == "" || newCalls[b.ToolCall.ID] != "" {
+				return invalidEvent("invalid or duplicate tool call in context.edit")
+			}
+			newCalls[b.ToolCall.ID] = b.ToolCall.Name
+		}
+		if b.Type == ai.BlockToolResult {
+			if orig.Role != ai.RoleUser || b.ToolResult == nil || b.ToolResult.ToolCallID == "" || newResults[b.ToolResult.ToolCallID] {
+				return invalidEvent("invalid or duplicate tool result in context.edit")
+			}
+			newResults[b.ToolResult.ToolCallID] = true
+		}
+	}
+
+	if !slices.Contains(p.data.ActiveIDs, v.MessageID) {
+		return nil
+	}
+	// Collect active tool calls and tool results from all other active messages.
+	otherCalls, otherResults := map[string]string{}, map[string]bool{}
+	for _, id := range p.data.ActiveIDs {
+		if id == v.MessageID {
+			continue
+		}
+		content := p.message(id).Content
+		if upd, ok := p.data.ContextEdits[id]; ok {
+			if upd.Content.Value == nil {
+				continue
+			}
+			content = *upd.Content.Value
+		}
+		for _, b := range content {
+			if b.Type == ai.BlockToolCall && b.ToolCall != nil {
+				otherCalls[b.ToolCall.ID] = b.ToolCall.Name
+			}
+			if b.Type == ai.BlockToolResult && b.ToolResult != nil {
+				otherResults[b.ToolResult.ToolCallID] = true
+			}
+		}
+	}
+	for callID := range oldCalls {
+		if _, kept := newCalls[callID]; !kept && otherResults[callID] {
+			return invalidEvent("context.edit cannot remove tool call %q while its tool result is active", callID)
+		}
+	}
+	for callID := range oldResults {
+		if !newResults[callID] && otherCalls[callID] != "" {
+			return invalidEvent("context.edit cannot remove tool result %q while its tool call is active", callID)
+		}
+	}
+	for callID := range newCalls {
+		if _, existed := oldCalls[callID]; !existed {
+			if otherCalls[callID] != "" {
+				return invalidEvent("context.edit introduces duplicate tool call %q", callID)
+			}
+			if !otherResults[callID] {
+				return invalidEvent("context.edit introduces unpaired tool call %q", callID)
+			}
+		}
+	}
+	for callID := range newResults {
+		if !oldResults[callID] {
+			if otherResults[callID] || otherCalls[callID] == "" {
+				return invalidEvent("context.edit introduces invalid or unpaired tool result %q", callID)
+			}
 		}
 	}
 	return nil

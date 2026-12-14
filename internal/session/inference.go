@@ -245,10 +245,10 @@ func (s *Session) InferenceRequest(ctx context.Context, seq uint64) (*ai.Request
 		return nil, err
 	}
 	snapshot := s.Snapshot()
-	return reconstructInferenceRequest(s.ID(), snapshot, seq, s.requests())
+	return reconstructInferenceRequest(snapshot, seq, s.store.requestReader(s.ID()))
 }
 
-func reconstructInferenceRequest(id string, snapshot Projection, seq uint64, blobs blobStore) (*ai.Request, error) {
+func reconstructInferenceRequest(snapshot Projection, seq uint64, readRequest func(string) (StandaloneRequest, error)) (*ai.Request, error) {
 	event := snapshot.event(seq)
 	if event == nil || event.Type != EventInferenceStart {
 		return nil, fmt.Errorf("not an inference start")
@@ -266,7 +266,7 @@ func reconstructInferenceRequest(id string, snapshot Projection, seq uint64, blo
 		}
 		r = conversationRequest(&prefix, start.Input.Conversation.Append)
 	} else {
-		blob, err := blobs.Request(start.Input.Standalone)
+		blob, err := readRequest(start.Input.Standalone)
 		if err != nil {
 			return nil, err
 		}

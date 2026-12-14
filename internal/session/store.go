@@ -277,14 +277,26 @@ func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOp
 			return nil, err
 		}
 	}
+	if update, ok := forkDetachEvent(forkProj, uint64(len(prefix))+1, now); ok {
+		forkProj, err = ApplyEventBatch(forkProj, opts.ID, []Event{update})
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.memory.create(opts.ID, forkProj); err != nil {
 		return nil, err
 	}
 	// Copy referenced blobs and remapped labels.
 	for _, e := range prefix {
 		if in, ok := e.Payload.(*InferenceStartPayload); ok && in.Input.Standalone != "" {
-			if data, err := s.memory.getBlob(srcID, in.Input.Standalone); err == nil {
-				_, _ = s.memory.putBlob(opts.ID, data)
+			data, err := s.memory.getBlob(srcID, in.Input.Standalone)
+			if err != nil {
+				s.memory.discard(opts.ID)
+				return nil, fmt.Errorf("fork needs request %s: %w", in.Input.Standalone, err)
+			}
+			if _, err := s.memory.putBlob(opts.ID, data); err != nil {
+				s.memory.discard(opts.ID)
+				return nil, err
 			}
 		}
 	}
@@ -293,7 +305,10 @@ func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOp
 		for seq, lbl := range labels {
 			patch.Labels[seq] = SetField(lbl)
 		}
-		_ = s.memory.setAttrs(opts.ID, patch)
+		if err := s.memory.setAttrs(opts.ID, patch); err != nil {
+			s.memory.discard(opts.ID)
+			return nil, err
+		}
 	}
 	st := newEventState()
 	st.projection = forkProj

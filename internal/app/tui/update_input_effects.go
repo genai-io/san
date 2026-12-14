@@ -25,6 +25,14 @@ func (m *model) handleStreamCancel() tea.Cmd {
 	m.pendingMessages.Hold(nil)
 	m.cancelMemoryInput()
 	m.queueContinuation = nil
+	if m.pendingBranchSummary != nil {
+		if err := m.cancelBranchSummary(); err != nil {
+			m.conv.AddNotice("Branch summary cancellation failed: " + err.Error())
+		} else {
+			m.conv.AddNotice("Branch summary cancelled.")
+		}
+		return tea.Batch(m.CommitMessages()...)
+	}
 	if m.pendingCompaction != nil {
 		if err := m.cancelManualCompaction(); err != nil {
 			m.conv.AddNotice("Compaction cancellation failed: " + err.Error())
