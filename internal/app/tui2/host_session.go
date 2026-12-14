@@ -130,7 +130,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input)
 				tc.SetExpanded(h.expanded)
 				if res, ok := results[call.ID]; ok {
-					tc.SetResult(res.Content.Text(), res.IsError)
+					tc.SetResult(res.Content.Text(), res.IsError, msg.ToolDetails)
 				}
 				h.allTools = append(h.allTools, tc)
 				h.layout.Document.Add(tc)

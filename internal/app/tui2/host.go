@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,14 +52,16 @@ type Options struct {
 // Host is the single-owner interactive TUI host that wires San's runtime,
 // session, permissions, and commands onto tui.Engine.
 type Host struct {
-	engine   *tui.Engine
-	layout   *Layout
-	runOpts  setting.RunOptions
-	cwd      string
-	mode     setting.OperationMode
-	thinking chat.ThinkingMode
-	expanded bool
-	showBar  bool
+	engine     *tui.Engine
+	layout     *Layout
+	runOpts    setting.RunOptions
+	cwd        string
+	mode       setting.OperationMode
+	thinking   chat.ThinkingMode
+	expanded   bool
+	showBar    bool
+	showGitBar bool
+	modeHintAt time.Time // shows "(shift+tab to cycle)" briefly on start / mode switch
 
 	// Feature handles
 	settings     *setting.Settings
@@ -168,12 +172,22 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 
 	tasks := task.Default()
 	settings := setting.Default()
+	showBar := false
+	showGitBar := true
+	if settings != nil {
+		if snap := settings.Snapshot(); snap != nil {
+			showBar = snap.ShowContextBar()
+			showGitBar = snap.ShowGitBar()
+		}
+	}
 	h := &Host{
 		runOpts:      opts.Run,
 		cwd:          cwd,
 		mode:         setting.ModeNormal,
 		thinking:     chat.ThinkingCollapsed,
-		showBar:      true,
+		showBar:      showBar,
+		showGitBar:   showGitBar,
+		modeHintAt:   time.Now().Add(5 * time.Second),
 		settings:     settings,
 		sessionPerms: setting.NewSessionPermissions(),
 		llmConn:      llm.Default(),
@@ -216,13 +230,14 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 	}
 
-	welcome := chat.NewWelcome(opts.Run.Version, h.modelDisplayName(), cwd)
+	welcome := chat.NewWelcome(cwd)
 	h.layout = newLayout(welcome, chat.ComposerOptions{
 		OnSubmit:    h.Submit,
 		OnInterrupt: h.Interrupt,
 		OnCycleMode: h.CycleOperationMode,
 		Completer:   h.completeCommand,
 	})
+	h.layout.showGitBar = showGitBar
 
 	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
@@ -267,6 +282,16 @@ func (h *Host) Layout() *Layout { return h.layout }
 func (h *Host) Run(ctx context.Context) error {
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()
+	if h.showGitBar {
+		h.pollGitBarAsync()
+	}
+	// Clear the transient startup mode hint after 5 seconds (matching original San).
+	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
+		h.engine.Update(func() {
+			h.refreshStatus()
+			h.engine.RequestRender()
+		})
+	})
 
 	if h.runOpts.Resume && h.runOpts.ResumeID == "" {
 		h.engine.Update(func() { h.openSessionPicker() })
@@ -398,6 +423,7 @@ func (h *Host) CycleThinkingDisplay() {
 func (h *Host) CycleOperationMode() {
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
 	h.mode = h.mode.NextWithBypass(allowBypass)
+	h.modeHintAt = time.Now().Add(5 * time.Second)
 	if h.sessionPerms != nil {
 		h.sessionPerms.SetMode(h.mode)
 		if h.mode == setting.ModeAutoAccept {
@@ -407,6 +433,12 @@ func (h *Host) CycleOperationMode() {
 		}
 	}
 	h.refreshStatus()
+	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
+		h.engine.Update(func() {
+			h.refreshStatus()
+			h.engine.RequestRender()
+		})
+	})
 }
 
 func (h *Host) modelDisplayName() string {
@@ -438,18 +470,70 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	h.layout.StatusBar.Update(chat.StatusSnapshot{
 		OperationMode: h.mode,
-		TUIMode:       h.engine.Mode(),
+		ModeHint:      time.Now().Before(h.modeHintAt),
 		ModelName:     h.modelDisplayName(),
 		Thinking:      h.thinkingEffort,
+		StatusMessage: hint,
 		ContextTokens: h.contextTokens,
 		ContextWindow: h.contextWindow(),
 		Cost:          h.cost,
-		StatusHint:    hint,
 		ShowBar:       h.showBar,
 	})
-	if h.layout.Welcome != nil {
-		h.layout.Welcome.SetModel(h.modelDisplayName())
+}
+
+func (h *Host) pollGitBarAsync() {
+	cwd := h.cwd
+	go func() {
+		snap := readGitSnapshot(cwd)
+		h.engine.Update(func() {
+			h.layout.GitBar.SetSnapshot(snap)
+			h.engine.RequestRender()
+		})
+	}()
+}
+
+func readGitSnapshot(cwd string) chat.GitSnapshot {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", cwd, "status", "--porcelain=v2", "--branch")
+	out, err := cmd.Output()
+	if err != nil {
+		return chat.GitSnapshot{}
 	}
+	var snap chat.GitSnapshot
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "# branch.head "):
+			b := strings.TrimSpace(strings.TrimPrefix(line, "# branch.head "))
+			if b != "(detached)" {
+				snap.Branch = b
+			}
+		case strings.HasPrefix(line, "# branch.ab "):
+			fields := strings.Fields(strings.TrimPrefix(line, "# branch.ab "))
+			if len(fields) >= 2 {
+				snap.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[0], "+"))
+				snap.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[1], "-"))
+			}
+		case strings.HasPrefix(line, "1 "), strings.HasPrefix(line, "2 "):
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && len(fields[1]) == 2 {
+				if fields[1][0] != '.' {
+					snap.Staged++
+				}
+				if fields[1][1] != '.' {
+					snap.Modified++
+				}
+			}
+		case strings.HasPrefix(line, "u "):
+			snap.Conflicts++
+		case strings.HasPrefix(line, "? "):
+			snap.Untracked++
+		}
+	}
+	if snap.Branch != "" {
+		snap.Repository = filepath.Base(cwd)
+	}
+	return snap
 }
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) {

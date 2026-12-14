@@ -34,7 +34,7 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		rawLines := strings.Split(strings.ReplaceAll(u.content, "\r\n", "\n"), "\n")
 		var out []string
 		for i, raw := range rawLines {
-			wrapped := ansi.Wrap(th.Fg(th.TextBright, raw), innerW)
+			wrapped := ansi.Wrap(th.Fg(th.Text, raw), innerW)
 			for j, wl := range wrapped {
 				if i == 0 && j == 0 {
 					out = append(out, ansi.PromptStartMarker+prompt+wl)
@@ -145,7 +145,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		var out []string
 
-		// 1. Optional thinking block.
+		// 1. Optional thinking block aligned on San's 2-column rail (col 0 "✦ ", col 2 text).
 		if strings.TrimSpace(a.thinking) != "" && a.thinkingMode != ThinkingHidden {
 			switch a.thinkingMode {
 			case ThinkingCollapsed:
@@ -155,21 +155,21 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 				} else if a.streaming && strings.TrimSpace(a.markdown.Text()) == "" {
 					label = "Thinking…"
 				}
-				out = append(out, "  "+th.Fg(th.Dim, "✦ "+label))
+				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:
-				header := "✦ Thinking"
-				if a.thinkingDuration >= 100*time.Millisecond {
-					header = fmt.Sprintf("✦ Thought (%.1fs)", a.thinkingDuration.Seconds())
-				}
-				out = append(out, "  "+th.Fg(th.Dim, header))
-				innerW := max(1, cols-4)
-				for _, line := range ansi.Wrap(th.Fg(th.Dim, strings.TrimSpace(a.thinking)), innerW) {
-					out = append(out, "  "+th.Fg(th.Border, "│ ")+line)
+				innerW := max(1, cols-2)
+				wrapped := ansi.Wrap(th.Fg(th.Muted, strings.TrimSpace(a.thinking)), innerW)
+				for i, line := range wrapped {
+					if i == 0 {
+						out = append(out, th.Fg(th.Muted, "✦ ")+line)
+					} else {
+						out = append(out, "  "+line)
+					}
 				}
 			}
 		}
 
-		// 2. Markdown content with hanging 2-col bullet gutter.
+		// 2. Markdown content on San's exact 2-column rail (col 0 "● ", col 2 body).
 		body := strings.TrimSpace(a.markdown.Text())
 		if body != "" {
 			if len(out) > 0 {
@@ -188,7 +188,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		if a.interrupted {
-			out = append(out, "  "+th.Fg(th.Warning, "[Interrupted]"))
+			out = append(out, "  "+th.Fg(th.Muted, "↩ cancelled"))
 		}
 		if len(out) > 0 {
 			out = append(out, "")

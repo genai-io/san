@@ -1,13 +1,13 @@
 package chat
 
 import (
-	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
+	oldchat "github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/widgets"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/tui-go"
-	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
 )
 
@@ -23,35 +23,38 @@ const (
 	ToolError
 )
 
-// ToolCall renders a single tool execution row with live spinner/elapsed time,
-// streaming shell tail preview, settled receipt, and collapsible full body.
-// Toggling expanded re-renders in place — including for historical turns.
+// ToolCall wraps San's canonical oldchat.RenderToolCalls inside a persistent,
+// width-and-theme cached tui.Component. Every built-in tool (Bash with
+// CommandBg, Edit/Write with word-level diffs, Read, Grep, Glob, Web, Skill,
+// Agent, AskUserQuestion, etc.) renders identically to original San — down to
+// exact 2-col / 4-col indentations, "  ┊ " / "  └ " rails, and colors — while
+// gaining O(1) caching, in-place Ctrl+O expansion across history, and live
+// resize / theme re-rendering.
 type ToolCall struct {
 	tui.Cache
-	id        string
-	name      string
-	summary   string
+	call      core.ToolCall
 	status    ToolStatus
 	startedAt time.Time
-	duration  time.Duration
 	frame     int
 
-	progressTail string
-	resultText   string
-	expanded     bool
+	progress   *oldchat.ToolProgress
+	resultData *oldchat.ToolResultData
+	expanded   bool
 }
 
 func NewToolCall(id, name, rawInput string) *ToolCall {
 	return &ToolCall{
-		id:        id,
-		name:      name,
-		summary:   summarizeToolInput(name, rawInput),
+		call: core.ToolCall{
+			ID:    id,
+			Name:  name,
+			Input: rawInput,
+		},
 		status:    ToolRunning,
 		startedAt: time.Now(),
 	}
 }
 
-func (t *ToolCall) ID() string { return t.id }
+func (t *ToolCall) ID() string { return t.call.ID }
 
 func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 	if t.status == ToolDone || t.status == ToolError {
@@ -68,11 +71,9 @@ func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 	t.Invalidate()
 }
 
-func (t *ToolCall) SetProgress(tail string) {
-	if t.progressTail == tail {
-		return
-	}
-	t.progressTail = tail
+func (t *ToolCall) SetProgress(prog oldchat.ToolProgress) {
+	p := prog
+	t.progress = &p
 	t.Invalidate()
 }
 
@@ -84,16 +85,19 @@ func (t *ToolCall) Tick() {
 	t.Invalidate()
 }
 
-func (t *ToolCall) SetResult(content string, isError bool) {
-	t.resultText = content
-	t.progressTail = ""
+func (t *ToolCall) SetResult(content string, isError bool, details any) {
+	t.progress = nil
 	if isError {
 		t.status = ToolError
 	} else {
 		t.status = ToolDone
 	}
-	if !t.startedAt.IsZero() && t.duration == 0 {
-		t.duration = time.Since(t.startedAt)
+	t.resultData = &oldchat.ToolResultData{
+		ToolName: t.call.Name,
+		Content:  content,
+		IsError:  isError,
+		Expanded: t.expanded,
+		Details:  details,
 	}
 	t.Invalidate()
 }
@@ -103,135 +107,71 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 		return
 	}
 	t.expanded = expanded
-	t.Invalidate()
-}
-
-func (t *ToolCall) ToggleExpanded() {
-	t.expanded = !t.expanded
+	if t.resultData != nil {
+		t.resultData.Expanded = expanded
+	}
 	t.Invalidate()
 }
 
 func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return t.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		var out []string
+		syncWidgetsTheme(th)
 
-		// Header line matches San's monochrome hierarchy: Focus spinner while
-		// running, dimmed ● once settled (so assistant's own ● stands out),
-		// Warning ◆ when waiting on approval, and Error ✗ on failure.
-		var icon string
-		switch t.status {
-		case ToolRunning:
-			icon = th.Fg(th.Focus, toolSpinnerFrames[t.frame])
-		case ToolAwaitingApproval:
-			icon = th.Fg(th.Warning, "◆")
-		case ToolDone:
-			icon = th.Fg(th.Muted, "●")
-		case ToolError:
-			icon = th.Fg(th.Error, "✗")
+		params := oldchat.ToolCallsParams{
+			ToolCalls:         []core.ToolCall{t.call},
+			ToolCallsExpanded: t.expanded,
+			Width:             cols,
+			Frame:             t.frame,
+			SpinnerView:       th.Fg(th.Focus, toolSpinnerFrames[t.frame]),
+			Interactive:       true,
+			BashPreviewLines:  4,
+			AgentPreviewLines: 4,
 		}
 
-		heading := th.Fg(th.Text, t.name)
-		if t.summary != "" {
-			heading += " " + th.Fg(th.Muted, t.summary)
-		}
-		if t.status == ToolRunning && !t.startedAt.IsZero() {
-			elapsed := time.Since(t.startedAt)
-			if elapsed >= time.Second {
-				heading += " " + th.Fg(th.Dim, fmt.Sprintf("(%.1fs)", elapsed.Seconds()))
+		if t.resultData != nil {
+			res := *t.resultData
+			res.Expanded = t.expanded
+			params.ResultMap = map[string]oldchat.ToolResultData{
+				t.call.ID: res,
 			}
-		} else if t.status == ToolAwaitingApproval {
-			heading += " " + th.Fg(th.Warning, "(awaiting approval)")
-		} else if t.duration >= 500*time.Millisecond {
-			heading += " " + th.Fg(th.Dim, fmt.Sprintf("(%.1fs)", t.duration.Seconds()))
-		}
-		out = append(out, ansi.Truncate(icon+" "+heading, cols, "…"))
-
-		// Live bash tail while running.
-		if t.status == ToolRunning && strings.TrimSpace(t.progressTail) != "" {
-			tailLines := strings.Split(strings.TrimRight(t.progressTail, "\n"), "\n")
-			if len(tailLines) > 4 {
-				tailLines = tailLines[len(tailLines)-4:]
+		} else {
+			params.PendingCalls = []core.ToolCall{t.call}
+			params.CurrentIdx = 0
+			params.ToolStartedAt = map[string]time.Time{
+				t.call.ID: t.startedAt,
 			}
-			innerW := max(1, cols-4)
-			for _, l := range tailLines {
-				out = append(out, "  "+th.Fg(th.Border, "│ ")+th.Fg(th.Dim, ansi.Truncate(l, innerW, "…")))
+			if t.status == ToolAwaitingApproval {
+				params.AwaitingApprovalID = t.call.ID
+				params.DockedModalActive = true
 			}
-		}
-
-		// Settled result summary or expanded full body.
-		if t.status == ToolDone || t.status == ToolError {
-			trimmed := strings.TrimSpace(t.resultText)
-			if trimmed == "" {
-				return out
-			}
-			rawLines := strings.Split(trimmed, "\n")
-			if !t.expanded {
-				preview := firstNonEmptyLine(rawLines)
-				if len(rawLines) > 1 {
-					preview = fmt.Sprintf("%s  (+%d lines · Ctrl+O to expand)", ansi.Truncate(preview, max(1, cols-36), "…"), len(rawLines)-1)
-				}
-				mark := th.Fg(th.Muted, "⎿ ")
-				color := th.Muted
-				if t.status == ToolError {
-					mark = th.Fg(th.Error, "✗ ")
-					color = th.Error
-				}
-				out = append(out, "  "+mark+th.Fg(color, ansi.Truncate(preview, max(1, cols-4), "…")))
-			} else {
-				innerW := max(1, cols-4)
-				limit := min(len(rawLines), 60)
-				for _, l := range rawLines[:limit] {
-					styled := styleResultLine(l, th, t.status == ToolError)
-					out = append(out, "  "+th.Fg(th.Border, "│ ")+ansi.Truncate(styled, innerW, "…"))
-				}
-				if len(rawLines) > limit {
-					out = append(out, "  "+th.Fg(th.Dim, fmt.Sprintf("  … %d more lines", len(rawLines)-limit)))
+			if t.progress != nil {
+				params.ToolProgress = map[string]oldchat.ToolProgress{
+					t.call.ID: *t.progress,
 				}
 			}
 		}
-		return out
+
+		rendered := strings.TrimRight(oldchat.RenderToolCalls(params), "\n")
+		if rendered == "" {
+			return []string{}
+		}
+		lines := strings.Split(rendered, "\n")
+		lines = append(lines, "")
+		return lines
 	})
 }
 
-func styleResultLine(line string, th *theme.Theme, isErr bool) string {
-	if isErr {
-		return th.Fg(th.Error, line)
+func syncWidgetsTheme(th *theme.Theme) {
+	if th == nil {
+		return
 	}
-	if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
-		return th.Fg(th.Success, line)
-	}
-	if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
-		return th.Fg(th.Error, line)
-	}
-	if strings.HasPrefix(line, "@@") {
-		return th.Fg(th.Accent, line)
-	}
-	return th.Fg(th.Muted, line)
-}
-
-func firstNonEmptyLine(lines []string) string {
-	for _, l := range lines {
-		if t := strings.TrimSpace(l); t != "" {
-			return t
+	wantDark := th.Appearance == theme.AppearanceDark
+	if widgets.IsDarkBackground() != wantDark {
+		if wantDark {
+			widgets.InitTheme("dark")
+		} else {
+			widgets.InitTheme("light")
 		}
 	}
-	return ""
-}
-
-func summarizeToolInput(name, rawJSON string) string {
-	if strings.TrimSpace(rawJSON) == "" {
-		return ""
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(rawJSON), &m); err != nil {
-		return ansi.Truncate(strings.TrimSpace(rawJSON), 60, "…")
-	}
-	for _, key := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "skill"} {
-		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
-			oneLine := strings.Join(strings.Fields(v), " ")
-			return ansi.Truncate(oneLine, 72, "…")
-		}
-	}
-	return ""
 }

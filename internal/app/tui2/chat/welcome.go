@@ -10,7 +10,11 @@ import (
 )
 
 // San's three-step half-block emblem from the Dao De Jing (1 -> 2 -> 3),
-// matching internal/app/tui/welcome.go identically.
+// matching upstream/main internal/app/tui/welcome.go identically:
+//
+//	▀▀▀▀▀▀▀▀
+//	▀▀▀  ▀▀▀   ~/Workspace/...
+//	▀▀ ▀▀ ▀▀
 var sanLogoPatterns = [3]string{
 	"▀▀▀▀▀▀▀▀",
 	"▀▀▀  ▀▀▀",
@@ -23,25 +27,15 @@ const (
 	welcomeMinBlockWidth = 28
 )
 
-// Welcome renders San's canonical startup splash: the three-row half-block
-// emblem beside the brand name, version, active model, and workspace path.
+// Welcome renders San's startup splash: the three-row half-block emblem beside
+// the workspace path (no redundant version or model row, matching upstream/main).
 type Welcome struct {
 	tui.Cache
-	version string
-	model   string
-	cwd     string
+	cwd string
 }
 
-func NewWelcome(version, model, cwd string) *Welcome {
-	return &Welcome{version: version, model: model, cwd: cwd}
-}
-
-func (w *Welcome) SetModel(model string) {
-	if w.model == model {
-		return
-	}
-	w.model = model
-	w.Invalidate()
+func NewWelcome(cwd string) *Welcome {
+	return &Welcome{cwd: cwd}
 }
 
 func (w *Welcome) SetCWD(cwd string) {
@@ -62,51 +56,34 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
 				th.Style().Fg(colors[1]).Bold().Render("a") +
 				th.Style().Fg(colors[2]).Bold().Render("n")
 			line := mark
-			if w.model != "" {
-				line += th.Fg(th.Muted, "  ·  "+w.model)
+			if w.cwd != "" {
+				budget := max(1, cols-1-ansi.Width("San")-ansi.Width("  ·  "))
+				if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+					line += th.Fg(th.Muted, "  ·  "+cwd)
+				}
 			}
 			return []string{"", ansi.Truncate(line, max(1, cols-1), "…"), ""}
 		}
 
 		budget := max(1, cols-1-welcomeLogoWidth-welcomeLogoGap)
-		ver := formatWelcomeVersion(w.version)
-		title := th.Style().Fg(th.TextBright).Bold().Render("San")
-		if ver != "" && ansi.Width("San  "+ver) <= budget {
-			title += th.Fg(th.Muted, "  "+ver)
+		cwd := foldWelcomePath(w.cwd, budget)
+		if cwd != "" {
+			cwd = th.Fg(th.Muted, cwd)
 		}
-
-		meta := []string{title}
-		if w.model != "" {
-			meta = append(meta, th.Fg(th.Text, ansi.Truncate(w.model, budget, "…")))
-		}
-		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
-			meta = append(meta, th.Fg(th.Muted, cwd))
-		}
-
 		gap := strings.Repeat(" ", welcomeLogoGap)
+
 		out := make([]string, 0, len(sanLogoPatterns)+2)
 		out = append(out, "")
 		for i, pat := range sanLogoPatterns {
 			row := th.Fg(colors[i], pat)
-			if i < len(meta) && meta[i] != "" {
-				row += gap + meta[i]
+			if i == 1 && cwd != "" {
+				row += gap + cwd
 			}
 			out = append(out, row)
 		}
 		out = append(out, "")
 		return out
 	})
-}
-
-func formatWelcomeVersion(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return ""
-	}
-	if v[0] >= '0' && v[0] <= '9' {
-		return "v" + v
-	}
-	return v
 }
 
 func foldWelcomePath(p string, maxWidth int) string {
@@ -160,6 +137,8 @@ func (s *Separator) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return s.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		clr := separatorColor(th)
-		return []string{th.Fg(clr, strings.Repeat("─", max(1, cols)))}
+		// Match original San (view.go): one column short of the terminal edge,
+		// aligning flush with the cols-1 status bar and git bar below it.
+		return []string{th.Fg(clr, strings.Repeat("─", max(1, cols-1)))}
 	})
 }

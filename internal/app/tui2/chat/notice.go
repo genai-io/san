@@ -3,7 +3,6 @@ package chat
 import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
-	"github.com/genai-io/tui-go/theme"
 )
 
 // NoticeKind classifies a non-turn transcript notice.
@@ -30,27 +29,21 @@ func NewNotice(kind NoticeKind, text string) *Notice {
 func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return n.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		var clr theme.Color
-		var mark string
+		clr := th.Muted
 		switch n.kind {
 		case NoticeSuccess:
-			clr, mark = th.Success, "✓ "
+			clr = th.Success
 		case NoticeWarning:
-			clr, mark = th.Warning, "⚠ "
+			clr = th.Warning
 		case NoticeError:
-			clr, mark = th.Error, "✗ "
-		default:
-			clr, mark = th.Dim, "· "
+			clr = th.Error
 		}
-		innerW := max(1, cols-4)
+		// Match original San's systemMsgStyle: 2-space left padding, no extra glyph noise.
+		innerW := max(1, cols-2)
 		wrapped := ansi.Wrap(th.Fg(clr, n.text), innerW)
 		out := make([]string, 0, len(wrapped)+1)
-		for i, l := range wrapped {
-			if i == 0 {
-				out = append(out, "  "+th.Fg(clr, mark)+l)
-			} else {
-				out = append(out, "    "+l)
-			}
+		for _, l := range wrapped {
+			out = append(out, "  "+l)
 		}
 		out = append(out, "")
 		return out

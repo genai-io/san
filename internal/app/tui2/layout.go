@@ -21,8 +21,10 @@ type Layout struct {
 	Wait       *widget.Spinner
 	Composer   *chat.Composer
 	StatusBar  *chat.StatusBar
+	GitBar     *chat.GitBar
 
-	waiting bool
+	waiting    bool
+	showGitBar bool
 }
 
 func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout {
@@ -39,6 +41,7 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	wait := widget.NewSpinner("")
 	composer := chat.NewComposer(composerOpts)
 	statusBar := chat.NewStatusBar()
+	gitBar := chat.NewGitBar()
 
 	l := &Layout{
 		Transcript: transcript,
@@ -48,6 +51,7 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		Wait:       wait,
 		Composer:   composer,
 		StatusBar:  statusBar,
+		GitBar:     gitBar,
 	}
 
 	dock := tui.NewVStack(
@@ -61,6 +65,9 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		tui.Flex(composer, tui.Shrink(1), tui.MinSize(1), tui.MaxSize(8)),
 		tui.Flex(chat.NewSeparator(), tui.Shrink(0), tui.MinSize(1)),
 		tui.Flex(statusBar, tui.Shrink(1), tui.MinSize(1)),
+		tui.Flex(gitBar, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(vp term.Size) bool {
+			return l.showGitBar && gitBar.Visible() && vp.Height >= 10
+		})),
 	)
 
 	l.Root = tui.NewVStack(

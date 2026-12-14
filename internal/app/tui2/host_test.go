@@ -32,7 +32,7 @@ func newTestHost(t *testing.T, width, height int) (*Host, *term.Headless) {
 }
 
 func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
-	h, ht := newTestHost(t, 80, 24)
+	h, ht := newTestHost(t, 80, 34)
 
 	// 1. Simulate a full streaming assistant turn with thinking + Markdown table + tool call.
 	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
@@ -55,27 +55,38 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	}
 	h.applyOutboxEvent(sdkagent.InferenceEnd{Response: resp})
 	h.applyOutboxEvent(sdkagent.ToolEnd{
-		ID:     "call-1",
-		Name:   "Bash",
-		Result: sdkagent.Result{Content: ai.TextContent("line 1 ok\nline 2 details\nline 3 done")},
+		ID:   "call-1",
+		Name: "Bash",
+		Result: sdkagent.Result{Content: ai.TextContent(strings.Join([]string{
+			"line 1 hidden-head",
+			"line 2 hidden-head",
+			"line 3 hidden-head",
+			"line 4 hidden-head",
+			"line 5 hidden-head",
+			"line 6 hidden-head",
+			"line 7 tail",
+			"line 8 tail",
+			"line 9 tail",
+			"line 10 done",
+		}, "\n"))},
 	})
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 
 	screen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "Bash") || !strings.Contains(screen, "go test ./...") {
-		t.Fatalf("expected streamed markdown and tool call on screen:\n%s", screen)
+	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "Bash(go test ./...)") {
+		t.Fatalf("expected streamed markdown and canonical Bash heading on screen:\n%s", screen)
 	}
-	if strings.Contains(screen, "line 2 details") {
-		t.Fatalf("expected collapsed tool result before Ctrl+O:\n%s", screen)
+	if strings.Contains(screen, "line 1 hidden-head") {
+		t.Fatalf("expected collapsed bash head before Ctrl+O:\n%s", screen)
 	}
 
 	// 2. Ctrl+O expands historical tool calls in place!
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'o', Mod: term.ModCtrl})
 	h.Engine().RenderNow()
 	expandedScreen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(expandedScreen, "line 2 details") {
-		t.Fatalf("expected Ctrl+O to expand tool output in place:\n%s", expandedScreen)
+	if !strings.Contains(expandedScreen, "line 1 hidden-head") {
+		t.Fatalf("expected Ctrl+O to expand full tool output in place:\n%s", expandedScreen)
 	}
 
 	// 3. Ctrl+E cycles thinking display to expanded across history!

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	oldchat "github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
@@ -255,14 +256,20 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
 			if details, ok := e.Partial.Details.(toolresult.BashDetails); ok {
-				tc.SetProgress(details.Tail)
+				tc.SetProgress(oldchat.ToolProgress{
+					ShellLabel:    details.ShellLabel,
+					Counter:       e.Partial.Content.Text(),
+					Tail:          details.Tail,
+					LineCount:     details.LineCount,
+					TailTruncated: details.TailTruncated,
+				})
 			}
 		}
 
 	case sdkagent.ToolEnd:
 		content := sdkagent.ResultContent(e.Result, e.Err).Text()
 		if tc, ok := h.activeTools[e.ID]; ok {
-			tc.SetResult(content, e.Err != nil)
+			tc.SetResult(content, e.Err != nil, e.Result.Details)
 			delete(h.activeTools, e.ID)
 		}
 		tr := core.ToolResult{
