@@ -31,7 +31,12 @@
       }
     }
   },
-  "copilot": {"default_input": ["text", "image"]},
+  "copilot": {
+    "default_input": ["text", "image"],
+    "models": {
+      "claude-fable-5": {"always_reasons": true}
+    }
+  },
   "google": {"default_input": ["text", "image"]},
   "google-vertex": {"default_input": ["text", "image"]},
   "deepseek": {"default_effort": "high"},

@@ -153,7 +153,29 @@ precedence afterward. API-key environment precedence is unchanged. A terminal
 refresh error requires removing the subscription credential in `/models` and
 signing in again; retrying the expired token cannot recover it.
 
-## Copilot account quota
+## Copilot transport and account quota
+
+`copilot_transport.go` wraps the SDK's Copilot HTTP transport to keep client
+identity headers (`Editor-Version`, `Editor-Plugin-Version`, `User-Agent`)
+current by discovering the latest stable VS Code and `GitHub.copilot-chat`
+versions via unauthenticated metadata lookups (2s timeout, 24h TTL, 5m retry on
+failure, bundled fallback when offline or `SAN_DISABLE_MODEL_REFRESH=1`). On
+HTTP `466`, replayable requests negotiate `X-GitHub-Api-Version` across
+fallback candidates (`2025-05-01`, `2026-03-10`, then omitted), caching the
+winning version for subsequent requests. Non-JSON error bodies are wrapped into
+a JSON error envelope compatible with both OpenAI and Anthropic drivers so
+upstream messages are preserved rather than collapsing to `OpenAI API error: 466`.
+`SAN_COPILOT_API_VERSION` (including `none`/`off` to omit the header) pins the
+API version explicitly.
+
+`copilot_routes.go` handles per-model Copilot protocol routing by reading each
+model's live `supported_endpoints` from `GET /models` without extra network
+calls: models advertising `/v1/messages` open on Anthropic Messages (with
+Bearer auth and model-specific `AnthropicCompat` adjustment), models
+advertising `/responses` open on OpenAI Responses (both Responses-only and dual
+`/chat/completions` + `/responses` models), and models advertising only
+`/chat/completions` (such as enterprise tenants omitting `/v1/messages`) stay
+on OpenAI Chat Completions.
 
 `copilot_quota.go` provides `FetchCopilotQuota(ctx)`, querying GitHub's internal
 `/copilot_internal/user` endpoint with the existing GitHub OAuth credential and
@@ -234,6 +256,9 @@ internal/llm/vendor_credentials_test.go — fresh credential reads and environme
 internal/llm/vendor_signin_test.go — cross-process token rotation through the SDK transport.
 internal/llm/vendor_data_test.go — the data layers, the models.dev trim, and
                                 each model's ladder against its protocol.
+internal/llm/copilot_quota_test.go — Copilot quota decoding and failures.
+internal/llm/copilot_routes_test.go — Copilot supported_endpoints protocol routing.
+internal/llm/copilot_transport_test.go — Copilot version discovery, 466 recovery, and non-JSON error normalization.
 internal/llm/vendor_live_test.go — one real turn per configured vendor,
                                 opt-in via SAN_SDK_LIVE.
 ```

@@ -56,6 +56,9 @@ func configureSignIn(vendor catalog.Vendor, cfg *endpoint.Config) error {
 	if err != nil {
 		return err
 	}
+	if vendor.ID == copilotVendor {
+		client.Transport = newCopilotTransport(client.Transport, defaultCopilotIdentity)
+	}
 
 	cfg.APIKey = ""
 	cfg.HTTPClient = client
