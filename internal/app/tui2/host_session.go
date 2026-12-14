@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 func (h *Host) openOrResumeSession(ctx context.Context) error {
@@ -47,6 +48,9 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		return err
 	}
 	h.session = sess
+	if h.engine != nil {
+		h.engine.ClearImages()
+	}
 	h.rebuildTranscriptFromSession()
 	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Resumed session %s", id))
 	return nil
@@ -75,6 +79,9 @@ func (h *Host) resetConversation() {
 	h.allTools = nil
 	h.allAssistants = nil
 	h.layout.Document.Clear()
+	if h.engine != nil {
+		h.engine.ClearImages()
+	}
 	if h.layout.Welcome != nil {
 		h.layout.Document.Add(h.layout.Welcome)
 	}
@@ -111,7 +118,19 @@ func (h *Host) rebuildTranscriptFromSession() {
 			if display == "" {
 				display = msg.Content
 			}
-			h.layout.Document.Add(chat.NewUserMessage(display))
+			um := chat.NewUserMessage(display)
+			if len(msg.Images) > 0 {
+				imgs := make([]ai.Image, 0, len(msg.Images))
+				for _, att := range msg.Images {
+					im := att.Image
+					if im.FileName == "" {
+						im.FileName = att.Path
+					}
+					imgs = append(imgs, im)
+				}
+				um.SetImages(imgs)
+			}
+			h.layout.Document.Add(um)
 
 		case core.ChatAssistant:
 			am := chat.NewAssistantMessage(h.thinking)
@@ -131,6 +150,9 @@ func (h *Host) rebuildTranscriptFromSession() {
 				tc.SetExpanded(h.expanded)
 				if res, ok := results[call.ID]; ok {
 					tc.SetResult(res.Content.Text(), res.IsError, msg.ToolDetails)
+					if imgs := chat.ExtractContentImages(res.Content); len(imgs) > 0 {
+						tc.SetImages(imgs)
+					}
 				}
 				h.allTools = append(h.allTools, tc)
 				h.layout.Document.Add(tc)

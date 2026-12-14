@@ -41,15 +41,17 @@ import (
 	"github.com/genai-io/san/internal/tool/fs"
 	_ "github.com/genai-io/san/internal/tool/register"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
 )
 
 // Options configures the tui2 interactive Host.
 type Options struct {
-	Run      setting.RunOptions
-	Mode     tui.Mode
-	Terminal term.Terminal // nil uses term.NewTTY()
+	Run           setting.RunOptions
+	Mode          tui.Mode
+	Terminal      term.Terminal       // nil uses term.NewTTY()
+	ImageProtocol *ansi.ImageProtocol // nil auto-detects on TTY (respecting SAN_IMAGE_PROTOCOL)
 }
 
 // Host is the single-owner interactive TUI host that wires San's runtime,
@@ -298,11 +300,21 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		widgets.InitTheme("dark")
 	}
 
+	imgProto := opts.ImageProtocol
+	if imgProto == nil {
+		if raw := os.Getenv("SAN_IMAGE_PROTOCOL"); raw != "" {
+			if p, ok := ansi.ParseImageProtocol(raw); ok {
+				imgProto = &p
+			}
+		}
+	}
+
 	h.engine = tui.New(tui.Options{
-		Terminal:   opts.Terminal,
-		Mode:       opts.Mode,
-		ExitOutput: tui.ExitDumpTranscript,
-		Theme:      initialTheme,
+		Terminal:      opts.Terminal,
+		Mode:          opts.Mode,
+		ExitOutput:    tui.ExitDumpTranscript,
+		Theme:         initialTheme,
+		ImageProtocol: imgProto,
 		OnColorScheme: func(dark bool) {
 			if dark {
 				widgets.InitTheme("dark")

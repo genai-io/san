@@ -7,8 +7,11 @@ import (
 	oldchat "github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/widgets"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
+	"github.com/genai-io/tui-go/widget"
 )
 
 var toolSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -41,6 +44,8 @@ type ToolCall struct {
 
 	progress   *oldchat.ToolProgress
 	resultData *oldchat.ToolResultData
+	images     []*widget.Image
+	lastProto  ansi.ImageProtocol
 	expanded   bool
 }
 
@@ -112,6 +117,23 @@ func (t *ToolCall) SetResult(content string, isError bool, details any) {
 	t.Invalidate()
 }
 
+func (t *ToolCall) SetImages(imgs []ai.Image) {
+	t.images = t.images[:0]
+	for _, im := range imgs {
+		if w := NewInlineImage(im, "  "); w != nil {
+			t.images = append(t.images, w)
+		}
+	}
+	t.Invalidate()
+}
+
+func (t *ToolCall) Invalidate() {
+	for _, im := range t.images {
+		im.Invalidate()
+	}
+	t.Cache.Invalidate()
+}
+
 func (t *ToolCall) SetExpanded(expanded bool) {
 	if t.expanded == expanded {
 		return
@@ -124,6 +146,10 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 }
 
 func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
+	if ctx.ImageProtocol != t.lastProto {
+		t.lastProto = ctx.ImageProtocol
+		t.Invalidate()
+	}
 	return t.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
@@ -167,6 +193,14 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		lines := strings.Split(rendered, "\n")
+		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
+			for _, im := range t.images {
+				imgLines := im.Render(ctx, cols).Rows
+				if len(imgLines) > 0 {
+					lines = append(lines, imgLines...)
+				}
+			}
+		}
 		lines = append(lines, "")
 		return lines
 	})

@@ -1,7 +1,12 @@
 package tui2
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -13,6 +18,7 @@ import (
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 )
 
@@ -356,5 +362,108 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 	// Plain "quit" and "/exit" are recognized as exit requests.
 	if !isExitRequest("exit") || !isExitRequest("quit") {
 		t.Fatalf("expected isExitRequest to match exit and quit")
+	}
+}
+
+func TestHostInlineImageRenderingAcrossProtocols(t *testing.T) {
+	im := image.NewRGBA(image.Rect(0, 0, 240, 120))
+	im.Set(0, 0, color.RGBA{R: 40, G: 160, B: 220, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	b64 := base64.StdEncoding.EncodeToString(buf.Bytes())
+
+	tests := []struct {
+		name      string
+		proto     ansi.ImageProtocol
+		wantSeq   string
+		forbidSeq string
+	}{
+		{
+			name:    "kitty-placeholder",
+			proto:   ansi.ImageProtocolKittyPlaceholder,
+			wantSeq: "\x1b_Ga=T,f=100,t=d,U=1,q=2",
+		},
+		{
+			name:    "kitty-direct",
+			proto:   ansi.ImageProtocolKitty,
+			wantSeq: "\x1b_Ga=T,f=100,q=2,C=1",
+		},
+		{
+			name:    "iterm2",
+			proto:   ansi.ImageProtocolITerm2,
+			wantSeq: "\x1b]1337;File=inline=1",
+		},
+		{
+			name:      "none-fallback",
+			proto:     ansi.ImageProtocolNone,
+			forbidSeq: "\x1b_G",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ht := term.NewHeadless(80, 28)
+			p := tc.proto
+			h, err := NewHost(t.TempDir(), Options{
+				Run:           setting.RunOptions{Version: "test"},
+				Mode:          tui.ModeFullscreen,
+				Terminal:      ht,
+				ImageProtocol: &p,
+			})
+			if err != nil {
+				t.Fatalf("NewHost: %v", err)
+			}
+			t.Cleanup(func() { _ = h.Close() })
+
+			resp := &ai.Response{
+				Content: ai.Content{
+					ai.ToolCallBlock(ai.ToolCall{
+						ID:    "call-img",
+						Name:  "Read",
+						Input: `{"file_path":"/tmp/diagram.png"}`,
+					}),
+				},
+			}
+			h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+			h.applyOutboxEvent(sdkagent.InferenceEnd{Response: resp})
+			h.applyOutboxEvent(sdkagent.ToolEnd{
+				ID:   "call-img",
+				Name: "Read",
+				Result: sdkagent.Result{
+					Content: ai.Content{
+						ai.TextBlock("Read image /tmp/diagram.png"),
+						ai.ImageBlock(ai.Image{
+							MediaType: "image/png",
+							Data:      b64,
+							FileName:  "/tmp/diagram.png",
+						}),
+					},
+				},
+			})
+			h.Engine().RequestRender()
+			h.Engine().RenderNow()
+
+			raw := ht.RawOutput()
+			if tc.wantSeq != "" && !strings.Contains(raw, tc.wantSeq) {
+				t.Fatalf("expected %q in terminal output for protocol %s", tc.wantSeq, tc.proto)
+			}
+			if tc.proto == ansi.ImageProtocolKittyPlaceholder && !strings.Contains(raw, "\U0010EEEE") {
+				t.Fatalf("expected Kitty Unicode placeholder cells in terminal output")
+			}
+			if tc.forbidSeq != "" && strings.Contains(raw, tc.forbidSeq) {
+				t.Fatalf("unexpected graphics sequence %q when protocol is none", tc.forbidSeq)
+			}
+
+			// Clearing conversation frees Kitty image buffers cleanly.
+			if tc.proto == ansi.ImageProtocolKittyPlaceholder || tc.proto == ansi.ImageProtocolKitty {
+				h.Submit("/clear")
+				h.Engine().RenderNow()
+				if !strings.Contains(ht.RawOutput(), ansi.DeleteAllKittyImages()) {
+					t.Fatalf("expected /clear to emit DeleteAllKittyImages for %s", tc.proto)
+				}
+			}
+		})
 	}
 }

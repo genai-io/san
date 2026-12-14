@@ -287,15 +287,19 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 
 	case sdkagent.ToolEnd:
-		content := sdkagent.ResultContent(e.Result, e.Err).Text()
+		resContent := sdkagent.ResultContent(e.Result, e.Err)
+		content := resContent.Text()
 		if tc, ok := h.activeTools[e.ID]; ok {
 			tc.SetResult(content, e.Err != nil, e.Result.Details)
+			if imgs := chat.ExtractContentImages(resContent); len(imgs) > 0 {
+				tc.SetImages(imgs)
+			}
 			delete(h.activeTools, e.ID)
 		}
 		tr := core.ToolResult{
 			ToolCallID: e.ID,
 			ToolName:   e.Name,
-			Content:    sdkagent.ResultContent(e.Result, e.Err),
+			Content:    resContent,
 			IsError:    e.Err != nil,
 		}
 		sideEffect := tool.PopSideEffect(e.ID)

@@ -6,8 +6,10 @@ import (
 	"time"
 
 	oldchat "github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/widget"
 )
 
 const userPromptGlyph = "❭ "
@@ -16,14 +18,37 @@ const userPromptGlyph = "❭ "
 // so fullscreen prompt navigation can jump directly between turns.
 type UserMessage struct {
 	tui.Cache
-	content string
+	content   string
+	images    []*widget.Image
+	lastProto ansi.ImageProtocol
 }
 
 func NewUserMessage(content string) *UserMessage {
 	return &UserMessage{content: content}
 }
 
+func (u *UserMessage) SetImages(imgs []ai.Image) {
+	u.images = u.images[:0]
+	for _, im := range imgs {
+		if w := NewInlineImage(im, "  "); w != nil {
+			u.images = append(u.images, w)
+		}
+	}
+	u.Invalidate()
+}
+
+func (u *UserMessage) Invalidate() {
+	for _, im := range u.images {
+		im.Invalidate()
+	}
+	u.Cache.Invalidate()
+}
+
 func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
+	if ctx.ImageProtocol != u.lastProto {
+		u.lastProto = ctx.ImageProtocol
+		u.Invalidate()
+	}
 	return u.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
@@ -40,6 +65,13 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 					out = append(out, ansi.PromptStartMarker+prompt+wl)
 				} else {
 					out = append(out, gutter+wl)
+				}
+			}
+		}
+		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(u.images) > 0 {
+			for _, im := range u.images {
+				if imgLines := im.Render(ctx, cols).Rows; len(imgLines) > 0 {
+					out = append(out, imgLines...)
 				}
 			}
 		}
