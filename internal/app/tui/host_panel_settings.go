@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
@@ -37,7 +36,7 @@ func boolSetting(id, label, desc string, get func() bool, toggle func()) setting
 	return settingItemSpec{id: id, label: label, desc: desc, value: func() string { return onOffLabel(get()) }, step: step}
 }
 
-func (h *Host) openSpecSettingsPanel(glyph, title, tagline string, tabs []settingTabSpec, after func(), widthPct, maxW int) {
+func (h *Host) openSpecSettingsPanel(glyph, title, tagline string, tabs []settingTabSpec, after func()) {
 	byID := make(map[string]func(int))
 	for _, t := range tabs {
 		for _, it := range t.items {
@@ -70,7 +69,7 @@ func (h *Host) openSpecSettingsPanel(glyph, title, tagline string, tabs []settin
 		h.engine.RequestRender()
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(panel, widthPct, maxW)
+	h.showStandardCard(panel)
 }
 
 func onOffLabel(b bool) string {
@@ -280,7 +279,7 @@ func (h *Host) openSettingsPanel() {
 		},
 	}
 
-	h.openSpecSettingsPanel("⚙", "Settings", "configure San", tabs, nil, 78, 80)
+	h.openSpecSettingsPanel("⚙", "Settings", "configure San", tabs, nil)
 }
 
 // ── /reflect ────────────────────────────────────────────────────────────────
@@ -369,89 +368,5 @@ func (h *Host) openReflectPanel() {
 
 	h.openSpecSettingsPanel("✦", "Reflection", "memory, skills & recap", tabs, func() {
 		_ = h.settings.Reload(h.cwd)
-	}, 78, 80)
-}
-
-// ── /autopilot ──────────────────────────────────────────────────────────────
-
-func (h *Host) openAutopilotPanel() {
-	tabs := []settingTabSpec{
-		{
-			title: "Steers",
-			items: []settingItemSpec{
-				boolSetting("steer_perm", "Approve permissions", "Auto-approve gray-zone tool calls while in Autopilot mode.",
-					func() bool { return h.autoPilot.Steers.PermissionOn() },
-					func() { v := !h.autoPilot.Steers.PermissionOn(); h.autoPilot.Steers.Permission = &v }),
-				boolSetting("steer_question", "Answer questions", "Let the copilot answer AskUserQuestion prompts on your behalf.",
-					func() bool { return h.autoPilot.Steers.Question },
-					func() { h.autoPilot.Steers.Question = !h.autoPilot.Steers.Question }),
-				boolSetting("steer_bash", "Answer Bash prompts", "Respond to interactive terminal prompts in running commands.",
-					func() bool { return h.autoPilot.Steers.BashPrompt },
-					func() { h.autoPilot.Steers.BashPrompt = !h.autoPilot.Steers.BashPrompt }),
-				boolSetting("steer_turnend", "Auto-continue turns", "Continue driving after a turn finishes until the mission is met.",
-					func() bool { return h.autoPilot.Steers.TurnEnd },
-					func() { h.autoPilot.Steers.TurnEnd = !h.autoPilot.Steers.TurnEnd }),
-				boolSetting("steer_suggest", "Input suggestions", "Propose the next prompt in the input line.",
-					func() bool { return h.autoPilot.Steers.SuggestOn() },
-					func() { v := !h.autoPilot.Steers.SuggestOn(); h.autoPilot.Steers.Suggest = &v }),
-			},
-		},
-		{
-			title: "Session",
-			items: []settingItemSpec{
-				valSetting("max_cont", "Max continuations", "Cap on automatic TurnEnd continuations before yielding to you.",
-					func() string {
-						if h.autoPilot.ContinuationsUnlimited() {
-							return "unlimited"
-						}
-						return strconv.Itoa(h.autoPilot.ResolvedMaxContinuations())
-					},
-					func(dir int) {
-						cur := h.autoPilot.ResolvedMaxContinuations()
-						if h.autoPilot.ContinuationsUnlimited() {
-							cur = -1
-						}
-						h.autoPilot.MaxContinuations = stepIntChoice(cur, []int{-1, 3, 10, 25}, dir)
-					}),
-				boolSetting("ap_engage", "Autopilot mode", "Toggle Autopilot operation mode immediately.",
-					func() bool { return h.mode == setting.ModeAutoPilot },
-					func() {
-						if h.mode == setting.ModeAutoPilot {
-							h.mode = setting.ModeNormal
-						} else {
-							h.mode = setting.ModeAutoPilot
-						}
-						if h.sessionPerms != nil {
-							h.sessionPerms.SetMode(h.mode)
-						}
-						h.refreshStatus()
-					}),
-				valSetting("ap_mission", "Current mission", "Press Enter to clear the active mission (use /goal <text> to set).",
-					func() string {
-						if m := strings.TrimSpace(h.autoPilot.Mission); m != "" {
-							return m
-						}
-						return "(none — use /goal <text>)"
-					},
-					func(int) {
-						h.autoPilot.Mission = ""
-						h.autoPilot.MissionState = ""
-					}),
-				valSetting("ap_model", "Judge model", "Model used for copilot steer decisions (configured in settings.json).",
-					func() string {
-						if h.autoPilot.Model != "" {
-							return h.autoPilot.Model
-						}
-						return "session model"
-					}, nil),
-			},
-		},
-	}
-
-	h.openSpecSettingsPanel("✦", "Autopilot", "configure copilot steers & mission", tabs, func() {
-		_ = setting.UpdateAutoPilotAt(h.autoPilot, setting.ScopeUser)
-		if h.settings != nil {
-			_ = h.settings.Reload(h.cwd)
-		}
-	}, 80, 82)
+	})
 }

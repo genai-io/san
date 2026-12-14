@@ -311,6 +311,25 @@ Test instructions.
 	}
 }
 
+func TestRegistryNilStoreSafety(t *testing.T) {
+	r := NewRegistry()
+	r.skills["mem-skill"] = &Skill{Name: "mem-skill", State: StateEnable}
+
+	if got := r.StatesAt(setting.ScopeProject); got != nil {
+		t.Fatalf("StatesAt(ScopeProject) = %v, want nil", got)
+	}
+	if got := r.StatesAt(setting.ScopeUser); got != nil {
+		t.Fatalf("StatesAt(ScopeUser) = %v, want nil", got)
+	}
+	if err := r.SetState("mem-skill", StateActive, setting.ScopeProject); err != nil {
+		t.Fatalf("SetState with nil store returned err: %v", err)
+	}
+	sk, _ := r.Get("mem-skill")
+	if sk.State != StateActive {
+		t.Fatalf("in-memory state = %q, want %q", sk.State, StateActive)
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsHelper(s, substr))
 }

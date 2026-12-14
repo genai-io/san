@@ -15,6 +15,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
@@ -107,9 +108,11 @@ type Host struct {
 	streaming           bool
 	activeAssistant     *chat.AssistantMessage
 	activeTools         map[string]*chat.ToolCall
+	activeSideNotes     []*chat.SideNote
 	allTools            []*chat.ToolCall
 	allAssistants       []*chat.AssistantMessage
 	activeOverlay       *tui.OverlayHandle
+	activeAutopilot     *overlay.Autopilot
 	outboxCancel        context.CancelFunc
 	permCancel          context.CancelFunc
 	spinnerStop         chan struct{}
@@ -702,6 +705,10 @@ func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
 }
 
 func (h *Host) dismissOverlay() {
+	if h.activeAutopilot != nil {
+		h.activeAutopilot.Cancel()
+		h.activeAutopilot = nil
+	}
 	if h.activeOverlay != nil {
 		h.activeOverlay.Hide()
 		h.activeOverlay = nil
@@ -760,12 +767,24 @@ func (h *Host) startSpinnerLoop() {
 							tc.Tick()
 							changed = true
 						}
+						for _, sn := range h.activeSideNotes {
+							sn.Tick()
+							changed = true
+						}
+						if h.activeAutopilot != nil && h.activeAutopilot.Tick() {
+							changed = true
+						}
 						if h.refreshTracker() {
 							changed = true
 						}
 					} else {
 						for _, tc := range h.activeTools {
 							if tc.TickClock() {
+								changed = true
+							}
+						}
+						for _, sn := range h.activeSideNotes {
+							if sn.TickClock() {
 								changed = true
 							}
 						}

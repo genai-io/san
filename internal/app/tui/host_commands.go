@@ -453,13 +453,14 @@ func (h *Host) openCommandPalette() {
 	}
 
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:        "✦",
-		Title:        "Command Palette",
-		Tagline:      "jump to any panel or action",
-		Searchable:   true,
-		SearchHint:   "Type a panel or command...",
-		EmptyMessage: "No matching command",
-		Hints:        "↑/↓ navigate · Enter open · Esc close",
+		Glyph:          "✦",
+		Title:          "Command Palette",
+		Tagline:        "jump to any panel or action",
+		Searchable:     true,
+		ShowInlineDesc: true,
+		SearchHint:     "Type a panel or command...",
+		EmptyMessage:   "No matching command",
+		Hints:          "↑/↓ navigate · Enter open · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
 			if row.ID == "find" {
@@ -470,7 +471,24 @@ func (h *Host) openCommandPalette() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 76, 80)
+	h.showStandardCard(panel)
+}
+
+const (
+	// Unified two-tier overlay sizing keeps every San floating card visually
+	// harmonious instead of jumping between arbitrary widths.
+	cardStandardPct = 84
+	cardStandardMax = 92
+	cardWidePct     = 88
+	cardWideMax     = 102
+)
+
+func (h *Host) showStandardCard(comp tui.Component) {
+	h.showCardOverlay(comp, cardStandardPct, cardStandardMax)
+}
+
+func (h *Host) showWideCard(comp tui.Component) {
+	h.showCardOverlay(comp, cardWidePct, cardWideMax)
 }
 
 func (h *Host) showCardOverlay(comp tui.Component, widthPct, maxWidth int) {

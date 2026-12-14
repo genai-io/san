@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/aside"
@@ -226,9 +227,12 @@ func (h *Host) handleCompactCommand(args string) {
 // ── /btw & /recap ───────────────────────────────────────────────────────────
 
 func (h *Host) handleBtwCommand(args string) {
-	question := strings.TrimSpace(args)
+	question := strings.Join(strings.Fields(strings.TrimSpace(args)), " ")
 	if question == "" {
-		h.addNotice(chat.NoticeInfo, "Usage: /btw <question>")
+		if h.layout != nil && h.layout.Composer != nil {
+			h.layout.Composer.SetText("/btw ")
+		}
+		h.showToast("Ask a side question without interrupting the main turn")
 		return
 	}
 	client := h.buildLLMClient()
@@ -254,15 +258,22 @@ func (h *Host) handleBtwCommand(args string) {
 		Purpose:  session.PurposeBtw,
 	}, btwSystemInstructions, question)
 
-	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("btw: %s (thinking…)", question))
+	note := chat.NewSideNote(question)
+	h.activeSideNotes = append(h.activeSideNotes, note)
+	h.layout.Document.Add(note)
+	h.layout.Transcript.ScrollToEnd()
+	h.engine.RequestRender()
+
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		resp, err := snap.Complete(ctx)
 		rec := snap.Recording()
 		answer := ""
+		isErr := false
 		if err != nil {
 			answer = "Error: " + err.Error()
+			isErr = true
 		} else if txt := strings.TrimSpace(resp.Content.Text()); txt != "" {
 			answer = txt
 		} else if calls := resp.Content.ToolCalls(); len(calls) > 0 {
@@ -271,13 +282,16 @@ func (h *Host) handleBtwCommand(args string) {
 			answer = "(No answer.)"
 		}
 		h.engine.Update(func() {
+			if idx := slices.Index(h.activeSideNotes, note); idx >= 0 {
+				h.activeSideNotes = slices.Delete(h.activeSideNotes, idx, idx+1)
+			}
 			if owner != h.session {
 				_ = rec.Close()
 				return
 			}
-			text := fmt.Sprintf("btw: %s\n%s", question, answer)
-			_ = aside.FinishChange(context.Background(), rec, text, nil)
-			h.updateNotice(notice, chat.NoticeInfo, text)
+			_ = aside.FinishChange(context.Background(), rec, oldchat.SideNotice(question, answer), nil)
+			note.SetAnswer(answer, isErr)
+			h.engine.RequestRender()
 		})
 	}()
 }

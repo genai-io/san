@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 // ListRow represents one row inside a generic bordered ListPanel.
@@ -14,12 +15,15 @@ type ListRow struct {
 	ID          string
 	Name        string
 	Meta        string // right/secondary column (scope badge, model, status, count)
-	Description string // 2-line detail footer when selected
+	StateLabel  string // optional semantic state text right-aligned (colored via Enabled/Warning/Error)
+	Description string // inline preview (when enabled) and 2-line detail footer when selected
+	Hint        string // optional secondary hint line in footer when selected (e.g. skill argument hint)
 	DetailBody  string // optional full scrollable detail shown on Enter when DetailOnEnter is set
+	Tab         int    // tab index when ListPanelOptions.Tabs is set
 	Enabled     bool
 	Warning     bool
 	Error       bool
-	Selected    bool // radio mark style when UseRadio is true
+	Selected    bool // radio mark style when RadioSelect is true
 }
 
 // ListPanelOptions configures a bordered, searchable San list overlay.
@@ -27,11 +31,13 @@ type ListPanelOptions struct {
 	Glyph             string
 	Title             string
 	Tagline           string
+	Tabs              []string // optional tab strip (filters rows by ListRow.Tab)
 	SearchHint        string
 	EmptyMessage      string
 	Hints             string
 	Searchable        bool
 	ShowStatusDot     bool
+	ShowInlineDesc    bool // show muted description inline between Name and right-aligned Meta/StateLabel
 	RadioSelect       bool
 	OpenDetailOnEnter bool                          // Enter opens a scrollable detail sub-view inside the same card
 	OnAction          func(row ListRow, key string) // key is "enter", "space", or shortcut action name
@@ -53,6 +59,7 @@ type ListPanel struct {
 	opts      ListPanelOptions
 	allRows   []ListRow
 	filtered  []ListRow
+	activeTab int
 	query     []rune
 	selected  int
 	scrollTop int
@@ -69,6 +76,8 @@ type ListPanel struct {
 	detailScroll int
 
 	// Cached mouse hit geometry from last render.
+	tabSpans   []tabSpan
+	tabRowY    int
 	firstListY int
 	visibleEnd int
 
@@ -81,9 +90,32 @@ func NewListPanel(rows []ListRow, opts ListPanelOptions) *ListPanel {
 		opts:    opts,
 		allRows: rows,
 	}
+	if len(opts.Tabs) > 1 {
+		// Start on the first tab that actually holds rows so e.g. /skills
+		// opens straight to User when no project-local skills exist.
+		for t := range opts.Tabs {
+			if p.tabRowCount(t) > 0 {
+				p.activeTab = t
+				break
+			}
+		}
+	}
 	p.applyFilter()
 	return p
 }
+
+func (p *ListPanel) tabRowCount(tab int) int {
+	n := 0
+	for _, r := range p.allRows {
+		if r.Tab == tab {
+			n++
+		}
+	}
+	return n
+}
+
+// ActiveTab returns the currently selected tab index.
+func (p *ListPanel) ActiveTab() int { return p.activeTab }
 
 // Reload replaces the row list in place while preserving selection and search query.
 func (p *ListPanel) Reload(rows []ListRow) {
@@ -124,24 +156,38 @@ func (p *ListPanel) Focused() bool     { return p.focused }
 func (p *ListPanel) SetFocused(f bool) { p.focused = f; p.Invalidate() }
 
 func (p *ListPanel) applyFilter() {
+	hasTabs := len(p.opts.Tabs) > 1
 	q := strings.ToLower(strings.TrimSpace(string(p.query)))
-	if q == "" {
-		p.filtered = p.allRows
-	} else {
-		out := make([]ListRow, 0, len(p.allRows))
-		for _, r := range p.allRows {
-			hay := strings.ToLower(r.Name + " " + r.Meta + " " + r.Description)
-			if strings.Contains(hay, q) {
-				out = append(out, r)
+	out := make([]ListRow, 0, len(p.allRows))
+	for _, r := range p.allRows {
+		if hasTabs && r.Tab != p.activeTab {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(r.Name + " " + r.Meta + " " + r.StateLabel + " " + r.Description)
+			if !strings.Contains(hay, q) {
+				continue
 			}
 		}
-		p.filtered = out
+		out = append(out, r)
 	}
+	p.filtered = out
 	if p.selected >= len(p.filtered) {
 		p.selected = max(0, len(p.filtered)-1)
 	}
 	p.scrollTop = 0
 	p.Invalidate()
+}
+
+func (p *ListPanel) switchTab(idx int) {
+	if len(p.opts.Tabs) <= 1 || idx < 0 || idx >= len(p.opts.Tabs) || idx == p.activeTab {
+		return
+	}
+	p.clearConfirm()
+	p.activeTab = idx
+	p.selected = 0
+	p.scrollTop = 0
+	p.applyFilter()
 }
 
 func (p *ListPanel) HandlePaste(ev term.PasteEvent) tui.KeyResult {
@@ -241,6 +287,25 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 			p.opts.OnCancel()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
+	case term.KeyTab:
+		if len(p.opts.Tabs) > 1 {
+			if k.Mod.Has(term.ModShift) {
+				p.switchTab((p.activeTab - 1 + len(p.opts.Tabs)) % len(p.opts.Tabs))
+			} else {
+				p.switchTab((p.activeTab + 1) % len(p.opts.Tabs))
+			}
+		}
+		return tui.KeyResult{Handled: true, Render: true}
+	case term.KeyLeft:
+		if len(p.opts.Tabs) > 1 && len(p.query) == 0 {
+			p.switchTab((p.activeTab - 1 + len(p.opts.Tabs)) % len(p.opts.Tabs))
+		}
+		return tui.KeyResult{Handled: true, Render: true}
+	case term.KeyRight:
+		if len(p.opts.Tabs) > 1 && len(p.query) == 0 {
+			p.switchTab((p.activeTab + 1) % len(p.opts.Tabs))
+		}
+		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyUp:
 		p.clearConfirm()
 		if len(p.filtered) > 0 {
@@ -323,6 +388,14 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		return tui.MouseResult{Handled: true, Render: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
+		if len(p.opts.Tabs) > 1 && e.Y == p.tabRowY {
+			for i, sp := range p.tabSpans {
+				if e.X >= sp.StartX && e.X < sp.EndX {
+					p.switchTab(i)
+					return tui.MouseResult{Handled: true, Render: true}
+				}
+			}
+		}
 		if e.Y >= p.firstListY && p.visibleEnd > p.scrollTop {
 			idx := p.scrollTop + (e.Y - p.firstListY)
 			if idx >= p.scrollTop && idx < p.visibleEnd && idx < len(p.filtered) {
@@ -362,10 +435,20 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}).Rows
 		}
 
-		budget := CardBodyHeight(ctx.Viewport.Height, false, p.opts.Searchable)
+		hasTabs := len(p.opts.Tabs) > 1
+		if hasTabs {
+			_, p.tabSpans = layoutTabStrip(th, p.opts.Tabs, p.activeTab, innerW)
+			p.tabRowY = cardTabRowY
+		} else {
+			p.tabSpans = nil
+			p.tabRowY = -1
+		}
+
+		budget := CardBodyHeight(ctx.Viewport.Height, hasTabs, p.opts.Searchable)
 		var footer []string
 		if p.selected >= 0 && p.selected < len(p.filtered) {
-			if desc := strings.TrimSpace(p.filtered[p.selected].Description); desc != "" {
+			sel := p.filtered[p.selected]
+			if desc := strings.TrimSpace(sel.Description); desc != "" {
 				wrapped := ansi.Wrap(th.Fg(th.Muted, desc), max(1, innerW-2))
 				if len(wrapped) > 2 {
 					wrapped = wrapped[:2]
@@ -374,6 +457,9 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				for _, dl := range wrapped {
 					footer = append(footer, "  "+dl)
 				}
+			}
+			if hint := strings.TrimSpace(sel.Hint); hint != "" {
+				footer = append(footer, "  "+th.Fg(th.Dim, ansi.Truncate("hint: "+hint, max(1, innerW-2), "…")))
 			}
 		}
 
@@ -386,10 +472,7 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		// Record exact row Y where the first visible item starts for mouse hit-testing.
-		baseY := 3 // border (0) + header (1) + rule (2)
-		if p.opts.Searchable {
-			baseY += 2 // search row + spacer
-		}
+		baseY := CardBodyStartY(hasTabs, p.opts.Searchable)
 
 		var body []string
 		if len(p.filtered) == 0 {
@@ -407,7 +490,11 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 					nameColW = nw
 				}
 			}
-			nameColW = min(nameColW, max(16, innerW-20))
+			nameCap := max(16, innerW-22)
+			if p.opts.ShowInlineDesc {
+				nameCap = min(28, max(16, innerW/3))
+			}
+			nameColW = min(nameColW, nameCap)
 
 			end := min(len(p.filtered), p.scrollTop+listLimit)
 			p.firstListY = baseY
@@ -421,26 +508,63 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				isSel := i == p.selected
 
 				dot := ""
+				dotW := 0
 				if p.opts.RadioSelect {
 					if r.Selected {
 						dot = th.Fg(th.Focus, "●") + "  "
 					} else {
 						dot = th.Fg(th.Dim, "○") + "  "
 					}
+					dotW = 3
 				} else if p.opts.ShowStatusDot {
 					dot = dotForState(r.Enabled, r.Warning, r.Error, th) + "  "
+					dotW = 3
+				}
+
+				// Compose right-aligned column: optional dim Meta + optional semantic StateLabel.
+				right := ""
+				rightW := 0
+				if r.Meta != "" && r.StateLabel != "" {
+					right = th.Fg(th.Dim, r.Meta) + "  " + renderRowStateLabel(r, th)
+					rightW = ansi.Width(r.Meta) + 2 + ansi.Width(r.StateLabel)
+				} else if r.StateLabel != "" {
+					right = renderRowStateLabel(r, th)
+					rightW = ansi.Width(r.StateLabel)
+				} else if r.Meta != "" {
+					right = th.Fg(th.Dim, r.Meta)
+					rightW = ansi.Width(r.Meta)
 				}
 
 				name := ansi.PadRight(ansi.Truncate(r.Name, nameColW, "…"), nameColW)
-				meta := ""
-				if r.Meta != "" {
-					meta = "  " + th.Fg(th.Dim, r.Meta)
-				}
-				var row string
+				var left string
 				if isSel {
-					row = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + th.Style().Fg(th.TextBright).Bold().Render(name) + meta
+					left = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + th.Style().Fg(th.TextBright).Bold().Render(name)
 				} else {
-					row = "  " + dot + th.Fg(th.Text, name) + meta
+					left = "  " + dot + th.Fg(th.Text, name)
+				}
+				leftW := 2 + dotW + nameColW
+
+				// Inline muted description when enabled and space permits without crowding right column.
+				if p.opts.ShowInlineDesc && strings.TrimSpace(r.Description) != "" {
+					descRoom := innerW - leftW - rightW - 4
+					if rightW == 0 {
+						descRoom = innerW - leftW - 2
+					}
+					if descRoom >= 12 {
+						cleanDesc := strings.Join(strings.Fields(r.Description), " ")
+						trunc := ansi.Truncate(cleanDesc, descRoom, "…")
+						left += "  " + th.Fg(th.Muted, trunc)
+						leftW += 2 + ansi.Width(trunc)
+					}
+				}
+
+				var row string
+				if right == "" {
+					row = left
+				} else if leftW+2+rightW <= innerW {
+					row = left + strings.Repeat(" ", innerW-leftW-rightW) + right
+				} else {
+					row = left + "  " + right
 				}
 				body = append(body, ansi.Truncate(row, innerW, "…"))
 			}
@@ -449,22 +573,42 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
+		tabTotal := len(p.allRows)
+		if hasTabs {
+			tabTotal = p.tabRowCount(p.activeTab)
+		}
+
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         p.opts.Glyph,
 			Title:         p.opts.Title,
 			Tagline:       p.opts.Tagline,
+			Tabs:          p.opts.Tabs,
+			ActiveTab:     p.activeTab,
 			Searchable:    p.opts.Searchable,
 			SearchQuery:   string(p.query),
 			SearchHint:    p.opts.SearchHint,
-			SearchCount:   formatFilterCount(len(p.filtered), len(p.allRows)),
+			SearchCount:   formatFilterCount(len(p.filtered), tabTotal),
 			Focused:       p.focused,
 			ShowCursor:    true,
 			Body:          body,
-			MinBodyHeight: min(max(4, len(p.allRows)), budget-len(footer)),
+			MinBodyHeight: min(max(5, tabTotal), budget-len(footer)),
 			Footer:        footer,
 			Status:        p.statusText,
 			StatusErr:     p.statusErr,
 			Hints:         p.opts.Hints,
 		}).Rows
 	})
+}
+
+func renderRowStateLabel(r ListRow, th *theme.Theme) string {
+	switch {
+	case r.Error:
+		return th.Fg(th.Error, r.StateLabel)
+	case r.Warning:
+		return th.Fg(th.Warning, r.StateLabel)
+	case r.Enabled:
+		return th.Fg(th.Success, r.StateLabel)
+	default:
+		return th.Fg(th.Dim, r.StateLabel)
+	}
 }
