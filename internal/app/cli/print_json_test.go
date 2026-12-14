@@ -67,7 +67,7 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	if err := runPrintJSON(context.Background(), params, core.UserMessage("read note.txt", nil), &buf); err != nil {
+	if err := runPrintJSON(context.Background(), params, core.UserMessage("read note.txt", nil), false, &buf); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,8 +128,36 @@ func TestRunPrintJSONReturnsWriteError(t *testing.T) {
 		},
 	}
 	writeErr := errors.New("broken pipe")
-	err := runPrintJSON(context.Background(), params, core.UserMessage("hi", nil), failingWriter{err: writeErr})
+	err := runPrintJSON(context.Background(), params, core.UserMessage("hi", nil), false, failingWriter{err: writeErr})
 	if !errors.Is(err, writeErr) {
 		t.Fatalf("err = %v, want %v", err, writeErr)
+	}
+}
+
+func TestRunPrintNoSessionWritesNothingToDisk(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+	driver := aitest.New(aitest.Replies(ai.Response{
+		Content:    ai.TextContent("ephemeral reply"),
+		StopReason: ai.StopEndTurn,
+	}))
+	params := runtime.BuildParams{
+		Provider: staticTestProvider{client: driver.Client()},
+		ModelID:  "fake",
+		CWD:      cwd,
+		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+		},
+	}
+	var buf bytes.Buffer
+	if err := runPrintJSON(context.Background(), params, core.UserMessage("hi", nil), true, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "ephemeral reply") {
+		t.Fatalf("unexpected JSON output: %s", buf.String())
+	}
+	if entries, err := os.ReadDir(filepath.Join(home, ".san", "projects")); err == nil && len(entries) > 0 {
+		t.Fatalf("expected no session files on disk with --no-session, found %v", entries)
 	}
 }

@@ -17,9 +17,16 @@ import (
 	"github.com/genai-io/san/internal/tool"
 )
 
+// PrintOptions configures non-interactive --print execution.
+type PrintOptions struct {
+	Persona   string
+	Format    PrintFormat
+	NoSession bool
+}
+
 // Print streams one response and shuts down tasks started by the turn.
-func Print(userMessage, personaName string, format PrintFormat) (err error) {
-	outFormat, err := ParsePrintFormat(string(format))
+func Print(userMessage string, opts PrintOptions) (err error) {
+	outFormat, err := ParsePrintFormat(string(opts.Format))
 	if err != nil {
 		return err
 	}
@@ -40,11 +47,11 @@ func Print(userMessage, personaName string, format PrintFormat) (err error) {
 		return err
 	}
 	warnUntrustedWorkspace(cwd)
-	params, err := buildPrintParams(cwd, personaName)
+	params, err := buildPrintParams(cwd, opts.Persona)
 	if err != nil {
 		return err
 	}
-	if personaName != "" && params.ModelID != "" {
+	if opts.Persona != "" && params.ModelID != "" {
 		if models, err := llmProvider.ListModels(ctx); err == nil {
 			for _, m := range models {
 				if m.ID == params.ModelID {
@@ -56,9 +63,9 @@ func Print(userMessage, personaName string, format PrintFormat) (err error) {
 	}
 	params.Provider, params.ModelID = llmProvider, modelID
 	if outFormat == PrintFormatJSON {
-		return runPrintJSON(ctx, params, core.UserMessage(userMessage, nil), os.Stdout)
+		return runPrintJSON(ctx, params, core.UserMessage(userMessage, nil), opts.NoSession, os.Stdout)
 	}
-	res, err := runRecordedPrint(ctx, params, core.UserMessage(userMessage, nil), func(text string) { fmt.Print(text) })
+	_, res, err := runPrint(ctx, params, core.UserMessage(userMessage, nil), opts.NoSession, func(text string) { fmt.Print(text) })
 	if err != nil {
 		return err
 	}

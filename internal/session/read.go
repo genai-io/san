@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
@@ -20,6 +19,9 @@ func (s *Store) Attrs(ctx context.Context, id string) (Attrs, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return Attrs{}, err
 	}
+	if s.isMemory() {
+		return s.memory.attrs(id)
+	}
 	if _, err := os.Stat(s.eventsPath(id)); err != nil {
 		return Attrs{}, err
 	}
@@ -31,6 +33,13 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return Projection{}, err
 	}
+	if s.isMemory() {
+		proj, err := s.memory.read(id)
+		if err != nil {
+			return Projection{}, err
+		}
+		return *proj, nil
+	}
 	state, err := s.readEvents(ctx, id, nil)
 	if err != nil {
 		return Projection{}, err
@@ -38,27 +47,37 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 	return *state.projection, nil
 }
 
-// ContextRequest returns native active context at an inclusive event sequence.
-// Sequence zero selects the latest committed prefix. Full history is on Projection.Messages.
-func (s *Store) ContextRequest(ctx context.Context, id string, seq uint64) (*ai.Request, error) {
+// ReadTree returns the immutable session tree (with Attrs.Labels attached)
+// without claiming a writer or repairing files.
+func (s *Store) ReadTree(ctx context.Context, id string) (Tree, error) {
+	p, err := s.Read(ctx, id)
+	if err != nil {
+		return Tree{}, err
+	}
+	attrs, err := s.Attrs(ctx, id)
+	if err != nil {
+		return Tree{}, err
+	}
+	return p.Tree(attrs.Labels), nil
+}
+
+// RequestAt returns native model context at an inclusive tree node seq.
+// Sequence zero selects the active Head. Full history is on Projection.AllMessages.
+func (s *Store) RequestAt(ctx context.Context, id string, seq uint64) (*ai.Request, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
-	state, err := s.readEvents(ctx, id, nil)
+	p, err := s.Read(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	p := state.projection
 	if seq != 0 {
-		if seq > uint64(len(p.data.Events)) {
-			return nil, fmt.Errorf("event sequence out of range")
-		}
-		p, err = ReplayEventBatches(id, [][]Event{p.data.Events[:seq]}, state.validation)
+		p, err = p.SnapshotAt(seq)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return conversationRequest(p, nil), nil
+	return conversationRequest(&p, nil), nil
 }
 
 // InferenceRequest rebuilds an admitted request without opening its session writer.
@@ -66,11 +85,20 @@ func (s *Store) InferenceRequest(ctx context.Context, id string, seq uint64) (*a
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
-	state, err := s.readEvents(ctx, id, nil)
+	p, err := s.Read(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return reconstructInferenceRequest(id, *state.projection, seq, blobStore{dir: filepath.Join(s.sessionDir(id), "blobs")}, state.validation)
+	return reconstructInferenceRequest(p, seq, s.requestReader(id))
+}
+
+func (s *Store) requestReader(id string) func(string) (StandaloneRequest, error) {
+	if s.isMemory() {
+		return func(digest string) (StandaloneRequest, error) {
+			return s.memory.readRequest(id, digest)
+		}
+	}
+	return (blobStore{dir: filepath.Join(s.sessionDir(id), "blobs")}).Request
 }
 
 // CommittedBatches exposes checked SDK batches even when their application payload

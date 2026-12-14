@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -225,8 +226,11 @@ func TestProjectIDIsDerivedFromPlaceNotFromRegistry(t *testing.T) {
 	if a.ID != b.ID || a.ID != deriveProjectID("directory", a.Key) {
 		t.Fatalf("same place, different homes: %s %s", a.ID, b.ID)
 	}
-	if deriveProjectID("git", a.Key) == a.ID {
-		t.Fatal("kind is part of identity")
+	if !strings.HasPrefix(a.ID, "--") || !strings.HasSuffix(a.ID, "--") || !strings.Contains(a.ID, filepath.Base(a.Key)) {
+		t.Fatalf("expected readable plaintext project ID, got %q", a.ID)
+	}
+	if got := deriveProjectID("git", "/Users/alice/workspace/san/.git"); got != "--Users-alice-workspace-san--" {
+		t.Fatalf("git project ID = %q, want --Users-alice-workspace-san--", got)
 	}
 	// project.json describes the project; hand-editing or deleting it changes nothing.
 	path := filepath.Join(a.Root, "project.json")
@@ -244,5 +248,19 @@ func TestProjectIDIsDerivedFromPlaceNotFromRegistry(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) == "garbage" {
 		t.Fatal("description not refreshed")
+	}
+}
+
+func TestDeriveProjectIDLengthCap(t *testing.T) {
+	longPath := "/" + strings.Repeat("segment-with-中文/", 25)
+	id := deriveProjectID("directory", longPath)
+	if len(id) > maxProjectIDBytes {
+		t.Fatalf("len(id) = %d, exceeds %d", len(id), maxProjectIDBytes)
+	}
+	if !strings.HasPrefix(id, "--") || !strings.HasSuffix(id, "--") {
+		t.Fatalf("capped id = %q, want --...--", id)
+	}
+	if id != deriveProjectID("directory", longPath) {
+		t.Fatal("deriveProjectID is not deterministic for long paths")
 	}
 }

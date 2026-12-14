@@ -259,7 +259,7 @@ func (r *Recorder) RecordEvent(event core.Event) {
 		}
 	case sdkagent.MessagesReplaced:
 		p := r.session.Snapshot()
-		if !sameJSON(p.ActiveMessages(), e.Messages) && !sameJSON(p.consumedMessages(), e.Messages) {
+		if !sameJSON(p.Messages(), e.Messages) && !sameJSON(p.consumedMessages(), e.Messages) {
 			err = fmt.Errorf("context replacement must be committed through compaction or fork")
 		}
 	case sdkagent.InferenceEnd:

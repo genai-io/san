@@ -256,10 +256,10 @@ func TestManualCompactionCompletedResultOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if replace {
-				if len(m.features.Agent.Messages()) != 0 || len(loaded.ActiveMessages()) != len(request.Messages) {
+				if len(m.features.Agent.Messages()) != 0 || len(loaded.Messages()) != len(request.Messages) {
 					t.Fatal("late successful result changed history")
 				}
-			} else if len(loaded.ActiveMessages()) != 1 || !reflect.DeepEqual(loaded.ActiveMessages(), m.features.Agent.Messages()) || m.conv.Compact.Active {
+			} else if len(loaded.Messages()) != 1 || !reflect.DeepEqual(loaded.Messages(), m.features.Agent.Messages()) || m.conv.Compact.Active {
 				t.Fatal("successful result did not record and replace the native chain")
 			}
 		})
@@ -316,7 +316,7 @@ func TestManualCompactionOpensWriterBeforeReplacingHistory(t *testing.T) {
 				}
 			} else {
 				loaded, err := store.Read(t.Context(), "unopened")
-				if err != nil || len(loaded.ActiveMessages()) != 1 || !reflect.DeepEqual(loaded.ActiveMessages(), m.features.Agent.Messages()) {
+				if err != nil || len(loaded.Messages()) != 1 || !reflect.DeepEqual(loaded.Messages(), m.features.Agent.Messages()) {
 					t.Fatalf("unopened summary was not recorded: %v", err)
 				}
 			}

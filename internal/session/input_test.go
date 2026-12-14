@@ -33,8 +33,8 @@ func TestAcceptedInputOrderReplayAndFork(t *testing.T) {
 	}
 	p := owner.Snapshot()
 	want := []ai.Message{first, answer, queued}
-	if !reflect.DeepEqual(p.ActiveMessages(), want) || !reflect.DeepEqual(p.Messages(), want) {
-		t.Fatalf("queued input overtook output: %+v", p.ActiveMessages())
+	if !reflect.DeepEqual(p.Messages(), want) || !reflect.DeepEqual(p.AllMessages(), want) {
+		t.Fatalf("queued input overtook output: %+v", p.Messages())
 	}
 	// The next native boundary consumes the already-owned message without
 	// publishing duplicate history or losing the original acceptance evidence.
@@ -74,10 +74,10 @@ func TestAcceptedInputOrderReplayAndFork(t *testing.T) {
 		}
 		fp := fork.Snapshot()
 		if seq == 0 {
-			if !reflect.DeepEqual(fp.ActiveMessages(), want) || len(fp.data.Accepted) != 0 {
+			if !reflect.DeepEqual(fp.Messages(), want) || len(fp.data.Accepted) != 0 {
 				t.Fatal("full fork lost consumed order")
 			}
-		} else if !reflect.DeepEqual(fp.ActiveMessages(), accepted.ActiveMessages()) || len(fp.data.Accepted) != 1 {
+		} else if !reflect.DeepEqual(fp.Messages(), accepted.Messages()) || len(fp.data.Accepted) != 1 {
 			t.Fatal("prefix fork lost queued input")
 		}
 		if err := fork.Close(); err != nil {
@@ -93,7 +93,7 @@ func TestAcceptedInputOrderReplayAndFork(t *testing.T) {
 	}
 	defer reopened.Close()
 	replayed := reopened.Snapshot()
-	if !reflect.DeepEqual(replayed.ActiveMessages(), p.ActiveMessages()) || !reflect.DeepEqual(replayed.Events(), p.Events()) {
+	if !reflect.DeepEqual(replayed.Messages(), p.Messages()) || !reflect.DeepEqual(replayed.Events(), p.Events()) {
 		t.Fatal("replay changed accepted/consumed history")
 	}
 }
@@ -123,7 +123,7 @@ func TestAcceptedInputResumeConsumesRequestAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = owner.Snapshot()
-	if !reflect.DeepEqual(p.ActiveMessages(), []ai.Message{queued, answer}) {
+	if !reflect.DeepEqual(p.Messages(), []ai.Message{queued, answer}) {
 		t.Fatal("resumed output overtook restored input")
 	}
 }
@@ -152,7 +152,7 @@ func TestAcceptedInputRejectsChangedDuplicateAndPreservesOnCompaction(t *testing
 		t.Fatal(err)
 	}
 	p = owner.Snapshot()
-	if got := p.ActiveMessages(); len(got) != 2 || got[1].ID != queued.ID || len(p.data.Accepted) != 1 {
+	if got := p.Messages(); len(got) != 2 || got[1].ID != queued.ID || len(p.data.Accepted) != 1 {
 		t.Fatal("compaction dropped accepted pending input")
 	}
 }
@@ -177,7 +177,7 @@ func TestCompletionAcceptMessageFinishesRecallAndOwnsInputAtomically(t *testing.
 		t.Fatal(err)
 	}
 	p := owner.Snapshot()
-	if len(p.Unfinished().Inferences) != 0 || len(p.data.Accepted) != 1 || !reflect.DeepEqual(p.ActiveMessages(), []ai.Message{message}) {
+	if len(p.Unfinished().Inferences) != 0 || len(p.data.Accepted) != 1 || !reflect.DeepEqual(p.Messages(), []ai.Message{message}) {
 		t.Fatal("utility acceptance did not finish and own exact input")
 	}
 	events := p.Events()

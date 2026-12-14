@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/core"
@@ -28,7 +30,25 @@ func resumeDirectory(history session.Projection, requested string) (bool, error)
 	return false, session.ValidateResumeDirectory(initial, requested)
 }
 
-func (m *model) loadSessionByID(id string) error {
+// parseResumeTarget splits "<session-id>[@<seq>]" into session ID and
+// optional target branch head seq (0 means use the session's persisted head).
+func parseResumeTarget(raw string) (string, uint64, error) {
+	id, seqText, hasAt := strings.Cut(raw, "@")
+	if !hasAt {
+		return raw, 0, nil
+	}
+	seq, err := strconv.ParseUint(seqText, 10, 64)
+	if err != nil || seq == 0 {
+		return "", 0, fmt.Errorf("invalid branch seq %q in %q", seqText, raw)
+	}
+	return id, seq, nil
+}
+
+func (m *model) loadSessionByID(raw string) error {
+	id, targetHead, err := parseResumeTarget(raw)
+	if err != nil {
+		return err
+	}
 	if err := m.ensureSessionStore(); err != nil {
 		return err
 	}
@@ -42,6 +62,12 @@ func (m *model) loadSessionByID(id string) error {
 	history, err := m.features.SessionStore.Read(context.Background(), id)
 	if err != nil {
 		return err
+	}
+	if targetHead != 0 {
+		history, err = history.SnapshotAt(targetHead)
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := resumeDirectory(history, m.env.CWD); err != nil {
 		return err
@@ -66,6 +92,14 @@ func (m *model) loadSessionByID(id string) error {
 		}
 		opened, err = m.features.SessionStore.Open(context.Background(), id)
 		if err != nil {
+			return err
+		}
+	}
+	if targetHead != 0 {
+		if err := opened.SwitchBranch(context.Background(), targetHead); err != nil {
+			if !reuse {
+				return errors.Join(err, opened.Close())
+			}
 			return err
 		}
 	}
@@ -184,7 +218,7 @@ func (m *model) restoreHistory(history session.Projection) error {
 	m.resetRecap()
 	m.conv.Messages = m.features.SessionStore.ChatRows(history)
 	m.earlyNotices = nil
-	active := history.ActiveMessages()
+	active := history.Messages()
 	m.features.Agent.SetMessages(active)
 	m.features.Reminder.RestoreHistory(active)
 	m.conv.CommittedCount = 0

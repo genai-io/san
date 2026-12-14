@@ -112,7 +112,7 @@ func TestRestoreNeverOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	create := testEvent(1, "", SessionCreatePayload{ProjectID: store.projectID, Workspace: store.workspace, InitialCWD: store.cwd, AgentID: "other"})
-	again, err := store.createSession(ctx, "again", "session", create, EventValidationContext{})
+	again, err := store.createSession(ctx, "again", "session", create)
 	if err != nil {
 		t.Fatal(err)
 	}

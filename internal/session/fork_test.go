@@ -24,7 +24,7 @@ func forkSource(t *testing.T, store *Store) *eventSession {
 	ctx := context.Background()
 	create := Event{Seq: 1, Type: EventSessionCreate, SchemaVersion: 1, Time: 1000, Payload: SessionCreatePayload{
 		ProjectID: store.projectID, Workspace: store.workspace, InitialCWD: store.cwd, AgentID: "main", Parent: &ParentLink{Session: "boss"}}}
-	src, err := store.createSession(ctx, "c", "src", create, EventValidationContext{ParentAncestors: map[string][]string{"boss": {"boss"}}})
+	src, err := store.createSession(ctx, "c", "src", create)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,22 +34,20 @@ func forkSource(t *testing.T, store *Store) *eventSession {
 		t.Fatal(err)
 	}
 	provider, model := "p", "m"
-	foreign := EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{foreignKey("child", 1): {Type: EventMessageAppend, MessageIDs: []string{"c1"}}}}
 	for _, step := range []struct {
 		id  string
-		v   EventValidationContext
 		evt Event
 	}{
-		{"m", EventValidationContext{}, testEvent(2, "", MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "hello")}})},
-		{"g", EventValidationContext{}, testEvent(3, "", SessionUpdatePayload{State: &StatePatch{GroupHint: SetField(GroupHint{GroupID: "g", MemberID: "me"})}})},
-		{"f", foreign, func() Event {
+		{"m", testEvent(2, "", MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "hello")}})},
+		{"g", testEvent(3, "", SessionUpdatePayload{State: &StatePatch{GroupHint: SetField(GroupHint{GroupID: "g", MemberID: "me"})}})},
+		{"f", func() Event {
 			e := testEvent(4, "", MessageAppendPayload{Messages: []ai.Message{eventText("from-child", ai.RoleAssistant, "done")}})
 			e.Source = &EventRef{Session: "child", Seq: 1}
 			return e
 		}()},
-		{"i", EventValidationContext{}, testEvent(5, "", InferenceStartPayload{Purpose: PurposeJudge, Request: EventConfig{Provider: &provider, Model: &model}, Input: InferenceInput{Standalone: digest}})},
+		{"i", testEvent(5, "", InferenceStartPayload{Purpose: PurposeJudge, Request: EventConfig{Provider: &provider, Model: &model}, Input: InferenceInput{Standalone: digest}})},
 	} {
-		p, err := src.prepareEventBatch(step.id, []Event{step.evt}, step.v)
+		p, err := src.prepareEventBatch(step.id, []Event{step.evt})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +67,7 @@ func TestForkCopiesThePrefixAndStaysIndependent(t *testing.T) {
 	defer store.Close()
 	src := forkSource(t, store)
 	before := eventBytes(t, src)
-	fork, err := store.forkSession(ctx, "src", "fork", 0, forkNow)
+	fork, err := store.forkSession(ctx, "src", "fork", 0, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +91,7 @@ func TestForkCopiesThePrefixAndStaysIndependent(t *testing.T) {
 	if got.State().GroupHint != nil || want.State().GroupHint == nil {
 		t.Fatal("group hint must be cleared in the fork only")
 	}
-	if !reflect.DeepEqual(got.Messages(), want.Messages()) || !reflect.DeepEqual(got.Unfinished(), want.Unfinished()) {
+	if !reflect.DeepEqual(got.AllMessages(), want.AllMessages()) || !reflect.DeepEqual(got.Unfinished(), want.Unfinished()) {
 		t.Fatal("history or unfinished work changed in the copy")
 	}
 	if u := got.Unfinished(); !reflect.DeepEqual(u.Inferences, []uint64{5}) {
@@ -137,7 +135,7 @@ func TestForkOmitsUnfinishedBackgroundTasksFromTracker(t *testing.T) {
 		{ID: "4", Subject: "Queued worker", Status: todo.StatusPending, Metadata: map[string]any{"background_task_id": "queued-task"}},
 	}
 	update := testEvent(6, "", SessionUpdatePayload{State: &StatePatch{Todos: SetField(items)}})
-	p, err := src.prepareEventBatch("tracker", []Event{update}, EventValidationContext{})
+	p, err := src.prepareEventBatch("tracker", []Event{update})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +143,7 @@ func TestForkOmitsUnfinishedBackgroundTasksFromTracker(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := eventBytes(t, src)
-	fork, err := store.forkSession(ctx, "src", "task-fork", 0, forkNow)
+	fork, err := store.forkSession(ctx, "src", "task-fork", 0, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +178,7 @@ func TestForkAtAnEarlierPoint(t *testing.T) {
 	store, _ := openStoreIn(t.TempDir())
 	defer store.Close()
 	forkSource(t, store)
-	fork, err := store.forkSession(ctx, "src", "early", 2, forkNow)
+	fork, err := store.forkSession(ctx, "src", "early", 2, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +190,7 @@ func TestForkAtAnEarlierPoint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(store.sessionDir("early"), "blobs")); !os.IsNotExist(err) {
 		t.Fatal("blobs the prefix does not reference were copied")
 	}
-	only, err := store.forkSession(ctx, "src", "just-create", 1, forkNow)
+	only, err := store.forkSession(ctx, "src", "just-create", 1, false, forkNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,12 +212,12 @@ func TestCreateAndForkCompeteForDestination(t *testing.T) {
 	results := make(chan result, 2)
 	go func() {
 		<-start
-		s, err := store.createSession(ctx, "create", "dest", create, EventValidationContext{})
+		s, err := store.createSession(ctx, "create", "dest", create)
 		results <- result{false, s, err}
 	}()
 	go func() {
 		<-start
-		s, err := store.forkSession(ctx, src.ID(), "dest", 1, forkNow)
+		s, err := store.forkSession(ctx, src.ID(), "dest", 1, false, forkNow)
 		results <- result{true, s, err}
 	}()
 	close(start)
@@ -265,7 +263,7 @@ func TestForkFailuresLeaveNothing(t *testing.T) {
 		"bad id":         {"src", "../x", 0},
 		"existing":       {"src", "src", 0},
 	} {
-		if _, err := store.forkSession(ctx, c.src, c.dst, c.at, forkNow); err == nil {
+		if _, err := store.forkSession(ctx, c.src, c.dst, c.at, false, forkNow); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
 	}
@@ -273,7 +271,7 @@ func TestForkFailuresLeaveNothing(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(store.sessionDir("src"), "blobs")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.forkSession(ctx, "src", "dangling", 0, forkNow); err == nil {
+	if _, err := store.forkSession(ctx, "src", "dangling", 0, false, forkNow); err == nil {
 		t.Fatal("forked with a missing blob")
 	}
 	entries, _ := os.ReadDir(store.sessionsRoot())

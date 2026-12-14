@@ -84,6 +84,7 @@ func (m *model) overlayPanels() []overlayPanel {
 		&m.userInput.Autopilot,
 		&m.userInput.Reflection,
 		&m.userInput.Transcript,
+		&m.tree,
 		&m.userInput.Tasks, // Native child detail can sit above a Flow inspector.
 		&m.userInput.Flow,
 	}
@@ -241,6 +242,8 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case historyLoadedMsg:
 		m.historyLoaded(msg)
 		return m, nil
+	case branchSummarizedMsg:
+		return m, m.handleBranchSummarized(msg)
 	case input.FlowStartedMsg:
 		return m, m.SpinnerTickCmd()
 	case input.FlowOpenTaskMsg:

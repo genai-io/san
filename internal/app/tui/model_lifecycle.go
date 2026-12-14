@@ -132,13 +132,17 @@ func (m *model) applyRunOptions(opts setting.RunOptions) error {
 		}
 	}
 
-	if opts.Continue {
+	if opts.NoSession {
+		m.features.SessionStore = session.OpenMemoryStore("memory", m.env.CWD, m.env.CWD)
+	}
+
+	if opts.Continue && !opts.NoSession {
 		if err := m.applyContinueOption(); err != nil {
 			return err
 		}
 	}
 
-	if opts.Resume {
+	if opts.Resume && !opts.NoSession {
 		if err := m.applyResumeOption(opts.ResumeID); err != nil {
 			return err
 		}

@@ -17,7 +17,7 @@ import (
 func TestEventIdentityAndOwnership(t *testing.T) {
 	ctx := context.Background()
 	store, s, create := eventStorageFixture(t)
-	if _, err := store.createSession(ctx, "again", "session", create, EventValidationContext{}); err == nil {
+	if _, err := store.createSession(ctx, "again", "session", create); err == nil {
 		t.Fatal("overwrote existing session")
 	}
 	other, err := openStoreIn(store.projectDir)
@@ -36,7 +36,7 @@ func TestEventIdentityAndOwnership(t *testing.T) {
 	identity := bad.Payload.(SessionCreatePayload)
 	identity.ProjectID = "wrong"
 	bad.Payload = identity
-	if _, err = store.createSession(ctx, "bad", "bad", bad, EventValidationContext{}); err == nil {
+	if _, err = store.createSession(ctx, "bad", "bad", bad); err == nil {
 		t.Fatal("created wrong project")
 	}
 	if _, err = os.Stat(store.sessionDir("bad")); !os.IsNotExist(err) {
@@ -45,7 +45,7 @@ func TestEventIdentityAndOwnership(t *testing.T) {
 	identity.ProjectID = store.projectID
 	identity.Workspace = "/another-project"
 	bad.Payload = identity
-	if _, err = store.createSession(ctx, "bad", "bad", bad, EventValidationContext{}); err == nil {
+	if _, err = store.createSession(ctx, "bad", "bad", bad); err == nil {
 		t.Fatal("created wrong workspace")
 	}
 	_ = s.Close()
@@ -77,7 +77,7 @@ func TestEventConcurrentCreators(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			s, _ := store.createSession(ctx, "create", "session", create, EventValidationContext{})
+			s, _ := store.createSession(ctx, "create", "session", create)
 			results <- s
 		}()
 	}
@@ -129,14 +129,14 @@ func TestEventStrictPayloadAndCorruption(t *testing.T) {
 		t.Fatal("corruption modified")
 	}
 }
-func TestEventReplayCannotUseFutureEvidence(t *testing.T) {
+func TestEventReplayRejectsInvalidProductFactsAndReleasesLease(t *testing.T) {
 	ctx := context.Background()
 	store, s, _ := eventStorageFixture(t)
 	e := testEvent(2, "copy", MessageAppendPayload{Messages: []ai.Message{eventText("copied", ai.RoleAssistant, "copied")}})
-	e.Source = &EventRef{Session: "foreign-session", Seq: 1}
+	e.Source = &EventRef{Session: s.ID(), Seq: 1} // self-referencing foreign source is invalid
 	// Bypass product validation only to build a valid SDK envelope with invalid
 	// product facts; the SDK remains the sole framing/hash authority.
-	raw, err := json.Marshal(eventBatchPayload{1, []Event{e}, EventValidationContext{}})
+	raw, err := json.Marshal(eventBatchPayload{Version: 1, Events: []Event{e}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,21 +144,13 @@ func TestEventReplayCannotUseFutureEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := s.log.commit(ctx, sdksession.Batch{ID: "invalid", Expected: tail, Records: []sdksession.Record{{Type: sdksession.TypeApp, Name: "san.events", Time: time.UnixMilli(e.Time).UTC(), Data: raw}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err = json.Marshal(eventBatchPayload{1, []Event{testEvent(3, "later", AnnotationAddPayload{Text: "later"})}, EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{foreignKey("foreign-session", 1): {Type: EventMessageAppend, MessageIDs: []string{"original"}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.log.commit(ctx, sdksession.Batch{ID: "later", Expected: receipt.Tail, Records: []sdksession.Record{{Type: sdksession.TypeApp, Name: "san.events", Time: time.UnixMilli(e.Time).UTC(), Data: raw}}}); err != nil {
+	if _, err := s.log.commit(ctx, sdksession.Batch{ID: "invalid", Expected: tail, Records: []sdksession.Record{{Type: sdksession.TypeApp, Name: "san.events", Time: time.UnixMilli(e.Time).UTC(), Data: raw}}}); err != nil {
 		t.Fatal(err)
 	}
 	before := eventBytes(t, s)
 	_ = s.Close()
 	if _, _, err = store.replayEvents(ctx, s.ID(), nil); err == nil {
-		t.Fatal("future evidence repaired earlier fact")
+		t.Fatal("invalid product fact accepted on replay")
 	}
 	if _, err = store.openSession(ctx, s.ID()); err == nil {
 		t.Fatal("invalid prefix opened")
@@ -178,7 +170,7 @@ func TestEventPrepareDetachesInputAndCancellationPreservesWriter(t *testing.T) {
 	_, s, _ := eventStorageFixture(t)
 	text := AnnotationAddPayload{Text: "before"}
 	e := testEvent(2, "note", &text)
-	p, err := s.prepareEventBatch("note", []Event{e}, EventValidationContext{})
+	p, err := s.prepareEventBatch("note", []Event{e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +182,7 @@ func TestEventPrepareDetachesInputAndCancellationPreservesWriter(t *testing.T) {
 	if snapshot.Events()[1].Payload.(*AnnotationAddPayload).Text != "before" {
 		t.Fatal("input alias")
 	}
-	p, err = s.prepareEventBatch("cancel", []Event{testEvent(3, "cancel", AnnotationAddPayload{Text: "cancel"})}, EventValidationContext{})
+	p, err = s.prepareEventBatch("cancel", []Event{testEvent(3, "cancel", AnnotationAddPayload{Text: "cancel"})})
 	if err != nil {
 		t.Fatal(err)
 	}

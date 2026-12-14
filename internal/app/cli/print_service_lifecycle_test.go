@@ -56,7 +56,7 @@ func TestPrintStopsServicesOnExit(t *testing.T) {
 			if err := store.SetCurrentModel("print-lifecycle", id, llm.AuthAPIKey); err != nil {
 				t.Fatal(err)
 			}
-			err = Print("launch a service", "", PrintFormatText)
+			err = Print("launch a service", PrintOptions{Format: PrintFormatText})
 			if fail && (err == nil || !errors.Is(err, boom)) {
 				t.Fatalf("wanted agent error, got %v", err)
 			}

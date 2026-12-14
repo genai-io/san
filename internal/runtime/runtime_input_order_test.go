@@ -61,8 +61,8 @@ func TestRuntimeAcceptedInputDuringInferencePreservesNativeOrder(t *testing.T) {
 			}
 			resumeStop(t, &runtime)
 			projection := owner.Snapshot()
-			if !reflect.DeepEqual(runtime.Messages(), projection.ActiveMessages()) || !reflect.DeepEqual(runtime.Messages(), projection.Messages()) {
-				t.Fatalf("native order differs from resume history: native=%+v persisted=%+v", runtime.Messages(), projection.ActiveMessages())
+			if !reflect.DeepEqual(runtime.Messages(), projection.Messages()) || !reflect.DeepEqual(runtime.Messages(), projection.Messages()) {
+				t.Fatalf("native order differs from resume history: native=%+v persisted=%+v", runtime.Messages(), projection.Messages())
 			}
 			messages := runtime.Messages()
 			if len(messages) != 4 || messages[1].Text() != "first answer" || messages[2].ID != message.ID || messages[3].Text() != "second answer" {

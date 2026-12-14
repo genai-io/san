@@ -79,7 +79,7 @@ func TestResumeActiveContextAndUnfinished(t *testing.T) {
 	if !reflect.DeepEqual(unfinished, before.Unfinished()) || len(unfinished.Inferences) != 1 || len(unfinished.NeverRan) != 1 || len(unfinished.Unknown) != 1 {
 		t.Fatalf("unfinished: %+v", unfinished)
 	}
-	if !reflect.DeepEqual(rt.Messages(), before.ActiveMessages()) {
+	if !reflect.DeepEqual(rt.Messages(), before.Messages()) {
 		t.Fatal("resume did not preserve exact active context")
 	}
 	resumeStop(t, &rt)

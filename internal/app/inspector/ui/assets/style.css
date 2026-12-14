@@ -1341,3 +1341,97 @@ main.show-prompt.prompt-wide .prompt {
   .pane-header { min-height: 3.35rem; padding: 0.45rem 0.55rem; }
   .pane-action { padding-inline: 0.36rem; }
 }
+
+.pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.session-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.tree-node {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0.25rem 0.45rem;
+  color: var(--bone-2);
+  cursor: pointer;
+}
+
+.tree-node:hover {
+  background: var(--ink-3);
+  border-color: var(--rule);
+}
+
+.tree-item.on-branch .tree-node {
+  color: var(--bone);
+}
+
+.tree-item.is-head .tree-node {
+  background: var(--ink-3);
+  border-color: var(--amber);
+  color: var(--bone);
+}
+
+.tree-branch {
+  white-space: pre;
+  color: var(--bone-4);
+}
+
+.tree-dot {
+  color: var(--bone-3);
+}
+
+.tree-item.on-branch .tree-dot,
+.tree-item.is-head .tree-dot {
+  color: var(--amber);
+}
+
+.tree-seq {
+  color: var(--bone-3);
+}
+
+.tree-type {
+  font-weight: 600;
+}
+
+.tree-label {
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  background: var(--ink-3);
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  font-size: 0.72rem;
+}
+
+.tree-preview {
+  color: var(--bone-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.tree-head {
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  background: var(--amber);
+  color: var(--ink);
+  font-size: 0.7rem;
+  font-weight: 700;
+}

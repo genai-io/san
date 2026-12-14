@@ -12,7 +12,7 @@ import (
 func BenchmarkSessionDisplay(b *testing.B) {
 	for _, size := range []int{64, 16384} {
 		b.Run(fmt.Sprintf("bytes=%d", size), func(b *testing.B) {
-			projection, err := ReplayEventBatches(testSession, projectionBenchmarkBatches(1001, size), EventValidationContext{})
+			projection, err := ReplayEventBatches(testSession, projectionBenchmarkBatches(1001, size))
 			if err != nil {
 				b.Fatal(err)
 			}

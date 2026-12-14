@@ -30,7 +30,7 @@ func (s *Runtime) Resume(params BuildParams) (session.Unfinished, error) {
 		return session.Unfinished{}, err
 	}
 	params.resuming = true
-	if err := s.start(params, projection.ActiveMessages()); err != nil {
+	if err := s.start(params, projection.Messages()); err != nil {
 		return session.Unfinished{}, err
 	}
 	return projection.Unfinished(), nil

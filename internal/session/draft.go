@@ -5,11 +5,11 @@ import "context"
 func (s *Session) appendDraft(ctx context.Context, events []Event, prepared *preparedEventBatch) error {
 	for _, e := range events {
 		if !draftMetadata(e) {
-			return s.publishDraft(ctx, prepared.projection, prepared.validation)
+			return s.publishDraft(ctx, prepared.projection)
 		}
 	}
 	s.writer.mu.Lock()
-	s.writer.state.projection, s.writer.state.validation = prepared.projection, prepared.validation
+	s.writer.state.projection = prepared.projection
 	s.writer.mu.Unlock()
 	return nil
 }
@@ -43,7 +43,7 @@ func (s *Session) Save(ctx context.Context) error {
 	if !s.draft {
 		return nil
 	}
-	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	return s.store.withLock(ctx, s.ID(), func() error {
 		return s.flushDraft(ctx)
 	})
 }
@@ -51,13 +51,23 @@ func (s *Session) Save(ctx context.Context) error {
 // flushDraft publishes the draft as it stands. The caller holds s.mu and the
 // session's library lock.
 func (s *Session) flushDraft(ctx context.Context) error {
-	return s.publishDraft(ctx, s.writer.state.projection, s.writer.state.validation)
+	return s.publishDraft(ctx, s.writer.state.projection)
 }
 
-func (s *Session) publishDraft(ctx context.Context, p *Projection, validation EventValidationContext) error {
+func (s *Session) publishDraft(ctx context.Context, p *Projection) error {
+	if s.store.isMemory() {
+		if err := s.store.memory.create(s.ID(), p); err != nil {
+			return err
+		}
+		s.writer.mu.Lock()
+		s.writer.state.projection = p
+		s.writer.mu.Unlock()
+		s.draft = false
+		return nil
+	}
 	// Write the entire draft as the initial batch.
 	opened := &eventSession{id: s.ID(), path: s.Path(), state: newEventState()}
-	prepared, err := opened.prepareEventBatch("create", p.data.Events, validation)
+	prepared, err := opened.prepareEventBatch("create", p.data.Events)
 	if err != nil {
 		return err
 	}

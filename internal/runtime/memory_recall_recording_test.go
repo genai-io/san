@@ -86,7 +86,7 @@ func TestRecallRecording(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := owner.Snapshot()
-			if len(p.Messages()) != 0 || len(p.ActiveMessages()) != 0 || len(p.Unfinished().Inferences) != 0 {
+			if len(p.AllMessages()) != 0 || len(p.Messages()) != 0 || len(p.Unfinished().Inferences) != 0 {
 				t.Fatal("selection changed conversation or left unfinished inference")
 			}
 			var start *session.InferenceStartPayload

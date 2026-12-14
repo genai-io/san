@@ -51,7 +51,7 @@ func TestAgentCompletionHasOneLiveAndPersistedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, messages := range [][]core.ChatMessage{session.ChatRows(snapshot.ActiveMessages()), store.ChatRows(snapshot)} {
+	for _, messages := range [][]core.ChatMessage{session.ChatRows(snapshot.Messages()), store.ChatRows(snapshot)} {
 		if len(messages) != 1 || len(m.conv.Messages) != 1 || messages[0].Content != m.conv.Messages[0].Content {
 			t.Fatalf("completion has separate display and model records: live=%+v, saved=%+v", m.conv.Messages, messages)
 		}

@@ -17,7 +17,7 @@ func TestHTTPAllThirteenNativeFamilies(t *testing.T) {
 	appendPayload(t, w, session.SkillsUpdatePayload{Set: map[string]string{"review": session.SkillActive}, Cause: "user:/skills"})
 	appendPayload(t, w, session.SessionUpdatePayload{State: &session.StatePatch{Title: session.SetField("title")}})
 	appendPayload(t, w, session.MessageAppendPayload{Messages: []ai.Message{message("user", "question")}})
-	request, err := store.ContextRequest(ctx, w.ID(), 0)
+	request, err := store.RequestAt(ctx, w.ID(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestHTTPAllThirteenNativeFamilies(t *testing.T) {
 	}
 	appendPayload(t, w, session.HookFinishPayload{Hook: "audit", Trigger: "completion", Outcome: session.HookRan})
 	appendPayload(t, w, session.AnnotationAddPayload{Text: "note", AfterMessage: "user"})
-	request, err = store.ContextRequest(ctx, w.ID(), 0)
+	request, err = store.RequestAt(ctx, w.ID(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

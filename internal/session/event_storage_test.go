@@ -22,7 +22,7 @@ func eventStorageFixture(t *testing.T) (*Store, *eventSession, Event) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	create := Event{Seq: 1, Type: EventSessionCreate, SchemaVersion: 1, Time: 123, Payload: SessionCreatePayload{ProjectID: s.projectID, Workspace: s.workspace, InitialCWD: s.cwd, AgentID: "main"}}
-	opened, err := s.createSession(context.Background(), "create-batch", "session", create, EventValidationContext{})
+	opened, err := s.createSession(context.Background(), "create-batch", "session", create)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func testEvent(seq uint64, _ string, p EventPayload) Event {
 }
 func commitTestEvents(t *testing.T, s *eventSession, id string, events ...Event) *preparedEventBatch {
 	t.Helper()
-	p, err := s.prepareEventBatch(id, events, EventValidationContext{})
+	p, err := s.prepareEventBatch(id, events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,10 +67,10 @@ func TestEventPersistenceRetryAndNativeHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Events()) != 3 || len(snapshot.Messages()) != 3 || len(snapshot.ActiveMessages()) != 1 {
+	if len(snapshot.Events()) != 3 || len(snapshot.AllMessages()) != 3 || len(snapshot.Messages()) != 1 {
 		t.Fatal("retry lost compaction or full history")
 	}
-	if !reflect.DeepEqual(snapshot.Messages()[:2], messages) {
+	if !reflect.DeepEqual(snapshot.AllMessages()[:2], messages) {
 		t.Fatal("native message fidelity")
 	}
 	if !bytes.Equal(before, eventBytes(t, s)) {
@@ -84,7 +84,7 @@ func TestEventPersistenceRetryAndNativeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	retry, err := reopened.prepareEventBatch("messages", []Event{appendEvent}, EventValidationContext{})
+	retry, err := reopened.prepareEventBatch("messages", []Event{appendEvent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +110,11 @@ func TestEventConflictsAndStalePrepare(t *testing.T) {
 	ctx := context.Background()
 	_, s, _ := eventStorageFixture(t)
 	e := testEvent(2, "note", AnnotationAddPayload{Text: "one"})
-	first, err := s.prepareEventBatch("first", []Event{e}, EventValidationContext{})
+	first, err := s.prepareEventBatch("first", []Event{e})
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale, err := s.prepareEventBatch("stale", []Event{testEvent(2, "other", AnnotationAddPayload{Text: "other"})}, EventValidationContext{})
+	stale, err := s.prepareEventBatch("stale", []Event{testEvent(2, "other", AnnotationAddPayload{Text: "other"})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,11 +125,11 @@ func TestEventConflictsAndStalePrepare(t *testing.T) {
 	if _, err = s.commitEventBatch(ctx, stale); !errors.Is(err, sdksession.ErrTail) {
 		t.Fatal(err)
 	}
-	if _, err = s.prepareEventBatch("new-id", []Event{e}, EventValidationContext{}); err == nil {
+	if _, err = s.prepareEventBatch("new-id", []Event{e}); err == nil {
 		t.Fatal("event ID reuse accepted")
 	}
 	e.Payload = AnnotationAddPayload{Text: "different"}
-	conflict, err := s.prepareEventBatch("first", []Event{e}, EventValidationContext{})
+	conflict, err := s.prepareEventBatch("first", []Event{e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,52 +190,57 @@ func TestEventMalformedInitialUnchanged(t *testing.T) {
 		t.Fatal("malformed initial was repaired")
 	}
 }
-func TestEventEvidenceByBatch(t *testing.T) {
+func TestForeignProvenanceSurvivesChildDeletion(t *testing.T) {
 	ctx := context.Background()
-	store, s, create := eventStorageFixture(t)
-	child, err := store.createSession(ctx, "child-create", "child", create, EventValidationContext{})
+	store, err := openStoreIn(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitTestEvents(t, child, "child-message", testEvent(2, "", MessageAppendPayload{Messages: []ai.Message{eventText("source", ai.RoleUser, "copied")}}))
+	defer store.Close()
+
+	parent, err := store.Create(ctx, CreateOptions{ID: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.Create(ctx, CreateOptions{ID: "child", Parent: &ParentLink{Session: "session"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("source", ai.RoleUser, "copied")}}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := child.Close(); err != nil {
 		t.Fatal(err)
 	}
-	key := foreignKey("child", 2)
-	facts := EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{key: {Type: EventMessageAppend, MessageIDs: []string{"source"}}}}
-	e := testEvent(2, "copy", MessageAppendPayload{Messages: []ai.Message{eventText("copy-message", ai.RoleAssistant, "copied")}})
-	e.Source = &EventRef{Session: "child", Seq: 2}
-	if _, err := s.prepareEventBatch("missing", []Event{e}, EventValidationContext{}); err == nil {
-		t.Fatal("future evidence validated old event")
+
+	// Unresolved foreign source is rejected at write time.
+	if err := parent.Append(ctx, Event{
+		Source:  &EventRef{Session: "child", Seq: 99},
+		Payload: MessageAppendPayload{Messages: []ai.Message{eventText("bad", ai.RoleAssistant, "nope")}},
+	}); err == nil {
+		t.Fatal("accepted unresolved foreign source")
 	}
-	p, err := s.prepareEventBatch("copy", []Event{e}, facts)
-	if err != nil {
+	// Valid foreign source commits cleanly and survives child deletion.
+	if err := parent.Append(ctx, Event{
+		Source:  &EventRef{Session: "child", Seq: 2},
+		Payload: MessageAppendPayload{Messages: []ai.Message{eventText("copy-message", ai.RoleAssistant, "copied")}},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.commitEventBatch(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	commitTestEvents(t, s, "next", testEvent(3, "note", AnnotationAddPayload{Text: "next"}))
-	facts.ForeignEvents[key] = ForeignEventEvidence{Type: EventAnnotationAdd}
-	if _, err := s.prepareEventBatch("contradiction", []Event{testEvent(4, "bad", AnnotationAddPayload{Text: "bad"})}, facts); err == nil {
-		t.Fatal("contradictory evidence accepted")
-	}
-	// Retained evidence must survive the source session disappearing.
 	if err := os.RemoveAll(store.sessionDir("child")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(child.Path()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("source session still exists: %v", err)
+	if err := parent.Close(); err != nil {
+		t.Fatal(err)
 	}
-	_ = s.Close()
-	reopened, err := store.openSession(ctx, "session")
+	reopened, err := store.Open(ctx, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	p2, _ := reopened.eventSnapshot()
-	if len(p2.Messages()) != 1 {
-		t.Fatal("lost retained evidence")
+	snap := reopened.Snapshot()
+	if len(snap.Messages()) != 1 {
+		t.Fatalf("lost foreign-sourced message after child deletion: %+v", snap.Messages())
 	}
 }
 
@@ -243,7 +248,7 @@ func TestEventLostAcknowledgmentReopenRetry(t *testing.T) {
 	ctx := context.Background()
 	store, s, _ := eventStorageFixture(t)
 	events := []Event{testEvent(2, "first", AnnotationAddPayload{Text: "first"}), testEvent(3, "second", AnnotationAddPayload{Text: "second"})}
-	prepared, err := s.prepareEventBatch("lost-ack", events, EventValidationContext{})
+	prepared, err := s.prepareEventBatch("lost-ack", events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +279,7 @@ func TestEventLostAcknowledgmentReopenRetry(t *testing.T) {
 	if len(replayed.Events()) != 3 {
 		t.Fatal("durable unacknowledged batch missing")
 	}
-	retry, err := reopened.prepareEventBatch("lost-ack", events, EventValidationContext{})
+	retry, err := reopened.prepareEventBatch("lost-ack", events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,12 +339,12 @@ func TestEventSessionIsOneDirectory(t *testing.T) {
 func TestEventCreateFailureLeavesNothingDiscoverable(t *testing.T) {
 	ctx := context.Background()
 	store, _, create := eventStorageFixture(t)
-	if _, err := store.createSession(ctx, "dup", "session", create, EventValidationContext{}); err == nil {
+	if _, err := store.createSession(ctx, "dup", "session", create); err == nil {
 		t.Fatal("created over an existing session")
 	}
 	bad := create
 	bad.Payload = SessionCreatePayload{ProjectID: store.projectID, Workspace: "relative", InitialCWD: store.cwd, AgentID: "main"}
-	if _, err := store.createSession(ctx, "bad", "other", bad, EventValidationContext{}); err == nil {
+	if _, err := store.createSession(ctx, "bad", "other", bad); err == nil {
 		t.Fatal("created an invalid session")
 	}
 	entries, _ := os.ReadDir(store.sessionsRoot())

@@ -68,7 +68,7 @@ func resumedModel(t *testing.T, messages []core.Message) (*model, *session.Store
 	m.env.SessionPermissions = setting.NewSessionPermissions()
 	m.env.CurrentModel = &llm.CurrentModelInfo{ModelID: "m"}
 	history := opened.Snapshot()
-	m.features.Agent.SetMessages(history.ActiveMessages())
+	m.features.Agent.SetMessages(history.Messages())
 	m.conv.Messages = store.ChatRows(history)
 	t.Cleanup(func() {
 		if m.features.Session != nil {
@@ -376,7 +376,7 @@ func TestResumedParallelResultsSurviveFailureAndRetry(t *testing.T) {
 	}
 	m.StopAgentRuntime()
 	loaded, err := store.Read(t.Context(), "s")
-	if err != nil || len(loaded.ActiveMessages()) < 5 || !reflect.DeepEqual(loaded.ActiveMessages()[:3], history) {
+	if err != nil || len(loaded.Messages()) < 5 || !reflect.DeepEqual(loaded.Messages()[:3], history) {
 		t.Fatalf("retry corrupted the durable history: %+v, %v", loaded, err)
 	}
 }
@@ -402,7 +402,7 @@ func TestCompactBeforeResumedRuntimeStartsPersistsTheNativeBoundary(t *testing.T
 		t.Fatal("UI and native summary have different identities")
 	}
 	loaded, err := store.Read(t.Context(), "s")
-	if err != nil || !reflect.DeepEqual(loaded.ActiveMessages(), seed) {
+	if err != nil || !reflect.DeepEqual(loaded.Messages(), seed) {
 		t.Fatalf("compaction was not durable: %+v, %v", loaded, err)
 	}
 	w := m.features.Session
@@ -443,10 +443,10 @@ func TestTextOnlyModelSwitchPreservesDurableImages(t *testing.T) {
 	}
 	m.StopAgentRuntime()
 	loaded, err := store.Read(t.Context(), "s")
-	if err != nil || len(loaded.ActiveMessages()) < 3 || !reflect.DeepEqual(loaded.ActiveMessages()[:2], history) {
+	if err != nil || len(loaded.Messages()) < 3 || !reflect.DeepEqual(loaded.Messages()[:2], history) {
 		t.Fatalf("model switch erased durable image history: %+v, %v", loaded, err)
 	}
-	m.features.Agent.SetMessages(loaded.ActiveMessages())
+	m.features.Agent.SetMessages(loaded.Messages())
 	m.env.LLMProvider = &restartStubProvider{}
 	if imageBlocks(m.features.Agent.Messages()[0]) != 1 {
 		t.Fatal("vision model could not recover the historical image")
@@ -487,7 +487,7 @@ func TestRenameKeepsTheOpenedSessionForFollowingMessages(t *testing.T) {
 	m.StopAgentRuntime()
 	loaded, err := store.Read(t.Context(), "s")
 	attrs, attrsErr := store.Attrs(t.Context(), "s")
-	if err != nil || attrsErr != nil || attrs.Title != "renamed" || len(loaded.ActiveMessages()) < 3 || loaded.ActiveMessages()[2].ID != "after-name" {
+	if err != nil || attrsErr != nil || attrs.Title != "renamed" || len(loaded.Messages()) < 3 || loaded.Messages()[2].ID != "after-name" {
 		t.Fatalf("rename stopped durable message recording: %+v, %v", loaded, err)
 	}
 }

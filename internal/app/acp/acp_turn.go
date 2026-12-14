@@ -64,7 +64,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	history := s.runtime.Messages()
 	if !s.runtime.Active() {
 		projection := s.nativeSession.Session.Snapshot()
-		history = projection.ActiveMessages()
+		history = projection.Messages()
 	}
 	// Select against what the user typed, but attach to the expanded command.
 	userInput := core.UserMessage(text.String(), nil)
@@ -94,7 +94,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 			return response, err
 		}
 		projection := s.nativeSession.Session.Snapshot()
-		if len(projection.ActiveMessages()) > 0 {
+		if len(projection.Messages()) > 0 {
 			if _, err := s.runtime.Resume(s.runtimeBuildParams); err != nil {
 				return response, err
 			}

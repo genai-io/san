@@ -107,7 +107,7 @@ func TestTypedToolContinuationRetainsNativeEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := child.Snapshot()
-	original := snapshot.ActiveMessages()
+	original := snapshot.Messages()
 	child.Close()
 	liveTools = []string{"Skill"} // neither the revoked Read nor the unselected Skill may return.
 	b, err := e.RunBackground(tool.AgentExecRequest{ResumeTaskID: a.GetID(), Prompt: "continue", ParentToolCallID: "later", MaxSteps: 2})

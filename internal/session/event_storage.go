@@ -15,21 +15,18 @@ import (
 )
 
 type eventBatchPayload struct {
-	Version    int                    `json:"version"`
-	Events     []Event                `json:"events"`
-	Validation EventValidationContext `json:"validation"`
+	Version int     `json:"version"`
+	Events  []Event `json:"events"`
 }
 type eventState struct {
 	projection *Projection
 	tail       sdksession.Tail
-	validation EventValidationContext
 	batches    map[string]sdksession.Tail // original Expected, not duplicated history
 }
 type preparedEventBatch struct {
 	owner      *eventSession
 	batch      sdksession.Batch
 	projection *Projection
-	validation EventValidationContext
 }
 
 // eventSession is a typed session opened for writing: it owns the directory's
@@ -37,8 +34,9 @@ type preparedEventBatch struct {
 type eventSession struct {
 	mu     sync.Mutex
 	id     string
-	path   string // events file
+	path   string // events file (empty for memory store)
 	log    *eventLog
+	memory *memoryStore
 	state  *eventState
 	err    error // a failed write leaves the writer unfit to commit more
 	closed bool
@@ -68,6 +66,10 @@ func (s *eventSession) Close() error {
 		return nil
 	}
 	s.closed = true
+	if s.memory != nil {
+		s.memory.release(s.id)
+		return nil
+	}
 	if s.log != nil {
 		return s.log.close()
 	}
@@ -91,8 +93,8 @@ func decodeEventBatchPayload(data []byte) (eventBatchPayload, error) {
 	return p, nil
 }
 
-func (s *Store) createSession(ctx context.Context, batchID, sessionID string, create Event, validation EventValidationContext) (*eventSession, error) {
-	prepared, err := s.prepareSession(ctx, batchID, sessionID, create, validation)
+func (s *Store) createSession(ctx context.Context, batchID, sessionID string, create Event) (*eventSession, error) {
+	prepared, err := s.prepareSession(ctx, batchID, sessionID, create)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +109,9 @@ func (s *Store) publishBatch(ctx context.Context, prepared *preparedEventBatch) 
 	})
 }
 
-func (s *Store) prepareSession(ctx context.Context, batchID, sessionID string, create Event, validation EventValidationContext) (*preparedEventBatch, error) {
+func (s *Store) prepareSession(ctx context.Context, batchID, sessionID string, create Event) (*preparedEventBatch, error) {
 	// Detach and validate before acquiring a writer (which may create an empty file).
-	raw, err := json.Marshal(eventBatchPayload{1, []Event{create}, validation})
+	raw, err := json.Marshal(eventBatchPayload{Version: 1, Events: []Event{create}})
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +143,7 @@ func (s *Store) prepareSession(ctx context.Context, batchID, sessionID string, c
 		return nil, err
 	}
 	opened := &eventSession{id: sessionID, path: s.eventsPath(sessionID), state: newEventState()}
-	return opened.prepareEventBatch(batchID, []Event{create}, payload.Validation)
+	return opened.prepareEventBatch(batchID, []Event{create})
 }
 
 // publishSession stages the complete session before handing off its writer at the final path.
@@ -249,21 +251,13 @@ func (s *Store) readEventsIn(ctx context.Context, dir, id string, tailLimit *sdk
 		if !b.Records[0].Time.Equal(time.UnixMilli(payload.Events[0].Time).UTC()) {
 			return nil, fmt.Errorf("event record timestamp mismatch")
 		}
-		if err := rejectLocalEvidence(payload.Validation, id); err != nil {
-			return nil, err
-		}
-		validation, err := mergeReplayValidation(state.validation, payload.Validation)
-		if err != nil {
-			return nil, err
-		}
-		state.projection, err = applyDecodedEventBatch(state.projection, id, payload.Events, validation)
+		state.projection, err = applyDecodedEventBatch(state.projection, id, payload.Events)
 		if err != nil {
 			return nil, err
 		}
 		if state.projection.data.Identity.ProjectID != s.projectID {
 			return nil, fmt.Errorf("event project identity mismatch")
 		}
-		state.validation = validation
 		state.batches[b.ID] = b.Expected
 		state.tail = committed.Receipt.Tail
 		if tailLimit != nil && state.tail.Sequence >= tailLimit.Sequence {
@@ -282,7 +276,7 @@ func (s *Store) readEventsIn(ctx context.Context, dir, id string, tailLimit *sdk
 	return state, nil
 }
 
-func (s *eventSession) prepareEventBatch(batchID string, events []Event, validation EventValidationContext) (*preparedEventBatch, error) {
+func (s *eventSession) prepareEventBatch(batchID string, events []Event) (*preparedEventBatch, error) {
 	if s == nil {
 		return nil, ErrClosed
 	}
@@ -300,7 +294,7 @@ func (s *eventSession) prepareEventBatch(batchID string, events []Event, validat
 	if batchID == "" {
 		return nil, fmt.Errorf("empty batch ID")
 	}
-	raw, err := json.Marshal(eventBatchPayload{1, events, validation})
+	raw, err := json.Marshal(eventBatchPayload{Version: 1, Events: events})
 	if err != nil {
 		return nil, err
 	}
@@ -319,18 +313,11 @@ func (s *eventSession) prepareEventBatch(batchID string, events []Event, validat
 		p.batch.Expected = expected
 		return p, nil
 	}
-	if err := rejectLocalEvidence(payload.Validation, s.id); err != nil {
-		return nil, err
-	}
-	p.validation, err = mergeValidation(state.validation, payload.Validation)
-	if err != nil {
-		return nil, err
-	}
 	if state.projection == nil {
 		// Initial batches can take ownership of the freshly decoded events.
-		p.projection, err = applyDecodedEventBatch(nil, s.id, payload.Events, p.validation)
+		p.projection, err = applyDecodedEventBatch(nil, s.id, payload.Events)
 	} else {
-		p.projection, err = ApplyEventBatch(state.projection, s.id, payload.Events, p.validation)
+		p.projection, err = ApplyEventBatch(state.projection, s.id, payload.Events)
 	}
 	if err != nil {
 		return nil, err
@@ -360,6 +347,14 @@ func (s *eventSession) commitEventBatch(ctx context.Context, p *preparedEventBat
 	if err := ctx.Err(); err != nil {
 		return sdksession.Receipt{}, err
 	}
+	if s.memory != nil {
+		if !retry {
+			state.projection = p.projection
+			state.batches[p.batch.ID] = p.batch.Expected
+			s.memory.commit(s.id, p.projection)
+		}
+		return sdksession.Receipt{}, nil
+	}
 	// Admission is cancellable; an admitted atomic commit must finish so its
 	// receipt and projection cannot diverge from a synced SDK batch.
 	receipt, err := s.log.commit(context.WithoutCancel(ctx), p.batch)
@@ -371,20 +366,8 @@ func (s *eventSession) commitEventBatch(ctx context.Context, p *preparedEventBat
 	}
 	if !retry {
 		state.projection = p.projection
-		state.validation = p.validation
 		state.tail = receipt.Tail
 		state.batches[p.batch.ID] = p.batch.Expected
 	}
 	return receipt, nil
-}
-
-// rejectLocalEvidence refuses evidence that claims a foreign source inside this
-// session: its own events are resolved from the committed prefix, never evidence.
-func rejectLocalEvidence(v EventValidationContext, session string) error {
-	for key := range v.ForeignEvents {
-		if s, _, _ := parseForeignKey(key); s == session {
-			return fmt.Errorf("foreign evidence contradicts local identity")
-		}
-	}
-	return nil
 }

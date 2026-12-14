@@ -21,8 +21,11 @@ type EventType string
 const (
 	EventSessionCreate      EventType = "session.create"
 	EventSessionUpdate      EventType = "session.update"
+	EventBranchSwitch       EventType = "branch.switch"
+	EventBranchSummarize    EventType = "branch.summarize"
 	EventMessageAppend      EventType = "message.append"
 	EventContextCompact     EventType = "context.compact"
+	EventContextEdit        EventType = "context.edit"
 	EventInferenceStart     EventType = "inference.start"
 	EventInferenceFinish    EventType = "inference.finish"
 	EventPermissionDecide   EventType = "permission.decide"
@@ -48,10 +51,13 @@ type EventRef struct {
 	Seq     uint64 `json:"seq"`
 }
 
-// Event is identified by its position, Seq, within its session. Provenance
-// links use Source; nothing else is allocated or globally unique.
+// Event is identified by its position, Seq, within its session. Tree events
+// link to an earlier tree node via Parent (1 <= Parent < Seq). Session-wide
+// meta events (session.create, branch.switch, and detached inference.finish)
+// have Parent == 0. Provenance links use Source.
 type Event struct {
 	Seq           uint64       `json:"seq"`
+	Parent        uint64       `json:"parent,omitempty"`
 	Type          EventType    `json:"type"`
 	SchemaVersion int          `json:"v"`
 	Time          int64        `json:"time"`
@@ -59,7 +65,7 @@ type Event struct {
 	Payload       EventPayload `json:"payload"`
 }
 
-// EventPayload is closed to the thirteen supported payload families.
+// EventPayload is closed to the sixteen supported payload families.
 type EventPayload interface{ eventType() EventType }
 
 // PatchField distinguishes an absent field, a JSON null (clear), and a value.
@@ -164,30 +170,66 @@ type MessageAppendPayload struct {
 	Accepted bool `json:"accepted,omitempty"`
 }
 
+// CompactDetails carries structured file tracking and split-turn metadata
+// shared by context.compact and branch.summarize.
+type CompactDetails struct {
+	ReadFiles     []string `json:"read_files,omitempty"`
+	ModifiedFiles []string `json:"modified_files,omitempty"`
+	SplitTurn     bool     `json:"split_turn,omitempty"`
+}
+
+// BranchSwitchPayload persists the active branch head without adding a tree
+// node. Its envelope always has Parent == 0.
+type BranchSwitchPayload struct {
+	Head uint64 `json:"head"`
+}
+
+// BranchSummarizePayload summarizes an abandoned branch (from From back to the
+// lowest common ancestor with Parent) and attaches that summary onto Parent.
+type BranchSummarizePayload struct {
+	From    uint64          `json:"from"`
+	Summary ai.Message      `json:"summary"`
+	Details *CompactDetails `json:"details,omitempty"`
+}
+
 // ContextCompactPayload replaces the active context (including any prior
 // compaction summary) with Summary plus every non-summary message appended
-// after Through. History keeps everything.
+// after Through on the active path. History keeps everything.
 type ContextCompactPayload struct {
-	Summary ai.Message `json:"summary"`
-	Through uint64     `json:"through"`
+	Summary      ai.Message      `json:"summary"`
+	Through      uint64          `json:"through"`
+	TokensBefore int             `json:"tokens_before,omitempty"`
+	Details      *CompactDetails `json:"details,omitempty"`
+}
+
+// ContextEditPayload edits the model-visible content of an earlier message
+// on the active branch without altering raw history, display or billing.
+// ClearField omits the target message from Messages; SetField replaces
+// its content blocks while keeping role, ID and metadata intact.
+type ContextEditPayload struct {
+	Target    uint64                 `json:"target"`
+	MessageID string                 `json:"message_id"`
+	Content   PatchField[ai.Content] `json:"content,omitzero"`
+	Reason    string                 `json:"reason,omitempty"`
 }
 
 // Purposes name why a model call was made; each has one usual input kind and
 // one event that holds its result.
 const (
-	PurposeTurn         = "turn"
-	PurposeFlow         = "flow"
-	PurposeBtw          = "btw"
-	PurposeRecap        = "recap"
-	PurposeSuggest      = "suggest"
-	PurposeCompaction   = "compaction"
-	PurposeJudge        = "judge"
-	PurposeHook         = "hook"
-	PurposeAutopilot    = "autopilot"
-	PurposeGroup        = "group"
-	PurposeRecall       = "recall"
-	PurposeMemoryUpdate = "memory-update"
-	PurposeAutoSkill    = "auto-skill"
+	PurposeTurn          = "turn"
+	PurposeFlow          = "flow"
+	PurposeBtw           = "btw"
+	PurposeRecap         = "recap"
+	PurposeSuggest       = "suggest"
+	PurposeCompaction    = "compaction"
+	PurposeBranchSummary = "branch-summary"
+	PurposeJudge         = "judge"
+	PurposeHook          = "hook"
+	PurposeAutopilot     = "autopilot"
+	PurposeGroup         = "group"
+	PurposeRecall        = "recall"
+	PurposeMemoryUpdate  = "memory-update"
+	PurposeAutoSkill     = "auto-skill"
 )
 
 // ConversationInput: the request is this session's own context, instructions and
@@ -317,8 +359,11 @@ type AnnotationAddPayload struct {
 
 func (SessionCreatePayload) eventType() EventType      { return EventSessionCreate }
 func (SessionUpdatePayload) eventType() EventType      { return EventSessionUpdate }
+func (BranchSwitchPayload) eventType() EventType       { return EventBranchSwitch }
+func (BranchSummarizePayload) eventType() EventType    { return EventBranchSummarize }
 func (MessageAppendPayload) eventType() EventType      { return EventMessageAppend }
 func (ContextCompactPayload) eventType() EventType     { return EventContextCompact }
+func (ContextEditPayload) eventType() EventType        { return EventContextEdit }
 func (InferenceStartPayload) eventType() EventType     { return EventInferenceStart }
 func (InferenceFinishPayload) eventType() EventType    { return EventInferenceFinish }
 func (PermissionDecidePayload) eventType() EventType   { return EventPermissionDecide }
@@ -336,10 +381,16 @@ func newEventPayload(t EventType) EventPayload {
 		return &SessionCreatePayload{}
 	case EventSessionUpdate:
 		return &SessionUpdatePayload{}
+	case EventBranchSwitch:
+		return &BranchSwitchPayload{}
+	case EventBranchSummarize:
+		return &BranchSummarizePayload{}
 	case EventMessageAppend:
 		return &MessageAppendPayload{}
 	case EventContextCompact:
 		return &ContextCompactPayload{}
+	case EventContextEdit:
+		return &ContextEditPayload{}
 	case EventInferenceStart:
 		return &InferenceStartPayload{}
 	case EventInferenceFinish:
@@ -361,7 +412,6 @@ func newEventPayload(t EventType) EventPayload {
 	}
 	return nil
 }
-func knownEventType(t EventType) bool { return newEventPayload(t) != nil }
 
 func strictEventJSON(b []byte, v any) error {
 	return core.DecodeStrictJSON(bytes.NewReader(b), v)

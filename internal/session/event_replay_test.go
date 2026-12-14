@@ -8,13 +8,13 @@ import (
 
 func TestDecodedReplayMatchesPublicReplay(t *testing.T) {
 	f := fullEventFixture(t)
-	want, err := ReplayEventBatches(testSession, f.batches, f.ctx)
+	want, err := ReplayEventBatches(testSession, f.batches)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got *Projection
 	for _, batch := range f.batches {
-		raw, err := json.Marshal(eventBatchPayload{1, batch, f.ctx})
+		raw, err := json.Marshal(eventBatchPayload{Version: 1, Events: batch})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -22,7 +22,7 @@ func TestDecodedReplayMatchesPublicReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err = applyDecodedEventBatch(got, testSession, payload.Events, payload.Validation)
+		got, err = applyDecodedEventBatch(got, testSession, payload.Events)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestDecodedReplayDiscardsFailedBuilder(t *testing.T) {
 	batches[2][0].Payload = MessageAppendPayload{Messages: batches[1][0].Payload.(MessageAppendPayload).Messages}
 	var got *Projection
 	for i, batch := range batches {
-		raw, err := json.Marshal(eventBatchPayload{1, batch, EventValidationContext{}})
+		raw, err := json.Marshal(eventBatchPayload{Version: 1, Events: batch})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestDecodedReplayDiscardsFailedBuilder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err = applyDecodedEventBatch(got, testSession, payload.Events, payload.Validation)
+		got, err = applyDecodedEventBatch(got, testSession, payload.Events)
 		if i == len(batches)-1 {
 			if err == nil || got != nil {
 				t.Fatal("published partially applied invalid batch")

@@ -59,7 +59,7 @@ func (s *Session) Append(ctx context.Context, events ...Event) error {
 func (s *Session) write(ctx context.Context, build func(*Projection) ([]Event, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	return s.store.withLock(ctx, s.ID(), func() error {
 		if err := s.writer.Err(); err != nil {
 			return err
 		}
@@ -88,6 +88,35 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 	snapshot := s.Snapshot()
 	events = slices.Clone(events)
 	now := time.Now().UnixMilli()
+	curHead := snapshot.Head()
+	onCurBranch := func(seq uint64) bool {
+		if curHead == snapshot.Head() {
+			return snapshot.onBranch(seq)
+		}
+		for c := curHead; c != 0; {
+			if c == seq {
+				return true
+			}
+			if c == 1 {
+				break
+			}
+			var next uint64
+			if c <= uint64(len(snapshot.data.Events)) {
+				next = snapshot.data.Events[c-1].Parent
+			} else {
+				idx := int(c) - len(snapshot.data.Events) - 1
+				if idx < 0 || idx >= len(events) {
+					break
+				}
+				next = events[idx].Parent
+			}
+			if next >= c {
+				break
+			}
+			c = next
+		}
+		return false
+	}
 	for i := range events {
 		e := &events[i]
 		if e.Payload == nil || (reflect.ValueOf(e.Payload).Kind() == reflect.Pointer && reflect.ValueOf(e.Payload).IsNil()) {
@@ -108,6 +137,33 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 		if e.Time == 0 {
 			e.Time = now
 		}
+		switch e.Type {
+		case EventBranchSwitch:
+			e.Parent = 0
+			switch p := e.Payload.(type) {
+			case BranchSwitchPayload:
+				curHead = p.Head
+			case *BranchSwitchPayload:
+				if p != nil {
+					curHead = p.Head
+				}
+			}
+		case EventInferenceFinish:
+			if e.Source != nil && e.Source.Session == "" && !onCurBranch(e.Source.Seq) {
+				// Detached finish for an inference started on another branch.
+				e.Parent = 0
+			} else {
+				if e.Parent == 0 {
+					e.Parent = curHead
+				}
+				curHead = e.Seq
+			}
+		default:
+			if e.Parent == 0 {
+				e.Parent = curHead
+			}
+			curHead = e.Seq
+		}
 	}
 	// Detach native payloads before validating references or reading blobs.
 	raw, err := json.Marshal(events)
@@ -117,11 +173,10 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 	if err = json.Unmarshal(raw, &events); err != nil {
 		return err
 	}
-	validation, err := s.validation(ctx, events)
-	if err != nil {
+	if err := s.validateIncoming(ctx, events); err != nil {
 		return err
 	}
-	prepared, err := s.writer.prepareEventBatch(blobDigest(raw), events, validation)
+	prepared, err := s.writer.prepareEventBatch(blobDigest(raw), events)
 	if err != nil {
 		return err
 	}
@@ -144,7 +199,7 @@ func (s *Session) PutRequest(ctx context.Context, request StandaloneRequest) (st
 		return "", err
 	}
 	var digest string
-	err := (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	err := s.store.withLock(ctx, s.ID(), func() error {
 		var err error
 		digest, err = s.putRequestLocked(ctx, request)
 		return err
@@ -157,6 +212,13 @@ func (s *Session) putRequestLocked(ctx context.Context, request StandaloneReques
 		if err := s.flushDraft(ctx); err != nil {
 			return "", err
 		}
+	}
+	if s.store.isMemory() {
+		data, err := json.Marshal(request)
+		if err != nil {
+			return "", err
+		}
+		return s.store.memory.putBlob(s.ID(), data)
 	}
 	return s.requests().PutRequest(request)
 }
@@ -171,22 +233,23 @@ func (s *Session) Request(ctx context.Context, digest string) (StandaloneRequest
 	if err := s.store.check(ctx); err != nil {
 		return StandaloneRequest{}, err
 	}
-	return s.requests().Request(digest)
+	return s.store.requestReader(s.ID())(digest)
 }
 
 func (s *Session) requests() blobStore {
 	return blobStore{dir: filepath.Join(s.store.sessionDir(s.ID()), "blobs")}
 }
 
-// validation records acceptance facts so foreign sessions may disappear later.
-// A standalone request must already be durable before its start can commit.
-func (s *Session) validation(ctx context.Context, events []Event) (EventValidationContext, error) {
-	out := EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{}}
+// validateIncoming checks write-time preconditions before committing:
+// standalone request blobs must already exist, and foreign provenance links
+// must resolve to a committed event in another session of this store.
+func (s *Session) validateIncoming(ctx context.Context, events []Event) error {
+	readRequest := s.store.requestReader(s.ID())
 	foreign := map[string]*Projection{}
 	for _, e := range events {
 		if start, ok := e.Payload.(*InferenceStartPayload); ok && start.Input.Standalone != "" {
-			if _, err := s.requests().Request(start.Input.Standalone); err != nil {
-				return out, fmt.Errorf("standalone request: %w", err)
+			if _, err := readRequest(start.Input.Standalone); err != nil {
+				return fmt.Errorf("standalone request: %w", err)
 			}
 		}
 		ref := e.Source
@@ -194,33 +257,26 @@ func (s *Session) validation(ctx context.Context, events []Event) (EventValidati
 			continue
 		}
 		if err := s.store.checkID(ctx, ref.Session); err != nil {
-			return out, err
-		}
-		key := foreignKey(ref.Session, ref.Seq)
-		if fact, ok := s.writer.state.validation.ForeignEvents[key]; ok {
-			out.ForeignEvents[key] = fact
-			continue
+			return err
 		}
 		p := foreign[ref.Session]
 		if p == nil {
-			state, err := s.store.readEvents(ctx, ref.Session, nil)
+			proj, err := s.store.Read(ctx, ref.Session)
 			if err != nil {
-				return out, err
+				return err
 			}
-			p = state.projection
+			p = &proj
 			foreign[ref.Session] = p
 		}
 		source := p.event(ref.Seq)
 		if source == nil {
-			return out, fmt.Errorf("unresolved foreign source %s", key)
+			return fmt.Errorf("unresolved foreign source %s#%d", ref.Session, ref.Seq)
 		}
-		fact := ForeignEventEvidence{Type: source.Type}
-		if source.Type == EventMessageAppend {
-			fact.MessageIDs = p.messageIDsOf(source)
+		if e.Type == EventMessageAppend && source.Type != EventInferenceStart && source.Type != EventMessageAppend && source.Type != EventContextCompact && source.Type != EventBranchSummarize {
+			return fmt.Errorf("invalid foreign message source family %q", source.Type)
 		}
-		out.ForeignEvents[key] = fact
 	}
-	return out, nil
+	return nil
 }
 
 // Close drains in-flight appends, then releases the writer exactly once.

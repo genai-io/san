@@ -135,6 +135,9 @@ func (m *model) replaceSession(opened *session.Session) error {
 		if err := m.cancelManualCompaction(); err != nil {
 			return err
 		}
+		if err := m.cancelBranchSummary(); err != nil {
+			return err
+		}
 		if oldHooks := m.features.Hook; oldHooks != nil {
 			next := oldHooks.ForSession(opened.ID(), m.env.CWD, opened.Path())
 			oldHooks.Shutdown()
@@ -225,7 +228,7 @@ func (m *model) buildSessionRecord() *session.SessionUpdatePayload {
 	if m.features.Session != nil {
 		p := m.features.Session.Snapshot()
 		if p.State().Title == nil {
-			if title := session.GenerateTitle(p.Messages()); title != "" {
+			if title := session.GenerateTitle(p.AllMessages()); title != "" {
 				update.State.Title = session.SetField(title)
 			}
 		}

@@ -39,13 +39,14 @@ import (
 const defaultWidth = 80
 
 type model struct {
-	flowMain          *flowMainBridge
-	flowMainRequest   *flowMainRequest
-	flowDraft         *flowDraftRequest
-	pendingCompaction *pendingCompaction
-	pendingStopHook   *pendingStopHook // current idle decision; invalidated by input, cancellation or teardown
-	agentSession      *session.Session // opened writer captured when the selected runtime started
-	workerMu          *sync.Mutex      // shared across render copies; initialized when task callbacks are wired
+	flowMain             *flowMainBridge
+	flowMainRequest      *flowMainRequest
+	flowDraft            *flowDraftRequest
+	pendingCompaction    *pendingCompaction
+	pendingBranchSummary *pendingBranchSummary
+	pendingStopHook      *pendingStopHook // current idle decision; invalidated by input, cancellation or teardown
+	agentSession         *session.Session // opened writer captured when the selected runtime started
+	workerMu             *sync.Mutex      // shared across render copies; initialized when task callbacks are wired
 	// pendingMessages retains input until the agent accepts it.
 	pendingMessages   agentruntime.InputQueue
 	queueContinuation *input.QueueItem // explicit queue Enter, valid only across this cancellation fence
@@ -53,6 +54,7 @@ type model struct {
 
 	// ── Sub-models (one per event source / concern) ─────────────
 	userInput input.Model // Source 1: user keyboard input
+	tree      treePanel   // Interactive /tree branch navigator overlay
 	// mainNotices is the TUI's notice-staging channel (Source 2) — NOT the main
 	// agent's inbox. Broker messages routed to "main" (subagent completions,
 	// interim messages) and display-only notices land here. Only notices with

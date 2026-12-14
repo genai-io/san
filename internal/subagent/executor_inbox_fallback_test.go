@@ -78,7 +78,7 @@ func TestFallbackInboxStaysLiveAcrossHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}
-	for _, message := range projection.ActiveMessages() {
+	for _, message := range projection.Messages() {
 		if seen[message.ID] {
 			t.Fatalf("native history duplicated message %s", message.ID)
 		}
@@ -134,7 +134,7 @@ func TestResumeRejectedBeforeAttemptReleasesInbox(t *testing.T) {
 		t.Fatalf("rejected continuation leaked its writer claim: %v", err)
 	}
 	snapshot := child.Snapshot()
-	if len(snapshot.ActiveMessages()) != len(history.ActiveMessages()) {
+	if len(snapshot.Messages()) != len(history.Messages()) {
 		t.Error("rejected continuation changed the conversation history")
 	}
 	_ = child.Close()

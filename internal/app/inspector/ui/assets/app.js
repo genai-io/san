@@ -12,8 +12,11 @@ const timeline = $('#timeline'), detail = $('#detail-body');
 const eventViews = new Map([
   ['session.create', {label:'Session · Start', kind:'state'}],
   ['session.update', {label:'Session · Update', kind:'state'}],
+  ['branch.switch', {label:'Branch · Switch', kind:'state'}],
+  ['branch.summarize', {label:'Branch · Summary', kind:'message'}],
   ['message.append', {label:'Message', kind:'message'}],
   ['context.compact', {label:'Context · Compaction', kind:'message'}],
+  ['context.edit', {label:'Context · Edit', kind:'state'}],
   ['inference.start', {label:'Model · Request', kind:'inference'}],
   ['inference.finish', {label:'Model · Response', kind:'inference'}],
   ['permission.decide', {label:'Permission', kind:'permission'}],
@@ -158,6 +161,8 @@ function openSession(id, sequence = null) {
   state.pendingSequence = sequence;
   $('#show-history').disabled = false;
   $('#show-history').setAttribute('aria-pressed', 'false');
+  $('#show-tree').disabled = false;
+  $('#show-tree').setAttribute('aria-pressed', 'false');
   state.records = []; state.seenIDs.clear(); state.bySequence.clear(); state.rows.clear();
   state.calls.clear(); state.results.clear(); state.inferences.clear();
   timeline.replaceChildren();
@@ -239,14 +244,14 @@ function inferenceStart(rec) {
   return start?.type === 'inference.start' && supported(start) ? start : null;
 }
 function indexInference(rec) {
-  if (!supported(rec) || !['inference.finish', 'message.append', 'context.compact', 'annotation.add'].includes(rec.type)) return;
+  if (!supported(rec) || !['inference.finish', 'message.append', 'context.compact', 'branch.summarize', 'annotation.add'].includes(rec.type)) return;
   const start = inferenceStart(rec);
   if (!start) return;
   let pair = state.inferences.get(start.seq);
   if (!pair) state.inferences.set(start.seq, pair = {messages: [], annotations: []});
   if (rec.type === 'inference.finish') pair.finish = rec;
   else if (rec.type === 'annotation.add' && typeof rec.payload?.text === 'string' && rec.payload.text.trim()) pair.annotations.push(rec);
-  else if (rec.type === 'context.compact' && rec.payload?.summary) pair.messages.push(rec);
+  else if ((rec.type === 'context.compact' || rec.type === 'branch.summarize') && rec.payload?.summary) pair.messages.push(rec);
   else if (Array.isArray(rec.payload?.messages) && rec.payload.messages.length) pair.messages.push(rec);
 }
 const asides = new Map([
@@ -349,8 +354,11 @@ function timelineOverview(rec, label) {
       const changes = {...p.config, ...p.state};
       return {preview:Object.keys(changes).map(key => key.replaceAll('_', ' ')).join(', ')};
     }
+    case 'branch.switch': return {preview:p.head ? 'Head #' + p.head : ''};
+    case 'branch.summarize': return {preview:p.from ? 'Summary of #' + p.from : ''};
     case 'message.append': return messageOverview(p);
     case 'context.compact': return {preview:p.through ? 'Through #' + p.through : ''};
+    case 'context.edit': return {preview:join(p.target && '#' + p.target, p.content == null ? 'omitted' : 'replaced', p.reason)};
     case 'inference.start': return {label:inferenceLabel(rec, label), preview:join(p.request?.model,
       p.input?.standalone ? 'standalone' : p.input?.conversation ? 'conversation' : '')};
     case 'inference.finish': return {label:inferenceLabel(rec, label),
@@ -468,6 +476,7 @@ async function showHistory() {
   state.detailRequest++;
   state.pendingSequence = null;
   $('#show-history').setAttribute('aria-pressed', 'true');
+  $('#show-tree').setAttribute('aria-pressed', 'false');
   const body = document.createElement('div');
   detail.replaceChildren(textElement('p', 'Session overview', 'detail-type'),
     textElement('h2', 'Session history', 'detail-title'), body);
@@ -480,6 +489,84 @@ async function showHistory() {
       section('Messages · ' + messages.length, ...messageViews(messages))];
   });
 }
+function renderSessionTree(tree, id) {
+  const nodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+  const bySeq = new Map(nodes.map(n => [n.seq, n]));
+  const root = bySeq.get(1) ?? nodes[0];
+  if (!root) return [textElement('p', 'No tree nodes recorded.', 'detail-note')];
+
+  const compact = seq => {
+    const node = bySeq.get(seq);
+    if (!node) return [];
+    const kids = (node.children || []).flatMap(compact);
+    const keep = node.seq === 1 || node.seq === tree.head || !!node.label || kids.length > 1 ||
+      ['message.append', 'context.compact', 'branch.summarize', 'context.edit'].includes(node.type);
+    return keep ? [{node, children: kids}] : kids;
+  };
+  const roots = compact(root.seq);
+  const list = document.createElement('ul');
+  list.className = 'session-tree';
+  const walk = (item, prefix, isLast, isRoot) => {
+    const n = item.node;
+    const nodePrefix = isRoot ? '' : prefix + (isLast ? '└─ ' : '├─ ');
+    const childPrefix = isRoot ? '' : prefix + (isLast ? '   ' : '│  ');
+    const li = document.createElement('li');
+    li.className = 'tree-item' + (n.seq === tree.head ? ' is-head' : n.onBranch ? ' on-branch' : '');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tree-node';
+    btn.addEventListener('click', () => selectEvent(id, n.seq));
+    if (nodePrefix) btn.appendChild(textElement('span', nodePrefix, 'tree-branch'));
+    btn.appendChild(textElement('span', n.seq === tree.head ? '●' : n.onBranch ? '◉' : '○', 'tree-dot'));
+    btn.appendChild(textElement('span', '#' + n.seq, 'tree-seq'));
+    btn.appendChild(textElement('span', eventViews.get(n.type)?.label ?? n.type, 'tree-type'));
+    if (n.label) btn.appendChild(textElement('span', n.label, 'tree-label'));
+    const rec = state.records[state.bySequence.get(n.seq)];
+    const preview = rec ? describeStep(rec).preview : '';
+    if (preview) btn.appendChild(textElement('span', preview, 'tree-preview'));
+    if (n.seq === tree.head) btn.appendChild(textElement('span', 'HEAD', 'tree-head'));
+    li.appendChild(btn);
+    list.appendChild(li);
+    item.children.forEach((child, idx) => walk(child, childPrefix, idx === item.children.length - 1, false));
+  };
+  roots.forEach((r, idx) => walk(r, '', idx === roots.length - 1, true));
+
+  const usage = tree.totalUsage;
+  const usageNote = usage && (usage.input || usage.output)
+    ? ` · Total tokens: ${((usage.input || 0) + (usage.output || 0)).toLocaleString()}`
+    : '';
+  return [
+    textElement('p', `${tree.branches || 1} branch(es) · Active head #${tree.head}${usageNote}`, 'detail-note'),
+    section('Branch tree', list),
+  ];
+}
+async function showTree() {
+  const id = state.currentSession;
+  if (!id) return;
+  markRow(state.rows.get(state.selectedRecordID), false);
+  state.selectedRecordID = null;
+  cancelContextLoad();
+  const generation = ++state.detailRequest;
+  state.pendingSequence = null;
+  $('#show-history').setAttribute('aria-pressed', 'false');
+  $('#show-tree').setAttribute('aria-pressed', 'true');
+  const body = document.createElement('div');
+  detail.replaceChildren(textElement('p', 'Session tree', 'detail-type'),
+    textElement('h2', 'Branches', 'detail-title'), body);
+  detail.scrollTop = 0;
+  body.replaceChildren(textElement('p', 'Loading…', 'detail-note'));
+  try {
+    const response = await fetch('/api/sessions/' + encodeURIComponent(id) + '/tree');
+    if (!response.ok) throw new Error(await response.text() || response.statusText);
+    const tree = await response.json();
+    if (state.currentSession !== id || state.detailRequest !== generation) return;
+    body.replaceChildren(...renderSessionTree(tree, id));
+  } catch (error) {
+    if (state.currentSession === id && state.detailRequest === generation) {
+      body.replaceChildren(textElement('p', 'Tree unavailable: ' + error.message, 'detail-note'));
+    }
+  }
+}
 async function showDetail(index) {
   const rec = state.records[index]; if (!rec) return;
   const id = state.currentSession, key = rec._key;
@@ -489,6 +576,7 @@ async function showDetail(index) {
   state.detailRequest++;
   state.pendingSequence = null;
   $('#show-history').setAttribute('aria-pressed', 'false');
+  $('#show-tree').setAttribute('aria-pressed', 'false');
   const eventType = textElement('p', '#' + display(rec.seq ?? '?') + ' · ' + display(rec.type || 'Unknown event'), 'detail-type');
   const title = textElement('h2', describeStep(rec).label, 'detail-title');
   const meta = fields([['Time', formatTime(rec.time)], ['Source', eventReference(rec.source, id)]]);
@@ -553,6 +641,7 @@ function toggleDetailWidth(wide) {
 }
 $('#detail-expand').addEventListener('click', () => toggleDetailWidth(!$('main').classList.contains('detail-wide')));
 $('#show-history').addEventListener('click', showHistory);
+$('#show-tree').addEventListener('click', showTree);
 $('#toggle-prompt').addEventListener('click', () => togglePrompt(!$('main').classList.contains('show-prompt')));
 $('#prompt-close').addEventListener('click', () => togglePrompt(false));
 $('#prompt-backdrop').addEventListener('click', () => togglePrompt(false));

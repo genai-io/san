@@ -144,7 +144,7 @@ func (m *model) handleTextareaShortcut(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.userInput.LastCtrlC = time.Time{}
 			return nil, true
 		}
-		if m.conv.Stream.Active || m.memoryInput != nil || m.pendingStopHook != nil || m.pendingCompaction != nil {
+		if m.conv.Stream.Active || m.memoryInput != nil || m.pendingStopHook != nil || m.pendingCompaction != nil || m.pendingBranchSummary != nil {
 			m.userInput.LastCtrlC = time.Time{}
 			return m.handleStreamCancel(), true
 		}
@@ -184,7 +184,7 @@ func (m *model) handleTextareaShortcut(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.userInput.Suggestions.Hide()
 			return nil, true
 		}
-		if m.conv.Stream.Active || m.memoryInput != nil || m.pendingStopHook != nil || m.pendingCompaction != nil {
+		if m.conv.Stream.Active || m.memoryInput != nil || m.pendingStopHook != nil || m.pendingCompaction != nil || m.pendingBranchSummary != nil {
 			return m.handleStreamCancel(), true
 		}
 		if m.autopilotDeciding && m.autopilotRequest != nil {

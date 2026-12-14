@@ -303,11 +303,29 @@ function eventDetails(rec, id) {
         ...(p.config ? [section('Session settings', ...configNodes(p.config))] : []),
         ...(p.state ? [section('Session state', namedFields(p.state))] : []),
       ];
+    case 'branch.switch':
+      return [section('Branch switch', fields([['Active head', eventReference({seq: p.head}, id)]]))];
+    case 'branch.summarize':
+      return [section('Branch summary', fields([
+        ['Abandoned branch', eventReference({seq: p.from}, id)],
+        ['Read files', p.details?.read_files?.join(', ')],
+        ['Modified files', p.details?.modified_files?.join(', ')],
+      ]), ...messageViews(p.summary ? [p.summary] : [], true))];
     case 'message.append':
       return [section(p.accepted ? 'Accepted input · queued for consumption' : 'Recorded messages', ...messageViews(p.messages, true))];
     case 'context.compact':
-      return [section('Compaction', fields([['Compacted through', eventReference({seq: p.through}, id)]]),
-        ...messageViews(p.summary ? [p.summary] : [], true))];
+      return [section('Compaction', fields([
+        ['Compacted through', eventReference({seq: p.through}, id)],
+        ['Tokens before', p.tokens_before],
+        ['Split turn', p.details?.split_turn ? 'Yes' : undefined],
+      ]), ...messageViews(p.summary ? [p.summary] : [], true))];
+    case 'context.edit':
+      return [section('Context edit', fields([
+        ['Target event', eventReference({seq: p.target}, id)],
+        ['Message ID', p.message_id],
+        ['Action', p.content == null ? 'Omit from model context' : 'Replace model-visible content'],
+        ['Reason', p.reason],
+      ]))];
     case 'inference.start':
       return [section('Model call', fields([['Purpose', p.purpose], ['Operation', asides.get(p.purpose)?.operation], ['Turn', p.turn_id], ['Provider', p.request?.provider],
         ['Model', p.request?.model], ['Input', p.input?.standalone ? 'Standalone' : p.input?.conversation ? 'Conversation' : undefined],
@@ -481,7 +499,7 @@ function updateModelOutput() {
   const link = !finish ? null : panel.finish ? fields([['Request', eventReference(finish.source, id)]])
     : fields([['Response', eventReference({seq: finish.seq}, id)]]);
   const output = finish?.payload?.output;
-  const recordedMessages = rec => rec.type === 'context.compact' ? [rec.payload.summary] : rec.payload.messages;
+  const recordedMessages = rec => (rec.type === 'context.compact' || rec.type === 'branch.summarize') ? [rec.payload.summary] : rec.payload.messages;
   const resultView = rec => section(rec.type === 'annotation.add' ? 'Annotation' : 'Recorded messages',
     fields([['Event', eventReference({seq: rec.seq}, id)]]),
     ...(rec.type === 'annotation.add' ? [textElement('pre', rec.payload.text, 'message-text')] : messageViews(recordedMessages(rec), true)));

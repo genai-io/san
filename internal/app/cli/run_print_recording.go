@@ -14,17 +14,22 @@ import (
 )
 
 func runRecordedPrint(ctx context.Context, params runtime.BuildParams, message core.Message, onText func(string)) (*core.Result, error) {
-	_, result, err := runRecordedPrintSession(ctx, params, message, onText)
+	_, result, err := runPrint(ctx, params, message, false, onText)
 	return result, err
 }
 
-// runRecordedPrintSession owns persistence until the one-shot runtime, tasks and hooks
-// have drained, returning the created session ID and turn result. No model call or tool
-// admission precedes the durable identity.
-func runRecordedPrintSession(ctx context.Context, params runtime.BuildParams, message core.Message, onText func(string)) (sessionID string, result *core.Result, err error) {
-	store, err := session.OpenStore(ctx, params.CWD)
-	if err != nil {
-		return "", nil, err
+// runPrint owns persistence until the one-shot runtime, tasks and hooks have
+// drained, returning the created session ID and turn result. When noSession is
+// true, it uses an ephemeral in-memory store with zero disk writes.
+func runPrint(ctx context.Context, params runtime.BuildParams, message core.Message, noSession bool, onText func(string)) (sessionID string, result *core.Result, err error) {
+	var store *session.Store
+	if noSession {
+		store = session.OpenMemoryStore("memory", params.CWD, params.CWD)
+	} else {
+		store, err = session.OpenStore(ctx, params.CWD)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	owner, err := store.Create(ctx, session.CreateOptions{InitialCWD: params.CWD, Config: &session.EventConfig{Provider: new(params.Provider.Name()), Model: new(params.ModelID), Mode: new("normal"), GenerationOptions: &session.GenerationOptions{Version: 1, MaxTokens: new(params.MaxTokens)}}})
