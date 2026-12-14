@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
@@ -75,6 +76,7 @@ func (h *Host) resetConversation() {
 	h.contextTokens = 0
 	h.activeAssistant = nil
 	clear(h.activeTools)
+	h.activeSideNotes = nil
 	h.allTools = nil
 	h.allAssistants = nil
 	h.layout.Document.Clear()
@@ -94,6 +96,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.layout.Document.Clear()
 	h.allTools = nil
 	h.allAssistants = nil
+	h.activeSideNotes = nil
 	clear(h.activeTools)
 	if h.session == nil || h.sessions == nil {
 		return
@@ -159,7 +162,12 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 
 		case core.ChatNotice:
-			h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, msg.Content))
+			if rest, ok := strings.CutPrefix(msg.Content, "/btw "); ok {
+				q, a, _ := strings.Cut(rest, "\n\n")
+				h.layout.Document.Add(chat.NewSideNoteSettled(q, a))
+			} else {
+				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, msg.Content))
+			}
 		}
 	}
 	h.layout.Transcript.ScrollToEnd()

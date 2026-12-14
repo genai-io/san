@@ -306,7 +306,7 @@ func (h *Host) openModelPicker() {
 		OnCancel: h.dismissOverlay,
 	})
 
-	h.showCardOverlay(picker, 90, 104)
+	h.showWideCard(picker)
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {

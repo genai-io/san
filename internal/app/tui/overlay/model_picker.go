@@ -626,7 +626,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		innerW := max(1, cols-cardFrameWidth)
 
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
-		m.tabRowY = 3 // top border (0) + header (1) + blank (2) + tab row (3)
+		m.tabRowY = cardTabRowY
 
 		budget := CardBodyHeight(ctx.Viewport.Height, true, true)
 		listLimit := max(2, budget-3)

@@ -259,7 +259,10 @@ func (r *Registry) SetState(name string, state SkillState, scope setting.Scope) 
 
 // StatesAt returns a copy of the skill states saved in scope.
 func (r *Registry) StatesAt(scope setting.Scope) map[string]SkillState {
-	return maps.Clone(r.store(scope).states)
+	if s := r.store(scope); s != nil {
+		return maps.Clone(s.states)
+	}
+	return nil
 }
 
 // store is the skills.json store for scope.

@@ -1,9 +1,12 @@
 package overlay
 
 import (
+	"strings"
+
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 // SettingItem is one toggle/stepper entry inside a SettingsTab.
@@ -180,38 +183,42 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 		for i, t := range s.tabs {
 			tabNames[i] = t.Title
 		}
-		if len(tabNames) > 1 {
+		hasTabs := len(tabNames) > 1
+		if hasTabs {
 			_, s.tabSpans = layoutTabStrip(th, tabNames, s.tabIdx, innerW)
-			s.tabRowY = 3    // top border (0) + header (1) + blank (2) + tab row (3)
-			s.firstItemY = 5 // + rule (4) -> first body row (5)
+			s.tabRowY = cardTabRowY
 		} else {
 			s.tabSpans = nil
 			s.tabRowY = -1
-			s.firstItemY = 3 // top border (0) + header (1) + rule (2) -> first body row (3)
 		}
+		s.firstItemY = CardBodyStartY(hasTabs, false)
 
 		var body []string
 		var footer []string
 		if cur := s.currentTab(); cur != nil {
-			labelW := 22
-			for _, it := range cur.Items {
-				if lw := ansi.Width(it.Label); lw > labelW {
-					labelW = lw
-				}
-			}
-			labelW = min(labelW, max(16, innerW-20))
-
 			for i, it := range cur.Items {
 				isSel := i == s.selected
-				padded := ansi.PadRight(ansi.Truncate(it.Label, labelW, "…"), labelW)
-				var row string
+				var val string
+				var valW int
 				if isSel {
-					val := th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(it.Value) + th.Fg(th.Focus, " ›")
-					row = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + val
+					valText := ansi.Truncate(it.Value, max(8, innerW/2), "…")
+					val = th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(valText) + th.Fg(th.Focus, " ›")
+					valW = ansi.Width(valText) + 4
 				} else {
-					row = "  " + th.Fg(th.Text, padded) + "    " + th.Fg(th.Muted, it.Value)
+					valText := ansi.Truncate(it.Value, max(8, innerW/2), "…")
+					val = settingValueStyle(th, valText) + "  "
+					valW = ansi.Width(valText) + 2
 				}
-				body = append(body, ansi.Truncate(row, innerW, "…"))
+				labelBudget := max(10, innerW-2-valW-2)
+				labelText := ansi.Truncate(it.Label, labelBudget, "…")
+				var left string
+				if isSel {
+					left = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.TextBright).Bold().Render(labelText)
+				} else {
+					left = "  " + th.Fg(th.Text, labelText)
+				}
+				gap := max(2, innerW-ansi.Width(left)-valW)
+				body = append(body, ansi.Truncate(left+strings.Repeat(" ", gap)+val, innerW, "…"))
 			}
 			if s.selected >= 0 && s.selected < len(cur.Items) && cur.Items[s.selected].Description != "" {
 				for _, dl := range ansi.Wrap(th.Fg(th.Muted, cur.Items[s.selected].Description), max(1, innerW-2)) {
@@ -240,9 +247,20 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 			ActiveTab:     s.tabIdx,
 			Focused:       s.focused,
 			Body:          body,
-			MinBodyHeight: max(3, maxItems+1),
+			MinBodyHeight: max(5, maxItems+1),
 			Footer:        footer,
 			Hints:         hints,
 		}).Rows
 	})
+}
+
+func settingValueStyle(th *theme.Theme, val string) string {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "on":
+		return th.Fg(th.Success, val)
+	case "off":
+		return th.Fg(th.Dim, val)
+	default:
+		return th.Fg(th.Muted, val)
+	}
 }

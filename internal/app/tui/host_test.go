@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -485,8 +488,8 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 	h, ht := newTestHost(t, 160, 32)
 	h.Submit("/settings")
 	h.Engine().RenderNow()
-	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > 80 {
-		t.Fatalf("expected /settings card clamped to <=80 cols on 160-col screen, got %+v", bounds)
+	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > cardStandardMax {
+		t.Fatalf("expected /settings card clamped to <=%d cols on 160-col screen, got %+v", cardStandardMax, bounds)
 	}
 	if !strings.Contains(ht.RawOutput(), "\x1b[2m") {
 		t.Fatalf("expected BackdropDim on underlying rows when /settings modal is open")
@@ -832,5 +835,77 @@ func TestFormatExitHintAndSilentResume(t *testing.T) {
 	}
 	if strings.Contains(screen, "Resumed session") {
 		t.Fatalf("resumed transcript should not show Resumed session notice:\n%s", screen)
+	}
+}
+
+func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	// Seed a project skill so /skills exercises Project/User tabs and 3-state cycling.
+	skillDir := filepath.Join(cwd, ".san", "skills", "demo-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatalf("mkdir skill dir: %v", err)
+	}
+	skillMD := "---\nname: demo-skill\ndescription: Demo skill for 3-state test\n---\nInstructions.\n"
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0o644); err != nil {
+		t.Fatalf("write SKILL.md: %v", err)
+	}
+	skill.Initialize(skill.Options{CWD: cwd})
+
+	h, ht := newTestHost(t, 140, 34)
+	h.cwd = cwd
+	h.skills = skill.Default()
+
+	// 1. /autopilot opens canonical single-page card harmonized to cardWideMax.
+	h.Submit("/autopilot")
+	h.Engine().RenderNow()
+	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > cardWideMax || bounds.Width < 90 {
+		t.Fatalf("expected /autopilot card harmonized around %d cols, got %+v", cardWideMax, bounds)
+	}
+	apScreen := strings.Join(ht.ScreenLines(), "\n")
+	for _, want := range []string{"ALWAYS", "WHILE IT DRIVES", "Mission", "System", "Model", "Save preset…", "Load preset…"} {
+		if !strings.Contains(apScreen, want) {
+			t.Fatalf("/autopilot screen missing %q:\n%s", want, apScreen)
+		}
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
+	h.Engine().RenderNow()
+
+	// 2. /skills opens tabbed card and cycles demo-skill across active -> disable -> enable -> active.
+	h.Submit("/skills")
+	h.Engine().RenderNow()
+	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > cardWideMax {
+		t.Fatalf("expected /skills card clamped to <=%d cols, got %+v", cardWideMax, bounds)
+	}
+	skScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(skScreen, "PROJECT") || !strings.Contains(skScreen, "USER") || !strings.Contains(skScreen, "demo-skill") {
+		t.Fatalf("/skills screen missing tabs or demo-skill:\n%s", skScreen)
+	}
+	initial := h.skills.List()[0].State
+	seen := map[skill.SkillState]bool{initial: true}
+	for range 3 {
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+		h.Engine().RenderNow()
+		for _, sk := range h.skills.List() {
+			if sk.FullName() == "demo-skill" {
+				seen[sk.State] = true
+			}
+		}
+	}
+	for _, st := range []skill.SkillState{skill.StateDisable, skill.StateEnable, skill.StateActive} {
+		if !seen[st] {
+			t.Fatalf("expected /skills Enter cycling to visit state %q, saw %v", st, seen)
+		}
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
+	h.Engine().RenderNow()
+
+	// 3. Bare /btw pre-fills composer with "/btw " instead of adding noisy usage text to transcript.
+	h.Submit("/btw")
+	h.Engine().RenderNow()
+	if got := h.Layout().Composer.Text(); got != "/btw " {
+		t.Fatalf("bare /btw composer text = %q, want %q", got, "/btw ")
 	}
 }

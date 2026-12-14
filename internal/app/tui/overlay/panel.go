@@ -55,18 +55,38 @@ func activeTabTextColor(th *theme.Theme) theme.Color {
 	return theme.Hex("#0B1220")
 }
 
+// CardTabRowY returns the overlay-local Y coordinate of the tab strip row when
+// a card has multiple tabs and no active breadcrumb.
+const cardTabRowY = 3 // top border (0) + header (1) + blank (2) + tab row (3)
+
+// CardBodyStartY returns the overlay-local Y coordinate of the first body row
+// inside RenderCard so mouse hit-testing stays exact across every card variant.
+func CardBodyStartY(hasTabs, hasSearch bool) int {
+	y := 2 // top border (0) + header (1)
+	if hasTabs {
+		y += 2 // blank + tab row
+	}
+	y++ // header rule
+	if hasSearch {
+		y += 2 // search input + spacer
+	} else {
+		y++ // calm top breathing row below header rule
+	}
+	return y
+}
+
 // CardBodyHeight returns the safe body row count inside a rounded card overlay
 // (85% viewport max height) so the bottom border ╰───╯ is never clipped.
 func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
 	maxCard := max(10, (viewportHeight*85)/100-2)
-	frameRows := 6 // top/bottom border (2) + header (1) + header rule (1) + footer rule (1) + hints (1)
+	frameRows := 7 // top/bottom border (2) + header (1) + header rule (1) + top breathing (1) + footer rule (1) + hints (1)
 	if hasTabs {
 		frameRows += 2
 	}
 	if hasSearch {
-		frameRows += 2
+		frameRows++ // search bar + spacer is 2 rows vs 1 top breathing row
 	}
-	return max(3, min(16, maxCard-frameRows))
+	return max(3, min(18, maxCard-frameRows))
 }
 
 // layoutTabStrip renders tabs inside innerW and returns the rendered row along
@@ -140,8 +160,10 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 
 	rows = append(rows, rule)
 
-	// 3. Optional SurfaceBg search input with hardware IME cursor.
-	if frame.Searchable && frame.Breadcrumb == "" {
+	// 3. Optional SurfaceBg search input with hardware IME cursor, or a calm
+	// top breathing row so non-searchable cards never crowd the header rule.
+	showSearch := frame.Searchable && frame.Breadcrumb == ""
+	if showSearch {
 		ph := frame.SearchHint
 		if ph == "" {
 			ph = "Type to filter…"
@@ -161,6 +183,8 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 			}
 		}
 		rows = append(rows, th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(searchText, innerW)))
+		rows = append(rows, "")
+	} else {
 		rows = append(rows, "")
 	}
 

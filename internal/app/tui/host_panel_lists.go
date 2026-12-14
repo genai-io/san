@@ -39,18 +39,18 @@ func (h *Host) openToggleListPanel(
 	glyph, title, tagline, searchHint, emptyMsg string,
 	build func() []overlay.ListRow,
 	toggle func(row overlay.ListRow) (status string, err error),
-	widthPct, maxW int,
 ) {
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:         glyph,
-		Title:         title,
-		Tagline:       tagline,
-		Searchable:    true,
-		ShowStatusDot: true,
-		SearchHint:    searchHint,
-		EmptyMessage:  emptyMsg,
-		Hints:         "↑/↓ navigate · Space/Enter toggle · Esc close",
+		Glyph:          glyph,
+		Title:          title,
+		Tagline:        tagline,
+		Searchable:     true,
+		ShowStatusDot:  true,
+		ShowInlineDesc: true,
+		SearchHint:     searchHint,
+		EmptyMessage:   emptyMsg,
+		Hints:          "↑/↓ navigate · Space/Enter toggle · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			status, err := toggle(row)
 			if err != nil {
@@ -64,7 +64,7 @@ func (h *Host) openToggleListPanel(
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, widthPct, maxW)
+	h.showWideCard(panel)
 }
 
 func toggleStateLabel(name string, enabled bool) string {
@@ -106,7 +106,7 @@ func (h *Host) openTreePanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 86, 102)
+	h.showWideCard(panel)
 }
 
 func (h *Host) switchSessionBranch(target uint64) {
@@ -326,7 +326,7 @@ func (h *Host) openMemoryPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 82, 98)
+	h.showStandardCard(panel)
 }
 
 // ── /history ────────────────────────────────────────────────────────────────
@@ -385,7 +385,7 @@ func (h *Host) openHistoryPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84, 100)
+	h.showWideCard(panel)
 }
 
 // ── /loop, /group, /flow panels ─────────────────────────────────────────────
@@ -440,7 +440,7 @@ func (h *Host) openLoopPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84, 100)
+	h.showStandardCard(panel)
 }
 
 func (h *Host) openGroupPanel() {
@@ -504,7 +504,7 @@ func (h *Host) openGroupPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 80, 82)
+	h.showStandardCard(panel)
 }
 
 func (h *Host) openFlowPanel() {
@@ -538,40 +538,124 @@ func (h *Host) openFlowPanel() {
 		Hints:             "↑/↓ navigate · Enter inspect blueprint · Esc close",
 		OnCancel:          h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84, 100)
+	h.showStandardCard(panel)
 }
 
 // ── /skills, /agents, /tools, /persona, /mcp, /plugin, /search ──────────────
+
+func skillScopeIsUser(s skill.SkillScope) bool {
+	switch s {
+	case skill.ScopeClaudeUser, skill.ScopeUserPlugin, skill.ScopeUser:
+		return true
+	}
+	return false
+}
+
+func skillScopeIsPlugin(s skill.SkillScope) bool {
+	return s == skill.ScopeUserPlugin || s == skill.ScopeProjectPlugin
+}
+
+func skillStateLabel(st skill.SkillState) string {
+	switch st {
+	case skill.StateActive:
+		return "active"
+	case skill.StateEnable:
+		return "enabled"
+	default:
+		return "disabled"
+	}
+}
+
+func skillStateSummary(name string, st skill.SkillState) string {
+	switch st {
+	case skill.StateActive:
+		return name + " → active (model & slash)"
+	case skill.StateEnable:
+		return name + " → enabled (slash only)"
+	default:
+		return name + " → disabled"
+	}
+}
 
 func (h *Host) openSkillsPanel() {
 	if h.skills == nil {
 		h.addNotice(chat.NoticeWarning, "Skill registry unavailable.")
 		return
 	}
-	h.openToggleListPanel("✦", "Skills", "enable or disable skills", "Type to filter skills...", "No skills installed",
-		func() []overlay.ListRow {
-			list := h.skills.List()
-			rows := make([]overlay.ListRow, len(list))
-			for i, sk := range list {
-				name := sk.FullName()
-				rows[i] = overlay.ListRow{
-					ID:          name,
-					Name:        name,
-					Meta:        "[" + sk.Scope.String() + "]",
-					Description: sk.Description,
-					Enabled:     h.skills.IsEnabled(name),
-				}
+
+	type skillEntry struct {
+		state skill.SkillState
+		scope setting.Scope
+	}
+	entries := make(map[string]skillEntry)
+
+	build := func() []overlay.ListRow {
+		clear(entries)
+		list := h.skills.List()
+		statesByScope := map[setting.Scope]map[string]skill.SkillState{
+			setting.ScopeProject: h.skills.StatesAt(setting.ScopeProject),
+			setting.ScopeUser:    h.skills.StatesAt(setting.ScopeUser),
+		}
+		rows := make([]overlay.ListRow, 0, len(list))
+		for _, sk := range list {
+			name := sk.FullName()
+			isUser := skillScopeIsUser(sk.Scope)
+			sc := setting.ScopeProject
+			tab := 0
+			if isUser {
+				sc = setting.ScopeUser
+				tab = 1
 			}
-			sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-			return rows
+			st := sk.State
+			if saved, ok := statesByScope[sc][name]; ok {
+				st = saved
+			}
+			entries[name] = skillEntry{state: st, scope: sc}
+			meta := ""
+			if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
+				meta = "[Plugin: " + sk.Namespace + "]"
+			}
+			rows = append(rows, overlay.ListRow{
+				ID:          name,
+				Name:        name,
+				Meta:        meta,
+				StateLabel:  skillStateLabel(st),
+				Description: sk.Description,
+				Hint:        sk.ArgumentHint,
+				Tab:         tab,
+				Enabled:     st == skill.StateActive,
+				Warning:     st == skill.StateEnable,
+			})
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+		return rows
+	}
+
+	var panel *overlay.ListPanel
+	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
+		Glyph:          "✦",
+		Title:          "Skills",
+		Tagline:        "● active · ◐ enabled · ○ disabled",
+		Tabs:           []string{"Project", "User"},
+		Searchable:     true,
+		ShowStatusDot:  true,
+		ShowInlineDesc: true,
+		SearchHint:     "Type to filter skills...",
+		EmptyMessage:   "No skills in this scope",
+		Hints:          "↑/↓ navigate · Enter/Space cycle state · Tab switch scope · Esc close",
+		OnAction: func(row overlay.ListRow, _ string) {
+			cur := entries[row.ID]
+			next := cur.state.NextState()
+			if err := h.skills.SetState(row.ID, next, cur.scope); err != nil {
+				panel.SetStatus(err.Error(), true)
+				return
+			}
+			panel.Reload(build())
+			panel.SetStatus(skillStateSummary(row.Name, next), false)
 		},
-		func(row overlay.ListRow) (string, error) {
-			next := !row.Enabled
-			if err := h.skills.SetEnabled(row.ID, next, setting.ScopeUser); err != nil {
-				return "", err
-			}
-			return toggleStateLabel(row.Name, next), nil
-		}, 82, 98)
+		OnCancel: h.dismissOverlay,
+	})
+	h.showWideCard(panel)
 }
 
 func (h *Host) openAgentsPanel() {
@@ -605,7 +689,7 @@ func (h *Host) openAgentsPanel() {
 				return "", err
 			}
 			return toggleStateLabel(row.Name, next), nil
-		}, 82, 98)
+		})
 }
 
 func (h *Host) openToolsPanel() {
@@ -664,7 +748,7 @@ func (h *Host) openToolsPanel() {
 				_ = h.settings.Reload(h.cwd)
 			}
 			return toggleStateLabel(row.Name, !nowDisabled), nil
-		}, 82, 98)
+		})
 }
 
 func (h *Host) openPersonaPanel() {
@@ -705,7 +789,7 @@ func (h *Host) openPersonaPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 78, 80)
+	h.showStandardCard(panel)
 }
 
 func personaScopeLabel(s persona.Scope) string {
@@ -803,7 +887,7 @@ func (h *Host) openMCPPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84, 100)
+	h.showWideCard(panel)
 }
 
 func (h *Host) openPluginPanel() {
@@ -844,7 +928,7 @@ func (h *Host) openPluginPanel() {
 				return "", err
 			}
 			return "Updated " + row.Name + " (run /reload-plugins to refresh)", nil
-		}, 84, 100)
+		})
 }
 
 func (h *Host) reloadPlugins() {
@@ -929,7 +1013,7 @@ func (h *Host) openSearchPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 76, 78)
+	h.showStandardCard(panel)
 }
 
 // ── /resume & /tasks ────────────────────────────────────────────────────────
@@ -1024,7 +1108,7 @@ func (h *Host) openSessionPicker() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(picker, 84, 100)
+	h.showWideCard(picker)
 }
 
 func (h *Host) openTaskViewer() {
@@ -1109,5 +1193,5 @@ func (h *Host) openTaskViewer() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(viewer, 84, 100)
+	h.showWideCard(viewer)
 }
