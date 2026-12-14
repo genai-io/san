@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/widget"
 )
@@ -17,13 +18,16 @@ type ComposerOptions struct {
 	OnCycleMode       func()
 	OnPopQueuedPrompt func() (string, bool)
 	OnScrollToBottom  func()
+	OnPasteImage      func() bool
+	OnAcceptMission   func() bool
 	Suggestions       *Suggestions
 	Completer         widget.Completer
 }
 
 // Composer wraps widget.Editor with San's prompt glyph, upward slash-command
-// suggestions navigation, Shift+Tab mode cycling, queued-prompt recall, and
-// Esc turn interruption while keeping full IME cursor alignment.
+// suggestions navigation, Shift+Tab mode cycling, queued-prompt recall, image
+// clipboard paste, ghost prompt suggestions, and Esc turn interruption while
+// keeping full IME cursor alignment.
 type Composer struct {
 	editor            *widget.Editor
 	suggestions       *Suggestions
@@ -31,6 +35,10 @@ type Composer struct {
 	onCycleMode       func()
 	onPopQueuedPrompt func() (string, bool)
 	onScrollToBottom  func()
+	onPasteImage      func() bool
+	onAcceptMission   func() bool
+	ghostSuggestion   string
+	missionOffer      string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -49,22 +57,52 @@ func NewComposer(opts ComposerOptions) *Composer {
 		onCycleMode:       opts.OnCycleMode,
 		onPopQueuedPrompt: opts.OnPopQueuedPrompt,
 		onScrollToBottom:  opts.OnScrollToBottom,
+		onPasteImage:      opts.OnPasteImage,
+		onAcceptMission:   opts.OnAcceptMission,
 	}
 }
 
 func (c *Composer) Editor() *widget.Editor { return c.editor }
 func (c *Composer) Text() string           { return c.editor.Text() }
 func (c *Composer) SetText(s string)       { c.editor.SetText(s) }
+func (c *Composer) InsertText(s string)    { c.editor.HandlePaste(term.PasteEvent{Text: s}) }
 func (c *Composer) AddHistory(s string)    { c.editor.AddHistory(s) }
 func (c *Composer) Focused() bool          { return c.editor.Focused() }
 func (c *Composer) SetFocused(f bool)      { c.editor.SetFocused(f) }
 func (c *Composer) Invalidate()            { c.editor.Invalidate() }
 
+func (c *Composer) SetGhostSuggestion(s string) {
+	s = strings.TrimSpace(s)
+	if c.ghostSuggestion == s {
+		return
+	}
+	c.ghostSuggestion = s
+	c.editor.Invalidate()
+}
+
+func (c *Composer) GhostSuggestion() string { return c.ghostSuggestion }
+
+func (c *Composer) SetMissionOffer(s string) {
+	if c.missionOffer == s {
+		return
+	}
+	c.missionOffer = s
+	c.editor.Invalidate()
+}
+
 func (c *Composer) HandlePaste(e term.PasteEvent) tui.KeyResult {
+	c.ghostSuggestion = ""
 	return c.editor.HandlePaste(e)
 }
 
 func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
+	// Clipboard image paste (Ctrl+V / Ctrl+Y).
+	if (e.String() == "ctrl+v" || e.String() == "ctrl+y") && c.onPasteImage != nil {
+		if c.onPasteImage() {
+			c.ghostSuggestion = ""
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+	}
 	// When slash-command suggestions are visible, Up/Down navigate candidates,
 	// Tab completes, and Esc dismisses them cleanly.
 	if c.suggestions != nil && c.suggestions.Visible() {
@@ -101,6 +139,21 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			}
 		}
 	}
+	// Accept idle Autopilot mission offer on Enter when composer is empty.
+	if e.Code == term.KeyEnter && !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt) &&
+		c.editor.Text() == "" && c.missionOffer != "" && c.onAcceptMission != nil {
+		if c.onAcceptMission() {
+			c.missionOffer = ""
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+	}
+	// Accept idle ghost suggestion on Tab or Right when composer is empty.
+	if (e.Code == term.KeyTab || e.Code == term.KeyRight) && c.editor.Text() == "" && c.ghostSuggestion != "" {
+		s := c.ghostSuggestion
+		c.ghostSuggestion = ""
+		c.editor.SetText(s)
+		return tui.KeyResult{Handled: true, Render: true}
+	}
 	// Pressing Up on an empty composer recalls the most recently queued prompt
 	// so the user can edit or cancel it before the current turn finishes.
 	if e.Code == term.KeyUp && c.editor.Text() == "" && c.onPopQueuedPrompt != nil {
@@ -120,10 +173,18 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case "esc":
+		if c.ghostSuggestion != "" {
+			c.ghostSuggestion = ""
+			c.editor.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
 		if c.onInterrupt != nil {
 			c.onInterrupt()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
+	}
+	if e.Code == term.KeyRune && c.ghostSuggestion != "" {
+		c.ghostSuggestion = ""
 	}
 	return c.editor.HandleKey(e)
 }
@@ -134,12 +195,31 @@ func commandExpectsArgs(cmd string) bool {
 		"/context limit", "/mcp connect", "/mcp disconnect",
 		"/plugin enable", "/plugin disable", "/plugin info",
 		"/group join", "/group hold", "/group kick", "/group disband",
-		"/flow show":
+		"/flow show", "/flow run", "/flow edit", "/flow inspect", "/flow stop", "/flow new", "/flow from-skill":
 		return true
 	}
 	return false
 }
 
 func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return c.editor.Render(ctx, width)
+	lines := c.editor.Render(ctx, width)
+	if c.editor.Text() != "" {
+		return lines
+	}
+	hint := c.missionOffer
+	if hint == "" && c.ghostSuggestion != "" {
+		hint = c.ghostSuggestion + "  (tab)"
+	}
+	if hint == "" || len(lines.Rows) == 0 {
+		return lines
+	}
+	th := ctx.ThemeOrDefault()
+	promptW := ansi.Width(userPromptGlyph)
+	avail := max(1, width-promptW-1)
+	cursor := ""
+	if c.editor.Focused() {
+		cursor = ansi.CursorMarker
+	}
+	row := th.Fg(th.Accent, userPromptGlyph) + cursor + th.Fg(th.Dim, ansi.Truncate(hint, avail, "…"))
+	return tui.Lines{Rows: []string{row}, Width: width, Version: lines.Version + 1}
 }

@@ -20,6 +20,7 @@ type ApprovalChoice uint8
 const (
 	ApprovalAllowOnce ApprovalChoice = iota
 	ApprovalAllowAlways
+	ApprovalAllowProject
 	ApprovalReject
 )
 
@@ -42,6 +43,8 @@ type Approval struct {
 	previewScroll  int
 	totalPreview   int
 	firstOptionRow int
+	pendingCount   int
+	confirmChoice  *ApprovalChoice // armed 2-step confirmation for broad persistent grants
 	onDecide       func(ApprovalChoice)
 	focused        bool
 }
@@ -50,8 +53,15 @@ func NewApproval(req *perm.PermissionRequest, onDecide func(ApprovalChoice)) *Ap
 	opts := []approvalOption{
 		{choice: ApprovalAllowOnce, label: "Allow once (y)", hotkey: 'y'},
 	}
-	if req != nil && !req.OnceOnly && len(req.AllowRules) > 0 {
-		opts = append(opts, approvalOption{choice: ApprovalAllowAlways, label: "Always allow for session (a)", hotkey: 'a'})
+	if req != nil && !req.OnceOnly {
+		opts = append(opts, approvalOption{choice: ApprovalAllowAlways, label: "Allow for session (a)", hotkey: 'a'})
+		if len(req.AllowRules) > 0 {
+			opts = append(opts, approvalOption{
+				choice: ApprovalAllowProject,
+				label:  fmt.Sprintf("Always allow in project (%s) (p)", strings.Join(req.AllowRules, ", ")),
+				hotkey: 'p',
+			})
+		}
 	}
 	opts = append(opts, approvalOption{choice: ApprovalReject, label: "Reject (n / Esc)", hotkey: 'n'})
 	return &Approval{
@@ -61,6 +71,43 @@ func NewApproval(req *perm.PermissionRequest, onDecide func(ApprovalChoice)) *Ap
 	}
 }
 
+// SetPendingCount sets the total queued prompt count for the "1 of N pending" header badge.
+func (a *Approval) SetPendingCount(n int) {
+	if a.pendingCount == n {
+		return
+	}
+	a.pendingCount = n
+	a.Invalidate()
+}
+
+func (a *Approval) needsBroadConfirm(choice ApprovalChoice) bool {
+	if choice != ApprovalAllowProject || a.req == nil {
+		return false
+	}
+	for _, rule := range a.req.AllowRules {
+		if strings.Contains(rule, "*") || !strings.Contains(rule, "(") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Approval) commitChoice(choice ApprovalChoice) tui.KeyResult {
+	if a.needsBroadConfirm(choice) {
+		if a.confirmChoice == nil || *a.confirmChoice != choice {
+			c := choice
+			a.confirmChoice = &c
+			a.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+	}
+	a.confirmChoice = nil
+	if a.onDecide != nil {
+		a.onDecide(choice)
+	}
+	return tui.KeyResult{Handled: true, Render: true}
+}
+
 func (a *Approval) Focused() bool     { return a.focused }
 func (a *Approval) SetFocused(f bool) { a.focused = f; a.Invalidate() }
 
@@ -68,10 +115,12 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 	switch k.Code {
 	case term.KeyUp:
 		a.selected = (a.selected - 1 + len(a.options)) % len(a.options)
+		a.confirmChoice = nil
 		a.Invalidate()
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyDown:
 		a.selected = (a.selected + 1) % len(a.options)
+		a.confirmChoice = nil
 		a.Invalidate()
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyTab:
@@ -92,11 +141,13 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyEnter:
-		if a.onDecide != nil {
-			a.onDecide(a.options[a.selected].choice)
-		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return a.commitChoice(a.options[a.selected].choice)
 	case term.KeyEscape:
+		if a.confirmChoice != nil {
+			a.confirmChoice = nil
+			a.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
 		if a.onDecide != nil {
 			a.onDecide(ApprovalReject)
 		}
@@ -125,17 +176,15 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 			}
 			if k.Rune >= '1' && k.Rune <= '9' {
 				idx := int(k.Rune - '1')
-				if idx < len(a.options) && a.onDecide != nil {
-					a.onDecide(a.options[idx].choice)
-					return tui.KeyResult{Handled: true, Render: true}
+				if idx < len(a.options) {
+					a.selected = idx
+					return a.commitChoice(a.options[idx].choice)
 				}
 			}
-			for _, opt := range a.options {
+			for i, opt := range a.options {
 				if opt.hotkey == k.Rune {
-					if a.onDecide != nil {
-						a.onDecide(opt.choice)
-					}
-					return tui.KeyResult{Handled: true, Render: true}
+					a.selected = i
+					return a.commitChoice(opt.choice)
 				}
 			}
 		}
@@ -182,6 +231,9 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if a.req != nil && a.req.CallerAgent != "" {
 			header += th.Style().Fg(th.Muted).Italic().Render("   " + a.req.CallerAgent)
 		}
+		if a.pendingCount > 1 {
+			header += th.Fg(th.Accent, fmt.Sprintf("   1 of %d pending", a.pendingCount))
+		}
 		out = append(out, "  "+ansi.Truncate(header, contentW, "…"))
 
 		// Preview the command / file / diff / args with safe expansion for long payloads.
@@ -226,9 +278,11 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		out = append(out, "")
-		hints := "↑/↓ choose · 1-3 quick pick · Enter confirm · Esc reject"
-		if len(allPreview) > 6 {
-			hints = "↑/↓ choose · Enter confirm · v full command · Esc reject"
+		hints := "↑/↓ choose · 1-4 quick pick · Enter confirm · Esc reject"
+		if a.confirmChoice != nil {
+			out = append(out, "  "+th.Fg(th.Warning, "Confirm broad project-wide allow rule? Press Enter again to persist, or Esc to cancel."))
+		} else if len(allPreview) > 6 {
+			hints = "↑/↓ choose · Enter confirm · v full preview · Esc reject"
 		}
 		out = append(out, "  "+th.Fg(th.Muted, ansi.Truncate(hints, contentW, "…")))
 		out = append(out, "")

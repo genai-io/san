@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -19,7 +20,9 @@ import (
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -89,6 +92,7 @@ type Host struct {
 	commands     *command.Registry
 	tasks        *task.RunSet
 	cron         *cron.Scheduler
+	flows        *flow.Scheduler
 	tracker      *todo.Store
 	mcp          *mcp.ServerSet
 	plugins      *plugin.Registry
@@ -136,6 +140,48 @@ type Host struct {
 	lastCtrlC                 time.Time
 	toastText                 string
 	toastSeq                  uint64
+
+	// Autopilot runtime state
+	autopilotSnap           atomic.Pointer[autopilotSnapshot]
+	autopilotReq            *autopilotRequest
+	autopilotDeciding       bool
+	autopilotContinuations  int
+	autopilotRecoveries     int
+	autopilotOfferDismissed bool
+	beforeGoal              *setting.AutoPilotSettings
+	judgeApprovals          atomic.Int64
+	judgeEscalations        atomic.Int64
+	pendingDecisions        sync.Map
+	isGit                   bool
+
+	// /loop cron, /group, /flow, images, and background reflection state
+	cronQueue             []string
+	cronStop              chan struct{}
+	grp                   groupState
+	flowMain              *flowMainBridge
+	flowMainRequest       *flowMainRequest
+	flowMainStop          chan struct{}
+	pendingImages         map[int]core.Attachment
+	nextImageID           int
+	memoryUpdate          *memoryUpdateReq
+	autoSkill             autoSkillState
+	skillUsedThisTurn     bool
+	updateInstalled       string
+	updateFailedVer       string
+	updateFailedErr       error
+	promptSuggestCancel   context.CancelFunc
+	stopHookSeq           uint64
+	agentDisabledToolsSig string
+	agentAutoMemory       runtime.AutoMemoryConfig
+	agentReloadPending    bool
+	compressions          int
+	unfocusedSince        time.Time
+	asyncHooks            asyncHookQueue
+	fileWatchStop         chan struct{}
+	watchPaths            map[string]time.Time
+	watchMu               sync.Mutex
+	activeTaskViewer      *overlay.ListPanel
+	activeTaskViewerBuild func() []overlay.ListRow
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -162,6 +208,9 @@ func Run(opts Options) (runErr error) {
 	}()
 
 	err = host.Run(context.Background())
+	if host.updateFailedErr != nil {
+		fmt.Printf("\nAuto-update to v%s failed: %v\n", host.updateFailedVer, host.updateFailedErr)
+	}
 	if hint := formatExitHint(host.session); hint != "" {
 		fmt.Println()
 		fmt.Println(widgets.DimStyle().Render(hint))
@@ -208,9 +257,27 @@ func initServices(cwd string) error {
 // NewHost constructs a wired Host without starting the event loop (also used
 // directly in headless tests).
 func NewHost(cwd string, opts Options) (*Host, error) {
-	store, err := session.OpenStore(context.Background(), cwd)
-	if err != nil {
-		return nil, err
+	var store *session.Store
+	var err error
+	if opts.Run.NoSession {
+		store = session.OpenMemoryStore("memory", cwd, cwd)
+	} else {
+		store, err = session.OpenStore(context.Background(), cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if opts.Run.PluginDir != "" && plugin.Default() != nil {
+		_ = plugin.Default().LoadFromPath(context.Background(), opts.Run.PluginDir)
+	}
+	if opts.Run.Persona != "" && persona.Default() != nil {
+		if err := persona.Default().Validate(opts.Run.Persona); err != nil {
+			return nil, err
+		}
+		if setting.Default() != nil {
+			_ = setting.SavePersonaAt(cwd, opts.Run.Persona, setting.ScopeProject)
+			_ = setting.Default().Reload(cwd)
+		}
 	}
 	llmStore := llm.Default().Store()
 	if llmStore == nil {
@@ -271,6 +338,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		commands:              command.Default(),
 		tasks:                 tasks,
 		cron:                  cron.Default(),
+		flows:                 flow.NewScheduler(tasks),
+		flowMain:              newFlowMainBridge(),
 		tracker:               todo.NewStoreWithTasks(tasks),
 		mcp:                   mcp.Default(),
 		plugins:               plugin.Default(),
@@ -280,10 +349,12 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		fileViews:             fs.NewFileViews(),
 		disabledTools:         disabledTools,
 		autoPilot:             autoPilot,
+		isGit:                 setting.IsGitRepo(cwd),
 		activeTools:           make(map[string]*chat.ToolCall),
 		agentIdentities:       make(map[string]oldchat.AgentDisplay),
 		taskCompletionsShown:  make(map[string]bool),
 		awaitingTaskApprovals: make(map[string]bool),
+		pendingImages:         make(map[int]core.Attachment),
 	}
 	group.BindSession(func() string {
 		if h.session == nil {
@@ -310,6 +381,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		OnCycleMode:       h.CycleOperationMode,
 		OnPopQueuedPrompt: h.popQueuedPrompt,
 		OnScrollToBottom:  h.scrollToBottom,
+		OnPasteImage:      h.pasteImageFromClipboard,
+		OnAcceptMission:   h.acceptMissionOffer,
 		Completer:         h.completeCommand,
 	})
 	h.layout.showGitBar = showGitBar
@@ -332,7 +405,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	}
 
 	h.engine = tui.New(tui.Options{
-		Terminal:      opts.Terminal,
+		Terminal:      newFocusInterceptTerminal(opts.Terminal, h.onTerminalFocus),
 		Mode:          opts.Mode,
 		ExitOutput:    tui.ExitDumpTranscript,
 		Theme:         initialTheme,
@@ -372,7 +445,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
 	h.wireTaskLifecycle()
+	h.configureAsyncHookCallback()
 	h.bindSessionLifecycle()
+	h.rebuildAutopilotJudge()
+	h.refreshMissionOffer()
 	h.refreshStatus()
 	return h, nil
 }
@@ -385,10 +461,18 @@ func (h *Host) Layout() *Layout { return h.layout }
 
 // Run starts the spinner loop, optional initial prompt, and blocks on tui.Engine.Run.
 func (h *Host) Run(ctx context.Context) error {
+	h.executeStartupHooks()
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()
 	h.startQuotaLoop()
 	defer h.stopQuotaLoop()
+	h.startCronLoop()
+	defer h.stopCronLoop()
+	h.startFlowMainPump()
+	defer h.stopFlowMainPump()
+	h.startAutoUpdate()
+	h.startGroupPolling()
+	defer h.stopGroupPolling()
 	h.refreshStatus()
 	if h.showGitBar {
 		h.pollGitBarAsync()
@@ -415,9 +499,19 @@ func (h *Host) Run(ctx context.Context) error {
 func (h *Host) Close() error {
 	h.stopPumps()
 	h.stopQuotaLoop()
+	h.stopCronLoop()
+	h.stopFlowMainPump()
+	h.cancelAutopilot()
+	h.cancelMemoryUpdate()
+	h.teardownAutoSkill()
+	h.clearPromptSuggestion()
+	h.cancelGroupControl()
+	h.stopFileWatcher()
+	h.retireFlowMain()
+	h.executeShutdownHooks()
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
-	group.Release()
+	h.exitGroup()
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -448,12 +542,17 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 	}
 	switch e.String() {
 	case "ctrl+c":
-		if h.streaming || h.compacting {
+		if h.streaming || h.compacting || h.autopilotDeciding {
 			h.Interrupt()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 		if h.layout.Composer.Text() != "" {
 			h.layout.Composer.SetText("")
+			h.clearPendingImages()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if h.hasRunningFlow() {
+			h.stopFlowCommand(nil)
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 		now := time.Now()
@@ -491,9 +590,27 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 
-	case "ctrl+e", "ctrl+o":
+	case "ctrl+e":
 		h.ToggleToolsExpanded()
 		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+o":
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 {
+			h.openSessionPicker()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		h.ToggleToolsExpanded()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+u":
+		if len(h.pendingQueue) > 0 && h.layout.Composer.Text() == "" {
+			n := len(h.pendingQueue)
+			h.pendingQueue = nil
+			h.layout.Queue.SetItems(nil)
+			h.showToast(fmt.Sprintf("Cleared %d queued prompt(s)", n))
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		return tui.KeyResult{}
 
 	case "ctrl+l":
 		h.resetConversation()
@@ -569,6 +686,8 @@ func (h *Host) CycleOperationMode() {
 		}
 	}
 	_ = setting.UpdateLastOperationMode(h.mode)
+	h.refreshAutopilotSnapshot()
+	h.refreshMissionOffer()
 	h.refreshStatus()
 	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
 		h.engine.Update(func() {
@@ -657,18 +776,39 @@ func (h *Host) refreshStatusWithHint(hint string) {
 		return
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
+	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
+	window := h.contextWindow()
+	threshold := 0
+	if h.settings != nil && window > 0 {
+		threshold = h.settings.Compaction().Threshold(window, h.sessionMaxOutput())
+	}
+	hookStatus := ""
+	if h.hooks != nil {
+		hookStatus = h.hooks.CurrentStatusMessage()
+	}
 	h.layout.StatusBar.Update(chat.StatusSnapshot{
-		OperationMode:     h.mode,
-		ModeHint:          time.Now().Before(h.modeHintAt),
-		ModelName:         h.modelDisplayName(),
-		Thinking:          h.thinkingEffort,
-		Toast:             hint,
-		HasUnreadOutput:   hasUnread,
-		ContextTokens:     h.contextTokens,
-		ContextWindow:     h.contextWindow(),
-		Cost:              h.cost,
-		ShowBar:           h.showBar,
-		SubscriptionUsage: h.subscriptionUsageLabel(),
+		OperationMode:       h.mode,
+		ModeHint:            time.Now().Before(h.modeHintAt),
+		ModelName:           h.modelDisplayName(),
+		Thinking:            h.thinkingEffort,
+		Toast:               hint,
+		HasUnreadOutput:     hasUnread,
+		ContextTokens:       h.contextTokens,
+		ContextWindow:       window,
+		Cost:                h.cost,
+		ShowBar:             h.showBar,
+		SubscriptionUsage:   h.subscriptionUsageLabel(),
+		AutopilotThinking:   h.autopilotDeciding,
+		JudgeApprovals:      h.judgeApprovals.Load(),
+		JudgeEscalations:    h.judgeEscalations.Load(),
+		CompactionThreshold: threshold,
+		Compressions:        h.compressions,
+		HookStatusMessage:   hookStatus,
+		Group:               grpName,
+		GroupSelf:           grpSelf,
+		GroupHold:           grpHold,
+		GroupWaiting:        grpWaiting,
+		GroupApproval:       grpApproval,
 	})
 }
 
@@ -737,6 +877,8 @@ func (h *Host) dismissOverlay() {
 		h.activeAutopilot.Cancel()
 		h.activeAutopilot = nil
 	}
+	h.activeTaskViewer = nil
+	h.activeTaskViewerBuild = nil
 	if h.activeOverlay != nil {
 		h.activeOverlay.Hide()
 		h.activeOverlay = nil
@@ -750,6 +892,7 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 	}
 	h.layout.Suggestions.Clear()
 	h.layout.PromptSlot.Set(comp)
+	h.syncGroupState()
 	h.engine.SetFocus(h.layout.PromptSlot)
 	h.engine.RequestRender()
 }
@@ -759,6 +902,7 @@ func (h *Host) clearDockedPrompt() {
 		return
 	}
 	h.layout.PromptSlot.Clear()
+	h.syncGroupState()
 	if len(h.pendingPrompts) > 0 {
 		next := h.pendingPrompts[0]
 		h.pendingPrompts = h.pendingPrompts[1:]
@@ -815,7 +959,14 @@ func (h *Host) startSpinnerLoop() {
 						if h.activeAutopilot != nil && h.activeAutopilot.Tick() {
 							changed = true
 						}
+						if h.activeTaskViewer != nil && h.activeTaskViewerBuild != nil && (subTick/clockDivisor)%3 == 0 {
+							h.activeTaskViewer.Reload(h.activeTaskViewerBuild())
+							changed = true
+						}
 						if h.refreshTracker() {
+							changed = true
+						}
+						if h.drainAsyncHookQueue() {
 							changed = true
 						}
 					} else {

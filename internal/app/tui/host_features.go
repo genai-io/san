@@ -462,9 +462,7 @@ func (h *Host) handleTrustCommand() {
 func (h *Host) handleGoalCommand(args string) {
 	goal := strings.TrimSpace(args)
 	if strings.EqualFold(goal, "clear") {
-		h.autoPilot.Mission = ""
-		h.autoPilot.MissionState = ""
-		h.addNotice(chat.NoticeInfo, "Autopilot goal cleared.")
+		h.clearGoal()
 		return
 	}
 	if goal == "" {
@@ -475,15 +473,7 @@ func (h *Host) handleGoalCommand(args string) {
 		}
 		return
 	}
-	h.autoPilot.Mission = goal
-	h.autoPilot.EngageDriving()
-	h.mode = setting.ModeAutoPilot
-	if h.sessionPerms != nil {
-		h.sessionPerms.SetMode(h.mode)
-	}
-	h.refreshStatus()
-	h.addNotice(chat.NoticeSuccess, "Goal set (Autopilot engaged): "+goal)
-	h.submitOrQueue(goal)
+	h.startGoal(goal)
 }
 
 // ── /loop ───────────────────────────────────────────────────────────────────
@@ -600,11 +590,14 @@ func (h *Host) handleGroupCommand(args string) {
 	case "join":
 		h.handleGroupJoin(fields[1:])
 	case "leave":
+		g, _ := group.Current()
 		if err := group.Leave(); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, "Left group.")
+		h.reconcileGroupMembership()
+		h.stopGroupPolling()
+		h.deliverGroupReminder("Left group "+g+".", "You left group "+g+group.NoSendMessage)
 	case "hold":
 		if len(fields) != 2 || (fields[1] != "on" && fields[1] != "off") {
 			h.addNotice(chat.NoticeInfo, "Usage: /group hold on|off")
@@ -614,6 +607,7 @@ func (h *Host) handleGroupCommand(args string) {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
+		h.reconcileGroupMembership()
 		h.addNotice(chat.NoticeSuccess, "Group message hold: "+fields[1])
 	case "kick":
 		if len(fields) != 2 {
@@ -634,44 +628,20 @@ func (h *Host) handleGroupCommand(args string) {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
+		h.reconcileGroupMembership()
 		h.addNotice(chat.NoticeSuccess, "Disbanded group "+fields[1]+".")
 	default:
-		h.addNotice(chat.NoticeInfo, groupUsageText)
+		h.resolveGroupControl(args)
 	}
 }
 
 func (h *Host) handleGroupJoin(args []string) {
-	grpName := group.DefaultName
-	var asName, role string
-	var hold bool
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--as":
-			if i+1 < len(args) {
-				i++
-				asName = args[i]
-			}
-		case "--role":
-			if i+1 < len(args) {
-				i++
-				role = args[i]
-			}
-		case "--hold":
-			hold = true
-		default:
-			if !strings.HasPrefix(args[i], "--") && grpName == group.DefaultName {
-				grpName = args[i]
-			}
-		}
-	}
+	grpName, asName, role, hold := parseGroupJoinArgs(args)
 	if asName == "" {
 		asName, _ = group.Fallback("", h.cwd)
 		asName = group.FreeName(grpName, asName)
 	}
-	sessID := ""
-	if h.session != nil {
-		sessID = h.session.ID()
-	}
+	sessID := h.sessionID()
 	mem, err := group.Join(grpName, group.Member{
 		Name:      asName,
 		Role:      role,
@@ -685,7 +655,13 @@ func (h *Host) handleGroupJoin(args []string) {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to join group: %v", err))
 		return
 	}
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Joined group %s as @%s", grpName, mem.Name))
+	h.reconcileGroupMembership()
+	h.startGroupPolling()
+	h.syncGroupState()
+	h.deliverGroupReminder(
+		fmt.Sprintf("Joined group %s as @%s", grpName, mem.Name),
+		fmt.Sprintf("You joined group %s as @%s.", grpName, mem.Name),
+	)
 }
 
 // ── /flow ───────────────────────────────────────────────────────────────────
@@ -699,40 +675,6 @@ func (h *Host) flowDirs() []string {
 		dirs = append(dirs, flow.DefinitionDir(confdir.Dir(home)))
 	}
 	return dirs
-}
-
-func (h *Host) handleFlowCommand(args string) {
-	args = strings.TrimSpace(args)
-	if args == "" {
-		h.openFlowPanel()
-		return
-	}
-	fields, err := command.SplitArguments(args)
-	if err == nil && len(fields) > 0 {
-		switch fields[0] {
-		case "list":
-			h.openFlowPanel()
-			return
-		case "show":
-			if len(fields) != 2 {
-				h.addNotice(chat.NoticeInfo, "Usage: /flow show <name>")
-				return
-			}
-			src, err := flow.ReadDefinition(fields[1], h.flowDirs()...)
-			if err != nil {
-				h.addNotice(chat.NoticeError, err.Error())
-				return
-			}
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Flow %s:\n%s", fields[1], src))
-			return
-		}
-	}
-	// Natural-language goal: draft a flow blueprint in the conversation.
-	catalog := ""
-	if h.subagents != nil {
-		catalog = h.subagents.AgentCatalog()
-	}
-	h.submitOrQueue(flow.AuthoringPrompt(catalog, args))
 }
 
 // ── /tree, /memory, /reflect, /mcp, /plugin subcommand dispatch ─────────────
@@ -776,8 +718,13 @@ func (h *Host) handleTreeCommand(args string) {
 }
 
 func (h *Host) handleMemoryCommand(args string) {
-	arg := strings.TrimSpace(strings.ToLower(args))
-	switch arg {
+	raw := strings.TrimSpace(args)
+	fields := strings.Fields(strings.ToLower(raw))
+	sub := ""
+	if len(fields) > 0 {
+		sub = fields[0]
+	}
+	switch sub {
 	case "", "browse", "list", "show":
 		h.openMemoryPanel()
 	case "on", "off":
@@ -785,13 +732,40 @@ func (h *Host) handleMemoryCommand(args string) {
 			h.addNotice(chat.NoticeWarning, "Settings unavailable.")
 			return
 		}
-		on := arg == "on"
+		on := sub == "on"
 		if err := setting.SaveAutoMemory(h.cwd, on, setting.ScopeUser); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
 		_ = h.settings.Reload(h.cwd)
-		h.addNotice(chat.NoticeSuccess, "Auto Memory "+arg+".")
+		h.agentReloadPending = true
+		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+".")
+	case "edit":
+		scope := "project"
+		if len(fields) > 1 {
+			scope = fields[1]
+		}
+		paths := system.GetAllMemoryPaths(h.cwd)
+		target := paths.Local
+		switch scope {
+		case "global", "user":
+			target = paths.Global
+		case "local":
+			target = paths.Local
+		default:
+			if p := system.FindNearestMemoryFile(paths.Project); p != "" {
+				target = p
+			} else if len(paths.Project) > 0 {
+				target = paths.Project[0]
+			}
+		}
+		if editor := os.Getenv("VISUAL"); editor != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+		} else if editor := os.Getenv("EDITOR"); editor != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+		} else {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Memory file (%s): %s", scope, target))
+		}
 	default:
 		paths := system.GetAllMemoryPaths(h.cwd)
 		var b strings.Builder
@@ -812,8 +786,7 @@ func (h *Host) handleReflectCommand(args string) {
 	case "":
 		h.openReflectPanel()
 	case "memory":
-		h.addNotice(chat.NoticeInfo, "Auto Memory settings can be configured in /reflect (opening panel).")
-		h.openReflectPanel()
+		h.triggerManualMemoryUpdate()
 	default:
 		h.addNotice(chat.NoticeInfo, "Usage: /reflect [memory]")
 	}
@@ -846,6 +819,7 @@ func (h *Host) handleMCPCommand(args string) {
 				if err != nil {
 					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
 				} else {
+					h.agentReloadPending = true
 					h.updateNotice(notice, chat.NoticeSuccess, "Connected MCP server "+name)
 				}
 			})
@@ -856,7 +830,51 @@ func (h *Host) handleMCPCommand(args string) {
 			return
 		}
 		h.mcp.Disconnect(fields[1])
+		h.agentReloadPending = true
 		h.addNotice(chat.NoticeSuccess, "Disconnected MCP server "+fields[1])
+	case "reconnect":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp reconnect <server>")
+			return
+		}
+		name := fields[1]
+		h.mcp.Disconnect(name)
+		notice := h.addNotice(chat.NoticeInfo, "Reconnecting MCP server "+name+"…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := h.mcp.Connect(ctx, name)
+			h.engine.Update(func() {
+				if err != nil {
+					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP reconnect %s failed: %v", name, err))
+				} else {
+					h.agentReloadPending = true
+					h.updateNotice(notice, chat.NoticeSuccess, "Reconnected MCP server "+name)
+				}
+			})
+		}()
+	case "remove":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp remove <server>")
+			return
+		}
+		if err := h.mcp.RemoveServer(fields[1]); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove MCP server %s: %v", fields[1], err))
+			return
+		}
+		h.agentReloadPending = true
+		h.addNotice(chat.NoticeSuccess, "Removed MCP server "+fields[1])
+	case "get":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp get <server>")
+			return
+		}
+		cfg, ok := h.mcp.Config(fields[1])
+		if !ok {
+			h.addNotice(chat.NoticeWarning, "MCP server not found: "+fields[1])
+			return
+		}
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("MCP %s: command=%q url=%q", fields[1], cfg.Command, cfg.URL))
 	default:
 		h.openMCPPanel()
 	}

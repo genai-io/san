@@ -1191,29 +1191,54 @@ func (h *Host) openTaskViewer() {
 	viewer = overlay.NewListPanel(rows, overlay.ListPanelOptions{
 		Glyph:             "⚙",
 		Title:             "Tasks",
-		Tagline:           "background shells and agents",
+		Tagline:           "background shells and agents (live refresh)",
 		Searchable:        true,
 		ShowStatusDot:     true,
 		OpenDetailOnEnter: true,
 		SearchHint:        "Type to filter tasks...",
 		EmptyMessage:      "No background tasks",
-		Hints:             "↑/↓ navigate · Enter inspect output · Ctrl+X stop running · Esc close",
-		Shortcuts:         map[rune]string{'x': "stop"},
+		Hints:             "↑/↓ navigate · Enter inspect · Ctrl+X stop · Ctrl+R continue · Ctrl+A review approval · Esc close",
+		Shortcuts:         map[rune]string{'x': "stop", 'r': "continue", 'a': "approve"},
 		ConfirmActions:    map[string]string{"stop": "stop"},
 		OnAction: func(row overlay.ListRow, key string) {
-			if key != "stop" {
-				return
-			}
-			if bg, ok := h.tasks.Get(row.ID); ok {
-				if err := bg.Stop(); err != nil {
-					viewer.SetStatus(fmt.Sprintf("Stop failed: %v", err), true)
-					return
+			switch key {
+			case "stop":
+				if bg, ok := h.tasks.Get(row.ID); ok {
+					viewer.SetStatus("Stopping task "+row.ID+"…", false)
+					go func() {
+						err := bg.Stop()
+						h.engine.Update(func() {
+							if err != nil {
+								viewer.SetStatus(fmt.Sprintf("Stop failed: %v", err), true)
+								return
+							}
+							viewer.Reload(build())
+							viewer.SetStatus("Stopped task "+row.ID, false)
+							h.refreshTracker()
+							h.engine.RequestRender()
+						})
+					}()
 				}
-				viewer.Reload(build())
-				viewer.SetStatus("Stopped task "+row.ID, false)
+			case "continue":
+				if bg, ok := h.tasks.Get(row.ID); ok {
+					info := bg.GetStatus()
+					h.dismissOverlay()
+					prompt := fmt.Sprintf("Continue from background task %s (%s). Inspect its output and complete any remaining work.", info.ID, row.Name)
+					h.submitOrQueue(prompt)
+				}
+			case "approve":
+				if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+					h.dismissOverlay()
+					h.engine.SetFocus(h.layout.PromptSlot)
+					h.engine.RequestRender()
+				} else {
+					viewer.SetStatus("No pending approval for "+row.ID, false)
+				}
 			}
 		},
 		OnCancel: h.dismissOverlay,
 	})
 	h.showWideCard(viewer)
+	h.activeTaskViewer = viewer
+	h.activeTaskViewerBuild = build
 }

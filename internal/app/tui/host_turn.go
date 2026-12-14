@@ -10,6 +10,7 @@ import (
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
+	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
@@ -30,6 +31,7 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
+	h.clearPromptSuggestion()
 	h.layout.Suggestions.Clear()
 	h.layout.Composer.AddHistory(text)
 	h.layout.Composer.SetText("")
@@ -39,7 +41,7 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			return
 		}
@@ -51,8 +53,8 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// Queue follow-up prompts submitted while a turn is already streaming.
-	if h.streaming {
+	// Queue follow-up prompts submitted while a turn is already streaming or a Flow lease is capturing.
+	if h.streaming || h.flowMainCapturing() {
 		h.pendingQueue = append(h.pendingQueue, text)
 		h.layout.Queue.SetItems(h.pendingQueue)
 		h.engine.RequestRender()
@@ -70,18 +72,42 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
+	content, resolvedDisplay, attachments, ok := h.resolveUserImages(text)
+	if !ok {
+		return
+	}
+	if display == text {
+		display = resolvedDisplay
+	}
+	if !h.runUserPromptSubmitHook(content) {
+		return
+	}
+	h.cancelAutopilot()
+	h.pauseMission()
+	h.autopilotOfferDismissed = false
+	h.setAutopilotUserRequest(display)
+	h.grp.unattended = 0
+	h.grp.userTyped = true
+
 	// Render the user turn immediately.
-	h.layout.Document.Add(chat.NewUserMessage(display))
+	um := chat.NewUserMessage(display)
+	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
+		um.SetImages(imgs)
+	}
+	h.layout.Document.Add(um)
 	h.layout.Transcript.ScrollToEnd()
 	h.streaming = true
 	h.lastFailedAssistant = nil
 	h.layout.Wait.Start("")
 	h.refreshTracker()
+	h.refreshMissionOffer()
+	h.syncGroupState()
 	h.engine.RequestRender()
 
 	if err := h.ensureRuntime(); err != nil {
 		h.streaming = false
 		h.layout.Wait.Stop()
+		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
 		return
 	}
@@ -89,7 +115,8 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 	}
-	msg := h.reminders.PrepareInput(core.UserMessage(text, nil))
+	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
+	msg = h.attachWaitingGroupMessages(msg)
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
@@ -98,11 +125,60 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 	}); err != nil {
 		h.streaming = false
 		h.layout.Wait.Stop()
+		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
 }
 
-// Interrupt cancels the active turn or manual compaction.
+func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session.Completion) {
+	if strings.TrimSpace(display) == "" {
+		display = prompt
+	}
+	h.clearPromptSuggestion()
+	h.layout.Document.Add(chat.NewUserMessage(display))
+	if h.layout.Transcript.FollowingEnd() {
+		h.layout.Transcript.ScrollToEnd()
+	}
+	h.streaming = true
+	h.lastFailedAssistant = nil
+	h.layout.Wait.Start("")
+	h.refreshTracker()
+	h.refreshMissionOffer()
+	h.syncGroupState()
+	h.engine.RequestRender()
+
+	if err := h.ensureRuntime(); err != nil {
+		if completion != nil {
+			_ = completion.Close()
+		}
+		h.streaming = false
+		h.layout.Wait.Stop()
+		h.syncGroupState()
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+		return
+	}
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+	}
+	msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
+	if err := h.runtime.SendInput(runtime.PendingInput{
+		Message:     msg,
+		FromUser:    true,
+		Synthetic:   true,
+		Completion:  completion,
+		RecallQuery: display,
+	}); err != nil {
+		if completion != nil {
+			_ = completion.Close()
+		}
+		h.streaming = false
+		h.layout.Wait.Stop()
+		h.syncGroupState()
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+	}
+}
+
+// Interrupt cancels the active turn, autopilot decision, or manual compaction.
 func (h *Host) Interrupt() {
 	if h.compacting && h.compactCancel != nil {
 		h.compactCancel()
@@ -112,9 +188,26 @@ func (h *Host) Interrupt() {
 		h.engine.RequestRender()
 		return
 	}
-	if !h.streaming || h.runtime == nil {
+	if h.autopilotDeciding {
+		h.cancelAutopilot()
+		h.pauseMission()
+		h.engine.RequestRender()
 		return
 	}
+	if !h.streaming {
+		if h.layout != nil && h.layout.Composer != nil && h.layout.Composer.Text() == "" &&
+			strings.TrimSpace(h.autoPilot.Mission) != "" && !h.autopilotOfferDismissed {
+			h.autopilotOfferDismissed = true
+			h.refreshMissionOffer()
+			h.engine.RequestRender()
+		}
+		return
+	}
+	if h.runtime == nil {
+		return
+	}
+	h.cancelAutopilot()
+	h.pauseMission()
 	h.runtime.Cancel()
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(true)
@@ -128,27 +221,40 @@ func (h *Host) Interrupt() {
 	h.streaming = false
 	h.layout.Wait.Stop()
 	h.refreshTracker()
+	h.refreshMissionOffer()
+	h.syncGroupState()
 	h.engine.RequestRender()
 }
 
 func (h *Host) ensureRuntime() error {
 	if h.runtime.Active() {
-		return nil
+		if !h.runtimeNeedsReload() {
+			h.syncAutoSkill()
+			return nil
+		}
+		h.stopPumps()
+		_ = h.runtime.Stop(context.Background())
 	}
 	h.reconfigureAgentTool()
+	h.rebuildAutopilotJudge()
 	params := h.buildRuntimeParams()
+	h.agentDisabledToolsSig = h.disabledToolsSignature()
+	h.agentAutoMemory = h.currentAutoMemoryConfig()
+	h.agentReloadPending = false
 	if h.session != nil {
 		proj := h.session.Snapshot()
 		if proj.HasMessages() {
 			if _, err := h.runtime.Resume(params); err != nil {
 				return err
 			}
+			h.wireAutoSkill(params)
 			goto startPumps
 		}
 	}
 	if err := h.runtime.Start(params, nil); err != nil {
 		return err
 	}
+	h.wireAutoSkill(params)
 startPumps:
 	h.startOutboxPump(h.runtime.Outbox())
 	h.startPermissionPump(h.runtime.PermissionGate())
@@ -185,7 +291,12 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		params.ModelID = h.currentModel.ModelID
 	}
 	params.ThinkingEffort = h.thinkingEffort
-	params.CWDFunc = func() string { return h.cwd }
+	params.CWDFunc = func() string {
+		if rt := h.autopilotSnap.Load(); rt != nil && rt.cwd != "" {
+			return rt.cwd
+		}
+		return h.cwd
+	}
 	params.Tasks = h.tasks
 	params.Plugins = h.plugins
 	if h.runtime != nil {
@@ -196,6 +307,32 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	params.FileViews = h.fileViews
 	params.PermissionRules = policy.Decide
 	params.CanApproveByHook = policy.CanApproveByHook
+	rec := h.session
+	params.PermissionJudge = func(ctx context.Context, name string, args map[string]any, reason string) runtime.PermJudgeResult {
+		rt := h.autopilotSnap.Load()
+		if rt == nil || rt.sessionID != params.SessionID || rt.judge == nil {
+			return runtime.PermJudgeResult{}
+		}
+		current := func() bool { return h.autopilotSnap.Load() == rt && h.autopilotEngaged() }
+		return policy.Judge(ctx, name, args, reason, runtime.JudgeSnapshot{
+			Engaged:        h.autopilotEngaged(),
+			Enabled:        rt.cfg.Steers.PermissionOn(),
+			CWD:            rt.cwd,
+			UnderGit:       rt.underGit,
+			Intent:         rt.intent(),
+			Current:        current,
+			MissionCurrent: func() bool { return rt.cfg.MissionState == setting.MissionRunning && current() },
+			Judge:          rt.judge.ReviewToolCall,
+			Observe:        h.recordJudgeDecision,
+			Recording:      rec,
+		})
+	}
+	params.BashPromptResponder = func(ctx context.Context) tool.BashPromptResponder {
+		if !h.autopilotEngaged() || !h.liveAutopilotConfig().Steers.BashPrompt {
+			return nil
+		}
+		return hostBashPromptResponder{host: h, recording: rec, sessionID: params.SessionID}
+	}
 	params.AskUser = h.askUserQuestion
 	params.ToolActivity = func(toolCallID, msg string) {
 		if h.engine == nil || toolCallID == "" {
@@ -244,7 +381,8 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 			case ev, ok := <-outbox:
 				if !ok {
 					h.engine.Update(func() {
-						h.finishStreaming(nil)
+						h.finishStreaming(nil, core.Result{}, false)
+						h.engine.RequestRender()
 					})
 					return
 				}
@@ -259,7 +397,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 									for _, item := range batch {
 										h.applyOutboxEvent(item)
 									}
-									h.finishStreaming(nil)
+									h.finishStreaming(nil, core.Result{}, false)
 									h.engine.RequestRender()
 								})
 								return
@@ -366,6 +504,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 
 	case sdkagent.ToolEnd:
+		_ = h.takeJudgeDecision(e.ID)
+		if e.Name == tool.ToolSkill {
+			h.skillUsedThisTurn = true
+		}
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
 		content := resContent.Text()
 		h.bindAgentResultIdentity(e.ID, e.Result.Details)
@@ -387,24 +529,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 		sideEffect := tool.PopSideEffect(e.ID)
 		runtime.PostTool(tr, sideEffect, h.hooks, runtime.WorkspaceCallbacks{
-			ChangeCwd: func(newCWD string) {
-				h.cwd = newCWD
-				if h.sessionPerms != nil {
-					h.sessionPerms.AddWorkingDirectory(newCWD)
-				}
-				if h.layout.Welcome != nil {
-					h.layout.Welcome.SetCWD(newCWD)
-				}
-				h.refreshMemoryContext(newCWD, "cwd_changed")
-				if h.reminders != nil {
-					h.reminders.RequeueProvider(reminder.ProviderEnvironment)
-					h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
-				}
-				h.reconfigureAgentTool()
-				if h.showGitBar {
-					h.pollGitBarAsync()
-				}
-			},
+			ChangeCwd: h.reloadWorkspaceOnCwdChange,
 			TouchFile: func(path string) {
 				if h.fileCache != nil {
 					h.fileCache.Touch(path)
@@ -420,6 +545,8 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 
 	case core.Compacted:
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
+		h.compressions++
+		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
 
 	case runtime.MemoryRecalled:
@@ -431,6 +558,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		if e.Result.Finalization != nil {
 			e.Result.Finalization.Acknowledge(core.ErrTurnCompleted)
 		}
+		flowOwned := h.finishFlowMain(e.Result, nil)
 		if e.Result.StopReason == core.StopError && e.Result.StopDetail != "" {
 			h.addNotice(chat.NoticeError, e.Result.StopDetail)
 		}
@@ -438,10 +566,19 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		if e.Result.StopReason == core.StopCanceled {
 			stopErr = context.Canceled
 		}
-		h.finishStreaming(stopErr)
+		h.autopilotRecoveries = 0
+		h.autopilotOfferDismissed = false
+		h.finishStreaming(stopErr, e.Result, flowOwned)
 
 	case core.AgentStopped:
-		h.finishStreaming(e.Err)
+		h.failFlowMain(e.Err)
+		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
+			h.fireStopFailureHook(e.Err)
+		}
+		h.finishStreaming(e.Err, core.Result{}, false)
+		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
+			h.autopilotRecover(e.Err)
+		}
 	}
 }
 
@@ -483,7 +620,7 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 	}
 }
 
-func (h *Host) finishStreaming(stopErr error) {
+func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool) {
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(false)
 		h.activeAssistant = nil
@@ -500,16 +637,36 @@ func (h *Host) finishStreaming(stopErr error) {
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
+	h.syncGroupState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {
 		h.pollGitBarAsync()
 	}
-	// Drain next queued follow-up prompt when turn completed cleanly.
+	if flowOwned || h.flowMainCapturing() {
+		h.startFlowMainNode()
+		return
+	}
+	// Drain next queued follow-up prompt or scheduled cron job when turn completed cleanly.
 	if stopErr == nil && len(h.pendingQueue) > 0 {
 		next := h.pendingQueue[0]
 		h.pendingQueue = h.pendingQueue[1:]
 		h.layout.Queue.SetItems(h.pendingQueue)
 		h.Submit(next)
+		return
 	}
+	if stopErr == nil && h.drainCronQueue() {
+		return
+	}
+	if stopErr == nil && h.drainAsyncHookQueue() {
+		return
+	}
+	if stopErr == nil && result.StopReason != "" {
+		if h.autopilotContinue(result) {
+			return
+		}
+		h.runTurnIdleHooks(result)
+		return
+	}
+	h.refreshMissionOffer()
 }
