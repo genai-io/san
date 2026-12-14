@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -602,5 +603,170 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyUp})
 	if got := h.Layout().Composer.Text(); got != "follow-up task" || len(h.pendingQueue) != 0 {
 		t.Fatalf("expected Up on empty composer to recall queued prompt, got text=%q queue=%v", got, h.pendingQueue)
+	}
+}
+
+type stubProvider struct {
+	name string
+}
+
+func (s stubProvider) Client(string, map[string]string) (*ai.Client, error) {
+	return nil, errors.New("not implemented in stub")
+}
+
+func (s stubProvider) ListModels(context.Context) ([]llm.ModelInfo, error) { return nil, nil }
+func (s stubProvider) Name() string                                        { return s.name }
+
+func TestModelPickerDataSwitchModelAndCompositeRepair(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+
+	const (
+		provDeepSeek llm.ProviderID = "testdeepseek"
+		provOther    llm.ProviderID = "testother"
+		provBroken   llm.ProviderID = "testbroken"
+	)
+
+	llm.RegisterProviderDisplay(provDeepSeek, llm.ProviderDisplay{Name: "DeepSeek Test", Order: 1})
+	llm.Register(llm.Meta{Provider: provDeepSeek, AuthMethod: llm.AuthAPIKey, DisplayName: "API Key"}, func(context.Context) (llm.Provider, error) {
+		return stubProvider{name: string(provDeepSeek) + ":" + string(llm.AuthAPIKey)}, nil
+	})
+	llm.RegisterProviderDisplay(provOther, llm.ProviderDisplay{Name: "Other Test", Order: 2})
+	llm.Register(llm.Meta{Provider: provOther, AuthMethod: llm.AuthAPIKey, DisplayName: "API Key"}, func(context.Context) (llm.Provider, error) {
+		return stubProvider{name: string(provOther) + ":" + string(llm.AuthAPIKey)}, nil
+	})
+	llm.RegisterProviderDisplay(provBroken, llm.ProviderDisplay{Name: "Broken Test", Order: 3})
+	llm.Register(llm.Meta{Provider: provBroken, AuthMethod: llm.AuthAPIKey, DisplayName: "API Key"}, func(context.Context) (llm.Provider, error) {
+		return nil, errors.New("missing api key")
+	})
+	t.Cleanup(func() {
+		llm.Unregister(provDeepSeek, llm.AuthAPIKey)
+		llm.Unregister(provOther, llm.AuthAPIKey)
+		llm.Unregister(provBroken, llm.AuthAPIKey)
+	})
+
+	store, err := llm.NewStoreForCwd(cwd)
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	if err := store.Connect(provDeepSeek, llm.AuthAPIKey); err != nil {
+		t.Fatalf("Connect deepseek: %v", err)
+	}
+	if err := store.Connect(provOther, llm.AuthAPIKey); err != nil {
+		t.Fatalf("Connect other: %v", err)
+	}
+	if err := store.CacheModels(provDeepSeek, llm.AuthAPIKey, []llm.ModelInfo{
+		{
+			ID:            "deepseek-v4-pro",
+			DisplayName:   "DeepSeek V4 Pro",
+			ContextWindow: 1_000_000,
+			Reasoning:     &llm.ReasoningCapability{SupportedEfforts: []string{"low", "high"}, DefaultEffort: "high"},
+			TextOnly:      true,
+		},
+	}); err != nil {
+		t.Fatalf("CacheModels deepseek: %v", err)
+	}
+	if err := store.CacheModels(provOther, llm.AuthAPIKey, []llm.ModelInfo{
+		{ID: "other-model", DisplayName: "Other Model", ContextWindow: 200_000},
+	}); err != nil {
+		t.Fatalf("CacheModels other: %v", err)
+	}
+	// Stale cached model for a disconnected provider should not appear in /models.
+	if err := store.CacheModels("staleprovider", llm.AuthSubscription, []llm.ModelInfo{
+		{ID: "stale-model", DisplayName: "Stale Model"},
+	}); err != nil {
+		t.Fatalf("CacheModels stale: %v", err)
+	}
+
+	// Seed a corrupted legacy selection ("testdeepseek:api_key" + empty authMethod)
+	// like earlier --tui-v2 builds persisted, and verify resolveInitialModel heals it.
+	if err := store.SetUserDefaultModel("deepseek-v4-pro", llm.ProviderID(string(provDeepSeek)+":"+string(llm.AuthAPIKey)), ""); err != nil {
+		t.Fatalf("SetUserDefaultModel: %v", err)
+	}
+
+	h, ht := newTestHost(t, 90, 24)
+	h.store = store
+	h.resolveInitialModel(store)
+
+	if h.provider == nil || h.provider.Name() != string(provDeepSeek)+":"+string(llm.AuthAPIKey) {
+		t.Fatalf("expected repaired DeepSeek provider, got %v", h.provider)
+	}
+	if h.currentModel == nil || h.currentModel.Provider != provDeepSeek || h.currentModel.AuthMethod != llm.AuthAPIKey || h.currentModel.ModelID != "deepseek-v4-pro" {
+		t.Fatalf("unexpected repaired currentModel: %+v", h.currentModel)
+	}
+	if persisted := store.UserDefaultModel(); persisted == nil || persisted.Provider != provDeepSeek || persisted.AuthMethod != llm.AuthAPIKey {
+		t.Fatalf("expected repaired selection persisted on disk, got %+v", persisted)
+	}
+
+	// buildModelPickerData must parse composite cache keys cleanly and skip disconnected stale caches.
+	choices, _ := h.buildModelPickerData()
+	var deepSeekChoice *overlay.ModelChoice
+	for i := range choices {
+		if choices[i].ModelID == "stale-model" {
+			t.Fatalf("disconnected provider's stale model leaked into picker: %+v", choices[i])
+		}
+		if choices[i].ModelID == "deepseek-v4-pro" {
+			deepSeekChoice = &choices[i]
+		}
+	}
+	if deepSeekChoice == nil {
+		t.Fatalf("expected deepseek-v4-pro in picker choices, got %+v", choices)
+	}
+	if deepSeekChoice.ProviderID != string(provDeepSeek) {
+		t.Fatalf("expected bare ProviderID %q, got %q", provDeepSeek, deepSeekChoice.ProviderID)
+	}
+	if deepSeekChoice.AuthMethod != string(llm.AuthAPIKey) {
+		t.Fatalf("expected AuthMethod %q, got %q", llm.AuthAPIKey, deepSeekChoice.AuthMethod)
+	}
+	if deepSeekChoice.ProviderName != "DeepSeek Test" {
+		t.Fatalf("expected ProviderName %q, got %q", "DeepSeek Test", deepSeekChoice.ProviderName)
+	}
+	if !deepSeekChoice.Current || deepSeekChoice.ContextWindow != 1_000_000 || len(deepSeekChoice.Efforts) != 2 || !deepSeekChoice.TextOnly {
+		t.Fatalf("expected full metadata on deepseek choice, got %+v", *deepSeekChoice)
+	}
+
+	// Switching to a broken provider must report an error and NEVER silently fall back to provOther.
+	h.switchModel(overlay.ModelChoice{
+		ProviderID: string(provBroken),
+		AuthMethod: string(llm.AuthAPIKey),
+		ModelID:    "broken-model",
+	})
+	h.Engine().RenderNow()
+	if h.provider.Name() != string(provDeepSeek)+":"+string(llm.AuthAPIKey) || h.currentModel.ModelID != "deepseek-v4-pro" {
+		t.Fatalf("failed switch mutated active provider/model: provider=%v model=%+v", h.provider, h.currentModel)
+	}
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "Failed to switch") {
+		t.Fatalf("expected error notice on failed switch:\n%s", strings.Join(ht.ScreenLines(), "\n"))
+	}
+
+	// Switching to provOther persists bare provider + authMethod and updates h.provider cleanly.
+	h.switchModel(overlay.ModelChoice{
+		ProviderID: string(provOther),
+		AuthMethod: string(llm.AuthAPIKey),
+		ModelID:    "other-model",
+	})
+	if h.provider.Name() != string(provOther)+":"+string(llm.AuthAPIKey) {
+		t.Fatalf("expected provider %s:api_key, got %s", provOther, h.provider.Name())
+	}
+	if cur := store.CurrentModel(); cur == nil || cur.Provider != provOther || cur.AuthMethod != llm.AuthAPIKey || cur.ModelID != "other-model" {
+		t.Fatalf("unexpected persisted model after switch: %+v", cur)
+	}
+
+	// If the saved provider is later disconnected, resolveInitialModel must NOT pair
+	// a fallback provider with the incompatible saved model ID.
+	if err := store.Disconnect(provOther); err != nil {
+		t.Fatalf("Disconnect other: %v", err)
+	}
+	if err := store.SetCurrentModel("broken-model", provBroken, llm.AuthAPIKey); err != nil {
+		t.Fatalf("SetCurrentModel broken: %v", err)
+	}
+	h.provider = nil
+	h.currentModel = nil
+	h.resolveInitialModel(store)
+	if h.provider == nil || h.provider.Name() != string(provDeepSeek)+":"+string(llm.AuthAPIKey) {
+		t.Fatalf("expected fallback to connected DeepSeek provider, got %v", h.provider)
+	}
+	if h.currentModel == nil || h.currentModel.Provider != provDeepSeek || h.currentModel.ModelID != "deepseek-v4-pro" {
+		t.Fatalf("expected fallback provider to pair with its own model, got %+v", h.currentModel)
 	}
 }

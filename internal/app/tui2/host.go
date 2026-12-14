@@ -267,21 +267,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 
 	// Resolve saved provider/model if available.
 	if llmStore != nil {
-		if resolved, ok := llm.ResolveProvider(context.Background(), llmStore); ok {
-			h.provider = resolved.Provider
-			h.currentModel = llmStore.CurrentModel()
-			if h.currentModel == nil && resolved.ModelID != "" {
-				pid, _, _ := strings.Cut(resolved.Provider.Name(), ":")
-				h.currentModel = &llm.CurrentModelInfo{
-					Provider:   llm.ProviderID(pid),
-					AuthMethod: resolved.AuthMethod,
-					ModelID:    resolved.ModelID,
-				}
-			}
-			if h.currentModel != nil {
-				h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, llmStore, h.currentModel, "")
-			}
-		}
+		h.resolveInitialModel(llmStore)
 	}
 
 	welcome := chat.NewWelcome(cwd)

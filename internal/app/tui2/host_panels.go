@@ -38,23 +38,114 @@ import (
 
 // ── /models ─────────────────────────────────────────────────────────────────
 
+// parseModelCacheKey splits a composite provider key ("provider:auth_method")
+// into its bare ProviderID and AuthMethod. When auth_method is absent, it
+// falls back to the store's active connection auth method for that provider.
+func parseModelCacheKey(store *llm.Store, key string) (llm.ProviderID, llm.AuthMethod) {
+	providerName, authPart, _ := strings.Cut(key, ":")
+	pid := llm.ProviderID(providerName)
+	auth := llm.AuthMethod(authPart)
+	if auth == "" && store != nil {
+		auth = store.ConnectionAuthMethod(pid)
+	}
+	return pid, auth
+}
+
+// repairCompositeModelSelection heals any legacy selection persisted with a
+// composite provider key (e.g. "deepseek:api_key" + empty AuthMethod) so both
+// user defaults and project overrides resolve cleanly on startup.
+func repairCompositeModelSelection(store *llm.Store) {
+	if store == nil {
+		return
+	}
+	if userDef := store.UserDefaultModel(); userDef != nil && strings.Contains(string(userDef.Provider), ":") {
+		pid, auth := parseModelCacheKey(store, string(userDef.Provider))
+		if userDef.AuthMethod != "" {
+			auth = userDef.AuthMethod
+		}
+		_ = store.SetUserDefaultModel(userDef.ModelID, pid, auth)
+	}
+	if store.HasProjectModel() {
+		if cur := store.CurrentModel(); cur != nil && strings.Contains(string(cur.Provider), ":") {
+			pid, auth := parseModelCacheKey(store, string(cur.Provider))
+			if cur.AuthMethod != "" {
+				auth = cur.AuthMethod
+			}
+			_ = store.SetCurrentModel(cur.ModelID, pid, auth)
+		}
+	}
+}
+
+func (h *Host) resolveInitialModel(store *llm.Store) {
+	repairCompositeModelSelection(store)
+
+	resolved, ok := llm.ResolveProvider(context.Background(), store)
+	if !ok {
+		return
+	}
+	pid, auth := parseModelCacheKey(store, resolved.Provider.Name())
+	if resolved.AuthMethod != "" {
+		auth = resolved.AuthMethod
+	}
+
+	modelID := resolved.ModelID
+	if modelID == "" {
+		// ResolveProvider fell back to another connected provider because the
+		// saved model's provider was unavailable. Never pair that fallback
+		// provider with an incompatible model ID from a different vendor.
+		modelID = setting.DefaultModel(string(pid), string(auth))
+		if modelID == "" {
+			if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
+				modelID = cached[0].ID
+			}
+		}
+	}
+
+	h.provider = resolved.Provider
+	if modelID != "" {
+		h.currentModel = &llm.CurrentModelInfo{
+			Provider:   pid,
+			AuthMethod: auth,
+			ModelID:    modelID,
+		}
+	}
+	if h.llmConn != nil {
+		h.llmConn.SetProvider(h.provider)
+		if h.currentModel != nil {
+			h.llmConn.SetCurrentModel(h.currentModel)
+		}
+	}
+	if h.currentModel != nil {
+		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, store, h.currentModel, "")
+	}
+}
+
 func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.ProviderEntry) {
 	byProvider := h.store.CachedModelsByProvider()
 	var choices []overlay.ModelChoice
-	for providerKey, models := range byProvider {
-		pid := llm.ProviderID(providerKey)
+	for cacheKey, models := range byProvider {
+		pid, authMethod := parseModelCacheKey(h.store, cacheKey)
+		if !h.store.IsConnected(pid, authMethod) {
+			continue
+		}
 		pName := llm.ProviderDisplayName(pid)
-		authMethod := h.store.ConnectionAuthMethod(pid)
 		for _, m := range models {
-			isCur := h.currentModel != nil && h.currentModel.Provider == pid && h.currentModel.ModelID == m.ID
-			ctxWin, _ := h.store.CachedModelLimitsForProvider(pid, authMethod, m.ID)
+			isCur := h.currentModel != nil &&
+				h.currentModel.Provider == pid &&
+				h.currentModel.ModelID == m.ID &&
+				(h.currentModel.AuthMethod == "" || authMethod == "" || h.currentModel.AuthMethod == authMethod)
+			ctxWin := h.store.EffectiveContextWindow(pid, authMethod, m.ID)
 			if ctxWin == 0 {
 				ctxWin = m.ContextWindow
 			}
 			var efforts []string
 			var defaultEffort string
 			thinks := false
-			if capInfo, ok := h.store.CachedModelReasoningForProvider(pid, authMethod, m.ID); ok && capInfo != nil {
+			capInfo, ok := h.store.CachedModelReasoningForProvider(pid, authMethod, m.ID)
+			if !ok || capInfo == nil {
+				capInfo = m.Reasoning
+			}
+			if capInfo != nil {
 				efforts = capInfo.SupportedEfforts
 				defaultEffort = capInfo.DefaultEffort
 				thinks = len(efforts) > 0 || defaultEffort != ""
@@ -64,7 +155,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				effort = defaultEffort
 			}
 			choices = append(choices, overlay.ModelChoice{
-				ProviderID:    providerKey,
+				ProviderID:    string(pid),
 				ProviderName:  pName,
 				AuthMethod:    string(authMethod),
 				ModelID:       m.ID,
@@ -74,6 +165,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				Efforts:       efforts,
 				Effort:        effort,
 				Thinks:        thinks,
+				TextOnly:      m.TextOnly,
 				Current:       isCur,
 			})
 		}
@@ -241,27 +333,49 @@ func (h *Host) openModelPicker() {
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {
-	pid := llm.ProviderID(picked.ProviderID)
-	auth := llm.AuthMethod(picked.AuthMethod)
+	pid, auth := parseModelCacheKey(h.store, picked.ProviderID)
+	if picked.AuthMethod != "" {
+		auth = llm.AuthMethod(picked.AuthMethod)
+	}
+	if auth == "" && h.store != nil {
+		auth = h.store.ConnectionAuthMethod(pid)
+	}
+
+	// Open the exact chosen provider/auth pair directly rather than calling
+	// llm.ResolveProvider, which silently falls back to another connected
+	// provider if the target cannot be initialized.
+	prov, err := llm.GetProvider(context.Background(), pid, auth)
+	if err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to switch to %s (%s): %v", picked.ModelID, llm.ProviderDisplayName(pid), err))
+		return
+	}
+
+	if h.runtime != nil && h.runtime.Active() {
+		h.stopPumps()
+		if err := h.runtime.Stop(context.Background()); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
+			return
+		}
+	}
+
 	if err := h.store.SetCurrentModel(picked.ModelID, pid, auth); err != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save model: %v", err))
 		return
 	}
-	if resolved, ok := llm.ResolveProvider(context.Background(), h.store); ok {
-		h.provider = resolved.Provider
-		h.currentModel = &llm.CurrentModelInfo{
-			Provider:   pid,
-			AuthMethod: auth,
-			ModelID:    picked.ModelID,
-		}
-		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
-		if h.runtime != nil && h.runtime.Active() {
-			h.stopPumps()
-			_ = h.runtime.Stop(context.Background())
-		}
-		h.refreshStatus()
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched model to %s (%s)", h.modelDisplayName(), picked.ProviderID))
+
+	h.provider = prov
+	h.currentModel = &llm.CurrentModelInfo{
+		Provider:   pid,
+		AuthMethod: auth,
+		ModelID:    picked.ModelID,
 	}
+	if h.llmConn != nil {
+		h.llmConn.SetProvider(prov)
+		h.llmConn.SetCurrentModel(h.currentModel)
+	}
+	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+	h.refreshStatus()
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched model to %s (%s)", h.modelDisplayName(), llm.ProviderDisplayName(pid)))
 }
 
 // ── /settings ───────────────────────────────────────────────────────────────
