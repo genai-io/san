@@ -136,7 +136,11 @@ func TestAutopilotMissionSystemModelAndPresetSubViews(t *testing.T) {
 			}
 			return nil
 		},
-		RefineMission: func(_ context.Context, draft string, deliver func(string, error)) {
+		RefineMission: func(_ context.Context, modelRef, draft string, deliver func(string, error)) {
+			if modelRef != "" {
+				deliver("Refined("+modelRef+"): "+draft, nil)
+				return
+			}
 			deliver("Refined: "+draft, nil)
 		},
 		OnSave: func(cfg setting.AutoPilotSettings) { saved = cfg },
@@ -201,5 +205,117 @@ func TestAutopilotMissionSystemModelAndPresetSubViews(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if saved.Model != "anthropic/claude-haiku-4-5" || saved.Mission != "Refined: ship tests" {
 		t.Fatalf("unexpected final saved config: %+v", saved)
+	}
+}
+
+func TestAutopilotRegressionPresetReadyMouseBoundsInputOverflowAndRefineModel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	// Seed a preset with the same mission text as a completed live mission.
+	presetCfg := setting.AutoPilotSettings{
+		Mission: "fix flaky ci",
+		Model:   "openai/gpt-5-mini",
+	}
+	if _, err := setting.ExportAutoPilot("same-mission", presetCfg); err != nil {
+		t.Fatalf("export preset: %v", err)
+	}
+	// Add several more presets to force scrolling in Load preset view on a compact viewport.
+	for _, name := range []string{"p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08"} {
+		if _, err := setting.ExportAutoPilot(name, presetCfg); err != nil {
+			t.Fatalf("export preset %s: %v", name, err)
+		}
+	}
+
+	var gotRefineModel string
+	var saved setting.AutoPilotSettings
+	savedCalled := false
+
+	p := NewAutopilot(setting.AutoPilotSettings{
+		Mission:      "fix flaky ci",
+		MissionState: setting.MissionDone,
+		Model:        "openai/gpt-5-mini",
+	}, AutopilotCallbacks{
+		Driving: true,
+		ModelSource: func() []string {
+			return []string{
+				"anthropic/m01", "anthropic/m02", "anthropic/m03", "anthropic/m04",
+				"anthropic/m05", "anthropic/m06", "anthropic/m07", "anthropic/m08",
+			}
+		},
+		RefineMission: func(_ context.Context, modelRef, draft string, deliver func(string, error)) {
+			gotRefineModel = modelRef
+			deliver(draft, nil)
+		},
+		OnSave: func(cfg setting.AutoPilotSettings) {
+			saved = cfg
+			savedCalled = true
+		},
+	})
+	p.SetFocused(true)
+
+	// 1. Model picker: long filter must not overflow card width, and clicking below visibleEnd must not select off-screen items.
+	p.beginModelPick()
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown}) // session model -> anthropic
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	_ = p.Render(testCtx(64, 16), 64) // compact viewport forces scroll
+	beforeCursor := p.modelCursor
+	// Click on the "↓ more below" / footer row below the visible list window.
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 10, Y: p.listStartY + (p.listVisibleEnd - p.listScroll)})
+	if p.modelCursor != beforeCursor {
+		t.Fatalf("click below visibleEnd changed modelCursor from %d to %d", beforeCursor, p.modelCursor)
+	}
+	// Paste a very long filter string and confirm zero row overflow.
+	p.HandlePaste(term.PasteEvent{Text: strings.Repeat("verylongmodelname-", 6)})
+	for i, row := range p.Render(testCtx(56, 20), 56).Rows {
+		if rw := ansi.Width(row); rw > 56 {
+			t.Fatalf("long model filter row %d overflowed width 56: got %d (%q)", i, rw, ansi.Strip(row))
+		}
+	}
+	// Clear filter, pick anthropic/m01, then verify Ctrl+R in Mission receives the newly picked panel model before Esc saves.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape}) // clear filter
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})  // pick anthropic/m01
+	p.openMission()
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r', Mod: term.ModCtrl})
+	if gotRefineModel != "anthropic/m01" {
+		t.Fatalf("RefineMission modelRef = %q, want %q", gotRefineModel, "anthropic/m01")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+
+	// 2. Save preset: long nameBuffer must not overflow narrow card width.
+	p.beginExport()
+	p.HandlePaste(term.PasteEvent{Text: strings.Repeat("long-preset-name-", 4)})
+	for i, row := range p.Render(testCtx(56, 20), 56).Rows {
+		if rw := ansi.Width(row); rw > 56 {
+			t.Fatalf("long export name row %d overflowed width 56: got %d (%q)", i, rw, ansi.Strip(row))
+		}
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+
+	// 3. Load preset: clicking below visibleEnd must not select off-screen presets; loading same-mission preset resets MissionState to ready.
+	p.beginImport()
+	_ = p.Render(testCtx(64, 16), 64)
+	beforeImport := p.importCursor
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 10, Y: p.listStartY + (p.listVisibleEnd - p.listScroll)})
+	if p.importCursor != beforeImport {
+		t.Fatalf("click below visibleEnd changed importCursor from %d to %d", beforeImport, p.importCursor)
+	}
+	// Select "same-mission" (last alphabetically after p01..p08) and load it.
+	for i, name := range p.presets {
+		if name == "same-mission" {
+			p.importCursor = i
+			break
+		}
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	menuPlain := renderPlain(p, 102, 34)
+	if !strings.Contains(menuPlain, "fix flaky ci · ready") {
+		t.Fatalf("loading same-mission preset should display ready state:\n%s", menuPlain)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if !savedCalled {
+		t.Fatalf("expected Esc after loading same-mission preset to invoke OnSave")
+	}
+	if saved.MissionState != "" {
+		t.Fatalf("loaded preset MissionState = %q, want empty (ready)", saved.MissionState)
 	}
 }

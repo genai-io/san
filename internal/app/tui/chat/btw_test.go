@@ -74,4 +74,19 @@ func TestSideNoteSettledReplayAndErrorStyle(t *testing.T) {
 	if !strings.Contains(errPlain, "· error") || !strings.Contains(errPlain, "  └ ") || !strings.Contains(errPlain, "context deadline exceeded") {
 		t.Fatalf("error SideNote missing error badge, closed rail, or message:\n%s", errPlain)
 	}
+
+	// Sanitize ANSI/CRLF inputs and never overflow very narrow widths (including blank lines in markdown body).
+	dirty := NewSideNoteSettled("check \x1b[31mred\x1b[0m\r\nquestion", "Error: line1\r\n\x1b[31mline2\x1b[0m")
+	dirtyPlain := ansi.Strip(strings.Join(dirty.Render(ctx, 80).Rows, "\n"))
+	if strings.Contains(dirtyPlain, "\r") || !strings.Contains(dirtyPlain, "check red question") || !strings.Contains(dirtyPlain, "line2") {
+		t.Fatalf("dirty SideNote was not sanitized cleanly:\n%s", dirtyPlain)
+	}
+	multi := NewSideNoteSettled("narrow", "para one\n\npara two")
+	for cols := 1; cols <= 6; cols++ {
+		for i, r := range multi.Render(ctx, cols).Rows {
+			if w := ansi.Width(ansi.Strip(r)); w > cols {
+				t.Fatalf("cols=%d row %d width=%d exceeds cols (%q)", cols, i, w, ansi.Strip(r))
+			}
+		}
+	}
 }

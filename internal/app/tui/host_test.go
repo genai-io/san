@@ -858,9 +858,12 @@ func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
 	h.cwd = cwd
 	h.skills = skill.Default()
 
-	// 1. /autopilot opens canonical single-page card harmonized to cardWideMax.
+	// 1. /autopilot opens canonical single-page card harmonized to cardWideMax and stays tracked in h.activeAutopilot.
 	h.Submit("/autopilot")
 	h.Engine().RenderNow()
+	if h.activeAutopilot == nil {
+		t.Fatalf("expected h.activeAutopilot to remain set while /autopilot overlay is open")
+	}
 	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > cardWideMax || bounds.Width < 90 {
 		t.Fatalf("expected /autopilot card harmonized around %d cols, got %+v", cardWideMax, bounds)
 	}
@@ -872,6 +875,9 @@ func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
 	h.Engine().RenderNow()
+	if h.activeAutopilot != nil {
+		t.Fatalf("expected h.activeAutopilot to clear on Esc close")
+	}
 
 	// 2. /skills opens tabbed card and cycles demo-skill across active -> disable -> enable -> active.
 	h.Submit("/skills")

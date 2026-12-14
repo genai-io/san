@@ -38,7 +38,7 @@ type SideNote struct {
 // NewSideNote starts a pending /btw aside card with a live elapsed timer.
 func NewSideNote(question string) *SideNote {
 	return &SideNote{
-		question: strings.Join(strings.Fields(strings.TrimSpace(question)), " "),
+		question: sanitizeSideQuestion(question),
 		pending:  true,
 		started:  time.Now(),
 	}
@@ -46,13 +46,30 @@ func NewSideNote(question string) *SideNote {
 
 // NewSideNoteSettled builds a completed /btw aside card (for resumed sessions).
 func NewSideNoteSettled(question, answer string) *SideNote {
-	trimmed := strings.TrimSpace(answer)
+	trimmed := strings.TrimSpace(normalizeNewlines(answer))
+	isErr := strings.HasPrefix(trimmed, "Error: ")
+	if isErr {
+		trimmed = sanitizeSideError(trimmed)
+	}
 	return &SideNote{
-		question: strings.Join(strings.Fields(strings.TrimSpace(question)), " "),
+		question: sanitizeSideQuestion(question),
 		answer:   trimmed,
 		pending:  false,
-		isErr:    strings.HasPrefix(trimmed, "Error: "),
+		isErr:    isErr,
 	}
+}
+
+func sanitizeSideQuestion(s string) string {
+	s = sanitizeShellLine(strings.NewReplacer("\r", " ", "\n", " ").Replace(s))
+	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+}
+
+func sanitizeSideError(s string) string {
+	lines := strings.Split(normalizeNewlines(s), "\n")
+	for i, ln := range lines {
+		lines[i] = sanitizeShellLine(ln)
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 func (s *SideNote) Active() bool { return s.pending }
@@ -60,7 +77,11 @@ func (s *SideNote) Active() bool { return s.pending }
 // SetAnswer settles the side note with the final response or error text.
 func (s *SideNote) SetAnswer(answer string, isErr bool) {
 	s.pending = false
-	s.answer = strings.TrimSpace(answer)
+	cleaned := strings.TrimSpace(normalizeNewlines(answer))
+	if isErr {
+		cleaned = sanitizeSideError(cleaned)
+	}
+	s.answer = cleaned
 	s.isErr = isErr
 	if !s.started.IsZero() && s.elapsed == 0 {
 		s.elapsed = time.Since(s.started)
@@ -222,8 +243,13 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 
 			var bodyLines []string
 			if s.isErr {
-				for _, el := range ansi.Wrap(th.Fg(th.Error, s.answer), outRoom) {
-					bodyLines = append(bodyLines, el)
+				for _, rawLine := range strings.Split(s.answer, "\n") {
+					wrapped := ansi.Wrap(th.Fg(th.Error, rawLine), outRoom)
+					if len(wrapped) == 0 {
+						bodyLines = append(bodyLines, "")
+						continue
+					}
+					bodyLines = append(bodyLines, wrapped...)
 				}
 			} else {
 				mdW := outRoom
@@ -244,7 +270,7 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 					marker = "└ "
 				}
 				if strings.TrimSpace(ansi.Strip(line)) == "" && i < len(bodyLines)-1 {
-					rows = append(rows, contPrefix+th.Fg(railClr, "│"))
+					rows = append(rows, ansi.Truncate(contPrefix+th.Fg(railClr, "│"), effectiveOutW, ""))
 					continue
 				}
 				rows = append(rows, ansi.Truncate(contPrefix+th.Fg(railClr, marker)+line, effectiveOutW, ""))

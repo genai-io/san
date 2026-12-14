@@ -79,10 +79,7 @@ func TestSettingsCardRightAlignedValuesAndMouseClick(t *testing.T) {
 	s.SetFocused(true)
 
 	got := renderPlain(s, 92, 28)
-	for _, want := range []string{"✦", "Settings", "Theme", "‹ dark ›", "Git status bar", "on", "Color palette."} {
-		if want == "✦" {
-			continue
-		}
+	for _, want := range []string{"⚙", "Settings", "Theme", "‹ dark ›", "Git status bar", "on", "Color palette."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("settings render missing %q:\n%s", want, got)
 		}

@@ -39,16 +39,17 @@ func (h *Host) openAutopilotPanel() {
 			h.dismissOverlay()
 		},
 	})
-	h.activeAutopilot = panel
 	h.showWideCard(panel)
+	h.activeAutopilot = panel
 }
 
 func (h *Host) applyAutopilotConfig(cfg setting.AutoPilotSettings) {
 	live := h.autoPilot
 	next := cfg.Clone()
-	next.MissionState = live.MissionState
-	if strings.TrimSpace(next.Mission) != strings.TrimSpace(live.Mission) {
+	if cfg.MissionState == "" || strings.TrimSpace(next.Mission) != strings.TrimSpace(live.Mission) {
 		next.MissionState = ""
+	} else {
+		next.MissionState = live.MissionState
 	}
 	h.autoPilot = next
 	_ = setting.UpdateAutoPilotAt(autopilotWithoutSessionFields(next), setting.ScopeUser)
@@ -94,13 +95,13 @@ func (h *Host) autopilotModelEfforts(ref string) []string {
 	return llm.ThinkingEffortsForModel(prov, h.store, info)
 }
 
-func (h *Host) refineAutopilotMission(ctx context.Context, draft string, deliver func(refined string, err error)) {
+func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft string, deliver func(refined string, err error)) {
 	provider := h.provider
 	modelID := ""
 	if h.currentModel != nil {
 		modelID = h.currentModel.ModelID
 	}
-	if vendor, id, ok := llm.ParseVendorModel(h.autoPilot.Model); ok && h.store != nil {
+	if vendor, id, ok := llm.ParseVendorModel(modelRef); ok && h.store != nil {
 		auth := h.store.ConnectionAuthMethod(vendor)
 		if p, err := llm.GetProvider(context.Background(), vendor, auth); err == nil && p != nil {
 			provider = p

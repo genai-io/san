@@ -43,7 +43,7 @@ type AutopilotCallbacks struct {
 	Driving       bool
 	ModelSource   func() []string
 	EffortSource  func(ref string) []string
-	RefineMission func(ctx context.Context, draft string, deliver func(refined string, err error))
+	RefineMission func(ctx context.Context, modelRef, draft string, deliver func(refined string, err error))
 	OnSave        func(cfg setting.AutoPilotSettings)
 	OnClose       func()
 }
@@ -68,10 +68,12 @@ type Autopilot struct {
 	statusErr  bool
 
 	// Cached hit geometry for mouse clicking in menu / list sub-views.
-	bodyStartY int
-	menuRows   []int // row indices rendered starting at bodyStartY (accounting for scroll indicator)
-	listStartY int
-	listScroll int
+	bodyStartY     int
+	menuRows       []int // row indices rendered starting at bodyStartY (accounting for scroll indicator)
+	listStartY     int
+	listScroll     int
+	listVisibleEnd int
+	presetLoaded   bool
 
 	// Mission editor sub-view.
 	missionEditor *widget.Editor
@@ -323,7 +325,7 @@ func (p *Autopilot) missionValue() string {
 		return "not set · Enter to write"
 	}
 	label := "ready"
-	if mission == strings.TrimSpace(p.baseline.Mission) {
+	if !p.presetLoaded && mission == strings.TrimSpace(p.baseline.Mission) {
 		switch p.baseline.MissionState {
 		case setting.MissionDone:
 			label = "✓ done"
@@ -488,7 +490,8 @@ func (p *Autopilot) handleMenuKey(k term.KeyEvent) tui.KeyResult {
 
 func (p *Autopilot) saveAndClose() {
 	p.stopRefine()
-	if !p.snap.Equal(p.baseline) && p.cb.OnSave != nil {
+	dirty := !p.snap.Equal(p.baseline) || (p.presetLoaded && p.baseline.MissionState != "")
+	if dirty && p.cb.OnSave != nil {
 		p.cb.OnSave(p.snap.Clone())
 	}
 	if p.cb.OnClose != nil {
@@ -514,6 +517,9 @@ func (p *Autopilot) handleMissionKey(k term.KeyEvent) tui.KeyResult {
 	case k.Code == term.KeyEscape:
 		p.stopRefine()
 		p.snap.Mission = strings.TrimSpace(p.missionEditor.Text())
+		if p.snap.Mission != strings.TrimSpace(p.baseline.Mission) {
+			p.snap.MissionState = ""
+		}
 		p.view = apMenu
 		p.syncEditorFocus()
 		p.Invalidate()
@@ -521,6 +527,9 @@ func (p *Autopilot) handleMissionKey(k term.KeyEvent) tui.KeyResult {
 	case k.Code == term.KeyEnter && !k.Mod.Has(term.ModShift) && !k.Mod.Has(term.ModAlt):
 		p.stopRefine()
 		p.snap.Mission = strings.TrimSpace(p.missionEditor.Text())
+		if p.snap.Mission != strings.TrimSpace(p.baseline.Mission) {
+			p.snap.MissionState = ""
+		}
 		p.view = apMenu
 		p.syncEditorFocus()
 		p.Invalidate()
@@ -562,7 +571,7 @@ func (p *Autopilot) startRefine() {
 	ctx, cancel := context.WithCancel(context.Background())
 	p.refineCancel = cancel
 	p.syncEditorFocus()
-	p.cb.RefineMission(ctx, draft, func(refined string, err error) {
+	p.cb.RefineMission(ctx, p.snap.Model, draft, func(refined string, err error) {
 		if p.refineGen != gen || p.view != apMission {
 			return
 		}
@@ -574,6 +583,9 @@ func (p *Autopilot) startRefine() {
 		} else if m := strings.TrimSpace(refined); m != "" {
 			p.missionEditor.SetText(m)
 			p.snap.Mission = m
+			if m != strings.TrimSpace(p.baseline.Mission) {
+				p.snap.MissionState = ""
+			}
 		}
 		p.Invalidate()
 	})
@@ -909,6 +921,8 @@ func (p *Autopilot) loadSelectedPreset() {
 		p.statusErr = true
 	} else {
 		p.snap = cfg.Clone()
+		p.snap.MissionState = ""
+		p.presetLoaded = true
 		p.status = "loaded ← " + name + " · Esc to save & apply"
 		p.statusErr = false
 	}
@@ -962,7 +976,7 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y >= p.listStartY {
 			idx := p.listScroll + (e.Y - p.listStartY)
-			if idx >= 0 && idx < len(choices) {
+			if idx >= p.listScroll && idx < p.listVisibleEnd && idx < len(choices) {
 				if p.modelCursor == idx {
 					p.pickModelChoice(choices)
 				} else {
@@ -984,7 +998,7 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y >= p.listStartY {
 			idx := p.listScroll + (e.Y - p.listStartY)
-			if idx >= 0 && idx < len(p.presets) {
+			if idx >= p.listScroll && idx < p.listVisibleEnd && idx < len(p.presets) {
 				if p.importCursor == idx {
 					p.loadSelectedPreset()
 				} else {
@@ -1293,16 +1307,18 @@ func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols
 		query := string(p.modelFilter)
 		var filterLine string
 		if query == "" {
+			ph := ansi.Truncate("Type to filter models…", max(1, innerW-3), "…")
 			if p.focused {
-				filterLine = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, "Type to filter models…")
+				filterLine = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
 			} else {
-				filterLine = " " + th.Fg(th.Muted, "Type to filter models…")
+				filterLine = " " + th.Fg(th.Muted, ph)
 			}
 		} else {
+			shown := tailToWidth(query, max(1, innerW-2))
 			if p.focused {
-				filterLine = " " + th.Fg(th.TextBright, query) + ansi.CursorMarker + ansi.SoftCursor(" ")
+				filterLine = " " + th.Fg(th.TextBright, shown) + ansi.CursorMarker + ansi.SoftCursor(" ")
 			} else {
-				filterLine = " " + th.Fg(th.TextBright, query)
+				filterLine = " " + th.Fg(th.TextBright, shown)
 			}
 		}
 		body = append(body, th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(filterLine, innerW)))
@@ -1325,6 +1341,7 @@ func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols
 		p.listStartY++
 	}
 	end := min(len(choices), p.listScroll+listLimit)
+	p.listVisibleEnd = end
 	for i := p.listScroll; i < end; i++ {
 		text := choices[i]
 		suffix := ""
@@ -1365,25 +1382,28 @@ func (p *Autopilot) renderExportCard(ctx tui.RenderContext, th *theme.Theme, col
 	body = append(body, "")
 
 	name := string(p.nameBuffer)
+	label := th.Fg(th.Text, "Name") + "  "
+	boxW := max(1, min(48, innerW-6))
 	var field string
 	if name == "" {
+		ph := ansi.Truncate("preset-name", max(1, boxW-3), "…")
 		if p.focused {
-			field = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, "preset-name")
+			field = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
 		} else {
-			field = " " + th.Fg(th.Muted, "preset-name")
+			field = " " + th.Fg(th.Muted, ph)
 		}
 	} else {
+		shown := tailToWidth(name, max(1, boxW-2))
 		if p.focused {
-			field = " " + th.Fg(th.TextBright, name) + ansi.CursorMarker + ansi.SoftCursor(" ")
+			field = " " + th.Fg(th.TextBright, shown) + ansi.CursorMarker + ansi.SoftCursor(" ")
 		} else {
-			field = " " + th.Fg(th.TextBright, name)
+			field = " " + th.Fg(th.TextBright, shown)
 		}
 	}
-	label := th.Fg(th.Text, "Name") + "  "
-	boxW := max(16, min(48, innerW-6))
-	body = append(body, label+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(field, boxW)))
+	body = append(body, ansi.Truncate(label+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(field, boxW)), innerW, ""))
 	if trimmed := strings.TrimSpace(name); trimmed != "" {
-		body = append(body, "", "      "+th.Fg(th.Dim, "→ "+trimmed+".json"))
+		preview := ansi.Truncate("→ "+trimmed+".json", max(1, innerW-6), "…")
+		body = append(body, "", "      "+th.Fg(th.Dim, preview))
 	}
 	return RenderCard(ctx, cols, CardFrame{
 		Glyph:         "✦",
@@ -1399,6 +1419,7 @@ func (p *Autopilot) renderExportCard(ctx tui.RenderContext, th *theme.Theme, col
 func (p *Autopilot) renderImportCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
 	var body []string
 	if len(p.presets) == 0 {
+		p.listVisibleEnd = 0
 		body = append(body, "  "+th.Fg(th.Muted, "No presets yet — save one first."))
 	} else {
 		body = append(body, ansi.Wrap(th.Fg(th.Muted, "Load a preset into the panel, then press Esc on the menu to save & apply it. A loaded mission starts ready."), innerW)...)
@@ -1417,6 +1438,7 @@ func (p *Autopilot) renderImportCard(ctx tui.RenderContext, th *theme.Theme, col
 			p.listStartY++
 		}
 		end := min(len(p.presets), p.listScroll+listLimit)
+		p.listVisibleEnd = end
 		for i := p.listScroll; i < end; i++ {
 			name := p.presets[i]
 			if i == p.importCursor {
@@ -1438,6 +1460,24 @@ func (p *Autopilot) renderImportCard(ctx tui.RenderContext, th *theme.Theme, col
 		MinBodyHeight: 6,
 		Hints:         "↑/↓ navigate · Enter load · Esc cancel",
 	}).Rows
+}
+
+func tailToWidth(s string, maxW int) string {
+	if maxW <= 0 || ansi.Width(s) <= maxW {
+		return s
+	}
+	runes := []rune(s)
+	w := 0
+	start := len(runes)
+	for start > 0 {
+		rw := ansi.Width(string(runes[start-1]))
+		if w+rw > maxW {
+			break
+		}
+		w += rw
+		start--
+	}
+	return string(runes[start:])
 }
 
 func shortenHomePath(p string) string {
