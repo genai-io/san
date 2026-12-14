@@ -41,8 +41,8 @@ var cliOpts struct {
 
 	pluginDir string
 	persona   string // --persona: persona name to activate on startup
-	tuiV2     bool   // --tui-v2: run the tui-go interactive host
-	tuiMode   string // --tui-mode: fullscreen|inline (used with --tui-v2)
+	legacyTUI bool   // --legacy-tui: fall back to the legacy Bubble Tea TUI
+	tuiMode   string // --tui-mode: fullscreen|inline
 }
 
 func init() {
@@ -56,8 +56,8 @@ func init() {
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
 	rootCmd.Flags().BoolVar(&cliOpts.noSession, "no-session", false, "Run an ephemeral session in memory without writing to disk")
-	rootCmd.Flags().BoolVar(&cliOpts.tuiV2, "tui-v2", false, "Use the next-generation tui-go interactive host")
-	rootCmd.Flags().StringVar(&cliOpts.tuiMode, "tui-mode", "fullscreen", "Screen mode for --tui-v2 (fullscreen or inline)")
+	rootCmd.Flags().BoolVar(&cliOpts.legacyTUI, "legacy-tui", false, "Use the legacy Bubble Tea interactive TUI")
+	rootCmd.Flags().StringVar(&cliOpts.tuiMode, "tui-mode", "fullscreen", "Screen mode for the interactive TUI (fullscreen or inline)")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
 
@@ -164,14 +164,26 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 			NoSession: opts.NoSession,
 		})
 	}
-	if cliOpts.tuiV2 || strings.EqualFold(os.Getenv("SAN_TUI"), "v2") {
-		mode := tuigo.ModeFullscreen
-		if strings.EqualFold(cliOpts.tuiMode, "inline") {
-			mode = tuigo.ModeInline
-		}
-		return tui2.Run(tui2.Options{Run: opts, Mode: mode})
+	if useLegacyTUI(cliOpts.legacyTUI, os.Getenv("SAN_TUI")) {
+		return tui.Run(opts)
 	}
-	return tui.Run(opts)
+	mode := tuigo.ModeFullscreen
+	if strings.EqualFold(cliOpts.tuiMode, "inline") {
+		mode = tuigo.ModeInline
+	}
+	return tui2.Run(tui2.Options{Run: opts, Mode: mode})
+}
+
+func useLegacyTUI(legacyFlag bool, envVal string) bool {
+	if legacyFlag {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(envVal)) {
+	case "legacy", "v1", "bubbletea":
+		return true
+	default:
+		return false
+	}
 }
 
 // readStdin returns piped stdin data, or empty string if stdin is a terminal.

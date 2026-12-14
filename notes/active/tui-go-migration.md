@@ -1,6 +1,6 @@
 # San TUI 迁移方案：基于 `github.com/genai-io/tui-go`
 
-状态：Phase 1 已落地（`internal/app/tui2`，通过 `--tui-v2` / `SAN_TUI=v2` 启用），主对话流、流式 Markdown + Chroma、历史工具折叠展开、审批 Overlay、Model/Session/Task/Palette 选择器、Fullscreen/Inline 双模式和深浅主题热切换均已跑通测试。目标是用轻量自研的 `tui-go` 逐步替换当前 Bubble Tea + Ultraviolet（及两个维护 fork）的渲染壳。
+状态：`internal/app/tui2` 已设为 `cmd/san` 默认交互式 TUI（旧版 Bubble Tea 保留为 `--legacy-tui` / `SAN_TUI=legacy` 可选回退），主对话流、流式 Markdown + Chroma、原生内联图片、历史工具折叠展开、贴底 Dock 问答/审批、Model/Session/Task/Palette 选择器、Fullscreen/Inline 双模式和深浅主题热切换均已跑通测试。目标是用轻量自研的 `tui-go` 逐步替换并退役当前 Bubble Tea + Ultraviolet（及两个维护 fork）的渲染壳。
 
 ## 为什么替换
 

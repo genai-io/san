@@ -17,8 +17,8 @@ the assignment changes.
 
 | Path | Layer | Responsibility |
 | --- | --- | --- |
-| `internal/app/tui` | `app` | Bubble Tea root model, session restore and event routing, including file watcher events, cron dispatch and async hook polling. |
-| `internal/app/tui2` | `app` | Next-generation `tui-go` interactive host (`Host`, declarative Flex layout), enabled via `--tui-v2` or `SAN_TUI=v2`. |
+| `internal/app/tui` | `app` | Legacy Bubble Tea interactive host (opt-in via `--legacy-tui` or `SAN_TUI=legacy`), session restore and event routing. |
+| `internal/app/tui2` | `app` | Default `tui-go` interactive host (`Host`, declarative Flex layout, Fullscreen/Inline screen modes). |
 | `internal/app/tui2/chat` | `app` | Persistent, cached conversation and dock components for `tui2`. |
 | `internal/app/tui2/overlay` | `app` | Anchored modal and picker overlays for `tui2`. |
 | `internal/app/tui/chat` | `app` | Conversation rendering state and agent outbox observation. |
