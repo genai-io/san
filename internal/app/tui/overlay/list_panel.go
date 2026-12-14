@@ -152,6 +152,12 @@ func (p *ListPanel) clearConfirm() {
 	}
 }
 
+func (p *ListPanel) clearStatus() {
+	p.clearConfirm()
+	p.statusText = ""
+	p.statusErr = false
+}
+
 func (p *ListPanel) Focused() bool     { return p.focused }
 func (p *ListPanel) SetFocused(f bool) { p.focused = f; p.Invalidate() }
 
@@ -183,7 +189,7 @@ func (p *ListPanel) switchTab(idx int) {
 	if len(p.opts.Tabs) <= 1 || idx < 0 || idx >= len(p.opts.Tabs) || idx == p.activeTab {
 		return
 	}
-	p.clearConfirm()
+	p.clearStatus()
 	p.activeTab = idx
 	p.selected = 0
 	p.scrollTop = 0
@@ -196,7 +202,7 @@ func (p *ListPanel) HandlePaste(ev term.PasteEvent) tui.KeyResult {
 	}
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 	if clean != "" {
-		p.clearConfirm()
+		p.clearStatus()
 		p.query = append(p.query, []rune(clean)...)
 		p.applyFilter()
 	}
@@ -307,14 +313,14 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyUp:
-		p.clearConfirm()
+		p.clearStatus()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected - 1 + len(p.filtered)) % len(p.filtered)
 			p.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyDown:
-		p.clearConfirm()
+		p.clearStatus()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected + 1) % len(p.filtered)
 			p.Invalidate()
@@ -324,7 +330,7 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 		p.activateSelected()
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyBackspace:
-		p.clearConfirm()
+		p.clearStatus()
 		if p.opts.Searchable && len(p.query) > 0 {
 			p.query = p.query[:len(p.query)-1]
 			p.applyFilter()
@@ -360,7 +366,7 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 			}
 		}
 		if p.opts.Searchable {
-			p.clearConfirm()
+			p.clearStatus()
 			p.query = append(p.query, k.Rune)
 			p.applyFilter()
 		}
@@ -377,7 +383,7 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			return tui.MouseResult{Handled: true, Render: true}
 		}
 		if len(p.filtered) > 0 {
-			p.clearConfirm()
+			p.clearStatus()
 			if e.WheelDelta < 0 {
 				p.selected = max(0, p.selected-1)
 			} else {
@@ -402,7 +408,7 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				if p.selected == idx {
 					p.activateSelected()
 				} else {
-					p.clearConfirm()
+					p.clearStatus()
 					p.selected = idx
 					p.Invalidate()
 				}
@@ -445,31 +451,90 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		budget := CardBodyHeight(ctx.Viewport.Height, hasTabs, p.opts.Searchable)
-		var footer []string
-		if p.selected >= 0 && p.selected < len(p.filtered) {
-			sel := p.filtered[p.selected]
-			if desc := strings.TrimSpace(sel.Description); desc != "" {
-				wrapped := ansi.Wrap(th.Fg(th.Muted, desc), max(1, innerW-2))
-				if len(wrapped) > 2 {
-					wrapped = wrapped[:2]
-					wrapped[1] = ansi.Truncate(wrapped[1], max(1, innerW-3), "…")
-				}
-				for _, dl := range wrapped {
-					footer = append(footer, "  "+dl)
+
+		// Reserve stable footer and list heights from allRows/options (independent
+		// of the selected item, active tab, filter query, scroll position, or
+		// transient status) so the overlay card never jumps vertically.
+		hasAnyDesc := false
+		hasAnyHint := false
+		for _, r := range p.allRows {
+			if strings.TrimSpace(r.Description) != "" {
+				hasAnyDesc = true
+			}
+			if strings.TrimSpace(r.Hint) != "" {
+				hasAnyHint = true
+			}
+			if hasAnyDesc && hasAnyHint {
+				break
+			}
+		}
+		descSlots := 0
+		if hasAnyDesc {
+			descSlots = 2
+			if budget <= 8 {
+				descSlots = 1
+			}
+		}
+		hasStatusSlot := hasAnyHint || p.opts.ShowStatusDot || len(p.opts.ConfirmActions) > 0 || len(p.opts.Shortcuts) > 0 || p.statusText != ""
+		footerSlots := descSlots
+		if hasStatusSlot {
+			footerSlots++
+		}
+
+		footer := make([]string, 0, footerSlots)
+		var sel ListRow
+		hasSel := p.selected >= 0 && p.selected < len(p.filtered)
+		if hasSel {
+			sel = p.filtered[p.selected]
+		}
+		if descSlots > 0 {
+			var wrapped []string
+			if hasSel {
+				if desc := strings.TrimSpace(sel.Description); desc != "" {
+					wrapped = ansi.Wrap(th.Fg(th.Muted, desc), max(1, innerW-2))
+					if len(wrapped) > descSlots {
+						wrapped = wrapped[:descSlots]
+						wrapped[descSlots-1] = ansi.Truncate(wrapped[descSlots-1], max(1, innerW-3), "…")
+					}
 				}
 			}
-			if hint := strings.TrimSpace(sel.Hint); hint != "" {
-				footer = append(footer, "  "+th.Fg(th.Dim, ansi.Truncate("hint: "+hint, max(1, innerW-2), "…")))
+			for i := 0; i < descSlots; i++ {
+				if i < len(wrapped) {
+					footer = append(footer, "  "+wrapped[i])
+				} else {
+					footer = append(footer, "")
+				}
+			}
+		}
+		if hasStatusSlot {
+			switch {
+			case p.statusText != "":
+				clr := th.Success
+				if p.statusErr {
+					clr = th.Error
+				}
+				footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(p.statusText, max(1, innerW-2), "…")))
+			case hasSel && strings.TrimSpace(sel.Hint) != "":
+				footer = append(footer, "  "+th.Fg(th.Dim, ansi.Truncate("hint: "+strings.TrimSpace(sel.Hint), max(1, innerW-2), "…")))
+			default:
+				footer = append(footer, "")
 			}
 		}
 
-		listLimit := max(2, budget-len(footer)-2)
-		if p.selected < p.scrollTop {
-			p.scrollTop = p.selected
+		maxTabRows := len(p.allRows)
+		if hasTabs {
+			maxTabRows = 0
+			for t := range p.opts.Tabs {
+				if c := p.tabRowCount(t); c > maxTabRows {
+					maxTabRows = c
+				}
+			}
 		}
-		if p.selected >= p.scrollTop+listLimit {
-			p.scrollTop = p.selected - listLimit + 1
+		footerReserve := footerSlots
+		if footerSlots > 0 {
+			footerReserve++ // blank separator row RenderCard places before Footer
 		}
+		listAreaH := min(max(5, maxTabRows), max(2, budget-footerReserve))
 
 		// Record exact row Y where the first visible item starts for mouse hit-testing.
 		baseY := CardBodyStartY(hasTabs, p.opts.Searchable)
@@ -496,7 +561,42 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 			nameColW = min(nameColW, nameCap)
 
-			end := min(len(p.filtered), p.scrollTop+listLimit)
+			var end int
+			if len(p.filtered) <= listAreaH {
+				p.scrollTop = 0
+				end = len(p.filtered)
+			} else {
+				if p.selected < p.scrollTop {
+					p.scrollTop = p.selected
+				}
+				visibleFor := func(top int) int {
+					avail := listAreaH
+					if top > 0 {
+						avail--
+					}
+					if top+avail < len(p.filtered) {
+						avail--
+					}
+					return max(1, avail)
+				}
+				for {
+					avail := visibleFor(p.scrollTop)
+					if p.selected < p.scrollTop+avail || p.scrollTop >= len(p.filtered)-1 {
+						break
+					}
+					p.scrollTop++
+				}
+				for p.scrollTop > 0 {
+					prevAvail := visibleFor(p.scrollTop - 1)
+					if p.scrollTop-1+prevAvail >= len(p.filtered) && p.selected < p.scrollTop-1+prevAvail {
+						p.scrollTop--
+					} else {
+						break
+					}
+				}
+				end = min(len(p.filtered), p.scrollTop+visibleFor(p.scrollTop))
+			}
+
 			p.firstListY = baseY
 			if p.scrollTop > 0 {
 				body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
@@ -572,6 +672,9 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
 			}
 		}
+		for len(body) < listAreaH {
+			body = append(body, "")
+		}
 
 		tabTotal := len(p.allRows)
 		if hasTabs {
@@ -591,10 +694,8 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			Focused:       p.focused,
 			ShowCursor:    true,
 			Body:          body,
-			MinBodyHeight: min(max(5, tabTotal), budget-len(footer)),
+			MinBodyHeight: listAreaH,
 			Footer:        footer,
-			Status:        p.statusText,
-			StatusErr:     p.statusErr,
 			Hints:         p.opts.Hints,
 		}).Rows
 	})

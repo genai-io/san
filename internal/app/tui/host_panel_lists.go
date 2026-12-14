@@ -555,17 +555,6 @@ func skillScopeIsPlugin(s skill.SkillScope) bool {
 	return s == skill.ScopeUserPlugin || s == skill.ScopeProjectPlugin
 }
 
-func skillStateLabel(st skill.SkillState) string {
-	switch st {
-	case skill.StateActive:
-		return "active"
-	case skill.StateEnable:
-		return "enabled"
-	default:
-		return "disabled"
-	}
-}
-
 func skillStateSummary(name string, st skill.SkillState) string {
 	switch st {
 	case skill.StateActive:
@@ -619,7 +608,6 @@ func (h *Host) openSkillsPanel() {
 				ID:          name,
 				Name:        name,
 				Meta:        meta,
-				StateLabel:  skillStateLabel(st),
 				Description: sk.Description,
 				Hint:        sk.ArgumentHint,
 				Tab:         tab,
