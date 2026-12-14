@@ -240,4 +240,38 @@ func TestShellSyntaxHighlighting(t *testing.T) {
 	if !foundVar || !foundStr || !foundFlag || !foundPipeCmd {
 		t.Fatalf("missing expected syntax tokens in %+v (var=%v str=%v flag=%v pipeCmd=%v)", lines[2], foundVar, foundStr, foundFlag, foundPipeCmd)
 	}
+
+	// Mid-word "2>" must not split word foo2, while standalone "2>&1" remains an operator.
+	redir := tokenizeShellCommand("echo foo2>out.txt 2>&1", false)[0]
+	foundFoo2, foundGT, found2To1 := false, false, false
+	for _, sp := range redir {
+		switch {
+		case strings.TrimSpace(sp.text) == "foo2" && sp.kind == tokPlain:
+			foundFoo2 = true
+		case sp.text == ">" && sp.kind == tokOperator:
+			foundGT = true
+		case sp.text == "2>&1" && sp.kind == tokOperator:
+			found2To1 = true
+		}
+	}
+	if !foundFoo2 || !foundGT || !found2To1 {
+		t.Fatalf("unexpected redirection tokenization %+v (foo2=%v >%v 2>&1=%v)", redir, foundFoo2, foundGT, found2To1)
+	}
+
+	// Env assignments with $VAR or quoted values preserve tokCommand for the following command.
+	envCmd := tokenizeShellCommand(`FOO=$BAR BAR="baz" go test ./...`, false)[0]
+	foundGoCmd := false
+	for _, sp := range envCmd {
+		if sp.text == "go" && sp.kind == tokCommand {
+			foundGoCmd = true
+		}
+	}
+	if !foundGoCmd {
+		t.Fatalf("expected 'go' after env assignments to be tokCommand, got %+v", envCmd)
+	}
+
+	// stripShellErrorFooter normalizes CRLF in details.Error as well as content.
+	if got := stripShellErrorFooter("line1\r\nError: exit code 1\r\n", "exit code 1\r\n"); got != "line1" {
+		t.Fatalf("stripShellErrorFooter CRLF = %q, want %q", got, "line1")
+	}
 }

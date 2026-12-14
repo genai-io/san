@@ -60,7 +60,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 
 	badgeText, badgeClr := t.shellBadge(th, details, rawContent)
 
-	// Symmetric 2-col outer margins: "$ " / "  " on the left, 2 cols breathing on
+	// Symmetric 2-col outer margins: "● " / "  " on the left, 2 cols breathing on
 	// the right (reduced gracefully on very narrow terminals).
 	leftMargin := min(2, max(0, cols-2))
 	rightMargin := min(2, max(0, cols-leftMargin-3))
@@ -400,6 +400,7 @@ func sanitizeShellLine(s string) string {
 
 func stripShellErrorFooter(content, errMsg string) string {
 	trimmed := strings.TrimSuffix(normalizeCRLF(content), "\n")
+	errMsg = strings.TrimSuffix(normalizeCRLF(errMsg), "\n")
 	if errMsg != "" {
 		if trimmed == "Error: "+errMsg {
 			return ""

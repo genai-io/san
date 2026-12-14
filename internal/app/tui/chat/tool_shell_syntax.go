@@ -84,6 +84,7 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 	}
 
 	expectCmd := openQuote == 0
+	inEnvVal := false
 	i := 0
 	n := len(line)
 
@@ -102,6 +103,7 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 				i++
 			}
 			appendSpan(line[start:i], tokPlain)
+			inEnvVal = false
 			continue
 		}
 
@@ -116,15 +118,18 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 			appendSpan(line[i:i+1], tokString)
 			i++
 			i, openQuote = consumeQuoted(line, i, ch, isPowerShell, appendSpan)
-			expectCmd = false
+			if !inEnvVal {
+				expectCmd = false
+			}
 			continue
 		}
 
 		// Operators and redirections
-		if opLen := matchShellOperator(line[i:]); opLen > 0 {
+		if opLen := matchShellOperator(line[i:], true); opLen > 0 {
 			op := line[i : i+opLen]
 			appendSpan(op, tokOperator)
 			i += opLen
+			inEnvVal = false
 			if op == "|" || op == "||" || op == "&&" || op == ";" || op == "&" || op == "(" || op == "$(" {
 				expectCmd = true
 			}
@@ -137,7 +142,9 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 			if vLen > 1 {
 				appendSpan(line[i:i+vLen], tokVar)
 				i += vLen
-				expectCmd = false
+				if !inEnvVal {
+					expectCmd = false
+				}
 				continue
 			}
 		}
@@ -153,7 +160,7 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 				i += 2
 				continue
 			}
-			if matchShellOperator(line[i:]) > 0 {
+			if matchShellOperator(line[i:], i == start) > 0 {
 				break
 			}
 			if c == '$' && i > start && matchShellVar(line[i:]) > 1 {
@@ -170,14 +177,22 @@ func tokenizeShellLine(line string, openQuote byte, isPowerShell bool) ([]shellS
 			continue
 		}
 
+		if inEnvVal {
+			appendSpan(word, tokPlain)
+			continue
+		}
+
 		kind := classifyShellWord(word, expectCmd, isPowerShell)
 		appendSpan(word, kind)
 
 		if kind == tokKeyword {
 			expectCmd = expectNextCommandKeyword[strings.ToLower(word)]
 		} else if isEnvAssignment(word) && expectCmd {
-			// Keep expectCmd true after FOO=bar before the actual command.
+			// Keep expectCmd true after FOO=bar (including FOO=$BAR / FOO="bar") before the actual command.
 			expectCmd = true
+			if i < n && line[i] != ' ' && matchShellOperator(line[i:], true) == 0 {
+				inEnvVal = true
+			}
 		} else {
 			expectCmd = false
 		}
@@ -216,11 +231,16 @@ func consumeQuoted(line string, start int, quote byte, isPowerShell bool, emit f
 	return n, quote
 }
 
-func matchShellOperator(s string) int {
+func matchShellOperator(s string, atTokenStart bool) int {
 	if len(s) >= 2 {
 		switch s[:2] {
-		case "&&", "||", ">>", "<<", "$(", "2>", "&>":
-			if s[:2] == "2>" && len(s) >= 4 && s[:4] == "2>&1" {
+		case "&&", "||", ">>", "<<", "$(", "&>":
+			return 2
+		case "2>":
+			if !atTokenStart {
+				return 0
+			}
+			if len(s) >= 4 && s[:4] == "2>&1" {
 				return 4
 			}
 			return 2
