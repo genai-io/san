@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
-	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/runtime/reminder"
+	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -59,11 +63,20 @@ func (h *Host) Submit(raw string) {
 }
 
 func (h *Host) dispatchTurn(text string) {
+	h.dispatchTurnWithDisplay(text, text)
+}
+
+func (h *Host) dispatchTurnWithDisplay(text, display string) {
+	if strings.TrimSpace(display) == "" {
+		display = text
+	}
 	// Render the user turn immediately.
-	h.layout.Document.Add(chat.NewUserMessage(text))
+	h.layout.Document.Add(chat.NewUserMessage(display))
 	h.layout.Transcript.ScrollToEnd()
 	h.streaming = true
+	h.lastFailedAssistant = nil
 	h.layout.Wait.Start("")
+	h.refreshTracker()
 	h.engine.RequestRender()
 
 	if err := h.ensureRuntime(); err != nil {
@@ -73,11 +86,15 @@ func (h *Host) dispatchTurn(text string) {
 		return
 	}
 
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+	}
 	msg := h.reminders.PrepareInput(core.UserMessage(text, nil))
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
-		RecallQuery: text,
+		UserRequest: display,
+		RecallQuery: display,
 	}); err != nil {
 		h.streaming = false
 		h.layout.Wait.Stop()
@@ -85,17 +102,32 @@ func (h *Host) dispatchTurn(text string) {
 	}
 }
 
-// Interrupt cancels the active turn if streaming.
+// Interrupt cancels the active turn or manual compaction.
 func (h *Host) Interrupt() {
+	if h.compacting && h.compactCancel != nil {
+		h.compactCancel()
+		h.compactCancel = nil
+		h.compacting = false
+		h.layout.Wait.Stop()
+		h.engine.RequestRender()
+		return
+	}
 	if !h.streaming || h.runtime == nil {
 		return
 	}
 	h.runtime.Cancel()
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(true)
+		h.activeAssistant = nil
+	}
+	for id, tc := range h.activeTools {
+		tc.SetAwaitingApproval(false)
+		tc.SetResult("interrupted", true, nil)
+		delete(h.activeTools, id)
 	}
 	h.streaming = false
 	h.layout.Wait.Stop()
+	h.refreshTracker()
 	h.engine.RequestRender()
 }
 
@@ -103,6 +135,7 @@ func (h *Host) ensureRuntime() error {
 	if h.runtime.Active() {
 		return nil
 	}
+	h.reconfigureAgentTool()
 	params := h.buildRuntimeParams()
 	if h.session != nil {
 		proj := h.session.Snapshot()
@@ -123,50 +156,77 @@ startPumps:
 }
 
 func (h *Host) buildRuntimeParams() runtime.BuildParams {
-	var maxTokens int
-	if h.store != nil && h.currentModel != nil {
-		_, maxOut := h.store.CachedModelLimitsForProvider(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
-		maxTokens = llm.OutputCap(maxOut)
-	}
+	params := h.promptParams()
+	params.MaxTokens = h.sessionMaxOutput()
+
 	sessionID := ""
 	if h.session != nil {
 		sessionID = h.session.ID()
 	}
-	var policyData *setting.Data
 	if h.settings != nil {
-		policyData = h.settings.Snapshot()
+		params.CompactionPolicy = h.settings.Compaction
+		params.StreamFirstChunkTimeout = firstValidDuration(
+			setting.Getenv("STREAM_FIRST_CHUNK_TIMEOUT"),
+			h.settings.StreamFirstChunkTimeout(),
+		)
+		params.StreamIdleTimeout = firstValidDuration(
+			setting.Getenv("STREAM_IDLE_TIMEOUT"),
+			h.settings.StreamIdleTimeout(),
+		)
 	}
 	policy := runtime.PermissionPolicy{
-		Settings: setting.ScopedPermissions{Data: policyData, CWD: h.cwd},
+		Settings: h.settings,
 		Session:  h.sessionPerms,
 	}
-	return runtime.BuildParams{
-		SessionID:      sessionID,
-		Provider:       h.provider,
-		ModelID:        h.currentModel.ModelID,
-		MaxTokens:      maxTokens,
-		ThinkingEffort: h.thinkingEffort,
-		CWD:            h.cwd,
-		CWDFunc:        func() string { return h.cwd },
-		AgentCatalog: func() string {
-			if h.subagents == nil {
-				return ""
-			}
-			return h.subagents.AgentCatalog()
-		},
-		DisabledTools:    h.disabledTools,
-		MCPTools:         mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp),
-		Tasks:            h.tasks,
-		Skills:           h.skills,
-		Plugins:          h.plugins,
-		HookEngine:       h.hooks,
-		Recording:        h.session,
-		FileCache:        h.fileCache,
-		FileViews:        h.fileViews,
-		PermissionRules:  policy.Decide,
-		CanApproveByHook: policy.CanApproveByHook,
-		AskUser:          h.askUserQuestion,
+
+	params.SessionID = sessionID
+	params.Provider = h.provider
+	if h.currentModel != nil {
+		params.ModelID = h.currentModel.ModelID
 	}
+	params.ThinkingEffort = h.thinkingEffort
+	params.CWDFunc = func() string { return h.cwd }
+	params.Tasks = h.tasks
+	params.Plugins = h.plugins
+	if h.runtime != nil {
+		params.PluginRoot = h.runtime.PluginRoot
+	}
+	params.Recording = h.session
+	params.FileCache = h.fileCache
+	params.FileViews = h.fileViews
+	params.PermissionRules = policy.Decide
+	params.CanApproveByHook = policy.CanApproveByHook
+	params.AskUser = h.askUserQuestion
+	params.ToolActivity = func(toolCallID, msg string) {
+		if h.engine == nil || toolCallID == "" {
+			return
+		}
+		h.engine.Update(func() {
+			if tc, ok := h.activeTools[toolCallID]; ok {
+				tc.AppendActivity(msg)
+				h.engine.RequestRender()
+			}
+		})
+	}
+	if h.hooks != nil {
+		if h.session != nil {
+			h.hooks.SetSession(h.session.ID(), h.session.Path())
+		}
+		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID)
+		params.HookEngine = h.hooks
+	}
+	if h.skills != nil && h.session != nil {
+		providerName := ""
+		if params.Provider != nil {
+			providerName = params.Provider.Name()
+		}
+		recorder := session.NewRecorder(h.session, providerName)
+		h.skills.SetStateChangeObserver(recorder.RecordSkillStateChange)
+	}
+	if h.sessions != nil && sessionID != "" {
+		params.ResultFilter = runtime.ToolOutputPolicy{Store: h.sessions, SessionID: sessionID}.Filter
+	}
+	return params
 }
 
 func (h *Host) startOutboxPump(outbox <-chan core.Event) {
@@ -200,6 +260,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 										h.applyOutboxEvent(item)
 									}
 									h.finishStreaming(nil)
+									h.engine.RequestRender()
 								})
 								return
 							}
@@ -237,6 +298,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 	switch e := ev.(type) {
 	case sdkagent.InferenceStart:
 		h.streaming = true
+		if e.Attempt > 1 && h.lastFailedAssistant != nil {
+			h.layout.Document.Remove(h.lastFailedAssistant)
+			h.lastFailedAssistant = nil
+		}
 		label := ""
 		if e.Attempt > 1 {
 			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
@@ -255,27 +320,38 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 			h.activeAssistant.Finish(false)
 			if h.activeAssistant.Empty() {
 				h.layout.Document.Remove(h.activeAssistant)
+			} else if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
+				// Remember failed attempt output so a retry replaces it cleanly.
+				h.lastFailedAssistant = h.activeAssistant
+			} else {
+				h.lastFailedAssistant = nil
 			}
 			h.activeAssistant = nil
 		}
 		if e.Response != nil {
 			h.recordInferenceUsage(e.Response)
+			colors := h.agentColors()
 			for _, tc := range e.Response.ToolCalls() {
+				h.reserveAgentCallIdentity(tc.ID, tc.Name, string(tc.Input))
 				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
 				node.SetExpanded(h.expanded)
+				if tool.IsAgentToolName(tc.Name) {
+					node.SetAgentContext(h.agentIdentities, colors)
+				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
 				h.layout.Document.Add(node)
 			}
-		}
-		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Inference attempt %d failed: %v", e.Attempt, e.Err))
+			if len(h.activeTools) > 0 {
+				h.layout.Wait.Stop()
+			}
 		}
 		h.refreshStatus()
 
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
-			if details, ok := e.Partial.Details.(toolresult.BashDetails); ok {
+			switch details := e.Partial.Details.(type) {
+			case toolresult.BashDetails:
 				tc.SetProgress(oldchat.ToolProgress{
 					ShellLabel:    details.ShellLabel,
 					Counter:       e.Partial.Content.Text(),
@@ -283,13 +359,20 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 					LineCount:     details.LineCount,
 					TailTruncated: details.TailTruncated,
 				})
+			case toolresult.AgentDetails:
+				h.bindAgentResultIdentity(e.ID, details)
+				tc.SetAgentContext(h.agentIdentities, h.agentColors())
 			}
 		}
 
 	case sdkagent.ToolEnd:
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
 		content := resContent.Text()
+		h.bindAgentResultIdentity(e.ID, e.Result.Details)
 		if tc, ok := h.activeTools[e.ID]; ok {
+			if tool.IsAgentToolName(e.Name) {
+				tc.SetAgentContext(h.agentIdentities, h.agentColors())
+			}
 			tc.SetResult(content, e.Err != nil, e.Result.Details)
 			if imgs := chat.ExtractContentImages(resContent); len(imgs) > 0 {
 				tc.SetImages(imgs)
@@ -306,8 +389,20 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		runtime.PostTool(tr, sideEffect, h.hooks, runtime.WorkspaceCallbacks{
 			ChangeCwd: func(newCWD string) {
 				h.cwd = newCWD
+				if h.sessionPerms != nil {
+					h.sessionPerms.AddWorkingDirectory(newCWD)
+				}
 				if h.layout.Welcome != nil {
 					h.layout.Welcome.SetCWD(newCWD)
+				}
+				h.refreshMemoryContext(newCWD, "cwd_changed")
+				if h.reminders != nil {
+					h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+					h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
+				}
+				h.reconfigureAgentTool()
+				if h.showGitBar {
+					h.pollGitBarAsync()
 				}
 			},
 			TouchFile: func(path string) {
@@ -322,7 +417,6 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 
 	case sdkagent.CompactionEnd:
 		h.layout.Wait.Stop()
-		h.addNotice(chat.NoticeInfo, "Context compacted.")
 
 	case core.Compacted:
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
@@ -340,7 +434,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		if e.Result.StopReason == core.StopError && e.Result.StopDetail != "" {
 			h.addNotice(chat.NoticeError, e.Result.StopDetail)
 		}
-		h.finishStreaming(nil)
+		var stopErr error
+		if e.Result.StopReason == core.StopCanceled {
+			stopErr = context.Canceled
+		}
+		h.finishStreaming(stopErr)
 
 	case core.AgentStopped:
 		h.finishStreaming(e.Err)
@@ -348,13 +446,13 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 }
 
 func (h *Host) applyStreamChunk(ev ai.Event) {
-	if h.activeAssistant == nil {
+	if !h.streaming || h.activeAssistant == nil {
 		return
 	}
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			h.layout.Wait.SetLabel(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
+			h.layout.Wait.Start(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {
@@ -366,6 +464,9 @@ func (h *Host) applyStreamChunk(ev ai.Event) {
 		default:
 			h.layout.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
+		}
+		if h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd() {
+			h.refreshStatus()
 		}
 	}
 }
@@ -392,6 +493,13 @@ func (h *Host) finishStreaming(stopErr error) {
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
 	}
+	if stopErr == nil && h.tracker != nil && h.tracker.AllMarkedCompleted() &&
+		!slices.ContainsFunc(h.tracker.List(), func(item *todo.Item) bool {
+			return !h.taskCompletionShown(todo.BackgroundTaskID(item))
+		}) {
+		h.tracker.Reset()
+	}
+	h.refreshTracker()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {
@@ -402,6 +510,6 @@ func (h *Host) finishStreaming(stopErr error) {
 		next := h.pendingQueue[0]
 		h.pendingQueue = h.pendingQueue[1:]
 		h.layout.Queue.SetItems(h.pendingQueue)
-		h.dispatchTurn(next)
+		h.Submit(next)
 	}
 }

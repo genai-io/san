@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -43,11 +44,16 @@ type ToolCall struct {
 	bashPreviewLines  int
 	agentPreviewLines int
 
-	progress   *oldchat.ToolProgress
-	resultData *oldchat.ToolResultData
-	images     []*widget.Image
-	lastProto  ansi.ImageProtocol
-	expanded   bool
+	progress        *oldchat.ToolProgress
+	activity        []string
+	agentIdentities map[string]oldchat.AgentDisplay
+	agentColors     map[string]string
+	md              *oldchat.MDRenderer
+	mdWidth         int
+	resultData      *oldchat.ToolResultData
+	images          []*widget.Image
+	lastProto       ansi.ImageProtocol
+	expanded        bool
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -100,6 +106,36 @@ func (t *ToolCall) SetProgress(prog oldchat.ToolProgress) {
 	t.Invalidate()
 }
 
+// AppendActivity records one live activity line for a running subagent call.
+func (t *ToolCall) AppendActivity(msg string) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	const maxRetainedActivity = 64
+	t.activity = append(t.activity, msg)
+	if len(t.activity) > maxRetainedActivity {
+		t.activity = t.activity[len(t.activity)-maxRetainedActivity:]
+	}
+	t.Invalidate()
+}
+
+// SetAgentContext attaches the session's agent display identities and configured
+// agent color palette so subagent headings and results match Bubble Tea styling.
+func (t *ToolCall) SetAgentContext(identities map[string]oldchat.AgentDisplay, colors map[string]string) {
+	t.agentIdentities = maps.Clone(identities)
+	t.agentColors = maps.Clone(colors)
+	t.Invalidate()
+}
+
+func (t *ToolCall) mdRenderer(width int) *oldchat.MDRenderer {
+	if t.md == nil || t.mdWidth != width {
+		t.md = oldchat.NewMDRenderer(width)
+		t.mdWidth = width
+	}
+	return t.md
+}
+
 func (t *ToolCall) Tick() {
 	if t.status != ToolRunning {
 		return
@@ -108,10 +144,10 @@ func (t *ToolCall) Tick() {
 	t.Invalidate()
 }
 
-// TickClock refreshes live sub-second elapsed time for running shell cards
-// without accelerating their breathing bar cadence.
+// TickClock refreshes live elapsed time for running shell and agent cards
+// without accelerating their breathing dot cadence.
 func (t *ToolCall) TickClock() bool {
-	if t.status != ToolRunning || !tool.IsShellTool(t.call.Name) {
+	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name)) {
 		return false
 	}
 	t.Invalidate()
@@ -186,8 +222,12 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 				Frame:             t.frame,
 				SpinnerView:       widgets.LiveDot(t.frame),
 				Interactive:       true,
+				CompactAgentLabel: true,
 				BashPreviewLines:  t.bashPreviewLines,
 				AgentPreviewLines: t.agentPreviewLines,
+				AgentIdentities:   t.agentIdentities,
+				AgentColors:       t.agentColors,
+				MDRenderer:        t.mdRenderer(cols),
 			}
 
 			if t.resultData != nil {
@@ -201,6 +241,11 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 				params.CurrentIdx = 0
 				params.ToolStartedAt = map[string]time.Time{
 					t.call.ID: t.startedAt,
+				}
+				if len(t.activity) > 0 {
+					params.TaskActivity = map[int][]string{
+						0: t.activity,
+					}
 				}
 				if t.status == ToolAwaitingApproval {
 					params.AwaitingApprovalID = t.call.ID

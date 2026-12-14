@@ -555,17 +555,6 @@ func skillScopeIsPlugin(s skill.SkillScope) bool {
 	return s == skill.ScopeUserPlugin || s == skill.ScopeProjectPlugin
 }
 
-func skillStateLabel(st skill.SkillState) string {
-	switch st {
-	case skill.StateActive:
-		return "active"
-	case skill.StateEnable:
-		return "enabled"
-	default:
-		return "disabled"
-	}
-}
-
 func skillStateSummary(name string, st skill.SkillState) string {
 	switch st {
 	case skill.StateActive:
@@ -619,7 +608,6 @@ func (h *Host) openSkillsPanel() {
 				ID:          name,
 				Name:        name,
 				Meta:        meta,
-				StateLabel:  skillStateLabel(st),
 				Description: sk.Description,
 				Hint:        sk.ArgumentHint,
 				Tab:         tab,
@@ -652,6 +640,10 @@ func (h *Host) openSkillsPanel() {
 			}
 			panel.Reload(build())
 			panel.SetStatus(skillStateSummary(row.Name, next), false)
+			if h.reminders != nil {
+				h.reminders.RequeueSystemReminders()
+			}
+			h.reconfigureAgentTool()
 		},
 		OnCancel: h.dismissOverlay,
 	})
@@ -817,6 +809,12 @@ func (h *Host) applyPersona(name string) {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	if h.reminders != nil {
+		h.reminders.RequeueSystemReminders()
+	}
+	h.reconfigureAgentTool()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched persona to %s", name))
 }
 
@@ -1118,9 +1116,16 @@ func (h *Host) openTaskViewer() {
 	}
 	build := func() []overlay.ListRow {
 		raw := h.tasks.List()
+		sessionID := ""
+		if h.session != nil {
+			sessionID = h.session.ID()
+		}
 		rows := make([]overlay.ListRow, 0, len(raw))
 		for _, bg := range raw {
 			info := bg.GetStatus()
+			if sessionID != "" && info.ParentSessionID != "" && info.ParentSessionID != sessionID {
+				continue
+			}
 			name := info.Description
 			if name == "" {
 				name = info.Command
@@ -1137,6 +1142,23 @@ func (h *Host) openTaskViewer() {
 				meta += fmt.Sprintf(" · %.1fs", d.Seconds())
 			}
 			body := strings.TrimSpace(info.Output)
+			if body == "" {
+				body = strings.TrimSpace(bg.GetOutput())
+			}
+			if info.Progress != "" && info.Status == task.StatusRunning {
+				if body != "" {
+					body = "Progress: " + info.Progress + "\n\n" + body
+				} else {
+					body = "Progress: " + info.Progress
+				}
+			}
+			if info.OutputFile != "" {
+				if body != "" {
+					body += "\n\nLog: " + info.OutputFile
+				} else {
+					body = "Log: " + info.OutputFile
+				}
+			}
 			if info.Error != "" {
 				if body != "" {
 					body += "\n\nError: " + info.Error

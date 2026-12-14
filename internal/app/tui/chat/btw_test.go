@@ -35,15 +35,15 @@ func TestSideNotePendingAndSettledRendering(t *testing.T) {
 		}
 	}
 
-	// Settle with multi-line Markdown answer; should use ◇ col-0 marker and │ / └ rail.
+	// Settle with multi-line Markdown answer; should use ○ col-0 marker and │ / └ rail.
 	sn.SetAnswer("`StateActive` injects metadata into the system prompt.\n\n- Available to model\n- Available as slash command", false)
 	if sn.Active() {
 		t.Fatalf("settled SideNote should not be Active()")
 	}
 	settledRows := sn.Render(ctx, 120).Rows
 	settledPlain := ansi.Strip(strings.Join(settledRows, "\n"))
-	if !strings.HasPrefix(settledPlain, "◇ ") {
-		t.Fatalf("expected col-0 ◇ marker on settled SideNote:\n%s", settledPlain)
+	if !strings.HasPrefix(settledPlain, "○ ") {
+		t.Fatalf("expected col-0 ○ marker on settled SideNote:\n%s", settledPlain)
 	}
 	for _, want := range []string{"btw", "What does StateActive do?", "StateActive", "Available to model", "1.5s", "  │ ", "  └ "} {
 		if !strings.Contains(settledPlain, want) {

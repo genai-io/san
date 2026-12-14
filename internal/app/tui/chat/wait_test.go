@@ -74,3 +74,45 @@ func TestWaitIndicatorSubSecondRenderAndClockTick(t *testing.T) {
 		t.Fatalf("65s render = %q, want %q", got, "✦ Thinking · 1m 5s")
 	}
 }
+
+func TestWaitIndicatorVisibilityAlignedWithLegacy(t *testing.T) {
+	base := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name           string
+		active         bool
+		label          string
+		elapsed        time.Duration
+		trackerVisible bool
+		queueVisible   bool
+		want           bool
+	}{
+		{name: "inactive", active: false, want: false},
+		{name: "running task and queued prompt hide On it", active: true, elapsed: time.Second, trackerVisible: true, queueVisible: true, want: false},
+		{name: "queued prompt alone hides On it", active: true, elapsed: time.Second, queueVisible: true, want: false},
+		{name: "running task alone hides On it", active: true, elapsed: time.Second, trackerVisible: true, want: false},
+		{name: "no other indicators shows On it", active: true, elapsed: time.Second, want: true},
+		{name: "quiet Thinking yields to running task with queue", active: true, elapsed: WaitQuietAfter, trackerVisible: true, queueVisible: true, want: false},
+		{name: "quiet Thinking yields to running task alone", active: true, elapsed: WaitQuietAfter, trackerVisible: true, want: false},
+		{name: "quiet Thinking stays visible with queued prompt only", active: true, elapsed: WaitQuietAfter, queueVisible: true, want: true},
+		{name: "quiet Thinking stays visible alone", active: true, elapsed: WaitQuietAfter, want: true},
+		{name: "retrying stays visible with tasks and queue", active: true, label: "Retrying · attempt 2", elapsed: time.Second, trackerVisible: true, queueVisible: true, want: true},
+		{name: "compacting stays visible with tasks", active: true, label: "Compacting context…", elapsed: time.Second, trackerVisible: true, want: true},
+		{name: "preparing tool stays visible with tasks", active: true, label: "Preparing Bash…", elapsed: time.Second, trackerVisible: true, want: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			now := base
+			w := NewWaitIndicator()
+			w.now = func() time.Time { return now }
+			if tc.active {
+				w.Start(tc.label)
+				now = base.Add(tc.elapsed)
+			}
+			if got := w.Visible(tc.trackerVisible, tc.queueVisible); got != tc.want {
+				t.Fatalf("Visible(tracker=%v, queue=%v) = %v, want %v", tc.trackerVisible, tc.queueVisible, got, tc.want)
+			}
+		})
+	}
+}

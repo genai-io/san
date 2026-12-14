@@ -889,6 +889,12 @@ func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
 	if !strings.Contains(skScreen, "PROJECT") || !strings.Contains(skScreen, "USER") || !strings.Contains(skScreen, "demo-skill") {
 		t.Fatalf("/skills screen missing tabs or demo-skill:\n%s", skScreen)
 	}
+	// Skill rows communicate state via the leading circle (●/◐/○) without repeating redundant state text on the right.
+	for _, ln := range ht.ScreenLines() {
+		if strings.Contains(ln, "demo-skill") && (strings.Contains(ln, "active") || strings.Contains(ln, "enabled") || strings.Contains(ln, "disabled")) {
+			t.Fatalf("skill row should not duplicate state word alongside status circle: %q", ln)
+		}
+	}
 	initial := h.skills.List()[0].State
 	seen := map[skill.SkillState]bool{initial: true}
 	for range 3 {

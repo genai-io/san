@@ -102,6 +102,20 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRune:
+		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
+			switch k.Rune {
+			case 'c':
+				if a.onDecide != nil {
+					a.onDecide(ApprovalReject)
+				}
+				return tui.KeyResult{Handled: true, Render: true}
+			case 'o':
+				a.expanded = !a.expanded
+				a.previewScroll = 0
+				a.Invalidate()
+				return tui.KeyResult{Handled: true, Render: true}
+			}
+		}
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			if k.Rune == 'v' {
 				a.expanded = !a.expanded
@@ -237,6 +251,66 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 					out = append(out, "  "+th.Fg(th.TextBright, wl))
 				}
 			}
+		}
+	case req.DiffMeta != nil:
+		if req.FilePath != "" {
+			header := th.Fg(th.Muted, "File: ") + th.Fg(th.TextBright, ansi.Truncate(req.FilePath, max(1, width-20), "…"))
+			if req.DiffMeta.AddedCount > 0 || req.DiffMeta.RemovedCount > 0 {
+				header += " " + th.Fg(th.Success, fmt.Sprintf("+%d", req.DiffMeta.AddedCount)) + " " + th.Fg(th.Error, fmt.Sprintf("-%d", req.DiffMeta.RemovedCount))
+			}
+			out = append(out, header)
+		}
+		if len(req.DiffMeta.Lines) > 0 {
+			for _, dl := range req.DiffMeta.Lines {
+				switch dl.Type {
+				case perm.DiffLineAdded:
+					out = append(out, th.Fg(th.Success, ansi.Truncate("+ "+dl.Content, width, "…")))
+				case perm.DiffLineRemoved:
+					out = append(out, th.Fg(th.Error, ansi.Truncate("- "+dl.Content, width, "…")))
+				case perm.DiffLineHunk:
+					out = append(out, th.Fg(th.Accent, ansi.Truncate(dl.Content, width, "…")))
+				case perm.DiffLineNoNewline:
+					continue
+				default:
+					out = append(out, th.Fg(th.Dim, ansi.Truncate("  "+dl.Content, width, "…")))
+				}
+			}
+		} else if req.DiffMeta.UnifiedDiff != "" {
+			for _, l := range strings.Split(strings.TrimRight(req.DiffMeta.UnifiedDiff, "\n"), "\n") {
+				switch {
+				case strings.HasPrefix(l, "+"):
+					out = append(out, th.Fg(th.Success, ansi.Truncate(l, width, "…")))
+				case strings.HasPrefix(l, "-"):
+					out = append(out, th.Fg(th.Error, ansi.Truncate(l, width, "…")))
+				case strings.HasPrefix(l, "@@"):
+					out = append(out, th.Fg(th.Accent, ansi.Truncate(l, width, "…")))
+				default:
+					out = append(out, th.Fg(th.Dim, ansi.Truncate(l, width, "…")))
+				}
+			}
+		} else if req.Description != "" {
+			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.Description), width)...)
+		}
+	case req.SkillMeta != nil:
+		label := "/" + req.SkillMeta.SkillName
+		if req.SkillMeta.Args != "" {
+			label += " " + req.SkillMeta.Args
+		}
+		out = append(out, th.Fg(th.Accent, "Skill: ")+th.Fg(th.TextBright, ansi.Truncate(label, max(1, width-7), "…")))
+		if req.SkillMeta.Description != "" {
+			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.SkillMeta.Description), width)...)
+		}
+	case req.AgentMeta != nil:
+		label := req.AgentMeta.AgentName
+		if req.AgentMeta.Background {
+			label += " · background"
+		}
+		if req.AgentMeta.Model != "" {
+			label += " · " + req.AgentMeta.Model
+		}
+		out = append(out, th.Fg(th.Accent, "Agent: ")+th.Fg(th.TextBright, ansi.Truncate(label, max(1, width-7), "…")))
+		if req.AgentMeta.Description != "" {
+			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.AgentMeta.Description), width)...)
 		}
 	case req.FilePath != "":
 		out = append(out, th.Fg(th.Muted, "File: ")+th.Fg(th.TextBright, ansi.Truncate(req.FilePath, max(1, width-6), "…")))

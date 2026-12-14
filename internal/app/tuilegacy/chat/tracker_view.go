@@ -42,6 +42,24 @@ type TrackerListParams struct {
 	WorkerStatus     func(taskID string) task.TaskInfo
 }
 
+// TrackerHasVisibleRows reports whether RenderTrackerList will produce any
+// visible task rows for params.
+func TrackerHasVisibleRows(params TrackerListParams) bool {
+	if len(params.Items) == 0 {
+		return false
+	}
+	count := 0
+	for _, t := range params.Items {
+		id := todo.BackgroundTaskID(t)
+		if id != "" && t.Status == todo.StatusCompleted && (params.CompletionShown == nil || params.CompletionShown(id)) {
+			continue
+		}
+		count++
+	}
+	plansDone, _ := PlanProgress(params.Items)
+	return count > 0 && (params.StreamActive || plansDone != count)
+}
+
 // RenderTrackerList puts task history on the list heading. When there are no
 // current rows to show, it returns the plain-text history for the composer instead.
 func RenderTrackerList(params TrackerListParams) (rows, composerHistory string) {

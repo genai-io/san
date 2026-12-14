@@ -198,10 +198,14 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 			switch a.thinkingMode {
 			case ThinkingCollapsed:
 				label := "Thought"
-				if a.thinkingDuration >= 100*time.Millisecond {
+				if a.streaming && strings.TrimSpace(a.text) == "" {
+					if a.thinkingDuration >= 100*time.Millisecond {
+						label = fmt.Sprintf("Thinking · %.1fs", a.thinkingDuration.Seconds())
+					} else {
+						label = "Thinking…"
+					}
+				} else if a.thinkingDuration >= 100*time.Millisecond {
 					label = fmt.Sprintf("Thought for %.1fs", a.thinkingDuration.Seconds())
-				} else if a.streaming && strings.TrimSpace(a.text) == "" {
-					label = "Thinking…"
 				}
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:
@@ -218,18 +222,13 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		// 2. Markdown content rendered with San's canonical MDRenderer on the 2-column rail.
-		// Cap narrative prose measure at 100 cols on ultrawide monitors for comfortable
-		// reading; tables and fenced code blocks keep the full terminal width.
+		// NewMDRenderer subtracts 4 cols internally, keeping symmetric 2-col left/right margins.
 		body := strings.TrimSpace(a.text)
 		if body != "" {
 			if len(out) > 0 {
 				out = append(out, "")
 			}
-			mdW := cols
-			if mdW > 104 && !strings.Contains(body, "|") && !strings.Contains(body, "```") {
-				mdW = 100
-			}
-			rawRendered, err := a.mdRenderer(mdW).Render(body)
+			rawRendered, err := a.mdRenderer(cols).Render(body)
 			if err != nil {
 				rawRendered = body
 			}

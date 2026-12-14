@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,35 +69,8 @@ func (h *Host) handleContextCommand(args string) {
 		h.handleContextLimit(rest)
 		return
 	}
-	win := h.contextWindow()
-	model := h.modelDisplayName()
-	if model == "" {
-		model = "none"
-	}
-	pct := 0.0
-	if win > 0 {
-		pct = float64(h.contextTokens) / float64(win) * 100
-	}
-	msg := fmt.Sprintf("Model: %s · Context: %s / %s tokens (%.1f%%)",
-		model, widgets.FormatTokenCount(h.contextTokens), widgets.FormatTokenCount(win), pct)
-	if !h.cost.IsZero() {
-		var parts []string
-		for _, amt := range h.cost.Amounts() {
-			sym := "$"
-			if amt.Currency == llm.CurrencyCNY {
-				sym = "¥"
-			}
-			if amt.Amount >= 0.01 {
-				parts = append(parts, fmt.Sprintf("%s%.2f", sym, amt.Amount))
-			} else {
-				parts = append(parts, fmt.Sprintf("%s%.4f", sym, amt.Amount))
-			}
-		}
-		if len(parts) > 0 {
-			msg += " · Cost: " + strings.Join(parts, " + ")
-		}
-	}
-	h.addNotice(chat.NoticeInfo, msg)
+	rendered := oldchat.RenderContextUsage(h.contextUsage())
+	h.addNotice(chat.NoticeInfo, rendered)
 }
 
 func (h *Host) handleContextLimit(args string) {
@@ -167,8 +141,9 @@ func (h *Host) handleCompactCommand(args string) {
 	if h.settings != nil {
 		promptText = h.settings.Compaction().PromptText()
 	}
+	compactCtx, compactCancel := context.WithCancel(context.Background())
 	req := runtime.CompactRequest{
-		Ctx:          context.Background(),
+		Ctx:          compactCtx,
 		Client:       client,
 		Messages:     msgs,
 		SummaryFocus: strings.TrimSpace(args),
@@ -177,6 +152,7 @@ func (h *Host) handleCompactCommand(args string) {
 		Completion:   completion,
 	}
 	h.compacting = true
+	h.compactCancel = compactCancel
 	h.layout.Wait.Start("Compacting context…")
 	h.engine.RequestRender()
 
@@ -184,13 +160,17 @@ func (h *Host) handleCompactCommand(args string) {
 	go func() {
 		res := req.Run()
 		h.engine.Update(func() {
+			compactCancel()
+			h.compactCancel = nil
 			h.compacting = false
 			h.layout.Wait.Stop()
 			if res.Err != nil {
 				if res.Completion != nil {
 					_ = res.Completion.Close()
 				}
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+				if !errors.Is(res.Err, context.Canceled) {
+					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+				}
 				return
 			}
 			if owner != h.session {

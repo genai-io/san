@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -18,7 +20,7 @@ func (h *Host) openOrResumeSession(ctx context.Context) error {
 		return h.resumeSessionByID(ctx, h.runOpts.ResumeID)
 	}
 	if h.runOpts.Continue {
-		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 1})
+		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 1, WithMessages: true})
 		if err == nil && len(page.Items) > 0 {
 			return h.resumeSessionByID(ctx, page.Items[0].SessionID)
 		}
@@ -48,11 +50,15 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		return err
 	}
 	h.session = sess
+	if h.reminders != nil {
+		h.reminders.ResetConversation()
+	}
 	h.clearDockedPrompt()
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}
 	h.rebuildTranscriptFromSession()
+	h.bindSessionLifecycle()
 	return nil
 }
 
@@ -73,12 +79,28 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
+	if h.reminders != nil {
+		h.reminders.ResetConversation()
+	}
+	if h.fileCache != nil {
+		h.fileCache.Clear()
+	}
 	h.contextTokens = 0
 	h.activeAssistant = nil
+	h.lastFailedAssistant = nil
 	clear(h.activeTools)
 	h.activeSideNotes = nil
 	h.allTools = nil
+	h.allEnvelopes = nil
 	h.allAssistants = nil
+	clear(h.agentIdentities)
+	h.nextAgentColor = 0
+	clear(h.taskCompletionsShown)
+	clear(h.awaitingTaskApprovals)
+	if h.tracker != nil {
+		h.tracker.Reset()
+	}
+	h.refreshTracker()
 	h.layout.Document.Clear()
 	h.clearDockedPrompt()
 	if h.engine != nil {
@@ -87,6 +109,7 @@ func (h *Host) resetConversation() {
 	if h.layout.Welcome != nil {
 		h.layout.Document.Add(h.layout.Welcome)
 	}
+	h.bindSessionLifecycle()
 	h.layout.Transcript.ScrollToEnd()
 	h.refreshStatus()
 	h.engine.RequestRender()
@@ -95,26 +118,49 @@ func (h *Host) resetConversation() {
 func (h *Host) rebuildTranscriptFromSession() {
 	h.layout.Document.Clear()
 	h.allTools = nil
+	h.allEnvelopes = nil
 	h.allAssistants = nil
 	h.activeSideNotes = nil
 	clear(h.activeTools)
+	clear(h.agentIdentities)
+	h.nextAgentColor = 0
+	clear(h.taskCompletionsShown)
 	if h.session == nil || h.sessions == nil {
 		return
 	}
-	rows := h.sessions.ChatRows(h.session.Snapshot())
+	snap := h.session.Snapshot()
+	rows := h.sessions.ChatRows(snap)
+	h.contextTokens = lastBranchContextTokens(&snap)
 
-	// Index tool results by ToolCallID so settled ToolCalls display their output inline.
+	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
+	// replay with the exact same shell/agent layout as live turns.
 	results := make(map[string]core.ToolResult)
+	toolDetails := make(map[string]any)
 	for _, msg := range rows {
 		if msg.ToolResult != nil {
 			results[msg.ToolResult.ToolCallID] = *msg.ToolResult
+			if msg.ToolDetails != nil {
+				toolDetails[msg.ToolResult.ToolCallID] = msg.ToolDetails
+			}
 		}
 	}
 
+	colors := h.agentColors()
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
 			if msg.ToolResult != nil {
+				continue
+			}
+			if oldchat.IsAgentEnvelope(msg.Content) {
+				env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
+				env.SetExpanded(h.expanded)
+				h.allEnvelopes = append(h.allEnvelopes, env)
+				h.layout.Document.Add(env)
+				continue
+			}
+			if core.IsCompactSummary(msg.Content) {
+				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, "Conversation compacted."))
 				continue
 			}
 			display := msg.DisplayContent
@@ -149,10 +195,17 @@ func (h *Host) rebuildTranscriptFromSession() {
 				h.layout.Document.Add(am)
 			}
 			for _, call := range msg.ToolCalls {
+				h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
+				if det, ok := toolDetails[call.ID]; ok {
+					h.bindAgentResultIdentity(call.ID, det)
+				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetExpanded(h.expanded)
+				if tool.IsAgentToolName(call.Name) {
+					tc.SetAgentContext(h.agentIdentities, colors)
+				}
 				if res, ok := results[call.ID]; ok {
-					tc.SetResult(res.Content.Text(), res.IsError, msg.ToolDetails)
+					tc.SetResult(res.Content.Text(), res.IsError, toolDetails[call.ID])
 					if imgs := chat.ExtractContentImages(res.Content); len(imgs) > 0 {
 						tc.SetImages(imgs)
 					}
@@ -171,5 +224,32 @@ func (h *Host) rebuildTranscriptFromSession() {
 		}
 	}
 	h.layout.Transcript.ScrollToEnd()
+	h.refreshStatus()
 	h.engine.RequestRender()
+}
+
+func lastBranchContextTokens(proj *session.Projection) int {
+	if proj == nil {
+		return 0
+	}
+	events := proj.BranchEvents()
+	turnStarts := make(map[uint64]bool)
+	for _, ev := range events {
+		if st, ok := ev.Payload.(*session.InferenceStartPayload); ok && st != nil && st.Purpose == session.PurposeTurn {
+			turnStarts[ev.Seq] = true
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		fin, ok := events[i].Payload.(*session.InferenceFinishPayload)
+		if !ok || fin == nil || fin.Usage == nil {
+			continue
+		}
+		if events[i].Source != nil && len(turnStarts) > 0 && !turnStarts[events[i].Source.Seq] {
+			continue
+		}
+		if total := fin.Usage.Total(); total > 0 {
+			return total
+		}
+	}
+	return 0
 }

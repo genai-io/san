@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -16,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
@@ -31,6 +31,7 @@ import (
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -97,33 +98,44 @@ type Host struct {
 	fileViews    *fs.FileViews
 
 	// Active conversation state (UI goroutine owned)
-	provider            llm.Provider
-	currentModel        *llm.CurrentModelInfo
-	thinkingEffort      string
-	disabledTools       map[string]bool
-	autoPilot           setting.AutoPilotSettings
-	compacting          bool
-	contextTokens       int
-	cost                llm.CostTotal
-	streaming           bool
-	activeAssistant     *chat.AssistantMessage
-	activeTools         map[string]*chat.ToolCall
-	activeSideNotes     []*chat.SideNote
-	allTools            []*chat.ToolCall
-	allAssistants       []*chat.AssistantMessage
-	activeOverlay       *tui.OverlayHandle
-	activeAutopilot     *overlay.Autopilot
-	outboxCancel        context.CancelFunc
-	permCancel          context.CancelFunc
-	spinnerStop         chan struct{}
-	quotaStop           chan struct{}
-	copilotQuota        copilotQuotaState
-	chatgptUsage        chatgptUsageState
-	fetchCopilotQuotaFn func(context.Context) (llm.CopilotQuota, error)
-	fetchChatGPTUsageFn func(context.Context) (auth.CodexUsage, error)
-	lastCtrlC           time.Time
-	toastText           string
-	toastSeq            uint64
+	provider                  llm.Provider
+	currentModel              *llm.CurrentModelInfo
+	thinkingEffort            string
+	disabledTools             map[string]bool
+	autoPilot                 setting.AutoPilotSettings
+	cachedUserInstructions    string
+	cachedProjectInstructions string
+	workerMu                  sync.Mutex
+	pendingPrompts            []func()
+	compacting                bool
+	compactCancel             context.CancelFunc
+	contextTokens             int
+	cost                      llm.CostTotal
+	streaming                 bool
+	activeAssistant           *chat.AssistantMessage
+	lastFailedAssistant       *chat.AssistantMessage
+	activeTools               map[string]*chat.ToolCall
+	activeSideNotes           []*chat.SideNote
+	allTools                  []*chat.ToolCall
+	allEnvelopes              []*chat.AgentEnvelope
+	allAssistants             []*chat.AssistantMessage
+	agentIdentities           map[string]oldchat.AgentDisplay
+	nextAgentColor            int
+	taskCompletionsShown      map[string]bool
+	awaitingTaskApprovals     map[string]bool
+	activeOverlay             *tui.OverlayHandle
+	activeAutopilot           *overlay.Autopilot
+	outboxCancel              context.CancelFunc
+	permCancel                context.CancelFunc
+	spinnerStop               chan struct{}
+	quotaStop                 chan struct{}
+	copilotQuota              copilotQuotaState
+	chatgptUsage              chatgptUsageState
+	fetchCopilotQuotaFn       func(context.Context) (llm.CopilotQuota, error)
+	fetchChatGPTUsageFn       func(context.Context) (auth.CodexUsage, error)
+	lastCtrlC                 time.Time
+	toastText                 string
+	toastSeq                  uint64
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -182,6 +194,14 @@ func initServices(cwd string) error {
 	_ = cron.Default().LoadDurable()
 	fs.SetEnvProvider(plugin.PluginEnv)
 	plugin.SetRootProvider(func() string { return runtime.Default().PluginRoot() })
+	hookSettings := setting.Default().Snapshot()
+	plugin.MergePluginHooksIntoSettings(hookSettings)
+	hook.Initialize(hook.Options{
+		Settings:    hookSettings,
+		CWD:         cwd,
+		ModelID:     llm.Default().ModelID(),
+		EnvProvider: plugin.PluginEnv,
+	})
 	return nil
 }
 
@@ -229,38 +249,41 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 	}
 	h := &Host{
-		runOpts:           opts.Run,
-		cwd:               cwd,
-		mode:              opMode,
-		thinking:          thinkingMode,
-		bashPreviewLines:  bashPreview,
-		agentPreviewLines: agentPreview,
-		showBar:           showBar,
-		showGitBar:        showGitBar,
-		modeHintAt:        time.Now().Add(5 * time.Second),
-		settings:          settings,
-		sessionPerms:      setting.NewSessionPermissions(),
-		llmConn:           llm.Default(),
-		store:             llmStore,
-		sessions:          store,
-		runtime:           runtime.Default(),
-		tools:             tool.Default(),
-		hooks:             hook.DefaultEngine(),
-		skills:            skill.Default(),
-		subagents:         subagent.Default(),
-		commands:          command.Default(),
-		tasks:             tasks,
-		cron:              cron.Default(),
-		tracker:           todo.NewStoreWithTasks(tasks),
-		mcp:               mcp.Default(),
-		plugins:           plugin.Default(),
-		personas:          persona.Default(),
-		reminders:         reminder.NewQueue(),
-		fileCache:         filecache.New(),
-		fileViews:         fs.NewFileViews(),
-		disabledTools:     disabledTools,
-		autoPilot:         autoPilot,
-		activeTools:       make(map[string]*chat.ToolCall),
+		runOpts:               opts.Run,
+		cwd:                   cwd,
+		mode:                  opMode,
+		thinking:              thinkingMode,
+		bashPreviewLines:      bashPreview,
+		agentPreviewLines:     agentPreview,
+		showBar:               showBar,
+		showGitBar:            showGitBar,
+		modeHintAt:            time.Now().Add(5 * time.Second),
+		settings:              settings,
+		sessionPerms:          setting.NewSessionPermissions(),
+		llmConn:               llm.Default(),
+		store:                 llmStore,
+		sessions:              store,
+		runtime:               runtime.Default(),
+		tools:                 tool.Default(),
+		hooks:                 hook.DefaultEngine(),
+		skills:                skill.Default(),
+		subagents:             subagent.Default(),
+		commands:              command.Default(),
+		tasks:                 tasks,
+		cron:                  cron.Default(),
+		tracker:               todo.NewStoreWithTasks(tasks),
+		mcp:                   mcp.Default(),
+		plugins:               plugin.Default(),
+		personas:              persona.Default(),
+		reminders:             reminder.NewQueue(),
+		fileCache:             filecache.New(),
+		fileViews:             fs.NewFileViews(),
+		disabledTools:         disabledTools,
+		autoPilot:             autoPilot,
+		activeTools:           make(map[string]*chat.ToolCall),
+		agentIdentities:       make(map[string]oldchat.AgentDisplay),
+		taskCompletionsShown:  make(map[string]bool),
+		awaitingTaskApprovals: make(map[string]bool),
 	}
 	group.BindSession(func() string {
 		if h.session == nil {
@@ -344,6 +367,12 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	if err := h.openOrResumeSession(context.Background()); err != nil {
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
+	h.wireReminderProviders()
+	h.refreshMemoryContext(cwd, "session_start")
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	h.wireTaskLifecycle()
+	h.bindSessionLifecycle()
 	h.refreshStatus()
 	return h, nil
 }
@@ -386,6 +415,8 @@ func (h *Host) Run(ctx context.Context) error {
 func (h *Host) Close() error {
 	h.stopPumps()
 	h.stopQuotaLoop()
+	mail.Unregister(mail.Main)
+	task.SetLifecycleHandler(nil)
 	group.Release()
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
@@ -406,14 +437,18 @@ func (h *Host) Close() error {
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 	// While a modal overlay or docked turn prompt is active, let it receive
-	// Ctrl+D, Ctrl+F, Ctrl+X, Ctrl+E, etc. directly instead of hijacking them.
+	// keys directly (including Ctrl+C on docked Approval/Question prompts so
+	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	promptActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
-	if (h.activeOverlay != nil || promptActive) && e.String() != "ctrl+c" {
+	if promptActive {
+		return tui.KeyResult{}
+	}
+	if h.activeOverlay != nil && e.String() != "ctrl+c" {
 		return tui.KeyResult{}
 	}
 	switch e.String() {
 	case "ctrl+c":
-		if h.streaming {
+		if h.streaming || h.compacting {
 			h.Interrupt()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
@@ -426,12 +461,14 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 			return tui.KeyResult{Handled: true, Quit: true}
 		}
 		h.lastCtrlC = now
-		h.refreshStatusWithHint("Press Ctrl+C again to exit")
+		h.showToast("Press Ctrl+C again to exit")
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+d":
-		h.toggleTheme()
-		return tui.KeyResult{Handled: true, Render: true}
+		if !h.streaming && h.layout.Composer.Text() == "" {
+			return tui.KeyResult{Handled: true, Quit: true}
+		}
+		return tui.KeyResult{}
 
 	case "ctrl+f":
 		h.engine.StartSearch()
@@ -443,6 +480,15 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 
 	case "ctrl+t":
 		h.CycleThinkingEffort()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "alt+t":
+		h.layout.hideTracker = !h.layout.hideTracker
+		if h.layout.hideTracker {
+			h.showToast("Tasks hidden")
+		} else {
+			h.showToast("Tasks shown")
+		}
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+e", "ctrl+o":
@@ -481,6 +527,9 @@ func (h *Host) ToggleToolsExpanded() {
 	h.expanded = !h.expanded
 	for _, tc := range h.allTools {
 		tc.SetExpanded(h.expanded)
+	}
+	for _, env := range h.allEnvelopes {
+		env.SetExpanded(h.expanded)
 	}
 	if h.expanded {
 		h.showToast("Tools expanded")
@@ -637,51 +686,30 @@ func (h *Host) pollGitBarAsync() {
 func readGitSnapshot(cwd string) chat.GitSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", cwd, "status", "--porcelain=v2", "--branch")
-	out, err := cmd.Output()
+	st, err := proc.ReadGitStatus(ctx, cwd)
 	if err != nil {
 		return chat.GitSnapshot{}
 	}
-	var snap chat.GitSnapshot
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "# branch.head "):
-			b := strings.TrimSpace(strings.TrimPrefix(line, "# branch.head "))
-			if b != "(detached)" {
-				snap.Branch = b
-			}
-		case strings.HasPrefix(line, "# branch.ab "):
-			fields := strings.Fields(strings.TrimPrefix(line, "# branch.ab "))
-			if len(fields) >= 2 {
-				snap.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[0], "+"))
-				snap.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[1], "-"))
-			}
-		case strings.HasPrefix(line, "1 "), strings.HasPrefix(line, "2 "):
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && len(fields[1]) == 2 {
-				if fields[1][0] != '.' {
-					snap.Staged++
-				}
-				if fields[1][1] != '.' {
-					snap.Modified++
-				}
-			}
-		case strings.HasPrefix(line, "u "):
-			snap.Conflicts++
-		case strings.HasPrefix(line, "? "):
-			snap.Untracked++
-		}
+	return chat.GitSnapshot{
+		Repository: st.Repository,
+		Branch:     st.Branch,
+		Staged:     st.Staged,
+		Modified:   st.Modified,
+		Untracked:  st.Untracked,
+		Conflicts:  st.Conflicts,
+		Ahead:      st.Ahead,
+		Behind:     st.Behind,
 	}
-	if snap.Branch != "" {
-		snap.Repository = filepath.Base(cwd)
-	}
-	return snap
 }
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
 	n := chat.NewNotice(kind, text)
 	h.layout.Document.Add(n)
-	h.layout.Transcript.ScrollToEnd()
+	if h.layout.Transcript.FollowingEnd() {
+		h.layout.Transcript.ScrollToEnd()
+	} else {
+		h.refreshStatus()
+	}
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
@@ -731,8 +759,21 @@ func (h *Host) clearDockedPrompt() {
 		return
 	}
 	h.layout.PromptSlot.Clear()
+	if len(h.pendingPrompts) > 0 {
+		next := h.pendingPrompts[0]
+		h.pendingPrompts = h.pendingPrompts[1:]
+		next()
+		return
+	}
 	h.engine.SetFocus(h.layout.Composer)
 	h.engine.RequestRender()
+}
+
+func (h *Host) dismissDockedPromptIf(comp tui.Component) {
+	if h.layout == nil || h.layout.PromptSlot == nil || h.layout.PromptSlot.Current() != comp {
+		return
+	}
+	h.clearDockedPrompt()
 }
 
 func (h *Host) startSpinnerLoop() {
@@ -806,24 +847,44 @@ func (h *Host) stopSpinnerLoop() {
 }
 
 func (h *Host) refreshTracker() bool {
-	if h.tracker == nil {
+	if h.tracker == nil || h.layout == nil || h.layout.Tracker == nil {
 		return false
 	}
-	todos := h.tracker.List()
-	items := make([]chat.TrackerItem, 0, len(todos))
-	for _, it := range todos {
-		items = append(items, chat.TrackerItem{
-			Label:   it.Subject,
-			Running: it.Status == todo.StatusInProgress,
-			Done:    it.Status == todo.StatusCompleted,
-		})
+	items := h.tracker.List()
+	anyRunning := false
+	for _, it := range items {
+		if it.Status == todo.StatusInProgress && h.executingTrackerItem(it) {
+			anyRunning = true
+			break
+		}
 	}
-	had := h.layout.Tracker.HasItems()
-	h.layout.Tracker.SetItems(items)
-	if len(items) > 0 {
+	had := h.layout.Tracker.Visible()
+	hadHistory := h.layout.Tracker.ComposerHistory()
+	h.layout.Tracker.SetParams(oldchat.TrackerListParams{
+		Items:            items,
+		StreamActive:     h.streaming,
+		CompletionShown:  h.taskCompletionShown,
+		Blockers:         h.tracker.OpenBlockers,
+		Executing:        h.executingTrackerItem,
+		AgentColors:      h.agentColors(),
+		AwaitingApproval: h.awaitingTaskApprovals,
+		WorkerStatus: func(id string) task.TaskInfo {
+			if h.tasks != nil {
+				if worker, ok := h.tasks.Get(id); ok {
+					return worker.GetStatus()
+				}
+			}
+			return task.TaskInfo{}
+		},
+	})
+	history := h.layout.Tracker.ComposerHistory()
+	if h.layout.Wait != nil {
+		h.layout.Wait.SetHistoryHint(history)
+	}
+	if anyRunning {
 		h.layout.Tracker.Tick()
 	}
-	return had || len(items) > 0
+	return had != h.layout.Tracker.Visible() || hadHistory != history || anyRunning
 }
 
 func (h *Host) stopPumps() {

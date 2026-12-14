@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/genai-io/san/internal/app/ask"
@@ -10,6 +11,7 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/tui-go"
 )
 
 func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
@@ -38,7 +40,28 @@ func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
 	}()
 }
 
+func (h *Host) enqueueDockedPrompt(present func()) {
+	if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+		h.pendingPrompts = append(h.pendingPrompts, present)
+		return
+	}
+	present()
+}
+
 func (h *Host) presentApproval(req *runtime.PermGateRequest) {
+	if req == nil || req.Context.Err() != nil {
+		return
+	}
+	h.enqueueDockedPrompt(func() {
+		if req.Context.Err() != nil {
+			h.clearDockedPrompt()
+			return
+		}
+		h.showApprovalNow(req)
+	})
+}
+
+func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 	if req == nil || req.Context.Err() != nil {
 		return
 	}
@@ -62,43 +85,135 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 	}
 	req.MarkAsked(asked)
 
-	prompt := overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
-		h.clearDockedPrompt()
-		if tc, ok := h.activeTools[req.ToolCallID]; ok {
-			tc.SetAwaitingApproval(false)
-		}
-
-		resp := runtime.PermGateResponse{
-			By:    "user",
-			Asked: &asked,
-		}
-		switch choice {
-		case overlay.ApprovalAllowOnce:
-			resp.Allow = true
-			resp.Scope = "once"
-			resp.Reason = "user approved once"
-		case overlay.ApprovalAllowAlways:
-			resp.Allow = true
-			resp.Scope = "session"
-			resp.Reason = "user approved for session"
-			if h.sessionPerms != nil {
-				for _, rule := range view.AllowRules {
-					h.sessionPerms.AllowPattern(rule)
-				}
+	var once sync.Once
+	var prompt tui.Component
+	doneCh := make(chan struct{})
+	prompt = overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+		once.Do(func() {
+			close(doneCh)
+			h.dismissDockedPromptIf(prompt)
+			if tc, ok := h.activeTools[req.ToolCallID]; ok {
+				tc.SetAwaitingApproval(false)
 			}
-		default:
-			resp.Allow = false
-			resp.Scope = "once"
-			resp.Reason = "user rejected"
-		}
-		select {
-		case req.Response <- resp:
-		case <-req.Context.Done():
-		}
-		h.engine.RequestRender()
+
+			resp := runtime.PermGateResponse{
+				By:    "user",
+				Asked: &asked,
+			}
+			switch choice {
+			case overlay.ApprovalAllowOnce:
+				resp.Allow = true
+				resp.Scope = "once"
+				resp.Reason = "user approved once"
+			case overlay.ApprovalAllowAlways:
+				resp.Allow = true
+				resp.Scope = "session"
+				resp.Reason = "user approved for session"
+				if h.sessionPerms != nil {
+					if len(view.AllowRules) > 0 {
+						for _, rule := range view.AllowRules {
+							h.sessionPerms.AllowPattern(rule)
+						}
+					} else if req.ToolName != "" {
+						h.sessionPerms.AllowTool(req.ToolName)
+					}
+				}
+			default:
+				resp.Allow = false
+				resp.Scope = "once"
+				resp.Reason = "user rejected"
+			}
+			select {
+			case req.Response <- resp:
+			case <-req.Context.Done():
+			}
+			h.engine.RequestRender()
+		})
 	})
 
 	h.showDockedPrompt(prompt)
+	go func() {
+		select {
+		case <-doneCh:
+		case <-req.Context.Done():
+			once.Do(func() {
+				h.engine.Update(func() {
+					if tc, ok := h.activeTools[req.ToolCallID]; ok {
+						tc.SetAwaitingApproval(false)
+					}
+					h.dismissDockedPromptIf(prompt)
+				})
+			})
+		}
+	}()
+}
+
+func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *perm.PermissionRequest) (bool, string) {
+	if view == nil {
+		return false, "invalid permission request"
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err().Error()
+	}
+	type result struct {
+		allow  bool
+		reason string
+	}
+	replyCh := make(chan result, 1)
+	var activePrompt tui.Component
+	h.engine.Update(func() {
+		if taskID != "" {
+			h.awaitingTaskApprovals[taskID] = true
+			h.refreshTracker()
+			h.engine.RequestRender()
+		}
+		h.enqueueDockedPrompt(func() {
+			if ctx.Err() != nil {
+				if taskID != "" {
+					delete(h.awaitingTaskApprovals, taskID)
+					h.refreshTracker()
+				}
+				return
+			}
+			var prompt tui.Component
+			prompt = overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+				if taskID != "" {
+					delete(h.awaitingTaskApprovals, taskID)
+					h.refreshTracker()
+				}
+				h.dismissDockedPromptIf(prompt)
+				res := result{reason: "user rejected"}
+				if choice == overlay.ApprovalAllowOnce || choice == overlay.ApprovalAllowAlways {
+					res.allow = true
+					res.reason = "user approved once"
+				}
+				select {
+				case replyCh <- res:
+				default:
+				}
+				h.engine.RequestRender()
+			})
+			activePrompt = prompt
+			h.showDockedPrompt(prompt)
+		})
+	})
+
+	select {
+	case res := <-replyCh:
+		return res.allow, res.reason
+	case <-ctx.Done():
+		h.engine.Update(func() {
+			if taskID != "" {
+				delete(h.awaitingTaskApprovals, taskID)
+				h.refreshTracker()
+			}
+			if activePrompt != nil {
+				h.dismissDockedPromptIf(activePrompt)
+			}
+			h.engine.RequestRender()
+		})
+		return false, ctx.Err().Error()
+	}
 }
 
 func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (*tool.QuestionResponse, error) {
@@ -106,23 +221,35 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 		return nil, nil
 	}
 	replyCh := make(chan *tool.QuestionResponse, 1)
+	var activePrompt tui.Component
 	h.engine.Update(func() {
-		prompt := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
-			h.clearDockedPrompt()
-			select {
-			case replyCh <- resp:
-			default:
+		h.enqueueDockedPrompt(func() {
+			if ctx.Err() != nil {
+				return
 			}
-			h.engine.RequestRender()
+			var prompt tui.Component
+			prompt = overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
+				h.dismissDockedPromptIf(prompt)
+				select {
+				case replyCh <- resp:
+				default:
+				}
+				h.engine.RequestRender()
+			})
+			activePrompt = prompt
+			h.showDockedPrompt(prompt)
 		})
-		h.showDockedPrompt(prompt)
 	})
 
 	select {
 	case resp := <-replyCh:
 		return resp, nil
 	case <-ctx.Done():
-		h.engine.Update(func() { h.clearDockedPrompt() })
+		h.engine.Update(func() {
+			if activePrompt != nil {
+				h.dismissDockedPromptIf(activePrompt)
+			}
+		})
 		return &tool.QuestionResponse{RequestID: req.ID, Cancelled: true}, ctx.Err()
 	}
 }

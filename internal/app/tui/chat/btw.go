@@ -13,8 +13,8 @@ import (
 
 // SideNote renders a /btw side question and its answer cleanly on San's open
 // canvas, matching PR #903's unified block + rail language:
-//   - col-0 timeline marker (widgets.LiveDot breathing while pending, quiet ◇
-//     once settled, error ◇ on failure) anchored on row 0 of the question block
+//   - col-0 timeline marker (widgets.LiveDot breathing while pending, quiet ○
+//     once settled, error ○ on failure) anchored on row 0 of the question block
 //   - full-width subtle SurfaceBg (or errorSurfaceBg) question block with
 //     symmetric 2-col outer margins and 1-col inner padding, holding the quiet
 //     "btw" label, wrapped question lines, and inline · duration/status badge
@@ -206,7 +206,7 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 			if s.pending {
 				rawDot = widgets.LiveDot(s.frame) + " "
 			} else {
-				rawDot = th.Fg(dotClr, "◇ ")
+				rawDot = th.Fg(dotClr, "○ ")
 			}
 			dotPrefix = ansi.Truncate(rawDot, leftMargin, "")
 		}
@@ -252,11 +252,8 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 					bodyLines = append(bodyLines, wrapped...)
 				}
 			} else {
-				mdW := outRoom
-				if mdW > 100 && !strings.Contains(s.answer, "|") && !strings.Contains(s.answer, "```") {
-					mdW = 100
-				}
-				rawRendered, err := s.mdRenderer(mdW).Render(s.answer)
+				// NewMDRenderer subtracts 4 cols internally; add 4 so Markdown wraps to outRoom.
+				rawRendered, err := s.mdRenderer(outRoom + 4).Render(s.answer)
 				if err != nil {
 					rawRendered = s.answer
 				}

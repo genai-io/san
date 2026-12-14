@@ -96,3 +96,62 @@ func TestSettingsCardRightAlignedValuesAndMouseClick(t *testing.T) {
 		t.Fatalf("click on first setting row toggled %q, want %q", toggled, "theme")
 	}
 }
+
+func TestListPanelSteadyHeightAcrossNavigationScrollStatusAndTabs(t *testing.T) {
+	rows := []ListRow{
+		{ID: "s1", Name: "short", Description: "One line.", Tab: 1, Enabled: true},
+		{ID: "s2", Name: "long-desc", Description: strings.Repeat("Detailed description text ", 8), Hint: "[arg]", Tab: 1, Warning: true},
+		{ID: "s3", Name: "no-desc", Description: "", Tab: 1},
+		{ID: "s4", Name: "s4", Description: "Desc 4", Tab: 1, Enabled: true},
+		{ID: "s5", Name: "s5", Description: "Desc 5", Hint: "[x]", Tab: 1, Enabled: true},
+		{ID: "s6", Name: "s6", Description: "Desc 6", Tab: 1, Enabled: true},
+		{ID: "s7", Name: "s7", Description: "Desc 7", Tab: 1, Enabled: true},
+		{ID: "s8", Name: "s8", Description: "Desc 8", Tab: 1, Enabled: true},
+		{ID: "s9", Name: "s9", Description: "Desc 9", Tab: 1, Enabled: true},
+		{ID: "s10", Name: "s10", Description: "Desc 10", Tab: 1, Enabled: true},
+		{ID: "s11", Name: "s11", Description: "Desc 11", Tab: 1, Enabled: true},
+		{ID: "s12", Name: "s12", Description: "Desc 12", Tab: 1, Enabled: true},
+	}
+	panel := NewListPanel(rows, ListPanelOptions{
+		Glyph:          "✦",
+		Title:          "Skills",
+		Tagline:        "● active · ◐ enabled · ○ disabled",
+		Tabs:           []string{"Project", "User"},
+		Searchable:     true,
+		ShowStatusDot:  true,
+		ShowInlineDesc: true,
+	})
+	panel.SetFocused(true)
+
+	ctx := testCtx(102, 28)
+	baseH := len(panel.Render(ctx, 102).Rows)
+
+	// Navigating through every item (0/1/2-line desc, with/without hint, scrolling top/middle/bottom) must never change height.
+	for i := range len(rows) {
+		panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
+		if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+			t.Fatalf("step %d height = %d, want steady %d", i, h, baseH)
+		}
+	}
+
+	// Setting a status message must not change card height.
+	panel.SetStatus("short → active (model & slash)", false)
+	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+		t.Fatalf("height with status = %d, want steady %d", h, baseH)
+	}
+
+	// Switching to empty Project tab must not change card height.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+		t.Fatalf("height on empty tab = %d, want steady %d", h, baseH)
+	}
+
+	// Switching back and filtering to zero matches must not change card height.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for _, r := range "nomatchxyz" {
+		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+		t.Fatalf("height with zero filter matches = %d, want steady %d", h, baseH)
+	}
+}
