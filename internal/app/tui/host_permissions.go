@@ -220,6 +220,9 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 	if req == nil {
 		return nil, nil
 	}
+	if resp, ok := h.tryAutopilotAnswerQuestion(ctx, req); ok {
+		return resp, nil
+	}
 	replyCh := make(chan *tool.QuestionResponse, 1)
 	var activePrompt tui.Component
 	h.engine.Update(func() {
@@ -251,5 +254,47 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 			}
 		})
 		return &tool.QuestionResponse{RequestID: req.ID, Cancelled: true}, ctx.Err()
+	}
+}
+
+func (h *Host) requestSecret(ctx context.Context, promptText string) (string, bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	type secretRes struct {
+		value string
+		ok    bool
+	}
+	replyCh := make(chan secretRes, 1)
+	var activePrompt tui.Component
+	h.engine.Update(func() {
+		h.enqueueDockedPrompt(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			var prompt tui.Component
+			prompt = overlay.NewSecretPrompt(promptText, func(val string, ok bool) {
+				h.dismissDockedPromptIf(prompt)
+				select {
+				case replyCh <- secretRes{value: val, ok: ok}:
+				default:
+				}
+				h.engine.RequestRender()
+			})
+			activePrompt = prompt
+			h.showDockedPrompt(prompt)
+		})
+	})
+
+	select {
+	case res := <-replyCh:
+		return res.value, res.ok
+	case <-ctx.Done():
+		h.engine.Update(func() {
+			if activePrompt != nil {
+				h.dismissDockedPromptIf(activePrompt)
+			}
+		})
+		return "", false
 	}
 }

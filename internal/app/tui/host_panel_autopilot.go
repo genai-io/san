@@ -46,16 +46,19 @@ func (h *Host) openAutopilotPanel() {
 func (h *Host) applyAutopilotConfig(cfg setting.AutoPilotSettings) {
 	live := h.autoPilot
 	next := cfg.Clone()
-	if cfg.MissionState == "" || strings.TrimSpace(next.Mission) != strings.TrimSpace(live.Mission) {
+	next.MissionState = live.MissionState
+	if strings.TrimSpace(next.Mission) != strings.TrimSpace(live.Mission) {
 		next.MissionState = ""
-	} else {
-		next.MissionState = live.MissionState
+		h.autopilotContinuations = 0
+		h.beforeGoal = nil
 	}
 	h.autoPilot = next
+	h.rebuildAutopilotJudge()
 	_ = setting.UpdateAutoPilotAt(autopilotWithoutSessionFields(next), setting.ScopeUser)
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	h.refreshStatus()
 }
 
 func autopilotWithoutSessionFields(cfg setting.AutoPilotSettings) setting.AutoPilotSettings {

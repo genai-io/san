@@ -25,6 +25,18 @@ type StatusSnapshot struct {
 	Cost              llm.CostTotal
 	ShowBar           bool
 	SubscriptionUsage string // account limits (Copilot / ChatGPT); drops first on narrow screens
+
+	// Autopilot live telemetry rendered alongside the mode badge.
+	AutopilotThinking bool
+	JudgeApprovals    int64
+	JudgeEscalations  int64
+
+	// Group live telemetry rendered on the left after the mode badge.
+	Group         string
+	GroupSelf     string
+	GroupHold     bool
+	GroupWaiting  int
+	GroupApproval []string
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -52,14 +64,21 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		snap := s.snap
 
-		// Left side: mode indicator (+ transient shift+tab hint).
-		modeLabel, modeHint := formatOperationMode(snap.OperationMode, th)
+		// Left side: mode indicator (+ autopilot telemetry, group state, or transient shift+tab hint).
+		modeLabel, modeHint := formatOperationMode(snap, th)
 		left := modeLabel
 		switch {
 		case snap.ModeHint && modeLabel == "":
 			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 		case snap.ModeHint:
 			left += modeHint
+		}
+		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
+			if left == "" {
+				left = "  " + groupLabel
+			} else {
+				left += th.Fg(th.Dim, "  ") + groupLabel
+			}
 		}
 
 		// Match original San: leave the terminal's final column untouched so
@@ -201,18 +220,53 @@ func fitStatusSegments(segs []statusSegment, maxWidth, sepW int) []string {
 	return out
 }
 
-func formatOperationMode(mode setting.OperationMode, th *theme.Theme) (label, hint string) {
+func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint string) {
 	hint = th.Fg(th.Muted, " (shift+tab to cycle)")
-	switch mode {
+	switch snap.OperationMode {
 	case setting.ModeAutoAccept:
 		return "  " + th.Fg(th.Success, "⏵⏵ accept edits"), hint
 	case setting.ModeAutoPilot:
-		return "  " + th.Fg(th.Warning, "⏵⏵ autopilot"), hint
+		lbl := "  " + th.Fg(th.Warning, "⏵⏵ autopilot")
+		var details []string
+		if snap.AutopilotThinking {
+			details = append(details, th.Fg(th.Focus, "thinking…"))
+		}
+		if snap.JudgeApprovals > 0 {
+			details = append(details, th.Fg(th.Dim, fmt.Sprintf("%d approved", snap.JudgeApprovals)))
+		}
+		if snap.JudgeEscalations > 0 {
+			details = append(details, th.Fg(th.Warning, fmt.Sprintf("%d escalated", snap.JudgeEscalations)))
+		}
+		if len(details) > 0 {
+			lbl += th.Fg(th.Dim, " · ") + strings.Join(details, th.Fg(th.Dim, " · "))
+		}
+		return lbl, hint
 	case setting.ModeBypassPermissions:
 		return "  " + th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
 	default:
 		return "", ""
 	}
+}
+
+func formatGroupStatus(snap StatusSnapshot, th *theme.Theme) string {
+	if snap.Group == "" {
+		return ""
+	}
+	name := snap.Group
+	if snap.GroupSelf != "" {
+		name += "/" + snap.GroupSelf
+	}
+	parts := []string{th.Fg(th.Accent, "◆ ") + th.Fg(th.Text, name)}
+	if snap.GroupHold {
+		parts = append(parts, th.Fg(th.Warning, "hold"))
+	}
+	if snap.GroupWaiting > 0 {
+		parts = append(parts, th.Fg(th.Focus, fmt.Sprintf("%d waiting", snap.GroupWaiting)))
+	}
+	if len(snap.GroupApproval) > 0 {
+		parts = append(parts, th.Fg(th.Warning, "@"+strings.Join(snap.GroupApproval, ", @")+" needs approval"))
+	}
+	return strings.Join(parts, th.Fg(th.Dim, " · "))
 }
 
 func formatContextRatio(used, limit int) string {

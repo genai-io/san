@@ -49,6 +49,11 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	h.cancelAutopilot()
+	h.cancelMemoryUpdate()
+	h.teardownAutoSkill()
+	h.retireFlowMain()
+	h.clearPromptSuggestion()
 	h.session = sess
 	if h.reminders != nil {
 		h.reminders.ResetConversation()
@@ -58,6 +63,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		h.engine.ClearImages()
 	}
 	h.rebuildTranscriptFromSession()
+	h.restoreSessionMetadata()
 	h.bindSessionLifecycle()
 	return nil
 }
@@ -79,6 +85,21 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
+	h.cancelAutopilot()
+	h.cancelMemoryUpdate()
+	h.teardownAutoSkill()
+	h.retireFlowMain()
+	h.clearPromptSuggestion()
+	h.releaseGroupOnSwitch()
+	h.clearPendingImages()
+	h.beforeGoal = nil
+	h.autopilotContinuations = 0
+	h.autopilotRecoveries = 0
+	h.autopilotOfferDismissed = false
+	h.autoPilot.Mission = ""
+	h.autoPilot.MissionState = ""
+	h.rebuildAutopilotJudge()
+	h.refreshMissionOffer()
 	if h.reminders != nil {
 		h.reminders.ResetConversation()
 	}

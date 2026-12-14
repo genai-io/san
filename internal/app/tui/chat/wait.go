@@ -24,6 +24,7 @@ type WaitIndicator struct {
 	frame             int
 	now               func() time.Time
 	historyHint       string
+	updateNotice      string
 	visibilityContext func(term.Size) (trackerVisible, queueVisible bool)
 }
 
@@ -52,6 +53,16 @@ func (w *WaitIndicator) SetHistoryHint(hint string) {
 	w.Invalidate()
 }
 
+// SetUpdateNotice sets the right-aligned installed update banner shown on the
+// footer status row (e.g. "v1.2.3 installed · Restart to update").
+func (w *WaitIndicator) SetUpdateNotice(notice string) {
+	if w.updateNotice == notice {
+		return
+	}
+	w.updateNotice = notice
+	w.Invalidate()
+}
+
 // SetVisibilityContext wires layout predicates so Render knows whether the
 // left wait status is currently suppressed while still rendering right-aligned hints.
 func (w *WaitIndicator) SetVisibilityContext(fn func(term.Size) (trackerVisible, queueVisible bool)) {
@@ -64,7 +75,7 @@ func (w *WaitIndicator) Visible(trackerVisible, queueVisible bool) bool {
 	if w.waitVisible(trackerVisible, queueVisible) {
 		return true
 	}
-	return !trackerVisible && w.historyHint != ""
+	return (!trackerVisible && w.historyHint != "") || w.updateNotice != ""
 }
 
 // waitVisible applies tuilegacy's foreground wait priority rules:
@@ -144,8 +155,9 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
 		}
 		showWait := w.waitVisible(trackerVis, queueVis)
-		showHint := !trackerVis && w.historyHint != ""
-		if !showWait && !showHint {
+		showHistory := !trackerVis && w.historyHint != ""
+		showUpdate := w.updateNotice != ""
+		if !showWait && !showHistory && !showUpdate {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
@@ -174,7 +186,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 			row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
 			left = ansi.Truncate(row, avail, "…")
 		}
-		if !showHint {
+		if !showHistory && !showUpdate {
 			return []string{left}
 		}
 
@@ -183,15 +195,25 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if left != "" {
 			hintBudget -= 3 // footerStatusGap matching tuilegacy
 		}
-		hint := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget)
-		if hint == "" {
+		var rightParts []string
+		if showHistory {
+			if h := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget); h != "" {
+				rightParts = append(rightParts, h)
+				hintBudget -= ansi.Width(h) + 3
+			}
+		}
+		if showUpdate && hintBudget >= ansi.Width(w.updateNotice) {
+			rightParts = append(rightParts, th.Fg(th.Success, w.updateNotice))
+		}
+		right := strings.Join(rightParts, "   ")
+		if right == "" {
 			if left == "" {
 				return []string{}
 			}
 			return []string{left}
 		}
-		pad := max(0, avail-leftW-ansi.Width(hint))
-		return []string{left + strings.Repeat(" ", pad) + hint}
+		pad := max(0, avail-leftW-ansi.Width(right))
+		return []string{left + strings.Repeat(" ", pad) + right}
 	})
 }
 

@@ -51,18 +51,18 @@ func (h *Host) updateSlashSuggestions(text string) {
 			}
 		}
 	} else if strings.HasPrefix(prefix, "group ") {
-		frag := strings.TrimPrefix(prefix, "group ")
-		for _, sub := range []chat.CommandSuggestion{
-			{Name: "/group join", Description: "Join or create a group"},
-			{Name: "/group members", Description: "List members in your group"},
-			{Name: "/group list", Description: "List every group"},
-			{Name: "/group leave", Description: "Leave your current group"},
-			{Name: "/group hold", Description: "Hold incoming messages (on|off)"},
-			{Name: "/group kick", Description: "Remove a member from the group"},
-			{Name: "/group disband", Description: "Disband a group"},
-		} {
-			leaf := strings.TrimPrefix(sub.Name, "/group ")
-			if !seen[sub.Name] && strings.HasPrefix(leaf, frag) {
+		rawArgs := text[len("/group "):]
+		for _, sub := range groupSuggestionsForHost(rawArgs) {
+			if !seen[sub.Name] {
+				seen[sub.Name] = true
+				matches = append(matches, sub)
+			}
+		}
+	} else if strings.HasPrefix(prefix, "flow ") {
+		rawArgs := text[len("/flow "):]
+		for _, sub := range h.flowSuggestionsForHost(rawArgs) {
+			if !seen[sub.Name] {
+				seen[sub.Name] = true
 				matches = append(matches, sub)
 			}
 		}
@@ -390,6 +390,12 @@ func (h *Host) forkCurrentSession() {
 		_ = h.runtime.Stop(context.Background())
 	}
 	_ = h.session.Close()
+	h.releaseGroupOnSwitch()
+	h.retireFlowMain()
+	h.cancelAutopilot()
+	h.cancelMemoryUpdate()
+	h.teardownAutoSkill()
+	h.clearPromptSuggestion()
 	h.session = forked
 	h.bindSessionLifecycle()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))

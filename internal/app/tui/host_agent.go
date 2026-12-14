@@ -336,6 +336,7 @@ func (h *Host) reconfigureAgentTool() {
 	}
 
 	adapter := subagent.NewExecutorAdapter(executor)
+	h.configureFlowScheduler(adapter)
 	type executorSetter interface{ SetExecutor(tool.AgentExecutor) }
 	if h.tools != nil {
 		for _, name := range []string{tool.ToolAgent, tool.ToolSendMessage} {
@@ -521,6 +522,38 @@ func (h *Host) wireTaskLifecycle() {
 			if msg, ok := hostTaskCompletionMessage(info); ok {
 				if info.OwnerAgentID != "" {
 					mail.SendCompletion(msg)
+				} else if info.Scheduler {
+					if h.engine != nil {
+						h.engine.Update(func() {
+							if h.session != nil && (info.ParentSessionID == "" || info.ParentSessionID == h.session.ID()) {
+								h.markTaskCompletionShown(info.ID, info.Attempt)
+								h.refreshTracker()
+								label := hostTaskSubject(info)
+								if label == "" {
+									label = "Flow"
+								}
+								kind := chat.NoticeSuccess
+								if info.Status == task.StatusFailed {
+									kind = chat.NoticeError
+								} else if info.Status == task.StatusStopped || info.Status == task.StatusKilled {
+									kind = chat.NoticeWarning
+								}
+								body := strings.TrimSpace(info.Output)
+								if info.Error != "" {
+									if body != "" {
+										body += "\n" + info.Error
+									} else {
+										body = info.Error
+									}
+								}
+								if body != "" {
+									h.addNotice(kind, fmt.Sprintf("Flow · %s (%s)\n%s", label, info.Status, body))
+								} else {
+									h.addNotice(kind, fmt.Sprintf("Flow · %s (%s)", label, info.Status))
+								}
+							}
+						})
+					}
 				} else {
 					mail.Send(msg)
 				}
