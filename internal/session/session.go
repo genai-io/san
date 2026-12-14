@@ -137,12 +137,12 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 			e.Time = now
 		}
 		switch e.Type {
-		case EventBranchUpdate:
+		case EventBranchSwitch:
 			e.Parent = 0
 			switch p := e.Payload.(type) {
-			case BranchUpdatePayload:
+			case BranchSwitchPayload:
 				curHead = p.Head
-			case *BranchUpdatePayload:
+			case *BranchSwitchPayload:
 				if p != nil {
 					curHead = p.Head
 				}

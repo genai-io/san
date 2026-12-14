@@ -10,27 +10,27 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// BranchCompactPrefix marks a user message carrying an abandoned branch summary.
-const BranchCompactPrefix = "Branch exploration summary:\n"
+// BranchSummaryPrefix marks a user message carrying an abandoned branch summary.
+const BranchSummaryPrefix = "Branch exploration summary:\n"
 
-// BranchCompactInput holds the token-budgeted messages and cumulative file
+// BranchSummaryInput holds the token-budgeted messages and cumulative file
 // footprint collected from an abandoned branch before summarization.
-type BranchCompactInput struct {
+type BranchSummaryInput struct {
 	Messages      []Message
 	ReadFiles     []string
 	ModifiedFiles []string
 	Tokens        int
 }
 
-// PrepareBranchCompact performs a two-pass collection over abandoned branch
+// PrepareBranchSummary performs a two-pass collection over abandoned branch
 // messages:
 //  1. Scans ALL messages to extract cumulative read/modified file operations
-//     (merged with prevRead/prevModified from nested branch compactions) so
+//     (merged with prevRead/prevModified from nested branch summaries) so
 //     file tracking is preserved even if older messages exceed tokenBudget.
 //  2. Walks newest-to-oldest within tokenBudget, skipping raw toolResult
 //     bodies (intent is carried by assistant tool calls) and keeping prior
 //     summary messages with priority.
-func PrepareBranchCompact(msgs []Message, prevRead, prevModified []string, tokenBudget int) BranchCompactInput {
+func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, tokenBudget int) BranchSummaryInput {
 	readSet := map[string]bool{}
 	modSet := map[string]bool{}
 	for _, f := range prevRead {
@@ -64,7 +64,7 @@ func PrepareBranchCompact(msgs []Message, prevRead, prevModified []string, token
 		tokens := (&ai.Request{Messages: []Message{m}}).EstimateTokens()
 		if tokenBudget > 0 && totalTokens+tokens > tokenBudget {
 			text := strings.TrimSpace(m.Text())
-			if IsCompactSummary(text) || IsBranchCompact(text) {
+			if IsCompactSummary(text) || IsBranchSummary(text) {
 				if totalTokens < tokenBudget*9/10 {
 					selected = append(selected, m)
 					totalTokens += tokens
@@ -77,7 +77,7 @@ func PrepareBranchCompact(msgs []Message, prevRead, prevModified []string, token
 	}
 	slices.Reverse(selected)
 
-	return BranchCompactInput{
+	return BranchSummaryInput{
 		Messages:      selected,
 		ReadFiles:     sortedKeys(readSet),
 		ModifiedFiles: sortedKeys(modSet),
@@ -122,9 +122,9 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// BranchCompactPrompt guides the model to produce a concise, structured
+// BranchSummaryPrompt guides the model to produce a concise, structured
 // summary of an abandoned branch before switching to another tree node.
-const BranchCompactPrompt = `Summarize the abandoned conversation branch so work can continue from another point in the session tree without losing key findings.
+const BranchSummaryPrompt = `Summarize the abandoned conversation branch so work can continue from another point in the session tree without losing key findings.
 
 Use this exact structure:
 
@@ -141,8 +141,8 @@ Use this exact structure:
 ## Next Steps
 - [Recommended next actions if relevant]`
 
-// BuildBranchCompactText formats selected branch messages for summarization.
-func BuildBranchCompactText(input BranchCompactInput, focus string) string {
+// BuildBranchSummaryText formats selected branch messages for summarization.
+func BuildBranchSummaryText(input BranchSummaryInput, focus string) string {
 	text := BuildCompactionText(input.Messages)
 	if focus != "" {
 		text += fmt.Sprintf("\n\n**Important**: Focus the summary on: %s", focus)
@@ -150,10 +150,10 @@ func BuildBranchCompactText(input BranchCompactInput, focus string) string {
 	return text
 }
 
-// FormatBranchCompact wraps a branch summary and appends tracked file lists.
-func FormatBranchCompact(summary string, readFiles, modifiedFiles []string) string {
+// FormatBranchSummary wraps a branch summary and appends tracked file lists.
+func FormatBranchSummary(summary string, readFiles, modifiedFiles []string) string {
 	var b strings.Builder
-	b.WriteString(BranchCompactPrefix)
+	b.WriteString(BranchSummaryPrefix)
 	b.WriteString(strings.TrimSpace(summary))
 	if len(readFiles) > 0 {
 		b.WriteString("\n\n<read-files>\n")
@@ -168,7 +168,7 @@ func FormatBranchCompact(summary string, readFiles, modifiedFiles []string) stri
 	return b.String()
 }
 
-// IsBranchCompact reports whether content came from FormatBranchCompact.
-func IsBranchCompact(content string) bool {
-	return strings.HasPrefix(content, BranchCompactPrefix)
+// IsBranchSummary reports whether content came from FormatBranchSummary.
+func IsBranchSummary(content string) bool {
+	return strings.HasPrefix(content, BranchSummaryPrefix)
 }

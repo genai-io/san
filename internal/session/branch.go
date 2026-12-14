@@ -33,7 +33,7 @@ func (s *Session) ProjectAt(seq uint64) (Projection, error) {
 }
 
 // SwitchBranch moves the active branch head to target without creating a tree
-// node. Persists a session-wide branch.update meta event so resuming restores
+// node. Persists a session-wide branch.switch meta event so resuming restores
 // the selected branch even before another turn is sent.
 func (s *Session) SwitchBranch(ctx context.Context, head uint64) error {
 	return s.write(ctx, func(p *Projection) ([]Event, error) {
@@ -44,16 +44,16 @@ func (s *Session) SwitchBranch(ctx context.Context, head uint64) error {
 			return nil, nil
 		}
 		return []Event{{
-			Type:    EventBranchUpdate,
-			Payload: BranchUpdatePayload{Head: head},
+			Type:    EventBranchSwitch,
+			Payload: BranchSwitchPayload{Head: head},
 		}}, nil
 	})
 }
 
-// CompactBranch switches to target by appending a branch.compact summary of
+// SummarizeBranch switches to target by appending a branch.summarize summary of
 // the abandoned branch rooted at from. The summary joins the new branch's
 // active context and advances Head to the new summary node.
-func (s *Session) CompactBranch(ctx context.Context, target, from uint64, summary ai.Message, src *EventRef, details *CompactDetails) error {
+func (s *Session) SummarizeBranch(ctx context.Context, target, from uint64, summary ai.Message, src *EventRef, details *CompactDetails) error {
 	return s.write(ctx, func(p *Projection) ([]Event, error) {
 		if target == 0 || !p.isTreeEvent(target) {
 			return nil, fmt.Errorf("branch target %d is not a tree node", target)
@@ -63,20 +63,20 @@ func (s *Session) CompactBranch(ctx context.Context, target, from uint64, summar
 		}
 		return []Event{{
 			Parent:  target,
-			Type:    EventBranchCompact,
+			Type:    EventBranchSummarize,
 			Source:  src,
-			Payload: BranchCompactPayload{From: from, Summary: summary, Details: details},
+			Payload: BranchSummarizePayload{From: from, Summary: summary, Details: details},
 		}}, nil
 	})
 }
 
-// UpdateContext appends a branch-local context.update patching the model-visible
+// EditContext appends a branch-local context.edit modifying the model-visible
 // content of an earlier message on the active path (SetField replaces content
 // blocks; ClearField omits the message from ActiveMessages). Raw history, UI
 // display and usage accounting stay untouched.
-func (s *Session) UpdateContext(ctx context.Context, update ContextUpdatePayload) error {
+func (s *Session) EditContext(ctx context.Context, edit ContextEditPayload) error {
 	return s.Append(ctx, Event{
-		Type:    EventContextUpdate,
-		Payload: update,
+		Type:    EventContextEdit,
+		Payload: edit,
 	})
 }

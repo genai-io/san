@@ -38,11 +38,11 @@ type treePanel struct {
 	statusMsg string
 }
 
-type branchCompactedMsg struct {
+type branchSummarizedMsg struct {
 	owner      *session.Session
 	target     uint64
 	editorText string
-	result     agentruntime.CompactBranchResult
+	result     agentruntime.SummarizeBranchResult
 	err        error
 }
 
@@ -351,7 +351,7 @@ func keepInTreeView(n *session.Node, head uint64, visibleKids int) bool {
 		m := p.Messages[0]
 		// Skip pure tool-result envelopes to keep the tree scannable.
 		return !(m.Role == ai.RoleUser && len(m.ToolResults()) > 0)
-	case *session.ContextCompactPayload, *session.BranchCompactPayload, *session.ContextUpdatePayload:
+	case *session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
 		return true
 	default:
 		return false
@@ -384,9 +384,9 @@ func describeTreeNode(e session.Event) (kind, preview string) {
 		}
 	case *session.ContextCompactPayload:
 		return "compact", fmt.Sprintf("through #%d", p.Through)
-	case *session.BranchCompactPayload:
+	case *session.BranchSummarizePayload:
 		return "branch", fmt.Sprintf("summary of #%d", p.From)
-	case *session.ContextUpdatePayload:
+	case *session.ContextEditPayload:
 		if p.Content.Value == nil {
 			return "edit", fmt.Sprintf("omitted #%d", p.Target)
 		}
@@ -467,7 +467,7 @@ func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
 		return nil
 	}
 	if summarize && len(tree.Abandoned(fromHead, target.Head)) > 0 && m.env.LLMProvider != nil {
-		req := agentruntime.CompactBranchRequest{
+		req := agentruntime.SummarizeBranchRequest{
 			Ctx:    context.Background(),
 			Owner:  opened,
 			Client: m.buildLLMClient(),
@@ -477,7 +477,7 @@ func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
 		m.conv.AddNotice("Summarizing abandoned branch…")
 		return func() tea.Msg {
 			res, err := req.Run()
-			return branchCompactedMsg{owner: opened, target: target.Head, editorText: target.EditorText, result: res, err: err}
+			return branchSummarizedMsg{owner: opened, target: target.Head, editorText: target.EditorText, result: res, err: err}
 		}
 	}
 	if err := opened.SwitchBranch(context.Background(), target.Head); err != nil {
@@ -487,7 +487,7 @@ func (m *model) switchToTreeNode(seq uint64, summarize bool) tea.Cmd {
 	return m.applyBranchProjection(opened.Snapshot(), target.EditorText)
 }
 
-func (m *model) handleBranchCompacted(msg branchCompactedMsg) tea.Cmd {
+func (m *model) handleBranchSummarized(msg branchSummarizedMsg) tea.Cmd {
 	if m.features.Session != msg.owner {
 		return nil
 	}

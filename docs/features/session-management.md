@@ -51,7 +51,7 @@ Each committed event is identified by its monotonic physical append position
   at `events[seq-1]`, and order sibling branches deterministically by `seq`.
 - **Session-wide meta events (`parent == 0, seq > 1`)**: never become tree
   parents and never pollute parent chains:
-  - `branch.update { head }`: persists the active branch head so switching
+  - `branch.switch { head }`: persists the active branch head so switching
     branches survives restarts even before sending another message.
   - Detached `inference.finish`: closes a background inference started on
     another branch after switching away, recording total usage without moving
@@ -62,11 +62,11 @@ Each committed event is identified by its monotonic physical append position
                                │
                      [2: message.append u1]  ◄── attrs.labels[2] = "baseline"
                       ╱                   ╲
-  (Branch A) [3: session.update]     [6: branch.compact from=4]  ◄── (Branch B)
+  (Branch A) [3: session.update]     [6: branch.summarize from=4]  ◄── (Branch B)
                  │                        │
         [4: message.append u-a]      [7: message.append u-b]
                  │                        │
-        [5: inference.start]         [8: context.update target=7 clear] ◄── head
+        [5: inference.start]         [8: context.edit target=7 clear] ◄── head
 
   --- Session-wide meta event (parent=0, outside tree parent chains) ---
   [9: inference.finish source={seq:5} parent=0]   (closes Branch A call, head stays 8)
@@ -76,19 +76,17 @@ Each committed event is identified by its monotonic physical append position
 
 ## Vocabulary and the 16 Event Types
 
-Every event type follows San's closed `<object>.<action>` vocabulary using only
-the 8 canonical actions (`create`, `update`, `append`, `compact`, `start`,
-`finish`, `decide`, `add`):
+Every event type uses a clear, self-explanatory `<object>.<action>` name:
 
 | Group | Event | Scope | Payload | Projection effect |
 | --- | --- | --- | --- | --- |
 | Identity & branches | `session.create` | Root (`parent=0`) | `project, workspace, initial_cwd, agent_id, config?, parent?, fork?` | Immutable identity and provenance at `seq 1`. |
 | | `session.update` | Tree | `config?`, `state?` (`PatchField` patches) | Branch-scoped overrides and state. |
-| | `branch.update` | Meta (`parent=0`) | `head: uint64` | Persists active branch head and re-projects `1 -> ... -> head`. |
-| | `branch.compact` | Tree (`parent=target`) | `from: uint64, summary: ai.Message, details?: *CompactDetails` | Summarizes abandoned branch `(LCA .. from]` onto `target`. |
+| | `branch.switch` | Meta (`parent=0`) | `head: uint64` | Persists active branch head and re-projects `1 -> ... -> head`. |
+| | `branch.summarize` | Tree (`parent=target`) | `from: uint64, summary: ai.Message, details?: *CompactDetails` | Summarizes abandoned branch `(LCA .. from]` onto `target`. |
 | Conversation & context | `message.append` | Tree | `messages: []ai.Message, accepted?: bool` | Appends native SDK messages (signatures, reasoning, images, tool IDs). |
 | | `context.compact` | Tree | `summary: ai.Message, through: uint64, tokens_before?, details?` | Replaces active context with `[summary]` + messages with `seq > through` + pending queued tail; full history stays intact. |
-| | `context.update` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | Branch-local non-destructive edit: `ClearField` omits from `ActiveMessages`, `SetField` replaces content blocks; raw history and billing stay intact. |
+| | `context.edit` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | Branch-local non-destructive edit: `ClearField` omits from `ActiveMessages`, `SetField` replaces content blocks; raw history and billing stay intact. |
 | Model calls | `inference.start` | Tree | `purpose, turn_id?, request, input (conversation\|standalone), instructions_digest?, toolset_digest?` | Opens a model call; conversation calls rebuild from `Parent(seq)`, standalone calls reference `blobs/`. |
 | | `inference.finish` | Tree or Meta (`parent=0`) | `outcome, stop_reason?, usage?, duration_ms?, error?, reason?, output?` | Closes `source` start and adds `usage` to session-wide `TotalUsage`. |
 | Tools & gates | `permission.decide` | Tree | `call_id, decision (allow\|deny\|cancelled), by, scope?, reason?, asked?` | Gate verdict before execution; session grants never restore on resume. |
@@ -119,9 +117,9 @@ For any tree node `S`, `ProjectAt(S)` walks only the ancestor chain
   │ 1. Fold branch state & catalogues (Config/State/System/Tools)│
   │ 2. Apply latest context.compact on the path:                 │
   │      [summary] + kept messages (seq > through) + pending tail│
-  │      (earlier compaction summaries superseded; branch.compact│
-  │       summaries after through stay active)                   │
-  │ 3. Apply branch-local context.update patches (model only):   │
+  │      (earlier compaction summaries superseded; branch.summarize│
+  │       summaries after through stay active)                     │
+  │ 3. Apply branch-local context.edit patches (model only):       │
   │      ClearField -> omit; SetField -> replace content blocks  │
   │ 4. Raw history (Messages / ChatRows): keeps all original msgs│
   └──────────────────────────────────────────────────────────────┘
@@ -137,7 +135,7 @@ To reconstruct any historical `inference.start` at `seq = S`:
 
 ## Key Flows
 
-### 1. Tree Navigation and `branch.compact`
+### 1. Tree Navigation and `branch.summarize`
 
 `Tree.ResolveTarget(seq)` maps a selected node to a `BranchTarget`:
 - Selecting a **user message `U`** moves `Head` to `Parent(U)` and populates
@@ -145,19 +143,19 @@ To reconstruct any historical `inference.start` at `seq = S`:
 - Selecting an **assistant reply, compaction or other node `N`** moves `Head`
   to `N` with an empty editor.
 
-When summarizing an abandoned branch, `runtime.CompactBranchRequest` computes
+When summarizing an abandoned branch, `runtime.SummarizeBranchRequest` computes
 `Abandoned(from, target) = (CommonAncestor(from, target) .. from]`, runs a
-two-pass `core.PrepareBranchCompact` (Pass 1 accumulates `ReadFiles` and
+two-pass `core.PrepareBranchSummary` (Pass 1 accumulates `ReadFiles` and
 `ModifiedFiles` across the entire abandoned span; Pass 2 collects messages
 newest-to-oldest within token budget skipping verbose tool results), generates
-an uncached summary (`PurposeBranchCompaction`) and commits `branch.compact`
+an uncached summary (`PurposeBranchSummary`) and commits `branch.summarize`
 atomically with `inference.finish`:
 
 ```text
   Branch A (abandoned): [2: u1] ──▶ [3: a1 (Read auth.go, Edit token.go)] ──▶ [4: u2] (from=4)
                            │
                            ▼  LCA = 2, target = 2
-  Branch B (new):       [2: u1] ──▶ [5: branch.compact from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
+  Branch B (new):       [2: u1] ──▶ [5: branch.summarize from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
 ```
 
 ### 2. Compaction (Keep-Recent + Split-Turn) and Overflow Recovery
@@ -167,7 +165,7 @@ atomically with `inference.finish`:
   exchanges; `core.SplitTurnCompaction` falls back to a valid assistant
   boundary inside an oversized single turn (`CompactDetails.SplitTurn = true`).
 - Failed or truncated attempts stay durable for billing and inspection while
-  `context.update` (`ClearField`) hides them from active model context on the
+  `context.edit` (`ClearField`) hides them from active model context on the
   current branch before retrying or compacting.
 
 ### 3. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
@@ -178,7 +176,7 @@ atomically with `inference.finish`:
       │                                    │                                    │
   [2: u1]                              [2: u1]                              [2: u1]
     ╱   ╲                                  │                                  ╱   ╲
-  [3:A] [4:branch.compact from=3]      [3: branch.compact from=2]           [3:A] [4:branch.compact]
+  [3:A] [4:branch.summarize from=3]    [3: branch.summarize from=2]         [3:A] [4:branch.summarize]
            │                               │                                         │
         [5: u-b] ◄── head              [4: u-b] (renumbered 1..4,           [5: u-b]
                                         referenced blobs & remapped labels)
@@ -186,7 +184,7 @@ atomically with `inference.finish`:
 
 - **Default (`FullTree: false`)**: extracts only `1 -> ... -> target`,
   renumbers `seq 1..K`, remaps local `Source`, `Through`, `Target` and
-  `Attrs.Labels`, anchors out-of-path `BranchCompact.From` to the path's LCA,
+  `Attrs.Labels`, anchors out-of-path `BranchSummarize.From` to the path's LCA,
   copies only referenced blobs, and detaches source group hints and unfinished
   background workers.
 - **`FullTree: true`**: clones the entire tree prefix unchanged with all
@@ -202,10 +200,10 @@ atomically with `inference.finish`:
 {"seq":1,"type":"session.create","v":1,"time":1760000000000,"payload":{"project":"p1","workspace":"/repo","initial_cwd":"/repo","agent_id":"main"}}
 {"seq":2,"parent":1,"type":"message.append","v":1,"time":1760000001000,"payload":{"messages":[{"id":"u1","role":"user","content":[{"type":"text","text":"Fix login timeout"}]}]}}
 {"seq":3,"parent":2,"type":"message.append","v":1,"time":1760000002000,"payload":{"messages":[{"id":"u-a","role":"user","content":[{"type":"text","text":"Try approach A"}]}]}}
-{"seq":4,"parent":2,"type":"branch.compact","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
+{"seq":4,"parent":2,"type":"branch.summarize","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
 {"seq":5,"parent":4,"type":"message.append","v":1,"time":1760000004000,"payload":{"messages":[{"id":"u-b","role":"user","content":[{"type":"text","text":"Try approach B with context deadline"}]}]}}
-{"seq":6,"parent":5,"type":"context.update","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
-{"seq":7,"type":"branch.update","v":1,"time":1760000006000,"payload":{"head":4}}
+{"seq":6,"parent":5,"type":"context.edit","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
+{"seq":7,"type":"branch.switch","v":1,"time":1760000006000,"payload":{"head":4}}
 ```
 
 ### Go API
@@ -222,10 +220,10 @@ _ = s.SwitchBranch(ctx, 2)
 
 // Summarize an abandoned branch onto seq 2
 summary := ai.Message{ID: "bsum-1", Role: ai.RoleUser, Content: ai.TextContent("...")}
-_ = s.CompactBranch(ctx, 2, oldHead, summary, nil, &session.CompactDetails{ReadFiles: []string{"auth.go"}})
+_ = s.SummarizeBranch(ctx, 2, oldHead, summary, nil, &session.CompactDetails{ReadFiles: []string{"auth.go"}})
 
 // Hide a message from model context on this branch only
-_ = s.UpdateContext(ctx, session.ContextUpdatePayload{
+_ = s.EditContext(ctx, session.ContextEditPayload{
 	Target:    5,
 	MessageID: "u-b",
 	Content:   session.ClearField[ai.Content](),

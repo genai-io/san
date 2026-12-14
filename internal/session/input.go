@@ -55,7 +55,7 @@ func (p *Projection) consumedMessages() []ai.Message {
 			continue
 		}
 		msg := cloneMessage(p.message(id))
-		if upd, ok := p.data.ContextUpdates[id]; ok {
+		if upd, ok := p.data.ContextEdits[id]; ok {
 			if upd.Content.Value == nil {
 				continue
 			}

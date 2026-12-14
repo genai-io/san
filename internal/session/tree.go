@@ -51,7 +51,7 @@ func (p *Projection) Tree(labels ...map[uint64]string) Tree {
 	}
 	for _, e := range p.data.Events {
 		if e.Seq != 1 && e.Parent == 0 {
-			continue // session-wide meta event (branch.update / detached inference.finish)
+			continue // session-wide meta event (branch.switch / detached inference.finish)
 		}
 		node := &Node{
 			Seq:    e.Seq,

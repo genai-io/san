@@ -36,7 +36,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 - **`seq == 1`（`session.create`, `parent == 0`）**：唯一不可变树根。
 - **树节点事件（`1 <= parent < seq`）**：挂载在对话树上；强制 `parent < seq` 从数学上杜绝环与前向悬挂引用，且兄弟分支天然按 `seq` 有序、`events[seq-1]` O(1) 直查。
 - **会话级元事件（`parent == 0, seq > 1`）**：不进入树父子链，避免污染树拓扑或导致分叉重写父链。仅包括两类：
-  - `branch.update { head }`：持久化当前选中分支头，切换分支后即使尚未发送新消息，关闭重开也能回到该分支。
+  - `branch.switch { head }`：持久化当前选中分支头，切换分支后即使尚未发送新消息，关闭重开也能回到该分支。
   - Detached `inference.finish`：某后台辅助调用在用户切走分支后才结束时，以 `parent == 0` 关闭原分支上的 `inference.start` 并计入全树用量，既不移动新分支的 `head`，也不污染新分支上下文。
 
 ```text
@@ -44,11 +44,11 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
                                │
                      [2: message.append u1]  ◄── attrs.labels[2] = "baseline"
                       ╱                   ╲
-  (Branch A) [3: session.update]     [6: branch.compact from=4]  ◄── (Branch B)
+  (Branch A) [3: session.update]     [6: branch.summarize from=4]  ◄── (Branch B)
                  │                        │
         [4: message.append u-a]      [7: message.append u-b]
                  │                        │
-        [5: inference.start]         [8: context.update target=7 clear] ◄── head
+        [5: inference.start]         [8: context.edit target=7 clear] ◄── head
 
   --- 会话级元事件（parent=0，不挂入树父链）---
   [9: inference.finish source={seq:5} parent=0]   (关闭 Branch A 的未完成调用，不干扰 head=8)
@@ -58,17 +58,17 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 
 ## 核心词汇与 16 类事件
 
-所有事件严格遵循 `<object>.<action>` 封闭词汇表（仅使用 8 个标准动词：`create`、`update`、`append`、`compact`、`start`、`finish`、`decide`、`add`，零临时造词）：
+所有事件采用清晰的 `<object>.<action>` 命名，语义一目了然：
 
 | 分组 | 事件 | 作用域 | 核心载荷 | 投影语义 |
 | --- | --- | --- | --- | --- |
 | 身份与分支 | `session.create` | Root (`parent=0`) | `project, workspace, initial_cwd, agent_id, config?, parent?, fork?` | 会话身份与溯源，恒为 `seq 1`。 |
 | | `session.update` | Tree | `config?`（provider/model/options/mode/autopilot）, `state?`（title/todos/execution_cwd/user_turns/group_hint） | 沿活动路径生效的补丁（`PatchField` 区分缺省/设置/清除）。 |
-| | `branch.update` | Meta (`parent=0`) | `head: uint64` | 持久化活动分支指针，重投影到 `1 → ... → head`。 |
-| | `branch.compact` | Tree (`parent=target`) | `from: uint64, summary: ai.Message, details?: *CompactDetails` | 总结放弃分支 `(LCA .. from]` 并挂载到新分支起点 `target`。 |
+| | `branch.switch` | Meta (`parent=0`) | `head: uint64` | 持久化活动分支指针，重投影到 `1 → ... → head`。 |
+| | `branch.summarize` | Tree (`parent=target`) | `from: uint64, summary: ai.Message, details?: *CompactDetails` | 总结放弃分支 `(LCA .. from]` 并挂载到新分支起点 `target`。 |
 | 对话与上下文 | `message.append` | Tree | `messages: []ai.Message, accepted?: bool` | 追加原生 SDK 消息（保留签名、加密推理、图片、工具 ID）。 |
 | | `context.compact` | Tree | `summary: ai.Message, through: uint64, tokens_before?, details?` | 活动上下文替换为 `[summary]` + 活动路径上 `seq > through` 的近期原文与待消费输入；历史保留全部。 |
-| | `context.update` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | 分支局部非破坏性补丁：`ClearField` 从模型上下文省略，`SetField` 替换模型可见内容；原始历史、展示与账单不变。 |
+| | `context.edit` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | 分支局部非破坏性改写：`ClearField` 从模型上下文省略，`SetField` 替换模型可见内容；原始历史、展示与账单不变。 |
 | 模型调用 | `inference.start` | Tree | `purpose, turn_id?, request, input (conversation\|standalone), instructions_digest?, toolset_digest?` | 开启一次模型调用；对话调用按 `Parent(seq)` 路径校验重建，独立调用存 `blobs/`。 |
 | | `inference.finish` | Tree 或 Meta (`parent=0`) | `outcome, stop_reason?, usage?, duration_ms?, error?, reason?, output?` | 关闭 `source` 指向的调用并累计全树 `TotalUsage`。 |
 | 工具与关卡 | `permission.decide` | Tree | `call_id, decision (allow\|deny\|cancelled), by, scope?, reason?, asked?` | 工具执行前的裁决事实；会话授权永不跨恢复保留。 |
@@ -95,8 +95,8 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
   │ 1. 状态与目录折叠（Config / State / Instructions / Tools）  │
   │ 2. 上下文窗口裁剪（取路径上最后一个 context.compact）：        │
   │      [summary] + 路径上 seq > through 的近期原文 + 待消费尾  │
-  │      （更早的 compaction summary 自动失效，保留 branch.compact）│
-  │ 3. 分支局部 context.update 覆写（仅作用于 ActiveMessages）： │
+  │      （更早的 compaction summary 自动失效，保留 branch.summarize）│
+  │ 3. 分支局部 context.edit 覆写（仅作用于 ActiveMessages）：   │
   │      ClearField → 模型不可见；SetField → 替换内容块          │
   │ 4. 历史视图（Messages / ChatRows）：保留压缩前与被省略消息   │
   └───────────────────────────────────────────────────────────┘
@@ -106,31 +106,31 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 
 重建历史上任意一次 `inference.start`（位于 `seq = S`）发往模型的完整请求：
 - **独立调用（`standalone`）**：按 SHA-256 摘要直接从 `blobs/<digest>` 读取精确副本。
-- **对话调用（`conversation`）**：调用 `ProjectAt(Parent(S))`，获得 `S` 发起那一瞬间的精确 `System`、`Tools` 与 `ActiveMessages`（含当时的 `context.compact`、`branch.compact` 与 `context.update`），拼上 `conversation.append` 并经 `ai.Repair` 配对修复即可无损还原——即使该调用位于已切换离开的旧分支上。
+- **对话调用（`conversation`）**：调用 `ProjectAt(Parent(S))`，获得 `S` 发起那一瞬间的精确 `System`、`Tools` 与 `ActiveMessages`（含当时的 `context.compact`、`branch.summarize` 与 `context.edit`），拼上 `conversation.append` 并经 `ai.Repair` 配对修复即可无损还原——即使该调用位于已切换离开的旧分支上。
 
 ---
 
 ## 关键流程与图解
 
-### 1. 原地分支导航与 `branch.compact`
+### 1. 原地分支导航与 `branch.summarize`
 
 在树中选择目标节点 `target` 时，`Tree.ResolveTarget(target)` 遵循直觉规则：
 - 选中**普通用户消息 `U`**：跳到 `Parent(U)` 并将 `U` 的文本回填输入框，编辑提交即在 `Parent(U)` 下生成兄弟分支；
 - 选中**助手回复、压缩节点或其他节点 `N`**：直接停在 `N`，清空输入框继续。
 
-若希望保留放弃分支的工作成果，`CompactBranch` 会找出最近公共祖先 `LCA = CommonAncestor(from, target)`，双遍收集 `(LCA .. from]`（第一遍全量累积 `read_files`/`modified_files`，第二遍从新到旧按 token 预算裁剪并跳过冗长 `toolResult`），用无缓存模型调用生成摘要并写入 `branch.compact`：
+若希望保留放弃分支的工作成果，`SummarizeBranch` 会找出最近公共祖先 `LCA = CommonAncestor(from, target)`，双遍收集 `(LCA .. from]`（第一遍全量累积 `read_files`/`modified_files`，第二遍从新到旧按 token 预算裁剪并跳过冗长 `toolResult`），用无缓存模型调用生成摘要并写入 `branch.summarize`：
 
 ```text
   Branch A (放弃):  [2: u1] ──▶ [3: a1 (Read auth.go, Edit token.go)] ──▶ [4: u2] (from=4)
                        │
                        ▼  LCA = 2, target = 2
-  Branch B (新分支): [2: u1] ──▶ [5: branch.compact from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
+  Branch B (新分支): [2: u1] ──▶ [5: branch.summarize from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
 ```
 
 ### 2. Compaction（保留近期原文 + Split-Turn）与溢出自愈
 
 - `core.SplitCompaction` 在合法用户轮次边界切分，默认保留最近 20k token 的原文（绝不拆散 tool call 与 tool result）；超长单轮可通过 `core.SplitTurnCompaction` 在合法 assistant 边界做 split-turn 切分，并在 `CompactDetails.SplitTurn` 中标记。
-- 当遇到上下文溢出或截断需要丢弃失败尝试时，可先落盘原始结果（保留账单与审计），再通过 `context.update`（`ClearField`）在当前分支将其从模型上下文隐藏，随后压缩并重试。
+- 当遇到上下文溢出或截断需要丢弃失败尝试时，可先落盘原始结果（保留账单与审计），再通过 `context.edit`（`ClearField`）在当前分支将其从模型上下文隐藏，随后压缩并重试。
 
 ### 3. `Fork`：默认提取干净路径 vs 整树克隆
 
@@ -140,12 +140,12 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
       │                                    │                                   │
   [2: u1]                              [2: u1]                             [2: u1]
     ╱   ╲                                  │                                 ╱   ╲
-  [3:A] [4:branch.compact from=3]      [3: branch.compact from=2]          [3:A] [4:branch.compact]
+  [3:A] [4:branch.summarize from=3]    [3: branch.summarize from=2]        [3:A] [4:branch.summarize]
            │                               │                                        │
         [5: u-b] ◄── head              [4: u-b] (重编号 1..4，只拷贝被引用 blob)   [5: u-b]
 ```
 
-- **默认 `Fork`（`FullTree: false`）**：仅提取 `1 → ... → target` 路径，重新连续编号 `seq 1..K`，自动重映射局部 `Source`、`Through`、`ContextUpdate.Target` 与 `Attrs.Labels`，将指向未复制分支的 `BranchCompact.From` 锚定到路径上的 `LCA`，只复制该路径引用的 `blobs/`，并清空源会话的 `group_hint` 与未完成后台任务所有权。
+- **默认 `Fork`（`FullTree: false`）**：仅提取 `1 → ... → target` 路径，重新连续编号 `seq 1..K`，自动重映射局部 `Source`、`Through`、`ContextEdit.Target` 与 `Attrs.Labels`，将指向未复制分支的 `BranchSummarize.From` 锚定到路径上的 `LCA`，只复制该路径引用的 `blobs/`，并清空源会话的 `group_hint` 与未完成后台任务所有权。
 - **`ForkOptions{FullTree: true}`**：完整克隆整棵树前缀，保留全部探索分支、原始 `seq`/`parent` 与标签。
 
 ---
@@ -158,10 +158,10 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 {"seq":1,"type":"session.create","v":1,"time":1760000000000,"payload":{"project":"p1","workspace":"/repo","initial_cwd":"/repo","agent_id":"main"}}
 {"seq":2,"parent":1,"type":"message.append","v":1,"time":1760000001000,"payload":{"messages":[{"id":"u1","role":"user","content":[{"type":"text","text":"Fix login timeout"}]}]}}
 {"seq":3,"parent":2,"type":"message.append","v":1,"time":1760000002000,"payload":{"messages":[{"id":"u-a","role":"user","content":[{"type":"text","text":"Try approach A"}]}]}}
-{"seq":4,"parent":2,"type":"branch.compact","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
+{"seq":4,"parent":2,"type":"branch.summarize","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
 {"seq":5,"parent":4,"type":"message.append","v":1,"time":1760000004000,"payload":{"messages":[{"id":"u-b","role":"user","content":[{"type":"text","text":"Try approach B with context deadline"}]}]}}
-{"seq":6,"parent":5,"type":"context.update","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
-{"seq":7,"type":"branch.update","v":1,"time":1760000006000,"payload":{"head":4}}
+{"seq":6,"parent":5,"type":"context.edit","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
+{"seq":7,"type":"branch.switch","v":1,"time":1760000006000,"payload":{"head":4}}
 ```
 
 ### Go API 使用样例
@@ -174,19 +174,19 @@ defer store.Close()
 s, err := store.Create(ctx, session.CreateOptions{})
 defer s.Close()
 
-// 2. 切换分支（持久写入 branch.update，重开仍停在 seq 2）
+// 2. 切换分支（持久写入 branch.switch，重开仍停在 seq 2）
 if err := s.SwitchBranch(ctx, 2); err != nil {
 	return err
 }
 
 // 3. 带放弃分支摘要切分支
 summary := ai.Message{ID: "bsum-1", Role: ai.RoleUser, Content: ai.TextContent("...")}
-if err := s.CompactBranch(ctx, 2, oldHead, summary, nil, &session.CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
+if err := s.SummarizeBranch(ctx, 2, oldHead, summary, nil, &session.CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
 	return err
 }
 
 // 4. 分支局部隐藏某条消息（不影响原始历史与账单）
-if err := s.UpdateContext(ctx, session.ContextUpdatePayload{
+if err := s.EditContext(ctx, session.ContextEditPayload{
 	Target:    5,
 	MessageID: "u-b",
 	Content:   session.ClearField[ai.Content](),

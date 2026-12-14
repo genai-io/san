@@ -101,7 +101,7 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			last = p.Messages[len(p.Messages)-1].ID
 		case *ContextCompactPayload:
 			last = p.Summary.ID
-		case *BranchCompactPayload:
+		case *BranchSummarizePayload:
 			last = p.Summary.ID
 		case *InferenceStartPayload:
 			if p.Purpose == PurposeMemoryUpdate {

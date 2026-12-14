@@ -242,8 +242,8 @@ func (m *model) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case historyLoadedMsg:
 		m.historyLoaded(msg)
 		return m, nil
-	case branchCompactedMsg:
-		return m, m.handleBranchCompacted(msg)
+	case branchSummarizedMsg:
+		return m, m.handleBranchSummarized(msg)
 	case input.FlowStartedMsg:
 		return m, m.SpinnerTickCmd()
 	case input.FlowOpenTaskMsg:

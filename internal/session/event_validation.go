@@ -152,7 +152,7 @@ func (p *Projection) messageIDsOf(e *Event) []string {
 		return ids
 	case *ContextCompactPayload:
 		return []string{v.Summary.ID}
-	case *BranchCompactPayload:
+	case *BranchSummarizePayload:
 		return []string{v.Summary.ID}
 	}
 	return nil
@@ -205,17 +205,17 @@ func (p *Projection) apply(e *Event, validation EventValidationContext) error {
 		return nil
 	}
 
-	// Session-wide meta event: branch.update moves active head without adding a tree node.
-	if e.Type == EventBranchUpdate {
+	// Session-wide meta event: branch.switch moves active head without adding a tree node.
+	if e.Type == EventBranchSwitch {
 		if e.Parent != 0 {
-			return invalidEvent("branch.update must have parent 0")
+			return invalidEvent("branch.switch must have parent 0")
 		}
 		if e.Source != nil {
-			return invalidEvent("branch.update cannot carry a source")
+			return invalidEvent("branch.switch cannot carry a source")
 		}
-		v := e.Payload.(*BranchUpdatePayload)
+		v := e.Payload.(*BranchSwitchPayload)
 		if v.Head == 0 || v.Head >= e.Seq || !p.isTreeEvent(v.Head) {
-			return invalidEvent("branch.update head %d must name an earlier tree node", v.Head)
+			return invalidEvent("branch.switch head %d must name an earlier tree node", v.Head)
 		}
 		return p.rebuildBranch(v.Head, validation)
 	}
@@ -318,10 +318,10 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 			return err
 		}
 		return validateEventState(p.data.State)
-	case *BranchCompactPayload:
+	case *BranchSummarizePayload:
 		if !replaying {
 			if v.From == 0 || v.From >= e.Seq || !p.isTreeEvent(v.From) {
-				return invalidEvent("branch.compact from %d must name an earlier tree node", v.From)
+				return invalidEvent("branch.summarize from %d must name an earlier tree node", v.From)
 			}
 			if e.Source != nil {
 				if !srcLocal || e.Source.Session != "" {
@@ -329,7 +329,7 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 				}
 				source := p.event(e.Source.Seq)
 				start, ok := source.Payload.(*InferenceStartPayload)
-				if !ok || (start.Purpose != PurposeBranchCompaction && start.Purpose != PurposeCompaction) {
+				if !ok || (start.Purpose != PurposeBranchSummary && start.Purpose != PurposeCompaction) {
 					return invalidEvent("branch summary source must be a local compaction inference.start")
 				}
 			}
@@ -349,7 +349,7 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 		if len(v.Messages) == 0 {
 			return invalidEvent("empty message batch")
 		}
-		if !replaying && e.Source != nil && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact && srcType != EventBranchCompact {
+		if !replaying && e.Source != nil && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact && srcType != EventBranchSummarize {
 			return invalidEvent("invalid message source family")
 		}
 		for _, m := range v.Messages {
@@ -420,25 +420,25 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 			return err
 		}
 		p.data.ActiveIDs = active
-	case *ContextUpdatePayload:
+	case *ContextEditPayload:
 		if v.Target == 0 || v.Target >= e.Seq || !p.onBranch(v.Target) {
-			return invalidEvent("context.update target %d must be on the active branch", v.Target)
+			return invalidEvent("context.edit target %d must be on the active branch", v.Target)
 		}
 		if v.MessageID == "" || p.data.MessageSeq[v.MessageID] != v.Target {
-			return invalidEvent("context.update message %q does not belong to event %d", v.MessageID, v.Target)
+			return invalidEvent("context.edit message %q does not belong to event %d", v.MessageID, v.Target)
 		}
 		if !v.Content.Present {
-			return invalidEvent("context.update requires content patch")
+			return invalidEvent("context.edit requires content patch")
 		}
 		if len(v.Reason) > maxReason {
-			return invalidEvent("unbounded context.update reason")
+			return invalidEvent("unbounded context.edit reason")
 		}
 		cp := *v
 		if v.Content.Value != nil {
 			blocks := cloneContent(*v.Content.Value)
 			cp.Content.Value = &blocks
 		}
-		p.data.ContextUpdates[v.MessageID] = cp
+		p.data.ContextEdits[v.MessageID] = cp
 	case *InferenceStartPayload:
 		if !replaying {
 			if err := p.validateInferenceStart(*v); err != nil {
@@ -536,7 +536,7 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 
 func (p *Projection) validateInferenceStart(v InferenceStartPayload) error {
 	switch v.Purpose {
-	case PurposeTurn, PurposeFlow, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeBranchCompaction, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+	case PurposeTurn, PurposeFlow, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeBranchSummary, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
 	default:
 		return invalidEvent("unknown inference purpose %q", v.Purpose)
 	}
@@ -711,11 +711,11 @@ func (p *Projection) validateToolPairs(ids []string) error {
 	calls := map[string]string{}
 	done := map[string]bool{}
 	for _, id := range ids {
-		if upd, ok := p.data.ContextUpdates[id]; ok && upd.Content.Value == nil {
+		if upd, ok := p.data.ContextEdits[id]; ok && upd.Content.Value == nil {
 			continue
 		}
 		content := p.message(id).Content
-		if upd, ok := p.data.ContextUpdates[id]; ok && upd.Content.Value != nil {
+		if upd, ok := p.data.ContextEdits[id]; ok && upd.Content.Value != nil {
 			content = *upd.Content.Value
 		}
 		for _, b := range content {

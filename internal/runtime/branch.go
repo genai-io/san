@@ -26,9 +26,9 @@ func (s *Runtime) SwitchBranch(ctx context.Context, owner *session.Session, targ
 	return proj, nil
 }
 
-// CompactBranchRequest snapshots the inputs needed to summarize an abandoned
-// branch and attach a branch.compact node onto Target.
-type CompactBranchRequest struct {
+// SummarizeBranchRequest snapshots the inputs needed to summarize an abandoned
+// branch and attach a branch.summarize node onto Target.
+type SummarizeBranchRequest struct {
 	Ctx         context.Context
 	Owner       *session.Session
 	Client      *llm.Client
@@ -38,24 +38,24 @@ type CompactBranchRequest struct {
 	TokenBudget int
 }
 
-// CompactBranchResult reports the committed branch summary node and new projection.
-type CompactBranchResult struct {
+// SummarizeBranchResult reports the committed branch summary node and new projection.
+type SummarizeBranchResult struct {
 	Summary    core.Message
 	Projection session.Projection
 	Details    *session.CompactDetails
 }
 
 // Run collects abandoned branch entries, summarizes them uncached, and commits
-// branch.compact atomically with its inference.finish.
-func (r CompactBranchRequest) Run() (CompactBranchResult, error) {
+// branch.summarize atomically with its inference.finish.
+func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 	if r.Owner == nil {
-		return CompactBranchResult{}, fmt.Errorf("branch compaction requires an opened session")
+		return SummarizeBranchResult{}, fmt.Errorf("branch summary requires an opened session")
 	}
 	if r.Client == nil {
-		return CompactBranchResult{}, fmt.Errorf("branch compaction requires an llm client")
+		return SummarizeBranchResult{}, fmt.Errorf("branch summary requires an llm client")
 	}
 	if err := r.Ctx.Err(); err != nil {
-		return CompactBranchResult{}, err
+		return SummarizeBranchResult{}, err
 	}
 
 	tree := r.Owner.Tree()
@@ -67,36 +67,36 @@ func (r CompactBranchRequest) Run() (CompactBranchResult, error) {
 	msgs, prevRead, prevMod := abandonedBranchMessages(abandoned)
 	if len(msgs) == 0 {
 		if err := r.Owner.SwitchBranch(r.Ctx, r.Target); err != nil {
-			return CompactBranchResult{}, err
+			return SummarizeBranchResult{}, err
 		}
-		return CompactBranchResult{Projection: r.Owner.Snapshot()}, nil
+		return SummarizeBranchResult{Projection: r.Owner.Snapshot()}, nil
 	}
 
 	budget := r.TokenBudget
 	if budget <= 0 {
 		budget = core.KeepRecentTokens
 	}
-	input := core.PrepareBranchCompact(msgs, prevRead, prevMod, budget)
-	promptText := core.BuildBranchCompactText(input, r.Focus)
+	input := core.PrepareBranchSummary(msgs, prevRead, prevMod, budget)
+	promptText := core.BuildBranchSummaryText(input, r.Focus)
 
-	comp := r.Owner.Completion(session.PurposeBranchCompaction)
+	comp := r.Owner.Completion(session.PurposeBranchSummary)
 	response, err := r.Client.CompleteUncached(
 		r.Ctx,
-		core.BranchCompactPrompt,
+		core.BranchSummaryPrompt,
 		[]core.Message{core.UserMessage(promptText, nil)},
 		nil,
 		core.CompactMaxTokens,
 		comp.Admission(),
 	)
 	if err != nil {
-		return CompactBranchResult{}, errors.Join(fmt.Errorf("branch compact failed: %w", err), comp.Close())
+		return SummarizeBranchResult{}, errors.Join(fmt.Errorf("branch summary failed: %w", err), comp.Close())
 	}
 	text := strings.TrimSpace(response.Content.Text())
 	if text == "" {
-		return CompactBranchResult{}, errors.Join(fmt.Errorf("branch compact produced empty output"), comp.Close())
+		return SummarizeBranchResult{}, errors.Join(fmt.Errorf("branch summary produced empty output"), comp.Close())
 	}
 
-	formatted := core.FormatBranchCompact(text, input.ReadFiles, input.ModifiedFiles)
+	formatted := core.FormatBranchSummary(text, input.ReadFiles, input.ModifiedFiles)
 	summaryMsg := core.UserMessage(formatted, nil)
 	summaryMsg.ID = core.NewMessageID()
 	var details *session.CompactDetails
@@ -108,17 +108,17 @@ func (r CompactBranchRequest) Run() (CompactBranchResult, error) {
 	}
 	err = comp.Finish(r.Ctx, session.Event{
 		Parent: r.Target,
-		Type:   session.EventBranchCompact,
-		Payload: session.BranchCompactPayload{
+		Type:   session.EventBranchSummarize,
+		Payload: session.BranchSummarizePayload{
 			From:    from,
 			Summary: summaryMsg,
 			Details: details,
 		},
 	})
 	if err != nil {
-		return CompactBranchResult{}, errors.Join(err, comp.Close())
+		return SummarizeBranchResult{}, errors.Join(err, comp.Close())
 	}
-	return CompactBranchResult{
+	return SummarizeBranchResult{
 		Summary:    summaryMsg,
 		Projection: r.Owner.Snapshot(),
 		Details:    details,
@@ -126,29 +126,29 @@ func (r CompactBranchRequest) Run() (CompactBranchResult, error) {
 }
 
 func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevRead, prevMod []string) {
-	// Honor latest context.update within the abandoned span.
-	updates := map[string]session.ContextUpdatePayload{}
+	// Honor latest context.edit within the abandoned span.
+	edits := map[string]session.ContextEditPayload{}
 	for _, e := range events {
-		if upd, ok := e.Payload.(*session.ContextUpdatePayload); ok {
-			updates[upd.MessageID] = *upd
+		if edit, ok := e.Payload.(*session.ContextEditPayload); ok {
+			edits[edit.MessageID] = *edit
 		}
 	}
-	applyUpdate := func(m ai.Message) (ai.Message, bool) {
-		upd, ok := updates[m.ID]
+	applyEdit := func(m ai.Message) (ai.Message, bool) {
+		edit, ok := edits[m.ID]
 		if !ok {
 			return m, true
 		}
-		if upd.Content.Value == nil {
+		if edit.Content.Value == nil {
 			return ai.Message{}, false
 		}
-		m.Content = upd.Content.Value.Clone()
+		m.Content = edit.Content.Value.Clone()
 		return m, true
 	}
 	for _, e := range events {
 		switch p := e.Payload.(type) {
 		case *session.MessageAppendPayload:
 			for _, m := range p.Messages {
-				if out, keep := applyUpdate(m); keep {
+				if out, keep := applyEdit(m); keep {
 					msgs = append(msgs, out)
 				}
 			}
@@ -157,15 +157,15 @@ func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevR
 				prevRead = append(prevRead, p.Details.ReadFiles...)
 				prevMod = append(prevMod, p.Details.ModifiedFiles...)
 			}
-			if out, keep := applyUpdate(p.Summary); keep {
+			if out, keep := applyEdit(p.Summary); keep {
 				msgs = append(msgs, out)
 			}
-		case *session.BranchCompactPayload:
+		case *session.BranchSummarizePayload:
 			if p.Details != nil {
 				prevRead = append(prevRead, p.Details.ReadFiles...)
 				prevMod = append(prevMod, p.Details.ModifiedFiles...)
 			}
-			if out, keep := applyUpdate(p.Summary); keep {
+			if out, keep := applyEdit(p.Summary); keep {
 				msgs = append(msgs, out)
 			}
 		}

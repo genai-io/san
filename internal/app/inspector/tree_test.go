@@ -54,7 +54,7 @@ func TestInspectorTreeEndpointAndBranchState(t *testing.T) {
 	if tv.Head != 5 || tv.Branches != 2 || tv.Labels[2] != "fork-here" {
 		t.Fatalf("unexpected treeView: %+v", tv)
 	}
-	if len(tv.Nodes) != 4 { // seq 1, 2, 3, 5 (seq 4 is branch.update meta event)
+	if len(tv.Nodes) != 4 { // seq 1, 2, 3, 5 (seq 4 is branch.switch meta event)
 		t.Fatalf("tree nodes = %d, want 4: %+v", len(tv.Nodes), tv.Nodes)
 	}
 

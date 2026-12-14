@@ -31,10 +31,10 @@ type projectionData struct {
 	Identity             SessionCreatePayload
 	Messages             []ai.Message
 	ActiveIDs            []string
-	MessageSeq           map[string]uint64               // message ID -> seq of the event that appended it
-	Accepted             map[string]uint64               // queued input ID -> original acceptance event
-	ContextUpdates       map[string]ContextUpdatePayload // message ID -> latest branch-local context.update
-	ToolCalls            map[string]toolCall             // by tool call ID
+	MessageSeq           map[string]uint64             // message ID -> seq of the event that appended it
+	Accepted             map[string]uint64             // queued input ID -> original acceptance event
+	ContextEdits         map[string]ContextEditPayload // message ID -> latest branch-local context.edit
+	ToolCalls            map[string]toolCall           // by tool call ID
 	Config               EventConfig
 	State                EventState
 	Instructions         map[string]InstructionSection
@@ -107,9 +107,9 @@ func (p *Projection) BranchEvents() []Event {
 }
 
 // ContextOmitted reports whether messageID is omitted from model context on
-// the active branch by a context.update event.
+// the active branch by a context.edit event.
 func (p *Projection) ContextOmitted(messageID string) bool {
-	upd, ok := p.data.ContextUpdates[messageID]
+	upd, ok := p.data.ContextEdits[messageID]
 	return ok && upd.Content.Value == nil
 }
 
@@ -133,12 +133,12 @@ func (p *Projection) ToolCallSource(callID string) (EventRef, bool) {
 }
 
 // ActiveMessages is the context sent to the model on the active branch,
-// with branch-local context.update patches applied.
+// with branch-local context.edit patches applied.
 func (p *Projection) ActiveMessages() []ai.Message {
 	out := make([]ai.Message, 0, len(p.data.ActiveIDs))
 	for _, id := range p.data.ActiveIDs {
 		msg := cloneMessage(p.message(id))
-		if upd, ok := p.data.ContextUpdates[id]; ok {
+		if upd, ok := p.data.ContextEdits[id]; ok {
 			if upd.Content.Value == nil {
 				continue
 			}
@@ -318,7 +318,7 @@ func ApplyEventBatch(base *Projection, sessionID string, events []Event, validat
 		p.data.ActiveIDs = slices.Clone(base.data.ActiveIDs)
 		p.data.MessageSeq = maps.Clone(base.data.MessageSeq)
 		p.data.Accepted = maps.Clone(base.data.Accepted)
-		p.data.ContextUpdates = maps.Clone(base.data.ContextUpdates)
+		p.data.ContextEdits = maps.Clone(base.data.ContextEdits)
 		p.data.ToolCalls = maps.Clone(base.data.ToolCalls)
 		p.data.Instructions = maps.Clone(base.data.Instructions)
 		p.data.Tools = maps.Clone(base.data.Tools)
@@ -351,7 +351,7 @@ func newEmptyProjection(sessionID string) *Projection {
 			SessionUnfinished:    map[uint64]bool{},
 			MessageSeq:           map[string]uint64{},
 			Accepted:             map[string]uint64{},
-			ContextUpdates:       map[string]ContextUpdatePayload{},
+			ContextEdits:         map[string]ContextEditPayload{},
 			ToolCalls:            map[string]toolCall{},
 			Instructions:         map[string]InstructionSection{},
 			Tools:                map[string]ai.Schema{},
@@ -371,7 +371,7 @@ func (p *Projection) resetBranchState() {
 	p.data.ActiveIDs = nil
 	p.data.MessageSeq = map[string]uint64{}
 	p.data.Accepted = map[string]uint64{}
-	p.data.ContextUpdates = map[string]ContextUpdatePayload{}
+	p.data.ContextEdits = map[string]ContextEditPayload{}
 	p.data.ToolCalls = map[string]toolCall{}
 	p.data.Config = EventConfig{}
 	p.data.State = EventState{}

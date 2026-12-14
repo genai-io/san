@@ -140,11 +140,11 @@ func cloneEvent(e Event) Event {
 	case *SessionUpdatePayload:
 		cp := eventCopy(*p)
 		out.Payload = &cp
-	case *BranchUpdatePayload:
+	case *BranchSwitchPayload:
 		cp := *p
 		out.Payload = &cp
-	case *BranchCompactPayload:
-		cp := BranchCompactPayload{From: p.From, Summary: cloneMessage(p.Summary), Details: cloneCompactDetails(p.Details)}
+	case *BranchSummarizePayload:
+		cp := BranchSummarizePayload{From: p.From, Summary: cloneMessage(p.Summary), Details: cloneCompactDetails(p.Details)}
 		out.Payload = &cp
 	case *MessageAppendPayload:
 		cp := MessageAppendPayload{Messages: cloneMessages(p.Messages), Accepted: p.Accepted}
@@ -152,7 +152,7 @@ func cloneEvent(e Event) Event {
 	case *ContextCompactPayload:
 		cp := ContextCompactPayload{Summary: cloneMessage(p.Summary), Through: p.Through, TokensBefore: p.TokensBefore, Details: cloneCompactDetails(p.Details)}
 		out.Payload = &cp
-	case *ContextUpdatePayload:
+	case *ContextEditPayload:
 		cp := *p
 		if p.Content.Value != nil {
 			blocks := cloneContent(*p.Content.Value)

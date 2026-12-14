@@ -26,7 +26,7 @@ func TestSplitTurnCompaction(t *testing.T) {
 	}
 }
 
-func TestPrepareBranchCompactCollectsFileOpsAndRespectsBudget(t *testing.T) {
+func TestPrepareBranchSummaryCollectsFileOpsAndRespectsBudget(t *testing.T) {
 	msgs := []Message{
 		{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("investigate auth")},
 		{
@@ -47,7 +47,7 @@ func TestPrepareBranchCompactCollectsFileOpsAndRespectsBudget(t *testing.T) {
 		{ID: "a2", Role: ai.RoleAssistant, Content: ai.TextContent("found bug in token.go")},
 	}
 
-	input := PrepareBranchCompact(msgs, []string{"prev.go", "token.go"}, []string{"old_mod.go"}, 10_000)
+	input := PrepareBranchSummary(msgs, []string{"prev.go", "token.go"}, []string{"old_mod.go"}, 10_000)
 	// Tool result message must be skipped; user + assistant messages retained.
 	if len(input.Messages) != 3 {
 		t.Fatalf("selected messages = %d, want 3", len(input.Messages))
@@ -59,8 +59,8 @@ func TestPrepareBranchCompactCollectsFileOpsAndRespectsBudget(t *testing.T) {
 	if got := strings.Join(input.ModifiedFiles, ","); got != "old_mod.go,token.go" {
 		t.Fatalf("ModifiedFiles = %v, want [old_mod.go token.go]", input.ModifiedFiles)
 	}
-	formatted := FormatBranchCompact("## Goal\nFix token bug", input.ReadFiles, input.ModifiedFiles)
-	if !IsBranchCompact(formatted) || !strings.Contains(formatted, "<modified-files>\nold_mod.go\ntoken.go\n</modified-files>") {
+	formatted := FormatBranchSummary("## Goal\nFix token bug", input.ReadFiles, input.ModifiedFiles)
+	if !IsBranchSummary(formatted) || !strings.Contains(formatted, "<modified-files>\nold_mod.go\ntoken.go\n</modified-files>") {
 		t.Fatalf("unexpected formatted branch summary:\n%s", formatted)
 	}
 }

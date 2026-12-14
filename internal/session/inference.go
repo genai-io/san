@@ -178,7 +178,7 @@ func (i *Inference) Finish(ctx context.Context, response *ai.Response, callErr e
 				return nil, fmt.Errorf("nil inference result")
 			}
 			kind := result.Payload.eventType()
-			if kind == EventMessageAppend || kind == EventContextCompact || kind == EventBranchCompact {
+			if kind == EventMessageAppend || kind == EventContextCompact || kind == EventBranchSummarize {
 				if callErr != nil {
 					return nil, fmt.Errorf("failed inference cannot publish conversation output")
 				}

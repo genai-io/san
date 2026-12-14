@@ -303,9 +303,9 @@ function eventDetails(rec, id) {
         ...(p.config ? [section('Session settings', ...configNodes(p.config))] : []),
         ...(p.state ? [section('Session state', namedFields(p.state))] : []),
       ];
-    case 'branch.update':
+    case 'branch.switch':
       return [section('Branch switch', fields([['Active head', eventReference({seq: p.head}, id)]]))];
-    case 'branch.compact':
+    case 'branch.summarize':
       return [section('Branch summary', fields([
         ['Abandoned branch', eventReference({seq: p.from}, id)],
         ['Read files', p.details?.read_files?.join(', ')],
@@ -319,8 +319,8 @@ function eventDetails(rec, id) {
         ['Tokens before', p.tokens_before],
         ['Split turn', p.details?.split_turn ? 'Yes' : undefined],
       ]), ...messageViews(p.summary ? [p.summary] : [], true))];
-    case 'context.update':
-      return [section('Context update', fields([
+    case 'context.edit':
+      return [section('Context edit', fields([
         ['Target event', eventReference({seq: p.target}, id)],
         ['Message ID', p.message_id],
         ['Action', p.content == null ? 'Omit from model context' : 'Replace model-visible content'],
@@ -499,7 +499,7 @@ function updateModelOutput() {
   const link = !finish ? null : panel.finish ? fields([['Request', eventReference(finish.source, id)]])
     : fields([['Response', eventReference({seq: finish.seq}, id)]]);
   const output = finish?.payload?.output;
-  const recordedMessages = rec => (rec.type === 'context.compact' || rec.type === 'branch.compact') ? [rec.payload.summary] : rec.payload.messages;
+  const recordedMessages = rec => (rec.type === 'context.compact' || rec.type === 'branch.summarize') ? [rec.payload.summary] : rec.payload.messages;
   const resultView = rec => section(rec.type === 'annotation.add' ? 'Annotation' : 'Recorded messages',
     fields([['Event', eventReference({seq: rec.seq}, id)]]),
     ...(rec.type === 'annotation.add' ? [textElement('pre', rec.payload.text, 'message-text')] : messageViews(recordedMessages(rec), true)));

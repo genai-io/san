@@ -62,8 +62,8 @@ func (s *Server) readState(ctx context.Context, id string, seq uint64) (nativeSt
 		}
 		event := events[seq-1]
 		st.Event = &event
-		if event.Type == session.EventBranchUpdate {
-			contextSeq = event.Payload.(*session.BranchUpdatePayload).Head
+		if event.Type == session.EventBranchSwitch {
+			contextSeq = event.Payload.(*session.BranchSwitchPayload).Head
 		} else if event.Seq != 1 && event.Parent == 0 {
 			contextSeq = p.Head()
 		}

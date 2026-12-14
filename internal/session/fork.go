@@ -208,11 +208,11 @@ func buildForkEvents(proj *Projection, srcID string, atSeq uint64, fullTree bool
 			if mapped, ok := remap[p.Through]; ok {
 				p.Through = mapped
 			}
-		case *ContextUpdatePayload:
+		case *ContextEditPayload:
 			if mapped, ok := remap[p.Target]; ok {
 				p.Target = mapped
 			}
-		case *BranchCompactPayload:
+		case *BranchSummarizePayload:
 			if mapped, ok := remap[p.From]; ok {
 				p.From = mapped
 			} else {

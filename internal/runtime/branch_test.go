@@ -31,7 +31,7 @@ func TestAbandonedBranchMessagesHonorsContextUpdateAndCumulativeFiles(t *testing
 		t.Fatal(err)
 	}
 	// Omit u3 on branch A before branching back to seq 2.
-	if err := s.UpdateContext(ctx, session.ContextUpdatePayload{
+	if err := s.EditContext(ctx, session.ContextEditPayload{
 		Target:    4,
 		MessageID: "u3",
 		Content:   session.ClearField[ai.Content](),

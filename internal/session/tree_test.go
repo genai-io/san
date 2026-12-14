@@ -41,7 +41,7 @@ func TestTreeSwitchBranchIsolationAndResume(t *testing.T) {
 	if s.Head() != 2 {
 		t.Fatalf("Head after SwitchBranch = %d, want 2", s.Head())
 	}
-	// Persisted branch.update survives Close + Open even before sending a message.
+	// Persisted branch.switch survives Close + Open even before sending a message.
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestTreeSwitchBranchIsolationAndResume(t *testing.T) {
 	}
 }
 
-func TestBranchCompactAndContextUpdate(t *testing.T) {
+func TestBranchSummarizeAndContextEdit(t *testing.T) {
 	ctx := context.Background()
 	store, err := openStoreIn(t.TempDir())
 	if err != nil {
@@ -139,24 +139,24 @@ func TestBranchCompactAndContextUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Branch back to seq 2 with a branch.compact summary of seq 3.
+	// Branch back to seq 2 with a branch.summarize summary of seq 3.
 	summary := eventText("bsum-1", ai.RoleUser, "Branch summary: explored attempt and found X")
 	details := &CompactDetails{ReadFiles: []string{"a.go"}, ModifiedFiles: []string{"b.go"}}
-	if err := s.CompactBranch(ctx, 2, 3, summary, nil, details); err != nil {
+	if err := s.SummarizeBranch(ctx, 2, 3, summary, nil, details); err != nil {
 		t.Fatal(err)
 	}
 	bsumSeq := s.Head()
 	bsumSnap := s.Snapshot()
 	if got := bsumSnap.ActiveMessages(); len(got) != 2 || got[0].ID != "u1" || got[1].ID != "bsum-1" {
-		t.Fatalf("after CompactBranch active = %+v", got)
+		t.Fatalf("after SummarizeBranch active = %+v", got)
 	}
 
-	// Append seq 5: u3, then omit u3 from model context via context.update.
+	// Append seq 5: u3, then omit u3 from model context via context.edit.
 	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u3", ai.RoleUser, "noisy output")}}}); err != nil {
 		t.Fatal(err)
 	}
 	u3Seq := s.Head()
-	if err := s.UpdateContext(ctx, ContextUpdatePayload{
+	if err := s.EditContext(ctx, ContextEditPayload{
 		Target:    u3Seq,
 		MessageID: "u3",
 		Content:   ClearField[ai.Content](),
@@ -177,7 +177,7 @@ func TestBranchCompactAndContextUpdate(t *testing.T) {
 	}
 
 	// Replace u1 content on this branch only.
-	if err := s.UpdateContext(ctx, ContextUpdatePayload{
+	if err := s.EditContext(ctx, ContextEditPayload{
 		Target:    2,
 		MessageID: "u1",
 		Content:   SetField(ai.TextContent("edited first")),
@@ -190,13 +190,13 @@ func TestBranchCompactAndContextUpdate(t *testing.T) {
 		t.Fatalf("replaced content not applied: %+v", active)
 	}
 
-	// Switching to a sibling branch before the context.update reveals original u1.
+	// Switching to a sibling branch before the context.edit reveals original u1.
 	if err := s.SwitchBranch(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	siblingSnap := s.Snapshot()
 	if active := siblingSnap.ActiveMessages(); len(active) != 2 || active[0].Text() != "first" {
-		t.Fatalf("context.update leaked across branches: %+v", active)
+		t.Fatalf("context.edit leaked across branches: %+v", active)
 	}
 	_ = bsumSeq
 }
@@ -285,8 +285,8 @@ func TestForkBranchedExtractsActivePathAndRemapsLabels(t *testing.T) {
 	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-a", ai.RoleUser, "abandoned A")}}}); err != nil {
 		t.Fatal(err)
 	}
-	// seq 4: branch.compact onto seq 2 summarizing seq 3
-	if err := s.CompactBranch(ctx, 2, 3, eventText("bsum", ai.RoleUser, "summary of A"), nil, nil); err != nil {
+	// seq 4: branch.summarize onto seq 2 summarizing seq 3
+	if err := s.SummarizeBranch(ctx, 2, 3, eventText("bsum", ai.RoleUser, "summary of A"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	bsumSeq := s.Head() // 4
