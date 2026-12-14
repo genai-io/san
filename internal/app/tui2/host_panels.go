@@ -287,10 +287,23 @@ func (h *Host) buildSettingsTabs() []overlay.SettingsTab {
 	}
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
 	autoUpdate := true
-	autoMemory := false
+	var compaction core.CompactionPolicy
 	if h.settings != nil {
 		autoUpdate = h.settings.AutoUpdate()
-		autoMemory = h.settings.AutoMemory()
+		compaction = h.settings.Compaction()
+	}
+	effComp := compaction.WithDefaults()
+	pctLabel := "off"
+	if effComp.Percent > 0 {
+		pctLabel = fmt.Sprintf("%d%%", effComp.Percent)
+	}
+	tokLabel := "off"
+	if effComp.TokensK > 0 {
+		tokLabel = fmt.Sprintf("%dk", effComp.TokensK)
+	}
+	promptLabel := "Default"
+	if compaction.Prompt != "" {
+		promptLabel = compaction.Prompt
 	}
 
 	return []overlay.SettingsTab{
@@ -316,8 +329,16 @@ func (h *Host) buildSettingsTabs() []overlay.SettingsTab {
 		{
 			Title: "General",
 			Items: []overlay.SettingItem{
-				{ID: "auto_update", Label: "Auto update", Value: onOffLabel(autoUpdate), Description: "Check for newer San releases in the background."},
-				{ID: "auto_memory", Label: "Auto memory", Value: onOffLabel(autoMemory), Description: "Automatically recall and update repository memory notes."},
+				{ID: "auto_update", Label: "Auto update", Value: onOffLabel(autoUpdate), Description: "Install new San releases in the background for next launch."},
+			},
+		},
+		{
+			Title: "Compaction",
+			Items: []overlay.SettingItem{
+				{ID: "compact_auto", Label: "Auto compaction", Value: onOffLabel(!compaction.DisableAuto), Description: "Automatically summarize older turns before hitting the context limit."},
+				{ID: "compact_pct", Label: "Window usage", Value: pctLabel, Description: "Compact when context reaches this percentage of the model window."},
+				{ID: "compact_tokens", Label: "Token limit", Value: tokLabel, Description: "Optional hard token ceiling (in thousands) that also triggers compaction."},
+				{ID: "compact_prompt", Label: "Prompt", Value: promptLabel, Description: "Summary prompt used for auto and manual /compact."},
 			},
 		},
 	}
@@ -325,7 +346,7 @@ func (h *Host) buildSettingsTabs() []overlay.SettingsTab {
 
 func (h *Host) openSettingsPanel() {
 	var panel *overlay.Settings
-	panel = overlay.NewSettings("⚙", "Settings", "configure San", h.buildSettingsTabs(), func(id string, _ int) {
+	panel = overlay.NewSettings("⚙", "Settings", "configure San", h.buildSettingsTabs(), func(id string, step int) {
 		switch id {
 		case "theme":
 			h.toggleTheme()
@@ -370,9 +391,39 @@ func (h *Host) openSettingsPanel() {
 				_ = setting.SaveAutoUpdate(!h.settings.AutoUpdate())
 				_ = h.settings.Reload(h.cwd)
 			}
-		case "auto_memory":
+		case "compact_auto", "compact_pct", "compact_tokens", "compact_prompt":
 			if h.settings != nil {
-				_ = setting.SaveAutoMemory(h.cwd, !h.settings.AutoMemory(), setting.ScopeUser)
+				policy := h.settings.Compaction().Clone()
+				switch id {
+				case "compact_auto":
+					policy.DisableAuto = !policy.DisableAuto
+				case "compact_pct":
+					policy.Percent = stepIntChoice(policy.WithDefaults().Percent, []int{60, 70, 80, 90, 95}, step)
+				case "compact_tokens":
+					policy.TokensK = stepIntChoice(policy.TokensK, []int{0, 64, 100, 150, 200, 300}, step)
+				case "compact_prompt":
+					names := []string{""}
+					for name := range policy.Prompts {
+						names = append(names, name)
+					}
+					sort.Strings(names[1:])
+					if len(names) > 1 {
+						idx := 0
+						for i, n := range names {
+							if n == policy.Prompt {
+								idx = i
+								break
+							}
+						}
+						if step < 0 {
+							idx = (idx - 1 + len(names)) % len(names)
+						} else {
+							idx = (idx + 1) % len(names)
+						}
+						policy.Prompt = names[idx]
+					}
+				}
+				_ = setting.SaveCompaction(policy)
 				_ = h.settings.Reload(h.cwd)
 			}
 		}
@@ -381,6 +432,26 @@ func (h *Host) openSettingsPanel() {
 	}, h.dismissOverlay)
 
 	h.showCardOverlay(panel, 78)
+}
+
+func stepIntChoice(cur int, choices []int, step int) int {
+	if len(choices) == 0 {
+		return cur
+	}
+	idx := 0
+	for i, v := range choices {
+		if v == cur {
+			idx = i
+			break
+		}
+		if v < cur {
+			idx = i
+		}
+	}
+	if step < 0 {
+		return choices[(idx-1+len(choices))%len(choices)]
+	}
+	return choices[(idx+1)%len(choices)]
 }
 
 func nextPreviewCount(cur int) int {

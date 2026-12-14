@@ -195,12 +195,21 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 		t.Fatalf("expected theme to toggle from %q", before)
 	}
 
-	// /settings opens bordered multi-tab Settings card cleanly without clipping bottom border.
+	// /settings opens bordered multi-tab Settings card cleanly without clipping bottom border,
+	// matching upstream's 4 tabs (Appearance, Permissions, General [Auto update only], Compaction).
 	h.Submit("/settings")
 	h.Engine().RenderNow()
 	settingsScreen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(settingsScreen, "Settings") || !strings.Contains(settingsScreen, "APPEARANCE") || !strings.Contains(settingsScreen, "╰") {
-		t.Fatalf("expected bordered multi-tab Settings card:\n%s", settingsScreen)
+	if !strings.Contains(settingsScreen, "Settings") || !strings.Contains(settingsScreen, "APPEARANCE") || !strings.Contains(settingsScreen, "COMPACTION") || !strings.Contains(settingsScreen, "╰") {
+		t.Fatalf("expected bordered 4-tab Settings card:\n%s", settingsScreen)
+	}
+	// Tab twice -> General tab has Auto update and must NOT duplicate Auto memory (which lives in /reflect).
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	h.Engine().RenderNow()
+	generalScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(generalScreen, "Auto update") || strings.Contains(generalScreen, "Auto memory") {
+		t.Fatalf("expected General tab to show only Auto update (Auto memory belongs in /reflect):\n%s", generalScreen)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
 

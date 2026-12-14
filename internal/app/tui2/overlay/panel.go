@@ -14,23 +14,24 @@ import (
 // San overlay panel so all panels share one cohesive rounded-card boundary,
 // header lockup, tab strip, SurfaceBg search box, detail footer, and hint bar.
 type PanelChrome struct {
-	Glyph       string
-	Title       string
-	Tagline     string
-	Breadcrumb  string // non-empty replaces tagline/tabs with "Title › Breadcrumb"
-	Tabs        []string
-	ActiveTab   int
-	Searchable  bool
-	SearchQuery string
-	SearchHint  string
-	SearchCount string // e.g. "(3/12)"
-	Focused     bool
-	ShowCursor  bool
-	Body        []string
-	Footer      []string // 0..2 lines pinned at bottom of body (description / status)
-	Status      string
-	StatusErr   bool
-	Hints       string
+	Glyph         string
+	Title         string
+	Tagline       string
+	Breadcrumb    string // non-empty replaces tagline/tabs with "Title › Breadcrumb"
+	Tabs          []string
+	ActiveTab     int
+	Searchable    bool
+	SearchQuery   string
+	SearchHint    string
+	SearchCount   string // e.g. "(3/12)"
+	Focused       bool
+	ShowCursor    bool
+	Body          []string
+	MinBodyHeight int      // optional minimum body rows to keep tab heights steady without giant blank gaps
+	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
+	Status        string
+	StatusErr     bool
+	Hints         string
 }
 
 // PanelBodyBudget returns the safe body row count inside a rounded card overlay
@@ -74,16 +75,29 @@ func RenderPanelCard(ctx tui.RenderContext, width int, c PanelChrome) tui.Lines 
 		rows = append(rows, "")
 		activePill := th.Style().Fg(th.SelectionFg).Bg(th.Focus).Bold()
 		idleTab := th.Style().Fg(th.Muted).Bold()
+		pad := "  "
+		gap := "  "
+		totalW := 0
+		for i, name := range c.Tabs {
+			if i > 0 {
+				totalW += len(gap)
+			}
+			totalW += ansi.Width(name) + 2*len(pad)
+		}
+		if totalW > innerW {
+			pad = " "
+			gap = " "
+		}
 		parts := make([]string, len(c.Tabs))
 		for i, name := range c.Tabs {
-			label := "  " + strings.ToUpper(name) + "  "
+			label := pad + strings.ToUpper(name) + pad
 			if i == c.ActiveTab {
 				parts[i] = activePill.Render(label)
 			} else {
 				parts[i] = idleTab.Render(label)
 			}
 		}
-		rows = append(rows, ansi.Truncate(strings.Join(parts, "  "), innerW, "…"))
+		rows = append(rows, ansi.Truncate(strings.Join(parts, gap), innerW, "…"))
 	}
 
 	rows = append(rows, rule)
@@ -130,7 +144,14 @@ func RenderPanelCard(ctx tui.RenderContext, width int, c PanelChrome) tui.Lines 
 		body = body[:bodyBudget]
 	}
 	rows = append(rows, body...)
-	for i := len(body); i < bodyBudget; i++ {
+	targetBody := len(body)
+	if c.MinBodyHeight > targetBody {
+		targetBody = min(c.MinBodyHeight, bodyBudget)
+	}
+	for i := len(body); i < targetBody; i++ {
+		rows = append(rows, "")
+	}
+	if len(footer) > 0 && targetBody == len(body) {
 		rows = append(rows, "")
 	}
 	rows = append(rows, footer...)

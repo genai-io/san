@@ -184,16 +184,24 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 			hints = "↑/↓ navigate · ←/→ or Enter change · Tab switch tab · Esc close"
 		}
 
+		maxItems := 0
+		for _, t := range s.tabs {
+			if len(t.Items) > maxItems {
+				maxItems = len(t.Items)
+			}
+		}
+
 		return RenderPanelCard(ctx, cols, PanelChrome{
-			Glyph:     s.glyph,
-			Title:     s.title,
-			Tagline:   s.tagline,
-			Tabs:      tabNames,
-			ActiveTab: s.tabIdx,
-			Focused:   s.focused,
-			Body:      body,
-			Footer:    footer,
-			Hints:     hints,
+			Glyph:         s.glyph,
+			Title:         s.title,
+			Tagline:       s.tagline,
+			Tabs:          tabNames,
+			ActiveTab:     s.tabIdx,
+			Focused:       s.focused,
+			Body:          body,
+			MinBodyHeight: max(3, maxItems+1),
+			Footer:        footer,
+			Hints:         hints,
 		}).Rows
 	})
 }
