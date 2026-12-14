@@ -1,0 +1,235 @@
+package overlay
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
+	"github.com/genai-io/tui-go/widget"
+)
+
+// CardFrame describes the shared visual frame rendered around every floating
+// San card overlay: header lockup, tab strip, SurfaceBg search box, detail
+// footer, and hint bar.
+type CardFrame struct {
+	Glyph         string
+	Title         string
+	Tagline       string
+	Breadcrumb    string // non-empty replaces tagline/tabs with "Title › Breadcrumb"
+	Tabs          []string
+	ActiveTab     int
+	Searchable    bool
+	SearchQuery   string
+	SearchHint    string
+	SearchCount   string // e.g. "(3/12)"
+	Focused       bool
+	ShowCursor    bool
+	Body          []string
+	MinBodyHeight int      // optional minimum body rows to keep tab heights steady without giant blank gaps
+	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
+	Status        string
+	StatusErr     bool
+	Hints         string
+}
+
+// tabSpan records the clickable X range [StartX, EndX) of a rendered tab pill
+// in overlay-local coordinates (accounting for border + horizontal padding).
+type tabSpan struct {
+	StartX int
+	EndX   int
+}
+
+const (
+	cardPadX       = 2
+	cardFrameWidth = 2 + 2*cardPadX // left/right border (2) + horizontal padding
+)
+
+// activeTabTextColor returns a high-contrast foreground color guaranteed legible
+// against th.Focus in both Dark and Light appearances.
+func activeTabTextColor(th *theme.Theme) theme.Color {
+	if th != nil && th.Appearance == theme.AppearanceLight {
+		return theme.Hex("#FFFFFF")
+	}
+	return theme.Hex("#0B1220")
+}
+
+// CardBodyHeight returns the safe body row count inside a rounded card overlay
+// (85% viewport max height) so the bottom border ╰───╯ is never clipped.
+func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
+	maxCard := max(10, (viewportHeight*85)/100-2)
+	frameRows := 6 // top/bottom border (2) + header (1) + header rule (1) + footer rule (1) + hints (1)
+	if hasTabs {
+		frameRows += 2
+	}
+	if hasSearch {
+		frameRows += 2
+	}
+	return max(3, min(16, maxCard-frameRows))
+}
+
+// layoutTabStrip renders tabs inside innerW and returns the rendered row along
+// with each tab's overlay-local X hit span.
+func layoutTabStrip(th *theme.Theme, tabs []string, active int, innerW int) (string, []tabSpan) {
+	activePill := th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold()
+	idleTab := th.Style().Fg(th.Muted).Bold()
+	pad := "  "
+	gap := "  "
+	totalW := 0
+	for i, name := range tabs {
+		if i > 0 {
+			totalW += len(gap)
+		}
+		totalW += ansi.Width(name) + 2*len(pad)
+	}
+	if totalW > innerW {
+		pad = " "
+		gap = " "
+	}
+	parts := make([]string, len(tabs))
+	spans := make([]tabSpan, len(tabs))
+	curX := 1 + cardPadX // border (1) + left padding
+	for i, name := range tabs {
+		if i > 0 {
+			curX += len(gap)
+		}
+		label := pad + strings.ToUpper(name) + pad
+		w := ansi.Width(label)
+		spans[i] = tabSpan{StartX: curX, EndX: curX + w}
+		curX += w
+		if i == active {
+			parts[i] = activePill.Render(label)
+		} else {
+			parts[i] = idleTab.Render(label)
+		}
+	}
+	return ansi.Truncate(strings.Join(parts, gap), innerW, "…"), spans
+}
+
+// RenderCard frames CardFrame inside a crisp, calm rounded border card
+// matching San's PanelPopup aesthetic: neutral outer border, faint interior
+// hairlines, high-contrast active pill, generous horizontal padding, and zero
+// clipping.
+func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
+	th := ctx.ThemeOrDefault()
+	innerW := max(1, width-cardFrameWidth)
+	rule := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("─", innerW))
+
+	var rows []string
+
+	// 1. Header lockup or sub-view breadcrumb.
+	left := ""
+	if frame.Glyph != "" {
+		left += th.Fg(th.Focus, frame.Glyph+" ")
+	}
+	left += th.Style().Fg(th.TextBright).Bold().Render(frame.Title)
+	if frame.Breadcrumb != "" {
+		left += th.Fg(th.Muted, "  ›  ") + th.Style().Fg(th.Text).Bold().Render(frame.Breadcrumb)
+	} else if frame.Tagline != "" {
+		left += th.Style().Fg(th.Muted).Italic().Render("   " + frame.Tagline)
+	}
+	rows = append(rows, ansi.Truncate(left, innerW, "…"))
+
+	// 2. Optional tab strip (hidden when inside a breadcrumb sub-view).
+	if len(frame.Tabs) > 1 && frame.Breadcrumb == "" {
+		rows = append(rows, "")
+		tabRow, _ := layoutTabStrip(th, frame.Tabs, frame.ActiveTab, innerW)
+		rows = append(rows, tabRow)
+	}
+
+	rows = append(rows, rule)
+
+	// 3. Optional SurfaceBg search input with hardware IME cursor.
+	if frame.Searchable && frame.Breadcrumb == "" {
+		ph := frame.SearchHint
+		if ph == "" {
+			ph = "Type to filter…"
+		}
+		var searchText string
+		if frame.SearchQuery == "" {
+			if frame.Focused && frame.ShowCursor {
+				searchText = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
+			} else {
+				searchText = " " + th.Fg(th.Muted, ph)
+			}
+		} else {
+			if frame.Focused && frame.ShowCursor {
+				searchText = " " + th.Fg(th.TextBright, frame.SearchQuery) + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, frame.SearchCount)
+			} else {
+				searchText = " " + th.Fg(th.TextBright, frame.SearchQuery) + th.Fg(th.Muted, frame.SearchCount)
+			}
+		}
+		rows = append(rows, th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(searchText, innerW)))
+		rows = append(rows, "")
+	}
+
+	// 4. Body + pinned footer/status inside exact height budget.
+	footer := make([]string, 0, len(frame.Footer)+1)
+	footer = append(footer, frame.Footer...)
+	if frame.Status != "" {
+		clr := th.Success
+		if frame.StatusErr {
+			clr = th.Error
+		}
+		footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(frame.Status, max(1, innerW-2), "…")))
+	}
+
+	budget := CardBodyHeight(ctx.Viewport.Height, len(frame.Tabs) > 1 && frame.Breadcrumb == "", frame.Searchable && frame.Breadcrumb == "")
+	bodyBudget := max(1, budget-len(footer))
+	body := frame.Body
+	if len(body) > bodyBudget {
+		body = body[:bodyBudget]
+	}
+	rows = append(rows, body...)
+	targetBody := len(body)
+	if frame.MinBodyHeight > targetBody {
+		targetBody = min(frame.MinBodyHeight, bodyBudget)
+	}
+	for i := len(body); i < targetBody; i++ {
+		rows = append(rows, "")
+	}
+	if len(footer) > 0 && targetBody == len(body) {
+		rows = append(rows, "")
+	}
+	rows = append(rows, footer...)
+
+	// 5. Bottom hairline + muted key hints.
+	rows = append(rows, rule)
+	hints := frame.Hints
+	if hints == "" {
+		hints = "↑/↓ navigate · Enter select · Esc close"
+	}
+	rows = append(rows, th.Fg(th.Muted, ansi.Truncate(hints, innerW, "…")))
+
+	// Keep outer frame quiet (th.Border) so the active tab pill and focused row
+	// own the accent color rather than competing with a loud full-perimeter frame.
+	box := widget.NewBox(cardLines(rows), widget.BoxOptions{
+		Border: widget.BorderRounded,
+		PadX:   cardPadX,
+	})
+	return box.Render(ctx, width)
+}
+
+func formatFilterCount(filtered, total int) string {
+	return fmt.Sprintf(" (%d/%d)", filtered, total)
+}
+
+type cardLines []string
+
+func (l cardLines) Render(_ tui.RenderContext, width int) tui.Lines {
+	return tui.Lines{Rows: l, Width: width}
+}
+
+func dotForState(enabled, warning, errored bool, th *theme.Theme) string {
+	switch {
+	case errored:
+		return th.Fg(th.Error, "✗")
+	case warning:
+		return th.Fg(th.Warning, "◐")
+	case enabled:
+		return th.Fg(th.Success, "●")
+	default:
+		return th.Fg(th.Dim, "○")
+	}
+}

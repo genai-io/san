@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/genai-io/san/internal/app/tui/widgets"
+	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/spf13/cobra"
 )

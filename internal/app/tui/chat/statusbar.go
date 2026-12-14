@@ -1,0 +1,246 @@
+package chat
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
+)
+
+// StatusSnapshot holds the metrics rendered on San's bottom status row.
+type StatusSnapshot struct {
+	OperationMode   setting.OperationMode
+	ModeHint        bool // true briefly after startup or mode cycle
+	ModelName       string
+	Thinking        string
+	Toast           string
+	HasUnreadOutput bool // true when streaming while scrolled away from bottom
+	ContextTokens   int
+	ContextWindow   int
+	Cost            llm.CostTotal
+	ShowBar         bool
+}
+
+// StatusBar renders San's exact bottom status row: left-aligned operation mode
+// (empty in default mode once ModeHint expires) and right-aligned priority-
+// dropping cluster flush with the cols-1 composer separator above it.
+type StatusBar struct {
+	tui.Cache
+	snap StatusSnapshot
+}
+
+func NewStatusBar() *StatusBar { return &StatusBar{} }
+
+func (s *StatusBar) Update(snap StatusSnapshot) {
+	s.snap = snap
+	s.Invalidate()
+}
+
+type statusSegment struct {
+	text     string
+	priority int
+}
+
+func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
+	return s.Cache.Render(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		snap := s.snap
+
+		// Left side: mode indicator (+ transient shift+tab hint).
+		modeLabel, modeHint := formatOperationMode(snap.OperationMode, th)
+		left := modeLabel
+		switch {
+		case snap.ModeHint && modeLabel == "":
+			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+		case snap.ModeHint:
+			left += modeHint
+		}
+
+		// Match original San: leave the terminal's final column untouched so
+		// right-aligned status aligns flush with the cols-1 composer rule.
+		effectiveW := max(1, cols-1)
+		leftW := ansi.Width(left)
+		if leftW > effectiveW {
+			return []string{ansi.Truncate(left, effectiveW, "…")}
+		}
+
+		// Right side: priority-ranked cluster (model always wins).
+		rightBudget := effectiveW - leftW
+		if leftW > 0 {
+			rightBudget -= 2 // minimum 2-column gap between left and right
+		}
+		right := renderStatusCluster(snap, rightBudget, th)
+		if right == "" {
+			if left == "" {
+				return []string{" "}
+			}
+			return []string{left}
+		}
+
+		rightW := ansi.Width(right)
+		gap := effectiveW - leftW - rightW
+		if leftW > 0 {
+			gap = max(2, gap)
+		} else {
+			gap = max(0, gap)
+		}
+		return []string{left + strings.Repeat(" ", gap) + right}
+	})
+}
+
+func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) string {
+	if snap.ModelName == "" || maxWidth <= 0 {
+		return ""
+	}
+	sep := th.Fg(th.Dim, " · ")
+	sepW := ansi.Width(sep)
+
+	var segs []statusSegment
+	modelLabel := snap.ModelName
+	if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
+		modelLabel += " (" + snap.Thinking + ")"
+	}
+	// Primary metric (model) uses crisp Text; secondary telemetry recedes to Dim.
+	segs = append(segs, statusSegment{text: th.Fg(th.Text, modelLabel), priority: 1})
+
+	if snap.Toast != "" {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.Toast), priority: 2})
+	} else if snap.HasUnreadOutput {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, "↓ New output (End)"), priority: 2})
+	}
+	segs = append(segs, statusSegment{
+		text:     th.Fg(th.Dim, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
+		priority: 3,
+	})
+	if snap.ShowBar {
+		segs = append(segs, statusSegment{
+			text:     renderContextBar(snap.ContextTokens, snap.ContextWindow, th),
+			priority: 4,
+		})
+	}
+	if !snap.Cost.IsZero() {
+		var parts []string
+		for _, m := range snap.Cost.Amounts() {
+			sym := "$"
+			if m.Currency == llm.CurrencyCNY {
+				sym = "¥"
+			}
+			if m.Amount >= 0.01 {
+				parts = append(parts, fmt.Sprintf("%s%.2f", sym, m.Amount))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s%.4f", sym, m.Amount))
+			}
+		}
+		segs = append(segs, statusSegment{
+			text:     th.Fg(th.Dim, strings.Join(parts, " + ")),
+			priority: 5,
+		})
+	}
+
+	survivors := fitStatusSegments(segs, maxWidth, sepW)
+	return strings.Join(survivors, sep)
+}
+
+func fitStatusSegments(segs []statusSegment, maxWidth, sepW int) []string {
+	if maxWidth <= 0 || len(segs) == 0 {
+		return nil
+	}
+	order := make([]int, len(segs))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		if segs[a].priority < segs[b].priority {
+			return -1
+		}
+		if segs[a].priority > segs[b].priority {
+			return 1
+		}
+		return 0
+	})
+	keep := make([]bool, len(segs))
+	remaining := maxWidth
+	kept := 0
+	for _, i := range order {
+		need := ansi.Width(segs[i].text)
+		if kept > 0 {
+			need += sepW
+		}
+		if need > remaining {
+			continue
+		}
+		keep[i] = true
+		remaining -= need
+		kept++
+	}
+	out := make([]string, 0, kept)
+	for i, seg := range segs {
+		if keep[i] {
+			out = append(out, seg.text)
+		}
+	}
+	return out
+}
+
+func formatOperationMode(mode setting.OperationMode, th *theme.Theme) (label, hint string) {
+	hint = th.Fg(th.Muted, " (shift+tab to cycle)")
+	switch mode {
+	case setting.ModeAutoAccept:
+		return "  " + th.Fg(th.Success, "⏵⏵ accept edits"), hint
+	case setting.ModeAutoPilot:
+		return "  " + th.Fg(th.Warning, "⏵⏵ autopilot"), hint
+	case setting.ModeBypassPermissions:
+		return "  " + th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
+	default:
+		return "", ""
+	}
+}
+
+func formatContextRatio(used, limit int) string {
+	if limit <= 0 {
+		return formatTokens(used) + "/--"
+	}
+	return formatTokens(used) + "/" + formatTokens(limit)
+}
+
+func formatTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}
+
+func renderContextBar(used, limit int, th *theme.Theme) string {
+	const cells = 10
+	if limit <= 0 {
+		return th.Fg(th.Muted, "["+strings.Repeat("-", cells)+"] --")
+	}
+	pct := float64(used) / float64(limit) * 100
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := min(cells, int(pct/100*cells+0.5))
+	bar := "[" + strings.Repeat("█", filled) + strings.Repeat("░", cells-filled) + fmt.Sprintf("] %d%%", int(pct+0.5))
+	switch {
+	case pct >= 90:
+		return th.Style().Fg(th.Error).Bold().Render(bar)
+	case pct > 80:
+		return th.Fg(th.Error, bar)
+	case pct > 50:
+		return th.Fg(th.Warning, bar)
+	default:
+		return th.Fg(th.Success, bar)
+	}
+}
