@@ -13,7 +13,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/cli"
 	"github.com/genai-io/san/internal/app/tui"
-	"github.com/genai-io/san/internal/app/tui2"
+	"github.com/genai-io/san/internal/app/tuilegacy"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/persona"
@@ -165,13 +165,13 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 		})
 	}
 	if useLegacyTUI(cliOpts.legacyTUI, os.Getenv("SAN_TUI")) {
-		return tui.Run(opts)
+		return tuilegacy.Run(opts)
 	}
 	mode := tuigo.ModeFullscreen
 	if strings.EqualFold(cliOpts.tuiMode, "inline") {
 		mode = tuigo.ModeInline
 	}
-	return tui2.Run(tui2.Options{Run: opts, Mode: mode})
+	return tui.Run(tui.Options{Run: opts, Mode: mode})
 }
 
 func useLegacyTUI(legacyFlag bool, envVal string) bool {

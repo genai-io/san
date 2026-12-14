@@ -1,0 +1,959 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tuilegacy/input"
+	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
+	"github.com/genai-io/san/internal/aside"
+	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/core/system"
+	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/flow"
+	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/reflect/recap"
+	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
+	"github.com/genai-io/sdk-go/pkg/ai/auth"
+)
+
+const btwSystemInstructions = `<system-reminder>This is a side question from the user. Answer it directly in a single response from what this conversation already holds.
+- You are a separate, one-off answer: the main work is not interrupted and continues on its own, and there is no follow-up turn.
+- Answer only this question. Requests earlier in the conversation are the main agent's to carry out, not yours.
+- You cannot use tools here, and nothing written as a tool call runs. If answering needs reading files, running commands or searching, say it can't be checked from a side question and suggest asking in the main conversation.
+- If you don't know, say so; never promise to look it up.
+</system-reminder>`
+
+func (h *Host) buildLLMClient() *llm.Client {
+	if h.provider == nil || h.currentModel == nil {
+		return nil
+	}
+	var maxTokens int
+	if h.store != nil {
+		_, maxOut := h.store.CachedModelLimitsForProvider(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
+		maxTokens = llm.OutputCap(maxOut)
+	}
+	return llm.NewClient(h.provider, h.currentModel.ModelID, maxTokens)
+}
+
+func (h *Host) activeMessages() []core.Message {
+	if h.runtime != nil && h.runtime.Active() {
+		if msgs := h.runtime.Messages(); len(msgs) > 0 {
+			return msgs
+		}
+	}
+	if h.session != nil {
+		snap := h.session.Snapshot()
+		return snap.Messages()
+	}
+	return nil
+}
+
+// ── /context ────────────────────────────────────────────────────────────────
+
+func (h *Host) handleContextCommand(args string) {
+	if sub, rest, _ := strings.Cut(strings.TrimSpace(args), " "); sub == "limit" {
+		h.handleContextLimit(rest)
+		return
+	}
+	win := h.contextWindow()
+	model := h.modelDisplayName()
+	if model == "" {
+		model = "none"
+	}
+	pct := 0.0
+	if win > 0 {
+		pct = float64(h.contextTokens) / float64(win) * 100
+	}
+	msg := fmt.Sprintf("Model: %s · Context: %s / %s tokens (%.1f%%)",
+		model, widgets.FormatTokenCount(h.contextTokens), widgets.FormatTokenCount(win), pct)
+	if !h.cost.IsZero() {
+		var parts []string
+		for _, amt := range h.cost.Amounts() {
+			sym := "$"
+			if amt.Currency == llm.CurrencyCNY {
+				sym = "¥"
+			}
+			if amt.Amount >= 0.01 {
+				parts = append(parts, fmt.Sprintf("%s%.2f", sym, amt.Amount))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s%.4f", sym, amt.Amount))
+			}
+		}
+		if len(parts) > 0 {
+			msg += " · Cost: " + strings.Join(parts, " + ")
+		}
+	}
+	h.addNotice(chat.NoticeInfo, msg)
+}
+
+func (h *Host) handleContextLimit(args string) {
+	if h.store == nil || h.currentModel == nil {
+		h.addNotice(chat.NoticeWarning, "No model selected. Use /models to select a model first.")
+		return
+	}
+	args = strings.TrimSpace(args)
+	if args == "reset" {
+		if err := h.store.ClearContextLimit(h.currentModel.ModelID); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.refreshStatus()
+		h.addNotice(chat.NoticeSuccess, "Cleared context limit override for "+h.currentModel.ModelID+".")
+		return
+	}
+	var window, output int
+	if _, err := fmt.Sscanf(args, "%d %d", &window, &output); err != nil || window <= 0 || output <= 0 {
+		h.addNotice(chat.NoticeInfo, "Usage:\n  /context limit <window> <output>  override the current model's context window and max output\n  /context limit reset              drop the override")
+		return
+	}
+	if output >= window {
+		h.addNotice(chat.NoticeWarning, "Max output must be smaller than the context window.")
+		return
+	}
+	if err := h.store.SetContextLimit(h.currentModel.ModelID, window, output); err != nil {
+		h.addNotice(chat.NoticeError, err.Error())
+		return
+	}
+	h.refreshStatus()
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("%s: window %s · max output %s · safe prompt budget %s",
+		h.currentModel.ModelID,
+		widgets.FormatTokenCount(window),
+		widgets.FormatTokenCount(output),
+		widgets.FormatTokenCount(llm.ContextBudget(window, output)),
+	))
+}
+
+// ── /compact ────────────────────────────────────────────────────────────────
+
+func (h *Host) handleCompactCommand(args string) {
+	if h.provider == nil || h.currentModel == nil {
+		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		return
+	}
+	if h.streaming {
+		h.addNotice(chat.NoticeWarning, "Cannot compact while streaming.")
+		return
+	}
+	if h.compacting {
+		h.addNotice(chat.NoticeInfo, "Compaction is already in progress.")
+		return
+	}
+	client := h.buildLLMClient()
+	native := h.activeMessages()
+	msgs := client.RequestMessages(native)
+	if len(msgs) < core.MinMessagesToCompact {
+		h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+		return
+	}
+
+	var completion *session.Completion
+	if h.session != nil {
+		completion = h.session.Completion(session.PurposeCompaction)
+	}
+	var promptText string
+	if h.settings != nil {
+		promptText = h.settings.Compaction().PromptText()
+	}
+	req := runtime.CompactRequest{
+		Ctx:          context.Background(),
+		Client:       client,
+		Messages:     msgs,
+		SummaryFocus: strings.TrimSpace(args),
+		PromptText:   promptText,
+		Trigger:      "manual",
+		Completion:   completion,
+	}
+	h.compacting = true
+	h.layout.Wait.Start("Compacting context…")
+	h.engine.RequestRender()
+
+	owner := h.session
+	go func() {
+		res := req.Run()
+		h.engine.Update(func() {
+			h.compacting = false
+			h.layout.Wait.Stop()
+			if res.Err != nil {
+				if res.Completion != nil {
+					_ = res.Completion.Close()
+				}
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+				return
+			}
+			if owner != h.session {
+				if res.Completion != nil {
+					_ = res.Completion.Close()
+				}
+				return
+			}
+			if h.runtime != nil && h.runtime.Active() && res.Completion != nil {
+				if accepted, err := h.runtime.Compact(res.Completion.Compaction(res.Summary)); err != nil {
+					_ = res.Completion.Close()
+					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
+					return
+				} else if accepted {
+					return
+				}
+			}
+			if owner != nil && res.Completion != nil {
+				if summary, info, err := runtime.RecordManualCompaction(owner, res); err == nil {
+					if h.runtime != nil {
+						h.runtime.SetMessages([]core.Message{summary})
+					}
+					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, nil)
+					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
+					return
+				}
+				_ = res.Completion.Close()
+			}
+			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
+		})
+	}()
+}
+
+// ── /btw & /recap ───────────────────────────────────────────────────────────
+
+func (h *Host) handleBtwCommand(args string) {
+	question := strings.TrimSpace(args)
+	if question == "" {
+		h.addNotice(chat.NoticeInfo, "Usage: /btw <question>")
+		return
+	}
+	client := h.buildLLMClient()
+	if client == nil {
+		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		return
+	}
+	var sysPrompt string
+	var schemas []core.ToolSchema
+	if h.runtime != nil && h.runtime.System() != nil {
+		sysPrompt = h.runtime.System().Prompt()
+		if tools := h.runtime.Tools(); tools != nil {
+			schemas = tools.Schemas()
+		}
+	}
+	owner := h.session
+	snap := aside.NewSnapshot(aside.SnapshotOptions{
+		Client:   client,
+		System:   sysPrompt,
+		Tools:    schemas,
+		Messages: h.activeMessages(),
+		Owner:    owner,
+		Purpose:  session.PurposeBtw,
+	}, btwSystemInstructions, question)
+
+	h.addNotice(chat.NoticeInfo, fmt.Sprintf("btw: %s (thinking…)", question))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		resp, err := snap.Complete(ctx)
+		rec := snap.Recording()
+		answer := ""
+		if err != nil {
+			answer = "Error: " + err.Error()
+		} else if txt := strings.TrimSpace(resp.Content.Text()); txt != "" {
+			answer = txt
+		} else if calls := resp.Content.ToolCalls(); len(calls) > 0 {
+			answer = fmt.Sprintf("(The model tried to call %s instead of answering. Ask in the main conversation.)", calls[0].Name)
+		} else {
+			answer = "(No answer.)"
+		}
+		h.engine.Update(func() {
+			if owner != h.session {
+				_ = rec.Close()
+				return
+			}
+			text := fmt.Sprintf("btw: %s\n%s", question, answer)
+			_ = aside.FinishChange(context.Background(), rec, text, nil)
+			h.addNotice(chat.NoticeInfo, text)
+		})
+	}()
+}
+
+func (h *Host) handleRecapCommand() {
+	client := h.buildLLMClient()
+	if client == nil {
+		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		return
+	}
+	msgs := h.activeMessages()
+	if len(msgs) == 0 {
+		h.addNotice(chat.NoticeInfo, "Nothing to recap yet.")
+		return
+	}
+	var sysPrompt string
+	if h.runtime != nil && h.runtime.System() != nil {
+		sysPrompt = h.runtime.System().Prompt()
+	}
+	goal := strings.TrimSpace(h.autoPilot.ActiveMission())
+	prompt := recap.Instructions("", goal)
+	owner := h.session
+	snap := aside.NewSnapshot(aside.SnapshotOptions{
+		Client:   client,
+		System:   sysPrompt,
+		Messages: msgs,
+		Owner:    owner,
+		Purpose:  session.PurposeRecap,
+	}, prompt)
+
+	h.addNotice(chat.NoticeInfo, "Generating session recap…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		resp, err := snap.Complete(ctx)
+		rec := snap.Recording()
+		h.engine.Update(func() {
+			if owner != h.session {
+				_ = rec.Close()
+				return
+			}
+			if err != nil {
+				_ = rec.Close()
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Recap failed: %v", err))
+				return
+			}
+			text := strings.TrimSpace(resp.Content.Text())
+			if text == "" {
+				text = "(No recap generated.)"
+			}
+			_ = aside.FinishChange(context.Background(), rec, text, nil)
+			h.addNotice(chat.NoticeInfo, "Recap:\n"+text)
+		})
+	}()
+}
+
+// ── /quota ──────────────────────────────────────────────────────────────────
+
+func (h *Host) handleQuotaCommand(args string) {
+	if strings.TrimSpace(args) != "" {
+		h.addNotice(chat.NoticeInfo, "Usage: /quota")
+		return
+	}
+	if h.currentModel == nil {
+		h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
+		return
+	}
+	if h.currentModel.Provider == llm.Copilot {
+		h.addNotice(chat.NoticeInfo, "Fetching Copilot quota…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			q, err := llm.FetchCopilotQuota(ctx)
+			h.engine.Update(func() {
+				if err != nil {
+					h.addNotice(chat.NoticeWarning, fmt.Sprintf("Copilot quota unavailable: %v", err))
+					return
+				}
+				h.addNotice(chat.NoticeInfo, formatCopilotQuotaSummary(q))
+			})
+		}()
+		return
+	}
+	if llm.ChatGPTSubscription(h.currentModel) {
+		h.addNotice(chat.NoticeInfo, "Fetching ChatGPT subscription quota…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			u, err := llm.ChatGPTUsage(ctx)
+			h.engine.Update(func() {
+				if err != nil {
+					h.addNotice(chat.NoticeWarning, fmt.Sprintf("ChatGPT limits unavailable: %v", err))
+					return
+				}
+				h.addNotice(chat.NoticeInfo, formatCodexUsageSummary(u, time.Now()))
+			})
+		}()
+		return
+	}
+	h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
+}
+
+func formatCodexUsageSummary(usage auth.CodexUsage, now time.Time) string {
+	var parts []string
+	for _, w := range usage.Windows {
+		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) {
+			continue
+		}
+		label := fmt.Sprintf("%gm", w.Duration.Minutes())
+		if w.Duration%time.Hour == 0 {
+			label = fmt.Sprintf("%gh", w.Duration.Hours())
+		}
+		if w.Duration%(24*time.Hour) == 0 {
+			label = fmt.Sprintf("%gd", w.Duration.Hours()/24)
+		}
+		if w.Duration == 7*24*time.Hour {
+			label = "week"
+		}
+		text := fmt.Sprintf("%s %.0f%% left", label, 100-w.UsedPercent)
+		if !w.ResetsAt.IsZero() {
+			text += " (" + w.ResetsAt.Sub(now).Round(time.Minute).String() + ")"
+		}
+		parts = append(parts, text)
+	}
+	if len(parts) == 0 {
+		return "ChatGPT limits unknown"
+	}
+	return "ChatGPT " + strings.Join(parts, " / ")
+}
+
+func formatCopilotQuotaSummary(quota llm.CopilotQuota) string {
+	name := "Chat"
+	q, ok := quota.Snapshots["chat"]
+	if premium, exists := quota.Snapshots["premium_interactions"]; exists && premium.HasQuota != nil && *premium.HasQuota && !premium.Unlimited {
+		name, q, ok = "Premium", premium, true
+	}
+	if !ok {
+		return "Copilot quota unavailable"
+	}
+	prefix := "Copilot " + name + " "
+	if q.Unlimited {
+		return prefix + "unlimited"
+	}
+	if q.HasQuota != nil && !*q.HasQuota {
+		return prefix + "no quota"
+	}
+	if q.PercentRemaining != nil {
+		return prefix + fmt.Sprintf("%g%% left", *q.PercentRemaining)
+	}
+	if q.Remaining != nil {
+		return prefix + fmt.Sprintf("%g left", *q.Remaining)
+	}
+	return "Copilot quota unavailable"
+}
+
+// ── /think ──────────────────────────────────────────────────────────────────
+
+func (h *Host) handleThinkCommand(args string) {
+	if h.provider == nil || h.currentModel == nil || h.store == nil {
+		h.addNotice(chat.NoticeWarning, "No active model to adjust thinking effort.")
+		return
+	}
+	efforts := llm.ThinkingEffortsForModel(h.provider, h.store, h.currentModel)
+	if len(efforts) == 0 {
+		h.addNotice(chat.NoticeInfo, "Current model does not expose configurable thinking efforts.")
+		return
+	}
+	arg := strings.TrimSpace(strings.ToLower(args))
+	if arg == "" || arg == "toggle" {
+		h.CycleThinkingEffort()
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Thinking effort: %s", h.thinkingEffort))
+		return
+	}
+	if arg == "off" && !slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "off") }) &&
+		slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "none") }) {
+		arg = "none"
+	}
+	for _, allowed := range efforts {
+		if strings.EqualFold(arg, allowed) {
+			h.thinkingEffort = allowed
+			_ = h.store.SetThinkingEffort(h.currentModel.ModelID, allowed)
+			h.refreshStatus()
+			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Thinking effort set to %s", allowed))
+			return
+		}
+	}
+	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Usage: /think [%s]", strings.Join(efforts, "|")))
+}
+
+// ── /init & /trust ──────────────────────────────────────────────────────────
+
+func (h *Host) handleInitCommand(args string) {
+	res, err := input.HandleInitCommand(h.cwd, args)
+	if err != nil {
+		h.addNotice(chat.NoticeError, err.Error())
+		return
+	}
+	if res != "" {
+		h.addNotice(chat.NoticeInfo, res)
+	}
+}
+
+func (h *Host) handleTrustCommand() {
+	key := setting.TrustKey(h.cwd)
+	if setting.IsWorkspaceTrusted(h.cwd) {
+		h.addNotice(chat.NoticeInfo, key+" is already trusted.")
+		return
+	}
+	findings := trust.Findings(h.cwd)
+	if err := setting.TrustWorkspace(h.cwd); err != nil {
+		h.addNotice(chat.NoticeError, "Failed to trust "+key+": "+err.Error())
+		return
+	}
+	if h.settings != nil {
+		_ = h.settings.Reload(h.cwd)
+	}
+	h.reloadPlugins()
+	if len(findings) == 0 {
+		h.addNotice(chat.NoticeSuccess, "Trusted "+key+".")
+		return
+	}
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Trusted %s. Now on:\n- %s", key, strings.Join(findings, "\n- ")))
+}
+
+// ── /goal ───────────────────────────────────────────────────────────────────
+
+func (h *Host) handleGoalCommand(args string) {
+	goal := strings.TrimSpace(args)
+	if strings.EqualFold(goal, "clear") {
+		h.autoPilot.Mission = ""
+		h.autoPilot.MissionState = ""
+		h.addNotice(chat.NoticeInfo, "Autopilot goal cleared.")
+		return
+	}
+	if goal == "" {
+		if cur := strings.TrimSpace(h.autoPilot.Mission); cur == "" {
+			h.addNotice(chat.NoticeInfo, "No goal set. /goal <what to achieve> — autopilot drives until it's done.")
+		} else {
+			h.addNotice(chat.NoticeInfo, "Goal: "+cur+" (/goal clear to stand down)")
+		}
+		return
+	}
+	h.autoPilot.Mission = goal
+	h.autoPilot.EngageDriving()
+	h.mode = setting.ModeAutoPilot
+	if h.sessionPerms != nil {
+		h.sessionPerms.SetMode(h.mode)
+	}
+	h.refreshStatus()
+	h.addNotice(chat.NoticeSuccess, "Goal set (Autopilot engaged): "+goal)
+	h.submitOrQueue(goal)
+}
+
+// ── /loop ───────────────────────────────────────────────────────────────────
+
+const loopUsageText = "Usage:\n" +
+	"  /loop [interval] <prompt>       schedule a recurring prompt (e.g. /loop 5m check build)\n" +
+	"  /loop once <interval> <prompt>  schedule a one-shot prompt\n" +
+	"  /loop list                      open scheduled loop jobs\n" +
+	"  /loop delete <job-id|all>       cancel scheduled loop job(s)"
+
+func (h *Host) handleLoopCommand(args string) {
+	if h.cron == nil {
+		h.addNotice(chat.NoticeWarning, "Loop scheduler unavailable.")
+		return
+	}
+	args = strings.TrimSpace(args)
+	if args == "" {
+		if len(h.cron.List()) > 0 {
+			h.openLoopPanel()
+		} else {
+			h.addNotice(chat.NoticeInfo, loopUsageText)
+		}
+		return
+	}
+	fields := strings.Fields(args)
+	switch strings.ToLower(fields[0]) {
+	case "list", "ls":
+		h.openLoopPanel()
+		return
+	case "delete", "del", "rm", "remove", "cancel":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /loop delete <job-id|all>")
+			return
+		}
+		if strings.EqualFold(fields[1], "all") {
+			jobs := h.cron.List()
+			for _, j := range jobs {
+				_ = h.cron.Delete(j.ID)
+			}
+			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cancelled %d scheduled task(s).", len(jobs)))
+			return
+		}
+		if err := h.cron.Delete(fields[1]); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cancelled scheduled task %s.", fields[1]))
+		return
+	}
+	if strings.HasPrefix(strings.ToLower(args), "once ") {
+		parsed, err := cron.ParseLoopOnceCommand(strings.TrimSpace(args[5:]), time.Now())
+		if err != nil {
+			h.addNotice(chat.NoticeInfo, loopUsageText)
+			return
+		}
+		job, err := h.cron.CreateLoop(parsed)
+		if err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Scheduled one-shot task %s (%s).%s", job.ID, parsed.Human, parsed.Note))
+		return
+	}
+	parsed, err := cron.ParseLoopCommand(args, time.Now())
+	if err != nil {
+		h.addNotice(chat.NoticeInfo, loopUsageText)
+		return
+	}
+	job, err := h.cron.CreateLoop(parsed)
+	if err != nil {
+		h.addNotice(chat.NoticeError, err.Error())
+		return
+	}
+	schedule := parsed.Human
+	if parsed.Cron != "" {
+		schedule += fmt.Sprintf(", cron `%s`", parsed.Cron)
+	}
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Scheduled recurring task %s (%s).%s Executing now.", job.ID, schedule, parsed.Note))
+	h.submitOrQueue(parsed.Prompt)
+}
+
+// ── /group ──────────────────────────────────────────────────────────────────
+
+const groupUsageText = "Usage:\n" +
+	"  /group                                                   open group panel\n" +
+	"  /group members                                           who is in your group\n" +
+	"  /group list                                              every group\n" +
+	"  /group join [group] [--as NAME] [--role TEXT] [--hold]   join or create a group\n" +
+	"  /group leave                                             leave your group\n" +
+	"  /group hold on|off                                       hold incoming messages\n" +
+	"  /group kick <member>                                     remove a member\n" +
+	"  /group disband <group>                                   remove a group"
+
+func (h *Host) handleGroupCommand(args string) {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		h.openGroupPanel()
+		return
+	}
+	fields, err := command.SplitArguments(args)
+	if err != nil || len(fields) == 0 {
+		h.addNotice(chat.NoticeInfo, groupUsageText)
+		return
+	}
+	switch strings.ToLower(fields[0]) {
+	case "members":
+		if listing := group.Listing(); listing != "" {
+			h.addNotice(chat.NoticeInfo, listing)
+		} else {
+			h.addNotice(chat.NoticeInfo, "Not in a group. Use /group join to join one.")
+		}
+	case "list":
+		h.addNotice(chat.NoticeInfo, group.GroupsListing())
+	case "join":
+		h.handleGroupJoin(fields[1:])
+	case "leave":
+		if err := group.Leave(); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Left group.")
+	case "hold":
+		if len(fields) != 2 || (fields[1] != "on" && fields[1] != "off") {
+			h.addNotice(chat.NoticeInfo, "Usage: /group hold on|off")
+			return
+		}
+		if err := group.SetHold(fields[1] == "on"); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Group message hold: "+fields[1])
+	case "kick":
+		if len(fields) != 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /group kick <member>")
+			return
+		}
+		if err := group.Kick(strings.TrimPrefix(fields[1], "@")); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Removed "+fields[1]+" from group.")
+	case "disband":
+		if len(fields) != 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /group disband <group>")
+			return
+		}
+		if err := group.Disband(fields[1]); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Disbanded group "+fields[1]+".")
+	default:
+		h.addNotice(chat.NoticeInfo, groupUsageText)
+	}
+}
+
+func (h *Host) handleGroupJoin(args []string) {
+	grpName := group.DefaultName
+	var asName, role string
+	var hold bool
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--as":
+			if i+1 < len(args) {
+				i++
+				asName = args[i]
+			}
+		case "--role":
+			if i+1 < len(args) {
+				i++
+				role = args[i]
+			}
+		case "--hold":
+			hold = true
+		default:
+			if !strings.HasPrefix(args[i], "--") && grpName == group.DefaultName {
+				grpName = args[i]
+			}
+		}
+	}
+	if asName == "" {
+		asName, _ = group.Fallback("", h.cwd)
+		asName = group.FreeName(grpName, asName)
+	}
+	sessID := ""
+	if h.session != nil {
+		sessID = h.session.ID()
+	}
+	mem, err := group.Join(grpName, group.Member{
+		Name:      asName,
+		Role:      role,
+		SessionID: sessID,
+		Cwd:       h.cwd,
+		PID:       os.Getpid(),
+		Hold:      hold,
+		State:     group.Idle,
+	})
+	if err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to join group: %v", err))
+		return
+	}
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Joined group %s as @%s", grpName, mem.Name))
+}
+
+// ── /flow ───────────────────────────────────────────────────────────────────
+
+func (h *Host) flowDirs() []string {
+	var dirs []string
+	if h.cwd != "" {
+		dirs = append(dirs, flow.DefinitionDir(confdir.Dir(h.cwd)))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, flow.DefinitionDir(confdir.Dir(home)))
+	}
+	return dirs
+}
+
+func (h *Host) handleFlowCommand(args string) {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		h.openFlowPanel()
+		return
+	}
+	fields, err := command.SplitArguments(args)
+	if err == nil && len(fields) > 0 {
+		switch fields[0] {
+		case "list":
+			h.openFlowPanel()
+			return
+		case "show":
+			if len(fields) != 2 {
+				h.addNotice(chat.NoticeInfo, "Usage: /flow show <name>")
+				return
+			}
+			src, err := flow.ReadDefinition(fields[1], h.flowDirs()...)
+			if err != nil {
+				h.addNotice(chat.NoticeError, err.Error())
+				return
+			}
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Flow %s:\n%s", fields[1], src))
+			return
+		}
+	}
+	// Natural-language goal: draft a flow blueprint in the conversation.
+	catalog := ""
+	if h.subagents != nil {
+		catalog = h.subagents.AgentCatalog()
+	}
+	h.submitOrQueue(flow.AuthoringPrompt(catalog, args))
+}
+
+// ── /tree, /memory, /reflect, /mcp, /plugin subcommand dispatch ─────────────
+
+func (h *Host) handleTreeCommand(args string) {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		h.openTreePanel()
+		return
+	}
+	sub, rest, _ := strings.Cut(args, " ")
+	if sub == "label" {
+		if h.session == nil {
+			h.addNotice(chat.NoticeWarning, "No active session.")
+			return
+		}
+		head := h.session.Head()
+		if head == 0 {
+			h.addNotice(chat.NoticeInfo, "No committed node to label yet.")
+			return
+		}
+		label := strings.TrimSpace(rest)
+		patch := session.ClearField[string]()
+		if label != "" {
+			patch = session.SetField(label)
+		}
+		if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
+			Labels: map[uint64]session.PatchField[string]{head: patch},
+		}); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to label node #%d: %v", head, err))
+			return
+		}
+		if label == "" {
+			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cleared label on node #%d.", head))
+		} else {
+			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Labeled node #%d as %q.", head, label))
+		}
+		return
+	}
+	h.addNotice(chat.NoticeInfo, "Usage: /tree  or  /tree label <name>")
+}
+
+func (h *Host) handleMemoryCommand(args string) {
+	arg := strings.TrimSpace(strings.ToLower(args))
+	switch arg {
+	case "", "browse", "list", "show":
+		h.openMemoryPanel()
+	case "on", "off":
+		if h.settings == nil {
+			h.addNotice(chat.NoticeWarning, "Settings unavailable.")
+			return
+		}
+		on := arg == "on"
+		if err := setting.SaveAutoMemory(h.cwd, on, setting.ScopeUser); err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		_ = h.settings.Reload(h.cwd)
+		h.addNotice(chat.NoticeSuccess, "Auto Memory "+arg+".")
+	default:
+		paths := system.GetAllMemoryPaths(h.cwd)
+		var b strings.Builder
+		b.WriteString("Memory files:\n")
+		b.WriteString("  Global:  " + paths.Global + "\n")
+		if p := system.FindNearestMemoryFile(paths.Project); p != "" {
+			b.WriteString("  Project: " + p + "\n")
+		} else if len(paths.Project) > 0 {
+			b.WriteString("  Project: " + paths.Project[0] + " (not created)\n")
+		}
+		b.WriteString("  Local:   " + paths.Local)
+		h.addNotice(chat.NoticeInfo, b.String())
+	}
+}
+
+func (h *Host) handleReflectCommand(args string) {
+	switch strings.TrimSpace(strings.ToLower(args)) {
+	case "":
+		h.openReflectPanel()
+	case "memory":
+		h.addNotice(chat.NoticeInfo, "Auto Memory settings can be configured in /reflect (opening panel).")
+		h.openReflectPanel()
+	default:
+		h.addNotice(chat.NoticeInfo, "Usage: /reflect [memory]")
+	}
+}
+
+func (h *Host) handleMCPCommand(args string) {
+	args = strings.TrimSpace(args)
+	if args == "" || args == "list" {
+		h.openMCPPanel()
+		return
+	}
+	fields := strings.Fields(args)
+	if h.mcp == nil {
+		h.addNotice(chat.NoticeWarning, "MCP service unavailable.")
+		return
+	}
+	switch strings.ToLower(fields[0]) {
+	case "connect":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp connect <server>")
+			return
+		}
+		name := fields[1]
+		h.addNotice(chat.NoticeInfo, "Connecting MCP server "+name+"…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := h.mcp.Connect(ctx, name)
+			h.engine.Update(func() {
+				if err != nil {
+					h.addNotice(chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
+				} else {
+					h.addNotice(chat.NoticeSuccess, "Connected MCP server "+name)
+				}
+			})
+		}()
+	case "disconnect":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp disconnect <server>")
+			return
+		}
+		h.mcp.Disconnect(fields[1])
+		h.addNotice(chat.NoticeSuccess, "Disconnected MCP server "+fields[1])
+	default:
+		h.openMCPPanel()
+	}
+}
+
+func (h *Host) handlePluginCommand(args string) {
+	args = strings.TrimSpace(args)
+	if args == "" || args == "list" {
+		h.openPluginPanel()
+		return
+	}
+	fields := strings.Fields(args)
+	if h.plugins == nil {
+		h.addNotice(chat.NoticeWarning, "Plugin registry unavailable.")
+		return
+	}
+	switch strings.ToLower(fields[0]) {
+	case "enable", "disable":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /plugin "+fields[0]+" <name>")
+			return
+		}
+		p, ok := h.plugins.Get(fields[1])
+		if !ok {
+			h.addNotice(chat.NoticeWarning, "Plugin not found: "+fields[1])
+			return
+		}
+		var err error
+		if strings.EqualFold(fields[0], "enable") {
+			err = h.plugins.Enable(p.FullName(), p.Scope)
+		} else {
+			err = h.plugins.Disable(p.FullName(), p.Scope)
+		}
+		if err != nil {
+			h.addNotice(chat.NoticeError, err.Error())
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Updated plugin %s (run /reload-plugins to apply).", p.FullName()))
+	case "info":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /plugin info <name>")
+			return
+		}
+		p, ok := h.plugins.Get(fields[1])
+		if !ok {
+			h.addNotice(chat.NoticeWarning, "Plugin not found: "+fields[1])
+			return
+		}
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("%s v%s [%s]\n%s\nPath: %s",
+			p.FullName(), p.Manifest.Version, p.Scope, p.Manifest.Description, filepath.Clean(p.Path)))
+	default:
+		h.openPluginPanel()
+	}
+}
