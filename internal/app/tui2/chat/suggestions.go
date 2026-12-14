@@ -63,18 +63,25 @@ func (s *Suggestions) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
-		limit := min(len(s.items), 6)
+		const maxVisible = 6
+		start := 0
+		if s.selected >= maxVisible {
+			start = s.selected - maxVisible + 1
+		}
+		end := min(len(s.items), start+maxVisible)
+		visible := s.items[start:end]
 		effectiveW := max(1, cols-1)
 
 		maxName := 0
-		for _, it := range s.items[:limit] {
+		for _, it := range visible {
 			if w := ansi.Width(it.Name); w > maxName {
 				maxName = w
 			}
 		}
 
-		out := make([]string, 0, limit)
-		for i, it := range s.items[:limit] {
+		out := make([]string, 0, len(visible))
+		for offset, it := range visible {
+			i := start + offset
 			pad := strings.Repeat(" ", max(2, maxName-ansi.Width(it.Name)+2))
 			var row string
 			if i == s.selected {

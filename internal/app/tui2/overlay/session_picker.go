@@ -5,19 +5,13 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/session"
-	"github.com/genai-io/tui-go"
-	"github.com/genai-io/tui-go/term"
-	"github.com/genai-io/tui-go/widget"
 )
 
-// SessionPicker is a searchable Overlay for resuming a previous session.
-type SessionPicker struct {
-	box *widget.Box
-}
-
-func NewSessionPicker(sessions []session.Overview, onPick func(session.Overview), onCancel func()) *SessionPicker {
-	items := make([]widget.SelectItem, len(sessions))
+// NewSessionPicker builds San's bordered, searchable /resume overlay with
+// Enter (resume), f (fork), and d (delete) actions.
+func NewSessionPicker(sessions []session.Overview, onAction func(ov session.Overview, action string), onCancel func()) *ListPanel {
 	byID := make(map[string]session.Overview, len(sessions))
+	rows := make([]ListRow, len(sessions))
 	for i, s := range sessions {
 		byID[s.SessionID] = s
 		title := s.Title
@@ -28,42 +22,31 @@ func NewSessionPicker(sessions []session.Overview, onPick func(session.Overview)
 			title = s.SessionID
 		}
 		when := time.UnixMilli(s.LastActive).Format("01-02 15:04")
-		desc := fmt.Sprintf("%s · %d msgs", when, s.Messages)
+		meta := fmt.Sprintf("%s · %d msgs", when, s.Messages)
 		if s.Model != "" {
-			desc = s.Model + " · " + desc
+			meta = s.Model + " · " + meta
 		}
-		items[i] = widget.SelectItem{
-			Label:       title,
-			Value:       s.SessionID,
-			Description: desc,
+		rows[i] = ListRow{
+			ID:          s.SessionID,
+			Name:        title,
+			Meta:        meta,
+			Description: fmt.Sprintf("Session %s · %s", s.SessionID, s.InitialCWD),
 		}
 	}
-	list := widget.NewSelectList(widget.SelectListOptions{
-		Items:      items,
-		Searchable: true,
-		MaxVisible: 12,
-		OnSelect: func(it widget.SelectItem) {
-			if ov, ok := byID[it.Value]; ok && onPick != nil {
-				onPick(ov)
+	return NewListPanel(rows, ListPanelOptions{
+		Glyph:        "↺",
+		Title:        "Sessions",
+		Tagline:      "resume or fork a conversation",
+		Searchable:   true,
+		SearchHint:   "Type to filter sessions...",
+		EmptyMessage: "No saved sessions match the filter",
+		Hints:        "↑/↓ navigate · Enter resume · f fork · d delete · Esc close",
+		Hotkeys:      map[rune]string{'f': "fork", 'd': "delete"},
+		OnAction: func(r ListRow, key string) {
+			if ov, ok := byID[r.ID]; ok && onAction != nil {
+				onAction(ov, key)
 			}
 		},
 		OnCancel: onCancel,
 	})
-	return &SessionPicker{
-		box: widget.NewBox(list, widget.BoxOptions{
-			Title:  "Resume Session",
-			Border: widget.BorderRounded,
-			PadX:   1,
-		}),
-	}
-}
-
-func (s *SessionPicker) Focused() bool                           { return s.box.Focused() }
-func (s *SessionPicker) SetFocused(f bool)                       { s.box.SetFocused(f) }
-func (s *SessionPicker) HandleKey(k term.KeyEvent) tui.KeyResult { return s.box.HandleKey(k) }
-func (s *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	return s.box.HandleMouse(e)
-}
-func (s *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.box.Render(ctx, width)
 }

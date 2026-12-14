@@ -2,62 +2,78 @@ package overlay
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/task"
-	"github.com/genai-io/tui-go"
-	"github.com/genai-io/tui-go/term"
-	"github.com/genai-io/tui-go/widget"
 )
 
-// TaskViewer lets the user browse running and recent background tasks.
-type TaskViewer struct {
-	box *widget.Box
-}
-
-func NewTaskViewer(tasks []task.TaskInfo, onSelect func(task.TaskInfo), onCancel func()) *TaskViewer {
-	items := make([]widget.SelectItem, len(tasks))
+// NewTaskViewer builds San's bordered /tasks overlay with live status dots,
+// Enter (scrollable detail output sub-view), and x (stop running task).
+func NewTaskViewer(tasks []task.TaskInfo, onStop func(task.TaskInfo), onCancel func()) *ListPanel {
 	byID := make(map[string]task.TaskInfo, len(tasks))
+	rows := make([]ListRow, len(tasks))
 	for i, info := range tasks {
 		byID[info.ID] = info
-		label := info.Description
-		if label == "" {
-			label = info.Command
+		name := info.Description
+		if name == "" {
+			name = info.Command
 		}
-		if label == "" {
-			label = info.ID
+		if name == "" {
+			name = info.ID
 		}
-		items[i] = widget.SelectItem{
-			Label:       fmt.Sprintf("[%s] %s", info.Status, label),
-			Value:       info.ID,
-			Description: string(info.Type),
+		dur := ""
+		if !info.StartTime.IsZero() {
+			if !info.EndTime.IsZero() {
+				dur = fmt.Sprintf("%.1fs", info.EndTime.Sub(info.StartTime).Seconds())
+			} else {
+				dur = fmt.Sprintf("%.1fs", time.Since(info.StartTime).Seconds())
+			}
+		}
+		meta := string(info.Type) + " · " + string(info.Status)
+		if dur != "" {
+			meta += " · " + dur
+		}
+		body := strings.TrimSpace(info.Output)
+		if info.Error != "" {
+			if body != "" {
+				body += "\n\nError: " + info.Error
+			} else {
+				body = "Error: " + info.Error
+			}
+		}
+		if body == "" {
+			body = fmt.Sprintf("Task %s (%s)\nCommand: %s", info.ID, info.Status, info.Command)
+		}
+		rows[i] = ListRow{
+			ID:          info.ID,
+			Name:        name,
+			Meta:        meta,
+			Description: info.Command,
+			DetailBody:  body,
+			Enabled:     info.Status == task.StatusCompleted,
+			Warning:     info.Status == task.StatusRunning,
+			Error:       info.Status == task.StatusFailed,
 		}
 	}
-	list := widget.NewSelectList(widget.SelectListOptions{
-		Items:      items,
-		Searchable: true,
-		MaxVisible: 10,
-		OnSelect: func(it widget.SelectItem) {
-			if info, ok := byID[it.Value]; ok && onSelect != nil {
-				onSelect(info)
+	return NewListPanel(rows, ListPanelOptions{
+		Glyph:         "⚙",
+		Title:         "Tasks",
+		Tagline:       "background shells and agents",
+		Searchable:    true,
+		ShowDots:      true,
+		DetailOnEnter: true,
+		SearchHint:    "Type to filter tasks...",
+		EmptyMessage:  "No background tasks",
+		Hints:         "↑/↓ navigate · Enter inspect output · x stop running · Esc close",
+		Hotkeys:       map[rune]string{'x': "stop"},
+		OnAction: func(r ListRow, key string) {
+			if key == "stop" && onStop != nil {
+				if info, ok := byID[r.ID]; ok {
+					onStop(info)
+				}
 			}
 		},
 		OnCancel: onCancel,
 	})
-	return &TaskViewer{
-		box: widget.NewBox(list, widget.BoxOptions{
-			Title:  "Background Tasks",
-			Border: widget.BorderRounded,
-			PadX:   1,
-		}),
-	}
-}
-
-func (t *TaskViewer) Focused() bool                           { return t.box.Focused() }
-func (t *TaskViewer) SetFocused(f bool)                       { t.box.SetFocused(f) }
-func (t *TaskViewer) HandleKey(k term.KeyEvent) tui.KeyResult { return t.box.HandleKey(k) }
-func (t *TaskViewer) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	return t.box.HandleMouse(e)
-}
-func (t *TaskViewer) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return t.box.Render(ctx, width)
 }

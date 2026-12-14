@@ -14,10 +14,12 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/genai-io/san/internal/app/ext"
+	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/app/tui/widgets"
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
@@ -81,6 +83,7 @@ type Host struct {
 	subagents    *subagent.Registry
 	commands     *command.Registry
 	tasks        *task.RunSet
+	cron         *cron.Scheduler
 	tracker      *todo.Store
 	mcp          *mcp.ServerSet
 	plugins      *plugin.Registry
@@ -93,6 +96,9 @@ type Host struct {
 	provider        llm.Provider
 	currentModel    *llm.CurrentModelInfo
 	thinkingEffort  string
+	disabledTools   map[string]bool
+	autoPilot       setting.AutoPilotSettings
+	compacting      bool
 	contextTokens   int
 	cost            llm.CostTotal
 	streaming       bool
@@ -147,7 +153,11 @@ func initServices(cwd string) error {
 	source := ext.Plugin{Registry: plugin.Default()}
 	skill.Initialize(skill.Options{CWD: cwd, PluginSkillPaths: source.SkillPaths})
 	persona.Initialize(cwd)
-	command.Initialize(command.Options{CWD: cwd, PluginCommandPaths: source.CommandPaths})
+	command.Initialize(command.Options{
+		CWD:                cwd,
+		PluginCommandPaths: source.CommandPaths,
+		DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+	})
 	_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
 
@@ -182,7 +192,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	thinkingMode := chat.ThinkingCollapsed
 	bashPreview := 4
 	agentPreview := 4
+	var autoPilot setting.AutoPilotSettings
+	var disabledTools map[string]bool
 	if settings != nil {
+		disabledTools = settings.DisabledTools()
 		if snap := settings.Snapshot(); snap != nil {
 			showBar = snap.ShowContextBar()
 			showGitBar = snap.ShowGitBar()
@@ -199,6 +212,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			}
 			bashPreview = snap.BashPreviewLineCount()
 			agentPreview = snap.AgentPreviewLineCount()
+			autoPilot = snap.AutoPilot.Clone()
 		}
 	}
 	h := &Host{
@@ -223,6 +237,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		subagents:         subagent.Default(),
 		commands:          command.Default(),
 		tasks:             tasks,
+		cron:              cron.Default(),
 		tracker:           todo.NewStoreWithTasks(tasks),
 		mcp:               mcp.Default(),
 		plugins:           plugin.Default(),
@@ -230,8 +245,16 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		reminders:         reminder.NewQueue(),
 		fileCache:         filecache.New(),
 		fileViews:         fs.NewFileViews(),
+		disabledTools:     disabledTools,
+		autoPilot:         autoPilot,
 		activeTools:       make(map[string]*chat.ToolCall),
 	}
+	group.BindSession(func() string {
+		if h.session == nil {
+			return ""
+		}
+		return h.session.ID()
+	})
 	h.sessionPerms.AddWorkingDirectory(cwd)
 	h.sessionPerms.SetMode(opMode)
 	if opMode == setting.ModeAutoAccept {
@@ -339,6 +362,7 @@ func (h *Host) Run(ctx context.Context) error {
 // Close tears down background pumps, runtime, and session recording cleanly.
 func (h *Host) Close() error {
 	h.stopPumps()
+	group.Release()
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -388,15 +412,19 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+t":
-		h.ToggleTUIMode()
+		h.CycleThinkingEffort()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+e":
+		h.ToggleToolsExpanded()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+l":
+		h.resetConversation()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+o":
 		h.ToggleToolsExpanded()
-		return tui.KeyResult{Handled: true, Render: true}
-
-	case "ctrl+e":
-		h.CycleThinkingDisplay()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "alt+up":

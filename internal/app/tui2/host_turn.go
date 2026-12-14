@@ -30,6 +30,11 @@ func (h *Host) Submit(raw string) {
 	h.layout.Composer.AddHistory(text)
 	h.layout.Composer.SetText("")
 
+	if isExitRequest(text) {
+		h.engine.Stop()
+		return
+	}
+
 	if strings.HasPrefix(text, "/") {
 		if h.handleSlashCommand(text) {
 			return
@@ -149,6 +154,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 			}
 			return h.subagents.AgentCatalog()
 		},
+		DisabledTools:    h.disabledTools,
 		MCPTools:         mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp),
 		Tasks:            h.tasks,
 		Skills:           h.skills,

@@ -5,459 +5,545 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
+	"github.com/genai-io/san/internal/app/tui/input"
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/app/tui2/overlay"
-	"github.com/genai-io/san/internal/infra/proc"
-	"github.com/genai-io/san/internal/infra/secret"
+	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
-	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/widget"
 )
 
-var builtinSlashCommands = []chat.CommandSuggestion{
-	{Name: "/model", Description: "Switch provider or model"},
-	{Name: "/resume", Description: "Resume a previous session"},
-	{Name: "/clear", Description: "Start a fresh conversation"},
-	{Name: "/tasks", Description: "Inspect background tasks"},
-	{Name: "/settings", Description: "Open quick command & settings menu"},
-	{Name: "/mode", Description: "Toggle Fullscreen / Inline TUI mode"},
-	{Name: "/theme", Description: "Switch Dark / Light theme"},
-	{Name: "/help", Description: "Show commands and shortcuts"},
-	{Name: "/quit", Description: "Exit San"},
-}
-
 func (h *Host) updateSlashSuggestions(text string) {
-	if !strings.HasPrefix(text, "/") || strings.Contains(text, "\n") || strings.Contains(text, " ") {
+	if !strings.HasPrefix(text, "/") || strings.Contains(text, "\n") {
 		h.layout.Suggestions.Clear()
 		return
 	}
-	prefix := strings.ToLower(text)
+	prefix := strings.TrimPrefix(strings.ToLower(text), "/")
 	var matches []chat.CommandSuggestion
-	for _, cmd := range builtinSlashCommands {
-		if strings.HasPrefix(cmd.Name, prefix) {
-			matches = append(matches, cmd)
+	seen := make(map[string]bool)
+
+	if h.commands != nil {
+		for _, info := range h.commands.Matching(prefix) {
+			name := "/" + info.Name
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			matches = append(matches, chat.CommandSuggestion{
+				Name:        name,
+				Description: info.Description,
+			})
+		}
+	}
+	// Also include tui2-native convenience commands when matching a top-level prefix,
+	// and /group subcommands when typing "/group ...".
+	if !strings.Contains(prefix, " ") {
+		for _, extra := range []chat.CommandSuggestion{
+			{Name: "/mode", Description: "Toggle Fullscreen / Inline TUI screen mode"},
+			{Name: "/theme", Description: "Toggle Dark / Light theme"},
+		} {
+			if !seen[extra.Name] && strings.HasPrefix(strings.TrimPrefix(extra.Name, "/"), prefix) {
+				matches = append(matches, extra)
+			}
+		}
+	} else if strings.HasPrefix(prefix, "group ") {
+		frag := strings.TrimPrefix(prefix, "group ")
+		for _, sub := range []chat.CommandSuggestion{
+			{Name: "/group join", Description: "Join or create a group"},
+			{Name: "/group members", Description: "List members in your group"},
+			{Name: "/group list", Description: "List every group"},
+			{Name: "/group leave", Description: "Leave your current group"},
+			{Name: "/group hold", Description: "Hold incoming messages (on|off)"},
+			{Name: "/group kick", Description: "Remove a member from the group"},
+			{Name: "/group disband", Description: "Disband a group"},
+		} {
+			leaf := strings.TrimPrefix(sub.Name, "/group ")
+			if !seen[sub.Name] && strings.HasPrefix(leaf, frag) {
+				matches = append(matches, sub)
+			}
 		}
 	}
 	h.layout.Suggestions.SetItems(matches)
 }
 
 func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bool) {
-	if row != 0 || !strings.HasPrefix(text, "/") || strings.Contains(text, " ") {
+	if row != 0 || !strings.HasPrefix(text, "/") {
 		return widget.Completion{}, false
 	}
-	prefix := strings.ToLower(text[:min(col, len(text))])
-	for _, cmd := range builtinSlashCommands {
-		if strings.HasPrefix(cmd.Name, prefix) && cmd.Name != prefix {
-			return widget.Completion{Text: cmd.Name, Offset: len([]rune(prefix))}, true
+	head := text[:min(col, len(text))]
+	prefix := strings.TrimPrefix(strings.ToLower(head), "/")
+	if h.commands != nil {
+		if matches := h.commands.Matching(prefix); len(matches) > 0 {
+			full := "/" + matches[0].Name
+			if full != head {
+				return widget.Completion{Text: full, Offset: len([]rune(head))}, true
+			}
 		}
 	}
 	return widget.Completion{}, false
 }
 
 func (h *Host) handleSlashCommand(text string) bool {
-	fields := strings.Fields(text)
-	if len(fields) == 0 {
+	cmdName, args, ok := command.ParseCommand(text)
+	if !ok {
 		return false
 	}
-	cmd := strings.ToLower(fields[0])
-	switch cmd {
-	case "/help":
-		h.addNotice(chat.NoticeInfo,
-			"Commands: /model · /resume · /clear · /tasks · /settings · /mode · /theme · /quit\n"+
-				"Keys: Ctrl+P palette · Ctrl+F search · Ctrl+O expand tools · Ctrl+E thinking · Ctrl+T fullscreen/inline · Ctrl+D dark/light · Shift+Tab permission mode · Alt+↑/↓ jump prompts")
-		return true
-	case "/quit", "/exit":
+
+	switch cmdName {
+	case "quit", "exit":
 		h.engine.Stop()
 		return true
-	case "/clear", "/new":
+
+	case "help":
+		h.showHelp()
+		return true
+
+	case "clear", "new":
 		h.resetConversation()
 		return true
-	case "/mode":
-		h.ToggleTUIMode()
+
+	case "tree":
+		h.handleTreeCommand(args)
 		return true
-	case "/theme":
-		h.toggleTheme()
+
+	case "fork":
+		h.forkCurrentSession()
 		return true
-	case "/model", "/models":
+
+	case "name":
+		h.renameSession(args)
+		return true
+
+	case "models", "model":
 		h.openModelPicker()
 		return true
-	case "/resume":
-		h.openSessionPicker()
+
+	case "settings":
+		h.openSettingsPanel()
 		return true
-	case "/tasks":
+
+	case "config":
+		h.addNotice(chat.NoticeInfo, "/config is deprecated — use /settings.")
+		h.openSettingsPanel()
+		return true
+
+	case "skills", "skill":
+		h.openSkillsPanel()
+		return true
+
+	case "agents", "agent":
+		h.openAgentsPanel()
+		return true
+
+	case "tools", "tool":
+		h.openToolsPanel()
+		return true
+
+	case "persona", "identity":
+		if args != "" {
+			h.applyPersona(args)
+		} else {
+			h.openPersonaPanel()
+		}
+		return true
+
+	case "mcp":
+		h.handleMCPCommand(args)
+		return true
+
+	case "plugin", "plugins":
+		h.handlePluginCommand(args)
+		return true
+
+	case "reload-plugins":
+		h.reloadPlugins()
+		return true
+
+	case "search":
+		h.openSearchPanel()
+		return true
+
+	case "resume":
+		if args != "" {
+			if err := h.resumeSessionByID(context.Background(), args); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume %s: %v", args, err))
+			}
+		} else {
+			h.openSessionPicker()
+		}
+		return true
+
+	case "tasks":
 		h.openTaskViewer()
 		return true
-	case "/settings":
-		h.openCommandPalette()
+
+	case "history":
+		h.openHistoryPanel()
+		return true
+
+	case "context":
+		h.handleContextCommand(args)
+		return true
+
+	case "compact":
+		h.handleCompactCommand(args)
+		return true
+
+	case "btw":
+		h.handleBtwCommand(args)
+		return true
+
+	case "recap":
+		h.handleRecapCommand()
+		return true
+
+	case "init":
+		h.handleInitCommand(args)
+		return true
+
+	case "memory":
+		h.handleMemoryCommand(args)
+		return true
+
+	case "reflect", "reflection":
+		h.handleReflectCommand(args)
+		return true
+
+	case "quota":
+		h.handleQuotaCommand(args)
+		return true
+
+	case "think":
+		h.handleThinkCommand(args)
+		return true
+
+	case "loop":
+		h.handleLoopCommand(args)
+		return true
+
+	case "flow":
+		h.handleFlowCommand(args)
+		return true
+
+	case "autopilot":
+		h.openAutopilotPanel()
+		return true
+
+	case "goal":
+		h.handleGoalCommand(args)
+		return true
+
+	case "trust":
+		h.handleTrustCommand()
+		return true
+
+	case "group":
+		h.handleGroupCommand(args)
+		return true
+
+	case "mode":
+		h.ToggleTUIMode()
+		return true
+
+	case "theme":
+		h.toggleTheme()
 		return true
 	}
-	return false
-}
 
-func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.ProviderEntry) {
-	byProvider := h.store.CachedModelsByProvider()
-	var choices []overlay.ModelChoice
-	for providerKey, models := range byProvider {
-		pid := llm.ProviderID(providerKey)
-		pName := llm.ProviderDisplayName(pid)
-		authMethod := h.store.ConnectionAuthMethod(pid)
-		for _, m := range models {
-			isCur := h.currentModel != nil && h.currentModel.Provider == pid && h.currentModel.ModelID == m.ID
-			ctxWin, _ := h.store.CachedModelLimitsForProvider(pid, authMethod, m.ID)
-			if ctxWin == 0 {
-				ctxWin = m.ContextWindow
+	// Support invocable enabled skills (/<skill-name> [args]).
+	if h.skills != nil {
+		if sk, ok := h.skills.Get(cmdName); ok && sk != nil && sk.IsEnabled() {
+			prompt := h.skills.SkillInvocationPrompt(sk.FullName())
+			if strings.TrimSpace(prompt) != "" {
+				userMsg := "/" + sk.FullName()
+				if args != "" {
+					userMsg += " " + args
+				}
+				h.submitOrQueue(prompt + "\n\n" + userMsg)
+				return true
 			}
-			var efforts []string
-			var defaultEffort string
-			thinks := false
-			if capInfo, ok := h.store.CachedModelReasoningForProvider(pid, authMethod, m.ID); ok && capInfo != nil {
-				efforts = capInfo.SupportedEfforts
-				defaultEffort = capInfo.DefaultEffort
-				thinks = len(efforts) > 0 || defaultEffort != ""
-			}
-			effort := h.store.ThinkingEffort(m.ID)
-			if effort == "" {
-				effort = defaultEffort
-			}
-			choices = append(choices, overlay.ModelChoice{
-				ProviderID:    providerKey,
-				ProviderName:  pName,
-				AuthMethod:    string(authMethod),
-				ModelID:       m.ID,
-				Display:       m.DisplayName,
-				Description:   m.Description,
-				ContextWindow: ctxWin,
-				Efforts:       efforts,
-				Effort:        effort,
-				Thinks:        thinks,
-				Current:       isCur,
-			})
 		}
-	}
-	sort.Slice(choices, func(i, j int) bool {
-		if choices[i].ProviderID != choices[j].ProviderID {
-			return choices[i].ProviderID < choices[j].ProviderID
-		}
-		if choices[i].Current != choices[j].Current {
-			return choices[i].Current
-		}
-		return choices[i].ModelID < choices[j].ModelID
-	})
-
-	var providers []overlay.ProviderEntry
-	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
-		entry := overlay.ProviderEntry{
-			ID:   string(pid),
-			Name: llm.ProviderDisplayName(pid),
-		}
-		for _, am := range methods {
-			disp := am.Meta.DisplayName
-			if disp == "" {
-				disp = string(am.Meta.AuthMethod)
-			}
-			entry.AuthMethods = append(entry.AuthMethods, overlay.AuthMethodEntry{
-				ProviderID:       string(pid),
-				AuthMethod:       am.Meta.AuthMethod,
-				DisplayName:      disp,
-				Status:           am.Status,
-				EnvVars:          am.Meta.EnvVars,
-				OptionalEnvVars:  am.Meta.OptionalEnvVars,
-				Hint:             am.Meta.Hint,
-				InteractiveLogin: llm.SupportsInteractiveLogin(pid, am.Meta.AuthMethod),
-			})
-		}
-		sort.Slice(entry.AuthMethods, func(i, j int) bool {
-			return entry.AuthMethods[i].DisplayName < entry.AuthMethods[j].DisplayName
-		})
-		providers = append(providers, entry)
-	}
-	sort.Slice(providers, func(i, j int) bool {
-		ci := providerEntryConnected(providers[i])
-		cj := providerEntryConnected(providers[j])
-		if ci != cj {
-			return ci
-		}
-		return providers[i].Name < providers[j].Name
-	})
-	return choices, providers
-}
-
-func providerEntryConnected(p overlay.ProviderEntry) bool {
-	for _, am := range p.AuthMethods {
-		if am.Status == llm.StatusConnected {
-			return true
-		}
-	}
-	return false
-}
-
-func (h *Host) openModelPicker() {
-	if h.store == nil {
-		h.addNotice(chat.NoticeWarning, "Model store unavailable.")
-		return
-	}
-	choices, providers := h.buildModelPickerData()
-	if len(choices) == 0 && len(providers) == 0 {
-		h.addNotice(chat.NoticeWarning, "No providers available.")
-		return
 	}
 
-	var picker *overlay.ModelPicker
-	reloadPicker := func(status string, isErr bool) {
-		h.engine.Update(func() {
-			c, p := h.buildModelPickerData()
-			picker.Reload(c, p)
-			picker.SetStatus(status, isErr)
-			h.refreshStatus()
-			h.engine.RequestRender()
-		})
-	}
-
-	connectAndFetch := func(providerID string, auth llm.AuthMethod, secrets map[string]string) {
-		go func() {
-			for k, v := range secrets {
-				if err := secret.Default().Set(k, v); err != nil {
-					reloadPicker(fmt.Sprintf("Save %s failed: %v", k, err), true)
-					return
+	// Support custom Markdown & plugin prompt commands from command.Registry.
+	if h.commands != nil {
+		if custom, ok := h.commands.LookupPromptCommand(cmdName); ok && custom != nil {
+			if instructions := custom.Instructions(); strings.TrimSpace(instructions) != "" {
+				expanded := command.ExpandTemplate(instructions, args)
+				wrapped := command.WrapInvocation(custom.FullName(), expanded)
+				if strings.TrimSpace(wrapped) != "" {
+					h.submitOrQueue(wrapped)
+					return true
 				}
 			}
-			pid := llm.ProviderID(providerID)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			prov, err := llm.GetProvider(ctx, pid, auth)
-			if err != nil {
-				reloadPicker(fmt.Sprintf("Connect failed: %v", err), true)
-				return
-			}
-			models, err := prov.ListModels(ctx)
-			if err != nil {
-				reloadPicker(fmt.Sprintf("List models failed: %v", err), true)
-				return
-			}
-			_ = h.store.Connect(pid, auth)
-			_ = h.store.CacheModels(pid, auth, models)
-			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
-		}()
+		}
 	}
 
-	picker = overlay.NewModelPicker(choices, providers, overlay.ModelPickerCallbacks{
-		OnPickModel: func(picked overlay.ModelChoice) {
+	// Don't swallow filesystem paths like /usr/local/bin.
+	if strings.Contains(cmdName, "/") {
+		return false
+	}
+	h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown command /%s. Type /help for available commands.", cmdName))
+	return true
+}
+
+func (h *Host) submitOrQueue(prompt string) {
+	if h.provider == nil || h.currentModel == nil {
+		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.openModelPicker()
+		return
+	}
+	if h.streaming {
+		h.pendingQueue = append(h.pendingQueue, prompt)
+		h.layout.Queue.SetItems(h.pendingQueue)
+		h.engine.RequestRender()
+		return
+	}
+	h.dispatchTurn(prompt)
+}
+
+func (h *Host) showHelp() {
+	var b strings.Builder
+	b.WriteString("Shortcuts:\n")
+	b.WriteString("  Enter send (queues while streaming) · Shift+Enter newline · Shift+Tab permission mode\n")
+	b.WriteString("  Ctrl+T thinking effort · Ctrl+E / Ctrl+O expand tools · Ctrl+F search · Ctrl+P palette\n")
+	b.WriteString("  Ctrl+D dark/light theme · Ctrl+L clear · Alt+↑/↓ jump prompts · Esc stop · exit/quit\n\n")
+	b.WriteString("Commands:\n")
+	if h.commands != nil {
+		builtins := h.commands.BuiltinNames()
+		aliases := make(map[string][]string)
+		for _, info := range builtins {
+			if info.AliasOf != "" {
+				aliases[info.AliasOf] = append(aliases[info.AliasOf], "/"+info.Name)
+			}
+		}
+		for _, g := range command.HelpGroups {
+			var rows []command.Info
+			for _, info := range builtins {
+				if info.Group != g || info.AliasOf != "" {
+					continue
+				}
+				if names := aliases[info.Name]; len(names) > 0 {
+					sort.Strings(names)
+					info.Description += " (alias " + strings.Join(names, ", ") + ")"
+				}
+				rows = append(rows, info)
+			}
+			if len(rows) == 0 {
+				continue
+			}
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+			b.WriteString("  [" + g + "]\n")
+			for _, info := range rows {
+				b.WriteString(fmt.Sprintf("    /%-16s %s\n", info.Name, info.Description))
+			}
+		}
+		if skills := h.commands.DynamicCommands(); len(skills) > 0 {
+			sort.Slice(skills, func(i, j int) bool { return skills[i].Name < skills[j].Name })
+			b.WriteString("  [Skills]\n")
+			for _, info := range skills {
+				b.WriteString(fmt.Sprintf("    /%-16s %s\n", info.Name, info.Description))
+			}
+		}
+		if customs := h.commands.CustomCommands(); len(customs) > 0 {
+			b.WriteString("  [Custom]\n")
+			for _, info := range customs {
+				b.WriteString(fmt.Sprintf("    /%-16s %s\n", info.Name, info.Description))
+			}
+		}
+	}
+	b.WriteString("  [TUI]\n")
+	b.WriteString(fmt.Sprintf("    /%-16s %s\n", "mode", "Toggle Fullscreen / Inline TUI screen mode"))
+	b.WriteString(fmt.Sprintf("    /%-16s %s\n", "theme", "Toggle Dark / Light theme"))
+	h.addNotice(chat.NoticeInfo, strings.TrimRight(b.String(), "\n"))
+}
+
+func (h *Host) forkCurrentSession() {
+	if h.session == nil || h.sessions == nil {
+		h.addNotice(chat.NoticeWarning, "No active session to fork.")
+		return
+	}
+	origID := h.session.ID()
+	forked, err := h.session.Fork(context.Background(), session.ForkOptions{})
+	if err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Fork failed: %v", err))
+		return
+	}
+	if h.runtime != nil && h.runtime.Active() {
+		h.stopPumps()
+		_ = h.runtime.Stop(context.Background())
+	}
+	_ = h.session.Close()
+	h.session = forked
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
+}
+
+func (h *Host) renameSession(args string) {
+	name, role, _ := strings.Cut(args, "--role")
+	name, role = strings.TrimSpace(name), strings.Trim(strings.TrimSpace(role), `"'`)
+	if name == "" && role == "" {
+		h.addNotice(chat.NoticeInfo, "Usage: /name [session-name] [--role TEXT]")
+		return
+	}
+	if h.session == nil {
+		h.addNotice(chat.NoticeWarning, "No active session.")
+		return
+	}
+	var out []string
+	if name != "" {
+		if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{Title: session.SetField(name)}); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to rename session: %v", err))
+			return
+		}
+		out = append(out, "Session renamed to: "+name)
+		if g, _ := group.Current(); g != "" && group.ValidName(name) {
+			if err := group.Rename(name); err == nil {
+				out = append(out, "group member @"+name)
+			}
+		}
+	}
+	if role != "" {
+		if g, _ := group.Current(); g != "" {
+			if err := group.SetRole(role); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to set role: %v", err))
+				return
+			}
+			out = append(out, "role: "+role)
+		} else {
+			out = append(out, "join a group with /group join to publish --role")
+		}
+	}
+	h.addNotice(chat.NoticeSuccess, strings.Join(out, " · "))
+}
+
+func (h *Host) openCommandPalette() {
+	modeName := "fullscreen"
+	if h.engine.Mode() == tui.ModeInline {
+		modeName = "inline"
+	}
+	rows := []overlay.ListRow{
+		{ID: "model", Name: "Models & Providers", Meta: "/models", Description: "Switch model, adjust thinking effort, connect or configure providers"},
+		{ID: "settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
+		{ID: "resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
+		{ID: "tree", Name: "Session Tree", Meta: "/tree", Description: "Browse and switch branches in this session"},
+		{ID: "history", Name: "Session History", Meta: "/history", Description: "Browse turns and expand tool outputs"},
+		{ID: "memory", Name: "Memory & Instructions", Meta: "/memory", Description: "Inspect AGENTS.md files and repository auto-memory"},
+		{ID: "reflect", Name: "Reflection", Meta: "/reflect", Description: "Configure Auto Memory, Auto Skill, and Recap"},
+		{ID: "autopilot", Name: "Autopilot", Meta: "/autopilot", Description: "Configure autopilot steers, continuations, and mission"},
+		{ID: "skills", Name: "Skills", Meta: "/skills", Description: "Enable or disable installed skills"},
+		{ID: "agents", Name: "Agents", Meta: "/agents", Description: "Enable or disable predefined subagents"},
+		{ID: "tools", Name: "Tools", Meta: "/tools", Description: "Enable or disable built-in and MCP tools"},
+		{ID: "persona", Name: "Persona", Meta: "/persona", Description: "Switch the active persona"},
+		{ID: "mcp", Name: "MCP Servers", Meta: "/mcp", Description: "Connect, refresh, or disconnect MCP servers"},
+		{ID: "plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
+		{ID: "tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
+		{ID: "loop", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},
+		{ID: "flow", Name: "Flows", Meta: "/flow", Description: "Inspect saved flow blueprints"},
+		{ID: "group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
+		{ID: "search_eng", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
+		{ID: "mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},
+		{ID: "theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes (Ctrl+D)"},
+		{ID: "find", Name: "Search Transcript", Meta: "Ctrl+F", Description: "Search and highlight matches in the conversation"},
+		{ID: "clear", Name: "Clear Conversation", Meta: "Ctrl+L", Description: "Start a fresh session"},
+		{ID: "quit", Name: "Quit San", Meta: "exit", Description: "Exit San cleanly"},
+	}
+
+	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
+		Glyph:        "✦",
+		Title:        "Command Palette",
+		Tagline:      "jump to any panel or action",
+		Searchable:   true,
+		SearchHint:   "Type a panel or command...",
+		EmptyMessage: "No matching command",
+		Hints:        "↑/↓ navigate · Enter open · Esc close",
+		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
-			h.switchModel(picked)
-		},
-		OnChangeEffort: func(modelID, effort string) {
-			_ = h.store.SetThinkingEffort(modelID, effort)
-			if h.currentModel != nil && h.currentModel.ModelID == modelID {
-				h.thinkingEffort = effort
-				h.refreshStatus()
+			switch row.ID {
+			case "model":
+				h.openModelPicker()
+			case "settings":
+				h.openSettingsPanel()
+			case "resume":
+				h.openSessionPicker()
+			case "tree":
+				h.openTreePanel()
+			case "history":
+				h.openHistoryPanel()
+			case "memory":
+				h.openMemoryPanel()
+			case "reflect":
+				h.openReflectPanel()
+			case "autopilot":
+				h.openAutopilotPanel()
+			case "skills":
+				h.openSkillsPanel()
+			case "agents":
+				h.openAgentsPanel()
+			case "tools":
+				h.openToolsPanel()
+			case "persona":
+				h.openPersonaPanel()
+			case "mcp":
+				h.openMCPPanel()
+			case "plugin":
+				h.openPluginPanel()
+			case "tasks":
+				h.openTaskViewer()
+			case "loop":
+				h.openLoopPanel()
+			case "flow":
+				h.openFlowPanel()
+			case "group":
+				h.openGroupPanel()
+			case "search_eng":
+				h.openSearchPanel()
+			case "mode":
+				h.ToggleTUIMode()
+			case "theme":
+				h.toggleTheme()
+			case "find":
+				h.engine.StartSearch()
+			case "clear":
+				h.resetConversation()
+			case "quit":
+				h.engine.Stop()
 			}
-		},
-		OnConnect: connectAndFetch,
-		OnRefresh: func(providerID string, auth llm.AuthMethod) {
-			connectAndFetch(providerID, auth, nil)
-		},
-		OnLogin: func(providerID string, auth llm.AuthMethod) {
-			go func() {
-				pid := llm.ProviderID(providerID)
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-				defer cancel()
-				err := llm.Login(ctx, pid, auth, func(prompt llm.LoginPrompt) {
-					if prompt.URL != "" {
-						_ = proc.OpenURL(prompt.URL)
-					}
-					msg := "Opened browser to sign in…"
-					if prompt.UserCode != "" {
-						msg = fmt.Sprintf("Code: %s  (%s)", prompt.UserCode, prompt.URL)
-					}
-					h.engine.Update(func() {
-						picker.SetStatus(msg, false)
-						h.engine.RequestRender()
-					})
-				})
-				if err != nil {
-					reloadPicker(fmt.Sprintf("Sign-in failed: %v", err), true)
-					return
-				}
-				connectAndFetch(providerID, auth, nil)
-			}()
-		},
-		OnDisconnect: func(providerID string, auth llm.AuthMethod) {
-			go func() {
-				pid := llm.ProviderID(providerID)
-				_ = llm.Logout(pid, auth)
-				_ = h.store.Disconnect(pid)
-				_ = h.store.RemoveCachedModels(pid, auth)
-				reloadPicker(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
-			}()
 		},
 		OnCancel: h.dismissOverlay,
 	})
+	h.showCardOverlay(panel, 76)
+}
 
-	h.showOverlay(picker, tui.OverlayOptions{
+func (h *Host) showCardOverlay(comp tui.Component, widthPct int) {
+	h.showOverlay(comp, tui.OverlayOptions{
 		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(90),
+		Width:     tui.Percent(widthPct),
 		MinWidth:  48,
 		MaxHeight: tui.Percent(85),
 		Margin:    tui.UniformMargin(1),
 	})
 }
 
-func (h *Host) switchModel(picked overlay.ModelChoice) {
-	pid := llm.ProviderID(picked.ProviderID)
-	auth := llm.AuthMethod(picked.AuthMethod)
-	if err := h.store.SetCurrentModel(picked.ModelID, pid, auth); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save model: %v", err))
+// isExitRequest delegates to San's canonical exit recognizer ("exit" / "quit").
+func isExitRequest(raw string) bool { return input.IsExitRequest(raw) }
+
+// CycleThinkingEffort cycles provider-native thinking effort (Ctrl+T / /think).
+func (h *Host) CycleThinkingEffort() {
+	if h.provider == nil || h.currentModel == nil || h.store == nil {
+		h.addNotice(chat.NoticeWarning, "No active model to adjust thinking effort.")
 		return
 	}
-	if resolved, ok := llm.ResolveProvider(context.Background(), h.store); ok {
-		h.provider = resolved.Provider
-		h.currentModel = &llm.CurrentModelInfo{
-			Provider:   pid,
-			AuthMethod: auth,
-			ModelID:    picked.ModelID,
-		}
-		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
-		// Stop existing runtime so next turn rebuilds with the new provider/model.
-		if h.runtime != nil && h.runtime.Active() {
-			h.stopPumps()
-			_ = h.runtime.Stop(context.Background())
-		}
-		h.refreshStatus()
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched model to %s (%s)", h.modelDisplayName(), picked.ProviderID))
-	}
-}
-
-func (h *Host) openSessionPicker() {
-	if h.sessions == nil {
-		h.addNotice(chat.NoticeWarning, "Session store unavailable.")
+	next, ok := llm.NextThinkingEffortForModel(h.provider, h.store, h.currentModel, h.thinkingEffort)
+	if !ok {
+		h.addNotice(chat.NoticeInfo, "Current model does not expose configurable thinking efforts.")
 		return
 	}
-	page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 40})
-	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to list sessions: %v", err))
-		return
-	}
-	if len(page.Items) == 0 {
-		h.addNotice(chat.NoticeInfo, "No saved sessions in this workspace.")
-		return
-	}
-	overviews := make([]session.Overview, 0, len(page.Items))
-	for _, it := range page.Items {
-		if it.Err != nil || it.Trashed != nil {
-			continue
-		}
-		ov := it.Overview
-		if ov.Title == "" {
-			ov.Title = it.DisplayTitle()
-		}
-		overviews = append(overviews, ov)
-	}
-	picker := overlay.NewSessionPicker(overviews, func(ov session.Overview) {
-		h.dismissOverlay()
-		if err := h.resumeSessionByID(context.Background(), ov.SessionID); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
-		}
-	}, h.dismissOverlay)
-
-	h.showOverlay(picker, tui.OverlayOptions{
-		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(75),
-		MinWidth:  40,
-		MaxHeight: tui.Percent(75),
-		Margin:    tui.UniformMargin(1),
-	})
-}
-
-func (h *Host) openTaskViewer() {
-	if h.tasks == nil {
-		h.addNotice(chat.NoticeInfo, "No background tasks.")
-		return
-	}
-	raw := h.tasks.List()
-	infos := make([]task.TaskInfo, 0, len(raw))
-	for _, bg := range raw {
-		infos = append(infos, bg.GetStatus())
-	}
-	if len(infos) == 0 {
-		h.addNotice(chat.NoticeInfo, "No background tasks.")
-		return
-	}
-	viewer := overlay.NewTaskViewer(infos, func(info task.TaskInfo) {
-		h.dismissOverlay()
-		preview := strings.TrimSpace(info.Output)
-		if preview == "" {
-			preview = info.Error
-		}
-		if preview == "" {
-			preview = fmt.Sprintf("Task %s (%s)", info.ID, info.Status)
-		}
-		h.addNotice(chat.NoticeInfo, preview)
-	}, h.dismissOverlay)
-
-	h.showOverlay(viewer, tui.OverlayOptions{
-		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(75),
-		MinWidth:  40,
-		MaxHeight: tui.Percent(75),
-		Margin:    tui.UniformMargin(1),
-	})
-}
-
-func (h *Host) openCommandPalette() {
-	modeName := "Fullscreen"
-	if h.engine.Mode() == tui.ModeInline {
-		modeName = "Inline"
-	}
-	actions := []overlay.SettingAction{
-		{ID: "model", Label: "Select Model", Description: h.modelDisplayName()},
-		{ID: "resume", Label: "Resume Session", Description: "/resume"},
-		{ID: "tasks", Label: "Background Tasks", Description: "/tasks"},
-		{ID: "mode", Label: "Toggle TUI Mode", Description: "current: " + modeName + " (Ctrl+T)"},
-		{ID: "theme", Label: "Toggle Dark / Light Theme", Description: "current: " + h.engine.Theme().Name + " (Ctrl+D)"},
-		{ID: "tools", Label: "Toggle Tool Output Expansion", Description: "Ctrl+O"},
-		{ID: "thinking", Label: "Cycle Thinking Display", Description: "Ctrl+E"},
-		{ID: "opmode", Label: "Cycle Permission Mode", Description: "Shift+Tab"},
-		{ID: "search", Label: "Search Transcript", Description: "Ctrl+F"},
-		{ID: "clear", Label: "New Session / Clear", Description: "/clear"},
-		{ID: "quit", Label: "Quit San", Description: "/quit"},
-	}
-	menu := overlay.NewSettings("Command Palette", actions, func(id string) {
-		h.dismissOverlay()
-		switch id {
-		case "model":
-			h.openModelPicker()
-		case "resume":
-			h.openSessionPicker()
-		case "tasks":
-			h.openTaskViewer()
-		case "mode":
-			h.ToggleTUIMode()
-		case "theme":
-			h.toggleTheme()
-		case "tools":
-			h.ToggleToolsExpanded()
-		case "thinking":
-			h.CycleThinkingDisplay()
-		case "opmode":
-			h.CycleOperationMode()
-		case "search":
-			h.engine.StartSearch()
-		case "clear":
-			h.resetConversation()
-		case "quit":
-			h.engine.Stop()
-		}
-	}, h.dismissOverlay)
-
-	h.showOverlay(menu, tui.OverlayOptions{
-		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(65),
-		MinWidth:  38,
-		MaxHeight: tui.Percent(75),
-		Margin:    tui.UniformMargin(1),
-	})
+	h.thinkingEffort = next
+	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
+	h.refreshStatus()
+	h.engine.RequestRender()
 }

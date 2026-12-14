@@ -83,28 +83,28 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 		t.Fatalf("expected collapsed bash head before Ctrl+O:\n%s", screen)
 	}
 
-	// 2. Ctrl+O expands historical tool calls in place!
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'o', Mod: term.ModCtrl})
+	// 2. Ctrl+E (San's canonical expand-tools shortcut) expands historical tool calls in place!
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
 	h.Engine().RenderNow()
 	expandedScreen := strings.Join(ht.ScreenLines(), "\n")
 	if !strings.Contains(expandedScreen, "line 1 hidden-head") {
-		t.Fatalf("expected Ctrl+O to expand full tool output in place:\n%s", expandedScreen)
+		t.Fatalf("expected Ctrl+E to expand full tool output in place:\n%s", expandedScreen)
 	}
 
-	// 3. Thinking follows San's default ThinkingDisplayFull (expanded); Ctrl+E cycles Expanded -> Hidden -> Collapsed -> Expanded.
+	// 3. Thinking follows San's default ThinkingDisplayFull (expanded); CycleThinkingDisplay cycles Expanded -> Hidden -> Collapsed -> Expanded.
 	if !strings.Contains(expandedScreen, "analyzing repository structure") {
 		t.Fatalf("expected thinking body visible by default under ThinkingDisplayFull:\n%s", expandedScreen)
 	}
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	h.CycleThinkingDisplay()
 	h.Engine().RenderNow()
 	if strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "analyzing repository structure") {
-		t.Fatalf("expected Ctrl+E to hide thinking body")
+		t.Fatalf("expected CycleThinkingDisplay to hide thinking body")
 	}
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	h.CycleThinkingDisplay()
+	h.CycleThinkingDisplay()
 	h.Engine().RenderNow()
 	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "analyzing repository structure") {
-		t.Fatalf("expected cycling Ctrl+E back to ThinkingExpanded to show thinking body")
+		t.Fatalf("expected cycling back to ThinkingExpanded to show thinking body")
 	}
 
 	// 4. Ctrl+P opens Command Palette overlay, Esc dismisses and restores Composer focus.
@@ -169,8 +169,9 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	h, ht := newTestHost(t, 80, 20)
 	h.Submit("/help")
 	h.Engine().RenderNow()
-	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "Commands:") {
-		t.Fatalf("expected /help notice")
+	helpScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(helpScreen, "/settings") && !strings.Contains(helpScreen, "/theme") {
+		t.Fatalf("expected /help notice:\n%s", helpScreen)
 	}
 
 	// Switch to Inline mode via /mode.
@@ -187,6 +188,18 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	if h.Engine().Theme().Name == before {
 		t.Fatalf("expected theme to toggle from %q", before)
 	}
+
+	// /settings opens bordered multi-tab Settings card cleanly without clipping bottom border.
+	h.Submit("/settings")
+	h.Engine().RenderNow()
+	settingsScreen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(settingsScreen, "Settings") || !strings.Contains(settingsScreen, "APPEARANCE") || !strings.Contains(settingsScreen, "╰") {
+		t.Fatalf("expected bordered multi-tab Settings card:\n%s", settingsScreen)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
+
+	// Plain "exit" (without leading slash) triggers clean stop rather than sending to LLM.
+	h.Submit("exit")
 }
 
 func TestModelPickerBorderEffortAndCredForm(t *testing.T) {
@@ -271,5 +284,77 @@ func TestModelPickerBorderEffortAndCredForm(t *testing.T) {
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	if connectedSecrets["OPENAI_API_KEY"] != "sk-test-123" {
 		t.Fatalf("connectedSecrets = %+v, want OPENAI_API_KEY=sk-test-123", connectedSecrets)
+	}
+}
+
+func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
+	h, ht := newTestHost(t, 92, 28)
+
+	// Every built-in command registered in command.Registry must be handled
+	// directly by tui2 (never falling through to "Unknown command").
+	for name := range h.commands.BuiltinNames() {
+		if name == "quit" || name == "exit" {
+			continue
+		}
+		h.dismissOverlay()
+		h.Layout().Document.Clear()
+		h.Submit("/" + name)
+		h.Engine().RenderNow()
+		screen := strings.Join(ht.ScreenLines(), "\n")
+		if strings.Contains(screen, "Unknown command") {
+			t.Fatalf("built-in command /%s fell through to Unknown command:\n%s", name, screen)
+		}
+		if strings.Contains(screen, "tui:sc") || strings.Contains(screen, "tui:c") {
+			t.Fatalf("cursor marker leaked after /%s:\n%s", name, screen)
+		}
+	}
+
+	// Verify bordered rounded card chrome across all interactive panels.
+	borderedPanels := []struct {
+		cmd   string
+		title string
+	}{
+		{"/settings", "Settings"},
+		{"/reflect", "Reflection"},
+		{"/autopilot", "Autopilot"},
+		{"/memory", "Memory"},
+		{"/tools", "Tools"},
+		{"/skills", "Skills"},
+		{"/agents", "Agents"},
+		{"/persona", "Persona"},
+		{"/mcp", "MCP Servers"},
+		{"/plugin", "Plugins"},
+		{"/group", "Session Group"},
+		{"/flow", "Flows"},
+		{"/search", "Search Engine"},
+	}
+	for _, tc := range borderedPanels {
+		h.dismissOverlay()
+		h.Submit(tc.cmd)
+		h.Engine().RenderNow()
+		screen := strings.Join(ht.ScreenLines(), "\n")
+		if !strings.Contains(screen, "╭") || !strings.Contains(screen, "╰") || !strings.Contains(screen, tc.title) {
+			t.Fatalf("panel %s missing rounded border or title %q:\n%s", tc.cmd, tc.title, screen)
+		}
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
+		h.Engine().RenderNow()
+		if h.Engine().Focused() != h.Layout().Composer {
+			t.Fatalf("panel %s did not restore Composer focus on Esc", tc.cmd)
+		}
+	}
+
+	// Slash subcommand suggestions appear for both static (/memory ) and group (/group ).
+	h.updateSlashSuggestions("/memory ")
+	if !h.Layout().Suggestions.Visible() {
+		t.Fatalf("expected subcommand suggestions for '/memory '")
+	}
+	h.updateSlashSuggestions("/group ")
+	if !h.Layout().Suggestions.Visible() {
+		t.Fatalf("expected subcommand suggestions for '/group '")
+	}
+
+	// Plain "quit" and "/exit" are recognized as exit requests.
+	if !isExitRequest("exit") || !isExitRequest("quit") {
+		t.Fatalf("expected isExitRequest to match exit and quit")
 	}
 }
