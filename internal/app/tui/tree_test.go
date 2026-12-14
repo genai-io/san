@@ -326,14 +326,168 @@ func TestTreeLinearLayoutToolCallsAndHeadAnchoring(t *testing.T) {
 	}
 	m.tree.HandleKeypress(tea.KeyPressMsg{Code: tea.KeyEsc})
 
-	// 7. Filter 'turns' hides pure tool nodes (#3 and #4) while keeping user & assistant.
+	// 7. Filter 'turns' hides pure tool nodes (#4 and #5) while keeping root, user & assistant.
 	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "f"})
 	if m.tree.filter != treeFilterTurns {
 		t.Fatalf("filter = %v, want turns", m.tree.filter)
 	}
-	for _, r := range m.tree.rows {
-		if r.kind == "tool" {
-			t.Fatalf("turns filter should hide tool rows, found %+v", r)
+	wantTurnsSeqs := []uint64{1, 2, 6}
+	if len(m.tree.rows) != len(wantTurnsSeqs) {
+		t.Fatalf("turns filter rows = %+v, want seqs %v", m.tree.rows, wantTurnsSeqs)
+	}
+	for i, want := range wantTurnsSeqs {
+		if m.tree.rows[i].seq != want {
+			t.Fatalf("turns filter row[%d].seq = %d, want %d", i, m.tree.rows[i].seq, want)
 		}
+	}
+
+	// 8. Pressing s or Enter on displayHead (#6 when raw Head is #7 inference.finish) is a no-op.
+	m.tree.selected = len(m.tree.rows) - 1
+	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "s"})
+	if m.tree.IsActive() {
+		t.Fatal("tree panel should close on s")
+	}
+	if s.Head() != 7 || m.pendingBranchSummary != nil {
+		t.Fatalf("s on HEAD should not switch or start summary: head=%d pending=%v", s.Head(), m.pendingBranchSummary)
+	}
+
+	// 9. /tree label targets displayHead (#6), not hidden trailing inference.finish (#7).
+	out, _, handled := m.executeCommand(ctx, "/tree label checkpoint-with-a-very-long-descriptive-name-that-would-overflow-narrow-widths")
+	if !handled || !strings.Contains(out, "#6") {
+		t.Fatalf("/tree label = %q, want #6", out)
+	}
+	if s.Tree().Label(6) == "" || s.Tree().Label(7) != "" {
+		t.Fatalf("labels: #6=%q #7=%q, want label on #6 only", s.Tree().Label(6), s.Tree().Label(7))
+	}
+	_, _, _ = m.executeCommand(ctx, "/tree")
+	for _, r := range m.tree.rows {
+		if r.kind == "inference.finish" {
+			t.Fatalf("/tree label resurrected inference.finish: %+v", m.tree.rows)
+		}
+	}
+	longLabelRendered := xansi.Strip(m.tree.Render())
+	for line := range strings.SplitSeq(longLabelRendered, "\n") {
+		if w := lipgloss.Width(line); w > m.env.Width {
+			t.Fatalf("long-label line exceeds width %d (got %d): %q", m.env.Width, w, line)
+		}
+	}
+	m.tree.close()
+	out, _, handled = m.executeCommand(ctx, "/tree label clear")
+	if !handled || !strings.Contains(out, "#6") || s.Tree().Label(6) != "" {
+		t.Fatalf("/tree label clear = %q, label(#6)=%q", out, s.Tree().Label(6))
+	}
+}
+
+func TestTreePlumbingForkAndToolHeadInTurnsFilter(t *testing.T) {
+	ctx := context.Background()
+	m := commitTestModel()
+	m.env.CWD = t.TempDir()
+	m.env.Width = 80
+	m.env.Height = 24
+	store := session.OpenMemoryStore("proj", m.env.CWD, m.env.CWD)
+	t.Cleanup(func() { _ = store.Close() })
+	m.features.SessionStore = store
+
+	s, err := store.Create(ctx, session.CreateOptions{ID: "tui-tree-fork-plumbing", InitialCWD: m.env.CWD, Workspace: m.env.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.replaceSession(s); err != nil {
+		t.Fatal(err)
+	}
+
+	provider, modelName := "test", "test-model"
+	snap := s.Snapshot()
+	instDigest, toolDigest := snap.CatalogueDigests()
+	startPayload := func(turnID string) session.InferenceStartPayload {
+		return session.InferenceStartPayload{
+			Purpose:            session.PurposeTurn,
+			TurnID:             turnID,
+			Request:            session.EventConfig{Provider: &provider, Model: &modelName},
+			Input:              session.InferenceInput{Conversation: &session.ConversationInput{}},
+			InstructionsDigest: instDigest,
+			ToolsetDigest:      toolDigest,
+		}
+	}
+
+	// Turn 1: seq 2 user, seq 3 start, seq 4 assistant, seq 5 inference.finish.
+	// Turn 2A (child of seq 5 inference.finish): seq 6 user.
+	if err := s.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("turn 1")}}}},
+		session.Event{Payload: startPayload("t1")},
+		session.Event{Source: &session.EventRef{Seq: 3}, Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "a1", Role: ai.RoleAssistant, Content: ai.TextContent("answer 1")}}}},
+		session.Event{Source: &session.EventRef{Seq: 3}, Payload: session.InferenceFinishPayload{Outcome: session.OutcomeSuccess}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u2a", Role: ai.RoleUser, Content: ai.TextContent("branch A")}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Branch from seq 6 (user "branch A"): ResolveTarget moves Head to Parent(6) == seq 5 (inference.finish).
+	if err := s.SwitchBranch(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	// Turn 2B (also child of seq 5 inference.finish), ending in a tool call + trailing inference.finish:
+	// seq 8 user, seq 9 start, seq 10 tool, seq 11 inference.finish.
+	toolOnly := ai.Message{
+		ID:      "a-tool",
+		Role:    ai.RoleAssistant,
+		Content: ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "c1", Name: "Bash", Input: `{"command":"pwd"}`})},
+	}
+	if err := s.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u2b", Role: ai.RoleUser, Content: ai.TextContent("branch B")}}}},
+		session.Event{Payload: startPayload("t2b")},
+		session.Event{Source: &session.EventRef{Seq: 9}, Payload: session.MessageAppendPayload{Messages: []ai.Message{toolOnly}}},
+		session.Event{Source: &session.EventRef{Seq: 9}, Payload: session.InferenceFinishPayload{Outcome: session.OutcomeCancelled, Reason: "user cancelled"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, handled := m.executeCommand(ctx, "/tree")
+	if !handled || !m.tree.IsActive() {
+		t.Fatal("expected /tree to activate")
+	}
+
+	// 1. inference.finish (#5) must NOT appear as a fork row; #6 and #8 fork cleanly under #4 assistant.
+	prefixes := map[uint64]string{}
+	for _, r := range m.tree.rows {
+		if r.kind == "inference.finish" {
+			t.Fatalf("inference.finish leaked at fork point: %+v", m.tree.rows)
+		}
+		prefixes[r.seq] = r.prefix
+	}
+	if prefixes[4] != "" || prefixes[6] != "├─ " || prefixes[8] != "└─ " {
+		t.Fatalf("unexpected fork prefixes: #4=%q #6=%q #8=%q", prefixes[4], prefixes[6], prefixes[8])
+	}
+
+	// 2. In 'turns' filter, the active tool HEAD (#10, behind #11 inference.finish) stays visible as HEAD,
+	//    so earlier assistant (#4) is NOT falsely marked HEAD and remains switchable via Enter.
+	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "f"})
+	if m.tree.filter != treeFilterTurns {
+		t.Fatalf("filter = %v, want turns", m.tree.filter)
+	}
+	var foundToolHead bool
+	assistantIdx := -1
+	for i, r := range m.tree.rows {
+		if r.seq == 10 {
+			foundToolHead = r.isHead && r.kind == "tool"
+		}
+		if r.seq == 4 {
+			if r.isHead {
+				t.Fatalf("earlier assistant #4 should not be marked HEAD in turns filter: %+v", r)
+			}
+			assistantIdx = i
+		}
+	}
+	if !foundToolHead {
+		t.Fatalf("expected active tool node #10 to remain visible as HEAD in turns filter: %+v", m.tree.rows)
+	}
+	if assistantIdx < 0 {
+		t.Fatalf("expected #4 assistant in turns filter rows: %+v", m.tree.rows)
+	}
+
+	m.tree.selected = assistantIdx
+	m.tree.HandleKeypress(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.Head() != 4 {
+		t.Fatalf("Head after switching to #4 in turns filter = %d, want 4", s.Head())
 	}
 }

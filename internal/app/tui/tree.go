@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/widgets"
@@ -54,21 +55,24 @@ type treeRow struct {
 }
 
 type treePanel struct {
-	active    bool
-	owner     *model
-	tree      session.Tree
-	rows      []treeRow
-	selected  int
-	scroll    int
-	width     int
-	height    int
-	branches  int
-	editing   bool
-	labelBuf  string
-	searching bool
-	searchBuf string
-	filter    treeFilter
-	statusMsg string
+	active        bool
+	owner         *model
+	tree          session.Tree
+	allRows       []treeRow
+	turnRows      []treeRow
+	turnRowsBuilt bool
+	rows          []treeRow
+	selected      int
+	scroll        int
+	width         int
+	height        int
+	branches      int
+	editing       bool
+	labelBuf      string
+	searching     bool
+	searchBuf     string
+	filter        treeFilter
+	statusMsg     string
 }
 
 type pendingBranchSummary struct {
@@ -95,6 +99,11 @@ func (p *treePanel) Resize(width, height int) {
 
 func (p *treePanel) close() {
 	p.active = false
+	p.tree = session.Tree{}
+	p.allRows = nil
+	p.turnRows = nil
+	p.turnRowsBuilt = false
+	p.rows = nil
 	p.editing = false
 	p.labelBuf = ""
 	p.searching = false
@@ -108,18 +117,28 @@ func (p *treePanel) open(m *model, tree session.Tree) {
 	p.owner = m
 	p.active = true
 	p.width, p.height = m.env.Width, m.env.Height
-	p.rebuild(tree, tree.Head())
+	p.rebuild(tree, displayHeadSeq(tree))
 }
 
 func (p *treePanel) rebuild(tree session.Tree, preferSeq uint64) {
 	p.tree = tree
 	p.branches = tree.BranchCount()
+	p.allRows = flattenTree(tree, false)
+	p.turnRows = nil
+	p.turnRowsBuilt = false
 	p.applyFilter(preferSeq)
 }
 
 func (p *treePanel) applyFilter(preferSeq uint64) {
 	query := strings.ToLower(strings.TrimSpace(p.searchBuf))
-	baseRows := flattenTree(p.tree, p.filter == treeFilterTurns)
+	baseRows := p.allRows
+	if p.filter == treeFilterTurns {
+		if !p.turnRowsBuilt {
+			p.turnRows = flattenTree(p.tree, true)
+			p.turnRowsBuilt = true
+		}
+		baseRows = p.turnRows
+	}
 	sparse := query != "" || p.filter == treeFilterUser || p.filter == treeFilterLabeled
 
 	p.rows = p.rows[:0]
@@ -279,9 +298,12 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 			p.close()
 			return nil
 		}
-		seq := p.rows[p.selected].seq
+		row := p.rows[p.selected]
 		p.close()
-		return p.owner.switchToTreeNode(seq, true)
+		if row.isHead && row.kind != "user" {
+			return nil
+		}
+		return p.owner.switchToTreeNode(row.seq, true)
 	}
 	return nil
 }
@@ -396,7 +418,7 @@ func (p *treePanel) Render() string {
 	if p.searchBuf != "" && !p.searching {
 		heading += fmt.Sprintf(" · /%s", p.searchBuf)
 	}
-	b.WriteString(titleStyle.Render(widgets.TruncateText(heading, max(12, width-4))))
+	b.WriteString(titleStyle.Render(widgets.TruncateText(heading, max(1, width-4))))
 	b.WriteString("\n\n")
 
 	if len(p.rows) == 0 {
@@ -443,15 +465,21 @@ func (p *treePanel) Render() string {
 			line.WriteString(kindStyle(row.kind, selected).Render(kindText))
 
 			usedWidth := 2 + 2 + lipgloss.Width(row.prefix) + 2 + seqWidth + 1 + lipgloss.Width(kindText)
-			if row.label != "" {
-				badge := "[" + row.label + "]"
-				line.WriteString(" ")
-				line.WriteString(labelStyle.Render(badge))
-				usedWidth += 1 + lipgloss.Width(badge)
-			}
 			headWidth := 0
 			if row.isHead {
 				headWidth = 2 + lipgloss.Width("HEAD")
+			}
+			if row.label != "" {
+				badge := "[" + row.label + "]"
+				maxBadge := width - usedWidth - headWidth - 1 - 1
+				if maxBadge >= 4 && lipgloss.Width(badge) > maxBadge {
+					badge = "[" + widgets.TruncateText(row.label, maxBadge-2) + "]"
+				}
+				if maxBadge >= 4 {
+					line.WriteString(" ")
+					line.WriteString(labelStyle.Render(badge))
+					usedWidth += 1 + lipgloss.Width(badge)
+				}
 			}
 
 			previewBudget := width - usedWidth - headWidth - 2 - 1
@@ -471,13 +499,17 @@ func (p *treePanel) Render() string {
 				line.WriteString(activeStyle.Render("HEAD"))
 			}
 
-			b.WriteString("  " + line.String() + "\n")
+			renderedRow := "  " + line.String()
+			if lipgloss.Width(renderedRow) > width {
+				renderedRow = xansi.Truncate(renderedRow, max(1, width-1), "…")
+			}
+			b.WriteString(renderedRow + "\n")
 		}
 	}
 
 	if detail := p.selectedDetail(); detail != "" {
 		b.WriteString("\n  ")
-		b.WriteString(dimStyle.Render(widgets.TruncateText(detail, max(12, width-4))))
+		b.WriteString(dimStyle.Render(widgets.TruncateText(detail, max(1, width-4))))
 		b.WriteString("\n")
 	}
 
@@ -492,9 +524,21 @@ func (p *treePanel) Render() string {
 			b.WriteString("  " + p.statusMsg + "\n")
 		}
 		hints := fmt.Sprintf("↑↓ Select   Enter Switch   s Summary   l Label   f Filter: %s   / Search   Esc Close", p.filter.String())
-		b.WriteString("  " + dimStyle.Render(widgets.TruncateText(hints, max(12, width-4))) + "\n")
+		b.WriteString("  " + dimStyle.Render(widgets.TruncateText(hints, max(1, width-4))) + "\n")
 	}
 	return b.String()
+}
+
+// displayHeadSeq returns the deepest visible node seq along the active branch
+// path, skipping trailing plumbing events such as inference.finish.
+func displayHeadSeq(tree session.Tree) uint64 {
+	path := tree.Path(tree.Head())
+	for i := len(path) - 1; i >= 0; i-- {
+		if n, ok := tree.Node(path[i].Seq); ok && showInTree(n) {
+			return n.Seq
+		}
+	}
+	return tree.Head()
 }
 
 // flattenTree builds a compact, vertical-first ASCII tree over conversational
@@ -511,10 +555,12 @@ func flattenTree(tree session.Tree, hideTools bool) []treeRow {
 	for _, e := range path {
 		onBranch[e.Seq] = true
 	}
+	// Anchor HEAD on the deepest visible node along the active branch path so
+	// trailing plumbing events like inference.finish do not leak into the tree.
+	displayHead := displayHeadSeq(tree)
 
-	// Compact away non-conversational plumbing nodes (including trailing
-	// inference.finish) unless they are root, labeled, or fork points with
-	// more than one visible branch.
+	// Compact away non-conversational plumbing nodes (including inference.finish
+	// at tails and fork points) unless they are root or labeled.
 	type viewNode struct {
 		node      *session.Node
 		kind      string
@@ -528,11 +574,11 @@ func flattenTree(tree session.Tree, hideTools bool) []treeRow {
 		for _, c := range n.Children {
 			kids = append(kids, compact(c)...)
 		}
-		if !showInTree(n, len(kids)) {
+		if !showInTree(n) {
 			return kids
 		}
 		kind, preview, toolCalls := describeNode(n.Event)
-		if hideTools && kind == "tool" && n.Label == "" && len(kids) <= 1 && n.Seq != head {
+		if hideTools && kind == "tool" && n.Label == "" && len(kids) <= 1 && n.Seq != displayHead {
 			return kids
 		}
 		return []*viewNode{{
@@ -546,28 +592,6 @@ func flattenTree(tree session.Tree, hideTools bool) []treeRow {
 	roots := compact(root)
 	if len(roots) == 0 {
 		return nil
-	}
-
-	visible := map[uint64]bool{}
-	var markVisible func(vn *viewNode)
-	markVisible = func(vn *viewNode) {
-		visible[vn.node.Seq] = true
-		for _, c := range vn.children {
-			markVisible(c)
-		}
-	}
-	for _, r := range roots {
-		markVisible(r)
-	}
-
-	// Anchor HEAD on the deepest visible node along the active branch path so
-	// trailing plumbing events like inference.finish do not leak into the tree.
-	var displayHead uint64
-	for i := len(path) - 1; i >= 0; i-- {
-		if visible[path[i].Seq] {
-			displayHead = path[i].Seq
-			break
-		}
 	}
 
 	var rows []treeRow
@@ -606,8 +630,8 @@ func flattenTree(tree session.Tree, hideTools bool) []treeRow {
 	return rows
 }
 
-func showInTree(n *session.Node, visibleKids int) bool {
-	if n.Seq == 1 || n.Label != "" || visibleKids > 1 {
+func showInTree(n *session.Node) bool {
+	if n.Seq == 1 || n.Label != "" {
 		return true
 	}
 	switch p := n.Event.Payload.(type) {
@@ -696,16 +720,17 @@ func (m *model) treeCommand(args string) (string, tea.Cmd, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		targetSeq := displayHeadSeq(opened.Tree())
 		if rest == "clear" {
-			if err := m.setNodeLabel(opened.Head(), ""); err != nil {
+			if err := m.setNodeLabel(targetSeq, ""); err != nil {
 				return "", nil, err
 			}
-			return fmt.Sprintf("Cleared label on #%d.", opened.Head()), nil, nil
+			return fmt.Sprintf("Cleared label on #%d.", targetSeq), nil, nil
 		}
-		if err := m.setNodeLabel(opened.Head(), rest); err != nil {
+		if err := m.setNodeLabel(targetSeq, rest); err != nil {
 			return "", nil, err
 		}
-		return fmt.Sprintf("Labeled #%d as %q.", opened.Head(), rest), nil, nil
+		return fmt.Sprintf("Labeled #%d as %q.", targetSeq, rest), nil, nil
 	}
 	if trimmed != "" {
 		return "Usage: /tree | /tree label <name|clear>", nil, nil
