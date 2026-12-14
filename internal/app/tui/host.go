@@ -17,6 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
@@ -116,7 +117,12 @@ type Host struct {
 	activeTools               map[string]*chat.ToolCall
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
+	allEnvelopes              []*chat.AgentEnvelope
 	allAssistants             []*chat.AssistantMessage
+	agentIdentities           map[string]oldchat.AgentDisplay
+	nextAgentColor            int
+	taskCompletionsShown      map[string]bool
+	awaitingTaskApprovals     map[string]bool
 	activeOverlay             *tui.OverlayHandle
 	activeAutopilot           *overlay.Autopilot
 	outboxCancel              context.CancelFunc
@@ -235,38 +241,41 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 	}
 	h := &Host{
-		runOpts:           opts.Run,
-		cwd:               cwd,
-		mode:              opMode,
-		thinking:          thinkingMode,
-		bashPreviewLines:  bashPreview,
-		agentPreviewLines: agentPreview,
-		showBar:           showBar,
-		showGitBar:        showGitBar,
-		modeHintAt:        time.Now().Add(5 * time.Second),
-		settings:          settings,
-		sessionPerms:      setting.NewSessionPermissions(),
-		llmConn:           llm.Default(),
-		store:             llmStore,
-		sessions:          store,
-		runtime:           runtime.Default(),
-		tools:             tool.Default(),
-		hooks:             hook.DefaultEngine(),
-		skills:            skill.Default(),
-		subagents:         subagent.Default(),
-		commands:          command.Default(),
-		tasks:             tasks,
-		cron:              cron.Default(),
-		tracker:           todo.NewStoreWithTasks(tasks),
-		mcp:               mcp.Default(),
-		plugins:           plugin.Default(),
-		personas:          persona.Default(),
-		reminders:         reminder.NewQueue(),
-		fileCache:         filecache.New(),
-		fileViews:         fs.NewFileViews(),
-		disabledTools:     disabledTools,
-		autoPilot:         autoPilot,
-		activeTools:       make(map[string]*chat.ToolCall),
+		runOpts:               opts.Run,
+		cwd:                   cwd,
+		mode:                  opMode,
+		thinking:              thinkingMode,
+		bashPreviewLines:      bashPreview,
+		agentPreviewLines:     agentPreview,
+		showBar:               showBar,
+		showGitBar:            showGitBar,
+		modeHintAt:            time.Now().Add(5 * time.Second),
+		settings:              settings,
+		sessionPerms:          setting.NewSessionPermissions(),
+		llmConn:               llm.Default(),
+		store:                 llmStore,
+		sessions:              store,
+		runtime:               runtime.Default(),
+		tools:                 tool.Default(),
+		hooks:                 hook.DefaultEngine(),
+		skills:                skill.Default(),
+		subagents:             subagent.Default(),
+		commands:              command.Default(),
+		tasks:                 tasks,
+		cron:                  cron.Default(),
+		tracker:               todo.NewStoreWithTasks(tasks),
+		mcp:                   mcp.Default(),
+		plugins:               plugin.Default(),
+		personas:              persona.Default(),
+		reminders:             reminder.NewQueue(),
+		fileCache:             filecache.New(),
+		fileViews:             fs.NewFileViews(),
+		disabledTools:         disabledTools,
+		autoPilot:             autoPilot,
+		activeTools:           make(map[string]*chat.ToolCall),
+		agentIdentities:       make(map[string]oldchat.AgentDisplay),
+		taskCompletionsShown:  make(map[string]bool),
+		awaitingTaskApprovals: make(map[string]bool),
 	}
 	group.BindSession(func() string {
 		if h.session == nil {
@@ -495,6 +504,9 @@ func (h *Host) ToggleToolsExpanded() {
 	h.expanded = !h.expanded
 	for _, tc := range h.allTools {
 		tc.SetExpanded(h.expanded)
+	}
+	for _, env := range h.allEnvelopes {
+		env.SetExpanded(h.expanded)
 	}
 	if h.expanded {
 		h.showToast("Tools expanded")
@@ -826,25 +838,35 @@ func (h *Host) stopSpinnerLoop() {
 }
 
 func (h *Host) refreshTracker() bool {
-	if h.tracker == nil {
+	if h.tracker == nil || h.layout == nil || h.layout.Tracker == nil {
 		return false
 	}
-	todos := h.tracker.List()
-	items := make([]chat.TrackerItem, 0, len(todos))
+	items := h.tracker.List()
 	anyRunning := false
-	for _, it := range todos {
-		running := it.Status == todo.StatusInProgress
-		if running {
+	for _, it := range items {
+		if it.Status == todo.StatusInProgress && h.executingTrackerItem(it) {
 			anyRunning = true
+			break
 		}
-		items = append(items, chat.TrackerItem{
-			Label:   it.Subject,
-			Running: running,
-			Done:    it.Status == todo.StatusCompleted,
-		})
 	}
 	had := h.layout.Tracker.HasItems()
-	h.layout.Tracker.SetItems(items)
+	h.layout.Tracker.SetParams(oldchat.TrackerListParams{
+		Items:            items,
+		StreamActive:     h.streaming,
+		CompletionShown:  h.taskCompletionShown,
+		Blockers:         h.tracker.OpenBlockers,
+		Executing:        h.executingTrackerItem,
+		AgentColors:      h.agentColors(),
+		AwaitingApproval: h.awaitingTaskApprovals,
+		WorkerStatus: func(id string) task.TaskInfo {
+			if h.tasks != nil {
+				if worker, ok := h.tasks.Get(id); ok {
+					return worker.GetStatus()
+				}
+			}
+			return task.TaskInfo{}
+		},
+	})
 	if anyRunning {
 		h.layout.Tracker.Tick()
 	}

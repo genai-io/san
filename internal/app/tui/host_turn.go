@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
@@ -15,6 +16,7 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -178,7 +180,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		}
 		h.engine.Update(func() {
 			if tc, ok := h.activeTools[toolCallID]; ok {
-				tc.SetProgress(oldchat.ToolProgress{Counter: msg})
+				tc.AppendActivity(msg)
 				h.engine.RequestRender()
 			}
 		})
@@ -295,9 +297,14 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 		if e.Response != nil {
 			h.recordInferenceUsage(e.Response)
+			colors := h.agentColors()
 			for _, tc := range e.Response.ToolCalls() {
+				h.reserveAgentCallIdentity(tc.ID, tc.Name, string(tc.Input))
 				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
 				node.SetExpanded(h.expanded)
+				if tool.IsAgentToolName(tc.Name) {
+					node.SetAgentContext(h.agentIdentities, colors)
+				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
 				h.layout.Document.Add(node)
@@ -324,7 +331,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 	case sdkagent.ToolEnd:
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
 		content := resContent.Text()
+		h.bindAgentResultIdentity(e.ID, e.Result.Details)
 		if tc, ok := h.activeTools[e.ID]; ok {
+			if tool.IsAgentToolName(e.Name) {
+				tc.SetAgentContext(h.agentIdentities, h.agentColors())
+			}
 			tc.SetResult(content, e.Err != nil, e.Result.Details)
 			if imgs := chat.ExtractContentImages(resContent); len(imgs) > 0 {
 				tc.SetImages(imgs)
@@ -436,10 +447,13 @@ func (h *Host) finishStreaming(stopErr error) {
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
 	}
-	if stopErr == nil && h.tracker != nil && h.tracker.AllMarkedCompleted() {
+	if stopErr == nil && h.tracker != nil && h.tracker.AllMarkedCompleted() &&
+		!slices.ContainsFunc(h.tracker.List(), func(item *todo.Item) bool {
+			return !h.taskCompletionShown(todo.BackgroundTaskID(item))
+		}) {
 		h.tracker.Reset()
-		h.refreshTracker()
 	}
+	h.refreshTracker()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {

@@ -122,7 +122,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 	h.showDockedPrompt(prompt)
 }
 
-func (h *Host) requestWorkerApproval(ctx context.Context, view *perm.PermissionRequest) (bool, string) {
+func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *perm.PermissionRequest) (bool, string) {
 	if view == nil {
 		return false, "invalid permission request"
 	}
@@ -135,11 +135,24 @@ func (h *Host) requestWorkerApproval(ctx context.Context, view *perm.PermissionR
 	}
 	replyCh := make(chan result, 1)
 	h.engine.Update(func() {
+		if taskID != "" {
+			h.awaitingTaskApprovals[taskID] = true
+			h.refreshTracker()
+			h.engine.RequestRender()
+		}
 		h.enqueueDockedPrompt(func() {
 			if ctx.Err() != nil {
+				if taskID != "" {
+					delete(h.awaitingTaskApprovals, taskID)
+					h.refreshTracker()
+				}
 				return
 			}
 			prompt := overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+				if taskID != "" {
+					delete(h.awaitingTaskApprovals, taskID)
+					h.refreshTracker()
+				}
 				h.clearDockedPrompt()
 				res := result{reason: "user rejected"}
 				if choice == overlay.ApprovalAllowOnce || choice == overlay.ApprovalAllowAlways {
@@ -160,6 +173,13 @@ func (h *Host) requestWorkerApproval(ctx context.Context, view *perm.PermissionR
 	case res := <-replyCh:
 		return res.allow, res.reason
 	case <-ctx.Done():
+		if taskID != "" {
+			h.engine.Update(func() {
+				delete(h.awaitingTaskApprovals, taskID)
+				h.refreshTracker()
+				h.engine.RequestRender()
+			})
+		}
 		return false, ctx.Err().Error()
 	}
 }

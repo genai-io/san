@@ -22,6 +22,26 @@ func IsAgentEnvelope(content string) bool {
 	return agentEnvelopeKindOf(strings.TrimSpace(content)) != ""
 }
 
+// RenderAgentEnvelope renders an injected background-agent completion or
+// relayed message envelope with San's canonical identity colors and status.
+func RenderAgentEnvelope(content string, p RenderContext, expanded bool) string {
+	envelope := parseAgentEnvelope(content)
+	out := envelope.renderWithIdentity(p)
+	if expanded {
+		body := envelope.text()
+		if envelope.taskID != "" {
+			body = "Task ID: " + envelope.taskID + "\n\n" + body
+		}
+		if envelope.outputFile != "" {
+			body += "\n\nOutput file: " + envelope.outputFile
+		}
+		if strings.TrimSpace(body) != "" {
+			out += renderNestedToolBody(body, p.Width)
+		}
+	}
+	return out
+}
+
 func (e agentEnvelope) summary(width int) string {
 	if width <= 0 {
 		width = 80

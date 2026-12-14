@@ -16,6 +16,17 @@ func backgroundIdentityColor(id string) widgets.AdaptiveColor {
 	return memberColor(id, nil)
 }
 
+// BackgroundIdentityHex returns the resolved hex color string for a background
+// task ID under the active theme so tui-go components (e.g. shell cards) echo
+// the exact same identity hue as the completion notice.
+func BackgroundIdentityHex(id string) string {
+	c := backgroundIdentityColor(id)
+	if widgets.IsDarkBackground() {
+		return c.Dark
+	}
+	return c.Light
+}
+
 func backgroundLaunchDetail(name string, result ToolResultData, params ToolCallsParams) string {
 	if result.IsError || params.ToolCallsExpanded || result.Expanded || result.Decision != nil {
 		return ""

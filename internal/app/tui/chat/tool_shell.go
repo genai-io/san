@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
@@ -56,6 +57,14 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	if t.resultData != nil {
 		rawContent = t.resultData.Content
 		details, hasDetails = t.resultData.Details.(toolresult.BashDetails)
+	}
+
+	// Echo the background task's identity color on the launch ● dot and badge
+	// so launch and completion ("● <desc> · Completed") pair visually.
+	if t.status == ToolDone && details.TaskID != "" {
+		if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
+			dotClr = theme.Hex(hex)
+		}
 	}
 
 	badgeText, badgeClr := t.shellBadge(th, details, rawContent)
@@ -229,7 +238,11 @@ func (t *ToolCall) shellBadge(th *theme.Theme, details toolresult.BashDetails, r
 		return reason, th.Error
 	default: // ToolDone
 		if details.TaskID != "" {
-			return "bg · " + details.TaskID, th.Dim
+			bgClr := th.Dim
+			if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
+				bgClr = theme.Hex(hex)
+			}
+			return "bg · " + details.TaskID, bgClr
 		}
 		return formatWaitElapsed(t.elapsed), th.Dim
 	}

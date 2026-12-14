@@ -87,7 +87,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("Agent tool executor not configured after reconfigureAgentTool(): %+v", res)
 	}
 
-	// 3. Task lifecycle tracks created worker and marks it completed.
+	// 3. Task lifecycle tracks created worker with Bubble Tea "≣ Tasks" footer and marks it completed.
 	info := task.TaskInfo{
 		ID:              "t-1234",
 		Type:            task.TaskTypeBash,
@@ -98,8 +98,10 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	}
 	todo.TrackWorker(h.tracker, info)
 	h.refreshTracker()
-	if !h.layout.Tracker.HasItems() {
-		t.Fatalf("expected tracker to show running worker")
+	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 30}}
+	trackerPlain := ansi.Strip(strings.Join(h.layout.Tracker.Render(rctx, 160).Rows, "\n"))
+	if !strings.Contains(trackerPlain, "≣ Tasks") || !strings.Contains(trackerPlain, "Run unit check") {
+		t.Fatalf("expected Bubble Tea tracker header and worker row, got:\n%s", trackerPlain)
 	}
 	info.Status = task.StatusCompleted
 	info.Output = "ok"
@@ -111,9 +113,11 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("unexpected task completion message: ok=%v msg=%+v", ok, msg)
 	}
 
-	// 4. Resume helper summarizes agent envelopes cleanly and restores contextTokens.
-	if got := summarizeAgentEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`); got != "Run go version completed" {
-		t.Fatalf("summarizeAgentEnvelope = %q, want %q", got, "Run go version completed")
+	// 4. AgentEnvelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
+	env := chat.NewAgentEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())
+	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160).Rows, "\n"))
+	if !strings.Contains(envPlain, "● Run go version · Completed") {
+		t.Fatalf("AgentEnvelope render = %q, want %q", envPlain, "● Run go version · Completed")
 	}
 
 	// 5. Wide terminal width: AssistantMessage and SideNote must use full width rather than capping at 100 cols.
@@ -121,7 +125,6 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	am := chat.NewAssistantMessage(chat.ThinkingHidden)
 	am.SetText(longText)
 	am.Finish(false)
-	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 30}}
 	amRows := am.Render(rctx, 160).Rows
 	maxW := 0
 	for _, r := range amRows {

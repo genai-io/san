@@ -2,13 +2,13 @@ package tui
 
 import (
 	"context"
-	"html"
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -20,7 +20,7 @@ func (h *Host) openOrResumeSession(ctx context.Context) error {
 		return h.resumeSessionByID(ctx, h.runOpts.ResumeID)
 	}
 	if h.runOpts.Continue {
-		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 1})
+		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 1, WithMessages: true})
 		if err == nil && len(page.Items) > 0 {
 			return h.resumeSessionByID(ctx, page.Items[0].SessionID)
 		}
@@ -90,7 +90,12 @@ func (h *Host) resetConversation() {
 	clear(h.activeTools)
 	h.activeSideNotes = nil
 	h.allTools = nil
+	h.allEnvelopes = nil
 	h.allAssistants = nil
+	clear(h.agentIdentities)
+	h.nextAgentColor = 0
+	clear(h.taskCompletionsShown)
+	clear(h.awaitingTaskApprovals)
 	h.layout.Document.Clear()
 	h.clearDockedPrompt()
 	if h.engine != nil {
@@ -108,9 +113,13 @@ func (h *Host) resetConversation() {
 func (h *Host) rebuildTranscriptFromSession() {
 	h.layout.Document.Clear()
 	h.allTools = nil
+	h.allEnvelopes = nil
 	h.allAssistants = nil
 	h.activeSideNotes = nil
 	clear(h.activeTools)
+	clear(h.agentIdentities)
+	h.nextAgentColor = 0
+	clear(h.taskCompletionsShown)
 	if h.session == nil || h.sessions == nil {
 		return
 	}
@@ -131,6 +140,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 		}
 	}
 
+	colors := h.agentColors()
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -138,7 +148,10 @@ func (h *Host) rebuildTranscriptFromSession() {
 				continue
 			}
 			if oldchat.IsAgentEnvelope(msg.Content) {
-				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, summarizeAgentEnvelope(msg.Content)))
+				env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
+				env.SetExpanded(h.expanded)
+				h.allEnvelopes = append(h.allEnvelopes, env)
+				h.layout.Document.Add(env)
 				continue
 			}
 			display := msg.DisplayContent
@@ -173,8 +186,15 @@ func (h *Host) rebuildTranscriptFromSession() {
 				h.layout.Document.Add(am)
 			}
 			for _, call := range msg.ToolCalls {
+				h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
+				if det, ok := toolDetails[call.ID]; ok {
+					h.bindAgentResultIdentity(call.ID, det)
+				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetExpanded(h.expanded)
+				if tool.IsAgentToolName(call.Name) {
+					tc.SetAgentContext(h.agentIdentities, colors)
+				}
 				if res, ok := results[call.ID]; ok {
 					tc.SetResult(res.Content.Text(), res.IsError, toolDetails[call.ID])
 					if imgs := chat.ExtractContentImages(res.Content); len(imgs) > 0 {
@@ -223,35 +243,4 @@ func lastBranchContextTokens(proj *session.Projection) int {
 		}
 	}
 	return 0
-}
-
-func summarizeAgentEnvelope(content string) string {
-	trimmed := strings.TrimSpace(content)
-	tag, _, _ := strings.Cut(trimmed, ">")
-	desc := strings.TrimSpace(envelopeXMLAttr(tag, "description"))
-	status := strings.TrimSpace(envelopeXMLAttr(tag, "status"))
-	if desc != "" || status != "" {
-		return strings.TrimSpace(desc + " " + status)
-	}
-	if subj := strings.TrimSpace(envelopeXMLAttr(tag, "subject")); subj != "" {
-		return subj
-	}
-	if from := strings.TrimSpace(envelopeXMLAttr(tag, "from")); from != "" {
-		return "Message from " + from
-	}
-	return "Background agent notification"
-}
-
-func envelopeXMLAttr(tag, name string) string {
-	needle := name + `="`
-	idx := strings.Index(tag, needle)
-	if idx < 0 {
-		return ""
-	}
-	rest := tag[idx+len(needle):]
-	end := strings.IndexByte(rest, '"')
-	if end < 0 {
-		return ""
-	}
-	return html.UnescapeString(rest[:end])
 }

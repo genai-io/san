@@ -33,6 +33,7 @@ import (
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"go.uber.org/zap"
 )
@@ -324,11 +325,11 @@ type hostInteractions struct {
 	host *Host
 }
 
-func (hi *hostInteractions) Approve(ctx context.Context, _ tool.AgentInteractionSource, request *perm.PermissionRequest, _ map[string]any) (bool, string) {
+func (hi *hostInteractions) Approve(ctx context.Context, source tool.AgentInteractionSource, request *perm.PermissionRequest, _ map[string]any) (bool, string) {
 	if hi.host == nil || request == nil {
 		return false, "approval UI unavailable"
 	}
-	return hi.host.requestWorkerApproval(ctx, request)
+	return hi.host.requestWorkerApproval(ctx, source.TaskID, request)
 }
 
 func (hi *hostInteractions) Ask(ctx context.Context, _ tool.AgentInteractionSource, request *tool.QuestionRequest) (*tool.QuestionResponse, error) {
@@ -522,8 +523,18 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		}
 	}
 
+	if msg.TaskCompletion != nil {
+		h.markTaskCompletionShown(msg.TaskCompletion.TaskID, msg.TaskCompletion.Attempt)
+	}
 	h.refreshTracker()
-	if msg.Subject != "" {
+
+	if oldchat.IsAgentEnvelope(msg.Content) {
+		env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, h.agentColors())
+		env.SetExpanded(h.expanded)
+		h.allEnvelopes = append(h.allEnvelopes, env)
+		h.layout.Document.Add(env)
+		h.layout.Transcript.ScrollToEnd()
+	} else if msg.Subject != "" {
 		h.addNotice(chat.NoticeInfo, msg.Subject)
 	}
 	if strings.TrimSpace(msg.Content) == "" {
@@ -828,4 +839,134 @@ func hostMessageWire(msg core.Message) string {
 		}
 	}
 	return b.String()
+}
+
+// ── Agent display identities, colors & tracker liveness ─────────────────────
+
+func (h *Host) agentColors() map[string]string {
+	if h.subagents == nil {
+		return nil
+	}
+	configs := h.subagents.ListConfigs()
+	if len(configs) == 0 {
+		return nil
+	}
+	colors := make(map[string]string, len(configs))
+	for _, cfg := range configs {
+		if cfg == nil || cfg.Name == "" || cfg.Color == "" {
+			continue
+		}
+		colors[strings.ToLower(cfg.Name)] = cfg.Color
+	}
+	return colors
+}
+
+func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
+	if callID == "" || (toolName != tool.ToolAgent && toolName != tool.ToolSendMessage) {
+		return
+	}
+	if h.agentIdentities == nil {
+		h.agentIdentities = make(map[string]oldchat.AgentDisplay)
+	}
+	if _, exists := h.agentIdentities[callID]; exists {
+		return
+	}
+	var args struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		To          string `json:"to"`
+	}
+	_ = json.Unmarshal([]byte(rawInput), &args)
+	if toolName == tool.ToolSendMessage {
+		if d, ok := h.agentIdentities[strings.TrimSpace(args.To)]; ok {
+			h.agentIdentities[callID] = d
+		}
+		return
+	}
+	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		name = strings.Join(strings.Fields(args.Description), " ")
+	}
+	const paletteLen = 6
+	h.agentIdentities[callID] = oldchat.AgentDisplay{
+		ID:       callID,
+		Name:     name,
+		ColorKey: h.nextAgentColor,
+	}
+	h.nextAgentColor = (h.nextAgentColor + 1) % paletteLen
+}
+
+func (h *Host) bindAgentResultIdentity(callID string, details any) {
+	ad, ok := details.(toolresult.AgentDetails)
+	if !ok {
+		return
+	}
+	if h.agentIdentities == nil {
+		h.agentIdentities = make(map[string]oldchat.AgentDisplay)
+	}
+	d, has := h.agentIdentities[callID]
+	if !has {
+		const paletteLen = 6
+		d = oldchat.AgentDisplay{ID: callID, ColorKey: h.nextAgentColor}
+		h.nextAgentColor = (h.nextAgentColor + 1) % paletteLen
+	}
+	if id := strings.TrimSpace(ad.Identity.ID); id != "" {
+		d.ID = id
+	} else if ad.TaskID != "" {
+		d.ID = ad.TaskID
+	}
+	if name := strings.TrimSpace(ad.Identity.Name); name != "" {
+		d.Name = name
+	}
+	for _, key := range []string{callID, ad.TaskID, ad.Identity.ID} {
+		if key != "" {
+			h.agentIdentities[key] = d
+		}
+	}
+}
+
+func hostTaskCompletionKey(id string, attempt int) string {
+	if attempt <= 0 {
+		return id
+	}
+	return fmt.Sprintf("%s#%d", id, attempt)
+}
+
+func (h *Host) markTaskCompletionShown(id string, attempt int) {
+	if id == "" {
+		return
+	}
+	if h.taskCompletionsShown == nil {
+		h.taskCompletionsShown = make(map[string]bool)
+	}
+	h.taskCompletionsShown[hostTaskCompletionKey(id, attempt)] = true
+}
+
+func (h *Host) taskCompletionShown(id string) bool {
+	if id == "" || h.tasks == nil {
+		return true
+	}
+	worker, known := h.tasks.Get(id)
+	if !known {
+		return true
+	}
+	return h.taskCompletionsShown[hostTaskCompletionKey(id, worker.GetStatus().Attempt)]
+}
+
+func (h *Host) executingTrackerItem(it *todo.Item) bool {
+	if it == nil {
+		return false
+	}
+	id := todo.BackgroundTaskID(it)
+	if id == "" {
+		return h.streaming
+	}
+	if h.tasks == nil {
+		return false
+	}
+	worker, ok := h.tasks.Get(id)
+	if !ok {
+		return false
+	}
+	return worker.GetStatus().Status == task.StatusRunning
 }
