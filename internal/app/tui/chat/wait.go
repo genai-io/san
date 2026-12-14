@@ -2,23 +2,29 @@ package chat
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 )
 
 // WaitIndicator renders San's iconic calm breathing star (widgets.LiveStar)
 // with the foreground status label ("On it", "Thinking", "Compacting…")
-// and live elapsed time right above the composer's top separator.
+// and live elapsed time right above the composer's top separator, sharing the
+// row with optional right-aligned collapsed task history hints (e.g. "1 failed · /tasks").
 type WaitIndicator struct {
 	tui.Cache
-	active    bool
-	label     string
-	startedAt time.Time
-	frame     int
-	now       func() time.Time
+	active            bool
+	label             string
+	startedAt         time.Time
+	frame             int
+	now               func() time.Time
+	historyHint       string
+	visibilityContext func(term.Size) (trackerVisible, queueVisible bool)
 }
 
 func NewWaitIndicator() *WaitIndicator { return &WaitIndicator{} }
@@ -30,7 +36,61 @@ func (w *WaitIndicator) currentTime() time.Time {
 	return time.Now()
 }
 
+// WaitQuietAfter is the elapsed wait before a routine "On it" indicator
+// escalates to "Thinking".
+const WaitQuietAfter = 4 * time.Second
+
 func (w *WaitIndicator) Active() bool { return w.active }
+
+// SetHistoryHint sets the right-aligned collapsed task history summary shown
+// when the task tracker itself is collapsed.
+func (w *WaitIndicator) SetHistoryHint(hint string) {
+	if w.historyHint == hint {
+		return
+	}
+	w.historyHint = hint
+	w.Invalidate()
+}
+
+// SetVisibilityContext wires layout predicates so Render knows whether the
+// left wait status is currently suppressed while still rendering right-aligned hints.
+func (w *WaitIndicator) SetVisibilityContext(fn func(term.Size) (trackerVisible, queueVisible bool)) {
+	w.visibilityContext = fn
+}
+
+// Visible reports whether the footer status row should be shown above the
+// composer given whether the task tracker or queued-prompt preview is visible.
+func (w *WaitIndicator) Visible(trackerVisible, queueVisible bool) bool {
+	if w.waitVisible(trackerVisible, queueVisible) {
+		return true
+	}
+	return !trackerVisible && w.historyHint != ""
+}
+
+// waitVisible applies tuilegacy's foreground wait priority rules:
+//   - Explicit status labels ("Retrying…", "Compacting…", "Preparing…") stay visible.
+//   - Routine "On it" (< WaitQuietAfter) yields to either tasks or queued prompts.
+//   - Quiet "Thinking" (>= WaitQuietAfter) yields to the task tracker, but shows
+//     when only a queued prompt is visible.
+func (w *WaitIndicator) waitVisible(trackerVisible, queueVisible bool) bool {
+	if !w.active {
+		return false
+	}
+	if w.label != "" {
+		return true
+	}
+	if trackerVisible {
+		return false
+	}
+	if queueVisible && !w.isQuiet(w.currentTime()) {
+		return false
+	}
+	return true
+}
+
+func (w *WaitIndicator) isQuiet(now time.Time) bool {
+	return !w.startedAt.IsZero() && now.Sub(w.startedAt) >= WaitQuietAfter
+}
 
 func (w *WaitIndicator) Start(label string) {
 	if !w.active {
@@ -79,31 +139,59 @@ func (w *WaitIndicator) TickClock() {
 
 func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return w.Cache.Render(ctx, width, func(cols int) []string {
-		if !w.active {
+		trackerVis, queueVis := false, false
+		if w.visibilityContext != nil {
+			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
+		}
+		showWait := w.waitVisible(trackerVis, queueVis)
+		showHint := !trackerVis && w.historyHint != ""
+		if !showWait && !showHint {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
-		now := w.currentTime()
-		var elapsed time.Duration
-		if !w.startedAt.IsZero() {
-			elapsed = now.Sub(w.startedAt)
+		avail := max(1, cols-1)
+		left := ""
+		if showWait {
+			now := w.currentTime()
+			var elapsed time.Duration
+			if !w.startedAt.IsZero() {
+				elapsed = now.Sub(w.startedAt)
+			}
+
+			label := w.label
+			if label == "" {
+				if w.isQuiet(now) {
+					label = "Thinking"
+				} else {
+					label = "On it"
+				}
+			}
+			if formatted := formatWaitElapsed(elapsed); formatted != "" {
+				label += " · " + formatted
+			}
+			row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
+			left = ansi.Truncate(row, avail, "…")
+		}
+		if !showHint {
+			return []string{left}
 		}
 
-		label := w.label
-		if label == "" {
-			if !w.startedAt.IsZero() && elapsed >= 4*time.Second {
-				label = "Thinking"
-			} else {
-				label = "On it"
+		leftW := ansi.Width(left)
+		hintBudget := avail - leftW
+		if left != "" {
+			hintBudget -= 3 // footerStatusGap matching tuilegacy
+		}
+		hint := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget)
+		if hint == "" {
+			if left == "" {
+				return []string{}
 			}
+			return []string{left}
 		}
-		if formatted := formatWaitElapsed(elapsed); formatted != "" {
-			label += " · " + formatted
-		}
-		row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
-		return []string{ansi.Truncate(row, max(1, cols-1), "…")}
+		pad := max(0, avail-leftW-ansi.Width(hint))
+		return []string{left + strings.Repeat(" ", pad) + hint}
 	})
 }
 

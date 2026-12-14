@@ -95,34 +95,41 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 }
 
 func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) string {
-	if snap.ModelName == "" || maxWidth <= 0 {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if snap.ModelName == "" && snap.Toast == "" && !snap.HasUnreadOutput {
 		return ""
 	}
 	sep := th.Fg(th.Dim, " · ")
 	sepW := ansi.Width(sep)
 
 	var segs []statusSegment
-	modelLabel := snap.ModelName
-	if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
-		modelLabel += " (" + snap.Thinking + ")"
+	if snap.ModelName != "" {
+		modelLabel := snap.ModelName
+		if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
+			modelLabel += " (" + snap.Thinking + ")"
+		}
+		// Primary metric (model) uses crisp Text; secondary telemetry recedes to Dim.
+		segs = append(segs, statusSegment{text: th.Fg(th.Text, modelLabel), priority: 1})
 	}
-	// Primary metric (model) uses crisp Text; secondary telemetry recedes to Dim.
-	segs = append(segs, statusSegment{text: th.Fg(th.Text, modelLabel), priority: 1})
 
 	if snap.Toast != "" {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.Toast), priority: 2})
 	} else if snap.HasUnreadOutput {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, "↓ New output (End)"), priority: 2})
 	}
-	segs = append(segs, statusSegment{
-		text:     th.Fg(th.Dim, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
-		priority: 3,
-	})
-	if snap.ShowBar {
+	if snap.ModelName != "" {
 		segs = append(segs, statusSegment{
-			text:     renderContextBar(snap.ContextTokens, snap.ContextWindow, th),
-			priority: 4,
+			text:     th.Fg(th.Dim, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
+			priority: 3,
 		})
+		if snap.ShowBar {
+			segs = append(segs, statusSegment{
+				text:     renderContextBar(snap.ContextTokens, snap.ContextWindow, th),
+				priority: 4,
+			})
+		}
 	}
 	if !snap.Cost.IsZero() {
 		var parts []string

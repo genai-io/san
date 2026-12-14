@@ -113,7 +113,8 @@ type Layout struct {
 	StatusBar   *chat.StatusBar
 	GitBar      *chat.GitBar
 
-	showGitBar bool
+	showGitBar  bool
+	hideTracker bool
 }
 
 func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout {
@@ -150,18 +151,26 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		GitBar:      gitBar,
 	}
 
+	queueVisible := func(_ term.Size) bool {
+		return !promptSlot.Active() && queue.Visible()
+	}
+	// Keep the task tracker visible above docked Approval / AskUserQuestion
+	// modals so background workers and their "Awaiting approval" state stay in view.
+	trackerVisible := func(vp term.Size) bool {
+		return !l.hideTracker && tracker.Visible() && vp.Height >= 16
+	}
+	wait.SetVisibilityContext(func(vp term.Size) (bool, bool) {
+		return trackerVisible(vp), queueVisible(vp)
+	})
+
 	dock := tui.NewVStack(
-		tui.Flex(queue, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
-			return !promptSlot.Active() && queue.Visible()
-		})),
-		tui.Flex(tracker, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(vp term.Size) bool {
-			return !promptSlot.Active() && tracker.HasItems() && vp.Height >= 16
-		})),
+		tui.Flex(queue, tui.Shrink(1), tui.MinSize(0), tui.Visible(queueVisible)),
+		tui.Flex(tracker, tui.Shrink(1), tui.MinSize(0), tui.Visible(trackerVisible)),
 		tui.Flex(suggestions, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
 			return !promptSlot.Active() && suggestions.Visible()
 		})),
-		tui.Flex(wait, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
-			return !promptSlot.Active() && wait.Active()
+		tui.Flex(wait, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(vp term.Size) bool {
+			return !promptSlot.Active() && wait.Visible(trackerVisible(vp), queueVisible(vp))
 		})),
 		tui.Flex(chat.NewSeparator(), tui.Shrink(0), tui.MinSize(1)),
 		tui.Flex(promptSlot, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {

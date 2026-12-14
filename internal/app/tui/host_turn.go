@@ -63,11 +63,20 @@ func (h *Host) Submit(raw string) {
 }
 
 func (h *Host) dispatchTurn(text string) {
+	h.dispatchTurnWithDisplay(text, text)
+}
+
+func (h *Host) dispatchTurnWithDisplay(text, display string) {
+	if strings.TrimSpace(display) == "" {
+		display = text
+	}
 	// Render the user turn immediately.
-	h.layout.Document.Add(chat.NewUserMessage(text))
+	h.layout.Document.Add(chat.NewUserMessage(display))
 	h.layout.Transcript.ScrollToEnd()
 	h.streaming = true
+	h.lastFailedAssistant = nil
 	h.layout.Wait.Start("")
+	h.refreshTracker()
 	h.engine.RequestRender()
 
 	if err := h.ensureRuntime(); err != nil {
@@ -84,7 +93,8 @@ func (h *Host) dispatchTurn(text string) {
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
-		RecallQuery: text,
+		UserRequest: display,
+		RecallQuery: display,
 	}); err != nil {
 		h.streaming = false
 		h.layout.Wait.Stop()
@@ -92,17 +102,32 @@ func (h *Host) dispatchTurn(text string) {
 	}
 }
 
-// Interrupt cancels the active turn if streaming.
+// Interrupt cancels the active turn or manual compaction.
 func (h *Host) Interrupt() {
+	if h.compacting && h.compactCancel != nil {
+		h.compactCancel()
+		h.compactCancel = nil
+		h.compacting = false
+		h.layout.Wait.Stop()
+		h.engine.RequestRender()
+		return
+	}
 	if !h.streaming || h.runtime == nil {
 		return
 	}
 	h.runtime.Cancel()
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(true)
+		h.activeAssistant = nil
+	}
+	for id, tc := range h.activeTools {
+		tc.SetAwaitingApproval(false)
+		tc.SetResult("interrupted", true, nil)
+		delete(h.activeTools, id)
 	}
 	h.streaming = false
 	h.layout.Wait.Stop()
+	h.refreshTracker()
 	h.engine.RequestRender()
 }
 
@@ -138,9 +163,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	if h.session != nil {
 		sessionID = h.session.ID()
 	}
-	var policyData *setting.Data
 	if h.settings != nil {
-		policyData = h.settings.Snapshot()
 		params.CompactionPolicy = h.settings.Compaction
 		params.StreamFirstChunkTimeout = firstValidDuration(
 			setting.Getenv("STREAM_FIRST_CHUNK_TIMEOUT"),
@@ -152,7 +175,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		)
 	}
 	policy := runtime.PermissionPolicy{
-		Settings: setting.ScopedPermissions{Data: policyData, CWD: h.cwd},
+		Settings: h.settings,
 		Session:  h.sessionPerms,
 	}
 
@@ -237,6 +260,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 										h.applyOutboxEvent(item)
 									}
 									h.finishStreaming(nil)
+									h.engine.RequestRender()
 								})
 								return
 							}
@@ -274,6 +298,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 	switch e := ev.(type) {
 	case sdkagent.InferenceStart:
 		h.streaming = true
+		if e.Attempt > 1 && h.lastFailedAssistant != nil {
+			h.layout.Document.Remove(h.lastFailedAssistant)
+			h.lastFailedAssistant = nil
+		}
 		label := ""
 		if e.Attempt > 1 {
 			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
@@ -292,6 +320,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 			h.activeAssistant.Finish(false)
 			if h.activeAssistant.Empty() {
 				h.layout.Document.Remove(h.activeAssistant)
+			} else if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
+				// Remember failed attempt output so a retry replaces it cleanly.
+				h.lastFailedAssistant = h.activeAssistant
+			} else {
+				h.lastFailedAssistant = nil
 			}
 			h.activeAssistant = nil
 		}
@@ -309,15 +342,16 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 				h.allTools = append(h.allTools, node)
 				h.layout.Document.Add(node)
 			}
-		}
-		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Inference attempt %d failed: %v", e.Attempt, e.Err))
+			if len(h.activeTools) > 0 {
+				h.layout.Wait.Stop()
+			}
 		}
 		h.refreshStatus()
 
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
-			if details, ok := e.Partial.Details.(toolresult.BashDetails); ok {
+			switch details := e.Partial.Details.(type) {
+			case toolresult.BashDetails:
 				tc.SetProgress(oldchat.ToolProgress{
 					ShellLabel:    details.ShellLabel,
 					Counter:       e.Partial.Content.Text(),
@@ -325,6 +359,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 					LineCount:     details.LineCount,
 					TailTruncated: details.TailTruncated,
 				})
+			case toolresult.AgentDetails:
+				h.bindAgentResultIdentity(e.ID, details)
+				tc.SetAgentContext(h.agentIdentities, h.agentColors())
 			}
 		}
 
@@ -364,6 +401,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 					h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
 				}
 				h.reconfigureAgentTool()
+				if h.showGitBar {
+					h.pollGitBarAsync()
+				}
 			},
 			TouchFile: func(path string) {
 				if h.fileCache != nil {
@@ -377,7 +417,6 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 
 	case sdkagent.CompactionEnd:
 		h.layout.Wait.Stop()
-		h.addNotice(chat.NoticeInfo, "Context compacted.")
 
 	case core.Compacted:
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
@@ -395,7 +434,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		if e.Result.StopReason == core.StopError && e.Result.StopDetail != "" {
 			h.addNotice(chat.NoticeError, e.Result.StopDetail)
 		}
-		h.finishStreaming(nil)
+		var stopErr error
+		if e.Result.StopReason == core.StopCanceled {
+			stopErr = context.Canceled
+		}
+		h.finishStreaming(stopErr)
 
 	case core.AgentStopped:
 		h.finishStreaming(e.Err)
@@ -403,13 +446,13 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 }
 
 func (h *Host) applyStreamChunk(ev ai.Event) {
-	if h.activeAssistant == nil {
+	if !h.streaming || h.activeAssistant == nil {
 		return
 	}
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			h.layout.Wait.SetLabel(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
+			h.layout.Wait.Start(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {
@@ -421,6 +464,9 @@ func (h *Host) applyStreamChunk(ev ai.Event) {
 		default:
 			h.layout.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
+		}
+		if h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd() {
+			h.refreshStatus()
 		}
 	}
 }
@@ -464,6 +510,6 @@ func (h *Host) finishStreaming(stopErr error) {
 		next := h.pendingQueue[0]
 		h.pendingQueue = h.pendingQueue[1:]
 		h.layout.Queue.SetItems(h.pendingQueue)
-		h.dispatchTurn(next)
+		h.Submit(next)
 	}
 }

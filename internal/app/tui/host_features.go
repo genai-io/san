@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,8 +141,9 @@ func (h *Host) handleCompactCommand(args string) {
 	if h.settings != nil {
 		promptText = h.settings.Compaction().PromptText()
 	}
+	compactCtx, compactCancel := context.WithCancel(context.Background())
 	req := runtime.CompactRequest{
-		Ctx:          context.Background(),
+		Ctx:          compactCtx,
 		Client:       client,
 		Messages:     msgs,
 		SummaryFocus: strings.TrimSpace(args),
@@ -150,6 +152,7 @@ func (h *Host) handleCompactCommand(args string) {
 		Completion:   completion,
 	}
 	h.compacting = true
+	h.compactCancel = compactCancel
 	h.layout.Wait.Start("Compacting context…")
 	h.engine.RequestRender()
 
@@ -157,13 +160,17 @@ func (h *Host) handleCompactCommand(args string) {
 	go func() {
 		res := req.Run()
 		h.engine.Update(func() {
+			compactCancel()
+			h.compactCancel = nil
 			h.compacting = false
 			h.layout.Wait.Stop()
 			if res.Err != nil {
 				if res.Completion != nil {
 					_ = res.Completion.Close()
 				}
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+				if !errors.Is(res.Err, context.Canceled) {
+					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+				}
 				return
 			}
 			if owner != h.session {

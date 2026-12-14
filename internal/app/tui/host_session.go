@@ -87,6 +87,7 @@ func (h *Host) resetConversation() {
 	}
 	h.contextTokens = 0
 	h.activeAssistant = nil
+	h.lastFailedAssistant = nil
 	clear(h.activeTools)
 	h.activeSideNotes = nil
 	h.allTools = nil
@@ -96,6 +97,10 @@ func (h *Host) resetConversation() {
 	h.nextAgentColor = 0
 	clear(h.taskCompletionsShown)
 	clear(h.awaitingTaskApprovals)
+	if h.tracker != nil {
+		h.tracker.Reset()
+	}
+	h.refreshTracker()
 	h.layout.Document.Clear()
 	h.clearDockedPrompt()
 	if h.engine != nil {
@@ -152,6 +157,10 @@ func (h *Host) rebuildTranscriptFromSession() {
 				env.SetExpanded(h.expanded)
 				h.allEnvelopes = append(h.allEnvelopes, env)
 				h.layout.Document.Add(env)
+				continue
+			}
+			if core.IsCompactSummary(msg.Content) {
+				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, "Conversation compacted."))
 				continue
 			}
 			display := msg.DisplayContent

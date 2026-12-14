@@ -13,9 +13,10 @@ import (
 // above the composer. Renders zero lines when idle so the Dock collapses.
 type Tracker struct {
 	tui.Cache
-	params   oldchat.TrackerListParams
-	frame    int
-	hasLines bool
+	params          oldchat.TrackerListParams
+	frame           int
+	visible         bool
+	composerHistory string
 }
 
 func NewTracker() *Tracker { return &Tracker{} }
@@ -23,13 +24,24 @@ func NewTracker() *Tracker { return &Tracker{} }
 // SetParams updates the live tracker state from Host and invalidates cache.
 func (t *Tracker) SetParams(params oldchat.TrackerListParams) {
 	t.params = params
+	t.visible = oldchat.TrackerHasVisibleRows(params)
+	if !t.visible && len(params.Items) > 0 {
+		_, t.composerHistory = oldchat.RenderTrackerList(params)
+	} else {
+		t.composerHistory = ""
+	}
 	t.Invalidate()
 }
 
-func (t *Tracker) HasItems() bool { return t.hasLines || len(t.params.Items) > 0 }
+// Visible reports whether the tracker currently has visible rows to render.
+func (t *Tracker) Visible() bool { return t.visible }
+
+// ComposerHistory returns the collapsed task history summary (e.g. "1 failed")
+// that should appear right-aligned above the composer when no tracker rows are shown.
+func (t *Tracker) ComposerHistory() string { return t.composerHistory }
 
 func (t *Tracker) Tick() {
-	if len(t.params.Items) == 0 {
+	if !t.visible {
 		return
 	}
 	t.frame++
@@ -38,8 +50,7 @@ func (t *Tracker) Tick() {
 
 func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return t.Cache.Render(ctx, width, func(cols int) []string {
-		if len(t.params.Items) == 0 {
-			t.hasLines = false
+		if !t.visible {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
@@ -51,10 +62,9 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		rendered, _ := oldchat.RenderTrackerList(p)
 		rendered = strings.TrimRight(rendered, "\n")
 		if rendered == "" {
-			t.hasLines = false
+			t.visible = false
 			return []string{}
 		}
-		t.hasLines = true
 		return strings.Split(rendered, "\n")
 	})
 }

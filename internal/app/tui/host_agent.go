@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -228,15 +230,44 @@ func (h *Host) bindSessionLifecycle() {
 	if h.session == nil {
 		return
 	}
-	if h.tasks != nil {
-		h.tasks.SetSessionID(h.session.ID())
-	}
+	h.initTaskStorage(h.session.ID())
 	h.bindMainBroker(h.session)
 	h.reconfigureAgentTool()
 	if h.reminders != nil {
 		snap := h.session.Snapshot()
 		if !snap.HasMessages() {
 			h.reminders.RequeueSystemReminders()
+		}
+	}
+}
+
+func (h *Host) initTaskStorage(sessionID string) {
+	if h.tasks != nil {
+		h.tasks.SetSessionID(sessionID)
+	}
+	if h.tracker == nil || h.tracker.StorageDir() != "" {
+		return
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		log.Logger().Warn("failed to get home directory for task storage", zap.Error(err))
+		return
+	}
+	listID := setting.Getenv("TASK_LIST_ID")
+	if listID == "" {
+		listID = sessionID
+	}
+	if listID == "" {
+		return
+	}
+	dir := task.ListDir(homeDir, listID)
+	if err := h.tracker.SetStorageDir(dir); err != nil {
+		log.Logger().Warn("task tracker storage unavailable", zap.String("dir", dir), zap.Error(err))
+	}
+	if h.tasks != nil {
+		outputs := filepath.Join(dir, "outputs")
+		if err := h.tasks.SetOutputDir(outputs); err != nil {
+			log.Logger().Warn("task output directory unavailable", zap.String("dir", outputs), zap.Error(err))
 		}
 	}
 }
@@ -329,6 +360,9 @@ func (hi *hostInteractions) Approve(ctx context.Context, source tool.AgentIntera
 	if hi.host == nil || request == nil {
 		return false, "approval UI unavailable"
 	}
+	if request.CallerAgent == "" {
+		request.CallerAgent = source.Label()
+	}
 	return hi.host.requestWorkerApproval(ctx, source.TaskID, request)
 }
 
@@ -415,6 +449,9 @@ func (p *hostWorkerResolver) Resolve(ctx context.Context, name string, input map
 	view.OnceOnly, view.AllowRules = true, nil
 	source := p.source
 	source.ToolCallID = req.ToolCallID
+	if view.CallerAgent == "" {
+		view.CallerAgent = source.Label()
+	}
 	allow, respReason := p.interactions.Approve(ctx, source, view, input)
 	if ctx.Err() != nil {
 		return perm.Resolution{Decision: "cancelled", By: "user", Reason: ctx.Err().Error()}
@@ -532,8 +569,20 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
-		h.layout.Document.Add(env)
-		h.layout.Transcript.ScrollToEnd()
+		// Keep an empty streaming assistant node below arrived notices so its
+		// forthcoming reply renders after the envelope it is responding to.
+		if h.activeAssistant != nil && h.activeAssistant.Empty() {
+			h.layout.Document.Remove(h.activeAssistant)
+			h.layout.Document.Add(env)
+			h.layout.Document.Add(h.activeAssistant)
+		} else {
+			h.layout.Document.Add(env)
+		}
+		if h.layout.Transcript.FollowingEnd() {
+			h.layout.Transcript.ScrollToEnd()
+		} else {
+			h.refreshStatus()
+		}
 	} else if msg.Subject != "" {
 		h.addNotice(chat.NoticeInfo, msg.Subject)
 	}

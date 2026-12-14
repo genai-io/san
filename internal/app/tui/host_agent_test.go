@@ -2,12 +2,15 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/session"
@@ -15,6 +18,8 @@ import (
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/perm"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -162,5 +167,219 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		if got := lastBranchContextTokens(&snap); got != 4500 {
 			t.Fatalf("lastBranchContextTokens = %d, want 4500", got)
 		}
+	}
+}
+
+func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
+	h, ht := newTestHost(t, 120, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+
+	render := func() string {
+		h.Engine().RequestRender()
+		h.Engine().RenderNow()
+		return strings.Join(ht.ScreenLines(), "\n")
+	}
+
+	// 1. No tasks or queued prompt -> routine "On it" is shown.
+	h.streaming = true
+	h.layout.Wait.Start("")
+	if screen := render(); !strings.Contains(screen, "On it") {
+		t.Fatalf("expected routine wait indicator when idle, got:\n%s", screen)
+	}
+
+	// 2. Running background task -> ≣ Tasks is shown and routine "On it" yields.
+	info := task.TaskInfo{
+		ID:              "bg-wait-1",
+		Type:            task.TaskTypeBash,
+		Status:          task.StatusRunning,
+		ParentSessionID: h.session.ID(),
+		Description:     "Run go test",
+		Command:         "go test ./...",
+	}
+	todo.TrackWorker(h.tracker, info)
+	h.refreshTracker()
+	screen := render()
+	if !strings.Contains(screen, "≣ Tasks") || !strings.Contains(screen, "Run go test") {
+		t.Fatalf("expected task tracker on screen, got:\n%s", screen)
+	}
+	if strings.Contains(screen, "On it") {
+		t.Fatalf("expected routine wait indicator to hide while task tracker is visible, got:\n%s", screen)
+	}
+
+	// 3. Explicit wait status (Retrying) stays visible alongside the task tracker.
+	h.layout.Wait.Start("Retrying · attempt 2")
+	screen = render()
+	if !strings.Contains(screen, "Retrying · attempt 2") || !strings.Contains(screen, "≣ Tasks") {
+		t.Fatalf("expected Retrying status alongside task tracker, got:\n%s", screen)
+	}
+
+	// 4. Short viewport (< 16 rows) hides the tracker, so routine "On it" shows again.
+	h.layout.Wait.Start("")
+	ht.Resize(120, 14)
+	screen = render()
+	if strings.Contains(screen, "≣ Tasks") {
+		t.Fatalf("expected task tracker to hide on short viewport, got:\n%s", screen)
+	}
+	if !strings.Contains(screen, "On it") {
+		t.Fatalf("expected routine wait indicator to remain visible when tracker is hidden by short viewport, got:\n%s", screen)
+	}
+	ht.Resize(120, 30)
+
+	// 5. Completed & announced background task collapses tracker so routine "On it" returns.
+	info.Status = task.StatusCompleted
+	todo.CompleteWorker(h.tracker, info)
+	h.markTaskCompletionShown(info.ID, 0)
+	h.refreshTracker()
+	if h.layout.Tracker.Visible() {
+		t.Fatalf("expected tracker to report Visible()=false after completion is shown")
+	}
+	if screen = render(); !strings.Contains(screen, "On it") {
+		t.Fatalf("expected routine wait indicator after completed task hides tracker, got:\n%s", screen)
+	}
+
+	// 6. Queued follow-up prompt hides routine "On it".
+	h.layout.Queue.SetItems([]string{"follow up prompt"})
+	if screen = render(); strings.Contains(screen, "On it") {
+		t.Fatalf("expected routine wait indicator to hide while queued prompt is visible, got:\n%s", screen)
+	}
+	h.layout.Queue.SetItems(nil)
+
+	// 7. InferenceEnd spawning a foreground tool stops the wait indicator so the tool row owns live progress.
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type: ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{
+					ID:    "tc-1",
+					Name:  "Bash",
+					Input: `{"command":"echo hi"}`,
+				},
+			}},
+		},
+	})
+	if h.layout.Wait.Active() {
+		t.Fatalf("expected wait indicator to stop once active tool call takes over")
+	}
+}
+
+func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
+	h, ht := newTestHost(t, 120, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+	render := func() string {
+		h.Engine().RequestRender()
+		h.Engine().RenderNow()
+		return strings.Join(ht.ScreenLines(), "\n")
+	}
+
+	// 1. Task tracker remains visible above a docked Approval prompt (with DiffMeta & CallerAgent),
+	//    and Ctrl+C rejects the prompt cleanly without stranding it on screen.
+	bgInfo := task.TaskInfo{
+		ID:              "bg-approve-1",
+		Type:            task.TaskTypeAgent,
+		Status:          task.StatusRunning,
+		ParentSessionID: h.session.ID(),
+		Description:     "Inspect diff",
+	}
+	todo.TrackWorker(h.tracker, bgInfo)
+	h.awaitingTaskApprovals[bgInfo.ID] = true
+	h.refreshTracker()
+
+	var decided overlay.ApprovalChoice
+	var decidedCalled bool
+	approval := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName:    "Edit",
+		FilePath:    "foo.go",
+		CallerAgent: "reviewer",
+		DiffMeta: &perm.DiffMetadata{
+			AddedCount:   1,
+			RemovedCount: 1,
+			Lines: []perm.DiffLine{
+				{Type: perm.DiffLineRemoved, Content: "oldLine()"},
+				{Type: perm.DiffLineAdded, Content: "newLine()"},
+			},
+		},
+	}, func(choice overlay.ApprovalChoice) {
+		decided = choice
+		decidedCalled = true
+		h.clearDockedPrompt()
+	})
+	h.showDockedPrompt(approval)
+	screen := render()
+	if !strings.Contains(screen, "≣ Tasks") || !strings.Contains(screen, "Inspect diff") {
+		t.Fatalf("expected task tracker to remain visible above docked approval modal, got:\n%s", screen)
+	}
+	if !strings.Contains(screen, "reviewer") || !strings.Contains(screen, "+ newLine()") {
+		t.Fatalf("expected CallerAgent and DiffMeta preview in docked approval, got:\n%s", screen)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
+	if !decidedCalled || decided != overlay.ApprovalReject || h.layout.PromptSlot.Active() {
+		t.Fatalf("expected Ctrl+C to reject and dismiss docked approval, called=%v choice=%v active=%v", decidedCalled, decided, h.layout.PromptSlot.Active())
+	}
+	delete(h.awaitingTaskApprovals, bgInfo.ID)
+
+	// 2. Alt+T toggles task tracker visibility.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 't', Mod: term.ModAlt})
+	if screen = render(); strings.Contains(screen, "≣ Tasks") {
+		t.Fatalf("expected Alt+T to hide task tracker, got:\n%s", screen)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 't', Mod: term.ModAlt})
+	if screen = render(); !strings.Contains(screen, "≣ Tasks") {
+		t.Fatalf("expected second Alt+T to show task tracker, got:\n%s", screen)
+	}
+
+	// 3. Collapsed failed task surfaces right-aligned "1 failed · /tasks" hint even when idle.
+	bgInfo.Status = task.StatusFailed
+	bgInfo.Error = "boom"
+	todo.CompleteWorker(h.tracker, bgInfo)
+	h.markTaskCompletionShown(bgInfo.ID, 0)
+	h.refreshTracker()
+	if screen = render(); !strings.Contains(screen, "1 failed") || !strings.Contains(screen, "/tasks") {
+		t.Fatalf("expected collapsed failed task history hint above composer, got:\n%s", screen)
+	}
+
+	// 4. EventProgress ("Preparing Bash…") reactivates Wait even after BlockText stopped it.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
+		Type:  ai.EventBlockDelta,
+		Block: ai.Block{Type: ai.BlockText, Text: "Let me check that."},
+	}})
+	if h.layout.Wait.Active() {
+		t.Fatalf("expected BlockText to stop Wait")
+	}
+	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
+		Type:     ai.EventProgress,
+		Progress: &ai.Progress{ToolName: "Bash"},
+	}})
+	if !h.layout.Wait.Active() {
+		t.Fatalf("expected EventProgress to reactivate Wait for Preparing Bash…")
+	}
+
+	// 5. Retry replaces failed attempt partial output instead of duplicating it.
+	h.applyOutboxEvent(sdkagent.InferenceEnd{Attempt: 1, Err: errors.New("transient 503")})
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 2})
+	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
+		Type:  ai.EventBlockDelta,
+		Block: ai.Block{Type: ai.BlockText, Text: "Recovered reply."},
+	}})
+	screen = render()
+	if strings.Contains(screen, "Let me check that.") {
+		t.Fatalf("expected retry attempt 2 to drop failed attempt partial output, got:\n%s", screen)
+	}
+	if !strings.Contains(screen, "Recovered reply.") {
+		t.Fatalf("expected retry attempt 2 text on screen, got:\n%s", screen)
+	}
+
+	// 6. StopCanceled TurnEnded preserves pendingQueue instead of auto-dispatching it.
+	h.pendingQueue = []string{"should stay queued"}
+	h.layout.Queue.SetItems(h.pendingQueue)
+	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
+	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "should stay queued" {
+		t.Fatalf("expected StopCanceled turn not to auto-drain pendingQueue, got %v", h.pendingQueue)
 	}
 }

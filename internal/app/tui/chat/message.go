@@ -198,10 +198,14 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 			switch a.thinkingMode {
 			case ThinkingCollapsed:
 				label := "Thought"
-				if a.thinkingDuration >= 100*time.Millisecond {
+				if a.streaming && strings.TrimSpace(a.text) == "" {
+					if a.thinkingDuration >= 100*time.Millisecond {
+						label = fmt.Sprintf("Thinking · %.1fs", a.thinkingDuration.Seconds())
+					} else {
+						label = "Thinking…"
+					}
+				} else if a.thinkingDuration >= 100*time.Millisecond {
 					label = fmt.Sprintf("Thought for %.1fs", a.thinkingDuration.Seconds())
-				} else if a.streaming && strings.TrimSpace(a.text) == "" {
-					label = "Thinking…"
 				}
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:

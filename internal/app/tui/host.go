@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -110,10 +108,12 @@ type Host struct {
 	workerMu                  sync.Mutex
 	pendingPrompts            []func()
 	compacting                bool
+	compactCancel             context.CancelFunc
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
 	activeAssistant           *chat.AssistantMessage
+	lastFailedAssistant       *chat.AssistantMessage
 	activeTools               map[string]*chat.ToolCall
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
@@ -194,6 +194,14 @@ func initServices(cwd string) error {
 	_ = cron.Default().LoadDurable()
 	fs.SetEnvProvider(plugin.PluginEnv)
 	plugin.SetRootProvider(func() string { return runtime.Default().PluginRoot() })
+	hookSettings := setting.Default().Snapshot()
+	plugin.MergePluginHooksIntoSettings(hookSettings)
+	hook.Initialize(hook.Options{
+		Settings:    hookSettings,
+		CWD:         cwd,
+		ModelID:     llm.Default().ModelID(),
+		EnvProvider: plugin.PluginEnv,
+	})
 	return nil
 }
 
@@ -429,14 +437,18 @@ func (h *Host) Close() error {
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 	// While a modal overlay or docked turn prompt is active, let it receive
-	// Ctrl+D, Ctrl+F, Ctrl+X, Ctrl+E, etc. directly instead of hijacking them.
+	// keys directly (including Ctrl+C on docked Approval/Question prompts so
+	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	promptActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
-	if (h.activeOverlay != nil || promptActive) && e.String() != "ctrl+c" {
+	if promptActive {
+		return tui.KeyResult{}
+	}
+	if h.activeOverlay != nil && e.String() != "ctrl+c" {
 		return tui.KeyResult{}
 	}
 	switch e.String() {
 	case "ctrl+c":
-		if h.streaming {
+		if h.streaming || h.compacting {
 			h.Interrupt()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
@@ -449,12 +461,14 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 			return tui.KeyResult{Handled: true, Quit: true}
 		}
 		h.lastCtrlC = now
-		h.refreshStatusWithHint("Press Ctrl+C again to exit")
+		h.showToast("Press Ctrl+C again to exit")
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+d":
-		h.toggleTheme()
-		return tui.KeyResult{Handled: true, Render: true}
+		if !h.streaming && h.layout.Composer.Text() == "" {
+			return tui.KeyResult{Handled: true, Quit: true}
+		}
+		return tui.KeyResult{}
 
 	case "ctrl+f":
 		h.engine.StartSearch()
@@ -466,6 +480,15 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 
 	case "ctrl+t":
 		h.CycleThinkingEffort()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "alt+t":
+		h.layout.hideTracker = !h.layout.hideTracker
+		if h.layout.hideTracker {
+			h.showToast("Tasks hidden")
+		} else {
+			h.showToast("Tasks shown")
+		}
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+e", "ctrl+o":
@@ -663,51 +686,30 @@ func (h *Host) pollGitBarAsync() {
 func readGitSnapshot(cwd string) chat.GitSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", cwd, "status", "--porcelain=v2", "--branch")
-	out, err := cmd.Output()
+	st, err := proc.ReadGitStatus(ctx, cwd)
 	if err != nil {
 		return chat.GitSnapshot{}
 	}
-	var snap chat.GitSnapshot
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "# branch.head "):
-			b := strings.TrimSpace(strings.TrimPrefix(line, "# branch.head "))
-			if b != "(detached)" {
-				snap.Branch = b
-			}
-		case strings.HasPrefix(line, "# branch.ab "):
-			fields := strings.Fields(strings.TrimPrefix(line, "# branch.ab "))
-			if len(fields) >= 2 {
-				snap.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[0], "+"))
-				snap.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[1], "-"))
-			}
-		case strings.HasPrefix(line, "1 "), strings.HasPrefix(line, "2 "):
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && len(fields[1]) == 2 {
-				if fields[1][0] != '.' {
-					snap.Staged++
-				}
-				if fields[1][1] != '.' {
-					snap.Modified++
-				}
-			}
-		case strings.HasPrefix(line, "u "):
-			snap.Conflicts++
-		case strings.HasPrefix(line, "? "):
-			snap.Untracked++
-		}
+	return chat.GitSnapshot{
+		Repository: st.Repository,
+		Branch:     st.Branch,
+		Staged:     st.Staged,
+		Modified:   st.Modified,
+		Untracked:  st.Untracked,
+		Conflicts:  st.Conflicts,
+		Ahead:      st.Ahead,
+		Behind:     st.Behind,
 	}
-	if snap.Branch != "" {
-		snap.Repository = filepath.Base(cwd)
-	}
-	return snap
 }
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
 	n := chat.NewNotice(kind, text)
 	h.layout.Document.Add(n)
-	h.layout.Transcript.ScrollToEnd()
+	if h.layout.Transcript.FollowingEnd() {
+		h.layout.Transcript.ScrollToEnd()
+	} else {
+		h.refreshStatus()
+	}
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
@@ -765,6 +767,13 @@ func (h *Host) clearDockedPrompt() {
 	}
 	h.engine.SetFocus(h.layout.Composer)
 	h.engine.RequestRender()
+}
+
+func (h *Host) dismissDockedPromptIf(comp tui.Component) {
+	if h.layout == nil || h.layout.PromptSlot == nil || h.layout.PromptSlot.Current() != comp {
+		return
+	}
+	h.clearDockedPrompt()
 }
 
 func (h *Host) startSpinnerLoop() {
@@ -849,7 +858,8 @@ func (h *Host) refreshTracker() bool {
 			break
 		}
 	}
-	had := h.layout.Tracker.HasItems()
+	had := h.layout.Tracker.Visible()
+	hadHistory := h.layout.Tracker.ComposerHistory()
 	h.layout.Tracker.SetParams(oldchat.TrackerListParams{
 		Items:            items,
 		StreamActive:     h.streaming,
@@ -867,10 +877,14 @@ func (h *Host) refreshTracker() bool {
 			return task.TaskInfo{}
 		},
 	})
+	history := h.layout.Tracker.ComposerHistory()
+	if h.layout.Wait != nil {
+		h.layout.Wait.SetHistoryHint(history)
+	}
 	if anyRunning {
 		h.layout.Tracker.Tick()
 	}
-	return had != (len(items) > 0) || anyRunning
+	return had != h.layout.Tracker.Visible() || hadHistory != history || anyRunning
 }
 
 func (h *Host) stopPumps() {

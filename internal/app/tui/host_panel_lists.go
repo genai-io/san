@@ -1116,9 +1116,16 @@ func (h *Host) openTaskViewer() {
 	}
 	build := func() []overlay.ListRow {
 		raw := h.tasks.List()
+		sessionID := ""
+		if h.session != nil {
+			sessionID = h.session.ID()
+		}
 		rows := make([]overlay.ListRow, 0, len(raw))
 		for _, bg := range raw {
 			info := bg.GetStatus()
+			if sessionID != "" && info.ParentSessionID != "" && info.ParentSessionID != sessionID {
+				continue
+			}
 			name := info.Description
 			if name == "" {
 				name = info.Command
@@ -1135,6 +1142,23 @@ func (h *Host) openTaskViewer() {
 				meta += fmt.Sprintf(" · %.1fs", d.Seconds())
 			}
 			body := strings.TrimSpace(info.Output)
+			if body == "" {
+				body = strings.TrimSpace(bg.GetOutput())
+			}
+			if info.Progress != "" && info.Status == task.StatusRunning {
+				if body != "" {
+					body = "Progress: " + info.Progress + "\n\n" + body
+				} else {
+					body = "Progress: " + info.Progress
+				}
+			}
+			if info.OutputFile != "" {
+				if body != "" {
+					body += "\n\nLog: " + info.OutputFile
+				} else {
+					body = "Log: " + info.OutputFile
+				}
+			}
 			if info.Error != "" {
 				if body != "" {
 					body += "\n\nError: " + info.Error

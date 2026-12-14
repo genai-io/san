@@ -263,7 +263,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 				if args != "" {
 					userMsg += " " + args
 				}
-				h.submitOrQueue(prompt + "\n\n" + userMsg)
+				h.submitOrQueueWithDisplay(prompt+"\n\n"+userMsg, userMsg)
 				return true
 			}
 		}
@@ -276,7 +276,11 @@ func (h *Host) handleSlashCommand(text string) bool {
 				expanded := command.ExpandTemplate(instructions, args)
 				wrapped := command.WrapInvocation(custom.FullName(), expanded)
 				if strings.TrimSpace(wrapped) != "" {
-					h.submitOrQueue(wrapped)
+					display := "/" + custom.FullName()
+					if args != "" {
+						display += " " + args
+					}
+					h.submitOrQueueWithDisplay(wrapped, display)
 					return true
 				}
 			}
@@ -292,26 +296,34 @@ func (h *Host) handleSlashCommand(text string) bool {
 }
 
 func (h *Host) submitOrQueue(prompt string) {
+	h.submitOrQueueWithDisplay(prompt, prompt)
+}
+
+func (h *Host) submitOrQueueWithDisplay(prompt, display string) {
 	if h.provider == nil || h.currentModel == nil {
 		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
 		h.openModelPicker()
 		return
 	}
 	if h.streaming {
-		h.pendingQueue = append(h.pendingQueue, prompt)
+		queued := display
+		if strings.TrimSpace(queued) == "" {
+			queued = prompt
+		}
+		h.pendingQueue = append(h.pendingQueue, queued)
 		h.layout.Queue.SetItems(h.pendingQueue)
 		h.engine.RequestRender()
 		return
 	}
-	h.dispatchTurn(prompt)
+	h.dispatchTurnWithDisplay(prompt, display)
 }
 
 func (h *Host) showHelp() {
 	var b strings.Builder
 	b.WriteString("Shortcuts:\n")
 	b.WriteString("  Enter send (queues while streaming) · Shift+Enter newline · Shift+Tab permission mode\n")
-	b.WriteString("  Ctrl+T thinking effort · Ctrl+E / Ctrl+O expand tools · Ctrl+F search · Ctrl+P palette\n")
-	b.WriteString("  Ctrl+D dark/light theme · Ctrl+L clear · Alt+↑/↓ jump prompts · Esc stop · exit/quit\n\n")
+	b.WriteString("  Ctrl+T thinking effort · Ctrl+E / Ctrl+O expand tools · Alt+T toggle tasks · Ctrl+F search · Ctrl+P palette\n")
+	b.WriteString("  Ctrl+L clear · Alt+↑/↓ jump prompts · Esc stop · Ctrl+D / exit / quit\n\n")
 	b.WriteString("Commands:\n")
 	if h.commands != nil {
 		builtins := h.commands.BuiltinNames()
@@ -379,6 +391,7 @@ func (h *Host) forkCurrentSession() {
 	}
 	_ = h.session.Close()
 	h.session = forked
+	h.bindSessionLifecycle()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
 }
 

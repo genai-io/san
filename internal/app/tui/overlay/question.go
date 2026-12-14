@@ -138,6 +138,12 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRune:
+		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) && k.Rune == 'c' {
+			if q.onFinish != nil {
+				q.onFinish(&tool.QuestionResponse{RequestID: q.req.ID, Cancelled: true})
+			}
+			return tui.KeyResult{Handled: true, Render: true}
+		}
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
 			return tui.KeyResult{Handled: true}
 		}
