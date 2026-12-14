@@ -46,6 +46,9 @@ type vendorProvider struct {
 	// turnHeaders are the headers whose value depends on what a turn sends,
 	// for the one endpoint that has any. Nil everywhere else.
 	turnHeaders func([]core.Message) map[string]string
+	// copilotRoutes records per-model supported_endpoints from Copilot's live
+	// /models listing so each model opens on its native wire API. Nil elsewhere.
+	copilotRoutes *copilotRouteTable
 
 	mu      sync.Mutex
 	listed  bool                  // the endpoint's listing has been fetched
@@ -59,13 +62,19 @@ func newVendorProvider(name string, vendor catalog.Vendor, cfg endpoint.Config) 
 		cfg.Models = models.list()
 	}
 	cfg.Resolve = models.resolve
+	var copilotRoutes *copilotRouteTable
+	if vendor.ID == copilotVendor {
+		copilotRoutes = newCopilotRouteTable()
+		cfg.HTTPClient = copilotRoutes.wrapClient(cfg.HTTPClient)
+	}
 	return &vendorProvider{
-		name:        name,
-		vendor:      vendor,
-		models:      models,
-		endpoint:    vendor.Endpoint(cfg),
-		turnHeaders: turnHeadersFor(vendor.ID),
-		clients:     make(map[string]*ai.Client),
+		name:          name,
+		vendor:        vendor,
+		models:        models,
+		endpoint:      vendor.Endpoint(cfg),
+		turnHeaders:   turnHeadersFor(vendor.ID),
+		copilotRoutes: copilotRoutes,
+		clients:       make(map[string]*ai.Client),
 	}
 }
 
@@ -170,10 +179,17 @@ func clientKey(modelID string, headers map[string]string) string {
 func (p *vendorProvider) model(modelID string) ai.Model {
 	for _, live := range p.endpoint.Models() {
 		if strings.EqualFold(live.ID, modelID) {
-			return p.models.resolve(live)
+			return p.resolveModel(live)
 		}
 	}
-	return p.models.model(modelID)
+	return p.resolveModel(p.models.model(modelID))
+}
+
+func (p *vendorProvider) resolveModel(m ai.Model) ai.Model {
+	if p.copilotRoutes != nil {
+		m = p.copilotRoutes.apply(m)
+	}
+	return p.models.resolve(m)
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +215,7 @@ func (p *vendorProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	listed := slices.DeleteFunc(p.endpoint.Models(), func(m ai.Model) bool { return !m.Stage.Available() })
 	out := make([]ModelInfo, 0, len(listed))
 	for _, m := range listed {
-		out = append(out, toModelInfo(p.models.resolve(m)))
+		out = append(out, toModelInfo(p.resolveModel(m)))
 	}
 	return out, nil
 }

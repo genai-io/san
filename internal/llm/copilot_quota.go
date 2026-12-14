@@ -51,7 +51,7 @@ func fetchCopilotQuota(ctx context.Context, client *http.Client, endpoint, token
 	}
 	req.Header.Set("Authorization", "token "+token)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "GitHubCopilotChat/0.26.7")
+	req.Header.Set("User-Agent", defaultCopilotIdentity.cachedUserAgent())
 	resp, err := client.Do(req)
 	if err != nil {
 		return CopilotQuota{}, errors.New("Copilot quota unavailable")
