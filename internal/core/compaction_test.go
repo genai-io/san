@@ -372,3 +372,77 @@ func TestCompactionPreservesKeptMessages(t *testing.T) {
 		t.Fatalf("OriginalCount = %d, want 3 summarized messages", event.OriginalCount)
 	}
 }
+
+func TestOnInferErrorOmitsTrailingAssistantBeforeCompaction(t *testing.T) {
+	var omittedID, omittedReason string
+	var summarized []Message
+	a := compactionTestAgent(t, Config{
+		Compaction: CompactionConfig{
+			OmitMessage: func(_ context.Context, messageID, reason string) error {
+				omittedID, omittedReason = messageID, reason
+				return nil
+			},
+			Summarize: func(_ context.Context, msgs []Message) (Compaction, error) {
+				summarized = append([]Message(nil), msgs...)
+				return Compaction{Summary: "clean summary"}, nil
+			},
+		},
+	})
+	msgs := []Message{
+		{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("turn 1")},
+		{ID: "a1", Role: ai.RoleAssistant, Content: ai.TextContent("reply 1")},
+		{ID: "u2", Role: ai.RoleUser, Content: ai.TextContent("turn 2")},
+		{ID: "a-failed", Role: ai.RoleAssistant, Content: ai.TextContent("partial failed")},
+	}
+	rec, err := a.onInferError(context.Background(), sdkagent.InferErrorContext{
+		Messages: msgs,
+		Err:      &ai.Error{Kind: ai.KindContextExceeded},
+	})
+	if err != nil || rec == nil {
+		t.Fatalf("onInferError = %+v, %v", rec, err)
+	}
+	if omittedID != "a-failed" || omittedReason != "overflow_recovery" {
+		t.Fatalf("omitted = (%q, %q), want (a-failed, overflow_recovery)", omittedID, omittedReason)
+	}
+	if len(summarized) != 3 || summarized[2].ID != "u2" {
+		t.Fatalf("failed assistant leaked into summary input: %+v", summarized)
+	}
+}
+
+func TestRecoverTruncatedOmitsCompactsAndSignalsRetry(t *testing.T) {
+	var omittedID, omittedReason string
+	var summarized []Message
+	a := compactionTestAgent(t, Config{
+		Compaction: CompactionConfig{
+			OmitMessage: func(_ context.Context, messageID, reason string) error {
+				omittedID, omittedReason = messageID, reason
+				return nil
+			},
+			Summarize: func(_ context.Context, msgs []Message) (Compaction, error) {
+				summarized = append([]Message(nil), msgs...)
+				return Compaction{Summary: "compacted before retry"}, nil
+			},
+		},
+	})
+	a.SetMessages([]Message{
+		{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("turn 1")},
+		{ID: "a1", Role: ai.RoleAssistant, Content: ai.TextContent("reply 1")},
+		{ID: "u2", Role: ai.RoleUser, Content: ai.TextContent("turn 2")},
+		{ID: "a-cut", Role: ai.RoleAssistant, Content: ai.TextContent("truncated half-answer")},
+	})
+
+	recovered, err := a.recoverTruncated(context.Background(), &Result{StopReason: StopTruncated})
+	if err != nil || !recovered {
+		t.Fatalf("recoverTruncated = (%v, %v), want (true, nil)", recovered, err)
+	}
+	if omittedID != "a-cut" || omittedReason != "truncation_recovery" {
+		t.Fatalf("omitted = (%q, %q), want (a-cut, truncation_recovery)", omittedID, omittedReason)
+	}
+	if len(summarized) != 3 || summarized[2].ID != "u2" {
+		t.Fatalf("truncated reply leaked into compaction input: %+v", summarized)
+	}
+	got := a.Messages()
+	if len(got) != 1 || got[0].Text() != FormatCompactSummary("compacted before retry") {
+		t.Fatalf("messages after truncation recovery = %+v", got)
+	}
+}

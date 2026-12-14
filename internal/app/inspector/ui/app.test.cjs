@@ -36,7 +36,7 @@ async function viewer(sessionPage=()=>({items:[]}), url='http://localhost/', ses
         resolveText:text=>resolve({ok:true,text:async()=>text})}));
     }});
   for (const script of ['detail.js','app.js']) vm.runInContext(readFileSync(join(__dirname,'assets',script),'utf8'),context);
-  const app=vm.runInContext('({state,openSession,showDetail,refreshPromptPanel,renderInline,classify,passesFilter,ingestBatch,showDiagnostics,jsonView})',context);
+  const app=vm.runInContext('({state,openSession,showDetail,showTree,refreshPromptPanel,renderInline,classify,passesFilter,ingestBatch,showDiagnostics,jsonView})',context);
   await new Promise(setImmediate);return {...app,element,requests,sessionRequests,documentListeners};
 }
 const event=(seq,type,payload={},source)=>({seq,type,v:1,time:1000,payload,...(source?{source}:{})});
@@ -585,4 +585,41 @@ test('Markdown links cannot execute transcript content',async()=>{
   for(const url of ['https://example.com','http://localhost/','mailto:a@example.com'])assert.ok(v.renderInline(`[link](${url})`).includes('<a '),url);
   const html=v.renderInline('[<img src=x>](https://example.com/"onmouseover="bad)');
   assert.ok(!html.includes('<img'));assert.ok(html.includes('noopener noreferrer'));assert.ok(!html.includes('href="https://example.com/"'));
+});
+
+test('showTree renders visual branch tree with labels, HEAD badge and click-to-jump',async()=>{
+  const v=await viewer();
+  v.openSession('branched');
+  v.ingestBatch(batch(1,[
+    event(1,'session.create',{agent_id:'main',project:'p',workspace:'/w',initial_cwd:'/w'}),
+    event(2,'message.append',{messages:[message('u1','user',textBlock('root prompt'))]}),
+    event(3,'message.append',{messages:[message('u-a','user',textBlock('branch A'))]}),
+    event(4,'branch.summarize',{from:3,summary:message('s1','user',textBlock('summary of A'))}),
+    event(5,'message.append',{messages:[message('u-b','user',textBlock('branch B'))]}),
+  ]));
+  const loading=v.showTree();
+  assert.equal(v.requests.length,1);
+  assert.equal(v.requests[0].url,'/api/sessions/branched/tree');
+  v.requests[0].resolve({
+    head:5, branches:2, leaves:[3,5], labels:{2:'baseline'}, totalUsage:{input:120,output:30},
+    nodes:[
+      {seq:1,parent:0,type:'session.create',onBranch:true,children:[2]},
+      {seq:2,parent:1,type:'message.append',label:'baseline',onBranch:true,children:[3,4]},
+      {seq:3,parent:2,type:'message.append',onBranch:false},
+      {seq:4,parent:2,type:'branch.summarize',onBranch:true,children:[5]},
+      {seq:5,parent:4,type:'message.append',onBranch:true},
+    ],
+  });
+  await loading;
+  const detailText=v.element('#detail-body').textContent;
+  assert.match(detailText,/2 branch\(es\)/);
+  assert.match(detailText,/Active head #5/);
+  assert.match(detailText,/baseline/);
+  assert.match(detailText,/HEAD/);
+  // Clicking node #3 jumps directly to step #3 in detail view.
+  const buttons=descendants(v.element('#detail-body')).filter(el=>el.className==='tree-node');
+  const node3=buttons.find(b=>b.textContent.includes('#3'));
+  assert.ok(node3,'node #3 button');
+  node3.listeners.click();
+  assert.match(v.element('#detail-body').textContent,/#3 · message\.append/);
 });

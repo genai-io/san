@@ -75,10 +75,23 @@ func (a *agent) onInferError(ctx context.Context, c sdkagent.InferErrorContext) 
 	if a.compaction.Summarize == nil || !ai.IsContextExceeded(c.Err) || c.Attempt > 2 {
 		return nil, nil
 	}
-	if len(c.Messages) < MinMessagesToCompact {
+	msgs := c.Messages
+	// If a partial/failed assistant attempt sits at the tail, omit it via
+	// context.edit before compacting so billing/history stay intact while the
+	// recovery summary and retry never see the broken attempt.
+	if len(msgs) > MinMessagesToCompact && a.compaction.OmitMessage != nil {
+		last := msgs[len(msgs)-1]
+		if last.Role == ai.RoleAssistant && len(last.ToolCalls()) == 0 && last.ID != "" {
+			if err := a.compaction.OmitMessage(ctx, last.ID, "overflow_recovery"); err != nil {
+				return nil, &compactionError{err}
+			}
+			msgs = msgs[:len(msgs)-1]
+		}
+	}
+	if len(msgs) < MinMessagesToCompact {
 		return nil, nil
 	}
-	shorter, err := a.shorten(ctx, c.Messages, "auto")
+	shorter, err := a.shorten(ctx, msgs, "auto")
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +101,42 @@ func (a *agent) onInferError(ctx context.Context, c sdkagent.InferErrorContext) 
 		return nil, nil
 	}
 	return &sdkagent.Recovery{Messages: shorter}, nil
+}
+
+// recoverTruncated handles a turn cut off by output token limits
+// (StopTruncated) when OmitMessage and Summarize are configured: it omits the
+// truncated trailing assistant reply via context.edit (preserving raw history
+// and usage accounting), compacts the preceding context, and signals the run
+// loop to retry once cleanly.
+func (a *agent) recoverTruncated(ctx context.Context, result *Result) (bool, error) {
+	if result == nil || result.StopReason != StopTruncated {
+		return false, nil
+	}
+	if a.compaction.OmitMessage == nil || a.compaction.Summarize == nil {
+		return false, nil
+	}
+	msgs := a.Messages()
+	if len(msgs) <= MinMessagesToCompact {
+		return false, nil
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != ai.RoleAssistant || len(last.ToolCalls()) != 0 || last.ID == "" {
+		return false, nil
+	}
+	if err := a.compaction.OmitMessage(ctx, last.ID, "truncation_recovery"); err != nil {
+		return false, &compactionError{err}
+	}
+	trimmed := msgs[:len(msgs)-1]
+	shorter, err := a.shorten(ctx, trimmed, "auto")
+	if err != nil {
+		return false, err
+	}
+	if shorter == nil {
+		a.SetMessages(trimmed)
+		return false, nil
+	}
+	a.SetMessages(shorter)
+	return true, nil
 }
 
 // shorten is the compaction both hooks share: announce the wait, call the

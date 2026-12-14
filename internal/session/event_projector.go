@@ -113,6 +113,12 @@ func (p *Projection) ContextOmitted(messageID string) bool {
 	return ok && upd.Content.Value == nil
 }
 
+// MessageSeq returns the event seq that appended messageID on the active
+// branch, or 0 if messageID is not on the active branch.
+func (p *Projection) MessageSeq(messageID string) uint64 {
+	return p.data.MessageSeq[messageID]
+}
+
 // ExecutionCWD returns the last saved execution directory, or the initial one
 // when no directory change was recorded.
 func (p *Projection) ExecutionCWD() string {

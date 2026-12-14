@@ -192,13 +192,13 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
           └─ ◉ #6 branch  summary of #5
   ›          └─ ● #7 user [good-B]  试试方案B：context.WithTimeout HEAD
 
-  ↑↓ Select   Enter Switch   s Switch+Summary   l Label   Esc Close
+  ↑↓ Select   Enter Switch   s Summary   l Label   / Search   f Labeled   Esc Close
 ```
 
 - 选中**普通 User 消息 `U`** 按 `Enter`：`Tree.ResolveTarget(U)` 将 `Head` 移到 `Parent(U)` 并把 `U` 的文本回填输入框，改完重发即生成兄弟分支；
 - 选中**其他节点 `N`** 按 `Enter`：停在 `N`，清空输入框继续；
 - 按 **`s`**：执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
-- 按 **`l`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`。
+- 按 **`l`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`；按 **`/`** 实时搜索节点、按 **`f`** 仅显示带书签节点与 `HEAD`。
 
 ### 2. `Fork` 底层变化：默认提取干净路径 vs 整树克隆
 

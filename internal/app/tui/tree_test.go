@@ -62,6 +62,32 @@ func TestTreeCommandOpenSwitchAndLabel(t *testing.T) {
 		}
 	}
 
+	// f filters to labeled nodes (and HEAD).
+	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "f"})
+	if !m.tree.filterLabeled || len(m.tree.rows) != 1 || m.tree.rows[0].seq != 5 {
+		t.Fatalf("labeled filter rows = %+v, filterLabeled=%v", m.tree.rows, m.tree.filterLabeled)
+	}
+	// Toggle f off restores all rows.
+	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "f"})
+	if m.tree.filterLabeled || len(m.tree.rows) < 4 {
+		t.Fatalf("expected all rows restored, got %d", len(m.tree.rows))
+	}
+
+	// / enters live search and narrows to matching branch preview.
+	m.tree.HandleKeypress(tea.KeyPressMsg{Text: "/"})
+	for _, ch := range "branch A" {
+		m.tree.HandleKeypress(tea.KeyPressMsg{Text: string(ch)})
+	}
+	m.tree.HandleKeypress(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if len(m.tree.rows) != 1 || m.tree.rows[0].seq != 3 {
+		t.Fatalf("search 'branch A' rows = %+v, want only #3", m.tree.rows)
+	}
+	// Esc clears active search without closing panel.
+	m.tree.HandleKeypress(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if !m.tree.IsActive() || m.tree.searchBuf != "" || len(m.tree.rows) < 4 {
+		t.Fatalf("Esc should clear search first: active=%v buf=%q rows=%d", m.tree.IsActive(), m.tree.searchBuf, len(m.tree.rows))
+	}
+
 	// Move selection up to branch A user node (#3) and press Enter -> jumps to parent (#2) and pre-fills editor.
 	for i, r := range m.tree.rows {
 		if r.seq == 3 {

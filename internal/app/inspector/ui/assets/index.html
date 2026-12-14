@@ -49,9 +49,14 @@
             <h2 id="timeline-heading">Timeline</h2>
             <div class="pane-meta"><span id="session-meta">No session selected</span><a id="session-parent" hidden>Parent session</a><span id="timeline-count"></span></div>
           </div>
-          <button id="show-history" class="pane-action icon-action" type="button" title="Session history" aria-label="Session history" aria-controls="detail-body" aria-pressed="false" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>
-          </button>
+          <div class="pane-actions">
+            <button id="show-tree" class="pane-action icon-action" type="button" title="Session tree" aria-label="Session tree" aria-controls="detail-body" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M6 7.2v9.6M6 12h9.8"/></svg>
+            </button>
+            <button id="show-history" class="pane-action icon-action" type="button" title="Session history" aria-label="Session history" aria-controls="detail-body" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>
+            </button>
+          </div>
         </header>
         <div class="filter-options" role="group" aria-label="Event types">
           <label class="chip"><input type="checkbox" id="filter-state" checked><span class="chip-dot" data-kind="state"></span>State</label>

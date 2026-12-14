@@ -186,6 +186,20 @@ func (a *agent) Run(ctx context.Context) (runErr error) {
 				glog.Logger().Sugar().Debugf("agent.Run: interrupt latched, resuming wait")
 				break
 			}
+			// Truncation self-healing: omit the truncated trailing assistant
+			// attempt via context.edit, compact, and retry once cleanly.
+			if err == nil && result != nil && result.StopReason == StopTruncated {
+				recovered, recErr := a.recoverTruncated(ctx, result)
+				if recErr != nil {
+					err = recErr
+				} else if recovered {
+					result, err, interrupted = a.runOneTurn(ctx)
+					if interrupted {
+						glog.Logger().Sugar().Debugf("agent.Run: interrupt latched during truncation retry, resuming wait")
+						break
+					}
+				}
+			}
 
 			// A failed turn (StopError) is an agent stop, not a turn boundary:
 			// emitting TurnEnded would fire OnTurnEnd on top of OnAgentStop.

@@ -25,17 +25,21 @@ type treeRow struct {
 }
 
 type treePanel struct {
-	active    bool
-	owner     *model
-	rows      []treeRow
-	selected  int
-	scroll    int
-	width     int
-	height    int
-	branches  int
-	editing   bool
-	labelBuf  string
-	statusMsg string
+	active        bool
+	owner         *model
+	allRows       []treeRow
+	rows          []treeRow
+	selected      int
+	scroll        int
+	width         int
+	height        int
+	branches      int
+	editing       bool
+	labelBuf      string
+	searching     bool
+	searchBuf     string
+	filterLabeled bool
+	statusMsg     string
 }
 
 type branchSummarizedMsg struct {
@@ -56,6 +60,9 @@ func (p *treePanel) close() {
 	p.active = false
 	p.editing = false
 	p.labelBuf = ""
+	p.searching = false
+	p.searchBuf = ""
+	p.filterLabeled = false
 	p.statusMsg = ""
 }
 
@@ -64,6 +71,9 @@ func (p *treePanel) open(m *model, tree session.Tree) {
 	p.active = true
 	p.editing = false
 	p.labelBuf = ""
+	p.searching = false
+	p.searchBuf = ""
+	p.filterLabeled = false
 	p.statusMsg = ""
 	p.width, p.height = m.env.Width, m.env.Height
 	p.rebuild(tree)
@@ -71,16 +81,33 @@ func (p *treePanel) open(m *model, tree session.Tree) {
 
 func (p *treePanel) rebuild(tree session.Tree) {
 	p.branches = tree.BranchCount()
-	p.rows = flattenTree(tree)
+	p.allRows = flattenTree(tree)
+	p.applyFilter(tree.Head())
+}
+
+func (p *treePanel) applyFilter(preferSeq uint64) {
+	query := strings.ToLower(strings.TrimSpace(p.searchBuf))
+	p.rows = p.rows[:0]
+	for _, r := range p.allRows {
+		if p.filterLabeled && r.label == "" && !r.isHead {
+			continue
+		}
+		if query != "" {
+			haystack := strings.ToLower(fmt.Sprintf("#%d %s %s %s", r.seq, r.kind, r.label, r.preview))
+			if !strings.Contains(haystack, query) {
+				continue
+			}
+		}
+		p.rows = append(p.rows, r)
+	}
 	if len(p.rows) == 0 {
 		p.selected = 0
 		p.scroll = 0
 		return
 	}
-	// Focus active head by default.
 	p.selected = len(p.rows) - 1
 	for i, row := range p.rows {
-		if row.isHead {
+		if (preferSeq != 0 && row.seq == preferSeq) || (preferSeq == 0 && row.isHead) {
 			p.selected = i
 			break
 		}
@@ -113,8 +140,20 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 	if p.editing {
 		return p.handleLabelKey(msg)
 	}
+	if p.searching {
+		return p.handleSearchKey(msg)
+	}
 	switch msg.String() {
-	case "esc", "q":
+	case "esc":
+		if p.searchBuf != "" || p.filterLabeled {
+			p.searchBuf = ""
+			p.filterLabeled = false
+			p.applyFilter(0)
+			return nil
+		}
+		p.close()
+		return nil
+	case "q":
 		p.close()
 		return nil
 	case "up", "k":
@@ -128,6 +167,18 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 			p.selected++
 			p.ensureVisible()
 		}
+		return nil
+	case "/":
+		p.searching = true
+		p.statusMsg = ""
+		return nil
+	case "f":
+		var cur uint64
+		if len(p.rows) > 0 && p.selected < len(p.rows) {
+			cur = p.rows[p.selected].seq
+		}
+		p.filterLabeled = !p.filterLabeled
+		p.applyFilter(cur)
 		return nil
 	case "l":
 		if len(p.rows) == 0 {
@@ -155,6 +206,32 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 		return p.owner.switchToTreeNode(seq, true)
 	}
 	return nil
+}
+
+func (p *treePanel) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		p.searching = false
+		p.searchBuf = ""
+		p.applyFilter(0)
+		return nil
+	case "enter":
+		p.searching = false
+		return nil
+	case "backspace":
+		runes := []rune(p.searchBuf)
+		if len(runes) > 0 {
+			p.searchBuf = string(runes[:len(runes)-1])
+			p.applyFilter(0)
+		}
+		return nil
+	default:
+		if text := msg.Key().Text; text != "" && len(p.searchBuf) < 120 {
+			p.searchBuf += text
+			p.applyFilter(0)
+		}
+		return nil
+	}
 }
 
 func (p *treePanel) handleLabelKey(msg tea.KeyMsg) tea.Cmd {
@@ -214,11 +291,22 @@ func (p *treePanel) Render() string {
 
 	var b strings.Builder
 	b.WriteString("\n  ")
-	b.WriteString(titleStyle.Render(fmt.Sprintf("Session Tree · %d branch(es)", max(1, p.branches))))
+	heading := fmt.Sprintf("Session Tree · %d branch(es)", max(1, p.branches))
+	if p.filterLabeled {
+		heading += " · labeled"
+	}
+	if p.searchBuf != "" && !p.searching {
+		heading += fmt.Sprintf(" · /%s", p.searchBuf)
+	}
+	b.WriteString(titleStyle.Render(heading))
 	b.WriteString("\n\n")
 
 	if len(p.rows) == 0 {
-		b.WriteString("  " + dimStyle.Render("No events yet.") + "\n")
+		if p.searchBuf != "" || p.filterLabeled {
+			b.WriteString("  " + dimStyle.Render("No matching nodes.") + "\n")
+		} else {
+			b.WriteString("  " + dimStyle.Render("No events yet.") + "\n")
+		}
 	} else {
 		vis := p.visibleRows()
 		end := min(len(p.rows), p.scroll+vis)
@@ -258,13 +346,16 @@ func (p *treePanel) Render() string {
 	}
 
 	b.WriteString("\n")
-	if p.editing {
+	switch {
+	case p.editing:
 		b.WriteString(fmt.Sprintf("  Label #%d: %s▏  %s\n", p.rows[p.selected].seq, p.labelBuf, dimStyle.Render("(Enter save · empty clears · Esc cancel)")))
-	} else {
+	case p.searching:
+		b.WriteString(fmt.Sprintf("  Search: /%s▏  %s\n", p.searchBuf, dimStyle.Render("(Enter apply · Esc clear)")))
+	default:
 		if p.statusMsg != "" {
 			b.WriteString("  " + p.statusMsg + "\n")
 		}
-		b.WriteString("  " + dimStyle.Render("↑↓ Select   Enter Switch   s Switch+Summary   l Label   Esc Close") + "\n")
+		b.WriteString("  " + dimStyle.Render("↑↓ Select   Enter Switch   s Summary   l Label   / Search   f Labeled   Esc Close") + "\n")
 	}
 	return b.String()
 }

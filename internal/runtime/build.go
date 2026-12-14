@@ -26,6 +26,7 @@ import (
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/fs"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"go.uber.org/zap"
 )
 
@@ -362,6 +363,22 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		Compaction: core.CompactionConfig{
 			Budget:    client.CompactionThresholdFunc(p.CompactionPolicy),
 			Summarize: compactFunc,
+			OmitMessage: func(ctx context.Context, messageID, reason string) error {
+				if p.Recording == nil {
+					return nil
+				}
+				snap := p.Recording.Snapshot()
+				target := snap.MessageSeq(messageID)
+				if target == 0 {
+					return nil
+				}
+				return p.Recording.EditContext(ctx, session.ContextEditPayload{
+					Target:    target,
+					MessageID: messageID,
+					Content:   session.ClearField[ai.Content](),
+					Reason:    reason,
+				})
+			},
 		},
 		System: sys,
 		Tools:  tools,

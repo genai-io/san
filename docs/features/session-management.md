@@ -218,7 +218,7 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
           └─ ◉ #6 branch  summary of #5
   ›          └─ ● #7 user [good-B]  Try approach B: context.WithTimeout HEAD
 
-  ↑↓ Select   Enter Switch   s Switch+Summary   l Label   Esc Close
+  ↑↓ Select   Enter Switch   s Summary   l Label   / Search   f Labeled   Esc Close
 ```
 
 - **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
@@ -229,7 +229,8 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
   `core.PrepareBranchSummary` accumulating `ReadFiles`/`ModifiedFiles` and
   reverse token-budgeted message selection) and commits `branch.summarize`.
 - **`l`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
-  without acquiring the writer lock.
+  without acquiring the writer lock; **`/`** searches nodes live and **`f`**
+  filters to labeled nodes plus `HEAD`.
 
 ### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
 
