@@ -233,11 +233,11 @@ func TestRecordManualCompactionReplayAndFailure(t *testing.T) {
 			}
 			defer reopened.Close()
 			history := reopened.Snapshot()
-			active := history.ModelMessages()
+			active := history.Messages()
 			if len(active) != 1 || active[0].ID != summary.ID || active[0].Text() != core.FormatCompactSummary(result.Summary) {
 				t.Fatalf("active=%+v", active)
 			}
-			if len(history.Messages()) != len(messages)+1 {
+			if len(history.AllMessages()) != len(messages)+1 {
 				t.Fatal("compaction discarded full history")
 			}
 		})

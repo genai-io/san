@@ -297,7 +297,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 	s.refreshMemory()
 	source := "startup"
 	if history != nil {
-		s.reminders.RestoreHistory(history.ModelMessages())
+		s.reminders.RestoreHistory(history.Messages())
 		source = "resume"
 	}
 	outcome := s.hooks.Execute(ctx, hook.SessionStart, hook.HookInput{Source: source, Model: modelID})

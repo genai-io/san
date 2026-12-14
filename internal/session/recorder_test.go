@@ -167,7 +167,7 @@ func TestRecorderUserTurns(t *testing.T) {
 	r.NoteUserInput(message.ID)
 	r.RecordEvent(sdkagent.MessageAdded{Message: message})
 	r.RecordEvent(sdkagent.TurnEnd{StopReason: sdkagent.StopCanceled})
-	a.SetMessages(recorderSnapshot(s).ModelMessages())
+	a.SetMessages(recorderSnapshot(s).Messages())
 	turn("another submission", true)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

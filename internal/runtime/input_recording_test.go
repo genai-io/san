@@ -82,7 +82,7 @@ func TestRecordedInputRuntimeAcceptance(t *testing.T) {
 				case sdkagent.MessageAdded:
 					if e.Message.Role == ai.RoleUser {
 						snapshot := owner.Snapshot()
-						if len(snapshot.Unfinished().Inferences) != 0 || !reflect.DeepEqual(snapshot.ModelMessages(), []ai.Message{e.Message}) {
+						if len(snapshot.Unfinished().Inferences) != 0 || !reflect.DeepEqual(snapshot.Messages(), []ai.Message{e.Message}) {
 							t.Error("native input announced before its durable commit")
 						}
 						accepted <- e.Message

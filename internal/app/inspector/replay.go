@@ -55,7 +55,7 @@ func (s *Server) readState(ctx context.Context, id string, seq uint64) (nativeSt
 	if seq == 0 {
 		st.Seq = p.Head()
 		contextSeq = p.Head()
-		st.History = p.Messages()
+		st.History = p.AllMessages()
 	} else {
 		if seq > uint64(len(events)) {
 			return nativeState{}, fmt.Errorf("event sequence out of range")

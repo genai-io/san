@@ -106,9 +106,9 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
   │ 2. 取路径上最后一个 context.compact：                               │
   │      [summary] + (seq > through 近期原文) + 待消费尾                │
   │      （更早的 compaction 摘要自动失效，保留路径上的 branch.summarize）│
-  │ 3. 应用分支局部 context.edit（仅影响 ModelMessages）：              │
+  │ 3. 应用分支局部 context.edit（仅影响 Messages）：              │
   │      content == null → 模型不可见；content != null → 替换内容块     │
-  │ 4. 原始历史（Messages / ChatRows）：保留压缩前与被省略消息          │
+  │ 4. 原始历史（AllMessages / ChatRows）：保留压缩前与被省略消息          │
   └────────────────────────────────────────────────────────────────────┘
         │
         ▼ Step 4: 注入 Runtime（agent.SetMessages）+ 渲染当前分支 ChatRows
@@ -145,7 +145,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 1. 停在分支 B（`Head = 10`）时，LLM 看到什么？
 路径 `1 → 2 → 3 → 6 → 7 → 8 → 9 → 10`：
 ```text
-  【发给 LLM 的 ModelMessages】               【UI / 历史记录】
+  【发给 LLM 的 Messages】               【UI / 历史记录】
   1. user:      M1 (登录经常超时)              M1, M2, S1, M5, M6(原始保留), M7
   2. assistant: M2 (看了 auth.go)
   3. user:      S1 (分支A摘要：锁死锁)          ★ LLM 知道分支 A 踩过死锁坑，
@@ -157,7 +157,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 2. 用 `/tree` 普通切回分支 A（选中 `#5` 按 `Enter`）
 末尾追加 1 行 `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}}`，路径变为 `1 → 2 → 3 → 4 → 5`：
 ```text
-  【切回分支 A 后，发给 LLM 的 ModelMessages】
+  【切回分支 A 后，发给 LLM 的 Messages】
   1. user:      M1 (登录经常超时)
   2. assistant: M2 (看了 auth.go)              ★ 分支 B 的 S1 / M5 / M6 / M7 / context.edit
   3. user:      M3 (试试方案A：加互斥锁)          全部不可见，分支 A 的模型/工具/Todos 完整还原
@@ -167,7 +167,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 3. 用 `/tree` 带总结切回分支 A（选中 `#5` 按 `s`）
 若希望把分支 B 的发现带回分支 A，写入 `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`：
 ```text
-  【带总结切回分支 A 后，发给 LLM 的 ModelMessages】
+  【带总结切回分支 A 后，发给 LLM 的 Messages】
   1. user:      M1 (登录经常超时)
   2. assistant: M2 (看了 auth.go)
   3. user:      M3 (试试方案A：加互斥锁)

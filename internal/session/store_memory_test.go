@@ -68,7 +68,7 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 	}
 	defer reopened.Close()
 	reopenedSnap := reopened.Snapshot()
-	if got := reopenedSnap.ModelMessages(); len(got) != 1 || got[0].Text() != "hi" {
+	if got := reopenedSnap.Messages(); len(got) != 1 || got[0].Text() != "hi" {
 		t.Fatalf("reopened messages = %+v", got)
 	}
 

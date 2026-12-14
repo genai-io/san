@@ -165,7 +165,7 @@ func TestInvalidContinuationSourceDoesNotPoisonHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history.ModelMessages()) != len(after.ModelMessages()) || worker.GetStatus().Attempt != before.Attempt {
+	if len(history.Messages()) != len(after.Messages()) || worker.GetStatus().Attempt != before.Attempt {
 		t.Fatal("rejected input changed history or attempt count")
 	}
 	if _, err := e.RunBackground(tool.AgentExecRequest{ResumeTaskID: worker.GetID(), Prompt: "valid follow-up"}); err != nil {

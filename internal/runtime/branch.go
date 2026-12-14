@@ -13,7 +13,7 @@ import (
 )
 
 // SwitchBranch moves the opened session's active head to target and reloads
-// the live agent's message list from the target branch's ModelMessages.
+// the live agent's message list from the target branch's Messages.
 func (s *Runtime) SwitchBranch(ctx context.Context, owner *session.Session, target uint64) (session.Projection, error) {
 	if owner == nil {
 		return session.Projection{}, fmt.Errorf("branch switch requires an opened session")
@@ -22,7 +22,7 @@ func (s *Runtime) SwitchBranch(ctx context.Context, owner *session.Session, targ
 		return session.Projection{}, err
 	}
 	proj := owner.Snapshot()
-	s.SetMessages(proj.ModelMessages())
+	s.SetMessages(proj.Messages())
 	return proj, nil
 }
 

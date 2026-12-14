@@ -51,7 +51,7 @@ tree via `Parent` (`1 <= Parent < Seq`):
   applying the latest `context.compact` (`Through`, `TokensBefore`,
   `CompactDetails`), keeping `branch.summarize` summaries, and applying
   branch-local `context.edit` patches (`ClearField` omits, `SetField`
-  replaces model-visible content while preserving raw `Messages()` and
+  replaces model-visible content while preserving raw `AllMessages()` and
   `ChatRows()`).
 - `Projection.TotalUsage()` tracks cumulative token accounting across all
   branches. `SnapshotAt(seq)` walks only the O(depth) ancestor path

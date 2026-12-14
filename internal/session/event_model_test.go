@@ -126,8 +126,8 @@ func TestEventFullReplayAndNativeRoundTrip(t *testing.T) {
 			t.Fatal("replay changed projection")
 		}
 	}
-	messages := f.p.Messages()
-	active := f.p.ModelMessages()
+	messages := f.p.AllMessages()
+	active := f.p.Messages()
 	if len(messages) != 5 || len(active) != 1 || active[0].ID != "summary" || messages[0].ID != "user" {
 		t.Fatalf("compaction must keep history and shrink context: %d/%d", len(messages), len(active))
 	}
@@ -252,14 +252,14 @@ func TestEventCompactKeepsLaterMessagesAndPairs(t *testing.T) {
 	f.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("u2", ai.RoleUser, "two")}}))
 	f.commit(t, spec(ContextCompactPayload{Summary: eventText("s1", ai.RoleUser, "summary"), Through: through}))
 	var ids []string
-	for _, m := range f.p.ModelMessages() {
+	for _, m := range f.p.Messages() {
 		ids = append(ids, m.ID)
 	}
-	if !reflect.DeepEqual(ids, []string{"s1", "u2"}) || len(f.p.Messages()) != 3 {
+	if !reflect.DeepEqual(ids, []string{"s1", "u2"}) || len(f.p.AllMessages()) != 3 {
 		t.Fatalf("active %v: messages appended after through must stay", ids)
 	}
 	f.commit(t, spec(ContextCompactPayload{Summary: eventText("s2", ai.RoleUser, "again"), Through: f.tail()}))
-	if len(f.p.ModelMessages()) != 1 || len(f.p.Messages()) != 4 {
+	if len(f.p.Messages()) != 1 || len(f.p.AllMessages()) != 4 {
 		t.Fatal("consecutive compaction lost history or kept context")
 	}
 
@@ -274,14 +274,14 @@ func TestEventCompactKeepsLaterMessagesAndPairs(t *testing.T) {
 	h.commit(t, spec(ContextCompactPayload{Summary: eventText("s1", ai.RoleUser, "sum1"), Through: seq1}))
 	h.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("m4", ai.RoleUser, "four")}}))
 
-	active := h.p.ModelMessages() // [s1, m2, m3, m4]
+	active := h.p.Messages() // [s1, m2, m3, m4]
 	cut, ok := h.p.CompactionThrough(active[:2], active[2:])
 	if !ok || cut != seq2 {
 		t.Fatalf("CompactionThrough(s1+m2, m3+m4) = (%d, %v), want (%d, true)", cut, ok, seq2)
 	}
 	h.commit(t, spec(ContextCompactPayload{Summary: eventText("s2", ai.RoleUser, "sum2"), Through: cut}))
 	var after []string
-	for _, m := range h.p.ModelMessages() {
+	for _, m := range h.p.Messages() {
 		after = append(after, m.ID)
 	}
 	if !reflect.DeepEqual(after, []string{"s2", "m3", "m4"}) {
@@ -291,7 +291,7 @@ func TestEventCompactKeepsLaterMessagesAndPairs(t *testing.T) {
 	// Same-event batch cannot be split by a scalar Through cut.
 	b := newEventFixture(t)
 	b.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{eventText("a", ai.RoleUser, "a"), eventText("b", ai.RoleUser, "b")}}))
-	bMsgs := b.p.ModelMessages()
+	bMsgs := b.p.Messages()
 	if cut, ok := b.p.CompactionThrough(bMsgs[:1], bMsgs[1:]); ok {
 		t.Fatalf("expected same-event split to fail, got through=%d", cut)
 	}
@@ -356,11 +356,11 @@ func TestEventDeepCopyIsolation(t *testing.T) {
 	original := f.p.Events()
 	events := f.p.Events()
 	events[0].Payload.(*SessionCreatePayload).ProjectID = "mutated"
-	messages := f.p.Messages()
+	messages := f.p.AllMessages()
 	messages[1].Content[2].ToolCall.Signature[0] = 'X'
 	messages[2].Content[0].ToolResult.Content[1].Image.Data = "changed"
 	*f.p.State().Title = "changed"
-	if !reflect.DeepEqual(original, f.p.Events()) || f.p.Messages()[1].Content[2].ToolCall.Signature[0] != 's' {
+	if !reflect.DeepEqual(original, f.p.Events()) || f.p.AllMessages()[1].Content[2].ToolCall.Signature[0] != 's' {
 		t.Fatal("accessor mutation escaped")
 	}
 	input := f.events(spec(MessageAppendPayload{Messages: []ai.Message{eventText("fresh", ai.RoleUser, "text")}}))
@@ -369,7 +369,7 @@ func TestEventDeepCopyIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	input[0].Payload.(MessageAppendPayload).Messages[0].Content[0].Text = "mutated"
-	if p.Messages()[len(p.Messages())-1].Content[0].Text != "text" {
+	if p.AllMessages()[len(p.AllMessages())-1].Content[0].Text != "text" {
 		t.Fatal("input mutation escaped")
 	}
 }

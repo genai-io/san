@@ -53,8 +53,8 @@ func TestAbandonedBranchMessagesHonorsContextUpdateAndCumulativeFiles(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if proj.Head() != 2 || len(proj.ModelMessages()) != 1 || proj.ModelMessages()[0].ID != "u1" {
-		t.Fatalf("SwitchBranch projection = head:%d msgs:%+v", proj.Head(), proj.ModelMessages())
+	if proj.Head() != 2 || len(proj.Messages()) != 1 || proj.Messages()[0].ID != "u1" {
+		t.Fatalf("SwitchBranch projection = head:%d msgs:%+v", proj.Head(), proj.Messages())
 	}
 	_ = core.KeepRecentTokens
 }

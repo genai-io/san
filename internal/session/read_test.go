@@ -168,7 +168,7 @@ func TestStoreReadOnlyNativeRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, m := range projected.Messages() {
+	for _, m := range projected.AllMessages() {
 		if m.ID == "old" {
 			found = true
 		}

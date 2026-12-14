@@ -621,7 +621,7 @@ func (m *model) handleBranchSummarized(msg branchSummarizedMsg) tea.Cmd {
 // tracker todos for the selected branch. The live model and working directory
 // intentionally remain as currently selected by the user.
 func (m *model) applyBranchProjection(proj session.Projection, editorText string) tea.Cmd {
-	active := proj.ModelMessages()
+	active := proj.Messages()
 	if m.features.Agent != nil {
 		m.features.Agent.SetMessages(active)
 	}

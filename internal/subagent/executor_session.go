@@ -80,11 +80,11 @@ func (e *Executor) openSession(ctx context.Context, run *preparedRun) error {
 		if link != nil {
 			validLink = link.Session == state.parent && link.CallID == state.req.ParentToolCallID
 		}
-		if !validLink || len(snapshot.ModelMessages()) == 0 {
+		if !validLink || len(snapshot.Messages()) == 0 {
 			_ = child.Close()
 			return fmt.Errorf("child session identity or history mismatch")
 		}
-		run.recording, run.history = child, snapshot.ModelMessages()
+		run.recording, run.history = child, snapshot.Messages()
 		return nil
 	}
 	provider, model, mode := run.cfg.provider.Name(), run.cfg.modelID, string(run.cfg.permMode)

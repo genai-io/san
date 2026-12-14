@@ -72,7 +72,7 @@ func (s *Session) SummarizeBranch(ctx context.Context, target, from uint64, summ
 
 // EditContext appends a branch-local context.edit modifying the model-visible
 // content of an earlier message on the active path (SetField replaces content
-// blocks; ClearField omits the message from ModelMessages). Raw history, UI
+// blocks; ClearField omits the message from Messages). Raw history, UI
 // display and usage accounting stay untouched.
 func (s *Session) EditContext(ctx context.Context, edit ContextEditPayload) error {
 	return s.Append(ctx, Event{

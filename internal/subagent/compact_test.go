@@ -66,7 +66,7 @@ func TestSubagentCompactionRetainsChildWriterAndOriginalTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := original.Snapshot()
-	active := p.ModelMessages()
+	active := p.Messages()
 	if len(active) != 1 || active[0].ID != message.ID || strings.Count(active[0].Text(), task) != 1 {
 		t.Fatal("child summary lost task, message identity or final formatting")
 	}

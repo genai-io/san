@@ -228,7 +228,7 @@ func (m *model) buildSessionRecord() *session.SessionUpdatePayload {
 	if m.features.Session != nil {
 		p := m.features.Session.Snapshot()
 		if p.State().Title == nil {
-			if title := session.GenerateTitle(p.Messages()); title != "" {
+			if title := session.GenerateTitle(p.AllMessages()); title != "" {
 				update.State.Title = session.SetField(title)
 			}
 		}

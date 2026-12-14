@@ -91,7 +91,7 @@ func TestForkCopiesThePrefixAndStaysIndependent(t *testing.T) {
 	if got.State().GroupHint != nil || want.State().GroupHint == nil {
 		t.Fatal("group hint must be cleared in the fork only")
 	}
-	if !reflect.DeepEqual(got.Messages(), want.Messages()) || !reflect.DeepEqual(got.Unfinished(), want.Unfinished()) {
+	if !reflect.DeepEqual(got.AllMessages(), want.AllMessages()) || !reflect.DeepEqual(got.Unfinished(), want.Unfinished()) {
 		t.Fatal("history or unfinished work changed in the copy")
 	}
 	if u := got.Unfinished(); !reflect.DeepEqual(u.Inferences, []uint64{5}) {

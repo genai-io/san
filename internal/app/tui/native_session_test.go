@@ -102,7 +102,7 @@ func TestRestoreReportsUnfinishedWithoutInventingOutputOrRetry(t *testing.T) {
 		if err := m.restoreHistory(before); err != nil {
 			t.Fatal(err)
 		}
-		if m.features.Agent.Active() || !reflect.DeepEqual(m.features.Agent.Messages(), before.ModelMessages()) {
+		if m.features.Agent.Active() || !reflect.DeepEqual(m.features.Agent.Messages(), before.Messages()) {
 			t.Fatal("resume retried an interrupted inference or invented its output")
 		}
 		notices := 0

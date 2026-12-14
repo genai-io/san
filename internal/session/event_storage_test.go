@@ -67,10 +67,10 @@ func TestEventPersistenceRetryAndNativeHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Events()) != 3 || len(snapshot.Messages()) != 3 || len(snapshot.ModelMessages()) != 1 {
+	if len(snapshot.Events()) != 3 || len(snapshot.AllMessages()) != 3 || len(snapshot.Messages()) != 1 {
 		t.Fatal("retry lost compaction or full history")
 	}
-	if !reflect.DeepEqual(snapshot.Messages()[:2], messages) {
+	if !reflect.DeepEqual(snapshot.AllMessages()[:2], messages) {
 		t.Fatal("native message fidelity")
 	}
 	if !bytes.Equal(before, eventBytes(t, s)) {

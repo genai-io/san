@@ -91,7 +91,7 @@ func TestNativeDisplayPersistedHistoryAndChild(t *testing.T) {
 	if len(rows) != 4 || rows[0].Content != "old text" || rows[1].Content != "old note" || rows[2].Content != "anchored note" || rows[3].Content != "summary text" {
 		t.Fatalf("history=%+v", rows)
 	}
-	if len(projection.ModelMessages()) != 1 {
+	if len(projection.Messages()) != 1 {
 		t.Fatal("display changed active context")
 	}
 	childProjection, err := store.Read(ctx, "child")
@@ -148,9 +148,9 @@ func TestNativeDisplayDetachesParallelResultsAndSignatures(t *testing.T) {
 		Messages: []ai.Message{assistant, results},
 		Events:   []Event{{Payload: &AnnotationAddPayload{AfterMessage: results.ID, Text: "after both"}}},
 	}}
-	before := p.Messages()
+	before := p.AllMessages()
 	rows := (&Store{}).ChatRows(p)
-	want := append(ChatRows(p.Messages()), core.ChatMessage{Role: core.ChatNotice, Content: "after both"})
+	want := append(ChatRows(p.AllMessages()), core.ChatMessage{Role: core.ChatNotice, Content: "after both"})
 	if len(rows) != 4 || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("parallel result and annotation rows = %+v", rows)
 	}

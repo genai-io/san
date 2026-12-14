@@ -44,8 +44,8 @@ func TestRuntimeRecordsLateAcceptedInputAfterRecorderError(t *testing.T) {
 
 	projection := owner.Snapshot()
 	want := []core.Message{input}
-	if !reflect.DeepEqual(runtime.Messages(), want) || !reflect.DeepEqual(projection.ModelMessages(), want) {
-		t.Fatalf("late input diverged: runtime=%+v recorded=%+v", runtime.Messages(), projection.ModelMessages())
+	if !reflect.DeepEqual(runtime.Messages(), want) || !reflect.DeepEqual(projection.Messages(), want) {
+		t.Fatalf("late input diverged: runtime=%+v recorded=%+v", runtime.Messages(), projection.Messages())
 	}
 	count := 0
 	for _, event := range projection.Events() {

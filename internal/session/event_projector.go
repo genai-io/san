@@ -88,7 +88,7 @@ func (p *Projection) SessionID() string              { return p.data.SessionID }
 func (p *Projection) Head() uint64                   { return p.data.Head }
 func (p *Projection) Events() []Event                { return cloneEvents(p.data.Events) }
 func (p *Projection) HasMessages() bool              { return len(p.data.Messages) > 0 }
-func (p *Projection) Messages() []ai.Message         { return cloneMessages(p.data.Messages) }
+func (p *Projection) AllMessages() []ai.Message      { return cloneMessages(p.data.Messages) }
 func (p *Projection) Identity() SessionCreatePayload { return cloneSessionCreate(p.data.Identity) }
 func (p *Projection) Config() EventConfig            { return cloneEventConfig(p.data.Config) }
 func (p *Projection) State() EventState              { return cloneEventState(p.data.State) }
@@ -177,9 +177,9 @@ func (p *Projection) effectiveContent(id string) (ai.Content, bool) {
 	return p.message(id).Content, true
 }
 
-// ModelMessages is the context sent to the model on the active branch,
+// Messages is the context sent to the model on the active branch,
 // with branch-local context.edit patches applied.
-func (p *Projection) ModelMessages() []ai.Message {
+func (p *Projection) Messages() []ai.Message {
 	out := make([]ai.Message, 0, len(p.data.ActiveIDs))
 	for _, id := range p.data.ActiveIDs {
 		content, visible := p.effectiveContent(id)

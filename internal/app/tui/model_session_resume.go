@@ -218,7 +218,7 @@ func (m *model) restoreHistory(history session.Projection) error {
 	m.resetRecap()
 	m.conv.Messages = m.features.SessionStore.ChatRows(history)
 	m.earlyNotices = nil
-	active := history.ModelMessages()
+	active := history.Messages()
 	m.features.Agent.SetMessages(active)
 	m.features.Reminder.RestoreHistory(active)
 	m.conv.CommittedCount = 0
