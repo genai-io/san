@@ -7,6 +7,7 @@ import (
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -36,6 +37,8 @@ type ToolCall struct {
 	call              core.ToolCall
 	status            ToolStatus
 	startedAt         time.Time
+	elapsed           time.Duration
+	now               func() time.Time
 	frame             int
 	bashPreviewLines  int
 	agentPreviewLines int
@@ -45,6 +48,13 @@ type ToolCall struct {
 	images     []*widget.Image
 	lastProto  ansi.ImageProtocol
 	expanded   bool
+}
+
+func (t *ToolCall) currentTime() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
 }
 
 func NewToolCall(id, name, rawInput string, bashPreviewLines, agentPreviewLines int) *ToolCall {
@@ -98,8 +108,21 @@ func (t *ToolCall) Tick() {
 	t.Invalidate()
 }
 
+// TickClock refreshes live sub-second elapsed time for running shell cards
+// without accelerating their breathing bar cadence.
+func (t *ToolCall) TickClock() bool {
+	if t.status != ToolRunning || !tool.IsShellTool(t.call.Name) {
+		return false
+	}
+	t.Invalidate()
+	return true
+}
+
 func (t *ToolCall) SetResult(content string, isError bool, details any) {
 	t.progress = nil
+	if !t.startedAt.IsZero() && t.elapsed == 0 {
+		t.elapsed = t.currentTime().Sub(t.startedAt)
+	}
 	if isError {
 		t.status = ToolError
 	} else {
@@ -152,45 +175,50 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
-		params := oldchat.ToolCallsParams{
-			ToolCalls:         []core.ToolCall{t.call},
-			ToolCallsExpanded: t.expanded,
-			Width:             cols,
-			Frame:             t.frame,
-			SpinnerView:       widgets.LiveDot(t.frame),
-			Interactive:       true,
-			BashPreviewLines:  t.bashPreviewLines,
-			AgentPreviewLines: t.agentPreviewLines,
-		}
-
-		if t.resultData != nil {
-			res := *t.resultData
-			res.Expanded = t.expanded
-			params.ResultMap = map[string]oldchat.ToolResultData{
-				t.call.ID: res,
-			}
+		var lines []string
+		if tool.IsShellTool(t.call.Name) {
+			lines = t.renderShellCard(th, cols)
 		} else {
-			params.PendingCalls = []core.ToolCall{t.call}
-			params.CurrentIdx = 0
-			params.ToolStartedAt = map[string]time.Time{
-				t.call.ID: t.startedAt,
+			params := oldchat.ToolCallsParams{
+				ToolCalls:         []core.ToolCall{t.call},
+				ToolCallsExpanded: t.expanded,
+				Width:             cols,
+				Frame:             t.frame,
+				SpinnerView:       widgets.LiveDot(t.frame),
+				Interactive:       true,
+				BashPreviewLines:  t.bashPreviewLines,
+				AgentPreviewLines: t.agentPreviewLines,
 			}
-			if t.status == ToolAwaitingApproval {
-				params.AwaitingApprovalID = t.call.ID
-				params.DockedModalActive = true
-			}
-			if t.progress != nil {
-				params.ToolProgress = map[string]oldchat.ToolProgress{
-					t.call.ID: *t.progress,
+
+			if t.resultData != nil {
+				res := *t.resultData
+				res.Expanded = t.expanded
+				params.ResultMap = map[string]oldchat.ToolResultData{
+					t.call.ID: res,
+				}
+			} else {
+				params.PendingCalls = []core.ToolCall{t.call}
+				params.CurrentIdx = 0
+				params.ToolStartedAt = map[string]time.Time{
+					t.call.ID: t.startedAt,
+				}
+				if t.status == ToolAwaitingApproval {
+					params.AwaitingApprovalID = t.call.ID
+					params.DockedModalActive = true
+				}
+				if t.progress != nil {
+					params.ToolProgress = map[string]oldchat.ToolProgress{
+						t.call.ID: *t.progress,
+					}
 				}
 			}
-		}
 
-		rendered := strings.TrimRight(oldchat.RenderToolCalls(params), "\n")
-		if rendered == "" {
-			return []string{}
+			rendered := strings.TrimRight(oldchat.RenderToolCalls(params), "\n")
+			if rendered == "" {
+				return []string{}
+			}
+			lines = strings.Split(rendered, "\n")
 		}
-		lines := strings.Split(rendered, "\n")
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
 			for _, im := range t.images {
 				imgLines := im.Render(ctx, cols).Rows

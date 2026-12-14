@@ -393,6 +393,7 @@ func (h *Host) finishStreaming(stopErr error) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
 	}
 	h.refreshStatus()
+	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {
 		h.pollGitBarAsync()
 	}

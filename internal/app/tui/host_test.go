@@ -85,8 +85,8 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	h.Engine().RenderNow()
 
 	screen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "Bash(go test ./...)") {
-		t.Fatalf("expected streamed markdown and canonical Bash heading on screen:\n%s", screen)
+	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "▎ $ go test ./...") {
+		t.Fatalf("expected streamed markdown and unified shell card on screen:\n%s", screen)
 	}
 	if strings.Contains(screen, "line 1 hidden-head") {
 		t.Fatalf("expected collapsed bash head before Ctrl+O:\n%s", screen)
@@ -796,5 +796,41 @@ func TestComposerAndUserMessageNormalizeCRPaste(t *testing.T) {
 	docScreen := strings.Join(ht.ScreenLines(), "\n")
 	if !strings.Contains(docScreen, "请调用 AskUserQuestion") || !strings.Contains(docScreen, "题为多选（multiSelect: true）") {
 		t.Fatalf("CR content corrupted UserMessage rendering:\n%s", docScreen)
+	}
+}
+
+func TestFormatExitHintAndSilentResume(t *testing.T) {
+	h, ht := newTestHost(t, 100, 24)
+	ctx := context.Background()
+
+	if got := formatExitHint(h.session); got != "" {
+		t.Fatalf("empty session exit hint = %q, want empty", got)
+	}
+
+	msg := ai.UserMessage("hello resumed world")
+	msg.ID = "msg-1"
+	if err := h.session.AcceptInput(ctx, msg, nil); err != nil {
+		t.Fatalf("AcceptInput: %v", err)
+	}
+	if err := h.session.Save(ctx); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	id := h.session.ID()
+
+	wantHint := "Resume: san -r " + id
+	if got := formatExitHint(h.session); got != wantHint {
+		t.Fatalf("formatExitHint = %q, want %q", got, wantHint)
+	}
+
+	if err := h.resumeSessionByID(ctx, id); err != nil {
+		t.Fatalf("resumeSessionByID: %v", err)
+	}
+	h.Engine().RenderNow()
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "hello resumed world") {
+		t.Fatalf("resumed transcript missing user message:\n%s", screen)
+	}
+	if strings.Contains(screen, "Resumed session") {
+		t.Fatalf("resumed transcript should not show Resumed session notice:\n%s", screen)
 	}
 }

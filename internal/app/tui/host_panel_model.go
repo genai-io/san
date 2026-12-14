@@ -351,6 +351,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		h.llmConn.SetCurrentModel(h.currentModel)
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched model to %s (%s)", h.modelDisplayName(), llm.ProviderDisplayName(pid)))
 }

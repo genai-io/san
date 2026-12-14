@@ -14,16 +14,17 @@ import (
 
 // StatusSnapshot holds the metrics rendered on San's bottom status row.
 type StatusSnapshot struct {
-	OperationMode   setting.OperationMode
-	ModeHint        bool // true briefly after startup or mode cycle
-	ModelName       string
-	Thinking        string
-	Toast           string
-	HasUnreadOutput bool // true when streaming while scrolled away from bottom
-	ContextTokens   int
-	ContextWindow   int
-	Cost            llm.CostTotal
-	ShowBar         bool
+	OperationMode     setting.OperationMode
+	ModeHint          bool // true briefly after startup or mode cycle
+	ModelName         string
+	Thinking          string
+	Toast             string
+	HasUnreadOutput   bool // true when streaming while scrolled away from bottom
+	ContextTokens     int
+	ContextWindow     int
+	Cost              llm.CostTotal
+	ShowBar           bool
+	SubscriptionUsage string // account limits (Copilot / ChatGPT); drops first on narrow screens
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -139,6 +140,12 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 		segs = append(segs, statusSegment{
 			text:     th.Fg(th.Dim, strings.Join(parts, " + ")),
 			priority: 5,
+		})
+	}
+	if snap.SubscriptionUsage != "" {
+		segs = append(segs, statusSegment{
+			text:     th.Fg(th.Dim, snap.SubscriptionUsage),
+			priority: 6,
 		})
 	}
 
