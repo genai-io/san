@@ -168,7 +168,7 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 					if info, ok := event.(core.Compacted); ok {
 						boundaries++
 						p := owner.Snapshot()
-						active := p.ActiveMessages()
+						active := p.ModelMessages()
 						if len(active) != 1 || active[0].ID != info.SummaryMessageID || len(active[0].Content) != 3 ||
 							active[0].Content[0].Text != core.FormatCompactSummary(info.Summary) ||
 							!strings.Contains(active[0].Content[1].Text, `source="environment"`) ||
@@ -307,7 +307,7 @@ func TestAutoCompactionKeepsRecentTurnsAndDisablesCacheWrites(t *testing.T) {
 	}
 	// Reloaded session projection must match the live conversation: summary + kept turn + new reply.
 	snap := owner.Snapshot()
-	active := snap.ActiveMessages()
+	active := snap.ModelMessages()
 	if len(active) < 2 || !strings.Contains(active[0].Text(), "condensed older turns") ||
 		active[1].Text() != "latest user question" {
 		t.Fatalf("session projection active messages diverged from live kept turns: %+v", active)
@@ -396,7 +396,7 @@ func TestAutoCompactionRepeatedKeepsOnlyLatestSummary(t *testing.T) {
 
 	// Session projection must match live memory: [summary-two, kept turn, reply-two] — never summary-one.
 	snap := owner.Snapshot()
-	active := snap.ActiveMessages()
+	active := snap.ModelMessages()
 	if len(active) != 3 {
 		t.Fatalf("expected 3 active messages after second compaction, got %d: %+v", len(active), active)
 	}

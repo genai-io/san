@@ -204,7 +204,7 @@ type ContextCompactPayload struct {
 
 // ContextEditPayload edits the model-visible content of an earlier message
 // on the active branch without altering raw history, display or billing.
-// ClearField omits the target message from ActiveMessages; SetField replaces
+// ClearField omits the target message from ModelMessages; SetField replaces
 // its content blocks while keeping role, ID and metadata intact.
 type ContextEditPayload struct {
 	Target    uint64                 `json:"target"`

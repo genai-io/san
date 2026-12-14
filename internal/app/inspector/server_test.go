@@ -154,7 +154,7 @@ func TestHTTPInferenceRequestsAndCompaction(t *testing.T) {
 	ctx := context.Background()
 	appendPayload(t, w, session.InstructionsUpdatePayload{Set: map[string]session.InstructionSection{"base": {Content: "original", Slot: 2}}, Cause: "boot"})
 	appendPayload(t, w, session.MessageAppendPayload{Messages: []ai.Message{message("old", "old\n\n<system-reminder source=\"memory-project\">\nproject instructions\n</system-reminder>")}})
-	r, err := store.ContextRequest(ctx, w.ID(), 0)
+	r, err := store.RequestAt(ctx, w.ID(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

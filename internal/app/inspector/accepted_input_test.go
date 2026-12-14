@@ -14,7 +14,7 @@ func TestAcceptedAndConsumedInputRetainsFactsButProjectsOneMessage(t *testing.T)
 	initial := message("initial", "first prompt")
 	queued := message("queued", "next prompt")
 	appendPayload(t, owner, session.MessageAppendPayload{Messages: []ai.Message{initial}})
-	request, err := store.ContextRequest(t.Context(), owner.ID(), 0)
+	request, err := store.RequestAt(t.Context(), owner.ID(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

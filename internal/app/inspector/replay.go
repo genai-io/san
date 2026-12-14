@@ -68,7 +68,7 @@ func (s *Server) readState(ctx context.Context, id string, seq uint64) (nativeSt
 			contextSeq = p.Head()
 		}
 	}
-	st.Context, err = s.store.ContextRequest(ctx, id, contextSeq)
+	st.Context, err = s.store.RequestAt(ctx, id, contextSeq)
 	if err != nil {
 		return nativeState{}, err
 	}
@@ -92,7 +92,7 @@ func (s *Server) readTree(ctx context.Context, id string) (treeView, error) {
 	for _, e := range tree.Path(head) {
 		onBranch[e.Seq] = true
 	}
-	proj := tree.Projection()
+	proj := tree.Snapshot()
 	events := proj.Events()
 	nodes := make([]treeNodeView, 0, len(events))
 	for _, e := range events {

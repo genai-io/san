@@ -57,7 +57,7 @@ func BenchmarkACPPrompt(b *testing.B) {
 				checkMessages := func(s *acpSession, want int) {
 					b.Helper()
 					projection := s.nativeSession.Session.Snapshot()
-					if got := len(projection.ActiveMessages()); got != want {
+					if got := len(projection.ModelMessages()); got != want {
 						b.Fatalf("durable history: got %d messages, want %d", got, want)
 					}
 					if err := s.nativeSession.Session.Err(); err != nil {

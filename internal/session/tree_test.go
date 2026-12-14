@@ -54,7 +54,7 @@ func TestTreeSwitchBranchIsolationAndResume(t *testing.T) {
 		t.Fatalf("Head after reopen = %d, want 2", s.Head())
 	}
 	reopenSnap := s.Snapshot()
-	if got := reopenSnap.ActiveMessages(); len(got) != 1 || got[0].ID != "u1" {
+	if got := reopenSnap.ModelMessages(); len(got) != 1 || got[0].ID != "u1" {
 		t.Fatalf("branch at seq 2 messages = %+v", got)
 	}
 	if cfg := reopenSnap.Config(); cfg.Model != nil {
@@ -101,19 +101,19 @@ func TestTreeSwitchBranchIsolationAndResume(t *testing.T) {
 		t.Fatalf("ResolveTarget(config) = %+v, %v", target, ok)
 	}
 
-	// ProjectAt(branchAHead) isolates branch A without switching live Head.
-	projA, err := s.ProjectAt(branchAHead)
+	// SnapshotAt(branchAHead) isolates branch A without switching live Head.
+	projA, err := s.SnapshotAt(branchAHead)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Head() != branchBHead {
-		t.Fatalf("ProjectAt mutated live Head: %d", s.Head())
+		t.Fatalf("SnapshotAt mutated live Head: %d", s.Head())
 	}
-	if msgs := projA.ActiveMessages(); len(msgs) != 2 || msgs[1].ID != "u-a" {
-		t.Fatalf("ProjectAt(A) messages = %+v", msgs)
+	if msgs := projA.ModelMessages(); len(msgs) != 2 || msgs[1].ID != "u-a" {
+		t.Fatalf("SnapshotAt(A) messages = %+v", msgs)
 	}
 	if cfg := projA.Config(); cfg.Model == nil || *cfg.Model != "model-a" {
-		t.Fatalf("ProjectAt(A) config = %+v", cfg)
+		t.Fatalf("SnapshotAt(A) config = %+v", cfg)
 	}
 }
 
@@ -147,7 +147,7 @@ func TestBranchSummarizeAndContextEdit(t *testing.T) {
 	}
 	bsumSeq := s.Head()
 	bsumSnap := s.Snapshot()
-	if got := bsumSnap.ActiveMessages(); len(got) != 2 || got[0].ID != "u1" || got[1].ID != "bsum-1" {
+	if got := bsumSnap.ModelMessages(); len(got) != 2 || got[0].ID != "u1" || got[1].ID != "bsum-1" {
 		t.Fatalf("after SummarizeBranch active = %+v", got)
 	}
 
@@ -168,8 +168,8 @@ func TestBranchSummarizeAndContextEdit(t *testing.T) {
 	if !snap.IsOmitted("u3") {
 		t.Fatal("u3 should be marked omitted")
 	}
-	if active := snap.ActiveMessages(); len(active) != 2 || active[1].ID != "bsum-1" {
-		t.Fatalf("omitted message still in ActiveMessages: %+v", active)
+	if active := snap.ModelMessages(); len(active) != 2 || active[1].ID != "bsum-1" {
+		t.Fatalf("omitted message still in ModelMessages: %+v", active)
 	}
 	// Raw history still contains u3.
 	if raw := snap.Messages(); len(raw) != 3 || raw[2].ID != "u3" {
@@ -186,7 +186,7 @@ func TestBranchSummarizeAndContextEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	editSnap := s.Snapshot()
-	if active := editSnap.ActiveMessages(); len(active) != 2 || active[0].Text() != "edited first" {
+	if active := editSnap.ModelMessages(); len(active) != 2 || active[0].Text() != "edited first" {
 		t.Fatalf("replaced content not applied: %+v", active)
 	}
 
@@ -195,7 +195,7 @@ func TestBranchSummarizeAndContextEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	siblingSnap := s.Snapshot()
-	if active := siblingSnap.ActiveMessages(); len(active) != 2 || active[0].Text() != "first" {
+	if active := siblingSnap.ModelMessages(); len(active) != 2 || active[0].Text() != "first" {
 		t.Fatalf("context.edit leaked across branches: %+v", active)
 	}
 	_ = bsumSeq
@@ -316,7 +316,7 @@ func TestForkBranchedExtractsActivePathAndRemapsLabels(t *testing.T) {
 	if len(ep.Events()) != 4 {
 		t.Fatalf("extracted events = %d, want 4", len(ep.Events()))
 	}
-	if msgs := ep.ActiveMessages(); len(msgs) != 3 || msgs[0].ID != "u1" || msgs[1].ID != "bsum" || msgs[2].ID != "u-b" {
+	if msgs := ep.ModelMessages(); len(msgs) != 3 || msgs[0].ID != "u1" || msgs[1].ID != "bsum" || msgs[2].ID != "u-b" {
 		t.Fatalf("extracted active messages = %+v", msgs)
 	}
 	ea, err := store.Attrs(ctx, "extracted")

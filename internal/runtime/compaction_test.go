@@ -233,7 +233,7 @@ func TestRecordManualCompactionReplayAndFailure(t *testing.T) {
 			}
 			defer reopened.Close()
 			history := reopened.Snapshot()
-			active := history.ActiveMessages()
+			active := history.ModelMessages()
 			if len(active) != 1 || active[0].ID != summary.ID || active[0].Text() != core.FormatCompactSummary(result.Summary) {
 				t.Fatalf("active=%+v", active)
 			}

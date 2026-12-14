@@ -177,9 +177,9 @@ func (p *Projection) effectiveContent(id string) (ai.Content, bool) {
 	return p.message(id).Content, true
 }
 
-// ActiveMessages is the context sent to the model on the active branch,
+// ModelMessages is the context sent to the model on the active branch,
 // with branch-local context.edit patches applied.
-func (p *Projection) ActiveMessages() []ai.Message {
+func (p *Projection) ModelMessages() []ai.Message {
 	out := make([]ai.Message, 0, len(p.data.ActiveIDs))
 	for _, id := range p.data.ActiveIDs {
 		content, visible := p.effectiveContent(id)
@@ -427,7 +427,7 @@ func (p *Projection) resetBranchState() {
 }
 
 // rebuildBranch re-projects strictly the ancestor chain 1 -> ... -> head.
-// Only called on branch switches or ProjectAt; sequential appends stay O(batch).
+// Only called on branch switches or SnapshotAt; sequential appends stay O(batch).
 func (p *Projection) rebuildBranch(head uint64) error {
 	if !p.isTreeNode(head) {
 		return invalidEvent("branch target %d is not a tree node", head)
@@ -468,9 +468,9 @@ func (p *Projection) rebuildBranch(head uint64) error {
 	return nil
 }
 
-// ProjectAt returns the branch projection at any committed tree node seq
+// SnapshotAt returns the branch projection at any committed tree node seq
 // without modifying the receiver or re-replaying unrelated sibling branches.
-func (p *Projection) ProjectAt(seq uint64) (Projection, error) {
+func (p *Projection) SnapshotAt(seq uint64) (Projection, error) {
 	if p == nil || len(p.data.Events) == 0 {
 		return Projection{}, fmt.Errorf("empty projection")
 	}

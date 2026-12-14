@@ -43,7 +43,7 @@ func AppendMessages(owner *session.Session, messages []ai.Message) error {
 		}
 		if message.Role == ai.RoleAssistant {
 			snapshot := owner.Snapshot()
-			request := &ai.Request{Messages: snapshot.ActiveMessages()}
+			request := &ai.Request{Messages: snapshot.ModelMessages()}
 			inference, err := owner.StartInference(ctx, session.InferenceOptions{Purpose: session.PurposeTurn, TurnID: core.NewMessageID(), Provider: "fixture", Model: ai.Model{ID: "fixture"}, Request: request})
 			if err != nil {
 				return err

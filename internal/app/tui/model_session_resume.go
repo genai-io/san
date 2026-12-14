@@ -64,7 +64,7 @@ func (m *model) loadSessionByID(raw string) error {
 		return err
 	}
 	if targetHead != 0 {
-		history, err = history.ProjectAt(targetHead)
+		history, err = history.SnapshotAt(targetHead)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (m *model) restoreHistory(history session.Projection) error {
 	m.resetRecap()
 	m.conv.Messages = m.features.SessionStore.ChatRows(history)
 	m.earlyNotices = nil
-	active := history.ActiveMessages()
+	active := history.ModelMessages()
 	m.features.Agent.SetMessages(active)
 	m.features.Reminder.RestoreHistory(active)
 	m.conv.CommittedCount = 0

@@ -220,7 +220,7 @@ func (m *model) confirmFlowMainInput() tea.Cmd {
 		return nil
 	}
 	snapshot := r.msg.lease.owner.Snapshot()
-	for _, message := range snapshot.ActiveMessages() {
+	for _, message := range snapshot.ModelMessages() {
 		if message.ID == r.input.messageID {
 			commit := r.input.commit
 			r.input = nil

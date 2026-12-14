@@ -46,7 +46,7 @@ reader, cwd-hash partition lookup or fallback to `transcripts/`.
   closes the stream with a diagnostic. Partial suffixes wait.
 - `GET /`: embedded SPA from `ui/assets/`.
 
-`session.Store.Read`, `ContextRequest`, `InferenceRequest` and `CommittedBatches`
+`session.Store.Read`, `RequestAt`, `InferenceRequest` and `CommittedBatches`
 are the authoritative read APIs. `replay.go` is an HTTP presentation adapter, not
 an independent domain replay implementation. Conversation requests reconstruct
 catalogues and native context at the admitted prefix; standalone requests load

@@ -61,9 +61,9 @@ func (s *Store) ReadTree(ctx context.Context, id string) (Tree, error) {
 	return p.Tree(attrs.Labels), nil
 }
 
-// ContextRequest returns native active context at an inclusive tree node seq.
+// RequestAt returns native active context at an inclusive tree node seq.
 // Sequence zero selects the active Head. Full history is on Projection.Messages.
-func (s *Store) ContextRequest(ctx context.Context, id string, seq uint64) (*ai.Request, error) {
+func (s *Store) RequestAt(ctx context.Context, id string, seq uint64) (*ai.Request, error) {
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
@@ -72,7 +72,7 @@ func (s *Store) ContextRequest(ctx context.Context, id string, seq uint64) (*ai.
 		return nil, err
 	}
 	if seq != 0 {
-		p, err = p.ProjectAt(seq)
+		p, err = p.SnapshotAt(seq)
 		if err != nil {
 			return nil, err
 		}

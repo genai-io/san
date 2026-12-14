@@ -74,10 +74,10 @@ func (p *Projection) Tree(labels ...map[uint64]string) Tree {
 	return t
 }
 
-func (t Tree) Head() uint64           { return t.projection.Head() }
-func (t Tree) Root() *Node            { return t.root }
-func (t Tree) TotalUsage() ai.Usage   { return t.projection.TotalUsage() }
-func (t Tree) Projection() Projection { return t.projection }
+func (t Tree) Head() uint64         { return t.projection.Head() }
+func (t Tree) Root() *Node          { return t.root }
+func (t Tree) TotalUsage() ai.Usage { return t.projection.TotalUsage() }
+func (t Tree) Snapshot() Projection { return t.projection }
 func (t Tree) Label(seq uint64) string {
 	return t.labels[seq]
 }
@@ -182,10 +182,10 @@ func (t Tree) Abandoned(from, target uint64) []Event {
 	return out
 }
 
-// ProjectAt projects the branch state at any committed tree node seq without
+// SnapshotAt projects the branch state at any committed tree node seq without
 // mutating the tree or re-replaying unrelated sibling branches.
-func (t Tree) ProjectAt(seq uint64) (Projection, error) {
-	return t.projection.ProjectAt(seq)
+func (t Tree) SnapshotAt(seq uint64) (Projection, error) {
+	return t.projection.SnapshotAt(seq)
 }
 
 // ResolveTarget maps a selected tree node to its navigation destination.

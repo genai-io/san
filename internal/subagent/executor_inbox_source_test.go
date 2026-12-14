@@ -79,7 +79,7 @@ func TestNativeSendMessageAcceptedInputProvenance(t *testing.T) {
 	if accepted != 1 || deliveredID == "" {
 		t.Fatalf("accepted native source count=%d id=%q", accepted, deliveredID)
 	}
-	active := projection.ActiveMessages()
+	active := projection.ModelMessages()
 	actual := ag.Messages()
 	if len(active) != len(actual) {
 		t.Fatalf("native/SDK lengths differ: %d/%d", len(active), len(actual))

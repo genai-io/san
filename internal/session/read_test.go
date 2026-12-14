@@ -149,14 +149,14 @@ func TestStoreReadOnlyNativeRequests(t *testing.T) {
 			t.Fatalf("request changed: got %#v want %#v", got, test.want)
 		}
 	}
-	historical, err := store.ContextRequest(ctx, s.ID(), prefixSeq)
+	historical, err := store.RequestAt(ctx, s.ID(), prefixSeq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if historical.System != "early\n\nlate" || len(historical.Messages) != 1 || historical.Messages[0].ID != "old" {
 		t.Fatalf("historical context: %+v", historical)
 	}
-	latest, err := store.ContextRequest(ctx, s.ID(), 0)
+	latest, err := store.RequestAt(ctx, s.ID(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestStoreReadOnlyNativeRequests(t *testing.T) {
 	if _, err = store.InferenceRequest(ctx, s.ID(), 1); err == nil {
 		t.Fatal("non-inference accepted")
 	}
-	if _, err = store.ContextRequest(ctx, s.ID(), 9999); err == nil {
+	if _, err = store.RequestAt(ctx, s.ID(), 9999); err == nil {
 		t.Fatal("future sequence accepted")
 	}
 }
@@ -210,7 +210,7 @@ func TestStoreReadAPIGuards(t *testing.T) {
 	s := createTyped(t, store, CreateOptions{ID: "guards"})
 	read := func(ctx context.Context, id string) []error {
 		_, a := store.Read(ctx, id)
-		_, b := store.ContextRequest(ctx, id, 0)
+		_, b := store.RequestAt(ctx, id, 0)
 		_, c := store.InferenceRequest(ctx, id, 1)
 		var d error
 		for _, err := range store.CommittedBatches(ctx, id) {

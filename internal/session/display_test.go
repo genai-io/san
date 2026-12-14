@@ -91,7 +91,7 @@ func TestNativeDisplayPersistedHistoryAndChild(t *testing.T) {
 	if len(rows) != 4 || rows[0].Content != "old text" || rows[1].Content != "old note" || rows[2].Content != "anchored note" || rows[3].Content != "summary text" {
 		t.Fatalf("history=%+v", rows)
 	}
-	if len(projection.ActiveMessages()) != 1 {
+	if len(projection.ModelMessages()) != 1 {
 		t.Fatal("display changed active context")
 	}
 	childProjection, err := store.Read(ctx, "child")

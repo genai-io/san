@@ -25,11 +25,11 @@ func (s *Session) Tree() Tree {
 	return snapshot.Tree(labels)
 }
 
-// ProjectAt returns the branch projection at any committed tree node seq
+// SnapshotAt returns the branch projection at any committed tree node seq
 // without switching the session's active head.
-func (s *Session) ProjectAt(seq uint64) (Projection, error) {
+func (s *Session) SnapshotAt(seq uint64) (Projection, error) {
 	snapshot := s.Snapshot()
-	return snapshot.ProjectAt(seq)
+	return snapshot.SnapshotAt(seq)
 }
 
 // SwitchBranch moves the active branch head to target without creating a tree
@@ -72,7 +72,7 @@ func (s *Session) SummarizeBranch(ctx context.Context, target, from uint64, summ
 
 // EditContext appends a branch-local context.edit modifying the model-visible
 // content of an earlier message on the active path (SetField replaces content
-// blocks; ClearField omits the message from ActiveMessages). Raw history, UI
+// blocks; ClearField omits the message from ModelMessages). Raw history, UI
 // display and usage accounting stay untouched.
 func (s *Session) EditContext(ctx context.Context, edit ContextEditPayload) error {
 	return s.Append(ctx, Event{

@@ -125,7 +125,7 @@ func TestCompactionRecordingNativeAcceptance(t *testing.T) {
 			t.Fatalf("lost historical message %s", original.ID)
 		}
 	}
-	active := p.ActiveMessages()
+	active := p.ModelMessages()
 	if len(active) != 2 || active[0].ID != native.ID || active[1].Text() != "done" {
 		t.Fatalf("active captured prefix: %+v", active)
 	}
@@ -178,8 +178,8 @@ func TestCompactionRecordingNativeQueuedInput(t *testing.T) {
 	}
 	p := s.Snapshot()
 	native := a.Messages()
-	if !sameJSON(p.ActiveMessages(), native) {
-		t.Fatalf("native/projection mismatch: native=%+v active=%+v", native, p.ActiveMessages())
+	if !sameJSON(p.ModelMessages(), native) {
+		t.Fatalf("native/projection mismatch: native=%+v active=%+v", native, p.ModelMessages())
 	}
 	if len(native) < 3 || native[0].Text() != core.FormatCompactSummary("summary") {
 		t.Fatalf("missing summary or queued input: %+v", native)

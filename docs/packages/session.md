@@ -19,11 +19,11 @@ utility completions, subagents and the inspector share this one backend.
   writer lease. Close every opened session before closing its store.
 - `Store.Read(ctx, id)` and `Store.ReadTree(ctx, id)` return immutable
   projections and trees without acquiring a writer. `Get`, `List`, `Events`,
-  `Attrs`, `ContextRequest`, `InferenceRequest`, `CommittedBatches` and
+  `Attrs`, `RequestAt`, `InferenceRequest`, `CommittedBatches` and
   `Export` are writer-free.
 - `Session.Append` is the atomic event write boundary. `SwitchBranch`,
   `SummarizeBranch` and `EditContext` manage in-session branching and
-  branch-local context edits. `Head`, `Tree`, `Snapshot` and `ProjectAt`
+  branch-local context edits. `Head`, `Tree`, `Snapshot` and `SnapshotAt`
   expose committed state.
 - `StartInference` persists the effective request before dispatch;
   `Inference.Finish` commits accepted results and accounting together (and
@@ -54,12 +54,12 @@ tree via `Parent` (`1 <= Parent < Seq`):
   replaces model-visible content while preserving raw `Messages()` and
   `ChatRows()`).
 - `Projection.TotalUsage()` tracks cumulative token accounting across all
-  branches. `ProjectAt(seq)` walks only the O(depth) ancestor path
+  branches. `SnapshotAt(seq)` walks only the O(depth) ancestor path
   `1 -> ... -> seq`, enabling exact historical request reconstruction on any
   branch.
 - `Tree` exposes `Head`, `Root`, `Node`, `Children`, `Leaves`, `BranchCount`,
-  `Path`, `CommonAncestor`, `Abandoned`, `Label`, `TotalUsage`, `Projection`,
-  `ProjectAt` and `ResolveTarget` (mapping user messages to `(Parent, text)`
+  `Path`, `CommonAncestor`, `Abandoned`, `Label`, `TotalUsage`, `Snapshot`,
+  `SnapshotAt` and `ResolveTarget` (mapping user messages to `(Parent, text)`
   for editor pre-fill).
 
 ## Storage, attributes and retention

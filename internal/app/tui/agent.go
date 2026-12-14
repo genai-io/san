@@ -430,7 +430,7 @@ func (m *model) ensureAgentRuntime() (tea.Cmd, error) {
 		return nil, err
 	}
 	projection := m.features.Session.Snapshot()
-	if len(projection.ActiveMessages())+len(projection.Instructions())+len(projection.Tools())+len(projection.Skills()) > 0 {
+	if len(projection.ModelMessages())+len(projection.Instructions())+len(projection.Tools())+len(projection.Skills()) > 0 {
 		_, err = m.features.Agent.Resume(params)
 	} else {
 		err = m.features.Agent.Start(params, nil)

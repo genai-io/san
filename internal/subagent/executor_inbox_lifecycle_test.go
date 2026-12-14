@@ -68,7 +68,7 @@ func TestBackgroundInboxReadyBeforeLaunchReturns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	active := projection.ActiveMessages()
+	active := projection.ModelMessages()
 	if len(active) != len(messages)+1 {
 		t.Fatalf("startup input duplicated in native history: %d messages", len(active))
 	}
@@ -221,7 +221,7 @@ func TestBackgroundInboxCleanupBeforeExecution(t *testing.T) {
 			defer child.Close()
 			found := false
 			snapshot := child.Snapshot()
-			for _, message := range snapshot.ActiveMessages() {
+			for _, message := range snapshot.ModelMessages() {
 				found = found || message.Text() == "accepted before execution"
 			}
 			if !found {

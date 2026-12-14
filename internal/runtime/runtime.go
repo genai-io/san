@@ -129,7 +129,7 @@ func (p BuildParams) checkMessages(messages []core.Message) error {
 		return nil
 	}
 	projection := p.Recording.Snapshot()
-	active := projection.ActiveMessages()
+	active := projection.ModelMessages()
 	if len(active) != len(messages) || (len(active) > 0 && !reflect.DeepEqual(active, messages)) {
 		return &llm.RecordingError{Err: fmt.Errorf("runtime context differs from the recorded session")}
 	}

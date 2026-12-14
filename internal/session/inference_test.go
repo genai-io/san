@@ -113,7 +113,7 @@ func TestInferenceCompactionCapturedPrefix(t *testing.T) {
 		t.Fatal("mutated caller compaction")
 	}
 	p = s.Snapshot()
-	active := p.ActiveMessages()
+	active := p.ModelMessages()
 	if len(active) != 2 || active[1].ID != "later" {
 		t.Fatalf("lost later append: %+v", active)
 	}

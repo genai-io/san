@@ -106,7 +106,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
   │ 2. 取路径上最后一个 context.compact：                               │
   │      [summary] + (seq > through 近期原文) + 待消费尾                │
   │      （更早的 compaction 摘要自动失效，保留路径上的 branch.summarize）│
-  │ 3. 应用分支局部 context.edit（仅影响 ActiveMessages）：              │
+  │ 3. 应用分支局部 context.edit（仅影响 ModelMessages）：              │
   │      content == null → 模型不可见；content != null → 替换内容块     │
   │ 4. 原始历史（Messages / ChatRows）：保留压缩前与被省略消息          │
   └────────────────────────────────────────────────────────────────────┘
@@ -114,7 +114,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
         ▼ Step 4: 注入 Runtime（agent.SetMessages）+ 渲染当前分支 ChatRows
 ```
 
-历史请求重建：对任意历史 `inference.start`（位于 `seq = S`），独立调用直读 `blobs/<digest>`，对话调用仅需 `ProjectAt(Parent(S))` + `conversation.append` + `ai.Repair` 即可无损还原，哪怕该调用在已离开的旧分支上。
+历史请求重建：对任意历史 `inference.start`（位于 `seq = S`），独立调用直读 `blobs/<digest>`，对话调用仅需 `SnapshotAt(Parent(S))` + `conversation.append` + `ai.Repair` 即可无损还原，哪怕该调用在已离开的旧分支上。
 
 ---
 
@@ -145,7 +145,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 1. 停在分支 B（`Head = 10`）时，LLM 看到什么？
 路径 `1 → 2 → 3 → 6 → 7 → 8 → 9 → 10`：
 ```text
-  【发给 LLM 的 ActiveMessages】               【UI / 历史记录】
+  【发给 LLM 的 ModelMessages】               【UI / 历史记录】
   1. user:      M1 (登录经常超时)              M1, M2, S1, M5, M6(原始保留), M7
   2. assistant: M2 (看了 auth.go)
   3. user:      S1 (分支A摘要：锁死锁)          ★ LLM 知道分支 A 踩过死锁坑，
@@ -157,7 +157,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 2. 用 `/tree` 普通切回分支 A（选中 `#5` 按 `Enter`）
 末尾追加 1 行 `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}}`，路径变为 `1 → 2 → 3 → 4 → 5`：
 ```text
-  【切回分支 A 后，发给 LLM 的 ActiveMessages】
+  【切回分支 A 后，发给 LLM 的 ModelMessages】
   1. user:      M1 (登录经常超时)
   2. assistant: M2 (看了 auth.go)              ★ 分支 B 的 S1 / M5 / M6 / M7 / context.edit
   3. user:      M3 (试试方案A：加互斥锁)          全部不可见，分支 A 的模型/工具/Todos 完整还原
@@ -167,7 +167,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 ### 3. 用 `/tree` 带总结切回分支 A（选中 `#5` 按 `s`）
 若希望把分支 B 的发现带回分支 A，写入 `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`：
 ```text
-  【带总结切回分支 A 后，发给 LLM 的 ActiveMessages】
+  【带总结切回分支 A 后，发给 LLM 的 ModelMessages】
   1. user:      M1 (登录经常超时)
   2. assistant: M2 (看了 auth.go)
   3. user:      M3 (试试方案A：加互斥锁)
@@ -308,4 +308,4 @@ san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 | 原子提交与崩溃恢复 | `sdk-go` 单行哈希链式校验和批次，落盘 `sync` 后返回；未结束末行被读者忽略、由下一个 writer 截断；完整损坏行报错不跳过。 |
 | 单写者并发 | `events.jsonl.lock` 跨进程独占写锁，进程退出自动释放；冲突返回 `sdksession.ErrBusy`。只读与 `SetAttrs` 不占写锁。 |
 | 删除与保留 | `Delete` 要求会话已关闭且未固定，原子重命名整个目录至 `trash/<sid>/`（保留 7 天）；`Restore` 永不覆盖在线 ID；`Clean` 支持 `DryRun` 与孤立 blob GC。 |
-| 性能特性 | `Projection` 访问器采用类型化克隆（`clone.go`）而非全量 JSON 往返；`ProjectAt(seq)` 仅遍历 O(深度) 祖先链；`Overview` 缓存含 `head` 与 `branches`，经文件尾 `stamp` 校验。 |
+| 性能特性 | `Projection` 访问器采用类型化克隆（`clone.go`）而非全量 JSON 往返；`SnapshotAt(seq)` 仅遍历 O(深度) 祖先链；`Overview` 缓存含 `head` 与 `branches`，经文件尾 `stamp` 校验。 |

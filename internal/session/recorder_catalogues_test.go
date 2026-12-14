@@ -65,7 +65,7 @@ func TestRecorderCataloguesSnapshots(t *testing.T) {
 	if !reflect.DeepEqual(events, catalogueEvents(s)) {
 		t.Fatal("caller mutation escaped")
 	}
-	if len(p.Messages()) != 0 || len(p.ActiveMessages()) != 0 {
+	if len(p.Messages()) != 0 || len(p.ModelMessages()) != 0 {
 		t.Fatal("catalogues mutated context")
 	}
 	batches := 0

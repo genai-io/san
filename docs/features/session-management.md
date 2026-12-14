@@ -95,7 +95,7 @@ Every event type uses a clear, self-explanatory `<object>.<action>` name:
 | | `branch.summarize` | Tree (`parent=target`) | `from: uint64, summary: ai.Message, details?: *CompactDetails` | Summarizes abandoned branch `(LCA .. from]` onto `target`. |
 | Conversation & context | `message.append` | Tree | `messages: []ai.Message, accepted?: bool` | Appends native SDK messages (signatures, reasoning, images, tool IDs). |
 | | `context.compact` | Tree | `summary: ai.Message, through: uint64, tokens_before?, details?` | Replaces active context with `[summary]` + messages with `seq > through` + pending queued tail; full history stays intact. |
-| | `context.edit` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | Branch-local non-destructive edit: `ClearField` omits from `ActiveMessages`, `SetField` replaces content blocks; raw history and billing stay intact. |
+| | `context.edit` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | Branch-local non-destructive edit: `ClearField` omits from `ModelMessages`, `SetField` replaces content blocks; raw history and billing stay intact. |
 | Model calls | `inference.start` | Tree | `purpose, turn_id?, request, input (conversation\|standalone), instructions_digest?, toolset_digest?` | Opens a model call; conversation calls rebuild from `Parent(seq)`, standalone calls reference `blobs/`. |
 | | `inference.finish` | Tree or Meta (`parent=0`) | `outcome, stop_reason?, usage?, duration_ms?, error?, reason?, output?` | Closes `source` start and adds `usage` to session-wide `TotalUsage`. |
 | Tools & gates | `permission.decide` | Tree | `call_id, decision (allow\|deny\|cancelled), by, scope?, reason?, asked?` | Gate verdict before execution; session grants never restore on resume. |
@@ -135,11 +135,11 @@ Resuming (`san -r <id>` or `san -r <id>@<seq>`) and switching branches via
   │ 4. Raw history (Messages / ChatRows): keeps all original messages   │
   └─────────────────────────────────────────────────────────────────────┘
         │
-        ▼ Step 4: Load ActiveMessages into Runtime + render branch ChatRows
+        ▼ Step 4: Load ModelMessages into Runtime + render branch ChatRows
 ```
 
 To reconstruct any historical `inference.start` at `seq = S`: standalone calls
-read `blobs/<digest>`; conversation calls run `ProjectAt(Parent(S))` plus
+read `blobs/<digest>`; conversation calls run `SnapshotAt(Parent(S))` plus
 `conversation.append` and `ai.Repair`, even on abandoned branches.
 
 ---
@@ -171,7 +171,7 @@ Consider a single `events.jsonl` containing two branches:
 ### 1. On Branch B (`Head = 10`)
 Path `1 -> 2 -> 3 -> 6 -> 7 -> 8 -> 9 -> 10`:
 ```text
-  LLM ActiveMessages:                         UI / Raw History:
+  LLM ModelMessages:                         UI / Raw History:
   1. user:      M1 (Investigate login timeout) M1, M2, S1, M5, M6 (retained), M7
   2. assistant: M2 (Checked auth.go)
   3. user:      S1 (Branch A summary)          ★ LLM knows Branch A deadlocked,
@@ -183,7 +183,7 @@ Path `1 -> 2 -> 3 -> 6 -> 7 -> 8 -> 9 -> 10`:
 ### 2. Switch back to Branch A (`Enter` on `#5`)
 Appends 1 meta line `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}}`; path becomes `1 -> 2 -> 3 -> 4 -> 5`:
 ```text
-  LLM ActiveMessages on Branch A:
+  LLM ModelMessages on Branch A:
   1. user:      M1 (Investigate login timeout)
   2. assistant: M2 (Checked auth.go)           ★ Branch B's S1/M5/M6/M7/context.edit
   3. user:      M3 (Try approach A)              vanish completely; Branch A's model,
@@ -193,7 +193,7 @@ Appends 1 meta line `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}
 ### 3. Switch back to Branch A with summary (`s` on `#5`)
 Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
 ```text
-  LLM ActiveMessages on Branch A + Branch B summary:
+  LLM ModelMessages on Branch A + Branch B summary:
   1. user:      M1 (Investigate login timeout)
   2. assistant: M2 (Checked auth.go)
   3. user:      M3 (Try approach A)
@@ -333,4 +333,4 @@ san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 | Atomic batches & recovery | Single-line checksummed, hash-chained `sdk-go` batches synced on commit. Incomplete trailing lines are ignored by readers and truncated by the next writer; damaged complete lines fail closed. |
 | Single writer | Per-session `flock` (`events.jsonl.lock`); concurrent writers receive `sdksession.ErrBusy`. Readers and `SetAttrs` never take the writer lock. |
 | Trash & retention | `Delete` requires a closed, unpinned session and atomically renames its directory to `trash/<sid>/` (7-day retention). `Restore` never overwrites a live ID. `Clean` supports `DryRun` and orphan blob GC. |
-| Performance | Typed cloning (`clone.go`) eliminates full-history JSON round-trips on `Projection` reads; `ProjectAt(seq)` walks only O(depth) ancestors; `Overview` caches include `head` and `branches`, verified against file-tail `stamp`. |
+| Performance | Typed cloning (`clone.go`) eliminates full-history JSON round-trips on `Projection` reads; `SnapshotAt(seq)` walks only O(depth) ancestors; `Overview` caches include `head` and `branches`, verified against file-tail `stamp`. |

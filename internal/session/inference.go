@@ -260,7 +260,7 @@ func reconstructInferenceRequest(snapshot Projection, seq uint64, readRequest fu
 		if parentSeq == 0 && seq > 1 {
 			parentSeq = seq - 1
 		}
-		prefix, err := snapshot.ProjectAt(parentSeq)
+		prefix, err := snapshot.SnapshotAt(parentSeq)
 		if err != nil {
 			return nil, err
 		}

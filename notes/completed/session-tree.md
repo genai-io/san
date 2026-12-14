@@ -18,7 +18,7 @@ session management primitives while adhering strictly to San's closed
   - Added `Attrs.Labels` (`map[uint64]string`) for lock-free node bookmarks.
   - Replaced hot-path JSON deep copies in `Projection` with typed cloning
     (`clone.go`).
-  - Implemented `Tree`, `Node`, `BranchTarget`, `ProjectAt`, `SwitchBranch`,
+  - Implemented `Tree`, `Node`, `BranchTarget`, `SnapshotAt`, `SwitchBranch`,
     `SummarizeBranch`, `EditContext`, active-path-extracting `Fork` (with
     optional `FullTree`), `OpenMemoryStore` and `Store.Export` (`ExportJSONL` /
     `ExportHTML`).

@@ -51,7 +51,7 @@ func (s *Store) Export(ctx context.Context, id string, opts ExportOptions) ([]by
 	case ExportHTML:
 		target := proj
 		if opts.Seq != 0 {
-			target, err = proj.ProjectAt(opts.Seq)
+			target, err = proj.SnapshotAt(opts.Seq)
 			if err != nil {
 				return nil, err
 			}
