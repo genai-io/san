@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/app/tui2/overlay"
+	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/task"
@@ -95,11 +98,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 	return false
 }
 
-func (h *Host) openModelPicker() {
-	if h.store == nil {
-		h.addNotice(chat.NoticeWarning, "Model store unavailable.")
-		return
-	}
+func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.ProviderEntry) {
 	byProvider := h.store.CachedModelsByProvider()
 	var choices []overlay.ModelChoice
 	for providerKey, models := range byProvider {
@@ -112,6 +111,18 @@ func (h *Host) openModelPicker() {
 			if ctxWin == 0 {
 				ctxWin = m.ContextWindow
 			}
+			var efforts []string
+			var defaultEffort string
+			thinks := false
+			if capInfo, ok := h.store.CachedModelReasoningForProvider(pid, authMethod, m.ID); ok && capInfo != nil {
+				efforts = capInfo.SupportedEfforts
+				defaultEffort = capInfo.DefaultEffort
+				thinks = len(efforts) > 0 || defaultEffort != ""
+			}
+			effort := h.store.ThinkingEffort(m.ID)
+			if effort == "" {
+				effort = defaultEffort
+			}
 			choices = append(choices, overlay.ModelChoice{
 				ProviderID:    providerKey,
 				ProviderName:  pName,
@@ -120,7 +131,9 @@ func (h *Host) openModelPicker() {
 				Display:       m.DisplayName,
 				Description:   m.Description,
 				ContextWindow: ctxWin,
-				Effort:        h.store.ThinkingEffort(m.ID),
+				Efforts:       efforts,
+				Effort:        effort,
+				Thinks:        thinks,
 				Current:       isCur,
 			})
 		}
@@ -135,45 +148,159 @@ func (h *Host) openModelPicker() {
 		return choices[i].ModelID < choices[j].ModelID
 	})
 
-	// Build Providers tab status from llm.GetProvidersWithStatus.
-	var providers []overlay.ProviderStatus
+	var providers []overlay.ProviderEntry
 	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
-		connected := false
-		detail := ""
-		for _, m := range methods {
-			if m.Status == llm.StatusConnected {
-				connected = true
-				detail = string(m.Meta.AuthMethod)
-				break
-			}
+		entry := overlay.ProviderEntry{
+			ID:   string(pid),
+			Name: llm.ProviderDisplayName(pid),
 		}
-		providers = append(providers, overlay.ProviderStatus{
-			ID:        string(pid),
-			Name:      llm.ProviderDisplayName(pid),
-			Connected: connected,
-			Detail:    detail,
+		for _, am := range methods {
+			disp := am.Meta.DisplayName
+			if disp == "" {
+				disp = string(am.Meta.AuthMethod)
+			}
+			entry.AuthMethods = append(entry.AuthMethods, overlay.AuthMethodEntry{
+				ProviderID:       string(pid),
+				AuthMethod:       am.Meta.AuthMethod,
+				DisplayName:      disp,
+				Status:           am.Status,
+				EnvVars:          am.Meta.EnvVars,
+				OptionalEnvVars:  am.Meta.OptionalEnvVars,
+				Hint:             am.Meta.Hint,
+				InteractiveLogin: llm.SupportsInteractiveLogin(pid, am.Meta.AuthMethod),
+			})
+		}
+		sort.Slice(entry.AuthMethods, func(i, j int) bool {
+			return entry.AuthMethods[i].DisplayName < entry.AuthMethods[j].DisplayName
 		})
+		providers = append(providers, entry)
 	}
 	sort.Slice(providers, func(i, j int) bool {
-		if providers[i].Connected != providers[j].Connected {
-			return providers[i].Connected
+		ci := providerEntryConnected(providers[i])
+		cj := providerEntryConnected(providers[j])
+		if ci != cj {
+			return ci
 		}
 		return providers[i].Name < providers[j].Name
 	})
+	return choices, providers
+}
 
+func providerEntryConnected(p overlay.ProviderEntry) bool {
+	for _, am := range p.AuthMethods {
+		if am.Status == llm.StatusConnected {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) openModelPicker() {
+	if h.store == nil {
+		h.addNotice(chat.NoticeWarning, "Model store unavailable.")
+		return
+	}
+	choices, providers := h.buildModelPickerData()
 	if len(choices) == 0 && len(providers) == 0 {
 		h.addNotice(chat.NoticeWarning, "No providers available.")
 		return
 	}
-	picker := overlay.NewModelPicker(choices, providers, func(picked overlay.ModelChoice) {
-		h.dismissOverlay()
-		h.switchModel(picked)
-	}, h.dismissOverlay)
+
+	var picker *overlay.ModelPicker
+	reloadPicker := func(status string, isErr bool) {
+		h.engine.Update(func() {
+			c, p := h.buildModelPickerData()
+			picker.Reload(c, p)
+			picker.SetStatus(status, isErr)
+			h.refreshStatus()
+			h.engine.RequestRender()
+		})
+	}
+
+	connectAndFetch := func(providerID string, auth llm.AuthMethod, secrets map[string]string) {
+		go func() {
+			for k, v := range secrets {
+				if err := secret.Default().Set(k, v); err != nil {
+					reloadPicker(fmt.Sprintf("Save %s failed: %v", k, err), true)
+					return
+				}
+			}
+			pid := llm.ProviderID(providerID)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			prov, err := llm.GetProvider(ctx, pid, auth)
+			if err != nil {
+				reloadPicker(fmt.Sprintf("Connect failed: %v", err), true)
+				return
+			}
+			models, err := prov.ListModels(ctx)
+			if err != nil {
+				reloadPicker(fmt.Sprintf("List models failed: %v", err), true)
+				return
+			}
+			_ = h.store.Connect(pid, auth)
+			_ = h.store.CacheModels(pid, auth, models)
+			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
+		}()
+	}
+
+	picker = overlay.NewModelPicker(choices, providers, overlay.ModelPickerCallbacks{
+		OnPickModel: func(picked overlay.ModelChoice) {
+			h.dismissOverlay()
+			h.switchModel(picked)
+		},
+		OnChangeEffort: func(modelID, effort string) {
+			_ = h.store.SetThinkingEffort(modelID, effort)
+			if h.currentModel != nil && h.currentModel.ModelID == modelID {
+				h.thinkingEffort = effort
+				h.refreshStatus()
+			}
+		},
+		OnConnect: connectAndFetch,
+		OnRefresh: func(providerID string, auth llm.AuthMethod) {
+			connectAndFetch(providerID, auth, nil)
+		},
+		OnLogin: func(providerID string, auth llm.AuthMethod) {
+			go func() {
+				pid := llm.ProviderID(providerID)
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				defer cancel()
+				err := llm.Login(ctx, pid, auth, func(prompt llm.LoginPrompt) {
+					if prompt.URL != "" {
+						_ = proc.OpenURL(prompt.URL)
+					}
+					msg := "Opened browser to sign in…"
+					if prompt.UserCode != "" {
+						msg = fmt.Sprintf("Code: %s  (%s)", prompt.UserCode, prompt.URL)
+					}
+					h.engine.Update(func() {
+						picker.SetStatus(msg, false)
+						h.engine.RequestRender()
+					})
+				})
+				if err != nil {
+					reloadPicker(fmt.Sprintf("Sign-in failed: %v", err), true)
+					return
+				}
+				connectAndFetch(providerID, auth, nil)
+			}()
+		},
+		OnDisconnect: func(providerID string, auth llm.AuthMethod) {
+			go func() {
+				pid := llm.ProviderID(providerID)
+				_ = llm.Logout(pid, auth)
+				_ = h.store.Disconnect(pid)
+				_ = h.store.RemoveCachedModels(pid, auth)
+				reloadPicker(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
+			}()
+		},
+		OnCancel: h.dismissOverlay,
+	})
 
 	h.showOverlay(picker, tui.OverlayOptions{
 		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(92),
-		MinWidth:  40,
+		Width:     tui.Percent(90),
+		MinWidth:  48,
 		MaxHeight: tui.Percent(85),
 		Margin:    tui.UniformMargin(1),
 	})

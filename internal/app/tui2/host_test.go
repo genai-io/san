@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/app/tui2/chat"
+	"github.com/genai-io/san/internal/app/tui2/overlay"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -184,5 +186,90 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	h.Engine().RenderNow()
 	if h.Engine().Theme().Name == before {
 		t.Fatalf("expected theme to toggle from %q", before)
+	}
+}
+
+func TestModelPickerBorderEffortAndCredForm(t *testing.T) {
+	h, ht := newTestHost(t, 90, 26)
+
+	var savedEffort string
+	var connectedSecrets map[string]string
+	picker := overlay.NewModelPicker(
+		[]overlay.ModelChoice{
+			{
+				ProviderID:    "anthropic",
+				ProviderName:  "Anthropic",
+				ModelID:       "claude-sonnet",
+				Display:       "Claude Sonnet",
+				Description:   "Balanced reasoning model.",
+				ContextWindow: 200000,
+				Efforts:       []string{"low", "medium", "high"},
+				Effort:        "medium",
+				Current:       true,
+			},
+		},
+		[]overlay.ProviderEntry{
+			{
+				ID:   "openai",
+				Name: "OpenAI",
+				AuthMethods: []overlay.AuthMethodEntry{
+					{
+						ProviderID:  "openai",
+						AuthMethod:  llm.AuthAPIKey,
+						DisplayName: "API Key",
+						Status:      llm.StatusNotConfigured,
+						EnvVars:     []string{"OPENAI_API_KEY"},
+					},
+				},
+			},
+		},
+		overlay.ModelPickerCallbacks{
+			OnChangeEffort: func(_, ef string) { savedEffort = ef },
+			OnConnect: func(_ string, _ llm.AuthMethod, secrets map[string]string) {
+				connectedSecrets = secrets
+			},
+		},
+	)
+
+	h.showOverlay(picker, tui.OverlayOptions{
+		Anchor:    tui.AnchorCenter,
+		Width:     tui.Percent(90),
+		MinWidth:  48,
+		MaxHeight: tui.Percent(85),
+		Margin:    tui.UniformMargin(1),
+	})
+	h.Engine().RenderNow()
+
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if strings.Contains(screen, "tui:sc") || strings.Contains(screen, "tui:c") {
+		t.Fatalf("internal cursor marker leaked in ModelPicker:\n%s", screen)
+	}
+	if !strings.Contains(screen, "╭") || !strings.Contains(screen, "╰") {
+		t.Fatalf("expected rounded card border around ModelPicker overlay:\n%s", screen)
+	}
+	if !strings.Contains(screen, "Claude Sonnet") || !strings.Contains(screen, "200k") || !strings.Contains(screen, "Balanced reasoning model.") {
+		t.Fatalf("expected model grid + window + description:\n%s", screen)
+	}
+
+	// Right arrow steps effort from medium -> high.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRight})
+	h.Engine().RenderNow()
+	if savedEffort != "high" {
+		t.Fatalf("savedEffort = %q, want high", savedEffort)
+	}
+
+	// Tab switches to Providers tab, Enter opens inline masked credential form.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().RenderNow()
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "OPENAI_API_KEY:") {
+		t.Fatalf("expected inline credential form for OPENAI_API_KEY")
+	}
+
+	// Paste key and press Enter -> invokes OnConnect with the secret.
+	h.Engine().DispatchEvent(term.PasteEvent{Text: "sk-test-123"})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	if connectedSecrets["OPENAI_API_KEY"] != "sk-test-123" {
+		t.Fatalf("connectedSecrets = %+v, want OPENAI_API_KEY=sk-test-123", connectedSecrets)
 	}
 }
