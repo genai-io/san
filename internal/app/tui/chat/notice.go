@@ -66,7 +66,11 @@ func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 		out := make([]string, 0, len(rawLines)+1)
 		first := true
 		for _, raw := range rawLines {
-			wrapped := ansi.Wrap(th.Fg(bodyClr, raw), innerW)
+			styled := raw
+			if !strings.Contains(raw, "\x1b[") {
+				styled = th.Fg(bodyClr, raw)
+			}
+			wrapped := ansi.Wrap(styled, innerW)
 			for _, wl := range wrapped {
 				if first {
 					out = append(out, prefix+wl)

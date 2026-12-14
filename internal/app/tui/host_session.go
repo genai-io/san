@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"html"
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -48,11 +50,15 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		return err
 	}
 	h.session = sess
+	if h.reminders != nil {
+		h.reminders.ResetConversation()
+	}
 	h.clearDockedPrompt()
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}
 	h.rebuildTranscriptFromSession()
+	h.bindSessionLifecycle()
 	return nil
 }
 
@@ -73,6 +79,12 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
+	if h.reminders != nil {
+		h.reminders.ResetConversation()
+	}
+	if h.fileCache != nil {
+		h.fileCache.Clear()
+	}
 	h.contextTokens = 0
 	h.activeAssistant = nil
 	clear(h.activeTools)
@@ -87,6 +99,7 @@ func (h *Host) resetConversation() {
 	if h.layout.Welcome != nil {
 		h.layout.Document.Add(h.layout.Welcome)
 	}
+	h.bindSessionLifecycle()
 	h.layout.Transcript.ScrollToEnd()
 	h.refreshStatus()
 	h.engine.RequestRender()
@@ -101,13 +114,20 @@ func (h *Host) rebuildTranscriptFromSession() {
 	if h.session == nil || h.sessions == nil {
 		return
 	}
-	rows := h.sessions.ChatRows(h.session.Snapshot())
+	snap := h.session.Snapshot()
+	rows := h.sessions.ChatRows(snap)
+	h.contextTokens = lastBranchContextTokens(&snap)
 
-	// Index tool results by ToolCallID so settled ToolCalls display their output inline.
+	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
+	// replay with the exact same shell/agent layout as live turns.
 	results := make(map[string]core.ToolResult)
+	toolDetails := make(map[string]any)
 	for _, msg := range rows {
 		if msg.ToolResult != nil {
 			results[msg.ToolResult.ToolCallID] = *msg.ToolResult
+			if msg.ToolDetails != nil {
+				toolDetails[msg.ToolResult.ToolCallID] = msg.ToolDetails
+			}
 		}
 	}
 
@@ -115,6 +135,10 @@ func (h *Host) rebuildTranscriptFromSession() {
 		switch msg.Role {
 		case core.ChatUser:
 			if msg.ToolResult != nil {
+				continue
+			}
+			if oldchat.IsAgentEnvelope(msg.Content) {
+				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, summarizeAgentEnvelope(msg.Content)))
 				continue
 			}
 			display := msg.DisplayContent
@@ -152,7 +176,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetExpanded(h.expanded)
 				if res, ok := results[call.ID]; ok {
-					tc.SetResult(res.Content.Text(), res.IsError, msg.ToolDetails)
+					tc.SetResult(res.Content.Text(), res.IsError, toolDetails[call.ID])
 					if imgs := chat.ExtractContentImages(res.Content); len(imgs) > 0 {
 						tc.SetImages(imgs)
 					}
@@ -171,5 +195,63 @@ func (h *Host) rebuildTranscriptFromSession() {
 		}
 	}
 	h.layout.Transcript.ScrollToEnd()
+	h.refreshStatus()
 	h.engine.RequestRender()
+}
+
+func lastBranchContextTokens(proj *session.Projection) int {
+	if proj == nil {
+		return 0
+	}
+	events := proj.BranchEvents()
+	turnStarts := make(map[uint64]bool)
+	for _, ev := range events {
+		if st, ok := ev.Payload.(*session.InferenceStartPayload); ok && st != nil && st.Purpose == session.PurposeTurn {
+			turnStarts[ev.Seq] = true
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		fin, ok := events[i].Payload.(*session.InferenceFinishPayload)
+		if !ok || fin == nil || fin.Usage == nil {
+			continue
+		}
+		if events[i].Source != nil && len(turnStarts) > 0 && !turnStarts[events[i].Source.Seq] {
+			continue
+		}
+		if total := fin.Usage.Total(); total > 0 {
+			return total
+		}
+	}
+	return 0
+}
+
+func summarizeAgentEnvelope(content string) string {
+	trimmed := strings.TrimSpace(content)
+	tag, _, _ := strings.Cut(trimmed, ">")
+	desc := strings.TrimSpace(envelopeXMLAttr(tag, "description"))
+	status := strings.TrimSpace(envelopeXMLAttr(tag, "status"))
+	if desc != "" || status != "" {
+		return strings.TrimSpace(desc + " " + status)
+	}
+	if subj := strings.TrimSpace(envelopeXMLAttr(tag, "subject")); subj != "" {
+		return subj
+	}
+	if from := strings.TrimSpace(envelopeXMLAttr(tag, "from")); from != "" {
+		return "Message from " + from
+	}
+	return "Background agent notification"
+}
+
+func envelopeXMLAttr(tag, name string) string {
+	needle := name + `="`
+	idx := strings.Index(tag, needle)
+	if idx < 0 {
+		return ""
+	}
+	rest := tag[idx+len(needle):]
+	end := strings.IndexByte(rest, '"')
+	if end < 0 {
+		return ""
+	}
+	return html.UnescapeString(rest[:end])
 }

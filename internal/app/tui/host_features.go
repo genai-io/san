@@ -68,35 +68,8 @@ func (h *Host) handleContextCommand(args string) {
 		h.handleContextLimit(rest)
 		return
 	}
-	win := h.contextWindow()
-	model := h.modelDisplayName()
-	if model == "" {
-		model = "none"
-	}
-	pct := 0.0
-	if win > 0 {
-		pct = float64(h.contextTokens) / float64(win) * 100
-	}
-	msg := fmt.Sprintf("Model: %s · Context: %s / %s tokens (%.1f%%)",
-		model, widgets.FormatTokenCount(h.contextTokens), widgets.FormatTokenCount(win), pct)
-	if !h.cost.IsZero() {
-		var parts []string
-		for _, amt := range h.cost.Amounts() {
-			sym := "$"
-			if amt.Currency == llm.CurrencyCNY {
-				sym = "¥"
-			}
-			if amt.Amount >= 0.01 {
-				parts = append(parts, fmt.Sprintf("%s%.2f", sym, amt.Amount))
-			} else {
-				parts = append(parts, fmt.Sprintf("%s%.4f", sym, amt.Amount))
-			}
-		}
-		if len(parts) > 0 {
-			msg += " · Cost: " + strings.Join(parts, " + ")
-		}
-	}
-	h.addNotice(chat.NoticeInfo, msg)
+	rendered := oldchat.RenderContextUsage(h.contextUsage())
+	h.addNotice(chat.NoticeInfo, rendered)
 }
 
 func (h *Host) handleContextLimit(args string) {

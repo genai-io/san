@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -31,6 +32,7 @@ import (
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -97,33 +99,37 @@ type Host struct {
 	fileViews    *fs.FileViews
 
 	// Active conversation state (UI goroutine owned)
-	provider            llm.Provider
-	currentModel        *llm.CurrentModelInfo
-	thinkingEffort      string
-	disabledTools       map[string]bool
-	autoPilot           setting.AutoPilotSettings
-	compacting          bool
-	contextTokens       int
-	cost                llm.CostTotal
-	streaming           bool
-	activeAssistant     *chat.AssistantMessage
-	activeTools         map[string]*chat.ToolCall
-	activeSideNotes     []*chat.SideNote
-	allTools            []*chat.ToolCall
-	allAssistants       []*chat.AssistantMessage
-	activeOverlay       *tui.OverlayHandle
-	activeAutopilot     *overlay.Autopilot
-	outboxCancel        context.CancelFunc
-	permCancel          context.CancelFunc
-	spinnerStop         chan struct{}
-	quotaStop           chan struct{}
-	copilotQuota        copilotQuotaState
-	chatgptUsage        chatgptUsageState
-	fetchCopilotQuotaFn func(context.Context) (llm.CopilotQuota, error)
-	fetchChatGPTUsageFn func(context.Context) (auth.CodexUsage, error)
-	lastCtrlC           time.Time
-	toastText           string
-	toastSeq            uint64
+	provider                  llm.Provider
+	currentModel              *llm.CurrentModelInfo
+	thinkingEffort            string
+	disabledTools             map[string]bool
+	autoPilot                 setting.AutoPilotSettings
+	cachedUserInstructions    string
+	cachedProjectInstructions string
+	workerMu                  sync.Mutex
+	pendingPrompts            []func()
+	compacting                bool
+	contextTokens             int
+	cost                      llm.CostTotal
+	streaming                 bool
+	activeAssistant           *chat.AssistantMessage
+	activeTools               map[string]*chat.ToolCall
+	activeSideNotes           []*chat.SideNote
+	allTools                  []*chat.ToolCall
+	allAssistants             []*chat.AssistantMessage
+	activeOverlay             *tui.OverlayHandle
+	activeAutopilot           *overlay.Autopilot
+	outboxCancel              context.CancelFunc
+	permCancel                context.CancelFunc
+	spinnerStop               chan struct{}
+	quotaStop                 chan struct{}
+	copilotQuota              copilotQuotaState
+	chatgptUsage              chatgptUsageState
+	fetchCopilotQuotaFn       func(context.Context) (llm.CopilotQuota, error)
+	fetchChatGPTUsageFn       func(context.Context) (auth.CodexUsage, error)
+	lastCtrlC                 time.Time
+	toastText                 string
+	toastSeq                  uint64
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -344,6 +350,12 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	if err := h.openOrResumeSession(context.Background()); err != nil {
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
+	h.wireReminderProviders()
+	h.refreshMemoryContext(cwd, "session_start")
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	h.wireTaskLifecycle()
+	h.bindSessionLifecycle()
 	h.refreshStatus()
 	return h, nil
 }
@@ -386,6 +398,8 @@ func (h *Host) Run(ctx context.Context) error {
 func (h *Host) Close() error {
 	h.stopPumps()
 	h.stopQuotaLoop()
+	mail.Unregister(mail.Main)
+	task.SetLifecycleHandler(nil)
 	group.Release()
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
@@ -731,6 +745,12 @@ func (h *Host) clearDockedPrompt() {
 		return
 	}
 	h.layout.PromptSlot.Clear()
+	if len(h.pendingPrompts) > 0 {
+		next := h.pendingPrompts[0]
+		h.pendingPrompts = h.pendingPrompts[1:]
+		next()
+		return
+	}
 	h.engine.SetFocus(h.layout.Composer)
 	h.engine.RequestRender()
 }
@@ -811,19 +831,24 @@ func (h *Host) refreshTracker() bool {
 	}
 	todos := h.tracker.List()
 	items := make([]chat.TrackerItem, 0, len(todos))
+	anyRunning := false
 	for _, it := range todos {
+		running := it.Status == todo.StatusInProgress
+		if running {
+			anyRunning = true
+		}
 		items = append(items, chat.TrackerItem{
 			Label:   it.Subject,
-			Running: it.Status == todo.StatusInProgress,
+			Running: running,
 			Done:    it.Status == todo.StatusCompleted,
 		})
 	}
 	had := h.layout.Tracker.HasItems()
 	h.layout.Tracker.SetItems(items)
-	if len(items) > 0 {
+	if anyRunning {
 		h.layout.Tracker.Tick()
 	}
-	return had || len(items) > 0
+	return had != (len(items) > 0) || anyRunning
 }
 
 func (h *Host) stopPumps() {

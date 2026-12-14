@@ -38,7 +38,28 @@ func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
 	}()
 }
 
+func (h *Host) enqueueDockedPrompt(present func()) {
+	if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+		h.pendingPrompts = append(h.pendingPrompts, present)
+		return
+	}
+	present()
+}
+
 func (h *Host) presentApproval(req *runtime.PermGateRequest) {
+	if req == nil || req.Context.Err() != nil {
+		return
+	}
+	h.enqueueDockedPrompt(func() {
+		if req.Context.Err() != nil {
+			h.clearDockedPrompt()
+			return
+		}
+		h.showApprovalNow(req)
+	})
+}
+
+func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 	if req == nil || req.Context.Err() != nil {
 		return
 	}
@@ -101,21 +122,68 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 	h.showDockedPrompt(prompt)
 }
 
+func (h *Host) requestWorkerApproval(ctx context.Context, view *perm.PermissionRequest) (bool, string) {
+	if view == nil {
+		return false, "invalid permission request"
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err().Error()
+	}
+	type result struct {
+		allow  bool
+		reason string
+	}
+	replyCh := make(chan result, 1)
+	h.engine.Update(func() {
+		h.enqueueDockedPrompt(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			prompt := overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+				h.clearDockedPrompt()
+				res := result{reason: "user rejected"}
+				if choice == overlay.ApprovalAllowOnce || choice == overlay.ApprovalAllowAlways {
+					res.allow = true
+					res.reason = "user approved once"
+				}
+				select {
+				case replyCh <- res:
+				default:
+				}
+				h.engine.RequestRender()
+			})
+			h.showDockedPrompt(prompt)
+		})
+	})
+
+	select {
+	case res := <-replyCh:
+		return res.allow, res.reason
+	case <-ctx.Done():
+		return false, ctx.Err().Error()
+	}
+}
+
 func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (*tool.QuestionResponse, error) {
 	if req == nil {
 		return nil, nil
 	}
 	replyCh := make(chan *tool.QuestionResponse, 1)
 	h.engine.Update(func() {
-		prompt := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
-			h.clearDockedPrompt()
-			select {
-			case replyCh <- resp:
-			default:
+		h.enqueueDockedPrompt(func() {
+			if ctx.Err() != nil {
+				return
 			}
-			h.engine.RequestRender()
+			prompt := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
+				h.clearDockedPrompt()
+				select {
+				case replyCh <- resp:
+				default:
+				}
+				h.engine.RequestRender()
+			})
+			h.showDockedPrompt(prompt)
 		})
-		h.showDockedPrompt(prompt)
 	})
 
 	select {

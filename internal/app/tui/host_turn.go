@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"strings"
 
+	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
-	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/runtime/reminder"
+	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -73,6 +75,9 @@ func (h *Host) dispatchTurn(text string) {
 		return
 	}
 
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+	}
 	msg := h.reminders.PrepareInput(core.UserMessage(text, nil))
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
@@ -103,6 +108,7 @@ func (h *Host) ensureRuntime() error {
 	if h.runtime.Active() {
 		return nil
 	}
+	h.reconfigureAgentTool()
 	params := h.buildRuntimeParams()
 	if h.session != nil {
 		proj := h.session.Snapshot()
@@ -123,11 +129,9 @@ startPumps:
 }
 
 func (h *Host) buildRuntimeParams() runtime.BuildParams {
-	var maxTokens int
-	if h.store != nil && h.currentModel != nil {
-		_, maxOut := h.store.CachedModelLimitsForProvider(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
-		maxTokens = llm.OutputCap(maxOut)
-	}
+	params := h.promptParams()
+	params.MaxTokens = h.sessionMaxOutput()
+
 	sessionID := ""
 	if h.session != nil {
 		sessionID = h.session.ID()
@@ -135,38 +139,69 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	var policyData *setting.Data
 	if h.settings != nil {
 		policyData = h.settings.Snapshot()
+		params.CompactionPolicy = h.settings.Compaction
+		params.StreamFirstChunkTimeout = firstValidDuration(
+			setting.Getenv("STREAM_FIRST_CHUNK_TIMEOUT"),
+			h.settings.StreamFirstChunkTimeout(),
+		)
+		params.StreamIdleTimeout = firstValidDuration(
+			setting.Getenv("STREAM_IDLE_TIMEOUT"),
+			h.settings.StreamIdleTimeout(),
+		)
 	}
 	policy := runtime.PermissionPolicy{
 		Settings: setting.ScopedPermissions{Data: policyData, CWD: h.cwd},
 		Session:  h.sessionPerms,
 	}
-	return runtime.BuildParams{
-		SessionID:      sessionID,
-		Provider:       h.provider,
-		ModelID:        h.currentModel.ModelID,
-		MaxTokens:      maxTokens,
-		ThinkingEffort: h.thinkingEffort,
-		CWD:            h.cwd,
-		CWDFunc:        func() string { return h.cwd },
-		AgentCatalog: func() string {
-			if h.subagents == nil {
-				return ""
-			}
-			return h.subagents.AgentCatalog()
-		},
-		DisabledTools:    h.disabledTools,
-		MCPTools:         mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp),
-		Tasks:            h.tasks,
-		Skills:           h.skills,
-		Plugins:          h.plugins,
-		HookEngine:       h.hooks,
-		Recording:        h.session,
-		FileCache:        h.fileCache,
-		FileViews:        h.fileViews,
-		PermissionRules:  policy.Decide,
-		CanApproveByHook: policy.CanApproveByHook,
-		AskUser:          h.askUserQuestion,
+
+	params.SessionID = sessionID
+	params.Provider = h.provider
+	if h.currentModel != nil {
+		params.ModelID = h.currentModel.ModelID
 	}
+	params.ThinkingEffort = h.thinkingEffort
+	params.CWDFunc = func() string { return h.cwd }
+	params.Tasks = h.tasks
+	params.Plugins = h.plugins
+	if h.runtime != nil {
+		params.PluginRoot = h.runtime.PluginRoot
+	}
+	params.Recording = h.session
+	params.FileCache = h.fileCache
+	params.FileViews = h.fileViews
+	params.PermissionRules = policy.Decide
+	params.CanApproveByHook = policy.CanApproveByHook
+	params.AskUser = h.askUserQuestion
+	params.ToolActivity = func(toolCallID, msg string) {
+		if h.engine == nil || toolCallID == "" {
+			return
+		}
+		h.engine.Update(func() {
+			if tc, ok := h.activeTools[toolCallID]; ok {
+				tc.SetProgress(oldchat.ToolProgress{Counter: msg})
+				h.engine.RequestRender()
+			}
+		})
+	}
+	if h.hooks != nil {
+		if h.session != nil {
+			h.hooks.SetSession(h.session.ID(), h.session.Path())
+		}
+		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID)
+		params.HookEngine = h.hooks
+	}
+	if h.skills != nil && h.session != nil {
+		providerName := ""
+		if params.Provider != nil {
+			providerName = params.Provider.Name()
+		}
+		recorder := session.NewRecorder(h.session, providerName)
+		h.skills.SetStateChangeObserver(recorder.RecordSkillStateChange)
+	}
+	if h.sessions != nil && sessionID != "" {
+		params.ResultFilter = runtime.ToolOutputPolicy{Store: h.sessions, SessionID: sessionID}.Filter
+	}
+	return params
 }
 
 func (h *Host) startOutboxPump(outbox <-chan core.Event) {
@@ -306,9 +341,18 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		runtime.PostTool(tr, sideEffect, h.hooks, runtime.WorkspaceCallbacks{
 			ChangeCwd: func(newCWD string) {
 				h.cwd = newCWD
+				if h.sessionPerms != nil {
+					h.sessionPerms.AddWorkingDirectory(newCWD)
+				}
 				if h.layout.Welcome != nil {
 					h.layout.Welcome.SetCWD(newCWD)
 				}
+				h.refreshMemoryContext(newCWD, "cwd_changed")
+				if h.reminders != nil {
+					h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+					h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
+				}
+				h.reconfigureAgentTool()
 			},
 			TouchFile: func(path string) {
 				if h.fileCache != nil {
@@ -391,6 +435,10 @@ func (h *Host) finishStreaming(stopErr error) {
 	h.layout.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
+	}
+	if stopErr == nil && h.tracker != nil && h.tracker.AllMarkedCompleted() {
+		h.tracker.Reset()
+		h.refreshTracker()
 	}
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()

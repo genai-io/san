@@ -640,6 +640,10 @@ func (h *Host) openSkillsPanel() {
 			}
 			panel.Reload(build())
 			panel.SetStatus(skillStateSummary(row.Name, next), false)
+			if h.reminders != nil {
+				h.reminders.RequeueSystemReminders()
+			}
+			h.reconfigureAgentTool()
 		},
 		OnCancel: h.dismissOverlay,
 	})
@@ -805,6 +809,12 @@ func (h *Host) applyPersona(name string) {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	if h.reminders != nil {
+		h.reminders.RequeueSystemReminders()
+	}
+	h.reconfigureAgentTool()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched persona to %s", name))
 }
 

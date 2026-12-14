@@ -252,11 +252,8 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 					bodyLines = append(bodyLines, wrapped...)
 				}
 			} else {
-				mdW := outRoom
-				if mdW > 100 && !strings.Contains(s.answer, "|") && !strings.Contains(s.answer, "```") {
-					mdW = 100
-				}
-				rawRendered, err := s.mdRenderer(mdW).Render(s.answer)
+				// NewMDRenderer subtracts 4 cols internally; add 4 so Markdown wraps to outRoom.
+				rawRendered, err := s.mdRenderer(outRoom + 4).Render(s.answer)
 				if err != nil {
 					rawRendered = s.answer
 				}
