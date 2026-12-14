@@ -208,17 +208,19 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
 ### 1. Interactive `/tree`
 
 ```text
-  Session Tree · 2 branch(es)
+  Session Tree · 2 branches · all
 
-    ◉ #1 root  main
-    └─ ◉ #2 user [baseline]  Investigate login timeout
-       └─ ◉ #3 assistant  Checked auth.go...
-          ├─ ○ #4 user  Try approach A: global mutex
-          │  └─ ○ #5 assistant  Implemented, but load test deadlocks
-          └─ ◉ #6 branch  summary of #5
-  ›          └─ ● #7 user [good-B]  Try approach B: context.WithTimeout HEAD
+    ◉ #1  root       main
+    ◉ #2  user       [baseline] Investigate login timeout
+    ◉ #3  tool       Read internal/auth/client.go · Grep "timeout" internal/
+    ◉ #4  assistant  Checked auth.go...
+    ├─ ○ #5  user       Try approach A: global mutex
+    │  ○ #6  tool       Edit internal/auth/pool.go · Bash go test ./internal/auth/...
+    │  ○ #7  assistant  Implemented, but load test deadlocks
+    └─ ◉ #8  branch     summary of #7
+  ›    ● #9  user       [good-B] Try approach B: context.WithTimeout  HEAD
 
-  ↑↓ Select   Enter Switch   s Summary   l Label   / Search   f Labeled   Esc Close
+  ↑↓ Select   Enter Switch   s Summary   l Label   f Filter: all   / Search   Esc Close
 ```
 
 - **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
@@ -229,8 +231,9 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
   `core.PrepareBranchSummary` accumulating `ReadFiles`/`ModifiedFiles` and
   reverse token-budgeted message selection) and commits `branch.summarize`.
 - **`l`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
-  without acquiring the writer lock; **`/`** searches nodes live and **`f`**
-  filters to labeled nodes plus `HEAD`.
+  without acquiring the writer lock; **`/`** searches nodes (including tool
+  names and arguments) live and **`f`** cycles filters
+  (`all` / `turns` / `user` / `labeled`).
 
 ### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
 

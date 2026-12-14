@@ -9,38 +9,66 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/widgets"
 	agentruntime "github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
+type treeFilter uint8
+
+const (
+	treeFilterAll treeFilter = iota
+	treeFilterTurns
+	treeFilterUser
+	treeFilterLabeled
+)
+
+func (f treeFilter) String() string {
+	switch f {
+	case treeFilterTurns:
+		return "turns"
+	case treeFilterUser:
+		return "user"
+	case treeFilterLabeled:
+		return "labeled"
+	default:
+		return "all"
+	}
+}
+
+func (f treeFilter) next() treeFilter {
+	return (f + 1) % 4
+}
+
 type treeRow struct {
-	seq      uint64
-	prefix   string
-	kind     string
-	preview  string
-	label    string
-	onBranch bool
-	isHead   bool
+	seq       uint64
+	prefix    string
+	kind      string
+	preview   string
+	toolCalls []string
+	label     string
+	onBranch  bool
+	isHead    bool
 }
 
 type treePanel struct {
-	active        bool
-	owner         *model
-	allRows       []treeRow
-	rows          []treeRow
-	selected      int
-	scroll        int
-	width         int
-	height        int
-	branches      int
-	editing       bool
-	labelBuf      string
-	searching     bool
-	searchBuf     string
-	filterLabeled bool
-	statusMsg     string
+	active    bool
+	owner     *model
+	tree      session.Tree
+	rows      []treeRow
+	selected  int
+	scroll    int
+	width     int
+	height    int
+	branches  int
+	editing   bool
+	labelBuf  string
+	searching bool
+	searchBuf string
+	filter    treeFilter
+	statusMsg string
 }
 
 type pendingBranchSummary struct {
@@ -71,7 +99,7 @@ func (p *treePanel) close() {
 	p.labelBuf = ""
 	p.searching = false
 	p.searchBuf = ""
-	p.filterLabeled = false
+	p.filter = treeFilterAll
 	p.statusMsg = ""
 }
 
@@ -84,23 +112,36 @@ func (p *treePanel) open(m *model, tree session.Tree) {
 }
 
 func (p *treePanel) rebuild(tree session.Tree, preferSeq uint64) {
+	p.tree = tree
 	p.branches = tree.BranchCount()
-	p.allRows = flattenTree(tree)
 	p.applyFilter(preferSeq)
 }
 
 func (p *treePanel) applyFilter(preferSeq uint64) {
 	query := strings.ToLower(strings.TrimSpace(p.searchBuf))
+	baseRows := flattenTree(p.tree, p.filter == treeFilterTurns)
+	sparse := query != "" || p.filter == treeFilterUser || p.filter == treeFilterLabeled
+
 	p.rows = p.rows[:0]
-	for _, r := range p.allRows {
-		if p.filterLabeled && r.label == "" && !r.isHead {
-			continue
+	for _, r := range baseRows {
+		switch p.filter {
+		case treeFilterUser:
+			if r.kind != "user" && !r.isHead {
+				continue
+			}
+		case treeFilterLabeled:
+			if r.label == "" && !r.isHead {
+				continue
+			}
 		}
 		if query != "" {
-			haystack := strings.ToLower(fmt.Sprintf("#%d %s %s %s", r.seq, r.kind, r.label, r.preview))
+			haystack := strings.ToLower(fmt.Sprintf("#%d %s %s %s %s", r.seq, r.kind, r.label, r.preview, strings.Join(r.toolCalls, " ")))
 			if !strings.Contains(haystack, query) {
 				continue
 			}
+		}
+		if sparse {
+			r.prefix = ""
 		}
 		p.rows = append(p.rows, r)
 	}
@@ -110,10 +151,22 @@ func (p *treePanel) applyFilter(preferSeq uint64) {
 		return
 	}
 	p.selected = len(p.rows) - 1
-	for i, row := range p.rows {
-		if (preferSeq != 0 && row.seq == preferSeq) || (preferSeq == 0 && row.isHead) {
-			p.selected = i
-			break
+	matched := false
+	if preferSeq != 0 {
+		for i, row := range p.rows {
+			if row.seq == preferSeq {
+				p.selected = i
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		for i, row := range p.rows {
+			if row.isHead {
+				p.selected = i
+				break
+			}
 		}
 	}
 	p.ensureVisible()
@@ -124,7 +177,25 @@ func (p *treePanel) visibleRows() int {
 	if h <= 0 {
 		h = 24
 	}
-	return max(4, h-7)
+	chrome := 7
+	if p.selectedDetail() != "" {
+		chrome += 2
+	}
+	return max(4, h-chrome)
+}
+
+func (p *treePanel) selectedDetail() string {
+	if len(p.rows) == 0 || p.selected < 0 || p.selected >= len(p.rows) {
+		return ""
+	}
+	row := p.rows[p.selected]
+	if len(row.toolCalls) == 0 {
+		return ""
+	}
+	if row.kind == "tool" && len(row.toolCalls) == 1 {
+		return ""
+	}
+	return fmt.Sprintf("#%d · %s", row.seq, strings.Join(row.toolCalls, " · "))
 }
 
 func (p *treePanel) ensureVisible() {
@@ -149,9 +220,9 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch msg.String() {
 	case "esc":
-		if p.searchBuf != "" || p.filterLabeled {
+		if p.searchBuf != "" || p.filter != treeFilterAll {
 			p.searchBuf = ""
-			p.filterLabeled = false
+			p.filter = treeFilterAll
 			p.applyFilter(0)
 			return nil
 		}
@@ -181,7 +252,7 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 		if len(p.rows) > 0 && p.selected < len(p.rows) {
 			cur = p.rows[p.selected].seq
 		}
-		p.filterLabeled = !p.filterLabeled
+		p.filter = p.filter.next()
 		p.applyFilter(cur)
 		return nil
 	case "l":
@@ -197,9 +268,12 @@ func (p *treePanel) HandleKeypress(msg tea.KeyMsg) tea.Cmd {
 			p.close()
 			return nil
 		}
-		seq := p.rows[p.selected].seq
+		row := p.rows[p.selected]
 		p.close()
-		return p.owner.switchToTreeNode(seq, false)
+		if row.isHead && row.kind != "user" {
+			return nil
+		}
+		return p.owner.switchToTreeNode(row.seq, false)
 	case "s":
 		if len(p.rows) == 0 || p.owner == nil {
 			p.close()
@@ -284,22 +358,49 @@ func (p *treePanel) Render() string {
 	dimStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDim)
 	activeStyle := lipgloss.NewStyle().Bold(true).Foreground(widgets.CurrentTheme.Focus)
 	labelStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Warning)
-	selectedStyle := lipgloss.NewStyle().Bold(true)
+	userKindStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Focus)
+	assistantKindStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Text)
+	toolKindStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Muted)
+	metaKindStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Warning)
+	branchLineStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDisabled)
+	selectedTextStyle := lipgloss.NewStyle().Bold(true).Foreground(widgets.CurrentTheme.TextBright)
+
+	kindStyle := func(kind string, selected bool) lipgloss.Style {
+		var st lipgloss.Style
+		switch kind {
+		case "user":
+			st = userKindStyle
+		case "assistant":
+			st = assistantKindStyle
+		case "tool":
+			st = toolKindStyle
+		case "branch", "compact", "edit":
+			st = metaKindStyle
+		default:
+			st = dimStyle
+		}
+		if selected {
+			return st.Bold(true)
+		}
+		return st
+	}
 
 	var b strings.Builder
 	b.WriteString("\n  ")
-	heading := fmt.Sprintf("Session Tree · %d branch(es)", max(1, p.branches))
-	if p.filterLabeled {
-		heading += " · labeled"
+	branches := max(1, p.branches)
+	branchWord := "branches"
+	if branches == 1 {
+		branchWord = "branch"
 	}
+	heading := fmt.Sprintf("Session Tree · %d %s · %s", branches, branchWord, p.filter.String())
 	if p.searchBuf != "" && !p.searching {
 		heading += fmt.Sprintf(" · /%s", p.searchBuf)
 	}
-	b.WriteString(titleStyle.Render(heading))
+	b.WriteString(titleStyle.Render(widgets.TruncateText(heading, max(12, width-4))))
 	b.WriteString("\n\n")
 
 	if len(p.rows) == 0 {
-		if p.searchBuf != "" || p.filterLabeled {
+		if p.searchBuf != "" || p.filter != treeFilterAll {
 			b.WriteString("  " + dimStyle.Render("No matching nodes.") + "\n")
 		} else {
 			b.WriteString("  " + dimStyle.Render("No events yet.") + "\n")
@@ -307,39 +408,77 @@ func (p *treePanel) Render() string {
 	} else {
 		vis := p.visibleRows()
 		end := min(len(p.rows), p.scroll+vis)
-		maxPreview := max(16, width-32)
+		seqWidth := 2
 		for i := p.scroll; i < end; i++ {
-			row := p.rows[i]
-			cursor := "  "
-			if i == p.selected {
-				cursor = "› "
-			}
-			bullet := "○"
-			if row.isHead {
-				bullet = "●"
-			} else if row.onBranch {
-				bullet = "◉"
-			}
-			line := fmt.Sprintf("%s%s%s #%d %s", cursor, row.prefix, bullet, row.seq, row.kind)
-			if row.label != "" {
-				line += " " + labelStyle.Render("["+row.label+"]")
-			}
-			if row.preview != "" {
-				preview := row.preview
-				if runes := []rune(preview); len(runes) > maxPreview {
-					preview = string(runes[:maxPreview-1]) + "…"
-				}
-				line += "  " + dimStyle.Render(preview)
-			}
-			if row.isHead {
-				line += " " + activeStyle.Render("HEAD")
-			}
-			if i == p.selected {
-				b.WriteString("  " + selectedStyle.Render(line) + "\n")
-			} else {
-				b.WriteString("  " + line + "\n")
+			if w := len(fmt.Sprintf("#%d", p.rows[i].seq)); w > seqWidth {
+				seqWidth = w
 			}
 		}
+		const kindColWidth = 9
+		for i := p.scroll; i < end; i++ {
+			row := p.rows[i]
+			selected := i == p.selected
+			cursor := "  "
+			if selected {
+				cursor = activeStyle.Render("› ")
+			}
+			bullet := dimStyle.Render("○")
+			if row.isHead {
+				bullet = activeStyle.Render("●")
+			} else if row.onBranch {
+				bullet = assistantKindStyle.Render("◉")
+			}
+			seqText := fmt.Sprintf("%-*s", seqWidth, fmt.Sprintf("#%d", row.seq))
+			kindText := fmt.Sprintf("%-*s", kindColWidth, row.kind)
+
+			var line strings.Builder
+			line.WriteString(cursor)
+			if row.prefix != "" {
+				line.WriteString(branchLineStyle.Render(row.prefix))
+			}
+			line.WriteString(bullet)
+			line.WriteString(" ")
+			line.WriteString(dimStyle.Render(seqText))
+			line.WriteString(" ")
+			line.WriteString(kindStyle(row.kind, selected).Render(kindText))
+
+			usedWidth := 2 + 2 + lipgloss.Width(row.prefix) + 2 + seqWidth + 1 + lipgloss.Width(kindText)
+			if row.label != "" {
+				badge := "[" + row.label + "]"
+				line.WriteString(" ")
+				line.WriteString(labelStyle.Render(badge))
+				usedWidth += 1 + lipgloss.Width(badge)
+			}
+			headWidth := 0
+			if row.isHead {
+				headWidth = 2 + lipgloss.Width("HEAD")
+			}
+
+			previewBudget := width - usedWidth - headWidth - 2 - 1
+			if row.preview != "" && previewBudget >= 4 {
+				preview := widgets.TruncateText(row.preview, previewBudget)
+				line.WriteString("  ")
+				if selected {
+					line.WriteString(selectedTextStyle.Render(preview))
+				} else if row.kind == "tool" {
+					line.WriteString(toolKindStyle.Render(preview))
+				} else {
+					line.WriteString(dimStyle.Render(preview))
+				}
+			}
+			if row.isHead {
+				line.WriteString("  ")
+				line.WriteString(activeStyle.Render("HEAD"))
+			}
+
+			b.WriteString("  " + line.String() + "\n")
+		}
+	}
+
+	if detail := p.selectedDetail(); detail != "" {
+		b.WriteString("\n  ")
+		b.WriteString(dimStyle.Render(widgets.TruncateText(detail, max(12, width-4))))
+		b.WriteString("\n")
 	}
 
 	b.WriteString("\n")
@@ -352,30 +491,36 @@ func (p *treePanel) Render() string {
 		if p.statusMsg != "" {
 			b.WriteString("  " + p.statusMsg + "\n")
 		}
-		b.WriteString("  " + dimStyle.Render("↑↓ Select   Enter Switch   s Summary   l Label   / Search   f Labeled   Esc Close") + "\n")
+		hints := fmt.Sprintf("↑↓ Select   Enter Switch   s Summary   l Label   f Filter: %s   / Search   Esc Close", p.filter.String())
+		b.WriteString("  " + dimStyle.Render(widgets.TruncateText(hints, max(12, width-4))) + "\n")
 	}
 	return b.String()
 }
 
-// flattenTree builds a compact, human-readable ASCII tree over conversational
-// and structural nodes (root, messages, compactions, branch points, labels,
-// and the active head).
-func flattenTree(tree session.Tree) []treeRow {
+// flattenTree builds a compact, vertical-first ASCII tree over conversational
+// and structural nodes. Linear chains stay aligned in a single column and only
+// indent when a node forks into multiple visible branches.
+func flattenTree(tree session.Tree, hideTools bool) []treeRow {
 	root := tree.Root()
 	if root == nil {
 		return nil
 	}
 	head := tree.Head()
-	onBranch := map[uint64]bool{}
-	for _, e := range tree.Path(head) {
+	path := tree.Path(head)
+	onBranch := make(map[uint64]bool, len(path))
+	for _, e := range path {
 		onBranch[e.Seq] = true
 	}
 
-	// Compact away non-conversational plumbing nodes unless they are root,
-	// active head, labeled, or fork points with >1 visible branch.
+	// Compact away non-conversational plumbing nodes (including trailing
+	// inference.finish) unless they are root, labeled, or fork points with
+	// more than one visible branch.
 	type viewNode struct {
-		node     *session.Node
-		children []*viewNode
+		node      *session.Node
+		kind      string
+		preview   string
+		toolCalls []string
+		children  []*viewNode
 	}
 	var compact func(n *session.Node) []*viewNode
 	compact = func(n *session.Node) []*viewNode {
@@ -383,22 +528,54 @@ func flattenTree(tree session.Tree) []treeRow {
 		for _, c := range n.Children {
 			kids = append(kids, compact(c)...)
 		}
-		if showInTree(n, head, len(kids)) {
-			return []*viewNode{{node: n, children: kids}}
+		if !showInTree(n, len(kids)) {
+			return kids
 		}
-		return kids
+		kind, preview, toolCalls := describeNode(n.Event)
+		if hideTools && kind == "tool" && n.Label == "" && len(kids) <= 1 && n.Seq != head {
+			return kids
+		}
+		return []*viewNode{{
+			node:      n,
+			kind:      kind,
+			preview:   preview,
+			toolCalls: toolCalls,
+			children:  kids,
+		}}
 	}
 	roots := compact(root)
 	if len(roots) == 0 {
 		return nil
 	}
 
+	visible := map[uint64]bool{}
+	var markVisible func(vn *viewNode)
+	markVisible = func(vn *viewNode) {
+		visible[vn.node.Seq] = true
+		for _, c := range vn.children {
+			markVisible(c)
+		}
+	}
+	for _, r := range roots {
+		markVisible(r)
+	}
+
+	// Anchor HEAD on the deepest visible node along the active branch path so
+	// trailing plumbing events like inference.finish do not leak into the tree.
+	var displayHead uint64
+	for i := len(path) - 1; i >= 0; i-- {
+		if visible[path[i].Seq] {
+			displayHead = path[i].Seq
+			break
+		}
+	}
+
 	var rows []treeRow
-	var walk func(vn *viewNode, prefix string, isLast bool, isRoot bool)
-	walk = func(vn *viewNode, prefix string, isLast bool, isRoot bool) {
-		nodePrefix := ""
-		childPrefix := ""
-		if !isRoot {
+	var walk func(vn *viewNode, prefix string, isForkChild bool, isLast bool)
+	walk = func(vn *viewNode, prefix string, isForkChild bool, isLast bool) {
+		nodePrefix := prefix
+		childPrefix := prefix
+		if isForkChild {
 			if isLast {
 				nodePrefix = prefix + "└─ "
 				childPrefix = prefix + "   "
@@ -407,28 +584,30 @@ func flattenTree(tree session.Tree) []treeRow {
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview := describeNode(vn.node.Event)
 		rows = append(rows, treeRow{
-			seq:      vn.node.Seq,
-			prefix:   nodePrefix,
-			kind:     kind,
-			preview:  preview,
-			label:    vn.node.Label,
-			onBranch: onBranch[vn.node.Seq],
-			isHead:   vn.node.Seq == head,
+			seq:       vn.node.Seq,
+			prefix:    nodePrefix,
+			kind:      vn.kind,
+			preview:   vn.preview,
+			toolCalls: vn.toolCalls,
+			label:     vn.node.Label,
+			onBranch:  onBranch[vn.node.Seq],
+			isHead:    vn.node.Seq == displayHead,
 		})
+		fork := len(vn.children) > 1
 		for i, c := range vn.children {
-			walk(c, childPrefix, i == len(vn.children)-1, false)
+			walk(c, childPrefix, fork, i == len(vn.children)-1)
 		}
 	}
+	multiRoot := len(roots) > 1
 	for i, r := range roots {
-		walk(r, "", i == len(roots)-1, true)
+		walk(r, "", multiRoot, i == len(roots)-1)
 	}
 	return rows
 }
 
-func showInTree(n *session.Node, head uint64, visibleKids int) bool {
-	if n.Seq == 1 || n.Seq == head || n.Label != "" || visibleKids > 1 {
+func showInTree(n *session.Node, visibleKids int) bool {
+	if n.Seq == 1 || n.Label != "" || visibleKids > 1 {
 		return true
 	}
 	switch p := n.Event.Payload.(type) {
@@ -446,41 +625,63 @@ func showInTree(n *session.Node, head uint64, visibleKids int) bool {
 	}
 }
 
-func describeNode(e session.Event) (kind, preview string) {
+func describeNode(e session.Event) (kind, preview string, toolCalls []string) {
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	}
 	switch p := e.Payload.(type) {
 	case *session.SessionCreatePayload:
-		return "root", p.AgentID
+		return "root", p.AgentID, nil
 	case *session.MessageAppendPayload:
 		if len(p.Messages) == 0 {
-			return "message", ""
+			return "message", "", nil
 		}
 		m := p.Messages[0]
 		switch m.Role {
 		case ai.RoleUser:
-			return "user", clean(m.Text())
+			return "user", clean(m.Text()), nil
 		case ai.RoleAssistant:
 			text := clean(m.Text())
-			if text == "" && len(m.ToolCalls()) > 0 {
-				text = fmt.Sprintf("[%d tool call(s)]", len(m.ToolCalls()))
+			rawCalls := m.ToolCalls()
+			var formatted []string
+			for _, tc := range rawCalls {
+				label := clean(chat.CompactToolLabel(tc.Name, tc.Input))
+				if label == "" {
+					label = widgets.ToolDisplayName(tc.Name)
+				}
+				formatted = append(formatted, label)
 			}
-			return "assistant", text
+			if text == "" && len(formatted) > 0 {
+				return "tool", summarizeToolCalls(formatted), formatted
+			}
+			return "assistant", text, formatted
 		default:
-			return string(m.Role), clean(m.Text())
+			return string(m.Role), clean(m.Text()), nil
 		}
 	case *session.ContextCompactPayload:
-		return "compact", fmt.Sprintf("through #%d", p.Through)
+		return "compact", fmt.Sprintf("through #%d", p.Through), nil
 	case *session.BranchSummarizePayload:
-		return "branch", fmt.Sprintf("summary of #%d", p.From)
+		return "branch", fmt.Sprintf("summary of #%d", p.From), nil
 	case *session.ContextEditPayload:
 		if p.Content.Value == nil {
-			return "edit", fmt.Sprintf("omitted #%d", p.Target)
+			return "edit", fmt.Sprintf("omitted #%d", p.Target), nil
 		}
-		return "edit", fmt.Sprintf("updated #%d", p.Target)
+		return "edit", fmt.Sprintf("updated #%d", p.Target), nil
 	default:
-		return string(e.Type), ""
+		return string(e.Type), "", nil
+	}
+}
+
+func summarizeToolCalls(calls []string) string {
+	switch len(calls) {
+	case 0:
+		return ""
+	case 1:
+		return calls[0]
+	case 2:
+		return calls[0] + " · " + calls[1]
+	default:
+		return fmt.Sprintf("%s · %s · +%d", calls[0], calls[1], len(calls)-2)
 	}
 }
 
