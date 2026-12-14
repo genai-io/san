@@ -406,9 +406,10 @@ func (h *Host) Close() error {
 }
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
-	// While a modal overlay is open, let the overlay receive Ctrl+D, Ctrl+F,
-	// Ctrl+X, Ctrl+E, etc. directly instead of hijacking them for host shortcuts.
-	if h.activeOverlay != nil && e.String() != "ctrl+c" {
+	// While a modal overlay or docked turn prompt is active, let it receive
+	// Ctrl+D, Ctrl+F, Ctrl+X, Ctrl+E, etc. directly instead of hijacking them.
+	promptActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
+	if (h.activeOverlay != nil || promptActive) && e.String() != "ctrl+c" {
 		return tui.KeyResult{}
 	}
 	switch e.String() {
@@ -697,6 +698,26 @@ func (h *Host) dismissOverlay() {
 		h.activeOverlay.Hide()
 		h.activeOverlay = nil
 	}
+}
+
+func (h *Host) showDockedPrompt(comp tui.Component) {
+	h.dismissOverlay()
+	if h.layout == nil || h.layout.PromptSlot == nil {
+		return
+	}
+	h.layout.Suggestions.Clear()
+	h.layout.PromptSlot.Set(comp)
+	h.engine.SetFocus(h.layout.PromptSlot)
+	h.engine.RequestRender()
+}
+
+func (h *Host) clearDockedPrompt() {
+	if h.layout == nil || h.layout.PromptSlot == nil || !h.layout.PromptSlot.Active() {
+		return
+	}
+	h.layout.PromptSlot.Clear()
+	h.engine.SetFocus(h.layout.Composer)
+	h.engine.RequestRender()
 }
 
 func (h *Host) startSpinnerLoop() {

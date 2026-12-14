@@ -10,34 +10,36 @@ import (
 	"github.com/genai-io/tui-go/term"
 )
 
-// Question presents an interactive AskUserQuestion prompt inside San's unified
-// rounded card frame. Supports multi-question tabs (←/→, Tab, mouse click),
-// single-select and MultiSelect (Space), numbered quick-pick (1-9), inline
-// "Other" free-text input with hardware IME cursor, and wrapped descriptions.
+// Question presents an interactive AskUserQuestion prompt docked cleanly in
+// place of the composer (between the dock's single top and bottom separators)
+// so the transcript above stays fully visible and scrollable.
+//
+// Supports multi-question pill tabs (←/→, Tab, mouse click), single-select and
+// MultiSelect (Space), numbered quick-pick (1-9), wrapped descriptions, and
+// zero-friction custom responses: highlighting the custom row lets you type or
+// paste directly without pressing Enter first.
 type Question struct {
 	tui.Cache
-	req         *tool.QuestionRequest
-	qIdx        int
-	selected    int
-	checked     map[int]map[int]bool // qIdx -> optionIdx -> checked (MultiSelect)
-	customText  map[int]string       // qIdx -> saved custom answer
-	answers     map[int][]string
-	typingOther bool
-	otherBuf    []rune
-	onFinish    func(*tool.QuestionResponse)
-	focused     bool
+	req        *tool.QuestionRequest
+	qIdx       int
+	selected   int
+	checked    map[int]map[int]bool // qIdx -> optionIdx -> checked (MultiSelect)
+	customText map[int][]rune       // qIdx -> live custom response runes
+	answers    map[int][]string
+	onFinish   func(*tool.QuestionResponse)
+	focused    bool
 
-	// Cached hit geometry for accurate mouse clicking.
+	// Cached hit geometry for accurate mouse clicking inside the docked slot.
 	tabSpans    []tabSpan
 	tabRowY     int
-	optionRowsY []int // overlay-local Y coordinate for each option row
+	optionRowsY []int
 }
 
 func NewQuestion(req *tool.QuestionRequest, onFinish func(*tool.QuestionResponse)) *Question {
 	return &Question{
 		req:        req,
 		checked:    make(map[int]map[int]bool),
-		customText: make(map[int]string),
+		customText: make(map[int][]rune),
 		answers:    make(map[int][]string),
 		onFinish:   onFinish,
 	}
@@ -54,7 +56,11 @@ func (q *Question) current() (tool.Question, bool) {
 }
 
 func (q *Question) optionCount(cur tool.Question) int {
-	return len(cur.Options) + 1 // +1 for custom free-text response
+	return len(cur.Options) + 1 // +1 for live custom free-text response
+}
+
+func (q *Question) onCustomRow(cur tool.Question) bool {
+	return q.selected == len(cur.Options)
 }
 
 func (q *Question) HandlePaste(ev term.PasteEvent) tui.KeyResult {
@@ -66,12 +72,8 @@ func (q *Question) HandlePaste(ev term.PasteEvent) tui.KeyResult {
 	if clean == "" {
 		return tui.KeyResult{Handled: true}
 	}
-	if !q.typingOther {
-		q.selected = len(cur.Options)
-		q.typingOther = true
-		q.otherBuf = []rune(q.customText[q.qIdx])
-	}
-	q.otherBuf = append(q.otherBuf, []rune(clean)...)
+	q.selected = len(cur.Options)
+	q.customText[q.qIdx] = append(q.customText[q.qIdx], []rune(clean)...)
 	q.Invalidate()
 	return tui.KeyResult{Handled: true, Render: true}
 }
@@ -81,12 +83,16 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 	if !ok {
 		return tui.KeyResult{Handled: true}
 	}
-	if q.typingOther {
-		return q.handleOtherKey(k)
-	}
 	total := q.optionCount(cur)
+	inCustom := q.onCustomRow(cur)
+
 	switch k.Code {
 	case term.KeyEscape:
+		if inCustom && len(q.customText[q.qIdx]) > 0 {
+			q.customText[q.qIdx] = nil
+			q.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
 		if q.onFinish != nil {
 			q.onFinish(&tool.QuestionResponse{RequestID: q.req.ID, Cancelled: true})
 		}
@@ -100,14 +106,14 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 		q.Invalidate()
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyLeft:
-		if len(q.req.Questions) > 1 {
+		if len(q.req.Questions) > 1 && (!inCustom || len(q.customText[q.qIdx]) == 0) {
 			q.qIdx = (q.qIdx - 1 + len(q.req.Questions)) % len(q.req.Questions)
 			q.selected = 0
 			q.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRight:
-		if len(q.req.Questions) > 1 {
+		if len(q.req.Questions) > 1 && (!inCustom || len(q.customText[q.qIdx]) == 0) {
 			q.qIdx = (q.qIdx + 1) % len(q.req.Questions)
 			q.selected = 0
 			q.Invalidate()
@@ -124,32 +130,40 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 			q.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
+	case term.KeyBackspace:
+		if inCustom && len(q.customText[q.qIdx]) > 0 {
+			buf := q.customText[q.qIdx]
+			q.customText[q.qIdx] = buf[:len(buf)-1]
+			q.Invalidate()
+		}
+		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRune:
-		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
-			if k.Rune == ' ' && cur.MultiSelect && q.selected < len(cur.Options) {
-				q.toggleChecked(q.selected)
-				return tui.KeyResult{Handled: true, Render: true}
-			}
-			if k.Rune >= '1' && k.Rune <= '9' {
-				idx := int(k.Rune - '1')
-				if idx < total {
-					q.selected = idx
-					if idx == len(cur.Options) {
-						q.openOther()
-					} else if cur.MultiSelect {
-						q.toggleChecked(idx)
-					} else {
-						q.Invalidate()
-					}
-					return tui.KeyResult{Handled: true, Render: true}
+		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
+			return tui.KeyResult{Handled: true}
+		}
+		// Highlighting the custom row accepts direct typing immediately — no Enter required.
+		if inCustom {
+			q.customText[q.qIdx] = append(q.customText[q.qIdx], k.Rune)
+			q.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if k.Rune == ' ' && cur.MultiSelect && q.selected < len(cur.Options) {
+			q.toggleChecked(q.selected)
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if k.Rune >= '1' && k.Rune <= '9' {
+			idx := int(k.Rune - '1')
+			if idx < total {
+				q.selected = idx
+				if idx < len(cur.Options) && cur.MultiSelect {
+					q.toggleChecked(idx)
+				} else {
+					q.Invalidate()
 				}
+				return tui.KeyResult{Handled: true, Render: true}
 			}
 		}
 	case term.KeyEnter:
-		if q.selected == len(cur.Options) {
-			q.openOther()
-			return tui.KeyResult{Handled: true, Render: true}
-		}
 		return q.commitAnswer(cur)
 	}
 	return tui.KeyResult{Handled: true}
@@ -163,44 +177,8 @@ func (q *Question) toggleChecked(idx int) {
 	q.Invalidate()
 }
 
-func (q *Question) openOther() {
-	q.typingOther = true
-	q.otherBuf = []rune(q.customText[q.qIdx])
-	q.Invalidate()
-}
-
-func (q *Question) handleOtherKey(k term.KeyEvent) tui.KeyResult {
-	switch k.Code {
-	case term.KeyEscape:
-		q.typingOther = false
-		q.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
-	case term.KeyBackspace:
-		if len(q.otherBuf) > 0 {
-			q.otherBuf = q.otherBuf[:len(q.otherBuf)-1]
-			q.Invalidate()
-		}
-		return tui.KeyResult{Handled: true, Render: true}
-	case term.KeyEnter:
-		text := strings.TrimSpace(string(q.otherBuf))
-		if text == "" {
-			return tui.KeyResult{Handled: true}
-		}
-		q.typingOther = false
-		q.customText[q.qIdx] = text
-		q.answers[q.qIdx] = []string{text}
-		return q.advanceOrFinish()
-	case term.KeyRune:
-		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
-			q.otherBuf = append(q.otherBuf, k.Rune)
-			q.Invalidate()
-		}
-		return tui.KeyResult{Handled: true, Render: true}
-	}
-	return tui.KeyResult{Handled: true}
-}
-
 func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
+	custom := strings.TrimSpace(string(q.customText[q.qIdx]))
 	if cur.MultiSelect {
 		var chosen []string
 		for i, opt := range cur.Options {
@@ -208,12 +186,28 @@ func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
 				chosen = append(chosen, opt.Label)
 			}
 		}
-		if len(chosen) == 0 && q.selected >= 0 && q.selected < len(cur.Options) {
-			chosen = []string{cur.Options[q.selected].Label}
+		if custom != "" {
+			chosen = append(chosen, custom)
+		}
+		if len(chosen) == 0 {
+			if q.onCustomRow(cur) {
+				// Nothing typed yet on the custom row; stay on it rather than submitting empty.
+				return tui.KeyResult{Handled: true}
+			}
+			if q.selected >= 0 && q.selected < len(cur.Options) {
+				chosen = []string{cur.Options[q.selected].Label}
+			}
 		}
 		q.answers[q.qIdx] = chosen
-	} else if len(cur.Options) > 0 && q.selected >= 0 && q.selected < len(cur.Options) {
-		q.answers[q.qIdx] = []string{cur.Options[q.selected].Label}
+	} else {
+		if q.onCustomRow(cur) {
+			if custom == "" {
+				return tui.KeyResult{Handled: true}
+			}
+			q.answers[q.qIdx] = []string{custom}
+		} else if len(cur.Options) > 0 && q.selected >= 0 && q.selected < len(cur.Options) {
+			q.answers[q.qIdx] = []string{cur.Options[q.selected].Label}
+		}
 	}
 	return q.advanceOrFinish()
 }
@@ -236,7 +230,7 @@ func (q *Question) advanceOrFinish() tui.KeyResult {
 
 func (q *Question) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	cur, ok := q.current()
-	if !ok || q.typingOther {
+	if !ok {
 		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
@@ -256,8 +250,9 @@ func (q *Question) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			if e.Y == rowY {
 				if q.selected == idx {
 					if idx == len(cur.Options) {
-						q.openOther()
-					} else if cur.MultiSelect {
+						return tui.MouseResult{Handled: true}
+					}
+					if cur.MultiSelect {
 						q.toggleChecked(idx)
 					} else {
 						q.commitAnswer(cur)
@@ -280,12 +275,16 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
-		innerW := max(1, cols-cardFrameWidth)
+		const gutterX = 2
+		// Keep a comfortable reading measure on ultrawide monitors while staying full-width on compact terminals.
+		contentW := min(max(1, cols-gutterX*2), 96)
 
-		var tabNames []string
-		bodyStartY := 3 // top border (0) + header (1) + rule (2)
+		var out []string
+		out = append(out, "") // clean top breathing row below the dock's top separator
+
+		// 1. Header lockup or multi-question pill tab strip.
 		if len(q.req.Questions) > 1 {
-			tabNames = make([]string, len(q.req.Questions))
+			tabs := make([]string, len(q.req.Questions))
 			for i, item := range q.req.Questions {
 				name := strings.TrimSpace(item.Header)
 				if name == "" {
@@ -294,38 +293,50 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 				if len(q.answers[i]) > 0 {
 					name = "✓ " + name
 				}
-				tabNames[i] = name
+				tabs[i] = name
 			}
-			_, q.tabSpans = layoutTabStrip(th, tabNames, q.qIdx, innerW)
-			q.tabRowY = 3
-			bodyStartY = 5 // + blank (2) + tab row (3) + rule (4)
+			activePill := th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold()
+			idleTab := th.Style().Fg(th.Muted).Bold()
+			parts := make([]string, len(tabs))
+			q.tabSpans = make([]tabSpan, len(tabs))
+			q.tabRowY = len(out)
+			curX := gutterX + 2 // "  ✦ "
+			for i, name := range tabs {
+				if i > 0 {
+					curX += 2
+				}
+				label := " " + strings.ToUpper(name) + " "
+				w := ansi.Width(label)
+				q.tabSpans[i] = tabSpan{StartX: curX, EndX: curX + w}
+				curX += w
+				if i == q.qIdx {
+					parts[i] = activePill.Render(label)
+				} else {
+					parts[i] = idleTab.Render(label)
+				}
+			}
+			headerRow := "  " + th.Fg(th.Focus, "✦ ") + strings.Join(parts, "  ")
+			out = append(out, ansi.Truncate(headerRow, max(1, cols-1), "…"))
+			out = append(out, "")
 		} else {
 			q.tabSpans = nil
 			q.tabRowY = -1
-		}
-
-		tagline := strings.TrimSpace(cur.Header)
-		if len(q.req.Questions) > 1 {
-			tagline = fmt.Sprintf("question %d of %d", q.qIdx+1, len(q.req.Questions))
-		} else if tagline == "" {
-			if cur.MultiSelect {
-				tagline = "select one or more"
-			} else {
-				tagline = "choose an option"
+			if hdr := strings.TrimSpace(cur.Header); hdr != "" {
+				out = append(out, "  "+th.Fg(th.Focus, "✦ ")+th.Style().Fg(th.Muted).Bold().Render(strings.ToUpper(hdr)))
 			}
 		}
 
-		var body []string
-		// Question prompt text wrapped cleanly.
-		for _, line := range ansi.Wrap(th.Style().Fg(th.TextBright).Bold().Render(cur.Question), innerW) {
-			body = append(body, line)
+		// 2. Question prompt text.
+		for _, line := range ansi.Wrap(th.Style().Fg(th.TextBright).Bold().Render(cur.Question), contentW) {
+			out = append(out, "  "+line)
 		}
-		body = append(body, "")
+		out = append(out, "")
 
+		// 3. Numbered choices with San's left focus bar (▎) and radio/checkbox marks.
 		q.optionRowsY = make([]int, q.optionCount(cur))
 		for i, opt := range cur.Options {
-			q.optionRowsY[i] = bodyStartY + len(body)
-			highlighted := i == q.selected && !q.typingOther
+			q.optionRowsY[i] = len(out)
+			highlighted := i == q.selected
 
 			var mark string
 			if cur.MultiSelect {
@@ -342,96 +353,92 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 				}
 			}
 
-			gutter := "  "
+			prefix := "    "
 			labelText := fmt.Sprintf("%d. %s", i+1, opt.Label)
 			var styledLabel string
 			if highlighted {
-				gutter = th.Fg(th.Focus, "▎ ")
+				prefix = "  " + th.Fg(th.Focus, "▎ ")
 				styledLabel = th.Style().Fg(th.TextBright).Bold().Render(labelText)
 			} else {
 				styledLabel = th.Fg(th.Text, labelText)
 			}
-			row := gutter + mark + " " + styledLabel
+			row := prefix + mark + " " + styledLabel
 
-			// Place short descriptions inline; wrap longer ones neatly underneath.
 			if desc := strings.TrimSpace(opt.Description); desc != "" {
 				inline := row + th.Fg(th.Dim, " — ") + th.Style().Fg(th.Muted).Italic().Render(desc)
-				if ansi.Width(inline) <= innerW {
-					body = append(body, inline)
+				if ansi.Width(inline) <= contentW+gutterX {
+					out = append(out, inline)
 				} else {
-					body = append(body, ansi.Truncate(row, innerW, "…"))
-					descIndent := "      "
-					for _, dl := range ansi.Wrap(th.Style().Fg(th.Muted).Italic().Render(desc), max(1, innerW-len(descIndent))) {
-						body = append(body, descIndent+dl)
+					out = append(out, ansi.Truncate(row, contentW+gutterX, "…"))
+					descPad := "        "
+					for _, dl := range ansi.Wrap(th.Style().Fg(th.Muted).Italic().Render(desc), max(1, contentW-6)) {
+						out = append(out, descPad+dl)
 					}
 				}
 			} else {
-				body = append(body, ansi.Truncate(row, innerW, "…"))
+				out = append(out, ansi.Truncate(row, contentW+gutterX, "…"))
 			}
 		}
 
-		// Custom free-text "Other" row.
+		// 4. Direct-type custom response row (no Enter needed to start typing).
 		otherIdx := len(cur.Options)
-		q.optionRowsY[otherIdx] = bodyStartY + len(body)
+		q.optionRowsY[otherIdx] = len(out)
 		otherNum := fmt.Sprintf("%d. ", otherIdx+1)
-		if q.typingOther {
-			val := string(q.otherBuf)
-			cursor := ""
-			if q.focused {
-				cursor = ansi.CursorMarker + ansi.SoftCursor(" ")
-			}
+		customVal := string(q.customText[q.qIdx])
+		highlighted := q.selected == otherIdx
+
+		if highlighted {
 			mark := th.Fg(th.Focus, "(●)")
 			if cur.MultiSelect {
-				mark = th.Fg(th.Focus, "[✓]")
-			}
-			field := " " + mark + " " + th.Style().Fg(th.TextBright).Bold().Render(otherNum) + th.Fg(th.TextBright, val) + cursor
-			body = append(body, th.Fg(th.Focus, "▎")+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(field, max(1, innerW-1))))
-		} else {
-			highlighted := q.selected == otherIdx
-			saved := q.customText[q.qIdx]
-			mark := th.Fg(th.Dim, "( )")
-			if cur.MultiSelect {
-				if saved != "" {
+				if strings.TrimSpace(customVal) != "" {
 					mark = th.Fg(th.Focus, "[✓]")
 				} else {
 					mark = th.Fg(th.Dim, "[ ]")
 				}
-			} else if highlighted || saved != "" {
+			}
+			cursor := ""
+			if q.focused {
+				cursor = ansi.CursorMarker + ansi.SoftCursor(" ")
+			}
+			var fieldBody string
+			if customVal == "" {
+				fieldBody = cursor + th.Style().Fg(th.Muted).Italic().Render("Type custom response…")
+			} else {
+				fieldBody = th.Fg(th.TextBright, customVal) + cursor
+			}
+			inner := " " + mark + " " + th.Style().Fg(th.TextBright).Bold().Render(otherNum) + fieldBody
+			out = append(out, "  "+th.Fg(th.Focus, "▎")+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(inner, max(1, contentW-1))))
+		} else {
+			mark := th.Fg(th.Dim, "( )")
+			if cur.MultiSelect {
+				if strings.TrimSpace(customVal) != "" {
+					mark = th.Fg(th.Focus, "[✓]")
+				} else {
+					mark = th.Fg(th.Dim, "[ ]")
+				}
+			} else if strings.TrimSpace(customVal) != "" {
 				mark = th.Fg(th.Focus, "(●)")
 			}
-			gutter := "  "
-			numStyled := th.Fg(th.Text, otherNum)
-			if highlighted {
-				gutter = th.Fg(th.Focus, "▎ ")
-				numStyled = th.Style().Fg(th.TextBright).Bold().Render(otherNum)
+			body := th.Style().Fg(th.Muted).Italic().Render("Type custom response…")
+			if strings.TrimSpace(customVal) != "" {
+				body = th.Fg(th.TextBright, customVal)
 			}
-			content := th.Style().Fg(th.Muted).Italic().Render("Type custom response…")
-			if saved != "" {
-				content = th.Fg(th.TextBright, saved)
-			}
-			body = append(body, ansi.Truncate(gutter+mark+" "+numStyled+content, innerW, "…"))
+			out = append(out, ansi.Truncate("    "+mark+" "+th.Fg(th.Text, otherNum)+body, contentW+gutterX, "…"))
 		}
 
+		// 5. Compact muted hint row + bottom breathing row above the dock's bottom separator.
+		out = append(out, "")
 		hints := "↑/↓ choose · 1-9 jump · Enter confirm · Esc cancel"
-		if q.typingOther {
-			hints = "Type custom answer · Enter submit · Esc back to options"
+		if highlighted {
+			hints = "Type directly · Enter submit · ↑/↓ other options · Esc clear/cancel"
 		} else if cur.MultiSelect {
 			hints = "↑/↓ move · Space toggle · Enter submit · Esc cancel"
 		}
-		if !q.typingOther && len(q.req.Questions) > 1 {
+		if len(q.req.Questions) > 1 {
 			hints += " · ←/→ switch question"
 		}
-
-		return RenderCard(ctx, cols, CardFrame{
-			Glyph:      "✦",
-			Title:      "Question",
-			Tagline:    tagline,
-			Tabs:       tabNames,
-			ActiveTab:  q.qIdx,
-			Focused:    q.focused,
-			ShowCursor: q.typingOther,
-			Body:       body,
-			Hints:      hints,
-		}).Rows
+		out = append(out, "  "+th.Fg(th.Muted, ansi.Truncate(hints, contentW, "…")))
+		out = append(out, "")
+		return out
 	})
 }

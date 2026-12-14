@@ -48,6 +48,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		return err
 	}
 	h.session = sess
+	h.clearDockedPrompt()
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}
@@ -79,6 +80,7 @@ func (h *Host) resetConversation() {
 	h.allTools = nil
 	h.allAssistants = nil
 	h.layout.Document.Clear()
+	h.clearDockedPrompt()
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}

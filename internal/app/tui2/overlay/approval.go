@@ -1,5 +1,5 @@
-// Package overlay provides floating modal and picker components mounted onto
-// tui.Engine via ShowOverlay.
+// Package overlay provides floating modal and docked turn-prompt components
+// rendered by tui2.
 package overlay
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// ApprovalChoice is the user's decision in an Approval overlay.
+// ApprovalChoice is the user's decision in an Approval prompt.
 type ApprovalChoice uint8
 
 const (
@@ -29,10 +29,10 @@ type approvalOption struct {
 	hotkey rune
 }
 
-// Approval presents a tool permission request inside San's unified rounded
-// card frame anchored cleanly above the composer so the assistant's rationale
-// remains visible. Supports expanding & scrolling long commands/diffs (v/Tab,
-// PgUp/PgDn) so the user never has to approve a truncated command blindly.
+// Approval presents a tool permission request docked cleanly in place of the
+// composer (between the dock's single top and bottom separators) so the
+// assistant's rationale above stays fully visible and scrollable. Supports
+// expanding & scrolling long commands/diffs (v/Tab, PgUp/PgDn, mouse wheel).
 type Approval struct {
 	tui.Cache
 	req            *perm.PermissionRequest
@@ -109,6 +109,13 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 				a.Invalidate()
 				return tui.KeyResult{Handled: true, Render: true}
 			}
+			if k.Rune >= '1' && k.Rune <= '9' {
+				idx := int(k.Rune - '1')
+				if idx < len(a.options) && a.onDecide != nil {
+					a.onDecide(a.options[idx].choice)
+					return tui.KeyResult{Handled: true, Render: true}
+				}
+			}
 			for _, opt := range a.options {
 				if opt.hotkey == k.Rune {
 					if a.onDecide != nil {
@@ -146,20 +153,25 @@ func (a *Approval) HandleMouse(e term.MouseEvent) tui.MouseResult {
 func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		innerW := max(1, cols-cardFrameWidth)
+		const gutterX = 2
+		contentW := min(max(1, cols-gutterX*2), 96)
 
 		toolName := "Tool"
 		if a.req != nil && a.req.ToolName != "" {
 			toolName = a.req.ToolName
 		}
-		tagline := "review before running"
-		if a.req != nil && a.req.CallerAgent != "" {
-			tagline = a.req.CallerAgent
-		}
 
-		var body []string
+		var out []string
+		out = append(out, "") // clean top breathing row below the dock's top separator
+
+		header := th.Fg(th.Warning, "⚠ ") + th.Style().Fg(th.TextBright).Bold().Render("Allow "+toolName+"?")
+		if a.req != nil && a.req.CallerAgent != "" {
+			header += th.Style().Fg(th.Muted).Italic().Render("   " + a.req.CallerAgent)
+		}
+		out = append(out, "  "+ansi.Truncate(header, contentW, "…"))
+
 		// Preview the command / file / diff / args with safe expansion for long payloads.
-		allPreview := previewPermissionRequest(a.req, innerW, th)
+		allPreview := previewPermissionRequest(a.req, max(1, contentW-2), th)
 		a.totalPreview = len(allPreview)
 		truncated := false
 		maxRows := 6
@@ -174,39 +186,39 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if end < len(allPreview) || start > 0 {
 			truncated = true
 		}
-		body = append(body, allPreview[start:end]...)
-		if truncated {
-			hint := fmt.Sprintf("… +%d more lines (press v to view full)", len(allPreview)-end)
-			if a.expanded {
-				hint = fmt.Sprintf("showing lines %d–%d of %d (PgUp/PgDn scroll · v collapse)", start+1, end, len(allPreview))
+		if len(allPreview) > 0 {
+			out = append(out, "")
+			for _, line := range allPreview[start:end] {
+				out = append(out, "    "+line)
 			}
-			body = append(body, th.Fg(th.Dim, hint))
+			if truncated {
+				hint := fmt.Sprintf("… +%d more lines (press v to view full)", len(allPreview)-end)
+				if a.expanded {
+					hint = fmt.Sprintf("showing lines %d–%d of %d (PgUp/PgDn scroll · v collapse)", start+1, end, len(allPreview))
+				}
+				out = append(out, "    "+th.Fg(th.Dim, hint))
+			}
 		}
 
-		body = append(body, "")
-		a.firstOptionRow = 3 + len(body) // border (0) + header (1) + rule (2) + preceding body lines
+		out = append(out, "")
+		a.firstOptionRow = len(out)
 		for i, opt := range a.options {
 			label := fmt.Sprintf("%d. %s", i+1, opt.label)
 			if i == a.selected {
-				body = append(body, th.Fg(th.Focus, "▎ ")+th.Style().Fg(th.TextBright).Bold().Render(label))
+				out = append(out, "  "+th.Fg(th.Focus, "▎ ")+th.Style().Fg(th.TextBright).Bold().Render(label))
 			} else {
-				body = append(body, "  "+th.Fg(th.Text, label))
+				out = append(out, "    "+th.Fg(th.Text, label))
 			}
 		}
 
-		hints := "↑/↓ choose · Enter confirm · Esc reject"
+		out = append(out, "")
+		hints := "↑/↓ choose · 1-3 quick pick · Enter confirm · Esc reject"
 		if len(allPreview) > 6 {
 			hints = "↑/↓ choose · Enter confirm · v full command · Esc reject"
 		}
-
-		return RenderCard(ctx, cols, CardFrame{
-			Glyph:   "⚠",
-			Title:   "Allow " + toolName + "?",
-			Tagline: tagline,
-			Focused: a.focused,
-			Body:    body,
-			Hints:   hints,
-		}).Rows
+		out = append(out, "  "+th.Fg(th.Muted, ansi.Truncate(hints, contentW, "…")))
+		out = append(out, "")
+		return out
 	})
 }
 

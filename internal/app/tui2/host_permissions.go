@@ -10,7 +10,6 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
-	"github.com/genai-io/tui-go"
 )
 
 func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
@@ -63,8 +62,8 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 	}
 	req.MarkAsked(asked)
 
-	modal := overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
-		h.dismissOverlay()
+	prompt := overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+		h.clearDockedPrompt()
 		if tc, ok := h.activeTools[req.ToolCallID]; ok {
 			tc.SetAwaitingApproval(false)
 		}
@@ -99,15 +98,7 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 		h.engine.RequestRender()
 	})
 
-	h.showOverlay(modal, tui.OverlayOptions{
-		Anchor:      tui.AnchorBottomCenter,
-		Width:       tui.Percent(86),
-		MinWidth:    48,
-		MaxWidth:    88,
-		MaxHeight:   tui.Percent(70),
-		Margin:      tui.Margin{Top: 1, Right: 1, Bottom: 4, Left: 1},
-		BackdropDim: true,
-	})
+	h.showDockedPrompt(prompt)
 }
 
 func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (*tool.QuestionResponse, error) {
@@ -116,30 +107,22 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 	}
 	replyCh := make(chan *tool.QuestionResponse, 1)
 	h.engine.Update(func() {
-		modal := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
-			h.dismissOverlay()
+		prompt := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
+			h.clearDockedPrompt()
 			select {
 			case replyCh <- resp:
 			default:
 			}
 			h.engine.RequestRender()
 		})
-		h.showOverlay(modal, tui.OverlayOptions{
-			Anchor:      tui.AnchorBottomCenter,
-			Width:       tui.Percent(86),
-			MinWidth:    48,
-			MaxWidth:    88,
-			MaxHeight:   tui.Percent(70),
-			Margin:      tui.Margin{Top: 1, Right: 1, Bottom: 4, Left: 1},
-			BackdropDim: true,
-		})
+		h.showDockedPrompt(prompt)
 	})
 
 	select {
 	case resp := <-replyCh:
 		return resp, nil
 	case <-ctx.Done():
-		h.engine.Update(func() { h.dismissOverlay() })
+		h.engine.Update(func() { h.clearDockedPrompt() })
 		return &tool.QuestionResponse{RequestID: req.ID, Cancelled: true}, ctx.Err()
 	}
 }

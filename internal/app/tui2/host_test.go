@@ -534,13 +534,13 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 	}
 	h.dismissOverlay()
 
-	// 3. Approval long-command expansion with 'v'.
+	// 3. Docked Approval long-command expansion with 'v'.
 	longCmd := strings.Join([]string{"cmd1", "cmd2", "cmd3", "cmd4", "cmd5", "cmd6", "cmd7-tail"}, "\n")
 	approval := overlay.NewApproval(&perm.PermissionRequest{
 		ToolName: "Bash",
 		BashMeta: &perm.BashMetadata{Command: longCmd},
 	}, nil)
-	h.showOverlay(approval, tui.OverlayOptions{Anchor: tui.AnchorBottomCenter, Width: tui.Percent(100)})
+	h.showDockedPrompt(approval)
 	h.Engine().RenderNow()
 	if strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "cmd7-tail") {
 		t.Fatalf("expected long command collapsed before pressing v")
@@ -550,9 +550,9 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "cmd7-tail") {
 		t.Fatalf("expected pressing v to expand full command preview")
 	}
-	h.dismissOverlay()
+	h.clearDockedPrompt()
 
-	// 4. Question MultiSelect + "Other" custom text answer.
+	// 4. Docked Question: MultiSelect + direct-type custom response (no Enter needed before typing).
 	var response *tool.QuestionResponse
 	question := overlay.NewQuestion(&tool.QuestionRequest{
 		ID: "q-1",
@@ -571,23 +571,22 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 			},
 		},
 	}, func(r *tool.QuestionResponse) { response = r })
-	h.showOverlay(question, tui.OverlayOptions{Anchor: tui.AnchorBottomCenter, Width: tui.Percent(100)})
+	h.showDockedPrompt(question)
 	h.Engine().RenderNow()
 	// Space checks Linux, Down + Space checks macOS, Enter advances to Q2.
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
-	// On Q2, Down selects "Other", Enter starts typing, type "hi", Enter submits.
+	// On Q2, Down moves to custom row; type "hi" directly WITHOUT pressing Enter first, then Enter submits.
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'h'})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'i'})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	if response == nil || len(response.Answers[0]) != 2 || len(response.Answers[1]) != 1 || response.Answers[1][0] != "hi" {
 		t.Fatalf("unexpected QuestionResponse: %+v", response)
 	}
-	h.dismissOverlay()
+	h.clearDockedPrompt()
 
 	// 5. Smart slash completion: "/btw" completes to "/btw " without firing empty command.
 	h.Layout().Composer.SetText("/bt")
