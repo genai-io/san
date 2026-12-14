@@ -36,6 +36,7 @@ const (
 	copilotForceRefreshCooldown   = 30 * time.Second
 	copilotVersionTimeout         = 2 * time.Second
 	copilotVersionMaxBytes        = 1 << 20
+	copilotMarketplaceMaxBytes    = 8 << 20
 	copilotErrorMaxReadBytes      = 64 << 10
 	copilotErrorMaxMessageRunes   = 512
 	copilotModelsMaxSniffBytes    = 8 << 20
@@ -45,6 +46,7 @@ const (
 	copilotEnvUserAgent           = "SAN_COPILOT_USER_AGENT"
 	copilotEnvAPIVersion          = "SAN_COPILOT_API_VERSION"
 	copilotMarketplaceAcceptValue = "application/json;api-version=3.0-preview.1"
+	copilotMarketplacePreRelKey   = "Microsoft.VisualStudio.Code.PreRelease"
 )
 
 // defaultCopilotAPIVersions lists X-GitHub-Api-Version candidates tried in
@@ -110,9 +112,21 @@ func (c *copilotIdentityCache) clock() time.Time {
 	return time.Now()
 }
 
+func copilotHasExplicitVersionOverrides() bool {
+	return strings.TrimSpace(os.Getenv(copilotEnvEditorVersion)) != "" &&
+		strings.TrimSpace(os.Getenv(copilotEnvPluginVersion)) != ""
+}
+
 // resolve returns the active Copilot client identity headers, discovering the
 // latest VS Code and Copilot Chat versions on a cold cache or expired TTL.
 func (c *copilotIdentityCache) resolve(ctx context.Context) copilotIdentity {
+	if copilotHasExplicitVersionOverrides() {
+		return applyCopilotEnvOverrides(copilotIdentity{
+			editorVersion: "vscode/" + copilotFallbackVSCodeVersion,
+			pluginVersion: "copilot-chat/" + copilotFallbackPluginVersion,
+			userAgent:     "GitHubCopilotChat/" + copilotFallbackPluginVersion,
+		})
+	}
 	versions := c.resolveVersions(ctx, false)
 	return applyCopilotEnvOverrides(copilotIdentity{
 		editorVersion: "vscode/" + versions.vscode,
@@ -136,11 +150,15 @@ func (c *copilotIdentityCache) cachedUserAgent() string {
 
 // forceRefresh re-queries public metadata (rate-limited by
 // copilotForceRefreshCooldown) after an HTTP 466 and reports whether the
-// resolved identity changed.
-func (c *copilotIdentityCache) forceRefresh(ctx context.Context) (copilotIdentity, bool) {
-	before := c.resolve(ctx)
-	if strings.TrimSpace(os.Getenv(copilotEnvEditorVersion)) != "" && strings.TrimSpace(os.Getenv(copilotEnvPluginVersion)) != "" {
-		return before, false
+// resolved identity differs from sent.
+func (c *copilotIdentityCache) forceRefresh(ctx context.Context, sent copilotIdentity) (copilotIdentity, bool) {
+	if copilotHasExplicitVersionOverrides() {
+		after := applyCopilotEnvOverrides(copilotIdentity{
+			editorVersion: "vscode/" + copilotFallbackVSCodeVersion,
+			pluginVersion: "copilot-chat/" + copilotFallbackPluginVersion,
+			userAgent:     "GitHubCopilotChat/" + copilotFallbackPluginVersion,
+		})
+		return after, after != sent
 	}
 	versions := c.resolveVersions(ctx, true)
 	after := applyCopilotEnvOverrides(copilotIdentity{
@@ -148,7 +166,7 @@ func (c *copilotIdentityCache) forceRefresh(ctx context.Context) (copilotIdentit
 		pluginVersion: "copilot-chat/" + versions.plugin,
 		userAgent:     "GitHubCopilotChat/" + versions.plugin,
 	})
-	return after, after != before
+	return after, after != sent
 }
 
 func (c *copilotIdentityCache) resolveVersions(ctx context.Context, force bool) copilotVersions {
@@ -191,10 +209,8 @@ func (c *copilotIdentityCache) resolveVersions(ctx context.Context, force bool) 
 				continue
 			}
 		}
-		c.pending = make(chan struct{})
-		if force {
-			c.lastForceRefresh = now
-		}
+		pending := make(chan struct{})
+		c.pending = pending
 		fetch := c.fetch
 		c.mu.Unlock()
 
@@ -203,37 +219,61 @@ func (c *copilotIdentityCache) resolveVersions(ctx context.Context, force bool) 
 				return fetchLatestCopilotVersions(ctx, copilotMetadataClient, copilotVSCodeLatestURL, copilotMarketplaceQueryURL)
 			}
 		}
-		discovered, err := fetch(ctx)
-
-		c.mu.Lock()
-		now = c.clock()
-		updated := false
-		if stableSemver(discovered.vscode) {
-			c.vscodeVersion = discovered.vscode
-			updated = true
-		}
-		if stableSemver(discovered.plugin) {
-			c.pluginVersion = discovered.plugin
-			updated = true
-		}
-		switch {
-		case err == nil && updated:
-			c.expires = now.Add(copilotVersionTTL)
-		case updated:
-			// Partial discovery succeeded; retry sooner to fill the missing side.
-			c.expires = now.Add(copilotVersionRetry)
-		case ctx.Err() == nil:
-			c.expires = now.Add(copilotVersionRetry)
-		}
-		out := copilotVersions{
-			vscode: cmp.Or(c.vscodeVersion, copilotFallbackVSCodeVersion),
-			plugin: cmp.Or(c.pluginVersion, copilotFallbackPluginVersion),
-		}
-		close(c.pending)
-		c.pending = nil
-		c.mu.Unlock()
-		return out
+		return c.runFetch(ctx, pending, force, fetch)
 	}
+}
+
+func (c *copilotIdentityCache) runFetch(
+	ctx context.Context,
+	pending chan struct{},
+	force bool,
+	fetch func(context.Context) (copilotVersions, error),
+) (out copilotVersions) {
+	var (
+		discovered copilotVersions
+		err        error
+		completed  bool
+	)
+	defer func() {
+		c.mu.Lock()
+		if completed {
+			now := c.clock()
+			if force && ctx.Err() == nil {
+				c.lastForceRefresh = now
+			}
+			updated := false
+			if stableSemver(discovered.vscode) {
+				c.vscodeVersion = discovered.vscode
+				updated = true
+			}
+			if stableSemver(discovered.plugin) {
+				c.pluginVersion = discovered.plugin
+				updated = true
+			}
+			switch {
+			case err == nil && updated:
+				c.expires = now.Add(copilotVersionTTL)
+			case updated:
+				// Partial discovery succeeded; retry sooner to fill the missing side.
+				c.expires = now.Add(copilotVersionRetry)
+			case ctx.Err() == nil:
+				c.expires = now.Add(copilotVersionRetry)
+			}
+			out = copilotVersions{
+				vscode: cmp.Or(c.vscodeVersion, copilotFallbackVSCodeVersion),
+				plugin: cmp.Or(c.pluginVersion, copilotFallbackPluginVersion),
+			}
+		}
+		if c.pending == pending {
+			close(pending)
+			c.pending = nil
+		}
+		c.mu.Unlock()
+	}()
+
+	discovered, err = fetch(ctx)
+	completed = true
+	return out
 }
 
 // apiVersionOverride returns an explicit SAN_COPILOT_API_VERSION override when
@@ -391,7 +431,28 @@ func fetchVSCodeVersion(ctx context.Context, client *http.Client, url string) (s
 	return version, nil
 }
 
-const copilotMarketplacePayload = `{"filters":[{"criteria":[{"filterType":7,"value":"GitHub.copilot-chat"},{"filterType":8,"value":"Microsoft.VisualStudio.Code"}],"pageNumber":1,"pageSize":1}],"assetTypes":[],"flags":1}`
+// IncludeVersions (0x1) | IncludeVersionProperties (0x10) = 17 so Marketplace
+// returns Microsoft.VisualStudio.Code.PreRelease on each version; VS Code
+// Marketplace pre-releases use pure numeric semvers rather than -pre suffixes.
+const copilotMarketplacePayload = `{"filters":[{"criteria":[{"filterType":7,"value":"GitHub.copilot-chat"},{"filterType":8,"value":"Microsoft.VisualStudio.Code"}],"pageNumber":1,"pageSize":1}],"assetTypes":[],"flags":17}`
+
+type marketplaceVersion struct {
+	Version    string `json:"version"`
+	Properties []struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	} `json:"properties"`
+}
+
+func (v marketplaceVersion) isPreRelease() bool {
+	for _, prop := range v.Properties {
+		if strings.EqualFold(prop.Key, copilotMarketplacePreRelKey) &&
+			strings.EqualFold(strings.TrimSpace(prop.Value), "true") {
+			return true
+		}
+	}
+	return false
+}
 
 func fetchCopilotChatVersion(ctx context.Context, client *http.Client, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(copilotMarketplacePayload))
@@ -408,36 +469,111 @@ func fetchCopilotChatVersion(ctx context.Context, client *http.Client, url strin
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("copilot-chat version: http %d", res.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, copilotVersionMaxBytes+1))
+	limited := &io.LimitedReader{R: res.Body, N: copilotMarketplaceMaxBytes + 1}
+	version, err := decodeStableMarketplaceVersion(limited)
+	if err != nil {
+		if limited.N == 0 {
+			return "", fmt.Errorf("copilot-chat version: response exceeds %d bytes", copilotMarketplaceMaxBytes)
+		}
+		return "", err
+	}
+	return version, nil
+}
+
+// decodeStableMarketplaceVersion streams the Marketplace query response and
+// stops as soon as the first non-prerelease stable version is found, avoiding
+// reading hundreds of historical versions with full property lists.
+func decodeStableMarketplaceVersion(r io.Reader) (string, error) {
+	dec := json.NewDecoder(r)
+	version, found, err := decodeJSONObjectField(dec, "results", func(dec *json.Decoder) (string, bool, error) {
+		return decodeJSONArray(dec, func(dec *json.Decoder) (string, bool, error) {
+			return decodeJSONObjectField(dec, "extensions", func(dec *json.Decoder) (string, bool, error) {
+				return decodeJSONArray(dec, func(dec *json.Decoder) (string, bool, error) {
+					return decodeJSONObjectField(dec, "versions", func(dec *json.Decoder) (string, bool, error) {
+						return decodeJSONArray(dec, func(dec *json.Decoder) (string, bool, error) {
+							var ver marketplaceVersion
+							if err := dec.Decode(&ver); err != nil {
+								return "", false, fmt.Errorf("copilot-chat version: invalid json")
+							}
+							if ver.isPreRelease() {
+								return "", false, nil
+							}
+							if v := strings.TrimSpace(ver.Version); stableSemver(v) {
+								return v, true, nil
+							}
+							return "", false, nil
+						})
+					})
+				})
+			})
+		})
+	})
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > copilotVersionMaxBytes {
-		return "", fmt.Errorf("copilot-chat version: response exceeds %d bytes", copilotVersionMaxBytes)
+	if !found {
+		return "", fmt.Errorf("copilot-chat version: no stable version found")
 	}
-	var payload struct {
-		Results []struct {
-			Extensions []struct {
-				Versions []struct {
-					Version string `json:"version"`
-				} `json:"versions"`
-			} `json:"extensions"`
-		} `json:"results"`
+	return version, nil
+}
+
+func decodeJSONObjectField(dec *json.Decoder, field string, handle func(*json.Decoder) (string, bool, error)) (string, bool, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", fmt.Errorf("copilot-chat version: invalid json")
+	if tok == nil {
+		return "", false, nil
 	}
-	for _, result := range payload.Results {
-		for _, ext := range result.Extensions {
-			for _, ver := range ext.Versions {
-				v := strings.TrimSpace(ver.Version)
-				if stableSemver(v) {
-					return v, nil
-				}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", false, fmt.Errorf("copilot-chat version: invalid json")
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return "", false, fmt.Errorf("copilot-chat version: invalid json")
+		}
+		if key != field {
+			var discard json.RawMessage
+			if err := dec.Decode(&discard); err != nil {
+				return "", false, fmt.Errorf("copilot-chat version: invalid json")
 			}
+			continue
+		}
+		if version, found, err := handle(dec); err != nil || found {
+			return version, found, err
 		}
 	}
-	return "", fmt.Errorf("copilot-chat version: no stable version found")
+	if _, err := dec.Token(); err != nil {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
+	}
+	return "", false, nil
+}
+
+func decodeJSONArray(dec *json.Decoder, handle func(*json.Decoder) (string, bool, error)) (string, bool, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
+	}
+	if tok == nil {
+		return "", false, nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
+	}
+	for dec.More() {
+		if version, found, err := handle(dec); err != nil || found {
+			return version, found, err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", false, fmt.Errorf("copilot-chat version: invalid json")
+	}
+	return "", false, nil
 }
 
 // stableSemver validates a three-part numeric semver ("major.minor.patch") with
@@ -518,7 +654,7 @@ func (t *copilotTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 	// Step 1: refresh public VS Code / Copilot Chat versions once in case our
 	// cached or fallback client version fell behind.
-	if refreshed, changed := t.identity.forceRefresh(req.Context()); changed && req.Context().Err() == nil {
+	if refreshed, changed := t.identity.forceRefresh(req.Context(), id); changed && req.Context().Err() == nil {
 		id = refreshed
 		nextResp, nextErr := send(id, currentAPI, true)
 		if nextErr != nil {
@@ -786,16 +922,18 @@ func (r *copilotRouteTable) recordModelsJSON(raw []byte) {
 	if json.Unmarshal(raw, &listing) != nil || len(listing.Data) == 0 {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	next := make(map[string]copilotRoute, len(listing.Data))
 	for _, item := range listing.Data {
 		if item.ID == "" || len(item.SupportedEndpoints) == 0 {
 			continue
 		}
 		if api, compat, ok := selectCopilotProtocol(item.SupportedEndpoints); ok {
-			r.routes[strings.ToLower(item.ID)] = copilotRoute{api: api, compat: compat}
+			next[strings.ToLower(item.ID)] = copilotRoute{api: api, compat: compat}
 		}
 	}
+	r.mu.Lock()
+	r.routes = next
+	r.mu.Unlock()
 }
 
 // selectCopilotProtocol maps a Copilot model's advertised supported_endpoints to

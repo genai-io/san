@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,8 +52,18 @@ func TestFetchLatestCopilotVersions(t *testing.T) {
 		if got := r.Header.Get("Accept"); got != copilotMarketplaceAcceptValue {
 			t.Errorf("marketplace Accept = %q", got)
 		}
-		// Pre-release comes first; discovery must skip it and select the first stable semver.
-		_, _ = fmt.Fprint(w, `{"results":[{"extensions":[{"versions":[{"version":"0.45.20261201-pre"},{"version":"0.44.1"}]}]}]}`)
+		reqBody, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(reqBody), `"flags":17`) {
+			t.Errorf("marketplace query = %s, want flags:17 (IncludeVersions|IncludeVersionProperties)", string(reqBody))
+		}
+		// VS Marketplace publishes numeric pre-releases flagged by
+		// Microsoft.VisualStudio.Code.PreRelease=true; discovery must skip
+		// both flagged numeric pre-releases and non-stable semvers.
+		_, _ = fmt.Fprint(w, `{"results":[{"extensions":[{"versions":[`+
+			`{"version":"0.45.2026120101","properties":[{"key":"Microsoft.VisualStudio.Code.PreRelease","value":"true"}]},`+
+			`{"version":"0.45.20261201-pre"},`+
+			`{"version":"0.44.1","properties":[{"key":"Microsoft.VisualStudio.Code.Engine","value":"^1.149.0"}]}`+
+			`]}]}]}`)
 	}))
 	defer marketplaceServer.Close()
 
@@ -186,7 +197,9 @@ func TestCopilotIdentityCacheFailureFallsBackAndRetriesAfterCooldown(t *testing.
 
 func TestCopilotEnvOverrides(t *testing.T) {
 	clearCopilotEnv(t)
+	var fetches atomic.Int32
 	cache := newCopilotIdentityCache(func(context.Context) (copilotVersions, error) {
+		fetches.Add(1)
 		return copilotVersions{vscode: "1.149.1", plugin: "0.43.0"}, nil
 	})
 
@@ -195,6 +208,9 @@ func TestCopilotEnvOverrides(t *testing.T) {
 	t.Setenv(copilotEnvAPIVersion, "2026-08-01")
 
 	id := cache.resolve(context.Background())
+	if fetches.Load() != 0 {
+		t.Fatalf("explicit version overrides triggered %d metadata fetches, want 0", fetches.Load())
+	}
 	if id.editorVersion != "vscode/1.160.0" || id.pluginVersion != "copilot-chat/0.50.0" || id.userAgent != "GitHubCopilotChat/0.50.0" {
 		t.Fatalf("bare env overrides = %+v", id)
 	}
@@ -209,12 +225,143 @@ func TestCopilotEnvOverrides(t *testing.T) {
 	t.Setenv(copilotEnvAPIVersion, "none")
 
 	id = cache.resolve(context.Background())
+	if fetches.Load() != 0 {
+		t.Fatalf("explicit version overrides triggered %d metadata fetches, want 0", fetches.Load())
+	}
 	if id.editorVersion != "vscode-insiders/1.161.0" || id.pluginVersion != "copilot-chat/0.51.0" || id.userAgent != "CustomAgent/1.0" {
 		t.Fatalf("explicit env overrides = %+v", id)
 	}
 	plan, pinned = cache.apiVersionPlan()
 	if !pinned || len(plan) != 1 || plan[0] != "" {
 		t.Fatalf("apiVersionPlan(none) = %v (pinned=%v)", plan, pinned)
+	}
+}
+
+func TestCopilotIdentityCacheCancelledForceRefreshDoesNotBurnCooldown(t *testing.T) {
+	clearCopilotEnv(t)
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var fetches atomic.Int32
+	cache := newCopilotIdentityCache(func(ctx context.Context) (copilotVersions, error) {
+		switch fetches.Add(1) {
+		case 1:
+			return copilotVersions{vscode: "1.140.0", plugin: "0.35.0"}, nil
+		case 2:
+			<-ctx.Done()
+			return copilotVersions{}, ctx.Err()
+		default:
+			return copilotVersions{vscode: "1.152.0", plugin: "0.46.0"}, nil
+		}
+	})
+	cache.now = func() time.Time { return now }
+
+	sent := cache.resolve(context.Background())
+	// Run a forceRefresh whose fetch gets cancelled mid-flight (uncancelled at
+	// entry, cancelled inside fetch).
+	ctxMid, cancelMid := context.WithCancel(context.Background())
+	go func() {
+		for fetches.Load() < 2 {
+			time.Sleep(time.Millisecond)
+		}
+		cancelMid()
+	}()
+	if _, changed := cache.forceRefresh(ctxMid, sent); changed {
+		t.Fatal("cancelled forceRefresh unexpectedly reported changed=true")
+	}
+
+	// Immediately afterward (still inside 30s cooldown), a valid forceRefresh must run.
+	refreshed, changed := cache.forceRefresh(context.Background(), sent)
+	if !changed || refreshed.editorVersion != "vscode/1.152.0" || refreshed.pluginVersion != "copilot-chat/0.46.0" {
+		t.Fatalf("post-cancel forceRefresh = (%+v, %v), want updated identity", refreshed, changed)
+	}
+	if fetches.Load() != 3 {
+		t.Fatalf("fetches = %d, want 3", fetches.Load())
+	}
+}
+
+func TestCopilotIdentityCachePanicReleasesPending(t *testing.T) {
+	clearCopilotEnv(t)
+
+	var fetches atomic.Int32
+	cache := newCopilotIdentityCache(func(context.Context) (copilotVersions, error) {
+		if fetches.Add(1) == 1 {
+			panic("boom")
+		}
+		return copilotVersions{vscode: "1.154.0", plugin: "0.48.0"}, nil
+	})
+
+	func() {
+		defer func() { _ = recover() }()
+		_ = cache.resolve(context.Background())
+	}()
+
+	got := cache.resolve(context.Background())
+	if got.editorVersion != "vscode/1.154.0" || got.pluginVersion != "copilot-chat/0.48.0" {
+		t.Fatalf("resolve after panic = %+v, want recovered fetch", got)
+	}
+}
+
+func TestCopilotTransportConcurrent466BothRecoverWithRefreshedIdentity(t *testing.T) {
+	clearCopilotEnv(t)
+
+	var fetches atomic.Int32
+	cache := newCopilotIdentityCache(func(context.Context) (copilotVersions, error) {
+		if fetches.Add(1) == 1 {
+			return copilotVersions{vscode: "1.140.0", plugin: "0.35.0"}, nil
+		}
+		return copilotVersions{vscode: "1.152.0", plugin: "0.46.0"}, nil
+	})
+
+	// Barrier ensures both requests send their initial attempt with the stale v1
+	// identity before either receives 466 and triggers forceRefresh.
+	var staleSeen atomic.Int32
+	bothSentStale := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Editor-Version") != "vscode/1.152.0" {
+			if staleSeen.Add(1) == 2 {
+				close(bothSentStale)
+			}
+			<-bothSentStale
+			w.WriteHeader(copilotStatusUpgradeRequired)
+			_, _ = fmt.Fprint(w, "client not supported: please update your client")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer server.Close()
+
+	tr := newCopilotTransport(server.Client().Transport, cache)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	statuses := make([]int, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/responses", bytes.NewReader([]byte(`{"input":"hi"}`)))
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			resp, err := tr.RoundTrip(req)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			statuses[idx] = resp.StatusCode
+			_ = resp.Body.Close()
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range 2 {
+		if errs[i] != nil || statuses[i] != http.StatusOK {
+			t.Fatalf("caller %d: status=%d err=%v, want 200", i, statuses[i], errs[i])
+		}
+	}
+	if fetches.Load() != 2 {
+		t.Fatalf("fetches = %d, want 2 (1 cold + 1 shared forceRefresh)", fetches.Load())
 	}
 }
 
@@ -510,6 +657,7 @@ func TestSelectCopilotProtocol(t *testing.T) {
 
 func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 	const modelsListing = `{"object":"list","data":[
+		{"id":"claude-fable-5","object":"model","supported_endpoints":["/chat/completions","/v1/messages"]},
 		{"id":"claude-opus-4.7","object":"model","supported_endpoints":["/chat/completions","/v1/messages"]},
 		{"id":"claude-haiku-4.5","object":"model","supported_endpoints":["/v1/messages"]},
 		{"id":"claude-sonnet-4.5","object":"model","supported_endpoints":["/chat/completions"]},
@@ -522,6 +670,7 @@ func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 		mu         sync.Mutex
 		lastPath   string
 		lastHeader http.Header
+		lastBody   string
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/models" {
@@ -529,9 +678,11 @@ func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 			_, _ = fmt.Fprint(w, modelsListing)
 			return
 		}
+		rawBody, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		lastPath = r.URL.Path
 		lastHeader = r.Header.Clone()
+		lastBody = string(rawBody)
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -565,6 +716,7 @@ func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 		wantPath    string
 		wantEfforts bool
 	}{
+		{"claude-fable-5", ai.APIAnthropicMessages, "/v1/messages", true},
 		{"claude-opus-4.7", ai.APIAnthropicMessages, "/v1/messages", true},
 		{"claude-haiku-4.5", ai.APIAnthropicMessages, "/v1/messages", true},
 		{"claude-sonnet-4.5", ai.APIOpenAIChat, "/chat/completions", false},
@@ -582,8 +734,17 @@ func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 			if got := client.Model().API; got != tc.wantAPI {
 				t.Fatalf("Model().API = %s, want %s", got, tc.wantAPI)
 			}
-			if efforts := p.ThinkingEfforts(tc.model); (len(efforts) > 0) != tc.wantEfforts {
+			efforts := p.ThinkingEfforts(tc.model)
+			if (len(efforts) > 0) != tc.wantEfforts {
 				t.Fatalf("ThinkingEfforts(%s) = %v, want non-empty=%v", tc.model, efforts, tc.wantEfforts)
+			}
+			if tc.model == "claude-fable-5" {
+				if slices.Contains(efforts, string(ai.EffortOff)) {
+					t.Fatalf("claude-fable-5 efforts = %v, must not offer off", efforts)
+				}
+				if def := p.DefaultThinkingEffort(tc.model); def == "" || def == string(ai.EffortOff) {
+					t.Fatalf("claude-fable-5 default effort = %q, want non-off", def)
+				}
 			}
 			if tc.model == "claude-opus-4.7" {
 				compat := ai.CompatOf[ai.AnthropicCompat](client.Model())
@@ -609,9 +770,13 @@ func TestCopilotSupportedEndpointsRoutingEndToEnd(t *testing.T) {
 			mu.Lock()
 			gotPath := lastPath
 			gotHeader := lastHeader
+			gotBody := lastBody
 			mu.Unlock()
 			if gotPath != tc.wantPath {
 				t.Fatalf("wire path = %q, want %q", gotPath, tc.wantPath)
+			}
+			if tc.model == "claude-fable-5" && strings.Contains(gotBody, `"disabled"`) {
+				t.Fatalf("claude-fable-5 default request disabled thinking: %s", gotBody)
 			}
 			if tc.wantAPI == ai.APIAnthropicMessages {
 				if gotHeader.Get("Authorization") != "Bearer test-copilot-token" {
@@ -679,3 +844,36 @@ func TestCopilotAnthropicMessagesSurfacesPlainText466EndToEnd(t *testing.T) {
 		t.Fatalf("error = %q, want anthropic-messages driver", err.Error())
 	}
 }
+
+func TestCopilotRouteTableReplacesStaleRoutesOnRefresh(t *testing.T) {
+	table := newCopilotRouteTable()
+	table.recordModelsJSON([]byte(`{"data":[{"id":"claude-opus-4.7","supported_endpoints":["/v1/messages"]},{"id":"old-model","supported_endpoints":["/responses"]}]}`))
+	table.recordModelsJSON([]byte(`{"data":[{"id":"claude-opus-4.7","supported_endpoints":["/chat/completions"]}]}`))
+
+	if got := table.apply(ai.Model{ID: "claude-opus-4.7", API: ai.APIAnthropicMessages}); got.API != ai.APIOpenAIChat {
+		t.Fatalf("claude-opus-4.7 API = %s, want openai-chat-completions", got.API)
+	}
+	if got := table.apply(ai.Model{ID: "old-model", API: ai.APIOpenAIChat}); got.API != ai.APIOpenAIChat {
+		t.Fatalf("removed model retained stale route: %s", got.API)
+	}
+}
+
+func TestDecodeStableMarketplaceVersionStopsEarly(t *testing.T) {
+	// Stream has a stable version followed by an enormous trailing tail;
+	// streaming decode returns the stable version without reading the tail.
+	prefix := `{"results":[{"extensions":[{"versions":[` +
+		`{"version":"0.45.2026121401","properties":[{"key":"Microsoft.VisualStudio.Code.PreRelease","value":"true"}]},` +
+		`{"version":"0.44.2","properties":[{"key":"Microsoft.VisualStudio.Code.PreRelease","value":"false"}]},`
+	trailingErr := io.MultiReader(strings.NewReader(prefix), errReader{err: errors.New("should not read past stable version")})
+	got, err := decodeStableMarketplaceVersion(trailingErr)
+	if err != nil {
+		t.Fatalf("decodeStableMarketplaceVersion: %v", err)
+	}
+	if got != "0.44.2" {
+		t.Fatalf("version = %q, want 0.44.2", got)
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
