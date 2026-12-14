@@ -197,7 +197,7 @@ func (s *Store) Open(ctx context.Context, id string) (*Session, error) {
 		return nil, err
 	}
 	if s.isMemory() {
-		proj, err := s.memory.openWriter(id)
+		proj, err := s.memory.open(id)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +243,7 @@ func (s *Store) Fork(ctx context.Context, id string, opts ForkOptions) (*Session
 		opts.ID = NewSessionID()
 	}
 	if s.isMemory() {
-		return s.forkMemorySession(ctx, id, opts)
+		return s.forkMemory(ctx, id, opts)
 	}
 	var writer *eventSession
 	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
@@ -255,71 +255,6 @@ func (s *Store) Fork(ctx context.Context, id string, opts ForkOptions) (*Session
 		return nil, err
 	}
 	return &Session{store: s, writer: writer}, nil
-}
-
-func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOptions) (*Session, error) {
-	if err := ValidateStorageID(opts.ID); err != nil {
-		return nil, err
-	}
-	proj, err := s.memory.read(srcID)
-	if err != nil {
-		return nil, err
-	}
-	srcAttrs, err := s.memory.attrs(srcID)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now()
-	prefix, _, remap, err := buildForkEvents(proj, srcID, opts.Seq, opts.FullTree, now)
-	if err != nil {
-		return nil, err
-	}
-	forkProj, err := ReplayEventBatches(opts.ID, [][]Event{prefix[:1]})
-	if err != nil {
-		return nil, err
-	}
-	if len(prefix) > 1 {
-		forkProj, err = ApplyEventBatch(forkProj, opts.ID, prefix[1:])
-		if err != nil {
-			return nil, err
-		}
-	}
-	if update, ok := forkDetachEvent(forkProj, uint64(len(prefix))+1, now); ok {
-		forkProj, err = ApplyEventBatch(forkProj, opts.ID, []Event{update})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := s.memory.create(opts.ID, forkProj); err != nil {
-		return nil, err
-	}
-	// Copy referenced blobs and remapped labels.
-	for _, e := range prefix {
-		if in, ok := e.Payload.(*InferenceStartPayload); ok && in.Input.Standalone != "" {
-			data, err := s.memory.getBlob(srcID, in.Input.Standalone)
-			if err != nil {
-				s.memory.discard(opts.ID)
-				return nil, fmt.Errorf("fork needs request %s: %w", in.Input.Standalone, err)
-			}
-			if _, err := s.memory.putBlob(opts.ID, data); err != nil {
-				s.memory.discard(opts.ID)
-				return nil, err
-			}
-		}
-	}
-	if labels := remapLabels(srcAttrs.Labels, remap); len(labels) > 0 {
-		patch := AttrsPatch{Labels: map[uint64]PatchField[string]{}}
-		for seq, lbl := range labels {
-			patch.Labels[seq] = SetField(lbl)
-		}
-		if err := s.memory.setAttrs(opts.ID, patch); err != nil {
-			s.memory.discard(opts.ID)
-			return nil, err
-		}
-	}
-	st := newEventState()
-	st.projection = forkProj
-	return &Session{store: s, writer: &eventSession{id: opts.ID, memory: s.memory, state: st}}, nil
 }
 
 // Get reads a live session's generated overview without taking its writer.
@@ -343,7 +278,7 @@ func (s *Store) List(ctx context.Context, query ListQuery) (ListPage, error) {
 		return ListPage{}, err
 	}
 	if s.isMemory() {
-		return s.listMemoryOverviews(ctx, query)
+		return s.listMemory(ctx, query)
 	}
 	return s.listOverviews(ctx, query)
 }

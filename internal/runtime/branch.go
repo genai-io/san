@@ -65,7 +65,7 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 		from = tree.Head()
 	}
 	abandoned := tree.Abandoned(from, r.Target)
-	msgs, prevRead, prevMod := abandonedBranchMessages(abandoned)
+	msgs, prevRead, prevMod := branchMessages(abandoned)
 	comp := r.Completion
 	if comp == nil {
 		comp = r.Owner.Completion(session.PurposeBranchSummary)
@@ -129,7 +129,7 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 	}, nil
 }
 
-func abandonedBranchMessages(events []session.Event) (msgs []core.Message, prevRead, prevMod []string) {
+func branchMessages(events []session.Event) (msgs []core.Message, prevRead, prevMod []string) {
 	// Pass 1: honor latest context.edit, deduplicate queued+consumed inputs,
 	// and find the latest compaction boundary within the abandoned span.
 	edits := map[string]session.ContextEditPayload{}

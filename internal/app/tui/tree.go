@@ -383,7 +383,7 @@ func flattenTree(tree session.Tree) []treeRow {
 		for _, c := range n.Children {
 			kids = append(kids, compact(c)...)
 		}
-		if keepInTreeView(n, head, len(kids)) {
+		if showInTree(n, head, len(kids)) {
 			return []*viewNode{{node: n, children: kids}}
 		}
 		return kids
@@ -407,7 +407,7 @@ func flattenTree(tree session.Tree) []treeRow {
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview := describeTreeNode(vn.node.Event)
+		kind, preview := describeNode(vn.node.Event)
 		rows = append(rows, treeRow{
 			seq:      vn.node.Seq,
 			prefix:   nodePrefix,
@@ -427,7 +427,7 @@ func flattenTree(tree session.Tree) []treeRow {
 	return rows
 }
 
-func keepInTreeView(n *session.Node, head uint64, visibleKids int) bool {
+func showInTree(n *session.Node, head uint64, visibleKids int) bool {
 	if n.Seq == 1 || n.Seq == head || n.Label != "" || visibleKids > 1 {
 		return true
 	}
@@ -446,7 +446,7 @@ func keepInTreeView(n *session.Node, head uint64, visibleKids int) bool {
 	}
 }
 
-func describeTreeNode(e session.Event) (kind, preview string) {
+func describeNode(e session.Event) (kind, preview string) {
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	}

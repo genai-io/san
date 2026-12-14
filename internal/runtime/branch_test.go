@@ -42,7 +42,7 @@ func TestAbandonedBranchMessagesHonorsContextUpdateAndCumulativeFiles(t *testing
 
 	tree := s.Tree()
 	abandoned := tree.Abandoned(s.Head(), 2)
-	msgs, _, _ := abandonedBranchMessages(abandoned)
+	msgs, _, _ := branchMessages(abandoned)
 	if len(msgs) != 1 || msgs[0].ID != "u2" {
 		t.Fatalf("abandoned messages = %+v, want only u2", msgs)
 	}
@@ -95,7 +95,7 @@ func TestAbandonedBranchMessagesDeduplicatesAcceptedAndCompacted(t *testing.T) {
 
 	tree := s.Tree()
 	abandoned := tree.Abandoned(s.Head(), 2)
-	msgs, prevRead, _ := abandonedBranchMessages(abandoned)
+	msgs, prevRead, _ := branchMessages(abandoned)
 	if len(msgs) != 2 || msgs[0].ID != "sum-1" || msgs[1].ID != "u-q" {
 		t.Fatalf("abandoned messages = %+v, want [sum-1 u-q]", msgs)
 	}

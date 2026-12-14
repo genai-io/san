@@ -58,10 +58,10 @@ func (p *Projection) closeInference(e Event, replaying bool) (*InferenceStartPay
 		delete(p.data.UnfinishedInferences, start.Seq)
 		return start.Payload.(*InferenceStartPayload), nil
 	}
-	if !p.data.SessionUnfinished[start.Seq] {
+	if !p.data.LiveInferences[start.Seq] {
 		return nil, invalidEvent("duplicate terminal result")
 	}
-	delete(p.data.SessionUnfinished, start.Seq)
+	delete(p.data.LiveInferences, start.Seq)
 	delete(p.data.UnfinishedInferences, start.Seq)
 	return start.Payload.(*InferenceStartPayload), nil
 }
@@ -83,7 +83,7 @@ func (p *Projection) apply(e *Event) error {
 		if e.Parent != 0 {
 			return invalidEvent("session.create cannot have a parent")
 		}
-		if err := p.applyBranchPayload(*e, false); err != nil {
+		if err := p.applyPayload(*e, false); err != nil {
 			return err
 		}
 		p.data.Head = 1
@@ -101,7 +101,7 @@ func (p *Projection) apply(e *Event) error {
 			return invalidEvent("branch.switch cannot carry a source")
 		}
 		v := e.Payload.(*BranchSwitchPayload)
-		if v.Head == 0 || v.Head >= e.Seq || !p.isTreeEvent(v.Head) {
+		if v.Head == 0 || v.Head >= e.Seq || !p.isTreeNode(v.Head) {
 			return invalidEvent("branch.switch head %d must name an earlier tree node", v.Head)
 		}
 		return p.rebuildBranch(v.Head)
@@ -109,7 +109,7 @@ func (p *Projection) apply(e *Event) error {
 
 	// Detached inference.finish: closes an inference started on another branch
 	// without disturbing the active branch's head or messages.
-	if e.Type == EventInferenceFinish && e.Parent == 0 && e.Source != nil && e.Source.Session == "" && p.data.SessionUnfinished[e.Source.Seq] && !p.data.UnfinishedInferences[e.Source.Seq] {
+	if e.Type == EventInferenceFinish && e.Parent == 0 && e.Source != nil && e.Source.Session == "" && p.data.LiveInferences[e.Source.Seq] && !p.data.UnfinishedInferences[e.Source.Seq] {
 		return p.applyInferenceFinish(*e, e.Payload.(*InferenceFinishPayload), false)
 	}
 
@@ -118,7 +118,7 @@ func (p *Projection) apply(e *Event) error {
 	if e.Parent == 0 {
 		e.Parent = p.data.Head
 	}
-	if e.Parent == 0 || e.Parent >= e.Seq || !p.isTreeEvent(e.Parent) {
+	if e.Parent == 0 || e.Parent >= e.Seq || !p.isTreeNode(e.Parent) {
 		return invalidEvent("parent %d must name an earlier tree node", e.Parent)
 	}
 	if e.Parent != p.data.Head {
@@ -126,7 +126,7 @@ func (p *Projection) apply(e *Event) error {
 			return err
 		}
 	}
-	if err := p.applyBranchPayload(*e, false); err != nil {
+	if err := p.applyPayload(*e, false); err != nil {
 		return err
 	}
 	p.data.Head = e.Seq
@@ -152,7 +152,7 @@ func (p *Projection) applyInferenceFinish(e Event, v *InferenceFinishPayload, re
 	return nil
 }
 
-func (p *Projection) applyBranchPayload(e Event, replaying bool) error {
+func (p *Projection) applyPayload(e Event, replaying bool) error {
 	var srcType EventType
 	var srcLocal bool
 	if !replaying {
@@ -204,7 +204,7 @@ func (p *Projection) applyBranchPayload(e Event, replaying bool) error {
 		return validateEventState(p.data.State)
 	case *BranchSummarizePayload:
 		if !replaying {
-			if v.From == 0 || v.From >= e.Seq || !p.isTreeEvent(v.From) {
+			if v.From == 0 || v.From >= e.Seq || !p.isTreeNode(v.From) {
 				return invalidEvent("branch.summarize from %d must name an earlier tree node", v.From)
 			}
 			if e.Source != nil {
@@ -333,7 +333,7 @@ func (p *Projection) applyBranchPayload(e Event, replaying bool) error {
 			if err := p.validateInferenceStart(*v); err != nil {
 				return err
 			}
-			p.data.SessionUnfinished[e.Seq] = true
+			p.data.LiveInferences[e.Seq] = true
 		}
 		p.data.UnfinishedInferences[e.Seq] = true
 	case *InferenceFinishPayload:

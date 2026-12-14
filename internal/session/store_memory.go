@@ -18,7 +18,7 @@ type memoryStore struct {
 	mu       sync.Mutex
 	sessions map[string]*memoryRecord
 	trashed  map[string]*memoryRecord
-	open     map[string]bool
+	writers  map[string]bool
 }
 
 type memoryRecord struct {
@@ -32,7 +32,7 @@ func newMemoryStore() *memoryStore {
 	return &memoryStore{
 		sessions: map[string]*memoryRecord{},
 		trashed:  map[string]*memoryRecord{},
-		open:     map[string]bool{},
+		writers:  map[string]bool{},
 	}
 }
 
@@ -68,34 +68,34 @@ func (m *memoryStore) create(id string, p *Projection) error {
 		projection: p,
 		blobs:      map[string][]byte{},
 	}
-	m.open[id] = true
+	m.writers[id] = true
 	return nil
 }
 
-func (m *memoryStore) openWriter(id string) (*Projection, error) {
+func (m *memoryStore) open(id string) (*Projection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.sessions[id]
 	if !ok {
 		return nil, os.ErrNotExist
 	}
-	if m.open[id] {
+	if m.writers[id] {
 		return nil, sdksession.ErrBusy
 	}
-	m.open[id] = true
+	m.writers[id] = true
 	return rec.projection, nil
 }
 
 func (m *memoryStore) release(id string) {
 	m.mu.Lock()
-	delete(m.open, id)
+	delete(m.writers, id)
 	m.mu.Unlock()
 }
 
 func (m *memoryStore) discard(id string) {
 	m.mu.Lock()
 	delete(m.sessions, id)
-	delete(m.open, id)
+	delete(m.writers, id)
 	m.mu.Unlock()
 }
 
@@ -191,7 +191,7 @@ func (m *memoryStore) trash(id string, now time.Time) error {
 	if !ok {
 		return os.ErrNotExist
 	}
-	if m.open[id] {
+	if m.writers[id] {
 		return sdksession.ErrBusy
 	}
 	if rec.attrs.Pinned {
@@ -222,7 +222,71 @@ func (m *memoryStore) restore(id string) error {
 	return nil
 }
 
-func (s *Store) listMemoryOverviews(ctx context.Context, q ListQuery) (ListPage, error) {
+func (s *Store) forkMemory(_ context.Context, srcID string, opts ForkOptions) (*Session, error) {
+	if err := ValidateStorageID(opts.ID); err != nil {
+		return nil, err
+	}
+	proj, err := s.memory.read(srcID)
+	if err != nil {
+		return nil, err
+	}
+	srcAttrs, err := s.memory.attrs(srcID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	prefix, _, remap, err := buildForkEvents(proj, srcID, opts.Seq, opts.FullTree, now)
+	if err != nil {
+		return nil, err
+	}
+	forkProj, err := ReplayEventBatches(opts.ID, [][]Event{prefix[:1]})
+	if err != nil {
+		return nil, err
+	}
+	if len(prefix) > 1 {
+		forkProj, err = ApplyEventBatch(forkProj, opts.ID, prefix[1:])
+		if err != nil {
+			return nil, err
+		}
+	}
+	if update, ok := forkDetachEvent(forkProj, uint64(len(prefix))+1, now); ok {
+		forkProj, err = ApplyEventBatch(forkProj, opts.ID, []Event{update})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := s.memory.create(opts.ID, forkProj); err != nil {
+		return nil, err
+	}
+	for _, e := range prefix {
+		if in, ok := e.Payload.(*InferenceStartPayload); ok && in.Input.Standalone != "" {
+			data, err := s.memory.getBlob(srcID, in.Input.Standalone)
+			if err != nil {
+				s.memory.discard(opts.ID)
+				return nil, fmt.Errorf("fork needs request %s: %w", in.Input.Standalone, err)
+			}
+			if _, err := s.memory.putBlob(opts.ID, data); err != nil {
+				s.memory.discard(opts.ID)
+				return nil, err
+			}
+		}
+	}
+	if labels := remapLabels(srcAttrs.Labels, remap); len(labels) > 0 {
+		patch := AttrsPatch{Labels: map[uint64]PatchField[string]{}}
+		for seq, lbl := range labels {
+			patch.Labels[seq] = SetField(lbl)
+		}
+		if err := s.memory.setAttrs(opts.ID, patch); err != nil {
+			s.memory.discard(opts.ID)
+			return nil, err
+		}
+	}
+	st := newEventState()
+	st.projection = forkProj
+	return &Session{store: s, writer: &eventSession{id: opts.ID, memory: s.memory, state: st}}, nil
+}
+
+func (s *Store) listMemory(ctx context.Context, q ListQuery) (ListPage, error) {
 	if err := ctx.Err(); err != nil {
 		return ListPage{}, err
 	}

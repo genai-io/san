@@ -145,7 +145,7 @@ func (i *Inference) Finish(ctx context.Context, response *ai.Response, callErr e
 		callErr = response.Err
 	}
 	return i.owner.write(ctx, func(p *Projection) ([]Event, error) {
-		if !p.data.SessionUnfinished[i.ref.Seq] {
+		if !p.data.LiveInferences[i.ref.Seq] {
 			return nil, fmt.Errorf("inference is not unfinished")
 		}
 		duration := time.Since(i.started).Milliseconds()

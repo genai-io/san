@@ -39,7 +39,7 @@ func TrackedFiles(msgs []Message, prevRead, prevModified []string) (read, modifi
 		}
 	}
 	for _, m := range msgs {
-		extractFileOps(m, readSet, modSet)
+		collectMessageFiles(m, readSet, modSet)
 	}
 	for f := range modSet {
 		delete(readSet, f)
@@ -90,7 +90,7 @@ func PrepareBranchSummary(msgs []Message, prevRead, prevModified []string, token
 	}
 }
 
-func extractFileOps(m Message, readSet, modSet map[string]bool) {
+func collectMessageFiles(m Message, readSet, modSet map[string]bool) {
 	if m.Role != ai.RoleAssistant {
 		return
 	}

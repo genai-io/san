@@ -165,7 +165,7 @@ func TestBranchSummarizeAndContextEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := s.Snapshot()
-	if !snap.ContextOmitted("u3") {
+	if !snap.IsOmitted("u3") {
 		t.Fatal("u3 should be marked omitted")
 	}
 	if active := snap.ActiveMessages(); len(active) != 2 || active[1].ID != "bsum-1" {

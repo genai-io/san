@@ -37,7 +37,7 @@ func (s *Session) ProjectAt(seq uint64) (Projection, error) {
 // the selected branch even before another turn is sent.
 func (s *Session) SwitchBranch(ctx context.Context, head uint64) error {
 	return s.write(ctx, func(p *Projection) ([]Event, error) {
-		if head == 0 || !p.isTreeEvent(head) {
+		if head == 0 || !p.isTreeNode(head) {
 			return nil, fmt.Errorf("branch head %d is not a tree node", head)
 		}
 		if head == p.Head() {
@@ -55,10 +55,10 @@ func (s *Session) SwitchBranch(ctx context.Context, head uint64) error {
 // active context and advances Head to the new summary node.
 func (s *Session) SummarizeBranch(ctx context.Context, target, from uint64, summary ai.Message, src *EventRef, details *CompactDetails) error {
 	return s.write(ctx, func(p *Projection) ([]Event, error) {
-		if target == 0 || !p.isTreeEvent(target) {
+		if target == 0 || !p.isTreeNode(target) {
 			return nil, fmt.Errorf("branch target %d is not a tree node", target)
 		}
-		if from == 0 || !p.isTreeEvent(from) {
+		if from == 0 || !p.isTreeNode(from) {
 			return nil, fmt.Errorf("branch from %d is not a tree node", from)
 		}
 		return []Event{{

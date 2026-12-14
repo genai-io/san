@@ -150,7 +150,7 @@ func buildForkEvents(proj *Projection, srcID string, atSeq uint64, fullTree bool
 	if target < 1 || target > uint64(len(all)) {
 		return nil, 0, nil, fmt.Errorf("fork point %d is outside the %d committed events", target, len(all))
 	}
-	if !proj.isTreeEvent(target) {
+	if !proj.isTreeNode(target) {
 		return nil, 0, nil, fmt.Errorf("fork point %d is not a tree node", target)
 	}
 	tree := proj.Tree()

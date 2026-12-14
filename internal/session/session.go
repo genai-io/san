@@ -173,7 +173,7 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 	if err = json.Unmarshal(raw, &events); err != nil {
 		return err
 	}
-	if err := s.verifyIncoming(ctx, events); err != nil {
+	if err := s.validateIncoming(ctx, events); err != nil {
 		return err
 	}
 	prepared, err := s.writer.prepareEventBatch(blobDigest(raw), events)
@@ -240,10 +240,10 @@ func (s *Session) requests() blobStore {
 	return blobStore{dir: filepath.Join(s.store.sessionDir(s.ID()), "blobs")}
 }
 
-// verifyIncoming checks write-time preconditions before committing:
+// validateIncoming checks write-time preconditions before committing:
 // standalone request blobs must already exist, and foreign provenance links
 // must resolve to a committed event in another session of this store.
-func (s *Session) verifyIncoming(ctx context.Context, events []Event) error {
+func (s *Session) validateIncoming(ctx context.Context, events []Event) error {
 	readRequest := s.store.requestReader(s.ID())
 	foreign := map[string]*Projection{}
 	for _, e := range events {

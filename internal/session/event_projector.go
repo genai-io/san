@@ -24,8 +24,8 @@ type projectionData struct {
 	BranchSeqs []uint64
 	BranchSet  map[uint64]bool
 	// Session-wide accounting & inference liveness across all branches.
-	SessionUnfinished map[uint64]bool
-	TotalUsage        ai.Usage
+	LiveInferences map[uint64]bool
+	TotalUsage     ai.Usage
 
 	// Branch-scoped state projected strictly along 1 -> ... -> Head.
 	Identity             SessionCreatePayload
@@ -133,9 +133,9 @@ func (p *Projection) BranchEvents() []Event {
 	return out
 }
 
-// ContextOmitted reports whether messageID is omitted from model context on
+// IsOmitted reports whether messageID is omitted from model context on
 // the active branch by a context.edit event.
-func (p *Projection) ContextOmitted(messageID string) bool {
+func (p *Projection) IsOmitted(messageID string) bool {
 	upd, ok := p.data.ContextEdits[messageID]
 	return ok && upd.Content.Value == nil
 }
@@ -309,7 +309,7 @@ func (p *Projection) event(seq uint64) *Event {
 func (p *Projection) onBranch(seq uint64) bool {
 	return p.data.BranchSet[seq]
 }
-func (p *Projection) isTreeEvent(seq uint64) bool {
+func (p *Projection) isTreeNode(seq uint64) bool {
 	e := p.event(seq)
 	if e == nil {
 		return false
@@ -357,7 +357,7 @@ func ApplyEventBatch(base *Projection, sessionID string, events []Event) (*Proje
 		p.data.Events = slices.Clone(base.data.Events)
 		p.data.BranchSeqs = slices.Clone(base.data.BranchSeqs)
 		p.data.BranchSet = maps.Clone(base.data.BranchSet)
-		p.data.SessionUnfinished = maps.Clone(base.data.SessionUnfinished)
+		p.data.LiveInferences = maps.Clone(base.data.LiveInferences)
 		p.data.Messages = slices.Clone(base.data.Messages)
 		p.data.ActiveIDs = slices.Clone(base.data.ActiveIDs)
 		p.data.MessageSeq = maps.Clone(base.data.MessageSeq)
@@ -387,12 +387,12 @@ func applyDecodedEventBatch(p *Projection, sessionID string, events []Event) (*P
 	return applyEventBatch(p, sessionID, events, true)
 }
 
-func newEmptyProjection(sessionID string) *Projection {
+func newProjection(sessionID string) *Projection {
 	return &Projection{
 		data: projectionData{
 			SessionID:            sessionID,
 			BranchSet:            map[uint64]bool{},
-			SessionUnfinished:    map[uint64]bool{},
+			LiveInferences:       map[uint64]bool{},
 			MessageSeq:           map[string]uint64{},
 			Accepted:             map[string]uint64{},
 			ContextEdits:         map[string]ContextEditPayload{},
@@ -429,7 +429,7 @@ func (p *Projection) resetBranchState() {
 // rebuildBranch re-projects strictly the ancestor chain 1 -> ... -> head.
 // Only called on branch switches or ProjectAt; sequential appends stay O(batch).
 func (p *Projection) rebuildBranch(head uint64) error {
-	if !p.isTreeEvent(head) {
+	if !p.isTreeNode(head) {
 		return invalidEvent("branch target %d is not a tree node", head)
 	}
 	var chain []uint64
@@ -451,7 +451,7 @@ func (p *Projection) rebuildBranch(head uint64) error {
 	p.resetBranchState()
 	for _, seq := range chain {
 		e := p.data.Events[seq-1]
-		if err := p.applyBranchPayload(e, true); err != nil {
+		if err := p.applyPayload(e, true); err != nil {
 			return err
 		}
 		p.data.Head = e.Seq
@@ -461,7 +461,7 @@ func (p *Projection) rebuildBranch(head uint64) error {
 	// Intersect branch unfinished inferences with session-wide liveness so
 	// detached finishes written while on another branch remain reflected.
 	for seq := range p.data.UnfinishedInferences {
-		if !p.data.SessionUnfinished[seq] {
+		if !p.data.LiveInferences[seq] {
 			delete(p.data.UnfinishedInferences, seq)
 		}
 	}
@@ -477,20 +477,20 @@ func (p *Projection) ProjectAt(seq uint64) (Projection, error) {
 	if seq == 0 {
 		seq = p.data.Head
 	}
-	if !p.isTreeEvent(seq) {
+	if !p.isTreeNode(seq) {
 		return Projection{}, fmt.Errorf("event %d is not a tree node", seq)
 	}
 	// Only events committed up through seq existed at time seq.
-	sub := newEmptyProjection(p.data.SessionID)
+	sub := newProjection(p.data.SessionID)
 	sub.data.Events = p.data.Events[:seq]
 	// Compute inference liveness & usage up to seq.
 	for _, e := range sub.data.Events {
 		switch v := e.Payload.(type) {
 		case *InferenceStartPayload:
-			sub.data.SessionUnfinished[e.Seq] = true
+			sub.data.LiveInferences[e.Seq] = true
 		case *InferenceFinishPayload:
 			if e.Source != nil && e.Source.Session == "" {
-				delete(sub.data.SessionUnfinished, e.Source.Seq)
+				delete(sub.data.LiveInferences, e.Source.Seq)
 			}
 			if v.Usage != nil {
 				sub.data.TotalUsage.Add(*v.Usage)
@@ -505,7 +505,7 @@ func (p *Projection) ProjectAt(seq uint64) (Projection, error) {
 
 func applyEventBatch(p *Projection, sessionID string, events []Event, decoded bool) (*Projection, error) {
 	if p == nil {
-		p = newEmptyProjection(sessionID)
+		p = newProjection(sessionID)
 	}
 	if p.data.SessionID != sessionID {
 		return nil, fmt.Errorf("session mismatch")

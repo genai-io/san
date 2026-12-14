@@ -49,17 +49,16 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 
 // ReadTree returns the immutable session tree (with Attrs.Labels attached)
 // without claiming a writer or repairing files.
-func (s *Store) ReadTree(ctx context.Context, id string) (*Tree, error) {
+func (s *Store) ReadTree(ctx context.Context, id string) (Tree, error) {
 	p, err := s.Read(ctx, id)
 	if err != nil {
-		return nil, err
+		return Tree{}, err
 	}
 	attrs, err := s.Attrs(ctx, id)
 	if err != nil {
-		return nil, err
+		return Tree{}, err
 	}
-	tree := p.Tree(attrs.Labels)
-	return &tree, nil
+	return p.Tree(attrs.Labels), nil
 }
 
 // ContextRequest returns native active context at an inclusive tree node seq.
