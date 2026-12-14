@@ -8,6 +8,7 @@ import (
 	"github.com/genai-io/san/internal/app/ask"
 	"github.com/genai-io/san/internal/app/tui2/overlay"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/tui-go"
 )
@@ -104,4 +105,35 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 		MaxHeight: tui.Percent(55),
 		Margin:    tui.Margin{Top: 1, Bottom: 1},
 	})
+}
+
+func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (*tool.QuestionResponse, error) {
+	if req == nil {
+		return nil, nil
+	}
+	replyCh := make(chan *tool.QuestionResponse, 1)
+	h.engine.Update(func() {
+		modal := overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
+			h.dismissOverlay()
+			select {
+			case replyCh <- resp:
+			default:
+			}
+			h.engine.RequestRender()
+		})
+		h.showOverlay(modal, tui.OverlayOptions{
+			Anchor:    tui.AnchorBottomCenter,
+			Width:     tui.Percent(100),
+			MaxHeight: tui.Percent(55),
+			Margin:    tui.Margin{Top: 1, Bottom: 1},
+		})
+	})
+
+	select {
+	case resp := <-replyCh:
+		return resp, nil
+	case <-ctx.Done():
+		h.engine.Update(func() { h.dismissOverlay() })
+		return &tool.QuestionResponse{RequestID: req.ID, Cancelled: true}, ctx.Err()
+	}
 }

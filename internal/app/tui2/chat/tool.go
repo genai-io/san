@@ -32,25 +32,35 @@ const (
 // resize / theme re-rendering.
 type ToolCall struct {
 	tui.Cache
-	call      core.ToolCall
-	status    ToolStatus
-	startedAt time.Time
-	frame     int
+	call              core.ToolCall
+	status            ToolStatus
+	startedAt         time.Time
+	frame             int
+	bashPreviewLines  int
+	agentPreviewLines int
 
 	progress   *oldchat.ToolProgress
 	resultData *oldchat.ToolResultData
 	expanded   bool
 }
 
-func NewToolCall(id, name, rawInput string) *ToolCall {
+func NewToolCall(id, name, rawInput string, bashPreviewLines, agentPreviewLines int) *ToolCall {
+	if bashPreviewLines <= 0 {
+		bashPreviewLines = 4
+	}
+	if agentPreviewLines <= 0 {
+		agentPreviewLines = 4
+	}
 	return &ToolCall{
 		call: core.ToolCall{
 			ID:    id,
 			Name:  name,
 			Input: rawInput,
 		},
-		status:    ToolRunning,
-		startedAt: time.Now(),
+		status:            ToolRunning,
+		startedAt:         time.Now(),
+		bashPreviewLines:  bashPreviewLines,
+		agentPreviewLines: agentPreviewLines,
 	}
 }
 
@@ -81,7 +91,7 @@ func (t *ToolCall) Tick() {
 	if t.status != ToolRunning {
 		return
 	}
-	t.frame = (t.frame + 1) % len(toolSpinnerFrames)
+	t.frame++
 	t.Invalidate()
 }
 
@@ -123,10 +133,10 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 			ToolCallsExpanded: t.expanded,
 			Width:             cols,
 			Frame:             t.frame,
-			SpinnerView:       th.Fg(th.Focus, toolSpinnerFrames[t.frame]),
+			SpinnerView:       widgets.LiveDot(t.frame),
 			Interactive:       true,
-			BashPreviewLines:  4,
-			AgentPreviewLines: 4,
+			BashPreviewLines:  t.bashPreviewLines,
+			AgentPreviewLines: t.agentPreviewLines,
 		}
 
 		if t.resultData != nil {

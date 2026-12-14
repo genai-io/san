@@ -10,15 +10,19 @@ import (
 type ComposerOptions struct {
 	Placeholder string
 	OnSubmit    func(text string)
+	OnChange    func(text string)
 	OnInterrupt func()
 	OnCycleMode func()
+	Suggestions *Suggestions
 	Completer   widget.Completer
 }
 
-// Composer wraps widget.Editor with San's prompt glyph, Shift+Tab mode cycling,
-// and Esc turn interruption while keeping full IME cursor alignment.
+// Composer wraps widget.Editor with San's prompt glyph, upward slash-command
+// suggestions navigation, Shift+Tab mode cycling, and Esc turn interruption
+// while keeping full IME cursor alignment.
 type Composer struct {
 	editor      *widget.Editor
+	suggestions *Suggestions
 	onInterrupt func()
 	onCycleMode func()
 }
@@ -28,10 +32,12 @@ func NewComposer(opts ComposerOptions) *Composer {
 		Prompt:      userPromptGlyph,
 		Placeholder: opts.Placeholder,
 		OnSubmit:    opts.OnSubmit,
+		OnChange:    opts.OnChange,
 		Completer:   opts.Completer,
 	})
 	return &Composer{
 		editor:      ed,
+		suggestions: opts.Suggestions,
 		onInterrupt: opts.OnInterrupt,
 		onCycleMode: opts.OnCycleMode,
 	}
@@ -50,6 +56,34 @@ func (c *Composer) HandlePaste(e term.PasteEvent) tui.KeyResult {
 }
 
 func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
+	// When slash-command suggestions are visible, Up/Down navigate candidates,
+	// Tab completes, and Esc dismisses them cleanly.
+	if c.suggestions != nil && c.suggestions.Visible() {
+		switch e.Code {
+		case term.KeyUp:
+			c.suggestions.Move(-1)
+			return tui.KeyResult{Handled: true, Render: true}
+		case term.KeyDown:
+			c.suggestions.Move(1)
+			return tui.KeyResult{Handled: true, Render: true}
+		case term.KeyTab:
+			if sel, ok := c.suggestions.Selected(); ok {
+				c.editor.SetText(sel.Name)
+				c.suggestions.Clear()
+				return tui.KeyResult{Handled: true, Render: true}
+			}
+		case term.KeyEscape:
+			c.suggestions.Clear()
+			return tui.KeyResult{Handled: true, Render: true}
+		case term.KeyEnter:
+			if !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt) {
+				if sel, ok := c.suggestions.Selected(); ok {
+					c.suggestions.Clear()
+					c.editor.SetText(sel.Name)
+				}
+			}
+		}
+	}
 	switch e.String() {
 	case "shift+tab":
 		if c.onCycleMode != nil {

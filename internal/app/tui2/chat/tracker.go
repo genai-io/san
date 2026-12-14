@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 
+	"github.com/genai-io/san/internal/app/tui/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -35,7 +36,7 @@ func (t *Tracker) Tick() {
 	if len(t.items) == 0 {
 		return
 	}
-	t.frame = (t.frame + 1) % len(toolSpinnerFrames)
+	t.frame++
 	t.Invalidate()
 }
 
@@ -45,6 +46,7 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
+		syncWidgetsTheme(th)
 		limit := min(len(t.items), 5)
 		out := make([]string, 0, limit+1)
 		for _, it := range t.items[:limit] {
@@ -55,7 +57,7 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 				icon = th.Fg(th.Success, "●")
 				label = th.Fg(th.Dim, it.Label)
 			case it.Running:
-				icon = th.Fg(th.Accent, toolSpinnerFrames[t.frame])
+				icon = widgets.LiveTaskDot(t.frame)
 				label = th.Fg(th.Text, it.Label)
 			default:
 				icon = th.Fg(th.Dim, "○")

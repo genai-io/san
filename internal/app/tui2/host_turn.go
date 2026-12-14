@@ -26,6 +26,7 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
+	h.layout.Suggestions.Clear()
 	h.layout.Composer.AddHistory(text)
 	h.layout.Composer.SetText("")
 
@@ -41,16 +42,28 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
+	// Queue follow-up prompts submitted while a turn is already streaming.
+	if h.streaming {
+		h.pendingQueue = append(h.pendingQueue, text)
+		h.layout.Queue.SetItems(h.pendingQueue)
+		h.engine.RequestRender()
+		return
+	}
+
+	h.dispatchTurn(text)
+}
+
+func (h *Host) dispatchTurn(text string) {
 	// Render the user turn immediately.
 	h.layout.Document.Add(chat.NewUserMessage(text))
 	h.layout.Transcript.ScrollToEnd()
 	h.streaming = true
-	h.layout.SetWaiting(true, "Thinking…")
+	h.layout.Wait.Start("")
 	h.engine.RequestRender()
 
 	if err := h.ensureRuntime(); err != nil {
 		h.streaming = false
-		h.layout.SetWaiting(false, "")
+		h.layout.Wait.Stop()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
 		return
 	}
@@ -62,7 +75,7 @@ func (h *Host) Submit(raw string) {
 		RecallQuery: text,
 	}); err != nil {
 		h.streaming = false
-		h.layout.SetWaiting(false, "")
+		h.layout.Wait.Stop()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
 }
@@ -77,7 +90,7 @@ func (h *Host) Interrupt() {
 		h.activeAssistant.Finish(true)
 	}
 	h.streaming = false
-	h.layout.SetWaiting(false, "")
+	h.layout.Wait.Stop()
 	h.engine.RequestRender()
 }
 
@@ -146,6 +159,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		FileViews:        h.fileViews,
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,
+		AskUser:          h.askUserQuestion,
 	}
 }
 
@@ -217,11 +231,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 	switch e := ev.(type) {
 	case sdkagent.InferenceStart:
 		h.streaming = true
-		label := "Thinking…"
+		label := ""
 		if e.Attempt > 1 {
-			label = fmt.Sprintf("Retrying (attempt %d)…", e.Attempt)
+			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
 		}
-		h.layout.SetWaiting(true, label)
+		h.layout.Wait.Start(label)
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
@@ -241,7 +255,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		if e.Response != nil {
 			h.recordInferenceUsage(e.Response)
 			for _, tc := range e.Response.ToolCalls() {
-				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input))
+				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
 				node.SetExpanded(h.expanded)
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
@@ -294,10 +308,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		})
 
 	case sdkagent.CompactionStart:
-		h.layout.SetWaiting(true, "Compacting context…")
+		h.layout.Wait.Start("Compacting context…")
 
 	case sdkagent.CompactionEnd:
-		h.layout.SetWaiting(false, "")
+		h.layout.Wait.Stop()
 		h.addNotice(chat.NoticeInfo, "Context compacted.")
 
 	case core.Compacted:
@@ -330,7 +344,7 @@ func (h *Host) applyStreamChunk(ev ai.Event) {
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			h.layout.SetWaiting(true, fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
+			h.layout.Wait.SetLabel(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {
@@ -340,7 +354,7 @@ func (h *Host) applyStreamChunk(ev ai.Event) {
 		case ai.BlockThinking:
 			h.activeAssistant.AppendThinking(ev.Block.Text)
 		default:
-			h.layout.SetWaiting(false, "")
+			h.layout.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
 		}
 	}
@@ -364,9 +378,19 @@ func (h *Host) finishStreaming(stopErr error) {
 		h.activeAssistant = nil
 	}
 	h.streaming = false
-	h.layout.SetWaiting(false, "")
+	h.layout.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
 	}
 	h.refreshStatus()
+	if h.showGitBar {
+		h.pollGitBarAsync()
+	}
+	// Drain next queued follow-up prompt when turn completed cleanly.
+	if stopErr == nil && len(h.pendingQueue) > 0 {
+		next := h.pendingQueue[0]
+		h.pendingQueue = h.pendingQueue[1:]
+		h.layout.Queue.SetItems(h.pendingQueue)
+		h.dispatchTurn(next)
+	}
 }

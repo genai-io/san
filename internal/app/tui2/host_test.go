@@ -89,11 +89,20 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 		t.Fatalf("expected Ctrl+O to expand full tool output in place:\n%s", expandedScreen)
 	}
 
-	// 3. Ctrl+E cycles thinking display to expanded across history!
+	// 3. Thinking follows San's default ThinkingDisplayFull (expanded); Ctrl+E cycles Expanded -> Hidden -> Collapsed -> Expanded.
+	if !strings.Contains(expandedScreen, "analyzing repository structure") {
+		t.Fatalf("expected thinking body visible by default under ThinkingDisplayFull:\n%s", expandedScreen)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	if strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "analyzing repository structure") {
+		t.Fatalf("expected Ctrl+E to hide thinking body")
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
 	h.Engine().RenderNow()
 	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "analyzing repository structure") {
-		t.Fatalf("expected Ctrl+E to expand thinking body")
+		t.Fatalf("expected cycling Ctrl+E back to ThinkingExpanded to show thinking body")
 	}
 
 	// 4. Ctrl+P opens Command Palette overlay, Esc dismisses and restores Composer focus.

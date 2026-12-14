@@ -12,12 +12,34 @@ import (
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/tui-go"
-	"github.com/genai-io/tui-go/theme"
 	"github.com/genai-io/tui-go/widget"
 )
 
-var builtinSlashCommands = []string{
-	"/help", "/model", "/resume", "/clear", "/mode", "/theme", "/settings", "/tasks", "/quit",
+var builtinSlashCommands = []chat.CommandSuggestion{
+	{Name: "/model", Description: "Switch provider or model"},
+	{Name: "/resume", Description: "Resume a previous session"},
+	{Name: "/clear", Description: "Start a fresh conversation"},
+	{Name: "/tasks", Description: "Inspect background tasks"},
+	{Name: "/settings", Description: "Open quick command & settings menu"},
+	{Name: "/mode", Description: "Toggle Fullscreen / Inline TUI mode"},
+	{Name: "/theme", Description: "Switch Dark / Light theme"},
+	{Name: "/help", Description: "Show commands and shortcuts"},
+	{Name: "/quit", Description: "Exit San"},
+}
+
+func (h *Host) updateSlashSuggestions(text string) {
+	if !strings.HasPrefix(text, "/") || strings.Contains(text, "\n") || strings.Contains(text, " ") {
+		h.layout.Suggestions.Clear()
+		return
+	}
+	prefix := strings.ToLower(text)
+	var matches []chat.CommandSuggestion
+	for _, cmd := range builtinSlashCommands {
+		if strings.HasPrefix(cmd.Name, prefix) {
+			matches = append(matches, cmd)
+		}
+	}
+	h.layout.Suggestions.SetItems(matches)
 }
 
 func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bool) {
@@ -26,8 +48,8 @@ func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bo
 	}
 	prefix := strings.ToLower(text[:min(col, len(text))])
 	for _, cmd := range builtinSlashCommands {
-		if strings.HasPrefix(cmd, prefix) && cmd != prefix {
-			return widget.Completion{Text: cmd, Offset: len([]rune(prefix))}, true
+		if strings.HasPrefix(cmd.Name, prefix) && cmd.Name != prefix {
+			return widget.Completion{Text: cmd.Name, Offset: len([]rune(prefix))}, true
 		}
 	}
 	return widget.Completion{}, false
@@ -55,12 +77,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.ToggleTUIMode()
 		return true
 	case "/theme":
-		if h.engine.Theme().Appearance == theme.AppearanceDark {
-			h.engine.SetTheme(chat.LightTheme())
-		} else {
-			h.engine.SetTheme(chat.DarkTheme())
-		}
-		h.refreshStatus()
+		h.toggleTheme()
 		return true
 	case "/model", "/models":
 		h.openModelPicker()
@@ -87,32 +104,68 @@ func (h *Host) openModelPicker() {
 	var choices []overlay.ModelChoice
 	for providerKey, models := range byProvider {
 		pid := llm.ProviderID(providerKey)
+		pName := llm.ProviderDisplayName(pid)
 		authMethod := h.store.ConnectionAuthMethod(pid)
 		for _, m := range models {
 			isCur := h.currentModel != nil && h.currentModel.Provider == pid && h.currentModel.ModelID == m.ID
+			ctxWin, _ := h.store.CachedModelLimitsForProvider(pid, authMethod, m.ID)
+			if ctxWin == 0 {
+				ctxWin = m.ContextWindow
+			}
 			choices = append(choices, overlay.ModelChoice{
-				ProviderID: providerKey,
-				AuthMethod: string(authMethod),
-				ModelID:    m.ID,
-				Display:    m.DisplayName,
-				Current:    isCur,
+				ProviderID:    providerKey,
+				ProviderName:  pName,
+				AuthMethod:    string(authMethod),
+				ModelID:       m.ID,
+				Display:       m.DisplayName,
+				Description:   m.Description,
+				ContextWindow: ctxWin,
+				Effort:        h.store.ThinkingEffort(m.ID),
+				Current:       isCur,
 			})
 		}
 	}
 	sort.Slice(choices, func(i, j int) bool {
-		if choices[i].Current != choices[j].Current {
-			return choices[i].Current
-		}
 		if choices[i].ProviderID != choices[j].ProviderID {
 			return choices[i].ProviderID < choices[j].ProviderID
 		}
+		if choices[i].Current != choices[j].Current {
+			return choices[i].Current
+		}
 		return choices[i].ModelID < choices[j].ModelID
 	})
-	if len(choices) == 0 {
-		h.addNotice(chat.NoticeWarning, "No cached models found. Connect a provider first.")
+
+	// Build Providers tab status from llm.GetProvidersWithStatus.
+	var providers []overlay.ProviderStatus
+	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
+		connected := false
+		detail := ""
+		for _, m := range methods {
+			if m.Status == llm.StatusConnected {
+				connected = true
+				detail = string(m.Meta.AuthMethod)
+				break
+			}
+		}
+		providers = append(providers, overlay.ProviderStatus{
+			ID:        string(pid),
+			Name:      llm.ProviderDisplayName(pid),
+			Connected: connected,
+			Detail:    detail,
+		})
+	}
+	sort.Slice(providers, func(i, j int) bool {
+		if providers[i].Connected != providers[j].Connected {
+			return providers[i].Connected
+		}
+		return providers[i].Name < providers[j].Name
+	})
+
+	if len(choices) == 0 && len(providers) == 0 {
+		h.addNotice(chat.NoticeWarning, "No providers available.")
 		return
 	}
-	picker := overlay.NewModelPicker(choices, func(picked overlay.ModelChoice) {
+	picker := overlay.NewModelPicker(choices, providers, func(picked overlay.ModelChoice) {
 		h.dismissOverlay()
 		h.switchModel(picked)
 	}, h.dismissOverlay)
@@ -257,12 +310,7 @@ func (h *Host) openCommandPalette() {
 		case "mode":
 			h.ToggleTUIMode()
 		case "theme":
-			if h.engine.Theme().Appearance == theme.AppearanceDark {
-				h.engine.SetTheme(chat.LightTheme())
-			} else {
-				h.engine.SetTheme(chat.DarkTheme())
-			}
-			h.refreshStatus()
+			h.toggleTheme()
 		case "tools":
 			h.ToggleToolsExpanded()
 		case "thinking":

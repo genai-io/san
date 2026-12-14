@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
+	oldchat "github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
-	"github.com/genai-io/tui-go/widget"
 )
 
 const userPromptGlyph = "❭ "
@@ -48,7 +48,7 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 	})
 }
 
-// ThinkingMode mirrors setting.ThinkingDisplay* values without coupling chat to setting.
+// ThinkingMode mirrors setting.ThinkingDisplay* values.
 type ThinkingMode uint8
 
 const (
@@ -57,26 +57,28 @@ const (
 	ThinkingHidden
 )
 
-// AssistantMessage renders a streaming or settled assistant response: optional
-// thinking block + Markdown body (with Chroma highlighting and block-level cache).
+// AssistantMessage renders a streaming or settled assistant response using
+// San's canonical oldchat.MDRenderer (preserving exact headings, accent inline
+// code without boxes, blockquotes, CJK paragraph wrapping, and tables) inside
+// a persistent tui.Cache component.
 type AssistantMessage struct {
 	tui.Cache
 	thinking         string
 	thinkingStart    time.Time
 	thinkingDuration time.Duration
 	thinkingMode     ThinkingMode
-	markdown         *widget.Markdown
+	text             string
 	streaming        bool
 	interrupted      bool
+
+	md      *oldchat.MDRenderer
+	mdWidth int
 }
 
 func NewAssistantMessage(thinkingMode ThinkingMode) *AssistantMessage {
 	return &AssistantMessage{
 		thinkingMode: thinkingMode,
-		markdown: widget.NewMarkdown(widget.MarkdownOptions{
-			CodeHighlighter: HighlightCode,
-		}),
-		streaming: true,
+		streaming:    true,
 	}
 }
 
@@ -113,12 +115,15 @@ func (a *AssistantMessage) AppendText(delta string) {
 	if !a.thinkingStart.IsZero() && a.thinkingDuration == 0 {
 		a.thinkingDuration = time.Since(a.thinkingStart)
 	}
-	a.markdown.Append(delta)
+	a.text += delta
 	a.Invalidate()
 }
 
 func (a *AssistantMessage) SetText(text string) {
-	a.markdown.SetText(text)
+	if a.text == text {
+		return
+	}
+	a.text = text
 	a.Invalidate()
 }
 
@@ -132,27 +137,31 @@ func (a *AssistantMessage) Finish(interrupted bool) {
 }
 
 func (a *AssistantMessage) Empty() bool {
-	return strings.TrimSpace(a.thinking) == "" && strings.TrimSpace(a.markdown.Text()) == ""
+	return strings.TrimSpace(a.thinking) == "" && strings.TrimSpace(a.text) == ""
 }
 
-func (a *AssistantMessage) Invalidate() {
-	a.Cache.Invalidate()
-	a.markdown.Invalidate()
+func (a *AssistantMessage) mdRenderer(width int) *oldchat.MDRenderer {
+	if a.md == nil || a.mdWidth != width {
+		a.md = oldchat.NewMDRenderer(width)
+		a.mdWidth = width
+	}
+	return a.md
 }
 
 func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
+		syncWidgetsTheme(th)
 		var out []string
 
-		// 1. Optional thinking block aligned on San's 2-column rail (col 0 "✦ ", col 2 text).
+		// 1. Optional thinking block on San's exact 2-column rail (col 0 "✦ ", col 2 text).
 		if strings.TrimSpace(a.thinking) != "" && a.thinkingMode != ThinkingHidden {
 			switch a.thinkingMode {
 			case ThinkingCollapsed:
 				label := "Thought"
 				if a.thinkingDuration >= 100*time.Millisecond {
 					label = fmt.Sprintf("Thought for %.1fs", a.thinkingDuration.Seconds())
-				} else if a.streaming && strings.TrimSpace(a.markdown.Text()) == "" {
+				} else if a.streaming && strings.TrimSpace(a.text) == "" {
 					label = "Thinking…"
 				}
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
@@ -169,14 +178,18 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
-		// 2. Markdown content on San's exact 2-column rail (col 0 "● ", col 2 body).
-		body := strings.TrimSpace(a.markdown.Text())
+		// 2. Markdown content rendered with San's canonical MDRenderer on the 2-column rail.
+		body := strings.TrimSpace(a.text)
 		if body != "" {
 			if len(out) > 0 {
 				out = append(out, "")
 			}
-			innerW := max(1, cols-2)
-			mdLines := a.markdown.Render(ctx, innerW).Rows
+			rawRendered, err := a.mdRenderer(cols).Render(body)
+			if err != nil {
+				rawRendered = body
+			}
+			rendered := strings.TrimRight(rawRendered, "\n")
+			mdLines := strings.Split(rendered, "\n")
 			bullet := th.Fg(th.Text, "● ")
 			for i, l := range mdLines {
 				if i == 0 {

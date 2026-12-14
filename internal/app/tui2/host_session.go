@@ -127,7 +127,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 				h.layout.Document.Add(am)
 			}
 			for _, call := range msg.ToolCalls {
-				tc := chat.NewToolCall(call.ID, call.Name, call.Input)
+				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetExpanded(h.expanded)
 				if res, ok := results[call.ID]; ok {
 					tc.SetResult(res.Content.Text(), res.IsError, msg.ToolDetails)

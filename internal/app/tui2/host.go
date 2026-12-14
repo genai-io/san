@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/genai-io/san/internal/app/ext"
+	"github.com/genai-io/san/internal/app/tui/widgets"
 	"github.com/genai-io/san/internal/app/tui2/chat"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/cron"
@@ -52,16 +53,19 @@ type Options struct {
 // Host is the single-owner interactive TUI host that wires San's runtime,
 // session, permissions, and commands onto tui.Engine.
 type Host struct {
-	engine     *tui.Engine
-	layout     *Layout
-	runOpts    setting.RunOptions
-	cwd        string
-	mode       setting.OperationMode
-	thinking   chat.ThinkingMode
-	expanded   bool
-	showBar    bool
-	showGitBar bool
-	modeHintAt time.Time // shows "(shift+tab to cycle)" briefly on start / mode switch
+	engine            *tui.Engine
+	layout            *Layout
+	runOpts           setting.RunOptions
+	cwd               string
+	mode              setting.OperationMode
+	thinking          chat.ThinkingMode
+	bashPreviewLines  int
+	agentPreviewLines int
+	expanded          bool
+	showBar           bool
+	showGitBar        bool
+	modeHintAt        time.Time // shows "(shift+tab to cycle)" briefly on start / mode switch
+	pendingQueue      []string  // follow-up prompts submitted while streaming
 
 	// Feature handles
 	settings     *setting.Settings
@@ -174,42 +178,65 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	settings := setting.Default()
 	showBar := false
 	showGitBar := true
+	opMode := setting.ModeNormal
+	thinkingMode := chat.ThinkingCollapsed
+	bashPreview := 4
+	agentPreview := 4
 	if settings != nil {
 		if snap := settings.Snapshot(); snap != nil {
 			showBar = snap.ShowContextBar()
 			showGitBar = snap.ShowGitBar()
+			if m := snap.StartupMode(); m != "" {
+				opMode = setting.OperationModeFromString(m)
+			}
+			switch snap.ThinkingDisplayMode() {
+			case setting.ThinkingDisplayFull:
+				thinkingMode = chat.ThinkingExpanded
+			case setting.ThinkingDisplayHidden:
+				thinkingMode = chat.ThinkingHidden
+			default:
+				thinkingMode = chat.ThinkingCollapsed
+			}
+			bashPreview = snap.BashPreviewLineCount()
+			agentPreview = snap.AgentPreviewLineCount()
 		}
 	}
 	h := &Host{
-		runOpts:      opts.Run,
-		cwd:          cwd,
-		mode:         setting.ModeNormal,
-		thinking:     chat.ThinkingCollapsed,
-		showBar:      showBar,
-		showGitBar:   showGitBar,
-		modeHintAt:   time.Now().Add(5 * time.Second),
-		settings:     settings,
-		sessionPerms: setting.NewSessionPermissions(),
-		llmConn:      llm.Default(),
-		store:        llmStore,
-		sessions:     store,
-		runtime:      runtime.Default(),
-		tools:        tool.Default(),
-		hooks:        hook.DefaultEngine(),
-		skills:       skill.Default(),
-		subagents:    subagent.Default(),
-		commands:     command.Default(),
-		tasks:        tasks,
-		tracker:      todo.NewStoreWithTasks(tasks),
-		mcp:          mcp.Default(),
-		plugins:      plugin.Default(),
-		personas:     persona.Default(),
-		reminders:    reminder.NewQueue(),
-		fileCache:    filecache.New(),
-		fileViews:    fs.NewFileViews(),
-		activeTools:  make(map[string]*chat.ToolCall),
+		runOpts:           opts.Run,
+		cwd:               cwd,
+		mode:              opMode,
+		thinking:          thinkingMode,
+		bashPreviewLines:  bashPreview,
+		agentPreviewLines: agentPreview,
+		showBar:           showBar,
+		showGitBar:        showGitBar,
+		modeHintAt:        time.Now().Add(5 * time.Second),
+		settings:          settings,
+		sessionPerms:      setting.NewSessionPermissions(),
+		llmConn:           llm.Default(),
+		store:             llmStore,
+		sessions:          store,
+		runtime:           runtime.Default(),
+		tools:             tool.Default(),
+		hooks:             hook.DefaultEngine(),
+		skills:            skill.Default(),
+		subagents:         subagent.Default(),
+		commands:          command.Default(),
+		tasks:             tasks,
+		tracker:           todo.NewStoreWithTasks(tasks),
+		mcp:               mcp.Default(),
+		plugins:           plugin.Default(),
+		personas:          persona.Default(),
+		reminders:         reminder.NewQueue(),
+		fileCache:         filecache.New(),
+		fileViews:         fs.NewFileViews(),
+		activeTools:       make(map[string]*chat.ToolCall),
 	}
 	h.sessionPerms.AddWorkingDirectory(cwd)
+	h.sessionPerms.SetMode(opMode)
+	if opMode == setting.ModeAutoAccept {
+		h.sessionPerms.GrantEditPosture(cwd)
+	}
 
 	// Resolve saved provider/model if available.
 	if llmStore != nil {
@@ -233,6 +260,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	welcome := chat.NewWelcome(cwd)
 	h.layout = newLayout(welcome, chat.ComposerOptions{
 		OnSubmit:    h.Submit,
+		OnChange:    h.updateSlashSuggestions,
 		OnInterrupt: h.Interrupt,
 		OnCycleMode: h.CycleOperationMode,
 		Completer:   h.completeCommand,
@@ -242,6 +270,9 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
 		initialTheme = chat.LightTheme()
+		widgets.InitTheme("light")
+	} else {
+		widgets.InitTheme("dark")
 	}
 
 	h.engine = tui.New(tui.Options{
@@ -251,8 +282,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		Theme:      initialTheme,
 		OnColorScheme: func(dark bool) {
 			if dark {
+				widgets.InitTheme("dark")
 				h.engine.SetTheme(chat.DarkTheme())
 			} else {
+				widgets.InitTheme("light")
 				h.engine.SetTheme(chat.LightTheme())
 			}
 			h.refreshStatus()
@@ -343,12 +376,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+d":
-		if h.engine.Theme().Appearance == theme.AppearanceDark {
-			h.engine.SetTheme(chat.LightTheme())
-		} else {
-			h.engine.SetTheme(chat.DarkTheme())
-		}
-		h.refreshStatus()
+		h.toggleTheme()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+f":
@@ -432,6 +460,7 @@ func (h *Host) CycleOperationMode() {
 			h.sessionPerms.ResetPosture()
 		}
 	}
+	_ = setting.UpdateLastOperationMode(h.mode)
 	h.refreshStatus()
 	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
 		h.engine.Update(func() {
@@ -439,6 +468,19 @@ func (h *Host) CycleOperationMode() {
 			h.engine.RequestRender()
 		})
 	})
+}
+
+func (h *Host) toggleTheme() {
+	if h.engine.Theme().Appearance == theme.AppearanceDark {
+		widgets.InitTheme("light")
+		h.engine.SetTheme(chat.LightTheme())
+		_ = setting.SaveTheme("light")
+	} else {
+		widgets.InitTheme("dark")
+		h.engine.SetTheme(chat.DarkTheme())
+		_ = setting.SaveTheme("dark")
+	}
+	h.refreshStatus()
 }
 
 func (h *Host) modelDisplayName() string {
@@ -558,7 +600,8 @@ func (h *Host) startSpinnerLoop() {
 	h.spinnerStop = make(chan struct{})
 	stop := h.spinnerStop
 	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
+		// Match San's signature calm 360ms breathing cadence (widgets.LiveDotFPS).
+		ticker := time.NewTicker(widgets.LiveDotFPS)
 		defer ticker.Stop()
 		for {
 			select {
@@ -567,7 +610,7 @@ func (h *Host) startSpinnerLoop() {
 			case <-ticker.C:
 				h.engine.Update(func() {
 					changed := false
-					if h.layout.waiting {
+					if h.layout.Wait.Active() {
 						h.layout.Wait.Tick()
 						changed = true
 					}

@@ -2,32 +2,52 @@ package overlay
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 )
 
-// ModelChoice describes one selectable provider/model pair.
+// ModelChoice describes one selectable provider/model pair with catalog metadata
+// matching San's original /model columnar grid.
 type ModelChoice struct {
-	ProviderID  string
-	AuthMethod  string
-	ModelID     string
-	Display     string
-	Description string
-	Current     bool
+	ProviderID    string
+	ProviderName  string
+	AuthMethod    string
+	ModelID       string
+	Display       string
+	Description   string
+	ContextWindow int
+	Effort        string
+	Current       bool
 }
 
-// ModelPicker preserves San's original /model selector layout: top/bottom
-// hairline rules, tab header ("Models N" / "Providers M"), SurfaceBg search
-// input with hardware IME cursor, provider-grouped model rows, model
-// description footer, and dim key hints.
+// ProviderStatus describes one provider row in the Providers tab.
+type ProviderStatus struct {
+	ID        string
+	Name      string
+	Connected bool
+	Detail    string
+}
+
+type modelRow struct {
+	isHeader bool
+	header   string
+	choice   ModelChoice
+}
+
+// ModelPicker reproduces San's original /model overlay layout:
+// top/bottom hairline rules, "Models" / "Providers" tabs, SurfaceBg search bar,
+// provider-grouped columnar model grid (radio mark + aligned name + context
+// window + effort), 2-line model description footer, and pagination hints.
 type ModelPicker struct {
 	tui.Cache
 	choices   []ModelChoice
-	filtered  []ModelChoice
-	providers []string
+	providers []ProviderStatus
+	rows      []modelRow
 	activeTab int // 0 = Models, 1 = Providers
 	query     []rune
 	selected  int
@@ -37,54 +57,110 @@ type ModelPicker struct {
 	onCancel  func()
 }
 
-func NewModelPicker(choices []ModelChoice, onPick func(ModelChoice), onCancel func()) *ModelPicker {
-	seen := make(map[string]bool)
-	var providers []string
-	for _, c := range choices {
-		if !seen[c.ProviderID] {
-			seen[c.ProviderID] = true
-			providers = append(providers, c.ProviderID)
-		}
-	}
+func NewModelPicker(choices []ModelChoice, providers []ProviderStatus, onPick func(ModelChoice), onCancel func()) *ModelPicker {
 	m := &ModelPicker{
 		choices:   choices,
 		providers: providers,
 		onPick:    onPick,
 		onCancel:  onCancel,
 	}
-	m.applyFilter()
+	m.rebuildRows()
 	return m
 }
 
 func (m *ModelPicker) Focused() bool     { return m.focused }
 func (m *ModelPicker) SetFocused(f bool) { m.focused = f; m.Invalidate() }
 
-func (m *ModelPicker) applyFilter() {
+func (m *ModelPicker) rebuildRows() {
 	q := strings.ToLower(strings.TrimSpace(string(m.query)))
-	if q == "" {
-		m.filtered = m.choices
-	} else {
-		out := make([]ModelChoice, 0, len(m.choices))
-		for _, c := range m.choices {
-			hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderID + " " + c.Description)
-			if strings.Contains(hay, q) {
-				out = append(out, c)
-			}
+	var filtered []ModelChoice
+	for _, c := range m.choices {
+		if q == "" {
+			filtered = append(filtered, c)
+			continue
 		}
-		m.filtered = out
+		hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.Description)
+		if strings.Contains(hay, q) {
+			filtered = append(filtered, c)
+		}
 	}
-	if m.selected >= len(m.filtered) {
-		m.selected = max(0, len(m.filtered)-1)
+
+	// Group by provider preserving stable order (active provider first).
+	groups := make(map[string][]ModelChoice)
+	var groupOrder []string
+	activeProvider := ""
+	for _, c := range filtered {
+		if c.Current {
+			activeProvider = c.ProviderID
+		}
+		if _, ok := groups[c.ProviderID]; !ok {
+			groupOrder = append(groupOrder, c.ProviderID)
+		}
+		groups[c.ProviderID] = append(groups[c.ProviderID], c)
+	}
+	sort.SliceStable(groupOrder, func(i, j int) bool {
+		if groupOrder[i] == activeProvider {
+			return true
+		}
+		if groupOrder[j] == activeProvider {
+			return false
+		}
+		return groupOrder[i] < groupOrder[j]
+	})
+
+	m.rows = m.rows[:0]
+	currentRowIdx := -1
+	firstSelectable := -1
+	for _, pid := range groupOrder {
+		items := groups[pid]
+		header := items[0].ProviderName
+		if header == "" {
+			header = llm.ProviderDisplayName(llm.ProviderID(pid))
+		}
+		m.rows = append(m.rows, modelRow{isHeader: true, header: header})
+		for _, c := range items {
+			idx := len(m.rows)
+			if firstSelectable < 0 {
+				firstSelectable = idx
+			}
+			if c.Current && currentRowIdx < 0 {
+				currentRowIdx = idx
+			}
+			m.rows = append(m.rows, modelRow{choice: c})
+		}
+	}
+
+	if currentRowIdx >= 0 {
+		m.selected = currentRowIdx
+	} else if firstSelectable >= 0 {
+		m.selected = firstSelectable
+	} else {
+		m.selected = 0
 	}
 	m.scrollTop = 0
 	m.Invalidate()
 }
 
-func (m *ModelPicker) itemCount() int {
+func (m *ModelPicker) moveSelection(step int) {
 	if m.activeTab == 1 {
-		return len(m.providers)
+		if len(m.providers) == 0 {
+			return
+		}
+		m.selected = (m.selected + step + len(m.providers)) % len(m.providers)
+		m.Invalidate()
+		return
 	}
-	return len(m.filtered)
+	if len(m.rows) == 0 {
+		return
+	}
+	n := len(m.rows)
+	for tries := 0; tries < n; tries++ {
+		m.selected = (m.selected + step + n) % n
+		if !m.rows[m.selected].isHeader {
+			m.Invalidate()
+			return
+		}
+	}
 }
 
 func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
@@ -96,44 +172,41 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyTab:
 		m.activeTab = (m.activeTab + 1) % 2
-		m.selected = 0
 		m.scrollTop = 0
-		m.Invalidate()
+		if m.activeTab == 0 {
+			m.rebuildRows()
+		} else {
+			m.selected = 0
+			m.Invalidate()
+		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyUp:
-		if n := m.itemCount(); n > 0 {
-			m.selected = (m.selected - 1 + n) % n
-			m.Invalidate()
-		}
+		m.moveSelection(-1)
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyDown:
-		if n := m.itemCount(); n > 0 {
-			m.selected = (m.selected + 1) % n
-			m.Invalidate()
-		}
+		m.moveSelection(1)
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyEnter:
-		if m.activeTab == 0 && m.selected >= 0 && m.selected < len(m.filtered) {
+		if m.activeTab == 0 && m.selected >= 0 && m.selected < len(m.rows) && !m.rows[m.selected].isHeader {
 			if m.onPick != nil {
-				m.onPick(m.filtered[m.selected])
+				m.onPick(m.rows[m.selected].choice)
 			}
 		} else if m.activeTab == 1 && m.selected >= 0 && m.selected < len(m.providers) {
-			// Filter Models tab by the selected provider.
-			m.query = []rune(m.providers[m.selected])
+			m.query = []rune(m.providers[m.selected].ID)
 			m.activeTab = 0
-			m.applyFilter()
+			m.rebuildRows()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyBackspace:
 		if len(m.query) > 0 {
 			m.query = m.query[:len(m.query)-1]
-			m.applyFilter()
+			m.rebuildRows()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRune:
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			m.query = append(m.query, k.Rune)
-			m.applyFilter()
+			m.rebuildRows()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 	}
@@ -142,16 +215,12 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
 
 func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel {
-		n := m.itemCount()
-		if n > 0 {
-			if e.WheelDelta < 0 {
-				m.selected = max(0, m.selected-1)
-			} else {
-				m.selected = min(n-1, m.selected+1)
-			}
-			m.Invalidate()
-			return tui.MouseResult{Handled: true, Render: true}
+		if e.WheelDelta < 0 {
+			m.moveSelection(-1)
+		} else {
+			m.moveSelection(1)
 		}
+		return tui.MouseResult{Handled: true, Render: true}
 	}
 	return tui.MouseResult{Handled: true}
 }
@@ -162,29 +231,40 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		inner := max(1, cols-4)
 		rule := th.Fg(th.Border, strings.Repeat("─", inner))
 
-		// Tab strip matching San's widgets.RenderPanelTabs.
+		// Tab strip matching original San's renderTabs ("Models" / "Providers").
 		activePill := th.Style().Fg(th.SelectionFg).Bg(th.Focus).Bold()
 		inactiveTab := th.Style().Fg(th.Muted)
-		modelsLabel := fmt.Sprintf("  Models %d  ", len(m.choices))
-		providersLabel := fmt.Sprintf("  Providers %d  ", len(m.providers))
 		var tabs string
 		if m.activeTab == 0 {
-			tabs = activePill.Render(modelsLabel) + "  " + inactiveTab.Render(providersLabel)
+			tabs = activePill.Render("  Models  ") + "  " + inactiveTab.Render("  Providers  ")
 		} else {
-			tabs = inactiveTab.Render(modelsLabel) + "  " + activePill.Render(providersLabel)
+			tabs = inactiveTab.Render("  Models  ") + "  " + activePill.Render("  Providers  ")
 		}
 
-		// Search box matching San's widgets.RenderSearchBox (SurfaceBg fill).
+		// Search bar matching original San's renderSearchBox (SurfaceBg fill).
 		q := string(m.query)
+		placeholder := "Type to filter models..."
+		if m.activeTab == 1 {
+			placeholder = "Type to filter providers..."
+		}
 		var searchText string
 		if q == "" {
 			if m.focused {
-				searchText = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, "Type to filter models…")
+				searchText = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, placeholder)
 			} else {
-				searchText = " " + th.Fg(th.Muted, "Type to filter models…")
+				searchText = " " + th.Fg(th.Muted, placeholder)
 			}
 		} else {
-			count := fmt.Sprintf(" (%d/%d)", len(m.filtered), len(m.choices))
+			count := ""
+			if m.activeTab == 0 {
+				filteredCount := 0
+				for _, r := range m.rows {
+					if !r.isHeader {
+						filteredCount++
+					}
+				}
+				count = fmt.Sprintf(" (%d/%d)", filteredCount, len(m.choices))
+			}
 			if m.focused {
 				searchText = " " + th.Fg(th.TextBright, q) + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, count)
 			} else {
@@ -193,73 +273,152 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		searchRow := th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(searchText, inner))
 
-		// Body rows (windowed cleanly to viewport height).
-		maxRows := max(4, min(12, ctx.Viewport.Height-11))
-		if m.selected < m.scrollTop {
-			m.scrollTop = m.selected
-		}
-		if m.selected >= m.scrollTop+maxRows {
-			m.scrollTop = m.selected - maxRows + 1
-		}
+		// Body height budget: reserve 2 lines for model description + pagination.
+		bodyHeight := max(6, min(16, ctx.Viewport.Height-11))
+		listLimit := max(3, bodyHeight-3)
 
 		var body []string
+		var descLines []string
+
 		if m.activeTab == 0 {
-			if len(m.filtered) == 0 {
+			if len(m.rows) == 0 {
 				body = append(body, "  "+th.Fg(th.Muted, "No models match the filter"))
 			} else {
-				end := min(len(m.filtered), m.scrollTop+maxRows)
+				// Compute uniform name column width across visible choices.
+				nameColW := 18
+				for _, r := range m.rows {
+					if !r.isHeader {
+						name := r.choice.Display
+						if name == "" {
+							name = r.choice.ModelID
+						}
+						if w := ansi.Width(name); w > nameColW {
+							nameColW = w
+						}
+					}
+				}
+				nameColW = min(nameColW, max(16, inner-24))
+
+				if m.selected < m.scrollTop {
+					m.scrollTop = m.selected
+				}
+				if m.selected >= m.scrollTop+listLimit {
+					m.scrollTop = m.selected - listLimit + 1
+				}
+				if m.scrollTop > 0 && m.rows[m.scrollTop].isHeader == false && m.scrollTop-1 >= 0 && m.rows[m.scrollTop-1].isHeader {
+					// Keep provider header visible when landing on its first model.
+					if m.selected == m.scrollTop {
+						m.scrollTop--
+					}
+				}
+
+				end := min(len(m.rows), m.scrollTop+listLimit)
+				if m.scrollTop > 0 {
+					body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
+				}
 				for i := m.scrollTop; i < end; i++ {
-					c := m.filtered[i]
+					row := m.rows[i]
+					if row.isHeader {
+						body = append(body, th.Style().Fg(th.Muted).Bold().Render(row.header))
+						continue
+					}
+					c := row.choice
+					isSel := i == m.selected
 					name := c.Display
 					if name == "" {
 						name = c.ModelID
 					}
-					prefix := "  "
-					if i == m.selected {
-						prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
-					}
-					badge := ""
+					paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
+
+					radio := th.Fg(th.Dim, "○")
 					if c.Current {
-						badge = " " + th.Fg(th.Success, "● current")
+						radio = th.Fg(th.Focus, "●")
 					}
-					left := prefix
-					if i == m.selected {
-						left += th.Style().Fg(th.TextBright).Bold().Render(name)
+					winStr := formatWindowColumn(c.ContextWindow)
+					winStyled := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
+					if c.ContextWindow == 0 {
+						winStyled = th.Fg(th.Warning, "    ⚠")
+					}
+					effortStr := ""
+					if c.Effort != "" && c.Effort != "off" && c.Effort != "none" {
+						effortStr = "  " + th.Fg(th.Muted, "("+c.Effort+")")
+					}
+
+					var line string
+					if isSel {
+						prefix := th.Style().Fg(th.Focus).Bold().Render("  ▸ ")
+						line = prefix + radio + "  " + th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winStyled + effortStr
 					} else {
-						left += th.Fg(th.Text, name)
+						line = "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winStyled + effortStr
 					}
-					left += badge
-					right := th.Fg(th.Dim, c.ProviderID)
-					gap := max(2, inner-ansi.Width(left)-ansi.Width(right))
-					row := ansi.Truncate(left+strings.Repeat(" ", gap)+right, inner, "…")
-					body = append(body, row)
+					body = append(body, ansi.Truncate(line, inner, "…"))
+				}
+				if end < len(m.rows) {
+					body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
+				}
+
+				// 2-line model description pinned at bottom of body (matching renderModelDescription).
+				if m.selected >= 0 && m.selected < len(m.rows) && !m.rows[m.selected].isHeader {
+					if desc := strings.TrimSpace(m.rows[m.selected].choice.Description); desc != "" {
+						wrapped := ansi.Wrap(th.Fg(th.Muted, desc), max(1, inner-2))
+						if len(wrapped) > 2 {
+							wrapped = wrapped[:2]
+							wrapped[1] = ansi.Truncate(wrapped[1], max(1, inner-3), "…")
+						}
+						for _, dl := range wrapped {
+							descLines = append(descLines, "  "+dl)
+						}
+					}
 				}
 			}
 		} else {
-			end := min(len(m.providers), m.scrollTop+maxRows)
-			for i := m.scrollTop; i < end; i++ {
-				p := m.providers[i]
-				prefix := "  "
-				if i == m.selected {
-					prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
+			if len(m.providers) == 0 {
+				body = append(body, "  "+th.Fg(th.Muted, "No providers configured"))
+			} else {
+				if m.selected < m.scrollTop {
+					m.scrollTop = m.selected
 				}
-				label := th.Fg(th.Text, p)
-				if i == m.selected {
-					label = th.Style().Fg(th.TextBright).Bold().Render(p)
+				if m.selected >= m.scrollTop+listLimit {
+					m.scrollTop = m.selected - listLimit + 1
 				}
-				body = append(body, prefix+label+th.Fg(th.Muted, "  ·  Enter to filter models"))
+				end := min(len(m.providers), m.scrollTop+listLimit)
+				for i := m.scrollTop; i < end; i++ {
+					p := m.providers[i]
+					isSel := i == m.selected
+					dot := th.Fg(th.Dim, "○")
+					status := th.Fg(th.Dim, "not connected")
+					if p.Connected {
+						dot = th.Fg(th.Success, "●")
+						status = th.Fg(th.Success, "connected")
+						if p.Detail != "" {
+							status += th.Fg(th.Dim, " · "+p.Detail)
+						}
+					}
+					name := p.Name
+					if name == "" {
+						name = p.ID
+					}
+					var line string
+					if isSel {
+						line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + "  " + th.Style().Fg(th.TextBright).Bold().Render(name) + "  " + status
+					} else {
+						line = "  " + dot + "  " + th.Fg(th.Text, name) + "  " + status
+					}
+					body = append(body, ansi.Truncate(line, inner, "…"))
+				}
 			}
 		}
 
-		// Pad body to keep panel height stable when filtering.
-		for len(body) < maxRows {
+		// Pad body to keep panel height stable, pinning description at bottom.
+		targetBody := bodyHeight - len(descLines)
+		for len(body) < targetBody {
 			body = append(body, "")
 		}
+		body = append(body, descLines...)
 
 		hints := th.Fg(th.Muted, "↑/↓ navigate · Tab switch tab · Enter select · Esc close")
 
-		// Assemble inside San's clean padded panel (opaque SurfaceBg framing kept subtle).
-		out := make([]string, 0, len(body)+10)
+		out := make([]string, 0, len(body)+9)
 		pad := "  "
 		out = append(out, pad+rule)
 		out = append(out, pad+tabs)
@@ -274,4 +433,17 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		out = append(out, pad+ansi.Truncate(hints, inner, "…"))
 		return out
 	})
+}
+
+func formatWindowColumn(tokens int) string {
+	switch {
+	case tokens >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(tokens)/1_000_000)
+	case tokens >= 1_000:
+		return fmt.Sprintf("%dk", tokens/1_000)
+	case tokens > 0:
+		return fmt.Sprintf("%d", tokens)
+	default:
+		return ""
+	}
 }
