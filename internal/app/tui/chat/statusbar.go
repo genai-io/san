@@ -31,6 +31,11 @@ type StatusSnapshot struct {
 	JudgeApprovals    int64
 	JudgeEscalations  int64
 
+	// Compaction & hook telemetry.
+	CompactionThreshold int
+	Compressions        int
+	HookStatusMessage   string
+
 	// Group live telemetry rendered on the left after the mode badge.
 	Group         string
 	GroupSelf     string
@@ -64,14 +69,19 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		snap := s.snap
 
-		// Left side: mode indicator (+ autopilot telemetry, group state, or transient shift+tab hint).
-		modeLabel, modeHint := formatOperationMode(snap, th)
-		left := modeLabel
-		switch {
-		case snap.ModeHint && modeLabel == "":
-			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
-		case snap.ModeHint:
-			left += modeHint
+		// Left side: active hook status override, or mode indicator + group telemetry.
+		left := ""
+		if snap.HookStatusMessage != "" {
+			left = "  " + th.Fg(th.Focus, snap.HookStatusMessage)
+		} else {
+			modeLabel, modeHint := formatOperationMode(snap, th)
+			left = modeLabel
+			switch {
+			case snap.ModeHint && modeLabel == "":
+				left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+			case snap.ModeHint:
+				left += modeHint
+			}
 		}
 		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
 			if left == "" {
@@ -147,6 +157,18 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 			segs = append(segs, statusSegment{
 				text:     renderContextBar(snap.ContextTokens, snap.ContextWindow, th),
 				priority: 4,
+			})
+		}
+		if snap.CompactionThreshold > 0 && snap.ContextTokens >= snap.CompactionThreshold*80/100 {
+			segs = append(segs, statusSegment{
+				text:     th.Fg(th.Warning, "auto-compact near"),
+				priority: 4,
+			})
+		}
+		if snap.Compressions > 0 {
+			segs = append(segs, statusSegment{
+				text:     th.Fg(th.Dim, fmt.Sprintf("compacted ×%d", snap.Compressions)),
+				priority: 5,
 			})
 		}
 	}

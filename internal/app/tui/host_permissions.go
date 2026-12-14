@@ -3,11 +3,14 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/genai-io/san/internal/app/ask"
+	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -86,7 +89,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 	req.MarkAsked(asked)
 
 	var once sync.Once
-	var prompt tui.Component
+	var prompt *overlay.Approval
 	doneCh := make(chan struct{})
 	prompt = overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
 		once.Do(func() {
@@ -118,6 +121,22 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 						h.sessionPerms.AllowTool(req.ToolName)
 					}
 				}
+			case overlay.ApprovalAllowProject:
+				resp.Allow = true
+				resp.Scope = "project"
+				resp.Reason = "user approved for project"
+				if h.sessionPerms != nil {
+					for _, rule := range view.AllowRules {
+						h.sessionPerms.AllowPattern(rule)
+					}
+				}
+				if h.settings != nil && len(view.AllowRules) > 0 {
+					if path, err := h.settings.AddLocalAllowRules(h.cwd, view.AllowRules); err != nil {
+						h.addNotice(chat.NoticeWarning, "Approved once; could not save project allow rule: "+err.Error())
+					} else {
+						h.addNotice(chat.NoticeSuccess, "Always allowed "+strings.Join(view.AllowRules, ", ")+" in "+widgets.ShortenPathForProject(path, h.cwd))
+					}
+				}
 			default:
 				resp.Allow = false
 				resp.Scope = "once"
@@ -130,6 +149,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 			h.engine.RequestRender()
 		})
 	})
+	prompt.SetPendingCount(len(h.pendingPrompts) + 1)
 
 	h.showDockedPrompt(prompt)
 	go func() {
@@ -175,7 +195,7 @@ func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *p
 				}
 				return
 			}
-			var prompt tui.Component
+			var prompt *overlay.Approval
 			prompt = overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
 				if taskID != "" {
 					delete(h.awaitingTaskApprovals, taskID)
@@ -183,7 +203,7 @@ func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *p
 				}
 				h.dismissDockedPromptIf(prompt)
 				res := result{reason: "user rejected"}
-				if choice == overlay.ApprovalAllowOnce || choice == overlay.ApprovalAllowAlways {
+				if choice == overlay.ApprovalAllowOnce || choice == overlay.ApprovalAllowAlways || choice == overlay.ApprovalAllowProject {
 					res.allow = true
 					res.reason = "user approved once"
 				}
@@ -193,6 +213,7 @@ func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *p
 				}
 				h.engine.RequestRender()
 			})
+			prompt.SetPendingCount(len(h.pendingPrompts) + 1)
 			activePrompt = prompt
 			h.showDockedPrompt(prompt)
 		})

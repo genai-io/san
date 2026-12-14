@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -27,6 +31,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/upgrade"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go/term"
 )
 
 // ── Auto Memory Post-Turn Updater & Manual /reflect memory ──────────────────
@@ -506,6 +511,9 @@ func (h *Host) executeStartupHooks() {
 	if outcome.AdditionalContext != "" && h.reminders != nil {
 		h.reminders.EnqueueWithSource(outcome.AdditionalContext, reminder.SourceSessionStart)
 	}
+	if len(outcome.WatchPaths) > 0 {
+		h.addFileWatchPaths(outcome.WatchPaths)
+	}
 }
 
 func (h *Host) runUserPromptSubmitHook(prompt string) bool {
@@ -743,5 +751,244 @@ func (h *Host) currentAutoMemoryConfig() runtime.AutoMemoryConfig {
 		Store:       h.autoMemoryStore(),
 		Recall:      h.settings.MemoryRecall(),
 		IndexLimits: h.settings.MemoryPreview(),
+	}
+}
+
+// ── Focus-Aware Away-Time Recap ─────────────────────────────────────────────
+
+type focusInterceptTerminal struct {
+	term.Terminal
+	onFocus func(focused bool)
+}
+
+func newFocusInterceptTerminal(base term.Terminal, onFocus func(bool)) term.Terminal {
+	if base == nil {
+		base = term.NewTTY()
+	}
+	return &focusInterceptTerminal{Terminal: base, onFocus: onFocus}
+}
+
+func (f *focusInterceptTerminal) Start(onInput func([]byte), onResize func(term.Size)) error {
+	return f.Terminal.Start(func(p []byte) {
+		if f.onFocus != nil && bytes.Contains(p, []byte("\x1b[")) {
+			if bytes.Contains(p, []byte("\x1b[O")) {
+				f.onFocus(false)
+			}
+			if bytes.Contains(p, []byte("\x1b[I")) {
+				f.onFocus(true)
+			}
+		}
+		if onInput != nil {
+			onInput(p)
+		}
+	}, onResize)
+}
+
+func (h *Host) onTerminalFocus(focused bool) {
+	if h.engine == nil {
+		return
+	}
+	h.engine.Update(func() {
+		if !focused {
+			h.unfocusedSince = time.Now()
+			return
+		}
+		away := time.Duration(0)
+		if !h.unfocusedSince.IsZero() {
+			away = time.Since(h.unfocusedSince)
+		}
+		h.unfocusedSince = time.Time{}
+		threshold := time.Duration(0)
+		if h.settings != nil {
+			threshold = h.settings.Recap().AwayTime()
+		}
+		if threshold > 0 && away >= threshold && !h.streaming && !h.compacting && h.assistantReplyCount() >= 2 {
+			h.handleRecapCommand()
+		}
+	})
+}
+
+// ── Async Hook Rewake Queue & FileWatcher ───────────────────────────────────
+
+type asyncHookRewake struct {
+	Notice             string
+	ContinuationPrompt string
+}
+
+type asyncHookQueue struct {
+	mu    sync.Mutex
+	items []asyncHookRewake
+}
+
+func (q *asyncHookQueue) push(item asyncHookRewake) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.items = append(q.items, item)
+}
+
+func (q *asyncHookQueue) pop() (asyncHookRewake, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) == 0 {
+		return asyncHookRewake{}, false
+	}
+	item := q.items[0]
+	q.items = q.items[1:]
+	return item, true
+}
+
+func (h *Host) configureAsyncHookCallback() {
+	if h.hooks == nil {
+		return
+	}
+	h.hooks.SetAsyncHookCallback(func(res hook.AsyncHookResult) {
+		reason := strings.TrimSpace(res.BlockReason)
+		if reason == "" {
+			return
+		}
+		label := res.HookName
+		if label == "" {
+			label = string(res.Event)
+		}
+		h.asyncHooks.push(asyncHookRewake{
+			Notice:             fmt.Sprintf("Async hook (%s): %s", label, reason),
+			ContinuationPrompt: reason,
+		})
+	})
+}
+
+func (h *Host) drainAsyncHookQueue() bool {
+	if h.streaming || h.compacting || h.provider == nil || h.currentModel == nil {
+		return false
+	}
+	item, ok := h.asyncHooks.pop()
+	if !ok {
+		return false
+	}
+	if item.Notice != "" {
+		h.addNotice(chat.NoticeInfo, item.Notice)
+	}
+	if item.ContinuationPrompt != "" {
+		h.dispatchSyntheticTurn(item.ContinuationPrompt, item.ContinuationPrompt, nil)
+	}
+	return true
+}
+
+func (h *Host) addFileWatchPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	h.watchMu.Lock()
+	if h.watchPaths == nil {
+		h.watchPaths = make(map[string]time.Time)
+	}
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil {
+			h.watchPaths[p] = st.ModTime()
+		} else {
+			h.watchPaths[p] = time.Time{}
+		}
+	}
+	h.watchMu.Unlock()
+	h.startFileWatcher()
+}
+
+func (h *Host) startFileWatcher() {
+	if h.fileWatchStop != nil || h.hooks == nil {
+		return
+	}
+	stop := make(chan struct{})
+	h.fileWatchStop = stop
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				var changed []struct{ path, event string }
+				h.watchMu.Lock()
+				for p, prev := range h.watchPaths {
+					st, err := os.Stat(p)
+					switch {
+					case err != nil && !prev.IsZero():
+						h.watchPaths[p] = time.Time{}
+						changed = append(changed, struct{ path, event string }{p, "deleted"})
+					case err == nil && prev.IsZero():
+						h.watchPaths[p] = st.ModTime()
+						changed = append(changed, struct{ path, event string }{p, "created"})
+					case err == nil && !st.ModTime().Equal(prev):
+						h.watchPaths[p] = st.ModTime()
+						changed = append(changed, struct{ path, event string }{p, "modified"})
+					}
+				}
+				h.watchMu.Unlock()
+				for _, ev := range changed {
+					outcome := h.hooks.Execute(context.Background(), hook.FileChanged, hook.HookInput{
+						FilePath: ev.path,
+						Event:    ev.event,
+					})
+					if outcome.AdditionalContext != "" && h.engine != nil {
+						ctxText := outcome.AdditionalContext
+						h.engine.Update(func() {
+							if h.reminders != nil {
+								h.reminders.Enqueue(ctxText)
+							}
+						})
+					}
+					if len(outcome.WatchPaths) > 0 {
+						h.addFileWatchPaths(outcome.WatchPaths)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (h *Host) stopFileWatcher() {
+	if h.fileWatchStop != nil {
+		close(h.fileWatchStop)
+		h.fileWatchStop = nil
+	}
+}
+
+// ── Workspace cd Full Project Reload ────────────────────────────────────────
+
+func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
+	h.cwd = newCWD
+	h.isGit = setting.IsGitRepo(newCWD)
+	h.refreshAutopilotSnapshot()
+	if h.sessionPerms != nil {
+		h.sessionPerms.AddWorkingDirectory(newCWD)
+	}
+	if h.settings != nil {
+		_ = h.settings.Reload(newCWD)
+	}
+	if h.plugins != nil {
+		_ = h.plugins.Load(context.Background(), newCWD)
+	}
+	if h.personas != nil {
+		h.personas.Reload()
+	}
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	h.syncSettingsToHookEngine()
+	if h.layout.Welcome != nil {
+		h.layout.Welcome.SetCWD(newCWD)
+	}
+	h.refreshMemoryContext(newCWD, "cwd_changed")
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+		h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
+	}
+	h.agentReloadPending = true
+	h.reconfigureAgentTool()
+	if h.showGitBar {
+		h.pollGitBarAsync()
 	}
 }

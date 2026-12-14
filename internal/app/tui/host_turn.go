@@ -529,26 +529,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 		sideEffect := tool.PopSideEffect(e.ID)
 		runtime.PostTool(tr, sideEffect, h.hooks, runtime.WorkspaceCallbacks{
-			ChangeCwd: func(newCWD string) {
-				h.cwd = newCWD
-				h.isGit = setting.IsGitRepo(newCWD)
-				h.refreshAutopilotSnapshot()
-				if h.sessionPerms != nil {
-					h.sessionPerms.AddWorkingDirectory(newCWD)
-				}
-				if h.layout.Welcome != nil {
-					h.layout.Welcome.SetCWD(newCWD)
-				}
-				h.refreshMemoryContext(newCWD, "cwd_changed")
-				if h.reminders != nil {
-					h.reminders.RequeueProvider(reminder.ProviderEnvironment)
-					h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
-				}
-				h.reconfigureAgentTool()
-				if h.showGitBar {
-					h.pollGitBarAsync()
-				}
-			},
+			ChangeCwd: h.reloadWorkspaceOnCwdChange,
 			TouchFile: func(path string) {
 				if h.fileCache != nil {
 					h.fileCache.Touch(path)
@@ -564,6 +545,8 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 
 	case core.Compacted:
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
+		h.compressions++
+		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
 
 	case runtime.MemoryRecalled:
@@ -673,6 +656,9 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 		return
 	}
 	if stopErr == nil && h.drainCronQueue() {
+		return
+	}
+	if stopErr == nil && h.drainAsyncHookQueue() {
 		return
 	}
 	if stopErr == nil && result.StopReason != "" {

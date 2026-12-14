@@ -24,6 +24,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -31,6 +32,7 @@ import (
 )
 
 func TestAutopilotRuntimeStatusBarAndSecretPrompt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	h, ht := newTestHost(t, 140, 30)
 	t.Cleanup(func() {
 		mail.Unregister(mail.Main)
@@ -312,4 +314,106 @@ func TestFlowSubcommandsCompletionsAndImagesAndPersistence(t *testing.T) {
 		t.Fatalf("expected active in-memory session under NoSession")
 	}
 	_ = todo.StatusPending
+}
+
+func TestRemainingParityPolish(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, ht := newTestHost(t, 140, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+	h.provider = &stubProvider{name: "fake"}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
+	h.modeHintAt = time.Time{}
+
+	// 1. Approval 2-step broad-grant confirmation + "1 of N pending" badge.
+	var picked overlay.ApprovalChoice
+	var pickedCount int
+	ap := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName:   "Bash",
+		AllowRules: []string{"Bash(git *)"},
+		BashMeta:   &perm.BashMetadata{Command: "git status"},
+	}, func(c overlay.ApprovalChoice) {
+		picked = c
+		pickedCount++
+	})
+	ap.SetPendingCount(3)
+	ap.SetFocused(true)
+	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 120, Height: 30}}
+	r0 := ansi.Strip(strings.Join(ap.Render(ctx, 100).Rows, "\n"))
+	if !strings.Contains(r0, "1 of 3 pending") || !strings.Contains(r0, "Always allow in project") {
+		t.Fatalf("expected pending badge and project allow option, got:\n%s", r0)
+	}
+	// First 'p' arms 2-step broad confirmation instead of executing immediately.
+	ap.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'p'})
+	if pickedCount != 0 {
+		t.Fatalf("expected first press of broad project rule to arm confirmation, not decide")
+	}
+	r1 := ansi.Strip(strings.Join(ap.Render(ctx, 100).Rows, "\n"))
+	if !strings.Contains(r1, "Confirm broad project-wide allow rule") {
+		t.Fatalf("expected broad confirmation warning, got:\n%s", r1)
+	}
+	// Second Enter commits ApprovalAllowProject.
+	ap.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if pickedCount != 1 || picked != overlay.ApprovalAllowProject {
+		t.Fatalf("expected second Enter to commit ApprovalAllowProject, count=%d choice=%v", pickedCount, picked)
+	}
+
+	// 2. QueuePreview compact overflow on short viewport & Ctrl+U clear.
+	h.pendingQueue = []string{"first follow-up", "second follow-up", "third follow-up"}
+	h.layout.Queue.SetItems(h.pendingQueue)
+	shortCtx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 100, Height: 18}}
+	qPlain := ansi.Strip(strings.Join(h.layout.Queue.Render(shortCtx, 100).Rows, "\n"))
+	if !strings.Contains(qPlain, "+2 more queued") {
+		t.Fatalf("expected compact +2 more queued overflow on short viewport, got:\n%s", qPlain)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	if len(h.pendingQueue) != 0 {
+		t.Fatalf("expected Ctrl+U to clear pendingQueue, got %v", h.pendingQueue)
+	}
+
+	// 3. StatusBar auto-compact near + compacted ×N + HookStatusMessage override.
+	sb := chat.NewStatusBar()
+	sb.Update(chat.StatusSnapshot{
+		ModelName:           "GPT-6.2",
+		ContextTokens:       90000,
+		ContextWindow:       128000,
+		CompactionThreshold: 100000,
+		Compressions:        2,
+		HookStatusMessage:   "Running pre-check hook…",
+	})
+	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 140).Rows, "\n"))
+	for _, want := range []string{"Running pre-check hook…", "auto-compact near", "compacted ×2"} {
+		if !strings.Contains(sbPlain, want) {
+			t.Fatalf("StatusBar missing %q, got:\n%s", want, sbPlain)
+		}
+	}
+
+	// 4. Isolated /group NL control parser safely handles kick/disband as explicit-command suggestions.
+	h.applyGroupControlResponse("```json\n{\"action\":\"kick\",\"arguments\":{\"name\":\"bob\"}}\n```")
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group kick bob") {
+		t.Fatalf("expected explicit kick suggestion from applyGroupControlResponse, got:\n%s", screen)
+	}
+
+	// 5. Focus-intercept terminal detects CSI O / CSI I focus transitions.
+	var focusEvents []bool
+	rawTerm := term.NewHeadless(80, 24)
+	wrapped := newFocusInterceptTerminal(rawTerm, func(focused bool) {
+		focusEvents = append(focusEvents, focused)
+	})
+	_ = wrapped.Start(func([]byte) {}, func(term.Size) {})
+	rawTerm.SendInput([]byte("\x1b[O\x1b[I"))
+	if len(focusEvents) != 2 || focusEvents[0] != false || focusEvents[1] != true {
+		t.Fatalf("expected focusEvents=[false true], got %v", focusEvents)
+	}
+
+	// 6. Workspace cd full reload updates cwd & marks runtime reload pending.
+	nextDir := t.TempDir()
+	h.reloadWorkspaceOnCwdChange(nextDir)
+	if h.cwd != nextDir || !h.agentReloadPending {
+		t.Fatalf("expected reloadWorkspaceOnCwdChange to update cwd=%q and agentReloadPending=true", h.cwd)
+	}
 }

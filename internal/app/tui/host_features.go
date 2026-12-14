@@ -631,7 +631,7 @@ func (h *Host) handleGroupCommand(args string) {
 		h.reconcileGroupMembership()
 		h.addNotice(chat.NoticeSuccess, "Disbanded group "+fields[1]+".")
 	default:
-		h.addNotice(chat.NoticeInfo, groupUsageText)
+		h.resolveGroupControl(args)
 	}
 }
 
@@ -718,8 +718,13 @@ func (h *Host) handleTreeCommand(args string) {
 }
 
 func (h *Host) handleMemoryCommand(args string) {
-	arg := strings.TrimSpace(strings.ToLower(args))
-	switch arg {
+	raw := strings.TrimSpace(args)
+	fields := strings.Fields(strings.ToLower(raw))
+	sub := ""
+	if len(fields) > 0 {
+		sub = fields[0]
+	}
+	switch sub {
 	case "", "browse", "list", "show":
 		h.openMemoryPanel()
 	case "on", "off":
@@ -727,13 +732,40 @@ func (h *Host) handleMemoryCommand(args string) {
 			h.addNotice(chat.NoticeWarning, "Settings unavailable.")
 			return
 		}
-		on := arg == "on"
+		on := sub == "on"
 		if err := setting.SaveAutoMemory(h.cwd, on, setting.ScopeUser); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
 		_ = h.settings.Reload(h.cwd)
-		h.addNotice(chat.NoticeSuccess, "Auto Memory "+arg+".")
+		h.agentReloadPending = true
+		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+".")
+	case "edit":
+		scope := "project"
+		if len(fields) > 1 {
+			scope = fields[1]
+		}
+		paths := system.GetAllMemoryPaths(h.cwd)
+		target := paths.Local
+		switch scope {
+		case "global", "user":
+			target = paths.Global
+		case "local":
+			target = paths.Local
+		default:
+			if p := system.FindNearestMemoryFile(paths.Project); p != "" {
+				target = p
+			} else if len(paths.Project) > 0 {
+				target = paths.Project[0]
+			}
+		}
+		if editor := os.Getenv("VISUAL"); editor != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+		} else if editor := os.Getenv("EDITOR"); editor != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+		} else {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Memory file (%s): %s", scope, target))
+		}
 	default:
 		paths := system.GetAllMemoryPaths(h.cwd)
 		var b strings.Builder
@@ -800,6 +832,49 @@ func (h *Host) handleMCPCommand(args string) {
 		h.mcp.Disconnect(fields[1])
 		h.agentReloadPending = true
 		h.addNotice(chat.NoticeSuccess, "Disconnected MCP server "+fields[1])
+	case "reconnect":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp reconnect <server>")
+			return
+		}
+		name := fields[1]
+		h.mcp.Disconnect(name)
+		notice := h.addNotice(chat.NoticeInfo, "Reconnecting MCP server "+name+"…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := h.mcp.Connect(ctx, name)
+			h.engine.Update(func() {
+				if err != nil {
+					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP reconnect %s failed: %v", name, err))
+				} else {
+					h.agentReloadPending = true
+					h.updateNotice(notice, chat.NoticeSuccess, "Reconnected MCP server "+name)
+				}
+			})
+		}()
+	case "remove":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp remove <server>")
+			return
+		}
+		if err := h.mcp.RemoveServer(fields[1]); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove MCP server %s: %v", fields[1], err))
+			return
+		}
+		h.agentReloadPending = true
+		h.addNotice(chat.NoticeSuccess, "Removed MCP server "+fields[1])
+	case "get":
+		if len(fields) < 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /mcp get <server>")
+			return
+		}
+		cfg, ok := h.mcp.Config(fields[1])
+		if !ok {
+			h.addNotice(chat.NoticeWarning, "MCP server not found: "+fields[1])
+			return
+		}
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("MCP %s: command=%q url=%q", fields[1], cfg.Command, cfg.URL))
 	default:
 		h.openMCPPanel()
 	}

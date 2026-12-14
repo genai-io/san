@@ -174,6 +174,14 @@ type Host struct {
 	agentDisabledToolsSig string
 	agentAutoMemory       runtime.AutoMemoryConfig
 	agentReloadPending    bool
+	compressions          int
+	unfocusedSince        time.Time
+	asyncHooks            asyncHookQueue
+	fileWatchStop         chan struct{}
+	watchPaths            map[string]time.Time
+	watchMu               sync.Mutex
+	activeTaskViewer      *overlay.ListPanel
+	activeTaskViewerBuild func() []overlay.ListRow
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -397,7 +405,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	}
 
 	h.engine = tui.New(tui.Options{
-		Terminal:      opts.Terminal,
+		Terminal:      newFocusInterceptTerminal(opts.Terminal, h.onTerminalFocus),
 		Mode:          opts.Mode,
 		ExitOutput:    tui.ExitDumpTranscript,
 		Theme:         initialTheme,
@@ -437,6 +445,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
 	h.wireTaskLifecycle()
+	h.configureAsyncHookCallback()
 	h.bindSessionLifecycle()
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()
@@ -496,6 +505,8 @@ func (h *Host) Close() error {
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
+	h.cancelGroupControl()
+	h.stopFileWatcher()
 	h.retireFlowMain()
 	h.executeShutdownHooks()
 	mail.Unregister(mail.Main)
@@ -579,9 +590,27 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 
-	case "ctrl+e", "ctrl+o":
+	case "ctrl+e":
 		h.ToggleToolsExpanded()
 		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+o":
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 {
+			h.openSessionPicker()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		h.ToggleToolsExpanded()
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "ctrl+u":
+		if len(h.pendingQueue) > 0 && h.layout.Composer.Text() == "" {
+			n := len(h.pendingQueue)
+			h.pendingQueue = nil
+			h.layout.Queue.SetItems(nil)
+			h.showToast(fmt.Sprintf("Cleared %d queued prompt(s)", n))
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		return tui.KeyResult{}
 
 	case "ctrl+l":
 		h.resetConversation()
@@ -748,26 +777,38 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
+	window := h.contextWindow()
+	threshold := 0
+	if h.settings != nil && window > 0 {
+		threshold = h.settings.Compaction().Threshold(window, h.sessionMaxOutput())
+	}
+	hookStatus := ""
+	if h.hooks != nil {
+		hookStatus = h.hooks.CurrentStatusMessage()
+	}
 	h.layout.StatusBar.Update(chat.StatusSnapshot{
-		OperationMode:     h.mode,
-		ModeHint:          time.Now().Before(h.modeHintAt),
-		ModelName:         h.modelDisplayName(),
-		Thinking:          h.thinkingEffort,
-		Toast:             hint,
-		HasUnreadOutput:   hasUnread,
-		ContextTokens:     h.contextTokens,
-		ContextWindow:     h.contextWindow(),
-		Cost:              h.cost,
-		ShowBar:           h.showBar,
-		SubscriptionUsage: h.subscriptionUsageLabel(),
-		AutopilotThinking: h.autopilotDeciding,
-		JudgeApprovals:    h.judgeApprovals.Load(),
-		JudgeEscalations:  h.judgeEscalations.Load(),
-		Group:             grpName,
-		GroupSelf:         grpSelf,
-		GroupHold:         grpHold,
-		GroupWaiting:      grpWaiting,
-		GroupApproval:     grpApproval,
+		OperationMode:       h.mode,
+		ModeHint:            time.Now().Before(h.modeHintAt),
+		ModelName:           h.modelDisplayName(),
+		Thinking:            h.thinkingEffort,
+		Toast:               hint,
+		HasUnreadOutput:     hasUnread,
+		ContextTokens:       h.contextTokens,
+		ContextWindow:       window,
+		Cost:                h.cost,
+		ShowBar:             h.showBar,
+		SubscriptionUsage:   h.subscriptionUsageLabel(),
+		AutopilotThinking:   h.autopilotDeciding,
+		JudgeApprovals:      h.judgeApprovals.Load(),
+		JudgeEscalations:    h.judgeEscalations.Load(),
+		CompactionThreshold: threshold,
+		Compressions:        h.compressions,
+		HookStatusMessage:   hookStatus,
+		Group:               grpName,
+		GroupSelf:           grpSelf,
+		GroupHold:           grpHold,
+		GroupWaiting:        grpWaiting,
+		GroupApproval:       grpApproval,
 	})
 }
 
@@ -836,6 +877,8 @@ func (h *Host) dismissOverlay() {
 		h.activeAutopilot.Cancel()
 		h.activeAutopilot = nil
 	}
+	h.activeTaskViewer = nil
+	h.activeTaskViewerBuild = nil
 	if h.activeOverlay != nil {
 		h.activeOverlay.Hide()
 		h.activeOverlay = nil
@@ -916,7 +959,14 @@ func (h *Host) startSpinnerLoop() {
 						if h.activeAutopilot != nil && h.activeAutopilot.Tick() {
 							changed = true
 						}
+						if h.activeTaskViewer != nil && h.activeTaskViewerBuild != nil && (subTick/clockDivisor)%3 == 0 {
+							h.activeTaskViewer.Reload(h.activeTaskViewerBuild())
+							changed = true
+						}
 						if h.refreshTracker() {
+							changed = true
+						}
+						if h.drainAsyncHookQueue() {
 							changed = true
 						}
 					} else {

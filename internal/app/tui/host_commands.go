@@ -419,22 +419,21 @@ func (h *Host) renameSession(args string) {
 			return
 		}
 		out = append(out, "Session renamed to: "+name)
-		if g, _ := group.Current(); g != "" && group.ValidName(name) {
-			if err := group.Rename(name); err == nil {
-				out = append(out, "group member @"+name)
-			}
-		}
 	}
-	if role != "" {
-		if g, _ := group.Current(); g != "" {
-			if err := group.SetRole(role); err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to set role: %v", err))
-				return
-			}
-			out = append(out, "role: "+role)
-		} else {
-			out = append(out, "join a group with /group join to publish --role")
+	groupName := ""
+	if name != "" && group.ValidName(name) {
+		groupName = name
+	}
+	if g, _ := group.Current(); g != "" && (groupName != "" || role != "") {
+		h.renameGroupMember(groupName, role)
+		if groupName != "" {
+			out = append(out, "group member @"+groupName)
 		}
+		if role != "" {
+			out = append(out, "role: "+role)
+		}
+	} else if role != "" {
+		out = append(out, "join a group with /group join to publish --role")
 	}
 	h.addNotice(chat.NoticeSuccess, strings.Join(out, " · "))
 }
