@@ -4,19 +4,24 @@
 
 ## 模型与不变量
 
-San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**持久化每个会话。所有对话探索、回溯分叉、上下文压缩与非破坏性裁剪都在同一个会话目录内以 `(seq, parent)` 组织，不再需要为每次探索复制整套会话文件。
+San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**持久化每个会话。所有对话探索、回溯分叉、上下文压缩与非破坏性裁剪都在同一个会话目录内以 `(seq, parent)` 组织，不需要为每次探索复制整套会话文件。
 
 ```text
-~/.san/projects/--<encoded-path>--/
-  project.json                   (描述信息：kind/key/name；Git 仓库自动去除 /.git，worktree 共享)
-  sessions/<sid>/
-    events.jsonl                 只追加树形事件流（sdk-go 哈希链式批次）
-    events.jsonl.lock            跨进程独占写锁（sdk-go flock）
-    attrs.json                   用户意图：自定义标题、归档、固定、节点书签 Labels（无写锁可改）
-    blobs/                       独立调用请求副本（sha256）、图片资产、分页工具输出
-  cache/<sid>.json               可随时删除的派生概览缓存（含 head、branches）
-  trash/<sid>/                   整目录原子移入的回收站（保留 7 天）
+~/.san/projects/--Users-alice-workspace-san--/     ◄── 明文路径（Git 自动去除 /.git，worktree 共享）
+  ├── project.json                                 描述信息（kind / key / name）
+  ├── sessions/<sid>/                              一个会话一个目录（原子删除、恢复、备份）
+  │     ├── events.jsonl                           权威树形事件流（sdk-go 哈希链式批次）
+  │     ├── events.jsonl.lock                      跨进程独占写锁（sdk-go flock，读者不占锁）
+  │     ├── attrs.json                             用户意图：标题、归档、固定、节点书签 Labels（无写锁可改）
+  │     └── blobs/                                 独立调用请求副本(sha256)、图片资产、分页大工具输出
+  ├── cache/<sid>.json                             派生概览缓存（含 head、branches，可随时删）
+  └── trash/<sid>/                                 整目录原子移入的回收站（保留 7 天）
 ```
+
+**明文项目路径编码规则**：
+- **Git 内**：规范化 `git-common-dir` 去除末尾 `/.git`（主检出与 linked worktree 映射到同一目录）；
+- **Git 外**：精确规范化启动目录；
+- **编码**：去掉开头 `/` 或 `\`，将 `/`、`\`、`:` 替换为 `-`，前后包裹 `--`。
 
 四条核心不变量：
 
@@ -34,13 +39,13 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 每个事件以物理追加序号 **`seq`（从 1 递增的 `uint64`）** 为唯一身份，通过 **`parent`（`uint64`）** 构成严格无环树：
 
 - **`seq == 1`（`session.create`, `parent == 0`）**：唯一不可变树根。
-- **树节点事件（`1 <= parent < seq`）**：挂载在对话树上；强制 `parent < seq` 从数学上杜绝环与前向悬挂引用，且兄弟分支天然按 `seq` 有序、`events[seq-1]` O(1) 直查。
-- **会话级元事件（`parent == 0, seq > 1`）**：不进入树父子链，避免污染树拓扑或导致分叉重写父链。仅包括两类：
-  - `branch.switch { head }`：持久化当前选中分支头，切换分支后即使尚未发送新消息，关闭重开也能回到该分支。
-  - Detached `inference.finish`：某后台辅助调用在用户切走分支后才结束时，以 `parent == 0` 关闭原分支上的 `inference.start` 并计入全树用量，既不移动新分支的 `head`，也不污染新分支上下文。
+- **树节点事件（`1 <= parent < seq`）**：挂载在对话树上；强制 `parent < seq` 从数学上杜绝环与前向悬挂引用，兄弟分支天然按 `seq` 有序，`events[seq-1]` O(1) 直查，同一 session 单写者串行递增 `seq` 绝不重复（Subagent 是独立会话目录，各自 `seq` 从 1 递增、并行无锁冲突）。
+- **会话级元事件（`parent == 0, seq > 1`）**：不进入树父子链，不污染树拓扑：
+  - `branch.switch { head }`：持久化当前选中分支头，切换后即使尚未发消息，关闭重开也能回到该分支。
+  - Detached `inference.finish`：某后台辅助调用在用户切走分支后才结束时，以 `parent == 0` 关闭原分支的 `inference.start` 并计入全树用量，不动新分支 `head`。
 
 ```text
-                      [1: session.create]  (root, parent=0)
+                      [1: session.create]  (唯一根, parent=0)
                                │
                      [2: message.append u1]  ◄── attrs.labels[2] = "baseline"
                       ╱                   ╲
@@ -48,17 +53,18 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
                  │                        │
         [4: message.append u-a]      [7: message.append u-b]
                  │                        │
-        [5: inference.start]         [8: context.edit target=7 clear] ◄── head
+        [5: inference.start]         [8: context.edit target=7, content=null] ◄── ● HEAD
 
-  --- 会话级元事件（parent=0，不挂入树父链）---
-  [9: inference.finish source={seq:5} parent=0]   (关闭 Branch A 的未完成调用，不干扰 head=8)
+  ── 会话级元事件（parent=0，不挂入树父链）─────────────────────────────────
+  [9: branch.switch {head: 8}]                   持久化选中分支头
+  [10: inference.finish source={seq:5} parent=0] 关闭 Branch A 后台调用，不扰动 head=8
 ```
 
 ---
 
-## 核心词汇与 16 类事件
+## 16 类事件一览
 
-所有事件采用清晰的 `<object>.<action>` 命名，语义一目了然：
+所有事件采用自解释的 `<object>.<action>` 命名：
 
 | 分组 | 事件 | 作用域 | 核心载荷 | 投影语义 |
 | --- | --- | --- | --- | --- |
@@ -83,88 +89,157 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 
 ---
 
-## 活动路径投影与上下文流水线
+## Resume / Rebuild：按 `head` 构建任意分支
 
-给定树上任意节点 `S`，`ProjectAt(S)` 仅沿唯一祖先链 `1 → ... → S`（O(深度)）折叠，完全忽略废弃的兄弟分支：
+无论重启恢复（`san -r <id>` / `san -r <id>@<seq>`）还是 `/tree` 切分支，重建算法完全统一，时间复杂度仅 O(分支深度)：
 
 ```text
-  events[1..N] (不可变事件竞技场)
+  磁盘 events.jsonl (+ attrs.json)
         │
-        ▼ 沿 parent 回溯：Path(head) = [e_1, ..., e_head]
-  ┌───────────────────────────────────────────────────────────┐
-  │ 1. 状态与目录折叠（Config / State / Instructions / Tools）  │
-  │ 2. 上下文窗口裁剪（取路径上最后一个 context.compact）：        │
-  │      [summary] + 路径上 seq > through 的近期原文 + 待消费尾  │
-  │      （更早的 compaction summary 自动失效，保留 branch.summarize）│
-  │ 3. 分支局部 context.edit 覆写（仅作用于 ActiveMessages）：   │
-  │      ClearField → 模型不可见；SetField → 替换内容块          │
-  │ 4. 历史视图（Messages / ChatRows）：保留压缩前与被省略消息   │
-  └───────────────────────────────────────────────────────────┘
+        ▼ Step 1: 读入 events[1..N]，确定目标 head（默认最后树节点或最新 branch.switch）
+        │
+        ▼ Step 2: 沿 parent 回溯唯一路径 Path(head) = [e_1, ..., e_head]（跳过所有兄弟分支）
+        │
+        ▼ Step 3: 沿 Path 折叠分支投影
+  ┌────────────────────────────────────────────────────────────────────┐
+  │ 1. Config / State / Instructions / Toolset / Skills 精确还原到该分支│
+  │ 2. 取路径上最后一个 context.compact：                               │
+  │      [summary] + (seq > through 近期原文) + 待消费尾                │
+  │      （更早的 compaction 摘要自动失效，保留路径上的 branch.summarize）│
+  │ 3. 应用分支局部 context.edit（仅影响 ActiveMessages）：              │
+  │      content == null → 模型不可见；content != null → 替换内容块     │
+  │ 4. 原始历史（Messages / ChatRows）：保留压缩前与被省略消息          │
+  └────────────────────────────────────────────────────────────────────┘
+        │
+        ▼ Step 4: 注入 Runtime（agent.SetMessages）+ 渲染当前分支 ChatRows
 ```
 
-### 历史请求精确重建
-
-重建历史上任意一次 `inference.start`（位于 `seq = S`）发往模型的完整请求：
-- **独立调用（`standalone`）**：按 SHA-256 摘要直接从 `blobs/<digest>` 读取精确副本。
-- **对话调用（`conversation`）**：调用 `ProjectAt(Parent(S))`，获得 `S` 发起那一瞬间的精确 `System`、`Tools` 与 `ActiveMessages`（含当时的 `context.compact`、`branch.summarize` 与 `context.edit`），拼上 `conversation.append` 并经 `ai.Repair` 配对修复即可无损还原——即使该调用位于已切换离开的旧分支上。
+历史请求重建：对任意历史 `inference.start`（位于 `seq = S`），独立调用直读 `blobs/<digest>`，对话调用仅需 `ProjectAt(Parent(S))` + `conversation.append` + `ai.Repair` 即可无损还原，哪怕该调用在已离开的旧分支上。
 
 ---
 
-## 关键流程与图解
+## 往返切分支图解：每一步 LLM 实际看到什么
 
-### 1. 原地分支导航与 `branch.summarize`
-
-在树中选择目标节点 `target` 时，`Tree.ResolveTarget(target)` 遵循直觉规则：
-- 选中**普通用户消息 `U`**：跳到 `Parent(U)` 并将 `U` 的文本回填输入框，编辑提交即在 `Parent(U)` 下生成兄弟分支；
-- 选中**助手回复、压缩节点或其他节点 `N`**：直接停在 `N`，清空输入框继续。
-
-若希望保留放弃分支的工作成果，`SummarizeBranch` 会找出最近公共祖先 `LCA = CommonAncestor(from, target)`，双遍收集 `(LCA .. from]`（第一遍全量累积 `read_files`/`modified_files`，第二遍从新到旧按 token 预算裁剪并跳过冗长 `toolResult`），用无缓存模型调用生成摘要并写入 `branch.summarize`：
+假设同一个 `events.jsonl` 里长出两条分支：
 
 ```text
-  Branch A (放弃):  [2: u1] ──▶ [3: a1 (Read auth.go, Edit token.go)] ──▶ [4: u2] (from=4)
-                       │
-                       ▼  LCA = 2, target = 2
-  Branch B (新分支): [2: u1] ──▶ [5: branch.summarize from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
+  [1: create]
+      │
+  [2: user]      M1: "登录经常超时，帮我查一下"
+      │
+  [3: assistant] M2: "看了 auth.go，是拿 token 没设超时"
+      │
+      ├── 分支 A ───────────────────────────────────────────────┐
+      │   [4: user]      M3: "试试方案A：加全局互斥锁"            │
+      │   [5: assistant] M4: "改完了，但压测发现连接池死锁"        │
+      │                                                         │
+      └── 分支 B ───────────────────────────────────────────────┤
+          [6: branch.summarize from=5]                          │
+              S1: "分支A摘要：试过加锁导致连接池死锁（读过 auth.go）"
+          [7: user]      M5: "试试方案B：context.WithTimeout"    │
+          [8: assistant] M6: "（超长 50KB 噪声日志 / 失败尝试）"  │
+          [9: context.edit target=8, content=null]              │ ◄── 仅在分支 B 遮掉 M6
+          [10: user]     M7: "精简一下重试，只改 client.go"      │
 ```
 
-### 2. Compaction（保留近期原文 + Split-Turn）与溢出自愈
-
-- `core.SplitCompaction` 在合法用户轮次边界切分，默认保留最近 20k token 的原文（绝不拆散 tool call 与 tool result）；超长单轮可通过 `core.SplitTurnCompaction` 在合法 assistant 边界做 split-turn 切分，并在 `CompactDetails.SplitTurn` 中标记。
-- 当遇到上下文溢出或截断需要丢弃失败尝试时，可先落盘原始结果（保留账单与审计），再通过 `context.edit`（`ClearField`）在当前分支将其从模型上下文隐藏，随后压缩并重试。
-
-### 3. `Fork`：默认提取干净路径 vs 整树克隆
-
+### 1. 停在分支 B（`Head = 10`）时，LLM 看到什么？
+路径 `1 → 2 → 3 → 6 → 7 → 8 → 9 → 10`：
 ```text
-  源会话（含两条分支）:                  默认 Fork (FullTree=false):          整树克隆 (FullTree=true):
-  [1: create]                          [1: create fork={src,5}]            [1: create fork={src,5}]
-      │                                    │                                   │
-  [2: u1]                              [2: u1]                             [2: u1]
-    ╱   ╲                                  │                                 ╱   ╲
-  [3:A] [4:branch.summarize from=3]    [3: branch.summarize from=2]        [3:A] [4:branch.summarize]
-           │                               │                                        │
-        [5: u-b] ◄── head              [4: u-b] (重编号 1..4，只拷贝被引用 blob)   [5: u-b]
+  【发给 LLM 的 ActiveMessages】               【UI / 历史记录】
+  1. user:      M1 (登录经常超时)              M1, M2, S1, M5, M6(原始保留), M7
+  2. assistant: M2 (看了 auth.go)
+  3. user:      S1 (分支A摘要：锁死锁)          ★ LLM 知道分支 A 踩过死锁坑，
+  4. user:      M5 (试试方案B)                    看不到 M3/M4 废话，也看不到被遮的 M6
+     ── M6 被 #9 context.edit 遮掉了 ──
+  5. user:      M7 (精简一下重试)
 ```
 
-- **默认 `Fork`（`FullTree: false`）**：仅提取 `1 → ... → target` 路径，重新连续编号 `seq 1..K`，自动重映射局部 `Source`、`Through`、`ContextEdit.Target` 与 `Attrs.Labels`，将指向未复制分支的 `BranchSummarize.From` 锚定到路径上的 `LCA`，只复制该路径引用的 `blobs/`，并清空源会话的 `group_hint` 与未完成后台任务所有权。
-- **`ForkOptions{FullTree: true}`**：完整克隆整棵树前缀，保留全部探索分支、原始 `seq`/`parent` 与标签。
+### 2. 用 `/tree` 普通切回分支 A（选中 `#5` 按 `Enter`）
+末尾追加 1 行 `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}}`，路径变为 `1 → 2 → 3 → 4 → 5`：
+```text
+  【切回分支 A 后，发给 LLM 的 ActiveMessages】
+  1. user:      M1 (登录经常超时)
+  2. assistant: M2 (看了 auth.go)              ★ 分支 B 的 S1 / M5 / M6 / M7 / context.edit
+  3. user:      M3 (试试方案A：加互斥锁)          全部不可见，分支 A 的模型/工具/Todos 完整还原
+  4. assistant: M4 (压测发现连接池死锁)
+```
+
+### 3. 用 `/tree` 带总结切回分支 A（选中 `#5` 按 `s`）
+若希望把分支 B 的发现带回分支 A，写入 `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`：
+```text
+  【带总结切回分支 A 后，发给 LLM 的 ActiveMessages】
+  1. user:      M1 (登录经常超时)
+  2. assistant: M2 (看了 auth.go)
+  3. user:      M3 (试试方案A：加互斥锁)
+  4. assistant: M4 (压测发现连接池死锁)
+  5. user:      S2 (分支B摘要：确认 client.go 需 5s 超时)  ◄── 带着分支 B 的结论继续分支 A
+```
 
 ---
 
-## 样例
+## `/tree` 导航与 `Fork` 数据变化
 
-### JSONL 事件流样例（单会话双分支 + 分支局部上下文隐藏）
+### 1. `/tree` 交互界面与规则
+
+```text
+  Session Tree · 2 branch(es)
+
+    ◉ #1 root  main
+    └─ ◉ #2 user [baseline]  登录经常超时，帮我查一下
+       └─ ◉ #3 assistant  看了 auth.go...
+          ├─ ○ #4 user  试试方案A：加全局互斥锁
+          │  └─ ○ #5 assistant  改完了，但压测发现连接池死锁
+          └─ ◉ #6 branch  summary of #5
+  ›          └─ ● #7 user [good-B]  试试方案B：context.WithTimeout HEAD
+
+  ↑↓ Select   Enter Switch   s Switch+Summary   l Label   Esc Close
+```
+
+- 选中**普通 User 消息 `U`** 按 `Enter`：`Tree.ResolveTarget(U)` 将 `Head` 移到 `Parent(U)` 并把 `U` 的文本回填输入框，改完重发即生成兄弟分支；
+- 选中**其他节点 `N`** 按 `Enter`：停在 `N`，清空输入框继续；
+- 按 **`s`**：执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
+- 按 **`l`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`。
+
+### 2. `Fork` 底层变化：默认提取干净路径 vs 整树克隆
+
+```text
+  源会话 sessions/s1/（纹丝不动）        默认 Fork (FullTree=false)            整树克隆 (FullTree=true)
+  ──────────────────────────────        ──────────────────────────────        ──────────────────────────────
+  events.jsonl (2 条分支):              events.jsonl (仅保留活动路径!):        events.jsonl (保留全部树):
+    #1 create                             #1 create {fork:{s1,7}, parent:nil}   #1 create {fork:{s1,7}}
+    #2 u1              [label: base]      #2 u1 (parent=1)       ◄── 2→2        #2 u1              [label: base]
+    #3 a1                                 #3 a1 (parent=2)       ◄── 3→3        #3 a1
+    #4 u-a (Branch A)  [label: old-A]     (丢弃 Branch A #4/#5)                 #4 u-a (Branch A)  [label: old-A]
+    #5 a-a (Branch A)                     #4 branch.summarize (from=3[LCA])     #5 a-a (Branch A)
+    #6 branch.summarize (parent=3,from=5) #5 u-b (parent=4)      ◄── 7→5        #6 branch.summarize
+    #7 u-b (Branch B)  [label: good-B]    (#6 session.update: 清理群组/后台任务)  #7 u-b (Branch B)  [label: good-B]
+
+  attrs.json:                           attrs.json:                           attrs.json:
+    labels: {2:"base",4:"old-A",7:"good-B"} labels: {2:"base", 5:"good-B"}      labels: 原样保留
+  blobs/: blobA, blobB                  blobs/: 仅拷贝 blobB                   blobs/: 拷贝全部被引用 blob
+```
+
+---
+
+## 完整样例
+
+### 1. 三类新增事件 JSONL 样例
 
 ```json
-{"seq":1,"type":"session.create","v":1,"time":1760000000000,"payload":{"project":"p1","workspace":"/repo","initial_cwd":"/repo","agent_id":"main"}}
-{"seq":2,"parent":1,"type":"message.append","v":1,"time":1760000001000,"payload":{"messages":[{"id":"u1","role":"user","content":[{"type":"text","text":"Fix login timeout"}]}]}}
-{"seq":3,"parent":2,"type":"message.append","v":1,"time":1760000002000,"payload":{"messages":[{"id":"u-a","role":"user","content":[{"type":"text","text":"Try approach A"}]}]}}
-{"seq":4,"parent":2,"type":"branch.summarize","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
-{"seq":5,"parent":4,"type":"message.append","v":1,"time":1760000004000,"payload":{"messages":[{"id":"u-b","role":"user","content":[{"type":"text","text":"Try approach B with context deadline"}]}]}}
-{"seq":6,"parent":5,"type":"context.edit","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
-{"seq":7,"type":"branch.switch","v":1,"time":1760000006000,"payload":{"head":4}}
+// (a) branch.switch：切回节点 #4（parent=0，不挂进树父链）
+{"seq":9,"type":"branch.switch","v":1,"time":1760000008000,"payload":{"head":4}}
+
+// (b) branch.summarize：离开分支 #5 切到 #3，带走废弃分支摘要与文件足迹
+{"seq":6,"parent":3,"type":"branch.summarize","v":1,"time":1760000005000,"payload":{"from":5,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\n方案A发现锁竞争，放弃。"}]},"details":{"read_files":["auth.go"],"modified_files":["token.go"]}}}
+
+// (c) context.edit（省略）：在当前分支隐藏 #8 的消息 m6（历史/UI/账单仍保留）
+{"seq":9,"parent":8,"type":"context.edit","v":1,"time":1760000006000,"payload":{"target":8,"message_id":"m6","content":null,"reason":"overflow_recovery"}}
+
+// (d) context.edit（替换）：仅替换发给模型的内容块，保留原始 role/ID
+{"seq":10,"parent":9,"type":"context.edit","v":1,"time":1760000007000,"payload":{"target":7,"message_id":"m5","content":[{"type":"text","text":"方案B：context.WithTimeout(5s)"}],"reason":"refine"}}
 ```
 
-### Go API 使用样例
+### 2. Go API 样例
 
 ```go
 // 1. 打开磁盘 Store（或用 OpenMemoryStore 运行 --no-session 内存会话）
@@ -205,7 +280,7 @@ jsonl, _ := store.Export(ctx, s.ID(), session.ExportOptions{Format: session.Expo
 forked, _ := store.Fork(ctx, s.ID(), session.ForkOptions{}) // 默认仅提取活动路径
 ```
 
-### CLI 命令样例
+### 3. CLI 命令样例
 
 ```bash
 # 临时内存会话（零落盘）
@@ -213,7 +288,7 @@ san --no-session
 
 # 恢复指定会话（可选 @<seq> 直接切到对应分支节点）
 san -r <session-id>
-san -r <session-id>@7
+san -r <session-id>@5
 
 # 导出活动分支为独立 HTML 或 JSONL
 san export -o transcript.html
@@ -225,11 +300,11 @@ san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 
 ---
 
-## 一致性、项目身份与生命周期
+## 一致性、生命周期与性能
 
 | 关注点 | 机制 |
 | --- | --- |
-| 项目归属 | Git 内为规范化 Git common dir（worktree 共享，独立 clone/submodule 隔离）；Git 外为精确目录。配置与信任始终检出本地。 |
+| 项目归属 | 明文路径 `~/.san/projects/--<encoded-path>--/`；Git 内以规范化 `git-common-dir` 去 `/.git` 命名（linked worktree 共享，独立 clone/submodule 隔离）；Git 外为精确目录。配置与信任始终检出本地。 |
 | 原子提交与崩溃恢复 | `sdk-go` 单行哈希链式校验和批次，落盘 `sync` 后返回；未结束末行被读者忽略、由下一个 writer 截断；完整损坏行报错不跳过。 |
 | 单写者并发 | `events.jsonl.lock` 跨进程独占写锁，进程退出自动释放；冲突返回 `sdksession.ErrBusy`。只读与 `SetAttrs` 不占写锁。 |
 | 删除与保留 | `Delete` 要求会话已关闭且未固定，原子重命名整个目录至 `trash/<sid>/`（保留 7 天）；`Restore` 永不覆盖在线 ID；`Clean` 支持 `DryRun` 与孤立 blob GC。 |

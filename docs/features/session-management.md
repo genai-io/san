@@ -6,20 +6,27 @@
 
 San persists each session as an **append-only, single-writer event tree**.
 Branching, retries, prompt edits, context compaction and non-destructive
-context patches all live inside one session directory using `(seq, parent)`
+context edits all live inside one session directory using `(seq, parent)`
 links, eliminating file and blob duplication for exploratory work.
 
 ```text
-~/.san/projects/--<encoded-path>--/
-  project.json                   (metadata: kind/key/name; Git strips /.git so worktrees share)
-  sessions/<sid>/
-    events.jsonl                 append-only event tree (sdk-go hash-chained batches)
-    events.jsonl.lock            exclusive cross-process writer lease (sdk-go flock)
-    attrs.json                   user intent: title, archive, pin, node Labels (lock-free of writer)
-    blobs/                       standalone request copies (sha256), images, paged tool output
-  cache/<sid>.json               disposable derived overview (includes head, branches)
-  trash/<sid>/                   whole deleted session directory (7-day retention)
+~/.san/projects/--Users-alice-workspace-san--/     ◄── plaintext path (Git strips /.git; worktrees share)
+  ├── project.json                                 descriptive metadata (kind / key / name)
+  ├── sessions/<sid>/                              one directory per session (atomic delete/restore/backup)
+  │     ├── events.jsonl                           authoritative event tree (sdk-go hash-chained batches)
+  │     ├── events.jsonl.lock                      exclusive cross-process writer lease (sdk-go flock)
+  │     ├── attrs.json                             user intent: title, archive, pin, node Labels (lock-free)
+  │     └── blobs/                                 standalone request copies (sha256), images, paged tool output
+  ├── cache/<sid>.json                             disposable overview cache (includes head, branches)
+  └── trash/<sid>/                                 whole deleted session directory (7-day retention)
 ```
+
+**Plaintext project directory encoding**:
+- **Inside Git**: canonical `git-common-dir` with trailing `/.git` stripped so
+  the main checkout and all linked worktrees share one directory;
+- **Outside Git**: exact canonical start directory;
+- **Encoding**: strip leading `/` or `\`, replace `/`, `\`, `:` with `-`, and
+  wrap in `--...--`.
 
 Four invariants govern the design:
 
@@ -46,16 +53,17 @@ Each committed event is identified by its monotonic physical append position
 (`uint64`)**:
 
 - **`seq == 1` (`session.create`, `parent == 0`)**: unique immutable root.
-- **Tree node events (`1 <= parent < seq`)**: form an acyclic tree by
-  construction (`parent < seq` makes cycles impossible), give O(1) slice lookup
-  at `events[seq-1]`, and order sibling branches deterministically by `seq`.
+- **Tree node events (`1 <= parent < seq`)**: acyclic by construction
+  (`parent < seq`), O(1) lookup at `events[seq-1]`, deterministic sibling
+  ordering by `seq`, and guaranteed collision-free under the single writer
+  (subagents are separate session directories with their own `seq` and lock).
 - **Session-wide meta events (`parent == 0, seq > 1`)**: never become tree
   parents and never pollute parent chains:
   - `branch.switch { head }`: persists the active branch head so switching
     branches survives restarts even before sending another message.
   - Detached `inference.finish`: closes a background inference started on
     another branch after switching away, recording total usage without moving
-    the active branch's `head` or polluting its context.
+    the active branch's `head`.
 
 ```text
                       [1: session.create]  (root, parent=0)
@@ -66,15 +74,16 @@ Each committed event is identified by its monotonic physical append position
                  │                        │
         [4: message.append u-a]      [7: message.append u-b]
                  │                        │
-        [5: inference.start]         [8: context.edit target=7 clear] ◄── head
+        [5: inference.start]         [8: context.edit target=7, content=null] ◄── ● HEAD
 
-  --- Session-wide meta event (parent=0, outside tree parent chains) ---
-  [9: inference.finish source={seq:5} parent=0]   (closes Branch A call, head stays 8)
+  ── Session-wide meta events (parent=0, outside tree parent chains) ─────────
+  [9: branch.switch {head: 8}]                   persists active branch head
+  [10: inference.finish source={seq:5} parent=0] closes Branch A call, head stays 8
 ```
 
 ---
 
-## Vocabulary and the 16 Event Types
+## The 16 Event Types
 
 Every event type uses a clear, self-explanatory `<object>.<action>` name:
 
@@ -98,115 +107,170 @@ Every event type uses a clear, self-explanatory `<object>.<action>` name:
 | | `annotation.add` | Tree | `text, by_agent?, after_message?` | Human-only note (e.g. `/btw`, `/recap`), never sent to the model. |
 
 - **User intent (`attrs.json`, lock-free of writer)**: `title`, `archived_at`,
-  `pinned`, and `labels: map[uint64]string` (node bookmarks). Because labels
-  are user organization intent rather than conversation facts, pickers can
-  edit them without acquiring the writer lease and without breaking tree chains.
+  `pinned`, and `labels: map[uint64]string` (node bookmarks).
 
 ---
 
-## Active-Path Projection and Request Reconstruction
+## Resume / Rebuild: Constructing Any Branch from `head`
 
-For any tree node `S`, `ProjectAt(S)` walks only the ancestor chain
-`1 -> ... -> S` in O(depth), completely ignoring abandoned sibling branches:
+Resuming (`san -r <id>` or `san -r <id>@<seq>`) and switching branches via
+`/tree` share one O(depth) algorithm:
 
 ```text
-  events[1..N] (immutable event arena)
+  Disk events.jsonl (+ attrs.json)
         │
-        ▼ walk parent pointers: Path(head) = [e_1, ..., e_head]
-  ┌──────────────────────────────────────────────────────────────┐
-  │ 1. Fold branch state & catalogues (Config/State/System/Tools)│
-  │ 2. Apply latest context.compact on the path:                 │
-  │      [summary] + kept messages (seq > through) + pending tail│
-  │      (earlier compaction summaries superseded; branch.summarize│
-  │       summaries after through stay active)                     │
-  │ 3. Apply branch-local context.edit patches (model only):       │
-  │      ClearField -> omit; SetField -> replace content blocks  │
-  │ 4. Raw history (Messages / ChatRows): keeps all original msgs│
-  └──────────────────────────────────────────────────────────────┘
+        ▼ Step 1: Load events[1..N]; determine target head (last tree node or latest branch.switch)
+        │
+        ▼ Step 2: Walk parent pointers to root: Path(head) = [e_1, ..., e_head] (siblings skipped)
+        │
+        ▼ Step 3: Fold branch projection along Path(head)
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 1. Restore branch-scoped Config / State / Instructions / Tools      │
+  │ 2. Apply latest context.compact on the path:                        │
+  │      [summary] + kept messages (seq > through) + pending tail       │
+  │      (earlier compaction summaries superseded; branch.summarize     │
+  │       summaries after through stay active)                          │
+  │ 3. Apply branch-local context.edit patches (model context only):    │
+  │      content == null -> omit; content != null -> replace blocks     │
+  │ 4. Raw history (Messages / ChatRows): keeps all original messages   │
+  └─────────────────────────────────────────────────────────────────────┘
+        │
+        ▼ Step 4: Load ActiveMessages into Runtime + render branch ChatRows
 ```
 
-To reconstruct any historical `inference.start` at `seq = S`:
-- **Standalone call**: read and verify the exact copy in `blobs/<digest>`.
-- **Conversation call**: call `ProjectAt(Parent(S))` to recover the exact
-  `System`, `Tools` and `ActiveMessages` at that moment on `S`'s branch,
-  append `conversation.append` and apply `ai.Repair`.
+To reconstruct any historical `inference.start` at `seq = S`: standalone calls
+read `blobs/<digest>`; conversation calls run `ProjectAt(Parent(S))` plus
+`conversation.append` and `ai.Repair`, even on abandoned branches.
 
 ---
 
-## Key Flows
+## Round-Trip Branching: What the LLM Sees at Each Step
 
-### 1. Tree Navigation and `branch.summarize`
-
-`Tree.ResolveTarget(seq)` maps a selected node to a `BranchTarget`:
-- Selecting a **user message `U`** moves `Head` to `Parent(U)` and populates
-  `EditorText` so editing and resubmitting forks a sibling branch naturally.
-- Selecting an **assistant reply, compaction or other node `N`** moves `Head`
-  to `N` with an empty editor.
-
-When summarizing an abandoned branch, `runtime.SummarizeBranchRequest` computes
-`Abandoned(from, target) = (CommonAncestor(from, target) .. from]`, runs a
-two-pass `core.PrepareBranchSummary` (Pass 1 accumulates `ReadFiles` and
-`ModifiedFiles` across the entire abandoned span; Pass 2 collects messages
-newest-to-oldest within token budget skipping verbose tool results), generates
-an uncached summary (`PurposeBranchSummary`) and commits `branch.summarize`
-atomically with `inference.finish`:
+Consider a single `events.jsonl` containing two branches:
 
 ```text
-  Branch A (abandoned): [2: u1] ──▶ [3: a1 (Read auth.go, Edit token.go)] ──▶ [4: u2] (from=4)
-                           │
-                           ▼  LCA = 2, target = 2
-  Branch B (new):       [2: u1] ──▶ [5: branch.summarize from=4, details={read:[auth.go], mod:[token.go]}] ──▶ [6: u3]
+  [1: create]
+      │
+  [2: user]      M1: "Investigate login timeout"
+      │
+  [3: assistant] M2: "Checked auth.go — token fetch has no timeout"
+      │
+      ├── Branch A ─────────────────────────────────────────────┐
+      │   [4: user]      M3: "Try approach A: global mutex"     │
+      │   [5: assistant] M4: "Implemented, but load test deadlocks"
+      │                                                         │
+      └── Branch B ─────────────────────────────────────────────┤
+          [6: branch.summarize from=5]                          │
+              S1: "Branch A summary: mutex deadlocked pool (read auth.go)"
+          [7: user]      M5: "Try approach B: context.WithTimeout"
+          [8: assistant] M6: "(50KB noisy log / failed attempt)"│
+          [9: context.edit target=8, content=null]              │ ◄── hides M6 on Branch B only
+          [10: user]     M7: "Retry cleanly, edit client.go only"
 ```
 
-### 2. Compaction (Keep-Recent + Split-Turn) and Overflow Recovery
+### 1. On Branch B (`Head = 10`)
+Path `1 -> 2 -> 3 -> 6 -> 7 -> 8 -> 9 -> 10`:
+```text
+  LLM ActiveMessages:                         UI / Raw History:
+  1. user:      M1 (Investigate login timeout) M1, M2, S1, M5, M6 (retained), M7
+  2. assistant: M2 (Checked auth.go)
+  3. user:      S1 (Branch A summary)          ★ LLM knows Branch A deadlocked,
+  4. user:      M5 (Try approach B)              sees neither M3/M4 nor omitted M6
+     ── M6 hidden by #9 context.edit ──
+  5. user:      M7 (Retry cleanly)
+```
 
-- `core.SplitCompaction` keeps the newest complete user turns within
-  `KeepRecentTokens` (default 20k) without splitting tool-call/tool-result
-  exchanges; `core.SplitTurnCompaction` falls back to a valid assistant
-  boundary inside an oversized single turn (`CompactDetails.SplitTurn = true`).
-- Failed or truncated attempts stay durable for billing and inspection while
-  `context.edit` (`ClearField`) hides them from active model context on the
-  current branch before retrying or compacting.
+### 2. Switch back to Branch A (`Enter` on `#5`)
+Appends 1 meta line `{"seq":11,"type":"branch.switch","v":1,"payload":{"head":5}}`; path becomes `1 -> 2 -> 3 -> 4 -> 5`:
+```text
+  LLM ActiveMessages on Branch A:
+  1. user:      M1 (Investigate login timeout)
+  2. assistant: M2 (Checked auth.go)           ★ Branch B's S1/M5/M6/M7/context.edit
+  3. user:      M3 (Try approach A)              vanish completely; Branch A's model,
+  4. assistant: M4 (Load test deadlocks)         tools and todos are restored intact
+```
 
-### 3. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
+### 3. Switch back to Branch A with summary (`s` on `#5`)
+Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
+```text
+  LLM ActiveMessages on Branch A + Branch B summary:
+  1. user:      M1 (Investigate login timeout)
+  2. assistant: M2 (Checked auth.go)
+  3. user:      M3 (Try approach A)
+  4. assistant: M4 (Load test deadlocks)
+  5. user:      S2 (Branch B summary: client.go needs 5s timeout)  ◄── brings findings back
+```
+
+---
+
+## `/tree` Navigation and `Fork` Data Mutations
+
+### 1. Interactive `/tree`
 
 ```text
-  Source (2 branches):                 Default Fork (FullTree=false):       Full-Tree Clone (FullTree=true):
-  [1: create]                          [1: create fork={src,5}]             [1: create fork={src,5}]
-      │                                    │                                    │
-  [2: u1]                              [2: u1]                              [2: u1]
-    ╱   ╲                                  │                                  ╱   ╲
-  [3:A] [4:branch.summarize from=3]    [3: branch.summarize from=2]         [3:A] [4:branch.summarize]
-           │                               │                                         │
-        [5: u-b] ◄── head              [4: u-b] (renumbered 1..4,           [5: u-b]
-                                        referenced blobs & remapped labels)
+  Session Tree · 2 branch(es)
+
+    ◉ #1 root  main
+    └─ ◉ #2 user [baseline]  Investigate login timeout
+       └─ ◉ #3 assistant  Checked auth.go...
+          ├─ ○ #4 user  Try approach A: global mutex
+          │  └─ ○ #5 assistant  Implemented, but load test deadlocks
+          └─ ◉ #6 branch  summary of #5
+  ›          └─ ● #7 user [good-B]  Try approach B: context.WithTimeout HEAD
+
+  ↑↓ Select   Enter Switch   s Switch+Summary   l Label   Esc Close
 ```
 
-- **Default (`FullTree: false`)**: extracts only `1 -> ... -> target`,
-  renumbers `seq 1..K`, remaps local `Source`, `Through`, `Target` and
-  `Attrs.Labels`, anchors out-of-path `BranchSummarize.From` to the path's LCA,
-  copies only referenced blobs, and detaches source group hints and unfinished
-  background workers.
-- **`FullTree: true`**: clones the entire tree prefix unchanged with all
-  branches and labels.
+- **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
+  `Parent(U)` and pre-fills the editor with `U`'s text so editing and
+  resubmitting forks a sibling branch naturally.
+- **`Enter` on any other node `N`**: moves `Head` to `N` with an empty editor.
+- **`s`**: runs `runtime.SummarizeBranchRequest` (two-pass
+  `core.PrepareBranchSummary` accumulating `ReadFiles`/`ModifiedFiles` and
+  reverse token-budgeted message selection) and commits `branch.summarize`.
+- **`l`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
+  without acquiring the writer lock.
+
+### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
+
+```text
+  Source sessions/s1/ (unchanged)       Default Fork (FullTree=false)         Full-Tree Clone (FullTree=true)
+  ───────────────────────────────       ───────────────────────────────       ───────────────────────────────
+  events.jsonl (2 branches):            events.jsonl (active path only!):     events.jsonl (entire tree):
+    #1 create                             #1 create {fork:{s1,7}, parent:nil}   #1 create {fork:{s1,7}}
+    #2 u1              [label: base]      #2 u1 (parent=1)       ◄── 2->2       #2 u1              [label: base]
+    #3 a1                                 #3 a1 (parent=2)       ◄── 3->3       #3 a1
+    #4 u-a (Branch A)  [label: old-A]     (Branch A #4/#5 omitted)              #4 u-a (Branch A)  [label: old-A]
+    #5 a-a (Branch A)                     #4 branch.summarize (from=3[LCA])     #5 a-a (Branch A)
+    #6 branch.summarize (parent=3,from=5) #5 u-b (parent=4)      ◄── 7->5       #6 branch.summarize
+    #7 u-b (Branch B)  [label: good-B]    (#6 session.update: clear group/tasks)#7 u-b (Branch B)  [label: good-B]
+
+  attrs.json:                           attrs.json:                           attrs.json:
+    labels: {2:"base",4:"old-A",7:"good-B"} labels: {2:"base", 5:"good-B"}      labels: preserved as-is
+  blobs/: blobA, blobB                  blobs/: copies blobB only             blobs/: copies all referenced blobs
+```
 
 ---
 
 ## Examples
 
-### JSONL Event Stream
+### 1. JSONL Examples for the 3 Tree/Context Events
 
 ```json
-{"seq":1,"type":"session.create","v":1,"time":1760000000000,"payload":{"project":"p1","workspace":"/repo","initial_cwd":"/repo","agent_id":"main"}}
-{"seq":2,"parent":1,"type":"message.append","v":1,"time":1760000001000,"payload":{"messages":[{"id":"u1","role":"user","content":[{"type":"text","text":"Fix login timeout"}]}]}}
-{"seq":3,"parent":2,"type":"message.append","v":1,"time":1760000002000,"payload":{"messages":[{"id":"u-a","role":"user","content":[{"type":"text","text":"Try approach A"}]}]}}
-{"seq":4,"parent":2,"type":"branch.summarize","v":1,"time":1760000003000,"payload":{"from":3,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"]}}}
-{"seq":5,"parent":4,"type":"message.append","v":1,"time":1760000004000,"payload":{"messages":[{"id":"u-b","role":"user","content":[{"type":"text","text":"Try approach B with context deadline"}]}]}}
-{"seq":6,"parent":5,"type":"context.edit","v":1,"time":1760000005000,"payload":{"target":5,"message_id":"u-b","content":null,"reason":"prune_noise"}}
-{"seq":7,"type":"branch.switch","v":1,"time":1760000006000,"payload":{"head":4}}
+// (a) branch.switch: switch active head to #4 (parent=0, meta event)
+{"seq":9,"type":"branch.switch","v":1,"time":1760000008000,"payload":{"head":4}}
+
+// (b) branch.summarize: leave #5 and attach summary onto #3 with file footprint
+{"seq":6,"parent":3,"type":"branch.summarize","v":1,"time":1760000005000,"payload":{"from":5,"summary":{"id":"bsum-1","role":"user","content":[{"type":"text","text":"Branch exploration summary:\nApproach A hit lock contention."}]},"details":{"read_files":["auth.go"],"modified_files":["token.go"]}}}
+
+// (c) context.edit (omit): hide #8 message m6 from model context on this branch
+{"seq":9,"parent":8,"type":"context.edit","v":1,"time":1760000006000,"payload":{"target":8,"message_id":"m6","content":null,"reason":"overflow_recovery"}}
+
+// (d) context.edit (replace): replace model-visible content blocks only
+{"seq":10,"parent":9,"type":"context.edit","v":1,"time":1760000007000,"payload":{"target":7,"message_id":"m5","content":[{"type":"text","text":"Approach B: context.WithTimeout(5s)"}],"reason":"refine"}}
 ```
 
-### Go API
+### 2. Go API
 
 ```go
 store, err := session.OpenStore(ctx, cwd) // or session.OpenMemoryStore(...)
@@ -240,7 +304,7 @@ jsonl, _ := store.Export(ctx, s.ID(), session.ExportOptions{Format: session.Expo
 forked, _ := store.Fork(ctx, s.ID(), session.ForkOptions{})
 ```
 
-### CLI
+### 3. CLI
 
 ```bash
 # Ephemeral in-memory session (zero disk writes)
@@ -248,7 +312,7 @@ san --no-session
 
 # Resume a session (optionally @<seq> to open directly on a specific branch node)
 san -r <session-id>
-san -r <session-id>@7
+san -r <session-id>@5
 
 # Export active branch to standalone HTML or JSONL
 san export -o transcript.html
@@ -264,7 +328,7 @@ san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 
 | Concern | Mechanism |
 | --- | --- |
-| Project identity | Canonical Git common dir inside Git (shared across worktrees, isolated across clones/submodules); exact start dir outside Git. Settings and trust stay checkout-local. |
+| Project identity | Plaintext `~/.san/projects/--<encoded-path>--/`. Inside Git, trailing `/.git` is stripped from canonical `git-common-dir` (linked worktrees share; clones/submodules stay isolated). Outside Git, exact directory. Settings and trust stay checkout-local. |
 | Atomic batches & recovery | Single-line checksummed, hash-chained `sdk-go` batches synced on commit. Incomplete trailing lines are ignored by readers and truncated by the next writer; damaged complete lines fail closed. |
 | Single writer | Per-session `flock` (`events.jsonl.lock`); concurrent writers receive `sdksession.ErrBusy`. Readers and `SetAttrs` never take the writer lock. |
 | Trash & retention | `Delete` requires a closed, unpinned session and atomically renames its directory to `trash/<sid>/` (7-day retention). `Restore` never overwrites a live ID. `Clean` supports `DryRun` and orphan blob GC. |
