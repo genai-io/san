@@ -432,16 +432,12 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		h.CycleThinkingEffort()
 		return tui.KeyResult{Handled: true, Render: true}
 
-	case "ctrl+e":
+	case "ctrl+e", "ctrl+o":
 		h.ToggleToolsExpanded()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+l":
 		h.resetConversation()
-		return tui.KeyResult{Handled: true, Render: true}
-
-	case "ctrl+o":
-		h.ToggleToolsExpanded()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "alt+up":

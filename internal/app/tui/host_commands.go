@@ -39,7 +39,7 @@ func (h *Host) updateSlashSuggestions(text string) {
 			})
 		}
 	}
-	// Also include native convenience commands when matching a top-level prefix,
+	// Also include tui-native convenience commands when matching a top-level prefix,
 	// and /group subcommands when typing "/group ...".
 	if !strings.Contains(prefix, " ") {
 		for _, extra := range []chat.CommandSuggestion{
@@ -426,30 +426,30 @@ func (h *Host) openCommandPalette() {
 		modeName = "inline"
 	}
 	rows := []overlay.ListRow{
-		{ID: "model", Name: "Models & Providers", Meta: "/models", Description: "Switch model, adjust thinking effort, connect or configure providers"},
-		{ID: "settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
-		{ID: "resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
-		{ID: "tree", Name: "Session Tree", Meta: "/tree", Description: "Browse and switch branches in this session"},
-		{ID: "history", Name: "Session History", Meta: "/history", Description: "Browse turns and expand tool outputs"},
-		{ID: "memory", Name: "Memory & Instructions", Meta: "/memory", Description: "Inspect AGENTS.md files and repository auto-memory"},
-		{ID: "reflect", Name: "Reflection", Meta: "/reflect", Description: "Configure Auto Memory, Auto Skill, and Recap"},
-		{ID: "autopilot", Name: "Autopilot", Meta: "/autopilot", Description: "Configure autopilot steers, continuations, and mission"},
-		{ID: "skills", Name: "Skills", Meta: "/skills", Description: "Enable or disable installed skills"},
-		{ID: "agents", Name: "Agents", Meta: "/agents", Description: "Enable or disable predefined subagents"},
-		{ID: "tools", Name: "Tools", Meta: "/tools", Description: "Enable or disable built-in and MCP tools"},
-		{ID: "persona", Name: "Persona", Meta: "/persona", Description: "Switch the active persona"},
-		{ID: "mcp", Name: "MCP Servers", Meta: "/mcp", Description: "Connect, refresh, or disconnect MCP servers"},
-		{ID: "plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
-		{ID: "tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
-		{ID: "loop", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},
-		{ID: "flow", Name: "Flows", Meta: "/flow", Description: "Inspect saved flow blueprints"},
-		{ID: "group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
-		{ID: "search_eng", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
-		{ID: "mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},
-		{ID: "theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes (Ctrl+D)"},
+		{ID: "/models", Name: "Models & Providers", Meta: "/models", Description: "Switch model, adjust thinking effort, connect or configure providers"},
+		{ID: "/settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
+		{ID: "/resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
+		{ID: "/tree", Name: "Session Tree", Meta: "/tree", Description: "Browse and switch branches in this session"},
+		{ID: "/history", Name: "Session History", Meta: "/history", Description: "Browse turns and expand tool outputs"},
+		{ID: "/memory", Name: "Memory & Instructions", Meta: "/memory", Description: "Inspect AGENTS.md files and repository auto-memory"},
+		{ID: "/reflect", Name: "Reflection", Meta: "/reflect", Description: "Configure Auto Memory, Auto Skill, and Recap"},
+		{ID: "/autopilot", Name: "Autopilot", Meta: "/autopilot", Description: "Configure autopilot steers, continuations, and mission"},
+		{ID: "/skills", Name: "Skills", Meta: "/skills", Description: "Enable or disable installed skills"},
+		{ID: "/agents", Name: "Agents", Meta: "/agents", Description: "Enable or disable predefined subagents"},
+		{ID: "/tools", Name: "Tools", Meta: "/tools", Description: "Enable or disable built-in and MCP tools"},
+		{ID: "/persona", Name: "Persona", Meta: "/persona", Description: "Switch the active persona"},
+		{ID: "/mcp", Name: "MCP Servers", Meta: "/mcp", Description: "Connect, refresh, or disconnect MCP servers"},
+		{ID: "/plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
+		{ID: "/tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
+		{ID: "/loop list", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},
+		{ID: "/flow", Name: "Flows", Meta: "/flow", Description: "Inspect saved flow blueprints"},
+		{ID: "/group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
+		{ID: "/search", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
+		{ID: "/mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},
+		{ID: "/theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes (Ctrl+D)"},
 		{ID: "find", Name: "Search Transcript", Meta: "Ctrl+F", Description: "Search and highlight matches in the conversation"},
-		{ID: "clear", Name: "Clear Conversation", Meta: "Ctrl+L", Description: "Start a fresh session"},
-		{ID: "quit", Name: "Quit San", Meta: "exit", Description: "Exit San cleanly"},
+		{ID: "/clear", Name: "Clear Conversation", Meta: "Ctrl+L", Description: "Start a fresh session"},
+		{ID: "/quit", Name: "Quit San", Meta: "exit", Description: "Exit San cleanly"},
 	}
 
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
@@ -462,56 +462,11 @@ func (h *Host) openCommandPalette() {
 		Hints:        "↑/↓ navigate · Enter open · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
-			switch row.ID {
-			case "model":
-				h.openModelPicker()
-			case "settings":
-				h.openSettingsPanel()
-			case "resume":
-				h.openSessionPicker()
-			case "tree":
-				h.openTreePanel()
-			case "history":
-				h.openHistoryPanel()
-			case "memory":
-				h.openMemoryPanel()
-			case "reflect":
-				h.openReflectPanel()
-			case "autopilot":
-				h.openAutopilotPanel()
-			case "skills":
-				h.openSkillsPanel()
-			case "agents":
-				h.openAgentsPanel()
-			case "tools":
-				h.openToolsPanel()
-			case "persona":
-				h.openPersonaPanel()
-			case "mcp":
-				h.openMCPPanel()
-			case "plugin":
-				h.openPluginPanel()
-			case "tasks":
-				h.openTaskViewer()
-			case "loop":
-				h.openLoopPanel()
-			case "flow":
-				h.openFlowPanel()
-			case "group":
-				h.openGroupPanel()
-			case "search_eng":
-				h.openSearchPanel()
-			case "mode":
-				h.ToggleTUIMode()
-			case "theme":
-				h.toggleTheme()
-			case "find":
+			if row.ID == "find" {
 				h.engine.StartSearch()
-			case "clear":
-				h.resetConversation()
-			case "quit":
-				h.engine.Stop()
+				return
 			}
+			h.handleSlashCommand(row.ID)
 		},
 		OnCancel: h.dismissOverlay,
 	})

@@ -11,7 +11,6 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
-	"github.com/genai-io/tui-go/widget"
 )
 
 // ModelChoice describes one selectable provider/model row matching San's
@@ -113,6 +112,10 @@ type ModelPicker struct {
 	credForm   credFormState
 	statusText string
 	statusErr  bool
+
+	// Cached tab hit geometry from last render for mouse clicking.
+	tabSpans []tabSpan
+	tabRowY  int
 }
 
 func NewModelPicker(choices []ModelChoice, providers []ProviderEntry, cb ModelPickerCallbacks) *ModelPicker {
@@ -288,16 +291,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case term.KeyTab:
-		m.activeTab = (m.activeTab + 1) % 2
-		m.query = m.query[:0]
-		m.scrollTop = 0
-		m.statusText = ""
-		if m.activeTab == 0 {
-			m.rebuildModelRows()
-		} else {
-			m.selected = 0
-			m.rebuildProviderRows()
-		}
+		m.setActiveTab((m.activeTab + 1) % 2)
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case term.KeyUp:
@@ -584,6 +578,22 @@ func (m *ModelPicker) refreshFocusedProvider() {
 	}
 }
 
+func (m *ModelPicker) setActiveTab(tab int) {
+	if tab < 0 || tab > 1 {
+		return
+	}
+	m.activeTab = tab
+	m.query = m.query[:0]
+	m.scrollTop = 0
+	m.statusText = ""
+	if m.activeTab == 0 {
+		m.rebuildModelRows()
+	} else {
+		m.selected = 0
+		m.rebuildProviderRows()
+	}
+}
+
 func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel && !m.credForm.active {
 		if e.WheelDelta < 0 {
@@ -594,140 +604,85 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		return tui.MouseResult{Handled: true, Render: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active {
-		// Row 1 inside the rounded box (top border=0, tabs=1) hosts Models / Providers pills.
-		if e.Y == 1 {
-			modelsEnd := 1 + cardPadX + ansi.Width("  Models  ")
-			provStart := modelsEnd + 2
-			provEnd := provStart + ansi.Width("  Providers  ")
-			if e.X >= 1+cardPadX && e.X < modelsEnd && m.activeTab != 0 {
-				m.activeTab = 0
-				m.query = nil
-				m.rebuildModelRows()
-				m.Invalidate()
-				return tui.MouseResult{Handled: true, Render: true}
-			}
-			if e.X >= provStart && e.X < provEnd && m.activeTab != 1 {
-				m.activeTab = 1
-				m.query = nil
-				m.rebuildProviderRows()
-				m.Invalidate()
-				return tui.MouseResult{Handled: true, Render: true}
+		if e.Y == m.tabRowY {
+			for i, sp := range m.tabSpans {
+				if e.X >= sp.StartX && e.X < sp.EndX {
+					if m.activeTab != i {
+						m.setActiveTab(i)
+					}
+					return tui.MouseResult{Handled: true, Render: true}
+				}
 			}
 		}
 	}
 	return tui.MouseResult{Handled: true}
 }
 
+var modelPickerTabs = []string{"Models", "Providers"}
+
 func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	// Outer rounded border box gives the floating Overlay a calm, crisp boundary.
-	innerW := max(1, width-cardFrameWidth)
-	content := m.Cache.Render(ctx, innerW, func(w int) []string {
-		return m.renderInner(ctx, w)
-	})
-	box := widget.NewBox(modelLines(content.Rows), widget.BoxOptions{
-		Border: widget.BorderRounded,
-		PadX:   cardPadX,
-	})
-	return box.Render(ctx, width)
-}
+	return m.Cache.Render(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		innerW := max(1, cols-cardFrameWidth)
 
-func (m *ModelPicker) renderInner(ctx tui.RenderContext, w int) []string {
-	th := ctx.ThemeOrDefault()
-	rule := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("─", max(1, w)))
+		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
+		m.tabRowY = 3 // top border (0) + header (1) + blank (2) + tab row (3)
 
-	// Tabs: "Models" / "Providers" with guaranteed high-contrast foreground on th.Focus.
-	activePill := th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold()
-	inactiveTab := th.Style().Fg(th.Muted).Bold()
-	var tabs string
-	if m.activeTab == 0 {
-		tabs = activePill.Render("  Models  ") + "  " + inactiveTab.Render("  Providers  ")
-	} else {
-		tabs = inactiveTab.Render("  Models  ") + "  " + activePill.Render("  Providers  ")
-	}
+		budget := CardBodyHeight(ctx.Viewport.Height, true, true)
+		listLimit := max(2, budget-3)
 
-	// Search bar (SurfaceBg pill + IME hardware cursor when credForm is inactive).
-	q := string(m.query)
-	ph := "Type to filter models..."
-	if m.activeTab == 1 {
-		ph = "Type to filter providers..."
-	}
-	var searchText string
-	showSearchCursor := m.focused && !m.credForm.active
-	if q == "" {
-		if showSearchCursor {
-			searchText = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
-		} else {
-			searchText = " " + th.Fg(th.Muted, ph)
-		}
-	} else {
-		suffix := ""
+		var body []string
+		var footer []string
 		if m.activeTab == 0 {
+			body, footer = m.renderModelsBody(th, innerW, listLimit)
+		} else {
+			body = m.renderProvidersBody(th, innerW, listLimit)
+		}
+
+		searchHint := "Type to filter models..."
+		searchCount := ""
+		if m.activeTab == 1 {
+			searchHint = "Type to filter providers..."
+		} else if len(m.query) > 0 {
 			cnt := 0
 			for _, r := range m.modelRows {
 				if !r.isHeader {
 					cnt++
 				}
 			}
-			suffix = fmt.Sprintf(" (%d/%d)", cnt, len(m.choices))
+			searchCount = formatFilterCount(cnt, len(m.choices))
 		}
-		if showSearchCursor {
-			searchText = " " + th.Fg(th.TextBright, q) + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, suffix)
-		} else {
-			searchText = " " + th.Fg(th.TextBright, q) + th.Fg(th.Muted, suffix)
+
+		var hints string
+		switch {
+		case m.credForm.active:
+			hints = "Type or paste key · Tab next field · Enter save & connect · Esc cancel"
+		case m.activeTab == 0:
+			hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
+		default:
+			hints = "↑/↓ navigate · Enter connect/expand · d disconnect · r refresh · Tab models · Esc close"
 		}
-	}
-	searchRow := th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(searchText, w))
 
-	// Reserve rows for tabs/search/rule/hints (7) + Box border (2) + overlay margin.
-	maxCard := max(12, (ctx.Viewport.Height*85)/100-2)
-	bodyHeight := max(4, min(16, maxCard-9))
-	listLimit := max(2, bodyHeight-3)
-
-	var body []string
-	var footerLines []string
-
-	if m.activeTab == 0 {
-		body, footerLines = m.renderModelsBody(th, w, listLimit)
-	} else {
-		body = m.renderProvidersBody(th, w, listLimit)
-	}
-
-	if m.statusText != "" {
-		clr := th.Success
-		if m.statusErr {
-			clr = th.Error
-		}
-		footerLines = append(footerLines, "  "+th.Fg(clr, ansi.Truncate(m.statusText, max(1, w-2), "…")))
-	}
-
-	targetBody := max(0, bodyHeight-len(footerLines))
-	if len(body) > targetBody {
-		body = body[:targetBody]
-	}
-	for len(body) < targetBody {
-		body = append(body, "")
-	}
-	body = append(body, footerLines...)
-
-	var hints string
-	switch {
-	case m.credForm.active:
-		hints = "Type or paste key · Tab next field · Enter save & connect · Esc cancel"
-	case m.activeTab == 0:
-		hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
-	default:
-		hints = "↑/↓ navigate · Enter connect/expand · d disconnect · r refresh · Tab models · Esc close"
-	}
-
-	out := make([]string, 0, len(body)+8)
-	out = append(out, tabs)
-	out = append(out, "")
-	out = append(out, searchRow)
-	out = append(out, "")
-	out = append(out, body...)
-	out = append(out, rule)
-	out = append(out, th.Fg(th.Muted, ansi.Truncate(hints, w, "…")))
-	return out
+		return RenderCard(ctx, cols, CardFrame{
+			Glyph:         "◈",
+			Title:         "Models",
+			Tagline:       "switch model or configure providers",
+			Tabs:          modelPickerTabs,
+			ActiveTab:     m.activeTab,
+			Searchable:    true,
+			SearchQuery:   string(m.query),
+			SearchHint:    searchHint,
+			SearchCount:   searchCount,
+			Focused:       m.focused,
+			ShowCursor:    !m.credForm.active,
+			Body:          body,
+			MinBodyHeight: max(4, budget-len(footer)-1),
+			Footer:        footer,
+			Status:        m.statusText,
+			StatusErr:     m.statusErr,
+			Hints:         hints,
+		}).Rows
+	})
 }
 
 func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
@@ -985,14 +940,7 @@ func bestProviderStatus(methods []AuthMethodEntry) llm.Status {
 }
 
 func providerStatusDot(st llm.Status, th *theme.Theme) string {
-	switch st {
-	case llm.StatusConnected:
-		return th.Fg(th.Success, "●")
-	case llm.StatusAvailable:
-		return th.Fg(th.Warning, "◐")
-	default:
-		return th.Fg(th.Dim, "○")
-	}
+	return dotForState(st == llm.StatusConnected, st == llm.StatusAvailable, false, th)
 }
 
 func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
@@ -1023,10 +971,4 @@ func formatWindowColumn(tokens int) string {
 	default:
 		return ""
 	}
-}
-
-type modelLines []string
-
-func (l modelLines) Render(_ tui.RenderContext, width int) tui.Lines {
-	return tui.Lines{Rows: l, Width: width}
 }

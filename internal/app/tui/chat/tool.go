@@ -14,8 +14,6 @@ import (
 	"github.com/genai-io/tui-go/widget"
 )
 
-var toolSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
 // ToolStatus represents the lifecycle state of a ToolCall component.
 type ToolStatus uint8
 
