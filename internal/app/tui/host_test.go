@@ -88,8 +88,8 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	h.Engine().RenderNow()
 
 	screen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "▎ $ go test ./...") {
-		t.Fatalf("expected streamed markdown and unified shell card on screen:\n%s", screen)
+	if !strings.Contains(screen, "plan") || !strings.Contains(screen, "●  go test ./...") {
+		t.Fatalf("expected streamed markdown and shell command row on screen:\n%s", screen)
 	}
 	if strings.Contains(screen, "line 1 hidden-head") {
 		t.Fatalf("expected collapsed bash head before Ctrl+O:\n%s", screen)

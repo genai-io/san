@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -14,44 +15,39 @@ import (
 )
 
 const (
-	// shellCardMaxWidth caps card width on ultrawide terminals so short commands
-	// do not stretch empty slabs or push duration/exit badges far from the text.
-	shellCardMaxWidth = 108
 	// maxCollapsedCommandLines keeps tall heredoc / inline scripts bounded in
 	// collapsed view while Ctrl+E reveals the entire script.
 	maxCollapsedCommandLines = 3
 )
 
-// renderShellCard renders Bash / Zsh / PowerShell executions as a unified
-// terminal surface card: col-0 accent bar (aligned with ● / ❭ / ✦), col-2
-// prompt glyph ($ or >), col-4 command & output text sharing one subtle
-// surface background, and a right-aligned duration or exit badge.
+// renderShellCard renders Bash / Zsh / PowerShell executions cleanly on San's
+// open canvas:
+//   - col-0 unified ● timeline dot (breathing while running, dim when settled,
+//     warning on approval, error on failure) anchored on row 0 of the command block
+//   - full-width syntax-highlighted command block with symmetric 2-col outer
+//     margins (col 2..cols-3) and symmetric 1-col inner padding, holding
+//     # description, command lines, folded-line count, and inline duration/exit badge
+//   - classic quiet │ / └ rail on the transparent canvas at col 2 for output
 func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
-	cardW := min(max(1, cols-1), shellCardMaxWidth)
+	if cols <= 0 {
+		cols = 80
+	}
 	command, description := parseShellInput(t.call.Input)
 	if strings.TrimSpace(command) == "" {
 		command = "(no command)"
 	}
 
-	prompt := "$ "
-	if t.call.Name == tool.ToolPowerShell {
-		prompt = "> "
-	}
-
-	bg := th.SurfaceBg
-	barClr := shellAccentColor(th)
-	promptClr := th.Dim
+	cmdBg := th.SurfaceBg
+	dotClr := th.Dim
+	railClr := th.Border
 	switch t.status {
 	case ToolError:
-		bg = errorSurfaceBg(th)
-		barClr = th.Error
-		promptClr = th.Error
+		cmdBg = errorSurfaceBg(th)
+		dotClr = th.Error
+		railClr = th.Error
 	case ToolAwaitingApproval:
-		barClr = th.Warning
-		promptClr = th.Warning
-	case ToolRunning:
-		barClr = shellRunningBarColor(th, t.frame)
-		promptClr = th.Focus
+		dotClr = th.Warning
+		railClr = th.Warning
 	}
 
 	var details toolresult.BashDetails
@@ -64,17 +60,23 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 
 	badgeText, badgeClr := t.shellBadge(th, details, rawContent)
 
-	// Content area inside the card:
-	//   col 0: "▎" (1)
-	//   col 1: " " (1)
-	//   col 2..3: "$ " or "  " (2)
-	//   col 4..cardW-2: text (cmdRoom)
-	//   col cardW-1: " " (1 right breathing cell)
-	const leftChrome = 4 // "▎ $ "
-	const rightPad = 1
-	cmdRoom := max(1, cardW-leftChrome-rightPad)
+	// Symmetric 2-col outer margins: "$ " / "  " on the left, 2 cols breathing on
+	// the right (reduced gracefully on very narrow terminals).
+	leftMargin := min(2, max(0, cols-2))
+	rightMargin := min(2, max(0, cols-leftMargin-3))
+	blockW := max(1, cols-leftMargin-rightMargin)
+	innerPad := 1
+	if blockW < 4 {
+		innerPad = 0
+	}
+	cmdRoom := max(1, blockW-2*innerPad)
 
-	allCmdLines := wrapShellCommand(command, cmdRoom)
+	effectiveOutW := max(1, cols-rightMargin)
+	const outIndentW = 4 // "  │ " / "  └ "
+	outRoom := max(1, effectiveOutW-outIndentW)
+
+	isPowerShell := t.call.Name == tool.ToolPowerShell
+	allCmdLines := wrapShellSpanLines(tokenizeShellCommand(command, isPowerShell), cmdRoom)
 	cmdLines := allCmdLines
 	omittedCmdLabel := ""
 	if !t.expanded && len(allCmdLines) > maxCollapsedCommandLines {
@@ -87,141 +89,127 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		}
 	}
 
-	var rows []string
+	// Build all rows that belong inside the unified command block:
+	// optional "# description", visible syntax-highlighted command lines,
+	// optional "… +N command lines", and fallback critical badge if the last
+	// line was too wide for inline placement.
+	type blockRow struct {
+		text  string
+		width int
+	}
+	var blockRows []blockRow
 
-	// Surface description quietly only for multi-line scripts or expanded view;
-	// short single-line commands stay clean and self-explanatory.
-	if description != "" && (len(allCmdLines) > 1 || t.expanded) {
-		descText := ansi.Truncate(description, max(1, cmdRoom), "…")
-		hash := th.Style().Fg(th.Dim).Bg(bg).Render("# ")
-		descAnsi := th.Style().Fg(th.Dim).Bg(bg).Italic().Render(descText)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, hash+descAnsi, 2+ansi.Width(descText), "", 0, cardW))
+	if description != "" && (len(allCmdLines) > 1 || t.expanded) && !commandStartsWithSameComment(command, description) {
+		descLine := "# " + ansi.Truncate(description, max(1, cmdRoom-2), "…")
+		blockRows = append(blockRows, blockRow{
+			text:  th.Style().Fg(th.Dim).Bg(cmdBg).Italic().Render(descLine),
+			width: ansi.Width(descLine),
+		})
 	}
 
-	// Render command lines; place the right-aligned badge on the last visible
-	// command row (or the folded-command row) when it fits with >= 2 cols gap.
 	badgePlaced := false
-	for i, cl := range cmdLines {
-		isFirst := i == 0
+	inlineSep := th.Style().Fg(th.Dim).Bg(cmdBg).Render(" · ")
+	const inlineSepW = 3
+	for i, spans := range cmdLines {
 		isLast := i == len(cmdLines)-1 && omittedCmdLabel == ""
-
-		var rightAnsi string
-		rightW := 0
+		styled, w := renderShellSpans(spans, th, cmdBg)
 		if isLast && badgeText != "" {
 			bw := ansi.Width(badgeText)
-			if ansi.Width(cl)+2+bw <= cmdRoom {
-				rightAnsi = th.Style().Fg(badgeClr).Bg(bg).Render(badgeText)
-				rightW = bw
+			if w+inlineSepW+bw <= cmdRoom {
+				styled += inlineSep + th.Style().Fg(badgeClr).Bg(cmdBg).Render(badgeText)
+				w += inlineSepW + bw
 				badgePlaced = true
 			}
 		}
-
-		prefix := th.Style().Fg(promptClr).Bg(bg).Render("  ")
-		if isFirst {
-			prefix = th.Style().Fg(promptClr).Bg(bg).Render(prompt)
-		}
-		textAnsi := th.Style().Fg(th.TextBright).Bg(bg).Render(cl)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, prefix+textAnsi, 2+ansi.Width(cl), rightAnsi, rightW, cardW))
+		blockRows = append(blockRows, blockRow{text: styled, width: w})
 	}
 
-	indent := th.Style().Bg(bg).Render("  ")
 	if omittedCmdLabel != "" {
-		var rightAnsi string
-		rightW := 0
+		styled := th.Style().Fg(th.Dim).Bg(cmdBg).Italic().Render(omittedCmdLabel)
+		w := ansi.Width(omittedCmdLabel)
 		if badgeText != "" {
 			bw := ansi.Width(badgeText)
-			if ansi.Width(omittedCmdLabel)+2+bw <= cmdRoom {
-				rightAnsi = th.Style().Fg(badgeClr).Bg(bg).Render(badgeText)
-				rightW = bw
+			if w+inlineSepW+bw <= cmdRoom {
+				styled += inlineSep + th.Style().Fg(badgeClr).Bg(cmdBg).Render(badgeText)
+				w += inlineSepW + bw
 				badgePlaced = true
 			}
 		}
-		omittedAnsi := th.Style().Fg(th.Dim).Bg(bg).Italic().Render(omittedCmdLabel)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, indent+omittedAnsi, 2+ansi.Width(omittedCmdLabel), rightAnsi, rightW, cardW))
+		blockRows = append(blockRows, blockRow{text: styled, width: w})
 	}
 
-	// Build output lines (if any).
-	outRows, omittedOutLabel := t.shellOutputRows(rawContent, details, hasDetails, cmdRoom)
-
-	// Multi-line command headers with output get a whisper-quiet hairline divider.
-	hasMultiRowHeader := len(rows) > 1
-	hasOutput := len(outRows) > 0 || omittedOutLabel != ""
-	if hasMultiRowHeader && hasOutput && cardW >= 8 {
-		ruleLen := max(1, cardW-3)
-		rule := th.Style().Fg(th.Border).Bg(bg).Render(strings.Repeat("─", ruleLen))
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, rule, ruleLen, "", 0, cardW))
+	// Never silently drop critical status badges (error, approval, background)
+	// when a long command filled the full width of the last row.
+	if !badgePlaced && badgeText != "" && (t.status == ToolError || t.status == ToolAwaitingApproval || details.TaskID != "") {
+		bText := ansi.Truncate(badgeText, cmdRoom, "…")
+		blockRows = append(blockRows, blockRow{
+			text:  th.Style().Fg(badgeClr).Bg(cmdBg).Render(bText),
+			width: ansi.Width(bText),
+		})
 	}
 
+	var rows []string
+	dotPrefix := ""
+	contPrefix := strings.Repeat(" ", leftMargin)
+	if leftMargin > 0 {
+		var rawDot string
+		if t.status == ToolRunning {
+			rawDot = widgets.LiveDot(t.frame) + " "
+		} else {
+			rawDot = th.Fg(dotClr, "● ")
+		}
+		dotPrefix = ansi.Truncate(rawDot, leftMargin, "")
+	}
+	bgSpace := th.Style().Bg(cmdBg)
+	padLeftStr := ""
+	if innerPad > 0 {
+		padLeftStr = bgSpace.Render(strings.Repeat(" ", innerPad))
+	}
+	for i, br := range blockRows {
+		prefix := contPrefix
+		if i == 0 {
+			prefix = dotPrefix
+		}
+		content := br.text
+		contentW := br.width
+		if contentW > cmdRoom {
+			content = ansi.Truncate(content, cmdRoom, "")
+			contentW = ansi.Width(content)
+		}
+		trailPad := max(0, blockW-innerPad-contentW)
+		row := prefix + padLeftStr + content
+		if trailPad > 0 {
+			row += bgSpace.Render(strings.Repeat(" ", trailPad))
+		}
+		rows = append(rows, ansi.Truncate(row, cols, ""))
+	}
+
+	// Build output rows on the clean transparent canvas with San's classic │ / └ rail
+	// aligned cleanly at col 2 beneath the left edge of the command block.
+	outRows, omittedOutLabel := t.shellOutputRows(rawContent, details, hasDetails, outRoom)
+	var renderedOut []string
 	if omittedOutLabel != "" {
-		omitted := th.Style().Fg(th.Dim).Bg(bg).Italic().Render(omittedOutLabel)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, indent+omitted, 2+ansi.Width(omittedOutLabel), "", 0, cardW))
+		renderedOut = append(renderedOut, th.Style().Fg(th.Dim).Italic().Render(omittedOutLabel))
 	}
 	for _, ol := range outRows {
 		outClr := th.Muted
 		if t.status == ToolDone && t.expanded && ol == "no output" && strings.TrimSpace(rawContent) == "" {
 			outClr = th.Dim
 		}
-		lineAnsi := th.Style().Fg(outClr).Bg(bg).Render(ol)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, indent+lineAnsi, 2+ansi.Width(ol), "", 0, cardW))
+		renderedOut = append(renderedOut, th.Fg(outClr, ol))
 	}
 
-	// Never silently drop critical status badges (error, approval, background)
-	// when a long command filled the full width of the command row.
-	if !badgePlaced && badgeText != "" && (t.status == ToolError || t.status == ToolAwaitingApproval || details.TaskID != "") {
-		bText := ansi.Truncate(badgeText, cmdRoom, "…")
-		badgeAnsi := th.Style().Fg(badgeClr).Bg(bg).Render(bText)
-		rows = append(rows, renderSurfaceRow(th, bg, barClr, indent+badgeAnsi, 2+ansi.Width(bText), "", 0, cardW))
+	closed := t.status == ToolDone || t.status == ToolError
+	for i, item := range renderedOut {
+		marker := "│ "
+		if closed && i == len(renderedOut)-1 {
+			marker = "└ "
+		}
+		line := contPrefix + th.Fg(railClr, marker) + item
+		rows = append(rows, ansi.Truncate(line, effectiveOutW, ""))
 	}
 
 	return rows
-}
-
-func renderSurfaceRow(th *theme.Theme, bg, barClr theme.Color, leftAnsi string, leftW int, rightAnsi string, rightW int, cardW int) string {
-	// Layout: "▎" (1) + " " (1) + left (leftW) + pad + right (rightW) + " " (1) = cardW
-	bar := th.Style().Fg(barClr).Bg(bg).Render("▎")
-	if cardW <= 2 {
-		return bar
-	}
-	lead := th.Style().Bg(bg).Render(" ")
-	innerBudget := cardW - 2 // after "▎ "
-	padCount := innerBudget - leftW - rightW - 1
-	if padCount < 0 {
-		padCount = 0
-	}
-	trailCount := 1
-	if leftW+rightW >= innerBudget {
-		trailCount = 0
-	}
-	var sb strings.Builder
-	sb.WriteString(bar)
-	sb.WriteString(lead)
-	sb.WriteString(leftAnsi)
-	if padCount > 0 {
-		sb.WriteString(th.Style().Bg(bg).Render(strings.Repeat(" ", padCount)))
-	}
-	if rightW > 0 {
-		sb.WriteString(rightAnsi)
-	}
-	if trailCount > 0 {
-		sb.WriteString(th.Style().Bg(bg).Render(" "))
-	}
-	return sb.String()
-}
-
-// shellRunningBarColor breathes smoothly across 6 frames, matching the calm
-// cadence of LiveStar and LiveDot.
-func shellRunningBarColor(th *theme.Theme, frame int) theme.Color {
-	rest := shellAccentColor(th)
-	switch frame % 6 {
-	case 1, 5:
-		return th.Muted
-	case 2, 3:
-		return th.Focus
-	case 4:
-		return th.Muted
-	default:
-		return rest
-	}
 }
 
 func (t *ToolCall) shellBadge(th *theme.Theme, details toolresult.BashDetails, rawContent string) (string, theme.Color) {
@@ -281,8 +269,16 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		tailTruncated = details.TailTruncated
 	}
 
-	output = strings.TrimSuffix(normalizeNewlines(output), "\n")
-	if output == "" || (hasDetails && details.LineCount == 0 && !t.expanded) {
+	output = strings.TrimSuffix(normalizeCRLF(output), "\n")
+	var extraError string
+	if t.status == ToolError && t.expanded {
+		if reason := fullShellErrorReason(rawContent, details); reason != "" {
+			if !shellBadgeCoversReason(compactShellErrorBadge(rawContent, details), reason) {
+				extraError = reason
+			}
+		}
+	}
+	if (output == "" && extraError == "") || (hasDetails && details.LineCount == 0 && !t.expanded) {
 		if t.status == ToolDone && t.expanded {
 			return []string{"no output"}, ""
 		}
@@ -290,7 +286,14 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	}
 
 	if t.expanded {
-		return wrapShellOutput(output, room), ""
+		var out []string
+		if output != "" {
+			out = wrapShellOutput(output, room)
+		}
+		if extraError != "" {
+			out = append(out, wrapShellOutput(normalizeCRLF(extraError), room)...)
+		}
+		return out, ""
 	}
 
 	limit := t.bashPreviewLines
@@ -302,7 +305,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	}
 
 	preview := toolresult.LastLines(output, limit)
-	preview = strings.TrimSuffix(normalizeNewlines(preview), "\n")
+	preview = strings.TrimSuffix(normalizeCRLF(preview), "\n")
 	if preview == "" {
 		return nil, ""
 	}
@@ -335,6 +338,13 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	return out, omitted
 }
 
+func normalizeCRLF(s string) string {
+	if !strings.Contains(s, "\r\n") {
+		return s
+	}
+	return strings.ReplaceAll(s, "\r\n", "\n")
+}
+
 func parseShellInput(raw string) (command, description string) {
 	var params struct {
 		Command     string `json:"command"`
@@ -343,26 +353,17 @@ func parseShellInput(raw string) (command, description string) {
 	if err := json.Unmarshal([]byte(raw), &params); err != nil {
 		return "", ""
 	}
-	return normalizeNewlines(params.Command), strings.Join(strings.Fields(params.Description), " ")
+	desc := sanitizeShellLine(strings.NewReplacer("\r", " ", "\n", " ").Replace(params.Description))
+	return normalizeNewlines(params.Command), strings.Join(strings.Fields(desc), " ")
 }
 
-func wrapShellCommand(command string, room int) []string {
-	room = max(1, room)
-	rawLines := strings.Split(strings.TrimSuffix(command, "\n"), "\n")
-	var out []string
-	for _, raw := range rawLines {
-		clean := strings.ReplaceAll(raw, "\t", "    ")
-		wrapped := ansi.Wrap(clean, room)
-		if len(wrapped) == 0 {
-			out = append(out, "")
-			continue
-		}
-		out = append(out, wrapped...)
+func commandStartsWithSameComment(command, description string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(command), "\n")
+	first = strings.TrimSpace(first)
+	if !strings.HasPrefix(first, "#") {
+		return false
 	}
-	if len(out) == 0 {
-		return []string{""}
-	}
-	return out
+	return strings.TrimSpace(strings.TrimPrefix(first, "#")) == strings.TrimSpace(description)
 }
 
 func wrapShellOutput(output string, room int) []string {
@@ -382,7 +383,9 @@ func wrapShellOutput(output string, room int) []string {
 
 func sanitizeShellLine(s string) string {
 	s = ansi.Strip(s)
-	// Keep the final carriage-return overwrite when a command emits progress updates.
+	// Keep the final carriage-return overwrite when a command emits progress updates;
+	// trailing CR without replacement leaves the preceding text visible.
+	s = strings.TrimRight(s, "\r")
 	if idx := strings.LastIndexByte(s, '\r'); idx >= 0 {
 		s = s[idx+1:]
 	}
@@ -396,7 +399,7 @@ func sanitizeShellLine(s string) string {
 }
 
 func stripShellErrorFooter(content, errMsg string) string {
-	trimmed := strings.TrimSuffix(normalizeNewlines(content), "\n")
+	trimmed := strings.TrimSuffix(normalizeCRLF(content), "\n")
 	if errMsg != "" {
 		if trimmed == "Error: "+errMsg {
 			return ""
@@ -415,18 +418,45 @@ func stripShellErrorFooter(content, errMsg string) string {
 	return trimmed
 }
 
-func compactShellErrorBadge(content string, details toolresult.BashDetails) string {
+func fullShellErrorReason(content string, details toolresult.BashDetails) string {
 	reason := strings.TrimSpace(details.Error)
 	if reason == "" {
-		trimmed := strings.TrimSuffix(normalizeNewlines(content), "\n")
+		trimmed := strings.TrimSuffix(normalizeCRLF(content), "\n")
 		if idx := strings.LastIndex(trimmed, "\nError: "); idx >= 0 {
 			reason = strings.TrimSpace(trimmed[idx+len("\nError: "):])
 		} else if after, ok := strings.CutPrefix(trimmed, "Error: "); ok {
 			reason = strings.TrimSpace(after)
 		}
 	}
+	return reason
+}
+
+func shellBadgeCoversReason(badge, reason string) bool {
+	if strings.ContainsAny(reason, "\r\n") {
+		return false
+	}
+	clean := strings.TrimSpace(sanitizeShellLine(reason))
+	if badge == clean {
+		return true
+	}
+	if code, ok := strings.CutPrefix(clean, "exit code "); ok && badge == "exit "+strings.TrimSpace(code) {
+		return true
+	}
+	if code, ok := strings.CutPrefix(clean, "exit status "); ok && badge == "exit "+strings.TrimSpace(code) {
+		return true
+	}
+	return false
+}
+
+func compactShellErrorBadge(content string, details toolresult.BashDetails) string {
+	reason := fullShellErrorReason(content, details)
+	reason, _, _ = strings.Cut(normalizeNewlines(reason), "\n")
+	reason = strings.TrimSpace(sanitizeShellLine(reason))
 	if reason == "" {
 		return "failed"
+	}
+	if code, ok := strings.CutPrefix(reason, "exit code "); ok {
+		return "exit " + strings.TrimSpace(code)
 	}
 	if code, ok := strings.CutPrefix(reason, "exit status "); ok {
 		return "exit " + strings.TrimSpace(code)

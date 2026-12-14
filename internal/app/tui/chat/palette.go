@@ -83,18 +83,6 @@ func errorSurfaceBg(th *theme.Theme) theme.Color {
 	return theme.Hex("#2D181E")
 }
 
-// shellAccentColor returns the resting left-bar color for settled shell cards,
-// tuned for subtle but clear separation against SurfaceBg in both themes.
-func shellAccentColor(th *theme.Theme) theme.Color {
-	if th != nil && th.Appearance == theme.AppearanceDark {
-		return theme.Hex("#475E7E")
-	}
-	if th != nil {
-		return th.Border
-	}
-	return theme.Hex("#CFD8E3")
-}
-
 // logoColors returns the three-tier Daoist emblem hues (begonia rose -> wisteria -> Focus blue).
 func logoColors(th *theme.Theme) [3]theme.Color {
 	if th != nil && th.Appearance == theme.AppearanceLight {

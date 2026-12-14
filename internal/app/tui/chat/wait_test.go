@@ -64,13 +64,13 @@ func TestWaitIndicatorSubSecondRenderAndClockTick(t *testing.T) {
 
 	now = base.Add(4250 * time.Millisecond)
 	w.TickClock()
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Waiting for model · 4.2s" {
-		t.Fatalf("4.25s render = %q, want %q", got, "✦ Waiting for model · 4.2s")
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 4.2s" {
+		t.Fatalf("4.25s render = %q, want %q", got, "✦ Thinking · 4.2s")
 	}
 
 	now = base.Add(65 * time.Second)
 	w.TickClock()
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Waiting for model · 1m 5s" {
-		t.Fatalf("65s render = %q, want %q", got, "✦ Waiting for model · 1m 5s")
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 1m 5s" {
+		t.Fatalf("65s render = %q, want %q", got, "✦ Thinking · 1m 5s")
 	}
 }
