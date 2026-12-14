@@ -100,9 +100,8 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 
 	h.showOverlay(modal, tui.OverlayOptions{
 		Anchor:    tui.AnchorBottomCenter,
-		Width:     tui.Percent(90),
-		MinWidth:  40,
+		Width:     tui.Percent(100),
 		MaxHeight: tui.Percent(55),
-		Margin:    tui.Margin{Top: 1, Right: 2, Bottom: 4, Left: 2},
+		Margin:    tui.Margin{Top: 1, Bottom: 1},
 	})
 }

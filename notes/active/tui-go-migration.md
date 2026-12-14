@@ -110,6 +110,13 @@ internal/app/tui2/
 - **薄改外壳**：`internal/app/tui/` 下业务编排逻辑（`agent.go`、`autopilot.go`、`flow*.go`、`group*.go`、`memory*.go`、`recap.go`、`btw.go`、`cron.go`、`file_watcher.go`、`model_session*.go`、`model_compact.go`、`model_turn_queue.go`、`model_tasks*.go`）将 `tea.Cmd` 改为直接协程 + `engine.Update()`，保留核心状态机。
 - **删除**：`model_scrollback.go`、`terminal_output.go`、`update_resize.go`、`widgets/panel.go`、`activeOverlay()` 路由表、`go.mod` 中的 `bubbletea` / `ultraviolet` fork `replace` 及 `bubbles` / `lipgloss` / `glamour` 依赖。
 
+## 视觉与功能严格对齐原则
+
+替换底层引擎不得改变 San 原有的视觉风格、配色体系、界面布局或破坏任何既有功能：
+- **配色 100% 沿用 San 现有深/浅色板**（`#80A8F1`/`#305C9F` Focus 蓝、`#D8E2F0`/`#1F2937` 正文、`#C4B5FD`/`#6D28D9` 紫色 YOLO、`#71717A`/`#A1A1AA` 中性分割线、海棠粉→紫藤→Focus 蓝三阶道家半块徽标）。
+- **组件与面板布局严格复刻原界面**：启动页三行徽标、单色沉稳的工具行层级（已结算 `●` 淡灰、正文 `●` 高亮）、底部双分割线 `❭ ` 输入条、无多余外框的 `Models / Providers` 双标签选择器、以及原位分割线审批条。
+- **只升级渲染引擎与底层交互能力**，不另起一套视觉设计。
+
 ## 实施阶段
 
 ### Phase 1：并行新壳 + 主对话流闭环

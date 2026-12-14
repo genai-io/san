@@ -24,13 +24,9 @@ type Composer struct {
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
-	ph := opts.Placeholder
-	if ph == "" {
-		ph = "Message San… (/ for commands, Shift+Enter for newline)"
-	}
 	ed := widget.NewEditor(widget.EditorOptions{
 		Prompt:      userPromptGlyph,
-		Placeholder: ph,
+		Placeholder: opts.Placeholder,
 		OnSubmit:    opts.OnSubmit,
 		Completer:   opts.Completer,
 	})

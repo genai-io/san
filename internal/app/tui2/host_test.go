@@ -122,7 +122,7 @@ func TestHostApprovalOverlayResolvesPermissionGate(t *testing.T) {
 	h.Engine().RenderNow()
 
 	screen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "Permission Required") || !strings.Contains(screen, "go test ./...") {
+	if !strings.Contains(screen, "Allow Bash?") || !strings.Contains(screen, "go test ./...") {
 		t.Fatalf("expected approval overlay on screen:\n%s", screen)
 	}
 	if !strings.Contains(screen, "Running tests to verify changes.") {

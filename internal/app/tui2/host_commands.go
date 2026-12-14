@@ -56,9 +56,9 @@ func (h *Host) handleSlashCommand(text string) bool {
 		return true
 	case "/theme":
 		if h.engine.Theme().Appearance == theme.AppearanceDark {
-			h.engine.SetTheme(theme.DefaultLight())
+			h.engine.SetTheme(chat.LightTheme())
 		} else {
-			h.engine.SetTheme(theme.DefaultDark())
+			h.engine.SetTheme(chat.DarkTheme())
 		}
 		h.refreshStatus()
 		return true
@@ -119,9 +119,9 @@ func (h *Host) openModelPicker() {
 
 	h.showOverlay(picker, tui.OverlayOptions{
 		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(70),
+		Width:     tui.Percent(92),
 		MinWidth:  40,
-		MaxHeight: tui.Percent(75),
+		MaxHeight: tui.Percent(85),
 		Margin:    tui.UniformMargin(1),
 	})
 }
@@ -258,9 +258,9 @@ func (h *Host) openCommandPalette() {
 			h.ToggleTUIMode()
 		case "theme":
 			if h.engine.Theme().Appearance == theme.AppearanceDark {
-				h.engine.SetTheme(theme.DefaultLight())
+				h.engine.SetTheme(chat.LightTheme())
 			} else {
-				h.engine.SetTheme(theme.DefaultDark())
+				h.engine.SetTheme(chat.DarkTheme())
 			}
 			h.refreshStatus()
 		case "tools":

@@ -57,9 +57,9 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		tui.Flex(wait, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
 			return l.waiting
 		})),
-		tui.Flex(widget.NewRule(), tui.Shrink(0), tui.MinSize(1)),
+		tui.Flex(chat.NewSeparator(), tui.Shrink(0), tui.MinSize(1)),
 		tui.Flex(composer, tui.Shrink(1), tui.MinSize(1), tui.MaxSize(8)),
-		tui.Flex(widget.NewRule(), tui.Shrink(0), tui.MinSize(1)),
+		tui.Flex(chat.NewSeparator(), tui.Shrink(0), tui.MinSize(1)),
 		tui.Flex(statusBar, tui.Shrink(1), tui.MinSize(1)),
 	)
 

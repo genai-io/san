@@ -224,9 +224,9 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		Completer:   h.completeCommand,
 	})
 
-	initialTheme := theme.DefaultDark()
+	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
-		initialTheme = theme.DefaultLight()
+		initialTheme = chat.LightTheme()
 	}
 
 	h.engine = tui.New(tui.Options{
@@ -236,9 +236,9 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		Theme:      initialTheme,
 		OnColorScheme: func(dark bool) {
 			if dark {
-				h.engine.SetTheme(theme.DefaultDark())
+				h.engine.SetTheme(chat.DarkTheme())
 			} else {
-				h.engine.SetTheme(theme.DefaultLight())
+				h.engine.SetTheme(chat.LightTheme())
 			}
 			h.refreshStatus()
 		},
@@ -319,9 +319,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 
 	case "ctrl+d":
 		if h.engine.Theme().Appearance == theme.AppearanceDark {
-			h.engine.SetTheme(theme.DefaultLight())
+			h.engine.SetTheme(chat.LightTheme())
 		} else {
-			h.engine.SetTheme(theme.DefaultDark())
+			h.engine.SetTheme(chat.DarkTheme())
 		}
 		h.refreshStatus()
 		return tui.KeyResult{Handled: true, Render: true}

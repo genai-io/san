@@ -58,7 +58,7 @@ func (s *StatusBar) rebuild() {
 		if mode != "" {
 			return mode
 		}
-		return "  " + th.Fg(th.Dim, "shift+tab mode · /help")
+		return "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 	})
 
 	var segs []widget.StatusSegment
@@ -124,7 +124,7 @@ func formatOperationMode(mode setting.OperationMode, th *theme.Theme) string {
 	case setting.ModeAutoPilot:
 		return "  " + th.Fg(th.Warning, "⏵⏵ autopilot")
 	case setting.ModeBypassPermissions:
-		return "  " + th.Style().Fg(th.Error).Bold().Render("⏵⏵ YOLO")
+		return "  " + th.Fg(yoloColor(th), "⏵⏵ YOLO")
 	default:
 		return ""
 	}

@@ -1,15 +1,30 @@
 package chat
 
 import (
-	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
 
-// Welcome renders the startup banner at the top of a fresh session.
-// Because it stays mounted as a component, selecting a model updates it live.
+// San's three-step half-block emblem from the Dao De Jing (1 -> 2 -> 3),
+// matching internal/app/tui/welcome.go identically.
+var sanLogoPatterns = [3]string{
+	"▀▀▀▀▀▀▀▀",
+	"▀▀▀  ▀▀▀",
+	"▀▀ ▀▀ ▀▀",
+}
+
+const (
+	welcomeLogoWidth     = 8
+	welcomeLogoGap       = 3
+	welcomeMinBlockWidth = 28
+)
+
+// Welcome renders San's canonical startup splash: the three-row half-block
+// emblem beside the brand name, version, active model, and workspace path.
 type Welcome struct {
 	tui.Cache
 	version string
@@ -40,39 +55,111 @@ func (w *Welcome) SetCWD(cwd string) {
 func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return w.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		brand := th.Style().Fg(th.Focus).Bold().Render("✦ san")
-		if w.version != "" {
-			brand += th.Fg(th.Dim, " v"+w.version)
+		colors := logoColors(th)
+
+		if cols > 0 && cols < welcomeMinBlockWidth {
+			mark := th.Style().Fg(colors[0]).Bold().Render("S") +
+				th.Style().Fg(colors[1]).Bold().Render("a") +
+				th.Style().Fg(colors[2]).Bold().Render("n")
+			line := mark
+			if w.model != "" {
+				line += th.Fg(th.Muted, "  ·  "+w.model)
+			}
+			return []string{"", ansi.Truncate(line, max(1, cols-1), "…"), ""}
 		}
-		model := w.model
-		if model == "" {
-			model = "no model selected (/model)"
+
+		budget := max(1, cols-1-welcomeLogoWidth-welcomeLogoGap)
+		ver := formatWelcomeVersion(w.version)
+		title := th.Style().Fg(th.TextBright).Bold().Render("San")
+		if ver != "" && ansi.Width("San  "+ver) <= budget {
+			title += th.Fg(th.Muted, "  "+ver)
 		}
-		meta := th.Fg(th.Muted, fmt.Sprintf("%s  ·  %s", model, shortenHome(w.cwd)))
-		hints := th.Fg(th.Dim, "/help commands · Ctrl+P palette · Ctrl+F search · Ctrl+O expand tools · Ctrl+T mode")
-		inner := max(1, cols-2)
-		return []string{
-			"",
-			"  " + ansi.Truncate(brand, inner, "…"),
-			"  " + ansi.Truncate(meta, inner, "…"),
-			"  " + ansi.Truncate(hints, inner, "…"),
-			"",
+
+		meta := []string{title}
+		if w.model != "" {
+			meta = append(meta, th.Fg(th.Text, ansi.Truncate(w.model, budget, "…")))
 		}
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+			meta = append(meta, th.Fg(th.Muted, cwd))
+		}
+
+		gap := strings.Repeat(" ", welcomeLogoGap)
+		out := make([]string, 0, len(sanLogoPatterns)+2)
+		out = append(out, "")
+		for i, pat := range sanLogoPatterns {
+			row := th.Fg(colors[i], pat)
+			if i < len(meta) && meta[i] != "" {
+				row += gap + meta[i]
+			}
+			out = append(out, row)
+		}
+		out = append(out, "")
+		return out
 	})
 }
 
-func shortenHome(path string) string {
-	if path == "" {
-		return "."
+func formatWelcomeVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
 	}
-	if idx := strings.Index(path, "/Users/"); idx == 0 {
-		parts := strings.SplitN(path[1:], "/", 3)
-		if len(parts) == 3 {
-			return "~/" + parts[2]
+	if v[0] >= '0' && v[0] <= '9' {
+		return "v" + v
+	}
+	return v
+}
+
+func foldWelcomePath(p string, maxWidth int) string {
+	if p == "" {
+		return ""
+	}
+	display := foldHomeDir(p)
+	if maxWidth <= 0 || ansi.Width(display) <= maxWidth {
+		return display
+	}
+	sep := string(filepath.Separator)
+	parts := strings.Split(display, sep)
+	for i := 1; i < len(parts); i++ {
+		if parts[i] == "" {
+			continue
 		}
-		if len(parts) == 2 {
-			return "~"
+		candidate := "…" + sep + strings.Join(parts[i:], sep)
+		if ansi.Width(candidate) <= maxWidth {
+			return candidate
 		}
 	}
-	return path
+	return ansi.Truncate(filepath.Base(p), maxWidth, "…")
+}
+
+func foldHomeDir(p string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	home = filepath.Clean(home)
+	clean := filepath.Clean(p)
+	if clean == home {
+		return "~"
+	}
+	prefix := home + string(filepath.Separator)
+	if strings.HasPrefix(clean, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(clean, prefix)
+	}
+	return p
+}
+
+// Separator renders San's neutral horizontal rule framing the composer
+// (matching chat.SeparatorStyle: #71717A dark / #A1A1AA light).
+type Separator struct {
+	tui.Cache
+}
+
+func NewSeparator() *Separator { return &Separator{} }
+
+func (s *Separator) Render(ctx tui.RenderContext, width int) tui.Lines {
+	return s.Cache.Render(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		clr := separatorColor(th)
+		return []string{th.Fg(clr, strings.Repeat("─", max(1, cols)))}
+	})
 }

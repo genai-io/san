@@ -116,20 +116,22 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		var out []string
 
-		// Header line: icon + ToolName + compact summary + elapsed/status.
+		// Header line matches San's monochrome hierarchy: Focus spinner while
+		// running, dimmed ● once settled (so assistant's own ● stands out),
+		// Warning ◆ when waiting on approval, and Error ✗ on failure.
 		var icon string
 		switch t.status {
 		case ToolRunning:
-			icon = th.Fg(th.Accent, toolSpinnerFrames[t.frame])
+			icon = th.Fg(th.Focus, toolSpinnerFrames[t.frame])
 		case ToolAwaitingApproval:
 			icon = th.Fg(th.Warning, "◆")
 		case ToolDone:
-			icon = th.Fg(th.Success, "●")
+			icon = th.Fg(th.Muted, "●")
 		case ToolError:
 			icon = th.Fg(th.Error, "✗")
 		}
 
-		heading := th.Style().Fg(th.TextBright).Bold().Render(t.name)
+		heading := th.Fg(th.Text, t.name)
 		if t.summary != "" {
 			heading += " " + th.Fg(th.Muted, t.summary)
 		}
@@ -169,9 +171,10 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 				if len(rawLines) > 1 {
 					preview = fmt.Sprintf("%s  (+%d lines · Ctrl+O to expand)", ansi.Truncate(preview, max(1, cols-36), "…"), len(rawLines)-1)
 				}
-				mark := th.Fg(th.Dim, "⎿ ")
-				color := th.Dim
+				mark := th.Fg(th.Muted, "⎿ ")
+				color := th.Muted
 				if t.status == ToolError {
+					mark = th.Fg(th.Error, "✗ ")
 					color = th.Error
 				}
 				out = append(out, "  "+mark+th.Fg(color, ansi.Truncate(preview, max(1, cols-4), "…")))

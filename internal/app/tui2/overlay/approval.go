@@ -12,7 +12,6 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
-	"github.com/genai-io/tui-go/widget"
 )
 
 // ApprovalChoice is the user's decision in an Approval overlay.
@@ -95,50 +94,42 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 }
 
 func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
-	inner := a.Cache.Render(ctx, max(1, width-4), func(w int) []string {
+	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
+		inner := max(1, cols-2)
+		rule := th.Fg(th.Border, strings.Repeat("─", cols))
 		var out []string
 
+		out = append(out, rule)
 		toolName := "Tool"
 		if a.req != nil && a.req.ToolName != "" {
 			toolName = a.req.ToolName
 		}
-		header := th.Style().Fg(th.Warning).Bold().Render("Permission Required") +
-			th.Fg(th.Dim, "  ·  ") + th.Style().Fg(th.TextBright).Bold().Render(toolName)
+		header := th.Style().Fg(th.TextBright).Bold().Render("Allow " + toolName + "?")
 		if a.req != nil && a.req.CallerAgent != "" {
-			header += th.Fg(th.Dim, " ("+a.req.CallerAgent+")")
+			header += th.Fg(th.Muted, "  ("+a.req.CallerAgent+")")
 		}
-		out = append(out, ansi.Truncate(header, w, "…"))
+		out = append(out, "  "+ansi.Truncate(header, inner, "…"))
 
 		// Preview the command / file / diff / args cleanly.
-		for _, line := range previewPermissionRequest(a.req, w, th) {
-			out = append(out, line)
+		for _, line := range previewPermissionRequest(a.req, inner, th) {
+			out = append(out, "  "+line)
 		}
 
-		out = append(out, th.Fg(th.Border, strings.Repeat("─", max(1, w))))
+		out = append(out, "")
 		for i, opt := range a.options {
-			prefix := "  "
 			if i == a.selected {
-				prefix = "▸ "
-			}
-			line := prefix + opt.label
-			if i == a.selected {
-				line = th.Style().Fg(th.SelectionFg).Bg(th.SelectionBg).Bold().Render(ansi.PadRight(line, w))
+				prefix := th.Style().Fg(th.Focus).Bold().Render("▸ ")
+				out = append(out, "  "+prefix+th.Style().Fg(th.TextBright).Bold().Render(opt.label))
 			} else {
-				line = th.Fg(th.Text, ansi.Truncate(line, w, "…"))
+				out = append(out, "    "+th.Fg(th.Text, opt.label))
 			}
-			out = append(out, line)
 		}
-		out = append(out, th.Fg(th.Dim, "↑/↓ choose · Enter confirm · Esc reject"))
+		out = append(out, "")
+		out = append(out, "  "+th.Fg(th.Muted, "↑/↓ choose · Enter confirm · Esc reject"))
+		out = append(out, rule)
 		return out
 	})
-
-	box := widget.NewBox(staticLines(inner.Rows), widget.BoxOptions{
-		Border: widget.BorderRounded,
-		PadX:   1,
-	})
-	box.SetFocused(a.focused)
-	return box.Render(ctx, width)
 }
 
 func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.Theme) []string {
@@ -170,10 +161,4 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 		out = append(out, th.Fg(th.Muted, ansi.Truncate(string(raw), width, "…")))
 	}
 	return out
-}
-
-type staticLines []string
-
-func (s staticLines) Render(_ tui.RenderContext, width int) tui.Lines {
-	return tui.Lines{Rows: s, Width: width}
 }
