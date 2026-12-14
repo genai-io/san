@@ -29,10 +29,10 @@ type approvalOption struct {
 	hotkey rune
 }
 
-// Approval presents a tool permission request anchored above the bottom dock
-// so the assistant's preceding rationale remains visible above the modal.
-// Supports expanding & scrolling long commands/diffs (v/Tab, PgUp/PgDn) so the
-// user never has to approve a truncated command blindly.
+// Approval presents a tool permission request inside San's unified rounded
+// card frame anchored cleanly above the composer so the assistant's rationale
+// remains visible. Supports expanding & scrolling long commands/diffs (v/Tab,
+// PgUp/PgDn) so the user never has to approve a truncated command blindly.
 type Approval struct {
 	tui.Cache
 	req            *perm.PermissionRequest
@@ -146,28 +146,25 @@ func (a *Approval) HandleMouse(e term.MouseEvent) tui.MouseResult {
 func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		inner := max(1, cols-4)
-		rule := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("─", max(1, cols-1)))
-		var out []string
+		innerW := max(1, cols-cardFrameWidth)
 
-		out = append(out, rule)
 		toolName := "Tool"
 		if a.req != nil && a.req.ToolName != "" {
 			toolName = a.req.ToolName
 		}
-		header := th.Style().Fg(th.TextBright).Bold().Render("Allow " + toolName + "?")
+		tagline := "review before running"
 		if a.req != nil && a.req.CallerAgent != "" {
-			header += th.Fg(th.Muted, "  ("+a.req.CallerAgent+")")
+			tagline = a.req.CallerAgent
 		}
-		out = append(out, "  "+ansi.Truncate(header, inner, "…"))
 
+		var body []string
 		// Preview the command / file / diff / args with safe expansion for long payloads.
-		allPreview := previewPermissionRequest(a.req, inner, th)
+		allPreview := previewPermissionRequest(a.req, innerW, th)
 		a.totalPreview = len(allPreview)
 		truncated := false
 		maxRows := 6
 		if a.expanded {
-			maxRows = max(6, min(18, ctx.Viewport.Height/2))
+			maxRows = max(6, min(14, ctx.Viewport.Height/2))
 		}
 		start := 0
 		if a.expanded && len(allPreview) > maxRows {
@@ -177,35 +174,39 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if end < len(allPreview) || start > 0 {
 			truncated = true
 		}
-		for _, line := range allPreview[start:end] {
-			out = append(out, "  "+line)
-		}
+		body = append(body, allPreview[start:end]...)
 		if truncated {
-			hint := fmt.Sprintf("  … +%d more lines (press v to view full)", len(allPreview)-end)
+			hint := fmt.Sprintf("… +%d more lines (press v to view full)", len(allPreview)-end)
 			if a.expanded {
-				hint = fmt.Sprintf("  showing lines %d–%d of %d (PgUp/PgDn scroll · v collapse)", start+1, end, len(allPreview))
+				hint = fmt.Sprintf("showing lines %d–%d of %d (PgUp/PgDn scroll · v collapse)", start+1, end, len(allPreview))
 			}
-			out = append(out, "  "+th.Fg(th.Dim, hint))
+			body = append(body, th.Fg(th.Dim, hint))
 		}
 
-		out = append(out, "")
-		a.firstOptionRow = len(out)
+		body = append(body, "")
+		a.firstOptionRow = 3 + len(body) // border (0) + header (1) + rule (2) + preceding body lines
 		for i, opt := range a.options {
+			label := fmt.Sprintf("%d. %s", i+1, opt.label)
 			if i == a.selected {
-				prefix := th.Style().Fg(th.Focus).Bold().Render("▸ ")
-				out = append(out, "  "+prefix+th.Style().Fg(th.TextBright).Bold().Render(opt.label))
+				body = append(body, th.Fg(th.Focus, "▎ ")+th.Style().Fg(th.TextBright).Bold().Render(label))
 			} else {
-				out = append(out, "    "+th.Fg(th.Text, opt.label))
+				body = append(body, "  "+th.Fg(th.Text, label))
 			}
 		}
-		out = append(out, "")
+
 		hints := "↑/↓ choose · Enter confirm · Esc reject"
 		if len(allPreview) > 6 {
 			hints = "↑/↓ choose · Enter confirm · v full command · Esc reject"
 		}
-		out = append(out, "  "+th.Fg(th.Muted, hints))
-		out = append(out, rule)
-		return out
+
+		return RenderCard(ctx, cols, CardFrame{
+			Glyph:   "⚠",
+			Title:   "Allow " + toolName + "?",
+			Tagline: tagline,
+			Focused: a.focused,
+			Body:    body,
+			Hints:   hints,
+		}).Rows
 	})
 }
 

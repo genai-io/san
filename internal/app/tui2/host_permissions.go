@@ -100,10 +100,13 @@ func (h *Host) presentApproval(req *runtime.PermGateRequest) {
 	})
 
 	h.showOverlay(modal, tui.OverlayOptions{
-		Anchor:    tui.AnchorBottomCenter,
-		Width:     tui.Percent(100),
-		MaxHeight: tui.Percent(55),
-		Margin:    tui.Margin{Top: 1, Bottom: 1},
+		Anchor:      tui.AnchorBottomCenter,
+		Width:       tui.Percent(86),
+		MinWidth:    48,
+		MaxWidth:    88,
+		MaxHeight:   tui.Percent(70),
+		Margin:      tui.Margin{Top: 1, Right: 1, Bottom: 4, Left: 1},
+		BackdropDim: true,
 	})
 }
 
@@ -122,10 +125,13 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 			h.engine.RequestRender()
 		})
 		h.showOverlay(modal, tui.OverlayOptions{
-			Anchor:    tui.AnchorBottomCenter,
-			Width:     tui.Percent(100),
-			MaxHeight: tui.Percent(55),
-			Margin:    tui.Margin{Top: 1, Bottom: 1},
+			Anchor:      tui.AnchorBottomCenter,
+			Width:       tui.Percent(86),
+			MinWidth:    48,
+			MaxWidth:    88,
+			MaxHeight:   tui.Percent(70),
+			Margin:      tui.Margin{Top: 1, Right: 1, Bottom: 4, Left: 1},
+			BackdropDim: true,
 		})
 	})
 
