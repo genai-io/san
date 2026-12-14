@@ -91,3 +91,17 @@ func TestTreeCommandOpenSwitchAndLabel(t *testing.T) {
 		t.Fatalf("expected streaming guard, got %q active=%v", out, m.tree.IsActive())
 	}
 }
+
+func TestParseResumeTarget(t *testing.T) {
+	if id, seq, err := parseResumeTarget("abc-123"); err != nil || id != "abc-123" || seq != 0 {
+		t.Fatalf("plain id: %q %d %v", id, seq, err)
+	}
+	if id, seq, err := parseResumeTarget("abc-123@7"); err != nil || id != "abc-123" || seq != 7 {
+		t.Fatalf("branch target: %q %d %v", id, seq, err)
+	}
+	for _, bad := range []string{"abc@0", "abc@nope", "abc@"} {
+		if _, _, err := parseResumeTarget(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}

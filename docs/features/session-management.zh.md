@@ -7,14 +7,15 @@
 San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**持久化每个会话。所有对话探索、回溯分叉、上下文压缩与非破坏性裁剪都在同一个会话目录内以 `(seq, parent)` 组织，不再需要为每次探索复制整套会话文件。
 
 ```text
-Project  (Git 内：规范化 Git common dir，linked worktree 共享；Git 外：精确启动目录)
-  ├── sessions/<sid>/
-  │     ├── events.jsonl         只追加树形事件流（sdk-go 哈希链式批次）
-  │     ├── events.jsonl.lock    跨进程独占写锁（sdk-go flock）
-  │     ├── attrs.json           用户意图：自定义标题、归档、固定、节点书签 Labels（无写锁可改）
-  │     └── blobs/               独立调用请求副本（sha256）、图片资产、分页工具输出
-  ├── cache/<sid>.json           可随时删除的派生概览缓存（含 head、branches）
-  └── trash/<sid>/               整目录原子移入的回收站（保留 7 天）
+~/.san/projects/--<encoded-path>--/
+  project.json                   (描述信息：kind/key/name；Git 仓库自动去除 /.git，worktree 共享)
+  sessions/<sid>/
+    events.jsonl                 只追加树形事件流（sdk-go 哈希链式批次）
+    events.jsonl.lock            跨进程独占写锁（sdk-go flock）
+    attrs.json                   用户意图：自定义标题、归档、固定、节点书签 Labels（无写锁可改）
+    blobs/                       独立调用请求副本（sha256）、图片资产、分页工具输出
+  cache/<sid>.json               可随时删除的派生概览缓存（含 head、branches）
+  trash/<sid>/                   整目录原子移入的回收站（保留 7 天）
 ```
 
 四条核心不变量：
@@ -209,6 +210,10 @@ forked, _ := store.Fork(ctx, s.ID(), session.ForkOptions{}) // 默认仅提取�
 ```bash
 # 临时内存会话（零落盘）
 san --no-session
+
+# 恢复指定会话（可选 @<seq> 直接切到对应分支节点）
+san -r <session-id>
+san -r <session-id>@7
 
 # 导出活动分支为独立 HTML 或 JSONL
 san export -o transcript.html

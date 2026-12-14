@@ -68,7 +68,7 @@ All 16 families use San's closed 8-action vocabulary (`create`, `update`,
 ## Storage, attributes and retention
 
 ```text
-~/.san/projects/<hash(kind + key)>/
+~/.san/projects/--<encoded-path>--/
   project.json
   sessions/<sid>/
     events.jsonl                 sdk-go committed batches of typed events

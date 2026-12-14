@@ -10,14 +10,15 @@ context patches all live inside one session directory using `(seq, parent)`
 links, eliminating file and blob duplication for exploratory work.
 
 ```text
-Project  (Git: canonical Git common dir shared across linked worktrees; non-Git: exact start dir)
-  ├── sessions/<sid>/
-  │     ├── events.jsonl         append-only event tree (sdk-go hash-chained batches)
-  │     ├── events.jsonl.lock    exclusive cross-process writer lease (sdk-go flock)
-  │     ├── attrs.json           user intent: title, archive, pin, node Labels (lock-free of writer)
-  │     └── blobs/               standalone request copies (sha256), images, paged tool output
-  ├── cache/<sid>.json           disposable derived overview (includes head, branches)
-  └── trash/<sid>/               whole deleted session directory (7-day retention)
+~/.san/projects/--<encoded-path>--/
+  project.json                   (metadata: kind/key/name; Git strips /.git so worktrees share)
+  sessions/<sid>/
+    events.jsonl                 append-only event tree (sdk-go hash-chained batches)
+    events.jsonl.lock            exclusive cross-process writer lease (sdk-go flock)
+    attrs.json                   user intent: title, archive, pin, node Labels (lock-free of writer)
+    blobs/                       standalone request copies (sha256), images, paged tool output
+  cache/<sid>.json               disposable derived overview (includes head, branches)
+  trash/<sid>/                   whole deleted session directory (7-day retention)
 ```
 
 Four invariants govern the design:
@@ -246,6 +247,10 @@ forked, _ := store.Fork(ctx, s.ID(), session.ForkOptions{})
 ```bash
 # Ephemeral in-memory session (zero disk writes)
 san --no-session
+
+# Resume a session (optionally @<seq> to open directly on a specific branch node)
+san -r <session-id>
+san -r <session-id>@7
 
 # Export active branch to standalone HTML or JSONL
 san export -o transcript.html

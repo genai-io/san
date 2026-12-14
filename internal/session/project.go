@@ -2,8 +2,6 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -29,13 +27,22 @@ type projectFile struct {
 	Name    string `json:"name"`
 }
 
-// deriveProjectID names a project by what it is: its kind and canonical key (the
-// Git common directory, or the exact directory outside Git). The same place
-// always maps to the same ID, with no registry to lock, scan or reconcile; a
-// repository that moves is a new project.
+// deriveProjectID encodes the project's canonical path into a readable
+// plaintext directory name matching Pi's layout: --<encoded-path>--.
+// Inside Git, a trailing "/.git" is stripped so the main checkout and all
+// linked worktrees share one clean directory name (e.g.
+// --Users-alice-workspace-san--).
 func deriveProjectID(kind, key string) string {
-	sum := sha256.Sum256([]byte(kind + "\x00" + key))
-	return hex.EncodeToString(sum[:12])
+	path := key
+	if kind == "git" && filepath.Base(path) == ".git" {
+		path = filepath.Dir(path)
+	}
+	path = strings.TrimLeft(path, `/\`)
+	encoded := strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(path)
+	if encoded == "" {
+		encoded = "root"
+	}
+	return "--" + encoded + "--"
 }
 
 func resolveProject(ctx context.Context, home, cwd string) (projectIdentity, error) {
