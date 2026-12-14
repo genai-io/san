@@ -15,7 +15,7 @@ const userPromptGlyph = "❭ "
 // UserMessage renders a submitted user prompt with OSC 133;A PromptStartMarker
 // so fullscreen prompt navigation can jump directly between turns.
 type UserMessage struct {
-	tui.RenderCache
+	tui.Cache
 	content string
 }
 
@@ -24,7 +24,7 @@ func NewUserMessage(content string) *UserMessage {
 }
 
 func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return u.Cached(ctx, width, func(cols int) []string {
+	return u.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
 		promptW := ansi.Width(userPromptGlyph)
@@ -60,7 +60,7 @@ const (
 // AssistantMessage renders a streaming or settled assistant response: optional
 // thinking block + Markdown body (with Chroma highlighting and block-level cache).
 type AssistantMessage struct {
-	tui.RenderCache
+	tui.Cache
 	thinking         string
 	thinkingStart    time.Time
 	thinkingDuration time.Duration
@@ -136,12 +136,12 @@ func (a *AssistantMessage) Empty() bool {
 }
 
 func (a *AssistantMessage) Invalidate() {
-	a.RenderCache.Invalidate()
+	a.Cache.Invalidate()
 	a.markdown.Invalidate()
 }
 
 func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return a.Cached(ctx, width, func(cols int) []string {
+	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		var out []string
 
@@ -176,7 +176,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 				out = append(out, "")
 			}
 			innerW := max(1, cols-2)
-			mdLines := a.markdown.Render(ctx, innerW).Items
+			mdLines := a.markdown.Render(ctx, innerW).Rows
 			bullet := th.Fg(th.Text, "● ")
 			for i, l := range mdLines {
 				if i == 0 {

@@ -87,7 +87,7 @@ func (h *Host) ensureRuntime() error {
 	params := h.buildRuntimeParams()
 	if h.session != nil {
 		proj := h.session.Snapshot()
-		if len(proj.ActiveMessages()) > 0 {
+		if proj.HasMessages() {
 			if _, err := h.runtime.Resume(params); err != nil {
 				return err
 			}
@@ -137,7 +137,6 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		},
 		MCPTools:         mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp),
 		Tasks:            h.tasks,
-		Tracker:          h.tracker,
 		Skills:           h.skills,
 		Plugins:          h.plugins,
 		HookEngine:       h.hooks,
@@ -163,19 +162,19 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 				return
 			case ev, ok := <-outbox:
 				if !ok {
-					h.engine.Post(func() {
+					h.engine.Update(func() {
 						h.finishStreaming(nil)
 					})
 					return
 				}
-				// Greedily coalesce buffered non-terminal events into a single UI post.
+				// Greedily coalesce buffered non-terminal events into a single UI update.
 				batch := []core.Event{ev}
 				if !isTerminalOutboxEvent(ev) {
 					for len(batch) < 64 {
 						select {
 						case next, ok := <-outbox:
 							if !ok {
-								h.engine.Post(func() {
+								h.engine.Update(func() {
 									for _, item := range batch {
 										h.applyOutboxEvent(item)
 									}
@@ -194,7 +193,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 				}
 			flush:
 				events := batch
-				h.engine.Post(func() {
+				h.engine.Update(func() {
 					for _, item := range events {
 						h.applyOutboxEvent(item)
 					}

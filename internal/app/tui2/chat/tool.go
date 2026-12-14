@@ -27,7 +27,7 @@ const (
 // streaming shell tail preview, settled receipt, and collapsible full body.
 // Toggling expanded re-renders in place — including for historical turns.
 type ToolCall struct {
-	tui.RenderCache
+	tui.Cache
 	id        string
 	name      string
 	summary   string
@@ -112,7 +112,7 @@ func (t *ToolCall) ToggleExpanded() {
 }
 
 func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return t.Cached(ctx, width, func(cols int) []string {
+	return t.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		var out []string
 

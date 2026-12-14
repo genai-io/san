@@ -17,7 +17,7 @@ type TrackerItem struct {
 // Tracker renders active tasks and agent to-dos above the composer.
 // Renders zero lines when empty so the Dock naturally collapses.
 type Tracker struct {
-	tui.RenderCache
+	tui.Cache
 	items []TrackerItem
 	frame int
 }
@@ -40,7 +40,7 @@ func (t *Tracker) Tick() {
 }
 
 func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return t.Cached(ctx, width, func(cols int) []string {
+	return t.Cache.Render(ctx, width, func(cols int) []string {
 		if len(t.items) == 0 {
 			return []string{}
 		}

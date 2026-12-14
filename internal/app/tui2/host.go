@@ -269,10 +269,10 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopSpinnerLoop()
 
 	if h.runOpts.Resume && h.runOpts.ResumeID == "" {
-		h.engine.Post(func() { h.openSessionPicker() })
+		h.engine.Update(func() { h.openSessionPicker() })
 	} else if strings.TrimSpace(h.runOpts.Prompt) != "" {
 		prompt := strings.TrimSpace(h.runOpts.Prompt)
-		h.engine.Post(func() { h.Submit(prompt) })
+		h.engine.Update(func() { h.Submit(prompt) })
 	}
 
 	return h.engine.Run(ctx)
@@ -481,7 +481,7 @@ func (h *Host) startSpinnerLoop() {
 			case <-stop:
 				return
 			case <-ticker.C:
-				h.engine.Post(func() {
+				h.engine.Update(func() {
 					changed := false
 					if h.layout.waiting {
 						h.layout.Wait.Tick()

@@ -18,7 +18,7 @@ const (
 
 // Notice renders a muted or semantic status line inside the transcript.
 type Notice struct {
-	tui.RenderCache
+	tui.Cache
 	kind NoticeKind
 	text string
 }
@@ -28,7 +28,7 @@ func NewNotice(kind NoticeKind, text string) *Notice {
 }
 
 func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return n.Cached(ctx, width, func(cols int) []string {
+	return n.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		var clr theme.Color
 		var mark string

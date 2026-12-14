@@ -33,7 +33,7 @@ type approvalOption struct {
 // Approval presents a tool permission request anchored above the bottom dock
 // so the assistant's preceding rationale remains visible above the modal.
 type Approval struct {
-	tui.RenderCache
+	tui.Cache
 	req      *perm.PermissionRequest
 	options  []approvalOption
 	selected int
@@ -95,7 +95,7 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 }
 
 func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
-	inner := a.Cached(ctx, max(1, width-4), func(w int) []string {
+	inner := a.Cache.Render(ctx, max(1, width-4), func(w int) []string {
 		th := ctx.ThemeOrDefault()
 		var out []string
 
@@ -133,7 +133,7 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 		return out
 	})
 
-	box := widget.NewBox(staticLines(inner.Items), widget.BoxOptions{
+	box := widget.NewBox(staticLines(inner.Rows), widget.BoxOptions{
 		Border: widget.BorderRounded,
 		PadX:   1,
 	})
@@ -175,5 +175,5 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 type staticLines []string
 
 func (s staticLines) Render(_ tui.RenderContext, width int) tui.Lines {
-	return tui.Lines{Items: s, Width: width}
+	return tui.Lines{Rows: s, Width: width}
 }

@@ -6,7 +6,7 @@
 
 - 当前 `internal/app/tui/` 基于 Bubble Tea 的 Elm 范式（`Model` / `Update` / `View`），每帧拼装整屏大字符串、手工扣减行高，并依赖 879 行 `model_scrollback.go` 与 `bubbletea`、`ultraviolet` 两个 fork 维护原生 scrollback 协议。
 - 历史内容一旦滚出顶部即不可修改（无法折叠/展开工具输出、热切主题或 resize 重排表格）；部分全屏弹窗漏实现 `resizableOverlay` 且带有超界最小宽高下限；弹窗输入框缺少硬件光标定位。
-- `tui-go` 采用行级字符串差量渲染 + DEC 2026 同步输出 + 单线程 `Engine.Post()` 邮箱模型，仅依赖 `golang.org/x/term` 和 `github.com/charmbracelet/x/ansi`，5,000 行长会话实测流式刷帧约 116 µs/op。
+- `tui-go` 采用行级字符串差量渲染 + DEC 2026 同步输出 + 单线程 `Engine.Update()` 队列模型，仅依赖 `golang.org/x/term` 和 `github.com/charmbracelet/x/ansi`，5,000 行长会话实测流式刷帧约 116 µs/op。
 
 ## 目标架构：`tui.Host` + 持久化组件树 + Overlay 栈
 
@@ -17,7 +17,7 @@
 |                         Feature / Runtime 层（零改动）                            |
 |   runtime · session · tool · autopilot · flow · group · task · mcp · hook       |
 +=======================================+=========================================+
-                                        | 后台协程回调 -> engine.Post(func() { ... })
+                                        | 后台协程回调 -> engine.Update(func() { ... })
                                         v
 +=================================================================================+
 |                     internal/app/tui2 （Host 协调层）                            |
@@ -51,7 +51,7 @@
 +-------------------+-------------------+   +------------------+------------------+
                     |                                          |
                     +--------------------+---------------------+
-                                         | 全部实现 tui.Component + 嵌入 tui.RenderCache
+                                         | 全部实现 tui.Component + 嵌入 tui.Cache
                                          v
 +=================================================================================+
 |                        github.com/genai-io/tui-go                               |
@@ -84,8 +84,8 @@ Root (tui.VStack)
 ### 核心数据流
 
 1. **用户输入**：`chat.Composer.OnSubmit(text)` → `Host.Submit(text)` 追加 `chat.UserMessage` 并启动后台 runtime 轮次。
-2. **流式输出**：后台协程在 `OnTextDelta` / `OnToolProgress` 时调 `engine.Post(func() { ... })` 切回 UI 单线程，只更新并 `Invalidate()` 最后一个组件，其余历史消息通过 `RenderCache` O(1) 跳过。
-3. **审批 / 提问**：`internal/app/ask` 回调触发 `engine.Post` → `engine.ShowOverlay(overlay.NewApproval(...), AnchorBottomCenter)`，上面推理文本保持可见，用户确认后 `handle.Hide()` 自动恢复焦点到 `Composer`。
+2. **流式输出**：后台协程在 `OnTextDelta` / `OnToolProgress` 时调 `engine.Update(func() { ... })` 切回 UI 单线程，只更新并 `Invalidate()` 最后一个组件，其余历史消息通过 `tui.Cache` O(1) 跳过。
+3. **审批 / 提问**：`internal/app/ask` 回调触发 `engine.Update` → `engine.ShowOverlay(overlay.NewApproval(...), AnchorBottomCenter)`，上面推理文本保持可见，用户确认后 `handle.Hide()` 自动恢复焦点到 `Composer`。
 4. **自适应与主题**：窗口 resize 自动下传新宽度重排 Markdown 表格；`engine.SetTheme(...)` 递归失效整树（含全部历史消息）；支持 Fullscreen（默认，退出时 `ExitDumpTranscript` 吐回主屏）与 Inline 运行时切换。
 
 ## 命名与目录规划
@@ -107,7 +107,7 @@ internal/app/tui2/
 ### 既有代码处置
 
 - **零改动保留**：`internal/runtime`、`session`、`tool`、`autopilot`、`flow`、`group`、`task`、`reflect/*`、`mcp`、`hook`、`plugin`、`setting`、`app/ask` 等全部 feature/core/infra 包。
-- **薄改外壳**：`internal/app/tui/` 下业务编排逻辑（`agent.go`、`autopilot.go`、`flow*.go`、`group*.go`、`memory*.go`、`recap.go`、`btw.go`、`cron.go`、`file_watcher.go`、`model_session*.go`、`model_compact.go`、`model_turn_queue.go`、`model_tasks*.go`）将 `tea.Cmd` 改为直接协程 + `engine.Post()`，保留核心状态机。
+- **薄改外壳**：`internal/app/tui/` 下业务编排逻辑（`agent.go`、`autopilot.go`、`flow*.go`、`group*.go`、`memory*.go`、`recap.go`、`btw.go`、`cron.go`、`file_watcher.go`、`model_session*.go`、`model_compact.go`、`model_turn_queue.go`、`model_tasks*.go`）将 `tea.Cmd` 改为直接协程 + `engine.Update()`，保留核心状态机。
 - **删除**：`model_scrollback.go`、`terminal_output.go`、`update_resize.go`、`widgets/panel.go`、`activeOverlay()` 路由表、`go.mod` 中的 `bubbletea` / `ultraviolet` fork `replace` 及 `bubbles` / `lipgloss` / `glamour` 依赖。
 
 ## 实施阶段

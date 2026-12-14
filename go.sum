@@ -125,8 +125,8 @@ github.com/genai-io/bubbletea/v2 v2.1.1-0.20261021080902-3984736d55d6 h1:bVgD1Zh
 github.com/genai-io/bubbletea/v2 v2.1.1-0.20261021080902-3984736d55d6/go.mod h1:J2/PHiN8RLwBV2Tp4OdkuKXMKwwA+7SDqK0yX5AJ46M=
 github.com/genai-io/sdk-go v0.9.3-0.20261121090133-070883cbe1b5 h1:8sagiccHpknO8rQ/0aX/ZEAwGHGJMUayHmNalSh9tIM=
 github.com/genai-io/sdk-go v0.9.3-0.20261121090133-070883cbe1b5/go.mod h1:OO6+jwN2Cj4hoD+9vB/w+ARAB+RYBZo2vUy1SctPEwQ=
-github.com/genai-io/tui-go v0.1.0 h1:SIMl4IbDzfElufjHIiD8AvArXnKhossF9fxz+A2Bc6Y=
-github.com/genai-io/tui-go v0.1.0/go.mod h1:JlSQCVTpOE2w1j8G/bwjFoBpEjY0JxY2R28iV20Im/c=
+github.com/genai-io/tui-go v0.2.0 h1:wFMXY5+pk0uYNv5ShNZutQNA/MAt9A4zjbwrM7ylXwY=
+github.com/genai-io/tui-go v0.2.0/go.mod h1:JlSQCVTpOE2w1j8G/bwjFoBpEjY0JxY2R28iV20Im/c=
 github.com/genai-io/ultraviolet v0.0.0-20261021080128-f26d6ca6a24b h1:XMd4IEi7Ea1AIzmq7SytglOA+3+hgMhroAFPkqReNo0=
 github.com/genai-io/ultraviolet v0.0.0-20261021080128-f26d6ca6a24b/go.mod h1:aJDVk+WOVM1K04rdc/71PMPoUGfjxjhvXfP3Pjz1Zio=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=

@@ -31,7 +31,7 @@ func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
 			if req.Context.Err() != nil {
 				continue
 			}
-			h.engine.Post(func() {
+			h.engine.Update(func() {
 				h.presentApproval(req)
 			})
 		}

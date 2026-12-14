@@ -11,7 +11,7 @@ import (
 // Welcome renders the startup banner at the top of a fresh session.
 // Because it stays mounted as a component, selecting a model updates it live.
 type Welcome struct {
-	tui.RenderCache
+	tui.Cache
 	version string
 	model   string
 	cwd     string
@@ -38,7 +38,7 @@ func (w *Welcome) SetCWD(cwd string) {
 }
 
 func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return w.Cached(ctx, width, func(cols int) []string {
+	return w.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		brand := th.Style().Fg(th.Focus).Bold().Render("✦ san")
 		if w.version != "" {
