@@ -237,7 +237,7 @@ func (h *Host) openModelPicker() {
 		OnCancel: h.dismissOverlay,
 	})
 
-	h.showCardOverlay(picker, 90)
+	h.showCardOverlay(picker, 90, 104)
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {
@@ -431,7 +431,7 @@ func (h *Host) openSettingsPanel() {
 		h.engine.RequestRender()
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(panel, 78)
+	h.showCardOverlay(panel, 78, 80)
 }
 
 func stepIntChoice(cur int, choices []int, step int) int {
@@ -584,7 +584,7 @@ func (h *Host) openReflectPanel() {
 		h.engine.RequestRender()
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(panel, 78)
+	h.showCardOverlay(panel, 78, 80)
 }
 
 // ── /autopilot ──────────────────────────────────────────────────────────────
@@ -674,7 +674,7 @@ func (h *Host) openAutopilotPanel() {
 		h.engine.RequestRender()
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(panel, 80)
+	h.showCardOverlay(panel, 80, 82)
 }
 
 // ── /tree ───────────────────────────────────────────────────────────────────
@@ -691,14 +691,14 @@ func (h *Host) openTreePanel() {
 		return
 	}
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:        "⎇",
-		Title:        "Session Tree",
-		Tagline:      fmt.Sprintf("%d branch(es) · select a node to switch", tree.BranchCount()),
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Filter nodes by text or label...",
-		EmptyMessage: "No matching tree nodes",
-		Hints:        "↑/↓ navigate · Enter switch branch · Esc close",
+		Glyph:         "⎇",
+		Title:         "Session Tree",
+		Tagline:       fmt.Sprintf("%d branch(es) · select a node to switch", tree.BranchCount()),
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Filter nodes by text or label...",
+		EmptyMessage:  "No matching tree nodes",
+		Hints:         "↑/↓ navigate · Enter switch branch · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			seq, err := strconv.ParseUint(row.ID, 10, 64)
 			if err != nil {
@@ -709,7 +709,7 @@ func (h *Host) openTreePanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 86)
+	h.showCardOverlay(panel, 86, 102)
 }
 
 func (h *Host) switchSessionBranch(target uint64) {
@@ -906,13 +906,13 @@ func (h *Host) openMemoryPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:         "▤",
-		Title:         "Memory & Instructions",
-		Tagline:       "AGENTS.md hierarchy and auto-memory",
-		ShowDots:      true,
-		DetailOnEnter: true,
-		EmptyMessage:  "No memory files configured",
-		Hints:         "↑/↓ navigate · Enter view file · Space toggle Auto Memory · Esc close",
+		Glyph:             "▤",
+		Title:             "Memory & Instructions",
+		Tagline:           "AGENTS.md hierarchy and auto-memory",
+		ShowStatusDot:     true,
+		OpenDetailOnEnter: true,
+		EmptyMessage:      "No memory files configured",
+		Hints:             "↑/↓ navigate · Enter view file · Space toggle Auto Memory · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			if row.ID == "auto_memory" && h.settings != nil {
 				next := !h.settings.AutoMemory()
@@ -927,7 +927,7 @@ func (h *Host) openMemoryPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 82)
+	h.showCardOverlay(panel, 82, 98)
 }
 
 // ── /history ────────────────────────────────────────────────────────────────
@@ -970,16 +970,16 @@ func (h *Host) openHistoryPanel() {
 		})
 	}
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:         "☰",
-		Title:         "Session History",
-		Tagline:       fmt.Sprintf("%d entries in current conversation", len(rows)),
-		Searchable:    true,
-		ShowDots:      true,
-		DetailOnEnter: true,
-		SearchHint:    "Filter turns...",
-		EmptyMessage:  "No matching turns",
-		Hints:         "↑/↓ navigate · Enter inspect · e toggle tool outputs · Esc close",
-		Hotkeys:       map[rune]string{'e': "expand"},
+		Glyph:             "☰",
+		Title:             "Session History",
+		Tagline:           fmt.Sprintf("%d entries in current conversation", len(rows)),
+		Searchable:        true,
+		ShowStatusDot:     true,
+		OpenDetailOnEnter: true,
+		SearchHint:        "Filter turns...",
+		EmptyMessage:      "No matching turns",
+		Hints:             "↑/↓ navigate · Enter inspect · Ctrl+E toggle tool outputs · Esc close",
+		Shortcuts:         map[rune]string{'e': "expand"},
 		OnAction: func(_ overlay.ListRow, key string) {
 			if key == "expand" {
 				h.ToggleToolsExpanded()
@@ -988,7 +988,7 @@ func (h *Host) openHistoryPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84)
+	h.showCardOverlay(panel, 84, 100)
 }
 
 // ── /loop, /group, /flow panels ─────────────────────────────────────────────
@@ -1020,16 +1020,17 @@ func (h *Host) openLoopPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:         "↻",
-		Title:         "Scheduled Loops",
-		Tagline:       "recurring and one-shot prompts",
-		Searchable:    true,
-		ShowDots:      true,
-		DetailOnEnter: true,
-		SearchHint:    "Filter loop jobs...",
-		EmptyMessage:  "No scheduled loop jobs (/loop 5m <prompt>)",
-		Hints:         "↑/↓ navigate · Enter inspect · x cancel job · Esc close",
-		Hotkeys:       map[rune]string{'x': "cancel"},
+		Glyph:             "↻",
+		Title:             "Scheduled Loops",
+		Tagline:           "recurring and one-shot prompts",
+		Searchable:        true,
+		ShowStatusDot:     true,
+		OpenDetailOnEnter: true,
+		SearchHint:        "Filter loop jobs...",
+		EmptyMessage:      "No scheduled loop jobs (/loop 5m <prompt>)",
+		Hints:             "↑/↓ navigate · Enter inspect · Ctrl+X cancel job · Esc close",
+		Shortcuts:         map[rune]string{'x': "cancel"},
+		ConfirmActions:    map[string]string{"cancel": "cancel"},
 		OnAction: func(row overlay.ListRow, key string) {
 			if key == "cancel" {
 				if err := h.cron.Delete(row.ID); err != nil {
@@ -1042,7 +1043,7 @@ func (h *Host) openLoopPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84)
+	h.showCardOverlay(panel, 84, 100)
 }
 
 func (h *Host) openGroupPanel() {
@@ -1090,14 +1091,14 @@ func (h *Host) openGroupPanel() {
 		hints = "↑/↓ navigate · Enter join group · Esc close"
 	}
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:        "◎",
-		Title:        "Session Group",
-		Tagline:      tagline,
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Filter members or groups...",
-		EmptyMessage: "Not in a group. Run /group join to create or join one.",
-		Hints:        hints,
+		Glyph:         "◎",
+		Title:         "Session Group",
+		Tagline:       tagline,
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Filter members or groups...",
+		EmptyMessage:  "Not in a group. Run /group join to create or join one.",
+		Hints:         hints,
 		OnAction: func(row overlay.ListRow, _ string) {
 			if g == "" {
 				h.dismissOverlay()
@@ -1106,7 +1107,7 @@ func (h *Host) openGroupPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 80)
+	h.showCardOverlay(panel, 80, 82)
 }
 
 func (h *Host) openFlowPanel() {
@@ -1129,18 +1130,18 @@ func (h *Host) openFlowPanel() {
 		})
 	}
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:         "⇶",
-		Title:         "Flows",
-		Tagline:       "saved workflow blueprints (/flow <goal> to draft)",
-		Searchable:    true,
-		ShowDots:      true,
-		DetailOnEnter: true,
-		SearchHint:    "Filter saved flows...",
-		EmptyMessage:  "No saved flows. Describe a goal with /flow <goal>.",
-		Hints:         "↑/↓ navigate · Enter inspect blueprint · Esc close",
-		OnCancel:      h.dismissOverlay,
+		Glyph:             "⇶",
+		Title:             "Flows",
+		Tagline:           "saved workflow blueprints (/flow <goal> to draft)",
+		Searchable:        true,
+		ShowStatusDot:     true,
+		OpenDetailOnEnter: true,
+		SearchHint:        "Filter saved flows...",
+		EmptyMessage:      "No saved flows. Describe a goal with /flow <goal>.",
+		Hints:             "↑/↓ navigate · Enter inspect blueprint · Esc close",
+		OnCancel:          h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84)
+	h.showCardOverlay(panel, 84, 100)
 }
 
 // ── /skills, /agents, /tools, /persona, /mcp, /plugin, /search ──────────────
@@ -1169,14 +1170,14 @@ func (h *Host) openSkillsPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:        "✦",
-		Title:        "Skills",
-		Tagline:      "enable or disable skills",
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Type to filter skills...",
-		EmptyMessage: "No skills installed",
-		Hints:        "↑/↓ navigate · Space/Enter toggle · Esc close",
+		Glyph:         "✦",
+		Title:         "Skills",
+		Tagline:       "enable or disable skills",
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Type to filter skills...",
+		EmptyMessage:  "No skills installed",
+		Hints:         "↑/↓ navigate · Space/Enter toggle · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			next := !row.Enabled
 			if err := h.skills.SetEnabled(row.ID, next, setting.ScopeUser); err != nil {
@@ -1192,7 +1193,7 @@ func (h *Host) openSkillsPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 82)
+	h.showCardOverlay(panel, 82, 98)
 }
 
 func (h *Host) openAgentsPanel() {
@@ -1222,14 +1223,14 @@ func (h *Host) openAgentsPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:        "◈",
-		Title:        "Agents",
-		Tagline:      "predefined subagents",
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Type to filter agents...",
-		EmptyMessage: "No subagents registered",
-		Hints:        "↑/↓ navigate · Space/Enter toggle · Esc close",
+		Glyph:         "◈",
+		Title:         "Agents",
+		Tagline:       "predefined subagents",
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Type to filter agents...",
+		EmptyMessage:  "No subagents registered",
+		Hints:         "↑/↓ navigate · Space/Enter toggle · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			next := !row.Enabled
 			if err := h.subagents.SetEnabled(row.ID, next, setting.ScopeUser); err != nil {
@@ -1245,7 +1246,7 @@ func (h *Host) openAgentsPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 82)
+	h.showCardOverlay(panel, 82, 98)
 }
 
 func (h *Host) openToolsPanel() {
@@ -1286,14 +1287,14 @@ func (h *Host) openToolsPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:        "⚒",
-		Title:        "Tools",
-		Tagline:      "built-in and MCP tools available to the model",
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Type to filter tools...",
-		EmptyMessage: "No tools registered",
-		Hints:        "↑/↓ navigate · Space/Enter toggle · Esc close",
+		Glyph:         "⚒",
+		Title:         "Tools",
+		Tagline:       "built-in and MCP tools available to the model",
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Type to filter tools...",
+		EmptyMessage:  "No tools registered",
+		Hints:         "↑/↓ navigate · Space/Enter toggle · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			if h.disabledTools == nil {
 				h.disabledTools = make(map[string]bool)
@@ -1322,7 +1323,7 @@ func (h *Host) openToolsPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 82)
+	h.showCardOverlay(panel, 82, 98)
 }
 
 func (h *Host) openPersonaPanel() {
@@ -1353,7 +1354,7 @@ func (h *Host) openPersonaPanel() {
 		Title:        "Persona",
 		Tagline:      "switch active identity and prompt parts",
 		Searchable:   true,
-		UseRadio:     true,
+		RadioSelect:  true,
 		SearchHint:   "Type to filter personas...",
 		EmptyMessage: "No personas found",
 		Hints:        "↑/↓ navigate · Enter activate · Esc close",
@@ -1363,7 +1364,7 @@ func (h *Host) openPersonaPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 78)
+	h.showCardOverlay(panel, 78, 80)
 }
 
 func personaScopeLabel(s persona.Scope) string {
@@ -1427,15 +1428,16 @@ func (h *Host) openMCPPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:        "⬡",
-		Title:        "MCP Servers",
-		Tagline:      "Model Context Protocol integrations",
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Type to filter servers...",
-		EmptyMessage: "No MCP servers configured",
-		Hints:        "↑/↓ navigate · Enter/r connect · d disconnect · Esc close",
-		Hotkeys:      map[rune]string{'r': "connect", 'd': "disconnect"},
+		Glyph:          "⬡",
+		Title:          "MCP Servers",
+		Tagline:        "Model Context Protocol integrations",
+		Searchable:     true,
+		ShowStatusDot:  true,
+		SearchHint:     "Type to filter servers...",
+		EmptyMessage:   "No MCP servers configured",
+		Hints:          "↑/↓ navigate · Enter/Ctrl+R connect · Ctrl+D disconnect · Esc close",
+		Shortcuts:      map[rune]string{'r': "connect", 'd': "disconnect"},
+		ConfirmActions: map[string]string{"disconnect": "disconnect"},
 		OnAction: func(row overlay.ListRow, key string) {
 			switch key {
 			case "disconnect":
@@ -1462,7 +1464,7 @@ func (h *Host) openMCPPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84)
+	h.showCardOverlay(panel, 84, 100)
 }
 
 func (h *Host) openPluginPanel() {
@@ -1491,14 +1493,14 @@ func (h *Host) openPluginPanel() {
 
 	var panel *overlay.ListPanel
 	panel = overlay.NewListPanel(build(), overlay.ListPanelOptions{
-		Glyph:        "❖",
-		Title:        "Plugins",
-		Tagline:      "installed extensions",
-		Searchable:   true,
-		ShowDots:     true,
-		SearchHint:   "Type to filter plugins...",
-		EmptyMessage: "No plugins installed",
-		Hints:        "↑/↓ navigate · Space/Enter toggle · Esc close",
+		Glyph:         "❖",
+		Title:         "Plugins",
+		Tagline:       "installed extensions",
+		Searchable:    true,
+		ShowStatusDot: true,
+		SearchHint:    "Type to filter plugins...",
+		EmptyMessage:  "No plugins installed",
+		Hints:         "↑/↓ navigate · Space/Enter toggle · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			p, ok := h.plugins.Get(row.ID)
 			if !ok {
@@ -1519,7 +1521,7 @@ func (h *Host) openPluginPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 84)
+	h.showCardOverlay(panel, 84, 100)
 }
 
 func (h *Host) reloadPlugins() {
@@ -1586,11 +1588,11 @@ func (h *Host) openSearchPanel() {
 		})
 	}
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:    "⌕",
-		Title:    "Search Engine",
-		Tagline:  "web search provider",
-		UseRadio: true,
-		Hints:    "↑/↓ navigate · Enter select · Esc close",
+		Glyph:       "⌕",
+		Title:       "Search Engine",
+		Tagline:     "web search provider",
+		RadioSelect: true,
+		Hints:       "↑/↓ navigate · Enter select · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
 			if err := h.store.SetSearchProvider(row.ID); err != nil {
@@ -1604,7 +1606,7 @@ func (h *Host) openSearchPanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 76)
+	h.showCardOverlay(panel, 76, 78)
 }
 
 // ── /resume & /tasks ────────────────────────────────────────────────────────
@@ -1667,7 +1669,7 @@ func (h *Host) openSessionPicker() {
 		}
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(picker, 84)
+	h.showCardOverlay(picker, 84, 100)
 }
 
 func (h *Host) openTaskViewer() {
@@ -1695,5 +1697,5 @@ func (h *Host) openTaskViewer() {
 		}
 	}, h.dismissOverlay)
 
-	h.showCardOverlay(viewer, 84)
+	h.showCardOverlay(viewer, 84, 100)
 }

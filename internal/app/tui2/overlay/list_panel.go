@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/genai-io/tui-go"
@@ -23,23 +24,30 @@ type ListRow struct {
 
 // ListPanelOptions configures a bordered, searchable San list overlay.
 type ListPanelOptions struct {
-	Glyph         string
-	Title         string
-	Tagline       string
-	SearchHint    string
-	EmptyMessage  string
-	Hints         string
-	Searchable    bool
-	ShowDots      bool
-	UseRadio      bool
-	DetailOnEnter bool                          // Enter opens a scrollable detail sub-view inside the same card
-	OnAction      func(row ListRow, key string) // key is "enter", "space", or hotkey rune
-	Hotkeys       map[rune]string               // e.g. {'r': "r", 'd': "d", 'x': "x", 'f': "f"}
-	OnCancel      func()
+	Glyph             string
+	Title             string
+	Tagline           string
+	SearchHint        string
+	EmptyMessage      string
+	Hints             string
+	Searchable        bool
+	ShowStatusDot     bool
+	RadioSelect       bool
+	OpenDetailOnEnter bool                          // Enter opens a scrollable detail sub-view inside the same card
+	OnAction          func(row ListRow, key string) // key is "enter", "space", or shortcut action name
+	// Shortcuts maps a rune to an action name. When Searchable is true,
+	// shortcuts require Ctrl (e.g. Ctrl+D, Ctrl+F, Ctrl+X) so plain typing
+	// never triggers accidental deletions or stops while searching.
+	Shortcuts map[rune]string
+	// ConfirmActions lists action names (e.g. "delete": "delete") that require
+	// pressing the shortcut twice on the same row before executing.
+	ConfirmActions map[string]string
+	OnCancel       func()
 }
 
 // ListPanel is the shared bordered, searchable, paginated overlay used across
-// /skills, /agents, /tools, /persona, /mcp, /plugin, /search, /resume, and /tasks.
+// /skills, /agents, /tools, /persona, /mcp, /plugin, /search, /resume, /tasks,
+// /tree, /memory, /history, /group, /loop, and /flow.
 type ListPanel struct {
 	tui.Cache
 	opts      ListPanelOptions
@@ -50,11 +58,19 @@ type ListPanel struct {
 	scrollTop int
 	focused   bool
 
+	// Two-step confirmation for destructive hotkeys (e.g. Ctrl+D delete).
+	confirmAction string
+	confirmRowID  string
+
 	// Optional detail sub-view (e.g. inspecting task output or memory note).
 	inDetail     bool
 	detailTitle  string
 	detailLines  []string
 	detailScroll int
+
+	// Cached mouse hit geometry from last render.
+	firstListY int
+	visibleEnd int
 
 	statusText string
 	statusErr  bool
@@ -75,6 +91,7 @@ func (p *ListPanel) Reload(rows []ListRow) {
 	if p.selected >= 0 && p.selected < len(p.filtered) {
 		prevID = p.filtered[p.selected].ID
 	}
+	p.clearConfirm()
 	p.allRows = rows
 	p.applyFilter()
 	if prevID != "" {
@@ -92,6 +109,15 @@ func (p *ListPanel) SetStatus(text string, isErr bool) {
 	p.statusText = text
 	p.statusErr = isErr
 	p.Invalidate()
+}
+
+func (p *ListPanel) clearConfirm() {
+	if p.confirmAction != "" {
+		p.confirmAction = ""
+		p.confirmRowID = ""
+		p.statusText = ""
+		p.statusErr = false
+	}
 }
 
 func (p *ListPanel) Focused() bool     { return p.focused }
@@ -124,10 +150,54 @@ func (p *ListPanel) HandlePaste(ev term.PasteEvent) tui.KeyResult {
 	}
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 	if clean != "" {
+		p.clearConfirm()
 		p.query = append(p.query, []rune(clean)...)
 		p.applyFilter()
 	}
 	return tui.KeyResult{Handled: true, Render: true}
+}
+
+func (p *ListPanel) activateSelected() {
+	if p.selected < 0 || p.selected >= len(p.filtered) {
+		return
+	}
+	p.clearConfirm()
+	row := p.filtered[p.selected]
+	if p.opts.OpenDetailOnEnter && strings.TrimSpace(row.DetailBody) != "" {
+		p.inDetail = true
+		p.detailTitle = row.Name
+		p.detailLines = strings.Split(strings.TrimRight(row.DetailBody, "\n"), "\n")
+		p.detailScroll = 0
+		p.Invalidate()
+		return
+	}
+	if p.opts.OnAction != nil {
+		p.opts.OnAction(row, "enter")
+	}
+}
+
+func (p *ListPanel) triggerShortcut(r rune, action string) {
+	if p.selected < 0 || p.selected >= len(p.filtered) || p.opts.OnAction == nil {
+		return
+	}
+	row := p.filtered[p.selected]
+	if verb, needsConfirm := p.opts.ConfirmActions[action]; needsConfirm {
+		if p.confirmAction == action && p.confirmRowID == row.ID {
+			p.clearConfirm()
+			p.opts.OnAction(row, action)
+			return
+		}
+		p.confirmAction = action
+		p.confirmRowID = row.ID
+		keyLabel := string(r)
+		if p.opts.Searchable {
+			keyLabel = "Ctrl+" + strings.ToUpper(string(r))
+		}
+		p.SetStatus(fmt.Sprintf("Press %s again to %s %q (Esc to cancel)", keyLabel, verb, ansi.Truncate(row.Name, 32, "…")), true)
+		return
+	}
+	p.clearConfirm()
+	p.opts.OnAction(row, action)
 }
 
 func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
@@ -157,63 +227,75 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 
 	switch k.Code {
 	case term.KeyEscape:
+		if p.confirmAction != "" {
+			p.clearConfirm()
+			p.Invalidate()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if p.opts.Searchable && len(p.query) > 0 {
+			p.query = p.query[:0]
+			p.applyFilter()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
 		if p.opts.OnCancel != nil {
 			p.opts.OnCancel()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyUp:
+		p.clearConfirm()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected - 1 + len(p.filtered)) % len(p.filtered)
 			p.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyDown:
+		p.clearConfirm()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected + 1) % len(p.filtered)
 			p.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyEnter:
-		if p.selected >= 0 && p.selected < len(p.filtered) {
-			row := p.filtered[p.selected]
-			if p.opts.DetailOnEnter && strings.TrimSpace(row.DetailBody) != "" {
-				p.inDetail = true
-				p.detailTitle = row.Name
-				p.detailLines = strings.Split(strings.TrimRight(row.DetailBody, "\n"), "\n")
-				p.detailScroll = 0
-				p.Invalidate()
-				return tui.KeyResult{Handled: true, Render: true}
-			}
-			if p.opts.OnAction != nil {
-				p.opts.OnAction(row, "enter")
-			}
-		}
+		p.activateSelected()
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyBackspace:
+		p.clearConfirm()
 		if p.opts.Searchable && len(p.query) > 0 {
 			p.query = p.query[:len(p.query)-1]
 			p.applyFilter()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	case term.KeyRune:
-		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
+		// Ctrl+<key> invokes configured shortcuts safely without colliding with search typing.
+		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
+			if p.opts.Shortcuts != nil {
+				if action, ok := p.opts.Shortcuts[k.Rune]; ok {
+					p.triggerShortcut(k.Rune, action)
+					return tui.KeyResult{Handled: true, Render: true}
+				}
+			}
+			return tui.KeyResult{Handled: true}
+		}
+		if k.Mod.Has(term.ModAlt) {
 			return tui.KeyResult{Handled: true}
 		}
 		if k.Rune == ' ' && (!p.opts.Searchable || len(p.query) == 0) {
+			p.clearConfirm()
 			if p.selected >= 0 && p.selected < len(p.filtered) && p.opts.OnAction != nil {
 				p.opts.OnAction(p.filtered[p.selected], "space")
 			}
 			return tui.KeyResult{Handled: true, Render: true}
 		}
-		if len(p.query) == 0 && p.opts.Hotkeys != nil {
-			if action, ok := p.opts.Hotkeys[k.Rune]; ok {
-				if p.selected >= 0 && p.selected < len(p.filtered) && p.opts.OnAction != nil {
-					p.opts.OnAction(p.filtered[p.selected], action)
-				}
+		// Plain-letter shortcuts only apply on non-searchable panels; searchable panels
+		// always route plain letters into the search input so typing never deletes/stops.
+		if !p.opts.Searchable && p.opts.Shortcuts != nil {
+			if action, ok := p.opts.Shortcuts[k.Rune]; ok {
+				p.triggerShortcut(k.Rune, action)
 				return tui.KeyResult{Handled: true, Render: true}
 			}
 		}
 		if p.opts.Searchable {
+			p.clearConfirm()
 			p.query = append(p.query, k.Rune)
 			p.applyFilter()
 		}
@@ -230,6 +312,7 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			return tui.MouseResult{Handled: true, Render: true}
 		}
 		if len(p.filtered) > 0 {
+			p.clearConfirm()
 			if e.WheelDelta < 0 {
 				p.selected = max(0, p.selected-1)
 			} else {
@@ -239,22 +322,37 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true, Render: true}
 	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
+		if e.Y >= p.firstListY && p.visibleEnd > p.scrollTop {
+			idx := p.scrollTop + (e.Y - p.firstListY)
+			if idx >= p.scrollTop && idx < p.visibleEnd && idx < len(p.filtered) {
+				if p.selected == idx {
+					p.activateSelected()
+				} else {
+					p.clearConfirm()
+					p.selected = idx
+					p.Invalidate()
+				}
+				return tui.MouseResult{Handled: true, Render: true}
+			}
+		}
+	}
 	return tui.MouseResult{Handled: true}
 }
 
 func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return p.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		innerW := max(1, cols-4)
+		innerW := max(1, cols-cardFrameWidth)
 
 		if p.inDetail {
-			budget := PanelBodyBudget(ctx.Viewport.Height, false, false)
+			budget := CardBodyHeight(ctx.Viewport.Height, false, false)
 			var body []string
 			end := min(len(p.detailLines), p.detailScroll+budget)
 			for _, l := range p.detailLines[p.detailScroll:end] {
 				body = append(body, "  "+th.Fg(th.Text, ansi.Truncate(l, max(1, innerW-2), "…")))
 			}
-			return RenderPanelCard(ctx, cols, PanelChrome{
+			return RenderCard(ctx, cols, CardFrame{
 				Glyph:      p.opts.Glyph,
 				Title:      p.opts.Title,
 				Breadcrumb: p.detailTitle,
@@ -264,7 +362,7 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}).Rows
 		}
 
-		budget := PanelBodyBudget(ctx.Viewport.Height, false, p.opts.Searchable)
+		budget := CardBodyHeight(ctx.Viewport.Height, false, p.opts.Searchable)
 		var footer []string
 		if p.selected >= 0 && p.selected < len(p.filtered) {
 			if desc := strings.TrimSpace(p.filtered[p.selected].Description); desc != "" {
@@ -287,6 +385,12 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			p.scrollTop = p.selected - listLimit + 1
 		}
 
+		// Record exact row Y where the first visible item starts for mouse hit-testing.
+		baseY := 3 // border (0) + header (1) + rule (2)
+		if p.opts.Searchable {
+			baseY += 2 // search row + spacer
+		}
+
 		var body []string
 		if len(p.filtered) == 0 {
 			empty := p.opts.EmptyMessage
@@ -294,6 +398,8 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				empty = "No matching items"
 			}
 			body = append(body, "  "+th.Fg(th.Muted, empty))
+			p.firstListY = baseY
+			p.visibleEnd = 0
 		} else {
 			nameColW := 18
 			for _, r := range p.filtered {
@@ -304,21 +410,24 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			nameColW = min(nameColW, max(16, innerW-20))
 
 			end := min(len(p.filtered), p.scrollTop+listLimit)
+			p.firstListY = baseY
 			if p.scrollTop > 0 {
 				body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
+				p.firstListY++
 			}
+			p.visibleEnd = end
 			for i := p.scrollTop; i < end; i++ {
 				r := p.filtered[i]
 				isSel := i == p.selected
 
 				dot := ""
-				if p.opts.UseRadio {
+				if p.opts.RadioSelect {
 					if r.Selected {
 						dot = th.Fg(th.Focus, "●") + "  "
 					} else {
 						dot = th.Fg(th.Dim, "○") + "  "
 					}
-				} else if p.opts.ShowDots {
+				} else if p.opts.ShowStatusDot {
 					dot = dotForState(r.Enabled, r.Warning, r.Error, th) + "  "
 				}
 
@@ -340,21 +449,22 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
-		return RenderPanelCard(ctx, cols, PanelChrome{
-			Glyph:       p.opts.Glyph,
-			Title:       p.opts.Title,
-			Tagline:     p.opts.Tagline,
-			Searchable:  p.opts.Searchable,
-			SearchQuery: string(p.query),
-			SearchHint:  p.opts.SearchHint,
-			SearchCount: formatFilterCount(len(p.filtered), len(p.allRows)),
-			Focused:     p.focused,
-			ShowCursor:  true,
-			Body:        body,
-			Footer:      footer,
-			Status:      p.statusText,
-			StatusErr:   p.statusErr,
-			Hints:       p.opts.Hints,
+		return RenderCard(ctx, cols, CardFrame{
+			Glyph:         p.opts.Glyph,
+			Title:         p.opts.Title,
+			Tagline:       p.opts.Tagline,
+			Searchable:    p.opts.Searchable,
+			SearchQuery:   string(p.query),
+			SearchHint:    p.opts.SearchHint,
+			SearchCount:   formatFilterCount(len(p.filtered), len(p.allRows)),
+			Focused:       p.focused,
+			ShowCursor:    true,
+			Body:          body,
+			MinBodyHeight: min(max(4, len(p.allRows)), budget-len(footer)),
+			Footer:        footer,
+			Status:        p.statusText,
+			StatusErr:     p.statusErr,
+			Hints:         p.opts.Hints,
 		}).Rows
 	})
 }

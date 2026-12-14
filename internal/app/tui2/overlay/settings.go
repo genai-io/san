@@ -21,8 +21,7 @@ type SettingsTab struct {
 }
 
 // Settings renders San's canonical multi-tab rounded-card /settings panel
-// ("⚙ Settings   configure San", tabs APPEARANCE / PERMISSIONS / GENERAL),
-// matching internal/app/tui/input/panel_popup.go.
+// with keyboard navigation, mouse click on tabs & rows, and calm card chrome.
 type Settings struct {
 	tui.Cache
 	glyph    string
@@ -34,6 +33,11 @@ type Settings struct {
 	focused  bool
 	onToggle func(id string, step int)
 	onCancel func()
+
+	// Layout hit geometry cached on render for accurate mouse clicking.
+	tabSpans   []tabSpan
+	tabRowY    int
+	firstItemY int
 }
 
 func NewSettings(glyph, title, tagline string, tabs []SettingsTab, onToggle func(id string, step int), onCancel func()) *Settings {
@@ -136,23 +140,60 @@ func (s *Settings) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		s.Invalidate()
 		return tui.MouseResult{Handled: true, Render: true}
 	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+		// Click on a tab pill switches tabs immediately.
+		if len(s.tabs) > 1 && e.Y == s.tabRowY {
+			for i, sp := range s.tabSpans {
+				if e.X >= sp.StartX && e.X < sp.EndX {
+					if s.tabIdx != i {
+						s.tabIdx = i
+						s.selected = 0
+						s.Invalidate()
+					}
+					return tui.MouseResult{Handled: true, Render: true}
+				}
+			}
+		}
+		// Click on an item selects it; clicking the already-selected item toggles/steps it.
+		if cur != nil && e.Y >= s.firstItemY {
+			idx := e.Y - s.firstItemY
+			if idx >= 0 && idx < len(cur.Items) {
+				if s.selected == idx {
+					s.trigger(1)
+				} else {
+					s.selected = idx
+					s.Invalidate()
+				}
+				return tui.MouseResult{Handled: true, Render: true}
+			}
+		}
+	}
 	return tui.MouseResult{Handled: true}
 }
 
 func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return s.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		innerW := max(1, cols-4)
+		innerW := max(1, cols-cardFrameWidth)
 
 		tabNames := make([]string, len(s.tabs))
 		for i, t := range s.tabs {
 			tabNames[i] = t.Title
 		}
+		if len(tabNames) > 1 {
+			_, s.tabSpans = layoutTabStrip(th, tabNames, s.tabIdx, innerW)
+			s.tabRowY = 3    // top border (0) + header (1) + blank (2) + tab row (3)
+			s.firstItemY = 5 // + rule (4) -> first body row (5)
+		} else {
+			s.tabSpans = nil
+			s.tabRowY = -1
+			s.firstItemY = 3 // top border (0) + header (1) + rule (2) -> first body row (3)
+		}
 
 		var body []string
 		var footer []string
 		if cur := s.currentTab(); cur != nil {
-			labelW := 24
+			labelW := 22
 			for _, it := range cur.Items {
 				if lw := ansi.Width(it.Label); lw > labelW {
 					labelW = lw
@@ -191,7 +232,7 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
-		return RenderPanelCard(ctx, cols, PanelChrome{
+		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         s.glyph,
 			Title:         s.title,
 			Tagline:       s.tagline,

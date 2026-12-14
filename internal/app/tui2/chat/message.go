@@ -211,12 +211,18 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		// 2. Markdown content rendered with San's canonical MDRenderer on the 2-column rail.
+		// Cap narrative prose measure at 100 cols on ultrawide monitors for comfortable
+		// reading; tables and fenced code blocks keep the full terminal width.
 		body := strings.TrimSpace(a.text)
 		if body != "" {
 			if len(out) > 0 {
 				out = append(out, "")
 			}
-			rawRendered, err := a.mdRenderer(cols).Render(body)
+			mdW := cols
+			if mdW > 104 && !strings.Contains(body, "|") && !strings.Contains(body, "```") {
+				mdW = 100
+			}
+			rawRendered, err := a.mdRenderer(mdW).Render(body)
 			if err != nil {
 				rawRendered = body
 			}

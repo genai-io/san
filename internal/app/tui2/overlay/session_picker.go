@@ -34,14 +34,15 @@ func NewSessionPicker(sessions []session.Overview, onAction func(ov session.Over
 		}
 	}
 	return NewListPanel(rows, ListPanelOptions{
-		Glyph:        "↺",
-		Title:        "Sessions",
-		Tagline:      "resume or fork a conversation",
-		Searchable:   true,
-		SearchHint:   "Type to filter sessions...",
-		EmptyMessage: "No saved sessions match the filter",
-		Hints:        "↑/↓ navigate · Enter resume · f fork · d delete · Esc close",
-		Hotkeys:      map[rune]string{'f': "fork", 'd': "delete"},
+		Glyph:          "↺",
+		Title:          "Sessions",
+		Tagline:        "resume or fork a conversation",
+		Searchable:     true,
+		SearchHint:     "Type to filter sessions...",
+		EmptyMessage:   "No saved sessions match the filter",
+		Hints:          "↑/↓ navigate · Enter resume · Ctrl+F fork · Ctrl+D delete · Esc close",
+		Shortcuts:      map[rune]string{'f': "fork", 'd': "delete"},
+		ConfirmActions: map[string]string{"delete": "delete"},
 		OnAction: func(r ListRow, key string) {
 			if ov, ok := byID[r.ID]; ok && onAction != nil {
 				onAction(ov, key)

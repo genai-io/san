@@ -593,30 +593,51 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true, Render: true}
 	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active {
+		// Row 1 inside the rounded box (top border=0, tabs=1) hosts Models / Providers pills.
+		if e.Y == 1 {
+			modelsEnd := 1 + cardPadX + ansi.Width("  Models  ")
+			provStart := modelsEnd + 2
+			provEnd := provStart + ansi.Width("  Providers  ")
+			if e.X >= 1+cardPadX && e.X < modelsEnd && m.activeTab != 0 {
+				m.activeTab = 0
+				m.query = nil
+				m.rebuildModelRows()
+				m.Invalidate()
+				return tui.MouseResult{Handled: true, Render: true}
+			}
+			if e.X >= provStart && e.X < provEnd && m.activeTab != 1 {
+				m.activeTab = 1
+				m.query = nil
+				m.rebuildProviderRows()
+				m.Invalidate()
+				return tui.MouseResult{Handled: true, Render: true}
+			}
+		}
+	}
 	return tui.MouseResult{Handled: true}
 }
 
 func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	// Outer rounded border box gives the floating Overlay a crisp boundary over the transcript.
-	innerW := max(1, width-4)
+	// Outer rounded border box gives the floating Overlay a calm, crisp boundary.
+	innerW := max(1, width-cardFrameWidth)
 	content := m.Cache.Render(ctx, innerW, func(w int) []string {
 		return m.renderInner(ctx, w)
 	})
 	box := widget.NewBox(modelLines(content.Rows), widget.BoxOptions{
 		Border: widget.BorderRounded,
-		PadX:   1,
+		PadX:   cardPadX,
 	})
-	box.SetFocused(m.focused)
 	return box.Render(ctx, width)
 }
 
 func (m *ModelPicker) renderInner(ctx tui.RenderContext, w int) []string {
 	th := ctx.ThemeOrDefault()
-	rule := th.Fg(th.Border, strings.Repeat("─", max(1, w)))
+	rule := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("─", max(1, w)))
 
-	// Tabs: "Models" / "Providers" (exact San pill styling).
-	activePill := th.Style().Fg(th.SelectionFg).Bg(th.Focus).Bold()
-	inactiveTab := th.Style().Fg(th.Muted)
+	// Tabs: "Models" / "Providers" with guaranteed high-contrast foreground on th.Focus.
+	activePill := th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold()
+	inactiveTab := th.Style().Fg(th.Muted).Bold()
 	var tabs string
 	if m.activeTab == 0 {
 		tabs = activePill.Render("  Models  ") + "  " + inactiveTab.Render("  Providers  ")

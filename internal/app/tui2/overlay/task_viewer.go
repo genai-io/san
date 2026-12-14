@@ -57,16 +57,17 @@ func NewTaskViewer(tasks []task.TaskInfo, onStop func(task.TaskInfo), onCancel f
 		}
 	}
 	return NewListPanel(rows, ListPanelOptions{
-		Glyph:         "⚙",
-		Title:         "Tasks",
-		Tagline:       "background shells and agents",
-		Searchable:    true,
-		ShowDots:      true,
-		DetailOnEnter: true,
-		SearchHint:    "Type to filter tasks...",
-		EmptyMessage:  "No background tasks",
-		Hints:         "↑/↓ navigate · Enter inspect output · x stop running · Esc close",
-		Hotkeys:       map[rune]string{'x': "stop"},
+		Glyph:             "⚙",
+		Title:             "Tasks",
+		Tagline:           "background shells and agents",
+		Searchable:        true,
+		ShowStatusDot:     true,
+		OpenDetailOnEnter: true,
+		SearchHint:        "Type to filter tasks...",
+		EmptyMessage:      "No background tasks",
+		Hints:             "↑/↓ navigate · Enter inspect output · Ctrl+X stop running · Esc close",
+		Shortcuts:         map[rune]string{'x': "stop"},
+		ConfirmActions:    map[string]string{"stop": "stop"},
 		OnAction: func(r ListRow, key string) {
 			if key == "stop" && onStop != nil {
 				if info, ok := byID[r.ID]; ok {

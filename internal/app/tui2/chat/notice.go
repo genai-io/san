@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"strings"
+
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -15,7 +17,9 @@ const (
 	NoticeError
 )
 
-// Notice renders a muted or semantic status line inside the transcript.
+// Notice renders a restrained system notice inside the transcript: only the
+// compact semantic prefix glyph takes an accent hue while the message body
+// stays calm neutral Muted/Text.
 type Notice struct {
 	tui.Cache
 	kind NoticeKind
@@ -29,21 +33,34 @@ func NewNotice(kind NoticeKind, text string) *Notice {
 func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return n.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		clr := th.Muted
+		var prefix string
+		bodyClr := th.Muted
 		switch n.kind {
 		case NoticeSuccess:
-			clr = th.Success
+			prefix = th.Fg(th.Success, "✓ ")
 		case NoticeWarning:
-			clr = th.Warning
+			prefix = th.Fg(th.Warning, "⚠ ")
 		case NoticeError:
-			clr = th.Error
+			prefix = th.Fg(th.Error, "✗ ")
+			bodyClr = th.Text
 		}
-		// Match original San's systemMsgStyle: 2-space left padding, no extra glyph noise.
-		innerW := max(1, cols-2)
-		wrapped := ansi.Wrap(th.Fg(clr, n.text), innerW)
-		out := make([]string, 0, len(wrapped)+1)
-		for _, l := range wrapped {
-			out = append(out, "  "+l)
+		prefixW := ansi.Width(prefix)
+		innerW := max(1, cols-2-prefixW)
+		contPad := "  " + strings.Repeat(" ", prefixW)
+
+		rawLines := strings.Split(strings.ReplaceAll(n.text, "\r\n", "\n"), "\n")
+		out := make([]string, 0, len(rawLines)+1)
+		first := true
+		for _, raw := range rawLines {
+			wrapped := ansi.Wrap(th.Fg(bodyClr, raw), innerW)
+			for _, wl := range wrapped {
+				if first {
+					out = append(out, "  "+prefix+wl)
+					first = false
+				} else {
+					out = append(out, contPad+wl)
+				}
+			}
 		}
 		out = append(out, "")
 		return out

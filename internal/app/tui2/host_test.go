@@ -15,6 +15,8 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/perm"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
@@ -474,5 +476,132 @@ func TestHostInlineImageRenderingAcrossProtocols(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
+	// 1. Ultrawide terminal: /settings card clamps width (no sprawling 125-col empty box) and dims backdrop.
+	h, ht := newTestHost(t, 160, 32)
+	h.Submit("/settings")
+	h.Engine().RenderNow()
+	if bounds, ok := h.activeOverlay.Bounds(); !ok || bounds.Width > 80 {
+		t.Fatalf("expected /settings card clamped to <=80 cols on 160-col screen, got %+v", bounds)
+	}
+	if !strings.Contains(ht.RawOutput(), "\x1b[2m") {
+		t.Fatalf("expected BackdropDim on underlying rows when /settings modal is open")
+	}
+	// Clicking outside the centered card dismisses it cleanly.
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, ScreenX: 1, ScreenY: 1})
+	h.Engine().RenderNow()
+	if h.activeOverlay != nil {
+		t.Fatalf("expected clicking outside card to dismiss overlay")
+	}
+
+	// 2. Searchable ListPanel safety: typing 'd' filters instead of deleting; Ctrl+D requires 2-step confirmation.
+	deleted := ""
+	listPanel := overlay.NewListPanel([]overlay.ListRow{
+		{ID: "s1", Name: "deploy fix"},
+		{ID: "s2", Name: "audit"},
+	}, overlay.ListPanelOptions{
+		Title:          "Sessions",
+		Searchable:     true,
+		Shortcuts:      map[rune]string{'d': "delete"},
+		ConfirmActions: map[string]string{"delete": "delete"},
+		OnAction: func(r overlay.ListRow, key string) {
+			if key == "delete" {
+				deleted = r.ID
+			}
+		},
+	})
+	h.showCardOverlay(listPanel, 84, 100)
+	h.Engine().RenderNow()
+
+	// Plain 'd' must type into search filter, never trigger delete.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'd'})
+	h.Engine().RenderNow()
+	if deleted != "" {
+		t.Fatalf("plain 'd' in searchable ListPanel must not trigger delete")
+	}
+	// First Ctrl+D arms confirmation; second Ctrl+D executes delete.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	if deleted != "" {
+		t.Fatalf("first Ctrl+D should only arm confirmation, not delete yet")
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if deleted != "s1" {
+		t.Fatalf("second Ctrl+D should execute delete, got %q", deleted)
+	}
+	h.dismissOverlay()
+
+	// 3. Approval long-command expansion with 'v'.
+	longCmd := strings.Join([]string{"cmd1", "cmd2", "cmd3", "cmd4", "cmd5", "cmd6", "cmd7-tail"}, "\n")
+	approval := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName: "Bash",
+		BashMeta: &perm.BashMetadata{Command: longCmd},
+	}, nil)
+	h.showOverlay(approval, tui.OverlayOptions{Anchor: tui.AnchorBottomCenter, Width: tui.Percent(100)})
+	h.Engine().RenderNow()
+	if strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "cmd7-tail") {
+		t.Fatalf("expected long command collapsed before pressing v")
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'v'})
+	h.Engine().RenderNow()
+	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "cmd7-tail") {
+		t.Fatalf("expected pressing v to expand full command preview")
+	}
+	h.dismissOverlay()
+
+	// 4. Question MultiSelect + "Other" custom text answer.
+	var response *tool.QuestionResponse
+	question := overlay.NewQuestion(&tool.QuestionRequest{
+		ID: "q-1",
+		Questions: []tool.Question{
+			{
+				Question:    "Pick targets",
+				MultiSelect: true,
+				Options: []tool.QuestionOption{
+					{Label: "Linux"},
+					{Label: "macOS"},
+				},
+			},
+			{
+				Question: "Custom note",
+				Options:  []tool.QuestionOption{{Label: "Skip"}},
+			},
+		},
+	}, func(r *tool.QuestionResponse) { response = r })
+	h.showOverlay(question, tui.OverlayOptions{Anchor: tui.AnchorBottomCenter, Width: tui.Percent(100)})
+	h.Engine().RenderNow()
+	// Space checks Linux, Down + Space checks macOS, Enter advances to Q2.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	// On Q2, Down selects "Other", Enter starts typing, type "hi", Enter submits.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'h'})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'i'})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	if response == nil || len(response.Answers[0]) != 2 || len(response.Answers[1]) != 1 || response.Answers[1][0] != "hi" {
+		t.Fatalf("unexpected QuestionResponse: %+v", response)
+	}
+	h.dismissOverlay()
+
+	// 5. Smart slash completion: "/btw" completes to "/btw " without firing empty command.
+	h.Layout().Composer.SetText("/bt")
+	h.updateSlashSuggestions("/bt")
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	if got := h.Layout().Composer.Text(); got != "/btw " {
+		t.Fatalf("expected smart slash completion to '/btw ', got %q", got)
+	}
+
+	// 6. Streaming queue recall on Up arrow when composer is empty.
+	h.Layout().Composer.SetText("")
+	h.pendingQueue = []string{"follow-up task"}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyUp})
+	if got := h.Layout().Composer.Text(); got != "follow-up task" || len(h.pendingQueue) != 0 {
+		t.Fatalf("expected Up on empty composer to recall queued prompt, got text=%q queue=%v", got, h.pendingQueue)
 	}
 }

@@ -113,6 +113,8 @@ type Host struct {
 	permCancel      context.CancelFunc
 	spinnerStop     chan struct{}
 	lastCtrlC       time.Time
+	toastText       string
+	toastSeq        uint64
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -284,11 +286,13 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 
 	welcome := chat.NewWelcome(cwd)
 	h.layout = newLayout(welcome, chat.ComposerOptions{
-		OnSubmit:    h.Submit,
-		OnChange:    h.updateSlashSuggestions,
-		OnInterrupt: h.Interrupt,
-		OnCycleMode: h.CycleOperationMode,
-		Completer:   h.completeCommand,
+		OnSubmit:          h.Submit,
+		OnChange:          h.updateSlashSuggestions,
+		OnInterrupt:       h.Interrupt,
+		OnCycleMode:       h.CycleOperationMode,
+		OnPopQueuedPrompt: h.popQueuedPrompt,
+		OnScrollToBottom:  h.scrollToBottom,
+		Completer:         h.completeCommand,
 	})
 	h.layout.showGitBar = showGitBar
 
@@ -324,6 +328,15 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 				h.engine.SetTheme(chat.LightTheme())
 			}
 			h.refreshStatus()
+		},
+		OnCopy: func(text string) {
+			seq := []byte(ansi.OSC52(text))
+			if opts.Terminal != nil {
+				_, _ = opts.Terminal.Write(seq)
+			} else {
+				_, _ = os.Stdout.Write(seq)
+			}
+			h.showToast(fmt.Sprintf("Copied %d chars", len([]rune(text))))
 		},
 		OnOpenURL: func(url string) {
 			_ = proc.OpenURL(url)
@@ -393,6 +406,11 @@ func (h *Host) Close() error {
 }
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
+	// While a modal overlay is open, let the overlay receive Ctrl+D, Ctrl+F,
+	// Ctrl+X, Ctrl+E, etc. directly instead of hijacking them for host shortcuts.
+	if h.activeOverlay != nil && e.String() != "ctrl+c" {
+		return tui.KeyResult{}
+	}
 	switch e.String() {
 	case "ctrl+c":
 		if h.streaming {
@@ -454,10 +472,11 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 func (h *Host) ToggleTUIMode() {
 	if h.engine.Mode() == tui.ModeFullscreen {
 		h.engine.SetMode(tui.ModeInline)
+		h.showToast("Screen: inline")
 	} else {
 		h.engine.SetMode(tui.ModeFullscreen)
+		h.showToast("Screen: fullscreen")
 	}
-	h.refreshStatus()
 }
 
 // ToggleToolsExpanded expands or collapses every ToolCall in the conversation
@@ -467,7 +486,11 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, tc := range h.allTools {
 		tc.SetExpanded(h.expanded)
 	}
-	h.engine.RequestRender()
+	if h.expanded {
+		h.showToast("Tools expanded")
+	} else {
+		h.showToast("Tools collapsed")
+	}
 }
 
 // CycleThinkingDisplay toggles collapsed -> expanded -> hidden across all
@@ -515,12 +538,50 @@ func (h *Host) toggleTheme() {
 		widgets.InitTheme("light")
 		h.engine.SetTheme(chat.LightTheme())
 		_ = setting.SaveTheme("light")
+		h.showToast("Theme: light")
 	} else {
 		widgets.InitTheme("dark")
 		h.engine.SetTheme(chat.DarkTheme())
 		_ = setting.SaveTheme("dark")
+		h.showToast("Theme: dark")
 	}
-	h.refreshStatus()
+}
+
+func (h *Host) showToast(message string) {
+	h.toastSeq++
+	seq := h.toastSeq
+	h.toastText = message
+	h.refreshStatusWithHint(message)
+	h.engine.RequestRender()
+	time.AfterFunc(2500*time.Millisecond, func() {
+		h.engine.Update(func() {
+			if h.toastSeq != seq {
+				return
+			}
+			h.toastText = ""
+			h.refreshStatus()
+			h.engine.RequestRender()
+		})
+	})
+}
+
+func (h *Host) popQueuedPrompt() (string, bool) {
+	if len(h.pendingQueue) == 0 {
+		return "", false
+	}
+	last := h.pendingQueue[len(h.pendingQueue)-1]
+	h.pendingQueue = h.pendingQueue[:len(h.pendingQueue)-1]
+	h.layout.Queue.SetItems(h.pendingQueue)
+	h.showToast("Recalled queued prompt")
+	return last, true
+}
+
+func (h *Host) scrollToBottom() {
+	if h.layout != nil && h.layout.Transcript != nil {
+		h.layout.Transcript.ScrollToEnd()
+		h.refreshStatus()
+		h.engine.RequestRepaint()
+	}
 }
 
 func (h *Host) modelDisplayName() string {
@@ -543,23 +604,25 @@ func (h *Host) contextWindow() int {
 }
 
 func (h *Host) refreshStatus() {
-	h.refreshStatusWithHint("")
+	h.refreshStatusWithHint(h.toastText)
 }
 
 func (h *Host) refreshStatusWithHint(hint string) {
 	if h.layout == nil {
 		return
 	}
+	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	h.layout.StatusBar.Update(chat.StatusSnapshot{
-		OperationMode: h.mode,
-		ModeHint:      time.Now().Before(h.modeHintAt),
-		ModelName:     h.modelDisplayName(),
-		Thinking:      h.thinkingEffort,
-		StatusMessage: hint,
-		ContextTokens: h.contextTokens,
-		ContextWindow: h.contextWindow(),
-		Cost:          h.cost,
-		ShowBar:       h.showBar,
+		OperationMode:   h.mode,
+		ModeHint:        time.Now().Before(h.modeHintAt),
+		ModelName:       h.modelDisplayName(),
+		Thinking:        h.thinkingEffort,
+		Toast:           hint,
+		HasUnreadOutput: hasUnread,
+		ContextTokens:   h.contextTokens,
+		ContextWindow:   h.contextWindow(),
+		Cost:            h.cost,
+		ShowBar:         h.showBar,
 	})
 }
 

@@ -515,16 +515,19 @@ func (h *Host) openCommandPalette() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showCardOverlay(panel, 76)
+	h.showCardOverlay(panel, 76, 80)
 }
 
-func (h *Host) showCardOverlay(comp tui.Component, widthPct int) {
+func (h *Host) showCardOverlay(comp tui.Component, widthPct, maxWidth int) {
 	h.showOverlay(comp, tui.OverlayOptions{
-		Anchor:    tui.AnchorCenter,
-		Width:     tui.Percent(widthPct),
-		MinWidth:  48,
-		MaxHeight: tui.Percent(85),
-		Margin:    tui.UniformMargin(1),
+		Anchor:          tui.AnchorCenter,
+		Width:           tui.Percent(widthPct),
+		MinWidth:        48,
+		MaxWidth:        maxWidth,
+		MaxHeight:       tui.Percent(85),
+		Margin:          tui.UniformMargin(1),
+		BackdropDim:     true,
+		OnBackdropClick: h.dismissOverlay,
 	})
 }
 
@@ -534,16 +537,15 @@ func isExitRequest(raw string) bool { return input.IsExitRequest(raw) }
 // CycleThinkingEffort cycles provider-native thinking effort (Ctrl+T / /think).
 func (h *Host) CycleThinkingEffort() {
 	if h.provider == nil || h.currentModel == nil || h.store == nil {
-		h.addNotice(chat.NoticeWarning, "No active model to adjust thinking effort.")
+		h.showToast("No active model")
 		return
 	}
 	next, ok := llm.NextThinkingEffortForModel(h.provider, h.store, h.currentModel, h.thinkingEffort)
 	if !ok {
-		h.addNotice(chat.NoticeInfo, "Current model does not expose configurable thinking efforts.")
+		h.showToast("Thinking effort not configurable")
 		return
 	}
 	h.thinkingEffort = next
 	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
-	h.refreshStatus()
-	h.engine.RequestRender()
+	h.showToast("Thinking: " + next)
 }

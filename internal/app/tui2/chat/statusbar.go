@@ -14,15 +14,16 @@ import (
 
 // StatusSnapshot holds the metrics rendered on San's bottom status row.
 type StatusSnapshot struct {
-	OperationMode setting.OperationMode
-	ModeHint      bool // true briefly after startup or mode cycle
-	ModelName     string
-	Thinking      string
-	StatusMessage string
-	ContextTokens int
-	ContextWindow int
-	Cost          llm.CostTotal
-	ShowBar       bool
+	OperationMode   setting.OperationMode
+	ModeHint        bool // true briefly after startup or mode cycle
+	ModelName       string
+	Thinking        string
+	Toast           string
+	HasUnreadOutput bool // true when streaming while scrolled away from bottom
+	ContextTokens   int
+	ContextWindow   int
+	Cost            llm.CostTotal
+	ShowBar         bool
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -96,7 +97,7 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 	if snap.ModelName == "" || maxWidth <= 0 {
 		return ""
 	}
-	sep := th.Fg(th.Muted, " · ")
+	sep := th.Fg(th.Dim, " · ")
 	sepW := ansi.Width(sep)
 
 	var segs []statusSegment
@@ -104,13 +105,16 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 	if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
 		modelLabel += " (" + snap.Thinking + ")"
 	}
-	segs = append(segs, statusSegment{text: th.Fg(th.Muted, modelLabel), priority: 1})
+	// Primary metric (model) uses crisp Text; secondary telemetry recedes to Dim.
+	segs = append(segs, statusSegment{text: th.Fg(th.Text, modelLabel), priority: 1})
 
-	if snap.StatusMessage != "" {
-		segs = append(segs, statusSegment{text: th.Fg(th.Muted, snap.StatusMessage), priority: 2})
+	if snap.Toast != "" {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.Toast), priority: 2})
+	} else if snap.HasUnreadOutput {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, "↓ New output (End)"), priority: 2})
 	}
 	segs = append(segs, statusSegment{
-		text:     th.Fg(th.Muted, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
+		text:     th.Fg(th.Dim, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
 		priority: 3,
 	})
 	if snap.ShowBar {
@@ -133,7 +137,7 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 			}
 		}
 		segs = append(segs, statusSegment{
-			text:     th.Fg(th.Muted, strings.Join(parts, " + ")),
+			text:     th.Fg(th.Dim, strings.Join(parts, " + ")),
 			priority: 5,
 		})
 	}

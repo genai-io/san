@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"strings"
+
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/widget"
@@ -8,23 +10,27 @@ import (
 
 // ComposerOptions configures the interactive chat input Composer.
 type ComposerOptions struct {
-	Placeholder string
-	OnSubmit    func(text string)
-	OnChange    func(text string)
-	OnInterrupt func()
-	OnCycleMode func()
-	Suggestions *Suggestions
-	Completer   widget.Completer
+	Placeholder       string
+	OnSubmit          func(text string)
+	OnChange          func(text string)
+	OnInterrupt       func()
+	OnCycleMode       func()
+	OnPopQueuedPrompt func() (string, bool)
+	OnScrollToBottom  func()
+	Suggestions       *Suggestions
+	Completer         widget.Completer
 }
 
 // Composer wraps widget.Editor with San's prompt glyph, upward slash-command
-// suggestions navigation, Shift+Tab mode cycling, and Esc turn interruption
-// while keeping full IME cursor alignment.
+// suggestions navigation, Shift+Tab mode cycling, queued-prompt recall, and
+// Esc turn interruption while keeping full IME cursor alignment.
 type Composer struct {
-	editor      *widget.Editor
-	suggestions *Suggestions
-	onInterrupt func()
-	onCycleMode func()
+	editor            *widget.Editor
+	suggestions       *Suggestions
+	onInterrupt       func()
+	onCycleMode       func()
+	onPopQueuedPrompt func() (string, bool)
+	onScrollToBottom  func()
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -36,10 +42,12 @@ func NewComposer(opts ComposerOptions) *Composer {
 		Completer:   opts.Completer,
 	})
 	return &Composer{
-		editor:      ed,
-		suggestions: opts.Suggestions,
-		onInterrupt: opts.OnInterrupt,
-		onCycleMode: opts.OnCycleMode,
+		editor:            ed,
+		suggestions:       opts.Suggestions,
+		onInterrupt:       opts.OnInterrupt,
+		onCycleMode:       opts.OnCycleMode,
+		onPopQueuedPrompt: opts.OnPopQueuedPrompt,
+		onScrollToBottom:  opts.OnScrollToBottom,
 	}
 }
 
@@ -68,7 +76,11 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			return tui.KeyResult{Handled: true, Render: true}
 		case term.KeyTab:
 			if sel, ok := c.suggestions.Selected(); ok {
-				c.editor.SetText(sel.Name)
+				text := sel.Name
+				if commandExpectsArgs(text) {
+					text += " "
+				}
+				c.editor.SetText(text)
 				c.suggestions.Clear()
 				return tui.KeyResult{Handled: true, Render: true}
 			}
@@ -79,10 +91,26 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			if !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt) {
 				if sel, ok := c.suggestions.Selected(); ok {
 					c.suggestions.Clear()
+					if commandExpectsArgs(sel.Name) && strings.TrimSpace(c.editor.Text()) != sel.Name {
+						c.editor.SetText(sel.Name + " ")
+						return tui.KeyResult{Handled: true, Render: true}
+					}
 					c.editor.SetText(sel.Name)
 				}
 			}
 		}
+	}
+	// Pressing Up on an empty composer recalls the most recently queued prompt
+	// so the user can edit or cancel it before the current turn finishes.
+	if e.Code == term.KeyUp && c.editor.Text() == "" && c.onPopQueuedPrompt != nil {
+		if queued, ok := c.onPopQueuedPrompt(); ok {
+			c.editor.SetText(queued)
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+	}
+	if e.Code == term.KeyEnd && c.editor.Text() == "" && c.onScrollToBottom != nil {
+		c.onScrollToBottom()
+		return tui.KeyResult{Handled: true, Render: true}
 	}
 	switch e.String() {
 	case "shift+tab":
@@ -97,6 +125,18 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 	}
 	return c.editor.HandleKey(e)
+}
+
+func commandExpectsArgs(cmd string) bool {
+	switch strings.ToLower(strings.TrimSpace(cmd)) {
+	case "/btw", "/goal", "/name", "/loop", "/loop once", "/loop delete",
+		"/context limit", "/mcp connect", "/mcp disconnect",
+		"/plugin enable", "/plugin disable", "/plugin info",
+		"/group join", "/group hold", "/group kick", "/group disband",
+		"/flow show":
+		return true
+	}
+	return false
 }
 
 func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
