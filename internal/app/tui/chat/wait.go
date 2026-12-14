@@ -18,15 +18,23 @@ type WaitIndicator struct {
 	label     string
 	startedAt time.Time
 	frame     int
+	now       func() time.Time
 }
 
 func NewWaitIndicator() *WaitIndicator { return &WaitIndicator{} }
+
+func (w *WaitIndicator) currentTime() time.Time {
+	if w.now != nil {
+		return w.now()
+	}
+	return time.Now()
+}
 
 func (w *WaitIndicator) Active() bool { return w.active }
 
 func (w *WaitIndicator) Start(label string) {
 	if !w.active {
-		w.startedAt = time.Now()
+		w.startedAt = w.currentTime()
 		w.frame = 0
 	}
 	w.active = true
@@ -60,6 +68,15 @@ func (w *WaitIndicator) Tick() {
 	w.Invalidate()
 }
 
+// TickClock refreshes the sub-second elapsed timer without speeding up the
+// breathing star frame.
+func (w *WaitIndicator) TickClock() {
+	if !w.active {
+		return
+	}
+	w.Invalidate()
+}
+
 func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return w.Cache.Render(ctx, width, func(cols int) []string {
 		if !w.active {
@@ -68,20 +85,40 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
+		now := w.currentTime()
+		var elapsed time.Duration
+		if !w.startedAt.IsZero() {
+			elapsed = now.Sub(w.startedAt)
+		}
+
 		label := w.label
 		if label == "" {
-			if !w.startedAt.IsZero() && time.Since(w.startedAt) >= 4*time.Second {
+			if !w.startedAt.IsZero() && elapsed >= 4*time.Second {
 				label = "Waiting for model"
 			} else {
 				label = "On it"
 			}
 		}
-		if !w.startedAt.IsZero() {
-			if elapsed := time.Since(w.startedAt); elapsed >= time.Second {
-				label += fmt.Sprintf(" · %.0fs", elapsed.Seconds())
-			}
+		if formatted := formatWaitElapsed(elapsed); formatted != "" {
+			label += " · " + formatted
 		}
 		row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
 		return []string{ansi.Truncate(row, max(1, cols-1), "…")}
 	})
+}
+
+func formatWaitElapsed(d time.Duration) string {
+	if d < 10*time.Millisecond {
+		return ""
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	if d < time.Minute {
+		tenths := int(d / (100 * time.Millisecond))
+		return fmt.Sprintf("%d.%ds", tenths/10, tenths%10)
+	}
+	minutes := int(d / time.Minute)
+	seconds := int((d % time.Minute) / time.Second)
+	return fmt.Sprintf("%dm %ds", minutes, seconds)
 }

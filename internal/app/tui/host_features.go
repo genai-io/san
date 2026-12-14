@@ -26,7 +26,6 @@ import (
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/setting/trust"
-	"github.com/genai-io/sdk-go/pkg/ai/auth"
 )
 
 const btwSystemInstructions = `<system-reminder>This is a side question from the user. Answer it directly in a single response from what this conversation already holds.
@@ -255,7 +254,7 @@ func (h *Host) handleBtwCommand(args string) {
 		Purpose:  session.PurposeBtw,
 	}, btwSystemInstructions, question)
 
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("btw: %s (thinking…)", question))
+	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("btw: %s (thinking…)", question))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -278,7 +277,7 @@ func (h *Host) handleBtwCommand(args string) {
 			}
 			text := fmt.Sprintf("btw: %s\n%s", question, answer)
 			_ = aside.FinishChange(context.Background(), rec, text, nil)
-			h.addNotice(chat.NoticeInfo, text)
+			h.updateNotice(notice, chat.NoticeInfo, text)
 		})
 	}()
 }
@@ -309,7 +308,7 @@ func (h *Host) handleRecapCommand() {
 		Purpose:  session.PurposeRecap,
 	}, prompt)
 
-	h.addNotice(chat.NoticeInfo, "Generating session recap…")
+	notice := h.addNotice(chat.NoticeInfo, "Generating session recap…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -322,7 +321,7 @@ func (h *Host) handleRecapCommand() {
 			}
 			if err != nil {
 				_ = rec.Close()
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Recap failed: %v", err))
+				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Recap failed: %v", err))
 				return
 			}
 			text := strings.TrimSpace(resp.Content.Text())
@@ -330,7 +329,7 @@ func (h *Host) handleRecapCommand() {
 				text = "(No recap generated.)"
 			}
 			_ = aside.FinishChange(context.Background(), rec, text, nil)
-			h.addNotice(chat.NoticeInfo, "Recap:\n"+text)
+			h.updateNotice(notice, chat.NoticeInfo, "Recap:\n"+text)
 		})
 	}()
 }
@@ -346,92 +345,53 @@ func (h *Host) handleQuotaCommand(args string) {
 		h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
 		return
 	}
-	if h.currentModel.Provider == llm.Copilot {
-		h.addNotice(chat.NoticeInfo, "Fetching Copilot quota…")
+	if h.usesCopilot() {
+		notice := h.addNotice(chat.NoticeInfo, "Fetching Copilot quota…")
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), quotaFetchTimeout)
 			defer cancel()
-			q, err := llm.FetchCopilotQuota(ctx)
+			q, err := h.fetchCopilotQuota(ctx)
 			h.engine.Update(func() {
+				now := time.Now()
+				h.applyCopilotQuotaResult(q, err, now)
 				if err != nil {
-					h.addNotice(chat.NoticeWarning, fmt.Sprintf("Copilot quota unavailable: %v", err))
+					h.updateNotice(notice, chat.NoticeWarning, fmt.Sprintf("Copilot quota unavailable: %v", err))
 					return
 				}
-				h.addNotice(chat.NoticeInfo, formatCopilotQuotaSummary(q))
+				summary := formatCopilotQuota(q, now)
+				kind := chat.NoticeSuccess
+				if summary == "Copilot quota unavailable" || summary == "Copilot quota unknown" {
+					kind = chat.NoticeWarning
+				}
+				h.updateNotice(notice, kind, summary)
 			})
 		}()
 		return
 	}
-	if llm.ChatGPTSubscription(h.currentModel) {
-		h.addNotice(chat.NoticeInfo, "Fetching ChatGPT subscription quota…")
+	if h.usesChatGPTSubscription() {
+		notice := h.addNotice(chat.NoticeInfo, "Fetching ChatGPT subscription quota…")
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), quotaFetchTimeout)
 			defer cancel()
-			u, err := llm.ChatGPTUsage(ctx)
+			u, err := h.fetchChatGPTUsage(ctx)
 			h.engine.Update(func() {
+				now := time.Now()
+				h.applyChatGPTUsageResult(u, err, now, false)
 				if err != nil {
-					h.addNotice(chat.NoticeWarning, fmt.Sprintf("ChatGPT limits unavailable: %v", err))
+					h.updateNotice(notice, chat.NoticeWarning, fmt.Sprintf("ChatGPT limits unavailable: %v", err))
 					return
 				}
-				h.addNotice(chat.NoticeInfo, formatCodexUsageSummary(u, time.Now()))
+				summary := formatCodexUsageSummary(u, now)
+				kind := chat.NoticeSuccess
+				if summary == "ChatGPT limits unknown" {
+					kind = chat.NoticeWarning
+				}
+				h.updateNotice(notice, kind, summary)
 			})
 		}()
 		return
 	}
 	h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
-}
-
-func formatCodexUsageSummary(usage auth.CodexUsage, now time.Time) string {
-	var parts []string
-	for _, w := range usage.Windows {
-		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) {
-			continue
-		}
-		label := fmt.Sprintf("%gm", w.Duration.Minutes())
-		if w.Duration%time.Hour == 0 {
-			label = fmt.Sprintf("%gh", w.Duration.Hours())
-		}
-		if w.Duration%(24*time.Hour) == 0 {
-			label = fmt.Sprintf("%gd", w.Duration.Hours()/24)
-		}
-		if w.Duration == 7*24*time.Hour {
-			label = "week"
-		}
-		text := fmt.Sprintf("%s %.0f%% left", label, 100-w.UsedPercent)
-		if !w.ResetsAt.IsZero() {
-			text += " (" + w.ResetsAt.Sub(now).Round(time.Minute).String() + ")"
-		}
-		parts = append(parts, text)
-	}
-	if len(parts) == 0 {
-		return "ChatGPT limits unknown"
-	}
-	return "ChatGPT " + strings.Join(parts, " / ")
-}
-
-func formatCopilotQuotaSummary(quota llm.CopilotQuota) string {
-	name := "Chat"
-	q, ok := quota.Snapshots["chat"]
-	if premium, exists := quota.Snapshots["premium_interactions"]; exists && premium.HasQuota != nil && *premium.HasQuota && !premium.Unlimited {
-		name, q, ok = "Premium", premium, true
-	}
-	if !ok {
-		return "Copilot quota unavailable"
-	}
-	prefix := "Copilot " + name + " "
-	if q.Unlimited {
-		return prefix + "unlimited"
-	}
-	if q.HasQuota != nil && !*q.HasQuota {
-		return prefix + "no quota"
-	}
-	if q.PercentRemaining != nil {
-		return prefix + fmt.Sprintf("%g%% left", *q.PercentRemaining)
-	}
-	if q.Remaining != nil {
-		return prefix + fmt.Sprintf("%g left", *q.Remaining)
-	}
-	return "Copilot quota unavailable"
 }
 
 // ── /think ──────────────────────────────────────────────────────────────────
@@ -883,16 +843,16 @@ func (h *Host) handleMCPCommand(args string) {
 			return
 		}
 		name := fields[1]
-		h.addNotice(chat.NoticeInfo, "Connecting MCP server "+name+"…")
+		notice := h.addNotice(chat.NoticeInfo, "Connecting MCP server "+name+"…")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			err := h.mcp.Connect(ctx, name)
 			h.engine.Update(func() {
 				if err != nil {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
+					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
 				} else {
-					h.addNotice(chat.NoticeSuccess, "Connected MCP server "+name)
+					h.updateNotice(notice, chat.NoticeSuccess, "Connected MCP server "+name)
 				}
 			})
 		}()

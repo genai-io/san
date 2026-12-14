@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
@@ -53,7 +52,6 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 		h.engine.ClearImages()
 	}
 	h.rebuildTranscriptFromSession()
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Resumed session %s", id))
 	return nil
 }
 

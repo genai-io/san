@@ -40,6 +40,7 @@ import (
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/fs"
 	_ "github.com/genai-io/san/internal/tool/register"
+	"github.com/genai-io/sdk-go/pkg/ai/auth"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -95,26 +96,31 @@ type Host struct {
 	fileViews    *fs.FileViews
 
 	// Active conversation state (UI goroutine owned)
-	provider        llm.Provider
-	currentModel    *llm.CurrentModelInfo
-	thinkingEffort  string
-	disabledTools   map[string]bool
-	autoPilot       setting.AutoPilotSettings
-	compacting      bool
-	contextTokens   int
-	cost            llm.CostTotal
-	streaming       bool
-	activeAssistant *chat.AssistantMessage
-	activeTools     map[string]*chat.ToolCall
-	allTools        []*chat.ToolCall
-	allAssistants   []*chat.AssistantMessage
-	activeOverlay   *tui.OverlayHandle
-	outboxCancel    context.CancelFunc
-	permCancel      context.CancelFunc
-	spinnerStop     chan struct{}
-	lastCtrlC       time.Time
-	toastText       string
-	toastSeq        uint64
+	provider            llm.Provider
+	currentModel        *llm.CurrentModelInfo
+	thinkingEffort      string
+	disabledTools       map[string]bool
+	autoPilot           setting.AutoPilotSettings
+	compacting          bool
+	contextTokens       int
+	cost                llm.CostTotal
+	streaming           bool
+	activeAssistant     *chat.AssistantMessage
+	activeTools         map[string]*chat.ToolCall
+	allTools            []*chat.ToolCall
+	allAssistants       []*chat.AssistantMessage
+	activeOverlay       *tui.OverlayHandle
+	outboxCancel        context.CancelFunc
+	permCancel          context.CancelFunc
+	spinnerStop         chan struct{}
+	quotaStop           chan struct{}
+	copilotQuota        copilotQuotaState
+	chatgptUsage        chatgptUsageState
+	fetchCopilotQuotaFn func(context.Context) (llm.CopilotQuota, error)
+	fetchChatGPTUsageFn func(context.Context) (auth.CodexUsage, error)
+	lastCtrlC           time.Time
+	toastText           string
+	toastSeq            uint64
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -143,7 +149,7 @@ func Run(opts Options) (runErr error) {
 	err = host.Run(context.Background())
 	if hint := formatExitHint(host.session); hint != "" {
 		fmt.Println()
-		fmt.Println(hint)
+		fmt.Println(widgets.DimStyle().Render(hint))
 		fmt.Println()
 	}
 	return err
@@ -349,6 +355,9 @@ func (h *Host) Layout() *Layout { return h.layout }
 func (h *Host) Run(ctx context.Context) error {
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()
+	h.startQuotaLoop()
+	defer h.stopQuotaLoop()
+	h.refreshStatus()
 	if h.showGitBar {
 		h.pollGitBarAsync()
 	}
@@ -373,6 +382,7 @@ func (h *Host) Run(ctx context.Context) error {
 // Close tears down background pumps, runtime, and session recording cleanly.
 func (h *Host) Close() error {
 	h.stopPumps()
+	h.stopQuotaLoop()
 	group.Release()
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
@@ -596,16 +606,17 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	h.layout.StatusBar.Update(chat.StatusSnapshot{
-		OperationMode:   h.mode,
-		ModeHint:        time.Now().Before(h.modeHintAt),
-		ModelName:       h.modelDisplayName(),
-		Thinking:        h.thinkingEffort,
-		Toast:           hint,
-		HasUnreadOutput: hasUnread,
-		ContextTokens:   h.contextTokens,
-		ContextWindow:   h.contextWindow(),
-		Cost:            h.cost,
-		ShowBar:         h.showBar,
+		OperationMode:     h.mode,
+		ModeHint:          time.Now().Before(h.modeHintAt),
+		ModelName:         h.modelDisplayName(),
+		Thinking:          h.thinkingEffort,
+		Toast:             hint,
+		HasUnreadOutput:   hasUnread,
+		ContextTokens:     h.contextTokens,
+		ContextWindow:     h.contextWindow(),
+		Cost:              h.cost,
+		ShowBar:           h.showBar,
+		SubscriptionUsage: h.subscriptionUsageLabel(),
 	})
 }
 
@@ -664,10 +675,25 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 	return snap
 }
 
-func (h *Host) addNotice(kind chat.NoticeKind, text string) {
-	h.layout.Document.Add(chat.NewNotice(kind, text))
+func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
+	n := chat.NewNotice(kind, text)
+	h.layout.Document.Add(n)
 	h.layout.Transcript.ScrollToEnd()
-	h.engine.RequestRender()
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
+	return n
+}
+
+func (h *Host) updateNotice(n *chat.Notice, kind chat.NoticeKind, text string) {
+	if n == nil {
+		h.addNotice(kind, text)
+		return
+	}
+	n.Set(kind, text)
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 }
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
@@ -706,26 +732,43 @@ func (h *Host) startSpinnerLoop() {
 	h.spinnerStop = make(chan struct{})
 	stop := h.spinnerStop
 	go func() {
-		// Match San's signature calm 360ms breathing cadence (widgets.LiveDotFPS).
-		ticker := time.NewTicker(widgets.LiveDotFPS)
+		// Refresh sub-second wait timers at 4x the calm 360ms breathing
+		// cadence (90ms) while keeping LiveStar/LiveDot frames on LiveDotFPS.
+		const clockDivisor = 4
+		ticker := time.NewTicker(widgets.LiveDotFPS / clockDivisor)
 		defer ticker.Stop()
+		subTick := 0
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
+				subTick++
+				breathTick := subTick%clockDivisor == 0
 				h.engine.Update(func() {
 					changed := false
 					if h.layout.Wait.Active() {
-						h.layout.Wait.Tick()
+						if breathTick {
+							h.layout.Wait.Tick()
+						} else {
+							h.layout.Wait.TickClock()
+						}
 						changed = true
 					}
-					for _, tc := range h.activeTools {
-						tc.Tick()
-						changed = true
-					}
-					if h.refreshTracker() {
-						changed = true
+					if breathTick {
+						for _, tc := range h.activeTools {
+							tc.Tick()
+							changed = true
+						}
+						if h.refreshTracker() {
+							changed = true
+						}
+					} else {
+						for _, tc := range h.activeTools {
+							if tc.TickClock() {
+								changed = true
+							}
+						}
 					}
 					if changed {
 						h.engine.RequestRender()
@@ -783,5 +826,5 @@ func formatExitHint(sess *session.Session) string {
 	if !snap.HasMessages() {
 		return ""
 	}
-	return fmt.Sprintf("Resume this session with: san -r %s", sess.ID())
+	return fmt.Sprintf("Resume: san -r %s", sess.ID())
 }
