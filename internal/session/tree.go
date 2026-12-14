@@ -104,9 +104,6 @@ func (t Tree) Leaves() []uint64 {
 
 // BranchCount returns the number of branch tips (1 for a linear session).
 func (t Tree) BranchCount() int {
-	if len(t.leaves) == 0 {
-		return 0
-	}
 	return len(t.leaves)
 }
 

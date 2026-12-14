@@ -54,13 +54,12 @@ func (p *Projection) consumedMessages() []ai.Message {
 		if p.data.Accepted[id] != 0 {
 			continue
 		}
-		msg := cloneMessage(p.message(id))
-		if upd, ok := p.data.ContextEdits[id]; ok {
-			if upd.Content.Value == nil {
-				continue
-			}
-			msg.Content = cloneContent(*upd.Content.Value)
+		content, visible := p.effectiveContent(id)
+		if !visible {
+			continue
 		}
+		msg := p.message(id)
+		msg.Content = cloneContent(content)
 		messages = append(messages, msg)
 	}
 	return messages

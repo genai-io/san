@@ -165,18 +165,29 @@ func (p *Projection) ToolCallSource(callID string) (EventRef, bool) {
 	return EventRef{Session: p.data.SessionID, Seq: call.Seq}, true
 }
 
+// effectiveContent returns the model-visible content of message id on the
+// active branch, or (nil, false) when omitted by a context.edit event.
+func (p *Projection) effectiveContent(id string) (ai.Content, bool) {
+	if upd, ok := p.data.ContextEdits[id]; ok {
+		if upd.Content.Value == nil {
+			return nil, false
+		}
+		return *upd.Content.Value, true
+	}
+	return p.message(id).Content, true
+}
+
 // ActiveMessages is the context sent to the model on the active branch,
 // with branch-local context.edit patches applied.
 func (p *Projection) ActiveMessages() []ai.Message {
 	out := make([]ai.Message, 0, len(p.data.ActiveIDs))
 	for _, id := range p.data.ActiveIDs {
-		msg := cloneMessage(p.message(id))
-		if upd, ok := p.data.ContextEdits[id]; ok {
-			if upd.Content.Value == nil {
-				continue
-			}
-			msg.Content = cloneContent(*upd.Content.Value)
+		content, visible := p.effectiveContent(id)
+		if !visible {
+			continue
 		}
+		msg := p.message(id)
+		msg.Content = cloneContent(content)
 		out = append(out, msg)
 	}
 	return out

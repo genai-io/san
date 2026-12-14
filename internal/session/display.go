@@ -86,16 +86,7 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 	details := make(map[string][]byte)
 	var memoryUpdates map[uint64]bool
 	last := ""
-	branchEvents := projection.data.Events
-	if len(projection.data.BranchSeqs) > 0 {
-		branchEvents = make([]Event, 0, len(projection.data.BranchSeqs))
-		for _, seq := range projection.data.BranchSeqs {
-			if ev := projection.event(seq); ev != nil {
-				branchEvents = append(branchEvents, *ev)
-			}
-		}
-	}
-	for _, event := range branchEvents {
+	visit := func(event Event) {
 		switch p := event.Payload.(type) {
 		case *MessageAppendPayload:
 			last = p.Messages[len(p.Messages)-1].ID
@@ -120,6 +111,17 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			after[anchor] = append(after[anchor], core.ChatMessage{Role: core.ChatNotice, Content: p.Text, AgentNotice: p.ByAgent, AutoMemoryUpdated: updated})
 		case *ToolFinishPayload:
 			details[p.CallID] = slices.Clone(p.Details)
+		}
+	}
+	if len(projection.data.BranchSeqs) > 0 {
+		for _, seq := range projection.data.BranchSeqs {
+			if ev := projection.event(seq); ev != nil {
+				visit(*ev)
+			}
+		}
+	} else {
+		for _, ev := range projection.data.Events {
+			visit(ev)
 		}
 	}
 	const markerPrefix = "\n\n[Full output persisted to "

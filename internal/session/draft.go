@@ -43,10 +43,7 @@ func (s *Session) Save(ctx context.Context) error {
 	if !s.draft {
 		return nil
 	}
-	if s.store.isMemory() {
-		return s.flushDraft(ctx)
-	}
-	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	return s.store.withLock(ctx, s.ID(), func() error {
 		return s.flushDraft(ctx)
 	})
 }

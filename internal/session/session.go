@@ -59,7 +59,7 @@ func (s *Session) Append(ctx context.Context, events ...Event) error {
 func (s *Session) write(ctx context.Context, build func(*Projection) ([]Event, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run := func() error {
+	return s.store.withLock(ctx, s.ID(), func() error {
 		if err := s.writer.Err(); err != nil {
 			return err
 		}
@@ -72,11 +72,7 @@ func (s *Session) write(ctx context.Context, build func(*Projection) ([]Event, e
 			return err
 		}
 		return s.appendLocked(ctx, events)
-	}
-	if s.store.isMemory() {
-		return run()
-	}
-	return (library{root: s.store.projectDir}).withLock(ctx, s.ID(), run)
+	})
 }
 
 func (s *Session) appendLocked(ctx context.Context, events []Event) error {
@@ -202,11 +198,8 @@ func (s *Session) PutRequest(ctx context.Context, request StandaloneRequest) (st
 	if err := s.store.check(ctx); err != nil {
 		return "", err
 	}
-	if s.store.isMemory() {
-		return s.putRequestLocked(ctx, request)
-	}
 	var digest string
-	err := (library{root: s.store.projectDir}).withLock(ctx, s.ID(), func() error {
+	err := s.store.withLock(ctx, s.ID(), func() error {
 		var err error
 		digest, err = s.putRequestLocked(ctx, request)
 		return err
@@ -240,10 +233,7 @@ func (s *Session) Request(ctx context.Context, digest string) (StandaloneRequest
 	if err := s.store.check(ctx); err != nil {
 		return StandaloneRequest{}, err
 	}
-	if s.store.isMemory() {
-		return s.store.memory.readRequest(s.ID(), digest)
-	}
-	return s.requests().Request(digest)
+	return s.store.requestReader(s.ID())(digest)
 }
 
 func (s *Session) requests() blobStore {
@@ -254,14 +244,11 @@ func (s *Session) requests() blobStore {
 // standalone request blobs must already exist, and foreign provenance links
 // must resolve to a committed event in another session of this store.
 func (s *Session) verifyIncoming(ctx context.Context, events []Event) error {
+	readRequest := s.store.requestReader(s.ID())
 	foreign := map[string]*Projection{}
 	for _, e := range events {
 		if start, ok := e.Payload.(*InferenceStartPayload); ok && start.Input.Standalone != "" {
-			if s.store.isMemory() {
-				if _, err := s.store.memory.getBlob(s.ID(), start.Input.Standalone); err != nil {
-					return fmt.Errorf("standalone request: %w", err)
-				}
-			} else if _, err := s.requests().Request(start.Input.Standalone); err != nil {
+			if _, err := readRequest(start.Input.Standalone); err != nil {
 				return fmt.Errorf("standalone request: %w", err)
 			}
 		}

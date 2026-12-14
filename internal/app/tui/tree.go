@@ -76,22 +76,17 @@ func (p *treePanel) close() {
 }
 
 func (p *treePanel) open(m *model, tree session.Tree) {
+	p.close()
 	p.owner = m
 	p.active = true
-	p.editing = false
-	p.labelBuf = ""
-	p.searching = false
-	p.searchBuf = ""
-	p.filterLabeled = false
-	p.statusMsg = ""
 	p.width, p.height = m.env.Width, m.env.Height
-	p.rebuild(tree)
+	p.rebuild(tree, tree.Head())
 }
 
-func (p *treePanel) rebuild(tree session.Tree) {
+func (p *treePanel) rebuild(tree session.Tree, preferSeq uint64) {
 	p.branches = tree.BranchCount()
 	p.allRows = flattenTree(tree)
-	p.applyFilter(tree.Head())
+	p.applyFilter(preferSeq)
 }
 
 func (p *treePanel) applyFilter(preferSeq uint64) {
@@ -263,14 +258,7 @@ func (p *treePanel) handleLabelKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		if p.owner.features.Session != nil {
-			p.rebuild(p.owner.features.Session.Tree())
-			for i, r := range p.rows {
-				if r.seq == seq {
-					p.selected = i
-					break
-				}
-			}
-			p.ensureVisible()
+			p.rebuild(p.owner.features.Session.Tree(), seq)
 		}
 		return nil
 	case "backspace":

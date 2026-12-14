@@ -52,6 +52,13 @@ func (s *Store) Close() error {
 	return nil
 }
 
+func (s *Store) withLock(ctx context.Context, id string, fn func() error) error {
+	if s.isMemory() {
+		return fn()
+	}
+	return (library{root: s.projectDir}).withLock(ctx, id, fn)
+}
+
 func (s *Store) check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
