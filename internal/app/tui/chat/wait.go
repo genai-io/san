@@ -10,7 +10,7 @@ import (
 )
 
 // WaitIndicator renders San's iconic calm breathing star (widgets.LiveStar)
-// with the foreground status label ("On it", "Waiting for model", "Compacting…")
+// with the foreground status label ("On it", "Thinking", "Compacting…")
 // and live elapsed time right above the composer's top separator.
 type WaitIndicator struct {
 	tui.Cache
@@ -94,7 +94,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 		label := w.label
 		if label == "" {
 			if !w.startedAt.IsZero() && elapsed >= 4*time.Second {
-				label = "Waiting for model"
+				label = "Thinking"
 			} else {
 				label = "On it"
 			}
