@@ -44,21 +44,6 @@ func (p *Projection) source(e Event) (EventType, bool, error) {
 	}
 	return "", false, nil
 }
-func (p *Projection) messageIDsOf(e *Event) []string {
-	switch v := e.Payload.(type) {
-	case *MessageAppendPayload:
-		ids := make([]string, len(v.Messages))
-		for i, m := range v.Messages {
-			ids[i] = m.ID
-		}
-		return ids
-	case *ContextCompactPayload:
-		return []string{v.Summary.ID}
-	case *BranchSummarizePayload:
-		return []string{v.Summary.ID}
-	}
-	return nil
-}
 
 // closeInference ties an inference.finish to its unfinished local start.
 func (p *Projection) closeInference(e Event, replaying bool) (*InferenceStartPayload, error) {

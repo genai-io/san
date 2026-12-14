@@ -412,7 +412,6 @@ func newEventPayload(t EventType) EventPayload {
 	}
 	return nil
 }
-func knownEventType(t EventType) bool { return newEventPayload(t) != nil }
 
 func strictEventJSON(b []byte, v any) error {
 	return core.DecodeStrictJSON(bytes.NewReader(b), v)
