@@ -23,7 +23,6 @@ type memoryStore struct {
 
 type memoryRecord struct {
 	projection *Projection
-	validation EventValidationContext
 	attrs      Attrs
 	blobs      map[string][]byte
 	deletedAt  time.Time
@@ -59,7 +58,7 @@ func OpenMemoryStore(projectID, workspace, cwd string) *Store {
 
 func (s *Store) isMemory() bool { return s.memory != nil }
 
-func (m *memoryStore) create(id string, p *Projection, v EventValidationContext) error {
+func (m *memoryStore) create(id string, p *Projection) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.sessions[id]; exists {
@@ -67,25 +66,24 @@ func (m *memoryStore) create(id string, p *Projection, v EventValidationContext)
 	}
 	m.sessions[id] = &memoryRecord{
 		projection: p,
-		validation: v,
 		blobs:      map[string][]byte{},
 	}
 	m.open[id] = true
 	return nil
 }
 
-func (m *memoryStore) openWriter(id string) (*Projection, EventValidationContext, error) {
+func (m *memoryStore) openWriter(id string) (*Projection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.sessions[id]
 	if !ok {
-		return nil, EventValidationContext{}, os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
 	if m.open[id] {
-		return nil, EventValidationContext{}, sdksession.ErrBusy
+		return nil, sdksession.ErrBusy
 	}
 	m.open[id] = true
-	return rec.projection, rec.validation, nil
+	return rec.projection, nil
 }
 
 func (m *memoryStore) release(id string) {
@@ -94,23 +92,22 @@ func (m *memoryStore) release(id string) {
 	m.mu.Unlock()
 }
 
-func (m *memoryStore) commit(id string, p *Projection, v EventValidationContext) {
+func (m *memoryStore) commit(id string, p *Projection) {
 	m.mu.Lock()
 	if rec, ok := m.sessions[id]; ok {
 		rec.projection = p
-		rec.validation = v
 	}
 	m.mu.Unlock()
 }
 
-func (m *memoryStore) read(id string) (*Projection, EventValidationContext, error) {
+func (m *memoryStore) read(id string) (*Projection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.sessions[id]
 	if !ok {
-		return nil, EventValidationContext{}, os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
-	return rec.projection, rec.validation, nil
+	return rec.projection, nil
 }
 
 func (m *memoryStore) putBlob(id string, data []byte) (string, error) {

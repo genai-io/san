@@ -23,11 +23,7 @@ func listSession(t *testing.T, s *Store, id string, lastActive int64, mutate fun
 		mutate(&payload)
 	}
 	create := Event{Seq: 1, Type: EventSessionCreate, SchemaVersion: 1, Time: lastActive - 1, Payload: payload}
-	var validation EventValidationContext
-	if payload.Parent != nil {
-		validation.ParentAncestors = map[string][]string{payload.Parent.Session: {payload.Parent.Session}}
-	}
-	opened, err := s.createSession(ctx, "c-"+id, id, create, validation)
+	opened, err := s.createSession(ctx, "c-"+id, id, create)
 	if err != nil {
 		t.Fatal(err)
 	}

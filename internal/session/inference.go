@@ -51,7 +51,7 @@ func (s *Session) StartInference(ctx context.Context, opts InferenceOptions) (*I
 					accepted[i].Seq = uint64(len(p.data.Events) + i + 1)
 					accepted[i].Type, accepted[i].SchemaVersion = EventMessageAppend, 1
 				}
-				p, err = ApplyEventBatch(p, p.SessionID(), accepted, EventValidationContext{})
+				p, err = ApplyEventBatch(p, p.SessionID(), accepted)
 				if err != nil {
 					return nil, err
 				}
@@ -245,13 +245,10 @@ func (s *Session) InferenceRequest(ctx context.Context, seq uint64) (*ai.Request
 		return nil, err
 	}
 	snapshot := s.Snapshot()
-	s.writer.mu.Lock()
-	validation := s.writer.state.validation
-	s.writer.mu.Unlock()
-	return reconstructInferenceRequest(s.ID(), snapshot, seq, s.requests(), validation)
+	return reconstructInferenceRequest(s.ID(), snapshot, seq, s.requests())
 }
 
-func reconstructInferenceRequest(id string, snapshot Projection, seq uint64, blobs blobStore, validation EventValidationContext) (*ai.Request, error) {
+func reconstructInferenceRequest(id string, snapshot Projection, seq uint64, blobs blobStore) (*ai.Request, error) {
 	event := snapshot.event(seq)
 	if event == nil || event.Type != EventInferenceStart {
 		return nil, fmt.Errorf("not an inference start")

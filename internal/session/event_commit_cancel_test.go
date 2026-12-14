@@ -21,7 +21,7 @@ func (c *cancelAtCommitAdmission) Err() error {
 func TestEventAdmittedCommitRetainsStorageFailureAfterCancellation(t *testing.T) {
 	_, writer, _ := eventStorageFixture(t)
 	before := eventBytes(t, writer)
-	prepared, err := writer.prepareEventBatch("failed", []Event{testEvent(2, "note", AnnotationAddPayload{Text: "must not appear"})}, EventValidationContext{})
+	prepared, err := writer.prepareEventBatch("failed", []Event{testEvent(2, "note", AnnotationAddPayload{Text: "must not appear"})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestEventAdmittedCommitSurvivesCallerCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := writer.prepareEventBatch("admitted", []Event{testEvent(2, "note", AnnotationAddPayload{Text: "committed once"})}, EventValidationContext{})
+	prepared, err := writer.prepareEventBatch("admitted", []Event{testEvent(2, "note", AnnotationAddPayload{Text: "committed once"})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestEventAdmittedCommitSurvivesCallerCancellation(t *testing.T) {
 	if err != nil || retry.Tail != receipt.Tail {
 		t.Fatalf("admitted batch could not be retried idempotently: %v", err)
 	}
-	later, err := writer.prepareEventBatch("later", []Event{testEvent(3, "later", AnnotationAddPayload{Text: "writer remains usable"})}, EventValidationContext{})
+	later, err := writer.prepareEventBatch("later", []Event{testEvent(3, "later", AnnotationAddPayload{Text: "writer remains usable"})})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,13 +3,10 @@ package session
 import (
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"math"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
@@ -19,128 +16,33 @@ const (
 	maxDetails = 1 << 20
 )
 
-// ForeignEventEvidence is acceptance-time provenance supplied by a trusted
-// adapter, not permission to execute anything. Keep this evidence alongside the
-// committed prefix for replay: replay must not consult a surviving foreign session.
-type ForeignEventEvidence struct {
-	Type       EventType
-	MessageIDs []string
-}
-
-// foreignKey addresses an event of another session in EventValidationContext.
-func foreignKey(session string, seq uint64) string {
-	return session + "#" + strconv.FormatUint(seq, 10)
-}
-func parseForeignKey(key string) (string, uint64, bool) {
-	i := strings.LastIndexByte(key, '#')
-	if i < 1 {
-		return "", 0, false
-	}
-	seq, err := strconv.ParseUint(key[i+1:], 10, 64)
-	return key[:i], seq, err == nil && seq > 0
-}
-
-// EventValidationContext contains only caller-validated facts. The caller owns
-// project/trust/asset validation and persistence of this acceptance evidence.
-// ForeignEvents is keyed by foreignKey. ParentAncestors must include the parent
-// itself; ForkPrefixes binds source session IDs to verified prefix lengths.
-// This projector neither obtains evidence nor manufactures missing events.
-type EventValidationContext struct {
-	ForeignEvents   map[string]ForeignEventEvidence
-	ParentAncestors map[string][]string
-	ForkPrefixes    map[string]uint64
-}
-
-// mergeValidation retains acceptance data, never permission or live foreign IO.
-// Each merge sees only the committed prefix and the current batch, without
-// modifying either input.
-func mergeValidation(prior, current EventValidationContext) (EventValidationContext, error) {
-	out := EventValidationContext{ForeignEvents: maps.Clone(prior.ForeignEvents), ParentAncestors: maps.Clone(prior.ParentAncestors), ForkPrefixes: maps.Clone(prior.ForkPrefixes)}
-	return mergeReplayValidation(out, current)
-}
-
-// mergeReplayValidation requires exclusively owned output, discarded on any error.
-func mergeReplayValidation(out, current EventValidationContext) (EventValidationContext, error) {
-	if out.ForeignEvents == nil {
-		out.ForeignEvents = map[string]ForeignEventEvidence{}
-	}
-	if out.ParentAncestors == nil {
-		out.ParentAncestors = map[string][]string{}
-	}
-	if out.ForkPrefixes == nil {
-		out.ForkPrefixes = map[string]uint64{}
-	}
-	validID := func(id string) bool { return ValidateStorageID(id) == nil }
-	uniqueIDs := func(ids []string) bool {
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if !validID(id) || seen[id] {
-				return false
-			}
-			seen[id] = true
-		}
-		return true
-	}
-	for key, fact := range current.ForeignEvents {
-		session, _, ok := parseForeignKey(key)
-		if !ok || !validID(session) || !knownEventType(fact.Type) || !uniqueIDs(fact.MessageIDs) {
-			return out, fmt.Errorf("malformed foreign evidence %q", key)
-		}
-		if len(fact.MessageIDs) > 0 && fact.Type != EventMessageAppend {
-			return out, fmt.Errorf("non-message evidence has messages")
-		}
-		if old, ok := out.ForeignEvents[key]; ok && !reflect.DeepEqual(old, fact) {
-			return out, fmt.Errorf("contradictory foreign evidence %q", key)
-		}
-		fact.MessageIDs = slices.Clone(fact.MessageIDs)
-		out.ForeignEvents[key] = fact
-	}
-	for id, ancestors := range current.ParentAncestors {
-		if !validID(id) || len(ancestors) == 0 || !uniqueIDs(ancestors) || !slices.Contains(ancestors, id) {
-			return out, fmt.Errorf("malformed ancestor evidence %q", id)
-		}
-		if old, ok := out.ParentAncestors[id]; ok && !reflect.DeepEqual(old, ancestors) {
-			return out, fmt.Errorf("contradictory ancestor evidence %q", id)
-		}
-		out.ParentAncestors[id] = slices.Clone(ancestors)
-	}
-	for id, seq := range current.ForkPrefixes {
-		if !validID(id) || seq == 0 {
-			return out, fmt.Errorf("malformed fork evidence %q", id)
-		}
-		if old, ok := out.ForkPrefixes[id]; ok && old != seq {
-			return out, fmt.Errorf("contradictory fork evidence %q", id)
-		}
-		out.ForkPrefixes[id] = seq
-	}
-	return out, nil
-}
-
 func invalidEvent(format string, args ...any) error { return fmt.Errorf(format, args...) }
 
-// source resolves an event's provenance link to the type and message IDs it names.
-func (p *Projection) source(e Event, validation EventValidationContext) (EventType, []string, bool, error) {
+// source resolves an event's provenance link. Local sources resolve against
+// earlier events in this session; foreign sources are verified at write time
+// and validated structurally on replay so deleting a foreign session never
+// breaks replay.
+func (p *Projection) source(e Event) (EventType, bool, error) {
 	if e.Source == nil {
-		return "", nil, false, nil
+		return "", false, nil
 	}
 	if e.Source.Seq == 0 {
-		return "", nil, false, invalidEvent("source needs a seq")
+		return "", false, invalidEvent("source needs a seq")
 	}
 	if e.Source.Session == "" {
 		src := p.event(e.Source.Seq)
 		if src == nil {
-			return "", nil, false, invalidEvent("unresolved source")
+			return "", false, invalidEvent("unresolved source")
 		}
-		return src.Type, p.messageIDsOf(src), true, nil
+		return src.Type, true, nil
 	}
 	if e.Source.Session == p.data.SessionID {
-		return "", nil, false, invalidEvent("source names its own session explicitly")
+		return "", false, invalidEvent("source names its own session explicitly")
 	}
-	f, ok := validation.ForeignEvents[foreignKey(e.Source.Session, e.Source.Seq)]
-	if !ok {
-		return "", nil, false, invalidEvent("unresolved foreign source")
+	if ValidateStorageID(e.Source.Session) != nil {
+		return "", false, invalidEvent("invalid foreign source session %q", e.Source.Session)
 	}
-	return f.Type, f.MessageIDs, true, nil
+	return "", false, nil
 }
 func (p *Projection) messageIDsOf(e *Event) []string {
 	switch v := e.Payload.(type) {
@@ -179,7 +81,7 @@ func (p *Projection) closeInference(e Event, replaying bool) (*InferenceStartPay
 	return start.Payload.(*InferenceStartPayload), nil
 }
 
-func (p *Projection) apply(e *Event, validation EventValidationContext) error {
+func (p *Projection) apply(e *Event) error {
 	if e.Seq != uint64(len(p.data.Events))+1 {
 		return invalidEvent("noncontiguous sequence")
 	}
@@ -196,7 +98,7 @@ func (p *Projection) apply(e *Event, validation EventValidationContext) error {
 		if e.Parent != 0 {
 			return invalidEvent("session.create cannot have a parent")
 		}
-		if err := p.applyBranchPayload(*e, validation, false); err != nil {
+		if err := p.applyBranchPayload(*e, false); err != nil {
 			return err
 		}
 		p.data.Head = 1
@@ -217,7 +119,7 @@ func (p *Projection) apply(e *Event, validation EventValidationContext) error {
 		if v.Head == 0 || v.Head >= e.Seq || !p.isTreeEvent(v.Head) {
 			return invalidEvent("branch.switch head %d must name an earlier tree node", v.Head)
 		}
-		return p.rebuildBranch(v.Head, validation)
+		return p.rebuildBranch(v.Head)
 	}
 
 	// Detached inference.finish: closes an inference started on another branch
@@ -235,11 +137,11 @@ func (p *Projection) apply(e *Event, validation EventValidationContext) error {
 		return invalidEvent("parent %d must name an earlier tree node", e.Parent)
 	}
 	if e.Parent != p.data.Head {
-		if err := p.rebuildBranch(e.Parent, validation); err != nil {
+		if err := p.rebuildBranch(e.Parent); err != nil {
 			return err
 		}
 	}
-	if err := p.applyBranchPayload(*e, validation, false); err != nil {
+	if err := p.applyBranchPayload(*e, false); err != nil {
 		return err
 	}
 	p.data.Head = e.Seq
@@ -265,12 +167,12 @@ func (p *Projection) applyInferenceFinish(e Event, v *InferenceFinishPayload, re
 	return nil
 }
 
-func (p *Projection) applyBranchPayload(e Event, validation EventValidationContext, replaying bool) error {
+func (p *Projection) applyBranchPayload(e Event, replaying bool) error {
 	var srcType EventType
 	var srcLocal bool
 	if !replaying {
 		var err error
-		srcType, _, srcLocal, err = p.source(e, validation)
+		srcType, srcLocal, err = p.source(e)
 		if err != nil {
 			return err
 		}
@@ -280,16 +182,13 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 		if v.ProjectID == "" || v.AgentID == "" || !filepath.IsAbs(v.Workspace) || !filepath.IsAbs(v.InitialCWD) {
 			return invalidEvent("invalid creation identity")
 		}
-		if !replaying {
-			if v.Parent != nil {
-				ancestors, ok := validation.ParentAncestors[v.Parent.Session]
-				if !ok || !slices.Contains(ancestors, v.Parent.Session) || slices.Contains(ancestors, p.data.SessionID) {
-					return invalidEvent("unvalidated or cyclic parent")
-				}
+		if v.Parent != nil {
+			if v.Parent.Session == "" || v.Parent.Session == p.data.SessionID || ValidateStorageID(v.Parent.Session) != nil {
+				return invalidEvent("invalid or cyclic parent")
 			}
-			if f := v.Fork; f != nil && (f.Session == p.data.SessionID || f.Seq == 0 || validation.ForkPrefixes[f.Session] < f.Seq) {
-				return invalidEvent("unvalidated fork prefix")
-			}
+		}
+		if f := v.Fork; f != nil && (f.Session == "" || f.Session == p.data.SessionID || ValidateStorageID(f.Session) != nil || f.Seq == 0) {
+			return invalidEvent("invalid fork link")
 		}
 		if v.Config != nil {
 			if err := validateEventConfig(*v.Config); err != nil {
@@ -349,7 +248,7 @@ func (p *Projection) applyBranchPayload(e Event, validation EventValidationConte
 		if len(v.Messages) == 0 {
 			return invalidEvent("empty message batch")
 		}
-		if !replaying && e.Source != nil && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact && srcType != EventBranchSummarize {
+		if !replaying && srcLocal && srcType != EventInferenceStart && srcType != EventMessageAppend && srcType != EventContextCompact && srcType != EventBranchSummarize {
 			return invalidEvent("invalid message source family")
 		}
 		for _, m := range v.Messages {

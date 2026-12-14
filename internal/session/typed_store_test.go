@@ -407,7 +407,7 @@ func TestTypedAppendAndBlobCollectionShareOneMutationLock(t *testing.T) {
 	collected := make(chan error, 1)
 	removed := make(chan string, 1)
 	err = (library{root: store.projectDir}).withLock(ctx, s.ID(), func() error {
-		if _, err := s.validation(ctx, []Event{start}); err != nil {
+		if err := s.verifyIncoming(ctx, []Event{start}); err != nil {
 			return err
 		}
 		go func() {

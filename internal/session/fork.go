@@ -57,24 +57,19 @@ func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint
 				return err
 			}
 		}
-		// Carry the evidence the copied events were accepted under.
-		validation := EventValidationContext{
-			ForeignEvents: src.validation.ForeignEvents,
-			ForkPrefixes:  map[string]uint64{srcID: uint64(len(src.projection.data.Events))},
-		}
-		commit := func(id string, events []Event, validation EventValidationContext) error {
-			p, err := opened.prepareEventBatch(id, events, validation)
+		commit := func(id string, events []Event) error {
+			p, err := opened.prepareEventBatch(id, events)
 			if err != nil {
 				return err
 			}
 			_, err = opened.commitEventBatch(ctx, p)
 			return err
 		}
-		if err := commit("fork-create", prefix[:1], validation); err != nil {
+		if err := commit("fork-create", prefix[:1]); err != nil {
 			return err
 		}
 		if len(prefix) > 1 {
-			if err := commit("fork-copy", prefix[1:], EventValidationContext{}); err != nil {
+			if err := commit("fork-copy", prefix[1:]); err != nil {
 				return err
 			}
 		}
@@ -109,7 +104,7 @@ func (s *Store) forkSession(ctx context.Context, srcID, newID string, atSeq uint
 				Time:          now.UnixMilli(),
 				Payload:       SessionUpdatePayload{State: &patch},
 			}
-			return commit("fork-state", []Event{update}, EventValidationContext{})
+			return commit("fork-state", []Event{update})
 		}
 		return nil
 	})

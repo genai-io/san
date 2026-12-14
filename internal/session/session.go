@@ -172,11 +172,10 @@ func (s *Session) appendLocked(ctx context.Context, events []Event) error {
 	if err = json.Unmarshal(raw, &events); err != nil {
 		return err
 	}
-	validation, err := s.validation(ctx, events)
-	if err != nil {
+	if err := s.verifyIncoming(ctx, events); err != nil {
 		return err
 	}
-	prepared, err := s.writer.prepareEventBatch(blobDigest(raw), events, validation)
+	prepared, err := s.writer.prepareEventBatch(blobDigest(raw), events)
 	if err != nil {
 		return err
 	}
@@ -254,19 +253,19 @@ func (s *Session) requests() blobStore {
 	return blobStore{dir: filepath.Join(s.store.sessionDir(s.ID()), "blobs")}
 }
 
-// validation records acceptance facts so foreign sessions may disappear later.
-// A standalone request must already be durable before its start can commit.
-func (s *Session) validation(ctx context.Context, events []Event) (EventValidationContext, error) {
-	out := EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{}}
+// verifyIncoming checks write-time preconditions before committing:
+// standalone request blobs must already exist, and foreign provenance links
+// must resolve to a committed event in another session of this store.
+func (s *Session) verifyIncoming(ctx context.Context, events []Event) error {
 	foreign := map[string]*Projection{}
 	for _, e := range events {
 		if start, ok := e.Payload.(*InferenceStartPayload); ok && start.Input.Standalone != "" {
 			if s.store.isMemory() {
 				if _, err := s.store.memory.getBlob(s.ID(), start.Input.Standalone); err != nil {
-					return out, fmt.Errorf("standalone request: %w", err)
+					return fmt.Errorf("standalone request: %w", err)
 				}
 			} else if _, err := s.requests().Request(start.Input.Standalone); err != nil {
-				return out, fmt.Errorf("standalone request: %w", err)
+				return fmt.Errorf("standalone request: %w", err)
 			}
 		}
 		ref := e.Source
@@ -274,33 +273,26 @@ func (s *Session) validation(ctx context.Context, events []Event) (EventValidati
 			continue
 		}
 		if err := s.store.checkID(ctx, ref.Session); err != nil {
-			return out, err
-		}
-		key := foreignKey(ref.Session, ref.Seq)
-		if fact, ok := s.writer.state.validation.ForeignEvents[key]; ok {
-			out.ForeignEvents[key] = fact
-			continue
+			return err
 		}
 		p := foreign[ref.Session]
 		if p == nil {
-			state, err := s.store.readEvents(ctx, ref.Session, nil)
+			proj, err := s.store.Read(ctx, ref.Session)
 			if err != nil {
-				return out, err
+				return err
 			}
-			p = state.projection
+			p = &proj
 			foreign[ref.Session] = p
 		}
 		source := p.event(ref.Seq)
 		if source == nil {
-			return out, fmt.Errorf("unresolved foreign source %s", key)
+			return fmt.Errorf("unresolved foreign source %s#%d", ref.Session, ref.Seq)
 		}
-		fact := ForeignEventEvidence{Type: source.Type}
-		if source.Type == EventMessageAppend {
-			fact.MessageIDs = p.messageIDsOf(source)
+		if e.Type == EventMessageAppend && source.Type != EventInferenceStart && source.Type != EventMessageAppend && source.Type != EventContextCompact && source.Type != EventBranchSummarize {
+			return fmt.Errorf("invalid foreign message source family %q", source.Type)
 		}
-		out.ForeignEvents[key] = fact
 	}
-	return out, nil
+	return nil
 }
 
 // Close drains in-flight appends, then releases the writer exactly once.

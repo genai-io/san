@@ -120,43 +120,53 @@ func (s *Store) create(ctx context.Context, opts CreateOptions, draft bool) (*Se
 	if opts.CreatedAt.IsZero() {
 		opts.CreatedAt = time.Now()
 	}
-	validation := EventValidationContext{}
 	if opts.Parent != nil {
 		if err := ValidateStorageID(opts.Parent.Session); err != nil {
 			return nil, err
 		}
-		parent, err := s.readEvents(ctx, opts.Parent.Session, nil)
-		if err != nil {
-			return nil, err
+		if opts.Parent.Session == opts.ID {
+			return nil, fmt.Errorf("cyclic parent session %q", opts.ID)
 		}
-		ancestors := []string{opts.Parent.Session}
-		if link := parent.projection.Identity().Parent; link != nil {
-			ancestors = append(ancestors, parent.validation.ParentAncestors[link.Session]...)
+		// Walk parent chain to confirm the parent exists and cannot form a cycle.
+		seen := map[string]bool{opts.ID: true}
+		for cur := opts.Parent.Session; cur != ""; {
+			if seen[cur] {
+				return nil, fmt.Errorf("cyclic parent session %q", cur)
+			}
+			seen[cur] = true
+			proj, err := s.Read(ctx, cur)
+			if err != nil {
+				return nil, err
+			}
+			if link := proj.Identity().Parent; link != nil {
+				cur = link.Session
+			} else {
+				break
+			}
 		}
-		validation.ParentAncestors = map[string][]string{opts.Parent.Session: ancestors}
 	}
 	create := Event{Seq: 1, Type: EventSessionCreate, SchemaVersion: 1, Time: opts.CreatedAt.UnixMilli(),
 		Payload: SessionCreatePayload{ProjectID: s.projectID, Workspace: opts.Workspace,
 			InitialCWD: opts.InitialCWD, AgentID: opts.AgentID, Config: opts.Config, Parent: opts.Parent}}
 	if draft {
-		prepared, err := s.prepareSession(ctx, "create", opts.ID, create, validation)
+		prepared, err := s.prepareSession(ctx, "create", opts.ID, create)
 		if err != nil {
 			return nil, err
 		}
 		writer := prepared.owner
 		writer.memory = s.memory
-		writer.state.projection, writer.state.validation = prepared.projection, prepared.validation
+		writer.state.projection = prepared.projection
 		return &Session{store: s, writer: writer, draft: true}, nil
 	}
 	if s.isMemory() {
-		prepared, err := s.prepareSession(ctx, "create", opts.ID, create, validation)
+		prepared, err := s.prepareSession(ctx, "create", opts.ID, create)
 		if err != nil {
 			return nil, err
 		}
 		writer := prepared.owner
 		writer.memory = s.memory
-		writer.state.projection, writer.state.validation = prepared.projection, prepared.validation
-		if err := s.memory.create(opts.ID, prepared.projection, prepared.validation); err != nil {
+		writer.state.projection = prepared.projection
+		if err := s.memory.create(opts.ID, prepared.projection); err != nil {
 			return nil, err
 		}
 		return &Session{store: s, writer: writer}, nil
@@ -164,7 +174,7 @@ func (s *Store) create(ctx context.Context, opts CreateOptions, draft bool) (*Se
 	var writer *eventSession
 	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
 		var err error
-		writer, err = s.createSession(ctx, "create", opts.ID, create, validation)
+		writer, err = s.createSession(ctx, "create", opts.ID, create)
 		return err
 	})
 	if err != nil {
@@ -180,12 +190,12 @@ func (s *Store) Open(ctx context.Context, id string) (*Session, error) {
 		return nil, err
 	}
 	if s.isMemory() {
-		proj, val, err := s.memory.openWriter(id)
+		proj, err := s.memory.openWriter(id)
 		if err != nil {
 			return nil, err
 		}
 		st := newEventState()
-		st.projection, st.validation = proj, val
+		st.projection = proj
 		writer := &eventSession{id: id, path: "", memory: s.memory, state: st}
 		return &Session{store: s, writer: writer}, nil
 	}
@@ -244,7 +254,7 @@ func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOp
 	if err := ValidateStorageID(opts.ID); err != nil {
 		return nil, err
 	}
-	proj, val, err := s.memory.read(srcID)
+	proj, err := s.memory.read(srcID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,21 +267,17 @@ func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOp
 	if err != nil {
 		return nil, err
 	}
-	forkVal := EventValidationContext{
-		ForeignEvents: val.ForeignEvents,
-		ForkPrefixes:  map[string]uint64{srcID: uint64(len(proj.data.Events))},
-	}
-	forkProj, err := ReplayEventBatches(opts.ID, [][]Event{prefix[:1]}, forkVal)
+	forkProj, err := ReplayEventBatches(opts.ID, [][]Event{prefix[:1]})
 	if err != nil {
 		return nil, err
 	}
 	if len(prefix) > 1 {
-		forkProj, err = ApplyEventBatch(forkProj, opts.ID, prefix[1:], EventValidationContext{})
+		forkProj, err = ApplyEventBatch(forkProj, opts.ID, prefix[1:])
 		if err != nil {
 			return nil, err
 		}
 	}
-	if err := s.memory.create(opts.ID, forkProj, forkVal); err != nil {
+	if err := s.memory.create(opts.ID, forkProj); err != nil {
 		return nil, err
 	}
 	// Copy referenced blobs and remapped labels.
@@ -290,7 +296,7 @@ func (s *Store) forkMemorySession(ctx context.Context, srcID string, opts ForkOp
 		_ = s.memory.setAttrs(opts.ID, patch)
 	}
 	st := newEventState()
-	st.projection, st.validation = forkProj, forkVal
+	st.projection = forkProj
 	return &Session{store: s, writer: &eventSession{id: opts.ID, memory: s.memory, state: st}}, nil
 }
 
@@ -301,7 +307,7 @@ func (s *Store) Get(ctx context.Context, id string) (Overview, error) {
 		return Overview{}, err
 	}
 	if s.isMemory() {
-		proj, _, err := s.memory.read(id)
+		proj, err := s.memory.read(id)
 		if err != nil {
 			return Overview{}, err
 		}

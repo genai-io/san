@@ -25,7 +25,6 @@ func from(seq uint64, p EventPayload) eventSpec {
 type eventFixture struct {
 	p       *Projection
 	batches [][]Event
-	ctx     EventValidationContext
 }
 
 func (f *eventFixture) tail() uint64 {
@@ -46,7 +45,7 @@ func (f *eventFixture) events(specs ...eventSpec) []Event {
 func (f *eventFixture) commit(t *testing.T, specs ...eventSpec) []Event {
 	t.Helper()
 	events := f.events(specs...)
-	p, err := ApplyEventBatch(f.p, testSession, events, f.ctx)
+	p, err := ApplyEventBatch(f.p, testSession, events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +54,7 @@ func (f *eventFixture) commit(t *testing.T, specs ...eventSpec) []Event {
 	return events
 }
 func newEventFixture(t *testing.T) *eventFixture {
-	f := &eventFixture{ctx: EventValidationContext{ForeignEvents: map[string]ForeignEventEvidence{
-		foreignKey("child", 1): {Type: EventMessageAppend, MessageIDs: []string{"original"}},
-	}}}
+	f := &eventFixture{}
 	f.commit(t, spec(SessionCreatePayload{ProjectID: "project", Workspace: "/work", InitialCWD: "/work/sub", AgentID: "agent"}))
 	return f
 }
@@ -121,7 +118,7 @@ func TestEventFullReplayAndNativeRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		p, err := ReplayEventBatches(testSession, batches, f.ctx)
+		p, err := ReplayEventBatches(testSession, batches)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +151,7 @@ func TestEventBatchValidationIsAllOrNone(t *testing.T) {
 	f := newEventFixture(t)
 	before := f.p.Events()
 	events := f.events(spec(SessionUpdatePayload{State: &StatePatch{Title: SetField("new")}}), spec(AnnotationAddPayload{}))
-	if got, err := ApplyEventBatch(f.p, testSession, events, f.ctx); err == nil || got != nil {
+	if got, err := ApplyEventBatch(f.p, testSession, events); err == nil || got != nil {
 		t.Fatal("published invalid batch")
 	}
 	if !reflect.DeepEqual(before, f.p.Events()) || f.p.State().Title != nil {
@@ -166,15 +163,15 @@ func TestEventMalformedValidation(t *testing.T) {
 	envelope := map[string]func(*Event){
 		"sequence": func(e *Event) { e.Seq++ }, "schema": func(e *Event) { e.SchemaVersion = 2 },
 		"missing source": func(e *Event) { e.Source = &EventRef{Seq: 99} }, "type": func(e *Event) { e.Type = EventToolFinish },
-		"foreign unresolved": func(e *Event) { e.Source = &EventRef{Session: "child", Seq: 9} },
-		"own session":        func(e *Event) { e.Source = &EventRef{Session: testSession, Seq: 1} },
+		"invalid foreign": func(e *Event) { e.Source = &EventRef{Session: "../bad", Seq: 1} },
+		"own session":     func(e *Event) { e.Source = &EventRef{Session: testSession, Seq: 1} },
 	}
 	for name, change := range envelope {
 		t.Run(name, func(t *testing.T) {
 			f := newEventFixture(t)
 			e := f.events(spec(AnnotationAddPayload{Text: "hello"}))[0]
 			change(&e)
-			if _, err := ApplyEventBatch(f.p, testSession, []Event{e}, f.ctx); err == nil {
+			if _, err := ApplyEventBatch(f.p, testSession, []Event{e}); err == nil {
 				t.Fatal("accepted malformed event")
 			}
 		})
@@ -211,7 +208,7 @@ func TestEventMalformedValidation(t *testing.T) {
 		"finish no source":   spec(InferenceFinishPayload{Outcome: OutcomeSuccess}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := ApplyEventBatch(f.p, testSession, f.events(s), f.ctx); err == nil {
+			if _, err := ApplyEventBatch(f.p, testSession, f.events(s)); err == nil {
 				t.Fatal("accepted malformed payload")
 			}
 		})
@@ -223,10 +220,10 @@ func TestEventMalformedValidation(t *testing.T) {
 			break
 		}
 	}
-	if _, err := ApplyEventBatch(f.p, testSession, f.events(from(start, InferenceFinishPayload{Outcome: OutcomeSuccess})), f.ctx); err == nil {
+	if _, err := ApplyEventBatch(f.p, testSession, f.events(from(start, InferenceFinishPayload{Outcome: OutcomeSuccess}))); err == nil {
 		t.Fatal("duplicate finish accepted")
 	}
-	if _, err := ApplyEventBatch(f.p, testSession, f.events(eventSpec{InferenceFinishPayload{Outcome: OutcomeSuccess}, &EventRef{Session: "child", Seq: 1}}), f.ctx); err == nil {
+	if _, err := ApplyEventBatch(f.p, testSession, f.events(eventSpec{InferenceFinishPayload{Outcome: OutcomeSuccess}, &EventRef{Session: "child", Seq: 1}})); err == nil {
 		t.Fatal("foreign fake start accepted")
 	}
 }
@@ -243,7 +240,7 @@ func TestEventGateAndUnfinished(t *testing.T) {
 	if !reflect.DeepEqual(u, Unfinished{Inferences: []uint64{start.Seq}, NeverRan: []string{"never"}, Unknown: []string{"ran"}}) {
 		t.Fatalf("unfinished: %+v", u)
 	}
-	if _, err := ApplyEventBatch(f.p, testSession, f.events(spec(ToolFinishPayload{CallID: "denied", Outcome: OutcomeSuccess})), f.ctx); err == nil {
+	if _, err := ApplyEventBatch(f.p, testSession, f.events(spec(ToolFinishPayload{CallID: "denied", Outcome: OutcomeSuccess}))); err == nil {
 		t.Fatal("tool.finish for a denied call accepted")
 	}
 }
@@ -306,7 +303,7 @@ func TestEventCompactKeepsLaterMessagesAndPairs(t *testing.T) {
 	through = g.tail()
 	result := ai.Message{ID: "r", Role: ai.RoleUser, Content: ai.Content{ai.ToolResultBlock(ai.ToolResult{ToolCallID: "call", ToolName: "Read", Content: ai.TextContent("ok")})}}
 	g.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{result}}))
-	if _, err := ApplyEventBatch(g.p, testSession, g.events(spec(ContextCompactPayload{Summary: eventText("s", ai.RoleUser, "s"), Through: through})), g.ctx); err == nil {
+	if _, err := ApplyEventBatch(g.p, testSession, g.events(spec(ContextCompactPayload{Summary: eventText("s", ai.RoleUser, "s"), Through: through}))); err == nil {
 		t.Fatal("compaction that orphans a tool result accepted")
 	}
 }
@@ -367,7 +364,7 @@ func TestEventDeepCopyIsolation(t *testing.T) {
 		t.Fatal("accessor mutation escaped")
 	}
 	input := f.events(spec(MessageAppendPayload{Messages: []ai.Message{eventText("fresh", ai.RoleUser, "text")}}))
-	p, err := ApplyEventBatch(f.p, testSession, input, f.ctx)
+	p, err := ApplyEventBatch(f.p, testSession, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +421,7 @@ func TestEventProjectionBranchesOwnContainers(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p, err := ApplyEventBatch(f.p, testSession, branch(text), f.ctx)
+			p, err := ApplyEventBatch(f.p, testSession, branch(text))
 			if err != nil {
 				t.Error(err)
 				return
@@ -448,7 +445,7 @@ func TestEventProjectionBranchesOwnContainers(t *testing.T) {
 func TestEventReplayDiscardsFailedBuilder(t *testing.T) {
 	batches := projectionBenchmarkBatches(100, 64)
 	batches[99][0].Payload = MessageAppendPayload{Messages: []ai.Message{eventText("message-1", ai.RoleUser, "duplicate")}}
-	if p, err := ReplayEventBatches(testSession, batches, EventValidationContext{}); p != nil || err == nil {
+	if p, err := ReplayEventBatches(testSession, batches); p != nil || err == nil {
 		t.Fatal("published partial replay")
 	}
 }

@@ -284,11 +284,11 @@ func (p *Projection) message(id string) ai.Message {
 
 // ReplayEventBatches replays committed batches of one session. No IO or runtime
 // callbacks occur.
-func ReplayEventBatches(sessionID string, batches [][]Event, validation EventValidationContext) (*Projection, error) {
+func ReplayEventBatches(sessionID string, batches [][]Event) (*Projection, error) {
 	var p *Projection
 	var err error
 	for _, batch := range batches {
-		p, err = applyReplayEventBatch(p, sessionID, batch, validation)
+		p, err = applyReplayEventBatch(p, sessionID, batch)
 		if err != nil {
 			return nil, err
 		}
@@ -302,7 +302,7 @@ func ReplayEventBatches(sessionID string, batches [][]Event, validation EventVal
 // ApplyEventBatch validates all events before returning a replacement projection.
 // It does not commit to storage. The durable owner must publish the replacement
 // only after its atomic persistence boundary.
-func ApplyEventBatch(base *Projection, sessionID string, events []Event, validation EventValidationContext) (*Projection, error) {
+func ApplyEventBatch(base *Projection, sessionID string, events []Event) (*Projection, error) {
 	var p *Projection
 	if base != nil {
 		// Accepted payloads and their nested native values are immutable. Only
@@ -326,21 +326,21 @@ func ApplyEventBatch(base *Projection, sessionID string, events []Event, validat
 		p.data.UnfinishedInferences = maps.Clone(base.data.UnfinishedInferences)
 		p.messageIndex = maps.Clone(base.messageIndex)
 	}
-	return applyReplayEventBatch(p, sessionID, events, validation)
+	return applyReplayEventBatch(p, sessionID, events)
 }
 
 // applyReplayEventBatch mutates an exclusively owned, unpublished builder.
 // The caller must discard the whole builder on error, not publish a partial
 // batch. A nil builder starts a new prefix. Never pass a published projection.
-func applyReplayEventBatch(p *Projection, sessionID string, events []Event, validation EventValidationContext) (*Projection, error) {
-	return applyEventBatch(p, sessionID, events, validation, false)
+func applyReplayEventBatch(p *Projection, sessionID string, events []Event) (*Projection, error) {
+	return applyEventBatch(p, sessionID, events, false)
 }
 
 // applyDecodedEventBatch takes ownership of events freshly accepted by
 // decodeEventBatchPayload. Neither the builder nor the events may be published
 // or reused; discard the builder on error. JSON validation has already run.
-func applyDecodedEventBatch(p *Projection, sessionID string, events []Event, validation EventValidationContext) (*Projection, error) {
-	return applyEventBatch(p, sessionID, events, validation, true)
+func applyDecodedEventBatch(p *Projection, sessionID string, events []Event) (*Projection, error) {
+	return applyEventBatch(p, sessionID, events, true)
 }
 
 func newEmptyProjection(sessionID string) *Projection {
@@ -384,7 +384,7 @@ func (p *Projection) resetBranchState() {
 
 // rebuildBranch re-projects strictly the ancestor chain 1 -> ... -> head.
 // Only called on branch switches or ProjectAt; sequential appends stay O(batch).
-func (p *Projection) rebuildBranch(head uint64, validation EventValidationContext) error {
+func (p *Projection) rebuildBranch(head uint64) error {
 	if !p.isTreeEvent(head) {
 		return invalidEvent("branch target %d is not a tree node", head)
 	}
@@ -407,7 +407,7 @@ func (p *Projection) rebuildBranch(head uint64, validation EventValidationContex
 	p.resetBranchState()
 	for _, seq := range chain {
 		e := p.data.Events[seq-1]
-		if err := p.applyBranchPayload(e, validation, true); err != nil {
+		if err := p.applyBranchPayload(e, true); err != nil {
 			return err
 		}
 		p.data.Head = e.Seq
@@ -453,13 +453,13 @@ func (p *Projection) ProjectAt(seq uint64) (Projection, error) {
 			}
 		}
 	}
-	if err := sub.rebuildBranch(seq, EventValidationContext{}); err != nil {
+	if err := sub.rebuildBranch(seq); err != nil {
 		return Projection{}, err
 	}
 	return *sub, nil
 }
 
-func applyEventBatch(p *Projection, sessionID string, events []Event, validation EventValidationContext, decoded bool) (*Projection, error) {
+func applyEventBatch(p *Projection, sessionID string, events []Event, decoded bool) (*Projection, error) {
 	if p == nil {
 		p = newEmptyProjection(sessionID)
 	}
@@ -488,7 +488,7 @@ func applyEventBatch(p *Projection, sessionID string, events []Event, validation
 				return nil, err
 			}
 		}
-		if err := p.apply(&e, validation); err != nil {
+		if err := p.apply(&e); err != nil {
 			return nil, fmt.Errorf("event %d (%s): %w", e.Seq, e.Type, err)
 		}
 		p.data.Events = append(p.data.Events, e)

@@ -34,7 +34,7 @@ func (s *Store) Read(ctx context.Context, id string) (Projection, error) {
 		return Projection{}, err
 	}
 	if s.isMemory() {
-		proj, _, err := s.memory.read(id)
+		proj, err := s.memory.read(id)
 		if err != nil {
 			return Projection{}, err
 		}
@@ -90,7 +90,7 @@ func (s *Store) InferenceRequest(ctx context.Context, id string, seq uint64) (*a
 	if err != nil {
 		return nil, err
 	}
-	return reconstructInferenceRequest(id, *state.projection, seq, blobStore{dir: filepath.Join(s.sessionDir(id), "blobs")}, state.validation)
+	return reconstructInferenceRequest(id, *state.projection, seq, blobStore{dir: filepath.Join(s.sessionDir(id), "blobs")})
 }
 
 // CommittedBatches exposes checked SDK batches even when their application payload
