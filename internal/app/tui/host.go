@@ -135,6 +135,7 @@ type Host struct {
 	termSize                  term.Size
 	outboxCancel              context.CancelFunc
 	permCancel                context.CancelFunc
+	mcpConnectCancel          context.CancelFunc
 	spinnerStop               chan struct{}
 	quotaStop                 chan struct{}
 	copilotQuota              copilotQuotaState
@@ -201,6 +202,11 @@ func Run(opts Options) (runErr error) {
 	defer func() {
 		if shutErr := task.Default().Shutdown(); shutErr != nil {
 			runErr = errors.Join(runErr, shutErr)
+		}
+		if srv := mcp.Default(); srv != nil {
+			if mcpErr := srv.Close(); mcpErr != nil {
+				runErr = errors.Join(runErr, mcpErr)
+			}
 		}
 	}()
 
@@ -535,6 +541,10 @@ func (h *Host) Run(ctx context.Context) error {
 // Close tears down background pumps, runtime, and session recording cleanly.
 func (h *Host) Close() error {
 	h.stopPumps()
+	if h.mcpConnectCancel != nil {
+		h.mcpConnectCancel()
+		h.mcpConnectCancel = nil
+	}
 	h.stopQuotaLoop()
 	h.stopCronLoop()
 	h.stopFlowMainPump()

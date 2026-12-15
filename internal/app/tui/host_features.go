@@ -831,7 +831,7 @@ func (h *Host) handleMCPCommand(args string) {
 				if err != nil {
 					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
 				} else {
-					h.agentReloadPending = true
+					h.syncMCPTools()
 					h.updateNotice(notice, chat.NoticeSuccess, "Connected MCP server "+name)
 				}
 			})
@@ -842,7 +842,7 @@ func (h *Host) handleMCPCommand(args string) {
 			return
 		}
 		h.mcp.Disconnect(fields[1])
-		h.agentReloadPending = true
+		h.syncMCPTools()
 		h.addNotice(chat.NoticeSuccess, "Disconnected MCP server "+fields[1])
 	case "reconnect":
 		if len(fields) < 2 {
@@ -860,7 +860,7 @@ func (h *Host) handleMCPCommand(args string) {
 				if err != nil {
 					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP reconnect %s failed: %v", name, err))
 				} else {
-					h.agentReloadPending = true
+					h.syncMCPTools()
 					h.updateNotice(notice, chat.NoticeSuccess, "Reconnected MCP server "+name)
 				}
 			})
@@ -874,7 +874,7 @@ func (h *Host) handleMCPCommand(args string) {
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove MCP server %s: %v", fields[1], err))
 			return
 		}
-		h.agentReloadPending = true
+		h.syncMCPTools()
 		h.addNotice(chat.NoticeSuccess, "Removed MCP server "+fields[1])
 	case "get":
 		if len(fields) < 2 {
