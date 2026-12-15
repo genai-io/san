@@ -178,3 +178,34 @@ func TestWaitIndicatorPhaseResetAndByteProgress(t *testing.T) {
 		t.Fatalf("byte progress render = %q, want %q", got, "✦ Drafting command… · 2.4 KB · 1.5s")
 	}
 }
+
+func TestWaitIndicatorTickClockDeduplicatesAfterQuiet(t *testing.T) {
+	base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	now := base
+	w := NewWaitIndicator()
+	w.now = func() time.Time { return now }
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	w.Start("")
+	// Render right before quiet threshold.
+	now = base.Add(WaitQuietAfter - 100*time.Millisecond)
+	_ = w.Render(ctx, 80)
+
+	// Crossing WaitQuietAfter must invalidate to switch "On it" -> "Thinking".
+	now = base.Add(WaitQuietAfter)
+	if !w.TickClock() {
+		t.Fatalf("expected TickClock to invalidate when transitioning to quiet Thinking")
+	}
+	_ = w.Render(ctx, 80)
+
+	// Past 1 minute, elapsed text changes only once per second; sub-second ticks
+	// must be deduplicated even though isQuiet(now) remains true.
+	now = base.Add(65 * time.Second)
+	if !w.TickClock() {
+		t.Fatalf("expected TickClock to invalidate on 1m 5s transition")
+	}
+	now = base.Add(65*time.Second + 90*time.Millisecond)
+	if w.TickClock() {
+		t.Fatalf("expected unchanged 1m 5s sub-second tick to skip invalidation")
+	}
+}

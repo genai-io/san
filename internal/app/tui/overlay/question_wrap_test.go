@@ -66,3 +66,22 @@ func TestQuestionFullWidthAndCJKMixedWrapping(t *testing.T) {
 		t.Fatalf("expected 2 clean lines at width=96 with path on line 1, got %d:\n%s", len(lines96), strings.Join(lines96, "\n"))
 	}
 }
+
+func TestWrapProseTypographicPunctAndLeadingSpaces(t *testing.T) {
+	// Closing curly quotes (”, ’) and ellipsis (…) must stay attached to the
+	// previous character instead of starting a continuation line.
+	lines := wrapProse("这是一个“例子”，后面还有更多文字…继续", 14)
+	for i, l := range lines {
+		for _, forbidden := range []string{"”", "’", "，", "…"} {
+			if strings.HasPrefix(l, forbidden) {
+				t.Fatalf("line %d unexpectedly starts with %q: %#v", i, forbidden, lines)
+			}
+		}
+	}
+
+	// Excess leading spaces wider than width must not emit a spurious blank row.
+	indented := wrapProse("          hello", 8)
+	if len(indented) != 1 || indented[0] != "hello" {
+		t.Fatalf("excess leading spaces = %#v, want [\"hello\"]", indented)
+	}
+}

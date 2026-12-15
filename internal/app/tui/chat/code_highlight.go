@@ -2,7 +2,7 @@ package chat
 
 import (
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/theme"
@@ -13,6 +13,9 @@ import (
 // tui-go/widget.Markdown fenced code blocks using San's active theme palette.
 // Output is cached per closed block by widget.Markdown, keeping streaming O(1).
 func HighlightCodeBlock(lang, code string, th *theme.Theme) []string {
+	if th == nil {
+		th = DarkTheme()
+	}
 	norm := strings.ToLower(strings.TrimSpace(lang))
 	if idx := strings.IndexAny(norm, " \t{,"); idx > 0 {
 		norm = norm[:idx]
@@ -39,10 +42,16 @@ func HighlightCodeBlock(lang, code string, th *theme.Theme) []string {
 			jsonKeys:     true,
 			keywords:     jsonKeywords,
 		})
-	case "yaml", "yml", "toml":
+	case "yaml", "yml":
 		return highlightLines(rawLines, th, codeLangSpec{
 			hashComment: true,
 			yamlKeys:    true,
+			keywords:    yamlKeywords,
+		})
+	case "toml":
+		return highlightLines(rawLines, th, codeLangSpec{
+			hashComment: true,
+			tomlKeys:    true,
 			keywords:    yamlKeywords,
 		})
 	case "py", "python":
@@ -69,6 +78,7 @@ func HighlightCodeBlock(lang, code string, th *theme.Theme) []string {
 			slashComment: true,
 			blockComment: true,
 			backtickStr:  norm == "js" || norm == "jsx" || norm == "ts" || norm == "tsx" || norm == "javascript" || norm == "typescript",
+			rustLifetime: norm == "rs" || norm == "rust",
 			keywords:     cFamilyKeywords,
 		})
 	default:
@@ -125,6 +135,8 @@ type codeLangSpec struct {
 	backtickStr  bool
 	jsonKeys     bool
 	yamlKeys     bool
+	tomlKeys     bool
+	rustLifetime bool
 	caseFold     bool
 	keywords     map[string]bool
 }
@@ -164,24 +176,43 @@ func highlightCodeLine(line string, inBlockComment bool, th *theme.Theme, spec c
 	}
 
 	// Highlight YAML/TOML leading key ("  name: value" or "key = value").
-	if spec.yamlKeys && i == 0 {
+	if (spec.yamlKeys || spec.tomlKeys) && i == 0 {
 		ws := 0
 		for ws < n && (line[ws] == ' ' || line[ws] == '\t') {
 			ws++
 		}
 		if ws < n && line[ws] != '#' {
 			prefix := ws
-			if line[prefix] == '-' && prefix+1 < n && line[prefix+1] == ' ' {
+			if spec.yamlKeys && line[prefix] == '-' && prefix+1 < n && line[prefix+1] == ' ' {
 				b.WriteString(plainStyle.Render(line[:prefix+2]))
 				prefix += 2
 			} else if ws > 0 {
 				b.WriteString(line[:ws])
 			}
 			rest := line[prefix:]
-			if colon := strings.IndexAny(rest, ":="); colon > 0 && !strings.ContainsAny(rest[:colon], " \"'#") {
-				b.WriteString(keyStyle.Render(rest[:colon]))
-				b.WriteString(plainStyle.Render(rest[colon : colon+1]))
-				i = prefix + colon + 1
+			if spec.yamlKeys {
+				if colon := strings.IndexByte(rest, ':'); colon > 0 &&
+					(colon+1 == len(rest) || rest[colon+1] == ' ' || rest[colon+1] == '\t') &&
+					!strings.ContainsAny(rest[:colon], " \t\"'#") {
+					b.WriteString(keyStyle.Render(rest[:colon]))
+					b.WriteString(plainStyle.Render(":"))
+					i = prefix + colon + 1
+				} else if prefix > 0 {
+					i = prefix
+				}
+			} else if eq := strings.IndexByte(rest, '='); eq > 0 {
+				keyRaw := rest[:eq]
+				keyTrim := strings.TrimRight(keyRaw, " \t")
+				if keyTrim != "" && !strings.ContainsAny(keyTrim, " \t\"'#") {
+					b.WriteString(keyStyle.Render(keyTrim))
+					if len(keyRaw) > len(keyTrim) {
+						b.WriteString(keyRaw[len(keyTrim):])
+					}
+					b.WriteString(plainStyle.Render("="))
+					i = prefix + eq + 1
+				} else if prefix > 0 {
+					i = prefix
+				}
 			} else if prefix > 0 {
 				i = prefix
 			}
@@ -219,6 +250,30 @@ func highlightCodeLine(line string, inBlockComment bool, th *theme.Theme, spec c
 			flushPlain(i)
 			b.WriteString(commentStyle.Render(line[i:]))
 			return b.String(), false
+		}
+
+		// Rust lifetimes ('a, 'static, '_) vs char literals ('x', '\n').
+		if spec.rustLifetime && ch == '\'' {
+			if end := rustCharLiteralEnd(line, i); end > 0 {
+				flushPlain(i)
+				b.WriteString(strStyle.Render(line[i:end]))
+				i = end
+				plainStart = i
+				continue
+			}
+			if i+1 < n && isIdentStart(line[i+1]) {
+				flushPlain(i)
+				start := i
+				i += 2
+				for i < n && isIdentChar(line[i]) {
+					i++
+				}
+				b.WriteString(keyStyle.Render(line[start:i]))
+				plainStart = i
+				continue
+			}
+			i++
+			continue
 		}
 
 		// Quoted strings: "...", '...', and optional `...`
@@ -295,9 +350,33 @@ func isIdentChar(b byte) bool {
 	return isIdentStart(b) || (b >= '0' && b <= '9')
 }
 
+func rustCharLiteralEnd(s string, start int) int {
+	n := len(s)
+	if start+2 >= n || s[start] != '\'' {
+		return 0
+	}
+	if s[start+1] == '\\' {
+		limit := min(n, start+14)
+		for i := start + 2; i < limit; i++ {
+			if s[i] == '\'' {
+				return i + 1
+			}
+			if s[i] == ' ' || s[i] == '\t' {
+				return 0
+			}
+		}
+		return 0
+	}
+	_, size := utf8.DecodeRuneInString(s[start+1:])
+	if end := start + 1 + size; end < n && s[end] == '\'' {
+		return end + 1
+	}
+	return 0
+}
+
 func nextNonSpaceByte(s string, from int) byte {
 	for i := from; i < len(s); i++ {
-		if !unicode.IsSpace(rune(s[i])) {
+		if s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
 			return s[i]
 		}
 	}

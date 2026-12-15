@@ -24,6 +24,7 @@ type WaitIndicator struct {
 	detail            string // optional streaming progress detail (e.g. "2.4 KB")
 	startedAt         time.Time
 	lastElapsedText   string
+	lastQuiet         bool
 	frame             int
 	now               func() time.Time
 	historyHint       string
@@ -112,6 +113,7 @@ func (w *WaitIndicator) Start(label string) {
 	if !w.active || w.label != label {
 		w.startedAt = now
 		w.lastElapsedText = ""
+		w.lastQuiet = false
 		w.detail = ""
 	}
 	if !w.active {
@@ -134,6 +136,7 @@ func (w *WaitIndicator) StartProgress(label string, inputBytes int) bool {
 	if !w.active || w.label != label {
 		w.startedAt = now
 		w.lastElapsedText = ""
+		w.lastQuiet = false
 	}
 	if !w.active {
 		w.frame = 0
@@ -153,6 +156,7 @@ func (w *WaitIndicator) SetLabel(label string) {
 	w.detail = ""
 	w.startedAt = w.currentTime()
 	w.lastElapsedText = ""
+	w.lastQuiet = false
 	w.Invalidate()
 }
 
@@ -165,6 +169,7 @@ func (w *WaitIndicator) Stop() {
 	w.detail = ""
 	w.startedAt = time.Time{}
 	w.lastElapsedText = ""
+	w.lastQuiet = false
 	w.Invalidate()
 }
 
@@ -189,10 +194,12 @@ func (w *WaitIndicator) TickClock() bool {
 		elapsed = now.Sub(w.startedAt)
 	}
 	text := formatWaitElapsed(elapsed)
-	if text == w.lastElapsedText && !(w.label == "" && w.isQuiet(now)) {
+	quiet := w.label == "" && w.isQuiet(now)
+	if text == w.lastElapsedText && quiet == w.lastQuiet {
 		return false
 	}
 	w.lastElapsedText = text
+	w.lastQuiet = quiet
 	w.Invalidate()
 	return true
 }
@@ -234,6 +241,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 			formatted := formatWaitElapsed(elapsed)
 			w.lastElapsedText = formatted
+			w.lastQuiet = w.label == "" && w.isQuiet(now)
 			if formatted != "" {
 				label += " · " + formatted
 			}

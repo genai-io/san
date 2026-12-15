@@ -78,3 +78,41 @@ func TestHighlightCodeBlockLanguages(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlightCodeBlockEdgeCases(t *testing.T) {
+	th := DarkTheme()
+	keyStyle := th.Style().Fg(th.Accent)
+	strStyle := th.Style().Fg(th.Success)
+	kwStyle := th.Style().Fg(th.Focus).Bold()
+
+	// Nil theme must fall back safely instead of panicking.
+	if out := HighlightCodeBlock("go", "return 1", nil); len(out) != 1 || ansi.Strip(out[0]) != "return 1" {
+		t.Fatalf("HighlightCodeBlock with nil theme = %#v", out)
+	}
+
+	// TOML key = value (with spaces around '=') highlights the key.
+	tomlOut := strings.Join(HighlightCodeBlock("toml", `model = "san"`, th), "\n")
+	if !strings.Contains(tomlOut, keyStyle.Render("model")) {
+		t.Fatalf("expected TOML key 'model' to be highlighted: %q", tomlOut)
+	}
+
+	// YAML list URLs must not highlight "https" as a mapping key.
+	yamlURL := strings.Join(HighlightCodeBlock("yaml", "- https://example.com/path", th), "\n")
+	if strings.Contains(yamlURL, keyStyle.Render("https")) {
+		t.Fatalf("YAML URL scheme must not be highlighted as a key: %q", yamlURL)
+	}
+
+	// Rust lifetimes must not open a string literal across the rest of the line,
+	// while char literals still highlight as strings.
+	rustLine := "fn pick<'a>(s: &'a str, c: char) -> &'static str { let _ = 'x'; s }"
+	rustOut := strings.Join(HighlightCodeBlock("rust", rustLine, th), "\n")
+	if !strings.Contains(rustOut, kwStyle.Render("fn")) || !strings.Contains(rustOut, kwStyle.Render("let")) {
+		t.Fatalf("Rust keywords broken by lifetime highlighting: %q", rustOut)
+	}
+	if !strings.Contains(rustOut, strStyle.Render("'x'")) {
+		t.Fatalf("expected Rust char literal 'x' to be highlighted as string: %q", rustOut)
+	}
+	if strings.Contains(rustOut, strStyle.Render("'a>(s: &'")) {
+		t.Fatalf("Rust lifetime was misparsed as a string literal: %q", rustOut)
+	}
+}
