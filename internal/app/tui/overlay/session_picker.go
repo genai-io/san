@@ -408,26 +408,6 @@ func sessionEntryHeight(it SessionItem) int {
 	return 2 // title + blank breathing row
 }
 
-func sessionTimeBucket(t, now time.Time) string {
-	if t.IsZero() {
-		return "OLDER"
-	}
-	loc := now.Location()
-	tn := now.In(loc)
-	tt := t.In(loc)
-	todayStart := time.Date(tn.Year(), tn.Month(), tn.Day(), 0, 0, 0, 0, loc)
-	if !tt.Before(todayStart) {
-		return "TODAY"
-	}
-	if !tt.Before(todayStart.AddDate(0, 0, -1)) {
-		return "YESTERDAY"
-	}
-	if !tt.Before(todayStart.AddDate(0, 0, -7)) {
-		return "THIS WEEK"
-	}
-	return "OLDER"
-}
-
 func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return p.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
@@ -450,7 +430,9 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			leftW = innerW - rightW - 3
 		}
 
-		leftRows := p.renderListColumn(th, leftW, listBudget, now)
+		// In split Master-Detail mode, message count lives in the right detail pane,
+		// so the left list stays ultra-clean with only relative time (and current/fork tags).
+		leftRows := p.renderListColumn(th, leftW, listBudget, now, !split)
 
 		var body []string
 		var footer []string
@@ -543,7 +525,7 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 	})
 }
 
-func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now time.Time) []string {
+func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now time.Time, showMsgCount bool) []string {
 	var rows []string
 	p.rowItemIndex = p.rowItemIndex[:0]
 
@@ -563,13 +545,7 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 	}
 	for p.offset < p.cursor {
 		used := 0
-		lastBucket := ""
 		for i := p.offset; i <= p.cursor; i++ {
-			b := sessionTimeBucket(p.filtered[i].LastActive, now)
-			if b != lastBucket {
-				used++
-				lastBucket = b
-			}
 			used += sessionEntryHeight(p.filtered[i])
 		}
 		avail := budget
@@ -579,7 +555,7 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 		if p.cursor < len(p.filtered)-1 {
 			avail--
 		}
-		if used <= max(3, avail) {
+		if used <= max(2, avail) {
 			break
 		}
 		p.offset++
@@ -594,34 +570,22 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 
 	shown := 0
 	end := p.offset
-	lastBucket := ""
 	for end < len(p.filtered) {
 		it := p.filtered[end]
-		bucket := sessionTimeBucket(it.LastActive, now)
-		headerCost := 0
-		if bucket != lastBucket {
-			headerCost = 1
-		}
 		h := sessionEntryHeight(it)
 		reserve := 0
 		if end < len(p.filtered)-1 {
 			reserve = 1
 		}
-		need := headerCost + h
-		if shown > 0 && need+reserve > avail && headerCost+(h-1)+reserve <= avail {
-			need = headerCost + h - 1
+		need := h
+		if shown > 0 && need+reserve > avail && (h-1)+reserve <= avail {
+			need = h - 1
 		}
 		if shown > 0 && need+reserve > avail {
 			break
 		}
-		if headerCost > 0 {
-			rows = append(rows, "  "+th.Style().Fg(th.Dim).Bold().Render(bucket))
-			p.rowItemIndex = append(p.rowItemIndex, -1)
-			avail--
-			lastBucket = bucket
-		}
 		selected := end == p.cursor
-		row1, row2 := renderSessionRow(th, it, selected, colW, now)
+		row1, row2 := renderSessionRow(th, it, selected, colW, now, showMsgCount)
 		rows = append(rows, row1)
 		p.rowItemIndex = append(p.rowItemIndex, end)
 		avail--
@@ -821,7 +785,7 @@ func formatCompactFooter(it SessionItem, innerW int) string {
 	return "  " + ansi.Truncate(strings.Join(parts, " · "), max(1, innerW-2), "…")
 }
 
-func renderSessionRow(th *theme.Theme, it SessionItem, selected bool, innerW int, now time.Time) (row1, row2 string) {
+func renderSessionRow(th *theme.Theme, it SessionItem, selected bool, innerW int, now time.Time, showMsgCount bool) (row1, row2 string) {
 	// Build flush-right metadata (never truncated).
 	metaParts := make([]string, 0, 4)
 	if it.Current {
@@ -830,17 +794,18 @@ func renderSessionRow(th *theme.Theme, it SessionItem, selected bool, innerW int
 	if it.Forked {
 		metaParts = append(metaParts, th.Fg(th.Muted, "fork"))
 	}
-	msgLabel := fmt.Sprintf("%d msgs", it.Messages)
-	if it.Messages == 1 {
-		msgLabel = "1 msg"
-	}
-	timeLabel := formatRelativeSessionTime(it.LastActive, now)
 	metaClr := th.Dim
 	if selected {
 		metaClr = th.Muted
 	}
-	metaParts = append(metaParts, th.Fg(metaClr, msgLabel))
-	if timeLabel != "" {
+	if showMsgCount {
+		msgLabel := fmt.Sprintf("%d msgs", it.Messages)
+		if it.Messages == 1 {
+			msgLabel = "1 msg"
+		}
+		metaParts = append(metaParts, th.Fg(metaClr, msgLabel))
+	}
+	if timeLabel := formatRelativeSessionTime(it.LastActive, now); timeLabel != "" {
 		metaParts = append(metaParts, th.Fg(metaClr, timeLabel))
 	}
 	sep := th.Fg(th.Dim, " · ")

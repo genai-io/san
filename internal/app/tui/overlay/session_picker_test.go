@@ -64,17 +64,17 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	p.now = func() time.Time { return base }
 	p.SetFocused(true)
 
-	// 1. Wide terminal (>= 110 cols) renders Master-Detail split with time groups and live conversation excerpt.
+	// 1. Wide terminal (>= 110 cols) renders Master-Detail split without redundant
+	// time headers or left-column message counts (detail pane owns full metadata).
 	wideCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 160, Height: 40}}
 	widePlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
 	for _, want := range []string{
 		"Sessions",
 		"~/Workspace/genai-io/san · 2 conversations",
-		"TODAY",
-		"YESTERDAY",
 		"◆ Fix TUI Parity",
-		"current · 18 msgs · 2m ago",
-		"fork · 10 msgs · yesterday",
+		"current · 2m ago",
+		"fork · yesterday",
+		"18 msgs · 2m ago",
 		"deepseek-v4-pro · 2 branches · 8b3ca9e3",
 		"帮我全面排查新 TUI 的细节差异",
 		"5 earlier turns",
@@ -84,11 +84,16 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 			t.Fatalf("wide SessionPicker missing %q:\n%s", want, widePlain)
 		}
 	}
+	for _, forbid := range []string{"TODAY", "YESTERDAY", "current · 18 msgs · 2m ago", "fork · 10 msgs · yesterday"} {
+		if strings.Contains(widePlain, forbid) {
+			t.Fatalf("wide SessionPicker should omit redundant %q:\n%s", forbid, widePlain)
+		}
+	}
 
-	// 2. Narrow terminal (< 104 inner cols) gracefully degrades to single-column list + footer.
+	// 2. Narrow terminal (< 104 inner cols) gracefully degrades to single-column list (with message counts) + footer.
 	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 28}}
 	narrowPlain := ansi.Strip(strings.Join(p.Render(narrowCtx, 90).Rows, "\n"))
-	if !strings.Contains(narrowPlain, "TODAY") || !strings.Contains(narrowPlain, "deepseek-v4-pro · 2 branches · 8b3ca9e3") {
+	if !strings.Contains(narrowPlain, "current · 18 msgs · 2m ago") || !strings.Contains(narrowPlain, "deepseek-v4-pro · 2 branches · 8b3ca9e3") {
 		t.Fatalf("narrow SessionPicker missing expected single-column content:\n%s", narrowPlain)
 	}
 
