@@ -815,13 +815,6 @@ func (h *Host) modelDisplayName() string {
 	return h.currentModel.ModelID
 }
 
-func (h *Host) contextWindow() int {
-	if h.currentModel == nil || h.store == nil {
-		return 0
-	}
-	return h.store.EffectiveContextWindow(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
-}
-
 func (h *Host) refreshStatus() {
 	h.refreshStatusWithHint(h.toastText)
 }
@@ -832,10 +825,10 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
-	window := h.contextWindow()
+	window, budget := widgets.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
-		threshold = h.settings.Compaction().Threshold(window, h.sessionMaxOutput())
+		threshold = h.settings.Compaction().Threshold(window, budget)
 	}
 	hookStatus := ""
 	if h.hooks != nil {
