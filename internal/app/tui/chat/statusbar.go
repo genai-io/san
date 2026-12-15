@@ -149,18 +149,12 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 	}
 	if snap.ModelName != "" {
 		segs = append(segs, statusSegment{
-			text:     th.Fg(th.Dim, formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
+			text:     th.Fg(contextRatioColor(snap, th), formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
 			priority: 3,
 		})
 		if snap.ShowBar {
 			segs = append(segs, statusSegment{
 				text:     renderContextBar(snap.ContextTokens, snap.ContextWindow, th),
-				priority: 4,
-			})
-		}
-		if snap.CompactionThreshold > 0 && snap.ContextTokens >= snap.CompactionThreshold*80/100 {
-			segs = append(segs, statusSegment{
-				text:     th.Fg(th.Warning, "auto-compact near"),
 				priority: 4,
 			})
 		}
@@ -297,6 +291,25 @@ func formatGroupStatus(snap StatusSnapshot, th *theme.Theme) string {
 		parts = append(parts, th.Fg(th.Warning, fmt.Sprintf("@%s +%d need approval", snap.GroupApproval[0], len(snap.GroupApproval)-1)))
 	}
 	return strings.Join(parts, th.Fg(th.Dim, " · "))
+}
+
+func contextRatioColor(snap StatusSnapshot, th *theme.Theme) theme.Color {
+	limit := snap.CompactionThreshold
+	if limit <= 0 {
+		limit = snap.ContextWindow
+	}
+	if limit <= 0 || snap.ContextTokens <= 0 {
+		return th.Dim
+	}
+	pct := float64(snap.ContextTokens) / float64(limit) * 100
+	switch {
+	case pct >= 95 || (snap.ContextWindow > 0 && float64(snap.ContextTokens)/float64(snap.ContextWindow)*100 >= 90):
+		return th.Error
+	case pct >= 80:
+		return th.Warning
+	default:
+		return th.Dim
+	}
 }
 
 func formatContextRatio(used, limit int) string {

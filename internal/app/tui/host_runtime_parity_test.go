@@ -373,7 +373,7 @@ func TestRemainingParityPolish(t *testing.T) {
 		t.Fatalf("expected Ctrl+U to clear pendingQueue, got %v", h.pendingQueue)
 	}
 
-	// 3. StatusBar auto-compact near + compacted ×N + HookStatusMessage override.
+	// 3. StatusBar semantic context color near compaction threshold + compacted ×N + HookStatusMessage override.
 	sb := chat.NewStatusBar()
 	sb.Update(chat.StatusSnapshot{
 		ModelName:           "GPT-6.2",
@@ -383,11 +383,27 @@ func TestRemainingParityPolish(t *testing.T) {
 		Compressions:        2,
 		HookStatusMessage:   "Running pre-check hook…",
 	})
-	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 140).Rows, "\n"))
-	for _, want := range []string{"Running pre-check hook…", "auto-compact near", "compacted ×2"} {
+	sbRaw := strings.Join(sb.Render(ctx, 140).Rows, "\n")
+	sbPlain := ansi.Strip(sbRaw)
+	for _, want := range []string{"Running pre-check hook…", "90.0k/128.0k", "compacted ×2"} {
 		if !strings.Contains(sbPlain, want) {
 			t.Fatalf("StatusBar missing %q, got:\n%s", want, sbPlain)
 		}
+	}
+	if strings.Contains(sbPlain, "auto-compact near") {
+		t.Fatalf("StatusBar should convey compaction proximity via color instead of 'auto-compact near':\n%s", sbPlain)
+	}
+	if !strings.Contains(sbRaw, chat.DarkTheme().Fg(chat.DarkTheme().Warning, "90.0k/128.0k")) {
+		t.Fatalf("expected warning-colored context ratio near compaction threshold, got raw:\n%q", sbRaw)
+	}
+	sb.Update(chat.StatusSnapshot{
+		ModelName:           "GPT-6.2",
+		ContextTokens:       96000,
+		ContextWindow:       128000,
+		CompactionThreshold: 100000,
+	})
+	if errRaw := strings.Join(sb.Render(ctx, 140).Rows, "\n"); !strings.Contains(errRaw, chat.DarkTheme().Fg(chat.DarkTheme().Error, "96.0k/128.0k")) {
+		t.Fatalf("expected error-colored context ratio at >=95%% of compaction threshold, got raw:\n%q", errRaw)
 	}
 
 	// 4. Isolated /group NL control parser safely handles kick/disband as explicit-command suggestions.
