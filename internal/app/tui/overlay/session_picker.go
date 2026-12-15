@@ -54,10 +54,11 @@ type SessionPickerOptions struct {
 }
 
 // SessionPicker renders a near-fullscreen Master-Detail conversation browser
-// for /resume: time-grouped list with custom /name priority and blank breathing
-// rows on the left, live conversation excerpt preview on the right (gracefully
-// collapsing to a spacious single column on narrow terminals), plus live search,
-// Ctrl+R in-place rename, Ctrl+F fork, and two-step Ctrl+D delete confirmation.
+// for /resume: scannable session list with custom /name priority and cohesive
+// SurfaceBg selection on the left, live conversation excerpt preview on the
+// right (gracefully collapsing to a spacious single column on narrow
+// terminals), plus live search, Ctrl+R in-place rename, Ctrl+F fork, and
+// two-step Ctrl+D delete confirmation.
 type SessionPicker struct {
 	tui.Cache
 	opts         SessionPickerOptions
@@ -80,7 +81,8 @@ type SessionPicker struct {
 	loading  map[string]bool
 
 	now          func() time.Time
-	rowItemIndex []int // maps body-relative row index -> filtered index (-1 for headers/spacers)
+	rowItemIndex []int // maps body-relative row index -> filtered index (-1 for spacers/indicators)
+	lastLeftEndX int   // overlay-local X boundary of left list column in split mode (0 when single-column)
 }
 
 func NewSessionPicker(items []SessionItem, opts SessionPickerOptions) *SessionPicker {
@@ -366,6 +368,9 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		return tui.MouseResult{Handled: true, Render: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+		if p.lastLeftEndX > 0 && e.X >= p.lastLeftEndX {
+			return tui.MouseResult{Handled: true}
+		}
 		bodyY := e.Y - CardBodyStartY(false, true)
 		if bodyY >= 0 && bodyY < len(p.rowItemIndex) {
 			idx := p.rowItemIndex[bodyY]
@@ -424,10 +429,14 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 
 		leftW := innerW
 		rightW := 0
+		const splitDivW = 5 // "  │  "
 		if split {
-			leftW = max(48, (innerW*54)/100)
-			rightW = max(32, innerW-leftW-3) // 3 cols for " │ "
-			leftW = innerW - rightW - 3
+			leftW = max(46, (innerW*52)/100)
+			rightW = max(32, innerW-leftW-splitDivW)
+			leftW = innerW - rightW - splitDivW
+			p.lastLeftEndX = 1 + cardPadX + leftW
+		} else {
+			p.lastLeftEndX = 0
 		}
 
 		// In split Master-Detail mode, message count lives in the right detail pane,
@@ -439,13 +448,13 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if split {
 			var rightRows []string
 			if p.cursor >= 0 && p.cursor < len(p.filtered) {
-				rightRows = p.renderPreviewColumn(th, p.filtered[p.cursor], rightW, listBudget, now)
+				rightRows = p.renderPreviewColumn(th, p.filtered[p.cursor], rightW, listBudget)
 			}
 			divStyle := th.Style().Fg(th.Border)
 			if th.Appearance == theme.AppearanceDark {
 				divStyle = divStyle.Faint()
 			}
-			divider := " " + divStyle.Render("│") + " "
+			divider := "  " + divStyle.Render("│") + "  "
 			totalRows := max(len(leftRows), len(rightRows))
 			if totalRows < listBudget {
 				totalRows = listBudget
@@ -470,7 +479,7 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		} else {
 			body = leftRows
 			if p.cursor >= 0 && p.cursor < len(p.filtered) {
-				if line := formatCompactFooter(p.filtered[p.cursor], innerW); line != "" {
+				if line := formatCompactFooter(p.filtered[p.cursor], p.opts.Workspace, innerW); line != "" {
 					footer = []string{th.Fg(th.Dim, line)}
 				}
 			}
@@ -563,7 +572,7 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 
 	avail := budget
 	if p.offset > 0 {
-		rows = append(rows, "  "+th.Fg(th.Dim, fmt.Sprintf("↑ %d more above", p.offset)))
+		rows = append(rows, "   "+th.Fg(th.Dim, fmt.Sprintf("↑ %d more", p.offset)))
 		p.rowItemIndex = append(p.rowItemIndex, -1)
 		avail--
 	}
@@ -605,100 +614,121 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 	p.visibleSlots = max(1, shown)
 
 	if end < len(p.filtered) {
-		rows = append(rows, "  "+th.Fg(th.Dim, fmt.Sprintf("↓ %d more below", len(p.filtered)-end)))
+		rows = append(rows, "   "+th.Fg(th.Dim, fmt.Sprintf("↓ %d more", len(p.filtered)-end)))
 		p.rowItemIndex = append(p.rowItemIndex, -1)
 	}
 	return rows
 }
 
-func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, colW, budget int, now time.Time) []string {
+func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, colW, budget int) []string {
 	var out []string
-	contentW := max(1, colW-2)
+	contentW := max(1, colW)
 
-	// 1. Full wrapped session title (never truncated to a single line).
-	titleText := it.Title
+	// 1. Full wrapped session title (accent ◆ for custom-named sessions), capped at 2 lines
+	// so the live conversation excerpt receives generous vertical space.
+	titleWrapW := contentW
 	if it.Named {
-		titleText = "◆ " + titleText
+		titleWrapW = max(1, contentW-2)
 	}
-	titleLines := wrapStyled(titleText, contentW, func(line string) string {
-		return th.Style().Fg(th.TextBright).Bold().Render(line)
-	})
-	if len(titleLines) > 3 {
-		titleLines = titleLines[:3]
+	rawTitleLines := ansi.Wrap(it.Title, titleWrapW)
+	const maxTitleLines = 2
+	if len(rawTitleLines) > maxTitleLines {
+		rawTitleLines = rawTitleLines[:maxTitleLines]
+		rawTitleLines[maxTitleLines-1] = ansi.Truncate(rawTitleLines[maxTitleLines-1], max(1, titleWrapW-1), "") + "…"
 	}
-	for _, tl := range titleLines {
-		out = append(out, " "+tl)
+	titleStyle := th.Style().Fg(th.TextBright).Bold()
+	for i, line := range rawTitleLines {
+		styled := titleStyle.Render(line)
+		if it.Named {
+			if i == 0 {
+				out = append(out, th.Fg(th.Accent, "◆ ")+styled)
+			} else {
+				out = append(out, "  "+styled)
+			}
+		} else {
+			out = append(out, styled)
+		}
 	}
 
-	// 2. Clean metadata cluster: status badges, time, messages, model, branches, short ID.
-	var meta1 []string
+	// 2. Zero-redundancy metadata: omit repeated "named" (◆ shows it), relative time
+	// (left column shows it), and workspace path when identical to the card header.
+	var primary []string
 	if it.Current {
-		meta1 = append(meta1, th.Fg(th.Success, "current"))
-	}
-	if it.Named {
-		meta1 = append(meta1, th.Fg(th.Accent, "named"))
+		primary = append(primary, th.Fg(th.Success, "current"))
 	}
 	if it.Forked {
-		meta1 = append(meta1, th.Fg(th.Muted, "fork"))
+		primary = append(primary, th.Fg(th.Muted, "fork"))
 	}
 	msgLabel := fmt.Sprintf("%d msgs", it.Messages)
 	if it.Messages == 1 {
 		msgLabel = "1 msg"
 	}
-	meta1 = append(meta1, th.Fg(th.Muted, msgLabel))
+	primary = append(primary, th.Fg(th.Muted, msgLabel))
 	if !it.LastActive.IsZero() {
-		meta1 = append(meta1, th.Fg(th.Muted, formatRelativeSessionTime(it.LastActive, now)+" ("+it.LastActive.Format("01-02 15:04")+")"))
+		primary = append(primary, th.Fg(th.Muted, it.LastActive.Format("01-02 15:04")))
 	}
-	out = append(out, " "+ansi.Truncate(strings.Join(meta1, th.Fg(th.Dim, " · ")), contentW, "…"))
 
-	var meta2 []string
+	var secondary []string
 	if it.Model != "" {
-		meta2 = append(meta2, it.Model)
+		secondary = append(secondary, it.Model)
 	}
 	if it.Branches > 1 {
-		meta2 = append(meta2, fmt.Sprintf("%d branches", it.Branches))
+		secondary = append(secondary, fmt.Sprintf("%d branches", it.Branches))
 	}
 	shortID := it.ID
 	if len(shortID) > 8 {
 		shortID = shortID[:8]
 	}
 	if shortID != "" {
-		meta2 = append(meta2, shortID)
+		secondary = append(secondary, shortID)
 	}
-	if it.Workspace != "" {
-		meta2 = append(meta2, it.Workspace)
-	}
-	if len(meta2) > 0 {
-		out = append(out, " "+th.Fg(th.Dim, ansi.Truncate(strings.Join(meta2, " · "), contentW, "…")))
+	if it.Workspace != "" && it.Workspace != p.opts.Workspace {
+		secondary = append(secondary, it.Workspace)
 	}
 
-	// 3. Subtle divider before conversation excerpt.
+	sep := th.Fg(th.Dim, " · ")
+	primaryLine := strings.Join(primary, sep)
+	secondaryLine := ""
+	if len(secondary) > 0 {
+		secondaryLine = th.Fg(th.Dim, strings.Join(secondary, " · "))
+	}
+	if secondaryLine != "" && ansi.Width(primaryLine)+3+ansi.Width(secondaryLine) <= contentW {
+		out = append(out, primaryLine+sep+secondaryLine)
+	} else {
+		out = append(out, ansi.Truncate(primaryLine, contentW, "…"))
+		if secondaryLine != "" {
+			out = append(out, ansi.Truncate(secondaryLine, contentW, "…"))
+		}
+	}
+
+	// 3. Subtle hairline + calm breathing row before the conversation excerpt.
 	ruleStyle := th.Style().Fg(th.Border)
 	if th.Appearance == theme.AppearanceDark {
 		ruleStyle = ruleStyle.Faint()
 	}
-	out = append(out, " "+ruleStyle.Render(strings.Repeat("─", contentW)))
+	out = append(out, ruleStyle.Render(strings.Repeat("─", contentW)))
+	if len(out) < budget {
+		out = append(out, "")
+	}
 
 	// 4. Live conversation excerpt (opening + recent turns).
 	prev := p.previews[it.ID]
 	if prev == nil {
 		if p.loading[it.ID] {
-			out = append(out, " "+th.Fg(th.Dim, "Loading conversation preview…"))
+			out = append(out, th.Fg(th.Dim, "Loading preview…"))
 		} else if it.Preview != "" {
-			for _, wl := range wrapStyled(it.Preview, contentW, func(line string) string {
+			out = append(out, wrapStyled(it.Preview, contentW, func(line string) string {
 				return th.Fg(th.Muted, line)
-			}) {
-				out = append(out, " "+wl)
-			}
+			})...)
 		}
 		return clipPreviewRows(out, budget)
 	}
 	if prev.Err != "" {
-		out = append(out, " "+th.Fg(th.Warning, ansi.Truncate(prev.Err, contentW, "…")))
+		out = append(out, th.Fg(th.Warning, ansi.Truncate(prev.Err, contentW, "…")))
 		return clipPreviewRows(out, budget)
 	}
 	if len(prev.Turns) == 0 {
-		out = append(out, " "+th.Fg(th.Dim, "No messages recorded yet."))
+		out = append(out, th.Fg(th.Dim, "No messages recorded yet."))
 		return clipPreviewRows(out, budget)
 	}
 
@@ -708,7 +738,10 @@ func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, col
 			break
 		}
 		if i == 1 && prev.Omitted > 0 {
-			out = append(out, "   "+th.Fg(th.Dim, fmt.Sprintf("⋮  %d earlier turns", prev.Omitted)))
+			out = append(out, "  "+th.Fg(th.Dim, fmt.Sprintf("⋮  %d earlier turns", prev.Omitted)))
+			if len(out) < budget {
+				out = append(out, "")
+			}
 			if len(out) >= budget {
 				break
 			}
@@ -723,28 +756,41 @@ func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, col
 			styleFn = func(line string) string { return th.Fg(th.Muted, line) }
 		}
 		text := turn.Text
+		toolSuffix := ""
 		if text == "" && turn.ToolCount > 0 {
-			text = fmt.Sprintf("[%d tool calls]", turn.ToolCount)
 			if turn.ToolCount == 1 {
-				text = "[1 tool call]"
+				text = "1 tool call"
+			} else {
+				text = fmt.Sprintf("%d tool calls", turn.ToolCount)
 			}
+			styleFn = func(line string) string { return th.Style().Fg(th.Dim).Italic().Render(line) }
 		} else if turn.ToolCount > 0 {
-			text += fmt.Sprintf("  [%d tools]", turn.ToolCount)
+			if turn.ToolCount == 1 {
+				toolSuffix = " · 1 tool"
+			} else {
+				toolSuffix = fmt.Sprintf(" · %d tools", turn.ToolCount)
+			}
 		}
 		wrapped := wrapStyled(text, turnW, styleFn)
-		maxLines := 3
+		const maxLines = 3
 		if len(wrapped) > maxLines {
 			wrapped = wrapped[:maxLines]
 			wrapped[maxLines-1] = ansi.Truncate(wrapped[maxLines-1], max(1, turnW-1), "") + th.Fg(th.Dim, "…")
+		}
+		if toolSuffix != "" && len(wrapped) > 0 {
+			last := wrapped[len(wrapped)-1]
+			if ansi.Width(last)+ansi.Width(toolSuffix) <= turnW {
+				wrapped[len(wrapped)-1] = last + th.Fg(th.Dim, toolSuffix)
+			}
 		}
 		for li, wl := range wrapped {
 			if len(out) >= budget {
 				break
 			}
 			if li == 0 {
-				out = append(out, " "+prefix+wl)
+				out = append(out, prefix+wl)
 			} else {
-				out = append(out, "   "+wl)
+				out = append(out, "  "+wl)
 			}
 		}
 		if i < len(prev.Turns)-1 && len(out) < budget {
@@ -761,7 +807,7 @@ func clipPreviewRows(rows []string, budget int) []string {
 	return rows
 }
 
-func formatCompactFooter(it SessionItem, innerW int) string {
+func formatCompactFooter(it SessionItem, headerWorkspace string, innerW int) string {
 	var parts []string
 	if it.Model != "" {
 		parts = append(parts, it.Model)
@@ -776,85 +822,121 @@ func formatCompactFooter(it SessionItem, innerW int) string {
 	if shortID != "" {
 		parts = append(parts, shortID)
 	}
-	if it.Workspace != "" {
+	if it.Workspace != "" && it.Workspace != headerWorkspace {
 		parts = append(parts, it.Workspace)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "  " + ansi.Truncate(strings.Join(parts, " · "), max(1, innerW-2), "…")
+	return "   " + ansi.Truncate(strings.Join(parts, " · "), max(1, innerW-3), "…")
 }
 
 func renderSessionRow(th *theme.Theme, it SessionItem, selected bool, innerW int, now time.Time, showMsgCount bool) (row1, row2 string) {
-	// Build flush-right metadata (never truncated).
-	metaParts := make([]string, 0, 4)
-	if it.Current {
-		metaParts = append(metaParts, th.Fg(th.Success, "current"))
-	}
-	if it.Forked {
-		metaParts = append(metaParts, th.Fg(th.Muted, "fork"))
+	// Build flush-right metadata spans (never truncated).
+	type metaItem struct {
+		text  string
+		color theme.Color
 	}
 	metaClr := th.Dim
 	if selected {
 		metaClr = th.Muted
+	}
+	var items []metaItem
+	if it.Current {
+		items = append(items, metaItem{text: "current", color: th.Success})
+	}
+	if it.Forked {
+		items = append(items, metaItem{text: "fork", color: th.Muted})
 	}
 	if showMsgCount {
 		msgLabel := fmt.Sprintf("%d msgs", it.Messages)
 		if it.Messages == 1 {
 			msgLabel = "1 msg"
 		}
-		metaParts = append(metaParts, th.Fg(metaClr, msgLabel))
+		items = append(items, metaItem{text: msgLabel, color: metaClr})
 	}
 	if timeLabel := formatRelativeSessionTime(it.LastActive, now); timeLabel != "" {
-		metaParts = append(metaParts, th.Fg(metaClr, timeLabel))
+		items = append(items, metaItem{text: timeLabel, color: metaClr})
 	}
-	sep := th.Fg(th.Dim, " · ")
-	metaStr := strings.Join(metaParts, sep)
-	metaW := ansi.Width(metaStr)
-
-	prefix := "    "
-	if selected {
-		prefix = "  " + th.Style().Fg(th.Focus).Bold().Render("▎") + " "
+	metaW := 0
+	for i, m := range items {
+		if i > 0 {
+			metaW += 3 // " · "
+		}
+		metaW += ansi.Width(m.text)
 	}
-	const prefixW = 4
 
-	nameMark := ""
+	const (
+		prefixW = 3 // " ▎ " or "   "
+		padR    = 1 // crisp 1-col right margin inside SurfaceBg highlight / before divider
+		minGap  = 2
+	)
 	nameMarkW := 0
 	if it.Named {
-		nameMark = th.Fg(th.Accent, "◆ ")
-		nameMarkW = 2
+		nameMarkW = 2 // "◆ "
 	}
-
-	// Title gets all remaining width minus a crisp 2-col gap before metadata.
-	const minGap = 2
-	titleRoom := max(10, innerW-prefixW-nameMarkW-metaW-minGap)
+	titleRoom := max(10, innerW-prefixW-nameMarkW-metaW-minGap-padR)
 	titleText := ansi.Truncate(it.Title, titleRoom, "…")
 	titleW := ansi.Width(titleText)
+	gap := max(minGap, innerW-prefixW-nameMarkW-titleW-metaW-padR)
 
-	var styledTitle string
-	switch {
-	case selected:
-		styledTitle = th.Style().Fg(th.TextBright).Bold().Render(titleText)
-	case it.Named:
-		styledTitle = th.Style().Fg(th.Text).Bold().Render(titleText)
-	default:
-		styledTitle = th.Fg(th.Text, titleText)
+	if selected {
+		spans := make([]surfaceSpan, 0, 8+len(items)*2)
+		spans = append(spans,
+			surfaceSpan{text: " ", style: th.Style()},
+			surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+			surfaceSpan{text: " ", style: th.Style()},
+		)
+		if it.Named {
+			spans = append(spans, surfaceSpan{text: "◆ ", style: th.Style().Fg(th.Accent)})
+		}
+		spans = append(spans,
+			surfaceSpan{text: titleText, style: th.Style().Fg(th.TextBright).Bold()},
+			surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+		)
+		for i, m := range items {
+			if i > 0 {
+				spans = append(spans, surfaceSpan{text: " · ", style: th.Style().Fg(th.Dim)})
+			}
+			spans = append(spans, surfaceSpan{text: m.text, style: th.Style().Fg(m.color)})
+		}
+		row1 = renderSurfaceRow(th, innerW, spans...)
+
+		if it.Preview != "" {
+			prevRoom := max(1, innerW-prefixW-padR)
+			prevText := ansi.Truncate(it.Preview, prevRoom, "…")
+			row2 = renderSurfaceRow(th, innerW,
+				surfaceSpan{text: " ", style: th.Style()},
+				surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus)},
+				surfaceSpan{text: " ", style: th.Style()},
+				surfaceSpan{text: prevText, style: th.Style().Fg(th.Muted)},
+			)
+		}
+		return row1, row2
 	}
 
-	gap := max(minGap, innerW-prefixW-nameMarkW-titleW-metaW)
-	row1 = prefix + nameMark + styledTitle + strings.Repeat(" ", gap) + metaStr
+	var metaParts []string
+	for _, m := range items {
+		metaParts = append(metaParts, th.Fg(m.color, m.text))
+	}
+	metaStr := strings.Join(metaParts, th.Fg(th.Dim, " · "))
+
+	nameMark := ""
+	if it.Named {
+		nameMark = th.Fg(th.Accent, "◆ ")
+	}
+	styledTitle := th.Fg(th.Text, titleText)
+	if it.Named {
+		styledTitle = th.Style().Fg(th.Text).Bold().Render(titleText)
+	}
+	row1 = "   " + nameMark + styledTitle + strings.Repeat(" ", gap) + metaStr + " "
 	if ansi.Width(row1) > innerW {
 		row1 = ansi.Truncate(row1, innerW, "…")
 	}
-
 	if it.Preview != "" {
-		prevRoom := max(1, innerW-prefixW)
+		prevRoom := max(1, innerW-prefixW-padR)
 		prevText := ansi.Truncate(it.Preview, prevRoom, "…")
-		prevClr := th.Dim
-		if selected {
-			prevClr = th.Muted
-		}
-		row2 = "    " + th.Fg(prevClr, prevText)
+		row2 = "   " + th.Fg(th.Dim, prevText)
 	}
 	return row1, row2
 }

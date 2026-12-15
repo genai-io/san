@@ -1057,6 +1057,19 @@ func cleanSessionSnippet(raw string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// cleanTurnPreview condenses a multi-line message into a clean single-paragraph
+// excerpt suitable for wrapped display in /resume's right-hand preview pane.
+func cleanTurnPreview(raw string) string {
+	s := sessionPickerImageRefRe.ReplaceAllString(raw, "[Image #$1]")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	runes := []rune(s)
+	if len(runes) > 320 {
+		return string(runes[:320]) + "…"
+	}
+	return s
+}
+
 func shortenHomePath(p string) string {
 	if p == "" {
 		return ""
@@ -1224,7 +1237,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 			if raw == "" {
 				raw = msg.Content
 			}
-			txt := cleanSessionSnippet(raw)
+			txt := cleanTurnPreview(raw)
 			if txt == "" && len(msg.Images) > 0 {
 				txt = fmt.Sprintf("[%d image(s)]", len(msg.Images))
 			}
@@ -1232,14 +1245,28 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 				turns = append(turns, overlay.SessionTurnPreview{Role: "user", Text: txt})
 			}
 		case core.ChatAssistant:
-			txt := cleanSessionSnippet(msg.Content)
-			if txt == "" && len(msg.ToolCalls) == 0 {
+			txt := cleanTurnPreview(msg.Content)
+			toolCount := len(msg.ToolCalls)
+			if txt == "" && toolCount == 0 {
 				continue
+			}
+			// Fold tool-call-only assistant stubs into the adjacent assistant reply
+			// so previews show meaningful conversation instead of "[1 tool call]" noise.
+			if n := len(turns); n > 0 && turns[n-1].Role == "assistant" {
+				if turns[n-1].Text == "" {
+					turns[n-1].Text = txt
+					turns[n-1].ToolCount += toolCount
+					continue
+				}
+				if txt == "" {
+					turns[n-1].ToolCount += toolCount
+					continue
+				}
 			}
 			turns = append(turns, overlay.SessionTurnPreview{
 				Role:      "assistant",
 				Text:      txt,
-				ToolCount: len(msg.ToolCalls),
+				ToolCount: toolCount,
 			})
 		}
 	}

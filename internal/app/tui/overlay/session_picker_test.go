@@ -65,7 +65,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	p.SetFocused(true)
 
 	// 1. Wide terminal (>= 110 cols) renders Master-Detail split without redundant
-	// time headers or left-column message counts (detail pane owns full metadata).
+	// time headers, left-column message counts, or repeated right-pane workspace/named/relative-time.
 	wideCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 160, Height: 40}}
 	widePlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
 	for _, want := range []string{
@@ -74,20 +74,26 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 		"◆ Fix TUI Parity",
 		"current · 2m ago",
 		"fork · yesterday",
-		"18 msgs · 2m ago",
+		"18 msgs · 12-15 11:58",
 		"deepseek-v4-pro · 2 branches · 8b3ca9e3",
 		"帮我全面排查新 TUI 的细节差异",
 		"5 earlier turns",
-		"已整理完 3 个核心改进点。",
+		"已整理完 3 个核心改进点。 · 2 tools",
 	} {
 		if !strings.Contains(widePlain, want) {
 			t.Fatalf("wide SessionPicker missing %q:\n%s", want, widePlain)
 		}
 	}
-	for _, forbid := range []string{"TODAY", "YESTERDAY", "current · 18 msgs · 2m ago", "fork · 10 msgs · yesterday"} {
+	for _, forbid := range []string{"TODAY", "YESTERDAY", "current · 18 msgs · 2m ago", "fork · 10 msgs · yesterday", "named · 18 msgs", "8b3ca9e3 · ~/Workspace/genai-io/san"} {
 		if strings.Contains(widePlain, forbid) {
 			t.Fatalf("wide SessionPicker should omit redundant %q:\n%s", forbid, widePlain)
 		}
+	}
+
+	// Clicking inside the right preview column must not accidentally resume a left-column row.
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 120, Y: CardBodyStartY(false, true)})
+	if resumed != "" {
+		t.Fatalf("clicking right preview pane should not resume a session, got %q", resumed)
 	}
 
 	// 2. Narrow terminal (< 104 inner cols) gracefully degrades to single-column list (with message counts) + footer.
