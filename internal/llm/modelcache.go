@@ -273,3 +273,20 @@ func (s *Store) EffectiveContextWindow(provider ProviderID, auth AuthMethod, mod
 	in, _ := s.CachedModelLimits(modelID)
 	return in
 }
+
+// EffectiveMaxOutput resolves a model's output token limit from configuration
+// and cache, returning 0 when unknown. Mirrors EffectiveContextWindow's lookup
+// order so resumed sessions and /context overrides stay consistent.
+func (s *Store) EffectiveMaxOutput(provider ProviderID, auth AuthMethod, modelID string) int {
+	if s == nil || modelID == "" {
+		return 0
+	}
+	if _, out, ok := s.ContextLimit(modelID); ok && out > 0 {
+		return out
+	}
+	if _, out := s.CachedModelLimitsForProvider(provider, auth, modelID); out > 0 {
+		return out
+	}
+	_, out := s.CachedModelLimits(modelID)
+	return out
+}

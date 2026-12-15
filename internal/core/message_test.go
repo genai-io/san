@@ -299,30 +299,32 @@ func TestPrepareCompactionTextIncrementalAndSplitTurn(t *testing.T) {
 }
 
 func TestValidateSummaryResponse(t *testing.T) {
-	if _, err := ValidateSummaryResponse(ai.Response{
-		Content:    ai.TextContent("partial summary"),
-		StopReason: ai.StopMaxTokens,
-	}, "compaction"); err == nil {
-		t.Fatal("expected StopMaxTokens response to be rejected")
+	for _, tc := range []struct {
+		name string
+		resp ai.Response
+	}{
+		{"max_tokens", ai.Response{Content: ai.TextContent("partial summary"), StopReason: ai.StopMaxTokens}},
+		{"tool_call", ai.Response{Content: []ai.Block{ai.TextBlock("checking"), ai.ToolCallBlock(ai.ToolCall{ID: "1", Name: "Read", Input: `{}`})}, StopReason: ai.StopToolUse}},
+		{"tool_use_without_blocks", ai.Response{Content: ai.TextContent("checking"), StopReason: ai.StopToolUse}},
+		{"refusal", ai.Response{Content: ai.TextContent("I cannot summarize this"), StopReason: ai.StopRefusal}},
+		{"aborted", ai.Response{Content: ai.TextContent("cut short"), StopReason: ai.StopAborted}},
+		{"error_stop", ai.Response{Content: ai.TextContent("broken"), StopReason: ai.StopError}},
+		{"empty", ai.Response{Content: ai.TextContent("   "), StopReason: ai.StopEndTurn}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ValidateSummaryResponse(tc.resp, "compaction"); err == nil {
+				t.Fatalf("expected %s response to be rejected", tc.name)
+			}
+		})
 	}
-	if _, err := ValidateSummaryResponse(ai.Response{
-		Content:    []ai.Block{ai.TextBlock("checking"), ai.ToolCallBlock(ai.ToolCall{ID: "1", Name: "Read", Input: `{}`})},
-		StopReason: ai.StopToolUse,
-	}, "compaction"); err == nil {
-		t.Fatal("expected tool-calling summary response to be rejected")
-	}
-	if _, err := ValidateSummaryResponse(ai.Response{
-		Content:    ai.TextContent("   "),
-		StopReason: ai.StopEndTurn,
-	}, "compaction"); err == nil {
-		t.Fatal("expected empty summary response to be rejected")
-	}
-	got, err := ValidateSummaryResponse(ai.Response{
-		Content:    ai.TextContent("  clean summary  "),
-		StopReason: ai.StopEndTurn,
-	}, "compaction")
-	if err != nil || got != "clean summary" {
-		t.Fatalf("ValidateSummaryResponse() = (%q, %v), want (%q, nil)", got, err, "clean summary")
+	for _, reason := range []ai.StopReason{"", ai.StopEndTurn} {
+		got, err := ValidateSummaryResponse(ai.Response{
+			Content:    ai.TextContent("  clean summary  "),
+			StopReason: reason,
+		}, "compaction")
+		if err != nil || got != "clean summary" {
+			t.Fatalf("ValidateSummaryResponse(stop=%q) = (%q, %v), want (%q, nil)", reason, got, err, "clean summary")
+		}
 	}
 }
 
@@ -345,11 +347,49 @@ func TestTrackedFilesForCompactionAccumulatesAndDeduplicates(t *testing.T) {
 		t.Fatalf("modFiles = %v, want %v", modFiles, wantMod)
 	}
 
-	// WithTrackedFiles replaces any model-echoed file blocks rather than duplicating them.
+	// WithTrackedFiles replaces any model-echoed trailing file blocks rather than duplicating them.
 	echoed := "briefing\n\n<read-files>\nstale.go\n</read-files>"
 	final := WithTrackedFiles(echoed, readFiles, modFiles)
 	if strings.Count(final, "<read-files>") != 1 || strings.Contains(final, "stale.go") || !strings.Contains(final, "soon_edited.go") {
 		t.Fatalf("WithTrackedFiles produced unexpected output:\n%s", final)
+	}
+}
+
+func TestTrackedFilesPreservesInlineProseAndIgnoresVerbatimSuffixes(t *testing.T) {
+	prose := "## Current Task\nFix `<read-files>` and `</read-files>` tag parsing in compact.go.\n\n## Progress\n### Done\n- [x] Added tests"
+	// WithTrackedFiles must not eat inline prose between <read-files> and </read-files>.
+	withFiles := WithTrackedFiles(prose, []string{"internal/core/compact.go"}, []string{"internal/core/message.go"})
+	if !strings.Contains(withFiles, prose) {
+		t.Fatalf("WithTrackedFiles corrupted inline prose:\n%s", withFiles)
+	}
+
+	// Add a verbatim user request that itself quotes a <read-files> block.
+	userWithTag := "Why did this happen?\n<read-files>\nfake_from_user.go\n</read-files>"
+	fullPrior := WithRecentRequests(withFiles, []Message{UserMessage(userWithTag, nil)}, 0)
+	msgs := []Message{
+		UserMessage(FormatCompactSummary(fullPrior), nil),
+		UserMessage("next step", nil),
+	}
+
+	// PrepareCompactionText must preserve all prose (including inline tags) and
+	// strip only the trailing deterministic file blocks and recent requests.
+	text, inc := PrepareCompactionText(msgs, CompactionTextOptions{})
+	if !inc {
+		t.Fatal("expected incremental == true")
+	}
+	wantPrev := "<previous-summary>\n" + prose + "\n</previous-summary>"
+	if !strings.Contains(text, wantPrev) {
+		t.Fatalf("PrepareCompactionText corrupted <previous-summary>:\n%s\nwant substring:\n%s", text, wantPrev)
+	}
+
+	// TrackedFilesForCompaction must extract only the real trailing blocks,
+	// ignoring both inline prose mentions and quoted tags in recent requests.
+	readFiles, modFiles := TrackedFilesForCompaction(msgs, nil, nil)
+	if strings.Join(readFiles, ",") != "internal/core/compact.go" {
+		t.Fatalf("readFiles = %v, want [internal/core/compact.go]", readFiles)
+	}
+	if strings.Join(modFiles, ",") != "internal/core/message.go" {
+		t.Fatalf("modFiles = %v, want [internal/core/message.go]", modFiles)
 	}
 }
 

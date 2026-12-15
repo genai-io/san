@@ -632,7 +632,7 @@ func clipHeadTail(s string, maxBytes, headBytes int) string {
 	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
 		tailStart++
 	}
-	tail := s[tailStart:]
+	tail := strings.ToValidUTF8(s[tailStart:], "")
 	omitted := max(0, tailStart-len(head))
 	return fmt.Sprintf("%s\n...[truncated %d bytes]...\n%s", head, omitted, tail)
 }

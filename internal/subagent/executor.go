@@ -832,7 +832,7 @@ func withOriginalTask(summary, task string) string {
 	if task == "" {
 		return summary
 	}
-	return summary + "\n\nYour original task, verbatim:\n\n" + task
+	return summary + core.OriginalTaskHeader + task
 }
 
 func (r *preparedRun) taskMessage() core.Message {

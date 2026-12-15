@@ -42,6 +42,15 @@ type CompactResult struct {
 	Err           error
 }
 
+// Compaction builds the deferred core.Compaction carrying this result's
+// summary and structured compaction metadata (TokensBefore, Details).
+func (r CompactResult) Compaction() core.Compaction {
+	return r.Completion.Compaction(r.Summary, session.CompactionOptions{
+		TokensBefore: r.TokensBefore,
+		Details:      r.Details,
+	})
+}
+
 // Run preserves PreCompact's advisory context, including on a hook block or error.
 // The caller's context owns both hook execution and the model request.
 func (r CompactRequest) Run() (result CompactResult) {
@@ -78,7 +87,11 @@ func (r CompactRequest) Run() (result CompactResult) {
 		result.Err = err
 		return result
 	}
-	result.Summary, result.OriginalCount, result.TokensBefore, result.Details, result.Err = compactConversation(r.Ctx, r.Client, r.Messages, focus, r.PromptText, r.Completion.Admission())
+	var prevRead, prevMod []string
+	if prev := r.Completion.LastCompactionDetails(); prev != nil {
+		prevRead, prevMod = prev.ReadFiles, prev.ModifiedFiles
+	}
+	result.Summary, result.OriginalCount, result.TokensBefore, result.Details, result.Err = compactConversation(r.Ctx, r.Client, r.Messages, focus, r.PromptText, prevRead, prevMod, r.Completion.Admission())
 	if result.Err == nil {
 		result.Err = r.Ctx.Err()
 	}
@@ -86,17 +99,17 @@ func (r CompactRequest) Run() (result CompactResult) {
 }
 
 func CompactConversation(ctx context.Context, c *llm.Client, msgs []core.Message, focus string, admission llm.CompletionAdmission) (summary string, count int, err error) {
-	summary, count, _, _, err = compactConversation(ctx, c, msgs, focus, "", admission)
+	summary, count, _, _, err = compactConversation(ctx, c, msgs, focus, "", nil, nil, admission)
 	return summary, count, err
 }
 
-func compactConversation(ctx context.Context, c *llm.Client, msgs []core.Message, focus, prompt string, admission llm.CompletionAdmission) (summary string, count, tokensBefore int, details *session.CompactDetails, err error) {
+func compactConversation(ctx context.Context, c *llm.Client, msgs []core.Message, focus, prompt string, prevRead, prevMod []string, admission llm.CompletionAdmission) (summary string, count, tokensBefore int, details *session.CompactDetails, err error) {
 	count = len(msgs)
 	if count < core.MinMessagesToCompact {
 		return "", count, 0, nil, ErrNothingToCompact
 	}
 	tokensBefore = (&ai.Request{Messages: msgs}).EstimateTokens()
-	readFiles, modifiedFiles := core.TrackedFilesForCompaction(msgs, nil, nil)
+	readFiles, modifiedFiles := core.TrackedFilesForCompaction(msgs, prevRead, prevMod)
 	if len(readFiles) > 0 || len(modifiedFiles) > 0 {
 		details = &session.CompactDetails{
 			ReadFiles:     readFiles,
@@ -128,10 +141,7 @@ func RecordManualCompaction(opened *session.Session, result CompactResult) (core
 	summary := core.UserMessage(core.FormatCompactSummary(result.Summary), nil)
 	summary.ID = core.NewMessageID()
 	info := core.Compacted{Summary: result.Summary, OriginalCount: result.OriginalCount, SummaryMessageID: summary.ID, Trigger: "manual"}
-	return summary, info, result.Completion.Compaction(result.Summary, session.CompactionOptions{
-		TokensBefore: result.TokensBefore,
-		Details:      result.Details,
-	}).Finish(context.Background(), summary)
+	return summary, info, result.Compaction().Finish(context.Background(), summary)
 }
 
 // PostCompact refreshes context in native order. refreshMemory updates the
@@ -144,7 +154,12 @@ func PostCompact(info core.Compacted, hooks hook.Handler, reminders *reminder.Qu
 	if hooks != nil {
 		hooks.ExecuteAsync(hook.PostCompact, hook.HookInput{Trigger: trigger})
 	}
-	refreshMemory()
+	if refreshMemory != nil {
+		refreshMemory()
+	}
+	if reminders == nil {
+		return 0
+	}
 	reminders.ResetConversation()
 	if len(info.Reminders) != 0 {
 		msg := core.UserMessage("", nil)

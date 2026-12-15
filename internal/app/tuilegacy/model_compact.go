@@ -247,7 +247,7 @@ func (m *model) HandleCompactResult(msg chat.CompactResultMsg) tea.Cmd {
 	// OnCompacted from the agent's authoritative message count, so the box and
 	// the boundary line never disagree. The spinner stays until the agent's
 	// CompactEvent arrives.
-	accepted, err := m.features.Agent.Compact(msg.Completion.Compaction(msg.Summary))
+	accepted, err := m.features.Agent.Compact(msg.Compaction())
 	if err != nil {
 		discardCompaction(msg.Completion)
 		m.conv.Compact.Complete(fmt.Sprintf("Compaction could not be queued: %v", err), true)

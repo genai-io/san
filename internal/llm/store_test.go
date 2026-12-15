@@ -345,4 +345,16 @@ func TestStore_CachedModelLimitsForProvider(t *testing.T) {
 	if in, out := store.CachedModelLimitsForProvider(OpenAI, AuthMethod("none"), "gpt-5.5"); in != 0 || out != 0 {
 		t.Fatalf("CachedModelLimitsForProvider(none) = (%d, %d), want (0, 0)", in, out)
 	}
+
+	// EffectiveMaxOutput mirrors EffectiveContextWindow: falls back across
+	// cached providers when auth is blank, and honors SetContextLimit overrides.
+	if got := store.EffectiveMaxOutput(OpenAI, "", "gpt-5.5"); got != 16_384 {
+		t.Fatalf("EffectiveMaxOutput(blank auth) = %d, want 16384", got)
+	}
+	if err := store.SetContextLimit("gpt-5.5", 400_000, 32_000); err != nil {
+		t.Fatalf("SetContextLimit error = %v", err)
+	}
+	if got := store.EffectiveMaxOutput(OpenAI, AuthAPIKey, "gpt-5.5"); got != 32_000 {
+		t.Fatalf("EffectiveMaxOutput(override) = %d, want 32000", got)
+	}
 }

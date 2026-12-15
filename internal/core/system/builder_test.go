@@ -268,6 +268,7 @@ func TestCompactPrompt(t *testing.T) {
 		"Latest user decisions, scoped approvals, accepted known issues",
 		"Mark superseded constraints or blockers",
 		"<current-turn-prefix>",
+		"Reference file paths and symbol names instead of pasting full code blocks",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("compaction prompt missing %q", want)
@@ -280,6 +281,7 @@ func TestCompactPrompt(t *testing.T) {
 		"<previous-summary>",
 		"<conversation>",
 		"Move completed items from `In Progress` to `Done`",
+		"Consolidate older completed items in `Done` into concise one-liners",
 		"## Key Decisions",
 	} {
 		if !strings.Contains(update, want) {

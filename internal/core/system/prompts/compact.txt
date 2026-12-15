@@ -8,7 +8,7 @@ The input wraps the conversation in `<conversation>...</conversation>` (and opti
 - `[Tool Call: <name>] <arguments>` — tool invocations by the assistant (arguments may be truncated)
 - `[Tool Result: <name>]` — execution output (may be truncated)
 
-Write a briefing with these sections (omit empty ones):
+Write a briefing with these sections (omit any section with nothing to report — do not write "None" placeholders):
 
 ## Current Task
 What the user wants done right now. Be specific: include file paths, function names, error messages.
@@ -35,6 +35,7 @@ Remaining work, unresolved questions, or blockers. Order by priority.
 Rules:
 - Write for the assistant, not the user. This is an internal briefing.
 - Preserve file paths, line numbers, error messages, and code identifiers exactly.
+- Reference file paths and symbol names instead of pasting full code blocks that already exist on disk.
 - Omit greetings, acknowledgments, and reasoning that led to already-completed work.
 - If `<current-turn-prefix>` is present, summarize only what explicitly happened there; do not infer or recreate later preserved messages.
 - Be concise but never drop information the assistant would need to continue.

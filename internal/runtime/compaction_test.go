@@ -324,3 +324,70 @@ func TestManualCompactionIncrementalAndPersistsTrackedFiles(t *testing.T) {
 		t.Fatalf("round 2 LastCompactionDetails = %+v", prev)
 	}
 }
+
+func TestManualCompactionActivePathPersistsDetailsAndInheritsLegacyDetails(t *testing.T) {
+	fixture := mainSessionFixture(t)
+	opened := fixture.Session
+
+	// Seed a legacy compaction whose summary text has no <read-files> tag, only
+	// persisted CompactDetails on the context.compact event.
+	legacySummary := core.UserMessage(core.FormatCompactSummary("legacy briefing"), nil)
+	legacySummary.ID = core.NewMessageID()
+	seedComp := opened.Completion(session.PurposeCompaction)
+	seedDriver := aitest.New(aitest.Says("seed"))
+	seedClient := llm.NewClient(headlessProvider{seedDriver}, "fake", 0)
+	if _, err := seedClient.CompleteUncached(t.Context(), "s", []core.Message{core.UserMessage("hi", nil)}, nil, 0, seedComp.Admission()); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedComp.Compaction("legacy briefing", session.CompactionOptions{
+		Details: &session.CompactDetails{ReadFiles: []string{"legacy_read.go"}, ModifiedFiles: []string{"legacy_mod.go"}},
+	}).Finish(t.Context(), legacySummary); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs := []core.Message{
+		legacySummary,
+		core.UserMessage("read new.go", nil),
+		core.AssistantMessage("reading", "", []core.ToolCall{{ID: "t1", Name: "Read", Input: `{"file_path":"new.go"}`}}),
+	}
+	driver := aitest.New(aitest.Says("updated briefing"))
+	client := llm.NewClient(headlessProvider{driver}, "fake", 0)
+	res := (CompactRequest{
+		Ctx:        t.Context(),
+		Client:     client,
+		Messages:   msgs,
+		Completion: opened.Completion(session.PurposeCompaction),
+		Trigger:    "manual",
+	}).Run()
+	if res.Err != nil {
+		t.Fatalf("compact failed: %v", res.Err)
+	}
+	// Active-agent callers commit via res.Compaction() rather than RecordManualCompaction.
+	sumMsg := core.UserMessage(core.FormatCompactSummary(res.Summary), nil)
+	sumMsg.ID = core.NewMessageID()
+	if err := res.Compaction().Finish(t.Context(), sumMsg); err != nil {
+		t.Fatalf("res.Compaction().Finish: %v", err)
+	}
+
+	snap := opened.Snapshot()
+	prev := snap.LastCompactionDetails()
+	if prev == nil || !reflect.DeepEqual(prev.ReadFiles, []string{"legacy_read.go", "new.go"}) || !reflect.DeepEqual(prev.ModifiedFiles, []string{"legacy_mod.go"}) {
+		t.Fatalf("LastCompactionDetails = %+v, want legacy + new tracked files", prev)
+	}
+	// Verify TokensBefore was persisted on the context.compact event as well.
+	events := snap.Events()
+	var lastCompact *session.ContextCompactPayload
+	for _, ev := range events {
+		if ev.Type == session.EventContextCompact {
+			if p, ok := ev.Payload.(*session.ContextCompactPayload); ok {
+				lastCompact = p
+			}
+		}
+	}
+	if lastCompact == nil || lastCompact.TokensBefore <= 0 {
+		t.Fatalf("expected TokensBefore > 0 on context.compact, got %+v", lastCompact)
+	}
+
+	// PostCompact must tolerate a nil refreshMemory callback (used by tui host).
+	PostCompact(core.Compacted{Trigger: "manual"}, nil, reminder.NewQueue(), nil, nil)
+}
