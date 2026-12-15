@@ -218,6 +218,29 @@ func (h *Host) openSettingsPanel() {
 							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
 						}
 					}),
+			},
+		},
+		{
+			title: "General",
+			items: []settingItemSpec{
+				boolSetting("allow_bypass", "Allow YOLO mode", "Permit cycling into unrestricted bypass-permissions mode (Shift+Tab).",
+					func() bool { return h.settings == nil || h.settings.AllowBypass() },
+					func() {
+						if h.settings != nil {
+							next := !h.settings.AllowBypass()
+							_ = setting.SaveAllowBypass(next)
+							_ = h.settings.Reload(h.cwd)
+							if !next && h.mode == setting.ModeBypassPermissions {
+								h.mode = setting.ModeNormal
+								if h.sessionPerms != nil {
+									h.sessionPerms.SetMode(h.mode)
+									h.sessionPerms.ResetPosture()
+								}
+								_ = setting.UpdateLastOperationMode(h.mode)
+								h.refreshStatus()
+							}
+						}
+					}),
 				valSetting("tui_mode", "Screen mode", "Switch live between Fullscreen (alternate screen) and Inline.",
 					func() string {
 						if h.engine.Mode() == tui.ModeInline {
@@ -226,27 +249,6 @@ func (h *Host) openSettingsPanel() {
 						return "fullscreen"
 					},
 					func(int) { h.ToggleTUIMode() }),
-			},
-		},
-		{
-			title: "Permissions",
-			items: []settingItemSpec{
-				valSetting("op_mode", "Operation mode", "Cycle default, auto-accept, autopilot, or bypass (YOLO).",
-					func() string { return h.mode.PersistenceName() },
-					func(int) { h.CycleOperationMode() }),
-				boolSetting("allow_bypass", "Allow YOLO mode", "Permit cycling into unrestricted bypass-permissions mode.",
-					func() bool { return h.settings != nil && h.settings.AllowBypass() },
-					func() {
-						if h.settings != nil {
-							_ = setting.SaveAllowBypass(!h.settings.AllowBypass())
-							_ = h.settings.Reload(h.cwd)
-						}
-					}),
-			},
-		},
-		{
-			title: "General",
-			items: []settingItemSpec{
 				boolSetting("auto_update", "Auto update", "Install new San releases in the background for next launch.",
 					func() bool { return h.settings == nil || h.settings.AutoUpdate() },
 					func() {
