@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -229,8 +230,35 @@ func (m *promptMeasure) prompt(msgs []Message, estimate int) int {
 	return tokens + (&ai.Request{Messages: msgs[anchor:]}).EstimateTokens()
 }
 
-// CompactMaxTokens is the max output tokens for compaction LLM calls.
-const CompactMaxTokens = 4096
+// CompactMaxTokens is the max output tokens for compaction and branch summary
+// LLM calls. Zero defers to the client's model output cap so reasoning models
+// do not truncate summaries against a small fixed limit.
+const CompactMaxTokens = 0
+
+// ValidateSummaryResponse rejects truncated, refused, aborted, tool-calling,
+// or empty summary responses so an incomplete briefing never becomes a durable
+// checkpoint.
+func ValidateSummaryResponse(resp ai.Response, label string) (string, error) {
+	switch resp.StopReason {
+	case "", ai.StopEndTurn:
+	case ai.StopMaxTokens:
+		return "", fmt.Errorf("%s failed: generation hit the token cap and the summary is incomplete", label)
+	case ai.StopToolUse:
+		return "", fmt.Errorf("%s failed: model attempted to call a tool instead of summarizing", label)
+	case ai.StopRefusal:
+		return "", fmt.Errorf("%s failed: model refused to summarize", label)
+	default:
+		return "", fmt.Errorf("%s failed: unexpected stop reason %q", label, resp.StopReason)
+	}
+	if len(resp.ToolCalls()) > 0 {
+		return "", fmt.Errorf("%s failed: model attempted to call a tool instead of summarizing", label)
+	}
+	summary := strings.TrimSpace(resp.Content.Text())
+	if summary == "" {
+		return "", fmt.Errorf("%s produced empty summary", label)
+	}
+	return summary, nil
+}
 
 // KeepRecentTokens is the default token budget of recent turns kept verbatim
 // during automatic compaction.
@@ -359,9 +387,143 @@ func WithRecentRequests(summary string, msgs []Message, budget int) string {
 	return summary + recentRequestsHeader + strings.Join(kept, recentRequestsSep)
 }
 
+// OriginalTaskHeader separates a subagent compaction briefing from the verbatim
+// original task appended after it.
+const OriginalTaskHeader = "\n\nYour original task, verbatim:\n\n"
+
 const (
 	recentRequestsHeader = "\n\n## Recent User Messages (verbatim)\n\n"
 	recentRequestsSep    = "\n\n---\n\n"
+	readFilesOpen        = "<read-files>"
+	readFilesClose       = "</read-files>"
+	modifiedFilesOpen    = "<modified-files>"
+	modifiedFilesClose   = "</modified-files>"
 )
+
+// FormatTrackedFiles formats deterministic file-operation tags for summaries.
+func FormatTrackedFiles(readFiles, modifiedFiles []string) string {
+	var b strings.Builder
+	if len(readFiles) > 0 {
+		b.WriteString("\n\n" + readFilesOpen + "\n")
+		b.WriteString(strings.Join(readFiles, "\n"))
+		b.WriteString("\n" + readFilesClose)
+	}
+	if len(modifiedFiles) > 0 {
+		b.WriteString("\n\n" + modifiedFilesOpen + "\n")
+		b.WriteString(strings.Join(modifiedFiles, "\n"))
+		b.WriteString("\n" + modifiedFilesClose)
+	}
+	return b.String()
+}
+
+// WithTrackedFiles attaches deterministic <read-files> and <modified-files>
+// sections to summary after stripping any model-echoed trailing duplicates.
+func WithTrackedFiles(summary string, readFiles, modifiedFiles []string) string {
+	clean, _, _ := peelTrackedFileBlocks(summary)
+	return clean + FormatTrackedFiles(readFiles, modifiedFiles)
+}
+
+// ExtractTrackedFiles reads trailing <read-files> and <modified-files> blocks
+// from a prior compaction or branch summary, ignoring verbatim suffixes and
+// inline prose mentions.
+func ExtractTrackedFiles(summary string) (readFiles, modifiedFiles []string) {
+	_, readFiles, modifiedFiles = peelTrackedFileBlocks(stripSummarySuffixes(summary))
+	return readFiles, modifiedFiles
+}
+
+// TrackedFilesForCompaction merges prior compaction file lists (from both
+// persisted CompactDetails and any leading compaction summary message) with
+// file tool calls observed in msgs.
+func TrackedFilesForCompaction(msgs []Message, prevRead, prevModified []string) (readFiles, modifiedFiles []string) {
+	if len(msgs) > 0 && msgs[0].Role == ai.RoleUser && len(msgs[0].ToolResults()) == 0 {
+		text := strings.TrimSpace(compactionUserText(msgs[0]))
+		if IsCompactSummary(text) {
+			r, m := ExtractTrackedFiles(text)
+			prevRead = append(slices.Clone(prevRead), r...)
+			prevModified = append(slices.Clone(prevModified), m...)
+		}
+	}
+	return TrackedFiles(msgs, prevRead, prevModified)
+}
+
+func stripSummarySuffixes(s string) string {
+	if head, _, ok := strings.Cut(s, recentRequestsHeader); ok {
+		s = head
+	}
+	if head, _, ok := strings.Cut(s, OriginalTaskHeader); ok {
+		s = head
+	}
+	return s
+}
+
+func stripPriorSummaryTails(s string) string {
+	clean, _, _ := peelTrackedFileBlocks(stripSummarySuffixes(s))
+	return clean
+}
+
+// peelTrackedFileBlocks peels trailing line-delimited <read-files> and
+// <modified-files> blocks from the end of s, leaving inline prose mentions
+// untouched.
+func peelTrackedFileBlocks(s string) (body string, readFiles, modifiedFiles []string) {
+	var readChunks, modChunks [][]string
+	cur := strings.TrimSpace(s)
+	for {
+		if head, lines, ok := peelTrailingTagBlock(cur, modifiedFilesOpen, modifiedFilesClose); ok {
+			modChunks = append(modChunks, lines)
+			cur = head
+			continue
+		}
+		if head, lines, ok := peelTrailingTagBlock(cur, readFilesOpen, readFilesClose); ok {
+			readChunks = append(readChunks, lines)
+			cur = head
+			continue
+		}
+		break
+	}
+	for i := len(readChunks) - 1; i >= 0; i-- {
+		readFiles = append(readFiles, readChunks[i]...)
+	}
+	for i := len(modChunks) - 1; i >= 0; i-- {
+		modifiedFiles = append(modifiedFiles, modChunks[i]...)
+	}
+	return strings.TrimSpace(cur), readFiles, modifiedFiles
+}
+
+func peelTrailingTagBlock(s, openTag, closeTag string) (head string, lines []string, ok bool) {
+	trimmed := strings.TrimRight(s, " \t\r\n")
+	if !strings.HasSuffix(trimmed, closeTag) {
+		return s, nil, false
+	}
+	closeIdx := len(trimmed) - len(closeTag)
+	if closeIdx > 0 && trimmed[closeIdx-1] != '\n' {
+		return s, nil, false
+	}
+	prefix := trimmed[:closeIdx]
+	search := prefix
+	openIdx := -1
+	bodyStart := -1
+	for {
+		idx := strings.LastIndex(search, openTag)
+		if idx < 0 {
+			return s, nil, false
+		}
+		if idx == 0 || search[idx-1] == '\n' {
+			after := idx + len(openTag)
+			rest := prefix[after:]
+			if nl := strings.IndexByte(rest, '\n'); nl >= 0 && strings.Trim(rest[:nl], " \t\r") == "" {
+				openIdx = idx
+				bodyStart = after + nl + 1
+				break
+			}
+		}
+		search = search[:idx]
+	}
+	for line := range strings.SplitSeq(prefix[bodyStart:], "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.TrimRight(prefix[:openIdx], " \t\r\n"), lines, true
+}
 
 // --- context keys ---

@@ -792,16 +792,35 @@ func fileReadToolGuidance(schemas []core.ToolSchema, mode PermissionMode) string
 func subagentCompactFunc(client *llm.Client, task string, owner *session.Session, policy func() core.CompactionPolicy, reminders ...string) func(context.Context, []core.Message) (core.Compaction, error) {
 	return func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := owner.Completion(session.PurposeCompaction)
-		result := scope.Compaction("")
-		text := core.BuildCompactionText(msgs)
-		resp, err := client.CompleteUncached(ctx, system.ResolveCompactPrompt(policy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
+		var prevRead, prevMod []string
+		if owner != nil {
+			snap := owner.Snapshot()
+			if prev := snap.LastCompactionDetails(); prev != nil {
+				prevRead, prevMod = prev.ReadFiles, prev.ModifiedFiles
+			}
+		}
+		readFiles, modifiedFiles := core.TrackedFilesForCompaction(msgs, prevRead, prevMod)
+		var details *session.CompactDetails
+		if len(readFiles) > 0 || len(modifiedFiles) > 0 {
+			details = &session.CompactDetails{
+				ReadFiles:     readFiles,
+				ModifiedFiles: modifiedFiles,
+			}
+		}
+		result := scope.Compaction("", session.CompactionOptions{
+			TokensBefore: (&ai.Request{Messages: msgs}).EstimateTokens(),
+			Details:      details,
+		})
+		text, incremental := core.PrepareCompactionText(msgs, core.CompactionTextOptions{})
+		resp, err := client.CompleteUncached(ctx, system.ResolveCompactPrompt(policy, incremental), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
 		}
-		summary := strings.TrimSpace(resp.Content.Text())
-		if summary == "" {
-			return result, fmt.Errorf("compaction produced empty summary")
+		summary, err := core.ValidateSummaryResponse(resp, "compaction")
+		if err != nil {
+			return result, err
 		}
+		summary = core.WithTrackedFiles(summary, readFiles, modifiedFiles)
 		result.Summary = withOriginalTask(summary, task)
 		result.Reminders = reminders
 		return result, nil
@@ -813,7 +832,7 @@ func withOriginalTask(summary, task string) string {
 	if task == "" {
 		return summary
 	}
-	return summary + "\n\nYour original task, verbatim:\n\n" + task
+	return summary + core.OriginalTaskHeader + task
 }
 
 func (r *preparedRun) taskMessage() core.Message {

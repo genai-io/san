@@ -215,6 +215,24 @@ func (p *Projection) Tools() []ai.Schema {
 	return out
 }
 
+// LastCompactionDetails returns a copy of the most recent compaction's
+// structured details on the active branch, or nil when none exist.
+func (p *Projection) LastCompactionDetails() *CompactDetails {
+	for i := len(p.data.BranchSeqs) - 1; i >= 0; i-- {
+		ev := p.event(p.data.BranchSeqs[i])
+		if ev == nil || ev.Type != EventContextCompact {
+			continue
+		}
+		switch payload := ev.Payload.(type) {
+		case *ContextCompactPayload:
+			return cloneCompactDetails(payload.Details)
+		case ContextCompactPayload:
+			return cloneCompactDetails(payload.Details)
+		}
+	}
+	return nil
+}
+
 // CompactionThrough returns the event seq cut that drops summarized and keeps
 // kept when committed via ContextCompactPayload. Prior compaction summaries in
 // summarized are superseded regardless of seq. Returns (0, false) when no

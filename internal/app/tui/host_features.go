@@ -42,8 +42,9 @@ func (h *Host) buildLLMClient() *llm.Client {
 	}
 	var maxTokens int
 	if h.store != nil {
-		_, maxOut := h.store.CachedModelLimitsForProvider(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
-		maxTokens = llm.OutputCap(maxOut)
+		if maxOut := h.store.EffectiveMaxOutput(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID); maxOut > 0 {
+			maxTokens = llm.OutputCap(maxOut)
+		}
 	}
 	return llm.NewClient(h.provider, h.currentModel.ModelID, maxTokens)
 }
@@ -192,7 +193,7 @@ func (h *Host) handleCompactCommand(args string) {
 				return
 			}
 			if h.runtime != nil && h.runtime.Active() && res.Completion != nil {
-				if accepted, err := h.runtime.Compact(res.Completion.Compaction(res.Summary)); err != nil {
+				if accepted, err := h.runtime.Compact(res.Compaction()); err != nil {
 					_ = res.Completion.Close()
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
 					return

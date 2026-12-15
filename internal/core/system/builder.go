@@ -78,15 +78,24 @@ func Build(scope core.Scope, opts ...Option) core.System {
 	return sys
 }
 
-// CompactPrompt returns the built-in prompt for a one-shot compaction call.
+// CompactPrompt returns the built-in prompt for a first-time compaction call.
 func CompactPrompt() string { return cachedCompact }
 
-// ResolveCompactPrompt uses the selected prompt or falls back to CompactPrompt.
-func ResolveCompactPrompt(policy func() core.CompactionPolicy) string {
+// CompactUpdatePrompt returns the built-in prompt for updating a prior briefing
+// with new conversation turns.
+func CompactUpdatePrompt() string { return cachedCompactUpdate }
+
+// ResolveCompactPrompt uses a custom configured prompt when set, otherwise
+// selects the incremental update prompt when a prior summary is being updated
+// or the initial compaction prompt.
+func ResolveCompactPrompt(policy func() core.CompactionPolicy, incremental bool) string {
 	if policy != nil {
 		if text := policy().PromptText(); text != "" {
 			return text
 		}
+	}
+	if incremental {
+		return CompactUpdatePrompt()
 	}
 	return CompactPrompt()
 }

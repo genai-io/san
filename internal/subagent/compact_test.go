@@ -105,3 +105,51 @@ func TestSubagentCompactionKeepsTaskVerbatim(t *testing.T) {
 		msgs = []core.Message{core.UserMessage(core.FormatCompactSummary(summary), nil), core.UserMessage("more", nil)}
 	}
 }
+
+func TestSubagentCompactionIncrementalAndRejectsTruncation(t *testing.T) {
+	const task = "Inspect auth.go and update tests."
+	driver := aitest.New(
+		aitest.Says("round 1 briefing"),
+		aitest.Says("round 2 briefing"),
+		aitest.Replies(ai.Response{Content: ai.TextContent("cut off"), StopReason: ai.StopMaxTokens}),
+	)
+	compact := subagentCompactFunc(llm.NewClient(summaryProvider{driver}, "m", 0), task, nil, nil)
+
+	msgs1 := []core.Message{
+		core.UserMessage(task, nil),
+		core.AssistantMessage("reading", "", []core.ToolCall{{ID: "1", Name: "Read", Input: `{"file_path":"auth.go"}`}}),
+	}
+	res1, err := compact(t.Context(), msgs1)
+	if err != nil {
+		t.Fatalf("round 1: %v", err)
+	}
+	if driver.Last().System != system.CompactPrompt() {
+		t.Fatalf("round 1 prompt = %q, want CompactPrompt", driver.Last().System)
+	}
+	if !strings.Contains(res1.Summary, "<read-files>\nauth.go\n</read-files>") {
+		t.Fatalf("round 1 summary missing tracked file:\n%s", res1.Summary)
+	}
+
+	msgs2 := []core.Message{
+		core.UserMessage(core.FormatCompactSummary(res1.Summary), nil),
+		core.AssistantMessage("editing", "", []core.ToolCall{{ID: "2", Name: "Edit", Input: `{"file_path":"auth.go"}`}}),
+	}
+	res2, err := compact(t.Context(), msgs2)
+	if err != nil {
+		t.Fatalf("round 2: %v", err)
+	}
+	if driver.Last().System != system.CompactUpdatePrompt() {
+		t.Fatalf("round 2 prompt = %q, want CompactUpdatePrompt", driver.Last().System)
+	}
+	if !strings.Contains(driver.Last().Messages[0].Text(), "<previous-summary>\nround 1 briefing\n</previous-summary>") {
+		t.Fatalf("round 2 request missing <previous-summary>:\n%s", driver.Last().Messages[0].Text())
+	}
+	if !strings.Contains(res2.Summary, "<modified-files>\nauth.go\n</modified-files>") || strings.Contains(res2.Summary, "<read-files>") {
+		t.Fatalf("round 2 summary should move auth.go to modified-files:\n%s", res2.Summary)
+	}
+
+	// Truncated response must fail rather than commit an incomplete summary.
+	if _, err := compact(t.Context(), msgs2); err == nil {
+		t.Fatal("expected StopMaxTokens compaction response to fail")
+	}
+}

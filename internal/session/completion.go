@@ -145,6 +145,16 @@ func (c *Completion) OwnedBy(owner *Session) bool {
 	return c != nil && c.session == owner
 }
 
+// LastCompactionDetails returns a copy of the owning session's most recent
+// compaction details on its active branch, or nil when unavailable.
+func (c *Completion) LastCompactionDetails() *CompactDetails {
+	if c == nil || c.session == nil {
+		return nil
+	}
+	snap := c.session.Snapshot()
+	return snap.LastCompactionDetails()
+}
+
 // AcceptMessage atomically finishes the utility call and owns its queued input.
 func (c *Completion) AcceptMessage(ctx context.Context, message core.Message) error {
 	return c.Finish(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{message}, Accepted: true}})
