@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1044,97 +1045,128 @@ func (h *Host) openSearchPanel() {
 
 // ── /resume & /tasks ────────────────────────────────────────────────────────
 
+var sessionPickerImageRefRe = regexp.MustCompile(`\[Image #(\d+): (?:[^\]]*\]|[^\]]*$)`)
+
+func cleanSessionSnippet(raw string) string {
+	s := sessionPickerImageRefRe.ReplaceAllString(raw, "[Image #$1]")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if first, _, ok := strings.Cut(strings.TrimSpace(s), "\n"); ok {
+		s = first
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func shortenHomePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p == home {
+			return "~"
+		}
+		if strings.HasPrefix(p, home+string(os.PathSeparator)) {
+			return "~" + p[len(home):]
+		}
+	}
+	return p
+}
+
 func (h *Host) openSessionPicker() {
 	if h.sessions == nil {
 		h.addNotice(chat.NoticeWarning, "Session store unavailable.")
 		return
 	}
-	loadRows := func() ([]overlay.ListRow, error) {
-		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 40})
+	currentID := ""
+	if h.session != nil {
+		currentID = h.session.ID()
+	}
+	loadItems := func() ([]overlay.SessionItem, error) {
+		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 80, WithMessages: true})
 		if err != nil {
 			return nil, err
 		}
-		rows := make([]overlay.ListRow, 0, len(page.Items))
+		items := make([]overlay.SessionItem, 0, len(page.Items))
 		for _, it := range page.Items {
 			if it.Err != nil || it.Trashed != nil {
 				continue
 			}
 			s := it.Overview
-			title := s.Title
-			if title == "" {
-				title = it.DisplayTitle()
+			// Hide internal subagent child sessions from the top-level /resume list.
+			if s.Parent != "" {
+				continue
+			}
+			named := strings.TrimSpace(it.Attrs.Title) != ""
+			title := cleanSessionSnippet(it.DisplayTitle())
+			preview := cleanSessionSnippet(s.LastPrompt)
+			if (title == "" || title == session.UntitledTitle) && preview != "" {
+				title = preview
+				preview = ""
 			}
 			if title == "" {
-				title = s.LastPrompt
+				title = session.UntitledTitle
 			}
-			if title == "" {
-				title = s.SessionID
+			if preview == title {
+				preview = ""
 			}
-			meta := fmt.Sprintf("%s · %d msgs", time.UnixMilli(s.LastActive).Format("01-02 15:04"), s.Messages)
-			if s.Model != "" {
-				meta = s.Model + " · " + meta
-			}
-			rows = append(rows, overlay.ListRow{
-				ID:          s.SessionID,
-				Name:        title,
-				Meta:        meta,
-				Description: fmt.Sprintf("Session %s · %s", s.SessionID, s.InitialCWD),
+			items = append(items, overlay.SessionItem{
+				ID:         s.SessionID,
+				Title:      title,
+				Named:      named,
+				Preview:    preview,
+				Model:      s.Model,
+				Messages:   s.Messages,
+				Branches:   s.Branches,
+				LastActive: time.UnixMilli(s.LastActive),
+				Current:    currentID != "" && s.SessionID == currentID,
+				Forked:     s.ForkedFrom != "",
+				Workspace:  shortenHomePath(s.InitialCWD),
 			})
 		}
-		return rows, nil
+		return items, nil
 	}
-	rows, err := loadRows()
+	items, err := loadItems()
 	if err != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to list sessions: %v", err))
 		return
 	}
-	if len(rows) == 0 {
+	if len(items) == 0 {
 		h.addNotice(chat.NoticeInfo, "No saved sessions in this workspace.")
 		return
 	}
-	var picker *overlay.ListPanel
-	picker = overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:          "↺",
-		Title:          "Sessions",
-		Tagline:        "resume or fork a conversation",
-		Searchable:     true,
-		SearchHint:     "Type to filter sessions...",
-		EmptyMessage:   "No saved sessions match the filter",
-		Hints:          "↑/↓ navigate · Enter resume · Ctrl+F fork · Ctrl+D delete · Esc close",
-		Shortcuts:      map[rune]string{'f': "fork", 'd': "delete"},
-		ConfirmActions: map[string]string{"delete": "delete"},
-		OnAction: func(row overlay.ListRow, action string) {
-			switch action {
-			case "delete":
-				if err := h.sessions.Delete(context.Background(), row.ID); err != nil {
-					picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
-					return
-				}
-				nextRows, err := loadRows()
-				if err != nil || len(nextRows) == 0 {
-					h.dismissOverlay()
-					return
-				}
-				picker.Reload(nextRows)
-				picker.SetStatus("Deleted session "+row.ID, false)
-			case "fork":
-				forked, err := h.sessions.Fork(context.Background(), row.ID, session.ForkOptions{})
-				if err != nil {
-					picker.SetStatus(fmt.Sprintf("Fork failed: %v", err), true)
-					return
-				}
-				h.dismissOverlay()
-				_ = h.resumeSessionByID(context.Background(), forked.ID())
-			default:
-				h.dismissOverlay()
-				if err := h.resumeSessionByID(context.Background(), row.ID); err != nil {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
-				}
+	var picker *overlay.SessionPicker
+	picker = overlay.NewSessionPicker(items, overlay.SessionPickerOptions{
+		Workspace: shortenHomePath(h.cwd),
+		OnResume: func(item overlay.SessionItem) {
+			h.dismissOverlay()
+			if err := h.resumeSessionByID(context.Background(), item.ID); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
 			}
+		},
+		OnFork: func(item overlay.SessionItem) {
+			forked, err := h.sessions.Fork(context.Background(), item.ID, session.ForkOptions{})
+			if err != nil {
+				picker.SetStatus(fmt.Sprintf("Fork failed: %v", err), true)
+				return
+			}
+			h.dismissOverlay()
+			_ = h.resumeSessionByID(context.Background(), forked.ID())
+		},
+		OnDelete: func(item overlay.SessionItem) {
+			if err := h.sessions.Delete(context.Background(), item.ID); err != nil {
+				picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
+				return
+			}
+			nextItems, err := loadItems()
+			if err != nil || len(nextItems) == 0 {
+				h.dismissOverlay()
+				return
+			}
+			picker.Reload(nextItems)
+			picker.SetStatus("Deleted "+item.Title, false)
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showWideCard(picker)
+	h.showLargeCard(picker)
 }
 
 func (h *Host) openTaskViewer() {
