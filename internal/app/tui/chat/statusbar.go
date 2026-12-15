@@ -76,13 +76,13 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		left := modeLabel
 		switch {
 		case snap.ModeHint && modeLabel == "":
-			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+			left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 		case snap.ModeHint:
 			left += modeHint
 		}
 		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
 			if left == "" {
-				left = "  " + groupLabel
+				left = groupLabel
 			} else {
 				left += th.Fg(th.Dim, "  ") + groupLabel
 			}
@@ -246,9 +246,9 @@ func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint stri
 	hint = th.Fg(th.Muted, " (shift+tab to cycle)")
 	switch snap.OperationMode {
 	case setting.ModeAutoAccept:
-		return "  " + th.Fg(th.Success, "⏵⏵ accept edits"), hint
+		return th.Fg(th.Success, "⏵⏵ accept edits"), hint
 	case setting.ModeAutoPilot:
-		lbl := "  " + th.Fg(th.Warning, "⏵⏵ autopilot")
+		lbl := th.Fg(th.Warning, "⏵⏵ autopilot")
 		var details []string
 		if snap.AutopilotThinking {
 			details = append(details, th.Fg(th.Focus, "thinking…"))
@@ -264,7 +264,7 @@ func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint stri
 		}
 		return lbl, hint
 	case setting.ModeBypassPermissions:
-		return "  " + th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
+		return th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
 	default:
 		return "", ""
 	}
