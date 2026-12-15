@@ -133,6 +133,9 @@ func TestTaskCompletionMessageInlinesSmallResult(t *testing.T) {
 	if strings.Contains(msg.Content, "[truncated]") {
 		t.Fatalf("small result must not be truncated, got %q", msg.Content)
 	}
+	if strings.Contains(msg.Content, "output-file=") {
+		t.Fatalf("inlined small result should omit redundant output-file attribute, got %q", msg.Content)
+	}
 }
 
 // A result above the cap is not partially dumped: the body points at the output
