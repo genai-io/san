@@ -7,20 +7,6 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// wrapStyled wraps plain text to width and applies style to every line so
-// wrapped continuation lines preserve foreground, bold, and italic attributes.
-func wrapStyled(text string, width int, style func(string) string) []string {
-	lines := ansi.Wrap(text, max(1, width))
-	if style == nil {
-		return lines
-	}
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		out[i] = style(line)
-	}
-	return out
-}
-
 // clipInputTail keeps the rightmost maxCols visible when typing exceeds the
 // input box width, prefixing "…" when clipped.
 func clipInputTail(s string, maxCols int) string {

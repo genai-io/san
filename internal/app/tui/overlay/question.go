@@ -307,8 +307,7 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		th := ctx.ThemeOrDefault()
 		const gutterX = 2
-		// Keep a comfortable reading measure on ultrawide monitors while staying full-width on compact terminals.
-		contentW := min(max(1, cols-gutterX*2), 96)
+		contentW := max(1, cols-gutterX*2)
 
 		var out []string
 		out = append(out, "") // clean top breathing row below the dock's top separator
