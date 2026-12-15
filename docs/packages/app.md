@@ -246,8 +246,10 @@ recap requires both the away time and the configured number of completed user
 turns (defaults: five minutes and three turns). The same turn threshold applies
 before and after the first recap. The session records the turn count and the last
 displayed recap, so resuming does not recap the same work. If no recap is due at
-blur, no timer starts; turn end still checks for new work completed while away.
-`/recap` bypasses the automatic thresholds. See `internal/app/tui/recap_test.go`.
+blur, no timer starts; turn end still checks for new work completed while away
+and schedules the write-ahead for the rest of the cache window.
+`/recap` bypasses the automatic thresholds. See `internal/app/tui/host_recap.go`
+and `internal/app/tuilegacy/recap.go`.
 
 ## Internals
 

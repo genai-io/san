@@ -505,6 +505,7 @@ func (h *Host) forkCurrentSession() {
 		h.stopPumps()
 		_ = h.runtime.Stop(context.Background())
 	}
+	h.resetRecap()
 	_ = h.session.Close()
 	h.releaseGroupOnSwitch()
 	h.retireFlowMain()

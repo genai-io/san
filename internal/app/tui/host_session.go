@@ -92,6 +92,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 		h.stopPumps()
 		_ = h.runtime.Stop(ctx)
 	}
+	h.resetRecap()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -142,6 +143,7 @@ func (h *Host) resetConversation() {
 		h.stopPumps()
 		_ = h.runtime.Stop(context.Background())
 	}
+	h.resetRecap()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -347,10 +349,10 @@ func (h *Host) rebuildTranscriptFromSession() {
 				}
 			case msg.AutoMemoryUpdated:
 				h.layout.Document.Add(chat.NewMemoryUpdateNotice(msg.Content))
-			case strings.HasPrefix(msg.Content, "/recap "):
-				rest := strings.TrimPrefix(msg.Content, "/recap ")
+			case strings.HasPrefix(msg.Content, recapNoticePrefix):
+				rest := strings.TrimPrefix(msg.Content, recapNoticePrefix)
 				facts, body, _ := strings.Cut(rest, "\n\n")
-				h.layout.Document.Add(chat.NewRecapNotice(facts, body))
+				h.layout.Document.Add(chat.NewRecapSettled(facts, body))
 			case strings.HasPrefix(msg.Content, "/btw "):
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")

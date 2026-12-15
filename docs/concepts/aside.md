@@ -40,18 +40,18 @@ Natural-language input is never routed to Update based on its wording. The main 
 
 ## Recap
 
-Open `/reflect` and press `Tab` to switch to **Recap**. Select a row with `↑`/`↓` and press `Enter` to edit or save:
+Open `/reflect` and press `Tab` to switch to **Recap**:
 
 | Setting | Default | Meaning |
 |---|---:|---|
-| Time away (minutes) | 5 | Minimum time the terminal is unfocused. `-1` turns off automatic recaps. |
+| Time away | 5 | Minimum minutes the terminal is unfocused. `-1` (off) turns off automatic recaps. |
 | Turns between recaps | 3 | Minimum completed user turns since the last displayed recap (including after resume), or since the start of the session before the first recap. |
 
 Each prompt you submit counts as one turn when the main agent finishes normally. Tool calls, automatic continuations, and failed or canceled turns do not count. Older sessions without recorded turn counts start counting with the next completed user turn.
 
-Meeting the turn threshold doesn't cause a recap while you stay focused. Returning during a running turn skips the automatic recap. Preparing one early can reuse the warm prompt cache, but a result isn't shown before the away threshold. Automatic recaps need terminal focus events (in tmux, `set -g focus-events on`); `/recap` works without those events or any automatic threshold.
+Meeting the turn threshold doesn't cause a recap while you stay focused, and a draft in the composer holds it back. Returning during a running turn skips the automatic recap. San writes the recap ahead once you have been away for the away time or four minutes, whichever is shorter, so it reuses the warm prompt cache (the request carries the main agent's system prompt and tools); a result isn't shown before the away threshold, and a draft goes stale once the conversation moves. Work that finishes while you are away can still earn a recap. While a recap is written for you, a breathing `※` card holds its place in the transcript and settles into the summary, with San's measured facts (pending approvals, plan progress, mission, background tasks) beneath. Automatic recaps need terminal focus events (in tmux, `set -g focus-events on`); `/recap` works without those events or any automatic threshold.
 
-The tab saves `recap.afterMinutes` and `recap.turns` in project settings for Git repositories and user settings otherwise. If `recap.afterMinutes` is unset, the old `autoPilot.recapAfterMinutes` settings key is still honored.
+The legacy TUI saves `recap.afterMinutes` and `recap.turns` in project settings for Git repositories and user settings otherwise; the default TUI saves them in user settings, like the rest of `/reflect`. Only the changed key is written. If `recap.afterMinutes` is unset, the old `autoPilot.recapAfterMinutes` settings key is still honored.
 
 ## Context and caching
 

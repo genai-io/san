@@ -129,6 +129,7 @@ func (h *Host) switchSessionBranch(target uint64) {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Branch switch failed: %v", err))
 		return
 	}
+	h.resetRecap()
 	h.rebuildTranscriptFromSession()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 }

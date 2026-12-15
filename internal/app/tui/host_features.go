@@ -23,7 +23,6 @@ import (
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/llm"
-	"github.com/genai-io/san/internal/reflect/recap"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -47,6 +46,19 @@ func (h *Host) buildLLMClient() *llm.Client {
 		maxTokens = llm.OutputCap(maxOut)
 	}
 	return llm.NewClient(h.provider, h.currentModel.ModelID, maxTokens)
+}
+
+// asidePrefix is the system prompt and tool schemas of the main agent. An
+// Aside that sends both shares the main turn's cached prompt prefix.
+func (h *Host) asidePrefix() (string, []core.ToolSchema) {
+	if h.runtime == nil || h.runtime.System() == nil {
+		return "", nil
+	}
+	var schemas []core.ToolSchema
+	if tools := h.runtime.Tools(); tools != nil {
+		schemas = tools.Schemas()
+	}
+	return h.runtime.System().Prompt(), schemas
 }
 
 func (h *Host) activeMessages() []core.Message {
@@ -204,7 +216,7 @@ func (h *Host) handleCompactCommand(args string) {
 	}()
 }
 
-// ── /btw & /recap ───────────────────────────────────────────────────────────
+// ── /btw ────────────────────────────────────────────────────────────────────
 
 func (h *Host) handleBtwCommand(args string) {
 	question := strings.Join(strings.Fields(strings.TrimSpace(args)), " ")
@@ -220,14 +232,7 @@ func (h *Host) handleBtwCommand(args string) {
 		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
 		return
 	}
-	var sysPrompt string
-	var schemas []core.ToolSchema
-	if h.runtime != nil && h.runtime.System() != nil {
-		sysPrompt = h.runtime.System().Prompt()
-		if tools := h.runtime.Tools(); tools != nil {
-			schemas = tools.Schemas()
-		}
-	}
+	sysPrompt, schemas := h.asidePrefix()
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{
 		Client:   client,
@@ -271,63 +276,6 @@ func (h *Host) handleBtwCommand(args string) {
 			}
 			_ = aside.FinishChange(context.Background(), rec, oldchat.SideNotice(question, answer), nil)
 			note.SetAnswer(answer, isErr)
-			h.engine.RequestRender()
-		})
-	}()
-}
-
-func (h *Host) handleRecapCommand() {
-	client := h.buildLLMClient()
-	if client == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
-		return
-	}
-	msgs := h.activeMessages()
-	if len(msgs) == 0 {
-		h.addNotice(chat.NoticeInfo, "Nothing to recap yet.")
-		return
-	}
-	var sysPrompt string
-	if h.runtime != nil && h.runtime.System() != nil {
-		sysPrompt = h.runtime.System().Prompt()
-	}
-	goal := strings.TrimSpace(h.autoPilot.ActiveMission())
-	prompt := recap.Instructions("", goal)
-	owner := h.session
-	snap := aside.NewSnapshot(aside.SnapshotOptions{
-		Client:   client,
-		System:   sysPrompt,
-		Messages: msgs,
-		Owner:    owner,
-		Purpose:  session.PurposeRecap,
-	}, prompt)
-
-	notice := h.addNotice(chat.NoticeInfo, "Generating session recap…")
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		resp, err := snap.Complete(ctx)
-		rec := snap.Recording()
-		h.engine.Update(func() {
-			if owner != h.session {
-				_ = rec.Close()
-				return
-			}
-			if err != nil {
-				_ = rec.Close()
-				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Recap failed: %v", err))
-				return
-			}
-			text := strings.TrimSpace(resp.Content.Text())
-			if text == "" {
-				text = "(No recap generated.)"
-			}
-			_ = aside.FinishChange(context.Background(), rec, "/recap \n\n"+text, nil)
-			h.layout.Document.Remove(notice)
-			h.layout.Document.Add(chat.NewRecapNotice("", text))
-			if h.layout.Transcript.FollowingEnd() {
-				h.layout.Transcript.ScrollToEnd()
-			}
 			h.engine.RequestRender()
 		})
 	}()

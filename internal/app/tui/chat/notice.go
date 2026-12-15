@@ -95,7 +95,7 @@ func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 }
 
 // RichNotice renders a width-responsive special transcript notice (such as a
-// /recap card, memory recall/update notice, or agent notice) while reusing
+// memory recall/update notice or agent notice) while reusing
 // San's canonical Bubble Tea renderers.
 type RichNotice struct {
 	tui.Cache
@@ -109,23 +109,6 @@ func (r *RichNotice) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		return r.render(ctx, cols)
 	})
-}
-
-// NewRecapNotice renders a /recap notice matching tuilegacy/chat.RenderRecap.
-func NewRecapNotice(facts, body string) *RichNotice {
-	return &RichNotice{
-		render: func(ctx tui.RenderContext, cols int) []string {
-			th := ctx.ThemeOrDefault()
-			syncWidgetsTheme(th)
-			mark := th.Fg(th.Accent, widgets.RecapMark)
-			rendered := strings.TrimRight(oldchat.RenderRecap(mark, facts, body, max(1, cols-1)), "\n")
-			if rendered == "" {
-				return []string{}
-			}
-			rows := strings.Split(rendered, "\n")
-			return append(rows, "")
-		},
-	}
 }
 
 // NewAgentNotice renders a group/agent notice using oldchat.RenderAgentNotice.

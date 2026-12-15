@@ -182,6 +182,7 @@ type Host struct {
 	personaOverride       string
 	compressions          int
 	unfocusedSince        time.Time
+	recap                 recapState
 	asyncHooks            asyncHookQueue
 	fileWatchStop         chan struct{}
 	watchPaths            map[string]time.Time
@@ -552,6 +553,7 @@ func (h *Host) Close() error {
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
+	h.resetRecap()
 	h.cancelGroupControl()
 	h.stopFileWatcher()
 	h.retireFlowMain()
@@ -1073,6 +1075,9 @@ func (h *Host) startSpinnerLoop() {
 						}
 						for _, sn := range h.activeSideNotes {
 							sn.Tick()
+							changed = true
+						}
+						if h.recap.card != nil && h.recap.card.Tick() {
 							changed = true
 						}
 						if h.activeAutopilot != nil && h.activeAutopilot.Tick() {
