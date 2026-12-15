@@ -98,7 +98,7 @@ func TestWaitIndicatorVisibilityAlignedWithLegacy(t *testing.T) {
 		{name: "quiet Thinking stays visible alone", active: true, elapsed: WaitQuietAfter, want: true},
 		{name: "retrying stays visible with tasks and queue", active: true, label: "Retrying · attempt 2", elapsed: time.Second, trackerVisible: true, queueVisible: true, want: true},
 		{name: "compacting stays visible with tasks", active: true, label: "Compacting context…", elapsed: time.Second, trackerVisible: true, want: true},
-		{name: "preparing tool stays visible with tasks", active: true, label: "Preparing Bash…", elapsed: time.Second, trackerVisible: true, want: true},
+		{name: "tool progress stays visible with tasks", active: true, label: FormatToolProgressLabel("Bash"), elapsed: time.Second, trackerVisible: true, want: true},
 	}
 
 	for _, tc := range tests {
@@ -114,5 +114,31 @@ func TestWaitIndicatorVisibilityAlignedWithLegacy(t *testing.T) {
 				t.Fatalf("Visible(tracker=%v, queue=%v) = %v, want %v", tc.trackerVisible, tc.queueVisible, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFormatToolProgressLabel(t *testing.T) {
+	cases := map[string]string{
+		"Bash":                   "Drafting command…",
+		"PowerShell":             "Drafting command…",
+		"Agent":                  "Delegating…",
+		"AgentStop":              "Stopping agent…",
+		"SendMessage":            "Messaging…",
+		"Read":                   "Reading…",
+		"Edit":                   "Editing…",
+		"Write":                  "Writing…",
+		"WebSearch":              "Searching…",
+		"WebFetch":               "Fetching…",
+		"AskUserQuestion":        "Drafting question…",
+		"Skill":                  "Loading skill…",
+		"Cron":                   "Scheduling…",
+		"mcp__github__list_prs":  "Calling github…",
+		"mcp__broken":            "Calling MCP…",
+		"SomeCustomInternalTool": "Working…",
+	}
+	for toolName, want := range cases {
+		if got := FormatToolProgressLabel(toolName); got != want {
+			t.Errorf("FormatToolProgressLabel(%q) = %q, want %q", toolName, got, want)
+		}
 	}
 }

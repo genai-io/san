@@ -7,6 +7,7 @@ import (
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -79,7 +80,7 @@ func (w *WaitIndicator) Visible(trackerVisible, queueVisible bool) bool {
 }
 
 // waitVisible applies tuilegacy's foreground wait priority rules:
-//   - Explicit status labels ("Retrying…", "Compacting…", "Preparing…") stay visible.
+//   - Explicit status labels ("Retrying…", "Compacting…", "Drafting command…") stay visible.
 //   - Routine "On it" (< WaitQuietAfter) yields to either tasks or queued prompts.
 //   - Quiet "Thinking" (>= WaitQuietAfter) yields to the task tracker, but shows
 //     when only a queued prompt is visible.
@@ -245,4 +246,42 @@ func formatWaitElapsed(d time.Duration) string {
 	minutes := int(d / time.Minute)
 	seconds := int((d % time.Minute) / time.Second)
 	return fmt.Sprintf("%dm %ds", minutes, seconds)
+}
+
+// FormatToolProgressLabel maps an internal tool protocol name into a calm,
+// concise status phrase for WaitIndicator while tool arguments are streaming.
+func FormatToolProgressLabel(toolName string) string {
+	switch toolName {
+	case tool.ToolBash, tool.ToolPowerShell:
+		return "Drafting command…"
+	case tool.ToolAgent:
+		return "Delegating…"
+	case tool.ToolAgentStop:
+		return "Stopping agent…"
+	case tool.ToolSendMessage:
+		return "Messaging…"
+	case tool.ToolRead:
+		return "Reading…"
+	case tool.ToolEdit:
+		return "Editing…"
+	case tool.ToolWrite:
+		return "Writing…"
+	case tool.ToolWebSearch:
+		return "Searching…"
+	case tool.ToolWebFetch:
+		return "Fetching…"
+	case tool.ToolAskUserQuestion:
+		return "Drafting question…"
+	case tool.ToolSkill:
+		return "Loading skill…"
+	case tool.ToolCron:
+		return "Scheduling…"
+	}
+	if rest, ok := strings.CutPrefix(toolName, "mcp__"); ok {
+		if server, _, ok := strings.Cut(rest, "__"); ok && server != "" {
+			return fmt.Sprintf("Calling %s…", server)
+		}
+		return "Calling MCP…"
+	}
+	return "Working…"
 }
