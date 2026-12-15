@@ -5,6 +5,8 @@ import (
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 )
 
 // Tracker renders San's canonical Bubble Tea task & background-worker footer
@@ -17,9 +19,18 @@ type Tracker struct {
 	frame           int
 	visible         bool
 	composerHistory string
+	inlineStatus    func(th *theme.Theme, maxW int) string
 }
 
 func NewTracker() *Tracker { return &Tracker{} }
+
+// SetInlineStatus attaches a provider for a flush-right status badge rendered on
+// the "≣ Tasks" header row (used to fold explicit WaitIndicator phases like
+// "✦ Drafting command… · 1.5s" into the task header without extra stacked rows).
+func (t *Tracker) SetInlineStatus(fn func(th *theme.Theme, maxW int) string) {
+	t.inlineStatus = fn
+	t.Invalidate()
+}
 
 // SetParams updates the live tracker state from Host and invalidates cache.
 func (t *Tracker) SetParams(params oldchat.TrackerListParams) {
@@ -66,6 +77,16 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		rows := strings.Split(rendered, "\n")
+		if len(rows) > 0 && t.inlineStatus != nil {
+			row0W := ansi.Width(rows[0])
+			avail := cols - 1 - row0W - 3
+			if avail >= 10 {
+				if badge := t.inlineStatus(th, avail); badge != "" {
+					pad := max(2, cols-1-row0W-ansi.Width(badge))
+					rows[0] = rows[0] + strings.Repeat(" ", pad) + badge
+				}
+			}
+		}
 		// On short terminals keep the tracker visible without starving the transcript.
 		if ctx.Viewport.Height > 0 && ctx.Viewport.Height < 16 {
 			maxRows := max(2, ctx.Viewport.Height/4)

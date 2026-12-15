@@ -11,6 +11,7 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 // WaitIndicator renders San's iconic calm breathing star (widgets.LiveStar)
@@ -29,6 +30,7 @@ type WaitIndicator struct {
 	now               func() time.Time
 	historyHint       string
 	updateNotice      string
+	onChange          func()
 	visibilityContext func(term.Size) (trackerVisible, queueVisible bool)
 }
 
@@ -47,6 +49,43 @@ const WaitQuietAfter = 4 * time.Second
 
 func (w *WaitIndicator) Active() bool           { return w.active }
 func (w *WaitIndicator) HasExplicitLabel() bool { return w.active && w.label != "" }
+func (w *WaitIndicator) HasUpdateNotice() bool  { return w.updateNotice != "" }
+
+// SetOnChange registers a callback invoked whenever wait state mutates so a
+// parent Tracker displaying the inline wait status stays live in sync.
+func (w *WaitIndicator) SetOnChange(fn func()) { w.onChange = fn }
+
+func (w *WaitIndicator) invalidateWait() {
+	w.Invalidate()
+	if w.onChange != nil {
+		w.onChange()
+	}
+}
+
+// InlineStatus renders the active explicit phase label (e.g. "✦ Drafting command… · 1.5s")
+// for flush-right embedding into the Tracker's "≣ Tasks" header row, preventing
+// the wait line and task list from stacking awkwardly on top of each other.
+func (w *WaitIndicator) InlineStatus(th *theme.Theme, maxWidth int) string {
+	if !w.active || w.label == "" || maxWidth <= 0 {
+		return ""
+	}
+	syncWidgetsTheme(th)
+	now := w.currentTime()
+	var elapsed time.Duration
+	if !w.startedAt.IsZero() {
+		elapsed = now.Sub(w.startedAt)
+	}
+	label := w.label
+	if w.detail != "" {
+		label += " · " + w.detail
+	}
+	formatted := formatWaitElapsed(elapsed)
+	w.lastElapsedText = formatted
+	if formatted != "" {
+		label += " · " + formatted
+	}
+	return ansi.Truncate(widgets.LiveStar(w.frame)+" "+th.Fg(th.Muted, label), maxWidth, "…")
+}
 
 // SetHistoryHint sets the right-aligned collapsed task history summary shown
 // when the task tracker itself is collapsed.
@@ -121,7 +160,7 @@ func (w *WaitIndicator) Start(label string) {
 	}
 	w.active = true
 	w.label = label
-	w.Invalidate()
+	w.invalidateWait()
 }
 
 // StartProgress activates or updates a tool-argument streaming wait state
@@ -144,7 +183,7 @@ func (w *WaitIndicator) StartProgress(label string, inputBytes int) bool {
 	w.active = true
 	w.label = label
 	w.detail = detail
-	w.Invalidate()
+	w.invalidateWait()
 	return true
 }
 
@@ -157,7 +196,7 @@ func (w *WaitIndicator) SetLabel(label string) {
 	w.startedAt = w.currentTime()
 	w.lastElapsedText = ""
 	w.lastQuiet = false
-	w.Invalidate()
+	w.invalidateWait()
 }
 
 func (w *WaitIndicator) Stop() {
@@ -170,7 +209,7 @@ func (w *WaitIndicator) Stop() {
 	w.startedAt = time.Time{}
 	w.lastElapsedText = ""
 	w.lastQuiet = false
-	w.Invalidate()
+	w.invalidateWait()
 }
 
 func (w *WaitIndicator) Tick() {
@@ -178,7 +217,7 @@ func (w *WaitIndicator) Tick() {
 		return
 	}
 	w.frame++
-	w.Invalidate()
+	w.invalidateWait()
 }
 
 // TickClock refreshes the sub-second elapsed timer without speeding up the
@@ -200,7 +239,7 @@ func (w *WaitIndicator) TickClock() bool {
 	}
 	w.lastElapsedText = text
 	w.lastQuiet = quiet
-	w.Invalidate()
+	w.invalidateWait()
 	return true
 }
 
@@ -210,7 +249,9 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if w.visibilityContext != nil {
 			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
 		}
-		showWait := w.waitVisible(trackerVis, queueVis)
+		// When Tracker is visible it renders Wait's explicit label inline on its
+		// header row, so WaitIndicator only renders update notices when standalone.
+		showWait := !trackerVis && w.waitVisible(false, queueVis)
 		showHistory := !trackerVis && w.historyHint != ""
 		showUpdate := w.updateNotice != ""
 		if !showWait && !showHistory && !showUpdate {
