@@ -117,6 +117,29 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	if msg, ok := hostTaskCompletionMessage(info); !ok || !strings.Contains(msg.Content, `<task-notification task-id="t-1234" status="completed"`) {
 		t.Fatalf("unexpected task completion message: ok=%v msg=%+v", ok, msg)
 	}
+	info.OutputFile = "/tmp/t-1234.log"
+	if msg, ok := hostTaskCompletionMessage(info); !ok || strings.Contains(msg.Content, "output-file=") {
+		t.Fatalf("inlined small result should omit output-file attribute: ok=%v content=%q", ok, msg.Content)
+	}
+	failedInfo := info
+	failedInfo.Status = task.StatusFailed
+	failedInfo.Output = ""
+	failedInfo.Error = "exit status 1"
+	if msg, ok := hostTaskCompletionMessage(failedInfo); !ok || strings.Contains(msg.Content, "output-file=") {
+		t.Fatalf("inlined bash error notification should omit output-file attribute: ok=%v content=%q", ok, msg.Content)
+	}
+	failedAgent := failedInfo
+	failedAgent.Type = task.TaskTypeAgent
+	failedAgent.AgentSessionID = "child-sess-1"
+	failedAgent.Error = "reached maximum steps (15)"
+	if msg, ok := hostTaskCompletionMessage(failedAgent); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) {
+		t.Fatalf("failed agent without output must keep output-file attribute for transcript inspection: ok=%v content=%q", ok, msg.Content)
+	}
+	bigInfo := info
+	bigInfo.Output = strings.Repeat("x", maxHostTaskOutputInNotification+1)
+	if msg, ok := hostTaskCompletionMessage(bigInfo); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) {
+		t.Fatalf("oversized result must include output-file attribute: ok=%v content=%q", ok, msg.Content)
+	}
 
 	// 4. AgentEnvelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
 	env := chat.NewAgentEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())

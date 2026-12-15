@@ -133,6 +133,30 @@ func TestTaskCompletionMessageInlinesSmallResult(t *testing.T) {
 	if strings.Contains(msg.Content, "[truncated]") {
 		t.Fatalf("small result must not be truncated, got %q", msg.Content)
 	}
+	if strings.Contains(msg.Content, "output-file=") {
+		t.Fatalf("inlined small result should omit redundant output-file attribute, got %q", msg.Content)
+	}
+	failedAgent, ok := taskCompletionMessage(task.TaskInfo{
+		ID:             "t1-fail",
+		Type:           task.TaskTypeAgent,
+		AgentSessionID: "child-sess-1",
+		Status:         task.StatusFailed,
+		Error:          "reached maximum steps (15)",
+		OutputFile:     "/tmp/t1-fail.log",
+	})
+	if !ok || !strings.Contains(failedAgent.Content, `output-file="/tmp/t1-fail.log"`) {
+		t.Fatalf("failed agent without output must retain output-file for transcript inspection, got %q", failedAgent.Content)
+	}
+	failedBash, ok := taskCompletionMessage(task.TaskInfo{
+		ID:         "t1-bash-fail",
+		Type:       task.TaskTypeBash,
+		Status:     task.StatusFailed,
+		Error:      "exit status 1",
+		OutputFile: "/tmp/t1-bash-fail.log",
+	})
+	if !ok || strings.Contains(failedBash.Content, "output-file=") {
+		t.Fatalf("failed bash without output should omit redundant output-file, got %q", failedBash.Content)
+	}
 }
 
 // A result above the cap is not partially dumped: the body points at the output

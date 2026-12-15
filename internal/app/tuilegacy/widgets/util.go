@@ -4,6 +4,7 @@ package widgets
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -66,11 +67,17 @@ func TruncateKeepEnd(text string, maxLen int) string {
 
 func ShortenPath(path string) string {
 	home, err := os.UserHomeDir()
-	if err != nil {
+	if err != nil || home == "" {
 		return path
 	}
-	if strings.HasPrefix(path, home) {
-		return "~" + path[len(home):]
+	home = filepath.Clean(home)
+	clean := filepath.Clean(path)
+	if clean == home {
+		return "~"
+	}
+	prefix := home + string(filepath.Separator)
+	if strings.HasPrefix(clean, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(clean, prefix)
 	}
 	return path
 }

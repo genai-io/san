@@ -306,14 +306,9 @@ func renderMessageBody(p RenderContext, idx int, isStreaming bool) string {
 			envelope := parseAgentEnvelope(msg.Content)
 			sb.WriteString(envelope.renderWithIdentity(p))
 			if msg.Expanded {
-				body := envelope.text()
-				if envelope.taskID != "" {
-					body = "Task ID: " + envelope.taskID + "\n\n" + body
+				if body := envelope.expandedBody(); body != "" {
+					sb.WriteString(renderNestedToolBody(body, p.Width))
 				}
-				if envelope.outputFile != "" {
-					body += "\n\nOutput file: " + envelope.outputFile
-				}
-				sb.WriteString(renderNestedToolBody(body, p.Width))
 			}
 		default:
 			sb.WriteString(RenderUserMessage(msg.Content, msg.DisplayContent, msg.Images, p.MDRenderer, p.Width))

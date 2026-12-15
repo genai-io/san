@@ -38,7 +38,7 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 	if len(plainRows) != 4 { // leading blank + 3 emblem rows
 		t.Fatalf("plainWelcome row count = %d, want 4:\n%s", len(plainRows), plain)
 	}
-	if plainRows[1] != "▀▀▀▀▀▀▀▀" || plainRows[2] != "▀▀▀  ▀▀▀   /workspace/genai-io/san" || plainRows[3] != "▀▀ ▀▀ ▀▀" {
+	if plainRows[1] != "  ▀▀▀▀▀▀▀▀" || plainRows[2] != "  ▀▀▀  ▀▀▀   /workspace/genai-io/san" || plainRows[3] != "  ▀▀ ▀▀ ▀▀" {
 		t.Fatalf("unexpected plainWelcome layout:\n%s", plain)
 	}
 	for i, row := range plainRows {
@@ -92,7 +92,7 @@ func TestWelcomeBannerLayoutAndScrollbackRoundTrip(t *testing.T) {
 
 	// Empty CWD emits the emblem cleanly with no trailing gap spaces.
 	empty := plainWelcome(welcomeInfo{Width: 80})
-	if empty != "\n▀▀▀▀▀▀▀▀\n▀▀▀  ▀▀▀\n▀▀ ▀▀ ▀▀" {
+	if empty != "\n  ▀▀▀▀▀▀▀▀\n  ▀▀▀  ▀▀▀\n  ▀▀ ▀▀ ▀▀" {
 		t.Fatalf("empty CWD welcome = %q", empty)
 	}
 }

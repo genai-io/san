@@ -10,7 +10,8 @@ import (
 )
 
 // San's three-step half-block emblem from the Dao De Jing (1 -> 2 -> 3),
-// matching upstream/main internal/app/tui/welcome.go identically:
+// aligned on San's 2-column content rail so the solid emblem breathes off
+// the left edge and lines up flush with prompt/body text below:
 //
 //	▀▀▀▀▀▀▀▀
 //	▀▀▀  ▀▀▀   ~/Workspace/...
@@ -22,6 +23,7 @@ var sanLogoPatterns = [3]string{
 }
 
 const (
+	welcomeLeftInset     = 2
 	welcomeLogoWidth     = 8
 	welcomeLogoGap       = 3
 	welcomeMinBlockWidth = 28
@@ -52,12 +54,17 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
 		colors := logoColors(th)
 
 		if cols > 0 && cols < welcomeMinBlockWidth {
+			inset := 0
+			if cols >= 16 {
+				inset = welcomeLeftInset
+			}
+			margin := strings.Repeat(" ", inset)
 			mark := th.Style().Fg(colors[0]).Bold().Render("S") +
 				th.Style().Fg(colors[1]).Bold().Render("a") +
 				th.Style().Fg(colors[2]).Bold().Render("n")
-			line := mark
+			line := margin + mark
 			if w.cwd != "" {
-				budget := max(1, cols-1-ansi.Width("San")-ansi.Width("  ·  "))
+				budget := max(1, cols-1-inset-ansi.Width("San")-ansi.Width("  ·  "))
 				if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
 					line += th.Fg(th.Muted, "  ·  "+cwd)
 				}
@@ -65,7 +72,8 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{"", ansi.Truncate(line, max(1, cols-1), "…"), ""}
 		}
 
-		budget := max(1, cols-1-welcomeLogoWidth-welcomeLogoGap)
+		margin := strings.Repeat(" ", welcomeLeftInset)
+		budget := max(1, cols-1-welcomeLeftInset-welcomeLogoWidth-welcomeLogoGap)
 		cwd := foldWelcomePath(w.cwd, budget)
 		if cwd != "" {
 			cwd = th.Fg(th.Muted, cwd)
@@ -75,7 +83,7 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
 		out := make([]string, 0, len(sanLogoPatterns)+2)
 		out = append(out, "")
 		for i, pat := range sanLogoPatterns {
-			row := th.Fg(colors[i], pat)
+			row := margin + th.Fg(colors[i], pat)
 			if i == 1 && cwd != "" {
 				row += gap + cwd
 			}

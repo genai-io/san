@@ -59,8 +59,9 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		details, hasDetails = t.resultData.Details.(toolresult.BashDetails)
 	}
 
-	// Echo the background task's identity color on the launch ● dot and badge
-	// so launch and completion ("● <desc> · Completed") pair visually.
+	// Echo the background task's identity color on the launch ● dot only so
+	// launch and completion ("● <desc> · Completed") pair cleanly without
+	// splashing bright accent color across the command card.
 	if t.status == ToolDone && details.TaskID != "" {
 		if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
 			dotClr = theme.Hex(hex)
@@ -261,11 +262,7 @@ func (t *ToolCall) shellBadge(th *theme.Theme, details toolresult.BashDetails, r
 		return reason, th.Error
 	default: // ToolDone
 		if details.TaskID != "" {
-			bgClr := th.Dim
-			if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
-				bgClr = theme.Hex(hex)
-			}
-			return "bg · " + details.TaskID, bgClr
+			return "bg · " + details.TaskID, th.Dim
 		}
 		return formatWaitElapsed(t.elapsed), th.Dim
 	}

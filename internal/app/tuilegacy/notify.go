@@ -148,7 +148,9 @@ func taskMessage(info task.TaskInfo, status string) mail.Message {
 	if description != "" {
 		fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
 	}
-	if info.OutputFile != "" && info.OutputError == "" {
+	oversized := !fullResult && len(result) > maxTaskOutputInNotification
+	needsOutputFile := oversized || resultTruncated || (result == "" && (info.Error == "" || info.Type == task.TaskTypeAgent))
+	if info.OutputFile != "" && info.OutputError == "" && needsOutputFile {
 		fmt.Fprintf(&b, ` output-file="%s"`, html.EscapeString(info.OutputFile))
 	}
 	b.WriteString(">\n")

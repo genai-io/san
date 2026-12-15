@@ -38,13 +38,13 @@ func renderBackgroundShellCall(toolName, input, taskID string, width int, detail
 	if width <= 0 {
 		width = 80
 	}
-	style := toolCallStyle.Foreground(backgroundIdentityColor(taskID))
+	iconStyle := toolCallStyle.Foreground(backgroundIdentityColor(taskID))
 	if detail != "" {
-		return renderStyledShellCall(style, toolName, input, width, "●", detail)
+		return renderStyledShellCall(iconStyle, toolCallStyle, toolName, input, width, "●", detail)
 	}
 	// Expanded, judged, and failed launches keep the command block for the result below.
 	command, description := extractBashCommand(input)
-	return renderShellCommandBlock(style, toolName, command, description, width, "●", "")
+	return renderShellCommandBlock(iconStyle, toolCallStyle, toolName, command, description, width, "●", "")
 }
 
 func backgroundStatusStyle(status string) lipgloss.Style {
@@ -79,7 +79,7 @@ func backgroundStatusLabel(status string) string {
 	}
 }
 
-func (e agentEnvelope) renderTaskNotice(width int, name, description string, color widgets.AdaptiveColor) string {
+func (e agentEnvelope) renderTaskNotice(width int, name, description string, color widgets.AdaptiveColor, tintName bool) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -111,7 +111,11 @@ func (e agentEnvelope) renderTaskNotice(width int, name, description string, col
 		}
 		return ansi.Truncate(line, max(1, width), "…") + "\n"
 	}
-	label := identity.Render(ansi.Truncate(name, budget, "…"))
+	nameStyle := toolCallStyle
+	if tintName {
+		nameStyle = identity
+	}
+	label := nameStyle.Render(ansi.Truncate(name, budget, "…"))
 	description = strings.Join(strings.Fields(description), " ")
 	if room := budget - ansi.StringWidth(name) - 2; description != "" && room > 0 {
 		label += toolResultStyle.Render(": " + ansi.Truncate(description, room, "…"))
