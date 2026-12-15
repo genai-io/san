@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -378,5 +380,66 @@ func TestSyncMCPToolsLiveReconcileAndClose(t *testing.T) {
 	}
 	if !slices.Contains(names, tool.ToolRead) {
 		t.Fatalf("expected built-in Read tool preserved after MCP reconcile, got %v", names)
+	}
+}
+
+func TestFailedOrCanceledInferenceDoesNotSpawnZombieTools(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, ht := newTestHost(t, 100, 24)
+
+	// 1. Failed InferenceEnd carrying a partial Bash ToolCall with empty Input must NOT
+	// install a zombie "(no command)" card in activeTools or Document.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Attempt: 1,
+		Err:     errors.New("stream idle timeout"),
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "partial-bash", Name: tool.ToolBash, Input: ""},
+			}},
+		},
+	})
+	if len(h.activeTools) != 0 || len(h.allTools) != 0 {
+		t.Fatalf("failed InferenceEnd must not install partial tool calls: active=%d all=%d", len(h.activeTools), len(h.allTools))
+	}
+	h.Engine().RenderNow()
+	if screen := strings.Join(ht.ScreenLines(), "\n"); strings.Contains(screen, "(no command)") {
+		t.Fatalf("failed InferenceEnd leaked (no command) zombie card:\n%s", screen)
+	}
+
+	// 2. Late InferenceEnd after stream stopped (!h.streaming) must NOT revive tools.
+	h.streaming = false
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "late-bash", Name: tool.ToolBash, Input: `{"command":"ls"}`},
+			}},
+		},
+	})
+	if len(h.activeTools) != 0 || len(h.allTools) != 0 {
+		t.Fatalf("late InferenceEnd while not streaming revived tool calls: active=%d all=%d", len(h.activeTools), len(h.allTools))
+	}
+
+	// 3. ToolStart backfills empty Input and TurnEnded settles any leftover activeTools.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "backfill-bash", Name: tool.ToolBash, Input: ""},
+			}},
+		},
+	})
+	h.applyOutboxEvent(sdkagent.ToolStart{ID: "backfill-bash", Name: tool.ToolBash, Args: `{"command":"echo backfilled"}`})
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "echo backfilled") || strings.Contains(screen, "(no command)") {
+		t.Fatalf("expected ToolStart to backfill shell command, got:\n%s", screen)
+	}
+	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
+	if len(h.activeTools) != 0 {
+		t.Fatalf("expected TurnEnded to settle leftover activeTools, got %d", len(h.activeTools))
 	}
 }

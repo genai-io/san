@@ -482,7 +482,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 			}
 			h.activeAssistant = nil
 		}
-		if e.Response != nil {
+		if e.Err == nil && h.streaming && e.Response != nil {
 			h.recordInferenceUsage(e.Response)
 			colors := h.agentColors()
 			for _, tc := range e.Response.ToolCalls() {
@@ -506,6 +506,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 			}
 		}
 		h.refreshStatus()
+
+	case sdkagent.ToolStart:
+		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
+			tc.SetInput(e.Args)
+		}
 
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
@@ -665,6 +670,17 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(false)
 		h.activeAssistant = nil
+	}
+	if len(h.activeTools) > 0 {
+		reason := "interrupted"
+		if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
+			reason = stopErr.Error()
+		}
+		for id, tc := range h.activeTools {
+			tc.SetAwaitingApproval(false)
+			tc.SetResult(reason, true, nil)
+			delete(h.activeTools, id)
+		}
 	}
 	h.streaming = false
 	h.layout.Wait.Stop()

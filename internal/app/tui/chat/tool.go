@@ -131,6 +131,16 @@ func (t *ToolCall) SetMemberColors(colors map[string]int) {
 
 func (t *ToolCall) ID() string { return t.call.ID }
 
+// SetInput backfills raw tool arguments when ToolStart delivers them after an
+// initially empty call announcement.
+func (t *ToolCall) SetInput(raw string) {
+	if strings.TrimSpace(t.call.Input) != "" || strings.TrimSpace(raw) == "" {
+		return
+	}
+	t.call.Input = raw
+	t.Invalidate()
+}
+
 func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 	if t.status == ToolDone || t.status == ToolError {
 		return
