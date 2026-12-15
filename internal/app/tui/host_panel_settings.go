@@ -327,10 +327,11 @@ func (h *Host) openReflectPanel() {
 		mutate(&cfg)
 		_ = setting.UpdateAutoSkillAt(cfg, setting.ScopeUser)
 	}
-	updateRecap := func(mutate func(*setting.RecapSettings)) {
-		cfg := h.settings.Recap()
-		mutate(&cfg)
-		_ = setting.SaveRecapSettings(h.cwd, setting.ScopeUser, cfg)
+	// saveRecap writes only the changed field, so the other keeps inheriting.
+	saveRecap := func(patch setting.RecapSettings) {
+		if setting.SaveRecapSettings(h.cwd, setting.ScopeUser, patch) == nil {
+			_ = h.settings.Reload(h.cwd)
+		}
 	}
 
 	tabs := []settingTabSpec{
@@ -370,30 +371,23 @@ func (h *Host) openReflectPanel() {
 		{
 			title: "Recap",
 			items: []settingItemSpec{
-				valSetting("recap_away", "Auto recap after away", "Write a return recap after being away (off / 5m / 15m / 30m).",
+				valSetting("recap_away", "Time away", "Recap on return after this long unfocused (off / 5m / 15m / 30m). /recap always works.",
 					func() string {
 						cfg := h.settings.Recap()
 						if cfg.AfterMinutes < 0 {
 							return "off"
 						}
-						return fmt.Sprintf("%dm", int(cfg.AwayTime().Minutes()))
+						return fmt.Sprintf("%dm", cfg.AfterMinutes)
 					},
 					func(dir int) {
-						updateRecap(func(c *setting.RecapSettings) {
-							c.AfterMinutes = stepIntChoice(c.AfterMinutes, []int{-1, 5, 15, 30}, dir)
-						})
+						next := stepIntChoice(h.settings.Recap().AfterMinutes, []int{-1, 5, 15, 30}, dir)
+						saveRecap(setting.RecapSettings{AfterMinutes: next})
 					}),
-				valSetting("recap_turns", "Recap turn depth", "Minimum turns before an automatic recap is offered.",
-					func() string {
-						if t := h.settings.Recap().Turns; t > 0 {
-							return strconv.Itoa(t)
-						}
-						return "default"
-					},
+				valSetting("recap_turns", "Turns between recaps", "Completed turns since the last recap, or since the session started.",
+					func() string { return strconv.Itoa(h.settings.Recap().Turns) },
 					func(dir int) {
-						updateRecap(func(c *setting.RecapSettings) {
-							c.Turns = stepIntChoice(c.Turns, []int{0, 3, 5, 10}, dir)
-						})
+						next := stepIntChoice(h.settings.Recap().Turns, []int{1, 3, 5, 10}, dir)
+						saveRecap(setting.RecapSettings{Turns: next})
 					}),
 			},
 		},

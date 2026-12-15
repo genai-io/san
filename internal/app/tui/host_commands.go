@@ -512,6 +512,7 @@ func (h *Host) forkCurrentSession() {
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
+	h.resetRecap()
 	h.session = forked
 	h.bindSessionLifecycle()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))

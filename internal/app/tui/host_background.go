@@ -594,6 +594,7 @@ func (h *Host) finishTurnIdle(result core.Result) {
 	h.observeAutoSkillTurn(result)
 	h.refreshMissionOffer()
 	h.startPromptSuggestion()
+	h.prepareRecap()
 }
 
 func (h *Host) fireStopFailureHook(err error) {
@@ -816,7 +817,7 @@ func (h *Host) currentAutoMemoryConfig() runtime.AutoMemoryConfig {
 	}
 }
 
-// ── Focus-Aware Away-Time Recap ─────────────────────────────────────────────
+// ── Terminal Focus Reports ──────────────────────────────────────────────────
 
 type focusInterceptTerminal struct {
 	term.Terminal
@@ -833,13 +834,8 @@ func newFocusInterceptTerminal(base term.Terminal, onFocus func(bool), onResize 
 
 func (f *focusInterceptTerminal) Start(onInput func([]byte), onResize func(term.Size)) error {
 	return f.Terminal.Start(func(p []byte) {
-		if f.onFocus != nil && bytes.Contains(p, []byte("\x1b[")) {
-			if bytes.Contains(p, []byte("\x1b[O")) {
-				f.onFocus(false)
-			}
-			if bytes.Contains(p, []byte("\x1b[I")) {
-				f.onFocus(true)
-			}
+		if f.onFocus != nil {
+			reportFocus(p, f.onFocus)
 		}
 		if onInput != nil {
 			onInput(p)
@@ -854,28 +850,22 @@ func (f *focusInterceptTerminal) Start(onInput func([]byte), onResize func(term.
 	})
 }
 
-func (h *Host) onTerminalFocus(focused bool) {
-	if h.engine == nil {
-		return
-	}
-	h.engine.Update(func() {
-		if !focused {
-			h.unfocusedSince = time.Now()
+// reportFocus forwards each focus report (CSI I / CSI O) in p in arrival
+// order, so a quick blur and return in one read still ends focused.
+func reportFocus(p []byte, onFocus func(bool)) {
+	for {
+		i := bytes.Index(p, []byte("\x1b["))
+		if i < 0 || i+2 >= len(p) {
 			return
 		}
-		away := time.Duration(0)
-		if !h.unfocusedSince.IsZero() {
-			away = time.Since(h.unfocusedSince)
+		switch p[i+2] {
+		case 'I':
+			onFocus(true)
+		case 'O':
+			onFocus(false)
 		}
-		h.unfocusedSince = time.Time{}
-		threshold := time.Duration(0)
-		if h.settings != nil {
-			threshold = h.settings.Recap().AwayTime()
-		}
-		if threshold > 0 && away >= threshold && !h.streaming && !h.compacting && h.assistantReplyCount() >= 2 {
-			h.handleRecapCommand()
-		}
-	})
+		p = p[i+2:]
+	}
 }
 
 // ── Async Hook Rewake Queue & FileWatcher ───────────────────────────────────
