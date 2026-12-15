@@ -103,13 +103,14 @@ func UntrackedInRepo(path string) bool {
 }
 
 // WorkingDirEnvNeedsTrust reports whether cwd's .env needs workspace approval
-// before it may be loaded.
+// before it may be loaded. Any .env outside a trusted workspace waits for
+// approval, whether tracked in Git, untracked in Git, or outside a repository.
 func WorkingDirEnvNeedsTrust(cwd string) bool {
 	path := filepath.Join(cwd, ".env")
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return false
 	}
-	return !IsWorkspaceTrusted(cwd) && !UntrackedInRepo(path)
+	return !IsWorkspaceTrusted(cwd)
 }
 
 // ProjectSettingsFindings lists what cwd's settings files would turn on that

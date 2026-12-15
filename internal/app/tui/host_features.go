@@ -399,6 +399,7 @@ func (h *Host) handleTrustCommand() {
 		h.addNotice(chat.NoticeError, "Failed to trust "+key+": "+err.Error())
 		return
 	}
+	setting.LoadWorkingDirEnv(h.cwd)
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
