@@ -50,8 +50,9 @@ type RenderContext struct {
 	AwaitingApprovalID string
 
 	// ── Renderer / terminal env ─────────────────────────────────
-	Width      int
-	MDRenderer *MDRenderer
+	Width          int
+	MDRenderer     *MDRenderer
+	RenderMarkdown func(content string, width int) string
 	// ThinkingDisplay is the resolved reasoning-display mode (one of the
 	// setting.ThinkingDisplay* constants), threaded down to the assistant
 	// renderer so it knows whether to draw the reasoning body, a

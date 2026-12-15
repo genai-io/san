@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
@@ -139,27 +138,28 @@ const (
 )
 
 // AssistantMessage renders a streaming or settled assistant response using
-// San's canonical oldchat.MDRenderer (preserving exact headings, accent inline
-// code without boxes, blockquotes, CJK paragraph wrapping, and tables) inside
-// a persistent tui.Cache component.
+// tui-go's native block-cached widget.Markdown and zero-dependency syntax
+// highlighting, keeping streaming frames O(1) without re-parsing completed blocks.
 type AssistantMessage struct {
 	tui.Cache
-	thinking         string
-	thinkingStart    time.Time
-	thinkingDuration time.Duration
-	thinkingMode     ThinkingMode
-	text             string
-	streaming        bool
-	interrupted      bool
-
-	md      *oldchat.MDRenderer
-	mdWidth int
+	thinkingBuf       strings.Builder
+	hasThinkingText   bool
+	thinkingStart     time.Time
+	thinkingDuration  time.Duration
+	lastThinkingLabel string
+	thinkingMode      ThinkingMode
+	textBuf           strings.Builder
+	hasBodyText       bool
+	streaming         bool
+	interrupted       bool
+	md                *widget.Markdown
 }
 
 func NewAssistantMessage(thinkingMode ThinkingMode) *AssistantMessage {
 	return &AssistantMessage{
 		thinkingMode: thinkingMode,
 		streaming:    true,
+		md:           widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock}),
 	}
 }
 
@@ -171,21 +171,43 @@ func (a *AssistantMessage) SetThinkingMode(mode ThinkingMode) {
 	a.Invalidate()
 }
 
-func (a *AssistantMessage) AppendThinking(delta string) {
+// AppendThinking appends a streamed reasoning delta and reports whether visible
+// UI state changed (collapsed/hidden modes skip per-token re-renders after the
+// initial header appears; TickThinking refreshes elapsed duration smoothly).
+func (a *AssistantMessage) AppendThinking(delta string) bool {
 	if delta == "" {
-		return
+		return false
+	}
+	firstVisible := !a.hasThinkingText && strings.TrimSpace(delta) != ""
+	if firstVisible {
+		a.hasThinkingText = true
 	}
 	if a.thinkingStart.IsZero() {
 		a.thinkingStart = time.Now()
 	}
-	a.thinking += delta
+	a.thinkingBuf.WriteString(delta)
 	a.thinkingDuration = time.Since(a.thinkingStart)
-	a.Invalidate()
+	switch a.thinkingMode {
+	case ThinkingHidden:
+		return false
+	case ThinkingCollapsed:
+		if !firstVisible {
+			return false
+		}
+		a.Invalidate()
+		return true
+	default:
+		a.Invalidate()
+		return true
+	}
 }
 
 func (a *AssistantMessage) SetThinking(text string, dur time.Duration) {
-	a.thinking = text
+	a.thinkingBuf.Reset()
+	a.thinkingBuf.WriteString(text)
+	a.hasThinkingText = strings.TrimSpace(text) != ""
 	a.thinkingDuration = dur
+	a.lastThinkingLabel = ""
 	a.Invalidate()
 }
 
@@ -196,15 +218,20 @@ func (a *AssistantMessage) AppendText(delta string) {
 	if !a.thinkingStart.IsZero() && a.thinkingDuration == 0 {
 		a.thinkingDuration = time.Since(a.thinkingStart)
 	}
-	a.text += delta
+	a.textBuf.WriteString(delta)
+	if !a.hasBodyText && strings.TrimSpace(delta) != "" {
+		a.hasBodyText = true
+	}
 	a.Invalidate()
 }
 
 func (a *AssistantMessage) SetText(text string) {
-	if a.text == text {
+	if a.textBuf.String() == text {
 		return
 	}
-	a.text = text
+	a.textBuf.Reset()
+	a.textBuf.WriteString(text)
+	a.hasBodyText = strings.TrimSpace(text) != ""
 	a.Invalidate()
 }
 
@@ -218,26 +245,37 @@ func (a *AssistantMessage) Finish(interrupted bool) {
 }
 
 func (a *AssistantMessage) Empty() bool {
-	return strings.TrimSpace(a.thinking) == "" && strings.TrimSpace(a.text) == ""
-}
-
-func (a *AssistantMessage) mdRenderer(width int) *oldchat.MDRenderer {
-	if a.md == nil || a.mdWidth != width {
-		a.md = oldchat.NewMDRenderer(width)
-		a.mdWidth = width
-	}
-	return a.md
+	return !a.hasThinkingText && !a.hasBodyText
 }
 
 // TickThinking refreshes live elapsed thinking time while the model is
-// reasoning between deltas.
+// reasoning between deltas, skipping invalidation when the formatted label
+// hasn't changed (e.g. sub-second ticks after 10s).
 func (a *AssistantMessage) TickThinking() bool {
-	if !a.streaming || a.thinkingStart.IsZero() || strings.TrimSpace(a.text) != "" {
+	if !a.streaming || !a.hasThinkingText || a.thinkingStart.IsZero() || a.hasBodyText || a.thinkingMode != ThinkingCollapsed {
 		return false
 	}
 	a.thinkingDuration = time.Since(a.thinkingStart)
+	label := a.collapsedThinkingLabel()
+	if label == a.lastThinkingLabel {
+		return false
+	}
+	a.lastThinkingLabel = label
 	a.Invalidate()
 	return true
+}
+
+func (a *AssistantMessage) collapsedThinkingLabel() string {
+	if a.streaming && !a.hasBodyText {
+		if a.thinkingDuration >= 100*time.Millisecond {
+			return "Thinking · " + formatThinkingDuration(a.thinkingDuration)
+		}
+		return "Thinking…"
+	}
+	if a.thinkingDuration >= 100*time.Millisecond {
+		return "Thought for " + formatThinkingDuration(a.thinkingDuration)
+	}
+	return "Thought"
 }
 
 func formatThinkingDuration(d time.Duration) string {
@@ -250,27 +288,18 @@ func formatThinkingDuration(d time.Duration) string {
 func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
 		var out []string
 
 		// 1. Optional thinking block on San's exact 2-column rail (col 0 "✦ ", col 2 text).
-		if strings.TrimSpace(a.thinking) != "" && a.thinkingMode != ThinkingHidden {
+		if a.hasThinkingText && a.thinkingMode != ThinkingHidden {
 			switch a.thinkingMode {
 			case ThinkingCollapsed:
-				label := "Thought"
-				if a.streaming && strings.TrimSpace(a.text) == "" {
-					if a.thinkingDuration >= 100*time.Millisecond {
-						label = "Thinking · " + formatThinkingDuration(a.thinkingDuration)
-					} else {
-						label = "Thinking…"
-					}
-				} else if a.thinkingDuration >= 100*time.Millisecond {
-					label = "Thought for " + formatThinkingDuration(a.thinkingDuration)
-				}
+				label := a.collapsedThinkingLabel()
+				a.lastThinkingLabel = label
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:
 				innerW := max(1, cols-1-2)
-				wrapped := WrapStyled(strings.TrimSpace(a.thinking), innerW, func(line string) string {
+				wrapped := WrapStyled(strings.TrimSpace(a.thinkingBuf.String()), innerW, func(line string) string {
 					return th.Fg(th.Muted, line)
 				})
 				for i, line := range wrapped {
@@ -283,25 +312,26 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
-		// 2. Markdown content rendered with San's canonical MDRenderer on the 2-column rail.
-		// NewMDRenderer subtracts 4 cols internally, keeping symmetric 2-col left/right margins.
-		body := strings.TrimSpace(a.text)
-		if body != "" {
-			if len(out) > 0 {
-				out = append(out, "")
-			}
-			rawRendered, err := a.mdRenderer(cols).Render(body)
-			if err != nil {
-				rawRendered = body
-			}
-			rendered := trimStyledEdgeBlanks(rawRendered)
-			mdLines := strings.Split(rendered, "\n")
-			bullet := th.Fg(th.Text, "● ")
-			for i, l := range mdLines {
-				if i == 0 {
-					out = append(out, bullet+l)
-				} else {
-					out = append(out, "  "+l)
+		// 2. Markdown content rendered with tui-go's native block-cached widget.Markdown
+		// on San's 2-column rail with symmetric 2-col left/right breathing margins.
+		if a.hasBodyText {
+			body := strings.TrimSpace(a.textBuf.String())
+			if body != "" {
+				if len(out) > 0 {
+					out = append(out, "")
+				}
+				if a.md == nil {
+					a.md = widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
+				}
+				a.md.SetText(body)
+				mdLines := a.md.Render(ctx, max(1, cols-4)).Rows
+				bullet := th.Fg(th.Text, "● ")
+				for i, l := range mdLines {
+					if i == 0 {
+						out = append(out, bullet+l)
+					} else {
+						out = append(out, "  "+l)
+					}
 				}
 			}
 		}
@@ -314,17 +344,4 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		return out
 	})
-}
-
-func trimStyledEdgeBlanks(rendered string) string {
-	lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
-	start := 0
-	for start < len(lines) && strings.TrimSpace(ansi.Strip(lines[start])) == "" {
-		start++
-	}
-	end := len(lines)
-	for end > start && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
-		end--
-	}
-	return strings.Join(lines[start:end], "\n")
 }

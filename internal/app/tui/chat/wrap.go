@@ -12,7 +12,7 @@ import (
 // style to every wrapped line individually so continuation lines never lose
 // foreground/weight after each row's SGR reset.
 func WrapStyled(text string, width int, style func(string) string) []string {
-	lines := wrapProse(text, max(1, width))
+	lines := WrapProse(text, max(1, width))
 	if style == nil {
 		return lines
 	}
@@ -23,7 +23,10 @@ func WrapStyled(text string, width int, style func(string) string) []string {
 	return out
 }
 
-func wrapProse(text string, width int) []string {
+// WrapProse wraps plain text to width, breaking cleanly at spaces and CJK
+// character boundaries so mixed CJK + ASCII paths/identifiers fill the
+// available line width instead of breaking prematurely at an earlier space.
+func WrapProse(text string, width int) []string {
 	if width <= 0 {
 		return []string{""}
 	}
@@ -66,10 +69,10 @@ func wrapProseLine(line string, width int) []string {
 			atoms = append(atoms, wrapAtom{text: tok, width: len(tok), isSpace: true})
 			continue
 		}
-		if isCJKWrapRune(r) {
+		if isNoLineStartPunct(r) {
 			tok := line[i : i+size]
 			w := ansi.Width(tok)
-			if isNoLineStartPunct(r) && len(atoms) > 0 && !atoms[len(atoms)-1].isSpace && atoms[len(atoms)-1].width+w <= width {
+			if len(atoms) > 0 && !atoms[len(atoms)-1].isSpace && atoms[len(atoms)-1].width+w <= width {
 				atoms[len(atoms)-1].text += tok
 				atoms[len(atoms)-1].width += w
 			} else {
@@ -78,11 +81,17 @@ func wrapProseLine(line string, width int) []string {
 			i += size
 			continue
 		}
+		if isCJKWrapRune(r) {
+			tok := line[i : i+size]
+			atoms = append(atoms, wrapAtom{text: tok, width: ansi.Width(tok)})
+			i += size
+			continue
+		}
 		start := i
 		i += size
 		for i < len(line) {
 			nr, nsize := utf8.DecodeRuneInString(line[i:])
-			if nr == ' ' || isCJKWrapRune(nr) {
+			if nr == ' ' || isCJKWrapRune(nr) || isNoLineStartPunct(nr) {
 				break
 			}
 			i += nsize
@@ -105,7 +114,7 @@ func wrapProseLine(line string, width int) []string {
 	}
 	for _, a := range atoms {
 		if a.isSpace {
-			if curW == 0 && softWrap {
+			if curW == 0 && (softWrap || a.width > width) {
 				continue
 			}
 			if curW+a.width <= width {
@@ -152,7 +161,7 @@ func isCJKWrapRune(r rune) bool {
 
 func isNoLineStartPunct(r rune) bool {
 	switch r {
-	case '，', '。', '！', '？', '：', '；', '、', '）', '》', '】', '」', '』', '”', '’':
+	case '，', '。', '！', '？', '：', '；', '、', '）', '》', '】', '」', '』', '”', '’', '…':
 		return true
 	}
 	return false

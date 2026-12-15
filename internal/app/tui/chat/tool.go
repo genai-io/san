@@ -53,8 +53,6 @@ type ToolCall struct {
 	autoMemoryStore system.MemoryStore
 	decision        *core.JudgeDecision
 	dockedModal     bool
-	md              *oldchat.MDRenderer
-	mdWidth         int
 	resultData      *oldchat.ToolResultData
 	images          []*widget.Image
 	lastProto       ansi.ImageProtocol
@@ -184,14 +182,6 @@ func (t *ToolCall) SetAgentContext(identities map[string]oldchat.AgentDisplay, c
 	t.Invalidate()
 }
 
-func (t *ToolCall) mdRenderer(width int) *oldchat.MDRenderer {
-	if t.md == nil || t.mdWidth != width {
-		t.md = oldchat.NewMDRenderer(width)
-		t.mdWidth = width
-	}
-	return t.md
-}
-
 func (t *ToolCall) Tick() {
 	if t.status != ToolRunning {
 		return
@@ -287,7 +277,9 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 				MemberColors:      t.memberColors,
 				AutoMemoryStore:   t.autoMemoryStore,
 				DockedModalActive: t.dockedModal,
-				MDRenderer:        t.mdRenderer(max(1, cols-1)),
+				RenderMarkdown: func(content string, w int) string {
+					return renderNativeMarkdown(ctx, content, w)
+				},
 			}
 
 			if t.resultData != nil {
