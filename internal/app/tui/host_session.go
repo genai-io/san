@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -12,6 +14,30 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
+func parseResumeTarget(raw string) (string, uint64, error) {
+	id, seqText, hasAt := strings.Cut(strings.TrimSpace(raw), "@")
+	if !hasAt {
+		return id, 0, nil
+	}
+	seq, err := strconv.ParseUint(seqText, 10, 64)
+	if err != nil || seq == 0 {
+		return "", 0, fmt.Errorf("invalid branch seq %q in %q", seqText, raw)
+	}
+	return id, seq, nil
+}
+
+func validateResumeDirectory(history session.Projection, requested string) (bool, error) {
+	initial := history.Identity().InitialCWD
+	if saved := history.State().ExecutionCWD; saved != nil {
+		err := session.ValidateResumeDirectory(*saved, requested)
+		if err != nil && initial != "" && session.ValidateResumeDirectory(initial, requested) == nil {
+			return true, nil
+		}
+		return false, err
+	}
+	return false, session.ValidateResumeDirectory(initial, requested)
+}
+
 func (h *Host) openOrResumeSession(ctx context.Context) error {
 	if h.sessions == nil {
 		return nil
@@ -20,9 +46,13 @@ func (h *Host) openOrResumeSession(ctx context.Context) error {
 		return h.resumeSessionByID(ctx, h.runOpts.ResumeID)
 	}
 	if h.runOpts.Continue {
-		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 1, WithMessages: true})
-		if err == nil && len(page.Items) > 0 {
-			return h.resumeSessionByID(ctx, page.Items[0].SessionID)
+		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 20, WithMessages: true})
+		if err == nil {
+			for _, item := range page.Items {
+				if item.Overview.Parent == "" {
+					return h.resumeSessionByID(ctx, item.SessionID)
+				}
+			}
 		}
 	}
 	sess, err := h.sessions.NewDraft(ctx, session.CreateOptions{
@@ -36,7 +66,28 @@ func (h *Host) openOrResumeSession(ctx context.Context) error {
 	return nil
 }
 
-func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
+func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
+	id, targetHead, err := parseResumeTarget(rawID)
+	if err != nil {
+		return err
+	}
+	if h.sessions == nil {
+		return fmt.Errorf("session store unavailable")
+	}
+	history, err := h.sessions.Read(ctx, id)
+	if err != nil {
+		return err
+	}
+	if targetHead != 0 {
+		history, err = history.SnapshotAt(targetHead)
+		if err != nil {
+			return err
+		}
+	}
+	resetCWD, err := validateResumeDirectory(history, h.cwd)
+	if err != nil {
+		return err
+	}
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
 		_ = h.runtime.Stop(ctx)
@@ -49,6 +100,19 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if targetHead != 0 {
+		if err := sess.SwitchBranch(ctx, targetHead); err != nil {
+			_ = sess.Close()
+			return err
+		}
+	}
+	if resetCWD {
+		_ = sess.Append(ctx, session.Event{
+			Payload: session.SessionUpdatePayload{
+				State: &session.StatePatch{ExecutionCWD: session.SetField(h.cwd)},
+			},
+		})
+	}
 	h.cancelAutopilot()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
@@ -56,6 +120,10 @@ func (h *Host) resumeSessionByID(ctx context.Context, id string) error {
 	h.clearPromptSuggestion()
 	h.compressions = 0
 	h.session = sess
+	if h.tracker != nil {
+		_ = h.tracker.SetStorageDir("")
+	}
+	h.initTaskStorage(sess.ID())
 	if h.reminders != nil {
 		h.reminders.ResetConversation()
 	}
@@ -93,6 +161,11 @@ func (h *Host) resetConversation() {
 	h.clearPromptSuggestion()
 	h.compressions = 0
 	h.releaseGroupOnSwitch()
+	h.pendingQueue = nil
+	h.queuedImages = nil
+	if h.layout != nil && h.layout.Queue != nil {
+		h.layout.Queue.SetItems(nil)
+	}
 	h.clearPendingImages()
 	h.beforeGoal = nil
 	h.autopilotContinuations = 0
@@ -122,6 +195,7 @@ func (h *Host) resetConversation() {
 	clear(h.taskCompletionsShown)
 	clear(h.awaitingTaskApprovals)
 	if h.tracker != nil {
+		_ = h.tracker.SetStorageDir("")
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
@@ -155,6 +229,9 @@ func (h *Host) rebuildTranscriptFromSession() {
 	snap := h.session.Snapshot()
 	rows := h.sessions.ChatRows(snap)
 	h.contextTokens = lastBranchContextTokens(&snap)
+	if len(rows) == 0 && h.layout.Welcome != nil {
+		h.layout.Document.Add(h.layout.Welcome)
+	}
 
 	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
 	// replay with the exact same shell/agent layout as live turns.
@@ -170,6 +247,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	}
 
 	colors := h.agentColors()
+	memStore := h.autoMemoryStore()
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -178,13 +256,18 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 			if oldchat.IsAgentEnvelope(msg.Content) {
 				env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
+				env.SetMemberColors(h.grp.colors)
 				env.SetExpanded(h.expanded)
 				h.allEnvelopes = append(h.allEnvelopes, env)
 				h.layout.Document.Add(env)
 				continue
 			}
 			if core.IsCompactSummary(msg.Content) {
-				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, "Conversation compacted."))
+				summaryLabel := strings.TrimSpace(msg.DisplayContent)
+				if summaryLabel == "" {
+					summaryLabel = "≡ Conversation compacted."
+				}
+				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, summaryLabel))
 				continue
 			}
 			display := msg.DisplayContent
@@ -202,6 +285,9 @@ func (h *Host) rebuildTranscriptFromSession() {
 					imgs = append(imgs, im)
 				}
 				um.SetImages(imgs)
+			}
+			if msg.AutopilotNote != "" {
+				um.SetAutopilotNote(msg.AutopilotNote)
 			}
 			h.layout.Document.Add(um)
 
@@ -225,6 +311,8 @@ func (h *Host) rebuildTranscriptFromSession() {
 				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetExpanded(h.expanded)
+				tc.SetAutoMemoryStore(memStore)
+				tc.SetMemberColors(h.grp.colors)
 				if tool.IsAgentToolName(call.Name) {
 					tc.SetAgentContext(h.agentIdentities, colors)
 				}
@@ -239,10 +327,35 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 
 		case core.ChatNotice:
-			if rest, ok := strings.CutPrefix(msg.Content, "/btw "); ok {
+			switch {
+			case msg.AgentNotice:
+				if oldchat.IsAgentEnvelope(msg.Content) {
+					env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
+					env.SetMemberColors(h.grp.colors)
+					env.SetExpanded(h.expanded)
+					h.allEnvelopes = append(h.allEnvelopes, env)
+					h.layout.Document.Add(env)
+				} else {
+					h.layout.Document.Add(chat.NewAgentNotice(msg.Content, h.grp.colors))
+				}
+			case msg.AutoMemoryRecallNotice != nil:
+				h.layout.Document.Add(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
+			case strings.HasPrefix(msg.Content, "/memory-recalled "):
+				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
+				if data, ok := chat.ParseMemoryRecallNotice(raw); ok {
+					h.layout.Document.Add(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
+				}
+			case msg.AutoMemoryUpdated:
+				h.layout.Document.Add(chat.NewMemoryUpdateNotice(msg.Content))
+			case strings.HasPrefix(msg.Content, "/recap "):
+				rest := strings.TrimPrefix(msg.Content, "/recap ")
+				facts, body, _ := strings.Cut(rest, "\n\n")
+				h.layout.Document.Add(chat.NewRecapNotice(facts, body))
+			case strings.HasPrefix(msg.Content, "/btw "):
+				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.layout.Document.Add(chat.NewSideNoteSettled(q, a))
-			} else {
+			default:
 				h.layout.Document.Add(chat.NewNotice(chat.NoticeInfo, msg.Content))
 			}
 		}

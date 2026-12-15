@@ -65,6 +65,14 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			t.visible = false
 			return []string{}
 		}
-		return strings.Split(rendered, "\n")
+		rows := strings.Split(rendered, "\n")
+		// On short terminals keep the tracker visible without starving the transcript.
+		if ctx.Viewport.Height > 0 && ctx.Viewport.Height < 16 {
+			maxRows := max(2, ctx.Viewport.Height/4)
+			if len(rows) > maxRows {
+				rows = rows[:maxRows]
+			}
+		}
+		return rows
 	})
 }

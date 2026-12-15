@@ -165,6 +165,9 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 
 	dock := tui.NewVStack(
 		tui.Flex(queue, tui.Shrink(1), tui.MinSize(0), tui.Visible(queueVisible)),
+		tui.Flex(blankSpacer{}, tui.Shrink(0), tui.MinSize(1), tui.Visible(func(vp term.Size) bool {
+			return queueVisible(vp) && trackerVisible(vp)
+		})),
 		tui.Flex(tracker, tui.Shrink(1), tui.MinSize(0), tui.Visible(trackerVisible)),
 		tui.Flex(suggestions, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
 			return !promptSlot.Active() && suggestions.Visible()
@@ -191,4 +194,10 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		tui.Flex(dock, tui.BasisAuto(), tui.Shrink(1), tui.MinSize(1)),
 	)
 	return l
+}
+
+type blankSpacer struct{}
+
+func (blankSpacer) Render(_ tui.RenderContext, width int) tui.Lines {
+	return tui.Lines{Rows: []string{""}, Width: width}
 }

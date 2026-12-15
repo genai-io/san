@@ -69,19 +69,16 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		snap := s.snap
 
-		// Left side: active hook status override, or mode indicator + group telemetry.
-		left := ""
-		if snap.HookStatusMessage != "" {
-			left = "  " + th.Fg(th.Focus, snap.HookStatusMessage)
-		} else {
-			modeLabel, modeHint := formatOperationMode(snap, th)
-			left = modeLabel
-			switch {
-			case snap.ModeHint && modeLabel == "":
-				left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
-			case snap.ModeHint:
-				left += modeHint
-			}
+		// Left side: operation mode indicator + group telemetry.
+		// (HookStatusMessage replaces the right-side model segment so the
+		// active operation mode on the left is never hidden.)
+		modeLabel, modeHint := formatOperationMode(snap, th)
+		left := modeLabel
+		switch {
+		case snap.ModeHint && modeLabel == "":
+			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+		case snap.ModeHint:
+			left += modeHint
 		}
 		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
 			if left == "" {
@@ -127,14 +124,16 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 	if maxWidth <= 0 {
 		return ""
 	}
-	if snap.ModelName == "" && snap.Toast == "" && !snap.HasUnreadOutput {
+	if snap.ModelName == "" && snap.HookStatusMessage == "" && snap.Toast == "" && !snap.HasUnreadOutput {
 		return ""
 	}
 	sep := th.Fg(th.Dim, " · ")
 	sepW := ansi.Width(sep)
 
 	var segs []statusSegment
-	if snap.ModelName != "" {
+	if snap.HookStatusMessage != "" {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.HookStatusMessage), priority: 1})
+	} else if snap.ModelName != "" {
 		modelLabel := snap.ModelName
 		if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
 			modelLabel += " (" + snap.Thinking + ")"
@@ -166,8 +165,15 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 			})
 		}
 		if snap.Compressions > 0 {
+			clr := th.Dim
+			switch {
+			case snap.Compressions >= 10:
+				clr = th.Error
+			case snap.Compressions >= 5:
+				clr = th.Warning
+			}
 			segs = append(segs, statusSegment{
-				text:     th.Fg(th.Dim, fmt.Sprintf("compacted ×%d", snap.Compressions)),
+				text:     th.Fg(clr, fmt.Sprintf("compacted ×%d", snap.Compressions)),
 				priority: 5,
 			})
 		}
@@ -187,13 +193,13 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 		}
 		segs = append(segs, statusSegment{
 			text:     th.Fg(th.Dim, strings.Join(parts, " + ")),
-			priority: 5,
+			priority: 6,
 		})
 	}
 	if snap.SubscriptionUsage != "" {
 		segs = append(segs, statusSegment{
 			text:     th.Fg(th.Dim, snap.SubscriptionUsage),
-			priority: 6,
+			priority: 7,
 		})
 	}
 
@@ -285,8 +291,10 @@ func formatGroupStatus(snap StatusSnapshot, th *theme.Theme) string {
 	if snap.GroupWaiting > 0 {
 		parts = append(parts, th.Fg(th.Focus, fmt.Sprintf("%d waiting", snap.GroupWaiting)))
 	}
-	if len(snap.GroupApproval) > 0 {
-		parts = append(parts, th.Fg(th.Warning, "@"+strings.Join(snap.GroupApproval, ", @")+" needs approval"))
+	if len(snap.GroupApproval) == 1 {
+		parts = append(parts, th.Fg(th.Warning, "@"+snap.GroupApproval[0]+" needs approval"))
+	} else if len(snap.GroupApproval) > 1 {
+		parts = append(parts, th.Fg(th.Warning, fmt.Sprintf("@%s +%d need approval", snap.GroupApproval[0], len(snap.GroupApproval)-1)))
 	}
 	return strings.Join(parts, th.Fg(th.Dim, " · "))
 }

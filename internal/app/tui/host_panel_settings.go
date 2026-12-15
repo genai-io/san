@@ -157,12 +157,18 @@ func (h *Host) openSettingsPanel() {
 						default:
 							_ = setting.SaveThinkingDisplay(setting.ThinkingDisplayCollapsed)
 						}
+						if h.settings != nil {
+							_ = h.settings.Reload(h.cwd)
+						}
 					}),
 				boolSetting("context_bar", "Context usage bar", "Show the [██████░░░░] % visual bar in the status line.",
 					func() bool { return h.showBar },
 					func() {
 						h.showBar = !h.showBar
 						_ = setting.SaveContextBar(h.showBar)
+						if h.settings != nil {
+							_ = h.settings.Reload(h.cwd)
+						}
 						h.refreshStatus()
 					}),
 				boolSetting("git_bar", "Git status bar", "Show repository branch and dirty counts below the status line.",
@@ -171,21 +177,46 @@ func (h *Host) openSettingsPanel() {
 						h.showGitBar = !h.showGitBar
 						h.layout.showGitBar = h.showGitBar
 						_ = setting.SaveGitBar(h.showGitBar)
+						if h.settings != nil {
+							_ = h.settings.Reload(h.cwd)
+						}
 						if h.showGitBar {
 							h.pollGitBarAsync()
 						}
 					}),
-				valSetting("bash_preview", "Bash preview lines", "Number of tail output lines shown for collapsed Bash calls.",
-					func() string { return strconv.Itoa(h.bashPreviewLines) },
+				valSetting("bash_preview", "Bash preview lines", "Number of tail output lines shown for collapsed Bash calls (0 = off).",
+					func() string {
+						if h.bashPreviewLines == 0 {
+							return "off"
+						}
+						return strconv.Itoa(h.bashPreviewLines)
+					},
 					func(dir int) {
-						h.bashPreviewLines = stepIntChoice(h.bashPreviewLines, []int{2, 4, 8, 12}, dir)
+						h.bashPreviewLines = stepIntChoice(h.bashPreviewLines, []int{0, 2, 4, 8, 12}, dir)
 						_ = setting.SaveBashPreviewLines(h.bashPreviewLines)
+						if h.settings != nil {
+							_ = h.settings.Reload(h.cwd)
+						}
+						for _, tc := range h.allTools {
+							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
+						}
 					}),
-				valSetting("agent_preview", "Agent preview lines", "Number of preview lines shown for subagent activity.",
-					func() string { return strconv.Itoa(h.agentPreviewLines) },
+				valSetting("agent_preview", "Agent preview lines", "Number of preview lines shown for subagent activity (0 = off).",
+					func() string {
+						if h.agentPreviewLines == 0 {
+							return "off"
+						}
+						return strconv.Itoa(h.agentPreviewLines)
+					},
 					func(dir int) {
-						h.agentPreviewLines = stepIntChoice(h.agentPreviewLines, []int{2, 4, 8, 12}, dir)
+						h.agentPreviewLines = stepIntChoice(h.agentPreviewLines, []int{0, 2, 4, 8, 12}, dir)
 						_ = setting.SaveAgentPreviewLines(h.agentPreviewLines)
+						if h.settings != nil {
+							_ = h.settings.Reload(h.cwd)
+						}
+						for _, tc := range h.allTools {
+							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
+						}
 					}),
 				valSetting("tui_mode", "Screen mode", "Switch live between Fullscreen (alternate screen) and Inline.",
 					func() string {

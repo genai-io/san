@@ -1,0 +1,307 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/toolresult"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+)
+
+func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
+	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 60, Height: 18}}
+
+	// 1. Notice continuation lines preserve foreground ANSI styling on wrap.
+	n := chat.NewNotice(chat.NoticeWarning, strings.Repeat("warning-word ", 12))
+	nRows := n.Render(ctx, 40).Rows
+	if len(nRows) < 3 {
+		t.Fatalf("expected wrapped notice rows, got %d", len(nRows))
+	}
+	if !strings.Contains(nRows[1], "\x1b[") {
+		t.Fatalf("expected wrapped notice continuation line to retain ANSI style, got %q", nRows[1])
+	}
+
+	// 2. UserMessage renders [Image #1] badge and autopilot note.
+	um := chat.NewUserMessage("Check [Image #1] carefully")
+	um.SetAutopilotNote("autopilot · continued")
+	uRendered := strings.Join(um.Render(ctx, 60).Rows, "\n")
+	uPlain := ansi.Strip(uRendered)
+	if !strings.Contains(uPlain, "[Image #1]") || !strings.Contains(uPlain, "autopilot · continued") {
+		t.Fatalf("expected image badge and autopilot note, got:\n%s", uPlain)
+	}
+
+	// 3. Settings overlay scrolls cleanly on short viewports without clipping bottom rows.
+	items := make([]overlay.SettingItem, 14)
+	for i := range items {
+		items[i] = overlay.SettingItem{
+			ID:          "k" + string(rune('a'+i)),
+			Label:       "Setting " + string(rune('A'+i)),
+			Value:       "on",
+			Description: "Long description text that should wrap across multiple lines cleanly.",
+		}
+	}
+	sp := overlay.NewSettings("⚙", "Settings", "test", []overlay.SettingsTab{{Title: "All", Items: items}}, nil, nil)
+	shortCtx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 70, Height: 16}}
+	for range 13 {
+		sp.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	sPlain := ansi.Strip(strings.Join(sp.Render(shortCtx, 64).Rows, "\n"))
+	if !strings.Contains(sPlain, "Setting N") {
+		t.Fatalf("expected scrolled settings view to reveal bottom item 'Setting N', got:\n%s", sPlain)
+	}
+
+	// 4. Question strips duplicate model-supplied "Other" and renders @caller attribution.
+	req := &tool.QuestionRequest{
+		ID: "q1",
+		Questions: []tool.Question{{
+			Header:   "Target",
+			Question: "Which branch?",
+			Options: []tool.QuestionOption{
+				{Label: "main"},
+				{Label: "Other"},
+			},
+		}},
+	}
+	q := overlay.NewQuestion(req, func(*tool.QuestionResponse) {})
+	q.SetCaller("researcher")
+	qPlain := ansi.Strip(strings.Join(q.Render(ctx, 60).Rows, "\n"))
+	if !strings.Contains(qPlain, "researcher") {
+		t.Fatalf("expected researcher attribution in question header, got:\n%s", qPlain)
+	}
+	if strings.Count(qPlain, "Other") > 1 {
+		t.Fatalf("expected duplicate model-supplied Other option to be stripped, got:\n%s", qPlain)
+	}
+
+	// 5. SecretPrompt emits hardware CursorMarker instead of literal block glyph.
+	sec := overlay.NewSecretPrompt("Enter API key:", func(string, bool) {})
+	sec.SetFocused(true)
+	secRaw := strings.Join(sec.Render(ctx, 60).Rows, "\n")
+	if !strings.Contains(secRaw, ansi.CursorMarker) {
+		t.Fatalf("expected hardware CursorMarker in SecretPrompt")
+	}
+
+	// 6. ToolShell renders JudgeDecision footer and respects bashPreviewLines == 0.
+	tc := chat.NewToolCall("b1", tool.ToolBash, `{"command":"echo hi"}`, 0, 4)
+	tc.SetDecision(&core.JudgeDecision{Approved: true, Reason: "safe read-only check"})
+	tc.SetResult("hi\n", false, toolresult.BashDetails{LineCount: 1})
+	shellPlain := ansi.Strip(strings.Join(tc.Render(ctx, 70).Rows, "\n"))
+	if strings.Contains(shellPlain, "  └ hi") {
+		t.Fatalf("expected bashPreviewLines=0 to hide collapsed shell output, got:\n%s", shellPlain)
+	}
+	if !strings.Contains(shellPlain, "autopilot · approved · safe read-only check") {
+		t.Fatalf("expected JudgeDecision footer on ToolShell, got:\n%s", shellPlain)
+	}
+}
+
+func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 120, Height: 30}}
+
+	// 1. StatusBar keeps left operation mode when HookStatusMessage is set,
+	// and uses plural grammar for multiple group approvals.
+	sb := chat.NewStatusBar()
+	sb.Update(chat.StatusSnapshot{
+		OperationMode:     setting.ModeAutoAccept,
+		ModelName:         "GPT-6.2",
+		HookStatusMessage: "Running lint hook…",
+		Compressions:      10,
+		Group:             "shop",
+		GroupApproval:     []string{"alice", "bob", "carol"},
+	})
+	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 120).Rows, "\n"))
+	for _, want := range []string{"accept edits", "Running lint hook…", "@alice +2 need approval", "compacted ×10"} {
+		if !strings.Contains(sbPlain, want) {
+			t.Fatalf("StatusBar missing %q:\n%s", want, sbPlain)
+		}
+	}
+
+	// 2. WaitIndicator prioritizes "Restart to update" on narrow screens.
+	w := chat.NewWaitIndicator()
+	w.SetHistoryHint("1 failed")
+	w.SetUpdateNotice("v9.9.9 installed · Restart to update")
+	wPlain := ansi.Strip(strings.Join(w.Render(ctx, 30).Rows, "\n"))
+	if !strings.Contains(wPlain, "Restart to update") {
+		t.Fatalf("expected Restart to update to take priority on narrow screen, got:\n%s", wPlain)
+	}
+
+	// 3. Composer atomic [Image #N] Backspace deletion & Shift+Tab ignored during suggestions.
+	modeCycles := 0
+	sugs := chat.NewSuggestions()
+	comp := chat.NewComposer(chat.ComposerOptions{
+		Suggestions: sugs,
+		OnCycleMode: func() { modeCycles++ },
+	})
+	comp.SetFocused(true)
+	sugs.SetItems([]chat.CommandSuggestion{{Name: "/models", Description: "Pick model"}})
+	comp.HandleKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift})
+	if modeCycles != 0 {
+		t.Fatalf("expected Shift+Tab to be ignored while suggestions are visible, got %d cycles", modeCycles)
+	}
+	sugs.Clear()
+	comp.SetText("check [Image #1]")
+	comp.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if got := comp.Text(); got != "check " {
+		t.Fatalf("expected atomic Backspace of [Image #1], got %q", got)
+	}
+
+	// 4. Host keybindings: Ctrl+C clears non-empty composer BEFORE interrupting stream,
+	// Ctrl+D quits on empty composer even while streaming, Ctrl+U clears queue with text.
+	h, _ := newTestHost(t, 100, 24)
+	h.provider = &stubProvider{name: "fake"}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
+	h.streaming = true
+	h.layout.Composer.SetText("draft prompt")
+	res := h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
+	if !res.Handled || h.layout.Composer.Text() != "" || !h.streaming {
+		t.Fatalf("expected Ctrl+C to clear non-empty draft without interrupting stream; text=%q streaming=%v", h.layout.Composer.Text(), h.streaming)
+	}
+
+	// Ctrl+U clears queued prompts even when composer has text.
+	h.enqueuePrompt("queued one")
+	h.layout.Composer.SetText("still typing")
+	res = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	if !res.Handled || len(h.pendingQueue) != 0 {
+		t.Fatalf("expected Ctrl+U to clear pendingQueue even when composer has text, got %v", h.pendingQueue)
+	}
+
+	// Ctrl+D quits when composer is empty even while streaming.
+	h.layout.Composer.SetText("")
+	res = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if !res.Quit {
+		t.Fatalf("expected Ctrl+D on empty composer to quit even while streaming")
+	}
+
+	// 5. @file path completion works in cwd and keeps editing on Enter.
+	if err := os.WriteFile(filepath.Join(h.cwd, "alpha_notes.md"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.updateSlashSuggestions("inspect @alpha")
+	if !h.layout.Suggestions.Visible() {
+		t.Fatalf("expected @file suggestions to appear for @alpha")
+	}
+	sel, ok := h.layout.Suggestions.Selected()
+	if !ok || !strings.Contains(sel.Name, "alpha_notes.md") || !sel.KeepEditing {
+		t.Fatalf("unexpected @file suggestion: %+v ok=%v", sel, ok)
+	}
+}
+
+func TestMidStreamSlashQueueImagesResumeNoticesAndResize(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, _ := newTestHost(t, 100, 24)
+	h.provider = &stubProvider{name: "fake"}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
+
+	// 1. Mid-stream non-side slash commands queue instead of executing immediately,
+	// and pasted images on queued prompts survive Ctrl+C draft clears & Up recall.
+	h.streaming = true
+	h.pendingImages[1] = core.Attachment{Path: "/tmp/a.png", Image: ai.Image{MediaType: "image/png", Data: "AA=="}}
+	h.nextImageID = 1
+	h.Submit("look at [Image #1]")
+	h.Submit("/compact")
+	if len(h.pendingQueue) != 2 || h.pendingQueue[1] != "/compact" {
+		t.Fatalf("expected mid-stream prompt and /compact queued, got %v", h.pendingQueue)
+	}
+	h.clearPendingImages() // simulates Ctrl+C clearing composer draft
+	if _, ok := h.pendingImages[1]; ok {
+		t.Fatalf("expected pendingImages cleared")
+	}
+	// Pop /compact, then pop "look at [Image #1]" and verify image #1 is restored!
+	_, _ = h.popQueuedPrompt()
+	recalled, ok := h.popQueuedPrompt()
+	if !ok || recalled != "look at [Image #1]" {
+		t.Fatalf("expected recalled image prompt, got %q ok=%v", recalled, ok)
+	}
+	if _, ok := h.pendingImages[1]; !ok {
+		t.Fatalf("expected queued image #1 restored on recall")
+	}
+	h.streaming = false
+
+	// 2. Resume parses /recap, /memory-recalled JSON, and MissionRunning -> MissionPaused.
+	ctx := context.Background()
+	msg := ai.UserMessage("hello node")
+	msg.ID = "node-msg-1"
+	if err := h.session.AcceptInput(ctx, msg, nil); err != nil {
+		t.Fatalf("AcceptInput: %v", err)
+	}
+	rawRecall, _ := json.Marshal(core.AutoMemoryRecallNotice{Titles: []string{"arch-guide"}, Compact: true})
+	if err := h.session.Append(ctx, session.Event{Payload: session.AnnotationAddPayload{
+		Text: "/recap \n\nNext: ship PR",
+	}}); err != nil {
+		t.Fatalf("append recap: %v", err)
+	}
+	if err := h.session.Append(ctx, session.Event{Payload: session.AnnotationAddPayload{
+		Text: "/memory-recalled " + string(rawRecall),
+	}}); err != nil {
+		t.Fatalf("append recall: %v", err)
+	}
+	running := string(setting.MissionRunning)
+	if err := h.session.Append(ctx, session.Event{Payload: session.SessionUpdatePayload{
+		State: &session.StatePatch{
+			AutopilotProgress: session.SetField(session.AutopilotProgress{Status: running, CompletedTurns: 2}),
+		},
+	}}); err != nil {
+		t.Fatalf("append autopilot progress: %v", err)
+	}
+	if err := h.session.Save(ctx); err != nil {
+		t.Fatalf("save session: %v", err)
+	}
+	if err := h.resumeSessionByID(ctx, h.session.ID()); err != nil {
+		t.Fatalf("resumeSessionByID: %v", err)
+	}
+	if h.autoPilot.MissionState != setting.MissionPaused {
+		t.Fatalf("expected MissionRunning clamped to MissionPaused on resume, got %q", h.autoPilot.MissionState)
+	}
+	docOut := ansi.Strip(h.renderExitTranscript())
+	if strings.Contains(docOut, "/memory-recalled") || strings.Contains(docOut, `{"titles"`) {
+		t.Fatalf("expected formatted memory recall notice instead of raw JSON:\n%s", docOut)
+	}
+	if !strings.Contains(docOut, "arch-guide") || !strings.Contains(docOut, "Next: ship PR") {
+		t.Fatalf("expected parsed recap and memory recall in resumed transcript:\n%s", docOut)
+	}
+	// Exit transcript must never include dead composer prompt/status rules.
+	if strings.Contains(docOut, "default mode") {
+		t.Fatalf("renderExitTranscript leaked dock chrome:\n%s", docOut)
+	}
+
+	// 3. /tree label clear actually clears label instead of setting literal "clear".
+	head := h.session.Head()
+	h.handleTreeCommand("label checkpoint")
+	h.handleTreeCommand("label clear")
+	attrs, err := h.sessions.Attrs(ctx, h.session.ID())
+	if err != nil {
+		t.Fatalf("Attrs: %v", err)
+	}
+	if got := attrs.Labels[head]; got != "" {
+		t.Fatalf("expected /tree label clear to remove label, got %q", got)
+	}
+
+	// 4. Resize wrapper forwards size events and applyTerminalResize updates viewportWidth.
+	var resized term.Size
+	rawTerm := term.NewHeadless(80, 24)
+	wrapped := newFocusInterceptTerminal(rawTerm, nil, func(sz term.Size) {
+		resized = sz
+	})
+	_ = wrapped.Start(func([]byte) {}, func(term.Size) {})
+	rawTerm.Resize(132, 40)
+	if resized.Width != 132 || resized.Height != 40 {
+		t.Fatalf("expected wrapped terminal to forward resize 132x40, got %+v", resized)
+	}
+	h.applyTerminalResize(resized)
+	if h.viewportWidth() != 132 {
+		t.Fatalf("expected viewportWidth=132 after resize, got %d", h.viewportWidth())
+	}
+}

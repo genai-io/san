@@ -7,10 +7,13 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-// CommandSuggestion is one candidate shown above the composer when typing "/".
+// CommandSuggestion is one candidate shown above the composer when typing "/"
+// or "@file" path references.
 type CommandSuggestion struct {
 	Name        string
 	Description string
+	Insert      string // optional full composer replacement text (defaults to Name)
+	KeepEditing bool   // when true, Enter inserts the candidate without submitting
 }
 
 // Suggestions renders San's upward-growing slash command candidate list right

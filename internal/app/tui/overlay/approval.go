@@ -343,7 +343,7 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 				}
 			}
 		} else if req.Description != "" {
-			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.Description), width)...)
+			out = append(out, wrapStyled(req.Description, width, func(s string) string { return th.Fg(th.Dim, s) })...)
 		}
 	case req.SkillMeta != nil:
 		label := "/" + req.SkillMeta.SkillName
@@ -352,7 +352,7 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 		}
 		out = append(out, th.Fg(th.Accent, "Skill: ")+th.Fg(th.TextBright, ansi.Truncate(label, max(1, width-7), "…")))
 		if req.SkillMeta.Description != "" {
-			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.SkillMeta.Description), width)...)
+			out = append(out, wrapStyled(req.SkillMeta.Description, width, func(s string) string { return th.Fg(th.Dim, s) })...)
 		}
 	case req.AgentMeta != nil:
 		label := req.AgentMeta.AgentName
@@ -364,19 +364,15 @@ func previewPermissionRequest(req *perm.PermissionRequest, width int, th *theme.
 		}
 		out = append(out, th.Fg(th.Accent, "Agent: ")+th.Fg(th.TextBright, ansi.Truncate(label, max(1, width-7), "…")))
 		if req.AgentMeta.Description != "" {
-			out = append(out, ansi.Wrap(th.Fg(th.Dim, req.AgentMeta.Description), width)...)
+			out = append(out, wrapStyled(req.AgentMeta.Description, width, func(s string) string { return th.Fg(th.Dim, s) })...)
 		}
 	case req.FilePath != "":
 		out = append(out, th.Fg(th.Muted, "File: ")+th.Fg(th.TextBright, ansi.Truncate(req.FilePath, max(1, width-6), "…")))
 		if req.Description != "" {
-			for _, l := range ansi.Wrap(th.Fg(th.Dim, req.Description), width) {
-				out = append(out, l)
-			}
+			out = append(out, wrapStyled(req.Description, width, func(s string) string { return th.Fg(th.Dim, s) })...)
 		}
 	case req.Description != "":
-		for _, l := range ansi.Wrap(th.Fg(th.Text, req.Description), width) {
-			out = append(out, l)
-		}
+		out = append(out, wrapStyled(req.Description, width, func(s string) string { return th.Fg(th.Text, s) })...)
 	case len(req.Arguments) > 0:
 		raw, _ := json.MarshalIndent(req.Arguments, "", "  ")
 		for _, l := range strings.Split(string(raw), "\n") {

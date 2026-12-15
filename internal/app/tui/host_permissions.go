@@ -238,6 +238,10 @@ func (h *Host) requestWorkerApproval(ctx context.Context, taskID string, view *p
 }
 
 func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (*tool.QuestionResponse, error) {
+	return h.askUserQuestionWithCaller(ctx, req, "")
+}
+
+func (h *Host) askUserQuestionWithCaller(ctx context.Context, req *tool.QuestionRequest, caller string) (*tool.QuestionResponse, error) {
 	if req == nil {
 		return nil, nil
 	}
@@ -251,17 +255,20 @@ func (h *Host) askUserQuestion(ctx context.Context, req *tool.QuestionRequest) (
 			if ctx.Err() != nil {
 				return
 			}
-			var prompt tui.Component
-			prompt = overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
-				h.dismissDockedPromptIf(prompt)
+			var q *overlay.Question
+			q = overlay.NewQuestion(req, func(resp *tool.QuestionResponse) {
+				h.dismissDockedPromptIf(q)
 				select {
 				case replyCh <- resp:
 				default:
 				}
 				h.engine.RequestRender()
 			})
-			activePrompt = prompt
-			h.showDockedPrompt(prompt)
+			if caller != "" {
+				q.SetCaller(caller)
+			}
+			activePrompt = q
+			h.showDockedPrompt(q)
 		})
 	})
 

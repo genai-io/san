@@ -29,6 +29,7 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/genai-io/san/internal/upgrade"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go/term"
@@ -157,7 +158,13 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 			h.addNotice(chat.NoticeError, "Auto Memory could not finish: "+err.Error())
 		}
 	} else if notice != "" {
-		h.addNotice(chat.NoticeSuccess, notice)
+		h.layout.Document.Add(chat.NewMemoryUpdateNotice(notice))
+		if h.layout.Transcript.FollowingEnd() {
+			h.layout.Transcript.ScrollToEnd()
+		}
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
 	} else if r.manual {
 		h.addNotice(chat.NoticeInfo, "No memory changes.")
 	}
@@ -675,6 +682,43 @@ func (h *Host) restoreSessionMetadata() {
 	cfg := snap.Config()
 	state := snap.State()
 
+	// Restore saved provider & model so resumed sessions continue on the
+	// provider/model recorded in the session log (matching tuilegacy).
+	if cfg.Provider != nil && *cfg.Provider != "" {
+		savedProv := llm.ProviderID(*cfg.Provider)
+		if (h.provider == nil || h.provider.Name() != string(savedProv)) && h.store != nil {
+			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedProv); err == nil && resolved != nil {
+				h.provider = resolved
+				if h.currentModel == nil {
+					h.currentModel = &llm.CurrentModelInfo{}
+				}
+				h.currentModel.Provider = savedProv
+				if conn, ok := h.store.Connection(savedProv); ok {
+					h.currentModel.AuthMethod = conn.AuthMethod
+				}
+				if h.llmConn != nil {
+					h.llmConn.SetProvider(resolved)
+				}
+			}
+		}
+	}
+	if cfg.Model != nil && *cfg.Model != "" {
+		if h.currentModel == nil {
+			h.currentModel = &llm.CurrentModelInfo{}
+		}
+		if h.provider != nil {
+			h.currentModel.Provider = llm.ProviderID(h.provider.Name())
+		}
+		h.currentModel.ModelID = *cfg.Model
+		if h.llmConn != nil {
+			h.llmConn.SetCurrentModel(h.currentModel)
+		}
+	}
+
+	if h.reminders != nil {
+		h.reminders.RestoreHistory(snap.Messages())
+	}
+
 	if cfg.Mode != nil {
 		h.mode = setting.OperationModeFromString(*cfg.Mode)
 		if h.sessionPerms != nil {
@@ -692,6 +736,10 @@ func (h *Host) restoreSessionMetadata() {
 		if state.AutopilotProgress.Status != "" {
 			h.autoPilot.MissionState = setting.MissionState(state.AutopilotProgress.Status)
 		}
+	}
+	// Never silently auto-resume a running mission on startup/resume; clamp to paused.
+	if h.autoPilot.MissionState == setting.MissionRunning {
+		h.autoPilot.MissionState = setting.MissionPaused
 	}
 	if h.tracker != nil {
 		h.tracker.Reset()
@@ -711,6 +759,19 @@ func (h *Host) restoreSessionMetadata() {
 	}
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()
+
+	// Report any unfinished model/tool work recorded before an interrupted exit.
+	unfinished := snap.Unfinished()
+	if len(unfinished.Inferences) > 0 {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Resumed with %d unfinished model call(s); no response was committed and no call was retried.", len(unfinished.Inferences)))
+	}
+	for _, call := range unfinished.NeverRan {
+		h.addNotice(chat.NoticeWarning, "Tool call "+call+" did not pass its permission gate; it was not run.")
+	}
+	for _, call := range unfinished.Unknown {
+		h.addNotice(chat.NoticeWarning, "Tool call "+call+" was allowed but has no committed completion; its outcome is unknown and it was not retried.")
+	}
+	h.refreshStatus()
 }
 
 // ── Runtime Config Drift Detection ──────────────────────────────────────────
@@ -758,14 +819,15 @@ func (h *Host) currentAutoMemoryConfig() runtime.AutoMemoryConfig {
 
 type focusInterceptTerminal struct {
 	term.Terminal
-	onFocus func(focused bool)
+	onFocus  func(focused bool)
+	onResize func(sz term.Size)
 }
 
-func newFocusInterceptTerminal(base term.Terminal, onFocus func(bool)) term.Terminal {
+func newFocusInterceptTerminal(base term.Terminal, onFocus func(bool), onResize func(term.Size)) term.Terminal {
 	if base == nil {
 		base = term.NewTTY()
 	}
-	return &focusInterceptTerminal{Terminal: base, onFocus: onFocus}
+	return &focusInterceptTerminal{Terminal: base, onFocus: onFocus, onResize: onResize}
 }
 
 func (f *focusInterceptTerminal) Start(onInput func([]byte), onResize func(term.Size)) error {
@@ -781,7 +843,14 @@ func (f *focusInterceptTerminal) Start(onInput func([]byte), onResize func(term.
 		if onInput != nil {
 			onInput(p)
 		}
-	}, onResize)
+	}, func(sz term.Size) {
+		if f.onResize != nil {
+			f.onResize(sz)
+		}
+		if onResize != nil {
+			onResize(sz)
+		}
+	})
 }
 
 func (h *Host) onTerminalFocus(focused bool) {
@@ -986,9 +1055,62 @@ func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 		h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
 	}
+	h.noteUntrustedWorkspace(newCWD)
 	h.agentReloadPending = true
 	h.reconfigureAgentTool()
 	if h.showGitBar {
 		h.pollGitBarAsync()
+	}
+}
+
+func (h *Host) noteUntrustedWorkspace(cwd string) {
+	findings := trust.ReviewAndTrustIfClean(cwd)
+	if len(findings) == 0 {
+		return
+	}
+	h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
+		setting.TrustKey(cwd), strings.Join(findings, "\n- ")))
+}
+
+func (h *Host) wireMCPToolsChanged() {
+	if h.mcp == nil {
+		return
+	}
+	h.mcp.SetOnToolsChanged(func() {
+		if h.engine == nil {
+			return
+		}
+		h.engine.Update(func() {
+			h.agentReloadPending = true
+			h.reconfigureAgentTool()
+		})
+	})
+}
+
+func (h *Host) autoConnectMCP() {
+	if h.mcp == nil {
+		return
+	}
+	for _, srv := range h.mcp.List() {
+		name := srv.Config.Name
+		if h.mcp.IsDisabled(name) {
+			continue
+		}
+		h.mcp.SetConnecting(name, true)
+		serverSet := h.mcp
+		go func(serverName string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if err := serverSet.Connect(ctx, serverName); err != nil {
+				log.Logger().Debug("mcp auto-connect failed", zap.String("server", serverName), zap.Error(err))
+				return
+			}
+			if h.engine != nil {
+				h.engine.Update(func() {
+					h.agentReloadPending = true
+					h.reconfigureAgentTool()
+				})
+			}
+		}(name)
 	}
 }

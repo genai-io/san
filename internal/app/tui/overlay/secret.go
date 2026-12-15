@@ -97,15 +97,16 @@ func (s *SecretPrompt) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if title == "" {
 			title = "Enter secret"
 		}
-		masked := strings.Repeat("•", len(s.buf))
+		masked := clipInputTail(strings.Repeat("•", len(s.buf)), max(1, contentW-3))
+		cursor := ""
 		if s.focused {
-			masked += "▌"
+			cursor = ansi.CursorMarker + ansi.SoftCursor(" ")
 		}
 		return []string{
 			"",
 			"  " + th.Fg(th.Warning, "⚿ ") + th.Style().Fg(th.TextBright).Bold().Render(ansi.Truncate(title, max(1, contentW-2), "…")),
-			"  " + th.Fg(th.Accent, "❭ ") + th.Fg(th.TextBright, ansi.Truncate(masked, max(1, contentW-2), "…")),
-			"  " + th.Fg(th.Muted, "Enter submit · Esc cancel"),
+			"  " + th.Fg(th.Accent, "❭ ") + th.Fg(th.TextBright, masked) + cursor,
+			"  " + th.Fg(th.Muted, ansi.Truncate("Enter submit · Esc cancel", contentW, "…")),
 			"",
 		}
 	})

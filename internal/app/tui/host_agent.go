@@ -97,17 +97,22 @@ func memoryTypeForLevel(level string) string {
 }
 
 func (h *Host) activePersona() *persona.Persona {
-	if h.settings == nil || h.personas == nil {
+	if h.personas == nil {
 		return nil
 	}
-	snap := h.settings.Snapshot()
-	if snap == nil || snap.Persona == "" || snap.Persona == persona.DefaultName {
+	name := h.personaOverride
+	if name == "" && h.settings != nil {
+		if snap := h.settings.Snapshot(); snap != nil {
+			name = snap.Persona
+		}
+	}
+	if name == "" || name == persona.DefaultName {
 		return nil
 	}
-	p, ok := h.personas.Get(snap.Persona)
+	p, ok := h.personas.Get(name)
 	if !ok || p.IsBuiltin() {
 		log.Logger().Warn("configured persona not found; using built-in default",
-			zap.String("persona", snap.Persona))
+			zap.String("persona", name))
 		return nil
 	}
 	return p
@@ -367,11 +372,11 @@ func (hi *hostInteractions) Approve(ctx context.Context, source tool.AgentIntera
 	return hi.host.requestWorkerApproval(ctx, source.TaskID, request)
 }
 
-func (hi *hostInteractions) Ask(ctx context.Context, _ tool.AgentInteractionSource, request *tool.QuestionRequest) (*tool.QuestionResponse, error) {
+func (hi *hostInteractions) Ask(ctx context.Context, source tool.AgentInteractionSource, request *tool.QuestionRequest) (*tool.QuestionResponse, error) {
 	if hi.host == nil {
 		return &tool.QuestionResponse{Cancelled: true}, fmt.Errorf("question UI unavailable")
 	}
-	return hi.host.askUserQuestion(ctx, request)
+	return hi.host.askUserQuestionWithCaller(ctx, request, source.Label())
 }
 
 type hostWorkerResolver struct {

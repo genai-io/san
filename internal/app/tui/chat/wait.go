@@ -196,14 +196,28 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 			hintBudget -= 3 // footerStatusGap matching tuilegacy
 		}
 		var rightParts []string
-		if showHistory {
-			if h := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget); h != "" {
-				rightParts = append(rightParts, h)
-				hintBudget -= ansi.Width(h) + 3
+		// Prioritize the installed-update prompt ("Restart to update") over
+		// collapsed task history on narrow viewports, matching tuilegacy.
+		if showUpdate {
+			const cta = "Restart to update"
+			if prefix, ok := strings.CutSuffix(w.updateNotice, cta); ok && prefix != "" {
+				full := th.Fg(th.Muted, prefix) + th.Fg(th.Success, cta)
+				if hintBudget >= ansi.Width(full) {
+					rightParts = append(rightParts, full)
+					hintBudget -= ansi.Width(full) + 3
+				} else if hintBudget >= ansi.Width(cta) {
+					rightParts = append(rightParts, th.Fg(th.Success, cta))
+					hintBudget -= ansi.Width(cta) + 3
+				}
+			} else if hintBudget >= ansi.Width(w.updateNotice) {
+				rightParts = append(rightParts, th.Fg(th.Success, w.updateNotice))
+				hintBudget -= ansi.Width(w.updateNotice) + 3
 			}
 		}
-		if showUpdate && hintBudget >= ansi.Width(w.updateNotice) {
-			rightParts = append(rightParts, th.Fg(th.Success, w.updateNotice))
+		if showHistory && hintBudget > 0 {
+			if h := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget); h != "" {
+				rightParts = append(rightParts, h)
+			}
 		}
 		right := strings.Join(rightParts, "   ")
 		if right == "" {

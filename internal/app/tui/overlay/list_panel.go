@@ -426,10 +426,23 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 
 		if p.inDetail {
 			budget := CardBodyHeight(ctx.Viewport.Height, false, false)
+			var wrapped []string
+			for _, l := range p.detailLines {
+				wrapped = append(wrapped, wrapStyled(l, max(1, innerW-2), func(s string) string {
+					return th.Fg(th.Text, s)
+				})...)
+			}
+			if p.detailScroll > max(0, len(wrapped)-1) {
+				p.detailScroll = max(0, len(wrapped)-1)
+			}
+			end := min(len(wrapped), p.detailScroll+budget)
 			var body []string
-			end := min(len(p.detailLines), p.detailScroll+budget)
-			for _, l := range p.detailLines[p.detailScroll:end] {
-				body = append(body, "  "+th.Fg(th.Text, ansi.Truncate(l, max(1, innerW-2), "…")))
+			for _, l := range wrapped[p.detailScroll:end] {
+				body = append(body, "  "+l)
+			}
+			hints := "↑/↓ scroll · PgUp/PgDn page · Esc back"
+			if len(wrapped) > budget {
+				hints = fmt.Sprintf("lines %d–%d of %d · ↑/↓ scroll · PgUp/PgDn page · Esc back", p.detailScroll+1, end, len(wrapped))
 			}
 			return RenderCard(ctx, cols, CardFrame{
 				Glyph:      p.opts.Glyph,
@@ -437,7 +450,7 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				Breadcrumb: p.detailTitle,
 				Focused:    p.focused,
 				Body:       body,
-				Hints:      "↑/↓ scroll · PgUp/PgDn page · Esc back",
+				Hints:      hints,
 			}).Rows
 		}
 
@@ -491,7 +504,9 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			var wrapped []string
 			if hasSel {
 				if desc := strings.TrimSpace(sel.Description); desc != "" {
-					wrapped = ansi.Wrap(th.Fg(th.Muted, desc), max(1, innerW-2))
+					wrapped = wrapStyled(desc, max(1, innerW-2), func(s string) string {
+						return th.Fg(th.Muted, s)
+					})
 					if len(wrapped) > descSlots {
 						wrapped = wrapped[:descSlots]
 						wrapped[descSlots-1] = ansi.Truncate(wrapped[descSlots-1], max(1, innerW-3), "…")

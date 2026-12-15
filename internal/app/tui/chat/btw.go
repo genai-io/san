@@ -244,7 +244,9 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 			var bodyLines []string
 			if s.isErr {
 				for _, rawLine := range strings.Split(s.answer, "\n") {
-					wrapped := ansi.Wrap(th.Fg(th.Error, rawLine), outRoom)
+					wrapped := WrapStyled(rawLine, outRoom, func(line string) string {
+						return th.Fg(th.Error, line)
+					})
 					if len(wrapped) == 0 {
 						bodyLines = append(bodyLines, "")
 						continue

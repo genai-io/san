@@ -176,10 +176,10 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 	}
 	roots := compact(root)
 	var rows []overlay.ListRow
-	var walk func(vn *viewNode, prefix string, isLast, isRoot bool)
-	walk = func(vn *viewNode, prefix string, isLast, isRoot bool) {
-		nodePrefix, childPrefix := "", ""
-		if !isRoot {
+	var walk func(vn *viewNode, prefix string, isLast, isRoot, forked bool)
+	walk = func(vn *viewNode, prefix string, isLast, isRoot, forked bool) {
+		nodePrefix, childPrefix := prefix, prefix
+		if !isRoot && forked {
 			if isLast {
 				nodePrefix = prefix + "└─ "
 				childPrefix = prefix + "   "
@@ -207,12 +207,14 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 			Enabled:     vn.node.Seq == head,
 			Warning:     onBranch[vn.node.Seq] && vn.node.Seq != head,
 		})
+		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
-			walk(c, childPrefix, i == len(vn.children)-1, false)
+			walk(c, childPrefix, i == len(vn.children)-1, false, isFork)
 		}
 	}
+	isRootFork := len(roots) > 1
 	for i, r := range roots {
-		walk(r, "", i == len(roots)-1, true)
+		walk(r, "", i == len(roots)-1, true, isRootFork)
 	}
 	return rows
 }
@@ -802,10 +804,20 @@ func (h *Host) applyPersona(name string) {
 			return
 		}
 	}
-	if err := setting.SavePersonaAt(h.cwd, name, setting.ScopeUser); err != nil {
+	scope := setting.ScopeUser
+	if h.personas != nil {
+		if p, ok := h.personas.Get(name); ok && p.Scope == persona.ScopeProject {
+			scope = setting.ScopeProject
+		}
+	}
+	if setting.PersonaAt(h.cwd, setting.ScopeProject) != "" {
+		scope = setting.ScopeProject
+	}
+	if err := setting.SavePersonaAt(h.cwd, name, scope); err != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save persona: %v", err))
 		return
 	}
+	h.personaOverride = ""
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
@@ -813,6 +825,11 @@ func (h *Host) applyPersona(name string) {
 	h.applyPersonaAgents()
 	if h.reminders != nil {
 		h.reminders.RequeueSystemReminders()
+	}
+	if h.runtime != nil {
+		if sys := h.runtime.System(); sys != nil {
+			system.SwapPersona(sys, h.personaPrompt())
+		}
 	}
 	h.reconfigureAgentTool()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched persona to %s", name))
@@ -948,6 +965,15 @@ func (h *Host) reloadPlugins() {
 	h.commands = command.Default()
 	h.subagents = subagent.Default()
 	h.mcp = mcp.Default()
+	h.wireMCPToolsChanged()
+	h.syncSettingsToHookEngine()
+	h.applyPersonaSkills()
+	h.applyPersonaAgents()
+	if h.reminders != nil {
+		h.reminders.RequeueSystemReminders()
+	}
+	h.agentReloadPending = true
+	h.reconfigureAgentTool()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Reloaded %d plugin(s).", h.plugins.Count()))
 }
 

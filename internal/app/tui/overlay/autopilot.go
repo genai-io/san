@@ -1302,28 +1302,26 @@ func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols
 	var body []string
 	switch {
 	case p.pickModel != "":
-		body = append(body, ansi.Wrap(th.Fg(th.Muted, "How hard it thinks before each call. Lower is faster and cheaper."), innerW)...)
+		body = append(body, wrapStyled("How hard it thinks before each call. Lower is faster and cheaper.", innerW, func(s string) string { return th.Fg(th.Muted, s) })...)
 	case p.pickVendor != "":
 		query := string(p.modelFilter)
-		var filterLine string
+		var spans []surfaceSpan
+		spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
 		if query == "" {
-			ph := ansi.Truncate("Type to filter models…", max(1, innerW-3), "…")
 			if p.focused {
-				filterLine = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
-			} else {
-				filterLine = " " + th.Fg(th.Muted, ph)
+				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
 			}
+			spans = append(spans, surfaceSpan{text: "Type to filter models…", style: th.Style().Fg(th.Muted)})
 		} else {
-			shown := tailToWidth(query, max(1, innerW-2))
+			shown := tailToWidth(query, max(1, innerW-3))
+			spans = append(spans, surfaceSpan{text: shown, style: th.Style().Fg(th.TextBright)})
 			if p.focused {
-				filterLine = " " + th.Fg(th.TextBright, shown) + ansi.CursorMarker + ansi.SoftCursor(" ")
-			} else {
-				filterLine = " " + th.Fg(th.TextBright, shown)
+				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
 			}
 		}
-		body = append(body, th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(filterLine, innerW)))
+		body = append(body, renderSurfaceRow(th, innerW, spans...))
 	default:
-		body = append(body, ansi.Wrap(th.Fg(th.Muted, "Pick a connected provider, or keep the session model. A cheap, fast model is usually enough."), innerW)...)
+		body = append(body, wrapStyled("Pick a connected provider, or keep the session model. A cheap, fast model is usually enough.", innerW, func(s string) string { return th.Fg(th.Muted, s) })...)
 	}
 	body = append(body, "")
 
@@ -1378,29 +1376,29 @@ func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols
 
 func (p *Autopilot) renderExportCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
 	dir := shortenHomePath(setting.AutoPilotPresetDir())
-	body := ansi.Wrap(th.Fg(th.Muted, "Save this setup — mission, system prompt, model and switches — as a preset under "+dir+"/"), innerW)
+	body := wrapStyled("Save this setup — mission, system prompt, model and switches — as a preset under "+dir+"/", innerW, func(s string) string {
+		return th.Fg(th.Muted, s)
+	})
 	body = append(body, "")
 
 	name := string(p.nameBuffer)
 	label := th.Fg(th.Text, "Name") + "  "
 	boxW := max(1, min(48, innerW-6))
-	var field string
+	var spans []surfaceSpan
+	spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
 	if name == "" {
-		ph := ansi.Truncate("preset-name", max(1, boxW-3), "…")
 		if p.focused {
-			field = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
-		} else {
-			field = " " + th.Fg(th.Muted, ph)
+			spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
 		}
+		spans = append(spans, surfaceSpan{text: "preset-name", style: th.Style().Fg(th.Muted)})
 	} else {
-		shown := tailToWidth(name, max(1, boxW-2))
+		shown := tailToWidth(name, max(1, boxW-3))
+		spans = append(spans, surfaceSpan{text: shown, style: th.Style().Fg(th.TextBright)})
 		if p.focused {
-			field = " " + th.Fg(th.TextBright, shown) + ansi.CursorMarker + ansi.SoftCursor(" ")
-		} else {
-			field = " " + th.Fg(th.TextBright, shown)
+			spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
 		}
 	}
-	body = append(body, ansi.Truncate(label+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(field, boxW)), innerW, ""))
+	body = append(body, ansi.Truncate(label+renderSurfaceRow(th, boxW, spans...), innerW, ""))
 	if trimmed := strings.TrimSpace(name); trimmed != "" {
 		preview := ansi.Truncate("→ "+trimmed+".json", max(1, innerW-6), "…")
 		body = append(body, "", "      "+th.Fg(th.Dim, preview))

@@ -300,7 +300,22 @@ func (h *Host) openModelPicker() {
 				_ = llm.Logout(pid, auth)
 				_ = h.store.Disconnect(pid)
 				_ = h.store.RemoveCachedModels(pid, auth)
-				reloadPicker(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
+				h.engine.Update(func() {
+					if h.currentModel != nil && h.currentModel.Provider == pid {
+						h.provider = nil
+						h.currentModel = nil
+						if h.llmConn != nil {
+							h.llmConn.SetProvider(nil)
+							h.llmConn.SetCurrentModel(nil)
+						}
+						h.reconfigureAgentTool()
+					}
+					c, p := h.buildModelPickerData()
+					picker.Reload(c, p)
+					picker.SetStatus(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
+					h.refreshStatus()
+					h.engine.RequestRender()
+				})
 			}()
 		},
 		OnCancel: h.dismissOverlay,

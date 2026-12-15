@@ -403,7 +403,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	rawTerm := term.NewHeadless(80, 24)
 	wrapped := newFocusInterceptTerminal(rawTerm, func(focused bool) {
 		focusEvents = append(focusEvents, focused)
-	})
+	}, nil)
 	_ = wrapped.Start(func([]byte) {}, func(term.Size) {})
 	rawTerm.SendInput([]byte("\x1b[O\x1b[I"))
 	if len(focusEvents) != 2 || focusEvents[0] != false || focusEvents[1] != true {

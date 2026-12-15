@@ -3,22 +3,37 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
+	"github.com/genai-io/san/internal/app/tuilegacy/widgets/suggest"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/widget"
 )
 
 func (h *Host) updateSlashSuggestions(text string) {
-	if !strings.HasPrefix(text, "/") || strings.Contains(text, "\n") {
+	if strings.Contains(text, "\n") {
+		h.layout.Suggestions.Clear()
+		return
+	}
+	// @file path suggestions when the trailing token starts with '@'.
+	if atIdx := suggest.FileQueryStart(text); atIdx >= 0 {
+		query := text[atIdx+1:]
+		matches := matchFileSuggestions(h.cwd, text[:atIdx], query, 12)
+		h.layout.Suggestions.SetItems(matches)
+		return
+	}
+	if !strings.HasPrefix(text, "/") {
 		h.layout.Suggestions.Clear()
 		return
 	}
@@ -74,7 +89,8 @@ func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bo
 	if row != 0 || !strings.HasPrefix(text, "/") {
 		return widget.Completion{}, false
 	}
-	head := text[:min(col, len(text))]
+	runes := []rune(text)
+	head := string(runes[:min(col, len(runes))])
 	prefix := strings.TrimPrefix(strings.ToLower(head), "/")
 	if h.commands != nil {
 		if matches := h.commands.Matching(prefix); len(matches) > 0 {
@@ -85,6 +101,102 @@ func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bo
 		}
 	}
 	return widget.Completion{}, false
+}
+
+func matchFileSuggestions(cwd, prefixText, query string, limit int) []chat.CommandSuggestion {
+	if cwd == "" || limit <= 0 {
+		return nil
+	}
+	lowerQ := strings.ToLower(strings.TrimSpace(query))
+	const (
+		maxDirs  = 1000
+		maxDepth = 5
+	)
+	type candidate struct {
+		rel   string
+		isDir bool
+		score int
+	}
+	var cands []candidate
+	dirsVisited := 0
+	_ = filepath.WalkDir(cwd, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if path == cwd {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			switch name {
+			case ".git", "node_modules", "vendor", ".codegraph", ".next", "dist", "build", "__pycache__":
+				return filepath.SkipDir
+			}
+			dirsVisited++
+			if dirsVisited > maxDirs {
+				return filepath.SkipDir
+			}
+		}
+		rel, err := filepath.Rel(cwd, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		depth := strings.Count(rel, "/")
+		if d.IsDir() && depth >= maxDepth {
+			return filepath.SkipDir
+		}
+		lowerRel := strings.ToLower(rel)
+		lowerBase := strings.ToLower(name)
+		score := 0
+		switch {
+		case lowerQ == "":
+			if depth > 1 {
+				return nil
+			}
+			score = 10 + depth
+		case strings.HasPrefix(lowerRel, lowerQ):
+			score = 1
+		case strings.HasPrefix(lowerBase, lowerQ):
+			score = 2
+		case strings.Contains(lowerRel, lowerQ):
+			score = 3
+		default:
+			return nil
+		}
+		cands = append(cands, candidate{rel: rel, isDir: d.IsDir(), score: score})
+		return nil
+	})
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].score != cands[j].score {
+			return cands[i].score < cands[j].score
+		}
+		if cands[i].isDir != cands[j].isDir {
+			return !cands[i].isDir
+		}
+		return cands[i].rel < cands[j].rel
+	})
+	if len(cands) > limit {
+		cands = cands[:limit]
+	}
+	out := make([]chat.CommandSuggestion, 0, len(cands))
+	for _, c := range cands {
+		display := "@" + c.rel
+		desc := "file"
+		insert := prefixText + "@" + c.rel + " "
+		if c.isDir {
+			display += "/"
+			desc = "dir"
+			insert = prefixText + "@" + c.rel + "/"
+		}
+		out = append(out, chat.CommandSuggestion{
+			Name:        display,
+			Description: desc,
+			Insert:      insert,
+			KeepEditing: true,
+		})
+	}
+	return out
 }
 
 func (h *Host) handleSlashCommand(text string) bool {
@@ -263,6 +375,9 @@ func (h *Host) handleSlashCommand(text string) bool {
 				if args != "" {
 					userMsg += " " + args
 				}
+				if h.runtime != nil && !h.streaming {
+					h.runtime.SetPluginRoot(plugin.FindPluginRootForPath(sk.SkillDir))
+				}
 				h.submitOrQueueWithDisplay(prompt+"\n\n"+userMsg, userMsg)
 				return true
 			}
@@ -279,6 +394,9 @@ func (h *Host) handleSlashCommand(text string) bool {
 					display := "/" + custom.FullName()
 					if args != "" {
 						display += " " + args
+					}
+					if h.runtime != nil && !h.streaming {
+						h.runtime.SetPluginRoot(plugin.FindPluginRootForPath(custom.FilePath))
 					}
 					h.submitOrQueueWithDisplay(wrapped, display)
 					return true
@@ -310,9 +428,7 @@ func (h *Host) submitOrQueueWithDisplay(prompt, display string) {
 		if strings.TrimSpace(queued) == "" {
 			queued = prompt
 		}
-		h.pendingQueue = append(h.pendingQueue, queued)
-		h.layout.Queue.SetItems(h.pendingQueue)
-		h.engine.RequestRender()
+		h.enqueuePrompt(queued)
 		return
 	}
 	h.dispatchTurnWithDisplay(prompt, display)
@@ -464,7 +580,7 @@ func (h *Host) openCommandPalette() {
 		{ID: "/group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
 		{ID: "/search", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
 		{ID: "/mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},
-		{ID: "/theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes (Ctrl+D)"},
+		{ID: "/theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes"},
 		{ID: "find", Name: "Search Transcript", Meta: "Ctrl+F", Description: "Search and highlight matches in the conversation"},
 		{ID: "/clear", Name: "Clear Conversation", Meta: "Ctrl+L", Description: "Start a fresh session"},
 		{ID: "/quit", Name: "Quit San", Meta: "exit", Description: "Exit San cleanly"},
