@@ -56,6 +56,7 @@ var sanLogoRows = []welcomeLogoRow{
 }
 
 const (
+	welcomeLeftInset      = 2
 	welcomeLogoWidth      = 8
 	welcomeLogoGap        = 3
 	welcomeMinBlockWidth  = 28
@@ -87,13 +88,14 @@ func formatWelcome(info welcomeInfo, colored bool) string {
 
 	budget := 0
 	if info.Width > 0 {
-		budget = max(1, info.Width-1-welcomeLogoWidth-welcomeLogoGap)
+		budget = max(1, info.Width-1-welcomeLeftInset-welcomeLogoWidth-welcomeLogoGap)
 	}
 
 	cwd := welcomePath(info.CWD, budget)
 	if colored && cwd != "" {
 		cwd = brandMutedStyle.Render(cwd)
 	}
+	margin := strings.Repeat(" ", welcomeLeftInset)
 	gap := strings.Repeat(" ", welcomeLogoGap)
 
 	lines := make([]string, len(sanLogoRows))
@@ -103,15 +105,20 @@ func formatWelcome(info welcomeInfo, colored bool) string {
 			logo = lipgloss.NewStyle().Foreground(row.color).Render(logo)
 		}
 		if i == 1 && cwd != "" {
-			lines[i] = logo + gap + cwd
+			lines[i] = margin + logo + gap + cwd
 		} else {
-			lines[i] = logo
+			lines[i] = margin + logo
 		}
 	}
 	return "\n" + strings.Join(lines, "\n")
 }
 
 func formatNarrowWelcome(info welcomeInfo, colored bool) string {
+	inset := 0
+	if info.Width <= 0 || info.Width >= 16 {
+		inset = welcomeLeftInset
+	}
+	margin := strings.Repeat(" ", inset)
 	brand := welcomeBrandPlainName
 	if colored {
 		brand = brandMark()
@@ -124,7 +131,7 @@ func formatNarrowWelcome(info welcomeInfo, colored bool) string {
 	if info.CWD != "" {
 		budget := 0
 		if info.Width > 0 {
-			budget = max(1, info.Width-1-ansi.StringWidth(welcomeBrandPlainName)-ansi.StringWidth("  ·  "))
+			budget = max(1, info.Width-1-inset-ansi.StringWidth(welcomeBrandPlainName)-ansi.StringWidth("  ·  "))
 		}
 		if cwd := welcomePath(info.CWD, budget); cwd != "" {
 			if colored {
@@ -133,7 +140,7 @@ func formatNarrowWelcome(info welcomeInfo, colored bool) string {
 			parts = append(parts, cwd)
 		}
 	}
-	line := strings.Join(parts, sep)
+	line := margin + strings.Join(parts, sep)
 	if info.Width > 1 {
 		line = ansi.Truncate(line, info.Width-1, "…")
 	}

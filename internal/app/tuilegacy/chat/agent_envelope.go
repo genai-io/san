@@ -28,18 +28,40 @@ func RenderAgentEnvelope(content string, p RenderContext, expanded bool) string 
 	envelope := parseAgentEnvelope(content)
 	out := envelope.renderWithIdentity(p)
 	if expanded {
-		body := envelope.text()
-		if envelope.taskID != "" {
-			body = "Task ID: " + envelope.taskID + "\n\n" + body
-		}
-		if envelope.outputFile != "" {
-			body += "\n\nOutput file: " + envelope.outputFile
-		}
-		if strings.TrimSpace(body) != "" {
+		if body := envelope.expandedBody(); body != "" {
 			out += renderNestedToolBody(body, p.Width)
 		}
 	}
 	return out
+}
+
+// expandedBody formats the Ctrl+O detail rows tightly without blank-line sprawl,
+// and omits the output log path when the full result is already inline.
+func (e agentEnvelope) expandedBody() string {
+	body := strings.TrimSpace(e.text())
+	var parts []string
+	if e.taskID != "" {
+		parts = append(parts, "Task ID: "+e.taskID)
+	}
+	if body != "" {
+		parts = append(parts, body)
+	}
+	if e.shouldShowOutputFile(body) {
+		parts = append(parts, "Output file: "+widgets.ShortenPath(e.outputFile))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (e agentEnvelope) shouldShowOutputFile(body string) bool {
+	if e.outputFile == "" {
+		return false
+	}
+	if body == "" || envelopeAttr(e.tag, "result-truncated") == "true" {
+		return true
+	}
+	return strings.Contains(body, "too large to inline") ||
+		strings.Contains(body, "output file above") ||
+		strings.Contains(body, "omitted")
 }
 
 func (e agentEnvelope) summary(width int) string {
@@ -171,7 +193,7 @@ func (e agentEnvelope) renderWithIdentity(p RenderContext) string {
 		if found {
 			name := AgentDisplayName(identity, p.AgentIdentities)
 			description := agentDescription(identity.Name, e.description)
-			return e.renderTaskNotice(p.Width, name, description, agentIdentityColor(identity, p.AgentColors))
+			return e.renderTaskNotice(p.Width, name, description, agentIdentityColor(identity, p.AgentColors), true)
 		}
 	}
 	return e.render(p.Width, p.MemberColors)
@@ -186,7 +208,7 @@ func (e agentEnvelope) render(width int, colors map[string]int) string {
 		}
 	}
 	if e.kind == envelopeTask && e.attributed {
-		return e.renderTaskNotice(width, e.description, "", backgroundIdentityColor(e.taskID))
+		return e.renderTaskNotice(width, e.description, "", backgroundIdentityColor(e.taskID), false)
 	}
 	return RenderAgentNotice(e.summary(width), width, colors)
 }

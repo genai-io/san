@@ -950,7 +950,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		resultData.statusInHeading = detail != ""
 	} else if params.ToolCallsExpanded && tool.IsShellTool(tc.Name) {
 		command, description := extractBashCommand(tc.Input)
-		sb.WriteString(renderShellCommandBlock(toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
+		sb.WriteString(renderShellCommandBlock(toolCallStyle, toolCallStyle, shellCallTitle(tc, params), command, description, params.Width, toolCallIcon(tc, params), ""))
 	} else if params.ToolCallsExpanded || resultData.Expanded && hasCompactReceipt(tc.Name) {
 		toolLine := renderToolLine(widgets.ToolDisplayName(tc.Name), params.Width)
 		sb.WriteString(toolLine + "\n")

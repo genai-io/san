@@ -37,8 +37,8 @@ func TestBackgroundIdentityAndSeverity(t *testing.T) {
 			if expanded {
 				want = "Bash"
 			}
-			if !strings.Contains(launch, identity.Render(want)) || !strings.Contains(ansi.Strip(launch), "go test ./...") || !strings.Contains(ansi.Strip(launch), " (Run tests)") {
-				t.Fatalf("launch lost identity or command: %q", launch)
+			if !strings.Contains(launch, identity.Render("●")) || !strings.Contains(launch, toolCallStyle.Render(want)) || !strings.Contains(ansi.Strip(launch), "go test ./...") || !strings.Contains(ansi.Strip(launch), " (Run tests)") {
+				t.Fatalf("launch lost identity anchor or neutral command: %q", launch)
 			}
 		}
 		for _, status := range []string{"completed", "failed", "interrupted", "timeout", "timed_out", "stopped", "killed", "unknown"} {
@@ -55,8 +55,11 @@ func TestBackgroundIdentityAndSeverity(t *testing.T) {
 			wantStatus := lipgloss.NewStyle().Foreground(wantColor).Render(statusLabel)
 			e := parseAgentEnvelope(`<task-notification task-id="task-a12" status="` + status + `" description="Run tests">Error: provider unavailable</task-notification>`)
 			view := e.render(100, nil)
-			if !strings.Contains(view, identity.Render("●")) || !strings.Contains(view, identity.Render("Run tests")) || !strings.Contains(view, wantStatus) {
+			if !strings.Contains(view, identity.Render("●")) || !strings.Contains(view, toolCallStyle.Render("Run tests")) || !strings.Contains(view, wantStatus) {
 				t.Fatalf("%s: identity/status lost: %q", status, view)
+			}
+			if strings.Contains(view, identity.Render("Run tests")) {
+				t.Fatalf("%s: unnamed background description should stay neutral text, not identity-tinted: %q", status, view)
 			}
 			if strings.Contains(ansi.Strip(view), "provider unavailable") && !strings.Contains(view, toolCallStyle.Render(" · provider unavailable")) {
 				t.Fatalf("reason must use normal text: %q", view)

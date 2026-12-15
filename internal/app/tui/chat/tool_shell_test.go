@@ -9,6 +9,7 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestShellCardSingleLineAndZeroOutput(t *testing.T) {
@@ -278,5 +279,33 @@ func TestShellSyntaxHighlighting(t *testing.T) {
 	// stripShellErrorFooter normalizes CRLF in details.Error as well as content.
 	if got := stripShellErrorFooter("line1\r\nError: exit code 1\r\n", "exit code 1\r\n"); got != "line1" {
 		t.Fatalf("stripShellErrorFooter CRLF = %q, want %q", got, "line1")
+	}
+}
+
+func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
+	for _, th := range []*theme.Theme{LightTheme(), DarkTheme()} {
+		tc := NewToolCall("bg-1", tool.ToolBash, `{"command":"sleep 10 && echo ok","description":"Sleep 10 then echo ok"}`, 4, 4)
+		tc.SetResult("Started in background", false, toolresult.BashDetails{TaskID: "7dfa9a11"})
+
+		th.Profile = theme.ProfileTrueColor
+		ctx := tui.RenderContext{Theme: th}
+		rows := tc.Render(ctx, 70).Rows
+		if len(rows) != 2 {
+			t.Fatalf("%s: expected 1 command row + spacer for collapsed background shell, got %d:\n%s", th.Name, len(rows), ansi.Strip(strings.Join(rows, "\n")))
+		}
+		row0 := rows[0]
+		plain := ansi.Strip(row0)
+		if !strings.Contains(plain, "sleep 10 && echo ok · bg · 7dfa9a11") {
+			t.Fatalf("%s: background shell row missing command or badge: %q", th.Name, plain)
+		}
+		wantBadge := th.Style().Fg(th.Dim).Bg(th.SurfaceBg).Render("bg · 7dfa9a11")
+		if !strings.Contains(row0, wantBadge) {
+			t.Fatalf("%s: background shell badge should use calm Dim foreground, got %q", th.Name, row0)
+		}
+		// Launch ● dot must be tinted with the background task's identity color (not Dim).
+		dimDot := th.Fg(th.Dim, "● ")
+		if strings.HasPrefix(row0, dimDot) {
+			t.Fatalf("%s: background shell ● dot lost identity tint: %q", th.Name, row0)
+		}
 	}
 }
