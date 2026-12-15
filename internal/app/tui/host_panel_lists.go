@@ -880,6 +880,7 @@ func (h *Host) openMCPPanel() {
 		OnAction: func(row overlay.ListRow, key string) {
 			if key == "disconnect" {
 				h.mcp.Disconnect(row.ID)
+				h.syncMCPTools()
 				panel.Reload(build())
 				panel.SetStatus("Disconnected "+row.Name, false)
 				return
@@ -894,6 +895,7 @@ func (h *Host) openMCPPanel() {
 					if err != nil {
 						panel.SetStatus(fmt.Sprintf("%s: %v", name, err), true)
 					} else {
+						h.syncMCPTools()
 						panel.SetStatus("✓ Connected "+name, false)
 					}
 					h.engine.RequestRender()

@@ -3,8 +3,12 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,14 +16,18 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/mcp"
+	agentruntime "github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
@@ -312,5 +320,126 @@ func TestMidStreamSlashQueueImagesResumeNoticesAndResize(t *testing.T) {
 	h.applyTerminalResize(resized)
 	if h.viewportWidth() != 132 {
 		t.Fatalf("expected viewportWidth=132 after resize, got %d", h.viewportWidth())
+	}
+}
+
+func TestSyncMCPToolsLiveReconcileAndClose(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, _ := newTestHost(t, 100, 24)
+	h.provider = &stubProvider{name: "fake"}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
+
+	// Start a real in-process Streamable HTTP MCP server.
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "live-sync-test", Version: "1"}, nil)
+	server.AddTool(&sdkmcp.Tool{Name: "probe", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "ok"}}}, nil
+	})
+	httpSrv := httptest.NewServer(sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server { return server }, nil))
+	defer httpSrv.Close()
+
+	servers := mcp.NewServerSetForTest(map[string]mcp.ServerConfig{
+		"live": {Type: mcp.TransportHTTP, URL: httpSrv.URL},
+	})
+	defer func() { _ = servers.Close() }()
+	h.mcp = servers
+
+	// Start an active runtime BEFORE connecting the MCP server.
+	rt := &agentruntime.Runtime{}
+	if err := rt.Start(agentruntime.BuildParams{Provider: h.provider, ModelID: "fake-model", CWD: h.cwd}, nil); err != nil {
+		t.Fatalf("runtime.Start: %v", err)
+	}
+	defer func() { _ = rt.Stop(context.Background()) }()
+	h.runtime = rt
+
+	toolNames := func() []string {
+		var out []string
+		for _, s := range rt.Tools().Schemas() {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	if slices.Contains(toolNames(), "mcp__live__probe") {
+		t.Fatalf("expected mcp__live__probe absent before connect")
+	}
+
+	// Connect MCP server while runtime is already live -> syncMCPTools hot-adds tool.
+	if err := servers.Connect(context.Background(), "live"); err != nil {
+		t.Fatalf("servers.Connect: %v", err)
+	}
+	h.syncMCPTools()
+	if !slices.Contains(toolNames(), "mcp__live__probe") {
+		t.Fatalf("expected mcp__live__probe hot-synced into running runtime, got %v", toolNames())
+	}
+
+	// Disconnect -> syncMCPTools removes MCP tool while keeping built-ins intact.
+	servers.Disconnect("live")
+	h.syncMCPTools()
+	names := toolNames()
+	if slices.Contains(names, "mcp__live__probe") {
+		t.Fatalf("expected mcp__live__probe removed after disconnect, got %v", names)
+	}
+	if !slices.Contains(names, tool.ToolRead) {
+		t.Fatalf("expected built-in Read tool preserved after MCP reconcile, got %v", names)
+	}
+}
+
+func TestFailedOrCanceledInferenceDoesNotSpawnZombieTools(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, ht := newTestHost(t, 100, 24)
+
+	// 1. Failed InferenceEnd carrying a partial Bash ToolCall with empty Input must NOT
+	// install a zombie "(no command)" card in activeTools or Document.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Attempt: 1,
+		Err:     errors.New("stream idle timeout"),
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "partial-bash", Name: tool.ToolBash, Input: ""},
+			}},
+		},
+	})
+	if len(h.activeTools) != 0 || len(h.allTools) != 0 {
+		t.Fatalf("failed InferenceEnd must not install partial tool calls: active=%d all=%d", len(h.activeTools), len(h.allTools))
+	}
+	h.Engine().RenderNow()
+	if screen := strings.Join(ht.ScreenLines(), "\n"); strings.Contains(screen, "(no command)") {
+		t.Fatalf("failed InferenceEnd leaked (no command) zombie card:\n%s", screen)
+	}
+
+	// 2. Late InferenceEnd after stream stopped (!h.streaming) must NOT revive tools.
+	h.streaming = false
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "late-bash", Name: tool.ToolBash, Input: `{"command":"ls"}`},
+			}},
+		},
+	})
+	if len(h.activeTools) != 0 || len(h.allTools) != 0 {
+		t.Fatalf("late InferenceEnd while not streaming revived tool calls: active=%d all=%d", len(h.activeTools), len(h.allTools))
+	}
+
+	// 3. ToolStart backfills empty Input and TurnEnded settles any leftover activeTools.
+	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
+	h.applyOutboxEvent(sdkagent.InferenceEnd{
+		Response: &ai.Response{
+			Content: []ai.Block{{
+				Type:     ai.BlockToolCall,
+				ToolCall: &ai.ToolCall{ID: "backfill-bash", Name: tool.ToolBash, Input: ""},
+			}},
+		},
+	})
+	h.applyOutboxEvent(sdkagent.ToolStart{ID: "backfill-bash", Name: tool.ToolBash, Args: `{"command":"echo backfilled"}`})
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "echo backfilled") || strings.Contains(screen, "(no command)") {
+		t.Fatalf("expected ToolStart to backfill shell command, got:\n%s", screen)
+	}
+	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
+	if len(h.activeTools) != 0 {
+		t.Fatalf("expected TurnEnded to settle leftover activeTools, got %d", len(h.activeTools))
 	}
 }

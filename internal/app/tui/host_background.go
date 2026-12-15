@@ -22,6 +22,7 @@ import (
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/reflect/memory"
 	reflectskill "github.com/genai-io/san/internal/reflect/skill"
@@ -1072,6 +1073,18 @@ func (h *Host) noteUntrustedWorkspace(cwd string) {
 		setting.TrustKey(cwd), strings.Join(findings, "\n- ")))
 }
 
+func (h *Host) syncMCPTools() {
+	if h.mcp == nil {
+		return
+	}
+	if h.runtime != nil {
+		if tools := h.runtime.Tools(); tools != nil {
+			mcp.ReconcileTools(tools, mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp), h.effectiveDisabledTools())
+		}
+	}
+	h.reconfigureAgentTool()
+}
+
 func (h *Host) wireMCPToolsChanged() {
 	if h.mcp == nil {
 		return
@@ -1081,8 +1094,7 @@ func (h *Host) wireMCPToolsChanged() {
 			return
 		}
 		h.engine.Update(func() {
-			h.agentReloadPending = true
-			h.reconfigureAgentTool()
+			h.syncMCPTools()
 		})
 	})
 }
@@ -1091,6 +1103,11 @@ func (h *Host) autoConnectMCP() {
 	if h.mcp == nil {
 		return
 	}
+	if h.mcpConnectCancel != nil {
+		h.mcpConnectCancel()
+	}
+	baseCtx, cancel := context.WithCancel(context.Background())
+	h.mcpConnectCancel = cancel
 	for _, srv := range h.mcp.List() {
 		name := srv.Config.Name
 		if h.mcp.IsDisabled(name) {
@@ -1099,16 +1116,15 @@ func (h *Host) autoConnectMCP() {
 		h.mcp.SetConnecting(name, true)
 		serverSet := h.mcp
 		go func(serverName string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
+			ctx, timeoutCancel := context.WithTimeout(baseCtx, 20*time.Second)
+			defer timeoutCancel()
 			if err := serverSet.Connect(ctx, serverName); err != nil {
 				log.Logger().Debug("mcp auto-connect failed", zap.String("server", serverName), zap.Error(err))
 				return
 			}
 			if h.engine != nil {
 				h.engine.Update(func() {
-					h.agentReloadPending = true
-					h.reconfigureAgentTool()
+					h.syncMCPTools()
 				})
 			}
 		}(name)
