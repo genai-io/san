@@ -322,8 +322,13 @@ func (h *Host) handleRecapCommand() {
 			if text == "" {
 				text = "(No recap generated.)"
 			}
-			_ = aside.FinishChange(context.Background(), rec, text, nil)
-			h.updateNotice(notice, chat.NoticeInfo, "Recap:\n"+text)
+			_ = aside.FinishChange(context.Background(), rec, "/recap \n\n"+text, nil)
+			h.layout.Document.Remove(notice)
+			h.layout.Document.Add(chat.NewRecapNotice("", text))
+			if h.layout.Transcript.FollowingEnd() {
+				h.layout.Transcript.ScrollToEnd()
+			}
+			h.engine.RequestRender()
 		})
 	}()
 }
@@ -449,7 +454,11 @@ func (h *Host) handleTrustCommand() {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	if h.personas != nil {
+		h.personas.Reload()
+	}
 	h.reloadPlugins()
+	h.refreshMemoryContext(h.cwd, "trust")
 	if len(findings) == 0 {
 		h.addNotice(chat.NoticeSuccess, "Trusted "+key+".")
 		return
@@ -697,6 +706,9 @@ func (h *Host) handleTreeCommand(args string) {
 			return
 		}
 		label := strings.TrimSpace(rest)
+		if strings.EqualFold(label, "clear") {
+			label = ""
+		}
 		patch := session.ClearField[string]()
 		if label != "" {
 			patch = session.SetField(label)

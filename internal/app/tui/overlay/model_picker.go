@@ -874,20 +874,24 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 			display = strings.Repeat("•", len(m.credForm.values[i]))
 		}
 		isFoc := i == m.credForm.focus
-		var field string
-		if isFoc {
-			field = th.Fg(th.TextBright, display) + ansi.CursorMarker + ansi.SoftCursor(" ")
-		} else {
-			field = th.Fg(th.Muted, display)
-		}
-		if display == "" && !isFoc {
-			field = th.Fg(th.Dim, "(empty)")
-		}
 		label := th.Fg(th.Muted, varName+": ")
 		if isFoc {
 			label = th.Style().Fg(th.Focus).Bold().Render(varName + ": ")
 		}
-		inputBox := th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(" "+field, max(12, min(42, w-len(varName)-10))))
+		boxW := max(12, min(42, w-len(varName)-10))
+		var spans []surfaceSpan
+		spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
+		if isFoc {
+			spans = append(spans,
+				surfaceSpan{text: clipInputTail(display, max(1, boxW-3)), style: th.Style().Fg(th.TextBright)},
+				surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
+			)
+		} else if display == "" {
+			spans = append(spans, surfaceSpan{text: "(empty)", style: th.Style().Fg(th.Dim)})
+		} else {
+			spans = append(spans, surfaceSpan{text: clipInputTail(display, max(1, boxW-2)), style: th.Style().Fg(th.Muted)})
+		}
+		inputBox := renderSurfaceRow(th, boxW, spans...)
 		out = append(out, "      "+label+inputBox)
 	}
 	if m.credForm.errMsg != "" {

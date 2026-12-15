@@ -196,7 +196,31 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 		var body []string
 		var footer []string
 		if cur := s.currentTab(); cur != nil {
-			for i, it := range cur.Items {
+			if s.selected >= 0 && s.selected < len(cur.Items) && cur.Items[s.selected].Description != "" {
+				for _, dl := range wrapStyled(cur.Items[s.selected].Description, max(1, innerW-2), func(line string) string {
+					return th.Fg(th.Muted, line)
+				}) {
+					footer = append(footer, "  "+dl)
+				}
+			}
+			budget := CardBodyHeight(ctx.Viewport.Height, hasTabs, false)
+			footerNeed := len(footer)
+			if footerNeed > 0 {
+				footerNeed++
+			}
+			visRows := max(1, budget-footerNeed)
+			start := 0
+			if len(cur.Items) > visRows {
+				if s.selected >= visRows {
+					start = s.selected - visRows + 1
+				}
+				if start+visRows > len(cur.Items) {
+					start = max(0, len(cur.Items)-visRows)
+				}
+			}
+			end := min(len(cur.Items), start+visRows)
+			for i := start; i < end; i++ {
+				it := cur.Items[i]
 				isSel := i == s.selected
 				var val string
 				var valW int
@@ -209,7 +233,7 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 					val = settingValueStyle(th, valText) + "  "
 					valW = ansi.Width(valText) + 2
 				}
-				labelBudget := max(10, innerW-2-valW-2)
+				labelBudget := max(1, innerW-2-valW-2)
 				labelText := ansi.Truncate(it.Label, labelBudget, "…")
 				var left string
 				if isSel {
@@ -219,11 +243,6 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 				}
 				gap := max(2, innerW-ansi.Width(left)-valW)
 				body = append(body, ansi.Truncate(left+strings.Repeat(" ", gap)+val, innerW, "…"))
-			}
-			if s.selected >= 0 && s.selected < len(cur.Items) && cur.Items[s.selected].Description != "" {
-				for _, dl := range ansi.Wrap(th.Fg(th.Muted, cur.Items[s.selected].Description), max(1, innerW-2)) {
-					footer = append(footer, "  "+dl)
-				}
 			}
 		}
 

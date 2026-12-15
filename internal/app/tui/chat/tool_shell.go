@@ -147,9 +147,9 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		blockRows = append(blockRows, blockRow{text: styled, width: w})
 	}
 
-	// Never silently drop critical status badges (error, approval, background)
-	// when a long command filled the full width of the last row.
-	if !badgePlaced && badgeText != "" && (t.status == ToolError || t.status == ToolAwaitingApproval || details.TaskID != "") {
+	// Never silently drop status or elapsed duration badges when a long command
+	// filled the full width of the last row.
+	if !badgePlaced && badgeText != "" {
 		bText := ansi.Truncate(badgeText, cmdRoom, "…")
 		blockRows = append(blockRows, blockRow{
 			text:  th.Style().Fg(badgeClr).Bg(cmdBg).Render(bText),
@@ -218,6 +218,19 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		rows = append(rows, ansi.Truncate(line, effectiveOutW, ""))
 	}
 
+	if t.decision != nil {
+		verdict := "approved"
+		clr := th.Muted
+		if !t.decision.Approved {
+			verdict = "escalated"
+			clr = th.Warning
+		}
+		note := "autopilot · " + verdict
+		if r := strings.TrimSpace(t.decision.Reason); r != "" {
+			note += " · " + r
+		}
+		rows = append(rows, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(clr, ansi.Truncate(note, max(1, cols-6), "…")))
+	}
 	return rows
 }
 
@@ -292,9 +305,15 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		}
 	}
 	if (output == "" && extraError == "") || (hasDetails && details.LineCount == 0 && !t.expanded) {
-		if t.status == ToolDone && t.expanded {
+		if t.status == ToolRunning && t.progress != nil && strings.TrimSpace(t.progress.Counter) != "" {
+			return []string{strings.TrimSpace(t.progress.Counter)}, ""
+		}
+		if t.status == ToolDone && t.expanded && details.TaskID == "" {
 			return []string{"no output"}, ""
 		}
+		return nil, ""
+	}
+	if !t.expanded && t.status != ToolError && t.bashPreviewLines == 0 {
 		return nil, ""
 	}
 

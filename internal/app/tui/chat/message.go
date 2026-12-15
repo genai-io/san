@@ -6,9 +6,11 @@ import (
 	"time"
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 	"github.com/genai-io/tui-go/widget"
 )
 
@@ -25,13 +27,19 @@ func normalizeNewlines(s string) string {
 // so fullscreen prompt navigation can jump directly between turns.
 type UserMessage struct {
 	tui.Cache
-	content   string
-	images    []*widget.Image
-	lastProto ansi.ImageProtocol
+	content       string
+	autopilotNote string
+	images        []*widget.Image
+	lastProto     ansi.ImageProtocol
 }
 
 func NewUserMessage(content string) *UserMessage {
 	return &UserMessage{content: content}
+}
+
+func (u *UserMessage) SetAutopilotNote(note string) {
+	u.autopilotNote = strings.TrimSpace(note)
+	u.Invalidate()
 }
 
 func (u *UserMessage) SetImages(imgs []ai.Image) {
@@ -61,12 +69,23 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
 		promptW := ansi.Width(userPromptGlyph)
 		gutter := strings.Repeat(" ", promptW)
-		innerW := max(1, cols-promptW)
+		innerW := max(1, cols-1-promptW)
 
-		rawLines := strings.Split(normalizeNewlines(u.content), "\n")
+		bodyText := u.content
+		if strings.TrimSpace(bodyText) == "" && len(u.images) > 0 {
+			pills := make([]string, len(u.images))
+			for i := range u.images {
+				pills[i] = fmt.Sprintf("[Image #%d]", i+1)
+			}
+			bodyText = strings.Join(pills, " ")
+		}
+
+		rawLines := strings.Split(normalizeNewlines(bodyText), "\n")
 		var out []string
 		for i, raw := range rawLines {
-			wrapped := ansi.Wrap(th.Fg(th.Text, raw), innerW)
+			wrapped := WrapStyled(raw, innerW, func(line string) string {
+				return styleUserLineWithImagePills(line, th)
+			})
 			for j, wl := range wrapped {
 				if i == 0 && j == 0 {
 					out = append(out, ansi.PromptStartMarker+prompt+wl)
@@ -74,6 +93,9 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 					out = append(out, gutter+wl)
 				}
 			}
+		}
+		if u.autopilotNote != "" {
+			out = append(out, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(th.Muted, ansi.Truncate(u.autopilotNote, max(1, cols-6), "…")))
 		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(u.images) > 0 {
 			for _, im := range u.images {
@@ -85,6 +107,26 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		out = append(out, "")
 		return out
 	})
+}
+
+func styleUserLineWithImagePills(line string, th *theme.Theme) string {
+	locs := core.InlineImageTokenRe.FindAllStringIndex(line, -1)
+	if len(locs) == 0 {
+		return th.Fg(th.Text, line)
+	}
+	var b strings.Builder
+	pos := 0
+	for _, loc := range locs {
+		if loc[0] > pos {
+			b.WriteString(th.Fg(th.Text, line[pos:loc[0]]))
+		}
+		b.WriteString(th.Style().Fg(th.Focus).Bold().Render(line[loc[0]:loc[1]]))
+		pos = loc[1]
+	}
+	if pos < len(line) {
+		b.WriteString(th.Fg(th.Text, line[pos:]))
+	}
+	return b.String()
 }
 
 // ThinkingMode mirrors setting.ThinkingDisplay* values.
@@ -187,6 +229,24 @@ func (a *AssistantMessage) mdRenderer(width int) *oldchat.MDRenderer {
 	return a.md
 }
 
+// TickThinking refreshes live elapsed thinking time while the model is
+// reasoning between deltas.
+func (a *AssistantMessage) TickThinking() bool {
+	if !a.streaming || a.thinkingStart.IsZero() || strings.TrimSpace(a.text) != "" {
+		return false
+	}
+	a.thinkingDuration = time.Since(a.thinkingStart)
+	a.Invalidate()
+	return true
+}
+
+func formatThinkingDuration(d time.Duration) string {
+	if d >= 10*time.Second {
+		return fmt.Sprintf("%.0fs", d.Seconds())
+	}
+	return fmt.Sprintf("%.1fs", d.Seconds())
+}
+
 func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
@@ -200,17 +260,19 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 				label := "Thought"
 				if a.streaming && strings.TrimSpace(a.text) == "" {
 					if a.thinkingDuration >= 100*time.Millisecond {
-						label = fmt.Sprintf("Thinking · %.1fs", a.thinkingDuration.Seconds())
+						label = "Thinking · " + formatThinkingDuration(a.thinkingDuration)
 					} else {
 						label = "Thinking…"
 					}
 				} else if a.thinkingDuration >= 100*time.Millisecond {
-					label = fmt.Sprintf("Thought for %.1fs", a.thinkingDuration.Seconds())
+					label = "Thought for " + formatThinkingDuration(a.thinkingDuration)
 				}
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:
-				innerW := max(1, cols-2)
-				wrapped := ansi.Wrap(th.Fg(th.Muted, strings.TrimSpace(a.thinking)), innerW)
+				innerW := max(1, cols-1-2)
+				wrapped := WrapStyled(strings.TrimSpace(a.thinking), innerW, func(line string) string {
+					return th.Fg(th.Muted, line)
+				})
 				for i, line := range wrapped {
 					if i == 0 {
 						out = append(out, th.Fg(th.Muted, "✦ ")+line)
@@ -232,7 +294,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 			if err != nil {
 				rawRendered = body
 			}
-			rendered := strings.TrimRight(rawRendered, "\n")
+			rendered := trimStyledEdgeBlanks(rawRendered)
 			mdLines := strings.Split(rendered, "\n")
 			bullet := th.Fg(th.Text, "● ")
 			for i, l := range mdLines {
@@ -245,11 +307,24 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 
 		if a.interrupted {
-			out = append(out, "  "+th.Fg(th.Muted, "↩ cancelled"))
+			out = append(out, "  "+th.Fg(th.Muted, ansi.Truncate("↩ cancelled", max(1, cols-3), "…")))
 		}
 		if len(out) > 0 {
 			out = append(out, "")
 		}
 		return out
 	})
+}
+
+func trimStyledEdgeBlanks(rendered string) string {
+	lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
+	start := 0
+	for start < len(lines) && strings.TrimSpace(ansi.Strip(lines[start])) == "" {
+		start++
+	}
+	end := len(lines)
+	for end > start && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
+		end--
+	}
+	return strings.Join(lines[start:end], "\n")
 }

@@ -78,7 +78,10 @@ func CardBodyStartY(hasTabs, hasSearch bool) int {
 // CardBodyHeight returns the safe body row count inside a rounded card overlay
 // (85% viewport max height) so the bottom border ╰───╯ is never clipped.
 func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
-	maxCard := max(10, (viewportHeight*85)/100-2)
+	maxCard := (viewportHeight * 85) / 100
+	if viewportHeight <= 0 {
+		maxCard = 24
+	}
 	frameRows := 7 // top/bottom border (2) + header (1) + header rule (1) + top breathing (1) + footer rule (1) + hints (1)
 	if hasTabs {
 		frameRows += 2
@@ -86,7 +89,7 @@ func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
 	if hasSearch {
 		frameRows++ // search bar + spacer is 2 rows vs 1 top breathing row
 	}
-	return max(3, min(18, maxCard-frameRows))
+	return max(1, min(18, maxCard-frameRows))
 }
 
 // layoutTabStrip renders tabs inside innerW and returns the rendered row along
@@ -134,7 +137,11 @@ func layoutTabStrip(th *theme.Theme, tabs []string, active int, innerW int) (str
 func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 	th := ctx.ThemeOrDefault()
 	innerW := max(1, width-cardFrameWidth)
-	rule := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("─", innerW))
+	ruleStyle := th.Style().Fg(th.Border)
+	if th.Appearance == theme.AppearanceDark {
+		ruleStyle = ruleStyle.Faint()
+	}
+	rule := ruleStyle.Render(strings.Repeat("─", innerW))
 
 	var rows []string
 
@@ -168,21 +175,26 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 		if ph == "" {
 			ph = "Type to filter…"
 		}
-		var searchText string
+		var spans []surfaceSpan
+		spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
 		if frame.SearchQuery == "" {
 			if frame.Focused && frame.ShowCursor {
-				searchText = " " + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, ph)
-			} else {
-				searchText = " " + th.Fg(th.Muted, ph)
+				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
 			}
+			spans = append(spans, surfaceSpan{text: ph, style: th.Style().Fg(th.Muted)})
 		} else {
+			countW := ansi.Width(frame.SearchCount)
+			queryBudget := max(1, innerW-3-countW)
+			q := clipInputTail(frame.SearchQuery, queryBudget)
+			spans = append(spans, surfaceSpan{text: q, style: th.Style().Fg(th.TextBright)})
 			if frame.Focused && frame.ShowCursor {
-				searchText = " " + th.Fg(th.TextBright, frame.SearchQuery) + ansi.CursorMarker + ansi.SoftCursor(" ") + th.Fg(th.Muted, frame.SearchCount)
-			} else {
-				searchText = " " + th.Fg(th.TextBright, frame.SearchQuery) + th.Fg(th.Muted, frame.SearchCount)
+				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+			}
+			if frame.SearchCount != "" {
+				spans = append(spans, surfaceSpan{text: frame.SearchCount, style: th.Style().Fg(th.Muted)})
 			}
 		}
-		rows = append(rows, th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(searchText, innerW)))
+		rows = append(rows, renderSurfaceRow(th, innerW, spans...))
 		rows = append(rows, "")
 	} else {
 		rows = append(rows, "")
@@ -200,7 +212,11 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 	}
 
 	budget := CardBodyHeight(ctx.Viewport.Height, len(frame.Tabs) > 1 && frame.Breadcrumb == "", frame.Searchable && frame.Breadcrumb == "")
-	bodyBudget := max(1, budget-len(footer))
+	footerNeed := len(footer)
+	if footerNeed > 0 {
+		footerNeed++ // breathing row between body and footer
+	}
+	bodyBudget := max(1, budget-footerNeed)
 	body := frame.Body
 	if len(body) > bodyBudget {
 		body = body[:bodyBudget]
@@ -213,7 +229,7 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 	for i := len(body); i < targetBody; i++ {
 		rows = append(rows, "")
 	}
-	if len(footer) > 0 && targetBody == len(body) {
+	if len(footer) > 0 {
 		rows = append(rows, "")
 	}
 	rows = append(rows, footer...)

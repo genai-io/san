@@ -13,6 +13,7 @@ import (
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
@@ -41,6 +42,18 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
+	// While a turn is streaming or a Flow lease is capturing, only side commands
+	// (/btw, /recap, /group) and /flow stop execute immediately; all other slash
+	// commands and prompts queue until the turn finishes (matching tuilegacy).
+	if h.streaming || h.flowMainCapturing() {
+		if input.IsSideCommand(text) || input.IsFlowStopCommand(text) {
+			h.handleSlashCommand(text)
+			return
+		}
+		h.enqueuePrompt(text)
+		return
+	}
+
 	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			return
@@ -53,15 +66,18 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// Queue follow-up prompts submitted while a turn is already streaming or a Flow lease is capturing.
-	if h.streaming || h.flowMainCapturing() {
-		h.pendingQueue = append(h.pendingQueue, text)
-		h.layout.Queue.SetItems(h.pendingQueue)
-		h.engine.RequestRender()
-		return
-	}
-
 	h.dispatchTurn(text)
+}
+
+func (h *Host) enqueuePrompt(text string) {
+	captured := h.capturePendingImages(text)
+	h.pendingQueue = append(h.pendingQueue, text)
+	for len(h.queuedImages) < len(h.pendingQueue)-1 {
+		h.queuedImages = append(h.queuedImages, nil)
+	}
+	h.queuedImages = append(h.queuedImages, captured)
+	h.layout.Queue.SetItems(h.pendingQueue)
+	h.engine.RequestRender()
 }
 
 func (h *Host) dispatchTurn(text string) {
@@ -473,6 +489,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 				h.reserveAgentCallIdentity(tc.ID, tc.Name, string(tc.Input))
 				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
 				node.SetExpanded(h.expanded)
+				node.SetAutoMemoryStore(h.autoMemoryStore())
+				node.SetMemberColors(h.grp.colors)
+				if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+					node.SetDockedModalActive(true)
+				}
 				if tool.IsAgentToolName(tc.Name) {
 					node.SetAgentContext(h.agentIdentities, colors)
 				}
@@ -504,7 +525,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		}
 
 	case sdkagent.ToolEnd:
-		_ = h.takeJudgeDecision(e.ID)
+		decision := h.takeJudgeDecision(e.ID)
 		if e.Name == tool.ToolSkill {
 			h.skillUsedThisTurn = true
 		}
@@ -512,6 +533,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		content := resContent.Text()
 		h.bindAgentResultIdentity(e.ID, e.Result.Details)
 		if tc, ok := h.activeTools[e.ID]; ok {
+			if decision != nil {
+				tc.SetDecision(decision)
+			}
 			if tool.IsAgentToolName(e.Name) {
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
 			}
@@ -530,6 +554,14 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		sideEffect := tool.PopSideEffect(e.ID)
 		runtime.PostTool(tr, sideEffect, h.hooks, runtime.WorkspaceCallbacks{
 			ChangeCwd: h.reloadWorkspaceOnCwdChange,
+			ReloadPersonas: func(filePath string) {
+				if h.personas != nil && persona.IsPersonaFile(h.cwd, filePath) {
+					h.personas.Reload()
+					h.applyPersonaSkills()
+					h.applyPersonaAgents()
+					h.reconfigureAgentTool()
+				}
+			},
 			TouchFile: func(path string) {
 				if h.fileCache != nil {
 					h.fileCache.Touch(path)
@@ -550,11 +582,17 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
 
 	case runtime.MemoryRecalled:
-		if len(e.NoteIDs) > 0 {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Recalled %d memory note(s).", len(e.NoteIDs)))
+		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
+			h.layout.Document.Add(chat.NewMemoryRecallNotice(titles, true))
+			if h.layout.Transcript.FollowingEnd() {
+				h.layout.Transcript.ScrollToEnd()
+			}
 		}
 
 	case core.TurnEnded:
+		if h.runtime != nil {
+			h.runtime.SetPluginRoot("")
+		}
 		if e.Result.Finalization != nil {
 			e.Result.Finalization.Acknowledge(core.ErrTurnCompleted)
 		}
@@ -571,6 +609,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		h.finishStreaming(stopErr, e.Result, flowOwned)
 
 	case core.AgentStopped:
+		if h.runtime != nil {
+			h.runtime.SetPluginRoot("")
+		}
 		h.failFlowMain(e.Err)
 		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 			h.fireStopFailureHook(e.Err)
@@ -651,6 +692,10 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	if stopErr == nil && len(h.pendingQueue) > 0 {
 		next := h.pendingQueue[0]
 		h.pendingQueue = h.pendingQueue[1:]
+		if len(h.queuedImages) > 0 {
+			h.restoreQueuedImages(h.queuedImages[0])
+			h.queuedImages = h.queuedImages[1:]
+		}
 		h.layout.Queue.SetItems(h.pendingQueue)
 		h.Submit(next)
 		return

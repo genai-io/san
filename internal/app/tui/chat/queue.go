@@ -6,6 +6,7 @@ import (
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 // QueuePreview renders pending user prompts queued while a turn is streaming,
@@ -66,7 +67,9 @@ func (q *QueuePreview) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		rows := strings.Split(rendered, "\n")
 		if overflow > 0 {
-			rows = append(rows, "  "+th.Fg(th.Dim, fmt.Sprintf("+%d more queued (Ctrl+U clear)", overflow)))
+			more := fmt.Sprintf("+%d more queued (Ctrl+U clear)", overflow)
+			more = ansi.Truncate(more, max(1, cols-3), "…")
+			rows = append(rows, "  "+th.Fg(th.Dim, more))
 		}
 		return rows
 	})

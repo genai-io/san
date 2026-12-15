@@ -21,6 +21,7 @@ import (
 type Question struct {
 	tui.Cache
 	req        *tool.QuestionRequest
+	caller     string
 	qIdx       int
 	selected   int
 	checked    map[int]map[int]bool // qIdx -> optionIdx -> checked (MultiSelect)
@@ -36,6 +37,24 @@ type Question struct {
 }
 
 func NewQuestion(req *tool.QuestionRequest, onFinish func(*tool.QuestionResponse)) *Question {
+	// Strip a trailing model-supplied "Other" option so it does not duplicate
+	// the built-in direct-type custom response row (matching tuilegacy).
+	if req != nil {
+		cp := *req
+		cp.Questions = make([]tool.Question, len(req.Questions))
+		for i, q := range req.Questions {
+			opts := make([]tool.QuestionOption, 0, len(q.Options))
+			for _, o := range q.Options {
+				if strings.EqualFold(strings.TrimSpace(o.Label), "other") {
+					continue
+				}
+				opts = append(opts, o)
+			}
+			q.Options = opts
+			cp.Questions[i] = q
+		}
+		req = &cp
+	}
 	return &Question{
 		req:        req,
 		checked:    make(map[int]map[int]bool),
@@ -43,6 +62,12 @@ func NewQuestion(req *tool.QuestionRequest, onFinish func(*tool.QuestionResponse
 		answers:    make(map[int][]string),
 		onFinish:   onFinish,
 	}
+}
+
+// SetCaller labels a subagent question with its caller attribution.
+func (q *Question) SetCaller(caller string) {
+	q.caller = strings.TrimSpace(caller)
+	q.Invalidate()
 }
 
 func (q *Question) Focused() bool     { return q.focused }
@@ -327,13 +352,23 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 		} else {
 			q.tabSpans = nil
 			q.tabRowY = -1
-			if hdr := strings.TrimSpace(cur.Header); hdr != "" {
-				out = append(out, "  "+th.Fg(th.Focus, "✦ ")+th.Style().Fg(th.Muted).Bold().Render(strings.ToUpper(hdr)))
+			hdr := strings.TrimSpace(cur.Header)
+			if hdr != "" || q.caller != "" {
+				row := "  " + th.Fg(th.Focus, "✦ ")
+				if hdr != "" {
+					row += th.Style().Fg(th.Muted).Bold().Render(strings.ToUpper(hdr))
+				}
+				if q.caller != "" {
+					row += th.Style().Fg(th.Muted).Italic().Render("   " + q.caller)
+				}
+				out = append(out, ansi.Truncate(row, max(1, cols-1), "…"))
 			}
 		}
 
 		// 2. Question prompt text.
-		for _, line := range ansi.Wrap(th.Style().Fg(th.TextBright).Bold().Render(cur.Question), contentW) {
+		for _, line := range wrapStyled(cur.Question, contentW, func(s string) string {
+			return th.Style().Fg(th.TextBright).Bold().Render(s)
+		}) {
 			out = append(out, "  "+line)
 		}
 		out = append(out, "")
@@ -377,7 +412,9 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 				} else {
 					out = append(out, ansi.Truncate(row, contentW+gutterX, "…"))
 					descPad := "        "
-					for _, dl := range ansi.Wrap(th.Style().Fg(th.Muted).Italic().Render(desc), max(1, contentW-6)) {
+					for _, dl := range wrapStyled(desc, max(1, contentW-6), func(s string) string {
+						return th.Style().Fg(th.Muted).Italic().Render(s)
+					}) {
 						out = append(out, descPad+dl)
 					}
 				}
@@ -394,26 +431,36 @@ func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
 		highlighted := q.selected == otherIdx
 
 		if highlighted {
-			mark := th.Fg(th.Focus, "(●)")
+			markText := "(●)"
+			markStyle := th.Style().Fg(th.Focus)
 			if cur.MultiSelect {
 				if strings.TrimSpace(customVal) != "" {
-					mark = th.Fg(th.Focus, "[✓]")
+					markText = "[✓]"
 				} else {
-					mark = th.Fg(th.Dim, "[ ]")
+					markText = "[ ]"
+					markStyle = th.Style().Fg(th.Dim)
 				}
 			}
-			cursor := ""
-			if q.focused {
-				cursor = ansi.CursorMarker + ansi.SoftCursor(" ")
-			}
-			var fieldBody string
+			var spans []surfaceSpan
+			spans = append(spans,
+				surfaceSpan{text: " ", style: th.Style()},
+				surfaceSpan{text: markText, style: markStyle},
+				surfaceSpan{text: " ", style: th.Style()},
+				surfaceSpan{text: otherNum, style: th.Style().Fg(th.TextBright).Bold()},
+			)
+			fieldW := max(1, contentW-1-ansi.Width(" "+markText+" "+otherNum)-1)
 			if customVal == "" {
-				fieldBody = cursor + th.Style().Fg(th.Muted).Italic().Render("Type custom response…")
+				if q.focused {
+					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				}
+				spans = append(spans, surfaceSpan{text: "Type custom response…", style: th.Style().Fg(th.Muted).Italic()})
 			} else {
-				fieldBody = th.Fg(th.TextBright, customVal) + cursor
+				spans = append(spans, surfaceSpan{text: clipInputTail(customVal, fieldW), style: th.Style().Fg(th.TextBright)})
+				if q.focused {
+					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				}
 			}
-			inner := " " + mark + " " + th.Style().Fg(th.TextBright).Bold().Render(otherNum) + fieldBody
-			out = append(out, "  "+th.Fg(th.Focus, "▎")+th.Style().Bg(th.SurfaceBg).Render(ansi.PadRight(inner, max(1, contentW-1))))
+			out = append(out, "  "+th.Fg(th.Focus, "▎")+renderSurfaceRow(th, max(1, contentW-1), spans...))
 		} else {
 			mark := th.Fg(th.Dim, "( )")
 			if cur.MultiSelect {

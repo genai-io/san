@@ -103,9 +103,12 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 	}
-	// When slash-command suggestions are visible, Up/Down navigate candidates,
-	// Tab completes, and Esc dismisses them cleanly.
+	// When slash-command or @file suggestions are visible, Up/Down navigate
+	// candidates, Tab completes, Esc dismisses, and Shift+Tab is ignored.
 	if c.suggestions != nil && c.suggestions.Visible() {
+		if e.String() == "shift+tab" {
+			return tui.KeyResult{Handled: true}
+		}
 		switch e.Code {
 		case term.KeyUp:
 			c.suggestions.Move(-1)
@@ -115,9 +118,12 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			return tui.KeyResult{Handled: true, Render: true}
 		case term.KeyTab:
 			if sel, ok := c.suggestions.Selected(); ok {
-				text := sel.Name
-				if commandExpectsArgs(text) {
-					text += " "
+				text := sel.Insert
+				if text == "" {
+					text = sel.Name
+					if commandExpectsArgs(text) {
+						text += " "
+					}
 				}
 				c.editor.SetText(text)
 				c.suggestions.Clear()
@@ -130,6 +136,14 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 			if !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt) {
 				if sel, ok := c.suggestions.Selected(); ok {
 					c.suggestions.Clear()
+					if sel.KeepEditing {
+						text := sel.Insert
+						if text == "" {
+							text = sel.Name
+						}
+						c.editor.SetText(text)
+						return tui.KeyResult{Handled: true, Render: true}
+					}
 					if commandExpectsArgs(sel.Name) && strings.TrimSpace(c.editor.Text()) != sel.Name {
 						c.editor.SetText(sel.Name + " ")
 						return tui.KeyResult{Handled: true, Render: true}
@@ -186,7 +200,64 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 	if e.Code == term.KeyRune && c.ghostSuggestion != "" {
 		c.ghostSuggestion = ""
 	}
+	if e.Code == term.KeyBackspace && e.Mod == 0 {
+		before := c.editor.Text()
+		res := c.editor.HandleKey(e)
+		after := c.editor.Text()
+		if extra := atomicImageTokenRemainder(before, after); extra > 0 {
+			for range extra {
+				c.editor.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+			}
+			res.Render = true
+		}
+		return res
+	}
 	return c.editor.HandleKey(e)
+}
+
+// atomicImageTokenRemainder returns how many additional backspaces to send
+// when a single Backspace just deleted the closing ']' of an inline
+// "[Image #N]" placeholder so the whole placeholder deletes atomically.
+func atomicImageTokenRemainder(before, after string) int {
+	br := []rune(before)
+	ar := []rune(after)
+	if len(br) != len(ar)+1 {
+		return 0
+	}
+	pos := 0
+	for pos < len(ar) && br[pos] == ar[pos] {
+		pos++
+	}
+	if br[pos] != ']' {
+		return 0
+	}
+	// Verify the rest of br matches ar after the deleted rune.
+	for i := pos; i < len(ar); i++ {
+		if br[i+1] != ar[i] {
+			return 0
+		}
+	}
+	// Scan backward from pos for digits preceded by "[Image #".
+	const prefix = "[Image #"
+	digitEnd := pos
+	digitStart := pos
+	for digitStart > 0 && br[digitStart-1] >= '0' && br[digitStart-1] <= '9' {
+		digitStart--
+	}
+	if digitStart == digitEnd {
+		return 0
+	}
+	pRunes := []rune(prefix)
+	tokenStart := digitStart - len(pRunes)
+	if tokenStart < 0 {
+		return 0
+	}
+	for i, r := range pRunes {
+		if br[tokenStart+i] != r {
+			return 0
+		}
+	}
+	return pos - tokenStart
 }
 
 func commandExpectsArgs(cmd string) bool {

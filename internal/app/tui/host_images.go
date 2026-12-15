@@ -42,6 +42,51 @@ func (h *Host) clearPendingImages() {
 	h.nextImageID = 0
 }
 
+// capturePendingImages moves any [Image #N] attachments referenced in text out
+// of h.pendingImages so they survive composer clears while the prompt is queued.
+func (h *Host) capturePendingImages(text string) map[int]core.Attachment {
+	if len(h.pendingImages) == 0 {
+		return nil
+	}
+	matches := core.InlineImageTokenRe.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var out map[int]core.Attachment
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		id, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		if att, ok := h.pendingImages[id]; ok {
+			if out == nil {
+				out = make(map[int]core.Attachment)
+			}
+			out[id] = att
+			delete(h.pendingImages, id)
+		}
+	}
+	return out
+}
+
+func (h *Host) restoreQueuedImages(captured map[int]core.Attachment) {
+	if len(captured) == 0 {
+		return
+	}
+	if h.pendingImages == nil {
+		h.pendingImages = make(map[int]core.Attachment, len(captured))
+	}
+	for id, att := range captured {
+		h.pendingImages[id] = att
+		if id > h.nextImageID {
+			h.nextImageID = id
+		}
+	}
+}
+
 // extractInlinePendingImages extracts [Image #N] tokens referenced in content,
 // returning the cleaned content and matched pending attachments in order.
 func (h *Host) extractInlinePendingImages(content string) (string, []core.Attachment) {

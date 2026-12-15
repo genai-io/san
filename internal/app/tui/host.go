@@ -38,6 +38,7 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/task"
@@ -74,8 +75,9 @@ type Host struct {
 	expanded          bool
 	showBar           bool
 	showGitBar        bool
-	modeHintAt        time.Time // shows "(shift+tab to cycle)" briefly on start / mode switch
-	pendingQueue      []string  // follow-up prompts submitted while streaming
+	modeHintAt        time.Time                 // shows "(shift+tab to cycle)" briefly on start / mode switch
+	pendingQueue      []string                  // follow-up prompts submitted while streaming
+	queuedImages      []map[int]core.Attachment // pasted images captured per pendingQueue entry
 
 	// Feature handles
 	settings     *setting.Settings
@@ -128,7 +130,9 @@ type Host struct {
 	taskCompletionsShown      map[string]bool
 	awaitingTaskApprovals     map[string]bool
 	activeOverlay             *tui.OverlayHandle
+	activeOverlayComp         tui.Component
 	activeAutopilot           *overlay.Autopilot
+	termSize                  term.Size
 	outboxCancel              context.CancelFunc
 	permCancel                context.CancelFunc
 	spinnerStop               chan struct{}
@@ -174,6 +178,7 @@ type Host struct {
 	agentDisabledToolsSig string
 	agentAutoMemory       runtime.AutoMemoryConfig
 	agentReloadPending    bool
+	personaOverride       string
 	compressions          int
 	unfocusedSince        time.Time
 	asyncHooks            asyncHookQueue
@@ -208,10 +213,15 @@ func Run(opts Options) (runErr error) {
 	}()
 
 	err = host.Run(context.Background())
+	if host.engine != nil && host.engine.Mode() == tui.ModeFullscreen {
+		if transcript := host.renderExitTranscript(); transcript != "" {
+			fmt.Print(transcript)
+		}
+	}
 	if host.updateFailedErr != nil {
 		fmt.Printf("\nAuto-update to v%s failed: %v\n", host.updateFailedVer, host.updateFailedErr)
 	}
-	if hint := formatExitHint(host.session); hint != "" {
+	if hint := formatExitHint(host.session, host.cwd); hint != "" {
 		fmt.Println()
 		fmt.Println(widgets.DimStyle().Render(hint))
 		fmt.Println()
@@ -268,17 +278,33 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 	}
 	if opts.Run.PluginDir != "" && plugin.Default() != nil {
-		_ = plugin.Default().LoadFromPath(context.Background(), opts.Run.PluginDir)
+		if err := plugin.Default().LoadFromPath(context.Background(), opts.Run.PluginDir); err != nil {
+			log.Logger().Warn("load plugin dir", zap.String("dir", opts.Run.PluginDir), zap.Error(err))
+		} else {
+			source := ext.Plugin{Registry: plugin.Default()}
+			skill.Initialize(skill.Options{CWD: cwd, PluginSkillPaths: source.SkillPaths})
+			command.Initialize(command.Options{
+				CWD:                cwd,
+				PluginCommandPaths: source.CommandPaths,
+				DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+			})
+			_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
+			_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
+			if hook.DefaultEngine() != nil && setting.Default() != nil {
+				hookSettings := setting.Default().Snapshot()
+				plugin.MergePluginHooksIntoSettings(hookSettings)
+				hook.DefaultEngine().SetSettings(hookSettings)
+			}
+		}
 	}
+	personaOverride := ""
 	if opts.Run.Persona != "" && persona.Default() != nil {
 		if err := persona.Default().Validate(opts.Run.Persona); err != nil {
 			return nil, err
 		}
-		if setting.Default() != nil {
-			_ = setting.SavePersonaAt(cwd, opts.Run.Persona, setting.ScopeProject)
-			_ = setting.Default().Reload(cwd)
-		}
+		personaOverride = opts.Run.Persona
 	}
+	untrustedFindings := trust.ReviewAndTrustIfClean(cwd)
 	llmStore := llm.Default().Store()
 	if llmStore == nil {
 		llmStore, _ = llm.NewStoreForCwd(cwd)
@@ -355,6 +381,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		taskCompletionsShown:  make(map[string]bool),
 		awaitingTaskApprovals: make(map[string]bool),
 		pendingImages:         make(map[int]core.Attachment),
+		personaOverride:       personaOverride,
 	}
 	group.BindSession(func() string {
 		if h.session == nil {
@@ -405,9 +432,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	}
 
 	h.engine = tui.New(tui.Options{
-		Terminal:      newFocusInterceptTerminal(opts.Terminal, h.onTerminalFocus),
+		Terminal:      newFocusInterceptTerminal(opts.Terminal, h.onTerminalFocus, h.onTerminalResize),
 		Mode:          opts.Mode,
-		ExitOutput:    tui.ExitDumpTranscript,
+		ExitOutput:    tui.ExitClean,
+		ClearOnShrink: true,
 		Theme:         initialTheme,
 		ImageProtocol: imgProto,
 		OnColorScheme: func(dark bool) {
@@ -438,8 +466,12 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.engine.AddKeyListener(h.handleGlobalKey)
 
 	if err := h.openOrResumeSession(context.Background()); err != nil {
+		if h.runOpts.ResumeID != "" {
+			return nil, err
+		}
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
+	h.wireMCPToolsChanged()
 	h.wireReminderProviders()
 	h.refreshMemoryContext(cwd, "session_start")
 	h.applyPersonaSkills()
@@ -449,6 +481,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.bindSessionLifecycle()
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()
+	if len(untrustedFindings) > 0 {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
+			setting.TrustKey(cwd), strings.Join(untrustedFindings, "\n- ")))
+	}
 	h.refreshStatus()
 	return h, nil
 }
@@ -471,6 +507,7 @@ func (h *Host) Run(ctx context.Context) error {
 	h.startFlowMainPump()
 	defer h.stopFlowMainPump()
 	h.startAutoUpdate()
+	h.autoConnectMCP()
 	h.startGroupPolling()
 	defer h.stopGroupPolling()
 	h.refreshStatus()
@@ -542,13 +579,15 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 	}
 	switch e.String() {
 	case "ctrl+c":
-		if h.streaming || h.compacting || h.autopilotDeciding {
-			h.Interrupt()
-			return tui.KeyResult{Handled: true, Render: true}
-		}
+		// Clear a non-empty draft before interrupting a streaming turn (matching tuilegacy).
 		if h.layout.Composer.Text() != "" {
 			h.layout.Composer.SetText("")
+			h.layout.Suggestions.Clear()
 			h.clearPendingImages()
+			return tui.KeyResult{Handled: true, Render: true}
+		}
+		if h.streaming || h.compacting || h.autopilotDeciding {
+			h.Interrupt()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 		if h.hasRunningFlow() {
@@ -564,7 +603,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+d":
-		if !h.streaming && h.layout.Composer.Text() == "" {
+		if h.layout.Composer.Text() == "" {
 			return tui.KeyResult{Handled: true, Quit: true}
 		}
 		return tui.KeyResult{}
@@ -603,9 +642,10 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+u":
-		if len(h.pendingQueue) > 0 && h.layout.Composer.Text() == "" {
+		if len(h.pendingQueue) > 0 {
 			n := len(h.pendingQueue)
 			h.pendingQueue = nil
+			h.queuedImages = nil
 			h.layout.Queue.SetItems(nil)
 			h.showToast(fmt.Sprintf("Cleared %d queued prompt(s)", n))
 			return tui.KeyResult{Handled: true, Render: true}
@@ -733,8 +773,13 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 	if len(h.pendingQueue) == 0 {
 		return "", false
 	}
-	last := h.pendingQueue[len(h.pendingQueue)-1]
-	h.pendingQueue = h.pendingQueue[:len(h.pendingQueue)-1]
+	idx := len(h.pendingQueue) - 1
+	last := h.pendingQueue[idx]
+	h.pendingQueue = h.pendingQueue[:idx]
+	if idx < len(h.queuedImages) {
+		h.restoreQueuedImages(h.queuedImages[idx])
+		h.queuedImages = h.queuedImages[:idx]
+	}
 	h.layout.Queue.SetItems(h.pendingQueue)
 	h.showToast("Recalled queued prompt")
 	return last, true
@@ -869,6 +914,10 @@ func (h *Host) updateNotice(n *chat.Notice, kind chat.NoticeKind, text string) {
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
 	h.dismissOverlay()
+	if h.layout != nil && h.layout.Suggestions != nil {
+		h.layout.Suggestions.Clear()
+	}
+	h.activeOverlayComp = comp
 	h.activeOverlay = h.engine.ShowOverlay(comp, opts)
 }
 
@@ -879,10 +928,59 @@ func (h *Host) dismissOverlay() {
 	}
 	h.activeTaskViewer = nil
 	h.activeTaskViewerBuild = nil
+	h.activeOverlayComp = nil
 	if h.activeOverlay != nil {
 		h.activeOverlay.Hide()
 		h.activeOverlay = nil
 	}
+}
+
+func (h *Host) onTerminalResize(sz term.Size) {
+	if h.engine == nil {
+		return
+	}
+	h.engine.Update(func() {
+		h.applyTerminalResize(sz)
+	})
+}
+
+func (h *Host) applyTerminalResize(sz term.Size) {
+	h.termSize = sz
+	if h.layout != nil && h.layout.Root != nil {
+		tui.InvalidateTree(h.layout.Root)
+	}
+	if h.activeOverlayComp != nil {
+		tui.InvalidateTree(h.activeOverlayComp)
+	}
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
+}
+
+// renderExitTranscript renders only the conversation document (never the dead
+// composer/status dock chrome) for primary-screen scrollback after exiting
+// ModeFullscreen.
+func (h *Host) renderExitTranscript() string {
+	if h.session == nil || h.layout == nil || h.layout.Document == nil {
+		return ""
+	}
+	snap := h.session.Snapshot()
+	if !snap.HasMessages() {
+		return ""
+	}
+	width := h.viewportWidth()
+	if width <= 0 {
+		width = 80
+	}
+	ctx := tui.RenderContext{
+		Theme:    h.engine.Theme(),
+		Viewport: term.Size{Width: width, Height: max(24, h.termSize.Height)},
+	}
+	lines := h.layout.Document.Render(ctx, width)
+	if len(lines.Rows) == 0 {
+		return ""
+	}
+	return strings.Join(lines.Rows, "\n") + "\n"
 }
 
 func (h *Host) showDockedPrompt(comp tui.Component) {
@@ -892,6 +990,9 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 	}
 	h.layout.Suggestions.Clear()
 	h.layout.PromptSlot.Set(comp)
+	for _, tc := range h.activeTools {
+		tc.SetDockedModalActive(true)
+	}
 	h.syncGroupState()
 	h.engine.SetFocus(h.layout.PromptSlot)
 	h.engine.RequestRender()
@@ -908,6 +1009,9 @@ func (h *Host) clearDockedPrompt() {
 		h.pendingPrompts = h.pendingPrompts[1:]
 		next()
 		return
+	}
+	for _, tc := range h.activeTools {
+		tc.SetDockedModalActive(false)
 	}
 	h.engine.SetFocus(h.layout.Composer)
 	h.engine.RequestRender()
@@ -939,6 +1043,10 @@ func (h *Host) startSpinnerLoop() {
 				breathTick := subTick%clockDivisor == 0
 				h.engine.Update(func() {
 					changed := false
+					modalActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
+					if h.activeAssistant != nil && h.activeAssistant.TickThinking() {
+						changed = true
+					}
 					if h.layout.Wait.Active() {
 						if breathTick {
 							h.layout.Wait.Tick()
@@ -948,9 +1056,11 @@ func (h *Host) startSpinnerLoop() {
 						changed = true
 					}
 					if breathTick {
-						for _, tc := range h.activeTools {
-							tc.Tick()
-							changed = true
+						if !modalActive {
+							for _, tc := range h.activeTools {
+								tc.Tick()
+								changed = true
+							}
 						}
 						for _, sn := range h.activeSideNotes {
 							sn.Tick()
@@ -970,9 +1080,11 @@ func (h *Host) startSpinnerLoop() {
 							changed = true
 						}
 					} else {
-						for _, tc := range h.activeTools {
-							if tc.TickClock() {
-								changed = true
+						if !modalActive {
+							for _, tc := range h.activeTools {
+								if tc.TickClock() {
+									changed = true
+								}
 							}
 						}
 						for _, sn := range h.activeSideNotes {
@@ -980,6 +1092,10 @@ func (h *Host) startSpinnerLoop() {
 								changed = true
 							}
 						}
+					}
+					// Refresh git status every ~3s when the git bar is enabled (matching tuilegacy).
+					if h.showGitBar && subTick%33 == 0 {
+						h.pollGitBarAsync()
 					}
 					if changed {
 						h.engine.RequestRender()
@@ -1049,7 +1165,7 @@ func (h *Host) stopPumps() {
 	}
 }
 
-func formatExitHint(sess *session.Session) string {
+func formatExitHint(sess *session.Session, currentCWD string) string {
 	if sess == nil {
 		return ""
 	}
@@ -1057,5 +1173,13 @@ func formatExitHint(sess *session.Session) string {
 	if !snap.HasMessages() {
 		return ""
 	}
-	return fmt.Sprintf("Resume: san -r %s", sess.ID())
+	hint := fmt.Sprintf("san -r %s", sess.ID())
+	if savedCWD := strings.TrimSpace(snap.Identity().InitialCWD); savedCWD != "" && currentCWD != "" {
+		cleanSaved := filepath.Clean(savedCWD)
+		cleanCurr := filepath.Clean(currentCWD)
+		if cleanSaved != cleanCurr {
+			hint = fmt.Sprintf("cd '%s' && %s", strings.ReplaceAll(cleanSaved, "'", `'\''`), hint)
+		}
+	}
+	return "Resume: " + hint
 }

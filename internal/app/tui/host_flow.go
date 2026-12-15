@@ -775,6 +775,9 @@ func (h *Host) generateFlowDraft(goal string) {
 }
 
 func (h *Host) viewportWidth() int {
+	if h.termSize.Width > 0 {
+		return h.termSize.Width
+	}
 	return 100
 }
 

@@ -13,12 +13,13 @@ import (
 // layout (e.g. "● Run go version · Completed"), supporting Ctrl+O expansion.
 type AgentEnvelope struct {
 	tui.Cache
-	content    string
-	expanded   bool
-	identities map[string]oldchat.AgentDisplay
-	colors     map[string]string
-	md         *oldchat.MDRenderer
-	mdWidth    int
+	content      string
+	expanded     bool
+	identities   map[string]oldchat.AgentDisplay
+	colors       map[string]string
+	memberColors map[string]int
+	md           *oldchat.MDRenderer
+	mdWidth      int
 }
 
 func NewAgentEnvelope(content string, identities map[string]oldchat.AgentDisplay, colors map[string]string) *AgentEnvelope {
@@ -43,6 +44,11 @@ func (a *AgentEnvelope) SetAgentContext(identities map[string]oldchat.AgentDispl
 	a.Invalidate()
 }
 
+func (a *AgentEnvelope) SetMemberColors(colors map[string]int) {
+	a.memberColors = maps.Clone(colors)
+	a.Invalidate()
+}
+
 func (a *AgentEnvelope) mdRenderer(width int) *oldchat.MDRenderer {
 	if a.md == nil || a.mdWidth != width {
 		a.md = oldchat.NewMDRenderer(width)
@@ -59,11 +65,13 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
+		effCols := max(1, cols-1)
 		rendered := oldchat.RenderAgentEnvelope(a.content, oldchat.RenderContext{
-			Width:           cols,
+			Width:           effCols,
 			AgentIdentities: a.identities,
 			AgentColors:     a.colors,
-			MDRenderer:      a.mdRenderer(cols),
+			MemberColors:    a.memberColors,
+			MDRenderer:      a.mdRenderer(effCols),
 		}, a.expanded)
 		rendered = strings.TrimRight(rendered, "\n")
 		if rendered == "" {

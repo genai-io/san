@@ -15,6 +15,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
@@ -473,6 +474,7 @@ func TestHostInlineImageRenderingAcrossProtocols(t *testing.T) {
 
 			// Clearing conversation frees Kitty image buffers cleanly.
 			if tc.proto == ansi.ImageProtocolKittyPlaceholder || tc.proto == ansi.ImageProtocolKitty {
+				h.applyOutboxEvent(core.TurnEnded{})
 				h.Submit("/clear")
 				h.Engine().RenderNow()
 				if !strings.Contains(ht.RawOutput(), ansi.DeleteAllKittyImages()) {
@@ -806,7 +808,7 @@ func TestFormatExitHintAndSilentResume(t *testing.T) {
 	h, ht := newTestHost(t, 100, 24)
 	ctx := context.Background()
 
-	if got := formatExitHint(h.session); got != "" {
+	if got := formatExitHint(h.session, h.cwd); got != "" {
 		t.Fatalf("empty session exit hint = %q, want empty", got)
 	}
 
@@ -821,8 +823,11 @@ func TestFormatExitHintAndSilentResume(t *testing.T) {
 	id := h.session.ID()
 
 	wantHint := "Resume: san -r " + id
-	if got := formatExitHint(h.session); got != wantHint {
+	if got := formatExitHint(h.session, h.cwd); got != wantHint {
 		t.Fatalf("formatExitHint = %q, want %q", got, wantHint)
+	}
+	if got := formatExitHint(h.session, "/different/dir"); !strings.Contains(got, "cd '") || !strings.Contains(got, "san -r "+id) {
+		t.Fatalf("formatExitHint across cwd = %q, want cd prefix", got)
 	}
 
 	if err := h.resumeSessionByID(ctx, id); err != nil {

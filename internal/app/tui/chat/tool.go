@@ -8,6 +8,7 @@ import (
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
@@ -48,6 +49,10 @@ type ToolCall struct {
 	activity        []string
 	agentIdentities map[string]oldchat.AgentDisplay
 	agentColors     map[string]string
+	memberColors    map[string]int
+	autoMemoryStore system.MemoryStore
+	decision        *core.JudgeDecision
+	dockedModal     bool
 	md              *oldchat.MDRenderer
 	mdWidth         int
 	resultData      *oldchat.ToolResultData
@@ -64,10 +69,10 @@ func (t *ToolCall) currentTime() time.Time {
 }
 
 func NewToolCall(id, name, rawInput string, bashPreviewLines, agentPreviewLines int) *ToolCall {
-	if bashPreviewLines <= 0 {
+	if bashPreviewLines < 0 {
 		bashPreviewLines = 4
 	}
-	if agentPreviewLines <= 0 {
+	if agentPreviewLines < 0 {
 		agentPreviewLines = 4
 	}
 	return &ToolCall{
@@ -81,6 +86,47 @@ func NewToolCall(id, name, rawInput string, bashPreviewLines, agentPreviewLines 
 		bashPreviewLines:  bashPreviewLines,
 		agentPreviewLines: agentPreviewLines,
 	}
+}
+
+func (t *ToolCall) SetPreviewLines(bashLines, agentLines int) {
+	if bashLines < 0 {
+		bashLines = 0
+	}
+	if agentLines < 0 {
+		agentLines = 0
+	}
+	if t.bashPreviewLines == bashLines && t.agentPreviewLines == agentLines {
+		return
+	}
+	t.bashPreviewLines = bashLines
+	t.agentPreviewLines = agentLines
+	t.Invalidate()
+}
+
+func (t *ToolCall) SetDecision(d *core.JudgeDecision) {
+	t.decision = d
+	if t.resultData != nil {
+		t.resultData.Decision = d
+	}
+	t.Invalidate()
+}
+
+func (t *ToolCall) SetDockedModalActive(active bool) {
+	if t.dockedModal == active {
+		return
+	}
+	t.dockedModal = active
+	t.Invalidate()
+}
+
+func (t *ToolCall) SetAutoMemoryStore(store system.MemoryStore) {
+	t.autoMemoryStore = store
+	t.Invalidate()
+}
+
+func (t *ToolCall) SetMemberColors(colors map[string]int) {
+	t.memberColors = maps.Clone(colors)
+	t.Invalidate()
 }
 
 func (t *ToolCall) ID() string { return t.call.ID }
@@ -170,6 +216,7 @@ func (t *ToolCall) SetResult(content string, isError bool, details any) {
 		IsError:  isError,
 		Expanded: t.expanded,
 		Details:  details,
+		Decision: t.decision,
 	}
 	t.Invalidate()
 }
@@ -218,21 +265,25 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 			params := oldchat.ToolCallsParams{
 				ToolCalls:         []core.ToolCall{t.call},
 				ToolCallsExpanded: t.expanded,
-				Width:             cols,
+				Width:             max(1, cols-1),
 				Frame:             t.frame,
 				SpinnerView:       widgets.LiveDot(t.frame),
 				Interactive:       true,
-				CompactAgentLabel: true,
+				CompactAgentLabel: false,
 				BashPreviewLines:  t.bashPreviewLines,
 				AgentPreviewLines: t.agentPreviewLines,
 				AgentIdentities:   t.agentIdentities,
 				AgentColors:       t.agentColors,
-				MDRenderer:        t.mdRenderer(cols),
+				MemberColors:      t.memberColors,
+				AutoMemoryStore:   t.autoMemoryStore,
+				DockedModalActive: t.dockedModal,
+				MDRenderer:        t.mdRenderer(max(1, cols-1)),
 			}
 
 			if t.resultData != nil {
 				res := *t.resultData
 				res.Expanded = t.expanded
+				res.Decision = t.decision
 				params.ResultMap = map[string]oldchat.ToolResultData{
 					t.call.ID: res,
 				}
