@@ -67,8 +67,19 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
+		inset := 0
+		if cols >= 32 {
+			inset = 1
+		}
+		rightEdge := max(1, cols-1-inset)
+
 		p := t.params
+		// Pass cols-1 when cols>=34 so RenderTrackerList keeps its symmetric
+		// 1-col left margin and fits cleanly within rightEdge (cols-2).
 		p.Width = cols
+		if cols >= 34 {
+			p.Width = rightEdge
+		}
 		p.Frame = t.frame
 		rendered, _ := oldchat.RenderTrackerList(p)
 		rendered = strings.TrimRight(rendered, "\n")
@@ -79,10 +90,10 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		rows := strings.Split(rendered, "\n")
 		if len(rows) > 0 && t.inlineStatus != nil {
 			row0W := ansi.Width(rows[0])
-			avail := cols - 1 - row0W - 3
+			avail := rightEdge - row0W - 3
 			if avail >= 10 {
 				if badge := t.inlineStatus(th, avail); badge != "" {
-					pad := max(2, cols-1-row0W-ansi.Width(badge))
+					pad := max(2, rightEdge-row0W-ansi.Width(badge))
 					rows[0] = rows[0] + strings.Repeat(" ", pad) + badge
 				}
 			}

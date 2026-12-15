@@ -69,6 +69,16 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		snap := s.snap
 
+		// Use a symmetric 1-col horizontal inset inside the cols-1 composer rules
+		// on normal terminals so high-mass footer badges breathe off the left/right
+		// bezels (dropping to 0 inset on ultra-narrow terminals < 32 cols).
+		inset := 0
+		if cols >= 32 {
+			inset = 1
+		}
+		margin := strings.Repeat(" ", inset)
+		effectiveW := max(1, cols-1-inset)
+
 		// Left side: operation mode indicator + group telemetry.
 		// (HookStatusMessage replaces the right-side model segment so the
 		// active operation mode on the left is never hidden.)
@@ -76,21 +86,21 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		left := modeLabel
 		switch {
 		case snap.ModeHint && modeLabel == "":
-			left = "  " + th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+			left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 		case snap.ModeHint:
 			left += modeHint
 		}
 		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
 			if left == "" {
-				left = "  " + groupLabel
+				left = groupLabel
 			} else {
 				left += th.Fg(th.Dim, "  ") + groupLabel
 			}
 		}
+		if left != "" {
+			left = margin + left
+		}
 
-		// Match original San: leave the terminal's final column untouched so
-		// right-aligned status aligns flush with the cols-1 composer rule.
-		effectiveW := max(1, cols-1)
 		leftW := ansi.Width(left)
 		if leftW > effectiveW {
 			return []string{ansi.Truncate(left, effectiveW, "…")}
@@ -100,6 +110,8 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		rightBudget := effectiveW - leftW
 		if leftW > 0 {
 			rightBudget -= 2 // minimum 2-column gap between left and right
+		} else {
+			rightBudget -= inset
 		}
 		right := renderStatusCluster(snap, rightBudget, th)
 		if right == "" {
@@ -114,7 +126,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 		if leftW > 0 {
 			gap = max(2, gap)
 		} else {
-			gap = max(0, gap)
+			gap = max(inset, gap)
 		}
 		return []string{left + strings.Repeat(" ", gap) + right}
 	})
@@ -246,9 +258,9 @@ func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint stri
 	hint = th.Fg(th.Muted, " (shift+tab to cycle)")
 	switch snap.OperationMode {
 	case setting.ModeAutoAccept:
-		return "  " + th.Fg(th.Success, "⏵⏵ accept edits"), hint
+		return th.Fg(th.Success, "⏵⏵ accept edits"), hint
 	case setting.ModeAutoPilot:
-		lbl := "  " + th.Fg(th.Warning, "⏵⏵ autopilot")
+		lbl := th.Fg(th.Warning, "⏵⏵ autopilot")
 		var details []string
 		if snap.AutopilotThinking {
 			details = append(details, th.Fg(th.Focus, "thinking…"))
@@ -264,7 +276,7 @@ func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint stri
 		}
 		return lbl, hint
 	case setting.ModeBypassPermissions:
-		return "  " + th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
+		return th.Fg(yoloColor(th), "⏵⏵ YOLO"), hint
 	default:
 		return "", ""
 	}

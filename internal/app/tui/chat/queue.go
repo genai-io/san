@@ -70,8 +70,10 @@ func (q *QueuePreview) renderCompactPill(th *theme.Theme, cols int) string {
 	gutter := ""
 	pillW := max(1, cols-1)
 	if cols >= 32 {
+		// Symmetric 1-col inset on both left and right inside the cols-1 rules,
+		// matching ≣ Tasks and StatusBar on one vertical Swiss grid.
 		gutter = " "
-		pillW = max(1, cols-2)
+		pillW = max(1, cols-3)
 	}
 	bg := th.SurfaceBg
 	bgStyle := th.Style().Bg(bg)
@@ -157,7 +159,7 @@ func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
 	innerW := max(1, cols-1)
 	if cols >= 32 {
 		gutter = " "
-		innerW = max(1, cols-2)
+		innerW = max(1, cols-3)
 	}
 	const maxVisible = 4
 	start := 0
@@ -172,7 +174,7 @@ func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
 
 	header := gutter + th.Fg(th.Accent, "↳ ") + th.Style().Fg(th.Muted).Bold().Render("Queued") +
 		th.Fg(th.Dim, " · ↑/↓ select · Enter edit · Ctrl+U clear")
-	rows = append(rows, ansi.Truncate(header, max(1, cols-1), "…"))
+	rows = append(rows, ansi.Truncate(header, max(1, cols-2), "…"))
 
 	for i := start; i < end; i++ {
 		num := fmt.Sprintf("%d. ", i+1)

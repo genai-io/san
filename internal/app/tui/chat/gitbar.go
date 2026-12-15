@@ -21,8 +21,8 @@ type GitSnapshot struct {
 	Behind     int
 }
 
-// GitBar renders San's optional muted repository footer row, matching
-// internal/app/tui/chat/git_bar.go cell-for-cell (2-col left indent, cols-1 right edge).
+// GitBar renders San's optional muted repository footer row, aligned on the
+// same symmetric 1-col inset as StatusBar inside the cols-1 composer rules.
 type GitBar struct {
 	tui.Cache
 	snap GitSnapshot
@@ -43,7 +43,12 @@ func (g *GitBar) Visible() bool { return cleanGitText(g.snap.Branch) != "" }
 func (g *GitBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return g.Cache.Render(ctx, width, func(cols int) []string {
 		branch := cleanGitText(g.snap.Branch)
-		effectiveW := cols - 1
+		inset := 0
+		if cols >= 32 {
+			inset = 1
+		}
+		prefix := strings.Repeat(" ", inset)
+		effectiveW := cols - 1 - inset
 		if branch == "" || effectiveW < 8 {
 			return []string{}
 		}
@@ -78,7 +83,6 @@ func (g *GitBar) Render(ctx tui.RenderContext, width int) tui.Lines {
 			suffix += sep + strings.Join(sync, " ")
 		}
 
-		const prefix = "  "
 		branchW := max(1, effectiveW-ansi.Width(prefix+suffix))
 		line := prefix + ansi.Truncate(branch, branchW, "…") + suffix
 		remaining := effectiveW - ansi.Width(line+sep)
