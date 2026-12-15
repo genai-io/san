@@ -702,7 +702,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 		fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
 	}
 	oversized := len(result) > maxHostTaskOutputInNotification
-	needsOutputFile := oversized || (result == "" && info.Error == "")
+	needsOutputFile := oversized || (result == "" && (info.Error == "" || info.Type == task.TaskTypeAgent))
 	if info.OutputFile != "" && info.OutputError == "" && needsOutputFile {
 		fmt.Fprintf(&b, ` output-file="%s"`, html.EscapeString(info.OutputFile))
 	}

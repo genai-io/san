@@ -59,9 +59,12 @@ func (e agentEnvelope) shouldShowOutputFile(body string) bool {
 	if body == "" || envelopeAttr(e.tag, "result-truncated") == "true" {
 		return true
 	}
+	if e.agentID != "" && strings.HasPrefix(body, "Error: ") && !strings.Contains(body, "Partial output:") {
+		return true
+	}
 	return strings.Contains(body, "too large to inline") ||
 		strings.Contains(body, "output file above") ||
-		strings.Contains(body, "omitted")
+		strings.Contains(body, "retained bytes omitted")
 }
 
 func (e agentEnvelope) summary(width int) string {

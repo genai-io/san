@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -107,7 +109,15 @@ func TestTaskNoticeExpandedRetainsDetails(t *testing.T) {
 		t.Errorf("expanded notification should stay compact without blank gap after Task ID: %q", expanded)
 	}
 
-	// When output was omitted or too large to inline, keep the output file path.
+	// Normal inline output that merely mentions the word "omitted" must not
+	// trigger a redundant Output file row on older persisted envelopes.
+	ctx.Messages[0].Content = `<task-notification task-id="66b72423" status="completed" description="Diff check" output-file="/tmp/result.log">3 lines omitted from summary</task-notification>`
+	if got := stripANSI(RenderMessageAt(ctx, 0, false)); strings.Contains(got, "Output file:") {
+		t.Errorf("inline output mentioning \"omitted\" should not trigger Output file row: %q", got)
+	}
+
+	// When output was omitted, too large to inline, or a background agent failed
+	// without partial output, keep the output file path.
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -115,11 +125,28 @@ func TestTaskNoticeExpandedRetainsDetails(t *testing.T) {
 		{"empty body", `<task-notification task-id="66b72423" status="completed" description="Quiet job" output-file="/tmp/result.log"></task-notification>`},
 		{"too large", `<task-notification task-id="66b72423" status="completed" description="Big job" output-file="/tmp/result.log">Output is 48000 bytes — too large to inline. Read the full result from the output file above.</task-notification>`},
 		{"truncated", `<task-notification task-id="66b72423" status="completed" description="Truncated" result-truncated="true" output-file="/tmp/result.log">Excerpt</task-notification>`},
+		{"failed agent without partial output", `<task-notification task-id="66b72423" status="failed" agent-id="sess-1" description="Review" output-file="/tmp/result.log">Error: reached maximum steps (15)</task-notification>`},
 	} {
 		ctx.Messages[0].Content = tc.content
 		got := stripANSI(RenderMessageAt(ctx, 0, false))
 		if !strings.Contains(got, "Output file: /tmp/result.log") {
 			t.Errorf("%s: expanded notification should retain output file when full output is not inline: %q", tc.name, got)
+		}
+	}
+
+	// Output file under $HOME folds to ~ without clobbering sibling prefixes.
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		inHome := filepath.Join(home, ".san", "tasks", "result.log")
+		ctx.Messages[0].Content = `<task-notification task-id="66b72423" status="completed" description="Quiet job" output-file="` + inHome + `"></task-notification>`
+		wantHome := "Output file: " + filepath.Join("~", ".san", "tasks", "result.log")
+		if got := stripANSI(RenderMessageAt(ctx, 0, false)); !strings.Contains(got, wantHome) {
+			t.Errorf("home output file should fold to ~: want %q in %q", wantHome, got)
+		}
+
+		sibling := home + "2" + string(filepath.Separator) + "result.log"
+		ctx.Messages[0].Content = `<task-notification task-id="66b72423" status="completed" description="Quiet job" output-file="` + sibling + `"></task-notification>`
+		if got := stripANSI(RenderMessageAt(ctx, 0, false)); !strings.Contains(got, "Output file: "+sibling) {
+			t.Errorf("sibling path sharing $HOME prefix must not fold to ~2: %q", got)
 		}
 	}
 }

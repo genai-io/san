@@ -51,7 +51,11 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 
 	// Ultra-narrow (< 16 cols) drops inset and stays bounded.
 	tiny := w.Render(ctx, 12).Rows
-	if width := ansi.Width(ansi.Strip(tiny[1])); width >= 12 {
-		t.Fatalf("tiny row width = %d, want < 12 (%q)", width, ansi.Strip(tiny[1]))
+	tinyLine := ansi.Strip(tiny[1])
+	if !strings.HasPrefix(tinyLine, "San") {
+		t.Fatalf("tiny row = %q, want inset dropped (prefix San)", tinyLine)
+	}
+	if width := ansi.Width(tinyLine); width >= 12 {
+		t.Fatalf("tiny row width = %d, want < 12 (%q)", width, tinyLine)
 	}
 }
