@@ -213,11 +213,11 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	if strings.Contains(settingsScreen, "PERMISSIONS") {
 		t.Fatalf("expected Permissions merged into General tab:\n%s", settingsScreen)
 	}
-	// Tab once -> General tab has Allow YOLO mode, Screen mode, and Auto update (not Operation mode or Auto memory).
+	// Tab once -> General tab has Allow YOLO, Screen mode, and Auto update (not Operation mode or Auto memory).
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
 	h.Engine().RenderNow()
 	generalScreen := strings.Join(ht.ScreenLines(), "\n")
-	for _, want := range []string{"Allow YOLO mode", "Screen mode", "Auto update"} {
+	for _, want := range []string{"Allow YOLO", "Screen mode", "Auto update"} {
 		if !strings.Contains(generalScreen, want) {
 			t.Fatalf("expected General tab to show %q:\n%s", want, generalScreen)
 		}

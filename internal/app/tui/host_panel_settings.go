@@ -136,7 +136,7 @@ func (h *Host) openSettingsPanel() {
 				valSetting("theme", "Theme", "Dark or light color palette.",
 					func() string { return h.engine.Theme().Name },
 					func(int) { h.toggleTheme() }),
-				valSetting("thinking", "Thinking display", "Full, collapsed timer, or hidden.",
+				valSetting("thinking", "Thinking", "Full, collapsed timer, or hidden.",
 					func() string {
 						switch h.thinking {
 						case chat.ThinkingCollapsed:
@@ -161,7 +161,7 @@ func (h *Host) openSettingsPanel() {
 							_ = h.settings.Reload(h.cwd)
 						}
 					}),
-				boolSetting("context_bar", "Context usage bar", "Show a context meter in the status line.",
+				boolSetting("context_bar", "Context bar", "Show a context meter in the status line.",
 					func() bool { return h.showBar },
 					func() {
 						h.showBar = !h.showBar
@@ -171,7 +171,7 @@ func (h *Host) openSettingsPanel() {
 						}
 						h.refreshStatus()
 					}),
-				boolSetting("git_bar", "Git status bar", "Show branch and git status below the status line.",
+				boolSetting("git_bar", "Git bar", "Show branch and git status below the status line.",
 					func() bool { return h.showGitBar },
 					func() {
 						h.showGitBar = !h.showGitBar
@@ -184,12 +184,12 @@ func (h *Host) openSettingsPanel() {
 							h.pollGitBarAsync()
 						}
 					}),
-				valSetting("bash_preview", "Bash preview lines", "Output lines shown on collapsed shell commands.",
+				valSetting("bash_preview", "Shell preview", "Output lines shown on collapsed shell commands.",
 					func() string {
 						if h.bashPreviewLines == 0 {
 							return "off"
 						}
-						return strconv.Itoa(h.bashPreviewLines)
+						return fmt.Sprintf("%d lines", h.bashPreviewLines)
 					},
 					func(dir int) {
 						h.bashPreviewLines = stepIntChoice(h.bashPreviewLines, []int{0, 2, 4, 8, 12}, dir)
@@ -201,12 +201,12 @@ func (h *Host) openSettingsPanel() {
 							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
 						}
 					}),
-				valSetting("agent_preview", "Agent preview lines", "Activity lines shown on collapsed subagents.",
+				valSetting("agent_preview", "Agent preview", "Activity lines shown on collapsed subagents.",
 					func() string {
 						if h.agentPreviewLines == 0 {
 							return "off"
 						}
-						return strconv.Itoa(h.agentPreviewLines)
+						return fmt.Sprintf("%d lines", h.agentPreviewLines)
 					},
 					func(dir int) {
 						h.agentPreviewLines = stepIntChoice(h.agentPreviewLines, []int{0, 2, 4, 8, 12}, dir)
@@ -223,7 +223,7 @@ func (h *Host) openSettingsPanel() {
 		{
 			title: "General",
 			items: []settingItemSpec{
-				boolSetting("allow_bypass", "Allow YOLO mode", "Allow bypassing permissions via Shift+Tab.",
+				boolSetting("allow_bypass", "Allow YOLO", "Allow bypassing permissions via Shift+Tab.",
 					func() bool { return h.settings == nil || h.settings.AllowBypass() },
 					func() {
 						if h.settings != nil {
@@ -262,10 +262,10 @@ func (h *Host) openSettingsPanel() {
 		{
 			title: "Compaction",
 			items: []settingItemSpec{
-				boolSetting("compact_auto", "Auto compaction", "Summarize older turns before reaching the context limit.",
+				boolSetting("compact_auto", "Auto compact", "Summarize older turns before reaching the context limit.",
 					func() bool { return !compaction().DisableAuto },
 					func() { updateCompaction(func(p *core.CompactionPolicy) { p.DisableAuto = !p.DisableAuto }) }),
-				valSetting("compact_pct", "Window usage", "Trigger compaction at this share of the context window.",
+				valSetting("compact_pct", "Threshold", "Trigger compaction at this share of the context window.",
 					func() string {
 						if pct := compaction().WithDefaults().Percent; pct > 0 {
 							return fmt.Sprintf("%d%%", pct)
