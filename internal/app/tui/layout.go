@@ -159,22 +159,44 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	trackerVisible := func(vp term.Size) bool {
 		return !l.hideTracker && tracker.Visible() && vp.Height >= 16
 	}
+	suggestionsVisible := func(_ term.Size) bool {
+		return !promptSlot.Active() && suggestions.Visible()
+	}
+	// When Tracker is visible it renders Wait's explicit phase label flush-right
+	// on its "≣ Tasks" header row, keeping the dock compact and zero-stacking.
+	waitVisible := func(vp term.Size) bool {
+		if promptSlot.Active() {
+			return false
+		}
+		if trackerVisible(vp) {
+			return wait.HasUpdateNotice()
+		}
+		return wait.Visible(false, queueVisible(vp))
+	}
+	lowerDockVisible := func(vp term.Size) bool {
+		return trackerVisible(vp) || suggestionsVisible(vp) || waitVisible(vp)
+	}
 	wait.SetVisibilityContext(func(vp term.Size) (bool, bool) {
 		return trackerVisible(vp), queueVisible(vp)
+	})
+	tracker.SetInlineStatus(wait.InlineStatus)
+	wait.SetOnChange(func() {
+		if tracker.Visible() {
+			tracker.Invalidate()
+		}
 	})
 
 	dock := tui.NewVStack(
 		tui.Flex(queue, tui.Shrink(1), tui.MinSize(0), tui.Visible(queueVisible)),
 		tui.Flex(blankSpacer{}, tui.Shrink(0), tui.MinSize(1), tui.Visible(func(vp term.Size) bool {
-			return queueVisible(vp) && trackerVisible(vp)
+			return queueVisible(vp) && lowerDockVisible(vp)
 		})),
 		tui.Flex(tracker, tui.Shrink(1), tui.MinSize(0), tui.Visible(trackerVisible)),
-		tui.Flex(suggestions, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
-			return !promptSlot.Active() && suggestions.Visible()
+		tui.Flex(blankSpacer{}, tui.Shrink(0), tui.MinSize(1), tui.Visible(func(vp term.Size) bool {
+			return trackerVisible(vp) && (suggestionsVisible(vp) || waitVisible(vp))
 		})),
-		tui.Flex(wait, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(vp term.Size) bool {
-			return !promptSlot.Active() && wait.Visible(trackerVisible(vp), queueVisible(vp))
-		})),
+		tui.Flex(suggestions, tui.Shrink(1), tui.MinSize(0), tui.Visible(suggestionsVisible)),
+		tui.Flex(wait, tui.Shrink(1), tui.MinSize(0), tui.Visible(waitVisible)),
 		tui.Flex(chat.NewSeparator(), tui.Shrink(0), tui.MinSize(1)),
 		tui.Flex(promptSlot, tui.Shrink(1), tui.MinSize(0), tui.Visible(func(_ term.Size) bool {
 			return promptSlot.Active()
