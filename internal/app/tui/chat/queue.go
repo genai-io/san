@@ -67,7 +67,14 @@ func (q *QueuePreview) Render(ctx tui.RenderContext, width int) tui.Lines {
 }
 
 func (q *QueuePreview) renderCompactPill(th *theme.Theme, cols int) string {
+	gutter := ""
 	pillW := max(1, cols-1)
+	if cols >= 32 {
+		// Symmetric 1-col inset on both left and right inside the cols-1 rules,
+		// matching ≣ Tasks and StatusBar on one vertical Swiss grid.
+		gutter = " "
+		pillW = max(1, cols-3)
+	}
 	bg := th.SurfaceBg
 	bgStyle := th.Style().Bg(bg)
 
@@ -115,7 +122,8 @@ func (q *QueuePreview) renderCompactPill(th *theme.Theme, cols int) string {
 		promptRoom = max(1, pillW-padL-prefixW-padR)
 		snippet := ansi.Truncate(q.items[0], promptRoom, "…")
 		used := padL + prefixW + ansi.Width(snippet)
-		return bgStyle.Render(" ") +
+		return gutter +
+			bgStyle.Render(" ") +
 			th.Style().Fg(th.Accent).Bg(bg).Render("↳ ") +
 			th.Style().Fg(th.Text).Bg(bg).Render(snippet) +
 			bgStyle.Render(strings.Repeat(" ", max(0, pillW-used)))
@@ -130,6 +138,7 @@ func (q *QueuePreview) renderCompactPill(th *theme.Theme, cols int) string {
 	}
 
 	var b strings.Builder
+	b.WriteString(gutter)
 	b.WriteString(bgStyle.Render(" "))
 	b.WriteString(th.Style().Fg(th.Accent).Bg(bg).Render("↳ "))
 	b.WriteString(th.Style().Fg(th.Muted).Bg(bg).Bold().Render("Queued"))
@@ -146,7 +155,12 @@ func (q *QueuePreview) renderCompactPill(th *theme.Theme, cols int) string {
 }
 
 func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
+	gutter := ""
 	innerW := max(1, cols-1)
+	if cols >= 32 {
+		gutter = " "
+		innerW = max(1, cols-3)
+	}
 	const maxVisible = 4
 	start := 0
 	if q.selectIdx >= maxVisible {
@@ -158,9 +172,9 @@ func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
 	bgStyle := th.Style().Bg(bg)
 	rows := make([]string, 0, end-start+1)
 
-	header := th.Fg(th.Accent, "↳ ") + th.Style().Fg(th.Muted).Bold().Render("Queued") +
+	header := gutter + th.Fg(th.Accent, "↳ ") + th.Style().Fg(th.Muted).Bold().Render("Queued") +
 		th.Fg(th.Dim, " · ↑/↓ select · Enter edit · Ctrl+U clear")
-	rows = append(rows, ansi.Truncate(header, innerW, "…"))
+	rows = append(rows, ansi.Truncate(header, max(1, cols-2), "…"))
 
 	for i := start; i < end; i++ {
 		num := fmt.Sprintf("%d. ", i+1)
@@ -168,7 +182,8 @@ func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
 		snippet := ansi.Truncate(q.items[i], textRoom, "…")
 		if i == q.selectIdx {
 			used := 3 + len(num) + ansi.Width(snippet)
-			row := bgStyle.Render(" ") +
+			row := gutter +
+				bgStyle.Render(" ") +
 				th.Style().Fg(th.Focus).Bg(bg).Bold().Render("▎") +
 				bgStyle.Render(" ") +
 				th.Style().Fg(th.Muted).Bg(bg).Render(num) +
@@ -176,7 +191,7 @@ func (q *QueuePreview) renderExpanded(th *theme.Theme, cols int) []string {
 				bgStyle.Render(strings.Repeat(" ", max(0, innerW-used)))
 			rows = append(rows, row)
 		} else {
-			rows = append(rows, "   "+th.Fg(th.Dim, num)+th.Fg(th.Muted, snippet))
+			rows = append(rows, gutter+"   "+th.Fg(th.Dim, num)+th.Fg(th.Muted, snippet))
 		}
 	}
 	return rows

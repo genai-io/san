@@ -54,8 +54,8 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 		t.Fatalf("expected Drafting command… merged onto ≣ Tasks header row (tasks=%d, draft=%d):\n%s",
 			tasksRowBefore, draftRowBefore, strings.Join(linesBeforeQueue, "\n"))
 	}
-	if !strings.HasPrefix(linesBeforeQueue[tasksRowBefore], "≣ Tasks") {
-		t.Fatalf("expected ≣ Tasks aligned flush-left at col 0, got %q", linesBeforeQueue[tasksRowBefore])
+	if !strings.HasPrefix(linesBeforeQueue[tasksRowBefore], " ≣ Tasks") {
+		t.Fatalf("expected ≣ Tasks aligned on symmetric 1-col inset, got %q", linesBeforeQueue[tasksRowBefore])
 	}
 	if !strings.Contains(linesBeforeQueue[tasksRowBefore], "2.4 KB") {
 		t.Fatalf("expected streaming byte size on merged header row, got %q", linesBeforeQueue[tasksRowBefore])
