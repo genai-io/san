@@ -738,16 +738,22 @@ func renderInlineMarkdown(text string) string {
 				continue
 			}
 		}
-		// Inline code: `...`
+		// Inline code: `...` (CommonMark arbitrary backtick-run length)
 		if text[i] == '`' {
-			end := strings.Index(text[i+1:], "`")
-			if end != -1 {
-				code := text[i+1 : i+1+end]
+			openLen, totalLen := inlineCodeSpan(text[i:])
+			if totalLen > 0 {
+				code := text[i+openLen : i+totalLen-openLen]
+				if len(code) >= 2 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.Trim(code, " ") != "" {
+					code = code[1 : len(code)-1]
+				}
 				codeStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent)
 				result.WriteString(codeStyle.Render(code))
-				i += end + 2
+				i += totalLen
 				continue
 			}
+			result.WriteString(text[i : i+openLen])
+			i += openLen
+			continue
 		}
 		// Link: [text](url)
 		if text[i] == '[' {
@@ -832,14 +838,18 @@ func replaceLineBreakTags(line, sep string) string {
 	for i := 0; i < len(line); {
 		switch line[i] {
 		case '`':
-			if end := strings.IndexByte(line[i+1:], '`'); end >= 0 {
-				b.WriteString(line[i : i+end+2])
-				i += end + 2
+			openLen, totalLen := inlineCodeSpan(line[i:])
+			if totalLen > 0 {
+				b.WriteString(line[i : i+totalLen])
+				i += totalLen
 				continue
 			}
+			b.WriteString(line[i : i+openLen])
+			i += openLen
+			continue
 		case '<':
 			if n := lineBreakTagLen(line[i:]); n > 0 {
-				if !strings.HasSuffix(b.String(), sep) {
+				if b.Len() > 0 && !strings.HasSuffix(b.String(), sep) {
 					b.WriteString(sep)
 				}
 				i += n
@@ -853,6 +863,31 @@ func replaceLineBreakTags(line, sep string) string {
 		i++
 	}
 	return b.String()
+}
+
+// inlineCodeSpan matches a CommonMark backtick code span starting at s[0]=='`'.
+// It returns the opening backtick count and the total span length (0 if unclosed).
+func inlineCodeSpan(s string) (openLen, totalLen int) {
+	for openLen < len(s) && s[openLen] == '`' {
+		openLen++
+	}
+	if openLen == 0 {
+		return 0, 0
+	}
+	for i := openLen; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		runStart := i
+		for i < len(s) && s[i] == '`' {
+			i++
+		}
+		if i-runStart == openLen {
+			return openLen, i
+		}
+	}
+	return openLen, 0
 }
 
 // lineBreakTagLen returns the length of a <br>, <br/> or <br /> tag (any case)

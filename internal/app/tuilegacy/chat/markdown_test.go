@@ -542,27 +542,32 @@ func TestMDRenderer_TableCellLineBreak(t *testing.T) {
 // Outside tables glamour can't draw a hard break, so a <br> becomes a space
 // instead of vanishing and gluing the words together; code keeps it verbatim.
 func TestMDRenderer_ParagraphLineBreakTag(t *testing.T) {
-	out, err := NewMDRenderer(80).Render("first<br>second\n\nuse `a<br>b`\n\n```\ncode<br>keep\n```")
+	out, err := NewMDRenderer(80).Render("first<br>second\n\nuse `a<br>b` and `` `c<br>d` ``\n\n```\ncode<br>keep\n```")
 	if err != nil {
 		t.Fatalf("Render error: %v", err)
 	}
 	plain := stripANSI(out)
-	for _, want := range []string{"first second", "a<br>b", "code<br>keep"} {
+	for _, want := range []string{"first second", "a<br>b", "`c<br>d`", "code<br>keep"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q in:\n%s", want, plain)
 		}
+	}
+	if got := replaceLineBreakTags("<br>leading", " "); got != "leading" {
+		t.Errorf("replaceLineBreakTags leading <br> = %q, want %q", got, "leading")
 	}
 }
 
 func TestRenderInlineMarkdown_LineBreakTags(t *testing.T) {
 	for in, want := range map[string]string{
-		"a<br>b":       "a\nb",
-		"a<br/>b":      "a\nb",
-		"a<br />b":     "a\nb",
-		"a <Br> b":     "a \nb",
-		"a<bra>b":      "a<bra>b",
-		"`a<br>b` c":   "a<br>b c",
-		"trailing <br": "trailing <br",
+		"a<br>b":           "a\nb",
+		"a<br/>b":          "a\nb",
+		"a<br />b":         "a\nb",
+		"a <Br> b":         "a \nb",
+		"a<bra>b":          "a<bra>b",
+		"`a<br>b` c":       "a<br>b c",
+		"``a<br>b`` c":     "a<br>b c",
+		"`` `a<br>b` `` c": "`a<br>b` c",
+		"trailing <br":     "trailing <br",
 	} {
 		if got := stripANSI(renderInlineMarkdown(in)); got != want {
 			t.Errorf("renderInlineMarkdown(%q) = %q, want %q", in, got, want)
