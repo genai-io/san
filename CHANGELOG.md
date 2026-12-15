@@ -3,6 +3,43 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.11] - 2026-12-15
+
+### Added
+- Redesign /resume into a near-fullscreen Master-Detail session browser ([@yanmxa](https://github.com/yanmxa) in [#910](https://github.com/genai-io/san/pull/910))
+- Wire Autopilot, /loop, /group, /flow, image input, reflection loops, hooks, and session persistence ([@yanmxa](https://github.com/yanmxa) in [#906](https://github.com/genai-io/san/pull/906))
+- Add shell syntax highlighting, refine shell block layout, and rename wait label to Thinking ([@yanmxa](https://github.com/yanmxa) in [#903](https://github.com/genai-io/san/pull/903))
+- Restore /autopilot & 3-state /skills panels, unify card sizing, and redesign /btw aside UX ([@yanmxa](https://github.com/yanmxa) in [#904](https://github.com/genai-io/san/pull/904))
+- Restore live subscription quota, refine timers & notices, and redesign shell cards ([@yanmxa](https://github.com/yanmxa) in [#902](https://github.com/genai-io/san/pull/902))
+- Switch default interactive TUI to tui-go and move Bubble Tea to tuilegacy ([@yanmxa](https://github.com/yanmxa) in [#898](https://github.com/genai-io/san/pull/898))
+- Add tree-structured branching, context edits, plaintext project dirs, memory store, and /tree navigation ([@yanmxa](https://github.com/yanmxa) in [#897](https://github.com/genai-io/san/pull/897))
+- Return image attachments directly from Read ([@yanmxa](https://github.com/yanmxa) in [#891](https://github.com/genai-io/san/pull/891))
+- Add --output json JSONL stream mode for --print ([@yanmxa](https://github.com/yanmxa) in [#893](https://github.com/genai-io/san/pull/893))
+- Expand positional template arguments in custom commands ([@yanmxa](https://github.com/yanmxa) in [#892](https://github.com/genai-io/san/pull/892))
+- Keep recent verbatim turns and disable summary cache writes ([@yanmxa](https://github.com/yanmxa) in [#890](https://github.com/genai-io/san/pull/890))
+- Add san export command for standalone HTML session transcripts ([@yanmxa](https://github.com/yanmxa) in [#894](https://github.com/genai-io/san/pull/894))
+- Redesign startup splash with half-block Daoist emblem ([@yanmxa](https://github.com/yanmxa) in [#896](https://github.com/genai-io/san/pull/896))
+- Support batched non-overlapping edits in Edit ([@yanmxa](https://github.com/yanmxa) in [#885](https://github.com/genai-io/san/pull/885))
+- Expose on-demand San docs index in main system prompt ([@yanmxa](https://github.com/yanmxa) in [#883](https://github.com/genai-io/san/pull/883))
+- Export SAN_* session metadata to shell commands ([@yanmxa](https://github.com/yanmxa) in [#884](https://github.com/genai-io/san/pull/884))
+- Simplify approvals and reduce Autopilot prompts ([@yanmxa](https://github.com/yanmxa) in [#880](https://github.com/genai-io/san/pull/880))
+### Changed
+- Bump the go-minor-and-patch group with 5 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#901](https://github.com/genai-io/san/pull/901))
+- Trigger review via turn-end Aside and remove ReviewSkill tool ([@yanmxa](https://github.com/yanmxa) in [#887](https://github.com/genai-io/san/pull/887))
+- Prune unavailable schemas and remove model task-plan tools ([@yanmxa](https://github.com/yanmxa) in [#886](https://github.com/genai-io/san/pull/886))
+- Move volatile cwd and date to environment reminder ([@yanmxa](https://github.com/yanmxa) in [#882](https://github.com/genai-io/san/pull/882))
+### Fixed
+- Hot-sync live MCP tools, close MCP on exit, and prevent zombie tool cards ([@yanmxa](https://github.com/yanmxa) in [#909](https://github.com/genai-io/san/pull/909))
+- Polish wait labels, expand hints, status bar, and /settings ([@yanmxa](https://github.com/yanmxa) in [#908](https://github.com/genai-io/san/pull/908))
+- Close remaining visual, layout, and runtime parity gaps with legacy TUI ([@yanmxa](https://github.com/yanmxa) in [#907](https://github.com/genai-io/san/pull/907))
+- Wire subagents, background tasks, full context reminders, resume fidelity, and wide-screen layout ([@yanmxa](https://github.com/yanmxa) in [#905](https://github.com/genai-io/san/pull/905))
+- Harden GitHub Copilot version discovery, 466 recovery, and protocol routing ([@yanmxa](https://github.com/yanmxa) in [#900](https://github.com/genai-io/san/pull/900))
+- Improve /tree layout, tool call summaries, and filters ([@yanmxa](https://github.com/yanmxa) in [#899](https://github.com/genai-io/san/pull/899))
+- Keep shell output tail and expose readable persisted path ([@yanmxa](https://github.com/yanmxa) in [#888](https://github.com/genai-io/san/pull/888))
+- Cap Read output at 50KB so it paginates cleanly below overflow limit ([@yanmxa](https://github.com/yanmxa) in [#889](https://github.com/genai-io/san/pull/889))
+- Require workspace trust for non-git .env and ignore SAN_TRUST_WORKSPACE ([@yanmxa](https://github.com/yanmxa) in [#881](https://github.com/genai-io/san/pull/881))
+- Skip input suggestions in Autopilot mode ([@yanmxa](https://github.com/yanmxa) in [#879](https://github.com/genai-io/san/pull/879))
+- Reuse instructions already in context ([@yanmxa](https://github.com/yanmxa) in [#878](https://github.com/genai-io/san/pull/878))
 ## [v1.25.10] - 2026-12-07
 
 ### Added
