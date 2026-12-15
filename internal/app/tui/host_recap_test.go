@@ -203,3 +203,47 @@ func TestRecapCardSettlesInPlace(t *testing.T) {
 		t.Fatalf("settled card = %q", out)
 	}
 }
+
+// deliverRecap must not strand a live breathing card if no LLM client can be built.
+func TestDeliverRecapClosesCardWhenClientUnavailable(t *testing.T) {
+	h := newRecapHost(t)
+	h.provider = nil
+	h.deliverRecap()
+	if h.recap.show || h.recap.card != nil || h.recap.busy {
+		t.Fatalf("expected recap card and state cleared when client unavailable: %+v", h.recap)
+	}
+	if strings.Contains(ansi.Strip(h.renderExitTranscript()), "Recapping") {
+		t.Fatal("orphan recapping card remained in transcript")
+	}
+}
+
+// Session replacement must retire recap recordings before closing the previous session.
+func TestSessionResetClosesRecapRecordingBeforeOwnerClose(t *testing.T) {
+	admitDraft := func(t *testing.T, h *Host) *session.Completion {
+		t.Helper()
+		comp := h.session.Completion(session.PurposeRecap)
+		finish, err := comp.Admission()(t.Context(), "fake", ai.Model{ID: "fake-model"}, &ai.Request{})
+		if err != nil {
+			t.Fatalf("admit recap completion: %v", err)
+		}
+		if err := finish(t.Context(), &ai.Response{Content: ai.TextContent("Now: x.")}, nil); err != nil {
+			t.Fatalf("finish recap attempt: %v", err)
+		}
+		h.recap.ready = recapDraft{owner: h.session, chainLen: h.chainLen(), text: "Now: x.", recording: comp}
+		return comp
+	}
+
+	h := newRecapHost(t)
+	comp := admitDraft(t, h)
+	h.resetConversation()
+	if err := comp.Close(); err != nil {
+		t.Fatalf("resetConversation closed owner before retiring recap recording: %v", err)
+	}
+
+	h2 := newRecapHost(t)
+	comp2 := admitDraft(t, h2)
+	h2.forkCurrentSession()
+	if err := comp2.Close(); err != nil {
+		t.Fatalf("forkCurrentSession closed owner before retiring recap recording: %v", err)
+	}
+}

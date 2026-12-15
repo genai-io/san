@@ -92,6 +92,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 		h.stopPumps()
 		_ = h.runtime.Stop(ctx)
 	}
+	h.resetRecap()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -118,7 +119,6 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 	h.teardownAutoSkill()
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
-	h.resetRecap()
 	h.compressions = 0
 	h.session = sess
 	if h.tracker != nil {
@@ -143,6 +143,7 @@ func (h *Host) resetConversation() {
 		h.stopPumps()
 		_ = h.runtime.Stop(context.Background())
 	}
+	h.resetRecap()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -160,7 +161,6 @@ func (h *Host) resetConversation() {
 	h.teardownAutoSkill()
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
-	h.resetRecap()
 	h.compressions = 0
 	h.releaseGroupOnSwitch()
 	h.pendingQueue = nil

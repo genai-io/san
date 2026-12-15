@@ -137,13 +137,15 @@ func (h *Host) prepareRecap() {
 
 func (h *Host) scheduleRecapPrepare(after time.Duration) {
 	h.stopRecapTimer()
-	if h.engine == nil {
+	eng := h.engine
+	if eng == nil {
 		return
 	}
 	since := h.unfocusedSince
+	seq := h.recap.seq
 	h.recap.timer = time.AfterFunc(after, func() {
-		h.engine.Update(func() {
-			if h.unfocusedSince.Equal(since) {
+		eng.Update(func() {
+			if seq == h.recap.seq && h.unfocusedSince.Equal(since) {
 				h.prepareRecap()
 			}
 		})
@@ -219,7 +221,10 @@ func (h *Host) deliverRecap() {
 
 func (h *Host) writeRecap() {
 	client := h.buildLLMClient()
-	if client == nil {
+	eng := h.engine
+	if client == nil || eng == nil {
+		h.recap.show = false
+		h.closeRecapCard()
 		return
 	}
 	h.clearRecapDraft()
@@ -243,7 +248,7 @@ func (h *Host) writeRecap() {
 	go func() {
 		defer cancel()
 		text, err := recap.Generate(ctx, snap.Complete)
-		h.engine.Update(func() { h.onRecapWritten(seq, draft, text, err) })
+		eng.Update(func() { h.onRecapWritten(seq, draft, text, err) })
 	}()
 }
 

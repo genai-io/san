@@ -864,7 +864,7 @@ func reportFocus(p []byte, onFocus func(bool)) {
 		case 'O':
 			onFocus(false)
 		}
-		p = p[i+2:]
+		p = p[i+3:]
 	}
 }
 
