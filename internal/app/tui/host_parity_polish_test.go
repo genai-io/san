@@ -99,11 +99,20 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	tc.SetDecision(&core.JudgeDecision{Approved: true, Reason: "safe read-only check"})
 	tc.SetResult("hi\n", false, toolresult.BashDetails{LineCount: 1})
 	shellPlain := ansi.Strip(strings.Join(tc.Render(ctx, 70).Rows, "\n"))
-	if strings.Contains(shellPlain, "  └ hi") {
-		t.Fatalf("expected bashPreviewLines=0 to hide collapsed shell output, got:\n%s", shellPlain)
+	if strings.Contains(shellPlain, "  └ hi") || !strings.Contains(shellPlain, "1 line (ctrl+o to expand)") {
+		t.Fatalf("expected bashPreviewLines=0 to show collapsed line count + expand hint instead of output, got:\n%s", shellPlain)
 	}
 	if !strings.Contains(shellPlain, "autopilot · approved · safe read-only check") {
 		t.Fatalf("expected JudgeDecision footer on ToolShell, got:\n%s", shellPlain)
+	}
+
+	// 7. Ghost suggestion renders pure dim text without trailing "(tab)".
+	comp := chat.NewComposer(chat.ComposerOptions{})
+	comp.SetFocused(true)
+	comp.SetGhostSuggestion("run the test suite")
+	ghostPlain := ansi.Strip(strings.Join(comp.Render(ctx, 60).Rows, "\n"))
+	if !strings.Contains(ghostPlain, "run the test suite") || strings.Contains(ghostPlain, "(tab)") {
+		t.Fatalf("expected pure ghost suggestion without (tab), got:\n%s", ghostPlain)
 	}
 }
 

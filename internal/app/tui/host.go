@@ -993,6 +993,9 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 	for _, tc := range h.activeTools {
 		tc.SetDockedModalActive(true)
 	}
+	for _, env := range h.allEnvelopes {
+		env.SetDockedModalActive(true)
+	}
 	h.syncGroupState()
 	h.engine.SetFocus(h.layout.PromptSlot)
 	h.engine.RequestRender()
@@ -1012,6 +1015,9 @@ func (h *Host) clearDockedPrompt() {
 	}
 	for _, tc := range h.activeTools {
 		tc.SetDockedModalActive(false)
+	}
+	for _, env := range h.allEnvelopes {
+		env.SetDockedModalActive(false)
 	}
 	h.engine.SetFocus(h.layout.Composer)
 	h.engine.RequestRender()
