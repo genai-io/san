@@ -279,7 +279,7 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
 	}
 	hint := c.missionOffer
 	if hint == "" && c.ghostSuggestion != "" {
-		hint = c.ghostSuggestion + "  (tab)"
+		hint = c.ghostSuggestion
 	}
 	if hint == "" || len(lines.Rows) == 0 {
 		return lines

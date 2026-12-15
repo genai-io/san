@@ -343,7 +343,7 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected collapsed failed task history hint above composer, got:\n%s", screen)
 	}
 
-	// 4. EventProgress ("Preparing Bash…") reactivates Wait even after BlockText stopped it.
+	// 4. EventProgress ("Drafting command…") reactivates Wait even after BlockText stopped it.
 	h.applyOutboxEvent(sdkagent.InferenceStart{Attempt: 1})
 	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
 		Type:  ai.EventBlockDelta,
@@ -357,7 +357,10 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		Progress: &ai.Progress{ToolName: "Bash"},
 	}})
 	if !h.layout.Wait.Active() {
-		t.Fatalf("expected EventProgress to reactivate Wait for Preparing Bash…")
+		t.Fatalf("expected EventProgress to reactivate Wait for Drafting command…")
+	}
+	if screen = render(); !strings.Contains(screen, "Drafting command…") {
+		t.Fatalf("expected EventProgress label 'Drafting command…' on screen, got:\n%s", screen)
 	}
 
 	// 5. Retry replaces failed attempt partial output instead of duplicating it.

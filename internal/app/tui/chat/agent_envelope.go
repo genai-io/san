@@ -6,6 +6,7 @@ import (
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 // AgentEnvelope renders an inbound background-task completion or subagent
@@ -15,6 +16,7 @@ type AgentEnvelope struct {
 	tui.Cache
 	content      string
 	expanded     bool
+	dockedModal  bool
 	identities   map[string]oldchat.AgentDisplay
 	colors       map[string]string
 	memberColors map[string]int
@@ -35,6 +37,14 @@ func (a *AgentEnvelope) SetExpanded(expanded bool) {
 		return
 	}
 	a.expanded = expanded
+	a.Invalidate()
+}
+
+func (a *AgentEnvelope) SetDockedModalActive(active bool) {
+	if a.dockedModal == active {
+		return
+	}
+	a.dockedModal = active
 	a.Invalidate()
 }
 
@@ -78,6 +88,12 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		rows := strings.Split(rendered, "\n")
+		if !a.expanded && !a.dockedModal && len(rows) > 0 {
+			const hint = " (ctrl+o to expand)"
+			if ansi.Width(rows[0])+len(hint) <= effCols {
+				rows[0] += th.Fg(th.Dim, hint)
+			}
+		}
 		rows = append(rows, "")
 		return rows
 	})

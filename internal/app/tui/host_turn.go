@@ -630,7 +630,7 @@ func (h *Host) applyStreamChunk(ev ai.Event) {
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			h.layout.Wait.Start(fmt.Sprintf("Preparing %s…", ev.Progress.ToolName))
+			h.layout.Wait.Start(chat.FormatToolProgressLabel(ev.Progress.ToolName))
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {

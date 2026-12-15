@@ -133,7 +133,17 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		blockRows = append(blockRows, blockRow{text: styled, width: w})
 	}
 
+	outRows, omittedOutLabel := t.shellOutputRows(rawContent, details, hasDetails, outRoom)
+	allowExpandHint := !t.dockedModal && t.status != ToolAwaitingApproval
+
 	if omittedCmdLabel != "" {
+		if omittedOutLabel == "" {
+			cmdHintRoom := cmdRoom
+			if badgeText != "" {
+				cmdHintRoom -= inlineSepW + ansi.Width(badgeText)
+			}
+			omittedCmdLabel = appendExpandHint(omittedCmdLabel, cmdHintRoom, allowExpandHint)
+		}
 		styled := th.Style().Fg(th.Dim).Bg(cmdBg).Italic().Render(omittedCmdLabel)
 		w := ansi.Width(omittedCmdLabel)
 		if badgeText != "" {
@@ -195,9 +205,9 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 
 	// Build output rows on the clean transparent canvas with San's classic │ / └ rail
 	// aligned cleanly at col 2 beneath the left edge of the command block.
-	outRows, omittedOutLabel := t.shellOutputRows(rawContent, details, hasDetails, outRoom)
 	var renderedOut []string
 	if omittedOutLabel != "" {
+		omittedOutLabel = appendExpandHint(omittedOutLabel, outRoom, allowExpandHint)
 		renderedOut = append(renderedOut, th.Style().Fg(th.Dim).Italic().Render(omittedOutLabel))
 	}
 	for _, ol := range outRows {
@@ -314,7 +324,14 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		return nil, ""
 	}
 	if !t.expanded && t.status != ToolError && t.bashPreviewLines == 0 {
-		return nil, ""
+		allLines := strings.Count(output, "\n") + 1
+		if totalLines > allLines {
+			allLines = totalLines
+		}
+		if allLines == 1 {
+			return nil, "1 line"
+		}
+		return nil, fmt.Sprintf("%d lines", allLines)
 	}
 
 	if t.expanded {
@@ -368,6 +385,18 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		out = append(out, ansi.Truncate(clean, room, "…"))
 	}
 	return out, omitted
+}
+
+const expandHintSuffix = " (ctrl+o to expand)"
+
+func appendExpandHint(label string, maxW int, allowHint bool) string {
+	if !allowHint || label == "" {
+		return label
+	}
+	if ansi.Width(label+expandHintSuffix) <= maxW {
+		return label + expandHintSuffix
+	}
+	return label
 }
 
 func normalizeCRLF(s string) string {

@@ -63,17 +63,22 @@ func TestShellCardMultiLineTruncationAndExpand(t *testing.T) {
 
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n"))
-	if !strings.Contains(collapsed, "  │ … +2 lines") || !strings.Contains(collapsed, "  └ l4") || strings.Contains(collapsed, "l1") {
-		t.Fatalf("collapsed output should use │/└ rail and omit first 2 lines:\n%s", collapsed)
+	if !strings.Contains(collapsed, "  │ … +2 lines (ctrl+o to expand)") || !strings.Contains(collapsed, "  └ l4") || strings.Contains(collapsed, "l1") {
+		t.Fatalf("collapsed output should use │/└ rail, expand hint, and omit first 2 lines:\n%s", collapsed)
 	}
+	tc.SetDockedModalActive(true)
+	if modalCollapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n")); strings.Contains(modalCollapsed, "ctrl+o") {
+		t.Fatalf("docked modal should hide ctrl+o expand hint:\n%s", modalCollapsed)
+	}
+	tc.SetDockedModalActive(false)
 
 	tc.SetExpanded(true)
 	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n"))
 	if !strings.Contains(expanded, "  │ l1") || !strings.Contains(expanded, "  └ l4") {
 		t.Fatalf("expanded shell output should include all output lines with │/└ rail:\n%s", expanded)
 	}
-	if strings.Contains(expanded, "… +") {
-		t.Fatalf("expanded shell output should not show omission marker:\n%s", expanded)
+	if strings.Contains(expanded, "… +") || strings.Contains(expanded, "ctrl+o") {
+		t.Fatalf("expanded shell output should not show omission marker or expand hint:\n%s", expanded)
 	}
 }
 

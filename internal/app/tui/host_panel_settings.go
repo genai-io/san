@@ -133,10 +133,10 @@ func (h *Host) openSettingsPanel() {
 		{
 			title: "Appearance",
 			items: []settingItemSpec{
-				valSetting("theme", "Theme", "Color palette (persisted to user settings).",
+				valSetting("theme", "Theme", "Dark or light color palette.",
 					func() string { return h.engine.Theme().Name },
 					func(int) { h.toggleTheme() }),
-				valSetting("thinking", "Thinking display", "Show full reasoning body, collapsed timer, or hide reasoning.",
+				valSetting("thinking", "Thinking", "Full, collapsed timer, or hidden.",
 					func() string {
 						switch h.thinking {
 						case chat.ThinkingCollapsed:
@@ -161,7 +161,7 @@ func (h *Host) openSettingsPanel() {
 							_ = h.settings.Reload(h.cwd)
 						}
 					}),
-				boolSetting("context_bar", "Context usage bar", "Show the [██████░░░░] % visual bar in the status line.",
+				boolSetting("context_bar", "Context bar", "Show a context meter in the status line.",
 					func() bool { return h.showBar },
 					func() {
 						h.showBar = !h.showBar
@@ -171,7 +171,7 @@ func (h *Host) openSettingsPanel() {
 						}
 						h.refreshStatus()
 					}),
-				boolSetting("git_bar", "Git status bar", "Show repository branch and dirty counts below the status line.",
+				boolSetting("git_bar", "Git bar", "Show branch and git status below the status line.",
 					func() bool { return h.showGitBar },
 					func() {
 						h.showGitBar = !h.showGitBar
@@ -184,12 +184,12 @@ func (h *Host) openSettingsPanel() {
 							h.pollGitBarAsync()
 						}
 					}),
-				valSetting("bash_preview", "Bash preview lines", "Number of tail output lines shown for collapsed Bash calls (0 = off).",
+				valSetting("bash_preview", "Shell preview", "Output lines shown on collapsed shell commands.",
 					func() string {
 						if h.bashPreviewLines == 0 {
 							return "off"
 						}
-						return strconv.Itoa(h.bashPreviewLines)
+						return fmt.Sprintf("%d lines", h.bashPreviewLines)
 					},
 					func(dir int) {
 						h.bashPreviewLines = stepIntChoice(h.bashPreviewLines, []int{0, 2, 4, 8, 12}, dir)
@@ -201,12 +201,12 @@ func (h *Host) openSettingsPanel() {
 							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
 						}
 					}),
-				valSetting("agent_preview", "Agent preview lines", "Number of preview lines shown for subagent activity (0 = off).",
+				valSetting("agent_preview", "Agent preview", "Activity lines shown on collapsed subagents.",
 					func() string {
 						if h.agentPreviewLines == 0 {
 							return "off"
 						}
-						return strconv.Itoa(h.agentPreviewLines)
+						return fmt.Sprintf("%d lines", h.agentPreviewLines)
 					},
 					func(dir int) {
 						h.agentPreviewLines = stepIntChoice(h.agentPreviewLines, []int{0, 2, 4, 8, 12}, dir)
@@ -218,7 +218,30 @@ func (h *Host) openSettingsPanel() {
 							tc.SetPreviewLines(h.bashPreviewLines, h.agentPreviewLines)
 						}
 					}),
-				valSetting("tui_mode", "Screen mode", "Switch live between Fullscreen (alternate screen) and Inline.",
+			},
+		},
+		{
+			title: "General",
+			items: []settingItemSpec{
+				boolSetting("allow_bypass", "Allow YOLO", "Allow bypassing permissions via Shift+Tab.",
+					func() bool { return h.settings == nil || h.settings.AllowBypass() },
+					func() {
+						if h.settings != nil {
+							next := !h.settings.AllowBypass()
+							_ = setting.SaveAllowBypass(next)
+							_ = h.settings.Reload(h.cwd)
+							if !next && h.mode == setting.ModeBypassPermissions {
+								h.mode = setting.ModeNormal
+								if h.sessionPerms != nil {
+									h.sessionPerms.SetMode(h.mode)
+									h.sessionPerms.ResetPosture()
+								}
+								_ = setting.UpdateLastOperationMode(h.mode)
+								h.refreshStatus()
+							}
+						}
+					}),
+				valSetting("tui_mode", "Screen mode", "Switch between fullscreen and inline layout.",
 					func() string {
 						if h.engine.Mode() == tui.ModeInline {
 							return "inline"
@@ -226,28 +249,7 @@ func (h *Host) openSettingsPanel() {
 						return "fullscreen"
 					},
 					func(int) { h.ToggleTUIMode() }),
-			},
-		},
-		{
-			title: "Permissions",
-			items: []settingItemSpec{
-				valSetting("op_mode", "Operation mode", "Cycle default, auto-accept, autopilot, or bypass (YOLO).",
-					func() string { return h.mode.PersistenceName() },
-					func(int) { h.CycleOperationMode() }),
-				boolSetting("allow_bypass", "Allow YOLO mode", "Permit cycling into unrestricted bypass-permissions mode.",
-					func() bool { return h.settings != nil && h.settings.AllowBypass() },
-					func() {
-						if h.settings != nil {
-							_ = setting.SaveAllowBypass(!h.settings.AllowBypass())
-							_ = h.settings.Reload(h.cwd)
-						}
-					}),
-			},
-		},
-		{
-			title: "General",
-			items: []settingItemSpec{
-				boolSetting("auto_update", "Auto update", "Install new San releases in the background for next launch.",
+				boolSetting("auto_update", "Auto update", "Download updates in the background for next launch.",
 					func() bool { return h.settings == nil || h.settings.AutoUpdate() },
 					func() {
 						if h.settings != nil {
@@ -260,10 +262,10 @@ func (h *Host) openSettingsPanel() {
 		{
 			title: "Compaction",
 			items: []settingItemSpec{
-				boolSetting("compact_auto", "Auto compaction", "Automatically summarize older turns before hitting the context limit.",
+				boolSetting("compact_auto", "Auto compact", "Summarize older turns before reaching the context limit.",
 					func() bool { return !compaction().DisableAuto },
 					func() { updateCompaction(func(p *core.CompactionPolicy) { p.DisableAuto = !p.DisableAuto }) }),
-				valSetting("compact_pct", "Window usage", "Compact when context reaches this percentage of the model window.",
+				valSetting("compact_pct", "Threshold", "Trigger compaction at this share of the context window.",
 					func() string {
 						if pct := compaction().WithDefaults().Percent; pct > 0 {
 							return fmt.Sprintf("%d%%", pct)
@@ -275,7 +277,7 @@ func (h *Host) openSettingsPanel() {
 							p.Percent = stepIntChoice(p.WithDefaults().Percent, []int{60, 70, 80, 90, 95}, dir)
 						})
 					}),
-				valSetting("compact_tokens", "Token limit", "Optional hard token ceiling (in thousands) that also triggers compaction.",
+				valSetting("compact_tokens", "Token limit", "Hard token ceiling that also triggers compaction.",
 					func() string {
 						if tok := compaction().WithDefaults().TokensK; tok > 0 {
 							return fmt.Sprintf("%dk", tok)
@@ -287,7 +289,7 @@ func (h *Host) openSettingsPanel() {
 							p.TokensK = stepIntChoice(p.TokensK, []int{0, 64, 100, 150, 200, 300}, dir)
 						})
 					}),
-				valSetting("compact_prompt", "Prompt", "Summary prompt used for auto and manual /compact.",
+				valSetting("compact_prompt", "Prompt", "Summary prompt for auto and manual /compact.",
 					func() string {
 						if p := compaction().Prompt; p != "" {
 							return p

@@ -202,21 +202,28 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 		t.Fatalf("expected theme to toggle from %q", before)
 	}
 
-	// /settings opens bordered multi-tab Settings card cleanly without clipping bottom border,
-	// matching upstream's 4 tabs (Appearance, Permissions, General [Auto update only], Compaction).
+	// /settings opens bordered 3-tab Settings card cleanly without clipping bottom border:
+	// Appearance (6 items), General (permissions + screen mode + auto update), Compaction (4 items).
 	h.Submit("/settings")
 	h.Engine().RenderNow()
 	settingsScreen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(settingsScreen, "Settings") || !strings.Contains(settingsScreen, "APPEARANCE") || !strings.Contains(settingsScreen, "COMPACTION") || !strings.Contains(settingsScreen, "╰") {
-		t.Fatalf("expected bordered 4-tab Settings card:\n%s", settingsScreen)
+	if !strings.Contains(settingsScreen, "Settings") || !strings.Contains(settingsScreen, "APPEARANCE") || !strings.Contains(settingsScreen, "GENERAL") || !strings.Contains(settingsScreen, "COMPACTION") || !strings.Contains(settingsScreen, "╰") {
+		t.Fatalf("expected bordered 3-tab Settings card:\n%s", settingsScreen)
 	}
-	// Tab twice -> General tab has Auto update and must NOT duplicate Auto memory (which lives in /reflect).
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	if strings.Contains(settingsScreen, "PERMISSIONS") {
+		t.Fatalf("expected Permissions merged into General tab:\n%s", settingsScreen)
+	}
+	// Tab once -> General tab has Allow YOLO, Screen mode, and Auto update (not Operation mode or Auto memory).
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
 	h.Engine().RenderNow()
 	generalScreen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(generalScreen, "Auto update") || strings.Contains(generalScreen, "Auto memory") {
-		t.Fatalf("expected General tab to show only Auto update (Auto memory belongs in /reflect):\n%s", generalScreen)
+	for _, want := range []string{"Allow YOLO", "Screen mode", "Auto update"} {
+		if !strings.Contains(generalScreen, want) {
+			t.Fatalf("expected General tab to show %q:\n%s", want, generalScreen)
+		}
+	}
+	if strings.Contains(generalScreen, "Operation mode") || strings.Contains(generalScreen, "Auto memory") {
+		t.Fatalf("unexpected redundant setting in General tab:\n%s", generalScreen)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
 
