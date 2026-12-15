@@ -461,6 +461,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 				_, _ = opts.Terminal.Write(seq)
 			} else {
 				_, _ = os.Stdout.Write(seq)
+				go writeSystemClipboard(text)
 			}
 			h.showToast(fmt.Sprintf("Copied %d chars", len([]rune(text))))
 		},
@@ -579,6 +580,13 @@ func (h *Host) Close() error {
 }
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
+	// If transcript text is currently selected (e.g. mouse drag in fullscreen mode
+	// on Windows/Linux/macOS), Ctrl+C copies the selection instead of clearing the
+	// composer draft, interrupting a turn, cancelling a docked prompt, or exiting.
+	if key := e.String(); (strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c")) && h.engine != nil && h.engine.CopySelection() {
+		h.engine.ClearSelection()
+		return tui.KeyResult{Handled: true, Render: true}
+	}
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
