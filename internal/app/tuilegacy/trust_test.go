@@ -35,7 +35,7 @@ func TestProjectModelRoutingRequiresTrustReview(t *testing.T) {
 	}
 }
 
-func TestTrackedDotenvAloneRequiresTrustReview(t *testing.T) {
+func TestDotenvAloneRequiresTrustReview(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -49,10 +49,15 @@ func TestTrackedDotenvAloneRequiresTrustReview(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, ".env"), []byte("SAN_TEST_DOTENV=local\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Untracked .env inside a git repo still requires trust review.
+	findings := trust.ReviewAndTrustIfClean(cwd)
+	if len(findings) != 1 || !strings.Contains(findings[0], ".env") || setting.IsWorkspaceTrusted(cwd) {
+		t.Fatalf("untracked .env should require trust review, got %v", findings)
+	}
 	if out, err := exec.Command("git", "-C", cwd, "add", "-f", ".env").CombinedOutput(); err != nil {
 		t.Fatalf("git add: %v\n%s", err, out)
 	}
-	findings := trust.ReviewAndTrustIfClean(cwd)
+	findings = trust.ReviewAndTrustIfClean(cwd)
 	if len(findings) != 1 || !strings.Contains(findings[0], ".env") || setting.IsWorkspaceTrusted(cwd) {
 		t.Fatalf("tracked .env should require trust review, got %v", findings)
 	}

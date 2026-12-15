@@ -28,7 +28,11 @@ func resolveWorkspaceTrust(cwd string) (quit bool, err error) {
 	case p.quit:
 		return true, nil
 	case p.trusted:
-		return false, setting.TrustWorkspace(cwd)
+		if err := setting.TrustWorkspace(cwd); err != nil {
+			return false, err
+		}
+		setting.LoadWorkingDirEnv(cwd)
+		return false, nil
 	}
 	return false, nil
 }
@@ -56,6 +60,7 @@ func (m *model) trustWorkspace() string {
 	if err := setting.TrustWorkspace(cwd); err != nil {
 		return "Failed to trust " + key + ": " + err.Error()
 	}
+	setting.LoadWorkingDirEnv(cwd)
 	m.ReloadProjectContext(cwd)
 	if len(findings) == 0 {
 		return "Trusted " + key + "."

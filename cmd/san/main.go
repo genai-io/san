@@ -46,7 +46,9 @@ var cliOpts struct {
 }
 
 func init() {
-	loadWorkingDirEnv()
+	if cwd, err := os.Getwd(); err == nil {
+		setting.LoadWorkingDirEnv(cwd)
+	}
 	// Initialize logging (enabled via SAN_DEBUG=1)
 	_ = log.Init()
 
