@@ -77,6 +77,13 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			return []string{}
 		}
 		rows := strings.Split(rendered, "\n")
+		// Strip RenderTrackerList's legacy 1-space left gutter so ≣ Tasks and task
+		// dots align flush-left at col 0 with ✦ Wait, ─── rules, ❭ composer, and ⏵⏵ mode.
+		if cols >= 32 {
+			for i, r := range rows {
+				rows[i] = strings.TrimPrefix(r, " ")
+			}
+		}
 		if len(rows) > 0 && t.inlineStatus != nil {
 			row0W := ansi.Width(rows[0])
 			avail := cols - 1 - row0W - 3
