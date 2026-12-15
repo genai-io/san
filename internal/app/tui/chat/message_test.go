@@ -57,6 +57,7 @@ func TestHighlightCodeBlockLanguages(t *testing.T) {
 		code string
 		want string
 	}{
+		{"go", "func main() {\n\tfmt.Println(\"hi\")\n}", "func"},
 		{"bash", "git status --short # check", "git"},
 		{"json", `{"name": "san", "count": 42}`, `"name"`},
 		{"yaml", "model: deepseek-v4-pro\nenabled: true", "model"},
@@ -66,6 +67,9 @@ func TestHighlightCodeBlockLanguages(t *testing.T) {
 	for _, tc := range cases {
 		out := HighlightCodeBlock(tc.lang, tc.code, th)
 		joined := strings.Join(out, "\n")
+		if strings.ContainsRune(joined, '\t') {
+			t.Errorf("HighlightCodeBlock(%q) left raw tab characters in output: %q", tc.lang, joined)
+		}
 		if !strings.Contains(ansi.Strip(joined), tc.want) {
 			t.Errorf("HighlightCodeBlock(%q) lost token %q: %q", tc.lang, tc.want, ansi.Strip(joined))
 		}

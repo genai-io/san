@@ -17,6 +17,14 @@ func HighlightCodeBlock(lang, code string, th *theme.Theme) []string {
 	if idx := strings.IndexAny(norm, " \t{,"); idx > 0 {
 		norm = norm[:idx]
 	}
+	if strings.ContainsRune(code, '\r') {
+		code = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(code)
+	}
+	// Expand literal tabs to 4 spaces so terminal tab stops never drift against
+	// tui-go's column width math (e.g. Go code blocks beside a right scrollbar).
+	if strings.ContainsRune(code, '\t') {
+		code = strings.ReplaceAll(code, "\t", "    ")
+	}
 	rawLines := strings.Split(code, "\n")
 	if len(rawLines) == 0 {
 		return nil
