@@ -157,20 +157,7 @@ func BuildBranchSummaryText(input BranchSummaryInput, focus string) string {
 
 // FormatBranchSummary wraps a branch summary and appends tracked file lists.
 func FormatBranchSummary(summary string, readFiles, modifiedFiles []string) string {
-	var b strings.Builder
-	b.WriteString(BranchSummaryPrefix)
-	b.WriteString(strings.TrimSpace(summary))
-	if len(readFiles) > 0 {
-		b.WriteString("\n\n<read-files>\n")
-		b.WriteString(strings.Join(readFiles, "\n"))
-		b.WriteString("\n</read-files>")
-	}
-	if len(modifiedFiles) > 0 {
-		b.WriteString("\n\n<modified-files>\n")
-		b.WriteString(strings.Join(modifiedFiles, "\n"))
-		b.WriteString("\n</modified-files>")
-	}
-	return b.String()
+	return BranchSummaryPrefix + WithTrackedFiles(summary, readFiles, modifiedFiles)
 }
 
 // IsBranchSummary reports whether content came from FormatBranchSummary.

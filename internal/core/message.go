@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // NewMessageID returns a fresh short hex identifier for a Message.
@@ -480,26 +481,111 @@ func compactionUserText(msg Message) string {
 	return stripSystemReminders(sb.String())
 }
 
+// CompactionTextOptions configures how PrepareCompactionText frames a
+// conversation for summarization.
+type CompactionTextOptions struct {
+	SplitTurn bool   // trailing messages in msgs are the prefix of an ongoing split turn
+	Focus     string // optional focus instruction (e.g. /compact <focus> or PreCompact hook)
+}
+
+// PrepareCompactionText formats msgs for a compaction call, separating any
+// leading prior compaction summary into <previous-summary> so subsequent
+// compactions merge incrementally instead of re-summarizing older summaries as
+// ordinary user turns. When opts.SplitTurn is true, the ongoing turn's prefix
+// is placed in <current-turn-prefix> so the summarizer does not speculate about
+// preserved later messages.
+func PrepareCompactionText(msgs []Message, opts CompactionTextOptions) (text string, incremental bool) {
+	var prevSummary string
+	rest := msgs
+	if len(msgs) > 0 && msgs[0].Role == ai.RoleUser && len(msgs[0].ToolResults()) == 0 {
+		first := strings.TrimSpace(compactionUserText(msgs[0]))
+		if IsCompactSummary(first) {
+			prevSummary = stripPriorSummaryTails(strings.TrimPrefix(first, CompactSummaryPrefix))
+			if prevSummary != "" {
+				incremental = true
+				rest = msgs[1:]
+			}
+		}
+	}
+
+	var priorMsgs, turnPrefix []Message
+	if opts.SplitTurn && len(rest) > 0 {
+		if turnStart := lastUserTurnStart(rest); turnStart >= 0 {
+			priorMsgs = rest[:turnStart]
+			turnPrefix = rest[turnStart:]
+		} else {
+			turnPrefix = rest
+		}
+	} else {
+		priorMsgs = rest
+	}
+
+	var sb strings.Builder
+	if incremental {
+		sb.WriteString("<previous-summary>\n")
+		sb.WriteString(prevSummary)
+		sb.WriteString("\n</previous-summary>\n\n")
+	}
+	if len(priorMsgs) > 0 || len(turnPrefix) == 0 {
+		sb.WriteString("<conversation>\n")
+		writeConversationEntries(&sb, priorMsgs)
+		sb.WriteString("</conversation>\n\n")
+	}
+	if len(turnPrefix) > 0 {
+		sb.WriteString("<current-turn-prefix>\n")
+		writeConversationEntries(&sb, turnPrefix)
+		sb.WriteString("</current-turn-prefix>\n\n")
+	}
+
+	if incremental {
+		sb.WriteString("Update `<previous-summary>` with the new information above. Output ONLY the updated briefing.")
+	} else {
+		sb.WriteString("Summarize the conversation above into a structured briefing. Output ONLY the briefing.")
+	}
+	if len(turnPrefix) > 0 {
+		sb.WriteString("\nNote: `<current-turn-prefix>` is the earlier portion of an ongoing turn whose later messages are preserved verbatim after this briefing. Summarize only what explicitly happened above; do not infer or recreate later messages.")
+	}
+	if focus := strings.TrimSpace(opts.Focus); focus != "" {
+		fmt.Fprintf(&sb, "\n\n**Important**: Focus the summary on: %s", focus)
+	}
+	return sb.String(), incremental
+}
+
+func lastUserTurnStart(msgs []Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == ai.RoleUser && len(msgs[i].ToolResults()) == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
 // BuildCompactionText renders the conversation for summarization, stripping
 // the trailing <system-reminder> blocks from each user message and dropping
 // messages that were nothing but reminders: reminders re-emit fresh after a
 // compaction, so the summary should capture only real conversation turns.
 func BuildCompactionText(msgs []Message) string {
 	var sb strings.Builder
-	writeConversationText(&sb, msgs)
+	sb.WriteString("<conversation>\n")
+	writeConversationEntries(&sb, msgs)
+	sb.WriteString("</conversation>")
 	return sb.String()
 }
 
-// writeConversationText renders plain text for conversation summarization.
-func writeConversationText(w io.Writer, msgs []Message) {
-	io.WriteString(w, "Please summarize this coding conversation:\n\n")
+const (
+	compactToolResultMaxBytes  = 2000
+	compactToolResultHeadBytes = 800
+	compactToolCallMaxBytes    = 1000
+)
 
+// writeConversationEntries renders plain text entries for conversation summarization.
+func writeConversationEntries(w io.Writer, msgs []Message) {
 	for _, msg := range msgs {
 		switch msg.Role {
 		case ai.RoleUser:
 			if results := msg.ToolResults(); len(results) > 0 {
 				for _, tr := range results {
-					fmt.Fprintf(w, "[Tool Result: %s]\n%s\n\n", tr.ToolName, clip(tr.Content.Text(), 500))
+					fmt.Fprintf(w, "[Tool Result: %s]\n%s\n\n", tr.ToolName, clipHeadTail(tr.Content.Text(), compactToolResultMaxBytes, compactToolResultHeadBytes))
 				}
 			} else {
 				content := compactionUserText(msg)
@@ -516,7 +602,7 @@ func writeConversationText(w io.Writer, msgs []Message) {
 			// The arguments carry what the summary must name exactly: the
 			// files edited, the commands run.
 			for _, tc := range msg.ToolCalls() {
-				fmt.Fprintf(w, "[Tool Call: %s] %s\n\n", tc.Name, clip(tc.Input, 300))
+				fmt.Fprintf(w, "[Tool Call: %s] %s\n\n", tc.Name, clip(tc.Input, compactToolCallMaxBytes))
 			}
 		}
 	}
@@ -528,6 +614,27 @@ func clip(s string, n int) string {
 		return s
 	}
 	return strings.ToValidUTF8(s[:n], "") + "...[truncated]"
+}
+
+// clipHeadTail keeps the head and tail of oversized tool output (so command
+// context at the top and compiler/test errors at the bottom both survive) on
+// valid UTF-8 boundaries.
+func clipHeadTail(s string, maxBytes, headBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if headBytes <= 0 || headBytes >= maxBytes {
+		return clip(s, maxBytes)
+	}
+	tailBytes := maxBytes - headBytes
+	head := strings.ToValidUTF8(s[:headBytes], "")
+	tailStart := len(s) - tailBytes
+	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+		tailStart++
+	}
+	tail := s[tailStart:]
+	omitted := max(0, tailStart-len(head))
+	return fmt.Sprintf("%s\n...[truncated %d bytes]...\n%s", head, omitted, tail)
 }
 
 // LastAssistantChatContent returns the most recent non-empty assistant content from chat messages.

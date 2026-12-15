@@ -245,10 +245,11 @@ func TestSystemUseDropRefresh(t *testing.T) {
 
 func TestCachedTemplatesNonEmpty(t *testing.T) {
 	for name, body := range map[string]string{
-		"cachedIdentity": cachedIdentity,
-		"cachedBehavior": cachedBehavior,
-		"cachedRules":    cachedRules,
-		"cachedCompact":  cachedCompact,
+		"cachedIdentity":      cachedIdentity,
+		"cachedBehavior":      cachedBehavior,
+		"cachedRules":         cachedRules,
+		"cachedCompact":       cachedCompact,
+		"cachedCompactUpdate": cachedCompactUpdate,
 	} {
 		if body == "" {
 			t.Errorf("%s should be non-empty after init()", name)
@@ -259,11 +260,43 @@ func TestCachedTemplatesNonEmpty(t *testing.T) {
 func TestCompactPrompt(t *testing.T) {
 	prompt := CompactPrompt()
 	for _, want := range []string{
+		"Do NOT continue the conversation",
+		"### Done",
+		"### In Progress",
+		"### Blocked",
+		"## Key Decisions",
 		"Latest user decisions, scoped approvals, accepted known issues",
 		"Mark superseded constraints or blockers",
+		"<current-turn-prefix>",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("compaction prompt missing %q", want)
 		}
+	}
+
+	update := CompactUpdatePrompt()
+	for _, want := range []string{
+		"Do NOT continue the conversation",
+		"<previous-summary>",
+		"<conversation>",
+		"Move completed items from `In Progress` to `Done`",
+		"## Key Decisions",
+	} {
+		if !strings.Contains(update, want) {
+			t.Errorf("compaction update prompt missing %q", want)
+		}
+	}
+
+	if got := ResolveCompactPrompt(nil, false); got != prompt {
+		t.Fatalf("ResolveCompactPrompt(nil, false) did not return CompactPrompt")
+	}
+	if got := ResolveCompactPrompt(nil, true); got != update {
+		t.Fatalf("ResolveCompactPrompt(nil, true) did not return CompactUpdatePrompt")
+	}
+	custom := func() core.CompactionPolicy {
+		return core.CompactionPolicy{Prompt: "Custom", Prompts: map[string]string{"Custom": "Custom compact."}}
+	}
+	if got := ResolveCompactPrompt(custom, true); got != "Custom compact." {
+		t.Fatalf("ResolveCompactPrompt(custom, true) = %q, want custom prompt", got)
 	}
 }

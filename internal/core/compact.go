@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -229,8 +230,26 @@ func (m *promptMeasure) prompt(msgs []Message, estimate int) int {
 	return tokens + (&ai.Request{Messages: msgs[anchor:]}).EstimateTokens()
 }
 
-// CompactMaxTokens is the max output tokens for compaction LLM calls.
-const CompactMaxTokens = 4096
+// CompactMaxTokens is the max output tokens for compaction and branch summary
+// LLM calls. Zero defers to the client's model output cap so reasoning models
+// do not truncate summaries against a small fixed limit.
+const CompactMaxTokens = 0
+
+// ValidateSummaryResponse rejects truncated, tool-calling, or empty summary
+// responses so an incomplete briefing never becomes a durable checkpoint.
+func ValidateSummaryResponse(resp ai.Response, label string) (string, error) {
+	if resp.StopReason == ai.StopMaxTokens {
+		return "", fmt.Errorf("%s failed: generation hit the token cap and the summary is incomplete", label)
+	}
+	if len(resp.ToolCalls()) > 0 {
+		return "", fmt.Errorf("%s failed: model attempted to call a tool instead of summarizing", label)
+	}
+	summary := strings.TrimSpace(resp.Content.Text())
+	if summary == "" {
+		return "", fmt.Errorf("%s produced empty summary", label)
+	}
+	return summary, nil
+}
 
 // KeepRecentTokens is the default token budget of recent turns kept verbatim
 // during automatic compaction.
@@ -362,6 +381,105 @@ func WithRecentRequests(summary string, msgs []Message, budget int) string {
 const (
 	recentRequestsHeader = "\n\n## Recent User Messages (verbatim)\n\n"
 	recentRequestsSep    = "\n\n---\n\n"
+	originalTaskHeader   = "\n\nYour original task, verbatim:\n\n"
+	readFilesOpen        = "<read-files>"
+	readFilesClose       = "</read-files>"
+	modifiedFilesOpen    = "<modified-files>"
+	modifiedFilesClose   = "</modified-files>"
 )
+
+// FormatTrackedFiles formats deterministic file-operation tags for summaries.
+func FormatTrackedFiles(readFiles, modifiedFiles []string) string {
+	var b strings.Builder
+	if len(readFiles) > 0 {
+		b.WriteString("\n\n" + readFilesOpen + "\n")
+		b.WriteString(strings.Join(readFiles, "\n"))
+		b.WriteString("\n" + readFilesClose)
+	}
+	if len(modifiedFiles) > 0 {
+		b.WriteString("\n\n" + modifiedFilesOpen + "\n")
+		b.WriteString(strings.Join(modifiedFiles, "\n"))
+		b.WriteString("\n" + modifiedFilesClose)
+	}
+	return b.String()
+}
+
+// WithTrackedFiles attaches deterministic <read-files> and <modified-files>
+// sections to summary after stripping any model-echoed duplicates.
+func WithTrackedFiles(summary string, readFiles, modifiedFiles []string) string {
+	clean := stripTrackedFileBlocks(summary)
+	return clean + FormatTrackedFiles(readFiles, modifiedFiles)
+}
+
+// ExtractTrackedFiles reads <read-files> and <modified-files> blocks from a
+// prior compaction or branch summary.
+func ExtractTrackedFiles(summary string) (readFiles, modifiedFiles []string) {
+	return extractTagLines(summary, readFilesOpen, readFilesClose),
+		extractTagLines(summary, modifiedFilesOpen, modifiedFilesClose)
+}
+
+// TrackedFilesForCompaction merges prior compaction file lists (from both
+// persisted CompactDetails and any leading compaction summary message) with
+// file tool calls observed in msgs.
+func TrackedFilesForCompaction(msgs []Message, prevRead, prevModified []string) (readFiles, modifiedFiles []string) {
+	if len(msgs) > 0 && msgs[0].Role == ai.RoleUser && len(msgs[0].ToolResults()) == 0 {
+		text := strings.TrimSpace(compactionUserText(msgs[0]))
+		if IsCompactSummary(text) {
+			r, m := ExtractTrackedFiles(text)
+			prevRead = append(slices.Clone(prevRead), r...)
+			prevModified = append(slices.Clone(prevModified), m...)
+		}
+	}
+	return TrackedFiles(msgs, prevRead, prevModified)
+}
+
+func extractTagLines(s, openTag, closeTag string) []string {
+	_, rest, ok := strings.Cut(s, openTag)
+	if !ok {
+		return nil
+	}
+	body, _, ok := strings.Cut(rest, closeTag)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(body, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func stripTrackedFileBlocks(s string) string {
+	for _, pair := range [][2]string{
+		{readFilesOpen, readFilesClose},
+		{modifiedFilesOpen, modifiedFilesClose},
+	} {
+		for {
+			start := strings.Index(s, pair[0])
+			if start < 0 {
+				break
+			}
+			endRel := strings.Index(s[start+len(pair[0]):], pair[1])
+			if endRel < 0 {
+				break
+			}
+			end := start + len(pair[0]) + endRel + len(pair[1])
+			s = strings.TrimRight(s[:start], " \t\n") + strings.TrimLeft(s[end:], " \t")
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func stripPriorSummaryTails(s string) string {
+	if head, _, ok := strings.Cut(s, recentRequestsHeader); ok {
+		s = head
+	}
+	if head, _, ok := strings.Cut(s, originalTaskHeader); ok {
+		s = head
+	}
+	return stripTrackedFileBlocks(s)
+}
 
 // --- context keys ---

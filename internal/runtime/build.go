@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/genai-io/san/docs"
@@ -311,15 +310,21 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		}
 		toSummarize, kept, splitTurn := core.SplitTurnCompaction(msgs, keep)
 		var through uint64
-		if len(kept) > 0 && p.Recording != nil {
+		var prevRead, prevMod []string
+		if p.Recording != nil {
 			snap := p.Recording.Snapshot()
-			if cut, ok := snap.CompactionThrough(toSummarize, kept); ok {
-				through = cut
-			} else {
-				toSummarize, kept, splitTurn = msgs, nil, false
+			if prev := snap.LastCompactionDetails(); prev != nil {
+				prevRead, prevMod = prev.ReadFiles, prev.ModifiedFiles
+			}
+			if len(kept) > 0 {
+				if cut, ok := snap.CompactionThrough(toSummarize, kept); ok {
+					through = cut
+				} else {
+					toSummarize, kept, splitTurn = msgs, nil, false
+				}
 			}
 		}
-		readFiles, modifiedFiles := core.TrackedFiles(toSummarize, nil, nil)
+		readFiles, modifiedFiles := core.TrackedFilesForCompaction(toSummarize, prevRead, prevMod)
 		var details *session.CompactDetails
 		if splitTurn || len(readFiles) > 0 || len(modifiedFiles) > 0 {
 			details = &session.CompactDetails{
@@ -334,15 +339,16 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			TokensBefore: tokensBefore,
 			Details:      details,
 		})
-		text := core.BuildCompactionText(toSummarize)
-		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
+		text, incremental := core.PrepareCompactionText(toSummarize, core.CompactionTextOptions{SplitTurn: splitTurn})
+		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy, incremental), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
 		}
-		summary := strings.TrimSpace(resp.Content.Text())
-		if summary == "" {
-			return result, fmt.Errorf("compaction produced empty summary")
+		summary, err := core.ValidateSummaryResponse(resp, "compaction")
+		if err != nil {
+			return result, err
 		}
+		summary = core.WithTrackedFiles(summary, readFiles, modifiedFiles)
 		if len(kept) == 0 {
 			result.Summary = core.WithRecentRequests(summary, msgs, budget)
 		} else {

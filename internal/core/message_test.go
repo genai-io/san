@@ -55,7 +55,7 @@ func TestBuildCompactionTextStripsReminderWithEmbeddedCloseTag(t *testing.T) {
 		"</system-reminder>"
 	text := BuildCompactionText([]Message{UserMessage(content, nil)})
 
-	if strings.TrimSpace(text) != "Please summarize this coding conversation:\n\nUser: fix it" {
+	if strings.TrimSpace(text) != "<conversation>\nUser: fix it\n\n</conversation>" {
 		t.Fatalf("BuildCompactionText() = %q, should drop the whole reminder despite embedded close tag", text)
 	}
 }
@@ -247,5 +247,128 @@ func TestWithRecentRequestsCarriesAcrossCompactions(t *testing.T) {
 	want := "S2\n\n## Recent User Messages (verbatim)\n\nfix the login bug\n\n---\n\nand add a test"
 	if got != want {
 		t.Fatalf("WithRecentRequests() =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestPrepareCompactionTextIncrementalAndSplitTurn(t *testing.T) {
+	// First compaction: no <previous-summary>, incremental == false.
+	firstMsgs := []Message{
+		UserMessage("refactor auth", nil),
+		AssistantMessage("working", "", nil),
+		UserMessage("now fix tests", nil),
+	}
+	text, inc := PrepareCompactionText(firstMsgs, CompactionTextOptions{Focus: "auth tests"})
+	if inc {
+		t.Fatal("first compaction must not be marked incremental")
+	}
+	if strings.Contains(text, "<previous-summary>") || !strings.Contains(text, "<conversation>") || !strings.Contains(text, "Focus the summary on: auth tests") {
+		t.Fatalf("unexpected initial compaction text:\n%s", text)
+	}
+
+	// Subsequent compaction with split-turn: extracts clean <previous-summary>
+	// (stripping tracked files and verbatim recent requests) and isolates the
+	// trailing ongoing turn prefix into <current-turn-prefix>.
+	prior := WithRecentRequests(
+		WithTrackedFiles("## Current Task\nAuth refactor", []string{"auth.go"}, []string{"login.go"}),
+		[]Message{UserMessage("refactor auth", nil)},
+		0,
+	)
+	nextMsgs := []Message{
+		UserMessage(FormatCompactSummary(prior), nil),
+		UserMessage("step 2", nil),
+		AssistantMessage("done step 2", "", nil),
+		UserMessage("step 3 ongoing", nil),
+		AssistantMessage("starting step 3", "", []ToolCall{{ID: "c1", Name: "Read", Input: `{"path":"a.go"}`}}),
+	}
+	text, inc = PrepareCompactionText(nextMsgs, CompactionTextOptions{SplitTurn: true})
+	if !inc {
+		t.Fatal("expected incremental == true when msgs[0] is a prior compaction summary")
+	}
+	if !strings.Contains(text, "<previous-summary>\n## Current Task\nAuth refactor\n</previous-summary>") {
+		t.Fatalf("previous-summary was not cleanly extracted:\n%s", text)
+	}
+	if strings.Contains(text, "<read-files>") || strings.Contains(text, "## Recent User Messages") {
+		t.Fatalf("deterministic tails should be stripped from <previous-summary>:\n%s", text)
+	}
+	if !strings.Contains(text, "<conversation>\nUser: step 2") {
+		t.Fatalf("prior turns missing from <conversation>:\n%s", text)
+	}
+	if !strings.Contains(text, "<current-turn-prefix>\nUser: step 3 ongoing") || !strings.Contains(text, "do not infer or recreate later messages") {
+		t.Fatalf("split-turn prefix missing or unmarked:\n%s", text)
+	}
+}
+
+func TestValidateSummaryResponse(t *testing.T) {
+	if _, err := ValidateSummaryResponse(ai.Response{
+		Content:    ai.TextContent("partial summary"),
+		StopReason: ai.StopMaxTokens,
+	}, "compaction"); err == nil {
+		t.Fatal("expected StopMaxTokens response to be rejected")
+	}
+	if _, err := ValidateSummaryResponse(ai.Response{
+		Content:    []ai.Block{ai.TextBlock("checking"), ai.ToolCallBlock(ai.ToolCall{ID: "1", Name: "Read", Input: `{}`})},
+		StopReason: ai.StopToolUse,
+	}, "compaction"); err == nil {
+		t.Fatal("expected tool-calling summary response to be rejected")
+	}
+	if _, err := ValidateSummaryResponse(ai.Response{
+		Content:    ai.TextContent("   "),
+		StopReason: ai.StopEndTurn,
+	}, "compaction"); err == nil {
+		t.Fatal("expected empty summary response to be rejected")
+	}
+	got, err := ValidateSummaryResponse(ai.Response{
+		Content:    ai.TextContent("  clean summary  "),
+		StopReason: ai.StopEndTurn,
+	}, "compaction")
+	if err != nil || got != "clean summary" {
+		t.Fatalf("ValidateSummaryResponse() = (%q, %v), want (%q, nil)", got, err, "clean summary")
+	}
+}
+
+func TestTrackedFilesForCompactionAccumulatesAndDeduplicates(t *testing.T) {
+	prev := WithTrackedFiles("## Current Task\nx", []string{"read_old.go", "soon_edited.go"}, []string{"mod_old.go"})
+	msgs := []Message{
+		UserMessage(FormatCompactSummary(prev), nil),
+		AssistantMessage("", "", []ToolCall{
+			{ID: "1", Name: "Read", Input: `{"file_path":"read_new.go"}`},
+			{ID: "2", Name: "Edit", Input: `{"file_path":"soon_edited.go"}`},
+		}),
+	}
+	readFiles, modFiles := TrackedFilesForCompaction(msgs, []string{"from_details.go"}, nil)
+	wantRead := []string{"from_details.go", "read_new.go", "read_old.go"}
+	wantMod := []string{"mod_old.go", "soon_edited.go"}
+	if strings.Join(readFiles, ",") != strings.Join(wantRead, ",") {
+		t.Fatalf("readFiles = %v, want %v", readFiles, wantRead)
+	}
+	if strings.Join(modFiles, ",") != strings.Join(wantMod, ",") {
+		t.Fatalf("modFiles = %v, want %v", modFiles, wantMod)
+	}
+
+	// WithTrackedFiles replaces any model-echoed file blocks rather than duplicating them.
+	echoed := "briefing\n\n<read-files>\nstale.go\n</read-files>"
+	final := WithTrackedFiles(echoed, readFiles, modFiles)
+	if strings.Count(final, "<read-files>") != 1 || strings.Contains(final, "stale.go") || !strings.Contains(final, "soon_edited.go") {
+		t.Fatalf("WithTrackedFiles produced unexpected output:\n%s", final)
+	}
+}
+
+func TestBuildCompactionTextKeepsHeadAndTailOfLongToolResult(t *testing.T) {
+	head := "HEAD_MARKER " + strings.Repeat("日志", 500)
+	tail := strings.Repeat("ok\n", 100) + "FAIL: TestLogin assertion failed at auth_test.go:42"
+	msg := ToolResultMessage(ToolResult{
+		ToolCallID: "1",
+		ToolName:   "Bash",
+		Content:    ai.TextContent(head + strings.Repeat("x", 3000) + tail),
+	})
+	out := BuildCompactionText([]Message{msg})
+	if !strings.Contains(out, "HEAD_MARKER") {
+		t.Fatalf("lost head of long tool result:\n%s", out)
+	}
+	if !strings.Contains(out, "FAIL: TestLogin assertion failed at auth_test.go:42") {
+		t.Fatalf("lost trailing error from long tool result:\n%s", out)
+	}
+	if !strings.Contains(out, "...[truncated ") {
+		t.Fatalf("expected truncation marker in long tool result:\n%s", out)
 	}
 }

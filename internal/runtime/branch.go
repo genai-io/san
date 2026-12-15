@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
@@ -95,9 +94,9 @@ func (r SummarizeBranchRequest) Run() (SummarizeBranchResult, error) {
 	if err != nil {
 		return SummarizeBranchResult{}, errors.Join(fmt.Errorf("branch summary failed: %w", err), comp.Close())
 	}
-	text := strings.TrimSpace(response.Content.Text())
-	if text == "" {
-		return SummarizeBranchResult{}, errors.Join(fmt.Errorf("branch summary produced empty output"), comp.Close())
+	text, err := core.ValidateSummaryResponse(response, "branch summary")
+	if err != nil {
+		return SummarizeBranchResult{}, errors.Join(err, comp.Close())
 	}
 
 	formatted := core.FormatBranchSummary(text, input.ReadFiles, input.ModifiedFiles)

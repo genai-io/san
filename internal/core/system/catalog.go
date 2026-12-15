@@ -42,11 +42,12 @@ var promptFS embed.FS
 
 // init-time read of every static template. Keeps Build() allocation-light.
 var (
-	cachedIdentity = loadEmbed("prompts/identity.txt")
-	cachedSubagent = loadEmbed("prompts/subagent.txt")
-	cachedBehavior = loadEmbed("prompts/behavior.txt")
-	cachedRules    = loadEmbed("prompts/rules.txt")
-	cachedCompact  = loadEmbed("prompts/compact.txt")
+	cachedIdentity      = loadEmbed("prompts/identity.txt")
+	cachedSubagent      = loadEmbed("prompts/subagent.txt")
+	cachedBehavior      = loadEmbed("prompts/behavior.txt")
+	cachedRules         = loadEmbed("prompts/rules.txt")
+	cachedCompact       = loadEmbed("prompts/compact.txt")
+	cachedCompactUpdate = loadEmbed("prompts/compact_update.txt")
 )
 
 // loadEmbed reads a required embedded prompt and trims surrounding whitespace.

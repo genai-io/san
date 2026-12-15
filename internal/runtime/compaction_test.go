@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
@@ -98,12 +99,17 @@ func TestCompactRequestCapturesHookAndStopsOnRecordingFailure(t *testing.T) {
 }
 
 func TestCompactRequestFailures(t *testing.T) {
-	for _, mode := range []string{"short", "empty", "provider", "cancelled"} {
+	for _, mode := range []string{"short", "empty", "truncated", "toolcall", "provider", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			boom := errors.New("summary unavailable")
 			response := ai.Response{Content: ai.TextContent("  "), StopReason: ai.StopEndTurn}
-			if mode == "provider" {
+			switch mode {
+			case "provider":
 				response.Err = boom
+			case "truncated":
+				response = ai.Response{Content: ai.TextContent("half written briefing"), StopReason: ai.StopMaxTokens}
+			case "toolcall":
+				response = ai.Response{Content: []ai.Block{ai.TextBlock("let me read"), ai.ToolCallBlock(ai.ToolCall{ID: "1", Name: "Read", Input: `{}`})}, StopReason: ai.StopToolUse}
 			}
 			driver := aitest.New(aitest.Replies(response))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -241,5 +247,80 @@ func TestRecordManualCompactionReplayAndFailure(t *testing.T) {
 				t.Fatal("compaction discarded full history")
 			}
 		})
+	}
+}
+
+func TestManualCompactionIncrementalAndPersistsTrackedFiles(t *testing.T) {
+	fixture := mainSessionFixture(t)
+	opened := fixture.Session
+
+	// Round 1: initial conversation reads a.go and edits b.go.
+	msgs1 := []core.Message{
+		core.UserMessage("fix b.go", nil),
+		core.AssistantMessage("checking", "", []core.ToolCall{
+			{ID: "t1", Name: "Read", Input: `{"file_path":"a.go"}`},
+			{ID: "t2", Name: "Edit", Input: `{"file_path":"b.go"}`},
+		}),
+		core.ToolResultMessage(core.ToolResult{ToolCallID: "t1", ToolName: "Read", Content: ai.TextContent("ok")}),
+	}
+	for i := range msgs1 {
+		msgs1[i].ID = core.NewMessageID()
+	}
+	if err := opened.AcceptInput(t.Context(), msgs1[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.Append(t.Context(), session.Event{
+		Source:  &session.EventRef{Seq: opened.Head()},
+		Payload: session.MessageAppendPayload{Messages: msgs1[1:]},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	driver := aitest.New(aitest.Says("summary 1"), aitest.Says("summary 2"))
+	client := llm.NewClient(headlessProvider{driver}, "fake", 0)
+	res1 := (CompactRequest{Ctx: t.Context(), Client: client, Messages: msgs1, Completion: opened.Completion(session.PurposeCompaction), Trigger: "manual"}).Run()
+	if res1.Err != nil {
+		t.Fatalf("round 1 failed: %v", res1.Err)
+	}
+	if driver.Last().System != system.CompactPrompt() {
+		t.Fatalf("round 1 used wrong prompt: %q", driver.Last().System)
+	}
+	if !strings.Contains(res1.Summary, "<read-files>\na.go\n</read-files>") || !strings.Contains(res1.Summary, "<modified-files>\nb.go\n</modified-files>") {
+		t.Fatalf("round 1 summary missing tracked file tags:\n%s", res1.Summary)
+	}
+	sumMsg1, _, err := RecordManualCompaction(opened, res1)
+	if err != nil {
+		t.Fatalf("record round 1: %v", err)
+	}
+	snap1 := opened.Snapshot()
+	if prev := snap1.LastCompactionDetails(); prev == nil || !reflect.DeepEqual(prev.ReadFiles, []string{"a.go"}) || !reflect.DeepEqual(prev.ModifiedFiles, []string{"b.go"}) {
+		t.Fatalf("round 1 LastCompactionDetails = %+v", prev)
+	}
+
+	// Round 2: incremental update edits a.go (moving it from read to modified) and reads c.go.
+	msgs2 := []core.Message{
+		sumMsg1,
+		core.UserMessage("also edit a.go", nil),
+		core.AssistantMessage("editing", "", []core.ToolCall{
+			{ID: "t3", Name: "Edit", Input: `{"file_path":"a.go"}`},
+			{ID: "t4", Name: "Read", Input: `{"file_path":"c.go"}`},
+		}),
+	}
+	res2 := (CompactRequest{Ctx: t.Context(), Client: client, Messages: msgs2, Completion: opened.Completion(session.PurposeCompaction), Trigger: "manual"}).Run()
+	if res2.Err != nil {
+		t.Fatalf("round 2 failed: %v", res2.Err)
+	}
+	if driver.Last().System != system.CompactUpdatePrompt() {
+		t.Fatalf("round 2 should use CompactUpdatePrompt, got %q", driver.Last().System)
+	}
+	if !strings.Contains(driver.Last().Messages[0].Text(), "<previous-summary>\nsummary 1\n</previous-summary>") {
+		t.Fatalf("round 2 request missing clean <previous-summary>:\n%s", driver.Last().Messages[0].Text())
+	}
+	if _, _, err := RecordManualCompaction(opened, res2); err != nil {
+		t.Fatalf("record round 2: %v", err)
+	}
+	snap2 := opened.Snapshot()
+	if prev := snap2.LastCompactionDetails(); prev == nil || !reflect.DeepEqual(prev.ReadFiles, []string{"c.go"}) || !reflect.DeepEqual(prev.ModifiedFiles, []string{"a.go", "b.go"}) {
+		t.Fatalf("round 2 LastCompactionDetails = %+v", prev)
 	}
 }
