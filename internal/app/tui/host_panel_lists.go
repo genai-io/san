@@ -13,6 +13,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
@@ -1081,7 +1082,7 @@ func (h *Host) openSessionPicker() {
 		currentID = h.session.ID()
 	}
 	loadItems := func() ([]overlay.SessionItem, error) {
-		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 80, WithMessages: true})
+		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 200, WithMessages: true})
 		if err != nil {
 			return nil, err
 		}
@@ -1116,6 +1117,7 @@ func (h *Host) openSessionPicker() {
 				Model:      s.Model,
 				Messages:   s.Messages,
 				Branches:   s.Branches,
+				CreatedAt:  time.UnixMilli(s.CreatedAt),
 				LastActive: time.UnixMilli(s.LastActive),
 				Current:    currentID != "" && s.SessionID == currentID,
 				Forked:     s.ForkedFrom != "",
@@ -1133,6 +1135,7 @@ func (h *Host) openSessionPicker() {
 		h.addNotice(chat.NoticeInfo, "No saved sessions in this workspace.")
 		return
 	}
+	store := h.sessions
 	var picker *overlay.SessionPicker
 	picker = overlay.NewSessionPicker(items, overlay.SessionPickerOptions{
 		Workspace: shortenHomePath(h.cwd),
@@ -1141,6 +1144,25 @@ func (h *Host) openSessionPicker() {
 			if err := h.resumeSessionByID(context.Background(), item.ID); err != nil {
 				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
 			}
+		},
+		OnRename: func(item overlay.SessionItem, newName string) error {
+			patch := session.AttrsPatch{Title: session.ClearField[string]()}
+			if newName != "" {
+				patch.Title = session.SetField(newName)
+			}
+			var rerr error
+			if h.session != nil && h.session.ID() == item.ID {
+				rerr = h.session.SetAttrs(context.Background(), patch)
+			} else {
+				rerr = store.SetAttrs(context.Background(), item.ID, patch)
+			}
+			if rerr != nil {
+				return rerr
+			}
+			if nextItems, lerr := loadItems(); lerr == nil {
+				picker.Reload(nextItems)
+			}
+			return nil
 		},
 		OnFork: func(item overlay.SessionItem) {
 			forked, err := h.sessions.Fork(context.Background(), item.ID, session.ForkOptions{})
@@ -1164,9 +1186,74 @@ func (h *Host) openSessionPicker() {
 			picker.Reload(nextItems)
 			picker.SetStatus("Deleted "+item.Title, false)
 		},
+		LoadPreview: func(id string, onReady func(overlay.SessionPreview)) {
+			go func() {
+				prev := loadSessionPreview(store, id)
+				if h.engine != nil {
+					h.engine.Update(func() {
+						onReady(prev)
+						h.engine.RequestRender()
+					})
+				}
+			}()
+		},
 		OnCancel: h.dismissOverlay,
 	})
 	h.showLargeCard(picker)
+}
+
+func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview {
+	if store == nil || id == "" {
+		return overlay.SessionPreview{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	proj, err := store.Read(ctx, id)
+	if err != nil {
+		return overlay.SessionPreview{Err: "Preview unavailable: " + err.Error()}
+	}
+	rows := store.ChatRows(proj)
+	turns := make([]overlay.SessionTurnPreview, 0, len(rows))
+	for _, msg := range rows {
+		switch msg.Role {
+		case core.ChatUser:
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || oldchat.IsAgentEnvelope(msg.Content) {
+				continue
+			}
+			raw := msg.DisplayContent
+			if raw == "" {
+				raw = msg.Content
+			}
+			txt := cleanSessionSnippet(raw)
+			if txt == "" && len(msg.Images) > 0 {
+				txt = fmt.Sprintf("[%d image(s)]", len(msg.Images))
+			}
+			if txt != "" {
+				turns = append(turns, overlay.SessionTurnPreview{Role: "user", Text: txt})
+			}
+		case core.ChatAssistant:
+			txt := cleanSessionSnippet(msg.Content)
+			if txt == "" && len(msg.ToolCalls) == 0 {
+				continue
+			}
+			turns = append(turns, overlay.SessionTurnPreview{
+				Role:      "assistant",
+				Text:      txt,
+				ToolCount: len(msg.ToolCalls),
+			})
+		}
+	}
+	// Keep the opening turn + the most recent turns so users immediately recognize
+	// both how the conversation started and where it left off.
+	const maxTurns = 7
+	if len(turns) <= maxTurns {
+		return overlay.SessionPreview{Turns: turns}
+	}
+	omitted := len(turns) - maxTurns
+	kept := make([]overlay.SessionTurnPreview, 0, maxTurns)
+	kept = append(kept, turns[0])
+	kept = append(kept, turns[len(turns)-(maxTurns-1):]...)
+	return overlay.SessionPreview{Turns: kept, Omitted: omitted}
 }
 
 func (h *Host) openTaskViewer() {

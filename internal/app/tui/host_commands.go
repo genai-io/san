@@ -610,13 +610,13 @@ func (h *Host) openCommandPalette() {
 
 const (
 	// Unified overlay sizing tiers keep San floating cards visually harmonious
-	// while giving conversation-browsing cards (such as /resume) generous room.
+	// while giving conversation-browsing cards (such as /resume) near-fullscreen room.
 	cardStandardPct = 84
 	cardStandardMax = 92
 	cardWidePct     = 88
 	cardWideMax     = 102
-	cardLargePct    = 92
-	cardLargeMax    = 124
+	cardLargePct    = 96
+	cardLargeMax    = 180
 )
 
 func (h *Host) showStandardCard(comp tui.Component) {
@@ -628,7 +628,7 @@ func (h *Host) showWideCard(comp tui.Component) {
 }
 
 func (h *Host) showLargeCard(comp tui.Component) {
-	h.showCardOverlaySized(comp, cardLargePct, cardLargeMax, 90)
+	h.showCardOverlaySized(comp, cardLargePct, cardLargeMax, 92)
 }
 
 func (h *Host) showCardOverlay(comp tui.Component, widthPct, maxWidth int) {
