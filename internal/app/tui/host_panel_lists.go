@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
@@ -1044,97 +1046,241 @@ func (h *Host) openSearchPanel() {
 
 // ── /resume & /tasks ────────────────────────────────────────────────────────
 
+var sessionPickerImageRefRe = regexp.MustCompile(`\[Image #(\d+): (?:[^\]]*\]|[^\]]*$)`)
+
+func cleanSessionSnippet(raw string) string {
+	s := sessionPickerImageRefRe.ReplaceAllString(raw, "[Image #$1]")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if first, _, ok := strings.Cut(strings.TrimSpace(s), "\n"); ok {
+		s = first
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// cleanTurnPreview condenses a multi-line message into a clean single-paragraph
+// excerpt suitable for wrapped display in /resume's right-hand preview pane.
+func cleanTurnPreview(raw string) string {
+	s := sessionPickerImageRefRe.ReplaceAllString(raw, "[Image #$1]")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	runes := []rune(s)
+	if len(runes) > 320 {
+		return string(runes[:320]) + "…"
+	}
+	return s
+}
+
+func shortenHomePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p == home {
+			return "~"
+		}
+		if strings.HasPrefix(p, home+string(os.PathSeparator)) {
+			return "~" + p[len(home):]
+		}
+	}
+	return p
+}
+
 func (h *Host) openSessionPicker() {
 	if h.sessions == nil {
 		h.addNotice(chat.NoticeWarning, "Session store unavailable.")
 		return
 	}
-	loadRows := func() ([]overlay.ListRow, error) {
-		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 40})
+	currentID := ""
+	if h.session != nil {
+		currentID = h.session.ID()
+	}
+	loadItems := func() ([]overlay.SessionItem, error) {
+		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 200, WithMessages: true})
 		if err != nil {
 			return nil, err
 		}
-		rows := make([]overlay.ListRow, 0, len(page.Items))
+		items := make([]overlay.SessionItem, 0, len(page.Items))
 		for _, it := range page.Items {
 			if it.Err != nil || it.Trashed != nil {
 				continue
 			}
 			s := it.Overview
-			title := s.Title
-			if title == "" {
-				title = it.DisplayTitle()
+			// Hide internal subagent child sessions from the top-level /resume list.
+			if s.Parent != "" {
+				continue
+			}
+			named := strings.TrimSpace(it.Attrs.Title) != ""
+			title := cleanSessionSnippet(it.DisplayTitle())
+			preview := cleanSessionSnippet(s.LastPrompt)
+			if (title == "" || title == session.UntitledTitle) && preview != "" {
+				title = preview
+				preview = ""
 			}
 			if title == "" {
-				title = s.LastPrompt
+				title = session.UntitledTitle
 			}
-			if title == "" {
-				title = s.SessionID
+			if preview == title {
+				preview = ""
 			}
-			meta := fmt.Sprintf("%s · %d msgs", time.UnixMilli(s.LastActive).Format("01-02 15:04"), s.Messages)
-			if s.Model != "" {
-				meta = s.Model + " · " + meta
-			}
-			rows = append(rows, overlay.ListRow{
-				ID:          s.SessionID,
-				Name:        title,
-				Meta:        meta,
-				Description: fmt.Sprintf("Session %s · %s", s.SessionID, s.InitialCWD),
+			items = append(items, overlay.SessionItem{
+				ID:         s.SessionID,
+				Title:      title,
+				Named:      named,
+				Preview:    preview,
+				Model:      s.Model,
+				Messages:   s.Messages,
+				Branches:   s.Branches,
+				CreatedAt:  time.UnixMilli(s.CreatedAt),
+				LastActive: time.UnixMilli(s.LastActive),
+				Current:    currentID != "" && s.SessionID == currentID,
+				Forked:     s.ForkedFrom != "",
+				Workspace:  shortenHomePath(s.InitialCWD),
 			})
 		}
-		return rows, nil
+		return items, nil
 	}
-	rows, err := loadRows()
+	items, err := loadItems()
 	if err != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to list sessions: %v", err))
 		return
 	}
-	if len(rows) == 0 {
+	if len(items) == 0 {
 		h.addNotice(chat.NoticeInfo, "No saved sessions in this workspace.")
 		return
 	}
-	var picker *overlay.ListPanel
-	picker = overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:          "↺",
-		Title:          "Sessions",
-		Tagline:        "resume or fork a conversation",
-		Searchable:     true,
-		SearchHint:     "Type to filter sessions...",
-		EmptyMessage:   "No saved sessions match the filter",
-		Hints:          "↑/↓ navigate · Enter resume · Ctrl+F fork · Ctrl+D delete · Esc close",
-		Shortcuts:      map[rune]string{'f': "fork", 'd': "delete"},
-		ConfirmActions: map[string]string{"delete": "delete"},
-		OnAction: func(row overlay.ListRow, action string) {
-			switch action {
-			case "delete":
-				if err := h.sessions.Delete(context.Background(), row.ID); err != nil {
-					picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
-					return
-				}
-				nextRows, err := loadRows()
-				if err != nil || len(nextRows) == 0 {
-					h.dismissOverlay()
-					return
-				}
-				picker.Reload(nextRows)
-				picker.SetStatus("Deleted session "+row.ID, false)
-			case "fork":
-				forked, err := h.sessions.Fork(context.Background(), row.ID, session.ForkOptions{})
-				if err != nil {
-					picker.SetStatus(fmt.Sprintf("Fork failed: %v", err), true)
-					return
-				}
-				h.dismissOverlay()
-				_ = h.resumeSessionByID(context.Background(), forked.ID())
-			default:
-				h.dismissOverlay()
-				if err := h.resumeSessionByID(context.Background(), row.ID); err != nil {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
-				}
+	store := h.sessions
+	var picker *overlay.SessionPicker
+	picker = overlay.NewSessionPicker(items, overlay.SessionPickerOptions{
+		Workspace: shortenHomePath(h.cwd),
+		OnResume: func(item overlay.SessionItem) {
+			h.dismissOverlay()
+			if err := h.resumeSessionByID(context.Background(), item.ID); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
 			}
+		},
+		OnRename: func(item overlay.SessionItem, newName string) error {
+			patch := session.AttrsPatch{Title: session.ClearField[string]()}
+			if newName != "" {
+				patch.Title = session.SetField(newName)
+			}
+			var rerr error
+			if h.session != nil && h.session.ID() == item.ID {
+				rerr = h.session.SetAttrs(context.Background(), patch)
+			} else {
+				rerr = store.SetAttrs(context.Background(), item.ID, patch)
+			}
+			if rerr != nil {
+				return rerr
+			}
+			if nextItems, lerr := loadItems(); lerr == nil {
+				picker.Reload(nextItems)
+			}
+			return nil
+		},
+		OnFork: func(item overlay.SessionItem) {
+			forked, err := h.sessions.Fork(context.Background(), item.ID, session.ForkOptions{})
+			if err != nil {
+				picker.SetStatus(fmt.Sprintf("Fork failed: %v", err), true)
+				return
+			}
+			h.dismissOverlay()
+			_ = h.resumeSessionByID(context.Background(), forked.ID())
+		},
+		OnDelete: func(item overlay.SessionItem) {
+			if err := h.sessions.Delete(context.Background(), item.ID); err != nil {
+				picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
+				return
+			}
+			nextItems, err := loadItems()
+			if err != nil || len(nextItems) == 0 {
+				h.dismissOverlay()
+				return
+			}
+			picker.Reload(nextItems)
+			picker.SetStatus("Deleted "+item.Title, false)
+		},
+		LoadPreview: func(id string, onReady func(overlay.SessionPreview)) {
+			go func() {
+				prev := loadSessionPreview(store, id)
+				if h.engine != nil {
+					h.engine.Update(func() {
+						onReady(prev)
+						h.engine.RequestRender()
+					})
+				}
+			}()
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showWideCard(picker)
+	h.showLargeCard(picker)
+}
+
+func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview {
+	if store == nil || id == "" {
+		return overlay.SessionPreview{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	proj, err := store.Read(ctx, id)
+	if err != nil {
+		return overlay.SessionPreview{Err: "Preview unavailable: " + err.Error()}
+	}
+	rows := store.ChatRows(proj)
+	turns := make([]overlay.SessionTurnPreview, 0, len(rows))
+	for _, msg := range rows {
+		switch msg.Role {
+		case core.ChatUser:
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || oldchat.IsAgentEnvelope(msg.Content) {
+				continue
+			}
+			raw := msg.DisplayContent
+			if raw == "" {
+				raw = msg.Content
+			}
+			txt := cleanTurnPreview(raw)
+			if txt == "" && len(msg.Images) > 0 {
+				txt = fmt.Sprintf("[%d image(s)]", len(msg.Images))
+			}
+			if txt != "" {
+				turns = append(turns, overlay.SessionTurnPreview{Role: "user", Text: txt})
+			}
+		case core.ChatAssistant:
+			txt := cleanTurnPreview(msg.Content)
+			toolCount := len(msg.ToolCalls)
+			if txt == "" && toolCount == 0 {
+				continue
+			}
+			// Fold tool-call-only assistant stubs into the adjacent assistant reply
+			// so previews show meaningful conversation instead of "[1 tool call]" noise.
+			if n := len(turns); n > 0 && turns[n-1].Role == "assistant" {
+				if turns[n-1].Text == "" {
+					turns[n-1].Text = txt
+					turns[n-1].ToolCount += toolCount
+					continue
+				}
+				if txt == "" {
+					turns[n-1].ToolCount += toolCount
+					continue
+				}
+			}
+			turns = append(turns, overlay.SessionTurnPreview{
+				Role:      "assistant",
+				Text:      txt,
+				ToolCount: toolCount,
+			})
+		}
+	}
+	// Keep the opening turn + the most recent turns so users immediately recognize
+	// both how the conversation started and where it left off.
+	const maxTurns = 7
+	if len(turns) <= maxTurns {
+		return overlay.SessionPreview{Turns: turns}
+	}
+	omitted := len(turns) - maxTurns
+	kept := make([]overlay.SessionTurnPreview, 0, maxTurns)
+	kept = append(kept, turns[0])
+	kept = append(kept, turns[len(turns)-(maxTurns-1):]...)
+	return overlay.SessionPreview{Turns: kept, Omitted: omitted}
 }
 
 func (h *Host) openTaskViewer() {

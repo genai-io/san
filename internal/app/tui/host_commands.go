@@ -609,12 +609,14 @@ func (h *Host) openCommandPalette() {
 }
 
 const (
-	// Unified two-tier overlay sizing keeps every San floating card visually
-	// harmonious instead of jumping between arbitrary widths.
+	// Unified overlay sizing tiers keep San floating cards visually harmonious
+	// while giving conversation-browsing cards (such as /resume) near-fullscreen room.
 	cardStandardPct = 84
 	cardStandardMax = 92
 	cardWidePct     = 88
 	cardWideMax     = 102
+	cardLargePct    = 96
+	cardLargeMax    = 180
 )
 
 func (h *Host) showStandardCard(comp tui.Component) {
@@ -625,13 +627,21 @@ func (h *Host) showWideCard(comp tui.Component) {
 	h.showCardOverlay(comp, cardWidePct, cardWideMax)
 }
 
+func (h *Host) showLargeCard(comp tui.Component) {
+	h.showCardOverlaySized(comp, cardLargePct, cardLargeMax, 92)
+}
+
 func (h *Host) showCardOverlay(comp tui.Component, widthPct, maxWidth int) {
+	h.showCardOverlaySized(comp, widthPct, maxWidth, 85)
+}
+
+func (h *Host) showCardOverlaySized(comp tui.Component, widthPct, maxWidth, maxHeightPct int) {
 	h.showOverlay(comp, tui.OverlayOptions{
 		Anchor:          tui.AnchorCenter,
 		Width:           tui.Percent(widthPct),
 		MinWidth:        48,
 		MaxWidth:        maxWidth,
-		MaxHeight:       tui.Percent(85),
+		MaxHeight:       tui.Percent(maxHeightPct),
 		Margin:          tui.UniformMargin(1),
 		BackdropDim:     true,
 		OnBackdropClick: h.dismissOverlay,

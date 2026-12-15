@@ -28,6 +28,7 @@ type CardFrame struct {
 	ShowCursor    bool
 	Body          []string
 	MinBodyHeight int      // optional minimum body rows to keep tab heights steady without giant blank gaps
+	MaxBodyHeight int      // optional taller body budget for spacious cards (e.g. /resume at 90% viewport)
 	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
 	Status        string
 	StatusErr     bool
@@ -212,6 +213,9 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 	}
 
 	budget := CardBodyHeight(ctx.Viewport.Height, len(frame.Tabs) > 1 && frame.Breadcrumb == "", frame.Searchable && frame.Breadcrumb == "")
+	if frame.MaxBodyHeight > budget {
+		budget = frame.MaxBodyHeight
+	}
 	footerNeed := len(footer)
 	if footerNeed > 0 {
 		footerNeed++ // breathing row between body and footer
