@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -511,6 +512,66 @@ func TestMDRenderer_TableWithLinks(t *testing.T) {
 	}
 	if !strings.Contains(out, "\x1b]8;;https://golang.org\x1b\\") {
 		t.Errorf("table should contain OSC 8 hyperlink escape for golang.org, got:\n%s", out)
+	}
+}
+
+// A <br> in a table cell is a line break inside the cell, not literal text.
+func TestMDRenderer_TableCellLineBreak(t *testing.T) {
+	r := NewMDRenderer(80)
+	input := "| Summary | Priority |\n|---|---|\n| install<br>Sprint: 未安排 | Major |\n| fix <BR/> ship | Blocker |"
+	out, err := r.Render(input)
+	if err != nil {
+		t.Fatalf("Render error: %v", err)
+	}
+	plain := stripANSI(out)
+	if strings.Contains(strings.ToLower(plain), "<br") {
+		t.Fatalf("table shows a raw <br> tag:\n%s", plain)
+	}
+	lines := strings.Split(plain, "\n")
+	row := func(text string) int {
+		return slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, text) })
+	}
+	if a, b := row("install"), row("Sprint: 未安排"); a < 0 || b != a+1 {
+		t.Fatalf("expected the cell to break onto the next row (install=%d, sprint=%d):\n%s", a, b, plain)
+	}
+	if a, b := row("fix"), row("ship"); a < 0 || b != a+1 {
+		t.Fatalf("expected <BR/> to break too (fix=%d, ship=%d):\n%s", a, b, plain)
+	}
+}
+
+// Outside tables glamour can't draw a hard break, so a <br> becomes a space
+// instead of vanishing and gluing the words together; code keeps it verbatim.
+func TestMDRenderer_ParagraphLineBreakTag(t *testing.T) {
+	out, err := NewMDRenderer(80).Render("first<br>second\n\nuse `a<br>b` and `` `c<br>d` ``\n\n```\ncode<br>keep\n```")
+	if err != nil {
+		t.Fatalf("Render error: %v", err)
+	}
+	plain := stripANSI(out)
+	for _, want := range []string{"first second", "a<br>b", "`c<br>d`", "code<br>keep"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("missing %q in:\n%s", want, plain)
+		}
+	}
+	if got := replaceLineBreakTags("<br>leading", " "); got != "leading" {
+		t.Errorf("replaceLineBreakTags leading <br> = %q, want %q", got, "leading")
+	}
+}
+
+func TestRenderInlineMarkdown_LineBreakTags(t *testing.T) {
+	for in, want := range map[string]string{
+		"a<br>b":           "a\nb",
+		"a<br/>b":          "a\nb",
+		"a<br />b":         "a\nb",
+		"a <Br> b":         "a \nb",
+		"a<bra>b":          "a<bra>b",
+		"`a<br>b` c":       "a<br>b c",
+		"``a<br>b`` c":     "a<br>b c",
+		"`` `a<br>b` `` c": "`a<br>b` c",
+		"trailing <br":     "trailing <br",
+	} {
+		if got := stripANSI(renderInlineMarkdown(in)); got != want {
+			t.Errorf("renderInlineMarkdown(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

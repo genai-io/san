@@ -178,7 +178,7 @@ func (r *MDRenderer) Render(content string) (string, error) {
 		case segList:
 			parts = append(parts, r.renderList(seg.content))
 		default:
-			rendered, err := r.renderer.Render(seg.content)
+			rendered, err := r.renderer.Render(softenLineBreakTags(seg.content))
 			if err != nil {
 				parts = append(parts, seg.content)
 			} else {
@@ -394,7 +394,7 @@ func closesFence(line string, ch byte, length int) bool {
 // token. Rendering the inner markdown ourselves (dimmed, narrowed by the prefix)
 // and prefixing each line keeps the block intact.
 func (r *MDRenderer) renderBlockQuote(content string) string {
-	inner := normalizeLineBreaks(stripBlockQuoteMarkers(content))
+	inner := softenLineBreakTags(normalizeLineBreaks(stripBlockQuoteMarkers(content)))
 	rendered, err := r.blockQuoteRenderer.Render(inner)
 	if err != nil {
 		rendered = inner
@@ -720,21 +720,40 @@ func parseTableRow(line string) []string {
 	return cells
 }
 
-// renderInlineMarkdown renders inline markdown elements: `code`, **bold**, *italic*, [text](url).
+// renderInlineMarkdown renders inline markdown elements: `code`, **bold**,
+// *italic*, [text](url), and <br> line breaks.
 func renderInlineMarkdown(text string) string {
 	var result strings.Builder
 	i := 0
 	for i < len(text) {
-		// Inline code: `...`
-		if text[i] == '`' {
-			end := strings.Index(text[i+1:], "`")
-			if end != -1 {
-				code := text[i+1 : i+1+end]
-				codeStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent)
-				result.WriteString(codeStyle.Render(code))
-				i += end + 2
+		// Line break: <br>. Table cells and list items have no Markdown syntax
+		// for a hard break, so models write the HTML tag; code spans keep it.
+		if text[i] == '<' {
+			if n := lineBreakTagLen(text[i:]); n > 0 {
+				result.WriteByte('\n')
+				i += n
+				for i < len(text) && text[i] == ' ' {
+					i++
+				}
 				continue
 			}
+		}
+		// Inline code: `...` (CommonMark arbitrary backtick-run length)
+		if text[i] == '`' {
+			openLen, totalLen := inlineCodeSpan(text[i:])
+			if totalLen > 0 {
+				code := text[i+openLen : i+totalLen-openLen]
+				if len(code) >= 2 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.Trim(code, " ") != "" {
+					code = code[1 : len(code)-1]
+				}
+				codeStyle := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.Accent)
+				result.WriteString(codeStyle.Render(code))
+				i += totalLen
+				continue
+			}
+			result.WriteString(text[i : i+openLen])
+			i += openLen
+			continue
 		}
 		// Link: [text](url)
 		if text[i] == '[' {
@@ -781,6 +800,113 @@ func renderInlineMarkdown(text string) string {
 		i++
 	}
 	return result.String()
+}
+
+// softenLineBreakTags turns each <br> outside code into a space for glamour,
+// which can't draw a hard break inside a paragraph and would otherwise drop the
+// tag and run the words on either side together.
+func softenLineBreakTags(content string) string {
+	if !strings.Contains(strings.ToLower(content), "<br") {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	var fenceCh byte
+	var fenceLen int
+	for i, line := range lines {
+		if fenceCh != 0 {
+			if closesFence(line, fenceCh, fenceLen) {
+				fenceCh, fenceLen = 0, 0
+			}
+			continue
+		}
+		if ch, n := fenceMarker(line); ch != 0 {
+			fenceCh, fenceLen = ch, n
+			continue
+		}
+		if leadingSpaces(line) >= codeBlockIndent && !isListLine(strings.TrimSpace(line)) {
+			continue
+		}
+		lines[i] = replaceLineBreakTags(line, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// replaceLineBreakTags replaces each <br> tag outside inline code spans with
+// sep, dropping the spaces that follow it.
+func replaceLineBreakTags(line, sep string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '`':
+			openLen, totalLen := inlineCodeSpan(line[i:])
+			if totalLen > 0 {
+				b.WriteString(line[i : i+totalLen])
+				i += totalLen
+				continue
+			}
+			b.WriteString(line[i : i+openLen])
+			i += openLen
+			continue
+		case '<':
+			if n := lineBreakTagLen(line[i:]); n > 0 {
+				if b.Len() > 0 && !strings.HasSuffix(b.String(), sep) {
+					b.WriteString(sep)
+				}
+				i += n
+				for i < len(line) && line[i] == ' ' {
+					i++
+				}
+				continue
+			}
+		}
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
+}
+
+// inlineCodeSpan matches a CommonMark backtick code span starting at s[0]=='`'.
+// It returns the opening backtick count and the total span length (0 if unclosed).
+func inlineCodeSpan(s string) (openLen, totalLen int) {
+	for openLen < len(s) && s[openLen] == '`' {
+		openLen++
+	}
+	if openLen == 0 {
+		return 0, 0
+	}
+	for i := openLen; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		runStart := i
+		for i < len(s) && s[i] == '`' {
+			i++
+		}
+		if i-runStart == openLen {
+			return openLen, i
+		}
+	}
+	return openLen, 0
+}
+
+// lineBreakTagLen returns the length of a <br>, <br/> or <br /> tag (any case)
+// at the start of s, or 0 when s doesn't start with one.
+func lineBreakTagLen(s string) int {
+	if len(s) < 4 || !strings.EqualFold(s[:3], "<br") {
+		return 0
+	}
+	i := 3
+	for i < len(s) && s[i] == ' ' {
+		i++
+	}
+	if i < len(s) && s[i] == '/' {
+		i++
+	}
+	if i < len(s) && s[i] == '>' {
+		return i + 1
+	}
+	return 0
 }
 
 // adaptiveColorHex resolves an AdaptiveColor to its hex string based on the
