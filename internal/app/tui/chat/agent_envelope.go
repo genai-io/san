@@ -71,7 +71,9 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
 			AgentIdentities: a.identities,
 			AgentColors:     a.colors,
 			MemberColors:    a.memberColors,
-			MDRenderer:      sharedLegacyMDRenderer(effCols),
+			RenderMarkdown: func(content string, w int) string {
+				return renderNativeMarkdown(ctx, content, w)
+			},
 		}, a.expanded)
 		rendered = strings.TrimRight(rendered, "\n")
 		if rendered == "" {

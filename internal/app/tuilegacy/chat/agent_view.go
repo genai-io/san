@@ -88,7 +88,7 @@ func renderAgentView(v AgentView, p RenderContext) string {
 		body = backgroundStatusStyle(v.Status).Render("  "+compactFailureReason(status, p.Width)) + "\n"
 	}
 	if p.AgentPreviewLines > 0 && strings.TrimSpace(v.Output) != "" {
-		body += renderAgentResponsePreview(v.Output, p.Width, p.MDRenderer, p.AgentPreviewLines)
+		body += renderAgentResponsePreviewWithMD(v.Output, p.Width, p.MDRenderer, p.RenderMarkdown, p.AgentPreviewLines)
 	}
 	return heading + body
 }

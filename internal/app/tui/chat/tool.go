@@ -277,7 +277,9 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 				MemberColors:      t.memberColors,
 				AutoMemoryStore:   t.autoMemoryStore,
 				DockedModalActive: t.dockedModal,
-				MDRenderer:        sharedLegacyMDRenderer(max(1, cols-1)),
+				RenderMarkdown: func(content string, w int) string {
+					return renderNativeMarkdown(ctx, content, w)
+				},
 			}
 
 			if t.resultData != nil {

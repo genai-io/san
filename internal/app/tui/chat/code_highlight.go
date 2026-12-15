@@ -2,12 +2,11 @@ package chat
 
 import (
 	"strings"
-	"sync"
 	"unicode"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
+	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/theme"
+	"github.com/genai-io/tui-go/widget"
 )
 
 // HighlightCodeBlock provides fast, zero-dependency syntax highlighting for
@@ -342,30 +341,14 @@ var (
 	yamlKeywords = map[string]bool{"true": true, "false": true, "null": true, "yes": true, "no": true}
 )
 
-type legacyMDKey struct {
-	width int
-	dark  bool
-}
-
-var (
-	legacyMDMu    sync.Mutex
-	legacyMDCache = make(map[legacyMDKey]*oldchat.MDRenderer)
-)
-
-// sharedLegacyMDRenderer returns a pooled MDRenderer for non-streaming legacy
-// tool renderers so resuming long sessions or resizing never constructs
-// redundant Glamour/Chroma renderers per tool card.
-func sharedLegacyMDRenderer(width int) *oldchat.MDRenderer {
-	key := legacyMDKey{width: width, dark: widgets.IsDarkBackground()}
-	legacyMDMu.Lock()
-	defer legacyMDMu.Unlock()
-	if r, ok := legacyMDCache[key]; ok {
-		return r
+// renderNativeMarkdown renders Markdown using tui-go's native widget.Markdown
+// and zero-dependency HighlightCodeBlock without touching legacy MDRenderer.
+func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) string {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return ""
 	}
-	if len(legacyMDCache) >= 16 {
-		clear(legacyMDCache)
-	}
-	r := oldchat.NewMDRenderer(width)
-	legacyMDCache[key] = r
-	return r
+	md := widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
+	md.SetText(trimmed)
+	return strings.Join(md.Render(ctx, max(1, width)).Rows, "\n")
 }

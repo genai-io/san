@@ -732,6 +732,7 @@ type ToolCallsParams struct {
 	MemberColors       map[string]int
 	SpinnerView        string
 	MDRenderer         *MDRenderer
+	RenderMarkdown     func(content string, width int) string
 	Width              int
 	// CompactAgentLabel reserves one row for identity in height-bounded worker views.
 	CompactAgentLabel bool
@@ -806,7 +807,8 @@ type ToolResultData struct {
 	// Nested results show a terminal state without repeating the tool name.
 	Nested bool
 	// Decision is the judge decision for this call (nil if it was not judged).
-	Decision *core.JudgeDecision
+	Decision       *core.JudgeDecision
+	RenderMarkdown func(content string, width int) string
 	// statusInHeading suppresses an already-rendered status, not result content.
 	statusInHeading bool
 }
@@ -1009,6 +1011,7 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		resultData.Width = params.Width
 		resultData.BashPreviewLines = params.BashPreviewLines
 		resultData.AgentPreviewLines = params.AgentPreviewLines
+		resultData.RenderMarkdown = params.RenderMarkdown
 		resultData.Nested = true
 		// Decision sits between the call and its result, mirroring the
 		// order things happened: judged → ran → produced this output.

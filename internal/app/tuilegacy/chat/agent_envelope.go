@@ -260,11 +260,16 @@ func (e agentEnvelope) renderFlowResult(p RenderContext) string {
 		body := toolResultStyle.Render(ansi.Truncate("No final result", bodyWidth, "…"))
 		return "\n" + lipgloss.JoinHorizontal(lipgloss.Top, gutter, body) + "\n"
 	}
-	md := p.MDRenderer
-	if md == nil {
-		md = NewMDRenderer(width)
+	var rendered string
+	if p.RenderMarkdown != nil {
+		rendered = ansi.Hardwrap(p.RenderMarkdown(result, bodyWidth), bodyWidth, true)
+	} else {
+		md := p.MDRenderer
+		if md == nil {
+			md = NewMDRenderer(width)
+		}
+		rendered = ansi.Hardwrap(renderMarkdownContent(md, result), bodyWidth, true)
 	}
-	rendered := ansi.Hardwrap(renderMarkdownContent(md, result), bodyWidth, true)
 	// Older persisted notices may contain only an excerpt.
 	if envelopeAttr(e.tag, "result-truncated") == "true" {
 		hint := "Recorded excerpt; full result in task details"

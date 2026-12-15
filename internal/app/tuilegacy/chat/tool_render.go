@@ -650,12 +650,14 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 			_, body, _ = strings.Cut(body, "\n\n")
 			_, body = splitByProcessCount(body, extractIntField(content, "Process: "))
 		}
-		return renderCompactAgentResponse(body, data.Width, mdRenderer, data.AgentPreviewLines)
+		return renderCompactAgentResponseWithMD(body, data.Width, mdRenderer, data.RenderMarkdown, data.AgentPreviewLines)
 	}
 
 	if data.ToolInput != "" {
 		w := 80
-		if mdRenderer != nil {
+		if data.Width > 0 {
+			w = max(data.Width-4, minWrapWidth)
+		} else if mdRenderer != nil {
 			w = mdRenderer.width
 		}
 		sb.WriteString(formatAgentDefinition(parseAgentInput(data.ToolInput), w))
@@ -677,7 +679,13 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 	if response != "" {
 		sb.WriteString(agentLabelStyle.Render("  ⎿  Response:") + "\n")
 		rendered := response
-		if mdRenderer != nil {
+		if data.RenderMarkdown != nil {
+			w := data.Width
+			if w <= 0 {
+				w = 80
+			}
+			rendered = strings.TrimSpace(data.RenderMarkdown(response, max(w-4-len(agentContentIndent), minWrapWidth)))
+		} else if mdRenderer != nil {
 			if md, err := mdRenderer.agentBodyRenderer().Render(response); err == nil {
 				rendered = strings.TrimSpace(md)
 			}
@@ -711,9 +719,9 @@ func renderAgentResultDetails(data ToolResultData, details toolresult.AgentDetai
 			return ""
 		}
 		if details.Response != nil {
-			return renderAgentResponsePreview(*details.Response, data.Width, mdRenderer, data.AgentPreviewLines)
+			return renderAgentResponsePreviewWithMD(*details.Response, data.Width, mdRenderer, data.RenderMarkdown, data.AgentPreviewLines)
 		}
-		return renderCompactAgentResponse(data.Content, data.Width, mdRenderer, data.AgentPreviewLines)
+		return renderCompactAgentResponseWithMD(data.Content, data.Width, mdRenderer, data.RenderMarkdown, data.AgentPreviewLines)
 	}
 	status, style := "Finished", toolResultStyle
 	if data.IsError || details.Stopped {
@@ -742,7 +750,9 @@ func renderAgentResultDetails(data ToolResultData, details toolresult.AgentDetai
 	}
 	sb.WriteString(renderNestedToolBody(strings.Join(activity, "\n"), data.Width))
 	response := data.Content
-	if mdRenderer != nil {
+	if data.RenderMarkdown != nil {
+		response = strings.TrimSpace(data.RenderMarkdown(response, max(width-4-len(agentContentIndent), minWrapWidth)))
+	} else if mdRenderer != nil {
 		if md, err := mdRenderer.agentBodyRenderer().Render(response); err == nil {
 			response = strings.TrimSpace(md)
 		}
@@ -781,6 +791,10 @@ func renderAgentLocalLines(lines []string) string {
 
 // renderCompactAgentResponse supports saved results without structured prose.
 func renderCompactAgentResponse(response string, width int, mdRenderer *MDRenderer, previewLines int) string {
+	return renderCompactAgentResponseWithMD(response, width, mdRenderer, nil, previewLines)
+}
+
+func renderCompactAgentResponseWithMD(response string, width int, mdRenderer *MDRenderer, renderMarkdown func(string, int) string, previewLines int) string {
 	response = strings.TrimSpace(response)
 	// Older details do not retain inspection pointers. Only recognize the paired
 	// generated suffix when the transcript filename corroborates the agent ID.
@@ -792,11 +806,15 @@ func renderCompactAgentResponse(response string, width int, mdRenderer *MDRender
 			response = strings.TrimSpace(strings.Join(parts[:len(parts)-2], "\n\n"))
 		}
 	}
-	return renderAgentResponsePreview(response, width, mdRenderer, previewLines)
+	return renderAgentResponsePreviewWithMD(response, width, mdRenderer, renderMarkdown, previewLines)
 }
 
 // renderAgentResponsePreview budgets only rendered worker prose, not metadata.
 func renderAgentResponsePreview(response string, width int, mdRenderer *MDRenderer, previewLines int) string {
+	return renderAgentResponsePreviewWithMD(response, width, mdRenderer, nil, previewLines)
+}
+
+func renderAgentResponsePreviewWithMD(response string, width int, mdRenderer *MDRenderer, renderMarkdown func(string, int) string, previewLines int) string {
 	previewLines = min(max(previewLines, 0), setting.MaxAgentPreviewLines)
 	if previewLines == 0 {
 		return renderAgentLocalBody("Finished", width)
@@ -807,10 +825,14 @@ func renderAgentResponsePreview(response string, width int, mdRenderer *MDRender
 	if width <= 0 {
 		width = 80
 	}
-	if mdRenderer == nil {
-		mdRenderer = NewMDRenderer(width)
+	if renderMarkdown != nil {
+		response = strings.TrimSpace(xansi.Strip(renderMarkdown(response, max(width-4, minWrapWidth))))
+	} else {
+		if mdRenderer == nil {
+			mdRenderer = NewMDRenderer(width)
+		}
+		response = strings.TrimSpace(xansi.Strip(renderMarkdownContent(mdRenderer, response)))
 	}
-	response = strings.TrimSpace(xansi.Strip(renderMarkdownContent(mdRenderer, response)))
 	guide := lipgloss.NewStyle().Foreground(widgets.CurrentTheme.TextDisabled)
 	branch, end := "", ""
 	room := width
