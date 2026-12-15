@@ -630,7 +630,7 @@ func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, col
 	if it.Named {
 		titleWrapW = max(1, contentW-2)
 	}
-	rawTitleLines := ansi.Wrap(it.Title, titleWrapW)
+	rawTitleLines := wrapProse(it.Title, titleWrapW)
 	const maxTitleLines = 2
 	if len(rawTitleLines) > maxTitleLines {
 		rawTitleLines = rawTitleLines[:maxTitleLines]

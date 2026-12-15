@@ -217,7 +217,7 @@ func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		const gutterX = 2
-		contentW := min(max(1, cols-gutterX*2), 96)
+		contentW := max(1, cols-gutterX*2)
 
 		toolName := "Tool"
 		if a.req != nil && a.req.ToolName != "" {
