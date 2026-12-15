@@ -441,7 +441,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		Terminal:      newFocusInterceptTerminal(opts.Terminal, h.onTerminalFocus, h.onTerminalResize),
 		Mode:          opts.Mode,
 		ExitOutput:    tui.ExitClean,
-		ClearOnShrink: true,
+		ClearOnShrink: false,
 		Theme:         initialTheme,
 		ImageProtocol: imgProto,
 		OnColorScheme: func(dark bool) {
@@ -1059,10 +1059,10 @@ func (h *Host) startSpinnerLoop() {
 					if h.layout.Wait.Active() {
 						if breathTick {
 							h.layout.Wait.Tick()
-						} else {
-							h.layout.Wait.TickClock()
+							changed = true
+						} else if h.layout.Wait.TickClock() {
+							changed = true
 						}
-						changed = true
 					}
 					if breathTick {
 						if !modalActive {

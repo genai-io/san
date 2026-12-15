@@ -142,3 +142,39 @@ func TestFormatToolProgressLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitIndicatorPhaseResetAndByteProgress(t *testing.T) {
+	base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	now := base
+	w := NewWaitIndicator()
+	w.now = func() time.Time { return now }
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	// Model spends 35s thinking in generic wait phase.
+	w.Start("")
+	now = base.Add(35 * time.Second)
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 35.0s" {
+		t.Fatalf("generic wait = %q, want %q", got, "✦ Thinking · 35.0s")
+	}
+
+	// Transitioning to "Drafting command…" must reset phase elapsed time rather than carrying over 35s.
+	if !w.StartProgress(FormatToolProgressLabel("Bash"), 512) {
+		t.Fatalf("expected initial StartProgress to report dirty")
+	}
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Drafting command…" {
+		t.Fatalf("fresh phase render = %q, want %q", got, "✦ Drafting command…")
+	}
+	// Duplicate progress below 1 KB must not force redundant re-renders.
+	if w.StartProgress(FormatToolProgressLabel("Bash"), 800) {
+		t.Fatalf("expected unchanged sub-KB StartProgress to skip invalidation")
+	}
+
+	// Growing payload >= 1 KB surfaces streaming size alongside phase elapsed time.
+	now = base.Add(36*time.Second + 500*time.Millisecond)
+	if !w.StartProgress(FormatToolProgressLabel("Bash"), 2458) {
+		t.Fatalf("expected KB transition to report dirty")
+	}
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Drafting command… · 2.4 KB · 1.5s" {
+		t.Fatalf("byte progress render = %q, want %q", got, "✦ Drafting command… · 2.4 KB · 1.5s")
+	}
+}

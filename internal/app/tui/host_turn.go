@@ -430,10 +430,15 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 			flush:
 				events := batch
 				h.engine.Update(func() {
+					dirty := false
 					for _, item := range events {
-						h.applyOutboxEvent(item)
+						if h.applyOutboxEvent(item) {
+							dirty = true
+						}
 					}
-					h.engine.RequestRender()
+					if dirty {
+						h.engine.RequestRender()
+					}
 				})
 			}
 		}
@@ -448,7 +453,7 @@ func isTerminalOutboxEvent(ev core.Event) bool {
 	return false
 }
 
-func (h *Host) applyOutboxEvent(ev core.Event) {
+func (h *Host) applyOutboxEvent(ev core.Event) bool {
 	switch e := ev.(type) {
 	case sdkagent.InferenceStart:
 		h.streaming = true
@@ -465,9 +470,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
 		h.layout.Document.Add(am)
+		return true
 
 	case sdkagent.InferenceUpdate:
-		h.applyStreamChunk(e.Delta)
+		return h.applyStreamChunk(e.Delta)
 
 	case sdkagent.InferenceEnd:
 		if h.activeAssistant != nil {
@@ -626,32 +632,43 @@ func (h *Host) applyOutboxEvent(ev core.Event) {
 			h.autopilotRecover(e.Err)
 		}
 	}
+	return true
 }
 
-func (h *Host) applyStreamChunk(ev ai.Event) {
+func (h *Host) applyStreamChunk(ev ai.Event) bool {
 	if !h.streaming || h.activeAssistant == nil {
-		return
+		return false
 	}
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			h.layout.Wait.Start(chat.FormatToolProgressLabel(ev.Progress.ToolName))
+			return h.layout.Wait.StartProgress(chat.FormatToolProgressLabel(ev.Progress.ToolName), ev.Progress.InputBytes)
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {
-			return
+			return false
 		}
+		changed := false
 		switch ev.Block.Type {
 		case ai.BlockThinking:
-			h.activeAssistant.AppendThinking(ev.Block.Text)
+			if h.layout.Wait.HasExplicitLabel() {
+				h.layout.Wait.Start("")
+				changed = true
+			}
+			if h.activeAssistant.AppendThinking(ev.Block.Text) {
+				changed = true
+			}
 		default:
 			h.layout.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
+			changed = true
 		}
-		if h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd() {
+		if changed && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd() {
 			h.refreshStatus()
 		}
+		return changed
 	}
+	return false
 }
 
 func (h *Host) recordInferenceUsage(resp *ai.Response) {

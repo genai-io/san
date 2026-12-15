@@ -4,11 +4,11 @@ import (
 	"strings"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
+	"github.com/genai-io/tui-go/widget"
 )
 
 // SideNote renders a /btw side question and its answer cleanly on San's open
@@ -31,8 +31,7 @@ type SideNote struct {
 	frame    int
 	lastSec  int
 
-	md      *oldchat.MDRenderer
-	mdWidth int
+	md *widget.Markdown
 }
 
 // NewSideNote starts a pending /btw aside card with a live elapsed timer.
@@ -113,10 +112,9 @@ func (s *SideNote) TickClock() bool {
 	return true
 }
 
-func (s *SideNote) mdRenderer(width int) *oldchat.MDRenderer {
-	if s.md == nil || s.mdWidth != width {
-		s.md = oldchat.NewMDRenderer(width)
-		s.mdWidth = width
+func (s *SideNote) markdown() *widget.Markdown {
+	if s.md == nil {
+		s.md = widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
 	}
 	return s.md
 }
@@ -254,13 +252,9 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 					bodyLines = append(bodyLines, wrapped...)
 				}
 			} else {
-				// NewMDRenderer subtracts 4 cols internally; add 4 so Markdown wraps to outRoom.
-				rawRendered, err := s.mdRenderer(outRoom + 4).Render(s.answer)
-				if err != nil {
-					rawRendered = s.answer
-				}
-				rendered := strings.TrimRight(rawRendered, "\n")
-				bodyLines = strings.Split(rendered, "\n")
+				md := s.markdown()
+				md.SetText(s.answer)
+				bodyLines = md.Render(ctx, max(1, outRoom)).Rows
 			}
 
 			for i, line := range bodyLines {

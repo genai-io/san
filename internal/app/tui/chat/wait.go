@@ -21,7 +21,9 @@ type WaitIndicator struct {
 	tui.Cache
 	active            bool
 	label             string
+	detail            string // optional streaming progress detail (e.g. "2.4 KB")
 	startedAt         time.Time
+	lastElapsedText   string
 	frame             int
 	now               func() time.Time
 	historyHint       string
@@ -42,7 +44,8 @@ func (w *WaitIndicator) currentTime() time.Time {
 // escalates to "Thinking".
 const WaitQuietAfter = 4 * time.Second
 
-func (w *WaitIndicator) Active() bool { return w.active }
+func (w *WaitIndicator) Active() bool           { return w.active }
+func (w *WaitIndicator) HasExplicitLabel() bool { return w.active && w.label != "" }
 
 // SetHistoryHint sets the right-aligned collapsed task history summary shown
 // when the task tracker itself is collapsed.
@@ -105,8 +108,13 @@ func (w *WaitIndicator) isQuiet(now time.Time) bool {
 }
 
 func (w *WaitIndicator) Start(label string) {
+	now := w.currentTime()
+	if !w.active || w.label != label {
+		w.startedAt = now
+		w.lastElapsedText = ""
+		w.detail = ""
+	}
 	if !w.active {
-		w.startedAt = w.currentTime()
 		w.frame = 0
 	}
 	w.active = true
@@ -114,11 +122,37 @@ func (w *WaitIndicator) Start(label string) {
 	w.Invalidate()
 }
 
+// StartProgress activates or updates a tool-argument streaming wait state
+// (e.g. "Drafting command… · 2.4 KB"), resetting the phase timer whenever the
+// phase label changes and skipping invalidation when rendered text is unchanged.
+func (w *WaitIndicator) StartProgress(label string, inputBytes int) bool {
+	detail := formatProgressBytes(inputBytes)
+	if w.active && w.label == label && w.detail == detail {
+		return false
+	}
+	now := w.currentTime()
+	if !w.active || w.label != label {
+		w.startedAt = now
+		w.lastElapsedText = ""
+	}
+	if !w.active {
+		w.frame = 0
+	}
+	w.active = true
+	w.label = label
+	w.detail = detail
+	w.Invalidate()
+	return true
+}
+
 func (w *WaitIndicator) SetLabel(label string) {
 	if w.label == label {
 		return
 	}
 	w.label = label
+	w.detail = ""
+	w.startedAt = w.currentTime()
+	w.lastElapsedText = ""
 	w.Invalidate()
 }
 
@@ -128,7 +162,9 @@ func (w *WaitIndicator) Stop() {
 	}
 	w.active = false
 	w.label = ""
+	w.detail = ""
 	w.startedAt = time.Time{}
+	w.lastElapsedText = ""
 	w.Invalidate()
 }
 
@@ -141,12 +177,24 @@ func (w *WaitIndicator) Tick() {
 }
 
 // TickClock refreshes the sub-second elapsed timer without speeding up the
-// breathing star frame.
-func (w *WaitIndicator) TickClock() {
+// breathing star frame, skipping invalidation when the displayed time string
+// hasn't changed (e.g. sub-second ticks after 1m).
+func (w *WaitIndicator) TickClock() bool {
 	if !w.active {
-		return
+		return false
 	}
+	now := w.currentTime()
+	var elapsed time.Duration
+	if !w.startedAt.IsZero() {
+		elapsed = now.Sub(w.startedAt)
+	}
+	text := formatWaitElapsed(elapsed)
+	if text == w.lastElapsedText && !(w.label == "" && w.isQuiet(now)) {
+		return false
+	}
+	w.lastElapsedText = text
 	w.Invalidate()
+	return true
 }
 
 func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
@@ -181,7 +229,12 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 					label = "On it"
 				}
 			}
-			if formatted := formatWaitElapsed(elapsed); formatted != "" {
+			if w.detail != "" {
+				label += " · " + w.detail
+			}
+			formatted := formatWaitElapsed(elapsed)
+			w.lastElapsedText = formatted
+			if formatted != "" {
 				label += " · " + formatted
 			}
 			row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
@@ -230,6 +283,16 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
 		pad := max(0, avail-leftW-ansi.Width(right))
 		return []string{left + strings.Repeat(" ", pad) + right}
 	})
+}
+
+func formatProgressBytes(n int) string {
+	if n < 1024 {
+		return ""
+	}
+	if n >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	}
+	return fmt.Sprintf("%.1f KB", float64(n)/1024)
 }
 
 func formatWaitElapsed(d time.Duration) string {

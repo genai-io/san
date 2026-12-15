@@ -20,8 +20,6 @@ type AgentEnvelope struct {
 	identities   map[string]oldchat.AgentDisplay
 	colors       map[string]string
 	memberColors map[string]int
-	md           *oldchat.MDRenderer
-	mdWidth      int
 }
 
 func NewAgentEnvelope(content string, identities map[string]oldchat.AgentDisplay, colors map[string]string) *AgentEnvelope {
@@ -59,14 +57,6 @@ func (a *AgentEnvelope) SetMemberColors(colors map[string]int) {
 	a.Invalidate()
 }
 
-func (a *AgentEnvelope) mdRenderer(width int) *oldchat.MDRenderer {
-	if a.md == nil || a.mdWidth != width {
-		a.md = oldchat.NewMDRenderer(width)
-		a.mdWidth = width
-	}
-	return a.md
-}
-
 func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
 	return a.Cache.Render(ctx, width, func(cols int) []string {
 		if cols <= 0 {
@@ -81,7 +71,7 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
 			AgentIdentities: a.identities,
 			AgentColors:     a.colors,
 			MemberColors:    a.memberColors,
-			MDRenderer:      a.mdRenderer(effCols),
+			MDRenderer:      sharedLegacyMDRenderer(effCols),
 		}, a.expanded)
 		rendered = strings.TrimRight(rendered, "\n")
 		if rendered == "" {
