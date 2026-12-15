@@ -433,3 +433,68 @@ func TestRemainingParityPolish(t *testing.T) {
 		t.Fatalf("expected reloadWorkspaceOnCwdChange to update cwd=%q and agentReloadPending=true", h.cwd)
 	}
 }
+
+func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	store, err := llm.NewStoreForCwd(cwd)
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	const prov = llm.ProviderID("budgettest")
+	if err := store.Connect(prov, llm.AuthAPIKey); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if err := store.CacheModels(prov, llm.AuthAPIKey, []llm.ModelInfo{
+		{
+			ID:            "big-context-model",
+			DisplayName:   "Big Context",
+			ContextWindow: 1_000_000,
+			MaxOutput:     16_384,
+		},
+	}); err != nil {
+		t.Fatalf("CacheModels: %v", err)
+	}
+
+	h, _ := newTestHost(t, 140, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+	h.store = store
+	h.settings = setting.New(setting.NewData())
+	h.currentModel = &llm.CurrentModelInfo{
+		Provider:   prov,
+		AuthMethod: llm.AuthAPIKey,
+		ModelID:    "big-context-model",
+	}
+
+	th := chat.DarkTheme()
+	ctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 140, Height: 30}}
+
+	// Low usage (25k / 1.0M, well below the 900k compaction threshold) must render
+	// in normal muted theme color, NOT error red (which happened when maxOutput was
+	// passed as the prompt budget).
+	h.contextTokens = 25_000
+	h.refreshStatus()
+	lowRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	if !strings.Contains(lowRaw, th.Fg(th.Dim, "25.0k/1.0M")) {
+		t.Fatalf("expected low token usage to render in normal Dim theme color, got raw:\n%q", lowRaw)
+	}
+
+	// Approaching compaction (750k / 900k = 83%) should shift to Warning.
+	h.contextTokens = 750_000
+	h.refreshStatus()
+	warnRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	if !strings.Contains(warnRaw, th.Fg(th.Warning, "750.0k/1.0M")) {
+		t.Fatalf("expected >=80%% compaction usage to render in Warning color, got raw:\n%q", warnRaw)
+	}
+
+	// Imminent compaction (860k / 900k = 95.5%) should shift to Error red.
+	h.contextTokens = 860_000
+	h.refreshStatus()
+	errRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	if !strings.Contains(errRaw, th.Fg(th.Error, "860.0k/1.0M")) {
+		t.Fatalf("expected >=95%% compaction usage to render in Error color, got raw:\n%q", errRaw)
+	}
+}
