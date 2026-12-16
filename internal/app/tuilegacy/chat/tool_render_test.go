@@ -182,7 +182,7 @@ func TestNestedToolBodyKeepsContinuousRailAndNormalizesBlankLines(t *testing.T) 
 		t.Fatalf("right-padded line spilled extra blank row: %q", wrapped)
 	}
 
-	// Narrow widths must not overflow the requested column budget on blank rows.
+	// Narrow widths must not overflow or emit whitespace-only rows on blank separators.
 	for _, w := range []int{1, 2, 3, 4} {
 		narrow := xansi.Strip(renderNestedToolBody("a\n\nb", w))
 		rows := strings.Split(strings.TrimSuffix(narrow, "\n"), "\n")
@@ -191,6 +191,12 @@ func TestNestedToolBodyKeepsContinuousRailAndNormalizesBlankLines(t *testing.T) 
 		}
 		if rw := lipgloss.Width(rows[1]); rw > w {
 			t.Errorf("width %d: blank rail row %q overflowed (%d > %d)", w, rows[1], rw, w)
+		}
+		if w < lipgloss.Width(nestedBodyBlankPrefix) && rows[1] != "" {
+			t.Errorf("width %d: blank separator = %q, want empty row without trailing spaces", w, rows[1])
+		}
+		if w >= lipgloss.Width(nestedBodyBlankPrefix) && rows[1] != nestedBodyBlankPrefix {
+			t.Errorf("width %d: blank separator = %q, want %q", w, rows[1], nestedBodyBlankPrefix)
 		}
 	}
 }

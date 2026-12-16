@@ -71,4 +71,16 @@ func TestDiagnosticPreviewNormalizesBlankLinesAndKeepsRailContinuous(t *testing.
 	if got != want {
 		t.Fatalf("diagnostic preview:\ngot:\n%q\nwant:\n%q", got, want)
 	}
+
+	// Do not spend the final preview row on a blank separator right before "… more diagnostics".
+	params.ResultMap[call.ID] = ToolResultData{
+		ToolName: "WebFetch",
+		IsError:  true,
+		Content:  "Error: line 1\nline 2\n\nline 3",
+	}
+	gotTrunc := ansi.Strip(RenderToolCalls(params))
+	wantTrunc := "● WebFetch example.com · Failed\n  ┊ line 1\n  ┊ line 2\n  ┊ … more diagnostics\n"
+	if gotTrunc != wantTrunc {
+		t.Fatalf("truncated diagnostic preview:\ngot:\n%q\nwant:\n%q", gotTrunc, wantTrunc)
+	}
 }

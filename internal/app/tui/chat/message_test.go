@@ -49,9 +49,10 @@ func TestAssistantMessageNativeMarkdownAndThinkingSuppression(t *testing.T) {
 		t.Fatalf("expected syntax-highlighted Go keyword 'func' in fenced code block")
 	}
 
-	// Expanded thinking collapses consecutive blank lines and avoids trailing spaces on blank rows.
+	// Expanded thinking collapses consecutive blank lines, trims leading spaces on
+	// the first line, and avoids trailing spaces on blank rows.
 	blankThinking := NewAssistantMessage(ThinkingExpanded)
-	blankThinking.AppendThinking("\n\nstep 1\n\n\n\u200b\nstep 2\n\n")
+	blankThinking.AppendThinking("\n\n  step 1\n\n\n\u200b\nstep 2\n\n")
 	blankThinking.Finish(false)
 	tLines := blankThinking.Render(ctx, 80).Rows
 	// Expect: "✦ step 1", "", "  step 2", "" (trailing spacer).

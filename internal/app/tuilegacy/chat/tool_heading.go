@@ -101,14 +101,17 @@ func renderDiagnosticPreview(content string, width int) string {
 	rows := 0
 	for _, line := range lines {
 		if line == "" {
-			if rows == maxRows {
+			if blankPrefix == "" {
+				continue
+			}
+			// Avoid spending the final preview row on a blank rail right before
+			// the truncation marker (normalizeDisplayLines guarantees more lines follow).
+			if rows >= maxRows-1 {
 				out.WriteString(toolResultStyle.Render(prefix+widgets.TruncateText("… more diagnostics", room)) + "\n")
 				return out.String()
 			}
-			if blankPrefix != "" {
-				out.WriteString(toolResultStyle.Render(blankPrefix) + "\n")
-				rows++
-			}
+			out.WriteString(toolResultStyle.Render(blankPrefix) + "\n")
+			rows++
 			continue
 		}
 		segments := strings.Split(xansi.Wrap(diagnosticLine(line), room, ""), "\n")

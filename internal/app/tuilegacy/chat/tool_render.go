@@ -156,14 +156,10 @@ func renderNestedToolBody(content string, width int) string {
 }
 
 func renderNestedToolBodyBlank(width int) string {
-	prefix := nestedBodyBlankPrefix
-	if width > 0 && width < lipgloss.Width(prefix) {
-		prefix = xansi.Truncate(prefix, width, "")
-	}
-	if prefix == "" {
+	if width > 0 && width < lipgloss.Width(nestedBodyBlankPrefix) {
 		return "\n"
 	}
-	return toolResultStyle.Render(prefix) + "\n"
+	return toolResultStyle.Render(nestedBodyBlankPrefix) + "\n"
 }
 
 // visibleLine drops the progress a tool drew in place and then wrote over —

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -367,6 +368,9 @@ func collapseThinkingBlankLines(s string) string {
 				pendingBlank = true
 			}
 			continue
+		}
+		if len(out) == 0 {
+			line = strings.TrimLeftFunc(line, unicode.IsSpace)
 		}
 		if pendingBlank {
 			out = append(out, "")
