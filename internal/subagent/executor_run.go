@@ -14,7 +14,7 @@ import (
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/task"
@@ -159,7 +159,7 @@ func (r *preparedRun) finishCwdHandoff(ctx context.Context, id string, canceled 
 	r.cwd = r.batchCwd
 	r.cwdMu.Unlock()
 	if r.system != nil {
-		r.system.Use(system.EnvironmentSection(system.Environment{Cwd: r.batchCwd, Date: time.Now().Format("2006-01-02"), Shell: process.DefaultShellName()}), "subagent:cwd")
+		r.system.Use(system.EnvironmentSection(system.Environment{Cwd: r.batchCwd, Date: time.Now().Format("2006-01-02"), Shell: shell.DefaultShellName()}), "subagent:cwd")
 	}
 	r.batchCwd = ""
 }

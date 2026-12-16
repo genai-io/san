@@ -16,7 +16,7 @@ import (
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/runtime/reminder"
@@ -625,7 +625,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	// pattern as the main agent.
 	sys := system.Build(core.ScopeSubagent,
 		system.WithSubagentIdentity(brief),
-		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Date: time.Now().Format("2006-01-02"), Shell: process.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Date: time.Now().Format("2006-01-02"), Shell: infrashell.DefaultShellName()}),
 	)
 	run.system = sys
 	var subSessionID, subProvider, subTranscript string

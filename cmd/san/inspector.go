@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/genai-io/san/internal/app/inspector"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/session"
 )
 
@@ -78,7 +78,7 @@ in your default browser. Use --no-open to skip the browser launch and
 
 		fmt.Printf("san inspector: serving %s\n  project: %s\n", url, projectDir)
 		if !inspectorNoOpen {
-			_ = process.OpenURL(url)
+			_ = launcher.OpenURL(url)
 		}
 
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {

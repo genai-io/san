@@ -15,7 +15,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui"
 	"github.com/genai-io/san/internal/app/tuilegacy"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/task"
@@ -145,7 +145,7 @@ Non-interactive mode:
 }
 
 func warnShellFallback() {
-	if shell, err := process.DefaultShell(); err == nil && shell.FallbackReason != "" {
+	if shell, err := infrashell.DefaultShell(); err == nil && shell.FallbackReason != "" {
 		fmt.Fprintln(os.Stderr, "san: "+shell.FallbackReason)
 	}
 }

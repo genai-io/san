@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
@@ -25,7 +25,7 @@ func zshTool(t *testing.T) *ShellTool {
 	if err != nil {
 		t.Skip("zsh is not installed")
 	}
-	return &ShellTool{shell: process.Shell{Kind: process.ShellZsh, Path: path}}
+	return &ShellTool{shell: infrashell.Shell{Kind: infrashell.ShellZsh, Path: path}}
 }
 
 func TestZshTracksDirectoryAndExitStatus(t *testing.T) {
@@ -93,7 +93,7 @@ func TestBackgroundZshUsesSelectedInterpreter(t *testing.T) {
 }
 
 func TestZshSchemaKeepsBashIdentityAndNamesInterpreter(t *testing.T) {
-	shell := &ShellTool{shell: process.Shell{Kind: process.ShellZsh, Path: "/bin/zsh"}}
+	shell := &ShellTool{shell: infrashell.Shell{Kind: infrashell.ShellZsh, Path: "/bin/zsh"}}
 	schema := shell.Schema()
 	if schema.Name != "Bash" || !strings.Contains(schema.Description, "Executes a zsh command") || !strings.Contains(schema.Description, "zsh -f") {
 		t.Fatalf("incorrect shell contract: %+v", schema)

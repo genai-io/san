@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/git"
 )
 
 const (
@@ -22,13 +22,13 @@ type gitBarState struct {
 	cwd        string // empty when polling is disabled
 	generation uint64
 	cancel     context.CancelFunc // non-nil until the read result is handled
-	status     process.GitStatus
+	status     git.GitStatus
 }
 
 type gitStatusMsg struct {
 	generation uint64
 	cwd        string
-	status     process.GitStatus
+	status     git.GitStatus
 }
 
 type gitBarTickMsg struct{ generation uint64 }
@@ -73,7 +73,7 @@ func (m *model) refreshGitBar() tea.Cmd {
 		defer cancel()
 		// Missing Git, non-repositories and failed reads simply hide the row.
 		// Do not retain a stale snapshot or misreport an unavailable read as clean.
-		status, _ := process.ReadGitStatus(ctx, cwd)
+		status, _ := git.ReadGitStatus(ctx, cwd)
 		return gitStatusMsg{generation: generation, cwd: cwd, status: status}
 	}
 }

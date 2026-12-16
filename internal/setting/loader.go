@@ -15,7 +15,7 @@ import (
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/shell"
 )
 
 // Loader handles loading and merging settings from multiple sources.
@@ -413,7 +413,7 @@ func IsDefaultDisabledTool(name string) bool {
 // on a Windows that has Git Bash — which ships disabled. Empty when there is
 // none.
 func secondShellTool() string {
-	if second, ok := process.SecondShell(); ok {
+	if second, ok := shell.SecondShell(); ok {
 		return second.Kind.ToolName()
 	}
 	return ""

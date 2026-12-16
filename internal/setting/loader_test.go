@@ -3,7 +3,7 @@ package setting
 import (
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 )
 
 func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
@@ -63,7 +63,7 @@ func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 // On a Windows that also has Git Bash, Bash ships disabled beside the default
 // PowerShell — the /tools panel turns it on.
 func TestSecondShellShipsDisabled(t *testing.T) {
-	shells := process.Shells()
+	shells := infrashell.Shells()
 	if len(shells) < 2 {
 		t.Skip("this machine offers one shell")
 	}

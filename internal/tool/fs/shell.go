@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -26,9 +27,9 @@ const (
 )
 
 // ShellTool runs commands in the selected interpreter. Unix shells retain the
-// Bash tool name for permission compatibility. The zero value uses process.DefaultShell.
+// Bash tool name for permission compatibility. The zero value uses infrashell.DefaultShell.
 type ShellTool struct {
-	shell process.Shell
+	shell infrashell.Shell
 	// second marks the shell offered beside the default, which ships
 	// disabled; its schema says how to split work with the default.
 	second bool
@@ -45,11 +46,11 @@ func (t *ShellTool) Description() string { return "Execute shell commands" }
 func (t *ShellTool) Icon() string        { return IconBash }
 
 // resolve is the shell to run under, or why there is none.
-func (t *ShellTool) resolve() (process.Shell, error) {
+func (t *ShellTool) resolve() (infrashell.Shell, error) {
 	if t.shell.Path != "" {
 		return t.shell, nil
 	}
-	return process.DefaultShell()
+	return infrashell.DefaultShell()
 }
 
 // RequiresPermission returns true - Bash always requires permission
@@ -335,7 +336,7 @@ func withShellLabel(result toolresult.ToolResult, label string) toolresult.ToolR
 }
 
 // executeBackground runs the command in the background and returns immediately
-func (t *ShellTool) executeBackground(ctx context.Context, shell process.Shell, command, description, cwd string, timeout time.Duration, lifetimes ...task.Lifetime) toolresult.ToolResult {
+func (t *ShellTool) executeBackground(ctx context.Context, shell infrashell.Shell, command, description, cwd string, timeout time.Duration, lifetimes ...task.Lifetime) toolresult.ToolResult {
 	lifetime := task.LifetimeJob
 	if len(lifetimes) > 0 {
 		lifetime = lifetimes[0]
@@ -503,7 +504,7 @@ func diagnoseShellStart(cmd *exec.Cmd, err error) error {
 // prepareCwdTracking wraps command so that, however it exits, the directory
 // it ended in is written to a temp file San reads back. PowerShell's wrapping
 // already does this (powerShellScript), so its command is left as it is.
-func prepareCwdTracking(shell process.Shell, command string) (string, string, func()) {
+func prepareCwdTracking(shell infrashell.Shell, command string) (string, string, func()) {
 	tmp, err := os.CreateTemp("", "san-cwd-*")
 	if err != nil {
 		return command, "", func() {}
@@ -513,7 +514,7 @@ func prepareCwdTracking(shell process.Shell, command string) (string, string, fu
 	cleanup := func() {
 		_ = os.Remove(tmp.Name())
 	}
-	if shell.Kind == process.ShellPowerShell {
+	if shell.Kind == infrashell.ShellPowerShell {
 		return command, tmp.Name(), cleanup
 	}
 	wrapped := "trap '" + pwdCommand() + " > \"$" + cwdFileEnvVar + "\"' EXIT\n" + command
@@ -530,15 +531,15 @@ func pwdCommand() string {
 }
 
 // shellCommand is the process that runs script under shell, in env.
-func shellCommand(ctx context.Context, shell process.Shell, script string, env []string) *exec.Cmd {
-	if shell.Kind == process.ShellPowerShell {
+func shellCommand(ctx context.Context, shell infrashell.Shell, script string, env []string) *exec.Cmd {
+	if shell.Kind == infrashell.ShellPowerShell {
 		args, scriptEnv := powerShellArgs(powerShellScript(script))
 		cmd := exec.CommandContext(ctx, shell.Path, args...)
 		cmd.Env = append(env, scriptEnv...)
 		return cmd
 	}
 	args := []string{"-c", script}
-	if shell.Kind == process.ShellZsh {
+	if shell.Kind == infrashell.ShellZsh {
 		args = append([]string{"-f"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, shell.Path, args...)
@@ -634,10 +635,10 @@ func shellEnv(ctx context.Context) []string {
 	return env
 }
 
-// init registers a tool per shell the platform offers (see process.Shells), or
+// init registers a tool per shell the platform offers (see infrashell.Shells), or
 // one Bash tool that reports the missing shell when there is none.
 func init() {
-	shells := process.Shells()
+	shells := infrashell.Shells()
 	if len(shells) == 0 {
 		tool.Register(&ShellTool{})
 		return

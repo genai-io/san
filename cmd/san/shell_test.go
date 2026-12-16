@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 )
 
 // Exercise dispatch rather than just the diagnostic helper: validation errors
@@ -59,7 +59,7 @@ func TestShellWarningDispatch(t *testing.T) {
 func TestShellFallbackWarning(t *testing.T) {
 	if os.Getenv("SAN_TEST_SHELL_WARNING") == "1" {
 		warnShellFallback()
-		fmt.Print(process.DefaultShellName())
+		fmt.Print(infrashell.DefaultShellName())
 		return
 	}
 	if runtime.GOOS == "windows" {

@@ -12,7 +12,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/hook"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/setting"
 )
 
@@ -44,7 +44,7 @@ func TestGitBarEnableDisableAndStaleResults(t *testing.T) {
 		t.Fatal("ordinary updates must not duplicate an in-flight read")
 	}
 	generation := m.gitBar.generation
-	msg := gitStatusMsg{generation: generation, cwd: m.env.CWD, status: process.GitStatus{Branch: "main"}}
+	msg := gitStatusMsg{generation: generation, cwd: m.env.CWD, status: git.GitStatus{Branch: "main"}}
 	if cmd := m.handleGitStatus(msg); cmd == nil || m.gitBar.cancel != nil || m.gitBar.status.Branch != "main" {
 		t.Fatal("valid result must update the snapshot and schedule a poll")
 	}
@@ -77,7 +77,7 @@ func TestGitBarWorkspaceChangeCancelsAndClears(t *testing.T) {
 		t.Fatal("expected initial read")
 	}
 	oldGeneration, oldCwd := m.gitBar.generation, m.env.CWD
-	m.gitBar.status = process.GitStatus{Branch: "old"}
+	m.gitBar.status = git.GitStatus{Branch: "old"}
 	cancelled := false
 	originalCancel := m.gitBar.cancel
 	m.gitBar.cancel = func() { cancelled = true; originalCancel() }
@@ -89,7 +89,7 @@ func TestGitBarWorkspaceChangeCancelsAndClears(t *testing.T) {
 		t.Fatal("workspace change must cancel the old read and clear the snapshot")
 	}
 	defer m.cancelGitBarRead()
-	if cmd := m.handleGitStatus(gitStatusMsg{generation: oldGeneration, cwd: oldCwd, status: process.GitStatus{Branch: "old"}}); cmd != nil {
+	if cmd := m.handleGitStatus(gitStatusMsg{generation: oldGeneration, cwd: oldCwd, status: git.GitStatus{Branch: "old"}}); cmd != nil {
 		t.Fatal("old-workspace result restarted polling")
 	}
 	if cmd := m.handleGitBarTick(gitBarTickMsg{generation: oldGeneration}); cmd != nil {
@@ -139,13 +139,13 @@ func TestGitBarReadFailureHidesSnapshot(t *testing.T) {
 	cmd := m.syncGitBar()
 	defer m.cancelGitBarRead()
 	msg, ok := cmd().(gitStatusMsg)
-	if !ok || msg.status != (process.GitStatus{}) {
+	if !ok || msg.status != (git.GitStatus{}) {
 		t.Fatalf("non-repository read = %#v", msg)
 	}
 	if m.refreshGitBar() != nil {
 		t.Fatal("completed read must block another read until its result is handled")
 	}
-	m.gitBar.status = process.GitStatus{Branch: "stale"}
+	m.gitBar.status = git.GitStatus{Branch: "stale"}
 	m.handleGitStatus(msg)
 	if got := m.renderGitBar(); got != "" {
 		t.Fatalf("read failure retained stale status: %q", got)
@@ -158,7 +158,7 @@ func TestGitBarFooterFitsAndKeepsComposerCursor(t *testing.T) {
 	m.userInput.Textarea.SetValue("composer")
 	m.userInput.Textarea.CursorEnd()
 	m.gitBar.cwd = m.env.CWD
-	m.gitBar.status = process.GitStatus{Branch: "feature/topic", Repository: "github.com/owner/repo", Modified: 1}
+	m.gitBar.status = git.GitStatus{Branch: "feature/topic", Repository: "github.com/owner/repo", Modified: 1}
 	_, disabledCursor := m.viewString()
 	m.env.ShowGitBar = true
 	frame, cursor := m.viewString()

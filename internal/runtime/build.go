@@ -14,7 +14,7 @@ import (
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime/reminder"
@@ -143,7 +143,7 @@ func (p BuildParams) System() core.System {
 	return system.Build(core.ScopeMain,
 		system.WithPersona(p.Persona),
 		system.WithDocsDir(p.DocsDir),
-		system.WithEnvironment(system.Environment{Shell: process.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{Shell: shell.DefaultShellName()}),
 	)
 }
 

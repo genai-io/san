@@ -9,7 +9,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/infra/process"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -274,7 +274,7 @@ func (h *Host) openModelPicker() {
 				defer cancel()
 				err := llm.Login(ctx, pid, auth, func(prompt llm.LoginPrompt) {
 					if prompt.URL != "" {
-						_ = process.OpenURL(prompt.URL)
+						_ = launcher.OpenURL(prompt.URL)
 					}
 					msg := "Opened browser to sign in…"
 					if prompt.UserCode != "" {

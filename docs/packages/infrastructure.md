@@ -124,7 +124,7 @@ Cross-platform process helpers for starting subprocesses in their own process
 group/session and terminating that group where the platform supports it.
 
 ```go
-package proc
+package process
 
 func DetachSession(cmd *exec.Cmd)
 func TerminateGroup(cmd *exec.Cmd, sig syscall.Signal) error
@@ -157,18 +157,33 @@ by rename. Failed writes remove the temporary file and retain the old contents.
 - Tests: `internal/infra/atomicfile/` covers concurrent replacement, process locking,
   permissions and path resolution.
 
-## `internal/infra/process`
+## `internal/infra/git`
 
-Cross-platform process helpers. `ReadGitStatus(ctx, cwd)` in `internal/infra/process/git.go`
+`ReadGitStatus(ctx, cwd)` in `internal/infra/git/git.go`
 reads local worktree metadata using NUL-delimited porcelain v2, supporting
 renames, unborn/detached HEAD and linked worktrees. It never fetches, disables
 optional index locks and fsmonitor hooks, and sanitizes repository labels.
 The caller bounds the context; cancellation kills Git and its children, with a
 100 ms pipe backstop. The adapter stores no configuration or global state.
 
-`internal/infra/process/git_test.go` covers parsing, discovery, worktrees, remote privacy,
+`internal/infra/git/git_test.go` covers parsing, discovery, worktrees, remote privacy,
 missing Git and cancellation. Consumers should hide read failures, not treat
 failed reads as clean or display raw remote URLs.
+
+## `internal/infra/shell`
+
+Discovers local shells (`bash`, `zsh`, `powershell`), resolves `SAN_SHELL`, and
+builds shell command invocations for the Bash/PowerShell tools and hooks.
+
+- Code: `internal/infra/shell/`.
+
+## `internal/infra/launcher`
+
+Cross-platform OS external app launchers: `OpenURL` opens a URL in the system
+browser and `EditorCommand` resolves `$EDITOR`/`$VISUAL` with terminal editor
+fallbacks.
+
+- Code: `internal/infra/launcher/`.
 
 ## See Also
 
