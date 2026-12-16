@@ -9,6 +9,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	reflectskill "github.com/genai-io/san/internal/reflect/skill"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 )
@@ -352,6 +353,32 @@ func (h *Host) openReflectPanel() {
 						}, dir)
 						_ = setting.SaveMemoryRecallMode(h.cwd, setting.ScopeUser, next)
 					}),
+				valSetting("mem_preview_lines", "Preview lines", "Initial MEMORY.md preview line cap (0 inherits default 200).",
+					func() string {
+						ov := setting.MemoryPreviewAt(h.cwd, setting.ScopeUser)
+						if ov.Lines == 0 {
+							return fmt.Sprintf("default (%d)", h.settings.MemoryPreview().Lines)
+						}
+						return strconv.Itoa(ov.Lines)
+					},
+					func(dir int) {
+						cur := setting.MemoryPreviewAt(h.cwd, setting.ScopeUser).Lines
+						next := stepIntChoice(cur, []int{0, 100, 200, 500, 1000}, dir)
+						_ = setting.SaveMemoryPreviewLines(h.cwd, setting.ScopeUser, next)
+					}),
+				valSetting("mem_preview_kb", "Preview KB", "Initial MEMORY.md preview byte cap in KB (0 inherits default 25).",
+					func() string {
+						ov := setting.MemoryPreviewAt(h.cwd, setting.ScopeUser)
+						if ov.KB == 0 {
+							return fmt.Sprintf("default (%d KB)", h.settings.MemoryPreview().KB)
+						}
+						return fmt.Sprintf("%d KB", ov.KB)
+					},
+					func(dir int) {
+						cur := setting.MemoryPreviewAt(h.cwd, setting.ScopeUser).KB
+						next := stepIntChoice(cur, []int{0, 10, 25, 64, 128}, dir)
+						_ = setting.SaveMemoryPreviewKB(h.cwd, setting.ScopeUser, next)
+					}),
 			},
 		},
 		{
@@ -366,6 +393,22 @@ func (h *Host) openReflectPanel() {
 				boolSetting("skill_delete", "Allow delete", "Let Auto Skill remove obsolete agent-created skills.",
 					func() bool { return h.settings.AutoSkill().Skills.AllowDelete() },
 					func() { toggleSkill(func(c *setting.AutoSkillSettings) { c.Skills.DenyDelete = !c.Skills.DenyDelete }) }),
+				valSetting("skill_strategy", "Review strategy", "Toggle between built-in default and editable strategy override in settings.json.",
+					func() string {
+						if h.settings.AutoSkill().Strategy != "" {
+							return "custom"
+						}
+						return "built-in"
+					},
+					func(int) {
+						toggleSkill(func(c *setting.AutoSkillSettings) {
+							if c.Strategy != "" {
+								c.Strategy = ""
+							} else {
+								c.Strategy = reflectskill.DefaultStrategy()
+							}
+						})
+					}),
 			},
 		},
 		{

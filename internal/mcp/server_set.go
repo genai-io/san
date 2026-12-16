@@ -63,7 +63,7 @@ type mcpState struct {
 
 // defaultServers is the package-level server set; defaultMu guards the pointer
 // itself. The ServerSet it points at locks its own contents — what needed
-// guarding is the swap, which Initialize performs on the bubbletea goroutine
+// guarding is the swap, which Initialize performs on the UI goroutine
 // (reloadProjectFeatures) while Default() is read elsewhere.
 var (
 	defaultMu sync.RWMutex
@@ -82,7 +82,7 @@ var (
 //
 // The teardown of servers that did NOT survive runs detached: Client.Disconnect
 // waits on the child's read loop and exit, up to seven seconds per server, and
-// Initialize is called from the bubbletea goroutine.
+// Initialize is called from the UI goroutine.
 func (r *ServerSet) adoptLiveClients(old *ServerSet) {
 	if old == nil || old == r {
 		return
@@ -334,7 +334,7 @@ func (r *ServerSet) Connect(ctx context.Context, serverName string) error {
 //
 // Detached because Client.Disconnect waits on the child's read loop and then
 // its exit — up to seven seconds for a wedged server — and this is called from
-// the bubbletea Update goroutine (the /mcp panel, /mcp disconnect). Doing it
+// the UI goroutine (the /mcp panel, /mcp disconnect). Doing it
 // inline froze the UI for that whole time, and doing it under r.mu froze the
 // agent goroutine with it, since CallTool takes the read lock.
 func (r *ServerSet) Disconnect(name string) {

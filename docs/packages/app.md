@@ -5,41 +5,30 @@ layer: app
 
 # Application hosts
 
-`internal/app` is a directory, not a Go package. `cmd/san` dispatches interactive runs to `internal/app/tui` and print runs to `internal/app/cli`. The Bubble Tea shell composes the agent loop, conversation view,
-user input, mail-routed main-loop notices, system triggers (cron / async
-hook / file watcher), and runtime services into a single `tea.Model`.
+`internal/app` is a directory, not a Go package. `cmd/san` dispatches interactive runs to `internal/app/tui`, print runs to `internal/app/cli`, and stdio protocol runs to `internal/app/acp`. The interactive shell runs on `github.com/genai-io/tui-go` (`tui.App` + `tui.Node` component tree), composing the agent loop, virtualized conversation transcript, bottom dock, overlays, mail-routed notices, and system triggers (cron, async hooks, file watcher) inside a single `tui.Host`.
 
 ## Purpose
 
-The TUI owns composition and event routing; feature services own the domain behavior.
+The TUI owns composition, event routing, and declarative terminal rendering; feature services own the domain behavior.
 
 ## Contract
 
-The contract between the TUI and its sub-models is the
-**sub-model `Runtime` interfaces** that each subpackage exposes upward
-to the root model. The root implements them through adapter methods.
+`tui.Host` (`internal/app/tui/host.go`) is the interactive host. Background goroutines (agent streams, tool progress, permissions, cron, hooks, file watcher, git polling) dispatch state updates onto the `tui-go` UI thread via `app.Post(...)`. Persistent UI components live in `internal/app/tui/chat` and modal/picker overlays live in `internal/app/tui/overlay`; both implement `tui.Node` and embed `tui.Cache` without importing feature business logic.
 
 ```go
 package tui
 
-// model is the Bubble Tea root model. One per process.
-type model struct {
-    userInput       input.Model        // Source 1: user keyboard
-    mainNotices     chan mainNotice    // Source 2: notices bound for the main loop
-    // Source 3: the root handles cron, async hooks and file watcher events directly.
-    conv            chat.Model         // agent outbox → conversation view
-    env             env                // app-local TUI state
-    features        appFeatures           // feature-layer handles
+// Host coordinates the tui-go App, layout tree, runtime session, and feature handles.
+type Host struct {
+    app        *tui.App
+    layout     *Layout         // Root VStack: Transcript (tui.List) + Dock (Queue/Tracker/Wait/Composer/Status/Git)
+    runtime    *runtime.Runtime
+    features   *appFeatures    // feature-layer handles
+    // ...
 }
-
-// appFeatures holds the concrete feature handles in internal/app/tui/app_features.go.
 ```
 
-The chat and input sub-models each define their
-own narrow `Runtime` interface. Root implements those via adapter methods
-on `*model`, never reaching down into root from a sub-model. Source 2
-(agent → main) is not an app sub-package: it is the process-wide
-[`mail`](mail.md), which the root opens as `mail.Main`.
+Source 2 (agent → main) is the process-wide [`mail`](mail.md), which `Host` opens as `mail.Main`.
 
 ### Tool transcript
 
@@ -62,26 +51,20 @@ triggers, state ownership and failure behavior.
 
 ### Human interactions
 
-`chat.AgentToUI` carries context-bound requests over one session-owned channel.
-`interactions.go` owns a FIFO and one active request across approvals, questions
-and secret prompts. A modal never replaces another unanswered request; existing
-panels and native-history handoffs finish before the next prompt is shown.
-The transport poll continues while the main agent is idle or a modal is open.
+`host_permissions.go` owns the FIFO interaction queue and active request across approvals, questions, and secret prompts, bridging background runtime/worker requests onto the UI thread via `app.Post` and presenting bottom-anchored overlays (`overlay.Approval`, `overlay.Question`, `overlay.Secret`). A modal never replaces another unanswered request.
 
 Each response must match the active request. Cancellation retires only its
-caller; reset and shutdown close the transport logically and reject late delivery.
+caller; reset and shutdown cancel pending requests and reject late delivery.
 Worker permission metadata comes from its backend-prepared context, not the
 parent's cwd or grants. Only once/reject is offered for worker approvals.
 `ask.PreparePermission` and `Permission` handle preparation and resolution
 under the [shared contract](../operations/dependency-rules.md#rules). TUI supplies
 option labels, grant/audit callbacks and persistence notices.
-`interactions_renderer_test.go` drives real modal keys and verifies that worker
-tool execution and the next inference receive the decision/answer.
 
 ### ACP stdio host
 
 `san acp` enters `acp.Run` (`internal/app/acp`), a separate package that never
-imports the CLI print host, TUI root or Bubble Tea. For shared host helpers and their owners, see
+imports the CLI print host, TUI root, or `tui-go`. For shared host helpers and their owners, see
 [Package Map](package-map.md#application-shell). Stdout is
 reserved for SDK ACP frames; diagnostics use stderr. The SDK owns initialization,
 request admission, session cancellation, transport limits and response barriers.
@@ -210,15 +193,14 @@ commands wait until the turn ends and use the normal prompt-admission and comman
 dispatch path. Side commands and workflow stops can still run mid-turn. Local
 commands advance to the next queued item, while overlays pause delivery until
 closed. Leading image paths remain messages, and dispatch preserves the unrelated
-composer draft. Regression coverage lives in `internal/app/tui/queue_slash_test.go`.
+composer draft. Regression coverage lives in `internal/app/tui/host_orchestration_test.go`.
 
 ### Image turns
 
-`update_submit.go` resolves file references and pasted attachments on both direct
-and queued sends. `input.ImageDisplay` replaces loaded file references at their
+`host_images.go` resolves file references and pasted attachments on both direct
+and queued sends. `ImageDisplay` replaces loaded file references at their
 original positions with numbered markers and orders pasted and file images
-by appearance. The agent-bound message uses `ChatMessage.ToMessage` to keep
-that text/image order in the native transcript. Queued edits remove attachments whose tokens
+by appearance. Queued edits remove attachments whose tokens
 were deleted, and a canceled stream restores queued token IDs without replacing
 an unrelated draft's pending attachments.
 
@@ -248,8 +230,7 @@ before and after the first recap. The session records the turn count and the las
 displayed recap, so resuming does not recap the same work. If no recap is due at
 blur, no timer starts; turn end still checks for new work completed while away
 and schedules the write-ahead for the rest of the cache window.
-`/recap` bypasses the automatic thresholds. See `internal/app/tui/host_recap.go`
-and `internal/app/tuilegacy/recap.go`.
+`/recap` bypasses the automatic thresholds. See `internal/app/tui/host_recap.go`.
 
 ## Internals
 
@@ -257,70 +238,44 @@ Files under `internal/app/tui`:
 
 | File | Role |
 |---|---|
-| `model.go` | Root `model` struct + `Init()`. Behaviour split across siblings. |
-| `model_lifecycle.go` | Construction + run-option application + task lifecycle wiring + SessionEnd shutdown. |
-| `model_session.go` | Session save/load + per-session task storage + fork. |
-| `model_scrollback.go` | Retain recent settled rows above the composer; print older rows into native scrollback via `tea.Println`. |
-| `model_agent_events.go` | `chat.UI` callbacks (turn start, tokens, tool results, turn end, stop). |
-| `model_compact.go` | Conversation compaction (auto + `/compact`). |
-| `model_tool_effects.go` | Side effects from tool calls (cwd, files, agent launches, overflow). |
-| `model_workspace.go` | cwd / file change reactions + FileWatcher setup. |
-| `model_git_bar.go` | Optional asynchronous Git snapshot polling, cancellation and footer adapter. |
-| `model_turn_queue.go` | Notice delivery, turn-end queue drain + prompt injection + stop-hook gate. |
-| `model_deps.go` | Deps builders for sub-features (`overlayDeps`, `triggerDeps`, etc.). |
-| `model_actions.go` | Identity switch + slash-command dispatch from selector hotkeys. |
-| `update.go` | `Update()` dispatch + `routeFeatureUpdate` + `overlaySelectors`. |
-| `update_keys.go` | Keyboard handling + active-modal delegation + Ctrl+O double-tap. |
-| `model_history.go` | Asynchronous session-history loading and existing message/tool renderers for the transcript viewer. |
-| `update_resize.go` | Window resize + scrollback reflow. |
-| `update_submit.go` | Submit + provider turn + skill invocation. |
-| `update_command.go` | Slash command deps + execution. |
-| `update_modal.go` | Operation-mode cycle + question-modal protocol. |
-| `update_approval.go` | Permission approval flow + bridge response. |
-| `update_input_effects.go` | Stream cancel, tool-call cancel, image paste, quit. |
-| `view.go` | `View()` — composes sub-model `View()` strings into terminal layout. |
-| `agent.go` | Agent session lifecycle helpers (`sendToAgent`, `ListenForAgentEvents`, `ReconfigureAgentTool`). |
-| `app_features.go` | Feature handles and their initial wiring. |
-| `env.go` | `env` — app-local TUI state (provider snapshot, permissions, plan, cache). Pure state holder. |
-| `hooks.go` | Hook integration glue (LLM completer wiring). |
-| `init.go` | Global infrastructure init, plugin/mcp adapter wiring. |
-| `run.go` | `Run()` — `tea.Program` entrypoint. |
+| `host.go` | `Host` struct, `Run()` entrypoint (`tui.App`), lifecycle, and keybindings. |
+| `layout.go` | Declarative `tui.VStack` layout assembling the virtualized `tui.List` transcript and bottom dock. |
+| `host_turn.go` | Prompt submission, turn queue draining, streaming event handling, and compaction. |
+| `host_agent.go` | Agent construction, permission wiring, tool side effects, and workspace watchers. |
+| `host_permissions.go` | FIFO human-interaction queue (`ask.PreparePermission`, approvals, questions, secrets). |
+| `host_commands.go` | Slash command dispatch, shell (`!`) execution, and overlay launchers. |
+| `host_session.go` | Session save/load, `/clear`, `/resume`, `/fork`, and transcript reconstruction. |
+| `host_background.go` | Background task tracking, worker completions, and git status bar polling. |
+| `host_autopilot.go` | Autopilot judge integration and mission continuation handling. |
+| `host_flow.go` | Workflow (`/flow`) orchestration and progress rendering. |
+| `host_cron_group.go` | Cron job triggers and multi-session group inbox handling. |
+| `host_recap.go` | Away-time return recap scheduling and display. |
+| `host_quota.go` | Asynchronous Copilot / ChatGPT subscription quota display in the status bar. |
+| `host_images.go` | Clipboard image paste and file image attachment resolution. |
+| `host_features.go` | Feature handle snapshots and extension reload wiring. |
+| `host_panel_*.go` | Overlay bindings for models, settings, autopilot, and list pickers. |
+| `history.go` / `input.go` | Persistent prompt history (`~/.san/history`) and slash/file mention parsing. |
 
-Sub-model packages:
+Subpackages under `internal/app`:
 
-| Package | Source | Role |
-|---|---|---|
-| `app/tui/input/` | Source 1 (user keyboard) | Textarea, selectors, approval modals, slash command dispatch. Big surface (37 files, `on_*.go` per component). |
-| `app/tui/chat/` | agent outbox | Conversation render state, streaming, message rendering, tool-call rendering, progress trackers. |
-| [`mail`](mail.md) | Source 2 (agent → main) | Process-wide message queue (not an app sub-package); root registers `mail.Main`. |
-| `app/tui/` | Source 3 (system) | Handles file watcher events, cron dispatch and async hook polling directly. |
-| `app/tui/widgets/` | shared | Reusable TUI widgets (panel, listnav, theme, suggest, history). |
-| `app/acp/` | ACP stdio | The ACP host: sessions, turns, permissions, extensions, workers; no TUI imports. |
-| `app/ask/` | TUI and ACP | Request lifetimes and permission resolution, independent of presentation. |
+| Package | Role |
+|---|---|
+| `app/tui/chat/` | Persistent, cached `tui.Node` components (welcome, messages, native Markdown, tool calls, notices, composer, status bar, task tracker, git bar). |
+| `app/tui/overlay/` | Anchored modal and picker overlays (`Approval`, `Question`, `Secret`, `ModelPicker`, `SessionPicker`, `Settings`, `ListPanel`, `Autopilot`). |
+| [`mail`](mail.md) | Process-wide message queue (not an app sub-package); `Host` registers `mail.Main`. |
+| `app/acp/` | The ACP stdio host: sessions, turns, permissions, extensions, workers; no TUI imports. |
+| `app/ask/` | Request lifetimes and permission resolution shared by TUI and ACP, independent of presentation. |
 
-The normal view fills the terminal height and anchors the composer and status
-line to the bottom. Matching neutral rules frame the input area. Short
-conversations grow downward from the top, with spare space between the
-conversation and the docked activity/input area. Multiline
-input grows upward; command and file candidates
-appear above its separator. Recent settled output remains in a bounded row
-buffer, with older output entering the serialized native print queue. Every
-`Update` checks the space left by live output and bottom controls, so settled
-rows reach history before being cropped. The buffer keeps unwrapped source
-lines; resize rewraps them and prints any overflow. Full-height history inserts
-reserve one row above the live tail instead of hiding the conversation. The
-frozen frame is captured after selecting that one-row print chunk, preserving
-the existing print safety protocol. `terminalOutput` writes the temporary frame
-and history insert together, keeping synchronized output open across both when
-supported. Its `Read`, `Write`, `Close`, and `Fd` methods preserve Bubble Tea's
-terminal-file contract; forwarding only `Fd` prevents terminal-size detection
-and leaves normal interactive startup with a zero-size frame. The queue caches
-parsed rows and rewraps the remainder only on width
-changes. Activity indicators fit within the rows left
-by the composer or docked modal; the view and overflow check share that cap.
-`/clear` discards retained rows and cancels queued prints. An already-issued
-print finishes before the terminal wipe, and stale print messages cannot revive
-cleared output. This layout needs no configuration.
+The interactive screen uses `tui-go`'s declarative layout (`tui.VStack`) in
+either fullscreen mode (default, with `ExitDumpTranscript` flushing the rendered
+transcript to the primary screen on exit) or inline mode (`--tui-mode inline`).
+The transcript is a virtualized `tui.List` that measures and renders only visible
+items at the current terminal width; resize, theme switches, and tool-output
+expand/collapse invalidate affected nodes in place without relying on immutable
+scrollback commits. Matching neutral rules frame the bottom-docked composer and
+status line. Multiline input grows upward; command and file completions appear
+above the composer divider. `/clear` resets the transcript list and session-scoped
+state cleanly.
 
 The live welcome banner uses the first message's leading newline for spacing,
 matching its settled rendering. Adding another blank row to the live banner
@@ -447,70 +402,63 @@ pending, and completed plan items; rendering leaves task records intact.
 
 - **Configuration:** `/settings` → Appearance → STATUS BAR groups Context usage
   and Git information in compact Off / On controls. Left / Right previews; Enter
-  saves the focused preference. `gitBar` defaults off; `input.GitBarSavedMsg`
-  reloads the effective setting. See [configuration](../guides/configuration.md).
-- **Flow:** `model_git_bar.go` reads through `proc.ReadGitStatus` in a bounded
-  `tea.Cmd`; `chat.RenderGitBar` draws a plain-text snapshot beneath the normal
-  status line. `renderFooter` accounts for its height and composer cursor.
+  saves the focused preference. `gitBar` defaults off. See [configuration](../guides/configuration.md).
+- **Flow:** `host_background.go` reads through `internal/infra/git.ReadStatus` in a
+  bounded background goroutine and updates `chat.GitBar` via `app.Post`.
 - **Lifecycle:** startup, enabling and cwd changes read immediately, then poll
   after three seconds. Disabling or changing cwd cancels the read; generation
-  tags reject stale results and ticks. Service reloads rebind Settings panels
-  without closing the popup or changing its tab.
+  tags reject stale results and ticks.
 - **Layout/pitfalls:** both toggles fit on initial open at 80×24; short panels
-  window around recorded cursor/section rows and pin save errors. Never run Git
-  from `View` or synchronously in `Update`, expose remote credentials, or treat
-  an unavailable snapshot as clean.
+  scroll around focused rows and pin save errors. Never run Git synchronously on
+  the UI thread, expose remote credentials, or treat an unavailable snapshot as
+  clean.
 
 ## Lifecycle
 
 - For print mode, `cmd/san` calls `cli.Print`. For interactive runs it calls
-  `tui.Run` to build the `tea.Program`:
-  `newAppFeatures()` snapshots all `Default()` references, the root model is
-  constructed, and `tea.Program.Run()` enters the MVU loop.
-- Per turn: user submits → input subpackage → `sendToAgent()` →
-  `core.Agent.Append` → agent processes → outbox events → `conv` updates → re-render.
-- Before a deliberate foreground-agent stop, the root snapshots the live
+  `tui.Run` to construct `Host` (`newAppFeatures()` snapshots feature handles),
+  build the `tui.App` layout tree, and enter the `tui-go` event loop.
+- Per turn: user submits → `Host.submitText()` → `core.Agent.Append` →
+  background runtime emits events → `app.Post(...)` updates `chat` nodes →
+  `tui-go` diffs and flushes changed lines.
+- Before a deliberate foreground-agent stop, `Host` snapshots the live
   `core.Agent` message chain. A replacement agent is seeded from that snapshot
   rather than the UI rendering model; `/clear` and loading another persisted
   session explicitly discard it.
 - On `/plugin install`, `/models`, etc.: `ReloadPluginBackedState()`
-  re-initializes the affected services and calls `reloadProjectFeatures`.
+  re-initializes the affected services and refreshes `Host` feature handles.
 
 ## Copilot quota status
 
-`copilot_quota.go` shows account quota in the shared subscription status slot:
+`host_quota.go` shows account quota in the shared subscription status slot:
 `gpt-4.1 · 12.0k/128.0k · Copilot Chat 75% left (28d 19h)`. Available finite
 premium quota takes precedence over Chat. Date-only resets display `(Dec 1)`.
 
 Fetching is asynchronous, Copilot-only, and cached for two minutes; no settings
 are required. The label hides on narrow terminals. Tests in
-`copilot_quota_test.go` cover formatting, refresh, and status integration.
+`host_quota_test.go` cover formatting, refresh, and status integration.
 See [Copilot account quota](llm.md#copilot-account-quota) for API semantics.
 
 ## Tests
 
-The root package has focused lifecycle/state tests and broader coverage through
-`tests/integration/`. Sub-model packages keep their own tests:
+The TUI packages use `tui-go/term.Headless` and unit tests alongside cross-package
+coverage in `tests/integration/`:
 
 ```
-internal/app/tui/chat/message_test.go              — message rendering.
-internal/app/tui/chat/markdown_test.go             — markdown renderer.
-internal/app/tui/chat/tracker_view_test.go         — task tracker view.
-internal/app/tui/chat/git_bar_test.go              — Git row content, CJK widths and truncation.
-internal/app/tui/model_git_bar_test.go             — polling, stale events, settings and footer height.
-internal/app/tui/input/config_git_bar_test.go      — Appearance toggle, persistence and short panels.
-internal/app/tui/view_test.go                     — fixed composer, multiline input and candidates.
-internal/app/tui/view_observability_test.go        — worker identities, modal height, notices and progress.
-internal/app/tui/view_worker_budget_test.go        — mixed tools and competing workflow height budgets.
-internal/app/tui/model_scrollback_test.go          — recent output retention and resize.
-internal/app/tui/model_scrollback_renderer_test.go — native history integrity through the real renderer.
-internal/app/tui/agent_restart_test.go             — message-chain integrity across stop/restart.
-internal/app/tui/input/on_approval_test.go         — approval flow.
-internal/app/tui/input/on_mcp_test.go              — MCP slash command.
-internal/app/tui/input/on_plugin_test.go           — plugin slash command.
-internal/app/tui/input/on_provider_test.go         — provider selector.
-internal/app/tui/input/on_queue_test.go            — input queueing.
-internal/app/tui/input/on_textarea_test.go         — textarea behavior.
+internal/app/tui/host_test.go                  — headless E2E lifecycle, commands, overlays, modes.
+internal/app/tui/host_orchestration_test.go    — mode clamps, session isolation, compaction, hooks, keys.
+internal/app/tui/host_agent_test.go            — streaming turns, tools, stop/restart message-chain integrity.
+internal/app/tui/host_resume_test.go           — session resume and usage restoration.
+internal/app/tui/host_quota_test.go            — Copilot quota formatting, refresh, and status bar.
+internal/app/tui/host_recap_test.go            — away-time recap scheduling and display.
+internal/app/tui/dock_layout_test.go           — bottom dock height budgets and layout.
+internal/app/tui/chat/message_test.go          — message and Markdown rendering.
+internal/app/tui/chat/tool_test.go             — native ToolCall, diff, shell, memory, and agent blocks.
+internal/app/tui/chat/tracker_test.go          — task tracker and plan progress display.
+internal/app/tui/chat/statusbar_test.go        — footer metrics, priority clipping, and Git bar.
+internal/app/tui/overlay/autopilot_test.go     — autopilot overlay controls.
+internal/app/tui/overlay/list_panel_test.go    — list picker navigation and filtering.
+internal/app/tui/overlay/session_picker_test.go — session picker rendering and selection.
 ```
 
 ## See Also

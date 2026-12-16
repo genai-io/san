@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Initialize runs on the bubbletea goroutine — reloadProjectFeatures reaches
+// Initialize runs on the UI goroutine — reloadProjectFeatures reaches
 // it whenever the agent changes directory, which the agent triggers itself by
 // running `cd` in a Bash call. The agent goroutine keeps running through that:
 // the Skill tool and subagent prompt assembly both call Default() mid-turn.
@@ -17,7 +17,7 @@ func TestDefaultRegistrySurvivesConcurrentReinitialize(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	go func() { // bubbletea goroutine: the agent ran `cd`
+	go func() { // UI goroutine: the agent ran `cd`
 		defer wg.Done()
 		for range 300 {
 			Initialize(Options{CWD: dir})

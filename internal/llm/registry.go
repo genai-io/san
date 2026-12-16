@@ -108,15 +108,6 @@ func GetProvider(ctx context.Context, provider ProviderID, authMethod AuthMethod
 	return entry.factory(ctx)
 }
 
-// GetMeta returns the metadata registered for a provider auth method.
-func GetMeta(provider ProviderID, authMethod AuthMethod) (Meta, bool) {
-	globalRegistry.mu.RLock()
-	defer globalRegistry.mu.RUnlock()
-
-	entry, ok := globalRegistry.entries[providerKey(provider, authMethod)]
-	return entry.meta, ok
-}
-
 // IsProvider reports whether name is a registered provider vendor. It is the
 // source of truth for telling a "vendor/model" routing ref apart from a bare
 // model id that merely contains a slash.

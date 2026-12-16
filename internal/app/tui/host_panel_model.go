@@ -183,11 +183,20 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		})
 		providers = append(providers, entry)
 	}
+	providerOrder := make(map[string]int)
+	for i, pid := range llm.ProvidersByOrder() {
+		providerOrder[string(pid)] = i
+	}
 	sort.Slice(providers, func(i, j int) bool {
 		ci := providerEntryConnected(providers[i])
 		cj := providerEntryConnected(providers[j])
 		if ci != cj {
 			return ci
+		}
+		oi, oki := providerOrder[providers[i].ID]
+		oj, okj := providerOrder[providers[j].ID]
+		if oki && okj && oi != oj {
+			return oi < oj
 		}
 		return providers[i].Name < providers[j].Name
 	})

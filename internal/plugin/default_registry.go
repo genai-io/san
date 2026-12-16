@@ -20,19 +20,3 @@ func Initialize(ctx context.Context, opts Options) error {
 func Default() *Registry {
 	return defaultRegistry
 }
-
-// SetDefaultRegistry replaces the package-level registry. Intended for
-// tests. A nil argument restores a fresh empty *Registry.
-func SetDefaultRegistry(r *Registry) {
-	if r == nil {
-		defaultRegistry = NewRegistry()
-		return
-	}
-	defaultRegistry = r
-}
-
-// ResetDefaultRegistry restores a fresh empty *Registry. Intended for
-// tests.
-func ResetDefaultRegistry() {
-	defaultRegistry = NewRegistry()
-}

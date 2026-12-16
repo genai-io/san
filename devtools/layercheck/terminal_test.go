@@ -16,7 +16,12 @@ func TestNonTerminalDependencies(t *testing.T) {
 	for line := range strings.Lines(string(out)) {
 		fields := strings.Fields(line)
 		host := fields[0]
-		forbidden := []string{app + "tui", "charm.land/bubbletea"}
+		forbidden := []string{
+			app + "tui",
+			"github.com/genai-io/tui-go",
+			"charm.land/bubbletea",
+			"charm.land/lipgloss",
+		}
 		if host == app+"acp" {
 			forbidden = append(forbidden, app+"cli")
 		}

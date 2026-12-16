@@ -9,7 +9,6 @@ for task how-tos see [`../guides/index.md`](../guides/index.md).
 | [`architecture`](architecture.md) | System overview: the five layers, runtime model, core primitives. |
 | [Engineering principles](principles.md) | Constraints that guide implementation choices. |
 | [Package layers](layered-package-architecture.md) | Why dependencies run in one direction. |
-| [Scrollback commits](native-scrollback-commit-protocol.md) | When terminal output becomes permanent. |
 | [Token limits](token-limits.md) | Model context and output budgets. |
 | [`data-flow`](data-flow.md) | The full input → agent → render path. (中文: `data-flow.zh.md`) |
 | [`rendering`](rendering.md) | How model output becomes terminal frames. (中文: `rendering.zh.md`) |

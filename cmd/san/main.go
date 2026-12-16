@@ -13,7 +13,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/cli"
 	"github.com/genai-io/san/internal/app/tui"
-	"github.com/genai-io/san/internal/app/tuilegacy"
 	"github.com/genai-io/san/internal/infra/log"
 	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/persona"
@@ -41,7 +40,6 @@ var cliOpts struct {
 
 	pluginDir string
 	persona   string // --persona: persona name to activate on startup
-	legacyTUI bool   // --legacy-tui: fall back to the legacy Bubble Tea TUI
 	tuiMode   string // --tui-mode: fullscreen|inline
 }
 
@@ -58,7 +56,6 @@ func init() {
 	rootCmd.Flags().BoolVarP(&cliOpts.cont, "continue", "c", false, "Resume the most recent session")
 	rootCmd.Flags().BoolVarP(&cliOpts.resume, "resume", "r", false, "Select and resume a previous session")
 	rootCmd.Flags().BoolVar(&cliOpts.noSession, "no-session", false, "Run an ephemeral session in memory without writing to disk")
-	rootCmd.Flags().BoolVar(&cliOpts.legacyTUI, "legacy-tui", false, "Use the legacy Bubble Tea interactive TUI")
 	rootCmd.Flags().StringVar(&cliOpts.tuiMode, "tui-mode", "fullscreen", "Screen mode for the interactive TUI (fullscreen or inline)")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
@@ -166,26 +163,11 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 			NoSession: opts.NoSession,
 		})
 	}
-	if useLegacyTUI(cliOpts.legacyTUI, os.Getenv("SAN_TUI")) {
-		return tuilegacy.Run(opts)
-	}
 	mode := tuigo.ModeFullscreen
 	if strings.EqualFold(cliOpts.tuiMode, "inline") {
 		mode = tuigo.ModeInline
 	}
 	return tui.Run(tui.Options{Run: opts, Mode: mode})
-}
-
-func useLegacyTUI(legacyFlag bool, envVal string) bool {
-	if legacyFlag {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(envVal)) {
-	case "legacy", "v1", "bubbletea":
-		return true
-	default:
-		return false
-	}
 }
 
 // readStdin returns piped stdin data, or empty string if stdin is a terminal.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -19,10 +20,12 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/plugin"
+	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/search"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -109,12 +112,53 @@ func (h *Host) openTreePanel() {
 }
 
 func (h *Host) switchSessionBranch(target uint64) {
+	h.switchSessionBranchWithSummary(target, false, "")
+}
+
+func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, focus string) {
 	if h.session == nil {
 		return
 	}
 	if h.streaming {
 		h.addNotice(chat.NoticeWarning, "Cannot switch branches while streaming.")
 		return
+	}
+	owner := h.session
+	tree := owner.Tree()
+	fromHead := owner.Head()
+	if summarize && len(tree.Abandoned(fromHead, target)) > 0 {
+		client := h.buildLLMClient()
+		if client != nil {
+			notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
+			req := runtime.SummarizeBranchRequest{
+				Ctx:        context.Background(),
+				Owner:      owner,
+				Client:     client,
+				Completion: owner.Completion(session.PurposeBranchSummary),
+				Target:     target,
+				From:       fromHead,
+				Focus:      focus,
+			}
+			go func() {
+				res, err := req.Run()
+				h.engine.Update(func() {
+					if h.session != owner {
+						return
+					}
+					if err != nil {
+						h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Branch summary failed: %v", err))
+						return
+					}
+					if h.runtime != nil && h.runtime.Active() {
+						h.runtime.SetMessages(res.Projection.Messages())
+					}
+					h.resetRecap()
+					h.rebuildTranscriptFromSession()
+					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
+				})
+			}()
+			return
+		}
 	}
 	ctx := context.Background()
 	if h.runtime != nil && h.runtime.Active() {
@@ -293,11 +337,36 @@ func (h *Host) openMemoryPanel() {
 				Enabled:     exists,
 			})
 		}
+		for _, ruleFile := range system.ListRulesFiles(filepath.Join(confdir.Dir(h.cwd), "rules")) {
+			meta := "rule"
+			body := ""
+			if info, err := os.Stat(ruleFile); err == nil {
+				meta = fmt.Sprintf("%d B", info.Size())
+			}
+			if data, err := os.ReadFile(ruleFile); err == nil {
+				body = string(data)
+			}
+			rows = append(rows, overlay.ListRow{
+				ID:          ruleFile,
+				Name:        "Rule · " + filepath.Base(ruleFile),
+				Meta:        meta,
+				Description: chat.ShortenPathForProject(ruleFile, h.cwd) + " · project rule",
+				DetailBody:  body,
+				Enabled:     true,
+			})
+		}
 		if h.settings != nil {
+			scopeLabel := "default"
+			switch {
+			case setting.AutoMemoryAt(h.cwd, setting.ScopeProject) != nil:
+				scopeLabel = "project"
+			case setting.AutoMemoryAt(h.cwd, setting.ScopeUser) != nil:
+				scopeLabel = "user"
+			}
 			rows = append(rows, overlay.ListRow{
 				ID:          "auto_memory",
 				Name:        "Auto Memory",
-				Meta:        onOffLabel(h.settings.AutoMemory()),
+				Meta:        onOffLabel(h.settings.AutoMemory()) + " · " + scopeLabel,
 				Description: "Press Space to toggle Auto Memory (configure recall/update in /reflect).",
 				Enabled:     h.settings.AutoMemory(),
 			})

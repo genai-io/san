@@ -54,18 +54,3 @@ func setDefault(reg *ServerSet) {
 	defer defaultMu.Unlock()
 	defaultServers = reg
 }
-
-// SetDefault replaces the package-level server set. Intended for
-// tests. A nil argument restores the empty pre-Initialize server set.
-func SetDefault(reg *ServerSet) {
-	if reg == nil {
-		reg = newEmptyServerSet()
-	}
-	setDefault(reg)
-}
-
-// ResetDefault restores the empty pre-Initialize server set.
-// Intended for tests.
-func ResetDefault() {
-	setDefault(newEmptyServerSet())
-}
