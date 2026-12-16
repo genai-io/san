@@ -106,18 +106,17 @@ func (h *Host) executeSubmission(text string, background bool) {
 	}
 
 	if h.provider == nil || h.currentModel == nil {
-		if !h.runUserPromptSubmitHook(text) {
-			return
+		if h.runUserPromptSubmitHook(text) {
+			h.recordInputHistory(text, background)
+			h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
+			h.openModelPicker()
 		}
-		h.recordInputHistory(text, background)
-		h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
-		h.openModelPicker()
 		return
 	}
 
-	h.dispatchTurnWithCallback(text, text, func() {
+	if h.dispatchTurnWithDisplay(text, text) {
 		h.recordInputHistory(text, background)
-	})
+	}
 }
 
 func (h *Host) enqueuePrompt(text string) {
@@ -131,26 +130,19 @@ func (h *Host) enqueuePrompt(text string) {
 	h.engine.RequestRender()
 }
 
-func (h *Host) dispatchTurnWithDisplay(text, display string) {
-	h.dispatchTurnWithCallback(text, display, nil)
-}
-
-func (h *Host) dispatchTurnWithCallback(text, display string, onAdmitted func()) {
+func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
 	content, resolvedDisplay, attachments, ok := h.resolveUserImages(text)
 	if !ok {
-		return
+		return false
 	}
 	if display == text {
 		display = resolvedDisplay
 	}
 	if !h.runUserPromptSubmitHook(content) {
-		return
-	}
-	if onAdmitted != nil {
-		onAdmitted()
+		return false
 	}
 	h.cancelAutopilot()
 	h.pauseMission()
@@ -179,7 +171,7 @@ func (h *Host) dispatchTurnWithCallback(text, display string, onAdmitted func())
 		h.layout.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
-		return
+		return true
 	}
 
 	if h.reminders != nil {
@@ -198,6 +190,7 @@ func (h *Host) dispatchTurnWithCallback(text, display string, onAdmitted func())
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
+	return true
 }
 
 func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session.Completion) {

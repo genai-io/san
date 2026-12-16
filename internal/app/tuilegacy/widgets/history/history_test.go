@@ -3,11 +3,14 @@ package history
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/genai-io/san/internal/session"
 )
 
 func TestLoadContinuesAfterLargePaste(t *testing.T) {
@@ -121,25 +124,35 @@ func TestAppendDoesNotOverwriteUnreadableHistory(t *testing.T) {
 	}
 }
 
-func TestEncodeHistoryPathAcrossPlatforms(t *testing.T) {
-	tests := []struct {
-		name string
-		goos string
-		cwd  string
-		want string
-	}{
-		{"unix path", "linux", "/Users/alice/repo", "-Users-alice-repo"},
-		{"unix trailing slash", "darwin", "/Users/alice/repo/", "-Users-alice-repo"},
-		{"windows backslash", "windows", `C:\Users\alice\repo`, "C--Users-alice-repo"},
-		{"windows trailing backslash", "windows", `C:\Users\alice\repo\`, "C--Users-alice-repo"},
-		{"windows forward slash", "windows", "C:/Users/alice/repo/", "C--Users-alice-repo"},
-		{"windows drive root", "windows", `C:\`, "C-"},
+func TestHistoryUsesCanonicalProjectDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := encodeHistoryPath(tt.cwd, tt.goos); got != tt.want {
-				t.Errorf("encodeHistoryPath(%q, %q) = %q, want %q", tt.cwd, tt.goos, got, tt.want)
-			}
-		})
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	wantPath := filepath.Join(session.ProjectDir(repo), "history")
+	if got := historyFilePath(repo); got != wantPath {
+		t.Fatalf("historyFilePath(repo) = %q, want %q", got, wantPath)
+	}
+	if got := historyFilePath(sub); got != wantPath {
+		t.Fatalf("historyFilePath(sub) = %q, want shared repo path %q", got, wantPath)
+	}
+	base := filepath.Base(filepath.Dir(wantPath))
+	if !strings.HasPrefix(base, "--") || !strings.HasSuffix(base, "--") {
+		t.Fatalf("project dir = %q, want canonical --<id>-- format", base)
+	}
+
+	Append(repo, "from-root")
+	Append(sub, "from-sub")
+	if got := Load(repo); !slices.Equal(got, []string{"from-root", "from-sub"}) {
+		t.Fatalf("shared repo history = %q, want [from-root from-sub]", got)
 	}
 }

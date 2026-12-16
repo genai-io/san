@@ -6,31 +6,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
-	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/session"
 )
 
 const maxHistoryEntries = 500
 
-func encodeHistoryPath(cwd, goos string) string {
-	path := strings.TrimRight(cwd, "/")
-	if goos == "windows" {
-		path = strings.TrimRight(path, `\/`)
-		path = strings.ReplaceAll(path, ":", "-")
-		path = strings.ReplaceAll(path, `\`, "-")
-	}
-	return strings.ReplaceAll(path, "/", "-")
-}
-
 func historyFilePath(cwd string) string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(confdir.Dir(cwd), "history")
+	dir := session.ProjectDir(cwd)
+	if dir == "" {
+		return ""
 	}
-	return filepath.Join(confdir.Dir(homeDir), "projects", encodeHistoryPath(cwd, runtime.GOOS), "history")
+	return filepath.Join(dir, "history")
 }
 
 func normalizeNewlines(s string) string {
@@ -107,10 +96,11 @@ func writeToPath(path string, entries []string) error {
 // Load reads persisted input history for cwd, returning nil when none exists or
 // the file cannot be read.
 func Load(cwd string) []string {
-	if strings.TrimSpace(cwd) == "" {
+	path := historyFilePath(cwd)
+	if path == "" {
 		return nil
 	}
-	entries, err := loadFromPath(historyFilePath(cwd))
+	entries, err := loadFromPath(path)
 	if err != nil {
 		return nil
 	}
@@ -119,10 +109,10 @@ func Load(cwd string) []string {
 
 // Save atomically replaces the persisted input history for cwd.
 func Save(cwd string, entries []string) {
-	if strings.TrimSpace(cwd) == "" {
+	path := historyFilePath(cwd)
+	if path == "" {
 		return
 	}
-	path := historyFilePath(cwd)
 	// Best-effort: losing shell history is not worth surfacing to the user.
 	_ = atomicfile.WithWriteLock(path, func() error {
 		return writeToPath(path, entries)
@@ -133,14 +123,14 @@ func Save(cwd string, entries []string) {
 // cross-process write lock so concurrent sessions in the same workspace do not
 // clobber each other's entries. Consecutive identical entries are collapsed.
 func Append(cwd, entry string) {
-	if strings.TrimSpace(cwd) == "" {
+	path := historyFilePath(cwd)
+	if path == "" {
 		return
 	}
 	entry = strings.TrimSpace(normalizeNewlines(entry))
 	if entry == "" {
 		return
 	}
-	path := historyFilePath(cwd)
 	// Best-effort: never abort user work on I/O errors, and never overwrite an
 	// unreadable existing history file with a single entry.
 	_ = atomicfile.WithWriteLock(path, func() error {

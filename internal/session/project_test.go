@@ -264,3 +264,43 @@ func TestDeriveProjectIDLengthCap(t *testing.T) {
 		t.Fatal("deriveProjectID is not deterministic for long paths")
 	}
 }
+
+func TestProjectDirMatchesOpenStore(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	if got := ProjectDir(""); got != "" {
+		t.Fatalf("ProjectDir empty = %q, want empty", got)
+	}
+
+	// Non-git directory.
+	dir := t.TempDir()
+	store, err := OpenStore(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("OpenStore(dir): %v", err)
+	}
+	defer store.Close()
+	if got := ProjectDir(dir); got != store.ProjectDir() {
+		t.Fatalf("ProjectDir(dir) = %q, want %q", got, store.ProjectDir())
+	}
+
+	// Git repo and subdirectory share the same canonical project directory.
+	repo := t.TempDir()
+	projectTestGit(t, repo, "init")
+	sub := filepath.Join(repo, "pkg", "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitStore, err := OpenStore(t.Context(), repo)
+	if err != nil {
+		t.Fatalf("OpenStore(repo): %v", err)
+	}
+	defer gitStore.Close()
+	if got := ProjectDir(repo); got != gitStore.ProjectDir() {
+		t.Fatalf("ProjectDir(repo) = %q, want %q", got, gitStore.ProjectDir())
+	}
+	if got := ProjectDir(sub); got != gitStore.ProjectDir() {
+		t.Fatalf("ProjectDir(sub) = %q, want %q", got, gitStore.ProjectDir())
+	}
+}

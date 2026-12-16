@@ -71,6 +71,29 @@ func deriveProjectID(kind, key string) string {
 	return id
 }
 
+// ProjectDir returns the canonical project storage root (~/.san/projects/--<id>--)
+// for cwd without creating directories or writing project.json. Git subdirectories
+// and linked worktrees resolve to the same main-repository folder.
+func ProjectDir(cwd string) string {
+	if strings.TrimSpace(cwd) == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return ""
+	}
+	root := confdir.MainRepoRoot(abs)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return confdir.Dir(root)
+	}
+	kind, key := "directory", root
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		kind, key = "git", filepath.Join(root, ".git")
+	}
+	return filepath.Join(confdir.Dir(home), "projects", deriveProjectID(kind, key))
+}
+
 func resolveProject(ctx context.Context, home, cwd string) (projectIdentity, error) {
 	var p projectIdentity
 	if err := ctx.Err(); err != nil {
