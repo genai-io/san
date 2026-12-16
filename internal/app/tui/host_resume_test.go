@@ -33,7 +33,6 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 
 	ctx := context.Background()
 
-	// Create a closed unnamed session.
 	sUnnamed, err := h.sessions.Create(ctx, session.CreateOptions{ID: "sess-unnamed", InitialCWD: cwd})
 	if err != nil {
 		t.Fatalf("Create unnamed: %v", err)
@@ -47,7 +46,6 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		t.Fatalf("Close unnamed: %v", err)
 	}
 
-	// Publish and name the currently active session.
 	activeID := h.session.ID()
 	if err := h.session.Append(ctx, session.Event{
 		Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u2", Role: ai.RoleUser, Content: ai.TextContent("refactor auth")}}},
@@ -58,7 +56,6 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		t.Fatalf("SetAttrs active: %v", err)
 	}
 
-	// 1. `/resume named` opens SessionPicker filtered to named sessions only.
 	if !h.handleSlashCommand("/resume named") {
 		t.Fatalf("/resume named not handled")
 	}
@@ -75,8 +72,6 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		t.Fatalf("expected /resume named to hide unnamed sessions:\n%s", plain)
 	}
 
-	// 2. Pressing Ctrl+D twice permanently purges the currently open session
-	// (no ErrBusy, no trash copy) and switches h.session to a fresh draft.
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 
@@ -93,7 +88,6 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		}
 	}
 
-	// 3. Switch to All view with Tab and permanently delete the remaining unnamed session.
 	picker.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
@@ -139,7 +133,6 @@ func TestHostResumeDeleteCurrentSessionHonoursBusyAndPinnedGuards(t *testing.T) 
 		t.Fatalf("expected *overlay.SessionPicker, got %T", h.activeOverlayComp)
 	}
 
-	// 1. Compacting blocks deleting the active session without resetting it.
 	h.compacting = true
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
@@ -148,7 +141,20 @@ func TestHostResumeDeleteCurrentSessionHonoursBusyAndPinnedGuards(t *testing.T) 
 	}
 	h.compacting = false
 
-	// 2. Pinned active session refuses deletion without calling resetConversation.
+	h.autopilotDeciding = true
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if h.session == nil || h.session.ID() != activeID {
+		t.Fatalf("autopilot-deciding active session was reset on delete attempt")
+	}
+	h.autopilotDeciding = false
+
+	h.updateSlashSuggestions("/resume n")
+	sel, ok := h.layout.Suggestions.Selected()
+	if !ok || sel.Name != "/resume named" {
+		t.Fatalf("expected /resume named slash suggestion, got (%+v, %v)", sel, ok)
+	}
+
 	if err := h.session.SetAttrs(ctx, session.AttrsPatch{Pinned: session.SetField(true)}); err != nil {
 		t.Fatalf("SetAttrs pinned: %v", err)
 	}

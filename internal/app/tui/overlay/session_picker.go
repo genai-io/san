@@ -192,11 +192,21 @@ func (p *SessionPicker) applyFilter() {
 	}
 }
 
+func (p *SessionPicker) clearConfirm() bool {
+	if p.confirmDelID == "" {
+		return false
+	}
+	p.confirmDelID = ""
+	p.status = ""
+	p.statusErr = false
+	return true
+}
+
 func (p *SessionPicker) move(delta int) {
 	if len(p.filtered) == 0 {
 		return
 	}
-	p.confirmDelID = ""
+	p.clearConfirm()
 	p.cursor = (p.cursor + delta + len(p.filtered)) % len(p.filtered)
 	p.ensureSelectedPreview()
 	p.Invalidate()
@@ -263,9 +273,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 	switch e.String() {
 	case "esc":
 		if p.confirmDelID != "" {
-			p.confirmDelID = ""
-			p.status = ""
-			p.statusErr = false
+			p.clearConfirm()
 			p.Invalidate()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
@@ -299,7 +307,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 
 	case "enter":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnResume != nil {
-			p.confirmDelID = ""
+			p.clearConfirm()
 			p.opts.OnResume(p.filtered[p.cursor])
 		}
 		return tui.KeyResult{Handled: true, Render: true}
@@ -347,7 +355,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 
 	case "ctrl+f":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnFork != nil {
-			p.confirmDelID = ""
+			p.clearConfirm()
 			p.opts.OnFork(p.filtered[p.cursor])
 		}
 		return tui.KeyResult{Handled: true, Render: true}
@@ -370,19 +378,21 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "backspace":
-		p.confirmDelID = ""
+		cleared := p.clearConfirm()
 		if len(p.query) > 0 {
 			runes := []rune(p.query)
 			p.query = string(runes[:len(runes)-1])
 			p.applyFilter()
 			p.ensureSelectedPreview()
 			p.Invalidate()
+		} else if cleared {
+			p.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	}
 
 	if e.Code == term.KeyRune && e.Mod == 0 {
-		p.confirmDelID = ""
+		p.clearConfirm()
 		p.query += string(e.Rune)
 		p.applyFilter()
 		p.ensureSelectedPreview()
@@ -416,7 +426,7 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					p.opts.OnResume(p.filtered[idx])
 				} else {
 					p.cursor = idx
-					p.confirmDelID = ""
+					p.clearConfirm()
 					p.ensureSelectedPreview()
 					p.Invalidate()
 				}

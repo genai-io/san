@@ -138,7 +138,6 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 		t.Fatalf("memory fork did not tombstone background todo: %+v", forkState.Todos)
 	}
 
-	// Delete(Permanent) removes live and trashed sessions in memory and honours busy/pinned guards.
 	if err := store.Delete(ctx, "m1-fork", DeleteOptions{Permanent: true}); !errors.Is(err, sdksession.ErrBusy) {
 		t.Fatalf("Delete(Permanent) open memory session = %v, want ErrBusy", err)
 	}
@@ -167,5 +166,18 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 	}
 	if page, err := store.List(ctx, ListQuery{Visibility: VisibleAll}); err != nil || len(page.Items) != 0 {
 		t.Fatalf("List after Delete(Permanent) = %+v, %v", page, err)
+	}
+
+	if _, err := store.Clean(ctx, CleanOptions{IDs: []string{"../bad"}}); err == nil {
+		t.Fatalf("Clean on memory store accepted invalid ID")
+	}
+	if _, err := store.Clean(ctx, CleanOptions{Limit: -1}); err == nil {
+		t.Fatalf("Clean on memory store accepted negative limit")
+	}
+	if _, err := store.Clean(ctx, CleanOptions{InactiveAfter: -1}); err == nil {
+		t.Fatalf("Clean on memory store accepted negative retention age")
+	}
+	if res, err := store.Clean(ctx, CleanOptions{}); err != nil || len(res.Trashed) != 0 || len(res.Purged) != 0 {
+		t.Fatalf("Clean on memory store = %+v, %v", res, err)
 	}
 }

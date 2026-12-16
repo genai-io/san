@@ -175,16 +175,14 @@ func TestPurgeHonoursDeadlineDryRunAndUnknownAge(t *testing.T) {
 	}
 }
 
-func TestPurgeRemovesLiveAndTrashedSessions(t *testing.T) {
+func TestDeletePermanentRemovesLiveAndTrashedSessions(t *testing.T) {
 	ctx := context.Background()
 	lib, store := lifecycleFixture(t)
 
-	// Populate overview cache so we can verify Purge removes it too.
 	if _, err := store.overview(ctx, "session"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Open session refuses Purge with ErrBusy.
 	open, err := store.openSession(ctx, "session")
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +192,6 @@ func TestPurgeRemovesLiveAndTrashedSessions(t *testing.T) {
 	}
 	_ = open.Close()
 
-	// Pinned session refuses permanent Delete with ErrPinned.
 	if err := store.SetAttrs(ctx, "session", AttrsPatch{Pinned: SetField(true)}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +202,6 @@ func TestPurgeRemovesLiveAndTrashedSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Live session is permanently deleted without entering trash.
 	if err := store.Delete(ctx, "session", DeleteOptions{Permanent: true}); err != nil {
 		t.Fatalf("Delete(Permanent) live session: %v", err)
 	}
@@ -222,7 +218,6 @@ func TestPurgeRemovesLiveAndTrashedSessions(t *testing.T) {
 		t.Fatalf("Delete(Permanent) missing session = %v, want ErrNotExist", err)
 	}
 
-	// Trashed session can also be permanently deleted immediately without waiting for trashRetention.
 	create := testEvent(1, "", SessionCreatePayload{ProjectID: store.projectID, Workspace: store.workspace, InitialCWD: store.cwd, AgentID: "main"})
 	s2, err := store.createSession(ctx, "create", "trashed-one", create)
 	if err != nil {

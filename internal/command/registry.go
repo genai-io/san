@@ -38,7 +38,7 @@ func builtinCommands() []Info {
 		{Name: "clear", Description: "Clear chat history", Group: "Session"},
 		{Name: "tree", Description: "Browse and switch branches in this session (/tree label <name>)", Group: "Session"},
 		{Name: "fork", Description: "Fork current conversation into a new session", Group: "Session"},
-		{Name: "resume", Description: "Resume a previous session (opens session selector)", Group: "Session"},
+		{Name: "resume", Description: "Resume a previous session (/resume named for named sessions only)", Group: "Session"},
 		{Name: "history", Description: "Browse session history and expand tool results", Group: "Session"},
 		{Name: "tasks", Description: "Inspect background tasks, review approvals and stop a task", Group: "Agents & automation"},
 		{Name: "help", Description: "Show available commands", Group: "Settings"},

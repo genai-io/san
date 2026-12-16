@@ -169,7 +169,6 @@ func TestSessionPickerNamedFilterToggle(t *testing.T) {
 		t.Fatalf("named-only view should hide unnamed sessions:\n%s", namedPlain)
 	}
 
-	// Tab switches back to All view showing unnamed sessions too.
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	allPlain := ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
 	for _, want := range []string{"~/work/san · 2 sessions", "quick throwaway prompt", "Tab named"} {
@@ -198,7 +197,6 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 	p.now = func() time.Time { return base }
 	p.SetFocused(true)
 
-	// Move to n1 (index 2 in All), then toggle to Named: selection stays on n1 (index 0).
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
@@ -207,7 +205,6 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 		t.Fatalf("Tab from All->Named drifted selection: got %q, want n1", resumed)
 	}
 
-	// Move to n2 (index 1 in Named), toggle back to All: selection stays on n2 (index 3).
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	resumed = ""
@@ -216,7 +213,6 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 		t.Fatalf("Tab from Named->All drifted selection: got %q, want n2", resumed)
 	}
 
-	// Move to u2 (unnamed, index 1 in All), toggle to Named: resets cleanly to index 0 (n1).
 	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
@@ -226,8 +222,6 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 		t.Fatalf("Tab from unnamed item should reset to first named item, got %q", resumed)
 	}
 
-	// Narrow split (innerW == 88 -> leftW == 38) wraps the empty named-only hint
-	// rather than truncating "for all, or use /name.".
 	emptyNamed := NewSessionPicker([]SessionItem{items[0]}, SessionPickerOptions{
 		Workspace: "~/work/san",
 		NamedOnly: true,
@@ -238,5 +232,60 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 	plain := ansi.Strip(strings.Join(emptyNamed.Render(narrowSplitCtx, 94).Rows, "\n"))
 	if !strings.Contains(plain, "Press Tab") || !strings.Contains(plain, "/name.") {
 		t.Fatalf("narrow split empty named hint was truncated:\n%s", plain)
+	}
+}
+
+func TestSessionPickerDeleteConfirmBannerClearsOnNavigationTypingAndClick(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	items := []SessionItem{
+		{ID: "s1", Title: "first-session", Named: true, Messages: 4, LastActive: base.Add(-1 * time.Hour)},
+		{ID: "s2", Title: "second-session", Named: false, Messages: 2, LastActive: base.Add(-2 * time.Hour)},
+	}
+	p := NewSessionPicker(items, SessionPickerOptions{
+		Workspace: "~/work/san",
+		OnDelete:  func(SessionItem) { t.Fatal("delete should not fire when confirmation was cleared") },
+	})
+	p.now = func() time.Time { return base }
+	p.SetFocused(true)
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 36}}
+	renderPlain := func() string {
+		return ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+	}
+
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if !strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("expected permanent delete prompt after first Ctrl+D")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("moving cursor left stale permanent delete prompt:\n%s", renderPlain())
+	}
+
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if !strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("expected permanent delete prompt before typing")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
+	if strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("typing query left stale permanent delete prompt:\n%s", renderPlain())
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if !strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("expected permanent delete prompt before backspace")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("backspace left stale permanent delete prompt:\n%s", renderPlain())
+	}
+
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if !strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("expected permanent delete prompt before mouse click")
+	}
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 6, Y: CardBodyStartY(false, true)})
+	if strings.Contains(renderPlain(), "permanently?") {
+		t.Fatalf("clicking another row left stale permanent delete prompt:\n%s", renderPlain())
 	}
 }

@@ -1196,7 +1196,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 			ctx := context.Background()
 			resetCurrent := false
 			if h.session != nil && h.session.ID() == item.ID {
-				if h.streaming || h.compacting || h.flowMainCapturing() {
+				if h.streaming || h.compacting || h.autopilotDeciding || h.flowMainCapturing() {
 					picker.SetStatus("Cannot delete the active session while busy", true)
 					return
 				}

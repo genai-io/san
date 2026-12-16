@@ -81,6 +81,15 @@ func (h *Host) updateSlashSuggestions(text string) {
 				matches = append(matches, sub)
 			}
 		}
+	} else if strings.HasPrefix(prefix, "resume ") {
+		arg := strings.TrimSpace(strings.TrimPrefix(prefix, "resume "))
+		if strings.HasPrefix("named", arg) && !seen["/resume named"] {
+			seen["/resume named"] = true
+			matches = append(matches, chat.CommandSuggestion{
+				Name:        "/resume named",
+				Description: "Browse custom-named sessions only",
+			})
+		}
 	}
 	h.layout.Suggestions.SetItems(matches)
 }

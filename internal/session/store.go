@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -348,13 +349,19 @@ func (s *Store) Clean(ctx context.Context, opts CleanOptions) (CleanResult, erro
 	if err := s.check(ctx); err != nil {
 		return CleanResult{}, err
 	}
-	if s.isMemory() {
-		return CleanResult{}, nil
-	}
 	for _, id := range opts.IDs {
 		if err := ValidateStorageID(id); err != nil {
 			return CleanResult{}, err
 		}
+	}
+	if opts.Limit < 0 || opts.Limit > maxCleanLimit {
+		return CleanResult{}, fmt.Errorf("clean limit must be between 1 and %d", maxCleanLimit)
+	}
+	if opts.InactiveAfter < 0 {
+		return CleanResult{}, errors.New("negative retention age")
+	}
+	if s.isMemory() {
+		return CleanResult{}, nil
 	}
 	return s.clean(ctx, opts)
 }

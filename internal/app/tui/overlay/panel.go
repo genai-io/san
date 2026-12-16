@@ -181,7 +181,7 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 		badgeW := ansi.Width(badge)
 		badgeReserve := 0
 		if badgeW > 0 && innerW >= badgeW+8 {
-			badgeReserve = badgeW + 2 // 1-col gap before badge + 1-col right pad
+			badgeReserve = badgeW + 2
 		} else {
 			badge = ""
 			badgeW = 0
