@@ -13,7 +13,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
@@ -1258,7 +1257,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
-			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || oldchat.IsAgentEnvelope(msg.Content) {
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || chat.IsAgentEnvelope(msg.Content) {
 				continue
 			}
 			raw := msg.DisplayContent

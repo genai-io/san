@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -62,7 +61,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	// launch and completion ("● <desc> · Completed") pair cleanly without
 	// splashing bright accent color across the command card.
 	if t.status == ToolDone && details.TaskID != "" {
-		if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
+		if hex := BackgroundIdentityHex(th, details.TaskID); hex != "" {
 			dotClr = theme.Hex(hex)
 		}
 	}

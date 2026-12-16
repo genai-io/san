@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 )
 
 // NoticeKind classifies a non-turn transcript notice.
@@ -110,18 +110,62 @@ func (r *RichNotice) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-// NewAgentNotice renders a group/agent notice using oldchat.RenderAgentNotice.
+// SideNotice formats the persisted notice text recording one /btw exchange.
+func SideNotice(question, answer string) string {
+	return "/btw " + question + "\n\n" + answer
+}
+
+// RenderAutopilotNote formats San's shared autopilot annotation without row
+// indentation or a trailing newline.
+func RenderAutopilotNote(th *theme.Theme, note string, warning bool) string {
+	if th == nil {
+		th = DarkTheme()
+	}
+	clr := th.Success
+	if warning {
+		clr = th.Warning
+	}
+	return th.Fg(clr, "↳  autopilot") + th.Fg(th.Dim, " · "+note)
+}
+
+// NewAutopilotNotice renders an autopilot annotation as a theme-reactive transcript card.
+func NewAutopilotNotice(note string, warning bool) *RichNotice {
+	return &RichNotice{
+		render: func(ctx tui.RenderContext, cols int) []string {
+			th := ctx.ThemeOrDefault()
+			return []string{"  " + RenderAutopilotNote(th, note, warning), ""}
+		},
+	}
+}
+
+func renderAgentNoticeLine(th *theme.Theme, content string, width int, colors map[string]int) string {
+	if rest, ok := strings.CutPrefix(content, "From @"); ok {
+		name, subject, _ := strings.Cut(rest, ": ")
+		name, note, found := strings.Cut(name, " · ")
+		if !found {
+			if i := strings.LastIndex(subject, " · "); i >= 0 {
+				subject, note = subject[:i], subject[i+len(" · "):]
+			}
+		}
+		if name != "" && !strings.Contains(name, " ") {
+			return renderMemberLine(th, "●", "From", name, subject, width, colors, note)
+		}
+	}
+	content = strings.Join(strings.Fields(content), " ")
+	line := th.Fg(th.Dim, "●") + th.Fg(th.Text, " "+content)
+	return TruncateText(line, max(1, width))
+}
+
+// NewAgentNotice renders a group or unstructured agent notice natively on tui-go.
 func NewAgentNotice(content string, memberColors map[string]int) *RichNotice {
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
 			th := ctx.ThemeOrDefault()
-			syncWidgetsTheme(th)
-			rendered := strings.TrimRight(oldchat.RenderAgentNotice(content, max(1, cols-1), memberColors), "\n")
-			if rendered == "" {
+			line := renderAgentNoticeLine(th, content, max(1, cols-1), memberColors)
+			if line == "" {
 				return []string{}
 			}
-			rows := strings.Split(rendered, "\n")
-			return append(rows, "")
+			return []string{line, ""}
 		},
 	}
 }

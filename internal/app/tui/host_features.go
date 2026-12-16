@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
@@ -80,8 +79,7 @@ func (h *Host) handleContextCommand(args string) {
 		h.handleContextLimit(rest)
 		return
 	}
-	rendered := oldchat.RenderContextUsage(h.contextUsage())
-	h.addNotice(chat.NoticeInfo, rendered)
+	h.appendDocumentNode(chat.NewContextUsageView(h.contextUsage()))
 }
 
 func (h *Host) handleContextLimit(args string) {
@@ -276,7 +274,7 @@ func (h *Host) handleBtwCommand(args string) {
 				_ = rec.Close()
 				return
 			}
-			_ = aside.FinishChange(context.Background(), rec, oldchat.SideNotice(question, answer), nil)
+			_ = aside.FinishChange(context.Background(), rec, chat.SideNotice(question, answer), nil)
 			note.SetAnswer(answer, isErr)
 			h.engine.RequestRender()
 		})

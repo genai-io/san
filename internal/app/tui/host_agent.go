@@ -15,7 +15,6 @@ import (
 	"github.com/genai-io/san/internal/app/ask"
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/group"
@@ -602,7 +601,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 	}
 	h.refreshTracker()
 
-	if oldchat.IsAgentEnvelope(msg.Content) {
+	if chat.IsAgentEnvelope(msg.Content) {
 		env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
@@ -827,13 +826,13 @@ func (h *Host) sessionMaxOutput() int {
 	return llm.OutputCap(maxOut)
 }
 
-func (h *Host) contextUsage() oldchat.ContextUsage {
+func (h *Host) contextUsage() chat.ContextUsage {
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	var threshold int
 	if h.settings != nil {
 		threshold = h.settings.Compaction().Threshold(window, budget)
 	}
-	usage := oldchat.ContextUsage{
+	usage := chat.ContextUsage{
 		ModelName:           h.modelDisplayName(),
 		ContextWindow:       window,
 		ContextBudget:       budget,
@@ -885,7 +884,7 @@ func (h *Host) contextUsage() oldchat.ContextUsage {
 	return usage
 }
 
-func addHostContextUsage(usage *oldchat.ContextUsage, text string) {
+func addHostContextUsage(usage *chat.ContextUsage, text string) {
 	conversation := ai.EstimateTokens(text)
 	for _, block := range reminder.Blocks(text) {
 		size := ai.EstimateTokens(block.Text)
@@ -956,7 +955,7 @@ func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 		return
 	}
 	if h.agentIdentities == nil {
-		h.agentIdentities = make(map[string]oldchat.AgentDisplay)
+		h.agentIdentities = make(map[string]chat.AgentDisplay)
 	}
 	if _, exists := h.agentIdentities[callID]; exists {
 		return
@@ -978,7 +977,7 @@ func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 		name = strings.Join(strings.Fields(args.Description), " ")
 	}
 	const paletteLen = 6
-	h.agentIdentities[callID] = oldchat.AgentDisplay{
+	h.agentIdentities[callID] = chat.AgentDisplay{
 		ID:       callID,
 		Name:     name,
 		ColorKey: h.nextAgentColor,
@@ -992,12 +991,12 @@ func (h *Host) bindAgentResultIdentity(callID string, details any) {
 		return
 	}
 	if h.agentIdentities == nil {
-		h.agentIdentities = make(map[string]oldchat.AgentDisplay)
+		h.agentIdentities = make(map[string]chat.AgentDisplay)
 	}
 	d, has := h.agentIdentities[callID]
 	if !has {
 		const paletteLen = 6
-		d = oldchat.AgentDisplay{ID: callID, ColorKey: h.nextAgentColor}
+		d = chat.AgentDisplay{ID: callID, ColorKey: h.nextAgentColor}
 		h.nextAgentColor = (h.nextAgentColor + 1) % paletteLen
 	}
 	if id := strings.TrimSpace(ad.Identity.ID); id != "" {

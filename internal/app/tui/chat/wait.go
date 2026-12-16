@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -317,7 +316,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 		if showHistory && hintBudget > 0 {
-			if h := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget); h != "" {
+			if h := RenderTaskHistoryHint(th, w.historyHint, hintBudget); h != "" {
 				rightParts = append(rightParts, h)
 			}
 		}

@@ -16,7 +16,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
@@ -124,7 +123,7 @@ type Host struct {
 	allTools                  []*chat.ToolCall
 	allEnvelopes              []*chat.AgentEnvelope
 	allAssistants             []*chat.AssistantMessage
-	agentIdentities           map[string]oldchat.AgentDisplay
+	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
 	taskCompletionsShown      map[string]bool
 	awaitingTaskApprovals     map[string]bool
@@ -387,7 +386,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		autoPilot:             autoPilot,
 		isGit:                 setting.IsGitRepo(cwd),
 		activeTools:           make(map[string]*chat.ToolCall),
-		agentIdentities:       make(map[string]oldchat.AgentDisplay),
+		agentIdentities:       make(map[string]chat.AgentDisplay),
 		taskCompletionsShown:  make(map[string]bool),
 		awaitingTaskApprovals: make(map[string]bool),
 		pendingImages:         make(map[int]core.Attachment),
@@ -919,9 +918,8 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 	}
 }
 
-func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
-	n := chat.NewNotice(kind, text)
-	h.layout.Document.Append(n)
+func (h *Host) appendDocumentNode(c tui.Component) {
+	h.layout.Document.Append(c)
 	if h.layout.Transcript.FollowingEnd() {
 		h.layout.Transcript.ScrollToEnd()
 	} else {
@@ -930,6 +928,11 @@ func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
+}
+
+func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
+	n := chat.NewNotice(kind, text)
+	h.appendDocumentNode(n)
 	return n
 }
 
@@ -1168,7 +1171,7 @@ func (h *Host) refreshTracker() bool {
 	}
 	had := h.layout.Tracker.Visible()
 	hadHistory := h.layout.Tracker.ComposerHistory()
-	h.layout.Tracker.SetParams(oldchat.TrackerListParams{
+	h.layout.Tracker.SetParams(chat.TrackerListParams{
 		Items:            items,
 		StreamActive:     h.streaming,
 		CompletionShown:  h.taskCompletionShown,

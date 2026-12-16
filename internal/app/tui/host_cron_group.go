@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
@@ -401,7 +400,7 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 	if len(msgs) > 1 {
 		content = fmt.Sprintf("<group-messages count=\"%d\">\n%s\n</group-messages>", len(msgs), content)
 	}
-	if oldchat.IsAgentEnvelope(content) {
+	if chat.IsAgentEnvelope(content) {
 		env := chat.NewAgentEnvelope(content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)

@@ -47,7 +47,7 @@ type ToolCall struct {
 
 	progress        *oldchat.ToolProgress
 	activity        []string
-	agentIdentities map[string]oldchat.AgentDisplay
+	agentIdentities map[string]AgentDisplay
 	agentColors     map[string]string
 	memberColors    map[string]int
 	autoMemoryStore system.MemoryStore
@@ -176,7 +176,7 @@ func (t *ToolCall) AppendActivity(msg string) {
 
 // SetAgentContext attaches the session's agent display identities and configured
 // agent color palette so subagent headings and results match Bubble Tea styling.
-func (t *ToolCall) SetAgentContext(identities map[string]oldchat.AgentDisplay, colors map[string]string) {
+func (t *ToolCall) SetAgentContext(identities map[string]AgentDisplay, colors map[string]string) {
 	t.agentIdentities = maps.Clone(identities)
 	t.agentColors = maps.Clone(colors)
 	t.Changed()
@@ -262,6 +262,10 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 		if tool.IsShellTool(t.call.Name) {
 			lines = t.renderShellCard(th, cols)
 		} else {
+			oldIDs := make(map[string]oldchat.AgentDisplay, len(t.agentIdentities))
+			for k, v := range t.agentIdentities {
+				oldIDs[k] = oldchat.AgentDisplay{ID: v.ID, Name: v.Name, ColorKey: v.ColorKey}
+			}
 			params := oldchat.ToolCallsParams{
 				ToolCalls:         []core.ToolCall{t.call},
 				ToolCallsExpanded: t.expanded,
@@ -272,7 +276,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 				CompactAgentLabel: false,
 				BashPreviewLines:  t.bashPreviewLines,
 				AgentPreviewLines: t.agentPreviewLines,
-				AgentIdentities:   t.agentIdentities,
+				AgentIdentities:   oldIDs,
 				AgentColors:       t.agentColors,
 				MemberColors:      t.memberColors,
 				AutoMemoryStore:   t.autoMemoryStore,
