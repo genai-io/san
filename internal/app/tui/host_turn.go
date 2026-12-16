@@ -11,6 +11,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
+	inputhistory "github.com/genai-io/san/internal/app/tuilegacy/widgets/history"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/persona"
@@ -25,7 +26,32 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// Submit handles user prompt submission or slash command execution on the UI goroutine.
+func (h *Host) loadInputHistory(cwd string) {
+	if h.layout == nil || h.layout.Composer == nil {
+		return
+	}
+	h.layout.Composer.SetHistory(inputhistory.Load(cwd))
+}
+
+func (h *Host) recordInputHistory(text string, background bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if h.layout != nil && h.layout.Composer != nil {
+		if background {
+			h.layout.Composer.AppendHistory(text)
+		} else {
+			h.layout.Composer.RecordHistory(text)
+		}
+	}
+	if !h.runOpts.NoSession {
+		inputhistory.Append(h.cwd, text)
+	}
+}
+
+// Submit handles direct user prompt submission or slash command execution on
+// the UI goroutine.
 func (h *Host) Submit(raw string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -34,7 +60,6 @@ func (h *Host) Submit(raw string) {
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
 	h.clearPromptSuggestion()
 	h.layout.Suggestions.Clear()
-	h.layout.Composer.AddHistory(text)
 	h.layout.Composer.SetText("")
 
 	if isExitRequest(text) {
@@ -47,6 +72,7 @@ func (h *Host) Submit(raw string) {
 	// commands and prompts queue until the turn finishes (matching tuilegacy).
 	if h.streaming || h.flowMainCapturing() {
 		if input.IsSideCommand(text) || input.IsFlowStopCommand(text) {
+			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
 			return
 		}
@@ -54,19 +80,43 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
+	h.executeSubmission(text, false)
+}
+
+// submitQueued executes a previously queued prompt when released in the
+// background, preserving any draft or history recall active in the composer.
+func (h *Host) submitQueued(raw string) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return
+	}
+	if isExitRequest(text) {
+		h.engine.Stop()
+		return
+	}
+	h.executeSubmission(text, true)
+}
+
+func (h *Host) executeSubmission(text string, background bool) {
 	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
+			h.recordInputHistory(text, background)
 			return
 		}
 	}
 
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
-		h.openModelPicker()
+		if h.runUserPromptSubmitHook(text) {
+			h.recordInputHistory(text, background)
+			h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
+			h.openModelPicker()
+		}
 		return
 	}
 
-	h.dispatchTurn(text)
+	if h.dispatchTurnWithDisplay(text, text) {
+		h.recordInputHistory(text, background)
+	}
 }
 
 func (h *Host) enqueuePrompt(text string) {
@@ -80,23 +130,19 @@ func (h *Host) enqueuePrompt(text string) {
 	h.engine.RequestRender()
 }
 
-func (h *Host) dispatchTurn(text string) {
-	h.dispatchTurnWithDisplay(text, text)
-}
-
-func (h *Host) dispatchTurnWithDisplay(text, display string) {
+func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
 	content, resolvedDisplay, attachments, ok := h.resolveUserImages(text)
 	if !ok {
-		return
+		return false
 	}
 	if display == text {
 		display = resolvedDisplay
 	}
 	if !h.runUserPromptSubmitHook(content) {
-		return
+		return false
 	}
 	h.cancelAutopilot()
 	h.pauseMission()
@@ -125,7 +171,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 		h.layout.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
-		return
+		return true
 	}
 
 	if h.reminders != nil {
@@ -144,6 +190,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
+	return true
 }
 
 func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session.Completion) {
@@ -730,7 +777,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 			h.queuedImages = h.queuedImages[1:]
 		}
 		h.layout.Queue.SetItems(h.pendingQueue)
-		h.Submit(next)
+		h.submitQueued(next)
 		return
 	}
 	if stopErr == nil && h.drainCronQueue() {

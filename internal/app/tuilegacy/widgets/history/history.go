@@ -2,27 +2,35 @@ package history
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
-	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/session"
 )
 
 const maxHistoryEntries = 500
 
 func historyFilePath(cwd string) string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(confdir.Dir(cwd), "history")
+	dir := session.ProjectDir(cwd)
+	if dir == "" {
+		return ""
 	}
-	encoded := strings.ReplaceAll(strings.TrimSuffix(cwd, "/"), "/", "-")
-	return filepath.Join(confdir.Dir(homeDir), "projects", encoded, "history")
+	return filepath.Join(dir, "history")
+}
+
+func normalizeNewlines(s string) string {
+	if !strings.ContainsRune(s, '\r') {
+		return s
+	}
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 }
 
 func escapeEntry(entry string) string {
+	entry = normalizeNewlines(entry)
 	entry = strings.ReplaceAll(entry, "\\", "\\\\")
 	return strings.ReplaceAll(entry, "\n", "\\n")
 }
@@ -40,14 +48,17 @@ func truncate(entries []string) []string {
 	return entries
 }
 
-func Load(cwd string) []string {
-	f, err := os.Open(historyFilePath(cwd))
+func loadFromPath(path string) ([]string, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	defer f.Close()
 
-	var history []string
+	var entries []string
 	r := bufio.NewReaderSize(f, 256*1024)
 	var oversized bool
 	for {
@@ -57,12 +68,12 @@ func Load(cwd string) []string {
 			continue
 		}
 		if err != nil && err != io.EOF {
-			break
+			return nil, err
 		}
 		if !oversized {
 			text := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
 			if text != "" {
-				history = append(history, unescapeEntry(text))
+				entries = append(entries, unescapeEntry(text))
 			}
 		}
 		if err == io.EOF {
@@ -70,15 +81,67 @@ func Load(cwd string) []string {
 		}
 		oversized = false
 	}
-	return truncate(history)
+	return truncate(entries), nil
 }
 
-func Save(cwd string, history []string) {
+func writeToPath(path string, entries []string) error {
 	var b strings.Builder
-	for _, entry := range truncate(history) {
+	for _, entry := range truncate(entries) {
 		b.WriteString(escapeEntry(entry))
 		b.WriteByte('\n')
 	}
+	return atomicfile.Write(path, []byte(b.String()), 0o644)
+}
+
+// Load reads persisted input history for cwd, returning nil when none exists or
+// the file cannot be read.
+func Load(cwd string) []string {
+	path := historyFilePath(cwd)
+	if path == "" {
+		return nil
+	}
+	entries, err := loadFromPath(path)
+	if err != nil {
+		return nil
+	}
+	return entries
+}
+
+// Save atomically replaces the persisted input history for cwd.
+func Save(cwd string, entries []string) {
+	path := historyFilePath(cwd)
+	if path == "" {
+		return
+	}
 	// Best-effort: losing shell history is not worth surfacing to the user.
-	_ = atomicfile.Write(historyFilePath(cwd), []byte(b.String()), 0o644)
+	_ = atomicfile.WithWriteLock(path, func() error {
+		return writeToPath(path, entries)
+	})
+}
+
+// Append adds one submitted entry to cwd's persisted history under a
+// cross-process write lock so concurrent sessions in the same workspace do not
+// clobber each other's entries. Consecutive identical entries are collapsed.
+func Append(cwd, entry string) {
+	path := historyFilePath(cwd)
+	if path == "" {
+		return
+	}
+	entry = strings.TrimSpace(normalizeNewlines(entry))
+	if entry == "" {
+		return
+	}
+	// Best-effort: never abort user work on I/O errors, and never overwrite an
+	// unreadable existing history file with a single entry.
+	_ = atomicfile.WithWriteLock(path, func() error {
+		entries, err := loadFromPath(path)
+		if err != nil {
+			return err
+		}
+		if len(entries) > 0 && entries[len(entries)-1] == entry {
+			return nil
+		}
+		entries = append(entries, entry)
+		return writeToPath(path, entries)
+	})
 }

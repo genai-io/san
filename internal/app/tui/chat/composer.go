@@ -31,6 +31,7 @@ type ComposerOptions struct {
 type Composer struct {
 	editor            *widget.Editor
 	suggestions       *Suggestions
+	history           inputHistory
 	onInterrupt       func()
 	onCycleMode       func()
 	onPopQueuedPrompt func() (string, bool)
@@ -53,6 +54,7 @@ func NewComposer(opts ComposerOptions) *Composer {
 	return &Composer{
 		editor:            ed,
 		suggestions:       opts.Suggestions,
+		history:           newInputHistory(),
 		onInterrupt:       opts.OnInterrupt,
 		onCycleMode:       opts.OnCycleMode,
 		onPopQueuedPrompt: opts.OnPopQueuedPrompt,
@@ -64,12 +66,58 @@ func NewComposer(opts ComposerOptions) *Composer {
 
 func (c *Composer) Editor() *widget.Editor { return c.editor }
 func (c *Composer) Text() string           { return c.editor.Text() }
-func (c *Composer) SetText(s string)       { c.editor.SetText(s) }
+func (c *Composer) SetText(s string) {
+	c.history.ResetNavigation()
+	c.editor.SetText(s)
+}
 func (c *Composer) InsertText(s string)    { c.editor.HandlePaste(term.PasteEvent{Text: s}) }
-func (c *Composer) AddHistory(s string)    { c.editor.AddHistory(s) }
-func (c *Composer) Focused() bool          { return c.editor.Focused() }
-func (c *Composer) SetFocused(f bool)      { c.editor.SetFocused(f) }
-func (c *Composer) Invalidate()            { c.editor.Invalidate() }
+func (c *Composer) RecordHistory(s string) { c.history.Record(s) }
+func (c *Composer) AppendHistory(s string) { c.history.Append(s) }
+func (c *Composer) History() []string      { return c.history.Items() }
+
+// SetHistory replaces the composer's input history (on startup or workspace
+// change). If an untouched recalled entry from the prior workspace is active,
+// the stashed draft is restored.
+func (c *Composer) SetHistory(entries []string) {
+	if restore, ok := c.history.Set(entries, c.editor.Text()); ok {
+		c.editor.SetText(restore)
+		if c.suggestions != nil {
+			c.suggestions.Clear()
+		}
+	}
+}
+
+// HistoryUp recalls the previous submitted prompt, stashing any current draft.
+func (c *Composer) HistoryUp() bool {
+	text, ok := c.history.Up(c.editor.Text())
+	if !ok {
+		return false
+	}
+	c.ghostSuggestion = ""
+	c.editor.SetText(text)
+	if c.suggestions != nil {
+		c.suggestions.Clear()
+	}
+	return true
+}
+
+// HistoryDown advances toward newer history entries or restores the stashed draft.
+func (c *Composer) HistoryDown() bool {
+	text, ok := c.history.Down()
+	if !ok {
+		return false
+	}
+	c.ghostSuggestion = ""
+	c.editor.SetText(text)
+	if c.suggestions != nil {
+		c.suggestions.Clear()
+	}
+	return true
+}
+
+func (c *Composer) Focused() bool     { return c.editor.Focused() }
+func (c *Composer) SetFocused(f bool) { c.editor.SetFocused(f) }
+func (c *Composer) Invalidate()       { c.editor.Invalidate() }
 
 func (c *Composer) SetGhostSuggestion(s string) {
 	s = strings.TrimSpace(s)
@@ -125,7 +173,7 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 						text += " "
 					}
 				}
-				c.editor.SetText(text)
+				c.SetText(text)
 				c.suggestions.Clear()
 				return tui.KeyResult{Handled: true, Render: true}
 			}
@@ -141,14 +189,14 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 						if text == "" {
 							text = sel.Name
 						}
-						c.editor.SetText(text)
+						c.SetText(text)
 						return tui.KeyResult{Handled: true, Render: true}
 					}
 					if commandExpectsArgs(sel.Name) && strings.TrimSpace(c.editor.Text()) != sel.Name {
-						c.editor.SetText(sel.Name + " ")
+						c.SetText(sel.Name + " ")
 						return tui.KeyResult{Handled: true, Render: true}
 					}
-					c.editor.SetText(sel.Name)
+					c.SetText(sel.Name)
 				}
 			}
 		}
@@ -165,14 +213,14 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 	if (e.Code == term.KeyTab || e.Code == term.KeyRight) && c.editor.Text() == "" && c.ghostSuggestion != "" {
 		s := c.ghostSuggestion
 		c.ghostSuggestion = ""
-		c.editor.SetText(s)
+		c.SetText(s)
 		return tui.KeyResult{Handled: true, Render: true}
 	}
 	// Pressing Up on an empty composer recalls the most recently queued prompt
 	// so the user can edit or cancel it before the current turn finishes.
-	if e.Code == term.KeyUp && c.editor.Text() == "" && c.onPopQueuedPrompt != nil {
+	if e.Code == term.KeyUp && e.Mod == 0 && c.editor.Text() == "" && c.onPopQueuedPrompt != nil {
 		if queued, ok := c.onPopQueuedPrompt(); ok {
-			c.editor.SetText(queued)
+			c.SetText(queued)
 			return tui.KeyResult{Handled: true, Render: true}
 		}
 	}
@@ -209,6 +257,26 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 				c.editor.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
 			}
 			res.Render = true
+		}
+		return res
+	}
+	if e.Mod == 0 && (e.Code == term.KeyUp || e.Code == term.KeyDown) {
+		// Delegate to widget.Editor first so multi-line buffers move between
+		// lines before triggering history recall at the top/bottom boundary.
+		// Because widget.Editor's own history stays empty, res.Render is true
+		// iff the cursor actually moved between lines.
+		res := c.editor.HandleKey(e)
+		if res.Render {
+			return res
+		}
+		if e.Code == term.KeyUp {
+			if c.HistoryUp() {
+				return tui.KeyResult{Handled: true, Render: true}
+			}
+			return res
+		}
+		if c.HistoryDown() {
+			return tui.KeyResult{Handled: true, Render: true}
 		}
 		return res
 	}

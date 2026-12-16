@@ -649,8 +649,16 @@ func (h *Host) showCardOverlaySized(comp tui.Component, widthPct, maxWidth, maxH
 	})
 }
 
-// isExitRequest delegates to San's canonical exit recognizer ("exit" / "quit").
-func isExitRequest(raw string) bool { return input.IsExitRequest(raw) }
+// isExitRequest recognizes plain "exit"/"quit" as well as "/exit"/"/quit".
+func isExitRequest(raw string) bool {
+	if input.IsExitRequest(raw) {
+		return true
+	}
+	if cmdName, _, ok := command.ParseCommand(raw); ok {
+		return cmdName == "exit" || cmdName == "quit"
+	}
+	return false
+}
 
 // CycleThinkingEffort cycles provider-native thinking effort (Ctrl+T / /think).
 func (h *Host) CycleThinkingEffort() {

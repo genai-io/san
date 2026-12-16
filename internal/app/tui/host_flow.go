@@ -293,8 +293,12 @@ func (h *Host) onFlowMain(msg flowMainMsg) {
 		if msg.err == nil && !h.streaming && len(h.pendingQueue) > 0 {
 			next := h.pendingQueue[0]
 			h.pendingQueue = h.pendingQueue[1:]
+			if len(h.queuedImages) > 0 {
+				h.restoreQueuedImages(h.queuedImages[0])
+				h.queuedImages = h.queuedImages[1:]
+			}
 			h.layout.Queue.SetItems(h.pendingQueue)
-			h.Submit(next)
+			h.submitQueued(next)
 		}
 	case flowMainCancel:
 		if r := h.flowMainRequest; r != nil && r.msg.lease == msg.lease && r.msg.reply == msg.reply {
@@ -338,15 +342,20 @@ func (h *Host) startFlowMainNode() {
 		return
 	}
 	prompt := r.msg.call.Prompt
+	var amendments []string
 	if len(h.pendingQueue) > 0 {
-		amendments := strings.Join(h.pendingQueue, "\n\n")
+		amendments = append([]string(nil), h.pendingQueue...)
 		h.pendingQueue = nil
+		h.queuedImages = nil
 		h.layout.Queue.SetItems(nil)
-		prompt += "\n\nAdditional user instructions:\n" + amendments
+		prompt += "\n\nAdditional user instructions:\n" + strings.Join(amendments, "\n\n")
 	}
 	if !h.runUserPromptSubmitHook(prompt) {
 		h.failFlowMain(errors.New("blocked by UserPromptSubmit hook"))
 		return
+	}
+	for _, entry := range amendments {
+		h.recordInputHistory(entry, true)
 	}
 	if err := h.ensureRuntime(); err != nil {
 		h.failFlowMain(err)

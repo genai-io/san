@@ -420,6 +420,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		Completer:         h.completeCommand,
 	})
 	h.layout.showGitBar = showGitBar
+	h.loadInputHistory(cwd)
 
 	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
