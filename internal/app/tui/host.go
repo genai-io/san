@@ -521,9 +521,9 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopGroupPolling()
 	if h.sessions != nil {
 		store := h.sessions
+		cleanCtx, cleanCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cleanCancel()
 		go func() {
-			cleanCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
 			_, _ = store.Clean(cleanCtx, session.CleanOptions{})
 		}()
 	}

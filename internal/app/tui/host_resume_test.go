@@ -106,3 +106,59 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		t.Fatalf("expected all sessions purged permanently, remaining: %+v", page.Items)
 	}
 }
+
+func TestHostResumeDeleteCurrentSessionHonoursBusyAndPinnedGuards(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cwd := t.TempDir()
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{Version: "test"},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(140, 40),
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	ctx := context.Background()
+	activeID := h.session.ID()
+	if err := h.session.Append(ctx, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("important work")}}},
+	}); err != nil {
+		t.Fatalf("Append active: %v", err)
+	}
+
+	if !h.handleSlashCommand("/resume") {
+		t.Fatalf("/resume not handled")
+	}
+	picker, ok := h.activeOverlayComp.(*overlay.SessionPicker)
+	if !ok || picker == nil {
+		t.Fatalf("expected *overlay.SessionPicker, got %T", h.activeOverlayComp)
+	}
+
+	// 1. Compacting blocks deleting the active session without resetting it.
+	h.compacting = true
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if h.session == nil || h.session.ID() != activeID {
+		t.Fatalf("compacting active session was reset on delete attempt")
+	}
+	h.compacting = false
+
+	// 2. Pinned active session refuses deletion without calling resetConversation.
+	if err := h.session.SetAttrs(ctx, session.AttrsPatch{Pinned: session.SetField(true)}); err != nil {
+		t.Fatalf("SetAttrs pinned: %v", err)
+	}
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if h.session == nil || h.session.ID() != activeID {
+		t.Fatalf("pinned active session was reset on delete attempt")
+	}
+	page, err := h.sessions.List(ctx, session.ListQuery{Visibility: session.VisibleAll})
+	if err != nil || len(page.Items) != 1 || page.Items[0].SessionID != activeID {
+		t.Fatalf("pinned active session should remain intact, got %+v, %v", page.Items, err)
+	}
+}

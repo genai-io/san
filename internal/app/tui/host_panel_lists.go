@@ -1194,18 +1194,30 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 		},
 		OnDelete: func(item overlay.SessionItem) {
 			ctx := context.Background()
+			resetCurrent := false
 			if h.session != nil && h.session.ID() == item.ID {
-				if h.streaming {
-					picker.SetStatus("Cannot delete the active session while streaming", true)
+				if h.streaming || h.compacting || h.flowMainCapturing() {
+					picker.SetStatus("Cannot delete the active session while busy", true)
 					return
 				}
-				if attrs, aerr := h.sessions.Attrs(ctx, item.ID); aerr == nil && attrs.Pinned {
+				attrs, aerr := h.sessions.Attrs(ctx, item.ID)
+				if aerr != nil {
+					picker.SetStatus(fmt.Sprintf("Delete failed: %v", aerr), true)
+					return
+				}
+				if attrs.Pinned {
 					picker.SetStatus(fmt.Sprintf("Delete failed: %v", session.ErrPinned), true)
 					return
 				}
 				h.resetConversation()
+				resetCurrent = true
 			}
 			if err := h.sessions.Purge(ctx, item.ID); err != nil {
+				if resetCurrent {
+					if nextItems, lerr := loadItems(); lerr == nil {
+						picker.Reload(nextItems)
+					}
+				}
 				picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
 				return
 			}

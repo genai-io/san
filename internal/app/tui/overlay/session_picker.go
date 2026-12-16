@@ -305,11 +305,25 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "tab":
+		selectedID := ""
+		if p.cursor >= 0 && p.cursor < len(p.filtered) {
+			selectedID = p.filtered[p.cursor].ID
+		}
 		p.confirmDelID = ""
 		p.status = ""
 		p.statusErr = false
 		p.namedOnly = !p.namedOnly
+		p.cursor = 0
+		p.offset = 0
 		p.applyFilter()
+		if selectedID != "" {
+			for i, it := range p.filtered {
+				if it.ID == selectedID {
+					p.cursor = i
+					break
+				}
+			}
+		}
 		p.ensureSelectedPreview()
 		p.Invalidate()
 		return tui.KeyResult{Handled: true, Render: true}
@@ -584,8 +598,10 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 		} else if p.namedOnly {
 			msg = "No named sessions yet. Press Tab for all, or use /name."
 		}
-		rows = append(rows, "  "+th.Fg(th.Dim, msg))
-		p.rowItemIndex = append(p.rowItemIndex, -1)
+		for _, line := range wrapStyled(msg, max(1, colW-2), func(s string) string { return th.Fg(th.Dim, s) }) {
+			rows = append(rows, "  "+line)
+			p.rowItemIndex = append(p.rowItemIndex, -1)
+		}
 		return rows
 	}
 

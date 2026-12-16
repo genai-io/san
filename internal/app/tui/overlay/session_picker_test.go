@@ -181,3 +181,62 @@ func TestSessionPickerNamedFilterToggle(t *testing.T) {
 		t.Fatalf("all view should not display named badge:\n%s", allPlain)
 	}
 }
+
+func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	items := []SessionItem{
+		{ID: "u1", Title: "first unnamed", Named: false, Messages: 2, LastActive: base.Add(-1 * time.Hour)},
+		{ID: "u2", Title: "second unnamed", Named: false, Messages: 2, LastActive: base.Add(-2 * time.Hour)},
+		{ID: "n1", Title: "alpha-named", Named: true, Messages: 4, LastActive: base.Add(-3 * time.Hour)},
+		{ID: "n2", Title: "beta-named", Named: true, Messages: 4, LastActive: base.Add(-4 * time.Hour)},
+	}
+	var resumed string
+	p := NewSessionPicker(items, SessionPickerOptions{
+		Workspace: "~/work/san",
+		OnResume:  func(it SessionItem) { resumed = it.ID },
+	})
+	p.now = func() time.Time { return base }
+	p.SetFocused(true)
+
+	// Move to n1 (index 2 in All), then toggle to Named: selection stays on n1 (index 0).
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if resumed != "n1" {
+		t.Fatalf("Tab from All->Named drifted selection: got %q, want n1", resumed)
+	}
+
+	// Move to n2 (index 1 in Named), toggle back to All: selection stays on n2 (index 3).
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	resumed = ""
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if resumed != "n2" {
+		t.Fatalf("Tab from Named->All drifted selection: got %q, want n2", resumed)
+	}
+
+	// Move to u2 (unnamed, index 1 in All), toggle to Named: resets cleanly to index 0 (n1).
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	resumed = ""
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if resumed != "n1" {
+		t.Fatalf("Tab from unnamed item should reset to first named item, got %q", resumed)
+	}
+
+	// Narrow split (innerW == 88 -> leftW == 38) wraps the empty named-only hint
+	// rather than truncating "for all, or use /name.".
+	emptyNamed := NewSessionPicker([]SessionItem{items[0]}, SessionPickerOptions{
+		Workspace: "~/work/san",
+		NamedOnly: true,
+	})
+	emptyNamed.now = func() time.Time { return base }
+	emptyNamed.SetFocused(true)
+	narrowSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
+	plain := ansi.Strip(strings.Join(emptyNamed.Render(narrowSplitCtx, 94).Rows, "\n"))
+	if !strings.Contains(plain, "Press Tab") || !strings.Contains(plain, "/name.") {
+		t.Fatalf("narrow split empty named hint was truncated:\n%s", plain)
+	}
+}
