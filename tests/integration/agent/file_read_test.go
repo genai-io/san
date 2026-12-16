@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/task"
@@ -25,12 +25,12 @@ func TestAgentExploreReadsFilesWithReadDisabled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, "example.go"), []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	shell, err := proc.DefaultShell()
+	shell, err := process.DefaultShell()
 	if err != nil {
 		t.Fatal(err)
 	}
 	input, recipe := `{"command":"cat example.go"}`, "cat path"
-	if shell.Kind == proc.ShellPowerShell {
+	if shell.Kind == process.ShellPowerShell {
 		input, recipe = `{"command":"Get-Content example.go"}`, "Get-Content path"
 	}
 	provider := &testutil.FakeProvider{Responses: []llm.CompletionResponse{
@@ -64,7 +64,7 @@ func TestBackgroundAgentShowsDeniedToolBeforeNextInferenceEnds(t *testing.T) {
 	defer cancel()
 	task.Initialize(task.Options{OutputDir: t.TempDir()})
 	t.Cleanup(task.ResetDefault)
-	shell, err := proc.DefaultShell()
+	shell, err := process.DefaultShell()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -129,12 +129,12 @@ func (t *ShellTool) SchemaWithDirectoryHelp(help string) core.ToolSchema {
 	name := t.Name()
 	shell, err := t.resolve()
 	if err != nil {
-		shell = proc.Shell{Kind: proc.ShellBash}
+		shell = process.Shell{Kind: process.ShellBash}
 	}
 	description := fmt.Sprintf(unixShellDescription, shell, help)
 	if name == tool.ToolPowerShell {
 		description = fmt.Sprintf(powerShellDescription, shell, help)
-	} else if shell.Kind == proc.ShellZsh {
+	} else if shell.Kind == process.ShellZsh {
 		description += "\n\nUses zsh -f (no user startup files) and inherited environment. Complex or native syntax requires review; Autopilot can review it. Tool/rule name stays Bash."
 	}
 	// The second shell is only in play once the user turns it on, so the

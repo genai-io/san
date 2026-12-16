@@ -14,7 +14,7 @@ assignment for each package.
 | `app` | Packages beneath `internal/app` (directory only) | `tui` owns the interactive shell, `cli` print execution and `acp` the protocol host. |
 | `feature` | Business-domain packages: runtime, runtime/mail, runtime/reminder, autopilot (including autopilot/judge), aside, reflect/{memory,skill,recap}, group, llm, tool, session, task, todo, subagent, flow, cron, command, skill, plugin, mcp, hook, setting, persona, search, image, upgrade | Cohesive product capabilities with their own state and lifecycle. |
 | `core` | `internal/core` | Stable contracts shared across feature packages. |
-| `infrastructure` | `internal/infra/{atomicfile,confdir,filecache,log,markdown,proc,secret}` | Stateless helpers usable by any layer above. |
+| `infrastructure` | `internal/infra/{atomicfile,confdir,filecache,log,markdown,process,secret}` | Stateless helpers usable by any layer above. |
 
 `internal/image` is provisionally classified as `feature` because it
 currently produces `core.Image` values directly. The pure-infra
@@ -59,7 +59,7 @@ not by lower layers importing higher layers.
    loaders consult settings directly, not the review collector.
 6. Tool implementation packages under `internal/tool/*` should remain adapters.
    Complex behavior belongs in the feature package that owns the capability.
-7. Infrastructure helpers (`log`, `secret`, `markdown`, `filecache`, `proc`,
+7. Infrastructure helpers (`log`, `secret`, `markdown`, `filecache`, `process`,
    `confdir`, `atomicfile`) should not import feature packages. The low-level
    `internal/upgrade` feature must not import other feature packages either.
 8. Provider implementations should register with `internal/llm`; product logic

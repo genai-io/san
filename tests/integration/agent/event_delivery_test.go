@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/tests/integration/testutil"
@@ -19,11 +19,11 @@ import (
 )
 
 func TestAgentRunningShellErrorsStayWithWorker(t *testing.T) {
-	shell, err := proc.DefaultShell()
+	shell, err := process.DefaultShell()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shell.Kind != proc.ShellBash {
+	if shell.Kind != process.ShellBash {
 		t.Skip("regression exercises Bash process-group cancellation")
 	}
 	for _, cancelRun := range []bool{true, false} {

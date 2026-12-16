@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -49,7 +49,7 @@ func TestShellLabelExecutionMetadata(t *testing.T) {
 					}
 				})
 			}
-			missing := &ShellTool{shell: proc.Shell{Kind: sh.shell.Kind, Path: filepath.Join(cwd, "missing-shell")}}
+			missing := &ShellTool{shell: process.Shell{Kind: sh.shell.Kind, Path: filepath.Join(cwd, "missing-shell")}}
 			for _, mode := range []string{shellForeground, shellBackgroundJob} {
 				result := missing.ExecuteApproved(context.Background(), map[string]any{"command": "true", "execution_mode": mode}, cwd)
 				details, ok := result.Details.(toolresult.BashDetails)
@@ -65,7 +65,7 @@ func TestPowerShellLabelPermissionAndLaunchFailure(t *testing.T) {
 	for _, tc := range []struct{ executable, label string }{{"pwsh", "pwsh"}, {"powershell.exe", "PS"}} {
 		t.Run(tc.label, func(t *testing.T) {
 			cwd := t.TempDir()
-			sh := &ShellTool{shell: proc.Shell{Kind: proc.ShellPowerShell, Path: filepath.Join(cwd, tc.executable)}}
+			sh := &ShellTool{shell: process.Shell{Kind: process.ShellPowerShell, Path: filepath.Join(cwd, tc.executable)}}
 			params := map[string]any{"command": "Write-Output hello"}
 			req, err := sh.PreparePermission(context.Background(), params, cwd)
 			if err != nil || req.ToolName != tool.ToolPowerShell || req.BashMeta.ShellLabel != tc.label {

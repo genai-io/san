@@ -92,7 +92,7 @@ Configuration and supporting capabilities:
 | `internal/infra/secret` | `infrastructure` | Secret storage helpers. |
 | `internal/infra/filecache` | `infrastructure` | File restore/cache helpers. |
 | `internal/infra/markdown` | `infrastructure` | Markdown frontmatter parsing. |
-| `internal/infra/proc` | `infrastructure` | Cross-platform process-group / signal helpers (Unix/Windows variants) and the OS URL launcher. |
+| `internal/infra/process` | `infrastructure` | Cross-platform process-group / signal helpers (Unix/Windows variants), shell/git adapters, and OS URL/editor launchers. |
 | `internal/infra/confdir` | `infrastructure` | Shared `.san` configuration directory naming, and scanning config folders through symlinks. |
 | `internal/infra/atomicfile` | `infrastructure` | Temp-file-then-rename file replacement, so a reader never sees a half-written file. |
 

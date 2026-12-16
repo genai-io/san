@@ -14,7 +14,7 @@ import (
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -1055,7 +1055,7 @@ func shellCallTitle(tc core.ToolCall, params ToolCallsParams) string {
 		if tc.ID != "" && slices.ContainsFunc(params.PendingCalls, func(pending core.ToolCall) bool {
 			return pending.ID == tc.ID && pending.Name == tc.Name
 		}) {
-			for _, shell := range proc.Shells() {
+			for _, shell := range process.Shells() {
 				if label := shell.Label(); shell.Kind.ToolName() == tc.Name && label != "" {
 					return label
 				}

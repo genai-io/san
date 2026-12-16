@@ -1,4 +1,4 @@
-// Package proc provides cross-platform helpers for managing spawned child
+// Package process provides cross-platform helpers for managing spawned child
 // processes. On Unix the child becomes the leader of a new process group, so
 // signals can target the leader together with descendants that inherit the
 // group; descendants that call setsid (daemons, double-forks) escape the
@@ -10,4 +10,4 @@
 // at all — OpenURL hands a URL to the OS default handler — so the per-GOOS
 // command tables live in one place. ReadGitStatus is a bounded, read-only
 // adapter for local Git worktree metadata; it never contacts a remote.
-package proc
+package process

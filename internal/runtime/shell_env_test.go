@@ -8,7 +8,7 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/confdir"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -19,13 +19,13 @@ import (
 )
 
 func TestBuildAgentExportsRuntimeEnvToShell(t *testing.T) {
-	sh, err := proc.DefaultShell()
+	sh, err := process.DefaultShell()
 	if err != nil {
 		t.Skip("no shell available")
 	}
 	toolName := "Bash"
 	cmd := `printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$SAN_SESSION_ID" "$SAN_PROVIDER" "$SAN_MODEL" "$SAN_TRANSCRIPT_PATH" "$SAN_PROJECT_DIR" "$SAN_CONFIG_DIR" "$SAN_SKILLS_DIR" "$SAN_PLUGIN_ROOT"`
-	if sh.Kind == proc.ShellPowerShell {
+	if sh.Kind == process.ShellPowerShell {
 		toolName = "PowerShell"
 		cmd = `Write-Output "$($env:SAN_SESSION_ID)|$($env:SAN_PROVIDER)|$($env:SAN_MODEL)|$($env:SAN_TRANSCRIPT_PATH)|$($env:SAN_PROJECT_DIR)|$($env:SAN_CONFIG_DIR)|$($env:SAN_SKILLS_DIR)|$($env:SAN_PLUGIN_ROOT)"`
 	}

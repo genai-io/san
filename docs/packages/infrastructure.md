@@ -118,7 +118,7 @@ func Dir(root string) string
   and extension loaders.
 - Code: `internal/infra/confdir/`.
 
-## `internal/infra/proc`
+## `internal/infra/process`
 
 Cross-platform process helpers for starting subprocesses in their own process
 group/session and terminating that group where the platform supports it.
@@ -134,7 +134,7 @@ func TerminateGroup(cmd *exec.Cmd, sig syscall.Signal) error
   process cleanup behavior centralized.
 - Windows support is best-effort; callers should not assume descendant cleanup
   is complete on Windows.
-- Code: `internal/infra/proc/`.
+- Code: `internal/infra/process/`.
 
 ## `internal/infra/atomicfile`
 
@@ -157,16 +157,16 @@ by rename. Failed writes remove the temporary file and retain the old contents.
 - Tests: `internal/infra/atomicfile/` covers concurrent replacement, process locking,
   permissions and path resolution.
 
-## `internal/infra/proc`
+## `internal/infra/process`
 
-Cross-platform process helpers. `ReadGitStatus(ctx, cwd)` in `internal/infra/proc/git.go`
+Cross-platform process helpers. `ReadGitStatus(ctx, cwd)` in `internal/infra/process/git.go`
 reads local worktree metadata using NUL-delimited porcelain v2, supporting
 renames, unborn/detached HEAD and linked worktrees. It never fetches, disables
 optional index locks and fsmonitor hooks, and sanitizes repository labels.
 The caller bounds the context; cancellation kills Git and its children, with a
 100 ms pipe backstop. The adapter stores no configuration or global state.
 
-`internal/infra/proc/git_test.go` covers parsing, discovery, worktrees, remote privacy,
+`internal/infra/process/git_test.go` covers parsing, discovery, worktrees, remote privacy,
 missing Git and cancellation. Consumers should hide read failures, not treat
 failed reads as clean or display raw remote URLs.
 

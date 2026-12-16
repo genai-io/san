@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -26,9 +26,9 @@ const (
 )
 
 // ShellTool runs commands in the selected interpreter. Unix shells retain the
-// Bash tool name for permission compatibility. The zero value uses proc.DefaultShell.
+// Bash tool name for permission compatibility. The zero value uses process.DefaultShell.
 type ShellTool struct {
-	shell proc.Shell
+	shell process.Shell
 	// second marks the shell offered beside the default, which ships
 	// disabled; its schema says how to split work with the default.
 	second bool
@@ -45,11 +45,11 @@ func (t *ShellTool) Description() string { return "Execute shell commands" }
 func (t *ShellTool) Icon() string        { return IconBash }
 
 // resolve is the shell to run under, or why there is none.
-func (t *ShellTool) resolve() (proc.Shell, error) {
+func (t *ShellTool) resolve() (process.Shell, error) {
 	if t.shell.Path != "" {
 		return t.shell, nil
 	}
-	return proc.DefaultShell()
+	return process.DefaultShell()
 }
 
 // RequiresPermission returns true - Bash always requires permission
@@ -158,9 +158,9 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 	// down the whole process group (not just bash) so a child that grabbed the
 	// terminal — an editor, ssh — can't outlive the deadline; WaitDelay is the
 	// backstop for a grandchild that inherited the output pipe and won't close.
-	proc.DetachSession(cmd)
+	process.DetachSession(cmd)
 	cmd.Cancel = func() error {
-		_ = proc.TerminateGroup(cmd, syscall.SIGKILL)
+		_ = process.TerminateGroup(cmd, syscall.SIGKILL)
 		return nil
 	}
 	cmd.WaitDelay = 5 * time.Second
@@ -172,7 +172,7 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 	cmd.Stdout = progress.tee(&stdout)
 	cmd.Stderr = progress.tee(&stderr)
 
-	err = diagnoseShellStart(cmd, proc.StartGroup(cmd))
+	err = diagnoseShellStart(cmd, process.StartGroup(cmd))
 	if err == nil {
 		err = cmd.Wait()
 	}
@@ -335,7 +335,7 @@ func withShellLabel(result toolresult.ToolResult, label string) toolresult.ToolR
 }
 
 // executeBackground runs the command in the background and returns immediately
-func (t *ShellTool) executeBackground(ctx context.Context, shell proc.Shell, command, description, cwd string, timeout time.Duration, lifetimes ...task.Lifetime) toolresult.ToolResult {
+func (t *ShellTool) executeBackground(ctx context.Context, shell process.Shell, command, description, cwd string, timeout time.Duration, lifetimes ...task.Lifetime) toolresult.ToolResult {
 	lifetime := task.LifetimeJob
 	if len(lifetimes) > 0 {
 		lifetime = lifetimes[0]
@@ -358,12 +358,12 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell proc.Shell, com
 	// terminal (so an interactive command fails fast instead of grabbing the
 	// tty) and the leader of a new process group, so cancellation can take down
 	// any descendants it spawns (Unix). No-op on Windows.
-	proc.DetachSession(cmd)
+	process.DetachSession(cmd)
 	// Override the default exec.CommandContext cancel, which only kills the
 	// direct child via Process.Kill — without this, context-cancel of the
 	// background task leaves any grandchildren the bash shell spawned alive.
 	cmd.Cancel = func() error {
-		_ = proc.TerminateGroup(cmd, syscall.SIGKILL)
+		_ = process.TerminateGroup(cmd, syscall.SIGKILL)
 		return nil
 	}
 	// Give exec a backstop so cmd.Wait can't hang on a grandchild that has
@@ -378,7 +378,7 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell proc.Shell, com
 	cmd.Stdout, cmd.Stderr = childOutput, childOutput
 
 	// Start the command
-	if err := diagnoseShellStart(cmd, proc.StartGroup(cmd)); err != nil {
+	if err := diagnoseShellStart(cmd, process.StartGroup(cmd)); err != nil {
 		outputPipe.Close()
 		childOutput.Close()
 		cancel()
@@ -434,7 +434,7 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell proc.Shell, com
 	})
 
 	// Report how to stop the detached command. Where the platform gives the
-	// child a signalable process group (see proc.GroupLeaderPID), a later Bash
+	// child a signalable process group (see process.GroupLeaderPID), a later Bash
 	// call can stop it and every ordinary descendant without a control tool.
 	output := fmt.Sprintf("Task started in background.\nTask ID: %s\nPID: %d\nCommand: %s\nOutputFile: %s",
 		bgTask.ID, bgTask.PID, command, bgTask.OutputFile)
@@ -449,7 +449,7 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell proc.Shell, com
 		"outputFile":  bgTask.OutputFile,
 		"toolName":    t.Name(),
 	}
-	if pgid, ok := proc.GroupLeaderPID(cmd); ok {
+	if pgid, ok := process.GroupLeaderPID(cmd); ok {
 		output += fmt.Sprintf("\nProcess group ID: %d\n\nTo stop it while it is still running, use Bash:\nkill -TERM -- -%d\nIf it does not exit after a short wait:\nkill -KILL -- -%d",
 			pgid, pgid, pgid)
 		backgroundMeta["processGroupId"] = pgid
@@ -503,7 +503,7 @@ func diagnoseShellStart(cmd *exec.Cmd, err error) error {
 // prepareCwdTracking wraps command so that, however it exits, the directory
 // it ended in is written to a temp file San reads back. PowerShell's wrapping
 // already does this (powerShellScript), so its command is left as it is.
-func prepareCwdTracking(shell proc.Shell, command string) (string, string, func()) {
+func prepareCwdTracking(shell process.Shell, command string) (string, string, func()) {
 	tmp, err := os.CreateTemp("", "san-cwd-*")
 	if err != nil {
 		return command, "", func() {}
@@ -513,7 +513,7 @@ func prepareCwdTracking(shell proc.Shell, command string) (string, string, func(
 	cleanup := func() {
 		_ = os.Remove(tmp.Name())
 	}
-	if shell.Kind == proc.ShellPowerShell {
+	if shell.Kind == process.ShellPowerShell {
 		return command, tmp.Name(), cleanup
 	}
 	wrapped := "trap '" + pwdCommand() + " > \"$" + cwdFileEnvVar + "\"' EXIT\n" + command
@@ -530,15 +530,15 @@ func pwdCommand() string {
 }
 
 // shellCommand is the process that runs script under shell, in env.
-func shellCommand(ctx context.Context, shell proc.Shell, script string, env []string) *exec.Cmd {
-	if shell.Kind == proc.ShellPowerShell {
+func shellCommand(ctx context.Context, shell process.Shell, script string, env []string) *exec.Cmd {
+	if shell.Kind == process.ShellPowerShell {
 		args, scriptEnv := powerShellArgs(powerShellScript(script))
 		cmd := exec.CommandContext(ctx, shell.Path, args...)
 		cmd.Env = append(env, scriptEnv...)
 		return cmd
 	}
 	args := []string{"-c", script}
-	if shell.Kind == proc.ShellZsh {
+	if shell.Kind == process.ShellZsh {
 		args = append([]string{"-f"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, shell.Path, args...)
@@ -634,10 +634,10 @@ func shellEnv(ctx context.Context) []string {
 	return env
 }
 
-// init registers a tool per shell the platform offers (see proc.Shells), or
+// init registers a tool per shell the platform offers (see process.Shells), or
 // one Bash tool that reports the missing shell when there is none.
 func init() {
-	shells := proc.Shells()
+	shells := process.Shells()
 	if len(shells) == 0 {
 		tool.Register(&ShellTool{})
 		return

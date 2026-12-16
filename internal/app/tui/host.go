@@ -27,7 +27,7 @@ import (
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/persona"
@@ -470,7 +470,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			h.showToast(fmt.Sprintf("Copied %d chars", len([]rune(text))))
 		},
 		OnOpenURL: func(url string) {
-			_ = proc.OpenURL(url)
+			_ = process.OpenURL(url)
 		},
 	})
 	h.engine.SetRoot(h.layout.Root)
@@ -903,7 +903,7 @@ func (h *Host) pollGitBarAsync() {
 func readGitSnapshot(cwd string) chat.GitSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	st, err := proc.ReadGitStatus(ctx, cwd)
+	st, err := process.ReadGitStatus(ctx, cwd)
 	if err != nil {
 		return chat.GitSnapshot{}
 	}

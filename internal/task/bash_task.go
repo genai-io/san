@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 )
 
 // BashTask represents a background bash command task
@@ -298,7 +298,7 @@ func (t *BashTask) Stop() error {
 	if t.reaped.Load() {
 		return nil // already gone; the PGID is no longer ours to signal
 	}
-	return proc.TerminateGroup(t.cmd, syscall.SIGTERM)
+	return process.TerminateGroup(t.cmd, syscall.SIGTERM)
 }
 
 // Kill forcefully terminates the task (SIGKILL). markKilled runs even if the
@@ -315,7 +315,7 @@ func (t *BashTask) Kill() error {
 	if t.cancel != nil {
 		t.cancel()
 	} else if !t.reaped.Load() {
-		err = proc.TerminateGroup(t.cmd, syscall.SIGKILL)
+		err = process.TerminateGroup(t.cmd, syscall.SIGKILL)
 	}
 	t.markKilled()
 	return err

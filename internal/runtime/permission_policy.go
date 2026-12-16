@@ -11,7 +11,7 @@ import (
 	"github.com/genai-io/san/internal/autopilot/judge"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -71,13 +71,13 @@ func (r JudgeSnapshot) hasRunningMission() bool {
 	return r.MissionState == string(setting.MissionRunning) && r.MissionCurrent != nil && strings.TrimSpace(r.Mission) != "" && r.MissionCurrent()
 }
 
-func (r JudgeSnapshot) gitPushDestination(ctx context.Context, push setting.GitPushScope) *proc.GitPushDestination {
+func (r JudgeSnapshot) gitPushDestination(ctx context.Context, push setting.GitPushScope) *process.GitPushDestination {
 	if push.Remote == "" || !r.UnderGit || !r.hasRunningMission() {
 		return nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	dst, ok := proc.ReadGitPushDestination(checkCtx, r.CWD, push.Remote)
+	dst, ok := process.ReadGitPushDestination(checkCtx, r.CWD, push.Remote)
 	if !ok || strings.EqualFold(dst.DefaultBranch, push.Branch) || push.FromHEAD && dst.CurrentBranch != push.Branch || checkCtx.Err() != nil || !r.hasRunningMission() {
 		return nil
 	}
