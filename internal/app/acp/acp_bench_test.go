@@ -105,7 +105,7 @@ func BenchmarkACPPrompt(b *testing.B) {
 					delete(f.host.sessions, id)
 					f.host.mu.Unlock()
 					// Retain only the fixed seed and warmup between iterations.
-					if err := seed.nativeSession.Store.Delete(f.ctx, string(id)); err != nil {
+					if err := seed.nativeSession.Store.Delete(f.ctx, string(id), session.DeleteOptions{}); err != nil {
 						b.Fatal(err)
 					}
 					f.mu.Lock()

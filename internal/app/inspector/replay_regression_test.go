@@ -23,7 +23,7 @@ func TestReadsNeverServeStaleStateAfterReplacement(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(context.Background(), w.ID()); err != nil {
+	if err := store.Delete(context.Background(), w.ID(), session.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()

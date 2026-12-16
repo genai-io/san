@@ -309,5 +309,5 @@ san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 | 项目归属 | 明文路径 `~/.san/projects/--<encoded-path>--/`；Git 内以规范化 `git-common-dir` 去 `/.git` 命名（linked worktree 共享，独立 clone/submodule 隔离）；Git 外为精确目录。配置与信任始终检出本地。 |
 | 原子提交与崩溃恢复 | `sdk-go` 单行哈希链式校验和批次，落盘 `sync` 后返回；未结束末行被读者忽略、由下一个 writer 截断；完整损坏行报错不跳过。 |
 | 单写者并发 | `events.jsonl.lock` 跨进程独占写锁，进程退出自动释放；冲突返回 `sdksession.ErrBusy`。只读与 `SetAttrs` 不占写锁。 |
-| 删除与保留 | `Delete` 要求会话已关闭且未固定，原子重命名整个目录至 `trash/<sid>/`（保留 7 天）；`Restore` 永不覆盖在线 ID；`Clean` 支持 `DryRun` 与孤立 blob GC。 |
+| 删除与保留 | `Delete` 将未占用且未固定的会话软删除至 `trash/<sid>/`（保留 7 天）；`DeleteOptions{Permanent: true}` 跳过回收站直接永久删除（也可直接清除回收站中的会话）；`Restore` 永不覆盖在线 ID；`Clean` 支持 `DryRun` 与孤立 blob GC。 |
 | 性能特性 | `Projection` 访问器采用类型化克隆（`clone.go`）而非全量 JSON 往返；`SnapshotAt(seq)` 仅遍历 O(深度) 祖先链；`Overview` 缓存含 `head` 与 `branches`，经文件尾 `stamp` 校验。 |

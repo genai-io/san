@@ -102,7 +102,7 @@ func TestChildInputCommitsPreparedSourceBeforeNativeAcceptance(t *testing.T) {
 			if err := child.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Delete(t.Context(), child.ID()); err != nil {
+			if err := store.Delete(t.Context(), child.ID(), session.DeleteOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := owner.Close(); err != nil {

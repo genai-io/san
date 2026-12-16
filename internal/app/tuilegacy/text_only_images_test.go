@@ -388,7 +388,7 @@ func TestPastedImageFileLivesWithTheSession(t *testing.T) {
 			if err := owner.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Delete(t.Context(), "sess-1"); err != nil {
+			if err := store.Delete(t.Context(), "sess-1", session.DeleteOptions{}); err != nil {
 				t.Fatalf("Delete: %v", err)
 			}
 			if _, err := os.Stat(path); !os.IsNotExist(err) {

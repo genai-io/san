@@ -89,7 +89,8 @@ tree via `Parent` (`1 <= Parent < Seq`):
 - `Store.Export` writes portable `ExportJSONL` (active branch or full tree)
   and standalone `ExportHTML` without acquiring the writer lock.
 - `Delete`, `Restore` and `Clean` manage whole-directory trash (7-day purge
-  window), pin protection, dry-run retention and unreferenced blob GC.
+  window), immediate permanent removal (`DeleteOptions{Permanent: true}`), pin
+  protection, dry-run retention and unreferenced blob GC.
 
 ## Files and tests
 

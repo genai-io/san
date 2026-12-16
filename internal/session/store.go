@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -308,10 +309,25 @@ func (s *Store) SetAttrs(ctx context.Context, id string, patch AttrsPatch) error
 	})
 }
 
-// Delete moves a closed, unpinned session to trash; it does not purge it.
-func (s *Store) Delete(ctx context.Context, id string) error {
+// DeleteOptions configures how Store.Delete removes a session.
+type DeleteOptions struct {
+	// Permanent bypasses trash and permanently removes the session immediately
+	// (or removes an already-trashed session). Irreversible.
+	Permanent bool
+}
+
+// Delete removes an idle, unpinned session. By default it moves the session to
+// trash (7-day retention, recoverable via Restore). With DeleteOptions{Permanent: true},
+// it skips trash and permanently removes the session along with its cached overview.
+func (s *Store) Delete(ctx context.Context, id string, opts DeleteOptions) error {
 	if err := s.checkID(ctx, id); err != nil {
 		return err
+	}
+	if opts.Permanent {
+		if s.isMemory() {
+			return s.memory.purge(id)
+		}
+		return (library{root: s.projectDir}).purgeNow(ctx, id)
 	}
 	if s.isMemory() {
 		return s.memory.trash(id, time.Now())
@@ -337,6 +353,15 @@ func (s *Store) Clean(ctx context.Context, opts CleanOptions) (CleanResult, erro
 		if err := ValidateStorageID(id); err != nil {
 			return CleanResult{}, err
 		}
+	}
+	if opts.Limit < 0 || opts.Limit > maxCleanLimit {
+		return CleanResult{}, fmt.Errorf("clean limit must be between 1 and %d", maxCleanLimit)
+	}
+	if opts.InactiveAfter < 0 {
+		return CleanResult{}, errors.New("negative retention age")
+	}
+	if s.isMemory() {
+		return CleanResult{}, nil
 	}
 	return s.clean(ctx, opts)
 }

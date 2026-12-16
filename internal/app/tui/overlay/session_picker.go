@@ -45,6 +45,7 @@ type SessionPreview struct {
 // SessionPickerOptions configures the dedicated /resume overlay card.
 type SessionPickerOptions struct {
 	Workspace   string
+	NamedOnly   bool
 	OnResume    func(item SessionItem)
 	OnFork      func(item SessionItem)
 	OnDelete    func(item SessionItem)
@@ -57,13 +58,14 @@ type SessionPickerOptions struct {
 // for /resume: scannable session list with custom /name priority and cohesive
 // SurfaceBg selection on the left, live conversation excerpt preview on the
 // right (gracefully collapsing to a spacious single column on narrow
-// terminals), plus live search, Ctrl+R in-place rename, Ctrl+F fork, and
-// two-step Ctrl+D delete confirmation.
+// terminals), plus live search, Tab named-only filter, Ctrl+R in-place rename,
+// Ctrl+F fork, and two-step Ctrl+D permanent delete confirmation.
 type SessionPicker struct {
 	tui.Cache
 	opts         SessionPickerOptions
 	items        []SessionItem
 	filtered     []SessionItem
+	namedOnly    bool
 	query        string
 	cursor       int
 	offset       int
@@ -89,6 +91,7 @@ func NewSessionPicker(items []SessionItem, opts SessionPickerOptions) *SessionPi
 	p := &SessionPicker{
 		opts:         opts,
 		items:        append([]SessionItem(nil), items...),
+		namedOnly:    opts.NamedOnly,
 		visibleSlots: 8,
 		previews:     make(map[string]*SessionPreview),
 		loading:      make(map[string]bool),
@@ -156,19 +159,29 @@ func (p *SessionPicker) ensureSelectedPreview() {
 	})
 }
 
+func (p *SessionPicker) namedCount() int {
+	n := 0
+	for _, it := range p.items {
+		if it.Named {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *SessionPicker) applyFilter() {
 	q := strings.ToLower(strings.TrimSpace(p.query))
-	if q == "" {
-		p.filtered = append(p.filtered[:0], p.items...)
-	} else {
-		p.filtered = p.filtered[:0]
-		for _, it := range p.items {
-			if strings.Contains(strings.ToLower(it.Title), q) ||
-				strings.Contains(strings.ToLower(it.Preview), q) ||
-				strings.Contains(strings.ToLower(it.Model), q) ||
-				strings.Contains(strings.ToLower(it.ID), q) {
-				p.filtered = append(p.filtered, it)
-			}
+	p.filtered = p.filtered[:0]
+	for _, it := range p.items {
+		if p.namedOnly && !it.Named {
+			continue
+		}
+		if q == "" ||
+			strings.Contains(strings.ToLower(it.Title), q) ||
+			strings.Contains(strings.ToLower(it.Preview), q) ||
+			strings.Contains(strings.ToLower(it.Model), q) ||
+			strings.Contains(strings.ToLower(it.ID), q) {
+			p.filtered = append(p.filtered, it)
 		}
 	}
 	if p.cursor >= len(p.filtered) {
@@ -179,11 +192,21 @@ func (p *SessionPicker) applyFilter() {
 	}
 }
 
+func (p *SessionPicker) clearConfirm() bool {
+	if p.confirmDelID == "" {
+		return false
+	}
+	p.confirmDelID = ""
+	p.status = ""
+	p.statusErr = false
+	return true
+}
+
 func (p *SessionPicker) move(delta int) {
 	if len(p.filtered) == 0 {
 		return
 	}
-	p.confirmDelID = ""
+	p.clearConfirm()
 	p.cursor = (p.cursor + delta + len(p.filtered)) % len(p.filtered)
 	p.ensureSelectedPreview()
 	p.Invalidate()
@@ -250,9 +273,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 	switch e.String() {
 	case "esc":
 		if p.confirmDelID != "" {
-			p.confirmDelID = ""
-			p.status = ""
-			p.statusErr = false
+			p.clearConfirm()
 			p.Invalidate()
 			return tui.KeyResult{Handled: true, Render: true}
 		}
@@ -286,9 +307,33 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 
 	case "enter":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnResume != nil {
-			p.confirmDelID = ""
+			p.clearConfirm()
 			p.opts.OnResume(p.filtered[p.cursor])
 		}
+		return tui.KeyResult{Handled: true, Render: true}
+
+	case "tab":
+		selectedID := ""
+		if p.cursor >= 0 && p.cursor < len(p.filtered) {
+			selectedID = p.filtered[p.cursor].ID
+		}
+		p.confirmDelID = ""
+		p.status = ""
+		p.statusErr = false
+		p.namedOnly = !p.namedOnly
+		p.cursor = 0
+		p.offset = 0
+		p.applyFilter()
+		if selectedID != "" {
+			for i, it := range p.filtered {
+				if it.ID == selectedID {
+					p.cursor = i
+					break
+				}
+			}
+		}
+		p.ensureSelectedPreview()
+		p.Invalidate()
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "ctrl+r":
@@ -310,7 +355,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 
 	case "ctrl+f":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnFork != nil {
-			p.confirmDelID = ""
+			p.clearConfirm()
 			p.opts.OnFork(p.filtered[p.cursor])
 		}
 		return tui.KeyResult{Handled: true, Render: true}
@@ -325,7 +370,7 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 				p.opts.OnDelete(item)
 			} else {
 				p.confirmDelID = item.ID
-				p.status = fmt.Sprintf("Press Ctrl+D again to delete %q (Esc to cancel)", ansi.Truncate(item.Title, 40, "…"))
+				p.status = fmt.Sprintf("Delete %q permanently?  Ctrl+D confirm · Esc cancel", ansi.Truncate(item.Title, 40, "…"))
 				p.statusErr = true
 				p.Invalidate()
 			}
@@ -333,19 +378,21 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 		return tui.KeyResult{Handled: true, Render: true}
 
 	case "backspace":
-		p.confirmDelID = ""
+		cleared := p.clearConfirm()
 		if len(p.query) > 0 {
 			runes := []rune(p.query)
 			p.query = string(runes[:len(runes)-1])
 			p.applyFilter()
 			p.ensureSelectedPreview()
 			p.Invalidate()
+		} else if cleared {
+			p.Invalidate()
 		}
 		return tui.KeyResult{Handled: true, Render: true}
 	}
 
 	if e.Code == term.KeyRune && e.Mod == 0 {
-		p.confirmDelID = ""
+		p.clearConfirm()
 		p.query += string(e.Rune)
 		p.applyFilter()
 		p.ensureSelectedPreview()
@@ -379,7 +426,7 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					p.opts.OnResume(p.filtered[idx])
 				} else {
 					p.cursor = idx
-					p.confirmDelID = ""
+					p.clearConfirm()
 					p.ensureSelectedPreview()
 					p.Invalidate()
 				}
@@ -391,9 +438,9 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 }
 
 func sessionBodyBudget(viewportHeight int, split bool) int {
-	// Near-fullscreen 92% viewport card without an artificial row ceiling so
+	// Near-fullscreen 96% viewport card without an artificial row ceiling so
 	// large monitors show generous conversation lists and rich previews.
-	maxCard := (viewportHeight * 92) / 100
+	maxCard := (viewportHeight * 96) / 100
 	if viewportHeight <= 0 {
 		maxCard = 30
 	}
@@ -418,7 +465,7 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 		now := p.currentTime()
-		split := innerW >= 104
+		split := innerW >= 88
 		budget := sessionBodyBudget(ctx.Viewport.Height, split)
 
 		// Reserve space for status banner inside footer when active.
@@ -431,8 +478,8 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 		rightW := 0
 		const splitDivW = 5 // "  │  "
 		if split {
-			leftW = max(46, (innerW*52)/100)
-			rightW = max(32, innerW-leftW-splitDivW)
+			leftW = max(36, (innerW*44)/100)
+			rightW = max(36, innerW-leftW-splitDivW)
 			leftW = innerW - rightW - splitDivW
 			p.lastLeftEndX = 1 + cardPadX + leftW
 		} else {
@@ -485,25 +532,40 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			}
 		}
 
-		tagline := fmt.Sprintf("%d conversation", len(p.items))
+		scopeTotal := len(p.items)
+		tagline := fmt.Sprintf("%d session", len(p.items))
 		if len(p.items) != 1 {
 			tagline += "s"
+		}
+		if p.namedOnly {
+			scopeTotal = p.namedCount()
+			tagline = fmt.Sprintf("%d named", scopeTotal)
 		}
 		if p.opts.Workspace != "" {
 			tagline = p.opts.Workspace + " · " + tagline
 		}
 
 		searchQuery := p.query
-		searchHint := "Type to filter by name, prompt, or model..."
+		searchHint := "Search sessions..."
 		searchCount := ""
-		hints := "↑/↓ navigate · Enter resume · Ctrl+R rename · Ctrl+F fork · Ctrl+D delete · Esc close"
+		searchBadge := ""
+		tabHint := "Tab named"
+		if p.namedOnly {
+			tabHint = "Tab all"
+		}
+		hints := "↑/↓ move · Enter resume · " + tabHint + " · Ctrl+R rename · Ctrl+F fork · Ctrl+D delete · Esc close"
 		if p.renaming {
 			searchQuery = p.renameInput
 			searchHint = "Enter new session name (leave empty to clear)..."
 			searchCount = " [rename]"
 			hints = "Type new name · Enter save · Ctrl+U clear · Esc cancel"
-		} else if p.query != "" {
-			searchCount = fmt.Sprintf("(%d/%d)", len(p.filtered), len(p.items))
+		} else {
+			if p.namedOnly {
+				searchBadge = "◆ named"
+			}
+			if p.query != "" {
+				searchCount = fmt.Sprintf(" (%d/%d)", len(p.filtered), scopeTotal)
+			}
 		}
 
 		footerNeed := len(footer)
@@ -521,6 +583,7 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			SearchQuery:   searchQuery,
 			SearchHint:    searchHint,
 			SearchCount:   searchCount,
+			SearchBadge:   searchBadge,
 			Focused:       p.focused,
 			ShowCursor:    p.focused,
 			Body:          body,
@@ -542,9 +605,13 @@ func (p *SessionPicker) renderListColumn(th *theme.Theme, colW, budget int, now 
 		msg := "No saved sessions in this workspace."
 		if p.query != "" {
 			msg = "No saved sessions match the filter."
+		} else if p.namedOnly {
+			msg = "No named sessions yet. Press Tab for all, or use /name."
 		}
-		rows = append(rows, "  "+th.Fg(th.Dim, msg))
-		p.rowItemIndex = append(p.rowItemIndex, -1)
+		for _, line := range wrapStyled(msg, max(1, colW-2), func(s string) string { return th.Fg(th.Dim, s) }) {
+			rows = append(rows, "  "+line)
+			p.rowItemIndex = append(p.rowItemIndex, -1)
+		}
 		return rows
 	}
 
@@ -772,7 +839,7 @@ func (p *SessionPicker) renderPreviewColumn(th *theme.Theme, it SessionItem, col
 			}
 		}
 		wrapped := wrapStyled(text, turnW, styleFn)
-		const maxLines = 3
+		const maxLines = 4
 		if len(wrapped) > maxLines {
 			wrapped = wrapped[:maxLines]
 			wrapped[maxLines-1] = ansi.Truncate(wrapped[maxLines-1], max(1, turnW-1), "") + th.Fg(th.Dim, "…")

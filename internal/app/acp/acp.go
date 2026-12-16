@@ -155,7 +155,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			err = errors.Join(err, opened.Close())
 			if resumeID == "" {
 				// Roll back only this unpublished new session, never a loaded one.
-				err = errors.Join(err, store.Delete(context.WithoutCancel(ctx), opened.ID()))
+				err = errors.Join(err, store.Delete(context.WithoutCancel(ctx), opened.ID(), session.DeleteOptions{}))
 			}
 		}
 		err = errors.Join(err, store.Close())

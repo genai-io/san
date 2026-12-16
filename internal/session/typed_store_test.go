@@ -182,19 +182,19 @@ func TestTypedStoreReadAttrsAndTrash(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].DisplayTitle() != "Chosen" {
 		t.Fatalf("list attrs: %+v %v", page, err)
 	}
-	if err := store.Delete(ctx, s.ID()); !errors.Is(err, sdksession.ErrBusy) {
+	if err := store.Delete(ctx, s.ID(), DeleteOptions{}); !errors.Is(err, sdksession.ErrBusy) {
 		t.Fatalf("deleted an open session: %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(ctx, s.ID()); !errors.Is(err, ErrPinned) {
+	if err := store.Delete(ctx, s.ID(), DeleteOptions{}); !errors.Is(err, ErrPinned) {
 		t.Fatalf("deleted a pinned session: %v", err)
 	}
 	if err := store.SetAttrs(ctx, s.ID(), AttrsPatch{Pinned: ClearField[bool]()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(ctx, s.ID()); err != nil {
+	if err := store.Delete(ctx, s.ID(), DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Open(ctx, s.ID()); !errors.Is(err, os.ErrNotExist) {
@@ -227,7 +227,7 @@ func TestTypedStoreForkAndParentEvidence(t *testing.T) {
 	if err := child.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(ctx, child.ID()); err != nil {
+	if err := store.Delete(ctx, child.ID(), DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := grandchild.Close(); err != nil {
@@ -449,7 +449,7 @@ func TestTypedStoreCancellationCloseAndInvalidIDs(t *testing.T) {
 		"list":    func(ctx context.Context) error { _, err := store.List(ctx, ListQuery{}); return err },
 		"events":  func(ctx context.Context) error { _, err := store.Events(ctx, "missing", EventQuery{}); return err },
 		"attrs":   func(ctx context.Context) error { return store.SetAttrs(ctx, "missing", AttrsPatch{}) },
-		"delete":  func(ctx context.Context) error { return store.Delete(ctx, "missing") },
+		"delete":  func(ctx context.Context) error { return store.Delete(ctx, "missing", DeleteOptions{}) },
 		"restore": func(ctx context.Context) error { return store.Restore(ctx, "missing") },
 		"clean":   func(ctx context.Context) error { _, err := store.Clean(ctx, CleanOptions{}); return err },
 	}

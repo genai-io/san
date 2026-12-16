@@ -49,13 +49,13 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 		t.Fatalf("List = %+v, %v", page, err)
 	}
 	// Pinned blocks Delete.
-	if err := store.Delete(ctx, "m1"); !errors.Is(err, ErrPinned) {
+	if err := store.Delete(ctx, "m1", DeleteOptions{}); !errors.Is(err, ErrPinned) {
 		t.Fatalf("Delete pinned = %v, want ErrPinned", err)
 	}
 	if err := store.SetAttrs(ctx, "m1", AttrsPatch{Pinned: SetField(false)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(ctx, "m1"); err != nil {
+	if err := store.Delete(ctx, "m1", DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Restore(ctx, "m1"); err != nil {
@@ -136,5 +136,48 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 	}
 	if forkState.Todos == nil || len(*forkState.Todos) != 1 || (*forkState.Todos)[0].Status != todo.StatusDeleted {
 		t.Fatalf("memory fork did not tombstone background todo: %+v", forkState.Todos)
+	}
+
+	if err := store.Delete(ctx, "m1-fork", DeleteOptions{Permanent: true}); !errors.Is(err, sdksession.ErrBusy) {
+		t.Fatalf("Delete(Permanent) open memory session = %v, want ErrBusy", err)
+	}
+	_ = forked.Close()
+	if err := store.SetAttrs(ctx, "m1-fork", AttrsPatch{Pinned: SetField(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, "m1-fork", DeleteOptions{Permanent: true}); !errors.Is(err, ErrPinned) {
+		t.Fatalf("Delete(Permanent) pinned memory session = %v, want ErrPinned", err)
+	}
+	if err := store.SetAttrs(ctx, "m1-fork", AttrsPatch{Pinned: ClearField[bool]()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, "m1-fork", DeleteOptions{Permanent: true}); err != nil {
+		t.Fatalf("Delete(Permanent) live memory session: %v", err)
+	}
+	if err := store.Delete(ctx, "m1-fork", DeleteOptions{Permanent: true}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete(Permanent) missing memory session = %v, want ErrNotExist", err)
+	}
+	_ = reopened.Close()
+	if err := store.Delete(ctx, "m1", DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, "m1", DeleteOptions{Permanent: true}); err != nil {
+		t.Fatalf("Delete(Permanent) trashed memory session: %v", err)
+	}
+	if page, err := store.List(ctx, ListQuery{Visibility: VisibleAll}); err != nil || len(page.Items) != 0 {
+		t.Fatalf("List after Delete(Permanent) = %+v, %v", page, err)
+	}
+
+	if _, err := store.Clean(ctx, CleanOptions{IDs: []string{"../bad"}}); err == nil {
+		t.Fatalf("Clean on memory store accepted invalid ID")
+	}
+	if _, err := store.Clean(ctx, CleanOptions{Limit: -1}); err == nil {
+		t.Fatalf("Clean on memory store accepted negative limit")
+	}
+	if _, err := store.Clean(ctx, CleanOptions{InactiveAfter: -1}); err == nil {
+		t.Fatalf("Clean on memory store accepted negative retention age")
+	}
+	if res, err := store.Clean(ctx, CleanOptions{}); err != nil || len(res.Trashed) != 0 || len(res.Purged) != 0 {
+		t.Fatalf("Clean on memory store = %+v, %v", res, err)
 	}
 }

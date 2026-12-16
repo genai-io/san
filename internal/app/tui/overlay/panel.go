@@ -24,6 +24,7 @@ type CardFrame struct {
 	SearchQuery   string
 	SearchHint    string
 	SearchCount   string // e.g. "(3/12)"
+	SearchBadge   string // optional flush-right filter indicator (e.g. "◆ named")
 	Focused       bool
 	ShowCursor    bool
 	Body          []string
@@ -176,24 +177,47 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 		if ph == "" {
 			ph = "Type to filter…"
 		}
+		badge := strings.TrimSpace(frame.SearchBadge)
+		badgeW := ansi.Width(badge)
+		badgeReserve := 0
+		if badgeW > 0 && innerW >= badgeW+8 {
+			badgeReserve = badgeW + 2
+		} else {
+			badge = ""
+			badgeW = 0
+		}
 		var spans []surfaceSpan
 		spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
+		leftW := 1
 		if frame.SearchQuery == "" {
 			if frame.Focused && frame.ShowCursor {
 				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				leftW++
 			}
-			spans = append(spans, surfaceSpan{text: ph, style: th.Style().Fg(th.Muted)})
+			phText := ansi.Truncate(ph, max(1, innerW-leftW-badgeReserve-1), "…")
+			spans = append(spans, surfaceSpan{text: phText, style: th.Style().Fg(th.Muted)})
+			leftW += ansi.Width(phText)
 		} else {
 			countW := ansi.Width(frame.SearchCount)
-			queryBudget := max(1, innerW-3-countW)
+			queryBudget := max(1, innerW-3-countW-badgeReserve)
 			q := clipInputTail(frame.SearchQuery, queryBudget)
 			spans = append(spans, surfaceSpan{text: q, style: th.Style().Fg(th.TextBright)})
+			leftW += ansi.Width(q)
 			if frame.Focused && frame.ShowCursor {
 				spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				leftW++
 			}
 			if frame.SearchCount != "" {
 				spans = append(spans, surfaceSpan{text: frame.SearchCount, style: th.Style().Fg(th.Muted)})
+				leftW += countW
 			}
+		}
+		if badge != "" {
+			gap := max(1, innerW-leftW-badgeW-1)
+			spans = append(spans,
+				surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+				surfaceSpan{text: badge, style: th.Style().Fg(th.Accent)},
+			)
 		}
 		rows = append(rows, renderSurfaceRow(th, innerW, spans...))
 		rows = append(rows, "")

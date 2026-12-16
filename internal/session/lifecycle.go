@@ -180,6 +180,69 @@ func (l library) restoreLocked(id string) error {
 	return nil
 }
 
+// purgeNow permanently removes a closed, unpinned live session or a trashed
+// session. It stages the directory under trash/.purging-<id> before removal so
+// an interrupted delete never leaves a half-removed live session and can be
+// finished by Clean.
+func (l library) purgeNow(ctx context.Context, id string) error {
+	return l.withLock(ctx, id, func() error {
+		return l.purgeNowLocked(ctx, id)
+	})
+}
+
+func (l library) purgeNowLocked(ctx context.Context, id string) error {
+	dir := l.sessionDir(id)
+	hidden := filepath.Join(l.trashRoot(), purgingPrefix+id)
+
+	if _, err := os.Stat(filepath.Join(dir, eventsFileName)); err == nil {
+		log, err := openEventLog(ctx, dir)
+		if err != nil {
+			return err
+		}
+		closed := false
+		defer func() {
+			if !closed {
+				_ = log.close()
+			}
+		}()
+		attrs, err := readAttrs(dir)
+		if err != nil {
+			return err
+		}
+		if attrs.Pinned {
+			return ErrPinned
+		}
+		if err := os.MkdirAll(l.trashRoot(), 0o700); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(hidden); err != nil {
+			return err
+		}
+		if err := l.move(dir, hidden); err != nil {
+			return err
+		}
+		closed = true
+		closeErr := log.close()
+		_ = os.Remove(l.cacheFile(id))
+		return errors.Join(closeErr, os.RemoveAll(hidden))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	trashed := l.trashDir(id)
+	if _, err := os.Stat(trashed); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(hidden); err != nil {
+		return err
+	}
+	if err := l.move(trashed, hidden); err != nil {
+		return err
+	}
+	_ = os.Remove(l.cacheFile(id))
+	return os.RemoveAll(hidden)
+}
+
 // trashed lists the trash, oldest first. Names starting with "." are staging.
 func (l library) trashed(ctx context.Context) ([]Trashed, error) {
 	entries, err := os.ReadDir(l.trashRoot())

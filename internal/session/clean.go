@@ -249,6 +249,16 @@ func (s *Store) collectBlobsLocked(ctx context.Context, dir, id string, old func
 	if err != nil {
 		return err
 	}
+	var candidates []string
+	for _, f := range files {
+		path := filepath.Join(blobs, f.Name())
+		if validBlobDigest(f.Name()) && old(path) {
+			candidates = append(candidates, f.Name())
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
 	state, err := s.readEventsIn(ctx, dir, id, nil)
 	if err != nil {
 		return nil
@@ -259,10 +269,9 @@ func (s *Store) collectBlobsLocked(ctx context.Context, dir, id string, old func
 			used[in.Input.Standalone] = true
 		}
 	}
-	for _, f := range files {
-		path := filepath.Join(blobs, f.Name())
-		if validBlobDigest(f.Name()) && !used[f.Name()] && old(path) {
-			if err := remove(path); err != nil {
+	for _, name := range candidates {
+		if !used[name] {
+			if err := remove(filepath.Join(blobs, name)); err != nil {
 				return err
 			}
 		}
