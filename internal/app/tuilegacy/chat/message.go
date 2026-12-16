@@ -956,18 +956,31 @@ func renderToolCall(sb *strings.Builder, tc core.ToolCall, params ToolCallsParam
 		sb.WriteString(toolLine + "\n")
 		var p map[string]any
 		if err := json.Unmarshal([]byte(tc.Input), &p); err == nil {
+			keys := make([]string, 0, len(p))
+			for k := range p {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
 			indent := strings.Repeat(" ", toolResultExpandedStyle.GetPaddingLeft())
 			style := toolResultExpandedStyle.PaddingLeft(0)
-			for k, v := range p {
-				if s, ok := v.(string); ok {
-					prefix := indent + k + ": "
-					if len(s) > 80 || params.Width > 0 && lipgloss.Width(prefix) >= params.Width {
-						sb.WriteString(renderGutteredLine(indent, indent, style, k+":", params.Width))
-						sb.WriteString(renderGutteredLine(indent, indent, style, s, params.Width))
-					} else {
-						continuation := strings.Repeat(" ", lipgloss.Width(prefix))
-						sb.WriteString(renderGutteredLine(prefix, continuation, style, s, params.Width))
+			for _, k := range keys {
+				s, ok := p[k].(string)
+				if !ok {
+					continue
+				}
+				prefix := indent + k + ": "
+				if strings.Contains(s, "\n") || len(s) > 80 || params.Width > 0 && lipgloss.Width(prefix) >= params.Width {
+					sb.WriteString(renderGutteredLine(indent, indent, style, k+":", params.Width))
+					for _, line := range normalizeDisplayLines(s) {
+						if line == "" {
+							sb.WriteString("\n")
+							continue
+						}
+						sb.WriteString(renderGutteredLine(indent, indent, style, line, params.Width))
 					}
+				} else {
+					continuation := strings.Repeat(" ", lipgloss.Width(prefix))
+					sb.WriteString(renderGutteredLine(prefix, continuation, style, s, params.Width))
 				}
 			}
 		}

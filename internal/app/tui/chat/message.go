@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -299,14 +300,22 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 				out = append(out, th.Fg(th.Muted, "✦ "+label))
 			case ThinkingExpanded:
 				innerW := max(1, cols-1-2)
-				wrapped := WrapStyled(strings.TrimSpace(a.thinkingBuf.String()), innerW, func(line string) string {
-					return th.Fg(th.Muted, line)
-				})
-				for i, line := range wrapped {
-					if i == 0 {
-						out = append(out, th.Fg(th.Muted, "✦ ")+line)
-					} else {
-						out = append(out, "  "+line)
+				thinking := collapseThinkingBlankLines(a.thinkingBuf.String())
+				if thinking != "" {
+					wrapped := WrapStyled(thinking, innerW, func(line string) string {
+						if line == "" {
+							return ""
+						}
+						return th.Fg(th.Muted, line)
+					})
+					for i, line := range wrapped {
+						if i == 0 {
+							out = append(out, th.Fg(th.Muted, "✦ ")+line)
+						} else if line == "" {
+							out = append(out, "")
+						} else {
+							out = append(out, "  "+line)
+						}
 					}
 				}
 			}
@@ -344,4 +353,30 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		return out
 	})
+}
+
+// collapseThinkingBlankLines normalizes line endings, trims leading/trailing
+// visually blank lines, and collapses runs of consecutive blank lines to one.
+func collapseThinkingBlankLines(s string) string {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	var out []string
+	pendingBlank := false
+	for line := range strings.SplitSeq(s, "\n") {
+		plain := strings.TrimSpace(ansi.Strip(line))
+		if plain == "" || ansi.Width(plain) == 0 {
+			if len(out) > 0 {
+				pendingBlank = true
+			}
+			continue
+		}
+		if len(out) == 0 {
+			line = strings.TrimLeftFunc(line, unicode.IsSpace)
+		}
+		if pendingBlank {
+			out = append(out, "")
+			pendingBlank = false
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }

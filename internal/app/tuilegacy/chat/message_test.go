@@ -841,11 +841,11 @@ func TestRenderToolCallsNestsGenericFailureWithoutRepeatingToolName(t *testing.T
 	if strings.Count(rendered, "WebSearch") != 1 {
 		t.Fatalf("WebSearch should be named only in its call header, got %q", rendered)
 	}
-	if !strings.Contains(rendered, "  ┊ request failed\n    \n  ┊ retry later\n  └ failed\n") {
-		t.Fatalf("generic failure should use the nested result layout without connector-only rows, got %q", rendered)
+	if !strings.Contains(rendered, "  ┊ request failed\n  ┊\n  ┊ retry later\n  └ failed\n") {
+		t.Fatalf("generic failure should keep a continuous vertical rail across blank lines, got %q", rendered)
 	}
-	if strings.Contains(rendered, "  ┊ \n") {
-		t.Fatalf("blank output lines should not render connector-only rows, got %q", rendered)
+	if strings.Contains(rendered, "  ┊ \n") || strings.Contains(rendered, "    \n") {
+		t.Fatalf("blank output lines should render continuous rail without trailing spaces or gaps, got %q", rendered)
 	}
 }
 
