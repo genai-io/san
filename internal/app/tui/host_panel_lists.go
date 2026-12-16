@@ -1087,15 +1087,19 @@ func shortenHomePath(p string) string {
 }
 
 func (h *Host) openSessionPicker() {
+	h.openSessionPickerFiltered(false)
+}
+
+func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 	if h.sessions == nil {
 		h.addNotice(chat.NoticeWarning, "Session store unavailable.")
 		return
 	}
-	currentID := ""
-	if h.session != nil {
-		currentID = h.session.ID()
-	}
 	loadItems := func() ([]overlay.SessionItem, error) {
+		currentID := ""
+		if h.session != nil {
+			currentID = h.session.ID()
+		}
 		page, err := h.sessions.List(context.Background(), session.ListQuery{Limit: 200, WithMessages: true})
 		if err != nil {
 			return nil, err
@@ -1153,6 +1157,7 @@ func (h *Host) openSessionPicker() {
 	var picker *overlay.SessionPicker
 	picker = overlay.NewSessionPicker(items, overlay.SessionPickerOptions{
 		Workspace: shortenHomePath(h.cwd),
+		NamedOnly: namedOnly,
 		OnResume: func(item overlay.SessionItem) {
 			h.dismissOverlay()
 			if err := h.resumeSessionByID(context.Background(), item.ID); err != nil {
@@ -1188,7 +1193,19 @@ func (h *Host) openSessionPicker() {
 			_ = h.resumeSessionByID(context.Background(), forked.ID())
 		},
 		OnDelete: func(item overlay.SessionItem) {
-			if err := h.sessions.Delete(context.Background(), item.ID); err != nil {
+			ctx := context.Background()
+			if h.session != nil && h.session.ID() == item.ID {
+				if h.streaming {
+					picker.SetStatus("Cannot delete the active session while streaming", true)
+					return
+				}
+				if attrs, aerr := h.sessions.Attrs(ctx, item.ID); aerr == nil && attrs.Pinned {
+					picker.SetStatus(fmt.Sprintf("Delete failed: %v", session.ErrPinned), true)
+					return
+				}
+				h.resetConversation()
+			}
+			if err := h.sessions.Purge(ctx, item.ID); err != nil {
 				picker.SetStatus(fmt.Sprintf("Delete failed: %v", err), true)
 				return
 			}
@@ -1198,7 +1215,7 @@ func (h *Host) openSessionPicker() {
 				return
 			}
 			picker.Reload(nextItems)
-			picker.SetStatus("Deleted "+item.Title, false)
+			picker.SetStatus(fmt.Sprintf("Deleted %q", item.Title), false)
 		},
 		LoadPreview: func(id string, onReady func(overlay.SessionPreview)) {
 			go func() {
@@ -1273,7 +1290,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	}
 	// Keep the opening turn + the most recent turns so users immediately recognize
 	// both how the conversation started and where it left off.
-	const maxTurns = 7
+	const maxTurns = 12
 	if len(turns) <= maxTurns {
 		return overlay.SessionPreview{Turns: turns}
 	}

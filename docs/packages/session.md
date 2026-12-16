@@ -88,8 +88,9 @@ tree via `Parent` (`1 <= Parent < Seq`):
   clones the entire tree prefix unchanged.
 - `Store.Export` writes portable `ExportJSONL` (active branch or full tree)
   and standalone `ExportHTML` without acquiring the writer lock.
-- `Delete`, `Restore` and `Clean` manage whole-directory trash (7-day purge
-  window), pin protection, dry-run retention and unreferenced blob GC.
+- `Delete`, `Restore`, `Purge` and `Clean` manage whole-directory trash (7-day
+  purge window), immediate permanent removal, pin protection, dry-run retention
+  and unreferenced blob GC.
 
 ## Files and tests
 

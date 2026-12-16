@@ -1,0 +1,108 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
+)
+
+func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cwd := t.TempDir()
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{Version: "test"},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(140, 40),
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	ctx := context.Background()
+
+	// Create a closed unnamed session.
+	sUnnamed, err := h.sessions.Create(ctx, session.CreateOptions{ID: "sess-unnamed", InitialCWD: cwd})
+	if err != nil {
+		t.Fatalf("Create unnamed: %v", err)
+	}
+	if err := sUnnamed.Append(ctx, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("throwaway question")}}},
+	}); err != nil {
+		t.Fatalf("Append unnamed: %v", err)
+	}
+	if err := sUnnamed.Close(); err != nil {
+		t.Fatalf("Close unnamed: %v", err)
+	}
+
+	// Publish and name the currently active session.
+	activeID := h.session.ID()
+	if err := h.session.Append(ctx, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u2", Role: ai.RoleUser, Content: ai.TextContent("refactor auth")}}},
+	}); err != nil {
+		t.Fatalf("Append active: %v", err)
+	}
+	if err := h.session.SetAttrs(ctx, session.AttrsPatch{Title: session.SetField("auth-refactor")}); err != nil {
+		t.Fatalf("SetAttrs active: %v", err)
+	}
+
+	// 1. `/resume named` opens SessionPicker filtered to named sessions only.
+	if !h.handleSlashCommand("/resume named") {
+		t.Fatalf("/resume named not handled")
+	}
+	picker, ok := h.activeOverlayComp.(*overlay.SessionPicker)
+	if !ok || picker == nil {
+		t.Fatalf("expected *overlay.SessionPicker, got %T", h.activeOverlayComp)
+	}
+	rctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 40}}
+	plain := ansi.Strip(strings.Join(picker.Render(rctx, 134).Rows, "\n"))
+	if !strings.Contains(plain, "auth-refactor") || !strings.Contains(plain, "◆ named") {
+		t.Fatalf("expected named view to show auth-refactor and badge:\n%s", plain)
+	}
+	if strings.Contains(plain, "throwaway question") {
+		t.Fatalf("expected /resume named to hide unnamed sessions:\n%s", plain)
+	}
+
+	// 2. Pressing Ctrl+D twice permanently purges the currently open session
+	// (no ErrBusy, no trash copy) and switches h.session to a fresh draft.
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+
+	if h.session == nil || h.session.ID() == activeID {
+		t.Fatalf("expected deleting current session to switch to a fresh draft, still on %q", activeID)
+	}
+	page, err := h.sessions.List(ctx, session.ListQuery{Visibility: session.VisibleAll})
+	if err != nil {
+		t.Fatalf("List VisibleAll: %v", err)
+	}
+	for _, it := range page.Items {
+		if it.SessionID == activeID {
+			t.Fatalf("expected purged active session %q to be completely removed (not even in trash)", activeID)
+		}
+	}
+
+	// 3. Switch to All view with Tab and permanently delete the remaining unnamed session.
+	picker.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	picker.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+
+	page, err = h.sessions.List(ctx, session.ListQuery{Visibility: session.VisibleAll})
+	if err != nil {
+		t.Fatalf("List VisibleAll after second delete: %v", err)
+	}
+	if len(page.Items) != 0 {
+		t.Fatalf("expected all sessions purged permanently, remaining: %+v", page.Items)
+	}
+}

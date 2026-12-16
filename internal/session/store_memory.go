@@ -222,6 +222,26 @@ func (m *memoryStore) restore(id string) error {
 	return nil
 }
 
+func (m *memoryStore) purge(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.sessions[id]; ok {
+		if m.writers[id] {
+			return sdksession.ErrBusy
+		}
+		if rec.attrs.Pinned {
+			return ErrPinned
+		}
+		delete(m.sessions, id)
+		return nil
+	}
+	if _, ok := m.trashed[id]; ok {
+		delete(m.trashed, id)
+		return nil
+	}
+	return os.ErrNotExist
+}
+
 func (s *Store) forkMemory(_ context.Context, srcID string, opts ForkOptions) (*Session, error) {
 	if err := ValidateStorageID(opts.ID); err != nil {
 		return nil, err

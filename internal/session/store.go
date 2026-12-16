@@ -319,6 +319,18 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return (library{root: s.projectDir}).trash(ctx, id, time.Now())
 }
 
+// Purge permanently removes a closed, unpinned live session or a trashed
+// session along with its cached overview.
+func (s *Store) Purge(ctx context.Context, id string) error {
+	if err := s.checkID(ctx, id); err != nil {
+		return err
+	}
+	if s.isMemory() {
+		return s.memory.purge(id)
+	}
+	return (library{root: s.projectDir}).purgeNow(ctx, id)
+}
+
 func (s *Store) Restore(ctx context.Context, id string) error {
 	if err := s.checkID(ctx, id); err != nil {
 		return err
@@ -332,6 +344,9 @@ func (s *Store) Restore(ctx context.Context, id string) error {
 func (s *Store) Clean(ctx context.Context, opts CleanOptions) (CleanResult, error) {
 	if err := s.check(ctx); err != nil {
 		return CleanResult{}, err
+	}
+	if s.isMemory() {
+		return CleanResult{}, nil
 	}
 	for _, id := range opts.IDs {
 		if err := ValidateStorageID(id); err != nil {

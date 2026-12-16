@@ -519,6 +519,14 @@ func (h *Host) Run(ctx context.Context) error {
 	h.autoConnectMCP()
 	h.startGroupPolling()
 	defer h.stopGroupPolling()
+	if h.sessions != nil {
+		store := h.sessions
+		go func() {
+			cleanCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_, _ = store.Clean(cleanCtx, session.CleanOptions{})
+		}()
+	}
 	h.refreshStatus()
 	if h.showGitBar {
 		h.pollGitBarAsync()

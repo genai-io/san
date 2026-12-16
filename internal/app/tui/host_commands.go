@@ -280,11 +280,15 @@ func (h *Host) handleSlashCommand(text string) bool {
 		return true
 
 	case "resume":
-		if args != "" {
-			if err := h.resumeSessionByID(context.Background(), args); err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume %s: %v", args, err))
+		trimmed := strings.TrimSpace(args)
+		switch {
+		case strings.EqualFold(trimmed, "named"):
+			h.openSessionPickerFiltered(true)
+		case trimmed != "":
+			if err := h.resumeSessionByID(context.Background(), trimmed); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume %s: %v", trimmed, err))
 			}
-		} else {
+		default:
 			h.openSessionPicker()
 		}
 		return true
@@ -616,8 +620,8 @@ const (
 	cardStandardMax = 92
 	cardWidePct     = 88
 	cardWideMax     = 102
-	cardLargePct    = 96
-	cardLargeMax    = 180
+	cardLargePct    = 98
+	cardLargeMax    = 240
 )
 
 func (h *Host) showStandardCard(comp tui.Component) {
@@ -629,7 +633,7 @@ func (h *Host) showWideCard(comp tui.Component) {
 }
 
 func (h *Host) showLargeCard(comp tui.Component) {
-	h.showCardOverlaySized(comp, cardLargePct, cardLargeMax, 92)
+	h.showCardOverlaySized(comp, cardLargePct, cardLargeMax, 96)
 }
 
 func (h *Host) showCardOverlay(comp tui.Component, widthPct, maxWidth int) {

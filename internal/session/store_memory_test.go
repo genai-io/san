@@ -137,4 +137,35 @@ func TestMemoryStoreFullLifecycle(t *testing.T) {
 	if forkState.Todos == nil || len(*forkState.Todos) != 1 || (*forkState.Todos)[0].Status != todo.StatusDeleted {
 		t.Fatalf("memory fork did not tombstone background todo: %+v", forkState.Todos)
 	}
+
+	// Purge removes live and trashed sessions in memory and honours busy/pinned guards.
+	if err := store.Purge(ctx, "m1-fork"); !errors.Is(err, sdksession.ErrBusy) {
+		t.Fatalf("Purge open memory session = %v, want ErrBusy", err)
+	}
+	_ = forked.Close()
+	if err := store.SetAttrs(ctx, "m1-fork", AttrsPatch{Pinned: SetField(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Purge(ctx, "m1-fork"); !errors.Is(err, ErrPinned) {
+		t.Fatalf("Purge pinned memory session = %v, want ErrPinned", err)
+	}
+	if err := store.SetAttrs(ctx, "m1-fork", AttrsPatch{Pinned: ClearField[bool]()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Purge(ctx, "m1-fork"); err != nil {
+		t.Fatalf("Purge live memory session: %v", err)
+	}
+	if err := store.Purge(ctx, "m1-fork"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Purge missing memory session = %v, want ErrNotExist", err)
+	}
+	_ = reopened.Close()
+	if err := store.Delete(ctx, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Purge(ctx, "m1"); err != nil {
+		t.Fatalf("Purge trashed memory session: %v", err)
+	}
+	if page, err := store.List(ctx, ListQuery{Visibility: VisibleAll}); err != nil || len(page.Items) != 0 {
+		t.Fatalf("List after Purge = %+v, %v", page, err)
+	}
 }

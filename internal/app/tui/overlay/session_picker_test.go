@@ -64,13 +64,13 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	p.now = func() time.Time { return base }
 	p.SetFocused(true)
 
-	// 1. Wide terminal (>= 110 cols) renders Master-Detail split without redundant
+	// 1. Wide terminal (>= 94 cols) renders Master-Detail split without redundant
 	// time headers, left-column message counts, or repeated right-pane workspace/named/relative-time.
 	wideCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 160, Height: 40}}
 	widePlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
 	for _, want := range []string{
 		"Sessions",
-		"~/Workspace/genai-io/san · 2 conversations",
+		"~/Workspace/genai-io/san · 2 sessions",
 		"◆ Fix TUI Parity",
 		"current · 2m ago",
 		"fork · yesterday",
@@ -79,6 +79,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 		"帮我全面排查新 TUI 的细节差异",
 		"5 earlier turns",
 		"已整理完 3 个核心改进点。 · 2 tools",
+		"Tab named",
 	} {
 		if !strings.Contains(widePlain, want) {
 			t.Fatalf("wide SessionPicker missing %q:\n%s", want, widePlain)
@@ -96,9 +97,9 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 		t.Fatalf("clicking right preview pane should not resume a session, got %q", resumed)
 	}
 
-	// 2. Narrow terminal (< 104 inner cols) gracefully degrades to single-column list (with message counts) + footer.
-	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 28}}
-	narrowPlain := ansi.Strip(strings.Join(p.Render(narrowCtx, 90).Rows, "\n"))
+	// 2. Narrow terminal (< 88 inner cols) gracefully degrades to single-column list (with message counts) + footer.
+	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 88, Height: 28}}
+	narrowPlain := ansi.Strip(strings.Join(p.Render(narrowCtx, 86).Rows, "\n"))
 	if !strings.Contains(narrowPlain, "current · 18 msgs · 2m ago") || !strings.Contains(narrowPlain, "deepseek-v4-pro · 2 branches · 8b3ca9e3") {
 		t.Fatalf("narrow SessionPicker missing expected single-column content:\n%s", narrowPlain)
 	}
@@ -114,7 +115,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 		t.Fatalf("rename callback got (%q, %q), want (first, Renamed Session)", renamedID, renamedTo)
 	}
 
-	// 4. Search filters by model name, and Ctrl+D requires two-step confirmation.
+	// 4. Search filters by model name, and Ctrl+D requires two-step permanent delete confirmation.
 	for _, r := range "claude" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
@@ -125,6 +126,10 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	if deleted != "" {
 		t.Fatalf("first Ctrl+D should only arm delete confirmation")
+	}
+	confirmPlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
+	if !strings.Contains(confirmPlain, "permanently?") {
+		t.Fatalf("expected permanent delete confirmation prompt:\n%s", confirmPlain)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	if deleted != "9f00112233445566778899aa" {
@@ -140,5 +145,39 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if resumed != "8b3ca9e33c0c817aeb11b6a2" {
 		t.Fatalf("resumed = %q, want first session", resumed)
+	}
+}
+
+func TestSessionPickerNamedFilterToggle(t *testing.T) {
+	base := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	items := []SessionItem{
+		{ID: "s1", Title: "auth-refactor", Named: true, Messages: 8, LastActive: base.Add(-1 * time.Hour)},
+		{ID: "s2", Title: "quick throwaway prompt", Named: false, Messages: 2, LastActive: base.Add(-2 * time.Hour)},
+	}
+	p := NewSessionPicker(items, SessionPickerOptions{Workspace: "~/work/san", NamedOnly: true})
+	p.now = func() time.Time { return base }
+	p.SetFocused(true)
+
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 36}}
+	namedPlain := ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+	for _, want := range []string{"~/work/san · 1 named", "◆ named", "◆ auth-refactor", "Tab all"} {
+		if !strings.Contains(namedPlain, want) {
+			t.Fatalf("named-only view missing %q:\n%s", want, namedPlain)
+		}
+	}
+	if strings.Contains(namedPlain, "quick throwaway prompt") {
+		t.Fatalf("named-only view should hide unnamed sessions:\n%s", namedPlain)
+	}
+
+	// Tab switches back to All view showing unnamed sessions too.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	allPlain := ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+	for _, want := range []string{"~/work/san · 2 sessions", "quick throwaway prompt", "Tab named"} {
+		if !strings.Contains(allPlain, want) {
+			t.Fatalf("all view missing %q:\n%s", want, allPlain)
+		}
+	}
+	if strings.Contains(allPlain, "◆ named") {
+		t.Fatalf("all view should not display named badge:\n%s", allPlain)
 	}
 }
