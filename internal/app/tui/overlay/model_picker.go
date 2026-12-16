@@ -95,7 +95,7 @@ type credFormState struct {
 //     inline masked credential form with paste, OAuth login prompt, refresh,
 //     and disconnect.
 type ModelPicker struct {
-	tui.Cache
+	tui.Node
 	choices   []ModelChoice
 	providers []ProviderEntry
 	callbacks ModelPickerCallbacks
@@ -140,7 +140,7 @@ func (m *ModelPicker) Reload(choices []ModelChoice, providers []ProviderEntry) {
 	m.providers = providers
 	m.rebuildModelRows()
 	m.rebuildProviderRows()
-	m.Invalidate()
+	m.Changed()
 }
 
 // SetStatus displays a live async status line inside the panel (e.g.,
@@ -148,11 +148,11 @@ func (m *ModelPicker) Reload(choices []ModelChoice, providers []ProviderEntry) {
 func (m *ModelPicker) SetStatus(text string, isErr bool) {
 	m.statusText = text
 	m.statusErr = isErr
-	m.Invalidate()
+	m.Changed()
 }
 
 func (m *ModelPicker) Focused() bool     { return m.focused }
-func (m *ModelPicker) SetFocused(f bool) { m.focused = f; m.Invalidate() }
+func (m *ModelPicker) SetFocused(f bool) { m.focused = f; m.Changed() }
 
 func (m *ModelPicker) rebuildModelRows() {
 	q := strings.ToLower(strings.TrimSpace(string(m.query)))
@@ -221,7 +221,7 @@ func (m *ModelPicker) rebuildModelRows() {
 		}
 		m.scrollTop = 0
 	}
-	m.Invalidate()
+	m.Changed()
 }
 
 func (m *ModelPicker) rebuildProviderRows() {
@@ -251,23 +251,23 @@ func (m *ModelPicker) rebuildProviderRows() {
 	if m.activeTab == 1 && m.selected >= len(m.providerRows) {
 		m.selected = max(0, len(m.providerRows)-1)
 	}
-	m.Invalidate()
+	m.Changed()
 }
 
-func (m *ModelPicker) HandlePaste(p term.PasteEvent) tui.KeyResult {
+func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(p.Text))
 	if clean == "" {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	if m.credForm.active {
 		m.credForm.values[m.credForm.focus] = append(m.credForm.values[m.credForm.focus], []rune(clean)...)
 		m.credForm.errMsg = ""
-		m.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		m.Changed()
+		return true
 	}
 	m.query = append(m.query, []rune(clean)...)
 	m.onQueryChanged()
-	return tui.KeyResult{Handled: true, Render: true}
+	return true
 }
 
 func (m *ModelPicker) onQueryChanged() {
@@ -278,7 +278,7 @@ func (m *ModelPicker) onQueryChanged() {
 	}
 }
 
-func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	if m.credForm.active {
 		return m.handleCredFormKey(k)
 	}
@@ -288,31 +288,31 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
 		if m.callbacks.OnCancel != nil {
 			m.callbacks.OnCancel()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyTab:
 		m.setActiveTab((m.activeTab + 1) % 2)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyUp:
 		m.moveSelection(-1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyDown:
 		m.moveSelection(1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyLeft:
 		if m.activeTab == 0 {
 			m.stepEffort(-1)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyRight:
 		if m.activeTab == 0 {
 			m.stepEffort(1)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyEnter:
 		if m.activeTab == 0 {
@@ -321,66 +321,66 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) tui.KeyResult {
 					m.callbacks.OnPickModel(m.modelRows[m.selected].choice)
 				}
 			}
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		m.activateProviderRow()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyBackspace:
 		if len(m.query) > 0 {
 			m.query = m.query[:len(m.query)-1]
 			m.onQueryChanged()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		// In Providers tab with empty search query, 'd' disconnects and 'r' refreshes.
 		if m.activeTab == 1 && len(m.query) == 0 {
 			switch k.Rune {
 			case 'd':
 				m.disconnectFocusedProvider()
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			case 'r':
 				m.refreshFocusedProvider()
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			}
 		}
 		m.query = append(m.query, k.Rune)
 		m.onQueryChanged()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
-func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) tui.KeyResult {
+func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEscape:
 		m.credForm = credFormState{}
-		m.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		m.Changed()
+		return true
 	case term.KeyTab, term.KeyDown:
 		if len(m.credForm.vars) > 1 {
 			m.credForm.focus = (m.credForm.focus + 1) % len(m.credForm.vars)
-			m.Invalidate()
+			m.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyUp:
 		if len(m.credForm.vars) > 1 {
 			m.credForm.focus = (m.credForm.focus - 1 + len(m.credForm.vars)) % len(m.credForm.vars)
-			m.Invalidate()
+			m.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyBackspace:
 		cur := m.credForm.values[m.credForm.focus]
 		if len(cur) > 0 {
 			m.credForm.values[m.credForm.focus] = cur[:len(cur)-1]
 			m.credForm.errMsg = ""
-			m.Invalidate()
+			m.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		secrets := make(map[string]string, len(m.credForm.vars))
 		for i, name := range m.credForm.vars {
@@ -388,8 +388,8 @@ func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) tui.KeyResult {
 			if i < m.credForm.required && val == "" {
 				m.credForm.errMsg = fmt.Sprintf("%s is required", name)
 				m.credForm.focus = i
-				m.Invalidate()
-				return tui.KeyResult{Handled: true, Render: true}
+				m.Changed()
+				return true
 			}
 			if val != "" {
 				secrets[name] = val
@@ -401,16 +401,16 @@ func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) tui.KeyResult {
 		if m.callbacks.OnConnect != nil {
 			m.callbacks.OnConnect(pid, auth, secrets)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			m.credForm.values[m.credForm.focus] = append(m.credForm.values[m.credForm.focus], k.Rune)
 			m.credForm.errMsg = ""
-			m.Invalidate()
+			m.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (m *ModelPicker) moveSelection(step int) {
@@ -419,7 +419,7 @@ func (m *ModelPicker) moveSelection(step int) {
 			return
 		}
 		m.selected = (m.selected + step + len(m.providerRows)) % len(m.providerRows)
-		m.Invalidate()
+		m.Changed()
 		return
 	}
 	if len(m.modelRows) == 0 {
@@ -429,7 +429,7 @@ func (m *ModelPicker) moveSelection(step int) {
 	for tries := 0; tries < n; tries++ {
 		m.selected = (m.selected + step + n) % n
 		if !m.modelRows[m.selected].isHeader {
-			m.Invalidate()
+			m.Changed()
 			return
 		}
 	}
@@ -460,7 +460,7 @@ func (m *ModelPicker) stepEffort(dir int) {
 	if m.callbacks.OnChangeEffort != nil {
 		m.callbacks.OnChangeEffort(c.ModelID, c.Effort)
 	}
-	m.Invalidate()
+	m.Changed()
 }
 
 func (m *ModelPicker) focusedAuthMethod() (AuthMethodEntry, bool) {
@@ -553,7 +553,7 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 		masked:     am.AuthMethod != llm.AuthVertex,
 		hint:       am.Hint,
 	}
-	m.Invalidate()
+	m.Changed()
 }
 
 func (m *ModelPicker) disconnectFocusedProvider() {
@@ -601,7 +601,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		} else {
 			m.moveSelection(1)
 		}
-		return tui.MouseResult{Handled: true, Render: true}
+		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active {
 		if e.Y == m.tabRowY {
@@ -610,7 +610,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					if m.activeTab != i {
 						m.setActiveTab(i)
 					}
-					return tui.MouseResult{Handled: true, Render: true}
+					return tui.MouseResult{Handled: true}
 				}
 			}
 		}
@@ -620,8 +620,8 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 
 var modelPickerTabs = []string{"Models", "Providers"}
 
-func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return m.Cache.Render(ctx, width, func(cols int) []string {
+func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
+	return m.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
@@ -681,7 +681,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			Status:        m.statusText,
 			StatusErr:     m.statusErr,
 			Hints:         hints,
-		}).Rows
+		})
 	})
 }
 

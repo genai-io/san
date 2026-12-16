@@ -62,9 +62,9 @@ type Options struct {
 }
 
 // Host is the single-owner interactive TUI host that wires San's runtime,
-// session, permissions, and commands onto tui.Engine.
+// session, permissions, and commands onto tui.App.
 type Host struct {
-	engine            *tui.Engine
+	engine            *tui.App
 	layout            *Layout
 	runOpts           setting.RunOptions
 	cwd               string
@@ -472,7 +472,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	})
 	h.engine.SetRoot(h.layout.Root)
 	h.engine.SetFocus(h.layout.Composer)
-	h.engine.AddKeyListener(h.handleGlobalKey)
+	h.engine.OnKey(h.handleGlobalKey)
 
 	if err := h.openOrResumeSession(context.Background()); err != nil {
 		if h.runOpts.ResumeID != "" {
@@ -498,13 +498,13 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	return h, nil
 }
 
-// Engine exposes the underlying tui.Engine for tests.
-func (h *Host) Engine() *tui.Engine { return h.engine }
+// Engine exposes the underlying tui.App for tests.
+func (h *Host) Engine() *tui.App { return h.engine }
 
 // Layout exposes the root Layout for tests.
 func (h *Host) Layout() *Layout { return h.layout }
 
-// Run starts the spinner loop, optional initial prompt, and blocks on tui.Engine.Run.
+// Run starts the spinner loop, optional initial prompt, and blocks on tui.App.Run.
 func (h *Host) Run(ctx context.Context) error {
 	h.executeStartupHooks()
 	h.startSpinnerLoop()
@@ -593,23 +593,23 @@ func (h *Host) Close() error {
 	return err
 }
 
-func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
+func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// If transcript text is currently selected (e.g. mouse drag in fullscreen mode
 	// on Windows/Linux/macOS), Ctrl+C copies the selection instead of clearing the
 	// composer draft, interrupting a turn, cancelling a docked prompt, or exiting.
 	if key := e.String(); (strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c")) && h.engine != nil && h.engine.CopySelection() {
 		h.engine.ClearSelection()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	promptActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
 	if promptActive {
-		return tui.KeyResult{}
+		return false
 	}
 	if h.activeOverlay != nil && e.String() != "ctrl+c" {
-		return tui.KeyResult{}
+		return false
 	}
 	switch e.String() {
 	case "ctrl+c":
@@ -618,41 +618,43 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 			h.layout.Composer.SetText("")
 			h.layout.Suggestions.Clear()
 			h.clearPendingImages()
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if h.streaming || h.compacting || h.autopilotDeciding {
 			h.Interrupt()
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if h.hasRunningFlow() {
 			h.stopFlowCommand(nil)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		now := time.Now()
 		if !h.lastCtrlC.IsZero() && now.Sub(h.lastCtrlC) < time.Second {
-			return tui.KeyResult{Handled: true, Quit: true}
+			h.engine.Quit()
+			return true
 		}
 		h.lastCtrlC = now
 		h.showToast("Press Ctrl+C again to exit")
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+d":
 		if h.layout.Composer.Text() == "" {
-			return tui.KeyResult{Handled: true, Quit: true}
+			h.engine.Quit()
+			return true
 		}
-		return tui.KeyResult{}
+		return false
 
 	case "ctrl+f":
 		h.engine.StartSearch()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+p":
 		h.openCommandPalette()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+t":
 		h.CycleThinkingEffort()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "alt+t":
 		h.layout.hideTracker = !h.layout.hideTracker
@@ -661,19 +663,19 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 		} else {
 			h.showToast("Tasks shown")
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+e":
 		h.ToggleToolsExpanded()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+o":
 		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 {
 			h.openSessionPicker()
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		h.ToggleToolsExpanded()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+u":
 		if len(h.pendingQueue) > 0 {
@@ -682,23 +684,23 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) tui.KeyResult {
 			h.queuedImages = nil
 			h.layout.Queue.SetItems(nil)
 			h.showToast(fmt.Sprintf("Cleared %d queued prompt(s)", n))
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
-		return tui.KeyResult{}
+		return false
 
 	case "ctrl+l":
 		h.resetConversation()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "alt+up":
 		h.engine.JumpPrevPrompt()
-		return tui.KeyResult{Handled: true}
+		return true
 
 	case "alt+down":
 		h.engine.JumpNextPrompt()
-		return tui.KeyResult{Handled: true}
+		return true
 	}
-	return tui.KeyResult{}
+	return false
 }
 
 // ToggleTUIMode switches live between ModeFullscreen and ModeInline.
@@ -916,7 +918,7 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
 	n := chat.NewNotice(kind, text)
-	h.layout.Document.Add(n)
+	h.layout.Document.Append(n)
 	if h.layout.Transcript.FollowingEnd() {
 		h.layout.Transcript.ScrollToEnd()
 	} else {
@@ -1004,10 +1006,10 @@ func (h *Host) renderExitTranscript() string {
 		Viewport: term.Size{Width: width, Height: max(24, h.termSize.Height)},
 	}
 	lines := h.layout.Document.Render(ctx, width)
-	if len(lines.Rows) == 0 {
+	if len(lines) == 0 {
 		return ""
 	}
-	return strings.Join(lines.Rows, "\n") + "\n"
+	return strings.Join(lines, "\n") + "\n"
 }
 
 func (h *Host) showDockedPrompt(comp tui.Component) {

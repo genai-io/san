@@ -12,7 +12,7 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	ctx := tui.RenderContext{Theme: LightTheme()}
 	w := NewWelcome("/workspace/genai-io/san")
 
-	rows := w.Render(ctx, 80).Rows
+	rows := w.Render(ctx, 80)
 	if len(rows) != 5 { // leading blank + 3 emblem rows + trailing blank
 		t.Fatalf("expected 5 rows, got %d: %q", len(rows), rows)
 	}
@@ -31,13 +31,13 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 
 	// Empty CWD keeps 2-col inset without trailing spaces.
 	empty := NewWelcome("")
-	emptyRows := empty.Render(ctx, 80).Rows
+	emptyRows := empty.Render(ctx, 80)
 	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀  ▀▀▀" {
 		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀  ▀▀▀")
 	}
 
 	// Narrow width keeps inset and never overflows width-1.
-	narrow := w.Render(ctx, 24).Rows
+	narrow := w.Render(ctx, 24)
 	if len(narrow) != 3 {
 		t.Fatalf("narrow expected 3 rows, got %d", len(narrow))
 	}
@@ -50,7 +50,7 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	}
 
 	// Ultra-narrow (< 16 cols) drops inset and stays bounded.
-	tiny := w.Render(ctx, 12).Rows
+	tiny := w.Render(ctx, 12)
 	tinyLine := ansi.Strip(tiny[1])
 	if !strings.HasPrefix(tinyLine, "San") {
 		t.Fatalf("tiny row = %q, want inset dropped (prefix San)", tinyLine)

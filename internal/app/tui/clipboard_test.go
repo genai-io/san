@@ -24,7 +24,7 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 
 	// Populate transcript with selectable text and render once so ScrollView layout exists.
 	h.layout.Document.Clear()
-	h.layout.Document.Add(chat.NewUserMessage("copy this exact phrase from transcript"))
+	h.layout.Document.Append(chat.NewUserMessage("copy this exact phrase from transcript"))
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 

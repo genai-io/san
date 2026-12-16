@@ -35,7 +35,7 @@ type approvalOption struct {
 // assistant's rationale above stays fully visible and scrollable. Supports
 // expanding & scrolling long commands/diffs (v/Tab, PgUp/PgDn, mouse wheel).
 type Approval struct {
-	tui.Cache
+	tui.Node
 	req            *perm.PermissionRequest
 	options        []approvalOption
 	selected       int
@@ -77,7 +77,7 @@ func (a *Approval) SetPendingCount(n int) {
 		return
 	}
 	a.pendingCount = n
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *Approval) needsBroadConfirm(choice ApprovalChoice) bool {
@@ -92,66 +92,66 @@ func (a *Approval) needsBroadConfirm(choice ApprovalChoice) bool {
 	return false
 }
 
-func (a *Approval) commitChoice(choice ApprovalChoice) tui.KeyResult {
+func (a *Approval) commitChoice(choice ApprovalChoice) bool {
 	if a.needsBroadConfirm(choice) {
 		if a.confirmChoice == nil || *a.confirmChoice != choice {
 			c := choice
 			a.confirmChoice = &c
-			a.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			a.Changed()
+			return true
 		}
 	}
 	a.confirmChoice = nil
 	if a.onDecide != nil {
 		a.onDecide(choice)
 	}
-	return tui.KeyResult{Handled: true, Render: true}
+	return true
 }
 
 func (a *Approval) Focused() bool     { return a.focused }
-func (a *Approval) SetFocused(f bool) { a.focused = f; a.Invalidate() }
+func (a *Approval) SetFocused(f bool) { a.focused = f; a.Changed() }
 
-func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (a *Approval) HandleKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:
 		a.selected = (a.selected - 1 + len(a.options)) % len(a.options)
 		a.confirmChoice = nil
-		a.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		a.Changed()
+		return true
 	case term.KeyDown:
 		a.selected = (a.selected + 1) % len(a.options)
 		a.confirmChoice = nil
-		a.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		a.Changed()
+		return true
 	case term.KeyTab:
 		a.expanded = !a.expanded
 		a.previewScroll = 0
-		a.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		a.Changed()
+		return true
 	case term.KeyPgUp:
 		if a.expanded && a.previewScroll > 0 {
 			a.previewScroll = max(0, a.previewScroll-6)
-			a.Invalidate()
+			a.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyPgDown:
 		if a.expanded && a.previewScroll+1 < a.totalPreview {
 			a.previewScroll = min(max(0, a.totalPreview-1), a.previewScroll+6)
-			a.Invalidate()
+			a.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		return a.commitChoice(a.options[a.selected].choice)
 	case term.KeyEscape:
 		if a.confirmChoice != nil {
 			a.confirmChoice = nil
-			a.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			a.Changed()
+			return true
 		}
 		if a.onDecide != nil {
 			a.onDecide(ApprovalReject)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			switch k.Rune {
@@ -159,20 +159,20 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 				if a.onDecide != nil {
 					a.onDecide(ApprovalReject)
 				}
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			case 'o':
 				a.expanded = !a.expanded
 				a.previewScroll = 0
-				a.Invalidate()
-				return tui.KeyResult{Handled: true, Render: true}
+				a.Changed()
+				return true
 			}
 		}
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			if k.Rune == 'v' {
 				a.expanded = !a.expanded
 				a.previewScroll = 0
-				a.Invalidate()
-				return tui.KeyResult{Handled: true, Render: true}
+				a.Changed()
+				return true
 			}
 			if k.Rune >= '1' && k.Rune <= '9' {
 				idx := int(k.Rune - '1')
@@ -189,14 +189,14 @@ func (a *Approval) HandleKey(k term.KeyEvent) tui.KeyResult {
 			}
 		}
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (a *Approval) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel && a.expanded && a.totalPreview > 0 {
 		a.previewScroll = max(0, min(max(0, a.totalPreview-1), a.previewScroll+e.WheelDelta))
-		a.Invalidate()
-		return tui.MouseResult{Handled: true, Render: true}
+		a.Changed()
+		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
 		idx := e.Y - a.firstOptionRow
@@ -205,16 +205,16 @@ func (a *Approval) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				a.onDecide(a.options[idx].choice)
 			} else {
 				a.selected = idx
-				a.Invalidate()
+				a.Changed()
 			}
-			return tui.MouseResult{Handled: true, Render: true}
+			return tui.MouseResult{Handled: true}
 		}
 	}
 	return tui.MouseResult{Handled: true}
 }
 
-func (a *Approval) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return a.Cache.Render(ctx, width, func(cols int) []string {
+func (a *Approval) Render(ctx tui.RenderContext, width int) []string {
+	return a.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		const gutterX = 2
 		contentW := max(1, cols-gutterX*2)

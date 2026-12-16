@@ -14,7 +14,7 @@ import (
 // identity colors, live worker activity & elapsed time, and /tasks history)
 // above the composer. Renders zero lines when idle so the Dock collapses.
 type Tracker struct {
-	tui.Cache
+	tui.Node
 	params          oldchat.TrackerListParams
 	frame           int
 	visible         bool
@@ -29,7 +29,7 @@ func NewTracker() *Tracker { return &Tracker{} }
 // "✦ Drafting command… · 1.5s" into the task header without extra stacked rows).
 func (t *Tracker) SetInlineStatus(fn func(th *theme.Theme, maxW int) string) {
 	t.inlineStatus = fn
-	t.Invalidate()
+	t.Changed()
 }
 
 // SetParams updates the live tracker state from Host and invalidates cache.
@@ -41,7 +41,7 @@ func (t *Tracker) SetParams(params oldchat.TrackerListParams) {
 	} else {
 		t.composerHistory = ""
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
 // Visible reports whether the tracker currently has visible rows to render.
@@ -56,11 +56,11 @@ func (t *Tracker) Tick() {
 		return
 	}
 	t.frame++
-	t.Invalidate()
+	t.Changed()
 }
 
-func (t *Tracker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return t.Cache.Render(ctx, width, func(cols int) []string {
+func (t *Tracker) Render(ctx tui.RenderContext, width int) []string {
+	return t.Cache(ctx, width, func(cols int) []string {
 		if !t.visible {
 			return []string{}
 		}

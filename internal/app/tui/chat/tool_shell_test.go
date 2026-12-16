@@ -26,7 +26,7 @@ func TestShellCardSingleLineAndZeroOutput(t *testing.T) {
 	tc.SetResult("## main\n M host.go\n", false, toolresult.BashDetails{LineCount: 2})
 
 	ctx := tui.RenderContext{Theme: LightTheme()}
-	rows := tc.Render(ctx, 60).Rows
+	rows := tc.Render(ctx, 60)
 	// Expect 1 command row + 2 output rows + 1 trailing blank spacer row.
 	if len(rows) != 4 {
 		t.Fatalf("expected 4 rows (1 cmd + 2 out + 1 spacer), got %d:\n%s", len(rows), ansi.Strip(strings.Join(rows, "\n")))
@@ -51,7 +51,7 @@ func TestShellCardSingleLineAndZeroOutput(t *testing.T) {
 	zero.startedAt = base
 	now = base.Add(12 * time.Millisecond)
 	zero.SetResult("", false, toolresult.BashDetails{LineCount: 0})
-	zeroRows := zero.Render(ctx, 60).Rows
+	zeroRows := zero.Render(ctx, 60)
 	if len(zeroRows) != 2 {
 		t.Fatalf("zero-output collapsed shell should be 1 row + spacer, got %d:\n%s", len(zeroRows), ansi.Strip(strings.Join(zeroRows, "\n")))
 	}
@@ -65,18 +65,18 @@ func TestShellCardMultiLineTruncationAndExpand(t *testing.T) {
 	tc.SetResult("l1\nl2\nl3\nl4\n", false, toolresult.BashDetails{LineCount: 4})
 
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n"))
+	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60), "\n"))
 	if !strings.Contains(collapsed, "  │ … +2 lines (ctrl+o to expand)") || !strings.Contains(collapsed, "  └ l4") || strings.Contains(collapsed, "l1") {
 		t.Fatalf("collapsed output should use │/└ rail, expand hint, and omit first 2 lines:\n%s", collapsed)
 	}
 	tc.SetDockedModalActive(true)
-	if modalCollapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n")); strings.Contains(modalCollapsed, "ctrl+o") {
+	if modalCollapsed := ansi.Strip(strings.Join(tc.Render(ctx, 60), "\n")); strings.Contains(modalCollapsed, "ctrl+o") {
 		t.Fatalf("docked modal should hide ctrl+o expand hint:\n%s", modalCollapsed)
 	}
 	tc.SetDockedModalActive(false)
 
 	tc.SetExpanded(true)
-	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 60).Rows, "\n"))
+	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 60), "\n"))
 	if !strings.Contains(expanded, "  │ l1") || !strings.Contains(expanded, "  └ l4") {
 		t.Fatalf("expanded shell output should include all output lines with │/└ rail:\n%s", expanded)
 	}
@@ -90,7 +90,7 @@ func TestShellCardPowerShellAndErrorBadge(t *testing.T) {
 
 	ps := NewToolCall("4", tool.ToolPowerShell, `{"command":"Get-ChildItem"}`, 4, 4)
 	ps.SetResult("go.mod\n", false, toolresult.BashDetails{LineCount: 1})
-	psText := ansi.Strip(strings.Join(ps.Render(ctx, 60).Rows, "\n"))
+	psText := ansi.Strip(strings.Join(ps.Render(ctx, 60), "\n"))
 	if !strings.Contains(psText, "●  Get-ChildItem ") {
 		t.Fatalf("PowerShell row should use unified ● anchor:\n%s", psText)
 	}
@@ -100,7 +100,7 @@ func TestShellCardPowerShellAndErrorBadge(t *testing.T) {
 		LineCount: 1,
 		Error:     "exit status 1",
 	})
-	failText := ansi.Strip(strings.Join(failed.Render(ctx, 60).Rows, "\n"))
+	failText := ansi.Strip(strings.Join(failed.Render(ctx, 60), "\n"))
 	if !strings.Contains(failText, "●  go build ./cmd/san · exit 1") {
 		t.Fatalf("failed shell row missing inline exit badge:\n%s", failText)
 	}
@@ -119,7 +119,7 @@ func TestShellCardLongCommandFoldDescriptionAndErrorFallback(t *testing.T) {
 	script := `{"command":"line1\nline2\nline3\nline4\nline5","description":"Run multi-step check"}`
 	tall := NewToolCall("7", tool.ToolBash, script, 4, 4)
 	tall.SetResult("ok\n", false, toolresult.BashDetails{LineCount: 1})
-	collapsedRows := tall.Render(ctx, 80).Rows
+	collapsedRows := tall.Render(ctx, 80)
 	collapsed := ansi.Strip(strings.Join(collapsedRows, "\n"))
 	if !strings.HasPrefix(ansi.Strip(collapsedRows[0]), "●  # Run multi-step check") {
 		t.Fatalf("row 0 of multi-line script should anchor ● on the # description row:\n%s", collapsed)
@@ -134,7 +134,7 @@ func TestShellCardLongCommandFoldDescriptionAndErrorFallback(t *testing.T) {
 		}
 	}
 	tall.SetExpanded(true)
-	expanded := ansi.Strip(strings.Join(tall.Render(ctx, 80).Rows, "\n"))
+	expanded := ansi.Strip(strings.Join(tall.Render(ctx, 80), "\n"))
 	if !strings.Contains(expanded, "# Run multi-step check") || !strings.Contains(expanded, "line5") || strings.Contains(expanded, "command lines") {
 		t.Fatalf("expanded tall script should show description and all command lines:\n%s", expanded)
 	}
@@ -145,7 +145,7 @@ func TestShellCardLongCommandFoldDescriptionAndErrorFallback(t *testing.T) {
 		LineCount: 1,
 		Error:     "exit status 2",
 	})
-	failRendered := ansi.Strip(strings.Join(longFail.Render(ctx, 40).Rows, "\n"))
+	failRendered := ansi.Strip(strings.Join(longFail.Render(ctx, 40), "\n"))
 	if !strings.Contains(failRendered, "exit 2") {
 		t.Fatalf("long failing command dropped exit badge on narrow terminal:\n%s", failRendered)
 	}
@@ -160,7 +160,7 @@ func TestShellCardExitCodeProgressSanitizationExpandedErrorAndNarrowWidth(t *tes
 		LineCount: 1,
 		Error:     "exit code 127",
 	})
-	exitCodeText := ansi.Strip(strings.Join(exitCodeFail.Render(ctx, 60).Rows, "\n"))
+	exitCodeText := ansi.Strip(strings.Join(exitCodeFail.Render(ctx, 60), "\n"))
 	if !strings.Contains(exitCodeText, "exit 127") || strings.Contains(exitCodeText, "exit code 127") {
 		t.Fatalf("expected compact 'exit 127' badge, got:\n%s", exitCodeText)
 	}
@@ -168,7 +168,7 @@ func TestShellCardExitCodeProgressSanitizationExpandedErrorAndNarrowWidth(t *tes
 	// Carriage-return progress updates collapse onto one output row instead of splitting lines.
 	prog := NewToolCall("10", tool.ToolBash, `{"command":"curl -O https://example.com/file"}`, 4, 4)
 	prog.SetResult("10%\r50%\r100%\r\n", false, toolresult.BashDetails{LineCount: 1})
-	progRows := prog.Render(ctx, 60).Rows
+	progRows := prog.Render(ctx, 60)
 	// Expect 1 command row + 1 output row + 1 spacer = 3 rows.
 	if len(progRows) != 3 {
 		t.Fatalf("CR progress should stay 1 output row (+ cmd + spacer = 3), got %d:\n%s", len(progRows), ansi.Strip(strings.Join(progRows, "\n")))
@@ -183,7 +183,7 @@ func TestShellCardExitCodeProgressSanitizationExpandedErrorAndNarrowWidth(t *tes
 	dirty.SetResult("Error: first line reason\nsecond line detail", true, toolresult.BashDetails{
 		Error: "first line reason\nsecond line detail",
 	})
-	dirtyRows := dirty.Render(ctx, 70).Rows
+	dirtyRows := dirty.Render(ctx, 70)
 	for i, r := range dirtyRows[:len(dirtyRows)-1] {
 		if strings.Contains(r, "\n") {
 			t.Fatalf("row %d contains embedded newline: %q", i, r)
@@ -194,12 +194,12 @@ func TestShellCardExitCodeProgressSanitizationExpandedErrorAndNarrowWidth(t *tes
 	fullMsg := "command blocked by security policy: rm -rf / is forbidden"
 	blocked := NewToolCall("12", tool.ToolBash, `{"command":"rm -rf /"}`, 4, 4)
 	blocked.SetResult("Error: "+fullMsg, true, nil)
-	collapsed := ansi.Strip(strings.Join(blocked.Render(ctx, 70).Rows, "\n"))
+	collapsed := ansi.Strip(strings.Join(blocked.Render(ctx, 70), "\n"))
 	if strings.Contains(collapsed, "rm -rf / is forbidden") {
 		t.Fatalf("collapsed badge should remain compact:\n%s", collapsed)
 	}
 	blocked.SetExpanded(true)
-	expanded := ansi.Strip(strings.Join(blocked.Render(ctx, 70).Rows, "\n"))
+	expanded := ansi.Strip(strings.Join(blocked.Render(ctx, 70), "\n"))
 	if !strings.Contains(expanded, "rm -rf / is forbidden") {
 		t.Fatalf("expanded error card should reveal full error text:\n%s", expanded)
 	}
@@ -208,7 +208,7 @@ func TestShellCardExitCodeProgressSanitizationExpandedErrorAndNarrowWidth(t *tes
 	narrow := NewToolCall("13", tool.ToolBash, `{"command":"echo hello"}`, 4, 4)
 	narrow.SetResult("hello\n", false, toolresult.BashDetails{LineCount: 1})
 	for cols := 1; cols <= 6; cols++ {
-		for i, r := range narrow.Render(ctx, cols).Rows {
+		for i, r := range narrow.Render(ctx, cols) {
 			if w := ansi.Width(ansi.Strip(r)); w > cols {
 				t.Fatalf("cols=%d row %d width=%d exceeds cols (%q)", cols, i, w, ansi.Strip(r))
 			}
@@ -299,7 +299,7 @@ func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
 
 		th.Profile = theme.ProfileTrueColor
 		ctx := tui.RenderContext{Theme: th}
-		rows := tc.Render(ctx, 70).Rows
+		rows := tc.Render(ctx, 70)
 		if len(rows) != 2 {
 			t.Fatalf("%s: expected 1 command row + spacer for collapsed background shell, got %d:\n%s", th.Name, len(rows), ansi.Strip(strings.Join(rows, "\n")))
 		}

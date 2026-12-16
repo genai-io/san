@@ -35,7 +35,7 @@ const (
 // gaining O(1) caching, in-place Ctrl+O expansion across history, and live
 // resize / theme re-rendering.
 type ToolCall struct {
-	tui.Cache
+	tui.Node
 	call              core.ToolCall
 	status            ToolStatus
 	startedAt         time.Time
@@ -98,7 +98,7 @@ func (t *ToolCall) SetPreviewLines(bashLines, agentLines int) {
 	}
 	t.bashPreviewLines = bashLines
 	t.agentPreviewLines = agentLines
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetDecision(d *core.JudgeDecision) {
@@ -106,7 +106,7 @@ func (t *ToolCall) SetDecision(d *core.JudgeDecision) {
 	if t.resultData != nil {
 		t.resultData.Decision = d
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetDockedModalActive(active bool) {
@@ -114,17 +114,17 @@ func (t *ToolCall) SetDockedModalActive(active bool) {
 		return
 	}
 	t.dockedModal = active
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetAutoMemoryStore(store system.MemoryStore) {
 	t.autoMemoryStore = store
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetMemberColors(colors map[string]int) {
 	t.memberColors = maps.Clone(colors)
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) ID() string { return t.call.ID }
@@ -136,7 +136,7 @@ func (t *ToolCall) SetInput(raw string) {
 		return
 	}
 	t.call.Input = raw
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetAwaitingApproval(waiting bool) {
@@ -151,13 +151,13 @@ func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 		return
 	}
 	t.status = next
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetProgress(prog oldchat.ToolProgress) {
 	p := prog
 	t.progress = &p
-	t.Invalidate()
+	t.Changed()
 }
 
 // AppendActivity records one live activity line for a running subagent call.
@@ -171,7 +171,7 @@ func (t *ToolCall) AppendActivity(msg string) {
 	if len(t.activity) > maxRetainedActivity {
 		t.activity = t.activity[len(t.activity)-maxRetainedActivity:]
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
 // SetAgentContext attaches the session's agent display identities and configured
@@ -179,7 +179,7 @@ func (t *ToolCall) AppendActivity(msg string) {
 func (t *ToolCall) SetAgentContext(identities map[string]oldchat.AgentDisplay, colors map[string]string) {
 	t.agentIdentities = maps.Clone(identities)
 	t.agentColors = maps.Clone(colors)
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) Tick() {
@@ -187,7 +187,7 @@ func (t *ToolCall) Tick() {
 		return
 	}
 	t.frame++
-	t.Invalidate()
+	t.Changed()
 }
 
 // TickClock refreshes live elapsed time for running shell and agent cards
@@ -196,7 +196,7 @@ func (t *ToolCall) TickClock() bool {
 	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name)) {
 		return false
 	}
-	t.Invalidate()
+	t.Changed()
 	return true
 }
 
@@ -218,7 +218,7 @@ func (t *ToolCall) SetResult(content string, isError bool, details any) {
 		Details:  details,
 		Decision: t.decision,
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) SetImages(imgs []ai.Image) {
@@ -228,14 +228,14 @@ func (t *ToolCall) SetImages(imgs []ai.Image) {
 			t.images = append(t.images, w)
 		}
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
 func (t *ToolCall) Invalidate() {
 	for _, im := range t.images {
 		im.Invalidate()
 	}
-	t.Cache.Invalidate()
+	t.Node.Invalidate()
 }
 
 func (t *ToolCall) SetExpanded(expanded bool) {
@@ -246,15 +246,15 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 	if t.resultData != nil {
 		t.resultData.Expanded = expanded
 	}
-	t.Invalidate()
+	t.Changed()
 }
 
-func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
+func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 	if ctx.ImageProtocol != t.lastProto {
 		t.lastProto = ctx.ImageProtocol
 		t.Invalidate()
 	}
-	return t.Cache.Render(ctx, width, func(cols int) []string {
+	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 
@@ -319,7 +319,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
 			for _, im := range t.images {
-				imgLines := im.Render(ctx, cols).Rows
+				imgLines := im.Render(ctx, cols)
 				if len(imgLines) > 0 {
 					lines = append(lines, imgLines...)
 				}

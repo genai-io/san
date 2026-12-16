@@ -84,7 +84,7 @@ func TestAutopilotRuntimeStatusBarAndSecretPrompt(t *testing.T) {
 	sp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'a'})
 	sp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'b'})
 	sp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'c'})
-	rendered := ansi.Strip(strings.Join(sp.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80).Rows, "\n"))
+	rendered := ansi.Strip(strings.Join(sp.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
 	if strings.Contains(rendered, "abc") || !strings.Contains(rendered, "•••") {
 		t.Fatalf("expected SecretPrompt to mask input as bullets, got:\n%s", rendered)
 	}
@@ -341,7 +341,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	ap.SetPendingCount(3)
 	ap.SetFocused(true)
 	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 120, Height: 30}}
-	r0 := ansi.Strip(strings.Join(ap.Render(ctx, 100).Rows, "\n"))
+	r0 := ansi.Strip(strings.Join(ap.Render(ctx, 100), "\n"))
 	if !strings.Contains(r0, "1 of 3 pending") || !strings.Contains(r0, "Always allow in project") {
 		t.Fatalf("expected pending badge and project allow option, got:\n%s", r0)
 	}
@@ -350,7 +350,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	if pickedCount != 0 {
 		t.Fatalf("expected first press of broad project rule to arm confirmation, not decide")
 	}
-	r1 := ansi.Strip(strings.Join(ap.Render(ctx, 100).Rows, "\n"))
+	r1 := ansi.Strip(strings.Join(ap.Render(ctx, 100), "\n"))
 	if !strings.Contains(r1, "Confirm broad project-wide allow rule") {
 		t.Fatalf("expected broad confirmation warning, got:\n%s", r1)
 	}
@@ -364,7 +364,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	h.pendingQueue = []string{"first follow-up", "second follow-up", "third follow-up"}
 	h.layout.Queue.SetItems(h.pendingQueue)
 	shortCtx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 100, Height: 18}}
-	qPlain := ansi.Strip(strings.Join(h.layout.Queue.Render(shortCtx, 100).Rows, "\n"))
+	qPlain := ansi.Strip(strings.Join(h.layout.Queue.Render(shortCtx, 100), "\n"))
 	if !strings.Contains(qPlain, "+2 more queued") {
 		t.Fatalf("expected compact +2 more queued overflow on short viewport, got:\n%s", qPlain)
 	}
@@ -383,7 +383,7 @@ func TestRemainingParityPolish(t *testing.T) {
 		Compressions:        2,
 		HookStatusMessage:   "Running pre-check hook…",
 	})
-	sbRaw := strings.Join(sb.Render(ctx, 140).Rows, "\n")
+	sbRaw := strings.Join(sb.Render(ctx, 140), "\n")
 	sbPlain := ansi.Strip(sbRaw)
 	for _, want := range []string{"Running pre-check hook…", "90.0k/128.0k", "compacted ×2"} {
 		if !strings.Contains(sbPlain, want) {
@@ -402,7 +402,7 @@ func TestRemainingParityPolish(t *testing.T) {
 		ContextWindow:       128000,
 		CompactionThreshold: 100000,
 	})
-	if errRaw := strings.Join(sb.Render(ctx, 140).Rows, "\n"); !strings.Contains(errRaw, chat.DarkTheme().Fg(chat.DarkTheme().Error, "96.0k/128.0k")) {
+	if errRaw := strings.Join(sb.Render(ctx, 140), "\n"); !strings.Contains(errRaw, chat.DarkTheme().Fg(chat.DarkTheme().Error, "96.0k/128.0k")) {
 		t.Fatalf("expected error-colored context ratio at >=95%% of compaction threshold, got raw:\n%q", errRaw)
 	}
 
@@ -477,7 +477,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// passed as the prompt budget).
 	h.contextTokens = 25_000
 	h.refreshStatus()
-	lowRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	lowRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(lowRaw, th.Fg(th.Dim, "25.0k/1.0M")) {
 		t.Fatalf("expected low token usage to render in normal Dim theme color, got raw:\n%q", lowRaw)
 	}
@@ -485,7 +485,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// Approaching compaction (750k / 900k = 83%) should shift to Warning.
 	h.contextTokens = 750_000
 	h.refreshStatus()
-	warnRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	warnRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(warnRaw, th.Fg(th.Warning, "750.0k/1.0M")) {
 		t.Fatalf("expected >=80%% compaction usage to render in Warning color, got raw:\n%q", warnRaw)
 	}
@@ -493,7 +493,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// Imminent compaction (860k / 900k = 95.5%) should shift to Error red.
 	h.contextTokens = 860_000
 	h.refreshStatus()
-	errRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140).Rows, "\n")
+	errRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(errRaw, th.Fg(th.Error, "860.0k/1.0M")) {
 		t.Fatalf("expected >=95%% compaction usage to render in Error color, got raw:\n%q", errRaw)
 	}

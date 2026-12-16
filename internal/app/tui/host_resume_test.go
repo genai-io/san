@@ -64,7 +64,7 @@ func TestHostResumeNamedAndPermanentDeleteIncludingCurrentSession(t *testing.T) 
 		t.Fatalf("expected *overlay.SessionPicker, got %T", h.activeOverlayComp)
 	}
 	rctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 40}}
-	plain := ansi.Strip(strings.Join(picker.Render(rctx, 134).Rows, "\n"))
+	plain := ansi.Strip(strings.Join(picker.Render(rctx, 134), "\n"))
 	if !strings.Contains(plain, "auth-refactor") || !strings.Contains(plain, "◆ named") {
 		t.Fatalf("expected named view to show auth-refactor and badge:\n%s", plain)
 	}

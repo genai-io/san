@@ -13,7 +13,7 @@ import (
 // breathing ※ mark shows; it then settles in place into the italic summary
 // with San's measured facts beneath, so the transcript never jumps.
 type Recap struct {
-	tui.Cache
+	tui.Node
 	facts   string
 	body    string
 	pending bool
@@ -36,7 +36,7 @@ func (r *Recap) Settle(facts, body string) {
 	r.pending = false
 	r.facts = facts
 	r.body = strings.TrimSpace(body)
-	r.Invalidate()
+	r.Changed()
 }
 
 // Tick advances the breathing mark; it reports whether anything changed.
@@ -45,12 +45,12 @@ func (r *Recap) Tick() bool {
 		return false
 	}
 	r.frame++
-	r.Invalidate()
+	r.Changed()
 	return true
 }
 
-func (r *Recap) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return r.Cache.Render(ctx, width, func(cols int) []string {
+func (r *Recap) Render(ctx tui.RenderContext, width int) []string {
+	return r.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		syncWidgetsTheme(th)
 		innerW := max(1, cols-1)

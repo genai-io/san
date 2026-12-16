@@ -35,7 +35,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 
 	// 1. Notice continuation lines preserve foreground ANSI styling on wrap.
 	n := chat.NewNotice(chat.NoticeWarning, strings.Repeat("warning-word ", 12))
-	nRows := n.Render(ctx, 40).Rows
+	nRows := n.Render(ctx, 40)
 	if len(nRows) < 3 {
 		t.Fatalf("expected wrapped notice rows, got %d", len(nRows))
 	}
@@ -46,7 +46,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	// 2. UserMessage renders [Image #1] badge and autopilot note.
 	um := chat.NewUserMessage("Check [Image #1] carefully")
 	um.SetAutopilotNote("autopilot · continued")
-	uRendered := strings.Join(um.Render(ctx, 60).Rows, "\n")
+	uRendered := strings.Join(um.Render(ctx, 60), "\n")
 	uPlain := ansi.Strip(uRendered)
 	if !strings.Contains(uPlain, "[Image #1]") || !strings.Contains(uPlain, "autopilot · continued") {
 		t.Fatalf("expected image badge and autopilot note, got:\n%s", uPlain)
@@ -67,7 +67,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	for range 13 {
 		sp.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
-	sPlain := ansi.Strip(strings.Join(sp.Render(shortCtx, 64).Rows, "\n"))
+	sPlain := ansi.Strip(strings.Join(sp.Render(shortCtx, 64), "\n"))
 	if !strings.Contains(sPlain, "Setting N") {
 		t.Fatalf("expected scrolled settings view to reveal bottom item 'Setting N', got:\n%s", sPlain)
 	}
@@ -86,7 +86,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	}
 	q := overlay.NewQuestion(req, func(*tool.QuestionResponse) {})
 	q.SetCaller("researcher")
-	qPlain := ansi.Strip(strings.Join(q.Render(ctx, 60).Rows, "\n"))
+	qPlain := ansi.Strip(strings.Join(q.Render(ctx, 60), "\n"))
 	if !strings.Contains(qPlain, "researcher") {
 		t.Fatalf("expected researcher attribution in question header, got:\n%s", qPlain)
 	}
@@ -97,7 +97,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	// 5. SecretPrompt emits hardware CursorMarker instead of literal block glyph.
 	sec := overlay.NewSecretPrompt("Enter API key:", func(string, bool) {})
 	sec.SetFocused(true)
-	secRaw := strings.Join(sec.Render(ctx, 60).Rows, "\n")
+	secRaw := strings.Join(sec.Render(ctx, 60), "\n")
 	if !strings.Contains(secRaw, ansi.CursorMarker) {
 		t.Fatalf("expected hardware CursorMarker in SecretPrompt")
 	}
@@ -106,7 +106,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	tc := chat.NewToolCall("b1", tool.ToolBash, `{"command":"echo hi"}`, 0, 4)
 	tc.SetDecision(&core.JudgeDecision{Approved: true, Reason: "safe read-only check"})
 	tc.SetResult("hi\n", false, toolresult.BashDetails{LineCount: 1})
-	shellPlain := ansi.Strip(strings.Join(tc.Render(ctx, 70).Rows, "\n"))
+	shellPlain := ansi.Strip(strings.Join(tc.Render(ctx, 70), "\n"))
 	if strings.Contains(shellPlain, "  └ hi") || !strings.Contains(shellPlain, "1 line (ctrl+o to expand)") {
 		t.Fatalf("expected bashPreviewLines=0 to show collapsed line count + expand hint instead of output, got:\n%s", shellPlain)
 	}
@@ -118,7 +118,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	comp := chat.NewComposer(chat.ComposerOptions{})
 	comp.SetFocused(true)
 	comp.SetGhostSuggestion("run the test suite")
-	ghostPlain := ansi.Strip(strings.Join(comp.Render(ctx, 60).Rows, "\n"))
+	ghostPlain := ansi.Strip(strings.Join(comp.Render(ctx, 60), "\n"))
 	if !strings.Contains(ghostPlain, "run the test suite") || strings.Contains(ghostPlain, "(tab)") {
 		t.Fatalf("expected pure ghost suggestion without (tab), got:\n%s", ghostPlain)
 	}
@@ -139,7 +139,7 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 		Group:             "shop",
 		GroupApproval:     []string{"alice", "bob", "carol"},
 	})
-	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 120).Rows, "\n"))
+	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 120), "\n"))
 	for _, want := range []string{"accept edits", "Running lint hook…", "@alice +2 need approval", "compacted ×10"} {
 		if !strings.Contains(sbPlain, want) {
 			t.Fatalf("StatusBar missing %q:\n%s", want, sbPlain)
@@ -150,7 +150,7 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	w := chat.NewWaitIndicator()
 	w.SetHistoryHint("1 failed")
 	w.SetUpdateNotice("v9.9.9 installed · Restart to update")
-	wPlain := ansi.Strip(strings.Join(w.Render(ctx, 30).Rows, "\n"))
+	wPlain := ansi.Strip(strings.Join(w.Render(ctx, 30), "\n"))
 	if !strings.Contains(wPlain, "Restart to update") {
 		t.Fatalf("expected Restart to update to take priority on narrow screen, got:\n%s", wPlain)
 	}
@@ -182,24 +182,26 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
 	h.streaming = true
 	h.layout.Composer.SetText("draft prompt")
-	res := h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if !res.Handled || h.layout.Composer.Text() != "" || !h.streaming {
+	handled := h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
+	if !handled || h.layout.Composer.Text() != "" || !h.streaming {
 		t.Fatalf("expected Ctrl+C to clear non-empty draft without interrupting stream; text=%q streaming=%v", h.layout.Composer.Text(), h.streaming)
 	}
 
 	// Ctrl+U clears queued prompts even when composer has text.
 	h.enqueuePrompt("queued one")
 	h.layout.Composer.SetText("still typing")
-	res = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	if !res.Handled || len(h.pendingQueue) != 0 {
+	handled = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	if !handled || len(h.pendingQueue) != 0 {
 		t.Fatalf("expected Ctrl+U to clear pendingQueue even when composer has text, got %v", h.pendingQueue)
 	}
 
 	// Ctrl+D quits when composer is empty even while streaming.
 	h.layout.Composer.SetText("")
-	res = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
-	if !res.Quit {
-		t.Fatalf("expected Ctrl+D on empty composer to quit even while streaming")
+	handled = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	select {
+	case <-h.engine.Done():
+	default:
+		t.Fatalf("expected Ctrl+D on empty composer to quit even while streaming (handled=%v)", handled)
 	}
 
 	// 5. @file path completion works in cwd and keeps editing on Enter.

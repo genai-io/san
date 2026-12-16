@@ -437,5 +437,5 @@ func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) stri
 	}
 	md := widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
 	md.SetText(trimmed)
-	return strings.Join(md.Render(ctx, max(1, width)).Rows, "\n")
+	return strings.Join(md.Render(ctx, max(1, width)), "\n")
 }

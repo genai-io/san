@@ -379,7 +379,7 @@ func (h *Host) addRecapComponent(c *chat.Recap) {
 	if h.layout == nil {
 		return
 	}
-	h.layout.Document.Add(c)
+	h.layout.Document.Append(c)
 	if h.layout.Transcript.FollowingEnd() {
 		h.layout.Transcript.ScrollToEnd()
 	}

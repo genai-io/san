@@ -27,7 +27,7 @@ const (
 // (col 0 semantic glyph, col 2 body text), matching Welcome, UserMessage,
 // AssistantMessage, ToolCall, and WaitIndicator.
 type Notice struct {
-	tui.Cache
+	tui.Node
 	kind NoticeKind
 	text string
 }
@@ -45,11 +45,11 @@ func (n *Notice) Set(kind NoticeKind, text string) {
 	}
 	n.kind = kind
 	n.text = text
-	n.Invalidate()
+	n.Changed()
 }
 
-func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return n.Cache.Render(ctx, width, func(cols int) []string {
+func (n *Notice) Render(ctx tui.RenderContext, width int) []string {
+	return n.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		var prefix string
 		bodyClr := th.Muted
@@ -98,12 +98,12 @@ func (n *Notice) Render(ctx tui.RenderContext, width int) tui.Lines {
 // memory recall/update notice or agent notice) while reusing
 // San's canonical Bubble Tea renderers.
 type RichNotice struct {
-	tui.Cache
+	tui.Node
 	render func(ctx tui.RenderContext, cols int) []string
 }
 
-func (r *RichNotice) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return r.Cache.Render(ctx, width, func(cols int) []string {
+func (r *RichNotice) Render(ctx tui.RenderContext, width int) []string {
+	return r.Cache(ctx, width, func(cols int) []string {
 		if r.render == nil {
 			return []string{}
 		}

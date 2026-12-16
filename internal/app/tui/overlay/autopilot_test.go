@@ -18,7 +18,7 @@ func testCtx(w, h int) tui.RenderContext {
 }
 
 func renderPlain(c tui.Component, w, h int) string {
-	lines := c.Render(testCtx(w, h), w).Rows
+	lines := c.Render(testCtx(w, h), w)
 	out := make([]string, len(lines))
 	for i, l := range lines {
 		out[i] = ansi.Strip(l)
@@ -63,7 +63,7 @@ func TestAutopilotMenuCanonicalSectionsAndRows(t *testing.T) {
 
 	// Verify no row exceeds card width on narrow or wide widths.
 	for _, w := range []int{56, 72, 102} {
-		for i, row := range p.Render(testCtx(w, 24), w).Rows {
+		for i, row := range p.Render(testCtx(w, 24), w) {
 			if rw := ansi.Width(row); rw > w {
 				t.Errorf("width %d row %d overflowed: got %d cols (%q)", w, i, rw, ansi.Strip(row))
 			}
@@ -266,7 +266,7 @@ func TestAutopilotRegressionPresetReadyMouseBoundsInputOverflowAndRefineModel(t 
 	}
 	// Paste a very long filter string and confirm zero row overflow.
 	p.HandlePaste(term.PasteEvent{Text: strings.Repeat("verylongmodelname-", 6)})
-	for i, row := range p.Render(testCtx(56, 20), 56).Rows {
+	for i, row := range p.Render(testCtx(56, 20), 56) {
 		if rw := ansi.Width(row); rw > 56 {
 			t.Fatalf("long model filter row %d overflowed width 56: got %d (%q)", i, rw, ansi.Strip(row))
 		}
@@ -284,7 +284,7 @@ func TestAutopilotRegressionPresetReadyMouseBoundsInputOverflowAndRefineModel(t 
 	// 2. Save preset: long nameBuffer must not overflow narrow card width.
 	p.beginExport()
 	p.HandlePaste(term.PasteEvent{Text: strings.Repeat("long-preset-name-", 4)})
-	for i, row := range p.Render(testCtx(56, 20), 56).Rows {
+	for i, row := range p.Render(testCtx(56, 20), 56) {
 		if rw := ansi.Width(row); rw > 56 {
 			t.Fatalf("long export name row %d overflowed width 56: got %d (%q)", i, rw, ansi.Strip(row))
 		}

@@ -61,7 +61,7 @@ type SessionPickerOptions struct {
 // terminals), plus live search, Tab named-only filter, Ctrl+R in-place rename,
 // Ctrl+F fork, and two-step Ctrl+D permanent delete confirmation.
 type SessionPicker struct {
-	tui.Cache
+	tui.Node
 	opts         SessionPickerOptions
 	items        []SessionItem
 	filtered     []SessionItem
@@ -109,14 +109,14 @@ func (p *SessionPicker) currentTime() time.Time {
 }
 
 func (p *SessionPicker) Focused() bool     { return p.focused }
-func (p *SessionPicker) SetFocused(f bool) { p.focused = f; p.Invalidate() }
+func (p *SessionPicker) SetFocused(f bool) { p.focused = f; p.Changed() }
 
 // SetPreview caches a loaded conversation preview and refreshes the right pane.
 func (p *SessionPicker) SetPreview(id string, prev SessionPreview) {
 	delete(p.loading, id)
 	cp := prev
 	p.previews[id] = &cp
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *SessionPicker) Reload(items []SessionItem) {
@@ -136,13 +136,13 @@ func (p *SessionPicker) Reload(items []SessionItem) {
 		}
 	}
 	p.ensureSelectedPreview()
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *SessionPicker) SetStatus(msg string, isErr bool) {
 	p.status = msg
 	p.statusErr = isErr
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *SessionPicker) ensureSelectedPreview() {
@@ -209,10 +209,10 @@ func (p *SessionPicker) move(delta int) {
 	p.clearConfirm()
 	p.cursor = (p.cursor + delta + len(p.filtered)) % len(p.filtered)
 	p.ensureSelectedPreview()
-	p.Invalidate()
+	p.Changed()
 }
 
-func (p *SessionPicker) handleRenameKey(e term.KeyEvent) tui.KeyResult {
+func (p *SessionPicker) handleRenameKey(e term.KeyEvent) bool {
 	switch e.String() {
 	case "esc":
 		p.renaming = false
@@ -220,8 +220,8 @@ func (p *SessionPicker) handleRenameKey(e term.KeyEvent) tui.KeyResult {
 		p.renameInput = ""
 		p.status = ""
 		p.statusErr = false
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case "enter":
 		name := strings.TrimSpace(p.renameInput)
 		var target SessionItem
@@ -245,28 +245,28 @@ func (p *SessionPicker) handleRenameKey(e term.KeyEvent) tui.KeyResult {
 				p.SetStatus(fmt.Sprintf("Renamed to %q", name), false)
 			}
 		}
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case "backspace":
 		if len(p.renameInput) > 0 {
 			r := []rune(p.renameInput)
 			p.renameInput = string(r[:len(r)-1])
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case "ctrl+u":
 		p.renameInput = ""
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	}
 	if e.Code == term.KeyRune && e.Mod == 0 {
 		p.renameInput += string(e.Rune)
-		p.Invalidate()
+		p.Changed()
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
-func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
+func (p *SessionPicker) HandleKey(e term.KeyEvent) bool {
 	if p.renaming {
 		return p.handleRenameKey(e)
 	}
@@ -274,43 +274,43 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 	case "esc":
 		if p.confirmDelID != "" {
 			p.clearConfirm()
-			p.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			p.Changed()
+			return true
 		}
 		if p.query != "" {
 			p.query = ""
 			p.applyFilter()
 			p.ensureSelectedPreview()
-			p.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			p.Changed()
+			return true
 		}
 		if p.opts.OnCancel != nil {
 			p.opts.OnCancel()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "up", "ctrl+p":
 		p.move(-1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "down", "ctrl+n":
 		p.move(1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "pgup":
 		p.move(-max(1, p.visibleSlots))
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "pgdown":
 		p.move(max(1, p.visibleSlots))
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "enter":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnResume != nil {
 			p.clearConfirm()
 			p.opts.OnResume(p.filtered[p.cursor])
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "tab":
 		selectedID := ""
@@ -333,8 +333,8 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 			}
 		}
 		p.ensureSelectedPreview()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 
 	case "ctrl+r":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnRename != nil {
@@ -349,16 +349,16 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 			}
 			p.status = ""
 			p.statusErr = false
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+f":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnFork != nil {
 			p.clearConfirm()
 			p.opts.OnFork(p.filtered[p.cursor])
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "ctrl+d":
 		if p.cursor >= 0 && p.cursor < len(p.filtered) && p.opts.OnDelete != nil {
@@ -372,10 +372,10 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 				p.confirmDelID = item.ID
 				p.status = fmt.Sprintf("Delete %q permanently?  Ctrl+D confirm · Esc cancel", ansi.Truncate(item.Title, 40, "…"))
 				p.statusErr = true
-				p.Invalidate()
+				p.Changed()
 			}
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 
 	case "backspace":
 		cleared := p.clearConfirm()
@@ -384,11 +384,11 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 			p.query = string(runes[:len(runes)-1])
 			p.applyFilter()
 			p.ensureSelectedPreview()
-			p.Invalidate()
+			p.Changed()
 		} else if cleared {
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 
 	if e.Code == term.KeyRune && e.Mod == 0 {
@@ -396,10 +396,10 @@ func (p *SessionPicker) HandleKey(e term.KeyEvent) tui.KeyResult {
 		p.query += string(e.Rune)
 		p.applyFilter()
 		p.ensureSelectedPreview()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
@@ -412,7 +412,7 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		} else if e.WheelDelta > 0 {
 			p.move(1)
 		}
-		return tui.MouseResult{Handled: true, Render: true}
+		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
 		if p.lastLeftEndX > 0 && e.X >= p.lastLeftEndX {
@@ -428,9 +428,9 @@ func (p *SessionPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					p.cursor = idx
 					p.clearConfirm()
 					p.ensureSelectedPreview()
-					p.Invalidate()
+					p.Changed()
 				}
-				return tui.MouseResult{Handled: true, Render: true}
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	}
@@ -460,8 +460,8 @@ func sessionEntryHeight(it SessionItem) int {
 	return 2 // title + blank breathing row
 }
 
-func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return p.Cache.Render(ctx, width, func(cols int) []string {
+func (p *SessionPicker) Render(ctx tui.RenderContext, width int) []string {
+	return p.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 		now := p.currentTime()
@@ -593,7 +593,7 @@ func (p *SessionPicker) Render(ctx tui.RenderContext, width int) tui.Lines {
 			Status:        p.status,
 			StatusErr:     p.statusErr,
 			Hints:         hints,
-		}).Rows
+		})
 	})
 }
 

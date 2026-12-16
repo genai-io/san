@@ -156,7 +156,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
 		um.SetImages(imgs)
 	}
-	h.layout.Document.Add(um)
+	h.layout.Document.Append(um)
 	h.layout.Transcript.ScrollToEnd()
 	h.streaming = true
 	h.lastFailedAssistant = nil
@@ -198,7 +198,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		display = prompt
 	}
 	h.clearPromptSuggestion()
-	h.layout.Document.Add(chat.NewUserMessage(display))
+	h.layout.Document.Append(chat.NewUserMessage(display))
 	if h.layout.Transcript.FollowingEnd() {
 		h.layout.Transcript.ScrollToEnd()
 	}
@@ -516,7 +516,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
-		h.layout.Document.Add(am)
+		h.layout.Document.Append(am)
 		return true
 
 	case sdkagent.InferenceUpdate:
@@ -552,7 +552,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
-				h.layout.Document.Add(node)
+				h.layout.Document.Append(node)
 			}
 			if len(h.activeTools) > 0 {
 				h.layout.Wait.Stop()
@@ -642,7 +642,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
-			h.layout.Document.Add(chat.NewMemoryRecallNotice(titles, true))
+			h.layout.Document.Append(chat.NewMemoryRecallNotice(titles, true))
 			if h.layout.Transcript.FollowingEnd() {
 				h.layout.Transcript.ScrollToEnd()
 			}

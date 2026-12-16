@@ -125,7 +125,7 @@ func (c *Composer) SetGhostSuggestion(s string) {
 		return
 	}
 	c.ghostSuggestion = s
-	c.editor.Invalidate()
+	c.editor.Changed()
 }
 
 func (c *Composer) GhostSuggestion() string { return c.ghostSuggestion }
@@ -135,35 +135,35 @@ func (c *Composer) SetMissionOffer(s string) {
 		return
 	}
 	c.missionOffer = s
-	c.editor.Invalidate()
+	c.editor.Changed()
 }
 
-func (c *Composer) HandlePaste(e term.PasteEvent) tui.KeyResult {
+func (c *Composer) HandlePaste(e term.PasteEvent) bool {
 	c.ghostSuggestion = ""
 	return c.editor.HandlePaste(e)
 }
 
-func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
+func (c *Composer) HandleKey(e term.KeyEvent) bool {
 	// Clipboard image paste (Ctrl+V / Ctrl+Y).
 	if (e.String() == "ctrl+v" || e.String() == "ctrl+y") && c.onPasteImage != nil {
 		if c.onPasteImage() {
 			c.ghostSuggestion = ""
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 	}
 	// When slash-command or @file suggestions are visible, Up/Down navigate
 	// candidates, Tab completes, Esc dismisses, and Shift+Tab is ignored.
 	if c.suggestions != nil && c.suggestions.Visible() {
 		if e.String() == "shift+tab" {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		switch e.Code {
 		case term.KeyUp:
 			c.suggestions.Move(-1)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		case term.KeyDown:
 			c.suggestions.Move(1)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		case term.KeyTab:
 			if sel, ok := c.suggestions.Selected(); ok {
 				text := sel.Insert
@@ -175,11 +175,11 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 				}
 				c.SetText(text)
 				c.suggestions.Clear()
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			}
 		case term.KeyEscape:
 			c.suggestions.Clear()
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		case term.KeyEnter:
 			if !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt) {
 				if sel, ok := c.suggestions.Selected(); ok {
@@ -190,11 +190,11 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 							text = sel.Name
 						}
 						c.SetText(text)
-						return tui.KeyResult{Handled: true, Render: true}
+						return true
 					}
 					if commandExpectsArgs(sel.Name) && strings.TrimSpace(c.editor.Text()) != sel.Name {
 						c.SetText(sel.Name + " ")
-						return tui.KeyResult{Handled: true, Render: true}
+						return true
 					}
 					c.SetText(sel.Name)
 				}
@@ -206,7 +206,7 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 		c.editor.Text() == "" && c.missionOffer != "" && c.onAcceptMission != nil {
 		if c.onAcceptMission() {
 			c.missionOffer = ""
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 	}
 	// Accept idle ghost suggestion on Tab or Right when composer is empty.
@@ -214,71 +214,66 @@ func (c *Composer) HandleKey(e term.KeyEvent) tui.KeyResult {
 		s := c.ghostSuggestion
 		c.ghostSuggestion = ""
 		c.SetText(s)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 	// Pressing Up on an empty composer recalls the most recently queued prompt
 	// so the user can edit or cancel it before the current turn finishes.
 	if e.Code == term.KeyUp && e.Mod == 0 && c.editor.Text() == "" && c.onPopQueuedPrompt != nil {
 		if queued, ok := c.onPopQueuedPrompt(); ok {
 			c.SetText(queued)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 	}
 	if e.Code == term.KeyEnd && c.editor.Text() == "" && c.onScrollToBottom != nil {
 		c.onScrollToBottom()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 	switch e.String() {
 	case "shift+tab":
 		if c.onCycleMode != nil {
 			c.onCycleMode()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case "esc":
 		if c.ghostSuggestion != "" {
 			c.ghostSuggestion = ""
-			c.editor.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			c.editor.Changed()
+			return true
 		}
 		if c.onInterrupt != nil {
 			c.onInterrupt()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 	if e.Code == term.KeyRune && c.ghostSuggestion != "" {
 		c.ghostSuggestion = ""
 	}
 	if e.Code == term.KeyBackspace && e.Mod == 0 {
 		before := c.editor.Text()
-		res := c.editor.HandleKey(e)
+		handled := c.editor.HandleKey(e)
 		after := c.editor.Text()
 		if extra := atomicImageTokenRemainder(before, after); extra > 0 {
 			for range extra {
 				c.editor.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
 			}
-			res.Render = true
+			return true
 		}
-		return res
+		return handled
 	}
 	if e.Mod == 0 && (e.Code == term.KeyUp || e.Code == term.KeyDown) {
 		// Delegate to widget.Editor first so multi-line buffers move between
 		// lines before triggering history recall at the top/bottom boundary.
-		// Because widget.Editor's own history stays empty, res.Render is true
-		// iff the cursor actually moved between lines.
-		res := c.editor.HandleKey(e)
-		if res.Render {
-			return res
+		beforeRow, _ := c.editor.Cursor()
+		c.editor.HandleKey(e)
+		if afterRow, _ := c.editor.Cursor(); afterRow != beforeRow {
+			return true
 		}
 		if e.Code == term.KeyUp {
-			if c.HistoryUp() {
-				return tui.KeyResult{Handled: true, Render: true}
-			}
-			return res
+			c.HistoryUp()
+			return true
 		}
-		if c.HistoryDown() {
-			return tui.KeyResult{Handled: true, Render: true}
-		}
-		return res
+		c.HistoryDown()
+		return true
 	}
 	return c.editor.HandleKey(e)
 }
@@ -340,7 +335,7 @@ func commandExpectsArgs(cmd string) bool {
 	return false
 }
 
-func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
+func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	lines := c.editor.Render(ctx, width)
 	if c.editor.Text() != "" {
 		return lines
@@ -349,7 +344,7 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
 	if hint == "" && c.ghostSuggestion != "" {
 		hint = c.ghostSuggestion
 	}
-	if hint == "" || len(lines.Rows) == 0 {
+	if hint == "" || len(lines) == 0 {
 		return lines
 	}
 	th := ctx.ThemeOrDefault()
@@ -360,5 +355,5 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) tui.Lines {
 		cursor = ansi.CursorMarker
 	}
 	row := th.Fg(th.Accent, userPromptGlyph) + cursor + th.Fg(th.Dim, ansi.Truncate(hint, avail, "…"))
-	return tui.Lines{Rows: []string{row}, Width: width, Version: lines.Version + 1}
+	return []string{row}
 }

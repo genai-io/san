@@ -24,7 +24,7 @@ type GitSnapshot struct {
 // GitBar renders San's optional muted repository footer row, aligned on the
 // same symmetric 1-col inset as StatusBar inside the cols-1 composer rules.
 type GitBar struct {
-	tui.Cache
+	tui.Node
 	snap GitSnapshot
 }
 
@@ -35,13 +35,13 @@ func (g *GitBar) SetSnapshot(snap GitSnapshot) {
 		return
 	}
 	g.snap = snap
-	g.Invalidate()
+	g.Changed()
 }
 
 func (g *GitBar) Visible() bool { return cleanGitText(g.snap.Branch) != "" }
 
-func (g *GitBar) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return g.Cache.Render(ctx, width, func(cols int) []string {
+func (g *GitBar) Render(ctx tui.RenderContext, width int) []string {
+	return g.Cache(ctx, width, func(cols int) []string {
 		branch := cleanGitText(g.snap.Branch)
 		inset := 0
 		if cols >= 32 {

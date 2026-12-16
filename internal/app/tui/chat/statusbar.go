@@ -48,7 +48,7 @@ type StatusSnapshot struct {
 // (empty in default mode once ModeHint expires) and right-aligned priority-
 // dropping cluster flush with the cols-1 composer separator above it.
 type StatusBar struct {
-	tui.Cache
+	tui.Node
 	snap StatusSnapshot
 }
 
@@ -56,7 +56,7 @@ func NewStatusBar() *StatusBar { return &StatusBar{} }
 
 func (s *StatusBar) Update(snap StatusSnapshot) {
 	s.snap = snap
-	s.Invalidate()
+	s.Changed()
 }
 
 type statusSegment struct {
@@ -64,8 +64,8 @@ type statusSegment struct {
 	priority int
 }
 
-func (s *StatusBar) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		snap := s.snap
 

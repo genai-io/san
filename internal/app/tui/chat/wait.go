@@ -19,7 +19,7 @@ import (
 // and live elapsed time right above the composer's top separator, sharing the
 // row with optional right-aligned collapsed task history hints (e.g. "1 failed · /tasks").
 type WaitIndicator struct {
-	tui.Cache
+	tui.Node
 	active            bool
 	label             string
 	detail            string // optional streaming progress detail (e.g. "2.4 KB")
@@ -56,7 +56,7 @@ func (w *WaitIndicator) HasUpdateNotice() bool  { return w.updateNotice != "" }
 func (w *WaitIndicator) SetOnChange(fn func()) { w.onChange = fn }
 
 func (w *WaitIndicator) invalidateWait() {
-	w.Invalidate()
+	w.Changed()
 	if w.onChange != nil {
 		w.onChange()
 	}
@@ -94,7 +94,7 @@ func (w *WaitIndicator) SetHistoryHint(hint string) {
 		return
 	}
 	w.historyHint = hint
-	w.Invalidate()
+	w.Changed()
 }
 
 // SetUpdateNotice sets the right-aligned installed update banner shown on the
@@ -104,7 +104,7 @@ func (w *WaitIndicator) SetUpdateNotice(notice string) {
 		return
 	}
 	w.updateNotice = notice
-	w.Invalidate()
+	w.Changed()
 }
 
 // SetVisibilityContext wires layout predicates so Render knows whether the
@@ -243,8 +243,8 @@ func (w *WaitIndicator) TickClock() bool {
 	return true
 }
 
-func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return w.Cache.Render(ctx, width, func(cols int) []string {
+func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
+	return w.Cache(ctx, width, func(cols int) []string {
 		trackerVis, queueVis := false, false
 		if w.visibilityContext != nil {
 			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)

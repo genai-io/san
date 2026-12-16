@@ -104,7 +104,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	todo.TrackWorker(h.tracker, info)
 	h.refreshTracker()
 	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 30}}
-	trackerPlain := ansi.Strip(strings.Join(h.layout.Tracker.Render(rctx, 160).Rows, "\n"))
+	trackerPlain := ansi.Strip(strings.Join(h.layout.Tracker.Render(rctx, 160), "\n"))
 	if !strings.Contains(trackerPlain, "≣ Tasks") || !strings.Contains(trackerPlain, "Run unit check") {
 		t.Fatalf("expected Bubble Tea tracker header and worker row, got:\n%s", trackerPlain)
 	}
@@ -143,7 +143,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 
 	// 4. AgentEnvelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
 	env := chat.NewAgentEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())
-	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160).Rows, "\n"))
+	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160), "\n"))
 	if !strings.Contains(envPlain, "● Run go version · Completed") {
 		t.Fatalf("AgentEnvelope render = %q, want %q", envPlain, "● Run go version · Completed")
 	}
@@ -153,7 +153,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	am := chat.NewAssistantMessage(chat.ThinkingHidden)
 	am.SetText(longText)
 	am.Finish(false)
-	amRows := am.Render(rctx, 160).Rows
+	amRows := am.Render(rctx, 160)
 	maxW := 0
 	for _, r := range amRows {
 		if w := ansi.Width(ansi.Strip(r)); w > maxW {
@@ -165,7 +165,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	}
 
 	sn := chat.NewSideNoteSettled("wide check", longText)
-	snRows := sn.Render(rctx, 160).Rows
+	snRows := sn.Render(rctx, 160)
 	maxSnW := 0
 	for _, r := range snRows[1:] { // answer lines below question block
 		if w := ansi.Width(ansi.Strip(r)); w > maxSnW {
