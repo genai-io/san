@@ -124,7 +124,6 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 			cols = 80
 		}
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
 
 		bg := th.SurfaceBg
 		dotClr := th.Dim

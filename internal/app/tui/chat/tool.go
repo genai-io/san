@@ -5,8 +5,7 @@ import (
 	"strings"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/tool"
@@ -27,13 +26,32 @@ const (
 	ToolError
 )
 
-// ToolCall wraps San's canonical oldchat.RenderToolCalls inside a persistent,
-// width-and-theme cached tui.Component. Every built-in tool (Bash with
-// CommandBg, Edit/Write with word-level diffs, Read, Grep, Glob, Web, Skill,
-// Agent, AskUserQuestion, etc.) renders identically to original San — down to
-// exact 2-col / 4-col indentations, "  ┊ " / "  └ " rails, and colors — while
-// gaining O(1) caching, in-place Ctrl+O expansion across history, and live
-// resize / theme re-rendering.
+// ToolProgress carries live output counters and tail lines for an executing tool.
+type ToolProgress struct {
+	ShellLabel    string
+	Counter       string
+	Tail          string
+	LineCount     int
+	TailTruncated bool
+}
+
+// ToolResultData stores the settled result of a tool call for inline rendering.
+type ToolResultData struct {
+	ToolName          string
+	Content           string
+	IsError           bool
+	Expanded          bool
+	ToolInput         string
+	AgentPreviewLines int
+	Details           any
+	CollapseDiff      bool
+	Decision          *core.JudgeDecision
+	statusInHeading   bool
+}
+
+// ToolCall renders a single tool invocation as a persistent, width-and-theme
+// cached tui.Node component, delegating to domain renderers for Shell, Diff,
+// Memory, Agent/SendMessage/AskUserQuestion, and generic tools.
 type ToolCall struct {
 	tui.Node
 	call              core.ToolCall
@@ -45,7 +63,7 @@ type ToolCall struct {
 	bashPreviewLines  int
 	agentPreviewLines int
 
-	progress        *oldchat.ToolProgress
+	progress        *ToolProgress
 	activity        []string
 	agentIdentities map[string]AgentDisplay
 	agentColors     map[string]string
@@ -53,7 +71,7 @@ type ToolCall struct {
 	autoMemoryStore system.MemoryStore
 	decision        *core.JudgeDecision
 	dockedModal     bool
-	resultData      *oldchat.ToolResultData
+	resultData      *ToolResultData
 	images          []*widget.Image
 	lastProto       ansi.ImageProtocol
 	expanded        bool
@@ -129,8 +147,6 @@ func (t *ToolCall) SetMemberColors(colors map[string]int) {
 
 func (t *ToolCall) ID() string { return t.call.ID }
 
-// SetInput backfills raw tool arguments when ToolStart delivers them after an
-// initially empty call announcement.
 func (t *ToolCall) SetInput(raw string) {
 	if strings.TrimSpace(t.call.Input) != "" || strings.TrimSpace(raw) == "" {
 		return
@@ -154,13 +170,12 @@ func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 	t.Changed()
 }
 
-func (t *ToolCall) SetProgress(prog oldchat.ToolProgress) {
+func (t *ToolCall) SetProgress(prog ToolProgress) {
 	p := prog
 	t.progress = &p
 	t.Changed()
 }
 
-// AppendActivity records one live activity line for a running subagent call.
 func (t *ToolCall) AppendActivity(msg string) {
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -174,8 +189,6 @@ func (t *ToolCall) AppendActivity(msg string) {
 	t.Changed()
 }
 
-// SetAgentContext attaches the session's agent display identities and configured
-// agent color palette so subagent headings and results match Bubble Tea styling.
 func (t *ToolCall) SetAgentContext(identities map[string]AgentDisplay, colors map[string]string) {
 	t.agentIdentities = maps.Clone(identities)
 	t.agentColors = maps.Clone(colors)
@@ -190,8 +203,6 @@ func (t *ToolCall) Tick() {
 	t.Changed()
 }
 
-// TickClock refreshes live elapsed time for running shell and agent cards
-// without accelerating their breathing dot cadence.
 func (t *ToolCall) TickClock() bool {
 	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name)) {
 		return false
@@ -210,7 +221,7 @@ func (t *ToolCall) SetResult(content string, isError bool, details any) {
 	} else {
 		t.status = ToolDone
 	}
-	t.resultData = &oldchat.ToolResultData{
+	t.resultData = &ToolResultData{
 		ToolName: t.call.Name,
 		Content:  content,
 		IsError:  isError,
@@ -249,6 +260,34 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 	t.Changed()
 }
 
+func (t *ToolCall) callIcon(th *theme.Theme) string {
+	if t.resultData != nil || t.status == ToolAwaitingApproval || t.dockedModal {
+		return "●"
+	}
+	return LiveDot(th, t.frame)
+}
+
+func (t *ToolCall) runningDetail(th *theme.Theme) string {
+	if t.resultData != nil {
+		return ""
+	}
+	if t.status == ToolAwaitingApproval {
+		return th.Fg(th.Dim, " · waiting for approval")
+	}
+	if t.dockedModal || t.startedAt.IsZero() {
+		return ""
+	}
+	elapsed := formatElapsedTime(t.startedAt)
+	if elapsed == "" {
+		return ""
+	}
+	detail := " · " + elapsed
+	if t.progress != nil && t.progress.Counter != "" {
+		detail += " · " + t.progress.Counter
+	}
+	return th.Fg(th.Dim, detail)
+}
+
 func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 	if ctx.ImageProtocol != t.lastProto {
 		t.lastProto = ctx.ImageProtocol
@@ -256,75 +295,45 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
+		effCols := max(1, cols-1)
 
 		var lines []string
-		if tool.IsShellTool(t.call.Name) {
+		switch {
+		case tool.IsShellTool(t.call.Name):
 			lines = t.renderShellCard(th, cols)
-		} else {
-			oldIDs := make(map[string]oldchat.AgentDisplay, len(t.agentIdentities))
-			for k, v := range t.agentIdentities {
-				oldIDs[k] = oldchat.AgentDisplay{ID: v.ID, Name: v.Name, ColorKey: v.ColorKey}
-			}
-			params := oldchat.ToolCallsParams{
-				ToolCalls:         []core.ToolCall{t.call},
-				ToolCallsExpanded: t.expanded,
-				Width:             max(1, cols-1),
-				Frame:             t.frame,
-				SpinnerView:       widgets.LiveDot(t.frame),
-				Interactive:       true,
-				CompactAgentLabel: false,
-				BashPreviewLines:  t.bashPreviewLines,
-				AgentPreviewLines: t.agentPreviewLines,
-				AgentIdentities:   oldIDs,
-				AgentColors:       t.agentColors,
-				MemberColors:      t.memberColors,
-				AutoMemoryStore:   t.autoMemoryStore,
-				DockedModalActive: t.dockedModal,
-				RenderMarkdown: func(content string, w int) string {
-					return renderNativeMarkdown(ctx, content, w)
-				},
-			}
-
-			if t.resultData != nil {
-				res := *t.resultData
-				res.Expanded = t.expanded
-				res.Decision = t.decision
-				params.ResultMap = map[string]oldchat.ToolResultData{
-					t.call.ID: res,
+		default:
+			if op, ok := parseMemoryOp(t.autoMemoryStore, t.call.Name, t.call.Input); ok && !t.expanded && (t.resultData == nil || !t.resultData.IsError) {
+				if op.verb == "Read" && !op.index {
+					lines = renderMemoryReadLines(th, op, t.resultData == nil && !t.dockedModal && t.status == ToolRunning, t.frame, effCols)
 				}
+			} else if msg := parseSendMessage(t.call); msg.to != "" {
+				lines = t.renderSendMessageCall(th, msg, effCols)
+			} else if tool.IsAgentToolName(t.call.Name) {
+				lines = t.renderAgentCall(ctx, th, effCols)
+			} else if t.call.Name == tool.ToolAskUserQuestion {
+				lines = t.renderAskUserCall(th, effCols)
 			} else {
-				params.PendingCalls = []core.ToolCall{t.call}
-				params.CurrentIdx = 0
-				params.ToolStartedAt = map[string]time.Time{
-					t.call.ID: t.startedAt,
-				}
-				if len(t.activity) > 0 {
-					params.TaskActivity = map[int][]string{
-						0: t.activity,
-					}
-				}
-				if t.status == ToolAwaitingApproval {
-					params.AwaitingApprovalID = t.call.ID
-					params.DockedModalActive = true
-				}
-				if t.progress != nil {
-					params.ToolProgress = map[string]oldchat.ToolProgress{
-						t.call.ID: *t.progress,
-					}
-				}
+				lines = t.renderGenericCall(th, effCols)
 			}
+			if len(lines) > 0 && effCols > 0 {
+				wrapped := make([]string, 0, len(lines))
+				for _, line := range lines {
+					if ansi.Width(line) > effCols {
+						wrapped = append(wrapped, strings.Split(xansi.Hardwrap(line, effCols, true), "\n")...)
+					} else {
+						wrapped = append(wrapped, line)
+					}
+				}
+				lines = wrapped
+			}
+		}
 
-			rendered := strings.TrimRight(oldchat.RenderToolCalls(params), "\n")
-			if rendered == "" {
-				return []string{}
-			}
-			lines = strings.Split(rendered, "\n")
+		if len(lines) == 0 && len(t.images) == 0 {
+			return []string{}
 		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
 			for _, im := range t.images {
-				imgLines := im.Render(ctx, cols)
-				if len(imgLines) > 0 {
+				if imgLines := im.Render(ctx, cols); len(imgLines) > 0 {
 					lines = append(lines, imgLines...)
 				}
 			}
@@ -332,18 +341,4 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 		lines = append(lines, "")
 		return lines
 	})
-}
-
-func syncWidgetsTheme(th *theme.Theme) {
-	if th == nil {
-		return
-	}
-	wantDark := th.Appearance == theme.AppearanceDark
-	if widgets.IsDarkBackground() != wantDark {
-		if wantDark {
-			widgets.InitTheme("dark")
-		} else {
-			widgets.InitTheme("light")
-		}
-	}
 }

@@ -9,7 +9,6 @@ import (
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/persona"
@@ -567,7 +566,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if tc, ok := h.activeTools[e.ID]; ok {
 			switch details := e.Partial.Details.(type) {
 			case toolresult.BashDetails:
-				tc.SetProgress(oldchat.ToolProgress{
+				tc.SetProgress(chat.ToolProgress{
 					ShellLabel:    details.ShellLabel,
 					Counter:       e.Partial.Content.Text(),
 					Tail:          details.Tail,

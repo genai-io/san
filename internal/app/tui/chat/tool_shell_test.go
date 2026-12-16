@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/tui-go"
@@ -284,14 +283,6 @@ func TestShellSyntaxHighlighting(t *testing.T) {
 }
 
 func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
-	wasDark := widgets.IsDarkBackground()
-	t.Cleanup(func() {
-		if wasDark {
-			widgets.InitTheme("dark")
-		} else {
-			widgets.InitTheme("light")
-		}
-	})
 	for _, th := range []*theme.Theme{LightTheme(), DarkTheme()} {
 		tc := NewToolCall("bg-1", tool.ToolBash, `{"command":"sleep 10 && echo ok","description":"Sleep 10 then echo ok"}`, 4, 4)
 		tc.SetResult("Started in background", false, toolresult.BashDetails{TaskID: "7dfa9a11"})

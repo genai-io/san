@@ -67,7 +67,6 @@ func (w *WaitIndicator) InlineStatus(th *theme.Theme, maxWidth int) string {
 	if !w.active || w.label == "" || maxWidth <= 0 {
 		return ""
 	}
-	syncWidgetsTheme(th)
 	now := w.currentTime()
 	var elapsed time.Duration
 	if !w.startedAt.IsZero() {
@@ -256,8 +255,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
-
+	
 		avail := max(1, cols-1)
 		left := ""
 		if showWait {

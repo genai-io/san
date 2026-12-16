@@ -16,7 +16,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -427,9 +426,6 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
 		initialTheme = chat.LightTheme()
-		widgets.InitTheme("light")
-	} else {
-		widgets.InitTheme("dark")
 	}
 
 	imgProto := opts.ImageProtocol
@@ -450,10 +446,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		ImageProtocol: imgProto,
 		OnColorScheme: func(dark bool) {
 			if dark {
-				widgets.InitTheme("dark")
 				h.engine.SetTheme(chat.DarkTheme())
 			} else {
-				widgets.InitTheme("light")
 				h.engine.SetTheme(chat.LightTheme())
 			}
 			h.refreshStatus()
@@ -777,12 +771,10 @@ func (h *Host) CycleOperationMode() {
 
 func (h *Host) toggleTheme() {
 	if h.engine.Theme().Appearance == theme.AppearanceDark {
-		widgets.InitTheme("light")
 		h.engine.SetTheme(chat.LightTheme())
 		_ = setting.SaveTheme("light")
 		h.showToast("Theme: light")
 	} else {
-		widgets.InitTheme("dark")
 		h.engine.SetTheme(chat.DarkTheme())
 		_ = setting.SaveTheme("dark")
 		h.showToast("Theme: dark")
