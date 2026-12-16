@@ -1212,7 +1212,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 				h.resetConversation()
 				resetCurrent = true
 			}
-			if err := h.sessions.Purge(ctx, item.ID); err != nil {
+			if err := h.sessions.Delete(ctx, item.ID, session.DeleteOptions{Permanent: true}); err != nil {
 				if resetCurrent {
 					if nextItems, lerr := loadItems(); lerr == nil {
 						picker.Reload(nextItems)

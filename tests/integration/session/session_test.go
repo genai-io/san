@@ -104,7 +104,7 @@ func TestSession_List(t *testing.T) {
 func TestSession_Delete(t *testing.T) {
 	store := newTestStore(t)
 	importMessages(t, store, "to-delete")
-	if err := store.Delete(t.Context(), "to-delete"); err != nil {
+	if err := store.Delete(t.Context(), "to-delete", session.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Read(t.Context(), "to-delete"); err == nil {

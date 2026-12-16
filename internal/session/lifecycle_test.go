@@ -189,51 +189,51 @@ func TestPurgeRemovesLiveAndTrashedSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Purge(ctx, "session"); !errors.Is(err, sdksession.ErrBusy) {
-		t.Fatalf("Purge open session = %v, want ErrBusy", err)
+	if err := store.Delete(ctx, "session", DeleteOptions{Permanent: true}); !errors.Is(err, sdksession.ErrBusy) {
+		t.Fatalf("Delete(Permanent) open session = %v, want ErrBusy", err)
 	}
 	_ = open.Close()
 
-	// Pinned session refuses Purge with ErrPinned.
+	// Pinned session refuses permanent Delete with ErrPinned.
 	if err := store.SetAttrs(ctx, "session", AttrsPatch{Pinned: SetField(true)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Purge(ctx, "session"); !errors.Is(err, ErrPinned) {
-		t.Fatalf("Purge pinned session = %v, want ErrPinned", err)
+	if err := store.Delete(ctx, "session", DeleteOptions{Permanent: true}); !errors.Is(err, ErrPinned) {
+		t.Fatalf("Delete(Permanent) pinned session = %v, want ErrPinned", err)
 	}
 	if err := store.SetAttrs(ctx, "session", AttrsPatch{Pinned: ClearField[bool]()}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Live session is permanently deleted without entering trash.
-	if err := store.Purge(ctx, "session"); err != nil {
-		t.Fatalf("Purge live session: %v", err)
+	if err := store.Delete(ctx, "session", DeleteOptions{Permanent: true}); err != nil {
+		t.Fatalf("Delete(Permanent) live session: %v", err)
 	}
 	if _, err := os.Stat(lib.sessionDir("session")); !os.IsNotExist(err) {
-		t.Fatal("purged live session directory still exists")
+		t.Fatal("permanently deleted live session directory still exists")
 	}
 	if _, err := os.Stat(lib.trashDir("session")); !os.IsNotExist(err) {
-		t.Fatal("purged live session was moved to trash instead of removed")
+		t.Fatal("permanently deleted live session was moved to trash instead of removed")
 	}
 	if _, err := os.Stat(lib.cacheFile("session")); !os.IsNotExist(err) {
-		t.Fatal("purged live session left overview cache behind")
+		t.Fatal("permanently deleted live session left overview cache behind")
 	}
-	if err := store.Purge(ctx, "session"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Purge missing session = %v, want ErrNotExist", err)
+	if err := store.Delete(ctx, "session", DeleteOptions{Permanent: true}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete(Permanent) missing session = %v, want ErrNotExist", err)
 	}
 
-	// Trashed session can also be purged immediately without waiting for trashRetention.
+	// Trashed session can also be permanently deleted immediately without waiting for trashRetention.
 	create := testEvent(1, "", SessionCreatePayload{ProjectID: store.projectID, Workspace: store.workspace, InitialCWD: store.cwd, AgentID: "main"})
 	s2, err := store.createSession(ctx, "create", "trashed-one", create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = s2.Close()
-	if err := store.Delete(ctx, "trashed-one"); err != nil {
+	if err := store.Delete(ctx, "trashed-one", DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Purge(ctx, "trashed-one"); err != nil {
-		t.Fatalf("Purge trashed session: %v", err)
+	if err := store.Delete(ctx, "trashed-one", DeleteOptions{Permanent: true}); err != nil {
+		t.Fatalf("Delete(Permanent) trashed session: %v", err)
 	}
 	if _, err := os.Stat(lib.trashDir("trashed-one")); !os.IsNotExist(err) {
 		t.Fatal("purged trashed session still exists")

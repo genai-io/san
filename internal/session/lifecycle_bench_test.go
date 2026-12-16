@@ -77,7 +77,7 @@ func BenchmarkSessionLifecycle(b *testing.B) {
 						if !reflect.DeepEqual(projection.Messages(), messages) {
 							b.Fatal("fork changed the committed history")
 						}
-						if err := store.Delete(b.Context(), child.ID()); err != nil {
+						if err := store.Delete(b.Context(), child.ID(), DeleteOptions{}); err != nil {
 							b.Fatal(err)
 						}
 					}
