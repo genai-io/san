@@ -1,9 +1,9 @@
 # Architecture
 
 San is a single-binary terminal AI coding assistant. The runtime is an
-event-driven agent loop running inside a Bubble Tea TUI shell, with extension
-surfaces for skills, plugins, MCP servers, hooks, slash commands, and
-subagents.
+event-driven agent loop hosted inside a `tui-go` interactive terminal shell
+(plus headless CLI print and ACP stdio hosts), with extension surfaces for
+skills, plugins, MCP servers, hooks, slash commands, and subagents.
 
 This page is the system-level overview. For per-package design see
 [`packages/`](../packages/). For dependency rules and package-layer assignments
@@ -39,16 +39,17 @@ For a grouped capability list, see the [feature overview](../features.md).
 
 ## Runtime Model
 
-The interactive TUI (`internal/app/tui`) runs on `github.com/genai-io/tui-go`
-(`tui.App` + declarative `tui.Node` component tree). Three input sources feed
-the agent's message queue; background pumps marshal agent outbox events back
-onto the UI goroutine via `engine.Update(...)`.
+The interactive shell runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
+(`tui.App` + persistent `tui.Node` component tree). `tui.Host` owns all UI state
+on the single `tui-go` UI goroutine; background goroutines (agent streams, tool
+progress, permissions, cron, hooks, file watcher, git polling) marshal state
+changes back onto the UI goroutine via `engine.Update(func() { ... })`.
 
 ```
    Source 1 (User)         Source 2 (Agents)        Source 3 (System)
-   submit                  agentDone                cronTick
-   slash command           sendMsg                  asyncHook callback
-   modal response          selfInject               file watcher
+   Composer submit         task completion          cron tick
+   slash command           SendMessage              async hook callback
+   overlay / prompt        self-learn notice        file watcher / group mail
             \                    |                       /
              \___________________|______________________/
                                  |
@@ -60,25 +61,24 @@ onto the UI goroutine via `engine.Update(...)`.
                   │   LLM  ↔  Tool  ↔  LLM ... │
                   └──────────────┬─────────────┘
                                  |
+                    engine.Update(func() { ... })
                                  v
-                          TUI observation
-                   (virtualized transcript, permission queue,
-                    token tracker, status line)
+                    Persistent tui.Node tree
+                  (Transcript tui.List, bottom Dock,
+                   Box prompts, anchored Overlays)
 ```
 
-- Source 1 routes through `internal/app/tui/input/`.
-- Source 2 (agents → main) routes through `internal/runtime/mail/` (the shared message queue).
-- Source 3 is handled directly by `internal/app/tui/`, which polls cron and async hooks.
-- Output side renders through `internal/app/tui/chat/`.
+- Source 1 (keyboard, composer, overlays) routes through `internal/app/tui/` (`host.go`, `host_commands.go`, `chat.Composer`, `overlay/*`).
+- Source 2 (agents → main) routes through `internal/runtime/mail/` (the shared message queue, opened by `Host` as `mail.Main`).
+- Source 3 (cron, async hooks, file watcher, group inbox) runs in background goroutines owned by `Host` and delivers updates via `engine.Update`.
+- Human-in-the-loop approvals, questions, and secret prompts share `internal/app/ask/` with the ACP host and render via `Layout.PromptSlot` (`*tui.BoxView`) or anchored overlays.
+- Output renders through persistent, cached `tui.Node` components in `internal/app/tui/chat/` and `internal/app/tui/overlay/`.
 
-The detailed walkthrough (sub-model conventions, runtime adapters, cmd
-chains, directory structure of `internal/app/`) lives in
-[`packages/app.md`](../packages/app.md). For the step-by-step trace from a
-keystroke (or cron fire, or hub event) through the agent and back to
-the terminal, see [`concepts/data-flow.md`](data-flow.md).
-For how rendered output is composed (View() layout, Markdown pipeline,
-tool blocks, scrollback vs repaint zone), see
-[`concepts/rendering.md`](rendering.md).
+The detailed package contract lives in [`packages/app.md`](../packages/app.md).
+For the step-by-step trace from a keystroke (or background trigger) through the
+agent and back to the terminal, see [`concepts/data-flow.md`](data-flow.md).
+For how the `tui-go` component tree, virtualized transcript, Markdown pipeline,
+and tool blocks render frames, see [`concepts/rendering.md`](rendering.md).
 
 ## Layer Model
 
@@ -92,9 +92,9 @@ cmd  →  app  →  feature  →  core  →  infrastructure
 | --- | --- |
 | `cmd` | `cmd/*` |
 | `app` | Packages beneath `internal/app` (no root package) |
-| `feature` | Business-domain packages (runtime, hook, skill, plugin, mcp, llm, tool, task, subagent, session, command, cron, persona, search, worktree, setting, runtime/mail, runtime/reminder, aside, reflect/{memory,skill,recap}, image, upgrade) |
+| `feature` | Business-domain packages (`runtime`, `runtime/mail`, `runtime/reminder`, `autopilot`, `autopilot/judge`, `aside`, `reflect/{memory,skill,recap}`, `group`, `llm`, `tool`, `session`, `task`, `todo`, `subagent`, `flow`, `cron`, `command`, `skill`, `plugin`, `mcp`, `hook`, `setting`, `setting/trust`, `persona`, `search`, `image`, `upgrade`) |
 | `core` | `internal/core` |
-| `infrastructure` | `internal/infra/{atomicfile,confdir,filecache,log,markdown,proc,secret}` |
+| `infrastructure` | `internal/infra/{atomicfile,confdir,filecache,git,launcher,log,markdown,process,secret,shell}` |
 
 Full membership list and allowed-edge rules live in
 [`operations/dependency-rules.md`](../operations/dependency-rules.md) and
