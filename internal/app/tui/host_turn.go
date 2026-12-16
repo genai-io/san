@@ -11,6 +11,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/app/tuilegacy/input"
+	inputhistory "github.com/genai-io/san/internal/app/tuilegacy/widgets/history"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/persona"
@@ -25,7 +26,32 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// Submit handles user prompt submission or slash command execution on the UI goroutine.
+func (h *Host) loadInputHistory(cwd string) {
+	if h.layout == nil || h.layout.Composer == nil {
+		return
+	}
+	h.layout.Composer.SetHistory(inputhistory.Load(cwd))
+}
+
+func (h *Host) recordInputHistory(text string, background bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if h.layout != nil && h.layout.Composer != nil {
+		if background {
+			h.layout.Composer.AppendHistory(text)
+		} else {
+			h.layout.Composer.RecordHistory(text)
+		}
+	}
+	if !h.runOpts.NoSession {
+		inputhistory.Append(h.cwd, text)
+	}
+}
+
+// Submit handles direct user prompt submission or slash command execution on
+// the UI goroutine.
 func (h *Host) Submit(raw string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -34,7 +60,6 @@ func (h *Host) Submit(raw string) {
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
 	h.clearPromptSuggestion()
 	h.layout.Suggestions.Clear()
-	h.layout.Composer.AddHistory(text)
 	h.layout.Composer.SetText("")
 
 	if isExitRequest(text) {
@@ -47,12 +72,33 @@ func (h *Host) Submit(raw string) {
 	// commands and prompts queue until the turn finishes (matching tuilegacy).
 	if h.streaming || h.flowMainCapturing() {
 		if input.IsSideCommand(text) || input.IsFlowStopCommand(text) {
+			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
 			return
 		}
 		h.enqueuePrompt(text)
 		return
 	}
+
+	h.executeSubmission(text, false)
+}
+
+// submitQueued executes a previously queued prompt when released in the
+// background, preserving any draft or history recall active in the composer.
+func (h *Host) submitQueued(raw string) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return
+	}
+	if isExitRequest(text) {
+		h.engine.Stop()
+		return
+	}
+	h.executeSubmission(text, true)
+}
+
+func (h *Host) executeSubmission(text string, background bool) {
+	h.recordInputHistory(text, background)
 
 	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
@@ -730,7 +776,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 			h.queuedImages = h.queuedImages[1:]
 		}
 		h.layout.Queue.SetItems(h.pendingQueue)
-		h.Submit(next)
+		h.submitQueued(next)
 		return
 	}
 	if stopErr == nil && h.drainCronQueue() {

@@ -1021,6 +1021,7 @@ func (h *Host) stopFileWatcher() {
 
 func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 	h.cwd = newCWD
+	h.loadInputHistory(newCWD)
 	h.isGit = setting.IsGitRepo(newCWD)
 	h.refreshAutopilotSnapshot()
 	if h.sessionPerms != nil {
