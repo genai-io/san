@@ -159,7 +159,7 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 			h.addNotice(chat.NoticeError, "Auto Memory could not finish: "+err.Error())
 		}
 	} else if notice != "" {
-		h.layout.Document.Add(chat.NewMemoryUpdateNotice(notice))
+		h.layout.Document.Append(chat.NewMemoryUpdateNotice(notice))
 		if h.layout.Transcript.FollowingEnd() {
 			h.layout.Transcript.ScrollToEnd()
 		}

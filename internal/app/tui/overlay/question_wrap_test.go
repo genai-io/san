@@ -27,7 +27,7 @@ func TestQuestionFullWidthAndCJKMixedWrapping(t *testing.T) {
 	q.SetFocused(true)
 
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 130, Height: 30}}
-	rows := q.Render(ctx, 130).Rows
+	rows := q.Render(ctx, 130)
 
 	// Find the rendered question lines between "✦ CHOOSE" and the first option row.
 	var qLines []string

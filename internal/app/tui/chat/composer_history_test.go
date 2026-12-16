@@ -23,14 +23,14 @@ func TestComposerHistoryUpDownAndDraftRestore(t *testing.T) {
 	// Type a draft, recall history up twice, then down back to the draft.
 	c.SetText("working draft")
 
-	res := c.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if !res.Handled || !res.Render || c.Text() != "second prompt" {
-		t.Fatalf("first Up: res=%+v text=%q, want 'second prompt'", res, c.Text())
+	handled := c.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if !handled || c.Text() != "second prompt" {
+		t.Fatalf("first Up: handled=%v text=%q, want 'second prompt'", handled, c.Text())
 	}
 
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if !res.Handled || !res.Render || c.Text() != "/help" {
-		t.Fatalf("second Up: res=%+v text=%q, want '/help'", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if !handled || c.Text() != "/help" {
+		t.Fatalf("second Up: handled=%v text=%q, want '/help'", handled, c.Text())
 	}
 	// Recalling a slash command from history must NOT open the suggestions popup
 	// and hijack subsequent Up/Down navigation.
@@ -39,24 +39,24 @@ func TestComposerHistoryUpDownAndDraftRestore(t *testing.T) {
 	}
 
 	// Pressing Up at the oldest entry is a no-op.
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if !res.Handled || res.Render || c.Text() != "/help" {
-		t.Fatalf("Up at oldest: res=%+v text=%q, want no-op '/help'", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if !handled || c.Text() != "/help" {
+		t.Fatalf("Up at oldest: handled=%v text=%q, want no-op '/help'", handled, c.Text())
 	}
 
 	// Down advances to newer entry, then restores the stashed draft.
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	if !res.Handled || !res.Render || c.Text() != "second prompt" {
-		t.Fatalf("first Down: res=%+v text=%q, want 'second prompt'", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if !handled || c.Text() != "second prompt" {
+		t.Fatalf("first Down: handled=%v text=%q, want 'second prompt'", handled, c.Text())
 	}
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	if !res.Handled || !res.Render || c.Text() != "working draft" {
-		t.Fatalf("second Down: res=%+v text=%q, want 'working draft'", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if !handled || c.Text() != "working draft" {
+		t.Fatalf("second Down: handled=%v text=%q, want 'working draft'", handled, c.Text())
 	}
 	// Down when not navigating is a no-op.
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	if !res.Handled || res.Render || c.Text() != "working draft" {
-		t.Fatalf("Down outside recall: res=%+v text=%q", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if !handled || c.Text() != "working draft" {
+		t.Fatalf("Down outside recall: handled=%v text=%q", handled, c.Text())
 	}
 }
 
@@ -71,15 +71,15 @@ func TestComposerHistoryMultilineCursorMovesBeforeRecall(t *testing.T) {
 	}
 
 	// First Up moves cursor from line 2 to line 1 without leaving the entry.
-	res := c.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if !res.Render || c.Text() != "line1\nline2" {
-		t.Fatalf("Up from line 2 should move cursor inside entry, got res=%+v text=%q", res, c.Text())
+	handled := c.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if !handled || c.Text() != "line1\nline2" {
+		t.Fatalf("Up from line 2 should move cursor inside entry, got handled=%v text=%q", handled, c.Text())
 	}
 
 	// Second Up is now at row 0 and recalls "older".
-	res = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if !res.Render || c.Text() != "older" {
-		t.Fatalf("Up from line 0 should recall 'older', got res=%+v text=%q", res, c.Text())
+	handled = c.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if !handled || c.Text() != "older" {
+		t.Fatalf("Up from line 0 should recall 'older', got handled=%v text=%q", handled, c.Text())
 	}
 
 	// Down recalls "line1\nline2" (cursor at last line), then next Down restores "".

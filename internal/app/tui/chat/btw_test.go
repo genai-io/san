@@ -19,7 +19,7 @@ func TestSideNotePendingAndSettledRendering(t *testing.T) {
 	sn := NewSideNote("What does StateActive do?")
 	sn.started = time.Now().Add(-1500 * time.Millisecond)
 
-	pendingRows := sn.Render(ctx, 120).Rows
+	pendingRows := sn.Render(ctx, 120)
 	pendingPlain := ansi.Strip(strings.Join(pendingRows, "\n"))
 	if !strings.HasPrefix(pendingPlain, "● ") {
 		t.Fatalf("expected col-0 LiveDot in pending SideNote:\n%s", pendingPlain)
@@ -40,7 +40,7 @@ func TestSideNotePendingAndSettledRendering(t *testing.T) {
 	if sn.Active() {
 		t.Fatalf("settled SideNote should not be Active()")
 	}
-	settledRows := sn.Render(ctx, 120).Rows
+	settledRows := sn.Render(ctx, 120)
 	settledPlain := ansi.Strip(strings.Join(settledRows, "\n"))
 	if !strings.HasPrefix(settledPlain, "○ ") {
 		t.Fatalf("expected col-0 ○ marker on settled SideNote:\n%s", settledPlain)
@@ -64,26 +64,26 @@ func TestSideNoteSettledReplayAndErrorStyle(t *testing.T) {
 	}
 
 	okNote := NewSideNoteSettled("quick check", "All good.")
-	okPlain := ansi.Strip(strings.Join(okNote.Render(ctx, 100).Rows, "\n"))
+	okPlain := ansi.Strip(strings.Join(okNote.Render(ctx, 100), "\n"))
 	if !strings.Contains(okPlain, "· aside") || !strings.Contains(okPlain, "  └ ") || !strings.Contains(okPlain, "All good.") {
 		t.Fatalf("replayed SideNote missing aside badge, closed rail, or answer:\n%s", okPlain)
 	}
 
 	errNote := NewSideNoteSettled("quick check", "Error: context deadline exceeded")
-	errPlain := ansi.Strip(strings.Join(errNote.Render(ctx, 100).Rows, "\n"))
+	errPlain := ansi.Strip(strings.Join(errNote.Render(ctx, 100), "\n"))
 	if !strings.Contains(errPlain, "· error") || !strings.Contains(errPlain, "  └ ") || !strings.Contains(errPlain, "context deadline exceeded") {
 		t.Fatalf("error SideNote missing error badge, closed rail, or message:\n%s", errPlain)
 	}
 
 	// Sanitize ANSI/CRLF inputs and never overflow very narrow widths (including blank lines in markdown body).
 	dirty := NewSideNoteSettled("check \x1b[31mred\x1b[0m\r\nquestion", "Error: line1\r\n\x1b[31mline2\x1b[0m")
-	dirtyPlain := ansi.Strip(strings.Join(dirty.Render(ctx, 80).Rows, "\n"))
+	dirtyPlain := ansi.Strip(strings.Join(dirty.Render(ctx, 80), "\n"))
 	if strings.Contains(dirtyPlain, "\r") || !strings.Contains(dirtyPlain, "check red question") || !strings.Contains(dirtyPlain, "line2") {
 		t.Fatalf("dirty SideNote was not sanitized cleanly:\n%s", dirtyPlain)
 	}
 	multi := NewSideNoteSettled("narrow", "para one\n\npara two")
 	for cols := 1; cols <= 6; cols++ {
-		for i, r := range multi.Render(ctx, cols).Rows {
+		for i, r := range multi.Render(ctx, cols) {
 			if w := ansi.Width(ansi.Strip(r)); w > cols {
 				t.Fatalf("cols=%d row %d width=%d exceeds cols (%q)", cols, i, w, ansi.Strip(r))
 			}

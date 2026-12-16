@@ -19,7 +19,7 @@ import (
 // zero-friction custom responses: highlighting the custom row lets you type or
 // paste directly without pressing Enter first.
 type Question struct {
-	tui.Cache
+	tui.Node
 	req        *tool.QuestionRequest
 	caller     string
 	qIdx       int
@@ -67,11 +67,11 @@ func NewQuestion(req *tool.QuestionRequest, onFinish func(*tool.QuestionResponse
 // SetCaller labels a subagent question with its caller attribution.
 func (q *Question) SetCaller(caller string) {
 	q.caller = strings.TrimSpace(caller)
-	q.Invalidate()
+	q.Changed()
 }
 
 func (q *Question) Focused() bool     { return q.focused }
-func (q *Question) SetFocused(f bool) { q.focused = f; q.Invalidate() }
+func (q *Question) SetFocused(f bool) { q.focused = f; q.Changed() }
 
 func (q *Question) current() (tool.Question, bool) {
 	if q.req == nil || q.qIdx < 0 || q.qIdx >= len(q.req.Questions) {
@@ -88,25 +88,25 @@ func (q *Question) onCustomRow(cur tool.Question) bool {
 	return q.selected == len(cur.Options)
 }
 
-func (q *Question) HandlePaste(ev term.PasteEvent) tui.KeyResult {
+func (q *Question) HandlePaste(ev term.PasteEvent) bool {
 	cur, ok := q.current()
 	if !ok {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", " ").Replace(ev.Text))
 	if clean == "" {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	q.selected = len(cur.Options)
 	q.customText[q.qIdx] = append(q.customText[q.qIdx], []rune(clean)...)
-	q.Invalidate()
-	return tui.KeyResult{Handled: true, Render: true}
+	q.Changed()
+	return true
 }
 
-func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (q *Question) HandleKey(k term.KeyEvent) bool {
 	cur, ok := q.current()
 	if !ok {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	total := q.optionCount(cur)
 	inCustom := q.onCustomRow(cur)
@@ -115,35 +115,35 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 	case term.KeyEscape:
 		if inCustom && len(q.customText[q.qIdx]) > 0 {
 			q.customText[q.qIdx] = nil
-			q.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			q.Changed()
+			return true
 		}
 		if q.onFinish != nil {
 			q.onFinish(&tool.QuestionResponse{RequestID: q.req.ID, Cancelled: true})
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyUp:
 		q.selected = (q.selected - 1 + total) % total
-		q.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		q.Changed()
+		return true
 	case term.KeyDown:
 		q.selected = (q.selected + 1) % total
-		q.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		q.Changed()
+		return true
 	case term.KeyLeft:
 		if len(q.req.Questions) > 1 && (!inCustom || len(q.customText[q.qIdx]) == 0) {
 			q.qIdx = (q.qIdx - 1 + len(q.req.Questions)) % len(q.req.Questions)
 			q.selected = 0
-			q.Invalidate()
+			q.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRight:
 		if len(q.req.Questions) > 1 && (!inCustom || len(q.customText[q.qIdx]) == 0) {
 			q.qIdx = (q.qIdx + 1) % len(q.req.Questions)
 			q.selected = 0
-			q.Invalidate()
+			q.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyTab:
 		if len(q.req.Questions) > 1 {
 			if k.Mod.Has(term.ModShift) {
@@ -152,35 +152,35 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 				q.qIdx = (q.qIdx + 1) % len(q.req.Questions)
 			}
 			q.selected = 0
-			q.Invalidate()
+			q.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyBackspace:
 		if inCustom && len(q.customText[q.qIdx]) > 0 {
 			buf := q.customText[q.qIdx]
 			q.customText[q.qIdx] = buf[:len(buf)-1]
-			q.Invalidate()
+			q.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) && k.Rune == 'c' {
 			if q.onFinish != nil {
 				q.onFinish(&tool.QuestionResponse{RequestID: q.req.ID, Cancelled: true})
 			}
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		// Highlighting the custom row accepts direct typing immediately — no Enter required.
 		if inCustom {
 			q.customText[q.qIdx] = append(q.customText[q.qIdx], k.Rune)
-			q.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			q.Changed()
+			return true
 		}
 		if k.Rune == ' ' && cur.MultiSelect && q.selected < len(cur.Options) {
 			q.toggleChecked(q.selected)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if k.Rune >= '1' && k.Rune <= '9' {
 			idx := int(k.Rune - '1')
@@ -189,15 +189,15 @@ func (q *Question) HandleKey(k term.KeyEvent) tui.KeyResult {
 				if idx < len(cur.Options) && cur.MultiSelect {
 					q.toggleChecked(idx)
 				} else {
-					q.Invalidate()
+					q.Changed()
 				}
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			}
 		}
 	case term.KeyEnter:
 		return q.commitAnswer(cur)
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (q *Question) toggleChecked(idx int) {
@@ -205,10 +205,10 @@ func (q *Question) toggleChecked(idx int) {
 		q.checked[q.qIdx] = make(map[int]bool)
 	}
 	q.checked[q.qIdx][idx] = !q.checked[q.qIdx][idx]
-	q.Invalidate()
+	q.Changed()
 }
 
-func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
+func (q *Question) commitAnswer(cur tool.Question) bool {
 	custom := strings.TrimSpace(string(q.customText[q.qIdx]))
 	if cur.MultiSelect {
 		var chosen []string
@@ -223,7 +223,7 @@ func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
 		if len(chosen) == 0 {
 			if q.onCustomRow(cur) {
 				// Nothing typed yet on the custom row; stay on it rather than submitting empty.
-				return tui.KeyResult{Handled: true}
+				return true
 			}
 			if q.selected >= 0 && q.selected < len(cur.Options) {
 				chosen = []string{cur.Options[q.selected].Label}
@@ -233,7 +233,7 @@ func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
 	} else {
 		if q.onCustomRow(cur) {
 			if custom == "" {
-				return tui.KeyResult{Handled: true}
+				return true
 			}
 			q.answers[q.qIdx] = []string{custom}
 		} else if len(cur.Options) > 0 && q.selected >= 0 && q.selected < len(cur.Options) {
@@ -243,12 +243,12 @@ func (q *Question) commitAnswer(cur tool.Question) tui.KeyResult {
 	return q.advanceOrFinish()
 }
 
-func (q *Question) advanceOrFinish() tui.KeyResult {
+func (q *Question) advanceOrFinish() bool {
 	if q.qIdx+1 < len(q.req.Questions) {
 		q.qIdx++
 		q.selected = 0
-		q.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		q.Changed()
+		return true
 	}
 	if q.onFinish != nil {
 		q.onFinish(&tool.QuestionResponse{
@@ -256,7 +256,7 @@ func (q *Question) advanceOrFinish() tui.KeyResult {
 			Answers:   q.answers,
 		})
 	}
-	return tui.KeyResult{Handled: true, Render: true}
+	return true
 }
 
 func (q *Question) HandleMouse(e term.MouseEvent) tui.MouseResult {
@@ -271,9 +271,9 @@ func (q *Question) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					if q.qIdx != i {
 						q.qIdx = i
 						q.selected = 0
-						q.Invalidate()
+						q.Changed()
 					}
-					return tui.MouseResult{Handled: true, Render: true}
+					return tui.MouseResult{Handled: true}
 				}
 			}
 		}
@@ -290,17 +290,17 @@ func (q *Question) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					}
 				} else {
 					q.selected = idx
-					q.Invalidate()
+					q.Changed()
 				}
-				return tui.MouseResult{Handled: true, Render: true}
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	}
 	return tui.MouseResult{Handled: true}
 }
 
-func (q *Question) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return q.Cache.Render(ctx, width, func(cols int) []string {
+func (q *Question) Render(ctx tui.RenderContext, width int) []string {
+	return q.Cache(ctx, width, func(cols int) []string {
 		cur, ok := q.current()
 		if !ok {
 			return []string{}

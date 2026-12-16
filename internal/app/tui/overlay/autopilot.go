@@ -53,7 +53,7 @@ type AutopilotCallbacks struct {
 // Ctrl+R refine), System prompt editor, Model/thinking picker, Save preset,
 // and Load preset.
 type Autopilot struct {
-	tui.Cache
+	tui.Node
 	cb       AutopilotCallbacks
 	snap     setting.AutoPilotSettings
 	baseline setting.AutoPilotSettings
@@ -126,7 +126,7 @@ func (p *Autopilot) Focused() bool { return p.focused }
 func (p *Autopilot) SetFocused(f bool) {
 	p.focused = f
 	p.syncEditorFocus()
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *Autopilot) syncEditorFocus() {
@@ -143,7 +143,7 @@ func (p *Autopilot) Tick() bool {
 		return false
 	}
 	p.refineFrame++
-	p.Invalidate()
+	p.Changed()
 	return true
 }
 
@@ -360,19 +360,19 @@ func apModelValue(s setting.AutoPilotSettings) string {
 
 // ── Key & Paste Handling ─────────────────────────────────────────────────────
 
-func (p *Autopilot) HandlePaste(ev term.PasteEvent) tui.KeyResult {
+func (p *Autopilot) HandlePaste(ev term.PasteEvent) bool {
 	switch p.view {
 	case apMission:
 		if p.refining {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
-		res := p.missionEditor.HandlePaste(ev)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: res.Render || true}
+		p.missionEditor.HandlePaste(ev)
+		p.Changed()
+		return true
 	case apSystemPrompt:
-		res := p.promptEditor.HandlePaste(ev)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: res.Render || true}
+		p.promptEditor.HandlePaste(ev)
+		p.Changed()
+		return true
 	case apExport:
 		clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 		if clean != "" {
@@ -382,24 +382,24 @@ func (p *Autopilot) HandlePaste(ev term.PasteEvent) tui.KeyResult {
 				}
 				p.nameBuffer = append(p.nameBuffer, r)
 			}
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case apModel:
 		if p.modelFiltering() {
 			clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 			if clean != "" {
 				p.modelFilter = append(p.modelFilter, []rune(clean)...)
 				p.modelCursor = 0
-				p.Invalidate()
+				p.Changed()
 			}
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
-func (p *Autopilot) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) HandleKey(k term.KeyEvent) bool {
 	switch p.view {
 	case apMission:
 		return p.handleMissionKey(k)
@@ -416,7 +416,7 @@ func (p *Autopilot) HandleKey(k term.KeyEvent) tui.KeyResult {
 	}
 }
 
-func (p *Autopilot) handleMenuKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handleMenuKey(k term.KeyEvent) bool {
 	rows := p.rows()
 	if p.cursor >= len(rows) || !rows[p.cursor].selectable() {
 		p.cursor = p.firstSelectable()
@@ -425,67 +425,67 @@ func (p *Autopilot) handleMenuKey(k term.KeyEvent) tui.KeyResult {
 	switch k.Code {
 	case term.KeyEscape:
 		p.saveAndClose()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyUp:
 		p.cursor = apStep(rows, p.cursor-1, -1, p.cursor)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyDown:
 		p.cursor = apStep(rows, p.cursor+1, +1, p.cursor)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyLeft:
 		if row.adjust != nil {
 			row.adjust(p, -1)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRight:
 		if row.adjust != nil {
 			row.adjust(p, +1)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		if row.act != nil {
 			p.status = ""
 			p.statusErr = false
 			row.act(p)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		switch k.Rune {
 		case 'k':
 			p.cursor = apStep(rows, p.cursor-1, -1, p.cursor)
-			p.Invalidate()
+			p.Changed()
 		case 'j':
 			p.cursor = apStep(rows, p.cursor+1, +1, p.cursor)
-			p.Invalidate()
+			p.Changed()
 		case 'h':
 			if row.adjust != nil {
 				row.adjust(p, -1)
-				p.Invalidate()
+				p.Changed()
 			}
 		case 'l':
 			if row.adjust != nil {
 				row.adjust(p, +1)
-				p.Invalidate()
+				p.Changed()
 			}
 		case ' ':
 			if row.act != nil {
 				p.status = ""
 				p.statusErr = false
 				row.act(p)
-				p.Invalidate()
+				p.Changed()
 			}
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *Autopilot) saveAndClose() {
@@ -509,9 +509,9 @@ func (p *Autopilot) openMission() {
 	p.syncEditorFocus()
 }
 
-func (p *Autopilot) handleMissionKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handleMissionKey(k term.KeyEvent) bool {
 	if p.refining && k.Code != term.KeyEscape {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	switch {
 	case k.Code == term.KeyEscape:
@@ -522,8 +522,8 @@ func (p *Autopilot) handleMissionKey(k term.KeyEvent) tui.KeyResult {
 		}
 		p.view = apMenu
 		p.syncEditorFocus()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case k.Code == term.KeyEnter && !k.Mod.Has(term.ModShift) && !k.Mod.Has(term.ModAlt):
 		p.stopRefine()
 		p.snap.Mission = strings.TrimSpace(p.missionEditor.Text())
@@ -532,25 +532,25 @@ func (p *Autopilot) handleMissionKey(k term.KeyEvent) tui.KeyResult {
 		}
 		p.view = apMenu
 		p.syncEditorFocus()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case k.Code == term.KeyEnter && (k.Mod.Has(term.ModShift) || k.Mod.Has(term.ModAlt)):
 		p.missionEditor.HandlePaste(term.PasteEvent{Text: "\n"})
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case k.Code == term.KeyRune && k.Mod.Has(term.ModCtrl) && (k.Rune == 'r' || k.Rune == 'R'):
 		p.startRefine()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case k.Code == term.KeyRune && k.Mod.Has(term.ModCtrl) && (k.Rune == 'c' || k.Rune == 'C'):
 		p.missionEditor.SetText("")
 		p.missionStatus = ""
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	default:
 		p.missionEditor.HandleKey(k)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	}
 }
 
@@ -587,7 +587,7 @@ func (p *Autopilot) startRefine() {
 				p.snap.MissionState = ""
 			}
 		}
-		p.Invalidate()
+		p.Changed()
 	})
 }
 
@@ -603,7 +603,7 @@ func (p *Autopilot) openSystemPrompt() {
 	p.syncEditorFocus()
 }
 
-func (p *Autopilot) handlePromptKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handlePromptKey(k term.KeyEvent) bool {
 	if k.Code == term.KeyEscape {
 		val := strings.TrimRight(p.promptEditor.Text(), "\n")
 		if strings.TrimSpace(val) == strings.TrimSpace(judge.DefaultSteeringInstructions()) {
@@ -612,17 +612,17 @@ func (p *Autopilot) handlePromptKey(k term.KeyEvent) tui.KeyResult {
 		p.snap.SystemPrompt = val
 		p.view = apMenu
 		p.syncEditorFocus()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	}
 	if k.Code == term.KeyEnter {
 		p.promptEditor.HandlePaste(term.PasteEvent{Text: "\n"})
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	}
 	p.promptEditor.HandleKey(k)
-	p.Invalidate()
-	return tui.KeyResult{Handled: true, Render: true}
+	p.Changed()
+	return true
 }
 
 // ── Model Picker Sub-View ────────────────────────────────────────────────────
@@ -712,7 +712,7 @@ func (p *Autopilot) setJudgeModel(ref, effort string) {
 	p.snap.Model, p.snap.ThinkingEffort = ref, effort
 }
 
-func (p *Autopilot) handleModelKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handleModelKey(k term.KeyEvent) bool {
 	choices := p.modelChoices()
 	switch k.Code {
 	case term.KeyEscape:
@@ -729,48 +729,48 @@ func (p *Autopilot) handleModelKey(k term.KeyEvent) tui.KeyResult {
 		default:
 			p.view = apMenu
 		}
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyUp:
 		if len(choices) > 0 {
 			p.modelCursor = max(p.modelCursor-1, 0)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyDown:
 		if len(choices) > 0 {
 			p.modelCursor = min(p.modelCursor+1, len(choices)-1)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		p.pickModelChoice(choices)
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyBackspace:
 		if p.modelFiltering() && len(p.modelFilter) > 0 {
 			p.modelFilter = p.modelFilter[:len(p.modelFilter)-1]
 			p.modelCursor, p.listScroll = 0, 0
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		if k.Rune == ' ' && (!p.modelFiltering() || len(p.modelFilter) == 0) {
 			p.pickModelChoice(choices)
-			p.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			p.Changed()
+			return true
 		}
 		if p.modelFiltering() {
 			p.modelFilter = append(p.modelFilter, k.Rune)
 			p.modelCursor, p.listScroll = 0, 0
-			p.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			p.Changed()
+			return true
 		}
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *Autopilot) pickModelChoice(choices []string) {
@@ -815,12 +815,12 @@ func (p *Autopilot) beginExport() {
 	p.syncEditorFocus()
 }
 
-func (p *Autopilot) handleExportKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handleExportKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEscape:
 		p.view = apMenu
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyEnter:
 		path, err := setting.ExportAutoPilot(string(p.nameBuffer), p.snap)
 		if err != nil {
@@ -832,22 +832,22 @@ func (p *Autopilot) handleExportKey(k term.KeyEvent) tui.KeyResult {
 			p.presets, _ = setting.ListAutoPilotPresets()
 		}
 		p.view = apMenu
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyBackspace:
 		if len(p.nameBuffer) > 0 {
 			p.nameBuffer = p.nameBuffer[:len(p.nameBuffer)-1]
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) && len(p.nameBuffer) < 60 {
 			p.nameBuffer = append(p.nameBuffer, k.Rune)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *Autopilot) beginImport() {
@@ -866,47 +866,47 @@ func (p *Autopilot) beginImport() {
 	p.syncEditorFocus()
 }
 
-func (p *Autopilot) handleImportKey(k term.KeyEvent) tui.KeyResult {
+func (p *Autopilot) handleImportKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEscape:
 		p.view = apMenu
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyUp:
 		if p.importCursor > 0 {
 			p.importCursor--
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyDown:
 		if p.importCursor < len(p.presets)-1 {
 			p.importCursor++
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		p.loadSelectedPreset()
-		p.Invalidate()
-		return tui.KeyResult{Handled: true, Render: true}
+		p.Changed()
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		switch k.Rune {
 		case 'k':
 			if p.importCursor > 0 {
 				p.importCursor--
-				p.Invalidate()
+				p.Changed()
 			}
 		case 'j':
 			if p.importCursor < len(p.presets)-1 {
 				p.importCursor++
-				p.Invalidate()
+				p.Changed()
 			}
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *Autopilot) loadSelectedPreset() {
@@ -941,8 +941,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			} else {
 				p.cursor = apStep(rows, p.cursor+1, +1, p.cursor)
 			}
-			p.Invalidate()
-			return tui.MouseResult{Handled: true, Render: true}
+			p.Changed()
+			return tui.MouseResult{Handled: true}
 		}
 		if e.Type == term.MousePress && e.Button == term.MouseLeft {
 			idx := e.Y - p.bodyStartY
@@ -958,8 +958,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					} else {
 						p.cursor = rowIdx
 					}
-					p.Invalidate()
-					return tui.MouseResult{Handled: true, Render: true}
+					p.Changed()
+					return tui.MouseResult{Handled: true}
 				}
 			}
 		}
@@ -971,8 +971,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			} else {
 				p.modelCursor = min(len(choices)-1, p.modelCursor+1)
 			}
-			p.Invalidate()
-			return tui.MouseResult{Handled: true, Render: true}
+			p.Changed()
+			return tui.MouseResult{Handled: true}
 		}
 		if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y >= p.listStartY {
 			idx := p.listScroll + (e.Y - p.listStartY)
@@ -982,8 +982,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				} else {
 					p.modelCursor = idx
 				}
-				p.Invalidate()
-				return tui.MouseResult{Handled: true, Render: true}
+				p.Changed()
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	case apImport:
@@ -993,8 +993,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			} else {
 				p.importCursor = min(len(p.presets)-1, p.importCursor+1)
 			}
-			p.Invalidate()
-			return tui.MouseResult{Handled: true, Render: true}
+			p.Changed()
+			return tui.MouseResult{Handled: true}
 		}
 		if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y >= p.listStartY {
 			idx := p.listScroll + (e.Y - p.listStartY)
@@ -1004,8 +1004,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				} else {
 					p.importCursor = idx
 				}
-				p.Invalidate()
-				return tui.MouseResult{Handled: true, Render: true}
+				p.Changed()
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	}
@@ -1014,8 +1014,8 @@ func (p *Autopilot) HandleMouse(e term.MouseEvent) tui.MouseResult {
 
 // ── Rendering ────────────────────────────────────────────────────────────────
 
-func (p *Autopilot) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return p.Cache.Render(ctx, width, func(cols int) []string {
+func (p *Autopilot) Render(ctx tui.RenderContext, width int) []string {
+	return p.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
@@ -1124,7 +1124,7 @@ func (p *Autopilot) renderMenuCard(ctx tui.RenderContext, th *theme.Theme, cols,
 		Status:    p.status,
 		StatusErr: p.statusErr,
 		Hints:     "↑/↓ navigate · Enter/Space edit/toggle · ←/→ adjust · Esc save & close",
-	}).Rows
+	})
 }
 
 func (p *Autopilot) renderEntryRow(th *theme.Theme, i int, r apRow, width, labelW int) string {
@@ -1247,7 +1247,7 @@ func (p *Autopilot) renderToggleRow(th *theme.Theme, i int, r apRow, width, labe
 }
 
 func (p *Autopilot) renderMissionCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
-	edLines := p.missionEditor.Render(ctx, max(1, innerW-2)).Rows
+	edLines := p.missionEditor.Render(ctx, max(1, innerW-2))
 	rail := th.Fg(th.Focus, "▎") + " "
 	body := make([]string, 0, len(edLines)+2)
 	for _, ln := range edLines {
@@ -1270,12 +1270,12 @@ func (p *Autopilot) renderMissionCard(ctx tui.RenderContext, th *theme.Theme, co
 		Status:        p.missionStatus,
 		StatusErr:     strings.HasPrefix(p.missionStatus, "copilot error:"),
 		Hints:         "Enter done · Alt+Enter newline · Ctrl+R refine · Ctrl+C clear · Esc back",
-	}).Rows
+	})
 }
 
 func (p *Autopilot) renderPromptCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
 	note := ansi.Wrap(th.Fg(th.Muted, "Safety rules are fixed and always apply; this edits how it drives. Applies to this session only."), innerW)
-	edLines := p.promptEditor.Render(ctx, max(1, innerW-2)).Rows
+	edLines := p.promptEditor.Render(ctx, max(1, innerW-2))
 	rail := th.Fg(th.Focus, "▎") + " "
 	body := make([]string, 0, len(note)+1+len(edLines))
 	body = append(body, note...)
@@ -1291,7 +1291,7 @@ func (p *Autopilot) renderPromptCard(ctx tui.RenderContext, th *theme.Theme, col
 		Body:          body,
 		MinBodyHeight: 10,
 		Hints:         "Esc save & back",
-	}).Rows
+	})
 }
 
 func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
@@ -1371,7 +1371,7 @@ func (p *Autopilot) renderModelCard(ctx tui.RenderContext, th *theme.Theme, cols
 		Body:          body,
 		MinBodyHeight: 8,
 		Hints:         hints,
-	}).Rows
+	})
 }
 
 func (p *Autopilot) renderExportCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
@@ -1411,7 +1411,7 @@ func (p *Autopilot) renderExportCard(ctx tui.RenderContext, th *theme.Theme, col
 		Body:          body,
 		MinBodyHeight: 6,
 		Hints:         "Enter save · Esc cancel",
-	}).Rows
+	})
 }
 
 func (p *Autopilot) renderImportCard(ctx tui.RenderContext, th *theme.Theme, cols, innerW int) []string {
@@ -1457,7 +1457,7 @@ func (p *Autopilot) renderImportCard(ctx tui.RenderContext, th *theme.Theme, col
 		Body:          body,
 		MinBodyHeight: 6,
 		Hints:         "↑/↓ navigate · Enter load · Esc cancel",
-	}).Rows
+	})
 }
 
 func tailToWidth(s string, maxW int) string {

@@ -19,7 +19,7 @@ type CommandSuggestion struct {
 // Suggestions renders San's upward-growing slash command candidate list right
 // above the composer's top separator so opening candidates never moves input.
 type Suggestions struct {
-	tui.Cache
+	tui.Node
 	items    []CommandSuggestion
 	selected int
 }
@@ -33,7 +33,7 @@ func (s *Suggestions) SetItems(items []CommandSuggestion) {
 	if s.selected >= len(items) {
 		s.selected = 0
 	}
-	s.Invalidate()
+	s.Changed()
 }
 
 func (s *Suggestions) Clear() {
@@ -42,7 +42,7 @@ func (s *Suggestions) Clear() {
 	}
 	s.items = nil
 	s.selected = 0
-	s.Invalidate()
+	s.Changed()
 }
 
 func (s *Suggestions) Move(delta int) {
@@ -50,7 +50,7 @@ func (s *Suggestions) Move(delta int) {
 		return
 	}
 	s.selected = (s.selected + delta + len(s.items)) % len(s.items)
-	s.Invalidate()
+	s.Changed()
 }
 
 func (s *Suggestions) Selected() (CommandSuggestion, bool) {
@@ -60,8 +60,8 @@ func (s *Suggestions) Selected() (CommandSuggestion, bool) {
 	return s.items[s.selected], true
 }
 
-func (s *Suggestions) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *Suggestions) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		if len(s.items) == 0 {
 			return []string{}
 		}

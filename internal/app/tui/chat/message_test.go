@@ -36,7 +36,7 @@ func TestAssistantMessageNativeMarkdownAndThinkingSuppression(t *testing.T) {
 	am.AppendText("### Summary\n\n使用原生 `widget.Markdown` 渲染。\n\n```go\nfunc main() { return }\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |")
 	am.Finish(false)
 
-	lines := am.Render(ctx, 100).Rows
+	lines := am.Render(ctx, 100)
 	raw := strings.Join(lines, "\n")
 	plain := ansi.Strip(raw)
 	for _, want := range []string{"✦ ", "● Summary", "widget.Markdown", "func main()", "│ A │ B │"} {
@@ -54,7 +54,7 @@ func TestAssistantMessageNativeMarkdownAndThinkingSuppression(t *testing.T) {
 	blankThinking := NewAssistantMessage(ThinkingExpanded)
 	blankThinking.AppendThinking("\n\n  step 1\n\n\n\u200b\nstep 2\n\n")
 	blankThinking.Finish(false)
-	tLines := blankThinking.Render(ctx, 80).Rows
+	tLines := blankThinking.Render(ctx, 80)
 	// Expect: "✦ step 1", "", "  step 2", "" (trailing spacer).
 	if len(tLines) != 4 || ansi.Strip(tLines[0]) != "✦ step 1" || tLines[1] != "" || ansi.Strip(tLines[2]) != "  step 2" || tLines[3] != "" {
 		t.Fatalf("expanded thinking blank-line normalization failed: %#v", tLines)

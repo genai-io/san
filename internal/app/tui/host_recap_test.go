@@ -191,7 +191,7 @@ func TestReportFocusKeepsArrivalOrder(t *testing.T) {
 
 func TestRecapCardSettlesInPlace(t *testing.T) {
 	render := func(r *chat.Recap) string {
-		return ansi.Strip(strings.Join(r.Render(tui.RenderContext{}, 60).Rows, "\n"))
+		return ansi.Strip(strings.Join(r.Render(tui.RenderContext{}, 60), "\n"))
 	}
 	card := chat.NewRecap()
 	if !strings.Contains(render(card), "Recapping") || !card.Tick() {

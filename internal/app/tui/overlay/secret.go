@@ -11,7 +11,7 @@ import (
 // SecretPrompt is a docked masked-input prompt used when an interactive shell
 // command requests a password or token.
 type SecretPrompt struct {
-	tui.Cache
+	tui.Node
 	prompt   string
 	buf      []rune
 	focused  bool
@@ -28,20 +28,20 @@ func NewSecretPrompt(prompt string, onSubmit func(value string, ok bool)) *Secre
 func (s *SecretPrompt) Focused() bool { return s.focused }
 func (s *SecretPrompt) SetFocused(f bool) {
 	s.focused = f
-	s.Invalidate()
+	s.Changed()
 }
 
-func (s *SecretPrompt) HandlePaste(e term.PasteEvent) tui.KeyResult {
+func (s *SecretPrompt) HandlePaste(e term.PasteEvent) bool {
 	clean := strings.ReplaceAll(strings.ReplaceAll(e.Text, "\r", ""), "\n", "")
 	if clean == "" {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	s.buf = append(s.buf, []rune(clean)...)
-	s.Invalidate()
-	return tui.KeyResult{Handled: true, Render: true}
+	s.Changed()
+	return true
 }
 
-func (s *SecretPrompt) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (s *SecretPrompt) HandleKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEnter:
 		val := string(s.buf)
@@ -52,7 +52,7 @@ func (s *SecretPrompt) HandleKey(k term.KeyEvent) tui.KeyResult {
 		if s.onSubmit != nil {
 			s.onSubmit(val, true)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEscape:
 		for i := range s.buf {
 			s.buf[i] = 0
@@ -61,14 +61,14 @@ func (s *SecretPrompt) HandleKey(k term.KeyEvent) tui.KeyResult {
 		if s.onSubmit != nil {
 			s.onSubmit("", false)
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyBackspace:
 		if len(s.buf) > 0 {
 			s.buf[len(s.buf)-1] = 0
 			s.buf = s.buf[:len(s.buf)-1]
-			s.Invalidate()
+			s.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) && k.Rune == 'c' {
 			for i := range s.buf {
@@ -78,19 +78,19 @@ func (s *SecretPrompt) HandleKey(k term.KeyEvent) tui.KeyResult {
 			if s.onSubmit != nil {
 				s.onSubmit("", false)
 			}
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			s.buf = append(s.buf, k.Rune)
-			s.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			s.Changed()
+			return true
 		}
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
-func (s *SecretPrompt) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *SecretPrompt) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		contentW := max(1, cols-4)
 		title := s.prompt

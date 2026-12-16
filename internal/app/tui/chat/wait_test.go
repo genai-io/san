@@ -40,7 +40,7 @@ func TestWaitIndicatorSubSecondRenderAndClockTick(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
 	w.Start("")
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ On it" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ On it" {
 		t.Fatalf("initial render = %q, want %q", got, "✦ On it")
 	}
 
@@ -49,7 +49,7 @@ func TestWaitIndicatorSubSecondRenderAndClockTick(t *testing.T) {
 	if w.frame != 0 {
 		t.Fatalf("TickClock advanced star frame to %d, want 0", w.frame)
 	}
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ On it · 320ms" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ On it · 320ms" {
 		t.Fatalf("320ms render = %q, want %q", got, "✦ On it · 320ms")
 	}
 
@@ -58,19 +58,19 @@ func TestWaitIndicatorSubSecondRenderAndClockTick(t *testing.T) {
 	if w.frame != 1 {
 		t.Fatalf("Tick frame = %d, want 1", w.frame)
 	}
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ On it · 1.2s" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ On it · 1.2s" {
 		t.Fatalf("1.25s render = %q, want %q", got, "✦ On it · 1.2s")
 	}
 
 	now = base.Add(4250 * time.Millisecond)
 	w.TickClock()
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 4.2s" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ Thinking · 4.2s" {
 		t.Fatalf("4.25s render = %q, want %q", got, "✦ Thinking · 4.2s")
 	}
 
 	now = base.Add(65 * time.Second)
 	w.TickClock()
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 1m 5s" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ Thinking · 1m 5s" {
 		t.Fatalf("65s render = %q, want %q", got, "✦ Thinking · 1m 5s")
 	}
 }
@@ -153,7 +153,7 @@ func TestWaitIndicatorPhaseResetAndByteProgress(t *testing.T) {
 	// Model spends 35s thinking in generic wait phase.
 	w.Start("")
 	now = base.Add(35 * time.Second)
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Thinking · 35.0s" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ Thinking · 35.0s" {
 		t.Fatalf("generic wait = %q, want %q", got, "✦ Thinking · 35.0s")
 	}
 
@@ -161,7 +161,7 @@ func TestWaitIndicatorPhaseResetAndByteProgress(t *testing.T) {
 	if !w.StartProgress(FormatToolProgressLabel("Bash"), 512) {
 		t.Fatalf("expected initial StartProgress to report dirty")
 	}
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Drafting command…" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ Drafting command…" {
 		t.Fatalf("fresh phase render = %q, want %q", got, "✦ Drafting command…")
 	}
 	// Duplicate progress below 1 KB must not force redundant re-renders.
@@ -174,7 +174,7 @@ func TestWaitIndicatorPhaseResetAndByteProgress(t *testing.T) {
 	if !w.StartProgress(FormatToolProgressLabel("Bash"), 2458) {
 		t.Fatalf("expected KB transition to report dirty")
 	}
-	if got := ansi.Strip(strings.Join(w.Render(ctx, 80).Rows, "\n")); got != "✦ Drafting command… · 2.4 KB · 1.5s" {
+	if got := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n")); got != "✦ Drafting command… · 2.4 KB · 1.5s" {
 		t.Fatalf("byte progress render = %q, want %q", got, "✦ Drafting command… · 2.4 KB · 1.5s")
 	}
 }

@@ -611,10 +611,10 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		// forthcoming reply renders after the envelope it is responding to.
 		if h.activeAssistant != nil && h.activeAssistant.Empty() {
 			h.layout.Document.Remove(h.activeAssistant)
-			h.layout.Document.Add(env)
-			h.layout.Document.Add(h.activeAssistant)
+			h.layout.Document.Append(env)
+			h.layout.Document.Append(h.activeAssistant)
 		} else {
-			h.layout.Document.Add(env)
+			h.layout.Document.Append(env)
 		}
 		if h.layout.Transcript.FollowingEnd() {
 			h.layout.Transcript.ScrollToEnd()

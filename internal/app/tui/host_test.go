@@ -139,7 +139,7 @@ func TestHostApprovalOverlayResolvesPermissionGate(t *testing.T) {
 	am := chat.NewAssistantMessage(chat.ThinkingCollapsed)
 	am.SetText("Running tests to verify changes.")
 	am.Finish(false)
-	h.Layout().Document.Add(am)
+	h.Layout().Document.Append(am)
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 
@@ -802,7 +802,7 @@ func TestComposerAndUserMessageNormalizeCRPaste(t *testing.T) {
 
 	// Even if a UserMessage receives raw CR content directly (e.g. from CLI args or history),
 	// it must render cleanly on separate lines without overwriting column 0.
-	h.Layout().Document.Add(chat.NewUserMessage("请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true）"))
+	h.Layout().Document.Append(chat.NewUserMessage("请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true）"))
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 	docScreen := strings.Join(ht.ScreenLines(), "\n")

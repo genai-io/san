@@ -26,7 +26,7 @@ type SettingsTab struct {
 // Settings renders San's canonical multi-tab rounded-card /settings panel
 // with keyboard navigation, mouse click on tabs & rows, and calm card chrome.
 type Settings struct {
-	tui.Cache
+	tui.Node
 	glyph    string
 	title    string
 	tagline  string
@@ -63,11 +63,11 @@ func (s *Settings) UpdateTabs(tabs []SettingsTab) {
 	if cur := s.currentTab(); cur != nil && s.selected >= len(cur.Items) {
 		s.selected = max(0, len(cur.Items)-1)
 	}
-	s.Invalidate()
+	s.Changed()
 }
 
 func (s *Settings) Focused() bool     { return s.focused }
-func (s *Settings) SetFocused(f bool) { s.focused = f; s.Invalidate() }
+func (s *Settings) SetFocused(f bool) { s.focused = f; s.Changed() }
 
 func (s *Settings) currentTab() *SettingsTab {
 	if s.tabIdx < 0 || s.tabIdx >= len(s.tabs) {
@@ -76,14 +76,14 @@ func (s *Settings) currentTab() *SettingsTab {
 	return &s.tabs[s.tabIdx]
 }
 
-func (s *Settings) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (s *Settings) HandleKey(k term.KeyEvent) bool {
 	cur := s.currentTab()
 	switch k.Code {
 	case term.KeyEscape:
 		if s.onCancel != nil {
 			s.onCancel()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyTab:
 		if len(s.tabs) > 1 {
 			if k.Mod.Has(term.ModShift) {
@@ -92,34 +92,34 @@ func (s *Settings) HandleKey(k term.KeyEvent) tui.KeyResult {
 				s.tabIdx = (s.tabIdx + 1) % len(s.tabs)
 			}
 			s.selected = 0
-			s.Invalidate()
+			s.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyUp:
 		if cur != nil && len(cur.Items) > 0 {
 			s.selected = (s.selected - 1 + len(cur.Items)) % len(cur.Items)
-			s.Invalidate()
+			s.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyDown:
 		if cur != nil && len(cur.Items) > 0 {
 			s.selected = (s.selected + 1) % len(cur.Items)
-			s.Invalidate()
+			s.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyLeft:
 		s.trigger(-1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRight, term.KeyEnter:
 		s.trigger(1)
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		if k.Rune == ' ' {
 			s.trigger(1)
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (s *Settings) trigger(step int) {
@@ -140,8 +140,8 @@ func (s *Settings) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		} else {
 			s.selected = min(len(cur.Items)-1, s.selected+1)
 		}
-		s.Invalidate()
-		return tui.MouseResult{Handled: true, Render: true}
+		s.Changed()
+		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
 		// Click on a tab pill switches tabs immediately.
@@ -151,9 +151,9 @@ func (s *Settings) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					if s.tabIdx != i {
 						s.tabIdx = i
 						s.selected = 0
-						s.Invalidate()
+						s.Changed()
 					}
-					return tui.MouseResult{Handled: true, Render: true}
+					return tui.MouseResult{Handled: true}
 				}
 			}
 		}
@@ -165,17 +165,17 @@ func (s *Settings) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					s.trigger(1)
 				} else {
 					s.selected = idx
-					s.Invalidate()
+					s.Changed()
 				}
-				return tui.MouseResult{Handled: true, Render: true}
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	}
 	return tui.MouseResult{Handled: true}
 }
 
-func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *Settings) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
@@ -269,7 +269,7 @@ func (s *Settings) Render(ctx tui.RenderContext, width int) tui.Lines {
 			MinBodyHeight: max(5, maxItems+1),
 			Footer:        footer,
 			Hints:         hints,
-		}).Rows
+		})
 	})
 }
 

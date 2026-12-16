@@ -55,7 +55,7 @@ type ListPanelOptions struct {
 // /skills, /agents, /tools, /persona, /mcp, /plugin, /search, /resume, /tasks,
 // /tree, /memory, /history, /group, /loop, and /flow.
 type ListPanel struct {
-	tui.Cache
+	tui.Node
 	opts      ListPanelOptions
 	allRows   []ListRow
 	filtered  []ListRow
@@ -134,13 +134,13 @@ func (p *ListPanel) Reload(rows []ListRow) {
 			}
 		}
 	}
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *ListPanel) SetStatus(text string, isErr bool) {
 	p.statusText = text
 	p.statusErr = isErr
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *ListPanel) clearConfirm() {
@@ -159,7 +159,7 @@ func (p *ListPanel) clearStatus() {
 }
 
 func (p *ListPanel) Focused() bool     { return p.focused }
-func (p *ListPanel) SetFocused(f bool) { p.focused = f; p.Invalidate() }
+func (p *ListPanel) SetFocused(f bool) { p.focused = f; p.Changed() }
 
 func (p *ListPanel) applyFilter() {
 	hasTabs := len(p.opts.Tabs) > 1
@@ -182,7 +182,7 @@ func (p *ListPanel) applyFilter() {
 		p.selected = max(0, len(p.filtered)-1)
 	}
 	p.scrollTop = 0
-	p.Invalidate()
+	p.Changed()
 }
 
 func (p *ListPanel) switchTab(idx int) {
@@ -196,9 +196,9 @@ func (p *ListPanel) switchTab(idx int) {
 	p.applyFilter()
 }
 
-func (p *ListPanel) HandlePaste(ev term.PasteEvent) tui.KeyResult {
+func (p *ListPanel) HandlePaste(ev term.PasteEvent) bool {
 	if !p.opts.Searchable || p.inDetail {
-		return tui.KeyResult{Handled: true}
+		return true
 	}
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 	if clean != "" {
@@ -206,7 +206,7 @@ func (p *ListPanel) HandlePaste(ev term.PasteEvent) tui.KeyResult {
 		p.query = append(p.query, []rune(clean)...)
 		p.applyFilter()
 	}
-	return tui.KeyResult{Handled: true, Render: true}
+	return true
 }
 
 func (p *ListPanel) activateSelected() {
@@ -220,7 +220,7 @@ func (p *ListPanel) activateSelected() {
 		p.detailTitle = row.Name
 		p.detailLines = strings.Split(strings.TrimRight(row.DetailBody, "\n"), "\n")
 		p.detailScroll = 0
-		p.Invalidate()
+		p.Changed()
 		return
 	}
 	if p.opts.OnAction != nil {
@@ -252,47 +252,47 @@ func (p *ListPanel) triggerShortcut(r rune, action string) {
 	p.opts.OnAction(row, action)
 }
 
-func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
+func (p *ListPanel) HandleKey(k term.KeyEvent) bool {
 	if p.inDetail {
 		switch k.Code {
 		case term.KeyEscape, term.KeyBackspace:
 			p.inDetail = false
 			p.detailScroll = 0
-			p.Invalidate()
+			p.Changed()
 		case term.KeyUp:
 			p.detailScroll = max(0, p.detailScroll-1)
-			p.Invalidate()
+			p.Changed()
 		case term.KeyDown:
 			if p.detailScroll+1 < len(p.detailLines) {
 				p.detailScroll++
-				p.Invalidate()
+				p.Changed()
 			}
 		case term.KeyPgUp:
 			p.detailScroll = max(0, p.detailScroll-8)
-			p.Invalidate()
+			p.Changed()
 		case term.KeyPgDown:
 			p.detailScroll = min(max(0, len(p.detailLines)-1), p.detailScroll+8)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
 
 	switch k.Code {
 	case term.KeyEscape:
 		if p.confirmAction != "" {
 			p.clearConfirm()
-			p.Invalidate()
-			return tui.KeyResult{Handled: true, Render: true}
+			p.Changed()
+			return true
 		}
 		if p.opts.Searchable && len(p.query) > 0 {
 			p.query = p.query[:0]
 			p.applyFilter()
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		if p.opts.OnCancel != nil {
 			p.opts.OnCancel()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyTab:
 		if len(p.opts.Tabs) > 1 {
 			if k.Mod.Has(term.ModShift) {
@@ -301,68 +301,68 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 				p.switchTab((p.activeTab + 1) % len(p.opts.Tabs))
 			}
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyLeft:
 		if len(p.opts.Tabs) > 1 && len(p.query) == 0 {
 			p.switchTab((p.activeTab - 1 + len(p.opts.Tabs)) % len(p.opts.Tabs))
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRight:
 		if len(p.opts.Tabs) > 1 && len(p.query) == 0 {
 			p.switchTab((p.activeTab + 1) % len(p.opts.Tabs))
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyUp:
 		p.clearStatus()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected - 1 + len(p.filtered)) % len(p.filtered)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyDown:
 		p.clearStatus()
 		if len(p.filtered) > 0 {
 			p.selected = (p.selected + 1) % len(p.filtered)
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyEnter:
 		p.activateSelected()
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyBackspace:
 		p.clearStatus()
 		if p.opts.Searchable && len(p.query) > 0 {
 			p.query = p.query[:len(p.query)-1]
 			p.applyFilter()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	case term.KeyRune:
 		// Ctrl+<key> invokes configured shortcuts safely without colliding with search typing.
 		if k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
 			if p.opts.Shortcuts != nil {
 				if action, ok := p.opts.Shortcuts[k.Rune]; ok {
 					p.triggerShortcut(k.Rune, action)
-					return tui.KeyResult{Handled: true, Render: true}
+					return true
 				}
 			}
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		if k.Mod.Has(term.ModAlt) {
-			return tui.KeyResult{Handled: true}
+			return true
 		}
 		if k.Rune == ' ' && (!p.opts.Searchable || len(p.query) == 0) {
 			p.clearConfirm()
 			if p.selected >= 0 && p.selected < len(p.filtered) && p.opts.OnAction != nil {
 				p.opts.OnAction(p.filtered[p.selected], "space")
 			}
-			return tui.KeyResult{Handled: true, Render: true}
+			return true
 		}
 		// Plain-letter shortcuts only apply on non-searchable panels; searchable panels
 		// always route plain letters into the search input so typing never deletes/stops.
 		if !p.opts.Searchable && p.opts.Shortcuts != nil {
 			if action, ok := p.opts.Shortcuts[k.Rune]; ok {
 				p.triggerShortcut(k.Rune, action)
-				return tui.KeyResult{Handled: true, Render: true}
+				return true
 			}
 		}
 		if p.opts.Searchable {
@@ -370,17 +370,17 @@ func (p *ListPanel) HandleKey(k term.KeyEvent) tui.KeyResult {
 			p.query = append(p.query, k.Rune)
 			p.applyFilter()
 		}
-		return tui.KeyResult{Handled: true, Render: true}
+		return true
 	}
-	return tui.KeyResult{Handled: true}
+	return true
 }
 
 func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel {
 		if p.inDetail {
 			p.detailScroll = max(0, min(max(0, len(p.detailLines)-1), p.detailScroll+e.WheelDelta))
-			p.Invalidate()
-			return tui.MouseResult{Handled: true, Render: true}
+			p.Changed()
+			return tui.MouseResult{Handled: true}
 		}
 		if len(p.filtered) > 0 {
 			p.clearStatus()
@@ -389,16 +389,16 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			} else {
 				p.selected = min(len(p.filtered)-1, p.selected+1)
 			}
-			p.Invalidate()
+			p.Changed()
 		}
-		return tui.MouseResult{Handled: true, Render: true}
+		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
 		if len(p.opts.Tabs) > 1 && e.Y == p.tabRowY {
 			for i, sp := range p.tabSpans {
 				if e.X >= sp.StartX && e.X < sp.EndX {
 					p.switchTab(i)
-					return tui.MouseResult{Handled: true, Render: true}
+					return tui.MouseResult{Handled: true}
 				}
 			}
 		}
@@ -410,17 +410,17 @@ func (p *ListPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				} else {
 					p.clearStatus()
 					p.selected = idx
-					p.Invalidate()
+					p.Changed()
 				}
-				return tui.MouseResult{Handled: true, Render: true}
+				return tui.MouseResult{Handled: true}
 			}
 		}
 	}
 	return tui.MouseResult{Handled: true}
 }
 
-func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return p.Cache.Render(ctx, width, func(cols int) []string {
+func (p *ListPanel) Render(ctx tui.RenderContext, width int) []string {
+	return p.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
@@ -451,7 +451,7 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 				Focused:    p.focused,
 				Body:       body,
 				Hints:      hints,
-			}).Rows
+			})
 		}
 
 		hasTabs := len(p.opts.Tabs) > 1
@@ -712,7 +712,7 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) tui.Lines {
 			MinBodyHeight: listAreaH,
 			Footer:        footer,
 			Hints:         p.opts.Hints,
-		}).Rows
+		})
 	})
 }
 

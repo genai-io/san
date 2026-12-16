@@ -67,7 +67,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	// 1. Wide terminal (>= 94 cols) renders Master-Detail split without redundant
 	// time headers, left-column message counts, or repeated right-pane workspace/named/relative-time.
 	wideCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 160, Height: 40}}
-	widePlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
+	widePlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150), "\n"))
 	for _, want := range []string{
 		"Sessions",
 		"~/Workspace/genai-io/san · 2 sessions",
@@ -99,7 +99,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 
 	// 2. Narrow terminal (< 88 inner cols) gracefully degrades to single-column list (with message counts) + footer.
 	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 88, Height: 28}}
-	narrowPlain := ansi.Strip(strings.Join(p.Render(narrowCtx, 86).Rows, "\n"))
+	narrowPlain := ansi.Strip(strings.Join(p.Render(narrowCtx, 86), "\n"))
 	if !strings.Contains(narrowPlain, "current · 18 msgs · 2m ago") || !strings.Contains(narrowPlain, "deepseek-v4-pro · 2 branches · 8b3ca9e3") {
 		t.Fatalf("narrow SessionPicker missing expected single-column content:\n%s", narrowPlain)
 	}
@@ -119,7 +119,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	for _, r := range "claude" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
-	filteredPlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
+	filteredPlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150), "\n"))
 	if strings.Contains(filteredPlain, "Fix TUI Parity") || !strings.Contains(filteredPlain, "DataFabric MCP") {
 		t.Fatalf("expected filter by model to leave only DataFabric MCP:\n%s", filteredPlain)
 	}
@@ -127,7 +127,7 @@ func TestSessionPickerMasterDetailRenameAndActions(t *testing.T) {
 	if deleted != "" {
 		t.Fatalf("first Ctrl+D should only arm delete confirmation")
 	}
-	confirmPlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150).Rows, "\n"))
+	confirmPlain := ansi.Strip(strings.Join(p.Render(wideCtx, 150), "\n"))
 	if !strings.Contains(confirmPlain, "permanently?") {
 		t.Fatalf("expected permanent delete confirmation prompt:\n%s", confirmPlain)
 	}
@@ -159,7 +159,7 @@ func TestSessionPickerNamedFilterToggle(t *testing.T) {
 	p.SetFocused(true)
 
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 36}}
-	namedPlain := ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+	namedPlain := ansi.Strip(strings.Join(p.Render(ctx, 134), "\n"))
 	for _, want := range []string{"~/work/san · 1 named", "◆ named", "◆ auth-refactor", "Tab all"} {
 		if !strings.Contains(namedPlain, want) {
 			t.Fatalf("named-only view missing %q:\n%s", want, namedPlain)
@@ -170,7 +170,7 @@ func TestSessionPickerNamedFilterToggle(t *testing.T) {
 	}
 
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
-	allPlain := ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+	allPlain := ansi.Strip(strings.Join(p.Render(ctx, 134), "\n"))
 	for _, want := range []string{"~/work/san · 2 sessions", "quick throwaway prompt", "Tab named"} {
 		if !strings.Contains(allPlain, want) {
 			t.Fatalf("all view missing %q:\n%s", want, allPlain)
@@ -229,7 +229,7 @@ func TestSessionPickerTabPreservesSelectionAndWrapsNarrowEmptyHint(t *testing.T)
 	emptyNamed.now = func() time.Time { return base }
 	emptyNamed.SetFocused(true)
 	narrowSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
-	plain := ansi.Strip(strings.Join(emptyNamed.Render(narrowSplitCtx, 94).Rows, "\n"))
+	plain := ansi.Strip(strings.Join(emptyNamed.Render(narrowSplitCtx, 94), "\n"))
 	if !strings.Contains(plain, "Press Tab") || !strings.Contains(plain, "/name.") {
 		t.Fatalf("narrow split empty named hint was truncated:\n%s", plain)
 	}
@@ -249,7 +249,7 @@ func TestSessionPickerDeleteConfirmBannerClearsOnNavigationTypingAndClick(t *tes
 	p.SetFocused(true)
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 140, Height: 36}}
 	renderPlain := func() string {
-		return ansi.Strip(strings.Join(p.Render(ctx, 134).Rows, "\n"))
+		return ansi.Strip(strings.Join(p.Render(ctx, 134), "\n"))
 	}
 
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})

@@ -13,7 +13,7 @@ import (
 // message envelope using San's canonical Bubble Tea identity-colored notice
 // layout (e.g. "● Run go version · Completed"), supporting Ctrl+O expansion.
 type AgentEnvelope struct {
-	tui.Cache
+	tui.Node
 	content      string
 	expanded     bool
 	dockedModal  bool
@@ -35,7 +35,7 @@ func (a *AgentEnvelope) SetExpanded(expanded bool) {
 		return
 	}
 	a.expanded = expanded
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AgentEnvelope) SetDockedModalActive(active bool) {
@@ -43,22 +43,22 @@ func (a *AgentEnvelope) SetDockedModalActive(active bool) {
 		return
 	}
 	a.dockedModal = active
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AgentEnvelope) SetAgentContext(identities map[string]oldchat.AgentDisplay, colors map[string]string) {
 	a.identities = maps.Clone(identities)
 	a.colors = maps.Clone(colors)
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AgentEnvelope) SetMemberColors(colors map[string]int) {
 	a.memberColors = maps.Clone(colors)
-	a.Invalidate()
+	a.Changed()
 }
 
-func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return a.Cache.Render(ctx, width, func(cols int) []string {
+func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) []string {
+	return a.Cache(ctx, width, func(cols int) []string {
 		if cols <= 0 {
 			cols = 80
 		}

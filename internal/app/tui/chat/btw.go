@@ -21,7 +21,7 @@ import (
 //   - full Markdown answer rendered on the clean transparent canvas behind
 //     San's classic │ / └ rail aligned at col 2 beneath the block
 type SideNote struct {
-	tui.Cache
+	tui.Node
 	question string
 	answer   string
 	pending  bool
@@ -85,7 +85,7 @@ func (s *SideNote) SetAnswer(answer string, isErr bool) {
 	if !s.started.IsZero() && s.elapsed == 0 {
 		s.elapsed = time.Since(s.started)
 	}
-	s.Invalidate()
+	s.Changed()
 }
 
 // Tick advances the breathing LiveDot while the aside request is in flight.
@@ -94,7 +94,7 @@ func (s *SideNote) Tick() {
 		return
 	}
 	s.frame++
-	s.Invalidate()
+	s.Changed()
 }
 
 // TickClock invalidates the pending block when the displayed tenth-of-a-second
@@ -108,7 +108,7 @@ func (s *SideNote) TickClock() bool {
 		return false
 	}
 	s.lastSec = tenths
-	s.Invalidate()
+	s.Changed()
 	return true
 }
 
@@ -119,8 +119,8 @@ func (s *SideNote) markdown() *widget.Markdown {
 	return s.md
 }
 
-func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		if cols <= 0 {
 			cols = 80
 		}
@@ -254,7 +254,7 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) tui.Lines {
 			} else {
 				md := s.markdown()
 				md.SetText(s.answer)
-				bodyLines = md.Render(ctx, max(1, outRoom)).Rows
+				bodyLines = md.Render(ctx, max(1, outRoom))
 			}
 
 			for i, line := range bodyLines {

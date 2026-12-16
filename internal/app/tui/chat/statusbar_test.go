@@ -19,7 +19,7 @@ func TestStatusBarSubscriptionUsagePriority(t *testing.T) {
 	})
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	wide := ansi.Strip(strings.Join(sb.Render(ctx, 140).Rows, "\n"))
+	wide := ansi.Strip(strings.Join(sb.Render(ctx, 140), "\n"))
 	if !strings.Contains(wide, "Copilot Premium 85% left (12d 4h)") {
 		t.Fatalf("wide status bar missing subscription usage: %q", wide)
 	}
@@ -27,7 +27,7 @@ func TestStatusBarSubscriptionUsagePriority(t *testing.T) {
 		t.Fatalf("wide status bar missing model name: %q", wide)
 	}
 
-	narrow := ansi.Strip(strings.Join(sb.Render(ctx, 25).Rows, "\n"))
+	narrow := ansi.Strip(strings.Join(sb.Render(ctx, 25), "\n"))
 	if !strings.Contains(narrow, "gpt-4.1") {
 		t.Fatalf("narrow status bar dropped model name: %q", narrow)
 	}
@@ -73,7 +73,7 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 	}
 	for _, tc := range cases {
 		sb.Update(tc.snap)
-		row := ansi.Strip(strings.Join(sb.Render(ctx, 100).Rows, "\n"))
+		row := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
 		if !strings.HasPrefix(row, tc.prefix) {
 			t.Errorf("%s: expected 1-col inset prefix %q, got %q", tc.name, tc.prefix, row)
 		}
@@ -84,7 +84,7 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 
 	gb := NewGitBar()
 	gb.SetSnapshot(GitSnapshot{Branch: "main", Modified: 2, Repository: "san"})
-	gitRow := ansi.Strip(strings.Join(gb.Render(ctx, 100).Rows, "\n"))
+	gitRow := ansi.Strip(strings.Join(gb.Render(ctx, 100), "\n"))
 	if !strings.HasPrefix(gitRow, " main · ~2 · san") {
 		t.Fatalf("expected GitBar aligned on 1-col inset, got %q", gitRow)
 	}

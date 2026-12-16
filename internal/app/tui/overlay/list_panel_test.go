@@ -84,7 +84,7 @@ func TestSettingsCardRightAlignedValuesAndMouseClick(t *testing.T) {
 			t.Errorf("settings render missing %q:\n%s", want, got)
 		}
 	}
-	for i, row := range s.Render(testCtx(92, 28), 92).Rows {
+	for i, row := range s.Render(testCtx(92, 28), 92) {
 		if rw := ansi.Width(row); rw > 92 {
 			t.Errorf("row %d overflowed width 92: got %d", i, rw)
 		}
@@ -124,25 +124,25 @@ func TestListPanelSteadyHeightAcrossNavigationScrollStatusAndTabs(t *testing.T) 
 	panel.SetFocused(true)
 
 	ctx := testCtx(102, 28)
-	baseH := len(panel.Render(ctx, 102).Rows)
+	baseH := len(panel.Render(ctx, 102))
 
 	// Navigating through every item (0/1/2-line desc, with/without hint, scrolling top/middle/bottom) must never change height.
 	for i := range len(rows) {
 		panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
-		if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+		if h := len(panel.Render(ctx, 102)); h != baseH {
 			t.Fatalf("step %d height = %d, want steady %d", i, h, baseH)
 		}
 	}
 
 	// Setting a status message must not change card height.
 	panel.SetStatus("short → active (model & slash)", false)
-	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+	if h := len(panel.Render(ctx, 102)); h != baseH {
 		t.Fatalf("height with status = %d, want steady %d", h, baseH)
 	}
 
 	// Switching to empty Project tab must not change card height.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
-	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+	if h := len(panel.Render(ctx, 102)); h != baseH {
 		t.Fatalf("height on empty tab = %d, want steady %d", h, baseH)
 	}
 
@@ -151,7 +151,7 @@ func TestListPanelSteadyHeightAcrossNavigationScrollStatusAndTabs(t *testing.T) 
 	for _, r := range "nomatchxyz" {
 		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
-	if h := len(panel.Render(ctx, 102).Rows); h != baseH {
+	if h := len(panel.Render(ctx, 102)); h != baseH {
 		t.Fatalf("height with zero filter matches = %d, want steady %d", h, baseH)
 	}
 }

@@ -26,7 +26,7 @@ func normalizeNewlines(s string) string {
 // UserMessage renders a submitted user prompt with OSC 133;A PromptStartMarker
 // so fullscreen prompt navigation can jump directly between turns.
 type UserMessage struct {
-	tui.Cache
+	tui.Node
 	content       string
 	autopilotNote string
 	images        []*widget.Image
@@ -39,7 +39,7 @@ func NewUserMessage(content string) *UserMessage {
 
 func (u *UserMessage) SetAutopilotNote(note string) {
 	u.autopilotNote = strings.TrimSpace(note)
-	u.Invalidate()
+	u.Changed()
 }
 
 func (u *UserMessage) SetImages(imgs []ai.Image) {
@@ -49,22 +49,22 @@ func (u *UserMessage) SetImages(imgs []ai.Image) {
 			u.images = append(u.images, w)
 		}
 	}
-	u.Invalidate()
+	u.Changed()
 }
 
 func (u *UserMessage) Invalidate() {
 	for _, im := range u.images {
 		im.Invalidate()
 	}
-	u.Cache.Invalidate()
+	u.Node.Invalidate()
 }
 
-func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
+func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 	if ctx.ImageProtocol != u.lastProto {
 		u.lastProto = ctx.ImageProtocol
 		u.Invalidate()
 	}
-	return u.Cache.Render(ctx, width, func(cols int) []string {
+	return u.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
 		promptW := ansi.Width(userPromptGlyph)
@@ -99,7 +99,7 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(u.images) > 0 {
 			for _, im := range u.images {
-				if imgLines := im.Render(ctx, cols).Rows; len(imgLines) > 0 {
+				if imgLines := im.Render(ctx, cols); len(imgLines) > 0 {
 					out = append(out, imgLines...)
 				}
 			}
@@ -142,7 +142,7 @@ const (
 // tui-go's native block-cached widget.Markdown and zero-dependency syntax
 // highlighting, keeping streaming frames O(1) without re-parsing completed blocks.
 type AssistantMessage struct {
-	tui.Cache
+	tui.Node
 	thinkingBuf       strings.Builder
 	hasThinkingText   bool
 	thinkingStart     time.Time
@@ -169,7 +169,7 @@ func (a *AssistantMessage) SetThinkingMode(mode ThinkingMode) {
 		return
 	}
 	a.thinkingMode = mode
-	a.Invalidate()
+	a.Changed()
 }
 
 // AppendThinking appends a streamed reasoning delta and reports whether visible
@@ -195,10 +195,10 @@ func (a *AssistantMessage) AppendThinking(delta string) bool {
 		if !firstVisible {
 			return false
 		}
-		a.Invalidate()
+		a.Changed()
 		return true
 	default:
-		a.Invalidate()
+		a.Changed()
 		return true
 	}
 }
@@ -209,7 +209,7 @@ func (a *AssistantMessage) SetThinking(text string, dur time.Duration) {
 	a.hasThinkingText = strings.TrimSpace(text) != ""
 	a.thinkingDuration = dur
 	a.lastThinkingLabel = ""
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AssistantMessage) AppendText(delta string) {
@@ -223,7 +223,7 @@ func (a *AssistantMessage) AppendText(delta string) {
 	if !a.hasBodyText && strings.TrimSpace(delta) != "" {
 		a.hasBodyText = true
 	}
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AssistantMessage) SetText(text string) {
@@ -233,7 +233,7 @@ func (a *AssistantMessage) SetText(text string) {
 	a.textBuf.Reset()
 	a.textBuf.WriteString(text)
 	a.hasBodyText = strings.TrimSpace(text) != ""
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AssistantMessage) Finish(interrupted bool) {
@@ -242,7 +242,7 @@ func (a *AssistantMessage) Finish(interrupted bool) {
 	if !a.thinkingStart.IsZero() && a.thinkingDuration == 0 {
 		a.thinkingDuration = time.Since(a.thinkingStart)
 	}
-	a.Invalidate()
+	a.Changed()
 }
 
 func (a *AssistantMessage) Empty() bool {
@@ -262,7 +262,7 @@ func (a *AssistantMessage) TickThinking() bool {
 		return false
 	}
 	a.lastThinkingLabel = label
-	a.Invalidate()
+	a.Changed()
 	return true
 }
 
@@ -286,8 +286,8 @@ func formatThinkingDuration(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
-func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return a.Cache.Render(ctx, width, func(cols int) []string {
+func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) []string {
+	return a.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		var out []string
 
@@ -333,7 +333,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) tui.Lines {
 					a.md = widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
 				}
 				a.md.SetText(body)
-				mdLines := a.md.Render(ctx, max(1, cols-4)).Rows
+				mdLines := a.md.Render(ctx, max(1, cols-4))
 				bullet := th.Fg(th.Text, "● ")
 				for i, l := range mdLines {
 					if i == 0 {

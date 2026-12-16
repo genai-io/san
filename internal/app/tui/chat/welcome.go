@@ -32,7 +32,7 @@ const (
 // Welcome renders San's startup splash: the three-row half-block emblem beside
 // the workspace path (no redundant version or model row, matching upstream/main).
 type Welcome struct {
-	tui.Cache
+	tui.Node
 	cwd string
 }
 
@@ -45,11 +45,11 @@ func (w *Welcome) SetCWD(cwd string) {
 		return
 	}
 	w.cwd = cwd
-	w.Invalidate()
+	w.Changed()
 }
 
-func (w *Welcome) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return w.Cache.Render(ctx, width, func(cols int) []string {
+func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
+	return w.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		colors := logoColors(th)
 
@@ -136,13 +136,13 @@ func foldHomeDir(p string) string {
 // Separator renders San's neutral horizontal rule framing the composer
 // (matching chat.SeparatorStyle: #71717A dark / #A1A1AA light).
 type Separator struct {
-	tui.Cache
+	tui.Node
 }
 
 func NewSeparator() *Separator { return &Separator{} }
 
-func (s *Separator) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return s.Cache.Render(ctx, width, func(cols int) []string {
+func (s *Separator) Render(ctx tui.RenderContext, width int) []string {
+	return s.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		clr := separatorColor(th)
 		// Match original San (view.go): one column short of the terminal edge,

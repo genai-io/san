@@ -161,7 +161,7 @@ func TestHostQuotaLifecycleAndPostTurnRefresh(t *testing.T) {
 		var rendered string
 		syncDone := make(chan struct{})
 		h.engine.Update(func() {
-			rendered = ansi.Strip(strings.Join(h.layout.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140).Rows, "\n"))
+			rendered = ansi.Strip(strings.Join(h.layout.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140), "\n"))
 			close(syncDone)
 		})
 		<-syncDone
@@ -252,7 +252,7 @@ func TestHandleQuotaCommandUpdatesNoticeInPlaceWithResetTime(t *testing.T) {
 	var loadingDoc string
 	checkLoading := make(chan struct{})
 	h.engine.Update(func() {
-		loadingDoc = ansi.Strip(strings.Join(h.layout.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 120).Rows, "\n"))
+		loadingDoc = ansi.Strip(strings.Join(h.layout.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 120), "\n"))
 		close(checkLoading)
 	})
 	<-checkLoading
@@ -267,7 +267,7 @@ func TestHandleQuotaCommandUpdatesNoticeInPlaceWithResetTime(t *testing.T) {
 		var doc string
 		syncDone := make(chan struct{})
 		h.engine.Update(func() {
-			doc = ansi.Strip(strings.Join(h.layout.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 120).Rows, "\n"))
+			doc = ansi.Strip(strings.Join(h.layout.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 120), "\n"))
 			close(syncDone)
 		})
 		<-syncDone

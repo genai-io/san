@@ -7,7 +7,6 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
-	"github.com/genai-io/tui-go/widget"
 )
 
 // CardFrame describes the shared visual frame rendered around every floating
@@ -136,7 +135,7 @@ func layoutTabStrip(th *theme.Theme, tabs []string, active int, innerW int) (str
 // matching San's PanelPopup aesthetic: neutral outer border, faint interior
 // hairlines, high-contrast active pill, generous horizontal padding, and zero
 // clipping.
-func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
+func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 	th := ctx.ThemeOrDefault()
 	innerW := max(1, width-cardFrameWidth)
 	ruleStyle := th.Style().Fg(th.Border)
@@ -272,8 +271,8 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) tui.Lines {
 
 	// Keep outer frame quiet (th.Border) so the active tab pill and focused row
 	// own the accent color rather than competing with a loud full-perimeter frame.
-	box := widget.NewBox(cardLines(rows), widget.BoxOptions{
-		Border: widget.BorderRounded,
+	box := tui.Box(cardLines(rows), tui.BoxOptions{
+		Border: tui.BorderRounded,
 		PadX:   cardPadX,
 	})
 	return box.Render(ctx, width)
@@ -285,8 +284,8 @@ func formatFilterCount(filtered, total int) string {
 
 type cardLines []string
 
-func (l cardLines) Render(_ tui.RenderContext, width int) tui.Lines {
-	return tui.Lines{Rows: l, Width: width}
+func (l cardLines) Render(_ tui.RenderContext, _ int) []string {
+	return l
 }
 
 func dotForState(enabled, warning, errored bool, th *theme.Theme) string {

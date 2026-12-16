@@ -16,7 +16,7 @@ import (
 // when prompts are queued or drained). When the user presses ↑ to navigate the
 // queue (selectIdx >= 0), it expands cleanly to show selectable queued prompts.
 type QueuePreview struct {
-	tui.Cache
+	tui.Node
 	items     []string
 	selectIdx int
 }
@@ -34,7 +34,7 @@ func (q *QueuePreview) SetItems(prompts []string) {
 	if q.selectIdx >= len(cleaned) {
 		q.selectIdx = -1
 	}
-	q.Invalidate()
+	q.Changed()
 }
 
 func (q *QueuePreview) SetSelectIdx(idx int) {
@@ -45,7 +45,7 @@ func (q *QueuePreview) SetSelectIdx(idx int) {
 		return
 	}
 	q.selectIdx = idx
-	q.Invalidate()
+	q.Changed()
 }
 
 func sanitizeQueueSnippet(s string) string {
@@ -53,8 +53,8 @@ func sanitizeQueueSnippet(s string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 }
 
-func (q *QueuePreview) Render(ctx tui.RenderContext, width int) tui.Lines {
-	return q.Cache.Render(ctx, width, func(cols int) []string {
+func (q *QueuePreview) Render(ctx tui.RenderContext, width int) []string {
+	return q.Cache(ctx, width, func(cols int) []string {
 		if len(q.items) == 0 {
 			return []string{}
 		}
