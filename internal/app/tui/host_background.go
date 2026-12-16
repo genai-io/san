@@ -519,6 +519,16 @@ func (h *Host) executeStartupHooks() {
 	if outcome.AdditionalContext != "" && h.reminders != nil {
 		h.reminders.EnqueueWithSource(outcome.AdditionalContext, reminder.SourceSessionStart)
 	}
+	if outcome.InitialUserMessage != "" {
+		hasMsgs := false
+		if h.session != nil {
+			snap := h.session.Snapshot()
+			hasMsgs = snap.HasMessages()
+		}
+		if !hasMsgs {
+			h.asyncHooks.push(asyncHookRewake{ContinuationPrompt: outcome.InitialUserMessage})
+		}
+	}
 	if len(outcome.WatchPaths) > 0 {
 		h.addFileWatchPaths(outcome.WatchPaths)
 	}
@@ -770,10 +780,9 @@ func (h *Host) restoreSessionMetadata() {
 	}
 
 	if cfg.Mode != nil {
-		h.mode = setting.OperationModeFromString(*cfg.Mode)
-		if h.sessionPerms != nil {
-			h.sessionPerms.SetMode(h.mode)
-		}
+		h.applyOperationMode(resumeOperationMode(*cfg.Mode, h.startupMode))
+	} else {
+		h.applyOperationMode(h.startupMode)
 	}
 	if cfg.GenerationOptions != nil && cfg.GenerationOptions.Effort != "" {
 		h.thinkingEffort = string(cfg.GenerationOptions.Effort)
@@ -927,6 +936,7 @@ func reportFocus(p []byte, onFocus func(bool)) {
 
 type asyncHookRewake struct {
 	Notice             string
+	Context            []string
 	ContinuationPrompt string
 }
 
@@ -952,6 +962,17 @@ func (q *asyncHookQueue) pop() (asyncHookRewake, bool) {
 	return item, true
 }
 
+func formatAsyncHookContinuationContext(result hook.AsyncHookResult, reason string) string {
+	return fmt.Sprintf(
+		"<background-hook-result>\nstatus: blocked\nevent: %s\nhook_type: %s\nhook_source: %s\nhook_name: %s\nreason: %s\ninstruction: Re-evaluate the plan before any further model or tool action.\n</background-hook-result>",
+		result.Event,
+		result.HookType,
+		result.HookSource,
+		result.HookName,
+		reason,
+	)
+}
+
 func (h *Host) configureAsyncHookCallback() {
 	if h.hooks == nil {
 		return
@@ -959,15 +980,12 @@ func (h *Host) configureAsyncHookCallback() {
 	h.hooks.SetAsyncHookCallback(func(res hook.AsyncHookResult) {
 		reason := strings.TrimSpace(res.BlockReason)
 		if reason == "" {
-			return
-		}
-		label := res.HookName
-		if label == "" {
-			label = string(res.Event)
+			reason = "asynchronous hook requested a rewake"
 		}
 		h.asyncHooks.push(asyncHookRewake{
-			Notice:             fmt.Sprintf("Async hook (%s): %s", label, reason),
-			ContinuationPrompt: reason,
+			Notice:             fmt.Sprintf("Async hook blocked: %s", reason),
+			Context:            []string{formatAsyncHookContinuationContext(res, reason)},
+			ContinuationPrompt: "A background policy hook reported a blocking condition. Re-evaluate the plan and choose a safer next step.",
 		})
 	})
 }
@@ -982,6 +1000,13 @@ func (h *Host) drainAsyncHookQueue() bool {
 	}
 	if item.Notice != "" {
 		h.addNotice(chat.NoticeInfo, item.Notice)
+	}
+	if len(item.Context) > 0 && h.reminders != nil {
+		for _, ctxText := range item.Context {
+			if strings.TrimSpace(ctxText) != "" {
+				h.reminders.Enqueue(ctxText)
+			}
+		}
 	}
 	if item.ContinuationPrompt != "" {
 		h.dispatchSyntheticTurn(item.ContinuationPrompt, item.ContinuationPrompt, nil)
@@ -1075,6 +1100,7 @@ func (h *Host) stopFileWatcher() {
 // ── Workspace cd Full Project Reload ────────────────────────────────────────
 
 func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
+	oldCWD := h.cwd
 	h.cwd = newCWD
 	h.loadInputHistory(newCWD)
 	h.isGit = setting.IsGitRepo(newCWD)
@@ -1094,6 +1120,10 @@ func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
 	h.syncSettingsToHookEngine()
+	if h.hooks != nil {
+		h.hooks.SetCwd(newCWD)
+		h.hooks.ExecuteAsync(hook.CwdChanged, hook.HookInput{OldCwd: oldCWD, NewCwd: newCWD})
+	}
 	if h.layout.Welcome != nil {
 		h.layout.Welcome.SetCWD(newCWD)
 	}

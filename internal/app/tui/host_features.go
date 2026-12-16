@@ -18,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
@@ -150,13 +151,19 @@ func (h *Host) handleCompactCommand(args string) {
 	if h.settings != nil {
 		promptText = h.settings.Compaction().PromptText()
 	}
+	focus := strings.TrimSpace(args)
+	var preCompact func(context.Context) hook.HookOutcome
+	if h.hooks != nil {
+		preCompact = h.hooks.Prepare(hook.PreCompact, hook.HookInput{Trigger: "manual", CustomInstructions: focus})
+	}
 	compactCtx, compactCancel := context.WithCancel(context.Background())
 	req := runtime.CompactRequest{
 		Ctx:          compactCtx,
 		Client:       client,
 		Messages:     msgs,
-		SummaryFocus: strings.TrimSpace(args),
+		SummaryFocus: focus,
 		PromptText:   promptText,
+		PreCompact:   preCompact,
 		Trigger:      "manual",
 		Completion:   completion,
 	}
@@ -177,7 +184,9 @@ func (h *Host) handleCompactCommand(args string) {
 				if res.Completion != nil {
 					_ = res.Completion.Close()
 				}
-				if !errors.Is(res.Err, context.Canceled) {
+				if errors.Is(res.Err, runtime.ErrNothingToCompact) {
+					h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+				} else if !errors.Is(res.Err, context.Canceled) {
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
 				}
 				return
@@ -194,6 +203,7 @@ func (h *Host) handleCompactCommand(args string) {
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
 					return
 				} else if accepted {
+					h.drainIdleQueues()
 					return
 				}
 			}
@@ -202,16 +212,20 @@ func (h *Host) handleCompactCommand(args string) {
 					if h.runtime != nil {
 						h.runtime.SetMessages([]core.Message{summary})
 					}
-					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, nil)
+					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, func() {
+						h.refreshMemoryContext(h.cwd, "post_compact")
+					})
 					h.contextTokens = 0
 					h.compressions++
 					h.refreshStatus()
 					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
+					h.drainIdleQueues()
 					return
 				}
 				_ = res.Completion.Close()
 			}
 			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
+			h.drainIdleQueues()
 		})
 	}()
 }
@@ -694,13 +708,25 @@ func (h *Host) handleMemoryCommand(args string) {
 			return
 		}
 		on := sub == "on"
-		if err := setting.SaveAutoMemory(h.cwd, on, setting.ScopeUser); err != nil {
+		scope := setting.ScopeUser
+		if setting.IsGitRepo(confdir.RepoRoot(h.cwd)) {
+			scope = setting.ScopeProject
+		}
+		if err := setting.SaveAutoMemory(h.cwd, on, scope); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
 		_ = h.settings.Reload(h.cwd)
 		h.agentReloadPending = true
-		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+".")
+		if h.settings.AutoMemory() != on {
+			state := "off"
+			if !on {
+				state = "on"
+			}
+			h.addNotice(chat.NoticeWarning, "Saved, but a higher-precedence setting keeps Auto Memory "+state+".")
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+" (from the next turn).")
 	case "edit":
 		scope := "project"
 		if len(fields) > 1 {

@@ -67,6 +67,7 @@ type Host struct {
 	runOpts           setting.RunOptions
 	cwd               string
 	mode              setting.OperationMode
+	startupMode       setting.OperationMode
 	thinking          chat.ThinkingMode
 	bashPreviewLines  int
 	agentPreviewLines int
@@ -224,7 +225,7 @@ func Run(opts Options) (runErr error) {
 		}
 	}
 	if host.updateFailedErr != nil {
-		fmt.Printf("\nAuto-update to v%s failed: %v\n", host.updateFailedVer, host.updateFailedErr)
+		fmt.Printf("\nAuto-update to v%s failed: %v\nRun `san update` to retry.\n", host.updateFailedVer, host.updateFailedErr)
 	}
 	if hint := formatExitHint(host.session, host.cwd); hint != "" {
 		fmt.Println()
@@ -336,6 +337,9 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			showGitBar = snap.ShowGitBar()
 			if m := snap.StartupMode(); m != "" {
 				opMode = setting.OperationModeFromString(m)
+				if opMode == setting.ModeBypassPermissions && !settings.AllowBypass() {
+					opMode = setting.ModeNormal
+				}
 			}
 			switch snap.ThinkingDisplayMode() {
 			case setting.ThinkingDisplayFull:
@@ -354,6 +358,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		runOpts:               opts.Run,
 		cwd:                   cwd,
 		mode:                  opMode,
+		startupMode:           opMode,
 		thinking:              thinkingMode,
 		bashPreviewLines:      bashPreview,
 		agentPreviewLines:     agentPreview,
@@ -399,10 +404,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		return h.session.ID()
 	})
 	h.sessionPerms.AddWorkingDirectory(cwd)
-	h.sessionPerms.SetMode(opMode)
-	if opMode == setting.ModeAutoAccept {
-		h.sessionPerms.GrantEditPosture(cwd)
-	}
+	h.applyOperationMode(opMode)
 
 	// Resolve saved provider/model if available.
 	if llmStore != nil {
@@ -605,7 +607,12 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	if promptActive {
 		return false
 	}
-	if h.activeOverlay != nil && e.String() != "ctrl+c" {
+	if h.activeOverlay != nil {
+		if e.String() == "ctrl+c" {
+			h.dismissOverlay()
+			h.engine.RequestRender()
+			return true
+		}
 		return false
 	}
 	switch e.String() {
@@ -745,19 +752,71 @@ func (h *Host) CycleThinkingDisplay() {
 	h.engine.RequestRender()
 }
 
-// CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
-func (h *Host) CycleOperationMode() {
-	allowBypass := h.settings != nil && h.settings.AllowBypass()
-	h.mode = h.mode.NextWithBypass(allowBypass)
-	h.modeHintAt = time.Now().Add(5 * time.Second)
+// applyOperationMode updates Host.mode, mirrors it into SessionPermissions
+// (granting edit posture for both Accept Edits and Autopilot), and syncs hooks.
+func (h *Host) applyOperationMode(mode setting.OperationMode) {
+	h.mode = mode
 	if h.sessionPerms != nil {
-		h.sessionPerms.SetMode(h.mode)
-		if h.mode == setting.ModeAutoAccept {
+		h.sessionPerms.SetMode(mode)
+		switch mode {
+		case setting.ModeAutoAccept, setting.ModeAutoPilot:
 			h.sessionPerms.GrantEditPosture(h.cwd)
-		} else {
+		default:
 			h.sessionPerms.ResetPosture()
 		}
 	}
+	if h.hooks != nil {
+		h.hooks.SetPermissionMode(mode.PersistenceName())
+	}
+}
+
+// resumeOperationMode restores a session's recorded mode without allowing a
+// session file to escalate into bypassPermissions or dontAsk.
+func resumeOperationMode(recorded string, startup setting.OperationMode) setting.OperationMode {
+	if recorded == "" {
+		return startup
+	}
+	switch mode := setting.OperationModeFromString(recorded); mode {
+	case setting.ModeAutoAccept, setting.ModeAutoPilot:
+		return mode
+	case setting.ModeBypassPermissions, setting.ModeDontAsk:
+		return startup
+	default:
+		return setting.ModeNormal
+	}
+}
+
+func (h *Host) cancelCompaction() {
+	if h.compactCancel != nil {
+		h.compactCancel()
+		h.compactCancel = nil
+	}
+	if h.compacting {
+		h.compacting = false
+		if h.layout != nil && h.layout.Wait != nil {
+			h.layout.Wait.Stop()
+		}
+	}
+}
+
+// resetSessionScopedState isolates session-scoped permissions, read-before-modify
+// stamps, file cache, and any in-flight compaction across /clear, /resume, /fork.
+func (h *Host) resetSessionScopedState() {
+	h.cancelCompaction()
+	h.sessionPerms = setting.NewSessionPermissions()
+	h.sessionPerms.AddWorkingDirectory(h.cwd)
+	h.applyOperationMode(h.mode)
+	h.fileViews = fs.NewFileViews()
+	if h.fileCache != nil {
+		h.fileCache.Clear()
+	}
+}
+
+// CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
+func (h *Host) CycleOperationMode() {
+	allowBypass := h.settings != nil && h.settings.AllowBypass()
+	h.modeHintAt = time.Now().Add(5 * time.Second)
+	h.applyOperationMode(h.mode.NextWithBypass(allowBypass))
 	_ = setting.UpdateLastOperationMode(h.mode)
 	h.refreshAutopilotSnapshot()
 	h.refreshMissionOffer()
@@ -1203,7 +1262,10 @@ func (h *Host) stopPumps() {
 }
 
 func formatExitHint(sess *session.Session, currentCWD string) string {
-	if sess == nil {
+	if sess == nil || sess.Path() == "" {
+		return ""
+	}
+	if _, err := os.Stat(sess.Path()); err != nil {
 		return ""
 	}
 	snap := sess.Snapshot()
@@ -1211,7 +1273,11 @@ func formatExitHint(sess *session.Session, currentCWD string) string {
 		return ""
 	}
 	hint := fmt.Sprintf("san -r %s", sess.ID())
-	if savedCWD := strings.TrimSpace(snap.Identity().InitialCWD); savedCWD != "" && currentCWD != "" {
+	savedCWD := strings.TrimSpace(snap.ExecutionCWD())
+	if savedCWD == "" {
+		savedCWD = strings.TrimSpace(snap.Identity().InitialCWD)
+	}
+	if savedCWD != "" && currentCWD != "" {
 		cleanSaved := filepath.Clean(savedCWD)
 		cleanCurr := filepath.Clean(currentCWD)
 		if cleanSaved != cleanCurr {

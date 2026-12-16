@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/infra/launcher"
@@ -364,6 +365,10 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		h.llmConn.SetCurrentModel(h.currentModel)
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+	if h.hooks != nil {
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
+	}
+	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()

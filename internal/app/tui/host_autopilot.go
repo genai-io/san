@@ -711,10 +711,7 @@ func (h *Host) startGoal(goal string) {
 	h.autoPilot.MissionState = setting.MissionRunning
 	h.autopilotContinuations, h.autopilotRecoveries = 0, 0
 	h.autoPilot.EngageDriving()
-	h.mode = setting.ModeAutoPilot
-	if h.sessionPerms != nil {
-		h.sessionPerms.SetMode(h.mode)
-	}
+	h.applyOperationMode(setting.ModeAutoPilot)
 	h.rebuildAutopilotJudge()
 	h.refreshStatus()
 	h.appendDocumentNode(chat.NewAutopilotNotice("goal set: "+goal, false))

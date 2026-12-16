@@ -64,10 +64,10 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// While a turn is streaming or a Flow lease is capturing, only side commands
-	// (/btw, /recap, /group) and /flow stop execute immediately; all other slash
-	// commands and prompts queue until the turn finishes (matching tuilegacy).
-	if h.streaming || h.flowMainCapturing() {
+	// While a turn is streaming, compacting, or a Flow lease is capturing, only
+	// side commands (/btw, /recap, /group) and /flow stop execute immediately;
+	// all other slash commands and prompts queue until the boundary finishes.
+	if h.streaming || h.compacting || h.flowMainCapturing() {
 		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
@@ -141,6 +141,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return false
 	}
+	h.detectThinkingKeywords(content)
 	h.cancelAutopilot()
 	h.pauseMission()
 	h.autopilotOfferDismissed = false
@@ -631,11 +632,14 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.layout.Wait.Stop()
 
 	case core.Compacted:
-		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
+		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, func() {
+			h.refreshMemoryContext(h.cwd, "post_compact")
+		})
 		h.contextTokens = 0
 		h.compressions++
 		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
+		h.drainIdleQueues()
 
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
@@ -767,21 +771,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 		return
 	}
 	// Drain next queued follow-up prompt or scheduled cron job when turn completed cleanly.
-	if stopErr == nil && len(h.pendingQueue) > 0 {
-		next := h.pendingQueue[0]
-		h.pendingQueue = h.pendingQueue[1:]
-		if len(h.queuedImages) > 0 {
-			h.restoreQueuedImages(h.queuedImages[0])
-			h.queuedImages = h.queuedImages[1:]
-		}
-		h.layout.Queue.SetItems(h.pendingQueue)
-		h.submitQueued(next)
-		return
-	}
-	if stopErr == nil && h.drainCronQueue() {
-		return
-	}
-	if stopErr == nil && h.drainAsyncHookQueue() {
+	if stopErr == nil && h.drainIdleQueues() {
 		return
 	}
 	if stopErr == nil && result.StopReason != "" {
@@ -792,4 +782,53 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 		return
 	}
 	h.refreshMissionOffer()
+}
+
+func (h *Host) drainIdleQueues() bool {
+	if h.streaming || h.compacting {
+		return false
+	}
+	if len(h.pendingQueue) > 0 {
+		next := h.pendingQueue[0]
+		h.pendingQueue = h.pendingQueue[1:]
+		if len(h.queuedImages) > 0 {
+			h.restoreQueuedImages(h.queuedImages[0])
+			h.queuedImages = h.queuedImages[1:]
+		}
+		h.layout.Queue.SetItems(h.pendingQueue)
+		h.submitQueued(next)
+		return true
+	}
+	if h.drainCronQueue() {
+		return true
+	}
+	return h.drainAsyncHookQueue()
+}
+
+func (h *Host) detectThinkingKeywords(input string) {
+	if h.provider == nil || h.currentModel == nil {
+		return
+	}
+	efforts := llm.ThinkingEffortsForModel(h.provider, h.store, h.currentModel)
+	if len(efforts) == 0 {
+		return
+	}
+	lower := strings.ToLower(input)
+	if strings.Contains(lower, "ultrathink") ||
+		strings.Contains(lower, "think really hard") ||
+		strings.Contains(lower, "think super hard") ||
+		strings.Contains(lower, "maximum thinking") {
+		h.thinkingEffort = efforts[len(efforts)-1]
+		h.refreshStatus()
+		return
+	}
+	if strings.Contains(lower, "think harder") ||
+		strings.Contains(lower, "think hard") ||
+		strings.Contains(lower, "think deeply") ||
+		strings.Contains(lower, "think carefully") {
+		if len(efforts) >= 2 {
+			h.thinkingEffort = efforts[len(efforts)-2]
+			h.refreshStatus()
+		}
+	}
 }
