@@ -52,3 +52,23 @@ func TestCompactToolHeadingNarrowTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnosticPreviewNormalizesBlankLinesAndKeepsRailContinuous(t *testing.T) {
+	call := core.ToolCall{ID: "fetch", Name: "WebFetch", Input: `{"url":"https://example.com"}`}
+	params := ToolCallsParams{
+		ToolCalls: []core.ToolCall{call},
+		Width:     60,
+		ResultMap: map[string]ToolResultData{
+			call.ID: {
+				ToolName: "WebFetch",
+				IsError:  true,
+				Content:  "Error: \n\nHTTP 403\n\n\n\nForbidden\n\n",
+			},
+		},
+	}
+	got := ansi.Strip(RenderToolCalls(params))
+	want := "● WebFetch example.com · Failed\n  ┊ HTTP 403\n  ┊\n  ┊ Forbidden\n"
+	if got != want {
+		t.Fatalf("diagnostic preview:\ngot:\n%q\nwant:\n%q", got, want)
+	}
+}

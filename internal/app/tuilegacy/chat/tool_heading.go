@@ -85,19 +85,37 @@ func renderSettledToolFailure(tc core.ToolCall, content string, width int) strin
 // Budget terminal rows rather than source lines so one long diagnostic cannot
 // fill the conversation. The transcript's expanded entry retains the original.
 func renderDiagnosticPreview(content string, width int) string {
-	if content == "" {
+	lines := normalizeDisplayLines(content)
+	if len(lines) == 0 {
 		return ""
 	}
 	const maxRows = 3
 	prefix := nestedBodyPrefix
+	blankPrefix := nestedBodyBlankPrefix
 	if width <= lipgloss.Width(prefix) {
 		prefix = ""
+		blankPrefix = ""
 	}
 	room := max(1, width-lipgloss.Width(prefix))
 	var out strings.Builder
 	rows := 0
-	for line := range strings.SplitSeq(content, "\n") {
-		for segment := range strings.SplitSeq(xansi.Wrap(diagnosticLine(line), room, ""), "\n") {
+	for _, line := range lines {
+		if line == "" {
+			if rows == maxRows {
+				out.WriteString(toolResultStyle.Render(prefix+widgets.TruncateText("… more diagnostics", room)) + "\n")
+				return out.String()
+			}
+			if blankPrefix != "" {
+				out.WriteString(toolResultStyle.Render(blankPrefix) + "\n")
+				rows++
+			}
+			continue
+		}
+		segments := strings.Split(xansi.Wrap(diagnosticLine(line), room, ""), "\n")
+		for len(segments) > 1 && isVisuallyBlankLine(segments[len(segments)-1]) {
+			segments = segments[:len(segments)-1]
+		}
+		for _, segment := range segments {
 			if rows == maxRows {
 				out.WriteString(toolResultStyle.Render(prefix+widgets.TruncateText("… more diagnostics", room)) + "\n")
 				return out.String()

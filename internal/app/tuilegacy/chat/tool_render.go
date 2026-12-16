@@ -81,8 +81,9 @@ func RenderToolResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 
 const (
 	// Nested markers share a display column across command, body, and trailer rows.
-	nestedBodyPrefix    = "  ┊ "
-	nestedTrailerPrefix = "  └ "
+	nestedBodyPrefix      = "  ┊ "
+	nestedBodyBlankPrefix = "  ┊"
+	nestedTrailerPrefix   = "  └ "
 )
 
 func renderNestedReadResultInline(data ToolResultData) string {
@@ -99,24 +100,70 @@ func renderNestedReadResultInline(data ToolResultData) string {
 	return sb.String()
 }
 
-// renderNestedToolBody keeps visible content under the same connector that
-// ends at the adjacent terminal summary. Empty content adds no decorative row.
-func renderNestedToolBody(content string, width int) string {
-	content = strings.TrimRight(content, "\n")
+// isVisuallyBlankLine reports whether line renders no visible glyphs after
+// stripping ANSI escapes and ignoring Unicode whitespace and zero-width
+// format characters (e.g. ZWSP/BOM emitted by HTML-to-Markdown converters).
+func isVisuallyBlankLine(line string) bool {
+	plain := strings.TrimSpace(xansi.Strip(line))
+	return plain == "" || xansi.StringWidth(plain) == 0
+}
+
+// normalizeDisplayLines cleans multi-line text for expanded/preview display:
+// each line applies visibleLine, leading and trailing visually blank lines are
+// trimmed, and runs of consecutive blank lines collapse to at most one "".
+func normalizeDisplayLines(content string) []string {
 	if content == "" {
+		return nil
+	}
+	var out []string
+	pendingBlank := false
+	for line := range strings.SplitSeq(content, "\n") {
+		line = visibleLine(line)
+		if isVisuallyBlankLine(line) {
+			if len(out) > 0 {
+				pendingBlank = true
+			}
+			continue
+		}
+		if pendingBlank {
+			out = append(out, "")
+			pendingBlank = false
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// renderNestedToolBody keeps visible content under the same connector that
+// ends at the adjacent terminal summary. Empty content adds no decorative row,
+// consecutive blank lines collapse to one, and kept blank lines retain the
+// vertical rail so the connector stays continuous.
+func renderNestedToolBody(content string, width int) string {
+	lines := normalizeDisplayLines(content)
+	if len(lines) == 0 {
 		return ""
 	}
 
 	var sb strings.Builder
-	for line := range strings.SplitSeq(content, "\n") {
-		line = visibleLine(line)
-		if strings.TrimSpace(line) == "" {
-			sb.WriteString(strings.Repeat(" ", lipgloss.Width(nestedBodyPrefix)) + "\n")
+	for _, line := range lines {
+		if line == "" {
+			sb.WriteString(renderNestedToolBodyBlank(width))
 			continue
 		}
 		sb.WriteString(renderNestedToolBodyLine(line, width))
 	}
 	return sb.String()
+}
+
+func renderNestedToolBodyBlank(width int) string {
+	prefix := nestedBodyBlankPrefix
+	if width > 0 && width < lipgloss.Width(prefix) {
+		prefix = xansi.Truncate(prefix, width, "")
+	}
+	if prefix == "" {
+		return "\n"
+	}
+	return toolResultStyle.Render(prefix) + "\n"
 }
 
 // visibleLine drops the progress a tool drew in place and then wrote over —
@@ -132,7 +179,23 @@ func visibleLine(line string) string {
 }
 
 func renderNestedToolBodyLine(line string, width int) string {
-	return renderGutteredLine(nestedBodyPrefix, nestedBodyPrefix, toolResultStyle, visibleLine(line), width)
+	if width <= 0 {
+		width = 80
+	}
+	line = strings.ReplaceAll(visibleLine(line), "\t", "    ")
+	wrapWidth := max(1, width-lipgloss.Width(nestedBodyPrefix))
+	segments := strings.Split(xansi.Hardwrap(line, wrapWidth, true), "\n")
+	// Drop trailing whitespace-only wrapped segments so right-padded lines
+	// (e.g. from HTML-to-Markdown or fixed-width tables) do not spill a
+	// phantom blank row under the rail.
+	for len(segments) > 1 && isVisuallyBlankLine(segments[len(segments)-1]) {
+		segments = segments[:len(segments)-1]
+	}
+	var sb strings.Builder
+	for _, segment := range segments {
+		sb.WriteString(toolResultStyle.Render(nestedBodyPrefix+segment) + "\n")
+	}
+	return sb.String()
 }
 
 // renderGutteredLine soft-wraps one row to the terminal width so every
@@ -457,7 +520,11 @@ func renderGenericToolResultInline(data ToolResultData) string {
 		content = compactFailureReason(content, data.Width)
 	}
 	if data.Expanded || data.IsError {
-		for line := range strings.SplitSeq(content, "\n") {
+		for _, line := range normalizeDisplayLines(content) {
+			if line == "" {
+				sb.WriteString("\n")
+				continue
+			}
 			if data.IsError {
 				line = " " + line
 			}
@@ -589,7 +656,11 @@ func renderSkillResultInline(data ToolResultData) string {
 	sb.WriteString(summary + "\n")
 
 	if data.Expanded {
-		for line := range strings.SplitSeq(data.Content, "\n") {
+		for _, line := range normalizeDisplayLines(data.Content) {
+			if line == "" {
+				sb.WriteString("\n")
+				continue
+			}
 			sb.WriteString(toolResultExpandedStyle.Render(line) + "\n")
 		}
 	}
@@ -671,13 +742,15 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 	process, response := splitByProcessCount(body, processCount)
 
 	if process != "" {
-		for line := range strings.SplitSeq(process, "\n") {
+		for _, line := range normalizeDisplayLines(process) {
+			if line == "" {
+				continue
+			}
 			sb.WriteString(toolResultStyle.Render(fmt.Sprintf("  ⎿  %s", line)) + "\n")
 		}
 	}
 
 	if response != "" {
-		sb.WriteString(agentLabelStyle.Render("  ⎿  Response:") + "\n")
 		rendered := response
 		if data.RenderMarkdown != nil {
 			w := data.Width
@@ -690,8 +763,15 @@ func renderTaskResultInline(data ToolResultData, mdRenderer *MDRenderer) string 
 				rendered = strings.TrimSpace(md)
 			}
 		}
-		for line := range strings.SplitSeq(rendered, "\n") {
-			sb.WriteString(toolResultExpandedStyle.Render(agentContentIndent+line) + "\n")
+		if lines := normalizeDisplayLines(rendered); len(lines) > 0 {
+			sb.WriteString(agentLabelStyle.Render("  ⎿  Response:") + "\n")
+			for _, line := range lines {
+				if line == "" {
+					sb.WriteString("\n")
+					continue
+				}
+				sb.WriteString(toolResultExpandedStyle.Render(agentContentIndent+line) + "\n")
+			}
 		}
 	}
 
@@ -898,14 +978,20 @@ func formatAgentDefinition(agent agentInput, width int) string {
 	}
 
 	if agent.Prompt != "" {
-		sb.WriteString(agentLabelStyle.Render("  ⎿  Prompt:") + "\n")
 		prompt := agent.Prompt
 		if width > 0 {
 			wrapWidth := max(1, width-lipgloss.Width(agentContentIndent)-toolResultExpandedStyle.GetHorizontalFrameSize())
 			prompt = WrapProse(prompt, wrapWidth)
 		}
-		for line := range strings.SplitSeq(prompt, "\n") {
-			sb.WriteString(toolResultExpandedStyle.Render(agentContentIndent+line) + "\n")
+		if lines := normalizeDisplayLines(prompt); len(lines) > 0 {
+			sb.WriteString(agentLabelStyle.Render("  ⎿  Prompt:") + "\n")
+			for _, line := range lines {
+				if line == "" {
+					sb.WriteString("\n")
+					continue
+				}
+				sb.WriteString(toolResultExpandedStyle.Render(agentContentIndent+line) + "\n")
+			}
 		}
 	}
 
