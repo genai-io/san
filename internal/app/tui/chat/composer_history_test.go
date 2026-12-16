@@ -165,3 +165,47 @@ func TestComposerRecordHistoryDeduplicatesConsecutiveEntries(t *testing.T) {
 		t.Fatalf("History() = %q, want [first second first]", got)
 	}
 }
+
+func TestComposerAppendHistoryEvictingOldestDoesNotSkipNextEntry(t *testing.T) {
+	c := NewComposer(ComposerOptions{})
+	seed := make([]string, maxComposerHistory)
+	for i := range seed {
+		seed[i] = fmt.Sprintf("item-%03d", i)
+	}
+	c.SetHistory(seed)
+
+	// Navigate all the way back to the oldest entry while holding a draft.
+	c.SetText("my draft")
+	for range maxComposerHistory {
+		if !c.HistoryUp() {
+			t.Fatal("expected HistoryUp to succeed until oldest entry")
+		}
+	}
+	if c.Text() != "item-000" {
+		t.Fatalf("at oldest: got %q, want item-000", c.Text())
+	}
+
+	// Background release appends item-500, evicting item-000.
+	c.AppendHistory("item-500")
+
+	// Up remains a no-op; first Down must visit item-001 (not skip to item-002).
+	if c.HistoryUp() {
+		t.Fatalf("expected HistoryUp after oldest eviction to be a no-op, got %q", c.Text())
+	}
+	if !c.HistoryDown() || c.Text() != "item-001" {
+		t.Fatalf("first Down after oldest eviction = %q, want item-001", c.Text())
+	}
+
+	// Stepping Down through the remaining entries reaches item-500 and then restores the draft.
+	for i := 2; i <= maxComposerHistory; i++ {
+		if !c.HistoryDown() {
+			t.Fatalf("Down at step %d unexpectedly returned false", i)
+		}
+	}
+	if c.Text() != "item-500" {
+		t.Fatalf("newest entry = %q, want item-500", c.Text())
+	}
+	if !c.HistoryDown() || c.Text() != "my draft" {
+		t.Fatalf("final Down = %q, want stashed draft 'my draft'", c.Text())
+	}
+}

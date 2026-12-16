@@ -9,9 +9,10 @@ const maxComposerHistory = 500
 // (widget.Editor's internal history is left empty) so workspace reloads,
 // background queued-prompt releases, and draft restoration behave consistently.
 type inputHistory struct {
-	items []string
-	index int    // -1 when not navigating
-	draft string // stashed composer text while navigating
+	items      []string
+	navigating bool
+	index      int    // -1 when not navigating or positioned before items[0] after eviction
+	draft      string // stashed composer text while navigating
 }
 
 func newInputHistory() inputHistory {
@@ -30,11 +31,10 @@ func normalizeHistoryEntry(s string) string {
 // the stashed draft so the composer restores it instead of leaving a stale
 // entry from the previous workspace.
 func (h *inputHistory) Set(entries []string, currentText string) (restore string, shouldRestore bool) {
-	if h.index >= 0 && h.index < len(h.items) && currentText == h.items[h.index] {
+	if h.navigating && h.index >= 0 && h.index < len(h.items) && currentText == h.items[h.index] {
 		restore, shouldRestore = h.draft, true
 	}
-	h.index = -1
-	h.draft = ""
+	h.ResetNavigation()
 	if len(entries) == 0 {
 		h.items = nil
 		return restore, shouldRestore
@@ -72,8 +72,8 @@ func (h *inputHistory) Append(entry string) {
 	if len(h.items) > maxComposerHistory {
 		dropped := len(h.items) - maxComposerHistory
 		h.items = append([]string(nil), h.items[dropped:]...)
-		if h.index >= 0 {
-			h.index = max(0, h.index-dropped)
+		if h.navigating {
+			h.index = max(-1, h.index-dropped)
 		}
 	}
 }
@@ -84,12 +84,13 @@ func (h *inputHistory) Up(currentText string) (string, bool) {
 	if len(h.items) == 0 {
 		return "", false
 	}
-	if h.index < 0 {
+	if !h.navigating {
+		h.navigating = true
 		h.draft = currentText
 		h.index = len(h.items) - 1
 		return h.items[h.index], true
 	}
-	if h.index == 0 {
+	if h.index <= 0 {
 		return "", false
 	}
 	h.index--
@@ -99,7 +100,7 @@ func (h *inputHistory) Up(currentText string) (string, bool) {
 // Down advances toward newer history entries, restoring the stashed draft once
 // past the newest entry. Returns false when not navigating history.
 func (h *inputHistory) Down() (string, bool) {
-	if h.index < 0 {
+	if !h.navigating {
 		return "", false
 	}
 	if h.index+1 < len(h.items) {
@@ -107,13 +108,13 @@ func (h *inputHistory) Down() (string, bool) {
 		return h.items[h.index], true
 	}
 	draft := h.draft
-	h.index = -1
-	h.draft = ""
+	h.ResetNavigation()
 	return draft, true
 }
 
 // ResetNavigation exits recall mode and discards any stashed draft.
 func (h *inputHistory) ResetNavigation() {
+	h.navigating = false
 	h.index = -1
 	h.draft = ""
 }

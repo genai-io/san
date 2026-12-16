@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
@@ -14,13 +15,22 @@ import (
 
 const maxHistoryEntries = 500
 
+func encodeHistoryPath(cwd, goos string) string {
+	path := strings.TrimRight(cwd, "/")
+	if goos == "windows" {
+		path = strings.TrimRight(path, `\/`)
+		path = strings.ReplaceAll(path, ":", "-")
+		path = strings.ReplaceAll(path, `\`, "-")
+	}
+	return strings.ReplaceAll(path, "/", "-")
+}
+
 func historyFilePath(cwd string) string {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return filepath.Join(confdir.Dir(cwd), "history")
 	}
-	encoded := strings.ReplaceAll(strings.TrimSuffix(cwd, "/"), "/", "-")
-	return filepath.Join(confdir.Dir(homeDir), "projects", encoded, "history")
+	return filepath.Join(confdir.Dir(homeDir), "projects", encodeHistoryPath(cwd, runtime.GOOS), "history")
 }
 
 func normalizeNewlines(s string) string {

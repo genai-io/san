@@ -94,10 +94,10 @@ func (c *Composer) HistoryUp() bool {
 		return false
 	}
 	c.ghostSuggestion = ""
+	c.editor.SetText(text)
 	if c.suggestions != nil {
 		c.suggestions.Clear()
 	}
-	c.editor.SetText(text)
 	return true
 }
 
@@ -107,10 +107,11 @@ func (c *Composer) HistoryDown() bool {
 	if !ok {
 		return false
 	}
+	c.ghostSuggestion = ""
+	c.editor.SetText(text)
 	if c.suggestions != nil {
 		c.suggestions.Clear()
 	}
-	c.editor.SetText(text)
 	return true
 }
 

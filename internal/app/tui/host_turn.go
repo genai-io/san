@@ -98,21 +98,26 @@ func (h *Host) submitQueued(raw string) {
 }
 
 func (h *Host) executeSubmission(text string, background bool) {
-	h.recordInputHistory(text, background)
-
 	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
+			h.recordInputHistory(text, background)
 			return
 		}
 	}
 
 	if h.provider == nil || h.currentModel == nil {
+		if !h.runUserPromptSubmitHook(text) {
+			return
+		}
+		h.recordInputHistory(text, background)
 		h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
 		h.openModelPicker()
 		return
 	}
 
-	h.dispatchTurn(text)
+	h.dispatchTurnWithCallback(text, text, func() {
+		h.recordInputHistory(text, background)
+	})
 }
 
 func (h *Host) enqueuePrompt(text string) {
@@ -126,11 +131,11 @@ func (h *Host) enqueuePrompt(text string) {
 	h.engine.RequestRender()
 }
 
-func (h *Host) dispatchTurn(text string) {
-	h.dispatchTurnWithDisplay(text, text)
+func (h *Host) dispatchTurnWithDisplay(text, display string) {
+	h.dispatchTurnWithCallback(text, display, nil)
 }
 
-func (h *Host) dispatchTurnWithDisplay(text, display string) {
+func (h *Host) dispatchTurnWithCallback(text, display string, onAdmitted func()) {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
@@ -143,6 +148,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) {
 	}
 	if !h.runUserPromptSubmitHook(content) {
 		return
+	}
+	if onAdmitted != nil {
+		onAdmitted()
 	}
 	h.cancelAutopilot()
 	h.pauseMission()

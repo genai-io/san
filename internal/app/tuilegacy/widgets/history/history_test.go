@@ -120,3 +120,26 @@ func TestAppendDoesNotOverwriteUnreadableHistory(t *testing.T) {
 		t.Fatalf("unreadable history was clobbered: got %q, want [keep-1 keep-2]", got)
 	}
 }
+
+func TestEncodeHistoryPathAcrossPlatforms(t *testing.T) {
+	tests := []struct {
+		name string
+		goos string
+		cwd  string
+		want string
+	}{
+		{"unix path", "linux", "/Users/alice/repo", "-Users-alice-repo"},
+		{"unix trailing slash", "darwin", "/Users/alice/repo/", "-Users-alice-repo"},
+		{"windows backslash", "windows", `C:\Users\alice\repo`, "C--Users-alice-repo"},
+		{"windows trailing backslash", "windows", `C:\Users\alice\repo\`, "C--Users-alice-repo"},
+		{"windows forward slash", "windows", "C:/Users/alice/repo/", "C--Users-alice-repo"},
+		{"windows drive root", "windows", `C:\`, "C-"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := encodeHistoryPath(tt.cwd, tt.goos); got != tt.want {
+				t.Errorf("encodeHistoryPath(%q, %q) = %q, want %q", tt.cwd, tt.goos, got, tt.want)
+			}
+		})
+	}
+}

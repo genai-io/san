@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	inputhistory "github.com/genai-io/san/internal/app/tuilegacy/widgets/history"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/term"
@@ -43,12 +46,14 @@ func TestHostInputHistoryPersistsAcrossRestartAndSkipsExit(t *testing.T) {
 	}
 	h1.layout.Composer.SetText("")
 
-	// Submit commands/prompts and exit requests.
+	// Submit commands/prompts and exit requests (plain and slash forms).
 	h1.Submit("/help")
 	h1.Submit("/help") // consecutive duplicate collapses
 	h1.Submit("first line\nsecond line")
 	h1.Submit("exit")
 	h1.Submit("quit")
+	h1.Submit("/exit")
+	h1.Submit("/quit")
 
 	want := []string{"from legacy", "older\nmultiline", "/help", "first line\nsecond line"}
 	if got := inputhistory.Load(cwd); !slices.Equal(got, want) {
@@ -196,5 +201,35 @@ func TestHostInputHistoryConcurrentHostsPreserveBothSubmissions(t *testing.T) {
 	want := []string{"shared-base", "/help", "/status"}
 	if got := inputhistory.Load(cwd); !slices.Equal(got, want) {
 		t.Fatalf("concurrent hosts lost entries: got %q, want %q", got, want)
+	}
+}
+
+func TestHostInputHistorySkipsHookBlockedPrompt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cwd := t.TempDir()
+
+	h := newHistoryTestHost(t, cwd, false)
+	h.hooks = hook.NewEngine(setting.NewData(), "test-session", cwd, "")
+	h.hooks.AddSessionFunctionHook(hook.UserPromptSubmit, "", hook.FunctionHook{
+		Callback: func(_ context.Context, _ hook.HookInput) (hook.HookOutput, error) {
+			allow := false
+			return hook.HookOutput{Continue: &allow, StopReason: "blocked secret"}, nil
+		},
+	})
+
+	// Blocked before model check.
+	h.Submit("sk-secret-no-model")
+	// Blocked inside dispatchTurnWithCallback when a provider/model is configured.
+	h.provider = &stubProvider{name: "fake"}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
+	h.Submit("sk-secret-with-model")
+
+	if got := h.layout.Composer.History(); len(got) != 0 {
+		t.Fatalf("hook-blocked prompt leaked into composer history: %q", got)
+	}
+	if got := inputhistory.Load(cwd); len(got) != 0 {
+		t.Fatalf("hook-blocked prompt leaked onto disk: %q", got)
 	}
 }
