@@ -695,18 +695,7 @@ func (h *Host) restoreSessionMetadata() {
 			currentMatches = curPID == savedPID && (savedAuth == "" || curAuth == "" || curAuth == savedAuth)
 		}
 		if !currentMatches && h.store != nil {
-			var resolved llm.Provider
-			if savedAuth != "" && h.store.IsConnected(savedPID, savedAuth) {
-				if p, err := llm.GetProvider(context.Background(), savedPID, savedAuth); err == nil && p != nil {
-					resolved = p
-				}
-			}
-			if resolved == nil {
-				if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID); err == nil && p != nil {
-					resolved = p
-				}
-			}
-			if resolved != nil {
+			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID); err == nil && resolved != nil {
 				h.provider = resolved
 				if h.llmConn != nil {
 					h.llmConn.SetProvider(resolved)
@@ -718,24 +707,47 @@ func (h *Host) restoreSessionMetadata() {
 	}
 	if h.provider != nil {
 		pid, auth := parseModelCacheKey(h.store, h.provider.Name())
-		if auth == "" && h.currentModel != nil && h.currentModel.Provider == pid {
-			auth = h.currentModel.AuthMethod
+		var prevPID llm.ProviderID
+		if h.currentModel != nil {
+			prevPID, _ = parseModelCacheKey(h.store, string(h.currentModel.Provider))
+			if auth == "" && prevPID == pid {
+				auth = h.currentModel.AuthMethod
+			}
 		}
-		if cfg.Model != nil && *cfg.Model != "" && providerMatched {
-			h.currentModel = &llm.CurrentModelInfo{
+		var nextModel *llm.CurrentModelInfo
+		switch {
+		case cfg.Model != nil && *cfg.Model != "" && providerMatched:
+			nextModel = &llm.CurrentModelInfo{
 				Provider:   pid,
 				AuthMethod: auth,
 				ModelID:    *cfg.Model,
 			}
-			if h.llmConn != nil {
-				h.llmConn.SetCurrentModel(h.currentModel)
+		case h.currentModel != nil && prevPID == pid:
+			nextModel = &llm.CurrentModelInfo{
+				Provider:   pid,
+				AuthMethod: auth,
+				ModelID:    h.currentModel.ModelID,
 			}
-		} else if h.currentModel != nil {
-			h.currentModel.Provider = pid
-			h.currentModel.AuthMethod = auth
-			if h.llmConn != nil {
-				h.llmConn.SetCurrentModel(h.currentModel)
+		default:
+			// Provider changed without a saved model ID: avoid pairing the new
+			// vendor with an incompatible model ID from the previous session.
+			modelID := setting.DefaultModel(string(pid), string(auth))
+			if modelID == "" && h.store != nil {
+				if cached, ok := h.store.CachedModels(pid, auth); ok && len(cached) > 0 {
+					modelID = cached[0].ID
+				}
 			}
+			if modelID != "" {
+				nextModel = &llm.CurrentModelInfo{
+					Provider:   pid,
+					AuthMethod: auth,
+					ModelID:    modelID,
+				}
+			}
+		}
+		h.currentModel = nextModel
+		if h.llmConn != nil {
+			h.llmConn.SetCurrentModel(h.currentModel)
 		}
 	} else if cfg.Model != nil && *cfg.Model != "" {
 		var pid llm.ProviderID

@@ -196,14 +196,7 @@ func (m *model) resolveSessionModel(history session.Projection) (llm.Provider, *
 			if m.features.LLM == nil {
 				return nil, nil, fmt.Errorf("cannot resume provider %q without connection settings", *saved)
 			}
-			var resolved llm.Provider
-			var err error
-			if savedAuth != "" && store != nil && store.IsConnected(savedPID, savedAuth) {
-				resolved, err = llm.GetProvider(context.Background(), savedPID, savedAuth)
-			}
-			if resolved == nil {
-				resolved, err = llm.NewProviderPool(store).Resolve(context.Background(), savedPID)
-			}
+			resolved, err := llm.NewProviderPool(store).Resolve(context.Background(), savedPID)
 			if err != nil {
 				return nil, nil, fmt.Errorf("cannot resume provider %q: %w", *saved, err)
 			}

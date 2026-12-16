@@ -399,7 +399,7 @@ func branchUsageStats(proj *session.Projection, store *llm.Store) (contextTokens
 			compressions++
 			lastCompactionIdx = i
 		case *session.InferenceFinishPayload:
-			if p == nil || p.Usage == nil || ev.Source == nil {
+			if p == nil || p.Usage == nil || p.Outcome != session.OutcomeSuccess || ev.Source == nil {
 				continue
 			}
 			st := starts[ev.Source.Seq]
@@ -407,13 +407,13 @@ func branchUsageStats(proj *session.Projection, store *llm.Store) (contextTokens
 				continue
 			}
 			providerName := ""
-			if st.Request.Provider != nil {
+			if st.Request.Provider != nil && *st.Request.Provider != "" {
 				providerName = *st.Request.Provider
 			} else if cfg.Provider != nil {
 				providerName = *cfg.Provider
 			}
 			modelID := ""
-			if st.Request.Model != nil {
+			if st.Request.Model != nil && *st.Request.Model != "" {
 				modelID = *st.Request.Model
 			} else if cfg.Model != nil {
 				modelID = *cfg.Model
@@ -430,7 +430,7 @@ func branchUsageStats(proj *session.Projection, store *llm.Store) (contextTokens
 
 	for i := len(events) - 1; i > lastCompactionIdx; i-- {
 		fin, ok := events[i].Payload.(*session.InferenceFinishPayload)
-		if !ok || fin == nil || fin.Usage == nil {
+		if !ok || fin == nil || fin.Usage == nil || fin.Outcome != session.OutcomeSuccess {
 			continue
 		}
 		if events[i].Source != nil {

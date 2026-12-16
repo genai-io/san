@@ -274,7 +274,88 @@ func TestHostResumeRestoresQuotaTokensCostCompactionsAndContext(t *testing.T) {
 	}
 	_ = sUtility.Close()
 
-	// 5. /clear (resetConversation) must clear cost, tokens, and compactions.
+	// 5. Failed/cancelled turn inference with partial usage must not overwrite
+	// contextTokens or inflate cost, and empty InferenceStart Provider/Model
+	// fields must fall back to session Config for cost estimation.
+	sPartial, err := h.sessions.Create(ctx, session.CreateOptions{ID: "sess-partial", InitialCWD: cwd})
+	if err != nil {
+		t.Fatalf("Create partial session: %v", err)
+	}
+	partU1 := ai.Message{ID: "part-u1", Role: ai.RoleUser, Content: ai.TextContent("ok turn")}
+	recordTurn(sPartial, "", "", "turn-part-1", ai.Usage{Input: 2_000, Output: 500}, &partU1, false)
+	failSnap := sPartial.Snapshot()
+	failInf, err := sPartial.StartInference(ctx, session.InferenceOptions{
+		Purpose:  session.PurposeTurn,
+		TurnID:   "turn-part-2",
+		Provider: paidProvName,
+		Model:    ai.Model{ID: paidModel},
+		Request:  &ai.Request{Messages: failSnap.Messages()},
+	})
+	if err != nil {
+		t.Fatalf("StartInference(failed): %v", err)
+	}
+	if err := failInf.Finish(ctx, &ai.Response{Usage: ai.Usage{Input: 99_000, Output: 100}}, errors.New("stream reset")); err != nil {
+		t.Fatalf("Finish(failed): %v", err)
+	}
+	if err := sPartial.Append(ctx, session.Event{Payload: session.SessionUpdatePayload{
+		Config: &session.ConfigPatch{
+			Provider: session.SetField(paidProvName),
+			Model:    session.SetField(paidModel),
+		},
+	}}); err != nil {
+		t.Fatalf("Append partial config: %v", err)
+	}
+	if err := sPartial.Close(); err != nil {
+		t.Fatalf("Close partial session: %v", err)
+	}
+	if err := h.resumeSessionByID(ctx, "sess-partial"); err != nil {
+		t.Fatalf("resumeSessionByID(sess-partial): %v", err)
+	}
+	if h.contextTokens != 2_500 {
+		t.Fatalf("failed inference polluted contextTokens = %d, want 2500", h.contextTokens)
+	}
+	if amounts := h.cost.Amounts(); len(amounts) != 1 || amounts[0].Amount != 2.5 {
+		t.Fatalf("partial/fallback cost = %+v, want [$2.50 USD]", amounts)
+	}
+
+	// 6. Resuming a provider-only session (no saved Model) onto a different vendor
+	// must not pair the new provider with the previous session's ModelID or mutate
+	// the previously published CurrentModelInfo pointer in place.
+	prevModel := &llm.CurrentModelInfo{
+		Provider:   llm.Copilot,
+		AuthMethod: llm.AuthSubscription,
+		ModelID:    copilotModel,
+	}
+	h.provider = &stubProvider{name: copilotProvName}
+	h.currentModel = prevModel
+	if h.llmConn != nil {
+		h.llmConn.SetCurrentModel(prevModel)
+	}
+	sProvOnly, err := h.sessions.Create(ctx, session.CreateOptions{ID: "sess-prov-only", InitialCWD: cwd})
+	if err != nil {
+		t.Fatalf("Create prov-only session: %v", err)
+	}
+	if err := sProvOnly.Append(ctx, session.Event{Payload: session.SessionUpdatePayload{
+		Config: &session.ConfigPatch{
+			Provider: session.SetField(paidProvName),
+		},
+	}}); err != nil {
+		t.Fatalf("Append prov-only config: %v", err)
+	}
+	if err := sProvOnly.Close(); err != nil {
+		t.Fatalf("Close prov-only session: %v", err)
+	}
+	if err := h.resumeSessionByID(ctx, "sess-prov-only"); err != nil {
+		t.Fatalf("resumeSessionByID(sess-prov-only): %v", err)
+	}
+	if h.currentModel == nil || h.currentModel.Provider != paidProv || h.currentModel.ModelID != paidModel {
+		t.Fatalf("provider-only resume model = %+v, want %s/%s", h.currentModel, paidProv, paidModel)
+	}
+	if prevModel.Provider != llm.Copilot || prevModel.ModelID != copilotModel {
+		t.Fatalf("previous CurrentModelInfo was mutated in place: %+v", prevModel)
+	}
+
+	// 7. /clear (resetConversation) must clear cost, tokens, and compactions.
 	h.resetConversation()
 	if h.contextTokens != 0 || !h.cost.IsZero() || h.compressions != 0 {
 		t.Fatalf("resetConversation left stale stats: tokens=%d cost=%+v compressions=%d", h.contextTokens, h.cost, h.compressions)
