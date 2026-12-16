@@ -9,6 +9,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -119,6 +120,8 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 	h.teardownAutoSkill()
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
+	h.contextTokens = 0
+	h.cost = llm.CostTotal{}
 	h.compressions = 0
 	h.session = sess
 	if h.tracker != nil {
@@ -161,7 +164,6 @@ func (h *Host) resetConversation() {
 	h.teardownAutoSkill()
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
-	h.compressions = 0
 	h.releaseGroupOnSwitch()
 	h.pendingQueue = nil
 	h.queuedImages = nil
@@ -184,6 +186,7 @@ func (h *Host) resetConversation() {
 		h.fileCache.Clear()
 	}
 	h.contextTokens = 0
+	h.cost = llm.CostTotal{}
 	h.compressions = 0
 	h.activeAssistant = nil
 	h.lastFailedAssistant = nil
@@ -226,11 +229,14 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.nextAgentColor = 0
 	clear(h.taskCompletionsShown)
 	if h.session == nil || h.sessions == nil {
+		h.contextTokens = 0
+		h.cost = llm.CostTotal{}
+		h.compressions = 0
 		return
 	}
 	snap := h.session.Snapshot()
 	rows := h.sessions.ChatRows(snap)
-	h.contextTokens = lastBranchContextTokens(&snap)
+	h.contextTokens, h.cost, h.compressions = branchUsageStats(&snap, h.store)
 	if len(rows) == 0 && h.layout.Welcome != nil {
 		h.layout.Document.Add(h.layout.Welcome)
 	}
@@ -368,27 +374,77 @@ func (h *Host) rebuildTranscriptFromSession() {
 }
 
 func lastBranchContextTokens(proj *session.Projection) int {
+	tokens, _, _ := branchUsageStats(proj, nil)
+	return tokens
+}
+
+// branchUsageStats derives the active branch's latest turn context occupancy,
+// cumulative estimated turn cost, and compaction count from persisted events.
+func branchUsageStats(proj *session.Projection, store *llm.Store) (contextTokens int, cost llm.CostTotal, compressions int) {
 	if proj == nil {
-		return 0
+		return 0, llm.CostTotal{}, 0
 	}
 	events := proj.BranchEvents()
-	turnStarts := make(map[uint64]bool)
-	for _, ev := range events {
-		if st, ok := ev.Payload.(*session.InferenceStartPayload); ok && st != nil && st.Purpose == session.PurposeTurn {
-			turnStarts[ev.Seq] = true
+	starts := make(map[uint64]*session.InferenceStartPayload)
+	cfg := proj.Config()
+	lastCompactionIdx := -1
+
+	for i, ev := range events {
+		switch p := ev.Payload.(type) {
+		case *session.InferenceStartPayload:
+			if p != nil {
+				starts[ev.Seq] = p
+			}
+		case *session.ContextCompactPayload:
+			compressions++
+			lastCompactionIdx = i
+		case *session.InferenceFinishPayload:
+			if p == nil || p.Usage == nil || p.Outcome != session.OutcomeSuccess || ev.Source == nil {
+				continue
+			}
+			st := starts[ev.Source.Seq]
+			if st == nil || st.Purpose != session.PurposeTurn {
+				continue
+			}
+			providerName := ""
+			if st.Request.Provider != nil && *st.Request.Provider != "" {
+				providerName = *st.Request.Provider
+			} else if cfg.Provider != nil {
+				providerName = *cfg.Provider
+			}
+			modelID := ""
+			if st.Request.Model != nil && *st.Request.Model != "" {
+				modelID = *st.Request.Model
+			} else if cfg.Model != nil {
+				modelID = *cfg.Model
+			}
+			if providerName == "" || modelID == "" {
+				continue
+			}
+			pid, auth := parseModelCacheKey(store, providerName)
+			if c, ok := llm.EstimateCost(pid, auth, modelID, *p.Usage); ok {
+				cost = cost.Add(c)
+			}
 		}
 	}
-	for i := len(events) - 1; i >= 0; i-- {
+
+	for i := len(events) - 1; i > lastCompactionIdx; i-- {
 		fin, ok := events[i].Payload.(*session.InferenceFinishPayload)
-		if !ok || fin == nil || fin.Usage == nil {
+		if !ok || fin == nil || fin.Usage == nil || fin.Outcome != session.OutcomeSuccess {
 			continue
 		}
-		if events[i].Source != nil && len(turnStarts) > 0 && !turnStarts[events[i].Source.Seq] {
+		if events[i].Source != nil {
+			st := starts[events[i].Source.Seq]
+			if st == nil || st.Purpose != session.PurposeTurn {
+				continue
+			}
+		} else if len(starts) > 0 {
 			continue
 		}
 		if total := fin.Usage.Total(); total > 0 {
-			return total
+			contextTokens = total
+			break
 		}
 	}
-	return 0
+	return contextTokens, cost, compressions
 }

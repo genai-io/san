@@ -240,7 +240,7 @@ func storeIdentity(store *Store, p Provider) (ProviderID, AuthMethod) {
 	var provider ProviderID
 	var auth AuthMethod
 	if p != nil {
-		provider, auth = parseProviderKey(p.Name())
+		provider, auth = ParseProviderKey(p.Name())
 	}
 	if auth == "" {
 		auth = store.ConnectionAuthMethod(provider)

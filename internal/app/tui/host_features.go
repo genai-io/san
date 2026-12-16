@@ -207,6 +207,9 @@ func (h *Host) handleCompactCommand(args string) {
 						h.runtime.SetMessages([]core.Message{summary})
 					}
 					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, nil)
+					h.contextTokens = 0
+					h.compressions++
+					h.refreshStatus()
 					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
 					return
 				}

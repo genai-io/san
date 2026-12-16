@@ -824,7 +824,7 @@ func (h *Host) sessionMaxOutput() int {
 	if h.store == nil || h.currentModel == nil {
 		return 0
 	}
-	_, maxOut := h.store.CachedModelLimitsForProvider(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
+	maxOut := h.store.EffectiveMaxOutput(h.currentModel.Provider, h.store.ResolveAuthMethod(h.currentModel), h.currentModel.ModelID)
 	return llm.OutputCap(maxOut)
 }
 
@@ -848,9 +848,11 @@ func (h *Host) contextUsage() oldchat.ContextUsage {
 	var sys core.System
 	var tools *core.Tools
 	var messages []core.Message
-	if h.runtime != nil {
+	if h.runtime != nil && h.runtime.Active() {
 		sys, tools = h.runtime.System(), h.runtime.Tools()
 		messages = h.runtime.Messages()
+	} else {
+		messages = h.activeMessages()
 	}
 	if sys == nil || tools == nil {
 		params := h.promptParams()

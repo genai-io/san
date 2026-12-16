@@ -47,11 +47,11 @@ func providerKey(provider ProviderID, authMethod AuthMethod) string {
 	return string(provider) + ":" + string(authMethod)
 }
 
-// parseProviderKey splits the identity back apart, for the one direction that
-// needs it: a Provider reports its own Name() in this form, while the store
-// keys connections by the bare slug. Converting the whole string to a
-// ProviderID instead misses every lookup silently.
-func parseProviderKey(name string) (ProviderID, AuthMethod) {
+// ParseProviderKey splits a composite provider identity ("vendor:auth_method")
+// into its bare ProviderID and AuthMethod. A Provider reports its own Name() in
+// this form, while the store keys connections by the bare slug; converting the
+// whole string to a ProviderID misses lookups silently.
+func ParseProviderKey(name string) (ProviderID, AuthMethod) {
 	provider, authMethod, _ := strings.Cut(name, ":")
 	return ProviderID(provider), AuthMethod(authMethod)
 }

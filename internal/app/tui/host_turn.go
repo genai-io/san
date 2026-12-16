@@ -635,6 +635,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case core.Compacted:
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, nil)
+		h.contextTokens = 0
 		h.compressions++
 		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
