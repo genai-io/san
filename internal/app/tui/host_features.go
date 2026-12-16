@@ -12,8 +12,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
@@ -117,9 +115,9 @@ func (h *Host) handleContextLimit(args string) {
 	h.refreshStatus()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("%s: window %s · max output %s · safe prompt budget %s",
 		h.currentModel.ModelID,
-		widgets.FormatTokenCount(window),
-		widgets.FormatTokenCount(output),
-		widgets.FormatTokenCount(llm.ContextBudget(window, output)),
+		chat.FormatTokenCount(window),
+		chat.FormatTokenCount(output),
+		chat.FormatTokenCount(llm.ContextBudget(window, output)),
 	))
 }
 
@@ -127,7 +125,7 @@ func (h *Host) handleContextLimit(args string) {
 
 func (h *Host) handleCompactCommand(args string) {
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		return
 	}
 	if h.streaming {
@@ -233,7 +231,7 @@ func (h *Host) handleBtwCommand(args string) {
 	}
 	client := h.buildLLMClient()
 	if client == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		return
 	}
 	sysPrompt, schemas := h.asidePrefix()
@@ -382,7 +380,7 @@ func (h *Host) handleThinkCommand(args string) {
 // ── /init & /trust ──────────────────────────────────────────────────────────
 
 func (h *Host) handleInitCommand(args string) {
-	res, err := input.HandleInitCommand(h.cwd, args)
+	res, err := handleInitCommand(h.cwd, args)
 	if err != nil {
 		h.addNotice(chat.NoticeError, err.Error())
 		return

@@ -17,7 +17,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
@@ -230,7 +229,11 @@ func Run(opts Options) (runErr error) {
 	}
 	if hint := formatExitHint(host.session, host.cwd); hint != "" {
 		fmt.Println()
-		fmt.Println(widgets.DimStyle().Render(hint))
+		th := chat.DarkTheme()
+		if host.engine != nil && host.engine.Theme() != nil {
+			th = host.engine.Theme()
+		}
+		fmt.Println(th.Fg(th.Dim, hint))
 		fmt.Println()
 	}
 	return err
@@ -247,7 +250,7 @@ func initServices(cwd string) error {
 	command.Initialize(command.Options{
 		CWD:                cwd,
 		PluginCommandPaths: source.CommandPaths,
-		DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+		DynamicProviders:   []func() []command.Info{skillCommandInfos},
 	})
 	_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
@@ -293,7 +296,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			command.Initialize(command.Options{
 				CWD:                cwd,
 				PluginCommandPaths: source.CommandPaths,
-				DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+				DynamicProviders:   []func() []command.Info{skillCommandInfos},
 			})
 			_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 			_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
@@ -851,7 +854,7 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
-	window, budget := widgets.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
 		threshold = h.settings.Compaction().Threshold(window, budget)
@@ -1066,7 +1069,7 @@ func (h *Host) startSpinnerLoop() {
 		// Refresh sub-second wait timers at 4x the calm 360ms breathing
 		// cadence (90ms) while keeping LiveStar/LiveDot frames on LiveDotFPS.
 		const clockDivisor = 4
-		ticker := time.NewTicker(widgets.LiveDotFPS / clockDivisor)
+		ticker := time.NewTicker(chat.LiveDotFPS / clockDivisor)
 		defer ticker.Stop()
 		subTick := 0
 		for {

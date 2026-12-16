@@ -6,7 +6,6 @@ import (
 	"time"
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -14,7 +13,7 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// WaitIndicator renders San's iconic calm breathing star (widgets.LiveStar)
+// WaitIndicator renders San's iconic calm breathing star (LiveStar)
 // with the foreground status label ("On it", "Thinking", "Compacting…")
 // and live elapsed time right above the composer's top separator, sharing the
 // row with optional right-aligned collapsed task history hints (e.g. "1 failed · /tasks").
@@ -84,7 +83,7 @@ func (w *WaitIndicator) InlineStatus(th *theme.Theme, maxWidth int) string {
 	if formatted != "" {
 		label += " · " + formatted
 	}
-	return ansi.Truncate(widgets.LiveStar(w.frame)+" "+th.Fg(th.Muted, label), maxWidth, "…")
+	return ansi.Truncate(LiveStar(th, w.frame)+" "+th.Fg(th.Muted, label), maxWidth, "…")
 }
 
 // SetHistoryHint sets the right-aligned collapsed task history summary shown
@@ -286,7 +285,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			if formatted != "" {
 				label += " · " + formatted
 			}
-			row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
+			row := LiveStar(th, w.frame) + " " + th.Fg(th.Muted, label)
 			left = ansi.Truncate(row, avail, "…")
 		}
 		if !showHistory && !showUpdate {

@@ -7,7 +7,6 @@ import (
 	"unicode"
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -174,7 +173,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	if leftMargin > 0 {
 		var rawDot string
 		if t.status == ToolRunning {
-			rawDot = widgets.LiveDot(t.frame) + " "
+			rawDot = LiveDot(th, t.frame) + " "
 		} else {
 			rawDot = th.Fg(dotClr, "● ")
 		}

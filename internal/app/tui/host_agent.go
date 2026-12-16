@@ -16,7 +16,6 @@ import (
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/group"
@@ -829,7 +828,7 @@ func (h *Host) sessionMaxOutput() int {
 }
 
 func (h *Host) contextUsage() oldchat.ContextUsage {
-	window, budget := widgets.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	var threshold int
 	if h.settings != nil {
 		threshold = h.settings.Compaction().Threshold(window, budget)

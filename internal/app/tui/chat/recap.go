@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -55,10 +54,10 @@ func (r *Recap) Render(ctx tui.RenderContext, width int) []string {
 		syncWidgetsTheme(th)
 		innerW := max(1, cols-1)
 		if r.pending {
-			line := widgets.LiveRecap(r.frame) + " " + th.Fg(th.Dim, "Recapping…")
+			line := LiveRecap(th, r.frame) + " " + th.Fg(th.Dim, "Recapping…")
 			return []string{ansi.Truncate(line, innerW, ""), ""}
 		}
-		mark := th.Fg(th.Accent, widgets.RecapMark)
+		mark := th.Fg(th.Accent, RecapMark)
 		rendered := strings.TrimRight(oldchat.RenderRecap(mark, r.facts, r.body, innerW), "\n")
 		if rendered == "" {
 			return []string{}

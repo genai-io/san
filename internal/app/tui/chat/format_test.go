@@ -1,0 +1,142 @@
+package chat
+
+import (
+	"testing"
+
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/tui-go/ansi"
+)
+
+func TestGetModelLimitsPrefersCurrentProvider(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	if err := store.CacheModels(llm.OpenAI, llm.AuthAPIKey, []llm.ModelInfo{
+		{ID: "gpt-5.5", ContextWindow: 400000, MaxOutput: 16384},
+	}); err != nil {
+		t.Fatalf("CacheModels(api_key): %v", err)
+	}
+	if err := store.CacheModels(llm.OpenAI, llm.AuthSubscription, []llm.ModelInfo{
+		{ID: "gpt-5.5", ContextWindow: 272000, MaxOutput: 16384},
+	}); err != nil {
+		t.Fatalf("CacheModels(subscription): %v", err)
+	}
+
+	current := &llm.CurrentModelInfo{
+		ModelID:    "gpt-5.5",
+		Provider:   llm.OpenAI,
+		AuthMethod: llm.AuthSubscription,
+	}
+
+	for range 30 {
+		if got := GetContextWindow(store, current); got != 272000 {
+			t.Fatalf("input limit = %d, want 272000", got)
+		}
+	}
+}
+
+func TestGetModelLimitsUsesConnectedAuthWhenCurrentAuthMissing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	if err := store.Connect(llm.OpenAI, llm.AuthSubscription); err != nil {
+		t.Fatalf("Connect(subscription): %v", err)
+	}
+	if err := store.CacheModels(llm.OpenAI, llm.AuthAPIKey, []llm.ModelInfo{
+		{ID: "gpt-5.5", ContextWindow: 400000, MaxOutput: 16384},
+	}); err != nil {
+		t.Fatalf("CacheModels(api_key): %v", err)
+	}
+	if err := store.CacheModels(llm.OpenAI, llm.AuthSubscription, []llm.ModelInfo{
+		{ID: "gpt-5.5", ContextWindow: 272000, MaxOutput: 16384},
+	}); err != nil {
+		t.Fatalf("CacheModels(subscription): %v", err)
+	}
+
+	current := &llm.CurrentModelInfo{
+		ModelID:  "gpt-5.5",
+		Provider: llm.OpenAI,
+	}
+
+	for range 30 {
+		if got := GetContextWindow(store, current); got != 272000 {
+			t.Fatalf("input limit = %d, want 272000", got)
+		}
+	}
+}
+
+func TestGetContextWindowUnknownIsZero(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	got := GetContextWindow(store, &llm.CurrentModelInfo{
+		ModelID: "unknown-model", Provider: llm.OpenAI, AuthMethod: llm.AuthAPIKey,
+	})
+	if got != 0 {
+		t.Fatalf("GetContextWindow() = %d, want 0", got)
+	}
+	if got := GetContextWindow(nil, nil); got != 0 {
+		t.Fatalf("GetContextWindow(nil, nil) = %d, want 0", got)
+	}
+}
+
+func TestContextLimitOverrideWinsAndClears(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if err := store.CacheModels(llm.OpenAI, llm.AuthAPIKey, []llm.ModelInfo{
+		{ID: "m", ContextWindow: 200000, MaxOutput: 8000},
+	}); err != nil {
+		t.Fatalf("CacheModels: %v", err)
+	}
+	current := &llm.CurrentModelInfo{ModelID: "m", Provider: llm.OpenAI, AuthMethod: llm.AuthAPIKey}
+
+	if err := store.SetContextLimit("m", 1_000_000, 64_000); err != nil {
+		t.Fatalf("SetContextLimit: %v", err)
+	}
+	if got := GetContextWindow(store, current); got != 1_000_000 {
+		t.Fatalf("GetContextWindow() = %d, want 1000000", got)
+	}
+	if window, budget := GetContextLimits(store, current, 0); window != 1_000_000 || budget != llm.ContextBudget(1_000_000, 64_000) {
+		t.Fatalf("GetContextLimits() = %d, %d", window, budget)
+	}
+
+	if err := store.ClearContextLimit("m"); err != nil {
+		t.Fatalf("ClearContextLimit: %v", err)
+	}
+	if got := GetContextWindow(store, current); got != 200000 {
+		t.Fatalf("GetContextWindow() after clear = %d, want 200000", got)
+	}
+}
+
+func TestFormatHelpers(t *testing.T) {
+	if got := FormatTokenCount(500); got != "500" {
+		t.Fatalf("FormatTokenCount(500) = %q", got)
+	}
+	if got := FormatTokenCount(12500); got != "12.5k" {
+		t.Fatalf("FormatTokenCount(12500) = %q", got)
+	}
+	if got := FormatTokenCount(2_500_000); got != "2.5M" {
+		t.Fatalf("FormatTokenCount(2.5M) = %q", got)
+	}
+	if got := ShortenPathForProject("/repo/cmd/main.go", "/repo"); got != "cmd/main.go" {
+		t.Fatalf("ShortenPathForProject = %q", got)
+	}
+	if got := TruncateText("abcdef", 4); got != "abc…" {
+		t.Fatalf("TruncateText = %q", got)
+	}
+	if got := TruncateKeepEnd("路径/很长/说明.md", 8); ansi.Width(got) > 8 || got == "" {
+		t.Fatalf("TruncateKeepEnd CJK = %q (width %d)", got, ansi.Width(got))
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/image"
 	"github.com/genai-io/san/internal/llm"
@@ -120,7 +119,7 @@ func (h *Host) extractInlinePendingImages(content string) (string, []core.Attach
 // resolveUserImages parses @path / bare image paths and inline clipboard tokens
 // into model content, display content, and ordered attachments.
 func (h *Host) resolveUserImages(raw string) (content, display string, attachments []core.Attachment, ok bool) {
-	cleaned, fileImages, err := input.ProcessImageRefs(h.cwd, raw)
+	cleaned, fileImages, err := processImageRefs(h.cwd, raw)
 	if err != nil {
 		h.addNotice(chat.NoticeError, "Image error: "+err.Error())
 		return "", "", nil, false
@@ -129,7 +128,7 @@ func (h *Host) resolveUserImages(raw string) (content, display string, attachmen
 	if len(fileImages) == 0 && len(inlineImages) == 0 {
 		return raw, raw, nil, true
 	}
-	display, attachments = input.ImageDisplay(h.cwd, raw, inlineImages, fileImages)
+	display, attachments = imageDisplay(h.cwd, raw, inlineImages, fileImages)
 	content = h.describeImages(cleaned, attachments)
 	return content, display, attachments, true
 }

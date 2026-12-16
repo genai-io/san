@@ -10,8 +10,6 @@ import (
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
-	inputhistory "github.com/genai-io/san/internal/app/tuilegacy/widgets/history"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/persona"
@@ -30,7 +28,7 @@ func (h *Host) loadInputHistory(cwd string) {
 	if h.layout == nil || h.layout.Composer == nil {
 		return
 	}
-	h.layout.Composer.SetHistory(inputhistory.Load(cwd))
+	h.layout.Composer.SetHistory(loadInputHistory(cwd))
 }
 
 func (h *Host) recordInputHistory(text string, background bool) {
@@ -46,7 +44,7 @@ func (h *Host) recordInputHistory(text string, background bool) {
 		}
 	}
 	if !h.runOpts.NoSession {
-		inputhistory.Append(h.cwd, text)
+		appendInputHistory(h.cwd, text)
 	}
 }
 
@@ -71,7 +69,7 @@ func (h *Host) Submit(raw string) {
 	// (/btw, /recap, /group) and /flow stop execute immediately; all other slash
 	// commands and prompts queue until the turn finishes (matching tuilegacy).
 	if h.streaming || h.flowMainCapturing() {
-		if input.IsSideCommand(text) || input.IsFlowStopCommand(text) {
+		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
 			return
@@ -98,7 +96,7 @@ func (h *Host) submitQueued(raw string) {
 }
 
 func (h *Host) executeSubmission(text string, background bool) {
-	if strings.HasPrefix(text, "/") && input.LeadingImagePath(h.cwd, text) == "" {
+	if strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			h.recordInputHistory(text, background)
 			return

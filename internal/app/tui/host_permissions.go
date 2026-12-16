@@ -10,7 +10,6 @@ import (
 	"github.com/genai-io/san/internal/app/ask"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -134,7 +133,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 					if path, err := h.settings.AddLocalAllowRules(h.cwd, view.AllowRules); err != nil {
 						h.addNotice(chat.NoticeWarning, "Approved once; could not save project allow rule: "+err.Error())
 					} else {
-						h.addNotice(chat.NoticeSuccess, "Always allowed "+strings.Join(view.AllowRules, ", ")+" in "+widgets.ShortenPathForProject(path, h.cwd))
+						h.addNotice(chat.NoticeSuccess, "Always allowed "+strings.Join(view.AllowRules, ", ")+" in "+chat.ShortenPathForProject(path, h.cwd))
 					}
 				}
 			default:

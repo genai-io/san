@@ -15,7 +15,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/autopilot"
 	"github.com/genai-io/san/internal/autopilot/judge"
@@ -570,7 +569,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	if !ready || h.compacting {
 		h.pauseMission()
 		if err != nil {
-			h.addNotice(chat.NoticeWarning, autopilotHandbackNotice(widgets.TruncateText(err.Error(), 120)))
+			h.addNotice(chat.NoticeWarning, autopilotHandbackNotice(chat.TruncateText(err.Error(), 120)))
 		}
 		h.autopilotStandDown(trigger)
 		return
@@ -602,7 +601,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	h.pauseMission()
 	detail := ""
 	if err != nil {
-		detail = widgets.TruncateText(err.Error(), 120)
+		detail = chat.TruncateText(err.Error(), 120)
 	}
 	h.addNotice(chat.NoticeInfo, autopilotHandbackNotice(detail))
 	h.autopilotStandDown(trigger)

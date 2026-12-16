@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/app/tuilegacy/chat"
+	"github.com/genai-io/san/internal/app/ask"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/tool"
@@ -21,20 +21,13 @@ func workerQuestionProvider() *testutil.FakeProvider {
 	}}
 }
 
-func pollWorkerInteraction(t *testing.T, bridge *chat.AgentToUI) *chat.UserPromptRequest {
+func pollWorkerInteraction(t *testing.T, bridge *testInteractionBridge) *ask.Request {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if msg, ok := bridge.Check()().(chat.UserPromptRequestMsg); ok {
-			return msg.Request
-		}
-	}
-	t.Fatal("worker interaction did not reach transport")
-	return nil
+	return bridge.waitRequest(t, 3*time.Second)
 }
 
 func TestBackgroundQuestionCancellationIsIndependent(t *testing.T) {
-	bridge := chat.NewAgentToUI(4)
+	bridge := newTestInteractionBridge(4)
 	defer bridge.Close()
 	providers := []*testutil.FakeProvider{workerQuestionProvider(), workerQuestionProvider()}
 	first := newIntegrationExecutor(t, providers[0], t.TempDir(), "fake-model", nil)
@@ -53,7 +46,7 @@ func TestBackgroundQuestionCancellationIsIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Stop()
-	requests := map[string]*chat.UserPromptRequest{}
+	requests := map[string]*ask.Request{}
 	for range 2 {
 		req := pollWorkerInteraction(t, bridge)
 		if req.Question == nil || req.Source.AgentID == "" || req.Source.ToolCallID != "question-call" || req.Source.PermissionMode != string(subagent.PermissionBypass) {
@@ -98,7 +91,7 @@ func TestHeadlessAndClosedUIQuestionsFailPromptly(t *testing.T) {
 			provider := workerQuestionProvider()
 			executor := newIntegrationExecutor(t, provider, t.TempDir(), "fake-model", nil)
 			if closed {
-				bridge := chat.NewAgentToUI(1)
+				bridge := newTestInteractionBridge(1)
 				bridge.Close()
 				executor.SetInteractions(bridge)
 			}

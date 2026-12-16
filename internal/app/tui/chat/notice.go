@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -144,7 +143,7 @@ func NewMemoryRecallNotice(titles []string, compact bool) *RichNotice {
 				if len(cp) > 1 {
 					label = fmt.Sprintf("recalled %d notes", len(cp))
 				}
-				line := widgets.MemoryMark + " Memory · " + label
+				line := MemoryMark + " Memory · " + label
 				joined := strings.Join(cp, ", ")
 				if joined != "" && ansi.Width(line+" — "+joined) <= innerW {
 					line += " — " + joined
@@ -153,7 +152,7 @@ func NewMemoryRecallNotice(titles []string, compact bool) *RichNotice {
 			}
 			rows := make([]string, 0, len(cp)+1)
 			for _, title := range cp {
-				line := widgets.MemoryMark + " Memory · recalled " + title
+				line := MemoryMark + " Memory · recalled " + title
 				rows = append(rows, th.Fg(th.Muted, ansi.Truncate(line, innerW, "…")))
 			}
 			return append(rows, "")
@@ -196,8 +195,8 @@ func NewMemoryUpdateNotice(text string) *RichNotice {
 				if trimmed == "" {
 					continue
 				}
-				if i == 0 && !strings.HasPrefix(trimmed, widgets.MemoryMark) {
-					trimmed = widgets.MemoryMark + " Memory · " + trimmed
+				if i == 0 && !strings.HasPrefix(trimmed, MemoryMark) {
+					trimmed = MemoryMark + " Memory · " + trimmed
 				}
 				wrapped := WrapStyled(trimmed, innerW, func(w string) string {
 					return th.Fg(th.Muted, w)

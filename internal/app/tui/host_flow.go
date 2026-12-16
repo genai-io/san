@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
@@ -594,7 +593,7 @@ func (h *Host) runFlowCommand(args []string) {
 		return
 	}
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		h.openModelPicker()
 		return
 	}
@@ -696,7 +695,7 @@ func (h *Host) inspectFlowCommand(args []string) {
 	id := args[0]
 	if len(args) == 2 && args[1] == "--resume" {
 		if h.provider == nil || h.currentModel == nil {
-			h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+			h.addNotice(chat.NoticeWarning, noProviderMsg)
 			return
 		}
 		h.reconfigureAgentTool()
@@ -733,7 +732,7 @@ func (h *Host) inspectFlowCommand(args []string) {
 
 func (h *Host) generateFlowDraft(goal string) {
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		h.openModelPicker()
 		return
 	}
