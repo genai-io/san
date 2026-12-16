@@ -175,24 +175,50 @@ func (m *model) resolveSessionModel(history session.Projection) (llm.Provider, *
 	if m.env.CurrentModel != nil {
 		*info = *m.env.CurrentModel
 	}
+	var store *llm.Store
+	if m.features.LLM != nil {
+		store = m.features.LLM.Store()
+	}
 	if saved := config.Provider; saved != nil && *saved != "" {
-		if provider == nil || provider.Name() != *saved {
+		savedPID, savedAuth := llm.ParseProviderKey(*saved)
+		if savedAuth == "" && store != nil {
+			savedAuth = store.ConnectionAuthMethod(savedPID)
+		}
+		curMatches := false
+		if provider != nil {
+			curPID, curAuth := llm.ParseProviderKey(provider.Name())
+			if curAuth == "" && store != nil {
+				curAuth = store.ConnectionAuthMethod(curPID)
+			}
+			curMatches = curPID == savedPID && (savedAuth == "" || curAuth == "" || curAuth == savedAuth)
+		}
+		if !curMatches {
 			if m.features.LLM == nil {
 				return nil, nil, fmt.Errorf("cannot resume provider %q without connection settings", *saved)
 			}
-			resolved, err := llm.NewProviderPool(m.features.LLM.Store()).Resolve(context.Background(), llm.ProviderID(*saved))
+			var resolved llm.Provider
+			var err error
+			if savedAuth != "" && store != nil && store.IsConnected(savedPID, savedAuth) {
+				resolved, err = llm.GetProvider(context.Background(), savedPID, savedAuth)
+			}
+			if resolved == nil {
+				resolved, err = llm.NewProviderPool(store).Resolve(context.Background(), savedPID)
+			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("cannot resume provider %q: %w", *saved, err)
 			}
 			provider = resolved
-			info.Provider = llm.ProviderID(*saved)
-			if connection, ok := m.features.LLM.Store().Connection(info.Provider); ok {
-				info.AuthMethod = connection.AuthMethod
-			}
 		}
 	}
 	if provider != nil {
-		info.Provider = llm.ProviderID(provider.Name())
+		pid, auth := llm.ParseProviderKey(provider.Name())
+		if auth == "" && store != nil {
+			auth = store.ConnectionAuthMethod(pid)
+		}
+		if auth != "" || info.Provider != pid {
+			info.AuthMethod = auth
+		}
+		info.Provider = pid
 	}
 	if saved := config.Model; saved != nil {
 		info.ModelID = *saved

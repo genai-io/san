@@ -19,9 +19,7 @@ import (
 // into its bare ProviderID and AuthMethod. When auth_method is absent, it
 // falls back to the store's active connection auth method for that provider.
 func parseModelCacheKey(store *llm.Store, key string) (llm.ProviderID, llm.AuthMethod) {
-	providerName, authPart, _ := strings.Cut(key, ":")
-	pid := llm.ProviderID(providerName)
-	auth := llm.AuthMethod(authPart)
+	pid, auth := llm.ParseProviderKey(key)
 	if auth == "" && store != nil {
 		auth = store.ConnectionAuthMethod(pid)
 	}

@@ -594,3 +594,36 @@ func TestSessionChangeClearsPreviousGoalAndPendingInput(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeNormalizesCompositeProviderIdentity(t *testing.T) {
+	m, store := resumedModel(t, nil)
+	m.features.Skill = skill.NewRegistry()
+	composite := string(llm.Copilot) + ":" + string(llm.AuthSubscription)
+	m.env.LLMProvider = &switchProviderStub{name: composite}
+	m.env.CurrentModel = &llm.CurrentModelInfo{
+		Provider:   llm.Copilot,
+		AuthMethod: llm.AuthSubscription,
+		ModelID:    "gpt-4.1",
+	}
+	sess, err := store.Create(context.Background(), session.CreateOptions{ID: "copilot-session", InitialCWD: m.env.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Append(context.Background(), session.Event{Payload: session.SessionUpdatePayload{
+		Config: &session.ConfigPatch{
+			Provider: session.SetField(composite),
+			Model:    session.SetField("gpt-5.4"),
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.loadSessionByID("copilot-session"); err != nil {
+		t.Fatalf("loadSessionByID: %v", err)
+	}
+	if m.env.CurrentModel == nil || m.env.CurrentModel.Provider != llm.Copilot || m.env.CurrentModel.AuthMethod != llm.AuthSubscription || m.env.CurrentModel.ModelID != "gpt-5.4" {
+		t.Fatalf("resumed CurrentModel = %+v, want copilot/subscription/gpt-5.4", m.env.CurrentModel)
+	}
+}

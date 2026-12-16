@@ -686,32 +686,68 @@ func (h *Host) restoreSessionMetadata() {
 
 	// Restore saved provider & model so resumed sessions continue on the
 	// provider/model recorded in the session log (matching tuilegacy).
+	providerMatched := true
 	if cfg.Provider != nil && *cfg.Provider != "" {
-		savedProv := llm.ProviderID(*cfg.Provider)
-		if (h.provider == nil || h.provider.Name() != string(savedProv)) && h.store != nil {
-			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedProv); err == nil && resolved != nil {
+		savedPID, savedAuth := parseModelCacheKey(h.store, *cfg.Provider)
+		currentMatches := false
+		if h.provider != nil {
+			curPID, curAuth := parseModelCacheKey(h.store, h.provider.Name())
+			currentMatches = curPID == savedPID && (savedAuth == "" || curAuth == "" || curAuth == savedAuth)
+		}
+		if !currentMatches && h.store != nil {
+			var resolved llm.Provider
+			if savedAuth != "" && h.store.IsConnected(savedPID, savedAuth) {
+				if p, err := llm.GetProvider(context.Background(), savedPID, savedAuth); err == nil && p != nil {
+					resolved = p
+				}
+			}
+			if resolved == nil {
+				if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID); err == nil && p != nil {
+					resolved = p
+				}
+			}
+			if resolved != nil {
 				h.provider = resolved
-				if h.currentModel == nil {
-					h.currentModel = &llm.CurrentModelInfo{}
-				}
-				h.currentModel.Provider = savedProv
-				if conn, ok := h.store.Connection(savedProv); ok {
-					h.currentModel.AuthMethod = conn.AuthMethod
-				}
 				if h.llmConn != nil {
 					h.llmConn.SetProvider(resolved)
 				}
+				currentMatches = true
 			}
 		}
+		providerMatched = currentMatches
 	}
-	if cfg.Model != nil && *cfg.Model != "" {
-		if h.currentModel == nil {
-			h.currentModel = &llm.CurrentModelInfo{}
+	if h.provider != nil {
+		pid, auth := parseModelCacheKey(h.store, h.provider.Name())
+		if auth == "" && h.currentModel != nil && h.currentModel.Provider == pid {
+			auth = h.currentModel.AuthMethod
 		}
-		if h.provider != nil {
-			h.currentModel.Provider = llm.ProviderID(h.provider.Name())
+		if cfg.Model != nil && *cfg.Model != "" && providerMatched {
+			h.currentModel = &llm.CurrentModelInfo{
+				Provider:   pid,
+				AuthMethod: auth,
+				ModelID:    *cfg.Model,
+			}
+			if h.llmConn != nil {
+				h.llmConn.SetCurrentModel(h.currentModel)
+			}
+		} else if h.currentModel != nil {
+			h.currentModel.Provider = pid
+			h.currentModel.AuthMethod = auth
+			if h.llmConn != nil {
+				h.llmConn.SetCurrentModel(h.currentModel)
+			}
 		}
-		h.currentModel.ModelID = *cfg.Model
+	} else if cfg.Model != nil && *cfg.Model != "" {
+		var pid llm.ProviderID
+		var auth llm.AuthMethod
+		if cfg.Provider != nil && *cfg.Provider != "" {
+			pid, auth = parseModelCacheKey(h.store, *cfg.Provider)
+		}
+		h.currentModel = &llm.CurrentModelInfo{
+			Provider:   pid,
+			AuthMethod: auth,
+			ModelID:    *cfg.Model,
+		}
 		if h.llmConn != nil {
 			h.llmConn.SetCurrentModel(h.currentModel)
 		}
@@ -729,6 +765,8 @@ func (h *Host) restoreSessionMetadata() {
 	}
 	if cfg.GenerationOptions != nil && cfg.GenerationOptions.Effort != "" {
 		h.thinkingEffort = string(cfg.GenerationOptions.Effort)
+	} else if h.currentModel != nil {
+		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
 	}
 	if cfg.AutopilotPolicy != nil {
 		h.autoPilot = cfg.AutopilotPolicy.Settings.Clone()
@@ -759,8 +797,10 @@ func (h *Host) restoreSessionMetadata() {
 	} else {
 		h.releaseGroupOnSwitch()
 	}
+	h.reconfigureAgentTool()
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()
+	h.syncSubscriptionUsage(false)
 
 	// Report any unfinished model/tool work recorded before an interrupted exit.
 	unfinished := snap.Unfinished()
@@ -774,6 +814,9 @@ func (h *Host) restoreSessionMetadata() {
 		h.addNotice(chat.NoticeWarning, "Tool call "+call+" was allowed but has no committed completion; its outcome is unknown and it was not retried.")
 	}
 	h.refreshStatus()
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 }
 
 // ── Runtime Config Drift Detection ──────────────────────────────────────────
