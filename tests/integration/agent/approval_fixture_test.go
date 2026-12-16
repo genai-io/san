@@ -41,7 +41,11 @@ func newTestInteractionBridge(buffer int) *testInteractionBridge {
 }
 
 func (b *testInteractionBridge) Closed() bool { return b == nil || b.ctx.Err() != nil }
-func (b *testInteractionBridge) Close()       { if b != nil { b.cancel() } }
+func (b *testInteractionBridge) Close() {
+	if b != nil {
+		b.cancel()
+	}
+}
 
 func (b *testInteractionBridge) begin(ctx context.Context) (*ask.Request, func(), error) {
 	if b.Closed() {

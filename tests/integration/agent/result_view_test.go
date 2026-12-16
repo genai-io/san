@@ -10,7 +10,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/genai-io/san/internal/app/tui/chat"
-	"github.com/genai-io/tui-go"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
@@ -21,6 +20,7 @@ import (
 	"github.com/genai-io/san/tests/integration/testutil"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
 )
 
 func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {

@@ -30,12 +30,6 @@ func ToolDisplayName(name string) string {
 	return server + " · " + toolName
 }
 
-// CompactToolLabel formats a tool call as "<DisplayName> <key-arg>" for
-// single-line summaries.
-func CompactToolLabel(name, rawInput string) string {
-	return compactToolLabel(core.ToolCall{Name: name, Input: rawInput})
-}
-
 func compactToolLabel(tc core.ToolCall) string {
 	if args := extractToolArgs(tc.Input); args != "" {
 		if tc.Name == tool.ToolWebFetch {

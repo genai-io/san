@@ -255,7 +255,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
-	
+
 		avail := max(1, cols-1)
 		left := ""
 		if showWait {
