@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +20,10 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -134,6 +138,10 @@ func (h *Host) handleCompactCommand(args string) {
 		h.addNotice(chat.NoticeInfo, "Compaction is already in progress.")
 		return
 	}
+	if h.branchSummarizing {
+		h.addNotice(chat.NoticeWarning, "Cannot compact while summarizing a branch.")
+		return
+	}
 	client := h.buildLLMClient()
 	native := h.activeMessages()
 	msgs := client.RequestMessages(native)
@@ -150,16 +158,24 @@ func (h *Host) handleCompactCommand(args string) {
 	if h.settings != nil {
 		promptText = h.settings.Compaction().PromptText()
 	}
+	focus := strings.TrimSpace(args)
+	var preCompact func(context.Context) hook.HookOutcome
+	if h.hooks != nil {
+		preCompact = h.hooks.Prepare(hook.PreCompact, hook.HookInput{Trigger: "manual", CustomInstructions: focus})
+	}
 	compactCtx, compactCancel := context.WithCancel(context.Background())
 	req := runtime.CompactRequest{
 		Ctx:          compactCtx,
 		Client:       client,
 		Messages:     msgs,
-		SummaryFocus: strings.TrimSpace(args),
+		SummaryFocus: focus,
 		PromptText:   promptText,
+		PreCompact:   preCompact,
 		Trigger:      "manual",
 		Completion:   completion,
 	}
+	h.compactSeq++
+	seq := h.compactSeq
 	h.compacting = true
 	h.compactCancel = compactCancel
 	h.layout.Wait.Start("Compacting context…")
@@ -168,50 +184,72 @@ func (h *Host) handleCompactCommand(args string) {
 	owner := h.session
 	go func() {
 		res := req.Run()
+		if h.engine == nil {
+			compactCancel()
+			if res.Completion != nil {
+				_ = res.Completion.Close()
+			}
+			return
+		}
 		h.engine.Update(func() {
 			compactCancel()
-			h.compactCancel = nil
-			h.compacting = false
-			h.layout.Wait.Stop()
-			if res.Err != nil {
+			if h.compactSeq != seq || owner != h.session {
 				if res.Completion != nil {
 					_ = res.Completion.Close()
-				}
-				if !errors.Is(res.Err, context.Canceled) {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
 				}
 				return
 			}
-			if owner != h.session {
+			h.compactCancel = nil
+			if res.Err != nil {
+				h.compacting = false
+				h.layout.Wait.Stop()
 				if res.Completion != nil {
 					_ = res.Completion.Close()
+				}
+				if errors.Is(res.Err, runtime.ErrNothingToCompact) {
+					h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+					h.drainIdleQueues()
+				} else if !errors.Is(res.Err, context.Canceled) {
+					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+					h.drainIdleQueues()
 				}
 				return
 			}
 			if h.runtime != nil && h.runtime.Active() && res.Completion != nil {
 				if accepted, err := h.runtime.Compact(res.Compaction()); err != nil {
+					h.compacting = false
+					h.layout.Wait.Stop()
 					_ = res.Completion.Close()
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
+					h.drainIdleQueues()
 					return
 				} else if accepted {
+					// Keep h.compacting true until core.Compacted finishes
+					// PostCompact and drains idle queues in order.
 					return
 				}
 			}
+			h.compacting = false
+			h.layout.Wait.Stop()
 			if owner != nil && res.Completion != nil {
 				if summary, info, err := runtime.RecordManualCompaction(owner, res); err == nil {
 					if h.runtime != nil {
 						h.runtime.SetMessages([]core.Message{summary})
 					}
-					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, nil)
+					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, func() {
+						h.refreshMemoryContext(h.cwd, "post_compact")
+					})
 					h.contextTokens = 0
 					h.compressions++
 					h.refreshStatus()
 					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
+					h.drainIdleQueues()
 					return
 				}
 				_ = res.Completion.Close()
 			}
 			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
+			h.drainIdleQueues()
 		})
 	}()
 }
@@ -365,9 +403,8 @@ func (h *Host) handleThinkCommand(args string) {
 	}
 	for _, allowed := range efforts {
 		if strings.EqualFold(arg, allowed) {
-			h.thinkingEffort = allowed
+			h.applyThinkingEffort(allowed, true)
 			_ = h.store.SetThinkingEffort(h.currentModel.ModelID, allowed)
-			h.refreshStatus()
 			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Thinking effort set to %s", allowed))
 			return
 		}
@@ -644,7 +681,17 @@ func (h *Host) handleTreeCommand(args string) {
 		return
 	}
 	sub, rest, _ := strings.Cut(args, " ")
-	if sub == "label" {
+	switch strings.ToLower(sub) {
+	case "summarize":
+		seqStr, focus, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		seq, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(seqStr), "#"), 10, 64)
+		if err != nil || seq == 0 {
+			h.addNotice(chat.NoticeInfo, "Usage: /tree summarize <seq> [focus]")
+			return
+		}
+		h.switchSessionBranchWithSummary(seq, true, strings.TrimSpace(focus))
+		return
+	case "label":
 		if h.session == nil {
 			h.addNotice(chat.NoticeWarning, "No active session.")
 			return
@@ -675,7 +722,7 @@ func (h *Host) handleTreeCommand(args string) {
 		}
 		return
 	}
-	h.addNotice(chat.NoticeInfo, "Usage: /tree  or  /tree label <name>")
+	h.addNotice(chat.NoticeInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
 }
 
 func (h *Host) handleMemoryCommand(args string) {
@@ -694,13 +741,25 @@ func (h *Host) handleMemoryCommand(args string) {
 			return
 		}
 		on := sub == "on"
-		if err := setting.SaveAutoMemory(h.cwd, on, setting.ScopeUser); err != nil {
+		scope := setting.ScopeUser
+		if setting.IsGitRepo(confdir.RepoRoot(h.cwd)) {
+			scope = setting.ScopeProject
+		}
+		if err := setting.SaveAutoMemory(h.cwd, on, scope); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
 		_ = h.settings.Reload(h.cwd)
 		h.agentReloadPending = true
-		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+".")
+		if h.settings.AutoMemory() != on {
+			state := "off"
+			if !on {
+				state = "on"
+			}
+			h.addNotice(chat.NoticeWarning, "Saved, but a higher-precedence setting keeps Auto Memory "+state+".")
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+" (from the next turn).")
 	case "edit":
 		scope := "project"
 		if len(fields) > 1 {
@@ -853,6 +912,30 @@ func (h *Host) handlePluginCommand(args string) {
 		return
 	}
 	switch strings.ToLower(fields[0]) {
+	case "install":
+		h.handlePluginInstall(fields[1:])
+	case "uninstall":
+		h.handlePluginUninstall(fields[1:])
+	case "update":
+		h.handlePluginUpdate(fields[1:])
+	case "marketplace":
+		h.handlePluginMarketplace(fields[1:])
+	case "errors":
+		var sb strings.Builder
+		for _, p := range h.plugins.List() {
+			if len(p.Errors) == 0 {
+				continue
+			}
+			fmt.Fprintf(&sb, "%s:\n", p.FullName())
+			for _, err := range p.Errors {
+				fmt.Fprintf(&sb, "  - %s\n", err)
+			}
+		}
+		if sb.Len() == 0 {
+			h.addNotice(chat.NoticeInfo, "No plugin errors.")
+		} else {
+			h.addNotice(chat.NoticeWarning, strings.TrimRight(sb.String(), "\n"))
+		}
 	case "enable", "disable":
 		if len(fields) < 2 {
 			h.addNotice(chat.NoticeInfo, "Usage: /plugin "+fields[0]+" <name>")
@@ -889,4 +972,275 @@ func (h *Host) handlePluginCommand(args string) {
 	default:
 		h.openPluginPanel()
 	}
+}
+
+func (h *Host) handlePluginInstall(args []string) {
+	if len(args) == 0 || len(args) > 2 {
+		h.addNotice(chat.NoticeInfo, "Usage: /plugin install <plugin>@<marketplace> [user|project|local]")
+		return
+	}
+	scope, err := parsePluginScopeArg("")
+	if err == nil && len(args) == 2 {
+		scope, err = parsePluginScopeArg(args[1])
+	}
+	if err != nil {
+		h.addNotice(chat.NoticeWarning, err.Error())
+		return
+	}
+	ref := args[0]
+	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Installing plugin %s (%s)…", ref, scope))
+	cwd := h.cwd
+	reg := h.plugins
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		err := plugin.Install(ctx, reg, cwd, ref, scope)
+		if h.engine == nil {
+			return
+		}
+		h.engine.Update(func() {
+			if err != nil {
+				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to install plugin %s: %v", ref, err))
+				return
+			}
+			h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Installed plugin %s (%s). Run /reload-plugins to apply.", ref, scope))
+		})
+	}()
+}
+
+func (h *Host) handlePluginUninstall(args []string) {
+	if len(args) != 1 {
+		h.addNotice(chat.NoticeInfo, "Usage: /plugin uninstall <name>")
+		return
+	}
+	p, ok := h.plugins.Get(args[0])
+	if !ok {
+		h.addNotice(chat.NoticeWarning, "Plugin not found: "+args[0])
+		return
+	}
+	inst := plugin.NewInstaller(h.plugins, h.cwd)
+	if err := inst.Uninstall(p.FullName(), p.Scope); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to uninstall %s: %v", p.FullName(), err))
+		return
+	}
+	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Uninstalled plugin %s. Run /reload-plugins to apply.", p.FullName()))
+}
+
+func (h *Host) handlePluginUpdate(args []string) {
+	if len(args) != 1 {
+		h.addNotice(chat.NoticeInfo, "Usage: /plugin update <name>")
+		return
+	}
+	p, ok := h.plugins.Get(args[0])
+	if !ok {
+		h.addNotice(chat.NoticeWarning, "Plugin not found: "+args[0])
+		return
+	}
+	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Updating plugin %s…", p.FullName()))
+	inst := plugin.NewInstaller(h.plugins, h.cwd)
+	name, scope := p.FullName(), p.Scope
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		err := inst.Update(ctx, name, scope)
+		if h.engine == nil {
+			return
+		}
+		h.engine.Update(func() {
+			if err != nil {
+				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to update %s: %v", name, err))
+				return
+			}
+			h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Updated plugin %s. Run /reload-plugins to apply.", name))
+		})
+	}()
+}
+
+func (h *Host) handlePluginMarketplace(args []string) {
+	if len(args) == 0 {
+		h.addNotice(chat.NoticeInfo, strings.Join([]string{
+			"Usage: /plugin marketplace <subcommand>",
+			"  /plugin marketplace list",
+			"  /plugin marketplace add <owner/repo|path> [id]",
+			"  /plugin marketplace remove <id>",
+			"  /plugin marketplace sync <id|all>",
+		}, "\n"))
+		return
+	}
+	mkts := plugin.NewMarketplaces(h.cwd)
+	if err := mkts.Load(); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to load marketplaces: %v", err))
+		return
+	}
+	switch strings.ToLower(args[0]) {
+	case "list":
+		ids := mkts.List()
+		sort.Strings(ids)
+		if len(ids) == 0 {
+			h.addNotice(chat.NoticeInfo, "No marketplaces configured. Add one with: /plugin marketplace add <owner/repo|path> [id]")
+			return
+		}
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Marketplaces (%d):\n", len(ids))
+		for _, id := range ids {
+			if entry, ok := mkts.Get(id); ok {
+				src := entry.Source.Path
+				if entry.Source.Source == "github" {
+					src = entry.Source.Repo
+				}
+				fmt.Fprintf(&sb, "  %s  %s\n", id, src)
+			}
+		}
+		h.addNotice(chat.NoticeInfo, strings.TrimRight(sb.String(), "\n"))
+	case "add":
+		if len(args) < 2 || len(args) > 3 {
+			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace add <owner/repo|path> [id]")
+			return
+		}
+		explicitID := ""
+		if len(args) == 3 {
+			explicitID = strings.TrimSpace(args[2])
+		}
+		id, norm, addFn, err := parseMarketplaceSource(h.cwd, args[1], explicitID)
+		if err != nil {
+			h.addNotice(chat.NoticeWarning, err.Error())
+			return
+		}
+		if err := addFn(mkts, id); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to add marketplace: %v", err))
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Added marketplace %s (%s). Install with: /plugin install <plugin>@%s", id, norm, id))
+	case "remove":
+		if len(args) != 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace remove <id>")
+			return
+		}
+		id := strings.TrimSpace(args[1])
+		if _, ok := mkts.Get(id); !ok {
+			h.addNotice(chat.NoticeWarning, "Marketplace not found: "+id)
+			return
+		}
+		if err := mkts.Remove(id); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove marketplace %s: %v", id, err))
+			return
+		}
+		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Removed marketplace %s.", id))
+	case "sync":
+		if len(args) != 2 {
+			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace sync <id|all>")
+			return
+		}
+		target := strings.TrimSpace(args[1])
+		notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Syncing marketplace %s…", target))
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if target == "all" {
+				errs := mkts.SyncAll(ctx)
+				if h.engine == nil {
+					return
+				}
+				h.engine.Update(func() {
+					if len(errs) == 0 {
+						h.updateNotice(notice, chat.NoticeSuccess, "Synced all marketplaces.")
+						return
+					}
+					var sb strings.Builder
+					sb.WriteString("Failed to sync some marketplaces:\n")
+					for _, err := range errs {
+						fmt.Fprintf(&sb, "  - %v\n", err)
+					}
+					h.updateNotice(notice, chat.NoticeError, strings.TrimRight(sb.String(), "\n"))
+				})
+				return
+			}
+			err := mkts.SyncOrPrune(ctx, target)
+			if h.engine == nil {
+				return
+			}
+			h.engine.Update(func() {
+				if err != nil {
+					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to sync marketplace %s: %v", target, err))
+					return
+				}
+				h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Synced marketplace %s.", target))
+			})
+		}()
+	default:
+		h.addNotice(chat.NoticeWarning, "Unknown marketplace subcommand: "+args[0])
+	}
+}
+
+func parsePluginScopeArg(raw string) (plugin.Scope, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(plugin.ScopeUser):
+		return plugin.ScopeUser, nil
+	case string(plugin.ScopeProject):
+		return plugin.ScopeProject, nil
+	case string(plugin.ScopeLocal):
+		return plugin.ScopeLocal, nil
+	default:
+		return "", fmt.Errorf("invalid scope: %s (expected user, project, or local)", raw)
+	}
+}
+
+func isLocalMarketplacePath(source string) bool {
+	return source == "~" ||
+		strings.HasPrefix(source, "~/") ||
+		strings.HasPrefix(source, `~\`) ||
+		strings.HasPrefix(source, "./") ||
+		strings.HasPrefix(source, "../") ||
+		strings.HasPrefix(source, `.\`) ||
+		strings.HasPrefix(source, `..\`) ||
+		strings.HasPrefix(source, "/") ||
+		filepath.IsAbs(source)
+}
+
+func parseMarketplaceSource(cwd, source, explicitID string) (id, norm string, addFn func(*plugin.Marketplaces, string) error, err error) {
+	source = strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(source, "]"), "["))
+	if source == "" {
+		return "", "", nil, fmt.Errorf("usage: /plugin marketplace add <owner/repo|path> [id]")
+	}
+	if isLocalMarketplacePath(source) {
+		if source == "~" || strings.HasPrefix(source, "~/") || strings.HasPrefix(source, `~\`) {
+			home, homeErr := os.UserHomeDir()
+			if homeErr != nil {
+				return "", "", nil, homeErr
+			}
+			rest := strings.TrimLeft(source[1:], `/\`)
+			source = filepath.Join(home, rest)
+		} else if !filepath.IsAbs(source) && cwd != "" {
+			source = filepath.Join(cwd, source)
+		}
+		absPath, absErr := filepath.Abs(source)
+		if absErr != nil {
+			return "", "", nil, absErr
+		}
+		id = explicitID
+		if id == "" {
+			id = filepath.Base(absPath)
+		}
+		return id, absPath, func(m *plugin.Marketplaces, id string) error {
+			return m.AddDirectory(id, absPath)
+		}, nil
+	}
+	repo := source
+	if after, ok := strings.CutPrefix(repo, "https://github.com/"); ok {
+		repo = strings.TrimSuffix(strings.TrimSuffix(after, ".git"), "/")
+	}
+	if strings.Contains(repo, "/") && !strings.Contains(repo, "://") {
+		parts := strings.Split(repo, "/")
+		if len(parts) < 2 {
+			return "", "", nil, fmt.Errorf("invalid GitHub repository: %s", repo)
+		}
+		id = explicitID
+		if id == "" {
+			id = parts[len(parts)-1]
+		}
+		return id, repo, func(m *plugin.Marketplaces, id string) error {
+			return m.AddGitHub(id, repo)
+		}, nil
+	}
+	return "", "", nil, fmt.Errorf("invalid source format; use owner/repo, https://github.com/owner/repo, or ./path")
 }

@@ -233,6 +233,18 @@ func (h *Host) bindSessionLifecycle() {
 	if h.session == nil {
 		return
 	}
+	if oldHooks := h.currentHooks(); oldHooks != nil {
+		next := oldHooks.ForSession(h.session.ID(), h.cwd, h.session.Path())
+		next.SetPermissionMode(h.mode.PersistenceName())
+		h.hooksMu.Lock()
+		h.hooks = next
+		h.hooksMu.Unlock()
+		oldHooks.Shutdown()
+		h.configureAsyncHookCallback()
+		if h.provider != nil && h.currentModel != nil {
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
+		}
+	}
 	h.initTaskStorage(h.session.ID())
 	h.bindMainBroker(h.session)
 	h.reconfigureAgentTool()

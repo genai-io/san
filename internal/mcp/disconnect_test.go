@@ -21,7 +21,7 @@ func connectedServerSet(t *testing.T, servers map[string]*fakeSession) *ServerSe
 }
 
 // Disconnect used to call Client.Disconnect while holding the registry write
-// lock, from the bubbletea Update goroutine. For up to seven seconds per
+// lock, from the UI goroutine. For up to seven seconds per
 // server the UI processed no keys and repainted nothing, and the agent
 // goroutine blocked with it — CallTool takes the read lock.
 func TestDisconnectDoesNotBlockOnATeardown(t *testing.T) {

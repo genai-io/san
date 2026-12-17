@@ -48,12 +48,6 @@ const (
 // less legible by default for users who never asked for it.
 const DefaultThinkingDisplay = ThinkingDisplayFull
 
-// DrawsThinkingBody reports whether mode draws the reasoning body. Unset counts
-// as full.
-func DrawsThinkingBody(mode string) bool {
-	return mode == "" || mode == ThinkingDisplayFull
-}
-
 // Data represents the complete San configuration.
 type Data struct {
 	Permissions PermissionSettings `json:"permissions,omitzero"`

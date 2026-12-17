@@ -519,6 +519,16 @@ func (h *Host) executeStartupHooks() {
 	if outcome.AdditionalContext != "" && h.reminders != nil {
 		h.reminders.EnqueueWithSource(outcome.AdditionalContext, reminder.SourceSessionStart)
 	}
+	if outcome.InitialUserMessage != "" {
+		hasMsgs := false
+		if h.session != nil {
+			snap := h.session.Snapshot()
+			hasMsgs = snap.HasMessages()
+		}
+		if !hasMsgs {
+			h.asyncHooks.push(asyncHookRewake{ContinuationPrompt: outcome.InitialUserMessage})
+		}
+	}
 	if len(outcome.WatchPaths) > 0 {
 		h.addFileWatchPaths(outcome.WatchPaths)
 	}
@@ -609,13 +619,15 @@ func (h *Host) fireStopFailureHook(err error) {
 }
 
 func (h *Host) executeShutdownHooks() {
-	if h.hooks == nil {
+	hooks := h.currentHooks()
+	if hooks == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), h.uiHookBudget())
 	defer cancel()
-	_ = h.hooks.Execute(ctx, hook.SessionEnd, hook.HookInput{Reason: "exit"})
-	h.hooks.ClearSessionHooks()
+	_ = hooks.Execute(ctx, hook.SessionEnd, hook.HookInput{Reason: "exit"})
+	hooks.ClearSessionHooks()
+	hooks.Shutdown()
 }
 
 // ── Session Metadata Persistence & Restoration ──────────────────────────────
@@ -770,10 +782,9 @@ func (h *Host) restoreSessionMetadata() {
 	}
 
 	if cfg.Mode != nil {
-		h.mode = setting.OperationModeFromString(*cfg.Mode)
-		if h.sessionPerms != nil {
-			h.sessionPerms.SetMode(h.mode)
-		}
+		h.applyOperationMode(resumeOperationMode(*cfg.Mode, h.startupMode))
+	} else {
+		h.applyOperationMode(h.startupMode)
 	}
 	if cfg.GenerationOptions != nil && cfg.GenerationOptions.Effort != "" {
 		h.thinkingEffort = string(cfg.GenerationOptions.Effort)
@@ -927,6 +938,7 @@ func reportFocus(p []byte, onFocus func(bool)) {
 
 type asyncHookRewake struct {
 	Notice             string
+	Context            []string
 	ContinuationPrompt string
 }
 
@@ -952,6 +964,17 @@ func (q *asyncHookQueue) pop() (asyncHookRewake, bool) {
 	return item, true
 }
 
+func formatAsyncHookContinuationContext(result hook.AsyncHookResult, reason string) string {
+	return fmt.Sprintf(
+		"<background-hook-result>\nstatus: blocked\nevent: %s\nhook_type: %s\nhook_source: %s\nhook_name: %s\nreason: %s\ninstruction: Re-evaluate the plan before any further model or tool action.\n</background-hook-result>",
+		result.Event,
+		result.HookType,
+		result.HookSource,
+		result.HookName,
+		reason,
+	)
+}
+
 func (h *Host) configureAsyncHookCallback() {
 	if h.hooks == nil {
 		return
@@ -959,21 +982,18 @@ func (h *Host) configureAsyncHookCallback() {
 	h.hooks.SetAsyncHookCallback(func(res hook.AsyncHookResult) {
 		reason := strings.TrimSpace(res.BlockReason)
 		if reason == "" {
-			return
-		}
-		label := res.HookName
-		if label == "" {
-			label = string(res.Event)
+			reason = "asynchronous hook requested a rewake"
 		}
 		h.asyncHooks.push(asyncHookRewake{
-			Notice:             fmt.Sprintf("Async hook (%s): %s", label, reason),
-			ContinuationPrompt: reason,
+			Notice:             fmt.Sprintf("Async hook blocked: %s", reason),
+			Context:            []string{formatAsyncHookContinuationContext(res, reason)},
+			ContinuationPrompt: "A background policy hook reported a blocking condition. Re-evaluate the plan and choose a safer next step.",
 		})
 	})
 }
 
 func (h *Host) drainAsyncHookQueue() bool {
-	if h.streaming || h.compacting || h.provider == nil || h.currentModel == nil {
+	if h.streaming || h.compacting || h.branchSummarizing || h.provider == nil || h.currentModel == nil {
 		return false
 	}
 	item, ok := h.asyncHooks.pop()
@@ -982,6 +1002,13 @@ func (h *Host) drainAsyncHookQueue() bool {
 	}
 	if item.Notice != "" {
 		h.addNotice(chat.NoticeInfo, item.Notice)
+	}
+	if len(item.Context) > 0 && h.reminders != nil {
+		for _, ctxText := range item.Context {
+			if strings.TrimSpace(ctxText) != "" {
+				h.reminders.Enqueue(ctxText)
+			}
+		}
 	}
 	if item.ContinuationPrompt != "" {
 		h.dispatchSyntheticTurn(item.ContinuationPrompt, item.ContinuationPrompt, nil)
@@ -1013,17 +1040,20 @@ func (h *Host) addFileWatchPaths(paths []string) {
 }
 
 func (h *Host) startFileWatcher() {
-	if h.fileWatchStop != nil || h.hooks == nil {
+	if h.fileWatchCancel != nil || h.currentHooks() == nil {
 		return
 	}
-	stop := make(chan struct{})
-	h.fileWatchStop = stop
+	watchCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	h.fileWatchCancel = cancel
+	h.fileWatchDone = done
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stop:
+			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
 				var changed []struct{ path, event string }
@@ -1044,10 +1074,20 @@ func (h *Host) startFileWatcher() {
 				}
 				h.watchMu.Unlock()
 				for _, ev := range changed {
-					outcome := h.hooks.Execute(context.Background(), hook.FileChanged, hook.HookInput{
+					if watchCtx.Err() != nil {
+						return
+					}
+					hooks := h.currentHooks()
+					if hooks == nil {
+						continue
+					}
+					outcome := hooks.Execute(watchCtx, hook.FileChanged, hook.HookInput{
 						FilePath: ev.path,
 						Event:    ev.event,
 					})
+					if watchCtx.Err() != nil {
+						return
+					}
 					if outcome.AdditionalContext != "" && h.engine != nil {
 						ctxText := outcome.AdditionalContext
 						h.engine.Update(func() {
@@ -1066,15 +1106,20 @@ func (h *Host) startFileWatcher() {
 }
 
 func (h *Host) stopFileWatcher() {
-	if h.fileWatchStop != nil {
-		close(h.fileWatchStop)
-		h.fileWatchStop = nil
+	if h.fileWatchCancel != nil {
+		h.fileWatchCancel()
+		h.fileWatchCancel = nil
+	}
+	if h.fileWatchDone != nil {
+		<-h.fileWatchDone
+		h.fileWatchDone = nil
 	}
 }
 
 // ── Workspace cd Full Project Reload ────────────────────────────────────────
 
 func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
+	oldCWD := h.cwd
 	h.cwd = newCWD
 	h.loadInputHistory(newCWD)
 	h.isGit = setting.IsGitRepo(newCWD)
@@ -1094,6 +1139,10 @@ func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
 	h.syncSettingsToHookEngine()
+	if h.hooks != nil {
+		h.hooks.SetCwd(newCWD)
+		h.hooks.ExecuteAsync(hook.CwdChanged, hook.HookInput{OldCwd: oldCWD, NewCwd: newCWD})
+	}
 	if h.layout.Welcome != nil {
 		h.layout.Welcome.SetCWD(newCWD)
 	}

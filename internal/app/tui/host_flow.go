@@ -750,7 +750,7 @@ func (h *Host) generateFlowDraft(goal string) {
 		defer cancel()
 		var scope *session.Completion
 		if owner != nil {
-			scope = owner.Completion(session.PurposeTurn)
+			scope = owner.Completion(session.PurposeFlow)
 		}
 		resp, err := aside.Complete(ctx, provider, llm.CompletionOptions{
 			Model:     modelID,

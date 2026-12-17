@@ -210,17 +210,11 @@ An unmeasured duration displays just `Thought`.
 An unset or unrecognized value resolves to `full`, so the preference is opt-in:
 nothing about an existing transcript changes until you ask for it. Set
 `collapsed` when a reasoning model's thinking buries the operations and the
-answer you actually wanted — that is the whole point of the setting, since
-committed scrollback is permanent and the noise cannot be cleaned up later.
+answer you actually wanted.
 
-Reasoning that is suppressed is never drawn in either surface: the value is read
-by both the live view and the scrollback flush, so there is no path that leaks
-the body.
-
-Because committed scrollback is immutable ([Native scrollback commit protocol](../concepts/native-scrollback-commit-protocol.md)),
-changing this takes effect from that point on: reasoning already on screen stays
-as it was drawn. There is no `ctrl+o`-style expansion of a collapsed block for
-the same reason.
+Reasoning that is suppressed is never drawn in the transcript: the active
+setting controls both live streaming turns and settled assistant messages, and
+toggling it in `/settings` re-renders existing transcript messages immediately.
 
 Set it from `/settings` → Appearance → THINKING, or directly in
 `~/.san/settings.json`.

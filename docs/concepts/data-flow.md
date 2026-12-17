@@ -11,8 +11,11 @@ user sees in their terminal.
 
 ## Cast
 
-The TUI is a [Bubble Tea](https://github.com/charmbracelet/bubbletea) MVU
-loop. Three Bubble Tea primitives drive everything:
+> Note: San's interactive TUI now runs on `github.com/genai-io/tui-go`
+> (`tui.Host` + declarative `tui.Node` tree; see [`docs/packages/app.md`](../packages/app.md)).
+> The legacy Bubble Tea shell and `genai-io/bubbletea` fork have been retired;
+> the path diagrams below still illustrate the conceptual event flow between
+> user input, agent outbox, and UI rendering.
 
 - **`tea.Msg`** — an event entering the model (key press, window resize,
   spinner tick, custom in-process message).
@@ -499,20 +502,8 @@ is only in the repaint zone; once the stream finishes, exactly one
 `tea.Println` moves it to scrollback and `CommittedCount` advances so
 the repaint zone no longer redraws it.
 
-There is also a renderer-level ordering rule at this boundary. Bubble Tea
-normally queues the latest `View()` and flushes it on a frame ticker, while
-`tea.Println` inserts into scrollback immediately. San's local Bubble Tea patch
-flushes the queued managed frame synchronously before `insertAbove` calculates
-its scroll geometry. Without that barrier, `CommittedCount` can hide content
-in the logical view before the shorter frame reaches the terminal, allowing
-rows from the previous live frame to become permanently embedded in native
-scrollback. The replacement in `go.mod` is pinned to
-[`genai-io/bubbletea`](https://github.com/genai-io/bubbletea/tree/san) (branch `san`);
-remove it once [upstream issue #1736](https://github.com/charmbracelet/bubbletea/issues/1736)
-ships an equivalent barrier.
-
-Tool-call spinners live in the repaint zone the same way: they appear
-while a tool is running and disappear once the result lands.
+Tool-call spinners live in the active turn area the same way: they appear
+while a tool is running and settle once the result lands.
 
 ## Path E — Cancel mid-stream and resume
 

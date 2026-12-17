@@ -22,6 +22,7 @@ var (
 
 type run struct {
 	agent     core.Agent
+	client    *llm.Client
 	cancel    context.CancelFunc
 	done      chan struct{}
 	pending   []core.Message // accepted inputs not yet announced by MessageAdded; Runtime.mu guards
@@ -87,7 +88,10 @@ func (s *Runtime) start(params BuildParams, messages []core.Message) error {
 	builder := s.build
 	if builder == nil {
 		builder = func(p BuildParams) (core.Agent, *PermissionGate, error) {
-			return buildAgent(p, withRequestContext(run.recall.requestContext()))
+			return buildAgent(p,
+				withRequestContext(run.recall.requestContext()),
+				withClient(func(c *llm.Client) { run.client = c }),
+			)
 		}
 	}
 	ag, pg, err := builder(params)
@@ -310,6 +314,17 @@ func (s *Runtime) Compact(result core.Compaction) (bool, error) {
 		return false, fmt.Errorf("agent is not accepting compaction")
 	}
 	return true, nil
+}
+
+// SetThinkingEffort updates the active runtime client's reasoning effort
+// for subsequent inferences without restarting the agent.
+func (s *Runtime) SetThinkingEffort(effort string) {
+	s.mu.RLock()
+	run := s.run
+	s.mu.RUnlock()
+	if run != nil && run.client != nil {
+		run.client.SetThinkingEffort(effort)
+	}
 }
 
 // Cancel cancels only the current turn, keeping the runtime active for later input.

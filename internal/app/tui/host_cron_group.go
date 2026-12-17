@@ -67,7 +67,7 @@ func (h *Host) handleCronTick() {
 	}
 	fired := h.cron.Tick()
 	if len(fired) == 0 {
-		if !h.streaming && !h.compacting && len(h.cronQueue) > 0 {
+		if !h.streaming && !h.compacting && !h.branchSummarizing && len(h.cronQueue) > 0 {
 			h.drainCronQueue()
 		}
 		return
@@ -77,13 +77,13 @@ func (h *Host) handleCronTick() {
 			h.cronQueue = append(h.cronQueue, job.Prompt)
 		}
 	}
-	if !h.streaming && !h.compacting {
+	if !h.streaming && !h.compacting && !h.branchSummarizing {
 		h.drainCronQueue()
 	}
 }
 
 func (h *Host) drainCronQueue() bool {
-	if len(h.cronQueue) == 0 || h.streaming || h.compacting || h.provider == nil || h.currentModel == nil {
+	if len(h.cronQueue) == 0 || h.streaming || h.compacting || h.branchSummarizing || h.provider == nil || h.currentModel == nil {
 		return false
 	}
 	prompt := h.cronQueue[0]

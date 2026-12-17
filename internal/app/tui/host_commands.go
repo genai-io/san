@@ -517,6 +517,7 @@ func (h *Host) forkCurrentSession() {
 		_ = h.runtime.Stop(context.Background())
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	_ = h.session.Close()
 	h.releaseGroupOnSwitch()
 	h.retireFlowMain()
@@ -524,6 +525,7 @@ func (h *Host) forkCurrentSession() {
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
+	h.resetSessionScopedState()
 	h.session = forked
 	h.bindSessionLifecycle()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
@@ -671,7 +673,7 @@ func (h *Host) CycleThinkingEffort() {
 		h.showToast("Thinking effort not configurable")
 		return
 	}
-	h.thinkingEffort = next
+	h.applyThinkingEffort(next, true)
 	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
 	h.showToast("Thinking: " + next)
 }

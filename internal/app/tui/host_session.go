@@ -93,6 +93,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 		_ = h.runtime.Stop(ctx)
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -119,6 +120,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 	h.teardownAutoSkill()
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
+	h.resetSessionScopedState()
 	h.contextTokens = 0
 	h.cost = llm.CostTotal{}
 	h.compressions = 0
@@ -146,6 +148,7 @@ func (h *Host) resetConversation() {
 		_ = h.runtime.Stop(context.Background())
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -164,6 +167,7 @@ func (h *Host) resetConversation() {
 	h.retireFlowMain()
 	h.clearPromptSuggestion()
 	h.releaseGroupOnSwitch()
+	h.resetSessionScopedState()
 	h.pendingQueue = nil
 	h.queuedImages = nil
 	if h.layout != nil && h.layout.Queue != nil {

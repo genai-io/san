@@ -448,26 +448,11 @@ CommittedCount = 3                           // 追上
 
 ## Resize 行为
 
-**已经 commit 到 scrollback 的内容对我们来说是不可变的。**
-[`internal/app/tui/update_resize.go`](../../internal/app/tui/update_resize.go)
-里的 `handleWindowResize`：更新 `m.env.Width / Height`，丢掉冻结的打印帧
-（否则 `insertAbove` 会在旧几何下把实时行滚进历史），按新宽度重建 markdown
-渲染器，然后交给 Bubble Tea 重画底部条。它**不会**重新打印已 commit 的消息：
-终端自己会重排它已经持有的内容，而滚到屏幕顶部的行再也收不回来——见
-[原生滚屏提交协议](native-scrollback-commit-protocol.md)，
-其不变式 6 覆盖了重画依赖的换行算术。
-
-最近的已完成行尚未进入原生历史。缩放会重排这些渲染行，按输入框上方的
-新空间裁剪缓冲区，只把较早的溢出行加入打印队列。普通视图填满终端高度；
-历史插入期间只让出一行，保留实时回复和输入区。先选定待打印的一行，再
-捕捉并冻结交接画面，使画面中的交接副本与打印行一致，避免整个对话区短暂
-消失。原有 FIFO 协议继续保证实时界面行不会滚进历史。
-终端输出会把临时重绘与历史插入合并成一次写入；启用同步输出时，直到插入
-结束才关闭同步更新，避免临时上移一行的画面单独显示。排队内容只解析一次，
-逐块消耗已解析的行；只有终端宽度变化时才重新排版剩余内容。
-
-`handleWindowResize` 同时承担**延迟的首次绘制**：第一个 `WindowSizeMsg`
-才把 resume 出来的对话通过 `commitAllMessages()` 全部提交。
+当前的 `tui-go` 交互宿主（`internal/app/tui`）通过虚拟化 `tui.List`
+（`internal/app/tui/layout.go` 与 `internal/app/tui/chat/`）渲染对话。终端尺寸
+变化时（`Host.onTerminalResize`），布局会按新宽度原地失效缓存并重排可见消息，
+不再依赖不可变的原生 scrollback commit 协议或 `glamour`/`lipgloss`。当前宿主布局
+与全屏/内联模式细节见 [`docs/packages/app.md`](../packages/app.md)。
 
 ## 查看运行结束后的工具结果
 

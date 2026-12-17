@@ -199,7 +199,7 @@ func (s *Store) persistItem(item *Item) {
 		return
 	}
 	path := filepath.Join(s.storageDir, item.ID+".json")
-	// Report through the logger, not os.Stderr: bubbletea owns the terminal
+	// Report through the logger, not os.Stderr: the TUI owns the terminal
 	// while this runs, and a stray write corrupts the rendered frame.
 	if err := atomicfile.WriteJSON(path, item, 0o644); err != nil {
 		log.Logger().Error("tracker: persist item",

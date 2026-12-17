@@ -46,7 +46,7 @@ not by lower layers importing higher layers.
 4. Feature packages should not import packages under `internal/app`.
    `internal/app/ask` owns request lifetimes and human-permission preparation,
    scopes and audit-before-reply, not execution, transport or presentation. It may
-   use agent/tool, settings and native session contracts, but not Bubble Tea or ACP.
+   use agent/tool, settings and native session contracts, but not `tui-go` or ACP.
    Rule, hook and judge policy stays with its existing owners. Adapters serialize
    each approval, map only offered options and pass the current session owner.
    Owner identity fences session generations; request contexts preserve independent

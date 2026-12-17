@@ -181,14 +181,18 @@ func (p BuildParams) addTools(tools *core.Tools) {
 	}
 }
 
-type buildOption func(*core.Config)
+type buildOption func(*core.Config, *llm.Client)
 
 func withoutOutbox() buildOption {
-	return func(cfg *core.Config) { cfg.OutboxBuf = -1 }
+	return func(cfg *core.Config, _ *llm.Client) { cfg.OutboxBuf = -1 }
 }
 
 func withRequestContext(appendContext func([]core.Message, bool) ([]core.Message, func() core.Event)) buildOption {
-	return func(cfg *core.Config) { cfg.Inference.AppendContext = appendContext }
+	return func(cfg *core.Config, _ *llm.Client) { cfg.Inference.AppendContext = appendContext }
+}
+
+func withClient(capture func(*llm.Client)) buildOption {
+	return func(_ *core.Config, c *llm.Client) { capture(c) }
 }
 
 func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate, error) {
@@ -396,7 +400,7 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		StreamIdleTimeout:       p.StreamIdleTimeout,
 	}
 	for _, opt := range opts {
-		opt(&cfg)
+		opt(&cfg, client)
 	}
 	if p.recorder != nil {
 		cfg.InferenceAdmission = p.recorder.InferenceAdmission

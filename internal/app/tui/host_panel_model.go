@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/infra/launcher"
@@ -182,11 +183,23 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		})
 		providers = append(providers, entry)
 	}
+	providerOrder := make(map[string]int)
+	for i, pid := range llm.ProvidersByOrder() {
+		providerOrder[string(pid)] = i
+	}
 	sort.Slice(providers, func(i, j int) bool {
 		ci := providerEntryConnected(providers[i])
 		cj := providerEntryConnected(providers[j])
 		if ci != cj {
 			return ci
+		}
+		oi, oki := providerOrder[providers[i].ID]
+		oj, okj := providerOrder[providers[j].ID]
+		if oki != okj {
+			return oki
+		}
+		if oki && oi != oj {
+			return oi < oj
 		}
 		return providers[i].Name < providers[j].Name
 	})
@@ -259,8 +272,7 @@ func (h *Host) openModelPicker() {
 		OnChangeEffort: func(modelID, effort string) {
 			_ = h.store.SetThinkingEffort(modelID, effort)
 			if h.currentModel != nil && h.currentModel.ModelID == modelID {
-				h.thinkingEffort = effort
-				h.refreshStatus()
+				h.applyThinkingEffort(effort, true)
 			}
 		},
 		OnConnect: connectAndFetch,
@@ -364,6 +376,10 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		h.llmConn.SetCurrentModel(h.currentModel)
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+	if h.hooks != nil {
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
+	}
+	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()

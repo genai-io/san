@@ -124,7 +124,7 @@ func (w *WaitIndicator) Visible(trackerVisible, queueVisible bool) bool {
 	return (!trackerVisible && w.historyHint != "") || w.updateNotice != ""
 }
 
-// waitVisible applies tuilegacy's foreground wait priority rules:
+// waitVisible applies the foreground wait priority rules:
 //   - Explicit status labels ("Retrying…", "Compacting…", "Drafting command…") stay visible.
 //   - Routine "On it" (< WaitQuietAfter) yields to either tasks or queued prompts.
 //   - Quiet "Thinking" (>= WaitQuietAfter) yields to the task tracker, but shows
@@ -303,11 +303,11 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 		leftW := ansi.Width(left)
 		hintBudget := avail - leftW
 		if left != "" {
-			hintBudget -= 3 // footerStatusGap matching tuilegacy
+			hintBudget -= 3 // footer status gap
 		}
 		var rightParts []string
 		// Prioritize the installed-update prompt ("Restart to update") over
-		// collapsed task history on narrow viewports, matching tuilegacy.
+		// collapsed task history on narrow viewports.
 		if showUpdate {
 			const cta = "Restart to update"
 			if prefix, ok := strings.CutSuffix(w.updateNotice, cta); ok && prefix != "" {
