@@ -7,7 +7,6 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
-	"github.com/genai-io/tui-go/widget"
 )
 
 // SideNote renders a /btw side question and its answer cleanly on San's open
@@ -30,7 +29,7 @@ type SideNote struct {
 	frame    int
 	lastSec  int
 
-	md *widget.Markdown
+	md *chatMarkdown
 }
 
 // NewSideNote starts a pending /btw aside card with a live elapsed timer.
@@ -111,7 +110,7 @@ func (s *SideNote) TickClock() bool {
 	return true
 }
 
-func (s *SideNote) markdown() *widget.Markdown {
+func (s *SideNote) markdown() *chatMarkdown {
 	if s.md == nil {
 		s.md = newChatMarkdown()
 	}

@@ -153,7 +153,7 @@ type AssistantMessage struct {
 	hasBodyText       bool
 	streaming         bool
 	interrupted       bool
-	md                *widget.Markdown
+	md                *chatMarkdown
 }
 
 func NewAssistantMessage(thinkingMode ThinkingMode) *AssistantMessage {

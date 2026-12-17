@@ -6,7 +6,6 @@ import (
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/theme"
-	"github.com/genai-io/tui-go/widget"
 )
 
 // HighlightCodeBlock provides fast, zero-dependency syntax highlighting for
@@ -158,7 +157,7 @@ func highlightCodeLine(line string, inBlockComment bool, th *theme.Theme, spec c
 	kwStyle := th.Style().Fg(th.Focus).Bold()
 	strStyle := th.Style().Fg(th.Success)
 	numStyle := th.Style().Fg(th.Warning)
-	keyStyle := th.Style().Fg(th.Accent)
+	keyStyle := th.Style().Fg(codeKeyColor(th))
 	plainStyle := th.Style().Fg(th.Text)
 
 	var b strings.Builder
@@ -374,6 +373,10 @@ func rustCharLiteralEnd(s string, start int) int {
 	return 0
 }
 
+func codeKeyColor(th *theme.Theme) theme.Color {
+	return adaptiveHex(th, "#7DD3FC", "#0369A1")
+}
+
 func nextNonSpaceByte(s string, from int) byte {
 	for i := from; i < len(s); i++ {
 		if s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
@@ -438,15 +441,8 @@ func InlineCodeStyle(th *theme.Theme) theme.Style {
 	return th.Style().Fg(adaptiveHex(th, "#7DD3FC", "#0C5A78"))
 }
 
-func newChatMarkdown() *widget.Markdown {
-	return widget.NewMarkdown(widget.MarkdownOptions{
-		CodeHighlighter: HighlightCodeBlock,
-		InlineCodeStyle: InlineCodeStyle,
-	})
-}
-
-// renderNativeMarkdown renders Markdown using tui-go's native widget.Markdown
-// and zero-dependency HighlightCodeBlock without touching legacy MDRenderer.
+// renderNativeMarkdown renders Markdown using chatMarkdown (widget.Markdown +
+// copy-clean fenced code blocks) without touching legacy MDRenderer.
 func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) string {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {

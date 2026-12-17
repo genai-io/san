@@ -93,7 +93,7 @@ func TestHighlightCodeBlockLanguages(t *testing.T) {
 
 func TestHighlightCodeBlockEdgeCases(t *testing.T) {
 	th := DarkTheme()
-	keyStyle := th.Style().Fg(th.Accent)
+	keyStyle := th.Style().Fg(codeKeyColor(th))
 	strStyle := th.Style().Fg(th.Success)
 	kwStyle := th.Style().Fg(th.Focus).Bold()
 
@@ -179,6 +179,130 @@ func TestAssistantMessageInlineCodeCleanStylingAndNestedListIndent(t *testing.T)
 		}
 		if !foundDescCont {
 			t.Fatalf("%s theme: missing description continuation line:\n%s", th.Name, plain)
+		}
+	}
+}
+
+func TestAssistantMessageFencedCodeBlockCopyCleanAndPalette(t *testing.T) {
+	body := strings.Join([]string{
+		"下面是刚才实测保存的 `gemini-4-neon` 完整模型对象：",
+		"",
+		"```json",
+		"{",
+		`  "capabilities": {`,
+		`    "family": "gemini-4-neon",`,
+		`    "limits": {`,
+		`      "max_context_window_tokens": 265536,`,
+		`      "vision": true`,
+		"    }",
+		"  }",
+		"}",
+		"```",
+		"",
+		"```",
+		"plain block",
+		"```",
+		"",
+		"````markdown",
+		"```json",
+		`{"nested": true}`,
+		"```",
+		"````",
+		"",
+		"Inline triple backticks ```keep-inline``` stay inline.",
+	}, "\n")
+
+	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
+		th = th.WithProfile(theme.ProfileTrueColor)
+		ctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 72, Height: 40}}
+		am := NewAssistantMessage(ThinkingHidden)
+		am.SetText(body)
+		am.Finish(false)
+
+		lines := am.Render(ctx, 72)
+		raw := strings.Join(lines, "\n")
+		plain := ansi.Strip(raw)
+
+		foundOpeningBrace := false
+		foundClosingBrace := false
+		for _, line := range lines {
+			p := ansi.Strip(line)
+			if w := ansi.Width(line); w > 72 {
+				t.Fatalf("%s theme: line exceeds viewport width (%d > 72): %q", th.Name, w, p)
+			}
+			if strings.TrimSpace(p) == "json" {
+				t.Fatalf("%s theme: detached floating language label found:\n%s", th.Name, plain)
+			}
+			if strings.Contains(p, "│") || strings.Contains(p, "───") {
+				t.Fatalf("%s theme: code block should stay minimal without border rails or rules: %q", th.Name, p)
+			}
+			// 2-col assistant gutter + 2-col code block indent = 4 leading spaces.
+			if p == "    {" {
+				foundOpeningBrace = true
+			}
+			if p == "    }" {
+				foundClosingBrace = true
+			}
+		}
+		if !foundOpeningBrace || !foundClosingBrace {
+			t.Fatalf("%s theme: expected cleanly indented braces:\n%s", th.Name, plain)
+		}
+
+		keyStyle := th.Style().Fg(codeKeyColor(th))
+		strStyle := th.Style().Fg(th.Success)
+		numStyle := th.Style().Fg(th.Warning)
+		kwStyle := th.Style().Fg(th.Focus).Bold()
+
+		if !strings.Contains(raw, keyStyle.Render(`"capabilities"`)) {
+			t.Fatalf("%s theme: JSON key not styled with adaptive key color:\n%q", th.Name, raw)
+		}
+		if th.Appearance == theme.AppearanceLight && strings.Contains(raw, th.Style().Fg(th.Accent).Render(`"capabilities"`)) {
+			t.Fatalf("light theme: JSON keys must not fall back to dull slate Accent")
+		}
+		if !strings.Contains(raw, strStyle.Render(`"gemini-4-neon"`)) {
+			t.Fatalf("%s theme: JSON string not styled with Success color", th.Name)
+		}
+		if !strings.Contains(raw, numStyle.Render("265536")) {
+			t.Fatalf("%s theme: JSON number not styled with Warning color", th.Name)
+		}
+		if !strings.Contains(raw, kwStyle.Render("true")) {
+			t.Fatalf("%s theme: JSON boolean not styled with Focus bold", th.Name)
+		}
+
+		// Nested 4-backtick fence keeps inner triple-backtick lines intact.
+		if !strings.Contains(plain, `{"nested": true}`) {
+			t.Fatalf("%s theme: 4-backtick nested fence lost inner content:\n%s", th.Name, plain)
+		}
+		// Inline triple-backtick code span stays inline (not opened as a code block).
+		if !strings.Contains(plain, "Inline triple backticks keep-inline stay inline.") {
+			t.Fatalf("%s theme: inline triple-backtick span misparsed as fenced block:\n%s", th.Name, plain)
+		}
+	}
+}
+
+func TestCodeBlockStreamingUnclosedAndNarrowWidth(t *testing.T) {
+	th := LightTheme().WithProfile(theme.ProfileTrueColor)
+
+	// Unclosed streaming fence renders cleanly with no leaked backticks.
+	ctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 40, Height: 20}}
+	am := NewAssistantMessage(ThinkingHidden)
+	am.AppendText("```json\n{\"status\": \"streaming\"")
+	lines := am.Render(ctx, 40)
+	plain := ansi.Strip(strings.Join(lines, "\n"))
+	if strings.Contains(plain, "```") {
+		t.Fatalf("raw fence leaked while streaming:\n%s", plain)
+	}
+	if !strings.Contains(plain, `"status": "streaming"`) {
+		t.Fatalf("unexpected streaming code block render:\n%s", plain)
+	}
+
+	// Narrow width never overflows.
+	for _, w := range []int{1, 2, 6, 12} {
+		out := renderCodeBlock("typescript", "const x = 1", w, th)
+		for _, l := range out {
+			if got := ansi.Width(l); got > w {
+				t.Fatalf("width=%d: line overflowed (%d > %d): %q", w, got, w, ansi.Strip(l))
+			}
 		}
 	}
 }
