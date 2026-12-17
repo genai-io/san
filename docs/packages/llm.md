@@ -254,6 +254,7 @@ internal/llm/vendor_test.go   — the vendor seam, against stub endpoints.
 internal/llm/vendor_models_test.go — Codex catalog requests and live capabilities.
 internal/llm/vendor_credentials_test.go — fresh credential reads and environment bootstrap.
 internal/llm/vendor_signin_test.go — cross-process token rotation through the SDK transport.
+internal/llm/vendor_vertex_test.go — Vertex ADC/project discovery, gcloud sign-in, and auth error propagation.
 internal/llm/vendor_data_test.go — the data layers, the models.dev trim, and
                                 each model's ladder against its protocol.
 internal/llm/copilot_quota_test.go — Copilot quota decoding and failures.

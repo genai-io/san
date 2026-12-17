@@ -38,6 +38,8 @@ type AuthMethodEntry struct {
 	Status           llm.Status
 	EnvVars          []string
 	OptionalEnvVars  []string
+	InitialValues    map[string]string
+	ReadyDetail      string
 	Hint             string
 	InteractiveLogin bool
 }
@@ -525,6 +527,36 @@ func (m *ModelPicker) activateProviderRow() {
 	}
 }
 
+// OpenCredentialForm focuses the matching provider/auth row in the Providers
+// tab and opens its inline credential form (e.g. after gcloud login when no
+// default project ID could be detected).
+func (m *ModelPicker) OpenCredentialForm(providerID string, auth llm.AuthMethod) bool {
+	m.activeTab = 1
+	m.query = m.query[:0]
+	for _, p := range m.providers {
+		if p.ID != providerID {
+			continue
+		}
+		if len(p.AuthMethods) > 1 {
+			m.expandedProv[p.ID] = true
+		}
+		m.rebuildProviderRows()
+		for i, row := range m.providerRows {
+			if row.isAuth && row.auth.ProviderID == providerID && row.auth.AuthMethod == auth {
+				m.selected = i
+				m.openCredentialForm(row.auth)
+				return true
+			}
+			if !row.isAuth && row.provider.ID == providerID && len(row.provider.AuthMethods) == 1 && row.provider.AuthMethods[0].AuthMethod == auth {
+				m.selected = i
+				m.openCredentialForm(row.provider.AuthMethods[0])
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 	var vars []string
 	required := 0
@@ -543,13 +575,19 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 		m.SetStatus("No configurable credentials for "+am.DisplayName, true)
 		return
 	}
+	values := make([][]rune, len(vars))
+	for i, name := range vars {
+		if initVal := strings.TrimSpace(am.InitialValues[name]); initVal != "" {
+			values[i] = []rune(initVal)
+		}
+	}
 	m.credForm = credFormState{
 		active:     true,
 		providerID: am.ProviderID,
 		auth:       am.AuthMethod,
 		vars:       vars,
 		required:   required,
-		values:     make([][]rune, len(vars)),
+		values:     values,
 		masked:     am.AuthMethod != llm.AuthVertex,
 		hint:       am.Hint,
 	}
@@ -656,7 +694,15 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		var hints string
 		switch {
 		case m.credForm.active:
-			hints = "Type or paste key · Tab next field · Enter save & connect · Esc cancel"
+			noun := "key"
+			if !m.credForm.masked {
+				noun = "value"
+			}
+			if len(m.credForm.vars) > 1 {
+				hints = "Type or paste " + noun + " · Tab next field · Enter save & connect · Esc cancel"
+			} else {
+				hints = "Type or paste " + noun + " · Enter save & connect · Esc cancel"
+			}
 		case m.activeTab == 0:
 			hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
 		default:
@@ -865,7 +911,9 @@ func (m *ModelPicker) renderProvidersBody(th *theme.Theme, w, listLimit int) []s
 func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 	var out []string
 	if m.credForm.hint != "" {
-		out = append(out, "      "+th.Fg(th.Muted, ansi.Truncate(m.credForm.hint, max(1, w-6), "…")))
+		for _, line := range ansi.Wrap(th.Fg(th.Muted, m.credForm.hint), max(1, w-6)) {
+			out = append(out, "      "+line)
+		}
 	}
 	for i, varName := range m.credForm.vars {
 		val := string(m.credForm.values[i])
@@ -887,7 +935,11 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 				surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
 			)
 		} else if display == "" {
-			spans = append(spans, surfaceSpan{text: "(empty)", style: th.Style().Fg(th.Dim)})
+			placeholder := "(empty)"
+			if i >= m.credForm.required {
+				placeholder = "(optional)"
+			}
+			spans = append(spans, surfaceSpan{text: placeholder, style: th.Style().Fg(th.Dim)})
 		} else {
 			spans = append(spans, surfaceSpan{text: clipInputTail(display, max(1, boxW-2)), style: th.Style().Fg(th.Muted)})
 		}
@@ -952,9 +1004,15 @@ func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
 	case llm.StatusConnected:
 		return th.Fg(th.Success, "connected")
 	case llm.StatusAvailable:
+		if am.ReadyDetail != "" {
+			return th.Fg(th.Warning, fmt.Sprintf("ready (%s) · Enter to connect", am.ReadyDetail))
+		}
 		return th.Fg(th.Warning, "ready · Enter to connect")
 	default:
 		if am.InteractiveLogin {
+			if am.AuthMethod == llm.AuthVertex {
+				return th.Fg(th.Dim, "Enter to sign in with gcloud")
+			}
 			return th.Fg(th.Dim, "Enter to sign in")
 		}
 		if len(am.EnvVars) > 0 {

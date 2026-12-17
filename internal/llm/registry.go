@@ -205,6 +205,9 @@ func GetProvidersWithStatus(store *Store) map[ProviderID][]AuthMethodStatus {
 // IsReady reports whether an auth method's credentials are in place, so it can
 // be shown as available to connect.
 func IsReady(meta Meta) bool {
+	if meta.AuthMethod == AuthVertex {
+		return len(meta.EnvVars) > 0 && HasVertexADC() && ResolveVertexProject(meta.EnvVars[0]) != ""
+	}
 	// No env vars means the credential comes from an interactive sign-in (e.g.
 	// a ChatGPT subscription). Without stored credentials it is not ready —
 	// treat it as "not configured" rather than showing a misleading
