@@ -453,10 +453,10 @@ aside {
   --step-color: var(--c-unknown);
   display: grid;
   grid-template-columns: 5ch minmax(0, 1fr);
-  align-items: start;
+  align-items: baseline;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.56rem 0.85rem;
+  padding: 0.38rem 0.85rem;
   color: var(--bone);
   background: transparent;
   font: inherit;
@@ -483,34 +483,27 @@ aside {
 .step-seq {
   color: var(--bone-3);
   font-size: 0.72rem;
-  padding-top: 0.09rem;
 }
 .step-line {
   display: flex;
   align-items: baseline;
-  gap: 0.65rem;
+  gap: 0.55rem;
+  min-width: 0;
 }
 .step-label, .step-preview {
-  flex: 1;
   min-width: 0;
   font-family: var(--font-sans);
 }
-.step-label, .step-seq, .step-source, .step-status {
+.step-label, .step-preview, .step-seq, .step-source, .step-status {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.step-preview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
 .step-label {
+  flex: 0 1 auto;
   padding-left: 0.85rem;
   position: relative;
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 600;
 }
 .step-label::before {
@@ -524,16 +517,22 @@ aside {
   transform: translateY(-50%);
   background: var(--step-color);
 }
-.step-meta {
-  margin-top: 0.14rem;
-  padding-left: 0.85rem;
+.step-preview {
+  flex: 1 1 0;
   color: var(--bone-2);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
 }
-.step-source, .step-status { max-width: 45%; font-size: 0.68rem; }
-.step-source { color: var(--bone-3); }
-.step-status { color: var(--bone-2); }
+.step-label + .step-status,
+.step-label + .step-source {
+  margin-left: auto;
+}
+.step-source, .step-status {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+}
+.step-status { max-width: 35%; color: var(--bone-2); }
 .step-status.failed { color: #ec9a96; }
+.step-source { max-width: 25%; color: var(--bone-3); }
 
 .row {
   display: grid;

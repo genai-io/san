@@ -338,6 +338,13 @@ test('timeline separates hook status, message preview and source from raw payloa
   assert.equal(byClass(finish,'step-source').textContent,'← #2');
   assert.equal(byClass(finish,'step-preview').textContent,'end turn · 12 ms');
   assert.equal(byClass(long,'step-preview').textContent,'x'.repeat(180)+'…');
+  assert.equal(byClass(long,'step-preview').title,'x'.repeat(400));
+  for (const row of timeline.children) {
+    assert.equal(descendants(row).filter(node=>node.className?.split(' ').includes('step-line')).length,1);
+    assert.equal(descendants(row).some(node=>node.className?.split(' ').includes('step-meta')),false);
+  }
+  assert.deepEqual(descendants(finish).filter(node=>['step-label','step-preview','step-status','step-source'].includes(node.className)).map(node=>node.className),
+    ['step-label','step-preview','step-status','step-source']);
   assert.equal(v.element('#timeline-count').textContent,'6 steps');
   v.element('#filter-hook').listeners.change({target:{checked:false}});
   assert.equal(v.element('#timeline-count').textContent,'5 of 6 steps');
@@ -472,7 +479,7 @@ test('tool details join the invocation, rendered file diff and model-facing resu
     event(5,'tool.finish',{call_id:'call-id',outcome:'success',duration_ms:0,details:{Path:'file.txt',EditCount:1,AddedLines:1,RemovedLines:1,
       UnifiedDiff:'@@ -1 +1 @@\n-before\n+after\n'}},{seq:2})]));
   const done=v.showDetail(3), detail=v.element('#detail-body');
-  assert.match(v.element('#timeline').children[3].textContent,/Tool · ExecutionSuccessEdit/);
+  assert.match(v.element('#timeline').children[3].textContent,/Tool · ExecutionEdit.*Success← #2/);
   const details=expand(detail,'Event');
   assert.equal(originalJSON(details),input);
   assert.match(details.textContent,/Duration0 ms.*File changes.*Model-facing result.*File updated/s);
