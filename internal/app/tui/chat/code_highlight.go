@@ -428,6 +428,23 @@ var (
 	yamlKeywords = map[string]bool{"true": true, "false": true, "null": true, "yes": true, "no": true}
 )
 
+// InlineCodeStyle renders Markdown inline code spans with a calm foreground
+// accent (no background fill or extra padding spaces) so dense identifier
+// summaries stay crisp and visually distinct from shell command cards.
+func InlineCodeStyle(th *theme.Theme) theme.Style {
+	if th == nil {
+		th = DarkTheme()
+	}
+	return th.Style().Fg(adaptiveHex(th, "#7DD3FC", "#0C5A78"))
+}
+
+func newChatMarkdown() *widget.Markdown {
+	return widget.NewMarkdown(widget.MarkdownOptions{
+		CodeHighlighter: HighlightCodeBlock,
+		InlineCodeStyle: InlineCodeStyle,
+	})
+}
+
 // renderNativeMarkdown renders Markdown using tui-go's native widget.Markdown
 // and zero-dependency HighlightCodeBlock without touching legacy MDRenderer.
 func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) string {
@@ -435,7 +452,7 @@ func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) stri
 	if trimmed == "" {
 		return ""
 	}
-	md := widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
+	md := newChatMarkdown()
 	md.SetText(trimmed)
 	return strings.Join(md.Render(ctx, max(1, width)), "\n")
 }

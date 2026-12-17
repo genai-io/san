@@ -78,8 +78,8 @@ github.com/felixge/httpsnoop v1.0.4 h1:NFTV2Zj1bL4mc9sqWACXbQFVBBg2W3GPvqp8/ESS2
 github.com/felixge/httpsnoop v1.0.4/go.mod h1:m8KPJKqk1gH5J9DgRY2ASl2lWCfGKXixSwevea8zH2U=
 github.com/genai-io/sdk-go v0.9.3-0.20261121090133-070883cbe1b5 h1:8sagiccHpknO8rQ/0aX/ZEAwGHGJMUayHmNalSh9tIM=
 github.com/genai-io/sdk-go v0.9.3-0.20261121090133-070883cbe1b5/go.mod h1:OO6+jwN2Cj4hoD+9vB/w+ARAB+RYBZo2vUy1SctPEwQ=
-github.com/genai-io/tui-go v0.6.1 h1:c9YYyIRY3hvUj9XqkjZBlZbGNq2YN9F+8ivr6VAT0oE=
-github.com/genai-io/tui-go v0.6.1/go.mod h1:P7B0XPlEpRzbBbbQbwpN+z/pIX0mrpuDTas7Yq45t3k=
+github.com/genai-io/tui-go v0.6.2 h1:YNaHGrx1RaP3+7UPDfrsXoeGpFajnZK/ThdDDHFCyrg=
+github.com/genai-io/tui-go v0.6.2/go.mod h1:P7B0XPlEpRzbBbbQbwpN+z/pIX0mrpuDTas7Yq45t3k=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
