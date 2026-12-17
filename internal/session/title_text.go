@@ -19,5 +19,8 @@ func extractUserText(msg core.Message) (string, bool) {
 		return "", false
 	}
 	text := harnessInjectedRe.ReplaceAllString(msg.Text(), "")
+	if core.IsOutputLimitResumePrompt(text) {
+		return "", false
+	}
 	return text, text != ""
 }

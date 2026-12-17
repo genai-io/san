@@ -607,6 +607,49 @@ func (h *Host) finishTurnIdle(result core.Result) {
 	h.prepareRecap()
 }
 
+func (h *Host) showStopNotice(result core.Result) {
+	switch result.StopReason {
+	case "", core.StopCanceled, core.StopError:
+		return
+	case core.StopEndTurn:
+		if result.ToolUses > 0 && strings.TrimSpace(result.Content) == "" && !lastAssistantHasImages(result.Messages) {
+			h.addNotice(chat.NoticeInfo, "Completed tool calls with no text reply.")
+		}
+	default:
+		h.addNotice(chat.NoticeWarning, formatStopNotice(result.StopReason, result.StopDetail))
+	}
+}
+
+func formatStopNotice(reason core.StopReason, detail string) string {
+	var base string
+	switch reason {
+	case core.StopRefused:
+		base = "Response declined by the model"
+	case core.StopTruncated:
+		base = "Response reached the output token limit"
+	case core.StopMaxSteps:
+		base = "Stopped after reaching the step limit"
+	case core.StopSequence:
+		base = "Stopped at a configured stop sequence"
+	case core.StopHook:
+		base = "Stopped by hook"
+	default:
+		base = fmt.Sprintf("Turn stopped (%s)", reason)
+	}
+	if d := strings.TrimSpace(detail); d != "" {
+		return base + " · " + d
+	}
+	return base + "."
+}
+
+func lastAssistantHasImages(msgs []core.Message) bool {
+	if len(msgs) == 0 {
+		return false
+	}
+	last := msgs[len(msgs)-1]
+	return last.Role == ai.RoleAssistant && last.Content.HasImages()
+}
+
 func (h *Host) fireStopFailureHook(err error) {
 	if h.hooks == nil || err == nil {
 		return

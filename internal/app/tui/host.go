@@ -140,6 +140,7 @@ type Host struct {
 	activeAutopilot           *overlay.Autopilot
 	termSize                  term.Size
 	outboxCancel              context.CancelFunc
+	activeOutbox              <-chan core.Event
 	permCancel                context.CancelFunc
 	mcpConnectCancel          context.CancelFunc
 	spinnerStop               chan struct{}
@@ -1345,6 +1346,7 @@ func (h *Host) stopPumps() {
 		h.outboxCancel()
 		h.outboxCancel = nil
 	}
+	h.activeOutbox = nil
 	if h.permCancel != nil {
 		h.permCancel()
 		h.permCancel = nil

@@ -231,7 +231,7 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 				return false
 			}
 			m := p.Messages[0]
-			return !(m.Role == ai.RoleUser && len(m.ToolResults()) > 0)
+			return !(m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())))
 		case *session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
 			return true
 		default:
@@ -1366,7 +1366,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
-			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || chat.IsAgentEnvelope(msg.Content) {
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || core.IsOutputLimitResumePrompt(msg.Content) || chat.IsAgentEnvelope(msg.Content) {
 				continue
 			}
 			raw := msg.DisplayContent

@@ -281,6 +281,9 @@ func (h *Host) rebuildTranscriptFromSession() {
 				h.layout.Document.Append(chat.NewNotice(chat.NoticeInfo, summaryLabel))
 				continue
 			}
+			if core.IsOutputLimitResumePrompt(msg.Content) {
+				continue
+			}
 			display := msg.DisplayContent
 			if display == "" {
 				display = msg.Content

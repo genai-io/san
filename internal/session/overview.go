@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -114,7 +115,7 @@ func (p *Projection) userPrompt(latest bool) string {
 			}
 			text = strings.TrimSpace(prefix)
 		}
-		if text != "" && !isEnvelope(text) {
+		if text != "" && !isEnvelope(text) && !core.IsOutputLimitResumePrompt(text) {
 			return truncateRunes(strings.Join(strings.Fields(text), " "), lastPromptRunes)
 		}
 	}

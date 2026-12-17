@@ -112,6 +112,9 @@ func (h *acpHost) load(ctx context.Context, turn *acp.Turn, req protocol.LoadSes
 		}
 		text := row.Content
 		if row.Role == core.ChatUser {
+			if core.IsOutputLimitResumePrompt(row.Content) {
+				continue
+			}
 			text = row.DisplayContent
 		}
 		for len(text) > 0 {
