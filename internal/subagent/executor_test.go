@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -404,6 +405,27 @@ func TestSubagentPrefersReadWhenReadAndShellAreAvailable(t *testing.T) {
 }
 
 func TestSubagentFileReadingGuidanceFollowsEffectiveTools(t *testing.T) {
+	stubDir := t.TempDir()
+	catStub := "cat"
+	if runtime.GOOS == "windows" {
+		catStub += ".exe"
+		if pathext := os.Getenv("PATHEXT"); !strings.Contains(strings.ToUpper(pathext), ".EXE") {
+			if pathext == "" {
+				t.Setenv("PATHEXT", ".EXE")
+			} else {
+				t.Setenv("PATHEXT", ".EXE;"+pathext)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stubDir, catStub), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pathEnv := stubDir
+	if existing := os.Getenv("PATH"); existing != "" {
+		pathEnv += string(os.PathListSeparator) + existing
+	}
+	t.Setenv("PATH", pathEnv)
+
 	for _, tc := range []struct {
 		name    string
 		schemas []core.ToolSchema
@@ -436,6 +458,42 @@ func TestSubagentFileReadingGuidanceFollowsEffectiveTools(t *testing.T) {
 	allowed, reason := subagentPermissionFunc(PermissionExplore, nil, nil)(context.Background(), tool.ToolBash, map[string]any{"command": "python3 -c 'print(1)'"})
 	if allowed || !strings.Contains(reason, "interpreters") {
 		t.Fatalf("explore interpreter permission = %v, %q", allowed, reason)
+	}
+}
+
+func TestBashReadFallbackGuidanceAdaptsToAvailableCommands(t *testing.T) {
+	has := func(cmds ...string) func(string) bool {
+		return func(name string) bool {
+			for _, cmd := range cmds {
+				if cmd == name {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	withRG := bashReadFallbackGuidance(has("cat", "head", "rg", "grep"))
+	if !strings.Contains(withRG, "cat path, head -n 100 path, or rg -n '^' path") {
+		t.Fatalf("with rg = %q", withRG)
+	}
+
+	withGrepOnly := bashReadFallbackGuidance(has("cat", "head", "grep"))
+	if !strings.Contains(withGrepOnly, "cat path, head -n 100 path, or grep -n '^' path") || strings.Contains(withGrepOnly, "rg -n") {
+		t.Fatalf("with grep only = %q", withGrepOnly)
+	}
+	if allowed, reason := subagentPermissionFunc(PermissionExplore, nil, nil)(context.Background(), tool.ToolBash, map[string]any{"command": "grep -n '^' path"}); !allowed {
+		t.Fatalf("explore denied fallback grep command: %s", reason)
+	}
+
+	catAndHead := bashReadFallbackGuidance(has("cat", "head"))
+	if !strings.Contains(catAndHead, "cat path or head -n 100 path") || strings.Contains(catAndHead, "rg -n") || strings.Contains(catAndHead, "grep -n") {
+		t.Fatalf("cat and head = %q", catAndHead)
+	}
+
+	minimal := bashReadFallbackGuidance(has())
+	if minimal != "Read is unavailable. Read file contents with Bash, subject to the tool constraints." {
+		t.Fatalf("minimal = %q", minimal)
 	}
 }
 

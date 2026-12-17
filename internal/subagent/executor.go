@@ -773,7 +773,7 @@ func fileReadToolGuidance(schemas []core.ToolSchema, mode PermissionMode) string
 	var guidance string
 	switch shell {
 	case tool.ToolBash:
-		guidance = "Read is unavailable. Read file contents with Bash using cat path, head -n 100 path, or rg -n '^' path, subject to the tool constraints."
+		guidance = bashReadFallbackGuidance(bashShell().HasCommand)
 	case tool.ToolPowerShell:
 		guidance = "Read is unavailable. Read file contents with PowerShell using Get-Content path or Get-Content path -TotalCount 100, subject to the tool constraints."
 	default:
@@ -783,6 +783,40 @@ func fileReadToolGuidance(schemas []core.ToolSchema, mode PermissionMode) string
 		guidance += " Python, Node, and other interpreters are not classified as read-only, even when a script only reads files."
 	}
 	return guidance
+}
+
+func bashShell() infrashell.Shell {
+	for _, sh := range infrashell.Shells() {
+		if sh.Kind != infrashell.ShellPowerShell {
+			return sh
+		}
+	}
+	return infrashell.Shell{Kind: infrashell.ShellBash}
+}
+
+func bashReadFallbackGuidance(hasCommand func(string) bool) string {
+	var cmds []string
+	if hasCommand("cat") {
+		cmds = append(cmds, "cat path")
+	}
+	if hasCommand("head") {
+		cmds = append(cmds, "head -n 100 path")
+	}
+	if hasCommand("rg") {
+		cmds = append(cmds, "rg -n '^' path")
+	} else if hasCommand("grep") {
+		cmds = append(cmds, "grep -n '^' path")
+	}
+	switch len(cmds) {
+	case 0:
+		return "Read is unavailable. Read file contents with Bash, subject to the tool constraints."
+	case 1:
+		return fmt.Sprintf("Read is unavailable. Read file contents with Bash using %s, subject to the tool constraints.", cmds[0])
+	case 2:
+		return fmt.Sprintf("Read is unavailable. Read file contents with Bash using %s or %s, subject to the tool constraints.", cmds[0], cmds[1])
+	default:
+		return fmt.Sprintf("Read is unavailable. Read file contents with Bash using %s, or %s, subject to the tool constraints.", strings.Join(cmds[:len(cmds)-1], ", "), cmds[len(cmds)-1])
+	}
 }
 
 // subagentCompactFunc summarizes the conversation on the run's own model so
