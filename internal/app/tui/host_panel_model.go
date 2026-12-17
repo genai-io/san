@@ -386,5 +386,5 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched model to %s (%s)", h.modelDisplayName(), llm.ProviderDisplayName(pid)))
+	h.redraw()
 }

@@ -665,15 +665,14 @@ func (h *Host) showCardOverlaySized(comp tui.Component, widthPct, maxWidth, maxH
 // CycleThinkingEffort cycles provider-native thinking effort (Ctrl+T / /think).
 func (h *Host) CycleThinkingEffort() {
 	if h.provider == nil || h.currentModel == nil || h.store == nil {
-		h.showToast("No active model")
+		h.showStatus("No active model")
 		return
 	}
 	next, ok := llm.NextThinkingEffortForModel(h.provider, h.store, h.currentModel, h.effectiveThinkingEffort())
 	if !ok {
-		h.showToast("Thinking effort not configurable")
+		h.showStatus("Thinking effort not configurable")
 		return
 	}
 	h.applyThinkingEffort(next, true)
 	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
-	h.showToast("Thinking: " + next)
 }

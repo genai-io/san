@@ -12,7 +12,7 @@ import (
 
 func TestStatusBarSubscriptionUsagePriority(t *testing.T) {
 	sb := NewStatusBar()
-	sb.Update(StatusSnapshot{
+	sb.Update(Status{
 		ModelName:         "gpt-4.1",
 		ContextTokens:     1200,
 		ContextWindow:     128000,
@@ -43,32 +43,32 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		snap   StatusSnapshot
+		snap   Status
 		prefix string
 	}{
 		{
 			name:   "yolo mode",
-			snap:   StatusSnapshot{OperationMode: setting.ModeBypassPermissions, ModelName: "DeepSeek V4 Pro", ContextTokens: 4700, ContextWindow: 1_000_000},
+			snap:   Status{OperationMode: setting.ModeBypassPermissions, ModelName: "DeepSeek V4 Pro", ContextTokens: 4700, ContextWindow: 1_000_000},
 			prefix: " ⏵⏵ YOLO",
 		},
 		{
 			name:   "auto accept mode",
-			snap:   StatusSnapshot{OperationMode: setting.ModeAutoAccept, ModelName: "DeepSeek V4 Pro"},
+			snap:   Status{OperationMode: setting.ModeAutoAccept, ModelName: "DeepSeek V4 Pro"},
 			prefix: " ⏵⏵ accept edits",
 		},
 		{
 			name:   "autopilot mode",
-			snap:   StatusSnapshot{OperationMode: setting.ModeAutoPilot, ModelName: "DeepSeek V4 Pro"},
+			snap:   Status{OperationMode: setting.ModeAutoPilot, ModelName: "DeepSeek V4 Pro"},
 			prefix: " ⏵⏵ autopilot",
 		},
 		{
 			name:   "default mode hint",
-			snap:   StatusSnapshot{ModeHint: true, ModelName: "DeepSeek V4 Pro"},
+			snap:   Status{ModeHint: true, ModelName: "DeepSeek V4 Pro"},
 			prefix: " default mode",
 		},
 		{
 			name:   "group only",
-			snap:   StatusSnapshot{Group: "core", GroupSelf: "lead", ModelName: "DeepSeek V4 Pro"},
+			snap:   Status{Group: "core", GroupSelf: "lead", ModelName: "DeepSeek V4 Pro"},
 			prefix: " ◆ core/lead",
 		},
 	}
@@ -98,7 +98,7 @@ func TestStatusBarModelAndThinkingHierarchy(t *testing.T) {
 		ctx := tui.RenderContext{Theme: th}
 
 		// Standard effort: model uses calm statusModelColor; effort recedes to Dim.
-		sb.Update(StatusSnapshot{
+		sb.Update(Status{
 			ModelName: "Gemini 4 Neon",
 			Thinking:  "high",
 		})
@@ -115,7 +115,7 @@ func TestStatusBarModelAndThinkingHierarchy(t *testing.T) {
 
 		// Off/none effort is omitted.
 		for _, suppressed := range []string{"", "off", "none"} {
-			sb.Update(StatusSnapshot{ModelName: "Gemini 4 Neon", Thinking: suppressed})
+			sb.Update(Status{ModelName: "Gemini 4 Neon", Thinking: suppressed})
 			plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
 			if strings.Contains(plain, "(") {
 				t.Fatalf("%s: thinking=%q should not render parenthetical: %q", th.Name, suppressed, plain)

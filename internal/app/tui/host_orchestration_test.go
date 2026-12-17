@@ -18,7 +18,16 @@ import (
 )
 
 func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
-	h, _ := newTestHost(t, 100, 30)
+	h, ht := newTestHost(t, 100, 30)
+
+	h.CycleOperationMode()
+	h.Engine().RenderNow()
+	if h.modeHint {
+		t.Fatalf("CycleOperationMode should clear startup mode hint")
+	}
+	if screen := strings.Join(ht.ScreenLines(), "\n"); strings.Contains(screen, "shift+tab to cycle") {
+		t.Fatalf("expected no redundant shift+tab hint after cycling mode:\n%s", screen)
+	}
 
 	editArgs := map[string]any{"file_path": filepath.Join(h.cwd, "file.go")}
 	bashArgs := map[string]any{"command": "python script.py"}
@@ -190,7 +199,7 @@ func TestAsyncHookCallbackPreservesBackgroundHookContextBlock(t *testing.T) {
 }
 
 func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
-	h, _ := newTestHost(t, 100, 30)
+	h, ht := newTestHost(t, 100, 30)
 	cwd := t.TempDir()
 	store, err := llm.NewStoreForCwd(cwd)
 	if err != nil {
@@ -258,6 +267,31 @@ func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
 	h.CycleThinkingEffort()
 	if h.thinkingEffort != "low" {
 		t.Fatalf("CycleThinkingEffort from saved high = %q, want low", h.thinkingEffort)
+	}
+	h.Engine().RenderNow()
+	if h.statusMsg != "" {
+		t.Fatalf("CycleThinkingEffort set redundant status message %q", h.statusMsg)
+	}
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "think-model (low)") {
+		t.Fatalf("expected status bar to show think-model (low):\n%s", screen)
+	}
+	if strings.Contains(screen, "Thinking:") || strings.Contains(screen, "Thinking effort") {
+		t.Fatalf("expected no redundant thinking toast or notice:\n%s", screen)
+	}
+
+	h.handleThinkCommand("high")
+	if h.thinkingEffort != "high" {
+		t.Fatalf("handleThinkCommand(high) = %q, want high", h.thinkingEffort)
+	}
+	h.handleThinkCommand("")
+	if h.thinkingEffort != "low" {
+		t.Fatalf("handleThinkCommand('') = %q, want low", h.thinkingEffort)
+	}
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if strings.Contains(screen, "Thinking:") || strings.Contains(screen, "Thinking effort") {
+		t.Fatalf("expected /think to update status bar without redundant notices:\n%s", screen)
 	}
 
 	// Catalog refresh syncs h.thinkingEffort when unset.

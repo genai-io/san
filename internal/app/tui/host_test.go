@@ -103,6 +103,9 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	if !strings.Contains(expandedScreen, "line 1 hidden-head") {
 		t.Fatalf("expected Ctrl+E to expand full tool output in place:\n%s", expandedScreen)
 	}
+	if h.statusMsg != "" || strings.Contains(expandedScreen, "Tools expanded") {
+		t.Fatalf("expected no redundant toast on Ctrl+E, got toast=%q:\n%s", h.statusMsg, expandedScreen)
+	}
 
 	// 3. Thinking follows San's default ThinkingDisplayFull (expanded); CycleThinkingDisplay cycles Expanded -> Hidden -> Collapsed -> Expanded.
 	if !strings.Contains(expandedScreen, "analyzing repository structure") {
@@ -193,6 +196,9 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	if h.Engine().Mode() != tui.ModeInline {
 		t.Fatalf("expected ModeInline after /mode")
 	}
+	if h.statusMsg != "" {
+		t.Fatalf("expected no redundant toast after /mode, got %q", h.statusMsg)
+	}
 
 	// Switch theme via /theme.
 	before := h.Engine().Theme().Name
@@ -200,6 +206,9 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	h.Engine().RenderNow()
 	if h.Engine().Theme().Name == before {
 		t.Fatalf("expected theme to toggle from %q", before)
+	}
+	if h.statusMsg != "" {
+		t.Fatalf("expected no redundant toast after /theme, got %q", h.statusMsg)
 	}
 
 	// /settings opens bordered 3-tab Settings card cleanly without clipping bottom border:
@@ -757,11 +766,19 @@ func TestModelPickerDataSwitchModelAndCompositeRepair(t *testing.T) {
 		AuthMethod: string(llm.AuthAPIKey),
 		ModelID:    "other-model",
 	})
+	h.Engine().RenderNow()
 	if h.provider.Name() != string(provOther)+":"+string(llm.AuthAPIKey) {
 		t.Fatalf("expected provider %s:api_key, got %s", provOther, h.provider.Name())
 	}
 	if cur := store.CurrentModel(); cur == nil || cur.Provider != provOther || cur.AuthMethod != llm.AuthAPIKey || cur.ModelID != "other-model" {
 		t.Fatalf("unexpected persisted model after switch: %+v", cur)
+	}
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "Other Model") {
+		t.Fatalf("expected status bar to show switched model:\n%s", screen)
+	}
+	if strings.Contains(screen, "Switched model") {
+		t.Fatalf("expected no redundant notice after switching model:\n%s", screen)
 	}
 
 	// If the saved provider is later disconnected, resolveInitialModel must NOT pair

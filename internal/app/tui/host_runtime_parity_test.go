@@ -50,7 +50,7 @@ func TestAutopilotRuntimeStatusBarAndSecretPrompt(t *testing.T) {
 	if h.autoPilot.Mission != "Ship the release cleanly" || h.beforeGoal == nil {
 		t.Fatalf("expected goal mission and beforeGoal snapshot, got mission=%q beforeGoal=%v", h.autoPilot.Mission, h.beforeGoal)
 	}
-	h.modeHintAt = time.Time{} // clear transient hint so full telemetry renders
+	h.modeHint = false // clear transient hint so full telemetry renders
 
 	// 2. Judge decision telemetry renders on StatusBar.
 	h.recordJudgeDecision(context.Background(), true, "safe")
@@ -111,7 +111,7 @@ func TestCronAndGroupRuntimeWiring(t *testing.T) {
 	})
 	h.provider = &stubProvider{name: "fake"}
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
-	h.modeHintAt = time.Time{}
+	h.modeHint = false
 
 	// 1. /loop cron scheduler queues due job while streaming.
 	h.cron = cron.NewScheduler()
@@ -325,7 +325,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	})
 	h.provider = &stubProvider{name: "fake"}
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
-	h.modeHintAt = time.Time{}
+	h.modeHint = false
 
 	// 1. Approval 2-step broad-grant confirmation + "1 of N pending" badge.
 	var picked overlay.ApprovalChoice
@@ -375,7 +375,7 @@ func TestRemainingParityPolish(t *testing.T) {
 
 	// 3. StatusBar semantic context color near compaction threshold + compacted ×N + HookStatusMessage override.
 	sb := chat.NewStatusBar()
-	sb.Update(chat.StatusSnapshot{
+	sb.Update(chat.Status{
 		ModelName:           "GPT-6.2",
 		ContextTokens:       90000,
 		ContextWindow:       128000,
@@ -396,7 +396,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	if !strings.Contains(sbRaw, chat.DarkTheme().Fg(chat.DarkTheme().Warning, "90.0k/128.0k")) {
 		t.Fatalf("expected warning-colored context ratio near compaction threshold, got raw:\n%q", sbRaw)
 	}
-	sb.Update(chat.StatusSnapshot{
+	sb.Update(chat.Status{
 		ModelName:           "GPT-6.2",
 		ContextTokens:       96000,
 		ContextWindow:       128000,

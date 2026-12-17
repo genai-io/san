@@ -262,7 +262,7 @@ func (h *Host) handleBtwCommand(args string) {
 		if h.layout != nil && h.layout.Composer != nil {
 			h.layout.Composer.SetText("/btw ")
 		}
-		h.showToast("Ask a side question without interrupting the main turn")
+		h.showStatus("Ask a side question without interrupting the main turn")
 		return
 	}
 	client := h.buildLLMClient()
@@ -394,7 +394,6 @@ func (h *Host) handleThinkCommand(args string) {
 	arg := strings.TrimSpace(strings.ToLower(args))
 	if arg == "" || arg == "toggle" {
 		h.CycleThinkingEffort()
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Thinking effort: %s", h.thinkingEffort))
 		return
 	}
 	if arg == "off" && !slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "off") }) &&
@@ -405,7 +404,6 @@ func (h *Host) handleThinkCommand(args string) {
 		if strings.EqualFold(arg, allowed) {
 			h.applyThinkingEffort(allowed, true)
 			_ = h.store.SetThinkingEffort(h.currentModel.ModelID, allowed)
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Thinking effort set to %s", allowed))
 			return
 		}
 	}
