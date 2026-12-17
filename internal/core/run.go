@@ -27,19 +27,17 @@ import (
 // Two things an exchange asks for live elsewhere: what the model may call is
 // toolset.go, and shortening the conversation is compact.go.
 type agent struct {
-	id             string
-	system         System
-	tools          *Tools
-	inference      InferenceConfig
-	compaction     CompactionConfig
-	gate           Gate
-	resultFilter   ResultFilter
-	inbox          chan Inbound
-	outbox         chan Event
-	onEvent        func(Event)
-	onStep         func(context.Context)
-	maxSteps       atomic.Int64
-	stopAfterTools bool
+	id           string
+	system       System
+	tools        *Tools
+	inference    InferenceConfig
+	compaction   CompactionConfig
+	gate         Gate
+	resultFilter ResultFilter
+	inbox        chan Inbound
+	outbox       chan Event
+	onEvent      func(Event)
+	onStep       func(context.Context)
 
 	// inner holds the conversation and runs one exchange at a time.
 	inner *sdkagent.Agent
@@ -382,7 +380,6 @@ func (a *agent) ThinkAct(ctx context.Context) (*Result, error) {
 	a.inner.SetSystem(a.system.Prompt())
 	a.inner.SetTools(a.offered()...)
 
-	a.stopAfterTools = false
 	out := &Result{}
 	var turnErr error
 
@@ -429,18 +426,9 @@ func (a *agent) fold(ctx context.Context, event sdkagent.Event, out *Result) {
 		}
 	}
 	a.emit(ctx, event)
-	if added, ok := event.(sdkagent.MessageAdded); ok && len(added.Message.ToolResults()) > 0 {
-		stop := a.stopAfterTools
-		a.stopAfterTools = false
-		if !stop && a.onStep != nil && ctx.Err() == nil && a.hasNextStep(out.Steps) {
-			a.onStep(ctx)
-		}
+	if added, ok := event.(sdkagent.MessageAdded); ok && len(added.Message.ToolResults()) > 0 && a.onStep != nil && ctx.Err() == nil {
+		a.onStep(ctx)
 	}
-}
-
-func (a *agent) hasNextStep(completed int) bool {
-	limit := int(a.maxSteps.Load())
-	return limit <= 0 || completed < limit
 }
 
 func (a *agent) emitContextNotice(ctx context.Context) {
@@ -512,7 +500,4 @@ func (a *agent) postInfer(_ context.Context, resp *ai.Response) error {
 
 func (a *agent) Pending() int { return a.inner.Pending() }
 
-func (a *agent) SetMaxSteps(n int) {
-	a.maxSteps.Store(int64(n))
-	sdkagent.WithMaxSteps(n)(a.inner)
-}
+func (a *agent) SetMaxSteps(n int) { sdkagent.WithMaxSteps(n)(a.inner) }

@@ -264,23 +264,6 @@ func NewAgent(cfg Config) Agent {
 		onEvent:      cfg.OnEvent,
 		onStep:       cfg.OnStep,
 	}
-	a.maxSteps.Store(int64(cfg.MaxSteps))
-
-	outputAdmission := cfg.OutputAdmission
-	if cfg.OnStep != nil {
-		base := outputAdmission
-		outputAdmission = func(ctx context.Context, c sdkagent.OutputAdmission) error {
-			if base != nil {
-				if err := base(ctx, c); err != nil {
-					return err
-				}
-			}
-			if c.Response == nil && c.Terminate {
-				a.stopAfterTools = true
-			}
-			return nil
-		}
-	}
 
 	// The SDK agent needs a client and San has none yet: which one answers a
 	// turn depends on what the turn sends, so PreInfer resolves it per call.
@@ -301,7 +284,7 @@ func NewAgent(cfg Config) Agent {
 		sdkagent.WithHooks(a.hooks()),
 		sdkagent.WithInferenceAdmission(cfg.InferenceAdmission),
 		sdkagent.WithToolAdmission(cfg.ToolAdmission),
-		sdkagent.WithOutputAdmission(outputAdmission),
+		sdkagent.WithOutputAdmission(cfg.OutputAdmission),
 	)
 	if err != nil {
 		panic("core.NewAgent: " + err.Error())
