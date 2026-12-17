@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,14 +14,14 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	w := NewWelcome("/workspace/genai-io/san")
 
 	rows := w.Render(ctx, 80)
-	if len(rows) != 5 { // leading blank + 3 emblem rows + trailing blank
+	if len(rows) != 5 {
 		t.Fatalf("expected 5 rows, got %d: %q", len(rows), rows)
 	}
 	wantPlain := []string{
 		"",
-		"  ▀▀▀▀▀▀▀▀",
-		"  ▀▀▀  ▀▀▀   /workspace/genai-io/san",
-		"  ▀▀ ▀▀ ▀▀",
+		"  ▀▀▀",
+		"  ▀▀▀▀▀▀      /workspace/genai-io/san",
+		"  ▀▀▀▀▀▀▀▀▀",
 		"",
 	}
 	for i, want := range wantPlain {
@@ -29,14 +30,12 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 		}
 	}
 
-	// Empty CWD keeps 2-col inset without trailing spaces.
 	empty := NewWelcome("")
 	emptyRows := empty.Render(ctx, 80)
-	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀  ▀▀▀" {
-		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀  ▀▀▀")
+	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀▀▀▀" {
+		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀▀▀▀")
 	}
 
-	// Narrow width keeps inset and never overflows width-1.
 	narrow := w.Render(ctx, 24)
 	if len(narrow) != 3 {
 		t.Fatalf("narrow expected 3 rows, got %d", len(narrow))
@@ -49,7 +48,6 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 		t.Fatalf("narrow row width = %d, want < 24 (%q)", width, narrowLine)
 	}
 
-	// Ultra-narrow (< 16 cols) drops inset and stays bounded.
 	tiny := w.Render(ctx, 12)
 	tinyLine := ansi.Strip(tiny[1])
 	if !strings.HasPrefix(tinyLine, "San") {
@@ -57,5 +55,108 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	}
 	if width := ansi.Width(tinyLine); width >= 12 {
 		t.Fatalf("tiny row width = %d, want < 12 (%q)", width, tinyLine)
+	}
+}
+
+func TestWelcomeInlineImageProtocols(t *testing.T) {
+	cufRe := regexp.MustCompile(`\x1b\[\d*C`)
+	for _, tc := range []struct {
+		name     string
+		proto    ansi.ImageProtocol
+		want     string
+		wantRows int
+		cwdRow   int
+	}{
+		{"kitty placeholder", ansi.ImageProtocolKittyPlaceholder, "\U0010EEEE", 5, 2},
+		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G", 6, 4},
+		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File=", 6, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := NewWelcome("/workspace/genai-io/san")
+			var emitted strings.Builder
+			ctx := tui.RenderContext{
+				Theme:         DarkTheme(),
+				ImageProtocol: tc.proto,
+				EmitRaw:       func(seq string) { emitted.WriteString(seq) },
+			}
+			rows := w.Render(ctx, 80)
+			if len(rows) != tc.wantRows {
+				t.Fatalf("expected %d rows, got %d", tc.wantRows, len(rows))
+			}
+			joined := emitted.String() + strings.Join(rows, "\n")
+			if !strings.Contains(joined, tc.want) {
+				t.Fatalf("expected %q in rendered output", tc.want)
+			}
+			cwdRow := rows[tc.cwdRow]
+			if !strings.Contains(ansi.Strip(cwdRow), "/workspace/genai-io/san") {
+				t.Fatalf("expected cwd on row %d, got %q", tc.cwdRow, ansi.Strip(cwdRow))
+			}
+			if cufRe.MatchString(cwdRow) {
+				t.Fatalf("cwd row must not use CSI CUF positioning: %q", cwdRow)
+			}
+			if tc.proto != ansi.ImageProtocolKittyPlaceholder {
+				if got := ansi.Strip(cwdRow); got != "  /workspace/genai-io/san" {
+					t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
+				}
+			}
+			comp := ansi.Composite(cwdRow, "[overlay]", 10, 9, 80)
+			if got := ansi.Width(comp); got != 80 {
+				t.Fatalf("composited row width = %d, want 80", got)
+			}
+
+			empty := NewWelcome("")
+			if emptyRows := empty.Render(ctx, 80); len(emptyRows) != 5 {
+				t.Fatalf("empty cwd expected 5 rows, got %d", len(emptyRows))
+			}
+		})
+	}
+}
+
+func TestWelcomeInvalidateReuploadsKittyAndAdaptsTheme(t *testing.T) {
+	w := NewWelcome("/workspace/genai-io/san")
+	var darkUpload strings.Builder
+	darkCtx := tui.RenderContext{
+		Theme:         DarkTheme(),
+		ImageProtocol: ansi.ImageProtocolKittyPlaceholder,
+		EmitRaw:       func(seq string) { darkUpload.WriteString(seq) },
+	}
+
+	w.Render(darkCtx, 80)
+	if !strings.Contains(darkUpload.String(), "\x1b_G") {
+		t.Fatalf("expected initial Kitty upload")
+	}
+
+	var cachedUpload strings.Builder
+	darkCtx.EmitRaw = func(seq string) { cachedUpload.WriteString(seq) }
+	w.Render(darkCtx, 80)
+	if cachedUpload.Len() != 0 {
+		t.Fatalf("expected cached render without re-upload")
+	}
+
+	w.Invalidate()
+	var reupload strings.Builder
+	darkCtx.EmitRaw = func(seq string) { reupload.WriteString(seq) }
+	w.Render(darkCtx, 80)
+	if !strings.Contains(reupload.String(), "\x1b_G") {
+		t.Fatalf("expected Kitty re-upload after Invalidate")
+	}
+
+	var lightUpload strings.Builder
+	lightCtx := tui.RenderContext{
+		Theme:         LightTheme(),
+		ImageProtocol: ansi.ImageProtocolKittyPlaceholder,
+		EmitRaw:       func(seq string) { lightUpload.WriteString(seq) },
+	}
+	w.Render(lightCtx, 80)
+	if !strings.Contains(lightUpload.String(), "\x1b_G") {
+		t.Fatalf("expected light theme Kitty upload")
+	}
+	if lightUpload.String() == darkUpload.String() {
+		t.Fatalf("expected distinct light and dark logo PNG payloads")
+	}
+
+	zeroRows := w.Render(darkCtx, 0)
+	if strings.Contains(strings.Join(zeroRows, "\n"), "[image:") {
+		t.Fatalf("zero width must not fall back to widget.Image text label: %q", zeroRows)
 	}
 }

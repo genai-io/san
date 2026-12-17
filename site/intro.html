@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>San — Minimal overhead. Maximum agent.</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <!--
   San intro: a timed sequence of scenes that loops and records to MP4/GIF.
   Click pause/play · R restart · ?t=<seconds> freezes a frame.
@@ -18,23 +21,23 @@
   --bg:#f6f5f1; --bg-deep:#f6f5f1;
   --ink:#252722; --text:#252722; --dim:#60635b; --mute:#60635b;
   --line:#252722; --win:#f6f5f1; --winbar:#eeede7; --chip:#eeede7;
-  --accent:#116b5f; --accent-strong:#116b5f;
-  --accent-soft:rgba(17,107,95,.10); --accent-line:rgba(17,107,95,.30);
+  --accent:#305c9f; --accent-strong:#305c9f;
+  --accent-soft:rgba(48,92,159,.10); --accent-line:rgba(48,92,159,.32);
   --shadow:4px 4px 0 var(--ink);
 }
 :root[data-variant="readme"] {
   --bg:#ffffff; --bg-deep:#ffffff;
   --ink:#1f2328; --text:#1f2328; --dim:#59636e; --mute:#59636e;
   --line:#1f2328; --win:#ffffff; --winbar:#f6f8fa; --chip:#f6f8fa;
-  --accent:#0d9488; --accent-strong:#0b7d72;
-  --accent-soft:rgba(13,148,136,.10); --accent-line:rgba(13,148,136,.30);
+  --accent:#305c9f; --accent-strong:#24477d;
+  --accent-soft:rgba(48,92,159,.10); --accent-line:rgba(48,92,159,.32);
 }
 :root[data-theme="dark"] {
   --bg:#0d1117; --bg-deep:#0d1117;
   --ink:#f0f6fc; --text:#f0f6fc; --dim:#9198a1; --mute:#9198a1;
   --line:#f0f6fc; --win:#151b23; --winbar:#151b23; --chip:#212830;
-  --accent:#46e8c0; --accent-strong:#46e8c0;
-  --accent-soft:rgba(70,232,192,.08); --accent-line:rgba(70,232,192,.30);
+  --accent:#80a8f1; --accent-strong:#80a8f1;
+  --accent-soft:rgba(128,168,241,.10); --accent-line:rgba(128,168,241,.35);
 }
 
 
@@ -156,25 +159,6 @@
   .gl.in{animation:gin .35s cubic-bezier(.2,.7,.2,1)}
   @keyframes gin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
-  /* workflow graph */
-  .wfstage{position:relative;height:226px;margin:16px 0 6px}
-  .wfstage > *{position:absolute;inset:0}
-  .wflist{line-height:2}
-  .wflist .ink{display:inline-block;width:92px}
-  .dag{height:226px}
-  .wfdone{position:absolute;left:22px;bottom:18px}
-  .dagl path.act{stroke:var(--accent);stroke-width:1.8}
-  .loopl{position:absolute;left:230px;top:4px;width:166px;text-align:center;font-size:11.5px;color:var(--accent);opacity:0;transition:opacity .3s ease}
-  .loopl.in{opacity:1}
-  .wn{position:absolute;width:128px;height:44px;z-index:2;background:var(--win);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;justify-content:center;padding:0 12px;font-size:13px;color:var(--dim);transition:all .3s ease}
-  .wn span{font-size:10.5px;color:var(--mute)}
-  .wn.run{border-color:var(--accent);color:var(--ink);box-shadow:0 0 0 4px var(--accent-soft)}
-  .wn.done{border-color:var(--accent-line);color:var(--ink)}
-  .wn.done:after{content:"✓";position:absolute;right:10px;top:12px;color:var(--accent);font-size:13px}
-  .dagl{position:absolute;inset:0;width:560px;height:220px;overflow:visible}
-  .dagl path{fill:none;stroke:var(--line);stroke-width:1.5;transition:stroke .3s ease}
-  .dagl path.on{stroke:var(--accent-line)}
-
   /* deploy */
   .bin{position:absolute;left:234px;top:200px;width:240px;height:96px;z-index:2;background:var(--win);border:1px solid var(--accent-line);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
   .bin-n{font-weight:600;font-size:17px;color:var(--ink)}
@@ -242,8 +226,6 @@
   .tag em{font-style:normal;color:var(--win);-webkit-text-stroke:2px var(--ink);text-shadow:3px 3px 0 var(--ink)}
   .stat b{font-family:Bangers,sans-serif!important;font-size:54px!important;letter-spacing:1px!important;color:var(--ink)!important}
   .logo{text-shadow:5px 5px 0 rgba(17,17,17,.18)}
-  .wn{border:2px solid var(--ink)!important;box-shadow:3px 3px 0 var(--ink)}
-  .wn.run{background:var(--ink);color:var(--win)}.wn.run span{color:var(--dim)}
   .mail rect{stroke:var(--ink);stroke-width:2;fill:var(--win)}.mail path{stroke:var(--ink);stroke-width:2}
   .mrow.sel{background:var(--ink)!important;border-left-color:var(--ink)!important}.mrow.sel .nm,.mrow.sel .mt,.mrow.sel .pv{color:var(--win)!important}
   .node.lit{background:var(--ink)}.node.lit b,.node.lit span{color:var(--win)}
@@ -285,7 +267,7 @@ html, body, #stage { background:var(--bg); }
   }
 
 .prompt, .accent, .add, .status .on, .lst .st.on,
-.grp .k, .loopl, .wn.done::after, .install .p, .site b, .ticks span.on {
+.grp .k, .install .p, .site b, .ticks span.on {
   color:var(--accent-strong);
 }
 .timeline { background:var(--accent-soft); }
@@ -385,60 +367,8 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
     <div class="sfx" id="sfx-done" style="left:1060px;top:150px">DONE!</div>
   </section>
 
-  <!-- ░░ WORKFLOWS ░░ -->
-  <section class="scene" id="workflow" data-start="12" data-dur="15.2">
-    <div class="right">
-      <div class="win solo">
-        <div class="bar"><i></i><i></i><i></i><span class="t">san — ~/shop/api</span></div>
-        <div class="body">
-          <div><span class="prompt">❭ </span><span class="ink" id="wf-type"></span><span class="cur" id="wf-cur"></span></div>
-          <div class="wfstage">
-            <div class="wflist r" id="wf-list">
-              <div class="dim">Saved workflows</div>
-              <div><span class="ink">review</span><span class="dim">3 reviewers in parallel, one report</span></div>
-              <div><span class="ink">draft</span><span class="dim">write, critique, revise until it passes</span></div>
-              <div><span class="ink">bugfix</span><span class="dim">reproduce, fix, verify, loop until green</span></div>
-              <div><span class="ink">triage</span><span class="dim">one worker per open issue</span></div>
-              <div class="mute">.san/workflows/*.md · run one with /workflow &lt;name&gt;</div>
-            </div>
-            <div class="dag r" id="wf-dag1">
-              <div class="wn" id="wa1" style="left:0;top:84px">diff<span>collect</span></div>
-              <div class="wn" id="wa2" style="left:196px;top:4px">correctness<span>claude-opus</span></div>
-              <div class="wn" id="wa3" style="left:196px;top:84px">security<span>gpt-5.5</span></div>
-              <div class="wn" id="wa4" style="left:196px;top:164px">simplify<span>deepseek</span></div>
-              <div class="wn" id="wa5" style="left:392px;top:84px">merge<span>one report</span></div>
-              <svg class="dagl" viewBox="0 0 560 220">
-                <path d="M128 106 C 160 106, 164 26, 196 26"/><path d="M128 106 L 196 106"/><path d="M128 106 C 160 106, 164 186, 196 186"/>
-                <path d="M324 26 C 356 26, 360 106, 392 106"/><path d="M324 106 L 392 106"/><path d="M324 186 C 356 186, 360 106, 392 106"/>
-              </svg>
-            </div>
-            <div class="dag r" id="wf-dag2">
-              <div class="wn" id="wb1" style="left:0;top:110px">brief<span>outline</span></div>
-              <div class="wn" id="wb2" style="left:166px;top:110px">write<span id="wb2r">draft · round 1</span></div>
-              <div class="wn" id="wb3" style="left:332px;top:110px">critic<span id="wb3r">claude-opus</span></div>
-              <div class="wn" id="wb4" style="left:498px;top:110px">publish<span>one doc</span></div>
-              <svg class="dagl" viewBox="0 0 640 240" style="width:640px;height:240px">
-                <path id="wx0" d="M128 132 L 166 132"/><path id="wx9" d="M460 132 L 498 132"/>
-                <path id="wx1" d="M294 132 L 332 132"/>
-                <path id="wx2" d="M396 110 C 396 64, 230 64, 230 110"/>
-                <path id="wx3" d="M230 154 C 230 196, 396 196, 396 154"/>
-                <path id="wx4" d="M396 110 C 396 30, 230 30, 230 110"/>
-                <path id="wx5" d="M230 154 C 230 230, 396 230, 396 154"/>
-              </svg>
-              <div class="loopl" id="wb-loop">revise · not there yet</div>
-            </div>
-          </div>
-          <div class="wfdone r" id="wf-done1"><span class="accent">◆</span> <span class="ink">review</span> done <span class="dim">· 3 reviewers in parallel · 1 summary back</span></div>
-          <div class="wfdone r" id="wf-done2"><span class="accent">◆</span> <span class="ink">draft</span> done <span class="dim">· 3 rounds · the critic signed off</span></div>
-        </div>
-        <div class="status"><span id="wf-file">.san/workflows/</span><span id="wf-st" class="on"></span></div>
-      </div>
-    </div>
-    <div class="sfx" id="sfx-ok" style="left:850px;top:262px">APPROVED!</div>
-  </section>
-
   <!-- ░░ SESSION GROUPS ░░ -->
-  <section class="scene" id="groups" data-start="27.2" data-dur="15.5">
+  <section class="scene" id="groups" data-start="12" data-dur="15.5">
     <div class="right">
       <div class="win gwin" style="left:0;top:0;width:347px;height:306px">
         <div class="bar"><i></i><i></i><i></i><span class="t">api</span></div>
@@ -494,7 +424,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ SELF-LEARNING ░░ -->
-  <section class="scene" id="learn" data-start="42.7" data-dur="7.6">
+  <section class="scene" id="learn" data-start="27.5" data-dur="7.6">
     <div class="right">
       <div class="win solo">
         <div class="bar"><i></i><i></i><i></i><span class="t">san — ~/shop/api</span></div>
@@ -517,7 +447,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ RUNS ANYWHERE ░░ -->
-  <section class="scene" id="deploy" data-start="50.3" data-dur="6.7">
+  <section class="scene" id="deploy" data-start="35.1" data-dur="6.7">
     <div class="right">
       <svg class="glayer" viewBox="0 0 708 496" style="z-index:1">
         <g class="burst" id="dp-r1"></g><g class="burst" id="dp-r2"></g>
@@ -552,13 +482,13 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ OPEN ░░ -->
-  <section class="scene" id="open" data-start="57" data-dur="6.4">
+  <section class="scene" id="open" data-start="41.8" data-dur="6.4">
     <div class="right">
       <div class="grid">
         <div class="tile r" id="o-1"><span class="g">◇</span><div><div class="n">Personas</div><div class="d">Switchable minds you write</div></div></div>
         <div class="tile r" id="o-2"><span class="g">✎</span><div><div class="n">Skills</div><div class="d">Know-how, loaded when needed</div></div></div>
         <div class="tile r" id="o-3"><span class="g">⑂</span><div><div class="n">Subagents</div><div class="d">Parallel, any model each</div></div></div>
-        <div class="tile r" id="o-4"><span class="g">⋔</span><div><div class="n">Workflows</div><div class="d">Subagents arranged as a graph</div></div></div>
+        <div class="tile r" id="o-4"><span class="g">⑃</span><div><div class="n">Session trees</div><div class="d">Resume, compact, or fork any turn</div></div></div>
         <div class="tile r" id="o-5"><span class="g">◆</span><div><div class="n">Session groups</div><div class="d">Terminals that talk</div></div></div>
         <div class="tile r" id="o-6"><span class="g">⟳</span><div><div class="n">Autopilot</div><div class="d">Give it a goal; it steers</div></div></div>
         <div class="tile r" id="o-7"><span class="g">⌁</span><div><div class="n">MCP · plugins · hooks</div><div class="d">Plug in, react to any event</div></div></div>
@@ -570,7 +500,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ OUTRO ░░ -->
-  <section class="scene" id="outro" data-start="63.4" data-dur="7">
+  <section class="scene" id="outro" data-start="48.2" data-dur="7">
     <div class="splash">
       <div class="logo r" id="z-logo">SAN<span class="sp">✦</span></div>
       <div class="tag r" id="z-tag">One binary. Any model. <em>Agents that work together.</em></div>
@@ -619,7 +549,6 @@ addEventListener('resize', fit); fit();
 const CAPS = {
   models:   {k:'Any model', t:'Bring <em>any</em> model', d:['<b>Breadth</b> — 20+ providers','<b>Anywhere</b> — cloud or local','<b>Live</b> — lists fetched fresh','<b>Switch</b> — <code>/models</code>']},
   agents:   {k:'Subagents', t:'Delegate <em>in parallel</em>', d:['<b>Parallel</b> — side by side','<b>Per model</b> — the right one each','<b>Report</b> — results come back']},
-  workflow: {k:'Workflows', t:'Agents, <em>by recipe</em>', d:['<b>Saved</b> — <code>.san/workflows/</code>','<b>Ordered</b> — steps run as a graph','<b>Mixed</b> — a model per step','<b>Lean</b> — only the summary returns']},
   groups:   {k:'Session groups', t:'Sessions that <em>talk</em>', d:['<b>Group</b> — <code>/group join shop</code>','<b>Message</b> — members reach each other','<b>Review</b> — peers check and correct work','<b>Hold</b> — messages wait for you','<b>Local</b> — plain files, no server']},
   learn:    {k:'Self-learning', t:'Learns as <em>you work</em>', d:['<b>Review</b> — after each session','<b>Remember</b> — writes memory','<b>Improve</b> — tunes skills','<b>Yours</b> — plain files to edit']},
   deploy:   {k:'Runs anywhere', t:'One binary, <em>everywhere</em>', d:['<b>Small</b> — ~12 MB download','<b>Desktop</b> — macOS · Linux · Windows','<b>Edge</b> — Pi, Jetson, industrial PCs','<b>Server</b> — cloud VMs, containers, CI','<b>Offline</b> — pair with a local model']},
@@ -629,7 +558,6 @@ const chapterText = params.get('lang') === 'zh' ? [
   '认识 San：一个原生二进制里的开源终端 Agent，精简开销，把资源留给任务。',
   '选择模型：通过 /models 连接提供商，使用云端或本地模型，随时切换。',
   '子 Agent：并行委派任务，为每个 Agent 选择合适的模型，再汇总结果。',
-  '工作流：把步骤保存为图，支持并行审查和反复修改，只返回所需的总结。',
   '会话组：用 /group 连接本地会话，交换消息、互相审查；hold 模式让消息等待你处理。',
   '自学习：回顾会话，将经验保存为可查看、可编辑的记忆与技能。',
   '跨平台：原生运行于 macOS、Linux 和 Windows；配合本地模型也可离线工作。',
@@ -639,7 +567,6 @@ const chapterText = params.get('lang') === 'zh' ? [
   'Meet San: an open-source terminal agent in one native binary, leaving more resources for your task.',
   'Choose a model: connect providers with /models, use cloud or local models, and switch when you need to.',
   'Subagents: delegate work in parallel, choose a model for each agent, and bring the results back together.',
-  'Workflows: save steps as a graph for parallel review or repeated revision; return only the summary you need.',
   'Session groups: connect local sessions with /group to exchange messages and review work. Hold messages until you are ready.',
   'Self-learning: review sessions and keep lessons in memory and skills that you can inspect and edit.',
   'Runs anywhere: a native binary for macOS, Linux, and Windows. Pair with a local model to work offline.',
@@ -659,14 +586,14 @@ if (standalone) {
   chapterSelect = document.createElement('select');
   chapterSelect.className = 'chapter-select';
   chapterSelect.setAttribute('aria-label', isZh ? '选择章节（暂停播放）' : 'Choose chapter (pauses playback)');
-  const names = isZh ? ['认识 San','选择模型','子 Agent','工作流','会话组','自学习','跨平台','开放扩展','开始使用'] : ['Meet San','Models','Subagents','Workflows','Session groups','Self-learning','Platforms','Extensions','Get started'];
+  const names = isZh ? ['认识 San','选择模型','子 Agent','会话组','自学习','跨平台','开放扩展','开始使用'] : ['Meet San','Models','Subagents','Session groups','Self-learning','Platforms','Extensions','Get started'];
   scenes.forEach((scene, index) => chapterSelect.add(new Option(`${index + 1}. ${names[index]}`, String(index))));
   chapterSelect.addEventListener('change', () => window.sanIntro.seek(scenes[+chapterSelect.value].start + .8));
   document.querySelector('.player-actions').appendChild(chapterSelect);
 }
 const TICKS = [
-  {t:0,l:'San'},{t:5,l:'models'},{t:8.4,l:'agents'},{t:12,l:'workflows'},
-  {t:27.2,l:'groups'},{t:42.7,l:'learns'},{t:50.3,l:'anywhere'},{t:57,l:'open'},{t:63.4,l:'github'},
+  {t:0,l:'San'},{t:5,l:'models'},{t:8.4,l:'agents'},
+  {t:12,l:'groups'},{t:27.5,l:'learns'},{t:35.1,l:'anywhere'},{t:41.8,l:'open'},{t:48.2,l:'github'},
 ];
 TICKS.forEach(tk => { const s = document.createElement('span'); s.textContent = tk.l; s.style.left = (tk.t/TOTAL*100) + '%'; s.dataset.t = tk.t; $('ticks').appendChild(s); });
 
@@ -751,52 +678,6 @@ function agents(lt){
   show($('a-sum'), lt, 5.5);
   $('a-st').textContent = done2 ? 'both done' : 'running';
   stamp('sfx-done', lt, 5.1, 6.6, 8);
-}
-
-function workflow(lt){
-  const cmd = lt < 2.6 ? ['/workflow', .3, .8] : lt < 7.2 ? ['/workflow review pr=586', 2.7, 3.5] : ['/workflow draft topic=release-notes', 7.3, 8.2];
-  typeInto($('wf-type'), cmd[0], lt, cmd[1], cmd[2]); cursor($('wf-cur'), lt, cmd[1] - .1, cmd[2] + .2);
-  win($('wf-list'), lt, .9, 2.6);
-  const runs = [['wa', 'wf-dag1', 'wf-done1', 3.6, 7.2]];
-  for (const [id, dag, done, t0, t1] of runs) {
-    const on = lt > t0 && lt < t1, x = lt - t0;
-    win($(dag), lt, t0, t1); win($(done), lt, t0 + 3.0, t1);
-    const step = [.2, .9, .9, .9, 2.3], end = [.8, 2.0, 1.8, 2.2, 2.9];
-    for (let i = 1; i <= 5; i++) {
-      const n = $(id + i);
-      n.classList.toggle('run', x > step[i-1] && x < end[i-1]);
-      n.classList.toggle('done', x >= end[i-1]);
-    }
-    $(dag).querySelectorAll('.dagl path').forEach((p, k) => p.classList.toggle('on', x > (k < 3 ? .8 : 2.2)));
-  }
-  // draft: write and critic loop until the critic signs off
-  const y = lt - 8.4, on2 = lt > 8.4;
-  show($('wf-dag2'), lt, 8.4); show($('wf-done2'), lt, 8.4 + 5.9);
-  const span = (a, b) => y > a && y < b;
-  const loop1 = span(2.2, 2.5), loop2 = span(3.8, 4.1), between = span(1.5, 2.5) || span(3.1, 4.1);
-  const nodes = [[[.2, .8]], [[.9, 1.5], [2.5, 3.1], [4.1, 4.7]], [[1.6, 2.2], [3.2, 3.8], [4.8, 5.3]], [[5.4, 5.9]]];
-  nodes.forEach((runs2, i) => {
-    const n = $('wb' + (i + 1)), last = runs2[runs2.length - 1][1];
-    n.classList.toggle('run', runs2.some(([a, b]) => span(a, b)));
-    n.classList.toggle('done', y >= last || (i === 1 && between));
-  });
-  $('wb2r').textContent = 'draft · round ' + (y > 4.0 ? 3 : y > 2.4 ? 2 : 1);
-  $('wb3r').textContent = y > 5.3 ? 'approved' : span(2.2, 3.2) ? '3 notes' : span(3.8, 4.8) ? '1 note' : 'claude-opus';
-  // one line per pass: forward under the nodes, each revision over them
-  [[0, .8], [1, 1.5], [2, 2.2], [3, 3.1], [4, 3.8], [5, 4.7], [9, 5.3]].forEach(([i, t]) => {
-    const e = $('wx' + i);
-    e.classList.toggle('on', y > t); e.classList.toggle('act', y > t && y < t + .7);
-    if (i >= 2 && i <= 5) {  // a pass's arc only exists once that pass happens; it draws itself in
-      const L = e.getTotalLength(), k = clamp((y - t) / .45, 0, 1);
-      e.style.strokeDasharray = `${L * k} ${L}`; e.style.opacity = k > 0 ? 1 : 0;
-    }
-  });
-  $('wb-loop').textContent = loop2 ? 'revise · 1 note left' : 'revise · 3 notes';
-  tog($('wb-loop'), span(2.2, 2.9) || span(3.8, 4.5));
-  stamp('sfx-ok', lt, 8.4 + 5.3, 8.4 + 6.4, -8);
-  const cur = lt < 2.6 ? null : lt < 7.2 ? ['review', 3.6] : ['draft', 8.2];
-  $('wf-file').textContent = cur ? '.san/workflows/' + cur[0] + '.md' : '.san/workflows/';
-  $('wf-st').textContent = !cur || lt < cur[1] ? '' : lt - cur[1] > (cur[0] === 'draft' ? 6.1 : 3.0) ? 'done' : 'running';
 }
 
 function groupState(lt){
@@ -910,7 +791,7 @@ function outro(lt){
   [-6, 4, -3, 5].forEach((rot, i) => stamp('z-t' + (i + 1), lt, 2.3 + i * .22, 99, rot));   // stickers slap on one by one
 }
 
-const RUN = { intro, models, agents, workflow, groups, learn, deploy, open, outro };
+const RUN = { intro, models, agents, groups, learn, deploy, open, outro };
 
 let base = null, paused = false, pausedAt = 0, t = 0, curCap = null;
 function renderTimeline(time){

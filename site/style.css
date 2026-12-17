@@ -7,8 +7,8 @@
   --text: #252722;
   --muted: #60635b;
   --border: #d3d3c9;
-  --accent: #116b5f;
-  --accent-hover: #0b5148;
+  --accent: #305C9F;
+  --accent-hover: #24477D;
   --sans: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --display: Bangers, Impact, "Arial Narrow", sans-serif;
@@ -27,7 +27,7 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 4px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 [hidden] { display: none !important; }
-::selection { background: #d0e7df; }
+::selection { background: #dbeafe; }
 .wrap { width: 100%; max-width: var(--maxw); margin: auto; padding: 0 32px; }
 .mono, code, .keys { font-family: var(--mono); }
 code { font-size: .85em; background: var(--bg-soft); border-radius: 4px; padding: 2px 5px; overflow-wrap: anywhere; }
@@ -35,8 +35,10 @@ code { font-size: .85em; background: var(--bg-soft); border-radius: 4px; padding
 /* Quiet, consistent navigation in both languages. */
 nav { position: sticky; top: 0; z-index: 50; background: var(--bg); border-bottom: 1px solid var(--border); }
 nav .wrap { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-.logo { display: inline-block; font-family: Bangers, Impact, sans-serif; font-size: 38px; font-weight: 400; letter-spacing: .04em; line-height: 1; transform: rotate(-3deg); }
-.logo a { color: var(--bg); -webkit-text-stroke: 1px var(--text); text-shadow: 2px 2px 0 var(--text); text-decoration: none; }
+.logo { display: inline-flex; align-items: center; font-family: Bangers, Impact, sans-serif; font-size: 38px; font-weight: 400; letter-spacing: .04em; line-height: 1; }
+.logo a { display: inline-flex; align-items: center; gap: 10px; color: var(--bg); -webkit-text-stroke: 1px var(--text); text-shadow: 2px 2px 0 var(--text); text-decoration: none; }
+.logo .logo-mark { width: 28px; height: 25px; flex-shrink: 0; display: block; }
+.logo .wordmark { display: inline-block; transform: rotate(-3deg); }
 .logo .spark { color: var(--accent); margin-left: 8px; font: 700 16px var(--sans); -webkit-text-stroke: 0; text-shadow: none; vertical-align: 7px; }
 .nav-links { display: flex; align-items: center; gap: 14px; font: 500 14px/1.4 var(--sans); }
 .nav-links > a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 6px; color: var(--text); white-space: nowrap; border-bottom: 2px solid transparent; }

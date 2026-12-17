@@ -136,6 +136,9 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}
+	if h.view != nil && h.view.Welcome != nil {
+		h.view.Welcome.Invalidate()
+	}
 	h.rebuildTranscriptFromSession()
 	h.restoreSessionMetadata()
 	h.bindSessionLifecycle()
@@ -210,6 +213,7 @@ func (h *Host) resetConversation() {
 		h.engine.ClearImages()
 	}
 	if h.view.Welcome != nil {
+		h.view.Welcome.Invalidate()
 		h.view.Document.Append(h.view.Welcome)
 	}
 	h.bindSessionLifecycle()

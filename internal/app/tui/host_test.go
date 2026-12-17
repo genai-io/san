@@ -489,13 +489,18 @@ func TestHostInlineImageRenderingAcrossProtocols(t *testing.T) {
 				t.Fatalf("unexpected graphics sequence %q when protocol is none", tc.forbidSeq)
 			}
 
-			// Clearing conversation frees Kitty image buffers cleanly.
+			// Clearing conversation frees Kitty image buffers and re-uploads the Welcome logo.
 			if tc.proto == ansi.ImageProtocolKittyPlaceholder || tc.proto == ansi.ImageProtocolKitty {
 				h.applyOutboxEvent(core.TurnEnded{})
 				h.Submit("/clear")
 				h.Engine().RenderNow()
-				if !strings.Contains(ht.RawOutput(), ansi.DeleteAllKittyImages()) {
+				out := ht.RawOutput()
+				delIdx := strings.LastIndex(out, ansi.DeleteAllKittyImages())
+				if delIdx < 0 {
 					t.Fatalf("expected /clear to emit DeleteAllKittyImages for %s", tc.proto)
+				}
+				if tc.proto == ansi.ImageProtocolKittyPlaceholder && !strings.Contains(out[delIdx:], "\x1b_Ga=T,f=100,t=d,U=1") {
+					t.Fatalf("expected /clear to re-upload Welcome Kitty placeholder image after DeleteAllKittyImages")
 				}
 			}
 		})

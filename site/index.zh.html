@@ -11,7 +11,9 @@
 <meta property="og:url" content="https://genai-io.github.io/san/index.zh.html">
 <meta property="og:image" content="https://genai-io.github.io/san/san.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="san.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
 </head>
@@ -19,7 +21,7 @@
 <a class="skip-link" href="#top">跳到正文</a>
 <nav id="nav" aria-label="主导航">
   <div class="wrap">
-    <span class="logo"><a href="#top">San<span class="spark">三</span></a></span>
+    <span class="logo"><a href="#top"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
     <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
     <div class="nav-links" id="nav-links">
       <a href="#why">为什么选 San</a><a href="#benchmark">基准测试</a><a href="#community">社区</a>
@@ -67,14 +69,14 @@
   <div class="wrap">
     <div class="section-head">
       <span class="kicker">快速了解</span>
-      <h2 class="section-title" id="intro-title">70 秒，认识 San。</h2>
+      <h2 class="section-title" id="intro-title">55 秒，认识 San。</h2>
       <p class="section-sub">从选择模型到多 Agent 协作。保留原版英文漫画，配有中文章节说明，按你的节奏播放。模型名称与额度仅为示例；<a href="#benchmark">性能数据对应特定版本</a>。</p>
     </div>
     <div class="intro-player" id="intro-player">
       <img class="intro-poster" src="intro-poster.webp" width="1280" height="720" alt="San — 轻量、开源的终端 Agent" loading="lazy">
     </div>
     <div class="intro-actions">
-      <a class="btn btn-primary" href="intro.html?lang=zh" id="intro-play" aria-controls="intro-player"><span aria-hidden="true">▶&nbsp;</span> 观看介绍 · 70 秒</a>
+      <a class="btn btn-primary" href="intro.html?lang=zh" id="intro-play" aria-controls="intro-player"><span aria-hidden="true">▶&nbsp;</span> 观看介绍 · 55 秒</a>
       <button class="btn btn-ghost" id="intro-pause" type="button" hidden>暂停</button>
       <button class="btn btn-ghost" id="intro-replay" type="button" hidden>重播</button>
       <a class="text-link" href="intro.html?lang=zh">独立页面播放 ↗</a>
@@ -96,11 +98,11 @@
       </article>
       <article class="stroke">
         <div class="rail"><span class="glyph">02</span><span class="name">自主配置</span></div>
-        <div class="body"><h3>你的模型，你的工作方式。</h3><p>不绑定模型的运行时，支持配置系统提示词、persona、skills 和工具。定义 Agent 的行为，不必照搬别人的工作流。</p><p class="more"><a href="https://github.com/genai-io/san/blob/main/docs/concepts/context-management.md#request-layout">了解模型请求的结构 →</a></p></div>
+        <div class="body"><h3>你的模型，你的工作方式。</h3><p>不绑定模型的运行时，支持配置系统提示词、persona、skills 和工具。自由定义 Agent 的行为，不被固定套路束缚。</p><p class="more"><a href="https://github.com/genai-io/san/blob/main/docs/concepts/context-management.md#request-layout">了解模型请求的结构 →</a></p></div>
       </article>
       <article class="stroke">
         <div class="rail"><span class="glyph">03</span><span class="name">多 Agent 协作</span></div>
-        <div class="body"><h3>一个任务，不止一个 Agent。</h3><p>委派子 Agent，跨会话传递消息，组织动态工作流。分工推进，保持任务脉络。</p><div class="keys"><span>/group</span></div></div>
+        <div class="body"><h3>一个任务，不止一个 Agent。</h3><p>委派子 Agent，跨会话传递消息，多终端协同推进。分工协作，保持任务脉络。</p><div class="keys"><span>/group</span></div></div>
       </article>
       <article class="stroke">
         <div class="rail"><span class="glyph">04</span><span class="name">可控可见</span></div>
@@ -132,7 +134,7 @@
 </section>
 <section id="community">
   <div class="wrap">
-    <div class="section-head"><span class="kicker">社区</span><h2 class="section-title">一起构建 San。</h2><p class="section-sub">交流工作流，提出问题，参与 San 的发展。</p></div>
+    <div class="section-head"><span class="kicker">社区</span><h2 class="section-title">一起构建 San。</h2><p class="section-sub">分享技能与实践，提出问题，参与 San 的发展。</p></div>
     <div class="community-row">
       <div class="community-card"><h3>微信</h3><p class="community-copy">关注公众号「极客外传」· 回复 san 或 三 入群</p></div>
       <div class="community-card"><h3>Slack</h3><p class="community-copy"><a href="https://join.slack.com/t/sanaico/shared_invite/zt-3zvfr8v6f-dchFpvpufY7fKA7tG7lhIg">加入讨论 →</a></p></div>
