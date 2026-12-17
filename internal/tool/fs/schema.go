@@ -2,6 +2,7 @@ package fs
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/genai-io/san/internal/core"
 	infrashell "github.com/genai-io/san/internal/infra/shell"
@@ -131,12 +132,7 @@ func (t *ShellTool) SchemaWithDirectoryHelp(help string) core.ToolSchema {
 	if err != nil {
 		shell = infrashell.Shell{Kind: infrashell.ShellBash}
 	}
-	description := fmt.Sprintf(unixShellDescription, shell, help)
-	if name == tool.ToolPowerShell {
-		description = fmt.Sprintf(powerShellDescription, shell, help)
-	} else if shell.Kind == infrashell.ShellZsh {
-		description += "\n\nUses zsh -f (no user startup files) and inherited environment. Complex or native syntax requires review; Autopilot can review it. Tool/rule name stays Bash."
-	}
+	description := formatShellDescription(shell, name, help, shell.DiscoveryTools())
 	// The second shell is only in play once the user turns it on, so the
 	// division of labour is written there and never names a missing tool.
 	if t.second {
@@ -150,18 +146,61 @@ func (t *ShellTool) SchemaWithDirectoryHelp(help string) core.ToolSchema {
 	}
 }
 
+func formatShellDescription(shell infrashell.Shell, name, help string, tools infrashell.DiscoveryTools) string {
+	if name == tool.ToolPowerShell {
+		syntax := "Use PowerShell syntax: $env:NAME and backtick escaping."
+		if shell.IsPowerShell51() {
+			syntax += ` On 5.1, no && or ||; use ";" or "if ($?) { ... }".`
+		}
+		commands := make([]string, 0, len(tools.Files)+len(tools.Search))
+		commands = append(commands, tools.Files...)
+		commands = append(commands, tools.Search...)
+		discovery := formatDiscoveryHint(commands, tools.HasRipgrep)
+		limit := "keep output bounded"
+		if len(tools.Bounds) > 0 {
+			limit = "limit output with " + strings.Join(tools.Bounds, "/")
+		}
+		return fmt.Sprintf(powerShellDescription, shell, syntax, help, discovery, limit)
+	}
+
+	commands := make([]string, 0, len(tools.Search)+len(tools.Files))
+	commands = append(commands, tools.Search...)
+	commands = append(commands, tools.Files...)
+	discovery := formatDiscoveryHint(commands, tools.HasRipgrep)
+	bound := "keep output bounded"
+	if len(tools.Bounds) > 0 {
+		bound = "bound large output with " + strings.Join(tools.Bounds, "/")
+	}
+	description := fmt.Sprintf(unixShellDescription, shell, help, discovery, bound)
+	if shell.Kind == infrashell.ShellZsh {
+		description += "\n\nUses zsh -f (no user startup files) and inherited environment. Complex or native syntax requires review; Autopilot can review it. Tool/rule name stays Bash."
+	}
+	return description
+}
+
+func formatDiscoveryHint(commands []string, hasRipgrep bool) string {
+	joined := strings.Join(commands, "/")
+	if hasRipgrep {
+		return joined
+	}
+	if joined == "" {
+		return "rg is not on PATH"
+	}
+	return joined + "; rg is not on PATH"
+}
+
 const unixShellDescription = `Executes a %s command and returns its output.
 
 - Starts in the session cwd; do not prepend cd to it. %s; other shell state does not persist.
-- Use for discovery (rg/find/ls); bound large output with head/wc. Use Read/Edit/Write for file contents.
+- Use for discovery (%s); %s. Use Read/Edit/Write for file contents.
 - No TTY or interactive stdin: use non-interactive flags or heredocs. Read-only commands may run without approval.
 - Background processes detach; results include the process-group ID and stop commands.`
 
 const powerShellDescription = `Executes a %s command and returns its output.
 
-- Use PowerShell syntax: $env:NAME and backtick escaping. On 5.1, no && or ||; use ";" or "if ($?) { ... }".
+- %s
 - Starts in the session cwd; do not prepend Set-Location to it. %s; other shell state does not persist.
-- Use for discovery (Get-ChildItem/Select-String/rg); limit output with Select-Object -First. Use Read/Edit/Write for file contents.
+- Use for discovery (%s); %s. Use Read/Edit/Write for file contents.
 - No interactive console: use non-interactive flags. Simple read-only pipelines may run without approval.`
 
 func shellParameters() map[string]any {

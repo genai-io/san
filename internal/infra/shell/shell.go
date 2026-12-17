@@ -36,13 +36,109 @@ type Shell struct {
 	FallbackReason string
 }
 
+func (s Shell) IsPowerShell51() bool {
+	return s.Kind == ShellPowerShell && !s.isPwsh()
+}
+
+func (s Shell) isPwsh() bool {
+	return strings.HasPrefix(strings.ToLower(filepath.Base(s.Path)), "pwsh")
+}
+
+func (s Shell) HasCommand(name string) bool {
+	return s.hasCommandForPlatform(name, runtime.GOOS, exec.LookPath, regularFileExists)
+}
+
+type DiscoveryTools struct {
+	Search     []string
+	Files      []string
+	Bounds     []string
+	HasRipgrep bool
+}
+
+func (s Shell) DiscoveryTools() DiscoveryTools {
+	return s.discoveryTools(s.HasCommand)
+}
+
+func (s Shell) discoveryTools(has func(string) bool) DiscoveryTools {
+	if s.Kind == ShellPowerShell {
+		tools := DiscoveryTools{
+			Search: []string{"Select-String"},
+			Files:  []string{"Get-ChildItem"},
+			Bounds: []string{"Select-Object -First"},
+		}
+		if has("rg") {
+			tools.Search = append(tools.Search, "rg")
+			tools.HasRipgrep = true
+		}
+		return tools
+	}
+
+	var tools DiscoveryTools
+	if has("rg") {
+		tools.Search = []string{"rg"}
+		tools.HasRipgrep = true
+	} else if has("grep") {
+		tools.Search = []string{"grep"}
+	}
+	for _, name := range []string{"fd", "find", "ls"} {
+		if has(name) {
+			tools.Files = append(tools.Files, name)
+		}
+	}
+	for _, name := range []string{"head", "wc"} {
+		if has(name) {
+			tools.Bounds = append(tools.Bounds, name)
+		}
+	}
+	return tools
+}
+
+func (s Shell) hasCommandForPlatform(name, goos string, lookPath func(string) (string, error), exists func(string) bool) bool {
+	if name == "" {
+		return false
+	}
+	if _, err := lookPath(name); err == nil {
+		return true
+	}
+	if s.Kind != ShellBash || goos != "windows" || !filepath.IsAbs(s.Path) || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	hasExeSuffix := strings.HasSuffix(strings.ToLower(name), ".exe")
+	for _, dir := range gitBashToolDirs(s.Path) {
+		if !hasExeSuffix && exists(filepath.Join(dir, name+".exe")) {
+			return true
+		}
+		if exists(filepath.Join(dir, name)) {
+			return true
+		}
+	}
+	return false
+}
+
+func gitBashToolDirs(bashPath string) []string {
+	dir := filepath.Dir(bashPath)
+	if !strings.EqualFold(filepath.Base(dir), "bin") {
+		return nil
+	}
+	parent := filepath.Dir(dir)
+	if strings.EqualFold(filepath.Base(parent), "usr") {
+		return nil
+	}
+	return []string{filepath.Join(parent, "usr", "bin"), dir}
+}
+
+func regularFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
 // String names the shell the way a person would, including which PowerShell:
 // Windows PowerShell 5.1 lacks && and ||, which pwsh has.
 func (s Shell) String() string {
 	if s.Kind != ShellPowerShell {
 		return string(s.Kind)
 	}
-	if strings.HasPrefix(strings.ToLower(filepath.Base(s.Path)), "pwsh") {
+	if s.isPwsh() {
 		return "PowerShell 7 (pwsh)"
 	}
 	return "Windows PowerShell 5.1"
@@ -57,7 +153,7 @@ func (s Shell) Label() string {
 	case ShellBash, ShellZsh:
 		return string(s.Kind)
 	case ShellPowerShell:
-		if strings.HasPrefix(strings.ToLower(filepath.Base(s.Path)), "pwsh") {
+		if s.isPwsh() {
 			return "pwsh"
 		}
 		return "PS"

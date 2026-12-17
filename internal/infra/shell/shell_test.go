@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"testing"
@@ -82,6 +83,132 @@ func TestShellNamesWhichPowerShell(t *testing.T) {
 	}
 	if got := (Shell{Kind: ShellBash, Path: "/bin/bash"}).String(); got != "bash" {
 		t.Errorf("bash = %q", got)
+	}
+}
+
+func TestShellIsPowerShell51(t *testing.T) {
+	for _, tc := range []struct {
+		shell Shell
+		want  bool
+	}{
+		{Shell{Kind: ShellPowerShell, Path: filepath.Join("C:", "Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")}, true},
+		{Shell{Kind: ShellPowerShell, Path: filepath.Join("C:", "Program Files", "PowerShell", "7", "pwsh.exe")}, false},
+		{Shell{Kind: ShellBash, Path: "/bin/bash"}, false},
+		{Shell{Kind: ShellZsh, Path: "/bin/zsh"}, false},
+	} {
+		if got := tc.shell.IsPowerShell51(); got != tc.want {
+			t.Errorf("%+v.IsPowerShell51() = %v, want %v", tc.shell, got, tc.want)
+		}
+	}
+}
+
+func TestShellHasCommandForPlatform(t *testing.T) {
+	notFound := func(string) (string, error) { return "", os.ErrNotExist }
+	gitRoot := filepath.Join(t.TempDir(), "Git")
+	binBash := Shell{Kind: ShellBash, Path: filepath.Join(gitRoot, "bin", "bash.exe")}
+	usrBinBash := Shell{Kind: ShellBash, Path: filepath.Join(gitRoot, "usr", "bin", "bash.exe")}
+	bundledGrep := filepath.Join(gitRoot, "usr", "bin", "grep.exe")
+	bundledWhich := filepath.Join(gitRoot, "usr", "bin", "which")
+	exists := func(p string) bool { return p == bundledGrep || p == bundledWhich }
+
+	if !(Shell{Kind: ShellZsh, Path: "/bin/zsh"}).hasCommandForPlatform("rg", "darwin", func(name string) (string, error) {
+		if name == "rg" {
+			return "/opt/homebrew/bin/rg", nil
+		}
+		return "", os.ErrNotExist
+	}, func(string) bool { return false }) {
+		t.Fatal("expected PATH lookup hit to return true")
+	}
+	if (Shell{Kind: ShellZsh, Path: "/bin/zsh"}).hasCommandForPlatform("rg", "darwin", notFound, func(string) bool { return true }) {
+		t.Fatal("Unix shell should not fall back to Git Bash tool directories")
+	}
+	if binBash.hasCommandForPlatform("", "windows", notFound, func(string) bool { return true }) {
+		t.Fatal("empty command name should return false")
+	}
+	if !binBash.hasCommandForPlatform("grep", "windows", notFound, exists) {
+		t.Fatal("Git Bash wrapper under bin/ should detect bundled .exe tools in usr/bin/")
+	}
+	if !binBash.hasCommandForPlatform("which", "windows", notFound, exists) {
+		t.Fatal("Git Bash wrapper under bin/ should detect extensionless scripts in usr/bin/")
+	}
+	if usrBinBash.hasCommandForPlatform("grep", "windows", notFound, exists) {
+		t.Fatal("direct usr/bin/bash.exe -c does not prepend usr/bin to PATH and should not assume bundled tools")
+	}
+	if binBash.hasCommandForPlatform("rg", "windows", notFound, exists) {
+		t.Fatal("Git Bash should report missing rg when absent from PATH and Git dirs")
+	}
+	if binBash.hasCommandForPlatform("usr/bin/grep", "windows", notFound, func(string) bool { return true }) {
+		t.Fatal("command containing path separator should not probe Git Bash tool dirs")
+	}
+	if (Shell{Kind: ShellBash, Path: "bash"}).hasCommandForPlatform("grep", "windows", notFound, func(string) bool { return true }) {
+		t.Fatal("relative shell path should not probe working directory")
+	}
+}
+
+func TestRegularFileExistsMatchesExtensionlessScript(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "which")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !regularFileExists(script) {
+		t.Fatal("expected extensionless script file to be detected")
+	}
+	if regularFileExists(dir) {
+		t.Fatal("directory should not match regularFileExists")
+	}
+	if regularFileExists(filepath.Join(dir, "missing")) {
+		t.Fatal("missing file should not match regularFileExists")
+	}
+}
+
+func TestShellDiscoveryTools(t *testing.T) {
+	has := func(cmds ...string) func(string) bool {
+		return func(name string) bool { return slices.Contains(cmds, name) }
+	}
+	cases := []struct {
+		name  string
+		shell Shell
+		has   func(string) bool
+		want  DiscoveryTools
+	}{
+		{
+			name:  "zsh with rg and fd",
+			shell: Shell{Kind: ShellZsh, Path: "/bin/zsh"},
+			has:   has("rg", "grep", "fd", "find", "ls", "head", "wc"),
+			want:  DiscoveryTools{Search: []string{"rg"}, Files: []string{"fd", "find", "ls"}, Bounds: []string{"head", "wc"}, HasRipgrep: true},
+		},
+		{
+			name:  "zsh without rg falls back to grep",
+			shell: Shell{Kind: ShellZsh, Path: "/bin/zsh"},
+			has:   has("grep", "find", "ls", "head", "wc"),
+			want:  DiscoveryTools{Search: []string{"grep"}, Files: []string{"find", "ls"}, Bounds: []string{"head", "wc"}},
+		},
+		{
+			name:  "minimal unix without search or bounds",
+			shell: Shell{Kind: ShellBash, Path: "/bin/bash"},
+			has:   has("ls"),
+			want:  DiscoveryTools{Files: []string{"ls"}},
+		},
+		{
+			name:  "powershell with rg",
+			shell: Shell{Kind: ShellPowerShell, Path: "pwsh.exe"},
+			has:   has("rg"),
+			want:  DiscoveryTools{Search: []string{"Select-String", "rg"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}, HasRipgrep: true},
+		},
+		{
+			name:  "powershell without rg",
+			shell: Shell{Kind: ShellPowerShell, Path: "powershell.exe"},
+			has:   has(),
+			want:  DiscoveryTools{Search: []string{"Select-String"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.shell.discoveryTools(tc.has); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("discoveryTools() = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

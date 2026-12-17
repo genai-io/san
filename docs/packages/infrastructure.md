@@ -172,8 +172,9 @@ failed reads as clean or display raw remote URLs.
 
 ## `internal/infra/shell`
 
-Discovers local shells (`bash`, `zsh`, `powershell`), resolves `SAN_SHELL`, and
-builds shell command invocations for the Bash/PowerShell tools and hooks.
+Discovers local shells (`bash`, `zsh`, `powershell`), resolves `SAN_SHELL`,
+probes shell-visible commands (`HasCommand`, `DiscoveryTools`), and builds shell
+command invocations for the Bash/PowerShell tools and hooks.
 
 - Code: `internal/infra/shell/`.
 

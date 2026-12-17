@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	infrashell "github.com/genai-io/san/internal/infra/shell"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/sdk-go/pkg/ai/driver/openai/chat"
 	"github.com/genai-io/sdk-go/pkg/ai/driver/openai/responses"
@@ -129,5 +133,131 @@ func TestShellSchemaSentToProviders(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestShellSchemaAdaptsToEnvironmentAndCommands(t *testing.T) {
+	const help = "A successful cd updates the session working directory"
+
+	cases := []struct {
+		name     string
+		shell    infrashell.Shell
+		toolName string
+		tools    infrashell.DiscoveryTools
+		want     []string
+		forbid   []string
+	}{
+		{
+			name:     "bash with rg",
+			shell:    infrashell.Shell{Kind: infrashell.ShellBash, Path: "/bin/bash"},
+			toolName: tool.ToolBash,
+			tools:    infrashell.DiscoveryTools{Search: []string{"rg"}, Files: []string{"find", "ls"}, Bounds: []string{"head", "wc"}, HasRipgrep: true},
+			want:     []string{"Executes a bash command", "(rg/find/ls); bound large output with head/wc"},
+			forbid:   []string{"rg is not on PATH", "zsh -f"},
+		},
+		{
+			name:     "zsh with rg and fd",
+			shell:    infrashell.Shell{Kind: infrashell.ShellZsh, Path: "/bin/zsh"},
+			toolName: tool.ToolBash,
+			tools:    infrashell.DiscoveryTools{Search: []string{"rg"}, Files: []string{"fd", "find", "ls"}, Bounds: []string{"head", "wc"}, HasRipgrep: true},
+			want:     []string{"Executes a zsh command", "(rg/fd/find/ls); bound large output with head/wc", "zsh -f"},
+			forbid:   []string{"rg is not on PATH"},
+		},
+		{
+			name:     "zsh without rg with grep",
+			shell:    infrashell.Shell{Kind: infrashell.ShellZsh, Path: "/bin/zsh"},
+			toolName: tool.ToolBash,
+			tools:    infrashell.DiscoveryTools{Search: []string{"grep"}, Files: []string{"find", "ls"}, Bounds: []string{"head", "wc"}},
+			want:     []string{"Executes a zsh command", "(grep/find/ls; rg is not on PATH); bound large output with head/wc", "zsh -f"},
+			forbid:   []string{"(rg/find/ls)"},
+		},
+		{
+			name:     "minimal unix without search or bounds",
+			shell:    infrashell.Shell{Kind: infrashell.ShellBash, Path: "/bin/bash"},
+			toolName: tool.ToolBash,
+			tools:    infrashell.DiscoveryTools{},
+			want:     []string{"(rg is not on PATH); keep output bounded"},
+			forbid:   []string{"head/wc", "grep"},
+		},
+		{
+			name:     "powershell 5.1 with rg",
+			shell:    infrashell.Shell{Kind: infrashell.ShellPowerShell, Path: filepath.Join("C:", "Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")},
+			toolName: tool.ToolPowerShell,
+			tools:    infrashell.DiscoveryTools{Search: []string{"Select-String", "rg"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}, HasRipgrep: true},
+			want:     []string{"Windows PowerShell 5.1", "On 5.1, no && or ||", "(Get-ChildItem/Select-String/rg); limit output with Select-Object -First"},
+			forbid:   []string{"rg is not on PATH"},
+		},
+		{
+			name:     "powershell 5.1 without rg",
+			shell:    infrashell.Shell{Kind: infrashell.ShellPowerShell, Path: filepath.Join("C:", "Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")},
+			toolName: tool.ToolPowerShell,
+			tools:    infrashell.DiscoveryTools{Search: []string{"Select-String"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}},
+			want:     []string{"Windows PowerShell 5.1", "On 5.1, no && or ||", "(Get-ChildItem/Select-String; rg is not on PATH); limit output with Select-Object -First"},
+			forbid:   []string{"Select-String/rg"},
+		},
+		{
+			name:     "pwsh 7 with rg",
+			shell:    infrashell.Shell{Kind: infrashell.ShellPowerShell, Path: filepath.Join("C:", "Program Files", "PowerShell", "7", "pwsh.exe")},
+			toolName: tool.ToolPowerShell,
+			tools:    infrashell.DiscoveryTools{Search: []string{"Select-String", "rg"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}, HasRipgrep: true},
+			want:     []string{"PowerShell 7 (pwsh)", "$env:NAME", "(Get-ChildItem/Select-String/rg); limit output with Select-Object -First"},
+			forbid:   []string{"On 5.1", "rg is not on PATH"},
+		},
+		{
+			name:     "pwsh 7 without rg",
+			shell:    infrashell.Shell{Kind: infrashell.ShellPowerShell, Path: filepath.Join("C:", "Program Files", "PowerShell", "7", "pwsh.exe")},
+			toolName: tool.ToolPowerShell,
+			tools:    infrashell.DiscoveryTools{Search: []string{"Select-String"}, Files: []string{"Get-ChildItem"}, Bounds: []string{"Select-Object -First"}},
+			want:     []string{"PowerShell 7 (pwsh)", "$env:NAME", "(Get-ChildItem/Select-String; rg is not on PATH); limit output with Select-Object -First"},
+			forbid:   []string{"On 5.1", "Select-String/rg"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatShellDescription(tc.shell, tc.toolName, help, tc.tools)
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("description missing %q:\n%s", w, got)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(got, f) {
+					t.Errorf("description unexpectedly contains %q:\n%s", f, got)
+				}
+			}
+		})
+	}
+}
+
+func TestShellSchemaReflectsInheritedPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATHEXT", ".EXE")
+	}
+	writeStubs := func(dir string, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	zsh := &ShellTool{shell: infrashell.Shell{Kind: infrashell.ShellZsh, Path: "/bin/zsh"}}
+	withoutRG := t.TempDir()
+	writeStubs(withoutRG, "grep", "find", "ls", "head", "wc")
+	t.Setenv("PATH", withoutRG)
+	if desc := zsh.Schema().Description; !strings.Contains(desc, "(grep/find/ls; rg is not on PATH); bound large output with head/wc") {
+		t.Fatalf("expected grep fallback when rg is absent from PATH:\n%s", desc)
+	}
+
+	withRG := t.TempDir()
+	writeStubs(withRG, "rg", "fd", "find", "ls", "head")
+	t.Setenv("PATH", withRG)
+	if desc := zsh.Schema().Description; !strings.Contains(desc, "(rg/fd/find/ls); bound large output with head.") {
+		t.Fatalf("expected dynamically detected tools from PATH:\n%s", desc)
 	}
 }
