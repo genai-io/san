@@ -103,8 +103,6 @@ func registerAuthenticators() {
 	for vendorID, meta := range signIns {
 		RegisterAuthenticator(meta.Provider, meta.AuthMethod, authenticator{vendorID: vendorID})
 	}
-	RegisterAuthenticator(Google, AuthVertex, vertexAuthenticator{})
-	RegisterAuthenticator(Anthropic, AuthVertex, vertexAuthenticator{})
 }
 
 // TODO(sdk-go): Copilot's per-turn headers are protocol knowledge; move them to sdk-go's Copilot transport.

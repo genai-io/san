@@ -339,12 +339,15 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
 			return true
 		}
-		// In Providers tab with empty search query, 'd' disconnects and 'r' refreshes.
 		if m.activeTab == 1 && len(m.query) == 0 {
 			switch k.Rune {
 			case 'd':
 				m.disconnectFocusedProvider()
 				return true
+			case 'e':
+				if m.editFocusedProvider() {
+					return true
+				}
 			case 'r':
 				m.refreshFocusedProvider()
 				return true
@@ -527,34 +530,13 @@ func (m *ModelPicker) activateProviderRow() {
 	}
 }
 
-// OpenCredentialForm focuses the matching provider/auth row in the Providers
-// tab and opens its inline credential form (e.g. after gcloud login when no
-// default project ID could be detected).
-func (m *ModelPicker) OpenCredentialForm(providerID string, auth llm.AuthMethod) bool {
-	m.activeTab = 1
-	m.query = m.query[:0]
-	for _, p := range m.providers {
-		if p.ID != providerID {
-			continue
-		}
-		if len(p.AuthMethods) > 1 {
-			m.expandedProv[p.ID] = true
-		}
-		m.rebuildProviderRows()
-		for i, row := range m.providerRows {
-			if row.isAuth && row.auth.ProviderID == providerID && row.auth.AuthMethod == auth {
-				m.selected = i
-				m.openCredentialForm(row.auth)
-				return true
-			}
-			if !row.isAuth && row.provider.ID == providerID && len(row.provider.AuthMethods) == 1 && row.provider.AuthMethods[0].AuthMethod == auth {
-				m.selected = i
-				m.openCredentialForm(row.provider.AuthMethods[0])
-				return true
-			}
-		}
+func (m *ModelPicker) editFocusedProvider() bool {
+	am, ok := m.focusedAuthMethod()
+	if !ok || (len(am.EnvVars) == 0 && len(am.OptionalEnvVars) == 0) {
+		return false
 	}
-	return false
+	m.openCredentialForm(am)
+	return true
 }
 
 func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
@@ -706,7 +688,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		case m.activeTab == 0:
 			hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
 		default:
-			hints = "↑/↓ navigate · Enter connect/expand · d disconnect · r refresh · Tab models · Esc close"
+			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab models · Esc close"
 		}
 
 		return RenderCard(ctx, cols, CardFrame{
@@ -935,11 +917,7 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 				surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
 			)
 		} else if display == "" {
-			placeholder := "(empty)"
-			if i >= m.credForm.required {
-				placeholder = "(optional)"
-			}
-			spans = append(spans, surfaceSpan{text: placeholder, style: th.Style().Fg(th.Dim)})
+			spans = append(spans, surfaceSpan{text: "(empty)", style: th.Style().Fg(th.Dim)})
 		} else {
 			spans = append(spans, surfaceSpan{text: clipInputTail(display, max(1, boxW-2)), style: th.Style().Fg(th.Muted)})
 		}
@@ -1010,9 +988,6 @@ func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
 		return th.Fg(th.Warning, "ready · Enter to connect")
 	default:
 		if am.InteractiveLogin {
-			if am.AuthMethod == llm.AuthVertex {
-				return th.Fg(th.Dim, "Enter to sign in with gcloud")
-			}
 			return th.Fg(th.Dim, "Enter to sign in")
 		}
 		if len(am.EnvVars) > 0 {

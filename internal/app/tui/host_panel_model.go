@@ -157,6 +157,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 	})
 
 	var providers []overlay.ProviderEntry
+	var vertexHint string
 	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
 		entry := overlay.ProviderEntry{
 			ID:   string(pid),
@@ -171,7 +172,10 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 			var initialValues map[string]string
 			var readyDetail string
 			if am.Meta.AuthMethod == llm.AuthVertex {
-				hint = llm.VertexHint()
+				if vertexHint == "" {
+					vertexHint = llm.VertexHint()
+				}
+				hint = vertexHint
 				if len(am.Meta.EnvVars) > 0 {
 					if project := llm.ResolveVertexProject(am.Meta.EnvVars[0]); project != "" {
 						initialValues = map[string]string{am.Meta.EnvVars[0]: project}
@@ -226,15 +230,6 @@ func providerEntryConnected(p overlay.ProviderEntry) bool {
 	for _, am := range p.AuthMethods {
 		if am.Status == llm.StatusConnected {
 			return true
-		}
-	}
-	return false
-}
-
-func isAuthMethodReady(store *llm.Store, pid llm.ProviderID, auth llm.AuthMethod) bool {
-	for _, am := range llm.GetProvidersWithStatus(store)[pid] {
-		if am.Meta.AuthMethod == auth {
-			return am.Status == llm.StatusAvailable || am.Status == llm.StatusConnected
 		}
 	}
 	return false
@@ -317,9 +312,6 @@ func (h *Host) openModelPicker() {
 						_ = launcher.OpenURL(prompt.URL)
 					}
 					msg := "Opened browser to sign in…"
-					if auth == llm.AuthVertex {
-						msg = "Opened browser to sign in with gcloud…"
-					}
 					if prompt.UserCode != "" {
 						msg = fmt.Sprintf("Code: %s  (%s)", prompt.UserCode, prompt.URL)
 					}
@@ -330,16 +322,6 @@ func (h *Host) openModelPicker() {
 				})
 				if err != nil {
 					reloadPicker(fmt.Sprintf("Sign-in failed: %v", err), true)
-					return
-				}
-				if auth == llm.AuthVertex && !isAuthMethodReady(h.store, pid, auth) {
-					h.engine.Update(func() {
-						c, p := h.buildModelPickerData()
-						picker.Reload(c, p)
-						picker.OpenCredentialForm(providerID, auth)
-						picker.SetStatus("✓ Signed in with gcloud — enter your GCP project ID", false)
-						h.engine.RequestRender()
-					})
 					return
 				}
 				connectAndFetch(providerID, auth, nil)

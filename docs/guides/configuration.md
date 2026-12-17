@@ -33,9 +33,9 @@ Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscript
 
 Anthropic and Google also support Vertex AI using Google Application Default
 Credentials (ADC). San auto-detects existing ADC and the default GCP project
-from `GOOGLE_CLOUD_PROJECT`, ADC JSON, or the active `gcloud` configuration, and
-can launch `gcloud auth application-default login` from `/models` on desktop
-sessions. Region defaults to `global` (override with `GOOGLE_CLOUD_LOCATION` or
+from `ANTHROPIC_VERTEX_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT`, ADC JSON, or the
+active `gcloud` configuration (press `e` in `/models` to override). Region
+defaults to `global` (override with `GOOGLE_CLOUD_LOCATION` or
 `CLOUD_ML_REGION`).
 [Claude on Vertex AI](https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models/claude) · [Google setup](https://cloud.google.com/vertex-ai/generative-ai/docs/start/quickstarts/quickstart-multimodal)
 

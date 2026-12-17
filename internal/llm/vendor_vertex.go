@@ -3,12 +3,8 @@ package llm
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,21 +13,12 @@ import (
 )
 
 const (
-	googleCloudProjectEnv  = "GOOGLE_CLOUD_PROJECT"
-	googleADCPathEnv       = "GOOGLE_APPLICATION_CREDENTIALS"
-	vertexHintADCReady     = "Google ADC detected. Enter your GCP project ID. Region defaults to global."
-	vertexHintNeedsADC     = "Uses Google ADC — run `gcloud auth application-default login` (or set GOOGLE_APPLICATION_CREDENTIALS). Region defaults to global."
-	vertexLoginUnavailable = "gcloud is not installed; run `gcloud auth application-default login` or set GOOGLE_APPLICATION_CREDENTIALS"
+	googleCloudProjectEnv = "GOOGLE_CLOUD_PROJECT"
+	googleADCPathEnv      = "GOOGLE_APPLICATION_CREDENTIALS"
+	vertexHintADCReady    = "Google ADC detected. Enter your GCP project ID. Region defaults to global."
+	vertexHintNeedsADC    = "Uses Google ADC — run `gcloud auth application-default login` (or set GOOGLE_APPLICATION_CREDENTIALS). Region defaults to global."
 )
 
-var (
-	lookPathGcloud = func() (string, error) { return exec.LookPath("gcloud") }
-	runGcloudLogin = defaultRunGcloudLogin
-	hasLocalUI     = defaultHasLocalUI
-)
-
-// HasVertexADC reports whether local Google Application Default Credentials
-// exist (without probing the GCE metadata network endpoint).
 func HasVertexADC() bool {
 	if strings.TrimSpace(os.Getenv("GCE_METADATA_HOST")) != "" {
 		return true
@@ -44,9 +31,6 @@ func HasVertexADC() bool {
 	return json.Unmarshal(raw, &obj) == nil && len(obj) > 0
 }
 
-// ResolveVertexProject returns the GCP project ID for a Vertex auth method:
-// vendor env/secret, GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, CLOUDSDK_CORE_PROJECT,
-// ADC JSON (quota_project_id / project_id), then gcloud's active config.
 func ResolveVertexProject(primaryEnv string) string {
 	if primaryEnv != "" {
 		if v := strings.TrimSpace(secret.Resolve(primaryEnv)); v != "" {
@@ -69,7 +53,6 @@ func ResolveVertexProject(primaryEnv string) string {
 	return projectFromGcloudConfig()
 }
 
-// VertexHint returns a context-aware hint for the Vertex credential form.
 func VertexHint() string {
 	if HasVertexADC() {
 		return vertexHintADCReady
@@ -86,14 +69,10 @@ func vertexEnvResolver(primaryProjectEnv string) func(string) string {
 	}
 }
 
-func vertexADCPath() string {
-	if p := strings.TrimSpace(os.Getenv(googleADCPathEnv)); p != "" {
-		return p
-	}
-	const filename = "application_default_credentials.json"
+func defaultGcloudDir() string {
 	if runtime.GOOS == "windows" {
 		if appData := os.Getenv("APPDATA"); appData != "" {
-			return filepath.Join(appData, "gcloud", filename)
+			return filepath.Join(appData, "gcloud")
 		}
 		return ""
 	}
@@ -101,7 +80,18 @@ func vertexADCPath() string {
 	if err != nil || home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "gcloud", filename)
+	return filepath.Join(home, ".config", "gcloud")
+}
+
+func vertexADCPath() string {
+	if p := strings.TrimSpace(os.Getenv(googleADCPathEnv)); p != "" {
+		return p
+	}
+	dir := defaultGcloudDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "application_default_credentials.json")
 }
 
 func readVertexADCFile() ([]byte, error) {
@@ -138,17 +128,7 @@ func gcloudConfigDir() string {
 	if dir := strings.TrimSpace(os.Getenv("CLOUDSDK_CONFIG")); dir != "" {
 		return dir
 	}
-	if runtime.GOOS == "windows" {
-		if appData := os.Getenv("APPDATA"); appData != "" {
-			return filepath.Join(appData, "gcloud")
-		}
-		return ""
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".config", "gcloud")
+	return defaultGcloudDir()
 }
 
 func projectFromGcloudConfig() string {
@@ -165,7 +145,6 @@ func projectFromGcloudConfig() string {
 	if active == "" {
 		active = "default"
 	}
-	// Reject path separators in active config name.
 	if strings.ContainsAny(active, `/\`) || active == "." || active == ".." {
 		return ""
 	}
@@ -201,75 +180,3 @@ func parseGcloudCoreProject(raw []byte) string {
 	}
 	return ""
 }
-
-func defaultHasLocalUI() bool {
-	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
-		return false
-	}
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		return true
-	}
-	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-}
-
-func canInteractiveGcloudLogin() bool {
-	if strings.TrimSpace(os.Getenv(googleADCPathEnv)) != "" {
-		return false
-	}
-	if !hasLocalUI() {
-		return false
-	}
-	_, err := lookPathGcloud()
-	return err == nil
-}
-
-func defaultRunGcloudLogin(ctx context.Context, gcloudPath string) error {
-	cmd := exec.CommandContext(ctx, gcloudPath, "auth", "application-default", "login", "--quiet")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if msg := lastNonEmptyLine(string(out)); msg != "" {
-			return fmt.Errorf("gcloud: %s", msg)
-		}
-		return err
-	}
-	return nil
-}
-
-func lastNonEmptyLine(s string) string {
-	lines := strings.Split(s, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(lines[i]); line != "" {
-			return line
-		}
-	}
-	return ""
-}
-
-type vertexAuthenticator struct{}
-
-func (vertexAuthenticator) Login(ctx context.Context, onPrompt func(LoginPrompt)) error {
-	gcloudPath, err := lookPathGcloud()
-	if err != nil {
-		return errors.New(vertexLoginUnavailable)
-	}
-	if onPrompt != nil {
-		onPrompt(LoginPrompt{})
-	}
-	return runGcloudLogin(ctx, gcloudPath)
-}
-
-// Logout is a no-op: San must not revoke system-wide gcloud ADC credentials
-// shared with other tools when disconnecting a Vertex provider.
-func (vertexAuthenticator) Logout() error { return nil }
-
-func (vertexAuthenticator) HasCredentials() bool { return HasVertexADC() }
-
-func (vertexAuthenticator) InteractiveLoginAvailable() bool {
-	return !HasVertexADC() && canInteractiveGcloudLogin()
-}
-
-var _ Authenticator = vertexAuthenticator{}
-var _ interactiveAvailability = vertexAuthenticator{}

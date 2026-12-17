@@ -13,7 +13,7 @@
 //	vendor_convert.go      San's conversation types and the SDK's, in both directions
 //	vendor_signin.go       the vendors that authenticate a person, not a service
 //	vendor_credentials.go  those credentials, kept in San's own secret store
-//	vendor_vertex.go       Vertex AI ADC/project auto-discovery and gcloud sign-in
+//	vendor_vertex.go       Vertex AI ADC and project auto-discovery
 //	vendor_models.go       the one endpoint that answers about its models its own way
 //	vendor_data.go         what the models are: lineups, limits, prices, reasoning efforts
 //	vendor_data_refresh.go keeping that data current from models.dev
@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -226,7 +227,7 @@ func (p *vendorProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 
 func isAuthError(err error) bool {
 	var aiErr *ai.Error
-	return errors.As(err, &aiErr) && aiErr.Kind == ai.KindAuth
+	return errors.As(err, &aiErr) && aiErr.Kind == ai.KindAuth && aiErr.Status != http.StatusForbidden
 }
 
 // listTimeout bounds one fetch of an endpoint's model listing.

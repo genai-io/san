@@ -40,24 +40,10 @@ func RegisterAuthenticator(provider ProviderID, authMethod AuthMethod, a Authent
 	globalRegistry.authenticators[providerKey(provider, authMethod)] = a
 }
 
-// interactiveAvailability lets an Authenticator report dynamically whether
-// interactive sign-in is currently usable (e.g. gcloud ADC sign-in requires a
-// local desktop session with gcloud installed and no existing ADC).
-type interactiveAvailability interface {
-	InteractiveLoginAvailable() bool
-}
-
 // SupportsInteractiveLogin reports whether a provider auth method signs in
 // interactively (OAuth) rather than via an API key.
 func SupportsInteractiveLogin(provider ProviderID, authMethod AuthMethod) bool {
-	a := lookupAuthenticator(provider, authMethod)
-	if a == nil {
-		return false
-	}
-	if check, ok := a.(interactiveAvailability); ok {
-		return check.InteractiveLoginAvailable()
-	}
-	return true
+	return lookupAuthenticator(provider, authMethod) != nil
 }
 
 // HasInteractiveCredentials reports whether an interactive auth method already
