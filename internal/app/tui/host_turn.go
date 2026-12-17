@@ -155,7 +155,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		um.SetImages(imgs)
 	}
 	h.layout.Document.Append(um)
-	h.layout.Transcript.ScrollToEnd()
+	h.layout.Transcript.ScrollToBottom()
 	h.streaming = true
 	h.lastFailedAssistant = nil
 	h.layout.Wait.Start("")
@@ -199,8 +199,8 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 	h.clearPromptSuggestion()
 	h.layout.Document.Append(chat.NewUserMessage(display))
-	if h.layout.Transcript.FollowingEnd() {
-		h.layout.Transcript.ScrollToEnd()
+	if h.layout.Transcript.PinnedBottom() {
+		h.layout.Transcript.ScrollToBottom()
 	}
 	h.streaming = true
 	h.lastFailedAssistant = nil
@@ -656,8 +656,8 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
 			h.layout.Document.Append(chat.NewMemoryRecallNotice(titles, true))
-			if h.layout.Transcript.FollowingEnd() {
-				h.layout.Transcript.ScrollToEnd()
+			if h.layout.Transcript.PinnedBottom() {
+				h.layout.Transcript.ScrollToBottom()
 			}
 		}
 
@@ -728,7 +728,7 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			h.activeAssistant.AppendText(ev.Block.Text)
 			changed = true
 		}
-		if changed && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd() {
+		if changed && h.layout.Transcript != nil && !h.layout.Transcript.PinnedBottom() {
 			h.refreshStatus()
 		}
 		return changed

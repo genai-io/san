@@ -1,7 +1,7 @@
 // Package tui implements San's interactive terminal host built on
-// github.com/genai-io/tui-go: intent-based layout, virtualized O(viewport)
-// transcript list, docked Slot prompts, anchored overlays, and dual
-// Fullscreen/Inline screen modes.
+// github.com/genai-io/tui-go: container-centric layout (Box, Stack, Scroll, List),
+// virtualized O(viewport) transcript, docked Box prompts, anchored overlays, and
+// dual Fullscreen/Inline screen modes.
 package tui
 
 import (
@@ -20,7 +20,7 @@ type Layout struct {
 	Tracker     *chat.Tracker
 	Suggestions *chat.Suggestions
 	Wait        *chat.WaitIndicator
-	PromptSlot  *tui.Slot
+	PromptSlot  *tui.BoxView
 	Composer    *chat.Composer
 	StatusBar   *chat.StatusBar
 	GitBar      *chat.GitBar
@@ -34,12 +34,12 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	if welcome != nil {
 		doc.Append(welcome)
 	}
-	transcript := tui.Scroll(doc, tui.FollowEnd, tui.PrimaryScroll)
+	transcript := tui.Scroll(doc).PinBottom().Primary()
 	queue := chat.NewQueuePreview()
 	tracker := chat.NewTracker()
 	suggestions := chat.NewSuggestions()
 	wait := chat.NewWaitIndicator()
-	promptSlot := tui.NewSlot()
+	promptSlot := tui.Box()
 	composerOpts.Suggestions = suggestions
 	composer := chat.NewComposer(composerOpts)
 	statusBar := chat.NewStatusBar()
@@ -95,29 +95,29 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	})
 
 	dock := tui.VStack(
-		tui.WhenSize(queueVisible, queue),
-		tui.WhenSize(func(vp tui.Size) bool {
+		tui.Box(queue).WhenSize(queueVisible),
+		tui.Box(tui.Spacer(1)).Fixed(1).WhenSize(func(vp tui.Size) bool {
 			return queueVisible(vp) && lowerDockVisible(vp)
-		}, tui.Fixed(1, tui.Spacer(1))),
-		tui.WhenSize(trackerVisible, tracker),
-		tui.WhenSize(func(vp tui.Size) bool {
+		}),
+		tui.Box(tracker).WhenSize(trackerVisible),
+		tui.Box(tui.Spacer(1)).Fixed(1).WhenSize(func(vp tui.Size) bool {
 			return trackerVisible(vp) && (suggestionsVisible(vp) || waitVisible(vp))
-		}, tui.Fixed(1, tui.Spacer(1))),
-		tui.WhenSize(suggestionsVisible, suggestions),
-		tui.WhenSize(waitVisible, wait),
-		tui.Fixed(1, chat.NewSeparator()),
-		tui.When(promptSlot.Active, promptSlot),
-		tui.When(func() bool { return !promptSlot.Active() }, tui.Clamp(1, 8, composer)),
-		tui.Fixed(1, chat.NewSeparator()),
-		tui.Clamp(1, 0, statusBar),
-		tui.WhenSize(func(vp tui.Size) bool {
+		}),
+		tui.Box(suggestions).WhenSize(suggestionsVisible),
+		tui.Box(wait).WhenSize(waitVisible),
+		tui.Box(chat.NewSeparator()).Fixed(1),
+		promptSlot.When(promptSlot.Active),
+		tui.Box(composer).Min(1).Max(8).When(func() bool { return !promptSlot.Active() }),
+		tui.Box(chat.NewSeparator()).Fixed(1),
+		tui.Box(statusBar).Min(1),
+		tui.Box(gitBar).WhenSize(func(vp tui.Size) bool {
 			return l.showGitBar && gitBar.Visible() && vp.Height >= 10
-		}, gitBar),
-	)
+		}),
+	).Min(1)
 
 	l.Root = tui.VStack(
-		tui.Expand(transcript),
-		tui.Clamp(1, 0, dock),
+		transcript.Fill(),
+		dock,
 	)
 	return l
 }

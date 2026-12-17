@@ -271,10 +271,7 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 
 	// Keep outer frame quiet (th.Border) so the active tab pill and focused row
 	// own the accent color rather than competing with a loud full-perimeter frame.
-	box := tui.Box(cardLines(rows), tui.BoxOptions{
-		Border: tui.BorderRounded,
-		PadX:   cardPadX,
-	})
+	box := tui.Box(cardLines(rows)).Border(tui.BorderRounded).Pad(cardPadX, 0)
 	return box.Render(ctx, width)
 }
 

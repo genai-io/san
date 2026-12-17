@@ -216,7 +216,7 @@ func (h *Host) resetConversation() {
 		h.layout.Document.Append(h.layout.Welcome)
 	}
 	h.bindSessionLifecycle()
-	h.layout.Transcript.ScrollToEnd()
+	h.layout.Transcript.ScrollToBottom()
 	h.refreshStatus()
 	h.engine.RequestRender()
 }
@@ -371,7 +371,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 		}
 	}
-	h.layout.Transcript.ScrollToEnd()
+	h.layout.Transcript.ScrollToBottom()
 	h.refreshStatus()
 	h.engine.RequestRender()
 }

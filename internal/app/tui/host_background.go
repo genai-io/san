@@ -160,8 +160,8 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 		}
 	} else if notice != "" {
 		h.layout.Document.Append(chat.NewMemoryUpdateNotice(notice))
-		if h.layout.Transcript.FollowingEnd() {
-			h.layout.Transcript.ScrollToEnd()
+		if h.layout.Transcript.PinnedBottom() {
+			h.layout.Transcript.ScrollToBottom()
 		}
 		if h.engine != nil {
 			h.engine.RequestRender()

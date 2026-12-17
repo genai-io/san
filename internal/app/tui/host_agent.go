@@ -626,8 +626,8 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		} else {
 			h.layout.Document.Append(env)
 		}
-		if h.layout.Transcript.FollowingEnd() {
-			h.layout.Transcript.ScrollToEnd()
+		if h.layout.Transcript.PinnedBottom() {
+			h.layout.Transcript.ScrollToBottom()
 		} else {
 			h.refreshStatus()
 		}

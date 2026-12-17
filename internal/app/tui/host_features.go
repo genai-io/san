@@ -284,7 +284,7 @@ func (h *Host) handleBtwCommand(args string) {
 	note := chat.NewSideNote(question)
 	h.activeSideNotes = append(h.activeSideNotes, note)
 	h.layout.Document.Append(note)
-	h.layout.Transcript.ScrollToEnd()
+	h.layout.Transcript.ScrollToBottom()
 	h.engine.RequestRender()
 
 	go func() {
