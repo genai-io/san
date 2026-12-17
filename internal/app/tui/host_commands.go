@@ -517,6 +517,7 @@ func (h *Host) forkCurrentSession() {
 		_ = h.runtime.Stop(context.Background())
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	_ = h.session.Close()
 	h.releaseGroupOnSwitch()
 	h.retireFlowMain()
@@ -672,7 +673,7 @@ func (h *Host) CycleThinkingEffort() {
 		h.showToast("Thinking effort not configurable")
 		return
 	}
-	h.thinkingEffort = next
+	h.applyThinkingEffort(next, true)
 	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
 	h.showToast("Thinking: " + next)
 }

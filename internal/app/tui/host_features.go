@@ -138,6 +138,10 @@ func (h *Host) handleCompactCommand(args string) {
 		h.addNotice(chat.NoticeInfo, "Compaction is already in progress.")
 		return
 	}
+	if h.branchSummarizing {
+		h.addNotice(chat.NoticeWarning, "Cannot compact while summarizing a branch.")
+		return
+	}
 	client := h.buildLLMClient()
 	native := h.activeMessages()
 	msgs := client.RequestMessages(native)
@@ -170,6 +174,8 @@ func (h *Host) handleCompactCommand(args string) {
 		Trigger:      "manual",
 		Completion:   completion,
 	}
+	h.compactSeq++
+	seq := h.compactSeq
 	h.compacting = true
 	h.compactCancel = compactCancel
 	h.layout.Wait.Start("Compacting context…")
@@ -178,38 +184,53 @@ func (h *Host) handleCompactCommand(args string) {
 	owner := h.session
 	go func() {
 		res := req.Run()
+		if h.engine == nil {
+			compactCancel()
+			if res.Completion != nil {
+				_ = res.Completion.Close()
+			}
+			return
+		}
 		h.engine.Update(func() {
 			compactCancel()
+			if h.compactSeq != seq || owner != h.session {
+				if res.Completion != nil {
+					_ = res.Completion.Close()
+				}
+				return
+			}
 			h.compactCancel = nil
-			h.compacting = false
-			h.layout.Wait.Stop()
 			if res.Err != nil {
+				h.compacting = false
+				h.layout.Wait.Stop()
 				if res.Completion != nil {
 					_ = res.Completion.Close()
 				}
 				if errors.Is(res.Err, runtime.ErrNothingToCompact) {
 					h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+					h.drainIdleQueues()
 				} else if !errors.Is(res.Err, context.Canceled) {
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
-				}
-				return
-			}
-			if owner != h.session {
-				if res.Completion != nil {
-					_ = res.Completion.Close()
+					h.drainIdleQueues()
 				}
 				return
 			}
 			if h.runtime != nil && h.runtime.Active() && res.Completion != nil {
 				if accepted, err := h.runtime.Compact(res.Compaction()); err != nil {
+					h.compacting = false
+					h.layout.Wait.Stop()
 					_ = res.Completion.Close()
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
+					h.drainIdleQueues()
 					return
 				} else if accepted {
-					h.drainIdleQueues()
+					// Keep h.compacting true until core.Compacted finishes
+					// PostCompact and drains idle queues in order.
 					return
 				}
 			}
+			h.compacting = false
+			h.layout.Wait.Stop()
 			if owner != nil && res.Completion != nil {
 				if summary, info, err := runtime.RecordManualCompaction(owner, res); err == nil {
 					if h.runtime != nil {
@@ -382,9 +403,8 @@ func (h *Host) handleThinkCommand(args string) {
 	}
 	for _, allowed := range efforts {
 		if strings.EqualFold(arg, allowed) {
-			h.thinkingEffort = allowed
+			h.applyThinkingEffort(allowed, true)
 			_ = h.store.SetThinkingEffort(h.currentModel.ModelID, allowed)
-			h.refreshStatus()
 			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Thinking effort set to %s", allowed))
 			return
 		}
@@ -975,6 +995,9 @@ func (h *Host) handlePluginInstall(args []string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		err := plugin.Install(ctx, reg, cwd, ref, scope)
+		if h.engine == nil {
+			return
+		}
 		h.engine.Update(func() {
 			if err != nil {
 				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to install plugin %s: %v", ref, err))
@@ -1020,6 +1043,9 @@ func (h *Host) handlePluginUpdate(args []string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		err := inst.Update(ctx, name, scope)
+		if h.engine == nil {
+			return
+		}
 		h.engine.Update(func() {
 			if err != nil {
 				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to update %s: %v", name, err))
@@ -1075,7 +1101,7 @@ func (h *Host) handlePluginMarketplace(args []string) {
 		if len(args) == 3 {
 			explicitID = strings.TrimSpace(args[2])
 		}
-		id, norm, addFn, err := parseMarketplaceSource(args[1], explicitID)
+		id, norm, addFn, err := parseMarketplaceSource(h.cwd, args[1], explicitID)
 		if err != nil {
 			h.addNotice(chat.NoticeWarning, err.Error())
 			return
@@ -1112,6 +1138,9 @@ func (h *Host) handlePluginMarketplace(args []string) {
 			defer cancel()
 			if target == "all" {
 				errs := mkts.SyncAll(ctx)
+				if h.engine == nil {
+					return
+				}
 				h.engine.Update(func() {
 					if len(errs) == 0 {
 						h.updateNotice(notice, chat.NoticeSuccess, "Synced all marketplaces.")
@@ -1127,6 +1156,9 @@ func (h *Host) handlePluginMarketplace(args []string) {
 				return
 			}
 			err := mkts.SyncOrPrune(ctx, target)
+			if h.engine == nil {
+				return
+			}
 			h.engine.Update(func() {
 				if err != nil {
 					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to sync marketplace %s: %v", target, err))
@@ -1153,18 +1185,33 @@ func parsePluginScopeArg(raw string) (plugin.Scope, error) {
 	}
 }
 
-func parseMarketplaceSource(source, explicitID string) (id, norm string, addFn func(*plugin.Marketplaces, string) error, err error) {
+func isLocalMarketplacePath(source string) bool {
+	return source == "~" ||
+		strings.HasPrefix(source, "~/") ||
+		strings.HasPrefix(source, `~\`) ||
+		strings.HasPrefix(source, "./") ||
+		strings.HasPrefix(source, "../") ||
+		strings.HasPrefix(source, `.\`) ||
+		strings.HasPrefix(source, `..\`) ||
+		strings.HasPrefix(source, "/") ||
+		filepath.IsAbs(source)
+}
+
+func parseMarketplaceSource(cwd, source, explicitID string) (id, norm string, addFn func(*plugin.Marketplaces, string) error, err error) {
 	source = strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(source, "]"), "["))
 	if source == "" {
 		return "", "", nil, fmt.Errorf("usage: /plugin marketplace add <owner/repo|path> [id]")
 	}
-	if strings.HasPrefix(source, "./") || strings.HasPrefix(source, "/") || strings.HasPrefix(source, "~") {
-		if strings.HasPrefix(source, "~") {
+	if isLocalMarketplacePath(source) {
+		if source == "~" || strings.HasPrefix(source, "~/") || strings.HasPrefix(source, `~\`) {
 			home, homeErr := os.UserHomeDir()
 			if homeErr != nil {
 				return "", "", nil, homeErr
 			}
-			source = filepath.Join(home, source[1:])
+			rest := strings.TrimLeft(source[1:], `/\`)
+			source = filepath.Join(home, rest)
+		} else if !filepath.IsAbs(source) && cwd != "" {
+			source = filepath.Join(cwd, source)
 		}
 		absPath, absErr := filepath.Abs(source)
 		if absErr != nil {

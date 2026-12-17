@@ -39,9 +39,10 @@ For a grouped capability list, see the [feature overview](../features.md).
 
 ## Runtime Model
 
-The TUI is a [Bubble Tea](https://github.com/charmbracelet/bubbletea) MVU
-loop. Three input sources feed the agent's message queue; the agent's outbox produces
-events that mutate the TUI model.
+The interactive TUI (`internal/app/tui`) runs on `github.com/genai-io/tui-go`
+(`tui.App` + declarative `tui.Node` component tree). Three input sources feed
+the agent's message queue; background pumps marshal agent outbox events back
+onto the UI goroutine via `engine.Update(...)`.
 
 ```
    Source 1 (User)         Source 2 (Agents)        Source 3 (System)
@@ -51,7 +52,7 @@ events that mutate the TUI model.
             \                    |                       /
              \___________________|______________________/
                                  |
-                          sendToAgent()
+                           Host.Submit()
                                  v
                   ┌────────────────────────────┐
                   │           Agent            │
@@ -61,8 +62,8 @@ events that mutate the TUI model.
                                  |
                                  v
                           TUI observation
-                  (conv view, permission bridge,
-                   token tracker, status line)
+                   (virtualized transcript, permission queue,
+                    token tracker, status line)
 ```
 
 - Source 1 routes through `internal/app/tui/input/`.

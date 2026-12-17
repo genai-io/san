@@ -619,13 +619,15 @@ func (h *Host) fireStopFailureHook(err error) {
 }
 
 func (h *Host) executeShutdownHooks() {
-	if h.hooks == nil {
+	hooks := h.currentHooks()
+	if hooks == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), h.uiHookBudget())
 	defer cancel()
-	_ = h.hooks.Execute(ctx, hook.SessionEnd, hook.HookInput{Reason: "exit"})
-	h.hooks.ClearSessionHooks()
+	_ = hooks.Execute(ctx, hook.SessionEnd, hook.HookInput{Reason: "exit"})
+	hooks.ClearSessionHooks()
+	hooks.Shutdown()
 }
 
 // ── Session Metadata Persistence & Restoration ──────────────────────────────
@@ -991,7 +993,7 @@ func (h *Host) configureAsyncHookCallback() {
 }
 
 func (h *Host) drainAsyncHookQueue() bool {
-	if h.streaming || h.compacting || h.provider == nil || h.currentModel == nil {
+	if h.streaming || h.compacting || h.branchSummarizing || h.provider == nil || h.currentModel == nil {
 		return false
 	}
 	item, ok := h.asyncHooks.pop()
@@ -1038,17 +1040,20 @@ func (h *Host) addFileWatchPaths(paths []string) {
 }
 
 func (h *Host) startFileWatcher() {
-	if h.fileWatchStop != nil || h.hooks == nil {
+	if h.fileWatchCancel != nil || h.currentHooks() == nil {
 		return
 	}
-	stop := make(chan struct{})
-	h.fileWatchStop = stop
+	watchCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	h.fileWatchCancel = cancel
+	h.fileWatchDone = done
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stop:
+			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
 				var changed []struct{ path, event string }
@@ -1069,10 +1074,20 @@ func (h *Host) startFileWatcher() {
 				}
 				h.watchMu.Unlock()
 				for _, ev := range changed {
-					outcome := h.hooks.Execute(context.Background(), hook.FileChanged, hook.HookInput{
+					if watchCtx.Err() != nil {
+						return
+					}
+					hooks := h.currentHooks()
+					if hooks == nil {
+						continue
+					}
+					outcome := hooks.Execute(watchCtx, hook.FileChanged, hook.HookInput{
 						FilePath: ev.path,
 						Event:    ev.event,
 					})
+					if watchCtx.Err() != nil {
+						return
+					}
 					if outcome.AdditionalContext != "" && h.engine != nil {
 						ctxText := outcome.AdditionalContext
 						h.engine.Update(func() {
@@ -1091,9 +1106,13 @@ func (h *Host) startFileWatcher() {
 }
 
 func (h *Host) stopFileWatcher() {
-	if h.fileWatchStop != nil {
-		close(h.fileWatchStop)
-		h.fileWatchStop = nil
+	if h.fileWatchCancel != nil {
+		h.fileWatchCancel()
+		h.fileWatchCancel = nil
+	}
+	if h.fileWatchDone != nil {
+		<-h.fileWatchDone
+		h.fileWatchDone = nil
 	}
 }
 

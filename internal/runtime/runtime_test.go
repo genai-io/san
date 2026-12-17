@@ -284,6 +284,22 @@ func TestToolSchemasMatchTheBuiltAgent(t *testing.T) {
 	}
 }
 
+func TestSetThinkingEffortUpdatesLiveClient(t *testing.T) {
+	p := BuildParams{Provider: stubProvider{}, ModelID: "m", ThinkingEffort: "low"}
+	sess := &Runtime{}
+	if err := sess.Start(p, nil); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer stopRuntime(t, sess)
+	if got := sess.run.client.ThinkingEffort(); got != "low" {
+		t.Fatalf("initial ThinkingEffort = %q, want low", got)
+	}
+	sess.SetThinkingEffort("high")
+	if got := sess.run.client.ThinkingEffort(); got != "high" {
+		t.Fatalf("updated ThinkingEffort = %q, want high", got)
+	}
+}
+
 func (a *controlledAgent) Pending() int { return len(a.appended) }
 
 func (a *controlledAgent) SetMaxSteps(int) {}

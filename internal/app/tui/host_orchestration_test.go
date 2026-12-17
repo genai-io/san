@@ -3,11 +3,13 @@ package tui
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -162,5 +164,131 @@ func TestAsyncHookCallbackPreservesBackgroundHookContextBlock(t *testing.T) {
 	}, "unsafe command")
 	if !strings.Contains(ctxBlock, "<background-hook-result>") || !strings.Contains(ctxBlock, "policy-guard") || !strings.Contains(ctxBlock, "unsafe command") {
 		t.Fatalf("unexpected async hook context block:\n%s", ctxBlock)
+	}
+}
+
+func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
+	h, _ := newTestHost(t, 100, 30)
+	cwd := t.TempDir()
+	store, err := llm.NewStoreForCwd(cwd)
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	const pid llm.ProviderID = "testprov"
+	if err := store.Connect(pid, llm.AuthAPIKey); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if err := store.CacheModels(pid, llm.AuthAPIKey, []llm.ModelInfo{
+		{
+			ID:        "think-model",
+			Reasoning: &llm.ReasoningCapability{SupportedEfforts: []string{"low", "medium", "high"}, DefaultEffort: "low"},
+		},
+	}); err != nil {
+		t.Fatalf("CacheModels: %v", err)
+	}
+	h.store = store
+	h.provider = stubProvider{name: string(pid)}
+	h.currentModel = &llm.CurrentModelInfo{Provider: pid, AuthMethod: llm.AuthAPIKey, ModelID: "think-model"}
+	h.thinkingEffort = "low"
+
+	// Keyword raises effort for the turn and restores afterward.
+	h.detectThinkingKeywords("please think carefully about this")
+	if h.thinkingEffort != "medium" {
+		t.Fatalf("thinkingEffort after think carefully = %q, want medium", h.thinkingEffort)
+	}
+	h.restoreThinkingKeywordOverride()
+	if h.thinkingEffort != "low" {
+		t.Fatalf("thinkingEffort after restore = %q, want low", h.thinkingEffort)
+	}
+
+	// Higher user effort must never be downgraded by a lower keyword tier.
+	h.applyThinkingEffort("high", true)
+	h.detectThinkingKeywords("think carefully about this")
+	if h.thinkingEffort != "high" {
+		t.Fatalf("thinkingEffort downgraded to %q, want high", h.thinkingEffort)
+	}
+
+	// Explicit user change during a keyword-bumped turn supersedes the restore.
+	h.applyThinkingEffort("low", true)
+	h.detectThinkingKeywords("ultrathink this problem")
+	if h.thinkingEffort != "high" {
+		t.Fatalf("thinkingEffort after ultrathink = %q, want high", h.thinkingEffort)
+	}
+	h.applyThinkingEffort("medium", true)
+	h.restoreThinkingKeywordOverride()
+	if h.thinkingEffort != "medium" {
+		t.Fatalf("explicit thinking effort was clobbered by restore: got %q, want medium", h.thinkingEffort)
+	}
+}
+
+func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
+	h, _ := newTestHost(t, 100, 30)
+
+	canceled := false
+	h.branchSummarizing = true
+	h.branchSummarizeCancel = func() { canceled = true }
+
+	h.Submit("queued during branch summary")
+	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "queued during branch summary" {
+		t.Fatalf("pendingQueue = %v, want prompt queued during branch summary", h.pendingQueue)
+	}
+	if h.drainIdleQueues() {
+		t.Fatal("drainIdleQueues must not drain while branch summary is in flight")
+	}
+
+	h.Interrupt()
+	if !canceled || h.branchSummarizing {
+		t.Fatalf("Interrupt must cancel in-flight branch summary (canceled=%v summarizing=%v)", canceled, h.branchSummarizing)
+	}
+}
+
+func TestParseMarketplaceSourceResolvesAgainstHostCWD(t *testing.T) {
+	cwd := t.TempDir()
+	parent := filepath.Dir(cwd)
+
+	id, norm, _, err := parseMarketplaceSource(cwd, "./local-mkt", "")
+	if err != nil {
+		t.Fatalf("parseMarketplaceSource(./local-mkt): %v", err)
+	}
+	wantRel := filepath.Join(cwd, "local-mkt")
+	if id != "local-mkt" || norm != wantRel {
+		t.Fatalf("got (%q, %q), want (%q, %q)", id, norm, "local-mkt", wantRel)
+	}
+
+	id, norm, _, err = parseMarketplaceSource(cwd, "../sibling-mkt", "custom")
+	if err != nil {
+		t.Fatalf("parseMarketplaceSource(../sibling-mkt): %v", err)
+	}
+	wantSibling := filepath.Join(parent, "sibling-mkt")
+	if id != "custom" || norm != wantSibling {
+		t.Fatalf("got (%q, %q), want (%q, %q)", id, norm, "custom", wantSibling)
+	}
+}
+
+func TestBindSessionLifecycleShutsDownPreviousHooksEngine(t *testing.T) {
+	h, _ := newTestHost(t, 100, 30)
+	oldHooks := hook.NewEngine(nil, "old-sess", h.cwd, "")
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	oldHooks.AddRuntimeFunctionHook(hook.Setup, "", hook.FunctionHook{
+		Callback: func(ctx context.Context, _ hook.HookInput) (hook.HookOutput, error) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return hook.HookOutput{}, nil
+		},
+	})
+	h.hooks = oldHooks
+	oldHooks.ExecuteAsync(hook.Setup, hook.HookInput{Trigger: "init"})
+	<-started
+
+	h.bindSessionLifecycle()
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("bindSessionLifecycle did not shut down previous hook engine")
+	}
+	if h.hooks == oldHooks {
+		t.Fatal("bindSessionLifecycle did not replace hooks engine for new session")
 	}
 }

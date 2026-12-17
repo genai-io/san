@@ -64,10 +64,10 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// While a turn is streaming, compacting, or a Flow lease is capturing, only
-	// side commands (/btw, /recap, /group) and /flow stop execute immediately;
-	// all other slash commands and prompts queue until the boundary finishes.
-	if h.streaming || h.compacting || h.flowMainCapturing() {
+	// While a turn is streaming, compacting, summarizing a branch, or a Flow lease
+	// is capturing, only side commands (/btw, /recap, /group) and /flow stop execute
+	// immediately; all other slash commands and prompts queue until the boundary finishes.
+	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() {
 		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
@@ -166,6 +166,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 
 	if err := h.ensureRuntime(); err != nil {
 		h.streaming = false
+		h.restoreThinkingKeywordOverride()
 		h.layout.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
@@ -184,6 +185,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		RecallQuery: display,
 	}); err != nil {
 		h.streaming = false
+		h.restoreThinkingKeywordOverride()
 		h.layout.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
@@ -239,14 +241,20 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 }
 
-// Interrupt cancels the active turn, autopilot decision, or manual compaction.
+// Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
-	if h.compacting && h.compactCancel != nil {
-		h.compactCancel()
-		h.compactCancel = nil
-		h.compacting = false
-		h.layout.Wait.Stop()
-		h.engine.RequestRender()
+	if h.compacting {
+		h.cancelCompaction()
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		return
+	}
+	if h.branchSummarizing {
+		h.cancelBranchSummary()
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
 		return
 	}
 	if h.autopilotDeciding {
@@ -280,6 +288,7 @@ func (h *Host) Interrupt() {
 		delete(h.activeTools, id)
 	}
 	h.streaming = false
+	h.restoreThinkingKeywordOverride()
 	h.layout.Wait.Stop()
 	h.refreshTracker()
 	h.refreshMissionOffer()
@@ -632,6 +641,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.layout.Wait.Stop()
 
 	case core.Compacted:
+		h.compacting = false
+		h.compactCancel = nil
+		h.layout.Wait.Stop()
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, func() {
 			h.refreshMemoryContext(h.cwd, "post_compact")
 		})
@@ -671,6 +683,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 	case core.AgentStopped:
 		if h.runtime != nil {
 			h.runtime.SetPluginRoot("")
+		}
+		if h.compacting && h.compactCancel == nil {
+			h.compacting = false
+			h.layout.Wait.Stop()
 		}
 		h.failFlowMain(e.Err)
 		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
@@ -749,6 +765,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 		}
 	}
 	h.streaming = false
+	h.restoreThinkingKeywordOverride()
 	h.layout.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
@@ -785,7 +802,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 }
 
 func (h *Host) drainIdleQueues() bool {
-	if h.streaming || h.compacting {
+	if h.streaming || h.compacting || h.branchSummarizing {
 		return false
 	}
 	if len(h.pendingQueue) > 0 {
@@ -814,21 +831,34 @@ func (h *Host) detectThinkingKeywords(input string) {
 		return
 	}
 	lower := strings.ToLower(input)
-	if strings.Contains(lower, "ultrathink") ||
-		strings.Contains(lower, "think really hard") ||
-		strings.Contains(lower, "think super hard") ||
-		strings.Contains(lower, "maximum thinking") {
-		h.thinkingEffort = efforts[len(efforts)-1]
-		h.refreshStatus()
-		return
-	}
-	if strings.Contains(lower, "think harder") ||
-		strings.Contains(lower, "think hard") ||
-		strings.Contains(lower, "think deeply") ||
-		strings.Contains(lower, "think carefully") {
+	targetIdx := -1
+	switch {
+	case strings.Contains(lower, "ultrathink"),
+		strings.Contains(lower, "think really hard"),
+		strings.Contains(lower, "think super hard"),
+		strings.Contains(lower, "maximum thinking"):
+		targetIdx = len(efforts) - 1
+	case strings.Contains(lower, "think harder"),
+		strings.Contains(lower, "think hard"),
+		strings.Contains(lower, "think deeply"),
+		strings.Contains(lower, "think carefully"):
 		if len(efforts) >= 2 {
-			h.thinkingEffort = efforts[len(efforts)-2]
-			h.refreshStatus()
+			targetIdx = len(efforts) - 2
 		}
 	}
+	if targetIdx < 0 {
+		return
+	}
+	// Never downgrade an already-higher thinking effort; keyword bumps only
+	// raise effort for the current turn and restore afterward.
+	curEffort := llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.thinkingEffort)
+	curIdx := slices.IndexFunc(efforts, func(e string) bool { return strings.EqualFold(e, curEffort) })
+	if curIdx >= targetIdx {
+		return
+	}
+	if !h.thinkingKeywordActive {
+		h.thinkingKeywordPrev = h.thinkingEffort
+		h.thinkingKeywordActive = true
+	}
+	h.applyThinkingEffort(efforts[targetIdx], false)
 }

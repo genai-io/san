@@ -88,6 +88,7 @@ type Host struct {
 	runtime      *runtime.Runtime
 	tools        *tool.Registry
 	hooks        *hook.Engine
+	hooksMu      sync.RWMutex
 	skills       *skill.Registry
 	subagents    *subagent.Registry
 	commands     *command.Registry
@@ -106,6 +107,8 @@ type Host struct {
 	provider                  llm.Provider
 	currentModel              *llm.CurrentModelInfo
 	thinkingEffort            string
+	thinkingKeywordActive     bool
+	thinkingKeywordPrev       string
 	disabledTools             map[string]bool
 	autoPilot                 setting.AutoPilotSettings
 	cachedUserInstructions    string
@@ -114,6 +117,10 @@ type Host struct {
 	pendingPrompts            []func()
 	compacting                bool
 	compactCancel             context.CancelFunc
+	compactSeq                uint64
+	branchSummarizing         bool
+	branchSummarizeCancel     context.CancelFunc
+	branchSummarizeSeq        uint64
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -183,7 +190,8 @@ type Host struct {
 	unfocusedSince        time.Time
 	recap                 recapState
 	asyncHooks            asyncHookQueue
-	fileWatchStop         chan struct{}
+	fileWatchCancel       context.CancelFunc
+	fileWatchDone         chan struct{}
 	watchPaths            map[string]time.Time
 	watchMu               sync.Mutex
 	activeTaskViewer      *overlay.ListPanel
@@ -563,6 +571,8 @@ func (h *Host) Close() error {
 	h.stopQuotaLoop()
 	h.stopCronLoop()
 	h.stopFlowMainPump()
+	h.cancelCompaction()
+	h.cancelBranchSummary()
 	h.cancelAutopilot()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
@@ -571,7 +581,6 @@ func (h *Host) Close() error {
 	h.cancelGroupControl()
 	h.stopFileWatcher()
 	h.retireFlowMain()
-	h.executeShutdownHooks()
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
 	h.exitGroup()
@@ -581,6 +590,7 @@ func (h *Host) Close() error {
 		err = errors.Join(err, h.runtime.Stop(stopCtx))
 		cancel()
 	}
+	h.executeShutdownHooks()
 	if h.session != nil {
 		err = errors.Join(err, h.session.Close())
 		h.session = nil
@@ -624,7 +634,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			h.clearPendingImages()
 			return true
 		}
-		if h.streaming || h.compacting || h.autopilotDeciding {
+		if h.streaming || h.compacting || h.branchSummarizing || h.autopilotDeciding {
 			h.Interrupt()
 			return true
 		}
@@ -787,6 +797,7 @@ func resumeOperationMode(recorded string, startup setting.OperationMode) setting
 }
 
 func (h *Host) cancelCompaction() {
+	h.compactSeq++
 	if h.compactCancel != nil {
 		h.compactCancel()
 		h.compactCancel = nil
@@ -799,10 +810,61 @@ func (h *Host) cancelCompaction() {
 	}
 }
 
+func (h *Host) cancelBranchSummary() {
+	h.branchSummarizeSeq++
+	if h.branchSummarizeCancel != nil {
+		h.branchSummarizeCancel()
+		h.branchSummarizeCancel = nil
+	}
+	if h.branchSummarizing {
+		h.branchSummarizing = false
+		if h.layout != nil && h.layout.Wait != nil {
+			h.layout.Wait.Stop()
+		}
+	}
+}
+
+func (h *Host) currentHooks() *hook.Engine {
+	h.hooksMu.RLock()
+	defer h.hooksMu.RUnlock()
+	return h.hooks
+}
+
+func (h *Host) shutdownSessionHooks() {
+	if hooks := h.currentHooks(); hooks != nil {
+		hooks.Shutdown()
+	}
+}
+
+func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
+	if userExplicit {
+		h.thinkingKeywordActive = false
+		h.thinkingKeywordPrev = ""
+	}
+	h.thinkingEffort = effort
+	if h.runtime != nil {
+		h.runtime.SetThinkingEffort(effort)
+	}
+	h.refreshStatus()
+}
+
+func (h *Host) restoreThinkingKeywordOverride() {
+	if !h.thinkingKeywordActive {
+		return
+	}
+	prev := h.thinkingKeywordPrev
+	h.thinkingKeywordActive = false
+	h.thinkingKeywordPrev = ""
+	h.applyThinkingEffort(prev, false)
+}
+
 // resetSessionScopedState isolates session-scoped permissions, read-before-modify
-// stamps, file cache, and any in-flight compaction across /clear, /resume, /fork.
+// stamps, file cache, and any in-flight compaction or branch summary across
+// /clear, /resume, and /fork.
 func (h *Host) resetSessionScopedState() {
 	h.cancelCompaction()
+	h.cancelBranchSummary()
+	h.restoreThinkingKeywordOverride()
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
 	h.applyOperationMode(h.mode)

@@ -195,7 +195,10 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		}
 		oi, oki := providerOrder[providers[i].ID]
 		oj, okj := providerOrder[providers[j].ID]
-		if oki && okj && oi != oj {
+		if oki != okj {
+			return oki
+		}
+		if oki && oi != oj {
 			return oi < oj
 		}
 		return providers[i].Name < providers[j].Name
@@ -269,8 +272,7 @@ func (h *Host) openModelPicker() {
 		OnChangeEffort: func(modelID, effort string) {
 			_ = h.store.SetThinkingEffort(modelID, effort)
 			if h.currentModel != nil && h.currentModel.ModelID == modelID {
-				h.thinkingEffort = effort
-				h.refreshStatus()
+				h.applyThinkingEffort(effort, true)
 			}
 		},
 		OnConnect: connectAndFetch,

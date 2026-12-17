@@ -499,31 +499,14 @@ the ToolResult from also being Println'd standalone.
 
 ## Resize behavior
 
-**Already-committed scrollback is immutable to us.** `handleWindowResize` in
-[`internal/app/tui/update_resize.go`](../../internal/app/tui/update_resize.go) updates
-`m.env.Width / Height`, drops the frozen print frame (so `insertAbove` cannot
-scroll live rows into history under the old geometry), rebuilds the markdown
-renderer at the new width, and lets Bubble Tea repaint the bottom strip. It does
-not reprint committed messages: the terminal rewraps what it already holds on its
-own, and a row that reached the top of the screen cannot be taken back — see
-[Native scrollback commit protocol](native-scrollback-commit-protocol.md), whose
-invariant 6 covers the rewrap arithmetic the redraw depends on.
-
-Recent settled rows have not entered native history yet. Resize rewraps these
-rendered rows and trims their buffer to the new space above the composer,
-queuing only the oldest overflow. During a history insert, the fixed-height
-normal frame yields one row while retaining the live tail and composer. The
-one-row print chunk is selected before capturing this frozen frame, so the
-handoff copy matches the inserted row. This prevents the conversation flashing
-blank while the existing FIFO protocol keeps live UI out of native history.
-The terminal writer buffers the temporary redraw and history insert into one
-write; synchronized output, when enabled, stays open across both. Queued rows
-are parsed once and consumed by chunk, with remaining rows rewrapped only after
-a width change.
-
-`handleWindowResize` is also the **deferred initial paint**: the first
-`WindowSizeMsg` is where a resumed conversation is committed, via
-`commitAllMessages()`, all of it.
+The `tui-go` interactive host (`internal/app/tui`) renders the conversation
+through a virtualized `tui.List` (`internal/app/tui/layout.go` and
+`internal/app/tui/chat/`). On terminal resize (`Host.onTerminalResize`), the
+layout invalidates cached measurements and re-wraps visible transcript items
+in place at the new terminal width, without relying on immutable native
+scrollback commits or `glamour`/`lipgloss`. See
+[`docs/packages/app.md`](../packages/app.md) for the current host layout and
+screen-mode (`fullscreen` / `inline`) details.
 
 ## Inspecting completed tool results
 

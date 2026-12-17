@@ -232,11 +232,7 @@ func (h *Host) openSettingsPanel() {
 							_ = setting.SaveAllowBypass(next)
 							_ = h.settings.Reload(h.cwd)
 							if !next && h.mode == setting.ModeBypassPermissions {
-								h.mode = setting.ModeNormal
-								if h.sessionPerms != nil {
-									h.sessionPerms.SetMode(h.mode)
-									h.sessionPerms.ResetPosture()
-								}
+								h.applyOperationMode(setting.ModeNormal)
 								_ = setting.UpdateLastOperationMode(h.mode)
 								h.refreshStatus()
 							}

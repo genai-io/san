@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -119,8 +120,8 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 	if h.session == nil {
 		return
 	}
-	if h.streaming {
-		h.addNotice(chat.NoticeWarning, "Cannot switch branches while streaming.")
+	if h.streaming || h.compacting || h.branchSummarizing {
+		h.addNotice(chat.NoticeWarning, "Cannot switch branches while busy.")
 		return
 	}
 	owner := h.session
@@ -130,8 +131,19 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 		client := h.buildLLMClient()
 		if client != nil {
 			notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
+			sumCtx, sumCancel := context.WithCancel(context.Background())
+			h.branchSummarizeSeq++
+			seq := h.branchSummarizeSeq
+			h.branchSummarizing = true
+			h.branchSummarizeCancel = sumCancel
+			if h.layout != nil && h.layout.Wait != nil {
+				h.layout.Wait.Start("Summarizing branch…")
+			}
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
 			req := runtime.SummarizeBranchRequest{
-				Ctx:        context.Background(),
+				Ctx:        sumCtx,
 				Owner:      owner,
 				Client:     client,
 				Completion: owner.Completion(session.PurposeBranchSummary),
@@ -141,12 +153,30 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 			}
 			go func() {
 				res, err := req.Run()
+				if h.engine == nil {
+					sumCancel()
+					return
+				}
 				h.engine.Update(func() {
-					if h.session != owner {
+					sumCancel()
+					if h.branchSummarizeSeq != seq {
+						return
+					}
+					h.branchSummarizeCancel = nil
+					h.branchSummarizing = false
+					if h.layout != nil && h.layout.Wait != nil {
+						h.layout.Wait.Stop()
+					}
+					if h.session != owner || h.streaming {
 						return
 					}
 					if err != nil {
+						if errors.Is(err, context.Canceled) {
+							h.updateNotice(notice, chat.NoticeInfo, "Branch summary canceled.")
+							return
+						}
 						h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Branch summary failed: %v", err))
+						h.drainIdleQueues()
 						return
 					}
 					if h.runtime != nil && h.runtime.Active() {
@@ -155,6 +185,7 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 					h.resetRecap()
 					h.rebuildTranscriptFromSession()
 					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
+					h.drainIdleQueues()
 				})
 			}()
 			return
@@ -386,12 +417,21 @@ func (h *Host) openMemoryPanel() {
 		OnAction: func(row overlay.ListRow, _ string) {
 			if row.ID == "auto_memory" && h.settings != nil {
 				next := !h.settings.AutoMemory()
-				if err := setting.SaveAutoMemory(h.cwd, next, setting.ScopeUser); err != nil {
+				scope := setting.ScopeUser
+				if setting.AutoMemoryAt(h.cwd, setting.ScopeProject) != nil || setting.IsGitRepo(confdir.RepoRoot(h.cwd)) {
+					scope = setting.ScopeProject
+				}
+				if err := setting.SaveAutoMemory(h.cwd, next, scope); err != nil {
 					panel.SetStatus(err.Error(), true)
 					return
 				}
 				_ = h.settings.Reload(h.cwd)
+				h.agentReloadPending = true
 				panel.Reload(build())
+				if h.settings.AutoMemory() != next {
+					panel.SetStatus("Saved, but a higher-precedence setting overrides Auto Memory.", true)
+					return
+				}
 				panel.SetStatus(toggleStateLabel("Auto Memory", next), false)
 			}
 		},
@@ -1262,7 +1302,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 			ctx := context.Background()
 			resetCurrent := false
 			if h.session != nil && h.session.ID() == item.ID {
-				if h.streaming || h.compacting || h.autopilotDeciding || h.flowMainCapturing() {
+				if h.streaming || h.compacting || h.branchSummarizing || h.autopilotDeciding || h.flowMainCapturing() {
 					picker.SetStatus("Cannot delete the active session while busy", true)
 					return
 				}

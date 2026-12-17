@@ -10,8 +10,10 @@ slash 命令的结果或 agent 的回复呈现在终端里。
 
 ## 角色
 
-TUI 是一个 [Bubble Tea](https://github.com/charmbracelet/bubbletea) 的
-MVU 循环。三个 Bubble Tea 原语驱动一切：
+> 说明：San 的交互式 TUI 现已迁移至 `github.com/genai-io/tui-go`
+> （`tui.Host` + 声明式 `tui.Node` 树，详见 [`docs/packages/app.md`](../packages/app.md)）。
+> 原 Bubble Tea 旧壳与 `genai-io/bubbletea` fork 已退役；下文的流转路径仍用于说明
+> 用户输入、agent outbox 与界面渲染之间的概念数据流。
 
 - **`tea.Msg`** —— 进入 model 的事件（按键、窗口 resize、spinner tick、
   自定义的进程内消息等）。
@@ -468,19 +470,7 @@ View() 把重绘区重新画一遍，用户就看见文字逐字 token 蹦出来
 所以流式期间该消息只在重绘区；流完，一次 `tea.Println` 搬它去
 scrollback，`CommittedCount` 前进一格，重绘区不再画它。
 
-这个边界还有一条 renderer 层的顺序约束。Bubble Tea 通常只把最新的
-`View()` 放进队列，等 frame ticker 异步刷新；`tea.Println` 却会立即向
-scrollback 插入内容。San 的本地 Bubble Tea 补丁会在 `insertAbove`
-计算滚屏几何之前同步刷新队列中的 managed frame。没有这道屏障时，
-`CommittedCount` 可能已经在逻辑 View 中隐藏内容，而缩短后的 frame
-还没有真正写到终端，旧 live frame 的行就可能被永久焊进原生
-scrollback。`go.mod` 中的替代依赖固定到
-[`genai-io/bubbletea`](https://github.com/genai-io/bubbletea/tree/san)（`san` 分支）；
-等[上游 issue #1736](https://github.com/charmbracelet/bubbletea/issues/1736)
-发布等价屏障后即可移除。
-
-工具调用的 spinner 也是同样道理：工具在跑时它在重绘区，结果到了它就
-消失。
+工具调用的 spinner 也是同样道理：工具在跑时显示在活跃区，结果到了就收敛为完成状态。
 
 ## Path E —— 流式中打断 + 续聊
 

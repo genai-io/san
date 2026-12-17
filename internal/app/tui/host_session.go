@@ -93,6 +93,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 		_ = h.runtime.Stop(ctx)
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
@@ -147,6 +148,7 @@ func (h *Host) resetConversation() {
 		_ = h.runtime.Stop(context.Background())
 	}
 	h.resetRecap()
+	h.shutdownSessionHooks()
 	if h.session != nil {
 		_ = h.session.Close()
 		h.session = nil
