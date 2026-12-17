@@ -103,8 +103,8 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	if !strings.Contains(expandedScreen, "line 1 hidden-head") {
 		t.Fatalf("expected Ctrl+E to expand full tool output in place:\n%s", expandedScreen)
 	}
-	if h.toastText != "" || strings.Contains(expandedScreen, "Tools expanded") {
-		t.Fatalf("expected no redundant toast on Ctrl+E, got toast=%q:\n%s", h.toastText, expandedScreen)
+	if h.statusMsg != "" || strings.Contains(expandedScreen, "Tools expanded") {
+		t.Fatalf("expected no redundant toast on Ctrl+E, got toast=%q:\n%s", h.statusMsg, expandedScreen)
 	}
 
 	// 3. Thinking follows San's default ThinkingDisplayFull (expanded); CycleThinkingDisplay cycles Expanded -> Hidden -> Collapsed -> Expanded.
@@ -196,8 +196,8 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	if h.Engine().Mode() != tui.ModeInline {
 		t.Fatalf("expected ModeInline after /mode")
 	}
-	if h.toastText != "" {
-		t.Fatalf("expected no redundant toast after /mode, got %q", h.toastText)
+	if h.statusMsg != "" {
+		t.Fatalf("expected no redundant toast after /mode, got %q", h.statusMsg)
 	}
 
 	// Switch theme via /theme.
@@ -207,8 +207,8 @@ func TestHostSlashCommandsModeAndThemeSwitch(t *testing.T) {
 	if h.Engine().Theme().Name == before {
 		t.Fatalf("expected theme to toggle from %q", before)
 	}
-	if h.toastText != "" {
-		t.Fatalf("expected no redundant toast after /theme, got %q", h.toastText)
+	if h.statusMsg != "" {
+		t.Fatalf("expected no redundant toast after /theme, got %q", h.statusMsg)
 	}
 
 	// /settings opens bordered 3-tab Settings card cleanly without clipping bottom border:

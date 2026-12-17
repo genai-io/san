@@ -12,13 +12,13 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// StatusSnapshot holds the metrics rendered on San's bottom status row.
-type StatusSnapshot struct {
+// Status holds the metrics rendered on San's bottom status row.
+type Status struct {
 	OperationMode     setting.OperationMode
 	ModeHint          bool // true briefly after startup
 	ModelName         string
 	Thinking          string
-	Hint              string // transient feedback shown briefly in the status bar (e.g. "Copied 42 chars")
+	Message           string // transient feedback shown briefly in the status bar (e.g. "Copied 42 chars")
 	HasUnreadOutput   bool   // true when streaming while scrolled away from bottom
 	ContextTokens     int
 	ContextWindow     int
@@ -49,12 +49,12 @@ type StatusSnapshot struct {
 // dropping cluster flush with the cols-1 composer separator above it.
 type StatusBar struct {
 	tui.Node
-	snap StatusSnapshot
+	snap Status
 }
 
 func NewStatusBar() *StatusBar { return &StatusBar{} }
 
-func (s *StatusBar) Update(snap StatusSnapshot) {
+func (s *StatusBar) Update(snap Status) {
 	s.snap = snap
 	s.Changed()
 }
@@ -132,11 +132,11 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) string {
+func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	if maxWidth <= 0 {
 		return ""
 	}
-	if snap.ModelName == "" && snap.HookStatusMessage == "" && snap.Hint == "" && !snap.HasUnreadOutput {
+	if snap.ModelName == "" && snap.HookStatusMessage == "" && snap.Message == "" && !snap.HasUnreadOutput {
 		return ""
 	}
 	sep := th.Fg(th.Dim, " · ")
@@ -155,8 +155,8 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 		segs = append(segs, statusSegment{text: modelText, priority: 1})
 	}
 
-	if snap.Hint != "" {
-		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.Hint), priority: 2})
+	if snap.Message != "" {
+		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.Message), priority: 2})
 	} else if snap.HasUnreadOutput {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, "↓ New output (End)"), priority: 2})
 	}
@@ -255,7 +255,7 @@ func fitStatusSegments(segs []statusSegment, maxWidth, sepW int) []string {
 	return out
 }
 
-func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint string) {
+func formatOperationMode(snap Status, th *theme.Theme) (label, hint string) {
 	hint = th.Fg(th.Muted, " (shift+tab to cycle)")
 	switch snap.OperationMode {
 	case setting.ModeAutoAccept:
@@ -283,7 +283,7 @@ func formatOperationMode(snap StatusSnapshot, th *theme.Theme) (label, hint stri
 	}
 }
 
-func formatGroupStatus(snap StatusSnapshot, th *theme.Theme) string {
+func formatGroupStatus(snap Status, th *theme.Theme) string {
 	if snap.Group == "" {
 		return ""
 	}
@@ -306,7 +306,7 @@ func formatGroupStatus(snap StatusSnapshot, th *theme.Theme) string {
 	return strings.Join(parts, th.Fg(th.Dim, " · "))
 }
 
-func contextRatioColor(snap StatusSnapshot, th *theme.Theme) theme.Color {
+func contextRatioColor(snap Status, th *theme.Theme) theme.Color {
 	limit := snap.CompactionThreshold
 	if limit <= 0 {
 		limit = snap.ContextWindow

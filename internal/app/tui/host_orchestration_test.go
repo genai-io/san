@@ -22,8 +22,8 @@ func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
 
 	h.CycleOperationMode()
 	h.Engine().RenderNow()
-	if !h.modeHintAt.IsZero() {
-		t.Fatalf("CycleOperationMode should clear startup mode hint, got %v", h.modeHintAt)
+	if h.modeHint {
+		t.Fatalf("CycleOperationMode should clear startup mode hint")
 	}
 	if screen := strings.Join(ht.ScreenLines(), "\n"); strings.Contains(screen, "shift+tab to cycle") {
 		t.Fatalf("expected no redundant shift+tab hint after cycling mode:\n%s", screen)
@@ -269,8 +269,8 @@ func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
 		t.Fatalf("CycleThinkingEffort from saved high = %q, want low", h.thinkingEffort)
 	}
 	h.Engine().RenderNow()
-	if h.toastText != "" {
-		t.Fatalf("CycleThinkingEffort set redundant toast %q", h.toastText)
+	if h.statusMsg != "" {
+		t.Fatalf("CycleThinkingEffort set redundant status message %q", h.statusMsg)
 	}
 	screen := strings.Join(ht.ScreenLines(), "\n")
 	if !strings.Contains(screen, "think-model (low)") {

@@ -32,9 +32,7 @@ func (h *Host) pasteImageFromClipboard() bool {
 	h.pendingImages[id] = *att
 	token := fmt.Sprintf("[Image #%d] ", id)
 	h.layout.Composer.InsertText(token)
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 	return true
 }
 

@@ -131,7 +131,7 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	// 1. StatusBar keeps left operation mode when HookStatusMessage is set,
 	// and uses plural grammar for multiple group approvals.
 	sb := chat.NewStatusBar()
-	sb.Update(chat.StatusSnapshot{
+	sb.Update(chat.Status{
 		OperationMode:     setting.ModeAutoAccept,
 		ModelName:         "GPT-6.2",
 		HookStatusMessage: "Running lint hook…",

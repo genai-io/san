@@ -63,7 +63,7 @@ func (h *Host) triggerManualMemoryUpdate() {
 		h.addNotice(chat.NoticeInfo, "Memory update needs an enabled store and a completed reply on the current model.")
 		return
 	}
-	h.showToast("Updating memory…")
+	h.showStatus("Updating memory…")
 }
 
 func (h *Host) updateMemoryAfterTurn(result core.Result) {

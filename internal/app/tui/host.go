@@ -74,7 +74,7 @@ type Host struct {
 	expanded          bool
 	showBar           bool
 	showGitBar        bool
-	modeHintAt        time.Time                 // shows "(shift+tab to cycle)" briefly on startup
+	modeHint          bool                      // shows "(shift+tab to cycle)" briefly on startup
 	pendingQueue      []string                  // follow-up prompts submitted while streaming
 	queuedImages      []map[int]core.Attachment // pasted images captured per pendingQueue entry
 
@@ -150,8 +150,8 @@ type Host struct {
 	fetchCopilotQuotaFn       func(context.Context) (llm.CopilotQuota, error)
 	fetchChatGPTUsageFn       func(context.Context) (auth.CodexUsage, error)
 	lastCtrlC                 time.Time
-	toastText                 string
-	toastSeq                  uint64
+	statusMsg                 string
+	statusSeq                 uint64
 
 	// Autopilot runtime state
 	autopilotSnap           atomic.Pointer[autopilotSnapshot]
@@ -373,7 +373,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		agentPreviewLines:     agentPreview,
 		showBar:               showBar,
 		showGitBar:            showGitBar,
-		modeHintAt:            time.Now().Add(5 * time.Second),
+		modeHint:              true,
 		settings:              settings,
 		sessionPerms:          setting.NewSessionPermissions(),
 		llmConn:               llm.Default(),
@@ -472,7 +472,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 				_, _ = os.Stdout.Write(seq)
 				go writeSystemClipboard(text)
 			}
-			h.showToast(fmt.Sprintf("Copied %d chars", len([]rune(text))))
+			h.showStatus(fmt.Sprintf("Copied %d chars", len([]rune(text))))
 		},
 		OnOpenURL: func(url string) {
 			_ = launcher.OpenURL(url)
@@ -547,8 +547,12 @@ func (h *Host) Run(ctx context.Context) error {
 	// Clear the transient startup mode hint after 5 seconds (matching original San).
 	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
 		h.engine.Update(func() {
+			if !h.modeHint {
+				return
+			}
+			h.modeHint = false
 			h.refreshStatus()
-			h.engine.RequestRender()
+			h.redraw()
 		})
 	})
 
@@ -649,7 +653,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			return true
 		}
 		h.lastCtrlC = now
-		h.showToast("Press Ctrl+C again to exit")
+		h.showStatus("Press Ctrl+C again to exit")
 		return true
 
 	case "ctrl+d":
@@ -673,9 +677,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 
 	case "alt+t":
 		h.layout.hideTracker = !h.layout.hideTracker
-		if h.engine != nil {
-			h.engine.RequestRender()
-		}
+		h.redraw()
 		return true
 
 	case "ctrl+e":
@@ -695,9 +697,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			h.pendingQueue = nil
 			h.queuedImages = nil
 			h.layout.Queue.SetItems(nil)
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
+			h.redraw()
 			return true
 		}
 		return false
@@ -724,9 +724,7 @@ func (h *Host) ToggleTUIMode() {
 	} else {
 		h.engine.SetMode(tui.ModeFullscreen)
 	}
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 }
 
 // ToggleToolsExpanded expands or collapses every ToolCall in the conversation
@@ -739,9 +737,7 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
 	}
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 }
 
 // CycleThinkingDisplay toggles collapsed -> expanded -> hidden across all
@@ -873,9 +869,7 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.runtime.SetThinkingEffort(effort)
 	}
 	h.refreshStatus()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 }
 
 func (h *Host) restoreThinkingKeywordOverride() {
@@ -907,15 +901,13 @@ func (h *Host) resetSessionScopedState() {
 // CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
 func (h *Host) CycleOperationMode() {
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
-	h.modeHintAt = time.Time{}
+	h.modeHint = false
 	h.applyOperationMode(h.mode.NextWithBypass(allowBypass))
 	_ = setting.UpdateLastOperationMode(h.mode)
 	h.refreshAutopilotSnapshot()
 	h.refreshMissionOffer()
 	h.refreshStatus()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 }
 
 func (h *Host) toggleTheme() {
@@ -926,25 +918,29 @@ func (h *Host) toggleTheme() {
 		h.engine.SetTheme(chat.DarkTheme())
 		_ = setting.SaveTheme("dark")
 	}
+	h.redraw()
+}
+
+func (h *Host) redraw() {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
 }
 
-func (h *Host) showToast(message string) {
-	h.toastSeq++
-	seq := h.toastSeq
-	h.toastText = message
-	h.refreshStatusWithHint(message)
-	h.engine.RequestRender()
+func (h *Host) showStatus(message string) {
+	h.statusSeq++
+	seq := h.statusSeq
+	h.statusMsg = message
+	h.refreshStatus()
+	h.redraw()
 	time.AfterFunc(2500*time.Millisecond, func() {
 		h.engine.Update(func() {
-			if h.toastSeq != seq {
+			if h.statusSeq != seq {
 				return
 			}
-			h.toastText = ""
+			h.statusMsg = ""
 			h.refreshStatus()
-			h.engine.RequestRender()
+			h.redraw()
 		})
 	})
 }
@@ -961,9 +957,7 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 		h.queuedImages = h.queuedImages[:idx]
 	}
 	h.layout.Queue.SetItems(h.pendingQueue)
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 	return last, true
 }
 
@@ -988,10 +982,6 @@ func (h *Host) modelDisplayName() string {
 }
 
 func (h *Host) refreshStatus() {
-	h.refreshStatusWithHint(h.toastText)
-}
-
-func (h *Host) refreshStatusWithHint(hint string) {
 	if h.layout == nil {
 		return
 	}
@@ -1006,12 +996,12 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	if h.hooks != nil {
 		hookStatus = h.hooks.CurrentStatusMessage()
 	}
-	h.layout.StatusBar.Update(chat.StatusSnapshot{
+	h.layout.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
-		ModeHint:            time.Now().Before(h.modeHintAt),
+		ModeHint:            h.modeHint,
 		ModelName:           h.modelDisplayName(),
 		Thinking:            h.effectiveThinkingEffort(),
-		Hint:                hint,
+		Message:             h.statusMsg,
 		HasUnreadOutput:     hasUnread,
 		ContextTokens:       h.contextTokens,
 		ContextWindow:       window,

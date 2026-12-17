@@ -53,8 +53,8 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 	if delta := ht.RawOutput()[beforeLen:]; !strings.Contains(delta, "\x1b]52;c;") {
 		t.Fatalf("expected OSC 52 clipboard sequence on Ctrl+C copy, delta len=%d", len(delta))
 	}
-	if !strings.Contains(h.toastText, "Copied ") {
-		t.Fatalf("expected 'Copied N chars' toast, got %q", h.toastText)
+	if !strings.Contains(h.statusMsg, "Copied ") {
+		t.Fatalf("expected 'Copied N chars' toast, got %q", h.statusMsg)
 	}
 
 	// 2. Pressing Ctrl+C again with NO selection clears the composer draft normally.

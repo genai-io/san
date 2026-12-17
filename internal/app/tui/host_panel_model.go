@@ -386,7 +386,5 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
+	h.redraw()
 }

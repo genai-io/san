@@ -262,7 +262,7 @@ func (h *Host) handleBtwCommand(args string) {
 		if h.layout != nil && h.layout.Composer != nil {
 			h.layout.Composer.SetText("/btw ")
 		}
-		h.showToast("Ask a side question without interrupting the main turn")
+		h.showStatus("Ask a side question without interrupting the main turn")
 		return
 	}
 	client := h.buildLLMClient()
