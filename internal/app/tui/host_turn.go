@@ -25,10 +25,10 @@ import (
 )
 
 func (h *Host) loadInputHistory(cwd string) {
-	if h.layout == nil || h.layout.Composer == nil {
+	if h.view == nil || h.view.Composer == nil {
 		return
 	}
-	h.layout.Composer.SetHistory(loadInputHistory(cwd))
+	h.view.Composer.SetHistory(loadInputHistory(cwd))
 }
 
 func (h *Host) recordInputHistory(text string, background bool) {
@@ -36,11 +36,11 @@ func (h *Host) recordInputHistory(text string, background bool) {
 	if text == "" {
 		return
 	}
-	if h.layout != nil && h.layout.Composer != nil {
+	if h.view != nil && h.view.Composer != nil {
 		if background {
-			h.layout.Composer.AppendHistory(text)
+			h.view.Composer.AppendHistory(text)
 		} else {
-			h.layout.Composer.RecordHistory(text)
+			h.view.Composer.RecordHistory(text)
 		}
 	}
 	if !h.runOpts.NoSession {
@@ -57,8 +57,8 @@ func (h *Host) Submit(raw string) {
 	}
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
 	h.clearPromptSuggestion()
-	h.layout.Suggestions.Clear()
-	h.layout.Composer.SetText("")
+	h.view.Suggestions.Clear()
+	h.view.Composer.SetText("")
 
 	if isExitRequest(text) {
 		h.engine.Stop()
@@ -68,7 +68,7 @@ func (h *Host) Submit(raw string) {
 	// While a turn is streaming, compacting, summarizing a branch, or a Flow lease
 	// is capturing, only side commands (/btw, /recap, /group) and /flow stop execute
 	// immediately; all other slash commands and prompts queue until the boundary finishes.
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
@@ -192,8 +192,8 @@ func (q *promptQueue) texts() []string {
 }
 
 func (h *Host) refreshQueuePreview() {
-	if h.layout != nil && h.layout.Queue != nil {
-		h.layout.Queue.SetItems(h.pendingQueue.texts())
+	if h.view != nil && h.view.Queue != nil {
+		h.view.Queue.SetItems(h.pendingQueue.texts())
 	}
 }
 
@@ -223,7 +223,7 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 	}
 }
 
-func (h *Host) queueBusy() bool {
+func (h *Host) foregroundBusy() bool {
 	return h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()
 }
 
@@ -272,11 +272,11 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
 		um.SetImages(imgs)
 	}
-	h.layout.Document.Append(um)
-	if h.layout.Transcript.PinnedBottom() {
-		h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(um)
+	if h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
 	}
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	h.recordInputHistory(text, true)
 	h.engine.RequestRender()
 
@@ -324,11 +324,11 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
 		um.SetImages(imgs)
 	}
-	h.layout.Document.Append(um)
-	h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(um)
+	h.view.Transcript.ScrollToBottom()
 	h.streaming = true
 	h.lastFailedAssistant = nil
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
@@ -337,7 +337,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if err := h.ensureRuntime(); err != nil {
 		h.streaming = false
 		h.restoreThinkingKeywordOverride()
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
 		return true
@@ -356,7 +356,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}); err != nil {
 		h.streaming = false
 		h.restoreThinkingKeywordOverride()
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
@@ -368,13 +368,13 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		display = prompt
 	}
 	h.clearPromptSuggestion()
-	h.layout.Document.Append(chat.NewUserMessage(display))
-	if h.layout.Transcript.PinnedBottom() {
-		h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(chat.NewUserMessage(display))
+	if h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
 	}
 	h.streaming = true
 	h.lastFailedAssistant = nil
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
@@ -385,7 +385,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			_ = completion.Close()
 		}
 		h.streaming = false
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
 		return
@@ -405,7 +405,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			_ = completion.Close()
 		}
 		h.streaming = false
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		h.syncGroupState()
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
@@ -436,7 +436,7 @@ func (h *Host) Interrupt() {
 		return
 	}
 	if !h.streaming {
-		if h.layout != nil && h.layout.Composer != nil && h.layout.Composer.Text() == "" &&
+		if h.view != nil && h.view.Composer != nil && h.view.Composer.Text() == "" &&
 			strings.TrimSpace(h.autoPilot.Mission) != "" && !h.autopilotOfferDismissed {
 			h.autopilotOfferDismissed = true
 			h.refreshMissionOffer()
@@ -461,7 +461,7 @@ func (h *Host) Interrupt() {
 	}
 	h.streaming = false
 	h.restoreThinkingKeywordOverride()
-	h.layout.Wait.Stop()
+	h.view.Wait.Stop()
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
@@ -701,18 +701,18 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 	case sdkagent.InferenceStart:
 		h.streaming = true
 		if e.Attempt > 1 && h.lastFailedAssistant != nil {
-			h.layout.Document.Remove(h.lastFailedAssistant)
+			h.view.Document.Remove(h.lastFailedAssistant)
 			h.lastFailedAssistant = nil
 		}
 		label := ""
 		if e.Attempt > 1 {
 			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
 		}
-		h.layout.Wait.Start(label)
+		h.view.Wait.Start(label)
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
-		h.layout.Document.Append(am)
+		h.view.Document.Append(am)
 		return true
 
 	case sdkagent.InferenceUpdate:
@@ -722,7 +722,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if h.activeAssistant != nil {
 			h.activeAssistant.Finish(false)
 			if h.activeAssistant.Empty() {
-				h.layout.Document.Remove(h.activeAssistant)
+				h.view.Document.Remove(h.activeAssistant)
 			} else if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 				// Remember failed attempt output so a retry replaces it cleanly.
 				h.lastFailedAssistant = h.activeAssistant
@@ -740,7 +740,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
 				node.SetMemberColors(h.grp.colors)
-				if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+				if h.promptActive() {
 					node.SetDockedModalActive(true)
 				}
 				if tool.IsAgentToolName(tc.Name) {
@@ -748,10 +748,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
-				h.layout.Document.Append(node)
+				h.view.Document.Append(node)
 			}
 			if len(h.activeTools) > 0 {
-				h.layout.Wait.Stop()
+				h.view.Wait.Stop()
 			}
 		}
 		h.refreshStatus()
@@ -824,15 +824,15 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		})
 
 	case sdkagent.CompactionStart:
-		h.layout.Wait.Start("Compacting context…")
+		h.view.Wait.Start("Compacting context…")
 
 	case sdkagent.CompactionEnd:
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 
 	case core.Compacted:
 		h.compacting = false
 		h.compactCancel = nil
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, func() {
 			h.refreshMemoryContext(h.cwd, "post_compact")
 		})
@@ -844,9 +844,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
-			h.layout.Document.Append(chat.NewMemoryRecallNotice(titles, true))
-			if h.layout.Transcript.PinnedBottom() {
-				h.layout.Transcript.ScrollToBottom()
+			h.view.Document.Append(chat.NewMemoryRecallNotice(titles, true))
+			if h.view.Transcript.PinnedBottom() {
+				h.view.Transcript.ScrollToBottom()
 			}
 		}
 
@@ -875,7 +875,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		}
 		if h.compacting && h.compactCancel == nil {
 			h.compacting = false
-			h.layout.Wait.Stop()
+			h.view.Wait.Stop()
 		}
 		h.failFlowMain(e.Err)
 		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
@@ -896,7 +896,7 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 	switch ev.Type {
 	case ai.EventProgress:
 		if ev.Progress != nil && ev.Progress.ToolName != "" {
-			return h.layout.Wait.StartProgress(chat.FormatToolProgressLabel(ev.Progress.ToolName), ev.Progress.InputBytes)
+			return h.view.Wait.StartProgress(chat.FormatToolProgressLabel(ev.Progress.ToolName), ev.Progress.InputBytes)
 		}
 	case ai.EventBlockDelta:
 		if ev.Block.Text == "" {
@@ -905,19 +905,19 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 		changed := false
 		switch ev.Block.Type {
 		case ai.BlockThinking:
-			if h.layout.Wait.HasExplicitLabel() {
-				h.layout.Wait.Start("")
+			if h.view.Wait.HasExplicitLabel() {
+				h.view.Wait.Start("")
 				changed = true
 			}
 			if h.activeAssistant.AppendThinking(ev.Block.Text) {
 				changed = true
 			}
 		default:
-			h.layout.Wait.Stop()
+			h.view.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
 			changed = true
 		}
-		if changed && h.layout.Transcript != nil && !h.layout.Transcript.PinnedBottom() {
+		if changed && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom() {
 			h.refreshStatus()
 		}
 		return changed
@@ -955,7 +955,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	}
 	h.streaming = false
 	h.restoreThinkingKeywordOverride()
-	h.layout.Wait.Stop()
+	h.view.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addNotice(chat.NoticeError, stopErr.Error())
 	}
@@ -997,7 +997,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 }
 
 func (h *Host) drainPendingQueue() bool {
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		return false
 	}
 	item, ok := h.pendingQueue.shift()
@@ -1011,7 +1011,7 @@ func (h *Host) drainPendingQueue() bool {
 }
 
 func (h *Host) drainIdleQueues() bool {
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		return false
 	}
 	if h.drainPendingQueue() {

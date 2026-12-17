@@ -75,7 +75,7 @@ User types `hello`, presses **Enter**.
    - Active centered overlay (`overlay.ModelPicker`, `overlay.Settings`,
      `overlay.ListPanel`, etc.) has first priority; `Esc` or `Ctrl+C` dismisses
      it without clearing the composer draft.
-   - Active docked prompt in `Layout.PromptSlot` (`overlay.Approval`,
+   - Active docked prompt in `View.Prompt` (`overlay.Approval`,
      `overlay.Question`, `overlay.Secret`) owns input while displayed.
    - Global host shortcuts in `Host.handleGlobalKey` (`Ctrl+C`, `Ctrl+T` thinking
      effort, `Ctrl+O` tool expand/collapse, `Shift+Tab` mode cycle, `Alt+T` task
@@ -100,7 +100,7 @@ User types `hello`, presses **Enter**.
    - Otherwise, dispatches slash commands (Path B), shell `!` escapes, or sends
      a user turn via `dispatchTurnWithDisplay`:
      - Resolves pasted and file-referenced images (`host_images.go`).
-     - Appends a `chat.UserMessage` node to `Layout.Document` (`*tui.List`) —
+     - Appends a `chat.UserMessage` node to `View.Document` (`*tui.List`) —
        the visual transcript.
      - Calls `ensureRuntime()` (creating/seeding `runtime.Runtime` if not
        yet active) and `runtime.SendInput(...)` → `core.Agent.Append` (non-blocking).
@@ -117,7 +117,7 @@ User types `/clear`, presses **Enter**.
   active runtime, shuts down the previous session's hook engine, calls
   `resetSessionScopedState()` to isolate `sessionPerms`, `fileViews`,
   `fileCache`, and any in-flight compaction or branch summary, creates a fresh
-  draft session, resets `Layout.Document`, and appends a `chat.Notice`).
+  draft session, resets `View.Document`, and appends a `chat.Notice`).
 - Interactive panels (`/models`, `/resume`, `/settings`, `/reflect`, `/tasks`,
   `/memory`, `/tree`, `/mcp`, `/plugin`, `/skills`, `/agents`, `/persona`,
   `/autopilot`) mount an `overlay.*` node via `engine.ShowOverlay(...)`.
@@ -185,7 +185,7 @@ outbox pump goroutine (host_turn.go)
    │
    ▼ engine.Update(func() { h.applyOutboxEvent(ev) })
 UI goroutine (host_turn.go)
-   ├─ InferenceStart   → create & append chat.AssistantMessage to Layout.Document
+   ├─ InferenceStart   → create & append chat.AssistantMessage to View.Document
    ├─ InferenceUpdate  → append text/thinking delta to activeAssistant (O(1) invalidate)
    ├─ InferenceEnd     → finalize text, update token/cost metrics, attach tool calls
    ├─ ToolStart        → create & append chat.ToolCall node (running state)
@@ -196,7 +196,7 @@ UI goroutine (host_turn.go)
 ```
 
 Because every message and tool call is a persistent `tui.Node` inside the
-virtualized `Layout.Document` (`*tui.List`), streaming only mutates and
+virtualized `View.Document` (`*tui.List`), streaming only mutates and
 invalidates the active tail node. Earlier messages stay cached and untouched.
 There is no two-surface "repaint zone vs immutable scrollback" split during a
 session: resizing the terminal, switching themes, toggling thinking visibility,
@@ -229,11 +229,11 @@ between TUI and ACP:
    (`host_permissions.go`), which prepares the request via `ask.PreparePermission`
    and enqueues it into `Host`'s FIFO interaction queue via `engine.Update`.
 2. `Host` mounts the active prompt (`overlay.Approval`, `overlay.Question`, or
-   `overlay.Secret`) into `Layout.PromptSlot` (`*tui.BoxView`) directly above the
+   `overlay.Secret`) into `View.Prompt` (`*tui.BoxView`) directly above the
    status bar, keeping the conversation transcript and `chat.Tracker` visible
    above it.
 3. When the user confirms or denies (or cancels via `Esc`), `Host` resolves the
-   `ask` channel, clears `PromptSlot` (automatically returning focus to
+   `ask` channel, clears `Prompt` (automatically returning focus to
    `chat.Composer`), and advances the FIFO to the next queued request if any.
 
 ## File pointers
@@ -241,10 +241,10 @@ between TUI and ACP:
 | Step | File |
 | --- | --- |
 | Host lifecycle, keys, `tui.App` wiring | [`internal/app/tui/host.go`](../../internal/app/tui/host.go) |
-| Declarative layout tree | [`internal/app/tui/layout.go`](../../internal/app/tui/layout.go) |
+| Declarative view tree | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | Submit, outbox pump, streaming events, queues | [`internal/app/tui/host_turn.go`](../../internal/app/tui/host_turn.go) |
 | Agent wiring, mail delivery, tool effects | [`internal/app/tui/host_agent.go`](../../internal/app/tui/host_agent.go) |
-| Human interactions (`ask` FIFO + `PromptSlot`) | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
+| Human interactions (`ask` FIFO + `Prompt`) | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
 | Slash commands & shell escapes | [`internal/app/tui/host_commands.go`](../../internal/app/tui/host_commands.go) |
 | Session save/load, `/clear`, `/resume`, `/fork` | [`internal/app/tui/host_session.go`](../../internal/app/tui/host_session.go) |
 | Background tasks, async hooks, git bar | [`internal/app/tui/host_background.go`](../../internal/app/tui/host_background.go) |

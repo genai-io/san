@@ -31,7 +31,7 @@ func (h *Host) pasteImageFromClipboard() bool {
 	}
 	h.pendingImages[id] = *att
 	token := fmt.Sprintf("[Image #%d] ", id)
-	h.layout.Composer.InsertText(token)
+	h.view.Composer.InsertText(token)
 	h.redraw()
 	return true
 }

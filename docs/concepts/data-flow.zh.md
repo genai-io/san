@@ -71,7 +71,7 @@
 1. **`tui.App` 按键分发**：`tui-go` 按焦点与浮层栈自上而下分发按键：
    - 若存在居中浮层（`overlay.ModelPicker`、`overlay.Settings`、`overlay.ListPanel`
      等），浮层优先处理按键；`Esc` 或 `Ctrl+C` 关闭浮层且不清空输入框草稿。
-   - 若 `Layout.PromptSlot` 中挂载了贴底提示（`overlay.Approval`、`overlay.Question`、
+   - 若 `View.Prompt` 中挂载了贴底提示（`overlay.Approval`、`overlay.Question`、
      `overlay.Secret`），由该提示接管输入。
    - `Host.handleGlobalKey` 处理全局快捷键（`Ctrl+C`、`Ctrl+T` 切换思考深度、
      `Ctrl+O` 折叠/展开工具输出、`Shift+Tab` 切换操作模式、`Alt+T` 显隐任务条、
@@ -92,7 +92,7 @@
    - 否则分发 slash 命令（Path B）、`!` shell 命令，或通过 `dispatchTurnWithDisplay`
      发起新一轮 agent 对话：
      - 解析粘贴与文件引用的图片（`host_images.go`）。
-     - 向 `Layout.Document`（`*tui.List`）追加一个 `chat.UserMessage` 节点。
+     - 向 `View.Document`（`*tui.List`）追加一个 `chat.UserMessage` 节点。
      - 调用 `ensureRuntime()`（必要时启动并初始化 `runtime.Runtime`），再调用
        `runtime.SendInput(...)` → `core.Agent.Append`（非阻塞）。
      - 立即点亮 `WaitIndicator`，在首个 token 到达前提供响应反馈。
@@ -104,7 +104,7 @@
 - `Host.Submit` 识别前导 `/` 并转交 `Host.handleSlashCommand`（`host_commands.go`）。
 - 本地命令直接更新宿主或会话状态（例如 `/clear` 停止当前 runtime、关闭上一会话的
   hook 引擎，调用 `resetSessionScopedState()` 隔离 `sessionPerms`、`fileViews`、
-  `fileCache` 与进行中的压缩/分支摘要任务，创建新草稿会话，清空 `Layout.Document`
+  `fileCache` 与进行中的压缩/分支摘要任务，创建新草稿会话，清空 `View.Document`
   并追加 `chat.Notice`）。
 - 交互式面板（`/models`、`/resume`、`/settings`、`/reflect`、`/tasks`、`/memory`、
   `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）
@@ -168,7 +168,7 @@ outbox 泵 goroutine (host_turn.go)
    │
    ▼ engine.Update(func() { h.applyOutboxEvent(ev) })
 UI goroutine (host_turn.go)
-   ├─ InferenceStart   → 创建并追加 chat.AssistantMessage 到 Layout.Document
+   ├─ InferenceStart   → 创建并追加 chat.AssistantMessage 到 View.Document
    ├─ InferenceUpdate  → 向 activeAssistant 追加文本/思考增量（仅失效尾节点，O(1)）
    ├─ InferenceEnd     → 落定正文、刷新 token/费用统计、挂载工具调用
    ├─ ToolStart        → 创建并追加 chat.ToolCall 节点（运行态）
@@ -178,7 +178,7 @@ UI goroutine (host_turn.go)
    └─ TurnEnded        → 清除 WaitIndicator、持久化用量、触发空闲 hook、drainIdleQueues
 ```
 
-因为每条消息和工具调用都是虚拟化 `Layout.Document`（`*tui.List`）里的持久化
+因为每条消息和工具调用都是虚拟化 `View.Document`（`*tui.List`）里的持久化
 `tui.Node`，流式输出只修改并失效最后一个活跃节点，历史消息通过缓存直接跳过。
 会话期间不再存在"底部重绘区 vs 不可变原生 scrollback"双表面分裂：调整窗口宽度、
 切换深浅主题、切换思考内容显隐或折叠/展开历史工具输出都会直接就地重排。
@@ -204,9 +204,9 @@ UI goroutine (host_turn.go)
 1. 工具或子 worker goroutine 调用 `Host` 回调（`host_permissions.go`），经
    `ask.PreparePermission` 准备请求后，通过 `engine.Update` 排入 `Host` 的 FIFO 队列。
 2. `Host` 将队首提示（`overlay.Approval`、`overlay.Question` 或 `overlay.Secret`）
-   挂载到 `Layout.PromptSlot`（`*tui.BoxView`）——位于状态栏正上方，上方的对话记录与
+   挂载到 `View.Prompt`（`*tui.BoxView`）——位于状态栏正上方，上方的对话记录与
    `chat.Tracker` 保持可见。
-3. 用户确认、拒绝或按 `Esc` 取消后，`Host` 回填 `ask` 通道、清空 `PromptSlot`
+3. 用户确认、拒绝或按 `Esc` 取消后，`Host` 回填 `ask` 通道、清空 `Prompt`
    （焦点自动回到 `chat.Composer`），并展示队列中的下一条待处理请求。
 
 ## 文件指路
@@ -214,10 +214,10 @@ UI goroutine (host_turn.go)
 | 阶段 | 文件 |
 | --- | --- |
 | 宿主生命周期、快捷键与 `tui.App` 装配 | [`internal/app/tui/host.go`](../../internal/app/tui/host.go) |
-| 声明式布局树 | [`internal/app/tui/layout.go`](../../internal/app/tui/layout.go) |
+| 声明式视图树 | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | 提交、outbox 泵、流式事件与队列 | [`internal/app/tui/host_turn.go`](../../internal/app/tui/host_turn.go) |
 | Agent 装配、信箱投递与工具副作用 | [`internal/app/tui/host_agent.go`](../../internal/app/tui/host_agent.go) |
-| 人机交互（`ask` FIFO + `PromptSlot`） | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
+| 人机交互（`ask` FIFO + `Prompt`） | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
 | Slash 命令与 `!` shell 逃逸 | [`internal/app/tui/host_commands.go`](../../internal/app/tui/host_commands.go) |
 | 会话读写、`/clear`、`/resume`、`/fork` | [`internal/app/tui/host_session.go`](../../internal/app/tui/host_session.go) |
 | 后台任务、异步 hook 与 Git 栏 | [`internal/app/tui/host_background.go`](../../internal/app/tui/host_background.go) |

@@ -45,7 +45,7 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 	}
 	todo.TrackWorker(h.tracker, info)
 	h.refreshTracker()
-	h.layout.Wait.StartProgress(chat.FormatToolProgressLabel("Bash"), 2458)
+	h.view.Wait.StartProgress(chat.FormatToolProgressLabel("Bash"), 2458)
 
 	linesBeforeQueue := renderLines()
 	tasksRowBefore := findRow(linesBeforeQueue, "≣ Tasks")
@@ -63,7 +63,7 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 
 	// 2. Queueing 2 follow-up prompts renders both rows directly ABOVE Tasks with 1 blank
 	// breathing row, and Tasks stays anchored on the exact same screen Y (zero jump!).
-	h.layout.Queue.SetItems([]string{"顺便帮我查一下 CI", "再看一下 PR 状态"})
+	h.view.Queue.SetItems([]string{"顺便帮我查一下 CI", "再看一下 PR 状态"})
 	linesWithQueue := renderLines()
 	tasksRowAfter := findRow(linesWithQueue, "≣ Tasks")
 	firstQueueRow := findRow(linesWithQueue, "顺便帮我查一下 CI")
@@ -90,12 +90,12 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 	}
 
 	// 3. Expanded queue selection (↑ navigation) shows selectable rows cleanly.
-	h.layout.Queue.SetSelectIdx(1)
+	h.view.Queue.SetSelectIdx(1)
 	linesExpanded := renderLines()
 	if row := findRow(linesExpanded, "再看一下 PR 状态"); row < 0 {
 		t.Fatalf("expected expanded queue selection to display second prompt:\n%s", strings.Join(linesExpanded, "\n"))
 	}
-	h.layout.Queue.SetSelectIdx(-1)
+	h.view.Queue.SetSelectIdx(-1)
 
 	// 4. Without Tasks, queued rows + explicit Wait keep a 1-row breathing gap.
 	info.Status = task.StatusCompleted

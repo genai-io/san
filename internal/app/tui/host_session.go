@@ -204,22 +204,22 @@ func (h *Host) resetConversation() {
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
-	h.layout.Document.Clear()
+	h.view.Document.Clear()
 	h.clearDockedPrompt()
 	if h.engine != nil {
 		h.engine.ClearImages()
 	}
-	if h.layout.Welcome != nil {
-		h.layout.Document.Append(h.layout.Welcome)
+	if h.view.Welcome != nil {
+		h.view.Document.Append(h.view.Welcome)
 	}
 	h.bindSessionLifecycle()
-	h.layout.Transcript.ScrollToBottom()
+	h.view.Transcript.ScrollToBottom()
 	h.refreshStatus()
 	h.engine.RequestRender()
 }
 
 func (h *Host) rebuildTranscriptFromSession() {
-	h.layout.Document.Clear()
+	h.view.Document.Clear()
 	h.allTools = nil
 	h.allEnvelopes = nil
 	h.allAssistants = nil
@@ -237,8 +237,8 @@ func (h *Host) rebuildTranscriptFromSession() {
 	snap := h.session.Snapshot()
 	rows := h.sessions.ChatRows(snap)
 	h.contextTokens, h.cost, h.compressions = branchUsageStats(&snap, h.store)
-	if len(rows) == 0 && h.layout.Welcome != nil {
-		h.layout.Document.Append(h.layout.Welcome)
+	if len(rows) == 0 && h.view.Welcome != nil {
+		h.view.Document.Append(h.view.Welcome)
 	}
 
 	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
@@ -267,7 +267,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 				env.SetMemberColors(h.grp.colors)
 				env.SetExpanded(h.expanded)
 				h.allEnvelopes = append(h.allEnvelopes, env)
-				h.layout.Document.Append(env)
+				h.view.Document.Append(env)
 				continue
 			}
 			if core.IsCompactSummary(msg.Content) {
@@ -275,7 +275,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 				if summaryLabel == "" {
 					summaryLabel = "≡ Conversation compacted."
 				}
-				h.layout.Document.Append(chat.NewNotice(chat.NoticeInfo, summaryLabel))
+				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, summaryLabel))
 				continue
 			}
 			if core.IsOutputLimitResumePrompt(msg.Content) {
@@ -300,7 +300,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 			if msg.AutopilotNote != "" {
 				um.SetAutopilotNote(msg.AutopilotNote)
 			}
-			h.layout.Document.Append(um)
+			h.view.Document.Append(um)
 
 		case core.ChatAssistant:
 			am := chat.NewAssistantMessage(h.thinking)
@@ -313,7 +313,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 			am.Finish(false)
 			if !am.Empty() {
 				h.allAssistants = append(h.allAssistants, am)
-				h.layout.Document.Append(am)
+				h.view.Document.Append(am)
 			}
 			for _, call := range msg.ToolCalls {
 				h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
@@ -334,7 +334,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 					}
 				}
 				h.allTools = append(h.allTools, tc)
-				h.layout.Document.Append(tc)
+				h.view.Document.Append(tc)
 			}
 
 		case core.ChatNotice:
@@ -345,33 +345,33 @@ func (h *Host) rebuildTranscriptFromSession() {
 					env.SetMemberColors(h.grp.colors)
 					env.SetExpanded(h.expanded)
 					h.allEnvelopes = append(h.allEnvelopes, env)
-					h.layout.Document.Append(env)
+					h.view.Document.Append(env)
 				} else {
-					h.layout.Document.Append(chat.NewAgentNotice(msg.Content, h.grp.colors))
+					h.view.Document.Append(chat.NewAgentNotice(msg.Content, h.grp.colors))
 				}
 			case msg.AutoMemoryRecallNotice != nil:
-				h.layout.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
+				h.view.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
 			case strings.HasPrefix(msg.Content, "/memory-recalled "):
 				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
 				if data, ok := chat.ParseMemoryRecallNotice(raw); ok {
-					h.layout.Document.Append(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
+					h.view.Document.Append(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
 				}
 			case msg.AutoMemoryUpdated:
-				h.layout.Document.Append(chat.NewMemoryUpdateNotice(msg.Content))
+				h.view.Document.Append(chat.NewMemoryUpdateNotice(msg.Content))
 			case strings.HasPrefix(msg.Content, recapNoticePrefix):
 				rest := strings.TrimPrefix(msg.Content, recapNoticePrefix)
 				facts, body, _ := strings.Cut(rest, "\n\n")
-				h.layout.Document.Append(chat.NewRecapSettled(facts, body))
+				h.view.Document.Append(chat.NewRecapSettled(facts, body))
 			case strings.HasPrefix(msg.Content, "/btw "):
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
-				h.layout.Document.Append(chat.NewSideNoteSettled(q, a))
+				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
 			default:
-				h.layout.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
+				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
 			}
 		}
 	}
-	h.layout.Transcript.ScrollToBottom()
+	h.view.Transcript.ScrollToBottom()
 	h.refreshStatus()
 	h.engine.RequestRender()
 }

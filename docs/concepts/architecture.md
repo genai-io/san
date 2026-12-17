@@ -78,7 +78,7 @@ watcher, git polling) marshal state changes onto the UI goroutine via
  │   │           ├── AssistantMessage   [tui.Node: Changed() → rebuild] │
  │   │           └── ToolCall           [tui.Node: cached]              │
  │   └── Dock (VStack).Min(1)                                           │
- │         ├── Box (When/WhenSize) ──▶ Tracker / Composer / PromptSlot  │
+ │         ├── Box (When/WhenSize) ──▶ Tracker / Composer / Prompt      │
  │         └── Box (Min/WhenSize)  ──▶ StatusBar / GitBar               │
  │                                                                      │
  │   (Centered overlays mount above Root via engine.ShowOverlay)        │
@@ -111,7 +111,7 @@ watcher, git polling) marshal state changes onto the UI goroutine via
    in memory.
 4. **Shared human-in-the-loop contract**: Tool approvals, `AskUserQuestion`, and
    secret prompts share `internal/app/ask/` with the ACP host and mount into
-   `Layout.PromptSlot` (`*tui.BoxView`) or anchored overlays.
+   `View.Prompt` (`*tui.BoxView`) or anchored overlays.
 
 The detailed package contract lives in [`packages/app.md`](../packages/app.md).
 For the step-by-step trace from a keystroke (or background trigger) through the

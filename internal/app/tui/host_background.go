@@ -159,9 +159,9 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 			h.addNotice(chat.NoticeError, "Auto Memory could not finish: "+err.Error())
 		}
 	} else if notice != "" {
-		h.layout.Document.Append(chat.NewMemoryUpdateNotice(notice))
-		if h.layout.Transcript.PinnedBottom() {
-			h.layout.Transcript.ScrollToBottom()
+		h.view.Document.Append(chat.NewMemoryUpdateNotice(notice))
+		if h.view.Transcript.PinnedBottom() {
+			h.view.Transcript.ScrollToBottom()
 		}
 		if h.engine != nil {
 			h.engine.RequestRender()
@@ -331,8 +331,8 @@ func (h *Host) startAutoUpdate() {
 		if h.engine != nil {
 			h.engine.Update(func() {
 				h.updateInstalled = latest
-				if h.layout != nil && h.layout.Wait != nil {
-					h.layout.Wait.SetUpdateNotice("v" + latest + " installed · Restart to update")
+				if h.view != nil && h.view.Wait != nil {
+					h.view.Wait.SetUpdateNotice("v" + latest + " installed · Restart to update")
 				}
 				h.engine.RequestRender()
 			})
@@ -351,8 +351,8 @@ func (h *Host) clearPromptSuggestion() {
 		h.promptSuggestCancel()
 		h.promptSuggestCancel = nil
 	}
-	if h.layout != nil && h.layout.Composer != nil {
-		h.layout.Composer.SetGhostSuggestion("")
+	if h.view != nil && h.view.Composer != nil {
+		h.view.Composer.SetGhostSuggestion("")
 	}
 }
 
@@ -416,17 +416,17 @@ func (h *Host) startPromptSuggestion() {
 			return
 		}
 		h.engine.Update(func() {
-			if ctx.Err() != nil || owner != h.session || h.streaming || h.layout.Composer.Text() != "" {
+			if ctx.Err() != nil || owner != h.session || h.streaming || h.view.Composer.Text() != "" {
 				return
 			}
-			h.layout.Composer.SetGhostSuggestion(text)
+			h.view.Composer.SetGhostSuggestion(text)
 			h.engine.RequestRender()
 		})
 	}()
 }
 
 func (h *Host) refreshMissionOffer() {
-	if h.layout == nil || h.layout.Composer == nil {
+	if h.view == nil || h.view.Composer == nil {
 		return
 	}
 	ar := h.autoPilot
@@ -434,14 +434,14 @@ func (h *Host) refreshMissionOffer() {
 		strings.TrimSpace(ar.Mission) != "" && h.autopilotEngaged() &&
 		!h.autopilotOfferDismissed && !h.streaming && !h.autopilotDeciding
 	if !visible {
-		h.layout.Composer.SetMissionOffer("")
+		h.view.Composer.SetMissionOffer("")
 		return
 	}
 	verb := "Start"
 	if ar.MissionState == setting.MissionPaused {
 		verb = "Resume"
 	}
-	h.layout.Composer.SetMissionOffer(verb + " the mission? (enter to start · esc to skip)")
+	h.view.Composer.SetMissionOffer(verb + " the mission? (enter to start · esc to skip)")
 }
 
 func (h *Host) acceptMissionOffer() bool {
@@ -1186,8 +1186,8 @@ func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 		h.hooks.SetCwd(newCWD)
 		h.hooks.ExecuteAsync(hook.CwdChanged, hook.HookInput{OldCwd: oldCWD, NewCwd: newCWD})
 	}
-	if h.layout.Welcome != nil {
-		h.layout.Welcome.SetCWD(newCWD)
+	if h.view.Welcome != nil {
+		h.view.Welcome.SetCWD(newCWD)
 	}
 	h.refreshMemoryContext(newCWD, "cwd_changed")
 	if h.reminders != nil {

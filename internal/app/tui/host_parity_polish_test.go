@@ -181,22 +181,22 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	h.provider = &stubProvider{name: "fake"}
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
 	h.streaming = true
-	h.layout.Composer.SetText("draft prompt")
+	h.view.Composer.SetText("draft prompt")
 	handled := h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if !handled || h.layout.Composer.Text() != "" || !h.streaming {
-		t.Fatalf("expected Ctrl+C to clear non-empty draft without interrupting stream; text=%q streaming=%v", h.layout.Composer.Text(), h.streaming)
+	if !handled || h.view.Composer.Text() != "" || !h.streaming {
+		t.Fatalf("expected Ctrl+C to clear non-empty draft without interrupting stream; text=%q streaming=%v", h.view.Composer.Text(), h.streaming)
 	}
 
 	// Ctrl+U clears queued prompts even when composer has text.
 	h.enqueuePrompt("queued one")
-	h.layout.Composer.SetText("still typing")
+	h.view.Composer.SetText("still typing")
 	handled = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
 	if !handled || h.pendingQueue.len() != 0 {
 		t.Fatalf("expected Ctrl+U to clear pendingQueue even when composer has text, got %v", h.pendingQueue.texts())
 	}
 
 	// Ctrl+D quits when composer is empty even while streaming.
-	h.layout.Composer.SetText("")
+	h.view.Composer.SetText("")
 	handled = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	select {
 	case <-h.engine.Done():
@@ -209,10 +209,10 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.updateSlashSuggestions("inspect @alpha")
-	if !h.layout.Suggestions.Visible() {
+	if !h.view.Suggestions.Visible() {
 		t.Fatalf("expected @file suggestions to appear for @alpha")
 	}
-	sel, ok := h.layout.Suggestions.Selected()
+	sel, ok := h.view.Suggestions.Selected()
 	if !ok || !strings.Contains(sel.Name, "alpha_notes.md") || !sel.KeepEditing {
 		t.Fatalf("unexpected @file suggestion: %+v ok=%v", sel, ok)
 	}

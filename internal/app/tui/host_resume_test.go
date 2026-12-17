@@ -150,7 +150,7 @@ func TestHostResumeDeleteCurrentSessionHonoursBusyAndPinnedGuards(t *testing.T) 
 	h.autopilotDeciding = false
 
 	h.updateSlashSuggestions("/resume n")
-	sel, ok := h.layout.Suggestions.Selected()
+	sel, ok := h.view.Suggestions.Selected()
 	if !ok || sel.Name != "/resume named" {
 		t.Fatalf("expected /resume named slash suggestion, got (%+v, %v)", sel, ok)
 	}

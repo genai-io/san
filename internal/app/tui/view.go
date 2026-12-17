@@ -9,9 +9,9 @@ import (
 	"github.com/genai-io/tui-go"
 )
 
-// Layout holds the single declarative component tree shared across both
+// View holds the single declarative component tree shared across both
 // ModeFullscreen and ModeInline, matching original San's visual hierarchy.
-type Layout struct {
+type View struct {
 	Root        *tui.Stack
 	Transcript  *tui.ScrollView
 	Document    *tui.List
@@ -20,7 +20,7 @@ type Layout struct {
 	Tracker     *chat.Tracker
 	Suggestions *chat.Suggestions
 	Wait        *chat.WaitIndicator
-	PromptSlot  *tui.BoxView
+	Prompt      *tui.BoxView
 	Composer    *chat.Composer
 	StatusBar   *chat.StatusBar
 	GitBar      *chat.GitBar
@@ -29,7 +29,7 @@ type Layout struct {
 	hideTracker bool
 }
 
-func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout {
+func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 	doc := tui.NewList()
 	if welcome != nil {
 		doc.Append(welcome)
@@ -39,13 +39,13 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	tracker := chat.NewTracker()
 	suggestions := chat.NewSuggestions()
 	wait := chat.NewWaitIndicator()
-	promptSlot := tui.Box()
+	prompt := tui.Box()
 	composerOpts.Suggestions = suggestions
 	composer := chat.NewComposer(composerOpts)
 	statusBar := chat.NewStatusBar()
 	gitBar := chat.NewGitBar()
 
-	l := &Layout{
+	v := &View{
 		Transcript:  transcript,
 		Document:    doc,
 		Welcome:     welcome,
@@ -53,27 +53,27 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		Tracker:     tracker,
 		Suggestions: suggestions,
 		Wait:        wait,
-		PromptSlot:  promptSlot,
+		Prompt:      prompt,
 		Composer:    composer,
 		StatusBar:   statusBar,
 		GitBar:      gitBar,
 	}
 
 	queueVisible := func(_ tui.Size) bool {
-		return !promptSlot.Active() && queue.Visible()
+		return !prompt.Active() && queue.Visible()
 	}
 	// Keep the task tracker visible above docked Approval / AskUserQuestion
 	// modals so background workers and their "Awaiting approval" state stay in view.
 	trackerVisible := func(vp tui.Size) bool {
-		return !l.hideTracker && tracker.Visible() && vp.Height >= 16
+		return !v.hideTracker && tracker.Visible() && vp.Height >= 16
 	}
 	suggestionsVisible := func(_ tui.Size) bool {
-		return !promptSlot.Active() && suggestions.Visible()
+		return !prompt.Active() && suggestions.Visible()
 	}
 	// When Tracker is visible it renders Wait's explicit phase label flush-right
 	// on its "≣ Tasks" header row, keeping the dock compact and zero-stacking.
 	waitVisible := func(vp tui.Size) bool {
-		if promptSlot.Active() {
+		if prompt.Active() {
 			return false
 		}
 		if trackerVisible(vp) {
@@ -106,18 +106,18 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		tui.Box(suggestions).WhenSize(suggestionsVisible),
 		tui.Box(wait).WhenSize(waitVisible),
 		tui.Box(chat.NewSeparator()).Fixed(1),
-		promptSlot.When(promptSlot.Active),
-		tui.Box(composer).Min(1).Max(8).When(func() bool { return !promptSlot.Active() }),
+		prompt.When(prompt.Active),
+		tui.Box(composer).Min(1).Max(8).When(func() bool { return !prompt.Active() }),
 		tui.Box(chat.NewSeparator()).Fixed(1),
 		tui.Box(statusBar).Min(1),
 		tui.Box(gitBar).WhenSize(func(vp tui.Size) bool {
-			return l.showGitBar && gitBar.Visible() && vp.Height >= 10
+			return v.showGitBar && gitBar.Visible() && vp.Height >= 10
 		}),
 	).Min(1)
 
-	l.Root = tui.VStack(
+	v.Root = tui.VStack(
 		transcript.Fill(),
 		dock,
 	)
-	return l
+	return v
 }

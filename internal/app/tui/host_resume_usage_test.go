@@ -170,7 +170,7 @@ func TestHostResumeRestoresQuotaTokensCostCompactionsAndContext(t *testing.T) {
 		t.Fatalf("expected usesCopilot()=true after resuming copilot session")
 	}
 	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 40}}
-	bar := ansi.Strip(strings.Join(h.layout.StatusBar.Render(rctx, 160), "\n"))
+	bar := ansi.Strip(strings.Join(h.view.StatusBar.Render(rctx, 160), "\n"))
 	for _, want := range []string{"GPT-4.1", "42.5k/128.0k", "33%", "Copilot Premium 88% left"} {
 		if !strings.Contains(bar, want) {
 			t.Fatalf("status bar after copilot resume missing %q:\n%s", want, bar)
@@ -216,7 +216,7 @@ func TestHostResumeRestoresQuotaTokensCostCompactionsAndContext(t *testing.T) {
 	if h.contextTokens != 3_500 || h.compressions != 1 {
 		t.Fatalf("got contextTokens=%d compressions=%d, want 3500, 1", h.contextTokens, h.compressions)
 	}
-	bar = ansi.Strip(strings.Join(h.layout.StatusBar.Render(rctx, 160), "\n"))
+	bar = ansi.Strip(strings.Join(h.view.StatusBar.Render(rctx, 160), "\n"))
 	for _, want := range []string{"Paid Model", "3.5k/200.0k", "compacted ×1", "$15.50"} {
 		if !strings.Contains(bar, want) {
 			t.Fatalf("status bar after paid resume missing %q:\n%s", want, bar)
@@ -229,7 +229,7 @@ func TestHostResumeRestoresQuotaTokensCostCompactionsAndContext(t *testing.T) {
 	// Subsequent live inference after resume must keep accumulating cost cleanly.
 	h.recordInferenceUsage(&ai.Response{Usage: ai.Usage{Input: 4_000, Output: 500}}) // +$4.50 -> $20.00
 	h.refreshStatus()
-	bar = ansi.Strip(strings.Join(h.layout.StatusBar.Render(rctx, 160), "\n"))
+	bar = ansi.Strip(strings.Join(h.view.StatusBar.Render(rctx, 160), "\n"))
 	if !strings.Contains(bar, "$20.00") || !strings.Contains(bar, "4.5k/200.0k") {
 		t.Fatalf("live inference after resume failed to update cost/tokens:\n%s", bar)
 	}
@@ -483,7 +483,7 @@ func TestHostResumeSyncsChatGPTSubscriptionQuotaAcrossProviders(t *testing.T) {
 		var rendered string
 		done := make(chan struct{})
 		h.engine.Update(func() {
-			rendered = ansi.Strip(strings.Join(h.layout.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 160), "\n"))
+			rendered = ansi.Strip(strings.Join(h.view.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 160), "\n"))
 			close(done)
 		})
 		<-done

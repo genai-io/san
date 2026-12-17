@@ -178,7 +178,7 @@ func (h *Host) handleCompactCommand(args string) {
 	seq := h.compactSeq
 	h.compacting = true
 	h.compactCancel = compactCancel
-	h.layout.Wait.Start("Compacting context…")
+	h.view.Wait.Start("Compacting context…")
 	h.engine.RequestRender()
 
 	owner := h.session
@@ -202,7 +202,7 @@ func (h *Host) handleCompactCommand(args string) {
 			h.compactCancel = nil
 			if res.Err != nil {
 				h.compacting = false
-				h.layout.Wait.Stop()
+				h.view.Wait.Stop()
 				if res.Completion != nil {
 					_ = res.Completion.Close()
 				}
@@ -218,7 +218,7 @@ func (h *Host) handleCompactCommand(args string) {
 			if h.runtime != nil && h.runtime.Active() && res.Completion != nil {
 				if accepted, err := h.runtime.Compact(res.Compaction()); err != nil {
 					h.compacting = false
-					h.layout.Wait.Stop()
+					h.view.Wait.Stop()
 					_ = res.Completion.Close()
 					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
 					h.drainIdleQueues()
@@ -230,7 +230,7 @@ func (h *Host) handleCompactCommand(args string) {
 				}
 			}
 			h.compacting = false
-			h.layout.Wait.Stop()
+			h.view.Wait.Stop()
 			if owner != nil && res.Completion != nil {
 				if summary, info, err := runtime.RecordManualCompaction(owner, res); err == nil {
 					if h.runtime != nil {
@@ -259,8 +259,8 @@ func (h *Host) handleCompactCommand(args string) {
 func (h *Host) handleBtwCommand(args string) {
 	question := strings.Join(strings.Fields(strings.TrimSpace(args)), " ")
 	if question == "" {
-		if h.layout != nil && h.layout.Composer != nil {
-			h.layout.Composer.SetText("/btw ")
+		if h.view != nil && h.view.Composer != nil {
+			h.view.Composer.SetText("/btw ")
 		}
 		h.showStatus("Ask a side question without interrupting the main turn")
 		return
@@ -283,8 +283,8 @@ func (h *Host) handleBtwCommand(args string) {
 
 	note := chat.NewSideNote(question)
 	h.activeSideNotes = append(h.activeSideNotes, note)
-	h.layout.Document.Append(note)
-	h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(note)
+	h.view.Transcript.ScrollToBottom()
 	h.engine.RequestRender()
 
 	go func() {

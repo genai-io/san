@@ -113,11 +113,11 @@ func TestAutoRecapGates(t *testing.T) {
 		t.Fatal("the turn depth must be honored")
 	}
 
-	h.layout.Composer.SetText("half a thought")
+	h.view.Composer.SetText("half a thought")
 	if h.shouldAutoRecap(cfg) {
 		t.Fatal("a draft in the composer must hold the recap back")
 	}
-	h.layout.Composer.SetText("")
+	h.view.Composer.SetText("")
 
 	h.streaming = true
 	h.recap.ready = draftFor(h, "Now: x.")

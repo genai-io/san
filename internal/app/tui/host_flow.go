@@ -357,7 +357,7 @@ func (h *Host) startFlowMainNode() {
 		r.msg.call.OnExecution(flow.Execution{SessionID: r.msg.lease.owner.ID(), MessageID: msg.ID})
 	}
 	h.streaming = true
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	h.refreshTracker()
 	h.syncGroupState()
 	h.engine.RequestRender()
@@ -367,7 +367,7 @@ func (h *Host) startFlowMainNode() {
 		Synthetic: true,
 	}); err != nil {
 		h.streaming = false
-		h.layout.Wait.Stop()
+		h.view.Wait.Stop()
 		h.syncGroupState()
 		h.failFlowMain(err)
 	}

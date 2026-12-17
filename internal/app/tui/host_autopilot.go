@@ -452,7 +452,7 @@ func (h *Host) autopilotInputPending() bool {
 	if h.pendingQueue.len() > 0 {
 		return true
 	}
-	if h.layout != nil && h.layout.Composer != nil && strings.TrimSpace(h.layout.Composer.Text()) != "" {
+	if h.view != nil && h.view.Composer != nil && strings.TrimSpace(h.view.Composer.Text()) != "" {
 		return true
 	}
 	if len(h.pendingImages) > 0 {
