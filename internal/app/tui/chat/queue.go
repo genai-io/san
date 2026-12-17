@@ -43,8 +43,7 @@ func (q *QueuePreview) SetSelectIdx(idx int) {
 }
 
 func sanitizeQueueSnippet(s string) string {
-	s = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(s)
-	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func (q *QueuePreview) Render(ctx tui.RenderContext, width int) []string {
@@ -64,68 +63,54 @@ func (q *QueuePreview) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-func (q *QueuePreview) renderCompactRows(th *theme.Theme, cols, maxRows int) []string {
-	avail := max(1, cols-1)
-	visible := min(len(q.items), max(1, maxRows))
-	extra := len(q.items) - visible
-
-	var hintCandidates []string
+func fitQueueHint(extra, maxW int) string {
+	candidates := []string{"↑ edit · Ctrl+U clear", "↑ edit"}
 	if extra > 0 {
 		more := fmt.Sprintf("+%d more queued", extra)
-		hintCandidates = []string{
+		candidates = []string{
 			more + " · ↑ edit · Ctrl+U clear",
 			more + " · ↑ edit",
 			more,
 		}
-	} else {
-		hintCandidates = []string{
-			"↑ edit · Ctrl+U clear",
-			"↑ edit",
+	}
+	for _, c := range candidates {
+		if ansi.Width(c) <= maxW {
+			return c
 		}
+	}
+	return ""
+}
+
+func (q *QueuePreview) renderCompactRows(th *theme.Theme, cols, maxRows int) []string {
+	avail := max(1, cols-1)
+	visible := min(len(q.items), max(1, maxRows))
+	prefix := th.Style().Fg(th.Warning).Bold().Render(userPromptGlyph)
+	bodyW := avail - ansi.Width(userPromptGlyph)
+	if bodyW <= 0 {
+		rows := make([]string, visible)
+		cell := ansi.Truncate(prefix, avail, "")
+		for i := range visible {
+			rows[i] = cell
+		}
+		return rows
 	}
 
 	const (
 		minPrompt = 12
 		minGap    = 2
 	)
-	prefix := th.Style().Fg(th.Warning).Bold().Render(userPromptGlyph)
-	prefixW := ansi.Width(userPromptGlyph)
-	if avail <= prefixW {
-		out := make([]string, visible)
-		for i := range visible {
-			out[i] = ansi.Truncate(prefix, avail, "")
-		}
-		return out
-	}
-
-	hintText := ""
-	for _, cand := range hintCandidates {
-		if prefixW+minPrompt+minGap+ansi.Width(cand) <= avail {
-			hintText = cand
-			break
-		}
-	}
-	hintW := ansi.Width(hintText)
+	hint := fitQueueHint(len(q.items)-visible, bodyW-minPrompt-minGap)
+	hintW := ansi.Width(hint)
 
 	rows := make([]string, visible)
 	for i := range visible {
-		isLast := i == visible-1
-		promptRoom := avail - prefixW
-		if isLast && hintW > 0 {
-			promptRoom -= minGap + hintW
+		if i == visible-1 && hintW > 0 {
+			snippet := ansi.Truncate(q.items[i], bodyW-minGap-hintW, "…")
+			gap := bodyW - ansi.Width(snippet) - hintW
+			rows[i] = prefix + th.Fg(th.Muted, snippet) + strings.Repeat(" ", gap) + th.Fg(th.Dim, hint)
+			continue
 		}
-		promptRoom = max(1, promptRoom)
-
-		snippet := ansi.Truncate(q.items[i], promptRoom, "…")
-		var b strings.Builder
-		b.WriteString(prefix)
-		b.WriteString(th.Fg(th.Muted, snippet))
-		if isLast && hintW > 0 {
-			gap := max(minGap, avail-prefixW-ansi.Width(snippet)-hintW)
-			b.WriteString(strings.Repeat(" ", gap))
-			b.WriteString(th.Fg(th.Dim, hintText))
-		}
-		rows[i] = b.String()
+		rows[i] = prefix + th.Fg(th.Muted, ansi.Truncate(q.items[i], bodyW, "…"))
 	}
 	return rows
 }
