@@ -675,5 +675,4 @@ func (h *Host) CycleThinkingEffort() {
 	}
 	h.applyThinkingEffort(next, true)
 	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
-	h.showToast("Thinking: " + next)
 }

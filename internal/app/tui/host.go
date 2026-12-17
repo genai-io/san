@@ -74,7 +74,7 @@ type Host struct {
 	expanded          bool
 	showBar           bool
 	showGitBar        bool
-	modeHintAt        time.Time                 // shows "(shift+tab to cycle)" briefly on start / mode switch
+	modeHintAt        time.Time                 // shows "(shift+tab to cycle)" briefly on startup
 	pendingQueue      []string                  // follow-up prompts submitted while streaming
 	queuedImages      []map[int]core.Attachment // pasted images captured per pendingQueue entry
 
@@ -673,10 +673,8 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 
 	case "alt+t":
 		h.layout.hideTracker = !h.layout.hideTracker
-		if h.layout.hideTracker {
-			h.showToast("Tasks hidden")
-		} else {
-			h.showToast("Tasks shown")
+		if h.engine != nil {
+			h.engine.RequestRender()
 		}
 		return true
 
@@ -694,11 +692,12 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 
 	case "ctrl+u":
 		if len(h.pendingQueue) > 0 {
-			n := len(h.pendingQueue)
 			h.pendingQueue = nil
 			h.queuedImages = nil
 			h.layout.Queue.SetItems(nil)
-			h.showToast(fmt.Sprintf("Cleared %d queued prompt(s)", n))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
 			return true
 		}
 		return false
@@ -722,10 +721,11 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 func (h *Host) ToggleTUIMode() {
 	if h.engine.Mode() == tui.ModeFullscreen {
 		h.engine.SetMode(tui.ModeInline)
-		h.showToast("Screen: inline")
 	} else {
 		h.engine.SetMode(tui.ModeFullscreen)
-		h.showToast("Screen: fullscreen")
+	}
+	if h.engine != nil {
+		h.engine.RequestRender()
 	}
 }
 
@@ -739,10 +739,8 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
 	}
-	if h.expanded {
-		h.showToast("Tools expanded")
-	} else {
-		h.showToast("Tools collapsed")
+	if h.engine != nil {
+		h.engine.RequestRender()
 	}
 }
 
@@ -875,6 +873,9 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.runtime.SetThinkingEffort(effort)
 	}
 	h.refreshStatus()
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 }
 
 func (h *Host) restoreThinkingKeywordOverride() {
@@ -906,29 +907,27 @@ func (h *Host) resetSessionScopedState() {
 // CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
 func (h *Host) CycleOperationMode() {
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
-	h.modeHintAt = time.Now().Add(5 * time.Second)
+	h.modeHintAt = time.Time{}
 	h.applyOperationMode(h.mode.NextWithBypass(allowBypass))
 	_ = setting.UpdateLastOperationMode(h.mode)
 	h.refreshAutopilotSnapshot()
 	h.refreshMissionOffer()
 	h.refreshStatus()
-	time.AfterFunc(5*time.Second+50*time.Millisecond, func() {
-		h.engine.Update(func() {
-			h.refreshStatus()
-			h.engine.RequestRender()
-		})
-	})
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 }
 
 func (h *Host) toggleTheme() {
 	if h.engine.Theme().Appearance == theme.AppearanceDark {
 		h.engine.SetTheme(chat.LightTheme())
 		_ = setting.SaveTheme("light")
-		h.showToast("Theme: light")
 	} else {
 		h.engine.SetTheme(chat.DarkTheme())
 		_ = setting.SaveTheme("dark")
-		h.showToast("Theme: dark")
+	}
+	if h.engine != nil {
+		h.engine.RequestRender()
 	}
 }
 
@@ -962,7 +961,9 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 		h.queuedImages = h.queuedImages[:idx]
 	}
 	h.layout.Queue.SetItems(h.pendingQueue)
-	h.showToast("Recalled queued prompt")
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 	return last, true
 }
 

@@ -15,7 +15,7 @@ import (
 // StatusSnapshot holds the metrics rendered on San's bottom status row.
 type StatusSnapshot struct {
 	OperationMode     setting.OperationMode
-	ModeHint          bool // true briefly after startup or mode cycle
+	ModeHint          bool // true briefly after startup
 	ModelName         string
 	Thinking          string
 	Hint              string // transient feedback shown briefly in the status bar (e.g. "Copied 42 chars")
