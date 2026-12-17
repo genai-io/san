@@ -2,7 +2,6 @@ package chat
 
 import (
 	_ "embed"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +53,16 @@ func (w *Welcome) SetCWD(cwd string) {
 	w.Changed()
 }
 
+func (w *Welcome) Invalidate() {
+	if w.darkImg != nil {
+		w.darkImg.Invalidate()
+	}
+	if w.lightImg != nil {
+		w.lightImg.Invalidate()
+	}
+	w.Node.Invalidate()
+}
+
 func (w *Welcome) logoImage(light bool) *widget.Image {
 	opts := widget.ImageOptions{
 		Filename:  "san.png",
@@ -103,7 +112,7 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
 			return []string{"", ansi.Truncate(line, max(1, cols-1), "…"), ""}
 		}
 
-		if ctx.ImageProtocol != ansi.ImageProtocolNone {
+		if cols >= welcomeMinBlockWidth && ctx.ImageProtocol != ansi.ImageProtocolNone {
 			if rows := w.renderImageSplash(ctx, cols, th); len(rows) > 0 {
 				return rows
 			}
@@ -149,22 +158,23 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 	if len(rendered) != imgRows {
 		return nil
 	}
-	out := make([]string, 0, len(rendered)+2)
+	out := make([]string, 0, len(rendered)+3)
 	out = append(out, "")
 	out = append(out, rendered...)
-	out = append(out, "")
 
-	budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
-	if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
-		mid := 1 + len(rendered)/2
-		styledCWD := th.Fg(th.Muted, cwd)
-		if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
-			out[mid] += strings.Repeat(" ", welcomeLogoGap) + styledCWD
-		} else {
-			// Skip past graphic cells with CUF so direct Kitty / iTerm2 pixels stay intact.
-			out[mid] = fmt.Sprintf("\x1b[%dC%s", welcomeLeftInset+imgCols+welcomeLogoGap, styledCWD)
+	if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
+		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+			mid := 1 + len(rendered)/2
+			out[mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
+		}
+	} else {
+		budget := max(1, cols-1-welcomeLeftInset)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+			out = append(out, strings.Repeat(" ", welcomeLeftInset)+th.Fg(th.Muted, cwd))
 		}
 	}
+	out = append(out, "")
 	return out
 }
 
