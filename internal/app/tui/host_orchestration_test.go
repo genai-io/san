@@ -12,25 +12,34 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go/term"
 )
 
-func TestOperationModePostureBypassClampAndResumeEscalationGuard(t *testing.T) {
+func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
 	h, _ := newTestHost(t, 100, 30)
 
-	// Both Accept Edits and Autopilot must grant edit posture.
+	// Both Accept Edits and Autopilot must auto-approve edits and writes.
 	h.applyOperationMode(setting.ModeAutoAccept)
-	if snap := h.sessionPerms.Snapshot(); !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("ModeAutoAccept must grant edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoAccept || !snap.AllowAllEdits || !snap.AllowAllWrites {
+		t.Fatalf("ModeAutoAccept must set mode and edit allowances: %+v", snap)
 	}
 	h.applyOperationMode(setting.ModeAutoPilot)
-	if snap := h.sessionPerms.Snapshot(); !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("ModeAutoPilot must grant edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoPilot || !snap.AllowAllEdits || !snap.AllowAllWrites {
+		t.Fatalf("ModeAutoPilot must set mode and edit allowances: %+v", snap)
+	}
+	// YOLO (bypass) must clear edit allowances while preserving ModeBypassPermissions.
+	h.applyOperationMode(setting.ModeBypassPermissions)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeBypassPermissions must preserve bypass mode and clear edit allowances: %+v", snap)
+	}
+	if d := setting.NewData().HasPermissionToUseTool("Bash", map[string]any{"command": "python script.py"}, h.sessionPerms); d.Behavior != perm.Permit {
+		t.Fatalf("Bash under ModeBypassPermissions = %+v, want Permit", d)
 	}
 	h.applyOperationMode(setting.ModeNormal)
-	if snap := h.sessionPerms.Snapshot(); snap.AllowAllEdits || snap.AllowAllWrites {
-		t.Fatalf("ModeNormal must reset edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeNormal || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeNormal must set normal mode and clear edit allowances: %+v", snap)
 	}
 
 	// Resuming a session recorded in YOLO or dontAsk must never escalate a normal launch.
@@ -218,6 +227,15 @@ func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
 	h.restoreThinkingKeywordOverride()
 	if h.thinkingEffort != "medium" {
 		t.Fatalf("explicit thinking effort was clobbered by restore: got %q, want medium", h.thinkingEffort)
+	}
+
+	// Saved per-model preference is restored when h.thinkingEffort is unset.
+	if err := store.SetThinkingEffort("think-model", "high"); err != nil {
+		t.Fatalf("SetThinkingEffort: %v", err)
+	}
+	h.thinkingEffort = ""
+	if got := h.effectiveThinkingEffort(); got != "high" {
+		t.Fatalf("effectiveThinkingEffort() = %q, want saved high", got)
 	}
 }
 

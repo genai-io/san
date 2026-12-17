@@ -360,7 +360,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	if h.currentModel != nil {
 		params.ModelID = h.currentModel.ModelID
 	}
-	params.ThinkingEffort = h.thinkingEffort
+	params.ThinkingEffort = h.effectiveThinkingEffort()
 	params.CWDFunc = func() string {
 		if rt := h.autopilotSnap.Load(); rt != nil && rt.cwd != "" {
 			return rt.cwd

@@ -525,11 +525,11 @@ type HookCmd struct {
 
 // SessionPermissions tracks runtime permission state for the current session.
 //
-// It is shared across goroutines: the UI goroutine rewrites the posture when
-// the user cycles the operation mode, while the agent goroutine reads it on
+// It is shared across goroutines: the UI goroutine switches the active mode
+// when the user cycles modes (Shift+Tab), while the agent goroutine reads it on
 // every tool call. Mutations go through the methods below, which hold mu;
 // readers take a Snapshot rather than reading fields directly, so one decision
-// never straddles a posture change.
+// never straddles a mode switch.
 type SessionPermissions struct {
 	mu sync.RWMutex
 
@@ -587,42 +587,31 @@ func (sp *SessionPermissions) Snapshot() *SessionPermissions {
 	}
 }
 
-// ResetPosture clears the blanket allowances and returns to Normal mode. One
-// critical section, so a reader never observes a half-cleared posture.
-func (sp *SessionPermissions) ResetPosture() {
+// SetMode atomically switches the active operation mode and updates its
+// mode-level tool allowances (auto-approving Edit/Write in Accept Edits and
+// Autopilot, and clearing mode allowances otherwise). Explicit per-tool and
+// per-pattern grants are preserved.
+func (sp *SessionPermissions) SetMode(mode OperationMode) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	sp.AllowAllEdits = false
 	sp.AllowAllWrites = false
 	sp.AllowAllBash = false
 	sp.AllowAllSkills = false
-	sp.Mode = ModeNormal
-}
-
-// SetMode points the session at an operation mode without touching the
-// allowances layered on top of it.
-func (sp *SessionPermissions) SetMode(mode OperationMode) {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
 	sp.Mode = mode
+	switch mode {
+	case ModeAutoAccept, ModeAutoPilot:
+		sp.AllowAllEdits = true
+		sp.AllowAllWrites = true
+	}
 }
 
-// CurrentMode reads the active mode under the lock — Snapshot for callers that
-// only need the mode, without cloning the allowances.
+// CurrentMode reads the active mode under the lock — a lighter alternative to
+// Snapshot for callers that only need the mode.
 func (sp *SessionPermissions) CurrentMode() OperationMode {
 	sp.mu.RLock()
 	defer sp.mu.RUnlock()
 	return sp.Mode
-}
-
-// GrantEditPosture auto-approves edits and writes and trusts cwd, as one
-// atomic change — the accept-edits and auto-pilot posture.
-func (sp *SessionPermissions) GrantEditPosture(cwd string) {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	sp.AllowAllEdits = true
-	sp.AllowAllWrites = true
-	sp.addWorkingDirectoryLocked(cwd)
 }
 
 func (sp *SessionPermissions) AllowTool(toolName string) {
@@ -666,14 +655,6 @@ func (sp *SessionPermissions) IsToolAllowed(toolName string) bool {
 func (sp *SessionPermissions) AddWorkingDirectory(dir string) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	sp.addWorkingDirectoryLocked(dir)
-}
-
-// addWorkingDirectoryLocked is the body of AddWorkingDirectory for callers
-// that already hold mu (GrantEditPosture, which grants the directory and the
-// edit allowances together).
-func (sp *SessionPermissions) addWorkingDirectoryLocked(dir string) {
-	// Avoid duplicates
 	if slices.Contains(sp.WorkingDirectories, dir) {
 		return
 	}

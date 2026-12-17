@@ -3,28 +3,31 @@ package setting
 import (
 	"sync"
 	"testing"
+
+	"github.com/genai-io/san/internal/tool/perm"
 )
 
-// SessionPermissions is shared by two goroutines: the UI one rewrites the
-// posture when the user cycles the operation mode (Shift+Tab), and the agent
-// one reads it on every tool call. Before the mutex and Snapshot, the writes
-// in env.ApplyModePermissions raced the reads in HasPermissionToUseTool — the
-// race detector flagged both the WorkingDirectories append and the Mode write.
+// SessionPermissions is shared by two goroutines: the UI one switches the
+// operation mode (Shift+Tab), and the agent one reads it on every tool call.
+// Before the mutex and Snapshot, writes raced reads in HasPermissionToUseTool —
+// the race detector flagged both WorkingDirectories and Mode writes.
 // Run with -race; without the fix this test reports DATA RACE.
-func TestSessionPermissionsSurviveConcurrentPostureChange(t *testing.T) {
+func TestSessionPermissionsConcurrentModeSwitch(t *testing.T) {
 	data := &Data{}
 	perms := NewSessionPermissions()
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	// UI goroutine: cycle Normal → AutoAccept repeatedly.
+	// UI goroutine: cycle through every user-facing mode repeatedly.
 	go func() {
 		defer wg.Done()
 		for range 2000 {
-			perms.ResetPosture()
+			perms.SetMode(ModeNormal)
+			perms.AddWorkingDirectory("/repo")
 			perms.SetMode(ModeAutoAccept)
-			perms.GrantEditPosture("/repo")
+			perms.SetMode(ModeAutoPilot)
+			perms.SetMode(ModeBypassPermissions)
 		}
 	}()
 
@@ -39,17 +42,50 @@ func TestSessionPermissionsSurviveConcurrentPostureChange(t *testing.T) {
 	wg.Wait()
 }
 
-// A decision must not straddle a posture change: Snapshot is taken once, so
-// every step of the evaluation sees the same mode and allowances.
+func TestSetModeTransitions(t *testing.T) {
+	data := NewData()
+	perms := NewSessionPermissions()
+	perms.AddWorkingDirectory("/repo")
+	bashArgs := map[string]any{"command": "python script.py"}
+
+	perms.SetMode(ModeAutoAccept)
+	if snap := perms.Snapshot(); snap.Mode != ModeAutoAccept || !snap.AllowAllEdits || !snap.AllowAllWrites {
+		t.Fatalf("SetMode(AutoAccept) = %+v, want AutoAccept with edit allowances", snap)
+	}
+
+	perms.SetMode(ModeAutoPilot)
+	if snap := perms.Snapshot(); snap.Mode != ModeAutoPilot || !snap.AllowAllEdits || !snap.AllowAllWrites {
+		t.Fatalf("SetMode(AutoPilot) = %+v, want AutoPilot with edit allowances", snap)
+	}
+
+	perms.SetMode(ModeBypassPermissions)
+	if snap := perms.Snapshot(); snap.Mode != ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("SetMode(Bypass) = %+v, want Bypass with cleared edit allowances", snap)
+	}
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Permit {
+		t.Fatalf("Bash in YOLO mode = %+v, want Permit", d)
+	}
+
+	perms.SetMode(ModeNormal)
+	if snap := perms.Snapshot(); snap.Mode != ModeNormal || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("SetMode(Normal) = %+v, want Normal with cleared allowances", snap)
+	}
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Prompt {
+		t.Fatalf("Bash in Normal mode = %+v, want Prompt", d)
+	}
+}
+
+// A decision must not straddle a mode switch: Snapshot is taken once, so every
+// step of the evaluation sees the same mode and allowances.
 func TestSnapshotDetachesFromLaterMutation(t *testing.T) {
 	perms := NewSessionPermissions()
+	perms.AddWorkingDirectory("/repo")
 	perms.SetMode(ModeAutoAccept)
-	perms.GrantEditPosture("/repo")
 	perms.AllowPattern("Bash(ls)")
 
 	snap := perms.Snapshot()
 
-	perms.ResetPosture()
+	perms.SetMode(ModeNormal)
 	perms.AddWorkingDirectory("/elsewhere")
 	perms.AllowPattern("Bash(rm)")
 
@@ -57,7 +93,7 @@ func TestSnapshotDetachesFromLaterMutation(t *testing.T) {
 		t.Errorf("Mode = %q, want the mode at snapshot time %q", snap.Mode, ModeAutoAccept)
 	}
 	if !snap.AllowAllEdits {
-		t.Error("AllowAllEdits = false, want the posture at snapshot time")
+		t.Error("AllowAllEdits = false, want the allowances at snapshot time")
 	}
 	if len(snap.WorkingDirectories) != 1 || snap.WorkingDirectories[0] != "/repo" {
 		t.Errorf("WorkingDirectories = %v, want only /repo", snap.WorkingDirectories)

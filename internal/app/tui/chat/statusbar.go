@@ -18,6 +18,7 @@ type StatusSnapshot struct {
 	ModeHint          bool // true briefly after startup or mode cycle
 	ModelName         string
 	Thinking          string
+	ThinkingBoosted   bool // true when a prompt keyword temporarily escalated thinking effort
 	Toast             string
 	HasUnreadOutput   bool // true when streaming while scrolled away from bottom
 	ContextTokens     int
@@ -146,12 +147,18 @@ func renderStatusCluster(snap StatusSnapshot, maxWidth int, th *theme.Theme) str
 	if snap.HookStatusMessage != "" {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.HookStatusMessage), priority: 1})
 	} else if snap.ModelName != "" {
-		modelLabel := snap.ModelName
+		// Model name uses a calm neutral gray quieter than body Text; its
+		// thinking-effort qualifier steps down to Dim (or Focus when
+		// temporarily escalated by a prompt keyword).
+		modelText := th.Fg(statusModelColor(th), snap.ModelName)
 		if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
-			modelLabel += " (" + snap.Thinking + ")"
+			effortClr := th.Dim
+			if snap.ThinkingBoosted {
+				effortClr = th.Focus
+			}
+			modelText += th.Fg(effortClr, " ("+snap.Thinking+")")
 		}
-		// Primary metric (model) uses crisp Text; secondary telemetry recedes to Dim.
-		segs = append(segs, statusSegment{text: th.Fg(th.Text, modelLabel), priority: 1})
+		segs = append(segs, statusSegment{text: modelText, priority: 1})
 	}
 
 	if snap.Toast != "" {
