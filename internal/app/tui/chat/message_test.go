@@ -306,3 +306,42 @@ func TestCodeBlockStreamingUnclosedAndNarrowWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantMessageMarkdownLinkInlineAndTableFormatting(t *testing.T) {
+	const prURL = "https://example.com/pull/149"
+	body := strings.Join([]string{
+		"PR 已提交：[**#149 — ETIVAI-22826: Upgrade httpx to 0.29.0**](" + prURL + ")",
+		"",
+		"- [x] 完成 `snake_case_var` 与 __重点__ 及 \\*字面星号\\*",
+		"",
+		"| Field | Expr | Count |",
+		"| :--- | :---: | ---: |",
+		"| Union | `a | b` | 7 |",
+	}, "\n")
+
+	th := LightTheme().WithProfile(theme.ProfileTrueColor)
+	ctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 96, Height: 30}}
+	am := NewAssistantMessage(ThinkingHidden)
+	am.SetText(body)
+	am.Finish(false)
+
+	lines := am.Render(ctx, 96)
+	raw := strings.Join(lines, "\n")
+	plain := ansi.Strip(raw)
+
+	if strings.Contains(plain, "**") {
+		t.Fatalf("raw bold markers leaked inside link:\n%s", plain)
+	}
+	wantLink := ansi.Hyperlink(th.Style().Fg(th.Accent).Bold().Underline().Render("#149 — ETIVAI-22826: Upgrade httpx to 0.29.0"), prURL)
+	if !strings.Contains(raw, wantLink) {
+		t.Fatalf("expected bold underlined OSC 8 hyperlink in output:\n%q", raw)
+	}
+	for _, want := range []string{
+		"☑ 完成 snake_case_var 与 重点 及 *字面星号*",
+		"│ Union │ a | b │     7 │",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("missing expected rendered text %q:\n%s", want, plain)
+		}
+	}
+}
