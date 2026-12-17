@@ -250,13 +250,13 @@ func (h *Host) flowMainLease() *flowMainLease {
 }
 
 func (h *Host) flowMainCapturing() bool {
-	l := h.flowMainLease()
-	if l == nil {
+	if h.flowMain == nil {
 		return false
 	}
-	l.bridge.mu.Lock()
-	defer l.bridge.mu.Unlock()
-	return l.capture
+	b := h.flowMain
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.owner == h.session && b.lease != nil && b.lease.capture
 }
 
 func replyFlowMain(msg flowMainMsg, r flowMainReply) {
@@ -289,15 +289,8 @@ func (h *Host) onFlowMain(msg flowMainMsg) {
 		close(l.done)
 		l.bridge.lease = nil
 		l.bridge.mu.Unlock()
-		if msg.err == nil && !h.streaming && len(h.pendingQueue) > 0 {
-			next := h.pendingQueue[0]
-			h.pendingQueue = h.pendingQueue[1:]
-			if len(h.queuedImages) > 0 {
-				h.restoreQueuedImages(h.queuedImages[0])
-				h.queuedImages = h.queuedImages[1:]
-			}
-			h.syncQueuePreview()
-			h.submitQueued(next)
+		if msg.err == nil {
+			h.drainPendingQueue()
 		}
 	case flowMainCancel:
 		if r := h.flowMainRequest; r != nil && r.msg.lease == msg.lease && r.msg.reply == msg.reply {
@@ -307,7 +300,7 @@ func (h *Host) onFlowMain(msg flowMainMsg) {
 			}
 		}
 	case flowMainReview:
-		revise := len(h.pendingQueue) > 0
+		revise := h.pendingQueue.len() > 0
 		if msg.accepted && !revise {
 			msg.lease.bridge.mu.Lock()
 			msg.lease.capture = false
@@ -341,12 +334,9 @@ func (h *Host) startFlowMainNode() {
 		return
 	}
 	prompt := r.msg.call.Prompt
-	var amendments []string
-	if len(h.pendingQueue) > 0 {
-		amendments = append([]string(nil), h.pendingQueue...)
-		h.pendingQueue = nil
-		h.queuedImages = nil
-		h.syncQueuePreview()
+	amendments := h.pendingQueue.drainTexts()
+	if len(amendments) > 0 {
+		h.refreshQueuePreview()
 		prompt += "\n\nAdditional user instructions:\n" + strings.Join(amendments, "\n\n")
 	}
 	if !h.runUserPromptSubmitHook(prompt) {

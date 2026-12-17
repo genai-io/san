@@ -620,10 +620,10 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 
 	// 6. Streaming queue recall on Up arrow when composer is empty.
 	h.Layout().Composer.SetText("")
-	h.pendingQueue = []string{"follow-up task"}
+	h.pendingQueue.push("follow-up task", nil)
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyUp})
-	if got := h.Layout().Composer.Text(); got != "follow-up task" || len(h.pendingQueue) != 0 {
-		t.Fatalf("expected Up on empty composer to recall queued prompt, got text=%q queue=%v", got, h.pendingQueue)
+	if got := h.Layout().Composer.Text(); got != "follow-up task" || h.pendingQueue.len() != 0 {
+		t.Fatalf("expected Up on empty composer to recall queued prompt, got text=%q queue=%v", got, h.pendingQueue.texts())
 	}
 }
 

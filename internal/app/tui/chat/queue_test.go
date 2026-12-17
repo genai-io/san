@@ -46,7 +46,6 @@ func TestQueuePreviewUsesDistinctPendingStyleAndStacksUpToThreeRows(t *testing.T
 		}
 	}
 
-	// Up to 3 queued prompts render directly as separate rows, with hints on the last row.
 	q.SetItems([]string{"first task", "second task", "third task"})
 	normalCtx := tui.RenderContext{Theme: LightTheme(), Viewport: term.Size{Width: 90, Height: 26}}
 	stacked := q.Render(normalCtx, 90)
@@ -60,7 +59,6 @@ func TestQueuePreviewUsesDistinctPendingStyleAndStacksUpToThreeRows(t *testing.T
 		t.Fatalf("expected last row to show third task and hint, got %q", ansi.Strip(stacked[2]))
 	}
 
-	// More than 3 items show the first 3 and "+N more queued" on the 3rd row.
 	q.SetItems([]string{"first task", "second task", "third task", "fourth task"})
 	overflow := q.Render(normalCtx, 90)
 	if len(overflow) != 3 {
@@ -70,14 +68,12 @@ func TestQueuePreviewUsesDistinctPendingStyleAndStacksUpToThreeRows(t *testing.T
 		t.Fatalf("expected +1 more queued on 3rd row, got %q", ansi.Strip(overflow[2]))
 	}
 
-	// Short viewport (<= 18 rows) collapses to 1 compact row.
 	shortCtx := tui.RenderContext{Theme: DarkTheme(), Viewport: term.Size{Width: 90, Height: 18}}
 	short := q.Render(shortCtx, 90)
 	if len(short) != 1 || !strings.Contains(ansi.Strip(short[0]), "+3 more queued") {
 		t.Fatalf("expected 1 compact row with +3 more queued on short viewport, got %v", short)
 	}
 
-	// Expanded selection view still omits 'Queued' and background fill.
 	q.SetSelectIdx(0)
 	expanded := q.Render(normalCtx, 80)
 	if len(expanded) != 5 {

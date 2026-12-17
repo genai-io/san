@@ -449,7 +449,7 @@ func (h *Host) continuationPolicy() autopilot.Continuation {
 }
 
 func (h *Host) autopilotInputPending() bool {
-	if len(h.pendingQueue) > 0 {
+	if h.pendingQueue.len() > 0 {
 		return true
 	}
 	if h.layout != nil && h.layout.Composer != nil && strings.TrimSpace(h.layout.Composer.Text()) != "" {

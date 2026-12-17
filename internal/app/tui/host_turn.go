@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -67,7 +68,7 @@ func (h *Host) Submit(raw string) {
 	// While a turn is streaming, compacting, summarizing a branch, or a Flow lease
 	// is capturing, only side commands (/btw, /recap, /group) and /flow stop execute
 	// immediately; all other slash commands and prompts queue until the boundary finishes.
-	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() {
+	if h.queueBusy() {
 		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
@@ -116,26 +117,94 @@ func (h *Host) executeSubmission(text string, background bool) {
 	}
 }
 
-func (h *Host) syncQueuePreview() {
-	h.hasPendingQueue.Store(len(h.pendingQueue) > 0)
+type queuedPrompt struct {
+	text   string
+	images map[int]core.Attachment
+}
+
+type promptQueue struct {
+	items    []queuedPrompt
+	nonEmpty atomic.Bool
+}
+
+func (q *promptQueue) empty() bool { return !q.nonEmpty.Load() }
+
+func (q *promptQueue) len() int { return len(q.items) }
+
+func (q *promptQueue) peek() (string, bool) {
+	if len(q.items) == 0 {
+		return "", false
+	}
+	return q.items[0].text, true
+}
+
+func (q *promptQueue) push(text string, images map[int]core.Attachment) {
+	q.items = append(q.items, queuedPrompt{text: text, images: images})
+	q.nonEmpty.Store(true)
+}
+
+func (q *promptQueue) shift() (queuedPrompt, bool) {
+	if len(q.items) == 0 {
+		return queuedPrompt{}, false
+	}
+	item := q.items[0]
+	q.items = q.items[1:]
+	q.nonEmpty.Store(len(q.items) > 0)
+	return item, true
+}
+
+func (q *promptQueue) pop() (queuedPrompt, bool) {
+	if len(q.items) == 0 {
+		return queuedPrompt{}, false
+	}
+	idx := len(q.items) - 1
+	item := q.items[idx]
+	q.items = q.items[:idx]
+	q.nonEmpty.Store(len(q.items) > 0)
+	return item, true
+}
+
+func (q *promptQueue) drainTexts() []string {
+	if len(q.items) == 0 {
+		return nil
+	}
+	out := q.texts()
+	q.clear()
+	return out
+}
+
+func (q *promptQueue) clear() int {
+	n := len(q.items)
+	q.items = nil
+	q.nonEmpty.Store(false)
+	return n
+}
+
+func (q *promptQueue) texts() []string {
+	if len(q.items) == 0 {
+		return nil
+	}
+	out := make([]string, len(q.items))
+	for i, it := range q.items {
+		out[i] = it.text
+	}
+	return out
+}
+
+func (h *Host) refreshQueuePreview() {
 	if h.layout != nil && h.layout.Queue != nil {
-		h.layout.Queue.SetItems(h.pendingQueue)
+		h.layout.Queue.SetItems(h.pendingQueue.texts())
 	}
 }
 
 func (h *Host) enqueuePrompt(text string) {
-	captured := h.capturePendingImages(text)
-	h.pendingQueue = append(h.pendingQueue, text)
-	for len(h.queuedImages) < len(h.pendingQueue)-1 {
-		h.queuedImages = append(h.queuedImages, nil)
-	}
-	h.queuedImages = append(h.queuedImages, captured)
-	h.syncQueuePreview()
+	h.pendingQueue.push(text, h.capturePendingImages(text))
+	h.refreshQueuePreview()
 	h.engine.RequestRender()
 }
 
 func (h *Host) drainMidTurnQueue(ctx context.Context) {
-	if !h.hasPendingQueue.Load() || h.engine == nil || ctx.Err() != nil {
+	if h.pendingQueue.empty() || h.engine == nil || ctx.Err() != nil {
 		return
 	}
 	done := make(chan struct{})
@@ -154,30 +223,42 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 	}
 }
 
+func (h *Host) queueBusy() bool {
+	return h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()
+}
+
+func (h *Host) canSteerMidTurn() bool {
+	return h.streaming && !h.compacting && !h.branchSummarizing && !h.flowMainCapturing()
+}
+
 func (h *Host) injectMidTurnQueuedPrompt() bool {
-	if !h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() || len(h.pendingQueue) == 0 {
+	if !h.canSteerMidTurn() {
+		return false
+	}
+	raw, ok := h.pendingQueue.peek()
+	if !ok {
 		return false
 	}
 	if h.runtime == nil || !h.runtime.Active() || h.provider == nil || h.currentModel == nil {
 		return false
 	}
-	text := strings.TrimSpace(h.pendingQueue[0])
+	text := strings.TrimSpace(raw)
 	if text == "" || isExitRequest(text) || (strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "") {
 		return false
 	}
-	h.pendingQueue = h.pendingQueue[1:]
-	if len(h.queuedImages) > 0 {
-		h.restoreQueuedImages(h.queuedImages[0])
-		h.queuedImages = h.queuedImages[1:]
-	}
-	h.syncQueuePreview()
+	item, _ := h.pendingQueue.shift()
+	h.restoreQueuedImages(item.images)
+	h.refreshQueuePreview()
 
 	content, display, attachments, ok := h.resolveUserImages(text)
 	if !ok {
-		return false
+		for id := range item.images {
+			delete(h.pendingImages, id)
+		}
+		return true
 	}
 	if !h.runUserPromptSubmitHook(content) {
-		return false
+		return true
 	}
 	h.detectThinkingKeywords(content)
 	h.cancelAutopilot()
@@ -498,7 +579,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		return hostBashPromptResponder{host: h, recording: rec, sessionID: params.SessionID}
 	}
 	params.AskUser = h.askUserQuestion
-	params.OnStepBoundary = h.drainMidTurnQueue
+	params.OnStep = h.drainMidTurnQueue
 	params.ToolActivity = func(toolCallID, msg string) {
 		if h.engine == nil || toolCallID == "" {
 			return
@@ -902,7 +983,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	if stopErr == nil && h.drainIdleQueues() {
 		return
 	}
-	if errors.Is(stopErr, context.Canceled) && h.drainPendingQueue() {
+	if result.StopReason == core.StopCanceled && h.drainPendingQueue() {
 		return
 	}
 	if stopErr == nil && result.StopReason != "" {
@@ -916,22 +997,21 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 }
 
 func (h *Host) drainPendingQueue() bool {
-	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() || len(h.pendingQueue) == 0 {
+	if h.queueBusy() {
 		return false
 	}
-	next := h.pendingQueue[0]
-	h.pendingQueue = h.pendingQueue[1:]
-	if len(h.queuedImages) > 0 {
-		h.restoreQueuedImages(h.queuedImages[0])
-		h.queuedImages = h.queuedImages[1:]
+	item, ok := h.pendingQueue.shift()
+	if !ok {
+		return false
 	}
-	h.syncQueuePreview()
-	h.submitQueued(next)
+	h.restoreQueuedImages(item.images)
+	h.refreshQueuePreview()
+	h.submitQueued(item.text)
 	return true
 }
 
 func (h *Host) drainIdleQueues() bool {
-	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() {
+	if h.queueBusy() {
 		return false
 	}
 	if h.drainPendingQueue() {

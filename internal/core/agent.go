@@ -193,10 +193,7 @@ type Config struct {
 	OutboxBuf               int           // outbox channel buffer size, default 64; -1 = no outbox (subagent path)
 	// OnEvent observes lifecycle events synchronously, even when OutboxBuf is -1.
 	OnEvent func(Event)
-	// OnStepBoundary runs synchronously after a tool-result batch lands and
-	// before the next step settles queued messages, so hosts can inject
-	// mid-turn user input into the upcoming inference.
-	OnStepBoundary func(context.Context)
+	OnStep  func(context.Context)
 }
 
 // Deliberately small: ride out a brief blip — overload, a rate limit, a
@@ -254,18 +251,35 @@ func NewAgent(cfg Config) Agent {
 	}
 
 	a := &agent{
-		id:             cfg.ID,
-		system:         cfg.System,
-		tools:          cfg.Tools,
-		inference:      cfg.Inference,
-		compaction:     cfg.Compaction,
-		gate:           cfg.Gate,
-		resultFilter:   cfg.ResultFilter,
-		inbox:          make(chan Inbound, cfg.InboxBuf),
-		wake:           make(chan struct{}, 1),
-		outbox:         outbox,
-		onEvent:        cfg.OnEvent,
-		onStepBoundary: cfg.OnStepBoundary,
+		id:           cfg.ID,
+		system:       cfg.System,
+		tools:        cfg.Tools,
+		inference:    cfg.Inference,
+		compaction:   cfg.Compaction,
+		gate:         cfg.Gate,
+		resultFilter: cfg.ResultFilter,
+		inbox:        make(chan Inbound, cfg.InboxBuf),
+		wake:         make(chan struct{}, 1),
+		outbox:       outbox,
+		onEvent:      cfg.OnEvent,
+		onStep:       cfg.OnStep,
+	}
+	a.maxSteps.Store(int64(cfg.MaxSteps))
+
+	outputAdmission := cfg.OutputAdmission
+	if cfg.OnStep != nil {
+		base := outputAdmission
+		outputAdmission = func(ctx context.Context, c sdkagent.OutputAdmission) error {
+			if base != nil {
+				if err := base(ctx, c); err != nil {
+					return err
+				}
+			}
+			if c.Response == nil && c.Terminate {
+				a.stopAfterTools = true
+			}
+			return nil
+		}
 	}
 
 	// The SDK agent needs a client and San has none yet: which one answers a
@@ -287,7 +301,7 @@ func NewAgent(cfg Config) Agent {
 		sdkagent.WithHooks(a.hooks()),
 		sdkagent.WithInferenceAdmission(cfg.InferenceAdmission),
 		sdkagent.WithToolAdmission(cfg.ToolAdmission),
-		sdkagent.WithOutputAdmission(cfg.OutputAdmission),
+		sdkagent.WithOutputAdmission(outputAdmission),
 	)
 	if err != nil {
 		panic("core.NewAgent: " + err.Error())

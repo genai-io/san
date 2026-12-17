@@ -401,15 +401,21 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected retry attempt 2 text on screen, got:\n%s", screen)
 	}
 
-	// 6. StopCanceled TurnEnded drains user's pendingQueue without draining cronQueue.
-	h.pendingQueue = []string{"/theme"}
+	h.pendingQueue.push("/theme", nil)
 	h.cronQueue = []string{"background cron job"}
-	h.layout.Queue.SetItems(h.pendingQueue)
+	h.refreshQueuePreview()
 	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
-	if len(h.pendingQueue) != 0 {
-		t.Fatalf("expected StopCanceled turn to drain pendingQueue, got %v", h.pendingQueue)
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("expected StopCanceled turn to drain pendingQueue, got %v", h.pendingQueue.texts())
 	}
 	if len(h.cronQueue) != 1 || h.cronQueue[0] != "background cron job" {
 		t.Fatalf("expected StopCanceled turn to leave cronQueue untouched, got %v", h.cronQueue)
+	}
+
+	h.pendingQueue.push("/theme", nil)
+	h.refreshQueuePreview()
+	h.applyOutboxEvent(core.AgentStopped{Err: context.Canceled})
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "/theme" {
+		t.Fatalf("expected AgentStopped(Canceled) to leave pendingQueue intact, got %v", got)
 	}
 }

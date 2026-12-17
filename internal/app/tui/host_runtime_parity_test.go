@@ -361,16 +361,18 @@ func TestRemainingParityPolish(t *testing.T) {
 	}
 
 	// 2. QueuePreview compact overflow on short viewport & Ctrl+U clear.
-	h.pendingQueue = []string{"first follow-up", "second follow-up", "third follow-up"}
-	h.layout.Queue.SetItems(h.pendingQueue)
+	h.pendingQueue.push("first follow-up", nil)
+	h.pendingQueue.push("second follow-up", nil)
+	h.pendingQueue.push("third follow-up", nil)
+	h.refreshQueuePreview()
 	shortCtx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 100, Height: 18}}
 	qPlain := ansi.Strip(strings.Join(h.layout.Queue.Render(shortCtx, 100), "\n"))
 	if !strings.Contains(qPlain, "+2 more queued") {
 		t.Fatalf("expected compact +2 more queued overflow on short viewport, got:\n%s", qPlain)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	if len(h.pendingQueue) != 0 {
-		t.Fatalf("expected Ctrl+U to clear pendingQueue, got %v", h.pendingQueue)
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("expected Ctrl+U to clear pendingQueue, got %v", h.pendingQueue.texts())
 	}
 
 	// 3. StatusBar semantic context color near compaction threshold + compacted ×N + HookStatusMessage override.

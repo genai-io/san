@@ -27,18 +27,19 @@ import (
 // Two things an exchange asks for live elsewhere: what the model may call is
 // toolset.go, and shortening the conversation is compact.go.
 type agent struct {
-	id              string
-	system          System
-	tools           *Tools
-	inference       InferenceConfig
-	compaction      CompactionConfig
-	gate            Gate
-	resultFilter    ResultFilter
-	inbox           chan Inbound
-	outbox          chan Event
-	onEvent         func(Event)
-	onStepBoundary  func(context.Context)
-	batchTerminated bool
+	id             string
+	system         System
+	tools          *Tools
+	inference      InferenceConfig
+	compaction     CompactionConfig
+	gate           Gate
+	resultFilter   ResultFilter
+	inbox          chan Inbound
+	outbox         chan Event
+	onEvent        func(Event)
+	onStep         func(context.Context)
+	maxSteps       atomic.Int64
+	stopAfterTools bool
 
 	// inner holds the conversation and runs one exchange at a time.
 	inner *sdkagent.Agent
@@ -381,6 +382,7 @@ func (a *agent) ThinkAct(ctx context.Context) (*Result, error) {
 	a.inner.SetSystem(a.system.Prompt())
 	a.inner.SetTools(a.offered()...)
 
+	a.stopAfterTools = false
 	out := &Result{}
 	var turnErr error
 
@@ -404,8 +406,6 @@ func (a *agent) ThinkAct(ctx context.Context) (*Result, error) {
 // the outcome.
 func (a *agent) fold(ctx context.Context, event sdkagent.Event, out *Result) {
 	switch e := event.(type) {
-	case sdkagent.InferenceStart:
-		a.batchTerminated = false
 	case sdkagent.InferenceUpdate:
 		a.emitContextNotice(ctx)
 	case sdkagent.InferenceEnd:
@@ -421,11 +421,6 @@ func (a *agent) fold(ctx context.Context, event sdkagent.Event, out *Result) {
 	case sdkagent.ToolStart:
 		out.ToolUses++
 
-	case sdkagent.ToolEnd:
-		if e.Result.Terminate {
-			a.batchTerminated = true
-		}
-
 	case sdkagent.TurnEnd:
 		out.Content = e.Message.Text()
 		out.StopReason = e.StopReason
@@ -434,9 +429,18 @@ func (a *agent) fold(ctx context.Context, event sdkagent.Event, out *Result) {
 		}
 	}
 	a.emit(ctx, event)
-	if added, ok := event.(sdkagent.MessageAdded); ok && len(added.Message.ToolResults()) > 0 && !a.batchTerminated && a.onStepBoundary != nil && ctx.Err() == nil {
-		a.onStepBoundary(ctx)
+	if added, ok := event.(sdkagent.MessageAdded); ok && len(added.Message.ToolResults()) > 0 {
+		stop := a.stopAfterTools
+		a.stopAfterTools = false
+		if !stop && a.onStep != nil && ctx.Err() == nil && a.hasNextStep(out.Steps) {
+			a.onStep(ctx)
+		}
 	}
+}
+
+func (a *agent) hasNextStep(completed int) bool {
+	limit := int(a.maxSteps.Load())
+	return limit <= 0 || completed < limit
 }
 
 func (a *agent) emitContextNotice(ctx context.Context) {
@@ -461,21 +465,10 @@ func (a *agent) emitContextNotice(ctx context.Context) {
 // install a hook that always passes, which is a call per tool to learn there
 // was nothing to ask.
 func (a *agent) hooks() sdkagent.Hook {
-	gate := a.gate
-	if gate != nil && a.onStepBoundary != nil {
-		base := gate
-		gate = func(ctx context.Context, c sdkagent.PreToolContext) (sdkagent.Decision, error) {
-			d, err := base(ctx, c)
-			if err == nil && d.Terminate {
-				a.batchTerminated = true
-			}
-			return d, err
-		}
-	}
 	return sdkagent.Hook{
 		PreInfer:     a.preInfer,
 		PostInfer:    a.postInfer,
-		PreTool:      gate,
+		PreTool:      a.gate,
 		PostTool:     a.resultFilter,
 		PreStep:      a.preStep,
 		OnInferError: a.onInferError,
@@ -519,4 +512,7 @@ func (a *agent) postInfer(_ context.Context, resp *ai.Response) error {
 
 func (a *agent) Pending() int { return a.inner.Pending() }
 
-func (a *agent) SetMaxSteps(n int) { sdkagent.WithMaxSteps(n)(a.inner) }
+func (a *agent) SetMaxSteps(n int) {
+	a.maxSteps.Store(int64(n))
+	sdkagent.WithMaxSteps(n)(a.inner)
+}

@@ -125,7 +125,7 @@
 
 ### 步骤边界与回合边界排空
 
-在流式回合的步骤之间（`core.Config.OnStepBoundary` → `Host.drainMidTurnQueue`），
+在流式回合的步骤之间（`core.Config.OnStep` → `Host.drainMidTurnQueue`），
 队头的普通用户输入会在当前工具批次结束后、下一次推理前直接注入对话（mid-turn steering）。
 
 一轮对话结束（`core.TurnEnded` → `host_turn.go` 的 `finishStreaming`）或压缩/分支摘要

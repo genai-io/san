@@ -74,10 +74,8 @@ type Host struct {
 	expanded          bool
 	showBar           bool
 	showGitBar        bool
-	modeHint          bool                      // shows "(shift+tab to cycle)" briefly on startup
-	pendingQueue      []string                  // follow-up prompts submitted while streaming
-	queuedImages      []map[int]core.Attachment // pasted images captured per pendingQueue entry
-	hasPendingQueue   atomic.Bool               // lock-free check for mid-turn step-boundary drain
+	modeHint          bool // shows "(shift+tab to cycle)" briefly on startup
+	pendingQueue      promptQueue
 
 	// Feature handles
 	settings     *setting.Settings
@@ -694,10 +692,8 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+u":
-		if len(h.pendingQueue) > 0 {
-			h.pendingQueue = nil
-			h.queuedImages = nil
-			h.syncQueuePreview()
+		if h.pendingQueue.clear() > 0 {
+			h.refreshQueuePreview()
 			h.redraw()
 			return true
 		}
@@ -947,19 +943,14 @@ func (h *Host) showStatus(message string) {
 }
 
 func (h *Host) popQueuedPrompt() (string, bool) {
-	if len(h.pendingQueue) == 0 {
+	item, ok := h.pendingQueue.pop()
+	if !ok {
 		return "", false
 	}
-	idx := len(h.pendingQueue) - 1
-	last := h.pendingQueue[idx]
-	h.pendingQueue = h.pendingQueue[:idx]
-	if idx < len(h.queuedImages) {
-		h.restoreQueuedImages(h.queuedImages[idx])
-		h.queuedImages = h.queuedImages[:idx]
-	}
-	h.syncQueuePreview()
+	h.restoreQueuedImages(item.images)
+	h.refreshQueuePreview()
 	h.redraw()
-	return last, true
+	return item.text, true
 }
 
 func (h *Host) scrollToBottom() {

@@ -137,7 +137,7 @@ Three producers can fire while no user is typing:
 
 ### Drain at step & turn boundaries
 
-Between steps of a streaming turn (`core.Config.OnStepBoundary` → `Host.drainMidTurnQueue`),
+Between steps of a streaming turn (`core.Config.OnStep` → `Host.drainMidTurnQueue`),
 leading non-slash prompts in `h.pendingQueue` are injected directly into the
 upcoming inference so user steering takes effect immediately after the current
 tool batch finishes.

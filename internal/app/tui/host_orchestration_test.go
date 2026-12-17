@@ -121,8 +121,8 @@ func TestSubmitDuringCompactionQueuesPromptInsteadOfDispatching(t *testing.T) {
 
 	h.compacting = true
 	h.Submit("follow up after compact")
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "follow up after compact" {
-		t.Fatalf("pendingQueue = %v, want prompt queued during compaction", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "follow up after compact" {
+		t.Fatalf("pendingQueue = %v, want prompt queued during compaction", got)
 	}
 }
 
@@ -319,8 +319,8 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 	h.branchSummarizeCancel = func() { canceled = true }
 
 	h.Submit("queued during branch summary")
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "queued during branch summary" {
-		t.Fatalf("pendingQueue = %v, want prompt queued during branch summary", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "queued during branch summary" {
+		t.Fatalf("pendingQueue = %v, want prompt queued during branch summary", got)
 	}
 	if h.drainIdleQueues() {
 		t.Fatal("drainIdleQueues must not drain while branch summary is in flight")
@@ -330,8 +330,8 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 	if !canceled || h.branchSummarizing {
 		t.Fatalf("Interrupt must cancel in-flight branch summary (canceled=%v summarizing=%v)", canceled, h.branchSummarizing)
 	}
-	if len(h.pendingQueue) != 0 {
-		t.Fatalf("Interrupt must drain queued prompt after canceling branch summary, got %v", h.pendingQueue)
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("Interrupt must drain queued prompt after canceling branch summary, got %v", h.pendingQueue.texts())
 	}
 }
 
@@ -340,16 +340,16 @@ func TestInterruptDrainsQueuedPromptWithoutPendingTurnReceipt(t *testing.T) {
 
 	h.streaming = true
 	h.Submit("/theme")
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "/theme" {
-		t.Fatalf("pendingQueue = %v, want [/theme]", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "/theme" {
+		t.Fatalf("pendingQueue = %v, want [/theme]", got)
 	}
 
 	h.Interrupt()
 	if h.streaming {
 		t.Fatal("expected Interrupt to clear streaming")
 	}
-	if len(h.pendingQueue) != 0 {
-		t.Fatalf("expected Interrupt to drain pendingQueue when runtime has no in-flight receipt, got %v", h.pendingQueue)
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("expected Interrupt to drain pendingQueue when runtime has no in-flight receipt, got %v", h.pendingQueue.texts())
 	}
 	if h.layout.Queue.Visible() {
 		t.Fatal("expected QueuePreview to hide after draining pendingQueue")
@@ -424,7 +424,8 @@ func TestInterruptMidTurnDispatchesQueuedPromptEndToEnd(t *testing.T) {
 	queued := make(chan bool, 1)
 	h.engine.Update(func() {
 		h.Submit("second queued prompt")
-		queued <- len(h.pendingQueue) == 1 && h.pendingQueue[0] == "second queued prompt"
+		got := h.pendingQueue.texts()
+		queued <- len(got) == 1 && got[0] == "second queued prompt"
 	})
 	if !<-queued {
 		t.Fatal("expected second prompt to be queued while turn 1 is running")
@@ -453,7 +454,7 @@ func TestInterruptMidTurnDispatchesQueuedPromptEndToEnd(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.engine.Update(func() {
-			idle <- !h.streaming && len(h.pendingQueue) == 0 && !h.layout.Queue.Visible()
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
 		})
 		if <-idle {
 			return
@@ -566,9 +567,10 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 		h.Submit("/theme")
 		h.engine.RenderNow()
 		screen := strings.Join(ht.ScreenLines(), "\n")
-		queued <- len(h.pendingQueue) == 2 &&
-			h.pendingQueue[0] == "steer mid-turn now" &&
-			h.pendingQueue[1] == "/theme" &&
+		got := h.pendingQueue.texts()
+		queued <- len(got) == 2 &&
+			got[0] == "steer mid-turn now" &&
+			got[1] == "/theme" &&
 			h.layout.Queue.Visible() &&
 			strings.Contains(screen, "❭ steer mid-turn now") &&
 			strings.Contains(screen, "❭ /theme") &&
@@ -603,18 +605,16 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 		t.Fatalf("expected mid-turn prompt after tool result in step 2 (toolIdx=%d steerIdx=%d), msgs=%+v", toolIdx, steerIdx, msgs)
 	}
 
-	// Verify WHILE step 2 is still in flight that the injected prompt has already
-	// vanished from pendingQueue / QueuePreview and moved into the transcript,
-	// leaving only the trailing /theme slash command in the queue.
 	midCheck := make(chan string, 1)
 	h.engine.Update(func() {
 		h.engine.RenderNow()
 		screen := strings.Join(ht.ScreenLines(), "\n")
+		got := h.pendingQueue.texts()
 		switch {
 		case !h.streaming:
 			midCheck <- "expected streaming=true during step 2"
-		case len(h.pendingQueue) != 1 || h.pendingQueue[0] != "/theme":
-			midCheck <- "pendingQueue=" + strings.Join(h.pendingQueue, ",") + " want [/theme]"
+		case len(got) != 1 || got[0] != "/theme":
+			midCheck <- "pendingQueue=" + strings.Join(got, ",") + " want [/theme]"
 		case !h.layout.Queue.Visible():
 			midCheck <- "expected QueuePreview still visible for trailing /theme"
 		case !strings.Contains(screen, "❭ /theme"):
@@ -642,7 +642,7 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		h.engine.Update(func() {
-			idle <- !h.streaming && len(h.pendingQueue) == 0 && !h.layout.Queue.Visible()
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
 		})
 		if <-idle {
 			if err := h.session.Err(); err != nil {

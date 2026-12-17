@@ -9,14 +9,6 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// QueuePreview renders pending user prompts queued while a turn is streaming.
-//
-// In its calm default state (selectIdx < 0), it renders as a single compact
-// prompt row anchored above Tasks/Wait (so Tasks never jumps vertically when
-// prompts are queued or drained). Its position above the composer conveys
-// queued status without a separate label or background fill. When the user
-// presses ↑ to navigate the queue (selectIdx >= 0), it expands cleanly to show
-// selectable queued prompts.
 type QueuePreview struct {
 	tui.Node
 	items     []string

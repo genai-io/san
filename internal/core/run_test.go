@@ -770,3 +770,120 @@ func TestAFailedShorteningStillClosesTheSpan(t *testing.T) {
 		t.Error("the span opened and was never closed")
 	}
 }
+
+func TestOnStepRespectsMaxStepsAndTerminationVotes(t *testing.T) {
+	noop := sdkagent.ToolFunc("noop", "does nothing", func(context.Context, struct{}) (sdkagent.Result, error) {
+		return sdkagent.TextResult("ok"), nil
+	})
+
+	t.Run("skips at maxSteps", func(t *testing.T) {
+		calls := 0
+		ag := NewAgent(Config{
+			ID: "test",
+			Inference: InferenceConfig{
+				ResolveClient: testClient(aitest.New(
+					aitest.Asks(ai.ToolCall{ID: "c1", Name: "noop", Input: `{}`}),
+					aitest.Says("unreachable"),
+				)),
+			},
+			System:   NewSystem(),
+			Tools:    NewTools(noop),
+			MaxSteps: 1,
+			OnStep: func(context.Context) {
+				calls++
+			},
+		})
+		go func() {
+			for range ag.Outbox() {
+			}
+		}()
+		ag.Append(UserMessage("go", nil))
+		res, err := ag.ThinkAct(context.Background())
+		if err != nil {
+			t.Fatalf("ThinkAct: %v", err)
+		}
+		if res.StopReason != StopMaxSteps {
+			t.Fatalf("StopReason = %q, want %q", res.StopReason, StopMaxSteps)
+		}
+		if calls != 0 {
+			t.Fatalf("OnStep called %d times at maxSteps, want 0", calls)
+		}
+	})
+
+	t.Run("skips on ResultFilter termination", func(t *testing.T) {
+		calls := 0
+		ag := NewAgent(Config{
+			ID: "test",
+			Inference: InferenceConfig{
+				ResolveClient: testClient(aitest.New(
+					aitest.Asks(ai.ToolCall{ID: "c1", Name: "noop", Input: `{}`}),
+					aitest.Says("unreachable"),
+				)),
+			},
+			System: NewSystem(),
+			Tools:  NewTools(noop),
+			ResultFilter: func(_ context.Context, c sdkagent.PostToolContext) (*sdkagent.Result, error) {
+				r := c.Result
+				r.Terminate = true
+				return &r, nil
+			},
+			OnStep: func(context.Context) {
+				calls++
+			},
+		})
+		go func() {
+			for range ag.Outbox() {
+			}
+		}()
+		ag.Append(UserMessage("go", nil))
+		res, err := ag.ThinkAct(context.Background())
+		if err != nil {
+			t.Fatalf("ThinkAct: %v", err)
+		}
+		if res.StopReason != StopHook {
+			t.Fatalf("StopReason = %q, want %q", res.StopReason, StopHook)
+		}
+		if calls != 0 {
+			t.Fatalf("OnStep called %d times on terminated batch, want 0", calls)
+		}
+	})
+
+	t.Run("runs on partial batch termination", func(t *testing.T) {
+		termTool := sdkagent.ToolFunc("stop_one", "votes terminate", func(context.Context, struct{}) (sdkagent.Result, error) {
+			return sdkagent.Result{Content: ai.TextContent("stop"), Terminate: true}, nil
+		})
+		calls := 0
+		ag := NewAgent(Config{
+			ID: "test",
+			Inference: InferenceConfig{
+				ResolveClient: testClient(aitest.New(
+					aitest.Asks(
+						ai.ToolCall{ID: "c1", Name: "stop_one", Input: `{}`},
+						ai.ToolCall{ID: "c2", Name: "noop", Input: `{}`},
+					),
+					aitest.Says("continued"),
+				)),
+			},
+			System: NewSystem(),
+			Tools:  NewTools(noop, termTool),
+			OnStep: func(context.Context) {
+				calls++
+			},
+		})
+		go func() {
+			for range ag.Outbox() {
+			}
+		}()
+		ag.Append(UserMessage("go", nil))
+		res, err := ag.ThinkAct(context.Background())
+		if err != nil {
+			t.Fatalf("ThinkAct: %v", err)
+		}
+		if res.StopReason != StopEndTurn {
+			t.Fatalf("StopReason = %q, want %q", res.StopReason, StopEndTurn)
+		}
+		if calls != 1 {
+			t.Fatalf("OnStep called %d times on partial-terminate batch, want 1", calls)
+		}
+	})
+}
