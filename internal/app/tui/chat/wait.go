@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -14,7 +12,7 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-// WaitIndicator renders San's iconic calm breathing star (widgets.LiveStar)
+// WaitIndicator renders San's iconic calm breathing star (LiveStar)
 // with the foreground status label ("On it", "Thinking", "Compacting…")
 // and live elapsed time right above the composer's top separator, sharing the
 // row with optional right-aligned collapsed task history hints (e.g. "1 failed · /tasks").
@@ -32,6 +30,9 @@ type WaitIndicator struct {
 	updateNotice      string
 	onChange          func()
 	visibilityContext func(term.Size) (trackerVisible, queueVisible bool)
+	hasVisSnapshot    bool
+	lastTrackerVis    bool
+	lastQueueVis      bool
 }
 
 func NewWaitIndicator() *WaitIndicator { return &WaitIndicator{} }
@@ -69,7 +70,6 @@ func (w *WaitIndicator) InlineStatus(th *theme.Theme, maxWidth int) string {
 	if !w.active || w.label == "" || maxWidth <= 0 {
 		return ""
 	}
-	syncWidgetsTheme(th)
 	now := w.currentTime()
 	var elapsed time.Duration
 	if !w.startedAt.IsZero() {
@@ -84,7 +84,7 @@ func (w *WaitIndicator) InlineStatus(th *theme.Theme, maxWidth int) string {
 	if formatted != "" {
 		label += " · " + formatted
 	}
-	return ansi.Truncate(widgets.LiveStar(w.frame)+" "+th.Fg(th.Muted, label), maxWidth, "…")
+	return ansi.Truncate(LiveStar(th, w.frame)+" "+th.Fg(th.Muted, label), maxWidth, "…")
 }
 
 // SetHistoryHint sets the right-aligned collapsed task history summary shown
@@ -111,6 +111,8 @@ func (w *WaitIndicator) SetUpdateNotice(notice string) {
 // left wait status is currently suppressed while still rendering right-aligned hints.
 func (w *WaitIndicator) SetVisibilityContext(fn func(term.Size) (trackerVisible, queueVisible bool)) {
 	w.visibilityContext = fn
+	w.hasVisSnapshot = false
+	w.Changed()
 }
 
 // Visible reports whether the footer status row should be shown above the
@@ -244,11 +246,17 @@ func (w *WaitIndicator) TickClock() bool {
 }
 
 func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
+	trackerVis, queueVis := false, false
+	if w.visibilityContext != nil {
+		trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
+	}
+	if !w.hasVisSnapshot || trackerVis != w.lastTrackerVis || queueVis != w.lastQueueVis {
+		w.hasVisSnapshot = true
+		w.lastTrackerVis = trackerVis
+		w.lastQueueVis = queueVis
+		w.Changed()
+	}
 	return w.Cache(ctx, width, func(cols int) []string {
-		trackerVis, queueVis := false, false
-		if w.visibilityContext != nil {
-			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
-		}
 		// When Tracker is visible it renders Wait's explicit label inline on its
 		// header row, so WaitIndicator only renders update notices when standalone.
 		showWait := !trackerVis && w.waitVisible(false, queueVis)
@@ -258,7 +266,6 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			return []string{}
 		}
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
 
 		avail := max(1, cols-1)
 		left := ""
@@ -286,7 +293,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			if formatted != "" {
 				label += " · " + formatted
 			}
-			row := widgets.LiveStar(w.frame) + " " + th.Fg(th.Muted, label)
+			row := LiveStar(th, w.frame) + " " + th.Fg(th.Muted, label)
 			left = ansi.Truncate(row, avail, "…")
 		}
 		if !showHistory && !showUpdate {
@@ -318,7 +325,7 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 		if showHistory && hintBudget > 0 {
-			if h := oldchat.RenderTaskHistoryHint(w.historyHint, hintBudget); h != "" {
+			if h := RenderTaskHistoryHint(th, w.historyHint, hintBudget); h != "" {
 				rightParts = append(rightParts, h)
 			}
 		}

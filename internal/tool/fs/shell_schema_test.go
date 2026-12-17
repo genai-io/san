@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/sdk-go/pkg/ai/driver/openai/chat"
 	"github.com/genai-io/sdk-go/pkg/ai/driver/openai/responses"
@@ -20,11 +20,11 @@ import (
 
 func TestShellDirectoryHelp(t *testing.T) {
 	const help = "Directory changes apply to this command only"
-	for _, shell := range []proc.Shell{
-		{Kind: proc.ShellBash, Path: "bash"},
-		{Kind: proc.ShellZsh, Path: "zsh"},
-		{Kind: proc.ShellPowerShell, Path: "pwsh"},
-		{Kind: proc.ShellPowerShell, Path: "powershell"},
+	for _, shell := range []infrashell.Shell{
+		{Kind: infrashell.ShellBash, Path: "bash"},
+		{Kind: infrashell.ShellZsh, Path: "zsh"},
+		{Kind: infrashell.ShellPowerShell, Path: "pwsh"},
+		{Kind: infrashell.ShellPowerShell, Path: "powershell"},
 	} {
 		t.Run(shell.Label(), func(t *testing.T) {
 			tool := &ShellTool{shell: shell}
@@ -54,7 +54,7 @@ func TestShellSchemaSentToProviders(t *testing.T) {
 		{"chat", chat.New, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
 		{"responses", responses.New, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"test\",\"status\":\"completed\",\"output\":[]}}\n\n"},
 	} {
-		for _, shell := range []proc.Shell{{Kind: proc.ShellBash, Path: "bash"}, {Kind: proc.ShellZsh, Path: "zsh"}, {Kind: proc.ShellPowerShell, Path: "pwsh"}} {
+		for _, shell := range []infrashell.Shell{{Kind: infrashell.ShellBash, Path: "bash"}, {Kind: infrashell.ShellZsh, Path: "zsh"}, {Kind: infrashell.ShellPowerShell, Path: "pwsh"}} {
 			t.Run(protocol.name+"/"+string(shell.Kind), func(t *testing.T) {
 				captured := make(chan map[string]any, 1)
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

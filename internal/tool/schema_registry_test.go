@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/tool"
 
 	// Register the built-in tools so schemas resolve from the live registry —
@@ -82,7 +82,7 @@ func TestBuiltinToolsAllRegistered(t *testing.T) {
 	}
 	// One shell tool per shell the platform offers; Bash alone when none is.
 	want := map[string]bool{}
-	for _, shell := range proc.Shells() {
+	for _, shell := range infrashell.Shells() {
 		want[shell.Kind.ToolName()] = true
 	}
 	if len(want) == 0 {

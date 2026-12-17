@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -55,7 +53,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	var hasDetails bool
 	var rawContent string
 	if t.resultData != nil {
-		rawContent = t.resultData.Content
+		rawContent = withoutRecall(t.resultData.Content)
 		details, hasDetails = t.resultData.Details.(toolresult.BashDetails)
 	}
 
@@ -63,7 +61,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	// launch and completion ("● <desc> · Completed") pair cleanly without
 	// splashing bright accent color across the command card.
 	if t.status == ToolDone && details.TaskID != "" {
-		if hex := oldchat.BackgroundIdentityHex(details.TaskID); hex != "" {
+		if hex := BackgroundIdentityHex(th, details.TaskID); hex != "" {
 			dotClr = theme.Hex(hex)
 		}
 	}
@@ -174,7 +172,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	if leftMargin > 0 {
 		var rawDot string
 		if t.status == ToolRunning {
-			rawDot = widgets.LiveDot(t.frame) + " "
+			rawDot = LiveDot(th, t.frame) + " "
 		} else {
 			rawDot = th.Fg(dotClr, "● ")
 		}
@@ -237,10 +235,11 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 			clr = th.Warning
 		}
 		note := "autopilot · " + verdict
-		if r := strings.TrimSpace(t.decision.Reason); r != "" {
+		if r := messagePreview(t.decision.Reason); r != "" {
 			note += " · " + r
 		}
-		rows = append(rows, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(clr, ansi.Truncate(note, max(1, cols-6), "…")))
+		row := "  " + th.Fg(th.Dim, "↳  ") + th.Fg(clr, note)
+		rows = append(rows, ansi.Truncate(row, max(1, cols), "…"))
 	}
 	return rows
 }
@@ -280,7 +279,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 
 	switch t.status {
 	case ToolRunning, ToolAwaitingApproval:
-		if t.progress == nil || t.progress.Tail == "" {
+		if t.progress == nil {
 			return nil, ""
 		}
 		output = t.progress.Tail
@@ -311,9 +310,11 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 			}
 		}
 	}
-	if (output == "" && extraError == "") || (hasDetails && details.LineCount == 0 && !t.expanded) {
-		if t.status == ToolRunning && t.progress != nil && strings.TrimSpace(t.progress.Counter) != "" {
-			return []string{strings.TrimSpace(t.progress.Counter)}, ""
+	if (output == "" && extraError == "") || (t.status == ToolDone && hasDetails && details.LineCount == 0 && !t.expanded) {
+		if t.status == ToolRunning && t.progress != nil {
+			if counter := sanitizeShellLine(strings.TrimSpace(t.progress.Counter)); counter != "" {
+				return []string{counter}, ""
+			}
 		}
 		if t.status == ToolDone && t.expanded && details.TaskID == "" {
 			return []string{"no output"}, ""

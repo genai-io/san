@@ -1,4 +1,4 @@
-package proc
+package launcher
 
 import (
 	"os/exec"

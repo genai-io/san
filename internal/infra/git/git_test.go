@@ -1,4 +1,4 @@
-package proc
+package git
 
 import (
 	"context"

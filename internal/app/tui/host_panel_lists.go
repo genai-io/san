@@ -13,9 +13,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
@@ -291,7 +288,7 @@ func (h *Host) openMemoryPanel() {
 				ID:          target,
 				Name:        e.label,
 				Meta:        meta,
-				Description: widgets.ShortenPathForProject(target, h.cwd) + " · " + e.desc,
+				Description: chat.ShortenPathForProject(target, h.cwd) + " · " + e.desc,
 				DetailBody:  body,
 				Enabled:     exists,
 			})
@@ -525,7 +522,7 @@ func (h *Host) openFlowPanel() {
 		rows = append(rows, overlay.ListRow{
 			ID:          d.Name,
 			Name:        d.Name,
-			Meta:        widgets.ShortenPathForProject(d.Path, h.cwd),
+			Meta:        chat.ShortenPathForProject(d.Path, h.cwd),
 			Description: desc,
 			DetailBody:  body,
 			Enabled:     true,
@@ -961,7 +958,7 @@ func (h *Host) reloadPlugins() {
 	command.Initialize(command.Options{
 		CWD:                h.cwd,
 		PluginCommandPaths: source.CommandPaths,
-		DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+		DynamicProviders:   []func() []command.Info{skillCommandInfos},
 	})
 	_ = subagent.Initialize(subagent.Options{CWD: h.cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: h.cwd, PluginServers: source.MCPServers})
@@ -1260,7 +1257,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
-			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || oldchat.IsAgentEnvelope(msg.Content) {
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || chat.IsAgentEnvelope(msg.Content) {
 				continue
 			}
 			raw := msg.DisplayContent

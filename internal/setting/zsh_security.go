@@ -3,22 +3,22 @@ package setting
 import (
 	"strings"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"mvdan.cc/sh/v3/syntax"
 )
 
 // nativeZshReviewReason fences automatic grants made by the Bash parser.
 // This is not a zsh parser: even Bash-parseable text can have zsh semantics.
 func nativeZshReviewReason(cmd string) string {
-	shell, err := proc.DefaultShell()
+	shell, err := infrashell.DefaultShell()
 	if err != nil {
 		return ""
 	}
 	return zshReviewReason(cmd, shell.Kind)
 }
 
-func zshReviewReason(cmd string, kind proc.ShellKind) string {
-	if kind != proc.ShellZsh {
+func zshReviewReason(cmd string, kind infrashell.ShellKind) string {
+	if kind != infrashell.ShellZsh {
 		return ""
 	}
 	const reason = "native zsh syntax requires review"

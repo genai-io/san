@@ -30,7 +30,7 @@ import (
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 )
 
 // DefaultName is the group joined when none is named.
@@ -67,7 +67,7 @@ func (m Member) Online() bool {
 	if m.PID <= 0 {
 		return false
 	}
-	start, ok := proc.StartTime(m.PID)
+	start, ok := process.StartTime(m.PID)
 	return ok && start == m.ProcStart
 }
 
@@ -217,7 +217,7 @@ func Join(g string, self Member) (Member, error) {
 	}
 	self.SessionID = currentSession()
 	self.PID = os.Getpid()
-	self.ProcStart, _ = proc.StartTime(self.PID)
+	self.ProcStart, _ = process.StartTime(self.PID)
 	self.JoinedAt = time.Now()
 	self.Cwd = homeRelative(self.Cwd)
 	if err := os.MkdirAll(groupDir(g), 0o700); err != nil {
@@ -283,7 +283,7 @@ func Reclaim(g, name string) (Member, error) {
 		return Member{}, ErrOnlineElsewhere
 	}
 	self.PID = os.Getpid()
-	self.ProcStart, _ = proc.StartTime(self.PID)
+	self.ProcStart, _ = process.StartTime(self.PID)
 	if err := atomicfile.WriteJSON(memberFile(g, name), self, 0o600); err != nil {
 		return Member{}, err
 	}

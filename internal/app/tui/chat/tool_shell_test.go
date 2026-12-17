@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/tui-go"
@@ -285,14 +283,6 @@ func TestShellSyntaxHighlighting(t *testing.T) {
 }
 
 func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
-	wasDark := widgets.IsDarkBackground()
-	t.Cleanup(func() {
-		if wasDark {
-			widgets.InitTheme("dark")
-		} else {
-			widgets.InitTheme("light")
-		}
-	})
 	for _, th := range []*theme.Theme{LightTheme(), DarkTheme()} {
 		tc := NewToolCall("bg-1", tool.ToolBash, `{"command":"sleep 10 && echo ok","description":"Sleep 10 then echo ok"}`, 4, 4)
 		tc.SetResult("Started in background", false, toolresult.BashDetails{TaskID: "7dfa9a11"})
@@ -313,7 +303,7 @@ func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
 			t.Fatalf("%s: background shell badge should use calm Dim foreground, got %q", th.Name, row0)
 		}
 		// Launch ● dot must carry the exact background task identity color.
-		wantDot := th.Fg(theme.Hex(oldchat.BackgroundIdentityHex("7dfa9a11")), "● ")
+		wantDot := th.Fg(theme.Hex(BackgroundIdentityHex(th, "7dfa9a11")), "● ")
 		if !strings.HasPrefix(row0, wantDot) {
 			t.Fatalf("%s: background shell ● dot = %q, want identity prefix %q", th.Name, row0, wantDot)
 		}

@@ -13,7 +13,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -70,7 +70,7 @@ func runInteractive(ctx context.Context, command string, cmd *exec.Cmd, responde
 	// New session (no controlling terminal): /dev/tty grabs fail fast instead of
 	// stealing the parent TUI's terminal, and the session leader is a process-group
 	// leader TerminateGroup can reap.
-	proc.DetachSession(cmd)
+	process.DetachSession(cmd)
 
 	if err := cmd.Start(); err != nil {
 		_ = pts.Close()
@@ -163,7 +163,7 @@ loop:
 			// Kill the whole process group, not just bash: a child holding the
 			// pty slave open (sleep, a dev server) must die too, or the reader
 			// never sees EOF and the drain below blocks past the timeout.
-			_ = proc.TerminateGroup(cmd, syscall.SIGKILL)
+			_ = process.TerminateGroup(cmd, syscall.SIGKILL)
 			break loop
 
 		case b, ok := <-chunks:

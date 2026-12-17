@@ -1,6 +1,6 @@
 //go:build unix && !linux && !darwin
 
-package proc
+package process
 
 import "syscall"
 

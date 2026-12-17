@@ -3,11 +3,17 @@ package chat
 import (
 	"strings"
 
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
+
+const recapNoticePrefix = "/recap "
+
+// RecapNotice formats the persisted notice text recording one recap: measured
+// facts followed by the model-written summary.
+func RecapNotice(facts, body string) string {
+	return recapNoticePrefix + facts + "\n\n" + body
+}
 
 // Recap is the return-to-session note. While it is being written only its
 // breathing ※ mark shows; it then settles in place into the italic summary
@@ -52,17 +58,31 @@ func (r *Recap) Tick() bool {
 func (r *Recap) Render(ctx tui.RenderContext, width int) []string {
 	return r.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
 		innerW := max(1, cols-1)
 		if r.pending {
-			line := widgets.LiveRecap(r.frame) + " " + th.Fg(th.Dim, "Recapping…")
+			line := LiveRecap(th, r.frame) + " " + th.Fg(th.Dim, "Recapping…")
 			return []string{ansi.Truncate(line, innerW, ""), ""}
 		}
-		mark := th.Fg(th.Accent, widgets.RecapMark)
-		rendered := strings.TrimRight(oldchat.RenderRecap(mark, r.facts, r.body, innerW), "\n")
-		if rendered == "" {
+		mark := th.Fg(th.Accent, RecapMark)
+		dimStyle := th.Style().Fg(th.Dim)
+		italicDim := th.Style().Fg(th.Dim).Italic()
+
+		var rows []string
+		if r.body != "" {
+			prefix := mark + " "
+			cont := strings.Repeat(" ", ansi.Width(prefix))
+			rows = append(rows, renderGutteredProseLines(prefix, cont, italicDim, r.body, innerW)...)
+		} else {
+			rows = append(rows, mark)
+		}
+		if r.facts != "" {
+			for line := range strings.SplitSeq(r.facts, "\n") {
+				rows = append(rows, renderGutteredLines(continuationGutter, continuationGutter, dimStyle, line, innerW)...)
+			}
+		}
+		if len(rows) == 0 {
 			return []string{}
 		}
-		return append(strings.Split(rendered, "\n"), "")
+		return append(rows, "")
 	})
 }

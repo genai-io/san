@@ -92,7 +92,10 @@ Configuration and supporting capabilities:
 | `internal/infra/secret` | `infrastructure` | Secret storage helpers. |
 | `internal/infra/filecache` | `infrastructure` | File restore/cache helpers. |
 | `internal/infra/markdown` | `infrastructure` | Markdown frontmatter parsing. |
-| `internal/infra/proc` | `infrastructure` | Cross-platform process-group / signal helpers (Unix/Windows variants) and the OS URL launcher. |
+| `internal/infra/git` | `infrastructure` | Bounded, read-only local Git worktree status and push-destination helpers. |
+| `internal/infra/launcher` | `infrastructure` | Cross-platform OS external app launchers (`OpenURL` and `$EDITOR`/`$VISUAL` commands). |
+| `internal/infra/process` | `infrastructure` | Cross-platform child process-group, signal, and PID start-time helpers (Unix/Windows). |
+| `internal/infra/shell` | `infrastructure` | Local shell discovery and command argument helpers (`bash`, `zsh`, `powershell`). |
 | `internal/infra/confdir` | `infrastructure` | Shared `.san` configuration directory naming, and scanning config folders through symlinks. |
 | `internal/infra/atomicfile` | `infrastructure` | Temp-file-then-rename file replacement, so a reader never sees a half-written file. |
 

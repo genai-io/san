@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
 )
 
 // isolate points the package at a fresh root and leaves no membership behind.
@@ -140,7 +140,7 @@ func TestAResumedSessionReclaimsItsMemberOnlyIfItIsOffline(t *testing.T) {
 	}
 
 	// The same session, still running in another process.
-	start, ok := proc.StartTime(os.Getppid())
+	start, ok := process.StartTime(os.Getppid())
 	if !ok {
 		t.Skip("no parent process to stand in for another terminal")
 	}

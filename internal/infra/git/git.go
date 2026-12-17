@@ -1,4 +1,4 @@
-package proc
+package git
 
 import (
 	"bytes"
@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/genai-io/san/internal/infra/process"
 )
 
 // GitStatus is a local, read-only repository snapshot. Repository is a display
@@ -126,8 +128,8 @@ func gitOutput(ctx context.Context, cwd string, args ...string) ([]byte, error) 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = cwd
 	// Clean filters may start children that keep output pipes open after Git exits.
-	DetachSession(cmd)
-	cmd.Cancel = func() error { return TerminateGroup(cmd, syscall.SIGKILL) }
+	process.DetachSession(cmd)
+	cmd.Cancel = func() error { return process.TerminateGroup(cmd, syscall.SIGKILL) }
 	cmd.WaitDelay = 100 * time.Millisecond
 	// An inherited Git command environment must not redirect this read to a
 	// different repository or index than the UI's current working directory.
@@ -141,7 +143,7 @@ func gitOutput(ctx context.Context, cwd string, args ...string) ([]byte, error) 
 	})
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := StartGroup(cmd); err != nil {
+	if err := process.StartGroup(cmd); err != nil {
 		return nil, err
 	}
 	err := cmd.Wait()

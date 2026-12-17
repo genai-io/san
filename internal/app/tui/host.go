@@ -16,9 +16,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -27,8 +24,9 @@ import (
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
+	"github.com/genai-io/san/internal/infra/git"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/proc"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/persona"
@@ -125,7 +123,7 @@ type Host struct {
 	allTools                  []*chat.ToolCall
 	allEnvelopes              []*chat.AgentEnvelope
 	allAssistants             []*chat.AssistantMessage
-	agentIdentities           map[string]oldchat.AgentDisplay
+	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
 	taskCompletionsShown      map[string]bool
 	awaitingTaskApprovals     map[string]bool
@@ -230,7 +228,11 @@ func Run(opts Options) (runErr error) {
 	}
 	if hint := formatExitHint(host.session, host.cwd); hint != "" {
 		fmt.Println()
-		fmt.Println(widgets.DimStyle().Render(hint))
+		th := chat.DarkTheme()
+		if host.engine != nil && host.engine.Theme() != nil {
+			th = host.engine.Theme()
+		}
+		fmt.Println(th.Fg(th.Dim, hint))
 		fmt.Println()
 	}
 	return err
@@ -247,7 +249,7 @@ func initServices(cwd string) error {
 	command.Initialize(command.Options{
 		CWD:                cwd,
 		PluginCommandPaths: source.CommandPaths,
-		DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+		DynamicProviders:   []func() []command.Info{skillCommandInfos},
 	})
 	_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
@@ -293,7 +295,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			command.Initialize(command.Options{
 				CWD:                cwd,
 				PluginCommandPaths: source.CommandPaths,
-				DynamicProviders:   []func() []command.Info{input.SkillCommandInfos},
+				DynamicProviders:   []func() []command.Info{skillCommandInfos},
 			})
 			_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 			_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
@@ -384,7 +386,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		autoPilot:             autoPilot,
 		isGit:                 setting.IsGitRepo(cwd),
 		activeTools:           make(map[string]*chat.ToolCall),
-		agentIdentities:       make(map[string]oldchat.AgentDisplay),
+		agentIdentities:       make(map[string]chat.AgentDisplay),
 		taskCompletionsShown:  make(map[string]bool),
 		awaitingTaskApprovals: make(map[string]bool),
 		pendingImages:         make(map[int]core.Attachment),
@@ -425,9 +427,6 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	initialTheme := chat.DarkTheme()
 	if setting.LoadTheme() == "light" {
 		initialTheme = chat.LightTheme()
-		widgets.InitTheme("light")
-	} else {
-		widgets.InitTheme("dark")
 	}
 
 	imgProto := opts.ImageProtocol
@@ -448,10 +447,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		ImageProtocol: imgProto,
 		OnColorScheme: func(dark bool) {
 			if dark {
-				widgets.InitTheme("dark")
 				h.engine.SetTheme(chat.DarkTheme())
 			} else {
-				widgets.InitTheme("light")
 				h.engine.SetTheme(chat.LightTheme())
 			}
 			h.refreshStatus()
@@ -467,7 +464,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			h.showToast(fmt.Sprintf("Copied %d chars", len([]rune(text))))
 		},
 		OnOpenURL: func(url string) {
-			_ = proc.OpenURL(url)
+			_ = launcher.OpenURL(url)
 		},
 	})
 	h.engine.SetRoot(h.layout.Root)
@@ -775,12 +772,10 @@ func (h *Host) CycleOperationMode() {
 
 func (h *Host) toggleTheme() {
 	if h.engine.Theme().Appearance == theme.AppearanceDark {
-		widgets.InitTheme("light")
 		h.engine.SetTheme(chat.LightTheme())
 		_ = setting.SaveTheme("light")
 		h.showToast("Theme: light")
 	} else {
-		widgets.InitTheme("dark")
 		h.engine.SetTheme(chat.DarkTheme())
 		_ = setting.SaveTheme("dark")
 		h.showToast("Theme: dark")
@@ -851,7 +846,7 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	}
 	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
-	window, budget := widgets.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
 		threshold = h.settings.Compaction().Threshold(window, budget)
@@ -900,7 +895,7 @@ func (h *Host) pollGitBarAsync() {
 func readGitSnapshot(cwd string) chat.GitSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	st, err := proc.ReadGitStatus(ctx, cwd)
+	st, err := git.ReadGitStatus(ctx, cwd)
 	if err != nil {
 		return chat.GitSnapshot{}
 	}
@@ -916,9 +911,8 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 	}
 }
 
-func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
-	n := chat.NewNotice(kind, text)
-	h.layout.Document.Append(n)
+func (h *Host) appendDocumentNode(c tui.Component) {
+	h.layout.Document.Append(c)
 	if h.layout.Transcript.FollowingEnd() {
 		h.layout.Transcript.ScrollToEnd()
 	} else {
@@ -927,6 +921,11 @@ func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
+}
+
+func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
+	n := chat.NewNotice(kind, text)
+	h.appendDocumentNode(n)
 	return n
 }
 
@@ -1066,7 +1065,7 @@ func (h *Host) startSpinnerLoop() {
 		// Refresh sub-second wait timers at 4x the calm 360ms breathing
 		// cadence (90ms) while keeping LiveStar/LiveDot frames on LiveDotFPS.
 		const clockDivisor = 4
-		ticker := time.NewTicker(widgets.LiveDotFPS / clockDivisor)
+		ticker := time.NewTicker(chat.LiveDotFPS / clockDivisor)
 		defer ticker.Stop()
 		subTick := 0
 		for {
@@ -1165,7 +1164,7 @@ func (h *Host) refreshTracker() bool {
 	}
 	had := h.layout.Tracker.Visible()
 	hadHistory := h.layout.Tracker.ComposerHistory()
-	h.layout.Tracker.SetParams(oldchat.TrackerListParams{
+	h.layout.Tracker.SetParams(chat.TrackerListParams{
 		Items:            items,
 		StreamActive:     h.streaming,
 		CompletionShown:  h.taskCompletionShown,

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
@@ -13,7 +12,7 @@ import (
 
 // SideNote renders a /btw side question and its answer cleanly on San's open
 // canvas, matching PR #903's unified block + rail language:
-//   - col-0 timeline marker (widgets.LiveDot breathing while pending, quiet ○
+//   - col-0 timeline marker (LiveDot breathing while pending, quiet ○
 //     once settled, error ○ on failure) anchored on row 0 of the question block
 //   - full-width subtle SurfaceBg (or errorSurfaceBg) question block with
 //     symmetric 2-col outer margins and 1-col inner padding, holding the quiet
@@ -125,7 +124,6 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 			cols = 80
 		}
 		th := ctx.ThemeOrDefault()
-		syncWidgetsTheme(th)
 
 		bg := th.SurfaceBg
 		dotClr := th.Dim
@@ -202,7 +200,7 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 		if leftMargin > 0 {
 			var rawDot string
 			if s.pending {
-				rawDot = widgets.LiveDot(s.frame) + " "
+				rawDot = LiveDot(th, s.frame) + " "
 			} else {
 				rawDot = th.Fg(dotClr, "○ ")
 			}

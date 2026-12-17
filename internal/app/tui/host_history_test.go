@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	inputhistory "github.com/genai-io/san/internal/app/tuilegacy/widgets/history"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/llm"
@@ -35,7 +34,7 @@ func TestHostInputHistoryPersistsAcrossRestartAndSkipsExit(t *testing.T) {
 	cwd := t.TempDir()
 
 	// Seed pre-existing history written by an earlier session (or tuilegacy).
-	inputhistory.Save(cwd, []string{"from legacy", "older\nmultiline"})
+	saveInputHistory(cwd, []string{"from legacy", "older\nmultiline"})
 
 	h1 := newHistoryTestHost(t, cwd, false)
 
@@ -56,7 +55,7 @@ func TestHostInputHistoryPersistsAcrossRestartAndSkipsExit(t *testing.T) {
 	h1.Submit("/quit")
 
 	want := []string{"from legacy", "older\nmultiline", "/help", "first line\nsecond line"}
-	if got := inputhistory.Load(cwd); !slices.Equal(got, want) {
+	if got := loadInputHistory(cwd); !slices.Equal(got, want) {
 		t.Fatalf("persisted history = %q, want %q", got, want)
 	}
 
@@ -80,7 +79,7 @@ func TestHostInputHistoryNoSessionDoesNotWriteDisk(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 
-	inputhistory.Save(cwd, []string{"existing"})
+	saveInputHistory(cwd, []string{"existing"})
 	h := newHistoryTestHost(t, cwd, true)
 
 	h.Submit("/help")
@@ -90,7 +89,7 @@ func TestHostInputHistoryNoSessionDoesNotWriteDisk(t *testing.T) {
 		t.Fatalf("in-memory Up = %q, want '/help'", got)
 	}
 	// ...while disk history remains untouched.
-	if got := inputhistory.Load(cwd); !slices.Equal(got, []string{"existing"}) {
+	if got := loadInputHistory(cwd); !slices.Equal(got, []string{"existing"}) {
 		t.Fatalf("NoSession mutated disk history: got %q, want [existing]", got)
 	}
 }
@@ -100,8 +99,8 @@ func TestHostInputHistoryWorkspaceChangeKeepsHistoryLocalAndRestoresDraft(t *tes
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	inputhistory.Save(a, []string{"sent A"})
-	inputhistory.Save(b, []string{"sent B"})
+	saveInputHistory(a, []string{"sent A"})
+	saveInputHistory(b, []string{"sent B"})
 
 	h := newHistoryTestHost(t, a, false)
 	h.layout.Composer.SetText("/help")
@@ -117,10 +116,10 @@ func TestHostInputHistoryWorkspaceChangeKeepsHistoryLocalAndRestoresDraft(t *tes
 	}
 
 	h.Submit(h.layout.Composer.Text())
-	if got := inputhistory.Load(b); !slices.Equal(got, []string{"sent B", "/help"}) {
+	if got := loadInputHistory(b); !slices.Equal(got, []string{"sent B", "/help"}) {
 		t.Fatalf("B history after submit = %q", got)
 	}
-	if got := inputhistory.Load(a); !slices.Equal(got, []string{"sent A"}) {
+	if got := loadInputHistory(a); !slices.Equal(got, []string{"sent A"}) {
 		t.Fatalf("A history polluted after B submit = %q", got)
 	}
 
@@ -149,14 +148,14 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 
 	// Editable queued prompt must not enter history while still queued.
 	h.Submit("canceled prompt")
-	if len(h.pendingQueue) != 1 || len(h.layout.Composer.History()) != 0 || len(inputhistory.Load(cwd)) != 0 {
+	if len(h.pendingQueue) != 1 || len(h.layout.Composer.History()) != 0 || len(loadInputHistory(cwd)) != 0 {
 		t.Fatalf("queued prompt leaked into history early: queue=%v mem=%v disk=%v",
-			h.pendingQueue, h.layout.Composer.History(), inputhistory.Load(cwd))
+			h.pendingQueue, h.layout.Composer.History(), loadInputHistory(cwd))
 	}
 	// Cancelling the queue via Ctrl+U leaves history clean.
 	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	if len(h.pendingQueue) != 0 || len(inputhistory.Load(cwd)) != 0 {
-		t.Fatalf("canceled prompt should not be persisted: queue=%v disk=%v", h.pendingQueue, inputhistory.Load(cwd))
+	if len(h.pendingQueue) != 0 || len(loadInputHistory(cwd)) != 0 {
+		t.Fatalf("canceled prompt should not be persisted: queue=%v disk=%v", h.pendingQueue, loadInputHistory(cwd))
 	}
 
 	// Queue a slash command that will execute cleanly when the turn ends.
@@ -170,7 +169,7 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 	if got := h.layout.Composer.Text(); got != draft {
 		t.Fatalf("releasing queued prompt clobbered composer draft: got %q, want %q", got, draft)
 	}
-	if got := inputhistory.Load(cwd); !slices.Equal(got, []string{queuedCmd}) {
+	if got := loadInputHistory(cwd); !slices.Equal(got, []string{queuedCmd}) {
 		t.Fatalf("released queued prompt not persisted: got %q", got)
 	}
 
@@ -191,7 +190,7 @@ func TestHostInputHistoryConcurrentHostsPreserveBothSubmissions(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 
-	inputhistory.Save(cwd, []string{"shared-base"})
+	saveInputHistory(cwd, []string{"shared-base"})
 	hA := newHistoryTestHost(t, cwd, false)
 	hB := newHistoryTestHost(t, cwd, false)
 
@@ -199,7 +198,7 @@ func TestHostInputHistoryConcurrentHostsPreserveBothSubmissions(t *testing.T) {
 	hB.Submit("/status")
 
 	want := []string{"shared-base", "/help", "/status"}
-	if got := inputhistory.Load(cwd); !slices.Equal(got, want) {
+	if got := loadInputHistory(cwd); !slices.Equal(got, want) {
 		t.Fatalf("concurrent hosts lost entries: got %q, want %q", got, want)
 	}
 }
@@ -229,7 +228,7 @@ func TestHostInputHistorySkipsHookBlockedPrompt(t *testing.T) {
 	if got := h.layout.Composer.History(); len(got) != 0 {
 		t.Fatalf("hook-blocked prompt leaked into composer history: %q", got)
 	}
-	if got := inputhistory.Load(cwd); len(got) != 0 {
+	if got := loadInputHistory(cwd); len(got) != 0 {
 		t.Fatalf("hook-blocked prompt leaked onto disk: %q", got)
 	}
 }

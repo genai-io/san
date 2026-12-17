@@ -6,12 +6,12 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
 func TestQueuedShellCallTitles(t *testing.T) {
-	shells := proc.Shells()
+	shells := infrashell.Shells()
 	if len(shells) == 0 {
 		t.Skip("no configured shell")
 	}

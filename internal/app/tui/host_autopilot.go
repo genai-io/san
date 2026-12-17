@@ -14,8 +14,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/autopilot"
 	"github.com/genai-io/san/internal/autopilot/judge"
@@ -428,7 +426,7 @@ func (h *Host) tryAutopilotAnswerQuestion(ctx context.Context, req *tool.Questio
 	}
 	if h.engine != nil {
 		h.engine.Update(func() {
-			h.addNotice(chat.NoticeInfo, oldchat.RenderAutopilotNote("answered for you", false))
+			h.appendDocumentNode(chat.NewAutopilotNotice("answered for you", false))
 		})
 	}
 	return &tool.QuestionResponse{RequestID: req.ID, Answers: res.answers}, true
@@ -463,12 +461,12 @@ func (h *Host) autopilotInputPending() bool {
 	return false
 }
 
-func autopilotHandbackNotice(detail string) string {
+func autopilotHandbackText(detail string) string {
 	note := "over to you"
 	if detail != "" {
 		note += " · " + detail
 	}
-	return oldchat.RenderAutopilotNote(note, true)
+	return note
 }
 
 func (h *Host) autopilotContinue(result core.Result) bool {
@@ -481,7 +479,7 @@ func (h *Host) autopilotContinue(result core.Result) bool {
 		return false
 	case autopilot.BudgetHandback:
 		h.pauseMission()
-		h.addNotice(chat.NoticeInfo, autopilotHandbackNotice(""))
+		h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(""), true))
 		return false
 	}
 	if !h.autopilotDecide(autopilotTrigger{event: autopilot.MissionTurnEnd, result: result, detail: situation}) {
@@ -570,7 +568,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	if !ready || h.compacting {
 		h.pauseMission()
 		if err != nil {
-			h.addNotice(chat.NoticeWarning, autopilotHandbackNotice(widgets.TruncateText(err.Error(), 120)))
+			h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(chat.TruncateText(err.Error(), 120)), true))
 		}
 		h.autopilotStandDown(trigger)
 		return
@@ -592,7 +590,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 				}})
 			}
 			if err == nil && status == setting.MissionDone {
-				h.addNotice(chat.NoticeSuccess, oldchat.RenderAutopilotNote("mission complete", false))
+				h.appendDocumentNode(chat.NewAutopilotNotice("mission complete", false))
 				h.finishMission()
 				h.autopilotStandDown(trigger)
 				return
@@ -602,9 +600,9 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	h.pauseMission()
 	detail := ""
 	if err != nil {
-		detail = widgets.TruncateText(err.Error(), 120)
+		detail = chat.TruncateText(err.Error(), 120)
 	}
-	h.addNotice(chat.NoticeInfo, autopilotHandbackNotice(detail))
+	h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(detail), true))
 	h.autopilotStandDown(trigger)
 }
 
@@ -633,7 +631,7 @@ func (h *Host) submitAutopilotInstruction(instruction string, completion *sessio
 		return
 	}
 	h.autopilotContinuations++
-	h.addNotice(chat.NoticeInfo, oldchat.RenderAutopilotNote(h.continuationCount(), false))
+	h.appendDocumentNode(chat.NewAutopilotNotice(h.continuationCount(), false))
 	h.dispatchSyntheticTurn(instruction, instruction, completion)
 }
 
@@ -668,7 +666,7 @@ func (h *Host) autopilotRecover(err error) bool {
 	h.autopilotRecoveries++
 	delay := time.Duration(h.autopilotRecoveries) * autopilotRecoveryBackoff
 	failure := clipAutopilotText(err.Error(), 200)
-	h.addNotice(chat.NoticeWarning, oldchat.RenderAutopilotNote(fmt.Sprintf("turn failed · reassessing in %s", delay), true))
+	h.appendDocumentNode(chat.NewAutopilotNotice(fmt.Sprintf("turn failed · reassessing in %s", delay), true))
 	r := h.newAutopilotRequest()
 	time.AfterFunc(delay, func() {
 		if h.engine != nil {
@@ -691,7 +689,7 @@ func (h *Host) handleAutopilotRecover(r *autopilotRequest, failure string) {
 		return
 	case r.ctx.Err() != nil:
 		h.pauseMission()
-		h.addNotice(chat.NoticeWarning, autopilotHandbackNotice(r.ctx.Err().Error()))
+		h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(r.ctx.Err().Error()), true))
 		return
 	case h.autopilotSnap.Load() != r.snapshot || h.compacting || h.autopilotInputPending() ||
 		!h.continuationPolicy().CanKick() || !h.autoPilot.Steers.TurnEnd:
@@ -719,7 +717,7 @@ func (h *Host) startGoal(goal string) {
 	}
 	h.rebuildAutopilotJudge()
 	h.refreshStatus()
-	h.addNotice(chat.NoticeSuccess, oldchat.RenderAutopilotNote("goal set: "+goal, false))
+	h.appendDocumentNode(chat.NewAutopilotNotice("goal set: "+goal, false))
 	if h.streaming {
 		return
 	}
@@ -735,7 +733,7 @@ func (h *Host) clearGoal() {
 	}
 	h.cancelAutopilot()
 	h.endMission("", "")
-	h.addNotice(chat.NoticeInfo, oldchat.RenderAutopilotNote("goal cleared", true))
+	h.appendDocumentNode(chat.NewAutopilotNotice("goal cleared", true))
 }
 
 func (h *Host) finishMission() {

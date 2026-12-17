@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
@@ -262,7 +261,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 			if msg.ToolResult != nil {
 				continue
 			}
-			if oldchat.IsAgentEnvelope(msg.Content) {
+			if chat.IsAgentEnvelope(msg.Content) {
 				env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
 				env.SetMemberColors(h.grp.colors)
 				env.SetExpanded(h.expanded)
@@ -337,7 +336,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 		case core.ChatNotice:
 			switch {
 			case msg.AgentNotice:
-				if oldchat.IsAgentEnvelope(msg.Content) {
+				if chat.IsAgentEnvelope(msg.Content) {
 					env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
 					env.SetMemberColors(h.grp.colors)
 					env.SetExpanded(h.expanded)

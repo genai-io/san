@@ -7,18 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/tests/integration/testutil"
 )
 
 func TestWorkerCwdHandoffAndIsolation(t *testing.T) {
-	shell, err := proc.DefaultShell()
+	shell, err := infrashell.DefaultShell()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shell.Kind != proc.ShellBash {
+	if shell.Kind != infrashell.ShellBash {
 		t.Skip("Bash cwd tracking")
 	}
 	cwd := t.TempDir()

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/tool"
 )
 
@@ -42,11 +42,11 @@ func TestPowerShellArgsMoveALongScriptToAFile(t *testing.T) {
 }
 
 func TestShellToolIsNamedForItsShell(t *testing.T) {
-	bash := (&ShellTool{shell: proc.Shell{Kind: proc.ShellBash, Path: "/bin/bash"}}).Schema()
+	bash := (&ShellTool{shell: shell.Shell{Kind: shell.ShellBash, Path: "/bin/bash"}}).Schema()
 	if bash.Name != tool.ToolBash {
 		t.Errorf("bash tool named %q", bash.Name)
 	}
-	ps := (&ShellTool{shell: proc.Shell{Kind: proc.ShellPowerShell, Path: `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`}}).Schema()
+	ps := (&ShellTool{shell: shell.Shell{Kind: shell.ShellPowerShell, Path: `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`}}).Schema()
 	if ps.Name != tool.ToolPowerShell {
 		t.Errorf("PowerShell tool named %q", ps.Name)
 	}
@@ -68,7 +68,7 @@ func eachPowerShell(t *testing.T, fn func(t *testing.T, sh *ShellTool)) {
 		}
 		ran = true
 		t.Run(name, func(t *testing.T) {
-			fn(t, &ShellTool{shell: proc.Shell{Kind: proc.ShellPowerShell, Path: path}})
+			fn(t, &ShellTool{shell: shell.Shell{Kind: shell.ShellPowerShell, Path: path}})
 		})
 	}
 	if !ran {

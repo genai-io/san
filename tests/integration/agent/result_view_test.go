@@ -9,7 +9,7 @@ import (
 	"github.com/genai-io/san/internal/hook"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/genai-io/san/internal/app/tuilegacy/chat"
+	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
@@ -20,6 +20,7 @@ import (
 	"github.com/genai-io/san/tests/integration/testutil"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
 )
 
 func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
@@ -72,18 +73,20 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 		t.Fatalf("agent details lost on resume: %+v", store.ChatRows(loaded))
 	}
 	// Rendering receives the resolved preference; zero explicitly hides previews.
-	data := chat.ToolResultData{ToolName: "Agent", Content: store.ChatRows(loaded)[1].ToolResult.Content.Text(), Details: store.ChatRows(loaded)[1].ToolDetails, Width: 100, AgentPreviewLines: setting.NewData().AgentPreviewLineCount()}
-	collapsed := ansi.Strip(chat.RenderToolResultInline(data, nil))
+	tc := chat.NewToolCall("worker-1", "Agent", `{"prompt":"Investigate"}`, 4, setting.NewData().AgentPreviewLineCount())
+	tc.SetResult(store.ChatRows(loaded)[1].ToolResult.Content.Text(), false, store.ChatRows(loaded)[1].ToolDetails)
+	ctx := tui.RenderContext{Theme: chat.DarkTheme()}
+	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
 	if !strings.Contains(collapsed, "Verified finding") {
 		t.Fatalf("resumed UI lost its result: %q", collapsed)
 	}
-	for _, metadata := range []string{"125 tokens", "worker-model", "Transcript:", "AgentID:", "Finished"} {
+	for _, metadata := range []string{"125 tokens", "worker-model", "Transcript:", "AgentID:"} {
 		if strings.Contains(collapsed, metadata) {
 			t.Fatalf("default result leaked body/metadata %q: %q", metadata, collapsed)
 		}
 	}
-	data.Expanded = true
-	expanded := ansi.Strip(chat.RenderToolResultInline(data, nil))
+	tc.SetExpanded(true)
+	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
 	for _, want := range []string{"Verified finding", "Transcript:", "125 tokens", "worker-model"} {
 		if !strings.Contains(expanded, want) {
 			t.Fatalf("expanded resumed UI lost %q: %q", want, expanded)

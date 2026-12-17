@@ -10,8 +10,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
-	"github.com/genai-io/san/internal/app/tuilegacy/widgets/suggest"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
@@ -27,7 +25,7 @@ func (h *Host) updateSlashSuggestions(text string) {
 		return
 	}
 	// @file path suggestions when the trailing token starts with '@'.
-	if atIdx := suggest.FileQueryStart(text); atIdx >= 0 {
+	if atIdx := fileQueryStart(text); atIdx >= 0 {
 		query := text[atIdx+1:]
 		matches := matchFileSuggestions(h.cwd, text[:atIdx], query, 12)
 		h.layout.Suggestions.SetItems(matches)
@@ -432,7 +430,7 @@ func (h *Host) submitOrQueue(prompt string) {
 
 func (h *Host) submitOrQueueWithDisplay(prompt, display string) {
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		h.openModelPicker()
 		return
 	}
@@ -660,17 +658,6 @@ func (h *Host) showCardOverlaySized(comp tui.Component, widthPct, maxWidth, maxH
 		BackdropDim:     true,
 		OnBackdropClick: h.dismissOverlay,
 	})
-}
-
-// isExitRequest recognizes plain "exit"/"quit" as well as "/exit"/"/quit".
-func isExitRequest(raw string) bool {
-	if input.IsExitRequest(raw) {
-		return true
-	}
-	if cmdName, _, ok := command.ParseCommand(raw); ok {
-		return cmdName == "exit" || cmdName == "quit"
-	}
-	return false
 }
 
 // CycleThinkingEffort cycles provider-native thinking effort (Ctrl+T / /think).

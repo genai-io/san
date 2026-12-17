@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/tool/perm"
 )
 
@@ -47,15 +47,15 @@ var zshPortableCommands = []string{
 
 func TestZshReviewReason(t *testing.T) {
 	for _, cmd := range zshReviewCommands {
-		if zshReviewReason(cmd, proc.ShellZsh) == "" {
+		if zshReviewReason(cmd, infrashell.ShellZsh) == "" {
 			t.Errorf("zsh command accepted: %s", cmd)
 		}
-		if zshReviewReason(cmd, proc.ShellBash) != "" {
+		if zshReviewReason(cmd, infrashell.ShellBash) != "" {
 			t.Errorf("Bash behavior changed: %s", cmd)
 		}
 	}
 	for _, cmd := range zshPortableCommands {
-		if reason := zshReviewReason(cmd, proc.ShellZsh); reason != "" {
+		if reason := zshReviewReason(cmd, infrashell.ShellZsh); reason != "" {
 			t.Errorf("portable command %q: %s", cmd, reason)
 		}
 	}
@@ -82,8 +82,8 @@ func TestNativeZshPermissionPolicy(t *testing.T) {
 		}
 		return
 	}
-	shell, err := proc.DefaultShell()
-	if err != nil || shell.Kind != proc.ShellZsh {
+	shell, err := infrashell.DefaultShell()
+	if err != nil || shell.Kind != infrashell.ShellZsh {
 		t.Fatalf("selected shell = %v, %v", shell, err)
 	}
 	for _, command := range zshReviewCommands {

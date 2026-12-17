@@ -15,8 +15,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	oldchat "github.com/genai-io/san/internal/app/tuilegacy/chat"
-	"github.com/genai-io/san/internal/app/tuilegacy/input"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/reflect/recap"
@@ -106,7 +104,7 @@ func (h *Host) recapOnReturn(since time.Time) {
 // regardless of the automatic thresholds.
 func (h *Host) handleRecapCommand() {
 	if h.buildLLMClient() == nil {
-		h.addNotice(chat.NoticeWarning, input.NoProviderMsg)
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		return
 	}
 	if !h.canRecap() {
@@ -304,7 +302,7 @@ func (h *Host) showRecap(d recapDraft) {
 		return
 	}
 	facts := h.recapFacts()
-	notice := oldchat.RecapNotice(facts, d.text)
+	notice := chat.RecapNotice(facts, d.text)
 	var err error
 	switch {
 	case d.recording != nil:
@@ -418,7 +416,7 @@ func (h *Host) recapFacts() string {
 		facts = append(facts, needed+" needed")
 	}
 	if h.tracker != nil {
-		if done, plans := oldchat.PlanProgress(h.tracker.List()); plans > 0 {
+		if done, plans := chat.PlanProgress(h.tracker.List()); plans > 0 {
 			facts = append(facts, "plan "+strconv.Itoa(done)+"/"+strconv.Itoa(plans))
 		}
 	}

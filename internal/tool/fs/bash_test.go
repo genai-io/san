@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
@@ -167,9 +167,9 @@ func TestBackgroundBashReportsProcessGroupStopCommands(t *testing.T) {
 // defaults to PowerShell, so these bash-syntax tests need Git Bash there.
 func bashTool(t *testing.T) *ShellTool {
 	t.Helper()
-	path, ok := proc.BashPath()
+	path, ok := shell.BashPath()
 	if !ok {
 		t.Skip("no bash on this machine")
 	}
-	return &ShellTool{shell: proc.Shell{Kind: proc.ShellBash, Path: path}}
+	return &ShellTool{shell: shell.Shell{Kind: shell.ShellBash, Path: path}}
 }

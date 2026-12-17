@@ -13,7 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	"github.com/genai-io/san/internal/infra/process"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/setting"
 )
 
@@ -48,7 +49,7 @@ func (e *Engine) executeCommand(ctx context.Context, hookCmd setting.HookCmd, in
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	runErr := proc.StartGroup(cmd)
+	runErr := process.StartGroup(cmd)
 	if runErr == nil {
 		runErr = cmd.Wait()
 	}
@@ -103,9 +104,9 @@ func buildShellCommand(ctx context.Context, hookCmd setting.HookCmd, cwd string)
 	name, args := hookInvocation(hookCmd)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = cwd
-	proc.DetachSession(cmd)
+	process.DetachSession(cmd)
 	cmd.Cancel = func() error {
-		_ = proc.TerminateGroup(cmd, syscall.SIGKILL)
+		_ = process.TerminateGroup(cmd, syscall.SIGKILL)
 		return nil
 	}
 	// Backstop: if a grandchild keeps the stdout/stderr pipe open after the
@@ -131,7 +132,7 @@ func hookInvocation(hookCmd setting.HookCmd) (string, []string) {
 			case ".ps1":
 				return powerShell(), append(powerShellFlags(), "-File", script)
 			default:
-				if bash, ok := proc.BashPath(); ok {
+				if bash, ok := infrashell.BashPath(); ok {
 					return bash, []string{script}
 				}
 			}
@@ -153,7 +154,7 @@ func hookShell(shell string) (string, []string) {
 	case runtime.GOOS != "windows":
 		return "sh", []string{"-c"}
 	}
-	if bash, ok := proc.BashPath(); ok {
+	if bash, ok := infrashell.BashPath(); ok {
 		return bash, []string{"-c"}
 	}
 	return powerShell(), powerShellArgs
@@ -165,7 +166,7 @@ func powerShellFlags() []string { return []string{"-NoProfile", "-NonInteractive
 // powerShell is pwsh or Windows PowerShell, whichever resolves; the bare name
 // when neither does, so the failure names what is missing.
 func powerShell() string {
-	if path, ok := proc.PowerShellPath(); ok {
+	if path, ok := infrashell.PowerShellPath(); ok {
 		return path
 	}
 	return "powershell"

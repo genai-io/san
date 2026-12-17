@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/genai-io/san/internal/infra/proc"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/acp/protocol"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -12,7 +12,7 @@ import (
 )
 
 func TestACPShellPermissionTitle(t *testing.T) {
-	shell, err := proc.DefaultShell()
+	shell, err := infrashell.DefaultShell()
 	if err != nil {
 		t.Fatal(err)
 	}
