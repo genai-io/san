@@ -137,3 +137,57 @@ func TestACPLoadChecksTypedExecutionCWDBeforeExtensions(t *testing.T) {
 		t.Fatal("rejected session installed")
 	}
 }
+
+func TestACPLoadHidesOutputLimitResumePrompts(t *testing.T) {
+	driver := aitest.New(aitest.Says("unused"))
+	f := newACPFixture(t, driver, nil)
+	cwd := t.TempDir()
+	store, err := session.OpenStore(f.ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	owner, err := store.Create(f.ctx, session.CreateOptions{InitialCWD: cwd, Config: &session.EventConfig{Model: new("test")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userMsg := core.UserMessage("real user request", nil)
+	userMsg.ID = "u1"
+	truncCont := core.UserMessage(core.OutputLimitResumePrompt, nil)
+	truncCont.ID = "c1"
+	for _, msg := range []core.Message{userMsg, truncCont} {
+		if err := owner.Append(f.ctx, session.Event{Payload: session.MessageAppendPayload{Messages: []core.Message{msg}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := protocol.SessionID(owner.ID())
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var response protocol.LoadSessionResponse
+	if err := f.client.Call(f.ctx, "session/load", protocol.LoadSessionRequest{SessionID: id, CWD: cwd, MCPServers: []protocol.MCPServer{}}, &response); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sawRealUser := false
+	for _, notification := range f.updates {
+		update, ok := notification.Update.Value.(protocol.SessionUpdateUserMessageChunkVariant)
+		if !ok {
+			continue
+		}
+		text, ok := update.Content.Value.(protocol.ContentBlockTextVariant)
+		if !ok {
+			continue
+		}
+		if strings.Contains(text.Text, "real user request") {
+			sawRealUser = true
+		}
+		if strings.Contains(text.Text, core.OutputLimitResumePrompt) {
+			t.Fatalf("ACP load leaked output-limit resume prompt: %q", text.Text)
+		}
+	}
+	if !sawRealUser {
+		t.Fatal("ACP load did not replay real user request")
+	}
+}

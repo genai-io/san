@@ -346,6 +346,9 @@ func WithRecentRequests(summary string, msgs []Message, budget int) string {
 			continue
 		}
 		text := strings.TrimSpace(compactionUserText(msg))
+		if IsOutputLimitResumePrompt(text) {
+			continue
+		}
 		if !IsCompactSummary(text) {
 			candidates = append(candidates, text)
 			continue

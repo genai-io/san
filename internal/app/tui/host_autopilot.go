@@ -774,6 +774,8 @@ func (h *Host) recentObservations(budget int) []judge.Observation {
 			row.Text, limit = result.Content.Text(), toolCap
 		case msg.Role == core.ChatUser && core.IsCompactSummary(msg.Content):
 			row.Source, row.Text = "summary", strings.TrimPrefix(msg.Content, core.CompactSummaryPrefix)
+		case msg.Role == core.ChatUser && core.IsOutputLimitResumePrompt(msg.Content):
+			continue
 		case msg.Role == core.ChatUser:
 			row.Source = "user_role"
 		case msg.Role == core.ChatAssistant:

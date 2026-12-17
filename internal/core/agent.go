@@ -274,7 +274,7 @@ func NewAgent(cfg Config) Agent {
 		// knows how to replay; WithContinuation asks a model cut off by the
 		// output cap to carry on, in San's own words.
 		sdkagent.WithRetry(cfg.MaxTurnRetries, backoffBase),
-		sdkagent.WithContinuation(cfg.MaxContinuations, TruncatedResumePrompt),
+		sdkagent.WithContinuation(cfg.MaxContinuations, OutputLimitResumePrompt),
 		sdkagent.WithStreamTimeout(cfg.StreamFirstChunkTimeout, cfg.StreamIdleTimeout),
 		// Every message in the conversation gets a name, which is what the
 		// session's append-only writer dedupes by.

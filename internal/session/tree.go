@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -199,7 +200,7 @@ func (t Tree) ResolveTarget(seq uint64) (BranchTarget, bool) {
 	}
 	if appendPayload, ok := n.Event.Payload.(*MessageAppendPayload); ok && len(appendPayload.Messages) > 0 {
 		m := appendPayload.Messages[0]
-		if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 {
+		if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 && !core.IsOutputLimitResumePrompt(m.Text()) {
 			head := n.Parent
 			if head == 0 {
 				head = 1

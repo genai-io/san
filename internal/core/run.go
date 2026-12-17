@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -284,9 +285,11 @@ func (a *agent) Cancel() *TurnFinalization {
 
 var errStopped = errors.New("stopped")
 
-// TruncatedResumePrompt is injected when generation stops at the output limit
-// and the caller wants the model to continue in the next turn.
-const TruncatedResumePrompt = "Your response was truncated due to output token limits. Resume directly from where you left off. Do not repeat any content."
+const OutputLimitResumePrompt = "Your response was truncated due to output token limits. Resume directly from where you left off. Do not repeat any content."
+
+func IsOutputLimitResumePrompt(text string) bool {
+	return strings.TrimSpace(text) == OutputLimitResumePrompt
+}
 
 // waitForInput blocks until a queued message is owed an exchange. Signals are
 // handled on the way: SigCompact compacts in place without starting a turn, so

@@ -442,6 +442,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.outboxCancel = cancel
+	h.activeOutbox = outbox
 
 	go func() {
 		for {
@@ -451,8 +452,7 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 			case ev, ok := <-outbox:
 				if !ok {
 					h.engine.Update(func() {
-						h.finishStreaming(nil, core.Result{}, false)
-						h.engine.RequestRender()
+						h.applyOutboxBatch(outbox, nil, true)
 					})
 					return
 				}
@@ -463,12 +463,9 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 						select {
 						case next, ok := <-outbox:
 							if !ok {
+								events := batch
 								h.engine.Update(func() {
-									for _, item := range batch {
-										h.applyOutboxEvent(item)
-									}
-									h.finishStreaming(nil, core.Result{}, false)
-									h.engine.RequestRender()
+									h.applyOutboxBatch(outbox, events, true)
 								})
 								return
 							}
@@ -484,19 +481,35 @@ func (h *Host) startOutboxPump(outbox <-chan core.Event) {
 			flush:
 				events := batch
 				h.engine.Update(func() {
-					dirty := false
-					for _, item := range events {
-						if h.applyOutboxEvent(item) {
-							dirty = true
-						}
-					}
-					if dirty {
-						h.engine.RequestRender()
-					}
+					h.applyOutboxBatch(outbox, events, false)
 				})
 			}
 		}
 	}()
+}
+
+func (h *Host) applyOutboxBatch(outbox <-chan core.Event, events []core.Event, closed bool) {
+	if outbox != nil && (outbox != h.activeOutbox || (h.currentOutbox() != nil && outbox != h.currentOutbox())) {
+		for _, item := range events {
+			if end, ok := item.(core.TurnEnded); ok && end.Result.Finalization != nil {
+				end.Result.Finalization.Acknowledge(errors.New("agent outbox replaced before terminal handling"))
+			}
+		}
+		return
+	}
+	dirty := false
+	for _, item := range events {
+		if h.applyOutboxEvent(item) {
+			dirty = true
+		}
+	}
+	if closed {
+		h.finishStreaming(nil, core.Result{}, false)
+		dirty = true
+	}
+	if dirty {
+		h.engine.RequestRender()
+	}
 }
 
 func isTerminalOutboxEvent(ev core.Event) bool {
@@ -786,6 +799,9 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	if flowOwned || h.flowMainCapturing() {
 		h.startFlowMainNode()
 		return
+	}
+	if stopErr == nil {
+		h.showStopNotice(result)
 	}
 	// Drain next queued follow-up prompt or scheduled cron job when turn completed cleanly.
 	if stopErr == nil && h.drainIdleQueues() {
