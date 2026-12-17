@@ -620,14 +620,14 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		// Keep an empty streaming assistant node below arrived notices so its
 		// forthcoming reply renders after the envelope it is responding to.
 		if h.activeAssistant != nil && h.activeAssistant.Empty() {
-			h.layout.Document.Remove(h.activeAssistant)
-			h.layout.Document.Append(env)
-			h.layout.Document.Append(h.activeAssistant)
+			h.view.Document.Remove(h.activeAssistant)
+			h.view.Document.Append(env)
+			h.view.Document.Append(h.activeAssistant)
 		} else {
-			h.layout.Document.Append(env)
+			h.view.Document.Append(env)
 		}
-		if h.layout.Transcript.PinnedBottom() {
-			h.layout.Transcript.ScrollToBottom()
+		if h.view.Transcript.PinnedBottom() {
+			h.view.Transcript.ScrollToBottom()
 		} else {
 			h.refreshStatus()
 		}
@@ -662,12 +662,12 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 			return
 		}
 		h.streaming = true
-		h.layout.Wait.Start("")
+		h.view.Wait.Start("")
 	}
 	if err := h.runtime.SendInput(pending); err != nil {
 		if !wasStreaming {
 			h.streaming = false
-			h.layout.Wait.Stop()
+			h.view.Wait.Stop()
 		}
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver background notification: %v", err))
 		return

@@ -63,7 +63,7 @@ type Options struct {
 // session, permissions, and commands onto tui.App.
 type Host struct {
 	engine            *tui.App
-	layout            *Layout
+	view              *View
 	runOpts           setting.RunOptions
 	cwd               string
 	mode              setting.OperationMode
@@ -420,7 +420,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	}
 
 	welcome := chat.NewWelcome(cwd)
-	h.layout = newLayout(welcome, chat.ComposerOptions{
+	h.view = newView(welcome, chat.ComposerOptions{
 		OnSubmit:          h.Submit,
 		OnChange:          h.updateSlashSuggestions,
 		OnInterrupt:       h.Interrupt,
@@ -431,7 +431,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		OnAcceptMission:   h.acceptMissionOffer,
 		Completer:         h.completeCommand,
 	})
-	h.layout.showGitBar = showGitBar
+	h.view.showGitBar = showGitBar
 	h.loadInputHistory(cwd)
 
 	initialTheme := chat.DarkTheme()
@@ -477,8 +477,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			_ = launcher.OpenURL(url)
 		},
 	})
-	h.engine.SetRoot(h.layout.Root)
-	h.engine.SetFocus(h.layout.Composer)
+	h.engine.SetRoot(h.view.Root)
+	h.engine.SetFocus(h.view.Composer)
 	h.engine.OnKey(h.handleGlobalKey)
 
 	if err := h.openOrResumeSession(context.Background()); err != nil {
@@ -508,8 +508,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 // Engine exposes the underlying tui.App for tests.
 func (h *Host) Engine() *tui.App { return h.engine }
 
-// Layout exposes the root Layout for tests.
-func (h *Host) Layout() *Layout { return h.layout }
+// View exposes the root View for tests.
+func (h *Host) View() *View { return h.view }
 
 // Run starts the spinner loop, optional initial prompt, and blocks on tui.App.Run.
 func (h *Host) Run(ctx context.Context) error {
@@ -617,7 +617,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
-	promptActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
+	promptActive := h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active()
 	if promptActive {
 		return false
 	}
@@ -632,9 +632,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	switch e.String() {
 	case "ctrl+c":
 		// Clear a non-empty draft before interrupting a streaming turn (matching tuilegacy).
-		if h.layout.Composer.Text() != "" {
-			h.layout.Composer.SetText("")
-			h.layout.Suggestions.Clear()
+		if h.view.Composer.Text() != "" {
+			h.view.Composer.SetText("")
+			h.view.Suggestions.Clear()
 			h.clearPendingImages()
 			return true
 		}
@@ -656,7 +656,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+d":
-		if h.layout.Composer.Text() == "" {
+		if h.view.Composer.Text() == "" {
 			h.engine.Quit()
 			return true
 		}
@@ -675,7 +675,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "alt+t":
-		h.layout.hideTracker = !h.layout.hideTracker
+		h.view.hideTracker = !h.view.hideTracker
 		h.redraw()
 		return true
 
@@ -789,8 +789,8 @@ func (h *Host) cancelCompaction() {
 	}
 	if h.compacting {
 		h.compacting = false
-		if h.layout != nil && h.layout.Wait != nil {
-			h.layout.Wait.Stop()
+		if h.view != nil && h.view.Wait != nil {
+			h.view.Wait.Stop()
 		}
 	}
 }
@@ -803,8 +803,8 @@ func (h *Host) cancelBranchSummary() {
 	}
 	if h.branchSummarizing {
 		h.branchSummarizing = false
-		if h.layout != nil && h.layout.Wait != nil {
-			h.layout.Wait.Stop()
+		if h.view != nil && h.view.Wait != nil {
+			h.view.Wait.Stop()
 		}
 	}
 }
@@ -954,8 +954,8 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 }
 
 func (h *Host) scrollToBottom() {
-	if h.layout != nil && h.layout.Transcript != nil {
-		h.layout.Transcript.ScrollToBottom()
+	if h.view != nil && h.view.Transcript != nil {
+		h.view.Transcript.ScrollToBottom()
 		h.refreshStatus()
 		h.engine.RequestRepaint()
 	}
@@ -974,10 +974,10 @@ func (h *Host) modelDisplayName() string {
 }
 
 func (h *Host) refreshStatus() {
-	if h.layout == nil {
+	if h.view == nil {
 		return
 	}
-	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.PinnedBottom()
+	hasUnread := h.streaming && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
@@ -988,7 +988,7 @@ func (h *Host) refreshStatus() {
 	if h.hooks != nil {
 		hookStatus = h.hooks.CurrentStatusMessage()
 	}
-	h.layout.StatusBar.Update(chat.Status{
+	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
 		ModelName:           h.modelDisplayName(),
@@ -1019,7 +1019,7 @@ func (h *Host) pollGitBarAsync() {
 	go func() {
 		snap := readGitSnapshot(cwd)
 		h.engine.Update(func() {
-			h.layout.GitBar.SetSnapshot(snap)
+			h.view.GitBar.SetSnapshot(snap)
 			h.engine.RequestRender()
 		})
 	}()
@@ -1045,9 +1045,9 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 }
 
 func (h *Host) appendDocumentNode(c tui.Component) {
-	h.layout.Document.Append(c)
-	if h.layout.Transcript.PinnedBottom() {
-		h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(c)
+	if h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
 	} else {
 		h.refreshStatus()
 	}
@@ -1075,8 +1075,8 @@ func (h *Host) updateNotice(n *chat.Notice, kind chat.NoticeKind, text string) {
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
 	h.dismissOverlay()
-	if h.layout != nil && h.layout.Suggestions != nil {
-		h.layout.Suggestions.Clear()
+	if h.view != nil && h.view.Suggestions != nil {
+		h.view.Suggestions.Clear()
 	}
 	h.activeOverlayComp = comp
 	h.activeOverlay = h.engine.ShowOverlay(comp, opts)
@@ -1107,8 +1107,8 @@ func (h *Host) onTerminalResize(sz term.Size) {
 
 func (h *Host) applyTerminalResize(sz term.Size) {
 	h.termSize = sz
-	if h.layout != nil && h.layout.Root != nil {
-		tui.InvalidateTree(h.layout.Root)
+	if h.view != nil && h.view.Root != nil {
+		tui.InvalidateTree(h.view.Root)
 	}
 	if h.activeOverlayComp != nil {
 		tui.InvalidateTree(h.activeOverlayComp)
@@ -1122,7 +1122,7 @@ func (h *Host) applyTerminalResize(sz term.Size) {
 // composer/status dock chrome) for primary-screen scrollback after exiting
 // ModeFullscreen.
 func (h *Host) renderExitTranscript() string {
-	if h.session == nil || h.layout == nil || h.layout.Document == nil {
+	if h.session == nil || h.view == nil || h.view.Document == nil {
 		return ""
 	}
 	snap := h.session.Snapshot()
@@ -1137,7 +1137,7 @@ func (h *Host) renderExitTranscript() string {
 		Theme:    h.engine.Theme(),
 		Viewport: term.Size{Width: width, Height: max(24, h.termSize.Height)},
 	}
-	lines := h.layout.Document.Render(ctx, width)
+	lines := h.view.Document.Render(ctx, width)
 	if len(lines) == 0 {
 		return ""
 	}
@@ -1146,11 +1146,11 @@ func (h *Host) renderExitTranscript() string {
 
 func (h *Host) showDockedPrompt(comp tui.Component) {
 	h.dismissOverlay()
-	if h.layout == nil || h.layout.PromptSlot == nil {
+	if h.view == nil || h.view.PromptSlot == nil {
 		return
 	}
-	h.layout.Suggestions.Clear()
-	h.layout.PromptSlot.Set(comp)
+	h.view.Suggestions.Clear()
+	h.view.PromptSlot.Set(comp)
 	for _, tc := range h.activeTools {
 		tc.SetDockedModalActive(true)
 	}
@@ -1158,15 +1158,15 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 		env.SetDockedModalActive(true)
 	}
 	h.syncGroupState()
-	h.engine.SetFocus(h.layout.PromptSlot)
+	h.engine.SetFocus(h.view.PromptSlot)
 	h.engine.RequestRender()
 }
 
 func (h *Host) clearDockedPrompt() {
-	if h.layout == nil || h.layout.PromptSlot == nil || !h.layout.PromptSlot.Active() {
+	if h.view == nil || h.view.PromptSlot == nil || !h.view.PromptSlot.Active() {
 		return
 	}
-	h.layout.PromptSlot.Clear()
+	h.view.PromptSlot.Clear()
 	h.syncGroupState()
 	if len(h.pendingPrompts) > 0 {
 		next := h.pendingPrompts[0]
@@ -1180,12 +1180,12 @@ func (h *Host) clearDockedPrompt() {
 	for _, env := range h.allEnvelopes {
 		env.SetDockedModalActive(false)
 	}
-	h.engine.SetFocus(h.layout.Composer)
+	h.engine.SetFocus(h.view.Composer)
 	h.engine.RequestRender()
 }
 
 func (h *Host) dismissDockedPromptIf(comp tui.Component) {
-	if h.layout == nil || h.layout.PromptSlot == nil || h.layout.PromptSlot.Current() != comp {
+	if h.view == nil || h.view.PromptSlot == nil || h.view.PromptSlot.Current() != comp {
 		return
 	}
 	h.clearDockedPrompt()
@@ -1210,15 +1210,15 @@ func (h *Host) startSpinnerLoop() {
 				breathTick := subTick%clockDivisor == 0
 				h.engine.Update(func() {
 					changed := false
-					modalActive := h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active()
+					modalActive := h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active()
 					if h.activeAssistant != nil && h.activeAssistant.TickThinking() {
 						changed = true
 					}
-					if h.layout.Wait.Active() {
+					if h.view.Wait.Active() {
 						if breathTick {
-							h.layout.Wait.Tick()
+							h.view.Wait.Tick()
 							changed = true
-						} else if h.layout.Wait.TickClock() {
+						} else if h.view.Wait.TickClock() {
 							changed = true
 						}
 					}
@@ -1284,7 +1284,7 @@ func (h *Host) stopSpinnerLoop() {
 }
 
 func (h *Host) refreshTracker() bool {
-	if h.tracker == nil || h.layout == nil || h.layout.Tracker == nil {
+	if h.tracker == nil || h.view == nil || h.view.Tracker == nil {
 		return false
 	}
 	items := h.tracker.List()
@@ -1295,9 +1295,9 @@ func (h *Host) refreshTracker() bool {
 			break
 		}
 	}
-	had := h.layout.Tracker.Visible()
-	hadHistory := h.layout.Tracker.ComposerHistory()
-	h.layout.Tracker.SetParams(chat.TrackerListParams{
+	had := h.view.Tracker.Visible()
+	hadHistory := h.view.Tracker.ComposerHistory()
+	h.view.Tracker.SetParams(chat.TrackerListParams{
 		Items:            items,
 		StreamActive:     h.streaming,
 		CompletionShown:  h.taskCompletionShown,
@@ -1314,14 +1314,14 @@ func (h *Host) refreshTracker() bool {
 			return task.TaskInfo{}
 		},
 	})
-	history := h.layout.Tracker.ComposerHistory()
-	if h.layout.Wait != nil {
-		h.layout.Wait.SetHistoryHint(history)
+	history := h.view.Tracker.ComposerHistory()
+	if h.view.Wait != nil {
+		h.view.Wait.SetHistoryHint(history)
 	}
 	if anyRunning {
-		h.layout.Tracker.Tick()
+		h.view.Tracker.Tick()
 	}
-	return had != h.layout.Tracker.Visible() || hadHistory != history || anyRunning
+	return had != h.view.Tracker.Visible() || hadHistory != history || anyRunning
 }
 
 func (h *Host) stopPumps() {

@@ -9,9 +9,9 @@ import (
 	"github.com/genai-io/tui-go"
 )
 
-// Layout holds the single declarative component tree shared across both
+// View holds the single declarative component tree shared across both
 // ModeFullscreen and ModeInline, matching original San's visual hierarchy.
-type Layout struct {
+type View struct {
 	Root        *tui.Stack
 	Transcript  *tui.ScrollView
 	Document    *tui.List
@@ -29,7 +29,7 @@ type Layout struct {
 	hideTracker bool
 }
 
-func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout {
+func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 	doc := tui.NewList()
 	if welcome != nil {
 		doc.Append(welcome)
@@ -45,7 +45,7 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	statusBar := chat.NewStatusBar()
 	gitBar := chat.NewGitBar()
 
-	l := &Layout{
+	v := &View{
 		Transcript:  transcript,
 		Document:    doc,
 		Welcome:     welcome,
@@ -65,7 +65,7 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 	// Keep the task tracker visible above docked Approval / AskUserQuestion
 	// modals so background workers and their "Awaiting approval" state stay in view.
 	trackerVisible := func(vp tui.Size) bool {
-		return !l.hideTracker && tracker.Visible() && vp.Height >= 16
+		return !v.hideTracker && tracker.Visible() && vp.Height >= 16
 	}
 	suggestionsVisible := func(_ tui.Size) bool {
 		return !promptSlot.Active() && suggestions.Visible()
@@ -111,13 +111,13 @@ func newLayout(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *Layout
 		tui.Box(chat.NewSeparator()).Fixed(1),
 		tui.Box(statusBar).Min(1),
 		tui.Box(gitBar).WhenSize(func(vp tui.Size) bool {
-			return l.showGitBar && gitBar.Visible() && vp.Height >= 10
+			return v.showGitBar && gitBar.Visible() && vp.Height >= 10
 		}),
 	).Min(1)
 
-	l.Root = tui.VStack(
+	v.Root = tui.VStack(
 		transcript.Fill(),
 		dock,
 	)
-	return l
+	return v
 }

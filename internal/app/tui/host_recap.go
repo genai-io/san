@@ -179,7 +179,7 @@ func (h *Host) shouldAutoRecap(cfg setting.RecapSettings) bool {
 // hasDraft reports a draft in the composer: the user is already back in the
 // conversation, so an unasked recap would only interrupt.
 func (h *Host) hasDraft() bool {
-	return h.layout != nil && h.layout.Composer != nil && strings.TrimSpace(h.layout.Composer.Text()) != ""
+	return h.view != nil && h.view.Composer != nil && strings.TrimSpace(h.view.Composer.Text()) != ""
 }
 
 // sessionQuiet reports whether the conversation is holding still: no turn at
@@ -345,7 +345,7 @@ func closeRecording(c *session.Completion) {
 // ── Card ────────────────────────────────────────────────────────────────────
 
 func (h *Host) openRecapCard() {
-	if h.recap.card != nil || h.layout == nil {
+	if h.recap.card != nil || h.view == nil {
 		return
 	}
 	h.recap.card = chat.NewRecap()
@@ -366,20 +366,20 @@ func (h *Host) closeRecapCard() {
 	if h.recap.card == nil {
 		return
 	}
-	if h.layout != nil {
-		h.layout.Document.Remove(h.recap.card)
+	if h.view != nil {
+		h.view.Document.Remove(h.recap.card)
 	}
 	h.recap.card = nil
 	h.requestRender()
 }
 
 func (h *Host) addRecapComponent(c *chat.Recap) {
-	if h.layout == nil {
+	if h.view == nil {
 		return
 	}
-	h.layout.Document.Append(c)
-	if h.layout.Transcript.PinnedBottom() {
-		h.layout.Transcript.ScrollToBottom()
+	h.view.Document.Append(c)
+	if h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
 	}
 	h.requestRender()
 }
@@ -442,10 +442,10 @@ func (h *Host) recapFacts() string {
 // waitingOn names what an open prompt waits for from the user, "" when
 // nothing does.
 func (h *Host) waitingOn() string {
-	if h.layout == nil || h.layout.PromptSlot == nil {
+	if h.view == nil || h.view.PromptSlot == nil {
 		return ""
 	}
-	switch h.layout.PromptSlot.Current().(type) {
+	switch h.view.PromptSlot.Current().(type) {
 	case *overlay.Approval:
 		return "approval"
 	case *overlay.Question:

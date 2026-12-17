@@ -15,7 +15,7 @@ San 的交互式外壳运行在 [`github.com/genai-io/tui-go`](https://github.co
   选区复制、页内搜索和流畅滚动；退出时通过 `ExitDumpTranscript` 将已渲染的对话记录
   干净输出回主终端缓冲区，不丢失历史。
 - **Inline（`--tui-mode inline`）** —— 直接在主终端内联渲染，不切换备用屏幕，与全屏
-  模式共享同一套声明式 `Layout` 组件树。
+  模式共享同一套声明式 `View` 组件树。
 
 无论哪种模式，界面上的每个元素都实现 `tui.Component`（`Render(ctx, width) []string`），
 清晰分为上下两层：
@@ -31,7 +31,7 @@ San 的交互式外壳运行在 [`github.com/genai-io/tui-go`](https://github.co
 DEC 2026 同步输出（`\x1b[?2026h ... \x1b[?2026l`）中刷给终端。即使某节点增高导致
 相邻行位移，也只重刷位移后的终端行，内存里未变动的节点仍直接命中缓存。
 
-### 声明式布局树（`internal/app/tui/layout.go`）
+### 声明式视图树（`internal/app/tui/view.go`）
 
 `tui-go` v0.6 通过四个正交容器（`Box`、`Stack`、`ScrollView`、`List`）与链式尺寸、
 滚动、可见性修饰器组装整个屏幕布局：
@@ -64,12 +64,12 @@ Root (tui.VStack)
 `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）使用
 `tui.Box(...).Border(tui.BorderRounded).Pad(...)`（`internal/app/tui/overlay/panel.go`）
 绘制圆角卡片，并通过 `engine.ShowOverlay(...)` 悬浮在 `Root` 之上。阻断式人机交互提示
-（`overlay.Approval`、`overlay.Question`、`overlay.Secret`）挂载在 `Layout.PromptSlot`
+（`overlay.Approval`、`overlay.Question`、`overlay.Secret`）挂载在 `View.PromptSlot`
 （`*tui.BoxView`）中，保持上方对话记录和 `chat.Tracker` 持续可见。
 
 ## 虚拟化、缓存、窗口缩放与实时换肤
 
-- **虚拟化 `tui.List`**：`Layout.Document` 仅测量和渲染当前视口可见范围（加少量预读
+- **虚拟化 `tui.List`**：`View.Document` 仅测量和渲染当前视口可见范围（加少量预读
   缓冲）内的节点，数千行长会话的单帧开销仍为 O(viewport)；流式输出期间只需失效尾部
   活跃的 `AssistantMessage` 或 `ToolCall`。
 - **实时缩放重排**：终端尺寸变化时，`tui-go` 将新宽度传入可见节点。由于 `Node.Cache`
@@ -163,7 +163,7 @@ Root (tui.VStack)
 
 | 关注点 | 文件 |
 | --- | --- |
-| 声明式屏幕布局 | [`internal/app/tui/layout.go`](../../internal/app/tui/layout.go) |
+| 声明式屏幕视图 | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | 主题色板与深浅 token | [`internal/app/tui/chat/palette.go`](../../internal/app/tui/chat/palette.go) |
 | 欢迎页、用户/助手消息 | [`internal/app/tui/chat/welcome.go`](../../internal/app/tui/chat/welcome.go)、[`message.go`](../../internal/app/tui/chat/message.go) |
 | 零依赖代码语法高亮 | [`internal/app/tui/chat/code_highlight.go`](../../internal/app/tui/chat/code_highlight.go) |

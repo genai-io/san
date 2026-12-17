@@ -23,8 +23,8 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 	})
 
 	// Populate transcript with selectable text and render once so ScrollView layout exists.
-	h.layout.Document.Clear()
-	h.layout.Document.Append(chat.NewUserMessage("copy this exact phrase from transcript"))
+	h.view.Document.Clear()
+	h.view.Document.Append(chat.NewUserMessage("copy this exact phrase from transcript"))
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 
@@ -36,7 +36,7 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 	}
 
 	// 1. With non-empty draft in Composer, Ctrl+C copies active selection and preserves the draft.
-	h.layout.Composer.SetText("keep my important draft")
+	h.view.Composer.SetText("keep my important draft")
 	sel := selectRow0()
 	if sel == "" {
 		t.Fatalf("expected non-empty mouse drag selection on transcript row 0")
@@ -44,7 +44,7 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 	beforeLen := len(ht.RawOutput())
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
 
-	if got := h.layout.Composer.Text(); got != "keep my important draft" {
+	if got := h.view.Composer.Text(); got != "keep my important draft" {
 		t.Fatalf("Ctrl+C with active selection cleared composer draft: got %q, want %q", got, "keep my important draft")
 	}
 	if h.Engine().Selection() != "" {
@@ -59,7 +59,7 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 
 	// 2. Pressing Ctrl+C again with NO selection clears the composer draft normally.
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if got := h.layout.Composer.Text(); got != "" {
+	if got := h.view.Composer.Text(); got != "" {
 		t.Fatalf("Ctrl+C without selection should clear composer draft, got %q", got)
 	}
 
@@ -92,19 +92,19 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 		t.Fatalf("expected transcript selection while docked prompt is active")
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if cancelled || !h.layout.PromptSlot.Active() {
+	if cancelled || !h.view.PromptSlot.Active() {
 		t.Fatalf("Ctrl+C with active selection must not cancel docked prompt")
 	}
 	h.clearDockedPrompt()
 
 	// 5. Ctrl+Shift+C also copies active selection without clearing draft.
-	h.layout.Composer.SetText("preserve on ctrl+shift+c")
+	h.view.Composer.SetText("preserve on ctrl+shift+c")
 	if sel := selectRow0(); sel == "" {
 		t.Fatalf("expected selection before Ctrl+Shift+C")
 	}
 	beforeShift := len(ht.RawOutput())
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl | term.ModShift})
-	if got := h.layout.Composer.Text(); got != "preserve on ctrl+shift+c" {
+	if got := h.view.Composer.Text(); got != "preserve on ctrl+shift+c" {
 		t.Fatalf("Ctrl+Shift+C cleared composer draft: got %q", got)
 	}
 	if h.Engine().Selection() != "" {

@@ -241,26 +241,26 @@ func TestFlowSubcommandsCompletionsAndImagesAndPersistence(t *testing.T) {
 	}
 
 	// 3. Footer update notice renders right-aligned even when idle.
-	h.layout.Wait.SetUpdateNotice("v9.9.9 installed · Restart to update")
+	h.view.Wait.SetUpdateNotice("v9.9.9 installed · Restart to update")
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "v9.9.9 installed · Restart to update") {
 		t.Fatalf("expected update notice above composer, got:\n%s", screen)
 	}
-	h.layout.Wait.SetUpdateNotice("")
+	h.view.Wait.SetUpdateNotice("")
 
 	// 4. Composer ghost suggestion renders and accepts on Tab.
-	h.layout.Composer.SetGhostSuggestion("run go test ./...")
+	h.view.Composer.SetGhostSuggestion("run go test ./...")
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "run go test ./...") {
 		t.Fatalf("expected ghost suggestion in composer, got:\n%s", screen)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
-	if got := h.layout.Composer.Text(); got != "run go test ./..." {
+	if got := h.view.Composer.Text(); got != "run go test ./..." {
 		t.Fatalf("expected Tab to accept ghost suggestion, got %q", got)
 	}
-	h.layout.Composer.SetText("")
+	h.view.Composer.SetText("")
 
 	// 5. Session metadata persistence & restoration round-trip.
 	_ = h.session.Close()
@@ -366,7 +366,7 @@ func TestRemainingParityPolish(t *testing.T) {
 	h.pendingQueue.push("third follow-up", nil)
 	h.refreshQueuePreview()
 	shortCtx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 100, Height: 18}}
-	qPlain := ansi.Strip(strings.Join(h.layout.Queue.Render(shortCtx, 100), "\n"))
+	qPlain := ansi.Strip(strings.Join(h.view.Queue.Render(shortCtx, 100), "\n"))
 	if !strings.Contains(qPlain, "+2 more queued") {
 		t.Fatalf("expected compact +2 more queued overflow on short viewport, got:\n%s", qPlain)
 	}
@@ -479,7 +479,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// passed as the prompt budget).
 	h.contextTokens = 25_000
 	h.refreshStatus()
-	lowRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
+	lowRaw := strings.Join(h.view.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(lowRaw, th.Fg(th.Dim, "25.0k/1.0M")) {
 		t.Fatalf("expected low token usage to render in normal Dim theme color, got raw:\n%q", lowRaw)
 	}
@@ -487,7 +487,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// Approaching compaction (750k / 900k = 83%) should shift to Warning.
 	h.contextTokens = 750_000
 	h.refreshStatus()
-	warnRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
+	warnRaw := strings.Join(h.view.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(warnRaw, th.Fg(th.Warning, "750.0k/1.0M")) {
 		t.Fatalf("expected >=80%% compaction usage to render in Warning color, got raw:\n%q", warnRaw)
 	}
@@ -495,7 +495,7 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 	// Imminent compaction (860k / 900k = 95.5%) should shift to Error red.
 	h.contextTokens = 860_000
 	h.refreshStatus()
-	errRaw := strings.Join(h.layout.StatusBar.Render(ctx, 140), "\n")
+	errRaw := strings.Join(h.view.StatusBar.Render(ctx, 140), "\n")
 	if !strings.Contains(errRaw, th.Fg(th.Error, "860.0k/1.0M")) {
 		t.Fatalf("expected >=95%% compaction usage to render in Error color, got raw:\n%q", errRaw)
 	}

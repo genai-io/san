@@ -21,7 +21,7 @@ package tui
 // Host coordinates the tui-go App, layout tree, runtime session, and feature handles.
 type Host struct {
     app        *tui.App
-    layout     *Layout         // Root VStack: Transcript (tui.List) + Dock (Queue/Tracker/Wait/Composer/Status/Git)
+    view       *View           // Root VStack: Transcript (tui.List) + Dock (Queue/Tracker/Wait/Composer/Status/Git)
     runtime    *runtime.Runtime
     features   *appFeatures    // feature-layer handles
     // ...
@@ -239,7 +239,7 @@ Files under `internal/app/tui`:
 | File | Role |
 |---|---|
 | `host.go` | `Host` struct, `Run()` entrypoint (`tui.App`), lifecycle, and keybindings. |
-| `layout.go` | Declarative `tui.VStack` layout assembling the virtualized `tui.List` transcript and bottom dock. |
+| `view.go` | Declarative `tui.VStack` view assembling the virtualized `tui.List` transcript and bottom dock. |
 | `host_turn.go` | Prompt submission, turn queue draining, streaming event handling, and compaction. |
 | `host_agent.go` | Agent construction, permission wiring, tool side effects, and workspace watchers. |
 | `host_permissions.go` | FIFO human-interaction queue (`ask.PreparePermission`, approvals, questions, secrets). |

@@ -136,8 +136,8 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 			seq := h.branchSummarizeSeq
 			h.branchSummarizing = true
 			h.branchSummarizeCancel = sumCancel
-			if h.layout != nil && h.layout.Wait != nil {
-				h.layout.Wait.Start("Summarizing branch…")
+			if h.view != nil && h.view.Wait != nil {
+				h.view.Wait.Start("Summarizing branch…")
 			}
 			if h.engine != nil {
 				h.engine.RequestRender()
@@ -164,8 +164,8 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 					}
 					h.branchSummarizeCancel = nil
 					h.branchSummarizing = false
-					if h.layout != nil && h.layout.Wait != nil {
-						h.layout.Wait.Stop()
+					if h.view != nil && h.view.Wait != nil {
+						h.view.Wait.Stop()
 					}
 					if h.session != owner || h.streaming {
 						return
@@ -1537,9 +1537,9 @@ func (h *Host) openTaskViewer() {
 					h.submitOrQueue(prompt)
 				}
 			case "approve":
-				if h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active() {
+				if h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active() {
 					h.dismissOverlay()
-					h.engine.SetFocus(h.layout.PromptSlot)
+					h.engine.SetFocus(h.view.PromptSlot)
 					h.engine.RequestRender()
 				} else {
 					viewer.SetStatus("No pending approval for "+row.ID, false)

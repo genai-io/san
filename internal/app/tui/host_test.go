@@ -131,7 +131,7 @@ func TestHostStreamingToolExpandThinkingAndPalette(t *testing.T) {
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
 	h.Engine().RenderNow()
-	if h.Engine().Focused() != h.Layout().Composer {
+	if h.Engine().Focused() != h.View().Composer {
 		t.Fatalf("expected Composer focus restored after palette Esc")
 	}
 }
@@ -142,7 +142,7 @@ func TestHostApprovalOverlayResolvesPermissionGate(t *testing.T) {
 	am := chat.NewAssistantMessage(chat.ThinkingCollapsed)
 	am.SetText("Running tests to verify changes.")
 	am.Finish(false)
-	h.Layout().Document.Append(am)
+	h.View().Document.Append(am)
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 
@@ -335,7 +335,7 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 			continue
 		}
 		h.dismissOverlay()
-		h.Layout().Document.Clear()
+		h.View().Document.Clear()
 		h.Submit("/" + name)
 		h.Engine().RenderNow()
 		screen := strings.Join(ht.ScreenLines(), "\n")
@@ -376,18 +376,18 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 		}
 		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEscape})
 		h.Engine().RenderNow()
-		if h.Engine().Focused() != h.Layout().Composer {
+		if h.Engine().Focused() != h.View().Composer {
 			t.Fatalf("panel %s did not restore Composer focus on Esc", tc.cmd)
 		}
 	}
 
 	// Slash subcommand suggestions appear for both static (/memory ) and group (/group ).
 	h.updateSlashSuggestions("/memory ")
-	if !h.Layout().Suggestions.Visible() {
+	if !h.View().Suggestions.Visible() {
 		t.Fatalf("expected subcommand suggestions for '/memory '")
 	}
 	h.updateSlashSuggestions("/group ")
-	if !h.Layout().Suggestions.Visible() {
+	if !h.View().Suggestions.Visible() {
 		t.Fatalf("expected subcommand suggestions for '/group '")
 	}
 
@@ -611,18 +611,18 @@ func TestOverlaySafetyConfirmationsAndInteractions(t *testing.T) {
 	h.clearDockedPrompt()
 
 	// 5. Smart slash completion: "/btw" completes to "/btw " without firing empty command.
-	h.Layout().Composer.SetText("/bt")
+	h.View().Composer.SetText("/bt")
 	h.updateSlashSuggestions("/bt")
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
-	if got := h.Layout().Composer.Text(); got != "/btw " {
+	if got := h.View().Composer.Text(); got != "/btw " {
 		t.Fatalf("expected smart slash completion to '/btw ', got %q", got)
 	}
 
 	// 6. Streaming queue recall on Up arrow when composer is empty.
-	h.Layout().Composer.SetText("")
+	h.View().Composer.SetText("")
 	h.pendingQueue.push("follow-up task", nil)
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyUp})
-	if got := h.Layout().Composer.Text(); got != "follow-up task" || h.pendingQueue.len() != 0 {
+	if got := h.View().Composer.Text(); got != "follow-up task" || h.pendingQueue.len() != 0 {
 		t.Fatalf("expected Up on empty composer to recall queued prompt, got text=%q queue=%v", got, h.pendingQueue.texts())
 	}
 }
@@ -809,7 +809,7 @@ func TestComposerAndUserMessageNormalizeCRPaste(t *testing.T) {
 	})
 	h.Engine().RenderNow()
 
-	if got := h.Layout().Composer.Text(); strings.ContainsRune(got, '\r') {
+	if got := h.View().Composer.Text(); strings.ContainsRune(got, '\r') {
 		t.Fatalf("composer retained literal CR: %q", got)
 	}
 	composerScreen := strings.Join(ht.ScreenLines(), "\n")
@@ -819,7 +819,7 @@ func TestComposerAndUserMessageNormalizeCRPaste(t *testing.T) {
 
 	// Even if a UserMessage receives raw CR content directly (e.g. from CLI args or history),
 	// it must render cleanly on separate lines without overwriting column 0.
-	h.Layout().Document.Append(chat.NewUserMessage("请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true）"))
+	h.View().Document.Append(chat.NewUserMessage("请调用 AskUserQuestion 工具向我提 2 个问题：第 2 \r  题为多选（multiSelect: true）"))
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 	docScreen := strings.Join(ht.ScreenLines(), "\n")
@@ -946,7 +946,7 @@ func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
 	// 3. Bare /btw pre-fills composer with "/btw " instead of adding noisy usage text to transcript.
 	h.Submit("/btw")
 	h.Engine().RenderNow()
-	if got := h.Layout().Composer.Text(); got != "/btw " {
+	if got := h.View().Composer.Text(); got != "/btw " {
 		t.Fatalf("bare /btw composer text = %q, want %q", got, "/btw ")
 	}
 }

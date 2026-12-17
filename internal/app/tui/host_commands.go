@@ -21,18 +21,18 @@ import (
 
 func (h *Host) updateSlashSuggestions(text string) {
 	if strings.Contains(text, "\n") {
-		h.layout.Suggestions.Clear()
+		h.view.Suggestions.Clear()
 		return
 	}
 	// @file path suggestions when the trailing token starts with '@'.
 	if atIdx := fileQueryStart(text); atIdx >= 0 {
 		query := text[atIdx+1:]
 		matches := matchFileSuggestions(h.cwd, text[:atIdx], query, 12)
-		h.layout.Suggestions.SetItems(matches)
+		h.view.Suggestions.SetItems(matches)
 		return
 	}
 	if !strings.HasPrefix(text, "/") {
-		h.layout.Suggestions.Clear()
+		h.view.Suggestions.Clear()
 		return
 	}
 	prefix := strings.TrimPrefix(strings.ToLower(text), "/")
@@ -89,7 +89,7 @@ func (h *Host) updateSlashSuggestions(text string) {
 			})
 		}
 	}
-	h.layout.Suggestions.SetItems(matches)
+	h.view.Suggestions.SetItems(matches)
 }
 
 func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bool) {

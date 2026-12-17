@@ -17,7 +17,7 @@ AI agent CLIs — in two selectable screen modes (`--tui-mode fullscreen|inline`
   `ExitDumpTranscript` writes the rendered conversation transcript cleanly back
   onto the primary terminal buffer so history stays in terminal scrollback.
 - **Inline (`--tui-mode inline`)** — renders directly in the primary terminal
-  without entering the alternate screen, sharing the exact same `Layout` tree.
+  without entering the alternate screen, sharing the exact same `View` tree.
 
 In both modes, every UI element implements `tui.Component` (`Render(ctx, width) []string`),
 organized into two clean layers:
@@ -37,7 +37,7 @@ envelope (`\x1b[?2026h ... \x1b[?2026l`). If a node's height changes and shifts
 neighboring lines, only the shifted terminal rows repaint while unchanged nodes
 stay cached in memory.
 
-### Declarative layout (`internal/app/tui/layout.go`)
+### Declarative view (`internal/app/tui/view.go`)
 
 `tui-go` v0.6 composes layouts from four unified containers (`Box`, `Stack`,
 `ScrollView`, and `List`) with chainable sizing, scrolling, and visibility
@@ -73,12 +73,12 @@ Centered panels (`/models`, `/resume`, `/settings`, `/reflect`, `/tasks`,
 (`internal/app/tui/overlay/panel.go`) and mount above `Root` via
 `engine.ShowOverlay(...)`. Docked human-in-the-loop prompts
 (`overlay.Approval`, `overlay.Question`, `overlay.Secret`) mount inside
-`Layout.PromptSlot` (`*tui.BoxView`) so the live transcript and `chat.Tracker`
+`View.PromptSlot` (`*tui.BoxView`) so the live transcript and `chat.Tracker`
 remain visible above them.
 
 ## Virtualization, caching, resize, and live theme switching
 
-- **Virtualized `tui.List`**: `Layout.Document` only measures and renders nodes
+- **Virtualized `tui.List`**: `View.Document` only measures and renders nodes
   intersecting the visible viewport (plus a small lookahead window). Long
   sessions with thousands of rows stay O(viewport) per frame; streaming only
   invalidates the active tail `AssistantMessage` or `ToolCall`.
@@ -190,7 +190,7 @@ The `chat.ToolCall` family lives across domain-focused files in
 
 | Concern | File |
 | --- | --- |
-| Declarative screen layout | [`internal/app/tui/layout.go`](../../internal/app/tui/layout.go) |
+| Declarative screen view | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | Theme palettes & dark/light tokens | [`internal/app/tui/chat/palette.go`](../../internal/app/tui/chat/palette.go) |
 | Welcome banner, user/assistant messages | [`internal/app/tui/chat/welcome.go`](../../internal/app/tui/chat/welcome.go), [`message.go`](../../internal/app/tui/chat/message.go) |
 | Zero-dependency syntax highlighting | [`internal/app/tui/chat/code_highlight.go`](../../internal/app/tui/chat/code_highlight.go) |

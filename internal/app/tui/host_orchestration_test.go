@@ -129,7 +129,7 @@ func TestSubmitDuringCompactionQueuesPromptInsteadOfDispatching(t *testing.T) {
 func TestCtrlCClosesActiveOverlayWithoutClearingComposer(t *testing.T) {
 	h, _ := newTestHost(t, 100, 30)
 
-	h.layout.Composer.SetText("unsent draft")
+	h.view.Composer.SetText("unsent draft")
 	panel := overlay.NewListPanel(nil, overlay.ListPanelOptions{Title: "Test"})
 	h.showWideCard(panel)
 	if h.activeOverlay == nil {
@@ -143,7 +143,7 @@ func TestCtrlCClosesActiveOverlayWithoutClearingComposer(t *testing.T) {
 	if h.activeOverlay != nil {
 		t.Fatal("expected Ctrl+C to dismiss active overlay")
 	}
-	if got := h.layout.Composer.Text(); got != "unsent draft" {
+	if got := h.view.Composer.Text(); got != "unsent draft" {
 		t.Fatalf("Ctrl+C bled past overlay and cleared composer: got %q", got)
 	}
 }
@@ -351,7 +351,7 @@ func TestInterruptDrainsQueuedPromptWithoutPendingTurnReceipt(t *testing.T) {
 	if h.pendingQueue.len() != 0 {
 		t.Fatalf("expected Interrupt to drain pendingQueue when runtime has no in-flight receipt, got %v", h.pendingQueue.texts())
 	}
-	if h.layout.Queue.Visible() {
+	if h.view.Queue.Visible() {
 		t.Fatal("expected QueuePreview to hide after draining pendingQueue")
 	}
 }
@@ -454,7 +454,7 @@ func TestInterruptMidTurnDispatchesQueuedPromptEndToEnd(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.engine.Update(func() {
-			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.view.Queue.Visible()
 		})
 		if <-idle {
 			return
@@ -571,7 +571,7 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 		queued <- len(got) == 2 &&
 			got[0] == "steer mid-turn now" &&
 			got[1] == "/theme" &&
-			h.layout.Queue.Visible() &&
+			h.view.Queue.Visible() &&
 			strings.Contains(screen, "❭ steer mid-turn now") &&
 			strings.Contains(screen, "❭ /theme") &&
 			strings.Contains(screen, "↑ edit · Ctrl+U clear")
@@ -615,7 +615,7 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 			midCheck <- "expected streaming=true during step 2"
 		case len(got) != 1 || got[0] != "/theme":
 			midCheck <- "pendingQueue=" + strings.Join(got, ",") + " want [/theme]"
-		case !h.layout.Queue.Visible():
+		case !h.view.Queue.Visible():
 			midCheck <- "expected QueuePreview still visible for trailing /theme"
 		case !strings.Contains(screen, "❭ /theme"):
 			midCheck <- "expected QueuePreview to now show /theme, screen:\n" + screen
@@ -642,7 +642,7 @@ func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		h.engine.Update(func() {
-			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.view.Queue.Visible()
 		})
 		if <-idle {
 			if err := h.session.Err(); err != nil {

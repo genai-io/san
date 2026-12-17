@@ -104,7 +104,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	todo.TrackWorker(h.tracker, info)
 	h.refreshTracker()
 	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 30}}
-	trackerPlain := ansi.Strip(strings.Join(h.layout.Tracker.Render(rctx, 160), "\n"))
+	trackerPlain := ansi.Strip(strings.Join(h.view.Tracker.Render(rctx, 160), "\n"))
 	if !strings.Contains(trackerPlain, "≣ Tasks") || !strings.Contains(trackerPlain, "Run unit check") {
 		t.Fatalf("expected Bubble Tea tracker header and worker row, got:\n%s", trackerPlain)
 	}
@@ -208,7 +208,7 @@ func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
 
 	// 1. No tasks or queued prompt -> routine "On it" is shown.
 	h.streaming = true
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	if screen := render(); !strings.Contains(screen, "On it") {
 		t.Fatalf("expected routine wait indicator when idle, got:\n%s", screen)
 	}
@@ -233,14 +233,14 @@ func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
 	}
 
 	// 3. Explicit wait status (Retrying) stays visible alongside the task tracker.
-	h.layout.Wait.Start("Retrying · attempt 2")
+	h.view.Wait.Start("Retrying · attempt 2")
 	screen = render()
 	if !strings.Contains(screen, "Retrying · attempt 2") || !strings.Contains(screen, "≣ Tasks") {
 		t.Fatalf("expected Retrying status alongside task tracker, got:\n%s", screen)
 	}
 
 	// 4. Short viewport (< 16 rows) hides the tracker, so routine "On it" shows again.
-	h.layout.Wait.Start("")
+	h.view.Wait.Start("")
 	ht.Resize(120, 14)
 	screen = render()
 	if strings.Contains(screen, "≣ Tasks") {
@@ -256,7 +256,7 @@ func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
 	todo.CompleteWorker(h.tracker, info)
 	h.markTaskCompletionShown(info.ID, 0)
 	h.refreshTracker()
-	if h.layout.Tracker.Visible() {
+	if h.view.Tracker.Visible() {
 		t.Fatalf("expected tracker to report Visible()=false after completion is shown")
 	}
 	if screen = render(); !strings.Contains(screen, "On it") {
@@ -264,11 +264,11 @@ func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
 	}
 
 	// 6. Queued follow-up prompt hides routine "On it".
-	h.layout.Queue.SetItems([]string{"follow up prompt"})
+	h.view.Queue.SetItems([]string{"follow up prompt"})
 	if screen = render(); strings.Contains(screen, "On it") {
 		t.Fatalf("expected routine wait indicator to hide while queued prompt is visible, got:\n%s", screen)
 	}
-	h.layout.Queue.SetItems(nil)
+	h.view.Queue.SetItems(nil)
 
 	// 7. InferenceEnd spawning a foreground tool stops the wait indicator so the tool row owns live progress.
 	h.applyOutboxEvent(sdkagent.InferenceEnd{
@@ -283,7 +283,7 @@ func TestForegroundWaitYieldsToTasksAndQueue(t *testing.T) {
 			}},
 		},
 	})
-	if h.layout.Wait.Active() {
+	if h.view.Wait.Active() {
 		t.Fatalf("expected wait indicator to stop once active tool call takes over")
 	}
 }
@@ -341,8 +341,8 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected CallerAgent and DiffMeta preview in docked approval, got:\n%s", screen)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if !decidedCalled || decided != overlay.ApprovalReject || h.layout.PromptSlot.Active() {
-		t.Fatalf("expected Ctrl+C to reject and dismiss docked approval, called=%v choice=%v active=%v", decidedCalled, decided, h.layout.PromptSlot.Active())
+	if !decidedCalled || decided != overlay.ApprovalReject || h.view.PromptSlot.Active() {
+		t.Fatalf("expected Ctrl+C to reject and dismiss docked approval, called=%v choice=%v active=%v", decidedCalled, decided, h.view.PromptSlot.Active())
 	}
 	delete(h.awaitingTaskApprovals, bgInfo.ID)
 
@@ -372,14 +372,14 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		Type:  ai.EventBlockDelta,
 		Block: ai.Block{Type: ai.BlockText, Text: "Let me check that."},
 	}})
-	if h.layout.Wait.Active() {
+	if h.view.Wait.Active() {
 		t.Fatalf("expected BlockText to stop Wait")
 	}
 	h.applyOutboxEvent(sdkagent.InferenceUpdate{Delta: ai.Event{
 		Type:     ai.EventProgress,
 		Progress: &ai.Progress{ToolName: "Bash"},
 	}})
-	if !h.layout.Wait.Active() {
+	if !h.view.Wait.Active() {
 		t.Fatalf("expected EventProgress to reactivate Wait for Drafting command…")
 	}
 	if screen = render(); !strings.Contains(screen, "Drafting command…") {

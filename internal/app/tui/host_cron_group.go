@@ -264,7 +264,7 @@ func (h *Host) syncGroupState() {
 	}
 	state := group.Idle
 	switch {
-	case h.layout != nil && h.layout.PromptSlot != nil && h.layout.PromptSlot.Active():
+	case h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active():
 		state = group.Approval
 	case h.streaming:
 		state = group.Working
@@ -404,9 +404,9 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 		env := chat.NewAgentEnvelope(content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
-		h.layout.Document.Append(env)
-		if h.layout.Transcript.PinnedBottom() {
-			h.layout.Transcript.ScrollToBottom()
+		h.view.Document.Append(env)
+		if h.view.Transcript.PinnedBottom() {
+			h.view.Transcript.ScrollToBottom()
 		}
 	} else {
 		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Group message from @%s", msgs[0].From))
@@ -425,7 +425,7 @@ func (h *Host) deliverGroupTurnContent(content string) {
 			return
 		}
 		h.streaming = true
-		h.layout.Wait.Start("")
+		h.view.Wait.Start("")
 		h.refreshTracker()
 		h.syncGroupState()
 	}
@@ -434,7 +434,7 @@ func (h *Host) deliverGroupTurnContent(content string) {
 	}); err != nil {
 		if !wasStreaming {
 			h.streaming = false
-			h.layout.Wait.Stop()
+			h.view.Wait.Stop()
 			h.syncGroupState()
 		}
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send group message: %v", err))

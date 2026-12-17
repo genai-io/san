@@ -176,7 +176,7 @@ func (h *Host) openSettingsPanel() {
 					func() bool { return h.showGitBar },
 					func() {
 						h.showGitBar = !h.showGitBar
-						h.layout.showGitBar = h.showGitBar
+						h.view.showGitBar = h.showGitBar
 						_ = setting.SaveGitBar(h.showGitBar)
 						if h.settings != nil {
 							_ = h.settings.Reload(h.cwd)

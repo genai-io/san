@@ -39,11 +39,11 @@ func TestHostInputHistoryPersistsAcrossRestartAndSkipsExit(t *testing.T) {
 	h1 := newHistoryTestHost(t, cwd, false)
 
 	// Up immediately recalls the pre-existing persisted history.
-	h1.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h1.layout.Composer.Text(); got != "older\nmultiline" {
+	h1.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h1.view.Composer.Text(); got != "older\nmultiline" {
 		t.Fatalf("first Up on startup = %q, want 'older\\nmultiline'", got)
 	}
-	h1.layout.Composer.SetText("")
+	h1.view.Composer.SetText("")
 
 	// Submit commands/prompts and exit requests (plain and slash forms).
 	h1.Submit("/help")
@@ -61,14 +61,14 @@ func TestHostInputHistoryPersistsAcrossRestartAndSkipsExit(t *testing.T) {
 
 	// Starting a brand-new Host in the same workspace restores all submissions.
 	h2 := newHistoryTestHost(t, cwd, false)
-	h2.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h2.layout.Composer.Text(); got != "first line\nsecond line" {
+	h2.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h2.view.Composer.Text(); got != "first line\nsecond line" {
 		t.Fatalf("Up after restart = %q, want 'first line\\nsecond line'", got)
 	}
 	// Move from line 2 to line 1, then recall /help.
-	h2.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	h2.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h2.layout.Composer.Text(); got != "/help" {
+	h2.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	h2.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h2.view.Composer.Text(); got != "/help" {
 		t.Fatalf("previous entry after restart = %q, want '/help'", got)
 	}
 }
@@ -84,8 +84,8 @@ func TestHostInputHistoryNoSessionDoesNotWriteDisk(t *testing.T) {
 
 	h.Submit("/help")
 	// In-memory recall works during the ephemeral session...
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h.layout.Composer.Text(); got != "/help" {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h.view.Composer.Text(); got != "/help" {
 		t.Fatalf("in-memory Up = %q, want '/help'", got)
 	}
 	// ...while disk history remains untouched.
@@ -103,19 +103,19 @@ func TestHostInputHistoryWorkspaceChangeKeepsHistoryLocalAndRestoresDraft(t *tes
 	saveInputHistory(b, []string{"sent B"})
 
 	h := newHistoryTestHost(t, a, false)
-	h.layout.Composer.SetText("/help")
+	h.view.Composer.SetText("/help")
 	h.reloadWorkspaceOnCwdChange(b)
 
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h.layout.Composer.Text(); got != "sent B" {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h.view.Composer.Text(); got != "sent B" {
 		t.Fatalf("B recall = %q, want 'sent B'", got)
 	}
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	if got := h.layout.Composer.Text(); got != "/help" {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if got := h.view.Composer.Text(); got != "/help" {
 		t.Fatalf("restored draft = %q, want '/help'", got)
 	}
 
-	h.Submit(h.layout.Composer.Text())
+	h.Submit(h.view.Composer.Text())
 	if got := loadInputHistory(b); !slices.Equal(got, []string{"sent B", "/help"}) {
 		t.Fatalf("B history after submit = %q", got)
 	}
@@ -125,14 +125,14 @@ func TestHostInputHistoryWorkspaceChangeKeepsHistoryLocalAndRestoresDraft(t *tes
 
 	// Changing workspace while previewing an untouched recall must restore the
 	// user's stashed draft rather than leaving the old workspace's entry behind.
-	h.layout.Composer.SetText("next draft")
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	h.view.Composer.SetText("next draft")
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	h.reloadWorkspaceOnCwdChange(a)
-	if got := h.layout.Composer.Text(); got != "next draft" {
+	if got := h.view.Composer.Text(); got != "next draft" {
 		t.Fatalf("draft behind recalled entry = %q, want 'next draft'", got)
 	}
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h.layout.Composer.Text(); got != "sent A" {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h.view.Composer.Text(); got != "sent A" {
 		t.Fatalf("A recall after returning = %q, want 'sent A'", got)
 	}
 }
@@ -148,9 +148,9 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 
 	// Editable queued prompt must not enter history while still queued.
 	h.Submit("canceled prompt")
-	if h.pendingQueue.len() != 1 || len(h.layout.Composer.History()) != 0 || len(loadInputHistory(cwd)) != 0 {
+	if h.pendingQueue.len() != 1 || len(h.view.Composer.History()) != 0 || len(loadInputHistory(cwd)) != 0 {
 		t.Fatalf("queued prompt leaked into history early: queue=%v mem=%v disk=%v",
-			h.pendingQueue.texts(), h.layout.Composer.History(), loadInputHistory(cwd))
+			h.pendingQueue.texts(), h.view.Composer.History(), loadInputHistory(cwd))
 	}
 	// Cancelling the queue via Ctrl+U leaves history clean.
 	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
@@ -162,11 +162,11 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 	const queuedCmd = "/help"
 	const draft = "unfinished draft"
 	h.Submit(queuedCmd)
-	h.layout.Composer.SetText(draft)
+	h.view.Composer.SetText(draft)
 
 	// Ending the turn releases queuedCmd in the background without wiping draft.
 	h.finishStreaming(nil, core.Result{}, false)
-	if got := h.layout.Composer.Text(); got != draft {
+	if got := h.view.Composer.Text(); got != draft {
 		t.Fatalf("releasing queued prompt clobbered composer draft: got %q, want %q", got, draft)
 	}
 	if got := loadInputHistory(cwd); !slices.Equal(got, []string{queuedCmd}) {
@@ -174,12 +174,12 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 	}
 
 	// Up recalls the released prompt; Down restores the composer draft.
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	if got := h.layout.Composer.Text(); got != queuedCmd {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	if got := h.view.Composer.Text(); got != queuedCmd {
 		t.Fatalf("Up recalled %q, want %q", got, queuedCmd)
 	}
-	h.layout.Composer.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	if got := h.layout.Composer.Text(); got != draft {
+	h.view.Composer.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if got := h.view.Composer.Text(); got != draft {
 		t.Fatalf("Down restored %q, want %q", got, draft)
 	}
 }
@@ -225,7 +225,7 @@ func TestHostInputHistorySkipsHookBlockedPrompt(t *testing.T) {
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
 	h.Submit("sk-secret-with-model")
 
-	if got := h.layout.Composer.History(); len(got) != 0 {
+	if got := h.view.Composer.History(); len(got) != 0 {
 		t.Fatalf("hook-blocked prompt leaked into composer history: %q", got)
 	}
 	if got := loadInputHistory(cwd); len(got) != 0 {
