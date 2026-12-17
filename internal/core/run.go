@@ -37,6 +37,7 @@ type agent struct {
 	inbox        chan Inbound
 	outbox       chan Event
 	onEvent      func(Event)
+	onStep       func(context.Context)
 
 	// inner holds the conversation and runs one exchange at a time.
 	inner *sdkagent.Agent
@@ -425,6 +426,9 @@ func (a *agent) fold(ctx context.Context, event sdkagent.Event, out *Result) {
 		}
 	}
 	a.emit(ctx, event)
+	if added, ok := event.(sdkagent.MessageAdded); ok && len(added.Message.ToolResults()) > 0 && a.onStep != nil && ctx.Err() == nil {
+		a.onStep(ctx)
+	}
 }
 
 func (a *agent) emitContextNotice(ctx context.Context) {

@@ -61,25 +61,32 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 		t.Fatalf("expected streaming byte size on merged header row, got %q", linesBeforeQueue[tasksRowBefore])
 	}
 
-	// 2. Queueing 2 follow-up prompts renders a 1-row pill ABOVE Tasks with 1 blank
+	// 2. Queueing 2 follow-up prompts renders both rows directly ABOVE Tasks with 1 blank
 	// breathing row, and Tasks stays anchored on the exact same screen Y (zero jump!).
 	h.layout.Queue.SetItems([]string{"顺便帮我查一下 CI", "再看一下 PR 状态"})
 	linesWithQueue := renderLines()
 	tasksRowAfter := findRow(linesWithQueue, "≣ Tasks")
-	queueRow := findRow(linesWithQueue, "Queued")
+	firstQueueRow := findRow(linesWithQueue, "顺便帮我查一下 CI")
+	secondQueueRow := findRow(linesWithQueue, "再看一下 PR 状态")
 	if tasksRowAfter != tasksRowBefore {
 		t.Fatalf("Tasks jumped vertically when queueing messages: before=%d after=%d\n%s",
 			tasksRowBefore, tasksRowAfter, strings.Join(linesWithQueue, "\n"))
 	}
-	if queueRow < 0 || queueRow != tasksRowAfter-2 {
-		t.Fatalf("expected compact Queued pill 2 rows above Tasks (1 blank breathing row), queue=%d tasks=%d:\n%s",
-			queueRow, tasksRowAfter, strings.Join(linesWithQueue, "\n"))
+	if firstQueueRow < 0 || secondQueueRow != firstQueueRow+1 || secondQueueRow != tasksRowAfter-2 {
+		t.Fatalf("expected 2 stacked queued rows 2 rows above Tasks (1 blank breathing row), first=%d second=%d tasks=%d:\n%s",
+			firstQueueRow, secondQueueRow, tasksRowAfter, strings.Join(linesWithQueue, "\n"))
 	}
-	if strings.TrimSpace(linesWithQueue[queueRow+1]) != "" {
-		t.Fatalf("expected blank breathing row between Queued pill and Tasks, got %q", linesWithQueue[queueRow+1])
+	if strings.TrimSpace(linesWithQueue[secondQueueRow+1]) != "" {
+		t.Fatalf("expected blank breathing row between queued rows and Tasks, got %q", linesWithQueue[secondQueueRow+1])
 	}
-	if !strings.Contains(linesWithQueue[queueRow], "+1 more queued") {
-		t.Fatalf("expected '+1 more queued' in compact pill, got %q", linesWithQueue[queueRow])
+	if !strings.HasPrefix(linesWithQueue[firstQueueRow], "❭ ") || !strings.HasPrefix(linesWithQueue[secondQueueRow], "❭ ") {
+		t.Fatalf("expected queued rows to start with prompt glyph '❭ ', got %q / %q", linesWithQueue[firstQueueRow], linesWithQueue[secondQueueRow])
+	}
+	if strings.Contains(linesWithQueue[firstQueueRow], "Queued") || strings.Contains(linesWithQueue[secondQueueRow], "Queued") {
+		t.Fatalf("expected queued rows to omit leading 'Queued' label, got %q / %q", linesWithQueue[firstQueueRow], linesWithQueue[secondQueueRow])
+	}
+	if !strings.Contains(linesWithQueue[secondQueueRow], "↑ edit") {
+		t.Fatalf("expected edit hint on last queued row, got %q", linesWithQueue[secondQueueRow])
 	}
 
 	// 3. Expanded queue selection (↑ navigation) shows selectable rows cleanly.
@@ -90,16 +97,16 @@ func TestDockRhythmZeroJumpAndMergedTaskStatus(t *testing.T) {
 	}
 	h.layout.Queue.SetSelectIdx(-1)
 
-	// 4. Without Tasks, Queued pill + explicit Wait keep a 1-row breathing gap.
+	// 4. Without Tasks, queued rows + explicit Wait keep a 1-row breathing gap.
 	info.Status = task.StatusCompleted
 	todo.CompleteWorker(h.tracker, info)
 	h.markTaskCompletionShown(info.ID, 0)
 	h.refreshTracker()
 	linesWaitQueue := renderLines()
-	qRow := findRow(linesWaitQueue, "Queued")
+	qRow := findRow(linesWaitQueue, "再看一下 PR 状态")
 	wRow := findRow(linesWaitQueue, "Drafting command…")
 	if qRow < 0 || wRow < 0 || wRow != qRow+2 || strings.TrimSpace(linesWaitQueue[qRow+1]) != "" {
-		t.Fatalf("expected 1 blank breathing row between Queued pill (%d) and Wait (%d):\n%s",
+		t.Fatalf("expected 1 blank breathing row between last queued row (%d) and Wait (%d):\n%s",
 			qRow, wRow, strings.Join(linesWaitQueue, "\n"))
 	}
 }

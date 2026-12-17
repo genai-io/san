@@ -2,18 +2,24 @@ package tui
 
 import (
 	"context"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 	"github.com/genai-io/tui-go/term"
 )
 
@@ -115,8 +121,8 @@ func TestSubmitDuringCompactionQueuesPromptInsteadOfDispatching(t *testing.T) {
 
 	h.compacting = true
 	h.Submit("follow up after compact")
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "follow up after compact" {
-		t.Fatalf("pendingQueue = %v, want prompt queued during compaction", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "follow up after compact" {
+		t.Fatalf("pendingQueue = %v, want prompt queued during compaction", got)
 	}
 }
 
@@ -313,8 +319,8 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 	h.branchSummarizeCancel = func() { canceled = true }
 
 	h.Submit("queued during branch summary")
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "queued during branch summary" {
-		t.Fatalf("pendingQueue = %v, want prompt queued during branch summary", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "queued during branch summary" {
+		t.Fatalf("pendingQueue = %v, want prompt queued during branch summary", got)
 	}
 	if h.drainIdleQueues() {
 		t.Fatal("drainIdleQueues must not drain while branch summary is in flight")
@@ -324,6 +330,329 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 	if !canceled || h.branchSummarizing {
 		t.Fatalf("Interrupt must cancel in-flight branch summary (canceled=%v summarizing=%v)", canceled, h.branchSummarizing)
 	}
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("Interrupt must drain queued prompt after canceling branch summary, got %v", h.pendingQueue.texts())
+	}
+}
+
+func TestInterruptDrainsQueuedPromptWithoutPendingTurnReceipt(t *testing.T) {
+	h, _ := newTestHost(t, 100, 30)
+
+	h.streaming = true
+	h.Submit("/theme")
+	if got := h.pendingQueue.texts(); len(got) != 1 || got[0] != "/theme" {
+		t.Fatalf("pendingQueue = %v, want [/theme]", got)
+	}
+
+	h.Interrupt()
+	if h.streaming {
+		t.Fatal("expected Interrupt to clear streaming")
+	}
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("expected Interrupt to drain pendingQueue when runtime has no in-flight receipt, got %v", h.pendingQueue.texts())
+	}
+	if h.layout.Queue.Visible() {
+		t.Fatal("expected QueuePreview to hide after draining pendingQueue")
+	}
+}
+
+type driverTestProvider struct{ driver *aitest.Driver }
+
+func (p driverTestProvider) Name() string { return "driver-test" }
+func (p driverTestProvider) Client(string, map[string]string) (*ai.Client, error) {
+	return ai.NewClientWithDriver(p.driver, ai.Model{ID: "test-model", ContextWindow: 16000, MaxOutput: 512}), nil
+}
+func (p driverTestProvider) ListModels(context.Context) ([]llm.ModelInfo, error) {
+	return []llm.ModelInfo{{ID: "test-model", ContextWindow: 16000, MaxOutput: 512}}, nil
+}
+
+func TestInterruptMidTurnDispatchesQueuedPromptEndToEnd(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, _ := newTestHost(t, 100, 30)
+
+	turn1Entered := make(chan struct{})
+	turn2Got := make(chan string, 1)
+	turn2Done := make(chan struct{})
+
+	driver := aitest.New(
+		func(ctx context.Context, _ *ai.Request) iter.Seq2[ai.Delta, error] {
+			return func(yield func(ai.Delta, error) bool) {
+				close(turn1Entered)
+				<-ctx.Done()
+				yield(ai.Delta{}, ctx.Err())
+			}
+		},
+		func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
+			return func(yield func(ai.Delta, error) bool) {
+				var lastUser string
+				for _, m := range req.Messages {
+					if m.Role == ai.RoleUser {
+						lastUser = m.Text()
+					}
+				}
+				turn2Got <- lastUser
+				for d, err := range aitest.Says("queued turn completed")(ctx, req) {
+					if !yield(d, err) {
+						return
+					}
+				}
+				close(turn2Done)
+			}
+		},
+	)
+	h.provider = driverTestProvider{driver: driver}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "driver-test", ModelID: "test-model"}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- h.engine.Run(ctx) }()
+	defer func() {
+		cancel()
+		h.engine.Stop()
+		<-runDone
+	}()
+
+	h.engine.Update(func() {
+		h.Submit("first slow prompt")
+	})
+	select {
+	case <-turn1Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn 1 to start")
+	}
+
+	queued := make(chan bool, 1)
+	h.engine.Update(func() {
+		h.Submit("second queued prompt")
+		got := h.pendingQueue.texts()
+		queued <- len(got) == 1 && got[0] == "second queued prompt"
+	})
+	if !<-queued {
+		t.Fatal("expected second prompt to be queued while turn 1 is running")
+	}
+
+	h.engine.Update(func() {
+		h.Interrupt()
+	})
+
+	select {
+	case got := <-turn2Got:
+		if !strings.Contains(got, "second queued prompt") {
+			t.Fatalf("turn 2 user prompt = %q, want it to contain %q", got, "second queued prompt")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for queued prompt to dispatch after Interrupt")
+	}
+
+	select {
+	case <-turn2Done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn 2 to complete")
+	}
+
+	idle := make(chan bool, 1)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		h.engine.Update(func() {
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
+		})
+		if <-idle {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("host did not settle idle with empty queue after turn 2")
+}
+
+type midTurnGateTool struct {
+	name    string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (g *midTurnGateTool) Name() string        { return g.name }
+func (g *midTurnGateTool) Description() string { return "blocking test tool" }
+func (g *midTurnGateTool) Icon() string        { return "" }
+func (g *midTurnGateTool) Schema() core.ToolSchema {
+	return ai.ToolSchema[struct{}](g.name, "blocking test tool")
+}
+func (g *midTurnGateTool) Execute(ctx context.Context, _ map[string]any, _ string) toolresult.ToolResult {
+	close(g.started)
+	select {
+	case <-g.release:
+		return toolresult.ToolResult{Success: true, Output: "tool1_ok"}
+	case <-ctx.Done():
+		return toolresult.NewErrorResult(g.name, ctx.Err().Error())
+	}
+}
+
+func TestMidTurnQueuedPromptInjectsAtStepBoundaryBeforeNextInference(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	prevBash, hadBash := tool.Default().Get(tool.ToolBash)
+	gate := &midTurnGateTool{
+		name:    tool.ToolBash,
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	tool.Register(gate)
+	t.Cleanup(func() {
+		if hadBash && prevBash != nil {
+			tool.Register(prevBash)
+		} else {
+			tool.Default().Unregister(gate.name)
+		}
+	})
+
+	h, ht := newTestHost(t, 100, 30)
+	h.settings = setting.New(setting.NewData())
+	h.applyOperationMode(setting.ModeBypassPermissions)
+
+	step2Msgs := make(chan []ai.Message, 1)
+	step2Release := make(chan struct{})
+	step2Done := make(chan struct{})
+
+	driver := aitest.New(
+		aitest.Asks(ai.ToolCall{
+			ID:    "call-mid-1",
+			Name:  gate.name,
+			Input: `{}`,
+		}),
+		func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
+			return func(yield func(ai.Delta, error) bool) {
+				copied := append([]ai.Message(nil), req.Messages...)
+				step2Msgs <- copied
+				select {
+				case <-step2Release:
+				case <-ctx.Done():
+					yield(ai.Delta{}, ctx.Err())
+					return
+				}
+				for d, err := range aitest.Says("steered ok")(ctx, req) {
+					if !yield(d, err) {
+						return
+					}
+				}
+				close(step2Done)
+			}
+		},
+	)
+	h.provider = driverTestProvider{driver: driver}
+	h.currentModel = &llm.CurrentModelInfo{Provider: "driver-test", ModelID: "test-model"}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- h.engine.Run(ctx) }()
+	defer func() {
+		cancel()
+		h.engine.Stop()
+		<-runDone
+	}()
+
+	h.engine.Update(func() {
+		h.Submit("run step 1")
+	})
+
+	select {
+	case <-gate.started:
+	case <-time.After(3 * time.Second):
+		h.engine.Update(func() { h.engine.RenderNow() })
+		time.Sleep(50 * time.Millisecond)
+		t.Fatalf("timed out waiting for step 1 tool to start (calls=%d, screen=\n%s)", driver.Calls(), strings.Join(ht.ScreenLines(), "\n"))
+	}
+
+	queued := make(chan bool, 1)
+	h.engine.Update(func() {
+		h.Submit("steer mid-turn now")
+		h.Submit("/theme")
+		h.engine.RenderNow()
+		screen := strings.Join(ht.ScreenLines(), "\n")
+		got := h.pendingQueue.texts()
+		queued <- len(got) == 2 &&
+			got[0] == "steer mid-turn now" &&
+			got[1] == "/theme" &&
+			h.layout.Queue.Visible() &&
+			strings.Contains(screen, "❭ steer mid-turn now") &&
+			strings.Contains(screen, "❭ /theme") &&
+			strings.Contains(screen, "↑ edit · Ctrl+U clear")
+	})
+	if !<-queued {
+		t.Fatalf("expected mid-turn prompt and slash command queued while tool is running, screen:\n%s", strings.Join(ht.ScreenLines(), "\n"))
+	}
+
+	close(gate.release)
+
+	var msgs []ai.Message
+	select {
+	case msgs = <-step2Msgs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for step 2 inference")
+	}
+
+	toolIdx, steerIdx := -1, -1
+	for i, m := range msgs {
+		if len(m.ToolResults()) > 0 {
+			toolIdx = i
+		}
+		if m.Role == ai.RoleUser && strings.Contains(m.Text(), "steer mid-turn now") {
+			steerIdx = i
+		}
+		if strings.Contains(m.Text(), "/theme") {
+			t.Fatalf("slash command /theme must not be injected mid-turn into inference messages: %+v", msgs)
+		}
+	}
+	if toolIdx < 0 || steerIdx <= toolIdx {
+		t.Fatalf("expected mid-turn prompt after tool result in step 2 (toolIdx=%d steerIdx=%d), msgs=%+v", toolIdx, steerIdx, msgs)
+	}
+
+	midCheck := make(chan string, 1)
+	h.engine.Update(func() {
+		h.engine.RenderNow()
+		screen := strings.Join(ht.ScreenLines(), "\n")
+		got := h.pendingQueue.texts()
+		switch {
+		case !h.streaming:
+			midCheck <- "expected streaming=true during step 2"
+		case len(got) != 1 || got[0] != "/theme":
+			midCheck <- "pendingQueue=" + strings.Join(got, ",") + " want [/theme]"
+		case !h.layout.Queue.Visible():
+			midCheck <- "expected QueuePreview still visible for trailing /theme"
+		case !strings.Contains(screen, "❭ /theme"):
+			midCheck <- "expected QueuePreview to now show /theme, screen:\n" + screen
+		case !strings.Contains(screen, "❭ steer mid-turn now"):
+			midCheck <- "expected injected prompt visible in transcript, screen:\n" + screen
+		default:
+			midCheck <- ""
+		}
+	})
+	if errMsg := <-midCheck; errMsg != "" {
+		close(step2Release)
+		t.Fatal(errMsg)
+	}
+
+	close(step2Release)
+
+	select {
+	case <-step2Done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for step 2 completion")
+	}
+
+	idle := make(chan bool, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		h.engine.Update(func() {
+			idle <- !h.streaming && h.pendingQueue.len() == 0 && !h.layout.Queue.Visible()
+		})
+		if <-idle {
+			if err := h.session.Err(); err != nil {
+				t.Fatalf("session recording error after mid-turn steer: %v", err)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("host did not settle idle and drain trailing /theme slash command after turn end")
 }
 
 func TestParseMarketplaceSourceResolvesAgainstHostCWD(t *testing.T) {

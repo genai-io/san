@@ -91,8 +91,12 @@ User types `hello`, presses **Enter**.
    - If a turn, compaction, branch summary, or capturing Flow is active
      (`h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()`),
      ordinary messages are queued into `h.pendingQueue` (alongside any pasted
-     image attachments) and shown in `chat.QueuePreview` above the dock. Side
-     commands (`/btw`, `/recap`, `/group`) and `/flow stop` still execute immediately.
+     image attachments) and shown in `chat.QueuePreview` above the dock. While
+     queued, prompts remain editable (`↑`) and clearable (`Ctrl+U`). Ordinary
+     user prompts inject mid-turn at the next step boundary (after a tool batch
+     finishes, before the next inference); slash commands wait for the turn
+     boundary. Side commands (`/btw`, `/recap`, `/group`) and `/flow stop`
+     still execute immediately.
    - Otherwise, dispatches slash commands (Path B), shell `!` escapes, or sends
      a user turn via `dispatchTurnWithDisplay`:
      - Resolves pasted and file-referenced images (`host_images.go`).
@@ -131,13 +135,19 @@ Three producers can fire while no user is typing:
 | Subagent / task completion & `SendMessage` | `task` lifecycle handler → `mail.Send(mail.Main, ...)` | Forwarded to `Host` via `engine.Update`; display notice renders immediately, content enters agent inbox |
 | Group inbox & file watcher | Background watchers (`host_cron_group.go`, `host_background.go`) | Delivered onto UI goroutine via `engine.Update` |
 
-### Drain at turn boundary
+### Drain at step & turn boundaries
+
+Between steps of a streaming turn (`core.Config.OnStep` → `Host.drainMidTurnQueue`),
+leading non-slash prompts in `h.pendingQueue` are injected directly into the
+upcoming inference so user steering takes effect immediately after the current
+tool batch finishes.
 
 When a turn finishes (`core.TurnEnded` → `finishStreaming` in `host_turn.go`), or
 after compaction or branch summarization completes, `drainIdleQueues()` picks the
 next pending item in priority order:
 
-1. Queued user prompts (`h.pendingQueue`) — user input always wins.
+1. Queued user prompts (`h.pendingQueue`) — user input always wins (and also
+   drains when the user interrupts a turn, compaction, or branch summary).
 2. Deferred cron prompts.
 3. Deferred async hook continuations.
 

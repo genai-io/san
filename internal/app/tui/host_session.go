@@ -168,11 +168,8 @@ func (h *Host) resetConversation() {
 	h.clearPromptSuggestion()
 	h.releaseGroupOnSwitch()
 	h.resetSessionScopedState()
-	h.pendingQueue = nil
-	h.queuedImages = nil
-	if h.layout != nil && h.layout.Queue != nil {
-		h.layout.Queue.SetItems(nil)
-	}
+	h.pendingQueue.clear()
+	h.refreshQueuePreview()
 	h.clearPendingImages()
 	h.beforeGoal = nil
 	h.autopilotContinuations = 0

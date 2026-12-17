@@ -193,6 +193,7 @@ type Config struct {
 	OutboxBuf               int           // outbox channel buffer size, default 64; -1 = no outbox (subagent path)
 	// OnEvent observes lifecycle events synchronously, even when OutboxBuf is -1.
 	OnEvent func(Event)
+	OnStep  func(context.Context)
 }
 
 // Deliberately small: ride out a brief blip — overload, a rate limit, a
@@ -261,6 +262,7 @@ func NewAgent(cfg Config) Agent {
 		wake:         make(chan struct{}, 1),
 		outbox:       outbox,
 		onEvent:      cfg.OnEvent,
+		onStep:       cfg.OnStep,
 	}
 
 	// The SDK agent needs a client and San has none yet: which one answers a

@@ -148,14 +148,14 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 
 	// Editable queued prompt must not enter history while still queued.
 	h.Submit("canceled prompt")
-	if len(h.pendingQueue) != 1 || len(h.layout.Composer.History()) != 0 || len(loadInputHistory(cwd)) != 0 {
+	if h.pendingQueue.len() != 1 || len(h.layout.Composer.History()) != 0 || len(loadInputHistory(cwd)) != 0 {
 		t.Fatalf("queued prompt leaked into history early: queue=%v mem=%v disk=%v",
-			h.pendingQueue, h.layout.Composer.History(), loadInputHistory(cwd))
+			h.pendingQueue.texts(), h.layout.Composer.History(), loadInputHistory(cwd))
 	}
 	// Cancelling the queue via Ctrl+U leaves history clean.
 	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	if len(h.pendingQueue) != 0 || len(loadInputHistory(cwd)) != 0 {
-		t.Fatalf("canceled prompt should not be persisted: queue=%v disk=%v", h.pendingQueue, loadInputHistory(cwd))
+	if h.pendingQueue.len() != 0 || len(loadInputHistory(cwd)) != 0 {
+		t.Fatalf("canceled prompt should not be persisted: queue=%v disk=%v", h.pendingQueue.texts(), loadInputHistory(cwd))
 	}
 
 	// Queue a slash command that will execute cleanly when the turn ends.

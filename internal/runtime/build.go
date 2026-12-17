@@ -97,6 +97,7 @@ type BuildParams struct {
 	// OnEvent observes every agent lifecycle event synchronously, alongside
 	// outbox delivery. Used by the trace writer; nil leaves recording off.
 	OnEvent func(core.Event)
+	OnStep  func(context.Context)
 	// Recording owns native runtime and utility-call records. Application hosts
 	// always bind it; unrecorded embedders and focused tests may leave it nil.
 	Recording *session.Session
@@ -395,6 +396,7 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		},
 		ResultFilter: p.ResultFilter,
 		OnEvent:      p.OnEvent,
+		OnStep:       p.OnStep,
 
 		StreamFirstChunkTimeout: p.StreamFirstChunkTimeout,
 		StreamIdleTimeout:       p.StreamIdleTimeout,

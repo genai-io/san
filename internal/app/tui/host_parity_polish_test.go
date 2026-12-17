@@ -191,8 +191,8 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	h.enqueuePrompt("queued one")
 	h.layout.Composer.SetText("still typing")
 	handled = h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	if !handled || len(h.pendingQueue) != 0 {
-		t.Fatalf("expected Ctrl+U to clear pendingQueue even when composer has text, got %v", h.pendingQueue)
+	if !handled || h.pendingQueue.len() != 0 {
+		t.Fatalf("expected Ctrl+U to clear pendingQueue even when composer has text, got %v", h.pendingQueue.texts())
 	}
 
 	// Ctrl+D quits when composer is empty even while streaming.
@@ -231,8 +231,8 @@ func TestMidStreamSlashQueueImagesResumeNoticesAndResize(t *testing.T) {
 	h.nextImageID = 1
 	h.Submit("look at [Image #1]")
 	h.Submit("/compact")
-	if len(h.pendingQueue) != 2 || h.pendingQueue[1] != "/compact" {
-		t.Fatalf("expected mid-stream prompt and /compact queued, got %v", h.pendingQueue)
+	if got := h.pendingQueue.texts(); len(got) != 2 || got[1] != "/compact" {
+		t.Fatalf("expected mid-stream prompt and /compact queued, got %v", got)
 	}
 	h.clearPendingImages() // simulates Ctrl+C clearing composer draft
 	if _, ok := h.pendingImages[1]; ok {

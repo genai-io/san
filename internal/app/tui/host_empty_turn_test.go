@@ -229,7 +229,7 @@ func TestStopNoticeDisplaysImmediatelyWithHooksAndQueuedFollowUp(t *testing.T) {
 		h, ht := newTestHost(t, 100, 24)
 		h.hooks = nil
 		h.streaming = true
-		h.pendingQueue = []string{"next queued prompt"}
+		h.pendingQueue.push("next queued prompt", nil)
 
 		h.applyOutboxEvent(core.TurnEnded{Result: core.Result{
 			StopReason: core.StopMaxSteps,
