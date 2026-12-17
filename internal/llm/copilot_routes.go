@@ -2,25 +2,34 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// TODO(sdk-go): Parsing /v1/messages and preferring /responses from Copilot's
-// supported_endpoints belongs in sdk-go's model listing and endpoint.MergeListing.
+// TODO(sdk-go): Parsing /v1/messages, preferring /responses from Copilot's
+// supported_endpoints, and reading capabilities (limits and reasoning_effort)
+// belong in sdk-go's model listing and endpoint.MergeListing.
 
 const copilotModelsMaxSniffBytes = 8 << 20
 
-// copilotRoute holds the wire protocol and base Compat selected for one Copilot
-// model from the endpoint's live supported_endpoints list.
+// copilotRoute holds the wire protocol, base Compat, token limits, and
+// advertised reasoning capabilities selected for one Copilot model from the
+// endpoint's live /models listing.
 type copilotRoute struct {
-	api    ai.API
-	compat any
+	api               ai.API
+	compat            any
+	name              string
+	contextWindow     int
+	maxOutput         int
+	supportsReasoning bool
+	reasoning         []ai.ReasoningLevel
 }
 
 // copilotRouteTable records per-model supported_endpoints observed from
@@ -50,11 +59,12 @@ func (r *copilotRouteTable) wrapClient(client *http.Client) *http.Client {
 	return &out
 }
 
-// apply stamps a Copilot model with the protocol advertised in its live
-// supported_endpoints list. When the protocol changes from the endpoint's
-// default, Compat is replaced with that protocol's base Compat and Reasoning is
-// cleared so vendorModels.resolve rebuilds the reasoning ladder for the real
-// wire dialect.
+// apply stamps a Copilot model with the protocol and reasoning capabilities
+// advertised in its live /models entry. When the protocol changes from the
+// endpoint's default, Compat is replaced with that protocol's base Compat and
+// Reasoning is cleared unless the live listing supplied explicit rungs. For
+// /chat/completions models that advertise reasoning_effort support, Compat
+// enables ThinkingEffort so the wire request carries reasoning_effort.
 func (r *copilotRouteTable) apply(m ai.Model) ai.Model {
 	if r == nil || m.ID == "" {
 		return m
@@ -65,36 +75,179 @@ func (r *copilotRouteTable) apply(m ai.Model) ai.Model {
 	if !ok {
 		return m
 	}
-	if m.API != route.api {
+	if route.api != "" && m.API != route.api {
 		m.API = route.api
 		m.Compat = route.compat
 		m.Reasoning = nil
 	}
+	if m.API == ai.APIOpenAIChat && route.supportsReasoning {
+		compat := ai.CompatOf[ai.OpenAIChatCompat](m)
+		if compat.Thinking == ai.ThinkingNone {
+			compat.Thinking = ai.ThinkingEffort
+			m.Compat = compat
+		}
+	}
+	if len(route.reasoning) > 0 {
+		m.Reasoning = slices.Clone(route.reasoning)
+	}
+	if route.name != "" && (m.Name == "" || m.Name == m.ID) {
+		m.Name = route.name
+	}
+	if route.contextWindow > 0 {
+		m.ContextWindow = route.contextWindow
+	}
+	if route.maxOutput > 0 {
+		m.MaxOutput = route.maxOutput
+	}
 	return m
+}
+
+type copilotModelListingItem struct {
+	ID                        string   `json:"id"`
+	Name                      string   `json:"name"`
+	SupportedEndpoints        []string `json:"supported_endpoints"`
+	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts"`
+	DefaultReasoningEffort    string   `json:"default_reasoning_effort"`
+	Capabilities              *struct {
+		Limits *struct {
+			MaxContextWindowTokens int `json:"max_context_window_tokens"`
+			MaxPromptTokens        int `json:"max_prompt_tokens"`
+			MaxOutputTokens        int `json:"max_output_tokens"`
+		} `json:"limits"`
+		Supports *struct {
+			ReasoningEffort        json.RawMessage `json:"reasoning_effort"`
+			DefaultReasoningEffort string          `json:"default_reasoning_effort"`
+		} `json:"supports"`
+	} `json:"capabilities"`
 }
 
 func (r *copilotRouteTable) recordModelsJSON(raw []byte) {
 	var listing struct {
-		Data []struct {
-			ID                 string   `json:"id"`
-			SupportedEndpoints []string `json:"supported_endpoints"`
-		} `json:"data"`
+		Data []copilotModelListingItem `json:"data"`
 	}
 	if json.Unmarshal(raw, &listing) != nil || len(listing.Data) == 0 {
 		return
 	}
 	next := make(map[string]copilotRoute, len(listing.Data))
 	for _, item := range listing.Data {
-		if item.ID == "" || len(item.SupportedEndpoints) == 0 {
+		if item.ID == "" {
 			continue
 		}
-		if api, compat, ok := selectCopilotProtocol(item.SupportedEndpoints); ok {
-			next[strings.ToLower(item.ID)] = copilotRoute{api: api, compat: compat}
+		api, compat, hasProtocol := selectCopilotProtocol(item.SupportedEndpoints)
+		supportsReasoning, reasoning := parseCopilotReasoning(item)
+		var contextWindow, maxOutput int
+		if item.Capabilities != nil && item.Capabilities.Limits != nil {
+			lim := item.Capabilities.Limits
+			contextWindow = cmp.Or(lim.MaxContextWindowTokens, lim.MaxPromptTokens)
+			maxOutput = lim.MaxOutputTokens
+		}
+		name := strings.TrimSpace(item.Name)
+		if !hasProtocol && !supportsReasoning && contextWindow == 0 && maxOutput == 0 && name == "" {
+			continue
+		}
+		if api == ai.APIOpenAIChat && supportsReasoning {
+			compat = ai.OpenAIChatCompat{Thinking: ai.ThinkingEffort}
+		}
+		next[strings.ToLower(item.ID)] = copilotRoute{
+			api:               api,
+			compat:            compat,
+			name:              name,
+			contextWindow:     contextWindow,
+			maxOutput:         maxOutput,
+			supportsReasoning: supportsReasoning,
+			reasoning:         reasoning,
 		}
 	}
 	r.mu.Lock()
 	r.routes = next
 	r.mu.Unlock()
+}
+
+// parseCopilotReasoning extracts reasoning_effort support and advertised rungs
+// from a Copilot GET /models entry. Copilot may advertise reasoning_effort
+// under capabilities.supports.reasoning_effort (either as an array of level
+// names or a boolean) and/or top-level supported_reasoning_efforts.
+func parseCopilotReasoning(item copilotModelListingItem) (bool, []ai.ReasoningLevel) {
+	var (
+		supports    bool
+		rawEfforts  []string
+		defaultText = item.DefaultReasoningEffort
+	)
+	if item.Capabilities != nil && item.Capabilities.Supports != nil {
+		sup := item.Capabilities.Supports
+		defaultText = cmp.Or(defaultText, sup.DefaultReasoningEffort)
+		if raw := bytes.TrimSpace(sup.ReasoningEffort); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			var list []string
+			if json.Unmarshal(raw, &list) == nil {
+				rawEfforts = list
+				supports = len(list) > 0
+			} else {
+				var flag bool
+				if json.Unmarshal(raw, &flag) == nil {
+					supports = flag
+				}
+			}
+		}
+	}
+	if len(rawEfforts) == 0 && len(item.SupportedReasoningEfforts) > 0 {
+		rawEfforts = item.SupportedReasoningEfforts
+		supports = true
+	}
+	if !supports {
+		return false, nil
+	}
+	return true, buildCopilotReasoningLevels(rawEfforts, defaultText)
+}
+
+func buildCopilotReasoningLevels(rawEfforts []string, defaultText string) []ai.ReasoningLevel {
+	if len(rawEfforts) == 0 {
+		return nil
+	}
+	levels := make([]ai.ReasoningLevel, 0, len(rawEfforts))
+	seen := make(map[ai.Effort]struct{}, len(rawEfforts))
+	for _, raw := range rawEfforts {
+		effort, ok := normalizeCopilotEffort(raw)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[effort]; dup {
+			continue
+		}
+		seen[effort] = struct{}{}
+		levels = append(levels, ai.ReasoningLevel{Effort: effort})
+	}
+	if len(levels) == 0 {
+		return nil
+	}
+
+	var wantDefault ai.Effort
+	if def, ok := normalizeCopilotEffort(defaultText); ok {
+		wantDefault = def
+	} else if _, hasOff := seen[ai.EffortOff]; hasOff {
+		wantDefault = ai.EffortOff
+	} else {
+		wantDefault = ai.EffortMedium
+	}
+	chosen, ok := ai.Model{Reasoning: levels}.ResolveLevel(wantDefault)
+	if !ok {
+		chosen = levels[0]
+	}
+	for i := range levels {
+		levels[i].Default = levels[i].Effort == chosen.Effort
+	}
+	return levels
+}
+
+func normalizeCopilotEffort(raw string) (ai.Effort, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "":
+		return "", false
+	case "none", "off":
+		return ai.EffortOff, true
+	default:
+		return ai.Effort(s), true
+	}
 }
 
 // selectCopilotProtocol maps a Copilot model's advertised supported_endpoints to

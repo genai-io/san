@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,5 +193,167 @@ func TestCopilotRouteTableReplacesStaleRoutesOnRefresh(t *testing.T) {
 	}
 	if got := table.apply(ai.Model{ID: "old-model", API: ai.APIOpenAIChat}); got.API != ai.APIOpenAIChat {
 		t.Fatalf("removed model retained stale route: %s", got.API)
+	}
+}
+
+func TestCopilotRouteTableParsesReasoningShapes(t *testing.T) {
+	table := newCopilotRouteTable()
+	table.recordModelsJSON([]byte(`{"data":[
+		{"id":"gemini-4-neon","name":"Gemini 4 Neon","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":265536,"max_prompt_tokens":200000,"max_output_tokens":65536},"supports":{"reasoning_effort":["low","medium","high","xhigh"]}}},
+		{"id":"gemini-4-argon","supported_endpoints":["/chat/completions"],"supported_reasoning_efforts":["low","high"],"default_reasoning_effort":"high"},
+		{"id":"gemini-3.7-flash","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_prompt_tokens":200000,"max_output_tokens":32768},"supports":{"reasoning_effort":true}}},
+		{"id":"gpt-4.1","name":"GPT-4.1","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":16384},"supports":{"reasoning_effort":false}}},
+		{"id":"no-endpoints-reasoning","capabilities":{"supports":{"reasoning_effort":["none","low","high"]}}}
+	]}`))
+
+	vendor, ok := catalog.Find(copilotVendor)
+	if !ok {
+		t.Fatal("the catalog has no copilot vendor")
+	}
+	models := newVendorModels(vendor)
+
+	// 1. capabilities.supports.reasoning_effort array + capabilities.limits override bundled limits.
+	neon := models.resolve(table.apply(ai.Model{ID: "gemini-4-neon", API: ai.APIOpenAIChat}))
+	if neon.Name != "Gemini 4 Neon" || neon.ContextWindow != 265536 || neon.MaxOutput != 65536 {
+		t.Fatalf("gemini-4-neon metadata = name=%q ctx=%d out=%d, want Gemini 4 Neon / 265536 / 65536", neon.Name, neon.ContextWindow, neon.MaxOutput)
+	}
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](neon); compat.Thinking != ai.ThinkingEffort {
+		t.Fatalf("gemini-4-neon compat = %+v, want ThinkingEffort", compat)
+	}
+	if want := []ai.Effort{ai.EffortLow, ai.EffortMedium, ai.EffortHigh, ai.EffortXHigh}; !slices.Equal(neon.Efforts(), want) {
+		t.Fatalf("gemini-4-neon efforts = %v, want %v", neon.Efforts(), want)
+	}
+	if def, ok := defaultLevel(neon); !ok || def.Effort != ai.EffortMedium {
+		t.Fatalf("gemini-4-neon default = (%+v, %v), want medium", def, ok)
+	}
+	if level, ok := neon.ResolveLevel(ai.EffortHigh); !ok || level.Value != "high" {
+		t.Fatalf("gemini-4-neon ResolveLevel(high) = (%+v, %v), want value high", level, ok)
+	}
+
+	// 2. Top-level supported_reasoning_efforts + explicit default_reasoning_effort.
+	argon := models.resolve(table.apply(ai.Model{ID: "gemini-4-argon", API: ai.APIOpenAIChat}))
+	if want := []ai.Effort{ai.EffortLow, ai.EffortHigh}; !slices.Equal(argon.Efforts(), want) {
+		t.Fatalf("gemini-4-argon efforts = %v, want %v", argon.Efforts(), want)
+	}
+	if def, ok := defaultLevel(argon); !ok || def.Effort != ai.EffortHigh {
+		t.Fatalf("gemini-4-argon default = (%+v, %v), want high", def, ok)
+	}
+
+	// 3. Boolean capabilities.supports.reasoning_effort=true unlocks lineup ladder from models.dev,
+	//    and max_prompt_tokens serves as fallback when max_context_window_tokens is absent.
+	flash := models.resolve(table.apply(ai.Model{ID: "gemini-3.7-flash", API: ai.APIOpenAIChat}))
+	if flash.ContextWindow != 200000 || flash.MaxOutput != 32768 {
+		t.Fatalf("gemini-3.7-flash limits = %d/%d, want 200000/32768", flash.ContextWindow, flash.MaxOutput)
+	}
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](flash); compat.Thinking != ai.ThinkingEffort {
+		t.Fatalf("gemini-3.7-flash compat = %+v, want ThinkingEffort", compat)
+	}
+	if want := []ai.Effort{ai.EffortOff, ai.EffortLow, ai.EffortMedium, ai.EffortHigh}; !slices.Equal(flash.Efforts(), want) {
+		t.Fatalf("gemini-3.7-flash efforts = %v, want %v", flash.Efforts(), want)
+	}
+
+	// 4. reasoning_effort=false leaves ThinkingNone and no efforts, while keeping name and limits.
+	gpt41 := models.resolve(table.apply(ai.Model{ID: "gpt-4.1", API: ai.APIOpenAIChat}))
+	if gpt41.Name != "GPT-4.1" || gpt41.ContextWindow != 128000 || gpt41.MaxOutput != 16384 {
+		t.Fatalf("gpt-4.1 metadata = name=%q ctx=%d out=%d, want GPT-4.1 / 128000 / 16384", gpt41.Name, gpt41.ContextWindow, gpt41.MaxOutput)
+	}
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](gpt41); compat.Thinking != ai.ThinkingNone {
+		t.Fatalf("gpt-4.1 compat = %+v, want ThinkingNone", compat)
+	}
+	if len(gpt41.Efforts()) != 0 {
+		t.Fatalf("gpt-4.1 efforts = %v, want empty", gpt41.Efforts())
+	}
+
+	// 5. Missing supported_endpoints with reasoning_effort still applies, defaulting to off when none is offered.
+	noEp := models.resolve(table.apply(ai.Model{ID: "no-endpoints-reasoning", API: ai.APIOpenAIChat}))
+	if want := []ai.Effort{ai.EffortOff, ai.EffortLow, ai.EffortHigh}; !slices.Equal(noEp.Efforts(), want) {
+		t.Fatalf("no-endpoints-reasoning efforts = %v, want %v", noEp.Efforts(), want)
+	}
+	if def, ok := defaultLevel(noEp); !ok || def.Effort != ai.EffortOff {
+		t.Fatalf("no-endpoints-reasoning default = (%+v, %v), want off", def, ok)
+	}
+}
+
+func TestCopilotChatReasoningWireEndToEnd(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		lastBody string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[
+				{"id":"gemini-4-neon","name":"Gemini 4 Neon","object":"model","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":265536,"max_prompt_tokens":200000,"max_output_tokens":65536},"supports":{"reasoning_effort":["low","medium","high","xhigh"]}}},
+				{"id":"gpt-4.1","name":"GPT-4.1","object":"model","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":16384}}}
+			]}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		lastBody = string(body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"model\":\"gemini-4-neon\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	vendor, ok := catalog.Find(copilotVendor)
+	if !ok {
+		t.Fatal("the catalog has no copilot vendor")
+	}
+	p := newVendorProvider("copilot:subscription", vendor, endpoint.Config{
+		APIKey:     "test-copilot-token",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+	})
+
+	listed, err := p.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	var foundNeon *ModelInfo
+	for i := range listed {
+		if listed[i].ID == "gemini-4-neon" {
+			foundNeon = &listed[i]
+		}
+	}
+	if foundNeon == nil || foundNeon.Reasoning == nil {
+		t.Fatalf("gemini-4-neon missing Reasoning from ListModels: %+v", foundNeon)
+	}
+	if foundNeon.ContextWindow != 265536 || foundNeon.MaxOutput != 65536 || foundNeon.DisplayName != "Gemini 4 Neon" {
+		t.Fatalf("gemini-4-neon limits/name = %+v, want 265536/65536/Gemini 4 Neon", foundNeon)
+	}
+	if want := []string{"low", "medium", "high", "xhigh"}; !slices.Equal(foundNeon.Reasoning.SupportedEfforts, want) || foundNeon.Reasoning.DefaultEffort != "medium" {
+		t.Fatalf("gemini-4-neon Reasoning = %+v, want efforts=%v default=medium", foundNeon.Reasoning, want)
+	}
+
+	if _, _, _, err := collect(t, p, CompletionOptions{
+		Model:          "gemini-4-neon",
+		MaxTokens:      32,
+		ThinkingEffort: "high",
+		Messages:       []core.Message{core.UserMessage("hi", nil)},
+	}); err != nil {
+		t.Fatalf("collect(gemini-4-neon): %v", err)
+	}
+	mu.Lock()
+	gotBody := lastBody
+	mu.Unlock()
+	if !strings.Contains(gotBody, `"reasoning_effort":"high"`) {
+		t.Fatalf("gemini-4-neon wire body missing reasoning_effort=high: %s", gotBody)
+	}
+
+	if _, _, _, err := collect(t, p, CompletionOptions{
+		Model:          "gpt-4.1",
+		MaxTokens:      32,
+		ThinkingEffort: "high",
+		Messages:       []core.Message{core.UserMessage("hi", nil)},
+	}); err != nil {
+		t.Fatalf("collect(gpt-4.1): %v", err)
+	}
+	mu.Lock()
+	gotGPT41 := lastBody
+	mu.Unlock()
+	if strings.Contains(gotGPT41, `"reasoning_effort"`) {
+		t.Fatalf("gpt-4.1 must not send reasoning_effort: %s", gotGPT41)
 	}
 }
