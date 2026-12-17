@@ -3,573 +3,214 @@
 > English version: [`data-flow.md`](data-flow.md)
 >
 > 姊妹篇：[`rendering.zh.md`](rendering.zh.md) ——
-> 真正的渲染输出是怎么组装的（View() 布局、Markdown pipeline、工具块）。
+> 渲染输出如何组装（`tui-go` 声明式布局、虚拟化 `tui.List`、Markdown 管线、工具块）。
 
-一次按键（或一次 cron 触发、一条后台通知）如何穿过 TUI，最终变成
-slash 命令的结果或 agent 的回复呈现在终端里。
+一次按键（或一次 cron 触发、一条后台任务完成通知）如何穿过 `tui.Host`，
+最终变成 slash 命令结果或 agent 回复呈现在终端里。
 
 ## 角色
 
-> 说明：San 的交互式 TUI 现已迁移至 `github.com/genai-io/tui-go`
-> （`tui.Host` + 声明式 `tui.Node` 树，详见 [`docs/packages/app.md`](../packages/app.md)）。
-> 原 Bubble Tea 旧壳与 `genai-io/bubbletea` fork 已退役；下文的流转路径仍用于说明
-> 用户输入、agent outbox 与界面渲染之间的概念数据流。
+交互式 TUI 运行在 [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
+之上。三个核心原语驱动所有控制流：
 
-- **`tea.Msg`** —— 进入 model 的事件（按键、窗口 resize、spinner tick、
-  自定义的进程内消息等）。
-- **`Update(msg)`** —— 纯函数；mutate model，返回一个 `tea.Cmd`。
-- **`tea.Cmd`** —— 框架会执行它的函数，其返回值会**作为新的 `tea.Msg`
-  再投回 Update**。这就是异步活儿回到 model 的机制。看到一个函数
-  "return 一个 cmd"，就意味着 Bubble Tea 会跑这个 cmd、把它的输出包成
-  `tea.Msg`、再喂给 `Update`。
-
-约定：内部不少 handler 返回 `(tea.Cmd, bool)`。bool 的语义是**"这事件
-我接住了吗"**——`true` 中止链路，`false` 让调用方继续往下试。
-`(nil, false)` 就是常见的"不是我的活"返回。
-
-输入源全都落地为 `tea.Msg`。**`SubmitToAgent`** 是通往运行中 agent 的
-唯一出口。渲染走两条路：`tea.Println`（终端 scrollback）+ `View()`
-（底部 UI 条）。
+- **`tui.App`**（`h.engine`）—— 单线程终端事件循环与行级差量渲染器。所有
+  `tui.Node` 状态变更都在这条 UI goroutine 上执行。
+- **`engine.Update(func() { ... })`** —— 线程安全的闭包队列，把后台 goroutine
+  事件（agent outbox、工具进度、权限审批、cron、异步 hook、git 轮询、配额刷新）
+  切回 UI 线程执行；若任意节点触发了失效标记，则驱动一帧重绘。
+- **持久化 `tui.Node` 组件** —— `chat.UserMessage`、`chat.AssistantMessage`、
+  `chat.ToolCall`、`chat.Notice`、`chat.Composer`、`chat.Tracker`、
+  `chat.WaitIndicator`、`chat.StatusBar`、`chat.GitBar` 与 `overlay.*`。
+  状态变更时调用 `Invalidate()`（或 `Changed()`），未变动的历史节点跨帧保持缓存。
 
 ```
-   ┌──────────────────────────────────────────────────────────────┐
-   │  Inputs                                                      │
-   │                                                              │
-   │   keyboard      slash command     cron       async hook      │
-   │     │                │             │             │           │
-   │     ▼                ▼             ▼             ▼           │
-   │  handleSubmit  → SlashController  inject*    inject*         │
-   │     │                │             │             │           │
-   │     └────────────────┼─────────────┴─────────────┘           │
-   │                      ▼                                       │
-   │               SubmitToAgent(msg)                             │
-   │                      │                                       │
-   │                      ▼ agent.Send (Append 进队列)            │
-   └──────────────────────┼───────────────────────────────────────┘
-                          │
-   ┌──────────────────────┼───────────────────────────────────────┐
-   │  Agent loop          ▼                                       │
-   │           ┌─────────────────────┐                            │
-   │           │ Queue → LLM → Tool  │   ← 跑在 goroutine 里      │
-   │           │     ↘    ↙          │                            │
-   │           │     Outbox          │ → core.Event 流            │
-   │           └─────────────────────┘                            │
-   └──────────────────────┼───────────────────────────────────────┘
-                          │
-   ┌──────────────────────┼───────────────────────────────────────┐
-   │  Render              ▼                                       │
-   │             ListenForAgentEvents tea.Cmd                     │
-   │                      │                                       │
-   │                      ▼ tea.Msg                               │
-   │                  Update → chat.Update → callbacks            │
-   │                      │                                       │
-   │                      ▼                                       │
-   │             CommitMessages → tea.Println → scrollback        │
-   │                      │                                       │
-   │                      ▼                                       │
-   │                   View() → bottom UI strip                   │
-   └──────────────────────────────────────────────────────────────┘
+   ┌────────────────────────────────────────────────────────────────┐
+   │  输入源                                                        │
+   │                                                                │
+   │   键盘输入        slash 命令          cron        异步 hook     │
+   │     │                 │                │              │        │
+   │     ▼                 ▼                ▼              ▼        │
+   │  Composer.OnSubmit → handleSlashCommand  inject*      drain*   │
+   │     │                 │                │              │        │
+   │     └─────────────────┼────────────────┴──────────────┘        │
+   │                       ▼                                        │
+   │         Host.dispatchTurnWithDisplay / SyntheticTurn           │
+   │                       │                                        │
+   │                       ▼ runtime.SendInput → core.Agent.Append  │
+   └───────────────────────┼────────────────────────────────────────┘
+                           │
+   ┌───────────────────────┼────────────────────────────────────────┐
+   │  Agent 循环           ▼                                        │
+   │           ┌───────────────────────┐                            │
+   │           │ Queue → LLM → Tool    │   ← 跑在后台 goroutine     │
+   │           │      ↘     ↙          │                            │
+   │           │       Outbox          │ → core.Event 事件流        │
+   │           └───────────────────────┘                            │
+   └───────────────────────┼────────────────────────────────────────┘
+                           │
+   ┌───────────────────────┼────────────────────────────────────────┐
+   │  渲染                 ▼                                        │
+   │      outbox 泵 goroutine → engine.Update(func() { ... })       │
+   │                       │                                        │
+   │                       ▼                                        │
+   │      Host.applyOutboxEvent → 更新当前活跃的 chat.* 节点         │
+   │                       │                                        │
+   │                       ▼                                        │
+   │      tui.App 行级差量渲染（DEC 2026 同步输出）                   │
+   └────────────────────────────────────────────────────────────────┘
 ```
 
 ## Path A —— 文字输入
 
-用户敲 `hello`，按 **Enter**。
+用户输入 `hello` 并按 **Enter**：
 
-```
-tea.KeyMsg('h')                  ── 每按一个字符就来一条
-   │
-   ▼
-Update                            update.go
-   │
-   ├─ case tea.KeyMsg → routeKeypress
-   │     │
-   │     ├─ tryActivePopup           — 问题 modal、approval modal、或
-   │     │                             slash 命令的 picker（/models、
-   │     │                             /tools 等弹出菜单）——敲 'h' 时
-   │     │                             没有任何活动
-   │     │
-   │     ├─ HandleImageSelectKey     — 图片选择模式（关闭中）
-   │     ├─ HandleSuggestionKey      — prompt-suggestion 模式（关闭中）
-   │     ├─ HandleQueueSelectKey     — 队列导航模式（关闭中）
-   │     │
-   │     └─ handleTextareaShortcut   — Ctrl 快捷键 / Tab / Enter 等
-   │           └─ KeyRunes('h') 没匹配 → (nil, false)
-   │
-   ├─ routeToSubModel                — 没有 sub-model 认领 KeyRunes
-   │
-   └─ updateTextarea                  — textarea 吃下这个字符
-   ▼
-View                              view.go      底部 UI 显示 "h▮"
-```
+1. **`tui.App` 按键分发**：`tui-go` 按焦点与浮层栈自上而下分发按键：
+   - 若存在居中浮层（`overlay.ModelPicker`、`overlay.Settings`、`overlay.ListPanel`
+     等），浮层优先处理按键；`Esc` 或 `Ctrl+C` 关闭浮层且不清空输入框草稿。
+   - 若 `Layout.PromptSlot` 中挂载了贴底提示（`overlay.Approval`、`overlay.Question`、
+     `overlay.Secret`），由该提示接管输入。
+   - `Host.handleGlobalKey` 处理全局快捷键（`Ctrl+C`、`Ctrl+T` 切换思考深度、
+     `Ctrl+O` 折叠/展开工具输出、`Shift+Tab` 切换操作模式、`Alt+T` 显隐任务条、
+     `Esc` 中断流式输出）。
+   - 其余按键进入获得焦点的 `chat.Composer`，更新自动补全（`chat.Suggestions`），
+     按 `Enter` 触发 `OnSubmit`。
 
-`routeKeypress` 里的分发是一个**优先级栈**：当前弹出的 popup（比如
-`/models` 之后的模型选择列表）拥有按键的第一优先权；上层都没接住的，
-才轮到 textarea 级别的快捷键；都没匹配，最后 textarea 把字符当文本吃掉。
-
-再敲五个字符之后，textarea 里是 `hello`。用户按 **Enter**：
-
-```
-tea.KeyMsg(Enter)
-   │
-   ▼
-routeKeypress → handleTextareaShortcut
-   │   "shortcut" = 对 textarea 有特殊含义的键
-   │   （Ctrl-C/D/L/E/O/U/V/Y/T、Tab、Shift+Tab、Enter、Esc、↑↓ 翻历史）
-   └─ case tea.KeyEnter → m.handleSubmit()       update_submit.go
-        │
-        ▼
-   handleSubmit
-        Step 1: 读 textarea  ────► "hello"
-        Step 2: 流式回复进行中？───► 否（流式时不接新提交）
-        Step 3: → dispatchSubmission("hello")
-                  │
-                  ▼
-   dispatchSubmission
-        Step 1: 是 "exit" 字面量？──► 否
-        Step 2: prompt hook ───────► 放行
-                    │  任何 UserPromptSubmit hook（见 hook 包）能拿到
-                    │  这条 prompt，可以拒绝它（例如策略 hook 看到密钥
-                    │  就拦截）。"放行" 意味着没有 hook 阻止。
-        Step 3: 记录到输入历史（textarea 里的 ↑/↓ 回溯）
-        Step 4: 是 slash 命令？───► 否（开头不是 "/"）
-        Step 5: 发给 agent
-                  ├─ buildUserMessage("hello") → ChatMessage{Role: user}
-                  │     解析图片引用（`[image.png]` → 字节）并把内联
-                  │     粘贴的图片从文本中分离出来。
-                  │
-                  ├─ conv.Append(msg)
-                  │     追加到 m.conv.Messages。这是 TUI 自己的**显示
-                  │     副本**——View() 把它渲染成 scrollback，
-                  │     PersistSession 把它写盘。agent **不会**在每次
-                  │     发送时读取这个切片；它维护自己独立的内部消息
-                  │     历史。两边通过事件保持同步（见 Path D）。
-                  │     conv.Append 被 agent 读取仅有一种情况：
-                  │     ensureAgentRuntime 用它给新启动的 agent 喂种子。
-                  │
-                  ├─ userInput.Reset()
-                  │     清空 textarea + 待发送的图片，用户可以开始
-                  │     下一条消息。
-                  │
-                  └─ SubmitToAgent(msg)   ← 与 conv 行共用同一个 ID
-                        把 `msg` Append 进 agent 的消息队列（SDK agent
-                        那一份）。agent 的 loop 在下一个步骤边界把它加进
-                        内部 history（空闲时直接用它开一轮），然后调 LLM。两个调用都需要的
-                        原因：
-                          conv.Append(msg)  → 让用户**看见**
-                          SubmitToAgent     → 让 agent **干活**
-                        │
-                        ▼
-   SubmitToAgent
-        ├─ provider 连上了吗？     是
-        ├─ ensureAgentRuntime()    必要时启动 agent goroutine
-        ├─ sendToAgent ───────────► core.Agent.Append
-        │                           （任意 goroutine，永不阻塞）
-        │
-        └─ 返回 ListenForAgentEvents cmd  （见 Path D）
-              这个 cmd 被 Bubble Tea 跑起来时，会从 agent 的 Outbox
-              channel 读出一条事件、包成 tea.Msg 回投到 Update。
-              LLM 开始流式输出后，第一条事件通常毫秒级到达。
-```
+2. **`Host.Submit(raw)`（`host_turn.go`）**：
+   - 检查退出指令及 `UserPromptSubmit` hook（策略 hook 可阻止或改写输入）。
+   - 写入持久化输入历史（`history.go` → `~/.san/history`）。
+   - 若当前正在流式推理、上下文压缩、分支摘要或处于 Flow 捕获态
+     （`h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()`），
+     普通消息会连同粘贴图片附件一起排入 `h.pendingQueue`，通过 `chat.QueuePreview`
+     显示在底部 Dock 上方；旁路命令（`/btw`、`/recap`、`/group`）与 `/flow stop`
+     仍立即执行。
+   - 否则分发 slash 命令（Path B）、`!` shell 命令，或通过 `dispatchTurnWithDisplay`
+     发起新一轮 agent 对话：
+     - 解析粘贴与文件引用的图片（`host_images.go`）。
+     - 向 `Layout.Document`（`*tui.List`）追加一个 `chat.UserMessage` 节点。
+     - 调用 `ensureRuntime()`（必要时启动并初始化 `runtime.Runtime`），再调用
+       `runtime.SendInput(...)` → `core.Agent.Append`（非阻塞）。
+     - 立即点亮 `WaitIndicator`，在首个 token 到达前提供响应反馈。
 
 ## Path B —— Slash 命令
 
-用户敲 `/clear`，按 **Enter**。路径在 Step 4 之前和 Path A 完全相同：
+用户输入 `/clear` 并按 **Enter**：
 
-```
-handleSubmit → dispatchSubmission
-   Step 1..3 同 Path A
-   Step 4: runSlashCommandIfMatched("/clear")
-              │
-              ▼
-   input.NewSlashCommandController(slashCommandEnv)         slash_command.go
-              │
-              ▼
-   SlashCommandController.HandleSubmit
-              │ ParseCommand("/clear") → ("clear", "")
-              ▼
-   handleClearCommand(c, ctx, "")
-        ├─ env.StopAgentRuntime()         清掉 agent 状态
-        ├─ env.PersistSession()           存当前对话
-        ├─ env.Conversation.Clear()       擦掉显示
-        ├─ env.Input.Reset()
-        └─ 返回 (result="conversation cleared", cmd=nil, nil)
-              │
-              ▼
-   c.env.Conversation.AddNotice(result)    显示 "conversation cleared"
-   c.env.CommitMessages()                  → tea.Println 写入 scrollback
-```
+- `Host.Submit` 识别前导 `/` 并转交 `Host.handleSlashCommand`（`host_commands.go`）。
+- 本地命令直接更新宿主或会话状态（例如 `/clear` 停止当前 runtime、关闭上一会话的
+  hook 引擎，调用 `resetSessionScopedState()` 隔离 `sessionPerms`、`fileViews`、
+  `fileCache` 与进行中的压缩/分支摘要任务，创建新草稿会话，清空 `Layout.Document`
+  并追加 `chat.Notice`）。
+- 交互式面板（`/models`、`/resume`、`/settings`、`/reflect`、`/tasks`、`/memory`、
+  `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）
+  通过 `engine.ShowOverlay(...)` 挂载对应的 `overlay.*` 组件。
+- 提示词型命令（自定义 Markdown 命令、`/init`、`/flow`、`/loop`）展开提示词后
+  经 `dispatchTurnWithDisplay(...)` 汇入 Path A。
 
-每个 slash 命令的 handler 通过 `env.*` 读 service 实时状态、通过回调
-（如 `env.PersistSession`）触发副作用，返回一个简短的 `result` 字符串，
-由 controller 包装成 notice 显示。
+## Path C —— 后台触发器与信箱
 
-部分 slash 命令（`/loop`、`/init` 等）会调 `env.SubmitToAgent(msg)`
-把内容交给 agent——它们在 SubmitToAgent 这一步重新汇合到 Path A。
+用户不打字时，以下生产者可异步产生事件：
 
-## Path C —— 后台触发器
-
-有三个"生产者"在用户不打字的时候独立运行。它们各自把产物放进自己的
-队列/channel，然后**回合边界**（agent 一个 turn 结束的时刻）一次性
-排空它们。
-
-### 生产者
-
-```
-┌─ 生产者 ──────────────┬─ 在哪里运行 ────────┬─ 产物落在 ────────────────────┐
-│ Cron 触发             │ TUI 轮询调度器      │ m.cronQueue（待处理的提示）   │
-├───────────────────────┼─────────────────────┼───────────────────────────────┤
-│ 异步 hook 后续        │ TUI 轮询队列        │ m.asyncHookQueue（通知、      │
-│                       │                     │ 上下文和后续提示）            │
-├───────────────────────┼─────────────────────┼───────────────────────────────┤
-│ Subagent 完成          │ task.SetLife-       │ mail.Send 到 "main"；主循环    │
-│   （后台 Task，由      │ cycleHandler →      │ 的投递函数把它推到             │
-│    Agent 工具拉起）    │ mail.Send           │ m.mainNotices（Go channel）    │
-│                       │                     │                               │
-└───────────────────────┴─────────────────────┴───────────────────────────────┘
-```
-
-`m.mainNotices` 承载发给主循环的通知：subagent 完成、中途消息
-（`SendMessage to="main"`）、self-learn 通知。agent 之间的消息走进程级的
-[`mail`](../packages/mail.md)；主循环注册 `mail.Main`，
-把收到的转到这个 channel 上。
+| 生产者 | 运行位置 | 投递路径 |
+| --- | --- | --- |
+| Cron 定时任务 | `host_cron_group.go` 后台定时器 | 繁忙时排队，回合结束时作为新轮次注入 |
+| 异步 hook 结果 | Hook 执行 goroutine（`host_background.go`） | `<background-hook-result>` 上下文 + 可选后续提示 |
+| 子任务完成与 `SendMessage` | `task` 生命周期回调 → `mail.Send(mail.Main, ...)` | 经 `engine.Update` 投递给 `Host`；通知行立即显示，正文进入 agent 队列 |
+| 群组信箱与文件监听 | 后台 watcher（`host_cron_group.go`、`host_background.go`） | 经 `engine.Update` 回到 UI 线程 |
 
 ### 回合边界排空
 
-活的 agent 这轮 turn 结束时，`OnTurnEnd` 调 `drainTurnQueues` 取出下一
-个优先级最高的排队项，当作用户刚刚输入了它一样发出去。
+一轮对话结束（`core.TurnEnded` → `host_turn.go` 的 `finishStreaming`）或压缩/分支摘要
+完成后，`drainIdleQueues()` 按优先级依次取下一条待执行项：
+
+1. 排队中的用户输入（`h.pendingQueue`）—— 用户输入始终最高优先级。
+2. 待执行的 cron 提示。
+3. 待执行的异步 hook 续跑提示。
+
+### 端到端链路：子任务完成 → 主 Agent
 
 ```
-OnTurnEnd                                    model_agent_events.go
-   └─ drainTurnQueues                        model_turn_queue.go
-        优先级从高到低，第一个非空的胜出：
-        │
-        ├─ 用户输入队列?     ─── 流式期间排过队的（直接发，不走 inject*）
-        ├─ cron 队列?         ──► injectCronPrompt(prompt)
-        └─ 异步 hook 队列?    ──► injectAsyncHookContinuation(item)
-```
-
-通知不在这个列表里：它从不等回合边界（见下）。
-
-### 通知投递
-
-通知（后台任务完成、`SendMessage to="main"`、self-learn）随时会到
-`m.mainNotices`，所以借用 agent outbox 的同款套路——一个**阻塞接收的
-`tea.Cmd`**，把"chan 上的下一条"转成 `tea.Msg`：
-
-```
-Init                                       model.go
-   └─ awaitMainNotice(m.mainNotices)         model_turn_queue.go
-        └─ 阻塞读 chan，到一条就 yield mainNoticeMsg{notice}
-
-Update                                     update.go
-   case mainNoticeMsg:
-        └─ onMainNotice(n)                 model_turn_queue.go
-              ├─ deliverNotice(n)
-              │    ├─ 空闲          → injectAsNewTurn(n)：显示一行 + 开新一轮
-              │    └─ 有轮次在跑    → 立刻显示那一行 + sendToAgent(content)
-              └─ 重新挂一次 awaitMainNotice，等下一条唤醒
-```
-
-通知分两半，约束不同。显示行立即出现，包括主 agent 正在推理时。
-`InferenceStart` 用消息 ID 绑定流式更新、渲染和 scrollback 提交，归属不依赖
-显示顺序。`InferenceEnd` 在最终元数据到齐后释放 ID；取消立即清除 ID，重试绑定新消息。
-非空内容一到就进入 agent 队列，在下一次推理前放进上下文；已经发出的推理
-请求无法中途读到它。一轮不会带着未读的队列内容结束。子任务工具错误使用仅
-显示通知，所以原因会立即出现，无须唤醒主模型或等待子任务的下一次推理。
-
-生产者一侧：subagent（或任何后台 task）完成 → `notifyTaskCompleted` →
-`wireTaskLifecycle` 里注册的 lifecycle handler 把完成消息发到 "main" 地址
-→ `mail.Register(mail.Main, …)` 的投递函数推入 `m.mainNotices`。后台
-task 是一种生产者；subagent 的中途消息（`SendMessage to="main"`）和
-self-learn 通知是另外几种——都走同一个 channel。
-
-跟 `chat.DrainAgentOutbox` 读 agent outbox chan 是同一个套路——两个
-Go channel、两个 block-receive cmd、一个 Update 循环。没有 polling、
-没有 tick、idle 时 0 CPU。
-
-### inject* 在干啥
-
-每个 inject* 函数都是同样的形状：先告诉用户这一轮是什么触发的
-（一条 notice），再把触发器的 payload 当作 user message 显示在 conv，
-最后把 payload 交给 SubmitToAgent 让 agent 真正去回答。"payload" 因
-生产者而异：
-
-| 生产者 | 真正发给 agent 的内容 |
-| --- | --- |
-| Cron | cron 任务的 `Prompt` 字符串（用户排程时写的内容）|
-| 异步 hook | context findings 与 `ContinuationPrompt` 合并成一个 user turn |
-| Subagent 完成（空闲时） | `mainNotice` 的 `Content`——带着 subagent 最终输出的 `<task-notification>` |
-
-```
-每个 inject*
-   ├─ conv.AddNotice(...)                          ◄── "Scheduled task fired" 等
-   ├─ conv.Append(ChatMessage{Role: user, ...})    ◄── 显示在 scrollback
-   └─ SubmitToAgent(core.Message)                  ◄── 启动下一回合
-```
-
-三条路径都汇聚到 **SubmitToAgent**。一样的 provider 检查、一样的
-`ensureAgentRuntime`、一样的 `sendToAgent` 推入。**没有别的途径**
-能把消息交给 agent。conversation projection 与 agent input 复用同一个
-message ID；重启时按 ID 去掉待发送消息，不再靠文本内容碰运气匹配。
-
-### 端到端走一遍：subagent 完成 → 主 agent
-
-一个后台 subagent 完成，到它的结果进入主 agent 的下一次推理，中间发生的
-就是这一串。**涉及三条 goroutine**，每条 `─ ─ ─►` 都是一次跨 goroutine
-的交付。
-
-```
-   Subagent goroutine               TUI Update goroutine            主 Agent goroutine
-   ──────────────────               ────────────────────            ────────────────────
-   ① task 完成
+   Subagent goroutine             UI goroutine (tui.App)          主 Agent goroutine
+   ──────────────────             ──────────────────────          ──────────────────
+   ① 任务结束
        ▼
-   ② notifyTaskCompleted → lifecycle handler（model_lifecycle.go）
-       │   taskCompletionMessage 拼出 <task-notification>
+   ② task 生命周期回调 → mail.Send("main")
        ▼
-   ③ mail.Send(to "main") → Main 投递函数
-       ▼
-   ④ m.mainNotices <- n  ─ ─ ─ ─ ─►  ⑤ awaitMainNotice 解阻塞
-                                       → Update → onMainNotice(n)
-                                          ▼
-                                       ⑥ deliverNotice(n)
-                                          ├─ 空闲：injectAsNewTurn
-                                          │    → SubmitToAgent
-                                          └─ 在跑：sendToAgent
-                                          ▼
-                                       ⑦ Agent.Send → core.Agent.Append
-                                          ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─►  ⑧ 在跑：SDK 在下一个
-                                                                            步骤边界放进对话
-                                                                          空闲：wake → Run
-                                                                            开一轮
+   ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
+                                       ├─ 立即追加 chat.AgentEnvelope / chat.Notice
+                                       ├─ 空闲：用 <task-notification> 启动新轮次
+                                       └─ 运行中：runtime.SendInput(content)
+                                       ▼
+                                    ⑤ core.Agent.Append ─────────► ⑥ 运行中：下一 step 边界消费
+                                                                     空闲：唤醒 Run 循环
 ```
-
-| 步骤 | 从哪儿到哪儿 | 机制 |
-|---|---|---|
-| ④ → ⑤ | subagent goroutine → TUI Update goroutine | Go chan (`m.mainNotices`) + 阻塞接收的 `tea.Cmd` |
-| ⑦ → ⑧ | TUI Update goroutine → 主 agent goroutine | `sdkagent.Agent.AddMessages`（加锁的队列）+ 空闲 `Run` 用的 wake chan |
-
-在跑的轮次最早能在"结果到达时正在执行的那个工具"之后的下一步拿到结果；
-如果模型已经在写最后的回答，SDK 会多走一步，而不是结束这一轮。用户中断
-（Esc）后，排队的通知不会让 agent 自己重新跑起来——它跟着下一条消息一起进去。
 
 ## Path D —— Agent → 渲染
 
-Agent goroutine 取出排队的消息、调 LLM、流式吐 token、emit 工具调用、
-emit 最终结果。每条 emission 都丢到自己的 `Outbox` channel。
+`ensureRuntime()` 启动 agent 时，`Host` 同时拉起轻量级的 outbox 泵 goroutine
+（`host_turn.go` 的 `startOutboxPump`），持续从 agent 的 `Outbox` channel 读取
+`core.Event` 并通过 `engine.Update(func() { ... })` 回到 UI 线程更新组件：
 
 ```
-agent goroutine                         （跑在 core.Agent.Run 里）
+agent goroutine (core.Agent.Run)
    │
-   ▼
-core.Event 进 Outbox channel
-   │   事件类型：OnStart、PreInfer、OnChunk（N 个）、PostInfer、
-   │   PreTool、PostTool、OnMessage、end-of-turn、AgentStop 等
+   ▼ core.Event 进入 Outbox channel
+outbox 泵 goroutine (host_turn.go)
    │
-   ▼
-ListenForAgentEvents tea.Cmd            agent.go: 阻塞在 channel 上，
-   │                                    读出**一条** event，返回的
-   │                                    tea.Msg 里**同时**带上下一个
-   │                                    ListenForAgentEvents cmd。Update 把
-   │                                    那个 cmd 还给 framework，
-   │                                    framework 又跑一次……如此往复
-   │                                    直到事件停止到达。一次性
-   │                                    tea.Cmd 模拟"持续监听"。
-   ▼
-tea.Msg（具体是某种 conv.* msg 类型）
-   │
-   ▼
-Update → routeToSubModel                update.go
-   └─ chat.Update(m, &m.conv, msg)            app/tui/chat/update.go
-         │
-         │ 按事件类型分发。流式流程是：
-         │
-         ▼
-   PreInfer                             applyPreInfer
-       ├─ m.Stream.Active = true
-       ├─ m.Append({Role: assistant})   空的 assistant 消息 ——
-       │                                后续 chunk 会追加进它
-       └─ 启动 spinner
-        │
-        ▼
-   OnChunk（一个 token batch 来一次）   applyChunk
-       ├─ m.AppendStream(text)          扩长进行中的 message
-       └─ 如果 chunk.Done && 无工具调用:
-              Stream.Active = false
-              rt.CommitMessages()       搬到 scrollback（见下）
-        │
-        ▼
-   PostInfer                            applyPostInfer
-       ├─ rt.OnInference(resp)         model_agent_events.go
-       └─ 如果有工具调用：track 它们
-        │
-        ▼
-   PreTool / PostTool                   工具执行流
-       ├─ applyPreTool                  显示 "running tool X" spinner
-       └─ applyPostTool
-             └─ rt.OnToolResult(tr)     model_agent_events.go
-        │
-        ▼
-   end-of-turn 事件                     rt.OnTurnEnd(result)
-        │                               model_agent_events.go
-        ├─ m.CommitMessages()           model_scrollback.go
-        ├─ m.drainTurnQueues()          model_turn_queue.go（Path C）
-        └─ 触发 idle hooks
-
-   rt.OnAgentStop(err)                  本轮结束（或被取消）
-   rt.HandlePermGate / HandleCompactResult / HandleTokenLimitResult ……
+   ▼ engine.Update(func() { h.applyOutboxEvent(ev) })
+UI goroutine (host_turn.go)
+   ├─ InferenceStart   → 创建并追加 chat.AssistantMessage 到 Layout.Document
+   ├─ InferenceUpdate  → 向 activeAssistant 追加文本/思考增量（仅失效尾节点，O(1)）
+   ├─ InferenceEnd     → 落定正文、刷新 token/费用统计、挂载工具调用
+   ├─ ToolStart        → 创建并追加 chat.ToolCall 节点（运行态）
+   ├─ ToolUpdate       → 就地刷新流式 Bash 输出或子 Agent 活动进度
+   ├─ ToolEnd          → 绑定结果/diff/状态到 ToolCall 节点并执行工具副作用
+   ├─ Compacted        → 执行 PostCompact、刷新记忆与状态栏、drainIdleQueues
+   └─ TurnEnded        → 清除 WaitIndicator、持久化用量、触发空闲 hook、drainIdleQueues
 ```
 
-### 流式文字到底渲染在哪里
+因为每条消息和工具调用都是虚拟化 `Layout.Document`（`*tui.List`）里的持久化
+`tui.Node`，流式输出只修改并失效最后一个活跃节点，历史消息通过缓存直接跳过。
+会话期间不再存在"底部重绘区 vs 不可变原生 scrollback"双表面分裂：调整窗口宽度、
+切换深浅主题、切换思考内容显隐或折叠/展开历史工具输出都会直接就地重排。
 
-终端窗口在 session 期间有**两块表面**：
+## Path E —— 流式中打断与续聊
 
-```
-   终端原生 scrollback                       Bubble Tea 重绘区
-   （可以往上翻看的历史；                    （底部 N 行；每次 Update
-    永远不会重绘——用 tea.Println              整块重画；重绘之间内容
-    一行一行写上去）                          被丢弃）
-```
+用户在流式输出期间按 **Esc**（或草稿为空时按 **Ctrl+C**）：
 
-同一个窗口，但写入方式不同。Bubble Tea 拥有底部 N 行；上面所有内容都是
-它通过 `tea.Println` 写出去的常规终端输出。
+1. `Host` 调用 `runtime.Cancel()`，置位 `interruptPending` 并取消当前 `turnHandle`
+   上下文——干净中断 HTTP 流与正在执行的工具，而**不销毁** agent goroutine。
+2. UI 线程收起贴底交互提示、把未完成的 `chat.ToolCall` 标记为已取消、为当前
+   assistant 节点打上中断标记并清除 `WaitIndicator`。
+3. Agent 发出 `StopReason: core.StopCanceled` 的 `core.TurnEnded`（跳过空闲与
+   `Stop` hook），回到空闲等待态。
+4. 用户下一条消息直接通过 `runtime.SendInput`（`core.Agent.Append`）送入同一个存活的
+   agent，完整保留服务端 prompt cache 前缀；未配对的 `tool_use` 块会在下一次推理前
+   由 provider 转换器自动清理。
 
-**消息流式期间**，正在生成的文字活在**重绘区**而**不**在 scrollback。
-每条 OnChunk 让 `Stream.MessageID` 对应的 assistant message 增长，
-View() 把重绘区重新画一遍，用户就看见文字逐字 token 蹦出来：
+## 人机交互（审批 / 提问 / 密钥）
 
-```
-   ─── 终端 scrollback（frozen）──────────────────────
-     user: 帮我写首关于大海的诗                       ← 已 commit
-   ─── Bubble Tea 重绘区（每次 Update 重画）──────────
-     assistant: 古老石上低语的浪，
-                潮水▮                                  ← 在 conv.Messages 里，
-                                                         Stream.Active=true,
-                                                         尚未 commit
-     ─────────────────────────────────────────────
-     ❯ （textarea 流式期间被禁用）
-```
+工具审批、`AskUserQuestion` 与密钥输入在 TUI 和 ACP 之间共享 `internal/app/ask`：
 
-**流完之后**（最后一条 OnChunk 携带 `Done=true` 且无工具调用），
-`CommitMessages` 对完成的消息调一次 `tea.Println`。这会把这条消息
-**从重绘区"抬"到上面的 scrollback**：
-
-```
-   ─── 终端 scrollback（frozen）──────────────────────
-     user: 帮我写首关于大海的诗
-     assistant: 古老石上低语的浪，                    ← 现在 commit 完，
-                潮水退去又回涨，……                     一次性通过
-                                                        tea.Println 写入
-   ─── Bubble Tea 重绘区（每次 Update 重画）──────────
-     （空 —— CommittedCount 追上了 len(Messages)）
-     ─────────────────────────────────────────────
-     ❯ 在这里输入消息……
-```
-
-防止消息**同时**出现在两边的规则在 `renderAndCommit(checkReady=true)`
-里：`Stream.Active == true` 时它绝不 commit `Stream.MessageID` 对应的消息。
-所以流式期间该消息只在重绘区；流完，一次 `tea.Println` 搬它去
-scrollback，`CommittedCount` 前进一格，重绘区不再画它。
-
-工具调用的 spinner 也是同样道理：工具在跑时显示在活跃区，结果到了就收敛为完成状态。
-
-## Path E —— 流式中打断 + 续聊
-
-用户在 agent 流式输出时按 **Esc** 或 **Ctrl+C**。Agent goroutine 不会
-被销毁——只取消当前这一轮 turn；用户下一条消息通过 `Append` 接着跑同一个
-会话。
-
-```
-   UI / tea.Update           Agent goroutine             Provider 流式 goroutine
-   ───────────────           ───────────────             ──────────────────────
-
-   Esc 按下                  在 ThinkAct/streamInfer     HTTP 流中，
-   ──▶ handleStreamCancel    turn = &turnHandle{c,d}     EmitText(ctx, ch, …)
-       │
-       │ 1. Agent.Cancel()
-       │      ├─ interruptPending.Store(true)
-       │      ├─ h := turn.Load()（持有 turnMu）
-       │      ├─ h.cancel()  ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶  turnCtx.Done 触发
-       │      │                                       streamInfer 返回
-       │      │                                       execTools Phase 3 break
-       │      │                                       EmitText select 命中
-       │      │                                       ctx.Done → 不泄漏
-       │      │                                       ThinkAct 返回
-       │      │                                       close(h.done) ──┐
-       │      └─ 返回 receipt；ExecutionDone() 观察执行结束 ◀ ─ ─ ─ ─┘
-       │
-       │ 2. conv 侧 UI 更新（仅显示，不回写 agent）
-       │      ├─ 隐藏弹窗 / 清空 pending 问题
-       │      ├─ cancelPendingToolCalls    → 显示已取消的 tool_result
-       │      ├─ MarkStreamInterrupted    → 当前归属消息的 ⏸ 徽章
-       │      └─ Stream.Stop              → 清除推理绑定的消息 ID
-       │
-       │ 3. 异步 Wait(ctx)，等待终止清理与必要写入
-       │
-       │                          内循环 break（识别 turn cancel），
-       │                          保留 latch，直到新输入到达，
-       │                          emit TurnEnded{StopCanceled}
-       │
-       │   ◀── TurnEnded ─────────┤
-       │   OnTurnEnd: StopReason==Cancelled
-       │              → 跳过 idle 钩子；Stop/通知钩子都不会触发
-       │
-       │                          外循环：waitForInput（idle）
-
-   用户输入 "改做 B"
-   ──▶ SubmitToAgent
-       └─ ensureAgentRuntime 检查到 Active=true —— 不重建
-       └─ sendToAgent → "改做 B"
-       └─ Agent.Send ──────────▶  Append + wake
-                                  waitForInput 解除阻塞
-                                  循环顶部：interruptPending=false → 正常进入
-                                  新 turnHandle，全新 ThinkAct
-                                                                ─▶ 新流
-```
-
-### 为什么 cancel 时根本不需要碰 agent 状态
-
-handleStreamCancel **不**往 `a.messages` 里塞任何 marker，也**不**把
-conv 同步回 agent——两边各自维护自己的副本和 ID。能做到这点是因为：
-
-- **悬空的 `tool_use` 由 convert 层兜底**。如果 cancel 发生在
-  `PostInfer` 已经追加了带 `tool_calls` 的 assistant 但 tool_result 还
-  没全回来的时刻，下一轮推理时的 convert 会把没有匹配 result 的
-  `tool_use` 剥掉（anthropic 的 `sanitizeToolResults`、openaicompat 的
-  `SanitizeToolMessages`）。
-- **连续 user 消息也是允许的**。Anthropic converter 自己 `mergeConsecutiveMessages`；
-  OpenAI / DeepSeek / Moonshot 等都直接接受 user 接 user。
-- **打断本身对模型已经可见**。被截断的 assistant 回复和已取消的
-  `tool_result` 已经说明上一轮没完成，不再额外注入 reminder 或合成消息。
-
-三件套撑起整个 cancel 的安全性：
-
-| 机制 | 它在保护什么 |
-|---|---|
-| `turnMu` + `turn atomic.Pointer[turnHandle]` | 串行化发布与取消；执行退出前保留手柄，重复取消捕获同一轮。 |
-| `interruptPending atomic.Bool` | "两轮之间"打断的备忘录（此刻 `turn` 短暂为 nil），Run 内循环下次开头读到则直接 break 回 `waitForInput`，不会偷跑一轮 ThinkAct。 |
-| `TurnFinalization` 回执 | `ExecutionDone()` 只观察执行结束；`Wait(ctx)` 还等待终止事件消费者确认并返回必要写入的错误。nil 表示未捕获轮次：执行已结束，但 `Wait` 返回错误。两者都不阻止后续轮次。 |
-
-为什么和旧实现差别大：旧的 cancel 路径直接 `Agent.Stop`，杀掉 goroutine，
-下一条用户消息时整个 agent 重建一遍——一次 `buildAgent`、一份新的
-`llm.Client`、session 里多两条 Stop/Start 事件。新路径 agent 不重建，
-下一次 `Agent.Send` 就是简单一次 `Append`，LLM 服务端看到相同的
-prompt 前缀（prompt cache 命中更稳）。
+1. 工具或子 worker goroutine 调用 `Host` 回调（`host_permissions.go`），经
+   `ask.PreparePermission` 准备请求后，通过 `engine.Update` 排入 `Host` 的 FIFO 队列。
+2. `Host` 将队首提示（`overlay.Approval`、`overlay.Question` 或 `overlay.Secret`）
+   挂载到 `Layout.PromptSlot`（`*tui.BoxView`）——位于状态栏正上方，上方的对话记录与
+   `chat.Tracker` 保持可见。
+3. 用户确认、拒绝或按 `Esc` 取消后，`Host` 回填 `ask` 通道、清空 `PromptSlot`
+   （焦点自动回到 `chat.Composer`），并展示队列中的下一条待处理请求。
 
 ## 文件指路
 
-| Path 步骤 | 文件 |
-|---|---|
-| `Update` 派发 | [`internal/app/tui/update.go`](../../internal/app/tui/update.go) |
-| 键盘处理 | [`internal/app/tui/update_keys.go`](../../internal/app/tui/update_keys.go) |
-| Submit + SubmitToAgent | [`internal/app/tui/update_submit.go`](../../internal/app/tui/update_submit.go) |
-| Slash 命令 controller | [`internal/app/tui/input/slash_command.go`](../../internal/app/tui/input/slash_command.go) |
-| Slash 命令 env 装配 | [`internal/app/tui/update_command.go`](../../internal/app/tui/update_command.go) |
-| inject 路径（cron/hook/通知）| [`internal/app/tui/model_turn_queue.go`](../../internal/app/tui/model_turn_queue.go) |
-| Agent 事件回调 | [`internal/app/tui/model_agent_events.go`](../../internal/app/tui/model_agent_events.go) |
-| Scrollback commit | [`internal/app/tui/model_scrollback.go`](../../internal/app/tui/model_scrollback.go) |
-| Conv 事件路由 | [`internal/app/tui/chat/update.go`](../../internal/app/tui/chat/update.go) |
-| `agent.Send` / outbox 轮询 | [`internal/app/tui/agent.go`](../../internal/app/tui/agent.go) |
-| 流式中断处理 | [`internal/app/tui/update_input_effects.go`](../../internal/app/tui/update_input_effects.go) |
-| `Cancel` | [`internal/runtime/runtime.go`](../../internal/runtime/runtime.go) |
-| `turn` / `Cancel` / Run loop | [`internal/core/run.go`](../../internal/core/run.go) |
-| 底部 UI 组合 | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
+| 阶段 | 文件 |
+| --- | --- |
+| 宿主生命周期、快捷键与 `tui.App` 装配 | [`internal/app/tui/host.go`](../../internal/app/tui/host.go) |
+| 声明式布局树 | [`internal/app/tui/layout.go`](../../internal/app/tui/layout.go) |
+| 提交、outbox 泵、流式事件与队列 | [`internal/app/tui/host_turn.go`](../../internal/app/tui/host_turn.go) |
+| Agent 装配、信箱投递与工具副作用 | [`internal/app/tui/host_agent.go`](../../internal/app/tui/host_agent.go) |
+| 人机交互（`ask` FIFO + `PromptSlot`） | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
+| Slash 命令与 `!` shell 逃逸 | [`internal/app/tui/host_commands.go`](../../internal/app/tui/host_commands.go) |
+| 会话读写、`/clear`、`/resume`、`/fork` | [`internal/app/tui/host_session.go`](../../internal/app/tui/host_session.go) |
+| 后台任务、异步 hook 与 Git 栏 | [`internal/app/tui/host_background.go`](../../internal/app/tui/host_background.go) |
+| Cron 与群组信箱 | [`internal/app/tui/host_cron_group.go`](../../internal/app/tui/host_cron_group.go) |
+| Runtime `Cancel` / 生命周期 | [`internal/runtime/runtime.go`](../../internal/runtime/runtime.go) |
+| Core `Run` 循环与轮次取消 | [`internal/core/run.go`](../../internal/core/run.go) |
