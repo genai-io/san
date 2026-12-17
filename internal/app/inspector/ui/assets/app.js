@@ -396,24 +396,22 @@ function appendTimelineRow(rec, index) {
   if (!passesFilter(rec, summary)) return;
   const type = display(rec.type || 'Unknown event');
   const source = rec.source ? '← ' + display(rec.source.session || '') + '#' + display(rec.source.seq) : '';
+  const preview = display(summary.preview || '').trim().replace(/\s+/g, ' ');
   const row = textElement('button', '', 'timeline-row');
   row.type = 'button';
   row.title = type;
   row.dataset.kind = summary.accent || classify(rec.type);
   row.appendChild(textElement('span', '#' + display(rec.seq ?? '?'), 'step-seq'));
-  const body = textElement('span', '', 'step-body');
-  const head = textElement('span', '', 'step-line');
-  head.appendChild(textElement('span', summary.label, 'step-label'));
-  if (summary.status) head.appendChild(textElement('span', summary.status, summary.failed ? 'step-status failed' : 'step-status'));
-  body.appendChild(head);
-  if (summary.preview || source) {
-    const meta = textElement('span', '', 'step-line step-meta');
-    const preview = display(summary.preview || '').trim().replace(/\s+/g, ' ');
-    meta.appendChild(textElement('span', preview.length > 180 ? preview.slice(0, 180).trimEnd() + '…' : preview, 'step-preview'));
-    if (source) meta.appendChild(textElement('span', source, 'step-source'));
-    body.appendChild(meta);
+  const line = textElement('span', '', 'step-line');
+  line.appendChild(textElement('span', summary.label, 'step-label'));
+  if (preview) {
+    const previewEl = textElement('span', preview.length > 180 ? preview.slice(0, 180).trimEnd() + '…' : preview, 'step-preview');
+    previewEl.title = preview;
+    line.appendChild(previewEl);
   }
-  row.appendChild(body);
+  if (summary.status) line.appendChild(textElement('span', summary.status, summary.failed ? 'step-status failed' : 'step-status'));
+  if (source) line.appendChild(textElement('span', source, 'step-source'));
+  row.appendChild(line);
   markRow(row, rec._key === state.selectedRecordID);
   row.addEventListener('click', () => showDetail(index));
   state.rows.set(rec._key, row);
