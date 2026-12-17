@@ -264,7 +264,7 @@ func (h *Host) syncGroupState() {
 	}
 	state := group.Idle
 	switch {
-	case h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active():
+	case h.promptActive():
 		state = group.Approval
 	case h.streaming:
 		state = group.Working

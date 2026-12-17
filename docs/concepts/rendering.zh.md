@@ -48,13 +48,13 @@ Root (tui.VStack)
  │           ├── chat.BtwCard
  │           └── chat.ContextUsageView
  └── Dock (tui.VStack).Min(1)
-       ├── tui.Box(chat.QueuePreview).WhenSize(...)         （有排队消息且无 PromptSlot）
+       ├── tui.Box(chat.QueuePreview).WhenSize(...)         （有排队消息且无 Prompt）
        ├── tui.Box(chat.Tracker).WhenSize(...)              （有任务且高度 >= 16）
        ├── tui.Box(chat.Suggestions).WhenSize(...)          （/ 命令与 @ 文件补全）
        ├── tui.Box(chat.WaitIndicator).WhenSize(...)        （呼吸等待/重试/更新提示）
        ├── tui.Box(chat.Separator).Fixed(1)
-       ├── PromptSlot (*tui.BoxView).When(Active)           （贴底审批 / 提问 / 密钥）
-       ├── tui.Box(chat.Composer).Min(1).Max(8).When(...)   （!PromptSlot.Active）
+       ├── Prompt (*tui.BoxView).When(Active)           （贴底审批 / 提问 / 密钥）
+       ├── tui.Box(chat.Composer).Min(1).Max(8).When(...)   （!Prompt.Active）
        ├── tui.Box(chat.Separator).Fixed(1)
        ├── tui.Box(chat.StatusBar).Min(1)                   （模型、思考深度、用量、配额、模式）
        └── tui.Box(chat.GitBar).WhenSize(...)               （已开启且高度 >= 10）
@@ -64,7 +64,7 @@ Root (tui.VStack)
 `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）使用
 `tui.Box(...).Border(tui.BorderRounded).Pad(...)`（`internal/app/tui/overlay/panel.go`）
 绘制圆角卡片，并通过 `engine.ShowOverlay(...)` 悬浮在 `Root` 之上。阻断式人机交互提示
-（`overlay.Approval`、`overlay.Question`、`overlay.Secret`）挂载在 `View.PromptSlot`
+（`overlay.Approval`、`overlay.Question`、`overlay.Secret`）挂载在 `View.Prompt`
 （`*tui.BoxView`）中，保持上方对话记录和 `chat.Tracker` 持续可见。
 
 ## 虚拟化、缓存、窗口缩放与实时换肤

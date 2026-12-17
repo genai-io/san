@@ -20,7 +20,7 @@ type View struct {
 	Tracker     *chat.Tracker
 	Suggestions *chat.Suggestions
 	Wait        *chat.WaitIndicator
-	PromptSlot  *tui.BoxView
+	Prompt      *tui.BoxView
 	Composer    *chat.Composer
 	StatusBar   *chat.StatusBar
 	GitBar      *chat.GitBar
@@ -39,7 +39,7 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 	tracker := chat.NewTracker()
 	suggestions := chat.NewSuggestions()
 	wait := chat.NewWaitIndicator()
-	promptSlot := tui.Box()
+	prompt := tui.Box()
 	composerOpts.Suggestions = suggestions
 	composer := chat.NewComposer(composerOpts)
 	statusBar := chat.NewStatusBar()
@@ -53,14 +53,14 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 		Tracker:     tracker,
 		Suggestions: suggestions,
 		Wait:        wait,
-		PromptSlot:  promptSlot,
+		Prompt:      prompt,
 		Composer:    composer,
 		StatusBar:   statusBar,
 		GitBar:      gitBar,
 	}
 
 	queueVisible := func(_ tui.Size) bool {
-		return !promptSlot.Active() && queue.Visible()
+		return !prompt.Active() && queue.Visible()
 	}
 	// Keep the task tracker visible above docked Approval / AskUserQuestion
 	// modals so background workers and their "Awaiting approval" state stay in view.
@@ -68,12 +68,12 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 		return !v.hideTracker && tracker.Visible() && vp.Height >= 16
 	}
 	suggestionsVisible := func(_ tui.Size) bool {
-		return !promptSlot.Active() && suggestions.Visible()
+		return !prompt.Active() && suggestions.Visible()
 	}
 	// When Tracker is visible it renders Wait's explicit phase label flush-right
 	// on its "≣ Tasks" header row, keeping the dock compact and zero-stacking.
 	waitVisible := func(vp tui.Size) bool {
-		if promptSlot.Active() {
+		if prompt.Active() {
 			return false
 		}
 		if trackerVisible(vp) {
@@ -106,8 +106,8 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 		tui.Box(suggestions).WhenSize(suggestionsVisible),
 		tui.Box(wait).WhenSize(waitVisible),
 		tui.Box(chat.NewSeparator()).Fixed(1),
-		promptSlot.When(promptSlot.Active),
-		tui.Box(composer).Min(1).Max(8).When(func() bool { return !promptSlot.Active() }),
+		prompt.When(prompt.Active),
+		tui.Box(composer).Min(1).Max(8).When(func() bool { return !prompt.Active() }),
 		tui.Box(chat.NewSeparator()).Fixed(1),
 		tui.Box(statusBar).Min(1),
 		tui.Box(gitBar).WhenSize(func(vp tui.Size) bool {

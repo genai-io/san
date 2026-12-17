@@ -740,7 +740,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
 				node.SetMemberColors(h.grp.colors)
-				if h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active() {
+				if h.promptActive() {
 					node.SetDockedModalActive(true)
 				}
 				if tool.IsAgentToolName(tc.Name) {

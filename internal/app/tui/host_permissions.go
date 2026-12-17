@@ -43,7 +43,7 @@ func (h *Host) startPermissionPump(gate *runtime.PermissionGate) {
 }
 
 func (h *Host) enqueueDockedPrompt(present func()) {
-	if h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active() {
+	if h.promptActive() {
 		h.pendingPrompts = append(h.pendingPrompts, present)
 		return
 	}

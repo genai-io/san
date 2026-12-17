@@ -92,7 +92,7 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 		t.Fatalf("expected transcript selection while docked prompt is active")
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if cancelled || !h.view.PromptSlot.Active() {
+	if cancelled || !h.view.Prompt.Active() {
 		t.Fatalf("Ctrl+C with active selection must not cancel docked prompt")
 	}
 	h.clearDockedPrompt()

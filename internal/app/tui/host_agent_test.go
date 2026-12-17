@@ -341,8 +341,8 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected CallerAgent and DiffMeta preview in docked approval, got:\n%s", screen)
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'c', Mod: term.ModCtrl})
-	if !decidedCalled || decided != overlay.ApprovalReject || h.view.PromptSlot.Active() {
-		t.Fatalf("expected Ctrl+C to reject and dismiss docked approval, called=%v choice=%v active=%v", decidedCalled, decided, h.view.PromptSlot.Active())
+	if !decidedCalled || decided != overlay.ApprovalReject || h.view.Prompt.Active() {
+		t.Fatalf("expected Ctrl+C to reject and dismiss docked approval, called=%v choice=%v active=%v", decidedCalled, decided, h.view.Prompt.Active())
 	}
 	delete(h.awaitingTaskApprovals, bgInfo.ID)
 

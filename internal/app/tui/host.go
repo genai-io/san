@@ -617,8 +617,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
-	promptActive := h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active()
-	if promptActive {
+	if h.promptActive() {
 		return false
 	}
 	if h.activeOverlay != nil {
@@ -1144,13 +1143,17 @@ func (h *Host) renderExitTranscript() string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
+func (h *Host) promptActive() bool {
+	return h.view != nil && h.view.Prompt != nil && h.view.Prompt.Active()
+}
+
 func (h *Host) showDockedPrompt(comp tui.Component) {
 	h.dismissOverlay()
-	if h.view == nil || h.view.PromptSlot == nil {
+	if h.view == nil || h.view.Prompt == nil {
 		return
 	}
 	h.view.Suggestions.Clear()
-	h.view.PromptSlot.Set(comp)
+	h.view.Prompt.Set(comp)
 	for _, tc := range h.activeTools {
 		tc.SetDockedModalActive(true)
 	}
@@ -1158,15 +1161,15 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 		env.SetDockedModalActive(true)
 	}
 	h.syncGroupState()
-	h.engine.SetFocus(h.view.PromptSlot)
+	h.engine.SetFocus(h.view.Prompt)
 	h.engine.RequestRender()
 }
 
 func (h *Host) clearDockedPrompt() {
-	if h.view == nil || h.view.PromptSlot == nil || !h.view.PromptSlot.Active() {
+	if !h.promptActive() {
 		return
 	}
-	h.view.PromptSlot.Clear()
+	h.view.Prompt.Clear()
 	h.syncGroupState()
 	if len(h.pendingPrompts) > 0 {
 		next := h.pendingPrompts[0]
@@ -1185,7 +1188,7 @@ func (h *Host) clearDockedPrompt() {
 }
 
 func (h *Host) dismissDockedPromptIf(comp tui.Component) {
-	if h.view == nil || h.view.PromptSlot == nil || h.view.PromptSlot.Current() != comp {
+	if h.view == nil || h.view.Prompt == nil || h.view.Prompt.Current() != comp {
 		return
 	}
 	h.clearDockedPrompt()
@@ -1210,7 +1213,7 @@ func (h *Host) startSpinnerLoop() {
 				breathTick := subTick%clockDivisor == 0
 				h.engine.Update(func() {
 					changed := false
-					modalActive := h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active()
+					modalActive := h.promptActive()
 					if h.activeAssistant != nil && h.activeAssistant.TickThinking() {
 						changed = true
 					}

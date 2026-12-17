@@ -71,7 +71,7 @@
 1. **`tui.App` 按键分发**：`tui-go` 按焦点与浮层栈自上而下分发按键：
    - 若存在居中浮层（`overlay.ModelPicker`、`overlay.Settings`、`overlay.ListPanel`
      等），浮层优先处理按键；`Esc` 或 `Ctrl+C` 关闭浮层且不清空输入框草稿。
-   - 若 `View.PromptSlot` 中挂载了贴底提示（`overlay.Approval`、`overlay.Question`、
+   - 若 `View.Prompt` 中挂载了贴底提示（`overlay.Approval`、`overlay.Question`、
      `overlay.Secret`），由该提示接管输入。
    - `Host.handleGlobalKey` 处理全局快捷键（`Ctrl+C`、`Ctrl+T` 切换思考深度、
      `Ctrl+O` 折叠/展开工具输出、`Shift+Tab` 切换操作模式、`Alt+T` 显隐任务条、
@@ -204,9 +204,9 @@ UI goroutine (host_turn.go)
 1. 工具或子 worker goroutine 调用 `Host` 回调（`host_permissions.go`），经
    `ask.PreparePermission` 准备请求后，通过 `engine.Update` 排入 `Host` 的 FIFO 队列。
 2. `Host` 将队首提示（`overlay.Approval`、`overlay.Question` 或 `overlay.Secret`）
-   挂载到 `View.PromptSlot`（`*tui.BoxView`）——位于状态栏正上方，上方的对话记录与
+   挂载到 `View.Prompt`（`*tui.BoxView`）——位于状态栏正上方，上方的对话记录与
    `chat.Tracker` 保持可见。
-3. 用户确认、拒绝或按 `Esc` 取消后，`Host` 回填 `ask` 通道、清空 `PromptSlot`
+3. 用户确认、拒绝或按 `Esc` 取消后，`Host` 回填 `ask` 通道、清空 `Prompt`
    （焦点自动回到 `chat.Composer`），并展示队列中的下一条待处理请求。
 
 ## 文件指路
@@ -217,7 +217,7 @@ UI goroutine (host_turn.go)
 | 声明式视图树 | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | 提交、outbox 泵、流式事件与队列 | [`internal/app/tui/host_turn.go`](../../internal/app/tui/host_turn.go) |
 | Agent 装配、信箱投递与工具副作用 | [`internal/app/tui/host_agent.go`](../../internal/app/tui/host_agent.go) |
-| 人机交互（`ask` FIFO + `PromptSlot`） | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
+| 人机交互（`ask` FIFO + `Prompt`） | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
 | Slash 命令与 `!` shell 逃逸 | [`internal/app/tui/host_commands.go`](../../internal/app/tui/host_commands.go) |
 | 会话读写、`/clear`、`/resume`、`/fork` | [`internal/app/tui/host_session.go`](../../internal/app/tui/host_session.go) |
 | 后台任务、异步 hook 与 Git 栏 | [`internal/app/tui/host_background.go`](../../internal/app/tui/host_background.go) |

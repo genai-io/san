@@ -55,13 +55,13 @@ Root (tui.VStack)
  │           ├── chat.BtwCard
  │           └── chat.ContextUsageView
  └── Dock (tui.VStack).Min(1)
-       ├── tui.Box(chat.QueuePreview).WhenSize(...)         (queued prompts & !PromptSlot.Active)
+       ├── tui.Box(chat.QueuePreview).WhenSize(...)         (queued prompts & !Prompt.Active)
        ├── tui.Box(chat.Tracker).WhenSize(...)              (active tasks & height >= 16)
        ├── tui.Box(chat.Suggestions).WhenSize(...)          (/ and @ completions)
        ├── tui.Box(chat.WaitIndicator).WhenSize(...)        (breathing spinner / retry / update)
        ├── tui.Box(chat.Separator).Fixed(1)
-       ├── PromptSlot (*tui.BoxView).When(Active)           (docked Approval / Question / Secret)
-       ├── tui.Box(chat.Composer).Min(1).Max(8).When(...)   (!PromptSlot.Active)
+       ├── Prompt (*tui.BoxView).When(Active)           (docked Approval / Question / Secret)
+       ├── tui.Box(chat.Composer).Min(1).Max(8).When(...)   (!Prompt.Active)
        ├── tui.Box(chat.Separator).Fixed(1)
        ├── tui.Box(chat.StatusBar).Min(1)                   (model, effort, usage, quota, mode)
        └── tui.Box(chat.GitBar).WhenSize(...)               (enabled & height >= 10)
@@ -73,7 +73,7 @@ Centered panels (`/models`, `/resume`, `/settings`, `/reflect`, `/tasks`,
 (`internal/app/tui/overlay/panel.go`) and mount above `Root` via
 `engine.ShowOverlay(...)`. Docked human-in-the-loop prompts
 (`overlay.Approval`, `overlay.Question`, `overlay.Secret`) mount inside
-`View.PromptSlot` (`*tui.BoxView`) so the live transcript and `chat.Tracker`
+`View.Prompt` (`*tui.BoxView`) so the live transcript and `chat.Tracker`
 remain visible above them.
 
 ## Virtualization, caching, resize, and live theme switching

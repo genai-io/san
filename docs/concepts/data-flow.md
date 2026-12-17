@@ -75,7 +75,7 @@ User types `hello`, presses **Enter**.
    - Active centered overlay (`overlay.ModelPicker`, `overlay.Settings`,
      `overlay.ListPanel`, etc.) has first priority; `Esc` or `Ctrl+C` dismisses
      it without clearing the composer draft.
-   - Active docked prompt in `View.PromptSlot` (`overlay.Approval`,
+   - Active docked prompt in `View.Prompt` (`overlay.Approval`,
      `overlay.Question`, `overlay.Secret`) owns input while displayed.
    - Global host shortcuts in `Host.handleGlobalKey` (`Ctrl+C`, `Ctrl+T` thinking
      effort, `Ctrl+O` tool expand/collapse, `Shift+Tab` mode cycle, `Alt+T` task
@@ -229,11 +229,11 @@ between TUI and ACP:
    (`host_permissions.go`), which prepares the request via `ask.PreparePermission`
    and enqueues it into `Host`'s FIFO interaction queue via `engine.Update`.
 2. `Host` mounts the active prompt (`overlay.Approval`, `overlay.Question`, or
-   `overlay.Secret`) into `View.PromptSlot` (`*tui.BoxView`) directly above the
+   `overlay.Secret`) into `View.Prompt` (`*tui.BoxView`) directly above the
    status bar, keeping the conversation transcript and `chat.Tracker` visible
    above it.
 3. When the user confirms or denies (or cancels via `Esc`), `Host` resolves the
-   `ask` channel, clears `PromptSlot` (automatically returning focus to
+   `ask` channel, clears `Prompt` (automatically returning focus to
    `chat.Composer`), and advances the FIFO to the next queued request if any.
 
 ## File pointers
@@ -244,7 +244,7 @@ between TUI and ACP:
 | Declarative view tree | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |
 | Submit, outbox pump, streaming events, queues | [`internal/app/tui/host_turn.go`](../../internal/app/tui/host_turn.go) |
 | Agent wiring, mail delivery, tool effects | [`internal/app/tui/host_agent.go`](../../internal/app/tui/host_agent.go) |
-| Human interactions (`ask` FIFO + `PromptSlot`) | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
+| Human interactions (`ask` FIFO + `Prompt`) | [`internal/app/tui/host_permissions.go`](../../internal/app/tui/host_permissions.go) |
 | Slash commands & shell escapes | [`internal/app/tui/host_commands.go`](../../internal/app/tui/host_commands.go) |
 | Session save/load, `/clear`, `/resume`, `/fork` | [`internal/app/tui/host_session.go`](../../internal/app/tui/host_session.go) |
 | Background tasks, async hooks, git bar | [`internal/app/tui/host_background.go`](../../internal/app/tui/host_background.go) |

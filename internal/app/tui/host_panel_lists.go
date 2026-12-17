@@ -1537,9 +1537,9 @@ func (h *Host) openTaskViewer() {
 					h.submitOrQueue(prompt)
 				}
 			case "approve":
-				if h.view != nil && h.view.PromptSlot != nil && h.view.PromptSlot.Active() {
+				if h.promptActive() {
 					h.dismissOverlay()
-					h.engine.SetFocus(h.view.PromptSlot)
+					h.engine.SetFocus(h.view.Prompt)
 					h.engine.RequestRender()
 				} else {
 					viewer.SetStatus("No pending approval for "+row.ID, false)

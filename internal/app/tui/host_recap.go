@@ -442,10 +442,10 @@ func (h *Host) recapFacts() string {
 // waitingOn names what an open prompt waits for from the user, "" when
 // nothing does.
 func (h *Host) waitingOn() string {
-	if h.view == nil || h.view.PromptSlot == nil {
+	if h.view == nil || h.view.Prompt == nil {
 		return ""
 	}
-	switch h.view.PromptSlot.Current().(type) {
+	switch h.view.Prompt.Current().(type) {
 	case *overlay.Approval:
 		return "approval"
 	case *overlay.Question:
