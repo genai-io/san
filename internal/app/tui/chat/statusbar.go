@@ -146,13 +146,11 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	if snap.HookStatusMessage != "" {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.HookStatusMessage), priority: 1})
 	} else if snap.ModelName != "" {
-		// Model name uses a calm neutral gray quieter than body Text; its
-		// thinking-effort qualifier steps down to Dim.
-		modelText := th.Fg(statusModelColor(th), snap.ModelName)
+		modelLabel := snap.ModelName
 		if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
-			modelText += th.Fg(th.Dim, " ("+snap.Thinking+")")
+			modelLabel += " (" + snap.Thinking + ")"
 		}
-		segs = append(segs, statusSegment{text: modelText, priority: 1})
+		segs = append(segs, statusSegment{text: th.Fg(th.Dim, modelLabel), priority: 1})
 	}
 
 	if snap.Message != "" {

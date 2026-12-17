@@ -91,29 +91,29 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 	}
 }
 
-func TestStatusBarModelAndThinkingHierarchy(t *testing.T) {
+func TestStatusBarRightClusterUnifiedTone(t *testing.T) {
 	sb := NewStatusBar()
 	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
 		th.Profile = theme.ProfileTrueColor
 		ctx := tui.RenderContext{Theme: th}
 
-		// Standard effort: model uses calm statusModelColor; effort recedes to Dim.
 		sb.Update(Status{
-			ModelName: "Gemini 4 Neon",
-			Thinking:  "high",
+			ModelName:         "Gemini 4 Neon",
+			Thinking:          "high",
+			ContextTokens:     1200,
+			ContextWindow:     128000,
+			SubscriptionUsage: "Copilot 85% left",
 		})
-		raw := strings.Join(sb.Render(ctx, 100), "\n")
+		raw := strings.Join(sb.Render(ctx, 120), "\n")
 		if plain := ansi.Strip(raw); !strings.Contains(plain, "Gemini 4 Neon (high)") {
 			t.Fatalf("%s: expected model + effort in %q", th.Name, plain)
 		}
-		if want := th.Fg(statusModelColor(th), "Gemini 4 Neon"); !strings.Contains(raw, want) {
-			t.Fatalf("%s: model name did not use statusModelColor: %q", th.Name, raw)
-		}
-		if want := th.Fg(th.Dim, " (high)"); !strings.Contains(raw, want) {
-			t.Fatalf("%s: effort qualifier did not recede to Dim: %q", th.Name, raw)
+		for _, text := range []string{"Gemini 4 Neon (high)", "1.2k/128.0k", "Copilot 85% left"} {
+			if want := th.Fg(th.Dim, text); !strings.Contains(raw, want) {
+				t.Fatalf("%s: expected %q rendered in Dim: %q", th.Name, text, raw)
+			}
 		}
 
-		// Off/none effort is omitted.
 		for _, suppressed := range []string{"", "off", "none"} {
 			sb.Update(Status{ModelName: "Gemini 4 Neon", Thinking: suppressed})
 			plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))

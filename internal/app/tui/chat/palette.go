@@ -70,17 +70,6 @@ func yoloColor(th *theme.Theme) theme.Color {
 	return theme.Hex("#C4B5FD")
 }
 
-// statusModelColor returns the calm neutral ink for the status bar's model
-// name — quieter than body Text so the footer recedes behind the composer,
-// yet half a step crisper than Dim telemetry so the active model is easy to
-// locate at a glance.
-func statusModelColor(th *theme.Theme) theme.Color {
-	if isLight(th) {
-		return theme.Hex("#3B4454")
-	}
-	return theme.Hex("#9AAEC4")
-}
-
 // separatorColor returns San's neutral composer horizontal rule color.
 func separatorColor(th *theme.Theme) theme.Color {
 	if isLight(th) {
