@@ -113,7 +113,7 @@ func (s *SideNote) TickClock() bool {
 
 func (s *SideNote) markdown() *widget.Markdown {
 	if s.md == nil {
-		s.md = widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
+		s.md = newChatMarkdown()
 	}
 	return s.md
 }

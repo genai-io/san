@@ -160,7 +160,7 @@ func NewAssistantMessage(thinkingMode ThinkingMode) *AssistantMessage {
 	return &AssistantMessage{
 		thinkingMode: thinkingMode,
 		streaming:    true,
-		md:           widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock}),
+		md:           newChatMarkdown(),
 	}
 }
 
@@ -330,7 +330,7 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) []string {
 					out = append(out, "")
 				}
 				if a.md == nil {
-					a.md = widget.NewMarkdown(widget.MarkdownOptions{CodeHighlighter: HighlightCodeBlock})
+					a.md = newChatMarkdown()
 				}
 				a.md.SetText(body)
 				mdLines := a.md.Render(ctx, max(1, cols-4))

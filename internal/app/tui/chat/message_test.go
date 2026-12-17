@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestAssistantMessageNativeMarkdownAndThinkingSuppression(t *testing.T) {
@@ -125,5 +126,59 @@ func TestHighlightCodeBlockEdgeCases(t *testing.T) {
 	}
 	if strings.Contains(rustOut, strStyle.Render("'a>(s: &'")) {
 		t.Fatalf("Rust lifetime was misparsed as a string literal: %q", rustOut)
+	}
+}
+
+func TestAssistantMessageInlineCodeCleanStylingAndNestedListIndent(t *testing.T) {
+	body := strings.Join([]string{
+		"**已完成 HK 2.0 PROD (`hk2-prod`)** 的更新。",
+		"",
+		"- 独立只读回读：",
+		"  - `server_id`: `mcp-github`（`ENABLED`，版本 `1.0.0`）",
+		"  - `description`:",
+		"    `GitHub Enterprise personal access token with only the required scopes.`",
+	}, "\n")
+
+	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
+		th = th.WithProfile(theme.ProfileTrueColor)
+		ctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 64, Height: 30}}
+		am := NewAssistantMessage(ThinkingHidden)
+		am.SetText(body)
+		am.Finish(false)
+
+		lines := am.Render(ctx, 64)
+		raw := strings.Join(lines, "\n")
+		plain := ansi.Strip(raw)
+
+		if strings.Contains(raw, "48;") {
+			t.Fatalf("%s theme: inline code must not render background shading:\n%q", th.Name, raw)
+		}
+		if strings.Contains(plain, "`") {
+			t.Fatalf("%s theme: raw backticks leaked into output:\n%s", th.Name, plain)
+		}
+		if !strings.Contains(plain, "server_id: mcp-github（ENABLED，版本 1.0.0）") {
+			t.Fatalf("%s theme: unexpected spacing around inline code:\n%s", th.Name, plain)
+		}
+		if !strings.Contains(raw, InlineCodeStyle(th).Render("mcp-github")) {
+			t.Fatalf("%s theme: expected InlineCodeStyle foreground for mcp-github", th.Name)
+		}
+		if !strings.Contains(raw, InlineCodeStyle(th).Bold().Render("hk2-prod")) {
+			t.Fatalf("%s theme: expected bold InlineCodeStyle for hk2-prod inside **...**", th.Name)
+		}
+
+		foundDescCont := false
+		for _, line := range lines {
+			p := ansi.Strip(line)
+			if strings.Contains(p, "GitHub Enterprise") {
+				foundDescCont = true
+				// 2-col assistant gutter + 4-col nested bullet text indent = 6 spaces.
+				if !strings.HasPrefix(p, "      ") {
+					t.Fatalf("%s theme: nested list continuation lost indentation: %q", th.Name, p)
+				}
+			}
+		}
+		if !foundDescCont {
+			t.Fatalf("%s theme: missing description continuation line:\n%s", th.Name, plain)
+		}
 	}
 }
