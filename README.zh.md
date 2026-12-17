@@ -1,11 +1,10 @@
 <div align="center">
   <p>
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-      <img src="assets/logo-light.svg" alt="San" width="64">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-lockup-dark.svg">
+      <img src="assets/logo-lockup-light.svg" alt="San" width="192">
     </picture>
   </p>
-  <h1>San</h1>
   <p><strong>开销最小，Agent 最强。</strong></p>
   <p>上下文精简，原生性能，从里到外都开放。</p>
   <p>
