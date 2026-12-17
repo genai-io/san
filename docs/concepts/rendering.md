@@ -6,23 +6,36 @@ Companion to [`data-flow.md`](data-flow.md). Data flow covers how input and
 background events become state; this doc covers how `tui-go` turns persistent
 components into terminal frames.
 
-## Mental model: persistent component tree + virtualized transcript
+## Mental model: container layout + cached `tui.Node` leaves + line-diff rendering
 
-San's interactive shell runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
-in two selectable screen modes (`--tui-mode fullscreen|inline`):
+San's interactive shell runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go) —
+a lightweight, line-based differential terminal UI engine designed for streaming
+AI agent CLIs — in two selectable screen modes (`--tui-mode fullscreen|inline`):
 
 - **Fullscreen (default)** — renders in the alternate screen with native mouse
-  scroll, copy selection, and in-pane scrolling; on exit, `ExitDumpTranscript`
-  prints the rendered conversation transcript cleanly back onto the primary
-  terminal buffer so nothing is lost.
+  scroll, copy selection, in-page search, and smooth scrolling; on exit,
+  `ExitDumpTranscript` writes the rendered conversation transcript cleanly back
+  onto the primary terminal buffer so history stays in terminal scrollback.
 - **Inline (`--tui-mode inline`)** — renders directly in the primary terminal
   without entering the alternate screen, sharing the exact same `Layout` tree.
 
-In both modes, every visual element is a persistent `tui.Node` that renders a
-`[]string` of styled terminal lines for a given width. Each node embeds
-`tui.Cache` and invalidates itself only when its state changes; `tui.App` diffs
-the final frame line-by-line against the previous frame and flushes changes
-inside a DEC 2026 synchronized output envelope.
+In both modes, every UI element implements `tui.Component` (`Render(ctx, width) []string`),
+organized into two clean layers:
+
+- **Containers on top** (`Box`, `Stack`, `ScrollView`, `List`) handle layout,
+  sizing constraints, conditional visibility, scrolling, and viewport
+  virtualization.
+- **Stateful leaf components underneath** embed `tui.Node`, calling `Changed()`
+  (or `Invalidate()`) on state mutations to mark themselves dirty and notify any
+  parent `tui.List` in `O(1)`. Unchanged leaves hit `Node.Cache(ctx, width, build)`
+  keyed on `(width, theme.Version)` instead of rebuilding output.
+
+When a frame renders, `tui.App` compares `nextScreen` against `prevScreen`
+row-by-row, skips unchanged rows completely, and flushes only differing rows
+(`ESC[<row>;1H` + `ESC[2K` + line) inside a single DEC 2026 synchronized output
+envelope (`\x1b[?2026h ... \x1b[?2026l`). If a node's height changes and shifts
+neighboring lines, only the shifted terminal rows repaint while unchanged nodes
+stay cached in memory.
 
 ### Declarative layout (`internal/app/tui/layout.go`)
 
@@ -70,9 +83,9 @@ remain visible above them.
   sessions with thousands of rows stay O(viewport) per frame; streaming only
   invalidates the active tail `AssistantMessage` or `ToolCall`.
 - **Live resize**: When the terminal resizes, `tui-go` passes the new width
-  into every visible node. Because `tui.Cache` keys on width and theme
-  generation, Markdown tables, prose, code blocks, and diffs rewrap cleanly at
-  the new width without immutable-scrollback drift.
+  into every visible node. Because `Node.Cache` keys on `(width, theme.Version)`,
+  Markdown tables, prose, code blocks, and diffs rewrap cleanly at the new width
+  without immutable-scrollback drift.
 - **Live theme switching**: `tui-go/theme` (configured via `chat/palette.go`)
   tracks terminal dark/light palette state (including OSC 11 / Mode 2031
   detection). Calling `engine.SetTheme(...)` bumps the theme generation and

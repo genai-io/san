@@ -39,13 +39,20 @@ For a grouped capability list, see the [feature overview](../features.md).
 
 ## Runtime Model
 
-The interactive shell runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
-(`tui.App` + persistent `tui.Node` component tree). `tui.Host` owns all UI state
-on the single `tui-go` UI goroutine; background goroutines (agent streams, tool
-progress, permissions, cron, hooks, file watcher, git polling) marshal state
-changes back onto the UI goroutine via `engine.Update(func() { ... })`.
+San's interactive shell runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go) —
+a lightweight, line-based differential terminal UI engine purpose-built for
+streaming AI agent CLIs. It pairs a single-owner event/render loop (`tui.App`)
+with four orthogonal layout containers (`Box`, `Stack`, `ScrollView`, `List`),
+persistent cached components (`tui.Component` embedding `tui.Node`), anchored
+overlays, and dual Fullscreen/Inline backends using DEC 2026 synchronized
+line-diff rendering.
 
-```
+`tui.Host` owns all UI state on `tui.App`'s single UI goroutine. Background
+goroutines (agent streams, tool progress, permissions, cron, hooks, file
+watcher, git polling) marshal state changes onto the UI goroutine via
+`engine.Update(func() { ... })`.
+
+```text
    Source 1 (User)         Source 2 (Agents)        Source 3 (System)
    Composer submit         task completion          cron tick
    slash command           SendMessage              async hook callback
@@ -60,19 +67,51 @@ changes back onto the UI goroutine via `engine.Update(func() { ... })`.
                   │  Append  →  Run  →  Outbox │
                   │   LLM  ↔  Tool  ↔  LLM ... │
                   └──────────────┬─────────────┘
-                                 |
-                    engine.Update(func() { ... })
-                                 v
-                    Persistent tui.Node tree
-                  (Transcript tui.List, bottom Dock,
-                   Box prompts, anchored Overlays)
+                                 │  engine.Update(func() { ... })
+                                 ▼
+ ┌─────────────────── Single UI Goroutine (tui.App) ────────────────────┐
+ │                                                                      │
+ │  Root (VStack)                                                       │
+ │   ├── ScrollView.PinBottom().Primary().Fill()                        │
+ │   │     └── List (virtualized O(viewport))                           │
+ │   │           ├── UserMessage        [tui.Node: cached]              │
+ │   │           ├── AssistantMessage   [tui.Node: Changed() → rebuild] │
+ │   │           └── ToolCall           [tui.Node: cached]              │
+ │   └── Dock (VStack).Min(1)                                           │
+ │         ├── Box (When/WhenSize) ──▶ Tracker / Composer / PromptSlot  │
+ │         └── Box (Min/WhenSize)  ──▶ StatusBar / GitBar               │
+ │                                                                      │
+ │   (Centered overlays mount above Root via engine.ShowOverlay)        │
+ └───────────────────────────────┬──────────────────────────────────────┘
+                                 │  nextScreen vs prevScreen (line diff)
+                                 ▼
+        DEC 2026 sync write: only changed rows → ESC[row;1H ESC[2K ...
 ```
 
-- Source 1 (keyboard, composer, overlays) routes through `internal/app/tui/` (`host.go`, `host_commands.go`, `chat.Composer`, `overlay/*`).
-- Source 2 (agents → main) routes through `internal/runtime/mail/` (the shared message queue, opened by `Host` as `mail.Main`).
-- Source 3 (cron, async hooks, file watcher, group inbox) runs in background goroutines owned by `Host` and delivers updates via `engine.Update`.
-- Human-in-the-loop approvals, questions, and secret prompts share `internal/app/ask/` with the ACP host and render via `Layout.PromptSlot` (`*tui.BoxView`) or anchored overlays.
-- Output renders through persistent, cached `tui.Node` components in `internal/app/tui/chat/` and `internal/app/tui/overlay/`.
+### How events become terminal frames
+
+1. **Single-owner event loop**: All three input sources converge on `tui.Host`
+   on `tui.App`'s single UI goroutine — user input (`internal/app/tui/`),
+   inter-agent mail (`internal/runtime/mail/`, opened as `mail.Main`), and
+   background triggers (cron, async hooks, file watcher, group inbox) via
+   `engine.Update`. Renders coalesce automatically under `tui.App`'s frame
+   throttle without locks around UI state.
+2. **Container layout + `tui.Node` caching**: Upper containers (`Stack`, `Box`,
+   `ScrollView`, `List`) own layout, conditional visibility, and viewport
+   virtualization (`O(viewport)`). Leaf `tui.Component` structs in
+   `internal/app/tui/chat/` and `internal/app/tui/overlay/` embed `tui.Node`:
+   mutating state calls `Changed()` (which also notifies any enclosing `List`
+   in `O(1)`), while unchanged leaves hit `Node.Cache` keyed by
+   `(width, theme.Version)` instead of re-rendering Markdown or diffs.
+3. **Line-level differential flush**: Each frame assembles the visible
+   `nextScreen` rows and diffs them line-by-line against `prevScreen`. Identical
+   rows emit zero bytes; changed rows write `ESC[<row>;1H` + `ESC[2K` + content
+   inside one DEC 2026 synchronized output envelope. When a node grows or
+   shrinks, only shifted terminal rows repaint while unchanged nodes stay cached
+   in memory.
+4. **Shared human-in-the-loop contract**: Tool approvals, `AskUserQuestion`, and
+   secret prompts share `internal/app/ask/` with the ACP host and mount into
+   `Layout.PromptSlot` (`*tui.BoxView`) or anchored overlays.
 
 The detailed package contract lives in [`packages/app.md`](../packages/app.md).
 For the step-by-step trace from a keystroke (or background trigger) through the

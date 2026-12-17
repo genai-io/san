@@ -11,20 +11,23 @@ screen.
 
 ## Cast
 
-The interactive TUI runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go).
-Three primitives drive all control flow:
+The interactive TUI runs on [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go) —
+a lightweight, line-based differential terminal UI engine designed for streaming
+AI agent CLIs. Three primitives drive all control flow:
 
-- **`tui.App`** (`h.engine`) — single-threaded terminal event loop and line-diff
-  renderer. All `tui.Node` mutation happens on this goroutine.
+- **`tui.App`** (`h.engine`) — single-owner terminal event loop and line-diff
+  renderer. All UI component mutations happen on this goroutine.
 - **`engine.Update(func() { ... })`** — thread-safe closure queue that marshals
   background goroutine events (agent outbox, tool progress, permissions, cron,
-  async hooks, git polling, quota refresh) onto the UI goroutine, then triggers
-  a frame render if any node invalidated itself.
-- **Persistent `tui.Node` components** — `chat.UserMessage`,
-  `chat.AssistantMessage`, `chat.ToolCall`, `chat.Notice`, `chat.Composer`,
-  `chat.Tracker`, `chat.WaitIndicator`, `chat.StatusBar`, `chat.GitBar`, and
-  `overlay.*`. Mutating a node calls `Invalidate()` (or `Changed()`); unchanged
-  nodes stay cached across frames.
+  async hooks, git polling, quota refresh) onto the UI goroutine, coalescing
+  frame renders under `tui.App`'s frame throttle.
+- **Containers + cached `tui.Node` leaves** — upper containers (`Box`, `Stack`,
+  `ScrollView`, `List`) own layout and virtualization; leaf `tui.Component`
+  structs (`chat.UserMessage`, `chat.AssistantMessage`, `chat.ToolCall`,
+  `chat.Notice`, `chat.Composer`, `chat.Tracker`, `chat.WaitIndicator`,
+  `chat.StatusBar`, `chat.GitBar`, and `overlay.*`) embed `tui.Node`. Mutating a
+  leaf calls `Changed()` (also notifying any parent `List` in `O(1)`); unchanged
+  leaves hit `Node.Cache` keyed by `(width, theme.Version)`.
 
 ```
    ┌────────────────────────────────────────────────────────────────┐
