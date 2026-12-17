@@ -13,14 +13,14 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	w := NewWelcome("/workspace/genai-io/san")
 
 	rows := w.Render(ctx, 80)
-	if len(rows) != 5 { // leading blank + 3 emblem rows + trailing blank
+	if len(rows) != 5 {
 		t.Fatalf("expected 5 rows, got %d: %q", len(rows), rows)
 	}
 	wantPlain := []string{
 		"",
-		"  ▀▀▀▀▀▀▀▀",
-		"  ▀▀▀  ▀▀▀   /workspace/genai-io/san",
-		"  ▀▀ ▀▀ ▀▀",
+		"  ▀▀▀",
+		"  ▀▀▀▀▀▀      /workspace/genai-io/san",
+		"  ▀▀▀▀▀▀▀▀▀",
 		"",
 	}
 	for i, want := range wantPlain {
@@ -29,14 +29,12 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 		}
 	}
 
-	// Empty CWD keeps 2-col inset without trailing spaces.
 	empty := NewWelcome("")
 	emptyRows := empty.Render(ctx, 80)
-	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀  ▀▀▀" {
-		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀  ▀▀▀")
+	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀▀▀▀" {
+		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀▀▀▀")
 	}
 
-	// Narrow width keeps inset and never overflows width-1.
 	narrow := w.Render(ctx, 24)
 	if len(narrow) != 3 {
 		t.Fatalf("narrow expected 3 rows, got %d", len(narrow))
@@ -49,7 +47,6 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 		t.Fatalf("narrow row width = %d, want < 24 (%q)", width, narrowLine)
 	}
 
-	// Ultra-narrow (< 16 cols) drops inset and stays bounded.
 	tiny := w.Render(ctx, 12)
 	tinyLine := ansi.Strip(tiny[1])
 	if !strings.HasPrefix(tinyLine, "San") {
@@ -57,5 +54,38 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	}
 	if width := ansi.Width(tinyLine); width >= 12 {
 		t.Fatalf("tiny row width = %d, want < 12 (%q)", width, tinyLine)
+	}
+}
+
+func TestWelcomeInlineImageProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		proto ansi.ImageProtocol
+		want  string
+	}{
+		{"kitty placeholder", ansi.ImageProtocolKittyPlaceholder, "\U0010EEEE"},
+		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G"},
+		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := NewWelcome("/workspace/genai-io/san")
+			var emitted strings.Builder
+			ctx := tui.RenderContext{
+				Theme:         DarkTheme(),
+				ImageProtocol: tc.proto,
+				EmitRaw:       func(seq string) { emitted.WriteString(seq) },
+			}
+			rows := w.Render(ctx, 80)
+			if len(rows) != 5 {
+				t.Fatalf("expected 5 rows, got %d", len(rows))
+			}
+			joined := emitted.String() + strings.Join(rows, "\n")
+			if !strings.Contains(joined, tc.want) {
+				t.Fatalf("expected %q in rendered output", tc.want)
+			}
+			if !strings.Contains(ansi.Strip(rows[2]), "/workspace/genai-io/san") {
+				t.Fatalf("expected cwd on middle row, got %q", ansi.Strip(rows[2]))
+			}
+		})
 	}
 }

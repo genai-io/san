@@ -1,39 +1,45 @@
 package chat
 
 import (
+	_ "embed"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
+	"github.com/genai-io/tui-go/widget"
 )
 
-// San's three-step half-block emblem from the Dao De Jing (1 -> 2 -> 3),
-// aligned on San's 2-column content rail so the solid emblem breathes off
-// the left edge and lines up flush with prompt/body text below:
-//
-//	▀▀▀▀▀▀▀▀
-//	▀▀▀  ▀▀▀   ~/Workspace/...
-//	▀▀ ▀▀ ▀▀
+//go:embed logo_dark.png
+var sanLogoDarkPNG []byte
+
+//go:embed logo_light.png
+var sanLogoLightPNG []byte
+
 var sanLogoPatterns = [3]string{
-	"▀▀▀▀▀▀▀▀",
-	"▀▀▀  ▀▀▀",
-	"▀▀ ▀▀ ▀▀",
+	"▀▀▀",
+	"▀▀▀▀▀▀",
+	"▀▀▀▀▀▀▀▀▀",
 }
 
 const (
 	welcomeLeftInset     = 2
-	welcomeLogoWidth     = 8
+	welcomeLogoWidth     = 9
 	welcomeLogoGap       = 3
+	welcomeImageMaxCols  = 7
+	welcomeImageMaxRows  = 3
 	welcomeMinBlockWidth = 28
 )
 
-// Welcome renders San's startup splash: the three-row half-block emblem beside
-// the workspace path (no redundant version or model row, matching upstream/main).
 type Welcome struct {
 	tui.Node
-	cwd string
+	cwd       string
+	darkImg   *widget.Image
+	lightImg  *widget.Image
+	lastProto ansi.ImageProtocol
 }
 
 func NewWelcome(cwd string) *Welcome {
@@ -48,7 +54,32 @@ func (w *Welcome) SetCWD(cwd string) {
 	w.Changed()
 }
 
+func (w *Welcome) logoImage(light bool) *widget.Image {
+	opts := widget.ImageOptions{
+		Filename:  "san.png",
+		MIMEType:  "image/png",
+		Indent:    strings.Repeat(" ", welcomeLeftInset),
+		MaxWidth:  welcomeImageMaxCols,
+		MaxHeight: welcomeImageMaxRows,
+		CellSize:  ansi.DefaultCellSize,
+	}
+	if light {
+		if w.lightImg == nil && len(sanLogoLightPNG) > 0 {
+			w.lightImg = widget.NewImage(sanLogoLightPNG, opts)
+		}
+		return w.lightImg
+	}
+	if w.darkImg == nil && len(sanLogoDarkPNG) > 0 {
+		w.darkImg = widget.NewImage(sanLogoDarkPNG, opts)
+	}
+	return w.darkImg
+}
+
 func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
+	if ctx.ImageProtocol != w.lastProto {
+		w.lastProto = ctx.ImageProtocol
+		w.Invalidate()
+	}
 	return w.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		colors := logoColors(th)
@@ -72,26 +103,69 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
 			return []string{"", ansi.Truncate(line, max(1, cols-1), "…"), ""}
 		}
 
+		if ctx.ImageProtocol != ansi.ImageProtocolNone {
+			if rows := w.renderImageSplash(ctx, cols, th); len(rows) > 0 {
+				return rows
+			}
+		}
+
 		margin := strings.Repeat(" ", welcomeLeftInset)
 		budget := max(1, cols-1-welcomeLeftInset-welcomeLogoWidth-welcomeLogoGap)
 		cwd := foldWelcomePath(w.cwd, budget)
 		if cwd != "" {
 			cwd = th.Fg(th.Muted, cwd)
 		}
-		gap := strings.Repeat(" ", welcomeLogoGap)
 
 		out := make([]string, 0, len(sanLogoPatterns)+2)
 		out = append(out, "")
 		for i, pat := range sanLogoPatterns {
 			row := margin + th.Fg(colors[i], pat)
 			if i == 1 && cwd != "" {
-				row += gap + cwd
+				pad := max(welcomeLogoGap, welcomeLogoWidth-ansi.Width(pat)+welcomeLogoGap)
+				row += strings.Repeat(" ", pad) + cwd
 			}
 			out = append(out, row)
 		}
 		out = append(out, "")
 		return out
 	})
+}
+
+func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.Theme) []string {
+	img := w.logoImage(isLight(th))
+	if img == nil {
+		return nil
+	}
+	dims, ok := img.Dimensions()
+	if !ok {
+		return nil
+	}
+	availW := max(1, cols-welcomeLeftInset)
+	imgCols, imgRows := ansi.FitImageCells(dims, min(availW, welcomeImageMaxCols), welcomeImageMaxRows, ansi.DefaultCellSize)
+	if imgCols <= 0 || imgRows <= 0 {
+		return nil
+	}
+	rendered := img.Render(ctx, cols)
+	if len(rendered) != imgRows {
+		return nil
+	}
+	out := make([]string, 0, len(rendered)+2)
+	out = append(out, "")
+	out = append(out, rendered...)
+	out = append(out, "")
+
+	budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
+	if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+		mid := 1 + len(rendered)/2
+		styledCWD := th.Fg(th.Muted, cwd)
+		if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
+			out[mid] += strings.Repeat(" ", welcomeLogoGap) + styledCWD
+		} else {
+			// Skip past graphic cells with CUF so direct Kitty / iTerm2 pixels stay intact.
+			out[mid] = fmt.Sprintf("\x1b[%dC%s", welcomeLeftInset+imgCols+welcomeLogoGap, styledCWD)
+		}
+	}
+	return out
 }
 
 func foldWelcomePath(p string, maxWidth int) string {
@@ -133,8 +207,6 @@ func foldHomeDir(p string) string {
 	return p
 }
 
-// Separator renders San's neutral horizontal rule framing the composer
-// (matching chat.SeparatorStyle: #71717A dark / #A1A1AA light).
 type Separator struct {
 	tui.Node
 }
@@ -145,8 +217,6 @@ func (s *Separator) Render(ctx tui.RenderContext, width int) []string {
 	return s.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		clr := separatorColor(th)
-		// Match original San (view.go): one column short of the terminal edge,
-		// aligning flush with the cols-1 status bar and git bar below it.
 		return []string{th.Fg(clr, strings.Repeat("─", max(1, cols-1)))}
 	})
 }

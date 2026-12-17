@@ -1,4 +1,10 @@
 <div align="center">
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+      <img src="assets/logo-light.svg" alt="San" width="64">
+    </picture>
+  </p>
   <h1>&lt; SAN ✦ /&gt;</h1>
   <p><strong>Minimal overhead. Maximum agent.</strong></p>
   <p>Lean context, native speed, open all the way down.</p>

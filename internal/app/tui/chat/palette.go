@@ -91,12 +91,12 @@ func textDisabledColor(th *theme.Theme) theme.Color {
 	return adaptiveHex(th, "#64748B", "#8A96A5")
 }
 
-// logoColors returns the three-tier Daoist emblem hues (begonia rose -> wisteria -> Focus blue).
+// logoColors returns the three-tier emblem hues (coral -> wisteria -> Focus blue).
 func logoColors(th *theme.Theme) [3]theme.Color {
 	if isLight(th) {
 		return [3]theme.Color{
-			theme.Hex("#C94E78"),
-			theme.Hex("#7A4CE0"),
+			theme.Hex("#B84A52"),
+			theme.Hex("#6D54B8"),
 			th.Focus,
 		}
 	}
@@ -105,8 +105,8 @@ func logoColors(th *theme.Theme) [3]theme.Color {
 		focus = th.Focus
 	}
 	return [3]theme.Color{
-		theme.Hex("#F29CB8"),
-		theme.Hex("#BC9DF9"),
+		theme.Hex("#E68484"),
+		theme.Hex("#B49BF2"),
 		focus,
 	}
 }
