@@ -169,8 +169,8 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				disp = string(am.Meta.AuthMethod)
 			}
 			hint := am.Meta.Hint
-			var initialValues map[string]string
-			var readyDetail string
+			var envDefaults map[string]string
+			var statusDetail string
 			if am.Meta.AuthMethod == llm.AuthVertex {
 				if vertexHint == "" {
 					vertexHint = llm.VertexHint()
@@ -178,9 +178,9 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				hint = vertexHint
 				if len(am.Meta.EnvVars) > 0 {
 					if project := llm.ResolveVertexProject(am.Meta.EnvVars[0]); project != "" {
-						initialValues = map[string]string{am.Meta.EnvVars[0]: project}
-						if am.Status == llm.StatusAvailable {
-							readyDetail = project
+						envDefaults = map[string]string{am.Meta.EnvVars[0]: project}
+						if am.Status == llm.StatusAvailable || am.Status == llm.StatusConnected {
+							statusDetail = project
 						}
 					}
 				}
@@ -190,10 +190,10 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				AuthMethod:       am.Meta.AuthMethod,
 				DisplayName:      disp,
 				Status:           am.Status,
+				StatusDetail:     statusDetail,
 				EnvVars:          am.Meta.EnvVars,
 				OptionalEnvVars:  am.Meta.OptionalEnvVars,
-				InitialValues:    initialValues,
-				ReadyDetail:      readyDetail,
+				EnvDefaults:      envDefaults,
 				Hint:             hint,
 				InteractiveLogin: llm.SupportsInteractiveLogin(pid, am.Meta.AuthMethod),
 			})

@@ -999,11 +999,11 @@ func TestBuildModelPickerDataDetectsVertexADC(t *testing.T) {
 	if googleVertex.Status != llm.StatusAvailable {
 		t.Fatalf("Status = %q, want %q", googleVertex.Status, llm.StatusAvailable)
 	}
-	if googleVertex.ReadyDetail != "demo-vertex-proj" {
-		t.Fatalf("ReadyDetail = %q, want demo-vertex-proj", googleVertex.ReadyDetail)
+	if googleVertex.StatusDetail != "demo-vertex-proj" {
+		t.Fatalf("StatusDetail = %q, want demo-vertex-proj", googleVertex.StatusDetail)
 	}
-	if googleVertex.InitialValues["GOOGLE_CLOUD_PROJECT"] != "demo-vertex-proj" {
-		t.Fatalf("InitialValues = %+v, want GOOGLE_CLOUD_PROJECT=demo-vertex-proj", googleVertex.InitialValues)
+	if googleVertex.EnvDefaults["GOOGLE_CLOUD_PROJECT"] != "demo-vertex-proj" {
+		t.Fatalf("EnvDefaults = %+v, want GOOGLE_CLOUD_PROJECT=demo-vertex-proj", googleVertex.EnvDefaults)
 	}
 	if len(googleVertex.OptionalEnvVars) != 0 {
 		t.Fatalf("OptionalEnvVars = %v, want empty (region defaults to global)", googleVertex.OptionalEnvVars)

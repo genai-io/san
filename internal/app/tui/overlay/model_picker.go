@@ -36,10 +36,10 @@ type AuthMethodEntry struct {
 	AuthMethod       llm.AuthMethod
 	DisplayName      string
 	Status           llm.Status
+	StatusDetail     string
 	EnvVars          []string
 	OptionalEnvVars  []string
-	InitialValues    map[string]string
-	ReadyDetail      string
+	EnvDefaults      map[string]string
 	Hint             string
 	InteractiveLogin bool
 }
@@ -559,7 +559,7 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 	}
 	values := make([][]rune, len(vars))
 	for i, name := range vars {
-		if initVal := strings.TrimSpace(am.InitialValues[name]); initVal != "" {
+		if initVal := strings.TrimSpace(am.EnvDefaults[name]); initVal != "" {
 			values[i] = []rune(initVal)
 		}
 	}
@@ -980,10 +980,13 @@ func providerStatusDot(st llm.Status, th *theme.Theme) string {
 func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
 	switch am.Status {
 	case llm.StatusConnected:
+		if am.StatusDetail != "" {
+			return th.Fg(th.Success, fmt.Sprintf("connected (%s)", am.StatusDetail))
+		}
 		return th.Fg(th.Success, "connected")
 	case llm.StatusAvailable:
-		if am.ReadyDetail != "" {
-			return th.Fg(th.Warning, fmt.Sprintf("ready (%s) · Enter to connect", am.ReadyDetail))
+		if am.StatusDetail != "" {
+			return th.Fg(th.Warning, fmt.Sprintf("ready (%s) · Enter to connect", am.StatusDetail))
 		}
 		return th.Fg(th.Warning, "ready · Enter to connect")
 	default:
