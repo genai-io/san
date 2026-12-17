@@ -12,25 +12,47 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go/term"
 )
 
-func TestOperationModePostureBypassClampAndResumeEscalationGuard(t *testing.T) {
+func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
 	h, _ := newTestHost(t, 100, 30)
 
-	// Both Accept Edits and Autopilot must grant edit posture.
+	editArgs := map[string]any{"file_path": filepath.Join(h.cwd, "file.go")}
+	bashArgs := map[string]any{"command": "python script.py"}
+	data := setting.NewData()
+
+	// Both Accept Edits and Autopilot must auto-approve edits and writes by mode.
 	h.applyOperationMode(setting.ModeAutoAccept)
-	if snap := h.sessionPerms.Snapshot(); !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("ModeAutoAccept must grant edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoAccept || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeAutoAccept snapshot = %+v, want ModeAutoAccept without session blanket flags", snap)
+	}
+	if d := data.HasPermissionToUseTool("Edit", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Edit under ModeAutoAccept = %+v, want Permit by mode", d)
 	}
 	h.applyOperationMode(setting.ModeAutoPilot)
-	if snap := h.sessionPerms.Snapshot(); !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("ModeAutoPilot must grant edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoPilot || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeAutoPilot snapshot = %+v, want ModeAutoPilot without session blanket flags", snap)
+	}
+	if d := data.HasPermissionToUseTool("Write", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Write under ModeAutoPilot = %+v, want Permit by mode", d)
+	}
+	// YOLO (bypass) must preserve ModeBypassPermissions.
+	h.applyOperationMode(setting.ModeBypassPermissions)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeBypassPermissions must preserve bypass mode and clear allowances: %+v", snap)
+	}
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Bash under ModeBypassPermissions = %+v, want Permit by mode", d)
 	}
 	h.applyOperationMode(setting.ModeNormal)
-	if snap := h.sessionPerms.Snapshot(); snap.AllowAllEdits || snap.AllowAllWrites {
-		t.Fatalf("ModeNormal must reset edit posture: %+v", snap)
+	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeNormal || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("ModeNormal must set normal mode and clear allowances: %+v", snap)
+	}
+	if d := data.HasPermissionToUseTool("Edit", editArgs, h.sessionPerms); d.Behavior != perm.Prompt {
+		t.Fatalf("Edit under ModeNormal = %+v, want Prompt", d)
 	}
 
 	// Resuming a session recorded in YOLO or dontAsk must never escalate a normal launch.
@@ -218,6 +240,34 @@ func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
 	h.restoreThinkingKeywordOverride()
 	if h.thinkingEffort != "medium" {
 		t.Fatalf("explicit thinking effort was clobbered by restore: got %q, want medium", h.thinkingEffort)
+	}
+
+	// Saved per-model preference is restored when h.thinkingEffort is unset,
+	// respected by keyword detection (no downgrade), and cycled from on Ctrl+T.
+	if err := store.SetThinkingEffort("think-model", "high"); err != nil {
+		t.Fatalf("SetThinkingEffort: %v", err)
+	}
+	h.thinkingEffort = ""
+	if got := h.effectiveThinkingEffort(); got != "high" {
+		t.Fatalf("effectiveThinkingEffort() = %q, want saved high", got)
+	}
+	h.detectThinkingKeywords("think carefully about this")
+	if got := h.effectiveThinkingEffort(); got != "high" || h.thinkingKeywordActive {
+		t.Fatalf("saved high downgraded by lower keyword: effective=%q keywordActive=%v", got, h.thinkingKeywordActive)
+	}
+	h.CycleThinkingEffort()
+	if h.thinkingEffort != "low" {
+		t.Fatalf("CycleThinkingEffort from saved high = %q, want low", h.thinkingEffort)
+	}
+
+	// Catalog refresh syncs h.thinkingEffort when unset.
+	if err := store.SetThinkingEffort("think-model", "medium"); err != nil {
+		t.Fatalf("SetThinkingEffort: %v", err)
+	}
+	h.thinkingEffort = ""
+	h.syncEffectiveThinkingEffort()
+	if h.thinkingEffort != "medium" {
+		t.Fatalf("syncEffectiveThinkingEffort() = %q, want medium", h.thinkingEffort)
 	}
 }
 

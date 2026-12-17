@@ -668,7 +668,7 @@ func (h *Host) CycleThinkingEffort() {
 		h.showToast("No active model")
 		return
 	}
-	next, ok := llm.NextThinkingEffortForModel(h.provider, h.store, h.currentModel, h.thinkingEffort)
+	next, ok := llm.NextThinkingEffortForModel(h.provider, h.store, h.currentModel, h.effectiveThinkingEffort())
 	if !ok {
 		h.showToast("Thinking effort not configurable")
 		return

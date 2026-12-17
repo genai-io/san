@@ -92,7 +92,7 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	}
 	if h.currentModel != nil {
-		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, store, h.currentModel, "")
+		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, store, h.currentModel, h.savedThinkingEffort(store, h.currentModel))
 	}
 }
 
@@ -229,6 +229,9 @@ func (h *Host) openModelPicker() {
 	var picker *overlay.ModelPicker
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
+			if !isErr {
+				h.syncEffectiveThinkingEffort()
+			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
 			picker.SetStatus(status, isErr)
@@ -375,7 +378,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		h.llmConn.SetProvider(prov)
 		h.llmConn.SetCurrentModel(h.currentModel)
 	}
-	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.savedThinkingEffort(h.store, h.currentModel))
 	if h.hooks != nil {
 		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
 	}

@@ -762,18 +762,11 @@ func (h *Host) CycleThinkingDisplay() {
 	h.engine.RequestRender()
 }
 
-// applyOperationMode updates Host.mode, mirrors it into SessionPermissions
-// (granting edit posture for both Accept Edits and Autopilot), and syncs hooks.
+// applyOperationMode updates Host.mode, syncs SessionPermissions, and notifies hooks.
 func (h *Host) applyOperationMode(mode setting.OperationMode) {
 	h.mode = mode
 	if h.sessionPerms != nil {
 		h.sessionPerms.SetMode(mode)
-		switch mode {
-		case setting.ModeAutoAccept, setting.ModeAutoPilot:
-			h.sessionPerms.GrantEditPosture(h.cwd)
-		default:
-			h.sessionPerms.ResetPosture()
-		}
 	}
 	if h.hooks != nil {
 		h.hooks.SetPermissionMode(mode.PersistenceName())
@@ -833,6 +826,41 @@ func (h *Host) currentHooks() *hook.Engine {
 func (h *Host) shutdownSessionHooks() {
 	if hooks := h.currentHooks(); hooks != nil {
 		hooks.Shutdown()
+	}
+}
+
+func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo) string {
+	if store == nil || model == nil || model.ModelID == "" {
+		return ""
+	}
+	return store.ThinkingEffort(model.ModelID)
+}
+
+func (h *Host) effectiveThinkingEffort() string {
+	if h.currentModel == nil {
+		return h.thinkingEffort
+	}
+	selected := h.thinkingEffort
+	if selected == "" {
+		selected = h.savedThinkingEffort(h.store, h.currentModel)
+	}
+	if resolved := llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, selected); resolved != "" {
+		return resolved
+	}
+	return h.thinkingEffort
+}
+
+func (h *Host) syncEffectiveThinkingEffort() {
+	if h.currentModel == nil || h.thinkingKeywordActive {
+		return
+	}
+	effort := h.effectiveThinkingEffort()
+	if effort == h.thinkingEffort {
+		return
+	}
+	h.thinkingEffort = effort
+	if h.runtime != nil {
+		h.runtime.SetThinkingEffort(effort)
 	}
 }
 
@@ -980,8 +1008,8 @@ func (h *Host) refreshStatusWithHint(hint string) {
 		OperationMode:       h.mode,
 		ModeHint:            time.Now().Before(h.modeHintAt),
 		ModelName:           h.modelDisplayName(),
-		Thinking:            h.thinkingEffort,
-		Toast:               hint,
+		Thinking:            h.effectiveThinkingEffort(),
+		Hint:                hint,
 		HasUnreadOutput:     hasUnread,
 		ContextTokens:       h.contextTokens,
 		ContextWindow:       window,

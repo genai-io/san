@@ -269,7 +269,7 @@ func (h *Host) syncAutoSkill() {
 	h.wireAutoSkill(runtime.BuildParams{
 		Provider:       h.provider,
 		ModelID:        modelID,
-		ThinkingEffort: h.thinkingEffort,
+		ThinkingEffort: h.effectiveThinkingEffort(),
 	})
 }
 
@@ -653,7 +653,7 @@ func (h *Host) persistSessionState() {
 	if generation.MaxTokens == nil {
 		generation.MaxTokens = &maxTokens
 	}
-	generation.Effort = ai.Effort(h.thinkingEffort)
+	generation.Effort = ai.Effort(h.effectiveThinkingEffort())
 	policy := h.autoPilot.Clone()
 	policy.MissionState = ""
 
@@ -789,7 +789,7 @@ func (h *Host) restoreSessionMetadata() {
 	if cfg.GenerationOptions != nil && cfg.GenerationOptions.Effort != "" {
 		h.thinkingEffort = string(cfg.GenerationOptions.Effort)
 	} else if h.currentModel != nil {
-		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, "")
+		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.savedThinkingEffort(h.store, h.currentModel))
 	}
 	if cfg.AutopilotPolicy != nil {
 		h.autoPilot = cfg.AutopilotPolicy.Settings.Clone()

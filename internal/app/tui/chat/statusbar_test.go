@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestStatusBarSubscriptionUsagePriority(t *testing.T) {
@@ -87,5 +88,38 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 	gitRow := ansi.Strip(strings.Join(gb.Render(ctx, 100), "\n"))
 	if !strings.HasPrefix(gitRow, " main · ~2 · san") {
 		t.Fatalf("expected GitBar aligned on 1-col inset, got %q", gitRow)
+	}
+}
+
+func TestStatusBarModelAndThinkingHierarchy(t *testing.T) {
+	sb := NewStatusBar()
+	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
+		th.Profile = theme.ProfileTrueColor
+		ctx := tui.RenderContext{Theme: th}
+
+		// Standard effort: model uses calm statusModelColor; effort recedes to Dim.
+		sb.Update(StatusSnapshot{
+			ModelName: "Gemini 4 Neon",
+			Thinking:  "high",
+		})
+		raw := strings.Join(sb.Render(ctx, 100), "\n")
+		if plain := ansi.Strip(raw); !strings.Contains(plain, "Gemini 4 Neon (high)") {
+			t.Fatalf("%s: expected model + effort in %q", th.Name, plain)
+		}
+		if want := th.Fg(statusModelColor(th), "Gemini 4 Neon"); !strings.Contains(raw, want) {
+			t.Fatalf("%s: model name did not use statusModelColor: %q", th.Name, raw)
+		}
+		if want := th.Fg(th.Dim, " (high)"); !strings.Contains(raw, want) {
+			t.Fatalf("%s: effort qualifier did not recede to Dim: %q", th.Name, raw)
+		}
+
+		// Off/none effort is omitted.
+		for _, suppressed := range []string{"", "off", "none"} {
+			sb.Update(StatusSnapshot{ModelName: "Gemini 4 Neon", Thinking: suppressed})
+			plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+			if strings.Contains(plain, "(") {
+				t.Fatalf("%s: thinking=%q should not render parenthetical: %q", th.Name, suppressed, plain)
+			}
+		}
 	}
 }
