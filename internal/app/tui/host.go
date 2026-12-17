@@ -850,6 +850,20 @@ func (h *Host) effectiveThinkingEffort() string {
 	return h.thinkingEffort
 }
 
+func (h *Host) syncEffectiveThinkingEffort() {
+	if h.currentModel == nil || h.thinkingKeywordActive {
+		return
+	}
+	effort := h.effectiveThinkingEffort()
+	if effort == h.thinkingEffort {
+		return
+	}
+	h.thinkingEffort = effort
+	if h.runtime != nil {
+		h.runtime.SetThinkingEffort(effort)
+	}
+}
+
 func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 	if userExplicit {
 		h.thinkingKeywordActive = false

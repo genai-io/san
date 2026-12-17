@@ -46,29 +46,39 @@ func TestSetModeTransitions(t *testing.T) {
 	data := NewData()
 	perms := NewSessionPermissions()
 	perms.AddWorkingDirectory("/repo")
+	editArgs := map[string]any{"file_path": "/repo/a.go"}
 	bashArgs := map[string]any{"command": "python script.py"}
 
 	perms.SetMode(ModeAutoAccept)
-	if snap := perms.Snapshot(); snap.Mode != ModeAutoAccept || !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("SetMode(AutoAccept) = %+v, want AutoAccept with edit allowances", snap)
+	if snap := perms.Snapshot(); snap.Mode != ModeAutoAccept || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("SetMode(AutoAccept) = %+v, want AutoAccept with mode-owned edit policy", snap)
+	}
+	if d := data.HasPermissionToUseTool("Edit", editArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Edit in AutoAccept = %+v, want Permit by mode", d)
 	}
 
 	perms.SetMode(ModeAutoPilot)
-	if snap := perms.Snapshot(); snap.Mode != ModeAutoPilot || !snap.AllowAllEdits || !snap.AllowAllWrites {
-		t.Fatalf("SetMode(AutoPilot) = %+v, want AutoPilot with edit allowances", snap)
+	if snap := perms.Snapshot(); snap.Mode != ModeAutoPilot || snap.AllowAllEdits || snap.AllowAllWrites {
+		t.Fatalf("SetMode(AutoPilot) = %+v, want AutoPilot with mode-owned edit policy", snap)
+	}
+	if d := data.HasPermissionToUseTool("Write", editArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Write in AutoPilot = %+v, want Permit by mode", d)
 	}
 
 	perms.SetMode(ModeBypassPermissions)
 	if snap := perms.Snapshot(); snap.Mode != ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
-		t.Fatalf("SetMode(Bypass) = %+v, want Bypass with cleared edit allowances", snap)
+		t.Fatalf("SetMode(Bypass) = %+v, want Bypass with cleared allowances", snap)
 	}
-	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Permit {
-		t.Fatalf("Bash in YOLO mode = %+v, want Permit", d)
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+		t.Fatalf("Bash in YOLO mode = %+v, want Permit by mode", d)
 	}
 
 	perms.SetMode(ModeNormal)
 	if snap := perms.Snapshot(); snap.Mode != ModeNormal || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("SetMode(Normal) = %+v, want Normal with cleared allowances", snap)
+	}
+	if d := data.HasPermissionToUseTool("Edit", editArgs, perms); d.Behavior != perm.Prompt {
+		t.Fatalf("Edit in Normal mode = %+v, want Prompt", d)
 	}
 	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Prompt {
 		t.Fatalf("Bash in Normal mode = %+v, want Prompt", d)
@@ -81,19 +91,21 @@ func TestSnapshotDetachesFromLaterMutation(t *testing.T) {
 	perms := NewSessionPermissions()
 	perms.AddWorkingDirectory("/repo")
 	perms.SetMode(ModeAutoAccept)
+	perms.AllowTool("Edit")
 	perms.AllowPattern("Bash(ls)")
 
 	snap := perms.Snapshot()
 
 	perms.SetMode(ModeNormal)
 	perms.AddWorkingDirectory("/elsewhere")
+	perms.AllowTool("Bash")
 	perms.AllowPattern("Bash(rm)")
 
 	if snap.Mode != ModeAutoAccept {
 		t.Errorf("Mode = %q, want the mode at snapshot time %q", snap.Mode, ModeAutoAccept)
 	}
-	if !snap.AllowAllEdits {
-		t.Error("AllowAllEdits = false, want the allowances at snapshot time")
+	if !snap.AllowedTools["Edit"] || snap.AllowedTools["Bash"] {
+		t.Errorf("AllowedTools = %v, want only Edit at snapshot time", snap.AllowedTools)
 	}
 	if len(snap.WorkingDirectories) != 1 || snap.WorkingDirectories[0] != "/repo" {
 		t.Errorf("WorkingDirectories = %v, want only /repo", snap.WorkingDirectories)

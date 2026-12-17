@@ -203,7 +203,9 @@ func TestCopilotRouteTableParsesReasoningShapes(t *testing.T) {
 		{"id":"gemini-4-argon","supported_endpoints":["/chat/completions"],"supported_reasoning_efforts":["low","high"],"default_reasoning_effort":"high"},
 		{"id":"gemini-3.7-flash","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_prompt_tokens":200000,"max_output_tokens":32768},"supports":{"reasoning_effort":true}}},
 		{"id":"gpt-4.1","name":"GPT-4.1","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":16384},"supports":{"reasoning_effort":false}}},
-		{"id":"no-endpoints-reasoning","capabilities":{"supports":{"reasoning_effort":["none","low","high"]}}}
+		{"id":"no-endpoints-reasoning","capabilities":{"supports":{"reasoning_effort":["none","low","high"]}}},
+		{"id":"unsorted-reasoning","supported_endpoints":["/chat/completions"],"capabilities":{"supports":{"reasoning_effort":["xhigh","low","high","medium"]}}},
+		{"id":"blank-reasoning","supported_endpoints":["/chat/completions"],"capabilities":{"supports":{"reasoning_effort":["","  "]}}}
 	]}`))
 
 	vendor, ok := catalog.Find(copilotVendor)
@@ -271,6 +273,24 @@ func TestCopilotRouteTableParsesReasoningShapes(t *testing.T) {
 	}
 	if def, ok := defaultLevel(noEp); !ok || def.Effort != ai.EffortOff {
 		t.Fatalf("no-endpoints-reasoning default = (%+v, %v), want off", def, ok)
+	}
+
+	// 6. Unsorted effort arrays are canonicalized least-to-most so ResolveLevel snaps upward/downward accurately.
+	unsorted := models.resolve(table.apply(ai.Model{ID: "unsorted-reasoning", API: ai.APIOpenAIChat}))
+	if want := []ai.Effort{ai.EffortLow, ai.EffortMedium, ai.EffortHigh, ai.EffortXHigh}; !slices.Equal(unsorted.Efforts(), want) {
+		t.Fatalf("unsorted-reasoning efforts = %v, want %v", unsorted.Efforts(), want)
+	}
+	if level, ok := unsorted.ResolveLevel(ai.EffortMax); !ok || level.Effort != ai.EffortXHigh {
+		t.Fatalf("unsorted-reasoning ResolveLevel(max) = (%+v, %v), want xhigh", level, ok)
+	}
+
+	// 7. Blank-only effort array does not enable ThinkingEffort.
+	blank := models.resolve(table.apply(ai.Model{ID: "blank-reasoning", API: ai.APIOpenAIChat}))
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](blank); compat.Thinking != ai.ThinkingNone {
+		t.Fatalf("blank-reasoning compat = %+v, want ThinkingNone", compat)
+	}
+	if len(blank.Efforts()) != 0 {
+		t.Fatalf("blank-reasoning efforts = %v, want empty", blank.Efforts())
 	}
 }
 

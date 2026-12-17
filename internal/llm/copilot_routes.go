@@ -163,13 +163,10 @@ func (r *copilotRouteTable) recordModelsJSON(raw []byte) {
 	r.mu.Unlock()
 }
 
-// parseCopilotReasoning extracts reasoning_effort support and advertised rungs
-// from a Copilot GET /models entry. Copilot may advertise reasoning_effort
-// under capabilities.supports.reasoning_effort (either as an array of level
-// names or a boolean) and/or top-level supported_reasoning_efforts.
 func parseCopilotReasoning(item copilotModelListingItem) (bool, []ai.ReasoningLevel) {
 	var (
 		supports    bool
+		hasList     bool
 		rawEfforts  []string
 		defaultText = item.DefaultReasoningEffort
 	)
@@ -180,7 +177,7 @@ func parseCopilotReasoning(item copilotModelListingItem) (bool, []ai.ReasoningLe
 			var list []string
 			if json.Unmarshal(raw, &list) == nil {
 				rawEfforts = list
-				supports = len(list) > 0
+				hasList = true
 			} else {
 				var flag bool
 				if json.Unmarshal(raw, &flag) == nil {
@@ -189,14 +186,21 @@ func parseCopilotReasoning(item copilotModelListingItem) (bool, []ai.ReasoningLe
 			}
 		}
 	}
-	if len(rawEfforts) == 0 && len(item.SupportedReasoningEfforts) > 0 {
+	if !hasList && len(item.SupportedReasoningEfforts) > 0 {
 		rawEfforts = item.SupportedReasoningEfforts
-		supports = true
+		hasList = true
+	}
+	if hasList {
+		levels := buildCopilotReasoningLevels(rawEfforts, defaultText)
+		if len(levels) == 0 {
+			return false, nil
+		}
+		return true, levels
 	}
 	if !supports {
 		return false, nil
 	}
-	return true, buildCopilotReasoningLevels(rawEfforts, defaultText)
+	return true, nil
 }
 
 func buildCopilotReasoningLevels(rawEfforts []string, defaultText string) []ai.ReasoningLevel {
@@ -219,6 +223,9 @@ func buildCopilotReasoningLevels(rawEfforts []string, defaultText string) []ai.R
 	if len(levels) == 0 {
 		return nil
 	}
+	slices.SortStableFunc(levels, func(a, b ai.ReasoningLevel) int {
+		return cmp.Compare(copilotEffortRank(a.Effort), copilotEffortRank(b.Effort))
+	})
 
 	var wantDefault ai.Effort
 	if def, ok := normalizeCopilotEffort(defaultText); ok {
@@ -236,6 +243,27 @@ func buildCopilotReasoningLevels(rawEfforts []string, defaultText string) []ai.R
 		levels[i].Default = levels[i].Effort == chosen.Effort
 	}
 	return levels
+}
+
+func copilotEffortRank(e ai.Effort) int {
+	switch e {
+	case ai.EffortOff:
+		return 0
+	case ai.EffortMinimal:
+		return 1
+	case ai.EffortLow:
+		return 2
+	case ai.EffortMedium:
+		return 3
+	case ai.EffortHigh:
+		return 4
+	case ai.EffortXHigh:
+		return 5
+	case ai.EffortMax:
+		return 6
+	default:
+		return 7
+	}
 }
 
 func normalizeCopilotEffort(raw string) (ai.Effort, bool) {

@@ -851,13 +851,13 @@ func (h *Host) detectThinkingKeywords(input string) {
 	}
 	// Never downgrade an already-higher thinking effort; keyword bumps only
 	// raise effort for the current turn and restore afterward.
-	curEffort := llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.thinkingEffort)
+	curEffort := h.effectiveThinkingEffort()
 	curIdx := slices.IndexFunc(efforts, func(e string) bool { return strings.EqualFold(e, curEffort) })
 	if curIdx >= targetIdx {
 		return
 	}
 	if !h.thinkingKeywordActive {
-		h.thinkingKeywordPrev = h.thinkingEffort
+		h.thinkingKeywordPrev = curEffort
 		h.thinkingKeywordActive = true
 	}
 	h.applyThinkingEffort(efforts[targetIdx], false)

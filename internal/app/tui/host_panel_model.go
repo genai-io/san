@@ -229,6 +229,9 @@ func (h *Host) openModelPicker() {
 	var picker *overlay.ModelPicker
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
+			if !isErr {
+				h.syncEffectiveThinkingEffort()
+			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
 			picker.SetStatus(status, isErr)
@@ -260,9 +263,6 @@ func (h *Host) openModelPicker() {
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
-			h.engine.Update(func() {
-				h.refreshStatus()
-			})
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
 	}

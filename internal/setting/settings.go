@@ -542,9 +542,6 @@ type SessionPermissions struct {
 	AllowedTools    map[string]bool
 	AllowedPatterns map[string]bool
 
-	// WorkingDirectories restricts Edit/Write operations to these directories.
-	// When non-empty, file edits outside these dirs prompt for confirmation
-	// (skipped in bypass mode). Set automatically when entering AutoAccept mode.
 	WorkingDirectories []string
 
 	// ShouldAvoidPrompts is set for headless/async subagents that cannot
@@ -587,10 +584,6 @@ func (sp *SessionPermissions) Snapshot() *SessionPermissions {
 	}
 }
 
-// SetMode atomically switches the active operation mode and updates its
-// mode-level tool allowances (auto-approving Edit/Write in Accept Edits and
-// Autopilot, and clearing mode allowances otherwise). Explicit per-tool and
-// per-pattern grants are preserved.
 func (sp *SessionPermissions) SetMode(mode OperationMode) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -599,11 +592,6 @@ func (sp *SessionPermissions) SetMode(mode OperationMode) {
 	sp.AllowAllBash = false
 	sp.AllowAllSkills = false
 	sp.Mode = mode
-	switch mode {
-	case ModeAutoAccept, ModeAutoPilot:
-		sp.AllowAllEdits = true
-		sp.AllowAllWrites = true
-	}
 }
 
 // CurrentMode reads the active mode under the lock — a lighter alternative to
