@@ -401,11 +401,15 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected retry attempt 2 text on screen, got:\n%s", screen)
 	}
 
-	// 6. StopCanceled TurnEnded preserves pendingQueue instead of auto-dispatching it.
-	h.pendingQueue = []string{"should stay queued"}
+	// 6. StopCanceled TurnEnded drains user's pendingQueue without draining cronQueue.
+	h.pendingQueue = []string{"/theme"}
+	h.cronQueue = []string{"background cron job"}
 	h.layout.Queue.SetItems(h.pendingQueue)
 	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
-	if len(h.pendingQueue) != 1 || h.pendingQueue[0] != "should stay queued" {
-		t.Fatalf("expected StopCanceled turn not to auto-drain pendingQueue, got %v", h.pendingQueue)
+	if len(h.pendingQueue) != 0 {
+		t.Fatalf("expected StopCanceled turn to drain pendingQueue, got %v", h.pendingQueue)
+	}
+	if len(h.cronQueue) != 1 || h.cronQueue[0] != "background cron job" {
+		t.Fatalf("expected StopCanceled turn to leave cronQueue untouched, got %v", h.cronQueue)
 	}
 }

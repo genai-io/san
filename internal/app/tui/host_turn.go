@@ -116,6 +116,13 @@ func (h *Host) executeSubmission(text string, background bool) {
 	}
 }
 
+func (h *Host) syncQueuePreview() {
+	h.hasPendingQueue.Store(len(h.pendingQueue) > 0)
+	if h.layout != nil && h.layout.Queue != nil {
+		h.layout.Queue.SetItems(h.pendingQueue)
+	}
+}
+
 func (h *Host) enqueuePrompt(text string) {
 	captured := h.capturePendingImages(text)
 	h.pendingQueue = append(h.pendingQueue, text)
@@ -123,8 +130,90 @@ func (h *Host) enqueuePrompt(text string) {
 		h.queuedImages = append(h.queuedImages, nil)
 	}
 	h.queuedImages = append(h.queuedImages, captured)
-	h.layout.Queue.SetItems(h.pendingQueue)
+	h.syncQueuePreview()
 	h.engine.RequestRender()
+}
+
+func (h *Host) drainMidTurnQueue(ctx context.Context) {
+	if !h.hasPendingQueue.Load() || h.engine == nil || ctx.Err() != nil {
+		return
+	}
+	done := make(chan struct{})
+	h.engine.Update(func() {
+		defer close(done)
+		if ctx.Err() != nil {
+			return
+		}
+		for h.injectMidTurnQueuedPrompt() {
+		}
+	})
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-h.engine.Done():
+	}
+}
+
+func (h *Host) injectMidTurnQueuedPrompt() bool {
+	if !h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() || len(h.pendingQueue) == 0 {
+		return false
+	}
+	if h.runtime == nil || !h.runtime.Active() || h.provider == nil || h.currentModel == nil {
+		return false
+	}
+	text := strings.TrimSpace(h.pendingQueue[0])
+	if text == "" || isExitRequest(text) || (strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "") {
+		return false
+	}
+	h.pendingQueue = h.pendingQueue[1:]
+	if len(h.queuedImages) > 0 {
+		h.restoreQueuedImages(h.queuedImages[0])
+		h.queuedImages = h.queuedImages[1:]
+	}
+	h.syncQueuePreview()
+
+	content, display, attachments, ok := h.resolveUserImages(text)
+	if !ok {
+		return false
+	}
+	if !h.runUserPromptSubmitHook(content) {
+		return false
+	}
+	h.detectThinkingKeywords(content)
+	h.cancelAutopilot()
+	h.pauseMission()
+	h.autopilotOfferDismissed = false
+	h.setAutopilotUserRequest(display)
+	h.grp.unattended = 0
+	h.grp.userTyped = true
+
+	um := chat.NewUserMessage(display)
+	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
+		um.SetImages(imgs)
+	}
+	h.layout.Document.Append(um)
+	if h.layout.Transcript.PinnedBottom() {
+		h.layout.Transcript.ScrollToBottom()
+	}
+	h.layout.Wait.Start("")
+	h.recordInputHistory(text, true)
+	h.engine.RequestRender()
+
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+	}
+	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
+	msg = h.attachWaitingGroupMessages(msg)
+	if err := h.runtime.SendInput(runtime.PendingInput{
+		Message:     msg,
+		FromUser:    true,
+		UserRequest: display,
+		RecallQuery: display,
+	}); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+		return false
+	}
+	return true
 }
 
 func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
@@ -245,6 +334,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 func (h *Host) Interrupt() {
 	if h.compacting {
 		h.cancelCompaction()
+		h.drainPendingQueue()
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
@@ -252,6 +342,7 @@ func (h *Host) Interrupt() {
 	}
 	if h.branchSummarizing {
 		h.cancelBranchSummary()
+		h.drainPendingQueue()
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
@@ -277,7 +368,7 @@ func (h *Host) Interrupt() {
 	}
 	h.cancelAutopilot()
 	h.pauseMission()
-	h.runtime.Cancel()
+	receipt := h.runtime.Cancel()
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(true)
 		h.activeAssistant = nil
@@ -293,6 +384,9 @@ func (h *Host) Interrupt() {
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
+	if receipt == nil {
+		h.drainPendingQueue()
+	}
 	h.engine.RequestRender()
 }
 
@@ -404,6 +498,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		return hostBashPromptResponder{host: h, recording: rec, sessionID: params.SessionID}
 	}
 	params.AskUser = h.askUserQuestion
+	params.OnStepBoundary = h.drainMidTurnQueue
 	params.ToolActivity = func(toolCallID, msg string) {
 		if h.engine == nil || toolCallID == "" {
 			return
@@ -807,6 +902,9 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	if stopErr == nil && h.drainIdleQueues() {
 		return
 	}
+	if errors.Is(stopErr, context.Canceled) && h.drainPendingQueue() {
+		return
+	}
 	if stopErr == nil && result.StopReason != "" {
 		if h.autopilotContinue(result) {
 			return
@@ -817,19 +915,26 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	h.refreshMissionOffer()
 }
 
-func (h *Host) drainIdleQueues() bool {
-	if h.streaming || h.compacting || h.branchSummarizing {
+func (h *Host) drainPendingQueue() bool {
+	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() || len(h.pendingQueue) == 0 {
 		return false
 	}
-	if len(h.pendingQueue) > 0 {
-		next := h.pendingQueue[0]
-		h.pendingQueue = h.pendingQueue[1:]
-		if len(h.queuedImages) > 0 {
-			h.restoreQueuedImages(h.queuedImages[0])
-			h.queuedImages = h.queuedImages[1:]
-		}
-		h.layout.Queue.SetItems(h.pendingQueue)
-		h.submitQueued(next)
+	next := h.pendingQueue[0]
+	h.pendingQueue = h.pendingQueue[1:]
+	if len(h.queuedImages) > 0 {
+		h.restoreQueuedImages(h.queuedImages[0])
+		h.queuedImages = h.queuedImages[1:]
+	}
+	h.syncQueuePreview()
+	h.submitQueued(next)
+	return true
+}
+
+func (h *Host) drainIdleQueues() bool {
+	if h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing() {
+		return false
+	}
+	if h.drainPendingQueue() {
 		return true
 	}
 	if h.drainCronQueue() {

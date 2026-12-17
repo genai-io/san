@@ -296,7 +296,7 @@ func (h *Host) onFlowMain(msg flowMainMsg) {
 				h.restoreQueuedImages(h.queuedImages[0])
 				h.queuedImages = h.queuedImages[1:]
 			}
-			h.layout.Queue.SetItems(h.pendingQueue)
+			h.syncQueuePreview()
 			h.submitQueued(next)
 		}
 	case flowMainCancel:
@@ -346,7 +346,7 @@ func (h *Host) startFlowMainNode() {
 		amendments = append([]string(nil), h.pendingQueue...)
 		h.pendingQueue = nil
 		h.queuedImages = nil
-		h.layout.Queue.SetItems(nil)
+		h.syncQueuePreview()
 		prompt += "\n\nAdditional user instructions:\n" + strings.Join(amendments, "\n\n")
 	}
 	if !h.runUserPromptSubmitHook(prompt) {

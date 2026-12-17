@@ -170,9 +170,7 @@ func (h *Host) resetConversation() {
 	h.resetSessionScopedState()
 	h.pendingQueue = nil
 	h.queuedImages = nil
-	if h.layout != nil && h.layout.Queue != nil {
-		h.layout.Queue.SetItems(nil)
-	}
+	h.syncQueuePreview()
 	h.clearPendingImages()
 	h.beforeGoal = nil
 	h.autopilotContinuations = 0

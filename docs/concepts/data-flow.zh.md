@@ -85,8 +85,10 @@
    - 若当前正在流式推理、上下文压缩、分支摘要或处于 Flow 捕获态
      （`h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()`），
      普通消息会连同粘贴图片附件一起排入 `h.pendingQueue`，通过 `chat.QueuePreview`
-     显示在底部 Dock 上方；旁路命令（`/btw`、`/recap`、`/group`）与 `/flow stop`
-     仍立即执行。
+     显示在底部 Dock 上方（排队期间仍支持 `↑` 撤回编辑和 `Ctrl+U` 清空）。
+     普通用户消息会在下一个步骤边界（当前工具批次结束后、下一次模型推理前）默认
+     mid-turn 注入；slash 命令仍等待回合结束；旁路命令（`/btw`、`/recap`、`/group`）
+     与 `/flow stop` 仍立即执行。
    - 否则分发 slash 命令（Path B）、`!` shell 命令，或通过 `dispatchTurnWithDisplay`
      发起新一轮 agent 对话：
      - 解析粘贴与文件引用的图片（`host_images.go`）。
@@ -121,12 +123,16 @@
 | 子任务完成与 `SendMessage` | `task` 生命周期回调 → `mail.Send(mail.Main, ...)` | 经 `engine.Update` 投递给 `Host`；通知行立即显示，正文进入 agent 队列 |
 | 群组信箱与文件监听 | 后台 watcher（`host_cron_group.go`、`host_background.go`） | 经 `engine.Update` 回到 UI 线程 |
 
-### 回合边界排空
+### 步骤边界与回合边界排空
+
+在流式回合的步骤之间（`core.Config.OnStepBoundary` → `Host.drainMidTurnQueue`），
+队头的普通用户输入会在当前工具批次结束后、下一次推理前直接注入对话（mid-turn steering）。
 
 一轮对话结束（`core.TurnEnded` → `host_turn.go` 的 `finishStreaming`）或压缩/分支摘要
 完成后，`drainIdleQueues()` 按优先级依次取下一条待执行项：
 
-1. 排队中的用户输入（`h.pendingQueue`）—— 用户输入始终最高优先级。
+1. 排队中的用户输入（`h.pendingQueue`）—— 用户输入始终最高优先级（主动中断当前回合、
+   压缩或分支摘要后也会立即排空）。
 2. 待执行的 cron 提示。
 3. 待执行的异步 hook 续跑提示。
 

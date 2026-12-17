@@ -77,6 +77,7 @@ type Host struct {
 	modeHint          bool                      // shows "(shift+tab to cycle)" briefly on startup
 	pendingQueue      []string                  // follow-up prompts submitted while streaming
 	queuedImages      []map[int]core.Attachment // pasted images captured per pendingQueue entry
+	hasPendingQueue   atomic.Bool               // lock-free check for mid-turn step-boundary drain
 
 	// Feature handles
 	settings     *setting.Settings
@@ -696,7 +697,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		if len(h.pendingQueue) > 0 {
 			h.pendingQueue = nil
 			h.queuedImages = nil
-			h.layout.Queue.SetItems(nil)
+			h.syncQueuePreview()
 			h.redraw()
 			return true
 		}
@@ -956,7 +957,7 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 		h.restoreQueuedImages(h.queuedImages[idx])
 		h.queuedImages = h.queuedImages[:idx]
 	}
-	h.layout.Queue.SetItems(h.pendingQueue)
+	h.syncQueuePreview()
 	h.redraw()
 	return last, true
 }

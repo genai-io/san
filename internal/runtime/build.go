@@ -97,6 +97,9 @@ type BuildParams struct {
 	// OnEvent observes every agent lifecycle event synchronously, alongside
 	// outbox delivery. Used by the trace writer; nil leaves recording off.
 	OnEvent func(core.Event)
+	// OnStepBoundary runs synchronously after tool results land and before the
+	// next step settles pending input, letting hosts inject mid-turn user prompts.
+	OnStepBoundary func(context.Context)
 	// Recording owns native runtime and utility-call records. Application hosts
 	// always bind it; unrecorded embedders and focused tests may leave it nil.
 	Recording *session.Session
@@ -393,8 +396,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		Gate: func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
 			return permissionGate(core.WithToolCallID(toolContext(ctx), call.Call.ID), call)
 		},
-		ResultFilter: p.ResultFilter,
-		OnEvent:      p.OnEvent,
+		ResultFilter:   p.ResultFilter,
+		OnEvent:        p.OnEvent,
+		OnStepBoundary: p.OnStepBoundary,
 
 		StreamFirstChunkTimeout: p.StreamFirstChunkTimeout,
 		StreamIdleTimeout:       p.StreamIdleTimeout,
