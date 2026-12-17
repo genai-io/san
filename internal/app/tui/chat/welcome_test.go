@@ -19,9 +19,9 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 	}
 	wantPlain := []string{
 		"",
-		"  ▀▀▀",
-		"  ▀▀▀▀▀▀      /workspace/genai-io/san",
-		"  ▀▀▀▀▀▀▀▀▀",
+		"  ▀▀▀▀▀▀▀▀",
+		"  ▀▀▀▀▀▀▀▀   /workspace/genai-io/san",
+		"  ▀▀▀▀▀▀▀▀",
 		"",
 	}
 	for i, want := range wantPlain {
@@ -32,8 +32,8 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 
 	empty := NewWelcome("")
 	emptyRows := empty.Render(ctx, 80)
-	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀▀▀▀" {
-		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀▀▀▀")
+	if got := ansi.Strip(emptyRows[2]); got != "  ▀▀▀▀▀▀▀▀" {
+		t.Fatalf("empty CWD row 2 = %q, want %q", got, "  ▀▀▀▀▀▀▀▀")
 	}
 
 	narrow := w.Render(ctx, 24)

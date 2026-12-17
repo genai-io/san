@@ -18,15 +18,9 @@ var sanLogoDarkPNG []byte
 //go:embed logo_light.png
 var sanLogoLightPNG []byte
 
-var sanLogoPatterns = [3]string{
-	"▀▀▀",
-	"▀▀▀▀▀▀",
-	"▀▀▀▀▀▀▀▀▀",
-}
-
 const (
 	welcomeLeftInset     = 2
-	welcomeLogoWidth     = 9
+	welcomeLogoWidth     = 8
 	welcomeLogoGap       = 3
 	welcomeImageMaxCols  = 7
 	welcomeImageMaxRows  = 3
@@ -125,13 +119,13 @@ func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
 			cwd = th.Fg(th.Muted, cwd)
 		}
 
-		out := make([]string, 0, len(sanLogoPatterns)+2)
+		bar := strings.Repeat("▀", welcomeLogoWidth)
+		out := make([]string, 0, len(colors)+2)
 		out = append(out, "")
-		for i, pat := range sanLogoPatterns {
-			row := margin + th.Fg(colors[i], pat)
+		for i, color := range colors {
+			row := margin + th.Fg(color, bar)
 			if i == 1 && cwd != "" {
-				pad := max(welcomeLogoGap, welcomeLogoWidth-ansi.Width(pat)+welcomeLogoGap)
-				row += strings.Repeat(" ", pad) + cwd
+				row += strings.Repeat(" ", welcomeLogoGap) + cwd
 			}
 			out = append(out, row)
 		}
