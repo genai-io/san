@@ -67,9 +67,8 @@ var vendorEntries = []vendorEntry{
 		// defaults to global, and is still read when set.
 		meta: Meta{
 			Provider: Anthropic, AuthMethod: AuthVertex, DisplayName: "Vertex AI",
-			EnvVars:         []string{"ANTHROPIC_VERTEX_PROJECT_ID"},
-			OptionalEnvVars: []string{"CLOUD_ML_REGION"},
-			Hint:            vertexHint,
+			EnvVars: []string{"ANTHROPIC_VERTEX_PROJECT_ID"},
+			Hint:    vertexHintNeedsADC,
 		},
 		vendorID: "anthropic-vertex",
 	},
@@ -94,9 +93,8 @@ var vendorEntries = []vendorEntry{
 	{
 		meta: Meta{
 			Provider: Google, AuthMethod: AuthVertex, DisplayName: "Vertex AI",
-			EnvVars:         []string{"GOOGLE_CLOUD_PROJECT"},
-			OptionalEnvVars: []string{"GOOGLE_CLOUD_LOCATION"},
-			Hint:            vertexHint,
+			EnvVars: []string{"GOOGLE_CLOUD_PROJECT"},
+			Hint:    vertexHintNeedsADC,
 		},
 		vendorID: "google-vertex",
 	},
@@ -187,9 +185,13 @@ func (e vendorEntry) factory() Factory {
 			return nil, fmt.Errorf("llm: %w", err)
 		}
 		// A Vertex row has no key: the driver signs in with Google
-		// Application Default Credentials, and the project and region are
-		// read through San's secret store. Nil for every other row.
-		vertex, err := vendor.VertexFromEnv(secret.Resolve)
+		// Application Default Credentials, and the project falls back to
+		// local ADC / gcloud configuration when unset. Nil for every other row.
+		vertexLookup := secret.Resolve
+		if e.meta.AuthMethod == AuthVertex && len(e.meta.EnvVars) > 0 {
+			vertexLookup = vertexEnvResolver(e.meta.EnvVars[0])
+		}
+		vertex, err := vendor.VertexFromEnv(vertexLookup)
 		if err != nil {
 			return nil, fmt.Errorf("llm: %w", err)
 		}
@@ -225,10 +227,6 @@ func providerName(meta Meta) string {
 // ---------------------------------------------------------------------------
 // The entries that need more than a key and a host
 // ---------------------------------------------------------------------------
-
-// vertexHint is what the credential form says above a Vertex deployment: the
-// rows name a project and a region, and the credential comes from elsewhere.
-const vertexHint = "Signs in with Google Application Default Credentials — run `gcloud auth application-default login` first. Region defaults to global."
 
 // configureBigModelCoding points Z.ai's GLM models at the Coding Plan path,
 // which is the same endpoint under a different prefix.

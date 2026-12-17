@@ -16,6 +16,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/setting"
@@ -948,5 +949,63 @@ func TestAutopilotSkillsAndBtwHostIntegration(t *testing.T) {
 	h.Engine().RenderNow()
 	if got := h.View().Composer.Text(); got != "/btw " {
 		t.Fatalf("bare /btw composer text = %q, want %q", got, "/btw ")
+	}
+}
+
+func TestBuildModelPickerDataDetectsVertexADC(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, key := range []string{
+		"GOOGLE_CLOUD_PROJECT",
+		"ANTHROPIC_VERTEX_PROJECT_ID",
+		"GCLOUD_PROJECT",
+		"CLOUDSDK_CORE_PROJECT",
+		"CLOUDSDK_CONFIG",
+		"GOOGLE_APPLICATION_CREDENTIALS",
+		"GCE_METADATA_HOST",
+	} {
+		t.Setenv(key, "")
+	}
+	secret.ResetDefault()
+	t.Cleanup(secret.ResetDefault)
+
+	adcPath := filepath.Join(home, "adc.json")
+	if err := os.WriteFile(adcPath, []byte(`{"type":"authorized_user","quota_project_id":"demo-vertex-proj"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adcPath)
+
+	store, err := llm.NewStoreForCwd(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	h := &Host{store: store}
+	_, providers := h.buildModelPickerData()
+
+	var googleVertex *overlay.AuthMethodEntry
+	for i := range providers {
+		if providers[i].ID != string(llm.Google) {
+			continue
+		}
+		for j := range providers[i].AuthMethods {
+			if providers[i].AuthMethods[j].AuthMethod == llm.AuthVertex {
+				googleVertex = &providers[i].AuthMethods[j]
+			}
+		}
+	}
+	if googleVertex == nil {
+		t.Fatal("Google Vertex auth method missing from buildModelPickerData")
+	}
+	if googleVertex.Status != llm.StatusAvailable {
+		t.Fatalf("Status = %q, want %q", googleVertex.Status, llm.StatusAvailable)
+	}
+	if googleVertex.StatusDetail != "demo-vertex-proj" {
+		t.Fatalf("StatusDetail = %q, want demo-vertex-proj", googleVertex.StatusDetail)
+	}
+	if googleVertex.EnvDefaults["GOOGLE_CLOUD_PROJECT"] != "demo-vertex-proj" {
+		t.Fatalf("EnvDefaults = %+v, want GOOGLE_CLOUD_PROJECT=demo-vertex-proj", googleVertex.EnvDefaults)
+	}
+	if len(googleVertex.OptionalEnvVars) != 0 {
+		t.Fatalf("OptionalEnvVars = %v, want empty (region defaults to global)", googleVertex.OptionalEnvVars)
 	}
 }

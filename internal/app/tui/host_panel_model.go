@@ -157,6 +157,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 	})
 
 	var providers []overlay.ProviderEntry
+	var vertexHint string
 	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
 		entry := overlay.ProviderEntry{
 			ID:   string(pid),
@@ -167,14 +168,33 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 			if disp == "" {
 				disp = string(am.Meta.AuthMethod)
 			}
+			hint := am.Meta.Hint
+			var envDefaults map[string]string
+			var statusDetail string
+			if am.Meta.AuthMethod == llm.AuthVertex {
+				if vertexHint == "" {
+					vertexHint = llm.VertexHint()
+				}
+				hint = vertexHint
+				if len(am.Meta.EnvVars) > 0 {
+					if project := llm.ResolveVertexProject(am.Meta.EnvVars[0]); project != "" {
+						envDefaults = map[string]string{am.Meta.EnvVars[0]: project}
+						if am.Status == llm.StatusAvailable || am.Status == llm.StatusConnected {
+							statusDetail = project
+						}
+					}
+				}
+			}
 			entry.AuthMethods = append(entry.AuthMethods, overlay.AuthMethodEntry{
 				ProviderID:       string(pid),
 				AuthMethod:       am.Meta.AuthMethod,
 				DisplayName:      disp,
 				Status:           am.Status,
+				StatusDetail:     statusDetail,
 				EnvVars:          am.Meta.EnvVars,
 				OptionalEnvVars:  am.Meta.OptionalEnvVars,
-				Hint:             am.Meta.Hint,
+				EnvDefaults:      envDefaults,
+				Hint:             hint,
 				InteractiveLogin: llm.SupportsInteractiveLogin(pid, am.Meta.AuthMethod),
 			})
 		}

@@ -36,8 +36,10 @@ type AuthMethodEntry struct {
 	AuthMethod       llm.AuthMethod
 	DisplayName      string
 	Status           llm.Status
+	StatusDetail     string
 	EnvVars          []string
 	OptionalEnvVars  []string
+	EnvDefaults      map[string]string
 	Hint             string
 	InteractiveLogin bool
 }
@@ -337,12 +339,15 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
 			return true
 		}
-		// In Providers tab with empty search query, 'd' disconnects and 'r' refreshes.
 		if m.activeTab == 1 && len(m.query) == 0 {
 			switch k.Rune {
 			case 'd':
 				m.disconnectFocusedProvider()
 				return true
+			case 'e':
+				if m.editFocusedProvider() {
+					return true
+				}
 			case 'r':
 				m.refreshFocusedProvider()
 				return true
@@ -525,6 +530,15 @@ func (m *ModelPicker) activateProviderRow() {
 	}
 }
 
+func (m *ModelPicker) editFocusedProvider() bool {
+	am, ok := m.focusedAuthMethod()
+	if !ok || (len(am.EnvVars) == 0 && len(am.OptionalEnvVars) == 0) {
+		return false
+	}
+	m.openCredentialForm(am)
+	return true
+}
+
 func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 	var vars []string
 	required := 0
@@ -543,13 +557,19 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 		m.SetStatus("No configurable credentials for "+am.DisplayName, true)
 		return
 	}
+	values := make([][]rune, len(vars))
+	for i, name := range vars {
+		if initVal := strings.TrimSpace(am.EnvDefaults[name]); initVal != "" {
+			values[i] = []rune(initVal)
+		}
+	}
 	m.credForm = credFormState{
 		active:     true,
 		providerID: am.ProviderID,
 		auth:       am.AuthMethod,
 		vars:       vars,
 		required:   required,
-		values:     make([][]rune, len(vars)),
+		values:     values,
 		masked:     am.AuthMethod != llm.AuthVertex,
 		hint:       am.Hint,
 	}
@@ -656,11 +676,19 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		var hints string
 		switch {
 		case m.credForm.active:
-			hints = "Type or paste key · Tab next field · Enter save & connect · Esc cancel"
+			noun := "key"
+			if !m.credForm.masked {
+				noun = "value"
+			}
+			if len(m.credForm.vars) > 1 {
+				hints = "Type or paste " + noun + " · Tab next field · Enter save & connect · Esc cancel"
+			} else {
+				hints = "Type or paste " + noun + " · Enter save & connect · Esc cancel"
+			}
 		case m.activeTab == 0:
 			hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
 		default:
-			hints = "↑/↓ navigate · Enter connect/expand · d disconnect · r refresh · Tab models · Esc close"
+			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab models · Esc close"
 		}
 
 		return RenderCard(ctx, cols, CardFrame{
@@ -865,7 +893,9 @@ func (m *ModelPicker) renderProvidersBody(th *theme.Theme, w, listLimit int) []s
 func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 	var out []string
 	if m.credForm.hint != "" {
-		out = append(out, "      "+th.Fg(th.Muted, ansi.Truncate(m.credForm.hint, max(1, w-6), "…")))
+		for _, line := range ansi.Wrap(th.Fg(th.Muted, m.credForm.hint), max(1, w-6)) {
+			out = append(out, "      "+line)
+		}
 	}
 	for i, varName := range m.credForm.vars {
 		val := string(m.credForm.values[i])
@@ -950,8 +980,14 @@ func providerStatusDot(st llm.Status, th *theme.Theme) string {
 func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
 	switch am.Status {
 	case llm.StatusConnected:
+		if am.StatusDetail != "" {
+			return th.Fg(th.Success, fmt.Sprintf("connected (%s)", am.StatusDetail))
+		}
 		return th.Fg(th.Success, "connected")
 	case llm.StatusAvailable:
+		if am.StatusDetail != "" {
+			return th.Fg(th.Warning, fmt.Sprintf("ready (%s) · Enter to connect", am.StatusDetail))
+		}
 		return th.Fg(th.Warning, "ready · Enter to connect")
 	default:
 		if am.InteractiveLogin {

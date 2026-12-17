@@ -13,6 +13,7 @@
 //	vendor_convert.go      San's conversation types and the SDK's, in both directions
 //	vendor_signin.go       the vendors that authenticate a person, not a service
 //	vendor_credentials.go  those credentials, kept in San's own secret store
+//	vendor_vertex.go       Vertex AI ADC and project auto-discovery
 //	vendor_models.go       the one endpoint that answers about its models its own way
 //	vendor_data.go         what the models are: lineups, limits, prices, reasoning efforts
 //	vendor_data_refresh.go keeping that data current from models.dev
@@ -20,7 +21,9 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -208,8 +211,10 @@ func (p *vendorProvider) resolveModel(m ai.Model) ai.Model {
 // reading the listing raw reports no window for those, which switches off the
 // context percentage and auto-compaction without saying why.
 func (p *vendorProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	if err := p.refresh(ctx); err != nil && len(p.models.lineup.Models) == 0 {
-		return nil, err
+	if err := p.refresh(ctx); err != nil {
+		if isAuthError(err) || len(p.models.lineup.Models) == 0 {
+			return nil, err
+		}
 	}
 
 	listed := slices.DeleteFunc(p.endpoint.Models(), func(m ai.Model) bool { return !m.Stage.Available() })
@@ -218,6 +223,11 @@ func (p *vendorProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		out = append(out, toModelInfo(p.resolveModel(m)))
 	}
 	return out, nil
+}
+
+func isAuthError(err error) bool {
+	var aiErr *ai.Error
+	return errors.As(err, &aiErr) && aiErr.Kind == ai.KindAuth && aiErr.Status != http.StatusForbidden
 }
 
 // listTimeout bounds one fetch of an endpoint's model listing.
