@@ -405,8 +405,8 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
 		h.layout.Document.Append(env)
-		if h.layout.Transcript.FollowingEnd() {
-			h.layout.Transcript.ScrollToEnd()
+		if h.layout.Transcript.PinnedBottom() {
+			h.layout.Transcript.ScrollToBottom()
 		}
 	} else {
 		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Group message from @%s", msgs[0].From))

@@ -939,7 +939,7 @@ func (h *Host) popQueuedPrompt() (string, bool) {
 
 func (h *Host) scrollToBottom() {
 	if h.layout != nil && h.layout.Transcript != nil {
-		h.layout.Transcript.ScrollToEnd()
+		h.layout.Transcript.ScrollToBottom()
 		h.refreshStatus()
 		h.engine.RequestRepaint()
 	}
@@ -965,7 +965,7 @@ func (h *Host) refreshStatusWithHint(hint string) {
 	if h.layout == nil {
 		return
 	}
-	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.FollowingEnd()
+	hasUnread := h.streaming && h.layout.Transcript != nil && !h.layout.Transcript.PinnedBottom()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
@@ -1034,8 +1034,8 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 
 func (h *Host) appendDocumentNode(c tui.Component) {
 	h.layout.Document.Append(c)
-	if h.layout.Transcript.FollowingEnd() {
-		h.layout.Transcript.ScrollToEnd()
+	if h.layout.Transcript.PinnedBottom() {
+		h.layout.Transcript.ScrollToBottom()
 	} else {
 		h.refreshStatus()
 	}
