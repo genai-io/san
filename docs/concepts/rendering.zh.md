@@ -5,21 +5,31 @@
 [`data-flow.zh.md`](data-flow.zh.md) 的姊妹篇。数据流讲输入和后台事件如何
 改变状态；本文讲 `tui-go` 如何把持久化组件树渲染成终端屏幕上的每一帧。
 
-## 心智模型：持久化组件树 + 虚拟化对话列表
+## 心智模型：容器布局 + `tui.Node` 缓存叶子 + 行级差量渲染
 
 San 的交互式外壳运行在 [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
-之上，提供两种屏幕模式（`--tui-mode fullscreen|inline`）：
+之上——这是一个面向流式 AI Agent CLI 设计的轻量级、行级差量终端 UI 引擎，提供两种
+屏幕模式（`--tui-mode fullscreen|inline`）：
 
 - **Fullscreen（默认）** —— 在备用屏幕（alternate screen）中运行，原生支持鼠标滚轮、
-  选区复制和页内滚动；退出时通过 `ExitDumpTranscript` 将已渲染的对话记录干净输出回
-  主终端缓冲区，不丢失历史。
+  选区复制、页内搜索和流畅滚动；退出时通过 `ExitDumpTranscript` 将已渲染的对话记录
+  干净输出回主终端缓冲区，不丢失历史。
 - **Inline（`--tui-mode inline`）** —— 直接在主终端内联渲染，不切换备用屏幕，与全屏
   模式共享同一套声明式 `Layout` 组件树。
 
-无论哪种模式，界面上的每个元素都是一个持久化 `tui.Node`，按当前宽度产出带 ANSI
-样式的 `[]string` 行列表。组件内嵌 `tui.Cache`，仅在自身状态变更时失效；`tui.App`
-将最终帧与上一帧做行级差量比较，并在 DEC 2026 同步输出（synchronized output）包裹
-下只刷出变化的行。
+无论哪种模式，界面上的每个元素都实现 `tui.Component`（`Render(ctx, width) []string`），
+清晰分为上下两层：
+
+- **上层容器**（`Box`、`Stack`、`ScrollView`、`List`）：负责排版、尺寸约束、条件显隐、
+  滚屏与视口虚拟化。
+- **下层有状态叶子组件**：内嵌 `tui.Node`，状态变更时主动调用 `Changed()`（或
+  `Invalidate()`）标脏并 O(1) 通知所属 `tui.List`；未变更节点直接命中
+  `Node.Cache(ctx, width, build)`（以 `(width, theme.Version)` 为键），跳过重算。
+
+渲染成帧时，`tui.App` 将本帧 `nextScreen` 与上一帧 `prevScreen` 逐行比对：内容相同
+的行不输出任何字节，仅将变化行以 `ESC[<row>;1H` + `ESC[2K` + 新内容包裹在单次
+DEC 2026 同步输出（`\x1b[?2026h ... \x1b[?2026l`）中刷给终端。即使某节点增高导致
+相邻行位移，也只重刷位移后的终端行，内存里未变动的节点仍直接命中缓存。
 
 ### 声明式布局树（`internal/app/tui/layout.go`）
 
@@ -62,9 +72,9 @@ Root (tui.VStack)
 - **虚拟化 `tui.List`**：`Layout.Document` 仅测量和渲染当前视口可见范围（加少量预读
   缓冲）内的节点，数千行长会话的单帧开销仍为 O(viewport)；流式输出期间只需失效尾部
   活跃的 `AssistantMessage` 或 `ToolCall`。
-- **实时缩放重排**：终端尺寸变化时，`tui-go` 将新宽度传入可见节点。由于 `tui.Cache`
-  同时以宽度和主题代次为键，Markdown 表格、段落、代码块和 diff 均按新宽度就地重排，
-  不再受不可变原生 scrollback 的历史换行残留困扰。
+- **实时缩放重排**：终端尺寸变化时，`tui-go` 将新宽度传入可见节点。由于 `Node.Cache`
+  以 `(width, theme.Version)` 为键，Markdown 表格、段落、代码块和 diff 均按新宽度
+  就地重排，不再受不可变原生 scrollback 的历史换行残留困扰。
 - **深浅主题热切换**：`tui-go/theme`（色板定义于 `chat/palette.go`）支持 OSC 11 /
   Mode 2031 终端深浅背景自动检测；调用 `engine.SetTheme(...)` 递增主题代次，所有可见
   节点（含历史消息、代码高亮和 diff）立即生效。

@@ -11,17 +11,21 @@
 ## 角色
 
 交互式 TUI 运行在 [`github.com/genai-io/tui-go`](https://github.com/genai-io/tui-go)
-之上。三个核心原语驱动所有控制流：
+之上——这是一个面向流式 AI Agent CLI 设计的轻量级、行级差量终端 UI 引擎。三个核心
+原语驱动所有控制流：
 
-- **`tui.App`**（`h.engine`）—— 单线程终端事件循环与行级差量渲染器。所有
-  `tui.Node` 状态变更都在这条 UI goroutine 上执行。
+- **`tui.App`**（`h.engine`）—— 单线程终端事件循环与行级差量渲染器。所有 UI 组件
+  状态变更都在这条唯一 UI goroutine 上执行。
 - **`engine.Update(func() { ... })`** —— 线程安全的闭包队列，把后台 goroutine
   事件（agent outbox、工具进度、权限审批、cron、异步 hook、git 轮询、配额刷新）
-  切回 UI 线程执行；若任意节点触发了失效标记，则驱动一帧重绘。
-- **持久化 `tui.Node` 组件** —— `chat.UserMessage`、`chat.AssistantMessage`、
-  `chat.ToolCall`、`chat.Notice`、`chat.Composer`、`chat.Tracker`、
-  `chat.WaitIndicator`、`chat.StatusBar`、`chat.GitBar` 与 `overlay.*`。
-  状态变更时调用 `Invalidate()`（或 `Changed()`），未变动的历史节点跨帧保持缓存。
+  切回 UI 线程执行，并在 `tui.App` 的帧节流下自动合并渲染。
+- **上层容器 + 内嵌 `tui.Node` 的缓存叶子组件** —— 上层容器（`Box`、`Stack`、
+  `ScrollView`、`List`）负责布局与视口虚拟化；下层叶子 `tui.Component`
+  （`chat.UserMessage`、`chat.AssistantMessage`、`chat.ToolCall`、`chat.Notice`、
+  `chat.Composer`、`chat.Tracker`、`chat.WaitIndicator`、`chat.StatusBar`、
+  `chat.GitBar` 与 `overlay.*`）内嵌 `tui.Node`。状态变更时调用 `Changed()`（并
+  O(1) 通知所属 `List`），未变动的叶子直接命中按 `(width, theme.Version)` 索引的
+  `Node.Cache`。
 
 ```
    ┌────────────────────────────────────────────────────────────────┐
