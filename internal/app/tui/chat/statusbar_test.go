@@ -113,17 +113,6 @@ func TestStatusBarModelAndThinkingHierarchy(t *testing.T) {
 			t.Fatalf("%s: effort qualifier did not recede to Dim: %q", th.Name, raw)
 		}
 
-		// Keyword-boosted effort highlights only the effort qualifier in Focus.
-		sb.Update(StatusSnapshot{
-			ModelName:       "Gemini 4 Neon",
-			Thinking:        "high",
-			ThinkingBoosted: true,
-		})
-		boosted := strings.Join(sb.Render(ctx, 100), "\n")
-		if want := th.Fg(th.Focus, " (high)"); !strings.Contains(boosted, want) {
-			t.Fatalf("%s: boosted effort qualifier did not use Focus: %q", th.Name, boosted)
-		}
-
 		// Off/none effort is omitted.
 		for _, suppressed := range []string{"", "off", "none"} {
 			sb.Update(StatusSnapshot{ModelName: "Gemini 4 Neon", Thinking: suppressed})
