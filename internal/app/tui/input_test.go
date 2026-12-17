@@ -54,6 +54,10 @@ func TestHandleInitCommand(t *testing.T) {
 	if err != nil || !strings.Contains(msg, "example.md") {
 		t.Fatalf("handleInitCommand rules: msg=%q err=%v", msg, err)
 	}
+	// Re-running /init on existing files is idempotent.
+	if again, err := handleInitCommand(dir, ""); err != nil || !strings.Contains(again, "already exists") {
+		t.Fatalf("handleInitCommand repeat: msg=%q err=%v", again, err)
+	}
 }
 
 func TestImageRefHelpers(t *testing.T) {
@@ -84,5 +88,26 @@ func TestImageRefHelpers(t *testing.T) {
 	display, ordered := imageDisplay(dir, "look at @pic.png please", nil, imgs)
 	if display != "look at [Image #1] please" || len(ordered) != 1 || ordered[0].Path != core.Attachment(imgs[0]).Path {
 		t.Fatalf("imageDisplay = (%q, %d)", display, len(ordered))
+	}
+
+	// Interleaved inline clipboard token + @file + bare non-leading path preserve order.
+	inline := []core.Attachment{imgs[0]}
+	rawInterleaved := "first [Image #1] then @pic.png and " + imgPath
+	_, bothFiles, err := processImageRefs(dir, rawInterleaved)
+	if err != nil || len(bothFiles) != 2 {
+		t.Fatalf("interleaved processImageRefs = (%d, %v)", len(bothFiles), err)
+	}
+	disp2, ord2 := imageDisplay(dir, rawInterleaved, inline, bothFiles)
+	if !strings.Contains(disp2, "first [Image #1] then [Image #2] and "+imgPath+"[Image #3]") || len(ord2) != 3 {
+		t.Fatalf("interleaved imageDisplay = (%q, %d)", disp2, len(ord2))
+	}
+
+	// Corrupt @image fails explicitly.
+	badPath := filepath.Join(dir, "corrupt.png")
+	if err := os.WriteFile(badPath, []byte("not-a-png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := processImageRefs(dir, "check @corrupt.png"); err == nil {
+		t.Fatal("expected error for corrupt @corrupt.png")
 	}
 }

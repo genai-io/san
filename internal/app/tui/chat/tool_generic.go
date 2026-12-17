@@ -41,11 +41,27 @@ func renderNestedGenericResultLines(th *theme.Theme, data ToolResultData, width 
 	return rows
 }
 
-func renderSkillResultLines(th *theme.Theme, data ToolResultData) []string {
+func renderSkillResultLines(th *theme.Theme, data ToolResultData, width int) []string {
 	icon := "⎿"
+	dimStyle := th.Style().Fg(th.Dim)
 	if data.IsError {
-		icon = "✗"
-		return []string{th.Fg(th.Dim, fmt.Sprintf("  %s  %s", icon, data.Content))}
+		lines := normalizeDisplayLines(data.Content)
+		if len(lines) == 0 {
+			return []string{th.Fg(th.Dim, "  ✗  failed")}
+		}
+		var out []string
+		for i, line := range lines {
+			if line == "" {
+				out = append(out, "")
+				continue
+			}
+			prefix := "     "
+			if i == 0 {
+				prefix = "  ✗  "
+			}
+			out = append(out, renderGutteredLines(prefix, "     ", dimStyle, line, width)...)
+		}
+		return out
 	}
 	skillName, scriptCount, refCount := parseSkillResultContent(data.Content)
 	resources := make([]string, 0, 2)
@@ -69,7 +85,7 @@ func renderSkillResultLines(th *theme.Theme, data ToolResultData) []string {
 			if line == "" {
 				rows = append(rows, "")
 			} else {
-				rows = append(rows, th.Fg(th.Dim, "    "+line))
+				rows = append(rows, renderGutteredLines("    ", "    ", dimStyle, line, width)...)
 			}
 		}
 	}
@@ -159,11 +175,11 @@ func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 	if hasResult && !t.expanded {
 		if rows, ok := settledToolHeading(th, t.call, result, width); ok {
 			if t.call.Name != tool.ToolEdit && t.call.Name != tool.ToolWrite {
-				rows = append(rows, renderDecisionLines(th, result.Decision, false)...)
+				rows = append(rows, renderDecisionLines(th, result.Decision, false, width)...)
 				return rows
 			}
 			result.statusInHeading = true
-			rows = append(rows, renderDecisionLines(th, result.Decision, true)...)
+			rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
 			rows = append(rows, renderNestedFileChangeResultLines(th, result, width)...)
 			return rows
 		}
@@ -171,7 +187,7 @@ func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 
 	var rows []string
 	if t.expanded {
-		rows = append(rows, renderToolLine(th, ToolDisplayName(t.call.Name), width, "●"))
+		rows = append(rows, renderToolLine(th, ToolDisplayName(t.call.Name), width, t.callIcon(th)))
 		rows = append(rows, renderExpandedToolInputLines(th, t.call.Input, width)...)
 	} else {
 		icon := t.callIcon(th)
@@ -188,6 +204,7 @@ func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 			if t.call.Name == tool.ToolRead && args != "" {
 				args += formatReadRange(t.call.Input)
 			}
+			args = strings.NewReplacer("\n", "␊", "\r", "␍", "\t", "␉").Replace(ansi.Strip(args))
 			rows = append(rows, renderToolLine(th, fmt.Sprintf("%s(%s)", ToolDisplayName(t.call.Name), args), rowWidth, icon)+detail)
 		}
 	}
@@ -196,12 +213,12 @@ func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 		return rows
 	}
 
-	rows = append(rows, renderDecisionLines(th, result.Decision, true)...)
+	rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
 	switch t.call.Name {
 	case tool.ToolEdit, tool.ToolWrite:
 		rows = append(rows, renderNestedFileChangeResultLines(th, result, width)...)
 	case tool.ToolSkill:
-		rows = append(rows, renderSkillResultLines(th, result)...)
+		rows = append(rows, renderSkillResultLines(th, result, width)...)
 	default:
 		rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
 	}

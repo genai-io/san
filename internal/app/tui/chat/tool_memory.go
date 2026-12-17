@@ -62,11 +62,13 @@ func parseMemoryRemove(store system.MemoryStore, input string) (memoryOp, bool) 
 	return memoryOp{verb: "Deleted", path: files[0], removed: files}, true
 }
 
-func renderMemoryReadLines(th *theme.Theme, op memoryOp, running bool, frame int, width int) []string {
+func renderMemoryReadLines(th *theme.Theme, op memoryOp, done, animate bool, frame int, width int) []string {
 	marker := th.Fg(th.Text, MemoryMark)
 	verb := "read"
-	if running {
+	if !done {
 		verb = "reading"
+	}
+	if animate {
 		marker = LiveMemory(th, frame)
 	}
 	title := strings.Join(strings.Fields(ansi.Strip(memoryTitle(op.path))), " ")

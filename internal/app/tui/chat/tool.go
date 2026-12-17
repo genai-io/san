@@ -295,48 +295,59 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
+		if cols <= 0 {
+			cols = 80
+		}
 		effCols := max(1, cols-1)
 
 		var lines []string
-		switch {
-		case tool.IsShellTool(t.call.Name):
+		if op, ok := parseMemoryOp(t.autoMemoryStore, t.call.Name, t.call.Input); ok && !t.expanded && (t.resultData == nil || !t.resultData.IsError) {
+			if op.verb == "Read" && !op.index {
+				done := t.resultData != nil
+				animate := !done && !t.dockedModal && t.status == ToolRunning
+				lines = renderMemoryReadLines(th, op, done, animate, t.frame, effCols)
+			}
+		} else if tool.IsShellTool(t.call.Name) {
 			lines = t.renderShellCard(th, cols)
-		default:
-			if op, ok := parseMemoryOp(t.autoMemoryStore, t.call.Name, t.call.Input); ok && !t.expanded && (t.resultData == nil || !t.resultData.IsError) {
-				if op.verb == "Read" && !op.index {
-					lines = renderMemoryReadLines(th, op, t.resultData == nil && !t.dockedModal && t.status == ToolRunning, t.frame, effCols)
+		} else {
+			switch {
+			case t.call.Name == tool.ToolSendMessage:
+				if msg := parseSendMessage(t.call); msg.to != "" {
+					lines = t.renderSendMessageCall(th, msg, effCols)
+				} else {
+					lines = t.renderGenericCall(th, effCols)
 				}
-			} else if msg := parseSendMessage(t.call); msg.to != "" {
-				lines = t.renderSendMessageCall(th, msg, effCols)
-			} else if tool.IsAgentToolName(t.call.Name) {
+			case t.call.Name == tool.ToolAgent:
 				lines = t.renderAgentCall(ctx, th, effCols)
-			} else if t.call.Name == tool.ToolAskUserQuestion {
+			case t.call.Name == tool.ToolAskUserQuestion:
 				lines = t.renderAskUserCall(th, effCols)
-			} else {
+			default:
 				lines = t.renderGenericCall(th, effCols)
 			}
-			if len(lines) > 0 && effCols > 0 {
-				wrapped := make([]string, 0, len(lines))
-				for _, line := range lines {
-					if ansi.Width(line) > effCols {
-						wrapped = append(wrapped, strings.Split(xansi.Hardwrap(line, effCols, true), "\n")...)
+		}
+		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) {
+			wrapped := make([]string, 0, len(lines))
+			for _, line := range lines {
+				for part := range strings.SplitSeq(normalizeNewlines(line), "\n") {
+					if ansi.Width(part) > effCols {
+						wrapped = append(wrapped, strings.Split(xansi.Hardwrap(part, effCols, true), "\n")...)
 					} else {
-						wrapped = append(wrapped, line)
+						wrapped = append(wrapped, part)
 					}
 				}
-				lines = wrapped
 			}
+			lines = wrapped
 		}
 
-		if len(lines) == 0 && len(t.images) == 0 {
-			return []string{}
-		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
 			for _, im := range t.images {
 				if imgLines := im.Render(ctx, cols); len(imgLines) > 0 {
 					lines = append(lines, imgLines...)
 				}
 			}
+		}
+		if len(lines) == 0 {
+			return []string{}
 		}
 		lines = append(lines, "")
 		return lines

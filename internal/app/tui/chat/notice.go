@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -128,12 +129,44 @@ func RenderAutopilotNote(th *theme.Theme, note string, warning bool) string {
 	return th.Fg(clr, "↳  autopilot") + th.Fg(th.Dim, " · "+note)
 }
 
+// renderAutopilotLines renders an indented autopilot annotation wrapped cleanly
+// to width with no embedded newlines in any returned row.
+func renderAutopilotLines(th *theme.Theme, note string, warning bool, width int) []string {
+	if th == nil {
+		th = DarkTheme()
+	}
+	if width <= 0 {
+		width = 80
+	}
+	clr := th.Success
+	if warning {
+		clr = th.Warning
+	}
+	clean := strings.Join(strings.Fields(ansi.Strip(normalizeNewlines(note))), " ")
+	head := "  " + th.Fg(clr, "↳  autopilot")
+	if clean == "" {
+		return []string{ansi.Truncate(head, width, "…")}
+	}
+	line := head + th.Fg(th.Dim, " · "+clean)
+	if ansi.Width(line) <= width {
+		return []string{line}
+	}
+	innerW := max(1, width-2)
+	wrapped := ansi.Wrap(RenderAutopilotNote(th, clean, warning), innerW)
+	rows := make([]string, 0, len(wrapped))
+	for _, wl := range wrapped {
+		rows = append(rows, "  "+wl)
+	}
+	return rows
+}
+
 // NewAutopilotNotice renders an autopilot annotation as a theme-reactive transcript card.
 func NewAutopilotNotice(note string, warning bool) *RichNotice {
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
 			th := ctx.ThemeOrDefault()
-			return []string{"  " + RenderAutopilotNote(th, note, warning), ""}
+			rows := renderAutopilotLines(th, note, warning, max(1, cols-1))
+			return append(rows, "")
 		},
 	}
 }
@@ -158,10 +191,11 @@ func renderAgentNoticeLine(th *theme.Theme, content string, width int, colors ma
 
 // NewAgentNotice renders a group or unstructured agent notice natively on tui-go.
 func NewAgentNotice(content string, memberColors map[string]int) *RichNotice {
+	colors := maps.Clone(memberColors)
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
 			th := ctx.ThemeOrDefault()
-			line := renderAgentNoticeLine(th, content, max(1, cols-1), memberColors)
+			line := renderAgentNoticeLine(th, content, max(1, cols-1), colors)
 			if line == "" {
 				return []string{}
 			}
@@ -173,8 +207,12 @@ func NewAgentNotice(content string, memberColors map[string]int) *RichNotice {
 // NewMemoryRecallNotice renders a memory recall notice (both live and resumed
 // from "/memory-recalled {...json...}").
 func NewMemoryRecallNotice(titles []string, compact bool) *RichNotice {
-	cp := make([]string, len(titles))
-	copy(cp, titles)
+	cp := make([]string, 0, len(titles))
+	for _, title := range titles {
+		if clean := messagePreview(title); clean != "" {
+			cp = append(cp, clean)
+		}
+	}
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
 			th := ctx.ThemeOrDefault()
@@ -196,8 +234,7 @@ func NewMemoryRecallNotice(titles []string, compact bool) *RichNotice {
 			}
 			rows := make([]string, 0, len(cp)+1)
 			for _, title := range cp {
-				line := MemoryMark + " Memory · recalled " + title
-				rows = append(rows, th.Fg(th.Muted, ansi.Truncate(line, innerW, "…")))
+				rows = append(rows, renderGutteredProseLines(th.Fg(th.Muted, MemoryMark+" "), "  ", th.Style().Fg(th.Muted), "Memory · recalled: "+title, innerW)...)
 			}
 			return append(rows, "")
 		},
@@ -234,18 +271,24 @@ func NewMemoryUpdateNotice(text string) *RichNotice {
 			innerW := max(1, cols-1)
 			lines := strings.Split(normalizeNewlines(strings.TrimSpace(text)), "\n")
 			rows := make([]string, 0, len(lines)+1)
-			for i, line := range lines {
+			first := true
+			for _, line := range lines {
 				trimmed := strings.TrimSpace(line)
 				if trimmed == "" {
 					continue
 				}
-				if i == 0 && !strings.HasPrefix(trimmed, MemoryMark) {
-					trimmed = MemoryMark + " Memory · " + trimmed
+				if first {
+					first = false
+					body := trimmed
+					if after, ok := strings.CutPrefix(body, MemoryMark); ok {
+						body = strings.TrimSpace(after)
+					} else if !strings.HasPrefix(body, "Memory · ") {
+						body = "Memory · " + body
+					}
+					rows = append(rows, renderGutteredProseLines(th.Fg(th.Muted, MemoryMark+" "), "  ", th.Style().Fg(th.Muted), body, innerW)...)
+					continue
 				}
-				wrapped := WrapStyled(trimmed, innerW, func(w string) string {
-					return th.Fg(th.Muted, w)
-				})
-				rows = append(rows, wrapped...)
+				rows = append(rows, renderGutteredProseLines("  ", "  ", th.Style().Fg(th.Muted), trimmed, innerW)...)
 			}
 			if len(rows) == 0 {
 				return []string{}

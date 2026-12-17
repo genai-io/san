@@ -423,7 +423,7 @@ func compactFailureReason(content string, width int) string {
 	return TruncateText(firstFailureLine(content), max(1, width-8))
 }
 
-func renderDecisionLines(th *theme.Theme, v *core.JudgeDecision, showReason bool) []string {
+func renderDecisionLines(th *theme.Theme, v *core.JudgeDecision, showReason bool, width int) []string {
 	if v == nil {
 		return nil
 	}
@@ -434,5 +434,5 @@ func renderDecisionLines(th *theme.Theme, v *core.JudgeDecision, showReason bool
 	if v.Reason != "" && (showReason || !v.Approved) {
 		note += " · " + v.Reason
 	}
-	return []string{"  " + RenderAutopilotNote(th, note, !v.Approved)}
+	return renderAutopilotLines(th, note, !v.Approved, width)
 }

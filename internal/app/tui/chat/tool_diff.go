@@ -147,7 +147,7 @@ func computeDiffEmphasis(lines []perm.DiffLine) map[int]runeSpan {
 		}
 		pairs := min(removedEnd-removedStart, i-addedStart)
 		for k := range pairs {
-			oldSpan, newSpan, ok := changedSpan(lines[removedStart+k].Content, lines[addedStart+k].Content)
+			oldSpan, newSpan, ok := changedSpan(sanitizeDiffSource(lines[removedStart+k].Content), sanitizeDiffSource(lines[addedStart+k].Content))
 			if ok {
 				emphasis[removedStart+k] = oldSpan
 				emphasis[addedStart+k] = newSpan
@@ -177,11 +177,12 @@ func changedSpan(oldLine, newLine string) (oldSpan, newSpan runeSpan, ok bool) {
 
 func renderDiffRowLines(prefix, content string, emphasis runeSpan, base, strong theme.Style, rowWidth int) []string {
 	prefix = ansi.Truncate(prefix, max(0, rowWidth-2), "")
+	clean := sanitizeDiffSource(content)
 	span := runeSpan{}
 	if emphasis.to > emphasis.from {
-		span = expandSpan(content, emphasis)
+		span = expandSpan(clean, emphasis)
 	}
-	segments := strings.Split(xansi.Hardwrap(diffDisplayText(content), max(1, rowWidth-len(prefix)), true), "\n")
+	segments := strings.Split(xansi.Hardwrap(diffDisplayText(clean), max(1, rowWidth-len(prefix)), true), "\n")
 	out := make([]string, 0, len(segments))
 	offset := 0
 	for i, seg := range segments {
@@ -210,8 +211,12 @@ func renderDiffRowLines(prefix, content string, emphasis runeSpan, base, strong 
 	return out
 }
 
+func sanitizeDiffSource(s string) string {
+	return visibleLine(ansi.Strip(s))
+}
+
 func diffDisplayText(s string) string {
-	return strings.ReplaceAll(s, "\t", diffTabReplacement)
+	return strings.ReplaceAll(sanitizeDiffSource(s), "\t", diffTabReplacement)
 }
 
 func expandSpan(content string, span runeSpan) runeSpan {
@@ -327,7 +332,7 @@ func renderFileChangeInputPreview(th *theme.Theme, input, diagnostic string, wid
 		}
 		prefix := "  " + preview.marker + " "
 		for line := range strings.SplitSeq(preview.text, "\n") {
-			rows = append(rows, renderGutteredLines(prefix, prefix, dimStyle, line, width)...)
+			rows = append(rows, renderGutteredLines(prefix, prefix, dimStyle, visibleLine(line), width)...)
 		}
 	}
 	return rows

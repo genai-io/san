@@ -9,6 +9,7 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
+	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/tui-go"
@@ -102,5 +103,115 @@ func TestToolCallAgentExpandedAndDecision(t *testing.T) {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("missing %q in expanded agent render:\n%s", want, plain)
 		}
+	}
+}
+
+func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	// 1. AgentStop must retain its stop summary rather than being misrouted into Agent result parsing.
+	stopTC := NewToolCall("as1", tool.ToolAgentStop, `{"agent_id":"a1"}`, 4, 4)
+	stopTC.SetResult("Agent stopped successfully.\nTask ID: a1", false, nil)
+	stopTC.SetExpanded(true)
+	gotStop := ansi.Strip(strings.Join(stopTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotStop, "Agent stopped successfully.") || !strings.Contains(gotStop, "Task ID: a1") {
+		t.Fatalf("AgentStop lost stop summary:\n%s", gotStop)
+	}
+
+	// 2. Empty/streaming SendMessage must not render as "● Agent / Starting...".
+	emptySM := NewToolCall("sm-empty", tool.ToolSendMessage, `{}`, 4, 4)
+	gotEmptySM := ansi.Strip(strings.Join(emptySM.Render(ctx, 80), "\n"))
+	if strings.Contains(gotEmptySM, "Starting...") || strings.Contains(gotEmptySM, "● Agent") {
+		t.Fatalf("empty SendMessage misrouted as Agent:\n%s", gotEmptySM)
+	}
+
+	// 3. Private memory-recall blocks must be stripped from Agent, SendMessage, AskUserQuestion, and Bash.
+	recallBlock := "\n" + reminder.WrapWithSource("SECRET_RECALL_NOTE", reminder.ProviderMemoryRecall)
+	for _, tc := range []*ToolCall{
+		func() *ToolCall {
+			c := NewToolCall("r-ag", tool.ToolAgent, `{"name":"w","prompt":"hi"}`, 4, 4)
+			c.SetResult("Visible answer"+recallBlock, false, nil)
+			return c
+		}(),
+		func() *ToolCall {
+			c := NewToolCall("r-sm", tool.ToolSendMessage, `{"to":"@api","subject":"Sync","message":"ok"}`, 4, 4)
+			c.SetResult("Queued · awaiting next turn"+recallBlock, false, nil)
+			return c
+		}(),
+		func() *ToolCall {
+			c := NewToolCall("r-aq", tool.ToolAskUserQuestion, `{"question":"OK?"}`, 4, 4)
+			c.SetResult("User responses:\nOK? → Yes"+recallBlock, false, nil)
+			return c
+		}(),
+		func() *ToolCall {
+			c := NewToolCall("r-sh", tool.ToolBash, `{"command":"echo hi"}`, 4, 4)
+			c.SetResult("hi"+recallBlock, false, nil)
+			return c
+		}(),
+	} {
+		out := ansi.Strip(strings.Join(tc.Render(ctx, 80), "\n"))
+		if strings.Contains(out, "SECRET_RECALL_NOTE") {
+			t.Fatalf("tool %s leaked memory_recall block:\n%s", tc.call.Name, out)
+		}
+	}
+
+	// 4. No ToolCall.Render row may contain an embedded newline.
+	multilineTC := NewToolCall("ml-1", tool.ToolAgent, `{"name":"w","prompt":"p"}`, 4, 4)
+	multilineTC.AppendActivity("step 1\nstep 2")
+	multilineTC.SetDecision(&core.JudgeDecision{Approved: false, Reason: "line A\nline B"})
+	multilineTC.SetExpanded(true)
+	for i, row := range multilineTC.Render(ctx, 80) {
+		if strings.Contains(row, "\n") {
+			t.Fatalf("expanded running Agent row %d contains embedded newline: %q", i, row)
+		}
+	}
+	skillErr := NewToolCall("sk-err", tool.ToolSkill, `{"skill":"demo"}`, 4, 4)
+	skillErr.SetResult("Error: first\nsecond", true, nil)
+	skillErr.SetExpanded(true)
+	for i, row := range skillErr.Render(ctx, 80) {
+		if strings.Contains(row, "\n") {
+			t.Fatalf("Skill error row %d contains embedded newline: %q", i, row)
+		}
+	}
+
+	// 5. Memory Bash rm is suppressed; memory Read awaiting approval keeps "reading".
+	memDir := t.TempDir()
+	memFile := filepath.Join(memDir, "note.md")
+	_ = os.WriteFile(memFile, []byte("# Note\n"), 0o644)
+	rmTC := NewToolCall("m-rm", tool.ToolBash, `{"command":"rm `+memFile+`"}`, 4, 4)
+	rmTC.SetAutoMemoryStore(system.MemoryStore(memDir))
+	if rows := rmTC.Render(ctx, 80); len(rows) != 0 {
+		t.Fatalf("expected memory rm bookkeeping suppressed, got %#v", rows)
+	}
+	memWait := NewToolCall("m-wait", tool.ToolRead, `{"file_path":"`+memFile+`"}`, 4, 4)
+	memWait.SetAutoMemoryStore(system.MemoryStore(memDir))
+	memWait.SetAwaitingApproval(true)
+	gotMemWait := ansi.Strip(strings.Join(memWait.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotMemWait, "Memory · reading:") {
+		t.Fatalf("memory read awaiting approval should stay present-tense:\n%s", gotMemWait)
+	}
+
+	// 6. Shell counter-only progress works and ToolError with LineCount==0 still shows output.
+	runSh := NewToolCall("sh-cnt", tool.ToolBash, `{"command":"make"}`, 4, 4)
+	runSh.SetProgress(ToolProgress{Counter: "42 lines"})
+	if got := ansi.Strip(strings.Join(runSh.Render(ctx, 80), "\n")); !strings.Contains(got, "42 lines") {
+		t.Fatalf("shell counter-only progress missing:\n%s", got)
+	}
+	errSh := NewToolCall("sh-err", tool.ToolBash, `{"command":"false"}`, 4, 4)
+	errSh.SetResult("fatal stderr detail\nError: exit status 1", true, toolresult.BashDetails{Error: "exit status 1", LineCount: 0})
+	if got := ansi.Strip(strings.Join(errSh.Render(ctx, 80), "\n")); !strings.Contains(got, "fatal stderr detail") {
+		t.Fatalf("shell error with LineCount==0 hid output:\n%s", got)
+	}
+
+	// 7. Diff sanitizes ANSI escapes cleanly and cols<=0 does not collapse to 1-col wrap.
+	diffTC := NewToolCall("d-ansi", tool.ToolEdit, `{"file_path":"a.txt"}`, 4, 4)
+	diffTC.SetResult("ok", false, toolresult.FileChangeDetails{
+		AddedLines:   1,
+		RemovedLines: 1,
+		UnifiedDiff:  "@@ -1,1 +1,1 @@\n-\x1b[31mold value\x1b[0m\n+\x1b[32mnew value\x1b[0m\n",
+	})
+	diffPlain := ansi.Strip(strings.Join(diffTC.Render(ctx, 0), "\n"))
+	if !strings.Contains(diffPlain, "- old value") || !strings.Contains(diffPlain, "+ new value") {
+		t.Fatalf("diff with ANSI / cols<=0 rendered unexpectedly:\n%s", diffPlain)
 	}
 }

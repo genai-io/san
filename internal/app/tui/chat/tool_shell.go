@@ -53,7 +53,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	var hasDetails bool
 	var rawContent string
 	if t.resultData != nil {
-		rawContent = t.resultData.Content
+		rawContent = withoutRecall(t.resultData.Content)
 		details, hasDetails = t.resultData.Details.(toolresult.BashDetails)
 	}
 
@@ -235,10 +235,11 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 			clr = th.Warning
 		}
 		note := "autopilot · " + verdict
-		if r := strings.TrimSpace(t.decision.Reason); r != "" {
+		if r := messagePreview(t.decision.Reason); r != "" {
 			note += " · " + r
 		}
-		rows = append(rows, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(clr, ansi.Truncate(note, max(1, cols-6), "…")))
+		row := "  " + th.Fg(th.Dim, "↳  ") + th.Fg(clr, note)
+		rows = append(rows, ansi.Truncate(row, max(1, cols), "…"))
 	}
 	return rows
 }
@@ -278,7 +279,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 
 	switch t.status {
 	case ToolRunning, ToolAwaitingApproval:
-		if t.progress == nil || t.progress.Tail == "" {
+		if t.progress == nil {
 			return nil, ""
 		}
 		output = t.progress.Tail
@@ -309,9 +310,11 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 			}
 		}
 	}
-	if (output == "" && extraError == "") || (hasDetails && details.LineCount == 0 && !t.expanded) {
-		if t.status == ToolRunning && t.progress != nil && strings.TrimSpace(t.progress.Counter) != "" {
-			return []string{strings.TrimSpace(t.progress.Counter)}, ""
+	if (output == "" && extraError == "") || (t.status == ToolDone && hasDetails && details.LineCount == 0 && !t.expanded) {
+		if t.status == ToolRunning && t.progress != nil {
+			if counter := sanitizeShellLine(strings.TrimSpace(t.progress.Counter)); counter != "" {
+				return []string{counter}, ""
+			}
 		}
 		if t.status == ToolDone && t.expanded && details.TaskID == "" {
 			return []string{"no output"}, ""

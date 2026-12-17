@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/genai-io/san/internal/core"
@@ -76,6 +77,7 @@ func (t *ToolCall) renderSendMessageCall(th *theme.Theme, msg sendMessageInput, 
 		result.Expanded = t.expanded
 		result.Decision = t.decision
 		result.ToolInput = t.call.Input
+		result.Content = withoutRecall(result.Content)
 	}
 	status, timing := sendMessageReceipt(result)
 	var notes []string
@@ -99,7 +101,7 @@ func (t *ToolCall) renderSendMessageCall(th *theme.Theme, msg sendMessageInput, 
 		rows = append(rows, renderNestedBodyLines(th, msg.body, width)...)
 	}
 	if hasResult {
-		rows = append(rows, renderDecisionLines(th, result.Decision, true)...)
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
 		rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
 	}
 	return rows
@@ -156,15 +158,33 @@ func (t *ToolCall) renderAskUserCall(th *theme.Theme, width int) []string {
 		result := *t.resultData
 		result.ToolInput = t.call.Input
 		result.Decision = t.decision
-		rows = append(rows, renderDecisionLines(th, result.Decision, true)...)
-		rows = append(rows, renderAskUserResultLines(th, result)...)
+		result.Content = withoutRecall(result.Content)
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+		rows = append(rows, renderAskUserResultLines(th, result, width)...)
 	}
 	return rows
 }
 
-func renderAskUserResultLines(th *theme.Theme, data ToolResultData) []string {
+func renderAskUserResultLines(th *theme.Theme, data ToolResultData, width int) []string {
 	if data.IsError {
-		return []string{th.Fg(th.Dim, fmt.Sprintf("  ✗  %s", data.Content))}
+		dimStyle := th.Style().Fg(th.Dim)
+		lines := normalizeDisplayLines(data.Content)
+		if len(lines) == 0 {
+			return []string{th.Fg(th.Dim, "  ✗  failed")}
+		}
+		var out []string
+		for i, line := range lines {
+			if line == "" {
+				out = append(out, "")
+				continue
+			}
+			prefix := "     "
+			if i == 0 {
+				prefix = "  ✗  "
+			}
+			out = append(out, renderGutteredLines(prefix, "     ", dimStyle, line, width)...)
+		}
+		return out
 	}
 	if strings.Contains(data.Content, "User cancelled") {
 		return []string{th.Fg(th.Dim, "  ↳ Cancelled")}
@@ -255,7 +275,9 @@ func shortAgentName(name string) string {
 		return "Agent"
 	}
 	for i, word := range kept {
-		kept[i] = strings.ToUpper(word[:1]) + word[1:]
+		runes := []rune(word)
+		runes[0] = unicode.ToUpper(runes[0])
+		kept[i] = string(runes)
 	}
 	return strings.Join(kept, " ")
 }
@@ -370,6 +392,7 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 		result.Decision = t.decision
 		result.ToolInput = t.call.Input
 		result.AgentPreviewLines = t.agentPreviewLines
+		result.Content = withoutRecall(result.Content)
 	}
 
 	agent := parseAgentInput(t.call.Input)
@@ -444,7 +467,7 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 	}
 
 	if hasResult {
-		rows = append(rows, renderDecisionLines(th, result.Decision, true)...)
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
 		if resultNote != "" {
 			rows = append(rows, renderAgentLocalBodyLines(th, resultNote, width)...)
 		}
@@ -666,7 +689,16 @@ func renderAgentActivityLines(th *theme.Theme, activity []string, expanded bool,
 			rows = append(rows, th.Fg(th.Dim, fmt.Sprintf("  ⎿  … %d retained entries omitted", omitted)))
 		}
 		for _, p := range visible {
-			rows = append(rows, th.Fg(th.Dim, "  ⎿  "+p))
+			for i, line := range normalizeDisplayLines(p) {
+				if line == "" {
+					continue
+				}
+				prefix := "     "
+				if i == 0 {
+					prefix = "  ⎿  "
+				}
+				rows = append(rows, th.Fg(th.Dim, prefix+line))
+			}
 		}
 		return rows
 	}

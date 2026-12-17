@@ -82,3 +82,35 @@ func TestTrackerPlanWorkersHistoryAndInlineStatus(t *testing.T) {
 		t.Fatalf("ComposerHistory = %q, want %q", tr.ComposerHistory(), "1 failed")
 	}
 }
+
+func TestTrackerAndWaitIndicatorReactToVerticalResizeAndVisibility(t *testing.T) {
+	tr := NewTracker()
+	items := []*todo.Item{
+		{ID: "1", Subject: "Step 1", Status: todo.StatusInProgress},
+		{ID: "2", Subject: "Step 2", Status: todo.StatusPending},
+		{ID: "3", Subject: "Step 3", Status: todo.StatusPending},
+		{ID: "4", Subject: "Step 4", Status: todo.StatusPending},
+		{ID: "5", Subject: "Step 5", Status: todo.StatusPending},
+	}
+	tr.SetParams(TrackerListParams{Items: items, StreamActive: true})
+
+	tall := tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 80, Height: 30}}, 80)
+	short := tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 80, Height: 10}}, 80)
+	tallAgain := tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 80, Height: 30}}, 80)
+	if len(tall) <= len(short) || len(short) != 2 || len(tallAgain) != len(tall) {
+		t.Fatalf("vertical-only resize clamp failed: tall=%d short=%d tallAgain=%d", len(tall), len(short), len(tallAgain))
+	}
+
+	w := NewWaitIndicator()
+	w.Start("Compacting…")
+	trackerVis := false
+	w.SetVisibilityContext(func(tui.Size) (bool, bool) { return trackerVis, false })
+	ctx := tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 80, Height: 24}}
+	if rows := w.Render(ctx, 80); len(rows) == 0 || !strings.Contains(ansi.Strip(rows[0]), "Compacting…") {
+		t.Fatalf("expected wait row when tracker hidden, got %#v", rows)
+	}
+	trackerVis = true
+	if rows := w.Render(ctx, 80); len(rows) != 0 {
+		t.Fatalf("stale wait cache returned rows after tracker became visible: %#v", rows)
+	}
+}

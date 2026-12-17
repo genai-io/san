@@ -6,6 +6,7 @@ import (
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestContextUsageViewRendersBarLegendAndFooter(t *testing.T) {
@@ -49,5 +50,44 @@ func TestContextUsageViewUnknownWindowOmitsBar(t *testing.T) {
 	}
 	if strings.Contains(plain, "░") || strings.Contains(plain, "Free space") {
 		t.Fatalf("unknown window should omit bar and free space:\n%s", plain)
+	}
+}
+
+func TestContextUsageViewDistinctCategoryColorsAndWidthClamp(t *testing.T) {
+	u := ContextUsage{
+		ModelName:           "very-long-model-identifier-for-testing-wrapping",
+		ContextWindow:       200000,
+		ContextBudget:       184000,
+		CompactionThreshold: 150000,
+		Overridden:          true,
+		ContextTokens:       90000,
+		SystemPrompt:        10000,
+		Tools:               10000,
+		MCPTools:            10000,
+		Skills:              10000,
+		MemoryFiles:         10000,
+		Messages:            40000,
+	}
+	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
+		prompt, conv := u.categories(th)
+		seen := map[theme.Color]string{textDisabledColor(th): "Free space"}
+		for _, c := range append(prompt, conv...) {
+			if prev, dup := seen[c.color]; dup {
+				t.Fatalf("%s theme: category %q duplicates color of %q (%+v)", th.Name, c.label, prev, c.color)
+			}
+			seen[c.color] = c.label
+		}
+		v := NewContextUsageView(u)
+		for _, cols := range []int{30, 80} {
+			rows := v.Render(tui.RenderContext{Theme: th}, cols)
+			for i, row := range rows {
+				if strings.Contains(row, "\n") {
+					t.Fatalf("width %d row %d contains embedded newline: %q", cols, i, row)
+				}
+				if w := ansi.Width(row); w > cols {
+					t.Fatalf("width %d row %d overflowed (%d > %d): %q", cols, i, w, cols, ansi.Strip(row))
+				}
+			}
+		}
 	}
 }

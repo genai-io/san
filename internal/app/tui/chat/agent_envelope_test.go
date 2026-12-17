@@ -71,4 +71,41 @@ func TestNewAgentNoticeAndAutopilotNotice(t *testing.T) {
 	if !strings.Contains(gotAP, "↳  autopilot · goal set: ship it") {
 		t.Fatalf("unexpected autopilot notice:\n%s", gotAP)
 	}
+
+	// Long/multiline autopilot notices must wrap cleanly without embedded newlines.
+	longAP := NewAutopilotNotice("goal set: line one\nline two with lots of extra detail to force wrapping", true)
+	apRows := longAP.Render(ctx, 40)
+	if len(apRows) < 3 {
+		t.Fatalf("expected wrapped multiline autopilot notice, got %#v", apRows)
+	}
+	for i, row := range apRows {
+		if strings.Contains(row, "\n") || ansi.Width(row) > 40 {
+			t.Fatalf("autopilot row %d invalid (w=%d): %q", i, ansi.Width(row), row)
+		}
+	}
+
+	// MemoryUpdateNotice must not duplicate "Memory · " and preserves 2-col hanging indent.
+	memUpd := NewMemoryUpdateNotice("Memory · saved demo.md and updated very long description to trigger wrapping")
+	memRows := memUpd.Render(ctx, 40)
+	plainMem := ansi.Strip(strings.Join(memRows, "\n"))
+	if strings.Contains(plainMem, "Memory · Memory ·") {
+		t.Fatalf("duplicate Memory · prefix:\n%s", plainMem)
+	}
+	if !strings.HasPrefix(ansi.Strip(memRows[0]), MemoryMark+" Memory · ") || !strings.HasPrefix(ansi.Strip(memRows[1]), "  ") {
+		t.Fatalf("unexpected memory update indentation: %#v", memRows)
+	}
+
+	// MemoryRecallNotice sanitizes newlines and AgentEnvelope normalizes ZWSP with "  ┊" rail.
+	recRows := NewMemoryRecallNotice([]string{"note\ninjected"}, false).Render(ctx, 80)
+	for i, row := range recRows {
+		if strings.Contains(row, "\n") {
+			t.Fatalf("memory recall row %d has embedded newline: %q", i, row)
+		}
+	}
+	zwEnv := NewAgentEnvelope(`<task-notification task-id="t2" status="completed" description="Check">Line 1`+"\n\n\u200b\n\ufeff\nLine 2\n</task-notification>", nil, nil)
+	zwEnv.SetExpanded(true)
+	gotZW := ansi.Strip(strings.Join(zwEnv.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotZW, "  ┊ Line 1\n  ┊\n  ┊ Line 2\n") {
+		t.Fatalf("AgentEnvelope failed ZWSP/rail normalization:\n%q", gotZW)
+	}
 }

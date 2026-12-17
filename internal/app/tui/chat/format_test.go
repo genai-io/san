@@ -133,6 +133,21 @@ func TestFormatHelpers(t *testing.T) {
 	if got := ShortenPathForProject("/repo/cmd/main.go", "/repo"); got != "cmd/main.go" {
 		t.Fatalf("ShortenPathForProject = %q", got)
 	}
+	if got := ShortenPathForProject("/repo-other/cmd/main.go", "/repo"); got != "/repo-other/cmd/main.go" {
+		t.Fatalf("ShortenPathForProject sibling dir = %q, want unchanged", got)
+	}
+	if got := ShortenPathForProject("/etc/hosts", ""); got != "/etc/hosts" {
+		t.Fatalf("ShortenPathForProject empty cwd = %q, want /etc/hosts", got)
+	}
+	if got := shortAgentDisplayID("一二三四五六七八九十甲乙丙"); got != "一二三四…十甲乙丙" {
+		t.Fatalf("shortAgentDisplayID UTF-8 = %q", got)
+	}
+	if got := agentColor(DarkTheme(), " #123456 "); !got.Set || got == DarkTheme().Success {
+		t.Fatalf("agentColor trimmed hex = %+v", got)
+	}
+	if got := agentColor(DarkTheme(), "#bad"); got != DarkTheme().Success {
+		t.Fatalf("agentColor invalid hex = %+v, want Success fallback", got)
+	}
 	if got := TruncateText("abcdef", 4); got != "abc…" {
 		t.Fatalf("TruncateText = %q", got)
 	}

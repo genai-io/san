@@ -23,8 +23,8 @@ const (
 
 	toolIconWidth         = 2
 	continuationGutter    = "  "
-	nestedBodyPrefix      = "  │ "
-	nestedBodyBlankPrefix = "  │"
+	nestedBodyPrefix      = "  ┊ "
+	nestedBodyBlankPrefix = "  ┊"
 	nestedTrailerPrefix   = "  └ "
 	alignedRowMinGap      = 2
 )
@@ -78,7 +78,7 @@ func LiveTaskDot(th *theme.Theme, frame int) string {
 	mid := adaptiveHex(th, "#8F8F90", "#64748B")
 	peak := th.TextBright
 	if isLight(th) {
-		peak = th.Focus
+		peak = theme.Hex("#334155")
 	}
 	seq := [6]theme.Color{faint, faint, mid, peak, peak, mid}
 	return th.Fg(breathColor(frame, seq), "●")
@@ -90,7 +90,7 @@ func starBreathColor(th *theme.Theme, frame int) theme.Color {
 	}
 	faint := adaptiveHex(th, "#3F3F46", "#E4E4E7")
 	mid := adaptiveHex(th, "#6E7480", "#A1A1AA")
-	seq := [6]theme.Color{faint, mid, th.Dim, th.Text, th.Dim, mid}
+	seq := [6]theme.Color{faint, mid, th.Muted, th.Text, th.Muted, mid}
 	return breathColor(frame, seq)
 }
 
@@ -121,7 +121,8 @@ func visibleLine(line string) string {
 }
 
 func isVisuallyBlankLine(line string) bool {
-	return strings.TrimSpace(ansi.Strip(line)) == ""
+	plain := strings.TrimSpace(ansi.Strip(line))
+	return plain == "" || ansi.Width(plain) == 0
 }
 
 // normalizeDisplayLines drops leading/trailing blank rows and collapses runs
@@ -147,7 +148,7 @@ func normalizeDisplayLines(content string) []string {
 }
 
 // renderNestedBodyLines renders content under San's continuous vertical rail
-// ("  │ "), keeping wrapped lines aligned and preserving blank rows with a
+// ("  ┊ "), keeping wrapped lines aligned and preserving blank rows with a
 // continuous rail.
 func renderNestedBodyLines(th *theme.Theme, content string, width int) []string {
 	lines := normalizeDisplayLines(content)
@@ -174,7 +175,11 @@ func renderNestedBodyLines(th *theme.Theme, content string, width int) []string 
 			segments = segments[:len(segments)-1]
 		}
 		for _, seg := range segments {
-			out = append(out, th.Fg(th.Dim, nestedBodyPrefix+seg))
+			if strings.Contains(seg, "\x1b[") {
+				out = append(out, th.Fg(th.Dim, nestedBodyPrefix)+seg)
+			} else {
+				out = append(out, th.Fg(th.Dim, nestedBodyPrefix+seg))
+			}
 		}
 	}
 	return out
@@ -211,7 +216,11 @@ func renderGutteredLines(prefix, wrapPrefix string, style theme.Style, line stri
 	var out []string
 	cur := prefix
 	for seg := range strings.SplitSeq(xansi.Hardwrap(line, wrapW, true), "\n") {
-		out = append(out, style.Render(cur+seg))
+		if strings.Contains(cur, "\x1b[") {
+			out = append(out, cur+style.Render(seg))
+		} else {
+			out = append(out, style.Render(cur+seg))
+		}
 		cur = wrapPrefix
 	}
 	return out

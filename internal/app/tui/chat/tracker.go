@@ -355,7 +355,7 @@ func (t *Tracker) Tick() {
 	t.Changed()
 }
 
-func (t *Tracker) Render(ctx tui.RenderContext, width int) []string {
+func (t *Tracker) renderCached(ctx tui.RenderContext, width int) []string {
 	return t.Cache(ctx, width, func(cols int) []string {
 		if !t.visible {
 			return []string{}
@@ -478,12 +478,17 @@ func (t *Tracker) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
-		if ctx.Viewport.Height > 0 && ctx.Viewport.Height < 16 {
-			maxRows := max(2, ctx.Viewport.Height/4)
-			if len(rows) > maxRows {
-				rows = rows[:maxRows]
-			}
-		}
 		return rows
 	})
+}
+
+func (t *Tracker) Render(ctx tui.RenderContext, width int) []string {
+	rows := t.renderCached(ctx, width)
+	if ctx.Viewport.Height > 0 && ctx.Viewport.Height < 16 {
+		maxRows := max(2, ctx.Viewport.Height/4)
+		if len(rows) > maxRows {
+			return rows[:maxRows]
+		}
+	}
+	return rows
 }

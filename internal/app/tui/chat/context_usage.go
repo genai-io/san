@@ -39,10 +39,10 @@ func (u ContextUsage) categories(th *theme.Theme) (prompt, conversation []contex
 	prompt = []contextCategory{
 		{label: "System prompt", tokens: u.SystemPrompt, color: th.Border},
 		{label: "Tools", tokens: u.Tools, color: th.Accent},
-		{label: "MCP tools", tokens: u.MCPTools, color: th.Dim},
+		{label: "MCP tools", tokens: u.MCPTools, color: th.Muted},
 	}
 	conversation = []contextCategory{
-		{label: "Skills", tokens: u.Skills, color: th.Focus},
+		{label: "Skills", tokens: u.Skills, color: adaptiveHex(th, "#B8C7DC", "#334155")},
 		{label: "Memory files", tokens: u.MemoryFiles, color: th.Text},
 		{label: "Messages", tokens: u.Messages, color: th.Focus},
 	}
@@ -160,6 +160,10 @@ func NewContextUsageView(usage ContextUsage) *ContextUsageView {
 func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 	return v.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
+		if cols <= 0 {
+			cols = 80
+		}
+		innerW := max(1, cols-1)
 		u := v.usage
 		prompt, conversation := u.categories(th)
 		used := totalCategoryTokens(prompt) + totalCategoryTokens(conversation)
@@ -172,15 +176,17 @@ func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 		freeClr := textDisabledColor(th)
 
 		const pad = "  "
+		muted := th.Style().Fg(th.Muted)
 		var rows []string
-		rows = append(rows, pad+th.Fg(th.Muted, contextUsageHeader(u.ModelName, used, u.ContextWindow)))
+		rows = append(rows, renderGutteredProseLines(pad, pad, muted, contextUsageHeader(u.ModelName, used, u.ContextWindow), innerW)...)
 		if line := u.limitLine(); line != "" {
-			rows = append(rows, pad+th.Fg(th.Muted, line))
+			rows = append(rows, renderGutteredProseLines(pad, pad, muted, line, innerW)...)
 		}
 		rows = append(rows, "")
 
 		if u.ContextWindow > 0 {
-			cells := barCells(cats, u.ContextWindow, contextUsageBarWidth)
+			barW := min(contextUsageBarWidth, max(1, innerW-len(pad)))
+			cells := barCells(cats, u.ContextWindow, barW)
 			var bar strings.Builder
 			filled := 0
 			for i, c := range cats {
@@ -190,7 +196,7 @@ func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 				bar.WriteString(th.Fg(c.color, strings.Repeat("█", cells[i])))
 				filled += cells[i]
 			}
-			if rem := contextUsageBarWidth - filled; rem > 0 {
+			if rem := barW - filled; rem > 0 {
 				bar.WriteString(th.Fg(freeClr, strings.Repeat("░", rem)))
 			}
 			rows = append(rows, pad+bar.String(), "")
@@ -221,9 +227,10 @@ func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 				numbers += fmt.Sprintf(" %6.1f%%", float64(r.tokens)/float64(u.ContextWindow)*100)
 			}
 			chip := th.Fg(r.color, glyph)
-			rows = append(rows, pad+formatAlignedRow(chip, r.label, labelW+alignedRowMinGap, numbers))
+			rows = append(rows, ansi.Truncate(pad+formatAlignedRow(chip, r.label, labelW+alignedRowMinGap, numbers), innerW, "…"))
 		}
-		rows = append(rows, pad+th.Fg(th.Muted, u.footer()), "")
+		rows = append(rows, renderGutteredProseLines(pad, pad, muted, u.footer(), innerW)...)
+		rows = append(rows, "")
 		return rows
 	})
 }

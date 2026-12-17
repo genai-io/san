@@ -30,6 +30,9 @@ type WaitIndicator struct {
 	updateNotice      string
 	onChange          func()
 	visibilityContext func(term.Size) (trackerVisible, queueVisible bool)
+	hasVisSnapshot    bool
+	lastTrackerVis    bool
+	lastQueueVis      bool
 }
 
 func NewWaitIndicator() *WaitIndicator { return &WaitIndicator{} }
@@ -108,6 +111,8 @@ func (w *WaitIndicator) SetUpdateNotice(notice string) {
 // left wait status is currently suppressed while still rendering right-aligned hints.
 func (w *WaitIndicator) SetVisibilityContext(fn func(term.Size) (trackerVisible, queueVisible bool)) {
 	w.visibilityContext = fn
+	w.hasVisSnapshot = false
+	w.Changed()
 }
 
 // Visible reports whether the footer status row should be shown above the
@@ -241,11 +246,17 @@ func (w *WaitIndicator) TickClock() bool {
 }
 
 func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
+	trackerVis, queueVis := false, false
+	if w.visibilityContext != nil {
+		trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
+	}
+	if !w.hasVisSnapshot || trackerVis != w.lastTrackerVis || queueVis != w.lastQueueVis {
+		w.hasVisSnapshot = true
+		w.lastTrackerVis = trackerVis
+		w.lastQueueVis = queueVis
+		w.Changed()
+	}
 	return w.Cache(ctx, width, func(cols int) []string {
-		trackerVis, queueVis := false, false
-		if w.visibilityContext != nil {
-			trackerVis, queueVis = w.visibilityContext(ctx.Viewport)
-		}
 		// When Tracker is visible it renders Wait's explicit label inline on its
 		// header row, so WaitIndicator only renders update notices when standalone.
 		showWait := !trackerVis && w.waitVisible(false, queueVis)

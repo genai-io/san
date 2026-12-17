@@ -133,8 +133,9 @@ func AgentDisplayName(d AgentDisplay, identities map[string]AgentDisplay) string
 }
 
 func shortAgentDisplayID(id string) string {
-	if len(id) > 12 {
-		return id[:4] + "…" + id[len(id)-4:]
+	runes := []rune(id)
+	if len(runes) > 12 {
+		return string(runes[:4]) + "…" + string(runes[len(runes)-4:])
 	}
 	return id
 }
@@ -176,7 +177,8 @@ func agentColor(th *theme.Theme, color string) theme.Color {
 	if th == nil {
 		th = DarkTheme()
 	}
-	switch strings.ToLower(strings.TrimSpace(color)) {
+	trimmed := strings.TrimSpace(color)
+	switch strings.ToLower(trimmed) {
 	case "blue":
 		return th.Focus
 	case "yellow":
@@ -190,8 +192,10 @@ func agentColor(th *theme.Theme, color string) theme.Color {
 	case "green", "":
 		return th.Success
 	default:
-		if strings.HasPrefix(color, "#") {
-			return theme.Hex(color)
+		if strings.HasPrefix(trimmed, "#") {
+			if c := theme.Hex(trimmed); c.Set {
+				return c
+			}
 		}
 		return th.Success
 	}
@@ -219,9 +223,9 @@ func backgroundIdentityColor(th *theme.Theme, id string) theme.Color {
 func BackgroundIdentityHex(th *theme.Theme, id string) string {
 	if id == "" {
 		if isLight(th) {
-			return "#64748B"
+			return "#57606A"
 		}
-		return "#64748B"
+		return "#9AAEC4"
 	}
 	p := memberColorPair(id, nil)
 	if isLight(th) {

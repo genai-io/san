@@ -123,9 +123,14 @@ func ShortenPath(path string) string {
 // ShortenPathForProject strips cwd from path when inside the project, falling
 // back to ShortenPath.
 func ShortenPathForProject(path, cwd string) string {
-	if after, ok := strings.CutPrefix(path, cwd); ok {
-		rel := strings.TrimPrefix(after, "/")
-		if rel != "" {
+	if cwd != "" {
+		cleanCwd := filepath.Clean(cwd)
+		cleanPath := filepath.Clean(path)
+		prefix := cleanCwd
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
+		}
+		if rel, ok := strings.CutPrefix(cleanPath, prefix); ok && rel != "" {
 			return rel
 		}
 	}
