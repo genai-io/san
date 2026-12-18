@@ -3,6 +3,17 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.26.1] - 2026-12-18
+
+### Added
+- Support clipboard image paste across Windows, WSL, and Linux ([@yanmxa](https://github.com/yanmxa) in [#950](https://github.com/genai-io/san/pull/950))
+
+### Fixed
+- Pass PowerShell clipboard script via `-EncodedCommand` and harden Windows/WSL image reads ([@yanmxa](https://github.com/yanmxa) in [#951](https://github.com/genai-io/san/pull/951))
+- Improve exit resume hint and eliminate stale unfinished session/tool warnings ([@yanmxa](https://github.com/yanmxa) in [#948](https://github.com/genai-io/san/pull/948))
+- Scale agent and task tool call previews to terminal width ([@yanmxa](https://github.com/yanmxa) in [#949](https://github.com/genai-io/san/pull/949))
+- Make fallback welcome emblem bars uniform 8-column width ([@yanmxa](https://github.com/yanmxa) in [#947](https://github.com/genai-io/san/pull/947))
+
 ## [v1.26.0] - 2026-12-17
 
 ### Breaking Changes
