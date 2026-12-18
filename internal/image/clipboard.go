@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/genai-io/san/internal/core"
 )
@@ -20,6 +22,7 @@ const (
 	clipboardTimeout  = 5 * time.Second
 	powershellTimeout = 10 * time.Second
 	maxTextPasteSize  = 1 * 1024 * 1024
+	maxStderrCapture  = 4 * 1024
 	defaultWSLPowerSh = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 )
 
@@ -36,13 +39,72 @@ var x11TextTargets = []string{
 }
 
 const windowsClipboardImageScript = `
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-$img = [System.Windows.Forms.Clipboard]::GetImage()
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+function Invoke-ClipboardOp([scriptblock]$Op) {
+  for ($i = 0; $i -lt 3; $i++) {
+    try {
+      return & $Op
+    } catch [System.Runtime.InteropServices.ExternalException] {
+      if ($i -eq 2) { throw }
+      Start-Sleep -Milliseconds 60
+    }
+  }
+}
+
+$rawPng = $null
+try {
+  $rawPng = Invoke-ClipboardOp {
+    if ([System.Windows.Forms.Clipboard]::ContainsData('PNG')) {
+      return [System.Windows.Forms.Clipboard]::GetData('PNG')
+    }
+    return $null
+  }
+} catch {}
+if ($rawPng -is [System.IO.MemoryStream]) {
+  try {
+    if ($rawPng.Length -gt 33554432) {
+      Write-Output 'too large'
+      return
+    }
+    if ($rawPng.Length -gt 0) {
+      Write-Output 'image/png'
+      Write-Output ([Convert]::ToBase64String($rawPng.ToArray()))
+      return
+    }
+  } finally {
+    $rawPng.Dispose()
+  }
+} elseif ($rawPng -is [byte[]]) {
+  if ($rawPng.Length -gt 33554432) {
+    Write-Output 'too large'
+    return
+  }
+  if ($rawPng.Length -gt 0) {
+    Write-Output 'image/png'
+    Write-Output ([Convert]::ToBase64String($rawPng))
+    return
+  }
+}
+
+$img = Invoke-ClipboardOp { [System.Windows.Forms.Clipboard]::GetImage() }
 if ($null -ne $img) {
   $ms = New-Object System.IO.MemoryStream
   try {
-    $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    try {
+      $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    } catch {
+      $ms.SetLength(0)
+      $clone = New-Object System.Drawing.Bitmap $img
+      try {
+        $clone.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      } finally {
+        $clone.Dispose()
+      }
+    }
     if ($ms.Length -le 33554432) {
       Write-Output 'image/png'
       Write-Output ([Convert]::ToBase64String($ms.ToArray()))
@@ -55,7 +117,11 @@ if ($null -ne $img) {
   }
   return
 }
-$files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+
+$files = $null
+try {
+  $files = Invoke-ClipboardOp { [System.Windows.Forms.Clipboard]::GetFileDropList() }
+} catch {}
 if ($null -ne $files -and $files.Count -gt 0) {
   $p = $files[0]
   if ([System.IO.File]::Exists($p)) {
@@ -101,7 +167,7 @@ if ($null -ne $files -and $files.Count -gt 0) {
 `
 
 const windowsClipboardTextTail = `
-$txt = [System.Windows.Forms.Clipboard]::GetText()
+$txt = Invoke-ClipboardOp { [System.Windows.Forms.Clipboard]::GetText() }
 if (-not [string]::IsNullOrEmpty($txt)) {
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($txt)
   if ($bytes.Length -le 1048576) {
@@ -194,7 +260,7 @@ func pickX11TextTarget(available string) string {
 }
 
 func parsePowerShellClipboardOutput(raw string) ([]byte, string, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := strings.TrimSpace(strings.TrimPrefix(raw, "\xef\xbb\xbf"))
 	if trimmed == "" || trimmed == "no image" {
 		return nil, "", nil
 	}
@@ -242,17 +308,54 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-func runBoundedCommand(timeout time.Duration, limit int, name string, args ...string) ([]byte, bool, error) {
+func encodePowerShellCommand(script string) string {
+	units := utf16.Encode([]rune(script))
+	buf := make([]byte, len(units)*2)
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(buf[i*2:], u)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+func summarizeCommandStderr(raw string) string {
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#< CLIXML") || strings.HasPrefix(line, "<Objs ") {
+			continue
+		}
+		if runes := []rune(line); len(runes) > 180 {
+			return string(runes[:179]) + "…"
+		}
+		return line
+	}
+	return ""
+}
+
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if rem := b.limit - b.buf.Len(); rem > 0 {
+		_, _ = b.buf.Write(p[:min(len(p), rem)])
+	}
+	return len(p), nil
+}
+
+func runBoundedCommand(timeout time.Duration, limit int, name string, args ...string) ([]byte, string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	out := &boundedBuffer{limit: limit}
+	errBuf := &cappedBuffer{limit: maxStderrCapture}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout = out
+	cmd.Stderr = errBuf
 	err := cmd.Run()
 	if out.exceeded || errors.Is(err, errImageLimit) {
-		return nil, true, nil
+		return nil, "", true, nil
 	}
-	return out.buf.Bytes(), false, err
+	return out.buf.Bytes(), summarizeCommandStderr(errBuf.buf.String()), false, err
 }
 
 func readClipboardMacOS() (*core.Attachment, error) {
@@ -303,7 +406,7 @@ func readClipboardMacOS() (*core.Attachment, error) {
 }
 
 func readClipboardTextMacOS() (string, error) {
-	out, truncated, err := runBoundedCommand(clipboardTimeout, maxTextPasteSize, "pbpaste")
+	out, _, truncated, err := runBoundedCommand(clipboardTimeout, maxTextPasteSize, "pbpaste")
 	if truncated {
 		return "", fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 	}
@@ -333,10 +436,14 @@ func findWindowsPowerShell() string {
 }
 
 type clipboardExecError struct {
-	err error
+	err    error
+	stderr string
 }
 
 func (e clipboardExecError) Error() string {
+	if e.stderr != "" {
+		return fmt.Sprintf("failed to read clipboard: %s (%v)", e.stderr, e.err)
+	}
 	return fmt.Sprintf("failed to read clipboard: %v", e.err)
 }
 
@@ -344,15 +451,15 @@ func (e clipboardExecError) Unwrap() error { return e.err }
 
 func readClipboardPowerShell(bin string) (*core.Attachment, string, error) {
 	b64Limit := base64.StdEncoding.EncodedLen(maxInputSize) + 1024
-	out, truncated, err := runBoundedCommand(
+	out, stderr, truncated, err := runBoundedCommand(
 		powershellTimeout, b64Limit,
-		bin, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", windowsClipboardScript,
+		bin, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encodePowerShellCommand(windowsClipboardScript),
 	)
 	if truncated {
 		return nil, "", fmt.Errorf("clipboard image input too large (max %d bytes)", maxInputSize)
 	}
 	if err != nil {
-		return nil, "", clipboardExecError{err: err}
+		return nil, "", clipboardExecError{err: err, stderr: stderr}
 	}
 	data, mediaType, err := parsePowerShellClipboardOutput(string(out))
 	if err != nil || len(data) == 0 {
@@ -368,12 +475,12 @@ func readClipboardPowerShell(bin string) (*core.Attachment, string, error) {
 func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
 		if wlPaste, err := exec.LookPath("wl-paste"); err == nil {
-			typesOut, _, listErr := runBoundedCommand(clipboardTimeout, 64*1024, wlPaste, "--list-types")
+			typesOut, _, _, listErr := runBoundedCommand(clipboardTimeout, 64*1024, wlPaste, "--list-types")
 			if listErr != nil {
 				return nil, "", true, nil
 			}
 			if mime := pickClipboardImageMIME(string(typesOut)); mime != "" {
-				data, truncated, readErr := runBoundedCommand(clipboardTimeout, maxInputSize, wlPaste, "--no-newline", "--type", mime)
+				data, _, truncated, readErr := runBoundedCommand(clipboardTimeout, maxInputSize, wlPaste, "--no-newline", "--type", mime)
 				if truncated {
 					return nil, "", true, fmt.Errorf("clipboard image input too large (max %d bytes)", maxInputSize)
 				}
@@ -383,7 +490,7 @@ func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 				att, err := newClipboardImageWithType(data, mime)
 				return att, "", true, err
 			}
-			textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, wlPaste, "--no-newline")
+			textOut, _, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, wlPaste, "--no-newline")
 			if truncated {
 				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 			}
@@ -394,13 +501,13 @@ func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 		}
 	}
 	if xclip, err := exec.LookPath("xclip"); err == nil {
-		targetsOut, _, listErr := runBoundedCommand(clipboardTimeout, 64*1024, xclip, "-selection", "clipboard", "-t", "TARGETS", "-o")
+		targetsOut, _, _, listErr := runBoundedCommand(clipboardTimeout, 64*1024, xclip, "-selection", "clipboard", "-t", "TARGETS", "-o")
 		mime := "image/png"
 		if listErr == nil {
 			mime = pickClipboardImageMIME(string(targetsOut))
 		}
 		if mime != "" {
-			data, truncated, readErr := runBoundedCommand(clipboardTimeout, maxInputSize, xclip, "-selection", "clipboard", "-t", mime, "-o")
+			data, _, truncated, readErr := runBoundedCommand(clipboardTimeout, maxInputSize, xclip, "-selection", "clipboard", "-t", mime, "-o")
 			if truncated {
 				return nil, "", true, fmt.Errorf("clipboard image input too large (max %d bytes)", maxInputSize)
 			}
@@ -417,13 +524,13 @@ func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 		var truncated bool
 		var readErr error
 		if target != "" {
-			textOut, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-t", target, "-o")
+			textOut, _, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-t", target, "-o")
 			if truncated {
 				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 			}
 		}
 		if target == "" || readErr != nil {
-			textOut, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-o")
+			textOut, _, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-o")
 			if truncated {
 				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 			}
@@ -434,7 +541,7 @@ func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 		return nil, "", true, nil
 	}
 	if xsel, err := exec.LookPath("xsel"); err == nil {
-		textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, xsel, "--clipboard", "--output")
+		textOut, _, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, xsel, "--clipboard", "--output")
 		if truncated {
 			return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 		}
