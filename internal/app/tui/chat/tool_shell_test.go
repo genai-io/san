@@ -309,3 +309,61 @@ func TestShellCardBackgroundEchoesDotAndKeepsBadgeCalm(t *testing.T) {
 		}
 	}
 }
+
+func TestShellSyntaxFlagsStayCalmAcrossThemes(t *testing.T) {
+	for _, th := range []*theme.Theme{DarkTheme(), LightTheme()} {
+		th.Profile = theme.ProfileTrueColor
+		tc := NewToolCall("syn-1", tool.ToolBash, `{"command":"for f in a b; do ls -la; done"}`, 4, 4)
+		tc.SetResult("ok\n", false, toolresult.BashDetails{LineCount: 1})
+
+		rows := tc.Render(tui.RenderContext{Theme: th}, 80)
+		if len(rows) == 0 {
+			t.Fatalf("%s: expected rendered shell rows", th.Name)
+		}
+		row := rows[0]
+		wantFlag := th.Style().Fg(th.Muted).Bg(th.SurfaceBg).Render("-la")
+		wantKw := th.Style().Fg(th.Focus).Bg(th.SurfaceBg).Render("for")
+		if !strings.Contains(row, wantFlag) {
+			t.Fatalf("%s: shell flag should use Muted foreground, got %q", th.Name, row)
+		}
+		if !strings.Contains(row, wantKw) {
+			t.Fatalf("%s: shell keyword should use Focus foreground, got %q", th.Name, row)
+		}
+	}
+}
+
+func TestReplayedToolCallsSettleWithoutResultOrElapsed(t *testing.T) {
+	th := DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	ctx := tui.RenderContext{Theme: th}
+	settledDot := th.Fg(th.Dim, "● ")
+	liveDot0 := LiveDot(th, 0)
+
+	sh := NewToolCall("sh-replayed", tool.ToolBash, `{"command":"echo hi"}`, 4, 4)
+	sh.startedAt = time.Now().Add(-2 * time.Second)
+	sh.SetReplayed()
+	shRows := sh.Render(ctx, 80)
+	if !strings.HasPrefix(shRows[0], settledDot) {
+		t.Fatalf("replayed unmatched shell should use settled Dim dot, got %q", shRows[0])
+	}
+	if strings.Contains(shRows[0], liveDot0) {
+		t.Fatalf("replayed unmatched shell must not freeze on LiveDot frame 0, got %q", shRows[0])
+	}
+	if strings.Contains(ansi.Strip(shRows[0]), "·") {
+		t.Fatalf("replayed unmatched shell must not render synthetic elapsed badge, got %q", ansi.Strip(shRows[0]))
+	}
+
+	rd := NewToolCall("rd-replayed", tool.ToolRead, `{"file_path":"README.md"}`, 4, 4)
+	rd.startedAt = time.Now().Add(-5 * time.Second)
+	rd.SetReplayed()
+	rdRows := rd.Render(ctx, 80)
+	if strings.Contains(rdRows[0], liveDot0) {
+		t.Fatalf("replayed unmatched Read must not freeze on LiveDot frame 0, got %q", rdRows[0])
+	}
+	if !strings.HasPrefix(rdRows[0], th.Fg(th.Dim, "●")+" ") {
+		t.Fatalf("replayed unmatched Read should use settled Dim dot, got %q", rdRows[0])
+	}
+	if strings.Contains(ansi.Strip(rdRows[0]), "·") {
+		t.Fatalf("replayed unmatched Read must not render synthetic elapsed badge, got %q", ansi.Strip(rdRows[0]))
+	}
+}

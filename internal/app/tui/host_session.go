@@ -311,6 +311,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 					h.bindAgentResultIdentity(call.ID, det)
 				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
+				tc.SetReplayed()
 				tc.SetExpanded(h.expanded)
 				tc.SetAutoMemoryStore(memStore)
 				tc.SetMemberColors(h.grp.colors)

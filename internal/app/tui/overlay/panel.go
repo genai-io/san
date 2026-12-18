@@ -53,7 +53,7 @@ func activeTabTextColor(th *theme.Theme) theme.Color {
 	if th != nil && th.Appearance == theme.AppearanceLight {
 		return theme.Hex("#FFFFFF")
 	}
-	return theme.Hex("#0B1220")
+	return theme.Hex("#111418")
 }
 
 // CardTabRowY returns the overlay-local Y coordinate of the tab strip row when

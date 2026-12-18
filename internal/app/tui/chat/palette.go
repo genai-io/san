@@ -17,22 +17,22 @@ func DarkTheme() *theme.Theme {
 		Appearance:     theme.AppearanceDark,
 		Profile:        theme.DetectProfile(),
 		Version:        1,
-		Text:           theme.Hex("#D8E2F0"),
-		TextBright:     theme.Hex("#EDF3FA"),
-		Muted:          theme.Hex("#9AAEC4"),
-		Dim:            theme.Hex("#64748B"),
-		Accent:         theme.Hex("#8BB8FF"),
+		Text:           theme.Hex("#E1E5EC"),
+		TextBright:     theme.Hex("#F2F4F8"),
+		Muted:          theme.Hex("#9BA3B0"),
+		Dim:            theme.Hex("#828B9A"),
+		Accent:         theme.Hex("#89B4FA"),
 		Focus:          theme.Hex("#80A8F1"),
 		Success:        theme.Hex("#86D9A3"),
 		Warning:        theme.Hex("#E8BD70"),
 		Error:          theme.Hex("#F59B9B"),
-		Border:         theme.Hex("#30445E"),
+		Border:         theme.Hex("#323844"),
 		BorderFocus:    theme.Hex("#80A8F1"),
-		SurfaceBg:      theme.Hex("#142035"),
-		SelectionBg:    theme.Hex("#30445E"),
-		SelectionFg:    theme.Hex("#EDF3FA"),
-		ScrollbarTrack: theme.Hex("#30445E"),
-		ScrollbarThumb: theme.Hex("#9AAEC4"),
+		SurfaceBg:      theme.Hex("#1C2027"),
+		SelectionBg:    theme.Hex("#293548"),
+		SelectionFg:    theme.Hex("#F2F4F8"),
+		ScrollbarTrack: theme.Hex("#2D323D"),
+		ScrollbarThumb: theme.Hex("#7D8594"),
 	}
 }
 
@@ -88,7 +88,7 @@ func errorSurfaceBg(th *theme.Theme) theme.Color {
 
 // textDisabledColor returns San's disabled/free-space muted gray.
 func textDisabledColor(th *theme.Theme) theme.Color {
-	return adaptiveHex(th, "#64748B", "#8A96A5")
+	return adaptiveHex(th, "#6B7280", "#8A96A5")
 }
 
 // logoColors returns the three-tier emblem hues (coral -> wisteria -> Focus blue).
@@ -225,7 +225,7 @@ func BackgroundIdentityHex(th *theme.Theme, id string) string {
 		if isLight(th) {
 			return "#57606A"
 		}
-		return "#9AAEC4"
+		return "#9BA3B0"
 	}
 	p := memberColorPair(id, nil)
 	if isLight(th) {

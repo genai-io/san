@@ -211,6 +211,15 @@ func (t *ToolCall) TickClock() bool {
 	return true
 }
 
+func (t *ToolCall) SetReplayed() {
+	t.startedAt = time.Time{}
+	t.elapsed = 0
+	if t.status == ToolRunning {
+		t.status = ToolDone
+	}
+	t.Changed()
+}
+
 func (t *ToolCall) SetResult(content string, isError bool, details any) {
 	t.progress = nil
 	if !t.startedAt.IsZero() && t.elapsed == 0 {
@@ -261,7 +270,7 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 }
 
 func (t *ToolCall) callIcon(th *theme.Theme) string {
-	if t.resultData != nil || t.status == ToolAwaitingApproval || t.dockedModal {
+	if t.status != ToolRunning || t.resultData != nil || t.dockedModal {
 		return "●"
 	}
 	return LiveDot(th, t.frame)
@@ -274,7 +283,7 @@ func (t *ToolCall) runningDetail(th *theme.Theme) string {
 	if t.status == ToolAwaitingApproval {
 		return th.Fg(th.Dim, " · waiting for approval")
 	}
-	if t.dockedModal || t.startedAt.IsZero() {
+	if t.status != ToolRunning || t.dockedModal || t.startedAt.IsZero() {
 		return ""
 	}
 	elapsed := formatElapsedTime(t.startedAt)
@@ -303,7 +312,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 		var lines []string
 		if op, ok := parseMemoryOp(t.autoMemoryStore, t.call.Name, t.call.Input); ok && !t.expanded && (t.resultData == nil || !t.resultData.IsError) {
 			if op.verb == "Read" && !op.index {
-				done := t.resultData != nil
+				done := t.resultData != nil || t.status == ToolDone || t.status == ToolError
 				animate := !done && !t.dockedModal && t.status == ToolRunning
 				lines = renderMemoryReadLines(th, op, done, animate, t.frame, effCols)
 			}

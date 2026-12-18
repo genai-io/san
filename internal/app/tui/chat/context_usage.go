@@ -42,7 +42,7 @@ func (u ContextUsage) categories(th *theme.Theme) (prompt, conversation []contex
 		{label: "MCP tools", tokens: u.MCPTools, color: th.Muted},
 	}
 	conversation = []contextCategory{
-		{label: "Skills", tokens: u.Skills, color: adaptiveHex(th, "#B8C7DC", "#334155")},
+		{label: "Skills", tokens: u.Skills, color: adaptiveHex(th, "#B8C0CC", "#334155")},
 		{label: "Memory files", tokens: u.MemoryFiles, color: th.Text},
 		{label: "Messages", tokens: u.Messages, color: th.Focus},
 	}

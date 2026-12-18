@@ -62,8 +62,8 @@ func liveDotMark(th *theme.Theme, mark string, frame int) string {
 	if th == nil {
 		th = DarkTheme()
 	}
-	faint := adaptiveHex(th, "#232327", "#F4F4F5")
-	mid := adaptiveHex(th, "#8F8F90", "#7F7F80")
+	faint := adaptiveHex(th, "#4B5260", "#F4F4F5")
+	mid := adaptiveHex(th, "#8E96A4", "#7F7F80")
 	seq := [6]theme.Color{faint, faint, mid, th.TextBright, th.TextBright, mid}
 	return th.Fg(breathColor(frame, seq), mark)
 }
@@ -74,8 +74,8 @@ func LiveTaskDot(th *theme.Theme, frame int) string {
 	if th == nil {
 		th = DarkTheme()
 	}
-	faint := adaptiveHex(th, "#232327", "#788391")
-	mid := adaptiveHex(th, "#8F8F90", "#64748B")
+	faint := adaptiveHex(th, "#4B5260", "#788391")
+	mid := adaptiveHex(th, "#8E96A4", "#64748B")
 	peak := th.TextBright
 	if isLight(th) {
 		peak = theme.Hex("#334155")
@@ -88,8 +88,8 @@ func starBreathColor(th *theme.Theme, frame int) theme.Color {
 	if th == nil {
 		th = DarkTheme()
 	}
-	faint := adaptiveHex(th, "#3F3F46", "#E4E4E7")
-	mid := adaptiveHex(th, "#6E7480", "#A1A1AA")
+	faint := adaptiveHex(th, "#4B5260", "#E4E4E7")
+	mid := adaptiveHex(th, "#737B8A", "#A1A1AA")
 	seq := [6]theme.Color{faint, mid, th.Muted, th.Text, th.Muted, mid}
 	return breathColor(frame, seq)
 }
