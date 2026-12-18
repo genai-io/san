@@ -6,7 +6,7 @@
     </picture>
   </p>
   <p><strong>Minimal overhead. Maximum agent.</strong></p>
-  <p>Open-source, model-agnostic AI coding agent in one native Go binary.</p>
+  <p>A native Go terminal agent — lean context, instant start, open all the way down.</p>
   <p>
     <a href="https://github.com/genai-io/san/releases"><img src="https://img.shields.io/github/v/release/genai-io/san?style=flat-square" alt="Release"></a>
     <a href="https://genai-io.github.io/san/"><img src="https://img.shields.io/badge/Website-305C9F?style=flat-square" alt="Website"></a>
