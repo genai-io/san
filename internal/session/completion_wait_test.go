@@ -101,10 +101,7 @@ func TestSessionDiscardCompletions(t *testing.T) {
 	if _, err := late.Admission()(t.Context(), "test", ai.Model{ID: "model"}, &ai.Request{}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("late admission after DiscardCompletions = %v, want ErrClosed", err)
 	}
-	s.compMu.Lock()
-	remaining := len(s.completions)
-	s.compMu.Unlock()
-	if remaining != 0 {
+	if remaining := s.completions.count(); remaining != 0 {
 		t.Fatalf("tracked completions remaining = %d, want 0", remaining)
 	}
 	p := s.Snapshot()
@@ -129,10 +126,7 @@ func TestCompletionUntrackedOnFinishError(t *testing.T) {
 	if err := c.Finish(context.Background(), Event{}); err == nil {
 		t.Fatal("expected Finish with nil payload to fail")
 	}
-	s.compMu.Lock()
-	remaining := len(s.completions)
-	s.compMu.Unlock()
-	if remaining != 0 {
+	if remaining := s.completions.count(); remaining != 0 {
 		t.Fatalf("failed completion still tracked: %d", remaining)
 	}
 	if err := s.Close(); err != nil {

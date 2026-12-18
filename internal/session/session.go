@@ -22,9 +22,7 @@ type Session struct {
 	store       *Store
 	writer      *eventSession
 	draft       bool // guarded by mu
-	compMu      sync.Mutex
-	discarding  bool
-	completions map[*Completion]struct{}
+	completions completionTracker
 }
 
 func (s *Session) ID() string   { return s.writer.ID() }
@@ -282,45 +280,13 @@ func (s *Session) validateIncoming(ctx context.Context, events []Event) error {
 	return nil
 }
 
-func (s *Session) trackCompletion(c *Completion) error {
-	if s == nil || c == nil {
-		return nil
-	}
-	s.compMu.Lock()
-	defer s.compMu.Unlock()
-	if s.discarding {
-		return ErrClosed
-	}
-	if s.completions == nil {
-		s.completions = map[*Completion]struct{}{}
-	}
-	s.completions[c] = struct{}{}
-	return nil
-}
-
-func (s *Session) untrackCompletion(c *Completion) {
-	if s == nil || c == nil {
-		return
-	}
-	s.compMu.Lock()
-	delete(s.completions, c)
-	s.compMu.Unlock()
-}
-
-// DiscardCompletions prevents new completion admissions and waits for any
-// admitted utility completions on this session to commit inference.finish
-// before Close.
+// DiscardCompletions closes new completion admissions and waits for any
+// in-flight utility completions to commit inference.finish before Close.
 func (s *Session) DiscardCompletions(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.compMu.Lock()
-	s.discarding = true
-	active := make([]*Completion, 0, len(s.completions))
-	for c := range s.completions {
-		active = append(active, c)
-	}
-	s.compMu.Unlock()
+	active := s.completions.closeAndSnapshot()
 	if len(active) == 0 {
 		return nil
 	}
@@ -339,9 +305,7 @@ func (s *Session) DiscardCompletions(ctx context.Context) error {
 
 // Close drains in-flight appends, then releases the writer exactly once.
 func (s *Session) Close() error {
-	s.compMu.Lock()
-	s.discarding = true
-	s.compMu.Unlock()
+	s.completions.close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writer.Close()
