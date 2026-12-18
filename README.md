@@ -21,7 +21,7 @@
   <p>
     <a href="https://genai-io.github.io/san/intro.html?variant=readme"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/san-intro-dark.gif">
-      <img src="assets/san-intro.gif" alt="San — animated intro" width="100%">
+      <img src="assets/san-intro.gif" alt="San — animated intro" width="720">
     </picture></a>
   </p>
   <sub><a href="https://genai-io.github.io/san/intro.html?variant=readme">Open the full-quality intro ↗</a></sub>
