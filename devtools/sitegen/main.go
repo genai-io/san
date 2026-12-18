@@ -1293,8 +1293,9 @@ const docTemplate = `<!DOCTYPE html>
     <button class="nav-toggle" aria-label="{{if .IsZh}}切换菜单{{else}}Toggle menu{{end}}" aria-controls="nav-links" aria-expanded="false">{{if .IsZh}}菜单{{else}}Menu{{end}}</button>
     <div class="nav-links" id="nav-links">
       <a href="{{.HomeHref}}#why">{{if .IsZh}}为什么选 San{{else}}Why San{{end}}</a>
+      <a href="{{.ModelsHref}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a>
       <a href="{{.VSHref}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a>
-      <a href="{{.HomeHref}}#community">{{if .IsZh}}社区{{else}}Community{{end}}</a>
+      <a href="{{.BlogHref}}">{{if .IsZh}}博客{{else}}Blog{{end}}</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="{{.GSHref}}">{{if .IsZh}}快速开始{{else}}Get started{{end}}</a>
       <a href="{{.DocsHref}}" aria-current="page">{{if .IsZh}}文档{{else}}Docs{{end}}</a>
@@ -1416,6 +1417,7 @@ const blogTemplate = `<!DOCTYPE html>
       <a href="{{if .IsZh}}index.zh.html{{else}}index.html{{end}}#why">{{if .IsZh}}为什么选 San{{else}}Why San{{end}}</a>
       <a href="{{if .IsZh}}models.zh.html{{else}}models.html{{end}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a>
       <a href="{{if .IsZh}}vs-claude-code.zh.html{{else}}vs-claude-code.html{{end}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a>
+      <a href="{{if .IsZh}}blog.zh.html{{else}}blog.html{{end}}" aria-current="page">{{if .IsZh}}博客{{else}}Blog{{end}}</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="{{if .IsZh}}getting-started.zh.html{{else}}getting-started.html{{end}}">{{if .IsZh}}快速开始{{else}}Get started{{end}}</a>
       <a href="{{if .IsZh}}docs.zh.html{{else}}docs.html{{end}}">{{if .IsZh}}文档{{else}}Docs{{end}}</a>

@@ -68,8 +68,9 @@
     <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
     <div class="nav-links" id="nav-links">
       <a href="index.zh.html#why">为什么选 San</a>
+      <a href="models.zh.html">支持模型</a>
       <a href="vs-claude-code.zh.html" aria-current="page">对比 Claude Code</a>
-      <a href="index.zh.html#community">社区</a>
+      <a href="blog.zh.html">博客</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="getting-started.zh.html">快速开始</a>
       <a href="docs.zh.html">文档</a>
@@ -98,22 +99,22 @@
       <h2 class="section-title">架构与实测指标一览</h2>
     </div>
     <div class="bench-wrap" tabindex="0" role="region" aria-label="San 与 Claude Code 详细对比">
-      <table>
+      <table class="compare-table">
         <thead>
-          <tr><th scope="col">维度</th><th scope="col">San</th><th scope="col">Claude Code</th></tr>
+          <tr><th scope="col">维度</th><th scope="col" class="san-col">San</th><th scope="col">Claude Code</th></tr>
         </thead>
         <tbody>
-          <tr><td>开源协议</td><td class="adv">Apache 2.0（完全开源）</td><td>闭源 CLI</td></tr>
-          <tr><td>运行时依赖</td><td class="adv">单个原生 Go 静态二进制（零运行时依赖）</td><td>Node.js / TypeScript</td></tr>
-          <tr><td>模型与提供商</td><td class="adv">不绑定模型（Anthropic、OpenAI、Google/Vertex AI、Copilot、DeepSeek、Ollama、自定义兼容接口）</td><td>Anthropic Claude 系列（API / Bedrock / Vertex）</td></tr>
-          <tr><td>下载与磁盘占用</td><td class="adv">12 MB 下载 / 38 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
-          <tr><td>启动速度（<code>version</code>）</td><td class="adv">~0.01 秒 / ~32 MB 内存</td><td>~0.20 秒 / ~189 MB 内存</td></tr>
-          <tr><td>简单任务（<code>-p</code>）</td><td class="adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
-          <tr><td>工具调用任务（<code>-p</code>）</td><td class="adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
-          <tr><td>首轮框架上下文</td><td class="adv">~2.3k token（系统提示词 + 工具 schema）</td><td>~20.9k token</td></tr>
-          <tr><td>多 Agent 协作</td><td>子 Agent、跨会话 <code>/group</code> 通信、Flow 协作蓝图</td><td>Subagents 与 Agent Teams</td></tr>
-          <tr><td>观测与调试</td><td>内置 <code>san inspector</code> 浏览器界面（实时回放请求与事件）</td><td>会话日志 / 调试输出</td></tr>
-          <tr><td>生态兼容</td><td>支持 <code>AGENTS.md</code>、Skills、MCP，并兼容 Claude 权限规则语法</td><td>原生 <code>CLAUDE.md</code>、Skills、MCP、Hooks</td></tr>
+          <tr><td>开源协议</td><td class="san-col adv">Apache 2.0（完全开源）</td><td>闭源 CLI</td></tr>
+          <tr><td>运行时依赖</td><td class="san-col adv">单个原生 Go 静态二进制（零运行时依赖）</td><td>Node.js / TypeScript</td></tr>
+          <tr><td>模型与提供商</td><td class="san-col"><strong>不绑定模型</strong> —— Anthropic、OpenAI、Google/Vertex AI、Copilot、DeepSeek、Ollama、自定义兼容接口</td><td>Anthropic Claude 系列（API / Bedrock / Vertex）</td></tr>
+          <tr><td>下载与磁盘占用</td><td class="san-col adv">12 MB 下载 / 38 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
+          <tr><td>启动速度（<code>version</code>）</td><td class="san-col adv">~0.01 秒 / ~32 MB 内存</td><td>~0.20 秒 / ~189 MB 内存</td></tr>
+          <tr><td>简单任务（<code>-p</code>）</td><td class="san-col adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
+          <tr><td>工具调用任务（<code>-p</code>）</td><td class="san-col adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
+          <tr><td>首轮框架上下文</td><td class="san-col adv">~2.3k token（系统提示词 + 工具 schema）</td><td>~20.9k token</td></tr>
+          <tr><td>多 Agent 协作</td><td class="san-col">子 Agent、跨会话 <code>/group</code> 通信、Flow 协作蓝图</td><td>Subagents 与 Agent Teams</td></tr>
+          <tr><td>观测与调试</td><td class="san-col">内置 <code>san inspector</code> 浏览器界面（实时回放请求与事件）</td><td>会话日志 / 调试输出</td></tr>
+          <tr><td>生态兼容</td><td class="san-col">支持 <code>AGENTS.md</code>、Skills、MCP，并兼容 Claude 权限规则语法</td><td>原生 <code>CLAUDE.md</code>、Skills、MCP、Hooks</td></tr>
         </tbody>
       </table>
     </div>
