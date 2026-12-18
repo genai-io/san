@@ -310,7 +310,7 @@ func TestCodeBlockStreamingUnclosedAndNarrowWidth(t *testing.T) {
 func TestAssistantMessageMarkdownLinkInlineAndTableFormatting(t *testing.T) {
 	const prURL = "https://example.com/pull/149"
 	body := strings.Join([]string{
-		"PR 已提交：[**#149 — ETIVAI-22826: Upgrade httpx to 0.29.0**](" + prURL + ")",
+		"PR 已提交：[**#149 — DEMO-101: Upgrade httpx to 0.29.0**](" + prURL + ")",
 		"",
 		"- [x] 完成 `snake_case_var` 与 __重点__ 及 \\*字面星号\\*",
 		"",
@@ -332,7 +332,7 @@ func TestAssistantMessageMarkdownLinkInlineAndTableFormatting(t *testing.T) {
 	if strings.Contains(plain, "**") {
 		t.Fatalf("raw bold markers leaked inside link:\n%s", plain)
 	}
-	wantLink := ansi.Hyperlink(th.Style().Fg(th.Accent).Bold().Underline().Render("#149 — ETIVAI-22826: Upgrade httpx to 0.29.0"), prURL)
+	wantLink := ansi.Hyperlink(th.Style().Fg(th.Accent).Bold().Underline().Render("#149 — DEMO-101: Upgrade httpx to 0.29.0"), prURL)
 	if !strings.Contains(raw, wantLink) {
 		t.Fatalf("expected bold underlined OSC 8 hyperlink in output:\n%q", raw)
 	}
