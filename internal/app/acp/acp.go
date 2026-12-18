@@ -348,7 +348,11 @@ func (h *acpHost) prompt(ctx context.Context, turn *acp.Turn, req protocol.Promp
 
 // close runs after the endpoint has joined all session callbacks.
 func (s *acpSession) close() error {
-	return errors.Join(s.closeRuntime(), s.nativeSession.Session.Close(), s.nativeSession.Store.Close())
+	runtimeErr := s.closeRuntime()
+	drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = s.nativeSession.Session.DiscardCompletions(drainCtx)
+	return errors.Join(runtimeErr, s.nativeSession.Session.Close(), s.nativeSession.Store.Close())
 }
 
 func (s *acpSession) closeRuntime() error {

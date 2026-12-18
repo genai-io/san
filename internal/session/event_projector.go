@@ -308,7 +308,7 @@ func (p *Projection) Unfinished() Unfinished {
 
 func isBackgroundUtilityPurpose(purpose string) bool {
 	switch purpose {
-	case PurposeSuggest, PurposeRecap, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+	case PurposeBtw, PurposeSuggest, PurposeRecap, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
 		return true
 	default:
 		return false

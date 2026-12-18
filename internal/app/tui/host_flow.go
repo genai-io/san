@@ -735,8 +735,9 @@ func (h *Host) generateFlowDraft(goal string) {
 	prompt := flow.AuthoringPrompt(catalog, goal)
 	h.addNotice(chat.NoticeInfo, "Drafting flow blueprint for: "+goal)
 
+	parentCtx := h.sessionBackgroundContext()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 		defer cancel()
 		var scope *session.Completion
 		if owner != nil {

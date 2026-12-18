@@ -67,18 +67,24 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		// The final attempt waits for the owner so its result can share a batch.
 		if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr); err != nil {
 			c.err = err
+			c.session.untrackCompletion(c)
 			return nil, err
 		}
 		c.current = nil
+	}
+	if err := c.session.trackCompletion(c); err != nil {
+		c.session.untrackCompletion(c)
+		c.closed = true
+		return nil, err
 	}
 	inference, err := c.session.StartInference(ctx, InferenceOptions{Purpose: c.purpose,
 		Provider: provider, Model: model, Request: request, Append: c.append})
 	if err != nil {
 		c.err = err
+		c.session.untrackCompletion(c)
 		return nil, err
 	}
 	c.current, c.response, c.callErr, c.returned = inference, nil, nil, false
-	c.session.trackCompletion(c)
 	done := make(chan struct{})
 	c.attemptDone = done
 	return func(persist context.Context, response *ai.Response, callErr error) error {
@@ -100,9 +106,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		if c.discard {
 			c.err = inference.Finish(context.WithoutCancel(persist), c.response, c.callErr)
 			c.closed = c.err == nil
-			if c.closed {
-				c.session.untrackCompletion(c)
-			}
+			c.session.untrackCompletion(c)
 			return c.err
 		}
 		return nil
@@ -139,6 +143,7 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 	}
 	if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr, results...); err != nil {
 		c.err = err
+		c.session.untrackCompletion(c)
 		return err
 	}
 	c.closed = true
@@ -228,9 +233,7 @@ func (c *Completion) FinishHook(ctx context.Context, audit hook.HookFiredAudit) 
 		// still completed, but no model call may be invented for it.
 		err := c.session.Append(context.WithoutCancel(ctx), event)
 		c.err, c.closed = err, err == nil
-		if c.closed {
-			c.session.untrackCompletion(c)
-		}
+		c.session.untrackCompletion(c)
 		c.mu.Unlock()
 		return err
 	}

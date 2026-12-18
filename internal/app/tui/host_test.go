@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
@@ -1113,5 +1114,46 @@ func TestResumeIgnoresStaleAndBackgroundUnfinishedNotices(t *testing.T) {
 	}
 	if strings.Contains(screen, "unfinished model call") || strings.Contains(screen, "stale-call") {
 		t.Fatalf("resumed completed turn emitted stale/background unfinished warning:\n%s", screen)
+	}
+}
+
+func TestResetConversationCancelsAndDrainsGroupAndSessionBackgroundCompletions(t *testing.T) {
+	h, _ := newTestHost(t, 120, 30)
+	prev := h.session
+	if prev == nil {
+		t.Fatal("expected active session")
+	}
+
+	groupCtx, groupCancel := context.WithCancel(context.Background())
+	h.grp.controlCancel = groupCancel
+	groupComp := prev.Completion(session.PurposeGroup)
+	groupFinish, err := groupComp.Admission()(groupCtx, "test", ai.Model{ID: "m"}, &ai.Request{})
+	if err != nil {
+		t.Fatalf("admit group completion: %v", err)
+	}
+	go func() {
+		<-groupCtx.Done()
+		_ = groupFinish(context.Background(), nil, groupCtx.Err())
+	}()
+
+	bgCtx := h.sessionBackgroundContext()
+	flowComp := prev.Completion(session.PurposeFlow)
+	flowFinish, err := flowComp.Admission()(bgCtx, "test", ai.Model{ID: "m"}, &ai.Request{})
+	if err != nil {
+		t.Fatalf("admit flow completion: %v", err)
+	}
+	go func() {
+		<-bgCtx.Done()
+		_ = flowFinish(context.Background(), nil, bgCtx.Err())
+	}()
+
+	start := time.Now()
+	h.resetConversation()
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("resetConversation took %v; expected immediate cancel+drain without hitting timeout", elapsed)
+	}
+	snap := prev.Snapshot()
+	if u := snap.Unfinished(); len(u.Inferences) != 0 {
+		t.Fatalf("previous session left unfinished inferences after resetConversation: %+v", u)
 	}
 }

@@ -97,9 +97,43 @@ func TestSessionDiscardCompletions(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("DiscardCompletions: %v", err)
 	}
+	late := s.Completion(PurposeSuggest)
+	if _, err := late.Admission()(t.Context(), "test", ai.Model{ID: "model"}, &ai.Request{}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("late admission after DiscardCompletions = %v, want ErrClosed", err)
+	}
+	s.compMu.Lock()
+	remaining := len(s.completions)
+	s.compMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("tracked completions remaining = %d, want 0", remaining)
+	}
 	p := s.Snapshot()
 	if u := p.Unfinished(); len(u.Inferences) != 0 {
 		t.Fatalf("expected all completions closed, got %+v", u)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompletionUntrackedOnFinishError(t *testing.T) {
+	s := createTyped(t, cleanStore(t), CreateOptions{ID: "untrack-error"})
+	c := s.Completion(PurposeSuggest)
+	finish, err := c.Admission()(t.Context(), "test", ai.Model{ID: "model"}, &ai.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := finish(context.Background(), &ai.Response{StopReason: ai.StopEndTurn}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Finish(context.Background(), Event{}); err == nil {
+		t.Fatal("expected Finish with nil payload to fail")
+	}
+	s.compMu.Lock()
+	remaining := len(s.completions)
+	s.compMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("failed completion still tracked: %d", remaining)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -162,10 +196,13 @@ func TestUnfinishedOnResumeFiltersStaleAndBackgroundHelpers(t *testing.T) {
 	if _, err := s.StartInference(ctx, InferenceOptions{Purpose: PurposeSuggest, Provider: "test", Model: ai.Model{ID: "m"}, Request: &ai.Request{}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.StartInference(ctx, InferenceOptions{Purpose: PurposeBtw, Provider: "test", Model: ai.Model{ID: "m"}, Request: &ai.Request{}}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Full audit Unfinished() still retains the historical items; UnfinishedOnResume() stays quiet.
 	pDone := s.Snapshot()
-	if audit := pDone.Unfinished(); len(audit.Inferences) != 2 || len(audit.Unknown) != 1 || len(audit.NeverRan) != 1 {
+	if audit := pDone.Unfinished(); len(audit.Inferences) != 3 || len(audit.Unknown) != 1 || len(audit.NeverRan) != 1 {
 		t.Fatalf("audit Unfinished = %+v", audit)
 	}
 	if resume := pDone.UnfinishedOnResume(); len(resume.Inferences)+len(resume.NeverRan)+len(resume.Unknown) != 0 {

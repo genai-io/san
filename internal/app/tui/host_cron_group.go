@@ -516,6 +516,7 @@ func (h *Host) releaseGroupOnSwitch() {
 	if g == "" || self.SessionID == h.sessionID() {
 		return
 	}
+	h.cancelGroupControl()
 	group.Release()
 	stop := h.grp.pollStop
 	h.grp = groupState{pollStop: stop}

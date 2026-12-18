@@ -114,6 +114,8 @@ type Host struct {
 	cachedProjectInstructions string
 	workerMu                  sync.Mutex
 	pendingPrompts            []func()
+	sessionBgCtx              context.Context
+	sessionBgCancel           context.CancelFunc
 	compacting                bool
 	compactCancel             context.CancelFunc
 	compactSeq                uint64
@@ -565,10 +567,27 @@ func (h *Host) Run(ctx context.Context) error {
 	return h.engine.Run(ctx)
 }
 
+func (h *Host) sessionBackgroundContext() context.Context {
+	if h.sessionBgCtx == nil {
+		h.sessionBgCtx, h.sessionBgCancel = context.WithCancel(context.Background())
+	}
+	return h.sessionBgCtx
+}
+
+func (h *Host) cancelSessionBackgroundContext() {
+	if h.sessionBgCancel != nil {
+		h.sessionBgCancel()
+		h.sessionBgCancel = nil
+		h.sessionBgCtx = nil
+	}
+}
+
 func (h *Host) cancelSessionBackground() {
+	h.cancelSessionBackgroundContext()
 	h.cancelCompaction()
 	h.cancelBranchSummary()
 	h.cancelAutopilot()
+	h.cancelGroupControl()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
@@ -598,7 +617,6 @@ func (h *Host) Close() error {
 	h.stopCronLoop()
 	h.stopFlowMainPump()
 	h.cancelSessionBackground()
-	h.cancelGroupControl()
 	h.stopFileWatcher()
 	h.retireFlowMain()
 	mail.Unregister(mail.Main)
@@ -892,11 +910,8 @@ func (h *Host) restoreThinkingKeywordOverride() {
 }
 
 // resetSessionScopedState isolates session-scoped permissions, read-before-modify
-// stamps, file cache, and any in-flight compaction or branch summary across
-// /clear, /resume, and /fork.
+// stamps, and file cache across /clear, /resume, and /fork.
 func (h *Host) resetSessionScopedState() {
-	h.cancelCompaction()
-	h.cancelBranchSummary()
 	h.restoreThinkingKeywordOverride()
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
@@ -1383,10 +1398,14 @@ func resolveExitResume(sess *session.Session, currentCWD string) (exitResumeInfo
 	return info, true
 }
 
+func (e exitResumeInfo) escapedDir() string {
+	return strings.ReplaceAll(e.dir, "'", `'\''`)
+}
+
 func (e exitResumeInfo) command() string {
 	cmd := "san -r " + e.id
 	if e.dir != "" {
-		return fmt.Sprintf("cd '%s' && %s", strings.ReplaceAll(e.dir, "'", `'\''`), cmd)
+		return fmt.Sprintf("cd '%s' && %s", e.escapedDir(), cmd)
 	}
 	return cmd
 }
@@ -1412,9 +1431,8 @@ func renderExitHint(sess *session.Session, currentCWD string, th *theme.Theme) s
 	cmdBin := th.Style().Fg(th.Focus).Bold()
 	cmdLine := cmdBin.Render("san") + " " + th.Fg(th.Muted, "-r") + " " + th.Fg(th.TextBright, info.id)
 	if info.dir != "" {
-		escapedDir := strings.ReplaceAll(info.dir, "'", `'\''`)
 		cmdLine = cmdBin.Render("cd") + " " +
-			th.Fg(th.Text, "'"+escapedDir+"'") + " " +
+			th.Fg(th.Text, "'"+info.escapedDir()+"'") + " " +
 			th.Fg(th.Dim, "&&") + " " + cmdLine
 	}
 
