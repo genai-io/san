@@ -230,12 +230,11 @@ func maxToolLabelWidth(width int) int {
 	if width <= 0 {
 		return 80
 	}
-	maxW := min(width, max(width*80/100, 50))
-	return max(1, maxW-toolIconWidth)
+	return max(1, activityRowBudget(width)-toolIconWidth)
 }
 
 func renderToolLine(th *theme.Theme, label string, width int, icon string) string {
-	return toolIconCell(th, icon, th.Text, true) + th.Fg(th.Text, TruncateText(label, maxToolLabelWidth(width)))
+	return toolIconCell(th, icon, th.Text, true) + th.Fg(th.Text, truncateActivityText(label, maxToolLabelWidth(width)))
 }
 
 func renderCompactToolRow(th *theme.Theme, label, detail string, width int, icon string) string {

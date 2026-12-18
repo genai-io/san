@@ -81,9 +81,11 @@ var toolActivityParams = map[string]string{
 	"WebSearch":  "query",
 }
 
+const defaultToolActivityMaxChars = 512
+
 func formatToolActivityLimit(toolName string, params map[string]any, maxChars int) string {
 	if toolName == "Agent" {
-		if label := formatAgentActivity(params); label != "" {
+		if label := formatAgentActivity(params, maxChars); label != "" {
 			return label
 		}
 		return toolName
@@ -111,12 +113,13 @@ func formatToolActivityLimit(toolName string, params map[string]any, maxChars in
 		return fmt.Sprintf("%s()", toolName)
 	}
 
+	value = strings.Join(strings.Fields(value), " ")
 	return fmt.Sprintf("%s(%s)", toolName, truncateToolActivity(value, maxChars))
 }
 
 func truncateToolActivity(value string, maxChars int) string {
 	if maxChars <= 0 {
-		maxChars = 60
+		maxChars = defaultToolActivityMaxChars
 	}
 	if text := []rune(value); len(text) > maxChars {
 		return string(text[:maxChars-1]) + "…"
@@ -124,16 +127,16 @@ func truncateToolActivity(value string, maxChars int) string {
 	return value
 }
 
-func formatAgentActivity(params map[string]any) string {
+func formatAgentActivity(params map[string]any, maxChars int) string {
 	requestedName, _ := params["name"].(string)
 	agentName := requestedName
 	desc, _ := params["description"].(string)
+	desc = strings.Join(strings.Fields(desc), " ")
 	if desc == "" {
 		desc, _ = params["prompt"].(string)
-		if len(desc) > 40 {
-			desc = desc[:37] + "..."
-		}
+		desc = strings.Join(strings.Fields(desc), " ")
 	}
+	desc = truncateToolActivity(desc, maxChars)
 
 	agentName = displayAgentName(agentName)
 	if desc == "" {
