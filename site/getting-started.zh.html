@@ -3,17 +3,68 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>快速开始 — San</title>
-<meta name="description" content="三步快速开始使用 San：安装、启动并选择主题，然后连接你的模型。">
-<meta property="og:title" content="快速开始 — San">
+<meta name="theme-color" content="#f6f5f1">
+<title>快速开始 — 安装 San 终端 AI Agent 并连接模型</title>
+<meta name="description" content="三步快速开始使用 San：通过 Homebrew、安装脚本、PowerShell 或 Go 安装，启动终端 Agent 并选择主题，最后连接你的 AI 模型。">
+<link rel="canonical" href="https://genai-io.github.io/san/getting-started.zh.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/getting-started.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/getting-started.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/getting-started.html">
+<link rel="alternate" type="application/rss+xml" title="San 功能博客（中文）" href="https://genai-io.github.io/san/feed.zh.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="快速开始 — 安装 San 终端 AI Agent 并连接模型">
 <meta property="og:description" content="安装、选择主题、连接模型——几分钟内即可开始使用。">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://genai-io.github.io/san/getting-started.zh.html">
-<meta property="og:image" content="https://genai-io.github.io/san/san.png">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — 开源终端 AI Coding Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="快速开始 — 安装 San 终端 AI Agent 并连接模型">
+<meta name="twitter:description" content="安装、选择主题、连接模型——几分钟内即可开始使用。">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "HowTo",
+  "name": "快速开始使用 San",
+  "description": "安装 San 终端 AI Agent，启动并选择主题，然后连接模型提供商开始编码。",
+  "url": "https://genai-io.github.io/san/getting-started.zh.html",
+  "inLanguage": "zh-Hans",
+  "step": [
+    {
+      "@type": "HowToStep",
+      "position": 1,
+      "name": "安装",
+      "text": "通过 Homebrew（brew install genai-io/san/san）、macOS/Linux 脚本、Windows PowerShell 或 go install 安装 San。"
+    },
+    {
+      "@type": "HowToStep",
+      "position": 2,
+      "name": "启动并选择主题",
+      "text": "在终端运行 san，首次启动时选择配色主题。"
+    },
+    {
+      "@type": "HowToStep",
+      "position": 3,
+      "name": "连接模型",
+      "text": "输入 /models，选择提供商并添加 API 密钥或订阅登录，随后选择模型即可开始编码。"
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <a class="skip-link" href="#top">跳到正文</a>
@@ -24,8 +75,9 @@
     <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
     <div class="nav-links" id="nav-links">
       <a href="index.zh.html#why">为什么选 San</a>
-      <a href="index.zh.html#benchmark">基准测试</a>
-      <a href="index.zh.html#community">社区</a>
+      <a href="models.zh.html">支持模型</a>
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a>
+      <a href="blog.zh.html">博客</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="getting-started.zh.html" aria-current="page">快速开始</a>
       <a href="docs.zh.html">文档</a>
@@ -124,12 +176,14 @@
     <span>© <span id="year">2026</span> San · Apache 2.0</span>
     <span>
       <a href="https://github.com/genai-io/san">GitHub</a> ·
-      <a href="https://github.com/genai-io/san/tree/main/docs">文档</a> ·
+      <a href="docs.zh.html">文档</a> ·
+      <a href="blog.zh.html">博客</a> ·
+      <a href="models.zh.html">支持模型</a> ·
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a> ·
+      <a href="feed.zh.xml">RSS</a> ·
       <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">贡献指南</a>
     </span>
   </div>
 </footer>
-
-<script src="site.js"></script>
 </body>
 </html>

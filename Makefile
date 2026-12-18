@@ -137,16 +137,21 @@ vulncheck:
 	@command -v govulncheck >/dev/null || $(RETRY) go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	govulncheck ./...
 
-# Serve the website locally for testing. Opens http://localhost:8080 in the
-# default browser. Requires Python 3 (available on macOS and most Linux distros
-# by default). Stop with Ctrl-C.
+# Build the full static website (including rendered docs/, sitemap, RSS feeds,
+# and llms.txt) into _site/.
+.PHONY: build-site
+build-site:
+	go run ./devtools/sitegen -site site -docs docs -assets assets -out _site
+
+# Serve the built website locally for testing. Opens http://localhost:8080 in
+# the default browser. Stop with Ctrl-C.
 .PHONY: serve-site
-serve-site:
+serve-site: build-site
 	@echo "→ Starting local server at http://localhost:8080"
 	@echo "  Press Ctrl-C to stop."
 	@echo ""
 	@open http://localhost:8080 2>/dev/null || true
-	python3 -m http.server 8080 -d site/
+	python3 -m http.server 8080 -d _site/
 
 release: format-check
 	@mkdir -p $(BINDIR)

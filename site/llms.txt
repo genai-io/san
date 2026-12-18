@@ -1,0 +1,34 @@
+# San
+
+> San is a lightweight, open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary (Apache 2.0).
+
+San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (<10 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable agent behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session groups, Flow workflows), and explicit permission control and inspection (`san inspector`).
+
+## Website
+
+- [Home (English)](https://genai-io.github.io/san/): Overview, installation, comic intro, and benchmark comparison against Claude Code.
+- [Home (Chinese)](https://genai-io.github.io/san/index.zh.html): Simplified Chinese landing page.
+- [Getting Started](https://genai-io.github.io/san/getting-started.html): Install San, launch the TUI, and connect a model provider.
+- [Supported Models & Providers](https://genai-io.github.io/san/models.html): Anthropic, OpenAI, Copilot, Google/Vertex AI, DeepSeek, Ollama, and custom endpoints.
+- [San vs Claude Code](https://genai-io.github.io/san/vs-claude-code.html): Architecture, benchmark, and feature comparison.
+- [Blog](https://genai-io.github.io/san/blog.html): Feature stories and engineering notes.
+- [Documentation Hub](https://genai-io.github.io/san/docs.html): Entry point to guides, concepts, reference, and architecture docs.
+
+## Installation
+
+- Homebrew: `brew install genai-io/san/san`
+- macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/genai-io/san/main/install.sh | bash`
+- Windows (PowerShell): `irm https://raw.githubusercontent.com/genai-io/san/main/install.ps1 | iex`
+- Go: `go install github.com/genai-io/san/cmd/san@latest`
+
+## Documentation & Reference
+
+- [GitHub Repository](https://github.com/genai-io/san): Source code, releases, and issue tracker.
+- [Features Overview](https://github.com/genai-io/san/blob/main/docs/features.md): Complete capability summary.
+- [Benchmark Method & Reproduction](https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md): Measurements comparing San and Claude Code on Apple Silicon.
+- [Architecture](https://github.com/genai-io/san/blob/main/docs/concepts/architecture.md): High-level runtime architecture and package boundaries.
+- [Context Management](https://github.com/genai-io/san/blob/main/docs/concepts/context-management.md): Model request layout, token budgets, compaction, and resume.
+- [Permission Model](https://github.com/genai-io/san/blob/main/docs/concepts/permission-model.md): Execution approval rules and Claude permission compatibility.
+- [Configuration Guide](https://github.com/genai-io/san/blob/main/docs/guides/configuration.md): Providers, models, themes, and runtime settings.
+- [Slash Commands](https://github.com/genai-io/san/blob/main/docs/guides/slash-commands.md): Interactive TUI commands.
+- [Blog](https://github.com/genai-io/san/blob/main/docs/blogs/index.md): Deep dives on ACP, autonomous development, Flow, Loop, and session groups.

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://genai-io.github.io/san/sitemap.xml

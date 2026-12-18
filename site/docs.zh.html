@@ -3,17 +3,70 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>文档 — San</title>
-<meta name="description" content="San 文档：快速开始、指南、概念、参考和架构。">
-<meta property="og:title" content="文档 — San">
+<meta name="theme-color" content="#f6f5f1">
+<title>文档 — San 开源终端 AI Coding Agent</title>
+<meta name="description" content="San 文档中心：快速开始、技能与插件编写指南、核心概念、斜杠命令、配置项、架构设计与基准测试。">
+<link rel="canonical" href="https://genai-io.github.io/san/docs.zh.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/docs.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/docs.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/docs.html">
+<link rel="alternate" type="application/rss+xml" title="San 功能博客（中文）" href="https://genai-io.github.io/san/feed.zh.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="文档 — San 开源终端 AI Coding Agent">
 <meta property="og:description" content="San 的快速开始、指南、概念、参考和架构文档。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://genai-io.github.io/san/docs.zh.html">
-<meta property="og:image" content="https://genai-io.github.io/san/san.png">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — 开源终端 AI Coding Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="文档 — San 开源终端 AI Coding Agent">
+<meta name="twitter:description" content="San 的快速开始、指南、概念、参考和架构文档。">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  "name": "San 文档",
+  "description": "San 的快速开始、编写指南、核心概念、命令与配置、架构设计与运维文档。",
+  "url": "https://genai-io.github.io/san/docs.zh.html",
+  "inLanguage": "zh-Hans",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "San",
+    "url": "https://genai-io.github.io/san/index.zh.html"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "San",
+        "item": "https://genai-io.github.io/san/index.zh.html"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "文档",
+        "item": "https://genai-io.github.io/san/docs.zh.html"
+      }
+    ]
+  }
+}
+</script>
 </head>
 <body>
 <a class="skip-link" href="#top">跳到正文</a>
@@ -24,8 +77,9 @@
     <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
     <div class="nav-links" id="nav-links">
       <a href="index.zh.html#why">为什么选 San</a>
-      <a href="index.zh.html#benchmark">基准测试</a>
-      <a href="index.zh.html#community">社区</a>
+      <a href="models.zh.html">支持模型</a>
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a>
+      <a href="blog.zh.html">博客</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="getting-started.zh.html">快速开始</a>
       <a href="docs.zh.html" aria-current="page">文档</a>
@@ -55,8 +109,10 @@
         <h2>从这里开始</h2>
         <ul>
           <li><a href="getting-started.zh.html">开始</a></li>
+          <li><a href="models.zh.html">支持的模型与提供商</a></li>
+          <li><a href="vs-claude-code.zh.html">San 对比 Claude Code</a></li>
           <li><a href="https://github.com/genai-io/san/blob/main/docs/features.zh.md">按功能浏览</a></li>
-          <li><a href="https://github.com/genai-io/san/blob/main/docs/blogs/index.md">功能博客</a></li>
+          <li><a href="blog.zh.html">功能博客</a></li>
           <li><a href="https://github.com/genai-io/san/blob/main/docs/concepts/architecture.md">架构概览</a></li>
           <li><a href="https://github.com/genai-io/san/blob/main/docs/operations/development.md">本地开发</a></li>
         </ul>
@@ -133,11 +189,13 @@
     <span>
       <a href="https://github.com/genai-io/san">GitHub</a> ·
       <a href="docs.zh.html">文档</a> ·
+      <a href="blog.zh.html">博客</a> ·
+      <a href="models.zh.html">支持模型</a> ·
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a> ·
+      <a href="feed.zh.xml">RSS</a> ·
       <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">贡献指南</a>
     </span>
   </div>
 </footer>
-
-<script src="site.js"></script>
 </body>
 </html>

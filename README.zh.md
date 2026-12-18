@@ -6,11 +6,11 @@
     </picture>
   </p>
   <p><strong>开销最小，Agent 最强。</strong></p>
-  <p>上下文精简，原生性能，从里到外都开放。</p>
+  <p>单个原生 Go 二进制里的开源终端 AI Coding Agent —— 不绑定模型，上下文精简，支持 MCP、Skills 与多 Agent 协作。</p>
   <p>
     <a href="https://github.com/genai-io/san/releases"><img src="https://img.shields.io/github/v/release/genai-io/san?style=flat-square" alt="Release"></a>
-    <a href="https://genai-io.github.io/san/"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-305C9F?style=flat-square" alt="官网"></a>
-    <a href="https://genai-io.github.io/san/getting-started.html"><img src="https://img.shields.io/badge/%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B-305C9F?style=flat-square" alt="快速开始"></a>
+    <a href="https://genai-io.github.io/san/index.zh.html"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-305C9F?style=flat-square" alt="官网"></a>
+    <a href="https://genai-io.github.io/san/getting-started.zh.html"><img src="https://img.shields.io/badge/%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B-305C9F?style=flat-square" alt="快速开始"></a>
     <a href="docs/index.md"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-305C9F?style=flat-square" alt="文档"></a>
     <a href="https://www.producthunt.com/products/san?launch=san"><img src="https://img.shields.io/badge/Product%20Hunt-da552f?style=flat-square&logo=producthunt&logoColor=white" alt="Product Hunt"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="License"></a>
@@ -124,10 +124,11 @@ san --resume                 # 选择历史会话恢复
 
 <sub>*上下文开销 = 空回合下的 system prompt + 工具 schema，单独在 San v1.22.0 与 Claude Code v2.1.220 上测量，[方法见此](docs/operations/benchmark.md#7-context-overhead-first-turn)；其余各行来自 v1.13.2 / v2.1.112 那次测试。</sub>
 
-特性大体可比 —— 差距来自客户端开销，不是能力缺斤少两。[`docs/operations/benchmark.md`](docs/operations/benchmark.md)
+特性大体可比 —— 差距来自客户端开销，不是能力缺斤少两。详见 [San 对比 Claude Code](https://genai-io.github.io/san/vs-claude-code.zh.html) 与 [`docs/operations/benchmark.md`](docs/operations/benchmark.md)。
 
 ## 文档
 
+- [在线文档](https://genai-io.github.io/san/docs.zh.html) · [支持模型](https://genai-io.github.io/san/models.zh.html) · [San 对比 Claude Code](https://genai-io.github.io/san/vs-claude-code.zh.html) · [博客](https://genai-io.github.io/san/blog.zh.html) —— 在官网直接阅读指南、模型接入说明、博客与详细对比。
 - [开始使用](docs/guides/getting-started.md) —— 安装 San，运行第一个会话。
 - [功能清单](docs/features.zh.md) · [功能博客](docs/blogs/index.md) —— 按功能浏览，或从实际场景入手。
 - [操作指南](docs/guides/index.md) —— 配置和扩展 San。

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f6f5f1">
+<title>支持的 AI 模型与提供商 — San 开源终端 Coding Agent</title>
+<meta name="description" content="在 San 终端 AI Agent 中自由使用 Anthropic Claude、OpenAI GPT 与 ChatGPT 订阅、GitHub Copilot、Google Gemini / Vertex AI、DeepSeek、通义千问、智谱 GLM、Moonshot Kimi、本地 Ollama 与自定义 OpenAI 兼容接口。">
+<link rel="canonical" href="https://genai-io.github.io/san/models.zh.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/models.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/models.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/models.html">
+<link rel="alternate" type="application/rss+xml" title="San 功能博客（中文）" href="https://genai-io.github.io/san/feed.zh.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="支持的 AI 模型与提供商 — San 开源终端 Coding Agent">
+<meta property="og:description" content="随时用 /models 在 Claude、GPT、GitHub Copilot、Gemini、Vertex AI、DeepSeek、本地 Ollama 与自定义兼容接口间自由切换。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://genai-io.github.io/san/models.zh.html">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — 不绑定模型的开源终端 AI Coding Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="支持的 AI 模型与提供商 — San 开源终端 Coding Agent">
+<meta name="twitter:description" content="随时用 /models 在 Claude、GPT、GitHub Copilot、Gemini、Vertex AI、DeepSeek、本地 Ollama 与自定义兼容接口间自由切换。">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "支持的 AI 模型与提供商 — San",
+  "description": "San 内置支持的全部 LLM 提供商、订阅登录、Vertex AI 云路由以及本地 Ollama 模型说明。",
+  "url": "https://genai-io.github.io/san/models.zh.html",
+  "inLanguage": "zh-Hans",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "San",
+    "url": "https://genai-io.github.io/san/index.zh.html"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "San", "item": "https://genai-io.github.io/san/index.zh.html" },
+      { "@type": "ListItem", "position": 2, "name": "支持的模型", "item": "https://genai-io.github.io/san/models.zh.html" }
+    ]
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#top">跳到正文</a>
+
+<nav id="nav" aria-label="主导航">
+  <div class="wrap">
+    <span class="logo"><a href="index.zh.html"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
+    <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
+    <div class="nav-links" id="nav-links">
+      <a href="index.zh.html#why">为什么选 San</a>
+      <a href="models.zh.html" aria-current="page">支持模型</a>
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a>
+      <a href="blog.zh.html">博客</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="getting-started.zh.html">快速开始</a>
+      <a href="docs.zh.html">文档</a>
+      <span class="lang-switch">
+        <button class="lang-btn" id="lang-btn" aria-controls="lang-menu" aria-expanded="false"><span id="lang-label">中文</span><span aria-hidden="true">⌄</span></button>
+        <div class="lang-menu" id="lang-menu"><a href="models.html" lang="en" hreflang="en">EN</a><a href="models.zh.html" lang="zh" hreflang="zh">中文</a></div>
+      </span>
+      <a class="nav-cta" href="https://github.com/genai-io/san">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="page-hero">
+  <div class="wrap">
+    <span class="kicker">不绑定模型的运行时</span>
+    <h1>支持的 AI 模型与提供商</h1>
+    <p>自带 API 密钥、企业云凭据、订阅账号或本地 Ollama 服务。在会话中随时输入 <code>/models</code> 切换提供商与模型。</p>
+  </div>
+</header>
+
+<section style="padding-top: 24px;">
+  <div class="wrap">
+    <div class="bench-wrap" tabindex="0" role="region" aria-label="San 支持的大模型提供商列表">
+      <table class="compare-table">
+        <thead>
+          <tr><th scope="col">提供商</th><th scope="col">接入方式</th><th scope="col">环境变量</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Anthropic（Claude）</strong></td><td>直连 API、Google Cloud Vertex AI（支持 ADC 自动发现）</td><td><code>ANTHROPIC_API_KEY</code> / <code>ANTHROPIC_VERTEX_PROJECT_ID</code></td></tr>
+          <tr><td><strong>OpenAI（GPT / Codex）</strong></td><td>直连 API、ChatGPT 订阅账号登录</td><td><code>OPENAI_API_KEY</code></td></tr>
+          <tr><td><strong>GitHub Copilot</strong></td><td>GitHub Copilot 订阅账号登录</td><td>在 <code>/models</code> 中交互登录</td></tr>
+          <tr><td><strong>Google（Gemini）</strong></td><td>Gemini 直连 API、Google Cloud Vertex AI</td><td><code>GOOGLE_API_KEY</code> / <code>GOOGLE_CLOUD_PROJECT</code></td></tr>
+          <tr><td><strong>DeepSeek</strong></td><td>直连 API</td><td><code>DEEPSEEK_API_KEY</code></td></tr>
+          <tr><td><strong>Ollama（本地模型）</strong></td><td>本机或局域网开源模型</td><td><code>OLLAMA_BASE_URL</code>（默认 <code>http://localhost:11434/v1</code>）</td></tr>
+          <tr><td><strong>阿里云百炼（通义千问）</strong></td><td>直连 API</td><td><code>DASHSCOPE_API_KEY</code></td></tr>
+          <tr><td><strong>智谱 Z.ai（GLM 系列）</strong></td><td>直连 API、GLM Coding Plan</td><td><code>BIGMODEL_API_KEY</code></td></tr>
+          <tr><td><strong>月之暗面 Moonshot（Kimi）</strong></td><td>直连 API</td><td><code>MOONSHOT_API_KEY</code></td></tr>
+          <tr><td><strong>MiniMax</strong></td><td>直连 API</td><td><code>MINIMAX_API_KEY</code></td></tr>
+          <tr><td><strong>火山引擎 Ark</strong></td><td>Bearer Token API</td><td><code>VOLCENGINE_API_KEY</code> + <code>VOLCENGINE_MODEL</code></td></tr>
+          <tr><td><strong>商汤日日新 SenseNova</strong></td><td>Bearer Token API</td><td><code>SENSENOVA_API_KEY</code></td></tr>
+          <tr><td><strong>小米 MiMo</strong></td><td>直连 API</td><td><code>MIMO_API_KEY</code></td></tr>
+          <tr><td><strong>Agnes-AI</strong></td><td>直连 API</td><td><code>AGNESAI_API_KEY</code></td></tr>
+          <tr><td><strong>自定义 OpenAI 兼容接口</strong></td><td>任意 OpenAI 兼容网关、vLLM、LiteLLM 或自建代理</td><td>在 <code>/models</code> 或 <code>~/.san/providers.json</code> 中配置</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="bench-note">提供商与模型选择会保存在本地 <code>~/.san/providers.json</code>。如需新增提供商，请参考 <a href="https://github.com/genai-io/san/blob/main/docs/guides/writing-a-provider.md">编写 Provider 指南 →</a> 与 <a href="https://github.com/genai-io/san/blob/main/docs/packages/llm.md">LLM 包文档 →</a>。</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">为什么不绑定模型很重要</span>
+      <h2 class="section-title">一套终端工作流，自由切换任意后端。</h2>
+    </div>
+    <div class="vs-grid">
+      <div class="vs-card">
+        <h3>订阅账号与企业云认证</h3>
+        <ul>
+          <li>直接通过 <code>/models</code> 登录 <strong>OpenAI ChatGPT 订阅</strong> 或 <strong>GitHub Copilot 订阅</strong>，无需单独申请 API Key。</li>
+          <li>支持通过 <strong>Google Cloud Vertex AI</strong>（含 ADC 自动发现）安全调用 Claude 与 Gemini。</li>
+        </ul>
+      </div>
+      <div class="vs-card">
+        <h3>本地隐私与自定义网关</h3>
+        <ul>
+          <li>配合 <strong>Ollama</strong> 离线运行本地模型；San 不到 10 MB 单文件下载与约 2.3k token 框架上下文，让小上下文窗口的本地模型也能发挥更大价值。</li>
+          <li>通过 <strong>Custom</strong> 接入自建 vLLM、LiteLLM、OpenRouter 或企业内部模型网关。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="cta-box" style="margin-top: 40px;">
+      <h2>两分钟内连上你的模型</h2>
+      <p>安装 San，运行 <code>san</code>，再输入 <code>/models</code> 选择提供商即可开始编码。</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="getting-started.zh.html">快速开始</a>
+        <a class="btn btn-ghost" href="vs-claude-code.zh.html">San 对比 Claude Code</a>
+        <a class="btn btn-ghost" href="blog.zh.html">阅读博客</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="year">2026</span> San · Apache 2.0</span>
+    <span>
+      <a href="https://github.com/genai-io/san">GitHub</a> ·
+      <a href="docs.zh.html">文档</a> ·
+      <a href="blog.zh.html">博客</a> ·
+      <a href="models.zh.html">支持模型</a> ·
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a> ·
+      <a href="feed.zh.xml">RSS</a> ·
+      <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">参与贡献</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>

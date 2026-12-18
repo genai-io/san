@@ -1,3 +1,5 @@
+// Command san is an open-source, model-agnostic AI terminal coding agent
+// distributed as a single native Go binary.
 package main
 
 import (
