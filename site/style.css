@@ -196,6 +196,19 @@ footer a { color: var(--muted); }
 .doc-toc a { color: var(--muted); }
 .doc-toc a:hover { color: var(--accent); }
 .doc-meta-footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.doc-pager { margin-top: 32px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.doc-pager a { display: block; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r); color: var(--text); }
+.doc-pager a:hover { border-color: var(--accent); background: var(--bg-soft); text-decoration: none; }
+.doc-pager .pager-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.doc-pager .pager-title { display: block; margin-top: 4px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.doc-pager .pager-next { text-align: right; grid-column: 2; }
+.blog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 36px; margin-top: 28px; }
+.blog-card { border-top: 1px solid var(--border); padding: 24px 0 8px; display: flex; flex-direction: column; }
+.blog-card h2 { font-size: 22px; line-height: 1.3; }
+.blog-card h2 a { color: var(--text); }
+.blog-card h2 a:hover { color: var(--accent); }
+.blog-card p { margin-top: 12px; color: var(--muted); font-size: 15px; line-height: 1.7; }
+.blog-card .more { margin-top: 16px; font-size: 14px; }
 @media (max-width: 960px) {
   .hero-layout { grid-template-columns: 1fr; gap: 36px; }
   .hero-install { max-width: 600px; width: 100%; }
@@ -221,7 +234,8 @@ footer a { color: var(--muted); }
   .hero h1 { font-size: clamp(42px, 8.5vw, 60px); }
   .hero h1:lang(zh) { font-size: clamp(30px, 6.5vw, 44px); }
   section { padding: 48px 0; }
-  .grid, .community-row, .trigram, .vs-grid { grid-template-columns: 1fr; gap: 24px; }
+  .grid, .community-row, .trigram, .vs-grid, .blog-grid, .doc-pager { grid-template-columns: 1fr; gap: 24px; }
+  .doc-pager .pager-next { grid-column: auto; text-align: left; }
   .page-hero { padding-top: 36px; }
   .step { gap: 12px; }
   .cmd { flex-wrap: wrap; padding: 12px; }

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f6f5f1">
+<title>Supported AI Models &amp; Providers — San Terminal Coding Agent</title>
+<meta name="description" content="Use Anthropic Claude, OpenAI GPT &amp; ChatGPT subscription, GitHub Copilot, Google Gemini &amp; Vertex AI, DeepSeek, Qwen, GLM, Moonshot, local Ollama, or custom OpenAI-compatible models in San.">
+<link rel="canonical" href="https://genai-io.github.io/san/models.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/models.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/models.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/models.html">
+<link rel="alternate" type="application/rss+xml" title="San Blog (EN)" href="https://genai-io.github.io/san/feed.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:title" content="Supported AI Models &amp; Providers — San Terminal Coding Agent">
+<meta property="og:description" content="Switch between Claude, GPT, GitHub Copilot, Gemini, Vertex AI, DeepSeek, Ollama local models, and OpenAI-compatible endpoints anytime with /models.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://genai-io.github.io/san/models.html">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — Model-agnostic open-source AI terminal coding agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Supported AI Models &amp; Providers — San Terminal Coding Agent">
+<meta name="twitter:description" content="Switch between Claude, GPT, GitHub Copilot, Gemini, Vertex AI, DeepSeek, Ollama local models, and OpenAI-compatible endpoints anytime with /models.">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Supported AI Models and Providers — San",
+  "description": "Complete list of LLM providers, subscriptions, cloud Vertex AI routes, and local Ollama support built into San.",
+  "url": "https://genai-io.github.io/san/models.html",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "San",
+    "url": "https://genai-io.github.io/san/"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "San", "item": "https://genai-io.github.io/san/" },
+      { "@type": "ListItem", "position": 2, "name": "Models & Providers", "item": "https://genai-io.github.io/san/models.html" }
+    ]
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#top">Skip to content</a>
+
+<nav id="nav" aria-label="Main navigation">
+  <div class="wrap">
+    <span class="logo"><a href="index.html"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
+    <button class="nav-toggle" aria-label="Toggle menu" aria-controls="nav-links" aria-expanded="false">Menu</button>
+    <div class="nav-links" id="nav-links">
+      <a href="index.html#why">Why San</a>
+      <a href="models.html" aria-current="page">Models</a>
+      <a href="vs-claude-code.html">vs Claude Code</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="getting-started.html">Get started</a>
+      <a href="docs.html">Docs</a>
+      <span class="lang-switch">
+        <button class="lang-btn" id="lang-btn" aria-controls="lang-menu" aria-expanded="false"><span id="lang-label">EN</span><span aria-hidden="true">⌄</span></button>
+        <div class="lang-menu" id="lang-menu"><a href="models.html" lang="en" hreflang="en">EN</a><a href="models.zh.html" lang="zh" hreflang="zh">中文</a></div>
+      </span>
+      <a class="nav-cta" href="https://github.com/genai-io/san">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="page-hero">
+  <div class="wrap">
+    <span class="kicker">Model-agnostic runtime</span>
+    <h1>Supported AI Models &amp; Providers</h1>
+    <p>Bring your own API key, cloud credentials, subscription sign-in, or local Ollama server. Switch providers mid-session anytime with <code>/models</code>.</p>
+  </div>
+</header>
+
+<section style="padding-top: 24px;">
+  <div class="wrap">
+    <div class="bench-wrap" tabindex="0" role="region" aria-label="Supported LLM providers in San">
+      <table>
+        <thead>
+          <tr><th scope="col">Provider</th><th scope="col">Auth &amp; Routes</th><th scope="col">Environment Variable</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Anthropic (Claude)</strong></td><td>Direct API, Google Cloud Vertex AI (ADC auto-discovery)</td><td><code>ANTHROPIC_API_KEY</code> / <code>ANTHROPIC_VERTEX_PROJECT_ID</code></td></tr>
+          <tr><td><strong>OpenAI (GPT / Codex)</strong></td><td>Direct API, ChatGPT Subscription sign-in</td><td><code>OPENAI_API_KEY</code></td></tr>
+          <tr><td><strong>GitHub Copilot</strong></td><td>GitHub Copilot Subscription sign-in</td><td>Interactive sign-in via <code>/models</code></td></tr>
+          <tr><td><strong>Google (Gemini)</strong></td><td>Gemini Direct API, Google Cloud Vertex AI</td><td><code>GOOGLE_API_KEY</code> / <code>GOOGLE_CLOUD_PROJECT</code></td></tr>
+          <tr><td><strong>DeepSeek</strong></td><td>Direct API</td><td><code>DEEPSEEK_API_KEY</code></td></tr>
+          <tr><td><strong>Ollama (Local)</strong></td><td>Local models on your machine or LAN</td><td><code>OLLAMA_BASE_URL</code> (default <code>http://localhost:11434/v1</code>)</td></tr>
+          <tr><td><strong>Alibaba (DashScope / Qwen)</strong></td><td>Direct API</td><td><code>DASHSCOPE_API_KEY</code></td></tr>
+          <tr><td><strong>Z.ai (GLM series)</strong></td><td>Direct API, GLM Coding Plan</td><td><code>BIGMODEL_API_KEY</code></td></tr>
+          <tr><td><strong>Moonshot (Kimi)</strong></td><td>Direct API</td><td><code>MOONSHOT_API_KEY</code></td></tr>
+          <tr><td><strong>MiniMax</strong></td><td>Direct API</td><td><code>MINIMAX_API_KEY</code></td></tr>
+          <tr><td><strong>Volcengine Ark</strong></td><td>Bearer Token API</td><td><code>VOLCENGINE_API_KEY</code> + <code>VOLCENGINE_MODEL</code></td></tr>
+          <tr><td><strong>SenseNova</strong></td><td>Bearer Token API</td><td><code>SENSENOVA_API_KEY</code></td></tr>
+          <tr><td><strong>Xiaomi MiMo</strong></td><td>Direct API</td><td><code>MIMO_API_KEY</code></td></tr>
+          <tr><td><strong>Agnes-AI</strong></td><td>Direct API</td><td><code>AGNESAI_API_KEY</code></td></tr>
+          <tr><td><strong>Custom OpenAI-Compatible</strong></td><td>Any OpenAI-compatible gateway, proxy, vLLM, or LiteLLM</td><td>Configured in <code>/models</code> or <code>~/.san/providers.json</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="bench-note">Provider settings and selected models are saved locally in <code>~/.san/providers.json</code>. Want to add another vendor? See <a href="https://github.com/genai-io/san/blob/main/docs/guides/writing-a-provider.md">Writing a provider →</a> and <a href="https://github.com/genai-io/san/blob/main/docs/packages/llm.md">LLM package reference →</a>.</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">Why model freedom matters</span>
+      <h2 class="section-title">One terminal workflow, any backend.</h2>
+    </div>
+    <div class="vs-grid">
+      <div class="vs-card">
+        <h3>Cloud subscriptions &amp; enterprise IAM</h3>
+        <ul>
+          <li>Use <strong>OpenAI ChatGPT Subscription</strong> or <strong>GitHub Copilot Subscription</strong> directly from <code>/models</code> without juggling separate API keys.</li>
+          <li>Authenticate to <strong>Google Cloud Vertex AI</strong> for Claude or Gemini with Application Default Credentials (ADC) auto-discovery.</li>
+        </ul>
+      </div>
+      <div class="vs-card">
+        <h3>Local, private &amp; custom gateways</h3>
+        <ul>
+          <li>Run completely offline with <strong>Ollama</strong> — paired with San's single ~12 MB static binary and ~2.3k token harness, local models keep more context for your code.</li>
+          <li>Point the <strong>Custom</strong> provider at self-hosted vLLM, LiteLLM, OpenRouter, or internal enterprise proxies.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="cta-box" style="margin-top: 40px;">
+      <h2>Connect your model in under two minutes</h2>
+      <p>Install San, run <code>san</code>, and open <code>/models</code> to pick your provider.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="getting-started.html">Getting started</a>
+        <a class="btn btn-ghost" href="vs-claude-code.html">San vs Claude Code</a>
+        <a class="btn btn-ghost" href="blog.html">Read the blog</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="year">2026</span> San · Apache 2.0</span>
+    <span>
+      <a href="https://github.com/genai-io/san">GitHub</a> ·
+      <a href="docs.html">Docs</a> ·
+      <a href="blog.html">Blog</a> ·
+      <a href="models.html">Models</a> ·
+      <a href="vs-claude-code.html">vs Claude Code</a> ·
+      <a href="feed.xml">RSS</a> ·
+      <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">Contributing</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>

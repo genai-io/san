@@ -9,7 +9,9 @@ San runs on macOS, Linux, and Windows with no Node.js or Python runtime required
 - [Home (English)](https://genai-io.github.io/san/): Overview, installation, comic intro, and benchmark comparison against Claude Code.
 - [Home (Chinese)](https://genai-io.github.io/san/index.zh.html): Simplified Chinese landing page.
 - [Getting Started](https://genai-io.github.io/san/getting-started.html): Install San, launch the TUI, and connect a model provider.
+- [Supported Models & Providers](https://genai-io.github.io/san/models.html): Anthropic, OpenAI, Copilot, Google/Vertex AI, DeepSeek, Ollama, and custom endpoints.
 - [San vs Claude Code](https://genai-io.github.io/san/vs-claude-code.html): Architecture, benchmark, and feature comparison.
+- [Blog](https://genai-io.github.io/san/blog.html): Feature stories and engineering notes.
 - [Documentation Hub](https://genai-io.github.io/san/docs.html): Entry point to guides, concepts, reference, and architecture docs.
 
 ## Installation

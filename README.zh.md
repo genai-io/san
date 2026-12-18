@@ -128,7 +128,7 @@ san --resume                 # 选择历史会话恢复
 
 ## 文档
 
-- [在线文档](https://genai-io.github.io/san/docs.zh.html) · [San 对比 Claude Code](https://genai-io.github.io/san/vs-claude-code.zh.html) —— 在官网直接阅读指南、博客与详细对比。
+- [在线文档](https://genai-io.github.io/san/docs.zh.html) · [支持模型](https://genai-io.github.io/san/models.zh.html) · [San 对比 Claude Code](https://genai-io.github.io/san/vs-claude-code.zh.html) · [博客](https://genai-io.github.io/san/blog.zh.html) —— 在官网直接阅读指南、模型接入说明、博客与详细对比。
 - [开始使用](docs/guides/getting-started.md) —— 安装 San，运行第一个会话。
 - [功能清单](docs/features.zh.md) · [功能博客](docs/blogs/index.md) —— 按功能浏览，或从实际场景入手。
 - [操作指南](docs/guides/index.md) —— 配置和扩展 San。

@@ -1,0 +1,21 @@
+{
+  "name": "San — Open-Source AI Terminal Coding Agent",
+  "short_name": "San",
+  "description": "Lightweight, open-source, model-agnostic AI terminal coding agent in one native Go binary.",
+  "start_url": "./",
+  "display": "browser",
+  "background_color": "#f6f5f1",
+  "theme_color": "#f6f5f1",
+  "icons": [
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -32,11 +32,40 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.5'
-      - name: Build site with rendered docs
-        run: go run ./devtools/sitegen -site site -docs docs -assets assets -out _site
+      - name: Test and build site with rendered docs
+        run: |
+          go test ./devtools/sitegen
+          go run ./devtools/sitegen -site site -docs docs -assets assets -out _site
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v5
+      - name: Notify IndexNow
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          key = "7c9d4e2a8b1f4a6c9e3d5b7a2f8c4e1a"
+          ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+          root = ET.parse("_site/sitemap.xml").getroot()
+          urls = [el.text for el in root.findall("sm:url/sm:loc", ns) if el.text]
+          payload = json.dumps({
+              "host": "genai-io.github.io",
+              "key": key,
+              "keyLocation": f"https://genai-io.github.io/san/{key}.txt",
+              "urlList": urls,
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=payload,
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print(f"IndexNow submitted {len(urls)} URLs: HTTP {resp.status}")
+          PY

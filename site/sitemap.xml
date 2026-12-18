@@ -44,6 +44,20 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/docs.html"/>
   </url>
   <url>
+    <loc>https://genai-io.github.io/san/models.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/models.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/models.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/models.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/models.zh.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/models.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/models.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/models.html"/>
+  </url>
+  <url>
     <loc>https://genai-io.github.io/san/vs-claude-code.html</loc>
     <lastmod>2026-12-18</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/vs-claude-code.html"/>

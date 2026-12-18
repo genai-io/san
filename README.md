@@ -128,7 +128,7 @@ Comparable feature sets — the gap is client-side overhead, not capability. See
 
 ## Documentation
 
-- [Online docs](https://genai-io.github.io/san/docs.html) · [San vs Claude Code](https://genai-io.github.io/san/vs-claude-code.html) — browse rendered guides, blogs, and benchmark comparison on the web.
+- [Online docs](https://genai-io.github.io/san/docs.html) · [Supported models](https://genai-io.github.io/san/models.html) · [San vs Claude Code](https://genai-io.github.io/san/vs-claude-code.html) · [Blog](https://genai-io.github.io/san/blog.html) — browse rendered guides, model setup, blogs, and benchmark comparison on the web.
 - [Get started](docs/guides/getting-started.md) — install San and run your first session.
 - [Features](docs/features.md) · [San blog](docs/blogs/index.md) — browse capabilities or see them in use.
 - [Guides](docs/guides/index.md) — configure and extend San.

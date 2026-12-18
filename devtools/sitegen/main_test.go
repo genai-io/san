@@ -33,6 +33,7 @@ func TestBuildSiteEndToEnd(t *testing.T) {
 	mustWrite(t, filepath.Join(docsDir, "guides", "demo.md"), "---\nlayer: feature\n---\n\n# Demo Guide\n\nA complete guide to running San in your terminal with minimal overhead.\n\n## Setup\n\nSee [blog](../blogs/post.md) and ![diagram](../../assets/diagram.png).\n")
 	mustWrite(t, filepath.Join(docsDir, "blogs", "post.md"), "# First Post\n\nExploring lightweight multi-agent workflows in Go.\n\n## Details\n\nRead the [Chinese version](post.zh.md).\n")
 	mustWrite(t, filepath.Join(docsDir, "blogs", "post.zh.md"), "# 第一篇文章\n\n探索原生 Go 的轻量多 Agent 协作工作流。\n\n## 细节\n\n查看[英文版](post.md)。\n")
+	mustWrite(t, filepath.Join(docsDir, "blogs", "second.md"), "# Second Post\n\nHow San keeps first-turn harness context around 2.3k tokens.\n")
 
 	err := buildSite(config{
 		siteDir:   siteDir,
@@ -81,6 +82,25 @@ func TestBuildSiteEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(string(postBytes), `hreflang="zh-Hans" href="https://genai-io.github.io/san/docs/blogs/post.zh.html"`) {
 		t.Fatalf("expected hreflang pair on bilingual blog post")
+	}
+	if !strings.Contains(string(postBytes), `href="second.html"`) {
+		t.Fatalf("expected next link to second.html on post.html")
+	}
+
+	blogHub, err := os.ReadFile(filepath.Join(outDir, "blog.html"))
+	if err != nil {
+		t.Fatalf("missing blog.html: %v", err)
+	}
+	if !strings.Contains(string(blogHub), "First Post") || !strings.Contains(string(blogHub), "Second Post") {
+		t.Fatalf("blog.html missing post titles")
+	}
+
+	llmsFull, err := os.ReadFile(filepath.Join(outDir, "llms-full.txt"))
+	if err != nil {
+		t.Fatalf("missing llms-full.txt: %v", err)
+	}
+	if !strings.Contains(string(llmsFull), "Exploring lightweight multi-agent workflows in Go.") {
+		t.Fatalf("llms-full.txt missing blog markdown content")
 	}
 
 	for _, xmlFile := range []string{"sitemap.xml", "feed.xml", "feed.zh.xml"} {

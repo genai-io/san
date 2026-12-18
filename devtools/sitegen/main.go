@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -42,11 +43,17 @@ type docPage struct {
 	lang        string
 	title       string
 	description string
+	rawMD       string
 	bodyHTML    string
 	toc         []tocItem
 	enURL       string
 	zhURL       string
 	peerRel     string
+	lastMod     string
+	prevHref    string
+	prevTitle   string
+	nextHref    string
+	nextTitle   string
 }
 
 type tocItem struct {
@@ -134,7 +141,12 @@ func buildSite(cfg config) error {
 	if err != nil {
 		return err
 	}
+	blogTmpl, err := template.New("blog").Parse(blogTemplate)
+	if err != nil {
+		return err
+	}
 
+	gitDates := loadGitLastMod(cfg.siteDir, cfg.docsDir)
 	copiedAssets := make(map[string]bool)
 	for i := range docs {
 		d := &docs[i]
@@ -143,8 +155,10 @@ func buildSite(cfg config) error {
 			return err
 		}
 		content := stripFrontmatter(string(raw))
+		d.rawMD = content
 		d.title = extractTitle(content, d.relMD)
 		d.description = extractDescription(content, d.title, d.lang)
+		d.lastMod = lookupLastMod(gitDates, "docs/"+d.relMD, cfg.buildDate)
 
 		var buf bytes.Buffer
 		if err := md.Convert([]byte(content), &buf); err != nil {
@@ -159,19 +173,28 @@ func buildSite(cfg config) error {
 		}
 		d.bodyHTML = rendered
 		d.toc = extractTOC(rendered)
+	}
 
-		if err := writeDocPage(cfg, tmpl, *d); err != nil {
+	linkPrevNext(docs)
+	for i := range docs {
+		if err := writeDocPage(cfg, tmpl, docs[i]); err != nil {
 			return err
 		}
 	}
 
-	if err := writeSitemap(cfg, docs); err != nil {
+	if err := writeBlogHubs(cfg, blogTmpl, docs); err != nil {
+		return err
+	}
+	if err := writeSitemap(cfg, docs, gitDates); err != nil {
 		return err
 	}
 	if err := writeFeeds(cfg, docs); err != nil {
 		return err
 	}
 	if err := writeLLMsTxt(cfg, docs); err != nil {
+		return err
+	}
+	if err := writeLLMsFullTxt(cfg, docs); err != nil {
 		return err
 	}
 	return nil
@@ -624,6 +647,8 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 
 	homeHref := root + "index.html"
 	docsHref := root + "docs.html"
+	blogHref := root + "blog.html"
+	modelsHref := root + "models.html"
 	gsHref := root + "getting-started.html"
 	vsHref := root + "vs-claude-code.html"
 	rssHref := cfg.baseURL + "feed.xml"
@@ -637,6 +662,8 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 	if isZh {
 		homeHref = root + "index.zh.html"
 		docsHref = root + "docs.zh.html"
+		blogHref = root + "blog.zh.html"
+		modelsHref = root + "models.zh.html"
 		gsHref = root + "getting-started.zh.html"
 		vsHref = root + "vs-claude-code.zh.html"
 		rssHref = cfg.baseURL + "feed.zh.xml"
@@ -661,13 +688,21 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 	if d.section != "" && path.Base(d.relMD) != "index.md" {
 		secHref := relPath(path.Dir(d.relMD), path.Join(d.section, "index.html"))
 		secURL := cfg.baseURL + "docs/" + d.section + "/index.html"
-		if d.section == "features" {
+		switch d.section {
+		case "features":
 			target := "features.html"
 			if isZh {
 				target = "features.zh.html"
 			}
 			secHref = relPath(path.Dir(d.relMD), target)
 			secURL = cfg.baseURL + "docs/" + target
+		case "blogs":
+			secHref = blogHref
+			if isZh {
+				secURL = cfg.baseURL + "blog.zh.html"
+			} else {
+				secURL = cfg.baseURL + "blog.html"
+			}
 		}
 		crumbs = append(crumbs, crumb{
 			Name: sectionLabel(d.section, d.lang),
@@ -695,13 +730,14 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 		})
 	}
 	ldObj := map[string]any{
-		"@context":    "https://schema.org",
-		"@type":       schemaType,
-		"headline":    d.title,
-		"description": d.description,
-		"url":         canonical,
-		"inLanguage":  inLang,
-		"image":       cfg.baseURL + "og-image.png",
+		"@context":     "https://schema.org",
+		"@type":        schemaType,
+		"headline":     d.title,
+		"description":  d.description,
+		"url":          canonical,
+		"dateModified": d.lastMod,
+		"inLanguage":   inLang,
+		"image":        cfg.baseURL + "og-image.png",
 		"isPartOf": map[string]any{
 			"@type": "WebSite",
 			"name":  "San",
@@ -750,6 +786,8 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 		Root         string
 		HomeHref     string
 		DocsHref     string
+		BlogHref     string
+		ModelsHref   string
 		GSHref       string
 		VSHref       string
 		EnSwitchHref string
@@ -757,6 +795,10 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 		RSSFooter    string
 		GitHubEdit   string
 		RepoURL      string
+		PrevHref     string
+		PrevTitle    string
+		NextHref     string
+		NextTitle    string
 		Crumbs       []crumb
 		TOC          []tocItem
 		BodyHTML     template.HTML
@@ -778,6 +820,8 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 		Root:         root,
 		HomeHref:     homeHref,
 		DocsHref:     docsHref,
+		BlogHref:     blogHref,
+		ModelsHref:   modelsHref,
 		GSHref:       gsHref,
 		VSHref:       vsHref,
 		EnSwitchHref: enSwitchHref,
@@ -785,6 +829,10 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 		RSSFooter:    root + map[bool]string{true: "feed.zh.xml", false: "feed.xml"}[isZh],
 		GitHubEdit:   cfg.repoURL + "/blob/main/docs/" + d.relMD,
 		RepoURL:      cfg.repoURL,
+		PrevHref:     d.prevHref,
+		PrevTitle:    d.prevTitle,
+		NextHref:     d.nextHref,
+		NextTitle:    d.nextTitle,
 		Crumbs:       crumbs,
 		TOC:          d.toc,
 		BodyHTML:     template.HTML(d.bodyHTML),
@@ -802,23 +850,226 @@ func writeDocPage(cfg config, tmpl *template.Template, d docPage) error {
 	return os.WriteFile(dst, out.Bytes(), 0o644)
 }
 
-func writeSitemap(cfg config, docs []docPage) error {
+func loadGitLastMod(siteDir, docsDir string) map[string]string {
+	cmd := exec.Command("git", "log", "-n", "500", "--format=DATE:%cs", "--name-only", "--", siteDir, docsDir)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	dates := make(map[string]string)
+	curDate := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "DATE:") {
+			curDate = strings.TrimPrefix(line, "DATE:")
+			continue
+		}
+		if curDate != "" {
+			if _, exists := dates[line]; !exists {
+				dates[line] = curDate
+			}
+		}
+	}
+	return dates
+}
+
+func lookupLastMod(dates map[string]string, relPath, fallback string) string {
+	if d := dates[relPath]; d != "" {
+		return d
+	}
+	return fallback
+}
+
+func linkPrevNext(docs []docPage) {
+	groups := make(map[string][]int)
+	for i, d := range docs {
+		if d.section == "" || path.Base(d.relMD) == "index.md" {
+			continue
+		}
+		key := d.section + ":" + d.lang
+		groups[key] = append(groups[key], i)
+	}
+	for _, indices := range groups {
+		for pos, idx := range indices {
+			fromDir := path.Dir(docs[idx].relMD)
+			if fromDir == "." {
+				fromDir = ""
+			}
+			if pos > 0 {
+				prev := docs[indices[pos-1]]
+				docs[idx].prevHref = relPath(fromDir, strings.TrimSuffix(prev.relMD, ".md")+".html")
+				docs[idx].prevTitle = prev.title
+			}
+			if pos+1 < len(indices) {
+				next := docs[indices[pos+1]]
+				docs[idx].nextHref = relPath(fromDir, strings.TrimSuffix(next.relMD, ".md")+".html")
+				docs[idx].nextTitle = next.title
+			}
+		}
+	}
+}
+
+func writeBlogHubs(cfg config, tmpl *template.Template, docs []docPage) error {
+	var enPosts, zhPosts []docPage
+	for _, d := range docs {
+		if d.section != "blogs" || path.Base(d.relMD) == "index.md" {
+			continue
+		}
+		if d.lang == "zh" {
+			zhPosts = append(zhPosts, d)
+		} else {
+			enPosts = append(enPosts, d)
+		}
+	}
+	if err := writeOneBlogHub(cfg, tmpl, false, enPosts); err != nil {
+		return err
+	}
+	return writeOneBlogHub(cfg, tmpl, true, zhPosts)
+}
+
+func writeOneBlogHub(cfg config, tmpl *template.Template, isZh bool, posts []docPage) error {
+	filename := "blog.html"
+	lang := "en"
+	inLang := "en"
+	locale := "en_US"
+	altLocale := "zh_CN"
+	pageTitle := "Blog — San Open-Source AI Terminal Coding Agent"
+	h1 := "San Blog"
+	sub := "Feature stories, multi-agent patterns, and engineering notes from building San in Go."
+	rssFile := "feed.xml"
+	rssTitle := "San Blog (EN)"
+	if isZh {
+		filename = "blog.zh.html"
+		lang = "zh"
+		inLang = "zh-Hans"
+		locale = "zh_CN"
+		altLocale = "en_US"
+		pageTitle = "功能博客 — San 开源终端 AI Coding Agent"
+		h1 = "San 功能博客"
+		sub = "围绕轻量终端 Agent、多 Agent 协作、工作流编排与工程实践的真实故事。"
+		rssFile = "feed.zh.xml"
+		rssTitle = "San 功能博客（中文）"
+	}
+
+	canonical := cfg.baseURL + filename
+	ldPosts := make([]map[string]any, 0, len(posts))
+	for _, p := range posts {
+		ldPosts = append(ldPosts, map[string]any{
+			"@type":        "BlogPosting",
+			"headline":     p.title,
+			"description":  p.description,
+			"url":          cfg.baseURL + p.relHTML,
+			"dateModified": p.lastMod,
+			"inLanguage":   inLang,
+		})
+	}
+	ldObj := map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "Blog",
+		"name":        h1,
+		"description": sub,
+		"url":         canonical,
+		"inLanguage":  inLang,
+		"blogPost":    ldPosts,
+	}
+	ldBytes, err := json.MarshalIndent(ldObj, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	type blogPostCard struct {
+		Title       string
+		Description string
+		Href        string
+	}
+	cards := make([]blogPostCard, 0, len(posts))
+	for _, p := range posts {
+		cards = append(cards, blogPostCard{
+			Title:       p.title,
+			Description: p.description,
+			Href:        p.relHTML,
+		})
+	}
+
+	data := struct {
+		Lang      string
+		IsZh      bool
+		PageTitle string
+		H1        string
+		Sub       string
+		Canonical string
+		EnURL     string
+		ZhURL     string
+		Locale    string
+		AltLocale string
+		OGImage   string
+		RSSHref   string
+		RSSTitle  string
+		RSSFile   string
+		RepoURL   string
+		Posts     []blogPostCard
+		JSONLD    template.JS
+	}{
+		Lang:      lang,
+		IsZh:      isZh,
+		PageTitle: pageTitle,
+		H1:        h1,
+		Sub:       sub,
+		Canonical: canonical,
+		EnURL:     cfg.baseURL + "blog.html",
+		ZhURL:     cfg.baseURL + "blog.zh.html",
+		Locale:    locale,
+		AltLocale: altLocale,
+		OGImage:   cfg.baseURL + "og-image.png",
+		RSSHref:   cfg.baseURL + rssFile,
+		RSSTitle:  rssTitle,
+		RSSFile:   rssFile,
+		RepoURL:   cfg.repoURL,
+		Posts:     cards,
+		JSONLD:    template.JS(ldBytes),
+	}
+
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, data); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(cfg.outDir, filename), out.Bytes(), 0o644)
+}
+
+func writeSitemap(cfg config, docs []docPage, gitDates map[string]string) error {
+	staticDate := func(siteRel string) string {
+		return lookupLastMod(gitDates, "site/"+siteRel, cfg.buildDate)
+	}
+	blogLastMod := cfg.buildDate
+	for _, d := range docs {
+		if d.section == "blogs" && d.lastMod > blogLastMod {
+			blogLastMod = d.lastMod
+		}
+	}
+
 	urls := []sitemapURL{
-		{Loc: cfg.baseURL, LastMod: cfg.buildDate, EnHref: cfg.baseURL, ZhHref: cfg.baseURL + "index.zh.html", DefHref: cfg.baseURL},
-		{Loc: cfg.baseURL + "index.zh.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL, ZhHref: cfg.baseURL + "index.zh.html", DefHref: cfg.baseURL},
-		{Loc: cfg.baseURL + "getting-started.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "getting-started.html", ZhHref: cfg.baseURL + "getting-started.zh.html", DefHref: cfg.baseURL + "getting-started.html"},
-		{Loc: cfg.baseURL + "getting-started.zh.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "getting-started.html", ZhHref: cfg.baseURL + "getting-started.zh.html", DefHref: cfg.baseURL + "getting-started.html"},
-		{Loc: cfg.baseURL + "docs.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "docs.html", ZhHref: cfg.baseURL + "docs.zh.html", DefHref: cfg.baseURL + "docs.html"},
-		{Loc: cfg.baseURL + "docs.zh.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "docs.html", ZhHref: cfg.baseURL + "docs.zh.html", DefHref: cfg.baseURL + "docs.html"},
-		{Loc: cfg.baseURL + "vs-claude-code.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "vs-claude-code.html", ZhHref: cfg.baseURL + "vs-claude-code.zh.html", DefHref: cfg.baseURL + "vs-claude-code.html"},
-		{Loc: cfg.baseURL + "vs-claude-code.zh.html", LastMod: cfg.buildDate, EnHref: cfg.baseURL + "vs-claude-code.html", ZhHref: cfg.baseURL + "vs-claude-code.zh.html", DefHref: cfg.baseURL + "vs-claude-code.html"},
-		{Loc: cfg.baseURL + "intro.html", LastMod: cfg.buildDate},
+		{Loc: cfg.baseURL, LastMod: staticDate("index.html"), EnHref: cfg.baseURL, ZhHref: cfg.baseURL + "index.zh.html", DefHref: cfg.baseURL},
+		{Loc: cfg.baseURL + "index.zh.html", LastMod: staticDate("index.zh.html"), EnHref: cfg.baseURL, ZhHref: cfg.baseURL + "index.zh.html", DefHref: cfg.baseURL},
+		{Loc: cfg.baseURL + "getting-started.html", LastMod: staticDate("getting-started.html"), EnHref: cfg.baseURL + "getting-started.html", ZhHref: cfg.baseURL + "getting-started.zh.html", DefHref: cfg.baseURL + "getting-started.html"},
+		{Loc: cfg.baseURL + "getting-started.zh.html", LastMod: staticDate("getting-started.zh.html"), EnHref: cfg.baseURL + "getting-started.html", ZhHref: cfg.baseURL + "getting-started.zh.html", DefHref: cfg.baseURL + "getting-started.html"},
+		{Loc: cfg.baseURL + "docs.html", LastMod: staticDate("docs.html"), EnHref: cfg.baseURL + "docs.html", ZhHref: cfg.baseURL + "docs.zh.html", DefHref: cfg.baseURL + "docs.html"},
+		{Loc: cfg.baseURL + "docs.zh.html", LastMod: staticDate("docs.zh.html"), EnHref: cfg.baseURL + "docs.html", ZhHref: cfg.baseURL + "docs.zh.html", DefHref: cfg.baseURL + "docs.html"},
+		{Loc: cfg.baseURL + "blog.html", LastMod: blogLastMod, EnHref: cfg.baseURL + "blog.html", ZhHref: cfg.baseURL + "blog.zh.html", DefHref: cfg.baseURL + "blog.html"},
+		{Loc: cfg.baseURL + "blog.zh.html", LastMod: blogLastMod, EnHref: cfg.baseURL + "blog.html", ZhHref: cfg.baseURL + "blog.zh.html", DefHref: cfg.baseURL + "blog.html"},
+		{Loc: cfg.baseURL + "models.html", LastMod: staticDate("models.html"), EnHref: cfg.baseURL + "models.html", ZhHref: cfg.baseURL + "models.zh.html", DefHref: cfg.baseURL + "models.html"},
+		{Loc: cfg.baseURL + "models.zh.html", LastMod: staticDate("models.zh.html"), EnHref: cfg.baseURL + "models.html", ZhHref: cfg.baseURL + "models.zh.html", DefHref: cfg.baseURL + "models.html"},
+		{Loc: cfg.baseURL + "vs-claude-code.html", LastMod: staticDate("vs-claude-code.html"), EnHref: cfg.baseURL + "vs-claude-code.html", ZhHref: cfg.baseURL + "vs-claude-code.zh.html", DefHref: cfg.baseURL + "vs-claude-code.html"},
+		{Loc: cfg.baseURL + "vs-claude-code.zh.html", LastMod: staticDate("vs-claude-code.zh.html"), EnHref: cfg.baseURL + "vs-claude-code.html", ZhHref: cfg.baseURL + "vs-claude-code.zh.html", DefHref: cfg.baseURL + "vs-claude-code.html"},
+		{Loc: cfg.baseURL + "intro.html", LastMod: staticDate("intro.html")},
 	}
 
 	for _, d := range docs {
 		u := sitemapURL{
 			Loc:     cfg.baseURL + d.relHTML,
-			LastMod: cfg.buildDate,
+			LastMod: d.lastMod,
 		}
 		if d.enURL != "" && d.zhURL != "" {
 			u.EnHref = d.enURL
@@ -859,10 +1110,10 @@ func writeFeeds(cfg config, docs []docPage) error {
 			enPosts = append(enPosts, d)
 		}
 	}
-	if err := writeOneFeed(cfg, "feed.xml", "San Blog", "Feature stories and engineering notes from San, the open-source AI terminal coding agent.", "en-us", cfg.baseURL+"docs/blogs/index.html", enPosts); err != nil {
+	if err := writeOneFeed(cfg, "feed.xml", "San Blog", "Feature stories and engineering notes from San, the open-source AI terminal coding agent.", "en-us", cfg.baseURL+"blog.html", enPosts); err != nil {
 		return err
 	}
-	return writeOneFeed(cfg, "feed.zh.xml", "San 功能博客", "San 开源终端 AI Coding Agent 的功能故事与工程实践。", "zh-cn", cfg.baseURL+"docs/blogs/index.html", zhPosts)
+	return writeOneFeed(cfg, "feed.zh.xml", "San 功能博客", "San 开源终端 AI Coding Agent 的功能故事与工程实践。", "zh-cn", cfg.baseURL+"blog.zh.html", zhPosts)
 }
 
 func writeOneFeed(cfg config, filename, title, desc, lang, siteLink string, posts []docPage) error {
@@ -899,9 +1150,11 @@ func writeLLMsTxt(cfg config, docs []docPage) error {
 	fmt.Fprintf(&b, "- [Home (English)](%s): Overview, install, comic intro, benchmark, and FAQ.\n", cfg.baseURL)
 	fmt.Fprintf(&b, "- [Home (Chinese)](%sindex.zh.html): Simplified Chinese landing page.\n", cfg.baseURL)
 	fmt.Fprintf(&b, "- [Getting Started](%sgetting-started.html): Install San and connect your model.\n", cfg.baseURL)
+	fmt.Fprintf(&b, "- [Supported Models & Providers](%smodels.html): Anthropic, OpenAI, Copilot, Google/Vertex AI, DeepSeek, Ollama, and custom OpenAI-compatible endpoints.\n", cfg.baseURL)
 	fmt.Fprintf(&b, "- [San vs Claude Code](%svs-claude-code.html): Architecture, benchmark, and feature comparison.\n", cfg.baseURL)
+	fmt.Fprintf(&b, "- [Blog](%sblog.html): Feature stories and engineering notes ([RSS EN](%sfeed.xml) / [RSS ZH](%sfeed.zh.xml)).\n", cfg.baseURL, cfg.baseURL, cfg.baseURL)
 	fmt.Fprintf(&b, "- [Documentation Hub](%sdocs.html): Guides, concepts, operations, and package docs.\n", cfg.baseURL)
-	fmt.Fprintf(&b, "- [Blog RSS (EN)](%sfeed.xml) / [Blog RSS (ZH)](%sfeed.zh.xml)\n", cfg.baseURL, cfg.baseURL)
+	fmt.Fprintf(&b, "- [Full Markdown Corpus (llms-full.txt)](%sllms-full.txt): Consolidated core documentation for LLM context.\n", cfg.baseURL)
 	fmt.Fprintf(&b, "- [GitHub Repository](%s): Source code, releases, and issues.\n\n", cfg.repoURL)
 
 	b.WriteString("## Installation\n\n")
@@ -941,6 +1194,48 @@ func writeLLMsTxt(cfg config, docs []docPage) error {
 	return os.WriteFile(filepath.Join(cfg.outDir, "llms.txt"), []byte(b.String()), 0o644)
 }
 
+func writeLLMsFullTxt(cfg config, docs []docPage) error {
+	coreOrder := []string{
+		"guides/getting-started.md",
+		"features.md",
+		"operations/benchmark.md",
+		"guides/configuration.md",
+		"guides/slash-commands.md",
+		"guides/claude-permission-compat.md",
+		"concepts/context-management.md",
+		"concepts/permission-model.md",
+		"concepts/architecture.md",
+	}
+	byRel := make(map[string]docPage, len(docs))
+	for _, d := range docs {
+		byRel[d.relMD] = d
+	}
+
+	var b strings.Builder
+	b.WriteString("# San — Full Core Documentation\n\n")
+	fmt.Fprintf(&b, "Source: %s | Repository: %s\n\n", cfg.baseURL, cfg.repoURL)
+
+	included := make(map[string]bool)
+	appendDoc := func(d docPage) {
+		if included[d.relMD] {
+			return
+		}
+		included[d.relMD] = true
+		fmt.Fprintf(&b, "\n---\n\n<!-- Source: %s%s -->\n\n%s\n", cfg.baseURL, d.relHTML, strings.TrimSpace(d.rawMD))
+	}
+	for _, rel := range coreOrder {
+		if d, ok := byRel[rel]; ok {
+			appendDoc(d)
+		}
+	}
+	for _, d := range docs {
+		if d.section == "blogs" && d.lang == "en" && path.Base(d.relMD) != "index.md" {
+			appendDoc(d)
+		}
+	}
+	return os.WriteFile(filepath.Join(cfg.outDir, "llms-full.txt"), []byte(b.String()), 0o644)
+}
+
 func xmlEscape(s string) string {
 	var buf bytes.Buffer
 	_ = xml.EscapeText(&buf, []byte(s))
@@ -952,6 +1247,7 @@ const docTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f6f5f1">
 <title>{{.PageTitle}}</title>
 <meta name="description" content="{{.Description}}">
 <link rel="canonical" href="{{.Canonical}}">
@@ -978,6 +1274,7 @@ const docTemplate = `<!DOCTYPE html>
 <link rel="icon" href="{{.Root}}favicon.svg" type="image/svg+xml">
 <link rel="icon" href="{{.Root}}favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="{{.Root}}apple-touch-icon.png">
+<link rel="manifest" href="{{.Root}}site.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
@@ -1021,6 +1318,16 @@ const docTemplate = `<!DOCTYPE html>
           {{- end}}
         </nav>
         {{.BodyHTML}}
+        {{- if or .PrevHref .NextHref}}
+        <nav class="doc-pager" aria-label="{{if .IsZh}}相邻文档{{else}}Adjacent documentation{{end}}">
+          {{- if .PrevHref}}
+          <a href="{{.PrevHref}}"><span class="pager-label">← {{if .IsZh}}上一篇{{else}}Previous{{end}}</span><span class="pager-title">{{.PrevTitle}}</span></a>
+          {{- end}}
+          {{- if .NextHref}}
+          <a class="pager-next" href="{{.NextHref}}"><span class="pager-label">{{if .IsZh}}下一篇{{else}}Next{{end}} →</span><span class="pager-title">{{.NextTitle}}</span></a>
+          {{- end}}
+        </nav>
+        {{- end}}
         <div class="doc-meta-footer">
           <a href="{{.DocsHref}}">← {{if .IsZh}}返回文档目录{{else}}All documentation{{end}}</a>
           <a href="{{.GitHubEdit}}">{{if .IsZh}}在 GitHub 上查看源码 ↗{{else}}View source on GitHub ↗{{end}}</a>
@@ -1046,8 +1353,124 @@ const docTemplate = `<!DOCTYPE html>
     <span>
       <a href="{{.RepoURL}}">GitHub</a> ·
       <a href="{{.DocsHref}}">{{if .IsZh}}文档{{else}}Docs{{end}}</a> ·
+      <a href="{{.BlogHref}}">{{if .IsZh}}博客{{else}}Blog{{end}}</a> ·
+      <a href="{{.ModelsHref}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a> ·
       <a href="{{.VSHref}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a> ·
       <a href="{{.RSSFooter}}">RSS</a> ·
+      <a href="{{.RepoURL}}/blob/main/CONTRIBUTING.md">{{if .IsZh}}参与贡献{{else}}Contributing{{end}}</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>
+`
+
+const blogTemplate = `<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f6f5f1">
+<title>{{.PageTitle}}</title>
+<meta name="description" content="{{.Sub}}">
+<link rel="canonical" href="{{.Canonical}}">
+<link rel="alternate" hreflang="en" href="{{.EnURL}}">
+<link rel="alternate" hreflang="zh-Hans" href="{{.ZhURL}}">
+<link rel="alternate" hreflang="x-default" href="{{.EnURL}}">
+<link rel="alternate" type="application/rss+xml" title="{{.RSSTitle}}" href="{{.RSSHref}}">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="{{.Locale}}">
+<meta property="og:locale:alternate" content="{{.AltLocale}}">
+<meta property="og:title" content="{{.PageTitle}}">
+<meta property="og:description" content="{{.Sub}}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{.Canonical}}">
+<meta property="og:image" content="{{.OGImage}}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{.PageTitle}}">
+<meta name="twitter:description" content="{{.Sub}}">
+<meta name="twitter:image" content="{{.OGImage}}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{{.JSONLD}}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#top">{{if .IsZh}}跳到正文{{else}}Skip to content{{end}}</a>
+
+<nav id="nav" aria-label="{{if .IsZh}}主导航{{else}}Main navigation{{end}}">
+  <div class="wrap">
+    <span class="logo"><a href="{{if .IsZh}}index.zh.html{{else}}index.html{{end}}"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
+    <button class="nav-toggle" aria-label="{{if .IsZh}}切换菜单{{else}}Toggle menu{{end}}" aria-controls="nav-links" aria-expanded="false">{{if .IsZh}}菜单{{else}}Menu{{end}}</button>
+    <div class="nav-links" id="nav-links">
+      <a href="{{if .IsZh}}index.zh.html{{else}}index.html{{end}}#why">{{if .IsZh}}为什么选 San{{else}}Why San{{end}}</a>
+      <a href="{{if .IsZh}}models.zh.html{{else}}models.html{{end}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a>
+      <a href="{{if .IsZh}}vs-claude-code.zh.html{{else}}vs-claude-code.html{{end}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="{{if .IsZh}}getting-started.zh.html{{else}}getting-started.html{{end}}">{{if .IsZh}}快速开始{{else}}Get started{{end}}</a>
+      <a href="{{if .IsZh}}docs.zh.html{{else}}docs.html{{end}}">{{if .IsZh}}文档{{else}}Docs{{end}}</a>
+      <span class="lang-switch">
+        <button class="lang-btn" id="lang-btn" aria-controls="lang-menu" aria-expanded="false"><span id="lang-label">{{if .IsZh}}中文{{else}}EN{{end}}</span><span aria-hidden="true">⌄</span></button>
+        <div class="lang-menu" id="lang-menu"><a href="blog.html" lang="en" hreflang="en">EN</a><a href="blog.zh.html" lang="zh" hreflang="zh">中文</a></div>
+      </span>
+      <a class="nav-cta" href="{{.RepoURL}}">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="page-hero">
+  <div class="wrap">
+    <span class="kicker">{{if .IsZh}}博客 / 功能故事{{else}}Blog / Feature stories{{end}}</span>
+    <h1>{{.H1}}</h1>
+    <p>{{.Sub}}</p>
+  </div>
+</header>
+
+<section style="padding-top: 24px;">
+  <div class="wrap">
+    <div class="blog-grid">
+      {{- range .Posts}}
+      <article class="blog-card">
+        <h2><a href="{{.Href}}">{{.Title}}</a></h2>
+        <p>{{.Description}}</p>
+        <p class="more"><a href="{{.Href}}">{{if $.IsZh}}阅读全文 →{{else}}Read article →{{end}}</a></p>
+      </article>
+      {{- end}}
+    </div>
+
+    <div class="cta-box" style="margin-top: 48px;">
+      <h2>{{if .IsZh}}订阅更新{{else}}Subscribe via RSS{{end}}</h2>
+      <p>{{if .IsZh}}通过 RSS 订阅 San 的最新功能文章与工程实践。{{else}}Follow new feature stories and architecture notes in your RSS reader.{{end}}</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="{{.RSSFile}}">{{if .IsZh}}订阅中文 RSS{{else}}Subscribe to RSS{{end}}</a>
+        <a class="btn btn-ghost" href="{{if .IsZh}}docs.zh.html{{else}}docs.html{{end}}">{{if .IsZh}}浏览文档{{else}}Browse docs{{end}}</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="year">2026</span> San · Apache 2.0</span>
+    <span>
+      <a href="{{.RepoURL}}">GitHub</a> ·
+      <a href="{{if .IsZh}}docs.zh.html{{else}}docs.html{{end}}">{{if .IsZh}}文档{{else}}Docs{{end}}</a> ·
+      <a href="{{if .IsZh}}blog.zh.html{{else}}blog.html{{end}}">{{if .IsZh}}博客{{else}}Blog{{end}}</a> ·
+      <a href="{{if .IsZh}}models.zh.html{{else}}models.html{{end}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a> ·
+      <a href="{{if .IsZh}}vs-claude-code.zh.html{{else}}vs-claude-code.html{{end}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a> ·
+      <a href="{{.RSSFile}}">RSS</a> ·
       <a href="{{.RepoURL}}/blob/main/CONTRIBUTING.md">{{if .IsZh}}参与贡献{{else}}Contributing{{end}}</a>
     </span>
   </div>

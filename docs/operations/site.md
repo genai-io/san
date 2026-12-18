@@ -10,10 +10,11 @@ update the GIFs in the same change.
 - `site/index.html` and `site/index.zh.html`: English and Chinese homepages.
 - `site/getting-started.html` and `site/getting-started.zh.html`: quickstart pages.
 - `site/docs.html` and `site/docs.zh.html`: documentation hubs.
+- `site/models.html` and `site/models.zh.html`: supported AI models and providers pages.
 - `site/vs-claude-code.html` and `site/vs-claude-code.zh.html`: benchmark and feature comparison pages.
-- `site/style.css`: shared website styles, including the intro frame, comparison tables, FAQ, and rendered docs prose.
+- `site/style.css`: shared website styles, including the intro frame, comparison tables, FAQ, blog cards, and rendered docs prose.
 - `site/intro.html`: one self-contained HTML animation with nine timed scenes.
-- `devtools/sitegen/`: pure-Go static generator (`goldmark`) that builds `_site/` with rendered `docs/**/*.html`, `sitemap.xml`, RSS feeds (`feed.xml`, `feed.zh.xml`), and `llms.txt`.
+- `devtools/sitegen/`: pure-Go static generator (`goldmark`) that builds `_site/` with rendered `docs/**/*.html`, bilingual blog hubs (`blog.html`, `blog.zh.html`), `sitemap.xml` (with per-file Git `lastmod`), RSS feeds (`feed.xml`, `feed.zh.xml`), `llms.txt`, and `llms-full.txt`.
 - `assets/san-intro.gif` and `assets/san-intro-dark.gif`: light and dark README exports.
 - `devtools/site/export-intro.mjs`: Chrome capture and FFmpeg GIF export.
 
