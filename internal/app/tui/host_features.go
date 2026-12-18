@@ -287,8 +287,9 @@ func (h *Host) handleBtwCommand(args string) {
 	h.view.Transcript.ScrollToBottom()
 	h.engine.RequestRender()
 
+	parentCtx := h.sessionBackgroundContext()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 		defer cancel()
 		resp, err := snap.Complete(ctx)
 		rec := snap.Recording()

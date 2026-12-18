@@ -306,6 +306,70 @@ func (p *Projection) Unfinished() Unfinished {
 	return u
 }
 
+func isBackgroundUtilityPurpose(purpose string) bool {
+	switch purpose {
+	case PurposeBtw, PurposeSuggest, PurposeRecap, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+		return true
+	default:
+		return false
+	}
+}
+
+// UnfinishedOnResume filters Unfinished to interrupted work at the active
+// branch tail worth surfacing on resume, omitting silent background helpers
+// and historical interruptions superseded by later committed turns.
+func (p *Projection) UnfinishedOnResume() Unfinished {
+	raw := p.Unfinished()
+	if len(raw.Inferences)+len(raw.NeverRan)+len(raw.Unknown) == 0 {
+		return raw
+	}
+	var tailSeq, tailSourceSeq uint64
+	for i := len(p.data.BranchSeqs) - 1; i >= 0; i-- {
+		ev := p.event(p.data.BranchSeqs[i])
+		if ev == nil {
+			continue
+		}
+		switch payload := ev.Payload.(type) {
+		case *MessageAppendPayload:
+			if payload.Accepted {
+				continue
+			}
+		case *ContextCompactPayload, *BranchSummarizePayload:
+		default:
+			continue
+		}
+		tailSeq = ev.Seq
+		if ev.Source != nil && ev.Source.Session == "" {
+			tailSourceSeq = ev.Source.Seq
+		}
+		break
+	}
+
+	var out Unfinished
+	for _, seq := range raw.Inferences {
+		if seq <= tailSeq && seq != tailSourceSeq {
+			continue
+		}
+		if ev := p.event(seq); ev != nil {
+			if start, ok := ev.Payload.(*InferenceStartPayload); ok && isBackgroundUtilityPurpose(start.Purpose) {
+				continue
+			}
+		}
+		out.Inferences = append(out.Inferences, seq)
+	}
+	for _, id := range raw.NeverRan {
+		if c, ok := p.data.ToolCalls[id]; ok && c.Seq >= tailSeq {
+			out.NeverRan = append(out.NeverRan, id)
+		}
+	}
+	for _, id := range raw.Unknown {
+		if c, ok := p.data.ToolCalls[id]; ok && c.Seq >= tailSeq {
+			out.Unknown = append(out.Unknown, id)
+		}
+	}
+	return out
+}
+
 // eventCopy is used for strict JSON detachment on arbitrary untyped maps.
 func eventCopy[T any](v T) T {
 	b, err := json.Marshal(v)

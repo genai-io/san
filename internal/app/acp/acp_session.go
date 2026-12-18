@@ -71,7 +71,7 @@ func (h *acpHost) load(ctx context.Context, turn *acp.Turn, req protocol.LoadSes
 	if err != nil {
 		return response, err
 	}
-	unfinished := history.Unfinished()
+	unfinished := history.UnfinishedOnResume()
 	if len(unfinished.Inferences)+len(unfinished.NeverRan)+len(unfinished.Unknown) > 0 {
 		text := fmt.Sprintf("Interrupted session: unfinished model requests %v; tools that never ran %v; tools with unknown outcome %v. Interrupted work has not been retried.", unfinished.Inferences, unfinished.NeverRan, unfinished.Unknown)
 		if err = turn.SendUpdate(protocol.SessionNotification{Update: acpMessageChunk(text)}); err != nil {

@@ -96,7 +96,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 				err = fmt.Errorf("permission resolution is missing authority")
 				return
 			}
-			if resolved.Finish != nil && ctx.Err() != nil {
+			if (resolved.Finish != nil || resolved.Decision == "allow") && ctx.Err() != nil {
 				resolved.Decision, resolved.Reason = "cancelled", ctx.Err().Error()
 				result = sdkagent.Decision{Block: true, Reason: resolved.Reason}
 			}

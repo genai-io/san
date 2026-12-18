@@ -116,9 +116,12 @@ func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft strin
 		Draft string `json:"draft"`
 	}{Draft: draft})
 
+	sessionCtx := h.sessionBackgroundContext()
 	go func() {
 		reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
+		stopSessionCancel := context.AfterFunc(sessionCtx, cancel)
+		defer stopSessionCancel()
 		if provider == nil || modelID == "" {
 			h.engine.Update(func() {
 				deliver("", fmt.Errorf("no model connected"))

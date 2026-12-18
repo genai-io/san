@@ -13,6 +13,62 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
+// inflightCompletions tracks in-flight utility completions under its own lock so
+// draining them before Session.Close never blocks concurrent inference.finish writes.
+type inflightCompletions struct {
+	mu     sync.Mutex
+	closed bool
+	active map[*Completion]struct{}
+}
+
+func (t *inflightCompletions) add(c *Completion) error {
+	if c == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ErrClosed
+	}
+	if t.active == nil {
+		t.active = map[*Completion]struct{}{}
+	}
+	t.active[c] = struct{}{}
+	return nil
+}
+
+func (t *inflightCompletions) remove(c *Completion) {
+	if c == nil {
+		return
+	}
+	t.mu.Lock()
+	delete(t.active, c)
+	t.mu.Unlock()
+}
+
+func (t *inflightCompletions) close() {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+}
+
+func (t *inflightCompletions) closeAndSnapshot() []*Completion {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.closed = true
+	active := make([]*Completion, 0, len(t.active))
+	for c := range t.active {
+		active = append(active, c)
+	}
+	return active
+}
+
+func (t *inflightCompletions) count() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.active)
+}
+
 // Completion owns one utility request, including its retries, until its domain
 // owner accepts or discards the final result. It never redirects to a new session.
 type Completion struct {
@@ -67,14 +123,21 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		// The final attempt waits for the owner so its result can share a batch.
 		if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr); err != nil {
 			c.err = err
+			c.session.inflight.remove(c)
 			return nil, err
 		}
 		c.current = nil
+	}
+	if err := c.session.inflight.add(c); err != nil {
+		c.err = err
+		c.session.inflight.remove(c)
+		return nil, err
 	}
 	inference, err := c.session.StartInference(ctx, InferenceOptions{Purpose: c.purpose,
 		Provider: provider, Model: model, Request: request, Append: c.append})
 	if err != nil {
 		c.err = err
+		c.session.inflight.remove(c)
 		return nil, err
 	}
 	c.current, c.response, c.callErr, c.returned = inference, nil, nil, false
@@ -99,6 +162,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		if c.discard {
 			c.err = inference.Finish(context.WithoutCancel(persist), c.response, c.callErr)
 			c.closed = c.err == nil
+			c.session.inflight.remove(c)
 			return c.err
 		}
 		return nil
@@ -127,6 +191,7 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 			return fmt.Errorf("completion has no admitted attempt")
 		}
 		c.closed = true
+		c.session.inflight.remove(c)
 		return nil
 	}
 	if !c.returned {
@@ -134,9 +199,11 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 	}
 	if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr, results...); err != nil {
 		c.err = err
+		c.session.inflight.remove(c)
 		return err
 	}
 	c.closed = true
+	c.session.inflight.remove(c)
 	return nil
 }
 
@@ -222,6 +289,7 @@ func (c *Completion) FinishHook(ctx context.Context, audit hook.HookFiredAudit) 
 		// still completed, but no model call may be invented for it.
 		err := c.session.Append(context.WithoutCancel(ctx), event)
 		c.err, c.closed = err, err == nil
+		c.session.inflight.remove(c)
 		c.mu.Unlock()
 		return err
 	}

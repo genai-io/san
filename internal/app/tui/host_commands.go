@@ -516,15 +516,11 @@ func (h *Host) forkCurrentSession() {
 		h.stopPumps()
 		_ = h.runtime.Stop(context.Background())
 	}
-	h.resetRecap()
+	h.cancelSessionBackground()
 	h.shutdownSessionHooks()
-	_ = h.session.Close()
+	_ = h.closeActiveSession()
 	h.releaseGroupOnSwitch()
 	h.retireFlowMain()
-	h.cancelAutopilot()
-	h.cancelMemoryUpdate()
-	h.teardownAutoSkill()
-	h.clearPromptSuggestion()
 	h.resetSessionScopedState()
 	h.session = forked
 	h.bindSessionLifecycle()

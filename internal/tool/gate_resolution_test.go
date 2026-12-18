@@ -140,6 +140,27 @@ func TestCancelledPermissionRecordsWithLiveContext(t *testing.T) {
 	}
 }
 
+func TestCancelledAllowDecisionBecomesCancelledWithoutJudge(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "mode"}}
+	var recorded perm.Resolution
+	gate := HookedPermission(nil, checker, func(ctx context.Context, r perm.Resolution) error {
+		recorded = r
+		if ctx.Err() != nil {
+			t.Errorf("recorder received cancelled context: %v", ctx.Err())
+		}
+		return nil
+	})
+	d, err := gate(ctx, sdkagent.PreToolContext{Call: ai.ToolCall{ID: "call-yolo", Name: "Bash", Input: `{}`}})
+	if err != nil || !d.Block {
+		t.Fatalf("decision=%+v err=%v, want blocked on cancelled ctx", d, err)
+	}
+	if recorded.Decision != "cancelled" || recorded.Reason == "" {
+		t.Fatalf("recorded=%+v, want cancelled decision instead of orphan allow", recorded)
+	}
+}
+
 func TestJudgeCompletionUsesFinalPermission(t *testing.T) {
 	for _, mode := range []string{"allow", "rewrite-denied", "cancelled", "fatal", "without-recorder"} {
 		t.Run(mode, func(t *testing.T) {
