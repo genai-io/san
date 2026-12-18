@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>San 对比 Claude Code — 轻量开源终端 AI Coding Agent 对比</title>
+<meta name="description" content="San 与 Claude Code 客观对比：原生 Go 单文件 vs Node.js 运行时、启动速度与内存占用、首轮框架上下文（约 2.3k vs 20.9k token）、多模型支持与权限规则兼容。">
+<link rel="canonical" href="https://genai-io.github.io/san/vs-claude-code.zh.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/vs-claude-code.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/vs-claude-code.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/vs-claude-code.html">
+<link rel="alternate" type="application/rss+xml" title="San 功能博客（中文）" href="https://genai-io.github.io/san/feed.zh.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="San 对比 Claude Code — 轻量开源终端 AI Coding Agent 对比">
+<meta property="og:description" content="原生 Go 单文件 vs Node.js 运行时：实测性能数据、上下文开销（约 2.3k vs 20.9k token）、多模型自由与选型建议。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://genai-io.github.io/san/vs-claude-code.zh.html">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San 对比 Claude Code — 开源终端 AI Coding Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="San 对比 Claude Code — 轻量开源终端 AI Coding Agent 对比">
+<meta name="twitter:description" content="原生 Go 单文件 vs Node.js 运行时：实测性能数据、上下文开销、多模型自由与选型建议。">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "San 对比 Claude Code — 轻量开源终端 AI Coding Agent 对比",
+  "description": "San 与 Claude Code 在体积、启动耗时、内存占用、首轮上下文开销、多模型支持和权限兼容性方面的实测对比。",
+  "url": "https://genai-io.github.io/san/vs-claude-code.zh.html",
+  "inLanguage": "zh-Hans",
+  "image": "https://genai-io.github.io/san/og-image.png",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "San",
+    "url": "https://genai-io.github.io/san/index.zh.html"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "San", "item": "https://genai-io.github.io/san/index.zh.html" },
+      { "@type": "ListItem", "position": 2, "name": "San 对比 Claude Code", "item": "https://genai-io.github.io/san/vs-claude-code.zh.html" }
+    ]
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#top">跳到正文</a>
+
+<nav id="nav" aria-label="主导航">
+  <div class="wrap">
+    <span class="logo"><a href="index.zh.html"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
+    <button class="nav-toggle" aria-label="切换菜单" aria-controls="nav-links" aria-expanded="false">菜单</button>
+    <div class="nav-links" id="nav-links">
+      <a href="index.zh.html#why">为什么选 San</a>
+      <a href="vs-claude-code.zh.html" aria-current="page">对比 Claude Code</a>
+      <a href="index.zh.html#community">社区</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="getting-started.zh.html">快速开始</a>
+      <a href="docs.zh.html">文档</a>
+      <span class="lang-switch">
+        <button class="lang-btn" id="lang-btn" aria-controls="lang-menu" aria-expanded="false"><span id="lang-label">中文</span><span aria-hidden="true">⌄</span></button>
+        <div class="lang-menu" id="lang-menu"><a href="vs-claude-code.html" lang="en" hreflang="en">EN</a><a href="vs-claude-code.zh.html" lang="zh" hreflang="zh">中文</a></div>
+      </span>
+      <a class="nav-cta" href="https://github.com/genai-io/san">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="page-hero">
+  <div class="wrap">
+    <span class="kicker">对比 / Claude Code 开源替代方案</span>
+    <h1>San 对比 Claude Code</h1>
+    <p>两者都是终端优先的 AI Coding Agent，具备工具调用、Skills、Hooks、MCP 与子 Agent 能力。核心差异在于运行时开销、上下文占用、模型自由度与开源透明度。</p>
+  </div>
+</header>
+
+<section style="padding-top: 24px;">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">核心对比</span>
+      <h2 class="section-title">架构与实测指标一览</h2>
+    </div>
+    <div class="bench-wrap" tabindex="0" role="region" aria-label="San 与 Claude Code 详细对比">
+      <table>
+        <thead>
+          <tr><th scope="col">维度</th><th scope="col">San</th><th scope="col">Claude Code</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>开源协议</td><td class="adv">Apache 2.0（完全开源）</td><td>闭源 CLI</td></tr>
+          <tr><td>运行时依赖</td><td class="adv">单个原生 Go 静态二进制（零运行时依赖）</td><td>Node.js / TypeScript</td></tr>
+          <tr><td>模型与提供商</td><td class="adv">不绑定模型（Anthropic、OpenAI、Google/Vertex AI、Copilot、DeepSeek、Ollama、自定义兼容接口）</td><td>Anthropic Claude 系列（API / Bedrock / Vertex）</td></tr>
+          <tr><td>下载与磁盘占用</td><td class="adv">12 MB 下载 / 38 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
+          <tr><td>启动速度（<code>version</code>）</td><td class="adv">~0.01 秒 / ~32 MB 内存</td><td>~0.20 秒 / ~189 MB 内存</td></tr>
+          <tr><td>简单任务（<code>-p</code>）</td><td class="adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
+          <tr><td>工具调用任务（<code>-p</code>）</td><td class="adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
+          <tr><td>首轮框架上下文</td><td class="adv">~2.3k token（系统提示词 + 工具 schema）</td><td>~20.9k token</td></tr>
+          <tr><td>多 Agent 协作</td><td>子 Agent、跨会话 <code>/group</code> 通信、Flow 协作蓝图</td><td>Subagents 与 Agent Teams</td></tr>
+          <tr><td>观测与调试</td><td>内置 <code>san inspector</code> 浏览器界面（实时回放请求与事件）</td><td>会话日志 / 调试输出</td></tr>
+          <tr><td>生态兼容</td><td>支持 <code>AGENTS.md</code>、Skills、MCP，并兼容 Claude 权限规则语法</td><td>原生 <code>CLAUDE.md</code>、Skills、MCP、Hooks</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="bench-note">性能数据基于 Apple Silicon、同一模型（<code>claude-sonnet-4-6</code>）对比 San v1.13.2 与 Claude Code v2.1.112；首轮框架上下文单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">查看完整测量方法与说明 →</a></p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">如何选择</span>
+      <h2 class="section-title">哪一个更适合你的工作流？</h2>
+      <p class="section-sub">取决于你更看重轻量、可定制的多模型开放运行时，还是 Anthropic 第一方集成体验。</p>
+    </div>
+    <div class="vs-grid">
+      <div class="vs-card">
+        <h3>如果你需要这些，选 San：</h3>
+        <ul>
+          <li><strong>自由切换模型</strong> —— 通过 <code>/models</code> 在 Claude、GPT、Gemini、DeepSeek、GitHub Copilot、Vertex AI、本地 Ollama 等模型之间随时切换，不必更换工具。</li>
+          <li><strong>极致轻量</strong> —— 约 12 MB 单文件静态二进制，约 0.01 秒启动，适合容器、远程 SSH 服务器、CI Runner 和低内存环境。</li>
+          <li><strong>精简上下文开销</strong> —— 首轮框架开销仅约 2.3k token，把更多上下文窗口留给你的代码而不是冗长的内置提示词。</li>
+          <li><strong>透明可控</strong> —— Apache 2.0 开源代码，可定制系统提示词与 Persona，并可用 <code>san inspector</code> 直接查看发给模型的完整请求。</li>
+          <li><strong>跨终端协作</strong> —— 用 <code>/group</code> 让多个独立终端会话协作，或用 Flow 编排带检查点的多步骤工作流。</li>
+        </ul>
+      </div>
+      <div class="vs-card">
+        <h3>以下场景可能更适合 Claude Code：</h3>
+        <ul>
+          <li><strong>Anthropic 第一方订阅体验</strong> —— 希望直接使用 Claude Pro/Max 套餐及 Anthropic 最新推出的专属功能。</li>
+          <li><strong>IDE 与浏览器原生集成</strong> —— 需要 Anthropic 官方维护的 VS Code / JetBrains 或 Chrome 集成。</li>
+          <li><strong>开箱即用的固定预设</strong> —— 只使用 Claude 模型，且偏好官方托管的默认框架。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">并行体验</span>
+      <h2 class="section-title">两分钟内上手对比。</h2>
+      <p class="section-sub">San 作为独立二进制安装，不影响现有工具，并支持 <a href="https://github.com/genai-io/san/blob/main/docs/guides/claude-permission-compat.md">Claude Code 权限规则配置</a>、<code>AGENTS.md</code> 与 MCP。</p>
+    </div>
+    <div class="steps" style="margin-top: 24px;">
+      <div class="step">
+        <div class="num">1</div>
+        <div class="step-body">
+          <h3>安装原生二进制</h3>
+          <div class="cmd">
+            <span class="prompt">$</span>
+            <code id="vs-install-cmd">brew install genai-io/san/san</code>
+            <button class="copy-btn" data-copy="vs-install-cmd" aria-live="polite">复制</button>
+          </div>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">2</div>
+        <div class="step-body">
+          <h3>启动并连接任意模型</h3>
+          <p>运行 <code class="inline">san</code>，输入 <code class="inline">/models</code>，即可连接 Anthropic、OpenAI、Google、GitHub Copilot、DeepSeek 或本地 Ollama。</p>
+        </div>
+      </div>
+    </div>
+    <div class="cta-box" style="margin-top: 32px;">
+      <h2>准备在你的项目里亲自试试？</h2>
+      <p>查看完整安装指南，或浏览文档了解 San 的模型请求与架构设计。</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="getting-started.zh.html">快速开始</a>
+        <a class="btn btn-ghost" href="docs.zh.html">浏览文档</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="year">2026</span> San · Apache 2.0</span>
+    <span>
+      <a href="https://github.com/genai-io/san">GitHub</a> ·
+      <a href="docs.zh.html">文档</a> ·
+      <a href="vs-claude-code.zh.html">对比 Claude Code</a> ·
+      <a href="feed.zh.xml">RSS</a> ·
+      <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">参与贡献</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>

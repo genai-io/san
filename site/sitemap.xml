@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://genai-io.github.io/san/</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/index.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/index.zh.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/index.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/getting-started.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/getting-started.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/getting-started.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/getting-started.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/getting-started.zh.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/getting-started.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/getting-started.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/getting-started.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/docs.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/docs.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/docs.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/docs.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/docs.zh.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/docs.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/docs.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/docs.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/vs-claude-code.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/vs-claude-code.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/vs-claude-code.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/vs-claude-code.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/vs-claude-code.zh.html</loc>
+    <lastmod>2026-12-18</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/vs-claude-code.html"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/vs-claude-code.zh.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/vs-claude-code.html"/>
+  </url>
+  <url>
+    <loc>https://genai-io.github.io/san/intro.html</loc>
+    <lastmod>2026-12-18</lastmod>
+  </url>
+</urlset>

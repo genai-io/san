@@ -3,19 +3,106 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>San — Minimal overhead. Maximum agent.</title>
-<meta name="description" content="An open-source terminal agent in one native binary. Choose your model, shape its behavior, and coordinate agents with control and visibility.">
-<meta property="og:title" content="San — Minimal overhead. Maximum agent.">
-<meta property="og:description" content="A lightweight, model-agnostic terminal agent. Open source, configurable, and built for collaboration.">
+<title>San — Open-Source AI Terminal Coding Agent in Go</title>
+<meta name="description" content="San is a lightweight, open-source AI terminal coding agent in one native Go binary. Model-agnostic, lean context (~2.3k tokens), multi-agent coordination, and full execution control.">
+<link rel="canonical" href="https://genai-io.github.io/san/">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/index.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/">
+<link rel="alternate" type="application/rss+xml" title="San Blog (EN)" href="https://genai-io.github.io/san/feed.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:title" content="San — Open-Source AI Terminal Coding Agent in Go">
+<meta property="og:description" content="Minimal overhead. Maximum agent. One native Go binary, model-agnostic, lean context, and multi-agent coordination.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://genai-io.github.io/san/">
-<meta property="og:image" content="https://genai-io.github.io/san/san.png">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — Open-source AI terminal coding agent: 0.01s startup, 12 MB download, 2.3k tokens of harness context">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="San — Open-Source AI Terminal Coding Agent in Go">
+<meta name="twitter:description" content="Minimal overhead. Maximum agent. One native Go binary, model-agnostic, lean context, and multi-agent coordination.">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "San",
+  "alternateName": "三",
+  "url": "https://genai-io.github.io/san/",
+  "description": "An open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary with minimal context overhead and multi-agent coordination.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux, Windows",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "codeRepository": "https://github.com/genai-io/san",
+  "downloadUrl": "https://github.com/genai-io/san/releases",
+  "image": "https://genai-io.github.io/san/og-image.png",
+  "inLanguage": "en",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is San?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San is an open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary under the Apache 2.0 license. It runs on macOS, Linux, and Windows with no Node.js or Python runtime required."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which AI models and providers does San support?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San supports Anthropic, OpenAI (API and ChatGPT subscription), GitHub Copilot, Google (Gemini API and Vertex AI), DeepSeek, Moonshot, Alibaba, MiniMax, Z.ai/GLM, Ollama local models, and custom OpenAI-compatible endpoints. Switch anytime with /models."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How is San different from Claude Code?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San is fully open source (Apache 2.0), model-agnostic, and compiled into a single ~12 MB Go binary with ~2.3k tokens of first-turn harness overhead, compared to Claude Code's proprietary Node.js CLI and ~20.9k tokens of baseline harness context."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does San support MCP servers, skills, and Claude permission rules?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. San supports MCP servers over stdio and HTTP, SKILL.md skills, plugins, lifecycle hooks, AGENTS.md project instructions, and Claude Code permission rule syntax."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How does San coordinate multiple agents?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San supports foreground and background subagents, in-process agent messaging, cross-session /group collaboration across separate terminals, and Flow blueprints with step checkpoints."
+      }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <a class="skip-link" href="#top">Skip to content</a>
@@ -129,10 +216,37 @@
         </tbody>
       </table>
     </div>
-    <p class="bench-note">Task figures are wall time / peak RSS in print mode; network and API latency vary. Startup measures the <code>version</code> command, not time to an interactive prompt. ¹ Download comparison excludes the additional Node runtime. ² Harness context is system prompt + tool schemas on an empty first turn, measured separately on San v1.22.0 vs Claude Code v2.1.220. All other rows are from the San v1.13.2 / Claude Code v2.1.112 run. <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">Method and reproduction →</a></p>
+    <p class="bench-note">Task figures are wall time / peak RSS in print mode; network and API latency vary. Startup measures the <code>version</code> command, not time to an interactive prompt. ¹ Download comparison excludes the additional Node runtime. ² Harness context is system prompt + tool schemas on an empty first turn, measured separately on San v1.22.0 vs Claude Code v2.1.220. All other rows are from the San v1.13.2 / Claude Code v2.1.112 run. <a href="vs-claude-code.html">Full San vs Claude Code comparison →</a> · <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">Method and reproduction →</a></p>
   </div>
 </section>
-<section id="community">
+<section id="faq">
+  <div class="wrap">
+    <div class="section-head"><span class="kicker">FAQ</span><h2 class="section-title">Common questions.</h2></div>
+    <div class="faq-list">
+      <details>
+        <summary>What is San?</summary>
+        <p>San is an open-source, model-agnostic AI terminal coding agent shipped as a single native Go binary (Apache 2.0). It runs on macOS, Linux, and Windows without Node.js or Python.</p>
+      </details>
+      <details>
+        <summary>Which AI models and providers does San support?</summary>
+        <p>San works with Anthropic, OpenAI (API and ChatGPT subscription), GitHub Copilot, Google (Gemini API and Vertex AI), DeepSeek, Moonshot, Alibaba, MiniMax, Z.ai/GLM, local Ollama models, and custom OpenAI-compatible endpoints. Switch anytime with <code>/models</code>.</p>
+      </details>
+      <details>
+        <summary>How is San different from Claude Code?</summary>
+        <p>San is Apache 2.0 open source, model-agnostic, and built in Go (~12 MB download, ~0.01s <code>version</code> startup, ~2.3k tokens of first-turn harness overhead). See the full <a href="vs-claude-code.html">San vs Claude Code comparison</a>.</p>
+      </details>
+      <details>
+        <summary>Does San support MCP servers, skills, and Claude permission rules?</summary>
+        <p>Yes. San supports stdio and HTTP MCP servers, <code>SKILL.md</code> skills, plugins, hooks, <code>AGENTS.md</code> project instructions, and <a href="https://github.com/genai-io/san/blob/main/docs/guides/claude-permission-compat.md">Claude Code permission rules</a>.</p>
+      </details>
+      <details>
+        <summary>How does multi-agent collaboration work?</summary>
+        <p>Delegate tasks to foreground or background subagents, exchange messages across independent terminal sessions with <code>/group</code>, or run checkpointed multi-step <a href="https://github.com/genai-io/san/blob/main/docs/blogs/flow.md">Flow blueprints</a>.</p>
+      </details>
+    </div>
+  </div>
+</section>
+<section id="community" class="band">
   <div class="wrap">
     <div class="section-head"><span class="kicker">Community</span><h2 class="section-title">Build with us.</h2><p class="section-sub">Share skills, ask questions, and help shape San.</p></div>
     <div class="community-row">
@@ -142,6 +256,6 @@
   </div>
 </section>
 </main>
-<footer><div class="wrap"><span>© <span id="year">2026</span> San · Apache 2.0</span><span><a href="https://github.com/genai-io/san">GitHub</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">Contributing</a></span></div></footer>
+<footer><div class="wrap"><span>© <span id="year">2026</span> San · Apache 2.0</span><span><a href="https://github.com/genai-io/san">GitHub</a> · <a href="docs.html">Docs</a> · <a href="vs-claude-code.html">vs Claude Code</a> · <a href="feed.xml">RSS</a> · <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">Contributing</a></span></div></footer>
 </body>
 </html>

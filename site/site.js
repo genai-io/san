@@ -147,18 +147,20 @@ if (introPlay) {
 
 const languageButton = document.getElementById('lang-btn');
 const languageMenu = document.getElementById('lang-menu');
-const page = location.pathname.split('/').pop() || 'index.html';
-const base = page.replace(/(?:\.zh)?\.html$/, '');
-languageMenu.replaceChildren();
-[['en', 'EN'], ['zh', '中文']].forEach(([code, label]) => {
-  const link = document.createElement('a');
-  link.textContent = label;
-  link.lang = code;
-  link.hreflang = code;
-  link.href = base + (code === 'zh' ? '.zh.html' : '.html') + location.hash;
-  if (code === document.documentElement.lang) link.setAttribute('aria-current', 'page');
-  languageMenu.appendChild(link);
-});
+if (languageButton && languageMenu && languageMenu.dataset.static !== '1') {
+  const page = location.pathname.split('/').pop() || 'index.html';
+  const base = page.replace(/(?:\.zh)?\.html$/, '');
+  languageMenu.replaceChildren();
+  [['en', 'EN'], ['zh', '中文']].forEach(([code, label]) => {
+    const link = document.createElement('a');
+    link.textContent = label;
+    link.lang = code;
+    link.hreflang = code;
+    link.href = base + (code === 'zh' ? '.zh.html' : '.html') + location.hash;
+    if (code === document.documentElement.lang) link.setAttribute('aria-current', 'page');
+    languageMenu.appendChild(link);
+  });
+}
 function closeLanguage() {
   languageMenu.classList.remove('open');
   languageButton.setAttribute('aria-expanded', 'false');

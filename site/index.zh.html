@@ -3,19 +3,106 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>San — 精简开销，释放 Agent 潜力。</title>
-<meta name="description" content="一个原生二进制里的开源终端 Agent。自选模型，定义行为，协调多个 Agent，控制权始终在你手中。">
-<meta property="og:title" content="San — 精简开销，释放 Agent 潜力。">
-<meta property="og:description" content="轻量、不绑定模型的终端 Agent。开源、可配置，为协作而构建。">
+<title>San — 轻量开源终端 AI Coding Agent（原生 Go 单文件）</title>
+<meta name="description" content="San 是单个原生 Go 二进制里的开源终端 AI Coding Agent。不绑定模型，约 2.3k token 精简上下文，支持多 Agent 协作、权限控制与可观测性。">
+<link rel="canonical" href="https://genai-io.github.io/san/index.zh.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/index.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/">
+<link rel="alternate" type="application/rss+xml" title="San 功能博客（中文）" href="https://genai-io.github.io/san/feed.zh.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="San — 轻量开源终端 AI Coding Agent（原生 Go 单文件）">
+<meta property="og:description" content="精简开销，释放 Agent 潜力。单个原生 Go 二进制，不绑定模型，轻量上下文，支持多 Agent 协作。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://genai-io.github.io/san/index.zh.html">
-<meta property="og:image" content="https://genai-io.github.io/san/san.png">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San — 开源终端 AI Coding Agent：0.01 秒启动、12 MB 下载、2.3k token 框架上下文">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="San — 轻量开源终端 AI Coding Agent（原生 Go 单文件）">
+<meta name="twitter:description" content="精简开销，释放 Agent 潜力。单个原生 Go 二进制，不绑定模型，轻量上下文，支持多 Agent 协作。">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "San",
+  "alternateName": "三",
+  "url": "https://genai-io.github.io/san/index.zh.html",
+  "description": "单个原生 Go 二进制里的开源终端 AI Coding Agent，不绑定模型，精简上下文开销，支持多 Agent 协作与权限控制。",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux, Windows",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "codeRepository": "https://github.com/genai-io/san",
+  "downloadUrl": "https://github.com/genai-io/san/releases",
+  "image": "https://genai-io.github.io/san/og-image.png",
+  "inLanguage": "zh-Hans",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "San 是什么？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San 是采用 Apache 2.0 协议的开源、不绑定模型的终端 AI Coding Agent，编译为单个原生 Go 二进制文件，支持 macOS、Linux 和 Windows，无需 Node.js 或 Python 运行时。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "San 支持哪些大模型和提供商？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "支持 Anthropic、OpenAI（API 与 ChatGPT 订阅）、GitHub Copilot、Google（Gemini API 与 Vertex AI）、DeepSeek、Moonshot、阿里云百炼、MiniMax、智谱 GLM、本地 Ollama 以及自定义 OpenAI 兼容接口，随时可用 /models 切换。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "San 和 Claude Code 有什么区别？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "San 基于 Apache 2.0 完全开源且不绑定模型，以单个约 12 MB 的 Go 原生二进制运行，首轮框架上下文仅约 2.3k token，相比 Claude Code 的 Node.js CLI 和约 20.9k token 框架上下文更加轻量透明。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "San 是否支持 MCP、Skills 和 Claude 权限规则？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "支持。San 内置 stdio 与 HTTP MCP 服务器支持、SKILL.md 技能、插件、Hooks、AGENTS.md 项目指令，并兼容 Claude Code 权限规则语法。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "San 如何实现多 Agent 协作？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "支持前后台子 Agent 委派、进程内消息通信、通过 /group 让多个独立终端会话协作，以及支持检查点续跑的 Flow 协作蓝图。"
+      }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <a class="skip-link" href="#top">跳到正文</a>
@@ -109,7 +196,7 @@
         <div class="body"><h3>决定能做什么，看清做了什么。</h3><p>配置执行权限，检查模型上下文和工具调用。由你决定 Agent 的行动范围，事后查看运行过程，不必靠猜。</p><div class="keys"><span>Shift+Tab</span><span>san inspector</span></div></div>
       </article>
     </div>
-    <p class="more"><a href="https://github.com/genai-io/san/blob/main/docs/features.md">全部功能</a> · <a href="https://github.com/genai-io/san/blob/main/docs/concepts/architecture.md">架构</a></p>
+    <p class="more"><a href="https://github.com/genai-io/san/blob/main/docs/features.zh.md">全部功能</a> · <a href="https://github.com/genai-io/san/blob/main/docs/concepts/architecture.md">架构</a></p>
   </div>
 </section>
 <section id="benchmark" class="band">
@@ -129,10 +216,37 @@
         </tbody>
       </table>
     </div>
-    <p class="bench-note">任务数据为打印模式的总耗时 / 峰值 RSS；网络与 API 延迟会影响结果。启动数据测量 <code>version</code> 命令，并非进入交互界面的时间。¹ 下载体积的比值不包含额外的 Node 运行时。² 框架上下文指空白首轮的系统提示词 + 工具 schema，单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。其余各行来自 San v1.13.2 / Claude Code v2.1.112 的测试。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">测量方法与复现 →</a></p>
+    <p class="bench-note">任务数据为打印模式的总耗时 / 峰值 RSS；网络与 API 延迟会影响结果。启动数据测量 <code>version</code> 命令，并非进入交互界面的时间。¹ 下载体积的比值不包含额外的 Node 运行时。² 框架上下文指空白首轮的系统提示词 + 工具 schema，单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。其余各行来自 San v1.13.2 / Claude Code v2.1.112 的测试。<a href="vs-claude-code.zh.html">查看完整 San 对比 Claude Code →</a> · <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">测量方法与复现 →</a></p>
   </div>
 </section>
-<section id="community">
+<section id="faq">
+  <div class="wrap">
+    <div class="section-head"><span class="kicker">常见问题</span><h2 class="section-title">快速了解常见疑问。</h2></div>
+    <div class="faq-list">
+      <details>
+        <summary>San 是什么？</summary>
+        <p>San 是 Apache 2.0 开源、不绑定模型的终端 AI Coding Agent，打包为单个原生 Go 二进制文件，支持 macOS、Linux 与 Windows，无需安装 Node.js 或 Python。</p>
+      </details>
+      <details>
+        <summary>San 支持哪些大模型和提供商？</summary>
+        <p>支持 Anthropic、OpenAI（API 与 ChatGPT 订阅）、GitHub Copilot、Google（Gemini API 与 Vertex AI）、DeepSeek、Moonshot、阿里云百炼、MiniMax、智谱 GLM、本地 Ollama 及自定义 OpenAI 兼容接口，随时用 <code>/models</code> 切换。</p>
+      </details>
+      <details>
+        <summary>San 和 Claude Code 有什么区别？</summary>
+        <p>San 完全开源且不绑定模型，单文件 Go 运行时约 12 MB、<code>version</code> 启动约 0.01 秒、首轮框架上下文仅约 2.3k token。详见 <a href="vs-claude-code.zh.html">San 对比 Claude Code</a>。</p>
+      </details>
+      <details>
+        <summary>San 是否支持 MCP、Skills 和 Claude 权限规则？</summary>
+        <p>支持。San 支持 stdio / HTTP MCP 服务器、<code>SKILL.md</code> 技能、插件、Hooks、<code>AGENTS.md</code> 项目指令，并兼容 <a href="https://github.com/genai-io/san/blob/main/docs/guides/claude-permission-compat.md">Claude Code 权限规则</a>。</p>
+      </details>
+      <details>
+        <summary>San 如何实现多 Agent 协作？</summary>
+        <p>支持前后台子 Agent 委派，用 <code>/group</code> 连接多个独立终端会话互发消息，或用带检查点的 <a href="https://github.com/genai-io/san/blob/main/docs/blogs/flow.zh.md">Flow 协作蓝图</a> 编排复杂工作流。</p>
+      </details>
+    </div>
+  </div>
+</section>
+<section id="community" class="band">
   <div class="wrap">
     <div class="section-head"><span class="kicker">社区</span><h2 class="section-title">一起构建 San。</h2><p class="section-sub">分享技能与实践，提出问题，参与 San 的发展。</p></div>
     <div class="community-row">
@@ -142,6 +256,6 @@
   </div>
 </section>
 </main>
-<footer><div class="wrap"><span>© <span id="year">2026</span> San · Apache 2.0</span><span><a href="https://github.com/genai-io/san">GitHub</a> · <a href="docs.zh.html">文档</a> · <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">参与贡献</a></span></div></footer>
+<footer><div class="wrap"><span>© <span id="year">2026</span> San · Apache 2.0</span><span><a href="https://github.com/genai-io/san">GitHub</a> · <a href="docs.zh.html">文档</a> · <a href="vs-claude-code.zh.html">对比 Claude Code</a> · <a href="feed.zh.xml">RSS</a> · <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">参与贡献</a></span></div></footer>
 </body>
 </html>

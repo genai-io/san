@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>San vs Claude Code — Open-Source AI Terminal Coding Agent Comparison</title>
+<meta name="description" content="Objective comparison of San and Claude Code: startup time, memory footprint, first-turn harness context (~2.3k vs ~20.9k tokens), model flexibility, and permission compatibility.">
+<link rel="canonical" href="https://genai-io.github.io/san/vs-claude-code.html">
+<link rel="alternate" hreflang="en" href="https://genai-io.github.io/san/vs-claude-code.html">
+<link rel="alternate" hreflang="zh-Hans" href="https://genai-io.github.io/san/vs-claude-code.zh.html">
+<link rel="alternate" hreflang="x-default" href="https://genai-io.github.io/san/vs-claude-code.html">
+<link rel="alternate" type="application/rss+xml" title="San Blog (EN)" href="https://genai-io.github.io/san/feed.xml">
+<meta property="og:site_name" content="San">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:title" content="San vs Claude Code — Open-Source AI Terminal Coding Agent Comparison">
+<meta property="og:description" content="Single native Go binary vs Node.js runtime: benchmark measurements, context overhead (~2.3k vs ~20.9k tokens), model choice, and when to pick each tool.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://genai-io.github.io/san/vs-claude-code.html">
+<meta property="og:image" content="https://genai-io.github.io/san/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="San vs Claude Code — Open-source AI terminal coding agent comparison">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="San vs Claude Code — Open-Source AI Terminal Coding Agent Comparison">
+<meta name="twitter:description" content="Single native Go binary vs Node.js runtime: benchmark measurements, context overhead, model choice, and when to pick each tool.">
+<meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Geist:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "San vs Claude Code — Open-Source AI Terminal Coding Agent Comparison",
+  "description": "Measured comparison between San and Claude Code covering download size, startup latency, memory usage, harness token overhead, model flexibility, and permission compatibility.",
+  "url": "https://genai-io.github.io/san/vs-claude-code.html",
+  "inLanguage": "en",
+  "image": "https://genai-io.github.io/san/og-image.png",
+  "isPartOf": {
+    "@type": "WebSite",
+    "name": "San",
+    "url": "https://genai-io.github.io/san/"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      { "@type": "ListItem", "position": 1, "name": "San", "item": "https://genai-io.github.io/san/" },
+      { "@type": "ListItem", "position": 2, "name": "San vs Claude Code", "item": "https://genai-io.github.io/san/vs-claude-code.html" }
+    ]
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#top">Skip to content</a>
+
+<nav id="nav" aria-label="Main navigation">
+  <div class="wrap">
+    <span class="logo"><a href="index.html"><img class="logo-mark" src="logo.svg" alt="" width="28" height="25"><span class="wordmark">San<span class="spark">三</span></span></a></span>
+    <button class="nav-toggle" aria-label="Toggle menu" aria-controls="nav-links" aria-expanded="false">Menu</button>
+    <div class="nav-links" id="nav-links">
+      <a href="index.html#why">Why San</a>
+      <a href="vs-claude-code.html" aria-current="page">vs Claude Code</a>
+      <a href="index.html#community">Community</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="getting-started.html">Get started</a>
+      <a href="docs.html">Docs</a>
+      <span class="lang-switch">
+        <button class="lang-btn" id="lang-btn" aria-controls="lang-menu" aria-expanded="false"><span id="lang-label">EN</span><span aria-hidden="true">⌄</span></button>
+        <div class="lang-menu" id="lang-menu"><a href="vs-claude-code.html" lang="en" hreflang="en">EN</a><a href="vs-claude-code.zh.html" lang="zh" hreflang="zh">中文</a></div>
+      </span>
+      <a class="nav-cta" href="https://github.com/genai-io/san">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="page-hero">
+  <div class="wrap">
+    <span class="kicker">Comparison / Open-source Claude Code alternative</span>
+    <h1>San vs Claude Code</h1>
+    <p>Both are terminal-first AI coding agents with tools, skills, hooks, MCP, and subagents. The core differences are runtime weight, context overhead, model freedom, and open-source transparency.</p>
+  </div>
+</header>
+
+<section style="padding-top: 24px;">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">At a glance</span>
+      <h2 class="section-title">Architecture and capability comparison</h2>
+    </div>
+    <div class="bench-wrap" tabindex="0" role="region" aria-label="San vs Claude Code feature comparison">
+      <table>
+        <thead>
+          <tr><th scope="col">Dimension</th><th scope="col">San</th><th scope="col">Claude Code</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>License &amp; source</td><td class="adv">Apache 2.0 (fully open source)</td><td>Proprietary CLI</td></tr>
+          <tr><td>Runtime</td><td class="adv">Single static Go binary (zero runtime deps)</td><td>Node.js / TypeScript</td></tr>
+          <tr><td>Models &amp; providers</td><td class="adv">Model-agnostic (Anthropic, OpenAI, Google/Vertex AI, Copilot, DeepSeek, Ollama, OpenAI-compatible)</td><td>Anthropic Claude models (API / Bedrock / Vertex)</td></tr>
+          <tr><td>Download / disk footprint</td><td class="adv">12 MB download / 38 MB on disk</td><td>63 MB + Node.js (~112 MB) / ~175 MB total</td></tr>
+          <tr><td>Startup (<code>version</code>)</td><td class="adv">~0.01s / ~32 MB RSS</td><td>~0.20s / ~189 MB RSS</td></tr>
+          <tr><td>Simple task (<code>-p</code>)</td><td class="adv">~2.4s / 39 MB RSS</td><td>~10.4s / 286 MB RSS</td></tr>
+          <tr><td>Tool-use task (<code>-p</code>)</td><td class="adv">~3.3s / 39 MB RSS</td><td>~26.0s / 285 MB RSS</td></tr>
+          <tr><td>First-turn harness context</td><td class="adv">~2.3k tokens (system prompt + tool schemas)</td><td>~20.9k tokens</td></tr>
+          <tr><td>Multi-agent collaboration</td><td>Subagents, cross-session <code>/group</code> messaging, Flow blueprints</td><td>Subagents and Agent Teams</td></tr>
+          <tr><td>Inspection &amp; debugging</td><td>Built-in <code>san inspector</code> browser UI (live request &amp; event replay)</td><td>Session logs / debug output</td></tr>
+          <tr><td>Ecosystem compatibility</td><td>Reads <code>AGENTS.md</code>, skills, MCP servers, and Claude permission rule syntax</td><td>Native <code>CLAUDE.md</code>, skills, MCP, hooks</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="bench-note">Performance rows compare San v1.13.2 vs Claude Code v2.1.112 on Apple Silicon using the same Anthropic model (<code>claude-sonnet-4-6</code>). First-turn harness context was measured separately on San v1.22.0 vs Claude Code v2.1.220. <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">Full benchmark method and caveats →</a></p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">Tradeoffs</span>
+      <h2 class="section-title">Which one fits your workflow?</h2>
+      <p class="section-sub">The best choice depends on whether you want a lean, customizable multi-model runtime or Anthropic's integrated first-party stack.</p>
+    </div>
+    <div class="vs-grid">
+      <div class="vs-card">
+        <h3>Choose San if you want…</h3>
+        <ul>
+          <li><strong>Model freedom</strong> — switch between Claude, GPT, Gemini, DeepSeek, GitHub Copilot, Vertex AI, or local Ollama via <code>/models</code> without changing tools.</li>
+          <li><strong>Minimal overhead</strong> — a single ~12 MB static binary that starts in ~0.01s and runs cleanly on containers, SSH boxes, CI runners, and low-RAM hosts.</li>
+          <li><strong>Lean context window</strong> — ~2.3k tokens of baseline harness overhead so more of your context budget goes to code, not framework prompts.</li>
+          <li><strong>Full transparency</strong> — Apache 2.0 source code, explicit request layout, configurable personas/prompts, and <code>san inspector</code> to inspect every payload sent to the model.</li>
+          <li><strong>Cross-session coordination</strong> — connect separate terminal sessions with <code>/group</code> or run checkpointed multi-step Flow blueprints.</li>
+        </ul>
+      </div>
+      <div class="vs-card">
+        <h3>Claude Code may fit better if you want…</h3>
+        <ul>
+          <li><strong>Anthropic-native subscription &amp; features</strong> — tight integration with Claude Pro/Max plans and Anthropic's first-party product features as soon as they launch.</li>
+          <li><strong>IDE &amp; browser integrations</strong> — built-in VS Code / JetBrains extensions and Chrome integrations maintained directly by Anthropic.</li>
+          <li><strong>Zero-config opinionated defaults</strong> — if you prefer an Anthropic-managed harness and only plan to use Claude models.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">Try it alongside Claude Code</span>
+      <h2 class="section-title">Start in under two minutes.</h2>
+      <p class="section-sub">San installs as a standalone binary, respects repository instructions and MCP servers, and supports <a href="https://github.com/genai-io/san/blob/main/docs/guides/claude-permission-compat.md">Claude Code permission rules</a>.</p>
+    </div>
+    <div class="steps" style="margin-top: 24px;">
+      <div class="step">
+        <div class="num">1</div>
+        <div class="step-body">
+          <h3>Install the native binary</h3>
+          <div class="cmd">
+            <span class="prompt">$</span>
+            <code id="vs-install-cmd">brew install genai-io/san/san</code>
+            <button class="copy-btn" data-copy="vs-install-cmd" aria-live="polite">Copy</button>
+          </div>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">2</div>
+        <div class="step-body">
+          <h3>Launch and pick any model</h3>
+          <p>Run <code class="inline">san</code>, type <code class="inline">/models</code>, and connect Anthropic, OpenAI, Google, GitHub Copilot, DeepSeek, or Ollama.</p>
+        </div>
+      </div>
+    </div>
+    <div class="cta-box" style="margin-top: 32px;">
+      <h2>Ready to compare on your own repo?</h2>
+      <p>Follow the full install guide or inspect how San builds each model request.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="getting-started.html">Getting started</a>
+        <a class="btn btn-ghost" href="docs.html">Browse documentation</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="year">2026</span> San · Apache 2.0</span>
+    <span>
+      <a href="https://github.com/genai-io/san">GitHub</a> ·
+      <a href="docs.html">Docs</a> ·
+      <a href="vs-claude-code.html">vs Claude Code</a> ·
+      <a href="feed.xml">RSS</a> ·
+      <a href="https://github.com/genai-io/san/blob/main/CONTRIBUTING.md">Contributing</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>
