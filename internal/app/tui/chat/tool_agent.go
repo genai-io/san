@@ -750,7 +750,7 @@ func activityMetadataKey(line string) string {
 
 func agentStatusLine(activity []string) string {
 	for _, a := range slices.Backward(activity) {
-		line := strings.TrimSpace(a)
+		line := strings.TrimSpace(ansi.Strip(a))
 		if line == "" || activityMetadataKey(line) != "" {
 			continue
 		}

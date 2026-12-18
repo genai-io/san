@@ -237,4 +237,26 @@ func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 	if strings.Contains(narrow, "lint-config.sh --strict") {
 		t.Fatalf("narrow agent preview should truncate before wide portion:\n%s", narrow)
 	}
+
+	tc.SetExpanded(true)
+	expandedRows := tc.Render(ctx, 50)
+	wrappedContinuation := false
+	for _, r := range expandedRows {
+		plain := ansi.Strip(r)
+		if ansi.Width(plain) > 50 {
+			t.Fatalf("expanded agent activity exceeded width 50 (%d): %q", ansi.Width(plain), plain)
+		}
+		if strings.HasPrefix(plain, "     ") && strings.Contains(plain, "values.yaml") {
+			wrappedContinuation = true
+		}
+	}
+	if !wrappedContinuation {
+		t.Fatalf("expected expanded agent activity to wrap with 5-space continuation gutter:\n%s", ansi.Strip(strings.Join(expandedRows, "\n")))
+	}
+
+	ansiOnly := NewToolCall("ag-ansi", tool.ToolAgent, `{"name":"worker","prompt":"sync"}`, 4, 1)
+	ansiOnly.AppendActivity("\x1b[0m")
+	if got := ansi.Strip(strings.Join(ansiOnly.Render(ctx, 80), "\n")); !strings.Contains(got, "Starting...") {
+		t.Fatalf("expected previewLines==1 with ANSI-only activity to fall back to Starting...:\n%s", got)
+	}
 }

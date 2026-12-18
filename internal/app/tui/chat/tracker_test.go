@@ -150,3 +150,30 @@ func TestTrackerProgressScalesWithTerminalWidth(t *testing.T) {
 		t.Fatalf("expected wide tracker row to respect ~85%% width budget, got width %d:\n%s", ansi.Width(wide), wide)
 	}
 }
+
+func TestTrackerRunningItemKeepsProgressWhenSubjectFillsBudgetOn80Cols(t *testing.T) {
+	tr := NewTracker()
+	bg := &todo.Item{
+		ID:              "1",
+		Subject:         "Investigate flaky integration test in subagent",
+		Status:          todo.StatusInProgress,
+		StatusChangedAt: time.Now().Add(-94 * time.Second),
+		Metadata:        map[string]any{"background_task_id": "t-demo"},
+	}
+	tr.SetParams(TrackerListParams{
+		Items:        []*todo.Item{bg},
+		StreamActive: true,
+		Executing:    func(*todo.Item) bool { return true },
+		WorkerStatus: func(string) task.TaskInfo {
+			return task.TaskInfo{ID: "t-demo", Status: task.StatusRunning, Progress: "Bash(go test ./internal/subagent/...)"}
+		},
+	})
+
+	row := ansi.Strip(tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 80, Height: 24}}, 80)[1])
+	if !strings.Contains(row, "Bash(") || !strings.Contains(row, "…)") {
+		t.Fatalf("expected 80-col running tracker row to keep truncated progress instead of dropping it:\n%s", row)
+	}
+	if ansi.Width(row) > 80 {
+		t.Fatalf("expected row to stay within 80 cols, got %d:\n%s", ansi.Width(row), row)
+	}
+}

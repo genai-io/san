@@ -263,8 +263,13 @@ func renderTrackerItem(th *theme.Theme, t *todo.Item, phase itemPhase, width, id
 		if elapsed := formatElapsedTime(t.StatusChangedAt); elapsed != "" {
 			detail = th.Fg(th.Muted, " · "+elapsed)
 		}
-		room := activityRowBudget(width) - ansi.Width(prefix+subj+detail) - ansi.Width(" · ")
-		if progress != "" && room >= min(8, ansi.Width(progress)) {
+		used := ansi.Width(prefix+subj+detail) + ansi.Width(" · ")
+		minRoom := min(8, ansi.Width(progress))
+		room := activityRowBudget(width) - used
+		if room < minRoom {
+			room = width - used
+		}
+		if progress != "" && room >= minRoom {
 			detail = th.Fg(th.Muted, " · "+truncateActivityText(progress, room)) + detail
 		}
 		return renderTrackerItemLine(prefix, subj, detail, width)

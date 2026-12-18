@@ -181,6 +181,15 @@ func TestActivityRowBudgetAndTruncateActivityText(t *testing.T) {
 	if got := truncateActivityText("Bash failed: permission denied · Bash(very long cmd)", 20); got != "Bash failed: permis…" {
 		t.Fatalf("truncateActivityText cut before paren = %q", got)
 	}
+	if got := truncateActivityText("Bash failed: exit (1) · Bash(very long cmd)", 28); got != "Bash failed: exit (1) · Bas…" {
+		t.Fatalf("truncateActivityText prior closed paren = %q", got)
+	}
+	if got := truncateActivityText("Bash failed: exit (1) · Bash(very long cmd)", 36); got != "Bash failed: exit (1) · Bash(very …)" {
+		t.Fatalf("truncateActivityText second open paren = %q", got)
+	}
+	if got := truncateActivityText("Bash(echo (a) and very long command)", 22); got != "Bash(echo (a) and ve…)" {
+		t.Fatalf("truncateActivityText nested paren = %q", got)
+	}
 	if got := truncateActivityText("To main: very long subject line", 15); got != "To main: very …" {
 		t.Fatalf("truncateActivityText plain = %q", got)
 	}

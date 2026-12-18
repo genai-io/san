@@ -35,6 +35,23 @@ func TestDefaultToolActivityKeepsWideCommandAndNormalizesLines(t *testing.T) {
 	if got != want {
 		t.Fatalf("formatToolActivityLimit() = %q, want %q", got, want)
 	}
+
+	gotDesc := formatToolActivityLimit("Agent", map[string]any{
+		"name":        "worker",
+		"description": "sync\n  staging\tconfig values",
+	}, 16)
+	if gotDesc != "Agent - Worker: sync staging co…" {
+		t.Fatalf("formatToolActivityLimit(Agent description) = %q", gotDesc)
+	}
+
+	gotBlankDesc := formatToolActivityLimit("Agent", map[string]any{
+		"name":        "worker",
+		"description": " \n\t ",
+		"prompt":      "check\n  deploy status",
+	}, 0)
+	if gotBlankDesc != "Agent - Worker: check deploy status" {
+		t.Fatalf("formatToolActivityLimit(Agent blank description) = %q", gotBlankDesc)
+	}
 }
 
 func TestPreparedRunForwardsCompletedToolResult(t *testing.T) {

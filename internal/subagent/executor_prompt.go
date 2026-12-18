@@ -131,10 +131,12 @@ func formatAgentActivity(params map[string]any, maxChars int) string {
 	requestedName, _ := params["name"].(string)
 	agentName := requestedName
 	desc, _ := params["description"].(string)
+	desc = strings.Join(strings.Fields(desc), " ")
 	if desc == "" {
 		desc, _ = params["prompt"].(string)
-		desc = truncateToolActivity(strings.Join(strings.Fields(desc), " "), maxChars)
+		desc = strings.Join(strings.Fields(desc), " ")
 	}
+	desc = truncateToolActivity(desc, maxChars)
 
 	agentName = displayAgentName(agentName)
 	if desc == "" {

@@ -91,11 +91,26 @@ func truncateActivityText(text string, maxLen int) string {
 	}
 	if strings.HasSuffix(text, ")") && strings.Contains(text, "(") && maxLen >= 3 {
 		inner := ansi.Truncate(text[:len(text)-1], maxLen-1, "…")
-		if strings.Contains(inner, "(") {
+		if hasUnclosedParen(inner) {
 			return inner + ")"
 		}
 	}
 	return TruncateText(text, maxLen)
+}
+
+func hasUnclosedParen(s string) bool {
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth > 0
 }
 
 // TruncateKeepEnd trims text to maxLen display columns keeping its tail with a
