@@ -3,6 +3,7 @@ package image
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	stdimage "image"
 	"image/color"
@@ -10,6 +11,7 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/genai-io/san/internal/core"
 )
@@ -87,7 +89,7 @@ func TestParsePowerShellClipboardOutput(t *testing.T) {
 	pngBytes := encodeTestPNG(t)
 	b64 := base64.StdEncoding.EncodeToString(pngBytes)
 
-	data, mime, err := parsePowerShellClipboardOutput("image/png\r\n" + b64[:12] + "\r\n" + b64[12:] + "\r\n")
+	data, mime, err := parsePowerShellClipboardOutput("\xef\xbb\xbfimage/png\r\n" + b64[:12] + "\r\n" + b64[12:] + "\r\n")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -204,4 +206,32 @@ func TestReadClipboardWSLWithFallback(t *testing.T) {
 			t.Fatalf("got err=%v, want %v", err, execErr)
 		}
 	})
+}
+
+func TestEncodePowerShellCommandAndStderrSummary(t *testing.T) {
+	encoded := encodePowerShellCommand("Write-Output 'ok'\n")
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("DecodeString: %v", err)
+	}
+	if len(raw)%2 != 0 {
+		t.Fatalf("expected even UTF-16LE byte length, got %d", len(raw))
+	}
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(raw[i*2:])
+	}
+	if got := string(utf16.Decode(units)); got != "Write-Output 'ok'\n" {
+		t.Fatalf("decoded script = %q, want %q", got, "Write-Output 'ok'\n")
+	}
+
+	gotErr := summarizeCommandStderr("#< CLIXML\n<Objs Version=\"1.1\"></Objs>\n  Add-Type : Cannot add type  \nsecond line")
+	if gotErr != "Add-Type : Cannot add type" {
+		t.Fatalf("summarizeCommandStderr = %q", gotErr)
+	}
+
+	ce := clipboardExecError{err: errors.New("exit status 1"), stderr: "OpenClipboard failed"}
+	if got := ce.Error(); got != "failed to read clipboard: OpenClipboard failed (exit status 1)" {
+		t.Fatalf("clipboardExecError.Error() = %q", got)
+	}
 }
