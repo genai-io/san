@@ -19,6 +19,7 @@ type ComposerOptions struct {
 	OnPopQueuedPrompt func() (string, bool)
 	OnScrollToBottom  func()
 	OnPasteImage      func() bool
+	OnPasteText       func(text string) bool
 	OnAcceptMission   func() bool
 	Suggestions       *Suggestions
 	Completer         widget.Completer
@@ -37,6 +38,7 @@ type Composer struct {
 	onPopQueuedPrompt func() (string, bool)
 	onScrollToBottom  func()
 	onPasteImage      func() bool
+	onPasteText       func(text string) bool
 	onAcceptMission   func() bool
 	ghostSuggestion   string
 	missionOffer      string
@@ -60,6 +62,7 @@ func NewComposer(opts ComposerOptions) *Composer {
 		onPopQueuedPrompt: opts.OnPopQueuedPrompt,
 		onScrollToBottom:  opts.OnScrollToBottom,
 		onPasteImage:      opts.OnPasteImage,
+		onPasteText:       opts.OnPasteText,
 		onAcceptMission:   opts.OnAcceptMission,
 	}
 }
@@ -140,14 +143,29 @@ func (c *Composer) SetMissionOffer(s string) {
 
 func (c *Composer) HandlePaste(e term.PasteEvent) bool {
 	c.ghostSuggestion = ""
+	if e.Text == "" {
+		if c.onPasteImage != nil && c.onPasteImage() {
+			return true
+		}
+		return false
+	}
+	if c.onPasteText != nil && c.onPasteText(e.Text) {
+		return true
+	}
 	return c.editor.HandlePaste(e)
 }
 
 func (c *Composer) HandleKey(e term.KeyEvent) bool {
-	// Clipboard image paste (Ctrl+V / Ctrl+Y).
-	if (e.String() == "ctrl+v" || e.String() == "ctrl+y") && c.onPasteImage != nil {
+	// Clipboard paste (Ctrl+V on macOS/Linux, Alt+V on Windows/WSL).
+	key := e.String()
+	isCtrlV := strings.EqualFold(key, "ctrl+v")
+	isAltV := strings.EqualFold(key, "alt+v")
+	if (isCtrlV || isAltV) && c.onPasteImage != nil {
 		if c.onPasteImage() {
 			c.ghostSuggestion = ""
+			return true
+		}
+		if isAltV {
 			return true
 		}
 	}

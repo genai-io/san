@@ -86,6 +86,7 @@ approve once, `A` to approve-all for this session.
 | Approve all pending of this kind | `A` |
 | Reject pending tool call | `N` |
 | Toggle permission mode | `Shift+Tab` |
+| Paste clipboard (image or text) | `Ctrl+V` (macOS / Linux), `Alt+V` (Windows / WSL) |
 | Expand tool details | `Ctrl+O` |
 | Cancel in-flight turn | `Ctrl+C` |
 | Exit | `Ctrl+D` or `/exit` |

@@ -430,6 +430,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		OnPopQueuedPrompt: h.popQueuedPrompt,
 		OnScrollToBottom:  h.scrollToBottom,
 		OnPasteImage:      h.pasteImageFromClipboard,
+		OnPasteText:       h.pasteImageFromPath,
 		OnAcceptMission:   h.acceptMissionOffer,
 		Completer:         h.completeCommand,
 	})

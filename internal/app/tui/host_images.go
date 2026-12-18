@@ -3,6 +3,10 @@ package tui
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -13,27 +17,162 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// pasteImageFromClipboard reads an image from the OS clipboard, stores it as a
-// pending attachment, and inserts an inline [Image #N] token into the composer.
-func (h *Host) pasteImageFromClipboard() bool {
-	att, err := image.ReadClipboard()
-	if err != nil {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Clipboard image error: %v", err))
-		return true
-	}
-	if att == nil {
-		return false
-	}
+func (h *Host) attachPendingImage(att core.Attachment) {
 	h.nextImageID++
 	id := h.nextImageID
 	if h.pendingImages == nil {
 		h.pendingImages = make(map[int]core.Attachment)
 	}
-	h.pendingImages[id] = *att
+	h.pendingImages[id] = att
 	token := fmt.Sprintf("[Image #%d] ", id)
 	h.view.Composer.InsertText(token)
 	h.redraw()
+}
+
+// pasteImageFromClipboard reads the OS clipboard: attaches an image when
+// present (or a pasted image file path), otherwise falls back to pasting text.
+func (h *Host) pasteImageFromClipboard() bool {
+	att, text, err := image.ReadClipboardContent()
+	if err != nil {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Clipboard error: %v", err))
+		return true
+	}
+	if att != nil {
+		h.attachPendingImage(*att)
+		return true
+	}
+	if text == "" {
+		return false
+	}
+	if h.pasteImageFromPath(text) {
+		return true
+	}
+	h.view.Composer.InsertText(text)
+	h.redraw()
 	return true
+}
+
+// pasteImageFromPath intercepts a pasted/dragged single image file path (such
+// as a Windows or WSL path with quotes or spaces) and attaches it directly.
+func (h *Host) pasteImageFromPath(raw string) bool {
+	path, ok := resolvePastedImagePath(raw, h.cwd, image.IsWSL())
+	if !ok {
+		return false
+	}
+	att, err := image.Load(path)
+	if err != nil {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Image error: %v", err))
+		return true
+	}
+	h.attachPendingImage(att)
+	return true
+}
+
+func resolvePastedImagePath(raw, cwd string, wsl bool) (string, bool) {
+	candidate, winDrive, ok := normalizePastedImagePath(raw, wsl)
+	if !ok {
+		return "", false
+	}
+	if path, ok := existingImageFile(candidate, cwd); ok {
+		return path, true
+	}
+	if runtime.GOOS != "windows" && !winDrive && strings.ContainsRune(candidate, '\\') {
+		unescaped := unescapePOSIXPath(candidate)
+		if path, ok := existingImageFile(unescaped, cwd); ok {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func normalizePastedImagePath(raw string, wsl bool) (candidate string, winDrive bool, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return "", false, false
+	}
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = s[1 : len(s)-1]
+	}
+	if len(s) >= len("file://") && strings.EqualFold(s[:len("file://")], "file://") {
+		decoded, valid := parseFileURI(s)
+		if !valid {
+			return "", false, false
+		}
+		s = decoded
+	}
+	candidate = s
+	winDrive = isWindowsDrivePath(candidate)
+	if winDrive && wsl {
+		drive := strings.ToLower(candidate[:1])
+		rest := strings.ReplaceAll(candidate[2:], "\\", "/")
+		candidate = "/mnt/" + drive + rest
+	}
+	if !hasSupportedImageExt(candidate) {
+		return "", false, false
+	}
+	return candidate, winDrive, true
+}
+
+func parseFileURI(s string) (string, bool) {
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		if len(u.Host) == 2 && isASCIIAlpha(u.Host[0]) && u.Host[1] == ':' && strings.HasPrefix(u.Path, "/") {
+			return u.Host + u.Path, true
+		}
+		return "", false
+	}
+	p := u.Path
+	if len(p) >= 4 && p[0] == '/' && isWindowsDrivePath(p[1:]) {
+		p = p[1:]
+	}
+	return p, p != ""
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isWindowsDrivePath(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	return isASCIIAlpha(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
+}
+
+func hasSupportedImageExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
+}
+
+func existingImageFile(path, cwd string) (string, bool) {
+	path = filepath.FromSlash(path)
+	if !filepath.IsAbs(path) && cwd != "" {
+		path = filepath.Join(cwd, path)
+	}
+	path = filepath.Clean(path)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return path, true
+}
+
+func unescapePOSIXPath(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func (h *Host) clearPendingImages() {

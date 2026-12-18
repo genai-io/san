@@ -449,8 +449,9 @@ func (h *Host) showHelp() {
 	var b strings.Builder
 	b.WriteString("Shortcuts:\n")
 	b.WriteString("  Enter send (queues while streaming) · Shift+Enter newline · Shift+Tab permission mode\n")
-	b.WriteString("  Ctrl+T thinking effort · Ctrl+E / Ctrl+O expand tools · Alt+T toggle tasks · Ctrl+F search · Ctrl+P palette\n")
-	b.WriteString("  Ctrl+L clear · Alt+↑/↓ jump prompts · Esc stop · Ctrl+D / exit / quit\n\n")
+	b.WriteString("  Ctrl+V / Alt+V paste (image or text) · Ctrl+T thinking effort · Ctrl+E / Ctrl+O expand tools\n")
+	b.WriteString("  Alt+T toggle tasks · Ctrl+F search · Ctrl+P palette · Ctrl+L clear · Alt+↑/↓ jump prompts\n")
+	b.WriteString("  Esc stop · Ctrl+D / exit / quit\n\n")
 	b.WriteString("Commands:\n")
 	if h.commands != nil {
 		builtins := h.commands.BuiltinNames()
