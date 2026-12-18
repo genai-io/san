@@ -869,7 +869,7 @@ func (h *Host) restoreSessionMetadata() {
 	h.syncSubscriptionUsage(false)
 
 	// Report any unfinished model/tool work recorded before an interrupted exit.
-	unfinished := snap.Unfinished()
+	unfinished := snap.UnfinishedOnResume()
 	if len(unfinished.Inferences) > 0 {
 		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Resumed with %d unfinished model call(s); no response was committed and no call was retried.", len(unfinished.Inferences)))
 	}

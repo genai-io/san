@@ -19,6 +19,7 @@ import (
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
+	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
@@ -852,12 +853,33 @@ func TestFormatExitHintAndSilentResume(t *testing.T) {
 	}
 	id := h.session.ID()
 
-	wantHint := "Resume: san -r " + id
+	wantHint := "san -r " + id
 	if got := formatExitHint(h.session, h.cwd); got != wantHint {
 		t.Fatalf("formatExitHint = %q, want %q", got, wantHint)
 	}
 	if got := formatExitHint(h.session, "/different/dir"); !strings.Contains(got, "cd '") || !strings.Contains(got, "san -r "+id) {
 		t.Fatalf("formatExitHint across cwd = %q, want cd prefix", got)
+	}
+
+	rendered := renderExitHint(h.session, h.cwd, chat.DarkTheme())
+	lines := strings.Split(rendered, "\n")
+	if len(lines) != 2 {
+		t.Fatalf("renderExitHint line count = %d, want 2:\n%s", len(lines), rendered)
+	}
+	if got := ansi.Strip(lines[0]); got != "Resume:" {
+		t.Fatalf("renderExitHint label = %q, want %q", got, "Resume:")
+	}
+	if got := ansi.Strip(lines[1]); got != wantHint {
+		t.Fatalf("renderExitHint command line = %q, want %q", got, wantHint)
+	}
+
+	crossRendered := renderExitHint(h.session, "/different/dir", chat.LightTheme())
+	crossLines := strings.Split(crossRendered, "\n")
+	if len(crossLines) != 2 {
+		t.Fatalf("cross-cwd renderExitHint line count = %d, want 2", len(crossLines))
+	}
+	if got := ansi.Strip(crossLines[1]); got != formatExitHint(h.session, "/different/dir") {
+		t.Fatalf("cross-cwd renderExitHint command line = %q, want %q", got, formatExitHint(h.session, "/different/dir"))
 	}
 
 	if err := h.resumeSessionByID(ctx, id); err != nil {
@@ -1012,5 +1034,84 @@ func TestBuildModelPickerDataDetectsVertexADC(t *testing.T) {
 	}
 	if len(googleVertex.OptionalEnvVars) != 0 {
 		t.Fatalf("OptionalEnvVars = %v, want empty (region defaults to global)", googleVertex.OptionalEnvVars)
+	}
+}
+
+func TestResumeIgnoresStaleAndBackgroundUnfinishedNotices(t *testing.T) {
+	h, ht := newTestHost(t, 120, 30)
+	ctx := context.Background()
+
+	// Historical interrupted tool call in Turn 1.
+	u1 := ai.UserMessage("first question")
+	u1.ID = "u1"
+	if err := h.session.Append(ctx, session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{u1}}}); err != nil {
+		t.Fatalf("append u1: %v", err)
+	}
+	inf1, err := h.session.StartInference(ctx, session.InferenceOptions{
+		Purpose:  session.PurposeTurn,
+		TurnID:   "turn-1",
+		Provider: "test",
+		Model:    ai.Model{ID: "m"},
+		Request:  &ai.Request{Messages: []ai.Message{u1}},
+	})
+	if err != nil {
+		t.Fatalf("StartInference turn-1: %v", err)
+	}
+	ref1 := inf1.Ref()
+	a1 := ai.Message{ID: "a1", Role: ai.RoleAssistant, Content: ai.Content{
+		ai.ToolCallBlock(ai.ToolCall{ID: "stale-call", Name: "Bash", Input: `{}`}),
+	}}
+	if err := h.session.Append(ctx,
+		session.Event{Source: &ref1, Payload: session.MessageAppendPayload{Messages: []ai.Message{a1}}},
+		session.Event{Payload: session.PermissionDecidePayload{CallID: "stale-call", Decision: "allow", By: session.ByMode}},
+	); err != nil {
+		t.Fatalf("append stale tool call: %v", err)
+	}
+
+	// Turn 2 completes cleanly, followed by an unclosed background suggestion call.
+	u2 := ai.UserMessage("second question")
+	u2.ID = "u2"
+	if err := h.session.Append(ctx, session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{u2}}}); err != nil {
+		t.Fatalf("append u2: %v", err)
+	}
+	inf2, err := h.session.StartInference(ctx, session.InferenceOptions{
+		Purpose:  session.PurposeTurn,
+		TurnID:   "turn-2",
+		Provider: "test",
+		Model:    ai.Model{ID: "m"},
+		Request:  &ai.Request{Messages: []ai.Message{u2}},
+	})
+	if err != nil {
+		t.Fatalf("StartInference turn-2: %v", err)
+	}
+	a2 := ai.Message{ID: "a2", Role: ai.RoleAssistant, Content: ai.TextContent("final answer completed")}
+	if err := inf2.Finish(ctx, &ai.Response{StopReason: ai.StopEndTurn}, nil, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{a2}},
+	}); err != nil {
+		t.Fatalf("finish turn-2: %v", err)
+	}
+	if _, err := h.session.StartInference(ctx, session.InferenceOptions{
+		Purpose:  session.PurposeSuggest,
+		Provider: "test",
+		Model:    ai.Model{ID: "m"},
+		Request:  &ai.Request{},
+	}); err != nil {
+		t.Fatalf("StartInference suggest: %v", err)
+	}
+	if err := h.session.Save(ctx); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	id := h.session.ID()
+	if err := h.resumeSessionByID(ctx, id); err != nil {
+		t.Fatalf("resumeSessionByID: %v", err)
+	}
+	h.Engine().RenderNow()
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "final answer completed") {
+		t.Fatalf("resumed transcript missing final answer:\n%s", screen)
+	}
+	if strings.Contains(screen, "unfinished model call") || strings.Contains(screen, "stale-call") {
+		t.Fatalf("resumed completed turn emitted stale/background unfinished warning:\n%s", screen)
 	}
 }

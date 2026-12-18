@@ -78,6 +78,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		return nil, err
 	}
 	c.current, c.response, c.callErr, c.returned = inference, nil, nil, false
+	c.session.trackCompletion(c)
 	done := make(chan struct{})
 	c.attemptDone = done
 	return func(persist context.Context, response *ai.Response, callErr error) error {
@@ -99,6 +100,9 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		if c.discard {
 			c.err = inference.Finish(context.WithoutCancel(persist), c.response, c.callErr)
 			c.closed = c.err == nil
+			if c.closed {
+				c.session.untrackCompletion(c)
+			}
 			return c.err
 		}
 		return nil
@@ -127,6 +131,7 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 			return fmt.Errorf("completion has no admitted attempt")
 		}
 		c.closed = true
+		c.session.untrackCompletion(c)
 		return nil
 	}
 	if !c.returned {
@@ -137,6 +142,7 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 		return err
 	}
 	c.closed = true
+	c.session.untrackCompletion(c)
 	return nil
 }
 
@@ -222,6 +228,9 @@ func (c *Completion) FinishHook(ctx context.Context, audit hook.HookFiredAudit) 
 		// still completed, but no model call may be invented for it.
 		err := c.session.Append(context.WithoutCancel(ctx), event)
 		c.err, c.closed = err, err == nil
+		if c.closed {
+			c.session.untrackCompletion(c)
+		}
 		c.mu.Unlock()
 		return err
 	}

@@ -92,12 +92,9 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 		h.stopPumps()
 		_ = h.runtime.Stop(ctx)
 	}
-	h.resetRecap()
+	h.cancelSessionBackground()
 	h.shutdownSessionHooks()
-	if h.session != nil {
-		_ = h.session.Close()
-		h.session = nil
-	}
+	_ = h.closeActiveSession()
 	sess, err := h.sessions.Open(ctx, id)
 	if err != nil {
 		return err
@@ -115,11 +112,7 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 			},
 		})
 	}
-	h.cancelAutopilot()
-	h.cancelMemoryUpdate()
-	h.teardownAutoSkill()
 	h.retireFlowMain()
-	h.clearPromptSuggestion()
 	h.resetSessionScopedState()
 	h.contextTokens = 0
 	h.cost = llm.CostTotal{}
@@ -150,12 +143,9 @@ func (h *Host) resetConversation() {
 		h.stopPumps()
 		_ = h.runtime.Stop(context.Background())
 	}
-	h.resetRecap()
+	h.cancelSessionBackground()
 	h.shutdownSessionHooks()
-	if h.session != nil {
-		_ = h.session.Close()
-		h.session = nil
-	}
+	_ = h.closeActiveSession()
 	if h.sessions != nil {
 		if sess, err := h.sessions.NewDraft(context.Background(), session.CreateOptions{
 			ID:         session.NewSessionID(),
@@ -164,11 +154,7 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
-	h.cancelAutopilot()
-	h.cancelMemoryUpdate()
-	h.teardownAutoSkill()
 	h.retireFlowMain()
-	h.clearPromptSuggestion()
 	h.releaseGroupOnSwitch()
 	h.resetSessionScopedState()
 	h.pendingQueue.clear()

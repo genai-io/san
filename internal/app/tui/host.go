@@ -235,13 +235,13 @@ func Run(opts Options) (runErr error) {
 	if host.updateFailedErr != nil {
 		fmt.Printf("\nAuto-update to v%s failed: %v\nRun `san update` to retry.\n", host.updateFailedVer, host.updateFailedErr)
 	}
-	if hint := formatExitHint(host.session, host.cwd); hint != "" {
+	th := chat.DarkTheme()
+	if host.engine != nil && host.engine.Theme() != nil {
+		th = host.engine.Theme()
+	}
+	if hint := renderExitHint(host.session, host.cwd, th); hint != "" {
 		fmt.Println()
-		th := chat.DarkTheme()
-		if host.engine != nil && host.engine.Theme() != nil {
-			th = host.engine.Theme()
-		}
-		fmt.Println(th.Fg(th.Dim, hint))
+		fmt.Println(hint)
 		fmt.Println()
 	}
 	return err
@@ -565,6 +565,28 @@ func (h *Host) Run(ctx context.Context) error {
 	return h.engine.Run(ctx)
 }
 
+func (h *Host) cancelSessionBackground() {
+	h.cancelCompaction()
+	h.cancelBranchSummary()
+	h.cancelAutopilot()
+	h.cancelMemoryUpdate()
+	h.teardownAutoSkill()
+	h.clearPromptSuggestion()
+	h.resetRecap()
+}
+
+func (h *Host) closeActiveSession() error {
+	if h.session == nil {
+		return nil
+	}
+	sess := h.session
+	h.session = nil
+	drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = sess.DiscardCompletions(drainCtx)
+	return sess.Close()
+}
+
 // Close tears down background pumps, runtime, and session recording cleanly.
 func (h *Host) Close() error {
 	h.stopPumps()
@@ -575,13 +597,7 @@ func (h *Host) Close() error {
 	h.stopQuotaLoop()
 	h.stopCronLoop()
 	h.stopFlowMainPump()
-	h.cancelCompaction()
-	h.cancelBranchSummary()
-	h.cancelAutopilot()
-	h.cancelMemoryUpdate()
-	h.teardownAutoSkill()
-	h.clearPromptSuggestion()
-	h.resetRecap()
+	h.cancelSessionBackground()
 	h.cancelGroupControl()
 	h.stopFileWatcher()
 	h.retireFlowMain()
@@ -595,10 +611,7 @@ func (h *Host) Close() error {
 		cancel()
 	}
 	h.executeShutdownHooks()
-	if h.session != nil {
-		err = errors.Join(err, h.session.Close())
-		h.session = nil
-	}
+	err = errors.Join(err, h.closeActiveSession())
 	if h.sessions != nil {
 		err = errors.Join(err, h.sessions.Close())
 		h.sessions = nil
@@ -1339,18 +1352,23 @@ func (h *Host) stopPumps() {
 	}
 }
 
-func formatExitHint(sess *session.Session, currentCWD string) string {
+type exitResumeInfo struct {
+	dir string
+	id  string
+}
+
+func resolveExitResume(sess *session.Session, currentCWD string) (exitResumeInfo, bool) {
 	if sess == nil || sess.Path() == "" {
-		return ""
+		return exitResumeInfo{}, false
 	}
 	if _, err := os.Stat(sess.Path()); err != nil {
-		return ""
+		return exitResumeInfo{}, false
 	}
 	snap := sess.Snapshot()
 	if !snap.HasMessages() {
-		return ""
+		return exitResumeInfo{}, false
 	}
-	hint := fmt.Sprintf("san -r %s", sess.ID())
+	info := exitResumeInfo{id: sess.ID()}
 	savedCWD := strings.TrimSpace(snap.ExecutionCWD())
 	if savedCWD == "" {
 		savedCWD = strings.TrimSpace(snap.Identity().InitialCWD)
@@ -1359,8 +1377,46 @@ func formatExitHint(sess *session.Session, currentCWD string) string {
 		cleanSaved := filepath.Clean(savedCWD)
 		cleanCurr := filepath.Clean(currentCWD)
 		if cleanSaved != cleanCurr {
-			hint = fmt.Sprintf("cd '%s' && %s", strings.ReplaceAll(cleanSaved, "'", `'\''`), hint)
+			info.dir = cleanSaved
 		}
 	}
-	return "Resume: " + hint
+	return info, true
+}
+
+func (e exitResumeInfo) command() string {
+	cmd := "san -r " + e.id
+	if e.dir != "" {
+		return fmt.Sprintf("cd '%s' && %s", strings.ReplaceAll(e.dir, "'", `'\''`), cmd)
+	}
+	return cmd
+}
+
+func formatExitHint(sess *session.Session, currentCWD string) string {
+	info, ok := resolveExitResume(sess, currentCWD)
+	if !ok {
+		return ""
+	}
+	return info.command()
+}
+
+func renderExitHint(sess *session.Session, currentCWD string, th *theme.Theme) string {
+	info, ok := resolveExitResume(sess, currentCWD)
+	if !ok {
+		return ""
+	}
+	if th == nil {
+		th = chat.DarkTheme()
+	}
+
+	// Keep the command alone on its line with no prefix so triple-click copies it cleanly.
+	cmdBin := th.Style().Fg(th.Focus).Bold()
+	cmdLine := cmdBin.Render("san") + " " + th.Fg(th.Muted, "-r") + " " + th.Fg(th.TextBright, info.id)
+	if info.dir != "" {
+		escapedDir := strings.ReplaceAll(info.dir, "'", `'\''`)
+		cmdLine = cmdBin.Render("cd") + " " +
+			th.Fg(th.Text, "'"+escapedDir+"'") + " " +
+			th.Fg(th.Dim, "&&") + " " + cmdLine
+	}
+
+	return th.Fg(th.Dim, "Resume:") + "\n" + cmdLine
 }
