@@ -3,6 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -13,27 +16,134 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// pasteImageFromClipboard reads an image from the OS clipboard, stores it as a
-// pending attachment, and inserts an inline [Image #N] token into the composer.
-func (h *Host) pasteImageFromClipboard() bool {
-	att, err := image.ReadClipboard()
-	if err != nil {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Clipboard image error: %v", err))
-		return true
-	}
-	if att == nil {
-		return false
-	}
+func (h *Host) attachPendingImage(att core.Attachment) {
 	h.nextImageID++
 	id := h.nextImageID
 	if h.pendingImages == nil {
 		h.pendingImages = make(map[int]core.Attachment)
 	}
-	h.pendingImages[id] = *att
+	h.pendingImages[id] = att
 	token := fmt.Sprintf("[Image #%d] ", id)
 	h.view.Composer.InsertText(token)
 	h.redraw()
+}
+
+// pasteImageFromClipboard reads the OS clipboard: attaches an image when
+// present (or a pasted image file path), otherwise falls back to pasting text.
+func (h *Host) pasteImageFromClipboard() bool {
+	att, text, err := image.ReadClipboardContent()
+	if err != nil {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Clipboard error: %v", err))
+		return true
+	}
+	if att != nil {
+		h.attachPendingImage(*att)
+		return true
+	}
+	if text == "" {
+		return false
+	}
+	if h.pasteImageFromPath(text) {
+		return true
+	}
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	h.view.Composer.InsertText(text)
+	h.redraw()
 	return true
+}
+
+// pasteImageFromPath intercepts a pasted/dragged single image file path (such
+// as a Windows or WSL path with quotes or spaces) and attaches it directly.
+func (h *Host) pasteImageFromPath(raw string) bool {
+	path, ok := resolvePastedImagePath(raw, h.cwd, image.IsWSL())
+	if !ok {
+		return false
+	}
+	att, err := image.Load(path)
+	if err != nil {
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Image error: %v", err))
+		return true
+	}
+	h.attachPendingImage(att)
+	return true
+}
+
+func resolvePastedImagePath(raw, cwd string, wsl bool) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return "", false
+	}
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = s[1 : len(s)-1]
+	}
+	if rest, ok := strings.CutPrefix(s, "file://"); ok {
+		if decoded, err := url.PathUnescape(rest); err == nil {
+			s = decoded
+			if len(s) >= 4 && s[0] == '/' && isWindowsDrivePath(s[1:]) {
+				s = s[1:]
+			}
+		}
+	}
+	candidate := s
+	winDrive := isWindowsDrivePath(candidate)
+	if winDrive && wsl {
+		drive := strings.ToLower(candidate[:1])
+		rest := strings.ReplaceAll(candidate[2:], "\\", "/")
+		candidate = "/mnt/" + drive + rest
+	}
+	if !hasSupportedImageExt(candidate) {
+		return "", false
+	}
+	if path, ok := existingImageFile(candidate, cwd); ok {
+		return path, true
+	}
+	if !winDrive && strings.ContainsRune(candidate, '\\') {
+		unescaped := unescapePOSIXPath(candidate)
+		if path, ok := existingImageFile(unescaped, cwd); ok {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func isWindowsDrivePath(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	c := s[0]
+	isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	return isAlpha && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
+}
+
+func hasSupportedImageExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
+}
+
+func existingImageFile(path, cwd string) (string, bool) {
+	if !filepath.IsAbs(path) && cwd != "" {
+		path = filepath.Join(cwd, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return path, true
+}
+
+func unescapePOSIXPath(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func (h *Host) clearPendingImages() {
