@@ -316,7 +316,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 				return []string{counter}, ""
 			}
 		}
-		if t.status == ToolDone && t.expanded && details.TaskID == "" {
+		if t.resultData != nil && t.status == ToolDone && t.expanded && details.TaskID == "" {
 			return []string{"no output"}, ""
 		}
 		return nil, ""

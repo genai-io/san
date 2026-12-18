@@ -7,6 +7,7 @@ import (
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 )
 
 func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
@@ -95,6 +96,9 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 				t.Fatalf("cwd row must not use CSI CUF positioning: %q", cwdRow)
 			}
 			if tc.proto != ansi.ImageProtocolKittyPlaceholder {
+				if rows[2] != "" {
+					t.Fatalf("direct protocol must leave middle image row empty to avoid overwriting image cells, got %q", rows[2])
+				}
 				if got := ansi.Strip(cwdRow); got != "  /workspace/genai-io/san" {
 					t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
 				}
@@ -158,5 +162,48 @@ func TestWelcomeInvalidateReuploadsKittyAndAdaptsTheme(t *testing.T) {
 	zeroRows := w.Render(darkCtx, 0)
 	if strings.Contains(strings.Join(zeroRows, "\n"), "[image:") {
 		t.Fatalf("zero width must not fall back to widget.Image text label: %q", zeroRows)
+	}
+}
+
+func TestWelcomeAdaptsLogoColumnsToTerminalCellAspect(t *testing.T) {
+	tallViewport := term.Size{Width: 100, Height: 40, PixelWidth: 900, PixelHeight: 840}
+
+	w := NewWelcome("/workspace/genai-io/san")
+	directCtx := tui.RenderContext{
+		Theme:         DarkTheme(),
+		Viewport:      tallViewport,
+		ImageProtocol: ansi.ImageProtocolKitty,
+	}
+	rows := w.Render(directCtx, 80)
+	if len(rows) != 6 {
+		t.Fatalf("expected 6 rows for direct protocol, got %d", len(rows))
+	}
+	if !strings.Contains(rows[1], ",c=8,r=3") {
+		t.Fatalf("expected tall terminal cells (9x21) to widen equilateral logo to c=8,r=3, got %q", rows[1])
+	}
+	if rows[2] != "" {
+		t.Fatalf("expected empty middle row for direct protocol, got %q", rows[2])
+	}
+	if got := ansi.Strip(rows[4]); got != "  /workspace/genai-io/san" {
+		t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
+	}
+
+	var upload strings.Builder
+	phCtx := tui.RenderContext{
+		Theme:         DarkTheme(),
+		Viewport:      tallViewport,
+		ImageProtocol: ansi.ImageProtocolKittyPlaceholder,
+		EmitRaw:       func(seq string) { upload.WriteString(seq) },
+	}
+	phRows := w.Render(phCtx, 80)
+	if len(phRows) != 5 {
+		t.Fatalf("expected 5 rows for placeholder protocol, got %d", len(phRows))
+	}
+	if !strings.Contains(upload.String(), ",c=8,r=3") {
+		t.Fatalf("expected placeholder upload to widen equilateral logo to c=8,r=3, got %q", upload.String())
+	}
+	wantWidth := welcomeLeftInset + 8 + welcomeLogoGap + ansi.Width("/workspace/genai-io/san")
+	if got := ansi.Width(phRows[2]); got != wantWidth {
+		t.Fatalf("placeholder cwd row width for 8-col logo = %d, want %d (%q)", got, wantWidth, ansi.Strip(phRows[2]))
 	}
 }

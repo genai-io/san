@@ -408,13 +408,13 @@ func shellTokenStyle(kind shellTokenKind, th *theme.Theme, bg theme.Color) theme
 	case tokKeyword:
 		return th.Style().Fg(th.Focus).Bg(bg)
 	case tokFlag:
-		return th.Style().Fg(th.Accent).Bg(bg)
+		return th.Style().Fg(th.Muted).Bg(bg)
 	case tokString:
 		return th.Style().Fg(th.Success).Bg(bg)
 	case tokVar:
 		return th.Style().Fg(th.Warning).Bg(bg)
 	case tokOperator:
-		return th.Style().Fg(th.Muted).Bg(bg)
+		return th.Style().Fg(th.Dim).Bg(bg)
 	case tokComment:
 		return th.Style().Fg(th.Dim).Bg(bg).Italic()
 	default:

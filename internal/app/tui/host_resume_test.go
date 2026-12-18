@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -166,5 +168,77 @@ func TestHostResumeDeleteCurrentSessionHonoursBusyAndPinnedGuards(t *testing.T) 
 	page, err := h.sessions.List(ctx, session.ListQuery{Visibility: session.VisibleAll})
 	if err != nil || len(page.Items) != 1 || page.Items[0].SessionID != activeID {
 		t.Fatalf("pinned active session should remain intact, got %+v, %v", page.Items, err)
+	}
+}
+
+func TestHostResumeUnmatchedToolCallsRenderSettled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cwd := t.TempDir()
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{Version: "test"},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(120, 30),
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	ctx := context.Background()
+	s, err := h.sessions.Create(ctx, session.CreateOptions{ID: "sess-unmatched-tools", InitialCWD: cwd})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := s.Append(ctx, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{
+			{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("check files")},
+		}},
+	}); err != nil {
+		t.Fatalf("Append user: %v", err)
+	}
+	inf, err := s.StartInference(ctx, session.InferenceOptions{
+		Purpose:  session.PurposeTurn,
+		TurnID:   "turn-1",
+		Provider: "test",
+		Model:    ai.Model{ID: "test-model"},
+		Request:  &ai.Request{},
+	})
+	if err != nil {
+		t.Fatalf("StartInference: %v", err)
+	}
+	if err := inf.Finish(ctx, &ai.Response{StopReason: ai.StopToolUse}, nil, session.Event{
+		Payload: session.MessageAppendPayload{Messages: []ai.Message{
+			{ID: "a1", Role: ai.RoleAssistant, Content: ai.Content{
+				ai.ToolCallBlock(ai.ToolCall{ID: "sh-1", Name: tool.ToolBash, Input: `{"command":"echo hi"}`}),
+				ai.ToolCallBlock(ai.ToolCall{ID: "rd-1", Name: tool.ToolRead, Input: `{"file_path":"README.md"}`}),
+				ai.ToolCallBlock(ai.ToolCall{ID: "ag-1", Name: tool.ToolAgent, Input: `{"name":"auditor","description":"Inspect logs","prompt":"check"}`}),
+			}},
+		}},
+	}); err != nil {
+		t.Fatalf("Finish inference: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if err := h.resumeSessionByID(ctx, "sess-unmatched-tools"); err != nil {
+		t.Fatalf("resumeSessionByID: %v", err)
+	}
+
+	th := chat.DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	rctx := tui.RenderContext{Theme: th, Viewport: term.Size{Width: 120, Height: 30}}
+	raw := strings.Join(h.view.Document.Render(rctx, 120), "\n")
+	if strings.Contains(raw, chat.LiveDot(th, 0)) {
+		t.Fatalf("resumed unmatched tool calls must not freeze on LiveDot frame 0:\n%q", raw)
+	}
+	if !strings.Contains(raw, th.Fg(th.Dim, "● ")) || !strings.Contains(raw, th.Fg(th.Dim, "●")+" ") {
+		t.Fatalf("resumed unmatched tool calls should use settled Dim dot:\n%q", raw)
+	}
+	if strings.Contains(ansi.Strip(raw), "Starting...") {
+		t.Fatalf("resumed unmatched Agent tool call must not render 'Starting...':\n%q", ansi.Strip(raw))
 	}
 }

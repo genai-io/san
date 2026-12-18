@@ -475,7 +475,7 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 	} else {
 		if t.status == ToolAwaitingApproval {
 			rows = append(rows, renderAgentLocalBodyLines(th, "Waiting for approval", width)...)
-		} else {
+		} else if t.status == ToolRunning {
 			rows = append(rows, renderAgentActivityLines(th, t.activity, t.expanded, width, t.agentPreviewLines)...)
 		}
 	}
