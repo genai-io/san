@@ -108,7 +108,7 @@
           <tr><td>开源协议</td><td class="san-col adv">Apache 2.0（完全开源）</td><td>闭源 CLI</td></tr>
           <tr><td>运行时依赖</td><td class="san-col adv">单个原生 Go 静态二进制（零运行时依赖）</td><td>Node.js / TypeScript</td></tr>
           <tr><td>模型与提供商</td><td class="san-col"><strong>不绑定模型</strong> —— Anthropic、OpenAI、Google/Vertex AI、Copilot、DeepSeek、Ollama、自定义兼容接口</td><td>Anthropic Claude 系列（API / Bedrock / Vertex）</td></tr>
-          <tr><td>下载与磁盘占用</td><td class="san-col adv">12 MB 下载 / 38 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
+          <tr><td>下载与磁盘占用</td><td class="san-col adv">8.5 MB 下载 / 23 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
           <tr><td>启动速度（<code>version</code>）</td><td class="san-col adv">~0.01 秒 / ~32 MB 内存</td><td>~0.20 秒 / ~189 MB 内存</td></tr>
           <tr><td>简单任务（<code>-p</code>）</td><td class="san-col adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
           <tr><td>工具调用任务（<code>-p</code>）</td><td class="san-col adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
@@ -119,7 +119,7 @@
         </tbody>
       </table>
     </div>
-    <p class="bench-note">性能数据基于 Apple Silicon、同一模型（<code>claude-sonnet-4-6</code>）对比 San v1.13.2 与 Claude Code v2.1.112；首轮框架上下文单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">查看完整测量方法与说明 →</a></p>
+    <p class="bench-note">发行体积（<code>darwin/arm64</code>）于 <code>#954</code>（原生 HTTP driver + <code>-trimpath</code>）后实测；其余运行性能数据基于 Apple Silicon、同一模型（<code>claude-sonnet-4-6</code>）对比 San v1.13.2 与 Claude Code v2.1.112；首轮框架上下文单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">查看完整测量方法与说明 →</a></p>
   </div>
 </section>
 

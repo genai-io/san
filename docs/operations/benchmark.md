@@ -10,12 +10,14 @@ Comparison between **San v1.13.2** (Go) and **Claude Code v2.1.112** (Node.js/Ty
 
 ## 1. Distribution Size
 
+Measured on `darwin/arm64` after `#954` (2026-12-18, native HTTP drivers + `-trimpath`; the earlier v1.13.2 run was 12 MB `.tar.gz` / 38 MB binary).
+
 | Metric | San | Claude Code | Ratio |
 |--------|---------|-------------|-------|
-| Download size | **12 MB** (.tar.gz) | 63 MB (npm) | **5x smaller** |
-| Binary / Package (on disk) | 38 MB | 63 MB | 0.6x |
+| Download size | **8.5 MB** (.tar.gz) | 63 MB (npm) | **7.4x smaller** |
+| Binary / Package (on disk) | 23 MB | 63 MB | 0.37x |
 | Runtime dependency | None (static binary) | Node.js v24 (~112 MB) | - |
-| Total disk footprint | **38 MB** | **~175 MB** (63 + 112) | **4.6x smaller** |
+| Total disk footprint | **23 MB** | **~175 MB** (63 + 112) | **7.6x smaller** |
 | File count | 1 | ~30 + node_modules | - |
 
 San ships as a single static binary with zero runtime dependencies. Claude Code requires Node.js and installs ~63 MB of npm packages.
@@ -146,8 +148,8 @@ Harness tokens are paid on every request that misses cache, and they permanently
 
 | Metric | San | Claude Code | San Advantage |
 |--------|---------|-------------|-------------------|
-| Download size | 12 MB | 63 MB (+ Node.js) | **5x smaller** |
-| Disk footprint | 38 MB | 175 MB | **4.6x smaller** |
+| Download size | 8.5 MB | 63 MB (+ Node.js) | **7.4x smaller** |
+| Disk footprint | 23 MB | 175 MB | **7.6x smaller** |
 | Startup time | ~0.01s | ~0.20s | **20x faster** |
 | Startup memory | ~32 MB | ~189 MB | **5.8x less** |
 | Simple task time | ~2.4s | ~10.4s | **4.3x faster** |
