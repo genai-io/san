@@ -14,7 +14,7 @@ import (
 )
 
 func TestDeniedToolActivityPutsReasonBeforeCommand(t *testing.T) {
-	command := "go test " + strings.Repeat("./long/package/path ", 10)
+	command := "go test " + strings.Repeat("./long/package/path ", 30)
 	gate := subagentPermissionFunc(PermissionAcceptEdits, nil, nil)
 	allowed, reason := gate(context.Background(), "Bash", map[string]any{"command": command})
 	if allowed || !strings.Contains(reason, "Bash permission denied") || !strings.Contains(reason, "Accept Edits") || !strings.Contains(reason, "allow_tools") {
@@ -25,6 +25,15 @@ func TestDeniedToolActivityPutsReasonBeforeCommand(t *testing.T) {
 	run.forwardEvent(context.Background(), sdkagent.ToolEnd{Name: "Bash", Args: `{"command":"` + command + `"}`, Err: errors.New(reason)})
 	if !strings.HasPrefix(progress, "Bash failed: Bash permission denied") || !strings.HasSuffix(progress, "…)") {
 		t.Fatalf("command preview displaced the failure reason: %q", progress)
+	}
+}
+
+func TestDefaultToolActivityKeepsWideCommandAndNormalizesLines(t *testing.T) {
+	cmd := "set -e\n  cfg=services/example-api/deploy/staging/config.yaml\n  go test ./internal/app/... && ./scripts/verify-config.sh $cfg"
+	got := formatToolActivityLimit("Bash", map[string]any{"command": cmd}, 0)
+	want := "Bash(set -e cfg=services/example-api/deploy/staging/config.yaml go test ./internal/app/... && ./scripts/verify-config.sh $cfg)"
+	if got != want {
+		t.Fatalf("formatToolActivityLimit() = %q, want %q", got, want)
 	}
 }
 

@@ -215,3 +215,26 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 		t.Fatalf("diff with ANSI / cols<=0 rendered unexpectedly:\n%s", diffPlain)
 	}
 }
+
+func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	tc := NewToolCall("ag-wide", tool.ToolAgent, `{"name":"worker","description":"Sync config vars","prompt":"sync"}`, 4, 3)
+	tc.AppendActivity("Read(services/example-api/staging/values.yaml)")
+	tc.AppendActivity("Bash(set -e repo=repos/example-service-deploy-workspace; svc=example-backend-api; cfg=$svc/staging/values.yaml; ./scripts/lint-config.sh --strict $repo/$svc -f $repo/$cfg && git -C $repo status)")
+
+	narrow := ansi.Strip(strings.Join(tc.Render(ctx, 80), "\n"))
+	wide := ansi.Strip(strings.Join(tc.Render(ctx, 200), "\n"))
+
+	if !strings.Contains(narrow, "Read(services/example-api/staging/values.yaml)") {
+		t.Fatalf("long Bash activity displaced earlier Read activity in preview:\n%s", narrow)
+	}
+	if !strings.Contains(narrow, "…)") || !strings.Contains(wide, "…)") {
+		t.Fatalf("expected width-truncated agent Bash activity to preserve closing paren:\nnarrow:\n%s\nwide:\n%s", narrow, wide)
+	}
+	if !strings.Contains(wide, "lint-config.sh --strict") {
+		t.Fatalf("wide agent preview should show command past old 60-char cutoff:\n%s", wide)
+	}
+	if strings.Contains(narrow, "lint-config.sh --strict") {
+		t.Fatalf("narrow agent preview should truncate before wide portion:\n%s", narrow)
+	}
+}

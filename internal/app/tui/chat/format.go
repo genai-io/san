@@ -78,6 +78,26 @@ func TruncateText(text string, maxLen int) string {
 	return ansi.Truncate(text, maxLen, "…")
 }
 
+func activityRowBudget(width int) int {
+	if width <= 0 {
+		return 80
+	}
+	return min(width, max(width*85/100, 60))
+}
+
+func truncateActivityText(text string, maxLen int) string {
+	if maxLen <= 0 || ansi.Width(text) <= maxLen {
+		return text
+	}
+	if strings.HasSuffix(text, ")") && strings.Contains(text, "(") && maxLen >= 3 {
+		inner := ansi.Truncate(text[:len(text)-1], maxLen-1, "…")
+		if strings.Contains(inner, "(") {
+			return inner + ")"
+		}
+	}
+	return TruncateText(text, maxLen)
+}
+
 // TruncateKeepEnd trims text to maxLen display columns keeping its tail with a
 // leading ellipsis, measured on display columns and cut on rune boundaries.
 func TruncateKeepEnd(text string, maxLen int) string {

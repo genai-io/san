@@ -214,8 +214,12 @@ func renderTrackerItem(th *theme.Theme, t *todo.Item, phase itemPhase, width, id
 	}
 	subject := t.Subject
 	row := func(icon, subj, detail string) string {
-		if progress != "" && width/2 > 3 {
-			detail += th.Fg(th.Muted, " · "+TruncateText(progress, width/2-3))
+		if progress != "" {
+			avail := activityRowBudget(width) - ansi.Width(icon+gutter+subj+detail) - ansi.Width(" · ")
+			room := max(width/2-3, avail)
+			if room > 0 {
+				detail += th.Fg(th.Muted, " · "+truncateActivityText(progress, room))
+			}
 		}
 		return renderTrackerItemLine(icon+gutter, subj, detail, width)
 	}
@@ -259,9 +263,9 @@ func renderTrackerItem(th *theme.Theme, t *todo.Item, phase itemPhase, width, id
 		if elapsed := formatElapsedTime(t.StatusChangedAt); elapsed != "" {
 			detail = th.Fg(th.Muted, " · "+elapsed)
 		}
-		room := width - ansi.Width(prefix+subj+detail) - ansi.Width(" · ")
+		room := activityRowBudget(width) - ansi.Width(prefix+subj+detail) - ansi.Width(" · ")
 		if progress != "" && room >= min(8, ansi.Width(progress)) {
-			detail = th.Fg(th.Muted, " · "+TruncateText(progress, room)) + detail
+			detail = th.Fg(th.Muted, " · "+truncateActivityText(progress, room)) + detail
 		}
 		return renderTrackerItemLine(prefix, subj, detail, width)
 	default:

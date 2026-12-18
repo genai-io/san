@@ -114,3 +114,39 @@ func TestTrackerAndWaitIndicatorReactToVerticalResizeAndVisibility(t *testing.T)
 		t.Fatalf("stale wait cache returned rows after tracker became visible: %#v", rows)
 	}
 }
+
+func TestTrackerProgressScalesWithTerminalWidth(t *testing.T) {
+	tr := NewTracker()
+	bg := &todo.Item{
+		ID:              "1",
+		Subject:         "同步示例服务配置变量",
+		Status:          todo.StatusInProgress,
+		StatusChangedAt: time.Now().Add(-94 * time.Second),
+		Metadata:        map[string]any{"background_task_id": "t-demo"},
+	}
+	longProgress := "Bash(set -e repo=repos/example-service-deploy-workspace; svc=example-backend-api; cfg=$svc/staging/values.yaml; ./scripts/lint-config.sh --strict $repo/$svc -f $repo/$cfg && git -C $repo status)"
+	tr.SetParams(TrackerListParams{
+		Items:        []*todo.Item{bg},
+		StreamActive: true,
+		Executing:    func(*todo.Item) bool { return true },
+		WorkerStatus: func(string) task.TaskInfo {
+			return task.TaskInfo{ID: "t-demo", Status: task.StatusRunning, Progress: longProgress}
+		},
+	})
+
+	narrow := ansi.Strip(tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 90, Height: 24}}, 90)[1])
+	wide := ansi.Strip(tr.Render(tui.RenderContext{Theme: DarkTheme(), Viewport: tui.Size{Width: 200, Height: 24}}, 200)[1])
+
+	if ansi.Width(wide) <= ansi.Width(narrow)+50 {
+		t.Fatalf("expected wide tracker row to show much more progress than narrow:\nnarrow (%d): %s\nwide (%d): %s", ansi.Width(narrow), narrow, ansi.Width(wide), wide)
+	}
+	if !strings.Contains(narrow, "…)") || !strings.Contains(wide, "…)") {
+		t.Fatalf("expected truncated tool progress to preserve closing paren:\nnarrow: %s\nwide: %s", narrow, wide)
+	}
+	if !strings.Contains(wide, "values.yaml;") {
+		t.Fatalf("expected wide tracker row to display past the old 60-char cutoff:\n%s", wide)
+	}
+	if ansi.Width(wide) > 200*87/100 {
+		t.Fatalf("expected wide tracker row to respect ~85%% width budget, got width %d:\n%s", ansi.Width(wide), wide)
+	}
+}

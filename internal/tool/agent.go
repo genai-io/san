@@ -108,8 +108,8 @@ type AgentExecRequest struct {
 	// The executor registers its inbox only while an execution is active.
 	TaskID     string
 	OnActivity ActivityFunc
-	// ActivityMaxChars widens tool-call descriptions for views that can wrap
-	// them. Zero keeps the short default used by ordinary agent summaries.
+	// ActivityMaxChars bounds tool-call activity strings when positive.
+	// Zero uses the default safety cap so width-aware views can truncate to the viewport.
 	ActivityMaxChars int
 	OnTextDelta      func(string)                             // streamed assistant text for a live view
 	OnTextEnd        func(error)                              // finishes or discards this inference's text

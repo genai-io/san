@@ -688,6 +688,7 @@ func renderAgentActivityLines(th *theme.Theme, activity []string, expanded bool,
 		if omitted := len(activity) - len(visible); omitted > 0 {
 			rows = append(rows, th.Fg(th.Dim, fmt.Sprintf("  ⎿  … %d retained entries omitted", omitted)))
 		}
+		dimStyle := th.Style().Fg(th.Dim)
 		for _, p := range visible {
 			for i, line := range normalizeDisplayLines(p) {
 				if line == "" {
@@ -697,7 +698,7 @@ func renderAgentActivityLines(th *theme.Theme, activity []string, expanded bool,
 				if i == 0 {
 					prefix = "  ⎿  "
 				}
-				rows = append(rows, th.Fg(th.Dim, prefix+line))
+				rows = append(rows, renderGutteredLines(prefix, "     ", dimStyle, line, width)...)
 			}
 		}
 		return rows
@@ -709,16 +710,21 @@ func renderAgentActivityLines(th *theme.Theme, activity []string, expanded bool,
 	if width <= 0 {
 		width = 80
 	}
+	lineBudget := max(1, activityRowBudget(width)-2)
 	if previewLines == 1 {
-		return renderAgentLocalBodyLines(th, compactFailureReason(agentStatusLine(activity), width), width)
+		line := messagePreview(agentStatusLine(activity))
+		return []string{th.Fg(th.Dim, "  "+truncateActivityText(line, lineBudget))}
 	}
 	var lines []string
 	for _, entry := range activity {
 		if strings.TrimSpace(entry) == "" || activityMetadataKey(entry) != "" {
 			continue
 		}
-		text := ansi.Strip(agentStatusLine([]string{entry}))
-		lines = append(lines, WrapProse(text, max(1, width-2))...)
+		text := messagePreview(agentStatusLine([]string{entry}))
+		if text == "" {
+			continue
+		}
+		lines = append(lines, truncateActivityText(text, lineBudget))
 	}
 	if len(lines) == 0 {
 		lines = []string{"Starting..."}

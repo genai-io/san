@@ -155,3 +155,33 @@ func TestFormatHelpers(t *testing.T) {
 		t.Fatalf("TruncateKeepEnd CJK = %q (width %d)", got, ansi.Width(got))
 	}
 }
+
+func TestActivityRowBudgetAndTruncateActivityText(t *testing.T) {
+	for _, tc := range []struct {
+		width, want int
+	}{
+		{0, 80},
+		{40, 40},
+		{60, 60},
+		{80, 68},
+		{100, 85},
+		{180, 153},
+	} {
+		if got := activityRowBudget(tc.width); got != tc.want {
+			t.Errorf("activityRowBudget(%d) = %d, want %d", tc.width, got, tc.want)
+		}
+	}
+
+	if got := truncateActivityText("Bash(set -e cfg=services/example-api/deploy/staging/config.yaml)", 30); got != "Bash(set -e cfg=services/exa…)" || ansi.Width(got) != 30 {
+		t.Fatalf("truncateActivityText tool call = %q (width %d)", got, ansi.Width(got))
+	}
+	if got := truncateActivityText("Bash(中文路径测试非常长的命令参数)", 20); ansi.Width(got) > 20 || got[len(got)-1] != ')' {
+		t.Fatalf("truncateActivityText CJK tool call = %q (width %d)", got, ansi.Width(got))
+	}
+	if got := truncateActivityText("Bash failed: permission denied · Bash(very long cmd)", 20); got != "Bash failed: permis…" {
+		t.Fatalf("truncateActivityText cut before paren = %q", got)
+	}
+	if got := truncateActivityText("To main: very long subject line", 15); got != "To main: very …" {
+		t.Fatalf("truncateActivityText plain = %q", got)
+	}
+}
