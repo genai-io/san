@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/genai-io/san/internal/core"
@@ -29,6 +30,11 @@ var clipboardImageMIMEs = []string{
 	"image/gif",
 }
 
+var x11TextTargets = []string{
+	"UTF8_STRING",
+	"text/plain;charset=utf-8",
+}
+
 const windowsClipboardImageScript = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -37,8 +43,12 @@ if ($null -ne $img) {
   $ms = New-Object System.IO.MemoryStream
   try {
     $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    Write-Output 'image/png'
-    Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+    if ($ms.Length -le 33554432) {
+      Write-Output 'image/png'
+      Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+    } else {
+      Write-Output 'too large'
+    }
   } finally {
     $ms.Dispose()
     $img.Dispose()
@@ -59,26 +69,31 @@ if ($null -ne $files -and $files.Count -gt 0) {
       '.bmp'  { 'image/bmp' }
       default { '' }
     }
-    if ($mime -eq 'image/bmp') {
-      $bmp = [System.Drawing.Image]::FromFile($p)
-      $ms = New-Object System.IO.MemoryStream
-      try {
-        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-        Write-Output 'image/png'
-        Write-Output ([Convert]::ToBase64String($ms.ToArray()))
-      } finally {
-        $ms.Dispose()
-        $bmp.Dispose()
-      }
-      return
-    }
     if ($mime -ne '') {
-      if ((Get-Item -LiteralPath $p).Length -le 33554432) {
-        Write-Output $mime
-        Write-Output ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p)))
+      $len = (New-Object System.IO.FileInfo $p).Length
+      if ($len -gt 33554432) {
+        Write-Output 'too large'
         return
       }
-      Write-Output 'too large'
+      if ($mime -eq 'image/bmp') {
+        $bmp = [System.Drawing.Image]::FromFile($p)
+        $ms = New-Object System.IO.MemoryStream
+        try {
+          $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          if ($ms.Length -le 33554432) {
+            Write-Output 'image/png'
+            Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+          } else {
+            Write-Output 'too large'
+          }
+        } finally {
+          $ms.Dispose()
+          $bmp.Dispose()
+        }
+        return
+      }
+      Write-Output $mime
+      Write-Output ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p)))
       return
     }
   }
@@ -100,10 +115,7 @@ if (-not [string]::IsNullOrEmpty($txt)) {
 Write-Output 'no image'
 `
 
-const (
-	windowsClipboardScript      = windowsClipboardImageScript + "\nWrite-Output 'no image'\n"
-	windowsClipboardMixedScript = windowsClipboardImageScript + windowsClipboardTextTail
-)
+const windowsClipboardScript = windowsClipboardImageScript + windowsClipboardTextTail
 
 func newClipboardImage(data []byte) (*core.Attachment, error) {
 	return newClipboardImageWithType(data, "image/png")
@@ -128,8 +140,7 @@ func newClipboardImageWithType(data []byte, expectedType string) (*core.Attachme
 	return &img, nil
 }
 
-// IsWSL reports whether the process is running inside Windows Subsystem for Linux.
-func IsWSL() bool {
+var isWSLCached = sync.OnceValue(func() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
@@ -140,7 +151,10 @@ func IsWSL() bool {
 		}
 		return string(b)
 	})
-}
+})
+
+// IsWSL reports whether the process is running inside Windows Subsystem for Linux.
+func IsWSL() bool { return isWSLCached() }
 
 func isWSLEnv(getenv func(string) string, procVersion func() string) bool {
 	if getenv("WSL_DISTRO_NAME") != "" || getenv("WSL_INTEROP") != "" {
@@ -159,6 +173,21 @@ func pickClipboardImageMIME(available string) string {
 	for _, mime := range clipboardImageMIMEs {
 		if present[mime] {
 			return mime
+		}
+	}
+	return ""
+}
+
+func pickX11TextTarget(available string) string {
+	present := make(map[string]string)
+	for line := range strings.SplitSeq(available, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			present[strings.ToLower(t)] = t
+		}
+	}
+	for _, target := range x11TextTargets {
+		if exact, ok := present[strings.ToLower(target)]; ok {
+			return exact
 		}
 	}
 	return ""
@@ -303,37 +332,40 @@ func findWindowsPowerShell() string {
 	return ""
 }
 
-func readClipboardPowerShell(bin string, allowText bool) (*core.Attachment, string, error) {
-	script := windowsClipboardScript
-	if allowText {
-		script = windowsClipboardMixedScript
-	}
+type clipboardExecError struct {
+	err error
+}
+
+func (e clipboardExecError) Error() string {
+	return fmt.Sprintf("failed to read clipboard: %v", e.err)
+}
+
+func (e clipboardExecError) Unwrap() error { return e.err }
+
+func readClipboardPowerShell(bin string) (*core.Attachment, string, error) {
 	b64Limit := base64.StdEncoding.EncodedLen(maxInputSize) + 1024
 	out, truncated, err := runBoundedCommand(
 		powershellTimeout, b64Limit,
-		bin, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script,
+		bin, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", windowsClipboardScript,
 	)
 	if truncated {
 		return nil, "", fmt.Errorf("clipboard image input too large (max %d bytes)", maxInputSize)
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to read clipboard: %w", err)
+		return nil, "", clipboardExecError{err: err}
 	}
 	data, mediaType, err := parsePowerShellClipboardOutput(string(out))
 	if err != nil || len(data) == 0 {
 		return nil, "", err
 	}
 	if mediaType == "text/plain" {
-		if !allowText {
-			return nil, "", nil
-		}
 		return nil, string(data), nil
 	}
 	att, err := newClipboardImageWithType(data, mediaType)
 	return att, "", err
 }
 
-func readClipboardLinuxNative(allowText bool) (*core.Attachment, string, bool, error) {
+func readClipboardLinuxNative() (*core.Attachment, string, bool, error) {
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
 		if wlPaste, err := exec.LookPath("wl-paste"); err == nil {
 			typesOut, _, listErr := runBoundedCommand(clipboardTimeout, 64*1024, wlPaste, "--list-types")
@@ -351,14 +383,12 @@ func readClipboardLinuxNative(allowText bool) (*core.Attachment, string, bool, e
 				att, err := newClipboardImageWithType(data, mime)
 				return att, "", true, err
 			}
-			if allowText {
-				textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, wlPaste, "--no-newline")
-				if truncated {
-					return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
-				}
-				if readErr == nil && len(textOut) > 0 {
-					return nil, string(textOut), true, nil
-				}
+			textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, wlPaste, "--no-newline")
+			if truncated {
+				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
+			}
+			if readErr == nil && len(textOut) > 0 {
+				return nil, string(textOut), true, nil
 			}
 			return nil, "", true, nil
 		}
@@ -379,46 +409,68 @@ func readClipboardLinuxNative(allowText bool) (*core.Attachment, string, bool, e
 				return att, "", true, err
 			}
 		}
-		if allowText {
-			textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-o")
+		target := "UTF8_STRING"
+		if listErr == nil {
+			target = pickX11TextTarget(string(targetsOut))
+		}
+		var textOut []byte
+		var truncated bool
+		var readErr error
+		if target != "" {
+			textOut, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-t", target, "-o")
 			if truncated {
 				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 			}
-			if readErr == nil && len(textOut) > 0 {
-				return nil, string(textOut), true, nil
+		}
+		if target == "" || readErr != nil {
+			textOut, truncated, readErr = runBoundedCommand(clipboardTimeout, maxTextPasteSize, xclip, "-selection", "clipboard", "-o")
+			if truncated {
+				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 			}
+		}
+		if readErr == nil && len(textOut) > 0 {
+			return nil, string(textOut), true, nil
 		}
 		return nil, "", true, nil
 	}
-	if allowText {
-		if xsel, err := exec.LookPath("xsel"); err == nil {
-			textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, xsel, "--clipboard", "--output")
-			if truncated {
-				return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
-			}
-			if readErr == nil && len(textOut) > 0 {
-				return nil, string(textOut), true, nil
-			}
-			return nil, "", true, nil
+	if xsel, err := exec.LookPath("xsel"); err == nil {
+		textOut, truncated, readErr := runBoundedCommand(clipboardTimeout, maxTextPasteSize, xsel, "--clipboard", "--output")
+		if truncated {
+			return nil, "", true, fmt.Errorf("clipboard text too large (max %d bytes)", maxTextPasteSize)
 		}
+		if readErr == nil && len(textOut) > 0 {
+			return nil, string(textOut), true, nil
+		}
+		return nil, "", true, nil
 	}
 	return nil, "", false, nil
 }
 
-func readClipboardLinux(allowText bool) (*core.Attachment, string, error) {
-	if IsWSL() {
-		if ps := findWSLPowerShell(); ps != "" {
-			att, text, err := readClipboardPowerShell(ps, allowText)
-			if err == nil {
-				return att, text, nil
-			}
-			if nativeAtt, nativeText, tried, nativeErr := readClipboardLinuxNative(allowText); tried {
-				return nativeAtt, nativeText, nativeErr
-			}
-			return nil, "", err
+func readClipboardWSLWithFallback(
+	ps string,
+	psReader func(bin string) (*core.Attachment, string, error),
+	nativeReader func() (*core.Attachment, string, bool, error),
+) (*core.Attachment, string, error) {
+	att, text, err := psReader(ps)
+	if err == nil {
+		return att, text, nil
+	}
+	var execErr clipboardExecError
+	if errors.As(err, &execErr) {
+		if nativeAtt, nativeText, tried, nativeErr := nativeReader(); tried {
+			return nativeAtt, nativeText, nativeErr
 		}
 	}
-	att, text, tried, err := readClipboardLinuxNative(allowText)
+	return nil, "", err
+}
+
+func readClipboardLinux() (*core.Attachment, string, error) {
+	if IsWSL() {
+		if ps := findWSLPowerShell(); ps != "" {
+			return readClipboardWSLWithFallback(ps, readClipboardPowerShell, readClipboardLinuxNative)
+		}
+	}
+	att, text, tried, err := readClipboardLinuxNative()
 	if tried || err != nil {
 		return att, text, err
 	}
@@ -431,29 +483,12 @@ func readClipboardLinux(allowText bool) (*core.Attachment, string, error) {
 	return nil, "", fmt.Errorf("clipboard paste requires xclip (or wl-paste on Wayland)")
 }
 
-func readClipboardWindows(allowText bool) (*core.Attachment, string, error) {
+func readClipboardWindows() (*core.Attachment, string, error) {
 	ps := findWindowsPowerShell()
 	if ps == "" {
 		return nil, "", fmt.Errorf("clipboard paste requires PowerShell")
 	}
-	return readClipboardPowerShell(ps, allowText)
-}
-
-// ReadClipboard reads an image from the clipboard as a core.Attachment.
-// Returns nil, nil if no image is available (not an error).
-func ReadClipboard() (*core.Attachment, error) {
-	switch runtime.GOOS {
-	case "darwin":
-		return readClipboardMacOS()
-	case "linux":
-		att, _, err := readClipboardLinux(false)
-		return att, err
-	case "windows":
-		att, _, err := readClipboardWindows(false)
-		return att, err
-	default:
-		return nil, fmt.Errorf("clipboard not supported on %s", runtime.GOOS)
-	}
+	return readClipboardPowerShell(ps)
 }
 
 // ReadClipboardContent reads an image from the clipboard when available, or
@@ -468,9 +503,9 @@ func ReadClipboardContent() (*core.Attachment, string, error) {
 		text, err := readClipboardTextMacOS()
 		return nil, text, err
 	case "linux":
-		return readClipboardLinux(true)
+		return readClipboardLinux()
 	case "windows":
-		return readClipboardWindows(true)
+		return readClipboardWindows()
 	default:
 		return nil, "", fmt.Errorf("clipboard not supported on %s", runtime.GOOS)
 	}

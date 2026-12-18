@@ -25,17 +25,18 @@ func TestComposerPasteImageShortcutsAndFallbacks(t *testing.T) {
 	for _, ev := range []term.KeyEvent{
 		{Code: term.KeyRune, Rune: 'v', Mod: term.ModCtrl},
 		{Code: term.KeyRune, Rune: 'v', Mod: term.ModAlt},
+		{Code: term.KeyRune, Rune: 'V', Mod: term.ModAlt},
 	} {
 		if !c.HandleKey(ev) {
 			t.Fatalf("expected %s to trigger image paste", ev.String())
 		}
 	}
-	if imageCalls != 2 {
-		t.Fatalf("OnPasteImage called %d times, want 2", imageCalls)
+	if imageCalls != 3 {
+		t.Fatalf("OnPasteImage called %d times, want 3", imageCalls)
 	}
 
 	// Empty bracketed paste falls back to clipboard image read.
-	if !c.HandlePaste(term.PasteEvent{Text: ""}) || imageCalls != 3 {
+	if !c.HandlePaste(term.PasteEvent{Text: ""}) || imageCalls != 4 {
 		t.Fatalf("expected empty paste event to invoke OnPasteImage (calls=%d)", imageCalls)
 	}
 
@@ -52,10 +53,15 @@ func TestComposerPasteImageShortcutsAndFallbacks(t *testing.T) {
 		t.Fatalf("expected plain text paste in editor, got %q", c.Text())
 	}
 
-	// Alt+V with no clipboard image is swallowed without inserting a literal 'v'.
+	// Alt+V (including uppercase with Caps Lock) with no clipboard image is swallowed without inserting text.
 	hasImage = false
-	if !c.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'v', Mod: term.ModAlt}) {
-		t.Fatal("expected Alt+V to be consumed even when clipboard has no image")
+	for _, ev := range []term.KeyEvent{
+		{Code: term.KeyRune, Rune: 'v', Mod: term.ModAlt},
+		{Code: term.KeyRune, Rune: 'V', Mod: term.ModAlt},
+	} {
+		if !c.HandleKey(ev) {
+			t.Fatalf("expected %s to be consumed even when clipboard has no image", ev.String())
+		}
 	}
 	if c.Text() != "hello world" {
 		t.Fatalf("Alt+V leaked text into composer: %q", c.Text())

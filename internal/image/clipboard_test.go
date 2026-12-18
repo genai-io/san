@@ -3,12 +3,15 @@ package image
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	stdimage "image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/genai-io/san/internal/core"
 )
 
 func encodeTestPNG(t *testing.T) []byte {
@@ -129,4 +132,76 @@ func TestNewClipboardImageWithTypeSupportsJPEG(t *testing.T) {
 	if att == nil || att.MediaType != "image/jpeg" || !strings.HasSuffix(att.FileName, ".jpg") {
 		t.Fatalf("unexpected attachment: %+v", att)
 	}
+}
+
+func TestPickX11TextTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		available string
+		want      string
+	}{
+		{"prefers UTF8_STRING", "STRING\ntext/plain;charset=utf-8\nUTF8_STRING\n", "UTF8_STRING"},
+		{"falls back to utf-8 text/plain preserving case", "TIMESTAMP\ntext/plain;charset=UTF-8\nSTRING\n", "text/plain;charset=UTF-8"},
+		{"none when only STRING", "TIMESTAMP\nTARGETS\nSTRING\n", ""},
+		{"empty", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pickX11TextTarget(tc.available); got != tc.want {
+				t.Fatalf("pickX11TextTarget() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadClipboardWSLWithFallback(t *testing.T) {
+	t.Run("exec failure falls back to native reader", func(t *testing.T) {
+		nativeCalls := 0
+		att, text, err := readClipboardWSLWithFallback(
+			"powershell.exe",
+			func(string) (*core.Attachment, string, error) {
+				return nil, "", clipboardExecError{err: errors.New("interop disabled")}
+			},
+			func() (*core.Attachment, string, bool, error) {
+				nativeCalls++
+				return nil, "from wayland", true, nil
+			},
+		)
+		if err != nil || att != nil || text != "from wayland" || nativeCalls != 1 {
+			t.Fatalf("got (%v, %q, %v, nativeCalls=%d), want (nil, %q, nil, 1)", att, text, err, nativeCalls, "from wayland")
+		}
+	})
+
+	t.Run("semantic error is preserved without native fallback", func(t *testing.T) {
+		nativeCalls := 0
+		sizeErr := errors.New("clipboard image input too large")
+		_, _, err := readClipboardWSLWithFallback(
+			"powershell.exe",
+			func(string) (*core.Attachment, string, error) {
+				return nil, "", sizeErr
+			},
+			func() (*core.Attachment, string, bool, error) {
+				nativeCalls++
+				return nil, "", true, nil
+			},
+		)
+		if !errors.Is(err, sizeErr) || nativeCalls != 0 {
+			t.Fatalf("got (err=%v, nativeCalls=%d), want (sizeErr, 0)", err, nativeCalls)
+		}
+	})
+
+	t.Run("exec failure returns original error when no native tool exists", func(t *testing.T) {
+		execErr := clipboardExecError{err: errors.New("exit status 1")}
+		_, _, err := readClipboardWSLWithFallback(
+			"powershell.exe",
+			func(string) (*core.Attachment, string, error) {
+				return nil, "", execErr
+			},
+			func() (*core.Attachment, string, bool, error) {
+				return nil, "", false, nil
+			},
+		)
+		if !errors.Is(err, execErr) {
+			t.Fatalf("got err=%v, want %v", err, execErr)
+		}
+	})
 }

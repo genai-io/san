@@ -158,12 +158,14 @@ func (c *Composer) HandlePaste(e term.PasteEvent) bool {
 func (c *Composer) HandleKey(e term.KeyEvent) bool {
 	// Clipboard paste (Ctrl+V on macOS/Linux, Alt+V on Windows/WSL).
 	key := e.String()
-	if (key == "ctrl+v" || key == "alt+v") && c.onPasteImage != nil {
+	isCtrlV := strings.EqualFold(key, "ctrl+v")
+	isAltV := strings.EqualFold(key, "alt+v")
+	if (isCtrlV || isAltV) && c.onPasteImage != nil {
 		if c.onPasteImage() {
 			c.ghostSuggestion = ""
 			return true
 		}
-		if key == "alt+v" {
+		if isAltV {
 			return true
 		}
 	}

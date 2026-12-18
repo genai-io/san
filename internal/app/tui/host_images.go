@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -46,7 +47,6 @@ func (h *Host) pasteImageFromClipboard() bool {
 	if h.pasteImageFromPath(text) {
 		return true
 	}
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	h.view.Composer.InsertText(text)
 	h.redraw()
 	return true
@@ -69,35 +69,14 @@ func (h *Host) pasteImageFromPath(raw string) bool {
 }
 
 func resolvePastedImagePath(raw, cwd string, wsl bool) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.ContainsAny(s, "\r\n") {
-		return "", false
-	}
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
-		s = s[1 : len(s)-1]
-	}
-	if rest, ok := strings.CutPrefix(s, "file://"); ok {
-		if decoded, err := url.PathUnescape(rest); err == nil {
-			s = decoded
-			if len(s) >= 4 && s[0] == '/' && isWindowsDrivePath(s[1:]) {
-				s = s[1:]
-			}
-		}
-	}
-	candidate := s
-	winDrive := isWindowsDrivePath(candidate)
-	if winDrive && wsl {
-		drive := strings.ToLower(candidate[:1])
-		rest := strings.ReplaceAll(candidate[2:], "\\", "/")
-		candidate = "/mnt/" + drive + rest
-	}
-	if !hasSupportedImageExt(candidate) {
+	candidate, winDrive, ok := normalizePastedImagePath(raw, wsl)
+	if !ok {
 		return "", false
 	}
 	if path, ok := existingImageFile(candidate, cwd); ok {
 		return path, true
 	}
-	if !winDrive && strings.ContainsRune(candidate, '\\') {
+	if runtime.GOOS != "windows" && !winDrive && strings.ContainsRune(candidate, '\\') {
 		unescaped := unescapePOSIXPath(candidate)
 		if path, ok := existingImageFile(unescaped, cwd); ok {
 			return path, true
@@ -106,13 +85,61 @@ func resolvePastedImagePath(raw, cwd string, wsl bool) (string, bool) {
 	return "", false
 }
 
+func normalizePastedImagePath(raw string, wsl bool) (candidate string, winDrive bool, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return "", false, false
+	}
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = s[1 : len(s)-1]
+	}
+	if len(s) >= len("file://") && strings.EqualFold(s[:len("file://")], "file://") {
+		decoded, valid := parseFileURI(s)
+		if !valid {
+			return "", false, false
+		}
+		s = decoded
+	}
+	candidate = s
+	winDrive = isWindowsDrivePath(candidate)
+	if winDrive && wsl {
+		drive := strings.ToLower(candidate[:1])
+		rest := strings.ReplaceAll(candidate[2:], "\\", "/")
+		candidate = "/mnt/" + drive + rest
+	}
+	if !hasSupportedImageExt(candidate) {
+		return "", false, false
+	}
+	return candidate, winDrive, true
+}
+
+func parseFileURI(s string) (string, bool) {
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		if len(u.Host) == 2 && isASCIIAlpha(u.Host[0]) && u.Host[1] == ':' && strings.HasPrefix(u.Path, "/") {
+			return u.Host + u.Path, true
+		}
+		return "", false
+	}
+	p := u.Path
+	if len(p) >= 4 && p[0] == '/' && isWindowsDrivePath(p[1:]) {
+		p = p[1:]
+	}
+	return p, p != ""
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
 func isWindowsDrivePath(s string) bool {
 	if len(s) < 3 {
 		return false
 	}
-	c := s[0]
-	isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-	return isAlpha && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
+	return isASCIIAlpha(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
 }
 
 func hasSupportedImageExt(path string) bool {
@@ -124,9 +151,11 @@ func hasSupportedImageExt(path string) bool {
 }
 
 func existingImageFile(path, cwd string) (string, bool) {
+	path = filepath.FromSlash(path)
 	if !filepath.IsAbs(path) && cwd != "" {
 		path = filepath.Join(cwd, path)
 	}
+	path = filepath.Clean(path)
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return "", false
