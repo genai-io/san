@@ -13,15 +13,15 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// completionTracker tracks in-flight utility completions under its own lock so
+// inflightCompletions tracks in-flight utility completions under its own lock so
 // draining them before Session.Close never blocks concurrent inference.finish writes.
-type completionTracker struct {
+type inflightCompletions struct {
 	mu     sync.Mutex
 	closed bool
 	active map[*Completion]struct{}
 }
 
-func (t *completionTracker) add(c *Completion) error {
+func (t *inflightCompletions) add(c *Completion) error {
 	if c == nil {
 		return nil
 	}
@@ -37,7 +37,7 @@ func (t *completionTracker) add(c *Completion) error {
 	return nil
 }
 
-func (t *completionTracker) remove(c *Completion) {
+func (t *inflightCompletions) remove(c *Completion) {
 	if c == nil {
 		return
 	}
@@ -46,13 +46,13 @@ func (t *completionTracker) remove(c *Completion) {
 	t.mu.Unlock()
 }
 
-func (t *completionTracker) close() {
+func (t *inflightCompletions) close() {
 	t.mu.Lock()
 	t.closed = true
 	t.mu.Unlock()
 }
 
-func (t *completionTracker) closeAndSnapshot() []*Completion {
+func (t *inflightCompletions) closeAndSnapshot() []*Completion {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
@@ -63,7 +63,7 @@ func (t *completionTracker) closeAndSnapshot() []*Completion {
 	return active
 }
 
-func (t *completionTracker) count() int {
+func (t *inflightCompletions) count() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.active)
@@ -123,13 +123,13 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		// The final attempt waits for the owner so its result can share a batch.
 		if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr); err != nil {
 			c.err = err
-			c.session.completions.remove(c)
+			c.session.inflight.remove(c)
 			return nil, err
 		}
 		c.current = nil
 	}
-	if err := c.session.completions.add(c); err != nil {
-		c.session.completions.remove(c)
+	if err := c.session.inflight.add(c); err != nil {
+		c.session.inflight.remove(c)
 		c.closed = true
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		Provider: provider, Model: model, Request: request, Append: c.append})
 	if err != nil {
 		c.err = err
-		c.session.completions.remove(c)
+		c.session.inflight.remove(c)
 		return nil, err
 	}
 	c.current, c.response, c.callErr, c.returned = inference, nil, nil, false
@@ -162,7 +162,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		if c.discard {
 			c.err = inference.Finish(context.WithoutCancel(persist), c.response, c.callErr)
 			c.closed = c.err == nil
-			c.session.completions.remove(c)
+			c.session.inflight.remove(c)
 			return c.err
 		}
 		return nil
@@ -191,7 +191,7 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 			return fmt.Errorf("completion has no admitted attempt")
 		}
 		c.closed = true
-		c.session.completions.remove(c)
+		c.session.inflight.remove(c)
 		return nil
 	}
 	if !c.returned {
@@ -199,11 +199,11 @@ func (c *Completion) Finish(ctx context.Context, results ...Event) error {
 	}
 	if err := c.current.Finish(context.WithoutCancel(ctx), c.response, c.callErr, results...); err != nil {
 		c.err = err
-		c.session.completions.remove(c)
+		c.session.inflight.remove(c)
 		return err
 	}
 	c.closed = true
-	c.session.completions.remove(c)
+	c.session.inflight.remove(c)
 	return nil
 }
 
@@ -289,7 +289,7 @@ func (c *Completion) FinishHook(ctx context.Context, audit hook.HookFiredAudit) 
 		// still completed, but no model call may be invented for it.
 		err := c.session.Append(context.WithoutCancel(ctx), event)
 		c.err, c.closed = err, err == nil
-		c.session.completions.remove(c)
+		c.session.inflight.remove(c)
 		c.mu.Unlock()
 		return err
 	}

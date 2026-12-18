@@ -18,11 +18,11 @@ var ErrClosed = errors.New("session is closed")
 // Session owns one typed writer until Close. It never runs an agent or restores
 // permission grants.
 type Session struct {
-	mu          sync.Mutex // serializes preparation and commit, including source reads
-	store       *Store
-	writer      *eventSession
-	draft       bool // guarded by mu
-	completions completionTracker
+	mu       sync.Mutex // serializes preparation and commit, including source reads
+	store    *Store
+	writer   *eventSession
+	draft    bool // guarded by mu
+	inflight inflightCompletions
 }
 
 func (s *Session) ID() string   { return s.writer.ID() }
@@ -286,7 +286,7 @@ func (s *Session) DiscardCompletions(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	active := s.completions.closeAndSnapshot()
+	active := s.inflight.closeAndSnapshot()
 	if len(active) == 0 {
 		return nil
 	}
@@ -305,7 +305,7 @@ func (s *Session) DiscardCompletions(ctx context.Context) error {
 
 // Close drains in-flight appends, then releases the writer exactly once.
 func (s *Session) Close() error {
-	s.completions.close()
+	s.inflight.close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writer.Close()
