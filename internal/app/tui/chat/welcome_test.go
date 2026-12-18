@@ -7,6 +7,7 @@ import (
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 )
 
 func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
@@ -165,18 +166,12 @@ func TestWelcomeInvalidateReuploadsKittyAndAdaptsTheme(t *testing.T) {
 }
 
 func TestWelcomeAdaptsLogoColumnsToTerminalCellAspect(t *testing.T) {
-	if _, ok := cellSizeFromWinsize(80, 24, 0, 0); ok {
-		t.Fatalf("zero pixel dimensions should not report a valid cell size")
-	}
-	tallCell, ok := cellSizeFromWinsize(100, 40, 900, 840)
-	if !ok {
-		t.Fatalf("expected valid cell size from 9x21 terminal metrics")
-	}
+	tallViewport := term.Size{Width: 100, Height: 40, PixelWidth: 900, PixelHeight: 840}
 
 	w := NewWelcome("/workspace/genai-io/san")
-	w.SetCellSize(tallCell)
 	directCtx := tui.RenderContext{
 		Theme:         DarkTheme(),
+		Viewport:      tallViewport,
 		ImageProtocol: ansi.ImageProtocolKitty,
 	}
 	rows := w.Render(directCtx, 80)
@@ -196,6 +191,7 @@ func TestWelcomeAdaptsLogoColumnsToTerminalCellAspect(t *testing.T) {
 	var upload strings.Builder
 	phCtx := tui.RenderContext{
 		Theme:         DarkTheme(),
+		Viewport:      tallViewport,
 		ImageProtocol: ansi.ImageProtocolKittyPlaceholder,
 		EmitRaw:       func(seq string) { upload.WriteString(seq) },
 	}

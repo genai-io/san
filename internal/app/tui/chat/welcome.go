@@ -29,35 +29,15 @@ const (
 
 type Welcome struct {
 	tui.Node
-	cwd       string
-	cellSize  ansi.CellSize
-	darkImg   *widget.Image
-	lightImg  *widget.Image
-	lastProto ansi.ImageProtocol
+	cwd          string
+	darkImg      *widget.Image
+	lightImg     *widget.Image
+	lastProto    ansi.ImageProtocol
+	lastCellSize ansi.CellSize
 }
 
 func NewWelcome(cwd string) *Welcome {
-	return &Welcome{cwd: cwd, cellSize: ansi.DefaultCellSize}
-}
-
-func (w *Welcome) SetCellSize(sz ansi.CellSize) {
-	if sz.Width <= 0 || sz.Height <= 0 {
-		sz = ansi.DefaultCellSize
-	}
-	if w.cellSize == sz {
-		return
-	}
-	w.cellSize = sz
-	w.darkImg = nil
-	w.lightImg = nil
-	w.Changed()
-}
-
-func (w *Welcome) effectiveCellSize() ansi.CellSize {
-	if w.cellSize.Width <= 0 || w.cellSize.Height <= 0 {
-		return ansi.DefaultCellSize
-	}
-	return w.cellSize
+	return &Welcome{cwd: cwd}
 }
 
 func (w *Welcome) SetCWD(cwd string) {
@@ -85,7 +65,6 @@ func (w *Welcome) logoImage(light bool) *widget.Image {
 		Indent:    strings.Repeat(" ", welcomeLeftInset),
 		MaxWidth:  welcomeImageMaxCols,
 		MaxHeight: welcomeImageMaxRows,
-		CellSize:  w.effectiveCellSize(),
 	}
 	if light {
 		if w.lightImg == nil && len(sanLogoLightPNG) > 0 {
@@ -100,8 +79,10 @@ func (w *Welcome) logoImage(light bool) *widget.Image {
 }
 
 func (w *Welcome) Render(ctx tui.RenderContext, width int) []string {
-	if ctx.ImageProtocol != w.lastProto {
+	cell := ctx.CellSizeOrDefault()
+	if ctx.ImageProtocol != w.lastProto || cell != w.lastCellSize {
 		w.lastProto = ctx.ImageProtocol
+		w.lastCellSize = cell
 		w.Invalidate()
 	}
 	return w.Cache(ctx, width, func(cols int) []string {
@@ -165,7 +146,7 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 		return nil
 	}
 	availW := max(1, cols-welcomeLeftInset)
-	imgCols, imgRows := ansi.FitImageCells(dims, min(availW, welcomeImageMaxCols), welcomeImageMaxRows, w.effectiveCellSize())
+	imgCols, imgRows := ansi.FitImageCells(dims, min(availW, welcomeImageMaxCols), welcomeImageMaxRows, ctx.CellSizeOrDefault())
 	if imgCols <= 0 || imgRows <= 0 {
 		return nil
 	}

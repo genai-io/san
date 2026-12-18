@@ -10,7 +10,6 @@ import (
 	"image/png"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
-	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/widget"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -48,7 +47,6 @@ func NewInlineImage(img ai.Image, indent string) *widget.Image {
 		Indent:     indent,
 		MaxWidth:   maxInlineImageCols,
 		MaxHeight:  maxInlineImageRows,
-		CellSize:   ansi.DefaultCellSize,
 		Transcoder: transcodeImageToPNG,
 	})
 }
