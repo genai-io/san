@@ -101,6 +101,9 @@ func TestSessionDiscardCompletions(t *testing.T) {
 	if _, err := late.Admission()(t.Context(), "test", ai.Model{ID: "model"}, &ai.Request{}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("late admission after DiscardCompletions = %v, want ErrClosed", err)
 	}
+	if err := late.Close(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("late Close after failed admission = %v, want ErrClosed", err)
+	}
 	if remaining := s.inflight.count(); remaining != 0 {
 		t.Fatalf("tracked completions remaining = %d, want 0", remaining)
 	}

@@ -129,8 +129,8 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		c.current = nil
 	}
 	if err := c.session.inflight.add(c); err != nil {
+		c.err = err
 		c.session.inflight.remove(c)
-		c.closed = true
 		return nil, err
 	}
 	inference, err := c.session.StartInference(ctx, InferenceOptions{Purpose: c.purpose,
