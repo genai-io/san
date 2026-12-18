@@ -1145,7 +1145,7 @@ func writeLLMsTxt(cfg config, docs []docPage) error {
 	var b strings.Builder
 	b.WriteString("# San\n\n")
 	b.WriteString("> San is a lightweight, open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary (Apache 2.0).\n\n")
-	b.WriteString("San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (~12 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session `/group` messaging, Flow blueprints), and explicit permission control and inspection (`san inspector`).\n\n")
+	b.WriteString("San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (<10 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session `/group` messaging, Flow blueprints), and explicit permission control and inspection (`san inspector`).\n\n")
 	b.WriteString("## Core Pages\n\n")
 	fmt.Fprintf(&b, "- [Home (English)](%s): Overview, install, comic intro, benchmark, and FAQ.\n", cfg.baseURL)
 	fmt.Fprintf(&b, "- [Home (Chinese)](%sindex.zh.html): Simplified Chinese landing page.\n", cfg.baseURL)

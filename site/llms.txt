@@ -2,7 +2,7 @@
 
 > San is a lightweight, open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary (Apache 2.0).
 
-San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (~12 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable agent behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session groups, Flow workflows), and explicit permission control and inspection (`san inspector`).
+San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (<10 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable agent behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session groups, Flow workflows), and explicit permission control and inspection (`san inspector`).
 
 ## Website
 

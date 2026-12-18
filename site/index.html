@@ -83,7 +83,7 @@
       "name": "How is San different from Claude Code?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "San is fully open source (Apache 2.0), model-agnostic, and compiled into a single ~12 MB Go binary with ~2.3k tokens of first-turn harness overhead, compared to Claude Code's proprietary Node.js CLI and ~20.9k tokens of baseline harness context."
+        "text": "San is fully open source (Apache 2.0), model-agnostic, and compiled into a single native Go binary (under 10 MB download) with ~2.3k tokens of first-turn harness overhead, compared to Claude Code's proprietary Node.js CLI and ~20.9k tokens of baseline harness context."
       }
     },
     {
@@ -136,7 +136,7 @@
         <a class="text-link" href="#intro">Watch the intro →</a>
       </div>
       <div class="hero-proof" aria-label="Key metrics">
-        <span class="proof-pill"><span class="proof-dot blue" aria-hidden="true"></span><strong>~12 MB</strong> native Go</span>
+        <span class="proof-pill"><span class="proof-dot blue" aria-hidden="true"></span><strong>&lt;10 MB</strong> native Go</span>
         <span class="proof-pill"><span class="proof-dot violet" aria-hidden="true"></span><strong>~2.3k</strong> harness tokens</span>
         <span class="proof-pill"><span class="proof-dot crimson" aria-hidden="true"></span><strong>15+</strong> model providers</span>
       </div>
@@ -189,7 +189,7 @@
     <div class="trigram">
       <article class="stroke">
         <div class="rail"><span class="glyph">01</span><span class="name">Lightweight</span></div>
-        <div class="body"><h3>Small footprint. Fast start.</h3><p>One native Go binary, no Node.js or Python runtime. A ~12 MB download and ~2.3k tokens of harness context leave more resources for your task.</p><p class="more"><a href="#benchmark">See measurements and versions →</a></p></div>
+        <div class="body"><h3>Small footprint. Fast start.</h3><p>One native Go binary, no Node.js or Python runtime. Under 10 MB compressed download and ~2.3k tokens of harness context leave more resources for your task.</p><p class="more"><a href="#benchmark">See measurements and versions →</a></p></div>
       </article>
       <article class="stroke">
         <div class="rail"><span class="glyph">02</span><span class="name">Your harness</span></div>
@@ -259,7 +259,7 @@
       </details>
       <details>
         <summary>How is San different from Claude Code?</summary>
-        <p>San is Apache 2.0 open source, model-agnostic, and built in Go (~12 MB download, ~0.01s <code>version</code> startup, ~2.3k tokens of first-turn harness overhead). See the full <a href="vs-claude-code.html">San vs Claude Code comparison</a>.</p>
+        <p>San is Apache 2.0 open source, model-agnostic, and built in Go (under 10 MB download, ~0.01s <code>version</code> startup, ~2.3k tokens of first-turn harness overhead). See the full <a href="vs-claude-code.html">San vs Claude Code comparison</a>.</p>
       </details>
       <details>
         <summary>Does San support MCP servers, skills, and Claude permission rules?</summary>
