@@ -1272,6 +1272,7 @@ const docTemplate = `<!DOCTYPE html>
 <meta name="twitter:description" content="{{.Description}}">
 <meta name="twitter:image" content="{{.OGImage}}">
 <link rel="icon" href="{{.Root}}favicon.svg" type="image/svg+xml">
+<link rel="icon" href="{{.Root}}favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="{{.Root}}favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="{{.Root}}apple-touch-icon.png">
 <link rel="manifest" href="{{.Root}}site.webmanifest">
@@ -1394,6 +1395,7 @@ const blogTemplate = `<!DOCTYPE html>
 <meta name="twitter:description" content="{{.Sub}}">
 <meta name="twitter:image" content="{{.OGImage}}">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
