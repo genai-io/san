@@ -21,7 +21,7 @@ import (
 	tuigo "github.com/genai-io/tui-go"
 )
 
-var version = "1.26.0"
+var version = "1.26.1"
 
 // buildTime and commit are set at build time via -X ldflags.
 // When built directly with go build (without ldflags), they remain empty.
