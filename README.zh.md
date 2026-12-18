@@ -21,7 +21,7 @@
   <p>
     <a href="https://genai-io.github.io/san/intro.html?variant=readme"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/san-intro-dark.gif">
-      <img src="assets/san-intro.gif" alt="San 动态简介" width="100%">
+      <img src="assets/san-intro.gif" alt="San 动态简介" width="720">
     </picture></a>
   </p>
   <sub><a href="https://genai-io.github.io/san/intro.html?variant=readme">打开高清完整版 ↗</a></sub>
