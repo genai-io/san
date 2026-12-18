@@ -27,6 +27,7 @@
 <meta name="twitter:description" content="原生 Go 单文件 vs Node.js 运行时：实测性能数据、上下文开销、多模型自由与选型建议。">
 <meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
@@ -69,7 +70,7 @@
     <div class="nav-links" id="nav-links">
       <a href="index.zh.html#why">为什么选 San</a>
       <a href="models.zh.html">支持模型</a>
-      <a href="vs-claude-code.zh.html" aria-current="page">对比 Claude Code</a>
+      <a href="index.zh.html#benchmark">基准测试</a>
       <a href="blog.zh.html">博客</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="getting-started.zh.html">快速开始</a>
@@ -86,7 +87,7 @@
 <main id="top">
 <header class="page-hero">
   <div class="wrap">
-    <span class="kicker">对比 / Claude Code 开源替代方案</span>
+    <span class="kicker">架构与基准测试对比</span>
     <h1>San 对比 Claude Code</h1>
     <p>两者都是终端优先的 AI Coding Agent，具备工具调用、Skills、Hooks、MCP 与子 Agent 能力。核心差异在于运行时开销、上下文占用、模型自由度与开源透明度。</p>
   </div>
@@ -107,7 +108,7 @@
           <tr><td>开源协议</td><td class="san-col adv">Apache 2.0（完全开源）</td><td>闭源 CLI</td></tr>
           <tr><td>运行时依赖</td><td class="san-col adv">单个原生 Go 静态二进制（零运行时依赖）</td><td>Node.js / TypeScript</td></tr>
           <tr><td>模型与提供商</td><td class="san-col"><strong>不绑定模型</strong> —— Anthropic、OpenAI、Google/Vertex AI、Copilot、DeepSeek、Ollama、自定义兼容接口</td><td>Anthropic Claude 系列（API / Bedrock / Vertex）</td></tr>
-          <tr><td>下载与磁盘占用</td><td class="san-col adv">12 MB 下载 / 38 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
+          <tr><td>下载与磁盘占用</td><td class="san-col adv">8.5 MB 下载 / 23 MB 磁盘占用</td><td>63 MB + Node.js（~112 MB）/ 约 175 MB</td></tr>
           <tr><td>启动速度（<code>version</code>）</td><td class="san-col adv">~0.01 秒 / ~32 MB 内存</td><td>~0.20 秒 / ~189 MB 内存</td></tr>
           <tr><td>简单任务（<code>-p</code>）</td><td class="san-col adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
           <tr><td>工具调用任务（<code>-p</code>）</td><td class="san-col adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
@@ -118,7 +119,7 @@
         </tbody>
       </table>
     </div>
-    <p class="bench-note">性能数据基于 Apple Silicon、同一模型（<code>claude-sonnet-4-6</code>）对比 San v1.13.2 与 Claude Code v2.1.112；首轮框架上下文单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">查看完整测量方法与说明 →</a></p>
+    <p class="bench-note">发行体积（<code>darwin/arm64</code>）于 <code>#954</code>（原生 HTTP driver + <code>-trimpath</code>）后实测；其余运行性能数据基于 Apple Silicon、同一模型（<code>claude-sonnet-4-6</code>）对比 San v1.13.2 与 Claude Code v2.1.112；首轮框架上下文单独使用 San v1.22.0 与 Claude Code v2.1.220 测量。<a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">查看完整测量方法与说明 →</a></p>
   </div>
 </section>
 

@@ -19,6 +19,7 @@
 <meta name="twitter:description" content="Meet San in 55 seconds: a lightweight, model-agnostic, open-source AI terminal coding agent in one native Go binary.">
 <meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <!--
@@ -36,6 +37,7 @@
   --ink:#252722; --text:#252722; --dim:#60635b; --mute:#60635b;
   --line:#252722; --win:#f6f5f1; --winbar:#eeede7; --chip:#eeede7;
   --accent:#305c9f; --accent-strong:#305c9f;
+  --kd-1:#305C9F; --kd-2:#6D54B8; --kd-3:#B84A52;
   --accent-soft:rgba(48,92,159,.10); --accent-line:rgba(48,92,159,.32);
   --shadow:4px 4px 0 var(--ink);
 }
@@ -51,6 +53,7 @@
   --ink:#f0f6fc; --text:#f0f6fc; --dim:#9198a1; --mute:#9198a1;
   --line:#f0f6fc; --win:#151b23; --winbar:#151b23; --chip:#212830;
   --accent:#80a8f1; --accent-strong:#80a8f1;
+  --kd-1:#80A8F1; --kd-2:#B49BF2; --kd-3:#E68484;
   --accent-soft:rgba(128,168,241,.10); --accent-line:rgba(128,168,241,.35);
 }
 
@@ -246,11 +249,12 @@
   .chip.a{background:var(--ink);color:var(--win);border-color:var(--ink)}
 
   /* comic logo */
-  .logo{font-family:Bangers,Impact,sans-serif!important;font-weight:400!important;font-size:168px!important;letter-spacing:8px!important;line-height:1;color:var(--win)!important;-webkit-text-stroke:5px var(--ink);text-shadow:10px 10px 0 var(--ink)!important;position:relative;transform:rotate(-3deg)}
-  .logo .sp{position:absolute;top:-6px;right:-46px;font-size:56px;color:var(--ink)!important;-webkit-text-stroke:0;text-shadow:none;transform:rotate(14deg)}
-  .brand{font-family:Bangers,sans-serif!important;font-size:22px!important;letter-spacing:2px!important;font-weight:400!important}
-  .brand b{color:var(--ink)!important;font-size:14px;vertical-align:6px;margin-left:2px}
-  .bin-n{font-family:Bangers,sans-serif;font-size:30px!important;letter-spacing:2px;font-weight:400!important}
+  .logo{font-family:Bangers,Impact,sans-serif!important;font-weight:400!important;font-size:168px!important;letter-spacing:8px!important;line-height:1;color:var(--win)!important;-webkit-text-stroke:5px var(--ink);text-shadow:10px 10px 0 var(--ink)!important;position:relative;transform:rotate(-3deg);display:inline-flex;align-items:center;gap:26px}
+  .logo .kd-mark{width:132px;height:116px;flex:none;display:block;filter:drop-shadow(6px 6px 0 var(--ink));transform:rotate(3deg)}
+  .brand{font-family:Bangers,sans-serif!important;font-size:22px!important;letter-spacing:2px!important;font-weight:400!important;display:inline-flex;align-items:center;gap:10px}
+  .brand .kd-mark{width:28px;height:25px;flex:none;display:block;transform:rotate(3deg)}
+  .bin-n{font-family:Bangers,sans-serif;font-size:30px!important;letter-spacing:2px;font-weight:400!important;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+  .bin-n .kd-mark{width:26px;height:23px;flex:none;display:block}
   /* member messages: same row as any other line, marked with a small speech-bubble icon (outline = sent, filled = received) */
   .gr.msg .m{position:relative;color:transparent}
   .gr.msg .m:before{content:"";position:absolute;left:0;top:50%;margin-top:-6px;width:12px;height:9px;border:1.6px solid var(--ink);border-radius:3px;background:var(--win);box-sizing:border-box}
@@ -309,7 +313,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
 </head>
 <body>
 <div class="frame"><div id="stage" aria-hidden="true">
-  <div class="brand">SAN<b>✦</b></div>
+  <div class="brand"><svg class="kd-mark" viewBox="68 70 376 330" aria-hidden="true"><path d="M 256.00 82.00 L 303.52 164.31 L 175.04 386.84 L 80.00 386.84 Z" fill="var(--kd-1)"/><path d="M 320.24 193.27 L 367.76 275.57 L 303.52 386.84 L 208.48 386.84 Z" fill="var(--kd-2)"/><path d="M 384.48 304.53 L 432.00 386.84 L 336.96 386.84 Z" fill="var(--kd-3)"/></svg><span>SAN</span></div>
 
   <div class="caption" id="caption">
     <div class="kicker" id="cap-k"></div>
@@ -322,11 +326,11 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
     <svg class="glayer" viewBox="0 0 1280 720" style="position:absolute;inset:0;width:1280px;height:720px"><g class="burst" id="i-burst"></g></svg>
     <div class="splash">
       <div class="sfx-tag" id="i-kind" style="position:relative;margin-bottom:6px">open-source agent runtime</div>
-      <div class="logo r" id="i-logo">SAN<span class="sp">✦</span></div>
+      <div class="logo r" id="i-logo"><svg class="kd-mark" viewBox="68 70 376 330" aria-hidden="true"><path d="M 256.00 82.00 L 303.52 164.31 L 175.04 386.84 L 80.00 386.84 Z" fill="var(--kd-1)"/><path d="M 320.24 193.27 L 367.76 275.57 L 303.52 386.84 L 208.48 386.84 Z" fill="var(--kd-2)"/><path d="M 384.48 304.53 L 432.00 386.84 L 336.96 386.84 Z" fill="var(--kd-3)"/></svg><span>SAN</span></div>
       <div class="tag r" id="i-tag">Minimal overhead. <em>Maximum agent.</em></div>
       <div class="stats">
         <div class="stat r" id="i-s1"><b>0.01s</b><span>version command</span></div>
-        <div class="stat r" id="i-s2"><b>12 MB</b><span>compressed download</span></div>
+        <div class="stat r" id="i-s2"><b>&lt;10 MB</b><span>compressed download</span></div>
         <div class="stat r" id="i-s3"><b>2.3k</b><span>tokens of harness</span></div>
       </div>
     </div>
@@ -479,8 +483,8 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
         <circle class="dot pulse" id="dq1" r="2.5"/><circle class="dot pulse" id="dq2" r="2.5"/><circle class="dot pulse" id="dq3" r="2.5"/><circle class="dot pulse" id="dq4" r="2.5"/><circle class="dot pulse" id="dq5" r="2.5"/><circle class="dot pulse" id="dq6" r="2.5"/><circle class="dot pulse" id="dq7" r="2.5"/><circle class="dot pulse" id="dq8" r="2.5"/><circle class="dot pulse" id="dq9" r="2.5"/><circle class="dot pulse" id="dq10" r="2.5"/>
       </svg>
       <div class="bin r" id="dp-bin">
-        <div class="bin-n">SAN<span class="accent">✦</span></div>
-        <div class="bin-d">~12 MB download · no runtime deps</div>
+        <div class="bin-n"><svg class="kd-mark" viewBox="68 70 376 330" aria-hidden="true"><path d="M 256.00 82.00 L 303.52 164.31 L 175.04 386.84 L 80.00 386.84 Z" fill="var(--kd-1)"/><path d="M 320.24 193.27 L 367.76 275.57 L 303.52 386.84 L 208.48 386.84 Z" fill="var(--kd-2)"/><path d="M 384.48 304.53 L 432.00 386.84 L 336.96 386.84 Z" fill="var(--kd-3)"/></svg><span>SAN</span></div>
+        <div class="bin-d">&lt;10 MB download · no runtime deps</div>
       </div>
       <div class="node r" id="dp-1" style="left:276px;top:16px"><b>macOS</b><span>Apple silicon · Intel</span></div>
       <div class="node r" id="dp-2" style="left:436px;top:55px"><b>Cloud VM</b><span>ssh in, run san</span></div>
@@ -516,7 +520,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   <!-- ░░ OUTRO ░░ -->
   <section class="scene" id="outro" data-start="48.2" data-dur="7">
     <div class="splash">
-      <div class="logo r" id="z-logo">SAN<span class="sp">✦</span></div>
+      <div class="logo r" id="z-logo"><svg class="kd-mark" viewBox="68 70 376 330" aria-hidden="true"><path d="M 256.00 82.00 L 303.52 164.31 L 175.04 386.84 L 80.00 386.84 Z" fill="var(--kd-1)"/><path d="M 320.24 193.27 L 367.76 275.57 L 303.52 386.84 L 208.48 386.84 Z" fill="var(--kd-2)"/><path d="M 384.48 304.53 L 432.00 386.84 L 336.96 386.84 Z" fill="var(--kd-3)"/></svg><span>SAN</span></div>
       <div class="tag r" id="z-tag">One binary. Any model. <em>Agents that work together.</em></div>
       <div class="gh r" id="z-in"><span class="star">★</span>github.com/<b>genai-io/san</b></div>
       <div class="stickers"><span id="z-t1">open source</span><span id="z-t2">macOS</span><span id="z-t3">Linux</span><span id="z-t4">Windows</span></div>
@@ -565,7 +569,7 @@ const CAPS = {
   agents:   {k:'Subagents', t:'Delegate <em>in parallel</em>', d:['<b>Parallel</b> — side by side','<b>Per model</b> — the right one each','<b>Report</b> — results come back']},
   groups:   {k:'Session groups', t:'Sessions that <em>talk</em>', d:['<b>Group</b> — <code>/group join shop</code>','<b>Message</b> — members reach each other','<b>Review</b> — peers check and correct work','<b>Hold</b> — messages wait for you','<b>Local</b> — plain files, no server']},
   learn:    {k:'Self-learning', t:'Learns as <em>you work</em>', d:['<b>Review</b> — after each session','<b>Remember</b> — writes memory','<b>Improve</b> — tunes skills','<b>Yours</b> — plain files to edit']},
-  deploy:   {k:'Runs anywhere', t:'One binary, <em>everywhere</em>', d:['<b>Small</b> — ~12 MB download','<b>Desktop</b> — macOS · Linux · Windows','<b>Edge</b> — Pi, Jetson, industrial PCs','<b>Server</b> — cloud VMs, containers, CI','<b>Offline</b> — pair with a local model']},
+  deploy:   {k:'Runs anywhere', t:'One binary, <em>everywhere</em>', d:['<b>Small</b> — &lt;10 MB download','<b>Desktop</b> — macOS · Linux · Windows','<b>Edge</b> — Pi, Jetson, industrial PCs','<b>Server</b> — cloud VMs, containers, CI','<b>Offline</b> — pair with a local model']},
   open:     {k:'Open all the way down', t:'Yours to <em>change</em>', d:['<b>Prompts</b> — written by you','<b>Tools</b> — add or remove','<b>Providers</b> — plug in any','<b>Binary</b> — nothing baked in']},
 };
 const chapterText = params.get('lang') === 'zh' ? [

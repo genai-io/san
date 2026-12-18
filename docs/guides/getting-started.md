@@ -24,7 +24,7 @@ git clone https://github.com/genai-io/san.git
 cd san && go build -o san ./cmd/san
 ```
 
-The binary is a single ~12 MB Go executable; no Node, no runtime.
+The binary is a single Go executable (<10 MB compressed download, ~23 MB on disk); no Node, no runtime.
 
 ## First Run
 

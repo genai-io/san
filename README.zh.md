@@ -6,7 +6,7 @@
     </picture>
   </p>
   <p><strong>开销最小，Agent 最强。</strong></p>
-  <p>单个原生 Go 二进制里的开源终端 AI Coding Agent —— 不绑定模型，上下文精简，支持 MCP、Skills 与多 Agent 协作。</p>
+  <p>上下文精简，原生性能，从里到外都开放。</p>
   <p>
     <a href="https://github.com/genai-io/san/releases"><img src="https://img.shields.io/github/v/release/genai-io/san?style=flat-square" alt="Release"></a>
     <a href="https://genai-io.github.io/san/index.zh.html"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-305C9F?style=flat-square" alt="官网"></a>
@@ -114,15 +114,15 @@ san --resume                 # 选择历史会话恢复
 
 | 指标 | San | Claude Code | 优势 |
 |--------|---------|-------------|-----------|
-| 下载大小 | 12 MB | 63 MB（+ Node.js 112 MB） | **小 5 倍** |
-| 磁盘占用 | 38 MB | 175 MB | **小 4.6 倍** |
+| 下载大小* | 8.5 MB | 63 MB（+ Node.js 112 MB） | **小 7.4 倍** |
+| 磁盘占用* | 23 MB | 175 MB | **小 7.6 倍** |
 | 启动耗时 | ~0.01s | ~0.20s | **快 20 倍** |
 | 启动内存 | ~32 MB | ~189 MB | **省 5.8 倍** |
 | 简单任务 | ~2.4s / 39 MB | ~10.4s / 286 MB | **快 4.3 倍、省内存 7.3 倍** |
 | 工具调用任务 | ~3.3s / 39 MB | ~26.0s / 285 MB | **快 7.9 倍、省内存 7.2 倍** |
-| 框架上下文开销* | ~2.3k token | ~20.9k token | **省约 9 倍** |
+| 框架上下文开销† | ~2.3k token | ~20.9k token | **省约 9 倍** |
 
-<sub>*上下文开销 = 空回合下的 system prompt + 工具 schema，单独在 San v1.22.0 与 Claude Code v2.1.220 上测量，[方法见此](docs/operations/benchmark.md#7-context-overhead-first-turn)；其余各行来自 v1.13.2 / v2.1.112 那次测试。</sub>
+<sub>*发行体积（`darwin/arm64` `.tar.gz` / 二进制）于 `#954`（原生 HTTP driver + `-trimpath`）后实测；下载对比不含 Node.js。†上下文开销 = 空回合下的 system prompt + 工具 schema，单独在 San v1.22.0 与 Claude Code v2.1.220 上测量，[方法见此](docs/operations/benchmark.md#7-context-overhead-first-turn)；其余各行来自 v1.13.2 / v2.1.112 那次测试。</sub>
 
 特性大体可比 —— 差距来自客户端开销，不是能力缺斤少两。详见 [San 对比 Claude Code](https://genai-io.github.io/san/vs-claude-code.zh.html) 与 [`docs/operations/benchmark.md`](docs/operations/benchmark.md)。
 

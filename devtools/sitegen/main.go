@@ -1272,6 +1272,7 @@ const docTemplate = `<!DOCTYPE html>
 <meta name="twitter:description" content="{{.Description}}">
 <meta name="twitter:image" content="{{.OGImage}}">
 <link rel="icon" href="{{.Root}}favicon.svg" type="image/svg+xml">
+<link rel="icon" href="{{.Root}}favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="{{.Root}}favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="{{.Root}}apple-touch-icon.png">
 <link rel="manifest" href="{{.Root}}site.webmanifest">
@@ -1294,7 +1295,7 @@ const docTemplate = `<!DOCTYPE html>
     <div class="nav-links" id="nav-links">
       <a href="{{.HomeHref}}#why">{{if .IsZh}}为什么选 San{{else}}Why San{{end}}</a>
       <a href="{{.ModelsHref}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a>
-      <a href="{{.VSHref}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a>
+      <a href="{{.HomeHref}}#benchmark">{{if .IsZh}}基准测试{{else}}Benchmark{{end}}</a>
       <a href="{{.BlogHref}}">{{if .IsZh}}博客{{else}}Blog{{end}}</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="{{.GSHref}}">{{if .IsZh}}快速开始{{else}}Get started{{end}}</a>
@@ -1394,6 +1395,7 @@ const blogTemplate = `<!DOCTYPE html>
 <meta name="twitter:description" content="{{.Sub}}">
 <meta name="twitter:image" content="{{.OGImage}}">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
@@ -1416,7 +1418,7 @@ const blogTemplate = `<!DOCTYPE html>
     <div class="nav-links" id="nav-links">
       <a href="{{if .IsZh}}index.zh.html{{else}}index.html{{end}}#why">{{if .IsZh}}为什么选 San{{else}}Why San{{end}}</a>
       <a href="{{if .IsZh}}models.zh.html{{else}}models.html{{end}}">{{if .IsZh}}支持模型{{else}}Models{{end}}</a>
-      <a href="{{if .IsZh}}vs-claude-code.zh.html{{else}}vs-claude-code.html{{end}}">{{if .IsZh}}对比 Claude Code{{else}}vs Claude Code{{end}}</a>
+      <a href="{{if .IsZh}}index.zh.html{{else}}index.html{{end}}#benchmark">{{if .IsZh}}基准测试{{else}}Benchmark{{end}}</a>
       <a href="{{if .IsZh}}blog.zh.html{{else}}blog.html{{end}}" aria-current="page">{{if .IsZh}}博客{{else}}Blog{{end}}</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="{{if .IsZh}}getting-started.zh.html{{else}}getting-started.html{{end}}">{{if .IsZh}}快速开始{{else}}Get started{{end}}</a>

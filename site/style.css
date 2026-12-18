@@ -102,8 +102,8 @@ em { font-style: normal; }
 .install-note { margin-top: 16px; color: var(--muted); font-size: 13px; }
 .install-note a { text-decoration: underline; text-underline-offset: 3px; }
 /* The original intro retains its exact paper palette and artwork. */
-.intro-section { padding-top: 0; border-bottom: 1px solid var(--border); }
-.intro-section .section-head { max-width: none; border-top: 1px solid var(--border); padding-top: 32px; }
+.intro-section { padding: 56px 0 64px; }
+.intro-section .section-head { max-width: none; }
 .intro-section .section-title { font-size: 26px; margin-top: 8px; }
 .intro-section .section-sub { margin-top: 8px; font-size: 15px; }
 .intro-player { position: relative; aspect-ratio: 16 / 9; margin-top: 18px; overflow: hidden; background: var(--bg); border: 1.5px solid var(--text); border-radius: 10px; box-shadow: var(--shadow-ink); }
@@ -150,10 +150,10 @@ td.adv { color: var(--accent); font-weight: 600; }
 .compare-table td.san-col strong, .compare-table td.san-col.adv { color: var(--accent); font-weight: 600; }
 .compare-table th.san-col { color: var(--accent); background: rgba(48, 92, 159, 0.08); }
 .bench-note { max-width: 850px; color: var(--muted); font-size: 13px; margin-top: 18px; line-height: 1.65; }
-.community-row { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; }
-.community-card { border-top: 1px solid var(--border); padding-top: 24px; }
-.community-card h3 { font-size: 21px; }
-.community-copy { margin-top: 12px; font-size: 15px; color: var(--muted); }
+.community-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-top: 32px; }
+.community-card { border-top: 1px solid var(--border); padding-top: 20px; }
+.community-card h3 { font-size: 18px; }
+.community-copy { margin-top: 10px; font-size: 14px; line-height: 1.65; color: var(--muted); }
 footer { border-top: 1px solid var(--border); padding: 28px 0; font-size: 13px; color: var(--muted); }
 footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 footer a { color: var(--muted); }
@@ -243,6 +243,7 @@ footer a { color: var(--muted); }
   .hero-layout { grid-template-columns: 1fr; gap: 36px; }
   .hero-install { max-width: 600px; width: 100%; }
   .nav-links { gap: 8px; }
+  .community-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .doc-shell { grid-template-columns: 1fr; gap: 28px; }
   .doc-toc { position: static; border-left: 0; border-top: 1px solid var(--border); padding: 16px 0 0; max-height: none; order: -1; }
 }

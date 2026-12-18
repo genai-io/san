@@ -14,8 +14,8 @@ raw measured numbers and methodology, see
 
 | Dimension | San | Why it matters |
 |---|---|---|
-| Download (compressed `.tar.gz`) | **~12 MB** | Fits on metered, slow, or air-gapped links |
-| On-disk binary | **~40 MB** | One file, no surrounding directory tree |
+| Download (compressed `.tar.gz`) | **~8.5 MB** (`<10 MB`) | Fits on metered, slow, or air-gapped links |
+| On-disk binary | **~23 MB** | One file, no surrounding directory tree |
 | File count | **1** | Nothing to unpack, link, or `npm install` |
 | Runtime dependencies | **0** | No Node.js, no Python, no shared libraries to provision |
 | Startup memory | **~32 MB** | Leaves headroom on 256–512 MB devices |
@@ -53,7 +53,7 @@ toolchain can't follow:
   which keeps pulls fast and the attack surface small.
 - **Edge nodes and IoT gateways** — drop one binary onto a constrained edge
   device; no need to provision a language runtime alongside it.
-- **CI runners** — download and cache ~12 MB instead of installing Node.js and
+- **CI runners** — download and cache <10 MB instead of installing Node.js and
   resolving an `npm` tree on every job. The ~0.01s cold start keeps pipeline
   steps cheap.
 - **Air-gapped / restricted hosts** — bastions, jump hosts, and offline
@@ -63,7 +63,7 @@ toolchain can't follow:
   where a fast cold start and a small artifact matter more than anything.
 - **Raspberry Pi and other SBCs** — small enough that the `linux/arm64` build
   even runs on a Pi 3/4/5 (64-bit OS) and similar ARM single-board computers:
-  ~12 MB to fetch, ~32 MB resident.
+  <10 MB to fetch, ~32 MB resident.
 
 ## Try it on a Raspberry Pi (or any arm64 Linux)
 
@@ -73,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/genai-io/san/main/install.sh | bash
 san --version
 ```
 
-The installer fetches the matching `linux/arm64` archive (~12 MB), unpacks the
+The installer fetches the matching `linux/arm64` archive (<10 MB), unpacks the
 single `san` binary, and puts it on your `PATH`. Nothing else is installed.
 
 ## Building for other targets
@@ -92,7 +92,7 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 \
 
 ## Summary
 
-Small is not just a vanity metric. A ~12 MB, zero-dependency, single-file binary
+Small is not just a vanity metric. A <10 MB, zero-dependency, single-file binary
 is what lets San run on a Raspberry Pi, slip into a `scratch` container,
 land on an air-gapped host, and cold-start inside a CI step — all without first
 dragging along a Node.js or Python runtime. The footprint *is* the portability.

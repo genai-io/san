@@ -27,6 +27,7 @@
 <meta name="twitter:description" content="Single native Go binary vs Node.js runtime: benchmark measurements, context overhead, model choice, and when to pick each tool.">
 <meta name="twitter:image" content="https://genai-io.github.io/san/og-image.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-96x96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
@@ -69,7 +70,7 @@
     <div class="nav-links" id="nav-links">
       <a href="index.html#why">Why San</a>
       <a href="models.html">Models</a>
-      <a href="vs-claude-code.html" aria-current="page">vs Claude Code</a>
+      <a href="index.html#benchmark">Benchmark</a>
       <a href="blog.html">Blog</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="getting-started.html">Get started</a>
@@ -86,7 +87,7 @@
 <main id="top">
 <header class="page-hero">
   <div class="wrap">
-    <span class="kicker">Comparison / Open-source Claude Code alternative</span>
+    <span class="kicker">Architecture &amp; Benchmark Comparison</span>
     <h1>San vs Claude Code</h1>
     <p>Both are terminal-first AI coding agents with tools, skills, hooks, MCP, and subagents. The core differences are runtime weight, context overhead, model freedom, and open-source transparency.</p>
   </div>
@@ -107,7 +108,7 @@
           <tr><td>License &amp; source</td><td class="san-col adv">Apache 2.0 (fully open source)</td><td>Proprietary CLI</td></tr>
           <tr><td>Runtime</td><td class="san-col adv">Single static Go binary (zero runtime deps)</td><td>Node.js / TypeScript</td></tr>
           <tr><td>Models &amp; providers</td><td class="san-col"><strong>Model-agnostic</strong> — Anthropic, OpenAI, Google/Vertex AI, Copilot, DeepSeek, Ollama, OpenAI-compatible</td><td>Anthropic Claude models (API / Bedrock / Vertex)</td></tr>
-          <tr><td>Download / disk footprint</td><td class="san-col adv">12 MB download / 38 MB on disk</td><td>63 MB + Node.js (~112 MB) / ~175 MB total</td></tr>
+          <tr><td>Download / disk footprint</td><td class="san-col adv">8.5 MB download / 23 MB on disk</td><td>63 MB + Node.js (~112 MB) / ~175 MB total</td></tr>
           <tr><td>Startup (<code>version</code>)</td><td class="san-col adv">~0.01s / ~32 MB RSS</td><td>~0.20s / ~189 MB RSS</td></tr>
           <tr><td>Simple task (<code>-p</code>)</td><td class="san-col adv">~2.4s / 39 MB RSS</td><td>~10.4s / 286 MB RSS</td></tr>
           <tr><td>Tool-use task (<code>-p</code>)</td><td class="san-col adv">~3.3s / 39 MB RSS</td><td>~26.0s / 285 MB RSS</td></tr>
@@ -118,7 +119,7 @@
         </tbody>
       </table>
     </div>
-    <p class="bench-note">Performance rows compare San v1.13.2 vs Claude Code v2.1.112 on Apple Silicon using the same Anthropic model (<code>claude-sonnet-4-6</code>). First-turn harness context was measured separately on San v1.22.0 vs Claude Code v2.1.220. <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">Full benchmark method and caveats →</a></p>
+    <p class="bench-note">Distribution size (<code>darwin/arm64</code>) was measured after <code>#954</code> (native HTTP drivers + <code>-trimpath</code>). Runtime rows compare San v1.13.2 vs Claude Code v2.1.112 on Apple Silicon using the same Anthropic model (<code>claude-sonnet-4-6</code>). First-turn harness context was measured separately on San v1.22.0 vs Claude Code v2.1.220. <a href="https://github.com/genai-io/san/blob/main/docs/operations/benchmark.md">Full benchmark method and caveats →</a></p>
   </div>
 </section>
 
