@@ -95,7 +95,7 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 				t.Fatalf("cwd row must not use CSI CUF positioning: %q", cwdRow)
 			}
 			if tc.proto != ansi.ImageProtocolKittyPlaceholder {
-				want := strings.Repeat(" ", welcomeLeftInset+welcomeImageMaxCols+welcomeLogoGap) + "/workspace/genai-io/san"
+				want := strings.Repeat(" ", welcomeLeftInset+7+welcomeLogoGap) + "/workspace/genai-io/san"
 				if got := ansi.Strip(cwdRow); got != want {
 					t.Fatalf("direct protocol cwd row = %q, want %q", got, want)
 				}
@@ -159,5 +159,33 @@ func TestWelcomeInvalidateReuploadsKittyAndAdaptsTheme(t *testing.T) {
 	zeroRows := w.Render(darkCtx, 0)
 	if strings.Contains(strings.Join(zeroRows, "\n"), "[image:") {
 		t.Fatalf("zero width must not fall back to widget.Image text label: %q", zeroRows)
+	}
+}
+
+func TestWelcomeAdaptsLogoColumnsToTerminalCellAspect(t *testing.T) {
+	if _, ok := cellSizeFromWinsize(80, 24, 0, 0); ok {
+		t.Fatalf("zero pixel dimensions should not report a valid cell size")
+	}
+	tallCell, ok := cellSizeFromWinsize(100, 40, 900, 840)
+	if !ok {
+		t.Fatalf("expected valid cell size from 9x21 terminal metrics")
+	}
+
+	w := NewWelcome("/workspace/genai-io/san")
+	w.SetCellSize(tallCell)
+	ctx := tui.RenderContext{
+		Theme:         DarkTheme(),
+		ImageProtocol: ansi.ImageProtocolKitty,
+	}
+	rows := w.Render(ctx, 80)
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 rows, got %d", len(rows))
+	}
+	if !strings.Contains(rows[1], ",c=8,r=3") {
+		t.Fatalf("expected tall terminal cells (9x21) to widen equilateral logo to c=8,r=3, got %q", rows[1])
+	}
+	wantCWD := strings.Repeat(" ", welcomeLeftInset+8+welcomeLogoGap) + "/workspace/genai-io/san"
+	if got := ansi.Strip(rows[2]); got != wantCWD {
+		t.Fatalf("cwd alignment for 8-col logo = %q, want %q", got, wantCWD)
 	}
 }

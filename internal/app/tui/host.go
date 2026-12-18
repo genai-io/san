@@ -140,6 +140,7 @@ type Host struct {
 	activeOverlayComp         tui.Component
 	activeAutopilot           *overlay.Autopilot
 	termSize                  term.Size
+	customTerminal            bool
 	outboxCancel              context.CancelFunc
 	activeOutbox              <-chan core.Event
 	permCancel                context.CancelFunc
@@ -422,6 +423,10 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	}
 
 	welcome := chat.NewWelcome(cwd)
+	h.customTerminal = opts.Terminal != nil
+	if !h.customTerminal {
+		welcome.SetCellSize(chat.DetectTerminalCellSize())
+	}
 	h.view = newView(welcome, chat.ComposerOptions{
 		OnSubmit:          h.Submit,
 		OnChange:          h.updateSlashSuggestions,
@@ -1135,6 +1140,9 @@ func (h *Host) onTerminalResize(sz term.Size) {
 
 func (h *Host) applyTerminalResize(sz term.Size) {
 	h.termSize = sz
+	if !h.customTerminal && h.view != nil && h.view.Welcome != nil {
+		h.view.Welcome.SetCellSize(chat.DetectTerminalCellSize())
+	}
 	if h.view != nil && h.view.Root != nil {
 		tui.InvalidateTree(h.view.Root)
 	}

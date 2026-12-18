@@ -22,7 +22,7 @@ const (
 	welcomeLeftInset     = 2
 	welcomeLogoWidth     = 8
 	welcomeLogoGap       = 3
-	welcomeImageMaxCols  = 7
+	welcomeImageMaxCols  = 10
 	welcomeImageMaxRows  = 3
 	welcomeMinBlockWidth = 28
 )
@@ -30,13 +30,34 @@ const (
 type Welcome struct {
 	tui.Node
 	cwd       string
+	cellSize  ansi.CellSize
 	darkImg   *widget.Image
 	lightImg  *widget.Image
 	lastProto ansi.ImageProtocol
 }
 
 func NewWelcome(cwd string) *Welcome {
-	return &Welcome{cwd: cwd}
+	return &Welcome{cwd: cwd, cellSize: ansi.DefaultCellSize}
+}
+
+func (w *Welcome) SetCellSize(sz ansi.CellSize) {
+	if sz.Width <= 0 || sz.Height <= 0 {
+		sz = ansi.DefaultCellSize
+	}
+	if w.cellSize == sz {
+		return
+	}
+	w.cellSize = sz
+	w.darkImg = nil
+	w.lightImg = nil
+	w.Changed()
+}
+
+func (w *Welcome) effectiveCellSize() ansi.CellSize {
+	if w.cellSize.Width <= 0 || w.cellSize.Height <= 0 {
+		return ansi.DefaultCellSize
+	}
+	return w.cellSize
 }
 
 func (w *Welcome) SetCWD(cwd string) {
@@ -64,7 +85,7 @@ func (w *Welcome) logoImage(light bool) *widget.Image {
 		Indent:    strings.Repeat(" ", welcomeLeftInset),
 		MaxWidth:  welcomeImageMaxCols,
 		MaxHeight: welcomeImageMaxRows,
-		CellSize:  ansi.DefaultCellSize,
+		CellSize:  w.effectiveCellSize(),
 	}
 	if light {
 		if w.lightImg == nil && len(sanLogoLightPNG) > 0 {
@@ -144,7 +165,7 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 		return nil
 	}
 	availW := max(1, cols-welcomeLeftInset)
-	imgCols, imgRows := ansi.FitImageCells(dims, min(availW, welcomeImageMaxCols), welcomeImageMaxRows, ansi.DefaultCellSize)
+	imgCols, imgRows := ansi.FitImageCells(dims, min(availW, welcomeImageMaxCols), welcomeImageMaxRows, w.effectiveCellSize())
 	if imgCols <= 0 || imgRows <= 0 {
 		return nil
 	}
