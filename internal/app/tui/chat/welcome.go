@@ -156,13 +156,20 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 	out = append(out, "")
 	out = append(out, rendered...)
 
-	if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
+	mid := len(rendered) / 2
+	switch {
+	case ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder:
 		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
 		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
-			mid := 1 + len(rendered)/2
-			out[mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
+			out[1+mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
 		}
-	} else {
+	case rendered[mid] == "":
+		prefixW := welcomeLeftInset + imgCols + welcomeLogoGap
+		budget := max(1, cols-1-prefixW)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+			out[1+mid] = strings.Repeat(" ", prefixW) + th.Fg(th.Muted, cwd)
+		}
+	default:
 		budget := max(1, cols-1-welcomeLeftInset)
 		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
 			out = append(out, strings.Repeat(" ", welcomeLeftInset)+th.Fg(th.Muted, cwd))

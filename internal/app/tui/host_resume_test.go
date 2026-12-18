@@ -214,6 +214,7 @@ func TestHostResumeUnmatchedToolCallsRenderSettled(t *testing.T) {
 			{ID: "a1", Role: ai.RoleAssistant, Content: ai.Content{
 				ai.ToolCallBlock(ai.ToolCall{ID: "sh-1", Name: tool.ToolBash, Input: `{"command":"echo hi"}`}),
 				ai.ToolCallBlock(ai.ToolCall{ID: "rd-1", Name: tool.ToolRead, Input: `{"file_path":"README.md"}`}),
+				ai.ToolCallBlock(ai.ToolCall{ID: "ag-1", Name: tool.ToolAgent, Input: `{"name":"auditor","description":"Inspect logs","prompt":"check"}`}),
 			}},
 		}},
 	}); err != nil {
@@ -236,5 +237,8 @@ func TestHostResumeUnmatchedToolCallsRenderSettled(t *testing.T) {
 	}
 	if !strings.Contains(raw, th.Fg(th.Dim, "● ")) || !strings.Contains(raw, th.Fg(th.Dim, "●")+" ") {
 		t.Fatalf("resumed unmatched tool calls should use settled Dim dot:\n%q", raw)
+	}
+	if strings.Contains(ansi.Strip(raw), "Starting...") {
+		t.Fatalf("resumed unmatched Agent tool call must not render 'Starting...':\n%q", ansi.Strip(raw))
 	}
 }

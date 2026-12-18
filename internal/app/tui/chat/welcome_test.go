@@ -68,8 +68,8 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 		cwdRow   int
 	}{
 		{"kitty placeholder", ansi.ImageProtocolKittyPlaceholder, "\U0010EEEE", 5, 2},
-		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G", 6, 4},
-		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File=", 6, 4},
+		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G", 5, 2},
+		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File=", 5, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := NewWelcome("/workspace/genai-io/san")
@@ -95,8 +95,9 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 				t.Fatalf("cwd row must not use CSI CUF positioning: %q", cwdRow)
 			}
 			if tc.proto != ansi.ImageProtocolKittyPlaceholder {
-				if got := ansi.Strip(cwdRow); got != "  /workspace/genai-io/san" {
-					t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
+				want := strings.Repeat(" ", welcomeLeftInset+welcomeImageMaxCols+welcomeLogoGap) + "/workspace/genai-io/san"
+				if got := ansi.Strip(cwdRow); got != want {
+					t.Fatalf("direct protocol cwd row = %q, want %q", got, want)
 				}
 			}
 			comp := ansi.Composite(cwdRow, "[overlay]", 10, 9, 80)

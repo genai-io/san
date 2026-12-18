@@ -323,11 +323,15 @@ func TestShellSyntaxFlagsStayCalmAcrossThemes(t *testing.T) {
 		row := rows[0]
 		wantFlag := th.Style().Fg(th.Muted).Bg(th.SurfaceBg).Render("-la")
 		wantKw := th.Style().Fg(th.Focus).Bg(th.SurfaceBg).Render("for")
+		wantOp := th.Style().Fg(th.Dim).Bg(th.SurfaceBg).Render(";")
 		if !strings.Contains(row, wantFlag) {
 			t.Fatalf("%s: shell flag should use Muted foreground, got %q", th.Name, row)
 		}
 		if !strings.Contains(row, wantKw) {
 			t.Fatalf("%s: shell keyword should use Focus foreground, got %q", th.Name, row)
+		}
+		if !strings.Contains(row, wantOp) {
+			t.Fatalf("%s: shell operator should use Dim foreground, got %q", th.Name, row)
 		}
 	}
 }
@@ -352,6 +356,11 @@ func TestReplayedToolCallsSettleWithoutResultOrElapsed(t *testing.T) {
 	if strings.Contains(ansi.Strip(shRows[0]), "·") {
 		t.Fatalf("replayed unmatched shell must not render synthetic elapsed badge, got %q", ansi.Strip(shRows[0]))
 	}
+	sh.SetExpanded(true)
+	expandedSh := ansi.Strip(strings.Join(sh.Render(ctx, 80), "\n"))
+	if strings.Contains(expandedSh, "no output") {
+		t.Fatalf("expanded replayed unmatched shell must not render fake 'no output', got %q", expandedSh)
+	}
 
 	rd := NewToolCall("rd-replayed", tool.ToolRead, `{"file_path":"README.md"}`, 4, 4)
 	rd.startedAt = time.Now().Add(-5 * time.Second)
@@ -365,5 +374,16 @@ func TestReplayedToolCallsSettleWithoutResultOrElapsed(t *testing.T) {
 	}
 	if strings.Contains(ansi.Strip(rdRows[0]), "·") {
 		t.Fatalf("replayed unmatched Read must not render synthetic elapsed badge, got %q", ansi.Strip(rdRows[0]))
+	}
+
+	ag := NewToolCall("ag-replayed", tool.ToolAgent, `{"name":"auditor","description":"Inspect logs","prompt":"check"}`, 4, 4)
+	ag.startedAt = time.Now().Add(-5 * time.Second)
+	ag.SetReplayed()
+	agRaw := strings.Join(ag.Render(ctx, 80), "\n")
+	if strings.Contains(agRaw, liveDot0) {
+		t.Fatalf("replayed unmatched Agent must not freeze on LiveDot frame 0, got %q", agRaw)
+	}
+	if strings.Contains(ansi.Strip(agRaw), "Starting...") {
+		t.Fatalf("replayed unmatched Agent must not render 'Starting...', got %q", ansi.Strip(agRaw))
 	}
 }
