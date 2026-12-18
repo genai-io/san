@@ -6,7 +6,7 @@
     </picture>
   </p>
   <p><strong>开销最小，Agent 最强。</strong></p>
-  <p>单个原生 Go 二进制里的开源终端 AI Coding Agent —— 不绑定模型，上下文精简，支持 MCP、Skills 与多 Agent 协作。</p>
+  <p>不绑定模型的开源终端 AI Coding Agent，单文件原生 Go 构建。</p>
   <p>
     <a href="https://github.com/genai-io/san/releases"><img src="https://img.shields.io/github/v/release/genai-io/san?style=flat-square" alt="Release"></a>
     <a href="https://genai-io.github.io/san/index.zh.html"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-305C9F?style=flat-square" alt="官网"></a>
