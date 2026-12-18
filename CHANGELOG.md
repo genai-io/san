@@ -8,7 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Support clipboard image paste across Windows, WSL, and Linux ([@yanmxa](https://github.com/yanmxa) in [#950](https://github.com/genai-io/san/pull/950))
 
+### Changed
+- Upgrade `sdk-go` to native `net/http` drivers and enable `-trimpath` in build/release targets, significantly reducing binary size and dependencies ([@yanmxa](https://github.com/yanmxa) in [#954](https://github.com/genai-io/san/pull/954))
+
 ### Fixed
+- Refine dark theme palette, settle replayed tool calls on resume, and adapt welcome logo sizing to terminal cell aspect ratio via `tui-go` ([@yanmxa](https://github.com/yanmxa) in [#952](https://github.com/genai-io/san/pull/952))
 - Pass PowerShell clipboard script via `-EncodedCommand` and harden Windows/WSL image reads ([@yanmxa](https://github.com/yanmxa) in [#951](https://github.com/genai-io/san/pull/951))
 - Improve exit resume hint and eliminate stale unfinished session/tool warnings ([@yanmxa](https://github.com/yanmxa) in [#948](https://github.com/genai-io/san/pull/948))
 - Scale agent and task tool call previews to terminal width ([@yanmxa](https://github.com/yanmxa) in [#949](https://github.com/genai-io/san/pull/949))
