@@ -25,7 +25,7 @@ RETRY := sh -c 'n=1; while ! "$$@"; do [ $$n -ge 5 ] && exit 1; echo "retry $$n/
 
 build:
 	@mkdir -p $(BINDIR)
-	go build $(LDFLAGS) -o $(BINDIR)/$(BINARY) $(SRCDIR)
+	go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY) $(SRCDIR)
 
 build-all:
 	go build ./...
@@ -150,12 +150,12 @@ serve-site:
 
 release: format-check
 	@mkdir -p $(BINDIR)
-	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_darwin_amd64 $(SRCDIR)
-	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_darwin_arm64 $(SRCDIR)
-	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_linux_amd64 $(SRCDIR)
-	GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_linux_arm64 $(SRCDIR)
-	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_windows_amd64.exe $(SRCDIR)
-	GOOS=windows GOARCH=arm64 go build $(LDFLAGS) -o $(BINDIR)/$(BINARY)_windows_arm64.exe $(SRCDIR)
+	GOOS=darwin GOARCH=amd64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_darwin_amd64 $(SRCDIR)
+	GOOS=darwin GOARCH=arm64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_darwin_arm64 $(SRCDIR)
+	GOOS=linux GOARCH=amd64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_linux_amd64 $(SRCDIR)
+	GOOS=linux GOARCH=arm64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_linux_arm64 $(SRCDIR)
+	GOOS=windows GOARCH=amd64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_windows_amd64.exe $(SRCDIR)
+	GOOS=windows GOARCH=arm64 go build -trimpath $(LDFLAGS) -o $(BINDIR)/$(BINARY)_windows_arm64.exe $(SRCDIR)
 	cd $(BINDIR) && cp $(BINARY)_darwin_amd64 $(BINARY) && tar -czf $(BINARY)_darwin_amd64.tar.gz $(BINARY) && rm $(BINARY)
 	cd $(BINDIR) && cp $(BINARY)_darwin_arm64 $(BINARY) && tar -czf $(BINARY)_darwin_arm64.tar.gz $(BINARY) && rm $(BINARY)
 	cd $(BINDIR) && cp $(BINARY)_linux_amd64 $(BINARY) && tar -czf $(BINARY)_linux_amd64.tar.gz $(BINARY) && rm $(BINARY)
