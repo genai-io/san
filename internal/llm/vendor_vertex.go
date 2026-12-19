@@ -15,6 +15,7 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/catalog"
 	"github.com/genai-io/sdk-go/pkg/ai/endpoint"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/secret"
 )
 
@@ -197,11 +198,21 @@ func (p *vertexProvider) SupportsImages(model string) bool {
 	return p.forModel(model).SupportsImages(model)
 }
 
+func (p *vertexProvider) FetchModelLimits(ctx context.Context, modelID string) (contextWindow, maxOutput int, err error) {
+	return p.forModel(modelID).FetchModelLimits(ctx, modelID)
+}
+
+func (p *vertexProvider) TurnHeaders(msgs []core.Message) map[string]string {
+	return p.google.TurnHeaders(msgs)
+}
+
 var (
 	_ Provider               = (*vertexProvider)(nil)
 	_ contextClientProvider  = (*vertexProvider)(nil)
 	_ ThinkingEffortProvider = (*vertexProvider)(nil)
 	_ ImageSupportProvider   = (*vertexProvider)(nil)
+	_ ModelLimitsFetcher     = (*vertexProvider)(nil)
+	_ TurnHeaderProvider     = (*vertexProvider)(nil)
 )
 
 func defaultGcloudDir() string {

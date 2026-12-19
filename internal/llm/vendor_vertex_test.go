@@ -185,6 +185,12 @@ func TestGoogleVertexUnifiedProvider(t *testing.T) {
 	if got := vp.forModel("gemini-2.5-pro"); got != vp.google {
 		t.Fatal("gemini-2.5-pro did not route to google-vertex backend")
 	}
+	if _, ok := p.(ModelLimitsFetcher); !ok {
+		t.Fatal("google:vertex does not implement ModelLimitsFetcher")
+	}
+	if _, ok := p.(TurnHeaderProvider); !ok {
+		t.Fatal("google:vertex does not implement TurnHeaderProvider")
+	}
 
 	// Legacy anthropic:vertex lookup normalizes to google:vertex.
 	legacy, err := GetProvider(context.Background(), Anthropic, AuthVertex)

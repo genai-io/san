@@ -228,6 +228,7 @@ func (s *Store) SetContextLimitFor(provider ProviderID, auth AuthMethod, modelID
 	defer s.mu.Unlock()
 
 	s.initMaps()
+	auth = s.resolvePrefAuthLocked(provider, auth)
 	key := modelPrefKey(provider, auth, modelID)
 	if key == modelID {
 		suffix := "/" + modelID
@@ -252,6 +253,7 @@ func (s *Store) ClearContextLimitFor(provider ProviderID, auth AuthMethod, model
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	auth = s.resolvePrefAuthLocked(provider, auth)
 	key := modelPrefKey(provider, auth, modelID)
 	delete(s.data.ContextLimits, key)
 	if key != modelID {
@@ -278,6 +280,7 @@ func (s *Store) ContextLimitFor(provider ProviderID, auth AuthMethod, modelID st
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	auth = s.resolvePrefAuthLocked(provider, auth)
 	if key := modelPrefKey(provider, auth, modelID); key != modelID {
 		if override, exists := s.data.ContextLimits[key]; exists {
 			return override.ContextWindow, override.MaxOutput, true

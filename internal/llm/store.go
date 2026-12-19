@@ -567,6 +567,22 @@ func (s *Store) SetSearchProvider(name string) error {
 	return s.save()
 }
 
+func (s *Store) resolvePrefAuthLocked(provider ProviderID, auth AuthMethod) AuthMethod {
+	if provider == "" || auth != "" {
+		return auth
+	}
+	conns := s.providerConnectionsLocked(provider)
+	for _, conn := range conns {
+		if conn.AuthMethod == AuthAPIKey {
+			return conn.AuthMethod
+		}
+	}
+	if len(conns) > 0 {
+		return conns[0].AuthMethod
+	}
+	return ""
+}
+
 func modelPrefKey(provider ProviderID, auth AuthMethod, modelID string) string {
 	provider, auth = NormalizeProviderAuth(provider, auth)
 	if provider != "" && auth != "" {
@@ -588,6 +604,7 @@ func (s *Store) ThinkingEffort(modelID string) string {
 func (s *Store) ThinkingEffortFor(provider ProviderID, auth AuthMethod, modelID string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	auth = s.resolvePrefAuthLocked(provider, auth)
 	if key := modelPrefKey(provider, auth, modelID); key != modelID {
 		if effort, ok := s.data.ThinkingEfforts[key]; ok {
 			return effort
@@ -608,6 +625,7 @@ func (s *Store) SetThinkingEffortFor(provider ProviderID, auth AuthMethod, model
 	defer s.mu.Unlock()
 
 	s.initMaps()
+	auth = s.resolvePrefAuthLocked(provider, auth)
 	key := modelPrefKey(provider, auth, modelID)
 	if key == modelID {
 		suffix := "/" + modelID
