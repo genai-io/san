@@ -32,11 +32,12 @@ import (
 	"go.uber.org/zap"
 )
 
-// ProviderResolver turns a vendor name into a live provider so a subagent can
-// run on a different vendor than its parent. The app wires an *llm.ProviderPool;
-// unresolved explicit "vendor/model" overrides fall back to the parent provider.
+// ProviderResolver turns a vendor (and optional auth method) into a live
+// provider so a subagent can run on a different vendor or auth method than its
+// parent. The app wires an *llm.ProviderPool; unresolved explicit overrides
+// fall back to the parent provider.
 type ProviderResolver interface {
-	Resolve(ctx context.Context, provider llm.ProviderID) (llm.Provider, error)
+	Resolve(ctx context.Context, provider llm.ProviderID, auth llm.AuthMethod, modelID string) (llm.Provider, error)
 }
 
 // Executor runs agent LLM loops
@@ -958,22 +959,23 @@ func (e *Executor) resolveModel(ctx context.Context, requestModel, configModel s
 	if ref == "" {
 		ref = strings.TrimSpace(configModel)
 	}
-	if ref == "" || ref == "inherit" {
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.Inherit {
 		return e.provider, e.parentModelID, nil
 	}
-	if vendor, modelID, ok := llm.ParseVendorModel(ref); ok {
+	if parsed.Provider != "" {
 		if e.resolver == nil {
 			return e.provider, e.parentModelID, nil
 		}
-		p, err := e.resolver.Resolve(ctx, vendor)
+		p, err := e.resolver.Resolve(ctx, parsed.Provider, parsed.AuthMethod, parsed.ModelID)
 		if err != nil || p == nil {
 			return e.provider, e.parentModelID, nil
 		}
-		return p, modelID, nil
+		return p, parsed.ModelID, nil
 	}
 	// A bare id or alias stays on the parent provider; a model it lacks fails
 	// the first request and retries on the parent model.
-	return e.provider, resolveModelAlias(ref), nil
+	return e.provider, resolveModelAlias(parsed.ModelID), nil
 }
 
 func shouldRetryWithParentModel(err error, modelID, parentModelID string) bool {

@@ -671,5 +671,5 @@ func (h *Host) CycleThinkingEffort() {
 		return
 	}
 	h.applyThinkingEffort(next, true)
-	_ = h.store.SetThinkingEffort(h.currentModel.ModelID, next)
+	_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, next)
 }

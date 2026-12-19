@@ -207,12 +207,16 @@ func CompleteRequest(ctx context.Context, provider Provider, model string, reque
 	return complete(ctx, provider, model, request.Messages, admission, nil, func(r *ai.Request) { *r = *request })
 }
 
+type contextClientProvider interface {
+	client(ctx context.Context, modelID string, headers map[string]string) (*ai.Client, error)
+}
+
 func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, callOpts ...ai.Option) (CompletionResponse, error) {
 	headers := TurnHeaders(provider, messages)
 	var client *ai.Client
 	var err error
-	if vendor, ok := provider.(*vendorProvider); ok {
-		client, err = vendor.client(ctx, model, headers)
+	if cp, ok := provider.(contextClientProvider); ok {
+		client, err = cp.client(ctx, model, headers)
 	} else {
 		client, err = provider.Client(model, headers)
 	}

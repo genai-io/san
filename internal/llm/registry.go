@@ -47,13 +47,20 @@ func providerKey(provider ProviderID, authMethod AuthMethod) string {
 	return string(provider) + ":" + string(authMethod)
 }
 
+// NormalizeProviderAuth maps deprecated provider/auth pairs to their canonical
+// identity. Currently "anthropic:vertex" maps to "google:vertex".
+func NormalizeProviderAuth(provider ProviderID, authMethod AuthMethod) (ProviderID, AuthMethod) {
+	if provider == Anthropic && authMethod == AuthVertex {
+		return Google, AuthVertex
+	}
+	return provider, authMethod
+}
+
 // ParseProviderKey splits a composite provider identity ("vendor:auth_method")
-// into its bare ProviderID and AuthMethod. A Provider reports its own Name() in
-// this form, while the store keys connections by the bare slug; converting the
-// whole string to a ProviderID misses lookups silently.
+// into its bare ProviderID and AuthMethod, normalizing deprecated aliases.
 func ParseProviderKey(name string) (ProviderID, AuthMethod) {
 	provider, authMethod, _ := strings.Cut(name, ":")
-	return ProviderID(provider), AuthMethod(authMethod)
+	return NormalizeProviderAuth(ProviderID(provider), AuthMethod(authMethod))
 }
 
 // Register records a provider auth method and the factory that opens it.
@@ -98,6 +105,7 @@ func Unregister(provider ProviderID, authMethod AuthMethod) {
 
 // GetProvider opens a connection to a registered provider auth method.
 func GetProvider(ctx context.Context, provider ProviderID, authMethod AuthMethod) (Provider, error) {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	globalRegistry.mu.RLock()
 	entry, ok := globalRegistry.entries[providerKey(provider, authMethod)]
 	globalRegistry.mu.RUnlock()
@@ -106,6 +114,16 @@ func GetProvider(ctx context.Context, provider ProviderID, authMethod AuthMethod
 		return nil, fmt.Errorf("provider not registered: %s:%s", provider, authMethod)
 	}
 	return entry.factory(ctx)
+}
+
+// IsRegisteredAuth reports whether (provider, authMethod) is registered.
+func IsRegisteredAuth(provider ProviderID, authMethod AuthMethod) bool {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
+	globalRegistry.mu.RLock()
+	defer globalRegistry.mu.RUnlock()
+
+	_, ok := globalRegistry.entries[providerKey(provider, authMethod)]
+	return ok
 }
 
 // IsProvider reports whether name is a registered provider vendor. It is the
@@ -119,18 +137,15 @@ func IsProvider(name ProviderID) bool {
 	return ok
 }
 
-// ParseVendorModel reads the explicit "vendor/model" routing form (e.g.
-// "deepseek/deepseek-v4"). A ref is vendor-qualified only when the part before
-// the first slash is a registered provider name; a bare model id that merely
-// contains a slash (e.g. mimo's "xiaomi/mimo-v2-flash") is not, so it reports
-// ok=false and the caller keeps the ref on the current provider. A known but
-// unconnected vendor still parses here; resolving it is the caller's job.
+// ParseVendorModel reads the explicit "vendor/model" (or "vendor:auth/model")
+// routing form. Kept as a thin wrapper over ParseModelRef for callers that only
+// inspect the vendor and model ID.
 func ParseVendorModel(ref string) (vendor ProviderID, model string, ok bool) {
-	v, m, found := strings.Cut(ref, "/")
-	if !found || v == "" || m == "" || !IsProvider(ProviderID(v)) {
+	parsed, err := ParseModelRef(ref)
+	if err != nil || parsed.Inherit || parsed.Provider == "" || parsed.ModelID == "" {
 		return "", "", false
 	}
-	return ProviderID(v), m, true
+	return parsed.Provider, parsed.ModelID, true
 }
 
 // ProviderDisplayName returns a provider's human-readable name, falling back

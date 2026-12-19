@@ -1,6 +1,10 @@
 package llm
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestStore_PersistsConnectionsCurrentModelSearchProviderAndContextLimits(t *testing.T) {
 	tmpHome := t.TempDir()
@@ -356,5 +360,131 @@ func TestStore_CachedModelLimitsForProvider(t *testing.T) {
 	}
 	if got := store.EffectiveMaxOutput(OpenAI, AuthAPIKey, "gpt-5.5"); got != 32_000 {
 		t.Fatalf("EffectiveMaxOutput(override) = %d, want 32000", got)
+	}
+}
+
+func TestStore_MultiAuthCoexistenceAndScopedPreferences(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	if err := store.Connect(OpenAI, AuthAPIKey); err != nil {
+		t.Fatalf("Connect(openai, api_key): %v", err)
+	}
+	if err := store.Connect(OpenAI, AuthSubscription); err != nil {
+		t.Fatalf("Connect(openai, subscription): %v", err)
+	}
+	if err := store.Connect(Google, AuthAPIKey); err != nil {
+		t.Fatalf("Connect(google, api_key): %v", err)
+	}
+	if err := store.Connect(Google, AuthVertex); err != nil {
+		t.Fatalf("Connect(google, vertex): %v", err)
+	}
+
+	reloaded, err := NewStore()
+	if err != nil {
+		t.Fatalf("reload NewStore(): %v", err)
+	}
+	if !reloaded.IsConnected(OpenAI, AuthAPIKey) || !reloaded.IsConnected(OpenAI, AuthSubscription) {
+		t.Fatalf("expected both openai auth methods connected, got %+v", reloaded.Connections())
+	}
+	if got := reloaded.ProviderConnections(OpenAI); len(got) != 2 {
+		t.Fatalf("ProviderConnections(openai) len = %d, want 2", len(got))
+	}
+	if !reloaded.IsConnected(Google, AuthAPIKey) || !reloaded.IsConnected(Google, AuthVertex) {
+		t.Fatalf("expected both google auth methods connected, got %+v", reloaded.Connections())
+	}
+
+	// Disconnecting one auth method keeps the sibling connected.
+	if err := reloaded.Disconnect(OpenAI, AuthAPIKey); err != nil {
+		t.Fatalf("Disconnect(openai, api_key): %v", err)
+	}
+	if reloaded.IsConnected(OpenAI, AuthAPIKey) {
+		t.Fatal("openai:api_key still connected after Disconnect")
+	}
+	if !reloaded.IsConnected(OpenAI, AuthSubscription) {
+		t.Fatal("openai:subscription was disconnected when disconnecting openai:api_key")
+	}
+
+	// Scoped thinking effort and context limits stay isolated per (provider, auth, model)
+	// while still falling back to legacy bare modelID entries.
+	if err := reloaded.SetThinkingEffort("gpt-5", "medium"); err != nil {
+		t.Fatalf("SetThinkingEffort: %v", err)
+	}
+	if err := reloaded.SetThinkingEffortFor(OpenAI, AuthSubscription, "gpt-5", "high"); err != nil {
+		t.Fatalf("SetThinkingEffortFor: %v", err)
+	}
+	if got := reloaded.ThinkingEffortFor(OpenAI, AuthSubscription, "gpt-5"); got != "high" {
+		t.Fatalf("ThinkingEffortFor(subscription) = %q, want high", got)
+	}
+	if got := reloaded.ThinkingEffortFor(OpenAI, AuthAPIKey, "gpt-5"); got != "medium" {
+		t.Fatalf("ThinkingEffortFor(api_key fallback) = %q, want medium", got)
+	}
+
+	if err := reloaded.SetContextLimit("gpt-5", 128_000, 8_192); err != nil {
+		t.Fatalf("SetContextLimit: %v", err)
+	}
+	if err := reloaded.SetContextLimitFor(OpenAI, AuthSubscription, "gpt-5", 272_000, 16_384); err != nil {
+		t.Fatalf("SetContextLimitFor: %v", err)
+	}
+	if got := reloaded.EffectiveContextWindow(OpenAI, AuthSubscription, "gpt-5"); got != 272_000 {
+		t.Fatalf("EffectiveContextWindow(subscription) = %d, want 272000", got)
+	}
+	if got := reloaded.EffectiveContextWindow(OpenAI, AuthAPIKey, "gpt-5"); got != 128_000 {
+		t.Fatalf("EffectiveContextWindow(api_key fallback) = %d, want 128000", got)
+	}
+}
+
+func TestStore_MigratesLegacyConnectionsAndAnthropicVertex(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	legacyJSON := `{
+  "connections": {
+    "openai": { "authMethod": "subscription", "connectedAt": "2026-01-01T00:00:00Z" },
+    "anthropic": { "authMethod": "vertex", "connectedAt": "2026-01-02T00:00:00Z" }
+  },
+  "models": {
+    "anthropic:vertex": {
+      "cachedAt": "2099-01-01T00:00:00Z",
+      "models": [{ "id": "claude-sonnet-4-5@20250929", "name": "Claude Sonnet 4.5", "inputTokenLimit": 200000 }]
+    }
+  },
+  "current": {
+    "provider": "anthropic",
+    "authMethod": "vertex",
+    "modelId": "claude-sonnet-4-5@20250929"
+  }
+}`
+	sanDir := filepath.Join(home, ".san")
+	if err := os.MkdirAll(sanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sanDir, "providers.json"), []byte(legacyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	if !store.IsConnected(OpenAI, AuthSubscription) {
+		t.Fatal("legacy openai subscription connection not migrated")
+	}
+	if !store.IsConnected(Google, AuthVertex) {
+		t.Fatal("legacy anthropic:vertex connection not migrated to google:vertex")
+	}
+	if store.IsConnected(Anthropic, AuthAPIKey) {
+		t.Fatal("anthropic:api_key unexpectedly connected")
+	}
+	cur := store.CurrentModel()
+	if cur == nil || cur.Provider != Google || cur.AuthMethod != AuthVertex || cur.ModelID != "claude-sonnet-4-5@20250929" {
+		t.Fatalf("CurrentModel() = %+v, want google:vertex/claude-sonnet-4-5@20250929", cur)
+	}
+	cached, ok := store.CachedModels(Google, AuthVertex)
+	if !ok || len(cached) != 1 || cached[0].ID != "claude-sonnet-4-5@20250929" {
+		t.Fatalf("CachedModels(google, vertex) = (%+v, %v), want migrated claude model", cached, ok)
 	}
 }

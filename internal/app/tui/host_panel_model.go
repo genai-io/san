@@ -98,6 +98,15 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 
 func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.ProviderEntry) {
 	byProvider := h.store.CachedModelsByProvider()
+	providerMeta := llm.GetProvidersWithStatus(h.store)
+	authDisplayName := func(pid llm.ProviderID, auth llm.AuthMethod) string {
+		for _, am := range providerMeta[pid] {
+			if am.Meta.AuthMethod == auth && am.Meta.DisplayName != "" {
+				return am.Meta.DisplayName
+			}
+		}
+		return string(auth)
+	}
 	var choices []overlay.ModelChoice
 	for cacheKey, models := range byProvider {
 		pid, authMethod := parseModelCacheKey(h.store, cacheKey)
@@ -105,6 +114,9 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 			continue
 		}
 		pName := llm.ProviderDisplayName(pid)
+		if len(h.store.ProviderConnections(pid)) > 1 && authMethod != "" {
+			pName = fmt.Sprintf("%s (%s)", pName, authDisplayName(pid, authMethod))
+		}
 		for _, m := range models {
 			isCur := h.currentModel != nil &&
 				h.currentModel.Provider == pid &&
@@ -126,7 +138,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				defaultEffort = capInfo.DefaultEffort
 				thinks = len(efforts) > 0 || defaultEffort != ""
 			}
-			effort := h.store.ThinkingEffort(m.ID)
+			effort := h.store.ThinkingEffortFor(pid, authMethod, m.ID)
 			if effort == "" {
 				effort = defaultEffort
 			}
@@ -150,6 +162,9 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		if choices[i].ProviderID != choices[j].ProviderID {
 			return choices[i].ProviderID < choices[j].ProviderID
 		}
+		if choices[i].AuthMethod != choices[j].AuthMethod {
+			return choices[i].AuthMethod < choices[j].AuthMethod
+		}
 		if choices[i].Current != choices[j].Current {
 			return choices[i].Current
 		}
@@ -158,7 +173,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 
 	var providers []overlay.ProviderEntry
 	var vertexHint string
-	for pid, methods := range llm.GetProvidersWithStatus(h.store) {
+	for pid, methods := range providerMeta {
 		entry := overlay.ProviderEntry{
 			ID:   string(pid),
 			Name: llm.ProviderDisplayName(pid),
@@ -331,10 +346,10 @@ func (h *Host) openModelPicker() {
 			go func() {
 				pid := llm.ProviderID(providerID)
 				_ = llm.Logout(pid, auth)
-				_ = h.store.Disconnect(pid)
+				_ = h.store.Disconnect(pid, auth)
 				_ = h.store.RemoveCachedModels(pid, auth)
 				h.engine.Update(func() {
-					if h.currentModel != nil && h.currentModel.Provider == pid {
+					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil
 						h.currentModel = nil
 						if h.llmConn != nil {

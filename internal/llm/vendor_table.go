@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/sdk-go/pkg/ai/catalog"
@@ -21,16 +22,20 @@ import (
 
 // Which San provider is which catalog vendor.
 //
-// San names a connection by provider *and* auth method — "anthropic:vertex" is
-// the same models reached a different way — while the SDK's catalog gives each
-// way of reaching an endpoint its own vendor row. The table below is that
-// mapping, and it is all there is to adding a vendor: no package, no client, no
-// conversion code.
+// San names a connection by provider *and* auth method — "google:vertex" serves
+// both Gemini and Claude partner models over one GCP ADC setup — while the
+// SDK's catalog gives each wire protocol its own vendor row. The table below is
+// that mapping, and it is all there is to adding a vendor: no package, no
+// client, no conversion code.
 
 // entry is one San provider/auth-method pair served by one catalog vendor.
 type vendorEntry struct {
 	meta     Meta
 	vendorID string
+
+	// customFactory overrides the default single-vendor factory (used by
+	// google:vertex to serve both Gemini and Claude partner models).
+	customFactory Factory
 
 	// configure fills in what the catalog cannot: a credential from San's
 	// secret store, an endpoint the user set, a deployment. Nil means the
@@ -63,16 +68,6 @@ var vendorEntries = []vendorEntry{
 		vendorID: "anthropic",
 	},
 	{
-		// A connection requires the project alone: the region is optional,
-		// defaults to global, and is still read when set.
-		meta: Meta{
-			Provider: Anthropic, AuthMethod: AuthVertex, DisplayName: "Vertex AI",
-			EnvVars: []string{"ANTHROPIC_VERTEX_PROJECT_ID"},
-			Hint:    vertexHintNeedsADC,
-		},
-		vendorID: "anthropic-vertex",
-	},
-	{
 		meta:     Meta{Provider: OpenAI, AuthMethod: AuthAPIKey, EnvVars: []string{"OPENAI_API_KEY"}, DisplayName: "Direct API"},
 		vendorID: "openai",
 	},
@@ -91,12 +86,16 @@ var vendorEntries = []vendorEntry{
 		vendorID: "google",
 	},
 	{
+		// A connection requires the project alone: the region is optional,
+		// defaults to global, and is still read when set. Serves both Gemini
+		// and Claude partner models over one GCP ADC setup.
 		meta: Meta{
 			Provider: Google, AuthMethod: AuthVertex, DisplayName: "Vertex AI",
 			EnvVars: []string{"GOOGLE_CLOUD_PROJECT"},
 			Hint:    vertexHintNeedsADC,
 		},
-		vendorID: "google-vertex",
+		vendorID:      "google-vertex",
+		customFactory: newVertexProvider,
 	},
 	{
 		meta:     Meta{Provider: DeepSeek, AuthMethod: AuthAPIKey, EnvVars: []string{"DEEPSEEK_API_KEY"}, DisplayName: "Direct API"},
@@ -162,7 +161,9 @@ func registerVendors() {
 		Register(e.meta, e.factory())
 		// A subscription or a coding plan is a flat fee: pricing its tokens
 		// at the metered rate would invent a bill.
-		if e.vendorID != "" && (e.meta.AuthMethod == AuthAPIKey || e.meta.AuthMethod == AuthVertex) {
+		if e.meta.Provider == Google && e.meta.AuthMethod == AuthVertex {
+			RegisterCostEstimator(e.meta.Provider, e.meta.AuthMethod, vertexCostEstimator())
+		} else if e.vendorID != "" && e.meta.AuthMethod == AuthAPIKey {
 			RegisterCostEstimator(e.meta.Provider, e.meta.AuthMethod, costEstimator(e.vendorID))
 		}
 	}
@@ -171,6 +172,9 @@ func registerVendors() {
 
 // factory returns the constructor San's registry calls to open this endpoint.
 func (e vendorEntry) factory() Factory {
+	if e.customFactory != nil {
+		return e.customFactory
+	}
 	return func(context.Context) (Provider, error) {
 		vendor, err := e.resolveVendor()
 		if err != nil {
@@ -184,14 +188,7 @@ func (e vendorEntry) factory() Factory {
 		if err != nil {
 			return nil, fmt.Errorf("llm: %w", err)
 		}
-		// A Vertex row has no key: the driver signs in with Google
-		// Application Default Credentials, and the project falls back to
-		// local ADC / gcloud configuration when unset. Nil for every other row.
-		vertexLookup := secret.Resolve
-		if e.meta.AuthMethod == AuthVertex && len(e.meta.EnvVars) > 0 {
-			vertexLookup = vertexEnvResolver(e.meta.EnvVars[0])
-		}
-		vertex, err := vendor.VertexFromEnv(vertexLookup)
+		vertex, err := vendor.VertexFromEnv(secret.Resolve)
 		if err != nil {
 			return nil, fmt.Errorf("llm: %w", err)
 		}
@@ -281,6 +278,22 @@ func customVendor() (catalog.Vendor, error) {
 // configureCustom is a no-op beyond what the vendor row already carries: the
 // host came from the store and the key from the secret store.
 func configureCustom(catalog.Vendor, *endpoint.Config) error { return nil }
+
+func vertexCostEstimator() CostEstimator {
+	googleEst := costEstimator("google-vertex")
+	anthropicEst := costEstimator("anthropic-vertex")
+	return func(modelID string, usage Usage) (Money, bool) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelID)), "claude") {
+			if m, ok := anthropicEst(modelID, usage); ok {
+				return m, true
+			}
+		}
+		if m, ok := googleEst(modelID, usage); ok {
+			return m, true
+		}
+		return anthropicEst(modelID, usage)
+	}
+}
 
 // costEstimator prices a turn from the model's rate card in San's data. A
 // model with no card reports unknown, which San renders as "--" rather than as

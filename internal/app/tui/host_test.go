@@ -791,7 +791,7 @@ func TestModelPickerDataSwitchModelAndCompositeRepair(t *testing.T) {
 
 	// If the saved provider is later disconnected, resolveInitialModel must NOT pair
 	// a fallback provider with the incompatible saved model ID.
-	if err := store.Disconnect(provOther); err != nil {
+	if err := store.Disconnect(provOther, ""); err != nil {
 		t.Fatalf("Disconnect other: %v", err)
 	}
 	if err := store.SetCurrentModel("broken-model", provBroken, llm.AuthAPIKey); err != nil {

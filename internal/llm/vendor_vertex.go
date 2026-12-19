@@ -3,20 +3,30 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/catalog"
+	"github.com/genai-io/sdk-go/pkg/ai/endpoint"
+
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/secret"
 )
 
 const (
-	googleCloudProjectEnv = "GOOGLE_CLOUD_PROJECT"
-	googleADCPathEnv      = "GOOGLE_APPLICATION_CREDENTIALS"
-	vertexHintADCReady    = "Google ADC detected. Enter your GCP project ID. Region defaults to global."
-	vertexHintNeedsADC    = "Uses Google ADC — run `gcloud auth application-default login` (or set GOOGLE_APPLICATION_CREDENTIALS). Region defaults to global."
+	googleCloudProjectEnv     = "GOOGLE_CLOUD_PROJECT"
+	anthropicVertexProjectEnv = "ANTHROPIC_VERTEX_PROJECT_ID"
+	googleCloudLocationEnv    = "GOOGLE_CLOUD_LOCATION"
+	cloudMLRegionEnv          = "CLOUD_ML_REGION"
+	googleADCPathEnv          = "GOOGLE_APPLICATION_CREDENTIALS"
+	vertexHintADCReady        = "Google ADC detected. Enter your GCP project ID. Region defaults to global."
+	vertexHintNeedsADC        = "Uses Google ADC — run `gcloud auth application-default login` (or set GOOGLE_APPLICATION_CREDENTIALS). Region defaults to global."
 )
 
 func HasVertexADC() bool {
@@ -32,13 +42,11 @@ func HasVertexADC() bool {
 }
 
 func ResolveVertexProject(primaryEnv string) string {
-	if primaryEnv != "" {
-		if v := strings.TrimSpace(secret.Resolve(primaryEnv)); v != "" {
-			return v
+	for _, env := range []string{primaryEnv, googleCloudProjectEnv, anthropicVertexProjectEnv} {
+		if env == "" {
+			continue
 		}
-	}
-	if primaryEnv != googleCloudProjectEnv {
-		if v := strings.TrimSpace(secret.Resolve(googleCloudProjectEnv)); v != "" {
+		if v := strings.TrimSpace(secret.Resolve(env)); v != "" {
 			return v
 		}
 	}
@@ -62,12 +70,150 @@ func VertexHint() string {
 
 func vertexEnvResolver(primaryProjectEnv string) func(string) string {
 	return func(name string) string {
-		if name == primaryProjectEnv {
+		switch name {
+		case primaryProjectEnv, googleCloudProjectEnv, anthropicVertexProjectEnv:
 			return ResolveVertexProject(primaryProjectEnv)
+		case googleCloudLocationEnv:
+			if v := strings.TrimSpace(secret.Resolve(googleCloudLocationEnv)); v != "" {
+				return v
+			}
+			return strings.TrimSpace(secret.Resolve(cloudMLRegionEnv))
+		case cloudMLRegionEnv:
+			if v := strings.TrimSpace(secret.Resolve(cloudMLRegionEnv)); v != "" {
+				return v
+			}
+			return strings.TrimSpace(secret.Resolve(googleCloudLocationEnv))
+		default:
+			return secret.Resolve(name)
 		}
-		return secret.Resolve(name)
 	}
 }
+
+type vertexProvider struct {
+	google    *vendorProvider
+	anthropic *vendorProvider
+}
+
+func newVertexProvider(_ context.Context) (Provider, error) {
+	googleVendor, ok := catalog.Find("google-vertex")
+	if !ok {
+		return nil, fmt.Errorf("llm: no catalog vendor %q", "google-vertex")
+	}
+	anthropicVendor, hasAnthropic := catalog.Find("anthropic-vertex")
+
+	lookup := vertexEnvResolver(googleCloudProjectEnv)
+	googleVertexCfg, err := googleVendor.VertexFromEnv(lookup)
+	if err != nil {
+		return nil, fmt.Errorf("llm: %w", err)
+	}
+	googleBaseURL, err := googleVendor.BaseURLFromEnv(secret.Resolve)
+	if err != nil {
+		return nil, fmt.Errorf("llm: %w", err)
+	}
+	name := providerKey(Google, AuthVertex)
+	gp := newVendorProvider(name, googleVendor, endpoint.Config{
+		BaseURL: googleBaseURL,
+		Vertex:  googleVertexCfg,
+	})
+
+	var ap *vendorProvider
+	if hasAnthropic {
+		anthropicVertexCfg, err := anthropicVendor.VertexFromEnv(lookup)
+		if err != nil {
+			return nil, fmt.Errorf("llm: %w", err)
+		}
+		anthropicBaseURL, err := anthropicVendor.BaseURLFromEnv(secret.Resolve)
+		if err != nil {
+			return nil, fmt.Errorf("llm: %w", err)
+		}
+		ap = newVendorProvider(name, anthropicVendor, endpoint.Config{
+			BaseURL: anthropicBaseURL,
+			Vertex:  anthropicVertexCfg,
+		})
+	}
+	return &vertexProvider{google: gp, anthropic: ap}, nil
+}
+
+func (p *vertexProvider) Name() string { return providerKey(Google, AuthVertex) }
+
+func (p *vertexProvider) forModel(modelID string) *vendorProvider {
+	if p.anthropic != nil {
+		if _, ok := p.anthropic.models.lineup.find(modelID); ok {
+			return p.anthropic
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelID)), "claude") {
+			return p.anthropic
+		}
+	}
+	return p.google
+}
+
+func (p *vertexProvider) Client(modelID string, headers map[string]string) (*ai.Client, error) {
+	return p.forModel(modelID).Client(modelID, headers)
+}
+
+func (p *vertexProvider) client(ctx context.Context, modelID string, headers map[string]string) (*ai.Client, error) {
+	return p.forModel(modelID).client(ctx, modelID, headers)
+}
+
+func (p *vertexProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	googleModels, googleErr := p.google.ListModels(ctx)
+	if isAuthError(googleErr) {
+		return nil, googleErr
+	}
+	var anthropicModels []ModelInfo
+	var anthropicErr error
+	if p.anthropic != nil {
+		anthropicModels, anthropicErr = p.anthropic.ListModels(ctx)
+		if isAuthError(anthropicErr) {
+			return nil, anthropicErr
+		}
+	}
+	if googleErr != nil && (p.anthropic == nil || anthropicErr != nil) {
+		return nil, googleErr
+	}
+	seen := make(map[string]struct{}, len(googleModels)+len(anthropicModels))
+	out := make([]ModelInfo, 0, len(googleModels)+len(anthropicModels))
+	for _, list := range [][]ModelInfo{googleModels, anthropicModels} {
+		for _, m := range list {
+			if _, ok := seen[m.ID]; ok {
+				continue
+			}
+			seen[m.ID] = struct{}{}
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (p *vertexProvider) ThinkingEfforts(model string) []string {
+	return p.forModel(model).ThinkingEfforts(model)
+}
+
+func (p *vertexProvider) DefaultThinkingEffort(model string) string {
+	return p.forModel(model).DefaultThinkingEffort(model)
+}
+
+func (p *vertexProvider) SupportsImages(model string) bool {
+	return p.forModel(model).SupportsImages(model)
+}
+
+func (p *vertexProvider) FetchModelLimits(ctx context.Context, modelID string) (contextWindow, maxOutput int, err error) {
+	return p.forModel(modelID).FetchModelLimits(ctx, modelID)
+}
+
+func (p *vertexProvider) TurnHeaders(msgs []core.Message) map[string]string {
+	return p.google.TurnHeaders(msgs)
+}
+
+var (
+	_ Provider               = (*vertexProvider)(nil)
+	_ contextClientProvider  = (*vertexProvider)(nil)
+	_ ThinkingEffortProvider = (*vertexProvider)(nil)
+	_ ImageSupportProvider   = (*vertexProvider)(nil)
+	_ ModelLimitsFetcher     = (*vertexProvider)(nil)
+	_ TurnHeaderProvider     = (*vertexProvider)(nil)
+)
 
 func defaultGcloudDir() string {
 	if runtime.GOOS == "windows" {
