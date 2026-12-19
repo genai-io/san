@@ -203,17 +203,22 @@ func (h *Host) resolveJudge(ref string) (llm.Provider, *llm.CurrentModelInfo) {
 		cur.Provider = h.currentModel.Provider
 		cur.AuthMethod = h.currentModel.AuthMethod
 	}
-	if ref == "" {
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.Inherit {
 		return h.provider, cur
 	}
-	if vendor, id, ok := llm.ParseVendorModel(ref); ok && h.store != nil {
-		if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), vendor); err == nil {
-			return p, &llm.CurrentModelInfo{ModelID: id, Provider: vendor}
+	if parsed.Provider != "" && h.store != nil {
+		if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil {
+			pid, auth := llm.ParseProviderKey(p.Name())
+			if auth == "" {
+				auth = parsed.AuthMethod
+			}
+			return p, &llm.CurrentModelInfo{ModelID: parsed.ModelID, Provider: pid, AuthMethod: auth}
 		}
 		log.Logger().Warn("judge model vendor unavailable; using session model", zap.String("model", ref))
 		return h.provider, cur
 	}
-	return h.provider, &llm.CurrentModelInfo{ModelID: ref, Provider: cur.Provider, AuthMethod: cur.AuthMethod}
+	return h.provider, &llm.CurrentModelInfo{ModelID: parsed.ModelID, Provider: cur.Provider, AuthMethod: cur.AuthMethod}
 }
 
 func (h *Host) resolveJudgeModel(ref string) (llm.Provider, string) {

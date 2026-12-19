@@ -137,6 +137,75 @@ func TestResolveVertexProjectPrecedence(t *testing.T) {
 	if got := ResolveVertexProject("ANTHROPIC_VERTEX_PROJECT_ID"); got != "anthropic-env-proj" {
 		t.Fatalf("from ANTHROPIC_VERTEX_PROJECT_ID = %q, want anthropic-env-proj", got)
 	}
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	if got := ResolveVertexProject("GOOGLE_CLOUD_PROJECT"); got != "anthropic-env-proj" {
+		t.Fatalf("GOOGLE_CLOUD_PROJECT fallback to ANTHROPIC_VERTEX_PROJECT_ID = %q, want anthropic-env-proj", got)
+	}
+}
+
+func TestGoogleVertexUnifiedProvider(t *testing.T) {
+	home := isolateVertexEnv(t)
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "unified-proj")
+	writeWellKnownADC(t, home, `{"type":"authorized_user","quota_project_id":"unified-proj"}`)
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	status := GetProvidersWithStatus(store)
+	for _, am := range status[Anthropic] {
+		if am.Meta.AuthMethod == AuthVertex {
+			t.Fatal("anthropic:vertex should not be separately registered")
+		}
+	}
+	hasGoogleVertex := false
+	for _, am := range status[Google] {
+		if am.Meta.AuthMethod == AuthVertex {
+			hasGoogleVertex = true
+		}
+	}
+	if !hasGoogleVertex {
+		t.Fatal("google:vertex missing from registered providers")
+	}
+
+	p, err := GetProvider(context.Background(), Google, AuthVertex)
+	if err != nil {
+		t.Fatalf("GetProvider(google, vertex): %v", err)
+	}
+	if p.Name() != "google:vertex" {
+		t.Fatalf("Name() = %q, want google:vertex", p.Name())
+	}
+	vp, ok := p.(*vertexProvider)
+	if !ok {
+		t.Fatalf("provider type = %T, want *vertexProvider", p)
+	}
+	if got := vp.forModel("claude-sonnet-4-6"); got != vp.anthropic {
+		t.Fatal("claude-sonnet-4-6 did not route to anthropic-vertex backend")
+	}
+	if got := vp.forModel("gemini-2.5-pro"); got != vp.google {
+		t.Fatal("gemini-2.5-pro did not route to google-vertex backend")
+	}
+
+	// Legacy anthropic:vertex lookup normalizes to google:vertex.
+	legacy, err := GetProvider(context.Background(), Anthropic, AuthVertex)
+	if err != nil {
+		t.Fatalf("GetProvider(anthropic, vertex): %v", err)
+	}
+	if legacy.Name() != "google:vertex" {
+		t.Fatalf("legacy Name() = %q, want google:vertex", legacy.Name())
+	}
+
+	// Cost estimator prices both Gemini and Claude under google:vertex (and normalized anthropic:vertex).
+	usage := Usage{Input: 1_000_000, Output: 100_000}
+	if m, ok := EstimateCost(Google, AuthVertex, "gemini-2.5-pro", usage); !ok || m.Amount <= 0 {
+		t.Fatalf("EstimateCost(google:vertex, gemini-2.5-pro) = (%+v, %v), want positive cost", m, ok)
+	}
+	if m, ok := EstimateCost(Google, AuthVertex, "claude-sonnet-4-5@20250929", usage); !ok || m.Amount <= 0 {
+		t.Fatalf("EstimateCost(google:vertex, claude-sonnet-4-5@20250929) = (%+v, %v), want positive cost", m, ok)
+	}
+	if m, ok := EstimateCost(Anthropic, AuthVertex, "claude-sonnet-4-5@20250929", usage); !ok || m.Amount <= 0 {
+		t.Fatalf("EstimateCost(anthropic:vertex, claude-sonnet-4-5@20250929) = (%+v, %v), want positive cost", m, ok)
+	}
 }
 
 func TestVertexIsReady(t *testing.T) {

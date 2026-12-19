@@ -24,6 +24,7 @@ func RegisterCostEstimator(provider ProviderID, authMethod AuthMethod, estimate 
 // registered pricing or the model has no published rate — which San renders as
 // "--" rather than as free.
 func EstimateCost(provider ProviderID, authMethod AuthMethod, modelID string, usage Usage) (Money, bool) {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	globalRegistry.mu.RLock()
 	estimate, ok := globalRegistry.costs[providerKey(provider, authMethod)]
 	globalRegistry.mu.RUnlock()

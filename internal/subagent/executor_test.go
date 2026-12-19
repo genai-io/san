@@ -117,11 +117,15 @@ func (stubProvider) Name() string                                        { retur
 type stubResolver struct {
 	provider llm.Provider
 	vendor   llm.ProviderID
+	auth     llm.AuthMethod
+	modelID  string
 	err      error
 }
 
-func (s *stubResolver) Resolve(_ context.Context, p llm.ProviderID) (llm.Provider, error) {
+func (s *stubResolver) Resolve(_ context.Context, p llm.ProviderID, auth llm.AuthMethod, modelID string) (llm.Provider, error) {
 	s.vendor = p
+	s.auth = auth
+	s.modelID = modelID
 	return s.provider, s.err
 }
 
@@ -138,6 +142,22 @@ func TestResolveModelRoutesQualifiedRefToResolver(t *testing.T) {
 	}
 	if modelID != "deepseek-v4" {
 		t.Fatalf("modelID = %q, want deepseek-v4", modelID)
+	}
+}
+
+func TestResolveModelRoutesAuthQualifiedRefToResolver(t *testing.T) {
+	stub := &stubResolver{provider: stubProvider{}}
+	executor := &Executor{parentModelID: "parent-model", resolver: stub}
+
+	_, modelID, err := executor.resolveModel(context.Background(), "openai:subscription/gpt-5.3-codex", "")
+	if err != nil {
+		t.Fatalf("resolveModel() error: %v", err)
+	}
+	if stub.vendor != llm.OpenAI || stub.auth != llm.AuthSubscription || stub.modelID != "gpt-5.3-codex" {
+		t.Fatalf("resolver got (%q, %q, %q), want (openai, subscription, gpt-5.3-codex)", stub.vendor, stub.auth, stub.modelID)
+	}
+	if modelID != "gpt-5.3-codex" {
+		t.Fatalf("modelID = %q, want gpt-5.3-codex", modelID)
 	}
 }
 

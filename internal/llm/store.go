@@ -5,6 +5,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,12 +65,12 @@ type CustomProviderConfig struct {
 
 // storeData is providers.json, as written.
 type storeData struct {
-	Connections     map[string]ConnectionInfo `json:"connections"`               // key: provider
+	Connections     map[string]ConnectionInfo `json:"connections"`               // key: provider:authMethod
 	Models          map[string]modelCache     `json:"models"`                    // key: provider:authMethod
 	Current         *CurrentModelInfo         `json:"current"`                   // current model with provider info
 	SearchProvider  *string                   `json:"searchProvider,omitempty"`  // search provider name (exa, serper, brave)
-	ContextLimits   map[string]contextLimit   `json:"tokenLimits,omitempty"`     // key: modelID
-	ThinkingEfforts map[string]string         `json:"thinkingEfforts,omitempty"` // key: modelID; value: provider-native effort label
+	ContextLimits   map[string]contextLimit   `json:"tokenLimits,omitempty"`     // key: provider:authMethod/modelID (or legacy modelID)
+	ThinkingEfforts map[string]string         `json:"thinkingEfforts,omitempty"` // key: provider:authMethod/modelID (or legacy modelID)
 	CustomProvider  *CustomProviderConfig     `json:"customProvider,omitempty"`  // user-defined OpenAI-compatible provider
 }
 
@@ -171,7 +173,69 @@ func (s *Store) loadLocked() error {
 	}
 	s.data, s.projectCurrent = data, project.Current
 	s.initMaps()
+	s.normalizeLocked()
 	return nil
+}
+
+// normalizeLocked migrates legacy providers.json entries in memory:
+//   - bare provider connection keys ("openai") -> "openai:<authMethod>"
+//   - deprecated "anthropic:vertex" connections, cached models, and current selections -> "google:vertex"
+func (s *Store) normalizeLocked() {
+	if len(s.data.Connections) > 0 {
+		normalized := make(map[string]ConnectionInfo, len(s.data.Connections))
+		for rawKey, conn := range s.data.Connections {
+			pid, keyAuth := ParseProviderKey(rawKey)
+			auth := keyAuth
+			if auth == "" {
+				auth = conn.AuthMethod
+			}
+			pid, auth = NormalizeProviderAuth(pid, auth)
+			conn.AuthMethod = auth
+			key := providerKey(pid, auth)
+			if existing, ok := normalized[key]; !ok || conn.ConnectedAt.After(existing.ConnectedAt) {
+				normalized[key] = conn
+			}
+		}
+		s.data.Connections = normalized
+	}
+
+	legacyVertexKey := providerKey(Anthropic, AuthVertex)
+	if legacyCache, ok := s.data.Models[legacyVertexKey]; ok {
+		googleVertexKey := providerKey(Google, AuthVertex)
+		if existing, hasGoogle := s.data.Models[googleVertexKey]; !hasGoogle {
+			s.data.Models[googleVertexKey] = legacyCache
+		} else {
+			seen := make(map[string]struct{}, len(existing.Models))
+			for _, m := range existing.Models {
+				seen[m.ID] = struct{}{}
+			}
+			merged := slices.Clone(existing.Models)
+			for _, m := range legacyCache.Models {
+				if _, dup := seen[m.ID]; !dup {
+					seen[m.ID] = struct{}{}
+					merged = append(merged, m)
+				}
+			}
+			existing.Models = merged
+			s.data.Models[googleVertexKey] = existing
+		}
+		delete(s.data.Models, legacyVertexKey)
+	}
+
+	normalizeCurrentModel(s.data.Current)
+	normalizeCurrentModel(s.projectCurrent)
+}
+
+func normalizeCurrentModel(cur *CurrentModelInfo) {
+	if cur == nil {
+		return
+	}
+	pid, keyAuth := ParseProviderKey(string(cur.Provider))
+	auth := cur.AuthMethod
+	if auth == "" {
+		auth = keyAuth
+	}
+	cur.Provider, cur.AuthMethod = NormalizeProviderAuth(pid, auth)
 }
 
 // Reload re-reads the store from disk, refreshing this instance's in-memory
@@ -218,11 +282,14 @@ func (s *Store) save() error {
 }
 
 // Connect records that a provider is connected by this auth method.
+// Multiple auth methods of the same provider coexist independently.
 func (s *Store) Connect(provider ProviderID, authMethod AuthMethod) error {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.data.Connections[string(provider)] = ConnectionInfo{
+	s.initMaps()
+	s.data.Connections[providerKey(provider, authMethod)] = ConnectionInfo{
 		AuthMethod:  authMethod,
 		ConnectedAt: time.Now(),
 	}
@@ -232,23 +299,64 @@ func (s *Store) Connect(provider ProviderID, authMethod AuthMethod) error {
 
 // IsConnected reports whether a provider is connected by this auth method.
 func (s *Store) IsConnected(provider ProviderID, authMethod AuthMethod) bool {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	conn, ok := s.data.Connections[string(provider)]
-	if !ok {
-		return false
-	}
-	return conn.AuthMethod == authMethod
+	_, ok := s.data.Connections[providerKey(provider, authMethod)]
+	return ok
 }
 
-// Connection returns a provider's connection, if it has one.
-func (s *Store) Connection(provider ProviderID) (ConnectionInfo, bool) {
+// Connection returns a provider's connection for authMethod, or its preferred
+// connected auth when authMethod is empty.
+func (s *Store) Connection(provider ProviderID, authMethod AuthMethod) (ConnectionInfo, bool) {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	conn, ok := s.data.Connections[string(provider)]
-	return conn, ok
+	if authMethod != "" {
+		conn, ok := s.data.Connections[providerKey(provider, authMethod)]
+		return conn, ok
+	}
+	conns := s.providerConnectionsLocked(provider)
+	if len(conns) == 0 {
+		return ConnectionInfo{}, false
+	}
+	for _, conn := range conns {
+		if conn.AuthMethod == AuthAPIKey {
+			return conn, true
+		}
+	}
+	return conns[0], true
+}
+
+// ProviderConnections returns every connected auth method for a provider,
+// sorted deterministically by auth method.
+func (s *Store) ProviderConnections(provider ProviderID) []ConnectionInfo {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.providerConnectionsLocked(provider)
+}
+
+func (s *Store) providerConnectionsLocked(provider ProviderID) []ConnectionInfo {
+	var out []ConnectionInfo
+	for key, conn := range s.data.Connections {
+		pid, auth := ParseProviderKey(key)
+		if pid != provider {
+			continue
+		}
+		if conn.AuthMethod == "" {
+			conn.AuthMethod = auth
+		}
+		out = append(out, conn)
+	}
+	slices.SortFunc(out, func(a, b ConnectionInfo) int {
+		return strings.Compare(string(a.AuthMethod), string(b.AuthMethod))
+	})
+	return out
 }
 
 // ResolveAuthMethod returns the model's own auth method, falling back to its
@@ -266,20 +374,19 @@ func (s *Store) ResolveAuthMethod(current *CurrentModelInfo) AuthMethod {
 	return s.ConnectionAuthMethod(current.Provider)
 }
 
-// ConnectionAuthMethod returns the auth method of a provider's active
-// connection, or "" when it has none. Nil-receiver safe, for callers that hold
-// a provider but no model (llm.Client resolving its own context window).
+// ConnectionAuthMethod returns a provider's active connection auth method, or
+// "" when it has none. Nil-receiver safe.
 func (s *Store) ConnectionAuthMethod(provider ProviderID) AuthMethod {
 	if s == nil {
 		return ""
 	}
-	if conn, ok := s.Connection(provider); ok {
+	if conn, ok := s.Connection(provider, ""); ok {
 		return conn.AuthMethod
 	}
 	return ""
 }
 
-// Connections returns a copy of every connection, keyed by provider.
+// Connections returns a copy of every connection, keyed by "provider:authMethod".
 func (s *Store) Connections() map[string]ConnectionInfo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -289,12 +396,22 @@ func (s *Store) Connections() map[string]ConnectionInfo {
 	return result
 }
 
-// Disconnect removes the connection for a provider.
-func (s *Store) Disconnect(provider ProviderID) error {
+// Disconnect removes a specific provider/auth-method connection. Passing an
+// empty authMethod disconnects all connections for that provider.
+func (s *Store) Disconnect(provider ProviderID, authMethod AuthMethod) error {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.data.Connections, string(provider))
+	if authMethod != "" {
+		delete(s.data.Connections, providerKey(provider, authMethod))
+	} else {
+		for key := range s.data.Connections {
+			if pid, _ := ParseProviderKey(key); pid == provider {
+				delete(s.data.Connections, key)
+			}
+		}
+	}
 	return s.save()
 }
 
@@ -316,6 +433,7 @@ func (s *Store) ClearCurrentModel() error {
 // SetCurrentModel seeds an unset user default; later choices apply only to the
 // project. A user-only store always writes the user default.
 func (s *Store) SetCurrentModel(modelID string, provider ProviderID, authMethod AuthMethod) error {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -352,6 +470,7 @@ func (s *Store) SetCurrentModel(modelID string, provider ProviderID, authMethod 
 
 // SetUserDefaultModel changes only the user default, preserving any project override.
 func (s *Store) SetUserDefaultModel(modelID string, provider ProviderID, authMethod AuthMethod) error {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -448,6 +567,14 @@ func (s *Store) SetSearchProvider(name string) error {
 	return s.save()
 }
 
+func modelPrefKey(provider ProviderID, auth AuthMethod, modelID string) string {
+	provider, auth = NormalizeProviderAuth(provider, auth)
+	if provider != "" && auth != "" {
+		return providerKey(provider, auth) + "/" + modelID
+	}
+	return modelID
+}
+
 // ThinkingEffort returns the persisted thinking effort for modelID,
 // or "" when no preference has been saved (fall back to provider default).
 func (s *Store) ThinkingEffort(modelID string) string {
@@ -456,17 +583,47 @@ func (s *Store) ThinkingEffort(modelID string) string {
 	return s.data.ThinkingEfforts[modelID]
 }
 
+// ThinkingEffortFor returns the persisted thinking effort for a specific
+// (provider, auth, modelID), falling back to any legacy bare modelID entry.
+func (s *Store) ThinkingEffortFor(provider ProviderID, auth AuthMethod, modelID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if key := modelPrefKey(provider, auth, modelID); key != modelID {
+		if effort, ok := s.data.ThinkingEfforts[key]; ok {
+			return effort
+		}
+	}
+	return s.data.ThinkingEfforts[modelID]
+}
+
 // SetThinkingEffort saves the thinking effort for modelID.
 // Passing "" deletes the entry so future loads fall back to the provider default.
 func (s *Store) SetThinkingEffort(modelID, effort string) error {
+	return s.SetThinkingEffortFor("", "", modelID, effort)
+}
+
+// SetThinkingEffortFor saves the thinking effort scoped to (provider, auth, modelID).
+func (s *Store) SetThinkingEffortFor(provider ProviderID, auth AuthMethod, modelID, effort string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.initMaps()
+	key := modelPrefKey(provider, auth, modelID)
+	if key == modelID {
+		suffix := "/" + modelID
+		for existing := range s.data.ThinkingEfforts {
+			if strings.HasSuffix(existing, suffix) {
+				delete(s.data.ThinkingEfforts, existing)
+			}
+		}
+	}
 	if effort == "" {
-		delete(s.data.ThinkingEfforts, modelID)
+		delete(s.data.ThinkingEfforts, key)
+		if key != modelID {
+			delete(s.data.ThinkingEfforts, modelID)
+		}
 	} else {
-		s.data.ThinkingEfforts[modelID] = effort
+		s.data.ThinkingEfforts[key] = effort
 	}
 	return s.save()
 }

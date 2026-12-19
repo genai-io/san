@@ -627,6 +627,17 @@ func (p *Autopilot) handlePromptKey(k term.KeyEvent) bool {
 
 // ── Model Picker Sub-View ────────────────────────────────────────────────────
 
+func splitModelRefGroup(ref string) (group, modelID string, ok bool) {
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.Inherit || parsed.Provider == "" || parsed.ModelID == "" {
+		return "", "", false
+	}
+	if parsed.AuthMethod != "" {
+		return string(parsed.Provider) + ":" + string(parsed.AuthMethod), parsed.ModelID, true
+	}
+	return string(parsed.Provider), parsed.ModelID, true
+}
+
 func (p *Autopilot) beginModelPick() {
 	p.models = nil
 	if p.cb.ModelSource != nil {
@@ -636,8 +647,8 @@ func (p *Autopilot) beginModelPick() {
 	p.modelFilter = p.modelFilter[:0]
 	p.modelCursor = 0
 	p.listScroll = 0
-	if vendor, _, ok := llm.ParseVendorModel(p.snap.Model); ok {
-		p.modelCursor = max(slices.Index(p.modelChoices(), string(vendor)), 0)
+	if group, _, ok := splitModelRefGroup(p.snap.Model); ok {
+		p.modelCursor = max(slices.Index(p.modelChoices(), group), 0)
 	}
 	p.view = apModel
 	p.syncEditorFocus()
@@ -653,8 +664,8 @@ func (p *Autopilot) modelChoices() []string {
 		var out []string
 		q := strings.ToLower(strings.TrimSpace(string(p.modelFilter)))
 		for _, ref := range p.models {
-			vendor, id, _ := llm.ParseVendorModel(ref)
-			if string(vendor) == p.pickVendor && (q == "" || strings.Contains(strings.ToLower(id), q)) {
+			group, id, _ := splitModelRefGroup(ref)
+			if group == p.pickVendor && (q == "" || strings.Contains(strings.ToLower(id), q)) {
 				out = append(out, id)
 			}
 		}
@@ -662,8 +673,8 @@ func (p *Autopilot) modelChoices() []string {
 	default:
 		out := []string{apSessionModelLabel}
 		for _, ref := range p.models {
-			if vendor, _, ok := llm.ParseVendorModel(ref); ok && !slices.Contains(out, string(vendor)) {
-				out = append(out, string(vendor))
+			if group, _, ok := splitModelRefGroup(ref); ok && !slices.Contains(out, group) {
+				out = append(out, group)
 			}
 		}
 		return out
@@ -671,8 +682,7 @@ func (p *Autopilot) modelChoices() []string {
 }
 
 func (p *Autopilot) currentModelChoice() string {
-	v, id, _ := llm.ParseVendorModel(p.snap.Model)
-	vendor := string(v)
+	vendor, id, _ := splitModelRefGroup(p.snap.Model)
 	switch {
 	case p.pickModel != "":
 		if p.pickModel != p.snap.Model {

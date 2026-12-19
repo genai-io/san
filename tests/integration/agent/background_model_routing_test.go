@@ -30,7 +30,7 @@ func (p *backgroundRoutingProvider) Client(model string, _ map[string]string) (*
 
 type backgroundRoutingResolver struct{ provider llm.Provider }
 
-func (r backgroundRoutingResolver) Resolve(context.Context, llm.ProviderID) (llm.Provider, error) {
+func (r backgroundRoutingResolver) Resolve(context.Context, llm.ProviderID, llm.AuthMethod, string) (llm.Provider, error) {
 	return r.provider, nil
 }
 

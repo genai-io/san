@@ -856,7 +856,7 @@ func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo
 	if store == nil || model == nil || model.ModelID == "" {
 		return ""
 	}
-	return store.ThinkingEffort(model.ModelID)
+	return store.ThinkingEffortFor(model.Provider, model.AuthMethod, model.ModelID)
 }
 
 func (h *Host) effectiveThinkingEffort() string {

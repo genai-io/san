@@ -93,7 +93,7 @@ func (h *Host) handleContextLimit(args string) {
 	}
 	args = strings.TrimSpace(args)
 	if args == "reset" {
-		if err := h.store.ClearContextLimit(h.currentModel.ModelID); err != nil {
+		if err := h.store.ClearContextLimitFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID); err != nil {
 			h.addNotice(chat.NoticeError, err.Error())
 			return
 		}
@@ -110,7 +110,7 @@ func (h *Host) handleContextLimit(args string) {
 		h.addNotice(chat.NoticeWarning, "Max output must be smaller than the context window.")
 		return
 	}
-	if err := h.store.SetContextLimit(h.currentModel.ModelID, window, output); err != nil {
+	if err := h.store.SetContextLimitFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, window, output); err != nil {
 		h.addNotice(chat.NoticeError, err.Error())
 		return
 	}
@@ -404,7 +404,7 @@ func (h *Host) handleThinkCommand(args string) {
 	for _, allowed := range efforts {
 		if strings.EqualFold(arg, allowed) {
 			h.applyThinkingEffort(allowed, true)
-			_ = h.store.SetThinkingEffort(h.currentModel.ModelID, allowed)
+			_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, allowed)
 			return
 		}
 	}

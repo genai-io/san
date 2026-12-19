@@ -750,7 +750,11 @@ func (h *Host) restoreSessionMetadata() {
 			currentMatches = curPID == savedPID && (savedAuth == "" || curAuth == "" || curAuth == savedAuth)
 		}
 		if !currentMatches && h.store != nil {
-			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID); err == nil && resolved != nil {
+			savedModel := ""
+			if cfg.Model != nil {
+				savedModel = *cfg.Model
+			}
+			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID, savedAuth, savedModel); err == nil && resolved != nil {
 				h.provider = resolved
 				if h.llmConn != nil {
 					h.llmConn.SetProvider(resolved)

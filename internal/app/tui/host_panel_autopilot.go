@@ -75,9 +75,18 @@ func (h *Host) autopilotModelRefs() []string {
 	}
 	cached := h.store.CachedModelsByProvider()
 	var refs []string
-	for vendor, conn := range h.store.Connections() {
-		for _, mdl := range cached[vendor+":"+string(conn.AuthMethod)] {
-			refs = append(refs, vendor+"/"+mdl.ID)
+	for key, conn := range h.store.Connections() {
+		vendor, auth := llm.ParseProviderKey(key)
+		if auth == "" {
+			auth = conn.AuthMethod
+		}
+		multiAuth := len(h.store.ProviderConnections(vendor)) > 1
+		for _, mdl := range cached[string(vendor)+":"+string(auth)] {
+			if multiAuth {
+				refs = append(refs, llm.FormatModelRef(vendor, auth, mdl.ID))
+			} else {
+				refs = append(refs, llm.FormatModelRef(vendor, "", mdl.ID))
+			}
 		}
 	}
 	slices.Sort(refs)
@@ -85,14 +94,17 @@ func (h *Host) autopilotModelRefs() []string {
 }
 
 func (h *Host) autopilotModelEfforts(ref string) []string {
-	vendor, modelID, ok := llm.ParseVendorModel(ref)
-	if !ok || h.store == nil {
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.Provider == "" || h.store == nil {
 		return nil
 	}
-	auth := h.store.ConnectionAuthMethod(vendor)
-	info := &llm.CurrentModelInfo{Provider: vendor, AuthMethod: auth, ModelID: modelID}
+	auth := parsed.AuthMethod
+	if auth == "" {
+		auth = h.store.ConnectionAuthMethod(parsed.Provider)
+	}
+	info := &llm.CurrentModelInfo{Provider: parsed.Provider, AuthMethod: auth, ModelID: parsed.ModelID}
 	prov := h.provider
-	if p, err := llm.GetProvider(context.Background(), vendor, auth); err == nil && p != nil {
+	if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
 		prov = p
 	}
 	return llm.ThinkingEffortsForModel(prov, h.store, info)
@@ -104,11 +116,10 @@ func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft strin
 	if h.currentModel != nil {
 		modelID = h.currentModel.ModelID
 	}
-	if vendor, id, ok := llm.ParseVendorModel(modelRef); ok && h.store != nil {
-		auth := h.store.ConnectionAuthMethod(vendor)
-		if p, err := llm.GetProvider(context.Background(), vendor, auth); err == nil && p != nil {
+	if parsed, err := llm.ParseModelRef(modelRef); err == nil && parsed.Provider != "" && h.store != nil {
+		if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
 			provider = p
-			modelID = id
+			modelID = parsed.ModelID
 		}
 	}
 	owner := h.session

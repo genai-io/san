@@ -7,7 +7,9 @@ package llm
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 )
 
@@ -113,9 +115,14 @@ func ResolveProvider(ctx context.Context, store *Store) (ResolvedProvider, bool)
 			return ResolvedProvider{Provider: p, ModelID: current.ModelID, AuthMethod: current.AuthMethod}, true
 		}
 	}
-	for provider, conn := range store.Connections() {
-		if p, err := GetProvider(ctx, ProviderID(provider), conn.AuthMethod); err == nil {
-			return ResolvedProvider{Provider: p, AuthMethod: conn.AuthMethod}, true
+	conns := store.Connections()
+	for _, key := range slices.Sorted(maps.Keys(conns)) {
+		pid, auth := ParseProviderKey(key)
+		if auth == "" {
+			auth = conns[key].AuthMethod
+		}
+		if p, err := GetProvider(ctx, pid, auth); err == nil {
+			return ResolvedProvider{Provider: p, AuthMethod: auth}, true
 		}
 	}
 	return ResolvedProvider{}, false
@@ -136,33 +143,66 @@ func NewProviderPool(store *Store) *ProviderPool {
 	return &ProviderPool{store: store, byKey: make(map[string]Provider)}
 }
 
-// Resolve returns the provider for a connected vendor (e.g. "deepseek").
-//
-// The auth method comes from how the user connected that vendor, so a model
-// family served via Vertex or Bedrock resolves like a direct API key — the
-// "vendor/model" routing form names the vendor, never the serving platform.
-// Resolution fails when the vendor is not connected; it never falls back to a
-// different vendor.
-func (p *ProviderPool) Resolve(ctx context.Context, vendor ProviderID) (Provider, error) {
+// Resolve returns a cached Provider for a connected vendor (and optional auth
+// method). When auth is explicit, that exact connection must be active. When
+// auth is empty and multiple auth methods are connected for the vendor,
+// modelID disambiguates via the cached model listings before falling back to
+// api_key or the first connected auth method.
+func (p *ProviderPool) Resolve(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
 	if p == nil || p.store == nil {
 		return nil, fmt.Errorf("provider pool is not configured")
 	}
 
-	conn, ok := p.store.Connection(vendor)
-	if !ok {
-		return nil, fmt.Errorf("provider %q is not connected", vendor)
+	vendor, auth = NormalizeProviderAuth(vendor, auth)
+	if auth != "" {
+		if !p.store.IsConnected(vendor, auth) {
+			return nil, fmt.Errorf("provider %q (%s) is not connected", vendor, auth)
+		}
+	} else {
+		var err error
+		auth, err = p.selectAuth(vendor, modelID)
+		if err != nil {
+			return nil, err
+		}
 	}
-	key := providerKey(vendor, conn.AuthMethod)
+	key := providerKey(vendor, auth)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if existing, ok := p.byKey[key]; ok {
 		return existing, nil
 	}
-	provider, err := GetProvider(ctx, vendor, conn.AuthMethod)
+	provider, err := GetProvider(ctx, vendor, auth)
 	if err != nil {
 		return nil, err
 	}
 	p.byKey[key] = provider
 	return provider, nil
+}
+
+func (p *ProviderPool) selectAuth(vendor ProviderID, modelID string) (AuthMethod, error) {
+	conns := p.store.ProviderConnections(vendor)
+	if len(conns) == 0 {
+		return "", fmt.Errorf("provider %q is not connected", vendor)
+	}
+	if len(conns) == 1 {
+		return conns[0].AuthMethod, nil
+	}
+	if modelID != "" {
+		var matched []AuthMethod
+		for _, conn := range conns {
+			if _, ok := p.store.cachedModel(vendor, conn.AuthMethod, modelID, func(ModelInfo) bool { return true }); ok {
+				matched = append(matched, conn.AuthMethod)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0], nil
+		}
+	}
+	for _, conn := range conns {
+		if conn.AuthMethod == AuthAPIKey {
+			return conn.AuthMethod, nil
+		}
+	}
+	return conns[0].AuthMethod, nil
 }

@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"strings"
 	"time"
 )
 
@@ -218,28 +219,70 @@ func (s *Store) CachedModelReasoningForProvider(provider ProviderID, authMethod 
 // outranks every cached listing (see EffectiveContextWindow), so the cache is
 // left alone and ClearContextLimit restores what the provider said.
 func (s *Store) SetContextLimit(modelID string, contextWindow, maxOutput int) error {
+	return s.SetContextLimitFor("", "", modelID, contextWindow, maxOutput)
+}
+
+// SetContextLimitFor overrides context limits scoped to (provider, auth, modelID).
+func (s *Store) SetContextLimitFor(provider ProviderID, auth AuthMethod, modelID string, contextWindow, maxOutput int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.initMaps()
-	s.data.ContextLimits[modelID] = contextLimit{ContextWindow: contextWindow, MaxOutput: maxOutput}
+	key := modelPrefKey(provider, auth, modelID)
+	if key == modelID {
+		suffix := "/" + modelID
+		for existing := range s.data.ContextLimits {
+			if strings.HasSuffix(existing, suffix) {
+				delete(s.data.ContextLimits, existing)
+			}
+		}
+	}
+	s.data.ContextLimits[key] = contextLimit{ContextWindow: contextWindow, MaxOutput: maxOutput}
 	return s.save()
 }
 
 // ClearContextLimit drops a model's hand-set override.
 func (s *Store) ClearContextLimit(modelID string) error {
+	return s.ClearContextLimitFor("", "", modelID)
+}
+
+// ClearContextLimitFor drops a model's hand-set override for (provider, auth, modelID)
+// as well as any legacy bare modelID override.
+func (s *Store) ClearContextLimitFor(provider ProviderID, auth AuthMethod, modelID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.data.ContextLimits, modelID)
+	key := modelPrefKey(provider, auth, modelID)
+	delete(s.data.ContextLimits, key)
+	if key != modelID {
+		delete(s.data.ContextLimits, modelID)
+	} else {
+		suffix := "/" + modelID
+		for existing := range s.data.ContextLimits {
+			if strings.HasSuffix(existing, suffix) {
+				delete(s.data.ContextLimits, existing)
+			}
+		}
+	}
 	return s.save()
 }
 
-// ContextLimit returns custom token limits for a model
+// ContextLimit returns custom token limits for a model.
 func (s *Store) ContextLimit(modelID string) (contextWindow, maxOutput int, ok bool) {
+	return s.ContextLimitFor("", "", modelID)
+}
+
+// ContextLimitFor returns custom token limits for (provider, auth, modelID),
+// falling back to any legacy bare modelID entry.
+func (s *Store) ContextLimitFor(provider ProviderID, auth AuthMethod, modelID string) (contextWindow, maxOutput int, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	if key := modelPrefKey(provider, auth, modelID); key != modelID {
+		if override, exists := s.data.ContextLimits[key]; exists {
+			return override.ContextWindow, override.MaxOutput, true
+		}
+	}
 	override, exists := s.data.ContextLimits[modelID]
 	if !exists {
 		return 0, 0, false
@@ -264,7 +307,7 @@ func (s *Store) EffectiveContextWindow(provider ProviderID, auth AuthMethod, mod
 	if s == nil || modelID == "" {
 		return 0
 	}
-	if in, _, ok := s.ContextLimit(modelID); ok && in > 0 {
+	if in, _, ok := s.ContextLimitFor(provider, auth, modelID); ok && in > 0 {
 		return in
 	}
 	if in, _ := s.CachedModelLimitsForProvider(provider, auth, modelID); in > 0 {
@@ -281,7 +324,7 @@ func (s *Store) EffectiveMaxOutput(provider ProviderID, auth AuthMethod, modelID
 	if s == nil || modelID == "" {
 		return 0
 	}
-	if _, out, ok := s.ContextLimit(modelID); ok && out > 0 {
+	if _, out, ok := s.ContextLimitFor(provider, auth, modelID); ok && out > 0 {
 		return out
 	}
 	if _, out := s.CachedModelLimitsForProvider(provider, auth, modelID); out > 0 {
