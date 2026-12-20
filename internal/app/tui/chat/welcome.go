@@ -164,8 +164,10 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 		mid := 1 + len(rendered)/2
 		if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
 			out[mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
-		} else {
+		} else if out[mid] == "" {
 			out[mid] = fmt.Sprintf("\x1b[%dC", welcomeLeftInset+imgCols+welcomeLogoGap) + th.Fg(th.Muted, cwd)
+		} else {
+			out = append(out, strings.Repeat(" ", welcomeLeftInset)+th.Fg(th.Muted, cwd))
 		}
 	}
 	out = append(out, "")
