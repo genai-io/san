@@ -159,14 +159,20 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 	out = append(out, "")
 	out = append(out, rendered...)
 
-	budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
-	if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
-		mid := 1 + len(rendered)/2
-		if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
+	mid := 1 + len(rendered)/2
+	if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
+		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
 			out[mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
-		} else if out[mid] == "" {
+		}
+	} else if out[mid] == "" {
+		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
 			out[mid] = fmt.Sprintf("\x1b[%dC", welcomeLeftInset+imgCols+welcomeLogoGap) + th.Fg(th.Muted, cwd)
-		} else {
+		}
+	} else {
+		budget := max(1, cols-1-welcomeLeftInset)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
 			out = append(out, strings.Repeat(" ", welcomeLeftInset)+th.Fg(th.Muted, cwd))
 		}
 	}
