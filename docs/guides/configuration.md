@@ -153,7 +153,7 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `autopilot` (`autopilot.judge`, `autopilot.steer`)
 - `compaction`
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
-- `utility` (`utility.summary`, `utility.btw`, `utility.suggest`, `utility.hook`, `utility.group`)
+- `utility` (`utility.summary`, `utility.btw`, `utility.suggest`, `utility.flow`, `utility.hook`, `utility.group`)
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax across
 `san`, `san -p`, `san agent run`, and `san acp`.

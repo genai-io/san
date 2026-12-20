@@ -14,14 +14,15 @@ import (
 
 // RoleAssignment describes one configurable slot under settings.models.
 type RoleAssignment struct {
-	Slot        setting.ModelSlot
-	Label       string
-	Description string
-	Config      setting.ModelConfig
-	Effective   string
-	Inherited   bool
-	HasParent   bool
-	Efforts     []string
+	Slot             setting.ModelSlot
+	Label            string
+	Description      string
+	Config           setting.ModelConfig
+	Effective        string
+	Inherited        bool
+	HasParent        bool
+	ParentConfigured bool
+	Efforts          []string
 }
 
 // SetRoles populates the Roles tab in the model picker.
@@ -56,6 +57,15 @@ func (m *ModelPicker) rebuildRoleRows() {
 	m.Changed()
 }
 
+func (m *ModelPicker) selectRoleSlot(slot setting.ModelSlot) {
+	for i, r := range m.roleRows {
+		if r.Slot == slot {
+			m.selected = i
+			return
+		}
+	}
+}
+
 func (m *ModelPicker) startAssignRole() {
 	if m.selected < 0 || m.selected >= len(m.roleRows) {
 		return
@@ -75,10 +85,14 @@ func (m *ModelPicker) finishAssignRole(choice ModelChoice) {
 	if role == nil {
 		return
 	}
+	slot := role.Slot
 	m.assigningRole = nil
+	m.activeTab = 2
+	m.query = m.query[:0]
+	m.scrollTop = 0
 	var next setting.ModelConfig
 	if choice.ModelID == "__inherit__" {
-		if role.HasParent {
+		if role.HasParent && role.ParentConfigured {
 			next = setting.ModelConfig{Model: "inherit"}
 		}
 	} else {
@@ -89,18 +103,10 @@ func (m *ModelPicker) finishAssignRole(choice ModelChoice) {
 		}
 	}
 	if m.callbacks.OnSaveRole != nil {
-		m.callbacks.OnSaveRole(role.Slot, next)
+		m.callbacks.OnSaveRole(slot, next)
 	}
-	m.activeTab = 2
-	m.query = m.query[:0]
-	m.scrollTop = 0
 	m.rebuildRoleRows()
-	for i, r := range m.roleRows {
-		if r.Slot == role.Slot {
-			m.selected = i
-			break
-		}
-	}
+	m.selectRoleSlot(slot)
 	m.Changed()
 }
 
@@ -116,10 +122,16 @@ func (m *ModelPicker) stepRoleEffort(dir int) {
 	options = append(options, "")
 	options = append(options, r.Efforts...)
 	idx := slices.Index(options, r.Config.Effort)
+	var nextIdx int
 	if idx < 0 {
-		idx = 0
+		if dir < 0 {
+			nextIdx = 0
+		} else {
+			nextIdx = 1
+		}
+	} else {
+		nextIdx = idx + dir
 	}
-	nextIdx := idx + dir
 	if nextIdx < 0 || nextIdx >= len(options) {
 		return
 	}
@@ -163,21 +175,24 @@ func (m *ModelPicker) handleRoleKey(k term.KeyEvent) bool {
 	case term.KeyEnter:
 		m.startAssignRole()
 		return true
+	case term.KeyDelete:
+		m.resetFocusedRole()
+		return true
 	case term.KeyRune:
-		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
+		if k.Mod.Has(term.ModCtrl) {
+			switch k.Rune {
+			case 's', 'S':
+				m.toggleRoleStrict()
+			case 'x', 'X', 'r', 'R':
+				m.resetFocusedRole()
+			}
 			return true
 		}
-		if len(m.query) == 0 {
-			switch k.Rune {
-			case 's':
-				m.toggleRoleStrict()
-				return true
-			case 'x':
-				m.resetFocusedRole()
-				return true
-			}
+		if k.Mod.Has(term.ModAlt) {
+			return true
 		}
 		m.query = append(m.query, k.Rune)
+		m.scrollTop = 0
 		m.rebuildRoleRows()
 		return true
 	}
@@ -187,6 +202,9 @@ func (m *ModelPicker) handleRoleKey(k term.KeyEvent) bool {
 func (m *ModelPicker) renderRolesBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
 	if len(m.roleRows) == 0 {
 		return []string{"  " + th.Fg(th.Muted, "No roles match the filter")}, nil
+	}
+	if maxScroll := max(0, len(m.roleRows)-listLimit); m.scrollTop > maxScroll {
+		m.scrollTop = maxScroll
 	}
 	if m.selected < m.scrollTop {
 		m.scrollTop = m.selected

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
@@ -119,14 +120,6 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 		return err
 	}
 	defer func() { runErr = errors.Join(runErr, store.Close()) }()
-	provider, modelID, err := llm.ResolveProviderModel(ctx)
-	if err != nil {
-		return err
-	}
-	if opts.Model != "" {
-		modelID = opts.Model
-	}
-
 	warnUntrustedWorkspace(cwd)
 	workerSettings, err := setting.LoadForCwd(cwd)
 	if err != nil {
@@ -147,7 +140,42 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
 	}
+	provider, modelID, resolveErr := llm.ResolveProviderModel(ctx)
+	if resolveErr != nil && llmStore != nil {
+		if r, ok := llm.ResolveProvider(ctx, llmStore); ok {
+			provider = r.Provider
+		}
+	}
 	router := llm.NewRouter(llmStore, func() *setting.Data { return workerSettings })
+	explicitModel := strings.TrimSpace(opts.Model)
+	reqModel := ""
+	if explicitModel != "" {
+		resolved, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotSubagent,
+			Override: setting.ModelConfig{Model: explicitModel, Strict: true},
+			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+		})
+		if rerr != nil {
+			return rerr
+		}
+		provider, modelID = resolved.Provider, resolved.ModelID
+		reqModel = llm.FormatModelRef(resolved.ProviderID, resolved.AuthMethod, resolved.ModelID)
+		resolveErr = nil
+	} else if provider == nil || modelID == "" {
+		if resolved, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotSubagent,
+			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+		}); rerr == nil && resolved.Provider != nil && resolved.ModelID != "" {
+			provider, modelID = resolved.Provider, resolved.ModelID
+			resolveErr = nil
+		}
+	}
+	if provider == nil || modelID == "" {
+		if resolveErr != nil {
+			return resolveErr
+		}
+		return fmt.Errorf("no LLM provider or model configured")
+	}
 
 	// Run through the full subagent pipeline so headless invocations get the
 	// same permission gate (deny_tools / confirmation floor / allow_tools / mode)
@@ -169,7 +197,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	req := tool.AgentExecRequest{
 		Agent:    opts.Name,
 		Prompt:   opts.Prompt,
-		Model:    opts.Model,
+		Model:    reqModel,
 		MaxSteps: opts.MaxSteps,
 		OnActivity: func(msg string) {
 			fmt.Fprintln(os.Stderr, "·", msg)

@@ -38,11 +38,6 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	}()
 	ctx := context.Background()
 
-	llmProvider, modelID, err := llm.ResolveProviderModel(ctx)
-	if err != nil {
-		return err
-	}
-
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -55,6 +50,12 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	llmStore, _ := llm.NewStoreForCwd(cwd)
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
+	}
+	llmProvider, modelID, resolveErr := llm.ResolveProviderModel(ctx)
+	if resolveErr != nil && llmStore != nil {
+		if r, ok := llm.ResolveProvider(ctx, llmStore); ok {
+			llmProvider = r.Provider
+		}
 	}
 	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
@@ -73,6 +74,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 				params.ThinkingEffort = resolvedMain.ThinkingEffort
 			}
 			fallback = resolvedMain
+			resolveErr = nil
 		}
 	} else if !settings.Models[setting.SlotMain].IsZero() {
 		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
@@ -88,8 +90,16 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 				params.ThinkingEffort = resolvedMain.ThinkingEffort
 			}
 			fallback = resolvedMain
+			resolveErr = nil
 		}
-	} else if opts.Persona != "" && params.ModelID != "" {
+	}
+	if llmProvider == nil || modelID == "" {
+		if resolveErr != nil {
+			return resolveErr
+		}
+		return fmt.Errorf("no LLM provider or model configured")
+	}
+	if strings.TrimSpace(opts.Model) == "" && settings.Models[setting.SlotMain].IsZero() && opts.Persona != "" && params.ModelID != "" {
 		if strings.Contains(params.ModelID, "/") {
 			if resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 				Override: setting.ModelConfig{Model: params.ModelID},

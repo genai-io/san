@@ -170,7 +170,7 @@ func (m *ModelPicker) rebuildModelRows() {
 			filtered = append(filtered, c)
 			continue
 		}
-		hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.Description)
+		hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.AuthMethod + " " + c.ProviderID + ":" + c.AuthMethod + " " + c.Description)
 		if strings.Contains(hay, q) {
 			filtered = append(filtered, c)
 		}
@@ -207,16 +207,21 @@ func (m *ModelPicker) rebuildModelRows() {
 	if m.assigningRole != nil && (q == "" || strings.Contains("inherit default session", q)) {
 		m.modelRows = append(m.modelRows, modelListRow{isHeader: true, header: "Inheritance"})
 		firstSel = len(m.modelRows)
-		desc := "Inherit the active session model (or parent category)."
-		if m.assigningRole.HasParent {
-			desc = "Reset this slot to inherit the active session model."
+		label := "Inherit (default)"
+		desc := "Inherit the active session model."
+		if m.assigningRole.HasParent && m.assigningRole.ParentConfigured {
+			label = "Inherit session model"
+			desc = "Override parent category and inherit the active session model."
+		} else if m.assigningRole.HasParent {
+			desc = "Inherit from parent category or the active session model."
 		}
 		m.modelRows = append(m.modelRows, modelListRow{choice: ModelChoice{
 			ModelID:     "__inherit__",
-			Display:     "Inherit (default)",
+			Display:     label,
 			Description: desc,
 		}})
 	}
+	assignMatchIdx := -1
 	for _, gk := range order {
 		items := groups[gk]
 		hdr := items[0].ProviderName
@@ -232,16 +237,27 @@ func (m *ModelPicker) rebuildModelRows() {
 			if c.Current && curIdx < 0 {
 				curIdx = idx
 			}
+			if m.assigningRole != nil && assignMatchIdx < 0 && m.assigningRole.Config.Model != "" {
+				ref := llm.FormatModelRef(llm.ProviderID(c.ProviderID), llm.AuthMethod(c.AuthMethod), c.ModelID)
+				if ref == m.assigningRole.Config.Model || c.ModelID == m.assigningRole.Config.Model {
+					assignMatchIdx = idx
+				}
+			}
 			m.modelRows = append(m.modelRows, modelListRow{choice: c})
 		}
 	}
 
 	if m.activeTab == 0 {
-		if curIdx >= 0 {
-			m.selected = curIdx
-		} else if firstSel >= 0 {
+		switch {
+		case m.assigningRole != nil && assignMatchIdx >= 0:
+			m.selected = assignMatchIdx
+		case m.assigningRole != nil && firstSel >= 0:
 			m.selected = firstSel
-		} else {
+		case curIdx >= 0:
+			m.selected = curIdx
+		case firstSel >= 0:
+			m.selected = firstSel
+		default:
 			m.selected = 0
 		}
 		m.scrollTop = 0
@@ -296,6 +312,7 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 }
 
 func (m *ModelPicker) onQueryChanged() {
+	m.scrollTop = 0
 	switch m.activeTab {
 	case 0:
 		m.rebuildModelRows()
@@ -314,8 +331,10 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEscape:
 		if m.assigningRole != nil {
+			slot := m.assigningRole.Slot
 			m.assigningRole = nil
 			m.setActiveTab(2)
+			m.selectRoleSlot(slot)
 			return true
 		}
 		if m.callbacks.OnCancel != nil {
@@ -685,7 +704,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true}
 	}
-	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active {
+	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active && m.assigningRole == nil {
 		if e.Y == m.tabRowY {
 			for i, sp := range m.tabSpans {
 				if e.X >= sp.StartX && e.X < sp.EndX {
@@ -739,7 +758,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			if len(m.query) > 0 {
 				cnt := 0
 				for _, r := range m.modelRows {
-					if !r.isHeader {
+					if !r.isHeader && r.choice.ModelID != "__inherit__" {
 						cnt++
 					}
 				}
@@ -764,7 +783,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		case m.activeTab == 0:
 			hints = "↑/↓ navigate · ←/→ effort · Tab switch tab · Enter select · Esc close"
 		case m.activeTab == 2:
-			hints = "↑/↓ navigate · Enter pick model · ←/→ effort · s strict · x reset · Tab switch tab · Esc close"
+			hints = "↑/↓ navigate · Enter pick model · ←/→ effort · Ctrl+S strict · Ctrl+X/Del reset · Tab switch · Esc close"
 		default:
 			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab switch tab · Esc close"
 		}
@@ -792,7 +811,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
-	if len(m.choices) == 0 {
+	if len(m.choices) == 0 && m.assigningRole == nil {
 		return []string{
 			"  " + th.Style().Fg(th.Warning).Bold().Render("⚠  No Models Available"),
 			"",
@@ -860,7 +879,9 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 		}
 		winStr := formatWindowColumn(c.ContextWindow)
 		winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
-		if c.ContextWindow == 0 {
+		if c.ModelID == "__inherit__" {
+			winCell = th.Fg(th.Dim, "     ")
+		} else if c.ContextWindow == 0 {
 			winCell = th.Fg(th.Warning, "    ⚠")
 		}
 

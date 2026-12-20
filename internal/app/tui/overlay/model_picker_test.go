@@ -80,9 +80,14 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 func TestModelPickerMultiAuthGroupsAndRolesTab(t *testing.T) {
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
 
+	roles := []RoleAssignment{
+		{Slot: setting.SlotMain, Label: "Main", Description: "Primary model", Effective: "session (gpt-5)", Inherited: true, Efforts: []string{"low", "high"}},
+		{Slot: setting.SlotSubagent, Label: "Subagent", Description: "Worker model", Effective: "session (gpt-5)", Inherited: true, Efforts: []string{"low", "high"}},
+	}
 	var savedSlot setting.ModelSlot
 	var savedCfg setting.ModelConfig
-	p := NewModelPicker(
+	var p *ModelPicker
+	p = NewModelPicker(
 		[]ModelChoice{
 			{ProviderID: "openai", AuthMethod: "api_key", ProviderName: "OpenAI · API Key", ModelID: "gpt-5-mini", Display: "GPT-5 Mini", ContextWindow: 128000},
 			{ProviderID: "openai", AuthMethod: "subscription", ProviderName: "OpenAI · Subscription", ModelID: "gpt-5", Display: "GPT-5", ContextWindow: 200000, Current: true},
@@ -92,12 +97,20 @@ func TestModelPickerMultiAuthGroupsAndRolesTab(t *testing.T) {
 			OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
 				savedSlot = slot
 				savedCfg = cfg
+				for i := range roles {
+					if roles[i].Slot == slot {
+						roles[i].Config = cfg
+						roles[i].Inherited = cfg.Model == ""
+						if cfg.Model != "" {
+							roles[i].Effective = cfg.Model
+						}
+					}
+				}
+				p.SetRoles(roles)
 			},
 		},
 	)
-	p.SetRoles([]RoleAssignment{
-		{Slot: setting.SlotSubagent, Label: "Subagent", Description: "Worker model", Effective: "session model", Inherited: true, Efforts: []string{"low", "high"}},
-	})
+	p.SetRoles(roles)
 	p.SetFocused(true)
 
 	// Multi-auth models render under distinct group headers.
@@ -109,29 +122,39 @@ func TestModelPickerMultiAuthGroupsAndRolesTab(t *testing.T) {
 		t.Fatalf("expected ROLES tab:\n%s", plain)
 	}
 
-	// Tab twice -> Providers -> Roles.
+	// Tab twice -> Providers -> Roles; typing "sub" filters cleanly without triggering strict!
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for _, r := range "sub" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
 	rolesPlain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(rolesPlain, "subagent") {
-		t.Fatalf("expected subagent row on Roles tab:\n%s", rolesPlain)
+		t.Fatalf("expected filtered subagent row on Roles tab:\n%s", rolesPlain)
 	}
 
-	// Step effort -> "low", toggle strict -> true.
+	// Step effort -> "low", toggle strict with Ctrl+S -> true (preserves effort!).
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
 	if savedSlot != setting.SlotSubagent || savedCfg.Effort != "low" {
 		t.Fatalf("step role effort = (%q, %+v)", savedSlot, savedCfg)
 	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
-	if savedSlot != setting.SlotSubagent || !savedCfg.Strict {
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if savedSlot != setting.SlotSubagent || !savedCfg.Strict || savedCfg.Effort != "low" {
 		t.Fatalf("toggle role strict = (%q, %+v)", savedSlot, savedCfg)
 	}
 
-	// Enter -> assign model -> KeyDown from current (gpt-5) to gpt-5-mini -> Enter.
+	// Enter -> Esc preserves selection on subagent.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if p.activeTab != 2 || p.roleRows[p.selected].Slot != setting.SlotSubagent {
+		t.Fatalf("Esc did not restore subagent selection: tab=%d sel=%d", p.activeTab, p.selected)
+	}
+
+	// Enter -> assign model -> KeyDown from __inherit__ to gpt-5 -> Enter.
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	if savedSlot != setting.SlotSubagent || savedCfg.Model != "openai:api_key/gpt-5-mini" {
+	if savedSlot != setting.SlotSubagent || savedCfg.Model != "openai:subscription/gpt-5" {
 		t.Fatalf("assigned role model = (%q, %+v)", savedSlot, savedCfg)
 	}
 }
