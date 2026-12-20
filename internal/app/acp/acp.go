@@ -39,15 +39,33 @@ import (
 // sacrifices the connection (all sessions), rather than claiming delivery.
 const acpWriteTimeout = 30 * time.Second
 
-// Run serves the native agent over ACP. The SDK owns framing, request
-// admission and cancellation; this host owns native session resources.
+// Run serves the native agent over ACP with an optional --model override
+// (bare model ID, provider/model, or provider:auth/model).
 // Closing input/output must interrupt active I/O; raw blocking standard file
 // descriptors do not satisfy this contract. The CLI supplies pollable streams.
-func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, version string) error {
+func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, version, modelRef string) error {
 	llm.Initialize()
 	provider, model, err := llm.ResolveProviderModel(ctx)
 	if err != nil {
 		return err
+	}
+	if modelRef != "" {
+		cwd, _ := os.Getwd()
+		llmStore, _ := llm.NewStoreForCwd(cwd)
+		if llmStore == nil {
+			llmStore = llm.Default().Store()
+		}
+		resolver := llm.NewResolver(llmStore, nil)
+		resolved, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+			Override: setting.ModelConfig{Model: modelRef, Strict: true},
+			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolved.Provider != nil && resolved.ModelID != "" {
+			provider, model = resolved.Provider, resolved.ModelID
+		}
 	}
 	host := &acpHost{provider: provider, model: model, sessions: make(map[protocol.SessionID]*acpSession)}
 	endpoint, err := host.start(ctx, input, output, version, acpWriteTimeout)

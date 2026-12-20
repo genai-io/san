@@ -19,6 +19,7 @@ import (
 
 // PrintOptions configures non-interactive --print execution.
 type PrintOptions struct {
+	Model     string
 	Persona   string
 	Format    PrintFormat
 	NoSession bool
@@ -57,7 +58,23 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	}
 	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
-	if !settings.Models[setting.SlotMain].IsZero() {
+	if modelFlag := strings.TrimSpace(opts.Model); modelFlag != "" {
+		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotMain,
+			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
+			Fallback: fallback,
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+			llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+			if resolvedMain.ThinkingEffort != "" {
+				params.ThinkingEffort = resolvedMain.ThinkingEffort
+			}
+			fallback = resolvedMain
+		}
+	} else if !settings.Models[setting.SlotMain].IsZero() {
 		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: fallback,

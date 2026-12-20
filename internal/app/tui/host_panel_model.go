@@ -88,7 +88,17 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			ModelID:    modelID,
 		}
 	}
-	if h.settings != nil {
+	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
+		if mainResolved, rerr := h.resolveSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
+			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
+		} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
+			h.provider = mainResolved.Provider
+			h.currentModel = mainResolved.CurrentModelInfo()
+			if mainResolved.ThinkingEffort != "" {
+				h.thinkingEffort = mainResolved.ThinkingEffort
+			}
+		}
+	} else if h.settings != nil {
 		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
 			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
 				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
@@ -331,6 +341,37 @@ func (h *Host) openModelPicker() {
 				h.applyThinkingEffort(effort, true)
 			}
 		},
+		OnChangeChoiceEffort: func(choice overlay.ModelChoice, effort string) {
+			pid := llm.ProviderID(choice.ProviderID)
+			auth := llm.AuthMethod(choice.AuthMethod)
+			if pid != "" && auth != "" {
+				_ = h.store.SetThinkingEffortFor(pid, auth, choice.ModelID, effort)
+			} else {
+				_ = h.store.SetThinkingEffort(choice.ModelID, effort)
+			}
+			if h.currentModel != nil && h.currentModel.ModelID == choice.ModelID &&
+				(pid == "" || h.currentModel.Provider == pid) &&
+				(auth == "" || h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
+				h.applyThinkingEffort(effort, true)
+			}
+		},
+		OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
+			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
+				picker.SetStatus(fmt.Sprintf("Save %s failed: %v", slot, err), true)
+				return
+			}
+			if h.settings != nil {
+				_ = h.settings.Reload(h.cwd)
+			}
+			h.reconfigureAgentTool()
+			h.rebuildAutopilotJudge()
+			picker.SetRoles(h.buildModelRoleAssignments())
+			if cfg.IsZero() {
+				picker.SetStatus(fmt.Sprintf("Reset %s to default", slot), false)
+			} else {
+				picker.SetStatus(fmt.Sprintf("Saved %s", slot), false)
+			}
+		},
 		OnConnect: connectAndFetch,
 		OnRefresh: func(providerID string, auth llm.AuthMethod) {
 			connectAndFetch(providerID, auth, nil)
@@ -387,8 +428,78 @@ func (h *Host) openModelPicker() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
+	picker.SetRoles(h.buildModelRoleAssignments())
 
 	h.showWideCard(picker)
+}
+
+func (h *Host) buildModelRoleAssignments() []overlay.RoleAssignment {
+	specs := []struct {
+		slot  setting.ModelSlot
+		label string
+		desc  string
+	}{
+		{setting.SlotMain, "Main", "Primary conversation model"},
+		{setting.SlotSubagent, "Subagent", "Default model for spawned subagent workers"},
+		{setting.SlotAutopilot, "Autopilot", "Default model for autopilot judge and steering"},
+		{setting.SlotAutopilotJudge, "Autopilot judge", "Permission/approval judge in Autopilot mode"},
+		{setting.SlotAutopilotSteer, "Autopilot steer", "Mission continuation and prompt refinement"},
+		{setting.SlotCompaction, "Compaction", "Context compaction summarizer"},
+		{setting.SlotReflect, "Reflect", "Default model for background reflection"},
+		{setting.SlotReflectRecall, "Memory recall", "Auto Memory recall lookup"},
+		{setting.SlotReflectMemory, "Memory update", "Auto Memory turn-end update"},
+		{setting.SlotReflectSkill, "Auto skill", "Auto Skill extraction and review"},
+		{setting.SlotReflectRecap, "Recap", "Away-time return recap summary"},
+		{setting.SlotUtility, "Utility", "Default model for lightweight utility calls"},
+		{setting.SlotUtilitySummary, "Branch summary", "Branch switch summary"},
+		{setting.SlotUtilityBtw, "Side question (/btw)", "Quick side question outside main turn"},
+		{setting.SlotUtilitySuggest, "Prompt suggest", "Ghost-text next-prompt suggestion"},
+		{setting.SlotUtilityHook, "Prompt hooks", "LLM-backed hook evaluations"},
+		{setting.SlotUtilityGroup, "Group control", "Natural-language /group command interpreter"},
+	}
+
+	var snap *setting.Data
+	if h.settings != nil {
+		snap = h.settings.Snapshot()
+	}
+	roles := make([]overlay.RoleAssignment, 0, len(specs))
+	for _, sp := range specs {
+		var direct, effectiveCfg setting.ModelConfig
+		if snap != nil {
+			direct = snap.Models[sp.slot]
+			effectiveCfg = snap.ResolveModelConfig(sp.slot)
+		}
+		parent := setting.ParentModelSlot(sp.slot)
+		inherited := direct.IsZero()
+		effective := ""
+		switch {
+		case effectiveCfg.IsZero() || effectiveCfg.IsInherit():
+			if h.currentModel != nil && h.currentModel.ModelID != "" {
+				effective = "session (" + h.currentModel.ModelID + ")"
+			} else {
+				effective = "session model"
+			}
+		case inherited && parent != "":
+			effective = effectiveCfg.Model + " (via " + string(parent) + ")"
+		default:
+			effective = effectiveCfg.Model
+		}
+		var efforts []string
+		if resolved, err := h.resolveSlot(sp.slot); err == nil && resolved.Provider != nil && resolved.ModelID != "" {
+			efforts = llm.ThinkingEffortsForModel(resolved.Provider, h.store, resolved.CurrentModelInfo())
+		}
+		roles = append(roles, overlay.RoleAssignment{
+			Slot:        sp.slot,
+			Label:       sp.label,
+			Description: sp.desc,
+			Config:      direct,
+			Effective:   effective,
+			Inherited:   inherited,
+			HasParent:   parent != "",
+			Efforts:     efforts,
+		})
+	}
+	return roles
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {

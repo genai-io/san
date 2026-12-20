@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -73,5 +74,64 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if connectedSecrets["GOOGLE_CLOUD_PROJECT"] != "my-gcp-project2" {
 		t.Fatalf("edited secrets = %+v, want GOOGLE_CLOUD_PROJECT=my-gcp-project2", connectedSecrets)
+	}
+}
+
+func TestModelPickerMultiAuthGroupsAndRolesTab(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
+
+	var savedSlot setting.ModelSlot
+	var savedCfg setting.ModelConfig
+	p := NewModelPicker(
+		[]ModelChoice{
+			{ProviderID: "openai", AuthMethod: "api_key", ProviderName: "OpenAI · API Key", ModelID: "gpt-5-mini", Display: "GPT-5 Mini", ContextWindow: 128000},
+			{ProviderID: "openai", AuthMethod: "subscription", ProviderName: "OpenAI · Subscription", ModelID: "gpt-5", Display: "GPT-5", ContextWindow: 200000, Current: true},
+		},
+		nil,
+		ModelPickerCallbacks{
+			OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
+				savedSlot = slot
+				savedCfg = cfg
+			},
+		},
+	)
+	p.SetRoles([]RoleAssignment{
+		{Slot: setting.SlotSubagent, Label: "Subagent", Description: "Worker model", Effective: "session model", Inherited: true, Efforts: []string{"low", "high"}},
+	})
+	p.SetFocused(true)
+
+	// Multi-auth models render under distinct group headers.
+	plain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(plain, "OpenAI · API Key") || !strings.Contains(plain, "OpenAI · Subscription") {
+		t.Fatalf("expected separate multi-auth headers:\n%s", plain)
+	}
+	if !strings.Contains(plain, "ROLES") {
+		t.Fatalf("expected ROLES tab:\n%s", plain)
+	}
+
+	// Tab twice -> Providers -> Roles.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	rolesPlain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(rolesPlain, "subagent") {
+		t.Fatalf("expected subagent row on Roles tab:\n%s", rolesPlain)
+	}
+
+	// Step effort -> "low", toggle strict -> true.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if savedSlot != setting.SlotSubagent || savedCfg.Effort != "low" {
+		t.Fatalf("step role effort = (%q, %+v)", savedSlot, savedCfg)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
+	if savedSlot != setting.SlotSubagent || !savedCfg.Strict {
+		t.Fatalf("toggle role strict = (%q, %+v)", savedSlot, savedCfg)
+	}
+
+	// Enter -> assign model -> KeyDown from current (gpt-5) to gpt-5-mini -> Enter.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if savedSlot != setting.SlotSubagent || savedCfg.Model != "openai:api_key/gpt-5-mini" {
+		t.Fatalf("assigned role model = (%q, %+v)", savedSlot, savedCfg)
 	}
 }

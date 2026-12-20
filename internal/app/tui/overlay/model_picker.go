@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -54,13 +55,15 @@ type ProviderEntry struct {
 // ModelPickerCallbacks wires real provider & model actions from Host into the
 // overlay without coupling overlay to Host internals.
 type ModelPickerCallbacks struct {
-	OnPickModel    func(ModelChoice)
-	OnChangeEffort func(modelID, effort string)
-	OnConnect      func(providerID string, auth llm.AuthMethod, secrets map[string]string)
-	OnLogin        func(providerID string, auth llm.AuthMethod)
-	OnDisconnect   func(providerID string, auth llm.AuthMethod)
-	OnRefresh      func(providerID string, auth llm.AuthMethod)
-	OnCancel       func()
+	OnPickModel          func(ModelChoice)
+	OnChangeEffort       func(modelID, effort string)
+	OnChangeChoiceEffort func(choice ModelChoice, effort string)
+	OnSaveRole           func(slot setting.ModelSlot, cfg setting.ModelConfig)
+	OnConnect            func(providerID string, auth llm.AuthMethod, secrets map[string]string)
+	OnLogin              func(providerID string, auth llm.AuthMethod)
+	OnDisconnect         func(providerID string, auth llm.AuthMethod)
+	OnRefresh            func(providerID string, auth llm.AuthMethod)
+	OnCancel             func()
 }
 
 type modelListRow struct {
@@ -100,16 +103,19 @@ type ModelPicker struct {
 	tui.Node
 	choices   []ModelChoice
 	providers []ProviderEntry
+	roles     []RoleAssignment
 	callbacks ModelPickerCallbacks
 
-	activeTab    int // 0 = Models, 1 = Providers
-	query        []rune
-	modelRows    []modelListRow
-	providerRows []providerListRow
-	expandedProv map[string]bool
-	selected     int
-	scrollTop    int
-	focused      bool
+	activeTab     int // 0 = Models, 1 = Providers, 2 = Roles
+	query         []rune
+	modelRows     []modelListRow
+	providerRows  []providerListRow
+	roleRows      []RoleAssignment
+	assigningRole *RoleAssignment
+	expandedProv  map[string]bool
+	selected      int
+	scrollTop     int
+	focused       bool
 
 	credForm   credFormState
 	statusText string
@@ -172,21 +178,25 @@ func (m *ModelPicker) rebuildModelRows() {
 
 	groups := make(map[string][]ModelChoice)
 	var order []string
-	activeProv := ""
+	activeGroup := ""
 	for _, c := range filtered {
+		gk := c.ProviderID
+		if c.AuthMethod != "" {
+			gk += ":" + c.AuthMethod
+		}
 		if c.Current {
-			activeProv = c.ProviderID
+			activeGroup = gk
 		}
-		if _, ok := groups[c.ProviderID]; !ok {
-			order = append(order, c.ProviderID)
+		if _, ok := groups[gk]; !ok {
+			order = append(order, gk)
 		}
-		groups[c.ProviderID] = append(groups[c.ProviderID], c)
+		groups[gk] = append(groups[gk], c)
 	}
 	sort.SliceStable(order, func(i, j int) bool {
-		if order[i] == activeProv {
+		if order[i] == activeGroup {
 			return true
 		}
-		if order[j] == activeProv {
+		if order[j] == activeGroup {
 			return false
 		}
 		return order[i] < order[j]
@@ -194,11 +204,24 @@ func (m *ModelPicker) rebuildModelRows() {
 
 	m.modelRows = m.modelRows[:0]
 	curIdx, firstSel := -1, -1
-	for _, pid := range order {
-		items := groups[pid]
+	if m.assigningRole != nil && (q == "" || strings.Contains("inherit default session", q)) {
+		m.modelRows = append(m.modelRows, modelListRow{isHeader: true, header: "Inheritance"})
+		firstSel = len(m.modelRows)
+		desc := "Inherit the active session model (or parent category)."
+		if m.assigningRole.HasParent {
+			desc = "Reset this slot to inherit the active session model."
+		}
+		m.modelRows = append(m.modelRows, modelListRow{choice: ModelChoice{
+			ModelID:     "__inherit__",
+			Display:     "Inherit (default)",
+			Description: desc,
+		}})
+	}
+	for _, gk := range order {
+		items := groups[gk]
 		hdr := items[0].ProviderName
 		if hdr == "" {
-			hdr = llm.ProviderDisplayName(llm.ProviderID(pid))
+			hdr = llm.ProviderDisplayName(llm.ProviderID(items[0].ProviderID))
 		}
 		m.modelRows = append(m.modelRows, modelListRow{isHeader: true, header: hdr})
 		for _, c := range items {
@@ -273,10 +296,13 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 }
 
 func (m *ModelPicker) onQueryChanged() {
-	if m.activeTab == 0 {
+	switch m.activeTab {
+	case 0:
 		m.rebuildModelRows()
-	} else {
+	case 1:
 		m.rebuildProviderRows()
+	case 2:
+		m.rebuildRoleRows()
 	}
 }
 
@@ -287,13 +313,21 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	switch k.Code {
 	case term.KeyEscape:
+		if m.assigningRole != nil {
+			m.assigningRole = nil
+			m.setActiveTab(2)
+			return true
+		}
 		if m.callbacks.OnCancel != nil {
 			m.callbacks.OnCancel()
 		}
 		return true
 
 	case term.KeyTab:
-		m.setActiveTab((m.activeTab + 1) % 2)
+		if m.assigningRole != nil {
+			return true
+		}
+		m.setActiveTab((m.activeTab + 1) % len(m.tabs()))
 		return true
 
 	case term.KeyUp:
@@ -304,14 +338,29 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		m.moveSelection(1)
 		return true
 
+	case term.KeyBackspace:
+		if len(m.query) > 0 {
+			m.query = m.query[:len(m.query)-1]
+			m.onQueryChanged()
+		}
+		return true
+	}
+
+	if m.activeTab == 2 {
+		if m.handleRoleKey(k) {
+			return true
+		}
+	}
+
+	switch k.Code {
 	case term.KeyLeft:
-		if m.activeTab == 0 {
+		if m.activeTab == 0 && m.assigningRole == nil {
 			m.stepEffort(-1)
 		}
 		return true
 
 	case term.KeyRight:
-		if m.activeTab == 0 {
+		if m.activeTab == 0 && m.assigningRole == nil {
 			m.stepEffort(1)
 		}
 		return true
@@ -319,6 +368,10 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	case term.KeyEnter:
 		if m.activeTab == 0 {
 			if m.selected >= 0 && m.selected < len(m.modelRows) && !m.modelRows[m.selected].isHeader {
+				if m.assigningRole != nil {
+					m.finishAssignRole(m.modelRows[m.selected].choice)
+					return true
+				}
 				if m.callbacks.OnPickModel != nil {
 					m.callbacks.OnPickModel(m.modelRows[m.selected].choice)
 				}
@@ -326,13 +379,6 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 			return true
 		}
 		m.activateProviderRow()
-		return true
-
-	case term.KeyBackspace:
-		if len(m.query) > 0 {
-			m.query = m.query[:len(m.query)-1]
-			m.onQueryChanged()
-		}
 		return true
 
 	case term.KeyRune:
@@ -427,6 +473,14 @@ func (m *ModelPicker) moveSelection(step int) {
 		m.Changed()
 		return
 	}
+	if m.activeTab == 2 {
+		if len(m.roleRows) == 0 {
+			return
+		}
+		m.selected = (m.selected + step + len(m.roleRows)) % len(m.roleRows)
+		m.Changed()
+		return
+	}
 	if len(m.modelRows) == 0 {
 		return
 	}
@@ -458,11 +512,13 @@ func (m *ModelPicker) stepEffort(dir int) {
 	}
 	c.Effort = c.Efforts[next]
 	for i := range m.choices {
-		if m.choices[i].ProviderID == c.ProviderID && m.choices[i].ModelID == c.ModelID {
+		if m.choices[i].ProviderID == c.ProviderID && m.choices[i].AuthMethod == c.AuthMethod && m.choices[i].ModelID == c.ModelID {
 			m.choices[i].Effort = c.Effort
 		}
 	}
-	if m.callbacks.OnChangeEffort != nil {
+	if m.callbacks.OnChangeChoiceEffort != nil {
+		m.callbacks.OnChangeChoiceEffort(*c, c.Effort)
+	} else if m.callbacks.OnChangeEffort != nil {
 		m.callbacks.OnChangeEffort(c.ModelID, c.Effort)
 	}
 	m.Changed()
@@ -599,18 +655,24 @@ func (m *ModelPicker) refreshFocusedProvider() {
 }
 
 func (m *ModelPicker) setActiveTab(tab int) {
-	if tab < 0 || tab > 1 {
+	tabs := m.tabs()
+	if tab < 0 || tab >= len(tabs) {
 		return
 	}
 	m.activeTab = tab
+	m.assigningRole = nil
 	m.query = m.query[:0]
 	m.scrollTop = 0
 	m.statusText = ""
-	if m.activeTab == 0 {
+	switch m.activeTab {
+	case 0:
 		m.rebuildModelRows()
-	} else {
+	case 1:
 		m.selected = 0
 		m.rebuildProviderRows()
+	case 2:
+		m.selected = 0
+		m.rebuildRoleRows()
 	}
 }
 
@@ -645,7 +707,8 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
-		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
+		tabs := m.tabs()
+		_, m.tabSpans = layoutTabStrip(th, tabs, m.activeTab, innerW)
 		m.tabRowY = cardTabRowY
 
 		budget := CardBodyHeight(ctx.Viewport.Height, true, true)
@@ -653,24 +716,35 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 
 		var body []string
 		var footer []string
-		if m.activeTab == 0 {
+		switch m.activeTab {
+		case 0:
 			body, footer = m.renderModelsBody(th, innerW, listLimit)
-		} else {
+		case 1:
 			body = m.renderProvidersBody(th, innerW, listLimit)
+		case 2:
+			body, footer = m.renderRolesBody(th, innerW, listLimit)
 		}
 
 		searchHint := "Type to filter models..."
 		searchCount := ""
-		if m.activeTab == 1 {
+		switch m.activeTab {
+		case 1:
 			searchHint = "Type to filter providers..."
-		} else if len(m.query) > 0 {
-			cnt := 0
-			for _, r := range m.modelRows {
-				if !r.isHeader {
-					cnt++
-				}
+		case 2:
+			searchHint = "Type to filter roles..."
+			if len(m.query) > 0 {
+				searchCount = formatFilterCount(len(m.roleRows), len(m.roles))
 			}
-			searchCount = formatFilterCount(cnt, len(m.choices))
+		default:
+			if len(m.query) > 0 {
+				cnt := 0
+				for _, r := range m.modelRows {
+					if !r.isHeader {
+						cnt++
+					}
+				}
+				searchCount = formatFilterCount(cnt, len(m.choices))
+			}
 		}
 
 		var hints string
@@ -685,17 +759,21 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			} else {
 				hints = "Type or paste " + noun + " · Enter save & connect · Esc cancel"
 			}
+		case m.assigningRole != nil:
+			hints = "↑/↓ navigate · Enter assign to " + string(m.assigningRole.Slot) + " · Esc cancel"
 		case m.activeTab == 0:
-			hints = "↑/↓ navigate · ←/→ effort · Tab providers · Enter select · Esc close"
+			hints = "↑/↓ navigate · ←/→ effort · Tab switch tab · Enter select · Esc close"
+		case m.activeTab == 2:
+			hints = "↑/↓ navigate · Enter pick model · ←/→ effort · s strict · x reset · Tab switch tab · Esc close"
 		default:
-			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab models · Esc close"
+			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab switch tab · Esc close"
 		}
 
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "switch model or configure providers",
-			Tabs:          modelPickerTabs,
+			Tagline:       "switch model, roles, or configure providers",
+			Tabs:          tabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    true,
 			SearchQuery:   string(m.query),
