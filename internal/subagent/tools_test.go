@@ -149,18 +149,13 @@ func TestPinnedWorkerDefinitionAndLiveCeiling(t *testing.T) {
 	}
 }
 
-func TestFlowFingerprintIncludesArgumentRulesAndMode(t *testing.T) {
+func TestApprovalInvalidatedByInheritedPermissionModeChange(t *testing.T) {
 	a := NewExecutorAdapter(&Executor{})
 	def := &AgentConfig{AllowTools: ToolList{{Name: "Bash", Pattern: "git diff*"}}}
 	req := tool.AgentExecRequest{ResolvedAgentConfig: def, AllowTools: []string{"Bash"}}
-	resolved, first, err := a.PrepareFlowWorker(req)
+	_, resolved, err := a.PrepareAgentTools(req)
 	if err != nil {
 		t.Fatal(err)
-	}
-	def.AllowTools[0].Pattern = "git *"
-	_, second, err := a.PrepareFlowWorker(req)
-	if err != nil || first == second {
-		t.Fatalf("changed Bash rule: %q, %q, %v", first, second, err)
 	}
 	a.SetParentPermissionMode(func() PermissionMode { return PermissionBypass })
 	req.ResolvedAgentConfig = resolved

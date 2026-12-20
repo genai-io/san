@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/genai-io/san/internal/tool"
 )
 
 func TestInteractionUsesFullConfiguredNameWithoutChangingRuntime(t *testing.T) {
@@ -21,10 +19,6 @@ func TestInteractionUsesFullConfiguredNameWithoutChangingRuntime(t *testing.T) {
 		}
 		if run.cfg.displayName != "Agent" {
 			t.Fatal("runtime name changed")
-		}
-		run.req.Flow = &tool.FlowOrigin{Name: "flow", NodeID: "node", TaskID: "run"}
-		if got := run.interactionSource(context.Background()).Label(); got != "flow flow / node node (run)" {
-			t.Fatalf("flow identity changed: %q", got)
 		}
 	}
 }

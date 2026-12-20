@@ -41,14 +41,6 @@
 
   `[发送会话] --> [磁盘上的成员收件箱] --> [接收会话]`
 
-- [Flow：协作蓝图](blogs/flow.zh.md) —— 用蓝图明确步骤依赖，不靠单个代理记住执行顺序。调度器可通过 San 的原生任务系统并行启动互不依赖的就绪步骤。按步骤保存的检查点让重试或恢复复用重跑范围外的已完成工作。
-
-  ```text
-  [蓝图] --> [调度器]
-                +--> [就绪步骤 A] --> 检查点 A
-                +--> [就绪步骤 B] --> 检查点 B
-  ```
-
 ## 会话、任务与自动化
 
 - [会话](blogs/session-management.zh.md) —— 关掉 San 后可以接着聊，也可以从当前会话另开分支，试另一种做法而不改动原对话。压缩只缩短模型下一轮看到的上下文，不会抹去之前的聊天记录。
@@ -122,7 +114,7 @@
 
 ## 交互与检查
 
-- [Aside](concepts/aside.md) —— 在主对话之外执行专门任务的模型调用。查看 Auto Memory、Auto Skill、By the Way、AutoPilot、Recap、Suggestion 和 Flow Draft 的触发时机和返回结果。
+- [Aside](concepts/aside.md) —— 在主对话之外执行专门任务的模型调用。查看 Auto Memory、Auto Skill、By the Way、AutoPilot、Recap 和 Suggestion 的触发时机和返回结果。
 
 - [命令行](guides/getting-started.md) —— 同时支持交互工作和脚本中的单次调用。`san` 打开终端界面，可在对话中等待用户输入或审批；`san -p` 或管道输入使用无界面模式，执行一次请求并把答案写到标准输出。
 

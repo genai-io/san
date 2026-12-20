@@ -18,7 +18,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -669,19 +668,6 @@ func (h *Host) handleGroupJoin(args []string) {
 		fmt.Sprintf("Joined group %s as @%s", grpName, mem.Name),
 		fmt.Sprintf("You joined group %s as @%s.", grpName, mem.Name),
 	)
-}
-
-// ── /flow ───────────────────────────────────────────────────────────────────
-
-func (h *Host) flowDirs() []string {
-	var dirs []string
-	if h.cwd != "" {
-		dirs = append(dirs, flow.DefinitionDir(confdir.Dir(h.cwd)))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs, flow.DefinitionDir(confdir.Dir(home)))
-	}
-	return dirs
 }
 
 // ── /tree, /memory, /reflect, /mcp, /plugin subcommand dispatch ─────────────

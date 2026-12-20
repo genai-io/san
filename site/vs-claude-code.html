@@ -113,7 +113,7 @@
           <tr><td>Simple task (<code>-p</code>)</td><td class="san-col adv">~2.4s / 39 MB RSS</td><td>~10.4s / 286 MB RSS</td></tr>
           <tr><td>Tool-use task (<code>-p</code>)</td><td class="san-col adv">~3.3s / 39 MB RSS</td><td>~26.0s / 285 MB RSS</td></tr>
           <tr><td>First-turn harness context</td><td class="san-col adv">~2.3k tokens (system prompt + tool schemas)</td><td>~20.9k tokens</td></tr>
-          <tr><td>Multi-agent collaboration</td><td class="san-col">Subagents, cross-session <code>/group</code> messaging, Flow blueprints</td><td>Subagents and Agent Teams</td></tr>
+          <tr><td>Multi-agent collaboration</td><td class="san-col">Subagents, cross-session <code>/group</code> messaging</td><td>Subagents and Agent Teams</td></tr>
           <tr><td>Inspection &amp; debugging</td><td class="san-col">Built-in <code>san inspector</code> browser UI (live request &amp; event replay)</td><td>Session logs / debug output</td></tr>
           <tr><td>Ecosystem compatibility</td><td class="san-col">Reads <code>AGENTS.md</code>, skills, MCP servers, and Claude permission rule syntax</td><td>Native <code>CLAUDE.md</code>, skills, MCP, hooks</td></tr>
         </tbody>
@@ -138,7 +138,7 @@
           <li><strong>Minimal overhead</strong> — a single static binary (under 10 MB download) that starts in ~0.01s and runs cleanly on containers, SSH boxes, CI runners, and low-RAM hosts.</li>
           <li><strong>Lean context window</strong> — ~2.3k tokens of baseline harness overhead so more of your context budget goes to code, not framework prompts.</li>
           <li><strong>Full transparency</strong> — Apache 2.0 source code, explicit request layout, configurable personas/prompts, and <code>san inspector</code> to inspect every payload sent to the model.</li>
-          <li><strong>Cross-session coordination</strong> — connect separate terminal sessions with <code>/group</code> or run checkpointed multi-step Flow blueprints.</li>
+          <li><strong>Cross-session coordination</strong> — connect separate terminal sessions with <code>/group</code>.</li>
         </ul>
       </div>
       <div class="vs-card">

@@ -346,8 +346,7 @@ func commandExpectsArgs(cmd string) bool {
 	case "/btw", "/goal", "/name", "/loop", "/loop once", "/loop delete",
 		"/context limit", "/mcp connect", "/mcp disconnect",
 		"/plugin enable", "/plugin disable", "/plugin info",
-		"/group join", "/group hold", "/group kick", "/group disband",
-		"/flow show", "/flow run", "/flow edit", "/flow inspect", "/flow stop", "/flow new", "/flow from-skill":
+		"/group join", "/group hold", "/group kick", "/group disband":
 		return true
 	}
 	return false

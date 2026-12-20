@@ -88,15 +88,14 @@ User types `hello`, presses **Enter**.
      which may block or rewrite the prompt.
    - Records the prompt to persistent input history (`history.go`,
      `~/.san/history`).
-   - If a turn, compaction, branch summary, or capturing Flow is active
-     (`h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()`),
+   - If a turn, compaction, or branch summary is active
+     (`h.streaming || h.compacting || h.branchSummarizing`),
      ordinary messages are queued into `h.pendingQueue` (alongside any pasted
      image attachments) and shown in `chat.QueuePreview` above the dock. While
      queued, prompts remain editable (`↑`) and clearable (`Ctrl+U`). Ordinary
      user prompts inject mid-turn at the next step boundary (after a tool batch
      finishes, before the next inference); slash commands wait for the turn
-     boundary. Side commands (`/btw`, `/recap`, `/group`) and `/flow stop`
-     still execute immediately.
+     boundary. Side commands (`/btw`, `/recap`, `/group`) still execute immediately.
    - Otherwise, dispatches slash commands (Path B), shell `!` escapes, or sends
      a user turn via `dispatchTurnWithDisplay`:
      - Resolves pasted and file-referenced images (`host_images.go`).
@@ -121,7 +120,7 @@ User types `/clear`, presses **Enter**.
 - Interactive panels (`/models`, `/resume`, `/settings`, `/reflect`, `/tasks`,
   `/memory`, `/tree`, `/mcp`, `/plugin`, `/skills`, `/agents`, `/persona`,
   `/autopilot`) mount an `overlay.*` node via `engine.ShowOverlay(...)`.
-- Prompt-backed commands (custom Markdown commands, `/init`, `/flow`, `/loop`)
+- Prompt-backed commands (custom Markdown commands, `/init`, `/loop`)
   expand their prompt and rejoin Path A via `dispatchTurnWithDisplay(...)`.
 
 ## Path C — Background triggers & mail

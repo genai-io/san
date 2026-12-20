@@ -165,7 +165,7 @@ func TestHostInputHistoryQueuedPromptRecordedOnReleaseWithoutClearingDraft(t *te
 	h.view.Composer.SetText(draft)
 
 	// Ending the turn releases queuedCmd in the background without wiping draft.
-	h.finishStreaming(nil, core.Result{}, false)
+	h.finishStreaming(nil, core.Result{})
 	if got := h.view.Composer.Text(); got != draft {
 		t.Fatalf("releasing queued prompt clobbered composer draft: got %q, want %q", got, draft)
 	}

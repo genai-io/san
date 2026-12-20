@@ -350,7 +350,6 @@ func (h *Host) reconfigureAgentTool() {
 	}
 
 	adapter := subagent.NewExecutorAdapter(executor)
-	h.configureFlowScheduler(adapter)
 	type executorSetter interface{ SetExecutor(tool.AgentExecutor) }
 	if h.tools != nil {
 		for _, name := range []string{tool.ToolAgent, tool.ToolSendMessage} {
@@ -399,10 +398,6 @@ type hostWorkerResolver struct {
 }
 
 func newHostWorkerResolver(settings *setting.Settings, grants *setting.SessionPermissions, interactions tool.AgentInteractions, child *session.Session, source tool.AgentInteractionSource) tool.Resolver {
-	if source.Flow != nil {
-		f := *source.Flow
-		source.Flow = &f
-	}
 	p := &hostWorkerResolver{
 		settings:     settings,
 		grants:       grants,
@@ -536,38 +531,6 @@ func (h *Host) wireTaskLifecycle() {
 			if msg, ok := hostTaskCompletionMessage(info); ok {
 				if info.OwnerAgentID != "" {
 					mail.SendCompletion(msg)
-				} else if info.Scheduler {
-					if h.engine != nil {
-						h.engine.Update(func() {
-							if h.session != nil && (info.ParentSessionID == "" || info.ParentSessionID == h.session.ID()) {
-								h.markTaskCompletionShown(info.ID, info.Attempt)
-								h.refreshTracker()
-								label := hostTaskSubject(info)
-								if label == "" {
-									label = "Flow"
-								}
-								kind := chat.NoticeSuccess
-								if info.Status == task.StatusFailed {
-									kind = chat.NoticeError
-								} else if info.Status == task.StatusStopped || info.Status == task.StatusKilled {
-									kind = chat.NoticeWarning
-								}
-								body := strings.TrimSpace(info.Output)
-								if info.Error != "" {
-									if body != "" {
-										body += "\n" + info.Error
-									} else {
-										body = info.Error
-									}
-								}
-								if body != "" {
-									h.addNotice(kind, fmt.Sprintf("Flow · %s (%s)\n%s", label, info.Status, body))
-								} else {
-									h.addNotice(kind, fmt.Sprintf("Flow · %s (%s)", label, info.Status))
-								}
-							}
-						})
-					}
 				} else {
 					mail.Send(msg)
 				}
@@ -738,7 +701,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	case result != "":
 		b.WriteString(tool.EscapeXMLText(result))
 	}
-	if !info.SchedulerManaged() && info.Status == task.StatusFailed && info.Type == task.TaskTypeAgent && info.AgentSessionID != "" {
+	if info.Status == task.StatusFailed && info.Type == task.TaskTypeAgent && info.AgentSessionID != "" {
 		b.WriteString("\n\nRecovery decision required: inspect the failure and available partial findings. Choose whether to finish directly, continue the existing worker, or report a blocker. For a safe continuation, use SendMessage with to set to this task ID and message containing only a short corrective instruction; the original child session is restored internally. Do not copy its full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.")
 	}
 	b.WriteString("\n</task-notification>")
@@ -785,13 +748,6 @@ func hostTaskStatusLabel(status task.TaskStatus) string {
 }
 
 func hostTaskSubject(info task.TaskInfo) string {
-	if info.Scheduler {
-		title := strings.TrimSpace(info.AgentName)
-		if title == "" {
-			title = "Untitled flow"
-		}
-		return "Flow · " + title
-	}
 	switch info.Type {
 	case task.TaskTypeAgent:
 		name := strings.TrimSpace(info.AgentName)

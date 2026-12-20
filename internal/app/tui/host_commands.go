@@ -71,14 +71,6 @@ func (h *Host) updateSlashSuggestions(text string) {
 				matches = append(matches, sub)
 			}
 		}
-	} else if strings.HasPrefix(prefix, "flow ") {
-		rawArgs := text[len("/flow "):]
-		for _, sub := range h.flowSuggestionsForHost(rawArgs) {
-			if !seen[sub.Name] {
-				seen[sub.Name] = true
-				matches = append(matches, sub)
-			}
-		}
 	} else if strings.HasPrefix(prefix, "resume ") {
 		arg := strings.TrimSpace(strings.TrimPrefix(prefix, "resume "))
 		if strings.HasPrefix("named", arg) && !seen["/resume named"] {
@@ -348,10 +340,6 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleLoopCommand(args)
 		return true
 
-	case "flow":
-		h.handleFlowCommand(args)
-		return true
-
 	case "autopilot":
 		h.openAutopilotPanel()
 		return true
@@ -521,7 +509,6 @@ func (h *Host) forkCurrentSession() {
 	h.shutdownSessionHooks()
 	_ = h.closeActiveSession()
 	h.releaseGroupOnSwitch()
-	h.retireFlowMain()
 	h.resetSessionScopedState()
 	h.session = forked
 	h.bindSessionLifecycle()
@@ -587,7 +574,6 @@ func (h *Host) openCommandPalette() {
 		{ID: "/plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
 		{ID: "/tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
 		{ID: "/loop list", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},
-		{ID: "/flow", Name: "Flows", Meta: "/flow", Description: "Inspect saved flow blueprints"},
 		{ID: "/group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
 		{ID: "/search", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
 		{ID: "/mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},

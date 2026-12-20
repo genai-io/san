@@ -40,7 +40,6 @@ func (e *Executor) workerSchemas(config *AgentConfig, mode PermissionMode, ceili
 	})
 }
 
-// toolSelection stays in memory; Flow persists only its fingerprint.
 type toolSelection struct {
 	mode       PermissionMode
 	definition *AgentConfig

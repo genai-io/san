@@ -23,7 +23,6 @@ Asides stay in the same session for Inspector. Only accepted model-facing result
 | **Auto Skill** | At least one skill action is allowed, and a clean turn ends after tool or skill execution. | None. | A review prompt, configured strategy, and a bounded excerpt of the settled turn and relevant skills. | San validates at most one change to an agent-owned skill. The change is recorded separately from the main model's history. |
 | **Recap** | Explicit `/recap`, or an eligible absence. San can prepare a recap while the terminal is unfocused. | Main tool schemas for reuse; none executed. | Main system prompt and history, then a short recap instruction and relevant status facts. | A brief status and next action shown in the UI. A prepared recap is reused only while it still describes the current conversation. |
 | **Suggestion** | Outside Autopilot, when suggestions are enabled and a completed turn leaves enough context; deferred while the terminal is unfocused. | Main tool schemas for reuse; none executed. | Main system prompt and history, then an instruction to predict the user's next input. | An editable input hint, never submitted automatically. |
-| **Flow Draft** | Explicit `/flow <goal>`. | None. | Main system prompt and history, then the drafting instructions, available agents and skills, and the user's goal. | An unsaved draft in Review. Saving and running are separate user actions. |
 
 ## Auto Memory lifecycle
 
@@ -71,6 +70,6 @@ Model requests and responses link by recorded source. Inspector shows **Model Re
 
 ## Scope
 
-Recap, Suggestion, and Flow Draft have a specific trigger and return a bounded result. Keep compaction under context management: it directly replaces the active context. Multi-step work with its own tools and task lifecycle belongs to a subagent or Flow run, not an Aside.
+Recap and Suggestion have a specific trigger and return a bounded result. Keep compaction under context management: it directly replaces the active context. Multi-step work with its own tools and task lifecycle belongs to a subagent, not an Aside.
 
 See [Context management](context-management.md), [Auto memory](auto-memory.md), [AutoPilot](../guides/autopilot.md), and [Inspector](../guides/inspector.md).

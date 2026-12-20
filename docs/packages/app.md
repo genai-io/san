@@ -247,7 +247,6 @@ Files under `internal/app/tui`:
 | `host_session.go` | Session save/load, `/clear`, `/resume`, `/fork`, and transcript reconstruction. |
 | `host_background.go` | Background task tracking, worker completions, and git status bar polling. |
 | `host_autopilot.go` | Autopilot judge integration and mission continuation handling. |
-| `host_flow.go` | Workflow (`/flow`) orchestration and progress rendering. |
 | `host_cron_group.go` | Cron job triggers and multi-session group inbox handling. |
 | `host_recap.go` | Away-time return recap scheduling and display. |
 | `host_quota.go` | Asynchronous Copilot / ChatGPT subscription quota display in the status bar. |

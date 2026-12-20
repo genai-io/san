@@ -43,18 +43,6 @@ func TestToolGuidanceRespectsUserChoices(t *testing.T) {
 	}
 }
 
-func TestFlowIsNotAModelTool(t *testing.T) {
-	if _, ok := tool.Get("Flow"); ok {
-		t.Fatal("Flow must not register a model tool")
-	}
-	if _, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), "Flow"); ok {
-		t.Fatal("Flow must not appear in tool schemas")
-	}
-	if tool.IsParentOnlyTool("Flow") {
-		t.Fatal("Flow must not remain in the tool policy registry")
-	}
-}
-
 func TestGroupControlIsNotAModelTool(t *testing.T) {
 	if _, ok := tool.Get("Group"); ok {
 		t.Fatal("group control must not register a model tool")

@@ -60,7 +60,6 @@ func builtinCommands() []Info {
 		{Name: "quota", Description: "Show the current model's subscription quota", Group: "Model & context"},
 		{Name: "think", Description: "Toggle provider-native thinking effort", Group: "Model & context"},
 		{Name: "loop", Description: "Schedule recurring or one-shot prompts and manage loop jobs", Group: "Agents & automation"},
-		{Name: "flow", Description: "Describe a goal to draft a Flow; review, run and recover saved blueprints", Group: "Agents & automation"},
 		{Name: "search", Description: "Select search engine for web search", Group: "Model & context"},
 		{Name: "settings", Description: "Configure appearance, permissions and other settings", Group: "Settings"},
 		{Name: "autopilot", Description: "Configure the autopilot copilot (steers, system prompt, mission)", Group: "Agents & automation"},

@@ -174,7 +174,7 @@ func TestCronAndGroupRuntimeWiring(t *testing.T) {
 	}
 }
 
-func TestFlowSubcommandsCompletionsAndImagesAndPersistence(t *testing.T) {
+func TestImagesAndPersistence(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	h, ht := newTestHost(t, 140, 30)
@@ -185,33 +185,7 @@ func TestFlowSubcommandsCompletionsAndImagesAndPersistence(t *testing.T) {
 	h.provider = &stubProvider{name: "fake"}
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
 
-	// 1. /flow new creates a saved definition, /flow show previews it, and dynamic suggestions list it & its inputs.
-	h.handleFlowCommand("new release-check")
-	if !h.savedFlowExists("release-check") {
-		t.Fatalf("expected /flow new release-check to save flow definition")
-	}
-	nameSugs := h.flowSuggestionsForHost("run ")
-	foundFlow := false
-	for _, s := range nameSugs {
-		if s.Name == "/flow run release-check" {
-			foundFlow = true
-		}
-	}
-	if !foundFlow {
-		t.Fatalf("expected dynamic /flow run release-check suggestion, got %+v", nameSugs)
-	}
-	inputSugs := h.flowSuggestionsForHost("run release-check ")
-	foundInput := false
-	for _, s := range inputSugs {
-		if s.Name == "/flow run release-check input=" {
-			foundInput = true
-		}
-	}
-	if !foundInput {
-		t.Fatalf("expected dynamic input= suggestion for release-check, got %+v", inputSugs)
-	}
-
-	// 2. Image file ref (@path) & inline clipboard token resolution.
+	// Image file ref (@path) & inline clipboard token resolution.
 	imgPath := filepath.Join(h.cwd, "sample.png")
 	var buf bytes.Buffer
 	im := image.NewRGBA(image.Rect(0, 0, 2, 2))

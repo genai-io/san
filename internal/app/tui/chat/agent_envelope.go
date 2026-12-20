@@ -6,9 +6,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"time"
 
-	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
@@ -68,10 +66,6 @@ func (e parsedEnvelope) text() string {
 		body = body[:end]
 	}
 	return html.UnescapeString(strings.TrimSpace(body))
-}
-
-func (e parsedEnvelope) isScheduler() bool {
-	return e.kind == envelopeTask && e.attributed && envelopeAttr(e.tag, "scheduler") == "true"
 }
 
 func (e parsedEnvelope) expandedBody() string {
@@ -250,85 +244,6 @@ func (e parsedEnvelope) renderTaskNoticeLine(th *theme.Theme, width int, name, d
 	return ansi.Truncate(line, max(1, width), "…")
 }
 
-func (e parsedEnvelope) renderFlowNoticeLines(ctx tui.RenderContext, th *theme.Theme, width int) []string {
-	if width <= 0 {
-		width = 80
-	}
-	status := backgroundStatusLabel(e.status)
-	if e.status == "running" {
-		status = "Started"
-	}
-	statusClr := backgroundStatusColor(th, e.status)
-	if status == "Stopped" {
-		statusClr = th.Muted
-	}
-	outcome := th.Fg(statusClr, status)
-	var rows []string
-	if width < ansi.Width("● Flow · ")+ansi.Width(outcome) {
-		head := outcome
-		if ansi.Width("● ")+ansi.Width(outcome) <= width {
-			head = th.Fg(th.Text, "● ") + outcome
-		}
-		rows = append(rows, ansi.Truncate(head, width, "…"))
-	} else {
-		elapsed := ""
-		if milliseconds, err := strconv.ParseInt(envelopeAttr(e.tag, "duration-ms"), 10, 64); err == nil {
-			elapsed = th.Fg(th.Muted, " · "+(time.Duration(max(int64(0), milliseconds))*time.Millisecond).Truncate(time.Second).String())
-		}
-		detail := th.Fg(th.Text, " · ") + outcome
-		baseWidth := ansi.Width("● Flow")
-		diagnostic := ""
-		if reason, ok := strings.CutPrefix(strings.TrimSpace(e.text()), "Error: "); ok && e.status != "completed" && e.status != "running" {
-			reason, _, _ = strings.Cut(reason, "\n")
-			if e.status == "failed" || !isRoutineStopReason(reason) {
-				if budget := width - baseWidth - ansi.Width(detail) - 3; budget > 0 {
-					diagnostic = th.Fg(th.Text, " · "+ansi.Truncate(reason, budget, "…"))
-				}
-			}
-		}
-		if baseWidth+ansi.Width(detail)+ansi.Width(diagnostic)+ansi.Width(elapsed) > width {
-			elapsed = ""
-		}
-		detail += elapsed + diagnostic
-		title := strings.Join(strings.Fields(envelopeAttr(e.tag, "agent-name")), " ")
-		label := th.Fg(th.Text, "● ") + flowLabel(th, title)
-		label = ansi.Truncate(label, max(1, width-ansi.Width(detail)), "…")
-		rows = append(rows, label+detail)
-	}
-	if resultRows := e.renderFlowResultLines(ctx, th, width); len(resultRows) > 0 {
-		rows = append(rows, "")
-		rows = append(rows, resultRows...)
-	}
-	return rows
-}
-
-func (e parsedEnvelope) renderFlowResultLines(ctx tui.RenderContext, th *theme.Theme, width int) []string {
-	if e.status != "completed" || envelopeAttr(e.tag, "result-displayed") == "true" {
-		return nil
-	}
-	if width <= 0 {
-		width = 80
-	}
-	gutter := ansi.Truncate(continuationGutter, max(0, width-1), "")
-	bodyW := max(1, width-ansi.Width(gutter))
-	result := e.text()
-	if strings.TrimSpace(result) == "" {
-		return []string{gutter + th.Fg(th.Dim, ansi.Truncate("No final result", bodyW, "…"))}
-	}
-	rendered := xansi.Hardwrap(renderNativeMarkdown(ctx, result, bodyW), bodyW, true)
-	if envelopeAttr(e.tag, "result-truncated") == "true" {
-		hint := "Recorded excerpt; full result in task details"
-		rendered += "\n\n" + th.Fg(th.Dim, xansi.Hardwrap(hint, bodyW, true))
-	}
-	rendered = strings.TrimRight(rendered, "\n")
-	rawLines := strings.Split(rendered, "\n")
-	out := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
-		out = append(out, gutter+line)
-	}
-	return out
-}
-
 func envelopeAttr(tag, name string) string {
 	_, after, found := strings.Cut(tag, " "+name+`="`)
 	if !found {
@@ -400,8 +315,6 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) []string {
 
 		var rows []string
 		switch {
-		case env.isScheduler():
-			rows = env.renderFlowNoticeLines(ctx, th, effCols)
 		case env.kind == envelopeMessage && env.attributed && env.from != "":
 			subject := env.subject
 			if rest, ok := strings.CutPrefix(subject, "From "); ok {
