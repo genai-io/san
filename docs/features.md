@@ -7,7 +7,7 @@
 Browse by capability:
 
 - [Memory and learning](#memory-and-learning) — memory, instructions, and skills learned from work.
-- [Agent and session collaboration](#agent-and-session-collaboration) — delegate, exchange messages, or run a blueprint.
+- [Agent and session collaboration](#agent-and-session-collaboration) — delegate work and exchange messages across sessions.
 - [Sessions, tasks, and automation](#sessions-tasks-and-automation) — resume work, schedule prompts, and supervise jobs.
 - [Tools and extensions](#tools-and-extensions) — skills, plugins, MCP, hooks, and commands.
 - [Models, behavior, and permissions](#models-behavior-and-permissions) — configure the agent and its limits.
@@ -47,7 +47,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Committed events -> validated replay -> history and active context`
 
-- [Tasks and processes](packages/task.md) — Tracks actual running work separately from the agent's planning todos. Shell jobs, workers, and schedulers are tied to their launching session; the manager tracks lifecycle state and streams shell output to task logs. The UI can inspect or stop live work.
+- [Tasks and processes](packages/task.md) — Tracks actual running work separately from the agent's planning todos. Shell jobs and background workers are tied to their launching session; the manager tracks lifecycle state and streams shell output to task logs. The UI can inspect or stop live work.
 
   `Background work -> session-owned task -> status, output, or stop`
 

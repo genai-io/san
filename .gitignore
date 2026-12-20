@@ -28,7 +28,6 @@ coverage.out
 .san/*
 !.san/skills/
 !.san/personas/
-!.san/workflows/
 .agents/
 .claude/
 .mcp.json

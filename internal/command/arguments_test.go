@@ -40,16 +40,3 @@ func TestScanArgumentsRetainsUnfinishedFieldAndByteRanges(t *testing.T) {
 		t.Fatalf("unfinished value range = %+v", fields[1])
 	}
 }
-
-func TestQuoteArgumentProducesOneLiteralArgument(t *testing.T) {
-	for _, value := range []string{"demo", "", "release review", `release "review"`, `release's "review"`, "发布 审查", "two\twords", `C:\work tree`} {
-		quoted := QuoteArgument(value)
-		got, err := SplitArguments(quoted)
-		if err != nil || len(got) != 1 || got[0] != value {
-			t.Errorf("QuoteArgument(%q) = %q, parsed as %q, %v", value, quoted, got, err)
-		}
-	}
-	if got := QuoteArgument("release review"); got != `"release review"` {
-		t.Errorf("readable quoted name = %q", got)
-	}
-}

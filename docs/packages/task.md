@@ -62,12 +62,8 @@ func ResetDefault() // test-only
   publish an in-memory `LiveView` snapshot for the TUI, independently of
   append-only progress events in the output file. `TaskInfo.Activity` is a detached
   snapshot of the last 12 meaningful progress entries, capped at 4096 bytes each;
-  full progress stays in the task log. `AgentTask.SetResult` replaces intermediate
-  output with a bounded UTF-8-safe final-answer head and retains the complete
-  immutable answer in `TaskInfo.Result` for full display-only delivery. A new
-  attempt clears that result. Full text and prior records stay in the append-only
-  log. Ordinary `AppendOutput` retains its rolling tail,
-  and ordinary subagents keep their tracker rows.
+  full progress stays in the task log. `AppendOutput` retains its rolling tail,
+  and subagents keep their tracker rows.
 - `output_store.go` — filesystem-backed per-task output files under
   `<output-dir>/<task-id>.log`.
 - Agent planning items are a separate capability in `internal/todo`; the
@@ -108,7 +104,7 @@ func ResetDefault() // test-only
 - Subagent launch metadata includes its resolved `PermissionMode`, recorded
   internally as `agent.permissions` before execution. The main Agent tool has
   no mode selector. Inheritance does not override a named definition's deny
-  rules or internal read-only workflow policies.
+  rules or configured read-only policies.
 - Failed/stopped tracker rows show the terminal error immediately after the
   status, rather than stale tool activity. `todo` persists that reason so the
   row remains diagnostic after restart. Tool progress puts the tool name and

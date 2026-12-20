@@ -38,10 +38,9 @@ func (s *Registry) BuiltinNames() map[string]Info
 func (s *Registry) CustomCommands() []Info
 func (s *Registry) DynamicCommands() []Info
 
-// Quoted arguments shared by execution, completion, and generated commands.
+// Quoted arguments shared by execution and completion.
 func ScanArguments(args string) ([]Argument, error)
 func SplitArguments(args string) ([]string, error)
-func QuoteArgument(value string) string
 
 // Package-level access
 func Initialize(opts Options)
@@ -71,7 +70,7 @@ func ResetDefaultRegistry()          // test-only
   values. Each handler still owns execution and argument validation.
 - `arguments.go` — quote-aware argument parsing with source ranges for
   completion. Scanning preserves unfinished quoted fields; execution rejects
-  unfinished quotes. Generated arguments use the same quoting rules.
+  unfinished quotes.
 
 ## Lifecycle
 

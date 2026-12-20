@@ -164,8 +164,8 @@ for later delivery; task logs never write to the event log.
   exposes task briefing, an optional name, background execution, step budget,
   and an existing task ID for continuation; neither `mode` nor `model` is a tool
   parameter. Ordinary workers inherit
-  parent permissions, including YOLO. Named definitions and internal workflow
-  policies retain their configured limits; `deny_tools` still wins.
+  parent permissions, including YOLO. Named definitions
+  retain their configured limits; `deny_tools` still wins.
 - `executor_interaction.go` binds each UI request to its worker/task, spawning
   and worker tool-call IDs, current cwd and resolved permission mode.
   `SetInteractions` is supplied internally by the TUI, never by model arguments.
@@ -292,7 +292,7 @@ for later delivery; task logs never write to the event log.
   and reopened under a writer lease. That lease closes before completion is
   announced, preventing concurrent writers. Stores that only save at the end of
   a run cannot support continuation.
-- Custom definition and workflow policies still distinguish read-only inspection
+- Custom definition policies still distinguish read-only inspection
   from edits and unrestricted shell execution. These are internal/configured
   constraints, not default Agent presets or model-facing selectors. An unattended
   permission denial needs a compatible tool or a blocked-work report, not

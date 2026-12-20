@@ -66,14 +66,3 @@ func SplitArguments(args string) ([]string, error) {
 	}
 	return values, nil
 }
-
-// QuoteArgument encodes a value as one argument for SplitArguments. Literal
-// double quotes use a single-quoted segment, preserving backslashes unchanged.
-func QuoteArgument(value string) string {
-	if value != "" && strings.IndexFunc(value, func(r rune) bool {
-		return unicode.IsSpace(r) || r == '"' || r == '\''
-	}) < 0 {
-		return value
-	}
-	return `"` + strings.ReplaceAll(value, `"`, `"'"'"`) + `"`
-}

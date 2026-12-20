@@ -31,7 +31,7 @@
 
 - **小而快** —— 单个原生 Go 二进制，保持精简的上下文开销，无需 Node.js 或 Python。
 - **更少预设的 Agent 框架** —— 不绑定模型厂商，通过统一接口，使用 system prompt、persona、skills 和工具塑造 Agent 行为。
-- **多 Agent 协作** —— 子 Agent 协作、跨会话消息通信与动态工作流。
+- **多 Agent 协作** —— 子 Agent 协作与跨会话 `/group` 消息通信。
 - **控制与可观测性** —— 配置执行权限，检查模型上下文与工具调用。
 
 [功能](docs/features.zh.md) · [架构](docs/concepts/architecture.md)
