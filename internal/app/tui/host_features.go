@@ -248,6 +248,7 @@ func (h *Host) handleCompactCommand(args string) {
 					})
 					h.contextTokens = 0
 					h.compressions++
+					h.routeState.Compacted = true
 					h.refreshStatus()
 					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
 					h.drainIdleQueues()

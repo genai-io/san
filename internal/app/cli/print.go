@@ -64,6 +64,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 			Slot:     setting.SlotMain,
 			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
 			Fallback: fallback,
+			Hints:    llm.RouteHints{Prompt: userMessage},
 		})
 		if rerr != nil {
 			return rerr
@@ -80,6 +81,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: fallback,
+			Hints:    llm.RouteHints{Prompt: userMessage},
 		})
 		if rerr != nil {
 			return rerr

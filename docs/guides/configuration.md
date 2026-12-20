@@ -157,8 +157,35 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
 - `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
 
-CLI `--model` accepts the same `provider:auth/model` reference syntax across
-`san`, `san -p`, `san agent run`, and `san acp`.
+CLI `--model` accepts the same `provider:auth/model` reference syntax (or a
+configured route name) across `san`, `san -p`, `san agent run`, and `san acp`.
+
+### Virtual models & Auto Router (`routes`)
+
+Define named virtual models under `"routes"` in `settings.json` and reference
+them from `"models"`, `--model`, or the `/models` picker (e.g. `"main": "auto"`).
+A route can be a string alias (`"fast": "google:vertex/gemini-2.5-flash"`) or a
+rule-based router balancing **quality-first cost savings** and **prompt-cache
+preservation**:
+
+- **Quality-first complexity & thinking effort:** `when.complexity` classifies
+  turns conservatively (`"simple"`, `"standard"`, `"complex"`). Complex tasks
+  (architecture, concurrency, root-cause debugging, stack traces, code review,
+  multi-step/long prompts) always route to higher-tier models and thinking
+  effort; ambiguous tasks stay on `"standard"` rather than downgrading.
+- **Cache-aware stickiness (`sticky: "cache"`, default):** Pins one physical
+  model across an entire turn (including all tool continuations). Across turns,
+  while the KV cache is warm (`elapsed < cacheTTLSeconds`, default `270`s, and
+  `prefixTokens >= cacheMinTokens`, default `4096`), San refuses to downgrade to
+  a cheaper model and avoids busting the prompt cache — while still **escalating
+  upward immediately** if a complex task or capability/context-window mismatch
+  arrives, and re-evaluating freely at cold boundaries (new session, post-`/compact`,
+  or cache expiry). Set `"sticky": "turn"` or `"sticky": "session"` to change this.
+- **Strict `localOnly` policy:** Setting `"localOnly": true` permits only local
+  providers (e.g. Ollama on localhost), rejects remote targets, and fails closed
+  without ever falling back to a remote provider.
+- **Status bar visibility:** When a route is active, the status bar displays
+  `<route> → <physical-model> (<reason>)` (for example `auto → Claude Opus 4.6 (escalate:complex)` or `auto → Claude Sonnet 4.6 (cache-sticky (18k tok))`).
 
 **settings.json schema:**
 
@@ -170,12 +197,41 @@ CLI `--model` accepts the same `provider:auth/model` reference syntax across
     "ask":   ["Write(**)"]
   },
   "models": {
-    "main": { "model": "google:vertex/claude-sonnet-4-6", "effort": "low" },
-    "subagent": "google:vertex/claude-sonnet-4-6",
-    "compaction": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
-    "reflect": "google:vertex/gemini-2.5-flash",
+    "main": "auto",
+    "subagent": "auto",
+    "compaction": "fast",
+    "reflect": "fast",
     "reflect.memory": "inherit",
-    "suggest": { "model": "ollama/qwen3:14b", "strict": true }
+    "suggest": "local-only"
+  },
+  "routes": {
+    "fast": "google:vertex/gemini-2.5-flash",
+    "auto": {
+      "description": "Quality-first cost router with cache protection",
+      "sticky": "cache",
+      "cacheTTLSeconds": 270,
+      "cacheMinTokens": 4096,
+      "rules": [
+        {
+          "name": "complex",
+          "when": { "complexity": ["complex"] },
+          "target": { "model": "google:vertex/claude-opus-4-6", "effort": "high" },
+          "tier": 3
+        },
+        {
+          "name": "simple",
+          "when": { "complexity": ["simple"] },
+          "target": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
+          "tier": 1
+        }
+      ],
+      "default": { "model": "google:vertex/claude-sonnet-4-6", "effort": "medium" },
+      "fallback": [{ "model": "google:vertex/gemini-2.5-pro", "effort": "medium" }]
+    },
+    "local-only": {
+      "localOnly": true,
+      "default": "ollama/qwen3:32b"
+    }
   },
   "hooks": { "PreToolUse": [...] },
   "env": { "MY_VAR": "value" },

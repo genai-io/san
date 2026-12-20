@@ -207,7 +207,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Default subagent inherits SlotSubagent model, effort, and strictness.
-	_, modelID, effort, strict, err := e.resolveTarget(context.Background(), "", "")
+	_, modelID, effort, strict, err := e.resolveTarget(context.Background(), "", "", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(default) error = %v", err)
 	}
@@ -216,7 +216,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Reviewer agent specifying only effort="high" keeps SlotSubagent model at high effort.
-	_, modelID, effort, _, err = e.resolveTarget(context.Background(), "", "high")
+	_, modelID, effort, _, err = e.resolveTarget(context.Background(), "", "high", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(effort-only) error = %v", err)
 	}
@@ -225,7 +225,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Explicit "inherit" with effort="high" runs parent model at high effort.
-	p, modelID, effort, _, err := e.resolveTarget(context.Background(), "inherit", "high")
+	p, modelID, effort, _, err := e.resolveTarget(context.Background(), "inherit", "high", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(inherit+high) error = %v", err)
 	}

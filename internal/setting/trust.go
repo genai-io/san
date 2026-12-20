@@ -153,6 +153,13 @@ func ProjectSettingsFindings(cwd string) []string {
 			modelSlots = append(modelSlots, string(SlotAutopilot))
 		}
 		add("route models for", modelSlots)
+		var routeNames []string
+		for name, rc := range d.Routes {
+			if rc.HasCrossProviderTarget() {
+				routeNames = append(routeNames, name)
+			}
+		}
+		add("define model routes", routeNames)
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}

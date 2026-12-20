@@ -104,6 +104,9 @@ type Host struct {
 	router                    *llm.Router
 	provider                  llm.Provider
 	currentModel              *llm.CurrentModelInfo
+	activeRoute               string
+	activeRouteReason         string
+	routeState                llm.RouteSessionState
 	thinkingEffort            string
 	thinkingKeywordActive     bool
 	thinkingKeywordPrev       string
@@ -1015,14 +1018,24 @@ func (h *Host) scrollToBottom() {
 
 func (h *Host) modelDisplayName() string {
 	if h.currentModel == nil {
+		if h.activeRoute != "" {
+			return h.activeRoute
+		}
 		return ""
 	}
+	phys := h.currentModel.ModelID
 	if h.store != nil {
 		if name := h.store.CachedModelDisplayName(h.currentModel.ModelID); name != "" {
-			return name
+			phys = name
 		}
 	}
-	return h.currentModel.ModelID
+	if h.activeRoute != "" {
+		if h.activeRouteReason != "" {
+			return fmt.Sprintf("%s → %s (%s)", h.activeRoute, phys, h.activeRouteReason)
+		}
+		return fmt.Sprintf("%s → %s", h.activeRoute, phys)
+	}
+	return phys
 }
 
 func (h *Host) refreshStatus() {

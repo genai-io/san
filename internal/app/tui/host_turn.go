@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -251,6 +252,10 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return true
 	}
+	if err := h.resolveTurnRoute(content, len(attachments) > 0); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		return true
+	}
 	h.detectThinkingKeywords(content)
 	h.cancelAutopilot()
 	h.pauseMission()
@@ -301,6 +306,10 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}
 	if !h.runUserPromptSubmitHook(content) {
 		return false
+	}
+	if err := h.resolveTurnRoute(content, len(attachments) > 0); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		return true
 	}
 	h.detectThinkingKeywords(content)
 	h.cancelAutopilot()
@@ -841,6 +850,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		})
 		h.contextTokens = 0
 		h.compressions++
+		h.routeState.Compacted = true
 		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
 		h.drainIdleQueues()
@@ -931,11 +941,59 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 		return
 	}
 	h.contextTokens = resp.Usage.Total()
+	if h.activeRoute != "" {
+		h.routeState.LastInferenceAt = time.Now()
+		h.routeState.PrefixTokens = h.contextTokens
+	}
 	if h.currentModel != nil {
 		if c, ok := llm.EstimateCost(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, resp.Usage); ok {
 			h.cost = h.cost.Add(c)
 		}
 	}
+}
+
+func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
+	if h.activeRoute == "" {
+		return nil
+	}
+	prevMain := h.mainTarget()
+	resolved, err := h.modelResolver().Resolve(context.Background(), llm.ResolveRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: h.activeRoute, Strict: true},
+		Fallback: prevMain,
+		Hints: llm.RouteHints{
+			Prompt:       prompt,
+			HasImages:    hasImages,
+			PrefixTokens: h.contextTokens,
+			Session:      &h.routeState,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	targetChanged := !resolved.SameTarget(prevMain)
+	h.provider = resolved.Provider
+	h.currentModel = resolved.CurrentModelInfo()
+	h.thinkingEffort = resolved.ThinkingEffort
+	h.activeRouteReason = resolved.RouteReason
+	h.routeState.RouteName = h.activeRoute
+	h.routeState.Active = resolved
+	h.routeState.ActiveTier = resolved.RouteTier
+	h.routeState.Compacted = false
+	if h.llmConn != nil {
+		h.llmConn.SetProvider(h.provider)
+		h.llmConn.SetCurrentModel(h.currentModel)
+	}
+	if targetChanged {
+		h.agentReloadPending = true
+		if h.hooks != nil && h.currentModel != nil {
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
+		}
+	} else if h.runtime != nil && h.runtime.Active() {
+		h.runtime.SetThinkingEffort(h.thinkingEffort)
+	}
+	h.refreshStatus()
+	return nil
 }
 
 func (h *Host) finishStreaming(stopErr error, result core.Result) {

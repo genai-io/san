@@ -88,6 +88,9 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	}
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
+		if h.modelRouter().HasRoute(modelFlag) {
+			h.activeRoute = modelFlag
+		}
 		if mainResolved, rerr := h.routeSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
 			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
 			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
@@ -97,9 +100,21 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			if mainResolved.ThinkingEffort != "" {
 				h.thinkingEffort = mainResolved.ThinkingEffort
 			}
+			if mainResolved.RouteName != "" {
+				h.activeRoute = mainResolved.RouteName
+				h.activeRouteReason = mainResolved.RouteReason
+				h.routeState = llm.RouteSessionState{
+					RouteName:  mainResolved.RouteName,
+					Active:     mainResolved,
+					ActiveTier: mainResolved.RouteTier,
+				}
+			}
 		}
 	} else if h.settings != nil {
 		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
+			if h.modelRouter().HasRoute(cfg.Model) {
+				h.activeRoute = cfg.Model
+			}
 			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
 				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
 			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
@@ -107,6 +122,15 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 				h.currentModel = mainResolved.CurrentModelInfo()
 				if mainResolved.ThinkingEffort != "" {
 					h.thinkingEffort = mainResolved.ThinkingEffort
+				}
+				if mainResolved.RouteName != "" {
+					h.activeRoute = mainResolved.RouteName
+					h.activeRouteReason = mainResolved.RouteReason
+					h.routeState = llm.RouteSessionState{
+						RouteName:  mainResolved.RouteName,
+						Active:     mainResolved,
+						ActiveTier: mainResolved.RouteTier,
+					}
 				}
 			}
 		}
@@ -187,7 +211,43 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 			})
 		}
 	}
+	if h.settings != nil {
+		routes := h.settings.Snapshot().Routes
+		if len(routes) > 0 {
+			names := make([]string, 0, len(routes))
+			for name := range routes {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				rc := routes[name]
+				desc := strings.TrimSpace(rc.Description)
+				if desc == "" {
+					parts := []string{"sticky=" + string(rc.EffectiveSticky())}
+					if rc.LocalOnly {
+						parts = append(parts, "local-only")
+					}
+					if rc.Default.Model != "" {
+						parts = append(parts, "default "+rc.Default.Model)
+					}
+					desc = strings.Join(parts, " · ")
+				}
+				choices = append(choices, overlay.ModelChoice{
+					ProviderID:   "__route__",
+					ProviderName: "Virtual Models (Routes)",
+					ModelID:      name,
+					Display:      name,
+					Description:  desc,
+					IsRoute:      true,
+					Current:      h.activeRoute == name,
+				})
+			}
+		}
+	}
 	sort.Slice(choices, func(i, j int) bool {
+		if choices[i].IsRoute != choices[j].IsRoute {
+			return choices[i].IsRoute
+		}
 		if choices[i].ProviderID != choices[j].ProviderID {
 			return choices[i].ProviderID < choices[j].ProviderID
 		}
@@ -413,6 +473,48 @@ func (h *Host) openModelPicker() {
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {
+	if picked.IsRoute {
+		resolved, err := h.modelResolver().Resolve(context.Background(), llm.ResolveRequest{
+			Slot:     setting.SlotMain,
+			Override: setting.ModelConfig{Model: picked.ModelID, Strict: true},
+			Fallback: h.mainTarget(),
+		})
+		if err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate route %q: %v", picked.ModelID, err))
+			return
+		}
+		if h.runtime != nil && h.runtime.Active() {
+			h.stopPumps()
+			if err := h.runtime.Stop(context.Background()); err != nil {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
+				return
+			}
+		}
+		h.activeRoute = picked.ModelID
+		h.activeRouteReason = resolved.RouteReason
+		h.routeState = llm.RouteSessionState{
+			RouteName:  picked.ModelID,
+			Active:     resolved,
+			ActiveTier: resolved.RouteTier,
+		}
+		h.provider = resolved.Provider
+		h.currentModel = resolved.CurrentModelInfo()
+		h.thinkingEffort = resolved.ThinkingEffort
+		if h.llmConn != nil {
+			h.llmConn.SetProvider(h.provider)
+			h.llmConn.SetCurrentModel(h.currentModel)
+		}
+		if h.hooks != nil && h.currentModel != nil {
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
+		}
+		h.rebuildAutopilotJudge()
+		h.reconfigureAgentTool()
+		h.syncSubscriptionUsage(false)
+		h.refreshStatus()
+		h.redraw()
+		return
+	}
+
 	pid, auth := parseModelCacheKey(h.store, picked.ProviderID)
 	if picked.AuthMethod != "" {
 		auth = llm.AuthMethod(picked.AuthMethod)
@@ -443,6 +545,9 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		return
 	}
 
+	h.activeRoute = ""
+	h.activeRouteReason = ""
+	h.routeState = llm.RouteSessionState{}
 	h.provider = prov
 	h.currentModel = &llm.CurrentModelInfo{
 		Provider:   pid,
