@@ -2,6 +2,7 @@ package chat
 
 import (
 	_ "embed"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,15 +155,20 @@ func (w *Welcome) renderImageSplash(ctx tui.RenderContext, cols int, th *theme.T
 	if len(rendered) != imgRows {
 		return nil
 	}
-	out := make([]string, 0, len(rendered)+3)
+	out := make([]string, 0, len(rendered)+2)
 	out = append(out, "")
 	out = append(out, rendered...)
 
+	mid := 1 + len(rendered)/2
 	if ctx.ImageProtocol == ansi.ImageProtocolKittyPlaceholder {
 		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
 		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
-			mid := 1 + len(rendered)/2
 			out[mid] += strings.Repeat(" ", welcomeLogoGap) + th.Fg(th.Muted, cwd)
+		}
+	} else if out[mid] == "" {
+		budget := max(1, cols-1-welcomeLeftInset-imgCols-welcomeLogoGap)
+		if cwd := foldWelcomePath(w.cwd, budget); cwd != "" {
+			out[mid] = fmt.Sprintf("\x1b[%dC", welcomeLeftInset+imgCols+welcomeLogoGap) + th.Fg(th.Muted, cwd)
 		}
 	} else {
 		budget := max(1, cols-1-welcomeLeftInset)
