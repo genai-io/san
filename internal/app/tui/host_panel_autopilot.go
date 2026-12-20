@@ -104,24 +104,15 @@ func (h *Host) autopilotModelEfforts(ref string) []string {
 	}
 	info := &llm.CurrentModelInfo{Provider: parsed.Provider, AuthMethod: auth, ModelID: parsed.ModelID}
 	prov := h.provider
-	if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
+	if p, err := h.modelResolver().ResolveProvider(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
 		prov = p
 	}
 	return llm.ThinkingEffortsForModel(prov, h.store, info)
 }
 
 func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft string, deliver func(refined string, err error)) {
-	provider := h.provider
-	modelID := ""
-	if h.currentModel != nil {
-		modelID = h.currentModel.ModelID
-	}
-	if parsed, err := llm.ParseModelRef(modelRef); err == nil && parsed.Provider != "" && h.store != nil {
-		if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
-			provider = p
-			modelID = parsed.ModelID
-		}
-	}
+	provider, info, _ := h.resolveAutopilotSlot(setting.SlotAutopilotSteer, modelRef, "")
+	modelID := info.ModelID
 	owner := h.session
 	payload, _ := json.Marshal(struct {
 		Draft string `json:"draft"`

@@ -23,6 +23,7 @@ import (
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/secret"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/plugin"
@@ -128,7 +129,13 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 	tree := owner.Tree()
 	fromHead := owner.Head()
 	if summarize && len(tree.Abandoned(fromHead, target)) > 0 {
-		client := h.buildLLMClient()
+		var client *llm.Client
+		if resolved, rerr := h.resolveSlot(setting.SlotUtilitySummary); rerr == nil {
+			client = resolved.Client(h.store, 0)
+		} else {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
+			return
+		}
 		if client != nil {
 			notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
 			sumCtx, sumCancel := context.WithCancel(context.Background())

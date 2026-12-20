@@ -536,6 +536,13 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		params.ModelID = h.currentModel.ModelID
 	}
 	params.ThinkingEffort = h.effectiveThinkingEffort()
+	mainTarget := h.mainTarget()
+	if resolvedCompact, err := h.resolveSlot(setting.SlotCompaction); err == nil && !resolvedCompact.SameTarget(mainTarget) {
+		params.CompactClient = resolvedCompact.Client(h.store, 0)
+	}
+	if resolvedRecall, err := h.resolveSlot(setting.SlotReflectRecall); err == nil {
+		params.RecallTarget = &resolvedRecall
+	}
 	params.CWDFunc = func() string {
 		if rt := h.autopilotSnap.Load(); rt != nil && rt.cwd != "" {
 			return rt.cwd
@@ -595,7 +602,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		if h.session != nil {
 			h.hooks.SetSession(h.session.ID(), h.session.Path())
 		}
-		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID)
+		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID, h.modelResolver())
 		params.HookEngine = h.hooks
 	}
 	if h.skills != nil && h.session != nil {

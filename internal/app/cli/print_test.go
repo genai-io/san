@@ -34,7 +34,7 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 	persona.SetDefault(persona.NewRegistry(cwd))
 	t.Cleanup(func() { persona.SetDefault(old) })
 	for _, name := range []string{"", "restricted"} {
-		params, err := buildPrintParams(cwd, name)
+		params, _, err := buildPrintParams(cwd, name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,14 +59,14 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 			}
 		}
 	}
-	if _, err := buildPrintParams(cwd, "missing"); err == nil {
+	if _, _, err := buildPrintParams(cwd, "missing"); err == nil {
 		t.Fatal("unknown persona accepted")
 	}
 }
 
 func TestPrintMemoryWritesAreNotPrivileged(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	params, err := buildPrintParams(t.TempDir(), "")
+	params, _, err := buildPrintParams(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -391,3 +391,21 @@ func TestManualCompactionActivePathPersistsDetailsAndInheritsLegacyDetails(t *te
 	// PostCompact must tolerate a nil refreshMemory callback (used by tui host).
 	PostCompact(core.Compacted{Trigger: "manual"}, nil, reminder.NewQueue(), nil, nil)
 }
+
+func TestBuildParamsRecallTargetOverride(t *testing.T) {
+	mainProv := headlessProvider{aitest.New()}
+	recallProv := headlessProvider{aitest.New()}
+	params := BuildParams{
+		Provider: mainProv,
+		ModelID:  "main-model",
+		RecallTarget: &llm.ResolvedModel{
+			Provider:       recallProv,
+			ModelID:        "recall-model",
+			ThinkingEffort: "low",
+		},
+	}
+	rec := params.MemoryRecaller()
+	if rec.Provider != recallProv || rec.Model != "recall-model" || rec.Effort != "low" {
+		t.Fatalf("MemoryRecaller() = (%v, %q, %q), want recall override", rec.Provider, rec.Model, rec.Effort)
+	}
+}

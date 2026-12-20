@@ -106,6 +106,7 @@ func (r *nodeRunner) RunNode(ctx context.Context, c Call) (string, error) {
 		Description:         label,
 		Background:          true,
 		Model:               n.Config["model"],
+		Effort:              n.Config["effort"],
 		Mode:                n.Config["mode"],
 		OnActivity: func(msg string) {
 			r.task.AppendProgress(label + " ▸ " + msg)

@@ -73,7 +73,7 @@ func (h *acpHost) setConfig(ctx context.Context, request protocol.SetSessionConf
 			return protocol.SetSessionConfigOptionResponse{}, err
 		}
 		s.runtimeBuildParams.ModelID = id
-		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id)
+		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id, s.resolver)
 	}
 	return protocol.SetSessionConfigOptionResponse{ConfigOptions: s.configOptions()}, nil
 }

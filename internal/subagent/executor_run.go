@@ -351,7 +351,7 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 	// handoff, so mail sent while the fallback is built waits for it.
 	fallbackModel := false
 	result, err := run.inbox.run(ctx, ag, run.cfg.maxSteps, func(err error) bool {
-		fallbackModel = ctx.Err() == nil && run.recording.Err() == nil && (run.recorder == nil || run.recorder.Err() == nil) && !run.toolStarted && shouldRetryWithParentModel(err, run.cfg.modelID, e.parentModelID)
+		fallbackModel = !run.cfg.strict && ctx.Err() == nil && run.recording.Err() == nil && (run.recorder == nil || run.recorder.Err() == nil) && !run.toolStarted && shouldRetryWithParentModel(err, run.cfg.modelID, e.parentModelID)
 		return fallbackModel
 	})
 	if fallbackModel {

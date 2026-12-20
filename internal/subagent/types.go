@@ -300,9 +300,13 @@ type AgentConfig struct {
 	//   - "inherit" or empty — use the parent conversation's model
 	//   - an alias ("opus", "sonnet", "haiku") or a bare model id served by the
 	//     parent's provider
-	//   - "vendor/model" (e.g. "deepseek/deepseek-v4") to route to another
-	//     connected provider; the named vendor must be connected
+	//   - "vendor/model" or "vendor:auth/model" (e.g. "google:vertex/claude-sonnet-4-6")
+	//     to route to another connected provider/auth method
 	Model string `yaml:"model" json:"model"`
+
+	// Effort overrides the reasoning effort for this agent (e.g. "low", "high").
+	// Empty inherits the configured slot or model default.
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 
 	// PermissionMode is the default policy when no allow/deny rule matches.
 	PermissionMode PermissionMode `yaml:"mode" json:"mode"`

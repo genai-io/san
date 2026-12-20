@@ -141,7 +141,17 @@ func (s *Settings) SubagentModel() string {
 	if s.data == nil {
 		return ""
 	}
-	return s.data.SubagentModel
+	return s.data.ResolveModelConfig(SlotSubagent).Model
+}
+
+// ModelConfigFor returns the effective ModelConfig for slot.
+func (s *Settings) ModelConfigFor(slot ModelSlot) ModelConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data == nil {
+		return ModelConfig{}
+	}
+	return s.data.ResolveModelConfig(slot)
 }
 
 func (s *Settings) SearchProvider() string {

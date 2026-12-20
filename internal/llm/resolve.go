@@ -1,0 +1,244 @@
+package llm
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/genai-io/san/internal/setting"
+)
+
+// ResolvedModel is one concrete, ready-to-use model target.
+type ResolvedModel struct {
+	Provider       Provider
+	ProviderID     ProviderID
+	AuthMethod     AuthMethod
+	ModelID        string
+	ThinkingEffort string
+	Strict         bool
+	FellBack       bool
+	FallbackReason string
+}
+
+// SameTarget reports whether r and other point to the same provider, auth
+// method, and model ID. Callers that share the main prompt cache prefix
+// (/btw, recap, memory update) use this to decide whether prefix reuse applies.
+func (r ResolvedModel) SameTarget(other ResolvedModel) bool {
+	if r.ModelID == "" || r.ModelID != other.ModelID {
+		return false
+	}
+	rp, ra := NormalizeProviderAuth(r.ProviderID, r.AuthMethod)
+	op, oa := NormalizeProviderAuth(other.ProviderID, other.AuthMethod)
+	if rp == "" && r.Provider != nil {
+		rp, ra = ParseProviderKey(r.Provider.Name())
+	}
+	if op == "" && other.Provider != nil {
+		op, oa = ParseProviderKey(other.Provider.Name())
+	}
+	if rp != op {
+		return false
+	}
+	if ra != "" && oa != "" && ra != oa {
+		return false
+	}
+	return true
+}
+
+// CurrentModelInfo converts r into the store metadata shape.
+func (r ResolvedModel) CurrentModelInfo() *CurrentModelInfo {
+	if r.ModelID == "" && r.ProviderID == "" {
+		return nil
+	}
+	return &CurrentModelInfo{
+		Provider:   r.ProviderID,
+		AuthMethod: r.AuthMethod,
+		ModelID:    r.ModelID,
+	}
+}
+
+// Client constructs a configured *Client for r. When maxTokens <= 0 and store
+// is non-nil, the store's effective output cap is applied.
+func (r ResolvedModel) Client(store *Store, maxTokens int) *Client {
+	if r.Provider == nil || r.ModelID == "" {
+		return nil
+	}
+	if maxTokens <= 0 && store != nil {
+		if maxOut := store.EffectiveMaxOutput(r.ProviderID, r.AuthMethod, r.ModelID); maxOut > 0 {
+			maxTokens = OutputCap(maxOut)
+		}
+	}
+	c := NewClient(r.Provider, r.ModelID, maxTokens)
+	if r.ThinkingEffort != "" {
+		c.SetThinkingEffort(r.ThinkingEffort)
+	}
+	return c
+}
+
+// ResolveRequest describes one model lookup.
+type ResolveRequest struct {
+	Slot                setting.ModelSlot
+	Override            setting.ModelConfig
+	Fallback            ResolvedModel
+	DefaultLowestEffort bool
+}
+
+// Resolver resolves any AI slot or model reference to a concrete ResolvedModel,
+// caching open provider endpoints internally.
+type Resolver struct {
+	store    *Store
+	pool     *ProviderPool
+	settings func() *setting.Data
+}
+
+// NewResolver constructs a Resolver backed by store and a live settings getter.
+func NewResolver(store *Store, settings func() *setting.Data) *Resolver {
+	return &Resolver{
+		store:    store,
+		pool:     NewProviderPool(store),
+		settings: settings,
+	}
+}
+
+// ResolveProvider returns a cached Provider for (vendor, auth, modelID).
+func (r *Resolver) ResolveProvider(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
+	if r == nil || r.pool == nil {
+		return nil, fmt.Errorf("provider resolver is not configured")
+	}
+	return r.pool.Resolve(ctx, vendor, auth, modelID)
+}
+
+// Resolve resolves req into a concrete ResolvedModel. When a configured target
+// cannot be reached, Resolve falls back to req.Fallback unless Strict is set.
+func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolvedModel, error) {
+	fallback := normalizeResolvedModel(req.Fallback)
+	cfg := r.effectiveConfig(req.Slot, req.Override)
+
+	failOrFallback := func(err error) (ResolvedModel, error) {
+		if cfg.Strict || fallback.Provider == nil {
+			return ResolvedModel{}, err
+		}
+		out := fallback
+		out.FellBack = true
+		out.FallbackReason = err.Error()
+		return out, nil
+	}
+
+	parsed, err := ParseModelRef(cfg.Model)
+	if err != nil {
+		return failOrFallback(err)
+	}
+
+	var out ResolvedModel
+	switch {
+	case parsed.Inherit:
+		if fallback.Provider == nil {
+			return ResolvedModel{}, fmt.Errorf("no model configured for %q", req.Slot)
+		}
+		out = fallback
+		out.Strict = cfg.Strict
+	case parsed.Provider != "":
+		if r == nil || r.pool == nil {
+			return failOrFallback(fmt.Errorf("provider %q cannot be resolved: store unavailable", parsed.Provider))
+		}
+		p, err := r.pool.Resolve(ctx, parsed.Provider, parsed.AuthMethod, parsed.ModelID)
+		if err != nil || p == nil {
+			if err == nil {
+				err = fmt.Errorf("provider %q is unavailable", parsed.Provider)
+			}
+			return failOrFallback(err)
+		}
+		pid, auth := ParseProviderKey(p.Name())
+		if pid == "" {
+			pid = parsed.Provider
+		}
+		if auth == "" {
+			auth = parsed.AuthMethod
+		}
+		out = ResolvedModel{
+			Provider:   p,
+			ProviderID: pid,
+			AuthMethod: auth,
+			ModelID:    parsed.ModelID,
+			Strict:     cfg.Strict,
+		}
+	default:
+		if fallback.Provider == nil {
+			return ResolvedModel{}, fmt.Errorf("no provider available for model %q", parsed.ModelID)
+		}
+		out = ResolvedModel{
+			Provider:   fallback.Provider,
+			ProviderID: fallback.ProviderID,
+			AuthMethod: fallback.AuthMethod,
+			ModelID:    parsed.ModelID,
+			Strict:     cfg.Strict,
+		}
+	}
+
+	out.ThinkingEffort = r.resolveEffort(out, fallback, cfg.Effort, req.DefaultLowestEffort)
+	return out, nil
+}
+
+func (r *Resolver) effectiveConfig(slot setting.ModelSlot, override setting.ModelConfig) setting.ModelConfig {
+	var slotCfg setting.ModelConfig
+	if r != nil && r.settings != nil && slot != "" {
+		if data := r.settings(); data != nil {
+			slotCfg = data.ResolveModelConfig(slot)
+		}
+	}
+	if override.IsZero() {
+		return slotCfg
+	}
+	if override.IsInherit() {
+		return setting.ModelConfig{
+			Model:  "inherit",
+			Effort: strings.TrimSpace(override.Effort),
+			Strict: override.Strict,
+		}
+	}
+	if strings.TrimSpace(override.Model) != "" {
+		return setting.ModelConfig{
+			Model:  strings.TrimSpace(override.Model),
+			Effort: strings.TrimSpace(override.Effort),
+			Strict: override.Strict,
+		}
+	}
+	// Override specified only effort/strict: inherit the slot's model target.
+	out := slotCfg
+	if e := strings.TrimSpace(override.Effort); e != "" {
+		out.Effort = e
+	}
+	if override.Strict {
+		out.Strict = true
+	}
+	return out
+}
+
+func (r *Resolver) resolveEffort(target, fallback ResolvedModel, configured string, defaultLowest bool) string {
+	var store *Store
+	if r != nil {
+		store = r.store
+	}
+	info := target.CurrentModelInfo()
+	if configured != "" {
+		return ResolveThinkingEffortForModel(target.Provider, store, info, configured)
+	}
+	if defaultLowest {
+		if efforts := ThinkingEffortsForModel(target.Provider, store, info); len(efforts) > 0 {
+			return efforts[0]
+		}
+		return ""
+	}
+	if target.SameTarget(fallback) && fallback.ThinkingEffort != "" {
+		return fallback.ThinkingEffort
+	}
+	return ""
+}
+
+func normalizeResolvedModel(m ResolvedModel) ResolvedModel {
+	if m.Provider != nil && m.ProviderID == "" {
+		m.ProviderID, m.AuthMethod = ParseProviderKey(m.Provider.Name())
+	} else {
+		m.ProviderID, m.AuthMethod = NormalizeProviderAuth(m.ProviderID, m.AuthMethod)
+	}
+	return m
+}

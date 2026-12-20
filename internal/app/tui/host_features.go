@@ -142,7 +142,15 @@ func (h *Host) handleCompactCommand(args string) {
 		h.addNotice(chat.NoticeWarning, "Cannot compact while summarizing a branch.")
 		return
 	}
-	client := h.buildLLMClient()
+	resolved, rerr := h.resolveSlot(setting.SlotCompaction)
+	if rerr != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction model unavailable: %v", rerr))
+		return
+	}
+	client := resolved.Client(h.store, 0)
+	if client == nil {
+		client = h.buildLLMClient()
+	}
 	native := h.activeMessages()
 	msgs := client.RequestMessages(native)
 	if len(msgs) < core.MinMessagesToCompact {
@@ -265,12 +273,20 @@ func (h *Host) handleBtwCommand(args string) {
 		h.showStatus("Ask a side question without interrupting the main turn")
 		return
 	}
-	client := h.buildLLMClient()
+	resolved, rerr := h.resolveSlot(setting.SlotUtilityBtw)
+	if rerr != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Side question model unavailable: %v", rerr))
+		return
+	}
+	client := resolved.Client(h.store, 0)
 	if client == nil {
 		h.addNotice(chat.NoticeWarning, noProviderMsg)
 		return
 	}
 	sysPrompt, schemas := h.asidePrefix()
+	if !resolved.SameTarget(h.mainTarget()) {
+		schemas = nil
+	}
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{
 		Client:   client,

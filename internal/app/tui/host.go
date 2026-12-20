@@ -103,6 +103,7 @@ type Host struct {
 	fileViews    *fs.FileViews
 
 	// Active conversation state (UI goroutine owned)
+	resolver                  *llm.Resolver
 	provider                  llm.Provider
 	currentModel              *llm.CurrentModelInfo
 	thinkingEffort            string
@@ -850,6 +851,44 @@ func (h *Host) shutdownSessionHooks() {
 	if hooks := h.currentHooks(); hooks != nil {
 		hooks.Shutdown()
 	}
+}
+
+func (h *Host) modelResolver() *llm.Resolver {
+	if h.resolver == nil {
+		h.resolver = llm.NewResolver(h.store, func() *setting.Data {
+			if h.settings == nil {
+				return nil
+			}
+			return h.settings.Snapshot()
+		})
+	}
+	return h.resolver
+}
+
+func (h *Host) mainTarget() llm.ResolvedModel {
+	if h.provider == nil || h.currentModel == nil {
+		return llm.ResolvedModel{}
+	}
+	return llm.ResolvedModel{
+		Provider:       h.provider,
+		ProviderID:     h.currentModel.Provider,
+		AuthMethod:     h.currentModel.AuthMethod,
+		ModelID:        h.currentModel.ModelID,
+		ThinkingEffort: h.effectiveThinkingEffort(),
+	}
+}
+
+func (h *Host) resolveSlot(slot setting.ModelSlot, override ...setting.ModelConfig) (llm.ResolvedModel, error) {
+	var ov setting.ModelConfig
+	if len(override) > 0 {
+		ov = override[0]
+	}
+	return h.modelResolver().Resolve(context.Background(), llm.ResolveRequest{
+		Slot:                slot,
+		Override:            ov,
+		Fallback:            h.mainTarget(),
+		DefaultLowestEffort: slot == setting.SlotReflectRecall,
+	})
 }
 
 func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo) string {

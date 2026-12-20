@@ -24,7 +24,7 @@ import (
 func TestPrintRecordsNativeConversationAndFinalState(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	cwd := t.TempDir()
-	params, err := buildPrintParams(cwd, "")
+	params, _, err := buildPrintParams(cwd, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestPrintUpdatesProjectInstructionsWithoutMemoryUpdate(t *testing.T) {
 		aitest.Asks(ai.ToolCall{ID: "edit", Name: "Edit", Input: `{"file_path":"AGENTS.md","edits":[{"old_string":"Use make for builds.","new_string":"Use ninja for builds."}]}`}),
 		aitest.Says("Updated the repository instructions."),
 	)
-	params, err := buildPrintParams(cwd, "")
+	params, _, err := buildPrintParams(cwd, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestPrintRecallsBeforeInferenceWithoutTools(t *testing.T) {
 		}
 	}
 	driver := aitest.New(aitest.Says(`{"selected_memories":["topic.md"]}`), aitest.Says("print answer"))
-	params, err := buildPrintParams(cwd, "")
+	params, _, err := buildPrintParams(cwd, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestHeadlessAgentRecordsTopLevelNativeSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor, err := newExecutor(staticTestProvider{aitest.New(aitest.Says("headless result")).Client()}, cwd, "test", setting.NewData(), store, registry, pool)
+	executor, err := newExecutor(staticTestProvider{aitest.New(aitest.Says("headless result")).Client()}, cwd, "test", setting.NewData(), store, registry, pool, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestHeadlessAgentClosedStorePreventsModelInvocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := aitest.New(aitest.Says("must not run"))
-	executor, err := newExecutor(staticTestProvider{driver.Client()}, cwd, "test", setting.NewData(), store, registry, task.NewRunSet())
+	executor, err := newExecutor(staticTestProvider{driver.Client()}, cwd, "test", setting.NewData(), store, registry, task.NewRunSet(), nil)
 	if err == nil {
 		_, err = executor.Run(context.Background(), tool.AgentExecRequest{Prompt: "fail closed"})
 	}

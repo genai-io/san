@@ -85,13 +85,24 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			ModelID:    modelID,
 		}
 	}
+	if h.settings != nil {
+		if cfg := h.settings.ModelConfigFor(setting.SlotMain); !cfg.IsZero() && !cfg.IsInherit() {
+			if mainResolved, rerr := h.resolveSlot(setting.SlotMain); rerr == nil && mainResolved.Provider != nil && mainResolved.ModelID != "" {
+				h.provider = mainResolved.Provider
+				h.currentModel = mainResolved.CurrentModelInfo()
+				if mainResolved.ThinkingEffort != "" {
+					h.thinkingEffort = mainResolved.ThinkingEffort
+				}
+			}
+		}
+	}
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)
 		if h.currentModel != nil {
 			h.llmConn.SetCurrentModel(h.currentModel)
 		}
 	}
-	if h.currentModel != nil {
+	if h.currentModel != nil && h.thinkingEffort == "" {
 		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, store, h.currentModel, h.savedThinkingEffort(store, h.currentModel))
 	}
 }
@@ -415,7 +426,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.savedThinkingEffort(h.store, h.currentModel))
 	if h.hooks != nil {
-		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
 	}
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()

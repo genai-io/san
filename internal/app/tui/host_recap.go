@@ -17,6 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/reflect/recap"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -218,7 +219,11 @@ func (h *Host) deliverRecap() {
 }
 
 func (h *Host) writeRecap() {
-	client := h.buildLLMClient()
+	resolved, rerr := h.resolveSlot(setting.SlotReflectRecap)
+	var client *llm.Client
+	if rerr == nil {
+		client = resolved.Client(h.store, 0)
+	}
 	eng := h.engine
 	if client == nil || eng == nil {
 		h.recap.show = false
@@ -227,6 +232,9 @@ func (h *Host) writeRecap() {
 	}
 	h.clearRecapDraft()
 	system, tools := h.asidePrefix()
+	if !resolved.SameTarget(h.mainTarget()) {
+		tools = nil
+	}
 	msgs := h.activeMessages()
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{

@@ -1,0 +1,135 @@
+package setting
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func TestModelConfigJSONAndYAML(t *testing.T) {
+	raw := `{
+		"models": {
+			"main": "google:vertex/claude-sonnet-4-6",
+			"autopilot": {"model": "openai:api_key/gpt-5-mini", "effort": "low", "strict": true},
+			"compaction": {"model": "ollama/qwen3:32b", "thinkingEffort": "none"},
+			"reflect.memory": "inherit"
+		}
+	}`
+	var d Data
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if got := d.Models[SlotMain]; got != (ModelConfig{Model: "google:vertex/claude-sonnet-4-6"}) {
+		t.Fatalf("main = %+v", got)
+	}
+	if got := d.Models[SlotAutopilot]; got != (ModelConfig{Model: "openai:api_key/gpt-5-mini", Effort: "low", Strict: true}) {
+		t.Fatalf("autopilot = %+v", got)
+	}
+	if got := d.Models[SlotCompaction]; got != (ModelConfig{Model: "ollama/qwen3:32b", Effort: "none"}) {
+		t.Fatalf("compaction = %+v", got)
+	}
+	if !d.Models[SlotReflectMemory].IsInherit() {
+		t.Fatalf("reflect.memory should be inherit: %+v", d.Models[SlotReflectMemory])
+	}
+
+	// Compact string marshaling when Effort == "" && !Strict.
+	b, err := json.Marshal(d.Models[SlotMain])
+	if err != nil || string(b) != `"google:vertex/claude-sonnet-4-6"` {
+		t.Fatalf("MarshalJSON string form = %s, err=%v", string(b), err)
+	}
+
+	// YAML round-trip for string and object forms.
+	var y struct {
+		A ModelConfig `yaml:"a"`
+		B ModelConfig `yaml:"b"`
+	}
+	if err := yaml.Unmarshal([]byte("a: google:vertex/gemini-2.5-pro\nb:\n  model: openai:api_key/gpt-5-mini\n  effort: high\n  strict: true\n"), &y); err != nil {
+		t.Fatalf("yaml.Unmarshal: %v", err)
+	}
+	if y.A != (ModelConfig{Model: "google:vertex/gemini-2.5-pro"}) {
+		t.Fatalf("yaml A = %+v", y.A)
+	}
+	if y.B != (ModelConfig{Model: "openai:api_key/gpt-5-mini", Effort: "high", Strict: true}) {
+		t.Fatalf("yaml B = %+v", y.B)
+	}
+}
+
+func TestResolveModelConfigInheritanceAndLegacyCompat(t *testing.T) {
+	base := &Data{
+		Model:         "legacy-main",
+		SubagentModel: "deepseek/deepseek-v4",
+		AutoPilot:     AutoPilotSettings{Model: "anthropic/claude-haiku-4-5", ThinkingEffort: "low"},
+		Models: map[ModelSlot]ModelConfig{
+			SlotReflect:       {Model: "ollama/qwen3:32b", Strict: true},
+			SlotReflectMemory: {Model: "inherit"},
+			SlotReflectSkill:  {Effort: "high"},
+		},
+	}
+
+	if got := base.ResolveModelConfig(SlotMain); got.Model != "legacy-main" {
+		t.Fatalf("SlotMain = %+v, want legacy-main", got)
+	}
+	if got := base.ResolveModelConfig(SlotSubagent); got.Model != "deepseek/deepseek-v4" {
+		t.Fatalf("SlotSubagent = %+v, want legacy subagentModel", got)
+	}
+	if got := base.ResolveModelConfig(SlotAutopilotJudge); got != (ModelConfig{Model: "anthropic/claude-haiku-4-5", Effort: "low"}) {
+		t.Fatalf("SlotAutopilotJudge = %+v, want inherited legacy autoPilot", got)
+	}
+	if got := base.ResolveModelConfig(SlotReflectRecall); got != (ModelConfig{Model: "ollama/qwen3:32b", Strict: true}) {
+		t.Fatalf("SlotReflectRecall = %+v, want inherited reflect", got)
+	}
+	if got := base.ResolveModelConfig(SlotReflectMemory); !got.IsInherit() {
+		t.Fatalf("SlotReflectMemory = %+v, want explicit inherit reset", got)
+	}
+	if got := base.ResolveModelConfig(SlotReflectSkill); got != (ModelConfig{Model: "ollama/qwen3:32b", Effort: "high", Strict: true}) {
+		t.Fatalf("SlotReflectSkill = %+v, want model+strict from reflect with effort=high", got)
+	}
+
+	// Overlay overrides per slot and takes precedence over legacy fields.
+	overlay := &Data{
+		Models: map[ModelSlot]ModelConfig{
+			SlotSubagent:       {Model: "openai:api_key/gpt-5-mini"},
+			SlotAutopilotJudge: {Model: "google:vertex/gemini-2.5-flash", Effort: "low"},
+		},
+	}
+	merged := mergeSettings(base, overlay)
+	if got := merged.ResolveModelConfig(SlotSubagent); got.Model != "openai:api_key/gpt-5-mini" {
+		t.Fatalf("merged SlotSubagent = %+v", got)
+	}
+	if got := merged.ResolveModelConfig(SlotAutopilotJudge); got.Model != "google:vertex/gemini-2.5-flash" || got.Effort != "low" {
+		t.Fatalf("merged SlotAutopilotJudge = %+v", got)
+	}
+	// Sibling autopilot.steer still inherits from autopilot.
+	if got := merged.ResolveModelConfig(SlotAutopilotSteer); got.Model != "anthropic/claude-haiku-4-5" {
+		t.Fatalf("merged SlotAutopilotSteer = %+v", got)
+	}
+}
+
+func TestProjectSettingsFindingsReportsModels(t *testing.T) {
+	dir := t.TempDir()
+	sanDir := filepath.Join(dir, ".san")
+	if err := os.MkdirAll(sanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := `{"models": {"compaction": "openai:api_key/gpt-5-mini", "reflect.memory": "inherit"}}`
+	if err := os.WriteFile(filepath.Join(sanDir, "settings.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings := ProjectSettingsFindings(dir)
+	found := false
+	for _, f := range findings {
+		if strings.Contains(f, "route models for: compaction") {
+			found = true
+		}
+		if strings.Contains(f, "reflect.memory") {
+			t.Fatalf("inherit-only slot should not trigger trust finding: %q", f)
+		}
+	}
+	if !found {
+		t.Fatalf("ProjectSettingsFindings = %v, want compaction model routing finding", findings)
+	}
+}

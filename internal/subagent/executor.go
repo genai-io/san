@@ -47,6 +47,7 @@ type Executor struct {
 	provider                   llm.Provider
 	registry                   *Registry
 	resolver                   ProviderResolver // resolves "vendor/model" overrides; nil = same-provider only
+	modelResolver              *llm.Resolver    // unified slot/model resolver when wired by host
 	cwd                        string
 	parentModelID              string // Parent conversation's model ID (used when inheriting)
 	defaultModel               string // Configured model for the default worker; empty inherits.
@@ -75,6 +76,8 @@ type runConfig struct {
 	config      *AgentConfig
 	provider    llm.Provider // provider this run talks to (parent's, or a routed vendor)
 	modelID     string
+	effort      string
+	strict      bool
 	maxSteps    int
 	displayName string
 	brief       system.SubagentBrief // identity/charter for this run; immutable
@@ -162,6 +165,13 @@ func (e *Executor) SetProjectInstructions(instructions string) {
 // reusing the parent's provider. Unavailable routes fall back to the parent.
 func (e *Executor) SetResolver(r ProviderResolver) {
 	e.resolver = r
+}
+
+// SetModelResolver wires the unified llm.Resolver so subagents and their
+// compaction calls honor settings.json "models" (including auth method, effort,
+// and strict fallback policy).
+func (e *Executor) SetModelResolver(r *llm.Resolver) {
+	e.modelResolver = r
 }
 
 // SetSkillsDirectory provides the skills directory section so subagents
@@ -569,7 +579,15 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 		maxSteps = req.MaxSteps
 	}
 
-	provider, modelID, err := e.resolveModel(ctx, req.Model, e.configuredModel(config, req.Agent))
+	overrideModel := strings.TrimSpace(req.Model)
+	if overrideModel == "" {
+		overrideModel = strings.TrimSpace(e.configuredModel(config, req.Agent))
+	}
+	overrideEffort := strings.TrimSpace(req.Effort)
+	if overrideEffort == "" {
+		overrideEffort = strings.TrimSpace(config.Effort)
+	}
+	provider, modelID, effort, strict, err := e.resolveTarget(ctx, overrideModel, overrideEffort)
 	if err != nil {
 		return nil, err
 	}
@@ -579,6 +597,8 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 		config:      config,
 		provider:    provider,
 		modelID:     modelID,
+		effort:      effort,
+		strict:      strict,
 		maxSteps:    maxSteps,
 		displayName: displayName,
 		brief:       e.buildBrief(config, permMode),
@@ -717,6 +737,20 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	})
 
 	llmClient := llm.NewClient(rc.provider, rc.modelID, 0)
+	if rc.effort != "" {
+		llmClient.SetThinkingEffort(rc.effort)
+	}
+	compactClient := llmClient
+	if e.modelResolver != nil {
+		if resolved, err := e.modelResolver.Resolve(ctx, llm.ResolveRequest{
+			Slot:     setting.SlotCompaction,
+			Fallback: llm.ResolvedModel{Provider: rc.provider, ModelID: rc.modelID, ThinkingEffort: rc.effort},
+		}); err == nil {
+			if c := resolved.Client(llm.Default().Store(), 0); c != nil {
+				compactClient = c
+			}
+		}
+	}
 	agentConfig := core.Config{
 		Inference: core.InferenceConfig{
 			ResolveClient: llmClient.TurnClient,
@@ -724,7 +758,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 		},
 		Compaction: core.CompactionConfig{
 			Budget:    llmClient.CompactionThresholdFunc(e.compactionPolicy),
-			Summarize: subagentCompactFunc(llmClient, run.originalPrompt, run.recording, e.compactionPolicy, run.reminders...),
+			Summarize: subagentCompactFunc(compactClient, run.originalPrompt, run.recording, e.compactionPolicy, run.reminders...),
 		},
 		System:    sys,
 		Tools:     tools,
@@ -846,7 +880,7 @@ func subagentCompactFunc(client *llm.Client, task string, owner *session.Session
 			TokensBefore: (&ai.Request{Messages: msgs}).EstimateTokens(),
 			Details:      details,
 		})
-		text, incremental := core.PrepareCompactionText(msgs, core.CompactionTextOptions{})
+		text, incremental := core.PrepareCompactionText(client.RequestMessages(msgs), core.CompactionTextOptions{})
 		resp, err := client.CompleteUncached(ctx, system.ResolveCompactPrompt(policy, incremental), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
@@ -943,6 +977,26 @@ func (e *Executor) fireSubagentStop(handler hook.Handler, req tool.AgentExecRequ
 		LastAssistantMessage: resultContent,
 		StopHookActive:       handler.StopHookActive(),
 	})
+}
+
+func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort string) (llm.Provider, string, string, bool, error) {
+	if e.modelResolver != nil {
+		override := setting.ModelConfig{Model: modelRef, Effort: effort}
+		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" {
+			override.Model = resolveModelAlias(parsed.ModelID)
+		}
+		resolved, err := e.modelResolver.Resolve(ctx, llm.ResolveRequest{
+			Slot:     setting.SlotSubagent,
+			Override: override,
+			Fallback: llm.ResolvedModel{Provider: e.provider, ModelID: e.parentModelID},
+		})
+		if err != nil {
+			return nil, "", "", false, err
+		}
+		return resolved.Provider, resolved.ModelID, resolved.ThinkingEffort, resolved.Strict, nil
+	}
+	p, m, err := e.resolveModel(ctx, modelRef, "")
+	return p, m, effort, false, err
 }
 
 // resolveModel picks the provider and model id for a run, by priority:

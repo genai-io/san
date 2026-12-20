@@ -161,6 +161,79 @@ func TestResolveModelRoutesAuthQualifiedRefToResolver(t *testing.T) {
 	}
 }
 
+type effortStubProvider struct {
+	stubProvider
+	efforts       []string
+	defaultEffort string
+}
+
+func (p effortStubProvider) ThinkingEfforts(string) []string     { return p.efforts }
+func (p effortStubProvider) DefaultThinkingEffort(string) string { return p.defaultEffort }
+
+func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const vendor llm.ProviderID = "subagent-resolver-test"
+	childProv := &effortStubProvider{
+		stubProvider:  stubProvider{},
+		efforts:       []string{"low", "medium", "high"},
+		defaultEffort: "low",
+	}
+	llm.RegisterProviderDisplay(vendor, llm.ProviderDisplay{Name: "Subagent Test"})
+	llm.Register(llm.Meta{Provider: vendor, AuthMethod: llm.AuthAPIKey}, func(context.Context) (llm.Provider, error) { return childProv, nil })
+	t.Cleanup(func() { llm.Unregister(vendor, llm.AuthAPIKey) })
+
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Connect(vendor, llm.AuthAPIKey); err != nil {
+		t.Fatal(err)
+	}
+
+	parentProv := &effortStubProvider{
+		efforts:       []string{"low", "medium", "high"},
+		defaultEffort: "low",
+	}
+	cfg := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: string(vendor) + ":api_key/worker-model", Effort: "low", Strict: true},
+		},
+	}
+	e := &Executor{
+		provider:      parentProv,
+		parentModelID: "parent-model",
+		modelResolver: llm.NewResolver(store, func() *setting.Data { return cfg }),
+	}
+
+	// Default subagent inherits SlotSubagent model, effort, and strictness.
+	_, modelID, effort, strict, err := e.resolveTarget(context.Background(), "", "")
+	if err != nil {
+		t.Fatalf("resolveTarget(default) error = %v", err)
+	}
+	if modelID != "worker-model" || effort != "low" || !strict {
+		t.Fatalf("resolveTarget(default) = (%q, %q, %v), want (worker-model, low, true)", modelID, effort, strict)
+	}
+
+	// Reviewer agent specifying only effort="high" keeps SlotSubagent model at high effort.
+	_, modelID, effort, _, err = e.resolveTarget(context.Background(), "", "high")
+	if err != nil {
+		t.Fatalf("resolveTarget(effort-only) error = %v", err)
+	}
+	if modelID != "worker-model" || effort != "high" {
+		t.Fatalf("resolveTarget(effort-only) = (%q, %q), want (worker-model, high)", modelID, effort)
+	}
+
+	// Explicit "inherit" with effort="high" runs parent model at high effort.
+	p, modelID, effort, _, err := e.resolveTarget(context.Background(), "inherit", "high")
+	if err != nil {
+		t.Fatalf("resolveTarget(inherit+high) error = %v", err)
+	}
+	if p != parentProv || modelID != "parent-model" || effort != "high" {
+		t.Fatalf("resolveTarget(inherit+high) = (%v, %q, %q)", p, modelID, effort)
+	}
+}
+
 func TestResolveModelQualifiedRefWithoutResolverInheritsParent(t *testing.T) {
 	executor := &Executor{parentModelID: "parent-model"} // no resolver wired
 
