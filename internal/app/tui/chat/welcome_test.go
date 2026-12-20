@@ -60,7 +60,7 @@ func TestWelcomeLeftInsetAndNarrowFallback(t *testing.T) {
 }
 
 func TestWelcomeInlineImageProtocols(t *testing.T) {
-	cufRe := regexp.MustCompile(`\x1b\[\d*C`)
+	cufRe := regexp.MustCompile(`\x1b\[\d+C`)
 	for _, tc := range []struct {
 		name     string
 		proto    ansi.ImageProtocol
@@ -69,8 +69,8 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 		cwdRow   int
 	}{
 		{"kitty placeholder", ansi.ImageProtocolKittyPlaceholder, "\U0010EEEE", 5, 2},
-		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G", 6, 4},
-		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File=", 6, 4},
+		{"kitty direct", ansi.ImageProtocolKitty, "\x1b_G", 5, 2},
+		{"iterm2", ansi.ImageProtocolITerm2, "\x1b]1337;File=", 5, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := NewWelcome("/workspace/genai-io/san")
@@ -92,15 +92,13 @@ func TestWelcomeInlineImageProtocols(t *testing.T) {
 			if !strings.Contains(ansi.Strip(cwdRow), "/workspace/genai-io/san") {
 				t.Fatalf("expected cwd on row %d, got %q", tc.cwdRow, ansi.Strip(cwdRow))
 			}
-			if cufRe.MatchString(cwdRow) {
-				t.Fatalf("cwd row must not use CSI CUF positioning: %q", cwdRow)
-			}
-			if tc.proto != ansi.ImageProtocolKittyPlaceholder {
-				if rows[2] != "" {
-					t.Fatalf("direct protocol must leave middle image row empty to avoid overwriting image cells, got %q", rows[2])
+			if tc.proto == ansi.ImageProtocolKittyPlaceholder {
+				if cufRe.MatchString(cwdRow) {
+					t.Fatalf("placeholder cwd row must not use CSI CUF positioning: %q", cwdRow)
 				}
-				if got := ansi.Strip(cwdRow); got != "  /workspace/genai-io/san" {
-					t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
+			} else {
+				if !cufRe.MatchString(cwdRow) {
+					t.Fatalf("direct protocol cwd row should use CSI CUF to avoid overwriting image cells: %q", cwdRow)
 				}
 			}
 			comp := ansi.Composite(cwdRow, "[overlay]", 10, 9, 80)
@@ -175,17 +173,17 @@ func TestWelcomeAdaptsLogoColumnsToTerminalCellAspect(t *testing.T) {
 		ImageProtocol: ansi.ImageProtocolKitty,
 	}
 	rows := w.Render(directCtx, 80)
-	if len(rows) != 6 {
-		t.Fatalf("expected 6 rows for direct protocol, got %d", len(rows))
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 rows for direct protocol, got %d", len(rows))
 	}
 	if !strings.Contains(rows[1], ",c=8,r=3") {
 		t.Fatalf("expected tall terminal cells (9x21) to widen equilateral logo to c=8,r=3, got %q", rows[1])
 	}
-	if rows[2] != "" {
-		t.Fatalf("expected empty middle row for direct protocol, got %q", rows[2])
+	if !strings.HasPrefix(rows[2], "\x1b[13C") {
+		t.Fatalf("expected direct protocol middle row to skip 13 cols (2+8+3), got %q", rows[2])
 	}
-	if got := ansi.Strip(rows[4]); got != "  /workspace/genai-io/san" {
-		t.Fatalf("direct protocol cwd row = %q, want %q", got, "  /workspace/genai-io/san")
+	if got := ansi.Strip(rows[2]); got != "/workspace/genai-io/san" {
+		t.Fatalf("direct protocol cwd row = %q, want %q", got, "/workspace/genai-io/san")
 	}
 
 	var upload strings.Builder
