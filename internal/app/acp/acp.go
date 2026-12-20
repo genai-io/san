@@ -237,6 +237,9 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		return protocol.NewSessionResponse{}, err
 	}
 	llmStore, _ := llm.NewStoreForCwd(req.CWD)
+	if llmStore == nil {
+		llmStore = llm.Default().Store()
+	}
 	s.resolver = llm.NewResolver(llmStore, func() *setting.Data { return settings })
 	s.hooks = hook.NewEngine(settings, opened.ID(), req.CWD, opened.Path())
 	apphook.Bind(s.hooks, h.provider, opened, modelID, s.resolver)
@@ -254,17 +257,8 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		memory = setting.MemoryStoreFor(req.CWD)
 	}
 	policy := s.permissions.ForDirectory(req.CWD)
-	fallbackTarget := llm.ResolvedModel{Provider: h.provider, ModelID: modelID}
-	var compactClient *llm.Client
-	if resolvedCompact, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotCompaction, Fallback: fallbackTarget}); rerr == nil && !resolvedCompact.SameTarget(fallbackTarget) {
-		compactClient = resolvedCompact.Client(llmStore, 0)
-	}
-	var recallTarget *llm.ResolvedModel
-	if resolvedRecall, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotReflectRecall, Fallback: fallbackTarget, DefaultLowestEffort: true}); rerr == nil {
-		recallTarget = &resolvedRecall
-	}
 	s.runtimeBuildParams = agentruntime.BuildParams{SessionID: opened.ID(), CWD: req.CWD, DocsDir: agentruntime.EnsureDocsDir(), Provider: h.provider, ModelID: modelID,
-		MaxTokens: setting.DefaultMaxTokens, CompactClient: compactClient, RecallTarget: recallTarget, Skills: skills, Plugins: plugins, PluginRoot: s.runtime.PluginRoot,
+		MaxTokens: setting.DefaultMaxTokens, Skills: skills, Plugins: plugins, PluginRoot: s.runtime.PluginRoot,
 		MCPTools:  mcp.AsCoreTools(servers.ToolSchemas(), servers),
 		FileViews: fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,
 		ToolResponse: func(callID string, response any) { s.toolResponses.Store(callID, response) },
@@ -277,6 +271,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		CompactionPolicy: setting.New(settings).Compaction,
 		FileCache:        filecache.New(),
 	}
+	s.refreshSlotTargets(ctx)
 	if history != nil {
 		if generation := history.Config().GenerationOptions; generation != nil {
 			if generation.MaxTokens != nil {

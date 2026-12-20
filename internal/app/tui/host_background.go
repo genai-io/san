@@ -95,7 +95,8 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 		}
 		return false
 	}
-	sameAsMain := target.SameTarget(h.mainTarget())
+	mainTarget := h.mainTarget()
+	sameAsMain := target.SameTarget(mainTarget)
 	var detachedClient *llm.Client
 	if !sameAsMain {
 		detachedClient = target.Client(h.store, 0)
@@ -111,9 +112,13 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	}
 	go func() {
 		req, err := prefix.Request(ctx, owner)
-		if err == nil && req != nil && !sameAsMain && detachedClient != nil {
-			req.Messages = detachedClient.RequestMessages(req.Messages)
-			req.Tools = nil
+		if err == nil && req != nil {
+			if !sameAsMain && detachedClient != nil {
+				req.Messages = detachedClient.RequestMessages(req.Messages)
+			}
+			if !sameAsMain || target.ThinkingEffort != mainTarget.ThinkingEffort {
+				req.Effort = ai.Effort(target.ThinkingEffort)
+			}
 		}
 		var change *memory.Change
 		if err == nil {
@@ -411,7 +416,14 @@ func (h *Host) startPromptSuggestion() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	h.promptSuggestCancel = cancel
-	provider, modelID, effort := resolved.Provider, resolved.ModelID, resolved.ThinkingEffort
+	provider, modelID, effort := resolved.Provider, resolved.ModelID, ""
+	maxTokens := 120
+	if h.settings != nil && h.settings.ModelConfigFor(setting.SlotUtilitySuggest).Effort != "" {
+		effort = resolved.ThinkingEffort
+		if effort != "" {
+			maxTokens = 1024
+		}
+	}
 	snap := owner.Snapshot()
 	msgs := snap.AllMessages()
 	if len(msgs) > 12 {
@@ -431,7 +443,7 @@ func (h *Host) startPromptSuggestion() {
 		resp, err := aside.Complete(ctx, provider, llm.CompletionOptions{
 			Model:          modelID,
 			Messages:       reqMsgs,
-			MaxTokens:      120,
+			MaxTokens:      maxTokens,
 			ThinkingEffort: effort,
 		}, scope)
 		if scope != nil {

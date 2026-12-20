@@ -143,6 +143,16 @@ func NewProviderPool(store *Store) *ProviderPool {
 	return &ProviderPool{store: store, byKey: make(map[string]Provider)}
 }
 
+// Reset drops all cached provider endpoints so updated credentials take effect.
+func (p *ProviderPool) Reset() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	clear(p.byKey)
+	p.mu.Unlock()
+}
+
 // Resolve returns a cached Provider for a connected vendor (and optional auth
 // method). When auth is explicit, that exact connection must be active. When
 // auth is empty and multiple auth methods are connected for the vendor,

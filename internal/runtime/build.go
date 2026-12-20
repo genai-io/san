@@ -444,7 +444,7 @@ func (p BuildParams) MemoryRecaller() Recaller {
 		if p.RecallTarget.ThinkingEffort != "" {
 			effort = p.RecallTarget.ThinkingEffort
 		} else {
-			effort = LowestEffort(provider, llm.Default().Store(), p.RecallTarget.CurrentModelInfo())
+			effort = LowestEffort(provider, nil, p.RecallTarget.CurrentModelInfo())
 		}
 	}
 	r := Recaller{Provider: provider, Model: modelID, Effort: effort, Recording: p.Recording, IndexLimits: p.AutoMemory.IndexLimits}

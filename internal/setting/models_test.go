@@ -107,6 +107,54 @@ func TestResolveModelConfigInheritanceAndLegacyCompat(t *testing.T) {
 	if got := merged.ResolveModelConfig(SlotAutopilotSteer); got.Model != "anthropic/claude-haiku-4-5" {
 		t.Fatalf("merged SlotAutopilotSteer = %+v", got)
 	}
+
+	// Higher-layer legacy fields must override lower-layer models.<slot>.
+	legacyOverlay := &Data{
+		Model:         "claude-haiku-4-5",
+		SubagentModel: "claude-sonnet-4-6",
+		AutoPilot:     AutoPilotSettings{Model: "gpt-5-mini", ThinkingEffort: "low"},
+	}
+	baseWithModels := &Data{
+		Models: map[ModelSlot]ModelConfig{
+			SlotMain:      {Model: "openai:api_key/gpt-5", Effort: "high"},
+			SlotSubagent:  {Model: "openai:api_key/gpt-5-mini", Effort: "medium"},
+			SlotAutopilot: {Model: "anthropic/claude-opus-4-6", Effort: "high"},
+		},
+	}
+	mergedLegacy := mergeSettings(baseWithModels, legacyOverlay)
+	if got := mergedLegacy.ResolveModelConfig(SlotMain); got.Model != "claude-haiku-4-5" || got.Effort != "" {
+		t.Fatalf("legacy overlay SlotMain = %+v, want claude-haiku-4-5 without base effort", got)
+	}
+	if got := mergedLegacy.ResolveModelConfig(SlotSubagent); got.Model != "claude-sonnet-4-6" || got.Effort != "" {
+		t.Fatalf("legacy overlay SlotSubagent = %+v", got)
+	}
+	if got := mergedLegacy.ResolveModelConfig(SlotAutopilot); got.Model != "gpt-5-mini" || got.Effort != "low" {
+		t.Fatalf("legacy overlay SlotAutopilot = %+v", got)
+	}
+
+	// Child slot specifying a different Model must NOT inherit parent category's Effort.
+	catData := &Data{
+		Models: map[ModelSlot]ModelConfig{
+			SlotReflect:       {Model: "anthropic/claude-opus-4-6", Effort: "high"},
+			SlotReflectRecall: {Model: "openai:api_key/gpt-5-mini"},
+			SlotReflectSkill:  {Effort: "medium"},
+		},
+	}
+	if got := catData.ResolveModelConfig(SlotReflectRecall); got.Model != "openai:api_key/gpt-5-mini" || got.Effort != "" {
+		t.Fatalf("child with explicit model inherited parent effort: %+v", got)
+	}
+	if got := catData.ResolveModelConfig(SlotReflectSkill); got.Model != "anthropic/claude-opus-4-6" || got.Effort != "medium" {
+		t.Fatalf("effort-only child = %+v", got)
+	}
+
+	// Single file with legacy model + effort-only models.main merges both.
+	sameFile := &Data{
+		Model:  "claude-sonnet-4-6",
+		Models: map[ModelSlot]ModelConfig{SlotMain: {Effort: "high"}},
+	}
+	if got := sameFile.ResolveModelConfig(SlotMain); got.Model != "claude-sonnet-4-6" || got.Effort != "high" {
+		t.Fatalf("same-file legacy + effort-only SlotMain = %+v", got)
+	}
 }
 
 func TestProjectSettingsFindingsReportsModels(t *testing.T) {

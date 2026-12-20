@@ -117,12 +117,26 @@ func TestResolverSlotsMultiAuthEffortAndStrict(t *testing.T) {
 		t.Fatal("expected error for strict unconnected slot")
 	}
 
-	// Non-strict unconnected target falls back to mainTarget with FellBack=true.
-	got, err = resolver.Resolve(ctx, ResolveRequest{Slot: setting.SlotUtilityGroup, Fallback: mainTarget})
+	// Non-strict unconnected target falls back to mainTarget with FellBack=true
+	// and applies DefaultLowestEffort on fallback.
+	highMain := mainTarget
+	highMain.ThinkingEffort = "high"
+	got, err = resolver.Resolve(ctx, ResolveRequest{Slot: setting.SlotUtilityGroup, Fallback: highMain, DefaultLowestEffort: true})
 	if err != nil {
 		t.Fatalf("Resolve(non-strict unconnected) error = %v", err)
 	}
-	if !got.FellBack || !got.SameTarget(mainTarget) || got.FallbackReason == "" {
-		t.Fatalf("Resolve(non-strict unconnected) = %+v, want fallback to mainTarget", got)
+	if !got.FellBack || !got.SameTarget(highMain) || got.FallbackReason == "" || got.ThinkingEffort != "low" {
+		t.Fatalf("Resolve(non-strict unconnected) = %+v, want fallback with lowest effort", got)
+	}
+
+	// SameTarget distinguishes auth methods even when AuthMethod is only on Provider.Name(),
+	// and rejects targets with empty provider identity.
+	subTarget := ResolvedModel{Provider: subProv, ProviderID: vendor, ModelID: "shared-model"}
+	apiTarget := ResolvedModel{Provider: apiProv, ProviderID: vendor, AuthMethod: AuthAPIKey, ModelID: "shared-model"}
+	if subTarget.SameTarget(apiTarget) {
+		t.Fatal("SameTarget must distinguish different auth methods inferred from Provider.Name()")
+	}
+	if (ResolvedModel{ModelID: "m"}).SameTarget(ResolvedModel{ModelID: "m"}) {
+		t.Fatal("SameTarget must return false when ProviderID is empty")
 	}
 }

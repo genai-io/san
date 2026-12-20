@@ -537,10 +537,15 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	}
 	params.ThinkingEffort = h.effectiveThinkingEffort()
 	mainTarget := h.mainTarget()
-	if resolvedCompact, err := h.resolveSlot(setting.SlotCompaction); err == nil && !resolvedCompact.SameTarget(mainTarget) {
+	if resolvedCompact, err := h.resolveSlot(setting.SlotCompaction); err != nil {
+		params.CompactClient = llm.NewFailingClient(err)
+	} else if !resolvedCompact.SameTarget(mainTarget) || resolvedCompact.ThinkingEffort != mainTarget.ThinkingEffort {
 		params.CompactClient = resolvedCompact.Client(h.store, 0)
 	}
-	if resolvedRecall, err := h.resolveSlot(setting.SlotReflectRecall); err == nil {
+	if resolvedRecall, err := h.resolveSlot(setting.SlotReflectRecall); err != nil {
+		failed := llm.FailingResolvedModel(err)
+		params.RecallTarget = &failed
+	} else {
 		params.RecallTarget = &resolvedRecall
 	}
 	params.CWDFunc = func() string {

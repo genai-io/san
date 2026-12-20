@@ -105,4 +105,16 @@ func TestCompleterResolvesHookSlotAndCrossAuthModel(t *testing.T) {
 	if mainProv.lastModel != "" {
 		t.Fatalf("mainProv should not have been called, got %q", mainProv.lastModel)
 	}
+
+	// 3. Explicit hook cmd.Model = "inherit" bypasses utility.hook and uses mainProv.
+	res, err = completer(context.Background(), "sys", "user", "inherit")
+	if err != nil {
+		t.Fatalf("Completer(inherit) error = %v", err)
+	}
+	if err := res.Finish(context.Background(), hook.HookFiredAudit{Source: "test-hook", Event: "PreToolUse", Outcome: session.HookRan}); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if mainProv.lastModel != "main-model" {
+		t.Fatalf("mainProv.lastModel = %q, want main-model", mainProv.lastModel)
+	}
 }

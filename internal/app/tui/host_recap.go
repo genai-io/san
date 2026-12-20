@@ -7,6 +7,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -226,15 +227,15 @@ func (h *Host) writeRecap() {
 	}
 	eng := h.engine
 	if client == nil || eng == nil {
+		if rerr != nil && h.recap.show {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Recap model unavailable: %v", rerr))
+		}
 		h.recap.show = false
 		h.closeRecapCard()
 		return
 	}
 	h.clearRecapDraft()
 	system, tools := h.asidePrefix()
-	if !resolved.SameTarget(h.mainTarget()) {
-		tools = nil
-	}
 	msgs := h.activeMessages()
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{

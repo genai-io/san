@@ -581,7 +581,13 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 
 	overrideModel := strings.TrimSpace(req.Model)
 	if overrideModel == "" {
-		overrideModel = strings.TrimSpace(e.configuredModel(config, req.Agent))
+		if e.modelResolver != nil {
+			if strings.TrimSpace(req.Agent) != "" && !config.displayOnly {
+				overrideModel = strings.TrimSpace(config.Model)
+			}
+		} else {
+			overrideModel = strings.TrimSpace(e.configuredModel(config, req.Agent))
+		}
 	}
 	overrideEffort := strings.TrimSpace(req.Effort)
 	if overrideEffort == "" {
@@ -742,11 +748,14 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	}
 	compactClient := llmClient
 	if e.modelResolver != nil {
+		workerTarget := llm.ResolvedModel{Provider: rc.provider, ModelID: rc.modelID, ThinkingEffort: rc.effort}
 		if resolved, err := e.modelResolver.Resolve(ctx, llm.ResolveRequest{
 			Slot:     setting.SlotCompaction,
-			Fallback: llm.ResolvedModel{Provider: rc.provider, ModelID: rc.modelID, ThinkingEffort: rc.effort},
-		}); err == nil {
-			if c := resolved.Client(llm.Default().Store(), 0); c != nil {
+			Fallback: workerTarget,
+		}); err != nil {
+			compactClient = llm.NewFailingClient(err)
+		} else if !resolved.SameTarget(workerTarget) || resolved.ThinkingEffort != workerTarget.ThinkingEffort {
+			if c := resolved.Client(e.modelResolver.Store(), 0); c != nil {
 				compactClient = c
 			}
 		}

@@ -284,9 +284,6 @@ func (h *Host) handleBtwCommand(args string) {
 		return
 	}
 	sysPrompt, schemas := h.asidePrefix()
-	if !resolved.SameTarget(h.mainTarget()) {
-		schemas = nil
-	}
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{
 		Client:   client,

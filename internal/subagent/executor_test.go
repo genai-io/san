@@ -232,6 +232,28 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	if p != parentProv || modelID != "parent-model" || effort != "high" {
 		t.Fatalf("resolveTarget(inherit+high) = (%v, %q, %q)", p, modelID, effort)
 	}
+
+	// SetDefaultModel must not wipe SlotSubagent Effort/Strict when modelResolver is wired.
+	e.SetDefaultModel(cfg.ResolveModelConfig(setting.SlotSubagent).Model)
+	run, err := e.prepareRun(context.Background(), tool.AgentExecRequest{Prompt: "default worker"})
+	if err != nil {
+		t.Fatalf("prepareRun(default worker) error = %v", err)
+	}
+	if run.cfg.modelID != "worker-model" || run.cfg.effort != "low" || !run.cfg.strict {
+		t.Fatalf("prepareRun(default worker) = (%q, %q, %v), want (worker-model, low, true)", run.cfg.modelID, run.cfg.effort, run.cfg.strict)
+	}
+
+	// Named AgentConfig.Effort survives AgentConfig.snapshot() through prepareRun.
+	run, err = e.prepareRun(context.Background(), tool.AgentExecRequest{
+		Prompt:              "review code",
+		ResolvedAgentConfig: &AgentConfig{Name: "reviewer", Effort: "high"},
+	})
+	if err != nil {
+		t.Fatalf("prepareRun(named effort) error = %v", err)
+	}
+	if run.cfg.effort != "high" {
+		t.Fatalf("prepareRun(named effort) effort = %q, want high", run.cfg.effort)
+	}
 }
 
 func TestResolveModelQualifiedRefWithoutResolverInheritsParent(t *testing.T) {

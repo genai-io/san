@@ -300,10 +300,8 @@ func (h *Host) reconfigureAgentTool() {
 		executor.SetDefaultModel(h.settings.SubagentModel())
 		executor.SetCompactionPolicy(h.settings.Compaction)
 	}
-	if h.store != nil {
-		executor.SetResolver(llm.NewProviderPool(h.store))
-	}
-	executor.SetModelResolver(h.modelResolver())
+	resolver := h.modelResolver()
+	executor.SetModelResolver(resolver)
 	perms := h.sessionPerms
 	executor.SetParentPermissionMode(func() subagent.PermissionMode {
 		if perms == nil {
@@ -327,7 +325,7 @@ func (h *Host) reconfigureAgentTool() {
 		if parentHooks == nil {
 			return nil, nil, nil
 		}
-		return apphook.BindChild(apphook.ForChild(parentHooks, owner), provider, owner, model, h.modelResolver())
+		return apphook.BindChild(apphook.ForChild(parentHooks, owner), provider, owner, model, resolver)
 	})
 	files := h.fileCache
 	executor.SetPostTool(func(handler hook.Handler, result core.ToolResult, effect any) error {

@@ -159,7 +159,6 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 		return err
 	}
 	executor.SetDefaultModel(workerSettings.ResolveModelConfig(setting.SlotSubagent).Model)
-	executor.SetResolver(llm.NewProviderPool(llmStore))
 
 	if opts.Name != "" {
 		fmt.Printf("Agent: %s\n", opts.Name)

@@ -52,20 +52,36 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		return err
 	}
 	llmStore, _ := llm.NewStoreForCwd(cwd)
-	resolver := llm.NewResolver(llmStore, func() *setting.Data { return settings })
-	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID}
-	if resolvedMain, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
-		Slot:     setting.SlotMain,
-		Fallback: fallback,
-	}); rerr == nil && resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
-		llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
-		if resolvedMain.ThinkingEffort != "" {
-			params.ThinkingEffort = resolvedMain.ThinkingEffort
-		}
-		fallback = resolvedMain
+	if llmStore == nil {
+		llmStore = llm.Default().Store()
 	}
-	if opts.Persona != "" && params.ModelID != "" && settings.Models[setting.SlotMain].IsZero() {
-		if models, err := llmProvider.ListModels(ctx); err == nil {
+	resolver := llm.NewResolver(llmStore, func() *setting.Data { return settings })
+	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
+	if !settings.Models[setting.SlotMain].IsZero() {
+		resolvedMain, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+			Slot:     setting.SlotMain,
+			Fallback: fallback,
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+			llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+			if resolvedMain.ThinkingEffort != "" {
+				params.ThinkingEffort = resolvedMain.ThinkingEffort
+			}
+			fallback = resolvedMain
+		}
+	} else if opts.Persona != "" && params.ModelID != "" {
+		if strings.Contains(params.ModelID, "/") {
+			if resolvedMain, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+				Override: setting.ModelConfig{Model: params.ModelID},
+				Fallback: fallback,
+			}); rerr == nil && resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+				llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+				fallback = resolvedMain
+			}
+		} else if models, err := llmProvider.ListModels(ctx); err == nil {
 			for _, m := range models {
 				if m.ID == params.ModelID {
 					modelID = params.ModelID
@@ -76,10 +92,15 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		}
 	}
 	params.Provider, params.ModelID = llmProvider, modelID
-	if resolvedCompact, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotCompaction, Fallback: fallback}); rerr == nil && !resolvedCompact.SameTarget(fallback) {
+	if resolvedCompact, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotCompaction, Fallback: fallback}); rerr != nil {
+		params.CompactClient = llm.NewFailingClient(rerr)
+	} else if !resolvedCompact.SameTarget(fallback) || resolvedCompact.ThinkingEffort != fallback.ThinkingEffort {
 		params.CompactClient = resolvedCompact.Client(llmStore, 0)
 	}
-	if resolvedRecall, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotReflectRecall, Fallback: fallback, DefaultLowestEffort: true}); rerr == nil {
+	if resolvedRecall, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotReflectRecall, Fallback: fallback, DefaultLowestEffort: true}); rerr != nil {
+		failed := llm.FailingResolvedModel(rerr)
+		params.RecallTarget = &failed
+	} else {
 		params.RecallTarget = &resolvedRecall
 	}
 	if outFormat == PrintFormatJSON {

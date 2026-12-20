@@ -127,6 +127,13 @@ func (m ModelConfig) MarshalJSON() ([]byte, error) {
 }
 
 func (m *ModelConfig) UnmarshalYAML(value *yaml.Node) error {
+	if value != nil && value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value == nil {
+		*m = ModelConfig{}
+		return nil
+	}
 	switch value.Kind {
 	case 0:
 		*m = ModelConfig{}
@@ -201,35 +208,50 @@ func (d *Data) ResolveModelConfig(slot ModelSlot) ModelConfig {
 	out := direct
 	if out.Model == "" {
 		out.Model = base.Model
-	}
-	if out.Effort == "" {
-		out.Effort = base.Effort
+		if out.Effort == "" {
+			out.Effort = base.Effort
+		}
 	}
 	out.Strict = out.Strict || base.Strict
 	return out
 }
 
 func (d *Data) slotConfig(slot ModelSlot) (ModelConfig, bool) {
+	legacy := d.legacySlotConfig(slot)
 	if cfg, ok := d.Models[slot]; ok && !cfg.IsZero() {
-		return cfg.normalized(), true
+		out := cfg.normalized()
+		if out.Model == "" && legacy.Model != "" {
+			out.Model = legacy.Model
+		}
+		if out.Effort == "" && out.Model == legacy.Model && legacy.Effort != "" {
+			out.Effort = legacy.Effort
+		}
+		return out, true
 	}
+	if !legacy.IsZero() {
+		return legacy, true
+	}
+	return ModelConfig{}, false
+}
+
+func (d *Data) legacySlotConfig(slot ModelSlot) ModelConfig {
 	switch slot {
 	case SlotMain:
 		if s := strings.TrimSpace(d.Model); s != "" {
-			return ModelConfig{Model: s}, true
+			return ModelConfig{Model: s}
 		}
 	case SlotSubagent:
 		if s := strings.TrimSpace(d.SubagentModel); s != "" {
-			return ModelConfig{Model: s}, true
+			return ModelConfig{Model: s}
 		}
 	case SlotAutopilot:
 		m := strings.TrimSpace(d.AutoPilot.Model)
 		e := strings.TrimSpace(d.AutoPilot.ThinkingEffort)
 		if m != "" || e != "" {
-			return ModelConfig{Model: m, Effort: e}, true
+			return ModelConfig{Model: m, Effort: e}
 		}
 	}
-	return ModelConfig{}, false
+	return ModelConfig{}
 }
 
 func mergeModels(base, overlay map[ModelSlot]ModelConfig) map[ModelSlot]ModelConfig {
@@ -244,5 +266,35 @@ func mergeModels(base, overlay map[ModelSlot]ModelConfig) map[ModelSlot]ModelCon
 		}
 		out[slot] = cfg.normalized()
 	}
+	return out
+}
+
+func mergeModelsWithLegacy(base map[ModelSlot]ModelConfig, overlay *Data) map[ModelSlot]ModelConfig {
+	if overlay == nil {
+		return mergeModels(base, nil)
+	}
+	out := mergeModels(base, overlay.Models)
+	if len(out) == 0 {
+		return out
+	}
+	applyLegacy := func(slot ModelSlot, legacy ModelConfig) {
+		if legacy.IsZero() {
+			return
+		}
+		if ov, ok := overlay.Models[slot]; ok && !ov.IsZero() {
+			return
+		}
+		if cur, ok := out[slot]; ok && !cur.IsZero() {
+			if legacy.Model != "" {
+				out[slot] = legacy
+			} else if legacy.Effort != "" {
+				cur.Effort = legacy.Effort
+				out[slot] = cur
+			}
+		}
+	}
+	applyLegacy(SlotMain, overlay.legacySlotConfig(SlotMain))
+	applyLegacy(SlotSubagent, overlay.legacySlotConfig(SlotSubagent))
+	applyLegacy(SlotAutopilot, overlay.legacySlotConfig(SlotAutopilot))
 	return out
 }

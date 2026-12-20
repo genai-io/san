@@ -7,10 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/infra/launcher"
+	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -86,8 +89,10 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	}
 	if h.settings != nil {
-		if cfg := h.settings.ModelConfigFor(setting.SlotMain); !cfg.IsZero() && !cfg.IsInherit() {
-			if mainResolved, rerr := h.resolveSlot(setting.SlotMain); rerr == nil && mainResolved.Provider != nil && mainResolved.ModelID != "" {
+		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
+			if mainResolved, rerr := h.resolveSlot(setting.SlotMain); rerr != nil {
+				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
+			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
 				h.provider = mainResolved.Provider
 				h.currentModel = mainResolved.CurrentModelInfo()
 				if mainResolved.ThinkingEffort != "" {
@@ -273,6 +278,7 @@ func (h *Host) openModelPicker() {
 	}
 
 	var picker *overlay.ModelPicker
+	resolver := h.modelResolver()
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
@@ -309,6 +315,7 @@ func (h *Host) openModelPicker() {
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
+			resolver.Reset()
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
 	}
@@ -359,6 +366,7 @@ func (h *Host) openModelPicker() {
 				_ = llm.Logout(pid, auth)
 				_ = h.store.Disconnect(pid, auth)
 				_ = h.store.RemoveCachedModels(pid, auth)
+				resolver.Reset()
 				h.engine.Update(func() {
 					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil

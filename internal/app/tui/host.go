@@ -887,7 +887,7 @@ func (h *Host) resolveSlot(slot setting.ModelSlot, override ...setting.ModelConf
 		Slot:                slot,
 		Override:            ov,
 		Fallback:            h.mainTarget(),
-		DefaultLowestEffort: slot == setting.SlotReflectRecall,
+		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotUtilitySuggest || slot == setting.SlotUtilityGroup || slot == setting.SlotUtilityFlow,
 	})
 }
 

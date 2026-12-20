@@ -357,6 +357,13 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 	if fallbackModel {
 		messages := ag.Messages()
 		run.cfg.provider, run.cfg.modelID = e.provider, e.parentModelID
+		if run.cfg.effort != "" {
+			var store *llm.Store
+			if e.modelResolver != nil {
+				store = e.modelResolver.Store()
+			}
+			run.cfg.effort = llm.ResolveThinkingEffortForModel(e.provider, store, &llm.CurrentModelInfo{ModelID: e.parentModelID}, run.cfg.effort)
+		}
 		if run.recording != nil {
 			if updateErr := run.recording.Append(ctx, session.Event{Type: session.EventSessionUpdate, Payload: session.SessionUpdatePayload{Config: &session.ConfigPatch{Provider: session.SetField(e.provider.Name()), Model: session.SetField(e.parentModelID)}}}); updateErr != nil {
 				return result, updateErr

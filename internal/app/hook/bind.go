@@ -56,7 +56,7 @@ func Completer(p llm.Provider, defaultModel string, owner *session.Session, reso
 		targetEffort := ""
 		if resolver != nil {
 			var override setting.ModelConfig
-			if trimmed := strings.TrimSpace(model); trimmed != "" && trimmed != defaultModel && !strings.EqualFold(trimmed, "inherit") {
+			if trimmed := strings.TrimSpace(model); trimmed != "" && trimmed != defaultModel {
 				override.Model = trimmed
 			}
 			resolved, err := resolver.Resolve(ctx, llm.ResolveRequest{

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 // ResolvedModel is one concrete, ready-to-use model target.
@@ -27,18 +28,12 @@ func (r ResolvedModel) SameTarget(other ResolvedModel) bool {
 	if r.ModelID == "" || r.ModelID != other.ModelID {
 		return false
 	}
-	rp, ra := NormalizeProviderAuth(r.ProviderID, r.AuthMethod)
-	op, oa := NormalizeProviderAuth(other.ProviderID, other.AuthMethod)
-	if rp == "" && r.Provider != nil {
-		rp, ra = ParseProviderKey(r.Provider.Name())
-	}
-	if op == "" && other.Provider != nil {
-		op, oa = ParseProviderKey(other.Provider.Name())
-	}
-	if rp != op {
+	nr := normalizeResolvedModel(r)
+	no := normalizeResolvedModel(other)
+	if nr.ProviderID == "" || no.ProviderID == "" || nr.ProviderID != no.ProviderID {
 		return false
 	}
-	if ra != "" && oa != "" && ra != oa {
+	if nr.AuthMethod != "" && no.AuthMethod != "" && nr.AuthMethod != no.AuthMethod {
 		return false
 	}
 	return true
@@ -99,6 +94,46 @@ func NewResolver(store *Store, settings func() *setting.Data) *Resolver {
 	}
 }
 
+// Store returns the resolver's backing connection/model store.
+func (r *Resolver) Store() *Store {
+	if r == nil {
+		return nil
+	}
+	return r.store
+}
+
+// Reset clears cached provider endpoints after credentials change.
+func (r *Resolver) Reset() {
+	if r == nil || r.pool == nil {
+		return
+	}
+	r.pool.Reset()
+}
+
+type failingProvider struct {
+	err error
+}
+
+func (p failingProvider) Client(string, map[string]string) (*ai.Client, error) { return nil, p.err }
+func (p failingProvider) ListModels(context.Context) ([]ModelInfo, error)      { return nil, p.err }
+func (p failingProvider) Name() string                                         { return "strict-error" }
+
+// NewFailingClient returns a *Client whose inferences always fail with err.
+// Callers use it to keep strict slot resolution errors fail-closed.
+func NewFailingClient(err error) *Client {
+	return NewClient(failingProvider{err: err}, "strict-error", 1)
+}
+
+// FailingResolvedModel returns a ResolvedModel whose provider always fails with err.
+func FailingResolvedModel(err error) ResolvedModel {
+	return ResolvedModel{
+		Provider:   failingProvider{err: err},
+		ProviderID: "strict-error",
+		ModelID:    "strict-error",
+		Strict:     true,
+	}
+}
+
 // ResolveProvider returns a cached Provider for (vendor, auth, modelID).
 func (r *Resolver) ResolveProvider(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
 	if r == nil || r.pool == nil {
@@ -120,6 +155,7 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolvedMod
 		out := fallback
 		out.FellBack = true
 		out.FallbackReason = err.Error()
+		out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 		return out, nil
 	}
 
@@ -235,10 +271,15 @@ func (r *Resolver) resolveEffort(target, fallback ResolvedModel, configured stri
 }
 
 func normalizeResolvedModel(m ResolvedModel) ResolvedModel {
-	if m.Provider != nil && m.ProviderID == "" {
-		m.ProviderID, m.AuthMethod = ParseProviderKey(m.Provider.Name())
-	} else {
-		m.ProviderID, m.AuthMethod = NormalizeProviderAuth(m.ProviderID, m.AuthMethod)
+	if m.Provider != nil && (m.ProviderID == "" || m.AuthMethod == "") {
+		pid, auth := ParseProviderKey(m.Provider.Name())
+		if m.ProviderID == "" {
+			m.ProviderID = pid
+		}
+		if m.AuthMethod == "" {
+			m.AuthMethod = auth
+		}
 	}
+	m.ProviderID, m.AuthMethod = NormalizeProviderAuth(m.ProviderID, m.AuthMethod)
 	return m
 }

@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/acp"
 	"github.com/genai-io/sdk-go/pkg/acp/protocol"
 )
@@ -73,7 +75,41 @@ func (h *acpHost) setConfig(ctx context.Context, request protocol.SetSessionConf
 			return protocol.SetSessionConfigOptionResponse{}, err
 		}
 		s.runtimeBuildParams.ModelID = id
+		s.refreshSlotTargets(ctx)
 		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id, s.resolver)
 	}
 	return protocol.SetSessionConfigOptionResponse{ConfigOptions: s.configOptions()}, nil
+}
+
+func (s *acpSession) refreshSlotTargets(ctx context.Context) {
+	if s.resolver == nil {
+		s.runtimeBuildParams.CompactClient = nil
+		s.runtimeBuildParams.RecallTarget = nil
+		return
+	}
+	fallback := llm.ResolvedModel{
+		Provider:       s.runtimeBuildParams.Provider,
+		ModelID:        s.runtimeBuildParams.ModelID,
+		ThinkingEffort: s.runtimeBuildParams.ThinkingEffort,
+	}
+	if resolvedCompact, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{
+		Slot:     setting.SlotCompaction,
+		Fallback: fallback,
+	}); rerr != nil {
+		s.runtimeBuildParams.CompactClient = llm.NewFailingClient(rerr)
+	} else if !resolvedCompact.SameTarget(fallback) || resolvedCompact.ThinkingEffort != fallback.ThinkingEffort {
+		s.runtimeBuildParams.CompactClient = resolvedCompact.Client(s.resolver.Store(), 0)
+	} else {
+		s.runtimeBuildParams.CompactClient = nil
+	}
+	if resolvedRecall, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{
+		Slot:                setting.SlotReflectRecall,
+		Fallback:            fallback,
+		DefaultLowestEffort: true,
+	}); rerr != nil {
+		failed := llm.FailingResolvedModel(rerr)
+		s.runtimeBuildParams.RecallTarget = &failed
+	} else {
+		s.runtimeBuildParams.RecallTarget = &resolvedRecall
+	}
 }

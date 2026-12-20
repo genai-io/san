@@ -106,7 +106,7 @@ func (e *Executor) selectTools(req tool.AgentExecRequest) (*toolSelection, error
 func (c *AgentConfig) snapshot() *AgentConfig {
 	return &AgentConfig{
 		Name: c.Name, Description: c.Description, Color: c.Color, WhenToUse: c.WhenToUse,
-		Model: c.Model, PermissionMode: c.PermissionMode, MaxSteps: c.MaxSteps,
+		Model: c.Model, Effort: c.Effort, PermissionMode: c.PermissionMode, MaxSteps: c.MaxSteps,
 		AllowTools: slices.Clone(c.AllowTools), DenyTools: slices.Clone(c.DenyTools),
 		Skills: slices.Clone(c.Skills), McpServers: slices.Clone(c.McpServers),
 		SystemPrompt: c.GetSystemPrompt(), Source: c.Source, displayOnly: c.displayOnly,

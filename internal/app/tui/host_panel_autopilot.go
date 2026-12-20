@@ -53,11 +53,11 @@ func (h *Host) applyAutopilotConfig(cfg setting.AutoPilotSettings) {
 		h.beforeGoal = nil
 	}
 	h.autoPilot = next
-	h.rebuildAutopilotJudge()
 	_ = setting.UpdateAutoPilotAt(autopilotWithoutSessionFields(next), setting.ScopeUser)
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	h.rebuildAutopilotJudge()
 	h.refreshStatus()
 }
 
@@ -111,7 +111,7 @@ func (h *Host) autopilotModelEfforts(ref string) []string {
 }
 
 func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft string, deliver func(refined string, err error)) {
-	provider, info, _ := h.resolveAutopilotSlot(setting.SlotAutopilotSteer, modelRef, "")
+	provider, info, effort := h.resolveAutopilotSlot(setting.SlotAutopilotSteer, modelRef, "")
 	modelID := info.ModelID
 	owner := h.session
 	payload, _ := json.Marshal(struct {
@@ -136,10 +136,11 @@ func (h *Host) refineAutopilotMission(ctx context.Context, modelRef, draft strin
 			rec = owner.Completion(session.PurposeAutopilot)
 		}
 		resp, err := aside.Complete(reqCtx, provider, llm.CompletionOptions{
-			Model:        modelID,
-			SystemPrompt: autopilotMissionRefinePrompt,
-			Messages:     []core.Message{core.UserMessage("Mission draft payload (JSON; rewrite only the draft value):\n"+string(payload), nil)},
-			MaxTokens:    600,
+			Model:          modelID,
+			SystemPrompt:   autopilotMissionRefinePrompt,
+			Messages:       []core.Message{core.UserMessage("Mission draft payload (JSON; rewrite only the draft value):\n"+string(payload), nil)},
+			MaxTokens:      600,
+			ThinkingEffort: effort,
 		}, rec)
 		if err != nil {
 			if rec != nil {
