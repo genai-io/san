@@ -344,7 +344,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
 		case "Skill":
-			if skills == nil || len(skills.ListEnabled()) == 0 {
+			if skills == nil || !skills.HasModelInvocable() {
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
 		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Agent":

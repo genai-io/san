@@ -725,18 +725,15 @@ func (h *Host) openSkillsPanel() {
 	}
 
 	type skillEntry struct {
-		state skill.SkillState
-		scope setting.Scope
+		state                  skill.SkillState
+		scope                  setting.Scope
+		disableModelInvocation bool
 	}
 	entries := make(map[string]skillEntry)
 
 	build := func() []overlay.ListRow {
 		clear(entries)
 		list := h.skills.List()
-		statesByScope := map[setting.Scope]map[string]skill.SkillState{
-			setting.ScopeProject: h.skills.StatesAt(setting.ScopeProject),
-			setting.ScopeUser:    h.skills.StatesAt(setting.ScopeUser),
-		}
 		rows := make([]overlay.ListRow, 0, len(list))
 		for _, sk := range list {
 			name := sk.FullName()
@@ -748,14 +745,18 @@ func (h *Host) openSkillsPanel() {
 				tab = 1
 			}
 			st := sk.State
-			if saved, ok := statesByScope[sc][name]; ok {
-				st = saved
+			if sk.DisableModelInvocation && st == skill.StateActive {
+				st = skill.StateEnable
 			}
-			entries[name] = skillEntry{state: st, scope: sc}
-			meta := ""
+			entries[name] = skillEntry{state: st, scope: sc, disableModelInvocation: sk.DisableModelInvocation}
+			var metaParts []string
 			if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
-				meta = "[Plugin: " + sk.Namespace + "]"
+				metaParts = append(metaParts, "[Plugin: "+sk.Namespace+"]")
 			}
+			if sk.DisableModelInvocation {
+				metaParts = append(metaParts, "[manual]")
+			}
+			meta := strings.Join(metaParts, " ")
 			rows = append(rows, overlay.ListRow{
 				ID:          name,
 				Name:        name,
@@ -786,6 +787,9 @@ func (h *Host) openSkillsPanel() {
 		OnAction: func(row overlay.ListRow, _ string) {
 			cur := entries[row.ID]
 			next := cur.state.NextState()
+			if cur.disableModelInvocation && next == skill.StateActive {
+				next = skill.StateDisable
+			}
 			if err := h.skills.SetState(row.ID, next, cur.scope); err != nil {
 				panel.SetStatus(err.Error(), true)
 				return

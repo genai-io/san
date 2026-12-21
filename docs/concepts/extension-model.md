@@ -82,11 +82,12 @@ All markdown-defined primitives share the same general shape:
 
 ```markdown
 ---
-name: my-skill              # required
-description: One-liner      # required for selectors
-namespace: optional         # only skills support this
-allowed-tools: [Read, Bash] # tool subset (subagent + skill)
-argument-hint: <hint>       # for slash commands
+name: my-skill                  # required
+description: One-liner          # required for selectors
+namespace: optional             # only skills support this
+allowed-tools: [Read, Bash]     # tool subset (subagent + skill)
+argument-hint: <hint>           # for slash commands
+disable-model-invocation: true  # skill only: manual /name only, hidden from model
 ---
 
 The body of the file becomes the prompt / instruction content.

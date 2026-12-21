@@ -48,6 +48,7 @@ You are drafting release notes for the version supplied as the argument.
 | `namespace` | no | Group prefix (e.g. `git`, `jira`); invoked as `/git:branch-cleanup`. |
 | `allowed-tools` | no | Restrict the skill's tool subset. Default = all tools. |
 | `argument-hint` | no | Hint shown after `/skill-name ` in the autocompleter. |
+| `disable-model-invocation` | no | When `true`, hides the skill from the model and rejects `Skill` tool calls; invoke manually via `/<name>`. |
 
 ## Bundled Resources (Agent Skills spec)
 
@@ -75,7 +76,8 @@ Each skill is in one of three states; cycle with `/skill`:
 | `active` | Visible as a slash command *and* listed in the per-turn
   `skills-directory` reminder so the model can invoke it on its own. |
 
-Default for newly discovered skills is `enable`. State is persisted in
+Default for newly discovered skills is `active` (or `enable` when
+`disable-model-invocation: true` is set). State is persisted in
 `~/.san/skills.json` (user level) or `<project>/.san/skills.json`
 (project level).
 
@@ -83,9 +85,10 @@ Default for newly discovered skills is `enable`. State is persisted in
 
 1. Save the SKILL.md as above.
 2. Run `san` (or restart your session — skills are discovered at startup).
-3. Type `/skill` to see the new entry and cycle its state to `enable`
-   or `active`.
-4. Invoke it directly: `/release-notes v1.18.0`.
+3. Type `/skills` to inspect the new entry or cycle its state (`active`,
+   `enable`, `disable`).
+4. Invoke it directly: `/release-notes v1.18.0`, or let the model load it
+   via the `Skill` tool when relevant.
 
 ## Sharing It
 

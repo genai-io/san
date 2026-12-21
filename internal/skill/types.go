@@ -92,26 +92,27 @@ func (s SkillScope) String() string {
 // Skill represents a loaded skill with metadata and instructions.
 type Skill struct {
 	// Frontmatter fields (parsed from YAML header)
-	Name         string   `yaml:"name"`
-	Namespace    string   `yaml:"namespace"` // Optional namespace (e.g., "git", "jira")
-	Description  string   `yaml:"description"`
-	AllowedTools []string `yaml:"allowed-tools"`
-	ArgumentHint string   `yaml:"argument-hint"`
+	Name                   string   `yaml:"name"`
+	Namespace              string   `yaml:"namespace"` // Optional namespace (e.g., "git", "jira")
+	Description            string   `yaml:"description"`
+	AllowedTools           []string `yaml:"allowed-tools"`
+	ArgumentHint           string   `yaml:"argument-hint"`
+	DisableModelInvocation bool     `yaml:"disable-model-invocation"`
 	// Origin marks provenance. Absent/empty means "user-created" (the
 	// default); other producers may set a non-empty value to mark the
 	// source so downstream consumers can scope writes by provenance.
 	Origin string `yaml:"origin,omitempty"`
 
 	// Runtime fields
-	FilePath string     // Full path to the skill file
-	SkillDir string     // Directory containing the skill
-	Scope    SkillScope // Where the skill was loaded from
-	State    SkillState // Current state (persisted separately)
+	FilePath string     `yaml:"-"` // Full path to the skill file
+	SkillDir string     `yaml:"-"` // Directory containing the skill
+	Scope    SkillScope `yaml:"-"` // Where the skill was loaded from
+	State    SkillState `yaml:"-"` // Current state (persisted separately)
 
 	// Resource directories (Agent Skills spec)
-	Scripts    []string // Files in scripts/ directory
-	References []string // Files in references/ directory
-	Assets     []string // Files in assets/ directory
+	Scripts    []string `yaml:"-"` // Files in scripts/ directory
+	References []string `yaml:"-"` // Files in references/ directory
+	Assets     []string `yaml:"-"` // Files in assets/ directory
 }
 
 // FullName returns the namespaced skill name (namespace:name or just name).
@@ -129,7 +130,7 @@ func (s *Skill) IsEnabled() bool {
 
 // IsActive returns true if the skill is active (model aware).
 func (s *Skill) IsActive() bool {
-	return s.State == StateActive
+	return s.State == StateActive && !s.DisableModelInvocation
 }
 
 // Instructions returns the full skill instructions, reading from disk each time.

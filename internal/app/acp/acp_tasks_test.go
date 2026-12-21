@@ -237,4 +237,17 @@ func TestACPSkillToolPrunedWhenNoSkillsEnabled(t *testing.T) {
 	if f.host.sessions[skillID].runtimeBuildParams.DisabledTools["Skill"] {
 		t.Fatal("Skill should be offered over ACP when a skill is enabled")
 	}
+
+	manualOnlyCWD := t.TempDir()
+	manualDir := filepath.Join(manualOnlyCWD, ".san", "skills", "deploy")
+	if err := os.MkdirAll(manualDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(manualDir, "SKILL.md"), []byte("---\nname: deploy\ndescription: deploy\ndisable-model-invocation: true\n---\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manualID := f.session(t, manualOnlyCWD)
+	if !f.host.sessions[manualID].runtimeBuildParams.DisabledTools["Skill"] {
+		t.Fatal("Skill should be pruned over ACP when only disable-model-invocation skills exist")
+	}
 }

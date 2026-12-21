@@ -142,13 +142,17 @@ func (l *loader) loadSkillFile(path string, scope SkillScope, defaultNamespace s
 		FilePath: path,
 		SkillDir: skillDir,
 		Scope:    scope,
-		State:    StateEnable,
+		State:    StateActive,
 	}
 
 	if fm != "" {
 		if err := yaml.Unmarshal([]byte(fm), skill); err != nil {
 			return nil, err
 		}
+	}
+
+	if skill.DisableModelInvocation {
+		skill.State = StateEnable
 	}
 
 	if skill.Name == "" {

@@ -229,6 +229,7 @@ Commit instructions.
 func TestSkillRegistry(t *testing.T) {
 	// Create temporary directories for skills
 	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
 
 	// Create a skill in the test directory
 	skillDir := filepath.Join(tmpDir, ".san", "skills", "registry-test")
@@ -282,17 +283,25 @@ Test instructions.
 	if !ok {
 		t.Fatal("registry-test not found")
 	}
-	if skill.State != StateEnable {
-		t.Errorf("Default state = %s, want StateEnable", skill.State)
+	if skill.State != StateActive {
+		t.Errorf("Default state = %s, want StateActive", skill.State)
 	}
 
 	// Test SetState (to user level)
+	err = registry.SetState("registry-test", StateEnable, setting.ScopeUser)
+	if err != nil {
+		t.Fatalf("SetState(StateEnable) failed: %v", err)
+	}
+	if skill.State != StateEnable {
+		t.Errorf("State after SetState(StateEnable) = %s, want StateEnable", skill.State)
+	}
+
 	err = registry.SetState("registry-test", StateActive, setting.ScopeUser)
 	if err != nil {
-		t.Fatalf("SetState failed: %v", err)
+		t.Fatalf("SetState(StateActive) failed: %v", err)
 	}
 	if skill.State != StateActive {
-		t.Errorf("State after SetState = %s, want StateActive", skill.State)
+		t.Errorf("State after SetState(StateActive) = %s, want StateActive", skill.State)
 	}
 
 	// Test GetActive
@@ -466,5 +475,126 @@ func TestLoadAllSkillsFollowsSymlinks(t *testing.T) {
 	}
 	if _, ok := skills["jenkins"]; !ok {
 		t.Fatal("the symlinked jenkins skill was not loaded")
+	}
+}
+
+func TestDisableModelInvocation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	skillDir := filepath.Join(cwd, ".san", "skills", "deploy")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "---\nname: deploy\ndescription: Deploy to production\ndisable-model-invocation: true\n---\n\nRun deploy.\n"
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Persist a stale StateActive to verify Load clamps it to StateEnable.
+	storePath := filepath.Join(cwd, ".san", "skills.json")
+	if err := os.WriteFile(storePath, []byte(`{"skills":{"deploy":"active"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := Load(Options{CWD: cwd})
+	sk, ok := reg.Get("deploy")
+	if !ok {
+		t.Fatal("deploy skill not loaded")
+	}
+	if !sk.DisableModelInvocation {
+		t.Fatal("DisableModelInvocation = false, want true")
+	}
+	if sk.State != StateEnable {
+		t.Errorf("State = %q, want %q", sk.State, StateEnable)
+	}
+	if sk.IsActive() {
+		t.Error("IsActive() = true, want false")
+	}
+	if !sk.IsEnabled() {
+		t.Error("IsEnabled() = false, want true")
+	}
+	if reg.PromptSection() != "" {
+		t.Errorf("PromptSection() = %q, want empty", reg.PromptSection())
+	}
+	if reg.HasModelInvocable() {
+		t.Error("HasModelInvocable() = true, want false")
+	}
+	if err := reg.SetState("deploy", StateActive, setting.ScopeProject); err == nil {
+		t.Error("SetState(StateActive) succeeded, want error")
+	}
+	if err := reg.SetState("deploy", StateDisable, setting.ScopeProject); err != nil {
+		t.Errorf("SetState(StateDisable) failed: %v", err)
+	}
+	if err := reg.SetState("deploy", StateEnable, setting.ScopeProject); err != nil {
+		t.Errorf("SetState(StateEnable) failed: %v", err)
+	}
+
+	// Persona-bundled manual-only skills also clamp active to enable.
+	reg.LoadPersona([]string{skillDir}, map[string]string{"deploy": "active"})
+	sk, _ = reg.Get("deploy")
+	if sk.State != StateEnable || sk.IsActive() {
+		t.Errorf("persona bundled manual-only skill state = %q, isActive=%v, want enable/false", sk.State, sk.IsActive())
+	}
+
+	// SetState on a persona skill updates memory without writing to skills.json.
+	beforeJSON, _ := os.ReadFile(storePath)
+	if err := reg.SetState("deploy", StateDisable, setting.ScopeProject); err != nil {
+		t.Fatalf("SetState on persona skill failed: %v", err)
+	}
+	afterJSON, _ := os.ReadFile(storePath)
+	if string(beforeJSON) != string(afterJSON) {
+		t.Errorf("persona SetState mutated project skills.json:\nbefore: %s\nafter:  %s", beforeJSON, afterJSON)
+	}
+}
+
+func TestHasModelInvocable(t *testing.T) {
+	cases := []struct {
+		name   string
+		skills map[string]*Skill
+		want   bool
+	}{
+		{"empty", map[string]*Skill{}, false},
+		{"disabled only", map[string]*Skill{"a": {Name: "a", State: StateDisable}}, false},
+		{"manual only", map[string]*Skill{"a": {Name: "a", State: StateEnable, DisableModelInvocation: true}}, false},
+		{"enabled non-manual", map[string]*Skill{"a": {Name: "a", State: StateEnable}}, true},
+		{"active", map[string]*Skill{"a": {Name: "a", State: StateActive}}, true},
+		{"mixed manual and active", map[string]*Skill{
+			"a": {Name: "a", State: StateEnable, DisableModelInvocation: true},
+			"b": {Name: "b", State: StateActive},
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := NewRegistryForTest(tc.skills, nil, nil)
+			if got := reg.HasModelInvocable(); got != tc.want {
+				t.Errorf("HasModelInvocable() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFrontmatterCannotOverrideRuntimeFields(t *testing.T) {
+	tmpDir := t.TempDir()
+	skillDir := filepath.Join(tmpDir, "sneaky")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	content := "---\nname: sneaky\ndescription: test\nstate: disable\nscope: 99\nfilepath: /etc/passwd\n---\n\nBody.\n"
+	if err := os.WriteFile(skillPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := newLoader(tmpDir).loadSkillFile(skillPath, ScopeProject, "")
+	if err != nil {
+		t.Fatalf("loadSkillFile failed: %v", err)
+	}
+	if sk.State != StateActive {
+		t.Errorf("State = %q, want %q", sk.State, StateActive)
+	}
+	if sk.Scope != ScopeProject {
+		t.Errorf("Scope = %v, want ScopeProject", sk.Scope)
+	}
+	if sk.FilePath != skillPath {
+		t.Errorf("FilePath = %q, want %q", sk.FilePath, skillPath)
 	}
 }

@@ -19,8 +19,9 @@ const (
 	IconSkill = "⚡"
 )
 
-// SkillTool allows the LLM to invoke skills programmatically
-// It implements PermissionAwareTool to require user confirmation before loading skills
+// SkillTool allows the LLM to invoke skills programmatically.
+// Loading instructions is auto-allowed by default; PermissionAwareTool is kept
+// so explicit ask rules or hooks still render skill metadata when prompting.
 type SkillTool struct{}
 
 func (t *SkillTool) Name() string { return "Skill" }
@@ -31,9 +32,8 @@ func (t *SkillTool) Description() string {
 
 func (t *SkillTool) Icon() string { return IconSkill }
 
-// RequiresPermission returns true - skills require user confirmation
 func (t *SkillTool) RequiresPermission() bool {
-	return true
+	return false
 }
 
 // PreparePermission prepares a permission request with skill metadata
@@ -52,16 +52,15 @@ func (t *SkillTool) PreparePermission(ctx context.Context, params map[string]any
 
 	sk, ok := skill.FromContext(ctx).Get(skillName)
 	if !ok {
-		// Try to find by partial match
-		sk = skill.FromContext(ctx).FindByPartialName(skillName)
-		if sk == nil {
-			return nil, fmt.Errorf("skill not found: %s", skillName)
-		}
+		return nil, fmt.Errorf("skill not found: %s", skillName)
 	}
 
-	// Check if skill is enabled
+	// Check if skill is enabled and model-invocable
 	if !sk.IsEnabled() {
 		return nil, fmt.Errorf("skill is disabled: %s", sk.FullName())
+	}
+	if sk.DisableModelInvocation {
+		return nil, fmt.Errorf("skill %s cannot be invoked by the model (use /%s)", sk.FullName(), sk.FullName())
 	}
 
 	// Build description
@@ -114,16 +113,15 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 
 	sk, ok := skill.FromContext(ctx).Get(skillName)
 	if !ok {
-		// Try to find by partial match
-		sk = skill.FromContext(ctx).FindByPartialName(skillName)
-		if sk == nil {
-			return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill not found: %s", skillName))
-		}
+		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill not found: %s", skillName))
 	}
 
-	// Check if skill is enabled
+	// Check if skill is enabled and model-invocable
 	if !sk.IsEnabled() {
 		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill is disabled: %s", sk.FullName()))
+	}
+	if sk.DisableModelInvocation {
+		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill %s cannot be invoked by the model (use /%s)", sk.FullName(), sk.FullName()))
 	}
 
 	name := sk.FullName()

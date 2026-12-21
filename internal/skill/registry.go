@@ -243,6 +243,19 @@ func (r *Registry) ListActive() []*Skill {
 	return skills
 }
 
+// HasModelInvocable returns true if at least one enabled skill can be invoked by the model.
+func (r *Registry) HasModelInvocable() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, skill := range r.skills {
+		if skill.IsEnabled() && !skill.DisableModelInvocation {
+			return true
+		}
+	}
+	return false
+}
+
 // SetState sets the state for a skill and persists it to scope's skills.json.
 // The name should be the full name (namespace:name or just name).
 func (r *Registry) SetState(name string, state SkillState, scope setting.Scope) error {
@@ -252,11 +265,18 @@ func (r *Registry) SetState(name string, state SkillState, scope setting.Scope) 
 		r.mu.Unlock()
 		return fmt.Errorf("skill not found: %s", name)
 	}
+	if skill.DisableModelInvocation && state == StateActive {
+		r.mu.Unlock()
+		return fmt.Errorf("skill %s has disable-model-invocation and cannot be set to active", skill.FullName())
+	}
 	previous := skill.State
 	skill.State = state
 	observer := r.onStateChange
 	fullName := skill.FullName()
-	store := r.store(scope)
+	var store *Store
+	if skill.Scope != ScopePersona {
+		store = r.store(scope)
+	}
 	r.mu.Unlock()
 
 	var err error

@@ -98,12 +98,17 @@ func FindSkillFile(dir string) string {
 // settings.json skills map (keyed by full name or short name), defaulting to
 // active.
 func bundledState(states map[string]string, s *Skill) SkillState {
+	state := StateActive
 	for _, key := range []string{s.FullName(), s.Name} {
 		if v, ok := states[key]; ok {
-			return parseSkillState(v)
+			state = parseSkillState(v)
+			break
 		}
 	}
-	return StateActive
+	if s.DisableModelInvocation && state == StateActive {
+		return StateEnable
+	}
+	return state
 }
 
 func parseSkillState(v string) SkillState {

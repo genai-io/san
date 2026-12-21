@@ -54,6 +54,7 @@ func (r *Registry) FindByPartialName(name string) *Skill
 func (r *Registry) List() []*Skill
 func (r *Registry) ListEnabled() []*Skill
 func (r *Registry) ListActive() []*Skill
+func (r *Registry) HasModelInvocable() bool
 func (r *Registry) Count() int
 func (r *Registry) IsEnabled(name string) bool
 
@@ -90,12 +91,23 @@ func ResetDefaultRegistry()           // test-only
 - `loader.go` walks the skill directories in priority order, parsing
   `SKILL.md` frontmatter and bundled resource directories
   (`scripts/` / `references/` / `assets/`).
-- State (`disable` → `enable` → `active` → `disable`) cycles via
-  `SkillState.NextState()`; the TUI's `/skill` flow uses this.
+- Newly discovered skills default to `active` so the model can see and
+  invoke them immediately. Setting `disable-model-invocation: true` in
+  frontmatter locks a skill to manual slash-command invocation (`enable`
+  or `disable` only): it stays out of `PromptSection()` and the `Skill`
+  tool rejects model-initiated calls.
+- State (`disable` → `enable` → `active` → `disable`, or
+  `disable` ↔ `enable` for `disable-model-invocation` skills) cycles via
+  the TUI's `/skills` flow.
 - Active skills render through `PromptSection()` and are delivered to
   the model via the `skills-directory` reminder attached to each user
   message; enable-only skills surface as slash commands but stay out of
   the model's awareness entirely.
+- Loading a skill via the `Skill` tool is read-only and auto-allowed by
+  default (`perm.IsSafeTool("Skill")`), while `permissions.deny`,
+  `permissions.ask`, and `PreToolUse` hooks still apply. The tool requires
+  the exact registered skill name so name-based permission rules cannot be
+  bypassed.
 
 ## Lifecycle
 

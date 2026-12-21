@@ -55,6 +55,9 @@ func Load(opts Options) *Registry {
 		if state, ok := projectStore.State(fullName); ok {
 			skill.State = state
 		}
+		if skill.DisableModelInvocation && skill.State == StateActive {
+			skill.State = StateEnable
+		}
 	}
 
 	return registry

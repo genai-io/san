@@ -37,8 +37,7 @@ func TestSkillReuse(t *testing.T) {
 	st := &SkillTool{}
 	invoke := func(t *testing.T, args string) string {
 		t.Helper()
-		// The short name resolves to the same registered skill as the full name.
-		result := st.Execute(ctx, map[string]any{"skill": "lookup", "args": args}, cwd)
+		result := st.Execute(ctx, map[string]any{"skill": name, "args": args}, cwd)
 		if !result.Success {
 			t.Fatalf("Skill: %s", result.Error)
 		}
@@ -96,4 +95,63 @@ func TestSkillReuse(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSkillDisableModelInvocation(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, "SKILL.md")
+	if err := os.WriteFile(path, []byte("---\nname: deploy\ndisable-model-invocation: true\n---\n\nDeploy steps.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := skill.NewRegistryForTest(map[string]*skill.Skill{
+		"deploy": {
+			Name:                   "deploy",
+			State:                  skill.StateEnable,
+			DisableModelInvocation: true,
+			FilePath:               path,
+		},
+	}, nil, nil)
+	ctx := skill.WithRegistry(t.Context(), reg)
+	st := &SkillTool{}
+
+	if st.RequiresPermission() {
+		t.Error("RequiresPermission() = true, want false")
+	}
+	if _, err := st.PreparePermission(ctx, map[string]any{"skill": "deploy"}, cwd); err == nil {
+		t.Error("PreparePermission succeeded for disable-model-invocation skill, want error")
+	}
+	res := st.Execute(ctx, map[string]any{"skill": "deploy"}, cwd)
+	if res.Success {
+		t.Errorf("Execute succeeded for disable-model-invocation skill: %q", res.Output)
+	}
+	if !strings.Contains(res.Error, "cannot be invoked by the model") {
+		t.Errorf("unexpected error: %q", res.Error)
+	}
+}
+
+func TestSkillRequiresExactName(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, "SKILL.md")
+	if err := os.WriteFile(path, []byte("---\nname: prod\nnamespace: deploy\n---\n\nDeploy steps.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := skill.NewRegistryForTest(map[string]*skill.Skill{
+		"deploy:prod": {
+			Name:      "prod",
+			Namespace: "deploy",
+			State:     skill.StateActive,
+			FilePath:  path,
+		},
+	}, nil, nil)
+	ctx := skill.WithRegistry(t.Context(), reg)
+	st := &SkillTool{}
+
+	for _, alias := range []string{"prod", "DEPLOY:PROD", "Deploy:Prod"} {
+		if _, err := st.PreparePermission(ctx, map[string]any{"skill": alias}, cwd); err == nil {
+			t.Errorf("PreparePermission(%q) succeeded, want exact-name error", alias)
+		}
+		if res := st.Execute(ctx, map[string]any{"skill": alias}, cwd); res.Success {
+			t.Errorf("Execute(%q) succeeded, want exact-name error", alias)
+		}
+	}
 }

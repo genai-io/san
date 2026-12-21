@@ -185,7 +185,7 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	if disabled == nil {
 		disabled = make(map[string]bool)
 	}
-	if h.skills == nil || len(h.skills.ListEnabled()) == 0 {
+	if h.skills == nil || !h.skills.HasModelInvocable() {
 		disabled[tool.ToolSkill] = true
 	}
 	if disabled[tool.ToolAgent] {
