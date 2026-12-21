@@ -14,7 +14,7 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		{Seq: 1, Kind: "root", Preview: "san", FullText: "san", OnActiveBranch: true},
 		{Seq: 2, Kind: "you", Preview: "plan A", FullText: "plan A full text", OnActiveBranch: true},
 		{Seq: 3, Prefix: "├─ ", Kind: "ai", Preview: "branch A reply", FullText: "branch A full reply"},
-		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", DetailLines: []string{"Node #4 · message.append", "── user · text ──", "plan B full text", "<system-reminder>injected</system-reminder>"}, OnActiveBranch: true, IsHead: true},
+		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", OnActiveBranch: true, IsHead: true},
 	}
 
 	var switchedSeq uint64
@@ -29,6 +29,12 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 			}
 			return allItems
 		},
+		LoadDetail: func(seq uint64) []string {
+			if seq == 4 {
+				return []string{"Node #4 · message.append", "── user · text ──", "plan B full text", "<system-reminder>injected</system-reminder>"}
+			}
+			return nil
+		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			switchedSeq = seq
 			switchedSummarize = summarize
@@ -38,6 +44,13 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		},
 	})
 
+	// Verify tui.Focusable implementation.
+	var _ tui.Focusable = panel
+	panel.SetFocused(true)
+	if !panel.Focused() {
+		t.Fatal("Focused() = false after SetFocused(true)")
+	}
+
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
 	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
 	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "Preview (#4 · you)", "plan B full text"} {
@@ -46,11 +59,15 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		}
 	}
 
-	// Space opens the full scrollable node detail view, Space/Esc returns.
+	// Space opens the full scrollable node detail view; clicks in detail view must not switch branches.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	detail := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
 	if !strings.Contains(detail, "<system-reminder>injected</system-reminder>") {
 		t.Fatalf("detail view missing full node lines:\n%s", detail)
+	}
+	panel.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 10, Y: panel.firstListY + panel.selected})
+	if switchedSeq != 0 {
+		t.Fatalf("click inside detail view unexpectedly switched branch to #%d", switchedSeq)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if panel.inDetail {

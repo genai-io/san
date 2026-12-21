@@ -22,28 +22,28 @@ const (
 // TreeNodeItem represents a single compacted row in the /tree overlay.
 type TreeNodeItem struct {
 	Seq            uint64
-	Prefix         string   // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
-	Kind           string   // "root", "you", "ai", "compact", "branch"
-	Label          string   // optional bookmark label
-	Preview        string   // single-line summary
-	FullText       string   // full content for the bottom preview pane
-	DetailLines    []string // full structured inspection lines (metadata, thinking, text, tool calls/results)
-	OnActiveBranch bool     // true on the path from root to HEAD
-	IsHead         bool     // true for the current HEAD node
+	Prefix         string // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
+	Kind           string // "root", "you", "ai", "tool", "compact", "branch"
+	Label          string // optional bookmark label
+	Preview        string // single-line summary
+	FullText       string // full content for the bottom preview pane
+	OnActiveBranch bool   // true on the path from root to HEAD
+	IsHead         bool   // true for the current HEAD node
 }
 
 // TreePanelOptions configures the dedicated /tree session branch overlay.
 type TreePanelOptions struct {
 	BranchCount int
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
+	LoadDetail  func(seq uint64) []string
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
 
 // TreePanel renders a compact single-line tree view of the current session's
 // branches with clear active-path vs inactive-branch styling, live bottom
-// preview, Tab filter switching (Default / User / All), and Enter / Ctrl+S
-// branch switching.
+// preview, Space/Ctrl+O scrollable node inspector, Tab filter switching
+// (Default / User / All), and Enter / Ctrl+S branch switching.
 type TreePanel struct {
 	tui.Node
 	opts      TreePanelOptions
@@ -120,7 +120,6 @@ func (p *TreePanel) applyFilter(selectHead bool, preferSeq uint64) {
 		}
 	}
 	p.scrollTop = 0
-	p.ensureVisible(12)
 	p.Changed()
 }
 
@@ -134,10 +133,16 @@ func (p *TreePanel) ensureVisible(maxRows int) {
 	if p.selected >= p.scrollTop+maxRows {
 		p.scrollTop = p.selected - maxRows + 1
 	}
+	maxTop := max(0, len(p.filtered)-maxRows)
+	if p.scrollTop > maxTop {
+		p.scrollTop = maxTop
+	}
 	if p.scrollTop < 0 {
 		p.scrollTop = 0
 	}
 }
+
+func (p *TreePanel) Focused() bool { return p.focused }
 
 func (p *TreePanel) SetFocused(focused bool) {
 	p.focused = focused
@@ -153,7 +158,10 @@ func (p *TreePanel) openDetail() {
 	if sel.Label != "" {
 		title += " [" + sel.Label + "]"
 	}
-	lines := sel.DetailLines
+	var lines []string
+	if p.opts.LoadDetail != nil {
+		lines = p.opts.LoadDetail(sel.Seq)
+	}
 	if len(lines) == 0 {
 		raw := strings.TrimSpace(sel.FullText)
 		if raw == "" {
@@ -170,6 +178,23 @@ func (p *TreePanel) openDetail() {
 	p.detailLines = lines
 	p.detailScroll = 0
 	p.Changed()
+}
+
+func (p *TreePanel) HandlePaste(ev term.PasteEvent) bool {
+	if p.inDetail {
+		return true
+	}
+	cleaned := strings.Join(strings.Fields(ev.Text), " ")
+	if cleaned == "" {
+		return true
+	}
+	var prevSeq uint64
+	if p.selected >= 0 && p.selected < len(p.filtered) {
+		prevSeq = p.filtered[p.selected].Seq
+	}
+	p.query = append(p.query, []rune(cleaned)...)
+	p.applyFilter(false, prevSeq)
+	return true
 }
 
 func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
@@ -258,8 +283,12 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 
 	case term.KeyBackspace:
 		if len(p.query) > 0 {
+			var prevSeq uint64
+			if p.selected >= 0 && p.selected < len(p.filtered) {
+				prevSeq = p.filtered[p.selected].Seq
+			}
 			p.query = p.query[:len(p.query)-1]
-			p.applyFilter(true, 0)
+			p.applyFilter(len(p.query) == 0, prevSeq)
 		}
 		return true
 
@@ -293,7 +322,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 			return true
 		}
 	}
-	return false
+	return true
 }
 
 func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
@@ -313,7 +342,7 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true}
 	}
-	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
 		if e.Y == p.tabRowY {
 			for i, sp := range p.tabSpans {
 				if e.X >= sp.StartX && e.X < sp.EndX {
@@ -342,13 +371,13 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 	return p.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		inner := max(24, cols-cardFrameWidth)
+		inner := max(1, cols-cardFrameWidth)
 
 		if p.inDetail {
-			budget := CardBodyHeightFor(ctx.Viewport.Height, 90, 48, false, false)
+			budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 44, false, false)
 			var wrapped []string
 			for _, l := range p.detailLines {
-				wrapped = append(wrapped, wrapStyled(l, max(1, inner-2), func(s string) string {
+				wrapped = append(wrapped, wrapStyled(ansi.Strip(l), max(1, inner-2), func(s string) string {
 					return th.Fg(th.Text, s)
 				})...)
 			}
@@ -379,7 +408,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		_, p.tabSpans = layoutTabStrip(th, treeFilterTabs, int(p.mode), inner)
 		p.tabRowY = cardTabRowY
 
-		budget := CardBodyHeightFor(ctx.Viewport.Height, 90, 44, true, true)
+		budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 40, true, true)
 		footerSlots := 2
 		maxVisible := max(1, budget-footerSlots-1)
 		p.ensureVisible(maxVisible)
@@ -404,13 +433,15 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			if sel.Label != "" {
 				header += " [" + sel.Label + "]"
 			}
-			footer = append(footer, th.Style().Fg(th.Muted).Bold().Render(header))
+			footer = append(footer, th.Style().Fg(th.Muted).Bold().Render(ansi.Truncate(header, inner, "…")))
 			previewText := strings.Join(strings.Fields(strings.TrimSpace(sel.FullText)), " ")
 			if previewText == "" {
 				previewText = sel.Preview
 			}
 			if previewText != "" {
 				footer = append(footer, th.Fg(th.Text, ansi.Truncate(previewText, inner, "…")))
+			} else {
+				footer = append(footer, "")
 			}
 		}
 
@@ -441,64 +472,82 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *theme.Theme) string {
-	var marker, treeStr, seqStr string
-	var textColor theme.Color
+	var markerChar string
+	var markerStyle, treeStyle, seqStyle, textStyle theme.Style
 	switch {
 	case item.IsHead:
-		marker = th.Style().Fg(th.Focus).Bold().Render("◆")
-		treeStr = th.Fg(th.Muted, item.Prefix)
-		seqStr = th.Style().Fg(th.Focus).Bold().Render(fmt.Sprintf("#%d %-7s", item.Seq, item.Kind))
-		textColor = th.TextBright
+		markerChar = "◆"
+		markerStyle = th.Style().Fg(th.Focus).Bold()
+		treeStyle = th.Style().Fg(th.Muted)
+		seqStyle = th.Style().Fg(th.Focus).Bold()
+		textStyle = th.Style().Fg(th.TextBright).Bold()
 	case item.OnActiveBranch:
-		marker = th.Fg(th.Success, "●")
-		treeStr = th.Fg(th.Muted, item.Prefix)
-		seqStr = th.Fg(th.Muted, fmt.Sprintf("#%d %-7s", item.Seq, item.Kind))
-		textColor = th.Text
+		markerChar = "●"
+		markerStyle = th.Style().Fg(th.Success)
+		treeStyle = th.Style().Fg(th.Muted)
+		seqStyle = th.Style().Fg(th.Muted)
+		textStyle = th.Style().Fg(th.Text)
 	default:
-		marker = th.Fg(th.Dim, "○")
-		treeStr = th.Fg(th.Dim, item.Prefix)
-		seqStr = th.Fg(th.Dim, fmt.Sprintf("#%d %-7s", item.Seq, item.Kind))
-		textColor = th.Dim
+		markerChar = "○"
+		markerStyle = th.Style().Fg(th.Dim)
+		treeStyle = th.Style().Fg(th.Dim)
+		seqStyle = th.Style().Fg(th.Dim)
+		textStyle = th.Style().Fg(th.Dim)
 	}
 
-	var badge string
+	lead := "  "
+	leadStyle := th.Style().Fg(th.Focus)
+	if selected {
+		lead = "▸ "
+	}
+
+	seqLabel := fmt.Sprintf("#%d %-7s", item.Seq, item.Kind)
+	spans := []surfaceSpan{
+		{text: lead, style: leadStyle},
+	}
+	if item.Prefix != "" {
+		spans = append(spans, surfaceSpan{text: item.Prefix, style: treeStyle})
+	}
+	spans = append(spans,
+		surfaceSpan{text: markerChar + " ", style: markerStyle},
+		surfaceSpan{text: seqLabel, style: seqStyle},
+	)
+	if item.Label != "" {
+		spans = append(spans, surfaceSpan{text: " [" + item.Label + "]", style: th.Style().Fg(th.Focus)})
+	}
+
 	badgeWidth := 0
 	if item.IsHead {
-		badge = " " + th.Style().Fg(th.Focus).Bold().Render("HEAD")
-		badgeWidth = 5
+		badgeWidth = 5 // " HEAD"
+	}
+	used := 0
+	for _, sp := range spans {
+		used += ansi.Width(sp.text)
 	}
 
-	prefix := " " + treeStr + marker + " " + seqStr
-	if item.Label != "" {
-		prefix += " " + th.Fg(th.Focus, "["+item.Label+"]")
-	}
-	prefix += " "
-
-	prefixWidth := ansi.Width(prefix)
-	avail := width - prefixWidth - badgeWidth
-	preview := ""
+	avail := width - used - badgeWidth - 1
 	if avail > 2 && item.Preview != "" {
-		txt := ansi.Truncate(item.Preview, avail, "…")
-		if item.IsHead {
-			preview = th.Style().Fg(textColor).Bold().Render(txt)
-		} else {
-			preview = th.Fg(textColor, txt)
+		spans = append(spans, surfaceSpan{text: " " + ansi.Truncate(item.Preview, avail, "…"), style: textStyle})
+		used += 1 + ansi.Width(ansi.Truncate(item.Preview, avail, "…"))
+	}
+	if item.IsHead && width-used >= badgeWidth {
+		if pad := width - used - badgeWidth; pad > 0 {
+			spans = append(spans, surfaceSpan{text: strings.Repeat(" ", pad), style: th.Style()})
 		}
+		spans = append(spans, surfaceSpan{text: " HEAD", style: th.Style().Fg(th.Focus).Bold()})
 	}
 
-	line := prefix + preview
-	if badge != "" {
-		pad := width - ansi.Width(line) - badgeWidth
-		if pad > 0 {
-			line += strings.Repeat(" ", pad)
-		}
-		line += badge
+	if selected {
+		return renderSurfaceRow(th, width, spans...)
 	}
+
+	var b strings.Builder
+	for _, sp := range spans {
+		b.WriteString(sp.style.Render(sp.text))
+	}
+	line := ansi.Truncate(b.String(), width, "…")
 	if pad := width - ansi.Width(line); pad > 0 {
 		line += strings.Repeat(" ", pad)
-	}
-	if selected {
-		return th.Style().Bg(th.SurfaceBg).Render(line)
 	}
 	return line
 }

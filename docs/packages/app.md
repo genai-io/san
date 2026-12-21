@@ -311,7 +311,7 @@ messages, separated by ` · `:
 `gpt-5 (high) · 32.0k/128.0k · ChatGPT 5h 75% left (2h 35m) / week 50% left (3d)`.
 Reset countdowns use readable days/hours or hours/minutes, with at most two units.
 It does not add a persistent history shortcut hint when a turn ends;
-idle Ctrl+O and `/history` still open the transcript viewer.
+idle Ctrl+O still opens the transcript viewer.
 
 While a tool-call batch is pending, the conversation tail docks above the
 activity/input area, with spare rows above it. Long shell commands use the shared

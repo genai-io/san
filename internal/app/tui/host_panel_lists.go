@@ -86,14 +86,26 @@ func (h *Host) openTreePanel() {
 		return
 	}
 	tree := h.session.Tree()
-	if len(buildTreeOverlayItems(tree, overlay.TreeFilterAll)) == 0 {
+	if tree.Root() == nil {
 		h.addNotice(chat.NoticeInfo, "Session tree is empty. Send a message first.")
 		return
+	}
+	head := tree.Head()
+	onBranch := make(map[uint64]bool)
+	for _, e := range tree.Path(head) {
+		onBranch[e.Seq] = true
 	}
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount: tree.BranchCount(),
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 			return buildTreeOverlayItems(tree, mode)
+		},
+		LoadDetail: func(seq uint64) []string {
+			node, ok := tree.Node(seq)
+			if !ok || node == nil {
+				return nil
+			}
+			return formatTreeNodeDetail(node, seq == head, onBranch[seq])
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
@@ -274,8 +286,6 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 			}
 		}
 		kind, preview, fullText := describeTreeEvent(vn.node.Event)
-		isHead := vn.node.Seq == head
-		onActive := onBranch[vn.node.Seq]
 		items = append(items, overlay.TreeNodeItem{
 			Seq:            vn.node.Seq,
 			Prefix:         nodePrefix,
@@ -283,9 +293,8 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 			Label:          vn.node.Label,
 			Preview:        preview,
 			FullText:       fullText,
-			DetailLines:    formatTreeNodeDetail(vn.node, isHead, onActive),
-			OnActiveBranch: onActive,
-			IsHead:         isHead,
+			OnActiveBranch: onBranch[vn.node.Seq],
+			IsHead:         vn.node.Seq == head,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -434,6 +443,14 @@ func formatTreeNodeDetail(n *session.Node, isHead, onActive bool) []string {
 		appendMessage(p.Summary)
 	case *session.BranchSummarizePayload:
 		lines = append(lines, fmt.Sprintf("Summarized from: #%d", p.From))
+		if p.Details != nil {
+			if len(p.Details.ReadFiles) > 0 {
+				lines = append(lines, "Read files: "+strings.Join(p.Details.ReadFiles, ", "))
+			}
+			if len(p.Details.ModifiedFiles) > 0 {
+				lines = append(lines, "Modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
+			}
+		}
 		lines = append(lines, "")
 		appendMessage(p.Summary)
 	default:
