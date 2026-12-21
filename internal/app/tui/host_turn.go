@@ -274,6 +274,7 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 	msg = h.attachWaitingGroupMessages(msg)
@@ -347,6 +348,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 	msg = h.attachWaitingGroupMessages(msg)
@@ -405,6 +407,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
 	if err := h.runtime.SendInput(runtime.PendingInput{
@@ -498,6 +501,7 @@ func (h *Host) ensureRuntime() error {
 	params := h.buildRuntimeParams()
 	h.agentDisabledToolsSig = h.disabledToolsSignature()
 	h.agentAutoMemory = h.currentAutoMemoryConfig()
+	h.agentSubagentAutoSelect = h.modelRouter().SubagentAutoModelSelectionEnabled()
 	h.agentReloadPending = false
 	if h.session != nil {
 		proj := h.session.Snapshot()

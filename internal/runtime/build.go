@@ -116,6 +116,8 @@ type BuildParams struct {
 	FileCache *filecache.Cache
 	// GroupRoster supplies the main session's current group reminder, if any.
 	GroupRoster func() string
+	// SubagentModels supplies the main session's Auto subagent model pool reminder, if any.
+	SubagentModels func() string
 	// DocsDir points to San's materialized local docs directory (e.g. ~/.san/docs)
 	// so main sessions can read San documentation on demand.
 	DocsDir string
@@ -380,6 +382,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		}
 		if p.GroupRoster != nil {
 			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.GroupRoster(), reminder.ProviderGroup))
+		}
+		if p.SubagentModels != nil {
+			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.SubagentModels(), reminder.ProviderSubagentModels))
 		}
 		return result, nil
 	}

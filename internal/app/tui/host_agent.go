@@ -60,6 +60,14 @@ func (h *Host) wireReminderProviders() {
 		return h.cachedProjectInstructions
 	})
 	h.reminders.Register(reminder.ProviderGroup, group.Roster)
+	h.reminders.Register(reminder.ProviderSubagentModels, h.subagentModelsReminder)
+}
+
+func (h *Host) subagentModelsReminder() string {
+	if h.effectiveDisabledTools()[tool.ToolAgent] {
+		return ""
+	}
+	return h.modelRouter().SubagentAutoPoolReminder()
 }
 
 func (h *Host) refreshMemoryContext(cwd, loadReason string) {
@@ -206,12 +214,13 @@ func (h *Host) promptParams() runtime.BuildParams {
 			}
 			return h.subagents.AgentCatalog()
 		},
-		DisabledTools: h.effectiveDisabledTools(),
-		MCPTools:      mcpTools,
-		AutoMemory:    h.currentAutoMemory(),
-		Skills:        h.skills,
-		GroupRoster:   group.Roster,
-		DocsDir:       runtime.EnsureDocsDir(),
+		DisabledTools:  h.effectiveDisabledTools(),
+		MCPTools:       mcpTools,
+		AutoMemory:     h.currentAutoMemory(),
+		Skills:         h.skills,
+		GroupRoster:    group.Roster,
+		SubagentModels: h.subagentModelsReminder,
+		DocsDir:        runtime.EnsureDocsDir(),
 	}
 }
 

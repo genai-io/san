@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/genai-io/san/internal/core"
@@ -35,6 +36,61 @@ func (t *AgentTool) RequiresPermission() bool {
 	return true
 }
 
+type autoModelSelector interface {
+	SupportsAutoModelSelection() bool
+	ValidateAutoModelSelection(model, effort string) (canonicalModel, canonicalEffort string, err error)
+}
+
+func (t *AgentTool) supportsAutoModelSelection() bool {
+	if t == nil || t.executor == nil {
+		return false
+	}
+	sel, ok := t.executor.(autoModelSelector)
+	return ok && sel.SupportsAutoModelSelection()
+}
+
+func (t *AgentTool) resolveAutoModelParams(params map[string]any, pinnedAgentModel string) (string, string, error) {
+	if _, exists := params["resume_task_id"]; exists {
+		return "", "", fmt.Errorf("Agent creates new sessions; use SendMessage with the existing task ID for follow-up work")
+	}
+	if _, exists := params["mode"]; exists {
+		return "", "", fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", "mode")
+	}
+	_, hasModel := params["model"]
+	_, hasEffort := params["effort"]
+	if !hasModel && !hasEffort {
+		return "", "", nil
+	}
+	sel, ok := t.executor.(autoModelSelector)
+	if !ok || !sel.SupportsAutoModelSelection() {
+		field := "model"
+		if !hasModel {
+			field = "effort"
+		}
+		return "", "", fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", field)
+	}
+	pinned := strings.TrimSpace(pinnedAgentModel)
+	if pinned != "" && !strings.EqualFold(pinned, "inherit") && !strings.EqualFold(pinned, "auto") {
+		return "", "", fmt.Errorf("agent pins its own model (%s); omit model and effort to use it", pinned)
+	}
+	var rawModel, rawEffort string
+	if hasModel {
+		s, ok := params["model"].(string)
+		if !ok {
+			return "", "", fmt.Errorf("Agent model must be a string")
+		}
+		rawModel = s
+	}
+	if hasEffort {
+		s, ok := params["effort"].(string)
+		if !ok {
+			return "", "", fmt.Errorf("Agent effort must be a string")
+		}
+		rawEffort = s
+	}
+	return sel.ValidateAutoModelSelection(rawModel, rawEffort)
+}
+
 // SetExecutor sets the agent executor
 func (t *AgentTool) SetExecutor(executor tool.AgentExecutor) {
 	t.executor = executor
@@ -55,7 +111,7 @@ func (t *AgentTool) PreparePermission(ctx context.Context, params map[string]any
 	}
 
 	runBackground := tool.GetBool(params, "run_in_background")
-	if err := validateAgentParams(params); err != nil {
+	if err := validateAgentParams(params, t.executor); err != nil {
 		return nil, err
 	}
 
@@ -78,10 +134,23 @@ func (t *AgentTool) PreparePermission(ctx context.Context, params map[string]any
 	if err != nil {
 		return nil, err
 	}
+	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, config.Model)
+	if err != nil {
+		return nil, err
+	}
 	// Determine effective model for permission display.
-	effectiveModel := config.Model
-	if effectiveModel == "inherit" {
-		effectiveModel = ""
+	effectiveModel := selectedModel
+	if effectiveModel != "" && selectedEffort != "" {
+		effectiveModel += " (" + selectedEffort + ")"
+	}
+	if effectiveModel == "" {
+		effectiveModel = config.Model
+		if effectiveModel == "inherit" {
+			effectiveModel = ""
+		}
+	}
+	if effectiveModel == "" && t.supportsAutoModelSelection() {
+		effectiveModel = "auto"
 	}
 	if effectiveModel == "" {
 		effectiveModel = t.executor.ParentModelID()
@@ -142,12 +211,22 @@ func (t *AgentTool) approvalConfig(name string, allowTools, denyTools []string, 
 }
 
 // Reject removed selectors rather than silently widening an old read-only request.
-func validateAgentParams(params map[string]any) error {
+func validateAgentParams(params map[string]any, executor tool.AgentExecutor) error {
 	if _, exists := params["resume_task_id"]; exists {
 		return fmt.Errorf("Agent creates new sessions; use SendMessage with the existing task ID for follow-up work")
 	}
-	for _, field := range []string{"mode", "model"} {
-		if _, exists := params[field]; exists {
+	if _, exists := params["mode"]; exists {
+		return fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", "mode")
+	}
+	_, hasModel := params["model"]
+	_, hasEffort := params["effort"]
+	if hasModel || hasEffort {
+		sel, ok := executor.(autoModelSelector)
+		if !ok || !sel.SupportsAutoModelSelection() {
+			field := "model"
+			if !hasModel {
+				field = "effort"
+			}
 			return fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", field)
 		}
 	}
@@ -179,7 +258,7 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 
 	description := tool.GetString(params, "description")
 	runBackground := tool.GetBool(params, "run_in_background")
-	if err := validateAgentParams(params); err != nil {
+	if err := validateAgentParams(params, t.executor); err != nil {
 		return toolresult.NewErrorResult(t.Name(), err.Error())
 	}
 
@@ -204,6 +283,15 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 		return toolresult.NewErrorResult(t.Name(), "agent executor not configured")
 	}
 
+	pinnedModel := ""
+	if cfg, ok := t.executor.AgentConfig(agentName); ok {
+		pinnedModel = cfg.Model
+	}
+	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, pinnedModel)
+	if err != nil {
+		return toolresult.NewErrorResult(t.Name(), err.Error())
+	}
+
 	resolvedAgentConfig, _ := params["_resolvedAgentConfig"]
 	// New work receives a self-contained brief.
 	req := tool.AgentExecRequest{
@@ -215,6 +303,9 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 		Prompt:              prompt,
 		Description:         description,
 		Background:          runBackground,
+		Model:               selectedModel,
+		Effort:              selectedEffort,
+		AutoSelected:        selectedModel != "",
 		MaxSteps:            maxSteps,
 		OnIdentity: func(identity toolresult.AgentIdentity) {
 			sdkagent.Report(ctx, sdkagent.Result{Details: toolresult.AgentDetails{Identity: identity}})

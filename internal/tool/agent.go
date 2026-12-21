@@ -101,6 +101,7 @@ type AgentExecRequest struct {
 	Background          bool
 	Model               string
 	Effort              string
+	AutoSelected        bool // true when validated against the subagent Auto pool whitelist
 	MaxSteps            int
 	Mode                string
 	// TaskID is the stable task address for foreground and background runs.

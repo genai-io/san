@@ -277,3 +277,99 @@ func TestAgentToolAcceptsUnknownNameAsDisplayLabel(t *testing.T) {
 		t.Fatalf("execution request = %#v", executor.runReq)
 	}
 }
+
+type autoSelectingExecutor struct {
+	*recordingExecutor
+	allowed map[string][]string
+}
+
+func (e *autoSelectingExecutor) SupportsAutoModelSelection() bool { return len(e.allowed) > 0 }
+
+func (e *autoSelectingExecutor) ValidateAutoModelSelection(model, effort string) (string, string, error) {
+	if model == "" && effort == "" {
+		return "", "", nil
+	}
+	efforts, ok := e.allowed[model]
+	if !ok {
+		return "", "", errors.New("not in auto pool")
+	}
+	if effort != "" && len(efforts) > 0 {
+		found := false
+		for _, ef := range efforts {
+			if ef == effort {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", "", errors.New("effort not allowed")
+		}
+	}
+	return model, effort, nil
+}
+
+func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
+	base := &recordingExecutor{configOK: true}
+	exec := &autoSelectingExecutor{
+		recordingExecutor: base,
+		allowed: map[string][]string{
+			"google:vertex/gemini-4-neon": {"low", "high"},
+		},
+	}
+	agentTool := NewAgentTool()
+	agentTool.SetExecutor(exec)
+
+	// Schema exposes optional model/effort when Auto pool selection is active.
+	props := agentTool.Schema().Definition.(map[string]any)["properties"].(map[string]any)
+	if _, ok := props["model"]; !ok {
+		t.Fatal("expected model property in Agent schema when subagent Auto pool is active")
+	}
+	if _, ok := props["effort"]; !ok {
+		t.Fatal("expected effort property in Agent schema when subagent Auto pool is active")
+	}
+
+	// Whitelisted model + effort succeeds and surfaces in approval metadata + request.
+	params := map[string]any{
+		"description": "Review concurrency",
+		"prompt":      "Review the diff",
+		"model":       "google:vertex/gemini-4-neon",
+		"effort":      "high",
+	}
+	permReq, err := agentTool.PreparePermission(context.Background(), params, ".")
+	if err != nil {
+		t.Fatalf("PreparePermission(valid) error = %v", err)
+	}
+	if permReq.AgentMeta.Model != "google:vertex/gemini-4-neon (high)" {
+		t.Fatalf("AgentMeta.Model = %q", permReq.AgentMeta.Model)
+	}
+	res := agentTool.ExecuteApproved(context.Background(), params, ".")
+	if !res.Success || base.runReq.Model != "google:vertex/gemini-4-neon" || base.runReq.Effort != "high" || !base.runReq.AutoSelected {
+		t.Fatalf("ExecuteApproved(valid) = %+v req=%+v", res, base.runReq)
+	}
+
+	// Omitting model shows "auto" in approval metadata and leaves req.Model empty for ClassifyTask fallback.
+	omitParams := map[string]any{"description": "Quick check", "prompt": "Find references"}
+	permReq, err = agentTool.PreparePermission(context.Background(), omitParams, ".")
+	if err != nil || permReq.AgentMeta.Model != "auto" {
+		t.Fatalf("PreparePermission(omit) = (%+v, %v), want Model=auto", permReq, err)
+	}
+
+	// Non-pool model and disallowed effort fail closed before execution.
+	for _, bad := range []map[string]any{
+		{"description": "Bad model", "prompt": "Test", "model": "anthropic/claude-opus-4-7"},
+		{"description": "Bad effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": "medium"},
+	} {
+		if _, err := agentTool.PreparePermission(context.Background(), bad, "."); err == nil {
+			t.Fatalf("PreparePermission(%v) unexpectedly succeeded", bad)
+		}
+		if res := agentTool.Execute(context.Background(), bad, "."); res.Success {
+			t.Fatalf("Execute(%v) unexpectedly succeeded", bad)
+		}
+	}
+
+	// Predefined agent with a pinned model cannot be overridden by tool params.
+	base.configModel = "pinned-reviewer-model"
+	if _, err := agentTool.PreparePermission(context.Background(), params, "."); err == nil {
+		t.Fatal("expected overriding pinned custom agent model to fail")
+	}
+}

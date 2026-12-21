@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/genai-io/san/internal/core"
@@ -11,15 +12,16 @@ var _ tool.AgentCatalogAwareTool = (*AgentTool)(nil)
 
 // Schema returns the single model-facing Agent tool definition.
 func (t *AgentTool) Schema() core.ToolSchema {
-	return agentSchema("")
+	return agentSchema("", t.supportsAutoModelSelection())
 }
 
 // SchemaWithAgentCatalog adds predefined-agent discovery metadata.
 func (t *AgentTool) SchemaWithAgentCatalog(agentCatalog string) core.ToolSchema {
-	return agentSchema(agentCatalog)
+	return agentSchema(agentCatalog, t.supportsAutoModelSelection())
 }
 
-func agentSchema(agentCatalog string) core.ToolSchema {
+func agentSchema(agentCatalog string, allowAutoModel ...bool) core.ToolSchema {
+	withAutoModel := len(allowAutoModel) > 0 && allowAutoModel[0]
 	var sb strings.Builder
 	sb.WriteString("Delegate when the user requests it, or when it clearly helps and needs little prior context; otherwise work directly.\n\n")
 	if catalog := strings.TrimSpace(agentCatalog); catalog != "" {
@@ -30,10 +32,30 @@ func agentSchema(agentCatalog string) core.ToolSchema {
 	sb.WriteString("When delegating multiple independent tasks, launch them concurrently. For new work, use foreground execution when you need the result to proceed, and background execution when you can continue independent work. Do not duplicate delegated work. Verify the result before reporting it.\n\n")
 	sb.WriteString("Use SendMessage with the returned Task ID for follow-up; it keeps the original session and policy. Check uncertain side effects before retrying failed work.")
 
+	params := agentToolParameters
+	if withAutoModel {
+		baseProps := agentToolParameters["properties"].(map[string]any)
+		props := make(map[string]any, len(baseProps)+2)
+		maps.Copy(props, baseProps)
+		props["model"] = map[string]any{
+			"type":        "string",
+			"description": "Optional model from the Subagent Auto model pool reminder. Omit to let San pick automatically.",
+		}
+		props["effort"] = map[string]any{
+			"type":        "string",
+			"description": "Optional thinking effort allowed for the chosen model in the Subagent Auto model pool.",
+		}
+		params = map[string]any{
+			"type":       "object",
+			"properties": props,
+			"required":   agentToolParameters["required"],
+		}
+	}
+
 	return core.ToolSchema{
 		Name:        "Agent",
 		Description: sb.String(),
-		Definition:  agentToolParameters,
+		Definition:  params,
 	}
 }
 

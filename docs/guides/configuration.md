@@ -195,10 +195,15 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   immediately** on complex tasks or capability/context mismatches, and
   re-evaluating freely at cold boundaries (new session, post-`/compact`, or
   cache expiry).
-- **Per-task routing for Subagents:** When `models.subagent` is `"auto"`, each
-  spawned subagent starts with a fresh context and routes independently from
-  your `"auto"` pool based on its task prompt without disturbing the main
-  conversation's cache.
+- **Per-task routing for Subagents:** When `models.subagent` is `"auto"` and
+  your `"auto"` pool has connected models, each spawned subagent starts with a
+  fresh context and routes independently without disturbing the main
+  conversation's cache. The main conversation also receives a compact
+  `subagent-models` reminder listing your whitelisted pool models and allowed
+  thinking efforts, and the `Agent` tool exposes optional `model` and `effort`
+  arguments strictly restricted to that whitelist (omitting them lets San pick
+  automatically from the task prompt). When `models.subagent` is not `"auto"`,
+  neither the reminder nor the `Agent` tool model arguments are exposed.
 - **Status bar & transcript visibility:** When Auto is active, the status bar
   displays `◈ auto → <physical-model> (<effort>) · <reason>` (for example
   `◈ auto → Gemini 4 Neon (low) · cached 18k` or

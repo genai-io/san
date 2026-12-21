@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,5 +340,96 @@ func TestRouterEmptyAutoPoolNeverSendsLiteralAuto(t *testing.T) {
 		Fallback: fallback,
 	}); err == nil {
 		t.Fatal("self-referential auto pool should fail closed under strict")
+	}
+}
+
+func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		gVendor ProviderID = "sub-auto-google"
+		oVendor ProviderID = "sub-auto-openai"
+	)
+	RegisterProviderDisplay(gVendor, ProviderDisplay{Name: "Sub Auto Google"})
+	RegisterProviderDisplay(oVendor, ProviderDisplay{Name: "Sub Auto OpenAI"})
+	Register(Meta{Provider: gVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) {
+		return selectionProvider{name: providerKey(gVendor, AuthVertex)}, nil
+	})
+	Register(Meta{Provider: oVendor, AuthMethod: AuthSubscription}, func(context.Context) (Provider, error) {
+		return selectionProvider{name: providerKey(oVendor, AuthSubscription)}, nil
+	})
+	t.Cleanup(func() {
+		Unregister(gVendor, AuthVertex)
+		Unregister(oVendor, AuthSubscription)
+	})
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(gVendor, AuthVertex)
+	_ = store.CacheModels(gVendor, AuthVertex, []ModelInfo{
+		{ID: "gemini-2.5-flash"},
+		{ID: "gemini-4-neon"},
+	})
+	// oVendor intentionally disconnected to verify disconnected entries are omitted & rejected.
+
+	flashRef := string(gVendor) + ":vertex/gemini-2.5-flash"
+	neonRef := string(gVendor) + ":vertex/gemini-4-neon"
+	gptRef := string(oVendor) + ":subscription/gpt-5.4"
+
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: flashRef},
+			{Model: neonRef, Efforts: []string{"low", "high"}},
+			{Model: gptRef, Efforts: []string{"medium", "high"}},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+
+	if !router.SubagentAutoModelSelectionEnabled() {
+		t.Fatal("SubagentAutoModelSelectionEnabled = false, want true")
+	}
+	rem := router.SubagentAutoPoolReminder()
+	if !strings.Contains(rem, flashRef) || !strings.Contains(rem, neonRef+" (efforts: low, high)") {
+		t.Fatalf("unexpected reminder:\n%s", rem)
+	}
+	if strings.Contains(rem, gptRef) {
+		t.Fatalf("disconnected model should be omitted from reminder:\n%s", rem)
+	}
+
+	// Exact canonical ref + allowed effort succeeds.
+	m, ef, err := router.ValidateSubagentAutoModel(neonRef, "high")
+	if err != nil || m != neonRef || ef != "high" {
+		t.Fatalf("Validate(exact) = (%q, %q, %v)", m, ef, err)
+	}
+	// Unique bare model ID resolves to canonical pool ref.
+	m, ef, err = router.ValidateSubagentAutoModel("gemini-4-neon", "low")
+	if err != nil || m != neonRef || ef != "low" {
+		t.Fatalf("Validate(bare) = (%q, %q, %v)", m, ef, err)
+	}
+	// Disallowed effort fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel(neonRef, "medium"); err == nil {
+		t.Fatal("expected disallowed effort to fail")
+	}
+	// Model outside pool or disconnected fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel("anthropic/claude-opus-4-7", ""); err == nil {
+		t.Fatal("expected non-pool model to fail")
+	}
+	if _, _, err := router.ValidateSubagentAutoModel(gptRef, "high"); err == nil {
+		t.Fatal("expected disconnected pool model to fail")
+	}
+	// Effort without model fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel("", "high"); err == nil {
+		t.Fatal("expected effort without model to fail")
+	}
+
+	// Turning off models.subagent = "auto" disables reminder and whitelist selection.
+	data.Models = nil
+	if router.SubagentAutoModelSelectionEnabled() || router.SubagentAutoPoolReminder() != "" {
+		t.Fatal("expected subagent Auto selection disabled when SlotSubagent != auto")
 	}
 }

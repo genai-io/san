@@ -961,6 +961,9 @@ func (h *Host) runtimeNeedsReload() bool {
 	if h.currentAutoMemoryConfig() != h.agentAutoMemory {
 		return true
 	}
+	if h.modelRouter().SubagentAutoModelSelectionEnabled() != h.agentSubagentAutoSelect {
+		return true
+	}
 	return false
 }
 

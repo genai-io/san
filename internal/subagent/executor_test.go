@@ -207,7 +207,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Default subagent inherits SlotSubagent model, effort, and strictness.
-	got, err := e.resolveTarget(context.Background(), "", "", "")
+	got, err := e.resolveTarget(context.Background(), "", "", "", false)
 	if err != nil {
 		t.Fatalf("resolveTarget(default) error = %v", err)
 	}
@@ -216,7 +216,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Reviewer agent specifying only effort="high" keeps SlotSubagent model at high effort.
-	got, err = e.resolveTarget(context.Background(), "", "high", "")
+	got, err = e.resolveTarget(context.Background(), "", "high", "", false)
 	if err != nil {
 		t.Fatalf("resolveTarget(effort-only) error = %v", err)
 	}
@@ -225,7 +225,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Explicit "inherit" with effort="high" runs parent model at high effort.
-	got, err = e.resolveTarget(context.Background(), "inherit", "high", "")
+	got, err = e.resolveTarget(context.Background(), "inherit", "high", "", false)
 	if err != nil {
 		t.Fatalf("resolveTarget(inherit+high) error = %v", err)
 	}
@@ -253,6 +253,72 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 	if run.cfg.effort != "high" {
 		t.Fatalf("prepareRun(named effort) effort = %q, want high", run.cfg.effort)
+	}
+}
+
+func TestResolveTargetAutoSelectedRoutesStrictlyAndLabelsSelected(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const vendor llm.ProviderID = "subagent-auto-select-test"
+	childProv := &effortStubProvider{
+		stubProvider:  stubProvider{},
+		efforts:       []string{"low", "medium", "high"},
+		defaultEffort: "medium",
+	}
+	llm.RegisterProviderDisplay(vendor, llm.ProviderDisplay{Name: "Auto Select Test"})
+	llm.Register(llm.Meta{Provider: vendor, AuthMethod: llm.AuthAPIKey}, func(context.Context) (llm.Provider, error) { return childProv, nil })
+	t.Cleanup(func() { llm.Unregister(vendor, llm.AuthAPIKey) })
+
+	store, err := llm.NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Connect(vendor, llm.AuthAPIKey); err != nil {
+		t.Fatal(err)
+	}
+	modelRef := string(vendor) + ":api_key/worker-pro"
+	cfg := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: modelRef, Efforts: []string{"low", "high"}},
+		},
+	}
+	e := &Executor{
+		provider:      childProv,
+		parentModelID: "parent-model",
+		modelRouter:   llm.NewRouter(store, func() *setting.Data { return cfg }),
+	}
+
+	if !e.SupportsAutoModelSelection() {
+		t.Fatal("expected SupportsAutoModelSelection() = true")
+	}
+	normModel, normEffort, err := e.ValidateAutoModelSelection("worker-pro", "high")
+	if err != nil {
+		t.Fatalf("ValidateAutoModelSelection error = %v", err)
+	}
+	if normModel != modelRef || normEffort != "high" {
+		t.Fatalf("ValidateAutoModelSelection = (%q, %q), want (%q, high)", normModel, normEffort, modelRef)
+	}
+
+	run, err := e.prepareRun(context.Background(), tool.AgentExecRequest{
+		Prompt:       "review patch",
+		Model:        normModel,
+		Effort:       normEffort,
+		AutoSelected: true,
+	})
+	if err != nil {
+		t.Fatalf("prepareRun(autoSelected) error = %v", err)
+	}
+	if run.cfg.modelID != "worker-pro" || run.cfg.effort != "high" || !run.cfg.strict {
+		t.Fatalf("prepareRun(autoSelected) = (%q, %q, strict=%v), want (worker-pro, high, strict=true)", run.cfg.modelID, run.cfg.effort, run.cfg.strict)
+	}
+	if run.cfg.routeName != setting.AutoRouteName || run.cfg.routeReason != "selected" {
+		t.Fatalf("prepareRun(autoSelected) route = (%q, %q), want (auto, selected)", run.cfg.routeName, run.cfg.routeReason)
+	}
+	if label := formatSubagentModelActivity(run.cfg); label != "Model: auto → worker-pro (high) · selected" {
+		t.Fatalf("formatSubagentModelActivity = %q, want %q", label, "Model: auto → worker-pro (high) · selected")
 	}
 }
 
