@@ -667,7 +667,10 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		return m.renderAutoListPane(th, w, bodyBudget, false)
 	}
 
-	rightW := min(40, max(28, (w*30)/100))
+	rightW := min(68, max(34, (w*42)/100))
+	if w-rightW-5 < 46 {
+		rightW = max(28, w-51)
+	}
 	leftW := w - rightW - 5
 	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
 	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
@@ -718,8 +721,47 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 	if len(lines)+2 < bodyBudget || (len(m.autoCfg.Entries) == 1 && len(lines)+1 < bodyBudget) {
 		lines = append(lines, "")
 	}
-	for idx, entry := range m.autoCfg.Entries {
-		remaining := len(m.autoCfg.Entries) - idx
+	type selItem struct {
+		name  string
+		tag   string
+		found bool
+	}
+	items := make([]selItem, 0, len(m.autoCfg.Entries))
+	maxNameW, maxTagW := 0, 0
+	for _, entry := range m.autoCfg.Entries {
+		choice, _, found := m.resolveAutoEntryChoice(entry)
+		name := entry.Model
+		if found {
+			if choice.Display != "" {
+				name = choice.Display
+			} else if choice.ModelID != "" {
+				name = choice.ModelID
+			}
+		}
+		tag := ""
+		if len(entry.Efforts) > 0 {
+			tag = strings.Join(entry.Efforts, ", ")
+		} else if !found {
+			tag = "disconnected"
+		} else if len(choice.Efforts) > 0 {
+			tag = "default"
+		}
+		if nw := ansi.Width(name); nw > maxNameW {
+			maxNameW = nw
+		}
+		if tw := ansi.Width(tag); tw > maxTagW {
+			maxTagW = tw
+		}
+		items = append(items, selItem{name: name, tag: tag, found: found})
+	}
+	nameColW := maxNameW
+	if maxTagW > 0 {
+		nameColW = min(nameColW, max(12, w-2-maxTagW-2))
+	} else {
+		nameColW = min(nameColW, max(12, w-2))
+	}
+	for idx, it := range items {
+		remaining := len(items) - idx
 		reserve := 0
 		if remaining > 1 {
 			reserve = 1
@@ -730,36 +772,23 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 			}
 			break
 		}
-		choice, _, found := m.resolveAutoEntryChoice(entry)
-		name := entry.Model
-		if found {
-			if choice.Display != "" {
-				name = choice.Display
-			} else if choice.ModelID != "" {
-				name = choice.ModelID
-			}
-		}
 		dot := th.Fg(th.Focus, "●")
-		nameStyled := th.Fg(th.Text, name)
-		tag := ""
-		if len(entry.Efforts) > 0 {
-			tag = th.Fg(th.Muted, strings.Join(entry.Efforts, ", "))
-		} else if !found {
-			tag = th.Fg(th.Dim, "disconnected")
-		} else if len(choice.Efforts) > 0 {
-			tag = th.Fg(th.Dim, "default")
-		}
-		if !found {
+		nameStyle := th.Style().Fg(th.Text)
+		if !it.found {
 			dot = th.Fg(th.Warning, "●")
-			nameStyled = th.Fg(th.Warning, name)
+			nameStyle = th.Style().Fg(th.Warning)
 		}
 		var line string
-		if tag != "" {
-			tagW := ansi.Width(tag)
-			nameMaxW := max(8, w-2-tagW-2)
-			line = dot + " " + ansi.Truncate(nameStyled, nameMaxW, "…") + "  " + tag
+		if it.tag != "" {
+			tagStyled := th.Fg(th.Muted, it.tag)
+			if it.tag == "default" || it.tag == "disconnected" {
+				tagStyled = th.Fg(th.Dim, it.tag)
+			}
+			colW := min(nameColW, max(8, w-2-ansi.Width(it.tag)-2))
+			paddedName := ansi.PadRight(ansi.Truncate(it.name, colW, "…"), colW)
+			line = dot + " " + nameStyle.Render(paddedName) + "  " + tagStyled
 		} else {
-			line = dot + " " + ansi.Truncate(nameStyled, max(8, w-2), "…")
+			line = dot + " " + nameStyle.Render(ansi.Truncate(it.name, max(8, w-2), "…"))
 		}
 		lines = append(lines, ansi.Truncate(line, w, "…"))
 	}
@@ -978,14 +1007,14 @@ func renderAutoThinkingSubRow(r autoListRow, focusedChip, w int, th *theme.Theme
 		case isChipFocused:
 			parts = append(parts, th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold().Render(" "+eff+" "))
 		case active:
-			parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("✓ "+eff))
+			parts = append(parts, th.Style().Fg(th.Text).Bold().Render("✓ "+eff))
 		default:
 			parts = append(parts, th.Fg(th.Dim, eff))
 		}
 	}
-	label := th.Fg(th.Muted, "Thinking") + " " + th.Fg(th.Focus, "→")
+	label := th.Fg(th.Muted, "Thinking →")
 	if focusedChip >= 0 {
-		label = th.Style().Fg(th.Focus).Bold().Render("Thinking:")
+		label = th.Style().Fg(th.Text).Bold().Render("Thinking:")
 	}
 	spacious := "         " + label + "  " + strings.Join(parts, "  ")
 	if ansi.Width(spacious) <= w {
@@ -995,9 +1024,9 @@ func renderAutoThinkingSubRow(r autoListRow, focusedChip, w int, th *theme.Theme
 	if ansi.Width(compact) <= w {
 		return compact
 	}
-	shortLabel := th.Fg(th.Focus, "→")
+	shortLabel := th.Fg(th.Muted, "→")
 	if focusedChip >= 0 {
-		shortLabel = th.Style().Fg(th.Focus).Bold().Render("·")
+		shortLabel = th.Style().Fg(th.Text).Bold().Render("·")
 	}
 	return "    " + shortLabel + " " + strings.Join(parts, " ")
 }
