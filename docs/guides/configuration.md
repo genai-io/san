@@ -119,21 +119,29 @@ registration itself does not grant trust or restore historical authorizations.
   `~/.san/providers.json` if no user default exists.
 - `Ctrl+G` sets the highlighted model as the user default, keeping project
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
-- The `/models` card has two tabs (`Tab` switches between **Models** and **Auto**):
-  - **Models:** opens on the active selection. When at least one provider is
-    connected, **Auto · Virtual Provider** appears at the top showing the
-    configured Auto pool (`●` when active, `○` when inactive); press `Enter` to
-    activate Auto (or edit the pool when already active) and `Ctrl+E` to jump
-    to the **Auto** tab. Physical models below show their reasoning level
-    (`←` / `→` step and save per model, the same preference `Ctrl+T` changes).
-    Focus a connected provider header to refresh (`Ctrl+R`), edit credentials
-    (`Ctrl+E`), or disconnect (`Ctrl+D`), or expand **+ Connect provider** at
-    the bottom to add another provider or auth method.
-  - **Auto:** toggle whether **Main conversation** (`models.main = "auto"`)
-    and **Subagents** (`models.subagent = "auto"`) use the shared Auto pool,
-    check models in/out of `settings.auto` (`Space` / `Enter`), and use `→` +
-    `Enter` on reasoning models to toggle allowed thinking levels (`low`,
-    `medium`, `high`, …).
+- The `/models` card has three tabs (`Tab` / `Shift+Tab` switches between
+  **Models**, **Auto**, and **Slots**):
+  - **Models:** opens on the active **Main** selection. When at least one
+    provider is connected, **Auto · Virtual Provider** appears at the top
+    showing the configured Auto pool (`●` when active, `○` when inactive);
+    press `Enter` to activate Auto for Main (or edit the pool when already
+    active) and `Ctrl+E` to jump to the **Auto** tab. Switching Main between
+    Auto and a fixed model does not alter `subagent` or other slots. Physical
+    models below show their reasoning level (`←` / `→` step and save per model,
+    the same preference `Ctrl+T` changes). Focus a connected provider header to
+    refresh (`Ctrl+R`), edit credentials (`Ctrl+E`), or disconnect (`Ctrl+D`),
+    or expand **+ Connect provider** at the bottom to add another provider or
+    auth method.
+  - **Auto:** manage the shared `settings.auto` pool — check models in/out
+    (`Space` / `Enter`), and use `→` + `Enter` on reasoning models to toggle
+    allowed thinking levels (`low`, `medium`, `high`, …).
+  - **Slots:** independently assign every feature slot (`subagent`,
+    `compaction`, `branchSummary`, `reflect` + sub-slots, `autopilot` +
+    sub-slots, `btw`, `suggest`, `hook`, `group`) to **Inherit**, **Auto**, or
+    any specific connected model (`Enter` to pick, `a` to quick-toggle Auto,
+    `←` / `→` to step effort, `s` to toggle `strict`, `Backspace` to reset to
+    inherit). For example, Main can stay pinned to a specific model while
+    `subagent` uses `auto` and `compaction` / `reflect` use a lightweight model.
 - Multiple auth methods for the same provider (for example `openai:api_key` and
   `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
   connected at once and appear under separate headers in `/models`.
@@ -164,7 +172,7 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `autopilot` (`autopilot.judge`, `autopilot.steer`)
 - `compaction`
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
-- `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
+- `branchSummary`, `btw`, `suggest`, `hook`, `group`
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax (or
 `auto`) across `san`, `san -p`, `san agent run`, and `san acp`.

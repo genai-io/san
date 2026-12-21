@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -333,6 +334,12 @@ func sameAutoPool(a, b []setting.AutoModelEntry) bool {
 	return true
 }
 
+func sameModelConfig(a, b setting.ModelConfig) bool {
+	return strings.EqualFold(strings.TrimSpace(a.Model), strings.TrimSpace(b.Model)) &&
+		strings.EqualFold(strings.TrimSpace(a.Effort), strings.TrimSpace(b.Effort)) &&
+		a.Strict == b.Strict
+}
+
 func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	var cfg overlay.AutoPoolConfig
 	if h.settings != nil {
@@ -340,17 +347,37 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.Entries = snap.Auto
 		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotMain).Model)
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
+		cfg.Slots = maps.Clone(snap.Models)
 	}
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
-	if cfg.MainActive && h.currentModel != nil {
-		cfg.ActiveModel = h.currentModel.ModelID
+	var curName string
+	if h.currentModel != nil {
+		curName = h.currentModel.ModelID
 		if h.store != nil {
 			if disp := h.store.CachedModelDisplayName(h.currentModel.ModelID); disp != "" {
-				cfg.ActiveModel = disp
+				curName = disp
 			}
 		}
-		cfg.ActiveEffort = h.effectiveThinkingEffort()
+	}
+	eff := h.effectiveThinkingEffort()
+	if cfg.MainActive && h.currentModel != nil {
+		cfg.ActiveModel = curName
+		cfg.ActiveEffort = eff
 		cfg.ActiveReason = h.activeRouteReason
+	}
+	switch {
+	case cfg.MainActive && curName != "":
+		cfg.MainLabel = "◈ auto → " + curName
+		if eff != "" {
+			cfg.MainLabel += " (" + eff + ")"
+		}
+	case cfg.MainActive:
+		cfg.MainLabel = "◈ auto"
+	case curName != "":
+		cfg.MainLabel = curName
+		if eff != "" {
+			cfg.MainLabel += " (" + eff + ")"
+		}
 	}
 	return cfg
 }
@@ -492,11 +519,7 @@ func (h *Host) openModelPicker() {
 				picker.SetStatus(fmt.Sprintf("✓ Saved Auto pool (%d models)", len(entries)), false)
 			}
 		},
-		OnToggleAutoSlot: func(slot setting.ModelSlot, enabled bool) {
-			cfg := setting.ModelConfig{}
-			if enabled {
-				cfg = setting.ModelConfig{Model: setting.AutoRouteName}
-			}
+		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
 			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
 				picker.SetAutoConfig(h.buildAutoPoolConfig())
 				picker.SetStatus(fmt.Sprintf("Failed to update %s: %v", slot, err), true)
@@ -505,16 +528,15 @@ func (h *Host) openModelPicker() {
 			h.reloadSettingsLive()
 			shadowed := false
 			if h.settings != nil {
-				actualAuto := setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(slot).Model)
-				shadowed = actualAuto != enabled
+				var actual setting.ModelConfig
+				if snap := h.settings.Snapshot(); snap != nil && snap.Models != nil {
+					actual = snap.Models[slot]
+				}
+				shadowed = !sameModelConfig(actual, cfg)
 			}
 			switch slot {
 			case setting.SlotMain:
-				if enabled {
-					if h.modelRouter().HasAutoPool() {
-						h.applyMainSlotLive()
-					}
-				} else {
+				if !setting.IsAutoModel(cfg.Model) || h.modelRouter().HasAutoPool() {
 					h.applyMainSlotLive()
 				}
 			case setting.SlotSubagent:
@@ -522,23 +544,34 @@ func (h *Host) openModelPicker() {
 				if h.reminders != nil {
 					h.reminders.RequeueSystemReminders()
 				}
+			case setting.SlotAutopilot, setting.SlotAutopilotJudge, setting.SlotAutopilotSteer:
+				h.rebuildAutopilotJudge()
+			case setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall:
+				h.agentReloadPending = true
 			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
 			picker.SetAutoConfig(h.buildAutoPoolConfig())
-			label := "Main"
-			if slot == setting.SlotSubagent {
-				label = "Subagents"
-			}
 			switch {
 			case shadowed:
-				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", label), true)
-			case enabled && !h.modelRouter().HasAutoPool():
-				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — select at least one model below", label), false)
-			case enabled:
-				picker.SetStatus(fmt.Sprintf("✓ Enabled Auto for %s", label), false)
+				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), true)
+			case cfg.IsZero():
+				picker.SetStatus(fmt.Sprintf("✓ %s → inherit", slot), false)
+			case cfg.IsInherit():
+				picker.SetStatus(fmt.Sprintf("✓ %s → follow Main", slot), false)
+			case setting.IsAutoModel(cfg.Model) && !h.modelRouter().HasAutoPool():
+				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — add models in the Auto tab", slot), false)
+			case setting.IsAutoModel(cfg.Model):
+				picker.SetStatus(fmt.Sprintf("✓ %s → Auto", slot), false)
 			default:
-				picker.SetStatus(fmt.Sprintf("Disabled Auto for %s", label), false)
+				target := cfg.Model
+				if cfg.Effort != "" {
+					target += " (" + cfg.Effort + ")"
+				}
+				if cfg.Strict {
+					target += " · strict"
+				}
+				picker.SetStatus(fmt.Sprintf("✓ %s → %s", slot, target), false)
 			}
 		},
 		OnChangeChoiceEffort: func(choice overlay.ModelChoice, effort string) {

@@ -16,28 +16,29 @@ import (
 const (
 	modelTabModels = 0
 	modelTabAuto   = 1
+	modelTabSlots  = 2
 )
 
-var modelPickerTabs = []string{"Models", "Auto"}
+var modelPickerTabs = []string{"Models", "Auto", "Slots"}
 
-// AutoPoolConfig carries the current settings.auto pool and Auto slot toggles
-// rendered across both tabs of /models.
+// AutoPoolConfig carries the current settings.auto pool, active main model
+// summary, and per-slot assignments rendered across the /models tabs.
 type AutoPoolConfig struct {
 	Entries      []setting.AutoModelEntry
 	MainActive   bool
 	MainSlotAuto bool
 	SubagentAuto bool
+	MainLabel    string
 	ActiveModel  string
 	ActiveEffort string
 	ActiveReason string
+	Slots        map[setting.ModelSlot]setting.ModelConfig
 }
 
 type autoRowKind int
 
 const (
 	autoRowSection autoRowKind = iota
-	autoRowSlotMain
-	autoRowSlotSubagent
 	autoRowProvider
 	autoRowModel
 	autoRowEmpty
@@ -57,14 +58,27 @@ type autoListRow struct {
 }
 
 func (r autoListRow) focusable() bool {
-	return r.kind == autoRowSlotMain || r.kind == autoRowSlotSubagent || r.kind == autoRowModel
+	return r.kind == autoRowModel
 }
 
 func (m *ModelPicker) SetAutoConfig(cfg AutoPoolConfig) {
 	cfg.Entries = cloneAutoEntries(cfg.Entries)
+	cfg.Slots = cloneSlotMap(cfg.Slots)
+	if cfg.SubagentAuto {
+		if cfg.Slots == nil {
+			cfg.Slots = make(map[setting.ModelSlot]setting.ModelConfig)
+		}
+		if cfg.Slots[setting.SlotSubagent].IsZero() {
+			cfg.Slots[setting.SlotSubagent] = setting.ModelConfig{Model: setting.AutoRouteName}
+		}
+	}
 	m.autoCfg = cfg
 	m.rebuildRows(!m.interacted)
 	m.rebuildAutoRows("")
+	m.rebuildSlotRows()
+	if m.slotPicker.active {
+		m.rebuildSlotPickerRows(false)
+	}
 	m.Changed()
 }
 
@@ -142,29 +156,10 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 
 	m.autoRows = m.autoRows[:0]
-	m.autoRows = append(m.autoRows,
-		autoListRow{
-			kind:     autoRowSection,
-			title:    "Use Auto for",
-			subtitle: "shared pool below",
-		},
-		autoListRow{
-			kind:     autoRowSlotMain,
-			title:    "Main conversation",
-			subtitle: "cache-sticky · escalates on complex tasks",
-			checked:  m.autoCfg.MainSlotAuto,
-		},
-		autoListRow{
-			kind:     autoRowSlotSubagent,
-			title:    "Subagents",
-			subtitle: "routes each worker freshly by task",
-			checked:  m.autoCfg.SubagentAuto,
-		},
-	)
 
-	poolSubtitle := "select models & efforts"
+	poolSubtitle := m.autoUsedBySummary()
 	if len(m.autoCfg.Entries) > 0 {
-		poolSubtitle = fmt.Sprintf("%d selected", len(m.autoCfg.Entries))
+		poolSubtitle = fmt.Sprintf("%d selected · %s", len(m.autoCfg.Entries), poolSubtitle)
 	}
 	m.autoRows = append(m.autoRows, autoListRow{
 		kind:     autoRowSection,
@@ -313,9 +308,11 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyTab:
-		m.activeTab = modelTabModels
-		m.autoChipIdx = -1
-		m.Changed()
+		if k.Mod.Has(term.ModShift) {
+			m.cycleTab(-1)
+		} else {
+			m.cycleTab(1)
+		}
 		return true
 
 	case term.KeyUp:
@@ -381,30 +378,6 @@ func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
 	}
 	row := m.autoRows[m.autoSelected]
 	switch row.kind {
-	case autoRowSlotMain:
-		next := !m.autoCfg.MainSlotAuto
-		m.autoCfg.MainSlotAuto = next
-		if next && len(m.autoCfg.Entries) > 0 {
-			m.autoCfg.MainActive = true
-		} else if !next {
-			m.autoCfg.MainActive = false
-		}
-		m.rebuildAutoRows("")
-		m.rebuildRows(false)
-		if m.callbacks.OnToggleAutoSlot != nil {
-			m.callbacks.OnToggleAutoSlot(setting.SlotMain, next)
-		}
-		m.Changed()
-
-	case autoRowSlotSubagent:
-		next := !m.autoCfg.SubagentAuto
-		m.autoCfg.SubagentAuto = next
-		m.rebuildAutoRows("")
-		if m.callbacks.OnToggleAutoSlot != nil {
-			m.callbacks.OnToggleAutoSlot(setting.SlotSubagent, next)
-		}
-		m.Changed()
-
 	case autoRowModel:
 		if row.disconnected {
 			m.removeAutoPoolByRef(row.ref)
@@ -500,20 +473,17 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 func (m *ModelPicker) autoFooterHints() string {
 	if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 		r := m.autoRows[m.autoSelected]
-		switch r.kind {
-		case autoRowSlotMain, autoRowSlotSubagent:
-			return "↑/↓ navigate · Space/Enter toggle · Tab Models · Esc close"
-		case autoRowModel:
+		if r.kind == autoRowModel {
 			if r.checked && len(r.allEfforts) > 0 {
 				if m.autoChipIdx >= 0 {
-					return "←/→ select effort · Enter toggle effort · Space toggle model · Tab Models · Esc close"
+					return "←/→ select effort · Enter toggle effort · Space toggle model · Tab switch · Esc close"
 				}
-				return "↑/↓ navigate · Space/Enter toggle model · → edit efforts · Tab Models · Esc close"
+				return "↑/↓ navigate · Space/Enter toggle model · → edit efforts · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Space/Enter toggle in pool · Tab Models · Esc close"
+			return "↑/↓ navigate · Space/Enter toggle in pool · Tab switch · Esc close"
 		}
 	}
-	return "↑/↓ navigate · Tab Models · Esc close"
+	return "↑/↓ navigate · Tab switch · Esc close"
 }
 
 func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
@@ -522,12 +492,7 @@ func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
 	}
 	r := m.autoRows[m.autoSelected]
 	var text string
-	switch r.kind {
-	case autoRowSlotMain:
-		text = "When enabled, San picks from your Auto pool per turn while protecting warm KV caches and escalating on complex tasks."
-	case autoRowSlotSubagent:
-		text = "When enabled, each spawned subagent routes freshly from your Auto pool based on its task prompt."
-	case autoRowModel:
+	if r.kind == autoRowModel {
 		if r.checked && len(r.allEfforts) > 0 {
 			if len(r.efforts) == 0 {
 				text = "In Auto pool (model default effort). Press → to pick specific allowed thinking levels."
@@ -641,21 +606,6 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 				hdr += "  " + th.Fg(th.Dim, r.subtitle)
 			}
 			body = append(body, ansi.Truncate(hdr, w, "…"))
-
-		case autoRowSlotMain, autoRowSlotSubagent:
-			box := th.Fg(th.Dim, "[ ]")
-			if r.checked {
-				box = th.Style().Fg(th.Success).Bold().Render("[✓]")
-			}
-			title := ansi.PadRight(r.title, 20)
-			var line string
-			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(title) + "  " + th.Fg(th.Muted, r.subtitle)
-			} else {
-				line = "    " + box + "  " + th.Fg(th.Text, title) + "  " + th.Fg(th.Dim, r.subtitle)
-			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case autoRowProvider:
 			line := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
