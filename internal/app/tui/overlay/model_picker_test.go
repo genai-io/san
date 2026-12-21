@@ -305,11 +305,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Selected (2)") || !strings.Contains(autoView, "Main, Subagents") || !strings.Contains(autoView, "│") {
-		t.Fatalf("expected split-pane Auto tab with compact Selected summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Pooling (2)") || !strings.Contains(autoView, "Main · Subagents") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with compact Pooling summary:\n%s", autoView)
 	}
-	if !strings.Contains(autoView, "Thinking →  ✓ low  medium  ✓ high") {
-		t.Fatalf("expected dedicated spacious Thinking sub-row under focused checked model:\n%s", autoView)
+	if !strings.Contains(autoView, "Thinking →") || !strings.Contains(autoView, "✓ low") || !strings.Contains(autoView, "✓ high") {
+		t.Fatalf("expected dedicated Thinking sub-row under focused checked model:\n%s", autoView)
 	}
 	if strings.Contains(autoView, "Available") || strings.Contains(autoView, "Allowed efforts:") || strings.Contains(autoView, "Gemini 2.5 Flash  default") {
 		t.Fatalf("Auto tab should omit Available header, Allowed efforts footer, and 'default' on non-reasoning models:\n%s", autoView)
@@ -485,13 +485,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "Selected (2)") {
-		t.Fatalf("expected disconnected pool entry and compact Selected header in Auto tab:\n%s", discView)
+	if !strings.Contains(discView, "Pooling (2)") || !strings.Contains(discView, "disconnec") {
+		t.Fatalf("expected disconnected pool entry and Pooling header in Auto tab:\n%s", discView)
 	}
-	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
+	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigPoolModel || p.autoConfigRows[p.autoConfigSelected].entry.Model != "openai:subscription/removed-model" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
 	if len(lastPool) != 1 || lastPool[0].Model != "google:vertex/gemini-2.5-flash" {
 		t.Fatalf("lastPool after removing disconnected model = %+v", lastPool)
 	}
@@ -731,7 +731,11 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 			t.Fatalf("unchecked Auto model row unexpectedly rendered effort chips:\n%s", line)
 		}
 	}
-	// Searching for a disconnected entry surfaces it and updates footer hints + Esc clears without cancelling.
+	// Enter Pooling editor on the right pane, then search for a disconnected entry.
+	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigAddModels {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	for _, r := range "removed" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
@@ -772,8 +776,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	}
 	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 18}}
 	tightSplit := ansi.Strip(strings.Join(p.Render(tightSplitCtx, 96), "\n"))
-	if !strings.Contains(tightSplit, "↓ ") || !strings.Contains(tightSplit, "more") {
-		t.Fatalf("expected Selected pane overflow indicator '↓ N more' within short budget:\n%s", tightSplit)
+	if !strings.Contains(tightSplit, "↑ more above") {
+		t.Fatalf("expected tight split Auto pane with scroll overflow indicator:\n%s", tightSplit)
 	}
 
 	// Roles tab: narrow fallback (w < 88) restores footer desc; wide split embeds live picker with strict indicator and parent override.

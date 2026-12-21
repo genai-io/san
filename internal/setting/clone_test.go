@@ -21,6 +21,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		SubagentModel:           "inherit",
 		Models:                  map[ModelSlot]ModelConfig{SlotCompaction: {Model: "openai:api_key/gpt-5-mini", Effort: "low"}},
 		Auto:                    []AutoModelEntry{{Model: "google:vertex/gemini-2.5-flash"}, {Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}}},
+		AutoInstruction:         "Prefer flash for quick checks.",
 		Hooks:                   map[string][]Hook{"PreToolUse": {{Matcher: "Bash", Hooks: []HookCmd{{Type: "command", Command: "true"}}}}},
 		Env:                     map[string]string{"K": "v"},
 		EnabledPlugins:          map[string]bool{"p": true},

@@ -174,6 +174,10 @@ type ModelPicker struct {
 	autoScroll             int
 	autoChipIdx            int
 	autoCollapsedProviders map[string]bool
+	autoConfigRows         []autoConfigRow
+	autoConfigSelected     int
+	autoConfigScroll       int
+	autoPoolFocused        bool
 
 	slotRows           []slotListRow
 	slotSelected       int
@@ -620,11 +624,17 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		return true
 	}
 	if m.activeTab == modelTabAuto {
-		m.autoQuery = append(m.autoQuery, []rune(clean)...)
-		m.autoScroll = 0
-		m.autoChipIdx = -1
-		m.rebuildAutoRows("")
-		m.Changed()
+		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+			m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
+			m.rebuildSlotPickerRows(false)
+			m.Changed()
+		} else if m.autoPoolFocused {
+			m.autoQuery = append(m.autoQuery, []rune(clean)...)
+			m.autoScroll = 0
+			m.autoChipIdx = -1
+			m.rebuildAutoRows("")
+			m.Changed()
+		}
 		return true
 	}
 	if m.activeTab == modelTabSlots && m.slotPicker.active {
@@ -1018,7 +1028,13 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		switch m.activeTab {
 		case modelTabAuto:
-			m.moveAutoSelection(step)
+			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+				m.moveSlotPickerSelection(step)
+			} else if m.autoPoolFocused {
+				m.moveAutoSelection(step)
+			} else {
+				m.moveAutoConfigSelection(step)
+			}
 		case modelTabSlots:
 			if m.slotPicker.active {
 				m.moveSlotPickerSelection(step)
@@ -1081,16 +1097,38 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		searchHint := "Type to filter models or providers..."
 		searchCount := ""
 		if m.activeTab == modelTabAuto {
-			searchQuery = string(m.autoQuery)
-			searchHint = "Type to filter models for Auto pool..."
-			if len(m.autoQuery) > 0 {
-				cnt := 0
-				for _, r := range m.autoRows {
-					if r.kind == autoRowModel {
-						cnt++
+			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+				searchHint = "Type to filter models for Router..."
+				searchQuery = string(m.slotPicker.query)
+				if len(m.slotPicker.query) > 0 {
+					cnt := 0
+					for _, r := range m.slotPicker.rows {
+						if r.focusable() {
+							cnt++
+						}
 					}
+					searchCount = fmt.Sprintf(" (%d)", cnt)
 				}
-				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
+			} else if m.autoPoolFocused {
+				searchQuery = string(m.autoQuery)
+				searchHint = "Type to filter models for Pooling..."
+				if len(m.autoQuery) > 0 {
+					cnt := 0
+					for _, r := range m.autoRows {
+						if r.kind == autoRowModel {
+							cnt++
+						}
+					}
+					searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
+				}
+			} else {
+				searchQuery = ""
+				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
+					m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter {
+					searchHint = "Press Enter to pick & filter models for Router..."
+				} else {
+					searchHint = "Press Enter to edit & filter models for Pooling..."
+				}
 			}
 		} else if m.activeTab == modelTabSlots {
 			roleName := ""
@@ -1162,7 +1200,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			SearchHint:    searchHint,
 			SearchCount:   searchCount,
 			Focused:       m.focused,
-			ShowCursor:    !m.credForm.active && (m.activeTab != modelTabSlots || m.slotPicker.active),
+			ShowCursor:    !m.credForm.active && (m.activeTab == modelTabModels || (m.activeTab == modelTabSlots && m.slotPicker.active) || (m.activeTab == modelTabAuto && (m.autoPoolFocused || m.slotPicker.active))),
 			Body:          body,
 			MinBodyHeight: max(4, bodyBudget),
 			MaxBodyHeight: budget,
