@@ -244,10 +244,10 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 
-	// 1. Models tab shows MODELS, AUTO, and SLOTS tabs plus Auto · Virtual Provider.
+	// 1. Models tab shows MODELS, AUTO, and FEATURES tabs plus Auto · Virtual Provider.
 	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "SLOTS") {
-		t.Fatalf("expected MODELS, AUTO, and SLOTS tabs:\n%s", modelsView)
+	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "FEATURES") {
+		t.Fatalf("expected MODELS, AUTO, and FEATURES tabs:\n%s", modelsView)
 	}
 	if !strings.Contains(modelsView, "Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
 		t.Fatalf("expected Auto virtual provider section with pool models:\n%s", modelsView)

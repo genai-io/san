@@ -1013,7 +1013,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "main model, Auto pool, and per-slot overrides",
+			Tagline:       "main model, Auto pool, and feature models",
 			Tabs:          modelPickerTabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    searchable,

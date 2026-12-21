@@ -19,7 +19,7 @@ const (
 	modelTabSlots  = 2
 )
 
-var modelPickerTabs = []string{"Models", "Auto", "Slots"}
+var modelPickerTabs = []string{"Models", "Auto", "Features"}
 
 // AutoPoolConfig carries the current settings.auto pool, active main model
 // summary, and per-slot assignments rendered across the /models tabs.
@@ -605,7 +605,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 		switch r.kind {
 		case autoRowSection:
-			hdr := "  " + th.Style().Fg(th.TextBright).Bold().Render(r.title)
+			hdr := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
 			if r.subtitle != "" {
 				hdr += "  " + th.Fg(th.Dim, r.subtitle)
 			}
@@ -618,7 +618,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		case autoRowModel:
 			box := th.Fg(th.Dim, "[ ]")
 			if r.checked {
-				box = th.Style().Fg(th.Success).Bold().Render("[✓]")
+				box = th.Style().Fg(th.Focus).Bold().Render("[✓]")
 			}
 			name := r.choice.Display
 			if name == "" {

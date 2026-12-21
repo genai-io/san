@@ -120,25 +120,25 @@ registration itself does not grant trust or restore historical authorizations.
 - `Ctrl+G` sets the highlighted model as the user default, keeping project
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
 - The `/models` card has three tabs (`Tab` / `Shift+Tab` switches between
-  **Models**, **Auto**, and **Slots**):
+  **Models**, **Auto**, and **Features**):
   - **Models:** opens on the active **Main** selection. When at least one
     provider is connected, **Auto · Virtual Provider** appears at the top
     showing the configured Auto pool (`●` when active, `○` when inactive);
     press `Enter` to activate Auto for Main (or edit the pool when already
     active) and `Ctrl+E` to jump to the **Auto** tab. Switching Main between
-    Auto and a fixed model does not alter `subagent` or other slots. Physical
-    models below show their reasoning level (`←` / `→` step and save per model,
-    the same preference `Ctrl+T` changes). Focus a connected provider header to
-    refresh (`Ctrl+R`), edit credentials (`Ctrl+E`), or disconnect (`Ctrl+D`),
-    or expand **+ Connect provider** at the bottom to add another provider or
-    auth method.
+    Auto and a fixed model does not alter `subagent` or other feature models.
+    Physical models below show their reasoning level (`←` / `→` step and save
+    per model, the same preference `Ctrl+T` changes). Focus a connected provider
+    header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`), or disconnect
+    (`Ctrl+D`), or expand **+ Connect provider** at the bottom to add another
+    provider or auth method.
   - **Auto:** manage the shared `settings.auto` pool — check models in/out
     (`Space` / `Enter`), and use `→` + `Enter` on reasoning models to toggle
     allowed thinking levels (`low`, `medium`, `high`, …).
-  - **Slots:** independently assign every feature slot (`subagent`,
-    `compaction`, `branchSummary`, `reflect` + sub-slots, `autopilot` +
-    sub-slots, `btw`, `suggest`, `hook`, `group`) to **Inherit**, **Auto**, or
-    any specific connected model (`Enter` to pick, `a` to quick-toggle Auto,
+  - **Features:** independently assign every feature (`subagent`,
+    `compaction`, `branchSummary`, `reflect` + sub-features, `autopilot` +
+    sub-features, `btw`, `suggest`, `hook`, `group`) to **Inherit**, **Auto**,
+    or any specific connected model (`Enter` to pick, `a` to quick-toggle Auto,
     `←` / `→` to step effort, `s` to toggle `strict`, `Backspace` to reset to
     inherit). For example, Main can stay pinned to a specific model while
     `subagent` uses `auto` and `compaction` / `reflect` use a lightweight model.
