@@ -64,6 +64,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 			Slot:     setting.SlotMain,
 			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
 			Fallback: fallback,
+			Hints:    llm.RouteHints{Prompt: userMessage},
 		})
 		if rerr != nil {
 			return rerr
@@ -76,10 +77,11 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 			fallback = resolvedMain
 			resolveErr = nil
 		}
-	} else if !settings.Models[setting.SlotMain].IsZero() {
+	} else if !settings.ResolveModelConfig(setting.SlotMain).IsZero() {
 		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: fallback,
+			Hints:    llm.RouteHints{Prompt: userMessage},
 		})
 		if rerr != nil {
 			return rerr
@@ -99,7 +101,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		}
 		return fmt.Errorf("no LLM provider or model configured")
 	}
-	if strings.TrimSpace(opts.Model) == "" && settings.Models[setting.SlotMain].IsZero() && opts.Persona != "" && params.ModelID != "" {
+	if strings.TrimSpace(opts.Model) == "" && settings.ResolveModelConfig(setting.SlotMain).IsZero() && opts.Persona != "" && params.ModelID != "" {
 		if strings.Contains(params.ModelID, "/") {
 			if resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 				Override: setting.ModelConfig{Model: params.ModelID},

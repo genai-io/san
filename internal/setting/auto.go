@@ -1,0 +1,147 @@
+package setting
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// AutoRouteName is the built-in virtual model name backed by settings.auto.
+const AutoRouteName = "auto"
+
+const (
+	// DefaultAutoCacheTTL is safely inside 5m ephemeral prompt KV cache windows.
+	DefaultAutoCacheTTL = 270 * time.Second
+	// DefaultAutoCacheMinTokens is the minimum prefix size before warm-cache
+	// stickiness suppresses cost-saving downgrades.
+	DefaultAutoCacheMinTokens = 4096
+)
+
+// IsAutoModel reports whether ref names the built-in "auto" virtual model.
+func IsAutoModel(ref string) bool {
+	return strings.EqualFold(strings.TrimSpace(ref), AutoRouteName)
+}
+
+// AutoModelEntry configures one model in settings.auto.
+// In JSON, an entry with no explicit efforts marshals as a compact string
+// ("google:vertex/gemini-2.5-flash"), while an entry with allowed efforts
+// marshals as {"model": "...", "efforts": ["low", "high"]}.
+type AutoModelEntry struct {
+	Model   string   `json:"model"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+type autoModelEntryObject struct {
+	Model   string   `json:"model"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+func (e AutoModelEntry) IsZero() bool {
+	return strings.TrimSpace(e.Model) == ""
+}
+
+func (e AutoModelEntry) Normalized() AutoModelEntry {
+	out := AutoModelEntry{Model: strings.TrimSpace(e.Model)}
+	if len(e.Efforts) == 0 {
+		return out
+	}
+	seen := make(map[string]bool, len(e.Efforts))
+	efforts := make([]string, 0, len(e.Efforts))
+	for _, raw := range e.Efforts {
+		eff := strings.ToLower(strings.TrimSpace(raw))
+		if eff == "" || seen[eff] {
+			continue
+		}
+		seen[eff] = true
+		efforts = append(efforts, eff)
+	}
+	if len(efforts) > 0 {
+		out.Efforts = efforts
+	}
+	return out
+}
+
+func (e AutoModelEntry) Clone() AutoModelEntry {
+	out := AutoModelEntry{Model: e.Model}
+	if len(e.Efforts) > 0 {
+		out.Efforts = append([]string(nil), e.Efforts...)
+	}
+	return out
+}
+
+func (e AutoModelEntry) MarshalJSON() ([]byte, error) {
+	n := e.Normalized()
+	if len(n.Efforts) == 0 {
+		return json.Marshal(n.Model)
+	}
+	return json.Marshal(autoModelEntryObject(n))
+}
+
+func (e *AutoModelEntry) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*e = AutoModelEntry{}
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var model string
+		if err := json.Unmarshal(trimmed, &model); err != nil {
+			return err
+		}
+		*e = AutoModelEntry{Model: strings.TrimSpace(model)}
+		return nil
+	}
+	if trimmed[0] != '{' {
+		return fmt.Errorf("auto pool entry must be a string or object")
+	}
+	var obj autoModelEntryObject
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return err
+	}
+	*e = AutoModelEntry(obj).Normalized()
+	return nil
+}
+
+func normalizeAutoPool(entries []AutoModelEntry) []AutoModelEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]AutoModelEntry, 0, len(entries))
+	seen := make(map[string]int, len(entries))
+	for _, entry := range entries {
+		n := entry.Normalized()
+		if n.IsZero() || IsAutoModel(n.Model) {
+			continue
+		}
+		if idx, exists := seen[n.Model]; exists {
+			out[idx] = n
+			continue
+		}
+		seen[n.Model] = len(out)
+		out = append(out, n)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func cloneAutoPool(src []AutoModelEntry) []AutoModelEntry {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]AutoModelEntry, len(src))
+	for i, e := range src {
+		out[i] = e.Clone()
+	}
+	return out
+}
+
+func mergeAutoPool(base, overlay []AutoModelEntry) []AutoModelEntry {
+	if norm := normalizeAutoPool(overlay); len(norm) > 0 {
+		return norm
+	}
+	return normalizeAutoPool(base)
+}

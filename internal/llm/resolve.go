@@ -19,6 +19,10 @@ type ResolvedModel struct {
 	Strict         bool
 	FellBack       bool
 	FallbackReason string
+	RouteName      string
+	RouteReason    string
+	RouteTier      int
+	RouteCandidate setting.ModelConfig
 }
 
 // SameTarget reports whether r and other point to the same provider, auth
@@ -75,6 +79,7 @@ type RouteRequest struct {
 	Override            setting.ModelConfig
 	Fallback            ResolvedModel
 	DefaultLowestEffort bool
+	Hints               RouteHints
 }
 
 // Router routes any AI slot or model reference to a concrete ResolvedModel,
@@ -142,11 +147,20 @@ func (r *Router) ResolveProvider(ctx context.Context, vendor ProviderID, auth Au
 	return r.pool.Resolve(ctx, vendor, auth, modelID)
 }
 
-// Route routes req into a concrete ResolvedModel. When a configured target
-// cannot be reached, Route falls back to req.Fallback unless Strict is set.
+// Route routes req into a concrete ResolvedModel. When a configured target is
+// "auto", Route picks from settings.auto with cache-aware stickiness. When a
+// configured target cannot be reached, Route falls back to req.Fallback unless
+// Strict is set.
 func (r *Router) Route(ctx context.Context, req RouteRequest) (ResolvedModel, error) {
 	fallback := normalizeResolvedModel(req.Fallback)
 	cfg := r.effectiveConfig(req.Slot, req.Override)
+	if routeName := strings.TrimSpace(cfg.Model); setting.IsAutoModel(routeName) {
+		return r.resolveAutoPool(ctx, setting.AutoRouteName, r.autoPoolEntries(), cfg, req, fallback)
+	}
+	return r.resolveDirect(ctx, cfg, req, fallback)
+}
+
+func (r *Router) resolveDirect(ctx context.Context, cfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
 
 	failOrFallback := func(err error) (ResolvedModel, error) {
 		if cfg.Strict || fallback.Provider == nil {

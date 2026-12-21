@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -178,5 +179,162 @@ func TestModelPickerUnifiedMultiAuthSearchAndCredFormScroll(t *testing.T) {
 	credPlain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(credPlain, "DEEPSEEK_API_KEY:") {
 		t.Fatalf("expected bottom inline credForm to stay visible without clipping:\n%s", credPlain)
+	}
+}
+
+func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
+
+	var activatedAuto bool
+	var lastPool []setting.AutoModelEntry
+	toggledSlots := map[setting.ModelSlot]bool{}
+
+	choices := []ModelChoice{
+		{
+			ProviderID:    "google",
+			AuthMethod:    "vertex",
+			ProviderName:  "Google · Vertex AI",
+			ModelID:       "gemini-2.5-flash",
+			Display:       "Gemini 2.5 Flash",
+			ContextWindow: 1_000_000,
+		},
+		{
+			ProviderID:    "google",
+			AuthMethod:    "vertex",
+			ProviderName:  "Google · Vertex AI",
+			ModelID:       "gemini-4-neon",
+			Display:       "Gemini 4 Neon",
+			ContextWindow: 1_000_000,
+			Efforts:       []string{"low", "medium", "high"},
+			Effort:        "medium",
+			Current:       true,
+		},
+	}
+	providers := []ProviderEntry{
+		{
+			ID:   "google",
+			Name: "Google",
+			AuthMethods: []AuthMethodEntry{
+				{ProviderID: "google", AuthMethod: llm.AuthVertex, DisplayName: "Vertex AI", Status: llm.StatusConnected},
+			},
+		},
+	}
+
+	p := NewModelPicker(choices, providers, ModelPickerCallbacks{
+		OnActivateAuto: func() { activatedAuto = true },
+		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
+			lastPool = entries
+		},
+		OnToggleAutoSlot: func(slot setting.ModelSlot, enabled bool) {
+			toggledSlots[slot] = enabled
+		},
+	})
+	p.SetFocused(true)
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+		MainActive:   false,
+		MainSlotAuto: false,
+		SubagentAuto: true,
+	})
+
+	// 1. Models tab shows Auto · Virtual Provider with pool models & efforts listed directly.
+	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") {
+		t.Fatalf("expected MODELS and AUTO tabs:\n%s", modelsView)
+	}
+	if !strings.Contains(modelsView, "Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
+		t.Fatalf("expected Auto virtual provider section with pool models:\n%s", modelsView)
+	}
+
+	// Navigate to Auto pool row while inactive -> Enter activates Auto.
+	for p.rows[p.selected].kind != rowKindAutoPoolModel {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !activatedAuto {
+		t.Fatal("Enter on inactive Auto pool row should invoke OnActivateAuto")
+	}
+
+	// When Auto is active, Enter on an Auto pool row jumps directly into the Auto tab focused on that model.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+		MainActive:   true,
+		MainSlotAuto: true,
+		SubagentAuto: true,
+	})
+	for p.rows[p.selected].kind != rowKindAutoPoolModel || p.rows[p.selected].autoEntry.Model != "google:vertex/gemini-4-neon" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.activeTab != modelTabAuto {
+		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
+	}
+	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(autoView, "Use Auto for") || !strings.Contains(autoView, "Main conversation") || !strings.Contains(autoView, "Subagents") {
+		t.Fatalf("expected Auto tab toggles:\n%s", autoView)
+	}
+
+	// Step → to "low", → to "medium", press Enter to add "medium" to Gemini 4 Neon's allowed efforts.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if len(lastPool) != 2 || strings.Join(lastPool[1].Efforts, ",") != "low,medium,high" {
+		t.Fatalf("lastPool after adding medium effort = %+v, want [low medium high]", lastPool)
+	}
+
+	// Move up to Main conversation toggle and press Space to toggle off.
+	for p.autoRows[p.autoSelected].kind != autoRowSlotMain {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if got, ok := toggledSlots[setting.SlotMain]; !ok || got {
+		t.Fatalf("toggledSlots[SlotMain] = (%v, %v), want (false, true)", got, ok)
+	}
+
+	// Pasting on Auto tab must not corrupt hidden Models search query.
+	p.HandlePaste(term.PasteEvent{Text: "should-ignore"})
+	if len(p.query) != 0 {
+		t.Fatalf("paste on Auto tab polluted search query: %q", string(p.query))
+	}
+
+	// Disconnected Auto pool entries appear in Auto tab and can be removed via Space/Enter.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "openai:subscription/removed-model"},
+		},
+	})
+	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") {
+		t.Fatalf("expected disconnected pool entry in Auto tab:\n%s", discView)
+	}
+	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if len(lastPool) != 1 || lastPool[0].Model != "google:vertex/gemini-2.5-flash" {
+		t.Fatalf("lastPool after removing disconnected model = %+v", lastPool)
+	}
+
+	// Opening /models when Auto is already active must land initial focus on the active Auto row.
+	choicesNoCur := append([]ModelChoice(nil), choices...)
+	choicesNoCur[1].Current = false
+	pActive := NewModelPicker(choicesNoCur, providers, ModelPickerCallbacks{})
+	pActive.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+		MainActive:   true,
+		MainSlotAuto: true,
+	})
+	if pActive.rows[pActive.selected].kind != rowKindAutoPoolModel {
+		t.Fatalf("initial focused row when Auto active = %v, want rowKindAutoPoolModel", pActive.rows[pActive.selected].kind)
 	}
 }

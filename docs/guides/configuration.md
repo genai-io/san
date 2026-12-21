@@ -119,12 +119,21 @@ registration itself does not grant trust or restore historical authorizations.
   `~/.san/providers.json` if no user default exists.
 - `Ctrl+G` sets the highlighted model as the user default, keeping project
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
-- The picker opens on the model in use. Each row shows the reasoning level that
-  model runs at; `←` / `→` step the highlighted model's level and save it per
-  model, the same preference `Ctrl+T` changes for the current model. Focus a
-  connected provider header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`),
-  or disconnect (`Ctrl+D`), or expand **+ Connect provider** at the bottom to
-  add another provider or auth method.
+- The `/models` card has two tabs (`Tab` switches between **Models** and **Auto**):
+  - **Models:** opens on the active selection. When at least one provider is
+    connected, **Auto · Virtual Provider** appears at the top showing the
+    configured Auto pool (`●` when active, `○` when inactive); press `Enter` to
+    activate Auto (or edit the pool when already active) and `Ctrl+E` to jump
+    to the **Auto** tab. Physical models below show their reasoning level
+    (`←` / `→` step and save per model, the same preference `Ctrl+T` changes).
+    Focus a connected provider header to refresh (`Ctrl+R`), edit credentials
+    (`Ctrl+E`), or disconnect (`Ctrl+D`), or expand **+ Connect provider** at
+    the bottom to add another provider or auth method.
+  - **Auto:** toggle whether **Main conversation** (`models.main = "auto"`)
+    and **Subagents** (`models.subagent = "auto"`) use the shared Auto pool,
+    check models in/out of `settings.auto` (`Space` / `Enter`), and use `→` +
+    `Enter` on reasoning models to toggle allowed thinking levels (`low`,
+    `medium`, `high`, …).
 - Multiple auth methods for the same provider (for example `openai:api_key` and
   `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
   connected at once and appear under separate headers in `/models`.
@@ -157,8 +166,44 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
 - `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
 
-CLI `--model` accepts the same `provider:auth/model` reference syntax across
-`san`, `san -p`, `san agent run`, and `san acp`.
+CLI `--model` accepts the same `provider:auth/model` reference syntax (or
+`auto`) across `san`, `san -p`, `san agent run`, and `san acp`.
+
+### Auto pool (`auto`)
+
+Configure one shared **Auto pool** under `"auto"` in `settings.json` (or edit
+it interactively in `/models` → **Auto**) and assign `"auto"` to any slot (such
+as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
+
+- **Compact pool schema:** Each entry in `"auto"` is either a model ref string
+  (`"google:vertex/gemini-2.5-flash"`) or `{ "model", "efforts" }` to constrain
+  which thinking levels San may pick for that model (for example
+  `{ "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] }`).
+  San orders the pool by model capability × thinking effort and routes strictly
+  within your chosen models and efforts — skipping disconnected, text-only (on
+  multimodal turns), or context-overflowing candidates automatically.
+- **Quality-first complexity classification:** Each prompt is classified
+  conservatively (`"simple"`, `"standard"`, `"complex"`). Complex work
+  (architecture, concurrency, root-cause debugging, stack traces, code review,
+  explicit deep-thinking keywords, multi-step/long prompts) routes to the top
+  of your pool; ambiguous prompts stay on `"standard"` rather than downgrading.
+- **Cache-aware stickiness for Main:** For the main conversation, San pins one
+  physical model across an entire turn (including all tool continuations).
+  Across turns, while the KV cache is warm (`elapsed < 270s` and
+  `prefixTokens >= 4096`), San refuses to downgrade to a cheaper model and
+  avoids busting the prompt cache — while still **escalating upward
+  immediately** on complex tasks or capability/context mismatches, and
+  re-evaluating freely at cold boundaries (new session, post-`/compact`, or
+  cache expiry).
+- **Per-task routing for Subagents:** When `models.subagent` is `"auto"`, each
+  spawned subagent starts with a fresh context and routes independently from
+  your `"auto"` pool based on its task prompt without disturbing the main
+  conversation's cache.
+- **Status bar visibility:** When Auto is active, the status bar displays
+  `auto → <physical-model> (<effort>) · <reason>` (for example
+  `auto → Gemini 4 Neon (low) · sticky 18k` or
+  `auto → Gemini 4 Neon (high) · escalate:complex-task`), dropping `<reason>` first
+  on narrow terminals.
 
 **settings.json schema:**
 
@@ -170,13 +215,17 @@ CLI `--model` accepts the same `provider:auth/model` reference syntax across
     "ask":   ["Write(**)"]
   },
   "models": {
-    "main": { "model": "google:vertex/claude-sonnet-4-6", "effort": "low" },
-    "subagent": "google:vertex/claude-sonnet-4-6",
-    "compaction": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
+    "main": "auto",
+    "subagent": "auto",
+    "compaction": "google:vertex/gemini-2.5-flash",
     "reflect": "google:vertex/gemini-2.5-flash",
-    "reflect.memory": "inherit",
-    "suggest": { "model": "ollama/qwen3:14b", "strict": true }
+    "reflect.memory": "inherit"
   },
+  "auto": [
+    "google:vertex/gemini-2.5-flash",
+    { "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] },
+    { "model": "openai:subscription/gpt-5.4", "efforts": ["medium", "high"] }
+  ],
   "hooks": { "PreToolUse": [...] },
   "env": { "MY_VAR": "value" },
   "enabledPlugins": { "my-plugin": true },

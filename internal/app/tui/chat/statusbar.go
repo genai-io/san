@@ -17,6 +17,7 @@ type Status struct {
 	OperationMode     setting.OperationMode
 	ModeHint          bool // true briefly after startup
 	ModelName         string
+	RouteReason       string
 	Thinking          string
 	Message           string // transient feedback shown briefly in the status bar (e.g. "Copied 42 chars")
 	HasUnreadOutput   bool   // true when streaming while scrolled away from bottom
@@ -151,6 +152,9 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 			modelLabel += " (" + snap.Thinking + ")"
 		}
 		segs = append(segs, statusSegment{text: th.Fg(th.Dim, modelLabel), priority: 1})
+		if snap.RouteReason != "" {
+			segs = append(segs, statusSegment{text: th.Fg(th.Dim, snap.RouteReason), priority: 7})
+		}
 	}
 
 	if snap.Message != "" {
@@ -204,7 +208,7 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	if snap.SubscriptionUsage != "" {
 		segs = append(segs, statusSegment{
 			text:     th.Fg(th.Dim, snap.SubscriptionUsage),
-			priority: 7,
+			priority: 8,
 		})
 	}
 

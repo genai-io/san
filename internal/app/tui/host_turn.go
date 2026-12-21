@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
@@ -103,7 +104,7 @@ func (h *Host) executeSubmission(text string, background bool) {
 		}
 	}
 
-	if h.provider == nil || h.currentModel == nil {
+	if (h.provider == nil || h.currentModel == nil) && h.activeRoute == "" {
 		if h.runUserPromptSubmitHook(text) {
 			h.recordInputHistory(text, background)
 			h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
@@ -302,7 +303,13 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return false
 	}
-	h.detectThinkingKeywords(content)
+	if err := h.resolveTurnRoute(content, len(attachments) > 0); err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		return true
+	}
+	if h.activeRoute == "" {
+		h.detectThinkingKeywords(content)
+	}
 	h.cancelAutopilot()
 	h.pauseMission()
 	h.autopilotOfferDismissed = false
@@ -357,6 +364,13 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session.Completion) {
 	if strings.TrimSpace(display) == "" {
 		display = prompt
+	}
+	if err := h.resolveTurnRoute(prompt, false); err != nil {
+		if completion != nil {
+			_ = completion.Close()
+		}
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		return
 	}
 	h.clearPromptSuggestion()
 	h.view.Document.Append(chat.NewUserMessage(display))
@@ -841,6 +855,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		})
 		h.contextTokens = 0
 		h.compressions++
+		h.routeState.Compacted = true
 		h.refreshStatus()
 		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
 		h.drainIdleQueues()
@@ -931,11 +946,75 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 		return
 	}
 	h.contextTokens = resp.Usage.Total()
+	if h.activeRoute != "" {
+		h.routeState.LastInferenceAt = time.Now()
+		h.routeState.PrefixTokens = h.contextTokens
+	}
 	if h.currentModel != nil {
 		if c, ok := llm.EstimateCost(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, resp.Usage); ok {
 			h.cost = h.cost.Add(c)
 		}
 	}
+}
+
+func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
+	if h.activeRoute == "" {
+		return nil
+	}
+	prevMain := h.mainTarget()
+	override := setting.ModelConfig{Model: h.activeRoute, Strict: true}
+	if h.settings != nil {
+		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
+			override = mainCfg
+		}
+	}
+	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: override,
+		Fallback: prevMain,
+		Hints: llm.RouteHints{
+			Prompt:       prompt,
+			HasImages:    hasImages,
+			PrefixTokens: h.contextTokens,
+			Session:      &h.routeState,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	targetChanged := !resolved.SameTarget(prevMain)
+	prevEff := h.routeState.Active.ThinkingEffort
+	if prevEff == "" {
+		prevEff = prevMain.ThinkingEffort
+	}
+	effortChanged := resolved.ThinkingEffort != "" && resolved.ThinkingEffort != prevEff
+	if targetChanged || effortChanged {
+		h.routeState.LastInferenceAt = time.Time{}
+	}
+	h.provider = resolved.Provider
+	h.currentModel = resolved.CurrentModelInfo()
+	h.thinkingEffort = resolved.ThinkingEffort
+	h.activeRouteReason = resolved.RouteReason
+	h.routeState.RouteName = h.activeRoute
+	h.routeState.Active = resolved
+	h.routeState.ActiveTier = resolved.RouteTier
+	h.routeState.ActiveCandidate = resolved.RouteCandidate
+	h.routeState.Compacted = false
+	if h.llmConn != nil {
+		h.llmConn.SetProvider(h.provider)
+		h.llmConn.SetCurrentModel(h.currentModel)
+	}
+	if targetChanged {
+		h.agentReloadPending = true
+		if h.hooks != nil && h.currentModel != nil {
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
+		}
+		h.syncSubscriptionUsage(false)
+	} else if h.runtime != nil && h.runtime.Active() {
+		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
+	}
+	h.refreshStatus()
+	return nil
 }
 
 func (h *Host) finishStreaming(stopErr error, result core.Result) {

@@ -1,0 +1,343 @@
+package llm
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/genai-io/san/internal/setting"
+)
+
+func TestClassifyTaskConservativeQualityFirst(t *testing.T) {
+	cases := []struct {
+		name      string
+		prompt    string
+		hasImages bool
+		prefix    int
+		want      TaskComplexity
+	}{
+		{"simple greeting", "hello!", false, 0, ComplexitySimple},
+		{"simple chinese ack", "好的。", false, 0, ComplexitySimple},
+		{"simple git check", "check git status", false, 0, ComplexitySimple},
+		{"simple chinese lookup", "查一下这个函数在哪里", false, 0, ComplexitySimple},
+		{"simple continue even at 120k prefix", "continue", false, 120_000, ComplexitySimple},
+		{"no false downgrade on hi/ok substrings", "This webhook drops retries and returns 500 instead of 429 — why?", false, 0, ComplexityStandard},
+		{"no false downgrade on no substring", "The cache layer returns stale entries when another worker writes to the same key — why is invalidation not firing?", false, 0, ComplexityStandard},
+		{"no false downgrade on hey substring", "Why are tests flaking in internal/runtime/session.go? They pass locally but fail on CI.", false, 0, ComplexityStandard},
+		{"no false downgrade on short bug fix", "Fix nil deref in internal/llm/router_auto.go:90", false, 0, ComplexityStandard},
+		{"no false downgrade on short write task", "Write a lock-free ring buffer in Go", false, 0, ComplexityStandard},
+		{"no false downgrade on short chinese engineering prompt", "请分析一下为什么数据库连接池在高负载下出现连接耗尽，并给出连接数配置建议", false, 0, ComplexityStandard},
+		{"no false downgrade on chinese xing substring", "执行命令行脚本失败了", false, 0, ComplexityStandard},
+		{"standard feature edit", "implement a retry helper in client.go", false, 0, ComplexityStandard},
+		{"standard chinese fix", "修复一下 parser 的边界 bug", false, 0, ComplexityStandard},
+		{"complex thinking keyword", "think carefully about this bug", false, 0, ComplexityComplex},
+		{"complex architecture", "Design the architecture for multi-tenant caching", false, 0, ComplexityComplex},
+		{"complex chinese concurrency", "排查一下这里的并发竞态和死锁问题", false, 0, ComplexityComplex},
+		{"complex stack trace", "panic: runtime error: invalid memory address", false, 0, ComplexityComplex},
+		{"complex code review", "Review PR #961 for subtle bugs", false, 0, ComplexityComplex},
+		{"complex multi-step", "1. read foo\n2. edit bar\n3. run baz", false, 0, ComplexityComplex},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := ClassifyTask(tc.prompt, tc.hasImages)
+			if got != tc.want {
+				t.Fatalf("ClassifyTask(%q) = %q, want %q", tc.prompt, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		googleVendor ProviderID = "auto-pool-google"
+		openaiVendor ProviderID = "auto-pool-openai"
+	)
+	gProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(googleVendor, AuthVertex)},
+		efforts:           []string{"low", "medium", "high"},
+		defaultEffort:     "medium",
+	}
+	oProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(openaiVendor, AuthSubscription)},
+		efforts:           []string{"low", "medium", "high"},
+		defaultEffort:     "medium",
+	}
+	RegisterProviderDisplay(googleVendor, ProviderDisplay{Name: "Auto Pool Google"})
+	RegisterProviderDisplay(openaiVendor, ProviderDisplay{Name: "Auto Pool OpenAI"})
+	Register(Meta{Provider: googleVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return gProv, nil })
+	Register(Meta{Provider: openaiVendor, AuthMethod: AuthSubscription}, func(context.Context) (Provider, error) { return oProv, nil })
+	t.Cleanup(func() {
+		Unregister(googleVendor, AuthVertex)
+		Unregister(openaiVendor, AuthSubscription)
+	})
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(googleVendor, AuthVertex)
+	_ = store.CacheModels(googleVendor, AuthVertex, []ModelInfo{
+		{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", ContextWindow: 1_000_000, TextOnly: true},
+		{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon", ContextWindow: 1_000_000},
+	})
+	_ = store.Connect(openaiVendor, AuthSubscription)
+	_ = store.CacheModels(openaiVendor, AuthSubscription, []ModelInfo{
+		{ID: "gpt-5.4", DisplayName: "GPT-5.4", ContextWindow: 272_000},
+	})
+
+	flashRef := string(googleVendor) + ":vertex/gemini-2.5-flash"
+	neonRef := string(googleVendor) + ":vertex/gemini-4-neon"
+	gptRef := string(openaiVendor) + ":subscription/gpt-5.4"
+
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain:     {Model: setting.AutoRouteName},
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: flashRef},
+			{Model: neonRef, Efforts: []string{"low", "high"}},
+			{Model: gptRef, Efforts: []string{"medium", "high"}},
+		},
+	}
+
+	router := NewRouter(store, func() *setting.Data { return data })
+
+	if !router.HasAutoPool() {
+		t.Fatal("HasAutoPool() = false, want true when settings.auto is non-empty")
+	}
+
+	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+
+	// 1. Simple prompt -> cheapest pool candidate (gemini-2.5-flash)
+	simple, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "git status", Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(simple) error = %v", err)
+	}
+	if simple.ModelID != "gemini-2.5-flash" || simple.RouteName != "auto" {
+		t.Fatalf("simple = %+v, want gemini-2.5-flash via auto", simple)
+	}
+
+	// 2. Multimodal prompt -> never lands on TextOnly flash (classifies standard -> gpt-5.4/medium)
+	img, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "what is this", HasImages: true, Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(image) error = %v", err)
+	}
+	if img.ModelID == "gemini-2.5-flash" {
+		t.Fatalf("image request must skip TextOnly model, got %+v", img)
+	}
+
+	// 2b. Large prefix (> 85% of gpt-5.4's 272k window) -> skips gpt-5.4 and picks 1M neon
+	longCtx, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "implement helper", PrefixTokens: 250_000, Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(long context) error = %v", err)
+	}
+	if longCtx.ModelID != "gemini-4-neon" {
+		t.Fatalf("longCtx = %s, want gemini-4-neon (1M window)", longCtx.ModelID)
+	}
+
+	// 3. Standard engineering prompt -> middle candidate (gpt-5.4/medium)
+	std, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "implement a unit test for ParseModelRef", Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(standard) error = %v", err)
+	}
+	if std.ModelID != "gpt-5.4" || std.ThinkingEffort != "medium" {
+		t.Fatalf("standard = %s/%s, want gpt-5.4/medium", std.ModelID, std.ThinkingEffort)
+	}
+
+	// 4. Warm cache protects against downgrade on a trivial follow-up
+	state := &RouteSessionState{
+		RouteName:       "auto",
+		Active:          std,
+		ActiveTier:      std.RouteTier,
+		LastInferenceAt: t0,
+		PrefixTokens:    24000,
+	}
+	sticky, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "ok thanks", Now: t0.Add(60 * time.Second), Session: state},
+	})
+	if err != nil {
+		t.Fatalf("Route(sticky) error = %v", err)
+	}
+	if sticky.ModelID != "gpt-5.4" || sticky.ThinkingEffort != "medium" {
+		t.Fatalf("warm sticky = %s/%s, want gpt-5.4/medium preserved", sticky.ModelID, sticky.ThinkingEffort)
+	}
+
+	// 5. Warm cache still escalates upward on complex tasks
+	escalated, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "deep dive race condition and deadlock in router", Now: t0.Add(90 * time.Second), Session: state},
+	})
+	if err != nil {
+		t.Fatalf("Route(escalate) error = %v", err)
+	}
+	if escalated.ThinkingEffort != "high" {
+		t.Fatalf("escalated = %s/%s, want high effort flagship", escalated.ModelID, escalated.ThinkingEffort)
+	}
+
+	// 6. Cold boundary (after TTL expiry) re-evaluates cleanly back down to flash
+	cold, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "git status", Now: t0.Add(10 * time.Minute), Session: state},
+	})
+	if err != nil {
+		t.Fatalf("Route(cold) error = %v", err)
+	}
+	if cold.ModelID != "gemini-2.5-flash" {
+		t.Fatalf("cold = %s, want gemini-2.5-flash", cold.ModelID)
+	}
+
+	// 7. Removing the warm model from settings.auto breaks stickiness immediately
+	data.Auto = []setting.AutoModelEntry{
+		{Model: flashRef},
+		{Model: neonRef, Efforts: []string{"low", "high"}},
+	}
+	afterEdit, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "ok", Now: t0.Add(60 * time.Second), Session: state},
+	})
+	if err != nil {
+		t.Fatalf("Route(after pool edit) error = %v", err)
+	}
+	if afterEdit.ModelID == "gpt-5.4" {
+		t.Fatalf("expected removed pool model not to stay sticky, got %+v", afterEdit)
+	}
+
+	// 8. Subagent routes freshly per task prompt (independent of main session cache)
+	subComplex, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotSubagent,
+		Hints: RouteHints{Prompt: "review this PR for concurrency and security issues", Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(subagent complex) error = %v", err)
+	}
+	if subComplex.ModelID != "gemini-4-neon" || subComplex.ThinkingEffort != "high" {
+		t.Fatalf("subagent complex = %s/%s, want gemini-4-neon/high", subComplex.ModelID, subComplex.ThinkingEffort)
+	}
+	subSimple, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotSubagent,
+		Hints: RouteHints{Prompt: "summarize these 3 lines", Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(subagent simple) error = %v", err)
+	}
+	if subSimple.ModelID != "gemini-2.5-flash" {
+		t.Fatalf("subagent simple = %s, want gemini-2.5-flash", subSimple.ModelID)
+	}
+}
+
+func TestRouterAutoPoolTwoEffortSameModel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const googleVendor ProviderID = "auto-pool-neon"
+	gProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(googleVendor, AuthVertex)},
+		efforts:           []string{"low", "medium", "high"},
+		defaultEffort:     "medium",
+	}
+	RegisterProviderDisplay(googleVendor, ProviderDisplay{Name: "Auto Pool Neon"})
+	Register(Meta{Provider: googleVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return gProv, nil })
+	t.Cleanup(func() { Unregister(googleVendor, AuthVertex) })
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(googleVendor, AuthVertex)
+	_ = store.CacheModels(googleVendor, AuthVertex, []ModelInfo{
+		{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon", ContextWindow: 1_000_000},
+	})
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: string(googleVendor) + ":vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+
+	std, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "implement helper function"},
+	})
+	if err != nil {
+		t.Fatalf("standard error = %v", err)
+	}
+	if std.ThinkingEffort != "low" {
+		t.Fatalf("standard effort = %q, want low", std.ThinkingEffort)
+	}
+
+	cmp, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "code review this concurrency refactor"},
+	})
+	if err != nil {
+		t.Fatalf("complex error = %v", err)
+	}
+	if cmp.ThinkingEffort != "high" {
+		t.Fatalf("complex effort = %q, want high", cmp.ThinkingEffort)
+	}
+}
+
+func TestRouterEmptyAutoPoolNeverSendsLiteralAuto(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const vendor ProviderID = "auto-empty-vendor"
+	prov := selectionProvider{name: providerKey(vendor, AuthAPIKey)}
+	RegisterProviderDisplay(vendor, ProviderDisplay{Name: "Empty Auto Vendor"})
+	Register(Meta{Provider: vendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return prov, nil })
+	t.Cleanup(func() { Unregister(vendor, AuthAPIKey) })
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain: {Model: setting.AutoRouteName},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+	fallback := ResolvedModel{Provider: prov, ProviderID: vendor, AuthMethod: AuthAPIKey, ModelID: "fallback-model"}
+
+	// Non-strict falls back cleanly to fallback-model instead of sending literal "auto".
+	got, err := router.Route(context.Background(), RouteRequest{
+		Slot:     setting.SlotMain,
+		Fallback: fallback,
+	})
+	if err != nil {
+		t.Fatalf("non-strict empty auto error = %v", err)
+	}
+	if got.ModelID != "fallback-model" || !got.FellBack {
+		t.Fatalf("got = %+v, want fallback-model with FellBack=true", got)
+	}
+
+	// Self-referential "auto" entry in settings.auto is ignored and never sent as a literal model ID.
+	data.Auto = []setting.AutoModelEntry{{Model: "auto"}}
+	if router.HasAutoPool() {
+		t.Fatal("HasAutoPool() should be false when settings.auto only contains self-referential auto")
+	}
+	if _, err := router.Route(context.Background(), RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
+		Fallback: fallback,
+	}); err == nil {
+		t.Fatal("self-referential auto pool should fail closed under strict")
+	}
+}

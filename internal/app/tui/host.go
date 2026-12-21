@@ -104,6 +104,9 @@ type Host struct {
 	router                    *llm.Router
 	provider                  llm.Provider
 	currentModel              *llm.CurrentModelInfo
+	activeRoute               string
+	activeRouteReason         string
+	routeState                llm.RouteSessionState
 	thinkingEffort            string
 	thinkingKeywordActive     bool
 	thinkingKeywordPrev       string
@@ -917,6 +920,10 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.thinkingKeywordPrev = ""
 	}
 	h.thinkingEffort = effort
+	if h.activeRoute != "" && h.routeState.RouteName == h.activeRoute && h.routeState.Active.Provider != nil {
+		h.routeState.Active.ThinkingEffort = effort
+		h.routeState.ActiveCandidate = setting.ModelConfig{}
+	}
 	if h.runtime != nil {
 		h.runtime.SetThinkingEffort(effort)
 	}
@@ -938,6 +945,8 @@ func (h *Host) restoreThinkingKeywordOverride() {
 // stamps, and file cache across /clear, /resume, and /fork.
 func (h *Host) resetSessionScopedState() {
 	h.restoreThinkingKeywordOverride()
+	h.routeState = llm.RouteSessionState{}
+	h.activeRouteReason = ""
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
 	h.applyOperationMode(h.mode)
@@ -1015,14 +1024,21 @@ func (h *Host) scrollToBottom() {
 
 func (h *Host) modelDisplayName() string {
 	if h.currentModel == nil {
+		if h.activeRoute != "" {
+			return h.activeRoute
+		}
 		return ""
 	}
+	phys := h.currentModel.ModelID
 	if h.store != nil {
 		if name := h.store.CachedModelDisplayName(h.currentModel.ModelID); name != "" {
-			return name
+			phys = name
 		}
 	}
-	return h.currentModel.ModelID
+	if h.activeRoute != "" {
+		return fmt.Sprintf("%s → %s", h.activeRoute, phys)
+	}
+	return phys
 }
 
 func (h *Host) refreshStatus() {
@@ -1044,6 +1060,7 @@ func (h *Host) refreshStatus() {
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
 		ModelName:           h.modelDisplayName(),
+		RouteReason:         h.activeRouteReason,
 		Thinking:            h.effectiveThinkingEffort(),
 		Message:             h.statusMsg,
 		HasUnreadOutput:     hasUnread,

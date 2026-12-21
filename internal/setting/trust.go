@@ -137,22 +137,38 @@ func ProjectSettingsFindings(cwd string) []string {
 		}
 		add("set environment", slices.Collect(maps.Keys(d.Env)))
 		add("enable plugins", slices.Collect(maps.Keys(d.EnabledPlugins)))
+		isRoutedModel := func(ref string) bool {
+			trimmed := strings.TrimSpace(ref)
+			if trimmed == "" || strings.EqualFold(trimmed, "inherit") {
+				return false
+			}
+			return strings.Contains(trimmed, "/") || IsAutoModel(trimmed)
+		}
 		var modelSlots []string
 		for slot, cfg := range d.Models {
-			if strings.Contains(strings.TrimSpace(cfg.Model), "/") {
+			if isRoutedModel(cfg.Model) {
 				modelSlots = append(modelSlots, string(slot))
 			}
 		}
-		if strings.Contains(strings.TrimSpace(d.Model), "/") && d.Models[SlotMain].IsZero() {
+		if isRoutedModel(d.Model) && d.Models[SlotMain].IsZero() {
 			modelSlots = append(modelSlots, string(SlotMain))
 		}
-		if strings.Contains(strings.TrimSpace(d.SubagentModel), "/") && d.Models[SlotSubagent].IsZero() {
+		if isRoutedModel(d.SubagentModel) && d.Models[SlotSubagent].IsZero() {
 			modelSlots = append(modelSlots, string(SlotSubagent))
 		}
-		if strings.Contains(strings.TrimSpace(d.AutoPilot.Model), "/") && d.Models[SlotAutopilot].IsZero() {
+		if isRoutedModel(d.AutoPilot.Model) && d.Models[SlotAutopilot].IsZero() {
 			modelSlots = append(modelSlots, string(SlotAutopilot))
 		}
 		add("route models for", modelSlots)
+		if len(d.Auto) > 0 {
+			autoModels := make([]string, 0, len(d.Auto))
+			for _, e := range d.Auto {
+				if m := strings.TrimSpace(e.Model); m != "" {
+					autoModels = append(autoModels, m)
+				}
+			}
+			add("define auto model pool", autoModels)
+		}
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}

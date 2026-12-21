@@ -320,12 +320,30 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 					d.Models = nil
 				}
 			}
+			switch slot {
+			case SlotMain:
+				if strings.EqualFold(strings.TrimSpace(d.Model), AutoRouteName) {
+					d.Model = ""
+				}
+			case SlotSubagent:
+				if strings.EqualFold(strings.TrimSpace(d.SubagentModel), AutoRouteName) {
+					d.SubagentModel = ""
+				}
+			}
 			return
 		}
 		if d.Models == nil {
 			d.Models = make(map[ModelSlot]ModelConfig)
 		}
 		d.Models[slot] = n
+	})
+}
+
+// UpdateAutoPoolAt persists the Auto virtual-provider model pool under
+// settings.auto at scope. Passing an empty slice removes the field.
+func UpdateAutoPoolAt(entries []AutoModelEntry, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		d.Auto = normalizeAutoPool(entries)
 	})
 }
 

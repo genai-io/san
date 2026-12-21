@@ -582,7 +582,7 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 	if overrideEffort == "" {
 		overrideEffort = strings.TrimSpace(config.Effort)
 	}
-	provider, modelID, effort, strict, err := e.resolveTarget(ctx, overrideModel, overrideEffort)
+	provider, modelID, effort, strict, err := e.resolveTarget(ctx, overrideModel, overrideEffort, req.Prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -977,16 +977,17 @@ func (e *Executor) fireSubagentStop(handler hook.Handler, req tool.AgentExecRequ
 	})
 }
 
-func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort string) (llm.Provider, string, string, bool, error) {
+func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string) (llm.Provider, string, string, bool, error) {
 	if e.modelRouter != nil {
 		override := setting.ModelConfig{Model: modelRef, Effort: effort}
-		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" {
+		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !setting.IsAutoModel(parsed.ModelID) {
 			override.Model = resolveModelAlias(parsed.ModelID)
 		}
 		resolved, err := e.modelRouter.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotSubagent,
 			Override: override,
 			Fallback: llm.ResolvedModel{Provider: e.provider, ModelID: e.parentModelID},
+			Hints:    llm.RouteHints{Prompt: prompt},
 		})
 		if err != nil {
 			return nil, "", "", false, err
