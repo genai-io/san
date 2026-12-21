@@ -119,12 +119,21 @@ registration itself does not grant trust or restore historical authorizations.
   `~/.san/providers.json` if no user default exists.
 - `Ctrl+G` sets the highlighted model as the user default, keeping project
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
-- The picker opens on the model in use. Each row shows the reasoning level that
-  model runs at; `←` / `→` step the highlighted model's level and save it per
-  model, the same preference `Ctrl+T` changes for the current model. Focus a
-  connected provider header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`),
-  or disconnect (`Ctrl+D`), or expand **+ Connect provider** at the bottom to
-  add another provider or auth method.
+- The `/models` card has two tabs (`Tab` switches between **Models** and **Auto**):
+  - **Models:** opens on the active selection. When at least one provider is
+    connected, **Auto · Virtual Provider** appears at the top showing the
+    configured Auto pool (`●` when active, `○` when inactive); press `Enter` to
+    activate Auto (or edit the pool when already active) and `Ctrl+E` to jump
+    to the **Auto** tab. Physical models below show their reasoning level
+    (`←` / `→` step and save per model, the same preference `Ctrl+T` changes).
+    Focus a connected provider header to refresh (`Ctrl+R`), edit credentials
+    (`Ctrl+E`), or disconnect (`Ctrl+D`), or expand **+ Connect provider** at
+    the bottom to add another provider or auth method.
+  - **Auto:** toggle whether **Main conversation** (`models.main = "auto"`)
+    and **Subagents** (`models.subagent = "auto"`) use the shared Auto pool,
+    check models in/out of `settings.auto` (`Space` / `Enter`), and use `→` +
+    `Enter` on reasoning models to toggle allowed thinking levels (`low`,
+    `medium`, `high`, …).
 - Multiple auth methods for the same provider (for example `openai:api_key` and
   `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
   connected at once and appear under separate headers in `/models`.
@@ -160,45 +169,46 @@ Supported slots (child slots inherit their parent category, then the session mod
 CLI `--model` accepts the same `provider:auth/model` reference syntax (or a
 configured route name) across `san`, `san -p`, `san agent run`, and `san acp`.
 
-### Virtual models & Auto Router (`routes`)
+### Auto pool (`auto`) & custom routes (`routes`)
 
-Define named virtual models under `"routes"` in `settings.json` and reference
-them from `"models"`, `--model`, or the `/models` picker (e.g. `"main": "auto"`).
-A route can be a string alias (`"fast": "google:vertex/gemini-2.5-flash"`) or a
-rule-based router balancing **quality-first cost savings** and **prompt-cache
-preservation**:
+Configure one shared **Auto pool** under `"auto"` in `settings.json` (or edit
+it interactively in `/models` → **Auto**) and assign `"auto"` to any slot (such
+as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
 
-- **Quality-first complexity & thinking effort:** `when.complexity` classifies
-  turns conservatively (`"simple"`, `"standard"`, `"complex"`). Complex tasks
+- **Compact pool schema:** Each entry in `"auto"` is either a model ref string
+  (`"google:vertex/gemini-2.5-flash"`) or `{ "model", "efforts" }` to constrain
+  which thinking levels San may pick for that model (for example
+  `{ "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] }`).
+  San orders the pool by model capability × thinking effort and routes strictly
+  within your chosen models and efforts — skipping disconnected, text-only (on
+  multimodal turns), or context-overflowing candidates automatically.
+- **Quality-first complexity classification:** Each prompt is classified
+  conservatively (`"simple"`, `"standard"`, `"complex"`). Complex work
   (architecture, concurrency, root-cause debugging, stack traces, code review,
-  explicit deep-thinking keywords, multi-step/long prompts) always route to
-  higher-tier models and thinking effort; unrecognized or ambiguous prompts stay
-  on `"standard"` rather than downgrading.
-- **Rule order, matching fields, & fallback chain:** `rules` are evaluated top
-  to bottom (first match wins). Each rule's `when` object AND-combines any set
-  fields (`complexity`, `slots`, `hasImages`, `minTokens`, `maxTokens`,
-  `keywords`), and optional `tier` (defaults: `simple=1`, `standard=2`,
-  `complex=3`) controls upward-escalation ordering. Resolution tries the matched
-  rule target, then `default`, then each entry in `fallback[]` in order,
-  skipping targets that are disconnected or fail capability/context-window
-  checks.
-- **Cache-aware stickiness (`sticky: "cache"`, default):** Pins one physical
-  model across an entire turn (including all tool continuations). Across turns,
-  while the KV cache is warm (`elapsed < cacheTTLSeconds`, default `270`s, and
-  `prefixTokens >= cacheMinTokens`, default `4096` when omitted or `0`), San
-  refuses to downgrade to a cheaper model and avoids busting the prompt cache —
-  while still **escalating upward immediately** if a complex task or
-  capability/context-window mismatch arrives, and re-evaluating freely at cold
-  boundaries (new session, post-`/compact`, or cache expiry). Set
-  `"sticky": "turn"` or `"sticky": "session"` to change this.
-- **Strict `localOnly` policy:** Setting `"localOnly": true` permits only local
-  providers (e.g. Ollama on localhost; remote `OLLAMA_BASE_URL` is rejected),
-  rejects remote targets, and fails closed without ever falling back to a remote
-  provider.
-- **Status bar visibility:** When a route is active, the status bar displays
-  `<route> → <physical-model> (<effort>) · <reason>` (for example
-  `auto → Claude Sonnet 4.6 (medium) · sticky 18k` or
-  `auto → Claude Opus 4.6 (high) · escalate:complex`), dropping `<reason>` first
+  explicit deep-thinking keywords, multi-step/long prompts) routes to the top
+  of your pool; ambiguous prompts stay on `"standard"` rather than downgrading.
+- **Cache-aware stickiness for Main:** For the main conversation, San pins one
+  physical model across an entire turn (including all tool continuations).
+  Across turns, while the KV cache is warm (`elapsed < 270s` and
+  `prefixTokens >= 4096`), San refuses to downgrade to a cheaper model and
+  avoids busting the prompt cache — while still **escalating upward
+  immediately** on complex tasks or capability/context mismatches, and
+  re-evaluating freely at cold boundaries (new session, post-`/compact`, or
+  cache expiry).
+- **Per-task routing for Subagents:** When `models.subagent` is `"auto"`, each
+  spawned subagent starts with a fresh context and routes independently from
+  your `"auto"` pool based on its task prompt without disturbing the main
+  conversation's cache.
+- **Advanced custom routes (`routes`):** Power users who need custom rule-based
+  policies or strict isolation (such as `"localOnly": true` for localhost
+  Ollama without remote fallback, custom `sticky: "turn"` / `"session"`, or
+  named aliases like `"fast"`) can define additional virtual models under
+  `"routes"`. Explicit `routes.auto` takes precedence over `"auto"` if both are
+  set.
+- **Status bar visibility:** When Auto or a custom route is active, the status
+  bar displays `<route> → <physical-model> (<effort>) · <reason>` (for example
+  `auto → Gemini 4 Neon (low) · sticky 18k` or
+  `auto → Gemini 4 Neon (high) · escalate:complex`), dropping `<reason>` first
   on narrow terminals.
 
 **settings.json schema:**
@@ -218,30 +228,13 @@ preservation**:
     "reflect.memory": "inherit",
     "suggest": "local-only"
   },
+  "auto": [
+    "google:vertex/gemini-2.5-flash",
+    { "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] },
+    { "model": "openai:subscription/gpt-5.4", "efforts": ["medium", "high"] }
+  ],
   "routes": {
     "fast": "google:vertex/gemini-2.5-flash",
-    "auto": {
-      "description": "Quality-first cost router with cache protection",
-      "sticky": "cache",
-      "cacheTTLSeconds": 270,
-      "cacheMinTokens": 4096,
-      "rules": [
-        {
-          "name": "complex",
-          "when": { "complexity": ["complex"] },
-          "target": { "model": "google:vertex/claude-opus-4-6", "effort": "high" },
-          "tier": 3
-        },
-        {
-          "name": "simple",
-          "when": { "complexity": ["simple"] },
-          "target": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
-          "tier": 1
-        }
-      ],
-      "default": { "model": "google:vertex/claude-sonnet-4-6", "effort": "medium" },
-      "fallback": [{ "model": "google:vertex/gemini-2.5-pro", "effort": "medium" }]
-    },
     "local-only": {
       "localOnly": true,
       "default": "ollama/qwen3:32b"

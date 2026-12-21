@@ -329,6 +329,14 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 	})
 }
 
+// UpdateAutoPoolAt persists the Auto virtual-provider model pool under
+// settings.auto at scope. Passing an empty slice removes the field.
+func UpdateAutoPoolAt(entries []AutoModelEntry, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		d.Auto = normalizeAutoPool(entries)
+	})
+}
+
 // UpdateLastOperationMode persists the user-wide mode restored when a new
 // session starts.
 func UpdateLastOperationMode(mode OperationMode) error {

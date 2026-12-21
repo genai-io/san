@@ -38,9 +38,14 @@ type RouteHints struct {
 
 const maxRouteDepth = 4
 
-// HasRoute reports whether name is defined under settings.routes.
+// HasRoute reports whether name is defined under settings.routes or resolves
+// to the built-in settings.auto model pool.
 func (r *Router) HasRoute(name string) bool {
-	_, ok := r.lookupRoute(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	if _, ok := r.lookupRoute(trimmed); ok {
+		return true
+	}
+	_, ok := r.lookupAutoPool(trimmed)
 	return ok
 }
 

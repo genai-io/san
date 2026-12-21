@@ -157,6 +157,9 @@ func (r *Router) Route(ctx context.Context, req RouteRequest) (ResolvedModel, er
 		if route, ok := r.lookupRoute(routeName); ok {
 			return r.resolveRoute(ctx, routeName, route, cfg, req, fallback, 0)
 		}
+		if pool, ok := r.lookupAutoPool(routeName); ok {
+			return r.resolveAutoPool(ctx, routeName, pool, cfg, req, fallback)
+		}
 	}
 	return r.resolveDirect(ctx, cfg, req, fallback)
 }

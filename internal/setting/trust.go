@@ -153,6 +153,15 @@ func ProjectSettingsFindings(cwd string) []string {
 			modelSlots = append(modelSlots, string(SlotAutopilot))
 		}
 		add("route models for", modelSlots)
+		if len(d.Auto) > 0 {
+			autoModels := make([]string, 0, len(d.Auto))
+			for _, e := range d.Auto {
+				if m := strings.TrimSpace(e.Model); m != "" {
+					autoModels = append(autoModels, m)
+				}
+			}
+			add("define auto model pool", autoModels)
+		}
 		add("define model routes", slices.Collect(maps.Keys(d.Routes)))
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")

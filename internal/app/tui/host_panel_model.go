@@ -226,10 +226,14 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		}
 	}
 	if h.settings != nil {
-		routes := h.settings.Snapshot().Routes
+		snap := h.settings.Snapshot()
+		routes := snap.Routes
 		if len(routes) > 0 {
 			names := make([]string, 0, len(routes))
 			for name := range routes {
+				if strings.EqualFold(name, setting.AutoRouteName) && len(snap.Auto) > 0 {
+					continue
+				}
 				names = append(names, name)
 			}
 			sort.Strings(names)
@@ -248,7 +252,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 				}
 				choices = append(choices, overlay.ModelChoice{
 					ProviderID:   "__route__",
-					ProviderName: "Virtual Models (Routes)",
+					ProviderName: "Custom Routes",
 					ModelID:      name,
 					Display:      name,
 					Description:  desc,
@@ -353,6 +357,34 @@ func providerEntryConnected(p overlay.ProviderEntry) bool {
 	return false
 }
 
+func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
+	var cfg overlay.AutoPoolConfig
+	if h.settings != nil {
+		snap := h.settings.Snapshot()
+		cfg.Entries = snap.Auto
+		cfg.MainSlotAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName)
+		cfg.SubagentAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotSubagent).Model), setting.AutoRouteName)
+	}
+	cfg.MainActive = strings.EqualFold(h.activeRoute, setting.AutoRouteName)
+	if cfg.MainActive && h.currentModel != nil {
+		cfg.ActiveModel = h.currentModel.ModelID
+		if h.store != nil {
+			if disp := h.store.CachedModelDisplayName(h.currentModel.ModelID); disp != "" {
+				cfg.ActiveModel = disp
+			}
+		}
+		cfg.ActiveEffort = h.effectiveThinkingEffort()
+		cfg.ActiveReason = h.activeRouteReason
+	}
+	return cfg
+}
+
+func (h *Host) reloadSettingsLive() {
+	if h.settings != nil {
+		_ = h.settings.Reload(h.cwd)
+	}
+}
+
 func (h *Host) openModelPicker() {
 	if h.store == nil {
 		h.addNotice(chat.NoticeWarning, "Model store unavailable.")
@@ -373,6 +405,7 @@ func (h *Host) openModelPicker() {
 			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
+			picker.SetAutoConfig(h.buildAutoPoolConfig())
 			picker.SetStatus(status, isErr)
 			h.refreshStatus()
 			h.engine.RequestRender()
@@ -410,7 +443,85 @@ func (h *Host) openModelPicker() {
 	picker = overlay.NewModelPicker(choices, providers, overlay.ModelPickerCallbacks{
 		OnPickModel: func(picked overlay.ModelChoice) {
 			h.dismissOverlay()
+			if !picked.IsRoute && h.settings != nil &&
+				strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName) {
+				if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{}, setting.ScopeUser); err == nil {
+					h.reloadSettingsLive()
+				}
+			}
 			h.switchModel(picked)
+		},
+		OnActivateAuto: func() {
+			if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
+				picker.SetStatus(fmt.Sprintf("Failed to enable Auto: %v", err), true)
+				return
+			}
+			h.reloadSettingsLive()
+			h.dismissOverlay()
+			h.switchModel(overlay.ModelChoice{ModelID: setting.AutoRouteName, IsRoute: true})
+		},
+		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
+			if err := setting.UpdateAutoPoolAt(entries, setting.ScopeUser); err != nil {
+				picker.SetStatus(fmt.Sprintf("Failed to save Auto pool: %v", err), true)
+				return
+			}
+			h.reloadSettingsLive()
+			h.routeState = llm.RouteSessionState{}
+			mainWantsAuto := strings.EqualFold(h.activeRoute, setting.AutoRouteName) ||
+				(h.settings != nil && strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName))
+			if mainWantsAuto {
+				if len(entries) > 0 {
+					h.applyMainSlotLive()
+				} else {
+					h.activeRoute = ""
+					h.activeRouteReason = ""
+					h.refreshStatus()
+				}
+			}
+			h.reconfigureAgentTool()
+			picker.SetAutoConfig(h.buildAutoPoolConfig())
+			if len(entries) == 0 {
+				picker.SetStatus("Auto pool cleared", false)
+			} else {
+				picker.SetStatus(fmt.Sprintf("✓ Saved Auto pool (%d models)", len(entries)), false)
+			}
+		},
+		OnToggleAutoSlot: func(slot setting.ModelSlot, enabled bool) {
+			cfg := setting.ModelConfig{}
+			if enabled {
+				cfg = setting.ModelConfig{Model: setting.AutoRouteName}
+			}
+			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
+				picker.SetStatus(fmt.Sprintf("Failed to update %s: %v", slot, err), true)
+				return
+			}
+			h.reloadSettingsLive()
+			switch slot {
+			case setting.SlotMain:
+				if enabled {
+					if h.modelRouter().HasRoute(setting.AutoRouteName) {
+						h.applyMainSlotLive()
+					}
+				} else {
+					h.applyMainSlotLive()
+				}
+			case setting.SlotSubagent:
+				h.reconfigureAgentTool()
+			}
+			picker.SetAutoConfig(h.buildAutoPoolConfig())
+			label := "Main"
+			if slot == setting.SlotSubagent {
+				label = "Subagents"
+			}
+			if enabled {
+				if !h.modelRouter().HasRoute(setting.AutoRouteName) {
+					picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — select at least one model below", label), false)
+				} else {
+					picker.SetStatus(fmt.Sprintf("✓ Enabled Auto for %s", label), false)
+				}
+			} else {
+				picker.SetStatus(fmt.Sprintf("Disabled Auto for %s", label), false)
+			}
 		},
 		OnChangeChoiceEffort: func(choice overlay.ModelChoice, effort string) {
 			pid := llm.ProviderID(choice.ProviderID)
@@ -426,40 +537,6 @@ func (h *Host) openModelPicker() {
 				h.applyThinkingEffort(effort, true)
 			}
 		},
-<<<<<<< HEAD
-=======
-		OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
-			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
-				picker.SetStatus(fmt.Sprintf("Save %s failed: %v", slot, err), true)
-				return
-			}
-			if h.settings != nil {
-				_ = h.settings.Reload(h.cwd)
-			}
-			if slot == setting.SlotMain {
-				h.applyMainSlotLive()
-				c, p := h.buildModelPickerData()
-				picker.Reload(c, p)
-			}
-			h.reconfigureAgentTool()
-			h.rebuildAutopilotJudge()
-			picker.SetRoles(h.buildModelRoleAssignments())
-			shadowed := false
-			if h.settings != nil {
-				if actual := h.settings.Snapshot().Models[slot]; actual != cfg {
-					shadowed = true
-				}
-			}
-			switch {
-			case shadowed:
-				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), false)
-			case cfg.IsZero():
-				picker.SetStatus(fmt.Sprintf("Reset %s to default", slot), false)
-			default:
-				picker.SetStatus(fmt.Sprintf("Saved %s", slot), false)
-			}
-		},
->>>>>>> 7e321bb8 (fix(llm,setting,tui): address review findings for auto router, localOnly guard, and status bar)
 		OnConnect: connectAndFetch,
 		OnRefresh: func(providerID string, auth llm.AuthMethod) {
 			connectAndFetch(providerID, auth, nil)
@@ -512,6 +589,7 @@ func (h *Host) openModelPicker() {
 					}
 					c, p := h.buildModelPickerData()
 					picker.Reload(c, p)
+					picker.SetAutoConfig(h.buildAutoPoolConfig())
 					picker.SetStatus(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
 					h.refreshStatus()
 					h.engine.RequestRender()
@@ -520,6 +598,7 @@ func (h *Host) openModelPicker() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
+	picker.SetAutoConfig(h.buildAutoPoolConfig())
 
 	h.showWideCard(picker)
 }
