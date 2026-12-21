@@ -192,8 +192,15 @@ func (m *ModelPicker) rebuildSlotRows() {
 	lastSection := ""
 	for _, meta := range configurableModelSlots {
 		cfg := m.slotConfig(meta.slot)
-		if meta.onlyIfSet && cfg.IsZero() {
-			continue
+		if meta.onlyIfSet {
+			if !cfg.IsZero() {
+				if m.shownOptionalSlots == nil {
+					m.shownOptionalSlots = make(map[setting.ModelSlot]bool)
+				}
+				m.shownOptionalSlots[meta.slot] = true
+			} else if !m.shownOptionalSlots[meta.slot] {
+				continue
+			}
 		}
 		if meta.section != lastSection {
 			sub := ""

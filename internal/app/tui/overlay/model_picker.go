@@ -174,10 +174,11 @@ type ModelPicker struct {
 	autoChipIdx            int
 	autoCollapsedProviders map[string]bool
 
-	slotRows     []slotListRow
-	slotSelected int
-	slotScroll   int
-	slotPicker   slotPickerState
+	slotRows           []slotListRow
+	slotSelected       int
+	slotScroll         int
+	slotPicker         slotPickerState
+	shownOptionalSlots map[setting.ModelSlot]bool
 
 	query              []rune
 	rows               []modelListRow
@@ -418,6 +419,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 			firstAnyIdx = len(m.rows)
 		}
 		collapsed := q == "" && m.collapsedProviders[g.key]
+		headerIdx := len(m.rows)
 		m.rows = append(m.rows, modelListRow{
 			kind:        rowKindProviderHeader,
 			groupKey:    g.key,
@@ -430,6 +432,9 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 			collapsed:   collapsed,
 		})
 		if collapsed {
+			if g.hasCur && curIdx < 0 {
+				curIdx = headerIdx
+			}
 			continue
 		}
 		for _, c := range g.models {
@@ -639,7 +644,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyLeft:
-		if len(m.query) == 0 && m.selected >= 0 && m.selected < len(m.rows) &&
+		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
 			m.rows[m.selected].kind == rowKindProviderHeader && !m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, true)
 			return true
@@ -648,7 +653,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyRight:
-		if len(m.query) == 0 && m.selected >= 0 && m.selected < len(m.rows) &&
+		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
 			m.rows[m.selected].kind == rowKindProviderHeader && m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, false)
 			return true
@@ -668,16 +673,19 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		if k.Mod.Has(term.ModAlt) {
 			return true
 		}
-		if k.Rune == ' ' && len(m.query) == 0 && m.selected >= 0 && m.selected < len(m.rows) {
-			switch m.rows[m.selected].kind {
-			case rowKindProviderHeader:
-				m.toggleProviderCollapsed(m.rows[m.selected].groupKey)
-				return true
-			case rowKindConnectToggle:
-				m.connectExpanded = !m.connectExpanded
-				m.rebuildRows(false)
-				return true
+		if k.Rune == ' ' && strings.TrimSpace(string(m.query)) == "" {
+			if m.selected >= 0 && m.selected < len(m.rows) {
+				switch m.rows[m.selected].kind {
+				case rowKindProviderHeader:
+					m.toggleProviderCollapsed(m.rows[m.selected].groupKey)
+					return true
+				case rowKindConnectToggle:
+					m.connectExpanded = !m.connectExpanded
+					m.rebuildRows(false)
+					return true
+				}
 			}
+			return true
 		}
 		m.query = append(m.query, k.Rune)
 		m.scrollTop = 0
@@ -757,15 +765,8 @@ func (m *ModelPicker) activateFocusedRow() {
 			m.callbacks.OnPickModel(row.choice)
 		}
 	case rowKindProviderHeader:
-		if len(m.query) == 0 && row.groupKey != "" {
+		if strings.TrimSpace(string(m.query)) == "" && row.groupKey != "" {
 			m.toggleProviderCollapsed(row.groupKey)
-			return
-		}
-		if row.hasAuth && row.auth.Status == llm.StatusConnected {
-			m.SetStatus("Refreshing models…", false)
-			if m.callbacks.OnRefresh != nil {
-				m.callbacks.OnRefresh(row.auth.ProviderID, row.auth.AuthMethod)
-			}
 		}
 	case rowKindConnectToggle:
 		m.connectExpanded = !m.connectExpanded
@@ -1122,7 +1123,10 @@ func (m *ModelPicker) footerHints() string {
 			}
 			return "Enter activate · Ctrl+E edit pool · Tab · Esc"
 		case rowKindProviderHeader:
-			parts := []string{"Space/Enter fold"}
+			var parts []string
+			if strings.TrimSpace(string(m.query)) == "" {
+				parts = append(parts, "Space/Enter fold")
+			}
 			if row.hasAuth {
 				parts = append(parts, "Ctrl+R refresh")
 				if hasEditableVars(row.auth) {
@@ -1133,6 +1137,9 @@ func (m *ModelPicker) footerHints() string {
 			parts = append(parts, "Tab", "Esc")
 			return strings.Join(parts, " · ")
 		case rowKindConnectToggle:
+			if row.expanded {
+				return "Space/Enter collapse · Tab · Esc"
+			}
 			return "Space/Enter expand · Tab · Esc"
 		case rowKindConnectAuth:
 			if row.hasAuth && hasEditableVars(row.auth) {

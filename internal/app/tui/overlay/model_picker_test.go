@@ -624,4 +624,38 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if !strings.Contains(searchPlain, "GPT-5") {
 		t.Fatalf("search did not surface models inside folded provider:\n%s", searchPlain)
 	}
+
+	// Auto tab narrow single-column fallback (w < 78) and short Selected pane overflow ("↓ N more") without clipping.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "openai:subscription/gpt-5"},
+			{Model: "openai:api_key/gpt-5"},
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon"},
+		},
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotHook: {Model: "openai:subscription/gpt-5"},
+		},
+	})
+	p.switchToTab(modelTabAuto)
+	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 70, Height: 24}}
+	narrowAuto := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
+	if strings.Contains(narrowAuto, "│ Selected") || !strings.Contains(narrowAuto, "Auto Pool") {
+		t.Fatalf("expected single-column fallback below split width:\n%s", narrowAuto)
+	}
+	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 20}}
+	tightSplit := ansi.Strip(strings.Join(p.Render(tightSplitCtx, 96), "\n"))
+	if !strings.Contains(tightSplit, "↓ ") || !strings.Contains(tightSplit, "more") {
+		t.Fatalf("expected Selected pane overflow indicator '↓ N more' within short budget:\n%s", tightSplit)
+	}
+
+	// Resetting an optional role (Hook) keeps the row visible for the overlay session so focus does not jump.
+	p.switchToTab(modelTabSlots)
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {
+		t.Fatalf("resetting Hook unexpectedly jumped focus to %q", p.slotRows[p.slotSelected].meta.slot)
+	}
 }

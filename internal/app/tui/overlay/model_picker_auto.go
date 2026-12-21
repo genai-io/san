@@ -147,6 +147,7 @@ func (m *ModelPicker) resolveAutoEntryChoice(entry setting.AutoModelEntry) (Mode
 func (m *ModelPicker) switchToAutoTab(focusRef string) {
 	m.activeTab = modelTabAuto
 	m.autoChipIdx = -1
+	m.autoScroll = 0
 	m.rebuildAutoRows(focusRef)
 	m.Changed()
 }
@@ -615,7 +616,8 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
 	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
 
-	rows := max(len(left), len(right))
+	rows := max(bodyBudget, max(len(left), len(right)))
+	rows = min(rows, bodyBudget)
 	out := make([]string, rows)
 	sep := " " + th.Fg(th.Border, "│") + " "
 	for i := range rows {
@@ -632,13 +634,20 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 }
 
 func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int) []string {
+	if bodyBudget <= 0 {
+		return nil
+	}
 	hdr := th.Style().Fg(th.Muted).Bold().Render("Selected") + "  " + th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries)))
-	lines := []string{
-		ansi.Truncate(hdr, w, "…"),
-		ansi.Truncate(th.Fg(th.Dim, m.autoUsedBySummary()), w, "…"),
+	lines := []string{ansi.Truncate(hdr, w, "…")}
+	if bodyBudget == 1 {
+		return lines
+	}
+	lines = append(lines, ansi.Truncate(th.Fg(th.Dim, m.autoUsedBySummary()), w, "…"))
+	if bodyBudget == 2 {
+		return lines
 	}
 	if len(m.autoCfg.Entries) == 0 {
-		if bodyBudget >= 4 {
+		if bodyBudget >= 5 {
 			lines = append(lines, "")
 		}
 		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "No models in pool yet. Toggle models on the left."), max(1, w)) {
@@ -649,7 +658,7 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		}
 		return lines
 	}
-	if bodyBudget >= 4 {
+	if bodyBudget >= 5 {
 		lines = append(lines, "")
 	}
 	avail := max(1, bodyBudget-len(lines))
@@ -664,8 +673,10 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		if remaining > 1 {
 			reserve = 1
 		}
-		if len(lines)+need+reserve > bodyBudget && idx > 0 {
-			lines = append(lines, th.Fg(th.Dim, fmt.Sprintf("↓ %d more", remaining)))
+		if len(lines)+need+reserve > bodyBudget {
+			if len(lines) < bodyBudget {
+				lines = append(lines, th.Fg(th.Dim, fmt.Sprintf("↓ %d more", remaining)))
+			}
 			break
 		}
 		choice, provLbl, found := m.resolveAutoEntryChoice(entry)
@@ -875,7 +886,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case autoRowEmpty:
-			body = append(body, "    "+th.Fg(th.Dim, r.title))
+			body = append(body, ansi.Truncate("    "+th.Fg(th.Dim, r.title), w, "…"))
 		}
 		renderedEnd = i + 1
 	}
