@@ -244,13 +244,34 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 
-	// 1. Models tab shows MODELS, AUTO, and ROLES tabs plus Auto · Virtual Provider.
+	// 1. Models tab shows MODELS, AUTO, and ROLES tabs plus collapsible Auto · Virtual Provider peer header.
 	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "ROLES") {
 		t.Fatalf("expected MODELS, AUTO, and ROLES tabs:\n%s", modelsView)
 	}
-	if !strings.Contains(modelsView, "Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
-		t.Fatalf("expected Auto virtual provider section with pool models:\n%s", modelsView)
+	if !strings.Contains(modelsView, "▾ Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
+		t.Fatalf("expected collapsible Auto virtual provider section with pool models:\n%s", modelsView)
+	}
+	for p.rows[p.selected].kind != rowKindAutoHeader {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	foldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(foldedAuto, "› Auto · Virtual Provider") || strings.Contains(foldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to fold with ←:\n%s", foldedAuto)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	unfoldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(unfoldedAuto, "▾ Auto · Virtual Provider") || !strings.Contains(unfoldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to unfold with →:\n%s", unfoldedAuto)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if !p.rows[p.selected].collapsed {
+		t.Fatal("expected Space on Auto · Virtual Provider header to fold it")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if p.rows[p.selected].collapsed {
+		t.Fatal("expected Space on folded Auto · Virtual Provider header to unfold it")
 	}
 
 	// Navigate to Auto pool row while inactive -> Enter activates Auto.

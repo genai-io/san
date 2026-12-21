@@ -366,6 +366,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	curIdx, firstModelIdx, firstAnyIdx := -1, -1, -1
 
 	// Auto · Virtual Provider section (shown once at least one provider is connected or pool is configured).
+	const autoProviderGroupKey = "auto:virtual"
 	if len(groupOrder) > 0 || len(m.autoCfg.Entries) > 0 {
 		headerMatches := q == "" || strings.Contains("auto virtual provider pool", q)
 		var matchedPool []modelListRow
@@ -392,12 +393,19 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 			if firstAnyIdx < 0 {
 				firstAnyIdx = hdrIdx
 			}
+			collapsed := q == "" && m.collapsedProviders[autoProviderGroupKey]
 			m.rows = append(m.rows, modelListRow{
 				kind:        rowKindAutoHeader,
+				groupKey:    autoProviderGroupKey,
 				vendor:      "Auto",
 				authDisplay: "Virtual Provider",
+				collapsed:   collapsed,
 			})
-			if len(m.autoCfg.Entries) == 0 {
+			if collapsed {
+				if m.autoCfg.MainActive && curIdx < 0 {
+					curIdx = hdrIdx
+				}
+			} else if len(m.autoCfg.Entries) == 0 {
 				if m.autoCfg.MainActive && curIdx < 0 {
 					curIdx = hdrIdx
 				}
@@ -679,7 +687,8 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	case term.KeyLeft:
 		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
-			m.rows[m.selected].kind == rowKindProviderHeader && !m.rows[m.selected].collapsed {
+			(m.rows[m.selected].kind == rowKindProviderHeader || m.rows[m.selected].kind == rowKindAutoHeader) &&
+			!m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, true)
 			return true
 		}
@@ -688,7 +697,8 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	case term.KeyRight:
 		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
-			m.rows[m.selected].kind == rowKindProviderHeader && m.rows[m.selected].collapsed {
+			(m.rows[m.selected].kind == rowKindProviderHeader || m.rows[m.selected].kind == rowKindAutoHeader) &&
+			m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, false)
 			return true
 		}
@@ -710,7 +720,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		if k.Rune == ' ' && strings.TrimSpace(string(m.query)) == "" {
 			if m.selected >= 0 && m.selected < len(m.rows) {
 				switch m.rows[m.selected].kind {
-				case rowKindProviderHeader:
+				case rowKindProviderHeader, rowKindAutoHeader:
 					m.toggleProviderCollapsed(m.rows[m.selected].groupKey)
 					return true
 				case rowKindConnectToggle:
@@ -1174,13 +1184,20 @@ func (m *ModelPicker) footerHints() string {
 		row := m.rows[m.selected]
 		switch row.kind {
 		case rowKindAutoHeader:
-			if len(m.autoCfg.Entries) == 0 {
-				return "Enter configure · Tab · Esc"
+			var parts []string
+			if strings.TrimSpace(string(m.query)) == "" {
+				parts = append(parts, "←/→/Space fold")
 			}
-			if m.autoCfg.MainActive {
-				return "Enter edit pool · Tab · Esc"
+			switch {
+			case len(m.autoCfg.Entries) == 0:
+				parts = append(parts, "Enter configure")
+			case m.autoCfg.MainActive:
+				parts = append(parts, "Enter edit pool")
+			default:
+				parts = append(parts, "Enter activate", "Ctrl+E edit pool")
 			}
-			return "Enter activate · Ctrl+E edit pool · Tab · Esc"
+			parts = append(parts, "Tab", "Esc")
+			return strings.Join(parts, " · ")
 		case rowKindAutoConfigure:
 			return "Enter configure · Tab · Esc"
 		case rowKindAutoPoolModel:
@@ -1399,32 +1416,33 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		switch row.kind {
 		case rowKindAutoHeader:
 			hdr := row.vendor + " · " + row.authDisplay
-			var right string
+			chev := "▾ "
+			if row.collapsed {
+				chev = "› "
+			}
+			var meta string
 			switch {
 			case len(m.autoCfg.Entries) == 0:
-				if isSel {
-					right = th.Fg(th.Muted, "Enter configure")
-				} else {
-					right = th.Fg(th.Dim, "not configured")
-				}
+				meta = "not configured"
 			case m.autoCfg.MainActive:
-				if isSel {
-					right = th.Fg(th.Muted, "Enter edit pool")
-				} else {
-					right = th.Fg(th.Focus, "active · "+formatModelCount(len(m.autoCfg.Entries)))
-				}
+				meta = "active · " + formatModelCount(len(m.autoCfg.Entries))
 			default:
-				if isSel {
-					right = th.Fg(th.Muted, "Enter activate · Ctrl+E edit")
-				} else {
-					right = th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries)))
-				}
+				meta = formatModelCount(len(m.autoCfg.Entries))
 			}
 			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + right
+				metaStyled := th.Fg(th.Muted, meta)
+				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
+					metaStyled = th.Fg(th.Focus, meta)
+				}
+				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
+					th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + metaStyled
 			} else {
-				line = "  " + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + right
+				metaStyled := th.Fg(th.Dim, meta)
+				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
+					metaStyled = th.Fg(th.Focus, meta)
+				}
+				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + metaStyled
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 
