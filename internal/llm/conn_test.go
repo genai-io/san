@@ -30,10 +30,10 @@ func TestProviderPoolResolveMultiAuth(t *testing.T) {
 	if err := store.Connect(testVendor, AuthSubscription); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CacheModels(testVendor, AuthAPIKey, []ModelInfo{{ID: "api-only-model"}}); err != nil {
+	if err := store.CacheModels(testVendor, AuthAPIKey, []ModelInfo{{ID: "api-only-model"}, {ID: "shared-model"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CacheModels(testVendor, AuthSubscription, []ModelInfo{{ID: "sub-only-model"}}); err != nil {
+	if err := store.CacheModels(testVendor, AuthSubscription, []ModelInfo{{ID: "sub-only-model"}, {ID: "shared-model"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,10 +60,20 @@ func TestProviderPoolResolveMultiAuth(t *testing.T) {
 		t.Fatalf("model-disambiguated Resolve(api-only-model) = (%v, %v), want %q", p, err, apiProv.Name())
 	}
 
-	// Unspecified auth with unknown model prefers api_key deterministically.
+	// Unspecified auth with shared or unknown model prefers subscription over metered api_key.
+	p, err = pool.Resolve(ctx, testVendor, "", "shared-model")
+	if err != nil || p.Name() != subProv.Name() {
+		t.Fatalf("shared-model Resolve = (%v, %v), want %q", p, err, subProv.Name())
+	}
 	p, err = pool.Resolve(ctx, testVendor, "", "unknown-model")
-	if err != nil || p.Name() != apiProv.Name() {
-		t.Fatalf("ambiguous Resolve = (%v, %v), want %q", p, err, apiProv.Name())
+	if err != nil || p.Name() != subProv.Name() {
+		t.Fatalf("ambiguous Resolve = (%v, %v), want %q", p, err, subProv.Name())
+	}
+	if got := store.ConnectionAuthMethod(testVendor); got != AuthSubscription {
+		t.Fatalf("ConnectionAuthMethod = %q, want %q", got, AuthSubscription)
+	}
+	if resolved, ok := ResolveProvider(ctx, store); !ok || resolved.AuthMethod != AuthSubscription {
+		t.Fatalf("ResolveProvider = (%+v, %v), want subscription first", resolved, ok)
 	}
 
 	// Disconnecting api_key causes explicit api_key Resolve to fail (never falls back to subscription).
