@@ -381,6 +381,9 @@ func (h *Host) openModelPicker() {
 					_ = h.activateAutoMain()
 				}
 				h.syncEffectiveThinkingEffort()
+				if h.reminders != nil {
+					h.reminders.RequeueSystemReminders()
+				}
 			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
@@ -474,6 +477,9 @@ func (h *Host) openModelPicker() {
 				h.applyMainSlotLive()
 			}
 			h.reconfigureAgentTool()
+			if h.reminders != nil {
+				h.reminders.RequeueSystemReminders()
+			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
 			picker.SetAutoConfig(h.buildAutoPoolConfig())
@@ -513,6 +519,9 @@ func (h *Host) openModelPicker() {
 				}
 			case setting.SlotSubagent:
 				h.reconfigureAgentTool()
+				if h.reminders != nil {
+					h.reminders.RequeueSystemReminders()
+				}
 			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
@@ -599,6 +608,9 @@ func (h *Host) openModelPicker() {
 					}
 					if setting.IsAutoModel(h.activeRoute) && h.provider == nil {
 						_ = h.activateAutoMain()
+					}
+					if h.reminders != nil {
+						h.reminders.RequeueSystemReminders()
 					}
 					c, p := h.buildModelPickerData()
 					picker.Reload(c, p)

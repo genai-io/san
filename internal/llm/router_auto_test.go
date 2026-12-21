@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -339,5 +340,139 @@ func TestRouterEmptyAutoPoolNeverSendsLiteralAuto(t *testing.T) {
 		Fallback: fallback,
 	}); err == nil {
 		t.Fatal("self-referential auto pool should fail closed under strict")
+	}
+}
+
+func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		gVendor ProviderID = "sub-auto-google"
+		oVendor ProviderID = "sub-auto-openai"
+	)
+	RegisterProviderDisplay(gVendor, ProviderDisplay{Name: "Sub Auto Google"})
+	RegisterProviderDisplay(oVendor, ProviderDisplay{Name: "Sub Auto OpenAI"})
+	Register(Meta{Provider: gVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) {
+		return selectionProvider{name: providerKey(gVendor, AuthVertex)}, nil
+	})
+	Register(Meta{Provider: oVendor, AuthMethod: AuthSubscription}, func(context.Context) (Provider, error) {
+		return selectionProvider{name: providerKey(oVendor, AuthSubscription)}, nil
+	})
+	t.Cleanup(func() {
+		Unregister(gVendor, AuthVertex)
+		Unregister(oVendor, AuthSubscription)
+	})
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(gVendor, AuthVertex)
+	_ = store.CacheModels(gVendor, AuthVertex, []ModelInfo{
+		{ID: "gemini-2.5-flash"},
+		{ID: "gemini-4-neon"},
+	})
+	// oVendor intentionally disconnected to verify disconnected entries are omitted & rejected.
+
+	flashRef := string(gVendor) + ":vertex/gemini-2.5-flash"
+	neonRef := string(gVendor) + ":vertex/gemini-4-neon"
+	gptRef := string(oVendor) + ":subscription/gpt-5.4"
+
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: flashRef},
+			{Model: neonRef, Efforts: []string{"low", "high"}},
+			{Model: gptRef, Efforts: []string{"medium", "high"}},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+
+	if !router.SubagentAutoModelSelectionEnabled() {
+		t.Fatal("SubagentAutoModelSelectionEnabled = false, want true")
+	}
+	rem := router.SubagentAutoPoolReminder()
+	if !strings.Contains(rem, flashRef) || !strings.Contains(rem, neonRef+" (efforts: low, high)") {
+		t.Fatalf("unexpected reminder:\n%s", rem)
+	}
+	if strings.Contains(rem, gptRef) {
+		t.Fatalf("disconnected model should be omitted from reminder:\n%s", rem)
+	}
+
+	// Exact canonical ref + allowed effort succeeds.
+	m, ef, err := router.ValidateSubagentAutoModel(neonRef, "high")
+	if err != nil || m != neonRef || ef != "high" {
+		t.Fatalf("Validate(exact) = (%q, %q, %v)", m, ef, err)
+	}
+	// Omitting effort on a model with restricted efforts defaults to lowest allowed effort.
+	m, ef, err = router.ValidateSubagentAutoModel(neonRef, "")
+	if err != nil || m != neonRef || ef != "low" {
+		t.Fatalf("Validate(omit-effort) = (%q, %q, %v), want (%q, low, nil)", m, ef, err, neonRef)
+	}
+	// Unique bare model ID resolves to canonical pool ref.
+	m, ef, err = router.ValidateSubagentAutoModel("gemini-4-neon", "low")
+	if err != nil || m != neonRef || ef != "low" {
+		t.Fatalf("Validate(bare) = (%q, %q, %v)", m, ef, err)
+	}
+	// Disallowed effort fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel(neonRef, "medium"); err == nil {
+		t.Fatal("expected disallowed effort to fail")
+	}
+	// Cached non-reasoning model rejects arbitrary effort strings.
+	if _, _, err := router.ValidateSubagentAutoModel(flashRef, "high"); err == nil {
+		t.Fatal("expected effort on cached non-reasoning model to fail")
+	}
+	// Model outside pool or disconnected fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel("anthropic/claude-opus-4-7", ""); err == nil {
+		t.Fatal("expected non-pool model to fail")
+	}
+	if _, _, err := router.ValidateSubagentAutoModel(gptRef, "high"); err == nil {
+		t.Fatal("expected disconnected pool model to fail")
+	}
+	// Effort without model fails closed.
+	if _, _, err := router.ValidateSubagentAutoModel("", "high"); err == nil {
+		t.Fatal("expected effort without model to fail")
+	}
+
+	// Malformed refs and "inherit" in settings.auto are filtered out.
+	data.Auto = append(data.Auto,
+		setting.AutoModelEntry{Model: "inherit"},
+		setting.AutoModelEntry{Model: string(gVendor) + ":badauth/gemini-4-neon"},
+		setting.AutoModelEntry{Model: "bare-local-model"},
+	)
+	rem = router.SubagentAutoPoolReminder()
+	if strings.Contains(rem, "inherit") || strings.Contains(rem, "badauth") {
+		t.Fatalf("invalid entries leaked into reminder:\n%s", rem)
+	}
+	if _, _, err := router.ValidateSubagentAutoModel("inherit", ""); err == nil {
+		t.Fatal("expected inherit to be rejected")
+	}
+	// Provider mismatch against bare pool entry must not match.
+	if _, _, err := router.ValidateSubagentAutoModel("anthropic/bare-local-model", ""); err == nil {
+		t.Fatal("expected provider mismatch against bare pool entry to fail")
+	}
+	// Auth mismatch against auth-less provider/model pool entry must not match.
+	authlessRef := string(gVendor) + "/gemini-2.5-flash"
+	data.Auto = []setting.AutoModelEntry{{Model: authlessRef}}
+	if _, _, err := router.ValidateSubagentAutoModel(string(gVendor)+":api_key/gemini-2.5-flash", ""); err == nil {
+		t.Fatal("expected auth mismatch against vertex-connected authless entry to fail")
+	}
+
+	// Ambiguous bare model ID across two connected pool entries fails closed.
+	_ = store.Connect(oVendor, AuthSubscription)
+	data.Auto = []setting.AutoModelEntry{
+		{Model: string(gVendor) + ":vertex/shared-model"},
+		{Model: string(oVendor) + ":subscription/shared-model"},
+	}
+	if _, _, err := router.ValidateSubagentAutoModel("shared-model", ""); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous error for bare shared-model, got %v", err)
+	}
+
+	// Turning off models.subagent = "auto" disables reminder and whitelist selection.
+	data.Models = nil
+	if router.SubagentAutoModelSelectionEnabled() || router.SubagentAutoPoolReminder() != "" {
+		t.Fatal("expected subagent Auto selection disabled when SlotSubagent != auto")
 	}
 }

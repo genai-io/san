@@ -275,6 +275,12 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		return reminder.FormatEnvironment(s.runtimeBuildParams.CWD, reminder.Today())
 	})
 	s.reminders.Register(reminder.ProviderSkillsDirectory, skills.PromptSection)
+	s.reminders.Register(reminder.ProviderSubagentModels, func() string {
+		if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Agent"] {
+			return ""
+		}
+		return s.modelRouter.SubagentAutoPoolReminder()
+	})
 	if err := s.nativeSession.Validate(); err != nil {
 		_ = servers.Close()
 		return protocol.NewSessionResponse{}, err
@@ -313,6 +319,12 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		AutoMemory:       agentruntime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
 		CompactionPolicy: setting.New(settings).Compaction,
 		FileCache:        filecache.New(),
+		SubagentModels: func() string {
+			if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Agent"] {
+				return ""
+			}
+			return s.modelRouter.SubagentAutoPoolReminder()
+		},
 	}
 	s.refreshRuntimeModels(ctx)
 	if history != nil {

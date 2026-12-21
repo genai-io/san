@@ -135,6 +135,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 		return protocol.PromptResponse{StopReason: protocol.StopReasonCancelled}, nil
 	}
 	s.reminders.RequeueProvider(reminder.ProviderEnvironment)
+	s.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 	msg := s.reminders.PrepareInput(prepared.Message)
 	if err := s.runtime.SendInput(runtime.PendingInput{Message: msg, Completion: prepared.Completion, FromUser: true, RecallQuery: userInput.Text()}); err != nil {
 		return response, err
@@ -187,6 +188,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 					}
 					if continuation != "" && recordErr == nil && ctx.Err() == nil {
 						s.reminders.RequeueProvider(reminder.ProviderEnvironment)
+						s.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 						if err := s.runtime.Send(s.reminders.PrepareInput(core.UserMessage(continuation, nil))); err != nil {
 							return response, err
 						}

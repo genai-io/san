@@ -223,6 +223,9 @@ func (e *Executor) SetDefaultModel(model string) {
 
 func (e *Executor) configuredModel(config *AgentConfig, name string) string {
 	if strings.TrimSpace(name) == "" || config.displayOnly {
+		if e.modelRouter != nil && e.modelRouter.SubagentAutoModelSelectionEnabled() {
+			return setting.AutoRouteName
+		}
 		return e.defaultModel
 	}
 	return config.Model
@@ -231,6 +234,43 @@ func (e *Executor) configuredModel(config *AgentConfig, name string) string {
 // ParentModelID returns the parent model ID
 func (e *Executor) ParentModelID() string {
 	return e.parentModelID
+}
+
+// SupportsAutoModelSelection reports whether models.subagent is "auto" and
+// settings.auto has at least one connected, selectable model entry.
+func (e *Executor) SupportsAutoModelSelection() bool {
+	return e != nil && e.modelRouter != nil && e.modelRouter.SubagentAutoModelSelectionEnabled()
+}
+
+// ValidateAutoModelSelection validates a parent-chosen (model, effort) pair
+// against the user's settings.auto whitelist.
+func (e *Executor) ValidateAutoModelSelection(model, effort string) (string, string, error) {
+	if e == nil || e.modelRouter == nil {
+		return "", "", fmt.Errorf("subagent Auto model pool is not enabled")
+	}
+	return e.modelRouter.ValidateSubagentAutoModel(model, effort)
+}
+
+// PinnedAgentModel returns the concrete model pinned by a named custom agent
+// definition, or "" for unnamed/display-only agents or agents using inherit/auto.
+func (e *Executor) PinnedAgentModel(name string, resolvedConfig any) string {
+	if e == nil || strings.TrimSpace(name) == "" {
+		return ""
+	}
+	var cfg *AgentConfig
+	if c, ok := resolvedConfig.(*AgentConfig); ok && c != nil {
+		cfg = c
+	} else if c, ok := e.resolveAgentConfig(name); ok {
+		cfg = c
+	}
+	if cfg == nil || cfg.displayOnly {
+		return ""
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" || strings.EqualFold(model, "inherit") || setting.IsAutoModel(model) {
+		return ""
+	}
+	return model
 }
 
 // Run executes an agent request and returns the result.
@@ -584,7 +624,7 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 	if overrideEffort == "" {
 		overrideEffort = strings.TrimSpace(config.Effort)
 	}
-	target, err := e.resolveTarget(ctx, overrideModel, overrideEffort, req.Prompt)
+	target, err := e.resolveTarget(ctx, overrideModel, overrideEffort, req.Prompt, req.AutoSelected)
 	if err != nil {
 		return nil, err
 	}
@@ -990,9 +1030,9 @@ type resolvedTarget struct {
 	routeReason string
 }
 
-func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string) (resolvedTarget, error) {
+func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string, autoSelected bool) (resolvedTarget, error) {
 	if e.modelRouter != nil {
-		override := setting.ModelConfig{Model: modelRef, Effort: effort}
+		override := setting.ModelConfig{Model: modelRef, Effort: effort, Strict: autoSelected}
 		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !setting.IsAutoModel(parsed.ModelID) {
 			override.Model = resolveModelAlias(parsed.ModelID)
 		}
@@ -1005,13 +1045,18 @@ func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt s
 		if err != nil {
 			return resolvedTarget{}, err
 		}
+		routeName, routeReason := resolved.RouteName, resolved.RouteReason
+		if autoSelected && routeName == "" {
+			routeName = setting.AutoRouteName
+			routeReason = "selected"
+		}
 		return resolvedTarget{
 			provider:    resolved.Provider,
 			modelID:     resolved.ModelID,
 			effort:      resolved.ThinkingEffort,
 			strict:      resolved.Strict,
-			routeName:   resolved.RouteName,
-			routeReason: resolved.RouteReason,
+			routeName:   routeName,
+			routeReason: routeReason,
 		}, nil
 	}
 	p, m, err := e.resolveModel(ctx, modelRef, "")

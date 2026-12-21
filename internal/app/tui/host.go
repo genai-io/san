@@ -171,33 +171,34 @@ type Host struct {
 	isGit                   bool
 
 	// /loop cron, /group, images, and background reflection state
-	cronQueue             []string
-	cronStop              chan struct{}
-	grp                   groupState
-	pendingImages         map[int]core.Attachment
-	nextImageID           int
-	memoryUpdate          *memoryUpdateReq
-	autoSkill             autoSkillState
-	skillUsedThisTurn     bool
-	updateInstalled       string
-	updateFailedVer       string
-	updateFailedErr       error
-	promptSuggestCancel   context.CancelFunc
-	stopHookSeq           uint64
-	agentDisabledToolsSig string
-	agentAutoMemory       runtime.AutoMemoryConfig
-	agentReloadPending    bool
-	personaOverride       string
-	compressions          int
-	unfocusedSince        time.Time
-	recap                 recapState
-	asyncHooks            asyncHookQueue
-	fileWatchCancel       context.CancelFunc
-	fileWatchDone         chan struct{}
-	watchPaths            map[string]time.Time
-	watchMu               sync.Mutex
-	activeTaskViewer      *overlay.ListPanel
-	activeTaskViewerBuild func() []overlay.ListRow
+	cronQueue               []string
+	cronStop                chan struct{}
+	grp                     groupState
+	pendingImages           map[int]core.Attachment
+	nextImageID             int
+	memoryUpdate            *memoryUpdateReq
+	autoSkill               autoSkillState
+	skillUsedThisTurn       bool
+	updateInstalled         string
+	updateFailedVer         string
+	updateFailedErr         error
+	promptSuggestCancel     context.CancelFunc
+	stopHookSeq             uint64
+	agentDisabledToolsSig   string
+	agentAutoMemory         runtime.AutoMemoryConfig
+	agentSubagentAutoSelect bool
+	agentReloadPending      bool
+	personaOverride         string
+	compressions            int
+	unfocusedSince          time.Time
+	recap                   recapState
+	asyncHooks              asyncHookQueue
+	fileWatchCancel         context.CancelFunc
+	fileWatchDone           chan struct{}
+	watchPaths              map[string]time.Time
+	watchMu                 sync.Mutex
+	activeTaskViewer        *overlay.ListPanel
+	activeTaskViewerBuild   func() []overlay.ListRow
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
