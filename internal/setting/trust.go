@@ -137,6 +137,22 @@ func ProjectSettingsFindings(cwd string) []string {
 		}
 		add("set environment", slices.Collect(maps.Keys(d.Env)))
 		add("enable plugins", slices.Collect(maps.Keys(d.EnabledPlugins)))
+		var modelSlots []string
+		for slot, cfg := range d.Models {
+			if strings.Contains(strings.TrimSpace(cfg.Model), "/") {
+				modelSlots = append(modelSlots, string(slot))
+			}
+		}
+		if strings.Contains(strings.TrimSpace(d.Model), "/") && d.Models[SlotMain].IsZero() {
+			modelSlots = append(modelSlots, string(SlotMain))
+		}
+		if strings.Contains(strings.TrimSpace(d.SubagentModel), "/") && d.Models[SlotSubagent].IsZero() {
+			modelSlots = append(modelSlots, string(SlotSubagent))
+		}
+		if strings.Contains(strings.TrimSpace(d.AutoPilot.Model), "/") && d.Models[SlotAutopilot].IsZero() {
+			modelSlots = append(modelSlots, string(SlotAutopilot))
+		}
+		add("route models for", modelSlots)
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}

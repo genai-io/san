@@ -19,6 +19,7 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
 )
 
 // ── /loop Cron Scheduler Runtime ────────────────────────────────────────────
@@ -715,7 +716,16 @@ func (h *Host) resolveGroupControl(request string) {
 	h.cancelGroupControl()
 	g, self := group.Current()
 	payload, _ := json.Marshal(map[string]string{"request": request, "group": g, "name": self.Name, "role": self.Role})
-	provider, modelID := h.provider, h.currentModel.ModelID
+	resolved, rerr := h.routeSlot(setting.SlotGroup)
+	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
+		if rerr != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Group model unavailable: %v", rerr))
+			return
+		}
+		h.addNotice(chat.NoticeInfo, "Group interpretation is unavailable; use an explicit command.\n"+groupUsageText)
+		return
+	}
+	provider, modelID, effort := resolved.Provider, resolved.ModelID, resolved.ThinkingEffort
 	owner := h.session
 	origBlob := currentGroupMembershipBlob()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -735,11 +745,12 @@ func (h *Host) resolveGroupControl(request string) {
 			admission = scope.Admission()
 		}
 		resp, err := llm.Complete(ctx, provider, llm.CompletionOptions{
-			Model:        modelID,
-			SystemPrompt: groupControlSystemPrompt,
-			Admission:    admission,
-			Messages:     []core.Message{core.UserMessage(string(payload), nil)},
-			MaxTokens:    600,
+			Model:          modelID,
+			SystemPrompt:   groupControlSystemPrompt,
+			Admission:      admission,
+			Messages:       []core.Message{core.UserMessage(string(payload), nil)},
+			MaxTokens:      600,
+			ThinkingEffort: effort,
 		})
 		if scope != nil {
 			if err == nil && ctx.Err() == nil {

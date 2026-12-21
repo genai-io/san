@@ -102,6 +102,7 @@ type AgentExecRequest struct {
 	Description         string
 	Background          bool
 	Model               string
+	Effort              string
 	MaxSteps            int
 	Mode                string
 	// TaskID is the stable task address for foreground and background runs.

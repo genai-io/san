@@ -322,8 +322,13 @@ func (s *Store) Connection(provider ProviderID, authMethod AuthMethod) (Connecti
 	if len(conns) == 0 {
 		return ConnectionInfo{}, false
 	}
+	methods := make([]AuthMethod, len(conns))
+	for i, conn := range conns {
+		methods[i] = conn.AuthMethod
+	}
+	want := preferredAuthMethod(methods)
 	for _, conn := range conns {
-		if conn.AuthMethod == AuthAPIKey {
+		if conn.AuthMethod == want {
 			return conn, true
 		}
 	}

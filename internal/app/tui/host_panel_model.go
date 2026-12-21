@@ -7,10 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/infra/launcher"
+	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -85,13 +88,26 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			ModelID:    modelID,
 		}
 	}
+	if h.settings != nil {
+		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
+			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
+				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
+			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
+				h.provider = mainResolved.Provider
+				h.currentModel = mainResolved.CurrentModelInfo()
+				if mainResolved.ThinkingEffort != "" {
+					h.thinkingEffort = mainResolved.ThinkingEffort
+				}
+			}
+		}
+	}
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)
 		if h.currentModel != nil {
 			h.llmConn.SetCurrentModel(h.currentModel)
 		}
 	}
-	if h.currentModel != nil {
+	if h.currentModel != nil && h.thinkingEffort == "" {
 		h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, store, h.currentModel, h.savedThinkingEffort(store, h.currentModel))
 	}
 }
@@ -262,6 +278,7 @@ func (h *Host) openModelPicker() {
 	}
 
 	var picker *overlay.ModelPicker
+	router := h.modelRouter()
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
@@ -298,6 +315,7 @@ func (h *Host) openModelPicker() {
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
+			router.Reset()
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
 	}
@@ -348,6 +366,7 @@ func (h *Host) openModelPicker() {
 				_ = llm.Logout(pid, auth)
 				_ = h.store.Disconnect(pid, auth)
 				_ = h.store.RemoveCachedModels(pid, auth)
+				router.Reset()
 				h.engine.Update(func() {
 					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil
@@ -415,7 +434,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.savedThinkingEffort(h.store, h.currentModel))
 	if h.hooks != nil {
-		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID)
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()

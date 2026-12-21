@@ -103,6 +103,7 @@ type Host struct {
 	fileViews    *fs.FileViews
 
 	// Active conversation state (UI goroutine owned)
+	router                    *llm.Router
 	provider                  llm.Provider
 	currentModel              *llm.CurrentModelInfo
 	thinkingEffort            string
@@ -850,6 +851,44 @@ func (h *Host) shutdownSessionHooks() {
 	if hooks := h.currentHooks(); hooks != nil {
 		hooks.Shutdown()
 	}
+}
+
+func (h *Host) modelRouter() *llm.Router {
+	if h.router == nil {
+		h.router = llm.NewRouter(h.store, func() *setting.Data {
+			if h.settings == nil {
+				return nil
+			}
+			return h.settings.Snapshot()
+		})
+	}
+	return h.router
+}
+
+func (h *Host) mainTarget() llm.ResolvedModel {
+	if h.provider == nil || h.currentModel == nil {
+		return llm.ResolvedModel{}
+	}
+	return llm.ResolvedModel{
+		Provider:       h.provider,
+		ProviderID:     h.currentModel.Provider,
+		AuthMethod:     h.currentModel.AuthMethod,
+		ModelID:        h.currentModel.ModelID,
+		ThinkingEffort: h.effectiveThinkingEffort(),
+	}
+}
+
+func (h *Host) routeSlot(slot setting.ModelSlot, override ...setting.ModelConfig) (llm.ResolvedModel, error) {
+	var ov setting.ModelConfig
+	if len(override) > 0 {
+		ov = override[0]
+	}
+	return h.modelRouter().Route(context.Background(), llm.RouteRequest{
+		Slot:                slot,
+		Override:            ov,
+		Fallback:            h.mainTarget(),
+		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup || slot == setting.SlotFlowDraft,
+	})
 }
 
 func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo) string {

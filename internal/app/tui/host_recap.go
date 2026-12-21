@@ -7,6 +7,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/reflect/recap"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -218,9 +220,16 @@ func (h *Host) deliverRecap() {
 }
 
 func (h *Host) writeRecap() {
-	client := h.buildLLMClient()
+	resolved, rerr := h.routeSlot(setting.SlotReflectRecap)
+	var client *llm.Client
+	if rerr == nil {
+		client = resolved.Client(h.store, 0)
+	}
 	eng := h.engine
 	if client == nil || eng == nil {
+		if rerr != nil && h.recap.show {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Recap model unavailable: %v", rerr))
+		}
 		h.recap.show = false
 		h.closeRecapCard()
 		return

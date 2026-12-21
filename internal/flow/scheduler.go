@@ -101,7 +101,7 @@ func (s *Scheduler) bindWorkers(b *Blueprint, executor worker) (*workerBinding, 
 		if config == nil {
 			return nil, fmt.Errorf("node %s: executor cannot bind resolved worker policy", n.ID)
 		}
-		config, fingerprint, err := executor.PrepareFlowWorker(tool.AgentExecRequest{Agent: agent, Mode: n.Config["mode"], Model: n.Config["model"], AllowTools: slices.Clone(n.AllowTools), DenyTools: slices.Clone(n.DenyTools), ResolvedAgentConfig: config})
+		config, fingerprint, err := executor.PrepareFlowWorker(tool.AgentExecRequest{Agent: agent, Mode: n.Config["mode"], Model: n.Config["model"], Effort: n.Config["effort"], AllowTools: slices.Clone(n.AllowTools), DenyTools: slices.Clone(n.DenyTools), ResolvedAgentConfig: config})
 		if err != nil {
 			return nil, fmt.Errorf("node %s: fingerprint worker policy: %w", n.ID, err)
 		}

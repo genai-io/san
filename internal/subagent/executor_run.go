@@ -351,12 +351,19 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 	// handoff, so mail sent while the fallback is built waits for it.
 	fallbackModel := false
 	result, err := run.inbox.run(ctx, ag, run.cfg.maxSteps, func(err error) bool {
-		fallbackModel = ctx.Err() == nil && run.recording.Err() == nil && (run.recorder == nil || run.recorder.Err() == nil) && !run.toolStarted && shouldRetryWithParentModel(err, run.cfg.modelID, e.parentModelID)
+		fallbackModel = !run.cfg.strict && ctx.Err() == nil && run.recording.Err() == nil && (run.recorder == nil || run.recorder.Err() == nil) && !run.toolStarted && shouldRetryWithParentModel(err, run.cfg.modelID, e.parentModelID)
 		return fallbackModel
 	})
 	if fallbackModel {
 		messages := ag.Messages()
 		run.cfg.provider, run.cfg.modelID = e.provider, e.parentModelID
+		if run.cfg.effort != "" {
+			var store *llm.Store
+			if e.modelRouter != nil {
+				store = e.modelRouter.Store()
+			}
+			run.cfg.effort = llm.ResolveThinkingEffortForModel(e.provider, store, &llm.CurrentModelInfo{ModelID: e.parentModelID}, run.cfg.effort)
+		}
 		if run.recording != nil {
 			if updateErr := run.recording.Append(ctx, session.Event{Type: session.EventSessionUpdate, Payload: session.SessionUpdatePayload{Config: &session.ConfigPatch{Provider: session.SetField(e.provider.Name()), Model: session.SetField(e.parentModelID)}}}); updateErr != nil {
 				return result, updateErr

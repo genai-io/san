@@ -37,6 +37,13 @@ type BuildParams struct {
 	ModelID        string
 	MaxTokens      int
 	ThinkingEffort string
+	// CompactClient overrides the summarization model for automatic compaction
+	// while keeping context-budget calculation on the main client. Nil uses the
+	// main client.
+	CompactClient *llm.Client
+	// RecallTarget overrides the model used by MemoryRecaller. Nil uses the
+	// main provider/model at its lowest thinking effort.
+	RecallTarget *llm.ResolvedModel
 
 	CWD     string
 	CWDFunc func() string // dynamic CWD for tool execution; falls back to CWD if nil
@@ -300,6 +307,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	p.addTools(tools)
 
 	compactClient := client
+	if p.CompactClient != nil {
+		compactClient = p.CompactClient
+	}
 	cache := p.FileCache
 	compactFunc := func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
 		scope := p.Recording.Completion(session.PurposeCompaction)
@@ -344,7 +354,11 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			TokensBefore: tokensBefore,
 			Details:      details,
 		})
-		text, incremental := core.PrepareCompactionText(toSummarize, core.CompactionTextOptions{SplitTurn: splitTurn})
+		summarizeMsgs := toSummarize
+		if compactClient != client {
+			summarizeMsgs = compactClient.RequestMessages(toSummarize)
+		}
+		text, incremental := core.PrepareCompactionText(summarizeMsgs, core.CompactionTextOptions{SplitTurn: splitTurn})
 		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy, incremental), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {
 			return result, err
@@ -420,9 +434,20 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	return ag, pg, nil
 }
 
-// MemoryRecaller uses the main model and the configured Wait budget.
+// MemoryRecaller uses RecallTarget when configured, otherwise the main model at
+// its lowest reasoning effort.
 func (p BuildParams) MemoryRecaller() Recaller {
-	r := Recaller{Provider: p.Provider, Model: p.ModelID, Effort: LowestEffort(p.Provider, nil, &llm.CurrentModelInfo{ModelID: p.ModelID}), Recording: p.Recording, IndexLimits: p.AutoMemory.IndexLimits}
+	provider, modelID := p.Provider, p.ModelID
+	effort := LowestEffort(p.Provider, nil, &llm.CurrentModelInfo{ModelID: p.ModelID})
+	if p.RecallTarget != nil && p.RecallTarget.Provider != nil && p.RecallTarget.ModelID != "" {
+		provider, modelID = p.RecallTarget.Provider, p.RecallTarget.ModelID
+		if p.RecallTarget.ThinkingEffort != "" {
+			effort = p.RecallTarget.ThinkingEffort
+		} else {
+			effort = LowestEffort(provider, nil, p.RecallTarget.CurrentModelInfo())
+		}
+	}
+	r := Recaller{Provider: provider, Model: modelID, Effort: effort, Recording: p.Recording, IndexLimits: p.AutoMemory.IndexLimits}
 	if p.AutoMemory.Recall.Mode == setting.MemoryRecallWait {
 		r.Timeout = p.AutoMemory.Recall.Timeout
 		if r.Timeout <= 0 {

@@ -20,6 +20,7 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/task"
 )
@@ -730,7 +731,17 @@ func (h *Host) generateFlowDraft(goal string) {
 	if h.subagents != nil {
 		catalog = h.subagents.AgentCatalog()
 	}
-	provider, modelID := h.provider, h.currentModel.ModelID
+	resolved, rerr := h.routeSlot(setting.SlotFlowDraft)
+	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
+		if rerr != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Flow draft model unavailable: %v", rerr))
+			return
+		}
+		h.addNotice(chat.NoticeWarning, noProviderMsg)
+		h.openModelPicker()
+		return
+	}
+	provider, modelID, effort := resolved.Provider, resolved.ModelID, resolved.ThinkingEffort
 	owner := h.session
 	prompt := flow.AuthoringPrompt(catalog, goal)
 	h.addNotice(chat.NoticeInfo, "Drafting flow blueprint for: "+goal)
@@ -744,9 +755,10 @@ func (h *Host) generateFlowDraft(goal string) {
 			scope = owner.Completion(session.PurposeFlow)
 		}
 		resp, err := aside.Complete(ctx, provider, llm.CompletionOptions{
-			Model:     modelID,
-			Messages:  []core.Message{core.UserMessage(prompt, nil)},
-			MaxTokens: 2048,
+			Model:          modelID,
+			Messages:       []core.Message{core.UserMessage(prompt, nil)},
+			MaxTokens:      2048,
+			ThinkingEffort: effort,
 		}, scope)
 		if scope != nil {
 			if err == nil {

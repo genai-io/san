@@ -47,21 +47,62 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		return err
 	}
 	warnUntrustedWorkspace(cwd)
-	params, err := buildPrintParams(cwd, opts.Persona)
+	params, settings, err := buildPrintParams(cwd, opts.Persona)
 	if err != nil {
 		return err
 	}
-	if opts.Persona != "" && params.ModelID != "" {
-		if models, err := llmProvider.ListModels(ctx); err == nil {
+	llmStore, _ := llm.NewStoreForCwd(cwd)
+	if llmStore == nil {
+		llmStore = llm.Default().Store()
+	}
+	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
+	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
+	if !settings.Models[setting.SlotMain].IsZero() {
+		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotMain,
+			Fallback: fallback,
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+			llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+			if resolvedMain.ThinkingEffort != "" {
+				params.ThinkingEffort = resolvedMain.ThinkingEffort
+			}
+			fallback = resolvedMain
+		}
+	} else if opts.Persona != "" && params.ModelID != "" {
+		if strings.Contains(params.ModelID, "/") {
+			if resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
+				Override: setting.ModelConfig{Model: params.ModelID},
+				Fallback: fallback,
+			}); rerr == nil && resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+				llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+				fallback = resolvedMain
+			}
+		} else if models, err := llmProvider.ListModels(ctx); err == nil {
 			for _, m := range models {
 				if m.ID == params.ModelID {
 					modelID = params.ModelID
+					fallback.ModelID = modelID
 					break
 				}
 			}
 		}
 	}
 	params.Provider, params.ModelID = llmProvider, modelID
+	if resolvedCompact, rerr := router.Route(ctx, llm.RouteRequest{Slot: setting.SlotCompaction, Fallback: fallback}); rerr != nil {
+		params.CompactClient = llm.NewFailingClient(rerr)
+	} else if !resolvedCompact.SameTarget(fallback) || resolvedCompact.ThinkingEffort != fallback.ThinkingEffort {
+		params.CompactClient = resolvedCompact.Client(llmStore, 0)
+	}
+	if resolvedRecall, rerr := router.Route(ctx, llm.RouteRequest{Slot: setting.SlotReflectRecall, Fallback: fallback, DefaultLowestEffort: true}); rerr != nil {
+		failed := llm.FailingResolvedModel(rerr)
+		params.RecallTarget = &failed
+	} else {
+		params.RecallTarget = &resolvedRecall
+	}
 	if outFormat == PrintFormatJSON {
 		return runPrintJSON(ctx, params, core.UserMessage(userMessage, nil), opts.NoSession, os.Stdout)
 	}
@@ -79,16 +120,16 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	return nil
 }
 
-func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
+func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Data, error) {
 	settings, err := setting.LoadForCwd(cwd)
 	if err != nil {
-		return runtime.BuildParams{}, err
+		return runtime.BuildParams{}, nil, err
 	}
 	var parts system.Persona
 	if personaName != "" {
 		p, ok := persona.Default().Get(personaName)
 		if !ok {
-			return runtime.BuildParams{}, fmt.Errorf("unknown persona %q", personaName)
+			return runtime.BuildParams{}, nil, fmt.Errorf("unknown persona %q", personaName)
 		}
 		if p.Settings != nil {
 			settings = setting.ApplyPersonaOverlay(settings, &p.Settings.Data)
@@ -122,5 +163,5 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, error) {
 		// Headless uses the same effective policy; prompts become refusals.
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,
-	}, nil
+	}, settings, nil
 }

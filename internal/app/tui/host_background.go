@@ -88,17 +88,38 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	if !ok {
 		return false
 	}
+	target, rerr := h.routeSlot(setting.SlotReflectMemory)
+	if rerr != nil || target.Provider == nil || target.ModelID == "" {
+		if manual && rerr != nil {
+			h.addNotice(chat.NoticeError, "Memory update model unavailable: "+rerr.Error())
+		}
+		return false
+	}
+	mainTarget := h.mainTarget()
+	sameAsMain := target.SameTarget(mainTarget)
+	var detachedClient *llm.Client
+	if !sameAsMain {
+		detachedClient = target.Client(h.store, 0)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	r := &memoryUpdateReq{owner: owner, store: store, manual: manual, ctx: ctx, cancel: cancel}
 	h.memoryUpdate = r
 	updater := memory.Updater{
-		Provider:    provider,
-		Model:       modelID,
+		Provider:    target.Provider,
+		Model:       target.ModelID,
 		Recording:   owner,
 		IndexLimits: h.settings.MemoryPreview(),
 	}
 	go func() {
 		req, err := prefix.Request(ctx, owner)
+		if err == nil && req != nil {
+			if !sameAsMain && detachedClient != nil {
+				req.Messages = detachedClient.RequestMessages(req.Messages)
+			}
+			if !sameAsMain || target.ThinkingEffort != mainTarget.ThinkingEffort {
+				req.Effort = ai.Effort(target.ThinkingEffort)
+			}
+		}
 		var change *memory.Change
 		if err == nil {
 			change, err = updater.Propose(ctx, store, req)
@@ -212,6 +233,13 @@ func (h *Host) wireAutoSkill(params runtime.BuildParams) {
 	rt := h.runtime
 	cwd := h.cwd
 	provider, modelID, effort := params.Provider, params.ModelID, params.ThinkingEffort
+	if resolvedSkill, rerr := h.routeSlot(setting.SlotReflectSkill); rerr == nil && resolvedSkill.Provider != nil && resolvedSkill.ModelID != "" {
+		provider, modelID, effort = resolvedSkill.Provider, resolvedSkill.ModelID, resolvedSkill.ThinkingEffort
+	} else if rerr != nil {
+		cancelReview()
+		log.Logger().Warn("Auto Skill model unavailable", zap.Error(rerr))
+		return
+	}
 	settings, config := h.settings, h.autoSkill.config
 
 	authorizeWrite := func() bool {
@@ -382,13 +410,29 @@ func (h *Host) startPromptSuggestion() {
 	if owner == nil {
 		return
 	}
+	resolved, rerr := h.routeSlot(setting.SlotSuggest)
+	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	h.promptSuggestCancel = cancel
-	provider, modelID := h.provider, h.currentModel.ModelID
+	provider, modelID, effort := resolved.Provider, resolved.ModelID, ""
+	maxTokens := 120
+	if h.settings != nil && h.settings.ModelConfigFor(setting.SlotSuggest).Effort != "" {
+		effort = resolved.ThinkingEffort
+		if effort != "" {
+			maxTokens = 1024
+		}
+	}
 	snap := owner.Snapshot()
 	msgs := snap.AllMessages()
 	if len(msgs) > 12 {
 		msgs = msgs[len(msgs)-12:]
+	}
+	if !resolved.SameTarget(h.mainTarget()) {
+		if c := resolved.Client(h.store, 0); c != nil {
+			msgs = c.RequestMessages(msgs)
+		}
 	}
 	reqMsgs := make([]core.Message, 0, len(msgs)+1)
 	reqMsgs = append(reqMsgs, msgs...)
@@ -397,9 +441,10 @@ func (h *Host) startPromptSuggestion() {
 	go func() {
 		scope := owner.Completion(session.PurposeSuggest)
 		resp, err := aside.Complete(ctx, provider, llm.CompletionOptions{
-			Model:     modelID,
-			Messages:  reqMsgs,
-			MaxTokens: 120,
+			Model:          modelID,
+			Messages:       reqMsgs,
+			MaxTokens:      maxTokens,
+			ThinkingEffort: effort,
 		}, scope)
 		if scope != nil {
 			if err == nil {
@@ -754,7 +799,7 @@ func (h *Host) restoreSessionMetadata() {
 			if cfg.Model != nil {
 				savedModel = *cfg.Model
 			}
-			if resolved, err := llm.NewProviderPool(h.store).Resolve(context.Background(), savedPID, savedAuth, savedModel); err == nil && resolved != nil {
+			if resolved, err := h.modelRouter().ResolveProvider(context.Background(), savedPID, savedAuth, savedModel); err == nil && resolved != nil {
 				h.provider = resolved
 				if h.llmConn != nil {
 					h.llmConn.SetProvider(resolved)

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -116,7 +117,22 @@ func ResolveProvider(ctx context.Context, store *Store) (ResolvedProvider, bool)
 		}
 	}
 	conns := store.Connections()
-	for _, key := range slices.Sorted(maps.Keys(conns)) {
+	keys := slices.Collect(maps.Keys(conns))
+	slices.SortFunc(keys, func(a, b string) int {
+		_, authA := ParseProviderKey(a)
+		if authA == "" {
+			authA = conns[a].AuthMethod
+		}
+		_, authB := ParseProviderKey(b)
+		if authB == "" {
+			authB = conns[b].AuthMethod
+		}
+		if pa, pb := authMethodPriority(authA), authMethodPriority(authB); pa != pb {
+			return pa - pb
+		}
+		return strings.Compare(a, b)
+	})
+	for _, key := range keys {
 		pid, auth := ParseProviderKey(key)
 		if auth == "" {
 			auth = conns[key].AuthMethod
@@ -143,11 +159,21 @@ func NewProviderPool(store *Store) *ProviderPool {
 	return &ProviderPool{store: store, byKey: make(map[string]Provider)}
 }
 
+// Reset drops all cached provider endpoints so updated credentials take effect.
+func (p *ProviderPool) Reset() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	clear(p.byKey)
+	p.mu.Unlock()
+}
+
 // Resolve returns a cached Provider for a connected vendor (and optional auth
 // method). When auth is explicit, that exact connection must be active. When
 // auth is empty and multiple auth methods are connected for the vendor,
-// modelID disambiguates via the cached model listings before falling back to
-// api_key or the first connected auth method.
+// modelID disambiguates via the cached model listings; ties and uncached models
+// prefer flat-rate subscriptions (subscription, coding) over metered api_key.
 func (p *ProviderPool) Resolve(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
 	if p == nil || p.store == nil {
 		return nil, fmt.Errorf("provider pool is not configured")
@@ -195,14 +221,40 @@ func (p *ProviderPool) selectAuth(vendor ProviderID, modelID string) (AuthMethod
 				matched = append(matched, conn.AuthMethod)
 			}
 		}
-		if len(matched) == 1 {
-			return matched[0], nil
+		if len(matched) > 0 {
+			return preferredAuthMethod(matched), nil
 		}
 	}
-	for _, conn := range conns {
-		if conn.AuthMethod == AuthAPIKey {
-			return conn.AuthMethod, nil
+	all := make([]AuthMethod, len(conns))
+	for i, conn := range conns {
+		all[i] = conn.AuthMethod
+	}
+	return preferredAuthMethod(all), nil
+}
+
+// authMethodPriority ranks flat-rate subscriptions ahead of metered API keys
+// so omitting :auth never silently bills an API key while a subscription is connected.
+func authMethodPriority(auth AuthMethod) int {
+	switch auth {
+	case AuthSubscription:
+		return 0
+	case AuthCoding:
+		return 1
+	case AuthAPIKey:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func preferredAuthMethod(methods []AuthMethod) AuthMethod {
+	best := methods[0]
+	bestPrio := authMethodPriority(best)
+	for _, m := range methods[1:] {
+		if p := authMethodPriority(m); p < bestPrio || (p == bestPrio && string(m) < string(best)) {
+			best = m
+			bestPrio = p
 		}
 	}
-	return conns[0].AuthMethod, nil
+	return best
 }

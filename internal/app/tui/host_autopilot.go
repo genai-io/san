@@ -196,34 +196,37 @@ func (h *Host) liveAutopilotConfig() setting.AutoPilotSettings {
 	return setting.AutoPilotSettings{}
 }
 
-func (h *Host) resolveJudge(ref string) (llm.Provider, *llm.CurrentModelInfo) {
-	cur := &llm.CurrentModelInfo{}
-	if h.currentModel != nil {
-		cur.ModelID = h.currentModel.ModelID
-		cur.Provider = h.currentModel.Provider
-		cur.AuthMethod = h.currentModel.AuthMethod
-	}
-	parsed, err := llm.ParseModelRef(ref)
-	if err != nil || parsed.Inherit {
-		return h.provider, cur
-	}
-	if parsed.Provider != "" && h.store != nil {
-		if p, err := llm.NewProviderPool(h.store).Resolve(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil {
-			pid, auth := llm.ParseProviderKey(p.Name())
-			if auth == "" {
-				auth = parsed.AuthMethod
-			}
-			return p, &llm.CurrentModelInfo{ModelID: parsed.ModelID, Provider: pid, AuthMethod: auth}
+func (h *Host) resolveAutopilotSlot(slot setting.ModelSlot, ref, effort string) (llm.Provider, *llm.CurrentModelInfo, string) {
+	var ov setting.ModelConfig
+	if h.settings == nil {
+		ov = setting.ModelConfig{Model: ref, Effort: effort}
+	} else {
+		snap := h.settings.Snapshot()
+		if strings.TrimSpace(ref) != strings.TrimSpace(snap.AutoPilot.Model) {
+			ov.Model = ref
 		}
-		log.Logger().Warn("judge model vendor unavailable; using session model", zap.String("model", ref))
-		return h.provider, cur
+		if strings.TrimSpace(effort) != strings.TrimSpace(snap.AutoPilot.ThinkingEffort) {
+			ov.Effort = effort
+		}
 	}
-	return h.provider, &llm.CurrentModelInfo{ModelID: parsed.ModelID, Provider: cur.Provider, AuthMethod: cur.AuthMethod}
+	resolved, err := h.routeSlot(slot, ov)
+	if err != nil {
+		log.Logger().Warn("autopilot model unavailable", zap.String("slot", string(slot)), zap.String("model", ref), zap.Error(err))
+		return nil, &llm.CurrentModelInfo{}, ""
+	}
+	if resolved.FellBack {
+		log.Logger().Warn("autopilot model unavailable; using session model", zap.String("slot", string(slot)), zap.String("model", ref), zap.String("reason", resolved.FallbackReason))
+	}
+	info := resolved.CurrentModelInfo()
+	if info == nil {
+		info = &llm.CurrentModelInfo{}
+	}
+	return resolved.Provider, info, resolved.ThinkingEffort
 }
 
-func (h *Host) resolveJudgeModel(ref string) (llm.Provider, string) {
-	p, info := h.resolveJudge(ref)
-	return p, info.ModelID
+func (h *Host) resolveSteerModel(ref, effort string) (llm.Provider, string, string) {
+	p, info, resolvedEffort := h.resolveAutopilotSlot(setting.SlotAutopilotSteer, ref, effort)
+	return p, info.ModelID, resolvedEffort
 }
 
 func (h *Host) autopilotSteeringInstructions() string {
@@ -249,10 +252,10 @@ func (h *Host) autopilotSystemPrompt() string {
 
 func (h *Host) rebuildAutopilotJudge() {
 	ar := h.autoPilot
-	provider, info := h.resolveJudge(ar.Model)
+	provider, info, effort := h.resolveAutopilotSlot(setting.SlotAutopilotJudge, ar.Model, ar.ThinkingEffort)
 	rev := judge.New(provider, info.ModelID)
-	if ar.ThinkingEffort != "" && h.store != nil {
-		rev.SetThinkingEffort(llm.ResolveThinkingEffortForModel(provider, h.store, info, ar.ThinkingEffort))
+	if effort != "" {
+		rev.SetThinkingEffort(effort)
 	}
 	rev.SetSteeringInstructions(h.autopilotSteeringInstructions())
 	h.publishAutopilotSnapshot(rev)
@@ -507,7 +510,7 @@ func (h *Host) autopilotDecide(trigger autopilotTrigger) bool {
 	if ar.MissionState != setting.MissionRunning || mission == "" {
 		return false
 	}
-	provider, modelID := h.resolveJudgeModel(ar.Model)
+	provider, modelID, effort := h.resolveSteerModel(ar.Model, ar.ThinkingEffort)
 	if provider == nil || modelID == "" {
 		return false
 	}
@@ -527,7 +530,7 @@ func (h *Host) autopilotDecide(trigger autopilotTrigger) bool {
 	h.engine.RequestRender()
 
 	go func() {
-		decision, err := decideAutopilotNextStep(r.ctx, provider, modelID, systemPrompt, in)
+		decision, err := decideAutopilotNextStep(r.ctx, provider, modelID, effort, systemPrompt, in)
 		h.engine.Update(func() {
 			h.handleAutopilotDecision(r, trigger, decision, err, 0)
 		})
@@ -831,6 +834,7 @@ func clipAutopilotText(s string, limit int) string {
 type autopilotInference struct {
 	provider  llm.Provider
 	model     string
+	effort    string
 	system    string
 	user      string
 	maxTokens int
@@ -838,10 +842,11 @@ type autopilotInference struct {
 	recording *session.Completion
 }
 
-func decideAutopilotNextStep(ctx context.Context, provider llm.Provider, modelID, systemPrompt string, in autopilot.StepContext) (autopilot.Decision, error) {
+func decideAutopilotNextStep(ctx context.Context, provider llm.Provider, modelID, effort, systemPrompt string, in autopilot.StepContext) (autopilot.Decision, error) {
 	d, err := runAutopilotSteer(ctx, autopilotInference{
 		provider:  provider,
 		model:     modelID,
+		effort:    effort,
 		system:    systemPrompt,
 		user:      autopilot.StepPrompt(in),
 		maxTokens: 400,
@@ -922,11 +927,12 @@ func waitAutopilotSteer(ctx context.Context, attempt int, retryFloor time.Durati
 
 func runAutopilotComplete(ctx context.Context, call autopilotInference) (string, error) {
 	resp, err := aside.Complete(ctx, call.provider, llm.CompletionOptions{
-		Model:        call.model,
-		SystemPrompt: call.system,
-		Messages:     []core.Message{core.UserMessage(call.user, nil)},
-		MaxTokens:    call.maxTokens,
-		Schema:       call.schema,
+		Model:          call.model,
+		SystemPrompt:   call.system,
+		Messages:       []core.Message{core.UserMessage(call.user, nil)},
+		MaxTokens:      call.maxTokens,
+		ThinkingEffort: call.effort,
+		Schema:         call.schema,
 	}, call.recording)
 	if err != nil {
 		return "", err
