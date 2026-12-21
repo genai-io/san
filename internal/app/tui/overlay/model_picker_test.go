@@ -244,13 +244,34 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 
-	// 1. Models tab shows MODELS, AUTO, and ROLES tabs plus Auto · Virtual Provider.
+	// 1. Models tab shows MODELS, AUTO, and ROLES tabs plus collapsible Auto · Virtual Provider peer header.
 	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "ROLES") {
 		t.Fatalf("expected MODELS, AUTO, and ROLES tabs:\n%s", modelsView)
 	}
-	if !strings.Contains(modelsView, "Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
-		t.Fatalf("expected Auto virtual provider section with pool models:\n%s", modelsView)
+	if !strings.Contains(modelsView, "▾ Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
+		t.Fatalf("expected collapsible Auto virtual provider section with pool models:\n%s", modelsView)
+	}
+	for p.rows[p.selected].kind != rowKindAutoHeader {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	foldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(foldedAuto, "› Auto · Virtual Provider") || strings.Contains(foldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to fold with ←:\n%s", foldedAuto)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	unfoldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(unfoldedAuto, "▾ Auto · Virtual Provider") || !strings.Contains(unfoldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to unfold with →:\n%s", unfoldedAuto)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if !p.rows[p.selected].collapsed {
+		t.Fatal("expected Space on Auto · Virtual Provider header to fold it")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if p.rows[p.selected].collapsed {
+		t.Fatal("expected Space on folded Auto · Virtual Provider header to unfold it")
 	}
 
 	// Navigate to Auto pool row while inactive -> Enter activates Auto.
@@ -359,7 +380,14 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if p.activeTab != modelTabSlots {
 		t.Fatalf("expected Tab from Auto to switch to Roles tab, activeTab = %d", p.activeTab)
 	}
-	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	rolesRaw := strings.Join(p.Render(ctx, 96), "\n")
+	if strings.Contains(rolesRaw, ansi.CursorMarker) {
+		t.Fatalf("Roles left pane should not emit search CursorMarker before entering right picker")
+	}
+	rolesView := ansi.Strip(rolesRaw)
+	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
+		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
+	}
 	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
@@ -396,9 +424,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	for _, r := range "neon" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
-	pickView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(pickView, "Assign Compaction") || !strings.Contains(pickView, "Gemini 4 Neon") {
-		t.Fatalf("expected filtered Compaction slot picker:\n%s", pickView)
+	pickRaw := strings.Join(p.Render(ctx, 96), "\n")
+	if !strings.Contains(pickRaw, ansi.CursorMarker) {
+		t.Fatalf("expected active right picker to emit CursorMarker in top search bar")
+	}
+	pickView := ansi.Strip(pickRaw)
+	if !strings.Contains(pickView, "│  Compaction") || !strings.Contains(pickView, "neon") || !strings.Contains(pickView, " (1)") || !strings.Contains(pickView, "Gemini 4 Neon") || strings.Contains(pickView, "Assign Compaction") {
+		t.Fatalf("expected filtered Compaction slot picker keeping steady title with unified top search bar:\n%s", pickView)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if p.slotPicker.active {
@@ -772,8 +804,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatal("expected → on non-effort role to focus right picker pane")
 	}
 	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
-	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Type to filter models") {
-		t.Fatalf("expected 2-pane split to remain visible with inline filter when right picker is active:\n%s", activeSplit)
+	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Type to filter models for Recall...") || strings.Contains(activeSplit, "Assign Reflect") {
+		t.Fatalf("expected 2-pane split to keep steady role title with unified top search bar:\n%s", activeSplit)
 	}
 	// Narrow single-column active picker shows top search bar.
 	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))

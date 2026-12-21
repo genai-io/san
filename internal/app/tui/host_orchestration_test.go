@@ -205,6 +205,7 @@ func TestAsyncHookCallbackPreservesBackgroundHookContextBlock(t *testing.T) {
 }
 
 func TestDetectThinkingKeywordsUpgradesOnlyAndRestoresAfterTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	h, ht := newTestHost(t, 100, 30)
 	cwd := t.TempDir()
 	store, err := llm.NewStoreForCwd(cwd)

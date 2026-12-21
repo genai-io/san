@@ -1145,39 +1145,19 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 	} else if st.meta.pickerName != "" {
 		title = st.meta.pickerName + " (Default)"
 	}
-	var header string
-	if focused {
-		header = pad + th.Style().Fg(th.TextBright).Bold().Render("Assign "+title)
-		if !splitMode {
-			header += "  " + th.Fg(th.Dim, "Esc back")
-		} else if m.slotEffectiveStrict(st.meta.slot) {
-			header += "  " + th.Fg(th.Warning, "· strict")
-		}
-	} else {
-		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title)
-		if m.slotEffectiveStrict(st.meta.slot) {
-			header += "  " + th.Fg(th.Warning, "· strict")
-		} else if st.meta.desc != "" {
-			header += "  " + th.Fg(th.Dim, strings.TrimSuffix(st.meta.desc, "."))
-		}
+	header := pad + th.Style().Fg(th.TextBright).Bold().Render(title)
+	if focused && !splitMode {
+		header += "  " + th.Fg(th.Dim, "Esc back")
+	} else if m.slotEffectiveStrict(st.meta.slot) {
+		header += "  " + th.Fg(th.Warning, "· strict")
+	} else if st.meta.desc != "" {
+		header += "  " + th.Fg(th.Dim, strings.TrimSuffix(st.meta.desc, "."))
 	}
 
 	body := []string{ansi.Truncate(header, w, "…")}
 	headerRows := 1
-	if splitMode && (bodyBudget >= 3 || (focused && bodyBudget >= 2 && len(st.query) > 0)) {
-		if focused {
-			q := string(st.query)
-			var filterLine string
-			if q == "" {
-				filterLine = th.Fg(th.Dim, "Type to filter models…")
-			} else {
-				clipped := clipInputTail(q, max(1, w-8))
-				filterLine = th.Fg(th.Muted, "Filter: ") + th.Style().Fg(th.TextBright).Bold().Render(clipped)
-			}
-			body = append(body, ansi.Truncate(filterLine, w, "…"))
-		} else {
-			body = append(body, "")
-		}
+	if splitMode && bodyBudget >= 3 {
+		body = append(body, "")
 		headerRows = 2
 	}
 
