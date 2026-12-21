@@ -750,11 +750,13 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 			tag = "default"
 			tagDim = true
 		}
-		if nw := ansi.Width(name); nw > maxNameW {
-			maxNameW = nw
-		}
-		if tw := ansi.Width(tag); tw > maxTagW {
-			maxTagW = tw
+		if tag != "" {
+			if nw := ansi.Width(name); nw > maxNameW {
+				maxNameW = nw
+			}
+			if tw := ansi.Width(tag); tw > maxTagW {
+				maxTagW = tw
+			}
 		}
 		items = append(items, selItem{name: name, tag: tag, tagDim: tagDim, found: found})
 	}
