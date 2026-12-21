@@ -1029,8 +1029,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		inNarrowSlotPicker := m.activeTab == modelTabSlots && m.slotPicker.active && innerW < rolesSplitMinW
-		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || inNarrowSlotPicker
+		const searchable = true
 		maxPct := m.maxHeightPct
 		if maxPct <= 0 {
 			maxPct = 85
@@ -1083,19 +1082,33 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				}
 				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
 			}
-		} else if inNarrowSlotPicker {
-			searchQuery = string(m.slotPicker.query)
-			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.displayName())
-			if len(m.slotPicker.query) > 0 {
-				cnt := 0
-				for _, r := range m.slotPicker.rows {
-					if r.focusable() {
-						cnt++
-					}
-				}
-				searchCount = fmt.Sprintf("(%d)", cnt)
+		} else if m.activeTab == modelTabSlots {
+			roleName := ""
+			if m.slotPicker.active {
+				roleName = m.slotPicker.meta.displayName()
+			} else if r, ok := m.focusedSlotRow(); ok {
+				roleName = r.meta.displayName()
 			}
-		} else if searchable && len(m.query) > 0 {
+			if roleName != "" {
+				searchHint = fmt.Sprintf("Type to filter models for %s...", roleName)
+			} else {
+				searchHint = "Type to filter models..."
+			}
+			if m.slotPicker.active {
+				searchQuery = string(m.slotPicker.query)
+				if len(m.slotPicker.query) > 0 {
+					cnt := 0
+					for _, r := range m.slotPicker.rows {
+						if r.focusable() {
+							cnt++
+						}
+					}
+					searchCount = fmt.Sprintf("(%d)", cnt)
+				}
+			} else {
+				searchQuery = ""
+			}
+		} else if len(m.query) > 0 {
 			modelCnt, autoCnt, connCnt := 0, 0, 0
 			for _, r := range m.rows {
 				switch r.kind {
@@ -1134,7 +1147,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			SearchHint:    searchHint,
 			SearchCount:   searchCount,
 			Focused:       m.focused,
-			ShowCursor:    searchable && !m.credForm.active,
+			ShowCursor:    !m.credForm.active && (m.activeTab != modelTabSlots || m.slotPicker.active),
 			Body:          body,
 			MinBodyHeight: max(4, bodyBudget),
 			MaxBodyHeight: budget,

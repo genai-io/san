@@ -360,6 +360,9 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Tab from Auto to switch to Roles tab, activeTab = %d", p.activeTab)
 	}
 	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(rolesView, "Type to filter models for Subagents...") {
+		t.Fatalf("expected unified top search bar on Roles tab:\n%s", rolesView)
+	}
 	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
@@ -772,8 +775,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatal("expected → on non-effort role to focus right picker pane")
 	}
 	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
-	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Filter…") || strings.Contains(activeSplit, "Assign Reflect") {
-		t.Fatalf("expected 2-pane split to keep steady role title with same-line inline filter box:\n%s", activeSplit)
+	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Type to filter models for Recall...") || strings.Contains(activeSplit, "Assign Reflect") {
+		t.Fatalf("expected 2-pane split to keep steady role title with unified top search bar:\n%s", activeSplit)
 	}
 	// Narrow single-column active picker shows top search bar.
 	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))

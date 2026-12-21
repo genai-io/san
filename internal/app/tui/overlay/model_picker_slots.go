@@ -1145,45 +1145,13 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 	} else if st.meta.pickerName != "" {
 		title = st.meta.pickerName + " (Default)"
 	}
-	var header string
-	if focused && splitMode {
-		prefix := th.Style().Fg(th.TextBright).Bold().Render(title)
-		prefixW := ansi.Width(title)
-		if m.slotEffectiveStrict(st.meta.slot) {
-			prefix += "  " + th.Fg(th.Warning, "· strict")
-			prefixW += 10
-		}
-		boxW := w - prefixW - 2
-		if boxW >= 8 {
-			q := string(st.query)
-			var spans []surfaceSpan
-			spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
-			if q == "" {
-				if m.focused {
-					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
-				}
-				ph := ansi.Truncate("Filter…", max(1, boxW-3), "…")
-				spans = append(spans, surfaceSpan{text: ph, style: th.Style().Fg(th.Muted)})
-			} else {
-				clipped := clipInputTail(q, max(1, boxW-3))
-				spans = append(spans, surfaceSpan{text: clipped, style: th.Style().Fg(th.TextBright)})
-				if m.focused {
-					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
-				}
-			}
-			header = prefix + "  " + renderSurfaceRow(th, boxW, spans...)
-		} else {
-			header = prefix
-		}
-	} else if focused {
-		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title) + "  " + th.Fg(th.Dim, "Esc back")
-	} else {
-		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title)
-		if m.slotEffectiveStrict(st.meta.slot) {
-			header += "  " + th.Fg(th.Warning, "· strict")
-		} else if st.meta.desc != "" {
-			header += "  " + th.Fg(th.Dim, strings.TrimSuffix(st.meta.desc, "."))
-		}
+	header := pad + th.Style().Fg(th.TextBright).Bold().Render(title)
+	if focused && !splitMode {
+		header += "  " + th.Fg(th.Dim, "Esc back")
+	} else if m.slotEffectiveStrict(st.meta.slot) {
+		header += "  " + th.Fg(th.Warning, "· strict")
+	} else if st.meta.desc != "" {
+		header += "  " + th.Fg(th.Dim, strings.TrimSuffix(st.meta.desc, "."))
 	}
 
 	body := []string{ansi.Truncate(header, w, "…")}
