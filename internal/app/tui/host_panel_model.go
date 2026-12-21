@@ -144,7 +144,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		}
 		pName := llm.ProviderDisplayName(pid)
 		if len(h.store.ProviderConnections(pid)) > 1 && authMethod != "" {
-			pName = fmt.Sprintf("%s (%s)", pName, authDisplayName(pid, authMethod))
+			pName = fmt.Sprintf("%s · %s", pName, authDisplayName(pid, authMethod))
 		}
 		for _, m := range models {
 			isCur := h.currentModel != nil &&
@@ -299,7 +299,6 @@ func (h *Host) openModelPicker() {
 			}
 			c, p := h.buildModelPickerData()
 			picker.Reload(c, p)
-			picker.SetRoles(h.buildModelRoleAssignments())
 			picker.SetStatus(status, isErr)
 			h.refreshStatus()
 			h.engine.RequestRender()
@@ -353,32 +352,6 @@ func (h *Host) openModelPicker() {
 				h.applyThinkingEffort(effort, true)
 			}
 		},
-		OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
-			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
-				picker.SetStatus(fmt.Sprintf("Save %s failed: %v", slot, err), true)
-				return
-			}
-			if h.settings != nil {
-				_ = h.settings.Reload(h.cwd)
-			}
-			h.reconfigureAgentTool()
-			h.rebuildAutopilotJudge()
-			picker.SetRoles(h.buildModelRoleAssignments())
-			shadowed := false
-			if h.settings != nil {
-				if actual := h.settings.Snapshot().Models[slot]; actual != cfg {
-					shadowed = true
-				}
-			}
-			switch {
-			case shadowed:
-				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), false)
-			case cfg.IsZero():
-				picker.SetStatus(fmt.Sprintf("Reset %s to default", slot), false)
-			default:
-				picker.SetStatus(fmt.Sprintf("Saved %s", slot), false)
-			}
-		},
 		OnConnect: connectAndFetch,
 		OnRefresh: func(providerID string, auth llm.AuthMethod) {
 			connectAndFetch(providerID, auth, nil)
@@ -427,7 +400,6 @@ func (h *Host) openModelPicker() {
 					}
 					c, p := h.buildModelPickerData()
 					picker.Reload(c, p)
-					picker.SetRoles(h.buildModelRoleAssignments())
 					picker.SetStatus(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
 					h.refreshStatus()
 					h.engine.RequestRender()
@@ -436,84 +408,8 @@ func (h *Host) openModelPicker() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	picker.SetRoles(h.buildModelRoleAssignments())
 
 	h.showWideCard(picker)
-}
-
-func (h *Host) buildModelRoleAssignments() []overlay.RoleAssignment {
-	specs := []struct {
-		slot  setting.ModelSlot
-		label string
-		desc  string
-	}{
-		{setting.SlotMain, "Main", "Primary conversation model"},
-		{setting.SlotSubagent, "Subagent", "Default model for spawned subagent workers"},
-		{setting.SlotAutopilot, "Autopilot", "Default model for autopilot judge and steering"},
-		{setting.SlotAutopilotJudge, "Autopilot judge", "Permission/approval judge in Autopilot mode"},
-		{setting.SlotAutopilotSteer, "Autopilot steer", "Mission continuation and prompt refinement"},
-		{setting.SlotCompaction, "Compaction", "Context compaction summarizer"},
-		{setting.SlotReflect, "Reflect", "Default model for background reflection"},
-		{setting.SlotReflectRecall, "Memory recall", "Auto Memory recall lookup"},
-		{setting.SlotReflectMemory, "Memory update", "Auto Memory turn-end update"},
-		{setting.SlotReflectSkill, "Auto skill", "Auto Skill extraction and review"},
-		{setting.SlotReflectRecap, "Recap", "Away-time return recap summary"},
-		{setting.SlotBranchSummary, "Branch summary", "Branch switch summary"},
-		{setting.SlotBtw, "Side question (/btw)", "Quick side question outside main turn"},
-		{setting.SlotSuggest, "Prompt suggest", "Ghost-text next-prompt suggestion"},
-		{setting.SlotFlowDraft, "Flow draft", "Authoring draft flow blueprints"},
-		{setting.SlotHook, "Prompt hooks", "LLM-backed hook evaluations"},
-		{setting.SlotGroup, "Group control", "Natural-language /group command interpreter"},
-	}
-
-	var snap *setting.Data
-	if h.settings != nil {
-		snap = h.settings.Snapshot()
-	}
-	roles := make([]overlay.RoleAssignment, 0, len(specs))
-	for _, sp := range specs {
-		var direct, effectiveCfg setting.ModelConfig
-		if snap != nil {
-			direct = snap.Models[sp.slot]
-			effectiveCfg = snap.ResolveModelConfig(sp.slot)
-		}
-		parent := setting.ParentModelSlot(sp.slot)
-		parentConfigured := false
-		if snap != nil && parent != "" {
-			pc := snap.ResolveModelConfig(parent)
-			parentConfigured = !pc.IsZero() && !pc.IsInherit()
-		}
-		inherited := strings.TrimSpace(direct.Model) == ""
-		effective := ""
-		switch {
-		case strings.TrimSpace(effectiveCfg.Model) == "" || effectiveCfg.IsInherit():
-			if h.currentModel != nil && h.currentModel.ModelID != "" {
-				effective = "session (" + h.currentModel.ModelID + ")"
-			} else {
-				effective = "session model"
-			}
-		case inherited && parent != "":
-			effective = effectiveCfg.Model + " (via " + string(parent) + ")"
-		default:
-			effective = effectiveCfg.Model
-		}
-		var efforts []string
-		if resolved, err := h.routeSlot(sp.slot); err == nil && resolved.Provider != nil && resolved.ModelID != "" {
-			efforts = llm.ThinkingEffortsForModel(resolved.Provider, h.store, resolved.CurrentModelInfo())
-		}
-		roles = append(roles, overlay.RoleAssignment{
-			Slot:             sp.slot,
-			Label:            sp.label,
-			Description:      sp.desc,
-			Config:           direct,
-			Effective:        effective,
-			Inherited:        inherited,
-			HasParent:        parent != "",
-			ParentConfigured: parentConfigured,
-			Efforts:          efforts,
-		})
-	}
-	return roles
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {

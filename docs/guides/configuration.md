@@ -134,8 +134,8 @@ registration itself does not grant trust or restore historical authorizations.
 ### Per-feature `models` assignment
 
 Every AI call site can be assigned its own provider, auth method, model,
-thinking effort, and strict fallback policy under `"models"` in `settings.json`
-(or interactively on the **Roles** tab of `/models`).
+thinking effort, and strict fallback policy under `"models"` in `settings.json`.
+Use `/models` in the TUI to switch models or connect and manage providers.
 
 Model references accept:
 - `provider:auth/model` (canonical multi-auth form, e.g. `google:vertex/claude-sonnet-4-6`, `openai:subscription/gpt-5`)

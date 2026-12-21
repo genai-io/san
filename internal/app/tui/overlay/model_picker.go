@@ -7,15 +7,13 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/llm"
-	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
 )
 
-// ModelChoice describes one selectable provider/model row matching San's
-// columnar /model layout.
+// ModelChoice describes one selectable provider/model row in /models.
 type ModelChoice struct {
 	ProviderID    string
 	ProviderName  string
@@ -45,7 +43,7 @@ type AuthMethodEntry struct {
 	InteractiveLogin bool
 }
 
-// ProviderEntry describes one provider group in the Providers tab.
+// ProviderEntry describes one provider group and its auth methods.
 type ProviderEntry struct {
 	ID          string
 	Name        string
@@ -58,7 +56,6 @@ type ModelPickerCallbacks struct {
 	OnPickModel          func(ModelChoice)
 	OnChangeEffort       func(modelID, effort string)
 	OnChangeChoiceEffort func(choice ModelChoice, effort string)
-	OnSaveRole           func(slot setting.ModelSlot, cfg setting.ModelConfig)
 	OnConnect            func(providerID string, auth llm.AuthMethod, secrets map[string]string)
 	OnLogin              func(providerID string, auth llm.AuthMethod)
 	OnDisconnect         func(providerID string, auth llm.AuthMethod)
@@ -66,16 +63,25 @@ type ModelPickerCallbacks struct {
 	OnCancel             func()
 }
 
-type modelListRow struct {
-	isHeader bool
-	header   string
-	choice   ModelChoice
-}
+type modelRowKind int
 
-type providerListRow struct {
-	isAuth   bool
-	provider ProviderEntry
-	auth     AuthMethodEntry
+const (
+	rowKindProviderHeader modelRowKind = iota
+	rowKindModel
+	rowKindConnectToggle
+	rowKindConnectAuth
+)
+
+type modelListRow struct {
+	kind         modelRowKind
+	vendor       string
+	authDisplay  string
+	choice       ModelChoice
+	provider     ProviderEntry
+	auth         AuthMethodEntry
+	hasAuth      bool
+	connectCount int
+	expanded     bool
 }
 
 type credFormState struct {
@@ -91,68 +97,52 @@ type credFormState struct {
 	errMsg     string
 }
 
-// ModelPicker reproduces San's /model overlay inside a crisp rounded card
-// border (separating it cleanly from the live transcript behind it):
-//   - "Models" / "Providers" tabs + SurfaceBg search input with IME cursor
-//   - Provider-grouped columnar model grid with radio marks, aligned context
-//     window, ←/→ thinking effort stepper, labels, and 2-line description
-//   - Real Providers tab: status dots, expandable multi-method auth list,
-//     inline masked credential form with paste, OAuth login prompt, refresh,
-//     and disconnect.
+// ModelPicker renders San's unified /models overlay inside a rounded card:
+//   - Search input with live filtering across models and providers
+//   - Connected providers as clean group headers (focusable for r refresh,
+//     e edit credentials, d disconnect) with indented selectable model rows
+//     (single ● indicator on the active model, context window, ←/→ effort)
+//   - Collapsible "+ Connect provider" section at the bottom (auto-expanded
+//     when no providers are connected or when search matches an unconnected
+//     provider) with inline credential form and OAuth login support.
 type ModelPicker struct {
 	tui.Node
 	choices   []ModelChoice
 	providers []ProviderEntry
-	roles     []RoleAssignment
 	callbacks ModelPickerCallbacks
 
-	activeTab     int // 0 = Models, 1 = Providers, 2 = Roles
-	query         []rune
-	modelRows     []modelListRow
-	providerRows  []providerListRow
-	roleRows      []RoleAssignment
-	assigningRole *RoleAssignment
-	expandedProv  map[string]bool
-	selected      int
-	scrollTop     int
-	focused       bool
+	query           []rune
+	rows            []modelListRow
+	connectExpanded bool
+	selected        int
+	scrollTop       int
+	focused         bool
 
 	credForm   credFormState
 	statusText string
 	statusErr  bool
-
-	// Cached tab hit geometry from last render for mouse clicking.
-	tabSpans []tabSpan
-	tabRowY  int
 }
 
 func NewModelPicker(choices []ModelChoice, providers []ProviderEntry, cb ModelPickerCallbacks) *ModelPicker {
 	m := &ModelPicker{
-		choices:      choices,
-		providers:    providers,
-		callbacks:    cb,
-		expandedProv: make(map[string]bool),
+		choices:   choices,
+		providers: providers,
+		callbacks: cb,
 	}
-	if len(choices) == 0 && len(providers) > 0 {
-		m.activeTab = 1
-	}
-	m.rebuildModelRows()
-	m.rebuildProviderRows()
+	m.rebuildRows(true)
 	return m
 }
 
-// Reload updates models and provider statuses in place (e.g. after a connect,
-// OAuth login, refresh, or disconnect finishes asynchronously).
+// Reload updates models and provider statuses in place after async connect,
+// OAuth login, refresh, or disconnect completes.
 func (m *ModelPicker) Reload(choices []ModelChoice, providers []ProviderEntry) {
 	m.choices = choices
 	m.providers = providers
-	m.rebuildModelRows()
-	m.rebuildProviderRows()
+	m.rebuildRows(false)
 	m.Changed()
 }
 
-// SetStatus displays a live async status line inside the panel (e.g.,
-// "Connecting…", OAuth URL/code, or "✓ Connected (12 models)").
+// SetStatus displays a live async status line inside the panel.
 func (m *ModelPicker) SetStatus(text string, isErr bool) {
 	m.statusText = text
 	m.statusErr = isErr
@@ -162,135 +152,224 @@ func (m *ModelPicker) SetStatus(text string, isErr bool) {
 func (m *ModelPicker) Focused() bool     { return m.focused }
 func (m *ModelPicker) SetFocused(f bool) { m.focused = f; m.Changed() }
 
-func (m *ModelPicker) rebuildModelRows() {
-	q := strings.ToLower(strings.TrimSpace(string(m.query)))
-	var filtered []ModelChoice
-	for _, c := range m.choices {
-		if q == "" {
-			filtered = append(filtered, c)
+func (m *ModelPicker) findAuthMeta(pid string, auth llm.AuthMethod) (ProviderEntry, AuthMethodEntry, bool) {
+	for _, p := range m.providers {
+		if p.ID != pid {
 			continue
 		}
-		hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.AuthMethod + " " + c.ProviderID + ":" + c.AuthMethod + " " + c.Description)
-		if strings.Contains(hay, q) {
-			filtered = append(filtered, c)
-		}
-	}
-
-	groups := make(map[string][]ModelChoice)
-	var order []string
-	activeGroup := ""
-	for _, c := range filtered {
-		gk := c.ProviderID
-		if c.AuthMethod != "" {
-			gk += ":" + c.AuthMethod
-		}
-		if c.Current {
-			activeGroup = gk
-		}
-		if _, ok := groups[gk]; !ok {
-			order = append(order, gk)
-		}
-		groups[gk] = append(groups[gk], c)
-	}
-	sort.SliceStable(order, func(i, j int) bool {
-		if order[i] == activeGroup {
-			return true
-		}
-		if order[j] == activeGroup {
-			return false
-		}
-		return order[i] < order[j]
-	})
-
-	m.modelRows = m.modelRows[:0]
-	curIdx, firstSel := -1, -1
-	if m.assigningRole != nil && (q == "" || strings.Contains("inherit default session", q)) {
-		m.modelRows = append(m.modelRows, modelListRow{isHeader: true, header: "Inheritance"})
-		firstSel = len(m.modelRows)
-		label := "Inherit (default)"
-		desc := "Inherit the active session model."
-		if m.assigningRole.HasParent && m.assigningRole.ParentConfigured {
-			label = "Inherit session model"
-			desc = "Override parent category and inherit the active session model."
-		} else if m.assigningRole.HasParent {
-			desc = "Inherit from parent category or the active session model."
-		}
-		m.modelRows = append(m.modelRows, modelListRow{choice: ModelChoice{
-			ModelID:     "__inherit__",
-			Display:     label,
-			Description: desc,
-		}})
-	}
-	assignMatchIdx := -1
-	for _, gk := range order {
-		items := groups[gk]
-		hdr := items[0].ProviderName
-		if hdr == "" {
-			hdr = llm.ProviderDisplayName(llm.ProviderID(items[0].ProviderID))
-		}
-		m.modelRows = append(m.modelRows, modelListRow{isHeader: true, header: hdr})
-		for _, c := range items {
-			idx := len(m.modelRows)
-			if firstSel < 0 {
-				firstSel = idx
+		for _, am := range p.AuthMethods {
+			if am.AuthMethod == auth || (auth == "" && len(p.AuthMethods) == 1) {
+				return p, am, true
 			}
-			if c.Current && curIdx < 0 {
-				curIdx = idx
-			}
-			if m.assigningRole != nil && assignMatchIdx < 0 && m.assigningRole.Config.Model != "" {
-				ref := llm.FormatModelRef(llm.ProviderID(c.ProviderID), llm.AuthMethod(c.AuthMethod), c.ModelID)
-				if ref == m.assigningRole.Config.Model || c.ModelID == m.assigningRole.Config.Model {
-					assignMatchIdx = idx
-				}
-			}
-			m.modelRows = append(m.modelRows, modelListRow{choice: c})
 		}
 	}
-
-	if m.activeTab == 0 {
-		switch {
-		case m.assigningRole != nil && assignMatchIdx >= 0:
-			m.selected = assignMatchIdx
-		case m.assigningRole != nil && firstSel >= 0:
-			m.selected = firstSel
-		case curIdx >= 0:
-			m.selected = curIdx
-		case firstSel >= 0:
-			m.selected = firstSel
-		default:
-			m.selected = 0
-		}
-		m.scrollTop = 0
-	}
-	m.Changed()
+	return ProviderEntry{}, AuthMethodEntry{}, false
 }
 
-func (m *ModelPicker) rebuildProviderRows() {
+func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	q := strings.ToLower(strings.TrimSpace(string(m.query)))
-	m.providerRows = m.providerRows[:0]
-	for _, p := range m.providers {
-		if q != "" {
-			hay := strings.ToLower(p.Name + " " + p.ID)
-			for _, am := range p.AuthMethods {
-				hay += " " + strings.ToLower(am.DisplayName+" "+strings.Join(am.EnvVars, " "))
+
+	type connGroup struct {
+		key      string
+		pid      string
+		auth     llm.AuthMethod
+		vendor   string
+		authDisp string
+		provider ProviderEntry
+		authMeta AuthMethodEntry
+		hasAuth  bool
+		models   []ModelChoice
+		hasCur   bool
+	}
+
+	groupMap := make(map[string]*connGroup)
+	var groupOrder []string
+	ensureGroup := func(pid string, auth llm.AuthMethod, fallbackHeader string) *connGroup {
+		key := pid
+		if auth != "" {
+			key += ":" + string(auth)
+		}
+		if g, ok := groupMap[key]; ok {
+			return g
+		}
+		prov, am, ok := m.findAuthMeta(pid, auth)
+		vendor := prov.Name
+		if vendor == "" {
+			vendor = fallbackHeader
+		}
+		if vendor == "" {
+			vendor = llm.ProviderDisplayName(llm.ProviderID(pid))
+		}
+		authDisp := ""
+		if ok {
+			if len(prov.AuthMethods) > 1 || am.AuthMethod != llm.AuthAPIKey {
+				authDisp = am.DisplayName
 			}
+		} else if idx := strings.Index(fallbackHeader, " · "); idx >= 0 {
+			vendor = fallbackHeader[:idx]
+			authDisp = fallbackHeader[idx+3:]
+		}
+		g := &connGroup{
+			key:      key,
+			pid:      pid,
+			auth:     auth,
+			vendor:   vendor,
+			authDisp: authDisp,
+			provider: prov,
+			authMeta: am,
+			hasAuth:  ok,
+		}
+		groupMap[key] = g
+		groupOrder = append(groupOrder, key)
+		return g
+	}
+
+	// Register all connected provider auth methods first so connected providers
+	// with 0 cached models still expose refresh/disconnect controls.
+	for _, p := range m.providers {
+		for _, am := range p.AuthMethods {
+			if am.Status == llm.StatusConnected {
+				ensureGroup(p.ID, am.AuthMethod, p.Name)
+			}
+		}
+	}
+
+	for _, c := range m.choices {
+		if q != "" {
+			hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.AuthMethod + " " + c.ProviderID + ":" + c.AuthMethod + " " + c.Description)
 			if !strings.Contains(hay, q) {
 				continue
 			}
 		}
-		m.providerRows = append(m.providerRows, providerListRow{provider: p})
-		if m.expandedProv[p.ID] && len(p.AuthMethods) > 1 {
-			for _, am := range p.AuthMethods {
-				m.providerRows = append(m.providerRows, providerListRow{
-					isAuth:   true,
-					provider: p,
-					auth:     am,
+		g := ensureGroup(c.ProviderID, llm.AuthMethod(c.AuthMethod), c.ProviderName)
+		g.models = append(g.models, c)
+		if c.Current {
+			g.hasCur = true
+		}
+	}
+
+	sort.SliceStable(groupOrder, func(i, j int) bool {
+		gi, gj := groupMap[groupOrder[i]], groupMap[groupOrder[j]]
+		if gi.hasCur != gj.hasCur {
+			return gi.hasCur
+		}
+		return groupOrder[i] < groupOrder[j]
+	})
+
+	m.rows = m.rows[:0]
+	curIdx, firstModelIdx, firstAnyIdx := -1, -1, -1
+
+	connectedCount := 0
+	for _, key := range groupOrder {
+		g := groupMap[key]
+		if q != "" && len(g.models) == 0 {
+			hay := strings.ToLower(g.vendor + " " + g.authDisp + " " + g.pid + " " + string(g.auth))
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		connectedCount++
+		if firstAnyIdx < 0 {
+			firstAnyIdx = len(m.rows)
+		}
+		m.rows = append(m.rows, modelListRow{
+			kind:        rowKindProviderHeader,
+			vendor:      g.vendor,
+			authDisplay: g.authDisp,
+			provider:    g.provider,
+			auth:        g.authMeta,
+			hasAuth:     g.hasAuth,
+		})
+		for _, c := range g.models {
+			idx := len(m.rows)
+			if firstModelIdx < 0 {
+				firstModelIdx = idx
+			}
+			if c.Current && curIdx < 0 {
+				curIdx = idx
+			}
+			m.rows = append(m.rows, modelListRow{
+				kind:   rowKindModel,
+				choice: c,
+			})
+		}
+	}
+
+	// Collect unconnected (available / not configured) provider auth methods.
+	type unconnItem struct {
+		provider ProviderEntry
+		auth     AuthMethodEntry
+	}
+	var unconnected []unconnItem
+	for _, p := range m.providers {
+		for _, am := range p.AuthMethods {
+			if am.Status == llm.StatusConnected {
+				continue
+			}
+			if q != "" {
+				hay := strings.ToLower(p.Name + " " + p.ID + " " + am.DisplayName + " " + string(am.AuthMethod) + " " + strings.Join(am.EnvVars, " "))
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			unconnected = append(unconnected, unconnItem{provider: p, auth: am})
+		}
+	}
+	sort.SliceStable(unconnected, func(i, j int) bool {
+		ai, aj := unconnected[i].auth.Status == llm.StatusAvailable, unconnected[j].auth.Status == llm.StatusAvailable
+		if ai != aj {
+			return ai
+		}
+		return false
+	})
+
+	if len(unconnected) > 0 {
+		expanded := connectedCount == 0 || m.connectExpanded || q != ""
+		if connectedCount > 0 {
+			m.rows = append(m.rows, modelListRow{
+				kind:         rowKindConnectToggle,
+				connectCount: len(unconnected),
+				expanded:     expanded,
+			})
+		}
+		if expanded {
+			for _, u := range unconnected {
+				if firstAnyIdx < 0 {
+					firstAnyIdx = len(m.rows)
+				}
+				authDisp := ""
+				if len(u.provider.AuthMethods) > 1 || u.auth.AuthMethod != llm.AuthAPIKey {
+					authDisp = u.auth.DisplayName
+				}
+				m.rows = append(m.rows, modelListRow{
+					kind:        rowKindConnectAuth,
+					vendor:      u.provider.Name,
+					authDisplay: authDisp,
+					provider:    u.provider,
+					auth:        u.auth,
+					hasAuth:     true,
 				})
 			}
 		}
 	}
-	if m.activeTab == 1 && m.selected >= len(m.providerRows) {
-		m.selected = max(0, len(m.providerRows)-1)
+
+	if selectCurrent {
+		switch {
+		case curIdx >= 0:
+			m.selected = curIdx
+		case firstModelIdx >= 0:
+			m.selected = firstModelIdx
+		case firstAnyIdx >= 0:
+			m.selected = firstAnyIdx
+		default:
+			m.selected = 0
+		}
+		m.scrollTop = 0
+	} else if len(m.rows) == 0 {
+		m.selected = 0
+		m.scrollTop = 0
+	} else if m.selected >= len(m.rows) {
+		m.selected = len(m.rows) - 1
 	}
 	m.Changed()
 }
@@ -307,20 +386,9 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		return true
 	}
 	m.query = append(m.query, []rune(clean)...)
-	m.onQueryChanged()
-	return true
-}
-
-func (m *ModelPicker) onQueryChanged() {
 	m.scrollTop = 0
-	switch m.activeTab {
-	case 0:
-		m.rebuildModelRows()
-	case 1:
-		m.rebuildProviderRows()
-	case 2:
-		m.rebuildRoleRows()
-	}
+	m.rebuildRows(true)
+	return true
 }
 
 func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
@@ -330,23 +398,9 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	switch k.Code {
 	case term.KeyEscape:
-		if m.assigningRole != nil {
-			slot := m.assigningRole.Slot
-			m.assigningRole = nil
-			m.setActiveTab(2)
-			m.selectRoleSlot(slot)
-			return true
-		}
 		if m.callbacks.OnCancel != nil {
 			m.callbacks.OnCancel()
 		}
-		return true
-
-	case term.KeyTab:
-		if m.assigningRole != nil {
-			return true
-		}
-		m.setActiveTab((m.activeTab + 1) % len(m.tabs()))
 		return true
 
 	case term.KeyUp:
@@ -360,69 +414,117 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	case term.KeyBackspace:
 		if len(m.query) > 0 {
 			m.query = m.query[:len(m.query)-1]
-			m.onQueryChanged()
+			m.scrollTop = 0
+			m.rebuildRows(true)
 		}
 		return true
-	}
 
-	if m.activeTab == 2 {
-		if m.handleRoleKey(k) {
-			return true
-		}
-	}
-
-	switch k.Code {
 	case term.KeyLeft:
-		if m.activeTab == 0 && m.assigningRole == nil {
-			m.stepEffort(-1)
-		}
+		m.stepEffort(-1)
 		return true
 
 	case term.KeyRight:
-		if m.activeTab == 0 && m.assigningRole == nil {
-			m.stepEffort(1)
-		}
+		m.stepEffort(1)
 		return true
 
 	case term.KeyEnter:
-		if m.activeTab == 0 {
-			if m.selected >= 0 && m.selected < len(m.modelRows) && !m.modelRows[m.selected].isHeader {
-				if m.assigningRole != nil {
-					m.finishAssignRole(m.modelRows[m.selected].choice)
-					return true
-				}
-				if m.callbacks.OnPickModel != nil {
-					m.callbacks.OnPickModel(m.modelRows[m.selected].choice)
-				}
-			}
-			return true
-		}
-		m.activateProviderRow()
+		m.activateFocusedRow()
 		return true
 
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
 			return true
 		}
-		if m.activeTab == 1 && len(m.query) == 0 {
-			switch k.Rune {
-			case 'd':
-				m.disconnectFocusedProvider()
-				return true
-			case 'e':
-				if m.editFocusedProvider() {
-					return true
-				}
-			case 'r':
-				m.refreshFocusedProvider()
-				return true
-			}
+		if len(m.query) == 0 && m.handleProviderActionKey(k.Rune) {
+			return true
 		}
 		m.query = append(m.query, k.Rune)
-		m.onQueryChanged()
+		m.scrollTop = 0
+		m.rebuildRows(true)
 		return true
 	}
 	return true
+}
+
+func (m *ModelPicker) handleProviderActionKey(r rune) bool {
+	if m.selected < 0 || m.selected >= len(m.rows) {
+		return false
+	}
+	row := m.rows[m.selected]
+	if row.kind != rowKindProviderHeader && row.kind != rowKindConnectAuth {
+		return false
+	}
+	if !row.hasAuth {
+		return false
+	}
+	switch r {
+	case 'd':
+		if row.auth.Status == llm.StatusConnected {
+			m.SetStatus("Disconnecting…", false)
+			if m.callbacks.OnDisconnect != nil {
+				m.callbacks.OnDisconnect(row.auth.ProviderID, row.auth.AuthMethod)
+			}
+			return true
+		}
+	case 'r':
+		if row.auth.Status == llm.StatusConnected {
+			m.SetStatus("Refreshing models…", false)
+			if m.callbacks.OnRefresh != nil {
+				m.callbacks.OnRefresh(row.auth.ProviderID, row.auth.AuthMethod)
+			}
+			return true
+		}
+	case 'e':
+		if len(row.auth.EnvVars) > 0 || len(row.auth.OptionalEnvVars) > 0 {
+			m.openCredentialForm(row.auth)
+			return true
+		}
+	}
+	return false
+}
+
+func (m *ModelPicker) activateFocusedRow() {
+	if m.selected < 0 || m.selected >= len(m.rows) {
+		return
+	}
+	row := m.rows[m.selected]
+	switch row.kind {
+	case rowKindModel:
+		if m.callbacks.OnPickModel != nil {
+			m.callbacks.OnPickModel(row.choice)
+		}
+	case rowKindProviderHeader:
+		if row.hasAuth && row.auth.Status == llm.StatusConnected {
+			m.SetStatus("Refreshing models…", false)
+			if m.callbacks.OnRefresh != nil {
+				m.callbacks.OnRefresh(row.auth.ProviderID, row.auth.AuthMethod)
+			}
+		}
+	case rowKindConnectToggle:
+		m.connectExpanded = !m.connectExpanded
+		m.rebuildRows(false)
+	case rowKindConnectAuth:
+		if !row.hasAuth {
+			return
+		}
+		am := row.auth
+		switch am.Status {
+		case llm.StatusAvailable:
+			m.SetStatus("Connecting…", false)
+			if m.callbacks.OnConnect != nil {
+				m.callbacks.OnConnect(am.ProviderID, am.AuthMethod, nil)
+			}
+		default:
+			if am.InteractiveLogin {
+				m.SetStatus("Starting sign-in…", false)
+				if m.callbacks.OnLogin != nil {
+					m.callbacks.OnLogin(am.ProviderID, am.AuthMethod)
+				}
+				return
+			}
+			m.openCredentialForm(am)
+		}
+	}
 }
 
 func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) bool {
@@ -484,40 +586,18 @@ func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) bool {
 }
 
 func (m *ModelPicker) moveSelection(step int) {
-	if m.activeTab == 1 {
-		if len(m.providerRows) == 0 {
-			return
-		}
-		m.selected = (m.selected + step + len(m.providerRows)) % len(m.providerRows)
-		m.Changed()
+	if len(m.rows) == 0 {
 		return
 	}
-	if m.activeTab == 2 {
-		if len(m.roleRows) == 0 {
-			return
-		}
-		m.selected = (m.selected + step + len(m.roleRows)) % len(m.roleRows)
-		m.Changed()
-		return
-	}
-	if len(m.modelRows) == 0 {
-		return
-	}
-	n := len(m.modelRows)
-	for tries := 0; tries < n; tries++ {
-		m.selected = (m.selected + step + n) % n
-		if !m.modelRows[m.selected].isHeader {
-			m.Changed()
-			return
-		}
-	}
+	m.selected = (m.selected + step + len(m.rows)) % len(m.rows)
+	m.Changed()
 }
 
 func (m *ModelPicker) stepEffort(dir int) {
-	if m.selected < 0 || m.selected >= len(m.modelRows) || m.modelRows[m.selected].isHeader {
+	if m.selected < 0 || m.selected >= len(m.rows) || m.rows[m.selected].kind != rowKindModel {
 		return
 	}
-	c := &m.modelRows[m.selected].choice
+	c := &m.rows[m.selected].choice
 	if len(c.Efforts) == 0 {
 		return
 	}
@@ -541,77 +621,6 @@ func (m *ModelPicker) stepEffort(dir int) {
 		m.callbacks.OnChangeEffort(c.ModelID, c.Effort)
 	}
 	m.Changed()
-}
-
-func (m *ModelPicker) focusedAuthMethod() (AuthMethodEntry, bool) {
-	if m.selected < 0 || m.selected >= len(m.providerRows) {
-		return AuthMethodEntry{}, false
-	}
-	row := m.providerRows[m.selected]
-	if row.isAuth {
-		return row.auth, true
-	}
-	if len(row.provider.AuthMethods) == 1 {
-		return row.provider.AuthMethods[0], true
-	}
-	// If multi-method provider has a connected method, return it for disconnect/refresh.
-	for _, am := range row.provider.AuthMethods {
-		if am.Status == llm.StatusConnected {
-			return am, true
-		}
-	}
-	return AuthMethodEntry{}, false
-}
-
-func (m *ModelPicker) activateProviderRow() {
-	if m.selected < 0 || m.selected >= len(m.providerRows) {
-		return
-	}
-	row := m.providerRows[m.selected]
-	if !row.isAuth && len(row.provider.AuthMethods) > 1 {
-		m.expandedProv[row.provider.ID] = !m.expandedProv[row.provider.ID]
-		m.rebuildProviderRows()
-		return
-	}
-	var am AuthMethodEntry
-	if row.isAuth {
-		am = row.auth
-	} else if len(row.provider.AuthMethods) == 1 {
-		am = row.provider.AuthMethods[0]
-	} else {
-		return
-	}
-
-	switch am.Status {
-	case llm.StatusConnected:
-		m.SetStatus("Refreshing models…", false)
-		if m.callbacks.OnRefresh != nil {
-			m.callbacks.OnRefresh(am.ProviderID, am.AuthMethod)
-		}
-	case llm.StatusAvailable:
-		m.SetStatus("Connecting…", false)
-		if m.callbacks.OnConnect != nil {
-			m.callbacks.OnConnect(am.ProviderID, am.AuthMethod, nil)
-		}
-	default:
-		if am.InteractiveLogin {
-			m.SetStatus("Starting sign-in…", false)
-			if m.callbacks.OnLogin != nil {
-				m.callbacks.OnLogin(am.ProviderID, am.AuthMethod)
-			}
-			return
-		}
-		m.openCredentialForm(am)
-	}
-}
-
-func (m *ModelPicker) editFocusedProvider() bool {
-	am, ok := m.focusedAuthMethod()
-	if !ok || (len(am.EnvVars) == 0 && len(am.OptionalEnvVars) == 0) {
-		return false
-	}
-	m.openCredentialForm(am)
-	return true
 }
 
 func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
@@ -651,50 +660,6 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 	m.Changed()
 }
 
-func (m *ModelPicker) disconnectFocusedProvider() {
-	am, ok := m.focusedAuthMethod()
-	if !ok || am.Status != llm.StatusConnected {
-		return
-	}
-	m.SetStatus("Disconnecting…", false)
-	if m.callbacks.OnDisconnect != nil {
-		m.callbacks.OnDisconnect(am.ProviderID, am.AuthMethod)
-	}
-}
-
-func (m *ModelPicker) refreshFocusedProvider() {
-	am, ok := m.focusedAuthMethod()
-	if !ok || am.Status != llm.StatusConnected {
-		return
-	}
-	m.SetStatus("Refreshing models…", false)
-	if m.callbacks.OnRefresh != nil {
-		m.callbacks.OnRefresh(am.ProviderID, am.AuthMethod)
-	}
-}
-
-func (m *ModelPicker) setActiveTab(tab int) {
-	tabs := m.tabs()
-	if tab < 0 || tab >= len(tabs) {
-		return
-	}
-	m.activeTab = tab
-	m.assigningRole = nil
-	m.query = m.query[:0]
-	m.scrollTop = 0
-	m.statusText = ""
-	switch m.activeTab {
-	case 0:
-		m.rebuildModelRows()
-	case 1:
-		m.selected = 0
-		m.rebuildProviderRows()
-	case 2:
-		m.selected = 0
-		m.rebuildRoleRows()
-	}
-}
-
 func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel && !m.credForm.active {
 		if e.WheelDelta < 0 {
@@ -704,99 +669,39 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true}
 	}
-	if e.Type == term.MousePress && e.Button == term.MouseLeft && !m.credForm.active && m.assigningRole == nil {
-		if e.Y == m.tabRowY {
-			for i, sp := range m.tabSpans {
-				if e.X >= sp.StartX && e.X < sp.EndX {
-					if m.activeTab != i {
-						m.setActiveTab(i)
-					}
-					return tui.MouseResult{Handled: true}
-				}
-			}
-		}
-	}
 	return tui.MouseResult{Handled: true}
 }
-
-var modelPickerTabs = []string{"Models", "Providers"}
 
 func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 	return m.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
 
-		tabs := m.tabs()
-		_, m.tabSpans = layoutTabStrip(th, tabs, m.activeTab, innerW)
-		m.tabRowY = cardTabRowY
-
-		budget := CardBodyHeight(ctx.Viewport.Height, true, true)
+		budget := CardBodyHeight(ctx.Viewport.Height, false, true)
 		listLimit := max(2, budget-3)
 
-		var body []string
-		var footer []string
-		switch m.activeTab {
-		case 0:
-			body, footer = m.renderModelsBody(th, innerW, listLimit)
-		case 1:
-			body = m.renderProvidersBody(th, innerW, listLimit)
-		case 2:
-			body, footer = m.renderRolesBody(th, innerW, listLimit)
-		}
+		body, footer := m.renderModelsBody(th, innerW, listLimit)
 
-		searchHint := "Type to filter models..."
 		searchCount := ""
-		switch m.activeTab {
-		case 1:
-			searchHint = "Type to filter providers..."
-		case 2:
-			searchHint = "Type to filter roles..."
-			if len(m.query) > 0 {
-				searchCount = formatFilterCount(len(m.roleRows), len(m.roles))
-			}
-		default:
-			if len(m.query) > 0 {
-				cnt := 0
-				for _, r := range m.modelRows {
-					if !r.isHeader && r.choice.ModelID != "__inherit__" {
-						cnt++
-					}
+		if len(m.query) > 0 {
+			cnt := 0
+			for _, r := range m.rows {
+				if r.kind == rowKindModel {
+					cnt++
 				}
-				searchCount = formatFilterCount(cnt, len(m.choices))
 			}
+			searchCount = formatFilterCount(cnt, len(m.choices))
 		}
 
-		var hints string
-		switch {
-		case m.credForm.active:
-			noun := "key"
-			if !m.credForm.masked {
-				noun = "value"
-			}
-			if len(m.credForm.vars) > 1 {
-				hints = "Type or paste " + noun + " · Tab next field · Enter save & connect · Esc cancel"
-			} else {
-				hints = "Type or paste " + noun + " · Enter save & connect · Esc cancel"
-			}
-		case m.assigningRole != nil:
-			hints = "↑/↓ navigate · Enter assign to " + string(m.assigningRole.Slot) + " · Esc cancel"
-		case m.activeTab == 0:
-			hints = "↑/↓ navigate · ←/→ effort · Tab switch tab · Enter select · Esc close"
-		case m.activeTab == 2:
-			hints = "↑/↓ navigate · Enter pick model · ←/→ effort · Ctrl+S strict · Ctrl+X/Del reset · Tab switch · Esc close"
-		default:
-			hints = "↑/↓ navigate · Enter connect/expand · e edit · d disconnect · r refresh · Tab switch tab · Esc close"
-		}
+		hints := m.footerHints()
 
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "switch model, roles, or configure providers",
-			Tabs:          tabs,
-			ActiveTab:     m.activeTab,
+			Tagline:       "switch model or manage provider connections",
 			Searchable:    true,
 			SearchQuery:   string(m.query),
-			SearchHint:    searchHint,
+			SearchHint:    "Type to filter models or providers...",
 			SearchCount:   searchCount,
 			Focused:       m.focused,
 			ShowCursor:    !m.credForm.active,
@@ -810,23 +715,44 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
-	if len(m.choices) == 0 && m.assigningRole == nil {
-		return []string{
-			"  " + th.Style().Fg(th.Warning).Bold().Render("⚠  No Models Available"),
-			"",
-			"  " + th.Fg(th.Text, "No LLM provider is connected yet."),
-			"  " + th.Fg(th.Text, "Press ") + th.Style().Fg(th.Focus).Bold().Render("Tab") + th.Fg(th.Text, " to switch to Providers and connect one."),
-		}, nil
+func (m *ModelPicker) footerHints() string {
+	if m.credForm.active {
+		noun := "key"
+		if !m.credForm.masked {
+			noun = "value"
+		}
+		if len(m.credForm.vars) > 1 {
+			return "Type or paste " + noun + " · Tab next field · Enter save & connect · Esc cancel"
+		}
+		return "Type or paste " + noun + " · Enter save & connect · Esc cancel"
 	}
-	if len(m.modelRows) == 0 {
-		return []string{"  " + th.Fg(th.Muted, "No models match the filter")}, nil
+	if m.selected >= 0 && m.selected < len(m.rows) {
+		switch m.rows[m.selected].kind {
+		case rowKindProviderHeader:
+			return "↑/↓ navigate · r refresh · e edit · d disconnect · Esc close"
+		case rowKindConnectToggle:
+			return "↑/↓ navigate · Enter expand/collapse · Esc close"
+		case rowKindConnectAuth:
+			return "↑/↓ navigate · Enter connect · e edit · Esc close"
+		}
+	}
+	return "↑/↓ navigate · ←/→ effort · Enter select · Esc close"
+}
+
+func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
+	if len(m.rows) == 0 {
+		if len(m.query) > 0 {
+			return []string{"  " + th.Fg(th.Muted, "No models or providers match the filter")}, nil
+		}
+		return []string{
+			"  " + th.Style().Fg(th.Warning).Bold().Render("⚠  No Providers Available"),
+		}, nil
 	}
 
 	nameColW := 18
 	effortColW := 0
-	for _, r := range m.modelRows {
-		if r.isHeader {
+	for _, r := range m.rows {
+		if r.kind != rowKindModel {
 			continue
 		}
 		name := r.choice.Display
@@ -842,7 +768,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 			}
 		}
 	}
-	nameColW = min(nameColW, max(16, w-26))
+	nameColW = min(nameColW, max(16, w-28))
 
 	if m.selected < m.scrollTop {
 		m.scrollTop = m.selected
@@ -850,68 +776,141 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 	if m.selected >= m.scrollTop+listLimit {
 		m.scrollTop = m.selected - listLimit + 1
 	}
-	if m.scrollTop > 0 && !m.modelRows[m.scrollTop].isHeader && m.modelRows[m.scrollTop-1].isHeader && m.selected == m.scrollTop {
-		m.scrollTop--
-	}
 
 	var body []string
-	end := min(len(m.modelRows), m.scrollTop+listLimit)
+	end := min(len(m.rows), m.scrollTop+listLimit)
 	if m.scrollTop > 0 {
 		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
 	}
 	for i := m.scrollTop; i < end; i++ {
-		row := m.modelRows[i]
-		if row.isHeader {
-			body = append(body, th.Style().Fg(th.Muted).Bold().Render(row.header))
-			continue
-		}
-		c := row.choice
+		row := m.rows[i]
 		isSel := i == m.selected
-		name := c.Display
-		if name == "" {
-			name = c.ModelID
-		}
-		paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
 
-		radio := th.Fg(th.Dim, "○")
-		if c.Current {
-			radio = th.Fg(th.Focus, "●")
-		}
-		winStr := formatWindowColumn(c.ContextWindow)
-		winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
-		if c.ModelID == "__inherit__" {
-			winCell = th.Fg(th.Dim, "     ")
-		} else if c.ContextWindow == 0 {
-			winCell = th.Fg(th.Warning, "    ⚠")
-		}
+		switch row.kind {
+		case rowKindProviderHeader:
+			hdr := row.vendor
+			if row.authDisplay != "" {
+				hdr += " · " + row.authDisplay
+			}
+			right := th.Fg(th.Dim, "connected")
+			if isSel && row.hasAuth {
+				var acts []string
+				acts = append(acts, "r refresh")
+				if len(row.auth.EnvVars) > 0 || len(row.auth.OptionalEnvVars) > 0 {
+					acts = append(acts, "e edit")
+				}
+				acts = append(acts, "d disconnect")
+				right = th.Fg(th.Muted, strings.Join(acts, " · "))
+			}
+			var line string
+			if isSel {
+				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + right
+			} else {
+				line = "  " + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + right
+			}
+			body = append(body, ansi.Truncate(line, w, "…"))
+			if m.credForm.active && isSel {
+				body = append(body, m.renderCredForm(th, w)...)
+			}
 
-		effortCell := ""
-		if effortColW > 0 {
-			effortCell = "  " + renderEffortCell(c, isSel, effortColW, th)
-		}
+		case rowKindModel:
+			c := row.choice
+			name := c.Display
+			if name == "" {
+				name = c.ModelID
+			}
+			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
 
-		labels := modelLabels(c)
-		labelCell := ""
-		if labels != "" {
-			labelCell = "  " + th.Fg(th.Dim, labels)
-		}
+			radio := th.Fg(th.Dim, "○")
+			if c.Current {
+				radio = th.Fg(th.Focus, "●")
+			}
+			winStr := formatWindowColumn(c.ContextWindow)
+			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
+			if c.ContextWindow == 0 {
+				winCell = th.Fg(th.Warning, "    ⚠")
+			}
 
-		var line string
-		if isSel {
-			line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + radio + "  " +
-				th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + effortCell + labelCell
-		} else {
-			line = "  " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winCell + effortCell + labelCell
+			effortCell := ""
+			if effortColW > 0 {
+				effortCell = "  " + renderEffortCell(c, isSel, effortColW, th)
+			}
+
+			labels := modelLabels(c)
+			labelCell := ""
+			if labels != "" {
+				labelCell = "  " + th.Fg(th.Dim, labels)
+			}
+
+			var line string
+			if isSel {
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + radio + "  " +
+					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + effortCell + labelCell
+			} else {
+				line = "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winCell + effortCell + labelCell
+			}
+			body = append(body, ansi.Truncate(line, w, "…"))
+
+		case rowKindConnectToggle:
+			arrow := "▸"
+			if row.expanded {
+				arrow = "▾"
+			}
+			label := fmt.Sprintf("%s + Connect provider (%d available)", arrow, row.connectCount)
+			var line string
+			if isSel {
+				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.Focus).Bold().Render(label)
+			} else {
+				line = "  " + th.Fg(th.Focus, label)
+			}
+			body = append(body, ansi.Truncate(line, w, "…"))
+
+		case rowKindConnectAuth:
+			label := row.vendor
+			if row.authDisplay != "" {
+				label += " · " + row.authDisplay
+			}
+			const provColW = 28
+			padded := ansi.PadRight(ansi.Truncate(label, provColW, "…"), provColW)
+			info := providerStatusLabel(row.auth, th)
+			var line string
+			if isSel {
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, "+") + "  " +
+					th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + info
+			} else {
+				line = "    " + th.Fg(th.Dim, "+") + "  " + th.Fg(th.Text, padded) + "  " + info
+			}
+			body = append(body, ansi.Truncate(line, w, "…"))
+			if m.credForm.active && isSel {
+				body = append(body, m.renderCredForm(th, w)...)
+			}
 		}
-		body = append(body, ansi.Truncate(line, w, "…"))
 	}
-	if end < len(m.modelRows) {
+	if end < len(m.rows) {
 		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
 	}
 
 	var desc []string
-	if m.selected >= 0 && m.selected < len(m.modelRows) && !m.modelRows[m.selected].isHeader {
-		if text := strings.TrimSpace(m.modelRows[m.selected].choice.Description); text != "" {
+	if m.selected >= 0 && m.selected < len(m.rows) {
+		row := m.rows[m.selected]
+		var text string
+		switch row.kind {
+		case rowKindModel:
+			text = strings.TrimSpace(row.choice.Description)
+		case rowKindProviderHeader:
+			if row.hasAuth && row.auth.StatusDetail != "" {
+				text = fmt.Sprintf("Connected (%s) — press r to refresh models or d to disconnect.", row.auth.StatusDetail)
+			} else {
+				text = "Connected provider — press r to refresh models or d to disconnect."
+			}
+		case rowKindConnectToggle:
+			text = "Expand to connect another provider or add another auth method."
+		case rowKindConnectAuth:
+			if row.hasAuth && row.auth.Hint != "" {
+				text = row.auth.Hint
+			}
+		}
+		if text != "" {
 			wrapped := ansi.Wrap(th.Fg(th.Muted, text), max(1, w-2))
 			if len(wrapped) > 2 {
 				wrapped = wrapped[:2]
@@ -923,70 +922,6 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 		}
 	}
 	return body, desc
-}
-
-func (m *ModelPicker) renderProvidersBody(th *theme.Theme, w, listLimit int) []string {
-	if len(m.providerRows) == 0 {
-		return []string{"  " + th.Fg(th.Muted, "No providers match the filter")}
-	}
-	if m.selected < m.scrollTop {
-		m.scrollTop = m.selected
-	}
-	if m.selected >= m.scrollTop+listLimit {
-		m.scrollTop = m.selected - listLimit + 1
-	}
-
-	var body []string
-	end := min(len(m.providerRows), m.scrollTop+listLimit)
-	if m.scrollTop > 0 {
-		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
-	}
-	const nameColW = 26
-	for i := m.scrollTop; i < end; i++ {
-		row := m.providerRows[i]
-		isSel := i == m.selected
-		if !row.isAuth {
-			best := bestProviderStatus(row.provider.AuthMethods)
-			dot := providerStatusDot(best, th)
-			info := ""
-			if len(row.provider.AuthMethods) == 1 {
-				if len(row.provider.AuthMethods[0].EnvVars) > 0 {
-					info = th.Fg(th.Dim, row.provider.AuthMethods[0].EnvVars[0])
-				}
-			} else {
-				arrow := "▸"
-				if m.expandedProv[row.provider.ID] {
-					arrow = "▾"
-				}
-				info = th.Fg(th.Dim, fmt.Sprintf("%s %d auth methods", arrow, len(row.provider.AuthMethods)))
-			}
-			padded := ansi.PadRight(ansi.Truncate(row.provider.Name, nameColW, "…"), nameColW)
-			if isSel {
-				body = append(body, ansi.Truncate(th.Style().Fg(th.Focus).Bold().Render("▸ ")+dot+" "+th.Style().Fg(th.TextBright).Bold().Render(padded)+"  "+info, w, "…"))
-			} else {
-				body = append(body, ansi.Truncate("  "+dot+" "+th.Fg(th.Text, padded)+"  "+info, w, "…"))
-			}
-		} else {
-			am := row.auth
-			dot := providerStatusDot(am.Status, th)
-			info := providerStatusLabel(am, th)
-			padded := ansi.PadRight(ansi.Truncate(am.DisplayName, nameColW-2, "…"), nameColW-2)
-			if isSel {
-				body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Focus).Bold().Render("▸ ")+dot+" "+th.Style().Fg(th.TextBright).Bold().Render(padded)+"  "+info, w, "…"))
-			} else {
-				body = append(body, ansi.Truncate("    "+dot+" "+th.Fg(th.Text, padded)+"  "+info, w, "…"))
-			}
-		}
-
-		// Render inline credential form right under the active row.
-		if m.credForm.active && isSel {
-			body = append(body, m.renderCredForm(th, w)...)
-		}
-	}
-	if end < len(m.providerRows) {
-		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
-	}
-	return body
 }
 
 func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
@@ -1057,23 +992,6 @@ func modelLabels(c ModelChoice) string {
 		labels = append(labels, "thinking")
 	}
 	return strings.Join(labels, " · ")
-}
-
-func bestProviderStatus(methods []AuthMethodEntry) llm.Status {
-	best := llm.StatusNotConfigured
-	for _, am := range methods {
-		if am.Status == llm.StatusConnected {
-			return llm.StatusConnected
-		}
-		if am.Status == llm.StatusAvailable {
-			best = llm.StatusAvailable
-		}
-	}
-	return best
-}
-
-func providerStatusDot(st llm.Status, th *theme.Theme) string {
-	return dotForState(st == llm.StatusConnected, st == llm.StatusAvailable, false, th)
 }
 
 func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {

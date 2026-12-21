@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/llm"
-	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -45,14 +44,12 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 	})
 	p.SetFocused(true)
 
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	// With 0 connected providers, the connect list auto-expands with Ready methods first.
 	plain := ansi.Strip(strings.Join(p.Render(ctx, 84), "\n"))
-	if !strings.Contains(plain, "ready (my-gcp-project) · Enter to connect") {
+	if !strings.Contains(plain, "Google · Vertex AI") || !strings.Contains(plain, "ready (my-gcp-project) · Enter to connect") {
 		t.Fatalf("expected ready project detail:\n%s", plain)
 	}
 
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if connectedProvider != "google" || connectedAuth != llm.AuthVertex || connectedSecrets != nil {
 		t.Fatalf("OnConnect = (%q, %q, %v), want (google, vertex, nil)", connectedProvider, connectedAuth, connectedSecrets)
@@ -77,84 +74,64 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 	}
 }
 
-func TestModelPickerMultiAuthGroupsAndRolesTab(t *testing.T) {
+func TestModelPickerUnifiedMultiAuthAndCollapsibleConnect(t *testing.T) {
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
 
-	roles := []RoleAssignment{
-		{Slot: setting.SlotMain, Label: "Main", Description: "Primary model", Effective: "session (gpt-5)", Inherited: true, Efforts: []string{"low", "high"}},
-		{Slot: setting.SlotSubagent, Label: "Subagent", Description: "Worker model", Effective: "session (gpt-5)", Inherited: true, Efforts: []string{"low", "high"}},
-	}
-	var savedSlot setting.ModelSlot
-	var savedCfg setting.ModelConfig
-	var p *ModelPicker
-	p = NewModelPicker(
+	var refreshedAuth llm.AuthMethod
+	p := NewModelPicker(
 		[]ModelChoice{
-			{ProviderID: "openai", AuthMethod: "api_key", ProviderName: "OpenAI · API Key", ModelID: "gpt-5-mini", Display: "GPT-5 Mini", ContextWindow: 128000},
-			{ProviderID: "openai", AuthMethod: "subscription", ProviderName: "OpenAI · Subscription", ModelID: "gpt-5", Display: "GPT-5", ContextWindow: 200000, Current: true},
+			{ProviderID: "openai", AuthMethod: "api_key", ProviderName: "OpenAI · Direct API", ModelID: "gpt-5-mini", Display: "GPT-5 Mini", ContextWindow: 128000},
+			{ProviderID: "openai", AuthMethod: "subscription", ProviderName: "OpenAI · ChatGPT Subscription", ModelID: "gpt-5", Display: "GPT-5", ContextWindow: 272000, Current: true},
 		},
-		nil,
+		[]ProviderEntry{
+			{
+				ID:   "openai",
+				Name: "OpenAI",
+				AuthMethods: []AuthMethodEntry{
+					{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusConnected},
+					{ProviderID: "openai", AuthMethod: llm.AuthSubscription, DisplayName: "ChatGPT Subscription", Status: llm.StatusConnected},
+				},
+			},
+			{
+				ID:   "deepseek",
+				Name: "DeepSeek",
+				AuthMethods: []AuthMethodEntry{
+					{ProviderID: "deepseek", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusNotConfigured, EnvVars: []string{"DEEPSEEK_API_KEY"}},
+				},
+			},
+		},
 		ModelPickerCallbacks{
-			OnSaveRole: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
-				savedSlot = slot
-				savedCfg = cfg
-				for i := range roles {
-					if roles[i].Slot == slot {
-						roles[i].Config = cfg
-						roles[i].Inherited = cfg.Model == ""
-						if cfg.Model != "" {
-							roles[i].Effective = cfg.Model
-						}
-					}
-				}
-				p.SetRoles(roles)
+			OnRefresh: func(_ string, auth llm.AuthMethod) {
+				refreshedAuth = auth
 			},
 		},
 	)
-	p.SetRoles(roles)
 	p.SetFocused(true)
 
-	// Multi-auth models render under distinct group headers.
 	plain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(plain, "OpenAI · API Key") || !strings.Contains(plain, "OpenAI · Subscription") {
+	if !strings.Contains(plain, "OpenAI · ChatGPT Subscription") || !strings.Contains(plain, "OpenAI · Direct API") {
 		t.Fatalf("expected separate multi-auth headers:\n%s", plain)
 	}
-	if !strings.Contains(plain, "ROLES") {
-		t.Fatalf("expected ROLES tab:\n%s", plain)
+	if !strings.Contains(plain, "+ Connect provider (1 available)") {
+		t.Fatalf("expected collapsed connect row:\n%s", plain)
+	}
+	if strings.Contains(plain, "DEEPSEEK_API_KEY") {
+		t.Fatalf("unconnected provider should be collapsed by default:\n%s", plain)
 	}
 
-	// Tab twice -> Providers -> Roles; typing "sub" filters cleanly without triggering strict!
-	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
-	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
-	for _, r := range "sub" {
+	// Move up from current model (GPT-5) to its provider header and press 'r' to refresh.
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r'})
+	if refreshedAuth != llm.AuthSubscription {
+		t.Fatalf("refreshedAuth = %q, want subscription", refreshedAuth)
+	}
+
+	// Typing "deep" filters and auto-expands matching unconnected providers.
+	for _, r := range "deep" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
-	rolesPlain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(rolesPlain, "subagent") {
-		t.Fatalf("expected filtered subagent row on Roles tab:\n%s", rolesPlain)
-	}
-
-	// Step effort -> "low", toggle strict with Ctrl+S -> true (preserves effort!).
-	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
-	if savedSlot != setting.SlotSubagent || savedCfg.Effort != "low" {
-		t.Fatalf("step role effort = (%q, %+v)", savedSlot, savedCfg)
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
-	if savedSlot != setting.SlotSubagent || !savedCfg.Strict || savedCfg.Effort != "low" {
-		t.Fatalf("toggle role strict = (%q, %+v)", savedSlot, savedCfg)
-	}
-
-	// Enter -> Esc preserves selection on subagent.
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
-	if p.activeTab != 2 || p.roleRows[p.selected].Slot != setting.SlotSubagent {
-		t.Fatalf("Esc did not restore subagent selection: tab=%d sel=%d", p.activeTab, p.selected)
-	}
-
-	// Enter -> assign model -> KeyDown from __inherit__ to gpt-5 -> Enter.
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	if savedSlot != setting.SlotSubagent || savedCfg.Model != "openai:subscription/gpt-5" {
-		t.Fatalf("assigned role model = (%q, %+v)", savedSlot, savedCfg)
+	filtered := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(filtered, "DeepSeek") || !strings.Contains(filtered, "DEEPSEEK_API_KEY") {
+		t.Fatalf("expected matching unconnected provider on filter:\n%s", filtered)
 	}
 }
