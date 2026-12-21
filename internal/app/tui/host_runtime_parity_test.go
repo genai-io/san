@@ -383,10 +383,10 @@ func TestRemainingParityPolish(t *testing.T) {
 	}
 
 	// 4. Unrecognized /group subcommands print explicit usage instead of invoking an LLM parser.
-	h.handleGroupCommand("kick bob please")
+	h.handleGroupCommand("please kick bob")
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
-	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group kick <member>") {
+	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group join [group]") || !strings.Contains(screen, "/group kick <member>") {
 		t.Fatalf("expected explicit /group usage notice, got:\n%s", screen)
 	}
 
