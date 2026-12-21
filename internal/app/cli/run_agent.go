@@ -158,6 +158,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 			Slot:     setting.SlotSubagent,
 			Override: setting.ModelConfig{Model: overrideModel, Strict: true},
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+			Hints:    llm.RouteHints{Prompt: opts.Prompt},
 		})
 		if rerr != nil {
 			return rerr
@@ -171,6 +172,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 		if resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotSubagent,
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+			Hints:    llm.RouteHints{Prompt: opts.Prompt},
 		}); rerr != nil {
 			if workerSettings.ResolveModelConfig(setting.SlotSubagent).Strict {
 				return rerr

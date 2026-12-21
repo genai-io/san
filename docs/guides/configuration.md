@@ -171,21 +171,35 @@ preservation**:
 - **Quality-first complexity & thinking effort:** `when.complexity` classifies
   turns conservatively (`"simple"`, `"standard"`, `"complex"`). Complex tasks
   (architecture, concurrency, root-cause debugging, stack traces, code review,
-  multi-step/long prompts) always route to higher-tier models and thinking
-  effort; ambiguous tasks stay on `"standard"` rather than downgrading.
+  explicit deep-thinking keywords, multi-step/long prompts) always route to
+  higher-tier models and thinking effort; unrecognized or ambiguous prompts stay
+  on `"standard"` rather than downgrading.
+- **Rule order, matching fields, & fallback chain:** `rules` are evaluated top
+  to bottom (first match wins). Each rule's `when` object AND-combines any set
+  fields (`complexity`, `slots`, `hasImages`, `minTokens`, `maxTokens`,
+  `keywords`), and optional `tier` (defaults: `simple=1`, `standard=2`,
+  `complex=3`) controls upward-escalation ordering. Resolution tries the matched
+  rule target, then `default`, then each entry in `fallback[]` in order,
+  skipping targets that are disconnected or fail capability/context-window
+  checks.
 - **Cache-aware stickiness (`sticky: "cache"`, default):** Pins one physical
   model across an entire turn (including all tool continuations). Across turns,
   while the KV cache is warm (`elapsed < cacheTTLSeconds`, default `270`s, and
-  `prefixTokens >= cacheMinTokens`, default `4096`), San refuses to downgrade to
-  a cheaper model and avoids busting the prompt cache — while still **escalating
-  upward immediately** if a complex task or capability/context-window mismatch
-  arrives, and re-evaluating freely at cold boundaries (new session, post-`/compact`,
-  or cache expiry). Set `"sticky": "turn"` or `"sticky": "session"` to change this.
+  `prefixTokens >= cacheMinTokens`, default `4096` when omitted or `0`), San
+  refuses to downgrade to a cheaper model and avoids busting the prompt cache —
+  while still **escalating upward immediately** if a complex task or
+  capability/context-window mismatch arrives, and re-evaluating freely at cold
+  boundaries (new session, post-`/compact`, or cache expiry). Set
+  `"sticky": "turn"` or `"sticky": "session"` to change this.
 - **Strict `localOnly` policy:** Setting `"localOnly": true` permits only local
-  providers (e.g. Ollama on localhost), rejects remote targets, and fails closed
-  without ever falling back to a remote provider.
+  providers (e.g. Ollama on localhost; remote `OLLAMA_BASE_URL` is rejected),
+  rejects remote targets, and fails closed without ever falling back to a remote
+  provider.
 - **Status bar visibility:** When a route is active, the status bar displays
-  `<route> → <physical-model> (<reason>)` (for example `auto → Claude Opus 4.6 (escalate:complex)` or `auto → Claude Sonnet 4.6 (cache-sticky (18k tok))`).
+  `<route> → <physical-model> (<effort>) · <reason>` (for example
+  `auto → Claude Sonnet 4.6 (medium) · sticky 18k` or
+  `auto → Claude Opus 4.6 (high) · escalate:complex`), dropping `<reason>` first
+  on narrow terminals.
 
 **settings.json schema:**
 

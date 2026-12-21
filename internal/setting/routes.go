@@ -80,6 +80,26 @@ type routeConfigObject struct {
 	Fallback        []ModelConfig   `json:"fallback,omitempty"`
 }
 
+func (r RouteConfig) isStringShorthand() bool {
+	return strings.TrimSpace(r.Default.Model) != "" &&
+		r.Default.Effort == "" &&
+		!r.Default.Strict &&
+		r.Description == "" &&
+		r.Sticky == "" &&
+		r.CacheTTLSeconds == 0 &&
+		r.CacheMinTokens == 0 &&
+		!r.LocalOnly &&
+		len(r.Rules) == 0 &&
+		len(r.Fallback) == 0
+}
+
+func (r RouteConfig) MarshalJSON() ([]byte, error) {
+	if r.isStringShorthand() {
+		return json.Marshal(strings.TrimSpace(r.Default.Model))
+	}
+	return json.Marshal(routeConfigObject(r))
+}
+
 func (r *RouteConfig) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -145,23 +165,6 @@ func (r RouteConfig) Clone() RouteConfig {
 	}
 	out.Fallback = slices.Clone(r.Fallback)
 	return out
-}
-
-func (r RouteConfig) HasCrossProviderTarget() bool {
-	if strings.Contains(strings.TrimSpace(r.Default.Model), "/") {
-		return true
-	}
-	for _, rule := range r.Rules {
-		if strings.Contains(strings.TrimSpace(rule.Target.Model), "/") {
-			return true
-		}
-	}
-	for _, fb := range r.Fallback {
-		if strings.Contains(strings.TrimSpace(fb.Model), "/") {
-			return true
-		}
-	}
-	return false
 }
 
 func cloneRoutes(src map[string]RouteConfig) map[string]RouteConfig {

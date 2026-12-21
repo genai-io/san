@@ -116,8 +116,6 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 	h.contextTokens = 0
 	h.cost = llm.CostTotal{}
 	h.compressions = 0
-	h.routeState = llm.RouteSessionState{}
-	h.activeRouteReason = ""
 	h.session = sess
 	if h.tracker != nil {
 		_ = h.tracker.SetStorageDir("")
@@ -177,8 +175,6 @@ func (h *Host) resetConversation() {
 	h.contextTokens = 0
 	h.cost = llm.CostTotal{}
 	h.compressions = 0
-	h.routeState = llm.RouteSessionState{}
-	h.activeRouteReason = ""
 	h.activeAssistant = nil
 	h.lastFailedAssistant = nil
 	clear(h.activeTools)

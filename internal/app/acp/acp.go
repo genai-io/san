@@ -73,7 +73,7 @@ func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, versio
 			provider, model = resolved.Provider, resolved.ModelID
 			resolveErr = nil
 		}
-	} else if settings != nil && !settings.Models[setting.SlotMain].IsZero() {
+	} else if settings != nil && !settings.ResolveModelConfig(setting.SlotMain).IsZero() {
 		resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},

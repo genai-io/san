@@ -48,6 +48,14 @@ func TestRouteConfigJSONShorthandAndRules(t *testing.T) {
 	if !d.Routes["local"].LocalOnly || d.Routes["local"].Default.Model != "ollama/qwen3:32b" {
 		t.Fatalf("local route = %+v", d.Routes["local"])
 	}
+	// Shorthand route must round-trip as a JSON string.
+	marshaled, err := json.Marshal(d.Routes["fast"])
+	if err != nil {
+		t.Fatalf("marshal shorthand route: %v", err)
+	}
+	if string(marshaled) != `"google:vertex/gemini-2.5-flash"` {
+		t.Fatalf("shorthand route marshaled as %s, want string shorthand", marshaled)
+	}
 }
 
 func TestProjectSettingsFindingsReportsRoutes(t *testing.T) {
@@ -56,18 +64,18 @@ func TestProjectSettingsFindingsReportsRoutes(t *testing.T) {
 	if err := os.MkdirAll(sanDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `{"routes": {"auto": {"default": "openai:api_key/gpt-5"}}}`
+	content := `{"routes": {"auto": {"default": "openai:api_key/gpt-5"}, "local-only": {"default": "inherit"}}}`
 	if err := os.WriteFile(filepath.Join(sanDir, "settings.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	findings := ProjectSettingsFindings(dir)
 	found := false
 	for _, f := range findings {
-		if strings.Contains(f, "define model routes: auto") {
+		if strings.Contains(f, "define model routes: auto, local-only") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("ProjectSettingsFindings = %v, want route finding", findings)
+		t.Fatalf("ProjectSettingsFindings = %v, want route finding for both auto and local-only", findings)
 	}
 }

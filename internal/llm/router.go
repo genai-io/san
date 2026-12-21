@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai/catalog"
 )
 
 var errRouteCycle = errors.New("route alias depth exceeded")
@@ -54,6 +56,12 @@ func (r *Resolver) lookupRoute(name string) (setting.RouteConfig, bool) {
 	return rc, ok
 }
 
+type routeCandidate struct {
+	cfg       setting.ModelConfig
+	tier      int
+	isPrimary bool
+}
+
 func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route setting.RouteConfig, outerCfg setting.ModelConfig, req ResolveRequest, fallback ResolvedModel, depth int) (ResolvedModel, error) {
 	if depth >= maxRouteDepth {
 		return ResolvedModel{}, fmt.Errorf("route %q: %w (%d)", routeName, errRouteCycle, maxRouteDepth)
@@ -91,13 +99,13 @@ func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route set
 
 	// 2. Apply session/cache stickiness before switching away from a warm model.
 	sticky := route.EffectiveSticky()
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName && st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted {
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName && st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
 		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, route.LocalOnly) {
 			switch sticky {
 			case setting.RouteStickySession:
 				kept := st.Active
 				kept.RouteName = routeName
-				kept.RouteReason = "session-sticky"
+				kept.RouteReason = "session"
 				kept.RouteTier = st.ActiveTier
 				return kept, nil
 			case setting.RouteStickyCache:
@@ -105,18 +113,15 @@ func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route set
 				if req.Hints.PrefixTokens > prefix {
 					prefix = req.Hints.PrefixTokens
 				}
-				elapsed := time.Duration(0)
-				if !st.LastInferenceAt.IsZero() {
-					elapsed = now.Sub(st.LastInferenceAt)
-				}
-				warm := !st.LastInferenceAt.IsZero() && elapsed >= 0 && elapsed < route.EffectiveCacheTTL() && prefix >= route.EffectiveCacheMinTokens()
+				elapsed := now.Sub(st.LastInferenceAt)
+				warm := elapsed >= 0 && elapsed < route.EffectiveCacheTTL() && prefix >= route.EffectiveCacheMinTokens()
 				if warm && desiredTier <= st.ActiveTier {
 					// Keep the warm physical model AND its thinking effort so
 					// provider prompt caches (including Anthropic thinking prefix)
 					// stay 100% hot instead of cold-rebuilding on a cheaper tier.
 					kept := st.Active
 					kept.RouteName = routeName
-					kept.RouteReason = fmt.Sprintf("cache-sticky (%dk tok)", max(1, prefix/1000))
+					kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
 					kept.RouteTier = st.ActiveTier
 					return kept, nil
 				}
@@ -127,44 +132,53 @@ func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route set
 		}
 	}
 
-	// 3. Build ordered candidate list: primary -> route.Default (if different) -> route.Fallback.
-	candidates := make([]setting.ModelConfig, 0, 2+len(route.Fallback))
-	if !desiredTarget.IsZero() {
-		candidates = append(candidates, desiredTarget)
+	// 3. Build deduplicated candidate chain: primary -> route.Default -> route.Fallback.
+	candidates := make([]routeCandidate, 0, 2+len(route.Fallback))
+	seen := make(map[setting.ModelConfig]bool, 2+len(route.Fallback))
+	addCandidate := func(cfg setting.ModelConfig, tier int, isPrimary bool) {
+		if cfg.IsZero() || seen[cfg] {
+			return
+		}
+		seen[cfg] = true
+		candidates = append(candidates, routeCandidate{cfg: cfg, tier: tier, isPrimary: isPrimary})
 	}
-	if !route.Default.IsZero() && route.Default != desiredTarget {
-		candidates = append(candidates, route.Default)
+	addCandidate(desiredTarget, desiredTier, true)
+	addCandidate(route.Default, 2, false)
+	for _, fb := range route.Fallback {
+		addCandidate(fb, 2, false)
 	}
-	candidates = append(candidates, route.Fallback...)
 
 	var lastErr error
-	for i, cand := range candidates {
-		// Merge outer effort/strict onto candidate when candidate omitted effort.
-		effectiveCand := cand
+	for _, cand := range candidates {
+		effectiveCand := cand.cfg
 		if effectiveCand.Effort == "" && outerCfg.Effort != "" {
 			effectiveCand.Effort = outerCfg.Effort
 		}
 		effectiveCand.Strict = true // enforce candidate availability while walking the fallback chain
 
 		// Allow route-to-route alias targets with depth guard.
-		if nested, ok := r.lookupRoute(effectiveCand.Model); ok {
-			if route.LocalOnly && !nested.LocalOnly {
-				nested.LocalOnly = true
-			}
-			res, err := r.resolveRoute(ctx, effectiveCand.Model, nested, effectiveCand, req, fallback, depth+1)
-			if err != nil {
-				if errors.Is(err, errRouteCycle) {
-					return ResolvedModel{}, err
+		if nestedName := strings.TrimSpace(effectiveCand.Model); nestedName != "" {
+			if nested, ok := r.lookupRoute(nestedName); ok {
+				if route.LocalOnly && !nested.LocalOnly {
+					nested.LocalOnly = true
 				}
-				lastErr = err
-				continue
+				res, err := r.resolveRoute(ctx, nestedName, nested, effectiveCand, req, fallback, depth+1)
+				if err != nil {
+					if errors.Is(err, errRouteCycle) {
+						return ResolvedModel{}, err
+					}
+					lastErr = err
+					continue
+				}
+				res.RouteName = routeName
+				if !cand.isPrimary {
+					res.RouteReason = "fallback:" + res.RouteReason
+				}
+				if res.RouteTier == 0 {
+					res.RouteTier = cand.tier
+				}
+				return res, nil
 			}
-			res.RouteName = routeName
-			if i > 0 {
-				res.RouteReason = "fallback:" + res.RouteReason
-			}
-			res.RouteTier = desiredTier
-			return res, nil
 		}
 
 		if route.LocalOnly {
@@ -188,8 +202,8 @@ func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route set
 			continue
 		}
 		res.RouteName = routeName
-		res.RouteTier = desiredTier
-		if i > 0 {
+		res.RouteTier = cand.tier
+		if !cand.isPrimary {
 			res.RouteReason = "fallback"
 		} else {
 			res.RouteReason = matchedReason
@@ -204,14 +218,12 @@ func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route set
 	if route.LocalOnly || outerCfg.Strict || fallback.Provider == nil {
 		return ResolvedModel{}, lastErr
 	}
-	if route.LocalOnly && !r.isLocalTarget(fallback) {
-		return ResolvedModel{}, lastErr
-	}
 	out := fallback
 	out.FellBack = true
 	out.FallbackReason = lastErr.Error()
 	out.RouteName = routeName
 	out.RouteReason = "fallback-main"
+	out.RouteTier = 2
 	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 	return out, nil
 }
@@ -286,13 +298,20 @@ func (r *Resolver) candidateFits(target ResolvedModel, hasImages bool, estTokens
 	if target.Provider == nil || target.ModelID == "" {
 		return false
 	}
-	if localOnly && !r.isLocalTarget(target) {
+	norm := normalizeResolvedModel(target)
+	if localOnly && !r.isLocalTarget(norm) {
 		return false
 	}
 	if r == nil || r.store == nil {
 		return true
 	}
-	pid, auth := NormalizeProviderAuth(target.ProviderID, target.AuthMethod)
+	pid, auth := norm.ProviderID, norm.AuthMethod
+	if auth == "" && pid != "" {
+		auth = r.store.ConnectionAuthMethod(pid)
+	}
+	if pid != "" && !r.store.IsConnected(pid, auth) {
+		return false
+	}
 	if hasImages {
 		if info, ok := r.store.cachedModel(pid, auth, target.ModelID, func(ModelInfo) bool { return true }); ok && info.TextOnly {
 			return false
@@ -341,8 +360,15 @@ func isLocalProviderID(pid ProviderID, _ *Store) bool {
 	if pid != Ollama {
 		return false
 	}
-	baseURL := strings.TrimSpace(setting.Getenv("OLLAMA_BASE_URL"))
-	return baseURL == "" || isLocalURL(baseURL)
+	if vendor, ok := catalog.Find("ollama"); ok {
+		baseURL, err := vendor.BaseURLFromEnv(secret.Resolve)
+		if err != nil {
+			return false
+		}
+		return strings.TrimSpace(baseURL) == "" || isLocalURL(baseURL)
+	}
+	baseURL := secret.Resolve("OLLAMA_BASE_URL")
+	return strings.TrimSpace(baseURL) == "" || isLocalURL(baseURL)
 }
 
 func isLocalURL(raw string) bool {

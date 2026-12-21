@@ -2,6 +2,7 @@ package llm
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -17,8 +18,9 @@ const (
 )
 
 var complexSignals = []string{
-	// Explicit deep-thinking cues
-	"ultrathink", "think hard", "think deeply", "deep dive",
+	// Explicit deep-thinking cues (mirrors host_turn.go detectThinkingKeywords)
+	"ultrathink", "think really hard", "think super hard", "maximum thinking",
+	"think harder", "think hard", "think deeply", "think carefully", "deep dive",
 	"仔细分析", "深入分析", "彻底排查", "认真思考",
 	// Architecture, design, migration, refactoring
 	"architecture", "architect", "design doc", "system design",
@@ -40,25 +42,37 @@ var stackTraceSignals = []string{
 	"fatal error:", "segmentation fault", "data race",
 }
 
-var standardCodingSignals = []string{
-	"implement", "write test", "add test", "unit test", "fix bug", "fix the",
-	"create ", "build ", "edit ", "modify ", "update ", "add a ", "add an ",
-	"add support", "wire ", "integrate", "patch ", "change ",
-	"实现", "新增", "写测试", "补测试", "修复", "修改", "编写", "接入", "改造", "支持",
+var standardCodingWords = []string{
+	"implement", "fix", "write", "create", "build", "edit", "modify", "update",
+	"delete", "remove", "add", "wire", "integrate", "patch", "change", "test",
+	"tests", "bug", "error", "fail", "failing", "flaking", "nil", "crash",
+	"broken", "why",
 }
 
-var simpleSignals = []string{
-	"hi", "hello", "hey", "thanks", "thank you", "ok", "okay", "yes", "no", "lgtm", "continue",
-	"你好", "谢谢", "好的", "可以", "继续", "行",
+var standardCodingCJK = []string{
+	"实现", "新增", "写测试", "补测试", "修复", "修改", "编写", "接入", "改造", "支持", "删除", "为什么",
+}
+
+var simpleWholeUtterances = map[string]struct{}{
+	"hi": {}, "hello": {}, "hey": {}, "thanks": {}, "thank you": {},
+	"ok": {}, "okay": {}, "yes": {}, "no": {}, "yep": {}, "nope": {},
+	"sure": {}, "lgtm": {}, "continue": {}, "go on": {}, "proceed": {},
+	"你好": {}, "谢谢": {}, "好的": {}, "好": {}, "可以": {}, "继续": {}, "行": {}, "嗯": {},
+}
+
+var simpleWordSignals = []string{
 	"what is", "what does", "explain briefly", "summarize", "summary", "translate",
 	"rename", "format", "typo", "git status", "git diff", "git log", "git branch",
-	"list ", "show ", "check ", "where is", "find ", "how do i",
+	"list", "show", "check", "where is", "find", "how do i",
+}
+
+var simpleCJKSignals = []string{
 	"什么意思", "解释一下", "翻译", "总结", "重命名", "格式化", "拼写", "查一下", "看一下", "在哪里", "列出",
 }
 
-// ClassifyTask inspects prompt text, attachment presence, and prefix context
-// size to return a conservative TaskComplexity and short human-readable reason.
-func ClassifyTask(prompt string, hasImages bool, prefixTokens int) (TaskComplexity, string) {
+// ClassifyTask inspects prompt text and attachment presence to return a
+// conservative TaskComplexity and short human-readable reason.
+func ClassifyTask(prompt string, hasImages bool, _ int) (TaskComplexity, string) {
 	trimmed := strings.TrimSpace(prompt)
 	if trimmed == "" {
 		return ComplexityStandard, "standard"
@@ -88,33 +102,75 @@ func ClassifyTask(prompt string, hasImages bool, prefixTokens int) (TaskComplexi
 	if hasImages && runes >= 80 {
 		return ComplexityComplex, "multimodal-analysis"
 	}
-	if prefixTokens >= 100_000 {
-		return ComplexityComplex, "large-context"
-	}
 
-	// 2. Simple gate: strictly short, single-paragraph, text-only, no coding verbs.
+	// 2. Simple gate: strictly short, single-paragraph, text-only, no coding cues.
 	if !hasImages && codeFences == 0 && runes <= 140 && lines <= 3 {
-		hasCodingVerb := false
-		for _, sig := range standardCodingSignals {
-			if strings.Contains(lower, sig) {
-				hasCodingVerb = true
-				break
-			}
+		norm := normalizeWholeUtterance(lower)
+		if _, ok := simpleWholeUtterances[norm]; ok {
+			return ComplexitySimple, "simple-task"
 		}
-		if !hasCodingVerb {
-			for _, sig := range simpleSignals {
-				if strings.Contains(lower, sig) {
+		if !hasCodingCue(lower) {
+			for _, sig := range simpleWordSignals {
+				if containsWordPhrase(lower, sig) {
 					return ComplexitySimple, "simple-task"
 				}
 			}
-			if runes <= 48 {
-				return ComplexitySimple, "short-query"
+			for _, sig := range simpleCJKSignals {
+				if strings.Contains(lower, sig) {
+					return ComplexitySimple, "simple-task"
+				}
 			}
 		}
 	}
 
 	// 3. Default conservative tier: standard engineering work.
 	return ComplexityStandard, "standard"
+}
+
+func hasCodingCue(lower string) bool {
+	for _, w := range standardCodingWords {
+		if containsWordPhrase(lower, w) {
+			return true
+		}
+	}
+	for _, sig := range standardCodingCJK {
+		if strings.Contains(lower, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeWholeUtterance(s string) string {
+	trimmed := strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
+	})
+	return strings.Join(strings.Fields(trimmed), " ")
+}
+
+func containsWordPhrase(s, phrase string) bool {
+	if phrase == "" || len(s) < len(phrase) {
+		return false
+	}
+	for offset := 0; offset <= len(s)-len(phrase); {
+		idx := strings.Index(s[offset:], phrase)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(phrase)
+		leftOK := start == 0 || !isASCIIWordByte(s[start-1])
+		rightOK := end == len(s) || !isASCIIWordByte(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func isASCIIWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 func countListItems(s string) int {

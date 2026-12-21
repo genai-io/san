@@ -252,10 +252,6 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return true
 	}
-	if err := h.resolveTurnRoute(content, len(attachments) > 0); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
-		return true
-	}
 	h.detectThinkingKeywords(content)
 	h.cancelAutopilot()
 	h.pauseMission()
@@ -366,6 +362,13 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session.Completion) {
 	if strings.TrimSpace(display) == "" {
 		display = prompt
+	}
+	if err := h.resolveTurnRoute(prompt, false); err != nil {
+		if completion != nil {
+			_ = completion.Close()
+		}
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		return
 	}
 	h.clearPromptSuggestion()
 	h.view.Document.Append(chat.NewUserMessage(display))
@@ -957,9 +960,15 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		return nil
 	}
 	prevMain := h.mainTarget()
+	override := setting.ModelConfig{Model: h.activeRoute, Strict: true}
+	if h.settings != nil {
+		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); strings.TrimSpace(mainCfg.Model) == h.activeRoute {
+			override = mainCfg
+		}
+	}
 	resolved, err := h.modelResolver().Resolve(context.Background(), llm.ResolveRequest{
 		Slot:     setting.SlotMain,
-		Override: setting.ModelConfig{Model: h.activeRoute, Strict: true},
+		Override: override,
 		Fallback: prevMain,
 		Hints: llm.RouteHints{
 			Prompt:       prompt,
@@ -989,8 +998,9 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		if h.hooks != nil && h.currentModel != nil {
 			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
 		}
+		h.syncSubscriptionUsage(false)
 	} else if h.runtime != nil && h.runtime.Active() {
-		h.runtime.SetThinkingEffort(h.thinkingEffort)
+		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
 	}
 	h.refreshStatus()
 	return nil

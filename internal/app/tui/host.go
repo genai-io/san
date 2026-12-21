@@ -920,6 +920,9 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.thinkingKeywordPrev = ""
 	}
 	h.thinkingEffort = effort
+	if h.activeRoute != "" && h.routeState.RouteName == h.activeRoute && h.routeState.Active.Provider != nil {
+		h.routeState.Active.ThinkingEffort = effort
+	}
 	if h.runtime != nil {
 		h.runtime.SetThinkingEffort(effort)
 	}
@@ -941,6 +944,8 @@ func (h *Host) restoreThinkingKeywordOverride() {
 // stamps, and file cache across /clear, /resume, and /fork.
 func (h *Host) resetSessionScopedState() {
 	h.restoreThinkingKeywordOverride()
+	h.routeState = llm.RouteSessionState{}
+	h.activeRouteReason = ""
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
 	h.applyOperationMode(h.mode)
@@ -1030,9 +1035,6 @@ func (h *Host) modelDisplayName() string {
 		}
 	}
 	if h.activeRoute != "" {
-		if h.activeRouteReason != "" {
-			return fmt.Sprintf("%s → %s (%s)", h.activeRoute, phys, h.activeRouteReason)
-		}
 		return fmt.Sprintf("%s → %s", h.activeRoute, phys)
 	}
 	return phys
@@ -1057,6 +1059,7 @@ func (h *Host) refreshStatus() {
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
 		ModelName:           h.modelDisplayName(),
+		RouteReason:         h.activeRouteReason,
 		Thinking:            h.effectiveThinkingEffort(),
 		Message:             h.statusMsg,
 		HasUnreadOutput:     hasUnread,
