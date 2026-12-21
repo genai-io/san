@@ -382,12 +382,12 @@ func TestRemainingParityPolish(t *testing.T) {
 		t.Fatalf("expected error-colored context ratio at >=95%% of compaction threshold, got raw:\n%q", errRaw)
 	}
 
-	// 4. Isolated /group NL control parser safely handles kick/disband as explicit-command suggestions.
-	h.applyGroupControlResponse("```json\n{\"action\":\"kick\",\"arguments\":{\"name\":\"bob\"}}\n```")
+	// 4. Unrecognized /group subcommands print explicit usage instead of invoking an LLM parser.
+	h.handleGroupCommand("please kick bob")
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
-	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group kick bob") {
-		t.Fatalf("expected explicit kick suggestion from applyGroupControlResponse, got:\n%s", screen)
+	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group join [group]") || !strings.Contains(screen, "/group kick <member>") {
+		t.Fatalf("expected explicit /group usage notice, got:\n%s", screen)
 	}
 
 	// 5. Focus-intercept terminal detects CSI O / CSI I focus transitions.

@@ -585,7 +585,6 @@ func (h *Host) cancelSessionBackground() {
 	h.cancelCompaction()
 	h.cancelBranchSummary()
 	h.cancelAutopilot()
-	h.cancelGroupControl()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
 	h.clearPromptSuggestion()
@@ -877,7 +876,7 @@ func (h *Host) routeSlot(slot setting.ModelSlot, override ...setting.ModelConfig
 		Slot:                slot,
 		Override:            ov,
 		Fallback:            h.mainTarget(),
-		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup,
+		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest,
 	})
 }
 

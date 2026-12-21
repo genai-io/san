@@ -137,7 +137,7 @@ registration itself does not grant trust or restore historical authorizations.
     allowed thinking levels (`low`, `medium`, `high`, …).
   - **Roles:** independently assign every role (`subagent`, `compaction`,
     `branchSummary`, `reflect` + sub-roles, `autopilot` + sub-roles, `btw`,
-    `suggest`, `hook`, `group`) to **Inherit**, **Auto**, or any specific
+    `suggest`, `hook`) to **Inherit**, **Auto**, or any specific
     connected model (`Enter` to pick, `a` to quick-toggle Auto, `←` / `→` to
     step effort, `s` to toggle `strict`, `Backspace` to reset to inherit). For
     example, Main can stay pinned to a specific model while `subagent` uses
@@ -172,7 +172,7 @@ Supported roles (sub-roles inherit their parent category, then the session model
 - `autopilot` (`autopilot.judge`, `autopilot.steer`)
 - `compaction`
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
-- `branchSummary`, `btw`, `suggest`, `hook`, `group`
+- `branchSummary`, `btw`, `suggest`, `hook`
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax (or
 `auto`) across `san`, `san -p`, `san agent run`, and `san acp`.

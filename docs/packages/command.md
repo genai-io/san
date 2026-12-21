@@ -123,18 +123,14 @@ group at a time; leave before joining another.
 | Leave or remove | `/group leave` or `/group kick <member>` removes membership and its inbox. Resume does not undo removal; joining again is explicit. The last member leaving removes the group. |
 | Disband | `/group disband <group>` removes all memberships and inboxes. Members detect the removal; resume does not recreate the group. |
 
-Natural language also works: `/group Join backend as api, responsible for API development`.
-It requires a connected model and runs in an isolated context with only the
-request and current membership, not the main conversation or tools. Explicit
-commands run without model inference, and `/group` works while the main agent
-is busy. Kick and disband always require explicit commands.
+`/group` accepts explicit subcommands without model inference and works while the
+main agent is busy. Unrecognized subcommands print the usage summary.
 
 ## Tests
 
 ```
 internal/command/registry_test.go    — name lookup, fuzzy matching,
                                         custom + built-in precedence.
-internal/app/tui/group_control_test.go  — isolated requests, validation, stale results.
 internal/command/arguments_test.go   — quoted values, unfinished fields,
                                         Unicode byte ranges, generated argument round trips.
 ```
