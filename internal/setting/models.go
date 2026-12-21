@@ -28,7 +28,6 @@ const (
 	SlotBtw            ModelSlot = "btw"
 	SlotSuggest        ModelSlot = "suggest"
 	SlotHook           ModelSlot = "hook"
-	SlotGroup          ModelSlot = "group"
 )
 
 // ParentModelSlot returns the category slot that slot inherits from before

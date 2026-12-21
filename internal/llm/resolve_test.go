@@ -55,7 +55,7 @@ func TestRouterSlotsMultiAuthEffortAndStrict(t *testing.T) {
 			setting.SlotReflect:       {Model: providerKey(vendor, AuthSubscription) + "/reflect-model"},
 			setting.SlotReflectMemory: {Model: "inherit"},
 			setting.SlotHook:          {Model: "anthropic:api_key/unconnected-model", Strict: true},
-			setting.SlotGroup:         {Model: "anthropic:api_key/unconnected-model"},
+			setting.SlotSuggest:       {Model: "anthropic:api_key/unconnected-model"},
 		},
 	}
 	router := NewRouter(store, func() *setting.Data { return cfg })
@@ -121,7 +121,7 @@ func TestRouterSlotsMultiAuthEffortAndStrict(t *testing.T) {
 	// and applies DefaultLowestEffort on fallback.
 	highMain := mainTarget
 	highMain.ThinkingEffort = "high"
-	got, err = router.Route(ctx, RouteRequest{Slot: setting.SlotGroup, Fallback: highMain, DefaultLowestEffort: true})
+	got, err = router.Route(ctx, RouteRequest{Slot: setting.SlotSuggest, Fallback: highMain, DefaultLowestEffort: true})
 	if err != nil {
 		t.Fatalf("Route(non-strict unconnected) error = %v", err)
 	}

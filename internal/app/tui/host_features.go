@@ -638,7 +638,7 @@ func (h *Host) handleGroupCommand(args string) {
 		h.reconcileGroupMembership()
 		h.addNotice(chat.NoticeSuccess, "Disbanded group "+fields[1]+".")
 	default:
-		h.resolveGroupControl(args)
+		h.addNotice(chat.NoticeInfo, groupUsageText)
 	}
 }
 

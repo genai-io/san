@@ -40,7 +40,6 @@ var configurableModelSlots = []slotMeta{
 	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "Utility"},
 	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "Utility"},
 	{slot: setting.SlotHook, label: "Hook", desc: "Prompt and agent hook evaluations.", section: "Utility"},
-	{slot: setting.SlotGroup, label: "Group", desc: "Cross-session /group coordination.", section: "Utility"},
 }
 
 type slotRowKind int

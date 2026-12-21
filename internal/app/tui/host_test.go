@@ -1118,24 +1118,12 @@ func TestResumeIgnoresStaleAndBackgroundUnfinishedNotices(t *testing.T) {
 	}
 }
 
-func TestResetConversationCancelsAndDrainsGroupAndSessionBackgroundCompletions(t *testing.T) {
+func TestResetConversationCancelsAndDrainsSessionBackgroundCompletions(t *testing.T) {
 	h, _ := newTestHost(t, 120, 30)
 	prev := h.session
 	if prev == nil {
 		t.Fatal("expected active session")
 	}
-
-	groupCtx, groupCancel := context.WithCancel(context.Background())
-	h.grp.controlCancel = groupCancel
-	groupComp := prev.Completion(session.PurposeGroup)
-	groupFinish, err := groupComp.Admission()(groupCtx, "test", ai.Model{ID: "m"}, &ai.Request{})
-	if err != nil {
-		t.Fatalf("admit group completion: %v", err)
-	}
-	go func() {
-		<-groupCtx.Done()
-		_ = groupFinish(context.Background(), nil, groupCtx.Err())
-	}()
 
 	bgCtx := h.sessionBackgroundContext()
 	bgComp := prev.Completion(session.PurposeBtw)
