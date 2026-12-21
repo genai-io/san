@@ -82,10 +82,29 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		t.Fatalf("narrow auto status bar should drop low-priority reason first: %q", narrow)
 	}
 
-	// Unavailable Auto pool renders explicit unavailable badge.
-	sb.Update(Status{AutoActive: true})
+	// Escalation from simple to standard must say "standard", not "complex".
+	nStdEsc := NewAutoRouteNotice(AutoRouteTransition{
+		Show:      true,
+		Model:     "GPT-5.4",
+		Effort:    "medium",
+		Reason:    "escalate:standard",
+		Escalated: true,
+	})
+	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "◈ Auto ↑ GPT-5.4 (medium) · standard\n" {
+		t.Fatalf("standard escalation notice = %q", got)
+	}
+
+	// Narrow wrapping keeps every continuation line strictly within cols-1.
+	for _, row := range n2.Render(ctx, 24) {
+		if w := ansi.Width(row); w > 23 {
+			t.Fatalf("wrapped auto notice row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
+		}
+	}
+
+	// Unavailable Auto pool renders explicit unavailable badge without stale RouteReason.
+	sb.Update(Status{AutoActive: true, RouteReason: "sticky 18k"})
 	unavail := ansi.Strip(strings.Join(sb.Render(ctx, 80), "\n"))
-	if !strings.Contains(unavail, "◈ auto · unavailable") {
+	if !strings.Contains(unavail, "◈ auto · unavailable") || strings.Contains(unavail, "cached 18k") {
 		t.Fatalf("unavailable auto status bar = %q", unavail)
 	}
 }

@@ -365,6 +365,12 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 			}
 			run.cfg.effort = llm.ResolveThinkingEffortForModel(e.provider, store, &llm.CurrentModelInfo{ModelID: e.parentModelID}, run.cfg.effort)
 		}
+		if run.cfg.routeName != "" {
+			run.cfg.routeReason = "fallback-main"
+		}
+		if run.req.OnActivity != nil {
+			run.streamActivity(formatSubagentModelActivity(run.cfg))
+		}
 		if run.recording != nil {
 			if updateErr := run.recording.Append(ctx, session.Event{Type: session.EventSessionUpdate, Payload: session.SessionUpdatePayload{Config: &session.ConfigPatch{Provider: session.SetField(e.provider.Name()), Model: session.SetField(e.parentModelID)}}}); updateErr != nil {
 				return result, updateErr
@@ -498,31 +504,8 @@ func formatSubagentModelActivity(cfg *runConfig) string {
 	if cfg.effort != "" && cfg.effort != "off" && cfg.effort != "none" {
 		label += " (" + cfg.effort + ")"
 	}
-	if reason := humanSubagentRouteReason(cfg.routeReason); reason != "" {
-		label += " · " + reason
+	if reason, _, _ := llm.FormatRouteReason(cfg.routeReason); reason != "" {
+		label += " · " + strings.TrimPrefix(reason, "↑ ")
 	}
 	return label
-}
-
-func humanSubagentRouteReason(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case "", "standard":
-		return ""
-	case "simple-task":
-		return "fast"
-	case "complex-task":
-		return "complex"
-	case "stack-trace":
-		return "stack trace"
-	case "long-prompt":
-		return "long prompt"
-	case "multi-step":
-		return "multi-step"
-	case "multimodal-analysis":
-		return "multimodal"
-	case "fallback", "fallback-main":
-		return "fallback"
-	default:
-		return strings.TrimSpace(raw)
-	}
 }

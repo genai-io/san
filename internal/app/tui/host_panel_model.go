@@ -460,7 +460,10 @@ func (h *Host) openModelPicker() {
 			}
 			if setting.IsAutoModel(h.activeRoute) {
 				if len(effectivePool) > 0 {
-					_ = h.activateAutoMain()
+					if err := h.activateAutoMain(); err != nil {
+						h.activeRouteReason = ""
+						h.autoAnnounced = false
+					}
 				} else {
 					h.activeRoute = ""
 					h.activeRouteReason = ""
@@ -583,6 +586,7 @@ func (h *Host) openModelPicker() {
 					if h.routeState.Active.ProviderID == pid && (h.routeState.Active.AuthMethod == "" || h.routeState.Active.AuthMethod == auth) {
 						h.routeState = llm.RouteSessionState{}
 						h.activeRouteReason = ""
+						h.autoAnnounced = false
 					}
 					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil

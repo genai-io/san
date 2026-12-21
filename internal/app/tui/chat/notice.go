@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
@@ -173,40 +174,7 @@ type AutoRouteTransition struct {
 // FormatAutoRouteReason maps internal router reason tokens into concise,
 // human-friendly status labels.
 func FormatAutoRouteReason(raw string) (label string, escalated bool, isFallback bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", false, false
-	}
-	if rest, ok := strings.CutPrefix(trimmed, "sticky "); ok {
-		return "cached " + strings.TrimSpace(rest), false, false
-	}
-	if rest, ok := strings.CutPrefix(trimmed, "escalate:"); ok {
-		sub, _, _ := FormatAutoRouteReason(rest)
-		if sub == "" {
-			sub = "complex"
-		}
-		return "↑ " + sub, true, false
-	}
-	switch trimmed {
-	case "standard":
-		return "", false, false
-	case "simple-task":
-		return "fast", false, false
-	case "complex-task":
-		return "complex", false, false
-	case "stack-trace":
-		return "stack trace", false, false
-	case "long-prompt":
-		return "long prompt", false, false
-	case "multi-step":
-		return "multi-step", false, false
-	case "multimodal-analysis":
-		return "multimodal", false, false
-	case "fallback", "fallback-main":
-		return "fallback", false, true
-	default:
-		return trimmed, false, false
-	}
+	return llm.FormatRouteReason(raw)
 }
 
 // NewAutoRouteNotice renders a calm single-line Auto routing announcement on
@@ -218,7 +186,10 @@ func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 				return nil
 			}
 			th := ctx.ThemeOrDefault()
-			innerW := max(1, cols-1)
+			prefix := th.Fg(th.Focus, "◈ ")
+			prefixW := ansi.Width(prefix)
+			innerW := max(1, cols-1-prefixW)
+			contPad := strings.Repeat(" ", prefixW)
 
 			reasonText, reasonEsc, isFallback := FormatAutoRouteReason(t.Reason)
 			escalated := t.Escalated || reasonEsc
@@ -228,27 +199,24 @@ func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 			if escalated {
 				arrow = th.Fg(th.Focus, " ↑ ")
 			}
-			line := th.Fg(th.Focus, "◈ ") + th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
+			body := th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
 			if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
-				line += th.Fg(th.Dim, " ("+t.Effort+")")
+				body += th.Fg(th.Dim, " ("+t.Effort+")")
 			}
 			if reasonClean != "" {
 				clr := th.Dim
 				if isFallback {
 					clr = th.Warning
 				}
-				line += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
+				body += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
 			}
-			if ansi.Width(line) <= innerW {
-				return []string{line, ""}
-			}
-			wrapped := ansi.Wrap(line, max(1, innerW))
+			wrapped := ansi.Wrap(body, innerW)
 			rows := make([]string, 0, len(wrapped)+1)
 			for i, wl := range wrapped {
-				if i > 0 {
-					rows = append(rows, "  "+wl)
+				if i == 0 {
+					rows = append(rows, prefix+wl)
 				} else {
-					rows = append(rows, wl)
+					rows = append(rows, contPad+wl)
 				}
 			}
 			return append(rows, "")
