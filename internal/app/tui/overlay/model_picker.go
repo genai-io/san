@@ -1191,15 +1191,15 @@ func (m *ModelPicker) footerHints() string {
 		case rowKindAutoHeader:
 			var parts []string
 			if strings.TrimSpace(string(m.query)) == "" {
-				parts = append(parts, "←/→/Space fold")
+				parts = append(parts, "Space fold")
 			}
 			switch {
 			case len(m.autoCfg.Entries) == 0:
 				parts = append(parts, "Enter configure")
 			case m.autoCfg.MainActive:
-				parts = append(parts, "Enter edit pool")
+				parts = append(parts, "Enter edit")
 			default:
-				parts = append(parts, "Enter activate", "Ctrl+E edit pool")
+				parts = append(parts, "Enter activate", "Ctrl+E edit")
 			}
 			parts = append(parts, "Tab", "Esc")
 			return strings.Join(parts, " · ")
@@ -1207,16 +1207,16 @@ func (m *ModelPicker) footerHints() string {
 			return "Enter configure · Tab · Esc"
 		case rowKindAutoPoolModel:
 			if m.autoCfg.MainActive {
-				return "Enter edit pool · Tab · Esc"
+				return "Enter edit · Tab · Esc"
 			}
-			return "Enter activate · Ctrl+E edit pool · Tab · Esc"
+			return "Enter activate · Ctrl+E edit · Tab · Esc"
 		case rowKindProviderHeader:
 			var parts []string
 			if strings.TrimSpace(string(m.query)) == "" {
-				parts = append(parts, "←/→/Space fold")
+				parts = append(parts, "Space fold")
 			}
 			if row.hasAuth {
-				parts = append(parts, "Enter/Ctrl+R refresh")
+				parts = append(parts, "Enter refresh")
 				if hasEditableVars(row.auth) {
 					parts = append(parts, "Ctrl+E edit")
 				}
@@ -1234,9 +1234,14 @@ func (m *ModelPicker) footerHints() string {
 				return "Enter connect · Ctrl+E edit · Tab · Esc"
 			}
 			return "Enter connect · Tab · Esc"
+		case rowKindModel:
+			if len(row.choice.Efforts) > 0 {
+				return "Enter select · ←/→ thinking · Tab · Esc"
+			}
+			return "Enter select · Tab · Esc"
 		}
 	}
-	return "←/→ effort · Enter select · Tab · Esc"
+	return "Enter select · Tab · Esc"
 }
 
 func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
@@ -1434,32 +1439,39 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			default:
 				meta = formatModelCount(len(m.autoCfg.Entries))
 			}
-			var line string
 			if isSel {
-				metaStyled := th.Fg(th.Muted, meta)
+				metaStyle := th.Style().Fg(th.Muted)
 				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
-					metaStyled = th.Fg(th.Focus, meta)
+					metaStyle = th.Style().Fg(th.Focus)
 				}
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
-					th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + metaStyled
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: chev, style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: hdr, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: meta, style: metaStyle},
+				))
 			} else {
 				metaStyled := th.Fg(th.Dim, meta)
 				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
 					metaStyled = th.Fg(th.Focus, meta)
 				}
-				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + metaStyled
+				line := "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + metaStyled
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindAutoConfigure:
 			label := "+ Configure Auto pool"
-			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.Focus).Bold().Render(label)
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "   ", style: th.Style()},
+					surfaceSpan{text: label, style: th.Style().Fg(th.Focus).Bold()},
+				))
 			} else {
-				line = "    " + th.Fg(th.Focus, label)
+				body = append(body, ansi.Truncate("    "+th.Fg(th.Focus, label), w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindAutoPoolModel:
 			c := row.choice
@@ -1469,12 +1481,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			}
 			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
 
-			radio := th.Fg(th.Dim, "○")
-			if m.autoCfg.MainActive {
-				radio = th.Fg(th.Focus, "●")
-			}
-			winStr := formatWindowColumn(c.ContextWindow)
-			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
+			winStr := fmt.Sprintf("%5s", formatWindowColumn(c.ContextWindow))
 
 			var metaParts []string
 			if len(row.autoEntry.Efforts) > 0 {
@@ -1483,19 +1490,41 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			if row.autoMetaLbl != "" {
 				metaParts = append(metaParts, row.autoMetaLbl)
 			}
-			metaCell := ""
-			if len(metaParts) > 0 {
-				metaCell = "  " + th.Fg(th.Dim, strings.Join(metaParts, " · "))
-			}
+			metaText := strings.Join(metaParts, " · ")
 
-			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + radio + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + metaCell
+				radioText, radioStyle := "○", th.Style().Fg(th.Dim)
+				if m.autoCfg.MainActive {
+					radioText, radioStyle = "●", th.Style().Fg(th.Focus)
+				}
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: "   ", style: th.Style()},
+					{text: radioText, style: radioStyle},
+					{text: "  ", style: th.Style()},
+					{text: paddedName, style: th.Style().Fg(th.TextBright).Bold()},
+					{text: "  ", style: th.Style()},
+					{text: winStr, style: th.Style().Fg(th.Dim)},
+				}
+				if metaText != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: metaText, style: th.Style().Fg(th.Dim)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else {
-				line = "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winCell + metaCell
+				radio := th.Fg(th.Dim, "○")
+				if m.autoCfg.MainActive {
+					radio = th.Fg(th.Focus, "●")
+				}
+				metaCell := ""
+				if metaText != "" {
+					metaCell = "  " + th.Fg(th.Dim, metaText)
+				}
+				line := "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + th.Fg(th.Dim, winStr) + metaCell
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindProviderHeader:
 			hdr := row.vendor
@@ -1510,14 +1539,19 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			if row.modelCount > 0 {
 				meta = formatModelCount(row.modelCount)
 			}
-			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
-					th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + th.Fg(th.Muted, meta)
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: chev, style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: hdr, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: meta, style: th.Style().Fg(th.Muted)},
+				))
 			} else {
-				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + th.Fg(th.Dim, meta)
+				line := "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + th.Fg(th.Dim, meta)
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 			if m.credForm.active && isSel {
 				body = append(body, credLines...)
 			}
@@ -1529,50 +1563,75 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 				name = c.ModelID
 			}
 			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
-
-			radio := th.Fg(th.Dim, "○")
-			if c.Current {
-				radio = th.Fg(th.Focus, "●")
-			}
-			winStr := formatWindowColumn(c.ContextWindow)
-			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
-			if c.ContextWindow == 0 {
-				winCell = th.Fg(th.Warning, "    ⚠")
-			}
-
-			effortCell := ""
-			if effortColW > 0 {
-				effortCell = "  " + renderEffortCell(c, isSel, effortColW, th)
-			}
-
 			labels := modelLabels(c)
-			labelCell := ""
-			if labels != "" {
-				labelCell = "  " + th.Fg(th.Dim, labels)
-			}
 
-			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + radio + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + effortCell + labelCell
+				radioText, radioStyle := "○", th.Style().Fg(th.Dim)
+				if c.Current {
+					radioText, radioStyle = "●", th.Style().Fg(th.Focus)
+				}
+				winText, winStyle := fmt.Sprintf("%5s", formatWindowColumn(c.ContextWindow)), th.Style().Fg(th.Dim)
+				if c.ContextWindow == 0 {
+					winText, winStyle = "    ⚠", th.Style().Fg(th.Warning)
+				}
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: "   ", style: th.Style()},
+					{text: radioText, style: radioStyle},
+					{text: "  ", style: th.Style()},
+					{text: paddedName, style: th.Style().Fg(th.TextBright).Bold()},
+					{text: "  ", style: th.Style()},
+					{text: winText, style: winStyle},
+				}
+				if effortColW > 0 {
+					spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+					spans = append(spans, effortCellSpans(c, effortColW, th)...)
+				}
+				if labels != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: labels, style: th.Style().Fg(th.Dim)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else {
-				line = "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winCell + effortCell + labelCell
+				radio := th.Fg(th.Dim, "○")
+				if c.Current {
+					radio = th.Fg(th.Focus, "●")
+				}
+				winStr := formatWindowColumn(c.ContextWindow)
+				winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
+				if c.ContextWindow == 0 {
+					winCell = th.Fg(th.Warning, "    ⚠")
+				}
+				effortCell := ""
+				if effortColW > 0 {
+					effortCell = "  " + renderEffortCell(c, effortColW, th)
+				}
+				labelCell := ""
+				if labels != "" {
+					labelCell = "  " + th.Fg(th.Dim, labels)
+				}
+				line := "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + winCell + effortCell + labelCell
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindConnectToggle:
-			prefix := "▸ "
+			chev := "› "
 			if row.expanded {
-				prefix = "▾ "
+				chev = "▾ "
 			}
 			label := fmt.Sprintf("+ Connect provider (%d available)", row.connectCount)
-			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render(prefix + label)
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: chev, style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: label, style: th.Style().Fg(th.Focus).Bold()},
+				))
 			} else {
-				line = "  " + th.Fg(th.Focus, prefix+label)
+				body = append(body, ansi.Truncate("  "+th.Fg(th.Focus, chev+label), w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindConnectAuth:
 			label := row.vendor
@@ -1580,15 +1639,22 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 				label += " · " + row.authDisplay
 			}
 			padded := ansi.PadRight(ansi.Truncate(label, provColW, "…"), provColW)
-			info := providerStatusLabel(row.auth, th)
-			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, "+") + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + info
+				infoSpan := providerStatusSpan(row.auth, th)
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "   ", style: th.Style()},
+					surfaceSpan{text: "+", style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: padded, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					infoSpan,
+				))
 			} else {
-				line = "    " + th.Fg(th.Dim, "+") + "  " + th.Fg(th.Text, padded) + "  " + info
+				info := providerStatusLabel(row.auth, th)
+				line := "    " + th.Fg(th.Dim, "+") + "  " + th.Fg(th.Text, padded) + "  " + info
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 			if m.credForm.active && isSel {
 				body = append(body, credLines...)
 			}
@@ -1641,23 +1707,38 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 	return out
 }
 
-func renderEffortCell(c ModelChoice, focused bool, width int, th *theme.Theme) string {
+func effortCellSpans(c ModelChoice, width int, th *theme.Theme) []surfaceSpan {
+	if c.Effort == "" || len(c.Efforts) == 0 {
+		return []surfaceSpan{{text: strings.Repeat(" ", width+4), style: th.Style()}}
+	}
+	cell := ansi.PadRight(c.Effort, width)
+	idx := slices.Index(c.Efforts, c.Effort)
+	spans := make([]surfaceSpan, 0, 5)
+	if idx > 0 {
+		spans = append(spans,
+			surfaceSpan{text: "‹", style: th.Style().Fg(th.Focus)},
+			surfaceSpan{text: " ", style: th.Style()},
+		)
+	} else {
+		spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+	}
+	spans = append(spans, surfaceSpan{text: cell, style: th.Style().Fg(th.TextBright)})
+	if idx >= 0 && idx < len(c.Efforts)-1 {
+		spans = append(spans,
+			surfaceSpan{text: " ", style: th.Style()},
+			surfaceSpan{text: "›", style: th.Style().Fg(th.Focus)},
+		)
+	} else {
+		spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+	}
+	return spans
+}
+
+func renderEffortCell(c ModelChoice, width int, th *theme.Theme) string {
 	if c.Effort == "" || len(c.Efforts) == 0 {
 		return strings.Repeat(" ", width+4)
 	}
-	cell := ansi.PadRight(c.Effort, width)
-	if !focused {
-		return th.Fg(th.Dim, "  "+cell+"  ")
-	}
-	idx := slices.Index(c.Efforts, c.Effort)
-	left, right := "  ", "  "
-	if idx > 0 {
-		left = th.Fg(th.Focus, "‹") + " "
-	}
-	if idx >= 0 && idx < len(c.Efforts)-1 {
-		right = " " + th.Fg(th.Focus, "›")
-	}
-	return left + th.Fg(th.TextBright, cell) + right
+	return th.Fg(th.Dim, "  "+ansi.PadRight(c.Effort, width)+"  ")
 }
 
 func modelLabels(c ModelChoice) string {
@@ -1671,27 +1752,32 @@ func modelLabels(c ModelChoice) string {
 	return strings.Join(labels, " · ")
 }
 
-func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
+func providerStatusSpan(am AuthMethodEntry, th *theme.Theme) surfaceSpan {
 	switch am.Status {
 	case llm.StatusConnected:
 		if am.StatusDetail != "" {
-			return th.Fg(th.Success, fmt.Sprintf("connected (%s)", am.StatusDetail))
+			return surfaceSpan{text: fmt.Sprintf("connected (%s)", am.StatusDetail), style: th.Style().Fg(th.Success)}
 		}
-		return th.Fg(th.Success, "connected")
+		return surfaceSpan{text: "connected", style: th.Style().Fg(th.Success)}
 	case llm.StatusAvailable:
 		if am.StatusDetail != "" {
-			return th.Fg(th.Warning, fmt.Sprintf("ready (%s) · Enter to connect", am.StatusDetail))
+			return surfaceSpan{text: fmt.Sprintf("ready (%s) · Enter to connect", am.StatusDetail), style: th.Style().Fg(th.Warning)}
 		}
-		return th.Fg(th.Warning, "ready · Enter to connect")
+		return surfaceSpan{text: "ready · Enter to connect", style: th.Style().Fg(th.Warning)}
 	default:
 		if am.InteractiveLogin {
-			return th.Fg(th.Dim, "Enter to sign in")
+			return surfaceSpan{text: "Enter to sign in", style: th.Style().Fg(th.Dim)}
 		}
 		if len(am.EnvVars) > 0 {
-			return th.Fg(th.Dim, am.EnvVars[0])
+			return surfaceSpan{text: am.EnvVars[0], style: th.Style().Fg(th.Dim)}
 		}
-		return th.Fg(th.Dim, "not configured")
+		return surfaceSpan{text: "not configured", style: th.Style().Fg(th.Dim)}
 	}
+}
+
+func providerStatusLabel(am AuthMethodEntry, th *theme.Theme) string {
+	sp := providerStatusSpan(am, th)
+	return sp.style.Render(sp.text)
 }
 
 func formatWindowColumn(tokens int) string {
