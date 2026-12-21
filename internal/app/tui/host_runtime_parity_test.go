@@ -528,3 +528,40 @@ func TestRuntimeNeedsReloadTracksSubagentAutoSelectionToggle(t *testing.T) {
 		t.Fatal("expected runtimeNeedsReload = true when subagent Auto selection becomes disabled")
 	}
 }
+
+func TestEffectiveSlotMapIncludesLegacyFieldsAndPickModelClearsFixedMain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	// Legacy subagentModel and autoPilot fields must surface in effectiveSlotMap and directSlotConfig.
+	snap := &setting.Data{
+		SubagentModel: "google:vertex/gemini-2.5-flash",
+		AutoPilot: setting.AutoPilotSettings{
+			Model:          "google:vertex/gemini-4-neon",
+			ThinkingEffort: "low",
+		},
+	}
+	slots := effectiveSlotMap(snap)
+	if got := slots[setting.SlotSubagent]; got.Model != "google:vertex/gemini-2.5-flash" {
+		t.Fatalf("effectiveSlotMap[SlotSubagent] = %+v", got)
+	}
+	if got := slots[setting.SlotAutopilot]; got.Model != "google:vertex/gemini-4-neon" || got.Effort != "low" {
+		t.Fatalf("effectiveSlotMap[SlotAutopilot] = %+v", got)
+	}
+
+	// Resetting SlotSubagent / SlotAutopilot via UpdateModelSlotAt clears legacy user settings too.
+	if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: "google:vertex/gemini-4-neon"}, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt(set main) = %v", err)
+	}
+	if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{}, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt(clear main) = %v", err)
+	}
+	loaded, err := setting.LoadForCwd(cwd)
+	if err != nil {
+		t.Fatalf("LoadForCwd = %v", err)
+	}
+	if got := directSlotConfig(loaded, setting.SlotMain); !got.IsZero() {
+		t.Fatalf("expected SlotMain cleared after reset, got %+v", got)
+	}
+}

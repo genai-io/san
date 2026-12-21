@@ -549,9 +549,13 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 	if m.autoSelected < m.autoScroll {
 		m.autoScroll = m.autoSelected
 	}
-	// Include section/provider heading right above autoSelected when scrolling upward.
-	if m.autoScroll > 0 && m.autoSelected == m.autoScroll && !m.autoRows[m.autoScroll-1].focusable() {
-		m.autoScroll--
+	// Include all consecutive section/provider headers right above autoSelected.
+	top := m.autoSelected
+	for top > 0 && !m.autoRows[top-1].focusable() {
+		top--
+	}
+	if top < m.autoScroll {
+		m.autoScroll = top
 	}
 
 	// Pull autoScroll upward when remaining rows fit inside bodyBudget.

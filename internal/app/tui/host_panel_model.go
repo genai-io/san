@@ -340,6 +340,50 @@ func sameModelConfig(a, b setting.ModelConfig) bool {
 		a.Strict == b.Strict
 }
 
+func directSlotConfig(snap *setting.Data, slot setting.ModelSlot) setting.ModelConfig {
+	if snap == nil {
+		return setting.ModelConfig{}
+	}
+	if snap.Models != nil {
+		if cfg, ok := snap.Models[slot]; ok && !cfg.IsZero() {
+			return cfg
+		}
+	}
+	switch slot {
+	case setting.SlotMain:
+		if m := strings.TrimSpace(snap.Model); m != "" {
+			return setting.ModelConfig{Model: m}
+		}
+	case setting.SlotSubagent:
+		if m := strings.TrimSpace(snap.SubagentModel); m != "" {
+			return setting.ModelConfig{Model: m}
+		}
+	case setting.SlotAutopilot:
+		if m := strings.TrimSpace(snap.AutoPilot.Model); m != "" || strings.TrimSpace(snap.AutoPilot.ThinkingEffort) != "" {
+			return setting.ModelConfig{Model: m, Effort: strings.TrimSpace(snap.AutoPilot.ThinkingEffort)}
+		}
+	}
+	return setting.ModelConfig{}
+}
+
+func effectiveSlotMap(snap *setting.Data) map[setting.ModelSlot]setting.ModelConfig {
+	if snap == nil {
+		return nil
+	}
+	slots := maps.Clone(snap.Models)
+	for _, slot := range []setting.ModelSlot{setting.SlotMain, setting.SlotSubagent, setting.SlotAutopilot} {
+		if cfg := directSlotConfig(snap, slot); !cfg.IsZero() {
+			if slots == nil {
+				slots = make(map[setting.ModelSlot]setting.ModelConfig)
+			}
+			if slots[slot].IsZero() {
+				slots[slot] = cfg
+			}
+		}
+	}
+	return slots
+}
+
 func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	var cfg overlay.AutoPoolConfig
 	if h.settings != nil {
@@ -347,7 +391,7 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.Entries = snap.Auto
 		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotMain).Model)
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
-		cfg.Slots = maps.Clone(snap.Models)
+		cfg.Slots = effectiveSlotMap(snap)
 	}
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
 	var curName string
@@ -453,7 +497,7 @@ func (h *Host) openModelPicker() {
 		OnPickModel: func(picked overlay.ModelChoice) {
 			h.dismissOverlay()
 			if h.settings != nil &&
-				setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model) {
+				!h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).IsZero() {
 				if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{}, setting.ScopeUser); err == nil {
 					h.reloadSettingsLive()
 				}
@@ -504,6 +548,21 @@ func (h *Host) openModelPicker() {
 				h.applyMainSlotLive()
 			}
 			h.reconfigureAgentTool()
+			if h.settings != nil {
+				snap := h.settings.Snapshot()
+				for _, s := range []setting.ModelSlot{setting.SlotAutopilot, setting.SlotAutopilotJudge, setting.SlotAutopilotSteer} {
+					if setting.IsAutoModel(snap.ResolveModelConfig(s).Model) {
+						h.rebuildAutopilotJudge()
+						break
+					}
+				}
+				for _, s := range []setting.ModelSlot{setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall, setting.SlotReflectSkill} {
+					if setting.IsAutoModel(snap.ResolveModelConfig(s).Model) {
+						h.agentReloadPending = true
+						break
+					}
+				}
+			}
 			if h.reminders != nil {
 				h.reminders.RequeueSystemReminders()
 			}
@@ -528,10 +587,7 @@ func (h *Host) openModelPicker() {
 			h.reloadSettingsLive()
 			shadowed := false
 			if h.settings != nil {
-				var actual setting.ModelConfig
-				if snap := h.settings.Snapshot(); snap != nil && snap.Models != nil {
-					actual = snap.Models[slot]
-				}
+				actual := directSlotConfig(h.settings.Snapshot(), slot)
 				shadowed = !sameModelConfig(actual, cfg)
 			}
 			switch slot {
@@ -546,7 +602,7 @@ func (h *Host) openModelPicker() {
 				}
 			case setting.SlotAutopilot, setting.SlotAutopilotJudge, setting.SlotAutopilotSteer:
 				h.rebuildAutopilotJudge()
-			case setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall:
+			case setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall, setting.SlotReflectSkill:
 				h.agentReloadPending = true
 			}
 			c, p := h.buildModelPickerData()
@@ -586,6 +642,7 @@ func (h *Host) openModelPicker() {
 				(pid == "" || h.currentModel.Provider == pid) &&
 				(auth == "" || h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 				h.applyThinkingEffort(effort, true)
+				picker.SetAutoConfig(h.buildAutoPoolConfig())
 			}
 		},
 		OnConnect: connectAndFetch,

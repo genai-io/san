@@ -1048,37 +1048,37 @@ func (m *ModelPicker) footerHints() string {
 		switch row.kind {
 		case rowKindAutoHeader:
 			if len(m.autoCfg.Entries) == 0 {
-				return "↑/↓ navigate · Enter configure Auto · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter configure Auto · Tab switch · Esc close"
 			}
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
 		case rowKindAutoConfigure:
-			return "↑/↓ navigate · Enter configure Auto pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter configure Auto pool · Tab switch · Esc close"
 		case rowKindAutoPoolModel:
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
 		case rowKindProviderHeader:
 			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Tab switch · Esc close"
 			}
 			if row.hasAuth {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Tab Auto · Esc close"
+			return "↑/↓ navigate · Tab switch · Esc close"
 		case rowKindConnectToggle:
-			return "↑/↓ navigate · Enter expand/collapse · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter expand/collapse · Tab switch · Esc close"
 		case rowKindConnectAuth:
 			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter connect · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter connect · Tab switch · Esc close"
 		}
 	}
-	return "↑/↓ navigate · ←/→ effort · Enter select · Tab Auto · Esc close"
+	return "↑/↓ navigate · ←/→ effort · Enter select · Tab switch · Esc close"
 }
 
 func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
@@ -1101,7 +1101,7 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 			}
 			text = "Auto active → " + extra + ". Press Enter to edit pool."
 		} else {
-			text = fmt.Sprintf("Auto pool (%d models) — cache-sticky for Main, per-task for Subagents. Press Enter to activate or Ctrl+E to edit.", len(m.autoCfg.Entries))
+			text = fmt.Sprintf("Auto pool (%d models) — routes Main while protecting warm KV caches. Press Enter to activate for Main, or Ctrl+E to edit.", len(m.autoCfg.Entries))
 		}
 	case rowKindAutoConfigure:
 		text = "Open the Auto tab to pick models and thinking levels for automatic routing."

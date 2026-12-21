@@ -322,13 +322,12 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 			}
 			switch slot {
 			case SlotMain:
-				if strings.EqualFold(strings.TrimSpace(d.Model), AutoRouteName) {
-					d.Model = ""
-				}
+				d.Model = ""
 			case SlotSubagent:
-				if strings.EqualFold(strings.TrimSpace(d.SubagentModel), AutoRouteName) {
-					d.SubagentModel = ""
-				}
+				d.SubagentModel = ""
+			case SlotAutopilot:
+				d.AutoPilot.Model = ""
+				d.AutoPilot.ThinkingEffort = ""
 			}
 			return
 		}

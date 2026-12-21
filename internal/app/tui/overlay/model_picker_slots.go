@@ -123,6 +123,10 @@ func (m *ModelPicker) cycleTab(step int) {
 
 func (m *ModelPicker) switchToTab(idx int) {
 	if idx == m.activeTab {
+		if m.slotPicker.active {
+			m.slotPicker = slotPickerState{}
+			m.Changed()
+		}
 		return
 	}
 	m.slotPicker = slotPickerState{}
@@ -222,6 +226,19 @@ func (m *ModelPicker) rebuildSlotRows() {
 	m.slotSelected = target
 }
 
+func choiceAuthRank(auth string) int {
+	switch llm.AuthMethod(strings.ToLower(strings.TrimSpace(auth))) {
+	case llm.AuthSubscription, llm.AuthCoding:
+		return 0
+	case llm.AuthVertex:
+		return 1
+	case llm.AuthAPIKey:
+		return 3
+	default:
+		return 2
+	}
+}
+
 func (m *ModelPicker) findChoiceForModelRef(ref string) (ModelChoice, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -237,10 +254,37 @@ func (m *ModelPicker) findChoiceForModelRef(ref string) (ModelChoice, bool) {
 			matched = append(matched, c)
 		}
 	}
-	if len(matched) == 1 {
-		return matched[0], true
+	if len(matched) == 0 {
+		return ModelChoice{}, false
 	}
-	return ModelChoice{}, false
+	best := matched[0]
+	bestRank := choiceAuthRank(best.AuthMethod)
+	for _, c := range matched[1:] {
+		if rank := choiceAuthRank(c.AuthMethod); rank < bestRank {
+			best = c
+			bestRank = rank
+		}
+	}
+	return best, true
+}
+
+func (m *ModelPicker) formatSlotConfigShort(cfg setting.ModelConfig) string {
+	if strings.TrimSpace(cfg.Model) == "" {
+		var parts []string
+		parts = append(parts, "Main")
+		if eff := strings.TrimSpace(cfg.Effort); eff != "" {
+			parts = append(parts, eff)
+		}
+		if cfg.Strict {
+			parts = append(parts, "strict")
+		}
+		return strings.Join(parts, " · ")
+	}
+	short, _ := m.formatModelRefShort(cfg.Model)
+	if eff := strings.TrimSpace(cfg.Effort); eff != "" {
+		short += " (" + eff + ")"
+	}
+	return short
 }
 
 func (m *ModelPicker) formatModelRefShort(ref string) (string, bool) {
@@ -269,6 +313,15 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 	if !m.slotPicker.active {
 		return
 	}
+	var prevKind slotPickKind
+	var prevRef string
+	hasPrev := false
+	if !selectCurrent && m.slotPicker.selected >= 0 && m.slotPicker.selected < len(m.slotPicker.rows) {
+		prev := m.slotPicker.rows[m.slotPicker.selected]
+		prevKind = prev.kind
+		prevRef = prev.ref
+		hasPrev = true
+	}
 	curCfg := m.slotConfig(m.slotPicker.meta.slot)
 	parentSlot := setting.ParentModelSlot(m.slotPicker.meta.slot)
 	var parentCfg setting.ModelConfig
@@ -292,7 +345,7 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 
 	rows := make([]slotPickRow, 0, len(m.choices)+4)
 	if parentHasExplicit {
-		parentVal, _ := m.formatModelRefShort(parentCfg.Model)
+		parentVal := m.formatSlotConfigShort(parentCfg)
 		inheritTitle := fmt.Sprintf("Inherit from %s", slotDisplayLabel(parentSlot))
 		if matches(inheritTitle, parentVal, "inherit", "default", "reset") {
 			rows = append(rows, slotPickRow{
@@ -380,14 +433,20 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 	}
 	sort.Strings(groupOrder)
 
-	curEntry := setting.AutoModelEntry{Model: curCfg.Model}
+	var activeChoice ModelChoice
+	hasActiveChoice := false
+	if !curCfg.IsZero() && !curCfg.IsInherit() && !setting.IsAutoModel(curCfg.Model) && strings.TrimSpace(curCfg.Model) != "" {
+		activeChoice, hasActiveChoice = m.findChoiceForModelRef(curCfg.Model)
+	}
 	for _, key := range groupOrder {
 		g := groupMap[key]
 		rows = append(rows, slotPickRow{kind: slotPickHeader, title: g.header})
 		for _, c := range g.models {
 			ref := canonicalChoiceRef(c)
-			isActive := !curCfg.IsZero() && !curCfg.IsInherit() && !setting.IsAutoModel(curCfg.Model) &&
-				(strings.EqualFold(curCfg.Model, ref) || autoEntryMatchesChoice(curEntry, c))
+			isActive := hasActiveChoice &&
+				c.ProviderID == activeChoice.ProviderID &&
+				c.AuthMethod == activeChoice.AuthMethod &&
+				c.ModelID == activeChoice.ModelID
 			rows = append(rows, slotPickRow{
 				kind:   slotPickModel,
 				choice: c,
@@ -406,6 +465,13 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 				break
 			}
 		}
+	} else if hasPrev {
+		for i, r := range rows {
+			if r.focusable() && r.kind == prevKind && r.ref == prevRef {
+				target = i
+				break
+			}
+		}
 	}
 	if target < 0 {
 		for i, r := range rows {
@@ -419,7 +485,9 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 		target = 0
 	}
 	m.slotPicker.selected = target
-	m.slotPicker.scroll = 0
+	if selectCurrent || !hasPrev {
+		m.slotPicker.scroll = 0
+	}
 }
 
 func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
@@ -531,6 +599,11 @@ func (m *ModelPicker) handleSlotPickerKey(k term.KeyEvent) bool {
 				return true
 			}
 			slot := m.slotPicker.meta.slot
+			if row.active {
+				m.slotPicker = slotPickerState{}
+				m.Changed()
+				return true
+			}
 			var next setting.ModelConfig
 			switch row.kind {
 			case slotPickInheritParent:
@@ -715,8 +788,12 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 	if m.slotSelected < m.slotScroll {
 		m.slotScroll = m.slotSelected
 	}
-	if m.slotScroll > 0 && m.slotSelected == m.slotScroll && !m.slotRows[m.slotScroll-1].focusable() {
-		m.slotScroll--
+	top := m.slotSelected
+	for top > 0 && !m.slotRows[top-1].focusable() {
+		top--
+	}
+	if top < m.slotScroll {
+		m.slotScroll = top
 	}
 	for m.slotScroll > 0 {
 		need := len(m.slotRows) - (m.slotScroll - 1)
@@ -806,7 +883,7 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
-				short, _ := m.formatModelRefShort(pcfg.Model)
+				short := m.formatSlotConfigShort(pcfg)
 				return th.Fg(th.Dim, fmt.Sprintf("inherit · %s (%s)", slotDisplayLabel(parentSlot), short))
 			}
 		}
@@ -814,10 +891,28 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 	}
 	if cfg.IsInherit() {
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
-		if parentSlot != "" && !m.slotConfig(parentSlot).IsZero() {
-			return th.Fg(th.Muted, "inherit · Main (override)")
+		if parentSlot != "" {
+			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+				return th.Fg(th.Muted, "inherit · Main (override)")
+			}
 		}
 		return th.Fg(th.Dim, "inherit · Main")
+	}
+	if strings.TrimSpace(cfg.Model) == "" {
+		base := "inherit · Main"
+		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
+			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+				base = fmt.Sprintf("inherit · %s (%s)", slotDisplayLabel(parentSlot), m.formatSlotConfigShort(pcfg))
+			}
+		}
+		parts := []string{th.Fg(th.Muted, base)}
+		if eff := strings.TrimSpace(cfg.Effort); eff != "" {
+			parts = append(parts, th.Fg(th.Focus, "("+eff+")"))
+		}
+		if cfg.Strict {
+			parts = append(parts, th.Fg(th.Warning, "strict"))
+		}
+		return strings.Join(parts, "  ")
 	}
 	if setting.IsAutoModel(cfg.Model) {
 		var parts []string
@@ -887,8 +982,23 @@ func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) [
 	if m.slotPicker.selected < m.slotPicker.scroll {
 		m.slotPicker.scroll = m.slotPicker.selected
 	}
-	if m.slotPicker.scroll > 0 && m.slotPicker.selected == m.slotPicker.scroll && !m.slotPicker.rows[m.slotPicker.scroll-1].focusable() {
-		m.slotPicker.scroll--
+	top := m.slotPicker.selected
+	for top > 0 && !m.slotPicker.rows[top-1].focusable() {
+		top--
+	}
+	if top < m.slotPicker.scroll {
+		m.slotPicker.scroll = top
+	}
+	for m.slotPicker.scroll > 0 {
+		need := len(m.slotPicker.rows) - (m.slotPicker.scroll - 1)
+		if m.slotPicker.scroll-1 > 0 && listBudget > 1 {
+			need++
+		}
+		if need <= listBudget {
+			m.slotPicker.scroll--
+		} else {
+			break
+		}
 	}
 	for m.slotPicker.scroll < m.slotPicker.selected {
 		used := 0
