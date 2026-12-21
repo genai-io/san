@@ -84,6 +84,43 @@ type modelListRow struct {
 	expanded     bool
 }
 
+type rowIdentity struct {
+	valid      bool
+	kind       modelRowKind
+	providerID string
+	auth       llm.AuthMethod
+	modelID    string
+}
+
+func (r modelListRow) identity() rowIdentity {
+	switch r.kind {
+	case rowKindModel:
+		return rowIdentity{
+			valid:      true,
+			kind:       rowKindModel,
+			providerID: r.choice.ProviderID,
+			auth:       llm.AuthMethod(r.choice.AuthMethod),
+			modelID:    r.choice.ModelID,
+		}
+	case rowKindProviderHeader, rowKindConnectAuth:
+		pid := r.provider.ID
+		auth := r.auth.AuthMethod
+		if pid == "" {
+			pid = r.auth.ProviderID
+		}
+		return rowIdentity{
+			valid:      true,
+			kind:       r.kind,
+			providerID: pid,
+			auth:       auth,
+		}
+	case rowKindConnectToggle:
+		return rowIdentity{valid: true, kind: rowKindConnectToggle}
+	default:
+		return rowIdentity{}
+	}
+}
+
 type credFormState struct {
 	active     bool
 	providerID string
@@ -99,12 +136,12 @@ type credFormState struct {
 
 // ModelPicker renders San's unified /models overlay inside a rounded card:
 //   - Search input with live filtering across models and providers
-//   - Connected providers as clean group headers (focusable for r refresh,
-//     e edit credentials, d disconnect) with indented selectable model rows
+//   - Connected providers as clean group headers (focusable for Ctrl+R refresh,
+//     Ctrl+E edit credentials, Ctrl+D disconnect) with indented model rows
 //     (single ● indicator on the active model, context window, ←/→ effort)
 //   - Collapsible "+ Connect provider" section at the bottom (auto-expanded
-//     when no providers are connected or when search matches an unconnected
-//     provider) with inline credential form and OAuth login support.
+//     when no providers are connected or while searching) with inline
+//     credential form and OAuth login support.
 type ModelPicker struct {
 	tui.Node
 	choices   []ModelChoice
@@ -166,7 +203,16 @@ func (m *ModelPicker) findAuthMeta(pid string, auth llm.AuthMethod) (ProviderEnt
 	return ProviderEntry{}, AuthMethodEntry{}, false
 }
 
+func hasEditableVars(am AuthMethodEntry) bool {
+	return len(am.EnvVars) > 0 || len(am.OptionalEnvVars) > 0
+}
+
 func (m *ModelPicker) rebuildRows(selectCurrent bool) {
+	var prevID rowIdentity
+	if !selectCurrent && m.selected >= 0 && m.selected < len(m.rows) {
+		prevID = m.rows[m.selected].identity()
+	}
+
 	q := strings.ToLower(strings.TrimSpace(string(m.query)))
 
 	type connGroup struct {
@@ -185,14 +231,18 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	groupMap := make(map[string]*connGroup)
 	var groupOrder []string
 	ensureGroup := func(pid string, auth llm.AuthMethod, fallbackHeader string) *connGroup {
-		key := pid
-		if auth != "" {
-			key += ":" + string(auth)
+		prov, am, ok := m.findAuthMeta(pid, auth)
+		normAuth := auth
+		if normAuth == "" && ok {
+			normAuth = am.AuthMethod
 		}
-		if g, ok := groupMap[key]; ok {
+		key := pid
+		if normAuth != "" {
+			key += ":" + string(normAuth)
+		}
+		if g, exists := groupMap[key]; exists {
 			return g
 		}
-		prov, am, ok := m.findAuthMeta(pid, auth)
 		vendor := prov.Name
 		if vendor == "" {
 			vendor = fallbackHeader
@@ -212,7 +262,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		g := &connGroup{
 			key:      key,
 			pid:      pid,
-			auth:     auth,
+			auth:     normAuth,
 			vendor:   vendor,
 			authDisp: authDisp,
 			provider: prov,
@@ -224,8 +274,6 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		return g
 	}
 
-	// Register all connected provider auth methods first so connected providers
-	// with 0 cached models still expose refresh/disconnect controls.
 	for _, p := range m.providers {
 		for _, am := range p.AuthMethods {
 			if am.Status == llm.StatusConnected {
@@ -235,13 +283,18 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	}
 
 	for _, c := range m.choices {
+		g := ensureGroup(c.ProviderID, llm.AuthMethod(c.AuthMethod), c.ProviderName)
 		if q != "" {
-			hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderName + " " + c.ProviderID + " " + c.AuthMethod + " " + c.ProviderID + ":" + c.AuthMethod + " " + c.Description)
+			hay := strings.ToLower(
+				c.Display + " " + c.ModelID + " " + c.ProviderName + " " +
+					g.vendor + " " + g.authDisp + " " +
+					c.ProviderID + " " + string(g.auth) + " " +
+					c.ProviderID + ":" + string(g.auth) + " " + c.Description,
+			)
 			if !strings.Contains(hay, q) {
 				continue
 			}
 		}
-		g := ensureGroup(c.ProviderID, llm.AuthMethod(c.AuthMethod), c.ProviderName)
 		g.models = append(g.models, c)
 		if c.Current {
 			g.hasCur = true
@@ -295,7 +348,6 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		}
 	}
 
-	// Collect unconnected (available / not configured) provider auth methods.
 	type unconnItem struct {
 		provider ProviderEntry
 		auth     AuthMethodEntry
@@ -325,7 +377,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 
 	if len(unconnected) > 0 {
 		expanded := connectedCount == 0 || m.connectExpanded || q != ""
-		if connectedCount > 0 {
+		if connectedCount > 0 && q == "" {
 			m.rows = append(m.rows, modelListRow{
 				kind:         rowKindConnectToggle,
 				connectCount: len(unconnected),
@@ -353,6 +405,14 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		}
 	}
 
+	if m.credForm.active {
+		if idx := m.findRowByCredForm(); idx >= 0 {
+			m.selected = idx
+			m.Changed()
+			return
+		}
+	}
+
 	if selectCurrent {
 		switch {
 		case curIdx >= 0:
@@ -368,10 +428,45 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	} else if len(m.rows) == 0 {
 		m.selected = 0
 		m.scrollTop = 0
+	} else if prevID.valid {
+		if idx := m.findRowByIdentity(prevID); idx >= 0 {
+			m.selected = idx
+		} else if m.selected >= len(m.rows) {
+			m.selected = len(m.rows) - 1
+		}
 	} else if m.selected >= len(m.rows) {
 		m.selected = len(m.rows) - 1
 	}
 	m.Changed()
+}
+
+func (m *ModelPicker) findRowByCredForm() int {
+	for i, r := range m.rows {
+		if (r.kind == rowKindProviderHeader || r.kind == rowKindConnectAuth) &&
+			r.hasAuth && r.auth.ProviderID == m.credForm.providerID && r.auth.AuthMethod == m.credForm.auth {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *ModelPicker) findRowByIdentity(id rowIdentity) int {
+	for i, r := range m.rows {
+		if r.identity() == id {
+			return i
+		}
+	}
+	// If a connected provider just became unconnected (or vice versa), match on provider+auth.
+	if id.kind == rowKindProviderHeader || id.kind == rowKindConnectAuth {
+		for i, r := range m.rows {
+			ri := r.identity()
+			if (ri.kind == rowKindProviderHeader || ri.kind == rowKindConnectAuth) &&
+				ri.providerID == id.providerID && ri.auth == id.auth {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
@@ -432,10 +527,11 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyRune:
-		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
+		if k.Mod.Has(term.ModCtrl) {
+			m.handleProviderCtrlKey(k.Rune)
 			return true
 		}
-		if len(m.query) == 0 && m.handleProviderActionKey(k.Rune) {
+		if k.Mod.Has(term.ModAlt) {
 			return true
 		}
 		m.query = append(m.query, k.Rune)
@@ -446,19 +542,16 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	return true
 }
 
-func (m *ModelPicker) handleProviderActionKey(r rune) bool {
+func (m *ModelPicker) handleProviderCtrlKey(r rune) bool {
 	if m.selected < 0 || m.selected >= len(m.rows) {
 		return false
 	}
 	row := m.rows[m.selected]
-	if row.kind != rowKindProviderHeader && row.kind != rowKindConnectAuth {
-		return false
-	}
-	if !row.hasAuth {
+	if (row.kind != rowKindProviderHeader && row.kind != rowKindConnectAuth) || !row.hasAuth {
 		return false
 	}
 	switch r {
-	case 'd':
+	case 'd', 'D':
 		if row.auth.Status == llm.StatusConnected {
 			m.SetStatus("Disconnecting…", false)
 			if m.callbacks.OnDisconnect != nil {
@@ -466,7 +559,7 @@ func (m *ModelPicker) handleProviderActionKey(r rune) bool {
 			}
 			return true
 		}
-	case 'r':
+	case 'r', 'R':
 		if row.auth.Status == llm.StatusConnected {
 			m.SetStatus("Refreshing models…", false)
 			if m.callbacks.OnRefresh != nil {
@@ -474,8 +567,8 @@ func (m *ModelPicker) handleProviderActionKey(r rune) bool {
 			}
 			return true
 		}
-	case 'e':
-		if len(row.auth.EnvVars) > 0 || len(row.auth.OptionalEnvVars) > 0 {
+	case 'e', 'E':
+		if hasEditableVars(row.auth) {
 			m.openCredentialForm(row.auth)
 			return true
 		}
@@ -678,19 +771,34 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 
 		budget := CardBodyHeight(ctx.Viewport.Height, false, true)
-		listLimit := max(2, budget-3)
+		footer := m.renderSelectionDesc(th, innerW)
+		footerNeed := len(footer)
+		if m.statusText != "" {
+			footerNeed++
+		}
+		if footerNeed > 0 {
+			footerNeed++ // separator blank line added by RenderCard
+		}
+		bodyBudget := max(2, budget-footerNeed)
 
-		body, footer := m.renderModelsBody(th, innerW, listLimit)
+		body := m.renderModelsBody(th, innerW, bodyBudget)
 
 		searchCount := ""
 		if len(m.query) > 0 {
-			cnt := 0
+			modelCnt, connCnt := 0, 0
 			for _, r := range m.rows {
-				if r.kind == rowKindModel {
-					cnt++
+				switch r.kind {
+				case rowKindModel:
+					modelCnt++
+				case rowKindConnectAuth:
+					connCnt++
 				}
 			}
-			searchCount = formatFilterCount(cnt, len(m.choices))
+			if modelCnt > 0 || connCnt == 0 {
+				searchCount = formatFilterCount(modelCnt, len(m.choices))
+			} else {
+				searchCount = fmt.Sprintf("(%d providers)", connCnt)
+			}
 		}
 
 		hints := m.footerHints()
@@ -706,7 +814,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			Focused:       m.focused,
 			ShowCursor:    !m.credForm.active,
 			Body:          body,
-			MinBodyHeight: max(4, budget-len(footer)-1),
+			MinBodyHeight: max(4, bodyBudget),
 			Footer:        footer,
 			Status:        m.statusText,
 			StatusErr:     m.statusErr,
@@ -727,26 +835,76 @@ func (m *ModelPicker) footerHints() string {
 		return "Type or paste " + noun + " · Enter save & connect · Esc cancel"
 	}
 	if m.selected >= 0 && m.selected < len(m.rows) {
-		switch m.rows[m.selected].kind {
+		row := m.rows[m.selected]
+		switch row.kind {
 		case rowKindProviderHeader:
-			return "↑/↓ navigate · r refresh · e edit · d disconnect · Esc close"
+			if row.hasAuth && hasEditableVars(row.auth) {
+				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Esc close"
+			}
+			return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Esc close"
 		case rowKindConnectToggle:
 			return "↑/↓ navigate · Enter expand/collapse · Esc close"
 		case rowKindConnectAuth:
-			return "↑/↓ navigate · Enter connect · e edit · Esc close"
+			if row.hasAuth && hasEditableVars(row.auth) {
+				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Esc close"
+			}
+			return "↑/↓ navigate · Enter connect · Esc close"
 		}
 	}
 	return "↑/↓ navigate · ←/→ effort · Enter select · Esc close"
 }
 
-func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]string, []string) {
+func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
+	if m.credForm.active || m.selected < 0 || m.selected >= len(m.rows) {
+		return nil
+	}
+	row := m.rows[m.selected]
+	var text string
+	switch row.kind {
+	case rowKindModel:
+		text = strings.TrimSpace(row.choice.Description)
+	case rowKindProviderHeader:
+		var acts []string
+		acts = append(acts, "Enter/Ctrl+R refresh")
+		if row.hasAuth && hasEditableVars(row.auth) {
+			acts = append(acts, "Ctrl+E edit")
+		}
+		acts = append(acts, "Ctrl+D disconnect")
+		if row.hasAuth && row.auth.StatusDetail != "" {
+			text = fmt.Sprintf("Connected (%s) — %s.", row.auth.StatusDetail, strings.Join(acts, ", "))
+		} else {
+			text = "Connected provider — " + strings.Join(acts, ", ") + "."
+		}
+	case rowKindConnectToggle:
+		text = "Expand to connect another provider or add another auth method."
+	case rowKindConnectAuth:
+		if row.hasAuth && row.auth.Hint != "" {
+			text = row.auth.Hint
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	wrapped := ansi.Wrap(th.Fg(th.Muted, text), max(1, w-2))
+	if len(wrapped) > 2 {
+		wrapped = wrapped[:2]
+		wrapped[1] = ansi.Truncate(wrapped[1], max(1, w-3), "…")
+	}
+	out := make([]string, 0, len(wrapped))
+	for _, dl := range wrapped {
+		out = append(out, "  "+dl)
+	}
+	return out
+}
+
+func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []string {
 	if len(m.rows) == 0 {
 		if len(m.query) > 0 {
-			return []string{"  " + th.Fg(th.Muted, "No models or providers match the filter")}, nil
+			return []string{"  " + th.Fg(th.Muted, "No models or providers match the filter")}
 		}
 		return []string{
 			"  " + th.Style().Fg(th.Warning).Bold().Render("⚠  No Providers Available"),
-		}, nil
+		}
 	}
 
 	nameColW := 18
@@ -770,19 +928,79 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 	}
 	nameColW = min(nameColW, max(16, w-28))
 
+	var credLines []string
+	if m.credForm.active {
+		credLines = m.renderCredForm(th, w)
+	}
+	rowHeight := func(idx int) int {
+		if m.credForm.active && idx == m.selected &&
+			(m.rows[idx].kind == rowKindProviderHeader || m.rows[idx].kind == rowKindConnectAuth) {
+			return 1 + len(credLines)
+		}
+		return 1
+	}
+
+	// Clamp scrollTop against both shrinking rows and the selected row (+ inline credForm).
+	if m.scrollTop < 0 {
+		m.scrollTop = 0
+	}
+	if m.scrollTop >= len(m.rows) {
+		m.scrollTop = max(0, len(m.rows)-1)
+	}
 	if m.selected < m.scrollTop {
 		m.scrollTop = m.selected
 	}
-	if m.selected >= m.scrollTop+listLimit {
-		m.scrollTop = m.selected - listLimit + 1
+
+	// Pull scrollTop upward when remaining rows fit inside bodyBudget so collapsing
+	// sections never leaves stale empty space below an "↑ more above" indicator.
+	for m.scrollTop > 0 {
+		need := 0
+		for i := m.scrollTop - 1; i < len(m.rows); i++ {
+			need += rowHeight(i)
+		}
+		if m.scrollTop-1 > 0 {
+			need++ // "↑ more above"
+		}
+		if need <= bodyBudget {
+			m.scrollTop--
+		} else {
+			break
+		}
+	}
+
+	// Advance scrollTop until the selected row (and its full inline credForm) fit inside bodyBudget.
+	for m.scrollTop < m.selected {
+		used := 0
+		if m.scrollTop > 0 {
+			used++ // "↑ more above"
+		}
+		for i := m.scrollTop; i <= m.selected; i++ {
+			used += rowHeight(i)
+		}
+		if m.selected < len(m.rows)-1 {
+			used++ // reserve 1 line for "↓ more below"
+		}
+		if used <= bodyBudget {
+			break
+		}
+		m.scrollTop++
 	}
 
 	var body []string
-	end := min(len(m.rows), m.scrollTop+listLimit)
 	if m.scrollTop > 0 {
 		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
 	}
-	for i := m.scrollTop; i < end; i++ {
+
+	renderedEnd := m.scrollTop
+	for i := m.scrollTop; i < len(m.rows); i++ {
+		h := rowHeight(i)
+		reserveBelow := 0
+		if i < len(m.rows)-1 {
+			reserveBelow = 1
+		}
+		if len(body)+h+reserveBelow > bodyBudget && i > m.scrollTop {
+			break
+		}
 		row := m.rows[i]
 		isSel := i == m.selected
 
@@ -795,11 +1013,11 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 			right := th.Fg(th.Dim, "connected")
 			if isSel && row.hasAuth {
 				var acts []string
-				acts = append(acts, "r refresh")
-				if len(row.auth.EnvVars) > 0 || len(row.auth.OptionalEnvVars) > 0 {
-					acts = append(acts, "e edit")
+				acts = append(acts, "Ctrl+R refresh")
+				if hasEditableVars(row.auth) {
+					acts = append(acts, "Ctrl+E edit")
 				}
-				acts = append(acts, "d disconnect")
+				acts = append(acts, "Ctrl+D disconnect")
 				right = th.Fg(th.Muted, strings.Join(acts, " · "))
 			}
 			var line string
@@ -810,7 +1028,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 			if m.credForm.active && isSel {
-				body = append(body, m.renderCredForm(th, w)...)
+				body = append(body, credLines...)
 			}
 
 		case rowKindModel:
@@ -852,16 +1070,16 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case rowKindConnectToggle:
-			arrow := "▸"
+			prefix := "▸ "
 			if row.expanded {
-				arrow = "▾"
+				prefix = "▾ "
 			}
-			label := fmt.Sprintf("%s + Connect provider (%d available)", arrow, row.connectCount)
+			label := fmt.Sprintf("+ Connect provider (%d available)", row.connectCount)
 			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.Focus).Bold().Render(label)
+				line = th.Style().Fg(th.Focus).Bold().Render(prefix + label)
 			} else {
-				line = "  " + th.Fg(th.Focus, label)
+				line = "  " + th.Fg(th.Focus, prefix+label)
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 
@@ -882,46 +1100,15 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, listLimit int) ([]str
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 			if m.credForm.active && isSel {
-				body = append(body, m.renderCredForm(th, w)...)
+				body = append(body, credLines...)
 			}
 		}
+		renderedEnd = i + 1
 	}
-	if end < len(m.rows) {
+	if renderedEnd < len(m.rows) {
 		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
 	}
-
-	var desc []string
-	if m.selected >= 0 && m.selected < len(m.rows) {
-		row := m.rows[m.selected]
-		var text string
-		switch row.kind {
-		case rowKindModel:
-			text = strings.TrimSpace(row.choice.Description)
-		case rowKindProviderHeader:
-			if row.hasAuth && row.auth.StatusDetail != "" {
-				text = fmt.Sprintf("Connected (%s) — press r to refresh models or d to disconnect.", row.auth.StatusDetail)
-			} else {
-				text = "Connected provider — press r to refresh models or d to disconnect."
-			}
-		case rowKindConnectToggle:
-			text = "Expand to connect another provider or add another auth method."
-		case rowKindConnectAuth:
-			if row.hasAuth && row.auth.Hint != "" {
-				text = row.auth.Hint
-			}
-		}
-		if text != "" {
-			wrapped := ansi.Wrap(th.Fg(th.Muted, text), max(1, w-2))
-			if len(wrapped) > 2 {
-				wrapped = wrapped[:2]
-				wrapped[1] = ansi.Truncate(wrapped[1], max(1, w-3), "…")
-			}
-			for _, dl := range wrapped {
-				desc = append(desc, "  "+dl)
-			}
-		}
-	}
-	return body, desc
+	return body
 }
 
 func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {

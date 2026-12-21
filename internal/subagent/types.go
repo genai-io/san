@@ -384,9 +384,15 @@ var modelAliases = map[string]string{
 
 // resolveModelAlias returns the full model ID for a known alias,
 // or the input unchanged if it is not an alias.
-func resolveModelAlias(model string) string {
+// ResolveModelAlias expands short Claude model aliases (haiku, sonnet, opus)
+// to their canonical model IDs, returning model unchanged otherwise.
+func ResolveModelAlias(model string) string {
 	if full, ok := modelAliases[model]; ok {
 		return full
 	}
 	return model
+}
+
+func resolveModelAlias(model string) string {
+	return ResolveModelAlias(model)
 }

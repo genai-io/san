@@ -150,24 +150,47 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	explicitModel := strings.TrimSpace(opts.Model)
 	reqModel := ""
 	if explicitModel != "" {
+		overrideModel := explicitModel
+		if parsed, err := llm.ParseModelRef(explicitModel); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" {
+			overrideModel = subagent.ResolveModelAlias(parsed.ModelID)
+		}
 		resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotSubagent,
-			Override: setting.ModelConfig{Model: explicitModel, Strict: true},
+			Override: setting.ModelConfig{Model: overrideModel, Strict: true},
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
 		})
 		if rerr != nil {
 			return rerr
 		}
-		provider, modelID = resolved.Provider, resolved.ModelID
-		reqModel = llm.FormatModelRef(resolved.ProviderID, resolved.AuthMethod, resolved.ModelID)
-		resolveErr = nil
+		if resolved.Provider != nil && resolved.ModelID != "" {
+			provider, modelID = resolved.Provider, resolved.ModelID
+			reqModel = llm.FormatModelRef(resolved.ProviderID, resolved.AuthMethod, resolved.ModelID)
+			resolveErr = nil
+		}
 	} else if provider == nil || modelID == "" {
 		if resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotSubagent,
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
-		}); rerr == nil && resolved.Provider != nil && resolved.ModelID != "" {
+		}); rerr != nil {
+			if workerSettings.ResolveModelConfig(setting.SlotSubagent).Strict {
+				return rerr
+			}
+		} else if resolved.Provider != nil && resolved.ModelID != "" {
 			provider, modelID = resolved.Provider, resolved.ModelID
 			resolveErr = nil
+		}
+		if (provider == nil || modelID == "") && !workerSettings.ResolveModelConfig(setting.SlotMain).IsZero() {
+			if resolved, rerr := router.Route(ctx, llm.RouteRequest{
+				Slot:     setting.SlotMain,
+				Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+			}); rerr != nil {
+				if workerSettings.ResolveModelConfig(setting.SlotMain).Strict {
+					return rerr
+				}
+			} else if resolved.Provider != nil && resolved.ModelID != "" {
+				provider, modelID = resolved.Provider, resolved.ModelID
+				resolveErr = nil
+			}
 		}
 	}
 	if provider == nil || modelID == "" {

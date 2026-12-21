@@ -121,8 +121,10 @@ registration itself does not grant trust or restore historical authorizations.
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
 - The picker opens on the model in use. Each row shows the reasoning level that
   model runs at; `←` / `→` step the highlighted model's level and save it per
-  model, the same preference `Ctrl+T` changes for the current model. `Tab`
-  switches between **Models**, **Providers**, and **Roles**.
+  model, the same preference `Ctrl+T` changes for the current model. Focus a
+  connected provider header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`),
+  or disconnect (`Ctrl+D`), or expand **+ Connect provider** at the bottom to
+  add another provider or auth method.
 - Multiple auth methods for the same provider (for example `openai:api_key` and
   `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
   connected at once and appear under separate headers in `/models`.
