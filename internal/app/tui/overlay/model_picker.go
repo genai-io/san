@@ -168,6 +168,7 @@ type ModelPicker struct {
 	tabSpans  []tabSpan
 
 	autoCfg                AutoPoolConfig
+	autoQuery              []rune
 	autoRows               []autoListRow
 	autoSelected           int
 	autoScroll             int
@@ -186,6 +187,7 @@ type ModelPicker struct {
 	connectExpanded    bool
 	selected           int
 	scrollTop          int
+	maxHeightPct       int
 	focused            bool
 	interacted         bool
 
@@ -226,6 +228,15 @@ func (m *ModelPicker) SetStatus(text string, isErr bool) {
 	m.statusText = text
 	m.statusErr = isErr
 	m.Changed()
+}
+
+// SetMaxHeightPct configures the card's viewport height budget percentage
+// (defaults to 85 when unset).
+func (m *ModelPicker) SetMaxHeightPct(pct int) {
+	if pct > 0 && pct <= 96 {
+		m.maxHeightPct = pct
+		m.Changed()
+	}
 }
 
 func (m *ModelPicker) Focused() bool     { return m.focused }
@@ -585,6 +596,14 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		m.Changed()
 		return true
 	}
+	if m.activeTab == modelTabAuto {
+		m.autoQuery = append(m.autoQuery, []rune(clean)...)
+		m.autoScroll = 0
+		m.autoChipIdx = -1
+		m.rebuildAutoRows("")
+		m.Changed()
+		return true
+	}
 	if m.activeTab == modelTabSlots && m.slotPicker.active {
 		m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
 		m.rebuildSlotPickerRows(false)
@@ -765,8 +784,11 @@ func (m *ModelPicker) activateFocusedRow() {
 			m.callbacks.OnPickModel(row.choice)
 		}
 	case rowKindProviderHeader:
-		if strings.TrimSpace(string(m.query)) == "" && row.groupKey != "" {
-			m.toggleProviderCollapsed(row.groupKey)
+		if row.hasAuth && row.auth.Status == llm.StatusConnected {
+			m.SetStatus("Refreshing models…", false)
+			if m.callbacks.OnRefresh != nil {
+				m.callbacks.OnRefresh(row.auth.ProviderID, row.auth.AuthMethod)
+			}
 		}
 	case rowKindConnectToggle:
 		m.connectExpanded = !m.connectExpanded
@@ -992,8 +1014,12 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		searchable := m.activeTab == modelTabModels || (m.activeTab == modelTabSlots && m.slotPicker.active)
-		budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 32, true, searchable)
+		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || (m.activeTab == modelTabSlots && m.slotPicker.active)
+		maxPct := m.maxHeightPct
+		if maxPct <= 0 {
+			maxPct = 85
+		}
+		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 44, true, searchable)
 
 		var footer []string
 		switch m.activeTab {
@@ -1030,7 +1056,19 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		searchQuery := string(m.query)
 		searchHint := "Type to filter models or providers..."
 		searchCount := ""
-		if m.activeTab == modelTabSlots && m.slotPicker.active {
+		if m.activeTab == modelTabAuto {
+			searchQuery = string(m.autoQuery)
+			searchHint = "Type to filter models for Auto pool..."
+			if len(m.autoQuery) > 0 {
+				cnt := 0
+				for _, r := range m.autoRows {
+					if r.kind == autoRowModel {
+						cnt++
+					}
+				}
+				searchCount = formatFilterCount(cnt, len(m.choices))
+			}
+		} else if m.activeTab == modelTabSlots && m.slotPicker.active {
 			searchQuery = string(m.slotPicker.query)
 			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.displayName())
 			if len(m.slotPicker.query) > 0 {
@@ -1125,10 +1163,10 @@ func (m *ModelPicker) footerHints() string {
 		case rowKindProviderHeader:
 			var parts []string
 			if strings.TrimSpace(string(m.query)) == "" {
-				parts = append(parts, "Space/Enter fold")
+				parts = append(parts, "←/→/Space fold")
 			}
 			if row.hasAuth {
-				parts = append(parts, "Ctrl+R refresh")
+				parts = append(parts, "Enter/Ctrl+R refresh")
 				if hasEditableVars(row.auth) {
 					parts = append(parts, "Ctrl+E edit")
 				}

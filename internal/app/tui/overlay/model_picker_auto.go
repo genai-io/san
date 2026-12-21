@@ -162,6 +162,8 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 		prevGroupKey = m.autoRows[m.autoSelected].groupKey
 	}
 
+	q := strings.ToLower(strings.TrimSpace(string(m.autoQuery)))
+
 	m.autoRows = m.autoRows[:0]
 
 	poolSubtitle := m.autoUsedBySummary()
@@ -187,22 +189,28 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 		if normAuth == "" && ok {
 			normAuth = am.AuthMethod
 		}
+		hdr := c.ProviderName
+		if ok {
+			hdr = prov.Name
+			if len(prov.AuthMethods) > 1 || am.AuthMethod != llm.AuthAPIKey {
+				hdr += " · " + am.DisplayName
+			}
+		}
+		if hdr == "" {
+			hdr = llm.ProviderDisplayName(llm.ProviderID(c.ProviderID))
+		}
+		if q != "" {
+			hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.ProviderID + " " + hdr + " " + canonicalChoiceRef(c))
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
 		key := c.ProviderID
 		if normAuth != "" {
 			key += ":" + string(normAuth)
 		}
 		g, exists := groupMap[key]
 		if !exists {
-			hdr := c.ProviderName
-			if ok {
-				hdr = prov.Name
-				if len(prov.AuthMethods) > 1 || am.AuthMethod != llm.AuthAPIKey {
-					hdr += " · " + am.DisplayName
-				}
-			}
-			if hdr == "" {
-				hdr = llm.ProviderDisplayName(llm.ProviderID(c.ProviderID))
-			}
 			g = &poolGroup{key: key, header: hdr}
 			groupMap[key] = g
 			groupOrder = append(groupOrder, key)
@@ -224,10 +232,20 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 
 	matchedEntries := make(map[int]bool, len(m.autoCfg.Entries))
-	if len(groupOrder) == 0 && len(m.autoCfg.Entries) == 0 {
+	for _, c := range m.choices {
+		if idx := m.findAutoEntryIndex(c); idx >= 0 {
+			matchedEntries[idx] = true
+		}
+	}
+
+	if len(groupOrder) == 0 && (len(m.autoCfg.Entries) == 0 || q != "") {
+		emptyMsg := "Connect at least one provider in the Models tab first."
+		if q != "" {
+			emptyMsg = "No models match the filter."
+		}
 		m.autoRows = append(m.autoRows, autoListRow{
 			kind:  autoRowEmpty,
-			title: "Connect at least one provider in the Models tab first.",
+			title: emptyMsg,
 		})
 	} else {
 		for _, key := range groupOrder {
@@ -235,11 +253,10 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 			selCount := 0
 			for _, c := range g.models {
 				if idx := m.findAutoEntryIndex(c); idx >= 0 {
-					matchedEntries[idx] = true
 					selCount++
 				}
 			}
-			collapsed := m.autoCollapsedProviders[key]
+			collapsed := q == "" && m.autoCollapsedProviders[key]
 			m.autoRows = append(m.autoRows, autoListRow{
 				kind:          autoRowProvider,
 				groupKey:      key,
@@ -274,6 +291,9 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 			if matchedEntries[idx] {
 				continue
 			}
+			if q != "" && !strings.Contains(strings.ToLower(entry.Model), q) {
+				continue
+			}
 			disconnectedRows = append(disconnectedRows, autoListRow{
 				kind:         autoRowModel,
 				choice:       ModelChoice{ModelID: entry.Model, Display: entry.Model},
@@ -286,7 +306,7 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 		if len(disconnectedRows) > 0 {
 			m.autoRows = append(m.autoRows, autoListRow{
 				kind:  autoRowProvider,
-				title: "Disconnected (Space/Enter to remove)",
+				title: "Disconnected (Enter to remove)",
 			})
 			m.autoRows = append(m.autoRows, disconnectedRows...)
 		}
@@ -355,6 +375,14 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyEscape:
+		if len(m.autoQuery) > 0 {
+			m.autoQuery = nil
+			m.autoScroll = 0
+			m.autoChipIdx = -1
+			m.rebuildAutoRows("")
+			m.Changed()
+			return true
+		}
 		if m.callbacks.OnCancel != nil {
 			m.callbacks.OnCancel()
 		}
@@ -376,10 +404,20 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 		m.moveAutoSelection(1)
 		return true
 
+	case term.KeyBackspace:
+		if len(m.autoQuery) > 0 {
+			m.autoQuery = m.autoQuery[:len(m.autoQuery)-1]
+			m.autoScroll = 0
+			m.autoChipIdx = -1
+			m.rebuildAutoRows("")
+			m.Changed()
+		}
+		return true
+
 	case term.KeyRight:
 		if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 			r := m.autoRows[m.autoSelected]
-			if r.kind == autoRowProvider && r.collapsed && r.groupKey != "" {
+			if r.kind == autoRowProvider && r.collapsed && r.groupKey != "" && strings.TrimSpace(string(m.autoQuery)) == "" {
 				m.setAutoProviderCollapsed(r.groupKey, false)
 				return true
 			}
@@ -395,7 +433,7 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 	case term.KeyLeft:
 		if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 			r := m.autoRows[m.autoSelected]
-			if r.kind == autoRowProvider && !r.collapsed && r.groupKey != "" {
+			if r.kind == autoRowProvider && !r.collapsed && r.groupKey != "" && strings.TrimSpace(string(m.autoQuery)) == "" {
 				m.setAutoProviderCollapsed(r.groupKey, true)
 				return true
 			}
@@ -411,10 +449,19 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyRune:
-		if k.Rune == ' ' && !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) {
+		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
+			return true
+		}
+		if k.Rune == ' ' && strings.TrimSpace(string(m.autoQuery)) == "" {
 			m.activateAutoRow(true)
 			return true
 		}
+		m.autoQuery = append(m.autoQuery, k.Rune)
+		m.autoScroll = 0
+		m.autoChipIdx = -1
+		m.rebuildAutoRows("")
+		m.Changed()
+		return true
 	}
 	return true
 }
@@ -443,7 +490,7 @@ func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
 	row := m.autoRows[m.autoSelected]
 	switch row.kind {
 	case autoRowProvider:
-		if row.groupKey != "" {
+		if row.groupKey != "" && strings.TrimSpace(string(m.autoQuery)) == "" {
 			m.setAutoProviderCollapsed(row.groupKey, !row.collapsed)
 		}
 	case autoRowModel:
@@ -606,20 +653,20 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		return []string{"  " + th.Fg(th.Muted, "No models available")}
 	}
 
-	const splitMinW = 78
+	const splitMinW = 80
 	if w < splitMinW {
 		return m.renderAutoListPane(th, w, bodyBudget, false)
 	}
 
-	rightW := min(44, max(28, (w*38)/100))
-	leftW := w - rightW - 3
+	rightW := min(50, max(30, (w*36)/100))
+	leftW := w - rightW - 5
 	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
 	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
 
 	rows := max(bodyBudget, max(len(left), len(right)))
 	rows = min(rows, bodyBudget)
 	out := make([]string, rows)
-	sep := " " + th.Fg(th.Border, "│") + " "
+	sep := "  " + th.Fg(th.Border, "│") + "  "
 	for i := range rows {
 		var l, r string
 		if i < len(left) {
@@ -735,7 +782,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			nameColW = nw
 		}
 	}
-	nameColW = min(nameColW, max(14, w-28))
+	nameColW = min(nameColW, min(32, max(16, w-24)))
 
 	if m.autoScroll < 0 {
 		m.autoScroll = 0
@@ -897,11 +944,8 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 }
 
 func renderAutoEffortChips(r autoListRow, rowFocused bool, focusedChip int, th *theme.Theme) string {
-	if len(r.allEfforts) == 0 {
+	if !r.checked || len(r.allEfforts) == 0 {
 		return ""
-	}
-	if !r.checked {
-		return th.Fg(th.Dim, strings.Join(r.allEfforts, " / "))
 	}
 	parts := make([]string, 0, len(r.allEfforts))
 	for j, eff := range r.allEfforts {

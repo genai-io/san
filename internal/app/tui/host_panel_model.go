@@ -714,8 +714,9 @@ func (h *Host) openModelPicker() {
 		OnCancel: h.dismissOverlay,
 	})
 	picker.SetAutoConfig(h.buildAutoPoolConfig())
+	picker.SetMaxHeightPct(92)
 
-	h.showCardOverlaySized(picker, 94, 140, 88)
+	h.showCardOverlaySized(picker, 96, 180, 94)
 }
 
 func (h *Host) applyMainSlotLive() {

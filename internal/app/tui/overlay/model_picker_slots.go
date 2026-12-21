@@ -732,7 +732,7 @@ func (m *ModelPicker) autoUsedBySummary() string {
 		}
 	}
 	if len(used) == 0 {
-		return "not assigned · set in Models/Roles"
+		return "not assigned yet"
 	}
 	return "used by " + strings.Join(used, ", ")
 }
@@ -760,7 +760,12 @@ func (m *ModelPicker) slotsFooterHints() string {
 	return "Enter pick · Tab · Esc"
 }
 
+const rolesSplitMinW = 88
+
 func (m *ModelPicker) renderSlotsSelectionDesc(th *theme.Theme, w int) []string {
+	if !m.slotPicker.active && w >= rolesSplitMinW {
+		return nil
+	}
 	var text string
 	if m.slotPicker.active {
 		text = fmt.Sprintf("Assign %s (%s). Choosing Auto or a specific model does not change Main.", m.slotPicker.meta.displayName(), strings.TrimSuffix(m.slotPicker.meta.desc, "."))
@@ -792,6 +797,195 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 	if len(m.slotRows) == 0 {
 		return []string{"  " + th.Fg(th.Muted, "No configurable roles")}
 	}
+	if w < rolesSplitMinW {
+		return m.renderSlotsListPane(th, w, bodyBudget)
+	}
+
+	leftW := min(64, max(50, (w*56)/100))
+	rightW := w - leftW - 5
+	left := m.renderSlotsListPane(th, leftW, bodyBudget)
+	right := m.renderSlotDetailPane(th, rightW, bodyBudget)
+
+	rows := min(bodyBudget, max(bodyBudget, max(len(left), len(right))))
+	out := make([]string, rows)
+	sep := "  " + th.Fg(th.Border, "│") + "  "
+	for i := range rows {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = ansi.PadRight(ansi.Truncate(l, leftW, "…"), leftW) + sep + ansi.Truncate(r, rightW, "…")
+	}
+	return out
+}
+
+func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) []string {
+	if bodyBudget <= 0 {
+		return nil
+	}
+	r, ok := m.focusedSlotRow()
+	if !ok {
+		return nil
+	}
+	title := r.meta.displayName()
+	if r.meta.indent {
+		title = r.meta.section + " · " + r.meta.label
+	} else if r.meta.pickerName != "" {
+		title = r.meta.pickerName + " (Default)"
+	}
+	lines := []string{ansi.Truncate(th.Style().Fg(th.TextBright).Bold().Render(title), w, "…")}
+	appendLine := func(s string) {
+		if len(lines) < bodyBudget {
+			lines = append(lines, ansi.Truncate(s, w, "…"))
+		}
+	}
+	for _, wl := range ansi.Wrap(th.Fg(th.Muted, r.meta.desc), max(1, w)) {
+		appendLine(wl)
+	}
+	appendLine("")
+
+	// Compute effective resolution (role -> parent role -> Main).
+	cfg := r.cfg
+	source := ""
+	effCfg := cfg
+	if effCfg.IsZero() {
+		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
+			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+				effCfg = pcfg
+				source = "inherited from " + slotDisplayLabel(parentSlot)
+			}
+		}
+	} else if strings.TrimSpace(effCfg.Model) == "" && !effCfg.IsInherit() {
+		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
+			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+				effCfg.Model = pcfg.Model
+				if effCfg.Effort == "" {
+					effCfg.Effort = pcfg.Effort
+				}
+				effCfg.Strict = effCfg.Strict || pcfg.Strict
+				source = "model from " + slotDisplayLabel(parentSlot)
+			}
+		}
+	}
+
+	appendLine(th.Style().Fg(th.Muted).Bold().Render("Effective"))
+	mainLabel := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.autoCfg.MainLabel), "◈"))
+	if mainLabel == "" {
+		mainLabel = "session default"
+	}
+
+	switch {
+	case effCfg.IsZero() || effCfg.IsInherit() || strings.TrimSpace(effCfg.Model) == "":
+		label := "Main · " + mainLabel
+		if eff := strings.TrimSpace(effCfg.Effort); eff != "" {
+			label += " (" + eff + ")"
+		}
+		appendLine(th.Fg(th.Dim, "  ") + th.Fg(th.Text, label))
+		if cfg.IsInherit() && m.childOverridesParent(r.meta.slot) {
+			appendLine(th.Fg(th.Dim, "  overrides "+slotDisplayLabel(setting.ParentModelSlot(r.meta.slot))))
+		}
+
+	case setting.IsAutoModel(effCfg.Model):
+		summary := "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
+		if source != "" {
+			summary += " (" + source + ")"
+		}
+		appendLine("  " + th.Style().Fg(th.Focus).Bold().Render(summary))
+		if len(m.autoCfg.Entries) == 0 {
+			appendLine("  " + th.Fg(th.Warning, "Pool is empty — add models in Auto tab"))
+		} else {
+			maxPoolShow := max(1, bodyBudget-len(lines)-5)
+			for idx, entry := range m.autoCfg.Entries {
+				if idx >= maxPoolShow && len(m.autoCfg.Entries)-idx > 1 {
+					appendLine("  " + th.Fg(th.Dim, fmt.Sprintf("↓ %d more in pool", len(m.autoCfg.Entries)-idx)))
+					break
+				}
+				choice, provLbl, found := m.resolveAutoEntryChoice(entry)
+				name := entry.Model
+				if found {
+					if choice.Display != "" {
+						name = choice.Display
+					} else if choice.ModelID != "" {
+						name = choice.ModelID
+					}
+				}
+				var extra []string
+				if len(entry.Efforts) > 0 {
+					extra = append(extra, strings.Join(entry.Efforts, "/"))
+				}
+				if !found {
+					extra = append(extra, "disconnected")
+				} else if provLbl != "" {
+					extra = append(extra, provLbl)
+				}
+				line := "  " + th.Fg(th.Focus, "●") + " " + th.Fg(th.Text, name)
+				if !found {
+					line = "  " + th.Fg(th.Warning, "●") + " " + th.Fg(th.Warning, name)
+				}
+				if len(extra) > 0 {
+					line += "  " + th.Fg(th.Dim, strings.Join(extra, " · "))
+				}
+				appendLine(line)
+			}
+		}
+
+	default:
+		disp, connected := m.formatModelRefShort(effCfg.Model)
+		target := disp
+		if eff := strings.TrimSpace(effCfg.Effort); eff != "" {
+			target += " (" + eff + ")"
+		}
+		if connected {
+			appendLine("  " + th.Fg(th.Text, target))
+			if c, ok := m.findChoiceForModelRef(effCfg.Model); ok && c.ProviderName != "" {
+				provLine := c.ProviderName
+				if source != "" {
+					provLine += " · " + source
+				}
+				appendLine("  " + th.Fg(th.Dim, provLine))
+			} else if source != "" {
+				appendLine("  " + th.Fg(th.Dim, source))
+			}
+		} else {
+			appendLine("  " + th.Fg(th.Warning, target) + "  " + th.Fg(th.Dim, "disconnected"))
+			if source != "" {
+				appendLine("  " + th.Fg(th.Dim, source))
+			}
+		}
+	}
+
+	if !effCfg.IsZero() && !effCfg.IsInherit() {
+		if effCfg.Strict {
+			appendLine("  " + th.Fg(th.Warning, "Strict: fails closed if unavailable"))
+		} else {
+			appendLine("  " + th.Fg(th.Dim, "Fallback: Main if unavailable"))
+		}
+	}
+
+	if len(lines)+4 <= bodyBudget {
+		appendLine("")
+		appendLine(th.Style().Fg(th.Muted).Bold().Render("Actions"))
+		appendLine("  " + th.Fg(th.Dim, "Enter  pick model or inherit"))
+		appendLine("  " + th.Fg(th.Dim, "a      toggle Auto pool"))
+		if !r.cfg.IsZero() && !r.cfg.IsInherit() && !setting.IsAutoModel(r.cfg.Model) {
+			if c, ok := m.findChoiceForModelRef(r.cfg.Model); ok && len(c.Efforts) > 0 {
+				appendLine("  " + th.Fg(th.Dim, "← / →  adjust thinking effort"))
+			}
+		}
+		if !r.cfg.IsZero() && !r.cfg.IsInherit() {
+			appendLine("  " + th.Fg(th.Dim, "s      toggle strict fallback"))
+		}
+		if !r.cfg.IsZero() {
+			appendLine("  " + th.Fg(th.Dim, "Bksp   reset to inherit"))
+		}
+	}
+	return lines
+}
+
+func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int) []string {
 
 	if m.slotScroll < 0 {
 		m.slotScroll = 0

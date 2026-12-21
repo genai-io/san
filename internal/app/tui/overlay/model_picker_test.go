@@ -309,10 +309,15 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("lastPool after adding medium effort = %+v, want [low medium high]", lastPool)
 	}
 
-	// Pasting on Auto tab must not corrupt hidden Models search query.
-	p.HandlePaste(term.PasteEvent{Text: "should-ignore"})
-	if len(p.query) != 0 {
-		t.Fatalf("paste on Auto tab polluted search query: %q", string(p.query))
+	// Pasting on Auto tab filters Auto models without corrupting hidden Models search query.
+	p.HandlePaste(term.PasteEvent{Text: "neon"})
+	if string(p.autoQuery) != "neon" || len(p.query) != 0 {
+		t.Fatalf("paste on Auto tab = (auto=%q, main=%q), want (neon, \"\")", string(p.autoQuery), string(p.query))
+	}
+	// Esc clears Auto search filter first without closing overlay.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if len(p.autoQuery) != 0 {
+		t.Fatalf("Esc on Auto tab should clear autoQuery, got %q", string(p.autoQuery))
 	}
 
 	// Tab from Auto goes to Roles tab; Main pinned + Subagents Auto stay completely independent.
@@ -334,6 +339,9 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
+	}
+	if !strings.Contains(rolesView, "│  Effective") || !strings.Contains(rolesView, "Auto pool · 2 models") {
+		t.Fatalf("expected Roles right-hand live detail pane:\n%s", rolesView)
 	}
 	if strings.Contains(rolesView, "◈ auto") || strings.Contains(rolesView, "↳") || strings.Contains(rolesView, "Utility") {
 		t.Fatalf("expected no ◈ icon on auto, no arrow glyph, and no Utility section in Roles tab:\n%s", rolesView)
@@ -422,7 +430,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned · set in Models/Roles") {
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned yet") {
 		t.Fatalf("expected disconnected pool entry and empty-usage copy in Auto tab:\n%s", discView)
 	}
 	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
@@ -602,16 +610,16 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
 	}
 
-	// Models tab provider header supports folding with Space and auto-expands on search.
+	// Models tab provider header folds with ←/→/Space, refreshes with Enter/Ctrl+R, and auto-expands on search.
 	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	for p.rows[p.selected].kind != rowKindProviderHeader {
 		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	}
 	folded := p.rows[p.selected]
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
 	foldedPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
 	if !strings.Contains(foldedPlain, "› "+folded.vendor) {
-		t.Fatalf("expected folded provider header with › chevron:\n%s", foldedPlain)
+		t.Fatalf("expected folded provider header with › chevron after ←:\n%s", foldedPlain)
 	}
 	if strings.Contains(foldedPlain, "Ctrl+R refresh · Ctrl+E edit") && strings.Contains(foldedPlain, "Connected provider —") {
 		t.Fatalf("provider header still repeats Ctrl shortcuts in multiple places:\n%s", foldedPlain)
@@ -625,7 +633,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatalf("search did not surface models inside folded provider:\n%s", searchPlain)
 	}
 
-	// Auto tab narrow single-column fallback (w < 78) and short Selected pane overflow ("↓ N more") without clipping.
+	// Auto tab narrow single-column fallback (w < 80) and short Selected pane overflow ("↓ N more") without clipping.
 	p.SetAutoConfig(AutoPoolConfig{
 		Entries: []setting.AutoModelEntry{
 			{Model: "openai:subscription/gpt-5"},
@@ -640,7 +648,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	p.switchToTab(modelTabAuto)
 	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 70, Height: 24}}
 	narrowAuto := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
-	if strings.Contains(narrowAuto, "│ Selected") || !strings.Contains(narrowAuto, "Auto Pool") {
+	if strings.Contains(narrowAuto, "│  Selected") || !strings.Contains(narrowAuto, "Auto Pool") {
 		t.Fatalf("expected single-column fallback below split width:\n%s", narrowAuto)
 	}
 	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 20}}
