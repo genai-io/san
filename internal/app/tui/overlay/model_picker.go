@@ -1066,7 +1066,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 						cnt++
 					}
 				}
-				searchCount = formatFilterCount(cnt, len(m.choices))
+				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
 			}
 		} else if m.activeTab == modelTabSlots && m.slotPicker.active {
 			searchQuery = string(m.slotPicker.query)

@@ -146,10 +146,26 @@ func (m *ModelPicker) resolveAutoEntryChoice(entry setting.AutoModelEntry) (Mode
 
 func (m *ModelPicker) switchToAutoTab(focusRef string) {
 	m.activeTab = modelTabAuto
+	if focusRef != "" {
+		m.autoQuery = nil
+	}
 	m.autoChipIdx = -1
 	m.autoScroll = 0
 	m.rebuildAutoRows(focusRef)
 	m.Changed()
+}
+
+func (m *ModelPicker) countDisconnectedAutoEntries() int {
+	if len(m.autoCfg.Entries) == 0 {
+		return 0
+	}
+	matched := make(map[int]bool, len(m.autoCfg.Entries))
+	for _, c := range m.choices {
+		if idx := m.findAutoEntryIndex(c); idx >= 0 {
+			matched[idx] = true
+		}
+	}
+	return len(m.autoCfg.Entries) - len(matched)
 }
 
 func (m *ModelPicker) rebuildAutoRows(focusRef string) {
@@ -238,7 +254,25 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 		}
 	}
 
-	if len(groupOrder) == 0 && (len(m.autoCfg.Entries) == 0 || q != "") {
+	var disconnectedRows []autoListRow
+	for idx, entry := range m.autoCfg.Entries {
+		if matchedEntries[idx] {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(entry.Model), q) {
+			continue
+		}
+		disconnectedRows = append(disconnectedRows, autoListRow{
+			kind:         autoRowModel,
+			choice:       ModelChoice{ModelID: entry.Model, Display: entry.Model},
+			ref:          entry.Model,
+			checked:      true,
+			disconnected: true,
+			efforts:      append([]string(nil), entry.Efforts...),
+		})
+	}
+
+	if len(groupOrder) == 0 && len(disconnectedRows) == 0 {
 		emptyMsg := "Connect at least one provider in the Models tab first."
 		if q != "" {
 			emptyMsg = "No models match the filter."
@@ -285,23 +319,6 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 					providerLbl: g.header,
 				})
 			}
-		}
-		var disconnectedRows []autoListRow
-		for idx, entry := range m.autoCfg.Entries {
-			if matchedEntries[idx] {
-				continue
-			}
-			if q != "" && !strings.Contains(strings.ToLower(entry.Model), q) {
-				continue
-			}
-			disconnectedRows = append(disconnectedRows, autoListRow{
-				kind:         autoRowModel,
-				choice:       ModelChoice{ModelID: entry.Model, Display: entry.Model},
-				ref:          entry.Model,
-				checked:      true,
-				disconnected: true,
-				efforts:      append([]string(nil), entry.Efforts...),
-			})
 		}
 		if len(disconnectedRows) > 0 {
 			m.autoRows = append(m.autoRows, autoListRow{
@@ -602,22 +619,45 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 }
 
 func (m *ModelPicker) autoFooterHints() string {
+	filtering := strings.TrimSpace(string(m.autoQuery)) != ""
+	escHint := "Esc"
+	if len(m.autoQuery) > 0 {
+		escHint = "Esc clear"
+	}
 	if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 		r := m.autoRows[m.autoSelected]
 		switch r.kind {
 		case autoRowProvider:
-			return "Space/Enter fold · Tab · Esc"
+			if filtering {
+				return "Tab · " + escHint
+			}
+			return "Space/Enter fold · Tab · " + escHint
 		case autoRowModel:
+			if r.disconnected {
+				if filtering {
+					return "Enter remove · Tab · " + escHint
+				}
+				return "Space/Enter remove · Tab · " + escHint
+			}
 			if r.checked && len(r.allEfforts) > 0 {
 				if m.autoChipIdx >= 0 {
-					return "←/→ effort · Enter toggle · Space model · Tab · Esc"
+					if filtering {
+						return "←/→ effort · Enter toggle · Tab · " + escHint
+					}
+					return "←/→ effort · Enter toggle · Space model · Tab · " + escHint
 				}
-				return "Space/Enter toggle · → efforts · Tab · Esc"
+				if filtering {
+					return "Enter toggle · → efforts · Tab · " + escHint
+				}
+				return "Space/Enter toggle · → efforts · Tab · " + escHint
 			}
-			return "Space/Enter toggle · Tab · Esc"
+			if filtering {
+				return "Enter toggle · Tab · " + escHint
+			}
+			return "Space/Enter toggle · Tab · " + escHint
 		}
 	}
-	return "Tab · Esc"
+	return "Tab · " + escHint
 }
 
 func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
@@ -663,8 +703,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
 	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
 
-	rows := max(bodyBudget, max(len(left), len(right)))
-	rows = min(rows, bodyBudget)
+	rows := bodyBudget
 	out := make([]string, rows)
 	sep := "  " + th.Fg(th.Border, "│") + "  "
 	for i := range rows {

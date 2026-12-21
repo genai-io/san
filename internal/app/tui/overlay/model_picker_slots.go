@@ -806,7 +806,7 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 	left := m.renderSlotsListPane(th, leftW, bodyBudget)
 	right := m.renderSlotDetailPane(th, rightW, bodyBudget)
 
-	rows := min(bodyBudget, max(bodyBudget, max(len(left), len(right))))
+	rows := bodyBudget
 	out := make([]string, rows)
 	sep := "  " + th.Fg(th.Border, "│") + "  "
 	for i := range rows {
@@ -842,31 +842,33 @@ func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) [
 			lines = append(lines, ansi.Truncate(s, w, "…"))
 		}
 	}
-	for _, wl := range ansi.Wrap(th.Fg(th.Muted, r.meta.desc), max(1, w)) {
-		appendLine(wl)
+	appendWrapped := func(indent, styled string) {
+		for _, wl := range ansi.Wrap(styled, max(1, w-len(indent))) {
+			appendLine(indent + wl)
+		}
 	}
+	appendWrapped("", th.Fg(th.Muted, r.meta.desc))
 	appendLine("")
 
-	// Compute effective resolution (role -> parent role -> Main).
+	// Compute effective resolution (role -> parent role -> Main), matching setting.ResolveModelConfig.
 	cfg := r.cfg
 	source := ""
 	effCfg := cfg
-	if effCfg.IsZero() {
-		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
-			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+	if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
+		if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
+			switch {
+			case effCfg.IsZero():
 				effCfg = pcfg
 				source = "inherited from " + slotDisplayLabel(parentSlot)
-			}
-		}
-	} else if strings.TrimSpace(effCfg.Model) == "" && !effCfg.IsInherit() {
-		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
-			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
-				effCfg.Model = pcfg.Model
-				if effCfg.Effort == "" {
-					effCfg.Effort = pcfg.Effort
-				}
+			case !effCfg.IsInherit():
 				effCfg.Strict = effCfg.Strict || pcfg.Strict
-				source = "model from " + slotDisplayLabel(parentSlot)
+				if strings.TrimSpace(effCfg.Model) == "" {
+					effCfg.Model = pcfg.Model
+					if effCfg.Effort == "" {
+						effCfg.Effort = pcfg.Effort
+					}
+					source = "model from " + slotDisplayLabel(parentSlot)
+				}
 			}
 		}
 	}
@@ -874,14 +876,52 @@ func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) [
 	appendLine(th.Style().Fg(th.Muted).Bold().Render("Effective"))
 	mainLabel := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.autoCfg.MainLabel), "◈"))
 	if mainLabel == "" {
-		mainLabel = "session default"
+		if m.autoCfg.MainActive {
+			mainLabel = "auto"
+		} else {
+			mainLabel = "session default"
+		}
 	}
+
+	var fallbackLines []string
+	if !effCfg.IsZero() && !effCfg.IsInherit() {
+		var styled string
+		if effCfg.Strict {
+			styled = th.Fg(th.Warning, "Strict: fails closed if unavailable")
+		} else {
+			styled = th.Fg(th.Dim, "Fallback: Main if unavailable")
+		}
+		for _, wl := range ansi.Wrap(styled, max(1, w-2)) {
+			fallbackLines = append(fallbackLines, "  "+wl)
+		}
+	}
+
+	actionLines := []string{
+		"  " + th.Fg(th.Dim, "Enter  pick model or inherit"),
+		"  " + th.Fg(th.Dim, "a      toggle Auto pool"),
+	}
+	if !r.cfg.IsZero() && !r.cfg.IsInherit() && !setting.IsAutoModel(r.cfg.Model) {
+		if c, ok := m.findChoiceForModelRef(r.cfg.Model); ok && len(c.Efforts) > 0 {
+			actionLines = append(actionLines, "  "+th.Fg(th.Dim, "← / →  adjust thinking effort"))
+		}
+	}
+	if !r.cfg.IsZero() && !r.cfg.IsInherit() {
+		actionLines = append(actionLines, "  "+th.Fg(th.Dim, "s      toggle strict fallback"))
+	}
+	if !r.cfg.IsZero() {
+		actionLines = append(actionLines, "  "+th.Fg(th.Dim, "Bksp   reset to inherit"))
+	}
+	actionsBlockHeight := 2 + len(actionLines)
 
 	switch {
 	case effCfg.IsZero() || effCfg.IsInherit() || strings.TrimSpace(effCfg.Model) == "":
 		label := "Main · " + mainLabel
-		if eff := strings.TrimSpace(effCfg.Effort); eff != "" {
-			label += " (" + eff + ")"
+		if eff := strings.TrimSpace(effCfg.Effort); eff != "" && !strings.HasSuffix(mainLabel, "("+eff+")") {
+			if strings.Contains(mainLabel, "(") {
+				label += " · effort " + eff
+			} else {
+				label += " (" + eff + ")"
+			}
 		}
 		appendLine(th.Fg(th.Dim, "  ") + th.Fg(th.Text, label))
 		if cfg.IsInherit() && m.childOverridesParent(r.meta.slot) {
@@ -895,40 +935,54 @@ func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) [
 		}
 		appendLine("  " + th.Style().Fg(th.Focus).Bold().Render(summary))
 		if len(m.autoCfg.Entries) == 0 {
-			appendLine("  " + th.Fg(th.Warning, "Pool is empty — add models in Auto tab"))
+			appendWrapped("  ", th.Fg(th.Warning, "Pool is empty — add models in Auto tab"))
 		} else {
-			maxPoolShow := max(1, bodyBudget-len(lines)-5)
-			for idx, entry := range m.autoCfg.Entries {
-				if idx >= maxPoolShow && len(m.autoCfg.Entries)-idx > 1 {
-					appendLine("  " + th.Fg(th.Dim, fmt.Sprintf("↓ %d more in pool", len(m.autoCfg.Entries)-idx)))
-					break
+			avail := bodyBudget - len(lines) - len(fallbackLines)
+			if avail >= 3+actionsBlockHeight {
+				avail -= actionsBlockHeight
+			}
+			switch {
+			case avail <= 0:
+			case len(m.autoCfg.Entries) > avail && avail == 1:
+				appendLine("  " + th.Fg(th.Dim, fmt.Sprintf("↓ %d models in pool", len(m.autoCfg.Entries))))
+			default:
+				showCount := len(m.autoCfg.Entries)
+				moreCount := 0
+				if showCount > avail {
+					showCount = avail - 1
+					moreCount = len(m.autoCfg.Entries) - showCount
 				}
-				choice, provLbl, found := m.resolveAutoEntryChoice(entry)
-				name := entry.Model
-				if found {
-					if choice.Display != "" {
-						name = choice.Display
-					} else if choice.ModelID != "" {
-						name = choice.ModelID
+				for _, entry := range m.autoCfg.Entries[:showCount] {
+					choice, provLbl, found := m.resolveAutoEntryChoice(entry)
+					name := entry.Model
+					if found {
+						if choice.Display != "" {
+							name = choice.Display
+						} else if choice.ModelID != "" {
+							name = choice.ModelID
+						}
 					}
+					var extra []string
+					if len(entry.Efforts) > 0 {
+						extra = append(extra, strings.Join(entry.Efforts, "/"))
+					}
+					if !found {
+						extra = append(extra, "disconnected")
+					} else if provLbl != "" {
+						extra = append(extra, provLbl)
+					}
+					line := "  " + th.Fg(th.Focus, "●") + " " + th.Fg(th.Text, name)
+					if !found {
+						line = "  " + th.Fg(th.Warning, "●") + " " + th.Fg(th.Warning, name)
+					}
+					if len(extra) > 0 {
+						line += "  " + th.Fg(th.Dim, strings.Join(extra, " · "))
+					}
+					appendLine(line)
 				}
-				var extra []string
-				if len(entry.Efforts) > 0 {
-					extra = append(extra, strings.Join(entry.Efforts, "/"))
+				if moreCount > 0 {
+					appendLine("  " + th.Fg(th.Dim, fmt.Sprintf("↓ %d more in pool", moreCount)))
 				}
-				if !found {
-					extra = append(extra, "disconnected")
-				} else if provLbl != "" {
-					extra = append(extra, provLbl)
-				}
-				line := "  " + th.Fg(th.Focus, "●") + " " + th.Fg(th.Text, name)
-				if !found {
-					line = "  " + th.Fg(th.Warning, "●") + " " + th.Fg(th.Warning, name)
-				}
-				if len(extra) > 0 {
-					line += "  " + th.Fg(th.Dim, strings.Join(extra, " · "))
-				}
-				appendLine(line)
 			}
 		}
 
@@ -957,29 +1011,15 @@ func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) [
 		}
 	}
 
-	if !effCfg.IsZero() && !effCfg.IsInherit() {
-		if effCfg.Strict {
-			appendLine("  " + th.Fg(th.Warning, "Strict: fails closed if unavailable"))
-		} else {
-			appendLine("  " + th.Fg(th.Dim, "Fallback: Main if unavailable"))
-		}
+	for _, fl := range fallbackLines {
+		appendLine(fl)
 	}
 
-	if len(lines)+4 <= bodyBudget {
+	if len(lines)+actionsBlockHeight <= bodyBudget {
 		appendLine("")
 		appendLine(th.Style().Fg(th.Muted).Bold().Render("Actions"))
-		appendLine("  " + th.Fg(th.Dim, "Enter  pick model or inherit"))
-		appendLine("  " + th.Fg(th.Dim, "a      toggle Auto pool"))
-		if !r.cfg.IsZero() && !r.cfg.IsInherit() && !setting.IsAutoModel(r.cfg.Model) {
-			if c, ok := m.findChoiceForModelRef(r.cfg.Model); ok && len(c.Efforts) > 0 {
-				appendLine("  " + th.Fg(th.Dim, "← / →  adjust thinking effort"))
-			}
-		}
-		if !r.cfg.IsZero() && !r.cfg.IsInherit() {
-			appendLine("  " + th.Fg(th.Dim, "s      toggle strict fallback"))
-		}
-		if !r.cfg.IsZero() {
-			appendLine("  " + th.Fg(th.Dim, "Bksp   reset to inherit"))
+		for _, al := range actionLines {
+			appendLine(al)
 		}
 	}
 	return lines
