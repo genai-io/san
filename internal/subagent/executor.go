@@ -980,7 +980,7 @@ func (e *Executor) fireSubagentStop(handler hook.Handler, req tool.AgentExecRequ
 func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string) (llm.Provider, string, string, bool, error) {
 	if e.modelRouter != nil {
 		override := setting.ModelConfig{Model: modelRef, Effort: effort}
-		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !e.modelRouter.HasRoute(parsed.ModelID) {
+		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !setting.IsAutoModel(parsed.ModelID) {
 			override.Model = resolveModelAlias(parsed.ModelID)
 		}
 		resolved, err := e.modelRouter.Route(ctx, llm.RouteRequest{

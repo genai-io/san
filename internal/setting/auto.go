@@ -5,10 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // AutoRouteName is the built-in virtual model name backed by settings.auto.
 const AutoRouteName = "auto"
+
+const (
+	// DefaultAutoCacheTTL is safely inside 5m ephemeral prompt KV cache windows.
+	DefaultAutoCacheTTL = 270 * time.Second
+	// DefaultAutoCacheMinTokens is the minimum prefix size before warm-cache
+	// stickiness suppresses cost-saving downgrades.
+	DefaultAutoCacheMinTokens = 4096
+)
+
+// IsAutoModel reports whether ref names the built-in "auto" virtual model.
+func IsAutoModel(ref string) bool {
+	return strings.EqualFold(strings.TrimSpace(ref), AutoRouteName)
+}
 
 // AutoModelEntry configures one model in settings.auto.
 // In JSON, an entry with no explicit efforts marshals as a compact string

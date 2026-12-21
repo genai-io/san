@@ -89,12 +89,12 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	}
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
-		isRoute := h.modelRouter().HasRoute(modelFlag)
+		isAuto := setting.IsAutoModel(modelFlag)
 		if mainResolved, rerr := h.routeSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
 			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
 			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
-			if isRoute {
-				h.activeRoute = modelFlag
+			if isAuto {
+				h.activeRoute = setting.AutoRouteName
 				h.activeRouteReason = ""
 				h.routeState = llm.RouteSessionState{}
 				h.provider = nil
@@ -111,7 +111,6 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 				h.activeRouteReason = mainResolved.RouteReason
 				h.routeState = llm.RouteSessionState{
 					RouteName:       mainResolved.RouteName,
-					RouteKind:       mainResolved.RouteKind,
 					Active:          mainResolved,
 					ActiveTier:      mainResolved.RouteTier,
 					ActiveCandidate: mainResolved.RouteCandidate,
@@ -120,13 +119,13 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	} else if h.settings != nil {
 		if cfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); !cfg.IsZero() && !cfg.IsInherit() {
-			isRoute := h.modelRouter().HasRoute(cfg.Model)
+			isAuto := setting.IsAutoModel(cfg.Model)
 			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
 				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
 				h.statusMsg = fmt.Sprintf("models.main unavailable: %v", rerr)
-				if isRoute || cfg.Strict {
-					if isRoute {
-						h.activeRoute = strings.TrimSpace(cfg.Model)
+				if isAuto || cfg.Strict {
+					if isAuto {
+						h.activeRoute = setting.AutoRouteName
 					}
 					h.activeRouteReason = ""
 					h.routeState = llm.RouteSessionState{}
@@ -143,9 +142,10 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 					h.activeRoute = mainResolved.RouteName
 					h.activeRouteReason = mainResolved.RouteReason
 					h.routeState = llm.RouteSessionState{
-						RouteName:  mainResolved.RouteName,
-						Active:     mainResolved,
-						ActiveTier: mainResolved.RouteTier,
+						RouteName:       mainResolved.RouteName,
+						Active:          mainResolved,
+						ActiveTier:      mainResolved.RouteTier,
+						ActiveCandidate: mainResolved.RouteCandidate,
 					}
 				}
 			}
@@ -228,44 +228,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 			})
 		}
 	}
-	if h.settings != nil {
-		snap := h.settings.Snapshot()
-		routes := snap.Routes
-		if len(routes) > 0 {
-			names := make([]string, 0, len(routes))
-			for name := range routes {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				rc := routes[name]
-				desc := strings.TrimSpace(rc.Description)
-				if desc == "" {
-					parts := []string{"sticky=" + string(rc.EffectiveSticky())}
-					if rc.LocalOnly {
-						parts = append(parts, "local-only")
-					}
-					if rc.Default.Model != "" {
-						parts = append(parts, "default "+rc.Default.Model)
-					}
-					desc = strings.Join(parts, " · ")
-				}
-				choices = append(choices, overlay.ModelChoice{
-					ProviderID:   "__route__",
-					ProviderName: "Custom Routes",
-					ModelID:      name,
-					Display:      name,
-					Description:  desc,
-					IsRoute:      true,
-					Current:      h.activeRoute == name,
-				})
-			}
-		}
-	}
 	sort.Slice(choices, func(i, j int) bool {
-		if choices[i].IsRoute != choices[j].IsRoute {
-			return choices[i].IsRoute
-		}
 		if choices[i].ProviderID != choices[j].ProviderID {
 			return choices[i].ProviderID < choices[j].ProviderID
 		}
@@ -375,11 +338,10 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	if h.settings != nil {
 		snap := h.settings.Snapshot()
 		cfg.Entries = snap.Auto
-		_, cfg.CustomAutoRoute = snap.Routes[setting.AutoRouteName]
-		cfg.MainSlotAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName)
-		cfg.SubagentAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotSubagent).Model), setting.AutoRouteName)
+		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotMain).Model)
+		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
 	}
-	cfg.MainActive = strings.EqualFold(h.activeRoute, setting.AutoRouteName) && !cfg.CustomAutoRoute
+	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
 	if cfg.MainActive && h.currentModel != nil {
 		cfg.ActiveModel = h.currentModel.ModelID
 		if h.store != nil {
@@ -460,8 +422,8 @@ func (h *Host) openModelPicker() {
 	picker = overlay.NewModelPicker(choices, providers, overlay.ModelPickerCallbacks{
 		OnPickModel: func(picked overlay.ModelChoice) {
 			h.dismissOverlay()
-			if !picked.IsRoute && h.settings != nil &&
-				strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName) {
+			if h.settings != nil &&
+				setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model) {
 				if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{}, setting.ScopeUser); err == nil {
 					h.reloadSettingsLive()
 				}
@@ -475,7 +437,7 @@ func (h *Host) openModelPicker() {
 			}
 			h.reloadSettingsLive()
 			h.dismissOverlay()
-			h.switchModel(overlay.ModelChoice{ModelID: setting.AutoRouteName, IsRoute: true})
+			h.activateAutoMain()
 		},
 		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
 			if err := setting.UpdateAutoPoolAt(entries, setting.ScopeUser); err != nil {
@@ -492,10 +454,10 @@ func (h *Host) openModelPicker() {
 			} else {
 				effectivePool = entries
 			}
-			mainWantsAuto := strings.EqualFold(h.activeRoute, setting.AutoRouteName) ||
-				(h.settings != nil && strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName))
+			mainWantsAuto := setting.IsAutoModel(h.activeRoute) ||
+				(h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model))
 			if mainWantsAuto {
-				if len(effectivePool) > 0 || h.modelRouter().HasRoute(setting.AutoRouteName) {
+				if len(effectivePool) > 0 {
 					h.applyMainSlotLive()
 				} else {
 					h.activeRoute = ""
@@ -528,13 +490,13 @@ func (h *Host) openModelPicker() {
 			h.reloadSettingsLive()
 			shadowed := false
 			if h.settings != nil {
-				actualAuto := strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(slot).Model), setting.AutoRouteName)
+				actualAuto := setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(slot).Model)
 				shadowed = actualAuto != enabled
 			}
 			switch slot {
 			case setting.SlotMain:
 				if enabled {
-					if h.modelRouter().HasRoute(setting.AutoRouteName) {
+					if h.modelRouter().HasAutoPool() {
 						h.applyMainSlotLive()
 					}
 				} else {
@@ -553,7 +515,7 @@ func (h *Host) openModelPicker() {
 			switch {
 			case shadowed:
 				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", label), true)
-			case enabled && !h.modelRouter().HasRoute(setting.AutoRouteName):
+			case enabled && !h.modelRouter().HasAutoPool():
 				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — select at least one model below", label), false)
 			case enabled:
 				picker.SetStatus(fmt.Sprintf("✓ Enabled Auto for %s", label), false)
@@ -659,8 +621,8 @@ func (h *Host) applyMainSlotLive() {
 		}
 		return
 	}
-	if h.modelRouter().HasRoute(cfg.Model) {
-		h.switchModel(overlay.ModelChoice{ModelID: strings.TrimSpace(cfg.Model), IsRoute: true})
+	if setting.IsAutoModel(cfg.Model) {
+		h.activateAutoMain()
 		return
 	}
 	resolved, err := h.routeSlot(setting.SlotMain)
@@ -694,50 +656,49 @@ func (h *Host) applyMainSlotLive() {
 	h.redraw()
 }
 
-func (h *Host) switchModel(picked overlay.ModelChoice) {
-	if picked.IsRoute {
-		resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
-			Slot:     setting.SlotMain,
-			Override: setting.ModelConfig{Model: picked.ModelID, Strict: true},
-			Fallback: h.mainTarget(),
-		})
-		if err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate route %q: %v", picked.ModelID, err))
-			return
-		}
-		if h.runtime != nil && h.runtime.Active() {
-			h.stopPumps()
-			if err := h.runtime.Stop(context.Background()); err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
-				return
-			}
-		}
-		h.activeRoute = picked.ModelID
-		h.activeRouteReason = resolved.RouteReason
-		h.routeState = llm.RouteSessionState{
-			RouteName:       picked.ModelID,
-			RouteKind:       resolved.RouteKind,
-			Active:          resolved,
-			ActiveTier:      resolved.RouteTier,
-			ActiveCandidate: resolved.RouteCandidate,
-		}
-		h.provider = resolved.Provider
-		h.currentModel = resolved.CurrentModelInfo()
-		h.thinkingEffort = resolved.ThinkingEffort
-		if h.llmConn != nil {
-			h.llmConn.SetProvider(h.provider)
-			h.llmConn.SetCurrentModel(h.currentModel)
-		}
-		if h.hooks != nil && h.currentModel != nil {
-			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
-		}
-		h.rebuildAutopilotJudge()
-		h.reconfigureAgentTool()
-		h.syncSubscriptionUsage(false)
-		h.refreshStatus()
-		h.redraw()
+func (h *Host) activateAutoMain() {
+	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
+		Fallback: h.mainTarget(),
+	})
+	if err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate Auto: %v", err))
 		return
 	}
+	if h.runtime != nil && h.runtime.Active() {
+		h.stopPumps()
+		if err := h.runtime.Stop(context.Background()); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
+			return
+		}
+	}
+	h.activeRoute = setting.AutoRouteName
+	h.activeRouteReason = resolved.RouteReason
+	h.routeState = llm.RouteSessionState{
+		RouteName:       setting.AutoRouteName,
+		Active:          resolved,
+		ActiveTier:      resolved.RouteTier,
+		ActiveCandidate: resolved.RouteCandidate,
+	}
+	h.provider = resolved.Provider
+	h.currentModel = resolved.CurrentModelInfo()
+	h.thinkingEffort = resolved.ThinkingEffort
+	if h.llmConn != nil {
+		h.llmConn.SetProvider(h.provider)
+		h.llmConn.SetCurrentModel(h.currentModel)
+	}
+	if h.hooks != nil && h.currentModel != nil {
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
+	}
+	h.rebuildAutopilotJudge()
+	h.reconfigureAgentTool()
+	h.syncSubscriptionUsage(false)
+	h.refreshStatus()
+	h.redraw()
+}
+
+func (h *Host) switchModel(picked overlay.ModelChoice) {
 
 	pid, auth := parseModelCacheKey(h.store, picked.ProviderID)
 	if picked.AuthMethod != "" {

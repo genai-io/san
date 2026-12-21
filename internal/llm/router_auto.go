@@ -10,10 +10,41 @@ import (
 	"github.com/genai-io/san/internal/setting"
 )
 
+// RouteSessionState tracks the active physical model and KV-cache warmth for a
+// conversation so Auto routing avoids cache-busting downgrades across turns.
+type RouteSessionState struct {
+	RouteName       string
+	Active          ResolvedModel
+	ActiveTier      int
+	ActiveCandidate setting.ModelConfig
+	LastInferenceAt time.Time
+	PrefixTokens    int
+	Compacted       bool
+}
+
+// RouteHints carries per-request context used by Auto pool routing.
+type RouteHints struct {
+	Prompt       string
+	HasImages    bool
+	PrefixTokens int
+	Now          time.Time
+	Session      *RouteSessionState
+}
+
 type autoPoolCandidate struct {
 	cfg        setting.ModelConfig
 	modelClass int
 	score      int
+}
+
+// HasAutoPool reports whether settings.auto has at least one configured model.
+func (r *Router) HasAutoPool() bool {
+	return len(r.autoPoolEntries()) > 0
+}
+
+// HasRoute reports whether name resolves to a configured built-in virtual model ("auto").
+func (r *Router) HasRoute(name string) bool {
+	return setting.IsAutoModel(name) && r.HasAutoPool()
 }
 
 func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
@@ -27,29 +58,17 @@ func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
 	return data.Auto
 }
 
-func (r *Router) lookupAutoPool(name string) ([]setting.AutoModelEntry, bool) {
-	if !strings.EqualFold(strings.TrimSpace(name), setting.AutoRouteName) {
-		return nil, false
-	}
-	entries := r.autoPoolEntries()
-	if len(entries) == 0 {
-		return nil, false
-	}
-	return entries, true
-}
-
-func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel, localOnly bool) (ResolvedModel, error) {
+func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
 	expanded := expandAutoPool(pool)
 	if len(expanded) == 0 {
 		err := fmt.Errorf("auto pool is empty")
-		if localOnly || outerCfg.Strict || fallback.Provider == nil {
+		if outerCfg.Strict || fallback.Provider == nil {
 			return ResolvedModel{}, err
 		}
 		out := fallback
 		out.FellBack = true
 		out.FallbackReason = err.Error()
 		out.RouteName = routeName
-		out.RouteKind = "auto"
 		out.RouteReason = "fallback-main"
 		return out, nil
 	}
@@ -71,19 +90,18 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	desiredTier := expanded[desiredIdx].score
 	matchedReason := classReason
 
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName && (st.RouteKind == "" || st.RouteKind == "auto") &&
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
 		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
-		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, localOnly) && r.activeInAutoPool(st, expanded) {
+		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens) && r.activeInAutoPool(st, expanded) {
 			prefix := st.PrefixTokens
 			if req.Hints.PrefixTokens > prefix {
 				prefix = req.Hints.PrefixTokens
 			}
 			elapsed := now.Sub(st.LastInferenceAt)
-			warm := elapsed >= 0 && elapsed < setting.DefaultRouteCacheTTL && prefix >= setting.DefaultRouteCacheMinTokens
+			warm := elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && prefix >= setting.DefaultAutoCacheMinTokens
 			if warm && desiredTier <= st.ActiveTier {
 				kept := st.Active
 				kept.RouteName = routeName
-				kept.RouteKind = "auto"
 				kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
 				kept.RouteTier = st.ActiveTier
 				kept.RouteCandidate = st.ActiveCandidate
@@ -105,28 +123,16 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		}
 		effectiveCand.Strict = true
 
-		if localOnly {
-			if err := r.checkLocalOnlyRef(effectiveCand.Model, fallback); err != nil {
-				lastErr = err
-				continue
-			}
-		}
-
 		res, err := r.resolveDirect(ctx, effectiveCand, req, fallback)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if localOnly && !r.isLocalTarget(res) {
-			lastErr = fmt.Errorf("route %q is localOnly: remote target %s/%s rejected", routeName, res.ProviderID, res.ModelID)
-			continue
-		}
-		if !r.candidateFits(res, req.Hints.HasImages, estTokens, localOnly) {
+		if !r.candidateFits(res, req.Hints.HasImages, estTokens) {
 			lastErr = fmt.Errorf("candidate %s/%s cannot satisfy request capabilities or context window", res.ProviderID, res.ModelID)
 			continue
 		}
 		res.RouteName = routeName
-		res.RouteKind = "auto"
 		res.RouteTier = cand.score
 		res.RouteCandidate = cand.cfg
 		if step == 0 {
@@ -134,25 +140,54 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		} else {
 			res.RouteReason = "fallback"
 		}
-		res.Strict = outerCfg.Strict || localOnly
+		res.Strict = outerCfg.Strict
 		return res, nil
 	}
 
 	if lastErr == nil {
 		lastErr = fmt.Errorf("auto pool has no usable models")
 	}
-	if localOnly || outerCfg.Strict || fallback.Provider == nil {
+	if outerCfg.Strict || fallback.Provider == nil {
 		return ResolvedModel{}, lastErr
 	}
 	out := fallback
 	out.FellBack = true
 	out.FallbackReason = lastErr.Error()
 	out.RouteName = routeName
-	out.RouteKind = "auto"
 	out.RouteReason = "fallback-main"
 	out.RouteTier = desiredTier
 	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 	return out, nil
+}
+
+func (r *Router) candidateFits(target ResolvedModel, hasImages bool, estTokens int) bool {
+	if target.Provider == nil || target.ModelID == "" {
+		return false
+	}
+	if r == nil || r.store == nil {
+		return true
+	}
+	norm := normalizeResolvedModel(target)
+	pid, auth := norm.ProviderID, norm.AuthMethod
+	if auth == "" && pid != "" {
+		auth = r.store.ConnectionAuthMethod(pid)
+	}
+	if pid != "" && !r.store.IsConnected(pid, auth) {
+		return false
+	}
+	if hasImages {
+		if info, ok := r.store.cachedModel(pid, auth, target.ModelID, func(ModelInfo) bool { return true }); ok && info.TextOnly {
+			return false
+		}
+	}
+	if estTokens > 0 {
+		if win := r.store.EffectiveContextWindow(pid, auth, target.ModelID); win > 0 {
+			if estTokens > (win*85)/100 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func expandAutoPool(pool []setting.AutoModelEntry) []autoPoolCandidate {

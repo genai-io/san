@@ -117,13 +117,8 @@ func WorkingDirEnvNeedsTrust(cwd string) bool {
 // waits for trust, one line per item, each naming its file. Untracked local
 // files are the user's own and are left out.
 func ProjectSettingsFindings(cwd string) []string {
-	loader := NewLoaderForCwd(cwd)
-	var userRoutes map[string]RouteConfig
-	if userData, err := loader.LoadFile(filepath.Join(loader.userDir, "settings.json")); err == nil && userData != nil {
-		userRoutes = userData.Routes
-	}
 	var out []string
-	for _, src := range loader.projectSettingsFiles() {
+	for _, src := range NewLoaderForCwd(cwd).projectSettingsFiles() {
 		var d Data
 		if atomicfile.ReadJSON(src.path, &d) != nil || src.local && UntrackedInRepo(src.path) {
 			continue
@@ -147,14 +142,7 @@ func ProjectSettingsFindings(cwd string) []string {
 			if trimmed == "" || strings.EqualFold(trimmed, "inherit") {
 				return false
 			}
-			if strings.Contains(trimmed, "/") || strings.EqualFold(trimmed, AutoRouteName) {
-				return true
-			}
-			if _, ok := d.Routes[trimmed]; ok {
-				return true
-			}
-			_, ok := userRoutes[trimmed]
-			return ok
+			return strings.Contains(trimmed, "/") || IsAutoModel(trimmed)
 		}
 		var modelSlots []string
 		for slot, cfg := range d.Models {
@@ -181,7 +169,6 @@ func ProjectSettingsFindings(cwd string) []string {
 			}
 			add("define auto model pool", autoModels)
 		}
-		add("define model routes", slices.Collect(maps.Keys(d.Routes)))
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}

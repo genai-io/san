@@ -27,7 +27,6 @@ type ModelChoice struct {
 	Effort        string
 	Thinks        bool
 	TextOnly      bool
-	IsRoute       bool
 	Current       bool
 }
 
@@ -308,18 +307,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		}
 	}
 
-	var customRoutes []ModelChoice
 	for _, c := range m.choices {
-		if c.IsRoute {
-			if q != "" {
-				hay := strings.ToLower(c.Display + " " + c.ModelID + " " + c.Description + " virtual route")
-				if !strings.Contains(hay, q) {
-					continue
-				}
-			}
-			customRoutes = append(customRoutes, c)
-			continue
-		}
 		g := ensureGroup(c.ProviderID, llm.AuthMethod(c.AuthMethod), c.ProviderName)
 		if q != "" {
 			hay := strings.ToLower(
@@ -397,30 +385,6 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 					m.rows = append(m.rows, pr)
 				}
 			}
-		}
-	}
-
-	if len(customRoutes) > 0 {
-		if firstAnyIdx < 0 {
-			firstAnyIdx = len(m.rows)
-		}
-		m.rows = append(m.rows, modelListRow{
-			kind:        rowKindProviderHeader,
-			vendor:      "Custom Routes",
-			authDisplay: "Virtual Provider",
-		})
-		for _, c := range customRoutes {
-			idx := len(m.rows)
-			if firstModelIdx < 0 {
-				firstModelIdx = idx
-			}
-			if c.Current && curIdx < 0 {
-				curIdx = idx
-			}
-			m.rows = append(m.rows, modelListRow{
-				kind:   rowKindModel,
-				choice: c,
-			})
 		}
 	}
 
@@ -1101,10 +1065,6 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 	case rowKindModel:
 		text = strings.TrimSpace(row.choice.Description)
 	case rowKindProviderHeader:
-		if !row.hasAuth {
-			text = "Custom virtual routes defined under settings.routes."
-			break
-		}
 		var acts []string
 		acts = append(acts, "Enter/Ctrl+R refresh")
 		if row.hasAuth && hasEditableVars(row.auth) {
@@ -1331,9 +1291,6 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 				hdr += " · " + row.authDisplay
 			}
 			right := th.Fg(th.Dim, "connected")
-			if !row.hasAuth {
-				right = th.Fg(th.Dim, "custom")
-			}
 			if isSel && row.hasAuth {
 				var acts []string
 				acts = append(acts, "Ctrl+R refresh")

@@ -152,7 +152,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	reqEffort := ""
 	if explicitModel != "" {
 		overrideModel := explicitModel
-		if parsed, err := llm.ParseModelRef(explicitModel); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !router.HasRoute(parsed.ModelID) {
+		if parsed, err := llm.ParseModelRef(explicitModel); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !setting.IsAutoModel(parsed.ModelID) {
 			overrideModel = subagent.ResolveModelAlias(parsed.ModelID)
 		}
 		resolved, rerr := router.Route(ctx, llm.RouteRequest{

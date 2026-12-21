@@ -58,16 +58,13 @@ type Data struct {
 	Models map[ModelSlot]ModelConfig `json:"models,omitempty"`
 	// Auto defines the pool of physical models (and optional allowed efforts)
 	// eligible for automatic routing when a slot is set to "auto".
-	Auto []AutoModelEntry `json:"auto,omitempty"`
-	// Routes defines virtual models (static aliases or rule-based auto routers)
-	// referenced by name from Models or --model.
-	Routes         map[string]RouteConfig `json:"routes,omitempty"`
-	Hooks          map[string][]Hook      `json:"hooks,omitempty"`
-	Env            map[string]string      `json:"env,omitempty"`
-	EnabledPlugins map[string]bool        `json:"enabledPlugins,omitempty"`
-	DisabledTools  map[string]bool        `json:"disabledTools,omitempty"`
-	Theme          string                 `json:"theme,omitempty"`
-	SearchProvider string                 `json:"searchProvider,omitempty"`
+	Auto           []AutoModelEntry  `json:"auto,omitempty"`
+	Hooks          map[string][]Hook `json:"hooks,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	EnabledPlugins map[string]bool   `json:"enabledPlugins,omitempty"`
+	DisabledTools  map[string]bool   `json:"disabledTools,omitempty"`
+	Theme          string            `json:"theme,omitempty"`
+	SearchProvider string            `json:"searchProvider,omitempty"`
 	// AllowBypass gates Bypass Permissions mode. Opt-out: nil/absent means
 	// allowed (bypass is in the Shift+Tab cycle by default); set false to
 	// lock it out. Read via Settings.AllowBypass().
@@ -825,7 +822,6 @@ func (s *Data) Clone() *Data {
 	dst.AutoPilot = s.AutoPilot.Clone()
 	dst.Models = maps.Clone(s.Models)
 	dst.Auto = cloneAutoPool(s.Auto)
-	dst.Routes = cloneRoutes(s.Routes)
 	dst.AllowBypass = clonePtr(s.AllowBypass)
 	dst.AutoUpdate = clonePtr(s.AutoUpdate)
 	dst.AutoMemory = clonePtr(s.AutoMemory)

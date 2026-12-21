@@ -21,7 +21,6 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		SubagentModel:           "inherit",
 		Models:                  map[ModelSlot]ModelConfig{SlotCompaction: {Model: "openai:api_key/gpt-5-mini", Effort: "low"}},
 		Auto:                    []AutoModelEntry{{Model: "google:vertex/gemini-2.5-flash"}, {Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}}},
-		Routes:                  map[string]RouteConfig{"auto": {Sticky: RouteStickyCache, Default: ModelConfig{Model: "anthropic/claude-sonnet-4-6"}, Rules: []RouteRule{{Name: "fast", When: RouteCondition{Complexity: []string{"simple"}, HasImages: &no}, Target: ModelConfig{Model: "google:vertex/gemini-2.5-flash"}}}}},
 		Hooks:                   map[string][]Hook{"PreToolUse": {{Matcher: "Bash", Hooks: []HookCmd{{Type: "command", Command: "true"}}}}},
 		Env:                     map[string]string{"K": "v"},
 		EnabledPlugins:          map[string]bool{"p": true},
@@ -69,9 +68,8 @@ func TestCloneCopiesEveryField(t *testing.T) {
 	dst.Env["K"] = "changed"
 	dst.Models[SlotCompaction] = ModelConfig{Model: "changed"}
 	dst.Auto[1].Efforts[0] = "changed"
-	dst.Routes["auto"].Rules[0].When.Complexity[0] = "changed"
 	dst.Hooks["PreToolUse"][0].Hooks[0].Command = "changed"
-	if *src.BashPreviewLines != 3 || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Routes["auto"].Rules[0].When.Complexity[0] != "simple" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
+	if *src.BashPreviewLines != 3 || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
 		t.Fatal("Clone shares storage with its source")
 	}
 }

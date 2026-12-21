@@ -166,10 +166,10 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
 - `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
 
-CLI `--model` accepts the same `provider:auth/model` reference syntax (or a
-configured route name) across `san`, `san -p`, `san agent run`, and `san acp`.
+CLI `--model` accepts the same `provider:auth/model` reference syntax (or
+`auto`) across `san`, `san -p`, `san agent run`, and `san acp`.
 
-### Auto pool (`auto`) & custom routes (`routes`)
+### Auto pool (`auto`)
 
 Configure one shared **Auto pool** under `"auto"` in `settings.json` (or edit
 it interactively in `/models` → **Auto**) and assign `"auto"` to any slot (such
@@ -199,14 +199,8 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   spawned subagent starts with a fresh context and routes independently from
   your `"auto"` pool based on its task prompt without disturbing the main
   conversation's cache.
-- **Advanced custom routes (`routes`):** Power users who need custom rule-based
-  policies or strict isolation (such as `"localOnly": true` for localhost
-  Ollama without remote fallback, custom `sticky: "turn"` / `"session"`, or
-  named aliases like `"fast"`) can define additional virtual models under
-  `"routes"`. Explicit `routes.auto` takes precedence over `"auto"` if both are
-  set.
-- **Status bar visibility:** When Auto or a custom route is active, the status
-  bar displays `<route> → <physical-model> (<effort>) · <reason>` (for example
+- **Status bar visibility:** When Auto is active, the status bar displays
+  `auto → <physical-model> (<effort>) · <reason>` (for example
   `auto → Gemini 4 Neon (low) · sticky 18k` or
   `auto → Gemini 4 Neon (high) · escalate:complex`), dropping `<reason>` first
   on narrow terminals.
@@ -223,23 +217,15 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   "models": {
     "main": "auto",
     "subagent": "auto",
-    "compaction": "fast",
-    "reflect": "fast",
-    "reflect.memory": "inherit",
-    "suggest": "local-only"
+    "compaction": "google:vertex/gemini-2.5-flash",
+    "reflect": "google:vertex/gemini-2.5-flash",
+    "reflect.memory": "inherit"
   },
   "auto": [
     "google:vertex/gemini-2.5-flash",
     { "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] },
     { "model": "openai:subscription/gpt-5.4", "efforts": ["medium", "high"] }
   ],
-  "routes": {
-    "fast": "google:vertex/gemini-2.5-flash",
-    "local-only": {
-      "localOnly": true,
-      "default": "ollama/qwen3:32b"
-    }
-  },
   "hooks": { "PreToolUse": [...] },
   "env": { "MY_VAR": "value" },
   "enabledPlugins": { "my-plugin": true },

@@ -8,6 +8,45 @@ import (
 	"github.com/genai-io/san/internal/setting"
 )
 
+func TestClassifyTaskConservativeQualityFirst(t *testing.T) {
+	cases := []struct {
+		name      string
+		prompt    string
+		hasImages bool
+		prefix    int
+		want      TaskComplexity
+	}{
+		{"simple greeting", "hello!", false, 0, ComplexitySimple},
+		{"simple chinese ack", "好的。", false, 0, ComplexitySimple},
+		{"simple git check", "check git status", false, 0, ComplexitySimple},
+		{"simple chinese lookup", "查一下这个函数在哪里", false, 0, ComplexitySimple},
+		{"simple continue even at 120k prefix", "continue", false, 120_000, ComplexitySimple},
+		{"no false downgrade on hi/ok substrings", "This webhook drops retries and returns 500 instead of 429 — why?", false, 0, ComplexityStandard},
+		{"no false downgrade on no substring", "The cache layer returns stale entries when another worker writes to the same key — why is invalidation not firing?", false, 0, ComplexityStandard},
+		{"no false downgrade on hey substring", "Why are tests flaking in internal/runtime/session.go? They pass locally but fail on CI.", false, 0, ComplexityStandard},
+		{"no false downgrade on short bug fix", "Fix nil deref in internal/llm/router_auto.go:90", false, 0, ComplexityStandard},
+		{"no false downgrade on short write task", "Write a lock-free ring buffer in Go", false, 0, ComplexityStandard},
+		{"no false downgrade on short chinese engineering prompt", "请分析一下为什么数据库连接池在高负载下出现连接耗尽，并给出连接数配置建议", false, 0, ComplexityStandard},
+		{"no false downgrade on chinese xing substring", "执行命令行脚本失败了", false, 0, ComplexityStandard},
+		{"standard feature edit", "implement a retry helper in client.go", false, 0, ComplexityStandard},
+		{"standard chinese fix", "修复一下 parser 的边界 bug", false, 0, ComplexityStandard},
+		{"complex thinking keyword", "think carefully about this bug", false, 0, ComplexityComplex},
+		{"complex architecture", "Design the architecture for multi-tenant caching", false, 0, ComplexityComplex},
+		{"complex chinese concurrency", "排查一下这里的并发竞态和死锁问题", false, 0, ComplexityComplex},
+		{"complex stack trace", "panic: runtime error: invalid memory address", false, 0, ComplexityComplex},
+		{"complex code review", "Review PR #961 for subtle bugs", false, 0, ComplexityComplex},
+		{"complex multi-step", "1. read foo\n2. edit bar\n3. run baz", false, 0, ComplexityComplex},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := ClassifyTask(tc.prompt, tc.hasImages, tc.prefix)
+			if got != tc.want {
+				t.Fatalf("ClassifyTask(%q) = %q, want %q", tc.prompt, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 

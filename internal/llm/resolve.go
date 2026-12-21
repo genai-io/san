@@ -20,7 +20,6 @@ type ResolvedModel struct {
 	FellBack       bool
 	FallbackReason string
 	RouteName      string
-	RouteKind      string
 	RouteReason    string
 	RouteTier      int
 	RouteCandidate setting.ModelConfig
@@ -148,20 +147,15 @@ func (r *Router) ResolveProvider(ctx context.Context, vendor ProviderID, auth Au
 	return r.pool.Resolve(ctx, vendor, auth, modelID)
 }
 
-// Route routes req into a concrete ResolvedModel. When a configured target
-// names a virtual model under settings.routes, Route evaluates its rules and
-// stickiness policy. When a configured target cannot be reached, Route falls
-// back to req.Fallback unless Strict (or a localOnly route) is set.
+// Route routes req into a concrete ResolvedModel. When a configured target is
+// "auto", Route picks from settings.auto with cache-aware stickiness. When a
+// configured target cannot be reached, Route falls back to req.Fallback unless
+// Strict is set.
 func (r *Router) Route(ctx context.Context, req RouteRequest) (ResolvedModel, error) {
 	fallback := normalizeResolvedModel(req.Fallback)
 	cfg := r.effectiveConfig(req.Slot, req.Override)
-	if routeName := strings.TrimSpace(cfg.Model); routeName != "" && !cfg.IsInherit() {
-		if route, ok := r.lookupRoute(routeName); ok {
-			return r.resolveRoute(ctx, routeName, route, cfg, req, fallback, 0)
-		}
-		if strings.EqualFold(routeName, setting.AutoRouteName) {
-			return r.resolveAutoPool(ctx, routeName, r.autoPoolEntries(), cfg, req, fallback, false)
-		}
+	if routeName := strings.TrimSpace(cfg.Model); setting.IsAutoModel(routeName) {
+		return r.resolveAutoPool(ctx, setting.AutoRouteName, r.autoPoolEntries(), cfg, req, fallback)
 	}
 	return r.resolveDirect(ctx, cfg, req, fallback)
 }

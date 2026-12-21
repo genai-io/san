@@ -23,21 +23,19 @@ var modelPickerTabs = []string{"Models", "Auto"}
 // AutoPoolConfig carries the current settings.auto pool and Auto slot toggles
 // rendered across both tabs of /models.
 type AutoPoolConfig struct {
-	Entries         []setting.AutoModelEntry
-	MainActive      bool
-	MainSlotAuto    bool
-	SubagentAuto    bool
-	CustomAutoRoute bool
-	ActiveModel     string
-	ActiveEffort    string
-	ActiveReason    string
+	Entries      []setting.AutoModelEntry
+	MainActive   bool
+	MainSlotAuto bool
+	SubagentAuto bool
+	ActiveModel  string
+	ActiveEffort string
+	ActiveReason string
 }
 
 type autoRowKind int
 
 const (
 	autoRowSection autoRowKind = iota
-	autoRowNotice
 	autoRowSlotMain
 	autoRowSlotSubagent
 	autoRowProvider
@@ -113,9 +111,6 @@ func (m *ModelPicker) findAutoEntryIndex(c ModelChoice) int {
 
 func (m *ModelPicker) resolveAutoEntryChoice(entry setting.AutoModelEntry) (ModelChoice, string, bool) {
 	for _, c := range m.choices {
-		if c.IsRoute {
-			continue
-		}
 		if autoEntryMatchesChoice(entry, c) {
 			prov, am, ok := m.findAuthMeta(c.ProviderID, llm.AuthMethod(c.AuthMethod))
 			lbl := c.ProviderName
@@ -147,12 +142,6 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 
 	m.autoRows = m.autoRows[:0]
-	if m.autoCfg.CustomAutoRoute {
-		m.autoRows = append(m.autoRows, autoListRow{
-			kind:  autoRowNotice,
-			title: "Custom settings.routes.auto currently takes precedence over settings.auto.",
-		})
-	}
 	m.autoRows = append(m.autoRows,
 		autoListRow{
 			kind:     autoRowSection,
@@ -191,9 +180,6 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	groupMap := make(map[string]*poolGroup)
 	var groupOrder []string
 	for _, c := range m.choices {
-		if c.IsRoute {
-			continue
-		}
 		prov, am, ok := m.findAuthMeta(c.ProviderID, llm.AuthMethod(c.AuthMethod))
 		normAuth := llm.AuthMethod(c.AuthMethod)
 		if normAuth == "" && ok {
@@ -649,9 +635,6 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		isSel := i == m.autoSelected
 
 		switch r.kind {
-		case autoRowNotice:
-			body = append(body, ansi.Truncate("  "+th.Fg(th.Warning, "⚠ "+r.title), w, "…"))
-
 		case autoRowSection:
 			hdr := "  " + th.Style().Fg(th.TextBright).Bold().Render(r.title)
 			if r.subtitle != "" {

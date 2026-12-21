@@ -18,7 +18,6 @@ func mergeSettings(base, overlay *Data) *Data {
 	result.SubagentModel = coalesce(overlay.SubagentModel, base.SubagentModel)
 	result.Models = mergeModelsWithLegacy(base.Models, overlay)
 	result.Auto = mergeAutoPool(base.Auto, overlay.Auto)
-	result.Routes = mergeRoutes(base.Routes, overlay.Routes)
 	result.Theme = coalesce(overlay.Theme, base.Theme)
 	result.Hooks = mergeHooks(base.Hooks, overlay.Hooks)
 	result.Env = mergeMaps(base.Env, overlay.Env)

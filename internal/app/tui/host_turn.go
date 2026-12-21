@@ -992,7 +992,6 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 	h.thinkingEffort = resolved.ThinkingEffort
 	h.activeRouteReason = resolved.RouteReason
 	h.routeState.RouteName = h.activeRoute
-	h.routeState.RouteKind = resolved.RouteKind
 	h.routeState.Active = resolved
 	h.routeState.ActiveTier = resolved.RouteTier
 	h.routeState.ActiveCandidate = resolved.RouteCandidate
