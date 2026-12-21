@@ -19,7 +19,7 @@ const (
 	modelTabSlots  = 2
 )
 
-var modelPickerTabs = []string{"Models", "Auto", "Features"}
+var modelPickerTabs = []string{"Models", "Auto", "Roles"}
 
 // AutoPoolConfig carries the current settings.auto pool, active main model
 // summary, and per-slot assignments rendered across the /models tabs.

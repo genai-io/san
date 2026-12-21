@@ -1013,7 +1013,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "main model, Auto pool, and feature models",
+			Tagline:       "main model, Auto pool, and role models",
 			Tabs:          modelPickerTabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    searchable,
@@ -1101,7 +1101,7 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 			}
 			text = "Auto active → " + extra + ". Press Enter to edit pool."
 		} else {
-			text = fmt.Sprintf("Auto pool (%d models) — routes Main while protecting warm KV caches. Press Enter to activate for Main, or Ctrl+E to edit.", len(m.autoCfg.Entries))
+			text = fmt.Sprintf("Auto pool (%s) — routes Main while protecting warm KV caches. Press Enter to activate for Main, or Ctrl+E to edit.", formatModelCount(len(m.autoCfg.Entries)))
 		}
 	case rowKindAutoConfigure:
 		text = "Open the Auto tab to pick models and thinking levels for automatic routing."
@@ -1271,13 +1271,13 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 				if isSel {
 					right = th.Fg(th.Muted, "Enter edit pool")
 				} else {
-					right = th.Fg(th.Success, fmt.Sprintf("active · %d models", len(m.autoCfg.Entries)))
+					right = th.Fg(th.Focus, "active · "+formatModelCount(len(m.autoCfg.Entries)))
 				}
 			default:
 				if isSel {
 					right = th.Fg(th.Muted, "Enter activate · Ctrl+E edit")
 				} else {
-					right = th.Fg(th.Dim, fmt.Sprintf("%d models", len(m.autoCfg.Entries)))
+					right = th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries)))
 				}
 			}
 			var line string
