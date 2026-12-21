@@ -46,8 +46,7 @@ var configurableModelSlots = []slotMeta{
 type slotRowKind int
 
 const (
-	slotRowBanner slotRowKind = iota
-	slotRowSection
+	slotRowSection slotRowKind = iota
 	slotRowSlot
 )
 
@@ -181,18 +180,18 @@ func (m *ModelPicker) rebuildSlotRows() {
 			mainLabel = "session default"
 		}
 	}
-	m.slotRows = append(m.slotRows, slotListRow{
-		kind:     slotRowBanner,
-		title:    "Main: " + mainLabel,
-		subtitle: "independent · change in Models tab",
-	})
 
 	lastSection := ""
 	for _, meta := range configurableModelSlots {
 		if meta.section != lastSection {
+			sub := ""
+			if lastSection == "" {
+				sub = "Main: " + mainLabel
+			}
 			m.slotRows = append(m.slotRows, slotListRow{
-				kind:  slotRowSection,
-				title: meta.section,
+				kind:     slotRowSection,
+				title:    meta.section,
+				subtitle: sub,
 			})
 			lastSection = meta.section
 		}
@@ -376,11 +375,7 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 
 	autoSub := "empty pool — configure in Auto tab"
 	if len(m.autoCfg.Entries) > 0 {
-		noun := "models"
-		if len(m.autoCfg.Entries) == 1 {
-			noun = "model"
-		}
-		autoSub = fmt.Sprintf("shared Auto pool · %d %s", len(m.autoCfg.Entries), noun)
+		autoSub = "shared Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
 	}
 	if matches("Auto", "virtual provider", autoSub) {
 		rows = append(rows, slotPickRow{
@@ -718,7 +713,7 @@ func (m *ModelPicker) autoUsedBySummary() string {
 		}
 	}
 	if len(used) == 0 {
-		return "not assigned — enable in Models or Slots"
+		return "not assigned — assign in Models or Roles"
 	}
 	return "used by " + strings.Join(used, ", ")
 }
@@ -776,7 +771,7 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 		return m.renderSlotPickerBody(th, w, bodyBudget)
 	}
 	if len(m.slotRows) == 0 {
-		return []string{"  " + th.Fg(th.Muted, "No configurable slots")}
+		return []string{"  " + th.Fg(th.Muted, "No configurable roles")}
 	}
 
 	if m.slotScroll < 0 {
@@ -826,7 +821,7 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
 	}
 
-	const labelColW = 19
+	const labelColW = 16
 	renderedEnd := m.slotScroll
 	for i := m.slotScroll; i < len(m.slotRows); i++ {
 		reserveBelow := 0
@@ -840,32 +835,36 @@ func (m *ModelPicker) renderSlotsBody(th *theme.Theme, w, bodyBudget int) []stri
 		isSel := i == m.slotSelected
 
 		switch r.kind {
-		case slotRowBanner:
-			line := "  " + th.Style().Fg(th.TextBright).Bold().Render(r.title) + "  " + th.Fg(th.Dim, r.subtitle)
-			body = append(body, ansi.Truncate(line, w, "…"))
-
 		case slotRowSection:
-			line := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
-			body = append(body, ansi.Truncate(line, w, "…"))
+			hdr := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
+			if r.subtitle != "" {
+				hdr += "  " + th.Fg(th.Dim, r.subtitle)
+			}
+			body = append(body, ansi.Truncate(hdr, w, "…"))
 
 		case slotRowSlot:
 			label := r.meta.label
 			if r.meta.indent {
-				label = "  ↳ " + label
+				label = "  " + label
 			}
 			paddedLabel := ansi.PadRight(ansi.Truncate(label, labelColW, "…"), labelColW)
+			dot := th.Fg(th.Dim, "○")
+			if !r.cfg.IsZero() && !r.cfg.IsInherit() {
+				dot = th.Fg(th.Focus, "●")
+			}
 			valCell := m.renderSlotValueCell(r, isSel, th)
 
 			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") +
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(paddedLabel) + "  " + valCell
 			} else {
-				lblStyle := th.Fg(th.Text, paddedLabel)
-				if r.cfg.IsZero() {
-					lblStyle = th.Fg(th.Muted, paddedLabel)
+				overriding := !r.cfg.IsZero() && (!r.cfg.IsInherit() || m.childOverridesParent(r.meta.slot))
+				lblStyle := th.Fg(th.Muted, paddedLabel)
+				if overriding {
+					lblStyle = th.Fg(th.Text, paddedLabel)
 				}
-				line = "    " + lblStyle + "  " + valCell
+				line = "    " + dot + "  " + lblStyle + "  " + valCell
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 		}
@@ -915,16 +914,11 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 		return strings.Join(parts, "  ")
 	}
 	if setting.IsAutoModel(cfg.Model) {
-		var parts []string
-		if isSel {
-			parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("◈ auto"))
-		} else {
-			parts = append(parts, th.Style().Fg(th.Success).Bold().Render("◈ auto"))
-		}
+		parts := []string{th.Style().Fg(th.Focus).Bold().Render("◈ auto")}
 		if len(m.autoCfg.Entries) == 0 {
-			parts = append(parts, th.Fg(th.Warning, "(pool empty)"))
+			parts = append(parts, th.Fg(th.Warning, "pool empty"))
 		} else {
-			parts = append(parts, th.Fg(th.Dim, fmt.Sprintf("(%d models)", len(m.autoCfg.Entries))))
+			parts = append(parts, th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries))))
 		}
 		if cfg.Strict {
 			parts = append(parts, th.Fg(th.Warning, "strict"))
@@ -941,17 +935,7 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 			parts = append(parts, th.Fg(th.Text, disp))
 		}
 		if c, ok := m.findChoiceForModelRef(cfg.Model); ok && len(c.Efforts) > 0 {
-			eff := strings.TrimSpace(cfg.Effort)
-			if eff == "" {
-				eff = "default"
-			}
-			if isSel {
-				parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("‹"+eff+"›"))
-			} else if cfg.Effort != "" {
-				parts = append(parts, th.Fg(th.Muted, "("+eff+")"))
-			} else {
-				parts = append(parts, th.Fg(th.Dim, "default"))
-			}
+			parts = append(parts, renderSlotEffortCell(cfg.Effort, c.Efforts, isSel, th))
 		}
 	} else {
 		parts = append(parts, th.Fg(th.Warning, disp))
@@ -966,9 +950,59 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 	return strings.Join(parts, "  ")
 }
 
+func formatModelCount(n int) string {
+	if n == 1 {
+		return "1 model"
+	}
+	return fmt.Sprintf("%d models", n)
+}
+
+func (m *ModelPicker) childOverridesParent(slot setting.ModelSlot) bool {
+	parentSlot := setting.ParentModelSlot(slot)
+	if parentSlot == "" {
+		return false
+	}
+	pcfg := m.slotConfig(parentSlot)
+	return !pcfg.IsZero() && !pcfg.IsInherit()
+}
+
+func renderSlotEffortCell(current string, supported []string, focused bool, th *theme.Theme) string {
+	options := make([]string, 0, len(supported)+1)
+	options = append(options, "")
+	options = append(options, supported...)
+	trimmed := strings.ToLower(strings.TrimSpace(current))
+	idx := slices.Index(options, trimmed)
+	unknown := idx < 0 && trimmed != ""
+	var label string
+	switch {
+	case unknown:
+		label = trimmed
+	case idx <= 0:
+		idx = 0
+		label = "default"
+	default:
+		label = options[idx]
+	}
+	if !focused {
+		if !unknown && idx == 0 {
+			return th.Fg(th.Dim, label)
+		}
+		return th.Fg(th.Muted, label)
+	}
+	var out string
+	if !unknown && idx > 0 {
+		out += th.Fg(th.Focus, "‹") + " "
+	}
+	out += th.Fg(th.TextBright, label)
+	if unknown || idx < len(options)-1 {
+		out += " " + th.Fg(th.Focus, "›")
+	}
+	return out
+}
+
 func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) []string {
-	header := "  " + th.Style().Fg(th.Focus).Bold().Render("Assign "+m.slotPicker.meta.label) +
-		"  " + th.Fg(th.Dim, "Esc to cancel")
+	header := "  " + th.Style().Fg(th.Muted).Bold().Render("Assign "+m.slotPicker.meta.label) +
+		"  " + th.Fg(th.Dim, "Esc back")
 	if len(m.slotPicker.rows) == 0 {
 		return []string{header, "    " + th.Fg(th.Muted, "No matching models")}
 	}
@@ -1020,7 +1054,7 @@ func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) [
 		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
 	}
 
-	nameColW := 22
+	nameColW := 18
 	for _, r := range m.slotPicker.rows {
 		if r.kind != slotPickModel {
 			continue
@@ -1033,7 +1067,7 @@ func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) [
 			nameColW = nw
 		}
 	}
-	nameColW = min(nameColW, max(18, w-24))
+	nameColW = min(nameColW, max(16, w-16))
 
 	renderedEnd := m.slotPicker.scroll
 	for i := m.slotPicker.scroll; i < len(m.slotPicker.rows); i++ {
@@ -1054,25 +1088,25 @@ func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) [
 		case slotPickInheritParent, slotPickFollowMain, slotPickAuto:
 			bullet := th.Fg(th.Dim, "○")
 			if r.active {
-				bullet = th.Style().Fg(th.Success).Bold().Render("●")
+				bullet = th.Fg(th.Focus, "●")
 			}
 			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + " " +
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(r.title) + "  " + th.Fg(th.Muted, r.subtitle)
 			} else {
 				titleStyle := th.Fg(th.Text, r.title)
 				if r.kind == slotPickAuto {
 					titleStyle = th.Style().Fg(th.Focus).Bold().Render(r.title)
 				}
-				line = "    " + bullet + " " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
+				line = "    " + bullet + "  " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case slotPickModel:
-			bullet := th.Fg(th.Dim, " ")
+			bullet := th.Fg(th.Dim, "○")
 			if r.active {
-				bullet = th.Style().Fg(th.Success).Bold().Render("●")
+				bullet = th.Fg(th.Focus, "●")
 			}
 			name := r.choice.Display
 			if name == "" {
@@ -1082,10 +1116,10 @@ func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) [
 			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow)))
 			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + " " +
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + winCell
 			} else {
-				line = "    " + bullet + " " + th.Fg(th.Text, padded) + "  " + winCell
+				line = "    " + bullet + "  " + th.Fg(th.Text, padded) + "  " + winCell
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 		}
