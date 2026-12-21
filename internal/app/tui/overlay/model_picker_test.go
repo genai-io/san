@@ -284,8 +284,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Selected  2 models") || !strings.Contains(autoView, "used by Main, Subagents") || !strings.Contains(autoView, "│") {
-		t.Fatalf("expected split-pane Auto tab with pinned Selected summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Selected (2)") || !strings.Contains(autoView, "Main, Subagents") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with compact Selected summary:\n%s", autoView)
+	}
+	if strings.Contains(autoView, "Allowed efforts:") {
+		t.Fatalf("Auto tab should not render redundant Allowed efforts footer:\n%s", autoView)
 	}
 
 	// Folding a provider header on Auto tab hides its models with Space/Enter and unfolds with Space/Enter.
@@ -301,12 +304,21 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
 
-	// Step → to "low", → to "medium", press Enter to add "medium" to Gemini 4 Neon's allowed efforts.
+	// Step → to "low", → to "medium", press Space to toggle "medium" (must NOT uncheck the model!).
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if len(lastPool) != 2 || strings.Join(lastPool[1].Efforts, ",") != "low,medium,high" {
+		t.Fatalf("lastPool after Space-toggling medium effort = %+v, want [low medium high]", lastPool)
+	}
+	// Enter also toggles the focused chip off cleanly.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if len(lastPool) != 2 || strings.Join(lastPool[1].Efforts, ",") != "low,high" {
+		t.Fatalf("lastPool after Enter-toggling medium effort off = %+v, want [low high]", lastPool)
+	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if len(lastPool) != 2 || strings.Join(lastPool[1].Efforts, ",") != "low,medium,high" {
-		t.Fatalf("lastPool after adding medium effort = %+v, want [low medium high]", lastPool)
+		t.Fatalf("lastPool after re-enabling medium effort = %+v, want [low medium high]", lastPool)
 	}
 
 	// Pasting on Auto tab filters Auto models without corrupting hidden Models search query.
@@ -430,8 +442,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned yet") {
-		t.Fatalf("expected disconnected pool entry and empty-usage copy in Auto tab:\n%s", discView)
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "Selected (2)") {
+		t.Fatalf("expected disconnected pool entry and compact Selected header in Auto tab:\n%s", discView)
 	}
 	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
@@ -538,8 +550,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if strings.Contains(slotsPlain, "disconnected") {
 		t.Fatalf("multi-auth shorthand falsely marked disconnected:\n%s", slotsPlain)
 	}
-	// Effort-only config must render cleanly as inherit · Main + (low), not empty/disconnected.
-	if !strings.Contains(slotsPlain, "inherit · Main  (low)") {
+	// Effort-only config must render cleanly as Main  (low), not empty/disconnected.
+	if !strings.Contains(slotsPlain, "Main  (low)") {
 		t.Fatalf("expected effort-only slot rendering:\n%s", slotsPlain)
 	}
 	// Singular "1 model" (without ◈ icon) and preserved unknown effort ("max") render accurately.
@@ -715,7 +727,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if strings.Contains(narrowAuto, "│  Selected") || !strings.Contains(narrowAuto, "Auto Pool") {
 		t.Fatalf("expected single-column fallback below split width:\n%s", narrowAuto)
 	}
-	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 20}}
+	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 18}}
 	tightSplit := ansi.Strip(strings.Join(p.Render(tightSplitCtx, 96), "\n"))
 	if !strings.Contains(tightSplit, "↓ ") || !strings.Contains(tightSplit, "more") {
 		t.Fatalf("expected Selected pane overflow indicator '↓ N more' within short budget:\n%s", tightSplit)
@@ -749,5 +761,32 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
 	if p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {
 		t.Fatalf("resetting Hook unexpectedly jumped focus to %q", p.slotRows[p.slotSelected].meta.slot)
+	}
+
+	// Unconnected multi-auth providers keep all their auth methods grouped together and searchable by any method name.
+	mp := NewModelPicker(nil, []ProviderEntry{
+		{
+			ID:   "openai",
+			Name: "OpenAI",
+			AuthMethods: []AuthMethodEntry{
+				{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusAvailable, EnvVars: []string{"OPENAI_API_KEY"}},
+				{ProviderID: "openai", AuthMethod: llm.AuthSubscription, DisplayName: "ChatGPT Subscription", Status: llm.StatusNotConfigured, InteractiveLogin: true},
+			},
+		},
+		{
+			ID:   "anthropic",
+			Name: "Anthropic",
+			AuthMethods: []AuthMethodEntry{
+				{ProviderID: "anthropic", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusAvailable, EnvVars: []string{"ANTHROPIC_API_KEY"}},
+			},
+		},
+	}, ModelPickerCallbacks{})
+	mp.SetFocused(true)
+	for _, r := range "gpt" {
+		mp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	gptPlain := ansi.Strip(strings.Join(mp.Render(tallCtx, 110), "\n"))
+	if !strings.Contains(gptPlain, "OpenAI · Direct API") || !strings.Contains(gptPlain, "OpenAI · ChatGPT Subscription") {
+		t.Fatalf("searching 'gpt' should surface all OpenAI auth methods together:\n%s", gptPlain)
 	}
 }

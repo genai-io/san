@@ -574,8 +574,10 @@ func (h *Host) openModelPicker() {
 				picker.SetStatus("Saved Auto pool to user settings (overridden by project settings)", true)
 			case len(entries) == 0:
 				picker.SetStatus("Auto pool cleared", false)
+			case len(entries) == 1:
+				picker.SetStatus("✓ Saved (1 model)", false)
 			default:
-				picker.SetStatus(fmt.Sprintf("✓ Saved Auto pool (%d models)", len(entries)), false)
+				picker.SetStatus(fmt.Sprintf("✓ Saved (%d models)", len(entries)), false)
 			}
 		},
 		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
@@ -714,9 +716,9 @@ func (h *Host) openModelPicker() {
 		OnCancel: h.dismissOverlay,
 	})
 	picker.SetAutoConfig(h.buildAutoPoolConfig())
-	picker.SetMaxHeightPct(92)
+	picker.SetMaxHeightPct(96)
 
-	h.showCardOverlaySized(picker, 96, 180, 94)
+	h.showCardOverlaySized(picker, 98, 220, 96)
 }
 
 func (h *Host) applyMainSlotLive() {

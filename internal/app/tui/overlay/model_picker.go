@@ -464,28 +464,51 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	}
 
 	type unconnItem struct {
-		provider ProviderEntry
-		auth     AuthMethodEntry
+		provider      ProviderEntry
+		auth          AuthMethodEntry
+		provAvailable bool
 	}
 	var unconnected []unconnItem
 	for _, p := range m.providers {
+		provMatches := q == ""
+		provAvail := false
+		var pending []AuthMethodEntry
 		for _, am := range p.AuthMethods {
 			if am.Status == llm.StatusConnected {
 				continue
 			}
-			if q != "" {
+			if am.Status == llm.StatusAvailable {
+				provAvail = true
+			}
+			if !provMatches {
 				hay := strings.ToLower(p.Name + " " + p.ID + " " + am.DisplayName + " " + string(am.AuthMethod) + " " + strings.Join(am.EnvVars, " "))
-				if !strings.Contains(hay, q) {
-					continue
+				if strings.Contains(hay, q) {
+					provMatches = true
 				}
 			}
-			unconnected = append(unconnected, unconnItem{provider: p, auth: am})
+			pending = append(pending, am)
+		}
+		if !provMatches || len(pending) == 0 {
+			continue
+		}
+		for _, am := range pending {
+			unconnected = append(unconnected, unconnItem{
+				provider:      p,
+				auth:          am,
+				provAvailable: provAvail,
+			})
 		}
 	}
 	sort.SliceStable(unconnected, func(i, j int) bool {
-		ai, aj := unconnected[i].auth.Status == llm.StatusAvailable, unconnected[j].auth.Status == llm.StatusAvailable
-		if ai != aj {
-			return ai
+		if unconnected[i].provAvailable != unconnected[j].provAvailable {
+			return unconnected[i].provAvailable
+		}
+		if unconnected[i].provider.ID == unconnected[j].provider.ID {
+			ai := unconnected[i].auth.Status == llm.StatusAvailable
+			aj := unconnected[j].auth.Status == llm.StatusAvailable
+			if ai != aj {
+				return ai
+			}
 		}
 		return false
 	})
@@ -1019,7 +1042,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		if maxPct <= 0 {
 			maxPct = 85
 		}
-		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 44, true, searchable)
+		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 80, true, searchable)
 
 		var footer []string
 		switch m.activeTab {
@@ -1259,7 +1282,18 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 
 	nameColW := 18
 	effortColW := 0
+	provColW := 24
 	for _, r := range m.rows {
+		if r.kind == rowKindConnectAuth {
+			lbl := r.vendor
+			if r.authDisplay != "" {
+				lbl += " · " + r.authDisplay
+			}
+			if lw := ansi.Width(lbl); lw > provColW {
+				provColW = lw
+			}
+			continue
+		}
 		if r.kind != rowKindModel && r.kind != rowKindAutoPoolModel {
 			continue
 		}
@@ -1279,6 +1313,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		}
 	}
 	nameColW = min(nameColW, max(16, w-28))
+	provColW = min(provColW, min(34, max(20, w-40)))
 
 	var credLines []string
 	if m.credForm.active {
@@ -1516,7 +1551,6 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			if row.authDisplay != "" {
 				label += " · " + row.authDisplay
 			}
-			const provColW = 28
 			padded := ansi.PadRight(ansi.Truncate(label, provColW, "…"), provColW)
 			info := providerStatusLabel(row.auth, th)
 			var line string

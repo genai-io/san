@@ -462,7 +462,7 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyEnter:
-		m.activateAutoRow(false)
+		m.activateAutoRow()
 		return true
 
 	case term.KeyRune:
@@ -470,7 +470,7 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 			return true
 		}
 		if k.Rune == ' ' && strings.TrimSpace(string(m.autoQuery)) == "" {
-			m.activateAutoRow(true)
+			m.activateAutoRow()
 			return true
 		}
 		m.autoQuery = append(m.autoQuery, k.Rune)
@@ -500,7 +500,7 @@ func (m *ModelPicker) moveAutoSelection(step int) {
 	}
 }
 
-func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
+func (m *ModelPicker) activateAutoRow() {
 	if m.autoSelected < 0 || m.autoSelected >= len(m.autoRows) {
 		return
 	}
@@ -515,7 +515,7 @@ func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
 			m.removeAutoPoolByRef(row.ref)
 			return
 		}
-		if !forceToggleRow && row.checked && m.autoChipIdx >= 0 && m.autoChipIdx < len(row.allEfforts) {
+		if row.checked && m.autoChipIdx >= 0 && m.autoChipIdx < len(row.allEfforts) {
 			m.toggleAutoModelEffort(row.choice, row.allEfforts[m.autoChipIdx])
 			return
 		}
@@ -642,14 +642,14 @@ func (m *ModelPicker) autoFooterHints() string {
 			if r.checked && len(r.allEfforts) > 0 {
 				if m.autoChipIdx >= 0 {
 					if filtering {
-						return "←/→ effort · Enter toggle · Tab · " + escHint
+						return "←/→ effort · Enter toggle · ← model · Tab · " + escHint
 					}
-					return "←/→ effort · Enter toggle · Space model · Tab · " + escHint
+					return "←/→ effort · Space/Enter toggle · ← model · Tab · " + escHint
 				}
 				if filtering {
-					return "Enter toggle · → efforts · Tab · " + escHint
+					return "Enter toggle · → thinking · Tab · " + escHint
 				}
-				return "Space/Enter toggle · → efforts · Tab · " + escHint
+				return "Space/Enter toggle · → thinking · Tab · " + escHint
 			}
 			if filtering {
 				return "Enter toggle · Tab · " + escHint
@@ -660,32 +660,8 @@ func (m *ModelPicker) autoFooterHints() string {
 	return "Tab · " + escHint
 }
 
-func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
-	if m.autoSelected < 0 || m.autoSelected >= len(m.autoRows) {
-		return nil
-	}
-	r := m.autoRows[m.autoSelected]
-	var text string
-	if r.kind == autoRowModel && r.checked && len(r.allEfforts) > 0 {
-		if len(r.efforts) == 0 {
-			text = "Model default effort. Press → to pick specific allowed thinking levels."
-		} else {
-			text = fmt.Sprintf("Allowed efforts: %s.", strings.Join(r.efforts, ", "))
-		}
-	}
-	if text == "" {
-		return nil
-	}
-	wrapped := ansi.Wrap(th.Fg(th.Muted, text), max(1, w-2))
-	if len(wrapped) > 2 {
-		wrapped = wrapped[:2]
-		wrapped[1] = ansi.Truncate(wrapped[1], max(1, w-3), "…")
-	}
-	out := make([]string, 0, len(wrapped))
-	for _, dl := range wrapped {
-		out = append(out, "  "+dl)
-	}
-	return out
+func (m *ModelPicker) renderAutoSelectionDesc(_ *theme.Theme, _ int) []string {
+	return nil
 }
 
 func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []string {
@@ -698,7 +674,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		return m.renderAutoListPane(th, w, bodyBudget, false)
 	}
 
-	rightW := min(50, max(30, (w*36)/100))
+	rightW := min(44, max(28, (w*32)/100))
 	leftW := w - rightW - 5
 	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
 	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
@@ -723,20 +699,22 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 	if bodyBudget <= 0 {
 		return nil
 	}
-	hdr := th.Style().Fg(th.Muted).Bold().Render("Selected") + "  " + th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries)))
+	hdr := th.Style().Fg(th.Muted).Bold().Render(fmt.Sprintf("Selected (%d)", len(m.autoCfg.Entries)))
 	lines := []string{ansi.Truncate(hdr, w, "…")}
 	if bodyBudget == 1 {
 		return lines
 	}
-	lines = append(lines, ansi.Truncate(th.Fg(th.Dim, m.autoUsedBySummary()), w, "…"))
-	if bodyBudget == 2 {
+	if used := m.autoUsedBySummary(); used != "" && used != "not assigned yet" {
+		lines = append(lines, ansi.Truncate(th.Fg(th.Dim, used), w, "…"))
+	}
+	if len(lines) >= bodyBudget {
 		return lines
 	}
 	if len(m.autoCfg.Entries) == 0 {
-		if bodyBudget >= 5 {
+		if bodyBudget >= 4 && len(lines) < bodyBudget-1 {
 			lines = append(lines, "")
 		}
-		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "No models in pool yet. Toggle models on the left."), max(1, w)) {
+		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "Toggle models on the left."), max(1, w)) {
 			if len(lines) >= bodyBudget {
 				break
 			}
@@ -744,28 +722,22 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		}
 		return lines
 	}
-	if bodyBudget >= 5 {
+	if bodyBudget >= 4 && len(lines) < bodyBudget-1 {
 		lines = append(lines, "")
 	}
-	avail := max(1, bodyBudget-len(lines))
-	compact := len(m.autoCfg.Entries)*2 > avail
 	for idx, entry := range m.autoCfg.Entries {
 		remaining := len(m.autoCfg.Entries) - idx
-		need := 1
-		if !compact {
-			need = 2
-		}
 		reserve := 0
 		if remaining > 1 {
 			reserve = 1
 		}
-		if len(lines)+need+reserve > bodyBudget {
+		if len(lines)+1+reserve > bodyBudget {
 			if len(lines) < bodyBudget {
 				lines = append(lines, th.Fg(th.Dim, fmt.Sprintf("↓ %d more", remaining)))
 			}
 			break
 		}
-		choice, provLbl, found := m.resolveAutoEntryChoice(entry)
+		choice, _, found := m.resolveAutoEntryChoice(entry)
 		name := entry.Model
 		if found {
 			if choice.Display != "" {
@@ -776,33 +748,21 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		}
 		dot := th.Fg(th.Focus, "●")
 		nameStyled := th.Fg(th.Text, name)
+		tag := th.Fg(th.Dim, "default")
+		if len(entry.Efforts) > 0 {
+			tag = th.Fg(th.Muted, strings.Join(entry.Efforts, ", "))
+		}
 		if !found {
 			dot = th.Fg(th.Warning, "●")
 			nameStyled = th.Fg(th.Warning, name)
-		}
-		if compact {
-			line := dot + " " + nameStyled
-			if len(entry.Efforts) > 0 {
-				line += "  " + th.Fg(th.Muted, strings.Join(entry.Efforts, "/"))
-			} else if !found {
-				line += "  " + th.Fg(th.Dim, "disconnected")
+			if len(entry.Efforts) == 0 {
+				tag = th.Fg(th.Dim, "disconnected")
 			}
-			lines = append(lines, ansi.Truncate(line, w, "…"))
-			continue
 		}
-		lines = append(lines, ansi.Truncate(dot+" "+nameStyled, w, "…"))
-		var meta []string
-		if len(entry.Efforts) > 0 {
-			meta = append(meta, strings.Join(entry.Efforts, " / "))
-		}
-		if !found {
-			meta = append(meta, "disconnected")
-		} else if provLbl != "" {
-			meta = append(meta, provLbl)
-		}
-		if len(meta) > 0 {
-			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, strings.Join(meta, " · ")), w, "…"))
-		}
+		tagW := ansi.Width(tag)
+		nameMaxW := max(8, w-2-tagW-2)
+		line := dot + " " + ansi.Truncate(nameStyled, nameMaxW, "…") + "  " + tag
+		lines = append(lines, ansi.Truncate(line, w, "…"))
 	}
 	return lines
 }
@@ -810,7 +770,7 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, splitMode bool) []string {
 	nameColW := 18
 	for _, r := range m.autoRows {
-		if r.kind != autoRowModel {
+		if r.kind != autoRowModel || r.disconnected {
 			continue
 		}
 		name := r.choice.Display
@@ -821,7 +781,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			nameColW = nw
 		}
 	}
-	nameColW = min(nameColW, min(32, max(16, w-24)))
+	nameColW = min(nameColW, min(28, max(16, w-34)))
 
 	if m.autoScroll < 0 {
 		m.autoScroll = 0
@@ -986,20 +946,34 @@ func renderAutoEffortChips(r autoListRow, rowFocused bool, focusedChip int, th *
 	if !r.checked || len(r.allEfforts) == 0 {
 		return ""
 	}
+	if !rowFocused {
+		if len(r.efforts) == 0 {
+			return th.Fg(th.Dim, "default")
+		}
+		parts := make([]string, 0, len(r.efforts))
+		for _, eff := range r.efforts {
+			parts = append(parts, th.Fg(th.Focus, "●"+eff))
+		}
+		return strings.Join(parts, " ")
+	}
 	parts := make([]string, 0, len(r.allEfforts))
 	for j, eff := range r.allEfforts {
 		active := slices.Contains(r.efforts, eff)
-		isChipFocused := rowFocused && focusedChip == j
+		isChipFocused := focusedChip == j
 		switch {
 		case isChipFocused && active:
-			parts = append(parts, th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold().Render(" "+eff+" "))
+			parts = append(parts, th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold().Render(" ●"+eff+" "))
 		case isChipFocused:
-			parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("["+eff+"]"))
+			parts = append(parts, th.Style().Fg(activeTabTextColor(th)).Bg(th.Focus).Bold().Render(" ○"+eff+" "))
 		case active:
-			parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("("+eff+")"))
+			parts = append(parts, th.Style().Fg(th.Focus).Bold().Render("●"+eff))
 		default:
-			parts = append(parts, th.Fg(th.Dim, eff))
+			parts = append(parts, th.Fg(th.Dim, "○"+eff))
 		}
 	}
-	return strings.Join(parts, " ")
+	prefix := th.Fg(th.Focus, "→ ")
+	if focusedChip >= 0 {
+		prefix = th.Fg(th.Dim, "‹ ")
+	}
+	return prefix + strings.Join(parts, " ")
 }
