@@ -329,7 +329,15 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if string(p.autoQuery) != "neon" || len(p.query) != 0 {
 		t.Fatalf("paste on Auto tab = (auto=%q, main=%q), want (neon, \"\")", string(p.autoQuery), string(p.query))
 	}
-	// Esc clears Auto search filter first without closing overlay.
+	// While autoQuery is active, stepping → into a thinking chip and pressing Space toggles that chip without inserting a space into autoQuery.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if string(p.autoQuery) != "neon" || strings.Join(lastPool[1].Efforts, ",") != "low,high" {
+		t.Fatalf("Space on focused chip during Auto filter: query=%q efforts=%v, want neon & [low high]", string(p.autoQuery), lastPool[1].Efforts)
+	}
+	// Re-toggle medium back on and Esc clears Auto search filter first without closing overlay.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if len(p.autoQuery) != 0 {
 		t.Fatalf("Esc on Auto tab should clear autoQuery, got %q", string(p.autoQuery))
@@ -757,7 +765,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatalf("expected explicit inherit child to display 'override Reflect' in Roles right picker:\n%s", recallDetail)
 	}
 	// Right arrow on non-effort role focuses the inline right picker directly without leaving the 2-pane layout,
-	// and Left arrow returns focus back to the left Roles list.
+	// Left arrow returns focus when query is empty (and is a no-op while typing), Space commits when query is empty
+	// (or appends space while typing), Tab exits right picker and switches top tabs, and narrow mode keeps the top search bar.
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
 	if !p.slotPicker.active {
 		t.Fatal("expected → on non-effort role to focus right picker pane")
@@ -766,10 +775,37 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Type to filter models") {
 		t.Fatalf("expected 2-pane split to remain visible with inline filter when right picker is active:\n%s", activeSplit)
 	}
+	// Narrow single-column active picker shows top search bar.
+	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
+	if !strings.Contains(narrowActive, "Type to filter models for") {
+		t.Fatalf("expected narrow active slotPicker to show top search bar:\n%s", narrowActive)
+	}
+	// Typing into active slotPicker: Space appends to query and ← does not exit.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'g'})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	if !p.slotPicker.active || string(p.slotPicker.query) != "g " {
+		t.Fatalf("active slotPicker while typing: active=%v query=%q, want (true, \"g \")", p.slotPicker.active, string(p.slotPicker.query))
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
 	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
 	if p.slotPicker.active {
 		t.Fatal("expected ← with empty filter to return focus to left Roles list")
 	}
+	// Re-enter right picker and commit with Space when query is empty.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if p.slotPicker.active {
+		t.Fatal("expected Space with empty filter to commit and return to left Roles list")
+	}
+	// Tab while right picker is active exits right picker and switches top tab cleanly.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if p.slotPicker.active || p.activeTab != modelTabModels {
+		t.Fatalf("Tab inside active slotPicker: active=%v tab=%d, want (false, Models)", p.slotPicker.active, p.activeTab)
+	}
+	p.switchToTab(modelTabSlots)
 
 	// Resetting an optional role (Hook) keeps the row visible for the overlay session so focus does not jump.
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {

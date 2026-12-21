@@ -1135,6 +1135,10 @@ func renderSlotEffortCell(current string, supported []string, focused bool, th *
 }
 
 func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, st *slotPickerState, focused, splitMode bool) []string {
+	pad := ""
+	if !splitMode {
+		pad = "  "
+	}
 	title := st.meta.displayName()
 	if st.meta.indent {
 		title = st.meta.section + " · " + st.meta.label
@@ -1143,14 +1147,14 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 	}
 	var header string
 	if focused {
-		header = th.Style().Fg(th.TextBright).Bold().Render("Assign " + title)
+		header = pad + th.Style().Fg(th.TextBright).Bold().Render("Assign "+title)
 		if !splitMode {
-			header = "  " + header + "  " + th.Fg(th.Dim, "Esc back")
+			header += "  " + th.Fg(th.Dim, "Esc back")
 		} else if m.slotEffectiveStrict(st.meta.slot) {
 			header += "  " + th.Fg(th.Warning, "· strict")
 		}
 	} else {
-		header = th.Style().Fg(th.TextBright).Bold().Render(title)
+		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title)
 		if m.slotEffectiveStrict(st.meta.slot) {
 			header += "  " + th.Fg(th.Warning, "· strict")
 		} else if st.meta.desc != "" {
@@ -1160,14 +1164,15 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 
 	body := []string{ansi.Truncate(header, w, "…")}
 	headerRows := 1
-	if splitMode && bodyBudget >= 3 {
+	if splitMode && (bodyBudget >= 3 || (focused && bodyBudget >= 2 && len(st.query) > 0)) {
 		if focused {
 			q := string(st.query)
 			var filterLine string
 			if q == "" {
 				filterLine = th.Fg(th.Dim, "Type to filter models…")
 			} else {
-				filterLine = th.Fg(th.Muted, "Filter: ") + th.Style().Fg(th.TextBright).Bold().Render(q)
+				clipped := clipInputTail(q, max(1, w-8))
+				filterLine = th.Fg(th.Muted, "Filter: ") + th.Style().Fg(th.TextBright).Bold().Render(clipped)
 			}
 			body = append(body, ansi.Truncate(filterLine, w, "…"))
 		} else {
@@ -1178,7 +1183,7 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 
 	if len(st.rows) == 0 {
 		if len(body) < bodyBudget {
-			body = append(body, "  "+th.Fg(th.Muted, "No matching models"))
+			body = append(body, pad+"  "+th.Fg(th.Muted, "No matching models"))
 		}
 		return body
 	}
@@ -1225,8 +1230,8 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 		st.scroll++
 	}
 
-	if st.scroll > 0 && listBudget > 1 {
-		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
+	if st.scroll > 0 && listBudget > 1 && len(body) < bodyBudget {
+		body = append(body, pad+"  "+th.Fg(th.Dim, "↑ more above"))
 	}
 
 	nameColW := 18
@@ -1258,7 +1263,7 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 
 		switch r.kind {
 		case slotPickHeader:
-			body = append(body, ansi.Truncate(th.Style().Fg(th.Muted).Bold().Render(r.title), w, "…"))
+			body = append(body, ansi.Truncate(pad+th.Style().Fg(th.Muted).Bold().Render(r.title), w, "…"))
 
 		case slotPickInheritParent, slotPickFollowMain, slotPickAuto:
 			bullet := th.Fg(th.Dim, "○")
@@ -1267,7 +1272,7 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 			}
 			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
+				line = pad + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(r.title) + "  " + th.Fg(th.Muted, r.subtitle)
 			} else {
 				titleStyle := th.Fg(th.Muted, r.title)
@@ -1277,7 +1282,7 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 				if r.kind == slotPickAuto {
 					titleStyle = th.Style().Fg(th.Focus).Bold().Render(r.title)
 				}
-				line = "  " + bullet + "  " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
+				line = pad + "  " + bullet + "  " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 
@@ -1294,21 +1299,21 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow)))
 			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
+				line = pad + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + winCell
 			} else {
 				nameStyle := th.Fg(th.Muted, padded)
 				if focused || r.active {
 					nameStyle = th.Fg(th.Text, padded)
 				}
-				line = "  " + bullet + "  " + nameStyle + "  " + winCell
+				line = pad + "  " + bullet + "  " + nameStyle + "  " + winCell
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 		}
 		renderedEnd = i + 1
 	}
-	if renderedEnd < len(st.rows) && listBudget > 1 {
-		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
+	if renderedEnd < len(st.rows) && listBudget > 1 && len(body) < bodyBudget {
+		body = append(body, pad+"  "+th.Fg(th.Dim, "↓ more below"))
 	}
 	return body
 }

@@ -791,7 +791,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 	nameColW = min(nameColW, min(32, max(16, w-24)))
 
 	hasThinkingLine := func(idx int) bool {
-		if bodyBudget < 2 || idx != m.autoSelected || idx < startIdx || idx >= len(m.autoRows) {
+		if bodyBudget < 3 || idx != m.autoSelected || idx < startIdx || idx >= len(m.autoRows) {
 			return false
 		}
 		r := m.autoRows[idx]
@@ -952,8 +952,8 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 				line = "    " + box + "  " + nameStyle + "  " + winCell + effSummary
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
-			if hasThinkingLine(i) {
-				body = append(body, ansi.Truncate(renderAutoThinkingSubRow(r, m.autoChipIdx, th), w, "…"))
+			if hasThinkingLine(i) && len(body) < bodyBudget {
+				body = append(body, ansi.Truncate(renderAutoThinkingSubRow(r, m.autoChipIdx, w, th), w, "…"))
 			}
 
 		case autoRowEmpty:
@@ -961,13 +961,13 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 		}
 		renderedEnd = i + 1
 	}
-	if renderedEnd < len(m.autoRows) && bodyBudget > 1 {
+	if renderedEnd < len(m.autoRows) && bodyBudget > 1 && len(body) < bodyBudget {
 		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
 	}
 	return body
 }
 
-func renderAutoThinkingSubRow(r autoListRow, focusedChip int, th *theme.Theme) string {
+func renderAutoThinkingSubRow(r autoListRow, focusedChip, w int, th *theme.Theme) string {
 	parts := make([]string, 0, len(r.allEfforts))
 	for j, eff := range r.allEfforts {
 		active := slices.Contains(r.efforts, eff)
@@ -987,5 +987,17 @@ func renderAutoThinkingSubRow(r autoListRow, focusedChip int, th *theme.Theme) s
 	if focusedChip >= 0 {
 		label = th.Style().Fg(th.Focus).Bold().Render("Thinking:")
 	}
-	return "         " + label + "  " + strings.Join(parts, "  ")
+	spacious := "         " + label + "  " + strings.Join(parts, "  ")
+	if ansi.Width(spacious) <= w {
+		return spacious
+	}
+	compact := "    " + label + " " + strings.Join(parts, " ")
+	if ansi.Width(compact) <= w {
+		return compact
+	}
+	shortLabel := th.Fg(th.Focus, "→")
+	if focusedChip >= 0 {
+		shortLabel = th.Style().Fg(th.Focus).Bold().Render("·")
+	}
+	return "    " + shortLabel + " " + strings.Join(parts, " ")
 }
