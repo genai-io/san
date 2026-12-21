@@ -411,12 +411,12 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	}
 	switch {
 	case cfg.MainActive && curName != "":
-		cfg.MainLabel = "◈ auto → " + curName
+		cfg.MainLabel = "auto → " + curName
 		if eff != "" {
 			cfg.MainLabel += " (" + eff + ")"
 		}
 	case cfg.MainActive:
-		cfg.MainLabel = "◈ auto"
+		cfg.MainLabel = "auto"
 	case curName != "":
 		cfg.MainLabel = curName
 		if eff != "" {
@@ -715,7 +715,7 @@ func (h *Host) openModelPicker() {
 	})
 	picker.SetAutoConfig(h.buildAutoPoolConfig())
 
-	h.showWideCard(picker)
+	h.showCardOverlaySized(picker, 94, 140, 88)
 }
 
 func (h *Host) applyMainSlotLive() {

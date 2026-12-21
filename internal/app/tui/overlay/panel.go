@@ -76,10 +76,10 @@ func CardBodyStartY(hasTabs, hasSearch bool) int {
 	return y
 }
 
-// CardBodyHeight returns the safe body row count inside a rounded card overlay
-// (85% viewport max height) so the bottom border ╰───╯ is never clipped.
-func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
-	maxCard := (viewportHeight * 85) / 100
+// CardBodyHeightFor returns the safe body row count inside a rounded card
+// overlay sized to maxHeightPct of viewportHeight, capped at maxBodyRows.
+func CardBodyHeightFor(viewportHeight, maxHeightPct, maxBodyRows int, hasTabs, hasSearch bool) int {
+	maxCard := (viewportHeight * maxHeightPct) / 100
 	if viewportHeight <= 0 {
 		maxCard = 24
 	}
@@ -90,7 +90,13 @@ func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
 	if hasSearch {
 		frameRows++ // search bar + spacer is 2 rows vs 1 top breathing row
 	}
-	return max(1, min(18, maxCard-frameRows))
+	return max(1, min(maxBodyRows, maxCard-frameRows))
+}
+
+// CardBodyHeight returns the safe body row count inside a rounded card overlay
+// (85% viewport max height) so the bottom border ╰───╯ is never clipped.
+func CardBodyHeight(viewportHeight int, hasTabs, hasSearch bool) int {
+	return CardBodyHeightFor(viewportHeight, 85, 18, hasTabs, hasSearch)
 }
 
 // layoutTabStrip renders tabs inside innerW and returns the rendered row along

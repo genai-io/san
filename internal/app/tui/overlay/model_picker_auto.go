@@ -45,20 +45,24 @@ const (
 )
 
 type autoListRow struct {
-	kind         autoRowKind
-	title        string
-	subtitle     string
-	choice       ModelChoice
-	ref          string
-	checked      bool
-	disconnected bool
-	efforts      []string // active efforts for this model in the pool
-	allEfforts   []string // supported efforts reported by the model
-	providerLbl  string
+	kind          autoRowKind
+	groupKey      string
+	title         string
+	subtitle      string
+	choice        ModelChoice
+	ref           string
+	checked       bool
+	disconnected  bool
+	collapsed     bool
+	modelCount    int
+	selectedCount int
+	efforts       []string // active efforts for this model in the pool
+	allEfforts    []string // supported efforts reported by the model
+	providerLbl   string
 }
 
 func (r autoListRow) focusable() bool {
-	return r.kind == autoRowModel
+	return (r.kind == autoRowProvider && r.groupKey != "") || r.kind == autoRowModel
 }
 
 func (m *ModelPicker) SetAutoConfig(cfg AutoPoolConfig) {
@@ -150,9 +154,11 @@ func (m *ModelPicker) switchToAutoTab(focusRef string) {
 func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	prevKind := autoRowEmpty
 	prevRef := ""
+	prevGroupKey := ""
 	if focusRef == "" && m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 		prevKind = m.autoRows[m.autoSelected].kind
 		prevRef = m.autoRows[m.autoSelected].ref
+		prevGroupKey = m.autoRows[m.autoSelected].groupKey
 	}
 
 	m.autoRows = m.autoRows[:0]
@@ -204,6 +210,18 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 	sort.Strings(groupOrder)
 
+	if focusRef != "" && len(m.autoCollapsedProviders) > 0 {
+		wantEntry := setting.AutoModelEntry{Model: focusRef}
+		for _, key := range groupOrder {
+			for _, c := range groupMap[key].models {
+				if strings.EqualFold(canonicalChoiceRef(c), focusRef) || autoEntryMatchesChoice(wantEntry, c) {
+					delete(m.autoCollapsedProviders, key)
+					break
+				}
+			}
+		}
+	}
+
 	matchedEntries := make(map[int]bool, len(m.autoCfg.Entries))
 	if len(groupOrder) == 0 && len(m.autoCfg.Entries) == 0 {
 		m.autoRows = append(m.autoRows, autoListRow{
@@ -213,16 +231,30 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	} else {
 		for _, key := range groupOrder {
 			g := groupMap[key]
+			selCount := 0
+			for _, c := range g.models {
+				if idx := m.findAutoEntryIndex(c); idx >= 0 {
+					matchedEntries[idx] = true
+					selCount++
+				}
+			}
+			collapsed := m.autoCollapsedProviders[key]
 			m.autoRows = append(m.autoRows, autoListRow{
-				kind:  autoRowProvider,
-				title: g.header,
+				kind:          autoRowProvider,
+				groupKey:      key,
+				title:         g.header,
+				modelCount:    len(g.models),
+				selectedCount: selCount,
+				collapsed:     collapsed,
 			})
+			if collapsed {
+				continue
+			}
 			for _, c := range g.models {
 				ref := canonicalChoiceRef(c)
 				idx := m.findAutoEntryIndex(c)
 				var activeEffs []string
 				if idx >= 0 {
-					matchedEntries[idx] = true
 					activeEffs = append([]string(nil), m.autoCfg.Entries[idx].Efforts...)
 				}
 				m.autoRows = append(m.autoRows, autoListRow{
@@ -253,7 +285,7 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 		if len(disconnectedRows) > 0 {
 			m.autoRows = append(m.autoRows, autoListRow{
 				kind:  autoRowProvider,
-				title: "Disconnected (in pool — Space/Enter to remove)",
+				title: "Disconnected (Space/Enter to remove)",
 			})
 			m.autoRows = append(m.autoRows, disconnectedRows...)
 		}
@@ -271,7 +303,27 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 	if target < 0 && prevKind != autoRowEmpty {
 		for i, r := range m.autoRows {
-			if r.kind == prevKind && (prevKind != autoRowModel || r.ref == prevRef) {
+			if r.kind != prevKind {
+				continue
+			}
+			switch prevKind {
+			case autoRowModel:
+				if r.ref == prevRef {
+					target = i
+				}
+			case autoRowProvider:
+				if r.groupKey == prevGroupKey {
+					target = i
+				}
+			}
+			if target >= 0 {
+				break
+			}
+		}
+	}
+	if target < 0 {
+		for i, r := range m.autoRows {
+			if r.kind == autoRowModel {
 				target = i
 				break
 			}
@@ -326,6 +378,10 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 	case term.KeyRight:
 		if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 			r := m.autoRows[m.autoSelected]
+			if r.kind == autoRowProvider && r.collapsed && r.groupKey != "" {
+				m.setAutoProviderCollapsed(r.groupKey, false)
+				return true
+			}
 			if r.kind == autoRowModel && r.checked && len(r.allEfforts) > 0 {
 				if m.autoChipIdx < len(r.allEfforts)-1 {
 					m.autoChipIdx++
@@ -336,6 +392,13 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyLeft:
+		if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
+			r := m.autoRows[m.autoSelected]
+			if r.kind == autoRowProvider && !r.collapsed && r.groupKey != "" {
+				m.setAutoProviderCollapsed(r.groupKey, true)
+				return true
+			}
+		}
 		if m.autoChipIdx >= 0 {
 			m.autoChipIdx--
 			m.Changed()
@@ -378,6 +441,10 @@ func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
 	}
 	row := m.autoRows[m.autoSelected]
 	switch row.kind {
+	case autoRowProvider:
+		if row.groupKey != "" {
+			m.setAutoProviderCollapsed(row.groupKey, !row.collapsed)
+		}
 	case autoRowModel:
 		if row.disconnected {
 			m.removeAutoPoolByRef(row.ref)
@@ -389,6 +456,22 @@ func (m *ModelPicker) activateAutoRow(forceToggleRow bool) {
 		}
 		m.toggleAutoPoolModel(row.choice)
 	}
+}
+
+func (m *ModelPicker) setAutoProviderCollapsed(key string, collapsed bool) {
+	if key == "" {
+		return
+	}
+	if m.autoCollapsedProviders == nil {
+		m.autoCollapsedProviders = make(map[string]bool)
+	}
+	if collapsed {
+		m.autoCollapsedProviders[key] = true
+	} else {
+		delete(m.autoCollapsedProviders, key)
+	}
+	m.rebuildAutoRows("")
+	m.Changed()
 }
 
 func (m *ModelPicker) removeAutoPoolByRef(ref string) {
@@ -473,17 +556,20 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 func (m *ModelPicker) autoFooterHints() string {
 	if m.autoSelected >= 0 && m.autoSelected < len(m.autoRows) {
 		r := m.autoRows[m.autoSelected]
-		if r.kind == autoRowModel {
+		switch r.kind {
+		case autoRowProvider:
+			return "Space/Enter fold · Tab · Esc"
+		case autoRowModel:
 			if r.checked && len(r.allEfforts) > 0 {
 				if m.autoChipIdx >= 0 {
-					return "←/→ select effort · Enter toggle effort · Space toggle model · Tab switch · Esc close"
+					return "←/→ effort · Enter toggle · Space model · Tab · Esc"
 				}
-				return "↑/↓ navigate · Space/Enter toggle model · → edit efforts · Tab switch · Esc close"
+				return "Space/Enter toggle · → efforts · Tab · Esc"
 			}
-			return "↑/↓ navigate · Space/Enter toggle in pool · Tab switch · Esc close"
+			return "Space/Enter toggle · Tab · Esc"
 		}
 	}
-	return "↑/↓ navigate · Tab switch · Esc close"
+	return "Tab · Esc"
 }
 
 func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
@@ -492,17 +578,11 @@ func (m *ModelPicker) renderAutoSelectionDesc(th *theme.Theme, w int) []string {
 	}
 	r := m.autoRows[m.autoSelected]
 	var text string
-	if r.kind == autoRowModel {
-		if r.checked && len(r.allEfforts) > 0 {
-			if len(r.efforts) == 0 {
-				text = "In Auto pool (model default effort). Press → to pick specific allowed thinking levels."
-			} else {
-				text = fmt.Sprintf("In Auto pool with allowed efforts: %s. Press → to add/remove levels.", strings.Join(r.efforts, ", "))
-			}
-		} else if r.checked {
-			text = "Included in the Auto pool. Press Space or Enter to remove."
+	if r.kind == autoRowModel && r.checked && len(r.allEfforts) > 0 {
+		if len(r.efforts) == 0 {
+			text = "Model default effort. Press → to pick specific allowed thinking levels."
 		} else {
-			text = "Press Space or Enter to include this model in the Auto pool."
+			text = fmt.Sprintf("Allowed efforts: %s.", strings.Join(r.efforts, ", "))
 		}
 	}
 	if text == "" {
@@ -525,6 +605,112 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		return []string{"  " + th.Fg(th.Muted, "No models available")}
 	}
 
+	const splitMinW = 78
+	if w < splitMinW {
+		return m.renderAutoListPane(th, w, bodyBudget, false)
+	}
+
+	rightW := min(44, max(28, (w*38)/100))
+	leftW := w - rightW - 3
+	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
+	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
+
+	rows := max(len(left), len(right))
+	out := make([]string, rows)
+	sep := " " + th.Fg(th.Border, "│") + " "
+	for i := range rows {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = ansi.PadRight(ansi.Truncate(l, leftW, "…"), leftW) + sep + ansi.Truncate(r, rightW, "…")
+	}
+	return out
+}
+
+func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int) []string {
+	hdr := th.Style().Fg(th.Muted).Bold().Render("Selected") + "  " + th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries)))
+	lines := []string{
+		ansi.Truncate(hdr, w, "…"),
+		ansi.Truncate(th.Fg(th.Dim, m.autoUsedBySummary()), w, "…"),
+	}
+	if len(m.autoCfg.Entries) == 0 {
+		if bodyBudget >= 4 {
+			lines = append(lines, "")
+		}
+		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "No models in pool yet. Toggle models on the left."), max(1, w)) {
+			if len(lines) >= bodyBudget {
+				break
+			}
+			lines = append(lines, wl)
+		}
+		return lines
+	}
+	if bodyBudget >= 4 {
+		lines = append(lines, "")
+	}
+	avail := max(1, bodyBudget-len(lines))
+	compact := len(m.autoCfg.Entries)*2 > avail
+	for idx, entry := range m.autoCfg.Entries {
+		remaining := len(m.autoCfg.Entries) - idx
+		need := 1
+		if !compact {
+			need = 2
+		}
+		reserve := 0
+		if remaining > 1 {
+			reserve = 1
+		}
+		if len(lines)+need+reserve > bodyBudget && idx > 0 {
+			lines = append(lines, th.Fg(th.Dim, fmt.Sprintf("↓ %d more", remaining)))
+			break
+		}
+		choice, provLbl, found := m.resolveAutoEntryChoice(entry)
+		name := entry.Model
+		if found {
+			if choice.Display != "" {
+				name = choice.Display
+			} else if choice.ModelID != "" {
+				name = choice.ModelID
+			}
+		}
+		dot := th.Fg(th.Focus, "●")
+		nameStyled := th.Fg(th.Text, name)
+		if !found {
+			dot = th.Fg(th.Warning, "●")
+			nameStyled = th.Fg(th.Warning, name)
+		}
+		if compact {
+			line := dot + " " + nameStyled
+			if len(entry.Efforts) > 0 {
+				line += "  " + th.Fg(th.Muted, strings.Join(entry.Efforts, "/"))
+			} else if !found {
+				line += "  " + th.Fg(th.Dim, "disconnected")
+			}
+			lines = append(lines, ansi.Truncate(line, w, "…"))
+			continue
+		}
+		lines = append(lines, ansi.Truncate(dot+" "+nameStyled, w, "…"))
+		var meta []string
+		if len(entry.Efforts) > 0 {
+			meta = append(meta, strings.Join(entry.Efforts, " / "))
+		}
+		if !found {
+			meta = append(meta, "disconnected")
+		} else if provLbl != "" {
+			meta = append(meta, provLbl)
+		}
+		if len(meta) > 0 {
+			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, strings.Join(meta, " · ")), w, "…"))
+		}
+	}
+	return lines
+}
+
+func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, splitMode bool) []string {
 	nameColW := 18
 	for _, r := range m.autoRows {
 		if r.kind != autoRowModel {
@@ -538,7 +724,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 			nameColW = nw
 		}
 	}
-	nameColW = min(nameColW, max(16, w-34))
+	nameColW = min(nameColW, max(14, w-28))
 
 	if m.autoScroll < 0 {
 		m.autoScroll = 0
@@ -549,7 +735,6 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 	if m.autoSelected < m.autoScroll {
 		m.autoScroll = m.autoSelected
 	}
-	// Include all consecutive section/provider headers right above autoSelected.
 	top := m.autoSelected
 	for top > 0 && !m.autoRows[top-1].focusable() {
 		top--
@@ -558,7 +743,6 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 		m.autoScroll = top
 	}
 
-	// Pull autoScroll upward when remaining rows fit inside bodyBudget.
 	for m.autoScroll > 0 {
 		need := len(m.autoRows) - (m.autoScroll - 1)
 		if m.autoScroll-1 > 0 && bodyBudget > 1 {
@@ -605,14 +789,48 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 		switch r.kind {
 		case autoRowSection:
-			hdr := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
-			if r.subtitle != "" {
-				hdr += "  " + th.Fg(th.Dim, r.subtitle)
+			title := r.title
+			sub := r.subtitle
+			if splitMode {
+				title = "Available"
+				sub = ""
+			}
+			hdr := "  " + th.Style().Fg(th.Muted).Bold().Render(title)
+			if sub != "" {
+				hdr += "  " + th.Fg(th.Dim, sub)
 			}
 			body = append(body, ansi.Truncate(hdr, w, "…"))
 
 		case autoRowProvider:
-			line := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
+			if r.groupKey == "" {
+				body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render(r.title), w, "…"))
+				break
+			}
+			chev := "▾ "
+			if r.collapsed {
+				chev = "› "
+			}
+			var meta []string
+			if r.modelCount > 0 {
+				meta = append(meta, formatModelCount(r.modelCount))
+			}
+			if r.selectedCount > 0 {
+				meta = append(meta, fmt.Sprintf("%d selected", r.selectedCount))
+			}
+			metaStr := strings.Join(meta, " · ")
+			var line string
+			if isSel {
+				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
+					th.Style().Fg(th.TextBright).Bold().Render(r.title)
+				if metaStr != "" {
+					line += "  " + th.Fg(th.Muted, metaStr)
+				}
+			} else {
+				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(r.title)
+				if metaStr != "" {
+					line += "  " + th.Fg(th.Dim, metaStr)
+				}
+			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case autoRowModel:
@@ -624,6 +842,17 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 			if name == "" {
 				name = r.choice.ModelID
 			}
+			var line string
+			if r.disconnected {
+				disp := ansi.Truncate(name, max(12, w-10), "…")
+				if isSel {
+					line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " + th.Style().Fg(th.Warning).Bold().Render(disp)
+				} else {
+					line = "    " + box + "  " + th.Fg(th.Warning, disp)
+				}
+				body = append(body, ansi.Truncate(line, w, "…"))
+				break
+			}
 			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
 			winStr := formatWindowColumn(r.choice.ContextWindow)
 			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
@@ -633,7 +862,6 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 				chips = "  " + chips
 			}
 
-			var line string
 			if isSel {
 				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " +
 					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + chips

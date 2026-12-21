@@ -284,8 +284,21 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Auto Pool") || !strings.Contains(autoView, "used by Main, Subagents") {
-		t.Fatalf("expected pure Auto Pool header with used-by summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Selected  2 models") || !strings.Contains(autoView, "used by Main, Subagents") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with pinned Selected summary:\n%s", autoView)
+	}
+
+	// Folding a provider header on Auto tab hides its models with Space/Enter and unfolds with Space/Enter.
+	for p.autoRows[p.autoSelected].kind != autoRowProvider {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if collapsedView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n")); !strings.Contains(collapsedView, "› Google · Vertex AI") {
+		t.Fatalf("expected collapsed provider header on Auto tab:\n%s", collapsedView)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	for p.autoRows[p.autoSelected].ref != "google:vertex/gemini-4-neon" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
 
 	// Step → to "low", → to "medium", press Enter to add "medium" to Gemini 4 Neon's allowed efforts.
@@ -319,11 +332,14 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Tab from Auto to switch to Roles tab, activeTab = %d", p.activeTab)
 	}
 	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(rolesView, "Core  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "◈ auto  2 models") {
-		t.Fatalf("expected unified Core Main header and Subagents auto row in Roles tab:\n%s", rolesView)
+	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
-	if strings.Contains(rolesView, "↳") {
-		t.Fatalf("expected clean 2-space child indentation without arrow glyph:\n%s", rolesView)
+	if strings.Contains(rolesView, "◈ auto") || strings.Contains(rolesView, "↳") || strings.Contains(rolesView, "Utility") {
+		t.Fatalf("expected no ◈ icon on auto, no arrow glyph, and no Utility section in Roles tab:\n%s", rolesView)
+	}
+	if strings.Contains(rolesView, "Hook") || strings.Contains(rolesView, "Group") {
+		t.Fatalf("unset Hook/Group should not clutter Roles tab:\n%s", rolesView)
 	}
 
 	// Quick 's' toggles strict on Subagents (auto -> auto strict), and 'a' toggles Auto off (back to inherit).
@@ -406,7 +422,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned — assign in Models or Roles") {
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned · set in Models/Roles") {
 		t.Fatalf("expected disconnected pool entry and empty-usage copy in Auto tab:\n%s", discView)
 	}
 	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
@@ -514,9 +530,12 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if !strings.Contains(slotsPlain, "inherit · Main  (low)") {
 		t.Fatalf("expected effort-only slot rendering:\n%s", slotsPlain)
 	}
-	// Singular "1 model" and preserved unknown effort ("max") render accurately.
-	if !strings.Contains(slotsPlain, "◈ auto  1 model") || !strings.Contains(slotsPlain, "GPT-5  max") {
+	// Singular "1 model" (without ◈ icon) and preserved unknown effort ("max") render accurately.
+	if !strings.Contains(slotsPlain, "auto  1 model") || !strings.Contains(slotsPlain, "GPT-5  max") {
 		t.Fatalf("expected singular '1 model' and preserved unknown effort 'max':\n%s", slotsPlain)
+	}
+	if strings.Contains(slotsPlain, "◈ auto") {
+		t.Fatalf("expected no ◈ icon before auto in Roles tab:\n%s", slotsPlain)
 	}
 	// Parent="inherit" + child="inherit" must NOT say "(override)".
 	if strings.Contains(slotsPlain, "(override)") {
@@ -581,5 +600,28 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
 	if !strings.Contains(topPlain, "Main: GPT-5 (low)") {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
+	}
+
+	// Models tab provider header supports folding with Space and auto-expands on search.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for p.rows[p.selected].kind != rowKindProviderHeader {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	folded := p.rows[p.selected]
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	foldedPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(foldedPlain, "› "+folded.vendor) {
+		t.Fatalf("expected folded provider header with › chevron:\n%s", foldedPlain)
+	}
+	if strings.Contains(foldedPlain, "Ctrl+R refresh · Ctrl+E edit") && strings.Contains(foldedPlain, "Connected provider —") {
+		t.Fatalf("provider header still repeats Ctrl shortcuts in multiple places:\n%s", foldedPlain)
+	}
+	// Typing search auto-expands folded provider models.
+	for _, r := range "gpt-5" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	searchPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(searchPlain, "GPT-5") {
+		t.Fatalf("search did not surface models inside folded provider:\n%s", searchPlain)
 	}
 }

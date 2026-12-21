@@ -15,31 +15,40 @@ import (
 )
 
 type slotMeta struct {
-	slot    setting.ModelSlot
-	label   string
-	desc    string
-	section string
-	indent  bool
+	slot       setting.ModelSlot
+	label      string
+	pickerName string
+	desc       string
+	section    string
+	indent     bool
+	onlyIfSet  bool
 }
 
 var configurableModelSlots = []slotMeta{
-	{slot: setting.SlotSubagent, label: "Subagents", desc: "Spawned subagents and workers — independent of Main.", section: "Core"},
-	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation history summarization when context fills up.", section: "Core"},
-	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches.", section: "Core"},
+	{slot: setting.SlotSubagent, label: "Subagents", desc: "Spawned subagents and workers — independent of Main.", section: "General"},
+	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation history summarization when context fills up.", section: "General"},
+	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches.", section: "General"},
+	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "General"},
+	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "General"},
 
-	{slot: setting.SlotReflect, label: "Reflect", desc: "Default model for recall, memory, skill, and recap.", section: "Reflect"},
+	{slot: setting.SlotReflect, label: "Default", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
 	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true},
 
-	{slot: setting.SlotAutopilot, label: "Autopilot", desc: "Default model for permission judge and steering.", section: "Autopilot"},
+	{slot: setting.SlotAutopilot, label: "Default", pickerName: "Autopilot", desc: "Default model for Judge and Steer.", section: "Autopilot"},
 	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true},
 	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true},
 
-	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "Utility"},
-	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "Utility"},
-	{slot: setting.SlotHook, label: "Hook", desc: "Prompt and agent hook evaluations.", section: "Utility"},
+	{slot: setting.SlotHook, label: "Hook", desc: "LLM-based prompt and agent hook evaluations.", section: "Extensions", onlyIfSet: true},
+}
+
+func (m slotMeta) displayName() string {
+	if m.pickerName != "" {
+		return m.pickerName
+	}
+	return m.label
 }
 
 type slotRowKind int
@@ -96,7 +105,7 @@ type slotPickerState struct {
 func slotDisplayLabel(slot setting.ModelSlot) string {
 	for _, s := range configurableModelSlots {
 		if s.slot == slot {
-			return s.label
+			return s.displayName()
 		}
 	}
 	if slot == setting.SlotMain {
@@ -171,10 +180,10 @@ func (m *ModelPicker) rebuildSlotRows() {
 	}
 
 	m.slotRows = m.slotRows[:0]
-	mainLabel := strings.TrimSpace(m.autoCfg.MainLabel)
+	mainLabel := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.autoCfg.MainLabel), "◈"))
 	if mainLabel == "" {
 		if m.autoCfg.MainActive {
-			mainLabel = "◈ auto"
+			mainLabel = "auto"
 		} else {
 			mainLabel = "session default"
 		}
@@ -182,6 +191,10 @@ func (m *ModelPicker) rebuildSlotRows() {
 
 	lastSection := ""
 	for _, meta := range configurableModelSlots {
+		cfg := m.slotConfig(meta.slot)
+		if meta.onlyIfSet && cfg.IsZero() {
+			continue
+		}
 		if meta.section != lastSection {
 			sub := ""
 			if lastSection == "" {
@@ -197,7 +210,7 @@ func (m *ModelPicker) rebuildSlotRows() {
 		m.slotRows = append(m.slotRows, slotListRow{
 			kind: slotRowSlot,
 			meta: meta,
-			cfg:  m.slotConfig(meta.slot),
+			cfg:  cfg,
 		})
 	}
 
@@ -287,7 +300,7 @@ func (m *ModelPicker) formatSlotConfigShort(cfg setting.ModelConfig) string {
 
 func (m *ModelPicker) formatModelRefShort(ref string) (string, bool) {
 	if setting.IsAutoModel(ref) {
-		return "◈ auto", true
+		return "auto", true
 	}
 	if c, ok := m.findChoiceForModelRef(ref); ok {
 		if c.Display != "" {
@@ -379,7 +392,7 @@ func (m *ModelPicker) rebuildSlotPickerRows(selectCurrent bool) {
 	if matches("Auto", "virtual provider", autoSub) {
 		rows = append(rows, slotPickRow{
 			kind:     slotPickAuto,
-			title:    "◈ Auto · Virtual Provider",
+			title:    "Auto",
 			subtitle: autoSub,
 			ref:      setting.AutoRouteName,
 			active:   setting.IsAutoModel(curCfg.Model),
@@ -708,21 +721,21 @@ func (m *ModelPicker) autoUsedBySummary() string {
 	}
 	for _, meta := range configurableModelSlots {
 		if setting.IsAutoModel(m.slotConfig(meta.slot).Model) {
-			used = append(used, meta.label)
+			used = append(used, meta.displayName())
 		}
 	}
 	if len(used) == 0 {
-		return "not assigned — assign in Models or Roles"
+		return "not assigned · set in Models/Roles"
 	}
 	return "used by " + strings.Join(used, ", ")
 }
 
 func (m *ModelPicker) slotsFooterHints() string {
 	if m.slotPicker.active {
-		return "↑/↓ navigate · type to filter · Enter select · Esc back"
+		return "↑/↓ move · type filter · Enter select · Esc back"
 	}
 	if r, ok := m.focusedSlotRow(); ok {
-		parts := []string{"↑/↓ navigate", "Enter assign", "a auto"}
+		parts := []string{"Enter pick", "a auto"}
 		if !r.cfg.IsZero() && !r.cfg.IsInherit() {
 			if !setting.IsAutoModel(r.cfg.Model) {
 				if c, found := m.findChoiceForModelRef(r.cfg.Model); found && len(c.Efforts) > 0 {
@@ -734,16 +747,16 @@ func (m *ModelPicker) slotsFooterHints() string {
 		if !r.cfg.IsZero() {
 			parts = append(parts, "Bksp inherit")
 		}
-		parts = append(parts, "Tab switch", "Esc close")
+		parts = append(parts, "Tab", "Esc")
 		return strings.Join(parts, " · ")
 	}
-	return "↑/↓ navigate · Enter assign · Tab switch · Esc close"
+	return "Enter pick · Tab · Esc"
 }
 
 func (m *ModelPicker) renderSlotsSelectionDesc(th *theme.Theme, w int) []string {
 	var text string
 	if m.slotPicker.active {
-		text = fmt.Sprintf("Assign %s (%s). Choosing Auto or a specific model does not change Main.", m.slotPicker.meta.label, strings.TrimSuffix(m.slotPicker.meta.desc, "."))
+		text = fmt.Sprintf("Assign %s (%s). Choosing Auto or a specific model does not change Main.", m.slotPicker.meta.displayName(), strings.TrimSuffix(m.slotPicker.meta.desc, "."))
 	} else if r, ok := m.focusedSlotRow(); ok {
 		text = r.meta.desc
 		if r.cfg.Strict {
@@ -913,7 +926,7 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 		return strings.Join(parts, "  ")
 	}
 	if setting.IsAutoModel(cfg.Model) {
-		parts := []string{th.Style().Fg(th.Focus).Bold().Render("◈ auto")}
+		parts := []string{th.Style().Fg(th.Focus).Bold().Render("auto")}
 		if len(m.autoCfg.Entries) == 0 {
 			parts = append(parts, th.Fg(th.Warning, "pool empty"))
 		} else {
@@ -1000,7 +1013,7 @@ func renderSlotEffortCell(current string, supported []string, focused bool, th *
 }
 
 func (m *ModelPicker) renderSlotPickerBody(th *theme.Theme, w, bodyBudget int) []string {
-	header := "  " + th.Style().Fg(th.Muted).Bold().Render("Assign "+m.slotPicker.meta.label) +
+	header := "  " + th.Style().Fg(th.Muted).Bold().Render("Assign "+m.slotPicker.meta.displayName()) +
 		"  " + th.Fg(th.Dim, "Esc back")
 	if len(m.slotPicker.rows) == 0 {
 		return []string{header, "    " + th.Fg(th.Muted, "No matching models")}
