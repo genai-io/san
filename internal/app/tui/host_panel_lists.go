@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -223,8 +225,11 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 				return false
 			}
 			m := p.Messages[0]
-			if m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())) {
+			if m.Role == ai.RoleUser && core.IsOutputLimitResumePrompt(m.Text()) {
 				return false
+			}
+			if m.Role == ai.RoleUser && len(m.ToolResults()) > 0 {
+				return mode == overlay.TreeFilterAll
 			}
 			switch mode {
 			case overlay.TreeFilterUser:
@@ -269,6 +274,8 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 			}
 		}
 		kind, preview, fullText := describeTreeEvent(vn.node.Event)
+		isHead := vn.node.Seq == head
+		onActive := onBranch[vn.node.Seq]
 		items = append(items, overlay.TreeNodeItem{
 			Seq:            vn.node.Seq,
 			Prefix:         nodePrefix,
@@ -276,8 +283,9 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 			Label:          vn.node.Label,
 			Preview:        preview,
 			FullText:       fullText,
-			OnActiveBranch: onBranch[vn.node.Seq],
-			IsHead:         vn.node.Seq == head,
+			DetailLines:    formatTreeNodeDetail(vn.node, isHead, onActive),
+			OnActiveBranch: onActive,
+			IsHead:         isHead,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -305,6 +313,10 @@ func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
 		m := p.Messages[0]
 		switch m.Role {
 		case ai.RoleUser:
+			if trs := m.ToolResults(); len(trs) > 0 {
+				txt := fmt.Sprintf("[%d tool result(s)]", len(trs))
+				return "tool", txt, txt
+			}
 			raw := strings.TrimSpace(m.Text())
 			return "you", clean(raw), raw
 		case ai.RoleAssistant:
@@ -326,6 +338,110 @@ func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
 	default:
 		return string(e.Type), "", ""
 	}
+}
+
+func formatTreeNodeDetail(n *session.Node, isHead, onActive bool) []string {
+	e := n.Event
+	status := "other branch"
+	if isHead {
+		status = "HEAD (active)"
+	} else if onActive {
+		status = "active branch"
+	}
+	meta := fmt.Sprintf("Node #%d · %s · parent #%d · %s", e.Seq, e.Type, e.Parent, status)
+	lines := []string{meta}
+	if n.Label != "" {
+		lines = append(lines, "Label: "+n.Label)
+	}
+	if e.Time > 0 {
+		ts := time.UnixMilli(e.Time)
+		if e.Time < 1e12 {
+			ts = time.Unix(e.Time, 0)
+		}
+		lines = append(lines, "Time:  "+ts.Local().Format("2006-01-02 15:04:05"))
+	}
+	lines = append(lines, "")
+
+	appendText := func(heading, body string) {
+		lines = append(lines, "── "+heading+" ──")
+		if strings.TrimSpace(body) == "" {
+			lines = append(lines, "(empty)")
+		} else {
+			lines = append(lines, strings.Split(strings.TrimRight(body, "\n"), "\n")...)
+		}
+		lines = append(lines, "")
+	}
+
+	prettyJSON := func(raw string) string {
+		var buf bytes.Buffer
+		if json.Indent(&buf, []byte(raw), "", "  ") == nil {
+			return buf.String()
+		}
+		return raw
+	}
+
+	appendMessage := func(m ai.Message) {
+		for _, b := range m.Content {
+			switch b.Type {
+			case ai.BlockThinking:
+				appendText(fmt.Sprintf("%s · thinking", m.Role), b.Text)
+			case ai.BlockReasoning:
+				if b.Reasoning != nil {
+					txt := b.Reasoning.Summary
+					if txt == "" {
+						txt = fmt.Sprintf("(encrypted reasoning id=%s)", b.Reasoning.ID)
+					}
+					appendText(fmt.Sprintf("%s · reasoning", m.Role), txt)
+				}
+			case ai.BlockText:
+				appendText(fmt.Sprintf("%s · text", m.Role), b.Text)
+			case ai.BlockToolCall:
+				if b.ToolCall != nil {
+					appendText(fmt.Sprintf("tool_call · %s (%s)", b.ToolCall.Name, b.ToolCall.ID), prettyJSON(b.ToolCall.Input))
+				}
+			case ai.BlockToolResult:
+				if b.ToolResult != nil {
+					tag := fmt.Sprintf("tool_result · %s", b.ToolResult.ToolCallID)
+					if b.ToolResult.IsError {
+						tag += " [ERROR]"
+					}
+					appendText(tag, b.ToolResult.Content.Text())
+				}
+			default:
+				appendText(fmt.Sprintf("%s · %s", m.Role, b.Type), b.Text)
+			}
+		}
+	}
+
+	switch p := e.Payload.(type) {
+	case *session.SessionCreatePayload:
+		appendText("session.create", fmt.Sprintf("agent=%s", p.AgentID))
+	case *session.MessageAppendPayload:
+		for _, m := range p.Messages {
+			appendMessage(m)
+		}
+	case *session.ContextCompactPayload:
+		lines = append(lines, fmt.Sprintf("Through: #%d", p.Through))
+		if p.Details != nil {
+			if len(p.Details.ReadFiles) > 0 {
+				lines = append(lines, "Read files: "+strings.Join(p.Details.ReadFiles, ", "))
+			}
+			if len(p.Details.ModifiedFiles) > 0 {
+				lines = append(lines, "Modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
+			}
+		}
+		lines = append(lines, "")
+		appendMessage(p.Summary)
+	case *session.BranchSummarizePayload:
+		lines = append(lines, fmt.Sprintf("Summarized from: #%d", p.From))
+		lines = append(lines, "")
+		appendMessage(p.Summary)
+	default:
+		if raw, err := json.MarshalIndent(e.Payload, "", "  "); err == nil {
+			appendText(string(e.Type), string(raw))
+		}
+	}
+	return lines
 }
 
 // ── /memory ─────────────────────────────────────────────────────────────────

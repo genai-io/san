@@ -22,13 +22,14 @@ const (
 // TreeNodeItem represents a single compacted row in the /tree overlay.
 type TreeNodeItem struct {
 	Seq            uint64
-	Prefix         string // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
-	Kind           string // "root", "you", "ai", "compact", "branch"
-	Label          string // optional bookmark label
-	Preview        string // single-line summary
-	FullText       string // full content for the bottom preview pane
-	OnActiveBranch bool   // true on the path from root to HEAD
-	IsHead         bool   // true for the current HEAD node
+	Prefix         string   // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
+	Kind           string   // "root", "you", "ai", "compact", "branch"
+	Label          string   // optional bookmark label
+	Preview        string   // single-line summary
+	FullText       string   // full content for the bottom preview pane
+	DetailLines    []string // full structured inspection lines (metadata, thinking, text, tool calls/results)
+	OnActiveBranch bool     // true on the path from root to HEAD
+	IsHead         bool     // true for the current HEAD node
 }
 
 // TreePanelOptions configures the dedicated /tree session branch overlay.
@@ -53,6 +54,11 @@ type TreePanel struct {
 	selected  int
 	scrollTop int
 	focused   bool
+
+	inDetail     bool
+	detailTitle  string
+	detailLines  []string
+	detailScroll int
 
 	tabSpans   []tabSpan
 	tabRowY    int
@@ -138,7 +144,63 @@ func (p *TreePanel) SetFocused(focused bool) {
 	p.Changed()
 }
 
+func (p *TreePanel) openDetail() {
+	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
+		return
+	}
+	sel := p.filtered[p.selected]
+	title := fmt.Sprintf("#%d %s", sel.Seq, sel.Kind)
+	if sel.Label != "" {
+		title += " [" + sel.Label + "]"
+	}
+	lines := sel.DetailLines
+	if len(lines) == 0 {
+		raw := strings.TrimSpace(sel.FullText)
+		if raw == "" {
+			raw = sel.Preview
+		}
+		if raw != "" {
+			lines = strings.Split(raw, "\n")
+		} else {
+			lines = []string{"(empty node)"}
+		}
+	}
+	p.inDetail = true
+	p.detailTitle = title
+	p.detailLines = lines
+	p.detailScroll = 0
+	p.Changed()
+}
+
 func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
+	if p.inDetail {
+		switch ev.Code {
+		case term.KeyEscape, term.KeyBackspace:
+			p.inDetail = false
+			p.detailScroll = 0
+			p.Changed()
+		case term.KeyUp:
+			p.detailScroll = max(0, p.detailScroll-1)
+			p.Changed()
+		case term.KeyDown:
+			p.detailScroll++
+			p.Changed()
+		case term.KeyPgUp:
+			p.detailScroll = max(0, p.detailScroll-12)
+			p.Changed()
+		case term.KeyPgDown:
+			p.detailScroll += 12
+			p.Changed()
+		case term.KeyRune:
+			if ev.Rune == ' ' || (ev.Mod.Has(term.ModCtrl) && (ev.Rune == 'o' || ev.Rune == 'O')) {
+				p.inDetail = false
+				p.detailScroll = 0
+				p.Changed()
+			}
+		}
+		return true
+	}
+
 	switch ev.Code {
 	case term.KeyEscape:
 		if len(p.query) > 0 {
@@ -211,11 +273,18 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 					}
 				}
 				return true
+			case 'o', 'O':
+				p.openDetail()
+				return true
 			case 'u', 'U':
 				p.query = nil
 				p.applyFilter(true, 0)
 				return true
 			}
+			return true
+		}
+		if !ev.Mod.Has(term.ModAlt) && ev.Rune == ' ' && len(p.query) == 0 {
+			p.openDetail()
 			return true
 		}
 		if !ev.Mod.Has(term.ModAlt) && ev.Rune >= 32 {
@@ -229,6 +298,11 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 
 func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel {
+		if p.inDetail {
+			p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			p.Changed()
+			return tui.MouseResult{Handled: true}
+		}
 		if len(p.filtered) > 0 {
 			if e.WheelDelta < 0 {
 				p.selected = max(0, p.selected-1)
@@ -270,10 +344,42 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		th := ctx.ThemeOrDefault()
 		inner := max(24, cols-cardFrameWidth)
 
+		if p.inDetail {
+			budget := CardBodyHeightFor(ctx.Viewport.Height, 90, 48, false, false)
+			var wrapped []string
+			for _, l := range p.detailLines {
+				wrapped = append(wrapped, wrapStyled(l, max(1, inner-2), func(s string) string {
+					return th.Fg(th.Text, s)
+				})...)
+			}
+			maxScroll := max(0, len(wrapped)-budget)
+			if p.detailScroll > maxScroll {
+				p.detailScroll = maxScroll
+			}
+			end := min(len(wrapped), p.detailScroll+budget)
+			body := make([]string, 0, end-p.detailScroll)
+			for _, l := range wrapped[p.detailScroll:end] {
+				body = append(body, " "+l)
+			}
+			hints := "↑/↓ scroll · PgUp/PgDn page · Space/Esc back"
+			if len(wrapped) > budget {
+				hints = fmt.Sprintf("lines %d–%d of %d · %s", p.detailScroll+1, end, len(wrapped), hints)
+			}
+			return RenderCard(ctx, cols, CardFrame{
+				Glyph:         "⎇",
+				Title:         "Session Tree",
+				Breadcrumb:    p.detailTitle,
+				Focused:       p.focused,
+				Body:          body,
+				MaxBodyHeight: budget,
+				Hints:         hints,
+			})
+		}
+
 		_, p.tabSpans = layoutTabStrip(th, treeFilterTabs, int(p.mode), inner)
 		p.tabRowY = cardTabRowY
 
-		budget := CardBodyHeight(ctx.Viewport.Height, true, true)
+		budget := CardBodyHeightFor(ctx.Viewport.Height, 90, 44, true, true)
 		footerSlots := 2
 		maxVisible := max(1, budget-footerSlots-1)
 		p.ensureVisible(maxVisible)
@@ -315,20 +421,21 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, p.opts.BranchCount))
 
 		return RenderCard(ctx, cols, CardFrame{
-			Glyph:       "⎇",
-			Title:       "Session Tree",
-			Tagline:     tagline,
-			Tabs:        treeFilterTabs,
-			ActiveTab:   int(p.mode),
-			Searchable:  true,
-			SearchQuery: string(p.query),
-			SearchHint:  "Filter nodes by text, #seq, or label...",
-			SearchCount: count,
-			Focused:     p.focused,
-			ShowCursor:  p.focused,
-			Body:        body,
-			Footer:      footer,
-			Hints:       "↑/↓ move · Enter switch · Ctrl+S switch+summary · Tab filter · Esc close",
+			Glyph:         "⎇",
+			Title:         "Session Tree",
+			Tagline:       tagline,
+			Tabs:          treeFilterTabs,
+			ActiveTab:     int(p.mode),
+			Searchable:    true,
+			SearchQuery:   string(p.query),
+			SearchHint:    "Filter nodes by text, #seq, or label...",
+			SearchCount:   count,
+			Focused:       p.focused,
+			ShowCursor:    p.focused,
+			Body:          body,
+			MaxBodyHeight: budget,
+			Footer:        footer,
+			Hints:         "↑/↓ move · Space inspect · Enter switch · Ctrl+S switch+summary · Tab filter · Esc close",
 		})
 	})
 }

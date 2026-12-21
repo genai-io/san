@@ -14,7 +14,7 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		{Seq: 1, Kind: "root", Preview: "san", FullText: "san", OnActiveBranch: true},
 		{Seq: 2, Kind: "you", Preview: "plan A", FullText: "plan A full text", OnActiveBranch: true},
 		{Seq: 3, Prefix: "├─ ", Kind: "ai", Preview: "branch A reply", FullText: "branch A full reply"},
-		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", OnActiveBranch: true, IsHead: true},
+		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", DetailLines: []string{"Node #4 · message.append", "── user · text ──", "plan B full text", "<system-reminder>injected</system-reminder>"}, OnActiveBranch: true, IsHead: true},
 	}
 
 	var switchedSeq uint64
@@ -44,6 +44,17 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered tree missing %q:\n%s", want, rendered)
 		}
+	}
+
+	// Space opens the full scrollable node detail view, Space/Esc returns.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	detail := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
+	if !strings.Contains(detail, "<system-reminder>injected</system-reminder>") {
+		t.Fatalf("detail view missing full node lines:\n%s", detail)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if panel.inDetail {
+		t.Fatal("Esc did not exit detail view")
 	}
 
 	// Tab switches to User filter and keeps HEAD selected.
