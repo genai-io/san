@@ -163,7 +163,7 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 	if err := os.MkdirAll(sanDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `{"models": {"main": "auto", "compaction": "openai:api_key/gpt-5-mini", "reflect.memory": "inherit"}}`
+	content := `{"models": {"main": "auto", "compaction": "openai:api_key/gpt-5-mini", "subagent": "same-provider-worker", "reflect.memory": "inherit"}}`
 	if err := os.WriteFile(filepath.Join(sanDir, "settings.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +173,8 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 		if strings.Contains(f, "route models for: compaction, main") {
 			found = true
 		}
-		if strings.Contains(f, "reflect.memory") {
-			t.Fatalf("inherit-only slot should not trigger trust finding: %q", f)
+		if strings.Contains(f, "reflect.memory") || strings.Contains(f, "subagent") {
+			t.Fatalf("inherit or bare same-provider slot should not trigger trust finding: %q", f)
 		}
 	}
 	if !found {

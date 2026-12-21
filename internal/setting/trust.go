@@ -117,8 +117,13 @@ func WorkingDirEnvNeedsTrust(cwd string) bool {
 // waits for trust, one line per item, each naming its file. Untracked local
 // files are the user's own and are left out.
 func ProjectSettingsFindings(cwd string) []string {
+	loader := NewLoaderForCwd(cwd)
+	var userRoutes map[string]RouteConfig
+	if userData, err := loader.LoadFile(filepath.Join(loader.userDir, "settings.json")); err == nil && userData != nil {
+		userRoutes = userData.Routes
+	}
 	var out []string
-	for _, src := range NewLoaderForCwd(cwd).projectSettingsFiles() {
+	for _, src := range loader.projectSettingsFiles() {
 		var d Data
 		if atomicfile.ReadJSON(src.path, &d) != nil || src.local && UntrackedInRepo(src.path) {
 			continue
@@ -139,7 +144,17 @@ func ProjectSettingsFindings(cwd string) []string {
 		add("enable plugins", slices.Collect(maps.Keys(d.EnabledPlugins)))
 		isRoutedModel := func(ref string) bool {
 			trimmed := strings.TrimSpace(ref)
-			return trimmed != "" && !strings.EqualFold(trimmed, "inherit")
+			if trimmed == "" || strings.EqualFold(trimmed, "inherit") {
+				return false
+			}
+			if strings.Contains(trimmed, "/") || strings.EqualFold(trimmed, AutoRouteName) {
+				return true
+			}
+			if _, ok := d.Routes[trimmed]; ok {
+				return true
+			}
+			_, ok := userRoutes[trimmed]
+			return ok
 		}
 		var modelSlots []string
 		for slot, cfg := range d.Models {
