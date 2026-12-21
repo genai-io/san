@@ -95,18 +95,14 @@ func (h *Host) openTreePanel() {
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
-			h.switchSessionBranchWithSummary(seq, summarize, "")
+			h.switchBranch(seq, summarize, "")
 		},
 		OnCancel: h.dismissOverlay,
 	})
 	h.showWideCard(panel)
 }
 
-func (h *Host) switchSessionBranch(target uint64) {
-	h.switchSessionBranchWithSummary(target, false, "")
-}
-
-func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, focus string) {
+func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 	if h.session == nil {
 		return
 	}
