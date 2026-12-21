@@ -149,9 +149,10 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	router := llm.NewRouter(llmStore, func() *setting.Data { return workerSettings })
 	explicitModel := strings.TrimSpace(opts.Model)
 	reqModel := ""
+	reqEffort := ""
 	if explicitModel != "" {
 		overrideModel := explicitModel
-		if parsed, err := llm.ParseModelRef(explicitModel); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" {
+		if parsed, err := llm.ParseModelRef(explicitModel); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !router.HasRoute(parsed.ModelID) {
 			overrideModel = subagent.ResolveModelAlias(parsed.ModelID)
 		}
 		resolved, rerr := router.Route(ctx, llm.RouteRequest{
@@ -166,6 +167,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 		if resolved.Provider != nil && resolved.ModelID != "" {
 			provider, modelID = resolved.Provider, resolved.ModelID
 			reqModel = llm.FormatModelRef(resolved.ProviderID, resolved.AuthMethod, resolved.ModelID)
+			reqEffort = resolved.ThinkingEffort
 			resolveErr = nil
 		}
 	} else if provider == nil || modelID == "" {
@@ -185,6 +187,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 			if resolved, rerr := router.Route(ctx, llm.RouteRequest{
 				Slot:     setting.SlotMain,
 				Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+				Hints:    llm.RouteHints{Prompt: opts.Prompt},
 			}); rerr != nil {
 				if workerSettings.ResolveModelConfig(setting.SlotMain).Strict {
 					return rerr
@@ -223,6 +226,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 		Agent:    opts.Name,
 		Prompt:   opts.Prompt,
 		Model:    reqModel,
+		Effort:   reqEffort,
 		MaxSteps: opts.MaxSteps,
 		OnActivity: func(msg string) {
 			fmt.Fprintln(os.Stderr, "·", msg)

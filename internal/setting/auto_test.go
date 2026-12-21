@@ -65,6 +65,10 @@ func TestAutoPoolMergeAndPersistence(t *testing.T) {
 	if len(kept.Auto) != 1 || kept.Auto[0].Model != "google:vertex/gemini-2.5-flash" {
 		t.Fatalf("merged empty overlay Auto = %+v", kept.Auto)
 	}
+	blankOverlay := mergeSettings(base, &Data{Auto: []AutoModelEntry{{Model: "   "}}})
+	if len(blankOverlay.Auto) != 1 || blankOverlay.Auto[0].Model != "google:vertex/gemini-2.5-flash" {
+		t.Fatalf("blank overlay should not wipe base Auto, got %+v", blankOverlay.Auto)
+	}
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)

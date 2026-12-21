@@ -20,8 +20,10 @@ var errRouteCycle = errors.New("route alias depth exceeded")
 // conversation so cache-sticky routes avoid thrashing across turns.
 type RouteSessionState struct {
 	RouteName       string
+	RouteKind       string
 	Active          ResolvedModel
 	ActiveTier      int
+	ActiveCandidate setting.ModelConfig
 	LastInferenceAt time.Time
 	PrefixTokens    int
 	Compacted       bool
@@ -104,14 +106,17 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 
 	// 2. Apply session/cache stickiness before switching away from a warm model.
 	sticky := route.EffectiveSticky()
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName && st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
-		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, route.LocalOnly) {
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName && (st.RouteKind == "" || st.RouteKind == "route") &&
+		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
+		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, route.LocalOnly) && r.activeInRouteTargets(st.Active, route) {
 			switch sticky {
 			case setting.RouteStickySession:
 				kept := st.Active
 				kept.RouteName = routeName
+				kept.RouteKind = "route"
 				kept.RouteReason = "session"
 				kept.RouteTier = st.ActiveTier
+				kept.RouteCandidate = st.ActiveCandidate
 				return kept, nil
 			case setting.RouteStickyCache:
 				prefix := st.PrefixTokens
@@ -126,8 +131,10 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 					// stay 100% hot instead of cold-rebuilding on a cheaper tier.
 					kept := st.Active
 					kept.RouteName = routeName
+					kept.RouteKind = "route"
 					kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
 					kept.RouteTier = st.ActiveTier
+					kept.RouteCandidate = st.ActiveCandidate
 					return kept, nil
 				}
 				if warm && desiredTier > st.ActiveTier {
@@ -161,7 +168,7 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 		}
 		effectiveCand.Strict = true // enforce candidate availability while walking the fallback chain
 
-		// Allow route-to-route alias targets with depth guard.
+		// Allow route-to-route alias targets (including built-in "auto" pool) with depth guard.
 		if nestedName := strings.TrimSpace(effectiveCand.Model); nestedName != "" {
 			if nested, ok := r.lookupRoute(nestedName); ok {
 				if route.LocalOnly && !nested.LocalOnly {
@@ -176,12 +183,28 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 					continue
 				}
 				res.RouteName = routeName
+				res.RouteKind = "route"
 				if !cand.isPrimary {
 					res.RouteReason = "fallback:" + res.RouteReason
 				}
 				if res.RouteTier == 0 {
 					res.RouteTier = cand.tier
 				}
+				return res, nil
+			}
+			if strings.EqualFold(nestedName, setting.AutoRouteName) {
+				res, err := r.resolveAutoPool(ctx, nestedName, r.autoPoolEntries(), effectiveCand, req, fallback, route.LocalOnly)
+				if err != nil {
+					lastErr = err
+					continue
+				}
+				res.RouteName = routeName
+				res.RouteKind = "route"
+				if !cand.isPrimary {
+					res.RouteReason = "fallback:" + res.RouteReason
+				}
+				res.RouteTier = cand.tier
+				res.Strict = outerCfg.Strict || route.LocalOnly
 				return res, nil
 			}
 		}
@@ -207,7 +230,9 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 			continue
 		}
 		res.RouteName = routeName
+		res.RouteKind = "route"
 		res.RouteTier = cand.tier
+		res.RouteCandidate = cand.cfg
 		if !cand.isPrimary {
 			res.RouteReason = "fallback"
 		} else {
@@ -227,10 +252,56 @@ func (r *Router) resolveRoute(ctx context.Context, routeName string, route setti
 	out.FellBack = true
 	out.FallbackReason = lastErr.Error()
 	out.RouteName = routeName
+	out.RouteKind = "route"
 	out.RouteReason = "fallback-main"
 	out.RouteTier = 2
 	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 	return out, nil
+}
+
+func (r *Router) activeInRouteTargets(active ResolvedModel, route setting.RouteConfig) bool {
+	targets := make([]setting.ModelConfig, 0, 1+len(route.Rules)+len(route.Fallback))
+	for _, rule := range route.Rules {
+		if !rule.Target.IsZero() {
+			targets = append(targets, rule.Target)
+		}
+	}
+	if !route.Default.IsZero() {
+		targets = append(targets, route.Default)
+	}
+	targets = append(targets, route.Fallback...)
+	if len(targets) == 0 {
+		return false
+	}
+	norm := normalizeResolvedModel(active)
+	for _, t := range targets {
+		ref := strings.TrimSpace(t.Model)
+		if ref == "" {
+			continue
+		}
+		if _, ok := r.lookupRoute(ref); ok {
+			return true
+		}
+		if strings.EqualFold(ref, setting.AutoRouteName) {
+			if r.activeInAutoPool(&RouteSessionState{Active: norm}, expandAutoPool(r.autoPoolEntries())) {
+				return true
+			}
+			continue
+		}
+		if parsed, err := ParseModelRef(ref); err == nil && parsed.ModelID != "" {
+			if !strings.EqualFold(parsed.ModelID, norm.ModelID) {
+				continue
+			}
+			if parsed.Provider != "" && parsed.Provider != norm.ProviderID {
+				continue
+			}
+			if parsed.AuthMethod != "" && norm.AuthMethod != "" && parsed.AuthMethod != norm.AuthMethod {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func matchRouteCondition(cond setting.RouteCondition, slot setting.ModelSlot, complexity TaskComplexity, hasImages bool, estTokens int, prompt string) bool {

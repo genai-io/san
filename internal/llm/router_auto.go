@@ -16,28 +16,40 @@ type autoPoolCandidate struct {
 	score      int
 }
 
-func (r *Router) lookupAutoPool(name string) ([]setting.AutoModelEntry, bool) {
-	if r == nil || r.settings == nil || !strings.EqualFold(strings.TrimSpace(name), setting.AutoRouteName) {
-		return nil, false
+func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
+	if r == nil || r.settings == nil {
+		return nil
 	}
 	data := r.settings()
-	if data == nil || len(data.Auto) == 0 {
-		return nil, false
+	if data == nil {
+		return nil
 	}
-	return data.Auto, true
+	return data.Auto
 }
 
-func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
+func (r *Router) lookupAutoPool(name string) ([]setting.AutoModelEntry, bool) {
+	if !strings.EqualFold(strings.TrimSpace(name), setting.AutoRouteName) {
+		return nil, false
+	}
+	entries := r.autoPoolEntries()
+	if len(entries) == 0 {
+		return nil, false
+	}
+	return entries, true
+}
+
+func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel, localOnly bool) (ResolvedModel, error) {
 	expanded := expandAutoPool(pool)
 	if len(expanded) == 0 {
 		err := fmt.Errorf("auto pool is empty")
-		if outerCfg.Strict || fallback.Provider == nil {
+		if localOnly || outerCfg.Strict || fallback.Provider == nil {
 			return ResolvedModel{}, err
 		}
 		out := fallback
 		out.FellBack = true
 		out.FallbackReason = err.Error()
 		out.RouteName = routeName
+		out.RouteKind = "auto"
 		out.RouteReason = "fallback-main"
 		return out, nil
 	}
@@ -59,8 +71,9 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	desiredTier := expanded[desiredIdx].score
 	matchedReason := classReason
 
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName && st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
-		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, false) && activeInAutoPool(st.Active, expanded) {
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName && (st.RouteKind == "" || st.RouteKind == "auto") &&
+		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
+		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens, localOnly) && r.activeInAutoPool(st, expanded) {
 			prefix := st.PrefixTokens
 			if req.Hints.PrefixTokens > prefix {
 				prefix = req.Hints.PrefixTokens
@@ -70,8 +83,10 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 			if warm && desiredTier <= st.ActiveTier {
 				kept := st.Active
 				kept.RouteName = routeName
+				kept.RouteKind = "auto"
 				kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
 				kept.RouteTier = st.ActiveTier
+				kept.RouteCandidate = st.ActiveCandidate
 				return kept, nil
 			}
 			if warm && desiredTier > st.ActiveTier {
@@ -90,36 +105,50 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		}
 		effectiveCand.Strict = true
 
+		if localOnly {
+			if err := r.checkLocalOnlyRef(effectiveCand.Model, fallback); err != nil {
+				lastErr = err
+				continue
+			}
+		}
+
 		res, err := r.resolveDirect(ctx, effectiveCand, req, fallback)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if !r.candidateFits(res, req.Hints.HasImages, estTokens, false) {
+		if localOnly && !r.isLocalTarget(res) {
+			lastErr = fmt.Errorf("route %q is localOnly: remote target %s/%s rejected", routeName, res.ProviderID, res.ModelID)
+			continue
+		}
+		if !r.candidateFits(res, req.Hints.HasImages, estTokens, localOnly) {
 			lastErr = fmt.Errorf("candidate %s/%s cannot satisfy request capabilities or context window", res.ProviderID, res.ModelID)
 			continue
 		}
 		res.RouteName = routeName
+		res.RouteKind = "auto"
 		res.RouteTier = cand.score
+		res.RouteCandidate = cand.cfg
 		if step == 0 {
 			res.RouteReason = matchedReason
 		} else {
 			res.RouteReason = "fallback"
 		}
-		res.Strict = outerCfg.Strict
+		res.Strict = outerCfg.Strict || localOnly
 		return res, nil
 	}
 
 	if lastErr == nil {
 		lastErr = fmt.Errorf("auto pool has no usable models")
 	}
-	if outerCfg.Strict || fallback.Provider == nil {
+	if localOnly || outerCfg.Strict || fallback.Provider == nil {
 		return ResolvedModel{}, lastErr
 	}
 	out := fallback
 	out.FellBack = true
 	out.FallbackReason = lastErr.Error()
 	out.RouteName = routeName
+	out.RouteKind = "auto"
 	out.RouteReason = "fallback-main"
 	out.RouteTier = desiredTier
 	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
@@ -224,9 +253,15 @@ func autoPoolWalkOrder(n, start int, complexity TaskComplexity) []int {
 	return order
 }
 
-func activeInAutoPool(active ResolvedModel, expanded []autoPoolCandidate) bool {
-	norm := normalizeResolvedModel(active)
+func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCandidate) bool {
+	if st == nil {
+		return false
+	}
+	norm := normalizeResolvedModel(st.Active)
 	for _, cand := range expanded {
+		if !st.ActiveCandidate.IsZero() && cand.cfg == st.ActiveCandidate {
+			return true
+		}
 		parsed, err := ParseModelRef(cand.cfg.Model)
 		if err != nil || parsed.ModelID == "" {
 			continue
@@ -240,8 +275,14 @@ func activeInAutoPool(active ResolvedModel, expanded []autoPoolCandidate) bool {
 		if parsed.AuthMethod != "" && norm.AuthMethod != "" && parsed.AuthMethod != norm.AuthMethod {
 			continue
 		}
-		if cand.cfg.Effort != "" && !strings.EqualFold(cand.cfg.Effort, norm.ThinkingEffort) {
-			continue
+		if cand.cfg.Effort != "" {
+			eff := cand.cfg.Effort
+			if norm.Provider != nil && r != nil {
+				eff = ResolveThinkingEffortForModel(norm.Provider, r.store, norm.CurrentModelInfo(), cand.cfg.Effort)
+			}
+			if !strings.EqualFold(eff, norm.ThinkingEffort) {
+				continue
+			}
 		}
 		return true
 	}

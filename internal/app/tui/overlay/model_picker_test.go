@@ -296,4 +296,29 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 	if got, ok := toggledSlots[setting.SlotMain]; !ok || got {
 		t.Fatalf("toggledSlots[SlotMain] = (%v, %v), want (false, true)", got, ok)
 	}
+
+	// Pasting on Auto tab must not corrupt hidden Models search query.
+	p.HandlePaste(term.PasteEvent{Text: "should-ignore"})
+	if len(p.query) != 0 {
+		t.Fatalf("paste on Auto tab polluted search query: %q", string(p.query))
+	}
+
+	// Disconnected Auto pool entries appear in Auto tab and can be removed via Space/Enter.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "openai:subscription/removed-model"},
+		},
+	})
+	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") {
+		t.Fatalf("expected disconnected pool entry in Auto tab:\n%s", discView)
+	}
+	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if len(lastPool) != 1 || lastPool[0].Model != "google:vertex/gemini-2.5-flash" {
+		t.Fatalf("lastPool after removing disconnected model = %+v", lastPool)
+	}
 }

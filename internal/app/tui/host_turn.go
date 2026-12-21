@@ -104,7 +104,7 @@ func (h *Host) executeSubmission(text string, background bool) {
 		}
 	}
 
-	if h.provider == nil || h.currentModel == nil {
+	if (h.provider == nil || h.currentModel == nil) && h.activeRoute == "" {
 		if h.runUserPromptSubmitHook(text) {
 			h.recordInputHistory(text, background)
 			h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
@@ -307,7 +307,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
 		return true
 	}
-	h.detectThinkingKeywords(content)
+	if h.activeRoute == "" {
+		h.detectThinkingKeywords(content)
+	}
 	h.cancelAutopilot()
 	h.pauseMission()
 	h.autopilotOfferDismissed = false
@@ -981,13 +983,19 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		return err
 	}
 	targetChanged := !resolved.SameTarget(prevMain)
+	effortChanged := resolved.ThinkingEffort != prevMain.ThinkingEffort
+	if targetChanged || effortChanged {
+		h.routeState.LastInferenceAt = time.Time{}
+	}
 	h.provider = resolved.Provider
 	h.currentModel = resolved.CurrentModelInfo()
 	h.thinkingEffort = resolved.ThinkingEffort
 	h.activeRouteReason = resolved.RouteReason
 	h.routeState.RouteName = h.activeRoute
+	h.routeState.RouteKind = resolved.RouteKind
 	h.routeState.Active = resolved
 	h.routeState.ActiveTier = resolved.RouteTier
+	h.routeState.ActiveCandidate = resolved.RouteCandidate
 	h.routeState.Compacted = false
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)

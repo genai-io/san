@@ -320,6 +320,16 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 					d.Models = nil
 				}
 			}
+			switch slot {
+			case SlotMain:
+				if strings.EqualFold(strings.TrimSpace(d.Model), AutoRouteName) {
+					d.Model = ""
+				}
+			case SlotSubagent:
+				if strings.EqualFold(strings.TrimSpace(d.SubagentModel), AutoRouteName) {
+					d.SubagentModel = ""
+				}
+			}
 			return
 		}
 		if d.Models == nil {

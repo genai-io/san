@@ -255,3 +255,46 @@ func TestRouterAutoPoolTwoEffortSameModel(t *testing.T) {
 		t.Fatalf("complex effort = %q, want high", cmp.ThinkingEffort)
 	}
 }
+
+func TestRouterEmptyAutoPoolNeverSendsLiteralAuto(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const vendor ProviderID = "auto-empty-vendor"
+	prov := selectionProvider{name: providerKey(vendor, AuthAPIKey)}
+	RegisterProviderDisplay(vendor, ProviderDisplay{Name: "Empty Auto Vendor"})
+	Register(Meta{Provider: vendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return prov, nil })
+	t.Cleanup(func() { Unregister(vendor, AuthAPIKey) })
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain: {Model: setting.AutoRouteName},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+	fallback := ResolvedModel{Provider: prov, ProviderID: vendor, AuthMethod: AuthAPIKey, ModelID: "fallback-model"}
+
+	// Non-strict falls back cleanly to fallback-model instead of sending literal "auto".
+	got, err := router.Route(context.Background(), RouteRequest{
+		Slot:     setting.SlotMain,
+		Fallback: fallback,
+	})
+	if err != nil {
+		t.Fatalf("non-strict empty auto error = %v", err)
+	}
+	if got.ModelID != "fallback-model" || !got.FellBack {
+		t.Fatalf("got = %+v, want fallback-model with FellBack=true", got)
+	}
+
+	// Strict fails closed with "auto pool is empty".
+	if _, err := router.Route(context.Background(), RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
+		Fallback: fallback,
+	}); err == nil {
+		t.Fatal("strict empty auto should fail closed")
+	}
+}

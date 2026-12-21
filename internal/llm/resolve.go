@@ -20,8 +20,10 @@ type ResolvedModel struct {
 	FellBack       bool
 	FallbackReason string
 	RouteName      string
+	RouteKind      string
 	RouteReason    string
 	RouteTier      int
+	RouteCandidate setting.ModelConfig
 }
 
 // SameTarget reports whether r and other point to the same provider, auth
@@ -157,8 +159,8 @@ func (r *Router) Route(ctx context.Context, req RouteRequest) (ResolvedModel, er
 		if route, ok := r.lookupRoute(routeName); ok {
 			return r.resolveRoute(ctx, routeName, route, cfg, req, fallback, 0)
 		}
-		if pool, ok := r.lookupAutoPool(routeName); ok {
-			return r.resolveAutoPool(ctx, routeName, pool, cfg, req, fallback)
+		if strings.EqualFold(routeName, setting.AutoRouteName) {
+			return r.resolveAutoPool(ctx, routeName, r.autoPoolEntries(), cfg, req, fallback, false)
 		}
 	}
 	return r.resolveDirect(ctx, cfg, req, fallback)

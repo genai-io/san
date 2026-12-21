@@ -126,8 +126,8 @@ func cloneAutoPool(src []AutoModelEntry) []AutoModelEntry {
 }
 
 func mergeAutoPool(base, overlay []AutoModelEntry) []AutoModelEntry {
-	if len(overlay) > 0 {
-		return cloneAutoPool(overlay)
+	if norm := normalizeAutoPool(overlay); len(norm) > 0 {
+		return norm
 	}
-	return cloneAutoPool(base)
+	return normalizeAutoPool(base)
 }

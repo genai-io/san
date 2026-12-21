@@ -163,14 +163,14 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 	if err := os.MkdirAll(sanDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `{"models": {"compaction": "openai:api_key/gpt-5-mini", "reflect.memory": "inherit"}}`
+	content := `{"models": {"main": "auto", "compaction": "openai:api_key/gpt-5-mini", "reflect.memory": "inherit"}}`
 	if err := os.WriteFile(filepath.Join(sanDir, "settings.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	findings := ProjectSettingsFindings(dir)
 	found := false
 	for _, f := range findings {
-		if strings.Contains(f, "route models for: compaction") {
+		if strings.Contains(f, "route models for: compaction, main") {
 			found = true
 		}
 		if strings.Contains(f, "reflect.memory") {
@@ -178,7 +178,7 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("ProjectSettingsFindings = %v, want compaction model routing finding", findings)
+		t.Fatalf("ProjectSettingsFindings = %v, want compaction and main model routing finding", findings)
 	}
 }
 

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -109,9 +110,11 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 				h.activeRoute = mainResolved.RouteName
 				h.activeRouteReason = mainResolved.RouteReason
 				h.routeState = llm.RouteSessionState{
-					RouteName:  mainResolved.RouteName,
-					Active:     mainResolved,
-					ActiveTier: mainResolved.RouteTier,
+					RouteName:       mainResolved.RouteName,
+					RouteKind:       mainResolved.RouteKind,
+					Active:          mainResolved,
+					ActiveTier:      mainResolved.RouteTier,
+					ActiveCandidate: mainResolved.RouteCandidate,
 				}
 			}
 		}
@@ -231,9 +234,6 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		if len(routes) > 0 {
 			names := make([]string, 0, len(routes))
 			for name := range routes {
-				if strings.EqualFold(name, setting.AutoRouteName) && len(snap.Auto) > 0 {
-					continue
-				}
 				names = append(names, name)
 			}
 			sort.Strings(names)
@@ -357,15 +357,29 @@ func providerEntryConnected(p overlay.ProviderEntry) bool {
 	return false
 }
 
+func sameAutoPool(a, b []setting.AutoModelEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		na, nb := a[i].Normalized(), b[i].Normalized()
+		if na.Model != nb.Model || !slices.Equal(na.Efforts, nb.Efforts) {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	var cfg overlay.AutoPoolConfig
 	if h.settings != nil {
 		snap := h.settings.Snapshot()
 		cfg.Entries = snap.Auto
+		_, cfg.CustomAutoRoute = snap.Routes[setting.AutoRouteName]
 		cfg.MainSlotAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName)
 		cfg.SubagentAuto = strings.EqualFold(strings.TrimSpace(snap.ResolveModelConfig(setting.SlotSubagent).Model), setting.AutoRouteName)
 	}
-	cfg.MainActive = strings.EqualFold(h.activeRoute, setting.AutoRouteName)
+	cfg.MainActive = strings.EqualFold(h.activeRoute, setting.AutoRouteName) && !cfg.CustomAutoRoute
 	if cfg.MainActive && h.currentModel != nil {
 		cfg.ActiveModel = h.currentModel.ModelID
 		if h.store != nil {
@@ -401,6 +415,9 @@ func (h *Host) openModelPicker() {
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
+				if h.activeRoute != "" && h.provider == nil {
+					h.applyMainSlotLive()
+				}
 				h.syncEffectiveThinkingEffort()
 			}
 			c, p := h.buildModelPickerData()
@@ -467,10 +484,18 @@ func (h *Host) openModelPicker() {
 			}
 			h.reloadSettingsLive()
 			h.routeState = llm.RouteSessionState{}
+			var effectivePool []setting.AutoModelEntry
+			shadowed := false
+			if h.settings != nil {
+				effectivePool = h.settings.Snapshot().Auto
+				shadowed = !sameAutoPool(effectivePool, entries)
+			} else {
+				effectivePool = entries
+			}
 			mainWantsAuto := strings.EqualFold(h.activeRoute, setting.AutoRouteName) ||
 				(h.settings != nil && strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model), setting.AutoRouteName))
 			if mainWantsAuto {
-				if len(entries) > 0 {
+				if len(effectivePool) > 0 || h.modelRouter().HasRoute(setting.AutoRouteName) {
 					h.applyMainSlotLive()
 				} else {
 					h.activeRoute = ""
@@ -479,10 +504,15 @@ func (h *Host) openModelPicker() {
 				}
 			}
 			h.reconfigureAgentTool()
+			c, p := h.buildModelPickerData()
+			picker.Reload(c, p)
 			picker.SetAutoConfig(h.buildAutoPoolConfig())
-			if len(entries) == 0 {
+			switch {
+			case shadowed:
+				picker.SetStatus("Saved Auto pool to user settings (overridden by project settings)", true)
+			case len(entries) == 0:
 				picker.SetStatus("Auto pool cleared", false)
-			} else {
+			default:
 				picker.SetStatus(fmt.Sprintf("✓ Saved Auto pool (%d models)", len(entries)), false)
 			}
 		},
@@ -496,6 +526,11 @@ func (h *Host) openModelPicker() {
 				return
 			}
 			h.reloadSettingsLive()
+			shadowed := false
+			if h.settings != nil {
+				actualAuto := strings.EqualFold(strings.TrimSpace(h.settings.Snapshot().ResolveModelConfig(slot).Model), setting.AutoRouteName)
+				shadowed = actualAuto != enabled
+			}
 			switch slot {
 			case setting.SlotMain:
 				if enabled {
@@ -508,18 +543,21 @@ func (h *Host) openModelPicker() {
 			case setting.SlotSubagent:
 				h.reconfigureAgentTool()
 			}
+			c, p := h.buildModelPickerData()
+			picker.Reload(c, p)
 			picker.SetAutoConfig(h.buildAutoPoolConfig())
 			label := "Main"
 			if slot == setting.SlotSubagent {
 				label = "Subagents"
 			}
-			if enabled {
-				if !h.modelRouter().HasRoute(setting.AutoRouteName) {
-					picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — select at least one model below", label), false)
-				} else {
-					picker.SetStatus(fmt.Sprintf("✓ Enabled Auto for %s", label), false)
-				}
-			} else {
+			switch {
+			case shadowed:
+				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", label), true)
+			case enabled && !h.modelRouter().HasRoute(setting.AutoRouteName):
+				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — select at least one model below", label), false)
+			case enabled:
+				picker.SetStatus(fmt.Sprintf("✓ Enabled Auto for %s", label), false)
+			default:
 				picker.SetStatus(fmt.Sprintf("Disabled Auto for %s", label), false)
 			}
 		},
@@ -586,6 +624,9 @@ func (h *Host) openModelPicker() {
 							h.llmConn.SetCurrentModel(nil)
 						}
 						h.reconfigureAgentTool()
+					}
+					if h.activeRoute != "" && h.provider == nil {
+						h.applyMainSlotLive()
 					}
 					c, p := h.buildModelPickerData()
 					picker.Reload(c, p)
@@ -674,9 +715,11 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		h.activeRoute = picked.ModelID
 		h.activeRouteReason = resolved.RouteReason
 		h.routeState = llm.RouteSessionState{
-			RouteName:  picked.ModelID,
-			Active:     resolved,
-			ActiveTier: resolved.RouteTier,
+			RouteName:       picked.ModelID,
+			RouteKind:       resolved.RouteKind,
+			Active:          resolved,
+			ActiveTier:      resolved.RouteTier,
+			ActiveCandidate: resolved.RouteCandidate,
 		}
 		h.provider = resolved.Provider
 		h.currentModel = resolved.CurrentModelInfo()

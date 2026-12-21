@@ -592,6 +592,9 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		m.Changed()
 		return true
 	}
+	if m.activeTab != modelTabModels {
+		return true
+	}
 	m.query = append(m.query, []rune(clean)...)
 	m.scrollTop = 0
 	m.rebuildRows(true)
@@ -953,7 +956,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		if footerNeed > 0 {
 			footerNeed++ // separator blank line added by RenderCard
 		}
-		bodyBudget := max(2, budget-footerNeed)
+		bodyBudget := max(1, budget-footerNeed)
 
 		var body []string
 		var hints string
@@ -967,19 +970,30 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 
 		searchCount := ""
 		if searchable && len(m.query) > 0 {
-			modelCnt, connCnt := 0, 0
+			modelCnt, autoCnt, connCnt := 0, 0, 0
 			for _, r := range m.rows {
 				switch r.kind {
 				case rowKindModel:
 					modelCnt++
+				case rowKindAutoPoolModel:
+					autoCnt++
+				case rowKindAutoHeader:
+					if len(m.autoCfg.Entries) == 0 {
+						autoCnt++
+					}
 				case rowKindConnectAuth:
 					connCnt++
 				}
 			}
-			if modelCnt > 0 || connCnt == 0 {
+			switch {
+			case modelCnt > 0:
 				searchCount = formatFilterCount(modelCnt, len(m.choices))
-			} else {
+			case autoCnt > 0:
+				searchCount = fmt.Sprintf("(%d auto)", autoCnt)
+			case connCnt > 0:
 				searchCount = fmt.Sprintf("(%d providers)", connCnt)
+			default:
+				searchCount = formatFilterCount(0, len(m.choices))
 			}
 		}
 
@@ -1200,13 +1214,13 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 	// Advance scrollTop until the selected row (and its full inline credForm) fit inside bodyBudget.
 	for m.scrollTop < m.selected {
 		used := 0
-		if m.scrollTop > 0 {
+		if m.scrollTop > 0 && bodyBudget > 1 {
 			used++ // "↑ more above"
 		}
 		for i := m.scrollTop; i <= m.selected; i++ {
 			used += rowHeight(i)
 		}
-		if m.selected < len(m.rows)-1 {
+		if m.selected < len(m.rows)-1 && bodyBudget > 1 {
 			used++ // reserve 1 line for "↓ more below"
 		}
 		if used <= bodyBudget {
@@ -1216,7 +1230,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 	}
 
 	var body []string
-	if m.scrollTop > 0 {
+	if m.scrollTop > 0 && bodyBudget > 1 {
 		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
 	}
 
@@ -1224,7 +1238,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 	for i := m.scrollTop; i < len(m.rows); i++ {
 		h := rowHeight(i)
 		reserveBelow := 0
-		if i < len(m.rows)-1 {
+		if i < len(m.rows)-1 && bodyBudget > 1 {
 			reserveBelow = 1
 		}
 		if len(body)+h+reserveBelow > bodyBudget && i > m.scrollTop {
@@ -1414,7 +1428,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		}
 		renderedEnd = i + 1
 	}
-	if renderedEnd < len(m.rows) {
+	if renderedEnd < len(m.rows) && bodyBudget > 1 {
 		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
 	}
 	return body
