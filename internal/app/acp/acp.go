@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,15 +40,57 @@ import (
 // sacrifices the connection (all sessions), rather than claiming delivery.
 const acpWriteTimeout = 30 * time.Second
 
-// Run serves the native agent over ACP. The SDK owns framing, request
-// admission and cancellation; this host owns native session resources.
+// Run serves the native agent over ACP with an optional --model override
+// (bare model ID, provider/model, or provider:auth/model).
 // Closing input/output must interrupt active I/O; raw blocking standard file
 // descriptors do not satisfy this contract. The CLI supplies pollable streams.
-func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, version string) error {
+func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, version, modelRef string) error {
 	llm.Initialize()
-	provider, model, err := llm.ResolveProviderModel(ctx)
-	if err != nil {
-		return err
+	cwd, _ := os.Getwd()
+	llmStore, _ := llm.NewStoreForCwd(cwd)
+	if llmStore == nil {
+		llmStore = llm.Default().Store()
+	}
+	settings, _ := setting.LoadForCwd(cwd)
+	provider, model, resolveErr := llm.ResolveProviderModel(ctx)
+	if resolveErr != nil && llmStore != nil {
+		if r, ok := llm.ResolveProvider(ctx, llmStore); ok {
+			provider = r.Provider
+		}
+	}
+	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
+	trimmedRef := strings.TrimSpace(modelRef)
+	if trimmedRef != "" {
+		resolved, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotMain,
+			Override: setting.ModelConfig{Model: trimmedRef, Strict: true},
+			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolved.Provider != nil && resolved.ModelID != "" {
+			provider, model = resolved.Provider, resolved.ModelID
+			resolveErr = nil
+		}
+	} else if settings != nil && !settings.Models[setting.SlotMain].IsZero() {
+		resolved, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotMain,
+			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolved.Provider != nil && resolved.ModelID != "" {
+			provider, model = resolved.Provider, resolved.ModelID
+			resolveErr = nil
+		}
+	}
+	if provider == nil || model == "" {
+		if resolveErr != nil {
+			return resolveErr
+		}
+		return fmt.Errorf("no LLM provider or model configured")
 	}
 	host := &acpHost{provider: provider, model: model, sessions: make(map[protocol.SessionID]*acpSession)}
 	endpoint, err := host.start(ctx, input, output, version, acpWriteTimeout)

@@ -121,12 +121,44 @@ registration itself does not grant trust or restore historical authorizations.
   overrides unchanged. Project scope is the checkout, or the cwd outside Git.
 - The picker opens on the model in use. Each row shows the reasoning level that
   model runs at; `←` / `→` step the highlighted model's level and save it per
-  model, the same preference `Ctrl+T` changes for the current model. `Tab`
-  switches to Providers.
-- Startup prefers the project model, then the user default. Connections and
-  credentials remain user-wide.
+  model, the same preference `Ctrl+T` changes for the current model. Focus a
+  connected provider header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`),
+  or disconnect (`Ctrl+D`), or expand **+ Connect provider** at the bottom to
+  add another provider or auth method.
+- Multiple auth methods for the same provider (for example `openai:api_key` and
+  `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
+  connected at once and appear under separate headers in `/models`.
+- Startup prefers `--model`, then `models.main`, then the project model, then
+  the user default. Connections and credentials remain user-wide.
 - Repository-supplied overrides require workspace trust; untracked personal
   overrides do not.
+
+### Per-feature `models` assignment
+
+Every AI call site can be assigned its own provider, auth method, model,
+thinking effort, and strict fallback policy under `"models"` in `settings.json`.
+Use `/models` in the TUI to switch models or connect and manage providers.
+
+Model references accept:
+- `provider:auth/model` (canonical multi-auth form, e.g. `google:vertex/claude-sonnet-4-6`, `openai:subscription/gpt-5`)
+- `provider/model` (shorthand, e.g. `anthropic/claude-haiku-4-5`, `ollama/qwen3:32b`; when multiple auth methods are connected for the same provider, flat-rate subscriptions such as `subscription` and `coding` take precedence over metered `api_key` unless `:api_key` is written explicitly)
+- `model` (inherits the active session's provider/auth)
+- `"inherit"` (explicitly resets a child slot to inherit the active session model)
+
+Each slot accepts either a string shorthand or an object `{ "model", "effort", "strict" }`.
+By default, if an assigned provider is disconnected, San falls back to the active
+session model; set `"strict": true` to fail closed instead.
+
+Supported slots (child slots inherit their parent category, then the session model):
+- `main`
+- `subagent`
+- `autopilot` (`autopilot.judge`, `autopilot.steer`)
+- `compaction`
+- `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
+- `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
+
+CLI `--model` accepts the same `provider:auth/model` reference syntax across
+`san`, `san -p`, `san agent run`, and `san acp`.
 
 **settings.json schema:**
 
@@ -137,7 +169,14 @@ registration itself does not grant trust or restore historical authorizations.
     "deny":  ["Bash(rm -rf*)"],
     "ask":   ["Write(**)"]
   },
-  "model": "claude-sonnet-4-6",
+  "models": {
+    "main": { "model": "google:vertex/claude-sonnet-4-6", "effort": "low" },
+    "subagent": "google:vertex/claude-sonnet-4-6",
+    "compaction": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
+    "reflect": "google:vertex/gemini-2.5-flash",
+    "reflect.memory": "inherit",
+    "suggest": { "model": "ollama/qwen3:14b", "strict": true }
+  },
   "hooks": { "PreToolUse": [...] },
   "env": { "MY_VAR": "value" },
   "enabledPlugins": { "my-plugin": true },

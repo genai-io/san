@@ -308,6 +308,27 @@ func UpdateAutoPilotAt(cfg AutoPilotSettings, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) { d.AutoPilot = cfg })
 }
 
+// UpdateModelSlotAt persists one slot assignment under settings.models at scope.
+// Passing a zero ModelConfig deletes the slot override.
+func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		n := cfg.normalized()
+		if n.IsZero() {
+			if d.Models != nil {
+				delete(d.Models, slot)
+				if len(d.Models) == 0 {
+					d.Models = nil
+				}
+			}
+			return
+		}
+		if d.Models == nil {
+			d.Models = make(map[ModelSlot]ModelConfig)
+		}
+		d.Models[slot] = n
+	})
+}
+
 // UpdateLastOperationMode persists the user-wide mode restored when a new
 // session starts.
 func UpdateLastOperationMode(mode OperationMode) error {

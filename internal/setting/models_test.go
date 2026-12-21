@@ -181,3 +181,28 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 		t.Fatalf("ProjectSettingsFindings = %v, want compaction model routing finding", findings)
 	}
 }
+
+func TestUpdateModelSlotAtPersistsAndResets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := UpdateModelSlotAt(SlotCompaction, ModelConfig{Model: "google:vertex/gemini-2.5-flash", Effort: "low", Strict: true}, ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt(set) error = %v", err)
+	}
+	data, err := LoadForCwd(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadForCwd error = %v", err)
+	}
+	got := data.ResolveModelConfig(SlotCompaction)
+	if got.Model != "google:vertex/gemini-2.5-flash" || got.Effort != "low" || !got.Strict {
+		t.Fatalf("loaded SlotCompaction = %+v", got)
+	}
+	if err := UpdateModelSlotAt(SlotCompaction, ModelConfig{}, ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt(reset) error = %v", err)
+	}
+	data, err = LoadForCwd(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadForCwd after reset error = %v", err)
+	}
+	if got := data.ResolveModelConfig(SlotCompaction); !got.IsZero() {
+		t.Fatalf("SlotCompaction after reset = %+v, want zero", got)
+	}
+}

@@ -3,6 +3,7 @@ package setting
 // RunOptions configures the interactive host.
 type RunOptions struct {
 	Prompt    string // initial prompt for interactive TUI
+	Model     string // --model override (model, provider/model, or provider:auth/model)
 	PluginDir string
 	Persona   string // persona name to activate on startup
 	Continue  bool   // resume most recent session

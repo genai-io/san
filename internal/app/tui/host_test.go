@@ -312,8 +312,10 @@ func TestModelPickerBorderEffortAndCredForm(t *testing.T) {
 		t.Fatalf("savedEffort = %q, want high", savedEffort)
 	}
 
-	// Tab switches to Providers tab, Enter opens inline masked credential form.
-	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	// Down to "+ Connect provider", Enter expands, Down to OpenAI, Enter opens inline masked credential form.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	h.Engine().RenderNow()
 	if !strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "OPENAI_API_KEY:") {

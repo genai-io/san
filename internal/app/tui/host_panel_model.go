@@ -59,36 +59,46 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 	repairCompositeModelSelection(store)
 
 	resolved, ok := llm.ResolveProvider(context.Background(), store)
-	if !ok {
-		return
-	}
-	pid, auth := parseModelCacheKey(store, resolved.Provider.Name())
-	if resolved.AuthMethod != "" {
-		auth = resolved.AuthMethod
-	}
+	if ok {
+		pid, auth := parseModelCacheKey(store, resolved.Provider.Name())
+		if resolved.AuthMethod != "" {
+			auth = resolved.AuthMethod
+		}
 
-	modelID := resolved.ModelID
-	if modelID == "" {
-		// ResolveProvider fell back to another connected provider because the
-		// saved model's provider was unavailable. Never pair that fallback
-		// provider with an incompatible model ID from a different vendor.
-		modelID = setting.DefaultModel(string(pid), string(auth))
+		modelID := resolved.ModelID
 		if modelID == "" {
-			if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
-				modelID = cached[0].ID
+			// ResolveProvider fell back to another connected provider because the
+			// saved model's provider was unavailable. Never pair that fallback
+			// provider with an incompatible model ID from a different vendor.
+			modelID = setting.DefaultModel(string(pid), string(auth))
+			if modelID == "" {
+				if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
+					modelID = cached[0].ID
+				}
+			}
+		}
+
+		h.provider = resolved.Provider
+		if modelID != "" {
+			h.currentModel = &llm.CurrentModelInfo{
+				Provider:   pid,
+				AuthMethod: auth,
+				ModelID:    modelID,
 			}
 		}
 	}
-
-	h.provider = resolved.Provider
-	if modelID != "" {
-		h.currentModel = &llm.CurrentModelInfo{
-			Provider:   pid,
-			AuthMethod: auth,
-			ModelID:    modelID,
+	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
+		if mainResolved, rerr := h.routeSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
+			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
+			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
+		} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
+			h.provider = mainResolved.Provider
+			h.currentModel = mainResolved.CurrentModelInfo()
+			if mainResolved.ThinkingEffort != "" {
+				h.thinkingEffort = mainResolved.ThinkingEffort
+			}
 		}
-	}
-	if h.settings != nil {
+	} else if h.settings != nil {
 		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
 			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
 				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
@@ -100,6 +110,9 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 				}
 			}
 		}
+	}
+	if h.provider == nil {
+		return
 	}
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)
@@ -131,7 +144,7 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 		}
 		pName := llm.ProviderDisplayName(pid)
 		if len(h.store.ProviderConnections(pid)) > 1 && authMethod != "" {
-			pName = fmt.Sprintf("%s (%s)", pName, authDisplayName(pid, authMethod))
+			pName = fmt.Sprintf("%s · %s", pName, authDisplayName(pid, authMethod))
 		}
 		for _, m := range models {
 			isCur := h.currentModel != nil &&
@@ -325,9 +338,17 @@ func (h *Host) openModelPicker() {
 			h.dismissOverlay()
 			h.switchModel(picked)
 		},
-		OnChangeEffort: func(modelID, effort string) {
-			_ = h.store.SetThinkingEffort(modelID, effort)
-			if h.currentModel != nil && h.currentModel.ModelID == modelID {
+		OnChangeChoiceEffort: func(choice overlay.ModelChoice, effort string) {
+			pid := llm.ProviderID(choice.ProviderID)
+			auth := llm.AuthMethod(choice.AuthMethod)
+			if pid != "" {
+				_ = h.store.SetThinkingEffortFor(pid, auth, choice.ModelID, effort)
+			} else {
+				_ = h.store.SetThinkingEffort(choice.ModelID, effort)
+			}
+			if h.currentModel != nil && h.currentModel.ModelID == choice.ModelID &&
+				(pid == "" || h.currentModel.Provider == pid) &&
+				(auth == "" || h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 				h.applyThinkingEffort(effort, true)
 			}
 		},

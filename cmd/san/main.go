@@ -41,6 +41,7 @@ var cliOpts struct {
 	noSession bool   // --no-session
 
 	pluginDir string
+	model     string // --model: model override (model, provider/model, or provider:auth/model)
 	persona   string // --persona: persona name to activate on startup
 	tuiMode   string // --tui-mode: fullscreen|inline
 }
@@ -60,6 +61,7 @@ func init() {
 	rootCmd.Flags().BoolVar(&cliOpts.noSession, "no-session", false, "Run an ephemeral session in memory without writing to disk")
 	rootCmd.Flags().StringVar(&cliOpts.tuiMode, "tui-mode", "fullscreen", "Screen mode for the interactive TUI (fullscreen or inline)")
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
+	rootCmd.Flags().StringVar(&cliOpts.model, "model", "", "Model override (model, provider/model, or provider:auth/model)")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
 
 	// Register flags on version subcommand
@@ -128,6 +130,7 @@ Non-interactive mode:
 
 		opts := setting.RunOptions{
 			Prompt:    prompt,
+			Model:     cliOpts.model,
 			PluginDir: cliOpts.pluginDir,
 			Persona:   cliOpts.persona,
 			Continue:  cliOpts.cont,
@@ -160,6 +163,7 @@ func run(printPrompt string, outFormat cli.PrintFormat, opts setting.RunOptions)
 	}
 	if printPrompt != "" {
 		return cli.Print(printPrompt, cli.PrintOptions{
+			Model:     opts.Model,
 			Persona:   opts.Persona,
 			Format:    outFormat,
 			NoSession: opts.NoSession,

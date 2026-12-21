@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -44,20 +45,18 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 	})
 	p.SetFocused(true)
 
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	// With 0 connected providers, the connect list auto-expands with Ready methods first.
 	plain := ansi.Strip(strings.Join(p.Render(ctx, 84), "\n"))
-	if !strings.Contains(plain, "ready (my-gcp-project) · Enter to connect") {
+	if !strings.Contains(plain, "Google · Vertex AI") || !strings.Contains(plain, "ready (my-gcp-project) · Enter to connect") {
 		t.Fatalf("expected ready project detail:\n%s", plain)
 	}
 
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if connectedProvider != "google" || connectedAuth != llm.AuthVertex || connectedSecrets != nil {
 		t.Fatalf("OnConnect = (%q, %q, %v), want (google, vertex, nil)", connectedProvider, connectedAuth, connectedSecrets)
 	}
 
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e'})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
 	formPlain := ansi.Strip(strings.Join(p.Render(ctx, 72), "\n"))
 	if !strings.Contains(formPlain, "my-gcp-project") {
 		t.Fatalf("expected prefilled project ID:\n%s", formPlain)
@@ -73,5 +72,111 @@ func TestModelPickerVertexReadyAndEdit(t *testing.T) {
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if connectedSecrets["GOOGLE_CLOUD_PROJECT"] != "my-gcp-project2" {
 		t.Fatalf("edited secrets = %+v, want GOOGLE_CLOUD_PROJECT=my-gcp-project2", connectedSecrets)
+	}
+}
+
+func TestModelPickerUnifiedMultiAuthSearchAndCredFormScroll(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 22}}
+
+	var refreshedAuth llm.AuthMethod
+	disconnected := false
+	var choices []ModelChoice
+	for i := 0; i < 10; i++ {
+		choices = append(choices, ModelChoice{
+			ProviderID:    "openai",
+			AuthMethod:    "subscription",
+			ProviderName:  "OpenAI · ChatGPT Subscription",
+			ModelID:       fmt.Sprintf("gpt-5-%d", i),
+			Display:       fmt.Sprintf("GPT-5-%d", i),
+			ContextWindow: 272000,
+			Current:       i == 0,
+		})
+	}
+	choices = append(choices, ModelChoice{
+		ProviderID:    "openai",
+		AuthMethod:    "api_key",
+		ProviderName:  "OpenAI · Direct API",
+		ModelID:       "gpt-5-mini",
+		Display:       "GPT-5 Mini",
+		ContextWindow: 128000,
+	})
+
+	p := NewModelPicker(
+		choices,
+		[]ProviderEntry{
+			{
+				ID:   "openai",
+				Name: "OpenAI",
+				AuthMethods: []AuthMethodEntry{
+					{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusConnected, EnvVars: []string{"OPENAI_API_KEY"}},
+					{ProviderID: "openai", AuthMethod: llm.AuthSubscription, DisplayName: "ChatGPT Subscription", Status: llm.StatusConnected},
+				},
+			},
+			{
+				ID:   "deepseek",
+				Name: "DeepSeek",
+				AuthMethods: []AuthMethodEntry{
+					{ProviderID: "deepseek", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusNotConfigured, EnvVars: []string{"DEEPSEEK_API_KEY"}},
+				},
+			},
+		},
+		ModelPickerCallbacks{
+			OnRefresh: func(_ string, auth llm.AuthMethod) {
+				refreshedAuth = auth
+			},
+			OnDisconnect: func(_ string, _ llm.AuthMethod) {
+				disconnected = true
+			},
+		},
+	)
+	p.SetFocused(true)
+
+	tallCtx := ctx
+	tallCtx.Viewport.Height = 40
+	plain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(plain, "OpenAI · ChatGPT Subscription") || !strings.Contains(plain, "OpenAI · Direct API") {
+		t.Fatalf("expected separate multi-auth headers:\n%s", plain)
+	}
+	if !strings.Contains(plain, "+ Connect provider (1 available)") {
+		t.Fatalf("expected collapsed connect row:\n%s", plain)
+	}
+	if strings.Contains(plain, "DEEPSEEK_API_KEY") {
+		t.Fatalf("unconnected provider should be collapsed by default:\n%s", plain)
+	}
+
+	// Move up from current model (GPT-5-0) to its provider header and press Ctrl+R to refresh.
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r', Mod: term.ModCtrl})
+	if refreshedAuth != llm.AuthSubscription {
+		t.Fatalf("refreshedAuth = %q, want subscription", refreshedAuth)
+	}
+
+	// Typing "deep" while focused on a connected provider header must filter, NEVER disconnect!
+	for _, r := range "deep" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	if disconnected {
+		t.Fatal("typing 'd' in search unexpectedly triggered OnDisconnect")
+	}
+	filtered := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(filtered, "DeepSeek") || !strings.Contains(filtered, "DEEPSEEK_API_KEY") {
+		t.Fatalf("expected matching unconnected provider on filter:\n%s", filtered)
+	}
+
+	// Clear query, scroll all the way down to "+ Connect provider", expand, move to DeepSeek,
+	// and open inline credential form: the form must stay visible inside the scrolled viewport!
+	for i := 0; i < 4; i++ {
+		p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp}) // wraps from top or lands near bottom
+	for p.rows[p.selected].kind != rowKindConnectToggle {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter}) // expand
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})  // DeepSeek
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter}) // open credForm
+	credPlain := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(credPlain, "DEEPSEEK_API_KEY:") {
+		t.Fatalf("expected bottom inline credForm to stay visible without clipping:\n%s", credPlain)
 	}
 }

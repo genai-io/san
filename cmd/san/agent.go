@@ -11,7 +11,7 @@ var agentRunOpts cli.AgentRunOptions
 func init() {
 	agentRunCmd.Flags().StringVar(&agentRunOpts.Name, "name", "", "Optional agent name")
 	agentRunCmd.Flags().StringVar(&agentRunOpts.Prompt, "prompt", "", "Task prompt")
-	agentRunCmd.Flags().StringVar(&agentRunOpts.Model, "model", "", "Model override")
+	agentRunCmd.Flags().StringVar(&agentRunOpts.Model, "model", "", "Model override (model, provider/model, or provider:auth/model)")
 	agentRunCmd.Flags().IntVar(&agentRunOpts.MaxSteps, "max-steps", 100, "Maximum LLM inference steps")
 
 	agentCmd.AddCommand(agentRunCmd)

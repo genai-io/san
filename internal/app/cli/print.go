@@ -19,6 +19,7 @@ import (
 
 // PrintOptions configures non-interactive --print execution.
 type PrintOptions struct {
+	Model     string
 	Persona   string
 	Format    PrintFormat
 	NoSession bool
@@ -37,11 +38,6 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	}()
 	ctx := context.Background()
 
-	llmProvider, modelID, err := llm.ResolveProviderModel(ctx)
-	if err != nil {
-		return err
-	}
-
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -55,9 +51,32 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
 	}
+	llmProvider, modelID, resolveErr := llm.ResolveProviderModel(ctx)
+	if resolveErr != nil && llmStore != nil {
+		if r, ok := llm.ResolveProvider(ctx, llmStore); ok {
+			llmProvider = r.Provider
+		}
+	}
 	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
-	if !settings.Models[setting.SlotMain].IsZero() {
+	if modelFlag := strings.TrimSpace(opts.Model); modelFlag != "" {
+		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
+			Slot:     setting.SlotMain,
+			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
+			Fallback: fallback,
+		})
+		if rerr != nil {
+			return rerr
+		}
+		if resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
+			llmProvider, modelID = resolvedMain.Provider, resolvedMain.ModelID
+			if resolvedMain.ThinkingEffort != "" {
+				params.ThinkingEffort = resolvedMain.ThinkingEffort
+			}
+			fallback = resolvedMain
+			resolveErr = nil
+		}
+	} else if !settings.Models[setting.SlotMain].IsZero() {
 		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: fallback,
@@ -71,8 +90,16 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 				params.ThinkingEffort = resolvedMain.ThinkingEffort
 			}
 			fallback = resolvedMain
+			resolveErr = nil
 		}
-	} else if opts.Persona != "" && params.ModelID != "" {
+	}
+	if llmProvider == nil || modelID == "" {
+		if resolveErr != nil {
+			return resolveErr
+		}
+		return fmt.Errorf("no LLM provider or model configured")
+	}
+	if strings.TrimSpace(opts.Model) == "" && settings.Models[setting.SlotMain].IsZero() && opts.Persona != "" && params.ModelID != "" {
 		if strings.Contains(params.ModelID, "/") {
 			if resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 				Override: setting.ModelConfig{Model: params.ModelID},
