@@ -57,7 +57,7 @@ type ModelPickerCallbacks struct {
 	OnPickModel          func(ModelChoice)
 	OnActivateAuto       func()
 	OnUpdateAutoPool     func(entries []setting.AutoModelEntry)
-	OnToggleAutoSlot     func(slot setting.ModelSlot, enabled bool)
+	OnUpdateModelSlot    func(slot setting.ModelSlot, cfg setting.ModelConfig)
 	OnChangeEffort       func(modelID, effort string)
 	OnChangeChoiceEffort func(choice ModelChoice, effort string)
 	OnConnect            func(providerID string, auth llm.AuthMethod, secrets map[string]string)
@@ -170,6 +170,11 @@ type ModelPicker struct {
 	autoScroll   int
 	autoChipIdx  int
 
+	slotRows     []slotListRow
+	slotSelected int
+	slotScroll   int
+	slotPicker   slotPickerState
+
 	query           []rune
 	rows            []modelListRow
 	connectExpanded bool
@@ -192,6 +197,7 @@ func NewModelPicker(choices []ModelChoice, providers []ProviderEntry, cb ModelPi
 	}
 	m.rebuildRows(true)
 	m.rebuildAutoRows("")
+	m.rebuildSlotRows()
 	return m
 }
 
@@ -202,6 +208,10 @@ func (m *ModelPicker) Reload(choices []ModelChoice, providers []ProviderEntry) {
 	m.providers = providers
 	m.rebuildRows(false)
 	m.rebuildAutoRows("")
+	m.rebuildSlotRows()
+	if m.slotPicker.active {
+		m.rebuildSlotPickerRows(false)
+	}
 	m.Changed()
 }
 
@@ -558,6 +568,12 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		m.Changed()
 		return true
 	}
+	if m.activeTab == modelTabSlots && m.slotPicker.active {
+		m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
+		m.rebuildSlotPickerRows(false)
+		m.Changed()
+		return true
+	}
 	if m.activeTab != modelTabModels {
 		return true
 	}
@@ -575,6 +591,9 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 	if m.activeTab == modelTabAuto {
 		return m.handleAutoTabKey(k)
 	}
+	if m.activeTab == modelTabSlots {
+		return m.handleSlotsTabKey(k)
+	}
 
 	switch k.Code {
 	case term.KeyEscape:
@@ -584,7 +603,11 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyTab:
-		m.switchToAutoTab("")
+		if k.Mod.Has(term.ModShift) {
+			m.cycleTab(-1)
+		} else {
+			m.cycleTab(1)
+		}
 		return true
 
 	case term.KeyUp:
@@ -875,13 +898,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		m.interacted = true
 		for idx, sp := range m.tabSpans {
 			if e.X >= sp.StartX && e.X < sp.EndX {
-				if idx == modelTabAuto && m.activeTab != modelTabAuto {
-					m.switchToAutoTab("")
-				} else if idx == modelTabModels && m.activeTab != modelTabModels {
-					m.activeTab = modelTabModels
-					m.autoChipIdx = -1
-					m.Changed()
-				}
+				m.switchToTab(idx)
 				return tui.MouseResult{Handled: true}
 			}
 		}
@@ -892,9 +909,16 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		if e.WheelDelta < 0 {
 			step = -1
 		}
-		if m.activeTab == modelTabAuto {
+		switch m.activeTab {
+		case modelTabAuto:
 			m.moveAutoSelection(step)
-		} else {
+		case modelTabSlots:
+			if m.slotPicker.active {
+				m.moveSlotPickerSelection(step)
+			} else {
+				m.moveSlotSelection(step)
+			}
+		default:
 			m.moveSelection(step)
 		}
 		return tui.MouseResult{Handled: true}
@@ -908,14 +932,16 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		isAutoTab := m.activeTab == modelTabAuto
-		searchable := !isAutoTab
+		searchable := m.activeTab == modelTabModels || (m.activeTab == modelTabSlots && m.slotPicker.active)
 		budget := CardBodyHeight(ctx.Viewport.Height, true, searchable)
 
 		var footer []string
-		if isAutoTab {
+		switch m.activeTab {
+		case modelTabAuto:
 			footer = m.renderAutoSelectionDesc(th, innerW)
-		} else {
+		case modelTabSlots:
+			footer = m.renderSlotsSelectionDesc(th, innerW)
+		default:
 			footer = m.renderSelectionDesc(th, innerW)
 		}
 		footerNeed := len(footer)
@@ -929,16 +955,34 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 
 		var body []string
 		var hints string
-		if isAutoTab {
+		switch m.activeTab {
+		case modelTabAuto:
 			body = m.renderAutoBody(th, innerW, bodyBudget)
 			hints = m.autoFooterHints()
-		} else {
+		case modelTabSlots:
+			body = m.renderSlotsBody(th, innerW, bodyBudget)
+			hints = m.slotsFooterHints()
+		default:
 			body = m.renderModelsBody(th, innerW, bodyBudget)
 			hints = m.footerHints()
 		}
 
+		searchQuery := string(m.query)
+		searchHint := "Type to filter models or providers..."
 		searchCount := ""
-		if searchable && len(m.query) > 0 {
+		if m.activeTab == modelTabSlots && m.slotPicker.active {
+			searchQuery = string(m.slotPicker.query)
+			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.label)
+			if len(m.slotPicker.query) > 0 {
+				cnt := 0
+				for _, r := range m.slotPicker.rows {
+					if r.focusable() {
+						cnt++
+					}
+				}
+				searchCount = fmt.Sprintf("(%d)", cnt)
+			}
+		} else if searchable && len(m.query) > 0 {
 			modelCnt, autoCnt, connCnt := 0, 0, 0
 			for _, r := range m.rows {
 				switch r.kind {
@@ -969,12 +1013,12 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "switch model, Auto pool, or provider connections",
+			Tagline:       "main model, Auto pool, and per-slot overrides",
 			Tabs:          modelPickerTabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    searchable,
-			SearchQuery:   string(m.query),
-			SearchHint:    "Type to filter models or providers...",
+			SearchQuery:   searchQuery,
+			SearchHint:    searchHint,
 			SearchCount:   searchCount,
 			Focused:       m.focused,
 			ShowCursor:    searchable && !m.credForm.active,
@@ -1004,37 +1048,37 @@ func (m *ModelPicker) footerHints() string {
 		switch row.kind {
 		case rowKindAutoHeader:
 			if len(m.autoCfg.Entries) == 0 {
-				return "↑/↓ navigate · Enter configure Auto · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter configure Auto · Tab switch · Esc close"
 			}
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
 		case rowKindAutoConfigure:
-			return "↑/↓ navigate · Enter configure Auto pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter configure Auto pool · Tab switch · Esc close"
 		case rowKindAutoPoolModel:
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
 		case rowKindProviderHeader:
 			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Tab switch · Esc close"
 			}
 			if row.hasAuth {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Tab Auto · Esc close"
+			return "↑/↓ navigate · Tab switch · Esc close"
 		case rowKindConnectToggle:
-			return "↑/↓ navigate · Enter expand/collapse · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter expand/collapse · Tab switch · Esc close"
 		case rowKindConnectAuth:
 			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Tab Auto · Esc close"
+				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Tab switch · Esc close"
 			}
-			return "↑/↓ navigate · Enter connect · Tab Auto · Esc close"
+			return "↑/↓ navigate · Enter connect · Tab switch · Esc close"
 		}
 	}
-	return "↑/↓ navigate · ←/→ effort · Enter select · Tab Auto · Esc close"
+	return "↑/↓ navigate · ←/→ effort · Enter select · Tab switch · Esc close"
 }
 
 func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
@@ -1057,7 +1101,7 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 			}
 			text = "Auto active → " + extra + ". Press Enter to edit pool."
 		} else {
-			text = fmt.Sprintf("Auto pool (%d models) — cache-sticky for Main, per-task for Subagents. Press Enter to activate or Ctrl+E to edit.", len(m.autoCfg.Entries))
+			text = fmt.Sprintf("Auto pool (%d models) — routes Main while protecting warm KV caches. Press Enter to activate for Main, or Ctrl+E to edit.", len(m.autoCfg.Entries))
 		}
 	case rowKindAutoConfigure:
 		text = "Open the Auto tab to pick models and thinking levels for automatic routing."

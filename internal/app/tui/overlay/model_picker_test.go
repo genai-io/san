@@ -182,12 +182,12 @@ func TestModelPickerUnifiedMultiAuthSearchAndCredFormScroll(t *testing.T) {
 	}
 }
 
-func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
+func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
 
 	var activatedAuto bool
 	var lastPool []setting.AutoModelEntry
-	toggledSlots := map[setting.ModelSlot]bool{}
+	updatedSlots := map[setting.ModelSlot]setting.ModelConfig{}
 
 	choices := []ModelChoice{
 		{
@@ -225,8 +225,8 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
 			lastPool = entries
 		},
-		OnToggleAutoSlot: func(slot setting.ModelSlot, enabled bool) {
-			toggledSlots[slot] = enabled
+		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
+			updatedSlots[slot] = cfg
 		},
 	})
 	p.SetFocused(true)
@@ -238,12 +238,16 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 		MainActive:   false,
 		MainSlotAuto: false,
 		SubagentAuto: true,
+		MainLabel:    "Gemini 4 Neon (medium)",
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
 	})
 
-	// 1. Models tab shows Auto · Virtual Provider with pool models & efforts listed directly.
+	// 1. Models tab shows MODELS, AUTO, and SLOTS tabs plus Auto · Virtual Provider.
 	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") {
-		t.Fatalf("expected MODELS and AUTO tabs:\n%s", modelsView)
+	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "SLOTS") {
+		t.Fatalf("expected MODELS, AUTO, and SLOTS tabs:\n%s", modelsView)
 	}
 	if !strings.Contains(modelsView, "Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
 		t.Fatalf("expected Auto virtual provider section with pool models:\n%s", modelsView)
@@ -267,6 +271,10 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 		MainActive:   true,
 		MainSlotAuto: true,
 		SubagentAuto: true,
+		MainLabel:    "◈ auto → Gemini 4 Neon (low)",
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
 	})
 	for p.rows[p.selected].kind != rowKindAutoPoolModel || p.rows[p.selected].autoEntry.Model != "google:vertex/gemini-4-neon" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
@@ -276,8 +284,8 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Use Auto for") || !strings.Contains(autoView, "Main conversation") || !strings.Contains(autoView, "Subagents") {
-		t.Fatalf("expected Auto tab toggles:\n%s", autoView)
+	if !strings.Contains(autoView, "Auto Pool") || !strings.Contains(autoView, "used by Main, Subagents") {
+		t.Fatalf("expected pure Auto Pool header with used-by summary:\n%s", autoView)
 	}
 
 	// Step → to "low", → to "medium", press Enter to add "medium" to Gemini 4 Neon's allowed efforts.
@@ -288,19 +296,97 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 		t.Fatalf("lastPool after adding medium effort = %+v, want [low medium high]", lastPool)
 	}
 
-	// Move up to Main conversation toggle and press Space to toggle off.
-	for p.autoRows[p.autoSelected].kind != autoRowSlotMain {
-		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
-	if got, ok := toggledSlots[setting.SlotMain]; !ok || got {
-		t.Fatalf("toggledSlots[SlotMain] = (%v, %v), want (false, true)", got, ok)
-	}
-
 	// Pasting on Auto tab must not corrupt hidden Models search query.
 	p.HandlePaste(term.PasteEvent{Text: "should-ignore"})
 	if len(p.query) != 0 {
 		t.Fatalf("paste on Auto tab polluted search query: %q", string(p.query))
+	}
+
+	// Tab from Auto goes to Slots tab; Main pinned + Subagents Auto stay completely independent.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+		MainActive: false,
+		MainLabel:  "Gemini 4 Neon (medium)",
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+	})
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if p.activeTab != modelTabSlots {
+		t.Fatalf("expected Tab from Auto to switch to Slots tab, activeTab = %d", p.activeTab)
+	}
+	slotsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(slotsView, "Main: Gemini 4 Neon (medium)") || !strings.Contains(slotsView, "Subagents") || !strings.Contains(slotsView, "◈ auto") {
+		t.Fatalf("expected independent Main summary and Subagents auto row in Slots tab:\n%s", slotsView)
+	}
+
+	// Quick 's' toggles strict on Subagents (auto -> auto strict), and 'a' toggles Auto off (back to inherit).
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
+	if got := updatedSlots[setting.SlotSubagent]; got.Model != setting.AutoRouteName || !got.Strict {
+		t.Fatalf("Subagent after 's' = %+v, want auto+strict", got)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'a'})
+	if got := updatedSlots[setting.SlotSubagent]; !got.IsZero() {
+		t.Fatalf("Subagent after 'a' toggle off = %+v, want zero/inherit", got)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'a'})
+	if got := updatedSlots[setting.SlotSubagent]; got.Model != setting.AutoRouteName {
+		t.Fatalf("Subagent after 'a' toggle on = %+v, want auto", got)
+	}
+
+	// Move down to Compaction, open inline Slot Picker, filter for "neon", select Gemini 4 Neon, then step → effort.
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.slotPicker.active || p.slotPicker.meta.slot != setting.SlotCompaction {
+		t.Fatalf("expected Compaction slot picker open, got active=%v slot=%q", p.slotPicker.active, p.slotPicker.meta.slot)
+	}
+	for _, r := range "neon" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	pickView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(pickView, "Assign Compaction") || !strings.Contains(pickView, "Gemini 4 Neon") {
+		t.Fatalf("expected filtered Compaction slot picker:\n%s", pickView)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.slotPicker.active {
+		t.Fatal("expected slot picker to close after Enter")
+	}
+	if got := updatedSlots[setting.SlotCompaction]; got.Model != "google:vertex/gemini-4-neon" {
+		t.Fatalf("Compaction after pick = %+v, want google:vertex/gemini-4-neon", got)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if got := updatedSlots[setting.SlotCompaction]; got.Effort != "low" {
+		t.Fatalf("Compaction after → effort = %+v, want effort=low", got)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if got := updatedSlots[setting.SlotCompaction]; !got.IsZero() {
+		t.Fatalf("Compaction after Backspace reset = %+v, want zero", got)
+	}
+
+	// Child slot (Reflect -> Memory) offers both "Inherit from Reflect" and "Follow Main session" when Reflect is set.
+	p.applySlotConfig(setting.SlotReflect, setting.ModelConfig{Model: "google:vertex/gemini-2.5-flash"})
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotReflectMemory {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	childPickView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
+	if !strings.Contains(childPickView, "Inherit from Reflect") || !strings.Contains(childPickView, "Follow Main session") {
+		t.Fatalf("expected parent & main inheritance choices on reflect.memory:\n%s", childPickView)
+	}
+	// Pick "Follow Main session" (second row) -> writes explicit "inherit".
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if got := updatedSlots[setting.SlotReflectMemory]; !got.IsInherit() {
+		t.Fatalf("reflect.memory after Follow Main = %+v, want inherit", got)
+	}
+
+	// Shift+Tab cycles back from Slots -> Auto -> Models.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift})
+	if p.activeTab != modelTabAuto {
+		t.Fatalf("Shift+Tab from Slots = %d, want Auto", p.activeTab)
 	}
 
 	// Disconnected Auto pool entries appear in Auto tab and can be removed via Space/Enter.
@@ -336,5 +422,146 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 	})
 	if pActive.rows[pActive.selected].kind != rowKindAutoPoolModel {
 		t.Fatalf("initial focused row when Auto active = %v, want rowKindAutoPoolModel", pActive.rows[pActive.selected].kind)
+	}
+}
+
+func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
+	shortCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 22}}
+
+	cancelled := false
+	updates := 0
+	var lastSlot setting.ModelSlot
+	var lastCfg setting.ModelConfig
+	choices := []ModelChoice{
+		{
+			ProviderID:    "openai",
+			AuthMethod:    "api_key",
+			ProviderName:  "OpenAI · Direct API",
+			ModelID:       "gpt-5",
+			Display:       "GPT-5",
+			ContextWindow: 272_000,
+			Efforts:       []string{"low", "high"},
+		},
+		{
+			ProviderID:    "openai",
+			AuthMethod:    "subscription",
+			ProviderName:  "OpenAI · ChatGPT Subscription",
+			ModelID:       "gpt-5",
+			Display:       "GPT-5",
+			ContextWindow: 272_000,
+			Efforts:       []string{"low", "high"},
+		},
+	}
+	providers := []ProviderEntry{
+		{
+			ID:   "openai",
+			Name: "OpenAI",
+			AuthMethods: []AuthMethodEntry{
+				{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusConnected},
+				{ProviderID: "openai", AuthMethod: llm.AuthSubscription, DisplayName: "ChatGPT Subscription", Status: llm.StatusConnected},
+			},
+		},
+	}
+
+	p := NewModelPicker(choices, providers, ModelPickerCallbacks{
+		OnCancel: func() { cancelled = true },
+		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
+			updates++
+			lastSlot = slot
+			lastCfg = cfg
+		},
+	})
+	p.SetFocused(true)
+	p.SetAutoConfig(AutoPoolConfig{
+		MainLabel: "GPT-5 (low)",
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent:      {Model: "openai/gpt-5", Effort: "low", Strict: true},
+			setting.SlotCompaction:    {Effort: "low"}, // effort-only override
+			setting.SlotReflect:       {Model: "inherit"},
+			setting.SlotReflectMemory: {Model: "inherit"},
+		},
+	})
+
+	// Click SLOTS tab via mouse.
+	p.Render(shortCtx, 96)
+	slotsSpan := p.tabSpans[modelTabSlots]
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: slotsSpan.StartX, Y: cardTabRowY})
+	if p.activeTab != modelTabSlots {
+		t.Fatalf("mouse click on SLOTS tab gave activeTab=%d, want %d", p.activeTab, modelTabSlots)
+	}
+
+	tallCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 40}}
+	slotsPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	// Multi-auth shorthand "openai/gpt-5" must NOT be shown as disconnected.
+	if strings.Contains(slotsPlain, "disconnected") {
+		t.Fatalf("multi-auth shorthand falsely marked disconnected:\n%s", slotsPlain)
+	}
+	// Effort-only config must render cleanly as inherit · Main + (low), not empty/disconnected.
+	if !strings.Contains(slotsPlain, "inherit · Main  (low)") {
+		t.Fatalf("expected effort-only slot rendering:\n%s", slotsPlain)
+	}
+	// Parent="inherit" + child="inherit" must NOT say "(override)".
+	if strings.Contains(slotsPlain, "(override)") {
+		t.Fatalf("parent inherit + child inherit falsely showed (override):\n%s", slotsPlain)
+	}
+
+	// Open slotPicker on Subagents (multi-auth shorthand): only ONE row (subscription) is marked ● active,
+	// and pressing Enter on the already-active row preserves Effort/Strict without firing a wipe.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	activeBullets := 0
+	for _, r := range p.slotPicker.rows {
+		if r.kind == slotPickModel && r.active {
+			activeBullets++
+			if r.choice.AuthMethod != "subscription" {
+				t.Fatalf("expected subscription preference for multi-auth shorthand, got %q", r.choice.AuthMethod)
+			}
+		}
+	}
+	if activeBullets != 1 {
+		t.Fatalf("expected exactly 1 active bullet for multi-auth shorthand, got %d", activeBullets)
+	}
+	// Reload while slotPicker is open must preserve current selection instead of resetting to row 0.
+	p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	beforeSel := p.slotPicker.rows[p.slotPicker.selected]
+	p.Reload(choices, providers)
+	if afterSel := p.slotPicker.rows[p.slotPicker.selected]; afterSel.kind != beforeSel.kind || afterSel.ref != beforeSel.ref {
+		t.Fatalf("Reload reset slotPicker focus from %+v to %+v", beforeSel, afterSel)
+	}
+	// Move back to the active row and press Enter -> must NOT wipe Effort/Strict.
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if updates != 0 || lastSlot != "" || !lastCfg.IsZero() {
+		t.Fatalf("re-selecting active row unexpectedly mutated slot: updates=%d slot=%q cfg=%+v", updates, lastSlot, lastCfg)
+	}
+
+	// Open slotPicker again: Paste writes to slotPicker.query (not Models query), and Esc exits slotPicker without cancelling overlay.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandlePaste(term.PasteEvent{Text: "gpt"})
+	if string(p.slotPicker.query) != "gpt" || len(p.query) != 0 {
+		t.Fatalf("slotPicker paste = (%q, main=%q), want (gpt, \"\")", string(p.slotPicker.query), string(p.query))
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if p.slotPicker.active || cancelled {
+		t.Fatalf("Esc inside slotPicker: active=%v cancelled=%v, want (false, false)", p.slotPicker.active, cancelled)
+	}
+
+	// Clicking the active SLOTS tab while slotPicker is open exits slotPicker cleanly.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: slotsSpan.StartX, Y: cardTabRowY})
+	if p.slotPicker.active {
+		t.Fatal("clicking active SLOTS tab should exit slotPicker")
+	}
+
+	// Scroll down past row 0 in short viewport, then wrap/scroll back to first slot: row 0 ("Main:") must reappear!
+	for range 12 {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+		p.Render(shortCtx, 96)
+	}
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotSubagent {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
+	if !strings.Contains(topPlain, "Main: GPT-5 (low)") {
+		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
 	}
 }
