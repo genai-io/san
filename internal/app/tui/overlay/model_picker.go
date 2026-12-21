@@ -1029,7 +1029,8 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || (m.activeTab == modelTabSlots && m.slotPicker.active)
+		inNarrowSlotPicker := m.activeTab == modelTabSlots && m.slotPicker.active && innerW < rolesSplitMinW
+		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || inNarrowSlotPicker
 		maxPct := m.maxHeightPct
 		if maxPct <= 0 {
 			maxPct = 85
@@ -1082,7 +1083,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				}
 				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
 			}
-		} else if m.activeTab == modelTabSlots && m.slotPicker.active {
+		} else if inNarrowSlotPicker {
 			searchQuery = string(m.slotPicker.query)
 			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.displayName())
 			if len(m.slotPicker.query) > 0 {

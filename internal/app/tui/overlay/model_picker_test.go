@@ -287,11 +287,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(autoView, "Selected (2)") || !strings.Contains(autoView, "Main, Subagents") || !strings.Contains(autoView, "│") {
 		t.Fatalf("expected split-pane Auto tab with compact Selected summary:\n%s", autoView)
 	}
-	if !strings.Contains(autoView, "→ ●low ○medium ●high") {
-		t.Fatalf("expected focused checked model to show interactive thinking chips:\n%s", autoView)
+	if !strings.Contains(autoView, "Thinking →  ✓ low  medium  ✓ high") {
+		t.Fatalf("expected dedicated spacious Thinking sub-row under focused checked model:\n%s", autoView)
 	}
-	if strings.Contains(autoView, "Allowed efforts:") || strings.Contains(autoView, "Gemini 2.5 Flash  default") {
-		t.Fatalf("Auto tab should omit Allowed efforts footer and omit 'default' on non-reasoning models:\n%s", autoView)
+	if strings.Contains(autoView, "Available") || strings.Contains(autoView, "Allowed efforts:") || strings.Contains(autoView, "Gemini 2.5 Flash  default") {
+		t.Fatalf("Auto tab should omit Available header, Allowed efforts footer, and 'default' on non-reasoning models:\n%s", autoView)
 	}
 
 	// Folding a provider header on Auto tab hides its models with Space/Enter and unfolds with Space/Enter.
@@ -355,8 +355,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
-	if !strings.Contains(rolesView, "│  Effective") || !strings.Contains(rolesView, "Auto pool · 2 models") {
-		t.Fatalf("expected Roles right-hand live detail pane:\n%s", rolesView)
+	if !strings.Contains(rolesView, "│  Subagents") || !strings.Contains(rolesView, "●  Auto") || !strings.Contains(rolesView, "Gemini 4 Neon") {
+		t.Fatalf("expected Roles right-hand live inline model picker pane:\n%s", rolesView)
 	}
 	if strings.Contains(rolesView, "◈ auto") || strings.Contains(rolesView, "↳") || strings.Contains(rolesView, "Utility") {
 		t.Fatalf("expected no ◈ icon on auto, no arrow glyph, and no Utility section in Roles tab:\n%s", rolesView)
@@ -736,25 +736,39 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatalf("expected Selected pane overflow indicator '↓ N more' within short budget:\n%s", tightSplit)
 	}
 
-	// Roles tab: narrow fallback (w < 88) restores footer desc; split detail pane inherits parent Strict and shows overrides.
+	// Roles tab: narrow fallback (w < 88) restores footer desc; wide split embeds live picker with strict indicator and parent override.
 	p.switchToTab(modelTabSlots)
 	narrowRoles := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
-	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Effective") || !strings.Contains(narrowRoles, "Spawned subagents") {
+	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Inherit from Main") || !strings.Contains(narrowRoles, "Spawned subagents") {
 		t.Fatalf("expected narrow Roles single-column fallback with footer description:\n%s", narrowRoles)
 	}
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotAutopilotJudge {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
 	planDetail := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
-	if !strings.Contains(planDetail, "Strict: fails closed") {
-		t.Fatalf("expected child of strict parent to inherit Strict in Roles detail pane:\n%s", planDetail)
+	if !strings.Contains(planDetail, "· strict") || !strings.Contains(planDetail, "Inherit from Autopilot") {
+		t.Fatalf("expected child of strict parent to show strict badge and parent choice in Roles right picker:\n%s", planDetail)
 	}
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotReflectRecall {
 		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	}
-	recallDetail := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
-	if !strings.Contains(recallDetail, "overrides Reflect") {
-		t.Fatalf("expected explicit inherit child to display 'overrides Reflect':\n%s", recallDetail)
+	recallDetail := ansi.Strip(strings.Join(p.Render(tallCtx, 110), "\n"))
+	if !strings.Contains(recallDetail, "override Reflect") || !strings.Contains(recallDetail, "Follow Main session") {
+		t.Fatalf("expected explicit inherit child to display 'override Reflect' in Roles right picker:\n%s", recallDetail)
+	}
+	// Right arrow on non-effort role focuses the inline right picker directly without leaving the 2-pane layout,
+	// and Left arrow returns focus back to the left Roles list.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if !p.slotPicker.active {
+		t.Fatal("expected → on non-effort role to focus right picker pane")
+	}
+	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Type to filter models") {
+		t.Fatalf("expected 2-pane split to remain visible with inline filter when right picker is active:\n%s", activeSplit)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	if p.slotPicker.active {
+		t.Fatal("expected ← with empty filter to return focus to left Roles list")
 	}
 
 	// Resetting an optional role (Hook) keeps the row visible for the overlay session so focus does not jump.
