@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -85,27 +84,18 @@ func (h *Host) openTreePanel() {
 		return
 	}
 	tree := h.session.Tree()
-	rows := buildTreeOverlayRows(tree)
-	if len(rows) == 0 {
+	if len(buildTreeOverlayItems(tree, overlay.TreeFilterAll)) == 0 {
 		h.addNotice(chat.NoticeInfo, "Session tree is empty. Send a message first.")
 		return
 	}
-	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:         "⎇",
-		Title:         "Session Tree",
-		Tagline:       fmt.Sprintf("%d branch(es) · select a node to switch", tree.BranchCount()),
-		Searchable:    true,
-		ShowStatusDot: true,
-		SearchHint:    "Filter nodes by text or label...",
-		EmptyMessage:  "No matching tree nodes",
-		Hints:         "↑/↓ navigate · Enter switch branch · Esc close",
-		OnAction: func(row overlay.ListRow, _ string) {
-			seq, err := strconv.ParseUint(row.ID, 10, 64)
-			if err != nil {
-				return
-			}
+	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
+		BranchCount: tree.BranchCount(),
+		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
+			return buildTreeOverlayItems(tree, mode)
+		},
+		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
-			h.switchSessionBranch(seq)
+			h.switchSessionBranchWithSummary(seq, summarize, "")
 		},
 		OnCancel: h.dismissOverlay,
 	})
@@ -212,7 +202,7 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 }
 
-func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
+func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 	root := tree.Root()
 	if root == nil {
 		return nil
@@ -237,9 +227,22 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 				return false
 			}
 			m := p.Messages[0]
-			return !(m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())))
+			if m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())) {
+				return false
+			}
+			switch mode {
+			case overlay.TreeFilterUser:
+				return m.Role == ai.RoleUser
+			case overlay.TreeFilterDefault:
+				if m.Role == ai.RoleAssistant && strings.TrimSpace(m.Text()) == "" && len(m.ToolCalls()) > 0 {
+					return false
+				}
+				return true
+			default:
+				return true
+			}
 		case *session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
-			return true
+			return mode != overlay.TreeFilterUser
 		default:
 			return false
 		}
@@ -256,7 +259,7 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 		return kids
 	}
 	roots := compact(root)
-	var rows []overlay.ListRow
+	var items []overlay.TreeNodeItem
 	var walk func(vn *viewNode, prefix string, isLast, isRoot, forked bool)
 	walk = func(vn *viewNode, prefix string, isLast, isRoot, forked bool) {
 		nodePrefix, childPrefix := prefix, prefix
@@ -269,24 +272,16 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview := describeTreeEvent(vn.node.Event)
-		name := fmt.Sprintf("%s#%d %s", nodePrefix, vn.node.Seq, kind)
-		if vn.node.Label != "" {
-			name += " [" + vn.node.Label + "]"
-		}
-		meta := ""
-		if vn.node.Seq == head {
-			meta = "HEAD"
-		} else if onBranch[vn.node.Seq] {
-			meta = "active"
-		}
-		rows = append(rows, overlay.ListRow{
-			ID:          strconv.FormatUint(vn.node.Seq, 10),
-			Name:        name,
-			Meta:        meta,
-			Description: preview,
-			Enabled:     vn.node.Seq == head,
-			Warning:     onBranch[vn.node.Seq] && vn.node.Seq != head,
+		kind, preview, fullText := describeTreeEvent(vn.node.Event)
+		items = append(items, overlay.TreeNodeItem{
+			Seq:            vn.node.Seq,
+			Prefix:         nodePrefix,
+			Kind:           kind,
+			Label:          vn.node.Label,
+			Preview:        preview,
+			FullText:       fullText,
+			OnActiveBranch: onBranch[vn.node.Seq],
+			IsHead:         vn.node.Seq == head,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -297,39 +292,43 @@ func buildTreeOverlayRows(tree session.Tree) []overlay.ListRow {
 	for i, r := range roots {
 		walk(r, "", i == len(roots)-1, true, isRootFork)
 	}
-	return rows
+	return items
 }
 
-func describeTreeEvent(e session.Event) (kind, preview string) {
+func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	}
 	switch p := e.Payload.(type) {
 	case *session.SessionCreatePayload:
-		return "root", p.AgentID
+		return "root", p.AgentID, p.AgentID
 	case *session.MessageAppendPayload:
 		if len(p.Messages) == 0 {
-			return "message", ""
+			return "msg", "", ""
 		}
 		m := p.Messages[0]
 		switch m.Role {
 		case ai.RoleUser:
-			return "user", clean(m.Text())
+			raw := strings.TrimSpace(m.Text())
+			return "you", clean(raw), raw
 		case ai.RoleAssistant:
-			txt := clean(m.Text())
+			raw := strings.TrimSpace(m.Text())
+			txt := clean(raw)
 			if txt == "" && len(m.ToolCalls()) > 0 {
 				txt = fmt.Sprintf("[%d tool call(s)]", len(m.ToolCalls()))
+				raw = txt
 			}
-			return "assistant", txt
+			return "ai", txt, raw
 		default:
-			return string(m.Role), clean(m.Text())
+			raw := strings.TrimSpace(m.Text())
+			return string(m.Role), clean(raw), raw
 		}
 	case *session.ContextCompactPayload:
-		return "compact", "context compacted"
+		return "compact", "context compacted", "context compacted"
 	case *session.BranchSummarizePayload:
-		return "branch", "branch summary"
+		return "branch", "branch summary", "branch summary"
 	default:
-		return string(e.Type), ""
+		return string(e.Type), "", ""
 	}
 }
 
@@ -444,65 +443,6 @@ func (h *Host) openMemoryPanel() {
 		OnCancel: h.dismissOverlay,
 	})
 	h.showStandardCard(panel)
-}
-
-// ── /history ────────────────────────────────────────────────────────────────
-
-func (h *Host) openHistoryPanel() {
-	if h.session == nil || h.sessions == nil {
-		h.ToggleToolsExpanded()
-		return
-	}
-	msgs := h.sessions.ChatRows(h.session.Snapshot())
-	if len(msgs) == 0 {
-		h.addNotice(chat.NoticeInfo, "No conversation history yet.")
-		return
-	}
-	rows := make([]overlay.ListRow, 0, len(msgs))
-	for i, m := range msgs {
-		if m.ToolResult != nil {
-			continue
-		}
-		text := strings.TrimSpace(m.DisplayContent)
-		if text == "" {
-			text = strings.TrimSpace(m.Content)
-		}
-		if text == "" && len(m.ToolCalls) > 0 {
-			names := make([]string, len(m.ToolCalls))
-			for j, tc := range m.ToolCalls {
-				names[j] = tc.Name
-			}
-			text = "Tools: " + strings.Join(names, ", ")
-		}
-		rows = append(rows, overlay.ListRow{
-			ID:          strconv.Itoa(i),
-			Name:        fmt.Sprintf("#%d %s", len(rows)+1, string(m.Role)),
-			Meta:        fmt.Sprintf("%d chars", len(text)),
-			Description: strings.Join(strings.Fields(text), " "),
-			DetailBody:  text,
-			Enabled:     m.Role == core.ChatAssistant,
-		})
-	}
-	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:             "☰",
-		Title:             "Session History",
-		Tagline:           fmt.Sprintf("%d entries in current conversation", len(rows)),
-		Searchable:        true,
-		ShowStatusDot:     true,
-		OpenDetailOnEnter: true,
-		SearchHint:        "Filter turns...",
-		EmptyMessage:      "No matching turns",
-		Hints:             "↑/↓ navigate · Enter inspect · Ctrl+E toggle tool outputs · Esc close",
-		Shortcuts:         map[rune]string{'e': "expand"},
-		OnAction: func(_ overlay.ListRow, key string) {
-			if key == "expand" {
-				h.ToggleToolsExpanded()
-				h.dismissOverlay()
-			}
-		},
-		OnCancel: h.dismissOverlay,
-	})
-	h.showWideCard(panel)
 }
 
 // ── /loop, /group panels ────────────────────────────────────────────────────

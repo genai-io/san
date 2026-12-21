@@ -10,10 +10,9 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/models` | Select model and manage provider connections |
 | `/persona` | Switch the active persona (alias: `/identity`) |
 | `/clear` | Clear chat history |
-| `/tree` | Browse and switch branches in this session (`/tree label <name>` \| `clear` bookmarks the current head) |
+| `/tree` | Browse session history and switch branches (`Enter` switch, `Ctrl+S` switch with summary, `Tab` filter; `/tree label <name>` \| `clear` bookmarks head) |
 | `/fork` | Fork the active branch into a new independent session |
 | `/resume` | Resume a previous session (`/resume named` opens named sessions only; press `Tab` to toggle, `Ctrl+D` twice to delete permanently) |
-| `/history` | Browse session history and expand tool results |
 | `/help` | Show commands grouped by task, then skills, custom commands and keys |
 | `/tools` | Enable / disable tools |
 | `/skills` | Manage skill states |
@@ -48,7 +47,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 - Commands are matched against the registry as the user types; a suggestion dropdown appears. A space after a command opens its subcommands (for example `/plugin `, `/mcp `, `/reflect `, `/memory `, `/loop `). Tab or Enter completes the highlighted path; another space opens the next level.
 - Selector commands (`/models`, `/skills`, `/search`, etc.) open a scrollable picker overlay.
 - `/clear` immediately resets the visible conversation.
-- `/history`, or **Ctrl+O when idle**, opens the session transcript in the
+- **Ctrl+O when idle** opens the session transcript in the
   alternate screen, with the most recent tool result expanded. **Left/Right**
   (also `p`/`n` or Shift+Tab/Tab) selects a tool; **Enter** expands or collapses
   that result independently. Up/Down and PgUp/PgDn scroll; Home/End jumps to

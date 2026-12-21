@@ -296,10 +296,6 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.openTaskViewer()
 		return true
 
-	case "history":
-		h.openHistoryPanel()
-		return true
-
 	case "context":
 		h.handleContextCommand(args)
 		return true
@@ -561,8 +557,7 @@ func (h *Host) openCommandPalette() {
 		{ID: "/models", Name: "Models & Providers", Meta: "/models", Description: "Switch model, adjust thinking effort, connect or configure providers"},
 		{ID: "/settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
 		{ID: "/resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
-		{ID: "/tree", Name: "Session Tree", Meta: "/tree", Description: "Browse and switch branches in this session"},
-		{ID: "/history", Name: "Session History", Meta: "/history", Description: "Browse turns and expand tool outputs"},
+		{ID: "/tree", Name: "Session Tree", Meta: "/tree", Description: "Browse history and switch branches in this session"},
 		{ID: "/memory", Name: "Memory & Instructions", Meta: "/memory", Description: "Inspect AGENTS.md files and repository auto-memory"},
 		{ID: "/reflect", Name: "Reflection", Meta: "/reflect", Description: "Configure Auto Memory, Auto Skill, and Recap"},
 		{ID: "/autopilot", Name: "Autopilot", Meta: "/autopilot", Description: "Configure autopilot steers, continuations, and mission"},

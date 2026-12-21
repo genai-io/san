@@ -53,7 +53,7 @@ type ListPanelOptions struct {
 
 // ListPanel is the shared bordered, searchable, paginated overlay used across
 // /skills, /agents, /tools, /persona, /mcp, /plugin, /search, /resume, /tasks,
-// /tree, /memory, /history, /group, and /loop.
+// /memory, /group, and /loop.
 type ListPanel struct {
 	tui.Node
 	opts      ListPanelOptions

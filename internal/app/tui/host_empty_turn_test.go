@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -192,9 +193,9 @@ func TestResumeHidesOutputLimitResumePrompts(t *testing.T) {
 	}
 
 	snap := sess.Snapshot()
-	for _, row := range buildTreeOverlayRows(snap.Tree()) {
-		if strings.Contains(row.Description, "output token limits") {
-			t.Fatalf("session tree leaked auto-resume prompt: %+v", row)
+	for _, item := range buildTreeOverlayItems(snap.Tree(), overlay.TreeFilterAll) {
+		if strings.Contains(item.Preview, "output token limits") {
+			t.Fatalf("session tree leaked auto-resume prompt: %+v", item)
 		}
 	}
 	for _, obs := range h.recentObservations(3000) {
