@@ -472,13 +472,10 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	for _, p := range m.providers {
 		provMatches := q == ""
 		provAvail := false
-		var pending []AuthMethodEntry
+		var availPending, otherPending []AuthMethodEntry
 		for _, am := range p.AuthMethods {
 			if am.Status == llm.StatusConnected {
 				continue
-			}
-			if am.Status == llm.StatusAvailable {
-				provAvail = true
 			}
 			if !provMatches {
 				hay := strings.ToLower(p.Name + " " + p.ID + " " + am.DisplayName + " " + string(am.AuthMethod) + " " + strings.Join(am.EnvVars, " "))
@@ -486,12 +483,17 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 					provMatches = true
 				}
 			}
-			pending = append(pending, am)
+			if am.Status == llm.StatusAvailable {
+				provAvail = true
+				availPending = append(availPending, am)
+			} else {
+				otherPending = append(otherPending, am)
+			}
 		}
-		if !provMatches || len(pending) == 0 {
+		if !provMatches || (len(availPending) == 0 && len(otherPending) == 0) {
 			continue
 		}
-		for _, am := range pending {
+		for _, am := range append(availPending, otherPending...) {
 			unconnected = append(unconnected, unconnItem{
 				provider:      p,
 				auth:          am,
@@ -500,17 +502,7 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		}
 	}
 	sort.SliceStable(unconnected, func(i, j int) bool {
-		if unconnected[i].provAvailable != unconnected[j].provAvailable {
-			return unconnected[i].provAvailable
-		}
-		if unconnected[i].provider.ID == unconnected[j].provider.ID {
-			ai := unconnected[i].auth.Status == llm.StatusAvailable
-			aj := unconnected[j].auth.Status == llm.StatusAvailable
-			if ai != aj {
-				return ai
-			}
-		}
-		return false
+		return unconnected[i].provAvailable && !unconnected[j].provAvailable
 	})
 
 	if len(unconnected) > 0 {
@@ -1047,7 +1039,6 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		var footer []string
 		switch m.activeTab {
 		case modelTabAuto:
-			footer = m.renderAutoSelectionDesc(th, innerW)
 		case modelTabSlots:
 			footer = m.renderSlotsSelectionDesc(th, innerW)
 		default:

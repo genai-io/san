@@ -748,6 +748,9 @@ func (m *ModelPicker) slotsFooterHints() string {
 				parts = append(parts, "←/→ effort")
 			}
 		}
+		if r.cfg.Strict {
+			parts = append(parts, "s strict")
+		}
 		if !r.cfg.IsZero() {
 			parts = append(parts, "Bksp reset")
 		}
@@ -934,18 +937,27 @@ func (m *ModelPicker) renderSlotDetailPane(th *theme.Theme, w, bodyBudget int) [
 							name = choice.ModelID
 						}
 					}
-					tag := th.Fg(th.Dim, "default")
+					tag := ""
 					if len(entry.Efforts) > 0 {
 						tag = th.Fg(th.Muted, strings.Join(entry.Efforts, ", "))
+					} else if !found {
+						tag = th.Fg(th.Dim, "disconnected")
+					} else if len(choice.Efforts) > 0 {
+						tag = th.Fg(th.Dim, "default")
 					}
-					line := "  " + th.Fg(th.Focus, "●") + " " + th.Fg(th.Text, name)
+					dot := th.Fg(th.Focus, "●")
+					nameStyled := th.Fg(th.Text, name)
 					if !found {
-						line = "  " + th.Fg(th.Warning, "●") + " " + th.Fg(th.Warning, name)
-						if len(entry.Efforts) == 0 {
-							tag = th.Fg(th.Dim, "disconnected")
-						}
+						dot = th.Fg(th.Warning, "●")
+						nameStyled = th.Fg(th.Warning, name)
 					}
-					appendLine(line + "  " + tag)
+					if tag != "" {
+						tagW := ansi.Width(tag)
+						nameMaxW := max(8, w-4-tagW-2)
+						appendLine("  " + dot + " " + ansi.Truncate(nameStyled, nameMaxW, "…") + "  " + tag)
+					} else {
+						appendLine("  " + dot + " " + ansi.Truncate(nameStyled, max(8, w-4), "…"))
+					}
 				}
 				if moreCount > 0 {
 					appendLine("  " + th.Fg(th.Dim, fmt.Sprintf("↓ %d more in pool", moreCount)))

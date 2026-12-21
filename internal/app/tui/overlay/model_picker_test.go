@@ -287,8 +287,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(autoView, "Selected (2)") || !strings.Contains(autoView, "Main, Subagents") || !strings.Contains(autoView, "│") {
 		t.Fatalf("expected split-pane Auto tab with compact Selected summary:\n%s", autoView)
 	}
-	if strings.Contains(autoView, "Allowed efforts:") {
-		t.Fatalf("Auto tab should not render redundant Allowed efforts footer:\n%s", autoView)
+	if !strings.Contains(autoView, "→ ●low ○medium ●high") {
+		t.Fatalf("expected focused checked model to show interactive thinking chips:\n%s", autoView)
+	}
+	if strings.Contains(autoView, "Allowed efforts:") || strings.Contains(autoView, "Gemini 2.5 Flash  default") {
+		t.Fatalf("Auto tab should omit Allowed efforts footer and omit 'default' on non-reasoning models:\n%s", autoView)
 	}
 
 	// Folding a provider header on Auto tab hides its models with Space/Enter and unfolds with Space/Enter.
@@ -763,14 +766,15 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatalf("resetting Hook unexpectedly jumped focus to %q", p.slotRows[p.slotSelected].meta.slot)
 	}
 
-	// Unconnected multi-auth providers keep all their auth methods grouped together and searchable by any method name.
+	// Unconnected multi-auth providers keep all their auth methods grouped together (Available first within
+	// provider) in both unfiltered and filtered views.
 	mp := NewModelPicker(nil, []ProviderEntry{
 		{
 			ID:   "openai",
 			Name: "OpenAI",
 			AuthMethods: []AuthMethodEntry{
-				{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusAvailable, EnvVars: []string{"OPENAI_API_KEY"}},
 				{ProviderID: "openai", AuthMethod: llm.AuthSubscription, DisplayName: "ChatGPT Subscription", Status: llm.StatusNotConfigured, InteractiveLogin: true},
+				{ProviderID: "openai", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusAvailable, EnvVars: []string{"OPENAI_API_KEY"}},
 			},
 		},
 		{
@@ -782,11 +786,29 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		},
 	}, ModelPickerCallbacks{})
 	mp.SetFocused(true)
+	unfilteredPlain := ansi.Strip(strings.Join(mp.Render(tallCtx, 110), "\n"))
+	apiIdx := strings.Index(unfilteredPlain, "OpenAI · Direct API")
+	subIdx := strings.Index(unfilteredPlain, "OpenAI · ChatGPT Subscription")
+	anthIdx := strings.Index(unfilteredPlain, "Anthropic")
+	if apiIdx < 0 || subIdx < 0 || anthIdx < 0 || !(apiIdx < subIdx && subIdx < anthIdx) {
+		t.Fatalf("expected OpenAI Direct API (Available) followed immediately by OpenAI ChatGPT Subscription ahead of Anthropic:\n%s", unfilteredPlain)
+	}
 	for _, r := range "gpt" {
 		mp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
 	gptPlain := ansi.Strip(strings.Join(mp.Render(tallCtx, 110), "\n"))
 	if !strings.Contains(gptPlain, "OpenAI · Direct API") || !strings.Contains(gptPlain, "OpenAI · ChatGPT Subscription") {
 		t.Fatalf("searching 'gpt' should surface all OpenAI auth methods together:\n%s", gptPlain)
+	}
+
+	// CardBodyHeightFor clamps maxHeightPct=96 against viewportHeight-2 so tall overlays never clip ╰ on short screens.
+	mp.SetMaxHeightPct(96)
+	short25 := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 25}}
+	rendered25 := mp.Render(short25, 96)
+	if len(rendered25) > short25.Viewport.Height-2 {
+		t.Fatalf("rendered height %d exceeds viewportHeight-2 (%d)", len(rendered25), short25.Viewport.Height-2)
+	}
+	if !strings.HasPrefix(ansi.Strip(rendered25[len(rendered25)-1]), "╰") {
+		t.Fatalf("bottom border clipped at maxHeightPct=96, Height=25:\n%s", ansi.Strip(strings.Join(rendered25, "\n")))
 	}
 }

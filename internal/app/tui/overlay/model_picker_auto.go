@@ -660,10 +660,6 @@ func (m *ModelPicker) autoFooterHints() string {
 	return "Tab · " + escHint
 }
 
-func (m *ModelPicker) renderAutoSelectionDesc(_ *theme.Theme, _ int) []string {
-	return nil
-}
-
 func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []string {
 	if len(m.autoRows) == 0 {
 		return []string{"  " + th.Fg(th.Muted, "No models available")}
@@ -711,7 +707,7 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		return lines
 	}
 	if len(m.autoCfg.Entries) == 0 {
-		if bodyBudget >= 4 && len(lines) < bodyBudget-1 {
+		if len(lines)+2 <= bodyBudget {
 			lines = append(lines, "")
 		}
 		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "Toggle models on the left."), max(1, w)) {
@@ -722,7 +718,7 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		}
 		return lines
 	}
-	if bodyBudget >= 4 && len(lines) < bodyBudget-1 {
+	if len(lines)+2 < bodyBudget || (len(m.autoCfg.Entries) == 1 && len(lines)+1 < bodyBudget) {
 		lines = append(lines, "")
 	}
 	for idx, entry := range m.autoCfg.Entries {
@@ -748,20 +744,26 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		}
 		dot := th.Fg(th.Focus, "●")
 		nameStyled := th.Fg(th.Text, name)
-		tag := th.Fg(th.Dim, "default")
+		tag := ""
 		if len(entry.Efforts) > 0 {
 			tag = th.Fg(th.Muted, strings.Join(entry.Efforts, ", "))
+		} else if !found {
+			tag = th.Fg(th.Dim, "disconnected")
+		} else if len(choice.Efforts) > 0 {
+			tag = th.Fg(th.Dim, "default")
 		}
 		if !found {
 			dot = th.Fg(th.Warning, "●")
 			nameStyled = th.Fg(th.Warning, name)
-			if len(entry.Efforts) == 0 {
-				tag = th.Fg(th.Dim, "disconnected")
-			}
 		}
-		tagW := ansi.Width(tag)
-		nameMaxW := max(8, w-2-tagW-2)
-		line := dot + " " + ansi.Truncate(nameStyled, nameMaxW, "…") + "  " + tag
+		var line string
+		if tag != "" {
+			tagW := ansi.Width(tag)
+			nameMaxW := max(8, w-2-tagW-2)
+			line = dot + " " + ansi.Truncate(nameStyled, nameMaxW, "…") + "  " + tag
+		} else {
+			line = dot + " " + ansi.Truncate(nameStyled, max(8, w-2), "…")
+		}
 		lines = append(lines, ansi.Truncate(line, w, "…"))
 	}
 	return lines
@@ -914,14 +916,29 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			winStr := formatWindowColumn(r.choice.ContextWindow)
 			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
 
-			chips := renderAutoEffortChips(r, isSel, m.autoChipIdx, th)
-			if chips != "" {
-				chips = "  " + chips
+			rawChips := renderAutoEffortChips(r, isSel, m.autoChipIdx, th)
+			chips := ""
+			if rawChips != "" {
+				chips = "  " + rawChips
 			}
 
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell + chips
+				const prefixW = 9 // "  ▸ [✓]  "
+				chipsW := ansi.Width(chips)
+				showWin := true
+				effNameW := nameColW
+				if rawChips != "" && prefixW+effNameW+7+chipsW > w {
+					showWin = false
+					if prefixW+effNameW+chipsW > w {
+						effNameW = max(10, w-prefixW-chipsW)
+					}
+				}
+				selName := ansi.PadRight(ansi.Truncate(name, effNameW, "…"), effNameW)
+				mid := th.Style().Fg(th.TextBright).Bold().Render(selName)
+				if showWin {
+					mid += "  " + winCell
+				}
+				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " + mid + chips
 			} else {
 				nameStyle := th.Fg(th.Muted, paddedName)
 				if r.checked {
