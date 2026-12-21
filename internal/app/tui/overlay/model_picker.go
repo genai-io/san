@@ -464,30 +464,45 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 	}
 
 	type unconnItem struct {
-		provider ProviderEntry
-		auth     AuthMethodEntry
+		provider      ProviderEntry
+		auth          AuthMethodEntry
+		provAvailable bool
 	}
 	var unconnected []unconnItem
 	for _, p := range m.providers {
+		provMatches := q == ""
+		provAvail := false
+		var availPending, otherPending []AuthMethodEntry
 		for _, am := range p.AuthMethods {
 			if am.Status == llm.StatusConnected {
 				continue
 			}
-			if q != "" {
+			if !provMatches {
 				hay := strings.ToLower(p.Name + " " + p.ID + " " + am.DisplayName + " " + string(am.AuthMethod) + " " + strings.Join(am.EnvVars, " "))
-				if !strings.Contains(hay, q) {
-					continue
+				if strings.Contains(hay, q) {
+					provMatches = true
 				}
 			}
-			unconnected = append(unconnected, unconnItem{provider: p, auth: am})
+			if am.Status == llm.StatusAvailable {
+				provAvail = true
+				availPending = append(availPending, am)
+			} else {
+				otherPending = append(otherPending, am)
+			}
+		}
+		if !provMatches || (len(availPending) == 0 && len(otherPending) == 0) {
+			continue
+		}
+		for _, am := range append(availPending, otherPending...) {
+			unconnected = append(unconnected, unconnItem{
+				provider:      p,
+				auth:          am,
+				provAvailable: provAvail,
+			})
 		}
 	}
 	sort.SliceStable(unconnected, func(i, j int) bool {
-		ai, aj := unconnected[i].auth.Status == llm.StatusAvailable, unconnected[j].auth.Status == llm.StatusAvailable
-		if ai != aj {
-			return ai
-		}
-		return false
+		return unconnected[i].provAvailable && !unconnected[j].provAvailable
 	})
 
 	if len(unconnected) > 0 {
@@ -1014,17 +1029,17 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || (m.activeTab == modelTabSlots && m.slotPicker.active)
+		inNarrowSlotPicker := m.activeTab == modelTabSlots && m.slotPicker.active && innerW < rolesSplitMinW
+		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || inNarrowSlotPicker
 		maxPct := m.maxHeightPct
 		if maxPct <= 0 {
 			maxPct = 85
 		}
-		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 44, true, searchable)
+		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 80, true, searchable)
 
 		var footer []string
 		switch m.activeTab {
 		case modelTabAuto:
-			footer = m.renderAutoSelectionDesc(th, innerW)
 		case modelTabSlots:
 			footer = m.renderSlotsSelectionDesc(th, innerW)
 		default:
@@ -1068,7 +1083,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				}
 				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
 			}
-		} else if m.activeTab == modelTabSlots && m.slotPicker.active {
+		} else if inNarrowSlotPicker {
 			searchQuery = string(m.slotPicker.query)
 			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.displayName())
 			if len(m.slotPicker.query) > 0 {
@@ -1259,7 +1274,18 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 
 	nameColW := 18
 	effortColW := 0
+	provColW := 24
 	for _, r := range m.rows {
+		if r.kind == rowKindConnectAuth {
+			lbl := r.vendor
+			if r.authDisplay != "" {
+				lbl += " · " + r.authDisplay
+			}
+			if lw := ansi.Width(lbl); lw > provColW {
+				provColW = lw
+			}
+			continue
+		}
 		if r.kind != rowKindModel && r.kind != rowKindAutoPoolModel {
 			continue
 		}
@@ -1279,6 +1305,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		}
 	}
 	nameColW = min(nameColW, max(16, w-28))
+	provColW = min(provColW, min(34, max(20, w-40)))
 
 	var credLines []string
 	if m.credForm.active {
@@ -1516,7 +1543,6 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			if row.authDisplay != "" {
 				label += " · " + row.authDisplay
 			}
-			const provColW = 28
 			padded := ansi.PadRight(ansi.Truncate(label, provColW, "…"), provColW)
 			info := providerStatusLabel(row.auth, th)
 			var line string

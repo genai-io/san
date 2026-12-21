@@ -82,6 +82,8 @@ func CardBodyHeightFor(viewportHeight, maxHeightPct, maxBodyRows int, hasTabs, h
 	maxCard := (viewportHeight * maxHeightPct) / 100
 	if viewportHeight <= 0 {
 		maxCard = 24
+	} else {
+		maxCard = min(maxCard, max(1, viewportHeight-2))
 	}
 	frameRows := 7 // top/bottom border (2) + header (1) + header rule (1) + top breathing (1) + footer rule (1) + hints (1)
 	if hasTabs {
