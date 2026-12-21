@@ -269,18 +269,32 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 	}
 	rows = append(rows, footer...)
 
-	// 5. Bottom hairline + muted key hints.
+	// 5. Bottom hairline + scannable key hints (bold key caps, muted labels).
 	rows = append(rows, rule)
 	hints := frame.Hints
 	if hints == "" {
 		hints = "↑/↓ navigate · Enter select · Esc close"
 	}
-	rows = append(rows, th.Fg(th.Muted, ansi.Truncate(hints, innerW, "…")))
+	rows = append(rows, renderCardHints(th, hints, innerW))
 
 	// Keep outer frame quiet (th.Border) so the active tab pill and focused row
 	// own the accent color rather than competing with a loud full-perimeter frame.
 	box := tui.Box(cardLines(rows)).Border(tui.BorderRounded).Pad(cardPadX, 0)
 	return box.Render(ctx, width)
+}
+
+func renderCardHints(th *theme.Theme, hints string, maxW int) string {
+	clipped := ansi.Truncate(hints, maxW, "…")
+	parts := strings.Split(clipped, " · ")
+	styled := make([]string, len(parts))
+	for i, part := range parts {
+		if key, desc, ok := strings.Cut(part, " "); ok && desc != "" {
+			styled[i] = th.Style().Fg(th.Text).Bold().Render(key) + " " + th.Fg(th.Muted, desc)
+		} else {
+			styled[i] = th.Style().Fg(th.Text).Bold().Render(part)
+		}
+	}
+	return strings.Join(styled, th.Fg(th.Dim, " · "))
 }
 
 func formatFilterCount(filtered, total int) string {

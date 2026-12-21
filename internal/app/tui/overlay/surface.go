@@ -45,27 +45,57 @@ type surfaceSpan struct {
 // width innerW, applying Bg(th.SurfaceBg) per span and on trailing padding so
 // inner SGR resets never break the background tint.
 func renderSurfaceRow(th *theme.Theme, innerW int, spans ...surfaceSpan) string {
+	if innerW <= 0 {
+		return ""
+	}
+	totalW := 0
+	for _, sp := range spans {
+		if sp.rawSeq != "" {
+			totalW += ansi.Width(sp.rawSeq)
+		} else if sp.text != "" {
+			totalW += ansi.Width(sp.text)
+		}
+	}
+	budget := innerW
+	if totalW > innerW {
+		budget = innerW - 1
+	}
+
 	var b strings.Builder
 	used := 0
 	for _, sp := range spans {
 		if sp.rawSeq != "" {
+			w := ansi.Width(sp.rawSeq)
+			if used+w > budget {
+				b.WriteString(th.Style().Fg(th.Dim).Bg(th.SurfaceBg).Render("…"))
+				used++
+				break
+			}
 			b.WriteString(sp.rawSeq)
-			used += ansi.Width(sp.rawSeq)
+			used += w
 			continue
 		}
 		if sp.text == "" {
 			continue
 		}
-		rem := innerW - used
-		if rem <= 0 {
-			break
+		w := ansi.Width(sp.text)
+		if used+w <= budget {
+			b.WriteString(sp.style.Bg(th.SurfaceBg).Render(sp.text))
+			used += w
+			continue
 		}
-		txt := sp.text
-		if ansi.Width(txt) > rem {
-			txt = ansi.Truncate(txt, rem, "…")
+		head := ansi.Truncate(sp.text, budget-used, "")
+		if head != "" {
+			b.WriteString(sp.style.Bg(th.SurfaceBg).Render(head))
+			used += ansi.Width(head)
 		}
-		b.WriteString(sp.style.Bg(th.SurfaceBg).Render(txt))
-		used += ansi.Width(txt)
+		ellStyle := sp.style
+		if strings.TrimSpace(sp.text) == "" {
+			ellStyle = th.Style().Fg(th.Dim)
+		}
+		b.WriteString(ellStyle.Bg(th.SurfaceBg).Render("…"))
+		used++
+		break
 	}
 	if pad := innerW - used; pad > 0 {
 		b.WriteString(th.Style().Bg(th.SurfaceBg).Render(strings.Repeat(" ", pad)))

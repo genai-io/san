@@ -931,25 +931,32 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 				meta = append(meta, fmt.Sprintf("%d selected", r.selectedCount))
 			}
 			metaStr := strings.Join(meta, " · ")
-			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
-					th.Style().Fg(th.TextBright).Bold().Render(r.title)
-				if metaStr != "" {
-					line += "  " + th.Fg(th.Muted, metaStr)
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: " ", style: th.Style()},
+					{text: chev, style: th.Style().Fg(th.Focus)},
+					{text: r.title, style: th.Style().Fg(th.TextBright).Bold()},
 				}
+				if metaStr != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: metaStr, style: th.Style().Fg(th.Muted)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else {
-				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(r.title)
+				line := "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(r.title)
 				if metaStr != "" {
 					line += "  " + th.Fg(th.Dim, metaStr)
 				}
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case autoRowModel:
-			box := th.Fg(th.Dim, "[ ]")
+			boxText, boxStyle := "[ ]", th.Style().Fg(th.Dim)
 			if r.checked {
-				box = th.Style().Fg(th.Focus).Bold().Render("[✓]")
+				boxText, boxStyle = "[✓]", th.Style().Fg(th.Focus).Bold()
 			}
 			name := r.choice.Display
 			if name == "" {
@@ -957,23 +964,32 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			}
 			if r.disconnected {
 				disp := ansi.Truncate(name, max(12, w-10), "…")
-				var line string
 				if isSel {
-					line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " + th.Style().Fg(th.Warning).Bold().Render(disp)
+					body = append(body, renderSurfaceRow(th, w,
+						surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+						surfaceSpan{text: "   ", style: th.Style()},
+						surfaceSpan{text: boxText, style: boxStyle},
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: disp, style: th.Style().Fg(th.Warning).Bold()},
+					))
 				} else {
-					line = "    " + box + "  " + th.Fg(th.Warning, disp)
+					body = append(body, ansi.Truncate("    "+boxStyle.Render(boxText)+"  "+th.Fg(th.Warning, disp), w, "…"))
 				}
-				body = append(body, ansi.Truncate(line, w, "…"))
 				break
 			}
 			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
-			winStr := formatWindowColumn(r.choice.ContextWindow)
-			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", winStr))
+			winStr := fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow))
 
-			var line string
 			if isSel {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + box + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(paddedName) + "  " + winCell
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "   ", style: th.Style()},
+					surfaceSpan{text: boxText, style: boxStyle},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: paddedName, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: winStr, style: th.Style().Fg(th.Dim)},
+				))
 			} else {
 				nameStyle := th.Fg(th.Muted, paddedName)
 				if r.checked {
@@ -983,9 +999,9 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 				if r.checked && len(r.efforts) > 0 {
 					effSummary = "  " + th.Fg(th.Muted, strings.Join(r.efforts, ", "))
 				}
-				line = "    " + box + "  " + nameStyle + "  " + winCell + effSummary
+				line := "    " + boxStyle.Render(boxText) + "  " + nameStyle + "  " + th.Fg(th.Dim, winStr) + effSummary
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 			if hasThinkingLine(i) && len(body) < bodyBudget {
 				body = append(body, ansi.Truncate(renderAutoThinkingSubRow(r, m.autoChipIdx, w, th), w, "…"))
 			}

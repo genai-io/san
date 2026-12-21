@@ -792,7 +792,7 @@ func (m *ModelPicker) slotsFooterHints() string {
 	if r, ok := m.focusedSlotRow(); ok {
 		parts := []string{"Enter/→ pick", "a auto"}
 		if m.canStepSlotEffort() {
-			parts = []string{"Enter pick", "←/→ effort", "a auto"}
+			parts = []string{"Enter pick", "←/→ thinking", "a auto"}
 		}
 		if r.cfg.Strict {
 			parts = append(parts, "s strict")
@@ -979,28 +979,43 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 				label = "  " + label
 			}
 			paddedLabel := ansi.PadRight(ansi.Truncate(label, labelColW, "…"), labelColW)
-			dot := th.Fg(th.Dim, "○")
+			dotText, dotStyle := "○", th.Style().Fg(th.Dim)
 			if !r.cfg.IsZero() && !r.cfg.IsInherit() {
-				dot = th.Fg(th.Focus, "●")
+				dotText, dotStyle = "●", th.Style().Fg(th.Focus)
 			}
-			valCell := m.renderSlotValueCell(r, isSel && paneFocused, th)
 
-			var line string
 			if isSel && paneFocused {
-				line = "  " + th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(paddedLabel) + "  " + valCell
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: "   ", style: th.Style()},
+					{text: dotText, style: dotStyle},
+					{text: "  ", style: th.Style()},
+					{text: paddedLabel, style: th.Style().Fg(th.TextBright).Bold()},
+					{text: "  ", style: th.Style()},
+				}
+				spans = append(spans, m.slotValueSpans(r, true, th)...)
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else if isSel {
-				line = "  " + th.Fg(th.Muted, "▸ ") + dot + "  " +
-					th.Style().Fg(th.Text).Bold().Render(paddedLabel) + "  " + valCell
+				spans := []surfaceSpan{
+					{text: "│", style: th.Style().Fg(th.Muted)},
+					{text: "   ", style: th.Style()},
+					{text: dotText, style: dotStyle},
+					{text: "  ", style: th.Style()},
+					{text: paddedLabel, style: th.Style().Fg(th.Text).Bold()},
+					{text: "  ", style: th.Style()},
+				}
+				spans = append(spans, m.slotValueSpans(r, false, th)...)
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else {
+				valCell := m.renderSlotValueCell(r, false, th)
 				overriding := !r.cfg.IsZero() && (!r.cfg.IsInherit() || m.childOverridesParent(r.meta.slot))
 				lblStyle := th.Fg(th.Muted, paddedLabel)
 				if overriding {
 					lblStyle = th.Fg(th.Text, paddedLabel)
 				}
-				line = "    " + dot + "  " + lblStyle + "  " + valCell
+				line := "    " + dotStyle.Render(dotText) + "  " + lblStyle + "  " + valCell
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 		}
 		renderedEnd = i + 1
 	}
@@ -1010,26 +1025,26 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 	return body
 }
 
-func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.Theme) string {
+func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme) []surfaceSpan {
 	cfg := r.cfg
 	if cfg.IsZero() {
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
 				short := m.formatSlotConfigShort(pcfg)
-				return th.Fg(th.Dim, fmt.Sprintf("← %s (%s)", slotDisplayLabel(parentSlot), short))
+				return []surfaceSpan{{text: fmt.Sprintf("← %s (%s)", slotDisplayLabel(parentSlot), short), style: th.Style().Fg(th.Dim)}}
 			}
 		}
-		return th.Fg(th.Dim, "Main")
+		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
 	}
 	if cfg.IsInherit() {
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
-				return th.Fg(th.Muted, "Main (override)")
+				return []surfaceSpan{{text: "Main (override)", style: th.Style().Fg(th.Muted)}}
 			}
 		}
-		return th.Fg(th.Dim, "Main")
+		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
 		base := "Main"
@@ -1038,50 +1053,83 @@ func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.T
 				base = fmt.Sprintf("← %s (%s)", slotDisplayLabel(parentSlot), m.formatSlotConfigShort(pcfg))
 			}
 		}
-		parts := []string{th.Fg(th.Muted, base)}
+		spans := []surfaceSpan{{text: base, style: th.Style().Fg(th.Muted)}}
 		if eff := strings.TrimSpace(cfg.Effort); eff != "" {
-			parts = append(parts, th.Fg(th.Focus, "("+eff+")"))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: "(" + eff + ")", style: th.Style().Fg(th.Focus)},
+			)
 		}
 		if cfg.Strict {
-			parts = append(parts, th.Fg(th.Warning, "strict"))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: "strict", style: th.Style().Fg(th.Warning)},
+			)
 		}
-		return strings.Join(parts, "  ")
+		return spans
 	}
 	if setting.IsAutoModel(cfg.Model) {
-		parts := []string{th.Style().Fg(th.Focus).Bold().Render("auto")}
+		spans := []surfaceSpan{{text: "auto", style: th.Style().Fg(th.Focus).Bold()}}
 		if len(m.autoCfg.Entries) == 0 {
-			parts = append(parts, th.Fg(th.Warning, "pool empty"))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: "pool empty", style: th.Style().Fg(th.Warning)},
+			)
 		} else {
-			parts = append(parts, th.Fg(th.Dim, formatModelCount(len(m.autoCfg.Entries))))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: formatModelCount(len(m.autoCfg.Entries)), style: th.Style().Fg(th.Dim)},
+			)
 		}
 		if cfg.Strict {
-			parts = append(parts, th.Fg(th.Warning, "strict"))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: "strict", style: th.Style().Fg(th.Warning)},
+			)
 		}
-		return strings.Join(parts, "  ")
+		return spans
 	}
 
 	disp, connected := m.formatModelRefShort(cfg.Model)
-	var parts []string
+	var spans []surfaceSpan
 	if connected {
 		if isSel {
-			parts = append(parts, th.Style().Fg(th.TextBright).Bold().Render(disp))
+			spans = append(spans, surfaceSpan{text: disp, style: th.Style().Fg(th.TextBright).Bold()})
 		} else {
-			parts = append(parts, th.Fg(th.Text, disp))
+			spans = append(spans, surfaceSpan{text: disp, style: th.Style().Fg(th.Text)})
 		}
 		if c, ok := m.findChoiceForModelRef(cfg.Model); ok && len(c.Efforts) > 0 {
-			parts = append(parts, renderSlotEffortCell(cfg.Effort, c.Efforts, isSel, th))
+			spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+			spans = append(spans, slotEffortSpans(cfg.Effort, c.Efforts, isSel, th)...)
 		}
 	} else {
-		parts = append(parts, th.Fg(th.Warning, disp))
-		parts = append(parts, th.Fg(th.Dim, "disconnected"))
+		spans = append(spans,
+			surfaceSpan{text: disp, style: th.Style().Fg(th.Warning)},
+			surfaceSpan{text: "  ", style: th.Style()},
+			surfaceSpan{text: "disconnected", style: th.Style().Fg(th.Dim)},
+		)
 		if cfg.Effort != "" {
-			parts = append(parts, th.Fg(th.Dim, "("+cfg.Effort+")"))
+			spans = append(spans,
+				surfaceSpan{text: "  ", style: th.Style()},
+				surfaceSpan{text: "(" + cfg.Effort + ")", style: th.Style().Fg(th.Dim)},
+			)
 		}
 	}
 	if cfg.Strict {
-		parts = append(parts, th.Fg(th.Warning, "strict"))
+		spans = append(spans,
+			surfaceSpan{text: "  ", style: th.Style()},
+			surfaceSpan{text: "strict", style: th.Style().Fg(th.Warning)},
+		)
 	}
-	return strings.Join(parts, "  ")
+	return spans
+}
+
+func (m *ModelPicker) renderSlotValueCell(r slotListRow, isSel bool, th *theme.Theme) string {
+	var b strings.Builder
+	for _, sp := range m.slotValueSpans(r, isSel, th) {
+		b.WriteString(sp.style.Render(sp.text))
+	}
+	return b.String()
 }
 
 func formatModelCount(n int) string {
@@ -1100,7 +1148,7 @@ func (m *ModelPicker) childOverridesParent(slot setting.ModelSlot) bool {
 	return !pcfg.IsZero() && !pcfg.IsInherit()
 }
 
-func renderSlotEffortCell(current string, supported []string, focused bool, th *theme.Theme) string {
+func slotEffortSpans(current string, supported []string, focused bool, th *theme.Theme) []surfaceSpan {
 	options := make([]string, 0, len(supported)+1)
 	options = append(options, "")
 	options = append(options, supported...)
@@ -1119,19 +1167,25 @@ func renderSlotEffortCell(current string, supported []string, focused bool, th *
 	}
 	if !focused {
 		if !unknown && idx == 0 {
-			return th.Fg(th.Dim, label)
+			return []surfaceSpan{{text: label, style: th.Style().Fg(th.Dim)}}
 		}
-		return th.Fg(th.Muted, label)
+		return []surfaceSpan{{text: label, style: th.Style().Fg(th.Muted)}}
 	}
-	var out string
+	spans := make([]surfaceSpan, 0, 5)
 	if !unknown && idx > 0 {
-		out += th.Fg(th.Focus, "‹") + " "
+		spans = append(spans,
+			surfaceSpan{text: "‹", style: th.Style().Fg(th.Focus)},
+			surfaceSpan{text: " ", style: th.Style()},
+		)
 	}
-	out += th.Fg(th.TextBright, label)
+	spans = append(spans, surfaceSpan{text: label, style: th.Style().Fg(th.TextBright)})
 	if unknown || idx < len(options)-1 {
-		out += " " + th.Fg(th.Focus, "›")
+		spans = append(spans,
+			surfaceSpan{text: " ", style: th.Style()},
+			surfaceSpan{text: "›", style: th.Style().Fg(th.Focus)},
+		)
 	}
-	return out
+	return spans
 }
 
 func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, st *slotPickerState, focused, splitMode bool) []string {
@@ -1145,7 +1199,11 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 	} else if st.meta.pickerName != "" {
 		title = st.meta.pickerName + " (Default)"
 	}
-	header := pad + th.Style().Fg(th.TextBright).Bold().Render(title)
+	titleStyle := th.Style().Fg(th.Muted).Bold()
+	if focused {
+		titleStyle = th.Style().Fg(th.TextBright).Bold()
+	}
+	header := pad + titleStyle.Render(title)
 	if focused && !splitMode {
 		header += "  " + th.Fg(th.Dim, "Esc back")
 	} else if m.slotEffectiveStrict(st.meta.slot) {
@@ -1246,14 +1304,25 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 			body = append(body, ansi.Truncate(pad+th.Style().Fg(th.Muted).Bold().Render(r.title), w, "…"))
 
 		case slotPickInheritParent, slotPickFollowMain, slotPickAuto:
-			bullet := th.Fg(th.Dim, "○")
+			bulletText, bulletStyle := "○", th.Style().Fg(th.Dim)
 			if r.active {
-				bullet = th.Fg(th.Focus, "●")
+				bulletText, bulletStyle = "●", th.Style().Fg(th.Focus)
 			}
-			var line string
 			if isSel {
-				line = pad + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(r.title) + "  " + th.Fg(th.Muted, r.subtitle)
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: pad + " ", style: th.Style()},
+					{text: bulletText, style: bulletStyle},
+					{text: "  ", style: th.Style()},
+					{text: r.title, style: th.Style().Fg(th.TextBright).Bold()},
+				}
+				if r.subtitle != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: r.subtitle, style: th.Style().Fg(th.Muted)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
 			} else {
 				titleStyle := th.Fg(th.Muted, r.title)
 				if focused || r.active {
@@ -1262,33 +1331,39 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 				if r.kind == slotPickAuto {
 					titleStyle = th.Style().Fg(th.Focus).Bold().Render(r.title)
 				}
-				line = pad + "  " + bullet + "  " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
+				line := pad + "  " + bulletStyle.Render(bulletText) + "  " + titleStyle + "  " + th.Fg(th.Dim, r.subtitle)
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case slotPickModel:
-			bullet := th.Fg(th.Dim, "○")
+			bulletText, bulletStyle := "○", th.Style().Fg(th.Dim)
 			if r.active {
-				bullet = th.Fg(th.Focus, "●")
+				bulletText, bulletStyle = "●", th.Style().Fg(th.Focus)
 			}
 			name := r.choice.Display
 			if name == "" {
 				name = r.choice.ModelID
 			}
 			padded := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
-			winCell := th.Fg(th.Dim, fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow)))
-			var line string
+			winText := fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow))
 			if isSel {
-				line = pad + th.Style().Fg(th.Focus).Bold().Render("▸ ") + bullet + "  " +
-					th.Style().Fg(th.TextBright).Bold().Render(padded) + "  " + winCell
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: pad + " ", style: th.Style()},
+					surfaceSpan{text: bulletText, style: bulletStyle},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: padded, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: winText, style: th.Style().Fg(th.Dim)},
+				))
 			} else {
 				nameStyle := th.Fg(th.Muted, padded)
 				if focused || r.active {
 					nameStyle = th.Fg(th.Text, padded)
 				}
-				line = pad + "  " + bullet + "  " + nameStyle + "  " + winCell
+				line := pad + "  " + bulletStyle.Render(bulletText) + "  " + nameStyle + "  " + th.Fg(th.Dim, winText)
+				body = append(body, ansi.Truncate(line, w, "…"))
 			}
-			body = append(body, ansi.Truncate(line, w, "…"))
 		}
 		renderedEnd = i + 1
 	}

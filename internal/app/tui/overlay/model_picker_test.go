@@ -257,13 +257,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
 	foldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(foldedAuto, "› Auto · Virtual Provider") || strings.Contains(foldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to fold with ←:\n%s", foldedAuto)
+	if !strings.Contains(foldedAuto, "▎ › Auto · Virtual Provider") || strings.Contains(foldedAuto, "▸ ›") || strings.Contains(foldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to fold with ← using focus bar ▎ (no double arrows):\n%s", foldedAuto)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
 	unfoldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(unfoldedAuto, "▾ Auto · Virtual Provider") || !strings.Contains(unfoldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to unfold with →:\n%s", unfoldedAuto)
+	if !strings.Contains(unfoldedAuto, "▎ ▾ Auto · Virtual Provider") || strings.Contains(unfoldedAuto, "▸ ▾") || !strings.Contains(unfoldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to unfold with → using focus bar ▎ (no double arrows):\n%s", unfoldedAuto)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	if !p.rows[p.selected].collapsed {
@@ -803,14 +803,34 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if !p.slotPicker.active {
 		t.Fatal("expected → on non-effort role to focus right picker pane")
 	}
-	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	tcTallCtx := tui.RenderContext{Theme: theme.DefaultDark().WithProfile(theme.ProfileTrueColor), Viewport: tallCtx.Viewport}
+	activeSplitRaw := strings.Join(p.Render(tcTallCtx, 96), "\n")
+	activeSplit := ansi.Strip(activeSplitRaw)
 	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Type to filter models for Recall...") || strings.Contains(activeSplit, "Assign Reflect") {
 		t.Fatalf("expected 2-pane split to keep steady role title with unified top search bar:\n%s", activeSplit)
 	}
-	// Narrow single-column active picker shows top search bar.
+	if strings.Count(activeSplit, "▎") != 1 || !strings.Contains(activeSplit, "│   ○    Recall") {
+		t.Fatalf("expected single ▎ focus bar on active right pane and col-0 │ pin on left role:\n%s", activeSplit)
+	}
+	// Pinned left role keeps SurfaceBg shading when focus moves to the right pane.
+	var pinnedLeftRaw string
+	for _, line := range strings.Split(activeSplitRaw, "\n") {
+		if strings.Contains(ansi.Strip(line), "│   ○    Recall") {
+			if idx := strings.Index(line, "Recall"); idx >= 0 {
+				if divIdx := strings.Index(line[idx:], "│"); divIdx >= 0 {
+					pinnedLeftRaw = line[:idx+divIdx]
+				}
+			}
+			break
+		}
+	}
+	if !strings.Contains(pinnedLeftRaw, "\x1b[48;") {
+		t.Fatalf("expected pinned left role pane to keep SurfaceBg shading when right pane is focused: %q", pinnedLeftRaw)
+	}
+	// Narrow single-column active picker shows top search bar and keeps ▎ flush at col 0.
 	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
-	if !strings.Contains(narrowActive, "Type to filter models for") {
-		t.Fatalf("expected narrow active slotPicker to show top search bar:\n%s", narrowActive)
+	if !strings.Contains(narrowActive, "Type to filter models for") || strings.Contains(narrowActive, "│    ▎") {
+		t.Fatalf("expected narrow active slotPicker to show top search bar with flush ▎ focus bar:\n%s", narrowActive)
 	}
 	// Typing into active slotPicker: Space appends to query and ← does not exit.
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'g'})
@@ -892,5 +912,82 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	}
 	if !strings.HasPrefix(ansi.Strip(rendered25[len(rendered25)-1]), "╰") {
 		t.Fatalf("bottom border clipped at maxHeightPct=96, Height=25:\n%s", ansi.Strip(strings.Join(rendered25, "\n")))
+	}
+}
+
+func TestRenderSurfaceRowOverflowAndCardHints(t *testing.T) {
+	th := theme.DefaultDark().WithProfile(theme.ProfileTrueColor)
+
+	// Exact span boundary overflow: span 0 fills innerW, span 1 follows -> must emit single "…" and exact width.
+	exactBoundary := renderSurfaceRow(th, 8,
+		surfaceSpan{text: "12345678", style: th.Style().Fg(th.Text)},
+		surfaceSpan{text: "  extra", style: th.Style().Fg(th.Muted)},
+	)
+	plainExact := ansi.Strip(exactBoundary)
+	if ansi.Width(plainExact) != 8 || plainExact != "1234567…" {
+		t.Fatalf("exact boundary overflow = %q (w=%d), want %q (w=8)", plainExact, ansi.Width(plainExact), "1234567…")
+	}
+
+	// Wide CJK char at boundary: must not emit double "……" or leak subsequent span.
+	for _, width := range []int{4, 5} {
+		cjkRow := renderSurfaceRow(th, width,
+			surfaceSpan{text: "ab中", style: th.Style().Fg(th.Text)},
+			surfaceSpan{text: "cd", style: th.Style().Fg(th.Focus)},
+		)
+		plainCJK := ansi.Strip(cjkRow)
+		if ansi.Width(plainCJK) != width || strings.Count(plainCJK, "…") != 1 || strings.Contains(plainCJK, "c") {
+			t.Fatalf("wide CJK overflow (w=%d) = %q (got w=%d), want exact width with single … and no leaked span", width, plainCJK, ansi.Width(plainCJK))
+		}
+	}
+
+	// Width 1 and 0 edges.
+	if got := ansi.Strip(renderSurfaceRow(th, 1, surfaceSpan{text: "hello", style: th.Style()})); got != "…" {
+		t.Fatalf("innerW=1 overflow = %q, want %q", got, "…")
+	}
+	if got := renderSurfaceRow(th, 0, surfaceSpan{text: "hello", style: th.Style()}); got != "" {
+		t.Fatalf("innerW=0 = %q, want empty", got)
+	}
+
+	// Card hints: bold key caps, muted verbs, clean truncation.
+	styledHints := renderCardHints(th, "Space fold · Enter refresh · Tab · Esc", 100)
+	if ansi.Strip(styledHints) != "Space fold · Enter refresh · Tab · Esc" {
+		t.Fatalf("renderCardHints strip mismatch: %q", ansi.Strip(styledHints))
+	}
+	if !strings.Contains(styledHints, "\x1b[") {
+		t.Fatalf("expected ANSI styling in renderCardHints output: %q", styledHints)
+	}
+	clippedHints := ansi.Strip(renderCardHints(th, "Space fold · Enter refresh · Tab · Esc", 20))
+	if ansi.Width(clippedHints) > 20 || !strings.HasSuffix(clippedHints, "…") {
+		t.Fatalf("clippedHints = %q (w=%d), want <= 20 ending with …", clippedHints, ansi.Width(clippedHints))
+	}
+
+	// Footer hints: provider header uses Space fold + Enter refresh; models show ←/→ thinking only when supported.
+	p := NewModelPicker([]ModelChoice{
+		{ProviderID: "google", AuthMethod: string(llm.AuthAPIKey), ModelID: "gemini-4-neon", Display: "Gemini 4 Neon", Effort: "low", Efforts: []string{"low", "high"}, Current: true},
+		{ProviderID: "google", AuthMethod: string(llm.AuthAPIKey), ModelID: "gemini-2.5-flash", Display: "Gemini 2.5 Flash"},
+	}, []ProviderEntry{
+		{
+			ID:   "google",
+			Name: "Google",
+			AuthMethods: []AuthMethodEntry{
+				{ProviderID: "google", AuthMethod: llm.AuthAPIKey, DisplayName: "Direct API", Status: llm.StatusConnected, EnvVars: []string{"GEMINI_API_KEY"}},
+			},
+		},
+	}, ModelPickerCallbacks{})
+	p.SetFocused(true)
+	for p.rows[p.selected].kind != rowKindProviderHeader {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	provHints := p.footerHints()
+	if !strings.Contains(provHints, "Space fold") || !strings.Contains(provHints, "Enter refresh") || strings.Contains(provHints, "←/→/Space") || strings.Contains(provHints, "Enter/Ctrl+R") {
+		t.Fatalf("unexpected provider footer hints: %q", provHints)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if got := p.footerHints(); got != "Enter select · ←/→ thinking · Tab · Esc" {
+		t.Fatalf("reasoning model footer hints = %q", got)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if got := p.footerHints(); got != "Enter select · Tab · Esc" {
+		t.Fatalf("non-reasoning model footer hints = %q", got)
 	}
 }
