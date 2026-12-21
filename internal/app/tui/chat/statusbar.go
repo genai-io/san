@@ -16,6 +16,7 @@ import (
 type Status struct {
 	OperationMode     setting.OperationMode
 	ModeHint          bool // true briefly after startup
+	AutoActive        bool
 	ModelName         string
 	RouteReason       string
 	Thinking          string
@@ -137,7 +138,7 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	if maxWidth <= 0 {
 		return ""
 	}
-	if snap.ModelName == "" && snap.HookStatusMessage == "" && snap.Message == "" && !snap.HasUnreadOutput {
+	if snap.ModelName == "" && !snap.AutoActive && snap.HookStatusMessage == "" && snap.Message == "" && !snap.HasUnreadOutput {
 		return ""
 	}
 	sep := th.Fg(th.Dim, " · ")
@@ -146,14 +147,42 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	var segs []statusSegment
 	if snap.HookStatusMessage != "" {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, snap.HookStatusMessage), priority: 1})
+	} else if snap.AutoActive {
+		var modelSeg string
+		if snap.ModelName == "" {
+			modelSeg = th.Fg(th.Focus, "◈ auto") + th.Fg(th.Warning, " · unavailable")
+		} else {
+			modelSeg = th.Fg(th.Focus, "◈ auto") + th.Fg(th.Dim, " → ") + th.Fg(th.Muted, snap.ModelName)
+			if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
+				modelSeg += th.Fg(th.Dim, " ("+snap.Thinking+")")
+			}
+		}
+		segs = append(segs, statusSegment{text: modelSeg, priority: 1})
+		if reasonText, escalated, isFallback := FormatAutoRouteReason(snap.RouteReason); reasonText != "" {
+			clr := th.Dim
+			switch {
+			case isFallback:
+				clr = th.Warning
+			case escalated:
+				clr = th.Focus
+			}
+			segs = append(segs, statusSegment{text: th.Fg(clr, reasonText), priority: 7})
+		}
 	} else if snap.ModelName != "" {
 		modelLabel := snap.ModelName
 		if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
 			modelLabel += " (" + snap.Thinking + ")"
 		}
 		segs = append(segs, statusSegment{text: th.Fg(th.Dim, modelLabel), priority: 1})
-		if snap.RouteReason != "" {
-			segs = append(segs, statusSegment{text: th.Fg(th.Dim, snap.RouteReason), priority: 7})
+		if reasonText, escalated, isFallback := FormatAutoRouteReason(snap.RouteReason); reasonText != "" {
+			clr := th.Dim
+			switch {
+			case isFallback:
+				clr = th.Warning
+			case escalated:
+				clr = th.Focus
+			}
+			segs = append(segs, statusSegment{text: th.Fg(clr, reasonText), priority: 7})
 		}
 	}
 

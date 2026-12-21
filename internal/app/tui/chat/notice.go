@@ -160,6 +160,102 @@ func renderAutopilotLines(th *theme.Theme, note string, warning bool, width int)
 	return rows
 }
 
+// AutoRouteTransition describes one visible Auto routing pick or escalation
+// announced on the transcript's 2-column left rail.
+type AutoRouteTransition struct {
+	Show      bool
+	Model     string
+	Effort    string
+	Reason    string
+	Escalated bool
+}
+
+// FormatAutoRouteReason maps internal router reason tokens into concise,
+// human-friendly status labels.
+func FormatAutoRouteReason(raw string) (label string, escalated bool, isFallback bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false, false
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "sticky "); ok {
+		return "cached " + strings.TrimSpace(rest), false, false
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "escalate:"); ok {
+		sub, _, _ := FormatAutoRouteReason(rest)
+		if sub == "" {
+			sub = "complex"
+		}
+		return "↑ " + sub, true, false
+	}
+	switch trimmed {
+	case "standard":
+		return "", false, false
+	case "simple-task":
+		return "fast", false, false
+	case "complex-task":
+		return "complex", false, false
+	case "stack-trace":
+		return "stack trace", false, false
+	case "long-prompt":
+		return "long prompt", false, false
+	case "multi-step":
+		return "multi-step", false, false
+	case "multimodal-analysis":
+		return "multimodal", false, false
+	case "fallback", "fallback-main":
+		return "fallback", false, true
+	default:
+		return trimmed, false, false
+	}
+}
+
+// NewAutoRouteNotice renders a calm single-line Auto routing announcement on
+// San's 2-column left rail (e.g. "◈ Auto ↑ Gemini 4 Neon (high) · complex").
+func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
+	return &RichNotice{
+		render: func(ctx tui.RenderContext, cols int) []string {
+			if strings.TrimSpace(t.Model) == "" {
+				return nil
+			}
+			th := ctx.ThemeOrDefault()
+			innerW := max(1, cols-1)
+
+			reasonText, reasonEsc, isFallback := FormatAutoRouteReason(t.Reason)
+			escalated := t.Escalated || reasonEsc
+			reasonClean := strings.TrimPrefix(reasonText, "↑ ")
+
+			arrow := th.Fg(th.Dim, " → ")
+			if escalated {
+				arrow = th.Fg(th.Focus, " ↑ ")
+			}
+			line := th.Fg(th.Focus, "◈ ") + th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
+			if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
+				line += th.Fg(th.Dim, " ("+t.Effort+")")
+			}
+			if reasonClean != "" {
+				clr := th.Dim
+				if isFallback {
+					clr = th.Warning
+				}
+				line += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
+			}
+			if ansi.Width(line) <= innerW {
+				return []string{line, ""}
+			}
+			wrapped := ansi.Wrap(line, max(1, innerW))
+			rows := make([]string, 0, len(wrapped)+1)
+			for i, wl := range wrapped {
+				if i > 0 {
+					rows = append(rows, "  "+wl)
+				} else {
+					rows = append(rows, wl)
+				}
+			}
+			return append(rows, "")
+		},
+	}
+}
+
 // NewAutopilotNotice renders an autopilot annotation as a theme-reactive transcript card.
 func NewAutopilotNotice(note string, warning bool) *RichNotice {
 	return &RichNotice{

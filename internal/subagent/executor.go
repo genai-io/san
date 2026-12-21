@@ -77,6 +77,8 @@ type runConfig struct {
 	modelID     string
 	effort      string
 	strict      bool
+	routeName   string
+	routeReason string
 	maxSteps    int
 	displayName string
 	brief       system.SubagentBrief // identity/charter for this run; immutable
@@ -582,7 +584,7 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 	if overrideEffort == "" {
 		overrideEffort = strings.TrimSpace(config.Effort)
 	}
-	provider, modelID, effort, strict, err := e.resolveTarget(ctx, overrideModel, overrideEffort, req.Prompt)
+	target, err := e.resolveTarget(ctx, overrideModel, overrideEffort, req.Prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -590,10 +592,12 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 	return &runConfig{
 		ceiling:     resolved.tools,
 		config:      config,
-		provider:    provider,
-		modelID:     modelID,
-		effort:      effort,
-		strict:      strict,
+		provider:    target.provider,
+		modelID:     target.modelID,
+		effort:      target.effort,
+		strict:      target.strict,
+		routeName:   target.routeName,
+		routeReason: target.routeReason,
 		maxSteps:    maxSteps,
 		displayName: displayName,
 		brief:       e.buildBrief(config, permMode),
@@ -977,7 +981,16 @@ func (e *Executor) fireSubagentStop(handler hook.Handler, req tool.AgentExecRequ
 	})
 }
 
-func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string) (llm.Provider, string, string, bool, error) {
+type resolvedTarget struct {
+	provider    llm.Provider
+	modelID     string
+	effort      string
+	strict      bool
+	routeName   string
+	routeReason string
+}
+
+func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt string) (resolvedTarget, error) {
 	if e.modelRouter != nil {
 		override := setting.ModelConfig{Model: modelRef, Effort: effort}
 		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" && !setting.IsAutoModel(parsed.ModelID) {
@@ -990,12 +1003,19 @@ func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort, prompt s
 			Hints:    llm.RouteHints{Prompt: prompt},
 		})
 		if err != nil {
-			return nil, "", "", false, err
+			return resolvedTarget{}, err
 		}
-		return resolved.Provider, resolved.ModelID, resolved.ThinkingEffort, resolved.Strict, nil
+		return resolvedTarget{
+			provider:    resolved.Provider,
+			modelID:     resolved.ModelID,
+			effort:      resolved.ThinkingEffort,
+			strict:      resolved.Strict,
+			routeName:   resolved.RouteName,
+			routeReason: resolved.RouteReason,
+		}, nil
 	}
 	p, m, err := e.resolveModel(ctx, modelRef, "")
-	return p, m, effort, false, err
+	return resolvedTarget{provider: p, modelID: m, effort: effort}, err
 }
 
 // resolveModel picks the provider and model id for a run, by priority:

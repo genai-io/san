@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -281,7 +282,7 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 	}
 	var onToolExec func(string, map[string]any)
 	if run.req.OnActivity != nil {
-		run.streamActivity(fmt.Sprintf("Model: %s", run.cfg.modelID))
+		run.streamActivity(formatSubagentModelActivity(run.cfg))
 		run.streamActivity(fmt.Sprintf("Mode: %s · max %d steps", displayPermissionMode(run.cfg.permMode), run.cfg.maxSteps))
 		onToolExec = func(name string, params map[string]any) {
 			msg := formatToolActivityLimit(name, params, run.req.ActivityMaxChars)
@@ -483,5 +484,45 @@ func (e *Executor) finalizeResult(run *preparedRun, result *core.Result, success
 		Duration:         time.Since(run.startedAt),
 		Activity:         append([]string(nil), run.activity...),
 		Error:            errMsg,
+	}
+}
+
+func formatSubagentModelActivity(cfg *runConfig) string {
+	if cfg == nil {
+		return "Model: "
+	}
+	if cfg.routeName == "" {
+		return fmt.Sprintf("Model: %s", cfg.modelID)
+	}
+	label := fmt.Sprintf("Model: %s → %s", cfg.routeName, cfg.modelID)
+	if cfg.effort != "" && cfg.effort != "off" && cfg.effort != "none" {
+		label += " (" + cfg.effort + ")"
+	}
+	if reason := humanSubagentRouteReason(cfg.routeReason); reason != "" {
+		label += " · " + reason
+	}
+	return label
+}
+
+func humanSubagentRouteReason(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "", "standard":
+		return ""
+	case "simple-task":
+		return "fast"
+	case "complex-task":
+		return "complex"
+	case "stack-trace":
+		return "stack trace"
+	case "long-prompt":
+		return "long prompt"
+	case "multi-step":
+		return "multi-step"
+	case "multimodal-analysis":
+		return "multimodal"
+	case "fallback", "fallback-main":
+		return "fallback"
+	default:
+		return strings.TrimSpace(raw)
 	}
 }

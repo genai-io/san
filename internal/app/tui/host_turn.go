@@ -303,8 +303,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return false
 	}
-	if err := h.resolveTurnRoute(content, len(attachments) > 0); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+	routeTransition, err := h.resolveTurnRoute(content, len(attachments) > 0)
+	if err != nil {
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
 		return true
 	}
 	if h.activeRoute == "" {
@@ -323,6 +324,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		um.SetImages(imgs)
 	}
 	h.view.Document.Append(um)
+	if routeTransition.Show {
+		h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
+	}
 	h.view.Transcript.ScrollToBottom()
 	h.streaming = true
 	h.lastFailedAssistant = nil
@@ -365,15 +369,19 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	if strings.TrimSpace(display) == "" {
 		display = prompt
 	}
-	if err := h.resolveTurnRoute(prompt, false); err != nil {
+	routeTransition, err := h.resolveTurnRoute(prompt, false)
+	if err != nil {
 		if completion != nil {
 			_ = completion.Close()
 		}
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Route %q unavailable: %v", h.activeRoute, err))
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
 		return
 	}
 	h.clearPromptSuggestion()
 	h.view.Document.Append(chat.NewUserMessage(display))
+	if routeTransition.Show {
+		h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
+	}
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	}
@@ -957,11 +965,12 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 	}
 }
 
-func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
+func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTransition, error) {
 	if h.activeRoute == "" {
-		return nil
+		return chat.AutoRouteTransition{}, nil
 	}
 	prevMain := h.mainTarget()
+	prevTier := h.routeState.ActiveTier
 	override := setting.ModelConfig{Model: h.activeRoute, Strict: true}
 	if h.settings != nil {
 		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
@@ -980,7 +989,7 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		},
 	})
 	if err != nil {
-		return err
+		return chat.AutoRouteTransition{}, err
 	}
 	targetChanged := !resolved.SameTarget(prevMain)
 	prevEff := h.routeState.Active.ThinkingEffort
@@ -1014,7 +1023,20 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
 	}
 	h.refreshStatus()
-	return nil
+
+	var transition chat.AutoRouteTransition
+	if !h.autoAnnounced || targetChanged || effortChanged {
+		escalated := h.autoAnnounced && prevTier > 0 && resolved.RouteTier > prevTier
+		transition = chat.AutoRouteTransition{
+			Show:      true,
+			Model:     h.physicalModelDisplayName(),
+			Effort:    h.effectiveThinkingEffort(),
+			Reason:    resolved.RouteReason,
+			Escalated: escalated,
+		}
+		h.autoAnnounced = true
+	}
+	return transition, nil
 }
 
 func (h *Host) finishStreaming(stopErr error, result core.Result) {
