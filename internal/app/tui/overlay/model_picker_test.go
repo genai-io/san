@@ -380,9 +380,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if p.activeTab != modelTabSlots {
 		t.Fatalf("expected Tab from Auto to switch to Roles tab, activeTab = %d", p.activeTab)
 	}
-	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(rolesView, "Type to filter models for Subagents...") {
-		t.Fatalf("expected unified top search bar on Roles tab:\n%s", rolesView)
+	rolesRaw := strings.Join(p.Render(ctx, 96), "\n")
+	if strings.Contains(rolesRaw, ansi.CursorMarker) {
+		t.Fatalf("Roles left pane should not emit search CursorMarker before entering right picker")
+	}
+	rolesView := ansi.Strip(rolesRaw)
+	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
+		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
 	}
 	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
@@ -420,9 +424,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	for _, r := range "neon" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
-	pickView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(pickView, "│  Compaction") || !strings.Contains(pickView, "neon") || !strings.Contains(pickView, "Gemini 4 Neon") || strings.Contains(pickView, "Assign Compaction") {
-		t.Fatalf("expected filtered Compaction slot picker keeping steady title with inline search:\n%s", pickView)
+	pickRaw := strings.Join(p.Render(ctx, 96), "\n")
+	if !strings.Contains(pickRaw, ansi.CursorMarker) {
+		t.Fatalf("expected active right picker to emit CursorMarker in top search bar")
+	}
+	pickView := ansi.Strip(pickRaw)
+	if !strings.Contains(pickView, "│  Compaction") || !strings.Contains(pickView, "neon") || !strings.Contains(pickView, " (1)") || !strings.Contains(pickView, "Gemini 4 Neon") || strings.Contains(pickView, "Assign Compaction") {
+		t.Fatalf("expected filtered Compaction slot picker keeping steady title with unified top search bar:\n%s", pickView)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if p.slotPicker.active {

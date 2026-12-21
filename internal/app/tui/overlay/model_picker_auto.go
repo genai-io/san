@@ -722,9 +722,10 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		lines = append(lines, "")
 	}
 	type selItem struct {
-		name  string
-		tag   string
-		found bool
+		name   string
+		tag    string
+		tagDim bool
+		found  bool
 	}
 	items := make([]selItem, 0, len(m.autoCfg.Entries))
 	maxNameW, maxTagW := 0, 0
@@ -739,12 +740,15 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 			}
 		}
 		tag := ""
+		tagDim := false
 		if len(entry.Efforts) > 0 {
 			tag = strings.Join(entry.Efforts, ", ")
 		} else if !found {
 			tag = "disconnected"
+			tagDim = true
 		} else if len(choice.Efforts) > 0 {
 			tag = "default"
+			tagDim = true
 		}
 		if nw := ansi.Width(name); nw > maxNameW {
 			maxNameW = nw
@@ -752,13 +756,13 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		if tw := ansi.Width(tag); tw > maxTagW {
 			maxTagW = tw
 		}
-		items = append(items, selItem{name: name, tag: tag, found: found})
+		items = append(items, selItem{name: name, tag: tag, tagDim: tagDim, found: found})
 	}
 	nameColW := maxNameW
 	if maxTagW > 0 {
-		nameColW = min(nameColW, max(12, w-2-maxTagW-2))
+		nameColW = min(nameColW, max(8, w-2-maxTagW-2))
 	} else {
-		nameColW = min(nameColW, max(12, w-2))
+		nameColW = min(nameColW, max(8, w-2))
 	}
 	for idx, it := range items {
 		remaining := len(items) - idx
@@ -781,11 +785,10 @@ func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int)
 		var line string
 		if it.tag != "" {
 			tagStyled := th.Fg(th.Muted, it.tag)
-			if it.tag == "default" || it.tag == "disconnected" {
+			if it.tagDim {
 				tagStyled = th.Fg(th.Dim, it.tag)
 			}
-			colW := min(nameColW, max(8, w-2-ansi.Width(it.tag)-2))
-			paddedName := ansi.PadRight(ansi.Truncate(it.name, colW, "…"), colW)
+			paddedName := ansi.PadRight(ansi.Truncate(it.name, nameColW, "…"), nameColW)
 			line = dot + " " + nameStyle.Render(paddedName) + "  " + tagStyled
 		} else {
 			line = dot + " " + nameStyle.Render(ansi.Truncate(it.name, max(8, w-2), "…"))

@@ -1099,12 +1099,12 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			} else if r, ok := m.focusedSlotRow(); ok {
 				roleName = r.meta.displayName()
 			}
-			if roleName != "" {
-				searchHint = fmt.Sprintf("Type to filter models for %s...", roleName)
-			} else {
-				searchHint = "Type to filter models..."
-			}
 			if m.slotPicker.active {
+				if roleName != "" {
+					searchHint = fmt.Sprintf("Type to filter models for %s...", roleName)
+				} else {
+					searchHint = "Type to filter models..."
+				}
 				searchQuery = string(m.slotPicker.query)
 				if len(m.slotPicker.query) > 0 {
 					cnt := 0
@@ -1113,9 +1113,14 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 							cnt++
 						}
 					}
-					searchCount = fmt.Sprintf("(%d)", cnt)
+					searchCount = fmt.Sprintf(" (%d)", cnt)
 				}
 			} else {
+				if roleName != "" {
+					searchHint = fmt.Sprintf("Press Enter to pick & filter models for %s...", roleName)
+				} else {
+					searchHint = "Press Enter to pick & filter models..."
+				}
 				searchQuery = ""
 			}
 		} else if len(m.query) > 0 {
