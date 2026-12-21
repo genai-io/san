@@ -284,8 +284,21 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Auto Pool") || !strings.Contains(autoView, "used by Main, Subagents") {
-		t.Fatalf("expected pure Auto Pool header with used-by summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Selected  2 models") || !strings.Contains(autoView, "used by Main, Subagents") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with pinned Selected summary:\n%s", autoView)
+	}
+
+	// Folding a provider header on Auto tab hides its models with Space/Enter and unfolds with Space/Enter.
+	for p.autoRows[p.autoSelected].kind != autoRowProvider {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	if collapsedView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n")); !strings.Contains(collapsedView, "› Google · Vertex AI") {
+		t.Fatalf("expected collapsed provider header on Auto tab:\n%s", collapsedView)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	for p.autoRows[p.autoSelected].ref != "google:vertex/gemini-4-neon" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
 
 	// Step → to "low", → to "medium", press Enter to add "medium" to Gemini 4 Neon's allowed efforts.
@@ -296,10 +309,15 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("lastPool after adding medium effort = %+v, want [low medium high]", lastPool)
 	}
 
-	// Pasting on Auto tab must not corrupt hidden Models search query.
-	p.HandlePaste(term.PasteEvent{Text: "should-ignore"})
-	if len(p.query) != 0 {
-		t.Fatalf("paste on Auto tab polluted search query: %q", string(p.query))
+	// Pasting on Auto tab filters Auto models without corrupting hidden Models search query.
+	p.HandlePaste(term.PasteEvent{Text: "neon"})
+	if string(p.autoQuery) != "neon" || len(p.query) != 0 {
+		t.Fatalf("paste on Auto tab = (auto=%q, main=%q), want (neon, \"\")", string(p.autoQuery), string(p.query))
+	}
+	// Esc clears Auto search filter first without closing overlay.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if len(p.autoQuery) != 0 {
+		t.Fatalf("Esc on Auto tab should clear autoQuery, got %q", string(p.autoQuery))
 	}
 
 	// Tab from Auto goes to Roles tab; Main pinned + Subagents Auto stay completely independent.
@@ -319,11 +337,17 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Tab from Auto to switch to Roles tab, activeTab = %d", p.activeTab)
 	}
 	rolesView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(rolesView, "Core  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "◈ auto  2 models") {
-		t.Fatalf("expected unified Core Main header and Subagents auto row in Roles tab:\n%s", rolesView)
+	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
-	if strings.Contains(rolesView, "↳") {
-		t.Fatalf("expected clean 2-space child indentation without arrow glyph:\n%s", rolesView)
+	if !strings.Contains(rolesView, "│  Effective") || !strings.Contains(rolesView, "Auto pool · 2 models") {
+		t.Fatalf("expected Roles right-hand live detail pane:\n%s", rolesView)
+	}
+	if strings.Contains(rolesView, "◈ auto") || strings.Contains(rolesView, "↳") || strings.Contains(rolesView, "Utility") {
+		t.Fatalf("expected no ◈ icon on auto, no arrow glyph, and no Utility section in Roles tab:\n%s", rolesView)
+	}
+	if strings.Contains(rolesView, "Hook") || strings.Contains(rolesView, "Group") {
+		t.Fatalf("unset Hook/Group should not clutter Roles tab:\n%s", rolesView)
 	}
 
 	// Quick 's' toggles strict on Subagents (auto -> auto strict), and 'a' toggles Auto off (back to inherit).
@@ -406,7 +430,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned — assign in Models or Roles") {
+	if !strings.Contains(discView, "Disconnected") || !strings.Contains(discView, "openai:subscription/removed-model") || !strings.Contains(discView, "not assigned yet") {
 		t.Fatalf("expected disconnected pool entry and empty-usage copy in Auto tab:\n%s", discView)
 	}
 	for p.autoRows[p.autoSelected].ref != "openai:subscription/removed-model" {
@@ -472,8 +496,12 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		},
 	}
 
+	var refreshed int
 	p := NewModelPicker(choices, providers, ModelPickerCallbacks{
 		OnCancel: func() { cancelled = true },
+		OnRefresh: func(string, llm.AuthMethod) {
+			refreshed++
+		},
 		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
 			updates++
 			lastSlot = slot
@@ -514,9 +542,12 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	if !strings.Contains(slotsPlain, "inherit · Main  (low)") {
 		t.Fatalf("expected effort-only slot rendering:\n%s", slotsPlain)
 	}
-	// Singular "1 model" and preserved unknown effort ("max") render accurately.
-	if !strings.Contains(slotsPlain, "◈ auto  1 model") || !strings.Contains(slotsPlain, "GPT-5  max") {
+	// Singular "1 model" (without ◈ icon) and preserved unknown effort ("max") render accurately.
+	if !strings.Contains(slotsPlain, "auto  1 model") || !strings.Contains(slotsPlain, "GPT-5  max") {
 		t.Fatalf("expected singular '1 model' and preserved unknown effort 'max':\n%s", slotsPlain)
+	}
+	if strings.Contains(slotsPlain, "◈ auto") {
+		t.Fatalf("expected no ◈ icon before auto in Roles tab:\n%s", slotsPlain)
 	}
 	// Parent="inherit" + child="inherit" must NOT say "(override)".
 	if strings.Contains(slotsPlain, "(override)") {
@@ -581,5 +612,142 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
 	if !strings.Contains(topPlain, "Main: GPT-5 (low)") {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
+	}
+
+	// Models tab provider header folds with ←/→/Space, refreshes with Enter/Ctrl+R, and auto-expands on search.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for p.rows[p.selected].kind != rowKindProviderHeader {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	folded := p.rows[p.selected]
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if refreshed != 1 {
+		t.Fatalf("Enter on connected provider header refreshed=%d, want 1", refreshed)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	foldedPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(foldedPlain, "› "+folded.vendor) {
+		t.Fatalf("expected folded provider header with › chevron after ←:\n%s", foldedPlain)
+	}
+	if strings.Contains(foldedPlain, "Ctrl+R refresh · Ctrl+E edit") && strings.Contains(foldedPlain, "Connected provider —") {
+		t.Fatalf("provider header still repeats Ctrl shortcuts in multiple places:\n%s", foldedPlain)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	unfoldedPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(unfoldedPlain, "▾ "+folded.vendor) {
+		t.Fatalf("expected unfolded provider header with ▾ chevron after →:\n%s", unfoldedPlain)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	spaceFolded := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(spaceFolded, "› "+folded.vendor) {
+		t.Fatalf("expected Space to fold provider header:\n%s", spaceFolded)
+	}
+	// Typing search auto-expands folded provider models.
+	for _, r := range "gpt-5" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	searchPlain := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(searchPlain, "GPT-5") {
+		t.Fatalf("search did not surface models inside folded provider:\n%s", searchPlain)
+	}
+
+	// Auto tab: clean unchecked rows (no effort wall), search (including disconnected entries + Backspace + Esc clear),
+	// narrow single-column fallback (w < 80), and short Selected pane overflow ("↓ N more") without clipping.
+	p.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "openai:subscription/gpt-5"},
+			{Model: "google:vertex/removed-model"},
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon"},
+		},
+		Slots: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotHook:           {Model: "openai:subscription/gpt-5"},
+			setting.SlotAutopilot:      {Model: "openai:subscription/gpt-5", Strict: true},
+			setting.SlotAutopilotJudge: {Model: "openai:api_key/gpt-5"},
+			setting.SlotReflect:        {Model: setting.AutoRouteName},
+			setting.SlotReflectRecall:  {Model: "inherit"},
+		},
+	})
+	p.switchToTab(modelTabAuto)
+	wideAuto := ansi.Strip(strings.Join(p.Render(tallCtx, 120), "\n"))
+	// Unchecked Direct API GPT-5 row must NOT render effort chips ("low high").
+	for _, line := range strings.Split(wideAuto, "\n") {
+		if strings.Contains(line, "[ ]") && strings.Contains(line, "GPT-5") && strings.Contains(line, "low") {
+			t.Fatalf("unchecked Auto model row unexpectedly rendered effort chips:\n%s", line)
+		}
+	}
+	// Searching for a disconnected entry surfaces it and updates footer hints + Esc clears without cancelling.
+	for _, r := range "removed" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	discAuto := ansi.Strip(strings.Join(p.Render(tallCtx, 120), "\n"))
+	if !strings.Contains(discAuto, "removed-model") || !strings.Contains(discAuto, "Esc clear") || strings.Contains(discAuto, "Space/Enter") {
+		t.Fatalf("Auto search for disconnected entry or hints mismatch:\n%s", discAuto)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if string(p.autoQuery) != "remove" {
+		t.Fatalf("Auto Backspace left query=%q, want remove", string(p.autoQuery))
+	}
+	for _, r := range "zzz" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	emptyAuto := ansi.Strip(strings.Join(p.Render(tallCtx, 120), "\n"))
+	if !strings.Contains(emptyAuto, "No models match the filter.") {
+		t.Fatalf("expected empty Auto filter message:\n%s", emptyAuto)
+	}
+	// switchToAutoTab with a focusRef clears stale autoQuery so the target entry is focused.
+	p.switchToAutoTab("openai:subscription/gpt-5")
+	if len(p.autoQuery) != 0 {
+		t.Fatalf("switchToAutoTab(focusRef) did not clear stale autoQuery: %q", string(p.autoQuery))
+	}
+	// Esc clears autoQuery without calling OnCancel.
+	cancelled = false
+	for _, r := range "gpt" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if len(p.autoQuery) != 0 || cancelled {
+		t.Fatalf("Esc in Auto search: query=%q cancelled=%v, want empty & false", string(p.autoQuery), cancelled)
+	}
+
+	narrowCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 70, Height: 24}}
+	narrowAuto := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
+	if strings.Contains(narrowAuto, "│  Selected") || !strings.Contains(narrowAuto, "Auto Pool") {
+		t.Fatalf("expected single-column fallback below split width:\n%s", narrowAuto)
+	}
+	tightSplitCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 20}}
+	tightSplit := ansi.Strip(strings.Join(p.Render(tightSplitCtx, 96), "\n"))
+	if !strings.Contains(tightSplit, "↓ ") || !strings.Contains(tightSplit, "more") {
+		t.Fatalf("expected Selected pane overflow indicator '↓ N more' within short budget:\n%s", tightSplit)
+	}
+
+	// Roles tab: narrow fallback (w < 88) restores footer desc; split detail pane inherits parent Strict and shows overrides.
+	p.switchToTab(modelTabSlots)
+	narrowRoles := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
+	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Effective") || !strings.Contains(narrowRoles, "Spawned subagents") {
+		t.Fatalf("expected narrow Roles single-column fallback with footer description:\n%s", narrowRoles)
+	}
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotAutopilotJudge {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	planDetail := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(planDetail, "Strict: fails closed") {
+		t.Fatalf("expected child of strict parent to inherit Strict in Roles detail pane:\n%s", planDetail)
+	}
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotReflectRecall {
+		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	}
+	recallDetail := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
+	if !strings.Contains(recallDetail, "overrides Reflect") {
+		t.Fatalf("expected explicit inherit child to display 'overrides Reflect':\n%s", recallDetail)
+	}
+
+	// Resetting an optional role (Hook) keeps the row visible for the overlay session so focus does not jump.
+	for p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if p.slotRows[p.slotSelected].meta.slot != setting.SlotHook {
+		t.Fatalf("resetting Hook unexpectedly jumped focus to %q", p.slotRows[p.slotSelected].meta.slot)
 	}
 }

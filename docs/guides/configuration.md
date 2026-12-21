@@ -129,19 +129,23 @@ registration itself does not grant trust or restore historical authorizations.
     Auto and a fixed model does not alter `subagent` or other roles.
     Physical models below show their reasoning level (`←` / `→` step and save
     per model, the same preference `Ctrl+T` changes). Focus a connected provider
-    header to refresh (`Ctrl+R`), edit credentials (`Ctrl+E`), or disconnect
+    header to fold/unfold its models (`←` / `→` / `Space`), refresh
+    (`Enter` / `Ctrl+R`), edit credentials (`Ctrl+E`), or disconnect
     (`Ctrl+D`), or expand **+ Connect provider** at the bottom to add another
     provider or auth method.
-  - **Auto:** manage the shared `settings.auto` pool — check models in/out
-    (`Space` / `Enter`), and use `→` + `Enter` on reasoning models to toggle
-    allowed thinking levels (`low`, `medium`, `high`, …).
-  - **Roles:** independently assign every role (`subagent`, `compaction`,
-    `branchSummary`, `reflect` + sub-roles, `autopilot` + sub-roles, `btw`,
-    `suggest`, `hook`) to **Inherit**, **Auto**, or any specific
-    connected model (`Enter` to pick, `a` to quick-toggle Auto, `←` / `→` to
-    step effort, `s` to toggle `strict`, `Backspace` to reset to inherit). For
-    example, Main can stay pinned to a specific model while `subagent` uses
-    `auto` and `compaction` / `reflect` use a lightweight model.
+  - **Auto:** searchable split view showing collapsible providers on the left
+    and your pinned **Selected** pool summary on the right — type to filter,
+    `Space` / `Enter` to toggle models, `←` / `→` / `Space` on provider headers
+    to fold, and `→` + `Enter` on checked reasoning models to toggle allowed
+    thinking levels (`low`, `medium`, `high`, …).
+  - **Roles:** split view with roles on the left (`subagent`, `compaction`,
+    `branchSummary`, `btw`, `suggest`, `reflect` + sub-roles, `autopilot` +
+    sub-roles; plus `hook` if set in `settings.json`) and a live effective
+    resolution detail pane on the right (`Enter` to pick, `a` to quick-toggle
+    Auto, `←` / `→` to step effort, `s` to toggle `strict`, `Backspace` to
+    reset to inherit). For example, Main can stay pinned to a specific model
+    while `subagent` uses `auto` and `compaction` / `reflect` use a lightweight
+    model.
 - Multiple auth methods for the same provider (for example `openai:api_key` and
   `openai:subscription`, or `google:api_key` and `google:vertex`) can stay
   connected at once and appear under separate headers in `/models`.

@@ -81,6 +81,7 @@ const (
 
 type modelListRow struct {
 	kind         modelRowKind
+	groupKey     string
 	vendor       string
 	authDisplay  string
 	choice       ModelChoice
@@ -89,6 +90,8 @@ type modelListRow struct {
 	provider     ProviderEntry
 	auth         AuthMethodEntry
 	hasAuth      bool
+	modelCount   int
+	collapsed    bool
 	connectCount int
 	expanded     bool
 }
@@ -164,24 +167,29 @@ type ModelPicker struct {
 	activeTab int
 	tabSpans  []tabSpan
 
-	autoCfg      AutoPoolConfig
-	autoRows     []autoListRow
-	autoSelected int
-	autoScroll   int
-	autoChipIdx  int
+	autoCfg                AutoPoolConfig
+	autoQuery              []rune
+	autoRows               []autoListRow
+	autoSelected           int
+	autoScroll             int
+	autoChipIdx            int
+	autoCollapsedProviders map[string]bool
 
-	slotRows     []slotListRow
-	slotSelected int
-	slotScroll   int
-	slotPicker   slotPickerState
+	slotRows           []slotListRow
+	slotSelected       int
+	slotScroll         int
+	slotPicker         slotPickerState
+	shownOptionalSlots map[setting.ModelSlot]bool
 
-	query           []rune
-	rows            []modelListRow
-	connectExpanded bool
-	selected        int
-	scrollTop       int
-	focused         bool
-	interacted      bool
+	query              []rune
+	rows               []modelListRow
+	collapsedProviders map[string]bool
+	connectExpanded    bool
+	selected           int
+	scrollTop          int
+	maxHeightPct       int
+	focused            bool
+	interacted         bool
 
 	credForm   credFormState
 	statusText string
@@ -220,6 +228,15 @@ func (m *ModelPicker) SetStatus(text string, isErr bool) {
 	m.statusText = text
 	m.statusErr = isErr
 	m.Changed()
+}
+
+// SetMaxHeightPct configures the card's viewport height budget percentage
+// (defaults to 85 when unset).
+func (m *ModelPicker) SetMaxHeightPct(pct int) {
+	if pct > 0 && pct <= 96 {
+		m.maxHeightPct = pct
+		m.Changed()
+	}
 }
 
 func (m *ModelPicker) Focused() bool     { return m.focused }
@@ -412,14 +429,25 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 		if firstAnyIdx < 0 {
 			firstAnyIdx = len(m.rows)
 		}
+		collapsed := q == "" && m.collapsedProviders[g.key]
+		headerIdx := len(m.rows)
 		m.rows = append(m.rows, modelListRow{
 			kind:        rowKindProviderHeader,
+			groupKey:    g.key,
 			vendor:      g.vendor,
 			authDisplay: g.authDisp,
 			provider:    g.provider,
 			auth:        g.authMeta,
 			hasAuth:     g.hasAuth,
+			modelCount:  len(g.models),
+			collapsed:   collapsed,
 		})
+		if collapsed {
+			if g.hasCur && curIdx < 0 {
+				curIdx = headerIdx
+			}
+			continue
+		}
 		for _, c := range g.models {
 			idx := len(m.rows)
 			if firstModelIdx < 0 {
@@ -568,6 +596,14 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		m.Changed()
 		return true
 	}
+	if m.activeTab == modelTabAuto {
+		m.autoQuery = append(m.autoQuery, []rune(clean)...)
+		m.autoScroll = 0
+		m.autoChipIdx = -1
+		m.rebuildAutoRows("")
+		m.Changed()
+		return true
+	}
 	if m.activeTab == modelTabSlots && m.slotPicker.active {
 		m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
 		m.rebuildSlotPickerRows(false)
@@ -627,10 +663,20 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		return true
 
 	case term.KeyLeft:
+		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
+			m.rows[m.selected].kind == rowKindProviderHeader && !m.rows[m.selected].collapsed {
+			m.setProviderCollapsed(m.rows[m.selected].groupKey, true)
+			return true
+		}
 		m.stepEffort(-1)
 		return true
 
 	case term.KeyRight:
+		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
+			m.rows[m.selected].kind == rowKindProviderHeader && m.rows[m.selected].collapsed {
+			m.setProviderCollapsed(m.rows[m.selected].groupKey, false)
+			return true
+		}
 		m.stepEffort(1)
 		return true
 
@@ -644,6 +690,20 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 			return true
 		}
 		if k.Mod.Has(term.ModAlt) {
+			return true
+		}
+		if k.Rune == ' ' && strings.TrimSpace(string(m.query)) == "" {
+			if m.selected >= 0 && m.selected < len(m.rows) {
+				switch m.rows[m.selected].kind {
+				case rowKindProviderHeader:
+					m.toggleProviderCollapsed(m.rows[m.selected].groupKey)
+					return true
+				case rowKindConnectToggle:
+					m.connectExpanded = !m.connectExpanded
+					m.rebuildRows(false)
+					return true
+				}
+			}
 			return true
 		}
 		m.query = append(m.query, k.Rune)
@@ -815,6 +875,28 @@ func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) bool {
 	return true
 }
 
+func (m *ModelPicker) toggleProviderCollapsed(key string) {
+	if key == "" {
+		return
+	}
+	m.setProviderCollapsed(key, !m.collapsedProviders[key])
+}
+
+func (m *ModelPicker) setProviderCollapsed(key string, collapsed bool) {
+	if key == "" {
+		return
+	}
+	if m.collapsedProviders == nil {
+		m.collapsedProviders = make(map[string]bool)
+	}
+	if collapsed {
+		m.collapsedProviders[key] = true
+	} else {
+		delete(m.collapsedProviders, key)
+	}
+	m.rebuildRows(false)
+}
+
 func (m *ModelPicker) moveSelection(step int) {
 	if len(m.rows) == 0 {
 		return
@@ -932,8 +1014,12 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		innerW := max(1, cols-cardFrameWidth)
 		_, m.tabSpans = layoutTabStrip(th, modelPickerTabs, m.activeTab, innerW)
 
-		searchable := m.activeTab == modelTabModels || (m.activeTab == modelTabSlots && m.slotPicker.active)
-		budget := CardBodyHeight(ctx.Viewport.Height, true, searchable)
+		searchable := m.activeTab == modelTabModels || m.activeTab == modelTabAuto || (m.activeTab == modelTabSlots && m.slotPicker.active)
+		maxPct := m.maxHeightPct
+		if maxPct <= 0 {
+			maxPct = 85
+		}
+		budget := CardBodyHeightFor(ctx.Viewport.Height, maxPct, 44, true, searchable)
 
 		var footer []string
 		switch m.activeTab {
@@ -970,9 +1056,21 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		searchQuery := string(m.query)
 		searchHint := "Type to filter models or providers..."
 		searchCount := ""
-		if m.activeTab == modelTabSlots && m.slotPicker.active {
+		if m.activeTab == modelTabAuto {
+			searchQuery = string(m.autoQuery)
+			searchHint = "Type to filter models for Auto pool..."
+			if len(m.autoQuery) > 0 {
+				cnt := 0
+				for _, r := range m.autoRows {
+					if r.kind == autoRowModel {
+						cnt++
+					}
+				}
+				searchCount = formatFilterCount(cnt, len(m.choices)+m.countDisconnectedAutoEntries())
+			}
+		} else if m.activeTab == modelTabSlots && m.slotPicker.active {
 			searchQuery = string(m.slotPicker.query)
-			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.label)
+			searchHint = fmt.Sprintf("Type to filter models for %s...", m.slotPicker.meta.displayName())
 			if len(m.slotPicker.query) > 0 {
 				cnt := 0
 				for _, r := range m.slotPicker.rows {
@@ -1024,6 +1122,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			ShowCursor:    searchable && !m.credForm.active,
 			Body:          body,
 			MinBodyHeight: max(4, bodyBudget),
+			MaxBodyHeight: budget,
 			Footer:        footer,
 			Status:        m.statusText,
 			StatusErr:     m.statusErr,
@@ -1048,37 +1147,46 @@ func (m *ModelPicker) footerHints() string {
 		switch row.kind {
 		case rowKindAutoHeader:
 			if len(m.autoCfg.Entries) == 0 {
-				return "↑/↓ navigate · Enter configure Auto · Tab switch · Esc close"
+				return "Enter configure · Tab · Esc"
 			}
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
+				return "Enter edit pool · Tab · Esc"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
+			return "Enter activate · Ctrl+E edit pool · Tab · Esc"
 		case rowKindAutoConfigure:
-			return "↑/↓ navigate · Enter configure Auto pool · Tab switch · Esc close"
+			return "Enter configure · Tab · Esc"
 		case rowKindAutoPoolModel:
 			if m.autoCfg.MainActive {
-				return "↑/↓ navigate · Enter edit Auto pool · Tab switch · Esc close"
+				return "Enter edit pool · Tab · Esc"
 			}
-			return "↑/↓ navigate · Enter activate Auto · Ctrl+E edit pool · Tab switch · Esc close"
+			return "Enter activate · Ctrl+E edit pool · Tab · Esc"
 		case rowKindProviderHeader:
-			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+E edit · Ctrl+D disconnect · Tab switch · Esc close"
+			var parts []string
+			if strings.TrimSpace(string(m.query)) == "" {
+				parts = append(parts, "←/→/Space fold")
 			}
 			if row.hasAuth {
-				return "↑/↓ navigate · Enter/Ctrl+R refresh · Ctrl+D disconnect · Tab switch · Esc close"
+				parts = append(parts, "Enter/Ctrl+R refresh")
+				if hasEditableVars(row.auth) {
+					parts = append(parts, "Ctrl+E edit")
+				}
+				parts = append(parts, "Ctrl+D disconnect")
 			}
-			return "↑/↓ navigate · Tab switch · Esc close"
+			parts = append(parts, "Tab", "Esc")
+			return strings.Join(parts, " · ")
 		case rowKindConnectToggle:
-			return "↑/↓ navigate · Enter expand/collapse · Tab switch · Esc close"
+			if row.expanded {
+				return "Space/Enter collapse · Tab · Esc"
+			}
+			return "Space/Enter expand · Tab · Esc"
 		case rowKindConnectAuth:
 			if row.hasAuth && hasEditableVars(row.auth) {
-				return "↑/↓ navigate · Enter connect · Ctrl+E edit · Tab switch · Esc close"
+				return "Enter connect · Ctrl+E edit · Tab · Esc"
 			}
-			return "↑/↓ navigate · Enter connect · Tab switch · Esc close"
+			return "Enter connect · Tab · Esc"
 		}
 	}
-	return "↑/↓ navigate · ←/→ effort · Enter select · Tab switch · Esc close"
+	return "←/→ effort · Enter select · Tab · Esc"
 }
 
 func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
@@ -1114,16 +1222,8 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 	case rowKindModel:
 		text = strings.TrimSpace(row.choice.Description)
 	case rowKindProviderHeader:
-		var acts []string
-		acts = append(acts, "Enter/Ctrl+R refresh")
-		if row.hasAuth && hasEditableVars(row.auth) {
-			acts = append(acts, "Ctrl+E edit")
-		}
-		acts = append(acts, "Ctrl+D disconnect")
 		if row.hasAuth && row.auth.StatusDetail != "" {
-			text = fmt.Sprintf("Connected (%s) — %s.", row.auth.StatusDetail, strings.Join(acts, ", "))
-		} else {
-			text = "Connected provider — " + strings.Join(acts, ", ") + "."
+			text = fmt.Sprintf("Connected (%s)", row.auth.StatusDetail)
 		}
 	case rowKindConnectToggle:
 		text = "Expand to connect another provider or add another auth method."
@@ -1339,21 +1439,20 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			if row.authDisplay != "" {
 				hdr += " · " + row.authDisplay
 			}
-			right := th.Fg(th.Dim, "connected")
-			if isSel && row.hasAuth {
-				var acts []string
-				acts = append(acts, "Ctrl+R refresh")
-				if hasEditableVars(row.auth) {
-					acts = append(acts, "Ctrl+E edit")
-				}
-				acts = append(acts, "Ctrl+D disconnect")
-				right = th.Fg(th.Muted, strings.Join(acts, " · "))
+			chev := "▾ "
+			if row.collapsed {
+				chev = "› "
+			}
+			meta := "connected"
+			if row.modelCount > 0 {
+				meta = formatModelCount(row.modelCount)
 			}
 			var line string
 			if isSel {
-				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + right
+				line = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Focus, chev) +
+					th.Style().Fg(th.TextBright).Bold().Render(hdr) + "  " + th.Fg(th.Muted, meta)
 			} else {
-				line = "  " + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + right
+				line = "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + th.Fg(th.Dim, meta)
 			}
 			body = append(body, ansi.Truncate(line, w, "…"))
 			if m.credForm.active && isSel {
