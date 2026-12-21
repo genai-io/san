@@ -61,11 +61,11 @@ func (p BuildParams) recordCatalogues(sys core.System, tools *core.Tools) error 
 	if registry != nil {
 		for _, s := range registry.List() {
 			state := session.SkillDisabled
-			switch s.State {
-			case skill.StateEnable:
-				state = session.SkillEnabled
-			case skill.StateActive:
+			switch {
+			case s.IsActive():
 				state = session.SkillActive
+			case s.IsEnabled():
+				state = session.SkillEnabled
 			}
 			states[s.FullName()] = state
 		}

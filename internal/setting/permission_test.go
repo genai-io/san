@@ -1022,7 +1022,7 @@ func TestSafeToolAllowlist(t *testing.T) {
 	// All safe tools, including read-only ones. The canonical allowlist lives
 	// in perm.IsSafeTool (tool/perm); this asserts the gate honors it.
 	allSafeTools := []string{
-		"Read", "WebFetch", "WebSearch", "LSP",
+		"Read", "WebFetch", "WebSearch", "LSP", "Skill",
 		"AskUserQuestion",
 	}
 
@@ -1033,6 +1033,46 @@ func TestSafeToolAllowlist(t *testing.T) {
 				t.Errorf("safe tool %q = %v, want Allow", tool, got)
 			}
 		})
+	}
+}
+
+func TestSkillPermissionDefaultsAndOverrides(t *testing.T) {
+	args := map[string]any{"skill": "deploy:prod"}
+	for _, mode := range []OperationMode{ModeNormal, ModeAutoAccept, ModeAutoPilot, ModeReadOnly, ModeDontAsk} {
+		session := &SessionPermissions{Mode: mode}
+		if got := (&Data{}).CheckPermission("Skill", args, session); got != perm.Permit {
+			t.Errorf("Skill in mode %v = %v, want Permit", mode, got)
+		}
+	}
+
+	askSettings := &Data{Permissions: PermissionSettings{Ask: []string{"Skill(deploy:*)"}}}
+	if got := askSettings.CheckPermission("Skill", args, &SessionPermissions{Mode: ModeNormal}); got != perm.Prompt {
+		t.Errorf("Skill with ask rule = %v, want Prompt", got)
+	}
+	if askSettings.CanApproveByHook("Skill", args, nil) {
+		t.Error("CanApproveByHook = true under explicit ask rule, want false")
+	}
+	if rules := askSettings.AlwaysAllowRules("Skill", args, &SessionPermissions{Mode: ModeNormal}); len(rules) != 0 {
+		t.Errorf("AlwaysAllowRules under ask rule = %v, want nil", rules)
+	}
+	if askSettings.SessionGrantTakesEffect("Skill", args, &SessionPermissions{Mode: ModeNormal}) {
+		t.Error("SessionGrantTakesEffect under ask rule = true, want false")
+	}
+	for _, session := range []*SessionPermissions{
+		{Mode: ModeDontAsk},
+		{Mode: ModeNormal, ShouldAvoidPrompts: true},
+	} {
+		if got := askSettings.CheckPermission("Skill", args, session); got != perm.Reject {
+			t.Errorf("Skill with ask rule under %+v = %v, want Reject", session, got)
+		}
+	}
+
+	denySettings := &Data{Permissions: PermissionSettings{Deny: []string{"Skill(deploy:*)"}}}
+	if got := denySettings.CheckPermission("Skill", args, &SessionPermissions{Mode: ModeBypassPermissions}); got != perm.Reject {
+		t.Errorf("Skill with deny rule = %v, want Reject", got)
+	}
+	if denySettings.CanApproveByHook("Skill", args, nil) {
+		t.Error("CanApproveByHook = true under deny rule, want false")
 	}
 }
 

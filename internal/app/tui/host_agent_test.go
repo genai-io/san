@@ -419,3 +419,35 @@ func TestParityDockedApprovalInterruptRetryAndHistoryHint(t *testing.T) {
 		t.Fatalf("expected AgentStopped(Canceled) to leave pendingQueue intact, got %v", got)
 	}
 }
+
+func TestManualOnlySkillsPruneToolKeepSlashCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	skillDir := filepath.Join(cwd, ".san", "skills", "deploy")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: deploy\ndescription: Manual deploy\ndisable-model-invocation: true\n---\nDeploy steps.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h, _ := newTestHost(t, 120, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+	h.cwd = cwd
+	h.skills = skill.Load(skill.Options{CWD: cwd})
+
+	if !h.effectiveDisabledTools()[tool.ToolSkill] {
+		t.Fatal("Skill tool should be pruned when only disable-model-invocation skills exist")
+	}
+	if got := h.skills.ListEnabled(); len(got) != 1 || got[0].FullName() != "deploy" {
+		t.Fatalf("ListEnabled() = %v, want [deploy] for slash commands", got)
+	}
+	if h.skills.PromptSection() != "" {
+		t.Fatalf("PromptSection() = %q, want empty", h.skills.PromptSection())
+	}
+}

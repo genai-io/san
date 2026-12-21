@@ -67,6 +67,7 @@ var readOnlyTools = map[string]bool{
 	"WebFetch":  true,
 	"WebSearch": true,
 	"LSP":       true,
+	"Skill":     true,
 }
 
 var safeTools = func() map[string]bool {

@@ -164,7 +164,7 @@ func TestACPSkillUsesSessionRegistry(t *testing.T) {
 			}
 		}
 	}
-	if !found || approvals.Load() != 1 {
+	if !found || approvals.Load() != 0 {
 		t.Fatalf("skill result=%v approvals=%d", found, approvals.Load())
 	}
 }
