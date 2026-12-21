@@ -368,7 +368,6 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 		{"/mcp", "MCP Servers"},
 		{"/plugin", "Plugins"},
 		{"/group", "Session Group"},
-		{"/flow", "Flows"},
 		{"/search", "Search Engine"},
 	}
 	for _, tc := range borderedPanels {
@@ -1139,14 +1138,14 @@ func TestResetConversationCancelsAndDrainsGroupAndSessionBackgroundCompletions(t
 	}()
 
 	bgCtx := h.sessionBackgroundContext()
-	flowComp := prev.Completion(session.PurposeFlow)
-	flowFinish, err := flowComp.Admission()(bgCtx, "test", ai.Model{ID: "m"}, &ai.Request{})
+	bgComp := prev.Completion(session.PurposeBtw)
+	bgFinish, err := bgComp.Admission()(bgCtx, "test", ai.Model{ID: "m"}, &ai.Request{})
 	if err != nil {
-		t.Fatalf("admit flow completion: %v", err)
+		t.Fatalf("admit background completion: %v", err)
 	}
 	go func() {
 		<-bgCtx.Done()
-		_ = flowFinish(context.Background(), nil, bgCtx.Err())
+		_ = bgFinish(context.Background(), nil, bgCtx.Err())
 	}()
 
 	start := time.Now()

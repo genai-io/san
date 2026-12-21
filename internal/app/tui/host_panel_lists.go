@@ -19,7 +19,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/secret"
@@ -506,7 +505,7 @@ func (h *Host) openHistoryPanel() {
 	h.showWideCard(panel)
 }
 
-// ── /loop, /group, /flow panels ─────────────────────────────────────────────
+// ── /loop, /group panels ────────────────────────────────────────────────────
 
 func (h *Host) openLoopPanel() {
 	if h.cron == nil {
@@ -621,40 +620,6 @@ func (h *Host) openGroupPanel() {
 			}
 		},
 		OnCancel: h.dismissOverlay,
-	})
-	h.showStandardCard(panel)
-}
-
-func (h *Host) openFlowPanel() {
-	dirs := h.flowDirs()
-	defs := flow.ListDefinitions(dirs...)
-	rows := make([]overlay.ListRow, 0, len(defs))
-	for _, d := range defs {
-		body, _ := flow.ReadDefinition(d.Name, dirs...)
-		desc := d.Description
-		if desc == "" {
-			desc = d.Path
-		}
-		rows = append(rows, overlay.ListRow{
-			ID:          d.Name,
-			Name:        d.Name,
-			Meta:        chat.ShortenPathForProject(d.Path, h.cwd),
-			Description: desc,
-			DetailBody:  body,
-			Enabled:     true,
-		})
-	}
-	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:             "⇶",
-		Title:             "Flows",
-		Tagline:           "saved workflow blueprints (/flow <goal> to draft)",
-		Searchable:        true,
-		ShowStatusDot:     true,
-		OpenDetailOnEnter: true,
-		SearchHint:        "Filter saved flows...",
-		EmptyMessage:      "No saved flows. Describe a goal with /flow <goal>.",
-		Hints:             "↑/↓ navigate · Enter inspect blueprint · Esc close",
-		OnCancel:          h.dismissOverlay,
 	})
 	h.showStandardCard(panel)
 }
@@ -1309,7 +1274,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 			ctx := context.Background()
 			resetCurrent := false
 			if h.session != nil && h.session.ID() == item.ID {
-				if h.streaming || h.compacting || h.branchSummarizing || h.autopilotDeciding || h.flowMainCapturing() {
+				if h.streaming || h.compacting || h.branchSummarizing || h.autopilotDeciding {
 					picker.SetStatus("Cannot delete the active session while busy", true)
 					return
 				}

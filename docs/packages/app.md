@@ -160,7 +160,7 @@ and TaskOutput/TaskStop, subject to disabled tools and native permission rules.
   flows are unsupported. Never enter secrets in ordinary forms.
 
 Non-text prompts, session listing/resume-without-replay, WebFetch/WebSearch,
-Workflow and Cron are not offered. Each session owns its background
+and Cron are not offered. Each session owns its background
 task tracker, stored under `~/.san/tasks/<session-id>/`. ACP is not a
 replacement for the TUI.
 
@@ -190,7 +190,7 @@ acceptance.
 
 At step boundaries, ordinary queued messages enter the agent inbox; slash
 commands wait until the turn ends and use the normal prompt-admission and command
-dispatch path. Side commands and workflow stops can still run mid-turn. Local
+dispatch path. Side commands can still run mid-turn. Local
 commands advance to the next queued item, while overlays pause delivery until
 closed. Leading image paths remain messages, and dispatch preserves the unrelated
 composer draft. Regression coverage lives in `internal/app/tui/host_orchestration_test.go`.
@@ -247,7 +247,6 @@ Files under `internal/app/tui`:
 | `host_session.go` | Session save/load, `/clear`, `/resume`, `/fork`, and transcript reconstruction. |
 | `host_background.go` | Background task tracking, worker completions, and git status bar polling. |
 | `host_autopilot.go` | Autopilot judge integration and mission continuation handling. |
-| `host_flow.go` | Workflow (`/flow`) orchestration and progress rendering. |
 | `host_cron_group.go` | Cron job triggers and multi-session group inbox handling. |
 | `host_recap.go` | Away-time return recap scheduling and display. |
 | `host_quota.go` | Asynchronous Copilot / ChatGPT subscription quota display in the status bar. |
@@ -349,8 +348,8 @@ keep continuation lines aligned with their values.
 When foreground workers overflow the live tail, `chat.RenderActiveWorkers`
 reserves their identity rows and compact rows for ordinary pending tool siblings
 before sharing recent details. The latest notice also keeps a row. Background
-tracker/workflow indicators spend only the height left after this reservation,
-so a long workflow cannot hide every foreground worker. Clipped indicator blocks
+tracker indicators spend only the height left after this reservation,
+so a long task list cannot hide every foreground worker. Clipped indicator blocks
 keep their leading newline; they never merge onto a tool's identity row. Space
 shortages show explicit tool/worker or detail omission counts. The composer and
 docked modal retain priority over all activity.

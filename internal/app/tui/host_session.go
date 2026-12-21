@@ -112,7 +112,6 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 			},
 		})
 	}
-	h.retireFlowMain()
 	h.resetSessionScopedState()
 	h.contextTokens = 0
 	h.cost = llm.CostTotal{}
@@ -154,7 +153,6 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
-	h.retireFlowMain()
 	h.releaseGroupOnSwitch()
 	h.resetSessionScopedState()
 	h.pendingQueue.clear()

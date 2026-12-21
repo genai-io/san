@@ -7,7 +7,6 @@ Task-oriented how-tos. For background, see [Concepts](../concepts/index.md); to 
 | [`getting-started`](getting-started.md) | Install, build, and run San for the first time. |
 | [Configuration](configuration.md) | Set provider credentials and scoped settings. |
 | [Slash commands](slash-commands.md) | Find an interactive command. |
-| [Flow](flow.md) | Write a collaboration blueprint, run it, and recover interrupted steps. |
 | [Loop scheduling](loop.md) | Schedule, inspect, and stop repeated prompts. |
 | [Permission compatibility](claude-permission-compat.md) | Configure Claude Code-compatible permission rules. |
 | [`inspector`](inspector.md) | Replay session transcripts with `san inspector`. |

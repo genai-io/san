@@ -28,7 +28,6 @@ and [dependency rules](../operations/dependency-rules.md) for ownership and laye
 | [subagent](subagent.md) | Subagent definitions and execution |
 | [task](task.md) | Background tasks and progress |
 | [tool](tool.md) | Tool schemas and execution |
-| [flow](flow.md) | Collaboration blueprints and subagent scheduling |
 
 Use package names for filenames and `.zh.md` for translations.
 New package pages follow the [template](TEMPLATE.md).

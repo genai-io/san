@@ -82,13 +82,13 @@
 2. **`Host.Submit(raw)`（`host_turn.go`）**：
    - 检查退出指令及 `UserPromptSubmit` hook（策略 hook 可阻止或改写输入）。
    - 写入持久化输入历史（`history.go` → `~/.san/history`）。
-   - 若当前正在流式推理、上下文压缩、分支摘要或处于 Flow 捕获态
-     （`h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()`），
+   - 若当前正在流式推理、上下文压缩或分支摘要中
+     （`h.streaming || h.compacting || h.branchSummarizing`），
      普通消息会连同粘贴图片附件一起排入 `h.pendingQueue`，通过 `chat.QueuePreview`
      显示在底部 Dock 上方（排队期间仍支持 `↑` 撤回编辑和 `Ctrl+U` 清空）。
      普通用户消息会在下一个步骤边界（当前工具批次结束后、下一次模型推理前）默认
      mid-turn 注入；slash 命令仍等待回合结束；旁路命令（`/btw`、`/recap`、`/group`）
-     与 `/flow stop` 仍立即执行。
+     仍立即执行。
    - 否则分发 slash 命令（Path B）、`!` shell 命令，或通过 `dispatchTurnWithDisplay`
      发起新一轮 agent 对话：
      - 解析粘贴与文件引用的图片（`host_images.go`）。
@@ -109,7 +109,7 @@
 - 交互式面板（`/models`、`/resume`、`/settings`、`/reflect`、`/tasks`、`/memory`、
   `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）
   通过 `engine.ShowOverlay(...)` 挂载对应的 `overlay.*` 组件。
-- 提示词型命令（自定义 Markdown 命令、`/init`、`/flow`、`/loop`）展开提示词后
+- 提示词型命令（自定义 Markdown 命令、`/init`、`/loop`）展开提示词后
   经 `dispatchTurnWithDisplay(...)` 汇入 Path A。
 
 ## Path C —— 后台触发器与信箱

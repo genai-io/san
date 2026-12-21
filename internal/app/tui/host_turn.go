@@ -65,11 +65,11 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// While a turn is streaming, compacting, summarizing a branch, or a Flow lease
-	// is capturing, only side commands (/btw, /recap, /group) and /flow stop execute
-	// immediately; all other slash commands and prompts queue until the boundary finishes.
+	// While a turn is streaming, compacting, or summarizing a branch, only side
+	// commands (/btw, /recap, /group) execute immediately; all other slash commands
+	// and prompts queue until the boundary finishes.
 	if h.foregroundBusy() {
-		if isSideCommand(text) || isFlowStopCommand(text) {
+		if isSideCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
 			return
@@ -164,15 +164,6 @@ func (q *promptQueue) pop() (queuedPrompt, bool) {
 	return item, true
 }
 
-func (q *promptQueue) drainTexts() []string {
-	if len(q.items) == 0 {
-		return nil
-	}
-	out := q.texts()
-	q.clear()
-	return out
-}
-
 func (q *promptQueue) clear() int {
 	n := len(q.items)
 	q.items = nil
@@ -224,11 +215,11 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 }
 
 func (h *Host) foregroundBusy() bool {
-	return h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()
+	return h.streaming || h.compacting || h.branchSummarizing
 }
 
 func (h *Host) canSteerMidTurn() bool {
-	return h.streaming && !h.compacting && !h.branchSummarizing && !h.flowMainCapturing()
+	return h.streaming && !h.compacting && !h.branchSummarizing
 }
 
 func (h *Host) injectMidTurnQueuedPrompt() bool {
@@ -692,7 +683,7 @@ func (h *Host) applyOutboxBatch(outbox <-chan core.Event, events []core.Event, c
 		}
 	}
 	if closed {
-		h.finishStreaming(nil, core.Result{}, false)
+		h.finishStreaming(nil, core.Result{})
 		dirty = true
 	}
 	if dirty {
@@ -869,7 +860,6 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if e.Result.Finalization != nil {
 			e.Result.Finalization.Acknowledge(core.ErrTurnCompleted)
 		}
-		flowOwned := h.finishFlowMain(e.Result, nil)
 		if e.Result.StopReason == core.StopError && e.Result.StopDetail != "" {
 			h.addNotice(chat.NoticeError, e.Result.StopDetail)
 		}
@@ -879,7 +869,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		}
 		h.autopilotRecoveries = 0
 		h.autopilotOfferDismissed = false
-		h.finishStreaming(stopErr, e.Result, flowOwned)
+		h.finishStreaming(stopErr, e.Result)
 
 	case core.AgentStopped:
 		if h.runtime != nil {
@@ -889,11 +879,10 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			h.compacting = false
 			h.view.Wait.Stop()
 		}
-		h.failFlowMain(e.Err)
 		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 			h.fireStopFailureHook(e.Err)
 		}
-		h.finishStreaming(e.Err, core.Result{}, false)
+		h.finishStreaming(e.Err, core.Result{})
 		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 			h.autopilotRecover(e.Err)
 		}
@@ -949,7 +938,7 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 	}
 }
 
-func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool) {
+func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	if h.activeAssistant != nil {
 		h.activeAssistant.Finish(false)
 		h.activeAssistant = nil
@@ -983,10 +972,6 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {
 		h.pollGitBarAsync()
-	}
-	if flowOwned || h.flowMainCapturing() {
-		h.startFlowMainNode()
-		return
 	}
 	if stopErr == nil {
 		h.showStopNotice(result)

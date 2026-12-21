@@ -31,7 +31,7 @@ func TestAgentEnvelopeTaskNoticeAndExpansion(t *testing.T) {
 	}
 }
 
-func TestAgentEnvelopeIdentityAndGroupAndFlow(t *testing.T) {
+func TestAgentEnvelopeIdentityAndGroup(t *testing.T) {
 	ctx := tui.RenderContext{Theme: LightTheme()}
 	identities := map[string]AgentDisplay{
 		"a1": {ID: "a1", Name: "reviewer", ColorKey: 0},
@@ -49,12 +49,6 @@ func TestAgentEnvelopeIdentityAndGroupAndFlow(t *testing.T) {
 	gotGroup := ansi.Strip(strings.Join(groupEnv.Render(ctx, 100), "\n"))
 	if !strings.Contains(gotGroup, "From @api: schema ready") || !strings.Contains(gotGroup, "+1 more") {
 		t.Fatalf("unexpected group envelope:\n%s", gotGroup)
-	}
-
-	flowEnv := NewAgentEnvelope(`<task-notification task-id="f1" scheduler="true" status="completed" agent-name="release" duration-ms="4000">Shipped **v2**</task-notification>`, nil, nil)
-	gotFlow := ansi.Strip(strings.Join(flowEnv.Render(ctx, 100), "\n"))
-	if !strings.Contains(gotFlow, "Flow · release · Completed · 4s") || !strings.Contains(gotFlow, "Shipped") {
-		t.Fatalf("unexpected flow envelope:\n%s", gotFlow)
 	}
 }
 

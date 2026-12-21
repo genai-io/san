@@ -244,15 +244,3 @@ func isRoutineStopReason(reason string) bool {
 		return false
 	}
 }
-
-// flowLabel renders a neutral Flow heading ("Flow" or "Flow · <title>").
-func flowLabel(th *theme.Theme, title string) string {
-	if th == nil {
-		th = DarkTheme()
-	}
-	label := th.Style().Fg(th.Text).Bold().Render("Flow")
-	if title != "" {
-		label += th.Fg(th.Text, " · "+title)
-	}
-	return label
-}

@@ -259,7 +259,8 @@ const asides = new Map([
   ['memory-update', {name:'Auto Memory', operation:'Update'}],
   ['auto-skill', {name:'Auto Skill', operation:'Review'}],
   ['btw', {name:'By the Way'}], ['recap', {name:'Recap'}], ['suggest', {name:'Suggestion'}],
-  ['flow', {name:'Flow Draft'}], ['autopilot', {name:'AutoPilot'}],
+  ['flow', {name:'Flow Draft'}], // legacy: historical /flow sessions
+  ['autopilot', {name:'AutoPilot'}],
 ]);
 const inferenceLabels = new Map([
   ['judge', 'Judge Side'], ['group', 'Group Side'], ['compaction', 'Compaction'], ['hook', 'Hook'],

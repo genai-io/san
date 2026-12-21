@@ -13,8 +13,6 @@ import (
 // AgentTask represents a background agent task
 // It implements the BackgroundTask interface
 type AgentTask struct {
-	parentTaskID    string // scheduler that launched this task; fixed before registration
-	scheduler       bool   // coordinates child agent tasks instead of running a turn
 	parentSessionID string // fixed before registration
 
 	ID          string     // Unique task ID
@@ -44,16 +42,13 @@ type AgentTask struct {
 	stopRequested    bool
 	foreground       bool
 	attemptOutput    bytes.Buffer
-	result           string // Full final answer for the current attempt; independent of bounded output.
-	resultDisplayed  bool   // The answer already rendered through its native main turn.
 	launchState      any
-	permissionMode   string           // Effective mode resolved before the worker starts.
-	activity         []string         // Bounded recent meaningful progress for native presentation.
-	progress         string           // Latest non-metadata activity for the live tracker.
-	outputErr        string           // First output-log failure; a nonempty path alone is not proof of durability.
-	liveView         string           // Current structured progress, if the caller supplies one.
-	liveRender       func(int) string // Optional width-aware live renderer.
-	done             chan struct{}    // Closed when task completes
+	permissionMode   string        // Effective mode resolved before the worker starts.
+	activity         []string      // Bounded recent meaningful progress for native presentation.
+	progress         string        // Latest non-metadata activity for the live tracker.
+	outputErr        string        // First output-log failure; a nonempty path alone is not proof of durability.
+	liveView         string        // Current structured progress, if the caller supplies one.
+	done             chan struct{} // Closed when task completes
 
 	lifecyclePending    []TaskInfo
 	lifecyclePublishing bool
@@ -90,14 +85,6 @@ func NewAgentTask(id, agentName, description string, ctx context.Context, cancel
 		},
 	})
 	return task
-}
-
-// MarkScheduler identifies a task that schedules child agent tasks, such as a
-// Flow run. Mark before registration so lifecycle observers see it.
-func (t *AgentTask) MarkScheduler() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.scheduler = true
 }
 
 // SetSourceMessageSeq retains evidence only for the selected execution.
@@ -178,27 +165,6 @@ func (t *AgentTask) GetDescription() string {
 	return t.Description
 }
 
-// SetResult retains the full final answer in TaskInfo.Result and replaces the
-// bounded output with its UTF-8-safe head. The append-only log still records the
-// full answer and all prior output records.
-func (t *AgentTask) SetResult(result string) {
-	t.mu.Lock()
-	t.result = result
-	t.resultDisplayed = false
-	t.attemptOutput.Reset()
-	t.attemptOutput.WriteString(core.UTF8Prefix(result, maxOutputBufferSize))
-	outputFile := t.OutputFile
-	t.mu.Unlock()
-	t.recordOutput(outputFile, outputRecord{Event: "task.output", Content: result})
-}
-
-// MarkResultDisplayed avoids repeating a result already shown by a native turn.
-func (t *AgentTask) MarkResultDisplayed() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.resultDisplayed = true
-}
-
 // AppendOutput appends data to the output buffer
 func (t *AgentTask) AppendOutput(data []byte) {
 	t.mu.Lock()
@@ -260,26 +226,6 @@ func (t *AgentTask) SetLiveView(view string) {
 	t.mu.Lock()
 	t.liveView = view
 	t.mu.Unlock()
-}
-
-// SetLiveViewRenderer lets a structured task reflow its live view when the
-// terminal width changes. The caller owns synchronization of renderer state.
-func (t *AgentTask) SetLiveViewRenderer(render func(int) string) {
-	t.mu.Lock()
-	t.liveRender = render
-	t.mu.Unlock()
-}
-
-// RenderLiveView returns a width-aware view when supplied, otherwise the last
-// snapshot. It never calls the renderer while holding the task lock.
-func (t *AgentTask) RenderLiveView(width int) string {
-	t.mu.RLock()
-	render, snapshot := t.liveRender, t.liveView
-	t.mu.RUnlock()
-	if render != nil {
-		return render(width)
-	}
-	return snapshot
 }
 
 // GetOutput returns the current output
@@ -430,8 +376,6 @@ func (t *AgentTask) statusLocked() TaskInfo {
 	return TaskInfo{
 		Attempt:         t.attempt,
 		Attempts:        append([]AttemptInfo(nil), t.attempts...),
-		ParentTaskID:    t.parentTaskID,
-		Scheduler:       t.scheduler,
 		ParentSessionID: t.parentSessionID,
 
 		ID:               t.ID,
@@ -442,8 +386,6 @@ func (t *AgentTask) statusLocked() TaskInfo {
 		EndTime:          t.EndTime,
 		Error:            t.Error,
 		Output:           t.attemptOutput.String(),
-		Result:           t.result,
-		ResultDisplayed:  t.resultDisplayed,
 		OutputFile:       t.inspectionPathLocked(),
 		OutputError:      t.outputErr,
 		Progress:         t.progress,

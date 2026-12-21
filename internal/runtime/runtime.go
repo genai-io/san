@@ -375,9 +375,9 @@ func (s *Runtime) Tools() *core.Tools {
 	return s.run.agent.Tools()
 }
 
-// ParentToolSource binds worker launches to their owner's catalogue. A Flow can
-// start before the first main turn; in that case use the host's startup catalogue.
-// Never borrow a replacement session's running tools.
+// ParentToolSource binds worker launches to their owner's catalogue, falling back
+// to the host's startup catalogue before the first main turn. Never borrow a
+// replacement session's running tools.
 func (s *Runtime) ParentToolSource(owner *session.Session, startup []core.ToolSchema) func() []string {
 	names := func(schemas []core.ToolSchema) []string {
 		out := make([]string, 0, len(schemas))

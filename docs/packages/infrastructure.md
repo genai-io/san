@@ -152,7 +152,7 @@ by rename. Failed writes remove the temporary file and retain the old contents.
   inodes. Locks release when the callback exits or the process dies.
 - `TryLock(path)` takes the same kind of lock without waiting, returning
   `ErrLocked` when another handle (in this or another process) holds it, and a
-  release func otherwise. Use it for long-lived ownership such as a Flow run;
+  release func otherwise. Use it for long-lived process ownership;
   the OS releases it if the holder crashes.
 - Tests: `internal/infra/atomicfile/` covers concurrent replacement, process locking,
   permissions and path resolution.

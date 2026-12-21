@@ -111,8 +111,6 @@ type AttemptInfo struct {
 }
 
 type TaskInfo struct {
-	ParentTaskID    string
-	Scheduler       bool // A Flow-style scheduler task; its children carry ParentTaskID.
 	Attempt         int
 	Attempts        []AttemptInfo
 	ParentSessionID string
@@ -140,8 +138,6 @@ type TaskInfo struct {
 	ExitCode int
 
 	// Agent-specific fields
-	Result           string // Full final answer from SetResult; empty until set or after a new attempt.
-	ResultDisplayed  bool   // Already visible as a native main response; keep the completion receipt only.
 	AgentName        string
 	PermissionMode   string // Effective launch-time mode for ordinary subagent tasks.
 	SourceMessageSeq uint64
@@ -150,10 +146,3 @@ type TaskInfo struct {
 	TokenUsage       int
 	LiveView         string // Current display for a running structured task, if any.
 }
-
-// ScheduledChild reports a task launched by a scheduler task such as a Flow run.
-func (info TaskInfo) ScheduledChild() bool { return info.ParentTaskID != "" }
-
-// SchedulerManaged reports a scheduler task or one of its children. Their
-// lifecycle is shown to the user, not delivered to the main model.
-func (info TaskInfo) SchedulerManaged() bool { return info.Scheduler || info.ScheduledChild() }

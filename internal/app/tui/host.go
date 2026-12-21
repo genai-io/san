@@ -19,7 +19,6 @@ import (
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/flow"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -93,7 +92,6 @@ type Host struct {
 	commands     *command.Registry
 	tasks        *task.RunSet
 	cron         *cron.Scheduler
-	flows        *flow.Scheduler
 	tracker      *todo.Store
 	mcp          *mcp.ServerSet
 	plugins      *plugin.Registry
@@ -168,13 +166,10 @@ type Host struct {
 	pendingDecisions        sync.Map
 	isGit                   bool
 
-	// /loop cron, /group, /flow, images, and background reflection state
+	// /loop cron, /group, images, and background reflection state
 	cronQueue             []string
 	cronStop              chan struct{}
 	grp                   groupState
-	flowMain              *flowMainBridge
-	flowMainRequest       *flowMainRequest
-	flowMainStop          chan struct{}
 	pendingImages         map[int]core.Attachment
 	nextImageID           int
 	memoryUpdate          *memoryUpdateReq
@@ -389,8 +384,6 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		commands:              command.Default(),
 		tasks:                 tasks,
 		cron:                  cron.Default(),
-		flows:                 flow.NewScheduler(tasks),
-		flowMain:              newFlowMainBridge(),
 		tracker:               todo.NewStoreWithTasks(tasks),
 		mcp:                   mcp.Default(),
 		plugins:               plugin.Default(),
@@ -524,8 +517,6 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopQuotaLoop()
 	h.startCronLoop()
 	defer h.stopCronLoop()
-	h.startFlowMainPump()
-	defer h.stopFlowMainPump()
 	h.startAutoUpdate()
 	h.autoConnectMCP()
 	h.startGroupPolling()
@@ -617,10 +608,8 @@ func (h *Host) Close() error {
 	}
 	h.stopQuotaLoop()
 	h.stopCronLoop()
-	h.stopFlowMainPump()
 	h.cancelSessionBackground()
 	h.stopFileWatcher()
-	h.retireFlowMain()
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
 	h.exitGroup()
@@ -672,10 +661,6 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		}
 		if h.streaming || h.compacting || h.branchSummarizing || h.autopilotDeciding {
 			h.Interrupt()
-			return true
-		}
-		if h.hasRunningFlow() {
-			h.stopFlowCommand(nil)
 			return true
 		}
 		now := time.Now()
@@ -887,7 +872,7 @@ func (h *Host) routeSlot(slot setting.ModelSlot, override ...setting.ModelConfig
 		Slot:                slot,
 		Override:            ov,
 		Fallback:            h.mainTarget(),
-		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup || slot == setting.SlotFlowDraft,
+		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup,
 	})
 }
 
@@ -1209,6 +1194,13 @@ func (h *Host) renderExitTranscript() string {
 		return ""
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+func (h *Host) viewportWidth() int {
+	if h.termSize.Width > 0 {
+		return h.termSize.Width
+	}
+	return 100
 }
 
 func (h *Host) promptActive() bool {

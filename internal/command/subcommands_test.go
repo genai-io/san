@@ -8,11 +8,11 @@ import (
 func TestMatchingCompletesSubcommandsByLevel(t *testing.T) {
 	r := &Registry{}
 	for query, want := range map[string][]string{
-		"/flow ":               {"flow list", "flow show", "flow run", "flow stop", "flow new", "flow from-skill", "flow edit", "flow inspect"},
-		"/flow sh":             {"flow show"},
+		"/loop ":               {"loop once", "loop list", "loop delete"},
+		"/loop o":              {"loop once"},
 		"/plugin marketplace ": {"plugin marketplace list", "plugin marketplace add", "plugin marketplace remove", "plugin marketplace sync"},
 		"/memory edit g":       {"memory edit global"},
-		"/flow show ":          nil,
+		"/loop list ":          nil,
 	} {
 		var got []string
 		for _, info := range r.Matching(query) {

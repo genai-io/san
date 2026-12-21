@@ -29,7 +29,6 @@ import (
 //go:embed guides/writing-a-skill.md
 //go:embed guides/writing-a-subagent.md
 //go:embed guides/writing-a-plugin.md
-//go:embed guides/flow.md
 //go:embed guides/loop.md
 //go:embed guides/autopilot.md
 var Files embed.FS
@@ -46,7 +45,7 @@ func Index() []Group {
 		{Label: "Config & commands", Paths: []string{"guides/configuration.md", "guides/slash-commands.md"}},
 		{Label: "Permissions, personas & memory", Paths: []string{"concepts/permission-model.md", "concepts/persona.md", "concepts/auto-memory.md"}},
 		{Label: "Extensions", Paths: []string{"guides/writing-a-skill.md", "guides/writing-a-subagent.md", "guides/writing-a-plugin.md"}},
-		{Label: "Automation", Paths: []string{"guides/flow.md", "guides/loop.md", "guides/autopilot.md"}},
+		{Label: "Automation", Paths: []string{"guides/loop.md", "guides/autopilot.md"}},
 	}
 }
 

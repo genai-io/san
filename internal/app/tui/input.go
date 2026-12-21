@@ -60,16 +60,6 @@ func isSideCommand(input string) bool {
 	return ok && (name == "btw" || name == "recap" || name == "group")
 }
 
-// isFlowStopCommand keeps `/flow stop` out of the foreground input queue.
-func isFlowStopCommand(input string) bool {
-	name, args, ok := command.ParseCommand(input)
-	if !ok || name != "flow" {
-		return false
-	}
-	fields, err := command.SplitArguments(args)
-	return err == nil && len(fields) > 0 && fields[0] == "stop" && len(fields) <= 2
-}
-
 // skillCommandInfos projects enabled skills into slash-command completion rows.
 func skillCommandInfos() []command.Info {
 	svc := skill.DefaultIfInit()

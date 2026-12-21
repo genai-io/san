@@ -26,9 +26,6 @@ func TestPromptParsingHelpers(t *testing.T) {
 	if !isSideCommand("/btw why") || !isSideCommand("/recap") || !isSideCommand("/group status") || isSideCommand("/help") {
 		t.Fatal("isSideCommand mismatch")
 	}
-	if !isFlowStopCommand("/flow stop") || !isFlowStopCommand("/flow stop run-1") || isFlowStopCommand("/flow run demo") || isFlowStopCommand("/flow stop a b") {
-		t.Fatal("isFlowStopCommand mismatch")
-	}
 }
 
 func TestHandleInitCommand(t *testing.T) {

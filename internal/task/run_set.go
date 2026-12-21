@@ -61,24 +61,6 @@ func (m *RunSet) CreateAgentTask(id, agentName, description string, ctx context.
 	return task
 }
 
-// CreateChildAgentTask registers a managed child with ownership set before publication.
-func (m *RunSet) CreateChildAgentTask(id, parentID, name, description string, ctx context.Context, cancel context.CancelFunc) *AgentTask {
-	task := NewAgentTask(id, name, description, ctx, cancel, m.outputPath(id))
-	task.parentSessionID = m.ownerSession(ctx)
-	task.parentTaskID = parentID
-	m.RegisterTask(task)
-	return task
-}
-
-// CreateSchedulerTask registers a task that schedules child agent tasks.
-func (m *RunSet) CreateSchedulerTask(id, name, description string, ctx context.Context, cancel context.CancelFunc) *AgentTask {
-	task := NewAgentTask(id, name, description, ctx, cancel, m.outputPath(id))
-	task.parentSessionID = m.ownerSession(ctx)
-	task.MarkScheduler()
-	m.RegisterTask(task)
-	return task
-}
-
 // SetOutputDir changes only this run set's output store. Multiple run sets can
 // therefore coexist without redirecting one another's task logs.
 func (m *RunSet) SetOutputDir(dir string) error {

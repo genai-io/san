@@ -425,7 +425,8 @@ func (p *Projection) applyPayload(e Event, replaying bool) error {
 
 func (p *Projection) validateInferenceStart(v InferenceStartPayload) error {
 	switch v.Purpose {
-	case PurposeTurn, PurposeFlow, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeBranchSummary, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+	case PurposeTurn, PurposeBtw, PurposeRecap, PurposeSuggest, PurposeCompaction, PurposeBranchSummary, PurposeJudge, PurposeHook, PurposeAutopilot, PurposeGroup, PurposeRecall, PurposeMemoryUpdate, PurposeAutoSkill:
+	case "flow": // legacy: retained so historical /flow sessions replay cleanly
 	default:
 		return invalidEvent("unknown inference purpose %q", v.Purpose)
 	}

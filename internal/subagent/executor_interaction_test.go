@@ -7,23 +7,6 @@ import (
 	"github.com/genai-io/san/internal/tool"
 )
 
-func TestFlowInteractionSourceIsAnIndependentSnapshot(t *testing.T) {
-	origin := &tool.FlowOrigin{TaskID: "flow-run", Name: "review", NodeID: "check", WorkerLabel: "item-2"}
-	run := &preparedRun{
-		req:    tool.AgentExecRequest{Flow: origin, ParentToolCallID: "flow-call"},
-		cfg:    &runConfig{displayName: "worker", permMode: PermissionDefault},
-		hookID: "worker-id", cwd: "/worker/cwd",
-	}
-	source := run.interactionSource(context.Background())
-	if source.Flow == nil || source.Flow == origin || *source.Flow != *origin || source.AgentID != "worker-id" || source.TaskID != "" || source.ParentToolCallID != "flow-call" || source.WorkingDirectory != "/worker/cwd" {
-		t.Fatalf("source lost provenance or worker identity: %+v", source)
-	}
-	source.Flow.NodeID = "changed-by-consumer"
-	if origin.NodeID != "check" {
-		t.Fatal("interaction consumer changed the execution request's origin")
-	}
-}
-
 func TestInteractionPromptDoesNotOverrideHardRejects(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

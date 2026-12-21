@@ -38,10 +38,9 @@ func (s *Registry) BuiltinNames() map[string]Info
 func (s *Registry) CustomCommands() []Info
 func (s *Registry) DynamicCommands() []Info
 
-// Quoted arguments shared by execution, completion, and generated commands.
+// Quoted arguments shared by execution and completion.
 func ScanArguments(args string) ([]Argument, error)
 func SplitArguments(args string) ([]string, error)
-func QuoteArgument(value string) string
 
 // Package-level access
 func Initialize(opts Options)
@@ -67,12 +66,11 @@ func ResetDefaultRegistry()          // test-only
 - `Matching` ranks results: exact, prefix, prefix of a later word (`:` `-`
   `_` boundaries), substring, then in-order subsequence; ties sort by name.
 - `subcommands.go` — static command paths and descriptions for the slash
-  palette. The app adds suggestions that require live state: `/group` values
-  and saved names after `/flow show` or `/flow run`. Each handler
-  still owns execution and argument validation.
+  palette. The app adds suggestions that require live state such as `/group`
+  values. Each handler still owns execution and argument validation.
 - `arguments.go` — quote-aware argument parsing with source ranges for
   completion. Scanning preserves unfinished quoted fields; execution rejects
-  unfinished quotes. Generated arguments use the same quoting rules.
+  unfinished quotes.
 
 ## Lifecycle
 

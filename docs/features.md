@@ -7,7 +7,7 @@
 Browse by capability:
 
 - [Memory and learning](#memory-and-learning) — memory, instructions, and skills learned from work.
-- [Agent and session collaboration](#agent-and-session-collaboration) — delegate, exchange messages, or run a blueprint.
+- [Agent and session collaboration](#agent-and-session-collaboration) — delegate work and exchange messages across sessions.
 - [Sessions, tasks, and automation](#sessions-tasks-and-automation) — resume work, schedule prompts, and supervise jobs.
 - [Tools and extensions](#tools-and-extensions) — skills, plugins, MCP, hooks, and commands.
 - [Models, behavior, and permissions](#models-behavior-and-permissions) — configure the agent and its limits.
@@ -41,21 +41,13 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `[Sending session] --> [Member inbox on disk] --> [Receiving session]`
 
-- [Flow: collaboration blueprints](blogs/flow.md) — Declares which steps depend on each other instead of relying on one agent to remember the order. The scheduler can launch independent ready steps through San's existing task system. Step checkpoints let retries or resumes reuse completed work outside the rerun scope.
-
-  ```text
-  [Blueprint] --> [Scheduler]
-                       +--> [Ready step A] --> checkpoint A
-                       +--> [Ready step B] --> checkpoint B
-  ```
-
 ## Sessions, tasks, and automation
 
 - [Sessions](blogs/session-management.md) — Resume a conversation after closing San, or fork it to try a different approach without changing the original thread. Compaction shortens what the model sees next without erasing earlier messages from the history.
 
   `Committed events -> validated replay -> history and active context`
 
-- [Tasks and processes](packages/task.md) — Tracks actual running work separately from the agent's planning todos. Shell jobs, workers, and schedulers are tied to their launching session; the manager tracks lifecycle state and streams shell output to task logs. The UI can inspect or stop live work.
+- [Tasks and processes](packages/task.md) — Tracks actual running work separately from the agent's planning todos. Shell jobs and background workers are tied to their launching session; the manager tracks lifecycle state and streams shell output to task logs. The UI can inspect or stop live work.
 
   `Background work -> session-owned task -> status, output, or stop`
 
@@ -122,7 +114,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Interaction and inspection
 
-- [Aside](concepts/aside.md) — A focused model call outside the main conversation. See when Auto Memory, Auto Skill, By the Way, AutoPilot, Recap, Suggestion, and Flow Draft run and what they return.
+- [Aside](concepts/aside.md) — A focused model call outside the main conversation. See when Auto Memory, Auto Skill, By the Way, AutoPilot, Recap, and Suggestion run and what they return.
 
 - [CLI](guides/getting-started.md) — Offers both interactive work and one-shot use from scripts. `san` opens the terminal UI, where turns can pause for input or approvals. `san -p` or piped input selects the headless path, which runs one request and writes the answer to stdout.
 

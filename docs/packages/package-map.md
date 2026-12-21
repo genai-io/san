@@ -51,7 +51,6 @@ Agent, persistence, and orchestration:
 | `internal/task` | `feature` | Background task storage and shutdown, bash and agent task execution, output storage. |
 | `internal/todo` | `feature` | Agent to-do list state and background worker items. |
 | `internal/subagent` | `feature` | Subagent registry, loading, matching, execution, storage, progress tools. |
-| `internal/flow` | `feature` | Collaboration blueprints, validation, dependency scheduling, bounded loops/fan-out and checkpoint recovery. Nodes use the existing subagent executor; task detail stays native. |
 | `internal/group` | `feature` | Groups of sessions on one machine: member files, per-member inboxes, online status from pid and process start time. |
 | `internal/cron` | `feature` | Cron definitions, storage, service, loop. |
 | `internal/reflect/recap` | `feature` | Return recap instructions and model-response handling; the TUI owns timing and display. |
