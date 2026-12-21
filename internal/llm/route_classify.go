@@ -127,6 +127,50 @@ func ClassifyTask(prompt string, hasImages bool) (TaskComplexity, string) {
 	return ComplexityStandard, "standard"
 }
 
+// FormatRouteReason maps internal router reason codes into concise,
+// human-friendly status labels shared across the TUI status bar, transcript
+// notices, and subagent activity rows.
+func FormatRouteReason(raw string) (label string, escalated bool, isFallback bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false, false
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "sticky "); ok {
+		return "cached " + strings.TrimSpace(rest), false, false
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "escalate:"); ok {
+		rest = strings.TrimSpace(rest)
+		if rest == "standard" {
+			return "↑ standard", true, false
+		}
+		sub, _, _ := FormatRouteReason(rest)
+		if sub == "" {
+			sub = "upgraded"
+		}
+		return "↑ " + sub, true, false
+	}
+	switch trimmed {
+	case "standard":
+		return "", false, false
+	case "simple-task":
+		return "fast", false, false
+	case "complex-task":
+		return "complex", false, false
+	case "stack-trace":
+		return "stack trace", false, false
+	case "long-prompt":
+		return "long prompt", false, false
+	case "multi-step":
+		return "multi-step", false, false
+	case "multimodal-analysis":
+		return "multimodal", false, false
+	case "fallback", "fallback-main":
+		return "fallback", false, true
+	default:
+		return trimmed, false, false
+	}
+}
+
 func hasCodingCue(lower string) bool {
 	for _, w := range standardCodingWords {
 		if containsWordPhrase(lower, w) {

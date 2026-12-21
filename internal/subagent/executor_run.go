@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -281,7 +282,7 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 	}
 	var onToolExec func(string, map[string]any)
 	if run.req.OnActivity != nil {
-		run.streamActivity(fmt.Sprintf("Model: %s", run.cfg.modelID))
+		run.streamActivity(formatSubagentModelActivity(run.cfg))
 		run.streamActivity(fmt.Sprintf("Mode: %s · max %d steps", displayPermissionMode(run.cfg.permMode), run.cfg.maxSteps))
 		onToolExec = func(name string, params map[string]any) {
 			msg := formatToolActivityLimit(name, params, run.req.ActivityMaxChars)
@@ -363,6 +364,12 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 				store = e.modelRouter.Store()
 			}
 			run.cfg.effort = llm.ResolveThinkingEffortForModel(e.provider, store, &llm.CurrentModelInfo{ModelID: e.parentModelID}, run.cfg.effort)
+		}
+		if run.cfg.routeName != "" {
+			run.cfg.routeReason = "fallback-main"
+		}
+		if run.req.OnActivity != nil {
+			run.streamActivity(formatSubagentModelActivity(run.cfg))
 		}
 		if run.recording != nil {
 			if updateErr := run.recording.Append(ctx, session.Event{Type: session.EventSessionUpdate, Payload: session.SessionUpdatePayload{Config: &session.ConfigPatch{Provider: session.SetField(e.provider.Name()), Model: session.SetField(e.parentModelID)}}}); updateErr != nil {
@@ -484,4 +491,21 @@ func (e *Executor) finalizeResult(run *preparedRun, result *core.Result, success
 		Activity:         append([]string(nil), run.activity...),
 		Error:            errMsg,
 	}
+}
+
+func formatSubagentModelActivity(cfg *runConfig) string {
+	if cfg == nil {
+		return "Model: "
+	}
+	if cfg.routeName == "" {
+		return fmt.Sprintf("Model: %s", cfg.modelID)
+	}
+	label := fmt.Sprintf("Model: %s → %s", cfg.routeName, cfg.modelID)
+	if cfg.effort != "" && cfg.effort != "off" && cfg.effort != "none" {
+		label += " (" + cfg.effort + ")"
+	}
+	if reason, _, _ := llm.FormatRouteReason(cfg.routeReason); reason != "" {
+		label += " · " + strings.TrimPrefix(reason, "↑ ")
+	}
+	return label
 }

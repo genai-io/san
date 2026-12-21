@@ -31,3 +31,80 @@ func TestNoticeAlignmentIconsAndInPlaceUpdate(t *testing.T) {
 		t.Fatalf("multiline warning notice = %q, want %q", got, "⚠ line one\n  line two\n")
 	}
 }
+
+func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	// Normal pick omits noisy "standard" reason, includes effort cleanly.
+	n1 := NewAutoRouteNotice(AutoRouteTransition{
+		Show:   true,
+		Model:  "Gemini 4 Neon",
+		Effort: "low",
+		Reason: "standard",
+	})
+	got1 := ansi.Strip(strings.Join(n1.Render(ctx, 80), "\n"))
+	if got1 != "◈ Auto → Gemini 4 Neon (low)\n" {
+		t.Fatalf("standard auto notice = %q", got1)
+	}
+
+	// Escalation renders crisp upward arrow and human-readable reason.
+	n2 := NewAutoRouteNotice(AutoRouteTransition{
+		Show:      true,
+		Model:     "Gemini 4 Neon",
+		Effort:    "high",
+		Reason:    "escalate:complex-task",
+		Escalated: true,
+	})
+	got2 := ansi.Strip(strings.Join(n2.Render(ctx, 80), "\n"))
+	if got2 != "◈ Auto ↑ Gemini 4 Neon (high) · complex\n" {
+		t.Fatalf("escalated auto notice = %q", got2)
+	}
+
+	// StatusBar displays "◈ auto → Model (effort) · cached 18k" on wide terminals and drops reason first on narrow ones.
+	sb := NewStatusBar()
+	sb.Update(Status{
+		AutoActive:    true,
+		ModelName:     "Gemini 4 Neon",
+		Thinking:      "low",
+		RouteReason:   "sticky 18k",
+		ContextTokens: 18_000,
+		ContextWindow: 1_000_000,
+	})
+	wide := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(wide, "◈ auto → Gemini 4 Neon (low)") || !strings.Contains(wide, "cached 18k") {
+		t.Fatalf("wide auto status bar = %q", wide)
+	}
+	narrow := ansi.Strip(strings.Join(sb.Render(ctx, 48), "\n"))
+	if !strings.Contains(narrow, "◈ auto → Gemini 4 Neon (low)") {
+		t.Fatalf("narrow auto status bar should preserve auto model: %q", narrow)
+	}
+	if strings.Contains(narrow, "cached 18k") {
+		t.Fatalf("narrow auto status bar should drop low-priority reason first: %q", narrow)
+	}
+
+	// Escalation from simple to standard must say "standard", not "complex".
+	nStdEsc := NewAutoRouteNotice(AutoRouteTransition{
+		Show:      true,
+		Model:     "GPT-5.4",
+		Effort:    "medium",
+		Reason:    "escalate:standard",
+		Escalated: true,
+	})
+	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "◈ Auto ↑ GPT-5.4 (medium) · standard\n" {
+		t.Fatalf("standard escalation notice = %q", got)
+	}
+
+	// Narrow wrapping keeps every continuation line strictly within cols-1.
+	for _, row := range n2.Render(ctx, 24) {
+		if w := ansi.Width(row); w > 23 {
+			t.Fatalf("wrapped auto notice row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
+		}
+	}
+
+	// Unavailable Auto pool renders explicit unavailable badge without stale RouteReason.
+	sb.Update(Status{AutoActive: true, RouteReason: "sticky 18k"})
+	unavail := ansi.Strip(strings.Join(sb.Render(ctx, 80), "\n"))
+	if !strings.Contains(unavail, "◈ auto · unavailable") || strings.Contains(unavail, "cached 18k") {
+		t.Fatalf("unavailable auto status bar = %q", unavail)
+	}
+}

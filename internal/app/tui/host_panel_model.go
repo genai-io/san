@@ -460,10 +460,14 @@ func (h *Host) openModelPicker() {
 			}
 			if setting.IsAutoModel(h.activeRoute) {
 				if len(effectivePool) > 0 {
-					_ = h.activateAutoMain()
+					if err := h.activateAutoMain(); err != nil {
+						h.activeRouteReason = ""
+						h.autoAnnounced = false
+					}
 				} else {
 					h.activeRoute = ""
 					h.activeRouteReason = ""
+					h.autoAnnounced = false
 					h.refreshStatus()
 				}
 			} else if h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model) && len(effectivePool) > 0 {
@@ -582,6 +586,7 @@ func (h *Host) openModelPicker() {
 					if h.routeState.Active.ProviderID == pid && (h.routeState.Active.AuthMethod == "" || h.routeState.Active.AuthMethod == auth) {
 						h.routeState = llm.RouteSessionState{}
 						h.activeRouteReason = ""
+						h.autoAnnounced = false
 					}
 					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil
@@ -620,6 +625,7 @@ func (h *Host) applyMainSlotLive() {
 		if h.activeRoute != "" {
 			h.activeRoute = ""
 			h.activeRouteReason = ""
+			h.autoAnnounced = false
 			h.routeState = llm.RouteSessionState{}
 			h.refreshStatus()
 			h.redraw()
@@ -645,6 +651,7 @@ func (h *Host) applyMainSlotLive() {
 	}
 	h.activeRoute = ""
 	h.activeRouteReason = ""
+	h.autoAnnounced = false
 	h.routeState = llm.RouteSessionState{}
 	h.provider = resolved.Provider
 	h.currentModel = resolved.CurrentModelInfo()
@@ -682,6 +689,7 @@ func (h *Host) activateAutoMain() error {
 	}
 	h.activeRoute = setting.AutoRouteName
 	h.activeRouteReason = resolved.RouteReason
+	h.autoAnnounced = false
 	h.routeState = llm.RouteSessionState{
 		RouteName:       setting.AutoRouteName,
 		Active:          resolved,
@@ -740,6 +748,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 
 	h.activeRoute = ""
 	h.activeRouteReason = ""
+	h.autoAnnounced = false
 	h.routeState = llm.RouteSessionState{}
 	h.provider = prov
 	h.currentModel = &llm.CurrentModelInfo{

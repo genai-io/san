@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
@@ -158,6 +159,69 @@ func renderAutopilotLines(th *theme.Theme, note string, warning bool, width int)
 		rows = append(rows, "  "+wl)
 	}
 	return rows
+}
+
+// AutoRouteTransition describes one visible Auto routing pick or escalation
+// announced on the transcript's 2-column left rail.
+type AutoRouteTransition struct {
+	Show      bool
+	Model     string
+	Effort    string
+	Reason    string
+	Escalated bool
+}
+
+// FormatAutoRouteReason maps internal router reason tokens into concise,
+// human-friendly status labels.
+func FormatAutoRouteReason(raw string) (label string, escalated bool, isFallback bool) {
+	return llm.FormatRouteReason(raw)
+}
+
+// NewAutoRouteNotice renders a calm single-line Auto routing announcement on
+// San's 2-column left rail (e.g. "◈ Auto ↑ Gemini 4 Neon (high) · complex").
+func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
+	return &RichNotice{
+		render: func(ctx tui.RenderContext, cols int) []string {
+			if strings.TrimSpace(t.Model) == "" {
+				return nil
+			}
+			th := ctx.ThemeOrDefault()
+			prefix := th.Fg(th.Focus, "◈ ")
+			prefixW := ansi.Width(prefix)
+			innerW := max(1, cols-1-prefixW)
+			contPad := strings.Repeat(" ", prefixW)
+
+			reasonText, reasonEsc, isFallback := FormatAutoRouteReason(t.Reason)
+			escalated := t.Escalated || reasonEsc
+			reasonClean := strings.TrimPrefix(reasonText, "↑ ")
+
+			arrow := th.Fg(th.Dim, " → ")
+			if escalated {
+				arrow = th.Fg(th.Focus, " ↑ ")
+			}
+			body := th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
+			if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
+				body += th.Fg(th.Dim, " ("+t.Effort+")")
+			}
+			if reasonClean != "" {
+				clr := th.Dim
+				if isFallback {
+					clr = th.Warning
+				}
+				body += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
+			}
+			wrapped := ansi.Wrap(body, innerW)
+			rows := make([]string, 0, len(wrapped)+1)
+			for i, wl := range wrapped {
+				if i == 0 {
+					rows = append(rows, prefix+wl)
+				} else {
+					rows = append(rows, contPad+wl)
+				}
+			}
+			return append(rows, "")
+		},
+	}
 }
 
 // NewAutopilotNotice renders an autopilot annotation as a theme-reactive transcript card.

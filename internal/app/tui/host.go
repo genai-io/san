@@ -106,6 +106,7 @@ type Host struct {
 	currentModel              *llm.CurrentModelInfo
 	activeRoute               string
 	activeRouteReason         string
+	autoAnnounced             bool
 	routeState                llm.RouteSessionState
 	thinkingEffort            string
 	thinkingKeywordActive     bool
@@ -947,6 +948,7 @@ func (h *Host) resetSessionScopedState() {
 	h.restoreThinkingKeywordOverride()
 	h.routeState = llm.RouteSessionState{}
 	h.activeRouteReason = ""
+	h.autoAnnounced = false
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
 	h.applyOperationMode(h.mode)
@@ -1022,11 +1024,8 @@ func (h *Host) scrollToBottom() {
 	}
 }
 
-func (h *Host) modelDisplayName() string {
+func (h *Host) physicalModelDisplayName() string {
 	if h.currentModel == nil {
-		if h.activeRoute != "" {
-			return h.activeRoute
-		}
 		return ""
 	}
 	phys := h.currentModel.ModelID
@@ -1034,6 +1033,17 @@ func (h *Host) modelDisplayName() string {
 		if name := h.store.CachedModelDisplayName(h.currentModel.ModelID); name != "" {
 			phys = name
 		}
+	}
+	return phys
+}
+
+func (h *Host) modelDisplayName() string {
+	phys := h.physicalModelDisplayName()
+	if phys == "" {
+		if h.activeRoute != "" {
+			return h.activeRoute
+		}
+		return ""
 	}
 	if h.activeRoute != "" {
 		return fmt.Sprintf("%s → %s", h.activeRoute, phys)
@@ -1056,10 +1066,16 @@ func (h *Host) refreshStatus() {
 	if h.hooks != nil {
 		hookStatus = h.hooks.CurrentStatusMessage()
 	}
+	autoActive := setting.IsAutoModel(h.activeRoute)
+	modelName := h.modelDisplayName()
+	if autoActive {
+		modelName = h.physicalModelDisplayName()
+	}
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
-		ModelName:           h.modelDisplayName(),
+		AutoActive:          autoActive,
+		ModelName:           modelName,
 		RouteReason:         h.activeRouteReason,
 		Thinking:            h.effectiveThinkingEffort(),
 		Message:             h.statusMsg,

@@ -207,30 +207,30 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	}
 
 	// Default subagent inherits SlotSubagent model, effort, and strictness.
-	_, modelID, effort, strict, err := e.resolveTarget(context.Background(), "", "", "")
+	got, err := e.resolveTarget(context.Background(), "", "", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(default) error = %v", err)
 	}
-	if modelID != "worker-model" || effort != "low" || !strict {
-		t.Fatalf("resolveTarget(default) = (%q, %q, %v), want (worker-model, low, true)", modelID, effort, strict)
+	if got.modelID != "worker-model" || got.effort != "low" || !got.strict {
+		t.Fatalf("resolveTarget(default) = %+v, want (worker-model, low, true)", got)
 	}
 
 	// Reviewer agent specifying only effort="high" keeps SlotSubagent model at high effort.
-	_, modelID, effort, _, err = e.resolveTarget(context.Background(), "", "high", "")
+	got, err = e.resolveTarget(context.Background(), "", "high", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(effort-only) error = %v", err)
 	}
-	if modelID != "worker-model" || effort != "high" {
-		t.Fatalf("resolveTarget(effort-only) = (%q, %q), want (worker-model, high)", modelID, effort)
+	if got.modelID != "worker-model" || got.effort != "high" {
+		t.Fatalf("resolveTarget(effort-only) = %+v, want (worker-model, high)", got)
 	}
 
 	// Explicit "inherit" with effort="high" runs parent model at high effort.
-	p, modelID, effort, _, err := e.resolveTarget(context.Background(), "inherit", "high", "")
+	got, err = e.resolveTarget(context.Background(), "inherit", "high", "")
 	if err != nil {
 		t.Fatalf("resolveTarget(inherit+high) error = %v", err)
 	}
-	if p != parentProv || modelID != "parent-model" || effort != "high" {
-		t.Fatalf("resolveTarget(inherit+high) = (%v, %q, %q)", p, modelID, effort)
+	if got.provider != parentProv || got.modelID != "parent-model" || got.effort != "high" {
+		t.Fatalf("resolveTarget(inherit+high) = %+v", got)
 	}
 
 	// SetDefaultModel must not wipe SlotSubagent Effort/Strict when modelRouter is wired.
@@ -340,6 +340,21 @@ func TestShouldRetryWithParentModelOnlyForMissingDifferentModel(t *testing.T) {
 				t.Fatalf("shouldRetryWithParentModel() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFormatSubagentModelActivity(t *testing.T) {
+	if got := formatSubagentModelActivity(&runConfig{modelID: "claude-sonnet"}); got != "Model: claude-sonnet" {
+		t.Fatalf("plain = %q", got)
+	}
+	if got := formatSubagentModelActivity(&runConfig{modelID: "gemini-4-neon", effort: "high", routeName: "auto", routeReason: "complex-task"}); got != "Model: auto → gemini-4-neon (high) · complex" {
+		t.Fatalf("auto complex = %q", got)
+	}
+	if got := formatSubagentModelActivity(&runConfig{modelID: "gemini-2.5-flash", routeName: "auto", routeReason: "simple-task"}); got != "Model: auto → gemini-2.5-flash · fast" {
+		t.Fatalf("auto simple = %q", got)
+	}
+	if got := formatSubagentModelActivity(&runConfig{modelID: "gpt-5.4", effort: "medium", routeName: "auto", routeReason: "standard"}); got != "Model: auto → gpt-5.4 (medium)" {
+		t.Fatalf("auto standard = %q", got)
 	}
 }
 

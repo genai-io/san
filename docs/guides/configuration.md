@@ -199,11 +199,14 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   spawned subagent starts with a fresh context and routes independently from
   your `"auto"` pool based on its task prompt without disturbing the main
   conversation's cache.
-- **Status bar visibility:** When Auto is active, the status bar displays
-  `auto → <physical-model> (<effort>) · <reason>` (for example
-  `auto → Gemini 4 Neon (low) · sticky 18k` or
-  `auto → Gemini 4 Neon (high) · escalate:complex-task`), dropping `<reason>` first
-  on narrow terminals.
+- **Status bar & transcript visibility:** When Auto is active, the status bar
+  displays `◈ auto → <physical-model> (<effort>) · <reason>` (for example
+  `◈ auto → Gemini 4 Neon (low) · cached 18k` or
+  `◈ auto → Gemini 4 Neon (high) · ↑ complex`), dropping `<reason>` first on
+  narrow terminals. Whenever Auto picks or escalates to a different model or
+  thinking level mid-session, San also prints a single muted line in the
+  transcript (`◈ Auto → ...` / `◈ Auto ↑ ...`), staying silent on warm cached
+  turns. Subagent activity lines likewise show `Model: auto → <model> (<effort>)`.
 
 **settings.json schema:**
 
