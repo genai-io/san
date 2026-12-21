@@ -112,7 +112,7 @@ func normalizeAutoPool(entries []AutoModelEntry) []AutoModelEntry {
 	seen := make(map[string]int, len(entries))
 	for _, entry := range entries {
 		n := entry.Normalized()
-		if n.IsZero() {
+		if n.IsZero() || IsAutoModel(n.Model) {
 			continue
 		}
 		if idx, exists := seen[n.Model]; exists {

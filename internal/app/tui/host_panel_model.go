@@ -377,8 +377,8 @@ func (h *Host) openModelPicker() {
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
-				if h.activeRoute != "" && h.provider == nil {
-					h.applyMainSlotLive()
+				if setting.IsAutoModel(h.activeRoute) && h.provider == nil {
+					_ = h.activateAutoMain()
 				}
 				h.syncEffectiveThinkingEffort()
 			}
@@ -431,16 +431,20 @@ func (h *Host) openModelPicker() {
 			h.switchModel(picked)
 		},
 		OnActivateAuto: func() {
-			if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
-				picker.SetStatus(fmt.Sprintf("Failed to enable Auto: %v", err), true)
+			if err := h.activateAutoMain(); err != nil {
+				picker.SetStatus(fmt.Sprintf("Failed to activate Auto: %v", err), true)
 				return
 			}
-			h.reloadSettingsLive()
+			if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
+				h.addNotice(chat.NoticeWarning, fmt.Sprintf("Auto activated for this session, but saving settings failed: %v", err))
+			} else {
+				h.reloadSettingsLive()
+			}
 			h.dismissOverlay()
-			h.activateAutoMain()
 		},
 		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
 			if err := setting.UpdateAutoPoolAt(entries, setting.ScopeUser); err != nil {
+				picker.SetAutoConfig(h.buildAutoPoolConfig())
 				picker.SetStatus(fmt.Sprintf("Failed to save Auto pool: %v", err), true)
 				return
 			}
@@ -454,16 +458,16 @@ func (h *Host) openModelPicker() {
 			} else {
 				effectivePool = entries
 			}
-			mainWantsAuto := setting.IsAutoModel(h.activeRoute) ||
-				(h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model))
-			if mainWantsAuto {
+			if setting.IsAutoModel(h.activeRoute) {
 				if len(effectivePool) > 0 {
-					h.applyMainSlotLive()
+					_ = h.activateAutoMain()
 				} else {
 					h.activeRoute = ""
 					h.activeRouteReason = ""
 					h.refreshStatus()
 				}
+			} else if h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model) && len(effectivePool) > 0 {
+				h.applyMainSlotLive()
 			}
 			h.reconfigureAgentTool()
 			c, p := h.buildModelPickerData()
@@ -484,6 +488,7 @@ func (h *Host) openModelPicker() {
 				cfg = setting.ModelConfig{Model: setting.AutoRouteName}
 			}
 			if err := setting.UpdateModelSlotAt(slot, cfg, setting.ScopeUser); err != nil {
+				picker.SetAutoConfig(h.buildAutoPoolConfig())
 				picker.SetStatus(fmt.Sprintf("Failed to update %s: %v", slot, err), true)
 				return
 			}
@@ -587,8 +592,8 @@ func (h *Host) openModelPicker() {
 						}
 						h.reconfigureAgentTool()
 					}
-					if h.activeRoute != "" && h.provider == nil {
-						h.applyMainSlotLive()
+					if setting.IsAutoModel(h.activeRoute) && h.provider == nil {
+						_ = h.activateAutoMain()
 					}
 					c, p := h.buildModelPickerData()
 					picker.Reload(c, p)
@@ -622,7 +627,9 @@ func (h *Host) applyMainSlotLive() {
 		return
 	}
 	if setting.IsAutoModel(cfg.Model) {
-		h.activateAutoMain()
+		if err := h.activateAutoMain(); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate Auto: %v", err))
+		}
 		return
 	}
 	resolved, err := h.routeSlot(setting.SlotMain)
@@ -651,26 +658,26 @@ func (h *Host) applyMainSlotLive() {
 	if h.hooks != nil && h.currentModel != nil {
 		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
+	h.rebuildAutopilotJudge()
+	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
 	h.redraw()
 }
 
-func (h *Host) activateAutoMain() {
+func (h *Host) activateAutoMain() error {
 	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
 		Slot:     setting.SlotMain,
 		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
 		Fallback: h.mainTarget(),
 	})
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate Auto: %v", err))
-		return
+		return err
 	}
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
 		if err := h.runtime.Stop(context.Background()); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
-			return
+			return fmt.Errorf("failed to stop active runtime: %w", err)
 		}
 	}
 	h.activeRoute = setting.AutoRouteName
@@ -696,6 +703,7 @@ func (h *Host) activateAutoMain() {
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
 	h.redraw()
+	return nil
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {

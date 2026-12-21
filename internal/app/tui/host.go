@@ -922,6 +922,7 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 	h.thinkingEffort = effort
 	if h.activeRoute != "" && h.routeState.RouteName == h.activeRoute && h.routeState.Active.Provider != nil {
 		h.routeState.Active.ThinkingEffort = effort
+		h.routeState.ActiveCandidate = setting.ModelConfig{}
 	}
 	if h.runtime != nil {
 		h.runtime.SetThinkingEffort(effort)

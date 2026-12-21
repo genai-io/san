@@ -176,6 +176,7 @@ type ModelPicker struct {
 	selected        int
 	scrollTop       int
 	focused         bool
+	interacted      bool
 
 	credForm   credFormState
 	statusText string
@@ -546,6 +547,7 @@ func (m *ModelPicker) findRowByIdentity(id rowIdentity) int {
 }
 
 func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
+	m.interacted = true
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(p.Text))
 	if clean == "" {
 		return true
@@ -566,6 +568,7 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 }
 
 func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
+	m.interacted = true
 	if m.credForm.active {
 		return m.handleCredFormKey(k)
 	}
@@ -869,6 +872,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y == cardTabRowY {
+		m.interacted = true
 		for idx, sp := range m.tabSpans {
 			if e.X >= sp.StartX && e.X < sp.EndX {
 				if idx == modelTabAuto && m.activeTab != modelTabAuto {
@@ -883,6 +887,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 	}
 	if e.Type == term.MouseWheel {
+		m.interacted = true
 		step := 1
 		if e.WheelDelta < 0 {
 			step = -1

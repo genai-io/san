@@ -163,22 +163,25 @@ func TestProjectSettingsFindingsReportsModels(t *testing.T) {
 	if err := os.MkdirAll(sanDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `{"models": {"main": "auto", "compaction": "openai:api_key/gpt-5-mini", "subagent": "same-provider-worker", "reflect.memory": "inherit"}}`
+	content := `{"models": {"main": "auto", "compaction": "openai:api_key/gpt-5-mini", "subagent": "same-provider-worker", "reflect.memory": "inherit"}, "auto": ["google:vertex/gemini-2.5-flash"]}`
 	if err := os.WriteFile(filepath.Join(sanDir, "settings.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	findings := ProjectSettingsFindings(dir)
-	found := false
+	foundModels, foundPool := false, false
 	for _, f := range findings {
 		if strings.Contains(f, "route models for: compaction, main") {
-			found = true
+			foundModels = true
+		}
+		if strings.Contains(f, "define auto model pool: google:vertex/gemini-2.5-flash") {
+			foundPool = true
 		}
 		if strings.Contains(f, "reflect.memory") || strings.Contains(f, "subagent") {
 			t.Fatalf("inherit or bare same-provider slot should not trigger trust finding: %q", f)
 		}
 	}
-	if !found {
-		t.Fatalf("ProjectSettingsFindings = %v, want compaction and main model routing finding", findings)
+	if !foundModels || !foundPool {
+		t.Fatalf("ProjectSettingsFindings = %v, want compaction/main model routing and auto pool findings", findings)
 	}
 }
 

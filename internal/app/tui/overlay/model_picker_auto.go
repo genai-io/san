@@ -63,7 +63,7 @@ func (r autoListRow) focusable() bool {
 func (m *ModelPicker) SetAutoConfig(cfg AutoPoolConfig) {
 	cfg.Entries = cloneAutoEntries(cfg.Entries)
 	m.autoCfg = cfg
-	m.rebuildRows(false)
+	m.rebuildRows(!m.interacted)
 	m.rebuildAutoRows("")
 	m.Changed()
 }

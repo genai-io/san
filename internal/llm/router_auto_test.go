@@ -39,7 +39,7 @@ func TestClassifyTaskConservativeQualityFirst(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, _ := ClassifyTask(tc.prompt, tc.hasImages, tc.prefix)
+			got, _ := ClassifyTask(tc.prompt, tc.hasImages)
 			if got != tc.want {
 				t.Fatalf("ClassifyTask(%q) = %q, want %q", tc.prompt, got, tc.want)
 			}
@@ -105,8 +105,8 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 
 	router := NewRouter(store, func() *setting.Data { return data })
 
-	if !router.HasRoute("auto") {
-		t.Fatal("HasRoute(auto) = false, want true when settings.auto is non-empty")
+	if !router.HasAutoPool() {
+		t.Fatal("HasAutoPool() = false, want true when settings.auto is non-empty")
 	}
 
 	t0 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -328,12 +328,16 @@ func TestRouterEmptyAutoPoolNeverSendsLiteralAuto(t *testing.T) {
 		t.Fatalf("got = %+v, want fallback-model with FellBack=true", got)
 	}
 
-	// Strict fails closed with "auto pool is empty".
+	// Self-referential "auto" entry in settings.auto is ignored and never sent as a literal model ID.
+	data.Auto = []setting.AutoModelEntry{{Model: "auto"}}
+	if router.HasAutoPool() {
+		t.Fatal("HasAutoPool() should be false when settings.auto only contains self-referential auto")
+	}
 	if _, err := router.Route(context.Background(), RouteRequest{
 		Slot:     setting.SlotMain,
 		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
 		Fallback: fallback,
 	}); err == nil {
-		t.Fatal("strict empty auto should fail closed")
+		t.Fatal("self-referential auto pool should fail closed under strict")
 	}
 }

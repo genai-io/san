@@ -37,14 +37,9 @@ type autoPoolCandidate struct {
 	score      int
 }
 
-// HasAutoPool reports whether settings.auto has at least one configured model.
+// HasAutoPool reports whether settings.auto has at least one usable model entry.
 func (r *Router) HasAutoPool() bool {
-	return len(r.autoPoolEntries()) > 0
-}
-
-// HasRoute reports whether name resolves to a configured built-in virtual model ("auto").
-func (r *Router) HasRoute(name string) bool {
-	return setting.IsAutoModel(name) && r.HasAutoPool()
+	return len(expandAutoPool(r.autoPoolEntries())) > 0
 }
 
 func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
@@ -70,6 +65,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		out.FallbackReason = err.Error()
 		out.RouteName = routeName
 		out.RouteReason = "fallback-main"
+		out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 		return out, nil
 	}
 
@@ -84,7 +80,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	if req.Hints.Prompt != "" {
 		estTokens += len(req.Hints.Prompt) / 4
 	}
-	complexity, classReason := ClassifyTask(req.Hints.Prompt, req.Hints.HasImages, estTokens)
+	complexity, classReason := ClassifyTask(req.Hints.Prompt, req.Hints.HasImages)
 
 	desiredIdx := selectAutoPoolIndex(expanded, complexity)
 	desiredTier := expanded[desiredIdx].score
@@ -195,7 +191,7 @@ func expandAutoPool(pool []setting.AutoModelEntry) []autoPoolCandidate {
 	seen := make(map[string]bool, len(pool)*2)
 	for _, raw := range pool {
 		entry := raw.Normalized()
-		if entry.IsZero() {
+		if entry.IsZero() || setting.IsAutoModel(entry.Model) {
 			continue
 		}
 		if len(entry.Efforts) == 0 {
@@ -293,9 +289,22 @@ func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCand
 		return false
 	}
 	norm := normalizeResolvedModel(st.Active)
+	effortMatches := func(candEffort string) bool {
+		if candEffort == "" {
+			return true
+		}
+		eff := candEffort
+		if norm.Provider != nil && r != nil {
+			eff = ResolveThinkingEffortForModel(norm.Provider, r.store, norm.CurrentModelInfo(), candEffort)
+		}
+		return strings.EqualFold(eff, norm.ThinkingEffort)
+	}
 	for _, cand := range expanded {
 		if !st.ActiveCandidate.IsZero() && cand.cfg == st.ActiveCandidate {
-			return true
+			if effortMatches(cand.cfg.Effort) {
+				return true
+			}
+			continue
 		}
 		parsed, err := ParseModelRef(cand.cfg.Model)
 		if err != nil || parsed.ModelID == "" {
@@ -310,14 +319,8 @@ func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCand
 		if parsed.AuthMethod != "" && norm.AuthMethod != "" && parsed.AuthMethod != norm.AuthMethod {
 			continue
 		}
-		if cand.cfg.Effort != "" {
-			eff := cand.cfg.Effort
-			if norm.Provider != nil && r != nil {
-				eff = ResolveThinkingEffortForModel(norm.Provider, r.store, norm.CurrentModelInfo(), cand.cfg.Effort)
-			}
-			if !strings.EqualFold(eff, norm.ThinkingEffort) {
-				continue
-			}
+		if !effortMatches(cand.cfg.Effort) {
+			continue
 		}
 		return true
 	}

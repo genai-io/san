@@ -321,4 +321,20 @@ func TestModelPickerAutoVirtualProviderAndAutoTab(t *testing.T) {
 	if len(lastPool) != 1 || lastPool[0].Model != "google:vertex/gemini-2.5-flash" {
 		t.Fatalf("lastPool after removing disconnected model = %+v", lastPool)
 	}
+
+	// Opening /models when Auto is already active must land initial focus on the active Auto row.
+	choicesNoCur := append([]ModelChoice(nil), choices...)
+	choicesNoCur[1].Current = false
+	pActive := NewModelPicker(choicesNoCur, providers, ModelPickerCallbacks{})
+	pActive.SetAutoConfig(AutoPoolConfig{
+		Entries: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+			{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		},
+		MainActive:   true,
+		MainSlotAuto: true,
+	})
+	if pActive.rows[pActive.selected].kind != rowKindAutoPoolModel {
+		t.Fatalf("initial focused row when Auto active = %v, want rowKindAutoPoolModel", pActive.rows[pActive.selected].kind)
+	}
 }

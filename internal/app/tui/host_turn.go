@@ -964,7 +964,7 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 	prevMain := h.mainTarget()
 	override := setting.ModelConfig{Model: h.activeRoute, Strict: true}
 	if h.settings != nil {
-		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); strings.TrimSpace(mainCfg.Model) == h.activeRoute {
+		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
 			override = mainCfg
 		}
 	}
@@ -983,7 +983,11 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 		return err
 	}
 	targetChanged := !resolved.SameTarget(prevMain)
-	effortChanged := resolved.ThinkingEffort != prevMain.ThinkingEffort
+	prevEff := h.routeState.Active.ThinkingEffort
+	if prevEff == "" {
+		prevEff = prevMain.ThinkingEffort
+	}
+	effortChanged := resolved.ThinkingEffort != "" && resolved.ThinkingEffort != prevEff
 	if targetChanged || effortChanged {
 		h.routeState.LastInferenceAt = time.Time{}
 	}

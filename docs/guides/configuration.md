@@ -202,7 +202,7 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
 - **Status bar visibility:** When Auto is active, the status bar displays
   `auto → <physical-model> (<effort>) · <reason>` (for example
   `auto → Gemini 4 Neon (low) · sticky 18k` or
-  `auto → Gemini 4 Neon (high) · escalate:complex`), dropping `<reason>` first
+  `auto → Gemini 4 Neon (high) · escalate:complex-task`), dropping `<reason>` first
   on narrow terminals.
 
 **settings.json schema:**

@@ -72,7 +72,7 @@ var simpleCJKSignals = []string{
 
 // ClassifyTask inspects prompt text and attachment presence to return a
 // conservative TaskComplexity and short human-readable reason.
-func ClassifyTask(prompt string, hasImages bool, _ int) (TaskComplexity, string) {
+func ClassifyTask(prompt string, hasImages bool) (TaskComplexity, string) {
 	trimmed := strings.TrimSpace(prompt)
 	if trimmed == "" {
 		return ComplexityStandard, "standard"
