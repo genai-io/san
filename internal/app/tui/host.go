@@ -872,7 +872,7 @@ func (h *Host) routeSlot(slot setting.ModelSlot, override ...setting.ModelConfig
 		Slot:                slot,
 		Override:            ov,
 		Fallback:            h.mainTarget(),
-		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup || slot == setting.SlotFlowDraft,
+		DefaultLowestEffort: slot == setting.SlotReflectRecall || slot == setting.SlotSuggest || slot == setting.SlotGroup,
 	})
 }
 

@@ -27,7 +27,6 @@ const (
 	SlotBranchSummary  ModelSlot = "branchSummary"
 	SlotBtw            ModelSlot = "btw"
 	SlotSuggest        ModelSlot = "suggest"
-	SlotFlowDraft      ModelSlot = "flowDraft"
 	SlotHook           ModelSlot = "hook"
 	SlotGroup          ModelSlot = "group"
 )
