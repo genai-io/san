@@ -58,10 +58,10 @@ func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, versio
 			provider = r.Provider
 		}
 	}
-	resolver := llm.NewResolver(llmStore, func() *setting.Data { return settings })
+	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	trimmedRef := strings.TrimSpace(modelRef)
 	if trimmedRef != "" {
-		resolved, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+		resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Override: setting.ModelConfig{Model: trimmedRef, Strict: true},
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
@@ -74,7 +74,7 @@ func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, versio
 			resolveErr = nil
 		}
 	} else if settings != nil && !settings.Models[setting.SlotMain].IsZero() {
-		resolved, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+		resolved, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
 		})

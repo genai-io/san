@@ -153,7 +153,7 @@ Supported slots (child slots inherit their parent category, then the session mod
 - `autopilot` (`autopilot.judge`, `autopilot.steer`)
 - `compaction`
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
-- `utility` (`utility.summary`, `utility.btw`, `utility.suggest`, `utility.flow`, `utility.hook`, `utility.group`)
+- `branchSummary`, `btw`, `suggest`, `flowDraft`, `hook`, `group`
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax across
 `san`, `san -p`, `san agent run`, and `san acp`.
@@ -173,7 +173,7 @@ CLI `--model` accepts the same `provider:auth/model` reference syntax across
     "compaction": { "model": "google:vertex/gemini-2.5-flash", "effort": "low" },
     "reflect": "google:vertex/gemini-2.5-flash",
     "reflect.memory": "inherit",
-    "utility": { "model": "ollama/qwen3:14b", "strict": true }
+    "suggest": { "model": "ollama/qwen3:14b", "strict": true }
   },
   "hooks": { "PreToolUse": [...] },
   "env": { "MY_VAR": "value" },

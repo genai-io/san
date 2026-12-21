@@ -88,7 +88,7 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 		}
 	}
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
-		if mainResolved, rerr := h.resolveSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
+		if mainResolved, rerr := h.routeSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
 			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
 			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
 		} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
@@ -458,13 +458,12 @@ func (h *Host) buildModelRoleAssignments() []overlay.RoleAssignment {
 		{setting.SlotReflectMemory, "Memory update", "Auto Memory turn-end update"},
 		{setting.SlotReflectSkill, "Auto skill", "Auto Skill extraction and review"},
 		{setting.SlotReflectRecap, "Recap", "Away-time return recap summary"},
-		{setting.SlotUtility, "Utility", "Default model for lightweight utility calls"},
-		{setting.SlotUtilitySummary, "Branch summary", "Branch switch summary"},
-		{setting.SlotUtilityBtw, "Side question (/btw)", "Quick side question outside main turn"},
-		{setting.SlotUtilitySuggest, "Prompt suggest", "Ghost-text next-prompt suggestion"},
-		{setting.SlotUtilityFlow, "Flow draft", "Authoring draft flow blueprints"},
-		{setting.SlotUtilityHook, "Prompt hooks", "LLM-backed hook evaluations"},
-		{setting.SlotUtilityGroup, "Group control", "Natural-language /group command interpreter"},
+		{setting.SlotBranchSummary, "Branch summary", "Branch switch summary"},
+		{setting.SlotBtw, "Side question (/btw)", "Quick side question outside main turn"},
+		{setting.SlotSuggest, "Prompt suggest", "Ghost-text next-prompt suggestion"},
+		{setting.SlotFlowDraft, "Flow draft", "Authoring draft flow blueprints"},
+		{setting.SlotHook, "Prompt hooks", "LLM-backed hook evaluations"},
+		{setting.SlotGroup, "Group control", "Natural-language /group command interpreter"},
 	}
 
 	var snap *setting.Data
@@ -499,7 +498,7 @@ func (h *Host) buildModelRoleAssignments() []overlay.RoleAssignment {
 			effective = effectiveCfg.Model
 		}
 		var efforts []string
-		if resolved, err := h.resolveSlot(sp.slot); err == nil && resolved.Provider != nil && resolved.ModelID != "" {
+		if resolved, err := h.routeSlot(sp.slot); err == nil && resolved.Provider != nil && resolved.ModelID != "" {
 			efforts = llm.ThinkingEffortsForModel(resolved.Provider, h.store, resolved.CurrentModelInfo())
 		}
 		roles = append(roles, overlay.RoleAssignment{
