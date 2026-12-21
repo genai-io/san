@@ -397,8 +397,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
 	pickView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(pickView, "Assign Compaction") || !strings.Contains(pickView, "Gemini 4 Neon") {
-		t.Fatalf("expected filtered Compaction slot picker:\n%s", pickView)
+	if !strings.Contains(pickView, "│  Compaction") || !strings.Contains(pickView, "neon") || !strings.Contains(pickView, "Gemini 4 Neon") || strings.Contains(pickView, "Assign Compaction") {
+		t.Fatalf("expected filtered Compaction slot picker keeping steady title with inline search:\n%s", pickView)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if p.slotPicker.active {
@@ -772,8 +772,8 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		t.Fatal("expected → on non-effort role to focus right picker pane")
 	}
 	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
-	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Type to filter models") {
-		t.Fatalf("expected 2-pane split to remain visible with inline filter when right picker is active:\n%s", activeSplit)
+	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Filter…") || strings.Contains(activeSplit, "Assign Reflect") {
+		t.Fatalf("expected 2-pane split to keep steady role title with same-line inline filter box:\n%s", activeSplit)
 	}
 	// Narrow single-column active picker shows top search bar.
 	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))

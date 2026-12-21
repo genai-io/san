@@ -1146,13 +1146,37 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 		title = st.meta.pickerName + " (Default)"
 	}
 	var header string
-	if focused {
-		header = pad + th.Style().Fg(th.TextBright).Bold().Render("Assign "+title)
-		if !splitMode {
-			header += "  " + th.Fg(th.Dim, "Esc back")
-		} else if m.slotEffectiveStrict(st.meta.slot) {
-			header += "  " + th.Fg(th.Warning, "· strict")
+	if focused && splitMode {
+		prefix := th.Style().Fg(th.TextBright).Bold().Render(title)
+		prefixW := ansi.Width(title)
+		if m.slotEffectiveStrict(st.meta.slot) {
+			prefix += "  " + th.Fg(th.Warning, "· strict")
+			prefixW += 10
 		}
+		boxW := w - prefixW - 2
+		if boxW >= 8 {
+			q := string(st.query)
+			var spans []surfaceSpan
+			spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
+			if q == "" {
+				if m.focused {
+					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				}
+				ph := ansi.Truncate("Filter…", max(1, boxW-3), "…")
+				spans = append(spans, surfaceSpan{text: ph, style: th.Style().Fg(th.Muted)})
+			} else {
+				clipped := clipInputTail(q, max(1, boxW-3))
+				spans = append(spans, surfaceSpan{text: clipped, style: th.Style().Fg(th.TextBright)})
+				if m.focused {
+					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				}
+			}
+			header = prefix + "  " + renderSurfaceRow(th, boxW, spans...)
+		} else {
+			header = prefix
+		}
+	} else if focused {
+		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title) + "  " + th.Fg(th.Dim, "Esc back")
 	} else {
 		header = pad + th.Style().Fg(th.TextBright).Bold().Render(title)
 		if m.slotEffectiveStrict(st.meta.slot) {
@@ -1164,20 +1188,8 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 
 	body := []string{ansi.Truncate(header, w, "…")}
 	headerRows := 1
-	if splitMode && (bodyBudget >= 3 || (focused && bodyBudget >= 2 && len(st.query) > 0)) {
-		if focused {
-			q := string(st.query)
-			var filterLine string
-			if q == "" {
-				filterLine = th.Fg(th.Dim, "Type to filter models…")
-			} else {
-				clipped := clipInputTail(q, max(1, w-8))
-				filterLine = th.Fg(th.Muted, "Filter: ") + th.Style().Fg(th.TextBright).Bold().Render(clipped)
-			}
-			body = append(body, ansi.Truncate(filterLine, w, "…"))
-		} else {
-			body = append(body, "")
-		}
+	if splitMode && bodyBudget >= 3 {
+		body = append(body, "")
 		headerRows = 2
 	}
 
