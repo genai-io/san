@@ -203,7 +203,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 	e := &Executor{
 		provider:      parentProv,
 		parentModelID: "parent-model",
-		modelResolver: llm.NewResolver(store, func() *setting.Data { return cfg }),
+		modelRouter:   llm.NewRouter(store, func() *setting.Data { return cfg }),
 	}
 
 	// Default subagent inherits SlotSubagent model, effort, and strictness.
@@ -233,7 +233,7 @@ func TestResolveTargetWithModelResolverEffortAndStrict(t *testing.T) {
 		t.Fatalf("resolveTarget(inherit+high) = (%v, %q, %q)", p, modelID, effort)
 	}
 
-	// SetDefaultModel must not wipe SlotSubagent Effort/Strict when modelResolver is wired.
+	// SetDefaultModel must not wipe SlotSubagent Effort/Strict when modelRouter is wired.
 	e.SetDefaultModel(cfg.ResolveModelConfig(setting.SlotSubagent).Model)
 	run, err := e.prepareRun(context.Background(), tool.AgentExecRequest{Prompt: "default worker"})
 	if err != nil {

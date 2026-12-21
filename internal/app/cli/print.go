@@ -55,10 +55,10 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
 	}
-	resolver := llm.NewResolver(llmStore, func() *setting.Data { return settings })
+	router := llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	fallback := llm.ResolvedModel{Provider: llmProvider, ModelID: modelID, ThinkingEffort: params.ThinkingEffort}
 	if !settings.Models[setting.SlotMain].IsZero() {
-		resolvedMain, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+		resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotMain,
 			Fallback: fallback,
 		})
@@ -74,7 +74,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		}
 	} else if opts.Persona != "" && params.ModelID != "" {
 		if strings.Contains(params.ModelID, "/") {
-			if resolvedMain, rerr := resolver.Resolve(ctx, llm.ResolveRequest{
+			if resolvedMain, rerr := router.Route(ctx, llm.RouteRequest{
 				Override: setting.ModelConfig{Model: params.ModelID},
 				Fallback: fallback,
 			}); rerr == nil && resolvedMain.Provider != nil && resolvedMain.ModelID != "" {
@@ -92,12 +92,12 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 		}
 	}
 	params.Provider, params.ModelID = llmProvider, modelID
-	if resolvedCompact, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotCompaction, Fallback: fallback}); rerr != nil {
+	if resolvedCompact, rerr := router.Route(ctx, llm.RouteRequest{Slot: setting.SlotCompaction, Fallback: fallback}); rerr != nil {
 		params.CompactClient = llm.NewFailingClient(rerr)
 	} else if !resolvedCompact.SameTarget(fallback) || resolvedCompact.ThinkingEffort != fallback.ThinkingEffort {
 		params.CompactClient = resolvedCompact.Client(llmStore, 0)
 	}
-	if resolvedRecall, rerr := resolver.Resolve(ctx, llm.ResolveRequest{Slot: setting.SlotReflectRecall, Fallback: fallback, DefaultLowestEffort: true}); rerr != nil {
+	if resolvedRecall, rerr := router.Route(ctx, llm.RouteRequest{Slot: setting.SlotReflectRecall, Fallback: fallback, DefaultLowestEffort: true}); rerr != nil {
 		failed := llm.FailingResolvedModel(rerr)
 		params.RecallTarget = &failed
 	} else {

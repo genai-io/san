@@ -71,7 +71,7 @@ func (s *acpSession) configureAgents() error {
 		child.SetEnvProvider(func(ctx context.Context) []string {
 			return plugin.PluginEnv(plugin.WithRegistry(ctx, s.runtimeBuildParams.Plugins))
 		})
-		return apphook.BindChild(child, provider, owner, model, s.resolver)
+		return apphook.BindChild(child, provider, owner, model, s.modelRouter)
 	})
 	e.SetPostTool(func(handler hook.Handler, result core.ToolResult, effect any) error {
 		engine, _ := handler.(*hook.Engine)
@@ -89,8 +89,8 @@ func (s *acpSession) configureAgents() error {
 	e.SetSkillsDirectory(s.runtimeBuildParams.Skills.PromptSection())
 	e.SetSkillResolver(s.runtimeBuildParams.Skills.SkillInvocationPrompt)
 	e.SetParentPermissionMode(func() subagent.PermissionMode { return subagent.InheritedPermissionMode(s.permissions.CurrentMode()) })
-	if s.resolver != nil {
-		e.SetModelResolver(s.resolver)
+	if s.modelRouter != nil {
+		e.SetModelRouter(s.modelRouter)
 	}
 	worker := agenttool.NewAgentTool()
 	worker.SetExecutor(subagent.NewExecutorAdapter(e))

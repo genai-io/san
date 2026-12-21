@@ -359,8 +359,8 @@ func (e *Executor) executePreparedRun(ctx context.Context, run *preparedRun) (ou
 		run.cfg.provider, run.cfg.modelID = e.provider, e.parentModelID
 		if run.cfg.effort != "" {
 			var store *llm.Store
-			if e.modelResolver != nil {
-				store = e.modelResolver.Store()
+			if e.modelRouter != nil {
+				store = e.modelRouter.Store()
 			}
 			run.cfg.effort = llm.ResolveThinkingEffortForModel(e.provider, store, &llm.CurrentModelInfo{ModelID: e.parentModelID}, run.cfg.effort)
 		}

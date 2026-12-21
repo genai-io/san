@@ -90,7 +90,7 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 	}
 	if h.settings != nil {
 		if cfg := h.settings.Snapshot().Models[setting.SlotMain]; !cfg.IsZero() && !cfg.IsInherit() {
-			if mainResolved, rerr := h.resolveSlot(setting.SlotMain); rerr != nil {
+			if mainResolved, rerr := h.routeSlot(setting.SlotMain); rerr != nil {
 				log.Logger().Warn("configured models.main unavailable", zap.Error(rerr))
 			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
 				h.provider = mainResolved.Provider
@@ -278,7 +278,7 @@ func (h *Host) openModelPicker() {
 	}
 
 	var picker *overlay.ModelPicker
-	resolver := h.modelResolver()
+	router := h.modelRouter()
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
@@ -315,7 +315,7 @@ func (h *Host) openModelPicker() {
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
-			resolver.Reset()
+			router.Reset()
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
 	}
@@ -366,7 +366,7 @@ func (h *Host) openModelPicker() {
 				_ = llm.Logout(pid, auth)
 				_ = h.store.Disconnect(pid, auth)
 				_ = h.store.RemoveCachedModels(pid, auth)
-				resolver.Reset()
+				router.Reset()
 				h.engine.Update(func() {
 					if h.currentModel != nil && h.currentModel.Provider == pid && (h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 						h.provider = nil
@@ -434,7 +434,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	}
 	h.thinkingEffort = llm.ResolveThinkingEffortForModel(h.provider, h.store, h.currentModel, h.savedThinkingEffort(h.store, h.currentModel))
 	if h.hooks != nil {
-		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
+		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()

@@ -716,7 +716,7 @@ func (h *Host) resolveGroupControl(request string) {
 	h.cancelGroupControl()
 	g, self := group.Current()
 	payload, _ := json.Marshal(map[string]string{"request": request, "group": g, "name": self.Name, "role": self.Role})
-	resolved, rerr := h.resolveSlot(setting.SlotUtilityGroup)
+	resolved, rerr := h.routeSlot(setting.SlotGroup)
 	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
 		if rerr != nil {
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Group model unavailable: %v", rerr))

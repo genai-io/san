@@ -220,7 +220,7 @@ func (h *Host) deliverRecap() {
 }
 
 func (h *Host) writeRecap() {
-	resolved, rerr := h.resolveSlot(setting.SlotReflectRecap)
+	resolved, rerr := h.routeSlot(setting.SlotReflectRecap)
 	var client *llm.Client
 	if rerr == nil {
 		client = resolved.Client(h.store, 0)

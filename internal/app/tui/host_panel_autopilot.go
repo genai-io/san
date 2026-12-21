@@ -104,7 +104,7 @@ func (h *Host) autopilotModelEfforts(ref string) []string {
 	}
 	info := &llm.CurrentModelInfo{Provider: parsed.Provider, AuthMethod: auth, ModelID: parsed.ModelID}
 	prov := h.provider
-	if p, err := h.modelResolver().ResolveProvider(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
+	if p, err := h.modelRouter().ResolveProvider(context.Background(), parsed.Provider, parsed.AuthMethod, parsed.ModelID); err == nil && p != nil {
 		prov = p
 	}
 	return llm.ThinkingEffortsForModel(prov, h.store, info)

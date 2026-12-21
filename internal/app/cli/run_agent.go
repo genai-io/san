@@ -34,10 +34,10 @@ type AgentRunOptions struct {
 
 // newExecutor installs native persistence and the current headless
 // policy before any worker can be admitted. A nil parent is a top-level run.
-func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Data, store *session.Store, registry *subagent.Registry, tasks *task.RunSet, resolver *llm.Resolver) (*subagent.Executor, error) {
+func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Data, store *session.Store, registry *subagent.Registry, tasks *task.RunSet, router *llm.Router) (*subagent.Executor, error) {
 	executor := subagent.NewExecutor(provider, cwd, model, nil)
-	if resolver != nil {
-		executor.SetModelResolver(resolver)
+	if router != nil {
+		executor.SetModelRouter(router)
 	}
 	executor.SetCompactionPolicy(setting.New(settings).Compaction)
 	executor.SetMessaging(false)
@@ -55,7 +55,7 @@ func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Dat
 	executor.SetChildHooks(func(owner *session.Session, provider llm.Provider, model string) (hook.Handler, func(llm.Provider, string), func()) {
 		projection := owner.Snapshot()
 		engine := hook.NewEngine(settings, owner.ID(), projection.Identity().InitialCWD, owner.Path())
-		return apphook.BindChild(engine, provider, owner, model, resolver)
+		return apphook.BindChild(engine, provider, owner, model, router)
 	})
 	executor.SetPostTool(func(handler hook.Handler, result core.ToolResult, effect any) error {
 		engine, _ := handler.(*hook.Engine)
@@ -147,14 +147,14 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
 	}
-	resolver := llm.NewResolver(llmStore, func() *setting.Data { return workerSettings })
+	router := llm.NewRouter(llmStore, func() *setting.Data { return workerSettings })
 
 	// Run through the full subagent pipeline so headless invocations get the
 	// same permission gate (deny_tools / confirmation floor / allow_tools / mode)
 	// as TUI-spawned subagents.
 	pool := task.NewRunSet()
 	defer func() { runErr = errors.Join(runErr, pool.StopServices("")); pool.Cancel(); pool.Join() }()
-	executor, err := newExecutor(provider, cwd, modelID, workerSettings, store, subagent.Default(), pool, resolver)
+	executor, err := newExecutor(provider, cwd, modelID, workerSettings, store, subagent.Default(), pool, router)
 	if err != nil {
 		return err
 	}

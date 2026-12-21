@@ -731,7 +731,7 @@ func (h *Host) generateFlowDraft(goal string) {
 	if h.subagents != nil {
 		catalog = h.subagents.AgentCatalog()
 	}
-	resolved, rerr := h.resolveSlot(setting.SlotUtilityFlow)
+	resolved, rerr := h.routeSlot(setting.SlotFlowDraft)
 	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
 		if rerr != nil {
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Flow draft model unavailable: %v", rerr))

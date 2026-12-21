@@ -47,7 +47,7 @@ type Executor struct {
 	provider                   llm.Provider
 	registry                   *Registry
 	resolver                   ProviderResolver // resolves "vendor/model" overrides; nil = same-provider only
-	modelResolver              *llm.Resolver    // unified slot/model resolver when wired by host
+	modelRouter                *llm.Router      // unified model router when wired by host
 	cwd                        string
 	parentModelID              string // Parent conversation's model ID (used when inheriting)
 	defaultModel               string // Configured model for the default worker; empty inherits.
@@ -167,11 +167,11 @@ func (e *Executor) SetResolver(r ProviderResolver) {
 	e.resolver = r
 }
 
-// SetModelResolver wires the unified llm.Resolver so subagents and their
+// SetModelRouter wires the unified llm.Router so subagents and their
 // compaction calls honor settings.json "models" (including auth method, effort,
 // and strict fallback policy).
-func (e *Executor) SetModelResolver(r *llm.Resolver) {
-	e.modelResolver = r
+func (e *Executor) SetModelRouter(r *llm.Router) {
+	e.modelRouter = r
 }
 
 // SetSkillsDirectory provides the skills directory section so subagents
@@ -581,7 +581,7 @@ func (e *Executor) prepareRunConfig(ctx context.Context, req tool.AgentExecReque
 
 	overrideModel := strings.TrimSpace(req.Model)
 	if overrideModel == "" {
-		if e.modelResolver != nil {
+		if e.modelRouter != nil {
 			if strings.TrimSpace(req.Agent) != "" && !config.displayOnly {
 				overrideModel = strings.TrimSpace(config.Model)
 			}
@@ -747,15 +747,15 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 		llmClient.SetThinkingEffort(rc.effort)
 	}
 	compactClient := llmClient
-	if e.modelResolver != nil {
+	if e.modelRouter != nil {
 		workerTarget := llm.ResolvedModel{Provider: rc.provider, ModelID: rc.modelID, ThinkingEffort: rc.effort}
-		if resolved, err := e.modelResolver.Resolve(ctx, llm.ResolveRequest{
+		if resolved, err := e.modelRouter.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotCompaction,
 			Fallback: workerTarget,
 		}); err != nil {
 			compactClient = llm.NewFailingClient(err)
 		} else if !resolved.SameTarget(workerTarget) || resolved.ThinkingEffort != workerTarget.ThinkingEffort {
-			if c := resolved.Client(e.modelResolver.Store(), 0); c != nil {
+			if c := resolved.Client(e.modelRouter.Store(), 0); c != nil {
 				compactClient = c
 			}
 		}
@@ -989,12 +989,12 @@ func (e *Executor) fireSubagentStop(handler hook.Handler, req tool.AgentExecRequ
 }
 
 func (e *Executor) resolveTarget(ctx context.Context, modelRef, effort string) (llm.Provider, string, string, bool, error) {
-	if e.modelResolver != nil {
+	if e.modelRouter != nil {
 		override := setting.ModelConfig{Model: modelRef, Effort: effort}
 		if parsed, err := llm.ParseModelRef(modelRef); err == nil && !parsed.Inherit && parsed.Provider == "" && parsed.ModelID != "" {
 			override.Model = resolveModelAlias(parsed.ModelID)
 		}
-		resolved, err := e.modelResolver.Resolve(ctx, llm.ResolveRequest{
+		resolved, err := e.modelRouter.Route(ctx, llm.RouteRequest{
 			Slot:     setting.SlotSubagent,
 			Override: override,
 			Fallback: llm.ResolvedModel{Provider: e.provider, ModelID: e.parentModelID},

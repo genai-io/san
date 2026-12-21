@@ -142,7 +142,7 @@ func (h *Host) handleCompactCommand(args string) {
 		h.addNotice(chat.NoticeWarning, "Cannot compact while summarizing a branch.")
 		return
 	}
-	resolved, rerr := h.resolveSlot(setting.SlotCompaction)
+	resolved, rerr := h.routeSlot(setting.SlotCompaction)
 	if rerr != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction model unavailable: %v", rerr))
 		return
@@ -273,7 +273,7 @@ func (h *Host) handleBtwCommand(args string) {
 		h.showStatus("Ask a side question without interrupting the main turn")
 		return
 	}
-	resolved, rerr := h.resolveSlot(setting.SlotUtilityBtw)
+	resolved, rerr := h.routeSlot(setting.SlotBtw)
 	if rerr != nil {
 		h.addNotice(chat.NoticeError, fmt.Sprintf("Side question model unavailable: %v", rerr))
 		return

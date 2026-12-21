@@ -88,7 +88,7 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	if !ok {
 		return false
 	}
-	target, rerr := h.resolveSlot(setting.SlotReflectMemory)
+	target, rerr := h.routeSlot(setting.SlotReflectMemory)
 	if rerr != nil || target.Provider == nil || target.ModelID == "" {
 		if manual && rerr != nil {
 			h.addNotice(chat.NoticeError, "Memory update model unavailable: "+rerr.Error())
@@ -233,7 +233,7 @@ func (h *Host) wireAutoSkill(params runtime.BuildParams) {
 	rt := h.runtime
 	cwd := h.cwd
 	provider, modelID, effort := params.Provider, params.ModelID, params.ThinkingEffort
-	if resolvedSkill, rerr := h.resolveSlot(setting.SlotReflectSkill); rerr == nil && resolvedSkill.Provider != nil && resolvedSkill.ModelID != "" {
+	if resolvedSkill, rerr := h.routeSlot(setting.SlotReflectSkill); rerr == nil && resolvedSkill.Provider != nil && resolvedSkill.ModelID != "" {
 		provider, modelID, effort = resolvedSkill.Provider, resolvedSkill.ModelID, resolvedSkill.ThinkingEffort
 	} else if rerr != nil {
 		cancelReview()
@@ -410,7 +410,7 @@ func (h *Host) startPromptSuggestion() {
 	if owner == nil {
 		return
 	}
-	resolved, rerr := h.resolveSlot(setting.SlotUtilitySuggest)
+	resolved, rerr := h.routeSlot(setting.SlotSuggest)
 	if rerr != nil || resolved.Provider == nil || resolved.ModelID == "" {
 		return
 	}
@@ -418,7 +418,7 @@ func (h *Host) startPromptSuggestion() {
 	h.promptSuggestCancel = cancel
 	provider, modelID, effort := resolved.Provider, resolved.ModelID, ""
 	maxTokens := 120
-	if h.settings != nil && h.settings.ModelConfigFor(setting.SlotUtilitySuggest).Effort != "" {
+	if h.settings != nil && h.settings.ModelConfigFor(setting.SlotSuggest).Effort != "" {
 		effort = resolved.ThinkingEffort
 		if effort != "" {
 			maxTokens = 1024
@@ -799,7 +799,7 @@ func (h *Host) restoreSessionMetadata() {
 			if cfg.Model != nil {
 				savedModel = *cfg.Model
 			}
-			if resolved, err := h.modelResolver().ResolveProvider(context.Background(), savedPID, savedAuth, savedModel); err == nil && resolved != nil {
+			if resolved, err := h.modelRouter().ResolveProvider(context.Background(), savedPID, savedAuth, savedModel); err == nil && resolved != nil {
 				h.provider = resolved
 				if h.llmConn != nil {
 					h.llmConn.SetProvider(resolved)

@@ -242,7 +242,7 @@ func (h *Host) bindSessionLifecycle() {
 		oldHooks.Shutdown()
 		h.configureAsyncHookCallback()
 		if h.provider != nil && h.currentModel != nil {
-			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 		}
 	}
 	h.initTaskStorage(h.session.ID())
@@ -300,8 +300,8 @@ func (h *Host) reconfigureAgentTool() {
 		executor.SetDefaultModel(h.settings.SubagentModel())
 		executor.SetCompactionPolicy(h.settings.Compaction)
 	}
-	resolver := h.modelResolver()
-	executor.SetModelResolver(resolver)
+	router := h.modelRouter()
+	executor.SetModelRouter(router)
 	perms := h.sessionPerms
 	executor.SetParentPermissionMode(func() subagent.PermissionMode {
 		if perms == nil {
@@ -325,7 +325,7 @@ func (h *Host) reconfigureAgentTool() {
 		if parentHooks == nil {
 			return nil, nil, nil
 		}
-		return apphook.BindChild(apphook.ForChild(parentHooks, owner), provider, owner, model, resolver)
+		return apphook.BindChild(apphook.ForChild(parentHooks, owner), provider, owner, model, router)
 	})
 	files := h.fileCache
 	executor.SetPostTool(func(handler hook.Handler, result core.ToolResult, effect any) error {

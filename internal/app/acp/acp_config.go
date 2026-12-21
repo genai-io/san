@@ -75,14 +75,14 @@ func (h *acpHost) setConfig(ctx context.Context, request protocol.SetSessionConf
 			return protocol.SetSessionConfigOptionResponse{}, err
 		}
 		s.runtimeBuildParams.ModelID = id
-		s.refreshSlotTargets(ctx)
-		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id, s.resolver)
+		s.refreshRuntimeModels(ctx)
+		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id, s.modelRouter)
 	}
 	return protocol.SetSessionConfigOptionResponse{ConfigOptions: s.configOptions()}, nil
 }
 
-func (s *acpSession) refreshSlotTargets(ctx context.Context) {
-	if s.resolver == nil {
+func (s *acpSession) refreshRuntimeModels(ctx context.Context) {
+	if s.modelRouter == nil {
 		s.runtimeBuildParams.CompactClient = nil
 		s.runtimeBuildParams.RecallTarget = nil
 		return
@@ -92,17 +92,17 @@ func (s *acpSession) refreshSlotTargets(ctx context.Context) {
 		ModelID:        s.runtimeBuildParams.ModelID,
 		ThinkingEffort: s.runtimeBuildParams.ThinkingEffort,
 	}
-	if resolvedCompact, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{
+	if resolvedCompact, rerr := s.modelRouter.Route(ctx, llm.RouteRequest{
 		Slot:     setting.SlotCompaction,
 		Fallback: fallback,
 	}); rerr != nil {
 		s.runtimeBuildParams.CompactClient = llm.NewFailingClient(rerr)
 	} else if !resolvedCompact.SameTarget(fallback) || resolvedCompact.ThinkingEffort != fallback.ThinkingEffort {
-		s.runtimeBuildParams.CompactClient = resolvedCompact.Client(s.resolver.Store(), 0)
+		s.runtimeBuildParams.CompactClient = resolvedCompact.Client(s.modelRouter.Store(), 0)
 	} else {
 		s.runtimeBuildParams.CompactClient = nil
 	}
-	if resolvedRecall, rerr := s.resolver.Resolve(ctx, llm.ResolveRequest{
+	if resolvedRecall, rerr := s.modelRouter.Route(ctx, llm.RouteRequest{
 		Slot:                setting.SlotReflectRecall,
 		Fallback:            fallback,
 		DefaultLowestEffort: true,

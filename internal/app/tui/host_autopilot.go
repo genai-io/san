@@ -209,7 +209,7 @@ func (h *Host) resolveAutopilotSlot(slot setting.ModelSlot, ref, effort string) 
 			ov.Effort = effort
 		}
 	}
-	resolved, err := h.resolveSlot(slot, ov)
+	resolved, err := h.routeSlot(slot, ov)
 	if err != nil {
 		log.Logger().Warn("autopilot model unavailable", zap.String("slot", string(slot)), zap.String("model", ref), zap.Error(err))
 		return nil, &llm.CurrentModelInfo{}, ""

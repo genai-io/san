@@ -64,10 +64,10 @@ func TestCompleterResolvesHookSlotAndCrossAuthModel(t *testing.T) {
 
 	settings := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotUtilityHook: {Model: string(vendor) + ":api_key/slot-hook-model"},
+			setting.SlotHook: {Model: string(vendor) + ":api_key/slot-hook-model"},
 		},
 	}
-	resolver := llm.NewResolver(store, func() *setting.Data { return settings })
+	router := llm.NewRouter(store, func() *setting.Data { return settings })
 
 	sessStore := session.OpenMemoryStore("hook-test", t.TempDir(), t.TempDir())
 	t.Cleanup(func() { _ = sessStore.Close() })
@@ -77,9 +77,9 @@ func TestCompleterResolvesHookSlotAndCrossAuthModel(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = owner.Close() })
 
-	completer := Completer(mainProv, "main-model", owner, resolver)
+	completer := Completer(mainProv, "main-model", owner, router)
 
-	// 1. Default model (matches session defaultModel) resolves through settings.models["utility.hook"].
+	// 1. Default model (matches session defaultModel) routes through settings.models["hook"].
 	res, err := completer(context.Background(), "sys", "user", "main-model")
 	if err != nil {
 		t.Fatalf("Completer(default) error = %v", err)
@@ -106,7 +106,7 @@ func TestCompleterResolvesHookSlotAndCrossAuthModel(t *testing.T) {
 		t.Fatalf("mainProv should not have been called, got %q", mainProv.lastModel)
 	}
 
-	// 3. Explicit hook cmd.Model = "inherit" bypasses utility.hook and uses mainProv.
+	// 3. Explicit hook cmd.Model = "inherit" bypasses models.hook and uses mainProv.
 	res, err = completer(context.Background(), "sys", "user", "inherit")
 	if err != nil {
 		t.Fatalf("Completer(inherit) error = %v", err)

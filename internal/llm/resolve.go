@@ -69,33 +69,33 @@ func (r ResolvedModel) Client(store *Store, maxTokens int) *Client {
 	return c
 }
 
-// ResolveRequest describes one model lookup.
-type ResolveRequest struct {
+// RouteRequest describes one model lookup.
+type RouteRequest struct {
 	Slot                setting.ModelSlot
 	Override            setting.ModelConfig
 	Fallback            ResolvedModel
 	DefaultLowestEffort bool
 }
 
-// Resolver resolves any AI slot or model reference to a concrete ResolvedModel,
+// Router routes any AI slot or model reference to a concrete ResolvedModel,
 // caching open provider endpoints internally.
-type Resolver struct {
+type Router struct {
 	store    *Store
 	pool     *ProviderPool
 	settings func() *setting.Data
 }
 
-// NewResolver constructs a Resolver backed by store and a live settings getter.
-func NewResolver(store *Store, settings func() *setting.Data) *Resolver {
-	return &Resolver{
+// NewRouter constructs a Router backed by store and a live settings getter.
+func NewRouter(store *Store, settings func() *setting.Data) *Router {
+	return &Router{
 		store:    store,
 		pool:     NewProviderPool(store),
 		settings: settings,
 	}
 }
 
-// Store returns the resolver's backing connection/model store.
-func (r *Resolver) Store() *Store {
+// Store returns the router's backing connection/model store.
+func (r *Router) Store() *Store {
 	if r == nil {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (r *Resolver) Store() *Store {
 }
 
 // Reset clears cached provider endpoints after credentials change.
-func (r *Resolver) Reset() {
+func (r *Router) Reset() {
 	if r == nil || r.pool == nil {
 		return
 	}
@@ -135,16 +135,16 @@ func FailingResolvedModel(err error) ResolvedModel {
 }
 
 // ResolveProvider returns a cached Provider for (vendor, auth, modelID).
-func (r *Resolver) ResolveProvider(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
+func (r *Router) ResolveProvider(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
 	if r == nil || r.pool == nil {
-		return nil, fmt.Errorf("provider resolver is not configured")
+		return nil, fmt.Errorf("model router is not configured")
 	}
 	return r.pool.Resolve(ctx, vendor, auth, modelID)
 }
 
-// Resolve resolves req into a concrete ResolvedModel. When a configured target
-// cannot be reached, Resolve falls back to req.Fallback unless Strict is set.
-func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolvedModel, error) {
+// Route routes req into a concrete ResolvedModel. When a configured target
+// cannot be reached, Route falls back to req.Fallback unless Strict is set.
+func (r *Router) Route(ctx context.Context, req RouteRequest) (ResolvedModel, error) {
 	fallback := normalizeResolvedModel(req.Fallback)
 	cfg := r.effectiveConfig(req.Slot, req.Override)
 
@@ -214,7 +214,7 @@ func (r *Resolver) Resolve(ctx context.Context, req ResolveRequest) (ResolvedMod
 	return out, nil
 }
 
-func (r *Resolver) effectiveConfig(slot setting.ModelSlot, override setting.ModelConfig) setting.ModelConfig {
+func (r *Router) effectiveConfig(slot setting.ModelSlot, override setting.ModelConfig) setting.ModelConfig {
 	var slotCfg setting.ModelConfig
 	if r != nil && r.settings != nil && slot != "" {
 		if data := r.settings(); data != nil {
@@ -249,7 +249,7 @@ func (r *Resolver) effectiveConfig(slot setting.ModelSlot, override setting.Mode
 	return out
 }
 
-func (r *Resolver) resolveEffort(target, fallback ResolvedModel, configured string, defaultLowest bool) string {
+func (r *Router) resolveEffort(target, fallback ResolvedModel, configured string, defaultLowest bool) string {
 	var store *Store
 	if r != nil {
 		store = r.store

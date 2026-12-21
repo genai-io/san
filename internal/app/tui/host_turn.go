@@ -537,12 +537,12 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	}
 	params.ThinkingEffort = h.effectiveThinkingEffort()
 	mainTarget := h.mainTarget()
-	if resolvedCompact, err := h.resolveSlot(setting.SlotCompaction); err != nil {
+	if resolvedCompact, err := h.routeSlot(setting.SlotCompaction); err != nil {
 		params.CompactClient = llm.NewFailingClient(err)
 	} else if !resolvedCompact.SameTarget(mainTarget) || resolvedCompact.ThinkingEffort != mainTarget.ThinkingEffort {
 		params.CompactClient = resolvedCompact.Client(h.store, 0)
 	}
-	if resolvedRecall, err := h.resolveSlot(setting.SlotReflectRecall); err != nil {
+	if resolvedRecall, err := h.routeSlot(setting.SlotReflectRecall); err != nil {
 		failed := llm.FailingResolvedModel(err)
 		params.RecallTarget = &failed
 	} else {
@@ -607,7 +607,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		if h.session != nil {
 			h.hooks.SetSession(h.session.ID(), h.session.Path())
 		}
-		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID, h.modelResolver())
+		apphook.Bind(h.hooks, params.Provider, h.session, params.ModelID, h.modelRouter())
 		params.HookEngine = h.hooks
 	}
 	if h.skills != nil && h.session != nil {

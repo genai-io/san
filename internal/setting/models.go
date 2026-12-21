@@ -24,13 +24,12 @@ const (
 	SlotReflectMemory  ModelSlot = "reflect.memory"
 	SlotReflectSkill   ModelSlot = "reflect.skill"
 	SlotReflectRecap   ModelSlot = "reflect.recap"
-	SlotUtility        ModelSlot = "utility"
-	SlotUtilitySummary ModelSlot = "utility.summary"
-	SlotUtilityBtw     ModelSlot = "utility.btw"
-	SlotUtilitySuggest ModelSlot = "utility.suggest"
-	SlotUtilityFlow    ModelSlot = "utility.flow"
-	SlotUtilityHook    ModelSlot = "utility.hook"
-	SlotUtilityGroup   ModelSlot = "utility.group"
+	SlotBranchSummary  ModelSlot = "branchSummary"
+	SlotBtw            ModelSlot = "btw"
+	SlotSuggest        ModelSlot = "suggest"
+	SlotFlowDraft      ModelSlot = "flowDraft"
+	SlotHook           ModelSlot = "hook"
+	SlotGroup          ModelSlot = "group"
 )
 
 // ParentModelSlot returns the category slot that slot inherits from before
@@ -41,8 +40,6 @@ func ParentModelSlot(slot ModelSlot) ModelSlot {
 		return SlotAutopilot
 	case SlotReflectRecall, SlotReflectMemory, SlotReflectSkill, SlotReflectRecap:
 		return SlotReflect
-	case SlotUtilitySummary, SlotUtilityBtw, SlotUtilitySuggest, SlotUtilityFlow, SlotUtilityHook, SlotUtilityGroup:
-		return SlotUtility
 	default:
 		return ""
 	}

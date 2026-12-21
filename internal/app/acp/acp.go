@@ -115,7 +115,7 @@ type acpSession struct {
 	agents             *subagent.Registry
 	models             []llm.ModelInfo
 	tracker            *todo.Store
-	resolver           *llm.Resolver
+	modelRouter        *llm.Router
 }
 
 func (h *acpHost) create(ctx context.Context, req protocol.NewSessionRequest) (acp.CreateSessionResult, error) {
@@ -240,9 +240,9 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 	if llmStore == nil {
 		llmStore = llm.Default().Store()
 	}
-	s.resolver = llm.NewResolver(llmStore, func() *setting.Data { return settings })
+	s.modelRouter = llm.NewRouter(llmStore, func() *setting.Data { return settings })
 	s.hooks = hook.NewEngine(settings, opened.ID(), req.CWD, opened.Path())
-	apphook.Bind(s.hooks, h.provider, opened, modelID, s.resolver)
+	apphook.Bind(s.hooks, h.provider, opened, modelID, s.modelRouter)
 	skills.SetStateChangeObserver(session.NewRecorder(opened, h.provider.Name()).RecordSkillStateChange)
 	s.hooks.SetEnvProvider(func(ctx context.Context) []string { return plugin.PluginEnv(plugin.WithRegistry(ctx, plugins)) })
 	s.permissions = &acpPermissions{SessionPermissions: setting.NewSessionPermissions(), settings: settings}
@@ -271,7 +271,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		CompactionPolicy: setting.New(settings).Compaction,
 		FileCache:        filecache.New(),
 	}
-	s.refreshSlotTargets(ctx)
+	s.refreshRuntimeModels(ctx)
 	if history != nil {
 		if generation := history.Config().GenerationOptions; generation != nil {
 			if generation.MaxTokens != nil {

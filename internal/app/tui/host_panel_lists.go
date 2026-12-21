@@ -130,7 +130,7 @@ func (h *Host) switchSessionBranchWithSummary(target uint64, summarize bool, foc
 	fromHead := owner.Head()
 	if summarize && len(tree.Abandoned(fromHead, target)) > 0 {
 		var client *llm.Client
-		if resolved, rerr := h.resolveSlot(setting.SlotUtilitySummary); rerr == nil {
+		if resolved, rerr := h.routeSlot(setting.SlotBranchSummary); rerr == nil {
 			client = resolved.Client(h.store, 0)
 		} else {
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
