@@ -410,11 +410,6 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.ActiveReason = h.activeRouteReason
 	}
 	switch {
-	case cfg.MainActive && curName != "":
-		cfg.MainLabel = "auto → " + curName
-		if eff != "" {
-			cfg.MainLabel += " (" + eff + ")"
-		}
 	case cfg.MainActive:
 		cfg.MainLabel = "auto"
 	case curName != "":
@@ -594,8 +589,13 @@ func (h *Host) openModelPicker() {
 			}
 			switch slot {
 			case setting.SlotMain:
-				if !setting.IsAutoModel(cfg.Model) || h.modelRouter().HasAutoPool() {
+				if !setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter()) {
 					h.applyMainSlotLive()
+				}
+			case setting.SlotRouter:
+				h.routeState = llm.RouteSessionState{}
+				if setting.IsAutoModel(h.activeRoute) && h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
+					_ = h.activateAutoMain()
 				}
 			case setting.SlotSubagent:
 				h.reconfigureAgentTool()
@@ -613,12 +613,14 @@ func (h *Host) openModelPicker() {
 			switch {
 			case shadowed:
 				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), true)
+			case cfg.IsZero() && slot == setting.SlotRouter:
+				picker.SetStatus("Cleared Router model (required for Auto mode)", false)
 			case cfg.IsZero():
 				picker.SetStatus(fmt.Sprintf("✓ %s → inherit", slot), false)
 			case cfg.IsInherit():
 				picker.SetStatus(fmt.Sprintf("✓ %s → follow Main", slot), false)
-			case setting.IsAutoModel(cfg.Model) && !h.modelRouter().HasAutoPool():
-				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — add models in the Auto tab", slot), false)
+			case setting.IsAutoModel(cfg.Model) && (!h.modelRouter().HasAutoPool() || !h.modelRouter().HasAutoRouter()):
+				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — configure Router & Pooling in the Auto tab", slot), false)
 			case setting.IsAutoModel(cfg.Model):
 				picker.SetStatus(fmt.Sprintf("✓ %s → Auto", slot), false)
 			default:

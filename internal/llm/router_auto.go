@@ -2,13 +2,25 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/setting"
+)
+
+const (
+	// DefaultAutoRoutingInstruction is the default model-selection policy shared
+	// by the Auto router classifier and the Main agent's Subagent Auto reminder.
+	DefaultAutoRoutingInstruction = "Pick a lighter model for fast search or summary tasks and a stronger model or higher effort for complex reasoning, debugging, or code review."
+
+	defaultAutoRouterTimeout = 8 * time.Second
+	maxAutoRouterPromptRunes = 2000
 )
 
 // RouteSessionState tracks the active physical model and KV-cache warmth for a
@@ -41,6 +53,19 @@ type autoPoolCandidate struct {
 // HasAutoPool reports whether settings.auto has at least one usable model entry.
 func (r *Router) HasAutoPool() bool {
 	return len(expandAutoPool(r.autoPoolEntries())) > 0
+}
+
+// HasAutoRouter reports whether models.router is configured to a concrete model.
+func (r *Router) HasAutoRouter() bool {
+	if r == nil || r.settings == nil {
+		return false
+	}
+	data := r.settings()
+	if data == nil {
+		return false
+	}
+	cfg := data.ResolveModelConfig(setting.SlotRouter)
+	return !cfg.IsZero() && !cfg.IsInherit() && !setting.IsAutoModel(cfg.Model)
 }
 
 // SubagentAutoModelSelectionEnabled reports whether models.subagent is "auto"
@@ -87,6 +112,22 @@ func (r *Router) selectableAutoPoolEntries() []setting.AutoModelEntry {
 	return out
 }
 
+// AutoRoutingInstruction returns the effective Auto routing policy (project
+// .san/autoInstruction.md > user ~/.san/autoInstruction.md >
+// settings.autoInstruction > built-in default).
+func (r *Router) AutoRoutingInstruction() string {
+	var settingsInst string
+	if r != nil && r.settings != nil {
+		if data := r.settings(); data != nil {
+			settingsInst = data.AutoInstruction
+		}
+	}
+	if custom, _ := setting.ResolveAutoInstruction("", settingsInst); custom != "" {
+		return custom
+	}
+	return DefaultAutoRoutingInstruction
+}
+
 // SubagentAutoPoolReminder formats a concise system-reminder listing the user's
 // whitelisted subagent Auto pool models and allowed thinking efforts. Returns
 // "" when subagent Auto selection is disabled or no pool models are available.
@@ -110,7 +151,8 @@ func (r *Router) SubagentAutoPoolReminder() string {
 		}
 		sb.WriteByte('\n')
 	}
-	sb.WriteString("Pick a lighter model for fast search or summary tasks and a stronger model or higher effort for complex reasoning, debugging, or code review. Only models and efforts listed above are allowed.")
+	sb.WriteString(r.AutoRoutingInstruction())
+	sb.WriteString(" Only models and efforts listed above are allowed.")
 	return sb.String()
 }
 
@@ -250,6 +292,19 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
 		return out, nil
 	}
+	if !r.HasAutoRouter() {
+		err := fmt.Errorf("auto mode requires a Router model (configure in /models → Auto)")
+		if outerCfg.Strict || fallback.Provider == nil {
+			return ResolvedModel{}, err
+		}
+		out := fallback
+		out.FellBack = true
+		out.FallbackReason = err.Error()
+		out.RouteName = routeName
+		out.RouteReason = "fallback-main"
+		out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
+		return out, nil
+	}
 
 	now := req.Hints.Now
 	if now.IsZero() {
@@ -262,11 +317,40 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	if req.Hints.Prompt != "" {
 		estTokens += len(req.Hints.Prompt) / 4
 	}
-	complexity, classReason := ClassifyTask(req.Hints.Prompt, req.Hints.HasImages)
 
-	desiredIdx := selectAutoPoolIndex(expanded, complexity)
+	// Skip the router LLM call if a warm session is already at the top tier
+	// (no escalation is possible) and still fits the current request.
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
+		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() &&
+		st.ActiveTier >= expanded[len(expanded)-1].score {
+		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens) && r.activeInAutoPool(st, expanded) {
+			prefix := st.PrefixTokens
+			if req.Hints.PrefixTokens > prefix {
+				prefix = req.Hints.PrefixTokens
+			}
+			elapsed := now.Sub(st.LastInferenceAt)
+			if elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && prefix >= setting.DefaultAutoCacheMinTokens {
+				kept := st.Active
+				kept.RouteName = routeName
+				kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
+				kept.RouteTier = st.ActiveTier
+				kept.RouteCandidate = st.ActiveCandidate
+				return kept, nil
+			}
+		}
+	}
+
+	desiredIdx := 0
+	matchedReason := "default"
+	if len(expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
+		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, req.Hints.Prompt, req.Hints.HasImages); ok {
+			desiredIdx = idx
+			matchedReason = reason
+		} else {
+			matchedReason = "fallback"
+		}
+	}
 	desiredTier := expanded[desiredIdx].score
-	matchedReason := classReason
 
 	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
 		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
@@ -291,7 +375,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		}
 	}
 
-	order := autoPoolWalkOrder(len(expanded), desiredIdx, complexity)
+	order := autoPoolWalkOrder(len(expanded), desiredIdx)
 	var lastErr error
 	for step, idx := range order {
 		cand := expanded[idx]
@@ -410,57 +494,15 @@ func expandAutoPool(pool []setting.AutoModelEntry) []autoPoolCandidate {
 	return out
 }
 
-func selectAutoPoolIndex(expanded []autoPoolCandidate, complexity TaskComplexity) int {
-	n := len(expanded)
-	if n <= 1 {
-		return 0
-	}
-	switch complexity {
-	case ComplexitySimple:
-		return 0
-	case ComplexityComplex:
-		return n - 1
-	default:
-		if n == 2 {
-			if expanded[0].modelClass >= 2 {
-				return 0
-			}
-			return 1
-		}
-		idx := (n - 1) / 2
-		if expanded[idx].modelClass == 1 && idx+1 < n-1 {
-			idx++
-		}
-		return idx
-	}
-}
-
-func autoPoolWalkOrder(n, start int, complexity TaskComplexity) []int {
+func autoPoolWalkOrder(n, start int) []int {
 	order := make([]int, 0, n)
-	switch complexity {
-	case ComplexitySimple:
-		for i := start; i < n; i++ {
-			order = append(order, i)
+	order = append(order, start)
+	for delta := 1; start+delta < n || start-delta >= 0; delta++ {
+		if start+delta < n {
+			order = append(order, start+delta)
 		}
-		for i := start - 1; i >= 0; i-- {
-			order = append(order, i)
-		}
-	case ComplexityComplex:
-		for i := start; i >= 0; i-- {
-			order = append(order, i)
-		}
-		for i := start + 1; i < n; i++ {
-			order = append(order, i)
-		}
-	default:
-		order = append(order, start)
-		for delta := 1; start+delta < n || start-delta >= 0; delta++ {
-			if start+delta < n {
-				order = append(order, start+delta)
-			}
-			if start-delta >= 0 {
-				order = append(order, start-delta)
-			}
+		if start-delta >= 0 {
+			order = append(order, start-delta)
 		}
 	}
 	return order
@@ -552,9 +594,153 @@ func autoCandidateScore(modelRef, effort string) (int, int) {
 
 func containsModelToken(modelID string, tokens []string) bool {
 	for _, tok := range tokens {
-		if containsWordPhrase(modelID, tok) {
+		if containsWordToken(modelID, tok) {
 			return true
 		}
 	}
 	return false
+}
+
+func containsWordToken(s, phrase string) bool {
+	if phrase == "" || len(s) < len(phrase) {
+		return false
+	}
+	for offset := 0; offset <= len(s)-len(phrase); {
+		idx := strings.Index(s[offset:], phrase)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(phrase)
+		leftOK := start == 0 || !isASCIIWordByte(s[start-1])
+		rightOK := end == len(s) || !isASCIIWordByte(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func isASCIIWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCandidate, prompt string, hasImages bool) (int, string, bool) {
+	if r == nil || r.settings == nil || len(expanded) <= 1 {
+		return 0, "", false
+	}
+	trimmedPrompt := strings.TrimSpace(prompt)
+	if trimmedPrompt == "" && !hasImages {
+		return 0, "", false
+	}
+	data := r.settings()
+	if data == nil {
+		return 0, "", false
+	}
+	routerCfg := data.ResolveModelConfig(setting.SlotRouter)
+	if routerCfg.IsZero() || routerCfg.IsInherit() || setting.IsAutoModel(routerCfg.Model) {
+		return 0, "", false
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, defaultAutoRouterTimeout)
+	defer cancel()
+
+	routerModel, err := r.resolveDirect(callCtx, routerCfg, RouteRequest{
+		Slot:                setting.SlotRouter,
+		DefaultLowestEffort: true,
+	}, ResolvedModel{})
+	if err != nil || routerModel.Provider == nil || routerModel.ModelID == "" {
+		return 0, "", false
+	}
+	client := routerModel.Client(r.store, 128)
+	if client == nil {
+		return 0, "", false
+	}
+
+	sysPrompt := r.buildAutoRouterSystemPrompt(expanded)
+	userText := truncateRunes(trimmedPrompt, maxAutoRouterPromptRunes)
+	if hasImages {
+		userText += "\n\n[attachments: images]"
+	}
+	resp, err := client.CompleteUncached(callCtx, sysPrompt, []core.Message{core.UserMessage(userText, nil)}, nil, 128)
+	if err != nil {
+		return 0, "", false
+	}
+	idx, reason, ok := parseAutoRouterChoice(resp.Text(), len(expanded))
+	if !ok {
+		return 0, "", false
+	}
+	if reason == "" {
+		reason = "router"
+	}
+	return idx, reason, true
+}
+
+func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate) string {
+	var sb strings.Builder
+	sb.WriteString("You are a model router. Choose the best candidate from the numbered list below for the user's request.\n\n")
+	sb.WriteString("Routing policy:\n")
+	sb.WriteString(r.AutoRoutingInstruction())
+	sb.WriteString("\n\nCandidates (ordered from lightest to strongest):\n")
+	for i, cand := range expanded {
+		fmt.Fprintf(&sb, "%d: %s", i+1, cand.cfg.Model)
+		if cand.cfg.Effort != "" {
+			fmt.Fprintf(&sb, " (effort: %s)", cand.cfg.Effort)
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString("\nReply with ONLY a JSON object: {\"choice\": <1-based integer>, \"reason\": \"<1-3 word label>\"}")
+	return sb.String()
+}
+
+func parseAutoRouterChoice(raw string, count int) (int, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || count <= 0 {
+		return 0, "", false
+	}
+	if start := strings.IndexByte(trimmed, '{'); start >= 0 {
+		if end := strings.LastIndexByte(trimmed, '}'); end > start {
+			var parsed struct {
+				Choice int    `json:"choice"`
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal([]byte(trimmed[start:end+1]), &parsed); err == nil {
+				if parsed.Choice >= 1 && parsed.Choice <= count {
+					return parsed.Choice - 1, sanitizeRouterReason(parsed.Reason), true
+				}
+			}
+		}
+	}
+	if n, err := strconv.Atoi(strings.Fields(trimmed)[0]); err == nil && n >= 1 && n <= count {
+		return n - 1, "", true
+	}
+	return 0, "", false
+}
+
+func sanitizeRouterReason(s string) string {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return ""
+	}
+	if len(fields) > 3 {
+		fields = fields[:3]
+	}
+	out := strings.Join(fields, " ")
+	out = strings.TrimSpace(truncateRunes(out, 24))
+	return out
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }

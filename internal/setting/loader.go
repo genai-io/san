@@ -346,6 +346,14 @@ func UpdateAutoPoolAt(entries []AutoModelEntry, scope Scope) error {
 	})
 }
 
+// UpdateAutoInstructionAt persists the unified Auto routing instruction under
+// settings.autoInstruction at scope. Passing an empty string removes the field.
+func UpdateAutoInstructionAt(instruction string, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		d.AutoInstruction = strings.TrimSpace(instruction)
+	})
+}
+
 // UpdateLastOperationMode persists the user-wide mode restored when a new
 // session starts.
 func UpdateLastOperationMode(mode OperationMode) error {

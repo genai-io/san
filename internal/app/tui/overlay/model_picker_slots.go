@@ -412,6 +412,15 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 				active:   curCfg.IsInherit(),
 			})
 		}
+	} else if meta.slot == setting.SlotRouter {
+		if matches("None", "clear", "unset", "reset") {
+			rows = append(rows, slotPickRow{
+				kind:     slotPickInheritParent,
+				title:    "None (unset)",
+				subtitle: "Auto mode requires a Router model",
+				active:   curCfg.IsZero() || curCfg.IsInherit(),
+			})
+		}
 	} else {
 		if matches("Inherit from Main", "inherit", "default", "main", "reset") {
 			rows = append(rows, slotPickRow{
@@ -423,18 +432,20 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 		}
 	}
 
-	autoSub := "empty pool — configure in Auto tab"
-	if len(m.autoCfg.Entries) > 0 {
-		autoSub = "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
-	}
-	if matches("Auto", "virtual provider", autoSub) {
-		rows = append(rows, slotPickRow{
-			kind:     slotPickAuto,
-			title:    "Auto",
-			subtitle: autoSub,
-			ref:      setting.AutoRouteName,
-			active:   setting.IsAutoModel(curCfg.Model),
-		})
+	if meta.slot != setting.SlotRouter {
+		autoSub := "empty pool — configure in Auto tab"
+		if len(m.autoCfg.Entries) > 0 {
+			autoSub = "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
+		}
+		if matches("Auto", "virtual provider", autoSub) {
+			rows = append(rows, slotPickRow{
+				kind:     slotPickAuto,
+				title:    "Auto",
+				subtitle: autoSub,
+				ref:      setting.AutoRouteName,
+				active:   setting.IsAutoModel(curCfg.Model),
+			})
+		}
 	}
 
 	type pickGroup struct {
@@ -569,7 +580,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 		}
 		switch k.Rune {
 		case 'a', 'A':
-			if r, ok := m.focusedSlotRow(); ok {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotRouter {
 				if setting.IsAutoModel(r.cfg.Model) {
 					m.applySlotConfig(r.meta.slot, setting.ModelConfig{})
 				} else {
@@ -760,6 +771,7 @@ func (m *ModelPicker) applySlotConfig(slot setting.ModelSlot, cfg setting.ModelC
 	m.setLocalSlotConfig(slot, cfg)
 	m.rebuildSlotRows()
 	m.rebuildAutoRows("")
+	m.rebuildAutoConfigRows()
 	if m.callbacks.OnUpdateModelSlot != nil {
 		m.callbacks.OnUpdateModelSlot(slot, cfg)
 	}

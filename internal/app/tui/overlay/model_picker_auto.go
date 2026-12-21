@@ -37,12 +37,38 @@ type AutoPoolConfig struct {
 
 type autoRowKind int
 
+var routerSlotMeta = slotMeta{
+	slot:  setting.SlotRouter,
+	label: "Router",
+	desc:  "Classifier model required for Auto pool routing.",
+}
+
 const (
 	autoRowSection autoRowKind = iota
 	autoRowProvider
 	autoRowModel
 	autoRowEmpty
 )
+
+type autoConfigRowKind int
+
+const (
+	autoConfigSection autoConfigRowKind = iota
+	autoConfigRouter
+	autoConfigPoolModel
+	autoConfigAddModels
+)
+
+type autoConfigRow struct {
+	kind     autoConfigRowKind
+	title    string
+	subtitle string
+	entry    setting.AutoModelEntry
+}
+
+func (r autoConfigRow) focusable() bool {
+	return r.kind != autoConfigSection
+}
 
 type autoListRow struct {
 	kind          autoRowKind
@@ -79,6 +105,7 @@ func (m *ModelPicker) SetAutoConfig(cfg AutoPoolConfig) {
 	m.autoCfg = cfg
 	m.rebuildRows(!m.interacted)
 	m.rebuildAutoRows("")
+	m.rebuildAutoConfigRows()
 	m.rebuildSlotRows()
 	if m.slotPicker.active {
 		m.rebuildSlotPickerRows(false)
@@ -148,10 +175,14 @@ func (m *ModelPicker) switchToAutoTab(focusRef string) {
 	m.activeTab = modelTabAuto
 	if focusRef != "" {
 		m.autoQuery = nil
+		m.autoPoolFocused = true
+	} else {
+		m.autoPoolFocused = false
 	}
 	m.autoChipIdx = -1
 	m.autoScroll = 0
 	m.rebuildAutoRows(focusRef)
+	m.rebuildAutoConfigRows()
 	m.Changed()
 }
 
@@ -389,7 +420,90 @@ func (m *ModelPicker) rebuildAutoRows(focusRef string) {
 	}
 }
 
+func (m *ModelPicker) rebuildAutoConfigRows() {
+	var prevKind autoConfigRowKind
+	prevModel := ""
+	hasPrev := false
+	if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
+		prev := m.autoConfigRows[m.autoConfigSelected]
+		prevKind = prev.kind
+		prevModel = prev.entry.Model
+		hasPrev = true
+	}
+
+	m.autoConfigRows = m.autoConfigRows[:0]
+	m.autoConfigRows = append(m.autoConfigRows,
+		autoConfigRow{kind: autoConfigSection, title: "Routing"},
+		autoConfigRow{kind: autoConfigRouter, title: "Model"},
+	)
+
+	usedSub := m.autoUsedByChips()
+	m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
+		kind:     autoConfigSection,
+		title:    fmt.Sprintf("Pooling (%d)", len(m.autoCfg.Entries)),
+		subtitle: usedSub,
+	})
+	for _, entry := range m.autoCfg.Entries {
+		m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
+			kind:  autoConfigPoolModel,
+			entry: entry,
+		})
+	}
+	m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
+		kind:  autoConfigAddModels,
+		title: "Add / edit models",
+	})
+
+	target := -1
+	if hasPrev {
+		for i, r := range m.autoConfigRows {
+			if r.kind != prevKind {
+				continue
+			}
+			if prevKind == autoConfigPoolModel && !strings.EqualFold(r.entry.Model, prevModel) {
+				continue
+			}
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		for i, r := range m.autoConfigRows {
+			if r.focusable() {
+				target = i
+				break
+			}
+		}
+	}
+	if target < 0 {
+		target = 0
+	}
+	m.autoConfigSelected = target
+}
+
+func (m *ModelPicker) autoUsedByChips() string {
+	var used []string
+	if m.autoCfg.MainActive || m.autoCfg.MainSlotAuto {
+		used = append(used, "Main")
+	}
+	for _, meta := range configurableModelSlots {
+		if setting.IsAutoModel(m.slotConfig(meta.slot).Model) {
+			used = append(used, meta.displayName())
+		}
+	}
+	if len(used) == 0 {
+		return "unassigned"
+	}
+	return strings.Join(used, " · ")
+}
+
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+		return m.handleSlotPickerKey(k)
+	}
+	if !m.autoPoolFocused {
+		return m.handleAutoConfigKey(k)
+	}
 	switch k.Code {
 	case term.KeyEscape:
 		if len(m.autoQuery) > 0 {
@@ -400,12 +514,19 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 			m.Changed()
 			return true
 		}
-		if m.callbacks.OnCancel != nil {
-			m.callbacks.OnCancel()
-		}
+		m.autoPoolFocused = false
+		m.autoChipIdx = -1
+		m.Changed()
 		return true
 
 	case term.KeyTab:
+		m.autoPoolFocused = false
+		if len(m.autoQuery) > 0 {
+			m.autoQuery = nil
+			m.autoScroll = 0
+			m.autoChipIdx = -1
+			m.rebuildAutoRows("")
+		}
 		if k.Mod.Has(term.ModShift) {
 			m.cycleTab(-1)
 		} else {
@@ -483,6 +604,136 @@ func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
 	return true
 }
 
+func (m *ModelPicker) handleAutoConfigKey(k term.KeyEvent) bool {
+	switch k.Code {
+	case term.KeyEscape:
+		if m.callbacks.OnCancel != nil {
+			m.callbacks.OnCancel()
+		}
+		return true
+	case term.KeyTab:
+		if k.Mod.Has(term.ModShift) {
+			m.cycleTab(-1)
+		} else {
+			m.cycleTab(1)
+		}
+		return true
+	case term.KeyUp:
+		m.moveAutoConfigSelection(-1)
+		return true
+	case term.KeyDown:
+		m.moveAutoConfigSelection(1)
+		return true
+	case term.KeyEnter:
+		m.activateAutoConfigRow()
+		return true
+	case term.KeyLeft:
+		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
+			m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter {
+			m.stepRouterEffort(-1)
+		}
+		return true
+	case term.KeyRight:
+		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
+			m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter && m.canStepRouterEffort() {
+			m.stepRouterEffort(1)
+			return true
+		}
+		m.activateAutoConfigRow()
+		return true
+	case term.KeyBackspace, term.KeyDelete:
+		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
+			r := m.autoConfigRows[m.autoConfigSelected]
+			switch r.kind {
+			case autoConfigRouter:
+				if !m.slotConfig(setting.SlotRouter).IsZero() {
+					m.applySlotConfig(setting.SlotRouter, setting.ModelConfig{})
+				}
+			case autoConfigPoolModel:
+				m.removeAutoPoolByRef(r.entry.Model)
+			}
+		}
+		return true
+	case term.KeyRune:
+		if !k.Mod.Has(term.ModCtrl) && !k.Mod.Has(term.ModAlt) && k.Rune == ' ' {
+			m.activateAutoConfigRow()
+		}
+		return true
+	}
+	return true
+}
+
+func (m *ModelPicker) moveAutoConfigSelection(step int) {
+	n := len(m.autoConfigRows)
+	if n == 0 {
+		return
+	}
+	cur := m.autoConfigSelected
+	for range n {
+		cur = (cur + step + n) % n
+		if m.autoConfigRows[cur].focusable() {
+			m.autoConfigSelected = cur
+			m.Changed()
+			return
+		}
+	}
+}
+
+func (m *ModelPicker) activateAutoConfigRow() {
+	if m.autoConfigSelected < 0 || m.autoConfigSelected >= len(m.autoConfigRows) {
+		return
+	}
+	r := m.autoConfigRows[m.autoConfigSelected]
+	switch r.kind {
+	case autoConfigRouter:
+		m.openSlotPicker(routerSlotMeta)
+	case autoConfigPoolModel:
+		m.autoPoolFocused = true
+		m.autoQuery = nil
+		m.autoChipIdx = -1
+		m.rebuildAutoRows(r.entry.Model)
+		m.Changed()
+	case autoConfigAddModels:
+		m.autoPoolFocused = true
+		m.autoChipIdx = -1
+		m.Changed()
+	}
+}
+
+func (m *ModelPicker) canStepRouterEffort() bool {
+	cfg := m.slotConfig(setting.SlotRouter)
+	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
+		return false
+	}
+	c, found := m.findChoiceForModelRef(cfg.Model)
+	return found && len(c.Efforts) > 0
+}
+
+func (m *ModelPicker) stepRouterEffort(dir int) {
+	cfg := m.slotConfig(setting.SlotRouter)
+	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
+		return
+	}
+	c, found := m.findChoiceForModelRef(cfg.Model)
+	if !found || len(c.Efforts) == 0 {
+		return
+	}
+	options := make([]string, 0, len(c.Efforts)+1)
+	options = append(options, "")
+	options = append(options, c.Efforts...)
+	idx := slices.Index(options, strings.ToLower(strings.TrimSpace(cfg.Effort)))
+	if idx < 0 {
+		idx = 0
+	}
+	nextIdx := idx + dir
+	if nextIdx < 0 || nextIdx >= len(options) {
+		return
+	}
+	next := cfg
+	next.Effort = options[nextIdx]
+	m.applySlotConfig(setting.SlotRouter, next)
+}
+
 func (m *ModelPicker) moveAutoSelection(step int) {
 	n := len(m.autoRows)
 	if n == 0 {
@@ -553,6 +804,7 @@ func (m *ModelPicker) removeAutoPoolByRef(ref string) {
 	m.autoCfg.Entries = filtered
 	m.autoChipIdx = -1
 	m.rebuildAutoRows("")
+	m.rebuildAutoConfigRows()
 	m.rebuildRows(false)
 	if m.callbacks.OnUpdateAutoPool != nil {
 		m.callbacks.OnUpdateAutoPool(cloneAutoEntries(filtered))
@@ -573,6 +825,7 @@ func (m *ModelPicker) toggleAutoPoolModel(c ModelChoice) {
 	}
 	m.autoCfg.Entries = entries
 	m.rebuildAutoRows("")
+	m.rebuildAutoConfigRows()
 	m.rebuildRows(false)
 	if m.callbacks.OnUpdateAutoPool != nil {
 		m.callbacks.OnUpdateAutoPool(cloneAutoEntries(entries))
@@ -611,6 +864,7 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 	}
 	m.autoCfg.Entries = entries
 	m.rebuildAutoRows("")
+	m.rebuildAutoConfigRows()
 	m.rebuildRows(false)
 	if m.callbacks.OnUpdateAutoPool != nil {
 		m.callbacks.OnUpdateAutoPool(cloneAutoEntries(entries))
@@ -619,8 +873,30 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 }
 
 func (m *ModelPicker) autoFooterHints() string {
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+		return m.slotsFooterHints()
+	}
+	if !m.autoPoolFocused {
+		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
+			switch m.autoConfigRows[m.autoConfigSelected].kind {
+			case autoConfigRouter:
+				if !m.slotConfig(setting.SlotRouter).IsZero() {
+					if m.canStepRouterEffort() {
+						return "Enter pick · ←/→ thinking · Bksp clear · Tab · Esc"
+					}
+					return "Enter/→ pick · Bksp clear · Tab · Esc"
+				}
+				return "Enter/→ pick router · Tab · Esc"
+			case autoConfigPoolModel:
+				return "Enter/→ edit efforts · Bksp remove · Tab · Esc"
+			case autoConfigAddModels:
+				return "Enter/→ edit pool · Tab · Esc"
+			}
+		}
+		return "↑/↓ move · Enter/→ edit · Tab · Esc"
+	}
 	filtering := strings.TrimSpace(string(m.autoQuery)) != ""
-	escHint := "Esc"
+	escHint := "Esc back"
 	if len(m.autoQuery) > 0 {
 		escHint = "Esc clear"
 	}
@@ -658,22 +934,47 @@ func (m *ModelPicker) autoFooterHints() string {
 }
 
 func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []string {
-	if len(m.autoRows) == 0 {
-		return []string{"  " + th.Fg(th.Muted, "No models available")}
+	if len(m.autoConfigRows) == 0 {
+		m.rebuildAutoConfigRows()
 	}
 
 	const splitMinW = 80
 	if w < splitMinW {
-		return m.renderAutoListPane(th, w, bodyBudget, false)
+		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+			return m.renderSlotPickerPane(th, w, bodyBudget, &m.slotPicker, true, false)
+		}
+		if m.autoPoolFocused {
+			return m.renderAutoListPane(th, w, bodyBudget, false, true)
+		}
+		return m.renderAutoConfigPane(th, w, bodyBudget, true)
 	}
 
-	rightW := min(68, max(34, (w*42)/100))
-	if w-rightW-5 < 46 {
-		rightW = max(28, w-51)
+	leftW := min(54, max(48, (w*46)/100))
+	if w-leftW-5 < 34 {
+		leftW = max(38, w-39)
 	}
-	leftW := w - rightW - 5
-	left := m.renderAutoListPane(th, leftW, bodyBudget, true)
-	right := m.renderAutoSelectedPane(th, rightW, bodyBudget)
+	rightW := w - leftW - 5
+
+	routerFocused := m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
+		m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter
+	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter)
+
+	left := m.renderAutoConfigPane(th, leftW, bodyBudget, leftFocused)
+	var right []string
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &m.slotPicker, true, true)
+	} else if !m.autoPoolFocused && routerFocused {
+		rows, activeIdx := m.buildSlotPickerRowsFor(routerSlotMeta, "")
+		preview := slotPickerState{
+			active:   false,
+			meta:     routerSlotMeta,
+			rows:     rows,
+			selected: max(0, activeIdx),
+		}
+		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &preview, false, true)
+	} else {
+		right = m.renderAutoListPane(th, rightW, bodyBudget, true, m.autoPoolFocused)
+	}
 
 	rows := bodyBudget
 	out := make([]string, rows)
@@ -691,116 +992,216 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 	return out
 }
 
-func (m *ModelPicker) renderAutoSelectedPane(th *theme.Theme, w, bodyBudget int) []string {
-	if bodyBudget <= 0 {
+func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, paneFocused bool) []string {
+	n := len(m.autoConfigRows)
+	if n == 0 || bodyBudget <= 0 {
 		return nil
 	}
-	hdr := th.Style().Fg(th.Muted).Bold().Render(fmt.Sprintf("Selected (%d)", len(m.autoCfg.Entries)))
-	lines := []string{ansi.Truncate(hdr, w, "…")}
-	if bodyBudget == 1 {
-		return lines
+	if m.autoConfigScroll < 0 {
+		m.autoConfigScroll = 0
 	}
-	if used := m.autoUsedBySummary(); used != "" && used != "not assigned yet" {
-		lines = append(lines, ansi.Truncate(th.Fg(th.Dim, used), w, "…"))
+	if m.autoConfigScroll >= n {
+		m.autoConfigScroll = max(0, n-1)
 	}
-	if len(lines) >= bodyBudget {
-		return lines
+	selIdx := max(0, min(m.autoConfigSelected, n-1))
+	if selIdx < m.autoConfigScroll {
+		m.autoConfigScroll = selIdx
 	}
-	if len(m.autoCfg.Entries) == 0 {
-		if len(lines)+2 <= bodyBudget {
-			lines = append(lines, "")
+	if m.autoConfigScroll > 0 && !m.autoConfigRows[m.autoConfigScroll-1].focusable() && selIdx == m.autoConfigScroll {
+		m.autoConfigScroll--
+	}
+	for m.autoConfigScroll < selIdx {
+		used := selIdx - m.autoConfigScroll + 1
+		if m.autoConfigScroll > 0 {
+			used++
 		}
-		for _, wl := range ansi.Wrap(th.Fg(th.Dim, "Toggle models on the left."), max(1, w)) {
-			if len(lines) >= bodyBudget {
-				break
-			}
-			lines = append(lines, wl)
+		if selIdx < n-1 {
+			used++
 		}
-		return lines
-	}
-	if len(lines)+2 < bodyBudget || (len(m.autoCfg.Entries) == 1 && len(lines)+1 < bodyBudget) {
-		lines = append(lines, "")
-	}
-	type selItem struct {
-		name   string
-		tag    string
-		tagDim bool
-		found  bool
-	}
-	items := make([]selItem, 0, len(m.autoCfg.Entries))
-	maxNameW, maxTagW := 0, 0
-	for _, entry := range m.autoCfg.Entries {
-		choice, _, found := m.resolveAutoEntryChoice(entry)
-		name := entry.Model
-		if found {
-			if choice.Display != "" {
-				name = choice.Display
-			} else if choice.ModelID != "" {
-				name = choice.ModelID
-			}
-		}
-		tag := ""
-		tagDim := false
-		if len(entry.Efforts) > 0 {
-			tag = strings.Join(entry.Efforts, ", ")
-		} else if !found {
-			tag = "disconnected"
-			tagDim = true
-		} else if len(choice.Efforts) > 0 {
-			tag = "default"
-			tagDim = true
-		}
-		if tag != "" {
-			if nw := ansi.Width(name); nw > maxNameW {
-				maxNameW = nw
-			}
-			if tw := ansi.Width(tag); tw > maxTagW {
-				maxTagW = tw
-			}
-		}
-		items = append(items, selItem{name: name, tag: tag, tagDim: tagDim, found: found})
-	}
-	nameColW := maxNameW
-	if maxTagW > 0 {
-		nameColW = min(nameColW, max(8, w-2-maxTagW-2))
-	} else {
-		nameColW = min(nameColW, max(8, w-2))
-	}
-	for idx, it := range items {
-		remaining := len(items) - idx
-		reserve := 0
-		if remaining > 1 {
-			reserve = 1
-		}
-		if len(lines)+1+reserve > bodyBudget {
-			if len(lines) < bodyBudget {
-				lines = append(lines, th.Fg(th.Dim, fmt.Sprintf("↓ %d more", remaining)))
-			}
+		if used <= bodyBudget {
 			break
 		}
-		dot := th.Fg(th.Focus, "●")
-		nameStyle := th.Style().Fg(th.Text)
-		if !it.found {
-			dot = th.Fg(th.Warning, "●")
-			nameStyle = th.Style().Fg(th.Warning)
-		}
-		var line string
-		if it.tag != "" {
-			tagStyled := th.Fg(th.Muted, it.tag)
-			if it.tagDim {
-				tagStyled = th.Fg(th.Dim, it.tag)
-			}
-			paddedName := ansi.PadRight(ansi.Truncate(it.name, nameColW, "…"), nameColW)
-			line = dot + " " + nameStyle.Render(paddedName) + "  " + tagStyled
-		} else {
-			line = dot + " " + nameStyle.Render(ansi.Truncate(it.name, max(8, w-2), "…"))
-		}
-		lines = append(lines, ansi.Truncate(line, w, "…"))
+		m.autoConfigScroll++
 	}
-	return lines
+
+	var body []string
+	if m.autoConfigScroll > 0 && bodyBudget > 1 {
+		body = append(body, "  "+th.Fg(th.Dim, "↑ more above"))
+	}
+	renderedEnd := m.autoConfigScroll
+	for i := m.autoConfigScroll; i < n; i++ {
+		reserveBelow := 0
+		if i < n-1 && bodyBudget > 1 {
+			reserveBelow = 1
+		}
+		if len(body)+1+reserveBelow > bodyBudget && i > m.autoConfigScroll {
+			break
+		}
+		r := m.autoConfigRows[i]
+		isSel := i == m.autoConfigSelected
+		switch r.kind {
+		case autoConfigSection:
+			if len(body) > 0 && len(body)+2+reserveBelow <= bodyBudget {
+				body = append(body, "")
+			}
+			hdr := "  " + th.Style().Fg(th.Muted).Bold().Render(r.title)
+			if r.subtitle != "" {
+				hdr += "  " + th.Fg(th.Dim, r.subtitle)
+			}
+			body = append(body, ansi.Truncate(hdr, w, "…"))
+
+		case autoConfigRouter:
+			rcfg := m.slotConfig(setting.SlotRouter)
+			if rcfg.IsZero() || rcfg.IsInherit() {
+				val := ansi.Truncate("Not set (required)", max(10, w-15), "…")
+				if isSel && paneFocused {
+					body = append(body, renderSurfaceRow(th, w,
+						surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: "○", style: th.Style().Fg(th.Warning)},
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: "Model", style: th.Style().Fg(th.TextBright).Bold()},
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: val, style: th.Style().Fg(th.Warning)},
+					))
+				} else {
+					prefix := "   "
+					if isSel {
+						prefix = th.Fg(th.Dim, "▎") + "  "
+					}
+					line := prefix + th.Fg(th.Warning, "○") + "  " + th.Fg(th.Text, "Model") + "  " + th.Fg(th.Warning, val)
+					body = append(body, ansi.Truncate(line, w, "…"))
+				}
+				break
+			}
+			short, _ := m.formatModelRefShort(rcfg.Model)
+			effLabel := ""
+			if m.canStepRouterEffort() {
+				eff := strings.TrimSpace(rcfg.Effort)
+				if eff == "" {
+					eff = "default"
+				}
+				if isSel && paneFocused {
+					effLabel = "‹ " + eff + " ›"
+				} else {
+					effLabel = "(" + eff + ")"
+				}
+			}
+			nameW := max(10, w-8)
+			if effLabel != "" {
+				nameW = max(10, w-8-ansi.Width(effLabel)-2)
+			}
+			disp := ansi.Truncate(short, nameW, "…")
+			if isSel && paneFocused {
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: "  ", style: th.Style()},
+					{text: "●", style: th.Style().Fg(th.Focus)},
+					{text: "  ", style: th.Style()},
+					{text: disp, style: th.Style().Fg(th.TextBright).Bold()},
+				}
+				if effLabel != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: effLabel, style: th.Style().Fg(th.Focus)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
+			} else {
+				prefix := "   "
+				if isSel {
+					prefix = th.Fg(th.Dim, "▎") + "  "
+				}
+				line := prefix + th.Fg(th.Focus, "●") + "  " + th.Fg(th.Text, disp)
+				if effLabel != "" {
+					line += "  " + th.Fg(th.Dim, effLabel)
+				}
+				body = append(body, ansi.Truncate(line, w, "…"))
+			}
+
+		case autoConfigPoolModel:
+			choice, _, found := m.resolveAutoEntryChoice(r.entry)
+			name := r.entry.Model
+			if found {
+				if choice.Display != "" {
+					name = choice.Display
+				} else if choice.ModelID != "" {
+					name = choice.ModelID
+				}
+			}
+			tag := ""
+			if len(r.entry.Efforts) > 0 {
+				tag = strings.Join(r.entry.Efforts, ", ")
+			} else if !found {
+				tag = "disconnected"
+			} else if len(choice.Efforts) > 0 {
+				tag = "default"
+			}
+			dotStyle := th.Style().Fg(th.Focus)
+			nameStyle := th.Style().Fg(th.Text)
+			if !found {
+				dotStyle = th.Style().Fg(th.Warning)
+				nameStyle = th.Style().Fg(th.Warning)
+			}
+			nameW := max(10, w-18)
+			if tag == "" {
+				nameW = max(10, w-8)
+			}
+			dispName := ansi.Truncate(name, nameW, "…")
+			if isSel && paneFocused {
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: "  ", style: th.Style()},
+					{text: "●", style: dotStyle},
+					{text: "  ", style: th.Style()},
+					{text: dispName, style: th.Style().Fg(th.TextBright).Bold()},
+				}
+				if tag != "" {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: tag, style: th.Style().Fg(th.Muted)},
+					)
+				}
+				body = append(body, renderSurfaceRow(th, w, spans...))
+			} else {
+				prefix := "   "
+				if isSel {
+					prefix = th.Fg(th.Dim, "▎") + "  "
+				}
+				line := prefix + dotStyle.Render("●") + "  " + nameStyle.Render(dispName)
+				if tag != "" {
+					line += "  " + th.Fg(th.Dim, tag)
+				}
+				body = append(body, ansi.Truncate(line, w, "…"))
+			}
+
+		case autoConfigAddModels:
+			if isSel && paneFocused {
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: "+", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: r.title, style: th.Style().Fg(th.TextBright).Bold()},
+				))
+			} else {
+				prefix := "   "
+				if isSel {
+					prefix = th.Fg(th.Dim, "▎") + "  "
+				}
+				line := prefix + th.Fg(th.Focus, "+") + "  " + th.Fg(th.Muted, r.title)
+				body = append(body, ansi.Truncate(line, w, "…"))
+			}
+		}
+		renderedEnd = i + 1
+	}
+	if renderedEnd < n && bodyBudget > 1 && len(body) < bodyBudget {
+		body = append(body, "  "+th.Fg(th.Dim, "↓ more below"))
+	}
+	return body
 }
 
-func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, splitMode bool) []string {
+func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, splitMode, paneFocused bool) []string {
 	startIdx := 0
 	if splitMode && len(m.autoRows) > 0 && m.autoRows[0].kind == autoRowSection {
 		startIdx = 1
@@ -825,7 +1226,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 	nameColW = min(nameColW, min(32, max(16, w-24)))
 
 	hasThinkingLine := func(idx int) bool {
-		if bodyBudget < 3 || idx != m.autoSelected || idx < startIdx || idx >= len(m.autoRows) {
+		if !paneFocused || bodyBudget < 3 || idx != m.autoSelected || idx < startIdx || idx >= len(m.autoRows) {
 			return false
 		}
 		r := m.autoRows[idx]
@@ -904,7 +1305,7 @@ func (m *ModelPicker) renderAutoListPane(th *theme.Theme, w, bodyBudget int, spl
 			break
 		}
 		r := m.autoRows[i]
-		isSel := i == m.autoSelected
+		isSel := paneFocused && i == m.autoSelected
 
 		switch r.kind {
 		case autoRowSection:

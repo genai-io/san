@@ -4,12 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/genai-io/san/internal/infra/confdir"
 )
 
 // AutoRouteName is the built-in virtual model name backed by settings.auto.
 const AutoRouteName = "auto"
+
+// AutoInstructionFilename is the optional Markdown file under ~/.san/ or .san/
+// that overrides the default Auto routing instruction.
+const AutoInstructionFilename = "autoInstruction.md"
 
 const (
 	// DefaultAutoCacheTTL is safely inside 5m ephemeral prompt KV cache windows.
@@ -144,4 +152,52 @@ func mergeAutoPool(base, overlay []AutoModelEntry) []AutoModelEntry {
 		return norm
 	}
 	return normalizeAutoPool(base)
+}
+
+// AutoInstructionFilePath returns the autoInstruction.md path for scope.
+func AutoInstructionFilePath(scope Scope, cwd string) (string, error) {
+	if scope == ScopeProject {
+		if cwd == "" {
+			var err error
+			cwd, err = os.Getwd()
+			if err != nil {
+				return "", err
+			}
+		}
+		return filepath.Join(confdir.Dir(confdir.RepoRoot(cwd)), AutoInstructionFilename), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(confdir.Dir(home), AutoInstructionFilename), nil
+}
+
+// ResolveAutoInstruction returns the effective custom Auto routing instruction
+// and its source label. Precedence: trusted project .san/autoInstruction.md >
+// user ~/.san/autoInstruction.md > settings.autoInstruction.
+func ResolveAutoInstruction(cwd, settingsInst string) (string, string) {
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	if cwd != "" && IsWorkspaceTrusted(cwd) {
+		if path, err := AutoInstructionFilePath(ScopeProject, cwd); err == nil {
+			if raw, err := os.ReadFile(path); err == nil {
+				if text := strings.TrimSpace(string(raw)); text != "" {
+					return text, ".san/" + AutoInstructionFilename
+				}
+			}
+		}
+	}
+	if path, err := AutoInstructionFilePath(ScopeUser, ""); err == nil {
+		if raw, err := os.ReadFile(path); err == nil {
+			if text := strings.TrimSpace(string(raw)); text != "" {
+				return text, "~/.san/" + AutoInstructionFilename
+			}
+		}
+	}
+	if text := strings.TrimSpace(settingsInst); text != "" {
+		return text, "settings.json"
+	}
+	return "", ""
 }

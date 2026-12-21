@@ -169,6 +169,9 @@ func ProjectSettingsFindings(cwd string) []string {
 			}
 			add("define auto model pool", autoModels)
 		}
+		if strings.TrimSpace(d.AutoInstruction) != "" {
+			out = append(out, "override auto routing instruction  ("+file+")")
+		}
 		if d.MemoryUpdate != nil && *d.MemoryUpdate {
 			out = append(out, "automatically update memory  ("+file+")")
 		}

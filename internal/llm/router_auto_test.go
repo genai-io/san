@@ -7,44 +7,41 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
-func TestClassifyTaskConservativeQualityFirst(t *testing.T) {
-	cases := []struct {
-		name      string
-		prompt    string
-		hasImages bool
-		prefix    int
-		want      TaskComplexity
-	}{
-		{"simple greeting", "hello!", false, 0, ComplexitySimple},
-		{"simple chinese ack", "好的。", false, 0, ComplexitySimple},
-		{"simple git check", "check git status", false, 0, ComplexitySimple},
-		{"simple chinese lookup", "查一下这个函数在哪里", false, 0, ComplexitySimple},
-		{"simple continue even at 120k prefix", "continue", false, 120_000, ComplexitySimple},
-		{"no false downgrade on hi/ok substrings", "This webhook drops retries and returns 500 instead of 429 — why?", false, 0, ComplexityStandard},
-		{"no false downgrade on no substring", "The cache layer returns stale entries when another worker writes to the same key — why is invalidation not firing?", false, 0, ComplexityStandard},
-		{"no false downgrade on hey substring", "Why are tests flaking in internal/runtime/session.go? They pass locally but fail on CI.", false, 0, ComplexityStandard},
-		{"no false downgrade on short bug fix", "Fix nil deref in internal/llm/router_auto.go:90", false, 0, ComplexityStandard},
-		{"no false downgrade on short write task", "Write a lock-free ring buffer in Go", false, 0, ComplexityStandard},
-		{"no false downgrade on short chinese engineering prompt", "请分析一下为什么数据库连接池在高负载下出现连接耗尽，并给出连接数配置建议", false, 0, ComplexityStandard},
-		{"no false downgrade on chinese xing substring", "执行命令行脚本失败了", false, 0, ComplexityStandard},
-		{"standard feature edit", "implement a retry helper in client.go", false, 0, ComplexityStandard},
-		{"standard chinese fix", "修复一下 parser 的边界 bug", false, 0, ComplexityStandard},
-		{"complex thinking keyword", "think carefully about this bug", false, 0, ComplexityComplex},
-		{"complex architecture", "Design the architecture for multi-tenant caching", false, 0, ComplexityComplex},
-		{"complex chinese concurrency", "排查一下这里的并发竞态和死锁问题", false, 0, ComplexityComplex},
-		{"complex stack trace", "panic: runtime error: invalid memory address", false, 0, ComplexityComplex},
-		{"complex code review", "Review PR #961 for subtle bugs", false, 0, ComplexityComplex},
-		{"complex multi-step", "1. read foo\n2. edit bar\n3. run baz", false, 0, ComplexityComplex},
+type stubAutoRouterProvider struct {
+	selectionProvider
+	driver *aitest.Driver
+}
+
+func (p stubAutoRouterProvider) Client(model string, _ map[string]string) (*ai.Client, error) {
+	return ai.NewClientWithDriver(p.driver, ai.Model{ID: model}), nil
+}
+
+func TestRouterAutoRequiresRouterModel(t *testing.T) {
+	data := &setting.Data{
+		Auto: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, _ := ClassifyTask(tc.prompt, tc.hasImages)
-			if got != tc.want {
-				t.Fatalf("ClassifyTask(%q) = %q, want %q", tc.prompt, got, tc.want)
-			}
-		})
+	router := NewRouter(nil, func() *setting.Data { return data })
+	if router.HasAutoRouter() {
+		t.Fatal("HasAutoRouter() = true, want false when models.router is unset")
+	}
+	_, err := router.Route(context.Background(), RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Router") {
+		t.Fatalf("expected error requiring Router model, got %v", err)
+	}
+	data.Models = map[setting.ModelSlot]setting.ModelConfig{
+		setting.SlotRouter: {Model: "google:vertex/gemini-2.5-flash"},
+	}
+	if !router.HasAutoRouter() {
+		t.Fatal("HasAutoRouter() = false, want true when models.router is configured")
 	}
 }
 
@@ -54,6 +51,7 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 	const (
 		googleVendor ProviderID = "auto-pool-google"
 		openaiVendor ProviderID = "auto-pool-openai"
+		routerVendor ProviderID = "auto-pool-router"
 	)
 	gProv := effortSelectionProvider{
 		selectionProvider: selectionProvider{name: providerKey(googleVendor, AuthVertex)},
@@ -65,13 +63,31 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 		efforts:           []string{"low", "medium", "high"},
 		defaultEffort:     "medium",
 	}
+	rProv := stubAutoRouterProvider{
+		selectionProvider: selectionProvider{name: providerKey(routerVendor, AuthAPIKey)},
+		driver: aitest.New(
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 1. simple -> flash
+			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 2. image -> skips TextOnly flash
+			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 2b. longCtx -> skips 272k gpt-5.4 -> neon
+			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 3. standard -> gpt-5.4/medium
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 4. warm sticky -> stays on gpt-5.4/medium
+			aitest.Says(`{"choice": 5, "reason": "complex"}`),  // 5. warm escalate -> flagship high
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 6. cold -> back to flash
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 7. after pool edit -> flash
+			aitest.Says(`{"choice": 3, "reason": "complex"}`),  // 8a. subagent complex (pool has 3 entries now: flash, neon/low, neon/high) -> neon/high
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 8b. subagent simple -> flash
+		),
+	}
 	RegisterProviderDisplay(googleVendor, ProviderDisplay{Name: "Auto Pool Google"})
 	RegisterProviderDisplay(openaiVendor, ProviderDisplay{Name: "Auto Pool OpenAI"})
+	RegisterProviderDisplay(routerVendor, ProviderDisplay{Name: "Auto Pool Router"})
 	Register(Meta{Provider: googleVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return gProv, nil })
 	Register(Meta{Provider: openaiVendor, AuthMethod: AuthSubscription}, func(context.Context) (Provider, error) { return oProv, nil })
+	Register(Meta{Provider: routerVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return rProv, nil })
 	t.Cleanup(func() {
 		Unregister(googleVendor, AuthVertex)
 		Unregister(openaiVendor, AuthSubscription)
+		Unregister(routerVendor, AuthAPIKey)
 	})
 
 	store, err := NewStore()
@@ -87,15 +103,18 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 	_ = store.CacheModels(openaiVendor, AuthSubscription, []ModelInfo{
 		{ID: "gpt-5.4", DisplayName: "GPT-5.4", ContextWindow: 272_000},
 	})
+	_ = store.Connect(routerVendor, AuthAPIKey)
 
 	flashRef := string(googleVendor) + ":vertex/gemini-2.5-flash"
 	neonRef := string(googleVendor) + ":vertex/gemini-4-neon"
 	gptRef := string(openaiVendor) + ":subscription/gpt-5.4"
+	routerRef := string(routerVendor) + ":api_key/router-mini"
 
 	data := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
 			setting.SlotMain:     {Model: setting.AutoRouteName},
 			setting.SlotSubagent: {Model: setting.AutoRouteName},
+			setting.SlotRouter:   {Model: routerRef},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: flashRef},
@@ -245,27 +264,44 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 func TestRouterAutoPoolTwoEffortSameModel(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
-	const googleVendor ProviderID = "auto-pool-neon"
+	const (
+		googleVendor ProviderID = "auto-pool-neon"
+		routerVendor ProviderID = "auto-pool-neon-router"
+	)
 	gProv := effortSelectionProvider{
 		selectionProvider: selectionProvider{name: providerKey(googleVendor, AuthVertex)},
 		efforts:           []string{"low", "medium", "high"},
 		defaultEffort:     "medium",
 	}
+	rProv := stubAutoRouterProvider{
+		selectionProvider: selectionProvider{name: providerKey(routerVendor, AuthAPIKey)},
+		driver: aitest.New(
+			aitest.Says(`{"choice": 1, "reason": "standard"}`),
+			aitest.Says(`{"choice": 2, "reason": "complex"}`),
+		),
+	}
 	RegisterProviderDisplay(googleVendor, ProviderDisplay{Name: "Auto Pool Neon"})
+	RegisterProviderDisplay(routerVendor, ProviderDisplay{Name: "Auto Pool Neon Router"})
 	Register(Meta{Provider: googleVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return gProv, nil })
-	t.Cleanup(func() { Unregister(googleVendor, AuthVertex) })
+	Register(Meta{Provider: routerVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return rProv, nil })
+	t.Cleanup(func() {
+		Unregister(googleVendor, AuthVertex)
+		Unregister(routerVendor, AuthAPIKey)
+	})
 
 	store, err := NewStore()
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Connect(googleVendor, AuthVertex)
+	_ = store.Connect(routerVendor, AuthAPIKey)
 	_ = store.CacheModels(googleVendor, AuthVertex, []ModelInfo{
 		{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon", ContextWindow: 1_000_000},
 	})
 	data := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotMain: {Model: setting.AutoRouteName},
+			setting.SlotMain:   {Model: setting.AutoRouteName},
+			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: string(googleVendor) + ":vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
@@ -474,5 +510,45 @@ func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
 	data.Models = nil
 	if router.SubagentAutoModelSelectionEnabled() || router.SubagentAutoPoolReminder() != "" {
 		t.Fatal("expected subagent Auto selection disabled when SlotSubagent != auto")
+	}
+}
+
+func TestAutoRoutingInstructionAndParser(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	data := &setting.Data{
+		AutoInstruction: "Always pick the fastest model for docs.",
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotSubagent: {Model: setting.AutoRouteName},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: "google:vertex/gemini-2.5-flash"},
+		},
+	}
+	router := NewRouter(nil, func() *setting.Data { return data })
+	if got := router.AutoRoutingInstruction(); got != data.AutoInstruction {
+		t.Fatalf("AutoRoutingInstruction() = %q, want %q", got, data.AutoInstruction)
+	}
+	if rem := router.SubagentAutoPoolReminder(); !strings.Contains(rem, data.AutoInstruction) {
+		t.Fatalf("SubagentAutoPoolReminder() missing custom instruction: %s", rem)
+	}
+
+	data.AutoInstruction = "   "
+	if got := router.AutoRoutingInstruction(); got != DefaultAutoRoutingInstruction {
+		t.Fatalf("blank AutoInstruction should fall back to default, got %q", got)
+	}
+
+	idx, reason, ok := parseAutoRouterChoice(`{"choice": 2, "reason": "deep debug"}`, 3)
+	if !ok || idx != 1 || reason != "deep debug" {
+		t.Fatalf("parseAutoRouterChoice(json) = (%d, %q, %v), want (1, %q, true)", idx, reason, ok, "deep debug")
+	}
+	idx, reason, ok = parseAutoRouterChoice("3", 3)
+	if !ok || idx != 2 || reason != "" {
+		t.Fatalf("parseAutoRouterChoice(int) = (%d, %q, %v), want (2, \"\", true)", idx, reason, ok)
+	}
+	if _, _, ok := parseAutoRouterChoice(`{"choice": 4}`, 3); ok {
+		t.Fatal("out-of-range choice should be rejected")
+	}
+	if _, _, ok := parseAutoRouterChoice("not a choice", 3); ok {
+		t.Fatal("invalid output should be rejected")
 	}
 }

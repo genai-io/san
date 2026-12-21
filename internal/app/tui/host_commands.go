@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/widget"
 )
@@ -230,7 +232,11 @@ func (h *Host) handleSlashCommand(text string) bool {
 		return true
 
 	case "models", "model":
-		h.openModelPicker()
+		if args != "" {
+			h.handleModelsCommand(args)
+		} else {
+			h.openModelPicker()
+		}
 		return true
 
 	case "settings":
@@ -653,4 +659,107 @@ func (h *Host) CycleThinkingEffort() {
 	}
 	h.applyThinkingEffort(next, true)
 	_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, next)
+}
+
+func (h *Host) handleModelsCommand(rawArgs string) {
+	sub, rest, _ := strings.Cut(strings.TrimSpace(rawArgs), " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(sub) {
+	case "auto", "router", "instruction":
+		h.handleModelsAutoCommand(rest)
+	default:
+		h.addNotice(chat.NoticeInfo, "Usage: /models  |  /models auto [init [project] | reset | <instruction>]")
+	}
+}
+
+func (h *Host) handleModelsAutoCommand(args string) {
+	var settingsInst string
+	if h.settings != nil {
+		settingsInst = h.settings.Snapshot().AutoInstruction
+	}
+	if args == "" {
+		text, source := setting.ResolveAutoInstruction(h.cwd, settingsInst)
+		if text == "" {
+			text = llm.DefaultAutoRoutingInstruction
+			source = "default"
+		}
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Auto instruction (%s):\n%s\n\nCommands: /models auto init [project] · /models auto <text> · /models auto reset", source, text))
+		return
+	}
+
+	action, rest, _ := strings.Cut(args, " ")
+	switch strings.ToLower(action) {
+	case "init":
+		var scope setting.Scope
+		scopeArg := strings.ToLower(strings.TrimSpace(rest))
+		switch scopeArg {
+		case "", "user":
+			scope = setting.ScopeUser
+		case "project":
+			scope = setting.ScopeProject
+		default:
+			h.addNotice(chat.NoticeError, "Usage: /models auto init [user | project]")
+			return
+		}
+		path, err := setting.AutoInstructionFilePath(scope, h.cwd)
+		if err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resolve %s path: %v", setting.AutoInstructionFilename, err))
+			return
+		}
+		if _, err := os.Stat(path); err == nil {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Already exists: %s", path))
+			return
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to create directory: %v", err))
+			return
+		}
+		content := llm.DefaultAutoRoutingInstruction + "\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to write %s: %v", path, err))
+			return
+		}
+		if h.reminders != nil {
+			h.reminders.RequeueSystemReminders()
+		}
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Created %s (edit it to override the default Auto instruction).", path))
+
+	case "reset", "clear":
+		if err := setting.UpdateAutoInstructionAt("", setting.ScopeUser); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to reset Auto instruction: %v", err))
+			return
+		}
+		h.reloadSettingsLive()
+		if h.reminders != nil {
+			h.reminders.RequeueSystemReminders()
+		}
+		var effectiveSettingsInst string
+		if h.settings != nil {
+			effectiveSettingsInst = h.settings.Snapshot().AutoInstruction
+		}
+		if _, source := setting.ResolveAutoInstruction(h.cwd, effectiveSettingsInst); source != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Cleared user settings.autoInstruction, but %s is still active.", source))
+			return
+		}
+		h.addNotice(chat.NoticeInfo, "Auto instruction reset to default.")
+
+	default:
+		if err := setting.UpdateAutoInstructionAt(args, setting.ScopeUser); err != nil {
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save Auto instruction: %v", err))
+			return
+		}
+		h.reloadSettingsLive()
+		if h.reminders != nil {
+			h.reminders.RequeueSystemReminders()
+		}
+		var effectiveSettingsInst string
+		if h.settings != nil {
+			effectiveSettingsInst = h.settings.Snapshot().AutoInstruction
+		}
+		if _, source := setting.ResolveAutoInstruction(h.cwd, effectiveSettingsInst); source != "settings.json" && source != "" {
+			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Saved to settings.json, but %s currently takes precedence.", source))
+			return
+		}
+		h.addNotice(chat.NoticeInfo, "Auto instruction updated.")
+	}
 }
