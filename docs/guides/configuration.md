@@ -139,7 +139,7 @@ thinking effort, and strict fallback policy under `"models"` in `settings.json`
 
 Model references accept:
 - `provider:auth/model` (canonical multi-auth form, e.g. `google:vertex/claude-sonnet-4-6`, `openai:subscription/gpt-5`)
-- `provider/model` (single-auth shorthand, e.g. `anthropic/claude-haiku-4-5`, `ollama/qwen3:32b`)
+- `provider/model` (shorthand, e.g. `anthropic/claude-haiku-4-5`, `ollama/qwen3:32b`; when multiple auth methods are connected for the same provider, flat-rate subscriptions such as `subscription` and `coding` take precedence over metered `api_key` unless `:api_key` is written explicitly)
 - `model` (inherits the active session's provider/auth)
 - `"inherit"` (explicitly resets a child slot to inherit the active session model)
 
