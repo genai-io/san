@@ -39,12 +39,12 @@ type RouteHints struct {
 const maxRouteDepth = 4
 
 // HasRoute reports whether name is defined under settings.routes.
-func (r *Resolver) HasRoute(name string) bool {
+func (r *Router) HasRoute(name string) bool {
 	_, ok := r.lookupRoute(strings.TrimSpace(name))
 	return ok
 }
 
-func (r *Resolver) lookupRoute(name string) (setting.RouteConfig, bool) {
+func (r *Router) lookupRoute(name string) (setting.RouteConfig, bool) {
 	if r == nil || r.settings == nil || name == "" {
 		return setting.RouteConfig{}, false
 	}
@@ -62,7 +62,7 @@ type routeCandidate struct {
 	isPrimary bool
 }
 
-func (r *Resolver) resolveRoute(ctx context.Context, routeName string, route setting.RouteConfig, outerCfg setting.ModelConfig, req ResolveRequest, fallback ResolvedModel, depth int) (ResolvedModel, error) {
+func (r *Router) resolveRoute(ctx context.Context, routeName string, route setting.RouteConfig, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel, depth int) (ResolvedModel, error) {
 	if depth >= maxRouteDepth {
 		return ResolvedModel{}, fmt.Errorf("route %q: %w (%d)", routeName, errRouteCycle, maxRouteDepth)
 	}
@@ -294,7 +294,7 @@ func inferRuleTier(rule setting.RouteRule) int {
 	return 2
 }
 
-func (r *Resolver) candidateFits(target ResolvedModel, hasImages bool, estTokens int, localOnly bool) bool {
+func (r *Router) candidateFits(target ResolvedModel, hasImages bool, estTokens int, localOnly bool) bool {
 	if target.Provider == nil || target.ModelID == "" {
 		return false
 	}
@@ -328,7 +328,7 @@ func (r *Resolver) candidateFits(target ResolvedModel, hasImages bool, estTokens
 	return true
 }
 
-func (r *Resolver) checkLocalOnlyRef(ref string, fallback ResolvedModel) error {
+func (r *Router) checkLocalOnlyRef(ref string, fallback ResolvedModel) error {
 	parsed, err := ParseModelRef(ref)
 	if err != nil {
 		return err
@@ -351,7 +351,7 @@ func (r *Resolver) checkLocalOnlyRef(ref string, fallback ResolvedModel) error {
 	return nil
 }
 
-func (r *Resolver) isLocalTarget(target ResolvedModel) bool {
+func (r *Router) isLocalTarget(target ResolvedModel) bool {
 	norm := normalizeResolvedModel(target)
 	return isLocalProviderID(norm.ProviderID, r.store)
 }

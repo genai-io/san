@@ -966,7 +966,7 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 			override = mainCfg
 		}
 	}
-	resolved, err := h.modelResolver().Resolve(context.Background(), llm.ResolveRequest{
+	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
 		Slot:     setting.SlotMain,
 		Override: override,
 		Fallback: prevMain,
@@ -996,7 +996,7 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) error {
 	if targetChanged {
 		h.agentReloadPending = true
 		if h.hooks != nil && h.currentModel != nil {
-			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelResolver())
+			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 		}
 		h.syncSubscriptionUsage(false)
 	} else if h.runtime != nil && h.runtime.Active() {

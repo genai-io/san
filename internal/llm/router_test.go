@@ -115,12 +115,12 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		},
 	}
 
-	resolver := NewResolver(store, func() *setting.Data { return cfg })
+	router := NewRouter(store, func() *setting.Data { return cfg })
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
 
 	// 1. Cold start with complex prompt -> opus @ high effort.
-	got, err := resolver.Resolve(ctx, ResolveRequest{
+	got, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "Design the architecture for distributed locks", Now: t0},
 	})
@@ -139,7 +139,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		LastInferenceAt: t0,
 		PrefixTokens:    18_000,
 	}
-	warm, err := resolver.Resolve(ctx, ResolveRequest{
+	warm, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "check git status", Now: t0.Add(time.Minute), Session: sessionState},
 	})
@@ -151,7 +151,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 	}
 
 	// 2b. Warm 120k-token tier-2 session + "continue" must NOT bust its warm KV cache!
-	sonnetTarget, err := resolver.Resolve(ctx, ResolveRequest{
+	sonnetTarget, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "implement helper", Now: t0},
 	})
@@ -165,7 +165,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		LastInferenceAt: t0,
 		PrefixTokens:    120_000,
 	}
-	stayWarm, err := resolver.Resolve(ctx, ResolveRequest{
+	stayWarm, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "continue", Now: t0.Add(time.Minute), Session: bigWarmState},
 	})
@@ -177,7 +177,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 	}
 
 	// 3. Cache expired (6 min later) + simple prompt -> switches to flash @ low to save cost!
-	cold, err := resolver.Resolve(ctx, ResolveRequest{
+	cold, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "check git status", Now: t0.Add(6 * time.Minute), Session: sessionState},
 	})
@@ -196,7 +196,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		LastInferenceAt: t0.Add(6 * time.Minute),
 		PrefixTokens:    12_000,
 	}
-	escalated, err := resolver.Resolve(ctx, ResolveRequest{
+	escalated, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "排查并发死锁根因并重构", Now: t0.Add(7 * time.Minute), Session: flashState},
 	})
@@ -210,7 +210,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 	// 5. Post-compaction resets stickiness -> simple prompt switches cleanly to flash @ low.
 	compactedState := *sessionState
 	compactedState.Compacted = true
-	postCompact, err := resolver.Resolve(ctx, ResolveRequest{
+	postCompact, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "check git status", Now: t0.Add(30 * time.Second), Session: &compactedState},
 	})
@@ -222,7 +222,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 	}
 
 	// 6. Capability fallback: image turn on flash (TextOnly) falls back to multimodal sonnet with tier 2!
-	imgRes, err := resolver.Resolve(ctx, ResolveRequest{
+	imgRes, err := router.Route(ctx, RouteRequest{
 		Slot:  setting.SlotMain,
 		Hints: RouteHints{Prompt: "hi", HasImages: true, Now: t0},
 	})
@@ -239,7 +239,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		Active:     sonnetTarget,
 		ActiveTier: 2,
 	}
-	turn1, err := resolver.Resolve(ctx, ResolveRequest{
+	turn1, err := router.Route(ctx, RouteRequest{
 		Override: setting.ModelConfig{Model: "session-pinned"},
 		Hints:    RouteHints{Prompt: "Design the architecture for billing", Now: t0, Session: startupState},
 	})
@@ -256,7 +256,7 @@ func TestAutoRouterQualityCostAndCacheStickiness(t *testing.T) {
 		LastInferenceAt: t0,
 		PrefixTokens:    200,
 	}
-	turn2, err := resolver.Resolve(ctx, ResolveRequest{
+	turn2, err := router.Route(ctx, RouteRequest{
 		Override: setting.ModelConfig{Model: "session-pinned"},
 		Hints:    RouteHints{Prompt: "hello", Now: t0.Add(10 * time.Minute), Session: turn1State},
 	})
@@ -294,11 +294,11 @@ func TestRouteLocalOnlyStrictGuardAndCycleDetection(t *testing.T) {
 			"loop-b": {Default: setting.ModelConfig{Model: "loop-a"}},
 		},
 	}
-	resolver := NewResolver(store, func() *setting.Data { return cfg })
+	router := NewRouter(store, func() *setting.Data { return cfg })
 	remoteFallback := ResolvedModel{Provider: remoteProv, ProviderID: remote, AuthMethod: AuthAPIKey, ModelID: "big-model"}
 
 	// localOnly MUST fail closed when Ollama is offline, never falling back to remote!
-	if _, err := resolver.Resolve(context.Background(), ResolveRequest{
+	if _, err := router.Route(context.Background(), RouteRequest{
 		Override: setting.ModelConfig{Model: "local-only"},
 		Fallback: remoteFallback,
 	}); err == nil {
@@ -316,7 +316,7 @@ func TestRouteLocalOnlyStrictGuardAndCycleDetection(t *testing.T) {
 	}
 
 	// Route cycles fail cleanly with an error.
-	if _, err := resolver.Resolve(context.Background(), ResolveRequest{
+	if _, err := router.Route(context.Background(), RouteRequest{
 		Override: setting.ModelConfig{Model: "loop-a"},
 		Fallback: remoteFallback,
 	}); err == nil || !strings.Contains(err.Error(), "alias depth") {
@@ -362,12 +362,12 @@ func TestRouteFallbackTierAndDisconnectFailover(t *testing.T) {
 			},
 		},
 	}
-	resolver := NewResolver(store, func() *setting.Data { return cfg })
+	router := NewRouter(store, func() *setting.Data { return cfg })
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
 
 	// Complex primary is disconnected -> falls back to default (sonnet) with tier 2 (NOT 3).
-	fb, err := resolver.Resolve(ctx, ResolveRequest{
+	fb, err := router.Route(ctx, RouteRequest{
 		Override: setting.ModelConfig{Model: "auto"},
 		Hints:    RouteHints{Prompt: "Design the architecture", Now: t0},
 	})
@@ -387,7 +387,7 @@ func TestRouteFallbackTierAndDisconnectFailover(t *testing.T) {
 		LastInferenceAt: t0,
 		PrefixTokens:    12_000,
 	}
-	recovered, err := resolver.Resolve(ctx, ResolveRequest{
+	recovered, err := router.Route(ctx, RouteRequest{
 		Override: setting.ModelConfig{Model: "auto"},
 		Hints:    RouteHints{Prompt: "Design the architecture", Now: t0.Add(time.Minute), Session: st},
 	})
@@ -407,7 +407,7 @@ func TestRouteFallbackTierAndDisconnectFailover(t *testing.T) {
 		LastInferenceAt: t0.Add(time.Minute),
 		PrefixTokens:    15_000,
 	}
-	failover, err := resolver.Resolve(ctx, ResolveRequest{
+	failover, err := router.Route(ctx, RouteRequest{
 		Override: setting.ModelConfig{Model: "auto"},
 		Hints:    RouteHints{Prompt: "hello", Now: t0.Add(2 * time.Minute), Session: stOpus},
 	})
