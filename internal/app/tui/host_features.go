@@ -688,7 +688,7 @@ func (h *Host) handleTreeCommand(args string) {
 			h.addNotice(chat.NoticeInfo, "Usage: /tree summarize <seq> [focus]")
 			return
 		}
-		h.switchSessionBranchWithSummary(seq, true, strings.TrimSpace(focus))
+		h.switchBranch(seq, true, strings.TrimSpace(focus))
 		return
 	case "label":
 		if h.session == nil {

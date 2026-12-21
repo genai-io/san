@@ -273,7 +273,7 @@ for later delivery; task logs never write to the event log.
   descriptions. Failure reasons come from the first error line, not partial
   findings. Group batches persist their count and unattended-turn context.
 - Tool failures are collapsed by default, with a bounded reason. `ctrl+o` or
-  `/history` exposes full diagnostics and partial results; background completion
+  `ctrl+o` exposes full diagnostics and partial results; background completion
   messages can also expand in history. Display limits do not truncate stored
   content. Task descriptions and file pointers are escaped as XML attributes.
 - Live foreground progress also limits each activity entry to one display row.

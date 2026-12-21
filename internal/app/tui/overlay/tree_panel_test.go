@@ -1,0 +1,104 @@
+package overlay
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+)
+
+func TestTreePanelNavigationFilterAndActions(t *testing.T) {
+	allItems := []TreeNodeItem{
+		{Seq: 1, Kind: "root", Preview: "san", FullText: "san", OnActiveBranch: true},
+		{Seq: 2, Kind: "you", Preview: "plan A", FullText: "plan A full text", OnActiveBranch: true},
+		{Seq: 3, Prefix: "├─ ", Kind: "ai", Preview: "branch A reply", FullText: "branch A full reply"},
+		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", OnActiveBranch: true, IsHead: true},
+	}
+
+	var switchedSeq uint64
+	var switchedSummarize bool
+	var canceled bool
+
+	panel := NewTreePanel(TreePanelOptions{
+		BranchCount: 2,
+		BuildRows: func(mode TreeFilterMode) []TreeNodeItem {
+			if mode == TreeFilterUser {
+				return []TreeNodeItem{allItems[0], allItems[1], allItems[3]}
+			}
+			return allItems
+		},
+		LoadDetail: func(seq uint64) []string {
+			if seq == 4 {
+				return []string{"Node #4 · message.append", "── user · text ──", "plan B full text", "<system-reminder>injected</system-reminder>"}
+			}
+			return nil
+		},
+		OnSwitch: func(seq uint64, summarize bool) {
+			switchedSeq = seq
+			switchedSummarize = summarize
+		},
+		OnCancel: func() {
+			canceled = true
+		},
+	})
+
+	// Verify tui.Focusable implementation.
+	var _ tui.Focusable = panel
+	panel.SetFocused(true)
+	if !panel.Focused() {
+		t.Fatal("Focused() = false after SetFocused(true)")
+	}
+
+	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
+	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
+	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "Preview (#4 · you)", "plan B full text"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered tree missing %q:\n%s", want, rendered)
+		}
+	}
+
+	// Space opens the full scrollable node detail view; clicks in detail view must not switch branches.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	detail := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
+	if !strings.Contains(detail, "<system-reminder>injected</system-reminder>") {
+		t.Fatalf("detail view missing full node lines:\n%s", detail)
+	}
+	panel.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 10, Y: panel.firstListY + panel.selected})
+	if switchedSeq != 0 {
+		t.Fatalf("click inside detail view unexpectedly switched branch to #%d", switchedSeq)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if panel.inDetail {
+		t.Fatal("Esc did not exit detail view")
+	}
+
+	// Tab switches to User filter and keeps HEAD selected.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if panel.mode != TreeFilterUser {
+		t.Fatalf("mode = %v, want TreeFilterUser", panel.mode)
+	}
+	if len(panel.filtered) != 3 {
+		t.Fatalf("filtered = %d, want 3", len(panel.filtered))
+	}
+
+	// Up selects #2, Ctrl+S triggers summarize switch.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if switchedSeq != 2 || !switchedSummarize {
+		t.Fatalf("Ctrl+S got (seq=%d, summarize=%v), want (2, true)", switchedSeq, switchedSummarize)
+	}
+
+	// Enter triggers normal switch.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if switchedSeq != 2 || switchedSummarize {
+		t.Fatalf("Enter got (seq=%d, summarize=%v), want (2, false)", switchedSeq, switchedSummarize)
+	}
+
+	// Esc cancels.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if !canceled {
+		t.Fatal("Esc did not invoke OnCancel")
+	}
+}
