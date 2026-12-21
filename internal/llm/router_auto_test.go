@@ -406,6 +406,11 @@ func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
 	if err != nil || m != neonRef || ef != "high" {
 		t.Fatalf("Validate(exact) = (%q, %q, %v)", m, ef, err)
 	}
+	// Omitting effort on a model with restricted efforts defaults to lowest allowed effort.
+	m, ef, err = router.ValidateSubagentAutoModel(neonRef, "")
+	if err != nil || m != neonRef || ef != "low" {
+		t.Fatalf("Validate(omit-effort) = (%q, %q, %v), want (%q, low, nil)", m, ef, err, neonRef)
+	}
 	// Unique bare model ID resolves to canonical pool ref.
 	m, ef, err = router.ValidateSubagentAutoModel("gemini-4-neon", "low")
 	if err != nil || m != neonRef || ef != "low" {
@@ -414,6 +419,10 @@ func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
 	// Disallowed effort fails closed.
 	if _, _, err := router.ValidateSubagentAutoModel(neonRef, "medium"); err == nil {
 		t.Fatal("expected disallowed effort to fail")
+	}
+	// Cached non-reasoning model rejects arbitrary effort strings.
+	if _, _, err := router.ValidateSubagentAutoModel(flashRef, "high"); err == nil {
+		t.Fatal("expected effort on cached non-reasoning model to fail")
 	}
 	// Model outside pool or disconnected fails closed.
 	if _, _, err := router.ValidateSubagentAutoModel("anthropic/claude-opus-4-7", ""); err == nil {
@@ -425,6 +434,40 @@ func TestRouterSubagentAutoPoolReminderAndWhitelistValidation(t *testing.T) {
 	// Effort without model fails closed.
 	if _, _, err := router.ValidateSubagentAutoModel("", "high"); err == nil {
 		t.Fatal("expected effort without model to fail")
+	}
+
+	// Malformed refs and "inherit" in settings.auto are filtered out.
+	data.Auto = append(data.Auto,
+		setting.AutoModelEntry{Model: "inherit"},
+		setting.AutoModelEntry{Model: string(gVendor) + ":badauth/gemini-4-neon"},
+		setting.AutoModelEntry{Model: "bare-local-model"},
+	)
+	rem = router.SubagentAutoPoolReminder()
+	if strings.Contains(rem, "inherit") || strings.Contains(rem, "badauth") {
+		t.Fatalf("invalid entries leaked into reminder:\n%s", rem)
+	}
+	if _, _, err := router.ValidateSubagentAutoModel("inherit", ""); err == nil {
+		t.Fatal("expected inherit to be rejected")
+	}
+	// Provider mismatch against bare pool entry must not match.
+	if _, _, err := router.ValidateSubagentAutoModel("anthropic/bare-local-model", ""); err == nil {
+		t.Fatal("expected provider mismatch against bare pool entry to fail")
+	}
+	// Auth mismatch against auth-less provider/model pool entry must not match.
+	authlessRef := string(gVendor) + "/gemini-2.5-flash"
+	data.Auto = []setting.AutoModelEntry{{Model: authlessRef}}
+	if _, _, err := router.ValidateSubagentAutoModel(string(gVendor)+":api_key/gemini-2.5-flash", ""); err == nil {
+		t.Fatal("expected auth mismatch against vertex-connected authless entry to fail")
+	}
+
+	// Ambiguous bare model ID across two connected pool entries fails closed.
+	_ = store.Connect(oVendor, AuthSubscription)
+	data.Auto = []setting.AutoModelEntry{
+		{Model: string(gVendor) + ":vertex/shared-model"},
+		{Model: string(oVendor) + ":subscription/shared-model"},
+	}
+	if _, _, err := router.ValidateSubagentAutoModel("shared-model", ""); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous error for bare shared-model, got %v", err)
 	}
 
 	// Turning off models.subagent = "auto" disables reminder and whitelist selection.

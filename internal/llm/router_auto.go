@@ -68,15 +68,17 @@ func (r *Router) selectableAutoPoolEntries() []setting.AutoModelEntry {
 		if n.IsZero() || setting.IsAutoModel(n.Model) || seen[n.Model] {
 			continue
 		}
-		if r.store != nil {
-			if parsed, err := ParseModelRef(n.Model); err == nil && parsed.Provider != "" {
-				auth := parsed.AuthMethod
-				if auth == "" {
-					auth = r.store.ConnectionAuthMethod(parsed.Provider)
-				}
-				if !r.store.IsConnected(parsed.Provider, auth) {
-					continue
-				}
+		parsed, err := ParseModelRef(n.Model)
+		if err != nil || parsed.Inherit || parsed.ModelID == "" {
+			continue
+		}
+		if r.store != nil && parsed.Provider != "" {
+			auth := parsed.AuthMethod
+			if auth == "" {
+				auth = r.store.ConnectionAuthMethod(parsed.Provider)
+			}
+			if !r.store.IsConnected(parsed.Provider, auth) {
+				continue
 			}
 		}
 		seen[n.Model] = true
@@ -149,11 +151,17 @@ func (r *Router) ValidateSubagentAutoModel(model, effort string) (string, string
 				if perr != nil || !strings.EqualFold(ep.ModelID, reqParsed.ModelID) {
 					continue
 				}
-				if reqParsed.Provider != "" && ep.Provider != "" && reqParsed.Provider != ep.Provider {
+				if reqParsed.Provider != "" && reqParsed.Provider != ep.Provider {
 					continue
 				}
-				if reqParsed.AuthMethod != "" && ep.AuthMethod != "" && reqParsed.AuthMethod != ep.AuthMethod {
-					continue
+				if reqParsed.AuthMethod != "" {
+					entryAuth := ep.AuthMethod
+					if entryAuth == "" && r.store != nil && ep.Provider != "" {
+						entryAuth = r.store.ConnectionAuthMethod(ep.Provider)
+					}
+					if entryAuth != reqParsed.AuthMethod {
+						continue
+					}
 				}
 				candidates = append(candidates, &entries[i])
 			}
@@ -172,28 +180,48 @@ func (r *Router) ValidateSubagentAutoModel(model, effort string) (string, string
 		return "", "", fmt.Errorf("Agent model %q is not in the subagent Auto pool; allowed: %s", model, strings.Join(allowedModels, ", "))
 	}
 
-	if effort != "" {
-		if len(matched.Efforts) > 0 {
-			if !slices.Contains(matched.Efforts, effort) {
-				return "", "", fmt.Errorf("Agent effort %q is not allowed for %s; allowed: %s", effort, matched.Model, strings.Join(matched.Efforts, ", "))
+	if len(matched.Efforts) > 0 {
+		if effort == "" {
+			effort = lowestAllowedEffort(matched.Efforts)
+		} else if !slices.Contains(matched.Efforts, effort) {
+			return "", "", fmt.Errorf("Agent effort %q is not allowed for %s; allowed: %s", effort, matched.Model, strings.Join(matched.Efforts, ", "))
+		}
+	} else if effort != "" && r.store != nil {
+		if ep, err := ParseModelRef(matched.Model); err == nil && ep.Provider != "" {
+			auth := ep.AuthMethod
+			if auth == "" {
+				auth = r.store.ConnectionAuthMethod(ep.Provider)
 			}
-		} else {
-			if r.store != nil {
-				if ep, err := ParseModelRef(matched.Model); err == nil && ep.Provider != "" {
-					auth := ep.AuthMethod
-					if auth == "" {
-						auth = r.store.ConnectionAuthMethod(ep.Provider)
-					}
-					if capInfo, ok := r.store.CachedModelReasoningForProvider(ep.Provider, auth, ep.ModelID); ok && capInfo != nil && len(capInfo.SupportedEfforts) > 0 {
-						if !slices.Contains(capInfo.SupportedEfforts, effort) {
-							return "", "", fmt.Errorf("Agent effort %q is not supported by %s; supported: %s", effort, matched.Model, strings.Join(capInfo.SupportedEfforts, ", "))
+			if capInfo, ok := r.store.CachedModelReasoningForProvider(ep.Provider, auth, ep.ModelID); ok && capInfo != nil && len(capInfo.SupportedEfforts) > 0 {
+				if !slices.Contains(capInfo.SupportedEfforts, effort) {
+					return "", "", fmt.Errorf("Agent effort %q is not supported by %s; supported: %s", effort, matched.Model, strings.Join(capInfo.SupportedEfforts, ", "))
+				}
+			} else if models, ok := r.store.CachedModels(ep.Provider, auth); ok {
+				for _, m := range models {
+					if strings.EqualFold(m.ID, ep.ModelID) {
+						if m.Reasoning == nil || len(m.Reasoning.SupportedEfforts) == 0 {
+							return "", "", fmt.Errorf("Agent model %s does not support thinking effort", matched.Model)
 						}
+						break
 					}
 				}
 			}
 		}
 	}
 	return matched.Model, effort, nil
+}
+
+func lowestAllowedEffort(efforts []string) string {
+	best := efforts[0]
+	_, bestScore := autoCandidateScore("", best)
+	for _, e := range efforts[1:] {
+		_, score := autoCandidateScore("", e)
+		if score < bestScore {
+			best = e
+			bestScore = score
+		}
+	}
+	return best
 }
 
 func (r *Router) autoPoolEntries() []setting.AutoModelEntry {

@@ -474,3 +474,57 @@ func TestRefreshStatusCompactionThresholdUsesPromptBudget(t *testing.T) {
 		t.Fatalf("expected >=95%% compaction usage to render in Error color, got raw:\n%q", errRaw)
 	}
 }
+
+func TestRuntimeNeedsReloadTracksSubagentAutoSelectionToggle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	store, err := llm.NewStoreForCwd(cwd)
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	const prov = llm.ProviderID("subautoreloadtest")
+	if err := store.Connect(prov, llm.AuthAPIKey); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	h, _ := newTestHost(t, 120, 30)
+	t.Cleanup(func() {
+		mail.Unregister(mail.Main)
+		task.SetLifecycleHandler(nil)
+	})
+	h.store = store
+	data := setting.NewData()
+	h.settings = setting.New(data)
+	h.agentDisabledToolsSig = h.disabledToolsSignature()
+	h.agentAutoMemory = h.currentAutoMemoryConfig()
+	h.agentSubagentAutoSelect = h.subagentAutoSelectActive()
+	h.agentReloadPending = false
+
+	if h.runtimeNeedsReload() {
+		t.Fatal("expected runtimeNeedsReload = false initially")
+	}
+
+	// Enabling models.subagent = "auto" with a connected pool model flips false -> true and requests reload.
+	data.Models = map[setting.ModelSlot]setting.ModelConfig{
+		setting.SlotSubagent: {Model: setting.AutoRouteName},
+	}
+	data.Auto = []setting.AutoModelEntry{
+		{Model: string(prov) + ":api_key/fast-model"},
+	}
+	if !h.runtimeNeedsReload() {
+		t.Fatal("expected runtimeNeedsReload = true when subagent Auto selection becomes enabled")
+	}
+
+	// After syncing, editing pool entries while staying enabled (true -> true) must NOT force a tool-schema reload.
+	h.agentSubagentAutoSelect = h.subagentAutoSelectActive()
+	data.Auto = append(data.Auto, setting.AutoModelEntry{Model: string(prov) + ":api_key/pro-model", Efforts: []string{"low", "high"}})
+	if h.runtimeNeedsReload() {
+		t.Fatal("expected runtimeNeedsReload = false when pool changes without toggling Auto selection on/off")
+	}
+
+	// Disabling models.subagent = "auto" flips true -> false and requests reload.
+	data.Models = nil
+	if !h.runtimeNeedsReload() {
+		t.Fatal("expected runtimeNeedsReload = true when subagent Auto selection becomes disabled")
+	}
+}

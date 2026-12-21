@@ -223,6 +223,9 @@ func (e *Executor) SetDefaultModel(model string) {
 
 func (e *Executor) configuredModel(config *AgentConfig, name string) string {
 	if strings.TrimSpace(name) == "" || config.displayOnly {
+		if e.modelRouter != nil && e.modelRouter.SubagentAutoModelSelectionEnabled() {
+			return setting.AutoRouteName
+		}
 		return e.defaultModel
 	}
 	return config.Model
@@ -246,6 +249,28 @@ func (e *Executor) ValidateAutoModelSelection(model, effort string) (string, str
 		return "", "", fmt.Errorf("subagent Auto model pool is not enabled")
 	}
 	return e.modelRouter.ValidateSubagentAutoModel(model, effort)
+}
+
+// PinnedAgentModel returns the concrete model pinned by a named custom agent
+// definition, or "" for unnamed/display-only agents or agents using inherit/auto.
+func (e *Executor) PinnedAgentModel(name string, resolvedConfig any) string {
+	if e == nil || strings.TrimSpace(name) == "" {
+		return ""
+	}
+	var cfg *AgentConfig
+	if c, ok := resolvedConfig.(*AgentConfig); ok && c != nil {
+		cfg = c
+	} else if c, ok := e.resolveAgentConfig(name); ok {
+		cfg = c
+	}
+	if cfg == nil || cfg.displayOnly {
+		return ""
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" || strings.EqualFold(model, "inherit") || setting.IsAutoModel(model) {
+		return ""
+	}
+	return model
 }
 
 // Run executes an agent request and returns the result.

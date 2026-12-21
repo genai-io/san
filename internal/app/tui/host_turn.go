@@ -501,7 +501,7 @@ func (h *Host) ensureRuntime() error {
 	params := h.buildRuntimeParams()
 	h.agentDisabledToolsSig = h.disabledToolsSignature()
 	h.agentAutoMemory = h.currentAutoMemoryConfig()
-	h.agentSubagentAutoSelect = h.modelRouter().SubagentAutoModelSelectionEnabled()
+	h.agentSubagentAutoSelect = h.subagentAutoSelectActive()
 	h.agentReloadPending = false
 	if h.session != nil {
 		proj := h.session.Snapshot()

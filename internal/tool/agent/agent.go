@@ -49,29 +49,27 @@ func (t *AgentTool) supportsAutoModelSelection() bool {
 	return ok && sel.SupportsAutoModelSelection()
 }
 
+func (t *AgentTool) pinnedAgentModel(agentName, fallbackConfigModel string, resolvedConfig any) string {
+	if pinner, ok := t.executor.(interface {
+		PinnedAgentModel(name string, resolvedConfig any) string
+	}); ok {
+		return pinner.PinnedAgentModel(agentName, resolvedConfig)
+	}
+	if strings.TrimSpace(agentName) == "" {
+		return ""
+	}
+	pinned := strings.TrimSpace(fallbackConfigModel)
+	if pinned == "" || strings.EqualFold(pinned, "inherit") || strings.EqualFold(pinned, "auto") {
+		return ""
+	}
+	return pinned
+}
+
 func (t *AgentTool) resolveAutoModelParams(params map[string]any, pinnedAgentModel string) (string, string, error) {
-	if _, exists := params["resume_task_id"]; exists {
-		return "", "", fmt.Errorf("Agent creates new sessions; use SendMessage with the existing task ID for follow-up work")
-	}
-	if _, exists := params["mode"]; exists {
-		return "", "", fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", "mode")
-	}
 	_, hasModel := params["model"]
 	_, hasEffort := params["effort"]
 	if !hasModel && !hasEffort {
 		return "", "", nil
-	}
-	sel, ok := t.executor.(autoModelSelector)
-	if !ok || !sel.SupportsAutoModelSelection() {
-		field := "model"
-		if !hasModel {
-			field = "effort"
-		}
-		return "", "", fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", field)
-	}
-	pinned := strings.TrimSpace(pinnedAgentModel)
-	if pinned != "" && !strings.EqualFold(pinned, "inherit") && !strings.EqualFold(pinned, "auto") {
-		return "", "", fmt.Errorf("agent pins its own model (%s); omit model and effort to use it", pinned)
 	}
 	var rawModel, rawEffort string
 	if hasModel {
@@ -79,14 +77,28 @@ func (t *AgentTool) resolveAutoModelParams(params map[string]any, pinnedAgentMod
 		if !ok {
 			return "", "", fmt.Errorf("Agent model must be a string")
 		}
-		rawModel = s
+		rawModel = strings.TrimSpace(s)
 	}
 	if hasEffort {
 		s, ok := params["effort"].(string)
 		if !ok {
 			return "", "", fmt.Errorf("Agent effort must be a string")
 		}
-		rawEffort = s
+		rawEffort = strings.TrimSpace(s)
+	}
+	if rawModel == "" && rawEffort == "" {
+		return "", "", nil
+	}
+	sel, ok := t.executor.(autoModelSelector)
+	if !ok || !sel.SupportsAutoModelSelection() {
+		field := "model"
+		if rawModel == "" {
+			field = "effort"
+		}
+		return "", "", fmt.Errorf("Agent does not accept %q; worker configuration comes from session settings or its definition", field)
+	}
+	if pinned := strings.TrimSpace(pinnedAgentModel); pinned != "" {
+		return "", "", fmt.Errorf("agent pins its own model (%s); omit model and effort to use it", pinned)
 	}
 	return sel.ValidateAutoModelSelection(rawModel, rawEffort)
 }
@@ -134,7 +146,8 @@ func (t *AgentTool) PreparePermission(ctx context.Context, params map[string]any
 	if err != nil {
 		return nil, err
 	}
-	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, config.Model)
+	pinned := t.pinnedAgentModel(agentName, config.Model, params["_resolvedAgentConfig"])
+	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -144,16 +157,18 @@ func (t *AgentTool) PreparePermission(ctx context.Context, params map[string]any
 		effectiveModel += " (" + selectedEffort + ")"
 	}
 	if effectiveModel == "" {
-		effectiveModel = config.Model
-		if effectiveModel == "inherit" {
-			effectiveModel = ""
+		switch strings.TrimSpace(config.Model) {
+		case "":
+			if t.supportsAutoModelSelection() {
+				effectiveModel = "auto"
+			} else {
+				effectiveModel = t.executor.ParentModelID()
+			}
+		case "inherit":
+			effectiveModel = t.executor.ParentModelID()
+		default:
+			effectiveModel = config.Model
 		}
-	}
-	if effectiveModel == "" && t.supportsAutoModelSelection() {
-		effectiveModel = "auto"
-	}
-	if effectiveModel == "" {
-		effectiveModel = t.executor.ParentModelID()
 	}
 	if effectiveModel == "" {
 		effectiveModel = "inherit"
@@ -283,16 +298,16 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 		return toolresult.NewErrorResult(t.Name(), "agent executor not configured")
 	}
 
-	pinnedModel := ""
+	resolvedAgentConfig, _ := params["_resolvedAgentConfig"]
+	fallbackConfigModel := ""
 	if cfg, ok := t.executor.AgentConfig(agentName); ok {
-		pinnedModel = cfg.Model
+		fallbackConfigModel = cfg.Model
 	}
+	pinnedModel := t.pinnedAgentModel(agentName, fallbackConfigModel, resolvedAgentConfig)
 	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, pinnedModel)
 	if err != nil {
 		return toolresult.NewErrorResult(t.Name(), err.Error())
 	}
-
-	resolvedAgentConfig, _ := params["_resolvedAgentConfig"]
 	// New work receives a self-contained brief.
 	req := tool.AgentExecRequest{
 		AllowTools:          allowTools,

@@ -320,6 +320,27 @@ func TestResolveTargetAutoSelectedRoutesStrictlyAndLabelsSelected(t *testing.T) 
 	if label := formatSubagentModelActivity(run.cfg); label != "Model: auto → worker-pro (high) · selected" {
 		t.Fatalf("formatSubagentModelActivity = %q, want %q", label, "Model: auto → worker-pro (high) · selected")
 	}
+
+	// Omitting effort on a pool entry with restricted efforts defaults to the
+	// lowest allowed effort and cannot be bypassed by custom agent config.Effort.
+	cfg.Auto = []setting.AutoModelEntry{{Model: modelRef, Efforts: []string{"low"}}}
+	normModel2, normEffort2, err := e.ValidateAutoModelSelection(modelRef, "")
+	if err != nil || normEffort2 != "low" {
+		t.Fatalf("ValidateAutoModelSelection(omit effort) = (%q, %q, %v), want (%q, low, nil)", normModel2, normEffort2, err, modelRef)
+	}
+	run2, err := e.prepareRun(context.Background(), tool.AgentExecRequest{
+		Prompt:              "quick check",
+		Model:               normModel2,
+		Effort:              normEffort2,
+		AutoSelected:        true,
+		ResolvedAgentConfig: &AgentConfig{Name: "reviewer", Model: "inherit", Effort: "high"},
+	})
+	if err != nil {
+		t.Fatalf("prepareRun(restricted effort omit) error = %v", err)
+	}
+	if run2.cfg.effort != "low" {
+		t.Fatalf("prepareRun(restricted effort omit) effort = %q, want low", run2.cfg.effort)
+	}
 }
 
 func TestResolveModelQualifiedRefWithoutResolverInheritsParent(t *testing.T) {

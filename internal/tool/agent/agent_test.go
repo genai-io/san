@@ -354,10 +354,12 @@ func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
 		t.Fatalf("PreparePermission(omit) = (%+v, %v), want Model=auto", permReq, err)
 	}
 
-	// Non-pool model and disallowed effort fail closed before execution.
+	// Non-pool model, disallowed effort, and non-string types fail closed before execution.
 	for _, bad := range []map[string]any{
 		{"description": "Bad model", "prompt": "Test", "model": "anthropic/claude-opus-4-7"},
 		{"description": "Bad effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": "medium"},
+		{"description": "Non-string model", "prompt": "Test", "model": 123},
+		{"description": "Non-string effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": true},
 	} {
 		if _, err := agentTool.PreparePermission(context.Background(), bad, "."); err == nil {
 			t.Fatalf("PreparePermission(%v) unexpectedly succeeded", bad)
@@ -367,9 +369,56 @@ func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
 		}
 	}
 
-	// Predefined agent with a pinned model cannot be overridden by tool params.
+	// Custom agent with model="inherit" displays parent model (not "auto") when model is omitted.
+	base.configModel = "inherit"
+	inheritReq, err := agentTool.PreparePermission(context.Background(), map[string]any{
+		"name":        "reviewer",
+		"description": "Review patch",
+		"prompt":      "Check diff",
+	}, ".")
+	if err != nil || inheritReq.AgentMeta.Model != "parent-model" {
+		t.Fatalf("PreparePermission(inherit custom) = (%+v, %v), want Model=parent-model", inheritReq, err)
+	}
+
+	// Predefined agent with a pinned model cannot be overridden by tool params in PreparePermission or Execute.
 	base.configModel = "pinned-reviewer-model"
+	pinnedParams := map[string]any{
+		"name":        "reviewer",
+		"description": "Review concurrency",
+		"prompt":      "Review the diff",
+		"model":       "google:vertex/gemini-4-neon",
+		"effort":      "high",
+	}
+	if _, err := agentTool.PreparePermission(context.Background(), pinnedParams, "."); err == nil {
+		t.Fatal("expected PreparePermission overriding pinned custom agent model to fail")
+	}
+	if res := agentTool.Execute(context.Background(), pinnedParams, "."); res.Success {
+		t.Fatal("expected Execute overriding pinned custom agent model to fail")
+	}
+	// Explicit empty strings for model/effort on a pinned custom agent are treated as omitted.
+	if _, err := agentTool.PreparePermission(context.Background(), map[string]any{
+		"name":        "reviewer",
+		"description": "Review concurrency",
+		"prompt":      "Review the diff",
+		"model":       "",
+		"effort":      "",
+	}, "."); err != nil {
+		t.Fatalf("PreparePermission(pinned with empty model/effort) error = %v", err)
+	}
+
+	// When Auto pool selection is disabled, schema omits model/effort and rejects them.
+	exec.allowed = nil
+	propsDisabled := agentTool.Schema().Definition.(map[string]any)["properties"].(map[string]any)
+	if _, ok := propsDisabled["model"]; ok {
+		t.Fatal("expected model omitted from Agent schema when subagent Auto pool is disabled")
+	}
+	if _, ok := propsDisabled["effort"]; ok {
+		t.Fatal("expected effort omitted from Agent schema when subagent Auto pool is disabled")
+	}
 	if _, err := agentTool.PreparePermission(context.Background(), params, "."); err == nil {
-		t.Fatal("expected overriding pinned custom agent model to fail")
+		t.Fatal("expected PreparePermission to reject model when subagent Auto pool is disabled")
+	}
+	if res := agentTool.Execute(context.Background(), params, "."); res.Success {
+		t.Fatal("expected Execute to reject model when subagent Auto pool is disabled")
 	}
 }
