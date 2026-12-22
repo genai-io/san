@@ -1063,9 +1063,12 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 			delete(h.activeTools, id)
 		}
 	}
+	wasStreaming := h.streaming
 	h.streaming = false
-	h.routeState.TurnCount++
-	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
+	if wasStreaming {
+		h.routeState.TurnCount++
+	}
+	if (stopErr != nil && !errors.Is(stopErr, context.Canceled)) || result.StopReason == core.StopError {
 		h.routeState.RecentError = true
 	}
 	h.restoreThinkingKeywordOverride()
