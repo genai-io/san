@@ -1,0 +1,178 @@
+# Session Desk — Architecture and Internals
+
+[简体中文](session-desk.zh.md) · [User guide](../guides/desk.md)
+
+This document explains how Session Desk (`san desk`) works under the hood: its two-layer model, on-disk layout, message/control queues, remote approval relay, lock-free transcript flipping, and security invariants. For commands, shortcuts, and day-to-day usage, see the [Session Desk guide](../guides/desk.md).
+
+## Two Orthogonal Layers
+
+Desk and Group solve different coordination shapes and stay completely decoupled:
+
+```text
+                       ┌───────────────────────┐
+                       │   san desk (host)     │  vertical hub-and-spoke
+                       │  DeskBar · AI · Cards │  (~/.san/desk/)
+                       └─────┬───────────┬─────┘
+                   inbox/ctrl│           │inbox/ctrl
+                 ┌───────────▼──┐     ┌──▼───────────┐
+                 │  api session │◄───►│ web session  │  horizontal peer mesh
+                 └──────────────┘     └──────────────┘  (~/.san/groups/<g>/)
+```
+
+- **Desk (`~/.san/desk/`)** is a vertical hub-and-spoke control plane. Interactive `san` sessions auto-register on startup and remain isolated from one another by default.
+- **Group (`~/.san/groups/<g>/`)** is a horizontal peer mesh. Desk can orchestrate Group membership (`group.join` / `group.leave`), and leaving Desk (`/desk off`) never disrupts an active Group.
+
+## On-Disk Layout
+
+Every session owns one self-contained directory under `sessions/<name>/`, isolated from the control-room host files at the top level:
+
+```text
+~/.san/desk/
+├── desk.json                   # host lock: { pid, procStart }
+├── inbox/                      # worker -> desk reports ([]Message)
+└── sessions/
+    └── <name>/
+        ├── state.json          # worker state snapshot (Member + PendingApproval)
+        ├── inbox/              # desk -> worker messages & broadcasts ([]Message)
+        └── ctrl/               # desk -> worker control commands ([]Control)
+```
+
+- **No shared writes**: workers write only their own `state.json` (via atomic temp-file + rename); senders write new timestamp-and-sequence-named files (`<unixNano>-<seq>-<from>.json`) into the target queue. Directories are `0700`, files `0600`.
+- **Single-directory rename & cleanup**: claiming a name uses atomic `os.Mkdir`, renaming uses `os.Rename(oldDir, newDir)`, and leaving/removing removes `sessions/<name>/`.
+- **Online detection without heartbeats**: both `desk.json` and `state.json` record `pid` and OS `procStart` (`internal/infra/process.StartTime`), preventing false positives on PID reuse.
+
+### `state.json` (Member snapshot)
+
+Written by the worker whenever state, group, mode, model, session path, outcome, or pending approval changes:
+
+```json
+{
+  "name": "backend",
+  "role": "Go HTTP API",
+  "sessionID": "20261222-abc123",
+  "sessionPath": "/Users/me/.san/sessions/.../20261222-abc123/events.jsonl",
+  "pid": 48210,
+  "procStart": "1797935012000",
+  "cwd": "~/work/app",
+  "state": "approval",
+  "lastOutcome": "ok",
+  "statusText": "approval · Bash",
+  "group": "pomodoro",
+  "mode": "normal",
+  "model": "gemini-4-carbon (high)",
+  "pendingApproval": {
+    "id": "apr-7f2a",
+    "toolName": "Bash",
+    "command": "go test ./...",
+    "workingDirectory": "/Users/me/work/app",
+    "allowRules": ["Bash(go test:*)"]
+  }
+}
+```
+
+### Message vs. Control Separation
+
+Chat messages and system commands travel in separate queues with distinct structs:
+
+- **`inbox/*.json` (`Message`)** — reaches the model:
+  ```json
+  {
+    "from": "desk",
+    "subject": "schema freeze",
+    "content": "Hold migrations until 18:00.",
+    "broadcast": { "id": "bc-a1b2c3d4", "requireReply": false },
+    "sentAt": "2026-12-22T14:00:00Z"
+  }
+  ```
+  `broadcast` is omitted for direct messages; when present on a worker report in `~/.san/desk/inbox/`, `broadcast.id` correlates replies for `/all?` aggregation.
+
+- **`ctrl/*.json` (`Control`)** — executed by worker code, never enters the LLM context:
+  ```json
+  { "from": "desk", "action": "group.join", "group": { "group": "pomodoro", "move": false }, "sentAt": "..." }
+  { "from": "desk", "action": "configure", "configure": { "mode": "accept-edits", "model": "auto" }, "sentAt": "..." }
+  { "from": "desk", "action": "approval.decision", "approval": { "id": "apr-7f2a", "decision": "allow_once" }, "sentAt": "..." }
+  ```
+
+Because `/desk hold on` only pauses `inbox/`, control commands (`ctrl/`) continue to execute immediately.
+
+## Flows
+
+### Direct Message, Broadcast, and Report
+
+```mermaid
+sequenceDiagram
+    participant D as san desk
+    participant FS as ~/.san/desk
+    participant W as Worker TUI
+    participant M as Worker Model
+    D->>FS: SendTo / Broadcast<br/>writes sessions/api/inbox/<ts>-desk.json
+    W->>FS: 1s poll reads inbox/ & ctrl/
+    W->>FS: atomic os.Remove claims file
+    alt hold == false
+        W->>M: inject <desk-message> (starts turn or mid-turn)
+    else hold == true
+        W-->>W: notice on screen; attach on user's next input
+    end
+    M->>FS: SendMessage(to: "desk", broadcast_id)<br/>writes inbox/<ts>-api.json
+    D->>FS: 1s poll reads desk inbox/
+    D-->>D: render DeskReport (Markdown) & track broadcast replies
+```
+
+### Centralized Human-Only Approval Relay
+
+```mermaid
+sequenceDiagram
+    participant W as Worker TUI
+    participant FS as ~/.san/desk
+    participant D as san desk
+    participant H as Human
+    W->>FS: publishDeskApproval → state.json (pendingApproval)
+    D->>FS: 1s poll sees pendingApproval
+    D-->>H: dock native Approval card (labeled with worker name)
+    H->>D: press Enter (Allow once / session / project / Reject)
+    D->>FS: SendApprovalDecision → sessions/<w>/ctrl/<ts>-desk.json
+    W->>FS: 1s poll claims ctrl/ file
+    W-->>W: validate from=="desk", approval.id, OnceOnly, AllowRules
+    W->>FS: resolve prompt & clear pendingApproval in state.json
+    D->>FS: next poll dismisses card (also auto-dismisses if answered locally)
+```
+
+## Polling, Lock-Free Flipping, and Lifecycle
+
+- **Worker polling (`host_desk.go`)**: starts only in `Host.Run`, runs every 1s off the UI goroutine, and carries a monotonic `pollGen` plus `(memberName, sessionID)` so stale ticks after rename or session switch are discarded. Files are atomically claimed via `os.Remove` before execution to prevent double delivery.
+- **Host polling & animation (`host_desk_mode.go`)**: polls `desk.Members()` and `desk.DeskInbox()` every 1s off-UI. The 140ms `DeskBar` animation loop is gated by an `atomic.Bool` — when all members are idle or offline, the UI loop wakes 0 times.
+- **Lock-free read-only page flipping**: viewing a member reads its persisted `events.jsonl` asynchronously via `session.ReadDir` with a load generation guard (`memberLoadGen`). While viewing a member page, Desk AI streaming output and notices route into `savedDeskNodes` instead of corrupting the member page, and direct submissions execute immediately even if Desk AI is streaming.
+- **Session lifecycle**:
+  - Exiting a session with persisted messages calls `desk.Release()` (marks offline, clears `pendingApproval` and `state`); exiting an empty 0-message session calls `desk.Leave()` (no offline ghost).
+  - `/clear` and `/fork` release/leave the outgoing session and re-attach cleanly; `/resume` reclaims offline ownership by `sessionID` (rejecting duplicate online ownership with `ErrOnlineElsewhere`).
+  - `/compact` re-emits the `<desk>` reminder via `runtime.BuildParams.DeskReminder`.
+  - On `san desk` startup, `PruneStale(24h)` deletes offline `sessions/<name>/` directories whose `state.json` is older than 24h and whose `inbox/` and `ctrl/` are both empty. Session transcripts under `~/.san/projects/` are never touched.
+
+## Model Visibility and Overhead
+
+| Surface | Worker (Desk offline) | Worker (Desk online or `--desk`) | `san desk` Host |
+|---|---|---|---|
+| System prompt | unchanged | unchanged | unchanged |
+| `<desk>` reminder | none (0 tokens) | injected via `ProviderDesk` | Chief-of-Staff instructions + attached roster + recent reports |
+| Tools | `SendMessage` unchanged | `SendMessage` enabled (`to: "desk"`) | `DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch` (`SendMessage` hidden) |
+| Status bar / top bar | none | `◎ <name>` in `StatusBar` | 2-row `DeskBar` (`DeskBar` + hairline) |
+
+## Security Invariants
+
+- **Human-only approvals**: Desk AI has no tool to answer approval prompts. Worker-side `ActionApprovalDecision` enforces `from == "desk"`, exact `approval.id`, and the prompt's `OnceOnly` / `AllowRules` bounds (matching `docs/operations/dependency-rules.md` Rule 4).
+- **Non-waivable `yolo` escalation**: `DeskSession(update, mode=yolo)` is classified in `setting.UnrecoverableReason` (`ConfirmationTier`), so Autopilot judges, session grants, and project allow rules cannot waive it; the worker additionally fails closed when `settings == nil || !AllowBypass()`.
+- **Untrusted framing & escaping**: worker reports (`FormatReport`) and `DeskSession(inspect)` tails (`FormatInspect`) are wrapped in `<desk-report untrusted="true">` with case-insensitive XML tag escaping (`desk-report`, `desk-message`, `system-reminder`, `desk`).
+- **TUI & terminal sanitization**: `DeskBar`, `DeskReport`, `AgentEnvelope`, `Composer`, `StatusBar`, `compactToolLabel`, and OSC title writes strip ANSI escape sequences and control characters; Desk stays completely terminal-agnostic without coupling to any terminal multiplexer.
+
+## Implementation Map
+
+| Path | Responsibility |
+|---|---|
+| `internal/desk/` | Disk layout (`sessions/<name>/`), atomic claim/rename/update/prune, `Message` & `Control` queues, `FormatInbound`/`FormatReport`/`FormatInspect`, lock-free `InspectSessionTail`. |
+| `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `DeskSession` permission rules & `ConfirmationTier`. |
+| `internal/tool/agent/sendmessage.go` | `SendMessage(to: "desk")` main-conversation routing to `~/.san/desk/inbox/`. |
+| `internal/app/tui/chat/` | `DeskBar` (`tui.MouseHandler`, caching, ordering, overflow), `DeskReport`, Desk `AgentEnvelope` (`◎ Desk` / `◉ Desk [broadcast]`), `Composer` target prefix, `StatusBar` badge, Desk tool headers. |
+| `internal/app/tui/host_desk.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, remote configure, approval publish/clear, lifecycle hooks. |
+| `internal/app/tui/host_desk_mode.go` | `san desk` control room loop, docked remote approval relay, async lock-free member pages, broadcasts, watches, shortcuts. |
+| `internal/app/tui/host_desk_tools.go` | Native `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch` tool implementations. |
+| `cmd/san/desk.go`, `cmd/san/main.go` | `san desk` subcommand and `--desk` / `--desk-as` / `--no-desk` flags. |

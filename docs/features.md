@@ -41,9 +41,9 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `[Sending session] --> [Member inbox on disk] --> [Receiving session]`
 
-- [San Desk](guides/desk.md) — A terminal control room (`san desk`) for supervising interactive San sessions from one screen. Sessions auto-attach with zero config and stay isolated unless linked into a horizontal Group; Desk provides active/offline status indicators, lock-free read-only transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, Markdown worker reports, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch`.
+- [Session Desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — A terminal control room (`san desk`) for supervising interactive San sessions from one screen. Sessions auto-attach with zero config and stay isolated unless linked into a horizontal Group; Desk provides active/offline status indicators, lock-free read-only transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, Markdown worker reports, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch`.
 
-  `[Worker sessions] <--> [~/.san/desk/ hub] <--> [san desk control room]`
+  `[Worker sessions] <--> [~/.san/desk/sessions/<name>/] <--> [san desk control room]`
 
 ## Sessions, tasks, and automation
 

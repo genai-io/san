@@ -1,8 +1,8 @@
-# San Desk（多会话控制室）
+# 会话中控台（Session Desk）
 
-[English](desk.md)
+[English](desk.md) · [架构与内部机理](../features/session-desk.zh.md)
 
-San Desk（`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终端原生多会话控制室与 Group 编排器。
+会话中控台（Session Desk，`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终端原生多会话控制室与 Group 编排器。
 
 ## 两层正交模型
 
@@ -36,11 +36,11 @@ San Desk（`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终�
 - **Group 动态流光胶囊**：处于同一 Group 的成员自动合并为 `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`。
 - **右侧状态提示**：有 Worker 待审批时以琥珀色显示 `◉ N awaiting approval`，否则静默显示 `Tab ⇄ · Alt+M`；窄终端自动折叠溢出项为可点击的 `○ +N` 选择器。
 - **无锁只读翻页**：点击顶栏成员，或使用 `Tab`（空输入）、`Ctrl+←/→`、`Alt+[/]`、`Alt+0..9`、`Alt+M`（成员选择器）切页。成员页无锁读取其 `events.jsonl` 实时进度；在成员页直接输入即零 token 直发给该会话。
-- **Markdown 汇报渲染**：Worker 通过 `SendMessage(to: "desk")` 发来的汇报直接用 San 原生 Markdown 引擎渲染在 Desk 聊天室，不额外消耗 Desk AI token。
+- **Markdown 汇报与单发/广播视觉区分**：Worker 通过 `SendMessage(to: "desk")` 发来的汇报直接用 San 原生 Markdown 引擎渲染在 Desk 聊天室，不额外消耗 Desk AI token；Worker 侧收到 Desk 消息时，单发（`◎ Desk · ...`）与广播（`◉ Desk [broadcast] · ...` / `[broadcast · reply]`）有清晰视觉区分。
 
 ## 集中式人工权限审批
 
-当任意 Worker 触发工具权限确认时，原生审批卡片会直接弹在 `san desk` 底部（标注来源会话名与排队数量）。你无需切换终端，直接在 `san desk` 里按回车即可批准或拒绝（支持单次 / 会话 / 项目级放行；在 Worker 原终端先确认也会自动同步消掉卡片）。若仍想跳转至某 Worker 的 tmux 窗格，可按 `Alt+J`。
+当任意 Worker 触发工具权限确认时，原生审批卡片会直接弹在 `san desk` 底部（标注来源会话名与排队数量）。你无需切换终端，直接在 `san desk` 里按回车即可批准或拒绝（支持单次 / 会话 / 项目级放行；在 Worker 原终端先确认也会自动同步消掉卡片）。
 
 ## 快捷方式与 4 个 Desk 专属工具
 

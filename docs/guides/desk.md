@@ -1,8 +1,8 @@
-# San Desk
+# Session Desk (`san desk`)
 
-[简体中文](desk.zh.md)
+[简体中文](desk.zh.md) · [Architecture & internals](../features/session-desk.md)
 
-San Desk (`san desk`) is a terminal-native multi-session control room and Group orchestrator built on `tui-go` and San's file-based control plane.
+Session Desk (`san desk`) is a terminal-native multi-session control room and Group orchestrator built on `tui-go` and San's file-based control plane.
 
 ## Two Orthogonal Layers
 
@@ -36,11 +36,11 @@ Interactive `san` sessions auto-register with Desk by default — start `san` no
 - **Inline Group pills**: Members sharing the same Group automatically cluster as `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`.
 - **Right-edge status**: Shows `◉ N awaiting approval` in amber when any worker needs approval, otherwise subtle `Tab ⇄ · Alt+M`. Narrow terminals fold overflow into a clickable `○ +N` picker.
 - **Lock-free read-only page flipping**: Click any member in the top bar, or use `Tab` (empty composer), `Ctrl+Left/Right`, `Alt+[/]`, `Alt+0..9`, or `Alt+M` (picker overlay). Viewing a member reads its persisted `events.jsonl` lock-free; typing on that page sends directly to that member with zero Desk AI tokens.
-- **Markdown reports**: Worker reports via `SendMessage(to: "desk")` render directly in Desk using San's native Markdown engine (zero Desk AI tokens).
+- **Markdown reports & distinct worker envelopes**: Worker reports via `SendMessage(to: "desk")` render directly in Desk using San's native Markdown engine (zero Desk AI tokens). On the worker side, inbound Desk messages visually distinguish direct directives (`◎ Desk · ...`) from broadcasts (`◉ Desk [broadcast] · ...` / `[broadcast · reply]`).
 
 ## Centralized Human-Only Approval Relay
 
-When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` (labeled with the worker's name and queued count). You can approve (`Allow once`, `Allow session`, `Always allow in project`) or reject without switching terminals — whichever terminal you answer first wins and dismisses the other automatically. Press `Alt+J` if you still want to jump to a worker's `$TMUX_PANE`.
+When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` (labeled with the worker's name and queued count). You can approve (`Allow once`, `Allow session`, `Always allow in project`) or reject without switching terminals — whichever terminal you answer first wins and dismisses the other automatically.
 
 ## Shortcuts & Desk AI Tools
 

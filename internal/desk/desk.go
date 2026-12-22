@@ -149,7 +149,6 @@ type Member struct {
 	Group           string           `json:"group,omitempty"`
 	Mode            string           `json:"mode,omitempty"`
 	Model           string           `json:"model,omitempty"`
-	TmuxPane        string           `json:"tmuxPane,omitempty"`
 	PendingApproval *PendingApproval `json:"pendingApproval,omitempty"`
 }
 
@@ -350,9 +349,6 @@ func Join(self Member) (Member, error) {
 	if self.State == "" {
 		self.State = Idle
 	}
-	if self.TmuxPane == "" {
-		self.TmuxPane = strings.TrimSpace(os.Getenv("TMUX_PANE"))
-	}
 	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
 		return Member{}, err
 	}
@@ -400,9 +396,6 @@ func Reclaim(name string) (Member, error) {
 	self.ProcStart, _ = process.StartTime(self.PID)
 	self.State = Idle
 	self.PendingApproval = nil
-	if pane := strings.TrimSpace(os.Getenv("TMUX_PANE")); pane != "" {
-		self.TmuxPane = pane
-	}
 	if err := atomicfile.WriteJSON(stateFile(name), self, 0o600); err != nil {
 		return Member{}, err
 	}
