@@ -219,6 +219,7 @@ func (h *Host) promptParams() runtime.BuildParams {
 		},
 		DisabledTools:  h.effectiveDisabledTools(),
 		MCPTools:       mcpTools,
+		NativeTools:    h.deskNativeTools(),
 		AutoMemory:     h.currentAutoMemory(),
 		Skills:         h.skills,
 		GroupRoster:    group.Roster,

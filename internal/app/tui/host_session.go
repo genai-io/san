@@ -193,6 +193,9 @@ func (h *Host) resetConversation() {
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
+	if h.deskViewingMemberPage() {
+		h.selectDeskPage(chat.DeskTargetDesk)
+	}
 	h.view.Document.Clear()
 	h.clearDockedPrompt()
 	if h.engine != nil {
@@ -209,6 +212,9 @@ func (h *Host) resetConversation() {
 }
 
 func (h *Host) rebuildTranscriptFromSession() {
+	if h.deskViewingMemberPage() {
+		h.selectDeskPage(chat.DeskTargetDesk)
+	}
 	h.view.Document.Clear()
 	h.allTools = nil
 	h.allEnvelopes = nil

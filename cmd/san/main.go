@@ -79,6 +79,7 @@ func init() {
 	rootCmd.SetHelpCommand(helpCmd)
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(updateCmd)
+	rootCmd.AddCommand(deskCmd)
 }
 
 func main() {
@@ -286,6 +287,7 @@ Session:
   san --persona <name>       Activate a persona on startup
 
 Commands:
+  desk         Open San Desk to manage and orchestrate active sessions
   version      Print version and build information
   agent run    Run a headless agent
   export       Export a session to a standalone HTML file

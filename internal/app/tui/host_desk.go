@@ -62,6 +62,9 @@ func (h *Host) deskActiveForModel() bool {
 }
 
 func (h *Host) deskReminder() string {
+	if h.isDeskHost() {
+		return h.deskHostReminder()
+	}
 	if !h.deskActiveForModel() {
 		return ""
 	}
@@ -844,6 +847,10 @@ func isTTYStdout() bool {
 }
 
 func (h *Host) exitDesk() {
+	if h.isDeskHost() {
+		h.exitDeskHost()
+		return
+	}
 	h.stopDeskPolling()
 	h.clearDeskOSCTitle()
 	if _, ok := desk.Current(); !ok {
@@ -926,6 +933,10 @@ func (h *Host) deskStatusSnapshot() (selfName string, online bool) {
 }
 
 func (h *Host) handleDeskCommand(rawArgs string) {
+	if h.isDeskHost() {
+		h.handleDeskBriefCommand()
+		return
+	}
 	fields := strings.Fields(rawArgs)
 	if len(fields) == 0 {
 		if self, ok := desk.Current(); ok {

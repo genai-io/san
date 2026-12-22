@@ -1,0 +1,72 @@
+# San Desk（多会话控制室）
+
+[English](desk.md)
+
+San Desk（`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终端原生多会话控制室与 Group 编排器。
+
+## 两层正交模型
+
+- **Desk（`~/.san/desk/`）— 垂直星型控制面**：把各个独立的 `san` 会话聚合到一个 `san desk` 控制室。接入 Desk 的会话彼此默认隔离，各自向 Desk 同步状态、运行配置（`mode`/`model`/`thinking`）与汇报，并接收来自 Desk 的指令、广播与控制命令。
+- **Group（`~/.san/groups/<g>/`）— 水平点对点协作网**：复用现有的 `/group` 协作机制。接入 Desk 的会话可以同时加入任意 Group（手动 `/group join`，或由 Desk 统一拉组/解散）。
+
+## 零配置自动接入
+
+交互式 `san` 会话默认自动向 Desk 登记——在任意终端（`tmux`、`rex`、Ghostty、VS Code 终端等）直接运行 `san`，需要统一指挥时打开 `san desk` 即可。未启动 `san desk` 时，普通会话零额外 prompt token、零状态栏噪音。
+
+- 默认零参数：直接跑 `san`，另开终端跑 `san desk`
+- 可选自定义短名：`san --desk-as api`
+- 单会话退出接入：`san --no-desk` 或会话内 `/desk off`（不影响已加入的 Group）
+- 全局关闭自动接入：`SAN_DESK=0` 或在 `~/.san/settings.json` 配置 `"desk": { "autoJoin": false }`
+- 过期离线清理：启动 `san desk` 时自动清理超过 24 小时且收件箱为空的离线记录（绝不删除会话历史）
+- 会话内命令：`/desk`（查看状态或接入）、`/desk hold on|off`、`/desk off`、`/name <新名> [--role 职责]`
+- 非交互模式（`san -p`、子代理、未显式加 `--desk` 的 `--no-session`）不会自动接入；0 消息空会话退出时自动清理，不留离线占位。
+
+## 控制室界面（`san desk`）
+
+`san desk` 固定全屏运行，顶部 2 行极简导航栏（`DeskBar`），保留约 95% 纯净画布：
+
+- **活跃区与离线区分离**：在线会话居左，离线/已停止会话隔在淡色 `│` 分隔线右侧。
+- **状态图标**（活跃时 140ms 顺滑动画，全部空闲时 0 重绘）：
+  - `◎ Desk` — 控制室主页
+  - `●` — 在线就绪（翡翠绿；有未读新汇报时轻呼吸 + 名字加粗）
+  - `◜ ◠ ◝ ◞ ◡ ◟` — 执行中（蓝青渐变旋转圆弧）
+  - `◉ ↔ ◎` — 待审批（琥珀色雷达呼吸）
+  - `⊘` — 上轮失败（珊瑚红）
+  - `◌` — 离线 / 已停止（淡灰虚线圆）
+- **Group 动态流光胶囊**：处于同一 Group 的成员自动合并为 `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`。
+- **右侧状态提示**：有 Worker 待审批时以琥珀色显示 `◉ N awaiting approval`，否则静默显示 `Tab ⇄ · Alt+M`；窄终端自动折叠溢出项为可点击的 `○ +N` 选择器。
+- **无锁只读翻页**：点击顶栏成员，或使用 `Tab`（空输入）、`Ctrl+←/→`、`Alt+[/]`、`Alt+0..9`、`Alt+M`（成员选择器）切页。成员页无锁读取其 `events.jsonl` 实时进度；在成员页直接输入即零 token 直发给该会话。
+- **Markdown 汇报渲染**：Worker 通过 `SendMessage(to: "desk")` 发来的汇报直接用 San 原生 Markdown 引擎渲染在 Desk 聊天室，不额外消耗 Desk AI token。
+
+## 集中式人工权限审批
+
+当任意 Worker 触发工具权限确认时，原生审批卡片会直接弹在 `san desk` 底部（标注来源会话名与排队数量）。你无需切换终端，直接在 `san desk` 里按回车即可批准或拒绝（支持单次 / 会话 / 项目级放行；在 Worker 原终端先确认也会自动同步消掉卡片）。若仍想跳转至某 Worker 的 tmux 窗格，可按 `Alt+J`。
+
+## 快捷方式与 4 个 Desk 专属工具
+
+以下快捷操作绕过 Desk AI（零 token）：
+
+- `@<名> <消息>` — 直发给指定会话
+- `@all <消息>` / `/all <消息>` — FYI 广播（静默吸收，不引发回复风暴）
+- `/all? <消息>` — 要求每人汇报一句的广播，按短批次号 `[bc-xxxx]` 自动聚合汇总
+- `/link <组名> <成员1> <成员2>... [--move]` — 拉入横向 Group
+- `/unlink <组名> [成员]` — 移出成员或解散 Group
+- `/name <旧名> <新名> [--role 职责]` — 改名/改职责（在成员页可直接 `/name <新名>`）
+- `/drop <成员...>` / `/drop --keep <保留成员...>` — 剔除不需要管理的会话（不删历史）
+- `/brief` — 实时总览所有成员的状态、模式、模型、思考等级、分组与职责
+
+在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个正交的 Desk 专属工具**（并隐藏普通 `SendMessage` 避免混淆）：
+
+| 工具名 | 职责 | 主要动作与参数 |
+| --- | --- | --- |
+| `DeskSession` | 查进度、查模型、改配置、剔除会话 | `inspect`、`models`、`update`（`new_name`、`role`、`mode`、`model`、`thinking`）、`remove`（支持 `keep_only`） |
+| `DeskMessage` | 单发、指定多人发、全员/按组广播 | `to`（`["api"]` / `["api","web"]` / `["all"]`）、`group`、`except`、`reply`（`"none"` \| `"report"`） |
+| `DeskGroup` | 编排横向协作 Group | `link`、`unlink`、`disband`（`group`、`members`、`move`） |
+| `DeskWatch` | 一次性事件接力（仅在正常 `ok` 结束时触发） | `add`、`list`、`cancel`（`source`、`target`、`prompt`、`id`） |
+
+## 安全边界
+
+- **审批仅限人类操作**：Desk AI 没有任何工具可以审批 Worker 请求，审批决定只能由用户在 `san desk` 审批卡片上亲手触发。
+- **权限提权确认**：Desk 编排动作默认零弹窗放行，但将 Worker 的 `mode` 提权为 `yolo` 时会触发不可自动放行的确认层级（Autopilot 与会话/项目永久放行均不可绕过），且 Worker 侧严格遵守 `allowBypass` 配置。
+- **控制通道隔离**：消息与广播走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`group.join`、`group.leave`、`configure`、`approval.decision`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`，拒绝横向 Group 伪造。
+- **外部汇报隔离**：Worker 汇报以及 `DeskSession(inspect)` 读取的会话尾部进入 Desk AI 上下文时统一包裹 `<desk-report untrusted="true">`。
