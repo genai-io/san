@@ -258,17 +258,27 @@ func homeRelative(path string) string {
 // a temp file and hard-linked into place, which fails when path exists, so a
 // reader never sees a half-written file and two joiners never share a name.
 func claim(path string, m Member) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".claim-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	_ = f.Close()
-	if err := atomicfile.WriteJSON(tmp, m, 0o600); err != nil {
-		_ = os.Remove(tmp)
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
 		return err
 	}
-	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
 	return os.Link(tmp, path)
 }
 
@@ -349,6 +359,9 @@ func RemoveMember(g, name string) error {
 	}
 	if _, err := os.Stat(memberFile(g, name)); err != nil {
 		return fmt.Errorf("no member named %q in group %s", name, g)
+	}
+	if curG, curSelf := Current(); curG == g && curSelf.Name == name {
+		setCurrent("", Member{})
 	}
 	return remove(g, name)
 }

@@ -711,24 +711,28 @@ func (m OperationMode) PersistenceName() string {
 	}
 }
 
-func OperationModeFromString(mode string) OperationMode {
-	mode = strings.TrimSpace(mode)
-	switch mode {
+func ParseOperationMode(mode string) (OperationMode, bool) {
+	switch strings.TrimSpace(mode) {
+	case "normal", "default":
+		return ModeNormal, true
 	case "acceptEdits", "accept-edits", "autoAccept", "auto-accept":
-		return ModeAutoAccept
+		return ModeAutoAccept, true
 	case "autoPilot", "auto-pilot", "autopilot", "pilot":
-		return ModeAutoPilot
-	// bypassPermissions is the wire name (Claude Code compatible); yolo is
-	// what the UI calls it, accepted here so hand-written settings match.
+		return ModeAutoPilot, true
 	case "bypassPermissions", "bypass-permissions", "bypass", "yolo":
-		return ModeBypassPermissions
+		return ModeBypassPermissions, true
 	case "dontAsk", "dont-ask":
-		return ModeDontAsk
+		return ModeDontAsk, true
 	case "readOnly", "read-only":
-		return ModeReadOnly
+		return ModeReadOnly, true
 	default:
-		return ModeNormal
+		return ModeNormal, false
 	}
+}
+
+func OperationModeFromString(mode string) OperationMode {
+	parsed, _ := ParseOperationMode(mode)
+	return parsed
 }
 
 func (m OperationMode) Next() OperationMode {
