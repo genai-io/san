@@ -1,8 +1,8 @@
-# Session Desk — Architecture and Internals
+# Session desk — architecture and internals
 
 [简体中文](session-desk.zh.md) · [User guide](../guides/desk.md)
 
-This document explains how Session Desk (`san desk`) works under the hood: its two-layer model, on-disk layout, message/control queues, remote approval relay, lock-free transcript flipping, and security invariants. For commands, shortcuts, and day-to-day usage, see the [Session Desk guide](../guides/desk.md).
+This document explains how Session desk (`san desk`) works under the hood: its two-layer model, on-disk layout, message/control queues, remote approval relay, lock-free transcript flipping, and security invariants. For commands, shortcuts, and day-to-day usage, see the [Session desk guide](../guides/desk.md).
 
 ## Two Orthogonal Layers
 

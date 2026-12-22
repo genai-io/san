@@ -17,13 +17,13 @@
 
 ## 记忆与学习
 
-- [Auto Memory（自动记忆）](concepts/auto-memory.md) —— Recall 召回相关笔记，Update 复盘已完成的轮次。两者先看 `MEMORY.md` 预览，再按需查找，索引不会进入主对话。在 `/reflect` 配置两者，用 `/reflect memory` 手动更新一次，或用 `/memory` 浏览笔记和指令文件。
+- [自动记忆](concepts/auto-memory.md) —— Recall 召回相关笔记，Update 复盘已完成的轮次。两者先看 `MEMORY.md` 预览，再按需查找，索引不会进入主对话。在 `/reflect` 配置两者，用 `/reflect memory` 手动更新一次，或用 `/memory` 浏览笔记和指令文件。
 
 - [项目指令](concepts/context-management.md#reminders-and-hot-reload) —— 把仓库约定写进可随代码审阅的文件。San 先读用户级指令，再沿仓库根目录到工作目录读取 `AGENTS.md`，同时纳入规则和本地覆盖项。加载后的内容在总大小上限内作为提醒送入上下文。
 
   `用户指令 + 项目指令 + 本地覆盖 -> 限定大小的提醒`
 
-- [Auto Skill（自动技能）](packages/auto-skill.md) —— 把可复用的做法沉淀成技能。Auto Skill 不依赖 Auto Memory；允许至少一项技能操作时，已完成且有工具或技能执行的轮次会自动启动独立审查；审查不能修改用户编写的技能。
+- [自动技能](packages/auto-skill.md) —— 把可复用的做法沉淀成技能。自动技能不依赖自动记忆；允许至少一项技能操作时，已完成且有工具或技能执行的轮次会自动启动独立审查；审查不能修改用户编写的技能。
 
   `已完成轮次 -> Aside 审查 -> 校验后的技能变更`
 
@@ -41,7 +41,7 @@
 
   `[发送会话] --> [磁盘上的成员收件箱] --> [接收会话]`
 
-- [会话中控台（Session Desk）](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 在一个终端控制室（`san desk`）里统筹所有交互式 `san` 会话。各会话默认零配置自动接入并彼此隔离，支持无锁只读翻页、集中式人工权限审批、零延迟直发与广播、动态拉入横向 Group 胶囊，以及由中枢 AI 通过 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 统一编排。
+- [会话中控台](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 在一个终端控制室（`san desk`）里统筹所有交互式 `san` 会话。各会话默认零配置自动接入并彼此隔离，支持无锁只读翻页、集中式人工权限审批、零延迟直发与广播、动态拉入横向 Group 胶囊，以及由中枢 AI 通过 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 统一编排。
 
   `[多个 Worker 会话] <--> [~/.san/desk/sessions/<name>/] <--> [san desk 控制室]`
 
@@ -59,7 +59,7 @@
 
   `本轮结束 -> 检查目标与上限 -> 判断 -> 下一条指令或等待`
 
-- [用 `/loop` 定时检查](blogs/loop.zh.md) —— 让 San 二十分钟后查一次 CI，或定期查看，直到你叫停。到期的提示词回到同一会话，会话正忙就先排队。`/loop` 任务仅在当前会话有效；底层 [cron](packages/cron.md) 也支持持久化任务定义。
+- [定时循环](blogs/loop.zh.md) —— 用 `/loop` 让 San 二十分钟后查一次 CI，或定期查看，直到你叫停。到期的提示词回到同一会话，会话正忙就先排队。`/loop` 任务仅在当前会话有效；底层 [cron](packages/cron.md) 也支持持久化任务定义。
 
   `定时检查 -> 到期提示词 -> 立即运行或排队等空闲`
 

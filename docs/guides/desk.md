@@ -1,8 +1,8 @@
-# Session Desk (`san desk`)
+# Session desk
 
 [简体中文](desk.zh.md) · [Architecture & internals](../features/session-desk.md)
 
-Session Desk (`san desk`) is a terminal-native multi-session control room and Group orchestrator built on `tui-go` and San's file-based control plane.
+Session desk (`san desk`) is a terminal-native multi-session control room and Group orchestrator built on `tui-go` and San's file-based control plane.
 
 ## Two Orthogonal Layers
 

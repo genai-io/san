@@ -1,4 +1,4 @@
-# Loop Scheduling Command
+# Loop scheduling
 
 For a worked example, see [Scheduling prompts with `/loop`](../blogs/loop.md) · [中文](../blogs/loop.zh.md).
 

@@ -1,4 +1,4 @@
-# Autopilot(副驾)
+# 自动驾驶（Autopilot）
 
 副驾模型让例行工作持续推进,只在需要你的时候交还控制权。用 `/autopilot` 配置,
 用 `shift+tab` 进入(琥珀色的 `⏵⏵ autopilot`),或用 [`/goal`](#goal) 一行启动。
