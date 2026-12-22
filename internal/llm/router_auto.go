@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -45,16 +46,17 @@ type RouteHints struct {
 }
 
 type autoPoolCandidate struct {
-	cfg          setting.ModelConfig
-	displayName  string
-	priceKnown   bool
-	currency     Currency
-	inputPerM    float64
-	outputPerM   float64
-	blendedPrice float64
-	effortRank   int
-	orderIdx     int
-	tier         int
+	cfg            setting.ModelConfig
+	canonicalModel string
+	displayName    string
+	priceKnown     bool
+	currency       Currency
+	inputPerM      float64
+	outputPerM     float64
+	blendedPrice   float64
+	effortRank     int
+	orderIdx       int
+	tier           int
 }
 
 // HasAutoPool reports whether settings.auto has at least one usable model entry.
@@ -352,6 +354,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 
 	desiredIdx := 0
 	matchedReason := "default"
+	classified := false
 	if len(expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
 		warmPromptIdx := -1
 		if warm && !poolOrdered {
@@ -360,6 +363,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, poolOrdered, warmPromptIdx, warmPrefix, req.Hints.Prompt, req.Hints.HasImages); ok {
 			desiredIdx = idx
 			matchedReason = reason
+			classified = true
 		} else {
 			matchedReason = "fallback"
 		}
@@ -368,7 +372,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 
 	if warm {
 		st := req.Hints.Session
-		keepSticky := desiredIdx == activeIdx
+		keepSticky := !classified || desiredIdx == activeIdx
 		if !keepSticky && poolOrdered {
 			keepSticky = desiredTier <= expanded[activeIdx].tier
 		} else if !keepSticky {
@@ -464,37 +468,60 @@ func (r *Router) candidateFits(target ResolvedModel, hasImages bool, estTokens i
 	return true
 }
 
+const priceProbeTokens = 1_000
+
 func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandidate, bool) {
 	var out []autoPoolCandidate
 	seen := make(map[string]bool, len(pool)*2)
 	addCandidate := func(modelRef, eff string) {
-		key := modelRef + "\x00" + eff
+		canonical := strings.ToLower(strings.TrimSpace(modelRef))
+		var (
+			parsed ProviderID
+			auth   AuthMethod
+			modID  string
+		)
+		if ref, err := ParseModelRef(modelRef); err == nil && ref.ModelID != "" {
+			parsed = ref.Provider
+			auth = ref.AuthMethod
+			modID = ref.ModelID
+			if parsed != "" {
+				if auth == "" && r != nil && r.store != nil {
+					auth = r.store.ConnectionAuthMethod(parsed)
+				}
+				parsed, auth = NormalizeProviderAuth(parsed, auth)
+				canonical = strings.ToLower(FormatModelRef(parsed, auth, modID))
+			} else {
+				canonical = strings.ToLower(modID)
+			}
+		}
+
+		key := canonical + "\x00" + eff
 		if seen[key] {
 			return
 		}
 		seen[key] = true
 		cand := autoPoolCandidate{
-			cfg:        setting.ModelConfig{Model: modelRef, Effort: eff},
-			effortRank: effortRankFor(eff),
-			orderIdx:   len(out),
+			cfg:            setting.ModelConfig{Model: modelRef, Effort: eff},
+			canonicalModel: canonical,
+			effortRank:     effortRankFor(eff),
+			orderIdx:       len(out),
 		}
-		if parsed, err := ParseModelRef(modelRef); err == nil && parsed.Provider != "" && parsed.ModelID != "" {
-			auth := parsed.AuthMethod
-			if auth == "" && r != nil && r.store != nil {
-				auth = r.store.ConnectionAuthMethod(parsed.Provider)
-			}
-			if inM, inOK := EstimateCost(parsed.Provider, auth, parsed.ModelID, Usage{Input: 1_000_000}); inOK {
-				if outM, outOK := EstimateCost(parsed.Provider, auth, parsed.ModelID, Usage{Output: 1_000_000}); outOK &&
+		if parsed != "" && modID != "" {
+			const scale = 1_000_000 / float64(priceProbeTokens)
+			if inM, inOK := EstimateCost(parsed, auth, modID, Usage{Input: priceProbeTokens}); inOK && inM.Currency != "" {
+				if outM, outOK := EstimateCost(parsed, auth, modID, Usage{Output: priceProbeTokens}); outOK &&
 					inM.Currency == outM.Currency && (inM.Amount > 0 || outM.Amount > 0) {
+					inPerM := math.Round(inM.Amount*scale*1e6) / 1e6
+					outPerM := math.Round(outM.Amount*scale*1e6) / 1e6
 					cand.priceKnown = true
 					cand.currency = inM.Currency
-					cand.inputPerM = inM.Amount
-					cand.outputPerM = outM.Amount
-					cand.blendedPrice = inM.Amount + 3*outM.Amount
+					cand.inputPerM = inPerM
+					cand.outputPerM = outPerM
+					cand.blendedPrice = inPerM + 3*outPerM
 				}
 			}
 			if r != nil && r.store != nil {
-				if info, ok := r.store.cachedModel(parsed.Provider, auth, parsed.ModelID, func(ModelInfo) bool { return true }); ok {
+				if info, ok := r.store.cachedModel(parsed, auth, modID, func(ModelInfo) bool { return true }); ok {
 					if name := strings.TrimSpace(info.DisplayName); name != "" {
 						cand.displayName = name
 					}
@@ -528,12 +555,12 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 	allPricedSameCurrency := true
 	allSameModel := true
 	firstCurrency := out[0].currency
-	firstModel := out[0].cfg.Model
+	firstModel := out[0].canonicalModel
 	for _, c := range out {
 		if !c.priceKnown || c.currency != firstCurrency {
 			allPricedSameCurrency = false
 		}
-		if !strings.EqualFold(c.cfg.Model, firstModel) {
+		if c.canonicalModel != firstModel {
 			allSameModel = false
 		}
 	}
@@ -576,7 +603,7 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 }
 
 func compareComparableCandidates(a, b autoPoolCandidate) (int, bool) {
-	if strings.EqualFold(a.cfg.Model, b.cfg.Model) {
+	if a.canonicalModel != "" && a.canonicalModel == b.canonicalModel {
 		switch {
 		case a.effortRank < b.effortRank:
 			return -1, true
@@ -605,18 +632,22 @@ func compareComparableCandidates(a, b autoPoolCandidate) (int, bool) {
 
 func effortRankFor(effort string) int {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none", "minimal":
+	case "off", "none":
 		return 0
-	case "low":
+	case "minimal":
 		return 1
+	case "low":
+		return 2
 	case "", "medium":
-		return 2
-	case "high":
 		return 3
-	case "xhigh", "max":
+	case "high":
 		return 4
+	case "xhigh":
+		return 5
+	case "max":
+		return 6
 	default:
-		return 2
+		return 3
 	}
 }
 
@@ -672,13 +703,14 @@ func (r *Router) activeAutoPoolIndex(st *RouteSessionState, expanded []autoPoolC
 		}
 		return strings.EqualFold(eff, norm.ThinkingEffort)
 	}
-	for i, cand := range expanded {
-		if !st.ActiveCandidate.IsZero() && cand.cfg == st.ActiveCandidate {
-			if effortMatches(cand.cfg.Effort) {
+	if !st.ActiveCandidate.IsZero() {
+		for i, cand := range expanded {
+			if cand.cfg == st.ActiveCandidate && effortMatches(cand.cfg.Effort) {
 				return i
 			}
-			continue
 		}
+	}
+	for i, cand := range expanded {
 		parsed, err := ParseModelRef(cand.cfg.Model)
 		if err != nil || parsed.ModelID == "" {
 			continue

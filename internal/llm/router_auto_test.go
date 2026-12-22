@@ -735,3 +735,144 @@ func TestRouterAutoPoolPricingOrderAndUnpricedPrompt(t *testing.T) {
 		t.Fatalf("warm escalate = %+v, want escalate gemini-4-carbon/high", escRes)
 	}
 }
+
+func TestRouterAutoPoolReviewRegressions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		tieredVendor   ProviderID = "auto-tiered-vendor"
+		unpricedVendor ProviderID = "auto-reg-unpriced"
+		routerVendor   ProviderID = "auto-reg-router"
+	)
+	uProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(unpricedVendor, AuthVertex)},
+		efforts:           []string{"off", "low", "medium", "high", "xhigh", "max"},
+		defaultEffort:     "medium",
+	}
+	rProv := stubAutoRouterProvider{
+		selectionProvider: selectionProvider{name: providerKey(routerVendor, AuthAPIKey)},
+		driver: aitest.New(
+			aitest.Says(`not valid json`), // router failure on warm unordered session must stay sticky
+		),
+	}
+	RegisterProviderDisplay(tieredVendor, ProviderDisplay{Name: "Tiered Vendor"})
+	RegisterProviderDisplay(unpricedVendor, ProviderDisplay{Name: "Unpriced Reg Vendor"})
+	RegisterProviderDisplay(routerVendor, ProviderDisplay{Name: "Unpriced Reg Router"})
+	Register(Meta{Provider: tieredVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) {
+		return selectionProvider{name: providerKey(tieredVendor, AuthAPIKey)}, nil
+	})
+	Register(Meta{Provider: unpricedVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return uProv, nil })
+	Register(Meta{Provider: routerVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return rProv, nil })
+	RegisterCostEstimator(tieredVendor, AuthAPIKey, func(modelID string, usage Usage) (Money, bool) {
+		if modelID == "tiered-model" {
+			inRate := 1.25
+			if usage.Input > 128_000 {
+				inRate = 2.50
+			}
+			return Money{Amount: float64(usage.Input)*inRate/1e6 + float64(usage.Output)*10.0/1e6, Currency: CurrencyUSD}, true
+		}
+		return Money{}, false
+	})
+	t.Cleanup(func() {
+		Unregister(tieredVendor, AuthAPIKey)
+		Unregister(unpricedVendor, AuthVertex)
+		Unregister(routerVendor, AuthAPIKey)
+	})
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(unpricedVendor, AuthVertex)
+	_ = store.Connect(routerVendor, AuthAPIKey)
+
+	// 1. Tiered pricing probe must read base tier, not >128k long-context tier.
+	router := NewRouter(store, func() *setting.Data { return &setting.Data{} })
+	tieredExpanded, ordered := router.expandAutoPool([]setting.AutoModelEntry{
+		{Model: string(tieredVendor) + ":api_key/tiered-model"},
+	})
+	if !ordered || len(tieredExpanded) != 1 || tieredExpanded[0].inputPerM != 1.25 || tieredExpanded[0].outputPerM != 10.0 {
+		t.Fatalf("tiered pricing = (%+v, ordered=%v), want base $1.25/$10", tieredExpanded, ordered)
+	}
+
+	// 2. "off" ranks below "low", and "xhigh" ranks strictly below "max".
+	if got := lowestAllowedEffort([]string{"high", "low", "off"}); got != "off" {
+		t.Fatalf("lowestAllowedEffort = %q, want off", got)
+	}
+	effortExpanded, ordered := router.expandAutoPool([]setting.AutoModelEntry{
+		{Model: string(unpricedVendor) + ":vertex/model-a", Efforts: []string{"max", "high", "low", "off", "xhigh"}},
+	})
+	if !ordered || len(effortExpanded) != 5 {
+		t.Fatalf("effortExpanded = (%+v, ordered=%v), want 5 ordered entries", effortExpanded, ordered)
+	}
+	wantEfforts := []string{"off", "low", "high", "xhigh", "max"}
+	for i, want := range wantEfforts {
+		if effortExpanded[i].cfg.Effort != want {
+			t.Fatalf("effortExpanded[%d].Effort = %q, want %q", i, effortExpanded[i].cfg.Effort, want)
+		}
+		if i > 0 && effortExpanded[i].tier <= effortExpanded[i-1].tier {
+			t.Fatalf("effortExpanded[%d].tier (%d) <= previous (%d)", i, effortExpanded[i].tier, effortExpanded[i-1].tier)
+		}
+	}
+
+	// 3. Router failure or skipped classification on a warm unordered session stays sticky (never escalates to idx 0).
+	modelARef := string(unpricedVendor) + ":vertex/model-a"
+	modelBRef := string(unpricedVendor) + ":vertex/model-b"
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain:   {Model: setting.AutoRouteName},
+			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: modelARef, Efforts: []string{"low"}},
+			{Model: modelBRef, Efforts: []string{"high"}},
+		},
+	}
+	router = NewRouter(store, func() *setting.Data { return data })
+	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	activeB := ResolvedModel{
+		Provider:       uProv,
+		ProviderID:     unpricedVendor,
+		AuthMethod:     AuthVertex,
+		ModelID:        "model-b",
+		ThinkingEffort: "high",
+	}
+	warmState := &RouteSessionState{
+		RouteName:       "auto",
+		Active:          activeB,
+		ActiveCandidate: setting.ModelConfig{Model: modelBRef, Effort: "high"},
+		LastInferenceAt: t0,
+		PrefixTokens:    16000,
+	}
+	// Router returns unparseable output -> must keep activeB sticky.
+	gotFail, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "follow up", Now: t0.Add(30 * time.Second), Session: warmState},
+	})
+	if err != nil {
+		t.Fatalf("Route(router failure on warm unordered) error = %v", err)
+	}
+	if gotFail.ModelID != "model-b" || !strings.HasPrefix(gotFail.RouteReason, "sticky ") {
+		t.Fatalf("router failure on warm unordered = %+v, want sticky model-b", gotFail)
+	}
+	// Empty prompt skips classification -> must keep activeB sticky.
+	gotSkip, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "", Now: t0.Add(30 * time.Second), Session: warmState},
+	})
+	if err != nil {
+		t.Fatalf("Route(skipped classification on warm unordered) error = %v", err)
+	}
+	if gotSkip.ModelID != "model-b" || !strings.HasPrefix(gotSkip.RouteReason, "sticky ") {
+		t.Fatalf("skipped classification on warm unordered = %+v, want sticky model-b", gotSkip)
+	}
+
+	// 4. activeAutoPoolIndex prefers exact ActiveCandidate match over earlier fuzzy Effort:"" entry.
+	fuzzyPool, _ := router.expandAutoPool([]setting.AutoModelEntry{
+		{Model: string(unpricedVendor) + "/model-b"},
+		{Model: modelBRef, Efforts: []string{"high"}},
+	})
+	if idx := router.activeAutoPoolIndex(warmState, fuzzyPool); idx != 1 {
+		t.Fatalf("activeAutoPoolIndex = %d, want 1 (exact ActiveCandidate match)", idx)
+	}
+}
