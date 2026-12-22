@@ -29,8 +29,8 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 			}
 			return allItems
 		},
-		LoadDetail: func(seq uint64) []TreeDetailSection {
-			if seq == 4 {
+		LoadDetail: func(item TreeNodeItem) []TreeDetailSection {
+			if item.Seq == 4 {
 				return []TreeDetailSection{
 					{Kind: TreeDetailMeta, Title: "Node #4 · message.append", Body: "parent #2 · HEAD (active)"},
 					{Kind: TreeDetailText, Title: "user · text", Body: "plan B full text"},
@@ -64,9 +64,14 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		}
 	}
 
-	// Space opens the structured node detail view; clicks in detail view must not switch branches.
+	// Space opens the structured node detail view with matching outer height; clicks must not switch branches.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	detailLines := panel.Render(ctx, 84)
+	if len(detailLines) != len(renderedLines) {
+		t.Fatalf("card height jumped on Space detail: tree=%d, detail=%d", len(renderedLines), len(detailLines))
+	}
+	tallCtx := tui.RenderContext{Viewport: tui.Size{Width: 120, Height: 70}}
+	tallDetail := panel.Render(tallCtx, 110)
 	detail := ansi.Strip(strings.Join(detailLines, "\n"))
 	for _, want := range []string{"◈ Node #4", "▸ user · text", "⚡ system-reminder", "injected reminder"} {
 		if !strings.Contains(detail, want) {
@@ -80,6 +85,10 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if panel.inDetail {
 		t.Fatal("Esc did not exit detail view")
+	}
+	tallTree := panel.Render(tallCtx, 110)
+	if len(tallTree) != len(tallDetail) {
+		t.Fatalf("tall card height jumped between tree (%d) and detail (%d)", len(tallTree), len(tallDetail))
 	}
 
 	// Tab switches to User filter and keeps HEAD selected, with identical card height.

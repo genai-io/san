@@ -56,7 +56,7 @@ type TreeNodeItem struct {
 type TreePanelOptions struct {
 	BranchCount int
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
-	LoadDetail  func(seq uint64) []TreeDetailSection
+	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
@@ -181,7 +181,7 @@ func (p *TreePanel) openDetail() {
 	}
 	var sections []TreeDetailSection
 	if p.opts.LoadDetail != nil {
-		sections = p.opts.LoadDetail(sel.Seq)
+		sections = p.opts.LoadDetail(sel)
 	}
 	if len(sections) == 0 {
 		raw := strings.TrimSpace(sel.FullText)
@@ -396,7 +396,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		// Keep the card outer height steady across Default/User/All and Detail
 		// views so the overlay never jumps vertically when switching content.
 		if p.inDetail {
-			budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 44, false, false)
+			budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 83, false, false)
 			wrapped := p.renderDetailLines(inner, th)
 			maxScroll := max(0, len(wrapped)-budget)
 			if p.detailScroll > maxScroll {
@@ -426,7 +426,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		_, p.tabSpans = layoutTabStrip(th, treeFilterTabs, int(p.mode), inner)
 		p.tabRowY = cardTabRowY
 
-		budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 40, true, true)
+		budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 80, true, true)
 		footerSlots := 3 // 1 header + 2 wrapped preview lines
 		listBudget := max(1, budget-footerSlots-1)
 		p.ensureVisible(listBudget)
@@ -495,7 +495,11 @@ func (p *TreePanel) renderPreviewFooter(inner int, th *theme.Theme) []string {
 			if i < len(wrapped) {
 				line := wrapped[i]
 				if i == 1 && len(wrapped) > 2 {
-					line = ansi.Truncate(line, max(1, inner-1), "") + th.Fg(th.Muted, "…")
+					if inner <= 1 {
+						line = th.Fg(th.Muted, "…")
+					} else {
+						line = ansi.Truncate(line, inner-1, "") + th.Fg(th.Muted, "…")
+					}
 				}
 				lines = append(lines, line)
 			} else {
@@ -503,7 +507,7 @@ func (p *TreePanel) renderPreviewFooter(inner int, th *theme.Theme) []string {
 			}
 		}
 	} else {
-		lines = append(lines, th.Fg(th.Dim, "(no text preview)"), "")
+		lines = append(lines, th.Fg(th.Dim, ansi.Truncate("(no text preview)", inner, "…")), "")
 	}
 	return lines
 }
@@ -556,7 +560,13 @@ func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
 			hdr := ansi.Truncate(icon+" "+sec.Title, max(1, inner-1), "…")
 			out = append(out, " "+hdrStyle.Render(hdr))
 		}
-		rawLines := strings.Split(strings.TrimRight(sec.Body, "\n"), "\n")
+		normalized := strings.ReplaceAll(strings.ReplaceAll(sec.Body, "\r\n", "\n"), "\r", "\n")
+		trimmed := strings.TrimRight(normalized, "\n")
+		if strings.TrimSpace(trimmed) == "" {
+			out = append(out, "   "+th.Fg(th.Dim, "(empty)"))
+			continue
+		}
+		rawLines := strings.Split(trimmed, "\n")
 		for _, rl := range rawLines {
 			clean := ansi.Strip(rl)
 			if clean == "" {

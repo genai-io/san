@@ -95,18 +95,18 @@ func (h *Host) openTreePanel() {
 	for _, e := range tree.Path(head) {
 		onBranch[e.Seq] = true
 	}
-	_, visibleBranches := buildTreeOverlayItemsWithBranches(tree, overlay.TreeFilterDefault)
+	_, visibleBranches, effectiveLabels := buildTreeOverlayData(tree, overlay.TreeFilterDefault)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount: visibleBranches,
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 			return buildTreeOverlayItems(tree, mode)
 		},
-		LoadDetail: func(seq uint64) []overlay.TreeDetailSection {
-			node, ok := tree.Node(seq)
+		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
+			node, ok := tree.Node(item.Seq)
 			if !ok || node == nil {
 				return nil
 			}
-			return formatTreeNodeDetail(tree, node, seq == head, onBranch[seq])
+			return formatTreeNodeDetail(tree, node, item.IsHead, onBranch[item.Seq], item.Label, effectiveLabels)
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
@@ -114,7 +114,7 @@ func (h *Host) openTreePanel() {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showWideCard(panel)
+	h.showCardOverlaySized(panel, 98, 220, 96)
 }
 
 func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
@@ -213,7 +213,7 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 }
 
-var systemReminderTagRe = regexp.MustCompile(`(?s)<system-reminder[^>]*>(.*?)</system-reminder>`)
+var systemReminderTagRe = regexp.MustCompile(`(?s)<system-reminder(?:\s[^>]*)?>(.*?)</system-reminder>`)
 
 func stripSystemReminders(s string) string {
 	return strings.TrimSpace(systemReminderTagRe.ReplaceAllString(s, ""))
@@ -232,14 +232,14 @@ func splitSystemReminders(s string) (clean string, reminders []string) {
 }
 
 func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
-	items, _ := buildTreeOverlayItemsWithBranches(tree, mode)
+	items, _, _ := buildTreeOverlayData(tree, mode)
 	return items
 }
 
-func buildTreeOverlayItemsWithBranches(tree session.Tree, mode overlay.TreeFilterMode) ([]overlay.TreeNodeItem, int) {
+func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]overlay.TreeNodeItem, int, map[uint64]string) {
 	root := tree.Root()
 	if root == nil {
-		return nil, 0
+		return nil, 0, nil
 	}
 	head := tree.Head()
 	onBranch := make(map[uint64]bool)
@@ -322,8 +322,10 @@ func buildTreeOverlayItemsWithBranches(tree session.Tree, mode overlay.TreeFilte
 			kids = append(kids, res.nodes...)
 			if res.rolledHead {
 				rolledHead = true
-			}
-			if res.rolledLabel != "" && rolledLabel == "" {
+				if res.rolledLabel != "" {
+					rolledLabel = res.rolledLabel
+				}
+			} else if res.rolledLabel != "" && rolledLabel == "" {
 				rolledLabel = res.rolledLabel
 			}
 		}
@@ -341,14 +343,12 @@ func buildTreeOverlayItemsWithBranches(tree session.Tree, mode overlay.TreeFilte
 				}},
 			}
 		}
-		if len(kids) > 0 {
-			return compactResult{nodes: kids}
-		}
 		lbl := n.Label
 		if lbl == "" {
 			lbl = rolledLabel
 		}
 		return compactResult{
+			nodes:       kids,
 			rolledHead:  n.Seq == head || rolledHead,
 			rolledLabel: lbl,
 		}
@@ -422,7 +422,7 @@ func buildTreeOverlayItemsWithBranches(tree session.Tree, mode overlay.TreeFilte
 	for i, r := range roots {
 		walk(r, "", i == len(roots)-1, true, isRootFork)
 	}
-	return items, max(1, branchCount)
+	return items, max(1, branchCount), effectiveLabels
 }
 
 func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[uint64]string) (kind, preview, fullText string) {
@@ -488,7 +488,7 @@ func findBranchLabel(tree session.Tree, seq uint64, effectiveLabels map[uint64]s
 	return ""
 }
 
-func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive bool) []overlay.TreeDetailSection {
+func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive bool, effectiveLabel string, effectiveLabels map[uint64]string) []overlay.TreeDetailSection {
 	e := n.Event
 	status := "other branch"
 	if isHead {
@@ -497,8 +497,12 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 		status = "active branch"
 	}
 	metaLines := []string{fmt.Sprintf("parent #%d · %s", e.Parent, status)}
-	if n.Label != "" {
-		metaLines = append(metaLines, "label: "+n.Label)
+	lbl := effectiveLabel
+	if lbl == "" {
+		lbl = n.Label
+	}
+	if lbl != "" {
+		metaLines = append(metaLines, "label: "+lbl)
 	}
 	if e.Time > 0 {
 		ts := time.UnixMilli(e.Time)
@@ -623,7 +627,7 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 		appendMessage(p.Summary)
 	case *session.BranchSummarizePayload:
 		fromLine := fmt.Sprintf("summarized from: #%d", p.From)
-		if lbl := findBranchLabel(tree, p.From, nil); lbl != "" {
+		if lbl := findBranchLabel(tree, p.From, effectiveLabels); lbl != "" {
 			fromLine += " [" + lbl + "]"
 		}
 		info := []string{fromLine}
