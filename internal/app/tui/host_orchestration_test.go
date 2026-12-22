@@ -336,6 +336,24 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 	}
 }
 
+func TestInterruptCancelsInFlightAutoRouting(t *testing.T) {
+	h, _ := newTestHost(t, 100, 30)
+
+	canceled := false
+	h.streaming = true
+	h.routing = true
+	h.routeCancel = func() { canceled = true }
+	h.view.Wait.Start("Routing…")
+
+	h.Interrupt()
+	if !canceled || h.routing || h.streaming {
+		t.Fatalf("Interrupt must cancel in-flight routing (canceled=%v routing=%v streaming=%v)", canceled, h.routing, h.streaming)
+	}
+	if h.view.Wait.Active() {
+		t.Fatal("Interrupt must stop Routing… wait spinner")
+	}
+}
+
 func TestInterruptDrainsQueuedPromptWithoutPendingTurnReceipt(t *testing.T) {
 	h, _ := newTestHost(t, 100, 30)
 

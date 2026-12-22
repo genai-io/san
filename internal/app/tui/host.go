@@ -125,6 +125,9 @@ type Host struct {
 	branchSummarizing         bool
 	branchSummarizeCancel     context.CancelFunc
 	branchSummarizeSeq        uint64
+	routing                   bool
+	routeCancel               context.CancelFunc
+	routeSeq                  uint64
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -584,6 +587,7 @@ func (h *Host) cancelSessionBackground() {
 	h.cancelSessionBackgroundContext()
 	h.cancelCompaction()
 	h.cancelBranchSummary()
+	h.cancelPendingRoute()
 	h.cancelAutopilot()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
@@ -828,6 +832,15 @@ func (h *Host) cancelBranchSummary() {
 			h.view.Wait.Stop()
 		}
 	}
+}
+
+func (h *Host) cancelPendingRoute() {
+	h.routeSeq++
+	if h.routeCancel != nil {
+		h.routeCancel()
+		h.routeCancel = nil
+	}
+	h.routing = false
 }
 
 func (h *Host) currentHooks() *hook.Engine {

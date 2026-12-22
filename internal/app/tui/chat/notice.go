@@ -177,8 +177,9 @@ func FormatAutoRouteReason(raw string) (label string, escalated bool, isFallback
 	return llm.FormatRouteReason(raw)
 }
 
-// NewAutoRouteNotice renders a calm single-line Auto routing announcement on
-// San's 2-column left rail (e.g. "◈ Auto ↑ Gemini 4 Neon (high) · complex").
+// NewAutoRouteNotice renders a compact single-line Auto routing label tucked
+// above the assistant turn (e.g. "◈ Gemini 4 Helium · fast" or
+// "◈ ↑ Gemini 4 Neon (high) · complex").
 func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
@@ -195,11 +196,11 @@ func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 			escalated := t.Escalated || reasonEsc
 			reasonClean := strings.TrimPrefix(reasonText, "↑ ")
 
-			arrow := th.Fg(th.Dim, " → ")
+			var body string
 			if escalated {
-				arrow = th.Fg(th.Focus, " ↑ ")
+				body = th.Fg(th.Focus, "↑ ")
 			}
-			body := th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
+			body += th.Fg(th.Muted, t.Model)
 			if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
 				body += th.Fg(th.Dim, " ("+t.Effort+")")
 			}
@@ -211,7 +212,7 @@ func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 				body += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
 			}
 			wrapped := ansi.Wrap(body, innerW)
-			rows := make([]string, 0, len(wrapped)+1)
+			rows := make([]string, 0, len(wrapped))
 			for i, wl := range wrapped {
 				if i == 0 {
 					rows = append(rows, prefix+wl)
@@ -219,7 +220,7 @@ func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 					rows = append(rows, contPad+wl)
 				}
 			}
-			return append(rows, "")
+			return rows
 		},
 	}
 }

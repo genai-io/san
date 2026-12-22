@@ -147,6 +147,9 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	var segs []statusSegment
 	appendRouteReason := func() {
 		if reasonText, escalated, isFallback := FormatAutoRouteReason(snap.RouteReason); reasonText != "" {
+			if snap.AutoActive && !isFallback && !strings.HasPrefix(reasonText, "cached ") {
+				return
+			}
 			clr := th.Dim
 			switch {
 			case isFallback:
@@ -165,7 +168,7 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 			modelSeg := th.Fg(th.Focus, "◈ auto") + th.Fg(th.Warning, " · unavailable")
 			segs = append(segs, statusSegment{text: modelSeg, priority: 1})
 		} else {
-			modelSeg := th.Fg(th.Focus, "◈ auto") + th.Fg(th.Dim, " → ") + th.Fg(th.Muted, snap.ModelName)
+			modelSeg := th.Fg(th.Focus, "◈ ") + th.Fg(th.Muted, snap.ModelName)
 			if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
 				modelSeg += th.Fg(th.Dim, " ("+snap.Thinking+")")
 			}

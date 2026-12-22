@@ -225,13 +225,14 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   automatically from the task prompt). When `models.subagent` is not `"auto"`,
   neither the reminder nor the `Agent` tool model arguments are exposed.
 - **Status bar & transcript visibility:** When Auto is active, the status bar
-  displays `◈ auto → <physical-model> (<effort>) · <reason>` (for example
-  `◈ auto → Gemini 4 Neon (low) · cached 18k` or
-  `◈ auto → Gemini 4 Neon (high) · ↑ complex`), dropping `<reason>` first on
-  narrow terminals. Whenever Auto picks or escalates to a different model or
-  thinking level mid-session, San also prints a single muted line in the
-  transcript (`◈ Auto → ...` / `◈ Auto ↑ ...`), staying silent on warm cached
-  turns. Subagent activity lines likewise show `Model: auto → <model> (<effort>)`.
+  displays `◈ <physical-model> (<effort>)` (appending `· cached 18k` or
+  `· fallback` when relevant and dropping it first on narrow terminals). While
+  the router classifies a turn, the user message renders immediately with a
+  `Routing…` indicator (cancellable via `Esc`). Whenever Auto picks or escalates
+  to a different model or thinking level, San prints a compact line tucked above
+  the assistant reply (`◈ Gemini 4 Helium · fast` / `◈ ↑ Gemini 4 Neon (high) · complex`),
+  staying silent on warm cached turns. Subagent activity lines likewise show
+  `Model: auto → <model> (<effort>)`.
 
 **settings.json schema:**
 
