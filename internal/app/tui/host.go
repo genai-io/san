@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -180,6 +181,7 @@ type Host struct {
 	cronStop                chan struct{}
 	grp                     groupState
 	dsk                     deskWorkerState
+	deskMode                *deskHostState
 	running                 bool
 	terminal                term.Terminal
 	pendingImages           map[int]core.Attachment
@@ -504,7 +506,19 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
-	h.autoJoinDeskIfConfigured()
+	if h.isDeskHost() {
+		if err := h.initDeskHost(); err != nil {
+			_ = h.closeActiveSession()
+			if h.sessions != nil {
+				_ = h.sessions.Close()
+				h.sessions = nil
+			}
+			desk.BindSession(nil)
+			return nil, err
+		}
+	} else {
+		h.autoJoinDeskIfConfigured()
+	}
 	h.wireMCPToolsChanged()
 	h.wireReminderProviders()
 	h.refreshMemoryContext(cwd, "session_start")
@@ -546,6 +560,8 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopGroupPolling()
 	h.startDeskPolling()
 	defer h.stopDeskPolling()
+	h.startDeskHostLoops()
+	defer h.stopDeskHostLoops()
 	if h.sessions != nil {
 		store := h.sessions
 		cleanCtx, cleanCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -667,6 +683,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	if h.promptActive() {
+		if h.handleDeskPromptActiveKey(e) {
+			return true
+		}
 		return false
 	}
 	if h.activeOverlay != nil {
@@ -676,6 +695,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			return true
 		}
 		return false
+	}
+	if h.handleDeskGlobalKey(e) {
+		return true
 	}
 	switch e.String() {
 	case "ctrl+c":
@@ -1173,6 +1195,15 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 }
 
 func (h *Host) appendDocumentNode(c tui.Component) {
+	if h.deskViewingMemberPage() {
+		h.deskMode.savedDeskNodes = append(h.deskMode.savedDeskNodes, c)
+		h.deskMode.unread[chat.DeskTargetDesk] = true
+		h.syncDeskBar()
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		return
+	}
 	h.view.Document.Append(c)
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
@@ -1182,6 +1213,14 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
+}
+
+func (h *Host) removeDocumentNode(c tui.Component) {
+	if h.deskViewingMemberPage() {
+		h.deskMode.savedDeskNodes = slices.DeleteFunc(h.deskMode.savedDeskNodes, func(n tui.Component) bool { return n == c })
+		return
+	}
+	h.view.Document.Remove(c)
 }
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {

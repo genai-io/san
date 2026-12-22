@@ -13,6 +13,7 @@ import (
 // ModeFullscreen and ModeInline, matching original San's visual hierarchy.
 type View struct {
 	Root        *tui.Stack
+	DeskBar     *chat.DeskBar
 	Transcript  *tui.ScrollView
 	Document    *tui.List
 	Welcome     *chat.Welcome
@@ -120,4 +121,17 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 		dock,
 	)
 	return v
+}
+
+func (v *View) enableDeskBar(onSelect func(string)) {
+	if v == nil || v.DeskBar != nil {
+		return
+	}
+	bar := chat.NewDeskBar(onSelect)
+	v.DeskBar = bar
+	children := v.Root.Children()
+	items := make([]tui.Component, 0, len(children)+1)
+	items = append(items, tui.Box(bar).Fixed(2))
+	items = append(items, children...)
+	v.Root = tui.VStack(items...)
 }
