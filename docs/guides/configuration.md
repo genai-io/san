@@ -227,12 +227,12 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
 - **Status bar & transcript visibility:** When Auto is active, the status bar
   shows `◈ auto` before the first turn routes and `◈ <physical-model> (<effort>)`
   afterward (appending `· cached 18k` or `· fallback` when relevant and dropping
-  it first on narrow terminals). While
-  the router classifies a turn, the user message renders immediately with a
-  `Routing…` indicator (cancellable via `Esc`). Whenever Auto picks or escalates
-  to a different model or thinking level, San attaches a compact `↳` annotation
-  directly beneath the user prompt (`↳  Gemini 4 Helium · fast` /
-  `↳  ↑ Gemini 4 Neon (high) · complex`), staying silent on warm cached turns. Subagent activity lines likewise show
+  it first on narrow terminals). While the router classifies a turn, the user
+  message renders immediately with a `Routing…` indicator (cancellable via
+  `Esc`). Whenever Auto picks or escalates to a different model or thinking
+  level, San attaches a compact `↳` annotation directly beneath the user prompt
+  (`↳  Gemini 4 Helium · fast` / `↳  ↑ Gemini 4 Neon (high) · complex`), staying
+  silent on warm cached turns. Subagent activity lines likewise show
   `Model: auto → <model> (<effort>)`.
 
 **settings.json schema:**

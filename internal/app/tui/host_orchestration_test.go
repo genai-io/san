@@ -337,20 +337,43 @@ func TestSubmitAndInterruptDuringBranchSummary(t *testing.T) {
 }
 
 func TestInterruptCancelsInFlightAutoRouting(t *testing.T) {
-	h, _ := newTestHost(t, 100, 30)
+	h, ht := newTestHost(t, 100, 30)
 
 	canceled := false
+	cleanedUp := false
 	h.streaming = true
 	h.routing = true
+	h.autoPilot.Mission = "finish refactor"
+	h.autoPilot.MissionState = setting.MissionRunning
 	h.routeCancel = func() { canceled = true }
+	h.routeCleanup = func() { cleanedUp = true }
 	h.view.Wait.Start("Routing…")
 
 	h.Interrupt()
-	if !canceled || h.routing || h.streaming {
-		t.Fatalf("Interrupt must cancel in-flight routing (canceled=%v routing=%v streaming=%v)", canceled, h.routing, h.streaming)
+	if !canceled || !cleanedUp || h.routing || h.streaming {
+		t.Fatalf("Interrupt must cancel and clean up in-flight routing (canceled=%v cleanedUp=%v routing=%v streaming=%v)", canceled, cleanedUp, h.routing, h.streaming)
+	}
+	if h.autoPilot.MissionState != setting.MissionPaused {
+		t.Fatalf("Interrupt during routing must pause active autopilot mission, got %q", h.autoPilot.MissionState)
 	}
 	if h.view.Wait.Active() {
 		t.Fatal("Interrupt must stop Routing… wait spinner")
+	}
+
+	// applyTurnRoute must clear AutoPending in the status bar immediately on Turn 1 (contextTokens == 0).
+	h.activeRoute = setting.AutoRouteName
+	h.autoAnnounced = false
+	h.contextTokens = 0
+	h.applyTurnRoute(llm.ResolvedModel{}, 0, llm.ResolvedModel{
+		ProviderID:  "google",
+		AuthMethod:  llm.AuthAPIKey,
+		ModelID:     "gemini-4-helium",
+		RouteName:   setting.AutoRouteName,
+		RouteReason: "simple greeting",
+	})
+	h.Engine().RenderNow()
+	if got := strings.Join(ht.ScreenLines(), "\n"); strings.Contains(got, "◈ auto") || (!strings.Contains(got, "◈ Gemini 4 Helium") && !strings.Contains(got, "◈ gemini-4-helium")) {
+		t.Fatalf("status bar after applyTurnRoute on Turn 1 missing resolved physical model:\n%s", got)
 	}
 }
 

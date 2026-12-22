@@ -216,11 +216,11 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 }
 
 func (h *Host) foregroundBusy() bool {
-	return h.streaming || h.compacting || h.branchSummarizing
+	return h.streaming || h.routing || h.compacting || h.branchSummarizing
 }
 
 func (h *Host) canSteerMidTurn() bool {
-	return h.streaming && !h.compacting && !h.branchSummarizing
+	return h.streaming && !h.routing && !h.compacting && !h.branchSummarizing
 }
 
 func (h *Host) injectMidTurnQueuedPrompt() bool {
@@ -376,14 +376,17 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		return true
 	}
 
-	h.startTurnRoute(content, len(attachments) > 0, func(routeTransition chat.AutoRouteTransition, err error) {
+	h.startTurnRoute(content, len(attachments) > 0, nil, func(routeTransition chat.AutoRouteTransition, err error) {
 		if err != nil {
 			h.streaming = false
 			h.view.Wait.Stop()
+			h.refreshTracker()
+			h.refreshMissionOffer()
 			h.syncGroupState()
 			if !errors.Is(err, context.Canceled) {
 				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
+			h.drainIdleQueues()
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -472,17 +475,24 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		return
 	}
 
-	h.startTurnRoute(prompt, false, func(routeTransition chat.AutoRouteTransition, err error) {
+	var onCancel func()
+	if completion != nil {
+		onCancel = func() { _ = completion.Close() }
+	}
+	h.startTurnRoute(prompt, false, onCancel, func(routeTransition chat.AutoRouteTransition, err error) {
 		if err != nil {
 			if completion != nil {
 				_ = completion.Close()
 			}
 			h.streaming = false
 			h.view.Wait.Stop()
+			h.refreshTracker()
+			h.refreshMissionOffer()
 			h.syncGroupState()
 			if !errors.Is(err, context.Canceled) {
 				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
+			h.drainIdleQueues()
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -521,6 +531,8 @@ func (h *Host) Interrupt() {
 		return
 	}
 	if h.routing {
+		h.cancelAutopilot()
+		h.pauseMission()
 		h.cancelPendingRoute()
 		h.streaming = false
 		h.view.Wait.Stop()
@@ -1060,7 +1072,7 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 	}
 }
 
-func (h *Host) startTurnRoute(prompt string, hasImages bool, done func(chat.AutoRouteTransition, error)) {
+func (h *Host) startTurnRoute(prompt string, hasImages bool, onCancel func(), done func(chat.AutoRouteTransition, error)) {
 	if h.activeRoute == "" {
 		done(chat.AutoRouteTransition{}, nil)
 		return
@@ -1104,17 +1116,23 @@ func (h *Host) startTurnRoute(prompt string, hasImages bool, done func(chat.Auto
 	seq := h.routeSeq
 	h.routing = true
 	h.routeCancel = routeCancel
+	h.routeCleanup = onCancel
 	owner := h.session
 	go func() {
+		defer routeCancel()
 		resolved, err := router.Route(routeCtx, req)
 		h.engine.Update(func() {
-			routeCancel()
 			if h.routeSeq != seq {
 				return
 			}
+			cleanup := h.routeCleanup
 			h.routeCancel = nil
+			h.routeCleanup = nil
 			h.routing = false
 			if h.session != owner || !h.streaming {
+				if cleanup != nil {
+					cleanup()
+				}
 				return
 			}
 			finish(resolved, err)
@@ -1155,7 +1173,6 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 	} else if h.runtime != nil && h.runtime.Active() {
 		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
 	}
-	h.refreshStatus()
 
 	var transition chat.AutoRouteTransition
 	if !h.autoAnnounced || targetChanged || effortChanged {
@@ -1169,6 +1186,7 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 		}
 		h.autoAnnounced = true
 	}
+	h.refreshStatus()
 	return transition
 }
 

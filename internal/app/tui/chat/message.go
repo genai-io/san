@@ -32,6 +32,7 @@ type UserMessage struct {
 	autoRoute     *AutoRouteTransition
 	images        []*widget.Image
 	lastProto     ansi.ImageProtocol
+	cachedProto   ansi.ImageProtocol
 	hasRendered   bool
 }
 
@@ -129,10 +130,13 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 		out = append(out, "")
 		return out
 	}
-	if protoChanged && len(u.images) > 0 {
+	if len(u.images) > 0 && ctx.ImageProtocol != u.cachedProto {
 		return build(width)
 	}
-	return u.Cache(ctx, width, build)
+	return u.Cache(ctx, width, func(cols int) []string {
+		u.cachedProto = ctx.ImageProtocol
+		return build(cols)
+	})
 }
 
 func styleUserLineWithImagePills(line string, th *theme.Theme) string {

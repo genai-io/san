@@ -127,6 +127,7 @@ type Host struct {
 	branchSummarizeSeq        uint64
 	routing                   bool
 	routeCancel               context.CancelFunc
+	routeCleanup              func()
 	routeSeq                  uint64
 	contextTokens             int
 	cost                      llm.CostTotal
@@ -839,6 +840,10 @@ func (h *Host) cancelPendingRoute() {
 	if h.routeCancel != nil {
 		h.routeCancel()
 		h.routeCancel = nil
+	}
+	if cleanup := h.routeCleanup; cleanup != nil {
+		h.routeCleanup = nil
+		cleanup()
 	}
 	h.routing = false
 }

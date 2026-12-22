@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -63,6 +65,16 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	docRendered := ansi.Strip(strings.Join(doc.Render(kittyCtx, 80), "\n"))
 	if !strings.Contains(docRendered, "❭ hi\n  ↳  Gemini 4 Helium · simple greeting\n") {
 		t.Fatalf("tui.List with async SetAutoRoute under Kitty protocol = %q", docRendered)
+	}
+
+	// UserMessage with images transitioning ImageProtocolNone -> Kitty -> Kitty must not fall back to stale no-image rows on Frame 3.
+	umImg := NewUserMessage("look")
+	umImg.SetImages([]ai.Image{{Data: base64.StdEncoding.EncodeToString(sanLogoLightPNG), MediaType: "image/png"}})
+	noneRows := umImg.Render(tui.RenderContext{Theme: LightTheme(), ImageProtocol: ansi.ImageProtocolNone}, 80)
+	kittyRows1 := umImg.Render(kittyCtx, 80)
+	kittyRows2 := umImg.Render(kittyCtx, 80)
+	if len(kittyRows1) <= len(noneRows) || len(kittyRows2) != len(kittyRows1) {
+		t.Fatalf("image rows regressed across protocol switch: none=%d kitty1=%d kitty2=%d", len(noneRows), len(kittyRows1), len(kittyRows2))
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
