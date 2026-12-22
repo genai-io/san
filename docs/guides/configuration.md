@@ -225,8 +225,9 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   automatically from the task prompt). When `models.subagent` is not `"auto"`,
   neither the reminder nor the `Agent` tool model arguments are exposed.
 - **Status bar & transcript visibility:** When Auto is active, the status bar
-  displays `◈ <physical-model> (<effort>)` (appending `· cached 18k` or
-  `· fallback` when relevant and dropping it first on narrow terminals). While
+  shows `◈ auto` before the first turn routes and `◈ <physical-model> (<effort>)`
+  afterward (appending `· cached 18k` or `· fallback` when relevant and dropping
+  it first on narrow terminals). While
   the router classifies a turn, the user message renders immediately with a
   `Routing…` indicator (cancellable via `Esc`). Whenever Auto picks or escalates
   to a different model or thinking level, San attaches a compact `↳` annotation

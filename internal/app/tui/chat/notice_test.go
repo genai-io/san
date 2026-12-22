@@ -132,6 +132,18 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		}
 	}
 
+	// Pending Auto (before the first turn routes) displays clean "◈ auto" without a premature physical model or 0/1M window.
+	sb.Update(Status{
+		AutoActive:    true,
+		AutoPending:   true,
+		ModelName:     "Gemini 4 Carbon",
+		ContextWindow: 1_000_000,
+	})
+	pending := ansi.Strip(strings.Join(sb.Render(ctx, 80), "\n"))
+	if !strings.Contains(pending, "◈ auto") || strings.Contains(pending, "Gemini 4 Carbon") || strings.Contains(pending, "unavailable") || strings.Contains(pending, "0/1.0M") {
+		t.Fatalf("pending auto status bar = %q", pending)
+	}
+
 	// Unavailable Auto pool renders explicit unavailable badge without stale RouteReason.
 	sb.Update(Status{AutoActive: true, RouteReason: "sticky 18k"})
 	unavail := ansi.Strip(strings.Join(sb.Render(ctx, 80), "\n"))

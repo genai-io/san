@@ -1084,10 +1084,12 @@ func (h *Host) refreshStatus() {
 	if autoActive {
 		modelName = h.physicalModelDisplayName()
 	}
+	autoPending := autoActive && !h.autoAnnounced && h.contextTokens == 0 && modelName != ""
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
 		AutoActive:          autoActive,
+		AutoPending:         autoPending,
 		ModelName:           modelName,
 		RouteReason:         h.activeRouteReason,
 		Thinking:            h.effectiveThinkingEffort(),
