@@ -47,7 +47,7 @@ type TreeNodeItem struct {
 	Kind           string // "root", "user", "ai", "tool", "compact", "branch"
 	Label          string // optional bookmark label
 	Preview        string // single-line summary (with system-reminder stripped)
-	FullText       string // clean text for the bottom preview pane
+	FullText       string // fallback detail text when LoadDetail returns empty
 	OnActiveBranch bool   // true on the path from root to HEAD
 	IsHead         bool   // true for the current HEAD node
 }
@@ -64,8 +64,9 @@ type TreePanelOptions struct {
 
 // TreePanel renders a fixed-height, single-line tree view of the current
 // session's branches with clear active-path vs inactive-branch styling, a
-// 3-line bottom preview, a structured Space/Ctrl+O node inspector, Tab filter
-// switching (Default / User / All), and Enter / Ctrl+S branch switching.
+// structured Space/Ctrl+O node inspector, Tab filter switching
+// (Default / User / All), Ctrl+L inline labeling, and Enter / Ctrl+S branch
+// switching.
 type TreePanel struct {
 	tui.Node
 	opts      TreePanelOptions
@@ -147,7 +148,9 @@ func (p *TreePanel) applyFilter(selectHead bool, preferSeq uint64) {
 			}
 		}
 	}
-	p.scrollTop = 0
+	if preferSeq == 0 {
+		p.scrollTop = 0
+	}
 	p.Changed()
 }
 
@@ -205,6 +208,7 @@ func (p *TreePanel) openDetail() {
 		}
 		sections = []TreeDetailSection{{Kind: TreeDetailText, Title: sel.Kind, Body: raw}}
 	}
+	p.clearStatus()
 	p.inDetail = true
 	p.detailTitle = title
 	p.detailSections = sections
@@ -225,6 +229,7 @@ func (p *TreePanel) HandlePaste(ev term.PasteEvent) bool {
 		p.Changed()
 		return true
 	}
+	p.clearStatus()
 	var prevSeq uint64
 	if p.selected >= 0 && p.selected < len(p.filtered) {
 		prevSeq = p.filtered[p.selected].Seq
@@ -311,6 +316,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 	switch ev.Code {
 	case term.KeyEscape:
 		if len(p.query) > 0 {
+			p.clearStatus()
 			p.query = nil
 			p.applyFilter(true, 0)
 			return true
@@ -370,6 +376,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 
 	case term.KeyBackspace:
 		if len(p.query) > 0 {
+			p.clearStatus()
 			var prevSeq uint64
 			if p.selected >= 0 && p.selected < len(p.filtered) {
 				prevSeq = p.filtered[p.selected].Seq
@@ -404,6 +411,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 				}
 				return true
 			case 'u', 'U':
+				p.clearStatus()
 				p.query = nil
 				p.applyFilter(true, 0)
 				return true
@@ -425,6 +433,9 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 }
 
 func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if p.labeling {
+		return tui.MouseResult{Handled: true}
+	}
 	if e.Type == term.MouseWheel {
 		if p.inDetail {
 			p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
@@ -509,14 +520,18 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		p.tabRowY = cardTabRowY
 
 		budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 80, true, true)
-		p.ensureVisible(budget)
+		listBudget := budget
+		if p.statusText != "" {
+			listBudget = max(1, budget-2)
+		}
+		p.ensureVisible(listBudget)
 
-		body := make([]string, 0, budget)
+		body := make([]string, 0, listBudget)
 		if len(p.filtered) == 0 {
 			body = append(body, th.Fg(th.Muted, "  No matching tree nodes"))
 			p.visibleEnd = 0
 		} else {
-			end := min(len(p.filtered), p.scrollTop+budget)
+			end := min(len(p.filtered), p.scrollTop+listBudget)
 			p.visibleEnd = end
 			for i := p.scrollTop; i < end; i++ {
 				body = append(body, p.renderRow(p.filtered[i], i == p.selected, inner, th))
@@ -526,10 +541,10 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 
 		count := ""
 		if len(p.query) > 0 {
-			count = fmt.Sprintf("(%d/%d)", len(p.filtered), len(p.allRows))
+			count = fmt.Sprintf(" (%d/%d)", len(p.filtered), len(p.allRows))
 		}
 		badge := ""
-		if len(p.filtered) > budget {
+		if len(p.filtered) > listBudget {
 			badge = fmt.Sprintf("%d/%d", p.selected+1, len(p.filtered))
 		}
 		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, p.opts.BranchCount))
@@ -540,8 +555,8 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		if p.labeling {
 			searchQuery = string(p.labelInput)
 			searchHint = fmt.Sprintf("Label #%d (Enter to save, empty to clear)...", p.labelSeq)
-			count = fmt.Sprintf("#%d", p.labelSeq)
-			badge = "label"
+			count = ""
+			badge = fmt.Sprintf("label #%d", p.labelSeq)
 			hints = "Type label · Enter save · Ctrl+U clear · Esc cancel"
 		}
 

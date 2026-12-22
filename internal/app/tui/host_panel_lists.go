@@ -90,19 +90,11 @@ func (h *Host) openTreePanel() {
 		h.addNotice(chat.NoticeInfo, "Session tree is empty. Send a message first.")
 		return
 	}
-	head := tree.Head()
-	onBranch := make(map[uint64]bool)
-	for _, e := range tree.Path(head) {
-		onBranch[e.Seq] = true
-	}
-	_, visibleBranches, effectiveLabels := buildTreeOverlayData(tree, overlay.TreeFilterDefault)
+	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, overlay.TreeFilterDefault)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount: visibleBranches,
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
-			items, _, labels := buildTreeOverlayData(tree, mode)
-			if mode == overlay.TreeFilterDefault {
-				effectiveLabels = labels
-			}
+			items, _, _, _ := buildTreeOverlayData(tree, mode)
 			return items
 		},
 		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
@@ -110,19 +102,26 @@ func (h *Host) openTreePanel() {
 			if !ok || node == nil {
 				return nil
 			}
-			return formatTreeNodeDetail(tree, node, item.IsHead, onBranch[item.Seq], item.Label, effectiveLabels)
+			return formatTreeNodeDetail(tree, node, item.IsHead, item.OnActiveBranch, item.Label, effectiveLabels)
 		},
 		OnLabel: func(seq uint64, label string) error {
 			patch := session.ClearField[string]()
 			if label != "" {
 				patch = session.SetField(label)
 			}
+			labelsPatch := map[uint64]session.PatchField[string]{seq: patch}
+			for _, hiddenSeq := range rolledLabelSeqs[seq] {
+				if hiddenSeq != seq {
+					labelsPatch[hiddenSeq] = session.ClearField[string]()
+				}
+			}
 			if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
-				Labels: map[uint64]session.PatchField[string]{seq: patch},
+				Labels: labelsPatch,
 			}); err != nil {
 				return err
 			}
 			tree = h.session.Tree()
+			_, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, overlay.TreeFilterDefault)
 			return nil
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
@@ -249,14 +248,14 @@ func splitSystemReminders(s string) (clean string, reminders []string) {
 }
 
 func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
-	items, _, _ := buildTreeOverlayData(tree, mode)
+	items, _, _, _ := buildTreeOverlayData(tree, mode)
 	return items
 }
 
-func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]overlay.TreeNodeItem, int, map[uint64]string) {
+func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]overlay.TreeNodeItem, int, map[uint64]string, map[uint64][]uint64) {
 	root := tree.Root()
 	if root == nil {
-		return nil, 0, nil
+		return nil, 0, nil, nil
 	}
 	head := tree.Head()
 	onBranch := make(map[uint64]bool)
@@ -265,15 +264,17 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 	}
 
 	type viewNode struct {
-		node     *session.Node
-		children []*viewNode
-		isHead   bool
-		label    string
+		node        *session.Node
+		children    []*viewNode
+		isHead      bool
+		label       string
+		rolledSeqs  []uint64
 	}
 	type compactResult struct {
 		nodes       []*viewNode
 		rolledHead  bool
 		rolledLabel string
+		rolledSeqs  []uint64
 	}
 
 	isBookkeeping := func(n *session.Node) bool {
@@ -334,9 +335,11 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		var kids []*viewNode
 		var rolledHead bool
 		var rolledLabel string
+		var rolledSeqs []uint64
 		for _, c := range n.Children {
 			res := compact(c)
 			kids = append(kids, res.nodes...)
+			rolledSeqs = append(rolledSeqs, res.rolledSeqs...)
 			if res.rolledHead {
 				rolledHead = true
 				if res.rolledLabel != "" {
@@ -353,10 +356,11 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 			}
 			return compactResult{
 				nodes: []*viewNode{{
-					node:     n,
-					children: kids,
-					isHead:   n.Seq == head || rolledHead,
-					label:    lbl,
+					node:       n,
+					children:   kids,
+					isHead:     n.Seq == head || rolledHead,
+					label:      lbl,
+					rolledSeqs: rolledSeqs,
 				}},
 			}
 		}
@@ -364,10 +368,14 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		if lbl == "" {
 			lbl = rolledLabel
 		}
+		if n.Label != "" {
+			rolledSeqs = append(rolledSeqs, n.Seq)
+		}
 		return compactResult{
 			nodes:       kids,
 			rolledHead:  n.Seq == head || rolledHead,
 			rolledLabel: lbl,
+			rolledSeqs:  rolledSeqs,
 		}
 	}
 
@@ -390,13 +398,16 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		branchCount += countLeaves(r)
 	}
 
-	// Build a quick lookup of effective labels (including rolled-up labels) for
-	// branch summary "from #seq [label]" annotations.
+	// Build lookups of effective labels and rolled-up hidden label seqs.
 	effectiveLabels := make(map[uint64]string)
+	rolledLabelSeqs := make(map[uint64][]uint64)
 	var collectLabels func(vn *viewNode)
 	collectLabels = func(vn *viewNode) {
 		if vn.label != "" {
 			effectiveLabels[vn.node.Seq] = vn.label
+		}
+		if len(vn.rolledSeqs) > 0 {
+			rolledLabelSeqs[vn.node.Seq] = vn.rolledSeqs
 		}
 		for _, c := range vn.children {
 			collectLabels(c)
@@ -439,7 +450,7 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 	for i, r := range roots {
 		walk(r, "", i == len(roots)-1, true, isRootFork)
 	}
-	return items, max(1, branchCount), effectiveLabels
+	return items, max(1, branchCount), effectiveLabels, rolledLabelSeqs
 }
 
 func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[uint64]string) (kind, preview, fullText string) {
