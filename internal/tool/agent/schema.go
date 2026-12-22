@@ -135,7 +135,7 @@ func (t *SendMessageTool) Schema() core.ToolSchema {
 			"properties": map[string]any{
 				"to": map[string]any{
 					"type":        "string",
-					"description": "An existing agent's exact task ID, \"main\", or a group member's name without \"@\".",
+					"description": "An existing agent's exact task ID, \"main\", \"desk\" (when joined to Desk), or a group member's name without \"@\".",
 				},
 				"subject": map[string]any{
 					"type":        "string",
@@ -144,6 +144,10 @@ func (t *SendMessageTool) Schema() core.ToolSchema {
 				"message": map[string]any{
 					"type":        "string",
 					"description": "The message body: just what you have to say.",
+				},
+				"broadcast_id": map[string]any{
+					"type":        "string",
+					"description": "Optional: broadcast_id echoed back when replying to a Desk broadcast that requests a report.",
 				},
 			},
 			"required": []string{"to", "message"},

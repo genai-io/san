@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/task"
@@ -72,6 +73,29 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 	to := strings.TrimSpace(tool.GetString(params, "to"))
 	if to == "" {
 		return toolresult.NewErrorResult(t.Name(), "to is required (a subagent task id, \"main\", or a group member's name)")
+	}
+
+	if to == desk.DeskName {
+		if _, ok := desk.Current(); ok {
+			if tool.AgentIDFromContext(ctx) != "" {
+				return toolresult.NewErrorResult(t.Name(), "only the main conversation can report to desk; report to main instead")
+			}
+			broadcastID := strings.TrimSpace(tool.GetString(params, "broadcast_id"))
+			rec, err := desk.Report(subject, message, broadcastID)
+			if err != nil {
+				return toolresult.NewErrorResult(t.Name(), err.Error())
+			}
+			return toolresult.ToolResult{
+				Success: true,
+				Output:  deskQueueStatus(rec),
+				Metadata: toolresult.ResultMetadata{
+					Title:    t.Name(),
+					Icon:     t.Icon(),
+					Subtitle: "→ desk",
+					Duration: time.Since(start),
+				},
+			}
+		}
 	}
 
 	// A member of this session's group lives in another process: its inbox is
@@ -193,10 +217,22 @@ func groupQueueStatus(m group.Member) string {
 	return fmt.Sprintf("Queued · awaiting next turn; @%s is idle and can handle it at its next turn boundary.", m.Name)
 }
 
+func deskQueueStatus(rec desk.DeskRecord) string {
+	if rec.Online() {
+		return "Queued · Desk is online and will show your report. Queued mail is not an acknowledgment or completion."
+	}
+	return "Queued · Desk is offline; it will see your report when san desk starts. Queued mail is not an acknowledgment or completion."
+}
+
 // recipientLabel renders a target id for tool output.
 func recipientLabel(tasks *task.RunSet, id string) string {
 	if id == mail.Main {
 		return "the main conversation"
+	}
+	if id == desk.DeskName {
+		if _, ok := desk.Current(); ok {
+			return "desk"
+		}
 	}
 	if g, ok := groupMember(tasks, id); ok {
 		return "@" + id + " in group " + g

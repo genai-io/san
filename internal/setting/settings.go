@@ -142,6 +142,7 @@ type Data struct {
 	// steers, how it drives (model + system prompt), and the mission it steers
 	// toward (JSON key "autoPilot").
 	AutoPilot AutoPilotSettings `json:"autoPilot,omitzero"`
+	Desk      DeskSettings      `json:"desk,omitzero"`
 	// LastOperationMode is the user-wide mode restored when starting a new session.
 	LastOperationMode string `json:"lastOperationMode,omitempty"`
 }
@@ -823,6 +824,7 @@ func (s *Data) Clone() *Data {
 	dst.Permissions.Deny = slices.Clone(s.Permissions.Deny)
 	dst.Permissions.Ask = slices.Clone(s.Permissions.Ask)
 	dst.AutoPilot = s.AutoPilot.Clone()
+	dst.Desk = s.Desk.Clone()
 	dst.Models = maps.Clone(s.Models)
 	dst.Auto = cloneAutoPool(s.Auto)
 	dst.AllowBypass = clonePtr(s.AllowBypass)

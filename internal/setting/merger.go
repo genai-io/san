@@ -51,6 +51,7 @@ func mergeSettings(base, overlay *Data) *Data {
 	result.SkillUpdate = coalescePtr(overlay.SkillUpdate, base.SkillUpdate)
 	result.Recap = mergeRecap(base.Recap, overlay.Recap)
 	result.AutoPilot = mergeAutoPilot(base.AutoPilot, overlay.AutoPilot)
+	result.Desk = mergeDesk(base.Desk, overlay.Desk)
 	result.LastOperationMode = coalesce(overlay.LastOperationMode, base.LastOperationMode)
 
 	return result
