@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -174,10 +176,14 @@ type Host struct {
 	pendingDecisions        sync.Map
 	isGit                   bool
 
-	// /loop cron, /group, images, and background reflection state
+	// /loop cron, /group, /desk, images, and background reflection state
 	cronQueue               []string
 	cronStop                chan struct{}
 	grp                     groupState
+	dsk                     deskWorkerState
+	deskMode                *deskHostState
+	running                 bool
+	terminal                term.Terminal
 	pendingImages           map[int]core.Attachment
 	nextImageID             int
 	memoryUpdate            *memoryUpdateReq
@@ -409,8 +415,15 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		awaitingTaskApprovals: make(map[string]bool),
 		pendingImages:         make(map[int]core.Attachment),
 		personaOverride:       personaOverride,
+		terminal:              opts.Terminal,
 	}
 	group.BindSession(func() string {
+		if h.session == nil {
+			return ""
+		}
+		return h.session.ID()
+	})
+	desk.BindSession(func() string {
 		if h.session == nil {
 			return ""
 		}
@@ -493,6 +506,19 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
+	if h.isDeskHost() {
+		if err := h.initDeskHost(); err != nil {
+			_ = h.closeActiveSession()
+			if h.sessions != nil {
+				_ = h.sessions.Close()
+				h.sessions = nil
+			}
+			desk.BindSession(nil)
+			return nil, err
+		}
+	} else {
+		h.autoJoinDeskIfConfigured()
+	}
 	h.wireMCPToolsChanged()
 	h.wireReminderProviders()
 	h.refreshMemoryContext(cwd, "session_start")
@@ -519,6 +545,8 @@ func (h *Host) View() *View { return h.view }
 
 // Run starts the spinner loop, optional initial prompt, and blocks on tui.App.Run.
 func (h *Host) Run(ctx context.Context) error {
+	h.running = true
+	defer func() { h.running = false }()
 	h.executeStartupHooks()
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()
@@ -530,6 +558,10 @@ func (h *Host) Run(ctx context.Context) error {
 	h.autoConnectMCP()
 	h.startGroupPolling()
 	defer h.stopGroupPolling()
+	h.startDeskPolling()
+	defer h.stopDeskPolling()
+	h.startDeskHostLoops()
+	defer h.stopDeskHostLoops()
 	if h.sessions != nil {
 		store := h.sessions
 		cleanCtx, cleanCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -622,6 +654,8 @@ func (h *Host) Close() error {
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
 	h.exitGroup()
+	h.exitDesk()
+	desk.BindSession(nil)
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -649,6 +683,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	if h.promptActive() {
+		if h.handleDeskPromptActiveKey(e) {
+			return true
+		}
 		return false
 	}
 	if h.activeOverlay != nil {
@@ -658,6 +695,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			return true
 		}
 		return false
+	}
+	if h.handleDeskGlobalKey(e) {
+		return true
 	}
 	switch e.String() {
 	case "ctrl+c":
@@ -789,6 +829,7 @@ func (h *Host) applyOperationMode(mode setting.OperationMode) {
 	if h.hooks != nil {
 		h.hooks.SetPermissionMode(mode.PersistenceName())
 	}
+	h.syncDeskState()
 }
 
 // resumeOperationMode restores a session's recorded mode without allowing a
@@ -947,6 +988,7 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.runtime.SetThinkingEffort(effort)
 	}
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 }
 
@@ -1075,6 +1117,7 @@ func (h *Host) refreshStatus() {
 	}
 	hasUnread := h.streaming && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
+	deskSelf, deskOnline := h.deskStatusSnapshot()
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
@@ -1116,6 +1159,8 @@ func (h *Host) refreshStatus() {
 		GroupHold:           grpHold,
 		GroupWaiting:        grpWaiting,
 		GroupApproval:       grpApproval,
+		DeskSelf:            deskSelf,
+		DeskOnline:          deskOnline,
 	})
 }
 
@@ -1150,6 +1195,15 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 }
 
 func (h *Host) appendDocumentNode(c tui.Component) {
+	if h.deskViewingMemberPage() {
+		h.deskMode.savedDeskNodes = append(h.deskMode.savedDeskNodes, c)
+		h.deskMode.unread[chat.DeskTargetDesk] = true
+		h.syncDeskBar()
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		return
+	}
 	h.view.Document.Append(c)
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
@@ -1159,6 +1213,14 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
+}
+
+func (h *Host) removeDocumentNode(c tui.Component) {
+	if h.deskViewingMemberPage() {
+		h.deskMode.savedDeskNodes = slices.DeleteFunc(h.deskMode.savedDeskNodes, func(n tui.Component) bool { return n == c })
+		return
+	}
+	h.view.Document.Remove(c)
 }
 
 func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {

@@ -41,6 +41,10 @@
 
   `[发送会话] --> [磁盘上的成员收件箱] --> [接收会话]`
 
+- [San Desk（多会话控制室）](guides/desk.zh.md) —— 在一个终端控制室（`san desk`）里统筹所有交互式 `san` 会话。各会话默认零配置自动接入并彼此隔离，支持无锁只读翻页、集中式人工权限审批、零延迟直发与广播、动态拉入横向 Group 胶囊，以及由中枢 AI 通过 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 统一编排。
+
+  `[多个 Worker 会话] <--> [~/.san/desk/ 枢纽] <--> [san desk 控制室]`
+
 ## 会话、任务与自动化
 
 - [会话](blogs/session-management.zh.md) —— 关掉 San 后可以接着聊，也可以从当前会话另开分支，试另一种做法而不改动原对话。压缩只缩短模型下一轮看到的上下文，不会抹去之前的聊天记录。

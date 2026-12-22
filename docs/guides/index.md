@@ -11,6 +11,7 @@ Task-oriented how-tos. For background, see [Concepts](../concepts/index.md); to 
 | [Permission compatibility](claude-permission-compat.md) | Configure Claude Code-compatible permission rules. |
 | [`inspector`](inspector.md) | Replay session transcripts with `san inspector`. |
 | [`autopilot`](autopilot.md) | Configure the autopilot copilot: the `/autopilot` panel, running a mission, and the `/goal` preset. |
+| [`desk`](desk.md) | Manage multiple San sessions and orchestrate Groups from the `san desk` control room. |
 | [`writing-a-skill`](writing-a-skill.md) | Author a Skill. |
 | [`writing-a-subagent`](writing-a-subagent.md) | Author a subagent definition. |
 | [`writing-a-plugin`](writing-a-plugin.md) | Bundle skills / agents / hooks / commands into a plugin. |
