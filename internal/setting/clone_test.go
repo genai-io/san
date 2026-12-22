@@ -50,6 +50,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		AutoSkill:               skill,
 		SkillUpdate:             &yes,
 		AutoPilot:               AutoPilotSettings{Model: "openai/gpt"},
+		Desk:                    DeskSettings{AutoJoin: &yes, StaleHours: 12},
 		Recap:                   RecapSettings{AfterMinutes: 9, Turns: 7},
 		LastOperationMode:       "auto",
 	}
@@ -65,12 +66,13 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		t.Fatalf("Clone differs from its source:\n got %+v\nwant %+v", dst, src)
 	}
 	*dst.BashPreviewLines = 9
+	*dst.Desk.AutoJoin = false
 	dst.Permissions.Allow[0] = "changed"
 	dst.Env["K"] = "changed"
 	dst.Models[SlotCompaction] = ModelConfig{Model: "changed"}
 	dst.Auto[1].Efforts[0] = "changed"
 	dst.Hooks["PreToolUse"][0].Hooks[0].Command = "changed"
-	if *src.BashPreviewLines != 3 || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
+	if *src.BashPreviewLines != 3 || !*src.Desk.AutoJoin || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
 		t.Fatal("Clone shares storage with its source")
 	}
 }
