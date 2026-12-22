@@ -188,24 +188,32 @@ it interactively in `/models` → **Auto**) and assign `"auto"` to any role (suc
 as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
 
 - **Compact pool schema:** Each entry in `"auto"` is either a model ref string
-  (`"google:vertex/gemini-2.5-flash"`) or `{ "model", "efforts" }` to constrain
-  which thinking levels San may pick for that model (for example
-  `{ "model": "google:vertex/gemini-4-neon", "efforts": ["low", "high"] }`).
-  San orders the pool by model capability × thinking effort and routes strictly
-  within your chosen models and efforts — skipping disconnected, text-only (on
-  multimodal turns), or context-overflowing candidates automatically.
-- **Quality-first complexity classification:** Each prompt is classified
-  conservatively (`"simple"`, `"standard"`, `"complex"`). Complex work
-  (architecture, concurrency, root-cause debugging, stack traces, code review,
-  explicit deep-thinking keywords, multi-step/long prompts) routes to the top
-  of your pool; ambiguous prompts stay on `"standard"` rather than downgrading.
+  (`"google:vertex/gemini-2.5-flash"`) or `{ "model", "efforts", "note" }` to
+  constrain thinking levels and optionally provide a short routing hint (for
+  example `{ "model": "google:vertex/gemini-4-neon", "efforts": ["medium", "high"], "note": "everyday coding" }`).
+  When all pool models have known pricing in the same currency (or share one
+  model with multiple efforts), San orders candidates by base price and effort;
+  otherwise it preserves your pool order without guessing model strength and
+  surfaces any `note` (or cached model description) to the router. Disconnected,
+  text-only (on multimodal turns), and context-overflowing candidates are
+  skipped automatically. Keeping 3–4 clear tiers (a light model for simple
+  tasks, a primary coding model at `medium`/`high`, and a flagship at `high`)
+  generally routes more reliably than enabling every effort on every model.
+- **Router classification & policy:** Auto routes each cold or non-top-tier turn
+  via `models.router` using the effective policy (`.san/autoInstruction.md` >
+  `~/.san/autoInstruction.md` > `autoInstruction` > built-in default), along
+  with compact session signals (approximate context size, turn count, image
+  attachments, and recent errors/tool failures). By default, simple tasks use a
+  lighter model, substantive engineering work favors a capable model with
+  moderate-to-high effort to avoid rework, and top-tier models or maximum effort
+  are reserved for genuinely complex work.
 - **Cache-aware stickiness for Main:** For the main conversation, San pins one
   physical model across an entire turn (including all tool continuations).
   Across turns, while the KV cache is warm (`elapsed < 270s` and
-  `prefixTokens >= 4096`), San refuses to downgrade to a cheaper model and
-  avoids busting the prompt cache — while still **escalating upward
-  immediately** on complex tasks or capability/context mismatches, and
-  re-evaluating freely at cold boundaries (new session, post-`/compact`, or
+  `prefixTokens >= 4096`), San refuses to downgrade to a cheaper model or lower
+  effort — avoiding prompt cache invalidation — while guiding the router to
+  prefer raising thinking effort on the active model before switching models,
+  and re-evaluating freely at cold boundaries (new session, post-`/compact`, or
   cache expiry).
 - **Per-task routing for Subagents:** When `models.subagent` is `"auto"` and
   your `"auto"` pool has connected models, each spawned subagent starts with a
