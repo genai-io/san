@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/setting"
+	"go.uber.org/zap"
 )
 
 const (
@@ -20,7 +22,8 @@ const (
 	// by the Auto router classifier and the Main agent's Subagent Auto reminder.
 	DefaultAutoRoutingInstruction = "Match model capability and thinking effort to task complexity: use a lighter model for simple tasks; for substantive engineering or reasoning tasks, prefer a capable model with moderate-to-high effort to avoid rework, reserving top-tier models and maximum effort for genuinely complex or high-stakes work."
 
-	defaultAutoRouterTimeout = 8 * time.Second
+	defaultAutoRouterTimeout = 12 * time.Second
+	autoRouterMaxTokens      = 2048
 	maxAutoRouterPromptRunes = 2000
 )
 
@@ -768,26 +771,30 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 		DefaultLowestEffort: true,
 	}, ResolvedModel{})
 	if err != nil || routerModel.Provider == nil || routerModel.ModelID == "" {
+		log.Logger().Debug("auto router: resolve failed", zap.String("model", routerCfg.Model), zap.Error(err))
 		return 0, "", false
 	}
-	client := routerModel.Client(r.store, 128)
+	client := routerModel.Client(r.store, autoRouterMaxTokens)
 	if client == nil {
 		return 0, "", false
 	}
 
 	sysPrompt := r.buildAutoRouterSystemPrompt(expanded, poolOrdered, warmActiveIdx, warmPrefixTokens)
 	userText := buildAutoRouterUserMessage(trimmedPrompt, hints, estTokens)
-	resp, err := client.CompleteUncached(callCtx, sysPrompt, []core.Message{core.UserMessage(userText, nil)}, nil, 128)
+	resp, err := client.CompleteUncached(callCtx, sysPrompt, []core.Message{core.UserMessage(userText, nil)}, nil, autoRouterMaxTokens)
 	if err != nil {
+		log.Logger().Debug("auto router: completion failed", zap.String("model", routerModel.ModelID), zap.String("effort", routerModel.ThinkingEffort), zap.Error(err))
 		return 0, "", false
 	}
 	idx, reason, ok := parseAutoRouterChoice(resp.Text(), len(expanded))
 	if !ok {
+		log.Logger().Debug("auto router: unparseable response", zap.String("model", routerModel.ModelID), zap.String("effort", routerModel.ThinkingEffort), zap.String("text", resp.Text()), zap.String("stop_reason", string(resp.StopReason)), zap.Int("output_tokens", resp.Usage.Output))
 		return 0, "", false
 	}
 	if reason == "" {
 		reason = "router"
 	}
+	log.Logger().Debug("auto router: selected", zap.String("model", routerModel.ModelID), zap.Int("choice", idx+1), zap.String("target", expanded[idx].cfg.Model), zap.String("target_effort", expanded[idx].cfg.Effort), zap.String("reason", reason))
 	return idx, reason, true
 }
 
