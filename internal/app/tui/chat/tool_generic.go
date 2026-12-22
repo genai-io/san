@@ -200,9 +200,12 @@ func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 		if hasCompactReceipt(t.call.Name) {
 			rows = append(rows, renderCompactToolRow(th, compactToolLabel(t.call), detail, width, icon))
 		} else {
-			args := extractToolArgs(t.call.Input)
-			if t.call.Name == tool.ToolRead && args != "" {
-				args += formatReadRange(t.call.Input)
+			args, ok := formatDeskToolArgs(t.call.Name, t.call.Input)
+			if !ok {
+				args = extractToolArgs(t.call.Input)
+				if t.call.Name == tool.ToolRead && args != "" {
+					args += formatReadRange(t.call.Input)
+				}
 			}
 			args = strings.NewReplacer("\n", "␊", "\r", "␍", "\t", "␉").Replace(ansi.Strip(args))
 			rows = append(rows, renderToolLine(th, fmt.Sprintf("%s(%s)", ToolDisplayName(t.call.Name), args), rowWidth, icon)+detail)

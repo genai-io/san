@@ -19,6 +19,7 @@ const (
 	envelopeMessage agentEnvelopeKind = "<agent-message"
 	envelopeBatch   agentEnvelopeKind = "<agent-messages"
 	envelopeGroup   agentEnvelopeKind = "<group-message"
+	envelopeDesk    agentEnvelopeKind = "<desk-message"
 )
 
 // IsAgentEnvelope reports whether a user message's content is an injected
@@ -35,7 +36,7 @@ type parsedEnvelope struct {
 }
 
 func agentEnvelopeKindOf(content string) agentEnvelopeKind {
-	for _, kind := range []agentEnvelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup} {
+	for _, kind := range []agentEnvelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
 		if strings.HasPrefix(content, string(kind)) {
 			return kind
 		}
@@ -125,6 +126,15 @@ func (e parsedEnvelope) summary(width int) string {
 		width = 80
 	}
 	switch e.kind {
+	case envelopeDesk:
+		label := "From Desk"
+		if envelopeAttr(e.tag, "kind") == "broadcast" {
+			label = "Broadcast from Desk"
+		}
+		if e.subject != "" {
+			return label + ": " + sanitizeSingleLine(e.subject)
+		}
+		return label
 	case envelopeGroup:
 		from, subject, note := e.groupMessageHeading()
 		if from != "" {
@@ -244,6 +254,38 @@ func (e parsedEnvelope) renderTaskNoticeLine(th *theme.Theme, width int, name, d
 	return ansi.Truncate(line, max(1, width), "…")
 }
 
+func (e parsedEnvelope) renderDeskNoticeLine(th *theme.Theme, width int) string {
+	if width <= 0 {
+		width = 80
+	}
+	isBroadcast := envelopeAttr(e.tag, "kind") == "broadcast"
+	requireReply := envelopeAttr(e.tag, "reply") == "report"
+	preview := sanitizeSingleLine(e.subject)
+	if preview == "" {
+		first, _, _ := strings.Cut(e.text(), "\n")
+		preview = sanitizeSingleLine(first)
+	}
+
+	var head string
+	if isBroadcast {
+		bcastColor := adaptiveHex(th, "#F59E0B", "#B45309")
+		badge := "broadcast"
+		if requireReply {
+			badge = "broadcast · reply"
+		}
+		head = th.Fg(bcastColor, "◉") + " " +
+			th.Style().Fg(th.TextBright).Bold().Render("Desk") + " " +
+			th.Fg(bcastColor, "["+badge+"]")
+	} else {
+		head = th.Fg(th.Accent, "◎") + " " +
+			th.Style().Fg(th.TextBright).Bold().Render("Desk")
+	}
+	if preview != "" {
+		head += th.Fg(th.Dim, " · ") + th.Fg(th.Text, preview)
+	}
+	return ansi.Truncate(head, max(1, width), "…")
+}
+
 func envelopeAttr(tag, name string) string {
 	_, after, found := strings.Cut(tag, " "+name+`="`)
 	if !found {
@@ -338,6 +380,8 @@ func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) []string {
 			} else {
 				rows = []string{env.renderTaskNoticeLine(th, effCols, env.description, "", backgroundIdentityColor(th, env.taskID), false)}
 			}
+		case env.kind == envelopeDesk:
+			rows = []string{env.renderDeskNoticeLine(th, effCols)}
 		case env.kind == envelopeGroup:
 			if from, subject, note := env.groupMessageHeading(); from != "" {
 				rows = []string{renderMemberLine(th, "●", "From", from, subject, effCols, a.memberColors, note)}

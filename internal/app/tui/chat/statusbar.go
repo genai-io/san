@@ -45,6 +45,10 @@ type Status struct {
 	GroupHold     bool
 	GroupWaiting  int
 	GroupApproval []string
+
+	// Desk worker telemetry rendered subtly on the left when connected.
+	DeskSelf   string
+	DeskOnline bool
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -98,6 +102,18 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				left = groupLabel
 			} else {
 				left += th.Fg(th.Dim, "  ") + groupLabel
+			}
+		}
+		if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
+			glyphColor := th.Dim
+			if snap.DeskOnline {
+				glyphColor = th.Accent
+			}
+			deskLabel := th.Fg(glyphColor, "◎ ") + th.Fg(th.Muted, deskSelf)
+			if left == "" {
+				left = deskLabel
+			} else {
+				left += th.Fg(th.Dim, "  ") + deskLabel
 			}
 		}
 		if left != "" {

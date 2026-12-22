@@ -145,7 +145,8 @@ func (t *ToolCall) SetMemberColors(colors map[string]int) {
 	t.Changed()
 }
 
-func (t *ToolCall) ID() string { return t.call.ID }
+func (t *ToolCall) ID() string   { return t.call.ID }
+func (t *ToolCall) Name() string { return t.call.Name }
 
 func (t *ToolCall) SetInput(raw string) {
 	if strings.TrimSpace(t.call.Input) != "" || strings.TrimSpace(raw) == "" {

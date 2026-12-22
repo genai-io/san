@@ -1,0 +1,307 @@
+package chat
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+)
+
+func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
+	var selected []string
+	bar := NewDeskBar(func(target string) {
+		selected = append(selected, target)
+	})
+	var _ tui.MouseHandler = bar
+	bar.Update(DeskBarState{
+		ActiveTarget: DeskTargetDesk,
+		Members: []DeskBarMember{
+			{Name: "api", Group: "auth", State: desk.Working, Online: true},
+			{Name: "web", Group: "auth", State: desk.Working, Online: true},
+			{Name: "db", State: desk.Approval, Online: true},
+			{Name: "docs", State: desk.Idle, Online: true, Unread: true},
+			{Name: "old", State: desk.Idle, Online: false},
+		},
+	})
+
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	bar.AdvanceFrame()
+	lines := bar.Render(ctx, 120)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 rows (nav + hairline), got %d", len(lines))
+	}
+	plain := ansi.Strip(lines[0])
+	if !strings.Contains(plain, "◎ Desk") {
+		t.Fatalf("missing Desk tab: %q", plain)
+	}
+	if strings.Contains(plain, "@") {
+		t.Fatalf("DeskBar must not render @ prefixes: %q", plain)
+	}
+	if !strings.Contains(plain, "[ ") || !strings.Contains(plain, "api") || !strings.Contains(plain, "web") {
+		t.Fatalf("expected inline group pill for api & web: %q", plain)
+	}
+	if !strings.Contains(plain, "◉ db") {
+		t.Fatalf("expected approval glyph for db: %q", plain)
+	}
+	if !strings.Contains(plain, "● docs") {
+		t.Fatalf("expected online/unread solid dot for docs: %q", plain)
+	}
+	if !strings.Contains(plain, "│  ◌ old") {
+		t.Fatalf("expected offline zone divider and dotted circle for old: %q", plain)
+	}
+	// Approval single must sort ahead of Working group, and offline single last.
+	order := OrderDeskBarMembers(bar.state.Members)
+	wantOrder := []string{"db", "api", "web", "docs", "old"}
+	if !slices.Equal(order, wantOrder) {
+		t.Fatalf("OrderDeskBarMembers = %v, want %v", order, wantOrder)
+	}
+	for _, g := range append([]string{"◎", "●", "◉", "⊘", "◌"}, deskSpinGlyphs[:]...) {
+		if w := ansi.Width(g); w != 1 {
+			t.Fatalf("glyph %q width = %d, want 1", g, w)
+		}
+	}
+
+	// Non-left / wrong-Y / release clicks must not be handled.
+	if res := bar.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseRight, X: 2, Y: 0}); res.Handled {
+		t.Fatal("right click should not be handled")
+	}
+	if res := bar.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 2, Y: 1}); res.Handled {
+		t.Fatal("hairline row click should not be handled")
+	}
+	if res := bar.HandleMouse(term.MouseEvent{Type: term.MouseRelease, Button: term.MouseLeft, X: 2, Y: 0}); res.Handled {
+		t.Fatal("mouse release should not be handled")
+	}
+
+	// Click on "api" hit zone (convert byte index to visual column).
+	apiByte := strings.Index(plain, "api")
+	if apiByte < 0 {
+		t.Fatalf("api not found in %q", plain)
+	}
+	apiX := ansi.Width(plain[:apiByte])
+	if res := bar.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: apiX, Y: 0}); !res.Handled {
+		t.Fatal("expected mouse hit on api")
+	}
+	if len(selected) != 1 || selected[0] != "api" {
+		t.Fatalf("selected = %v, want [api]", selected)
+	}
+
+	// Update must preserve animation frame rather than resetting it.
+	bar.AdvanceFrame()
+	bar.AdvanceFrame()
+	frameBefore := bar.frame
+	bar.Update(DeskBarState{
+		ActiveTarget: "api",
+		Members:      bar.state.Members,
+	})
+	if bar.frame != frameBefore {
+		t.Fatalf("Update reset animation frame from %d to %d", frameBefore, bar.frame)
+	}
+
+	// Narrow width folds lower-priority members into ○ +N.
+	narrow := bar.Render(ctx, 42)
+	narrowPlain := ansi.Strip(narrow[0])
+	if !strings.Contains(narrowPlain, "○ +") {
+		t.Fatalf("expected overflow indicator on narrow width, got %q", narrowPlain)
+	}
+	if len(bar.OverflowMembers()) == 0 {
+		t.Fatal("expected OverflowMembers to be populated")
+	}
+	moreByte := strings.Index(narrowPlain, "○ +")
+	moreX := ansi.Width(narrowPlain[:moreByte])
+	if res := bar.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: moreX, Y: 0}); !res.Handled {
+		t.Fatal("expected mouse hit on overflow pill")
+	}
+	if selected[len(selected)-1] != DeskTargetOverflow {
+		t.Fatalf("selected = %v, want %q", selected, DeskTargetOverflow)
+	}
+}
+
+func TestDeskBarNarrowWidthsOfflineGroupAndCJK(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	bar := NewDeskBar(nil)
+	bar.Update(DeskBarState{
+		ActiveTarget: DeskTargetDesk,
+		DeskUnread:   true,
+		Members: []DeskBarMember{
+			{Name: "off1", Group: "legacy", State: desk.Idle, Online: false},
+			{Name: "off2", Group: "legacy", State: desk.Idle, Online: false},
+			{Name: "网关", State: desk.Approval, Online: true},
+		},
+	})
+	// Offline group must sort AFTER online approval single, with a single divider before offline zone.
+	gotOrder := OrderDeskBarMembers(bar.state.Members)
+	if !slices.Equal(gotOrder, []string{"网关", "off1", "off2"}) {
+		t.Fatalf("offline group sorted before online member: %v", gotOrder)
+	}
+	wide := ansi.Strip(bar.Render(ctx, 100)[0])
+	if !strings.Contains(wide, "网关  │  [ legacy") {
+		t.Fatalf("expected offline group after divider, got %q", wide)
+	}
+
+	// Width sweep must never overflow cols, never leave dangling │, and keep hits in bounds.
+	for _, w := range []int{0, 1, 5, 10, 15, 20, 31, 32, 40, 60, 67, 68} {
+		lines := bar.Render(ctx, w)
+		if len(lines) != 2 {
+			t.Fatalf("width=%d: got %d lines, want 2", w, len(lines))
+		}
+		if w == 0 {
+			if len(bar.hits) != 0 || len(bar.overflow) != 0 {
+				t.Fatalf("width=0 must clear hits/overflow")
+			}
+			continue
+		}
+		for i, row := range lines {
+			if rw := ansi.Width(row); rw > w {
+				t.Fatalf("width=%d line[%d] overflowed: rw=%d row=%q", w, i, rw, ansi.Strip(row))
+			}
+		}
+		trimmed := strings.TrimRight(ansi.Strip(lines[0]), " ")
+		if strings.HasSuffix(trimmed, "│") {
+			t.Fatalf("width=%d left dangling divider: %q", w, trimmed)
+		}
+		for _, h := range bar.hits {
+			if h.start < 0 || h.end > w || h.start >= h.end {
+				t.Fatalf("width=%d out-of-bounds hit %+v", w, h)
+			}
+		}
+	}
+
+	// 100+ overflow pill renders cleanly and is clickable.
+	many := make([]DeskBarMember, 105)
+	for i := range many {
+		many[i] = DeskBarMember{Name: fmt.Sprintf("svc-%03d", i), State: desk.Idle, Online: true}
+	}
+	var clicked string
+	bar100 := NewDeskBar(func(target string) { clicked = target })
+	bar100.Update(DeskBarState{ActiveTarget: DeskTargetDesk, Members: many})
+	out := bar100.Render(ctx, 60)
+	p := ansi.Strip(out[0])
+	if !strings.Contains(p, "○ +10") {
+		t.Fatalf("expected 3-digit overflow pill, got %q", p)
+	}
+	idx := strings.Index(p, "○ +")
+	if res := bar100.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: ansi.Width(p[:idx]), Y: 0}); !res.Handled || clicked != DeskTargetOverflow {
+		t.Fatalf("expected click on 3-digit overflow pill, res=%+v clicked=%q", res, clicked)
+	}
+}
+
+func TestDeskSanitizationAndEnvelopes(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	// DeskBar strips ANSI and newlines from malicious names/groups.
+	bar := NewDeskBar(nil)
+	bar.Update(DeskBarState{
+		Members: []DeskBarMember{
+			{Name: "api\x1b]52;c;evil\x07\nline2", Group: "g\x1b[31m\n1", Online: true},
+			{Name: "web", Group: "g\x1b[31m\n1", Online: true},
+		},
+	})
+	lines := bar.Render(ctx, 100)
+	if strings.Contains(lines[0], "\x1b]52;") || strings.Contains(lines[0], "\n") {
+		t.Fatalf("DeskBar leaked unsafe escape/newline: %q", lines[0])
+	}
+
+	// DeskReport strips ANSI/newlines, truncates long CJK headers, and uses trailing blank line.
+	rep := NewDeskReport(
+		"api\x1b]52;c;evil\x07\n",
+		"非常长的标题需要正确截断避免溢出终端宽度\x1b[31m\n第二行",
+		"bc-1234",
+		"ok \x1b]52;c;body\x07 **done**",
+	)
+	repLines := rep.Render(ctx, 32)
+	if len(repLines) < 2 || repLines[0] == "" || repLines[len(repLines)-1] != "" {
+		t.Fatalf("DeskReport should have non-empty header and trailing blank line, got %q", repLines)
+	}
+	if ansi.Width(repLines[0]) > 31 {
+		t.Fatalf("DeskReport header overflowed cols-1 (31): width=%d line=%q", ansi.Width(repLines[0]), ansi.Strip(repLines[0]))
+	}
+	joined := strings.Join(repLines, "\n")
+	if strings.Contains(joined, "\x1b]52;") {
+		t.Fatalf("DeskReport leaked OSC sequence: %q", joined)
+	}
+
+	// AgentEnvelope visually distinguishes direct Desk messages vs broadcasts (and reply-requested broadcasts).
+	direct := NewAgentEnvelope(`<desk-message kind="message" from="desk" subject="deploy">check logs</desk-message>`, nil, nil)
+	bcast := NewAgentEnvelope(`<desk-message kind="broadcast" from="desk" subject="freeze" reply="none">code freeze</desk-message>`, nil, nil)
+	bcastReply := NewAgentEnvelope(`<desk-message kind="broadcast" from="desk" reply="report">report status</desk-message>`, nil, nil)
+	directPlain := ansi.Strip(strings.Join(direct.Render(ctx, 80), "\n"))
+	bcastPlain := ansi.Strip(strings.Join(bcast.Render(ctx, 80), "\n"))
+	bcastReplyPlain := ansi.Strip(strings.Join(bcastReply.Render(ctx, 80), "\n"))
+	if !strings.Contains(directPlain, "◎ Desk · deploy") {
+		t.Fatalf("direct envelope = %q", directPlain)
+	}
+	if !strings.Contains(bcastPlain, "◉ Desk [broadcast] · freeze") {
+		t.Fatalf("broadcast envelope = %q", bcastPlain)
+	}
+	if !strings.Contains(bcastReplyPlain, "◉ Desk [broadcast · reply] · report status") {
+		t.Fatalf("broadcast reply envelope = %q", bcastReplyPlain)
+	}
+
+	// StatusBar sanitizes DeskSelf.
+	sb := NewStatusBar()
+	sb.Update(Status{DeskSelf: "api\x1b]52;c;x\x07\nbad", DeskOnline: true})
+	sbLines := sb.Render(ctx, 80)
+	if strings.Contains(sbLines[0], "\x1b]52;") || strings.Contains(sbLines[0], "\n") {
+		t.Fatalf("StatusBar leaked escape/newline: %q", sbLines[0])
+	}
+}
+
+func TestComposerPromptTarget(t *testing.T) {
+	c := NewComposer(ComposerOptions{})
+	c.SetPromptTarget("api\x1b[31m\nbad")
+	lines := c.Render(tui.RenderContext{Theme: DarkTheme()}, 40)
+	if len(lines) == 0 {
+		t.Fatal("expected composer output")
+	}
+	plain := ansi.Strip(lines[0])
+	if !strings.HasPrefix(plain, "api bad ❭ ") {
+		t.Fatalf("got %q, want sanitized prefix", plain)
+	}
+}
+
+func TestDeskToolHeaderFormatting(t *testing.T) {
+	got, ok := formatDeskToolArgs("DeskGroup", `{"action":"LINK","group":"pomodoro","members":["backend","frontend"]}`)
+	if !ok || got != "link pomodoro · backend, frontend" {
+		t.Fatalf("DeskGroup header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("DeskMessage", `{"to":["backend","frontend"],"message":"line1\n\nline2"}`)
+	if !ok || !strings.HasPrefix(got, "→ backend, frontend · line1 line2") {
+		t.Fatalf("DeskMessage header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("DeskSession", `{"action":"UPDATE","member":"backend","members":["frontend"],"mode":"yolo","thinking":"low"}`)
+	if !ok || got != "backend, frontend · mode=yolo, think=low" {
+		t.Fatalf("DeskSession header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("DeskWatch", `{"action":"cancel","id":"w2"}`)
+	if !ok || got != "cancel w2" {
+		t.Fatalf("DeskWatch cancel header = %q (ok=%v)", got, ok)
+	}
+	lbl := compactToolLabel(core.ToolCall{Name: "DeskMessage", Input: `{"to":["api"],"subject":"hi\x1b]52;c;x\x07\nline2","message":"body"}`})
+	if strings.Contains(lbl, "\x1b]52;") || strings.Contains(lbl, "\n") {
+		t.Fatalf("compactToolLabel leaked escape/newline: %q", lbl)
+	}
+}
+
+func TestDeskReportRendersSingleIconAndMarkdown(t *testing.T) {
+	r := NewDeskReport("frontend", "联调完成", "bc-1234", "**已完成** `index.html` 联调。")
+	lines := r.Render(tui.RenderContext{Theme: LightTheme()}, 80)
+	plain := ansi.Strip(strings.Join(lines, "\n"))
+	if strings.Contains(plain, "○ ●") {
+		t.Fatalf("duplicate icon in DeskReport:\n%s", plain)
+	}
+	if !strings.Contains(plain, "● frontend · 联调完成 [bc-1234]") {
+		t.Fatalf("unexpected DeskReport header:\n%s", plain)
+	}
+	if strings.Contains(plain, "**已完成**") {
+		t.Fatalf("Markdown bold should be rendered, not raw asterisks:\n%s", plain)
+	}
+	if !strings.Contains(plain, "已完成") || !strings.Contains(plain, "index.html") {
+		t.Fatalf("expected rendered body text:\n%s", plain)
+	}
+}

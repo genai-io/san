@@ -42,6 +42,7 @@ type Composer struct {
 	onAcceptMission   func() bool
 	ghostSuggestion   string
 	missionOffer      string
+	promptTarget      string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -68,7 +69,15 @@ func NewComposer(opts ComposerOptions) *Composer {
 }
 
 func (c *Composer) Editor() *widget.Editor { return c.editor }
-func (c *Composer) Text() string           { return c.editor.Text() }
+func (c *Composer) SetPromptTarget(target string) {
+	cleaned := sanitizeSingleLine(target)
+	if c.promptTarget == cleaned {
+		return
+	}
+	c.promptTarget = cleaned
+	c.editor.Changed()
+}
+func (c *Composer) Text() string { return c.editor.Text() }
 func (c *Composer) SetText(s string) {
 	c.history.ResetNavigation()
 	c.editor.SetText(s)
@@ -346,31 +355,55 @@ func commandExpectsArgs(cmd string) bool {
 	case "/btw", "/goal", "/name", "/loop", "/loop once", "/loop delete",
 		"/context limit", "/mcp connect", "/mcp disconnect",
 		"/plugin enable", "/plugin disable", "/plugin info",
-		"/group join", "/group hold", "/group kick", "/group disband":
+		"/group join", "/group hold", "/group kick", "/group disband",
+		"/desk", "/desk hold", "/link", "/unlink", "/all", "/all?", "/drop":
 		return true
 	}
 	return false
 }
 
 func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
-	lines := c.editor.Render(ctx, width)
-	if c.editor.Text() != "" {
-		return lines
-	}
-	hint := c.missionOffer
-	if hint == "" && c.ghostSuggestion != "" {
-		hint = c.ghostSuggestion
-	}
-	if hint == "" || len(lines) == 0 {
-		return lines
-	}
 	th := ctx.ThemeOrDefault()
-	promptW := ansi.Width(userPromptGlyph)
-	avail := max(1, width-promptW-1)
-	cursor := ""
-	if c.editor.Focused() {
-		cursor = ansi.CursorMarker
+	prefix := ""
+	prefixW := 0
+	if c.promptTarget != "" {
+		raw := c.promptTarget + " "
+		prefixW = ansi.Width(raw)
+		if prefixW < width-4 {
+			prefix = th.Style().Fg(th.Accent).Bold().Render(c.promptTarget) + " "
+		} else {
+			prefixW = 0
+		}
 	}
-	row := th.Fg(th.Accent, userPromptGlyph) + cursor + th.Fg(th.Dim, ansi.Truncate(hint, avail, "…"))
-	return []string{row}
+	innerW := max(1, width-prefixW)
+	lines := c.editor.Render(ctx, innerW)
+	if c.editor.Text() == "" {
+		hint := c.missionOffer
+		if hint == "" && c.ghostSuggestion != "" {
+			hint = c.ghostSuggestion
+		}
+		if hint != "" && len(lines) > 0 {
+			promptW := ansi.Width(userPromptGlyph)
+			avail := max(1, innerW-promptW-1)
+			cursor := ""
+			if c.editor.Focused() {
+				cursor = ansi.CursorMarker
+			}
+			row := th.Fg(th.Accent, userPromptGlyph) + cursor + th.Fg(th.Dim, ansi.Truncate(hint, avail, "…"))
+			lines = []string{row}
+		}
+	}
+	if prefixW == 0 {
+		return lines
+	}
+	pad := strings.Repeat(" ", prefixW)
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if i == 0 {
+			out[i] = prefix + l
+		} else {
+			out[i] = pad + l
+		}
+	}
+	return out
 }
