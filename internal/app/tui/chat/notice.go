@@ -205,11 +205,11 @@ func renderAutoRouteLines(th *theme.Theme, t AutoRouteTransition, width int) []s
 		body += th.Fg(th.Dim, " ("+t.Effort+")")
 	}
 	if reasonClean != "" {
-		clr := th.Dim
 		if isFallback {
-			clr = th.Warning
+			body += th.Fg(th.Dim, " · ") + th.Fg(th.Warning, reasonClean)
+		} else {
+			body += th.Fg(th.Dim, " · ") + th.Style().Fg(th.Dim).Italic().Render(reasonClean)
 		}
-		body += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
 	}
 	wrapped := ansi.Wrap(body, innerW)
 	rows := make([]string, 0, len(wrapped))
