@@ -57,7 +57,7 @@ func isExitRequest(raw string) bool {
 // run while a main turn is active.
 func isSideCommand(input string) bool {
 	name, _, ok := command.ParseCommand(input)
-	return ok && (name == "btw" || name == "recap" || name == "group")
+	return ok && (name == "btw" || name == "recap" || name == "group" || name == "desk" || name == "link" || name == "unlink" || name == "all" || name == "all?" || name == "brief" || name == "drop")
 }
 
 // skillCommandInfos projects enabled skills into slash-command completion rows.

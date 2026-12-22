@@ -26,6 +26,8 @@ const (
 	ProviderMemoryRecall = "memory-recall"
 	// ProviderGroup is the roster of the group this session joined.
 	ProviderGroup = "group"
+	// ProviderDesk carries Desk hub context for worker or Desk-host sessions.
+	ProviderDesk = "desk"
 	// ProviderSubagentModels lists the user's Auto model pool when models.subagent
 	// is set to "auto", so the main agent can choose a whitelisted worker model.
 	ProviderSubagentModels = "subagent-models"

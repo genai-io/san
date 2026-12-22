@@ -44,6 +44,9 @@ var cliOpts struct {
 	model     string // --model: model override (model, provider/model, or provider:auth/model)
 	persona   string // --persona: persona name to activate on startup
 	tuiMode   string // --tui-mode: fullscreen|inline
+	desk      bool   // --desk: join Desk on startup
+	noDesk    bool   // --no-desk: skip Desk auto-join
+	deskAs    string // --desk-as: preferred member name in Desk
 }
 
 func init() {
@@ -63,6 +66,9 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cliOpts.pluginDir, "plugin-dir", "", "Load plugins from a specific directory")
 	rootCmd.Flags().StringVar(&cliOpts.model, "model", "", "Model override (model, provider/model, or provider:auth/model)")
 	rootCmd.Flags().StringVar(&cliOpts.persona, "persona", "", "Activate a persona on startup")
+	rootCmd.Flags().BoolVar(&cliOpts.desk, "desk", false, "Join San Desk on startup")
+	rootCmd.Flags().BoolVar(&cliOpts.noDesk, "no-desk", false, "Skip San Desk auto-join for this session")
+	rootCmd.Flags().StringVar(&cliOpts.deskAs, "desk-as", "", "Preferred member name in San Desk")
 
 	// Register flags on version subcommand
 	versionCmd.Flags().Bool("json", false, "Output version information in JSON format")
@@ -73,6 +79,7 @@ func init() {
 	rootCmd.SetHelpCommand(helpCmd)
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(updateCmd)
+	rootCmd.AddCommand(deskCmd)
 }
 
 func main() {
@@ -137,6 +144,9 @@ Non-interactive mode:
 			Resume:    cliOpts.resume,
 			ResumeID:  resumeID,
 			NoSession: cliOpts.noSession,
+			Desk:      cliOpts.desk || strings.TrimSpace(cliOpts.deskAs) != "",
+			NoDesk:    cliOpts.noDesk,
+			DeskAs:    strings.TrimSpace(cliOpts.deskAs),
 			Version:   version,
 		}
 		if err := run(printPrompt, outFormat, opts); err != nil {
@@ -272,6 +282,7 @@ Session:
   san --persona <name>       Activate a persona on startup
 
 Commands:
+  desk         Open San Desk to manage and orchestrate active sessions
   version      Print version and build information
   agent run    Run a headless agent
   export       Export a session to a standalone HTML file

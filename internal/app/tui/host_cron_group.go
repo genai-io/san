@@ -253,6 +253,7 @@ func (h *Host) handleGroupPoll(res groupPollResult) {
 }
 
 func (h *Host) syncGroupState() {
+	h.syncDeskState()
 	g, self := group.Current()
 	if g == "" {
 		return
@@ -490,6 +491,7 @@ func (h *Host) reconcileGroupMembership() {
 		h.agentReloadPending = true
 	}
 	h.persistSessionState()
+	h.syncDeskState()
 	h.refreshStatus()
 }
 

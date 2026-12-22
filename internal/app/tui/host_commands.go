@@ -12,6 +12,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
@@ -24,6 +25,10 @@ import (
 func (h *Host) updateSlashSuggestions(text string) {
 	if strings.Contains(text, "\n") {
 		h.view.Suggestions.Clear()
+		return
+	}
+	if items, ok := h.deskAtSuggestions(text); ok {
+		h.view.Suggestions.SetItems(items)
 		return
 	}
 	// @file path suggestions when the trailing token starts with '@'.
@@ -57,6 +62,22 @@ func (h *Host) updateSlashSuggestions(text string) {
 	// Also include tui-native convenience commands when matching a top-level prefix,
 	// and /group subcommands when typing "/group ...".
 	if !strings.Contains(prefix, " ") {
+		if h.runOpts.DeskHost {
+			for _, extra := range []chat.CommandSuggestion{
+				{Name: "/brief", Description: "Overview of all attached Desk sessions"},
+				{Name: "/name", Description: "Rename a session or set its role (/name <old> <new> [--role TEXT])"},
+				{Name: "/drop", Description: "Remove sessions from Desk (/drop <m1>... or /drop --keep <m1>...)"},
+				{Name: "/link", Description: "Link sessions into a horizontal Group (/link <group> <m1> <m2>...)"},
+				{Name: "/unlink", Description: "Unlink a member or disband a Group (/unlink <group> [member])"},
+				{Name: "/all", Description: "Broadcast FYI message to all online sessions (no reply storm)"},
+				{Name: "/all?", Description: "Broadcast and collect one reply per online session"},
+			} {
+				if !seen[extra.Name] && strings.HasPrefix(strings.TrimPrefix(extra.Name, "/"), prefix) {
+					seen[extra.Name] = true
+					matches = append(matches, extra)
+				}
+			}
+		}
 		for _, extra := range []chat.CommandSuggestion{
 			{Name: "/mode", Description: "Toggle Fullscreen / Inline TUI screen mode"},
 			{Name: "/theme", Description: "Toggle Dark / Light theme"},
@@ -68,6 +89,14 @@ func (h *Host) updateSlashSuggestions(text string) {
 	} else if strings.HasPrefix(prefix, "group ") {
 		rawArgs := text[len("/group "):]
 		for _, sub := range groupSuggestionsForHost(rawArgs) {
+			if !seen[sub.Name] {
+				seen[sub.Name] = true
+				matches = append(matches, sub)
+			}
+		}
+	} else if strings.HasPrefix(prefix, "desk ") {
+		rawArgs := text[len("/desk "):]
+		for _, sub := range deskSuggestionsForHost(rawArgs) {
 			if !seen[sub.Name] {
 				seen[sub.Name] = true
 				matches = append(matches, sub)
@@ -358,6 +387,46 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleGroupCommand(args)
 		return true
 
+	case "desk":
+		h.handleDeskCommand(args)
+		return true
+
+	case "all":
+		if h.runOpts.DeskHost {
+			h.runDeskBroadcast(args, desk.ReplyFYI)
+			return true
+		}
+		h.addNotice(chat.NoticeWarning, "/all is only available inside san desk.")
+		return true
+
+	case "all?":
+		if h.runOpts.DeskHost {
+			h.runDeskBroadcast(args, desk.ReplyReport)
+			return true
+		}
+		h.addNotice(chat.NoticeWarning, "/all? is only available inside san desk.")
+		return true
+
+	case "link":
+		h.handleDeskLinkCommand(args)
+		return true
+
+	case "unlink":
+		h.handleDeskUnlinkCommand(args)
+		return true
+
+	case "brief":
+		if h.runOpts.DeskHost {
+			h.handleDeskBriefCommand()
+			return true
+		}
+		h.addNotice(chat.NoticeWarning, "/brief is only available inside san desk.")
+		return true
+
+	case "drop":
+		h.handleDeskDropCommand(args)
+		return true
+
 	case "mode":
 		h.ToggleTUIMode()
 		return true
@@ -518,6 +587,10 @@ func (h *Host) forkCurrentSession() {
 }
 
 func (h *Host) renameSession(args string) {
+	if h.runOpts.DeskHost {
+		h.handleDeskRenameCommand(args)
+		return
+	}
 	name, role, _ := strings.Cut(args, "--role")
 	name, role = strings.TrimSpace(name), strings.Trim(strings.TrimSpace(role), `"'`)
 	if name == "" && role == "" {
@@ -540,6 +613,13 @@ func (h *Host) renameSession(args string) {
 	if name != "" && group.ValidName(name) {
 		groupName = name
 	}
+	if _, inDesk := desk.Current(); inDesk && (groupName != "" || role != "") {
+		if err := h.renameDeskMember(groupName, role); err != nil {
+			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk rename failed: %v", err))
+		} else if groupName != "" {
+			out = append(out, "desk: "+groupName)
+		}
+	}
 	if g, _ := group.Current(); g != "" && (groupName != "" || role != "") {
 		h.renameGroupMember(groupName, role)
 		if groupName != "" {
@@ -549,7 +629,11 @@ func (h *Host) renameSession(args string) {
 			out = append(out, "role: "+role)
 		}
 	} else if role != "" {
-		out = append(out, "join a group with /group join to publish --role")
+		if _, inDesk := desk.Current(); !inDesk {
+			out = append(out, "join a group with /group join to publish --role")
+		} else {
+			out = append(out, "role: "+role)
+		}
 	}
 	h.addNotice(chat.NoticeSuccess, strings.Join(out, " · "))
 }

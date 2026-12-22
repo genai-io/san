@@ -15,10 +15,12 @@ import (
 type agentEnvelopeKind string
 
 const (
-	envelopeTask    agentEnvelopeKind = "<task-notification"
-	envelopeMessage agentEnvelopeKind = "<agent-message"
-	envelopeBatch   agentEnvelopeKind = "<agent-messages"
-	envelopeGroup   agentEnvelopeKind = "<group-message"
+	envelopeTask      agentEnvelopeKind = "<task-notification"
+	envelopeMessage   agentEnvelopeKind = "<agent-message"
+	envelopeBatch     agentEnvelopeKind = "<agent-messages"
+	envelopeGroup     agentEnvelopeKind = "<group-message"
+	envelopeDesk      agentEnvelopeKind = "<desk-message"
+	envelopeDeskBcast agentEnvelopeKind = "<desk-broadcast"
 )
 
 // IsAgentEnvelope reports whether a user message's content is an injected
@@ -35,7 +37,7 @@ type parsedEnvelope struct {
 }
 
 func agentEnvelopeKindOf(content string) agentEnvelopeKind {
-	for _, kind := range []agentEnvelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup} {
+	for _, kind := range []agentEnvelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk, envelopeDeskBcast} {
 		if strings.HasPrefix(content, string(kind)) {
 			return kind
 		}
@@ -125,6 +127,15 @@ func (e parsedEnvelope) summary(width int) string {
 		width = 80
 	}
 	switch e.kind {
+	case envelopeDesk, envelopeDeskBcast:
+		label := "From Desk"
+		if e.kind == envelopeDeskBcast {
+			label = "Broadcast from Desk"
+		}
+		if e.subject != "" {
+			return label + ": " + e.subject
+		}
+		return label
 	case envelopeGroup:
 		from, subject, note := e.groupMessageHeading()
 		if from != "" {

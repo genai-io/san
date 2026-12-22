@@ -913,6 +913,7 @@ func (h *Host) restoreSessionMetadata() {
 	} else {
 		h.releaseGroupOnSwitch()
 	}
+	h.reclaimDeskOnResume()
 	h.reconfigureAgentTool()
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()

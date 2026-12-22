@@ -154,6 +154,8 @@ func (h *Host) resetConversation() {
 		}
 	}
 	h.releaseGroupOnSwitch()
+	h.releaseDeskOnSwitch()
+	h.autoJoinDeskIfConfigured()
 	h.resetSessionScopedState()
 	h.pendingQueue.clear()
 	h.refreshQueuePreview()

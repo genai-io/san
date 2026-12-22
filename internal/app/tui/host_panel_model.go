@@ -776,6 +776,7 @@ func (h *Host) applyMainSlotLive() {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 }
 
@@ -817,6 +818,7 @@ func (h *Host) activateAutoMain() error {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 	return nil
 }
@@ -875,5 +877,6 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 }

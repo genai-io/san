@@ -258,8 +258,14 @@ func homeRelative(path string) string {
 // a temp file and hard-linked into place, which fails when path exists, so a
 // reader never sees a half-written file and two joiners never share a name.
 func claim(path string, m Member) error {
-	tmp := path + ".claim"
+	f, err := os.CreateTemp(filepath.Dir(path), ".claim-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_ = f.Close()
 	if err := atomicfile.WriteJSON(tmp, m, 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	defer os.Remove(tmp)
@@ -328,6 +334,18 @@ func Kick(name string) error {
 	}
 	if name == self.Name {
 		return errors.New("that is you; use leave")
+	}
+	return RemoveMember(g, name)
+}
+
+// RemoveMember removes a named member from group g without requiring the caller
+// to be a member of g (used by Desk when pruning an offline member from a group).
+func RemoveMember(g, name string) error {
+	if !ValidName(g) {
+		return invalidName("group", g)
+	}
+	if !ValidName(name) {
+		return invalidName("member", name)
 	}
 	if _, err := os.Stat(memberFile(g, name)); err != nil {
 		return fmt.Errorf("no member named %q in group %s", name, g)

@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	sdksession "github.com/genai-io/sdk-go/pkg/session"
 )
@@ -99,6 +101,30 @@ func (s *Store) requestReader(id string) func(string) (StandaloneRequest, error)
 		}
 	}
 	return (blobStore{dir: filepath.Join(s.sessionDir(id), "blobs")}).Request
+}
+
+// ReadDir projects a committed session directory (…/sessions/<id>) without
+// claiming a writer lock or touching disk caches.
+func ReadDir(ctx context.Context, sessionDir string) (Projection, []core.ChatMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return Projection{}, nil, err
+	}
+	clean := filepath.Clean(sessionDir)
+	if filepath.Base(clean) == "events.jsonl" {
+		clean = filepath.Dir(clean)
+	}
+	id := filepath.Base(clean)
+	sessionsParent := filepath.Dir(clean)
+	if id == "" || filepath.Base(sessionsParent) != "sessions" {
+		return Projection{}, nil, fmt.Errorf("invalid session directory %q", sessionDir)
+	}
+	projectDir := filepath.Dir(sessionsParent)
+	store := &Store{projectID: filepath.Base(projectDir), projectDir: projectDir}
+	proj, err := store.Read(ctx, id)
+	if err != nil {
+		return Projection{}, nil, err
+	}
+	return proj, store.ChatRows(proj), nil
 }
 
 // CommittedBatches exposes checked SDK batches even when their application payload

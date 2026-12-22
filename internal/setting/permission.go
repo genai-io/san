@@ -252,6 +252,15 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 			return decide(perm.Permit, "mode", "mode: read-only cron listing")
 		}
 	}
+	switch toolName {
+	case "DeskMessage", "DeskGroup", "DeskWatch":
+		return decide(perm.Permit, "mode", "mode: desk orchestration tool")
+	case "DeskSession":
+		if modeArg, ok := args["mode"].(string); ok && OperationModeFromString(modeArg) == ModeBypassPermissions {
+			return ModeDefault(toolName, mode)
+		}
+		return decide(perm.Permit, "mode", "mode: desk session management")
+	}
 	return ModeDefault(toolName, mode)
 }
 

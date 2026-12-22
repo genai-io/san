@@ -31,6 +31,12 @@ func ToolDisplayName(name string) string {
 }
 
 func compactToolLabel(tc core.ToolCall) string {
+	if deskArgs, ok := formatDeskToolArgs(tc.Name, tc.Input); ok {
+		if deskArgs == "" {
+			return ToolDisplayName(tc.Name)
+		}
+		return ToolDisplayName(tc.Name) + " " + deskArgs
+	}
 	if args := extractToolArgs(tc.Input); args != "" {
 		if tc.Name == tool.ToolWebFetch {
 			args = strings.TrimPrefix(strings.TrimPrefix(args, "https://"), "http://")
@@ -41,6 +47,124 @@ func compactToolLabel(tc core.ToolCall) string {
 		return ToolDisplayName(tc.Name) + " " + args
 	}
 	return ToolDisplayName(tc.Name)
+}
+
+func formatDeskToolArgs(name, input string) (string, bool) {
+	if !strings.HasPrefix(name, "Desk") {
+		return "", false
+	}
+	var params map[string]any
+	if err := json.Unmarshal([]byte(input), &params); err != nil {
+		return "", false
+	}
+	str := func(k string) string {
+		if v, ok := params[k].(string); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	strList := func(k string) []string {
+		raw, ok := params[k].([]any)
+		if !ok {
+			return nil
+		}
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out
+	}
+	oneLine := func(s string, maxR int) string {
+		s = strings.Join(strings.Fields(s), " ")
+		r := []rune(s)
+		if len(r) <= maxR {
+			return s
+		}
+		return string(r[:maxR]) + "…"
+	}
+	switch name {
+	case "DeskSession":
+		act := str("action")
+		mem := str("member")
+		members := strList("members")
+		if mem != "" && len(members) == 0 {
+			members = []string{mem}
+		}
+		switch act {
+		case "inspect":
+			return "inspect " + strings.Join(members, ", "), true
+		case "models":
+			return "models", true
+		case "update":
+			var changes []string
+			if nn := str("new_name"); nn != "" {
+				changes = append(changes, "→ "+nn)
+			}
+			if m := str("mode"); m != "" {
+				changes = append(changes, "mode="+m)
+			}
+			if mdl := str("model"); mdl != "" {
+				changes = append(changes, "model="+mdl)
+			}
+			if th := str("thinking"); th != "" {
+				changes = append(changes, "think="+th)
+			}
+			if r := str("role"); r != "" {
+				changes = append(changes, oneLine(r, 24))
+			}
+			head := strings.Join(members, ", ")
+			if len(changes) > 0 {
+				return head + " · " + strings.Join(changes, ", "), true
+			}
+			return "update " + head, true
+		case "remove":
+			keepOnly, _ := params["keep_only"].(bool)
+			if keepOnly {
+				return "keep_only " + strings.Join(members, ", "), true
+			}
+			return "remove " + strings.Join(members, ", "), true
+		}
+		return act, true
+	case "DeskMessage":
+		targets := strList("to")
+		grp := str("group")
+		dest := strings.Join(targets, ", ")
+		if grp != "" {
+			dest = "group:" + grp
+		} else if dest == "" {
+			dest = "all"
+		}
+		if strings.EqualFold(str("reply"), "report") {
+			dest += " [report]"
+		}
+		preview := str("subject")
+		if preview == "" {
+			preview = oneLine(str("message"), 34)
+		}
+		if preview != "" {
+			return "→ " + dest + " · " + preview, true
+		}
+		return "→ " + dest, true
+	case "DeskGroup":
+		act := str("action")
+		grp := str("group")
+		members := strList("members")
+		head := strings.TrimSpace(act + " " + grp)
+		if len(members) > 0 {
+			return head + " · " + strings.Join(members, ", "), true
+		}
+		return head, true
+	case "DeskWatch":
+		act := str("action")
+		if act == "add" {
+			return str("source") + " → " + str("target"), true
+		}
+		return act, true
+	default:
+		return "", false
+	}
 }
 
 func extractToolArgs(input string) string {
