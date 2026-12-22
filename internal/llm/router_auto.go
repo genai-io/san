@@ -17,7 +17,7 @@ import (
 const (
 	// DefaultAutoRoutingInstruction is the default model-selection policy shared
 	// by the Auto router classifier and the Main agent's Subagent Auto reminder.
-	DefaultAutoRoutingInstruction = "Pick the lightest model for trivial greetings, simple questions, or fast search/summary tasks, and a stronger model or higher effort for complex reasoning, debugging, or code review."
+	DefaultAutoRoutingInstruction = "Match model capability and thinking effort to task complexity: choose a lighter model with lower effort for simple tasks, and a stronger model with higher effort for complex tasks."
 
 	defaultAutoRouterTimeout = 8 * time.Second
 	maxAutoRouterPromptRunes = 2000
