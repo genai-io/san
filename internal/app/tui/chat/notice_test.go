@@ -35,7 +35,7 @@ func TestNoticeAlignmentIconsAndInPlaceUpdate(t *testing.T) {
 func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	// Normal pick renders compactly without redundant "Auto →" or trailing blank line.
+	// Normal pick renders compactly as a hanging child line matching autopilot style.
 	n1 := NewAutoRouteNotice(AutoRouteTransition{
 		Show:   true,
 		Model:  "Gemini 4 Neon",
@@ -43,8 +43,20 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		Reason: "standard",
 	})
 	got1 := ansi.Strip(strings.Join(n1.Render(ctx, 80), "\n"))
-	if got1 != "◈ Gemini 4 Neon (low)" {
+	if got1 != "  ↳  Gemini 4 Neon (low)" {
 		t.Fatalf("standard auto notice = %q", got1)
+	}
+
+	// Attached directly beneath UserMessage with no blank line between prompt and route line.
+	um := NewUserMessage("hi")
+	um.SetAutoRoute(AutoRouteTransition{
+		Show:   true,
+		Model:  "Gemini 4 Helium",
+		Reason: "simple greeting",
+	})
+	umRendered := ansi.Strip(strings.Join(um.Render(ctx, 80), "\n"))
+	if !strings.Contains(umRendered, "❭ hi\n  ↳  Gemini 4 Helium · simple greeting\n") {
+		t.Fatalf("UserMessage with auto route = %q", umRendered)
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
@@ -56,7 +68,7 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		Escalated: true,
 	})
 	got2 := ansi.Strip(strings.Join(n2.Render(ctx, 80), "\n"))
-	if got2 != "◈ ↑ Gemini 4 Neon (high) · complex" {
+	if got2 != "  ↳  ↑ Gemini 4 Neon (high) · complex" {
 		t.Fatalf("escalated auto notice = %q", got2)
 	}
 
@@ -103,7 +115,7 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		Reason:    "escalate:standard",
 		Escalated: true,
 	})
-	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "◈ ↑ GPT-5.4 (medium) · standard" {
+	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "  ↳  ↑ GPT-5.4 (medium) · standard" {
 		t.Fatalf("standard escalation notice = %q", got)
 	}
 

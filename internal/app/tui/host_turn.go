@@ -390,7 +390,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			return
 		}
 		if routeTransition.Show {
-			h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
+			um.SetAutoRoute(routeTransition)
 			if h.view.Transcript.PinnedBottom() {
 				h.view.Transcript.ScrollToBottom()
 			}
@@ -409,7 +409,8 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		display = prompt
 	}
 	h.clearPromptSuggestion()
-	h.view.Document.Append(chat.NewUserMessage(display))
+	um := chat.NewUserMessage(display)
+	h.view.Document.Append(um)
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	}
@@ -488,7 +489,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			return
 		}
 		if routeTransition.Show {
-			h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
+			um.SetAutoRoute(routeTransition)
 			if h.view.Transcript.PinnedBottom() {
 				h.view.Transcript.ScrollToBottom()
 			}

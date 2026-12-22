@@ -29,6 +29,7 @@ type UserMessage struct {
 	tui.Node
 	content       string
 	autopilotNote string
+	autoRoute     *AutoRouteTransition
 	images        []*widget.Image
 	lastProto     ansi.ImageProtocol
 }
@@ -39,6 +40,16 @@ func NewUserMessage(content string) *UserMessage {
 
 func (u *UserMessage) SetAutopilotNote(note string) {
 	u.autopilotNote = strings.TrimSpace(note)
+	u.Changed()
+}
+
+func (u *UserMessage) SetAutoRoute(t AutoRouteTransition) {
+	if !t.Show || strings.TrimSpace(t.Model) == "" {
+		u.autoRoute = nil
+	} else {
+		cp := t
+		u.autoRoute = &cp
+	}
 	u.Changed()
 }
 
@@ -96,6 +107,9 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 		}
 		if u.autopilotNote != "" {
 			out = append(out, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(th.Muted, ansi.Truncate(u.autopilotNote, max(1, cols-6), "…")))
+		}
+		if u.autoRoute != nil {
+			out = append(out, renderAutoRouteLines(th, *u.autoRoute, max(1, cols-1))...)
 		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(u.images) > 0 {
 			for _, im := range u.images {
