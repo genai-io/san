@@ -875,4 +875,35 @@ func TestRouterAutoPoolReviewRegressions(t *testing.T) {
 	if idx := router.activeAutoPoolIndex(warmState, fuzzyPool); idx != 1 {
 		t.Fatalf("activeAutoPoolIndex = %d, want 1 (exact ActiveCandidate match)", idx)
 	}
+
+	// 5. Candidate notes (user Note > cached Description fallback), same-model effort-first warm prompt, and session signals.
+	_ = store.CacheModels(unpricedVendor, AuthVertex, []ModelInfo{
+		{ID: "model-a", DisplayName: "Model A", Description: "Cached fast model description"},
+		{ID: "model-b", DisplayName: "Model B", Description: "Cached heavyweight model"},
+	})
+	notedPool, ordered := router.expandAutoPool([]setting.AutoModelEntry{
+		{Model: modelARef, Efforts: []string{"low", "high"}, Note: "fast everyday model"},
+		{Model: modelBRef, Efforts: []string{"high"}},
+	})
+	// Active is #1 (model-a low); same model has #2 (model-a high).
+	warmPrompt := router.buildAutoRouterSystemPrompt(notedPool, ordered, 0, 18000)
+	if !strings.Contains(warmPrompt, "— fast everyday model") {
+		t.Fatalf("warmPrompt missing user note:\n%s", warmPrompt)
+	}
+	if !strings.Contains(warmPrompt, "— Cached heavyweight model") {
+		t.Fatalf("warmPrompt missing cached Description fallback:\n%s", warmPrompt)
+	}
+	if !strings.Contains(warmPrompt, "prefer raising effort on the same model (#2)") {
+		t.Fatalf("warmPrompt missing same-model effort-first guidance:\n%s", warmPrompt)
+	}
+
+	userMsg := buildAutoRouterUserMessage("still failing, check again", RouteHints{
+		HasImages: true,
+		Session:   &RouteSessionState{TurnCount: 3, RecentError: true},
+	}, 24000)
+	for _, want := range []string{"still failing, check again", "attachments: images", "context: ~24k tokens", "turn: 4", "previous turn had errors/tool failures"} {
+		if !strings.Contains(userMsg, want) {
+			t.Fatalf("buildAutoRouterUserMessage missing %q:\n%s", want, userMsg)
+		}
+	}
 }

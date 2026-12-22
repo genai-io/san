@@ -34,6 +34,8 @@ type RouteSessionState struct {
 	LastInferenceAt time.Time
 	PrefixTokens    int
 	Compacted       bool
+	TurnCount       int
+	RecentError     bool
 }
 
 // RouteHints carries per-request context used by Auto pool routing.
@@ -49,6 +51,7 @@ type autoPoolCandidate struct {
 	cfg            setting.ModelConfig
 	canonicalModel string
 	displayName    string
+	note           string
 	priceKnown     bool
 	currency       Currency
 	inputPerM      float64
@@ -158,6 +161,10 @@ func (r *Router) SubagentAutoPoolReminder() string {
 			sb.WriteString(" (efforts: ")
 			sb.WriteString(strings.Join(e.Efforts, ", "))
 			sb.WriteString(")")
+		}
+		if note := sanitizeCandidateNote(e.Note); note != "" {
+			sb.WriteString(" — ")
+			sb.WriteString(note)
 		}
 		sb.WriteByte('\n')
 	}
@@ -357,10 +364,10 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	classified := false
 	if len(expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
 		warmPromptIdx := -1
-		if warm && !poolOrdered {
+		if warm {
 			warmPromptIdx = activeIdx
 		}
-		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, poolOrdered, warmPromptIdx, warmPrefix, req.Hints.Prompt, req.Hints.HasImages); ok {
+		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, poolOrdered, warmPromptIdx, warmPrefix, req.Hints, estTokens); ok {
 			desiredIdx = idx
 			matchedReason = reason
 			classified = true
@@ -473,7 +480,7 @@ const priceProbeTokens = 1_000
 func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandidate, bool) {
 	var out []autoPoolCandidate
 	seen := make(map[string]bool, len(pool)*2)
-	addCandidate := func(modelRef, eff string) {
+	addCandidate := func(modelRef, eff, userNote string) {
 		canonical := strings.ToLower(strings.TrimSpace(modelRef))
 		var (
 			parsed ProviderID
@@ -503,6 +510,7 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 		cand := autoPoolCandidate{
 			cfg:            setting.ModelConfig{Model: modelRef, Effort: eff},
 			canonicalModel: canonical,
+			note:           sanitizeCandidateNote(userNote),
 			effortRank:     effortRankFor(eff),
 			orderIdx:       len(out),
 		}
@@ -525,6 +533,9 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 					if name := strings.TrimSpace(info.DisplayName); name != "" {
 						cand.displayName = name
 					}
+					if cand.note == "" && !cand.priceKnown {
+						cand.note = sanitizeCandidateNote(info.Description)
+					}
 				}
 			}
 		}
@@ -537,7 +548,7 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 			continue
 		}
 		if len(entry.Efforts) == 0 {
-			addCandidate(entry.Model, "")
+			addCandidate(entry.Model, "", entry.Note)
 			continue
 		}
 		efforts := slices.Clone(entry.Efforts)
@@ -545,7 +556,7 @@ func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandid
 			return effortRankFor(efforts[i]) < effortRankFor(efforts[j])
 		})
 		for _, eff := range efforts {
-			addCandidate(entry.Model, eff)
+			addCandidate(entry.Model, eff, entry.Note)
 		}
 	}
 	if len(out) == 0 {
@@ -732,12 +743,12 @@ func (r *Router) activeAutoPoolIndex(st *RouteSessionState, expanded []autoPoolC
 	return -1
 }
 
-func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCandidate, poolOrdered bool, warmActiveIdx int, warmPrefixTokens int, prompt string, hasImages bool) (int, string, bool) {
+func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCandidate, poolOrdered bool, warmActiveIdx int, warmPrefixTokens int, hints RouteHints, estTokens int) (int, string, bool) {
 	if r == nil || r.settings == nil || len(expanded) <= 1 {
 		return 0, "", false
 	}
-	trimmedPrompt := strings.TrimSpace(prompt)
-	if trimmedPrompt == "" && !hasImages {
+	trimmedPrompt := strings.TrimSpace(hints.Prompt)
+	if trimmedPrompt == "" && !hints.HasImages {
 		return 0, "", false
 	}
 	data := r.settings()
@@ -765,10 +776,7 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	}
 
 	sysPrompt := r.buildAutoRouterSystemPrompt(expanded, poolOrdered, warmActiveIdx, warmPrefixTokens)
-	userText := truncateRunes(trimmedPrompt, maxAutoRouterPromptRunes)
-	if hasImages {
-		userText += "\n\n[attachments: images]"
-	}
+	userText := buildAutoRouterUserMessage(trimmedPrompt, hints, estTokens)
 	resp, err := client.CompleteUncached(callCtx, sysPrompt, []core.Message{core.UserMessage(userText, nil)}, nil, 128)
 	if err != nil {
 		return 0, "", false
@@ -781,6 +789,32 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 		reason = "router"
 	}
 	return idx, reason, true
+}
+
+func buildAutoRouterUserMessage(trimmedPrompt string, hints RouteHints, estTokens int) string {
+	userText := truncateRunes(trimmedPrompt, maxAutoRouterPromptRunes)
+	var meta []string
+	if hints.HasImages {
+		meta = append(meta, "attachments: images")
+	}
+	if estTokens >= 1000 {
+		meta = append(meta, fmt.Sprintf("context: ~%dk tokens", estTokens/1000))
+	}
+	if hints.Session != nil {
+		if hints.Session.TurnCount > 0 {
+			meta = append(meta, fmt.Sprintf("turn: %d", hints.Session.TurnCount+1))
+		}
+		if hints.Session.RecentError {
+			meta = append(meta, "previous turn had errors/tool failures")
+		}
+	}
+	if len(meta) == 0 {
+		return userText
+	}
+	if userText == "" {
+		return "[" + strings.Join(meta, "; ") + "]"
+	}
+	return userText + "\n\n[" + strings.Join(meta, "; ") + "]"
 }
 
 func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate, poolOrdered bool, warmActiveIdx int, warmPrefixTokens int) string {
@@ -804,14 +838,38 @@ func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate, poolO
 		if cand.priceKnown {
 			fmt.Fprintf(&sb, " (%s per 1M in/out)", formatCandidatePrice(cand.inputPerM, cand.outputPerM, cand.currency))
 		}
+		if cand.note != "" {
+			fmt.Fprintf(&sb, " — %s", cand.note)
+		}
 		sb.WriteByte('\n')
 	}
 	if warmActiveIdx >= 0 && warmActiveIdx < len(expanded) {
-		fmt.Fprintf(&sb, "\nWarm session context:\nThe conversation currently uses #%d with a warm prompt cache (~%dk tokens). Keep #%d unless the new request clearly requires a stronger model or higher effort.\n",
+		active := expanded[warmActiveIdx]
+		var sameModelHigher []string
+		for i, cand := range expanded {
+			if i != warmActiveIdx && cand.canonicalModel != "" && cand.canonicalModel == active.canonicalModel && cand.effortRank > active.effortRank {
+				sameModelHigher = append(sameModelHigher, fmt.Sprintf("#%d", i+1))
+			}
+		}
+		fmt.Fprintf(&sb, "\nWarm session context:\nThe conversation currently uses #%d with a warm prompt cache (~%dk tokens). Keep #%d unless the new request clearly requires stronger capability.",
 			warmActiveIdx+1, max(1, warmPrefixTokens/1000), warmActiveIdx+1)
+		if len(sameModelHigher) > 0 {
+			fmt.Fprintf(&sb, " If escalation is needed, prefer raising effort on the same model (%s) before switching to a different model (which invalidates the prompt cache).\n",
+				strings.Join(sameModelHigher, ", "))
+		} else {
+			sb.WriteString(" Switching to a different model invalidates the prompt cache.\n")
+		}
 	}
 	sb.WriteString("\nReply with ONLY a JSON object: {\"choice\": <1-based integer>, \"reason\": \"<1-3 word label>\"}")
 	return sb.String()
+}
+
+func sanitizeCandidateNote(s string) string {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(truncateRunes(strings.Join(fields, " "), 80))
 }
 
 func parseAutoRouterChoice(raw string, count int) (int, string, bool) {
