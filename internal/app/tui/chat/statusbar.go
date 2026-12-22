@@ -17,6 +17,7 @@ type Status struct {
 	OperationMode     setting.OperationMode
 	ModeHint          bool // true briefly after startup
 	AutoActive        bool
+	AutoPending       bool
 	ModelName         string
 	RouteReason       string
 	Thinking          string
@@ -147,6 +148,9 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	var segs []statusSegment
 	appendRouteReason := func() {
 		if reasonText, escalated, isFallback := FormatAutoRouteReason(snap.RouteReason); reasonText != "" {
+			if snap.AutoActive && !isFallback && !strings.HasPrefix(reasonText, "cached ") {
+				return
+			}
 			clr := th.Dim
 			switch {
 			case isFallback:
@@ -164,8 +168,10 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 		if snap.ModelName == "" {
 			modelSeg := th.Fg(th.Focus, "◈ auto") + th.Fg(th.Warning, " · unavailable")
 			segs = append(segs, statusSegment{text: modelSeg, priority: 1})
+		} else if snap.AutoPending {
+			segs = append(segs, statusSegment{text: th.Fg(th.Focus, "◈ auto"), priority: 1})
 		} else {
-			modelSeg := th.Fg(th.Focus, "◈ auto") + th.Fg(th.Dim, " → ") + th.Fg(th.Muted, snap.ModelName)
+			modelSeg := th.Fg(th.Focus, "◈ ") + th.Fg(th.Muted, snap.ModelName)
 			if snap.Thinking != "" && snap.Thinking != "off" && snap.Thinking != "none" {
 				modelSeg += th.Fg(th.Dim, " ("+snap.Thinking+")")
 			}
@@ -186,7 +192,7 @@ func renderStatusCluster(snap Status, maxWidth int, th *theme.Theme) string {
 	} else if snap.HasUnreadOutput {
 		segs = append(segs, statusSegment{text: th.Fg(th.Focus, "↓ New output (End)"), priority: 2})
 	}
-	if snap.ModelName != "" {
+	if snap.ModelName != "" && !snap.AutoPending {
 		segs = append(segs, statusSegment{
 			text:     th.Fg(contextRatioColor(snap, th), formatContextRatio(snap.ContextTokens, snap.ContextWindow)),
 			priority: 3,

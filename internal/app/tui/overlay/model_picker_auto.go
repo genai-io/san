@@ -40,7 +40,7 @@ type autoRowKind int
 var routerSlotMeta = slotMeta{
 	slot:  setting.SlotRouter,
 	label: "Router",
-	desc:  "Classifier model required for Auto pool routing.",
+	desc:  "Fast classifier model for Auto routing (prefer low-latency).",
 }
 
 const (

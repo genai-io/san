@@ -29,8 +29,11 @@ type UserMessage struct {
 	tui.Node
 	content       string
 	autopilotNote string
+	autoRoute     *AutoRouteTransition
 	images        []*widget.Image
 	lastProto     ansi.ImageProtocol
+	cachedProto   ansi.ImageProtocol
+	hasRendered   bool
 }
 
 func NewUserMessage(content string) *UserMessage {
@@ -39,6 +42,16 @@ func NewUserMessage(content string) *UserMessage {
 
 func (u *UserMessage) SetAutopilotNote(note string) {
 	u.autopilotNote = strings.TrimSpace(note)
+	u.Changed()
+}
+
+func (u *UserMessage) SetAutoRoute(t AutoRouteTransition) {
+	if !t.Show || strings.TrimSpace(t.Model) == "" {
+		u.autoRoute = nil
+	} else {
+		cp := t
+		u.autoRoute = &cp
+	}
 	u.Changed()
 }
 
@@ -60,11 +73,18 @@ func (u *UserMessage) Invalidate() {
 }
 
 func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
-	if ctx.ImageProtocol != u.lastProto {
-		u.lastProto = ctx.ImageProtocol
-		u.Invalidate()
+	// Never call u.Invalidate()/u.Changed() inside Render: tui.List.sync clears
+	// dirtyList after iterating, leaving dirtyFlags[idx] stuck true so later
+	// mutations like SetAutoRoute would be dropped.
+	protoChanged := u.hasRendered && ctx.ImageProtocol != u.lastProto
+	u.lastProto = ctx.ImageProtocol
+	u.hasRendered = true
+	if protoChanged {
+		for _, im := range u.images {
+			im.Invalidate()
+		}
 	}
-	return u.Cache(ctx, width, func(cols int) []string {
+	build := func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
 		promptW := ansi.Width(userPromptGlyph)
@@ -97,6 +117,9 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 		if u.autopilotNote != "" {
 			out = append(out, "  "+th.Fg(th.Dim, "↳  ")+th.Fg(th.Muted, ansi.Truncate(u.autopilotNote, max(1, cols-6), "…")))
 		}
+		if u.autoRoute != nil {
+			out = append(out, renderAutoRouteLines(th, *u.autoRoute, max(1, cols-1))...)
+		}
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(u.images) > 0 {
 			for _, im := range u.images {
 				if imgLines := im.Render(ctx, cols); len(imgLines) > 0 {
@@ -106,6 +129,13 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 		}
 		out = append(out, "")
 		return out
+	}
+	if len(u.images) > 0 && ctx.ImageProtocol != u.cachedProto {
+		return build(width)
+	}
+	return u.Cache(ctx, width, func(cols int) []string {
+		u.cachedProto = ctx.ImageProtocol
+		return build(cols)
 	})
 }
 

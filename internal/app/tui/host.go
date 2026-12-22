@@ -125,6 +125,10 @@ type Host struct {
 	branchSummarizing         bool
 	branchSummarizeCancel     context.CancelFunc
 	branchSummarizeSeq        uint64
+	routing                   bool
+	routeCancel               context.CancelFunc
+	routeCleanup              func()
+	routeSeq                  uint64
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -584,6 +588,7 @@ func (h *Host) cancelSessionBackground() {
 	h.cancelSessionBackgroundContext()
 	h.cancelCompaction()
 	h.cancelBranchSummary()
+	h.cancelPendingRoute()
 	h.cancelAutopilot()
 	h.cancelMemoryUpdate()
 	h.teardownAutoSkill()
@@ -830,6 +835,19 @@ func (h *Host) cancelBranchSummary() {
 	}
 }
 
+func (h *Host) cancelPendingRoute() {
+	h.routeSeq++
+	if h.routeCancel != nil {
+		h.routeCancel()
+		h.routeCancel = nil
+	}
+	if cleanup := h.routeCleanup; cleanup != nil {
+		h.routeCleanup = nil
+		cleanup()
+	}
+	h.routing = false
+}
+
 func (h *Host) currentHooks() *hook.Engine {
 	h.hooksMu.RLock()
 	defer h.hooksMu.RUnlock()
@@ -1071,10 +1089,12 @@ func (h *Host) refreshStatus() {
 	if autoActive {
 		modelName = h.physicalModelDisplayName()
 	}
+	autoPending := autoActive && !h.autoAnnounced && h.contextTokens == 0 && modelName != ""
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
 		AutoActive:          autoActive,
+		AutoPending:         autoPending,
 		ModelName:           modelName,
 		RouteReason:         h.activeRouteReason,
 		Thinking:            h.effectiveThinkingEffort(),

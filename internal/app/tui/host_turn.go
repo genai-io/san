@@ -216,11 +216,11 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 }
 
 func (h *Host) foregroundBusy() bool {
-	return h.streaming || h.compacting || h.branchSummarizing
+	return h.streaming || h.routing || h.compacting || h.branchSummarizing
 }
 
 func (h *Host) canSteerMidTurn() bool {
-	return h.streaming && !h.compacting && !h.branchSummarizing
+	return h.streaming && !h.routing && !h.compacting && !h.branchSummarizing
 }
 
 func (h *Host) injectMidTurnQueuedPrompt() bool {
@@ -304,11 +304,6 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return false
 	}
-	routeTransition, err := h.resolveTurnRoute(content, len(attachments) > 0)
-	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
-		return true
-	}
 	if h.activeRoute == "" {
 		h.detectThinkingKeywords(content)
 	}
@@ -325,45 +320,90 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		um.SetImages(imgs)
 	}
 	h.view.Document.Append(um)
-	if routeTransition.Show {
-		h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
-	}
 	h.view.Transcript.ScrollToBottom()
 	h.streaming = true
 	h.lastFailedAssistant = nil
-	h.view.Wait.Start("")
+	if h.activeRoute != "" {
+		h.view.Wait.Start("Routing…")
+	} else {
+		h.view.Wait.Start("")
+	}
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
-	h.engine.RequestRender()
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 
-	if err := h.ensureRuntime(); err != nil {
-		h.streaming = false
-		h.restoreThinkingKeywordOverride()
-		h.view.Wait.Stop()
-		h.syncGroupState()
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+	startInput := func() {
+		if err := h.ensureRuntime(); err != nil {
+			h.streaming = false
+			h.restoreThinkingKeywordOverride()
+			h.view.Wait.Stop()
+			h.syncGroupState()
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
+		}
+
+		if h.reminders != nil {
+			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+		}
+		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
+		msg = h.attachWaitingGroupMessages(msg)
+		if err := h.runtime.SendInput(runtime.PendingInput{
+			Message:     msg,
+			FromUser:    true,
+			UserRequest: display,
+			RecallQuery: display,
+		}); err != nil {
+			h.streaming = false
+			h.restoreThinkingKeywordOverride()
+			h.view.Wait.Stop()
+			h.syncGroupState()
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+		}
+	}
+
+	if h.activeRoute == "" {
+		startInput()
 		return true
 	}
 
-	if h.reminders != nil {
-		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
-		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
-	}
-	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-	msg = h.attachWaitingGroupMessages(msg)
-	if err := h.runtime.SendInput(runtime.PendingInput{
-		Message:     msg,
-		FromUser:    true,
-		UserRequest: display,
-		RecallQuery: display,
-	}); err != nil {
-		h.streaming = false
-		h.restoreThinkingKeywordOverride()
-		h.view.Wait.Stop()
-		h.syncGroupState()
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
-	}
+	h.startTurnRoute(content, len(attachments) > 0, nil, func(routeTransition chat.AutoRouteTransition, err error) {
+		if err != nil {
+			h.streaming = false
+			h.view.Wait.Stop()
+			h.refreshTracker()
+			h.refreshMissionOffer()
+			h.syncGroupState()
+			if !errors.Is(err, context.Canceled) {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
+			}
+			h.drainIdleQueues()
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
+		}
+		if routeTransition.Show {
+			um.SetAutoRoute(routeTransition)
+			if h.view.Transcript.PinnedBottom() {
+				h.view.Transcript.ScrollToBottom()
+			}
+		}
+		h.view.Wait.Start("")
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		startInput()
+	})
 	return true
 }
 
@@ -371,60 +411,105 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	if strings.TrimSpace(display) == "" {
 		display = prompt
 	}
-	routeTransition, err := h.resolveTurnRoute(prompt, false)
-	if err != nil {
-		if completion != nil {
-			_ = completion.Close()
-		}
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
-		return
-	}
 	h.clearPromptSuggestion()
-	h.view.Document.Append(chat.NewUserMessage(display))
-	if routeTransition.Show {
-		h.view.Document.Append(chat.NewAutoRouteNotice(routeTransition))
-	}
+	um := chat.NewUserMessage(display)
+	h.view.Document.Append(um)
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	}
 	h.streaming = true
 	h.lastFailedAssistant = nil
-	h.view.Wait.Start("")
+	if h.activeRoute != "" {
+		h.view.Wait.Start("Routing…")
+	} else {
+		h.view.Wait.Start("")
+	}
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
-	h.engine.RequestRender()
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 
-	if err := h.ensureRuntime(); err != nil {
-		if completion != nil {
-			_ = completion.Close()
+	startInput := func() {
+		if err := h.ensureRuntime(); err != nil {
+			if completion != nil {
+				_ = completion.Close()
+			}
+			h.streaming = false
+			h.view.Wait.Stop()
+			h.syncGroupState()
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
 		}
-		h.streaming = false
-		h.view.Wait.Stop()
-		h.syncGroupState()
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+		if h.reminders != nil {
+			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+		}
+		msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
+		if err := h.runtime.SendInput(runtime.PendingInput{
+			Message:     msg,
+			FromUser:    true,
+			Synthetic:   true,
+			Completion:  completion,
+			RecallQuery: display,
+		}); err != nil {
+			if completion != nil {
+				_ = completion.Close()
+			}
+			h.streaming = false
+			h.view.Wait.Stop()
+			h.syncGroupState()
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+		}
+	}
+
+	if h.activeRoute == "" {
+		startInput()
 		return
 	}
-	if h.reminders != nil {
-		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
-		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+
+	var onCancel func()
+	if completion != nil {
+		onCancel = func() { _ = completion.Close() }
 	}
-	msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
-	if err := h.runtime.SendInput(runtime.PendingInput{
-		Message:     msg,
-		FromUser:    true,
-		Synthetic:   true,
-		Completion:  completion,
-		RecallQuery: display,
-	}); err != nil {
-		if completion != nil {
-			_ = completion.Close()
+	h.startTurnRoute(prompt, false, onCancel, func(routeTransition chat.AutoRouteTransition, err error) {
+		if err != nil {
+			if completion != nil {
+				_ = completion.Close()
+			}
+			h.streaming = false
+			h.view.Wait.Stop()
+			h.refreshTracker()
+			h.refreshMissionOffer()
+			h.syncGroupState()
+			if !errors.Is(err, context.Canceled) {
+				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
+			}
+			h.drainIdleQueues()
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
 		}
-		h.streaming = false
-		h.view.Wait.Stop()
-		h.syncGroupState()
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
-	}
+		if routeTransition.Show {
+			um.SetAutoRoute(routeTransition)
+			if h.view.Transcript.PinnedBottom() {
+				h.view.Transcript.ScrollToBottom()
+			}
+		}
+		h.view.Wait.Start("")
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		startInput()
+	})
 }
 
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
@@ -439,6 +524,21 @@ func (h *Host) Interrupt() {
 	}
 	if h.branchSummarizing {
 		h.cancelBranchSummary()
+		h.drainPendingQueue()
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		return
+	}
+	if h.routing {
+		h.cancelAutopilot()
+		h.pauseMission()
+		h.cancelPendingRoute()
+		h.streaming = false
+		h.view.Wait.Stop()
+		h.refreshTracker()
+		h.refreshMissionOffer()
+		h.syncGroupState()
 		h.drainPendingQueue()
 		if h.engine != nil {
 			h.engine.RequestRender()
@@ -972,9 +1072,10 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 	}
 }
 
-func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTransition, error) {
+func (h *Host) startTurnRoute(prompt string, hasImages bool, onCancel func(), done func(chat.AutoRouteTransition, error)) {
 	if h.activeRoute == "" {
-		return chat.AutoRouteTransition{}, nil
+		done(chat.AutoRouteTransition{}, nil)
+		return
 	}
 	prevMain := h.mainTarget()
 	prevTier := h.routeState.ActiveTier
@@ -984,7 +1085,8 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTr
 			override = mainCfg
 		}
 	}
-	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
+	stateCopy := h.routeState
+	req := llm.RouteRequest{
 		Slot:     setting.SlotMain,
 		Override: override,
 		Fallback: prevMain,
@@ -992,12 +1094,53 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTr
 			Prompt:       prompt,
 			HasImages:    hasImages,
 			PrefixTokens: h.contextTokens,
-			Session:      &h.routeState,
+			Session:      &stateCopy,
 		},
-	})
-	if err != nil {
-		return chat.AutoRouteTransition{}, err
 	}
+	router := h.modelRouter()
+	finish := func(resolved llm.ResolvedModel, err error) {
+		if err != nil {
+			done(chat.AutoRouteTransition{}, err)
+			return
+		}
+		done(h.applyTurnRoute(prevMain, prevTier, resolved), nil)
+	}
+	if h.engine == nil {
+		resolved, err := router.Route(context.Background(), req)
+		finish(resolved, err)
+		return
+	}
+
+	routeCtx, routeCancel := context.WithCancel(context.Background())
+	h.routeSeq++
+	seq := h.routeSeq
+	h.routing = true
+	h.routeCancel = routeCancel
+	h.routeCleanup = onCancel
+	owner := h.session
+	go func() {
+		defer routeCancel()
+		resolved, err := router.Route(routeCtx, req)
+		h.engine.Update(func() {
+			if h.routeSeq != seq {
+				return
+			}
+			cleanup := h.routeCleanup
+			h.routeCancel = nil
+			h.routeCleanup = nil
+			h.routing = false
+			if h.session != owner || !h.streaming {
+				if cleanup != nil {
+					cleanup()
+				}
+				return
+			}
+			finish(resolved, err)
+		})
+	}()
+}
+
+func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved llm.ResolvedModel) chat.AutoRouteTransition {
 	targetChanged := !resolved.SameTarget(prevMain)
 	prevEff := h.routeState.Active.ThinkingEffort
 	if prevEff == "" {
@@ -1030,7 +1173,6 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTr
 	} else if h.runtime != nil && h.runtime.Active() {
 		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
 	}
-	h.refreshStatus()
 
 	var transition chat.AutoRouteTransition
 	if !h.autoAnnounced || targetChanged || effortChanged {
@@ -1044,7 +1186,8 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTr
 		}
 		h.autoAnnounced = true
 	}
-	return transition, nil
+	h.refreshStatus()
+	return transition
 }
 
 func (h *Host) finishStreaming(stopErr error, result core.Result) {

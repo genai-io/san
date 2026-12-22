@@ -177,49 +177,58 @@ func FormatAutoRouteReason(raw string) (label string, escalated bool, isFallback
 	return llm.FormatRouteReason(raw)
 }
 
-// NewAutoRouteNotice renders a calm single-line Auto routing announcement on
-// San's 2-column left rail (e.g. "◈ Auto ↑ Gemini 4 Neon (high) · complex").
+func renderAutoRouteLines(th *theme.Theme, t AutoRouteTransition, width int) []string {
+	if strings.TrimSpace(t.Model) == "" {
+		return nil
+	}
+	if width <= 0 {
+		width = 80
+	}
+	reasonText, reasonEsc, isFallback := FormatAutoRouteReason(t.Reason)
+	escalated := t.Escalated || reasonEsc
+	reasonClean := strings.TrimPrefix(reasonText, "↑ ")
+
+	prefix := "  " + th.Fg(th.Dim, "↳  ")
+	if escalated {
+		prefix = "  " + th.Fg(th.Focus, "↳  ")
+	}
+	prefixW := ansi.Width(prefix)
+	innerW := max(1, width-prefixW)
+	contPad := strings.Repeat(" ", prefixW)
+
+	var body string
+	if escalated {
+		body = th.Fg(th.Focus, "↑ ")
+	}
+	body += th.Fg(th.Muted, t.Model)
+	if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
+		body += th.Fg(th.Dim, " ("+t.Effort+")")
+	}
+	if reasonClean != "" {
+		if isFallback {
+			body += th.Fg(th.Dim, " · ") + th.Fg(th.Warning, reasonClean)
+		} else {
+			body += th.Fg(th.Dim, " · ") + th.Style().Fg(th.Dim).Italic().Render(reasonClean)
+		}
+	}
+	wrapped := ansi.Wrap(body, innerW)
+	rows := make([]string, 0, len(wrapped))
+	for i, wl := range wrapped {
+		if i == 0 {
+			rows = append(rows, prefix+wl)
+		} else {
+			rows = append(rows, contPad+wl)
+		}
+	}
+	return rows
+}
+
+// NewAutoRouteNotice renders a compact Auto routing annotation using the same
+// hanging "↳" style as autopilot notes.
 func NewAutoRouteNotice(t AutoRouteTransition) *RichNotice {
 	return &RichNotice{
 		render: func(ctx tui.RenderContext, cols int) []string {
-			if strings.TrimSpace(t.Model) == "" {
-				return nil
-			}
-			th := ctx.ThemeOrDefault()
-			prefix := th.Fg(th.Focus, "◈ ")
-			prefixW := ansi.Width(prefix)
-			innerW := max(1, cols-1-prefixW)
-			contPad := strings.Repeat(" ", prefixW)
-
-			reasonText, reasonEsc, isFallback := FormatAutoRouteReason(t.Reason)
-			escalated := t.Escalated || reasonEsc
-			reasonClean := strings.TrimPrefix(reasonText, "↑ ")
-
-			arrow := th.Fg(th.Dim, " → ")
-			if escalated {
-				arrow = th.Fg(th.Focus, " ↑ ")
-			}
-			body := th.Fg(th.Muted, "Auto") + arrow + th.Fg(th.Text, t.Model)
-			if t.Effort != "" && t.Effort != "off" && t.Effort != "none" {
-				body += th.Fg(th.Dim, " ("+t.Effort+")")
-			}
-			if reasonClean != "" {
-				clr := th.Dim
-				if isFallback {
-					clr = th.Warning
-				}
-				body += th.Fg(th.Dim, " · ") + th.Fg(clr, reasonClean)
-			}
-			wrapped := ansi.Wrap(body, innerW)
-			rows := make([]string, 0, len(wrapped)+1)
-			for i, wl := range wrapped {
-				if i == 0 {
-					rows = append(rows, prefix+wl)
-				} else {
-					rows = append(rows, contPad+wl)
-				}
-			}
-			return append(rows, "")
+			return renderAutoRouteLines(ctx.ThemeOrDefault(), t, max(1, cols-1))
 		},
 	}
 }
