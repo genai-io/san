@@ -33,17 +33,19 @@ func IsAutoModel(ref string) bool {
 }
 
 // AutoModelEntry configures one model in settings.auto.
-// In JSON, an entry with no explicit efforts marshals as a compact string
-// ("google:vertex/gemini-2.5-flash"), while an entry with allowed efforts
-// marshals as {"model": "...", "efforts": ["low", "high"]}.
+// In JSON, an entry with no explicit efforts or note marshals as a compact
+// string ("google:vertex/gemini-2.5-flash"), while an entry with efforts or a
+// routing note marshals as {"model": "...", "efforts": ["low", "high"], "note": "..."}.
 type AutoModelEntry struct {
 	Model   string   `json:"model"`
 	Efforts []string `json:"efforts,omitempty"`
+	Note    string   `json:"note,omitempty"`
 }
 
 type autoModelEntryObject struct {
 	Model   string   `json:"model"`
 	Efforts []string `json:"efforts,omitempty"`
+	Note    string   `json:"note,omitempty"`
 }
 
 func (e AutoModelEntry) IsZero() bool {
@@ -51,7 +53,10 @@ func (e AutoModelEntry) IsZero() bool {
 }
 
 func (e AutoModelEntry) Normalized() AutoModelEntry {
-	out := AutoModelEntry{Model: strings.TrimSpace(e.Model)}
+	out := AutoModelEntry{
+		Model: strings.TrimSpace(e.Model),
+		Note:  strings.TrimSpace(e.Note),
+	}
 	if len(e.Efforts) == 0 {
 		return out
 	}
@@ -72,7 +77,7 @@ func (e AutoModelEntry) Normalized() AutoModelEntry {
 }
 
 func (e AutoModelEntry) Clone() AutoModelEntry {
-	out := AutoModelEntry{Model: e.Model}
+	out := AutoModelEntry{Model: e.Model, Note: e.Note}
 	if len(e.Efforts) > 0 {
 		out.Efforts = append([]string(nil), e.Efforts...)
 	}
@@ -81,7 +86,7 @@ func (e AutoModelEntry) Clone() AutoModelEntry {
 
 func (e AutoModelEntry) MarshalJSON() ([]byte, error) {
 	n := e.Normalized()
-	if len(n.Efforts) == 0 {
+	if len(n.Efforts) == 0 && n.Note == "" {
 		return json.Marshal(n.Model)
 	}
 	return json.Marshal(autoModelEntryObject(n))

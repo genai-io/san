@@ -13,8 +13,9 @@ func TestAutoModelEntryJSONRoundTrip(t *testing.T) {
 		"models": { "main": "auto", "subagent": "auto" },
 		"auto": [
 			"google:vertex/gemini-2.5-flash",
-			{ "model": "google:vertex/gemini-4-neon", "efforts": ["Low", "high", "low", ""] },
-			{ "model": "openai:subscription/gpt-5.4", "efforts": ["medium", "high"] }
+			{ "model": "google:vertex/gemini-4-neon", "efforts": ["Low", "high", "low", ""], "note": "  balanced coding model  " },
+			{ "model": "openai:subscription/gpt-5.4", "efforts": ["medium", "high"] },
+			{ "model": "google:vertex/gemini-4-helium", "note": "fast lightweight" }
 		]
 	}`
 	var d Data
@@ -23,8 +24,9 @@ func TestAutoModelEntryJSONRoundTrip(t *testing.T) {
 	}
 	want := []AutoModelEntry{
 		{Model: "google:vertex/gemini-2.5-flash"},
-		{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
+		{Model: "google:vertex/gemini-4-neon", Efforts: []string{"low", "high"}, Note: "balanced coding model"},
 		{Model: "openai:subscription/gpt-5.4", Efforts: []string{"medium", "high"}},
+		{Model: "google:vertex/gemini-4-helium", Note: "fast lightweight"},
 	}
 	if !reflect.DeepEqual(d.Auto, want) {
 		t.Fatalf("Auto = %+v, want %+v", d.Auto, want)

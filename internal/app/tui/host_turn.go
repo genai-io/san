@@ -813,6 +813,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			h.skillUsedThisTurn = true
 		}
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
+		if e.Err != nil {
+			h.routeState.RecentError = true
+		}
 		content := resContent.Text()
 		h.bindAgentResultIdentity(e.ID, e.Result.Details)
 		if tc, ok := h.activeTools[e.ID]; ok {
@@ -1013,6 +1016,7 @@ func (h *Host) resolveTurnRoute(prompt string, hasImages bool) (chat.AutoRouteTr
 	h.routeState.ActiveTier = resolved.RouteTier
 	h.routeState.ActiveCandidate = resolved.RouteCandidate
 	h.routeState.Compacted = false
+	h.routeState.RecentError = false
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)
 		h.llmConn.SetCurrentModel(h.currentModel)
@@ -1059,7 +1063,14 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 			delete(h.activeTools, id)
 		}
 	}
+	wasStreaming := h.streaming
 	h.streaming = false
+	if wasStreaming {
+		h.routeState.TurnCount++
+	}
+	if (stopErr != nil && !errors.Is(stopErr, context.Canceled)) || result.StopReason == core.StopError {
+		h.routeState.RecentError = true
+	}
 	h.restoreThinkingKeywordOverride()
 	h.view.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {

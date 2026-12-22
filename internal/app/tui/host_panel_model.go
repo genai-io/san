@@ -327,7 +327,7 @@ func sameAutoPool(a, b []setting.AutoModelEntry) bool {
 	}
 	for i := range a {
 		na, nb := a[i].Normalized(), b[i].Normalized()
-		if na.Model != nb.Model || !slices.Equal(na.Efforts, nb.Efforts) {
+		if na.Model != nb.Model || na.Note != nb.Note || !slices.Equal(na.Efforts, nb.Efforts) {
 			return false
 		}
 	}

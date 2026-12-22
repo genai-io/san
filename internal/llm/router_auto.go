@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,7 +18,7 @@ import (
 const (
 	// DefaultAutoRoutingInstruction is the default model-selection policy shared
 	// by the Auto router classifier and the Main agent's Subagent Auto reminder.
-	DefaultAutoRoutingInstruction = "Pick a lighter model for fast search or summary tasks and a stronger model or higher effort for complex reasoning, debugging, or code review."
+	DefaultAutoRoutingInstruction = "Match model capability and thinking effort to task complexity: use a lighter model for simple tasks; for substantive engineering or reasoning tasks, prefer a capable model with moderate-to-high effort to avoid rework, reserving top-tier models and maximum effort for genuinely complex or high-stakes work."
 
 	defaultAutoRouterTimeout = 8 * time.Second
 	maxAutoRouterPromptRunes = 2000
@@ -33,6 +34,8 @@ type RouteSessionState struct {
 	LastInferenceAt time.Time
 	PrefixTokens    int
 	Compacted       bool
+	TurnCount       int
+	RecentError     bool
 }
 
 // RouteHints carries per-request context used by Auto pool routing.
@@ -45,14 +48,24 @@ type RouteHints struct {
 }
 
 type autoPoolCandidate struct {
-	cfg        setting.ModelConfig
-	modelClass int
-	score      int
+	cfg            setting.ModelConfig
+	canonicalModel string
+	displayName    string
+	note           string
+	priceKnown     bool
+	currency       Currency
+	inputPerM      float64
+	outputPerM     float64
+	blendedPrice   float64
+	effortRank     int
+	orderIdx       int
+	tier           int
 }
 
 // HasAutoPool reports whether settings.auto has at least one usable model entry.
 func (r *Router) HasAutoPool() bool {
-	return len(expandAutoPool(r.autoPoolEntries())) > 0
+	expanded, _ := r.expandAutoPool(r.autoPoolEntries())
+	return len(expanded) > 0
 }
 
 // HasAutoRouter reports whether models.router is configured to a concrete model.
@@ -148,6 +161,10 @@ func (r *Router) SubagentAutoPoolReminder() string {
 			sb.WriteString(" (efforts: ")
 			sb.WriteString(strings.Join(e.Efforts, ", "))
 			sb.WriteString(")")
+		}
+		if note := sanitizeCandidateNote(e.Note); note != "" {
+			sb.WriteString(" — ")
+			sb.WriteString(note)
 		}
 		sb.WriteByte('\n')
 	}
@@ -255,12 +272,11 @@ func (r *Router) ValidateSubagentAutoModel(model, effort string) (string, string
 
 func lowestAllowedEffort(efforts []string) string {
 	best := efforts[0]
-	_, bestScore := autoCandidateScore("", best)
+	bestRank := effortRankFor(best)
 	for _, e := range efforts[1:] {
-		_, score := autoCandidateScore("", e)
-		if score < bestScore {
+		if rank := effortRankFor(e); rank < bestRank {
 			best = e
-			bestScore = score
+			bestRank = rank
 		}
 	}
 	return best
@@ -278,7 +294,7 @@ func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
 }
 
 func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
-	expanded := expandAutoPool(pool)
+	expanded, poolOrdered := r.expandAutoPool(pool)
 	if len(expanded) == 0 {
 		err := fmt.Errorf("auto pool is empty")
 		if outerCfg.Strict || fallback.Provider == nil {
@@ -318,64 +334,71 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		estTokens += len(req.Hints.Prompt) / 4
 	}
 
+	activeIdx := -1
+	warm := false
+	warmPrefix := 0
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
+		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
+		if idx := r.activeAutoPoolIndex(st, expanded); idx >= 0 && r.candidateFits(st.Active, req.Hints.HasImages, estTokens) {
+			activeIdx = idx
+			warmPrefix = max(st.PrefixTokens, req.Hints.PrefixTokens)
+			elapsed := now.Sub(st.LastInferenceAt)
+			warm = elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && warmPrefix >= setting.DefaultAutoCacheMinTokens
+		}
+	}
+
 	// Skip the router LLM call if a warm session is already at the top tier
 	// (no escalation is possible) and still fits the current request.
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
-		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() &&
-		st.ActiveTier >= expanded[len(expanded)-1].score {
-		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens) && r.activeInAutoPool(st, expanded) {
-			prefix := st.PrefixTokens
-			if req.Hints.PrefixTokens > prefix {
-				prefix = req.Hints.PrefixTokens
-			}
-			elapsed := now.Sub(st.LastInferenceAt)
-			if elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && prefix >= setting.DefaultAutoCacheMinTokens {
-				kept := st.Active
-				kept.RouteName = routeName
-				kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
-				kept.RouteTier = st.ActiveTier
-				kept.RouteCandidate = st.ActiveCandidate
-				return kept, nil
-			}
-		}
+	if warm && poolOrdered && expanded[activeIdx].tier >= expanded[len(expanded)-1].tier {
+		st := req.Hints.Session
+		kept := st.Active
+		kept.RouteName = routeName
+		kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, warmPrefix/1000))
+		kept.RouteTier = expanded[activeIdx].tier
+		kept.RouteCandidate = st.ActiveCandidate
+		return kept, nil
 	}
 
 	desiredIdx := 0
 	matchedReason := "default"
+	classified := false
 	if len(expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
-		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, req.Hints.Prompt, req.Hints.HasImages); ok {
+		warmPromptIdx := -1
+		if warm {
+			warmPromptIdx = activeIdx
+		}
+		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, poolOrdered, warmPromptIdx, warmPrefix, req.Hints, estTokens); ok {
 			desiredIdx = idx
 			matchedReason = reason
+			classified = true
 		} else {
 			matchedReason = "fallback"
 		}
 	}
-	desiredTier := expanded[desiredIdx].score
+	desiredTier := expanded[desiredIdx].tier
 
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
-		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
-		if r.candidateFits(st.Active, req.Hints.HasImages, estTokens) && r.activeInAutoPool(st, expanded) {
-			prefix := st.PrefixTokens
-			if req.Hints.PrefixTokens > prefix {
-				prefix = req.Hints.PrefixTokens
-			}
-			elapsed := now.Sub(st.LastInferenceAt)
-			warm := elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && prefix >= setting.DefaultAutoCacheMinTokens
-			if warm && desiredTier <= st.ActiveTier {
-				kept := st.Active
-				kept.RouteName = routeName
-				kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, prefix/1000))
-				kept.RouteTier = st.ActiveTier
-				kept.RouteCandidate = st.ActiveCandidate
-				return kept, nil
-			}
-			if warm && desiredTier > st.ActiveTier {
-				matchedReason = "escalate:" + matchedReason
+	if warm {
+		st := req.Hints.Session
+		keepSticky := !classified || desiredIdx == activeIdx
+		if !keepSticky && poolOrdered {
+			keepSticky = desiredTier <= expanded[activeIdx].tier
+		} else if !keepSticky {
+			if cmp, ok := compareComparableCandidates(expanded[desiredIdx], expanded[activeIdx]); ok && cmp <= 0 {
+				keepSticky = true
 			}
 		}
+		if keepSticky {
+			kept := st.Active
+			kept.RouteName = routeName
+			kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, warmPrefix/1000))
+			kept.RouteTier = expanded[activeIdx].tier
+			kept.RouteCandidate = st.ActiveCandidate
+			return kept, nil
+		}
+		matchedReason = "escalate:" + matchedReason
 	}
 
-	order := autoPoolWalkOrder(len(expanded), desiredIdx)
+	order := autoPoolWalkOrder(len(expanded), desiredIdx, poolOrdered)
 	var lastErr error
 	for step, idx := range order {
 		cand := expanded[idx]
@@ -395,7 +418,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 			continue
 		}
 		res.RouteName = routeName
-		res.RouteTier = cand.score
+		res.RouteTier = cand.tier
 		res.RouteCandidate = cand.cfg
 		if step == 0 {
 			res.RouteReason = matchedReason
@@ -452,51 +475,219 @@ func (r *Router) candidateFits(target ResolvedModel, hasImages bool, estTokens i
 	return true
 }
 
-func expandAutoPool(pool []setting.AutoModelEntry) []autoPoolCandidate {
+const priceProbeTokens = 1_000
+
+func (r *Router) expandAutoPool(pool []setting.AutoModelEntry) ([]autoPoolCandidate, bool) {
 	var out []autoPoolCandidate
 	seen := make(map[string]bool, len(pool)*2)
+	addCandidate := func(modelRef, eff, userNote string) {
+		canonical := strings.ToLower(strings.TrimSpace(modelRef))
+		var (
+			parsed ProviderID
+			auth   AuthMethod
+			modID  string
+		)
+		if ref, err := ParseModelRef(modelRef); err == nil && ref.ModelID != "" {
+			parsed = ref.Provider
+			auth = ref.AuthMethod
+			modID = ref.ModelID
+			if parsed != "" {
+				if auth == "" && r != nil && r.store != nil {
+					auth = r.store.ConnectionAuthMethod(parsed)
+				}
+				parsed, auth = NormalizeProviderAuth(parsed, auth)
+				canonical = strings.ToLower(FormatModelRef(parsed, auth, modID))
+			} else {
+				canonical = strings.ToLower(modID)
+			}
+		}
+
+		key := canonical + "\x00" + eff
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		cand := autoPoolCandidate{
+			cfg:            setting.ModelConfig{Model: modelRef, Effort: eff},
+			canonicalModel: canonical,
+			note:           sanitizeCandidateNote(userNote),
+			effortRank:     effortRankFor(eff),
+			orderIdx:       len(out),
+		}
+		if parsed != "" && modID != "" {
+			const scale = 1_000_000 / float64(priceProbeTokens)
+			if inM, inOK := EstimateCost(parsed, auth, modID, Usage{Input: priceProbeTokens}); inOK && inM.Currency != "" {
+				if outM, outOK := EstimateCost(parsed, auth, modID, Usage{Output: priceProbeTokens}); outOK &&
+					inM.Currency == outM.Currency && (inM.Amount > 0 || outM.Amount > 0) {
+					inPerM := math.Round(inM.Amount*scale*1e6) / 1e6
+					outPerM := math.Round(outM.Amount*scale*1e6) / 1e6
+					cand.priceKnown = true
+					cand.currency = inM.Currency
+					cand.inputPerM = inPerM
+					cand.outputPerM = outPerM
+					cand.blendedPrice = inPerM + 3*outPerM
+				}
+			}
+			if r != nil && r.store != nil {
+				if info, ok := r.store.cachedModel(parsed, auth, modID, func(ModelInfo) bool { return true }); ok {
+					if name := strings.TrimSpace(info.DisplayName); name != "" {
+						cand.displayName = name
+					}
+					if cand.note == "" && !cand.priceKnown {
+						cand.note = sanitizeCandidateNote(info.Description)
+					}
+				}
+			}
+		}
+		out = append(out, cand)
+	}
+
 	for _, raw := range pool {
 		entry := raw.Normalized()
 		if entry.IsZero() || setting.IsAutoModel(entry.Model) {
 			continue
 		}
 		if len(entry.Efforts) == 0 {
-			key := entry.Model + "\x00"
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			mc, sc := autoCandidateScore(entry.Model, "")
-			out = append(out, autoPoolCandidate{
-				cfg:        setting.ModelConfig{Model: entry.Model},
-				modelClass: mc,
-				score:      sc,
-			})
+			addCandidate(entry.Model, "", entry.Note)
 			continue
 		}
-		for _, eff := range entry.Efforts {
-			key := entry.Model + "\x00" + eff
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			mc, sc := autoCandidateScore(entry.Model, eff)
-			out = append(out, autoPoolCandidate{
-				cfg:        setting.ModelConfig{Model: entry.Model, Effort: eff},
-				modelClass: mc,
-				score:      sc,
-			})
+		efforts := slices.Clone(entry.Efforts)
+		sort.SliceStable(efforts, func(i, j int) bool {
+			return effortRankFor(efforts[i]) < effortRankFor(efforts[j])
+		})
+		for _, eff := range efforts {
+			addCandidate(entry.Model, eff, entry.Note)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].score < out[j].score
-	})
-	return out
+	if len(out) == 0 {
+		return nil, false
+	}
+
+	allPricedSameCurrency := true
+	allSameModel := true
+	firstCurrency := out[0].currency
+	firstModel := out[0].canonicalModel
+	for _, c := range out {
+		if !c.priceKnown || c.currency != firstCurrency {
+			allPricedSameCurrency = false
+		}
+		if c.canonicalModel != firstModel {
+			allSameModel = false
+		}
+	}
+
+	if allPricedSameCurrency {
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].blendedPrice != out[j].blendedPrice {
+				return out[i].blendedPrice < out[j].blendedPrice
+			}
+			if out[i].effortRank != out[j].effortRank {
+				return out[i].effortRank < out[j].effortRank
+			}
+			return out[i].orderIdx < out[j].orderIdx
+		})
+		tier := 1
+		out[0].tier = tier
+		for i := 1; i < len(out); i++ {
+			if out[i].blendedPrice > out[i-1].blendedPrice || out[i].effortRank > out[i-1].effortRank {
+				tier++
+			}
+			out[i].tier = tier
+		}
+		return out, true
+	}
+
+	if allSameModel {
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].effortRank != out[j].effortRank {
+				return out[i].effortRank < out[j].effortRank
+			}
+			return out[i].orderIdx < out[j].orderIdx
+		})
+		for i := range out {
+			out[i].tier = out[i].effortRank + 1
+		}
+		return out, true
+	}
+
+	return out, false
 }
 
-func autoPoolWalkOrder(n, start int) []int {
+func compareComparableCandidates(a, b autoPoolCandidate) (int, bool) {
+	if a.canonicalModel != "" && a.canonicalModel == b.canonicalModel {
+		switch {
+		case a.effortRank < b.effortRank:
+			return -1, true
+		case a.effortRank > b.effortRank:
+			return 1, true
+		default:
+			return 0, true
+		}
+	}
+	if a.priceKnown && b.priceKnown && a.currency == b.currency {
+		switch {
+		case a.blendedPrice < b.blendedPrice:
+			return -1, true
+		case a.blendedPrice > b.blendedPrice:
+			return 1, true
+		case a.effortRank < b.effortRank:
+			return -1, true
+		case a.effortRank > b.effortRank:
+			return 1, true
+		default:
+			return 0, true
+		}
+	}
+	return 0, false
+}
+
+func effortRankFor(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "off", "none":
+		return 0
+	case "minimal":
+		return 1
+	case "low":
+		return 2
+	case "", "medium":
+		return 3
+	case "high":
+		return 4
+	case "xhigh":
+		return 5
+	case "max":
+		return 6
+	default:
+		return 3
+	}
+}
+
+func formatCandidatePrice(inPerM, outPerM float64, cur Currency) string {
+	prefix := string(cur) + " "
+	switch cur {
+	case CurrencyUSD:
+		prefix = "$"
+	case CurrencyCNY:
+		prefix = "¥"
+	}
+	formatRate := func(v float64) string {
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return fmt.Sprintf("%s%s/%s%s", prefix, formatRate(inPerM), prefix, formatRate(outPerM))
+}
+
+func autoPoolWalkOrder(n, start int, preferUpward bool) []int {
 	order := make([]int, 0, n)
 	order = append(order, start)
+	if preferUpward {
+		for i := start + 1; i < n; i++ {
+			order = append(order, i)
+		}
+		for i := start - 1; i >= 0; i-- {
+			order = append(order, i)
+		}
+		return order
+	}
 	for delta := 1; start+delta < n || start-delta >= 0; delta++ {
 		if start+delta < n {
 			order = append(order, start+delta)
@@ -508,9 +699,9 @@ func autoPoolWalkOrder(n, start int) []int {
 	return order
 }
 
-func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCandidate) bool {
+func (r *Router) activeAutoPoolIndex(st *RouteSessionState, expanded []autoPoolCandidate) int {
 	if st == nil {
-		return false
+		return -1
 	}
 	norm := normalizeResolvedModel(st.Active)
 	effortMatches := func(candEffort string) bool {
@@ -523,13 +714,14 @@ func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCand
 		}
 		return strings.EqualFold(eff, norm.ThinkingEffort)
 	}
-	for _, cand := range expanded {
-		if !st.ActiveCandidate.IsZero() && cand.cfg == st.ActiveCandidate {
-			if effortMatches(cand.cfg.Effort) {
-				return true
+	if !st.ActiveCandidate.IsZero() {
+		for i, cand := range expanded {
+			if cand.cfg == st.ActiveCandidate && effortMatches(cand.cfg.Effort) {
+				return i
 			}
-			continue
 		}
+	}
+	for i, cand := range expanded {
 		parsed, err := ParseModelRef(cand.cfg.Model)
 		if err != nil || parsed.ModelID == "" {
 			continue
@@ -546,92 +738,17 @@ func (r *Router) activeInAutoPool(st *RouteSessionState, expanded []autoPoolCand
 		if !effortMatches(cand.cfg.Effort) {
 			continue
 		}
-		return true
+		return i
 	}
-	return false
+	return -1
 }
 
-var lightweightModelTokens = []string{
-	"flash", "mini", "haiku", "nano", "lite", "small", "fast", "instant", "tiny",
-	"3b", "7b", "8b", "14b",
-}
-
-var flagshipModelTokens = []string{
-	"opus", "ultra", "neon", "o1", "o3", "o4", "r1", "reasoner", "gpt-5", "pro", "max", "codex",
-}
-
-func autoCandidateScore(modelRef, effort string) (int, int) {
-	modelID := strings.ToLower(strings.TrimSpace(modelRef))
-	if parsed, err := ParseModelRef(modelRef); err == nil && parsed.ModelID != "" {
-		modelID = strings.ToLower(parsed.ModelID)
-	}
-	modelClass := 2
-	switch {
-	case containsModelToken(modelID, lightweightModelTokens):
-		modelClass = 1
-	case containsModelToken(modelID, flagshipModelTokens):
-		modelClass = 3
-	}
-	effortRank := 2
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none", "minimal":
-		effortRank = 0
-	case "low":
-		effortRank = 1
-	case "":
-		if modelClass == 1 {
-			effortRank = 1
-		}
-	case "medium":
-		effortRank = 2
-	case "high":
-		effortRank = 3
-	case "xhigh", "max":
-		effortRank = 4
-	}
-	return modelClass, modelClass*10 + effortRank
-}
-
-func containsModelToken(modelID string, tokens []string) bool {
-	for _, tok := range tokens {
-		if containsWordToken(modelID, tok) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsWordToken(s, phrase string) bool {
-	if phrase == "" || len(s) < len(phrase) {
-		return false
-	}
-	for offset := 0; offset <= len(s)-len(phrase); {
-		idx := strings.Index(s[offset:], phrase)
-		if idx < 0 {
-			return false
-		}
-		start := offset + idx
-		end := start + len(phrase)
-		leftOK := start == 0 || !isASCIIWordByte(s[start-1])
-		rightOK := end == len(s) || !isASCIIWordByte(s[end])
-		if leftOK && rightOK {
-			return true
-		}
-		offset = start + 1
-	}
-	return false
-}
-
-func isASCIIWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
-}
-
-func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCandidate, prompt string, hasImages bool) (int, string, bool) {
+func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCandidate, poolOrdered bool, warmActiveIdx int, warmPrefixTokens int, hints RouteHints, estTokens int) (int, string, bool) {
 	if r == nil || r.settings == nil || len(expanded) <= 1 {
 		return 0, "", false
 	}
-	trimmedPrompt := strings.TrimSpace(prompt)
-	if trimmedPrompt == "" && !hasImages {
+	trimmedPrompt := strings.TrimSpace(hints.Prompt)
+	if trimmedPrompt == "" && !hints.HasImages {
 		return 0, "", false
 	}
 	data := r.settings()
@@ -658,11 +775,8 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 		return 0, "", false
 	}
 
-	sysPrompt := r.buildAutoRouterSystemPrompt(expanded)
-	userText := truncateRunes(trimmedPrompt, maxAutoRouterPromptRunes)
-	if hasImages {
-		userText += "\n\n[attachments: images]"
-	}
+	sysPrompt := r.buildAutoRouterSystemPrompt(expanded, poolOrdered, warmActiveIdx, warmPrefixTokens)
+	userText := buildAutoRouterUserMessage(trimmedPrompt, hints, estTokens)
 	resp, err := client.CompleteUncached(callCtx, sysPrompt, []core.Message{core.UserMessage(userText, nil)}, nil, 128)
 	if err != nil {
 		return 0, "", false
@@ -677,21 +791,85 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	return idx, reason, true
 }
 
-func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate) string {
+func buildAutoRouterUserMessage(trimmedPrompt string, hints RouteHints, estTokens int) string {
+	userText := truncateRunes(trimmedPrompt, maxAutoRouterPromptRunes)
+	var meta []string
+	if hints.HasImages {
+		meta = append(meta, "attachments: images")
+	}
+	if estTokens >= 1000 {
+		meta = append(meta, fmt.Sprintf("context: ~%dk tokens", estTokens/1000))
+	}
+	if hints.Session != nil {
+		if hints.Session.TurnCount > 0 {
+			meta = append(meta, fmt.Sprintf("turn: %d", hints.Session.TurnCount+1))
+		}
+		if hints.Session.RecentError {
+			meta = append(meta, "previous turn had errors/tool failures")
+		}
+	}
+	if len(meta) == 0 {
+		return userText
+	}
+	if userText == "" {
+		return "[" + strings.Join(meta, "; ") + "]"
+	}
+	return userText + "\n\n[" + strings.Join(meta, "; ") + "]"
+}
+
+func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate, poolOrdered bool, warmActiveIdx int, warmPrefixTokens int) string {
 	var sb strings.Builder
 	sb.WriteString("You are a model router. Choose the best candidate from the numbered list below for the user's request.\n\n")
 	sb.WriteString("Routing policy:\n")
 	sb.WriteString(r.AutoRoutingInstruction())
-	sb.WriteString("\n\nCandidates (ordered from lightest to strongest):\n")
+	if poolOrdered {
+		sb.WriteString("\n\nCandidates (ordered from lightest to strongest):\n")
+	} else {
+		sb.WriteString("\n\nCandidates (not ordered by strength; judge each model's capability and effort yourself):\n")
+	}
 	for i, cand := range expanded {
 		fmt.Fprintf(&sb, "%d: %s", i+1, cand.cfg.Model)
+		if cand.displayName != "" && !strings.EqualFold(cand.displayName, cand.cfg.Model) {
+			fmt.Fprintf(&sb, " [%s]", cand.displayName)
+		}
 		if cand.cfg.Effort != "" {
 			fmt.Fprintf(&sb, " (effort: %s)", cand.cfg.Effort)
 		}
+		if cand.priceKnown {
+			fmt.Fprintf(&sb, " (%s per 1M in/out)", formatCandidatePrice(cand.inputPerM, cand.outputPerM, cand.currency))
+		}
+		if cand.note != "" {
+			fmt.Fprintf(&sb, " — %s", cand.note)
+		}
 		sb.WriteByte('\n')
+	}
+	if warmActiveIdx >= 0 && warmActiveIdx < len(expanded) {
+		active := expanded[warmActiveIdx]
+		var sameModelHigher []string
+		for i, cand := range expanded {
+			if i != warmActiveIdx && cand.canonicalModel != "" && cand.canonicalModel == active.canonicalModel && cand.effortRank > active.effortRank {
+				sameModelHigher = append(sameModelHigher, fmt.Sprintf("#%d", i+1))
+			}
+		}
+		fmt.Fprintf(&sb, "\nWarm session context:\nThe conversation currently uses #%d with a warm prompt cache (~%dk tokens). Keep #%d unless the new request clearly requires stronger capability.",
+			warmActiveIdx+1, max(1, warmPrefixTokens/1000), warmActiveIdx+1)
+		if len(sameModelHigher) > 0 {
+			fmt.Fprintf(&sb, " If escalation is needed, prefer raising effort on the same model (%s) before switching to a different model (which invalidates the prompt cache).\n",
+				strings.Join(sameModelHigher, ", "))
+		} else {
+			sb.WriteString(" Switching to a different model invalidates the prompt cache.\n")
+		}
 	}
 	sb.WriteString("\nReply with ONLY a JSON object: {\"choice\": <1-based integer>, \"reason\": \"<1-3 word label>\"}")
 	return sb.String()
+}
+
+func sanitizeCandidateNote(s string) string {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(truncateRunes(strings.Join(fields, " "), 80))
 }
 
 func parseAutoRouterChoice(raw string, count int) (int, string, bool) {
