@@ -66,12 +66,12 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 	rProv := stubAutoRouterProvider{
 		selectionProvider: selectionProvider{name: providerKey(routerVendor, AuthAPIKey)},
 		driver: aitest.New(
-			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 1. simple -> flash
-			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 2. image -> skips TextOnly flash
-			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 2b. longCtx -> skips 272k gpt-5.4 -> neon
-			aitest.Says(`{"choice": 3, "reason": "standard"}`), // 3. standard -> gpt-5.4/medium
+			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 1. simple -> flash (idx 0)
+			aitest.Says(`{"choice": 2, "reason": "standard"}`), // 2. image -> skips TextOnly flash, lands on gpt-5.4/medium (idx 1)
+			aitest.Says(`{"choice": 2, "reason": "standard"}`), // 2b. longCtx -> skips 272k gpt-5.4 (idx 1,2) -> neon (idx 3)
+			aitest.Says(`{"choice": 2, "reason": "standard"}`), // 3. standard -> gpt-5.4/medium (idx 1)
 			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 4. warm sticky -> stays on gpt-5.4/medium
-			aitest.Says(`{"choice": 5, "reason": "complex"}`),  // 5. warm escalate -> flagship high
+			aitest.Says(`{"choice": 5, "reason": "complex"}`),  // 5. warm escalate -> neon/high (idx 4)
 			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 6. cold -> back to flash
 			aitest.Says(`{"choice": 1, "reason": "fast"}`),     // 7. after pool edit -> flash
 			aitest.Says(`{"choice": 3, "reason": "complex"}`),  // 8a. subagent complex (pool has 3 entries now: flash, neon/low, neon/high) -> neon/high
@@ -84,6 +84,21 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 	Register(Meta{Provider: googleVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return gProv, nil })
 	Register(Meta{Provider: openaiVendor, AuthMethod: AuthSubscription}, func(context.Context) (Provider, error) { return oProv, nil })
 	Register(Meta{Provider: routerVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return rProv, nil })
+	RegisterCostEstimator(googleVendor, AuthVertex, func(modelID string, usage Usage) (Money, bool) {
+		switch modelID {
+		case "gemini-2.5-flash":
+			return Money{Amount: float64(usage.Input)*0.15/1e6 + float64(usage.Output)*0.60/1e6, Currency: CurrencyUSD}, true
+		case "gemini-4-neon":
+			return Money{Amount: float64(usage.Input)*3.0/1e6 + float64(usage.Output)*15.0/1e6, Currency: CurrencyUSD}, true
+		}
+		return Money{}, false
+	})
+	RegisterCostEstimator(openaiVendor, AuthSubscription, func(modelID string, usage Usage) (Money, bool) {
+		if modelID == "gpt-5.4" {
+			return Money{Amount: float64(usage.Input)*2.5/1e6 + float64(usage.Output)*10.0/1e6, Currency: CurrencyUSD}, true
+		}
+		return Money{}, false
+	})
 	t.Cleanup(func() {
 		Unregister(googleVendor, AuthVertex)
 		Unregister(openaiVendor, AuthSubscription)
@@ -550,5 +565,173 @@ func TestAutoRoutingInstructionAndParser(t *testing.T) {
 	}
 	if _, _, ok := parseAutoRouterChoice("not a choice", 3); ok {
 		t.Fatal("invalid output should be rejected")
+	}
+}
+
+func TestRouterAutoPoolPricingOrderAndUnpricedPrompt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		pricedVendor   ProviderID = "auto-priced-vendor"
+		unpricedVendor ProviderID = "auto-unpriced-vendor"
+		routerVendor   ProviderID = "auto-unpriced-router"
+	)
+	pProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(pricedVendor, AuthAPIKey)},
+		efforts:           []string{"low", "medium", "high"},
+		defaultEffort:     "medium",
+	}
+	uProv := effortSelectionProvider{
+		selectionProvider: selectionProvider{name: providerKey(unpricedVendor, AuthVertex)},
+		efforts:           []string{"low", "medium", "high"},
+		defaultEffort:     "medium",
+	}
+	rProv := stubAutoRouterProvider{
+		selectionProvider: selectionProvider{name: providerKey(routerVendor, AuthAPIKey)},
+		driver: aitest.New(
+			aitest.Says(`{"choice": 3, "reason": "trivial greeting"}`), // hi -> helium (low)
+			aitest.Says(`{"choice": 4, "reason": "simple"}`),           // warm on neon (high), router suggests neon (low) -> sticky
+			aitest.Says(`{"choice": 2, "reason": "deep debug"}`),       // warm on neon (high), router escalates to carbon (high)
+		),
+	}
+	RegisterProviderDisplay(pricedVendor, ProviderDisplay{Name: "Priced Vendor"})
+	RegisterProviderDisplay(unpricedVendor, ProviderDisplay{Name: "Unpriced Vendor"})
+	RegisterProviderDisplay(routerVendor, ProviderDisplay{Name: "Unpriced Router"})
+	Register(Meta{Provider: pricedVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return pProv, nil })
+	Register(Meta{Provider: unpricedVendor, AuthMethod: AuthVertex}, func(context.Context) (Provider, error) { return uProv, nil })
+	Register(Meta{Provider: routerVendor, AuthMethod: AuthAPIKey}, func(context.Context) (Provider, error) { return rProv, nil })
+	RegisterCostEstimator(pricedVendor, AuthAPIKey, func(modelID string, usage Usage) (Money, bool) {
+		switch modelID {
+		case "opaque-expensive":
+			return Money{Amount: float64(usage.Input)*15.0/1e6 + float64(usage.Output)*75.0/1e6, Currency: CurrencyUSD}, true
+		case "opaque-cheap":
+			return Money{Amount: float64(usage.Input)*0.2/1e6 + float64(usage.Output)*0.8/1e6, Currency: CurrencyUSD}, true
+		}
+		return Money{}, false
+	})
+	t.Cleanup(func() {
+		Unregister(pricedVendor, AuthAPIKey)
+		Unregister(unpricedVendor, AuthVertex)
+		Unregister(routerVendor, AuthAPIKey)
+	})
+
+	store, err := NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Connect(pricedVendor, AuthAPIKey)
+	_ = store.Connect(unpricedVendor, AuthVertex)
+	_ = store.Connect(routerVendor, AuthAPIKey)
+	_ = store.CacheModels(unpricedVendor, AuthVertex, []ModelInfo{
+		{ID: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", ContextWindow: 1_000_000},
+		{ID: "gemini-4-helium", DisplayName: "Gemini 4 Helium", ContextWindow: 1_000_000},
+		{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon", ContextWindow: 1_000_000},
+	})
+
+	// 1. Opaque priced models sort strictly by cost without relying on model name tokens.
+	pricedRouter := NewRouter(store, func() *setting.Data { return &setting.Data{} })
+	pricedExpanded, ordered := pricedRouter.expandAutoPool([]setting.AutoModelEntry{
+		{Model: string(pricedVendor) + ":api_key/opaque-expensive", Efforts: []string{"high", "low"}},
+		{Model: string(pricedVendor) + ":api_key/opaque-cheap"},
+	})
+	if !ordered {
+		t.Fatal("expected priced pool to be marked ordered")
+	}
+	if len(pricedExpanded) != 3 ||
+		!strings.HasSuffix(pricedExpanded[0].cfg.Model, "/opaque-cheap") ||
+		pricedExpanded[1].cfg.Effort != "low" ||
+		pricedExpanded[2].cfg.Effort != "high" {
+		t.Fatalf("unexpected priced order: %+v", pricedExpanded)
+	}
+	pricedPrompt := pricedRouter.buildAutoRouterSystemPrompt(pricedExpanded, ordered, -1, 0)
+	if !strings.Contains(pricedPrompt, "ordered from lightest to strongest") || !strings.Contains(pricedPrompt, "$0.2/$0.8 per 1M in/out") {
+		t.Fatalf("priced prompt missing expected order/price info:\n%s", pricedPrompt)
+	}
+
+	// 2. Unpriced models never claim lightest-to-strongest order, sort efforts per model, and pass warm context.
+	carbonRef := string(unpricedVendor) + ":vertex/gemini-4-carbon"
+	heliumRef := string(unpricedVendor) + ":vertex/gemini-4-helium"
+	neonRef := string(unpricedVendor) + ":vertex/gemini-4-neon"
+	data := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotMain:   {Model: setting.AutoRouteName},
+			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
+		},
+		Auto: []setting.AutoModelEntry{
+			{Model: carbonRef, Efforts: []string{"high", "low"}},
+			{Model: heliumRef, Efforts: []string{"low"}},
+			{Model: neonRef, Efforts: []string{"high", "low"}},
+		},
+	}
+	router := NewRouter(store, func() *setting.Data { return data })
+	unpricedExpanded, ordered := router.expandAutoPool(data.Auto)
+	if ordered {
+		t.Fatal("expected unpriced multi-model pool not to be marked ordered")
+	}
+	// Expected order: carbon(low), carbon(high), helium(low), neon(low), neon(high)
+	if len(unpricedExpanded) != 5 ||
+		unpricedExpanded[0].cfg.Effort != "low" ||
+		unpricedExpanded[1].cfg.Effort != "high" ||
+		!strings.HasSuffix(unpricedExpanded[2].cfg.Model, "/gemini-4-helium") ||
+		unpricedExpanded[3].cfg.Effort != "low" ||
+		unpricedExpanded[4].cfg.Effort != "high" {
+		t.Fatalf("unexpected unpriced expansion: %+v", unpricedExpanded)
+	}
+	unpricedPrompt := router.buildAutoRouterSystemPrompt(unpricedExpanded, ordered, 4, 24000)
+	if strings.Contains(unpricedPrompt, "ordered from lightest to strongest") {
+		t.Fatalf("unpriced prompt must not claim lightest-to-strongest order:\n%s", unpricedPrompt)
+	}
+	if !strings.Contains(unpricedPrompt, "[Gemini 4 Helium]") || !strings.Contains(unpricedPrompt, "Warm session context:") || !strings.Contains(unpricedPrompt, "#5") {
+		t.Fatalf("unpriced prompt missing display name or warm session context:\n%s", unpricedPrompt)
+	}
+
+	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	hiRes, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "hi", Now: t0},
+	})
+	if err != nil {
+		t.Fatalf("Route(hi) error = %v", err)
+	}
+	if hiRes.ModelID != "gemini-4-helium" || hiRes.ThinkingEffort != "low" {
+		t.Fatalf("Route(hi) = %s/%s, want gemini-4-helium/low", hiRes.ModelID, hiRes.ThinkingEffort)
+	}
+
+	neonHigh := ResolvedModel{
+		Provider:       uProv,
+		ProviderID:     unpricedVendor,
+		AuthMethod:     AuthVertex,
+		ModelID:        "gemini-4-neon",
+		ThinkingEffort: "high",
+	}
+	warmState := &RouteSessionState{
+		RouteName:       "auto",
+		Active:          neonHigh,
+		ActiveCandidate: setting.ModelConfig{Model: neonRef, Effort: "high"},
+		LastInferenceAt: t0,
+		PrefixTokens:    24000,
+	}
+	// Same-model downgrade (neon high -> neon low) stays sticky.
+	stickyRes, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "thanks", Now: t0.Add(30 * time.Second), Session: warmState},
+	})
+	if err != nil {
+		t.Fatalf("Route(warm same-model downgrade) error = %v", err)
+	}
+	if stickyRes.ModelID != "gemini-4-neon" || stickyRes.ThinkingEffort != "high" || !strings.HasPrefix(stickyRes.RouteReason, "sticky ") {
+		t.Fatalf("warm same-model downgrade = %+v, want sticky gemini-4-neon/high", stickyRes)
+	}
+
+	// Cross-model escalation chosen by router (neon high -> carbon high) escalates.
+	escRes, err := router.Route(context.Background(), RouteRequest{
+		Slot:  setting.SlotMain,
+		Hints: RouteHints{Prompt: "debug subtle memory corruption", Now: t0.Add(60 * time.Second), Session: warmState},
+	})
+	if err != nil {
+		t.Fatalf("Route(warm escalate) error = %v", err)
+	}
+	if escRes.ModelID != "gemini-4-carbon" || escRes.ThinkingEffort != "high" || !strings.HasPrefix(escRes.RouteReason, "escalate:") {
+		t.Fatalf("warm escalate = %+v, want escalate gemini-4-carbon/high", escRes)
 	}
 }
