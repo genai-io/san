@@ -395,6 +395,33 @@ func (h *Host) handleQuotaCommand(args string) {
 
 // ── /think ──────────────────────────────────────────────────────────────────
 
+func (h *Host) setThinkingEffort(args string) error {
+	if h.provider == nil || h.currentModel == nil || h.store == nil {
+		return fmt.Errorf("no active model to adjust thinking effort")
+	}
+	efforts := llm.ThinkingEffortsForModel(h.provider, h.store, h.currentModel)
+	if len(efforts) == 0 {
+		return fmt.Errorf("current model does not expose configurable thinking efforts")
+	}
+	arg := strings.TrimSpace(strings.ToLower(args))
+	if arg == "" || arg == "toggle" {
+		h.CycleThinkingEffort()
+		return nil
+	}
+	if arg == "off" && !slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "off") }) &&
+		slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "none") }) {
+		arg = "none"
+	}
+	for _, allowed := range efforts {
+		if strings.EqualFold(arg, allowed) {
+			h.applyThinkingEffort(allowed, true)
+			_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, allowed)
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid thinking effort %q (allowed: %s)", args, strings.Join(efforts, "|"))
+}
+
 func (h *Host) handleThinkCommand(args string) {
 	if h.provider == nil || h.currentModel == nil || h.store == nil {
 		h.addNotice(chat.NoticeWarning, "No active model to adjust thinking effort.")
@@ -405,23 +432,9 @@ func (h *Host) handleThinkCommand(args string) {
 		h.addNotice(chat.NoticeInfo, "Current model does not expose configurable thinking efforts.")
 		return
 	}
-	arg := strings.TrimSpace(strings.ToLower(args))
-	if arg == "" || arg == "toggle" {
-		h.CycleThinkingEffort()
-		return
+	if err := h.setThinkingEffort(args); err != nil {
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Usage: /think [%s]", strings.Join(efforts, "|")))
 	}
-	if arg == "off" && !slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "off") }) &&
-		slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(e, "none") }) {
-		arg = "none"
-	}
-	for _, allowed := range efforts {
-		if strings.EqualFold(arg, allowed) {
-			h.applyThinkingEffort(allowed, true)
-			_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, allowed)
-			return
-		}
-	}
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Usage: /think [%s]", strings.Join(efforts, "|")))
 }
 
 // ── /init & /trust ──────────────────────────────────────────────────────────

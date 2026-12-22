@@ -66,6 +66,11 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
+	if h.handleDeskDirectSubmission(text) {
+		h.recordInputHistory(text, false)
+		return
+	}
+
 	// While a turn is streaming, compacting, or summarizing a branch, only side
 	// commands (/btw, /recap, /group) execute immediately; all other slash commands
 	// and prompts queue until the boundary finishes.
@@ -102,6 +107,10 @@ func (h *Host) executeSubmission(text string, background bool) {
 			h.recordInputHistory(text, background)
 			return
 		}
+	}
+	if h.handleDeskDirectSubmission(text) {
+		h.recordInputHistory(text, background)
+		return
 	}
 
 	if (h.provider == nil || h.currentModel == nil) && h.activeRoute == "" {
@@ -275,9 +284,11 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+		h.reminders.RequeueProvider(reminder.ProviderDesk)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 	msg = h.attachWaitingGroupMessages(msg)
+	msg = h.attachWaitingDeskMessages(msg)
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
@@ -319,8 +330,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
 		um.SetImages(imgs)
 	}
-	h.view.Document.Append(um)
-	h.view.Transcript.ScrollToBottom()
+	h.appendDocumentNode(um)
 	h.streaming = true
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
@@ -351,9 +361,11 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		if h.reminders != nil {
 			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 		msg = h.attachWaitingGroupMessages(msg)
+		msg = h.attachWaitingDeskMessages(msg)
 		if err := h.runtime.SendInput(runtime.PendingInput{
 			Message:     msg,
 			FromUser:    true,
@@ -830,7 +842,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 	case sdkagent.InferenceStart:
 		h.streaming = true
 		if e.Attempt > 1 && h.lastFailedAssistant != nil {
-			h.view.Document.Remove(h.lastFailedAssistant)
+			h.removeDocumentNode(h.lastFailedAssistant)
 			h.lastFailedAssistant = nil
 		}
 		label := ""
@@ -841,7 +853,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
-		h.view.Document.Append(am)
+		h.appendDocumentNode(am)
 		return true
 
 	case sdkagent.InferenceUpdate:
@@ -851,7 +863,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if h.activeAssistant != nil {
 			h.activeAssistant.Finish(false)
 			if h.activeAssistant.Empty() {
-				h.view.Document.Remove(h.activeAssistant)
+				h.removeDocumentNode(h.activeAssistant)
 			} else if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 				// Remember failed attempt output so a retry replaces it cleanly.
 				h.lastFailedAssistant = h.activeAssistant
@@ -877,7 +889,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
-				h.view.Document.Append(node)
+				h.appendDocumentNode(node)
 			}
 			if len(h.activeTools) > 0 {
 				h.view.Wait.Stop()
@@ -889,6 +901,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
 			tc.SetInput(e.Args)
 		}
+		h.syncDeskState()
 
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
@@ -931,6 +944,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			}
 			delete(h.activeTools, e.ID)
 		}
+		h.syncDeskState()
 		tr := core.ToolResult{
 			ToolCallID: e.ID,
 			ToolName:   e.Name,
@@ -977,10 +991,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
-			h.view.Document.Append(chat.NewMemoryRecallNotice(titles, true))
-			if h.view.Transcript.PinnedBottom() {
-				h.view.Transcript.ScrollToBottom()
-			}
+			h.appendDocumentNode(chat.NewMemoryRecallNotice(titles, true))
 		}
 
 	case core.TurnEnded:
@@ -1226,6 +1237,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
+	h.recordDeskTurnOutcome(stopErr, result.StopReason)
 	h.syncGroupState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()

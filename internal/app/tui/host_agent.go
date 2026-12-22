@@ -60,6 +60,7 @@ func (h *Host) wireReminderProviders() {
 		return h.cachedProjectInstructions
 	})
 	h.reminders.Register(reminder.ProviderGroup, group.Roster)
+	h.reminders.Register(reminder.ProviderDesk, h.deskReminder)
 	h.reminders.Register(reminder.ProviderSubagentModels, h.subagentModelsReminder)
 }
 
@@ -192,7 +193,9 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 		disabled[tool.ToolSendMessage] = true
 		disabled[tool.ToolAgentStop] = true
 	}
-	if group.Roster() != "" {
+	if h.isDeskHost() {
+		disabled[tool.ToolSendMessage] = true
+	} else if group.Roster() != "" || h.deskActiveForModel() {
 		delete(disabled, tool.ToolSendMessage)
 	}
 	return disabled
@@ -216,9 +219,11 @@ func (h *Host) promptParams() runtime.BuildParams {
 		},
 		DisabledTools:  h.effectiveDisabledTools(),
 		MCPTools:       mcpTools,
+		NativeTools:    h.deskNativeTools(),
 		AutoMemory:     h.currentAutoMemory(),
 		Skills:         h.skills,
 		GroupRoster:    group.Roster,
+		DeskReminder:   h.deskReminder,
 		SubagentModels: h.subagentModelsReminder,
 		DocsDir:        runtime.EnsureDocsDir(),
 	}

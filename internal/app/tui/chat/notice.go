@@ -257,7 +257,7 @@ func renderAgentNoticeLine(th *theme.Theme, content string, width int, colors ma
 			return renderMemberLine(th, "●", "From", name, subject, width, colors, note)
 		}
 	}
-	content = strings.Join(strings.Fields(content), " ")
+	content = sanitizeSingleLine(content)
 	line := th.Fg(th.Dim, "●") + th.Fg(th.Text, " "+content)
 	return TruncateText(line, max(1, width))
 }

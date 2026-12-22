@@ -1,0 +1,460 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
+	"github.com/genai-io/san/internal/group"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
+)
+
+type deskSessionArgs struct {
+	Action   string   `json:"action" description:"inspect, models, update, or remove"`
+	Member   string   `json:"member,omitempty" description:"Single target session name (for inspect or update)"`
+	Members  []string `json:"members,omitempty" description:"Multiple session names (for batch update or remove)"`
+	NewName  string   `json:"new_name,omitempty" description:"New short lowercase slug name (for single-session update)"`
+	Role     string   `json:"role,omitempty" description:"Short description of what the session owns (for update)"`
+	Mode     string   `json:"mode,omitempty" description:"Operation mode: normal, accept-edits, autopilot, or yolo (for update)"`
+	Model    string   `json:"model,omitempty" description:"Model name/ref or \"auto\" (for update; call action=models first if unsure)"`
+	Thinking string   `json:"thinking,omitempty" description:"Thinking effort such as off, low, medium, high (for update)"`
+	KeepOnly bool     `json:"keep_only,omitempty" description:"With action=remove: keep ONLY members and remove all other sessions from Desk"`
+	MaxBytes int      `json:"max_bytes,omitempty" description:"Optional transcript byte limit for inspect (default 4096, max 8192)"`
+}
+
+type deskMessageArgs struct {
+	To             []string `json:"to,omitempty" description:"Target session name(s) without @, or [\"all\"] to broadcast to all online sessions"`
+	Group          string   `json:"group,omitempty" description:"Optional: broadcast to all online members in this horizontal group"`
+	Except         []string `json:"except,omitempty" description:"Optional: session names to exclude when broadcasting"`
+	Reply          string   `json:"reply,omitempty" description:"For broadcasts: \"none\" (default, FYI with no reply storm) or \"report\" (collect one reply per session)"`
+	Subject        string   `json:"subject,omitempty" description:"Optional short subject line"`
+	Message        string   `json:"message" description:"Directive or broadcast message body"`
+	IncludeOffline bool     `json:"include_offline,omitempty" description:"Also queue broadcasts for offline sessions"`
+}
+
+type deskGroupArgs struct {
+	Action  string   `json:"action" description:"link (create or join), unlink (remove members), or disband"`
+	Group   string   `json:"group" description:"Horizontal peer group name"`
+	Members []string `json:"members,omitempty" description:"Session names for link or unlink"`
+	Move    bool     `json:"move,omitempty" description:"Allow moving a session that is already in another group"`
+}
+
+type deskWatchArgs struct {
+	Action string `json:"action" description:"add, list, or cancel"`
+	Source string `json:"source,omitempty" description:"Session name to wait on (for add)"`
+	Target string `json:"target,omitempty" description:"Session name to notify once source finishes cleanly (for add)"`
+	Prompt string `json:"prompt,omitempty" description:"Directive sent to target when triggered (for add)"`
+	ID     string `json:"id,omitempty" description:"Watch ID to cancel (for cancel)"`
+}
+
+func (h *Host) deskNativeTools() []core.Tool {
+	if !h.isDeskHost() {
+		return nil
+	}
+	return []core.Tool{
+		sdkagent.ToolFunc("DeskSession", "Inspect, list available models, configure (rename/role/mode/model/thinking), or remove attached Desk sessions.", h.execDeskSession),
+		sdkagent.ToolFunc("DeskMessage", "Send a message to one or more Desk sessions, or broadcast to all/a group (defaults to reply=\"none\" to avoid reply storms).", h.execDeskMessage),
+		sdkagent.ToolFunc("DeskGroup", "Link sessions into a horizontal peer Group, unlink members, or disband a Group.", h.execDeskGroup),
+		sdkagent.ToolFunc("DeskWatch", "Manage one-shot handoff rules: when a session finishes cleanly, automatically notify another session.", h.execDeskWatch),
+	}
+}
+
+func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkagent.Result, error) {
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	switch act {
+	case "inspect":
+		name := strings.TrimPrefix(strings.TrimSpace(args.Member), "@")
+		if name == "" && len(args.Members) > 0 {
+			name = strings.TrimPrefix(strings.TrimSpace(args.Members[0]), "@")
+		}
+		if name == "" {
+			return sdkagent.Result{}, fmt.Errorf("member is required for inspect")
+		}
+		var target *desk.Member
+		for _, m := range desk.Members() {
+			if m.Name == name {
+				cp := m
+				target = &cp
+				break
+			}
+		}
+		if target == nil {
+			return sdkagent.Result{}, fmt.Errorf("member %q not found on Desk", name)
+		}
+		maxBytes := args.MaxBytes
+		if maxBytes <= 0 {
+			maxBytes = 4096
+		}
+		if maxBytes > 8192 {
+			maxBytes = 8192
+		}
+		tail, err := desk.InspectSessionTail(ctx, target.SessionPath, 3, maxBytes)
+		if err != nil {
+			return sdkagent.Result{}, err
+		}
+		header := fmt.Sprintf("Session: %s\nCWD: %s\n", desk.MemberSummaryLine(*target), target.Cwd)
+		return sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail)), nil
+
+	case "models":
+		refs := h.autopilotModelRefs()
+		lines := make([]string, 0, len(refs)+1)
+		lines = append(lines, "auto (automatic router)")
+		lines = append(lines, refs...)
+		return sdkagent.TextResult("Available models:\n- " + strings.Join(lines, "\n- ")), nil
+
+	case "update":
+		targets := collectMemberTargets(args.Member, args.Members)
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("member or members is required for update")
+		}
+		if len(targets) > 1 && strings.TrimSpace(args.NewName) != "" {
+			return sdkagent.Result{}, fmt.Errorf("new_name can only be set when updating a single member")
+		}
+		patch := desk.ConfigurePatch{
+			NewName:  strings.TrimPrefix(strings.TrimSpace(args.NewName), "@"),
+			Role:     strings.TrimSpace(args.Role),
+			Mode:     strings.TrimSpace(args.Mode),
+			Model:    strings.TrimSpace(args.Model),
+			Thinking: strings.TrimSpace(args.Thinking),
+		}
+		if patch == (desk.ConfigurePatch{}) {
+			return sdkagent.Result{}, fmt.Errorf("provide at least one field to update (new_name, role, mode, model, or thinking)")
+		}
+		var okList, errList []string
+		for _, member := range targets {
+			online, err := desk.SendConfigure(member, patch)
+			if err != nil {
+				errList = append(errList, fmt.Sprintf("%s: %v", member, err))
+				continue
+			}
+			if !online && h.engine != nil {
+				m, p := member, patch
+				h.engine.Update(func() {
+					h.applyLocalDeskMemberConfigure(m, p)
+				})
+			}
+			label := member
+			if patch.NewName != "" {
+				label = member + " → " + patch.NewName
+			}
+			if online {
+				okList = append(okList, label+" (applies within 1s)")
+			} else {
+				okList = append(okList, label+" (offline updated)")
+			}
+		}
+		if len(okList) == 0 && len(errList) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
+		}
+		out := "Updated: " + strings.Join(okList, ", ")
+		if len(errList) > 0 {
+			out += ". Errors: " + strings.Join(errList, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	case "remove":
+		targets := collectMemberTargets(args.Member, args.Members)
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("members are required for remove")
+		}
+		if args.KeepOnly {
+			keep := make(map[string]bool, len(targets))
+			for _, t := range targets {
+				keep[t] = true
+			}
+			all := desk.Members()
+			var kept, toRemove []string
+			for _, m := range all {
+				if keep[m.Name] {
+					kept = append(kept, m.Name)
+				} else {
+					toRemove = append(toRemove, m.Name)
+				}
+			}
+			if len(kept) == 0 {
+				return sdkagent.Result{}, fmt.Errorf("none of the keep_only members matched current Desk sessions")
+			}
+			var removed, errs []string
+			for _, name := range toRemove {
+				if err := desk.RemoveMember(name); err != nil {
+					errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+				} else {
+					removed = append(removed, name)
+				}
+			}
+			if len(removed) > 0 && h.engine != nil {
+				cp := append([]string(nil), removed...)
+				h.engine.Update(func() { h.removeDeskMembersLocally(cp) })
+			}
+			if len(removed) == 0 && len(errs) == 0 {
+				return sdkagent.TextResult(fmt.Sprintf("No sessions removed; keeping: %s.", strings.Join(kept, ", "))), nil
+			}
+			out := fmt.Sprintf("Kept: %s. Removed from Desk: %s.", strings.Join(kept, ", "), strings.Join(removed, ", "))
+			if len(errs) > 0 {
+				out += " Errors: " + strings.Join(errs, "; ")
+			}
+			return sdkagent.TextResult(out), nil
+		}
+		var removed, errs []string
+		for _, name := range targets {
+			if err := desk.RemoveMember(name); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			} else {
+				removed = append(removed, name)
+			}
+		}
+		if len(removed) > 0 && h.engine != nil {
+			cp := append([]string(nil), removed...)
+			h.engine.Update(func() { h.removeDeskMembersLocally(cp) })
+		}
+		if len(removed) == 0 && len(errs) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errs, "; "))
+		}
+		out := fmt.Sprintf("Removed from Desk: %s.", strings.Join(removed, ", "))
+		if len(errs) > 0 {
+			out += " Errors: " + strings.Join(errs, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	default:
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want inspect, models, update, or remove)", act)
+	}
+}
+
+func collectMemberTargets(single string, many []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		n := strings.TrimPrefix(strings.TrimSpace(raw), "@")
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	add(single)
+	for _, m := range many {
+		add(m)
+	}
+	return out
+}
+
+func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagent.Result, error) {
+	msg := strings.TrimSpace(args.Message)
+	if msg == "" {
+		return sdkagent.Result{}, fmt.Errorf("message is required")
+	}
+	subj := strings.TrimSpace(args.Subject)
+	grp := strings.TrimSpace(args.Group)
+	targets := collectMemberTargets("", args.To)
+
+	if grp == "" && len(targets) == 0 {
+		return sdkagent.Result{}, fmt.Errorf("provide either to (session names or [\"all\"]) or group")
+	}
+	isAll := len(targets) == 1 && strings.EqualFold(targets[0], "all")
+	if grp != "" && len(targets) > 0 && !isAll {
+		return sdkagent.Result{}, fmt.Errorf("cannot specify both group and explicit to targets")
+	}
+	if grp != "" || isAll {
+		requireReply := strings.EqualFold(strings.TrimSpace(args.Reply), "report")
+		res, err := desk.Broadcast(desk.BroadcastOptions{
+			Subject:        subj,
+			Content:        msg,
+			RequireReply:   requireReply,
+			IncludeOffline: args.IncludeOffline,
+			Group:          grp,
+			Except:         args.Except,
+		})
+		if err != nil {
+			return sdkagent.Result{}, err
+		}
+		if requireReply {
+			if recipients := broadcastOnlineRecipients(res); len(recipients) > 0 {
+				h.registerBroadcastTracker(res.BroadcastID, recipients)
+			}
+		}
+		return sdkagent.TextResult(desk.FormatBroadcastResult(res)), nil
+	}
+
+	var sent, errs []string
+	for _, to := range targets {
+		m, err := desk.SendTo(to, subj, msg)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", to, err))
+			continue
+		}
+		status := "delivered"
+		if !m.Online() {
+			status = "queued offline"
+		} else if m.Hold {
+			status = "queued hold"
+		}
+		sent = append(sent, fmt.Sprintf("%s (%s)", m.Name, status))
+	}
+	if len(sent) == 0 && len(errs) > 0 {
+		return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	out := "Sent to: " + strings.Join(sent, ", ")
+	if len(errs) > 0 {
+		out += ". Errors: " + strings.Join(errs, "; ")
+	}
+	return sdkagent.TextResult(out), nil
+}
+
+func deskMembersMap() map[string]desk.Member {
+	list := desk.Members()
+	out := make(map[string]desk.Member, len(list))
+	for _, m := range list {
+		out[m.Name] = m
+	}
+	return out
+}
+
+func (h *Host) execDeskGroup(_ context.Context, args deskGroupArgs) (sdkagent.Result, error) {
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	grpName := strings.TrimSpace(args.Group)
+	if grpName == "" {
+		return sdkagent.Result{}, fmt.Errorf("group is required")
+	}
+	switch act {
+	case "link", "create", "join":
+		targets := collectMemberTargets("", args.Members)
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("members are required for link")
+		}
+		var okList, errList []string
+		for _, m := range targets {
+			if _, err := desk.SendGroupControl(m, desk.ActionGroupJoin, grpName, args.Move); err != nil {
+				errList = append(errList, fmt.Sprintf("%s: %v", m, err))
+			} else {
+				okList = append(okList, m)
+			}
+		}
+		if len(okList) == 0 && len(errList) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
+		}
+		out := fmt.Sprintf("Linked into %s: %s.", grpName, strings.Join(okList, ", "))
+		if len(errList) > 0 {
+			out += " Errors: " + strings.Join(errList, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	case "unlink", "leave":
+		targets := collectMemberTargets("", args.Members)
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("members are required for unlink")
+		}
+		members := deskMembersMap()
+		var okList, errList []string
+		for _, m := range targets {
+			if mem, ok := members[m]; ok && !mem.Online() {
+				if err := group.RemoveMember(grpName, m); err != nil {
+					errList = append(errList, fmt.Sprintf("%s: %v", m, err))
+				} else {
+					_ = desk.ClearOfflineGroup(m, grpName)
+					okList = append(okList, m+"(offline-removed)")
+				}
+				continue
+			}
+			if _, err := desk.SendGroupControl(m, desk.ActionGroupLeave, grpName, false); err != nil {
+				errList = append(errList, fmt.Sprintf("%s: %v", m, err))
+			} else {
+				okList = append(okList, m)
+			}
+		}
+		if len(okList) == 0 && len(errList) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
+		}
+		out := fmt.Sprintf("Unlinked from %s: %s.", grpName, strings.Join(okList, ", "))
+		if len(errList) > 0 {
+			out += " Errors: " + strings.Join(errList, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	case "disband":
+		members := deskMembersMap()
+		for _, gm := range group.Members(grpName) {
+			if gm.Online() {
+				_, _ = desk.SendGroupControl(gm.Name, desk.ActionGroupLeave, grpName, false)
+			} else if _, ok := members[gm.Name]; ok {
+				_ = desk.ClearOfflineGroup(gm.Name, grpName)
+			}
+		}
+		if err := group.Disband(grpName); err != nil {
+			return sdkagent.Result{}, err
+		}
+		return sdkagent.TextResult(fmt.Sprintf("Disbanded group %s.", grpName)), nil
+
+	default:
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want link, unlink, or disband)", act)
+	}
+}
+
+func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Result, error) {
+	dm := h.deskMode
+	if dm == nil {
+		return sdkagent.Result{}, fmt.Errorf("desk host state unavailable")
+	}
+	act := strings.ToLower(strings.TrimSpace(args.Action))
+	switch act {
+	case "add":
+		src := strings.TrimPrefix(strings.TrimSpace(args.Source), "@")
+		dst := strings.TrimPrefix(strings.TrimSpace(args.Target), "@")
+		prompt := strings.TrimSpace(args.Prompt)
+		if src == "" || dst == "" || prompt == "" {
+			return sdkagent.Result{}, fmt.Errorf("source, target, and prompt are required")
+		}
+		if src == dst {
+			return sdkagent.Result{}, fmt.Errorf("source and target must be different sessions")
+		}
+		members := deskMembersMap()
+		if _, ok := members[src]; !ok {
+			return sdkagent.Result{}, fmt.Errorf("source session %q not found on Desk", src)
+		}
+		if _, ok := members[dst]; !ok {
+			return sdkagent.Result{}, fmt.Errorf("target session %q not found on Desk", dst)
+		}
+		dm.watchMu.Lock()
+		dm.nextWatch++
+		id := fmt.Sprintf("w%d", dm.nextWatch)
+		dm.watches = append(dm.watches, deskWatchRule{
+			ID:     id,
+			Source: src,
+			Target: dst,
+			Prompt: prompt,
+		})
+		dm.watchMu.Unlock()
+		return sdkagent.TextResult(fmt.Sprintf("Watch %s registered: when %s finishes cleanly → send to %s.", id, src, dst)), nil
+
+	case "list":
+		dm.watchMu.Lock()
+		defer dm.watchMu.Unlock()
+		if len(dm.watches) == 0 {
+			return sdkagent.TextResult("No active watches."), nil
+		}
+		var b strings.Builder
+		for _, w := range dm.watches {
+			fmt.Fprintf(&b, "- %s: when %s finishes ok → %s: %s\n", w.ID, w.Source, w.Target, w.Prompt)
+		}
+		return sdkagent.TextResult(strings.TrimSpace(b.String())), nil
+
+	case "cancel":
+		id := strings.TrimSpace(args.ID)
+		if id == "" {
+			return sdkagent.Result{}, fmt.Errorf("id is required for cancel")
+		}
+		dm.watchMu.Lock()
+		defer dm.watchMu.Unlock()
+		for i, w := range dm.watches {
+			if w.ID == id {
+				dm.watches = append(dm.watches[:i], dm.watches[i+1:]...)
+				return sdkagent.TextResult(fmt.Sprintf("Cancelled watch %s.", id)), nil
+			}
+		}
+		return sdkagent.Result{}, fmt.Errorf("watch %q not found", id)
+
+	default:
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want add, list, or cancel)", act)
+	}
+}

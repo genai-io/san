@@ -253,6 +253,7 @@ func (h *Host) handleGroupPoll(res groupPollResult) {
 }
 
 func (h *Host) syncGroupState() {
+	h.syncDeskState()
 	g, self := group.Current()
 	if g == "" {
 		return
@@ -415,8 +416,11 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 func (h *Host) deliverGroupTurnContent(content string) {
 	wasStreaming := h.streaming
 	if !wasStreaming {
+		if h.foregroundBusy() {
+			return
+		}
 		if err := h.ensureRuntime(); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver group message: %v", err))
+			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver message: %v", err))
 			return
 		}
 		h.streaming = true
@@ -424,15 +428,20 @@ func (h *Host) deliverGroupTurnContent(content string) {
 		h.refreshTracker()
 		h.syncGroupState()
 	}
+	msg := core.UserMessage(content, nil)
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderDesk)
+		msg = h.reminders.PrepareInput(msg)
+	}
 	if err := h.runtime.SendInput(runtime.PendingInput{
-		Message: core.UserMessage(content, nil),
+		Message: msg,
 	}); err != nil {
 		if !wasStreaming {
 			h.streaming = false
 			h.view.Wait.Stop()
 			h.syncGroupState()
 		}
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send group message: %v", err))
+		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
 	}
 }
 
@@ -490,6 +499,7 @@ func (h *Host) reconcileGroupMembership() {
 		h.agentReloadPending = true
 	}
 	h.persistSessionState()
+	h.syncDeskState()
 	h.refreshStatus()
 }
 
