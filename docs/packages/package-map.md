@@ -52,7 +52,7 @@ Agent, persistence, and orchestration:
 | `internal/todo` | `feature` | Agent to-do list state and background worker items. |
 | `internal/subagent` | `feature` | Subagent registry, loading, matching, execution, storage, progress tools. |
 | `internal/group` | `feature` | Groups of sessions on one machine: member files, per-member inboxes, online status from pid and process start time. |
-| `internal/desk` | `feature` | Machine-local Desk control plane: hub-and-spoke member registry, broadcasts, Group control directives, stale cleanup, and lock-free session tail inspection. |
+| `internal/desk` | `feature` | Machine-local [Session Desk](desk.md) control plane (`~/.san/desk/sessions/<name>/`): member state, message/control queues, broadcasts, stale cleanup, and lock-free session tail inspection. |
 | `internal/cron` | `feature` | Cron definitions, storage, service, loop. |
 | `internal/reflect/recap` | `feature` | Return recap instructions and model-response handling; the TUI owns timing and display. |
 | `internal/reflect/skill` | `feature` | Auto Skill review, proposal validation, and agent-owned skill changes. |

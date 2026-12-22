@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"sort"
 	"strings"
@@ -339,11 +338,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 				dm.approvalSince[name] = now
 			} else if !dm.approvalAlerted[name] && now.Sub(dm.approvalSince[name]) >= deskApprovalAlertAfter {
 				dm.approvalAlerted[name] = true
-				hint := ""
-				if m.TmuxPane != "" {
-					hint = " (press Alt+J to jump to its tmux pane)"
-				}
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s has been waiting on approval for >60s%s", name, hint))
+				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s has been waiting on approval for >60s", name))
 			}
 		} else {
 			delete(dm.approvalSince, name)
@@ -725,8 +720,8 @@ func (h *Host) selectDeskPage(target string) {
 }
 
 func memberMetaHash(m desk.Member) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%v|%s",
-		m.Name, m.Role, m.Mode, m.Model, m.Group, m.State, m.StatusText, m.Online(), m.TmuxPane)
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%v",
+		m.Name, m.Role, m.Mode, m.Model, m.Group, m.State, m.StatusText, m.Online())
 }
 
 func formatMemberPageHeader(m desk.Member) string {
@@ -755,11 +750,7 @@ func formatMemberPageHeader(m desk.Member) string {
 		header += "  ·  " + strings.Join(meta, " · ")
 	}
 	if m.Online() && m.State == desk.Approval {
-		if m.TmuxPane != "" {
-			header += "\nAwaiting approval · answer below or press Alt+J to jump to tmux pane " + m.TmuxPane
-		} else {
-			header += "\nAwaiting approval · answer the card below or in its own terminal"
-		}
+		header += "\nAwaiting approval · answer the card below or in its own terminal"
 	}
 	header += "\nDirect message → " + m.Name + "  ·  Alt+0 Desk  ·  Tab next"
 	return header
@@ -1029,77 +1020,12 @@ func (h *Host) openDeskMemberPicker() {
 	h.engine.RequestRender()
 }
 
-func validTmuxPane(pane string) bool {
-	if len(pane) < 2 || pane[0] != '%' {
-		return false
-	}
-	for i := 1; i < len(pane); i++ {
-		if pane[i] < '0' || pane[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func (h *Host) jumpToDeskMemberTmux() bool {
-	dm := h.deskMode
-	if dm == nil {
-		return false
-	}
-	var pane, name string
-	if dm.activePage != chat.DeskTargetDesk {
-		if m, ok := dm.members[dm.activePage]; ok && m.TmuxPane != "" {
-			pane, name = m.TmuxPane, m.Name
-		}
-	}
-	if pane == "" {
-		for _, n := range dm.ordered {
-			m := dm.members[n]
-			if m.Online() && m.State == desk.Approval && m.TmuxPane != "" {
-				pane, name = m.TmuxPane, m.Name
-				break
-			}
-		}
-	}
-	if pane == "" {
-		h.showStatus("No tmux pane available for approval jump")
-		return true
-	}
-	if !validTmuxPane(pane) {
-		h.showStatus(fmt.Sprintf("Invalid tmux pane %q", pane))
-		return true
-	}
-	runJump := func() string {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if err := exec.CommandContext(ctx, "tmux", "switch-client", "-t", pane).Run(); err != nil {
-			if err2 := exec.CommandContext(ctx, "tmux", "select-pane", "-t", pane).Run(); err2 != nil {
-				return fmt.Sprintf("tmux jump failed: %v", err2)
-			}
-		}
-		return fmt.Sprintf("Jumped to %s (%s)", name, pane)
-	}
-	if !h.running || h.engine == nil {
-		h.showStatus(runJump())
-		return true
-	}
-	go func() {
-		status := runJump()
-		h.engine.Update(func() {
-			h.showStatus(status)
-		})
-	}()
-	return true
-}
-
 func (h *Host) handleDeskPromptActiveKey(e term.KeyEvent) bool {
 	if !h.isDeskHost() || h.deskMode == nil {
 		return false
 	}
 	key := e.String()
 	switch key {
-	case "alt+j":
-		return h.jumpToDeskMemberTmux()
 	case "ctrl+right", "alt+]":
 		h.cycleDeskPage(1)
 		return true

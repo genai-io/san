@@ -31,6 +31,7 @@ import (
 //go:embed guides/writing-a-plugin.md
 //go:embed guides/loop.md
 //go:embed guides/autopilot.md
+//go:embed guides/desk.md
 var Files embed.FS
 
 // Group organizes embedded docs by topic for the compact system-prompt index.
@@ -45,7 +46,7 @@ func Index() []Group {
 		{Label: "Config & commands", Paths: []string{"guides/configuration.md", "guides/slash-commands.md"}},
 		{Label: "Permissions, personas & memory", Paths: []string{"concepts/permission-model.md", "concepts/persona.md", "concepts/auto-memory.md"}},
 		{Label: "Extensions", Paths: []string{"guides/writing-a-skill.md", "guides/writing-a-subagent.md", "guides/writing-a-plugin.md"}},
-		{Label: "Automation", Paths: []string{"guides/loop.md", "guides/autopilot.md"}},
+		{Label: "Automation & collaboration", Paths: []string{"guides/loop.md", "guides/autopilot.md", "guides/desk.md"}},
 	}
 }
 

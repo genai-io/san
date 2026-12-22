@@ -57,6 +57,7 @@ it. Project instructions load from `~/.san/AGENTS.md`, repository-to-working-dir
 | `commands/` | Custom slash commands | User / project |
 | `plugins/` | Installed plugins | User / project |
 | `projects/` | Session transcripts and indexes | User |
+| `desk/` | [Session Desk](desk.md) state, reports, and per-session message/control queues | User |
 | `mcp.json` | Shared MCP server definitions | Project |
 | `mcp.local.json` | Personal MCP definitions, git-ignored | Project |
 | `plugins-local/` | Local plugins, git-ignored | Project |
