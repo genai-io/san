@@ -32,6 +32,7 @@ type UserMessage struct {
 	autoRoute     *AutoRouteTransition
 	images        []*widget.Image
 	lastProto     ansi.ImageProtocol
+	hasRendered   bool
 }
 
 func NewUserMessage(content string) *UserMessage {
@@ -71,11 +72,18 @@ func (u *UserMessage) Invalidate() {
 }
 
 func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
-	if ctx.ImageProtocol != u.lastProto {
-		u.lastProto = ctx.ImageProtocol
-		u.Invalidate()
+	// Never call u.Invalidate()/u.Changed() inside Render: tui.List.sync clears
+	// dirtyList after iterating, leaving dirtyFlags[idx] stuck true so later
+	// mutations like SetAutoRoute would be dropped.
+	protoChanged := u.hasRendered && ctx.ImageProtocol != u.lastProto
+	u.lastProto = ctx.ImageProtocol
+	u.hasRendered = true
+	if protoChanged {
+		for _, im := range u.images {
+			im.Invalidate()
+		}
 	}
-	return u.Cache(ctx, width, func(cols int) []string {
+	build := func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		prompt := th.Style().Fg(th.Focus).Bold().Render(userPromptGlyph)
 		promptW := ansi.Width(userPromptGlyph)
@@ -120,7 +128,11 @@ func (u *UserMessage) Render(ctx tui.RenderContext, width int) []string {
 		}
 		out = append(out, "")
 		return out
-	})
+	}
+	if protoChanged && len(u.images) > 0 {
+		return build(width)
+	}
+	return u.Cache(ctx, width, build)
 }
 
 func styleUserLineWithImagePills(line string, th *theme.Theme) string {

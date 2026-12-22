@@ -47,16 +47,22 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 		t.Fatalf("standard auto notice = %q", got1)
 	}
 
-	// Attached directly beneath UserMessage with no blank line between prompt and route line.
+	// Attached directly beneath UserMessage with no blank line between prompt and route line,
+	// including when updated asynchronously inside a tui.List under Kitty image protocol.
+	kittyCtx := tui.RenderContext{Theme: LightTheme(), ImageProtocol: ansi.ImageProtocolKitty}
+	doc := tui.NewList(NewWelcome("/tmp"))
+	_ = doc.Render(kittyCtx, 80)
 	um := NewUserMessage("hi")
+	doc.Append(um)
+	_ = doc.Render(kittyCtx, 80)
 	um.SetAutoRoute(AutoRouteTransition{
 		Show:   true,
 		Model:  "Gemini 4 Helium",
 		Reason: "simple greeting",
 	})
-	umRendered := ansi.Strip(strings.Join(um.Render(ctx, 80), "\n"))
-	if !strings.Contains(umRendered, "❭ hi\n  ↳  Gemini 4 Helium · simple greeting\n") {
-		t.Fatalf("UserMessage with auto route = %q", umRendered)
+	docRendered := ansi.Strip(strings.Join(doc.Render(kittyCtx, 80), "\n"))
+	if !strings.Contains(docRendered, "❭ hi\n  ↳  Gemini 4 Helium · simple greeting\n") {
+		t.Fatalf("tui.List with async SetAutoRoute under Kitty protocol = %q", docRendered)
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
