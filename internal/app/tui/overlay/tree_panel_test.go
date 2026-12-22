@@ -65,7 +65,7 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
 	renderedLines := panel.Render(ctx, 84)
 	rendered := ansi.Strip(strings.Join(renderedLines, "\n"))
-	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "Preview (#4 · user)", "plan B full text"} {
+	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "plan B"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered tree missing %q:\n%s", want, rendered)
 		}
@@ -118,7 +118,7 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatalf("Ctrl+S got (seq=%d, summarize=%v), want (2, true)", switchedSeq, switchedSummarize)
 	}
 
-	// Ctrl+L edits label inline and saves on Enter.
+	// Ctrl+L edits label inline and saves on Enter; moving clears the transient status.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'l', Mod: term.ModCtrl})
 	for _, r := range "v2" {
 		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
@@ -127,6 +127,14 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	if labeledSeq != 2 || labeledText != "v2" {
 		t.Fatalf("Ctrl+L got (seq=%d, label=%q), want (2, %q)", labeledSeq, labeledText, "v2")
 	}
+	if panel.statusText == "" {
+		t.Fatal("expected statusText after Ctrl+L save")
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	if panel.statusText != "" {
+		t.Fatalf("expected statusText cleared on navigation, got %q", panel.statusText)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})
 
 	// Enter triggers normal switch.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})

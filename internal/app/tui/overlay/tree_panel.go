@@ -170,6 +170,11 @@ func (p *TreePanel) ensureVisible(maxRows int) {
 	}
 }
 
+func (p *TreePanel) clearStatus() {
+	p.statusText = ""
+	p.statusErr = false
+}
+
 func (p *TreePanel) Focused() bool { return p.focused }
 
 func (p *TreePanel) SetFocused(focused bool) {
@@ -317,6 +322,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 
 	case term.KeyUp:
 		if p.selected > 0 {
+			p.clearStatus()
 			p.selected--
 			p.Changed()
 		}
@@ -324,24 +330,28 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 
 	case term.KeyDown:
 		if p.selected < len(p.filtered)-1 {
+			p.clearStatus()
 			p.selected++
 			p.Changed()
 		}
 		return true
 
 	case term.KeyPgUp:
+		p.clearStatus()
 		p.selected = max(0, p.selected-8)
 		p.Changed()
 		return true
 
 	case term.KeyPgDown:
 		if len(p.filtered) > 0 {
+			p.clearStatus()
 			p.selected = min(len(p.filtered)-1, p.selected+8)
 			p.Changed()
 		}
 		return true
 
 	case term.KeyTab:
+		p.clearStatus()
 		if ev.Mod.Has(term.ModShift) {
 			p.mode = (p.mode + TreeFilterMode(len(treeFilterTabs)) - 1) % TreeFilterMode(len(treeFilterTabs))
 		} else {
@@ -405,6 +415,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 			return true
 		}
 		if !ev.Mod.Has(term.ModAlt) && ev.Rune >= 32 {
+			p.clearStatus()
 			p.query = append(p.query, ev.Rune)
 			p.applyFilter(false, 0)
 			return true
@@ -421,6 +432,7 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			return tui.MouseResult{Handled: true}
 		}
 		if len(p.filtered) > 0 {
+			p.clearStatus()
 			if e.WheelDelta < 0 {
 				p.selected = max(0, p.selected-1)
 			} else {
@@ -434,6 +446,7 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		if e.Y == p.tabRowY {
 			for i, sp := range p.tabSpans {
 				if e.X >= sp.StartX && e.X < sp.EndX {
+					p.clearStatus()
 					p.mode = TreeFilterMode(i)
 					p.rebuildRows(false)
 					return tui.MouseResult{Handled: true}
@@ -446,6 +459,7 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				if idx == p.selected && p.opts.OnSwitch != nil {
 					p.opts.OnSwitch(p.filtered[idx].Seq, false)
 				} else {
+					p.clearStatus()
 					p.selected = idx
 					p.Changed()
 				}
@@ -495,16 +509,14 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		p.tabRowY = cardTabRowY
 
 		budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 80, true, true)
-		footerSlots := 3 // 1 header + 2 wrapped preview lines
-		listBudget := max(1, budget-footerSlots-1)
-		p.ensureVisible(listBudget)
+		p.ensureVisible(budget)
 
-		body := make([]string, 0, listBudget)
+		body := make([]string, 0, budget)
 		if len(p.filtered) == 0 {
 			body = append(body, th.Fg(th.Muted, "  No matching tree nodes"))
 			p.visibleEnd = 0
 		} else {
-			end := min(len(p.filtered), p.scrollTop+listBudget)
+			end := min(len(p.filtered), p.scrollTop+budget)
 			p.visibleEnd = end
 			for i := p.scrollTop; i < end; i++ {
 				body = append(body, p.renderRow(p.filtered[i], i == p.selected, inner, th))
@@ -512,14 +524,12 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 		p.firstListY = CardBodyStartY(true, true)
 
-		footer := p.renderPreviewFooter(inner, th)
-
 		count := ""
 		if len(p.query) > 0 {
 			count = fmt.Sprintf("(%d/%d)", len(p.filtered), len(p.allRows))
 		}
 		badge := ""
-		if len(p.filtered) > listBudget {
+		if len(p.filtered) > budget {
 			badge = fmt.Sprintf("%d/%d", p.selected+1, len(p.filtered))
 		}
 		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, p.opts.BranchCount))
@@ -549,53 +559,13 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			Focused:       p.focused,
 			ShowCursor:    p.focused,
 			Body:          body,
-			MinBodyHeight: listBudget,
+			MinBodyHeight: budget,
 			MaxBodyHeight: budget,
-			Footer:        footer,
 			Status:        p.statusText,
 			StatusErr:     p.statusErr,
 			Hints:         hints,
 		})
 	})
-}
-
-func (p *TreePanel) renderPreviewFooter(inner int, th *theme.Theme) []string {
-	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
-		return []string{"", "", ""}
-	}
-	sel := p.filtered[p.selected]
-	header := fmt.Sprintf("Preview (#%d · %s)", sel.Seq, sel.Kind)
-	if sel.Label != "" {
-		header += " [" + sel.Label + "]"
-	}
-	lines := []string{th.Style().Fg(th.Muted).Bold().Render(ansi.Truncate(header, inner, "…"))}
-	previewText := strings.Join(strings.Fields(strings.TrimSpace(sel.FullText)), " ")
-	if previewText == "" {
-		previewText = sel.Preview
-	}
-	if previewText != "" {
-		wrapped := wrapStyled(ansi.Strip(previewText), inner, func(s string) string {
-			return th.Fg(th.Text, s)
-		})
-		for i := 0; i < 2; i++ {
-			if i < len(wrapped) {
-				line := wrapped[i]
-				if i == 1 && len(wrapped) > 2 {
-					if inner <= 1 {
-						line = th.Fg(th.Muted, "…")
-					} else {
-						line = ansi.Truncate(line, inner-1, "") + th.Fg(th.Muted, "…")
-					}
-				}
-				lines = append(lines, line)
-			} else {
-				lines = append(lines, "")
-			}
-		}
-	} else {
-		lines = append(lines, th.Fg(th.Dim, ansi.Truncate("(no text preview)", inner, "…")), "")
-	}
-	return lines
 }
 
 func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
