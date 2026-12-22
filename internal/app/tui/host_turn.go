@@ -275,9 +275,11 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+		h.reminders.RequeueProvider(reminder.ProviderDesk)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 	msg = h.attachWaitingGroupMessages(msg)
+	msg = h.attachWaitingDeskMessages(msg)
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
@@ -351,9 +353,11 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		if h.reminders != nil {
 			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 		msg = h.attachWaitingGroupMessages(msg)
+		msg = h.attachWaitingDeskMessages(msg)
 		if err := h.runtime.SendInput(runtime.PendingInput{
 			Message:     msg,
 			FromUser:    true,
@@ -889,6 +893,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
 			tc.SetInput(e.Args)
 		}
+		h.syncDeskState()
 
 	case sdkagent.ToolUpdate:
 		if tc, ok := h.activeTools[e.ID]; ok {
@@ -931,6 +936,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			}
 			delete(h.activeTools, e.ID)
 		}
+		h.syncDeskState()
 		tr := core.ToolResult{
 			ToolCallID: e.ID,
 			ToolName:   e.Name,
@@ -1226,6 +1232,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.tracker.Reset()
 	}
 	h.refreshTracker()
+	h.recordDeskTurnOutcome(stopErr, result.StopReason)
 	h.syncGroupState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()

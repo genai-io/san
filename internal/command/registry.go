@@ -66,6 +66,7 @@ func builtinCommands() []Info {
 		{Name: "trust", Description: "Trust this folder so its own hooks, MCP servers, plugins and allow rules apply", Group: "Settings"},
 		{Name: "name", Description: "Name this session; in a group also your member name (--role TEXT: what it owns)", Group: "Session"},
 		{Name: "group", Description: "Team up with your other sessions and message them", Group: "Agents & automation"},
+		{Name: "desk", Description: "Connect this session to San Desk (/desk, /desk off, /desk hold)", Group: "Agents & automation"},
 		{Name: "quit", Description: "Exit the application (/exit also works)", Group: "Session"},
 	}
 }

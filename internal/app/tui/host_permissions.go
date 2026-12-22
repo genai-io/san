@@ -90,9 +90,10 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 	var once sync.Once
 	var prompt *overlay.Approval
 	doneCh := make(chan struct{})
-	prompt = overlay.NewApproval(view, func(choice overlay.ApprovalChoice) {
+	resolveChoice := func(choice overlay.ApprovalChoice) {
 		once.Do(func() {
 			close(doneCh)
+			h.clearDeskApproval(view.ID)
 			h.dismissDockedPromptIf(prompt)
 			if tc, ok := h.activeTools[req.ToolCallID]; ok {
 				tc.SetAwaitingApproval(false)
@@ -147,9 +148,11 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 			}
 			h.engine.RequestRender()
 		})
-	})
+	}
+	prompt = overlay.NewApproval(view, resolveChoice)
 	prompt.SetPendingCount(len(h.pendingPrompts) + 1)
 
+	h.publishDeskApproval(view, resolveChoice)
 	h.showDockedPrompt(prompt)
 	go func() {
 		select {
@@ -157,6 +160,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 		case <-req.Context.Done():
 			once.Do(func() {
 				h.engine.Update(func() {
+					h.clearDeskApproval(view.ID)
 					if tc, ok := h.activeTools[req.ToolCallID]; ok {
 						tc.SetAwaitingApproval(false)
 					}

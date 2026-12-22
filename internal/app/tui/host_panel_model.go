@@ -776,6 +776,7 @@ func (h *Host) applyMainSlotLive() {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 }
 
@@ -817,12 +818,18 @@ func (h *Host) activateAutoMain() error {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 	return nil
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {
+	if err := h.switchModelErr(picked); err != nil {
+		h.addNotice(chat.NoticeError, err.Error())
+	}
+}
 
+func (h *Host) switchModelErr(picked overlay.ModelChoice) error {
 	pid, auth := parseModelCacheKey(h.store, picked.ProviderID)
 	if picked.AuthMethod != "" {
 		auth = llm.AuthMethod(picked.AuthMethod)
@@ -831,26 +838,20 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 		auth = h.store.ConnectionAuthMethod(pid)
 	}
 
-	// Open the exact chosen provider/auth pair directly rather than calling
-	// llm.ResolveProvider, which silently falls back to another connected
-	// provider if the target cannot be initialized.
 	prov, err := llm.GetProvider(context.Background(), pid, auth)
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to switch to %s (%s): %v", picked.ModelID, llm.ProviderDisplayName(pid), err))
-		return
+		return fmt.Errorf("Failed to switch to %s (%s): %w", picked.ModelID, llm.ProviderDisplayName(pid), err)
 	}
 
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
 		if err := h.runtime.Stop(context.Background()); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
-			return
+			return fmt.Errorf("Failed to stop active runtime: %w", err)
 		}
 	}
 
 	if err := h.store.SetCurrentModel(picked.ModelID, pid, auth); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save model: %v", err))
-		return
+		return fmt.Errorf("Failed to save model: %w", err)
 	}
 
 	h.activeRoute = ""
@@ -875,5 +876,7 @@ func (h *Host) switchModel(picked overlay.ModelChoice) {
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
+	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
@@ -68,6 +69,14 @@ func (h *Host) updateSlashSuggestions(text string) {
 	} else if strings.HasPrefix(prefix, "group ") {
 		rawArgs := text[len("/group "):]
 		for _, sub := range groupSuggestionsForHost(rawArgs) {
+			if !seen[sub.Name] {
+				seen[sub.Name] = true
+				matches = append(matches, sub)
+			}
+		}
+	} else if strings.HasPrefix(prefix, "desk ") {
+		rawArgs := text[len("/desk "):]
+		for _, sub := range deskSuggestionsForHost(rawArgs) {
 			if !seen[sub.Name] {
 				seen[sub.Name] = true
 				matches = append(matches, sub)
@@ -358,6 +367,10 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleGroupCommand(args)
 		return true
 
+	case "desk":
+		h.handleDeskCommand(args)
+		return true
+
 	case "mode":
 		h.ToggleTUIMode()
 		return true
@@ -513,6 +526,8 @@ func (h *Host) forkCurrentSession() {
 	h.releaseGroupOnSwitch()
 	h.resetSessionScopedState()
 	h.session = forked
+	h.releaseDeskOnSwitch()
+	h.autoJoinDeskIfConfigured()
 	h.bindSessionLifecycle()
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
 }
@@ -540,6 +555,17 @@ func (h *Host) renameSession(args string) {
 	if name != "" && group.ValidName(name) {
 		groupName = name
 	}
+	deskRoleSaved := false
+	if _, inDesk := desk.Current(); inDesk && (groupName != "" || role != "") {
+		if err := h.renameDeskMember(groupName, role); err != nil {
+			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk rename failed: %v", err))
+		} else {
+			if groupName != "" {
+				out = append(out, "desk: "+groupName)
+			}
+			deskRoleSaved = role != ""
+		}
+	}
 	if g, _ := group.Current(); g != "" && (groupName != "" || role != "") {
 		h.renameGroupMember(groupName, role)
 		if groupName != "" {
@@ -549,7 +575,11 @@ func (h *Host) renameSession(args string) {
 			out = append(out, "role: "+role)
 		}
 	} else if role != "" {
-		out = append(out, "join a group with /group join to publish --role")
+		if deskRoleSaved {
+			out = append(out, "role: "+role)
+		} else if _, inDesk := desk.Current(); !inDesk {
+			out = append(out, "join a group with /group join to publish --role")
+		}
 	}
 	h.addNotice(chat.NoticeSuccess, strings.Join(out, " · "))
 }

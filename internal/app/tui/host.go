@@ -19,6 +19,7 @@ import (
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -174,10 +175,13 @@ type Host struct {
 	pendingDecisions        sync.Map
 	isGit                   bool
 
-	// /loop cron, /group, images, and background reflection state
+	// /loop cron, /group, /desk, images, and background reflection state
 	cronQueue               []string
 	cronStop                chan struct{}
 	grp                     groupState
+	dsk                     deskWorkerState
+	running                 bool
+	terminal                term.Terminal
 	pendingImages           map[int]core.Attachment
 	nextImageID             int
 	memoryUpdate            *memoryUpdateReq
@@ -409,8 +413,15 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		awaitingTaskApprovals: make(map[string]bool),
 		pendingImages:         make(map[int]core.Attachment),
 		personaOverride:       personaOverride,
+		terminal:              opts.Terminal,
 	}
 	group.BindSession(func() string {
+		if h.session == nil {
+			return ""
+		}
+		return h.session.ID()
+	})
+	desk.BindSession(func() string {
 		if h.session == nil {
 			return ""
 		}
@@ -493,6 +504,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		}
 		log.Logger().Warn("tui session open fallback", zap.Error(err))
 	}
+	h.autoJoinDeskIfConfigured()
 	h.wireMCPToolsChanged()
 	h.wireReminderProviders()
 	h.refreshMemoryContext(cwd, "session_start")
@@ -519,6 +531,8 @@ func (h *Host) View() *View { return h.view }
 
 // Run starts the spinner loop, optional initial prompt, and blocks on tui.App.Run.
 func (h *Host) Run(ctx context.Context) error {
+	h.running = true
+	defer func() { h.running = false }()
 	h.executeStartupHooks()
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()
@@ -530,6 +544,8 @@ func (h *Host) Run(ctx context.Context) error {
 	h.autoConnectMCP()
 	h.startGroupPolling()
 	defer h.stopGroupPolling()
+	h.startDeskPolling()
+	defer h.stopDeskPolling()
 	if h.sessions != nil {
 		store := h.sessions
 		cleanCtx, cleanCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -622,6 +638,8 @@ func (h *Host) Close() error {
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
 	h.exitGroup()
+	h.exitDesk()
+	desk.BindSession(nil)
 	var err error
 	if h.runtime != nil && h.runtime.Active() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -789,6 +807,7 @@ func (h *Host) applyOperationMode(mode setting.OperationMode) {
 	if h.hooks != nil {
 		h.hooks.SetPermissionMode(mode.PersistenceName())
 	}
+	h.syncDeskState()
 }
 
 // resumeOperationMode restores a session's recorded mode without allowing a
@@ -947,6 +966,7 @@ func (h *Host) applyThinkingEffort(effort string, userExplicit bool) {
 		h.runtime.SetThinkingEffort(effort)
 	}
 	h.refreshStatus()
+	h.syncDeskState()
 	h.redraw()
 }
 
@@ -1075,6 +1095,7 @@ func (h *Host) refreshStatus() {
 	}
 	hasUnread := h.streaming && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom()
 	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
+	deskSelf, deskOnline := h.deskStatusSnapshot()
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
@@ -1116,6 +1137,8 @@ func (h *Host) refreshStatus() {
 		GroupHold:           grpHold,
 		GroupWaiting:        grpWaiting,
 		GroupApproval:       grpApproval,
+		DeskSelf:            deskSelf,
+		DeskOnline:          deskOnline,
 	})
 }
 
