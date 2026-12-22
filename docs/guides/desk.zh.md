@@ -1,8 +1,8 @@
-# 会话中控台（Session Desk）
+# 会话中控台
 
 [English](desk.md) · [架构与内部机理](../features/session-desk.zh.md)
 
-会话中控台（Session Desk，`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终端原生多会话控制室与 Group 编排器。
+会话中控台（`san desk`）是基于 `tui-go` 和 San 文件控制面构建的终端原生多会话控制室与 Group 编排器。
 
 ## 两层正交模型
 

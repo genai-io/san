@@ -17,13 +17,13 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Memory and learning
 
-- [Auto Memory](concepts/auto-memory.md) — Recall finds relevant notes and Update reviews completed turns. Both can look beyond the `MEMORY.md` preview without sending the index to the main conversation. Configure them in `/reflect`, run a one-off update with `/reflect memory`, or browse notes and instruction files with `/memory`.
+- [Auto memory](concepts/auto-memory.md) — Recall finds relevant notes and Update reviews completed turns. Both can look beyond the `MEMORY.md` preview without sending the index to the main conversation. Configure them in `/reflect`, run a one-off update with `/reflect memory`, or browse notes and instruction files with `/memory`.
 
 - [Project instructions](concepts/context-management.md#reminders-and-hot-reload) — Keeps repository conventions in files so they can be reviewed alongside code. San reads user instructions, then the `AGENTS.md` chain from repo root to working directory, plus rules and local overrides. It sends them as reminders under a shared size limit.
 
   `User files + project files + local overrides -> bounded reminders`
 
-- [Auto Skill](packages/auto-skill.md) — Turns a reusable workflow into an agent-owned skill. When a skill action is allowed, a clean completed turn with tool or skill work starts a separate background review. It cannot edit user-authored skills.
+- [Auto skill](packages/auto-skill.md) — Turns a reusable workflow into an agent-owned skill. When a skill action is allowed, a clean completed turn with tool or skill work starts a separate background review. It cannot edit user-authored skills.
 
   `Completed turn -> Aside review -> validated skill change`
 
@@ -41,7 +41,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `[Sending session] --> [Member inbox on disk] --> [Receiving session]`
 
-- [Session Desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — A terminal control room (`san desk`) for supervising interactive San sessions from one screen. Sessions auto-attach with zero config and stay isolated unless linked into a horizontal Group; Desk provides active/offline status indicators, lock-free read-only transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, Markdown worker reports, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch`.
+- [Session desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — A terminal control room (`san desk`) for supervising interactive San sessions from one screen. Sessions auto-attach with zero config and stay isolated unless linked into a horizontal Group; Desk provides active/offline status indicators, lock-free read-only transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, Markdown worker reports, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch`.
 
   `[Worker sessions] <--> [~/.san/desk/sessions/<name>/] <--> [san desk control room]`
 
@@ -59,7 +59,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Turn ends -> mission and limit check -> judge -> next instruction or wait`
 
-- [Scheduling prompts with `/loop`](blogs/loop.md) — Ask San to check CI in twenty minutes, or repeat the check until you stop it. A scheduled prompt enters the same conversation and waits if the session is busy. `/loop` jobs last only for the session; [cron](packages/cron.md) also supports durable job definitions.
+- [Loop scheduling](blogs/loop.md) — Ask San with `/loop` to check CI in twenty minutes, or repeat the check until you stop it. A scheduled prompt enters the same conversation and waits if the session is busy. `/loop` jobs last only for the session; [cron](packages/cron.md) also supports durable job definitions.
 
   `Cron tick -> due prompt -> run now or queue until idle`
 
