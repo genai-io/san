@@ -264,11 +264,11 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 	}
 
 	type viewNode struct {
-		node        *session.Node
-		children    []*viewNode
-		isHead      bool
-		label       string
-		rolledSeqs  []uint64
+		node       *session.Node
+		children   []*viewNode
+		isHead     bool
+		label      string
+		rolledSeqs []uint64
 	}
 	type compactResult struct {
 		nodes       []*viewNode
