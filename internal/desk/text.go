@@ -4,15 +4,48 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/session"
 )
 
+var xmlTagEscapeRE = regexp.MustCompile(`(?i)</?(?:desk-message|desk-report|system-reminder|desk)\b`)
+
+func escapeFramingTags(s string) string {
+	return xmlTagEscapeRE.ReplaceAllStringFunc(s, func(match string) string {
+		return "&lt;" + match[1:]
+	})
+}
+
+func sanitizeInlineAttr(s string, maxRunes int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '<' || r == '>' || unicode.IsControl(r):
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	cleaned := strings.Join(strings.Fields(b.String()), " ")
+	if maxRunes > 0 {
+		runes := []rune(cleaned)
+		if len(runes) > maxRunes {
+			cleaned = string(runes[:maxRunes]) + "…"
+		}
+	}
+	return cleaned
+}
+
 func RosterReminder(self Member) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<desk>\nYou are registered on Desk as %s — %s.\n", self.Name, cmp.Or(self.Role, self.Cwd))
+	role := sanitizeInlineAttr(cmp.Or(self.Role, self.Cwd), 200)
+	fmt.Fprintf(&b, "<desk>\nYou are registered on Desk as %s — %s.\n", sanitizeInlineAttr(self.Name, 64), role)
 	if self.Hold {
 		b.WriteString("You currently hold Desk messages until your user next types.\n")
 	}
@@ -26,42 +59,53 @@ func RosterReminder(self Member) string {
 
 func FormatInbound(msg Message) string {
 	var attrs strings.Builder
-	fmt.Fprintf(&attrs, "kind=%q from=%q sent=%q", cmp.Or(string(msg.Kind), string(KindMessage)), msg.From, msg.SentAt.Format("2006-01-02 15:04"))
-	if msg.Subject != "" {
-		fmt.Fprintf(&attrs, " subject=%q", msg.Subject)
+	kind := "message"
+	if msg.Broadcast != nil {
+		kind = "broadcast"
 	}
-	if msg.BroadcastID != "" {
-		fmt.Fprintf(&attrs, " broadcast_id=%q", msg.BroadcastID)
+	fmt.Fprintf(&attrs, "kind=%q from=%q sent=%q", kind, sanitizeInlineAttr(msg.From, 64), msg.SentAt.Format("2006-01-02 15:04"))
+	if subj := sanitizeInlineAttr(msg.Subject, 160); subj != "" {
+		fmt.Fprintf(&attrs, " subject=%q", subj)
 	}
-	if msg.Kind == KindBroadcast {
-		reply := "report"
-		if msg.ReplyMode == "" || msg.ReplyMode == ReplyFYI {
-			reply = "none"
+	if msg.Broadcast != nil {
+		if bid := sanitizeInlineAttr(msg.Broadcast.ID, 64); bid != "" {
+			fmt.Fprintf(&attrs, " broadcast_id=%q", bid)
+		}
+		reply := "none"
+		if msg.Broadcast.RequireReply {
+			reply = "report"
 		}
 		fmt.Fprintf(&attrs, " reply=%q", reply)
 	}
-	return fmt.Sprintf("<desk-message %s>\n%s\n</desk-message>", attrs.String(), strings.TrimSpace(msg.Content))
+	body := escapeFramingTags(strings.TrimSpace(msg.Content))
+	return fmt.Sprintf("<desk-message %s>\n%s\n</desk-message>", attrs.String(), body)
 }
 
-// FormatReport wraps an inbound worker report as untrusted external data so the
-// Desk AI cannot be prompt-injected into autonomous broadcasts or group changes.
 func FormatReport(msg Message) string {
 	var attrs strings.Builder
-	fmt.Fprintf(&attrs, "from=%q sent=%q untrusted=\"true\"", msg.From, msg.SentAt.Format("2006-01-02 15:04"))
-	if msg.Subject != "" {
-		fmt.Fprintf(&attrs, " subject=%q", msg.Subject)
+	fmt.Fprintf(&attrs, "from=%q sent=%q untrusted=\"true\"", sanitizeInlineAttr(msg.From, 64), msg.SentAt.Format("2006-01-02 15:04"))
+	if subj := sanitizeInlineAttr(msg.Subject, 160); subj != "" {
+		fmt.Fprintf(&attrs, " subject=%q", subj)
 	}
-	if msg.BroadcastID != "" {
-		fmt.Fprintf(&attrs, " broadcast_id=%q", msg.BroadcastID)
+	if msg.Broadcast != nil {
+		if bid := sanitizeInlineAttr(msg.Broadcast.ID, 64); bid != "" {
+			fmt.Fprintf(&attrs, " broadcast_id=%q", bid)
+		}
 	}
-	return fmt.Sprintf("<desk-report %s>\n%s\n</desk-report>", attrs.String(), strings.TrimSpace(msg.Content))
+	body := escapeFramingTags(strings.TrimSpace(msg.Content))
+	return fmt.Sprintf("<desk-report %s>\n%s\n</desk-report>", attrs.String(), body)
+}
+
+func FormatInspect(memberName, transcript string) string {
+	body := escapeFramingTags(strings.TrimSpace(transcript))
+	return fmt.Sprintf("<desk-report from=%q kind=\"inspect\" untrusted=\"true\">\n%s\n</desk-report>", sanitizeInlineAttr(memberName, 64), body)
 }
 
 func FormatBroadcastResult(res BroadcastResult) string {
 	total := len(res.Delivered) + len(res.Held) + len(res.Awaiting) + len(res.OfflineQueued)
 	if total == 0 {
 		if len(res.SkippedOffline) > 0 {
-			return fmt.Sprintf("No online sessions to broadcast to (skipped offline: %s; pass --all to queue offline).", strings.Join(res.SkippedOffline, ", "))
+			return fmt.Sprintf("No online sessions to broadcast to (skipped offline: %s).", strings.Join(res.SkippedOffline, ", "))
 		}
 		return "No matching sessions on Desk."
 	}
@@ -85,9 +129,6 @@ func FormatBroadcastResult(res BroadcastResult) string {
 	return b.String()
 }
 
-// InspectSessionTail reads the last maxTurns user/assistant turns of a member's
-// session directory lock-free, skipping large tool outputs and bounding output
-// to maxBytes so Desk context stays lean.
 func InspectSessionTail(ctx context.Context, sessionPath string, maxTurns, maxBytes int) (string, error) {
 	if strings.TrimSpace(sessionPath) == "" {
 		return "(ephemeral in-memory session; no transcript on disk)", nil
@@ -146,7 +187,11 @@ func InspectSessionTail(ctx context.Context, sessionPath string, maxTurns, maxBy
 	}
 	out := strings.Join(kept, "\n")
 	if len(out) > maxBytes {
-		out = out[len(out)-maxBytes:]
+		start := len(out) - maxBytes
+		for start < len(out) && !utf8.RuneStart(out[start]) {
+			start++
+		}
+		out = out[start:]
 	}
 	return out, nil
 }
@@ -171,11 +216,7 @@ func MemberSummaryLine(m Member) string {
 		parts = append(parts, m.Mode)
 	}
 	if m.Model != "" {
-		mdl := m.Model
-		if m.Thinking != "" {
-			mdl += " (" + m.Thinking + ")"
-		}
-		parts = append(parts, mdl)
+		parts = append(parts, m.Model)
 	}
 	if m.Group != "" {
 		parts = append(parts, "group:"+m.Group)

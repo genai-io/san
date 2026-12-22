@@ -44,7 +44,7 @@ func (t *SendMessageTool) PreparePermission(ctx context.Context, params map[stri
 	subject := strings.TrimSpace(tool.GetString(params, "subject"))
 	to := strings.TrimSpace(tool.GetString(params, "to"))
 	if to == "" {
-		return nil, fmt.Errorf("to is required (a subagent task id, \"main\", or a group member's name)")
+		return nil, fmt.Errorf("to is required (a subagent task id, \"main\", \"desk\", or a group member's name)")
 	}
 	return &perm.PermissionRequest{
 		ID:          tool.GenerateRequestID(),
@@ -72,7 +72,7 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 	subject := strings.TrimSpace(tool.GetString(params, "subject"))
 	to := strings.TrimSpace(tool.GetString(params, "to"))
 	if to == "" {
-		return toolresult.NewErrorResult(t.Name(), "to is required (a subagent task id, \"main\", or a group member's name)")
+		return toolresult.NewErrorResult(t.Name(), "to is required (a subagent task id, \"main\", \"desk\", or a group member's name)")
 	}
 
 	if to == desk.DeskName {
@@ -81,13 +81,13 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 				return toolresult.NewErrorResult(t.Name(), "only the main conversation can report to desk; report to main instead")
 			}
 			broadcastID := strings.TrimSpace(tool.GetString(params, "broadcast_id"))
-			rec, err := desk.Report(subject, message, broadcastID)
+			hostOnline, err := desk.Report(subject, message, broadcastID)
 			if err != nil {
 				return toolresult.NewErrorResult(t.Name(), err.Error())
 			}
 			return toolresult.ToolResult{
 				Success: true,
-				Output:  deskQueueStatus(rec),
+				Output:  deskQueueStatus(hostOnline),
 				Metadata: toolresult.ResultMetadata{
 					Title:    t.Name(),
 					Icon:     t.Icon(),
@@ -217,8 +217,8 @@ func groupQueueStatus(m group.Member) string {
 	return fmt.Sprintf("Queued · awaiting next turn; @%s is idle and can handle it at its next turn boundary.", m.Name)
 }
 
-func deskQueueStatus(rec desk.DeskRecord) string {
-	if rec.Online() {
+func deskQueueStatus(hostOnline bool) string {
+	if hostOnline {
 		return "Queued · Desk is online and will show your report. Queued mail is not an acknowledgment or completion."
 	}
 	return "Queued · Desk is offline; it will see your report when san desk starts. Queued mail is not an acknowledgment or completion."

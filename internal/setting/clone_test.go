@@ -50,7 +50,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		AutoSkill:               skill,
 		SkillUpdate:             &yes,
 		AutoPilot:               AutoPilotSettings{Model: "openai/gpt"},
-		Desk:                    DeskSettings{AutoJoin: &yes, StaleHours: 12},
+		Desk:                    DeskSettings{AutoJoin: &yes},
 		Recap:                   RecapSettings{AfterMinutes: 9, Turns: 7},
 		LastOperationMode:       "auto",
 	}

@@ -17,7 +17,7 @@ func TestSendMessageToDesk(t *testing.T) {
 		desk.BindSession(nil)
 	})
 
-	if _, err := desk.Join(desk.Member{Name: "api", Role: "API worker", Cwd: "/tmp/api", Branch: "main"}); err != nil {
+	if _, err := desk.Join(desk.Member{Name: "api", Role: "API worker", Cwd: "/tmp/api"}); err != nil {
 		t.Fatalf("desk.Join: %v", err)
 	}
 
@@ -36,7 +36,7 @@ func TestSendMessageToDesk(t *testing.T) {
 	}
 
 	inbox := desk.DeskInbox()
-	if len(inbox) != 1 || inbox[0].From != "api" || inbox[0].BroadcastID != "bc-42" || inbox[0].Content != "done with step 1" {
+	if len(inbox) != 1 || inbox[0].From != "api" || inbox[0].Broadcast == nil || inbox[0].Broadcast.ID != "bc-42" || inbox[0].Content != "done with step 1" {
 		t.Fatalf("unexpected desk inbox: %+v", inbox)
 	}
 

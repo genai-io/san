@@ -1,5 +1,12 @@
 package setting
 
+const (
+	DeskModeAuto = ""
+	DeskModeJoin = "join"
+	DeskModeOff  = "off"
+	DeskModeHost = "host"
+)
+
 // RunOptions configures the interactive host.
 type RunOptions struct {
 	Prompt    string // initial prompt for interactive TUI
@@ -10,9 +17,7 @@ type RunOptions struct {
 	Resume    bool   // open session selector or resume by ID
 	ResumeID  string // specific session ID to resume
 	NoSession bool   // run with an ephemeral in-memory session store (no disk writes)
-	Desk      bool   // join Desk on startup
-	NoDesk    bool   // skip Desk auto-join for this session
+	DeskMode  string // "", "join", "off", or "host"
 	DeskAs    string // optional preferred member name in Desk
-	DeskHost  bool   // run as the Desk control-room host (san desk)
 	Version   string // build version of the running binary, for the background auto-update
 }

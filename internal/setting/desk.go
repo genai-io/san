@@ -3,14 +3,10 @@ package setting
 import (
 	"os"
 	"strings"
-	"time"
 )
 
-const DeskDefaultStaleHours = 24
-
 type DeskSettings struct {
-	AutoJoin   *bool `json:"autoJoin,omitempty"`
-	StaleHours int   `json:"staleHours,omitempty"`
+	AutoJoin *bool `json:"autoJoin,omitempty"`
 }
 
 func (d DeskSettings) Clone() DeskSettings {
@@ -20,8 +16,7 @@ func (d DeskSettings) Clone() DeskSettings {
 
 func mergeDesk(base, overlay DeskSettings) DeskSettings {
 	return DeskSettings{
-		AutoJoin:   coalescePtr(overlay.AutoJoin, base.AutoJoin),
-		StaleHours: coalesceInt(overlay.StaleHours, base.StaleHours),
+		AutoJoin: coalescePtr(overlay.AutoJoin, base.AutoJoin),
 	}
 }
 
@@ -43,16 +38,4 @@ func (s *Settings) DeskAutoJoin() bool {
 		return true
 	}
 	return *s.data.Desk.AutoJoin
-}
-
-func (s *Settings) DeskStaleAge() time.Duration {
-	hours := DeskDefaultStaleHours
-	if s != nil {
-		s.mu.RLock()
-		if s.data != nil && s.data.Desk.StaleHours > 0 {
-			hours = s.data.Desk.StaleHours
-		}
-		s.mu.RUnlock()
-	}
-	return time.Duration(hours) * time.Hour
 }

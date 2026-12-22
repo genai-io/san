@@ -1,6 +1,8 @@
 package desk
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/genai-io/san/internal/group"
@@ -18,7 +21,10 @@ import (
 	"github.com/genai-io/san/internal/infra/process"
 )
 
-const DeskName = "desk"
+const (
+	DeskName        = "desk"
+	DefaultStaleAge = 24 * time.Hour
+)
 
 type State = group.State
 
@@ -28,28 +34,20 @@ const (
 	Approval State = group.Approval
 )
 
+type Status = group.Status
+
+const (
+	NotJoined Status = group.NotJoined
+	Joined    Status = group.Joined
+	Removed   Status = group.Removed
+)
+
 type Outcome string
 
 const (
-	OutcomeNone      Outcome = ""
 	OutcomeOK        Outcome = "ok"
 	OutcomeError     Outcome = "error"
 	OutcomeCancelled Outcome = "cancelled"
-)
-
-type MessageKind string
-
-const (
-	KindMessage   MessageKind = "message"
-	KindBroadcast MessageKind = "broadcast"
-	KindControl   MessageKind = "control"
-)
-
-type ReplyMode string
-
-const (
-	ReplyFYI    ReplyMode = "fyi"
-	ReplyReport ReplyMode = "report"
 )
 
 type ControlAction string
@@ -61,40 +59,79 @@ const (
 	ActionApprovalDecision ControlAction = "approval.decision"
 )
 
+type BroadcastMeta struct {
+	ID           string `json:"id"`
+	RequireReply bool   `json:"requireReply,omitempty"`
+}
+
+type Message struct {
+	From      string         `json:"from"`
+	Subject   string         `json:"subject,omitempty"`
+	Content   string         `json:"content"`
+	Broadcast *BroadcastMeta `json:"broadcast,omitempty"`
+	SentAt    time.Time      `json:"sentAt"`
+	File      string         `json:"-"`
+}
+
+type GroupControl struct {
+	Group string `json:"group"`
+	Move  bool   `json:"move,omitempty"`
+}
+
 type ConfigurePatch struct {
-	NewName  string
-	Role     string
-	Mode     string
-	Model    string
-	Thinking string
+	NewName  string `json:"newName,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
+type ApprovalDecision struct {
+	ID       string `json:"id"`
+	Decision string `json:"decision"`
+}
+
+type Control struct {
+	From      string            `json:"from"`
+	Action    ControlAction     `json:"action"`
+	Group     *GroupControl     `json:"group,omitempty"`
+	Configure *ConfigurePatch   `json:"configure,omitempty"`
+	Approval  *ApprovalDecision `json:"approval,omitempty"`
+	SentAt    time.Time         `json:"sentAt"`
+	File      string            `json:"-"`
 }
 
 type PendingApproval struct {
-	ID               string    `json:"id"`
-	ToolName         string    `json:"toolName"`
-	FilePath         string    `json:"filePath,omitempty"`
-	Description      string    `json:"description,omitempty"`
-	Command          string    `json:"command,omitempty"`
-	WorkingDirectory string    `json:"workingDirectory,omitempty"`
-	AllowRules       []string  `json:"allowRules,omitempty"`
-	OnceOnly         bool      `json:"onceOnly,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
+	ID               string   `json:"id"`
+	ToolName         string   `json:"toolName"`
+	FilePath         string   `json:"filePath,omitempty"`
+	Description      string   `json:"description,omitempty"`
+	Command          string   `json:"command,omitempty"`
+	WorkingDirectory string   `json:"workingDirectory,omitempty"`
+	AllowRules       []string `json:"allowRules,omitempty"`
+	OnceOnly         bool     `json:"onceOnly,omitempty"`
 }
 
-type DeskRecord struct {
-	Name      string    `json:"name"`
-	SessionID string    `json:"sessionID"`
-	PID       int       `json:"pid"`
-	ProcStart string    `json:"procStart"`
-	StartedAt time.Time `json:"startedAt"`
+func (p *PendingApproval) clone() *PendingApproval {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.AllowRules = slices.Clone(p.AllowRules)
+	return &cp
 }
 
-func (d DeskRecord) Online() bool {
-	if d.PID <= 0 {
+type hostRecord struct {
+	PID       int    `json:"pid"`
+	ProcStart string `json:"procStart"`
+}
+
+func (h hostRecord) online() bool {
+	if h.PID <= 0 {
 		return false
 	}
-	start, ok := process.StartTime(d.PID)
-	return ok && start == d.ProcStart
+	start, ok := process.StartTime(h.PID)
+	return ok && start == h.ProcStart
 }
 
 type Member struct {
@@ -106,18 +143,19 @@ type Member struct {
 	PID             int              `json:"pid"`
 	ProcStart       string           `json:"procStart"`
 	Cwd             string           `json:"cwd"`
-	Branch          string           `json:"branch,omitempty"`
-	JoinedAt        time.Time        `json:"joinedAt"`
-	LastSeenAt      time.Time        `json:"lastSeenAt,omitempty"`
 	State           State            `json:"state,omitempty"`
 	LastOutcome     Outcome          `json:"lastOutcome,omitempty"`
 	StatusText      string           `json:"statusText,omitempty"`
 	Group           string           `json:"group,omitempty"`
 	Mode            string           `json:"mode,omitempty"`
 	Model           string           `json:"model,omitempty"`
-	Thinking        string           `json:"thinking,omitempty"`
 	TmuxPane        string           `json:"tmuxPane,omitempty"`
 	PendingApproval *PendingApproval `json:"pendingApproval,omitempty"`
+}
+
+func (m Member) clone() Member {
+	m.PendingApproval = m.PendingApproval.clone()
+	return m
 }
 
 func (m Member) Online() bool {
@@ -128,40 +166,10 @@ func (m Member) Online() bool {
 	return ok && start == m.ProcStart
 }
 
-type Message struct {
-	Kind        MessageKind   `json:"kind"`
-	From        string        `json:"from"`
-	To          string        `json:"to"`
-	Subject     string        `json:"subject,omitempty"`
-	Content     string        `json:"content,omitempty"`
-	BroadcastID string        `json:"broadcastID,omitempty"`
-	ReplyMode   ReplyMode     `json:"replyMode,omitempty"`
-	Action      ControlAction `json:"action,omitempty"`
-	Group       string        `json:"group,omitempty"`
-	Move        bool          `json:"move,omitempty"`
-	NewName     string        `json:"newName,omitempty"`
-	Role        string        `json:"role,omitempty"`
-	Mode        string        `json:"mode,omitempty"`
-	Model       string        `json:"model,omitempty"`
-	Thinking    string        `json:"thinking,omitempty"`
-	ApprovalID  string        `json:"approvalID,omitempty"`
-	Decision    string        `json:"decision,omitempty"`
-	SentAt      time.Time     `json:"sentAt"`
-	File        string        `json:"-"`
-}
-
-type Status int
-
-const (
-	NotJoined Status = iota
-	Joined
-	Removed
-)
-
 type BroadcastOptions struct {
 	Subject        string
 	Content        string
-	ReplyMode      ReplyMode
+	RequireReply   bool
 	IncludeOffline bool
 	Group          string
 	Except         []string
@@ -177,8 +185,8 @@ type BroadcastResult struct {
 }
 
 var (
-	ErrDeskOnline      = errors.New("desk is already running in another terminal")
-	ErrOnlineElsewhere = errors.New("this session is already online on desk elsewhere")
+	ErrDeskOnline      = errors.New("another san desk is already running")
+	ErrOnlineElsewhere = errors.New("this session is online in another san process")
 	errNotJoined       = errors.New("this session is not joined to desk")
 
 	root = func() string {
@@ -187,6 +195,7 @@ var (
 	}
 
 	mu          sync.Mutex
+	inboxSeq    atomic.Uint64
 	sessionIDFn = func() string { return "" }
 	current     struct {
 		joined bool
@@ -194,15 +203,18 @@ var (
 	}
 	deskHost struct {
 		active bool
-		rec    DeskRecord
+		rec    hostRecord
 	}
 )
 
 func deskDir() string               { return root() }
-func deskRecordFile() string        { return filepath.Join(deskDir(), DeskName+".json") }
-func deskInboxDir() string          { return filepath.Join(deskDir(), DeskName+".inbox") }
-func memberFile(name string) string { return filepath.Join(deskDir(), name+".json") }
-func inboxDir(name string) string   { return filepath.Join(deskDir(), name+".inbox") }
+func deskRecordFile() string        { return filepath.Join(deskDir(), "desk.json") }
+func deskInboxDir() string          { return filepath.Join(deskDir(), "inbox") }
+func sessionsDir() string           { return filepath.Join(deskDir(), "sessions") }
+func sessionDir(name string) string { return filepath.Join(sessionsDir(), name) }
+func stateFile(name string) string  { return filepath.Join(sessionDir(name), "state.json") }
+func inboxDir(name string) string   { return filepath.Join(sessionDir(name), "inbox") }
+func ctrlDir(name string) string    { return filepath.Join(sessionDir(name), "ctrl") }
 
 func isDataFile(name string) bool {
 	return strings.HasSuffix(name, ".json") && !strings.HasPrefix(name, ".")
@@ -228,21 +240,34 @@ func homeRelative(path string) string {
 }
 
 func claimFile(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".claim-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	_ = f.Close()
-	if err := atomicfile.WriteJSON(tmp, v, 0o600); err != nil {
-		_ = os.Remove(tmp)
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
 		return err
 	}
-	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
 	return os.Link(tmp, path)
 }
 
 func BindSession(id func() string) {
+	if id == nil {
+		id = func() string { return "" }
+	}
 	mu.Lock()
 	sessionIDFn = id
 	mu.Unlock()
@@ -252,19 +277,22 @@ func currentSession() string {
 	mu.Lock()
 	fn := sessionIDFn
 	mu.Unlock()
+	if fn == nil {
+		return ""
+	}
 	return fn()
 }
 
 func setCurrent(joined bool, self Member) {
 	mu.Lock()
-	current.joined, current.self = joined, self
+	current.joined, current.self = joined, self.clone()
 	mu.Unlock()
 }
 
 func Current() (Member, bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	return current.self, current.joined
+	return current.self.clone(), current.joined
 }
 
 func ValidName(s string) bool {
@@ -315,39 +343,51 @@ func Join(self Member) (Member, error) {
 	if cur, ok := Current(); ok {
 		return Member{}, fmt.Errorf("already joined desk as %s", cur.Name)
 	}
-	now := time.Now()
 	self.SessionID = currentSession()
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
 	self.Cwd = homeRelative(self.Cwd)
-	self.JoinedAt = now
-	self.LastSeenAt = now
 	if self.State == "" {
 		self.State = Idle
 	}
 	if self.TmuxPane == "" {
 		self.TmuxPane = strings.TrimSpace(os.Getenv("TMUX_PANE"))
 	}
-	if err := os.MkdirAll(deskDir(), 0o700); err != nil {
+	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
 		return Member{}, err
 	}
-	if err := claimFile(memberFile(self.Name), self); err != nil {
+	dir := sessionDir(self.Name)
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return Member{}, fmt.Errorf("%q is already taken on desk", self.Name)
 		}
 		return Member{}, err
 	}
+	if err := atomicfile.WriteJSON(stateFile(self.Name), self, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return Member{}, err
+	}
 	if err := os.MkdirAll(inboxDir(self.Name), 0o700); err != nil {
-		_ = os.Remove(memberFile(self.Name))
+		_ = os.RemoveAll(dir)
+		return Member{}, err
+	}
+	if err := os.MkdirAll(ctrlDir(self.Name), 0o700); err != nil {
+		_ = os.RemoveAll(dir)
 		return Member{}, err
 	}
 	setCurrent(true, self)
-	return self, nil
+	return self.clone(), nil
 }
 
 func Reclaim(name string) (Member, error) {
+	if !ValidName(name) {
+		return Member{}, fmt.Errorf("invalid desk member name %q", name)
+	}
+	if cur, ok := Current(); ok && cur.Name != name {
+		return Member{}, fmt.Errorf("already joined desk as %s", cur.Name)
+	}
 	var self Member
-	if err := readJSON(memberFile(name), &self); err != nil {
+	if err := readJSON(stateFile(name), &self); err != nil {
 		return Member{}, fmt.Errorf("this session is no longer registered on desk")
 	}
 	if self.SessionID != currentSession() {
@@ -358,31 +398,36 @@ func Reclaim(name string) (Member, error) {
 	}
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
-	self.LastSeenAt = time.Now()
+	self.State = Idle
+	self.PendingApproval = nil
 	if pane := strings.TrimSpace(os.Getenv("TMUX_PANE")); pane != "" {
 		self.TmuxPane = pane
 	}
-	if err := atomicfile.WriteJSON(memberFile(name), self, 0o600); err != nil {
+	if err := atomicfile.WriteJSON(stateFile(name), self, 0o600); err != nil {
 		return Member{}, err
 	}
 	_ = os.MkdirAll(inboxDir(name), 0o700)
+	_ = os.MkdirAll(ctrlDir(name), 0o700)
 	setCurrent(true, self)
-	return self, nil
+	return self.clone(), nil
 }
 
 func Release() {
-	self, ok := Current()
-	if !ok {
+	mu.Lock()
+	if !current.joined {
+		mu.Unlock()
 		return
 	}
-	still := CheckMembership() == Joined
-	setCurrent(false, Member{})
-	if !still {
+	self := current.self.clone()
+	current.joined, current.self = false, Member{}
+	mu.Unlock()
+
+	var onDisk Member
+	if err := readJSON(stateFile(self.Name), &onDisk); err != nil || onDisk.SessionID != self.SessionID {
 		return
 	}
-	self.PID, self.ProcStart, self.State = 0, "", ""
-	self.LastSeenAt = time.Now()
-	_ = atomicfile.WriteJSON(memberFile(self.Name), self, 0o600)
+	self.PID, self.ProcStart, self.State, self.PendingApproval = 0, "", "", nil
+	_ = atomicfile.WriteJSON(stateFile(self.Name), self, 0o600)
 }
 
 func Leave() error {
@@ -391,32 +436,39 @@ func Leave() error {
 		return errNotJoined
 	}
 	setCurrent(false, Member{})
-	_ = os.Remove(memberFile(self.Name))
-	_ = os.RemoveAll(inboxDir(self.Name))
+	_ = os.RemoveAll(sessionDir(self.Name))
 	return nil
 }
 
-func Update(change func(*Member)) error {
-	self, ok := Current()
-	if !ok {
+func Update(fn func(*Member)) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if !current.joined {
 		return errNotJoined
 	}
-	change(&self)
-	self.LastSeenAt = time.Now()
-	if err := atomicfile.WriteJSON(memberFile(self.Name), self, 0o600); err != nil {
+	self := current.self.clone()
+	var onDisk Member
+	if err := readJSON(stateFile(self.Name), &onDisk); err != nil || onDisk.SessionID != self.SessionID {
+		current.joined, current.self = false, Member{}
+		return errNotJoined
+	}
+	fn(&self)
+	if err := atomicfile.WriteJSON(stateFile(self.Name), self, 0o600); err != nil {
 		return err
 	}
-	setCurrent(true, self)
+	current.self = self.clone()
 	return nil
 }
 
 func CheckMembership() Status {
-	self, ok := Current()
-	if !ok {
+	mu.Lock()
+	defer mu.Unlock()
+	if !current.joined {
 		return NotJoined
 	}
+	self := current.self
 	var onDisk Member
-	err := readJSON(memberFile(self.Name), &onDisk)
+	err := readJSON(stateFile(self.Name), &onDisk)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && onDisk.SessionID != self.SessionID) {
 		return Removed
 	}
@@ -425,39 +477,40 @@ func CheckMembership() Status {
 
 func Forget() { setCurrent(false, Member{}) }
 
+func renameSessionDir(oldName, newName string, m Member) error {
+	if _, err := os.Stat(sessionDir(newName)); err == nil {
+		return fmt.Errorf("%q is already taken on desk", newName)
+	}
+	if err := os.Rename(sessionDir(oldName), sessionDir(newName)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%q is already taken on desk", newName)
+		}
+		return err
+	}
+	m.Name = newName
+	return atomicfile.WriteJSON(stateFile(newName), m, 0o600)
+}
+
 func Rename(newName string) error {
-	self, ok := Current()
-	if !ok {
+	mu.Lock()
+	defer mu.Unlock()
+	if !current.joined {
 		return errNotJoined
 	}
 	newName = strings.TrimPrefix(strings.TrimSpace(newName), "@")
 	if !ValidName(newName) {
 		return fmt.Errorf("invalid desk member name %q", newName)
 	}
+	self := current.self.clone()
 	if newName == self.Name {
 		return nil
 	}
 	old := self.Name
 	self.Name = newName
-	self.LastSeenAt = time.Now()
-	if err := claimFile(memberFile(newName), self); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%q is already taken on desk", newName)
-		}
+	if err := renameSessionDir(old, newName, self); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(inboxDir(newName), 0o700); err != nil {
-		_ = os.Remove(memberFile(newName))
-		return err
-	}
-	setCurrent(true, self)
-	_ = os.Remove(memberFile(old))
-	from := inboxDir(old)
-	entries, _ := os.ReadDir(from)
-	for _, e := range entries {
-		_ = os.Rename(filepath.Join(from, e.Name()), filepath.Join(inboxDir(newName), e.Name()))
-	}
-	_ = os.RemoveAll(from)
+	current.self = self.clone()
 	return nil
 }
 
@@ -468,8 +521,8 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 	patch.Mode = strings.TrimSpace(patch.Mode)
 	patch.Model = strings.TrimSpace(patch.Model)
 	patch.Thinking = strings.TrimSpace(patch.Thinking)
-	if oldName == "" {
-		return false, fmt.Errorf("member name is required")
+	if !ValidName(oldName) {
+		return false, fmt.Errorf("invalid desk member name %q", oldName)
 	}
 	if patch.NewName != "" && !ValidName(patch.NewName) {
 		return false, fmt.Errorf("invalid desk member name %q", patch.NewName)
@@ -477,70 +530,63 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 	if patch.NewName == oldName {
 		patch.NewName = ""
 	}
-	if patch.NewName == "" && patch.Role == "" && patch.Mode == "" && patch.Model == "" && patch.Thinking == "" {
+	if patch == (ConfigurePatch{}) {
 		return false, nil
 	}
 	var target Member
-	if err := readJSON(memberFile(oldName), &target); err != nil {
+	if err := readJSON(stateFile(oldName), &target); err != nil {
 		return false, fmt.Errorf("desk member %q not found", oldName)
 	}
 	if patch.NewName != "" {
-		if _, err := os.Stat(memberFile(patch.NewName)); err == nil {
+		if _, err := os.Stat(sessionDir(patch.NewName)); err == nil {
 			return false, fmt.Errorf("%q is already taken on desk", patch.NewName)
 		}
 	}
 	if target.Online() {
-		msg := Message{
-			Kind:     KindControl,
-			From:     DeskName,
-			To:       target.Name,
-			Action:   ActionConfigure,
-			NewName:  patch.NewName,
-			Role:     patch.Role,
-			Mode:     patch.Mode,
-			Model:    patch.Model,
-			Thinking: patch.Thinking,
-			SentAt:   time.Now(),
+		p := patch
+		ctrl := Control{
+			From:      DeskName,
+			Action:    ActionConfigure,
+			Configure: &p,
+			SentAt:    time.Now(),
 		}
-		if err := writeInbox(target.Name, msg); err != nil {
+		if err := writeControl(target.Name, ctrl); err != nil {
 			return true, err
 		}
 		return true, nil
 	}
+	if patch.Mode != "" || patch.Model != "" || patch.Thinking != "" {
+		return false, fmt.Errorf("cannot change mode/model/thinking while %q is offline", oldName)
+	}
 	if patch.Role != "" {
 		target.Role = patch.Role
 	}
-	if patch.Mode != "" {
-		target.Mode = patch.Mode
-	}
-	if patch.Model != "" {
-		target.Model = patch.Model
-	}
-	if patch.Thinking != "" {
-		target.Thinking = patch.Thinking
-	}
 	if patch.NewName == "" {
-		return false, atomicfile.WriteJSON(memberFile(oldName), target, 0o600)
+		return false, atomicfile.WriteJSON(stateFile(oldName), target, 0o600)
 	}
-	target.Name = patch.NewName
-	if err := claimFile(memberFile(patch.NewName), target); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return false, fmt.Errorf("%q is already taken on desk", patch.NewName)
+	return false, renameSessionDir(oldName, patch.NewName, target)
+}
+
+func ClearOfflineGroup(name, groupName string) error {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if !ValidName(name) {
+		return fmt.Errorf("invalid desk member name %q", name)
+	}
+	var m Member
+	if err := readJSON(stateFile(name), &m); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-		return false, err
+		return err
 	}
-	if err := os.MkdirAll(inboxDir(patch.NewName), 0o700); err != nil {
-		_ = os.Remove(memberFile(patch.NewName))
-		return false, err
+	if m.Online() || m.Group == "" {
+		return nil
 	}
-	_ = os.Remove(memberFile(oldName))
-	from := inboxDir(oldName)
-	entries, _ := os.ReadDir(from)
-	for _, e := range entries {
-		_ = os.Rename(filepath.Join(from, e.Name()), filepath.Join(inboxDir(patch.NewName), e.Name()))
+	if groupName != "" && m.Group != groupName {
+		return nil
 	}
-	_ = os.RemoveAll(from)
-	return false, nil
+	m.Group = ""
+	return atomicfile.WriteJSON(stateFile(name), m, 0o600)
 }
 
 func RemoveMember(name string) error {
@@ -548,40 +594,43 @@ func RemoveMember(name string) error {
 	if !ValidName(name) {
 		return fmt.Errorf("invalid desk member name %q", name)
 	}
-	if _, err := os.Stat(memberFile(name)); err != nil {
+	if _, err := os.Stat(stateFile(name)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("desk member %q not found", name)
 		}
 		return err
 	}
-	_ = os.Remove(memberFile(name))
-	_ = os.RemoveAll(inboxDir(name))
+	_ = os.RemoveAll(sessionDir(name))
 	return nil
 }
 
-func Report(subject, content, broadcastID string) (DeskRecord, error) {
+func nextQueueFilename(sentAt time.Time, from string) string {
+	seq := inboxSeq.Add(1)
+	return fmt.Sprintf("%020d-%06d-%s.json", sentAt.UnixNano(), seq, from)
+}
+
+func Report(subject, content, broadcastID string) (hostOnline bool, err error) {
 	self, ok := Current()
 	if !ok {
-		return DeskRecord{}, errNotJoined
+		return false, errNotJoined
 	}
 	if err := os.MkdirAll(deskInboxDir(), 0o700); err != nil {
-		return DeskRecord{}, err
+		return false, err
 	}
 	msg := Message{
-		Kind:        KindMessage,
-		From:        self.Name,
-		To:          DeskName,
-		Subject:     subject,
-		Content:     content,
-		BroadcastID: broadcastID,
-		SentAt:      time.Now(),
+		From:    self.Name,
+		Subject: subject,
+		Content: content,
+		SentAt:  time.Now(),
 	}
-	file := fmt.Sprintf("%020d-%s.json", msg.SentAt.UnixNano(), self.Name)
+	if bid := strings.TrimSpace(broadcastID); bid != "" {
+		msg.Broadcast = &BroadcastMeta{ID: bid}
+	}
+	file := nextQueueFilename(msg.SentAt, self.Name)
 	if err := atomicfile.WriteJSON(filepath.Join(deskInboxDir(), file), msg, 0o600); err != nil {
-		return DeskRecord{}, err
+		return false, err
 	}
-	rec, _ := HostOnline()
-	return rec, nil
+	return HostOnline(), nil
 }
 
 func Inbox() []Message {
@@ -589,7 +638,7 @@ func Inbox() []Message {
 	if !ok {
 		return nil
 	}
-	return readInbox(inboxDir(self.Name))
+	return readMessages(inboxDir(self.Name))
 }
 
 func Delivered(msgs []Message) {
@@ -598,95 +647,93 @@ func Delivered(msgs []Message) {
 	}
 }
 
-// --- Desk host operations (used by `san desk`) ---
+func Controls() []Control {
+	self, ok := Current()
+	if !ok {
+		return nil
+	}
+	return readControls(ctrlDir(self.Name))
+}
 
-func ClaimDesk(sessionID string) (DeskRecord, error) {
+func ControlDone(ctrls []Control) {
+	for _, c := range ctrls {
+		_ = os.Remove(c.File)
+	}
+}
+
+func ClaimDesk() error {
 	if err := os.MkdirAll(deskDir(), 0o700); err != nil {
-		return DeskRecord{}, err
+		return err
 	}
 	mu.Lock()
-	alreadyActive := deskHost.active && deskHost.rec.SessionID != sessionID
+	if deskHost.active {
+		mu.Unlock()
+		return ErrDeskOnline
+	}
 	mu.Unlock()
-	if alreadyActive {
-		return DeskRecord{}, ErrDeskOnline
-	}
-	var existing DeskRecord
-	if readJSON(deskRecordFile(), &existing) == nil {
-		if existing.PID != os.Getpid() && existing.Online() {
-			return DeskRecord{}, ErrDeskOnline
-		}
-	}
+
 	pid := os.Getpid()
 	procStart, _ := process.StartTime(pid)
-	rec := DeskRecord{
-		Name:      DeskName,
-		SessionID: sessionID,
-		PID:       pid,
-		ProcStart: procStart,
-		StartedAt: time.Now(),
+	rec := hostRecord{PID: pid, ProcStart: procStart}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		err := claimFile(deskRecordFile(), rec)
+		if err == nil {
+			if err := os.MkdirAll(deskInboxDir(), 0o700); err != nil {
+				_ = os.Remove(deskRecordFile())
+				return err
+			}
+			mu.Lock()
+			deskHost.active, deskHost.rec = true, rec
+			mu.Unlock()
+			return nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		var existing hostRecord
+		if readJSON(deskRecordFile(), &existing) == nil && existing.online() {
+			return ErrDeskOnline
+		}
+		_ = os.Remove(deskRecordFile())
 	}
-	if err := atomicfile.WriteJSON(deskRecordFile(), rec, 0o600); err != nil {
-		return DeskRecord{}, err
-	}
-	if err := os.MkdirAll(deskInboxDir(), 0o700); err != nil {
-		return DeskRecord{}, err
-	}
-	mu.Lock()
-	deskHost.active, deskHost.rec = true, rec
-	mu.Unlock()
-	return rec, nil
+	return ErrDeskOnline
 }
 
 func ReleaseDesk() {
 	mu.Lock()
 	active, rec := deskHost.active, deskHost.rec
-	deskHost.active, deskHost.rec = false, DeskRecord{}
+	deskHost.active, deskHost.rec = false, hostRecord{}
 	mu.Unlock()
 	if !active {
 		return
 	}
-	rec.PID, rec.ProcStart = 0, ""
-	_ = atomicfile.WriteJSON(deskRecordFile(), rec, 0o600)
+	var onDisk hostRecord
+	if readJSON(deskRecordFile(), &onDisk) != nil || onDisk.PID != rec.PID || onDisk.ProcStart != rec.ProcStart {
+		return
+	}
+	_ = os.Remove(deskRecordFile())
 }
 
-func HostOnline() (DeskRecord, bool) {
-	var rec DeskRecord
-	if readJSON(deskRecordFile(), &rec) != nil {
-		return DeskRecord{}, false
-	}
-	return rec, rec.Online()
+func HostOnline() bool {
+	var rec hostRecord
+	return readJSON(deskRecordFile(), &rec) == nil && rec.online()
 }
 
 func Members() []Member {
-	entries, _ := os.ReadDir(deskDir())
-	var members []Member
+	entries, _ := os.ReadDir(sessionsDir())
+	var out []Member
 	for _, e := range entries {
-		if e.IsDir() || !isDataFile(e.Name()) || e.Name() == DeskName+".json" {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		var m Member
-		if readJSON(filepath.Join(deskDir(), e.Name()), &m) == nil && m.Name != "" {
-			members = append(members, m)
+		if readJSON(stateFile(e.Name()), &m) == nil && m.Name != "" {
+			out = append(out, m)
 		}
 	}
-	sort.Slice(members, func(i, j int) bool { return members[i].Name < members[j].Name })
-	return members
-}
-
-// MemberStamps stats every member metadata file directly so same-second state
-// transitions are never missed on coarse-mtime filesystems.
-func MemberStamps() map[string]time.Time {
-	entries, _ := os.ReadDir(deskDir())
-	stamps := make(map[string]time.Time, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !isDataFile(e.Name()) || e.Name() == DeskName+".json" {
-			continue
-		}
-		if info, err := os.Stat(filepath.Join(deskDir(), e.Name())); err == nil {
-			stamps[e.Name()] = info.ModTime()
-		}
-	}
-	return stamps
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 func findMember(name string) (Member, error) {
@@ -711,14 +758,12 @@ func SendTo(memberName, subject, content string) (Member, error) {
 		return Member{}, err
 	}
 	msg := Message{
-		Kind:    KindMessage,
 		From:    DeskName,
-		To:      m.Name,
 		Subject: subject,
 		Content: content,
 		SentAt:  time.Now(),
 	}
-	return m, writeInbox(m.Name, msg)
+	return m, writeMessage(m.Name, msg)
 }
 
 func SendApprovalDecision(memberName, approvalID, decision string) error {
@@ -726,19 +771,19 @@ func SendApprovalDecision(memberName, approvalID, decision string) error {
 	if err != nil {
 		return err
 	}
-	msg := Message{
-		Kind:       KindControl,
-		From:       DeskName,
-		To:         m.Name,
-		Action:     ActionApprovalDecision,
-		ApprovalID: approvalID,
-		Decision:   decision,
-		SentAt:     time.Now(),
+	ctrl := Control{
+		From:     DeskName,
+		Action:   ActionApprovalDecision,
+		Approval: &ApprovalDecision{ID: approvalID, Decision: decision},
+		SentAt:   time.Now(),
 	}
-	return writeInbox(m.Name, msg)
+	return writeControl(m.Name, ctrl)
 }
 
-func SendControl(memberName string, action ControlAction, grp string, move bool) (Member, error) {
+func SendGroupControl(memberName string, action ControlAction, grp string, move bool) (Member, error) {
+	if action != ActionGroupJoin && action != ActionGroupLeave {
+		return Member{}, fmt.Errorf("invalid group control action %q", action)
+	}
 	if !group.ValidName(grp) {
 		return Member{}, fmt.Errorf("invalid group name %q", grp)
 	}
@@ -746,35 +791,31 @@ func SendControl(memberName string, action ControlAction, grp string, move bool)
 	if err != nil {
 		return Member{}, err
 	}
-	msg := Message{
-		Kind:   KindControl,
+	ctrl := Control{
 		From:   DeskName,
-		To:     m.Name,
 		Action: action,
-		Group:  grp,
-		Move:   move,
+		Group:  &GroupControl{Group: grp, Move: move},
 		SentAt: time.Now(),
 	}
-	return m, writeInbox(m.Name, msg)
+	return m, writeControl(m.Name, ctrl)
+}
+
+func newBroadcastID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "bc-" + hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("bc-%08x", time.Now().UnixNano()&0xffffffff)
 }
 
 func Broadcast(opts BroadcastOptions) (BroadcastResult, error) {
-	if strings.TrimSpace(opts.Content) == "" {
-		return BroadcastResult{}, errors.New("broadcast content is required")
-	}
-	mode := opts.ReplyMode
-	if mode == "" {
-		mode = ReplyFYI
-	}
 	except := make(map[string]bool, len(opts.Except))
-	for _, name := range opts.Except {
-		except[strings.TrimSpace(name)] = true
+	for _, n := range opts.Except {
+		except[strings.TrimPrefix(strings.TrimSpace(n), "@")] = true
 	}
-
 	now := time.Now()
-	id := fmt.Sprintf("bc-%04x", now.UnixNano()&0xffff)
+	id := newBroadcastID()
 	res := BroadcastResult{BroadcastID: id}
-
 	for _, m := range Members() {
 		if except[m.Name] {
 			continue
@@ -788,16 +829,13 @@ func Broadcast(opts BroadcastOptions) (BroadcastResult, error) {
 			continue
 		}
 		msg := Message{
-			Kind:        KindBroadcast,
-			From:        DeskName,
-			To:          m.Name,
-			Subject:     opts.Subject,
-			Content:     opts.Content,
-			BroadcastID: id,
-			ReplyMode:   mode,
-			SentAt:      now,
+			From:      DeskName,
+			Subject:   opts.Subject,
+			Content:   opts.Content,
+			Broadcast: &BroadcastMeta{ID: id, RequireReply: opts.RequireReply},
+			SentAt:    now,
 		}
-		if err := writeInbox(m.Name, msg); err != nil {
+		if err := writeMessage(m.Name, msg); err != nil {
 			return res, err
 		}
 		switch {
@@ -815,60 +853,83 @@ func Broadcast(opts BroadcastOptions) (BroadcastResult, error) {
 }
 
 func DeskInbox() []Message {
-	return readInbox(deskInboxDir())
+	return readMessages(deskInboxDir())
 }
 
-// PruneStale deletes offline desk registrations whose inbox is empty and whose
-// last seen time exceeds maxAge. It never touches session history on disk.
-func PruneStale(maxAge time.Duration) int {
+func PruneStale(maxAge time.Duration) []string {
 	if maxAge <= 0 {
-		return 0
+		maxAge = DefaultStaleAge
 	}
 	cutoff := time.Now().Add(-maxAge)
-	removed := 0
+	var pruned []string
 	for _, m := range Members() {
 		if m.Online() {
 			continue
 		}
-		last := m.LastSeenAt
-		if last.IsZero() {
-			last = m.JoinedAt
-		}
-		if last.After(cutoff) {
+		info, err := os.Stat(stateFile(m.Name))
+		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		if len(readInbox(inboxDir(m.Name))) > 0 {
+		if entries, err := os.ReadDir(inboxDir(m.Name)); err == nil && len(entries) > 0 {
 			continue
 		}
-		_ = os.Remove(memberFile(m.Name))
-		_ = os.RemoveAll(inboxDir(m.Name))
-		removed++
+		if entries, err := os.ReadDir(ctrlDir(m.Name)); err == nil && len(entries) > 0 {
+			continue
+		}
+		_ = os.RemoveAll(sessionDir(m.Name))
+		pruned = append(pruned, m.Name)
 	}
-	return removed
+	return pruned
 }
 
-func writeInbox(to string, msg Message) error {
-	dir := inboxDir(to)
+func writeMessage(memberName string, msg Message) error {
+	dir := inboxDir(memberName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%020d-%s.json", msg.SentAt.UnixNano(), msg.From)
-	return atomicfile.WriteJSON(filepath.Join(dir, name), msg, 0o600)
+	file := nextQueueFilename(msg.SentAt, msg.From)
+	return atomicfile.WriteJSON(filepath.Join(dir, file), msg, 0o600)
 }
 
-func readInbox(dir string) []Message {
+func writeControl(memberName string, ctrl Control) error {
+	dir := ctrlDir(memberName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	file := nextQueueFilename(ctrl.SentAt, ctrl.From)
+	return atomicfile.WriteJSON(filepath.Join(dir, file), ctrl, 0o600)
+}
+
+func readMessages(dir string) []Message {
 	entries, _ := os.ReadDir(dir)
-	var msgs []Message
+	var out []Message
 	for _, e := range entries {
-		if !isDataFile(e.Name()) {
+		if e.IsDir() || !isDataFile(e.Name()) {
 			continue
 		}
-		var m Message
 		path := filepath.Join(dir, e.Name())
-		if readJSON(path, &m) == nil {
-			m.File = path
-			msgs = append(msgs, m)
+		var msg Message
+		if readJSON(path, &msg) == nil {
+			msg.File = path
+			out = append(out, msg)
 		}
 	}
-	return msgs
+	return out
+}
+
+func readControls(dir string) []Control {
+	entries, _ := os.ReadDir(dir)
+	var out []Control
+	for _, e := range entries {
+		if e.IsDir() || !isDataFile(e.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		var ctrl Control
+		if readJSON(path, &ctrl) == nil {
+			ctrl.File = path
+			out = append(out, ctrl)
+		}
+	}
+	return out
 }
