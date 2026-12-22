@@ -20,6 +20,8 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	var switchedSeq uint64
 	var switchedSummarize bool
 	var canceled bool
+	var labeledSeq uint64
+	var labeledText string
 
 	panel := NewTreePanel(TreePanelOptions{
 		BranchCount: 2,
@@ -37,6 +39,11 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 					{Kind: TreeDetailReminder, Title: "system-reminder", Body: "injected reminder"},
 				}
 			}
+			return nil
+		},
+		OnLabel: func(seq uint64, label string) error {
+			labeledSeq = seq
+			labeledText = label
 			return nil
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
@@ -109,6 +116,16 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
 	if switchedSeq != 2 || !switchedSummarize {
 		t.Fatalf("Ctrl+S got (seq=%d, summarize=%v), want (2, true)", switchedSeq, switchedSummarize)
+	}
+
+	// Ctrl+L edits label inline and saves on Enter.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'l', Mod: term.ModCtrl})
+	for _, r := range "v2" {
+		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if labeledSeq != 2 || labeledText != "v2" {
+		t.Fatalf("Ctrl+L got (seq=%d, label=%q), want (2, %q)", labeledSeq, labeledText, "v2")
 	}
 
 	// Enter triggers normal switch.

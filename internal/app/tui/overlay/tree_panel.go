@@ -57,6 +57,7 @@ type TreePanelOptions struct {
 	BranchCount int
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
 	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
+	OnLabel     func(seq uint64, label string) error
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
@@ -80,6 +81,12 @@ type TreePanel struct {
 	detailTitle    string
 	detailSections []TreeDetailSection
 	detailScroll   int
+
+	labeling   bool
+	labelSeq   uint64
+	labelInput []rune
+	statusText string
+	statusErr  bool
 
 	tabSpans   []tabSpan
 	tabRowY    int
@@ -208,6 +215,11 @@ func (p *TreePanel) HandlePaste(ev term.PasteEvent) bool {
 	if cleaned == "" {
 		return true
 	}
+	if p.labeling {
+		p.labelInput = append(p.labelInput, []rune(cleaned)...)
+		p.Changed()
+		return true
+	}
 	var prevSeq uint64
 	if p.selected >= 0 && p.selected < len(p.filtered) {
 		prevSeq = p.filtered[p.selected].Seq
@@ -218,6 +230,51 @@ func (p *TreePanel) HandlePaste(ev term.PasteEvent) bool {
 }
 
 func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
+	if p.labeling {
+		switch ev.Code {
+		case term.KeyEscape:
+			p.labeling = false
+			p.labelInput = nil
+			p.statusText = ""
+			p.statusErr = false
+			p.Changed()
+		case term.KeyEnter:
+			label := strings.TrimSpace(string(p.labelInput))
+			seq := p.labelSeq
+			p.labeling = false
+			p.labelInput = nil
+			if p.opts.OnLabel != nil {
+				if err := p.opts.OnLabel(seq, label); err != nil {
+					p.statusText = err.Error()
+					p.statusErr = true
+				} else {
+					if label == "" {
+						p.statusText = fmt.Sprintf("Cleared label on #%d", seq)
+					} else {
+						p.statusText = fmt.Sprintf("Labeled #%d as [%s]", seq, label)
+					}
+					p.statusErr = false
+					p.rebuildRows(false)
+				}
+			}
+			p.Changed()
+		case term.KeyBackspace:
+			if len(p.labelInput) > 0 {
+				p.labelInput = p.labelInput[:len(p.labelInput)-1]
+				p.Changed()
+			}
+		case term.KeyRune:
+			if ev.Mod.Has(term.ModCtrl) && (ev.Rune == 'u' || ev.Rune == 'U') {
+				p.labelInput = nil
+				p.Changed()
+			} else if !ev.Mod.Has(term.ModCtrl) && !ev.Mod.Has(term.ModAlt) && ev.Rune >= 32 {
+				p.labelInput = append(p.labelInput, ev.Rune)
+				p.Changed()
+			}
+		}
+		return true
+	}
+
 	if p.inDetail {
 		switch ev.Code {
 		case term.KeyEscape, term.KeyBackspace:
@@ -324,6 +381,17 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 				return true
 			case 'o', 'O':
 				p.openDetail()
+				return true
+			case 'l', 'L':
+				if p.opts.OnLabel != nil && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+					sel := p.filtered[p.selected]
+					p.labeling = true
+					p.labelSeq = sel.Seq
+					p.labelInput = []rune(sel.Label)
+					p.statusText = ""
+					p.statusErr = false
+					p.Changed()
+				}
 				return true
 			case 'u', 'U':
 				p.query = nil
@@ -450,7 +518,22 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		if len(p.query) > 0 {
 			count = fmt.Sprintf("(%d/%d)", len(p.filtered), len(p.allRows))
 		}
+		badge := ""
+		if len(p.filtered) > listBudget {
+			badge = fmt.Sprintf("%d/%d", p.selected+1, len(p.filtered))
+		}
 		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, p.opts.BranchCount))
+
+		searchQuery := string(p.query)
+		searchHint := "Filter nodes by text, #seq, or label..."
+		hints := "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Tab filter · Esc close"
+		if p.labeling {
+			searchQuery = string(p.labelInput)
+			searchHint = fmt.Sprintf("Label #%d (Enter to save, empty to clear)...", p.labelSeq)
+			count = fmt.Sprintf("#%d", p.labelSeq)
+			badge = "label"
+			hints = "Type label · Enter save · Ctrl+U clear · Esc cancel"
+		}
 
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "⎇",
@@ -459,16 +542,19 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			Tabs:          treeFilterTabs,
 			ActiveTab:     int(p.mode),
 			Searchable:    true,
-			SearchQuery:   string(p.query),
-			SearchHint:    "Filter nodes by text, #seq, or label...",
+			SearchQuery:   searchQuery,
+			SearchHint:    searchHint,
 			SearchCount:   count,
+			SearchBadge:   badge,
 			Focused:       p.focused,
 			ShowCursor:    p.focused,
 			Body:          body,
 			MinBodyHeight: listBudget,
 			MaxBodyHeight: budget,
 			Footer:        footer,
-			Hints:         "↑/↓ move · Space inspect · Enter switch · Ctrl+S switch+summary · Tab filter · Esc close",
+			Status:        p.statusText,
+			StatusErr:     p.statusErr,
+			Hints:         hints,
 		})
 	})
 }

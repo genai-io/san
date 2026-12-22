@@ -99,7 +99,11 @@ func (h *Host) openTreePanel() {
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount: visibleBranches,
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
-			return buildTreeOverlayItems(tree, mode)
+			items, _, labels := buildTreeOverlayData(tree, mode)
+			if mode == overlay.TreeFilterDefault {
+				effectiveLabels = labels
+			}
+			return items
 		},
 		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
 			node, ok := tree.Node(item.Seq)
@@ -107,6 +111,19 @@ func (h *Host) openTreePanel() {
 				return nil
 			}
 			return formatTreeNodeDetail(tree, node, item.IsHead, onBranch[item.Seq], item.Label, effectiveLabels)
+		},
+		OnLabel: func(seq uint64, label string) error {
+			patch := session.ClearField[string]()
+			if label != "" {
+				patch = session.SetField(label)
+			}
+			if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
+				Labels: map[uint64]session.PatchField[string]{seq: patch},
+			}); err != nil {
+				return err
+			}
+			tree = h.session.Tree()
+			return nil
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
