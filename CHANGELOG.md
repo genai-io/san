@@ -3,6 +3,31 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.26.2] - 2026-12-21
+
+### Added
+- Redesign /tree overlay panel and remove redundant /history ([@yanmxa](https://github.com/yanmxa) in [#973](https://github.com/genai-io/san/pull/973))
+- Focus bar highlight, Roles pinned shading, and scannable /models hints ([@yanmxa](https://github.com/yanmxa) in [#975](https://github.com/genai-io/san/pull/975))
+- Add Slots tab in /models and decouple Main/Subagent modes ([@yanmxa](https://github.com/yanmxa) in [#967](https://github.com/genai-io/san/pull/967))
+- Let main agent pick whitelisted Auto pool models ([@yanmxa](https://github.com/yanmxa) in [#966](https://github.com/genai-io/san/pull/966))
+- Polish Auto routing display in status bar, transcript, and subagent activity ([@yanmxa](https://github.com/yanmxa) in [#965](https://github.com/genai-io/san/pull/965))
+- Auto model pool, cache-aware auto router, and 2-tab /models UI (#781) ([@yanmxa](https://github.com/yanmxa) in [#964](https://github.com/genai-io/san/pull/964))
+- Unified /models picker, --model flag, and configuration docs ([@yanmxa](https://github.com/yanmxa) in [#963](https://github.com/genai-io/san/pull/963))
+- Add unified models config and resolver across AI call sites ([@yanmxa](https://github.com/yanmxa) in [#961](https://github.com/genai-io/san/pull/961))
+- Unify google:vertex and support multi-auth connections ([@yanmxa](https://github.com/yanmxa) in [#959](https://github.com/genai-io/san/pull/959))
+- Unify Kinetic Delta icons, intro GIFs, OG image, and nav ([@yanmxa](https://github.com/yanmxa) in [#957](https://github.com/genai-io/san/pull/957))
+### Changed
+- Collapsible Auto provider, calm Thinking chips, wider Selected pane, and unified Roles search ([@yanmxa](https://github.com/yanmxa) in [#974](https://github.com/genai-io/san/pull/974))
+- Larger /models card, multi-auth grouping, intuitive Auto chips, and simpler Roles ([@yanmxa](https://github.com/yanmxa) in [#972](https://github.com/genai-io/san/pull/972))
+- Bump the go-minor-and-patch group with 2 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#969](https://github.com/genai-io/san/pull/969))
+- Remove NL /group parser and models.group slot ([@yanmxa](https://github.com/yanmxa) in [#971](https://github.com/genai-io/san/pull/971))
+- Rename Slots tab to Roles and unify /models visual style ([@yanmxa](https://github.com/yanmxa) in [#968](https://github.com/genai-io/san/pull/968))
+- Remove workflow blueprint mechanism and TUI /flow wiring ([@yanmxa](https://github.com/yanmxa) in [#962](https://github.com/genai-io/san/pull/962))
+- Pure-white icons and smaller README intro GIF ([@yanmxa](https://github.com/yanmxa) in [#958](https://github.com/genai-io/san/pull/958))
+### Fixed
+- Keep welcome path inline beside logo for all image protocols ([@yanmxa](https://github.com/yanmxa) in [#960](https://github.com/genai-io/san/pull/960))
+### Removed
+- Enlarge /models card, fold providers, split Auto pane, and clean up Roles ([@yanmxa](https://github.com/yanmxa) in [#970](https://github.com/genai-io/san/pull/970))
 ## [v1.26.1] - 2026-12-18
 
 ### Added
