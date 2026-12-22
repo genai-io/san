@@ -19,14 +19,35 @@ const (
 	TreeFilterAll
 )
 
+// TreeDetailSectionKind classifies one structured block in the node inspector.
+type TreeDetailSectionKind int
+
+const (
+	TreeDetailMeta TreeDetailSectionKind = iota
+	TreeDetailThinking
+	TreeDetailText
+	TreeDetailReminder
+	TreeDetailToolCall
+	TreeDetailToolResult
+	TreeDetailToolError
+	TreeDetailSummary
+)
+
+// TreeDetailSection is one styled module inside the Space/Ctrl+O node inspector.
+type TreeDetailSection struct {
+	Kind  TreeDetailSectionKind
+	Title string
+	Body  string
+}
+
 // TreeNodeItem represents a single compacted row in the /tree overlay.
 type TreeNodeItem struct {
 	Seq            uint64
 	Prefix         string // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
-	Kind           string // "root", "you", "ai", "tool", "compact", "branch"
+	Kind           string // "root", "user", "ai", "tool", "compact", "branch"
 	Label          string // optional bookmark label
-	Preview        string // single-line summary
-	FullText       string // full content for the bottom preview pane
+	Preview        string // single-line summary (with system-reminder stripped)
+	FullText       string // clean text for the bottom preview pane
 	OnActiveBranch bool   // true on the path from root to HEAD
 	IsHead         bool   // true for the current HEAD node
 }
@@ -35,15 +56,15 @@ type TreeNodeItem struct {
 type TreePanelOptions struct {
 	BranchCount int
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
-	LoadDetail  func(seq uint64) []string
+	LoadDetail  func(seq uint64) []TreeDetailSection
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
 
-// TreePanel renders a compact single-line tree view of the current session's
-// branches with clear active-path vs inactive-branch styling, live bottom
-// preview, Space/Ctrl+O scrollable node inspector, Tab filter switching
-// (Default / User / All), and Enter / Ctrl+S branch switching.
+// TreePanel renders a fixed-height, single-line tree view of the current
+// session's branches with clear active-path vs inactive-branch styling, a
+// 3-line bottom preview, a structured Space/Ctrl+O node inspector, Tab filter
+// switching (Default / User / All), and Enter / Ctrl+S branch switching.
 type TreePanel struct {
 	tui.Node
 	opts      TreePanelOptions
@@ -55,10 +76,10 @@ type TreePanel struct {
 	scrollTop int
 	focused   bool
 
-	inDetail     bool
-	detailTitle  string
-	detailLines  []string
-	detailScroll int
+	inDetail       bool
+	detailTitle    string
+	detailSections []TreeDetailSection
+	detailScroll   int
 
 	tabSpans   []tabSpan
 	tabRowY    int
@@ -158,24 +179,23 @@ func (p *TreePanel) openDetail() {
 	if sel.Label != "" {
 		title += " [" + sel.Label + "]"
 	}
-	var lines []string
+	var sections []TreeDetailSection
 	if p.opts.LoadDetail != nil {
-		lines = p.opts.LoadDetail(sel.Seq)
+		sections = p.opts.LoadDetail(sel.Seq)
 	}
-	if len(lines) == 0 {
+	if len(sections) == 0 {
 		raw := strings.TrimSpace(sel.FullText)
 		if raw == "" {
 			raw = sel.Preview
 		}
-		if raw != "" {
-			lines = strings.Split(raw, "\n")
-		} else {
-			lines = []string{"(empty node)"}
+		if raw == "" {
+			raw = "(empty node)"
 		}
+		sections = []TreeDetailSection{{Kind: TreeDetailText, Title: sel.Kind, Body: raw}}
 	}
 	p.inDetail = true
 	p.detailTitle = title
-	p.detailLines = lines
+	p.detailSections = sections
 	p.detailScroll = 0
 	p.Changed()
 }
@@ -373,22 +393,19 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		th := ctx.ThemeOrDefault()
 		inner := max(1, cols-cardFrameWidth)
 
+		// Keep the card outer height steady across Default/User/All and Detail
+		// views so the overlay never jumps vertically when switching content.
 		if p.inDetail {
 			budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 44, false, false)
-			var wrapped []string
-			for _, l := range p.detailLines {
-				wrapped = append(wrapped, wrapStyled(ansi.Strip(l), max(1, inner-2), func(s string) string {
-					return th.Fg(th.Text, s)
-				})...)
-			}
+			wrapped := p.renderDetailLines(inner, th)
 			maxScroll := max(0, len(wrapped)-budget)
 			if p.detailScroll > maxScroll {
 				p.detailScroll = maxScroll
 			}
 			end := min(len(wrapped), p.detailScroll+budget)
-			body := make([]string, 0, end-p.detailScroll)
+			body := make([]string, 0, budget)
 			for _, l := range wrapped[p.detailScroll:end] {
-				body = append(body, " "+l)
+				body = append(body, l)
 			}
 			hints := "↑/↓ scroll · PgUp/PgDn page · Space/Esc back"
 			if len(wrapped) > budget {
@@ -400,6 +417,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 				Breadcrumb:    p.detailTitle,
 				Focused:       p.focused,
 				Body:          body,
+				MinBodyHeight: budget,
 				MaxBodyHeight: budget,
 				Hints:         hints,
 			})
@@ -409,16 +427,16 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		p.tabRowY = cardTabRowY
 
 		budget := CardBodyHeightFor(ctx.Viewport.Height, 85, 40, true, true)
-		footerSlots := 2
-		maxVisible := max(1, budget-footerSlots-1)
-		p.ensureVisible(maxVisible)
+		footerSlots := 3 // 1 header + 2 wrapped preview lines
+		listBudget := max(1, budget-footerSlots-1)
+		p.ensureVisible(listBudget)
 
-		body := make([]string, 0, maxVisible)
+		body := make([]string, 0, listBudget)
 		if len(p.filtered) == 0 {
 			body = append(body, th.Fg(th.Muted, "  No matching tree nodes"))
 			p.visibleEnd = 0
 		} else {
-			end := min(len(p.filtered), p.scrollTop+maxVisible)
+			end := min(len(p.filtered), p.scrollTop+listBudget)
 			p.visibleEnd = end
 			for i := p.scrollTop; i < end; i++ {
 				body = append(body, p.renderRow(p.filtered[i], i == p.selected, inner, th))
@@ -426,24 +444,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 		p.firstListY = CardBodyStartY(true, true)
 
-		var footer []string
-		if len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
-			sel := p.filtered[p.selected]
-			header := fmt.Sprintf("Preview (#%d · %s)", sel.Seq, sel.Kind)
-			if sel.Label != "" {
-				header += " [" + sel.Label + "]"
-			}
-			footer = append(footer, th.Style().Fg(th.Muted).Bold().Render(ansi.Truncate(header, inner, "…")))
-			previewText := strings.Join(strings.Fields(strings.TrimSpace(sel.FullText)), " ")
-			if previewText == "" {
-				previewText = sel.Preview
-			}
-			if previewText != "" {
-				footer = append(footer, th.Fg(th.Text, ansi.Truncate(previewText, inner, "…")))
-			} else {
-				footer = append(footer, "")
-			}
-		}
+		footer := p.renderPreviewFooter(inner, th)
 
 		count := ""
 		if len(p.query) > 0 {
@@ -464,11 +465,112 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			Focused:       p.focused,
 			ShowCursor:    p.focused,
 			Body:          body,
+			MinBodyHeight: listBudget,
 			MaxBodyHeight: budget,
 			Footer:        footer,
 			Hints:         "↑/↓ move · Space inspect · Enter switch · Ctrl+S switch+summary · Tab filter · Esc close",
 		})
 	})
+}
+
+func (p *TreePanel) renderPreviewFooter(inner int, th *theme.Theme) []string {
+	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
+		return []string{"", "", ""}
+	}
+	sel := p.filtered[p.selected]
+	header := fmt.Sprintf("Preview (#%d · %s)", sel.Seq, sel.Kind)
+	if sel.Label != "" {
+		header += " [" + sel.Label + "]"
+	}
+	lines := []string{th.Style().Fg(th.Muted).Bold().Render(ansi.Truncate(header, inner, "…"))}
+	previewText := strings.Join(strings.Fields(strings.TrimSpace(sel.FullText)), " ")
+	if previewText == "" {
+		previewText = sel.Preview
+	}
+	if previewText != "" {
+		wrapped := wrapStyled(ansi.Strip(previewText), inner, func(s string) string {
+			return th.Fg(th.Text, s)
+		})
+		for i := 0; i < 2; i++ {
+			if i < len(wrapped) {
+				line := wrapped[i]
+				if i == 1 && len(wrapped) > 2 {
+					line = ansi.Truncate(line, max(1, inner-1), "") + th.Fg(th.Muted, "…")
+				}
+				lines = append(lines, line)
+			} else {
+				lines = append(lines, "")
+			}
+		}
+	} else {
+		lines = append(lines, th.Fg(th.Dim, "(no text preview)"), "")
+	}
+	return lines
+}
+
+func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
+	bodyW := max(1, inner-3)
+	var out []string
+	for idx, sec := range p.detailSections {
+		if idx > 0 {
+			out = append(out, "")
+		}
+		var icon string
+		var hdrStyle, bodyStyle theme.Style
+		switch sec.Kind {
+		case TreeDetailMeta:
+			icon = "◈"
+			hdrStyle = th.Style().Fg(th.Focus).Bold()
+			bodyStyle = th.Style().Fg(th.Muted)
+		case TreeDetailThinking:
+			icon = "◇"
+			hdrStyle = th.Style().Fg(th.Muted).Bold()
+			bodyStyle = th.Style().Fg(th.Muted)
+		case TreeDetailReminder:
+			icon = "⚡"
+			hdrStyle = th.Style().Fg(th.Warning).Bold()
+			bodyStyle = th.Style().Fg(th.Muted)
+		case TreeDetailToolCall:
+			icon = "⚙"
+			hdrStyle = th.Style().Fg(th.Focus).Bold()
+			bodyStyle = th.Style().Fg(th.Text)
+		case TreeDetailToolResult:
+			icon = "↩"
+			hdrStyle = th.Style().Fg(th.Success).Bold()
+			bodyStyle = th.Style().Fg(th.Text)
+		case TreeDetailToolError:
+			icon = "✕"
+			hdrStyle = th.Style().Fg(th.Error).Bold()
+			bodyStyle = th.Style().Fg(th.Error)
+		case TreeDetailSummary:
+			icon = "⎇"
+			hdrStyle = th.Style().Fg(th.Success).Bold()
+			bodyStyle = th.Style().Fg(th.Text)
+		default:
+			icon = "▸"
+			hdrStyle = th.Style().Fg(th.TextBright).Bold()
+			bodyStyle = th.Style().Fg(th.Text)
+		}
+
+		if sec.Title != "" {
+			hdr := ansi.Truncate(icon+" "+sec.Title, max(1, inner-1), "…")
+			out = append(out, " "+hdrStyle.Render(hdr))
+		}
+		rawLines := strings.Split(strings.TrimRight(sec.Body, "\n"), "\n")
+		for _, rl := range rawLines {
+			clean := ansi.Strip(rl)
+			if clean == "" {
+				out = append(out, "")
+				continue
+			}
+			for _, wl := range wrapStyled(clean, bodyW, func(s string) string {
+				return bodyStyle.Render(s)
+			}) {
+				out = append(out, "   "+wl)
+			}
+		}
+	}
+	return out
 }
 
 func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *theme.Theme) string {
@@ -527,8 +629,9 @@ func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *t
 
 	avail := width - used - badgeWidth - 1
 	if avail > 2 && item.Preview != "" {
-		spans = append(spans, surfaceSpan{text: " " + ansi.Truncate(item.Preview, avail, "…"), style: textStyle})
-		used += 1 + ansi.Width(ansi.Truncate(item.Preview, avail, "…"))
+		trunc := ansi.Truncate(item.Preview, avail, "…")
+		spans = append(spans, surfaceSpan{text: " " + trunc, style: textStyle})
+		used += 1 + ansi.Width(trunc)
 	}
 	if item.IsHead && width-used >= badgeWidth {
 		if pad := width - used - badgeWidth; pad > 0 {

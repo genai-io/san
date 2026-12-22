@@ -12,9 +12,9 @@ import (
 func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	allItems := []TreeNodeItem{
 		{Seq: 1, Kind: "root", Preview: "san", FullText: "san", OnActiveBranch: true},
-		{Seq: 2, Kind: "you", Preview: "plan A", FullText: "plan A full text", OnActiveBranch: true},
+		{Seq: 2, Kind: "user", Preview: "plan A", FullText: "plan A full text", OnActiveBranch: true},
 		{Seq: 3, Prefix: "├─ ", Kind: "ai", Preview: "branch A reply", FullText: "branch A full reply"},
-		{Seq: 4, Prefix: "└─ ", Kind: "you", Preview: "plan B", FullText: "plan B full text", OnActiveBranch: true, IsHead: true},
+		{Seq: 4, Prefix: "└─ ", Kind: "user", Preview: "plan B", FullText: "plan B full text", OnActiveBranch: true, IsHead: true},
 	}
 
 	var switchedSeq uint64
@@ -29,9 +29,13 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 			}
 			return allItems
 		},
-		LoadDetail: func(seq uint64) []string {
+		LoadDetail: func(seq uint64) []TreeDetailSection {
 			if seq == 4 {
-				return []string{"Node #4 · message.append", "── user · text ──", "plan B full text", "<system-reminder>injected</system-reminder>"}
+				return []TreeDetailSection{
+					{Kind: TreeDetailMeta, Title: "Node #4 · message.append", Body: "parent #2 · HEAD (active)"},
+					{Kind: TreeDetailText, Title: "user · text", Body: "plan B full text"},
+					{Kind: TreeDetailReminder, Title: "system-reminder", Body: "injected reminder"},
+				}
 			}
 			return nil
 		},
@@ -52,18 +56,22 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	}
 
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
-	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
-	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "Preview (#4 · you)", "plan B full text"} {
+	renderedLines := panel.Render(ctx, 84)
+	rendered := ansi.Strip(strings.Join(renderedLines, "\n"))
+	for _, want := range []string{"Session Tree", "● active", "○ other", "HEAD", "Preview (#4 · user)", "plan B full text"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered tree missing %q:\n%s", want, rendered)
 		}
 	}
 
-	// Space opens the full scrollable node detail view; clicks in detail view must not switch branches.
+	// Space opens the structured node detail view; clicks in detail view must not switch branches.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
-	detail := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
-	if !strings.Contains(detail, "<system-reminder>injected</system-reminder>") {
-		t.Fatalf("detail view missing full node lines:\n%s", detail)
+	detailLines := panel.Render(ctx, 84)
+	detail := ansi.Strip(strings.Join(detailLines, "\n"))
+	for _, want := range []string{"◈ Node #4", "▸ user · text", "⚡ system-reminder", "injected reminder"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail view missing %q:\n%s", want, detail)
+		}
 	}
 	panel.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 10, Y: panel.firstListY + panel.selected})
 	if switchedSeq != 0 {
@@ -74,13 +82,17 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatal("Esc did not exit detail view")
 	}
 
-	// Tab switches to User filter and keeps HEAD selected.
+	// Tab switches to User filter and keeps HEAD selected, with identical card height.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	if panel.mode != TreeFilterUser {
 		t.Fatalf("mode = %v, want TreeFilterUser", panel.mode)
 	}
 	if len(panel.filtered) != 3 {
 		t.Fatalf("filtered = %d, want 3", len(panel.filtered))
+	}
+	userLines := panel.Render(ctx, 84)
+	if len(userLines) != len(renderedLines) {
+		t.Fatalf("card height jumped on Tab: Default=%d, User=%d", len(renderedLines), len(userLines))
 	}
 
 	// Up selects #2, Ctrl+S triggers summarize switch.

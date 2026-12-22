@@ -95,17 +95,18 @@ func (h *Host) openTreePanel() {
 	for _, e := range tree.Path(head) {
 		onBranch[e.Seq] = true
 	}
+	_, visibleBranches := buildTreeOverlayItemsWithBranches(tree, overlay.TreeFilterDefault)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
-		BranchCount: tree.BranchCount(),
+		BranchCount: visibleBranches,
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 			return buildTreeOverlayItems(tree, mode)
 		},
-		LoadDetail: func(seq uint64) []string {
+		LoadDetail: func(seq uint64) []overlay.TreeDetailSection {
 			node, ok := tree.Node(seq)
 			if !ok || node == nil {
 				return nil
 			}
-			return formatTreeNodeDetail(node, seq == head, onBranch[seq])
+			return formatTreeNodeDetail(tree, node, seq == head, onBranch[seq])
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
@@ -212,10 +213,33 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 }
 
+var systemReminderTagRe = regexp.MustCompile(`(?s)<system-reminder[^>]*>(.*?)</system-reminder>`)
+
+func stripSystemReminders(s string) string {
+	return strings.TrimSpace(systemReminderTagRe.ReplaceAllString(s, ""))
+}
+
+func splitSystemReminders(s string) (clean string, reminders []string) {
+	for _, m := range systemReminderTagRe.FindAllStringSubmatch(s, -1) {
+		if len(m) > 1 {
+			if body := strings.TrimSpace(m[1]); body != "" {
+				reminders = append(reminders, body)
+			}
+		}
+	}
+	clean = strings.TrimSpace(systemReminderTagRe.ReplaceAllString(s, ""))
+	return clean, reminders
+}
+
 func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
+	items, _ := buildTreeOverlayItemsWithBranches(tree, mode)
+	return items
+}
+
+func buildTreeOverlayItemsWithBranches(tree session.Tree, mode overlay.TreeFilterMode) ([]overlay.TreeNodeItem, int) {
 	root := tree.Root()
 	if root == nil {
-		return nil
+		return nil, 0
 	}
 	head := tree.Head()
 	onBranch := make(map[uint64]bool)
@@ -226,9 +250,36 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 	type viewNode struct {
 		node     *session.Node
 		children []*viewNode
+		isHead   bool
+		label    string
 	}
+	type compactResult struct {
+		nodes       []*viewNode
+		rolledHead  bool
+		rolledLabel string
+	}
+
+	isBookkeeping := func(n *session.Node) bool {
+		switch n.Event.Payload.(type) {
+		case *session.SessionCreatePayload, *session.MessageAppendPayload,
+			*session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
+			return false
+		default:
+			return true
+		}
+	}
+
 	showNode := func(n *session.Node, visibleKids int) bool {
-		if n.Seq == 1 || n.Seq == head || n.Label != "" || visibleKids > 1 {
+		if n.Seq == 1 {
+			return true
+		}
+		// Keep non-dialogue bookkeeping events (e.g. inference.start / inference.finish)
+		// out of Default and User views; their HEAD/Label rolls up to the nearest
+		// visible ancestor message node.
+		if isBookkeeping(n) {
+			return mode == overlay.TreeFilterAll && (n.Seq == head || n.Label != "" || visibleKids > 1)
+		}
+		if n.Seq == head || n.Label != "" || visibleKids > 1 {
 			return true
 		}
 		switch p := n.Event.Payload.(type) {
@@ -260,18 +311,84 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 			return false
 		}
 	}
-	var compact func(n *session.Node) []*viewNode
-	compact = func(n *session.Node) []*viewNode {
+
+	var compact func(n *session.Node) compactResult
+	compact = func(n *session.Node) compactResult {
 		var kids []*viewNode
+		var rolledHead bool
+		var rolledLabel string
 		for _, c := range n.Children {
-			kids = append(kids, compact(c)...)
+			res := compact(c)
+			kids = append(kids, res.nodes...)
+			if res.rolledHead {
+				rolledHead = true
+			}
+			if res.rolledLabel != "" && rolledLabel == "" {
+				rolledLabel = res.rolledLabel
+			}
 		}
 		if showNode(n, len(kids)) {
-			return []*viewNode{{node: n, children: kids}}
+			lbl := n.Label
+			if lbl == "" {
+				lbl = rolledLabel
+			}
+			return compactResult{
+				nodes: []*viewNode{{
+					node:     n,
+					children: kids,
+					isHead:   n.Seq == head || rolledHead,
+					label:    lbl,
+				}},
+			}
 		}
-		return kids
+		if len(kids) > 0 {
+			return compactResult{nodes: kids}
+		}
+		lbl := n.Label
+		if lbl == "" {
+			lbl = rolledLabel
+		}
+		return compactResult{
+			rolledHead:  n.Seq == head || rolledHead,
+			rolledLabel: lbl,
+		}
 	}
-	roots := compact(root)
+
+	roots := compact(root).nodes
+
+	// Count visible leaf branches so the header badge matches what is rendered.
+	var countLeaves func(vn *viewNode) int
+	countLeaves = func(vn *viewNode) int {
+		if len(vn.children) == 0 {
+			return 1
+		}
+		total := 0
+		for _, c := range vn.children {
+			total += countLeaves(c)
+		}
+		return total
+	}
+	branchCount := 0
+	for _, r := range roots {
+		branchCount += countLeaves(r)
+	}
+
+	// Build a quick lookup of effective labels (including rolled-up labels) for
+	// branch summary "from #seq [label]" annotations.
+	effectiveLabels := make(map[uint64]string)
+	var collectLabels func(vn *viewNode)
+	collectLabels = func(vn *viewNode) {
+		if vn.label != "" {
+			effectiveLabels[vn.node.Seq] = vn.label
+		}
+		for _, c := range vn.children {
+			collectLabels(c)
+		}
+	}
+	for _, r := range roots {
+		collectLabels(r)
+	}
+
 	var items []overlay.TreeNodeItem
 	var walk func(vn *viewNode, prefix string, isLast, isRoot, forked bool)
 	walk = func(vn *viewNode, prefix string, isLast, isRoot, forked bool) {
@@ -285,16 +402,16 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview, fullText := describeTreeEvent(vn.node.Event)
+		kind, preview, fullText := describeTreeEvent(tree, vn.node.Event, effectiveLabels)
 		items = append(items, overlay.TreeNodeItem{
 			Seq:            vn.node.Seq,
 			Prefix:         nodePrefix,
 			Kind:           kind,
-			Label:          vn.node.Label,
+			Label:          vn.label,
 			Preview:        preview,
 			FullText:       fullText,
 			OnActiveBranch: onBranch[vn.node.Seq],
-			IsHead:         vn.node.Seq == head,
+			IsHead:         vn.isHead,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -305,10 +422,10 @@ func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []ove
 	for i, r := range roots {
 		walk(r, "", i == len(roots)-1, true, isRootFork)
 	}
-	return items
+	return items, max(1, branchCount)
 }
 
-func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
+func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[uint64]string) (kind, preview, fullText string) {
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	}
@@ -326,8 +443,8 @@ func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
 				txt := fmt.Sprintf("[%d tool result(s)]", len(trs))
 				return "tool", txt, txt
 			}
-			raw := strings.TrimSpace(m.Text())
-			return "you", clean(raw), raw
+			raw := stripSystemReminders(m.Text())
+			return "user", clean(raw), raw
 		case ai.RoleAssistant:
 			raw := strings.TrimSpace(m.Text())
 			txt := clean(raw)
@@ -341,15 +458,37 @@ func describeTreeEvent(e session.Event) (kind, preview, fullText string) {
 			return string(m.Role), clean(raw), raw
 		}
 	case *session.ContextCompactPayload:
-		return "compact", "context compacted", "context compacted"
+		raw := strings.TrimSpace(p.Summary.Text())
+		if raw == "" {
+			raw = fmt.Sprintf("context compacted through #%d", p.Through)
+		}
+		return "compact", clean(raw), raw
 	case *session.BranchSummarizePayload:
-		return "branch", "branch summary", "branch summary"
+		fromTag := fmt.Sprintf("from #%d", p.From)
+		if lbl := findBranchLabel(tree, p.From, effectiveLabels); lbl != "" {
+			fromTag += " [" + lbl + "]"
+		}
+		summary := clean(p.Summary.Text())
+		if summary == "" {
+			return "branch", fromTag, fromTag
+		}
+		return "branch", fromTag + ": " + summary, fromTag + "\n" + strings.TrimSpace(p.Summary.Text())
 	default:
 		return string(e.Type), "", ""
 	}
 }
 
-func formatTreeNodeDetail(n *session.Node, isHead, onActive bool) []string {
+func findBranchLabel(tree session.Tree, seq uint64, effectiveLabels map[uint64]string) string {
+	if lbl := effectiveLabels[seq]; lbl != "" {
+		return lbl
+	}
+	if n, ok := tree.Node(seq); ok && n != nil && n.Label != "" {
+		return n.Label
+	}
+	return ""
+}
+
+func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive bool) []overlay.TreeDetailSection {
 	e := n.Event
 	status := "other branch"
 	if isHead {
@@ -357,29 +496,22 @@ func formatTreeNodeDetail(n *session.Node, isHead, onActive bool) []string {
 	} else if onActive {
 		status = "active branch"
 	}
-	meta := fmt.Sprintf("Node #%d · %s · parent #%d · %s", e.Seq, e.Type, e.Parent, status)
-	lines := []string{meta}
+	metaLines := []string{fmt.Sprintf("parent #%d · %s", e.Parent, status)}
 	if n.Label != "" {
-		lines = append(lines, "Label: "+n.Label)
+		metaLines = append(metaLines, "label: "+n.Label)
 	}
 	if e.Time > 0 {
 		ts := time.UnixMilli(e.Time)
 		if e.Time < 1e12 {
 			ts = time.Unix(e.Time, 0)
 		}
-		lines = append(lines, "Time:  "+ts.Local().Format("2006-01-02 15:04:05"))
+		metaLines = append(metaLines, "time:  "+ts.Local().Format("2006-01-02 15:04:05"))
 	}
-	lines = append(lines, "")
-
-	appendText := func(heading, body string) {
-		lines = append(lines, "── "+heading+" ──")
-		if strings.TrimSpace(body) == "" {
-			lines = append(lines, "(empty)")
-		} else {
-			lines = append(lines, strings.Split(strings.TrimRight(body, "\n"), "\n")...)
-		}
-		lines = append(lines, "")
-	}
+	sections := []overlay.TreeDetailSection{{
+		Kind:  overlay.TreeDetailMeta,
+		Title: fmt.Sprintf("Node #%d · %s", e.Seq, e.Type),
+		Body:  strings.Join(metaLines, "\n"),
+	}}
 
 	prettyJSON := func(raw string) string {
 		var buf bytes.Buffer
@@ -393,72 +525,132 @@ func formatTreeNodeDetail(n *session.Node, isHead, onActive bool) []string {
 		for _, b := range m.Content {
 			switch b.Type {
 			case ai.BlockThinking:
-				appendText(fmt.Sprintf("%s · thinking", m.Role), b.Text)
+				if strings.TrimSpace(b.Text) != "" {
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailThinking,
+						Title: fmt.Sprintf("%s · thinking", m.Role),
+						Body:  b.Text,
+					})
+				}
 			case ai.BlockReasoning:
 				if b.Reasoning != nil {
 					txt := b.Reasoning.Summary
 					if txt == "" {
 						txt = fmt.Sprintf("(encrypted reasoning id=%s)", b.Reasoning.ID)
 					}
-					appendText(fmt.Sprintf("%s · reasoning", m.Role), txt)
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailThinking,
+						Title: fmt.Sprintf("%s · reasoning", m.Role),
+						Body:  txt,
+					})
 				}
 			case ai.BlockText:
-				appendText(fmt.Sprintf("%s · text", m.Role), b.Text)
+				clean, reminders := splitSystemReminders(b.Text)
+				if clean != "" {
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailText,
+						Title: fmt.Sprintf("%s · text", m.Role),
+						Body:  clean,
+					})
+				}
+				for _, rem := range reminders {
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailReminder,
+						Title: "system-reminder",
+						Body:  rem,
+					})
+				}
 			case ai.BlockToolCall:
 				if b.ToolCall != nil {
-					appendText(fmt.Sprintf("tool_call · %s (%s)", b.ToolCall.Name, b.ToolCall.ID), prettyJSON(b.ToolCall.Input))
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailToolCall,
+						Title: fmt.Sprintf("tool_call · %s (%s)", b.ToolCall.Name, b.ToolCall.ID),
+						Body:  prettyJSON(b.ToolCall.Input),
+					})
 				}
 			case ai.BlockToolResult:
 				if b.ToolResult != nil {
-					tag := fmt.Sprintf("tool_result · %s", b.ToolResult.ToolCallID)
+					kind := overlay.TreeDetailToolResult
+					title := fmt.Sprintf("tool_result · %s", b.ToolResult.ToolCallID)
 					if b.ToolResult.IsError {
-						tag += " [ERROR]"
+						kind = overlay.TreeDetailToolError
+						title += " [ERROR]"
 					}
-					appendText(tag, b.ToolResult.Content.Text())
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  kind,
+						Title: title,
+						Body:  b.ToolResult.Content.Text(),
+					})
 				}
 			default:
-				appendText(fmt.Sprintf("%s · %s", m.Role, b.Type), b.Text)
+				if strings.TrimSpace(b.Text) != "" {
+					sections = append(sections, overlay.TreeDetailSection{
+						Kind:  overlay.TreeDetailText,
+						Title: fmt.Sprintf("%s · %s", m.Role, b.Type),
+						Body:  b.Text,
+					})
+				}
 			}
 		}
 	}
 
 	switch p := e.Payload.(type) {
 	case *session.SessionCreatePayload:
-		appendText("session.create", fmt.Sprintf("agent=%s", p.AgentID))
+		sections = append(sections, overlay.TreeDetailSection{
+			Kind:  overlay.TreeDetailMeta,
+			Title: "session.create",
+			Body:  fmt.Sprintf("agent=%s", p.AgentID),
+		})
 	case *session.MessageAppendPayload:
 		for _, m := range p.Messages {
 			appendMessage(m)
 		}
 	case *session.ContextCompactPayload:
-		lines = append(lines, fmt.Sprintf("Through: #%d", p.Through))
+		info := []string{fmt.Sprintf("through: #%d", p.Through)}
 		if p.Details != nil {
 			if len(p.Details.ReadFiles) > 0 {
-				lines = append(lines, "Read files: "+strings.Join(p.Details.ReadFiles, ", "))
+				info = append(info, "read files: "+strings.Join(p.Details.ReadFiles, ", "))
 			}
 			if len(p.Details.ModifiedFiles) > 0 {
-				lines = append(lines, "Modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
+				info = append(info, "modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
 			}
 		}
-		lines = append(lines, "")
+		sections = append(sections, overlay.TreeDetailSection{
+			Kind:  overlay.TreeDetailSummary,
+			Title: "context.compact",
+			Body:  strings.Join(info, "\n"),
+		})
 		appendMessage(p.Summary)
 	case *session.BranchSummarizePayload:
-		lines = append(lines, fmt.Sprintf("Summarized from: #%d", p.From))
+		fromLine := fmt.Sprintf("summarized from: #%d", p.From)
+		if lbl := findBranchLabel(tree, p.From, nil); lbl != "" {
+			fromLine += " [" + lbl + "]"
+		}
+		info := []string{fromLine}
 		if p.Details != nil {
 			if len(p.Details.ReadFiles) > 0 {
-				lines = append(lines, "Read files: "+strings.Join(p.Details.ReadFiles, ", "))
+				info = append(info, "read files: "+strings.Join(p.Details.ReadFiles, ", "))
 			}
 			if len(p.Details.ModifiedFiles) > 0 {
-				lines = append(lines, "Modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
+				info = append(info, "modified files: "+strings.Join(p.Details.ModifiedFiles, ", "))
 			}
 		}
-		lines = append(lines, "")
+		sections = append(sections, overlay.TreeDetailSection{
+			Kind:  overlay.TreeDetailSummary,
+			Title: "branch.summarize",
+			Body:  strings.Join(info, "\n"),
+		})
 		appendMessage(p.Summary)
 	default:
 		if raw, err := json.MarshalIndent(e.Payload, "", "  "); err == nil {
-			appendText(string(e.Type), string(raw))
+			sections = append(sections, overlay.TreeDetailSection{
+				Kind:  overlay.TreeDetailMeta,
+				Title: string(e.Type),
+				Body:  string(raw),
+			})
 		}
 	}
-	return lines
+	return sections
 }
 
 // ── /memory ─────────────────────────────────────────────────────────────────
