@@ -290,10 +290,10 @@ func renderDeskBarRightMeta(th *theme.Theme, members []DeskBarMember, autonomy s
 		return th.Fg(adaptiveHex(th, "#F59E0B", "#B45309"), fmt.Sprintf("◉ %d awaiting approval", approvals))
 	}
 	switch autonomy {
-	case "advisor":
-		return th.Fg(th.Accent, "advisor") + th.Fg(th.Dim, " · Tab ⇄")
-	case "orchestrator":
-		return th.Fg(deskOnlineColor(th), "orchestrator") + th.Fg(th.Dim, " · Tab ⇄")
+	case "assist":
+		return th.Fg(th.Accent, "desk:assist") + th.Fg(th.Dim, " · Tab ⇄")
+	case "auto":
+		return th.Fg(deskOnlineColor(th), "desk:auto") + th.Fg(th.Dim, " · Tab ⇄")
 	}
 	return th.Fg(th.Dim, "Tab ⇄ · Alt+M")
 }

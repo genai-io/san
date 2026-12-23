@@ -371,11 +371,11 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
 				dm.errorAlerted[name] = true
 				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s finished with an error · ask me to inspect %s or flip to its page", name, name))
-				if dm.autonomy == setting.DeskAutonomyAdvisor || dm.autonomy == setting.DeskAutonomyOrchestrator {
+				if dm.autonomy == setting.DeskAutonomyAssist || dm.autonomy == setting.DeskAutonomyAuto {
 					h.queueDeskWakeup(deskWakeEvent{
 						display:     fmt.Sprintf("◎ Event · %s finished with an error", name),
 						prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Inspect its recent transcript tail with DeskSession(action=\"inspect\") and briefly summarize the failure and recommended next step.</desk-event>", name, name),
-						advisorOnly: dm.autonomy == setting.DeskAutonomyAdvisor,
+						advisorOnly: dm.autonomy == setting.DeskAutonomyAssist,
 					})
 				}
 			}
@@ -550,7 +550,7 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 				completedBroadcasts = append(completedBroadcasts, broadcastID)
 				pendingWakeups = append(pendingWakeups, ev)
 			}
-		} else if dm.autonomy == setting.DeskAutonomyOrchestrator {
+		} else if dm.autonomy == setting.DeskAutonomyAuto {
 			pendingWakeups = append(pendingWakeups, deskWakeEvent{
 				display:     fmt.Sprintf("◎ Event · report from %s", msg.From),
 				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report and coordinate any next step or summarize briefly for the user.</desk-event>", msg.From, desk.FormatReport(msg)),
@@ -653,11 +653,11 @@ func (h *Host) recordBroadcastReply(broadcastID string, msg desk.Message) (deskW
 	h.deskMode.bcastMu.Unlock()
 	if summary != "" {
 		h.addNotice(chat.NoticeInfo, summary)
-		if h.deskMode.autonomy == setting.DeskAutonomyAdvisor || h.deskMode.autonomy == setting.DeskAutonomyOrchestrator {
+		if h.deskMode.autonomy == setting.DeskAutonomyAssist || h.deskMode.autonomy == setting.DeskAutonomyAuto {
 			return deskWakeEvent{
 				display:     fmt.Sprintf("◎ Event · broadcast %s complete", broadcastID),
 				prompt:      fmt.Sprintf("<desk-event type=\"broadcast_complete\" id=%q>\n%s\nSummarize the collected replies concisely and highlight any blockers or next steps.</desk-event>", broadcastID, strings.Join(untrustedLines, "\n")),
-				advisorOnly: h.deskMode.autonomy == setting.DeskAutonomyAdvisor,
+				advisorOnly: h.deskMode.autonomy == setting.DeskAutonomyAssist,
 			}, true
 		}
 	}
@@ -806,10 +806,10 @@ func (h *Host) drainDeskWakeQueue() bool {
 		}
 		ev := dm.wakeQueue[0]
 		dm.wakeQueue = dm.wakeQueue[1:]
-		if dm.autonomy == setting.DeskAutonomySilent && !ev.fromWatch {
+		if dm.autonomy == setting.DeskAutonomyManual && !ev.fromWatch {
 			continue
 		}
-		advisorOnly := ev.advisorOnly || dm.autonomy == setting.DeskAutonomyAdvisor
+		advisorOnly := ev.advisorOnly || dm.autonomy == setting.DeskAutonomyAssist
 		dm.autoWakeups++
 		dm.autoTurnAdvisor.Store(advisorOnly)
 		h.dispatchSyntheticTurn(ev.prompt, ev.display, nil)
@@ -921,7 +921,7 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {
 			h.queueDeskWakeup(deskWakeEvent{
 				display:     fmt.Sprintf("◎ Watch %s fired (%s)", w.ID, srcLabel),
 				prompt:      prompt,
-				advisorOnly: dm.autonomy != setting.DeskAutonomyOrchestrator,
+				advisorOnly: dm.autonomy != setting.DeskAutonomyAuto,
 				fromWatch:   true,
 			})
 			continue
@@ -1847,12 +1847,12 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	}
 	arg := strings.TrimSpace(rawArgs)
 	if arg == "" {
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk autonomy: %s (silent = manual only · advisor = auto-summarize/diagnose read-only · orchestrator = active coordination)\nUsage: /autonomy silent|advisor|orchestrator", dm.autonomy))
+		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk event autonomy: %s (manual = no background wakeups · assist = read-only diagnosis/summary · auto = active Desk coordination; separate from Auto model routing and session Autopilot)\nUsage: /autonomy manual|assist|auto", dm.autonomy))
 		return
 	}
 	next, ok := setting.ParseDeskAutonomy(arg)
 	if !ok {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown autonomy mode %q (want silent, advisor, or orchestrator)", arg))
+		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown autonomy mode %q (want manual, assist, or auto)", arg))
 		return
 	}
 	dm.stateMu.Lock()
@@ -1861,7 +1861,7 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	dm.autoWakeups = 0
 	dm.autoPauseNotified = false
 	switch next {
-	case setting.DeskAutonomySilent:
+	case setting.DeskAutonomyManual:
 		var kept []deskWakeEvent
 		for _, ev := range dm.wakeQueue {
 			if ev.fromWatch {
@@ -1870,11 +1870,11 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 			}
 		}
 		dm.wakeQueue = kept
-	case setting.DeskAutonomyAdvisor:
+	case setting.DeskAutonomyAssist:
 		for i := range dm.wakeQueue {
 			dm.wakeQueue[i].advisorOnly = true
 		}
-	case setting.DeskAutonomyOrchestrator:
+	case setting.DeskAutonomyAuto:
 		dm.autoTurnAdvisor.Store(false)
 	}
 	h.syncDeskBar()
@@ -1932,7 +1932,7 @@ func (h *Host) deskHostReminder() string {
 		dm.stateMu.RUnlock()
 		b.WriteString(fmt.Sprintf("Current Desk autonomy mode: %s.\n", autonomy))
 		if dm.autoTurnAdvisor.Load() {
-			b.WriteString("Advisor wakeup constraint: this turn is read-only. You may inspect sessions and recommend next steps, but mutating tools are disabled until the user replies.\n")
+			b.WriteString("Desk assist wakeup constraint: this turn is read-only. You may inspect sessions and recommend next steps, but mutating tools are disabled until the user replies.\n")
 		}
 	}
 	b.WriteString("Available Desk tools:\n")

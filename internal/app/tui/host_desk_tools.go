@@ -73,7 +73,7 @@ func isDeskAdvisorReadOnlyTool(toolName string, args map[string]any) bool {
 
 func (h *Host) deskAdvisorReadOnlyError(toolName string) error {
 	if h.deskAdvisorReadOnlyActive() {
-		return fmt.Errorf("%s is disabled during an autonomous advisor wakeup; summarize your recommendation for the user instead", toolName)
+		return fmt.Errorf("%s is disabled during a read-only Desk assist wakeup; summarize your recommendation for the user instead", toolName)
 	}
 	return nil
 }

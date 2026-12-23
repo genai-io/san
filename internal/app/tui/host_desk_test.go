@@ -477,13 +477,13 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	}
 	defer func() { _ = h.Close() }()
 
-	// 1. /autonomy switches between silent, advisor, and orchestrator.
-	if h.deskMode.autonomy != setting.DeskAutonomySilent {
-		t.Fatalf("default autonomy = %q, want silent", h.deskMode.autonomy)
+	// 1. /autonomy switches between manual, assist, and auto.
+	if h.deskMode.autonomy != setting.DeskAutonomyManual {
+		t.Fatalf("default autonomy = %q, want manual", h.deskMode.autonomy)
 	}
-	h.Submit("/autonomy advisor")
-	if h.deskMode.autonomy != setting.DeskAutonomyAdvisor {
-		t.Fatalf("autonomy after /autonomy advisor = %q", h.deskMode.autonomy)
+	h.Submit("/autonomy assist")
+	if h.deskMode.autonomy != setting.DeskAutonomyAssist {
+		t.Fatalf("autonomy after /autonomy assist = %q", h.deskMode.autonomy)
 	}
 
 	// 2. Advisor autonomous turn enforces read-only guard on mutating Desk tools AND standard tools.

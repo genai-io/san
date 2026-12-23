@@ -178,7 +178,7 @@ func ProjectSettingsFindings(cwd string) []string {
 		if d.SkillUpdate != nil && *d.SkillUpdate {
 			out = append(out, "automatically update skills  ("+file+")")
 		}
-		if aut, ok := ParseDeskAutonomy(d.Desk.Autonomy); ok && aut != DeskAutonomySilent {
+		if aut, ok := ParseDeskAutonomy(d.Desk.Autonomy); ok && aut != DeskAutonomyManual {
 			add("set desk autonomy", []string{string(aut)})
 		}
 	}
