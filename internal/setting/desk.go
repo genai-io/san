@@ -15,11 +15,11 @@ const (
 
 func ParseDeskAutonomy(raw string) (DeskAutonomy, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "manual", "silent", "passive", "off":
+	case "manual":
 		return DeskAutonomyManual, true
-	case "assist", "assisted", "advisor":
+	case "assist":
 		return DeskAutonomyAssist, true
-	case "auto", "orchestrator":
+	case "auto":
 		return DeskAutonomyAuto, true
 	default:
 		return "", false
