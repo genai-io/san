@@ -51,7 +51,7 @@ Root (tui.VStack)
  │           ├── chat.UserMessage
  │           ├── chat.AssistantMessage (thinking + widget.Markdown)
  │           ├── chat.ToolCall         (expand/collapse in place)
- │           ├── chat.Notice           (memory / recap / system)
+ │           ├── chat.Annotation       (memory / recap / system)
  │           ├── chat.BtwCard
  │           └── chat.ContextUsageView
  └── Dock (tui.VStack).Min(1)
@@ -195,6 +195,6 @@ The `chat.ToolCall` family lives across domain-focused files in
 | Welcome banner, user/assistant messages | [`internal/app/tui/chat/welcome.go`](../../internal/app/tui/chat/welcome.go), [`message.go`](../../internal/app/tui/chat/message.go) |
 | Zero-dependency syntax highlighting | [`internal/app/tui/chat/code_highlight.go`](../../internal/app/tui/chat/code_highlight.go) |
 | Tool call, shell, diff, memory, agent blocks | [`internal/app/tui/chat/tool.go`](../../internal/app/tui/chat/tool.go), [`tool_shell.go`](../../internal/app/tui/chat/tool_shell.go), [`tool_diff.go`](../../internal/app/tui/chat/tool_diff.go), [`tool_agent.go`](../../internal/app/tui/chat/tool_agent.go) |
-| Notices, recap, `/btw`, `/context` | [`internal/app/tui/chat/notice.go`](../../internal/app/tui/chat/notice.go), [`recap.go`](../../internal/app/tui/chat/recap.go), [`btw.go`](../../internal/app/tui/chat/btw.go), [`context_usage.go`](../../internal/app/tui/chat/context_usage.go) |
+| Annotations, recap, `/btw`, `/context` | [`internal/app/tui/chat/annotation.go`](../../internal/app/tui/chat/annotation.go), [`recap.go`](../../internal/app/tui/chat/recap.go), [`btw.go`](../../internal/app/tui/chat/btw.go), [`context_usage.go`](../../internal/app/tui/chat/context_usage.go) |
 | Dock: composer, queue, tracker, wait, status, git | [`internal/app/tui/chat/composer.go`](../../internal/app/tui/chat/composer.go), [`queue.go`](../../internal/app/tui/chat/queue.go), [`tracker.go`](../../internal/app/tui/chat/tracker.go), [`wait.go`](../../internal/app/tui/chat/wait.go), [`statusbar.go`](../../internal/app/tui/chat/statusbar.go), [`gitbar.go`](../../internal/app/tui/chat/gitbar.go) |
 | Docked prompts & centered overlays | [`internal/app/tui/overlay/`](../../internal/app/tui/overlay/) |

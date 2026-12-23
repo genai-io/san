@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -30,8 +29,8 @@ func NewMessageID() string {
 // from who spoke in the conversation and has a different answer set.
 //
 // The conversation has two producers, the person and the model, and that is
-// ai.Role. The interface has three: San writes rows of its own — a notice, a
-// status line, the summary shown after a compaction — that the model must
+// ai.Role. The interface has three: San writes rows of its own — an annotation,
+// a status line, the summary shown after a compaction — that the model must
 // never see. Modelling that as a third ai.Role would put messages the model
 // cannot be shown into the type the model is sent, and leave every consumer
 // remembering that a role might not be one.
@@ -44,11 +43,11 @@ type ChatRole string
 const (
 	ChatUser      ChatRole = "user"
 	ChatAssistant ChatRole = "assistant"
-	// ChatNotice is San talking to the person. It never reaches a model.
-	ChatNotice ChatRole = "notice"
+	// ChatAnnotation is San talking to the person. It never reaches a model.
+	ChatAnnotation ChatRole = "annotation"
 )
 
-// AIRole is the conversation role this row maps to. A notice has none: it is
+// AIRole is the conversation role this row maps to. An annotation has none: it is
 // not a turn, which is why ToAI drops it rather than translating it.
 func (r ChatRole) AIRole() (ai.Role, bool) {
 	switch r {
@@ -96,26 +95,11 @@ type JudgeDecision struct {
 	Reason   string
 }
 
-// AutoMemoryRecallNotice is display-only context for a delivered Auto Memory recall.
-type AutoMemoryRecallNotice struct {
-	AfterMessageID string   `json:"afterMessageId"`
-	Titles         []string `json:"titles"`
-	Compact        bool     `json:"compact,omitempty"`
-}
-
-// ChatMessage is the TUI view-model for one conversation entry: the same
-// content as Message plus transient display state (the expand/collapse
-// toggles). The app layer renders ChatMessages and converts them back to
-// Message before sending to the provider — see
-// conv.ConversationModel.ConvertToProvider.
-//
-// The tool's name lives on ToolResult.ToolName (the single source of truth),
-// not on the ChatMessage itself.
+// ChatMessage is the display row projected from a session conversation.
+// The app layer renders ChatMessages and converts turns back to Message via
+// ToMessage before sending to the provider.
 type ChatMessage struct {
 	// ID is a stable per-message identifier assigned once at construction.
-	// The session.Save path uses it to dedupe appends, so it must not change
-	// across saves of the same message — empty IDs would trigger re-appends
-	// of the entire conversation on every persist.
 	ID                string
 	Role              ChatRole
 	Content           string
@@ -123,90 +107,22 @@ type ChatMessage struct {
 	Thinking          string
 	ThinkingSignature string
 	// Reasoning is the opaque state a Responses model must have echoed back.
-	// It is unreadable and never drawn — it is here because a conversation
-	// that goes through the view and back must come out whole, and before
-	// this field it did not.
-	Reasoning         []ReasoningItem
-	Images            []Attachment
-	ToolCalls         []ToolCall
-	ToolResult        *ToolResult
-	ToolCallsExpanded bool // UI: the assistant's tool-call block is expanded
-	Expanded          bool // UI: the tool-result block is expanded
+	Reasoning  []ReasoningItem
+	Images     []Attachment
+	ToolCalls  []ToolCall
+	ToolResult *ToolResult
 
-	// ToolDetails is the structured form of what a tool produced — the diff
-	// behind an edit, the exit code behind a command — kept so the interface
-	// can draw more than the text the model was given. The model never sees
-	// it, which is why it is here and not on ToolResult: a field the
-	// conversation carries is a field a provider is sent.
+	// ToolDetails is the structured display-only payload for a tool result
+	// (diff hunks, exit code, line counts); never sent to the provider.
 	ToolDetails any
 
-	// Decision is the autopilot judge's decision for the tool call this message
-	// carries the result of — set only on a ai.RoleUser/ToolResult message whose
-	// call was judged, so the renderer can draw the decision inline under the
-	// tool call. Display-only: dropped by ToMessage, never persisted.
-	Decision *JudgeDecision
-
-	// AutopilotNote, when set, marks a user message the copilot produced — a
-	// continuation ("2/5") or a rewrite ("refined") — or the /goal echo that
-	// handed it the wheel ("goal set"), and the renderer hangs a
-	// green "⎿ autopilot · <note>" annotation under its "❭" line to show the
-	// copilot typed it. Display-only: dropped by ToMessage, never persisted.
-	AutopilotNote string
-
-	// AgentNotice marks a RoleNotice that carries a message from a background
-	// agent (a subagent completion or an interim report) rather than a plain
-	// system notice, so the renderer styles it distinctly. Display-only.
-	AgentNotice            bool
-	AutoMemoryUpdated      bool
-	AutoMemoryRecallNotice *AutoMemoryRecallNotice
-
-	// Streaming-commit progress. While an assistant message streams, completed
-	// markdown blocks are flushed to native scrollback (tea.Println) as they
-	// finish, so the live view and the turn-end commit render only the
-	// not-yet-committed remainder. These track how much is already in
-	// scrollback. Non-zero only on the in-flight trailing message — reset to 0
-	// once it is fully committed, so a later full rebuild (resize reflow,
-	// compact reprint) renders it whole. Transient UI state, never persisted.
-	ContentCommittedLen  int  // bytes of Content already flushed to scrollback
-	ThinkingCommittedLen int  // bytes of Thinking already flushed to scrollback
-	BulletEmitted        bool // the "● " content marker has already been emitted
-	ThinkingEmitted      bool // the "✦ " thinking marker has already been emitted
-
-	// Reasoning time, first thinking delta to latest (see AppendThinking).
-	// Shown as "Thought for 3.2s" in collapsed mode. Not persisted.
-	ThinkingStartedAt time.Time
-	ThinkingDuration  time.Duration
+	AgentAnnotation   bool
+	AutoMemoryUpdated bool
 }
 
-// AppendThinking appends a reasoning delta and updates the reasoning time, so
-// no caller has to stop a timer when reasoning ends.
-func (m *ChatMessage) AppendThinking(delta string, now time.Time) {
-	if m.ThinkingStartedAt.IsZero() {
-		m.ThinkingStartedAt = now
-	}
-	m.Thinking += delta
-	m.ThinkingDuration = now.Sub(m.ThinkingStartedAt)
-}
-
-// ResetStreamCommit clears the streaming-commit progress so the message renders
-// whole again — used once it is fully committed, or when a full rebuild reprints
-// scrollback from scratch.
-func (m *ChatMessage) ResetStreamCommit() {
-	m.ContentCommittedLen = 0
-	m.ThinkingCommittedLen = 0
-	m.BulletEmitted = false
-	m.ThinkingEmitted = false
-}
-
-// ToMessage returns the wire/agent Message underlying this view-model, dropping
-// the transient display state. The ToolResult is deep-copied so a provider can
-// consume the result without aliasing conv's copy. This is the single Chat →
-// Message field mapping — every converter (provider, transcript) routes through
-// it so a new field can never be forgotten in one path.
-//
-// A notice is not a turn and has no conversation role, so it converts to
-// nothing and says so. Callers that were filtering notices by role now ask
-// here instead, which is the one place that knows.
+// ToMessage returns the wire/agent Message underlying this display row,
+// dropping display-only fields. Annotations have no conversation role and
+// return (_, false).
 func (c ChatMessage) ToMessage() (Message, bool) {
 	role, ok := c.Role.AIRole()
 	if !ok {

@@ -32,8 +32,8 @@ const (
 	// default lasts five minutes) instead of paying for all of it on return.
 	recapCacheWindow = 4 * time.Minute
 
-	// recapNoticePrefix marks a displayed recap in the session record.
-	recapNoticePrefix = "/recap "
+	// recapAnnotationPrefix marks a displayed recap in the session record.
+	recapAnnotationPrefix = "/recap "
 )
 
 // recapState is the recap written for an absence and when it shows.
@@ -106,11 +106,11 @@ func (h *Host) recapOnReturn(since time.Time) {
 // regardless of the automatic thresholds.
 func (h *Host) handleRecapCommand() {
 	if h.buildLLMClient() == nil {
-		h.addNotice(chat.NoticeWarning, noProviderMsg)
+		h.addAnnotation(chat.AnnotationWarning, noProviderMsg)
 		return
 	}
 	if !h.canRecap() {
-		h.addNotice(chat.NoticeInfo, "Nothing to recap yet.")
+		h.addAnnotation(chat.AnnotationInfo, "Nothing to recap yet.")
 		return
 	}
 	h.deliverRecap()
@@ -175,7 +175,7 @@ func (h *Host) shouldAutoRecap(cfg setting.RecapSettings) bool {
 		return false
 	}
 	history := h.session.Snapshot()
-	return history.UserTurnsSinceNotice(recapNoticePrefix) >= cfg.Turns
+	return history.UserTurnsSinceAnnotation(recapAnnotationPrefix) >= cfg.Turns
 }
 
 // hasDraft reports a draft in the composer: the user is already back in the
@@ -228,7 +228,7 @@ func (h *Host) writeRecap() {
 	eng := h.engine
 	if client == nil || eng == nil {
 		if rerr != nil && h.recap.show {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Recap model unavailable: %v", rerr))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Recap model unavailable: %v", rerr))
 		}
 		h.recap.show = false
 		h.closeRecapCard()
@@ -280,7 +280,7 @@ func (h *Host) onRecapWritten(seq uint64, d recapDraft, text string, err error) 
 			if err != nil {
 				msg = "Couldn't write a recap: " + err.Error()
 			}
-			h.addNotice(chat.NoticeWarning, msg)
+			h.addAnnotation(chat.AnnotationWarning, msg)
 		}
 		return
 	}
@@ -311,7 +311,7 @@ func (h *Host) showRecap(d recapDraft) {
 		return
 	}
 	facts := h.recapFacts()
-	notice := chat.RecapNotice(facts, d.text)
+	notice := chat.RecapAnnotation(facts, d.text)
 	var err error
 	switch {
 	case d.recording != nil:

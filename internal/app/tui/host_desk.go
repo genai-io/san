@@ -183,7 +183,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 		if h.dsk.hostOnline {
 			state = "Desk online"
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Joined Desk as %s · %s", mem.Name, state))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Joined Desk as %s · %s", mem.Name, state))
 	}
 	return nil
 }
@@ -280,7 +280,7 @@ func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 		h.resetDeskWorkerState()
 		h.agentReloadPending = true
 		h.requeueDeskReminder()
-		h.addNotice(chat.NoticeInfo, "Disconnected from Desk")
+		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk")
 		h.refreshStatus()
 		h.engine.RequestRender()
 		return
@@ -333,7 +333,7 @@ func (h *Host) processDeskInbox(self desk.Member, msgs []desk.Message) {
 				if msg.Subject != "" {
 					line += ": " + msg.Subject
 				}
-				h.addNotice(chat.NoticeInfo, line+" · waits for you")
+				h.addAnnotation(chat.AnnotationInfo, line+" · waits for you")
 			}
 		}
 		return
@@ -362,20 +362,20 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 		if cur != "" && cur != target {
 			if !ctrl.Group.Move {
 				_, _ = desk.Report("group.join declined", fmt.Sprintf("already in group %q; pass move=true to switch to %q", cur, target), "")
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk asked to join group %s, but already in %s", target, cur))
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk asked to join group %s, but already in %s", target, cur))
 				return
 			}
 			_ = group.Leave()
 		}
 		if _, err := group.Join(target, group.Member{Name: self.Name, Role: self.Role, Hold: self.Hold, Cwd: h.cwd}); err != nil {
 			_, _ = desk.Report("group.join failed", fmt.Sprintf("could not join group %q: %v", target, err), "")
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk could not join group %s: %v", target, err))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk could not join group %s: %v", target, err))
 			return
 		}
 		h.reconcileGroupMembership()
 		h.startGroupPolling()
 		h.syncGroupState()
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk linked this session into group %s", target))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk linked this session into group %s", target))
 
 	case desk.ActionGroupLeave:
 		cur, _ := group.Current()
@@ -390,7 +390,7 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 		h.reconcileGroupMembership()
 		h.stopGroupPolling()
 		h.syncDeskState()
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk unlinked this session from group %s", cur))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk unlinked this session from group %s", cur))
 
 	case desk.ActionConfigure:
 		if ctrl.Configure != nil {
@@ -434,7 +434,7 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 		}
 		h.dsk.lastOutcome = desk.OutcomeCancelled
 		h.syncDeskState()
-		h.addNotice(chat.NoticeWarning, "Turn interrupted by Desk")
+		h.addAnnotation(chat.AnnotationWarning, "Turn interrupted by Desk")
 	}
 }
 
@@ -574,7 +574,7 @@ func (h *Host) applyDeskConfigureControl(patch desk.ConfigurePatch) {
 	if len(parts) > 0 {
 		h.syncDeskState()
 		h.refreshStatus()
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk updated this session (%s)", strings.Join(parts, ", ")))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk updated this session (%s)", strings.Join(parts, ", ")))
 	}
 }
 
@@ -666,7 +666,7 @@ func (h *Host) deliverDeskMessages(msgs []desk.Message) {
 			h.allEnvelopes = append(h.allEnvelopes, env)
 			h.view.Document.Append(env)
 		} else {
-			h.addNotice(chat.NoticeInfo, "Message from Desk")
+			h.addAnnotation(chat.AnnotationInfo, "Message from Desk")
 		}
 	}
 	if h.view.Transcript.PinnedBottom() {
@@ -927,7 +927,7 @@ func (h *Host) reclaimDeskOnResume() {
 		if m.SessionID == sid {
 			reclaimed, err := desk.Reclaim(m.Name)
 			if err != nil {
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("Could not reconnect to Desk as %s: %v", m.Name, err))
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Could not reconnect to Desk as %s: %v", m.Name, err))
 				return
 			}
 			h.dsk.explicit = h.runOpts.DeskMode == setting.DeskModeJoin
@@ -936,7 +936,7 @@ func (h *Host) reclaimDeskOnResume() {
 			h.requeueDeskReminder()
 			h.startDeskPolling()
 			h.syncDeskState()
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Reconnected to Desk as %s", reclaimed.Name))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Reconnected to Desk as %s", reclaimed.Name))
 			h.refreshStatus()
 			return
 		}
@@ -976,12 +976,12 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 			if self.Hold {
 				hold = "on"
 			}
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk: %s · role: %s · group: %s · hold: %s · host: %s\nUse /desk off to disconnect or /desk hold on|off.",
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk: %s · role: %s · group: %s · hold: %s · host: %s\nUse /desk off to disconnect or /desk hold on|off.",
 				self.Name, self.Role, grp, hold, status))
 			return
 		}
 		if err := h.joinDesk("", "", false, true, true); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Could not join Desk: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Could not join Desk: %v", err))
 		}
 		return
 	}
@@ -989,7 +989,7 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 	switch fields[0] {
 	case "off", "leave":
 		if _, ok := desk.Current(); !ok {
-			h.addNotice(chat.NoticeInfo, "Not connected to Desk.")
+			h.addAnnotation(chat.AnnotationInfo, "Not connected to Desk.")
 			return
 		}
 		h.resetDeskWorkerState()
@@ -997,27 +997,27 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 		h.agentReloadPending = true
 		h.requeueDeskReminder()
 		h.refreshStatus()
-		h.addNotice(chat.NoticeInfo, "Disconnected from Desk (any active Group membership is unchanged).")
+		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk (any active Group membership is unchanged).")
 
 	case "hold":
 		if _, ok := desk.Current(); !ok {
-			h.addNotice(chat.NoticeWarning, "Not connected to Desk. Run /desk first.")
+			h.addAnnotation(chat.AnnotationWarning, "Not connected to Desk. Run /desk first.")
 			return
 		}
 		if len(fields) < 2 || (fields[1] != "on" && fields[1] != "off") {
-			h.addNotice(chat.NoticeInfo, "Usage: /desk hold on|off")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /desk hold on|off")
 			return
 		}
 		hold := fields[1] == "on"
 		if err := desk.Update(func(m *desk.Member) { m.Hold = hold }); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Desk update failed: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk update failed: %v", err))
 			return
 		}
 		if hold {
-			h.addNotice(chat.NoticeInfo, "Desk hold is on: Desk messages wait until you next type.")
+			h.addAnnotation(chat.AnnotationInfo, "Desk hold is on: Desk messages wait until you next type.")
 		} else {
 			h.dsk.announced = nil
-			h.addNotice(chat.NoticeInfo, "Desk hold is off: Desk messages deliver immediately.")
+			h.addAnnotation(chat.AnnotationInfo, "Desk hold is off: Desk messages deliver immediately.")
 		}
 		h.requeueDeskReminder()
 		h.refreshStatus()
@@ -1025,17 +1025,17 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 	default:
 		name, role, hold, unknown := parseDeskArgs(fields)
 		if unknown != "" {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown /desk flag %q. Usage: /desk [name] [--as NAME] [--role TEXT] [--hold]", unknown))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Unknown /desk flag %q. Usage: /desk [name] [--as NAME] [--role TEXT] [--hold]", unknown))
 			return
 		}
 		if _, ok := desk.Current(); ok {
 			if name == "" && role == "" && !hold {
-				h.addNotice(chat.NoticeInfo, "Usage: /desk [name] [--role TEXT] [--hold] | /desk off | /desk hold on|off")
+				h.addAnnotation(chat.AnnotationInfo, "Usage: /desk [name] [--role TEXT] [--hold] | /desk off | /desk hold on|off")
 				return
 			}
 			if name != "" {
 				if err := desk.Rename(name); err != nil {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Desk rename failed: %v", err))
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk rename failed: %v", err))
 					return
 				}
 				if g, _ := group.Current(); g != "" {
@@ -1053,18 +1053,18 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 						m.Hold = true
 					}
 				}); err != nil {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Desk update failed: %v", err))
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk update failed: %v", err))
 					return
 				}
 			}
 			h.requeueDeskReminder()
 			h.syncDeskState()
 			h.refreshStatus()
-			h.addNotice(chat.NoticeInfo, "Updated Desk registration.")
+			h.addAnnotation(chat.AnnotationInfo, "Updated Desk registration.")
 			return
 		}
 		if err := h.joinDesk(name, role, hold, true, true); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Could not join Desk: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Could not join Desk: %v", err))
 		}
 	}
 }

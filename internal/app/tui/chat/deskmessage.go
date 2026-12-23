@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	deskInboundPreviewLines  = 4
-	DeskInboundNoticePrefix  = "/desk-inbound "
-	DeskOutboundNoticePrefix = "/desk-outbound "
+	deskInboundPreviewLines      = 4
+	DeskInboundAnnotationPrefix  = "/desk-inbound "
+	DeskOutboundAnnotationPrefix = "/desk-outbound "
 )
 
 type deskInboundRecord struct {
@@ -28,7 +28,7 @@ type deskOutboundRecord struct {
 	Tag  string `json:"tag,omitempty"`
 }
 
-func FormatDeskInboundNotice(from, subject, broadcastID, body string) string {
+func FormatDeskInboundAnnotation(from, subject, broadcastID, body string) string {
 	raw, err := json.Marshal(deskInboundRecord{
 		From:        sanitizeSingleLine(from),
 		Subject:     sanitizeSingleLine(subject),
@@ -38,10 +38,10 @@ func FormatDeskInboundNotice(from, subject, broadcastID, body string) string {
 	if err != nil {
 		return ""
 	}
-	return DeskInboundNoticePrefix + string(raw)
+	return DeskInboundAnnotationPrefix + string(raw)
 }
 
-func ParseDeskInboundNotice(raw string) (*DeskInbound, bool) {
+func ParseDeskInboundAnnotation(raw string) (*DeskInbound, bool) {
 	var rec deskInboundRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.From == "" {
 		return nil, false
@@ -49,7 +49,7 @@ func ParseDeskInboundNotice(raw string) (*DeskInbound, bool) {
 	return NewDeskInbound(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
 }
 
-func FormatDeskOutboundNotice(to, body, tag string) string {
+func FormatDeskOutboundAnnotation(to, body, tag string) string {
 	raw, err := json.Marshal(deskOutboundRecord{
 		To:   sanitizeSingleLine(to),
 		Body: sanitizeSingleLine(body),
@@ -58,10 +58,10 @@ func FormatDeskOutboundNotice(to, body, tag string) string {
 	if err != nil {
 		return ""
 	}
-	return DeskOutboundNoticePrefix + string(raw)
+	return DeskOutboundAnnotationPrefix + string(raw)
 }
 
-func ParseDeskOutboundNotice(raw string) (*DeskOutbound, bool) {
+func ParseDeskOutboundAnnotation(raw string) (*DeskOutbound, bool) {
 	var rec deskOutboundRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.To == "" {
 		return nil, false

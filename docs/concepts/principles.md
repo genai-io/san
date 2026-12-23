@@ -23,16 +23,19 @@
 
 ## Message Visibility & Naming
 
-Use distinct terms and containers for the three visibility audiences across the
-runtime, session log, and TUI:
+Use three distinct primitives across storage, core projection, and TUI so
+audience and persistence are never ambiguous:
 
 - **`*-message` (`chat.Envelope`) — LLM + human**: structured external messages
   injected into the session conversation and rendered as collapsible cards
   (`<task-message>`, `<agent-message>` / `<agent-messages>`, `<group-message>`,
   `<desk-message>`).
-- **`Notice` (`chat.Notice`, `chat.RichNotice`, UI annotations) — human only**:
-  local status lines and transcript annotations shown to the user by default and
-  never sent to the LLM.
+- **`Annotation` (`session.Annotation`, `core.ChatAnnotation`, `chat.Annotation`) — human only**:
+  shown to the user and never sent to the LLM. Session-fact annotations
+  (`/btw`, `/recap`, Memory recall/update, Desk inbound/outbound) persist via
+  `session.AnnotationAddPayload` and replay on resume; transient UI feedback
+  (usage hints, command errors, loading states) renders with the same
+  `chat.Annotation` component without polluting the session log.
 - **`Reminder` (`<system-reminder>` via `internal/runtime/reminder`) — LLM only**:
   runtime guidance appended for the model and stripped/hidden from the user's
   transcript.

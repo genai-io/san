@@ -53,15 +53,15 @@ func (h *Host) autoMemoryUpdateEnabled() bool {
 
 func (h *Host) triggerManualMemoryUpdate() {
 	if h.memoryUpdate != nil {
-		h.addNotice(chat.NoticeInfo, "Memory update is already running.")
+		h.addAnnotation(chat.AnnotationInfo, "Memory update is already running.")
 		return
 	}
 	if h.streaming {
-		h.addNotice(chat.NoticeInfo, "Wait for the current reply before updating memory.")
+		h.addAnnotation(chat.AnnotationInfo, "Wait for the current reply before updating memory.")
 		return
 	}
 	if !h.startMemoryUpdate(true) {
-		h.addNotice(chat.NoticeInfo, "Memory update needs an enabled store and a completed reply on the current model.")
+		h.addAnnotation(chat.AnnotationInfo, "Memory update needs an enabled store and a completed reply on the current model.")
 		return
 	}
 	h.showStatus("Updating memory…")
@@ -92,7 +92,7 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	target, rerr := h.routeSlot(setting.SlotReflectMemory)
 	if rerr != nil || target.Provider == nil || target.ModelID == "" {
 		if manual && rerr != nil {
-			h.addNotice(chat.NoticeError, "Memory update model unavailable: "+rerr.Error())
+			h.addAnnotation(chat.AnnotationError, "Memory update model unavailable: "+rerr.Error())
 		}
 		return false
 	}
@@ -175,13 +175,13 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 	if err != nil {
 		log.Logger().Warn("memory update failed", zap.Error(err))
 		if notice != "" {
-			h.addNotice(chat.NoticeInfo, notice)
+			h.addAnnotation(chat.AnnotationInfo, notice)
 		}
 		if r.manual {
-			h.addNotice(chat.NoticeError, "Auto Memory could not finish: "+err.Error())
+			h.addAnnotation(chat.AnnotationError, "Auto Memory could not finish: "+err.Error())
 		}
 	} else if notice != "" {
-		h.view.Document.Append(chat.NewMemoryUpdateNotice(notice))
+		h.view.Document.Append(chat.NewMemoryUpdateAnnotation(notice))
 		if h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		}
@@ -189,7 +189,7 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 			h.engine.RequestRender()
 		}
 	} else if r.manual {
-		h.addNotice(chat.NoticeInfo, "No memory changes.")
+		h.addAnnotation(chat.AnnotationInfo, "No memory changes.")
 	}
 }
 
@@ -270,7 +270,7 @@ func (h *Host) wireAutoSkill(params runtime.BuildParams) {
 		if notice != "" && h.engine != nil {
 			h.engine.Update(func() {
 				if reviewCtx.Err() == nil && owner == h.session {
-					h.addNotice(chat.NoticeSuccess, notice)
+					h.addAnnotation(chat.AnnotationSuccess, notice)
 				}
 			})
 		}
@@ -514,9 +514,9 @@ func (h *Host) acceptMissionOffer() bool {
 		return false
 	}
 	if resuming {
-		h.addNotice(chat.NoticeInfo, "Autopilot mission resumed.")
+		h.addAnnotation(chat.AnnotationInfo, "Autopilot mission resumed.")
 	} else {
-		h.addNotice(chat.NoticeInfo, "Autopilot mission started.")
+		h.addAnnotation(chat.AnnotationInfo, "Autopilot mission started.")
 	}
 	return true
 }
@@ -597,7 +597,7 @@ func (h *Host) runUserPromptSubmitHook(prompt string) bool {
 		if reason != "" {
 			msg = "Prompt blocked by hook: " + reason
 		}
-		h.addNotice(chat.NoticeWarning, msg)
+		h.addAnnotation(chat.AnnotationWarning, msg)
 		return false
 	}
 	return true
@@ -658,20 +658,20 @@ func (h *Host) finishTurnIdle(result core.Result) {
 	h.prepareRecap()
 }
 
-func (h *Host) showStopNotice(result core.Result) {
+func (h *Host) showStopAnnotation(result core.Result) {
 	switch result.StopReason {
 	case "", core.StopCanceled, core.StopError:
 		return
 	case core.StopEndTurn:
 		if result.ToolUses > 0 && strings.TrimSpace(result.Content) == "" && !lastAssistantHasImages(result.Messages) {
-			h.addNotice(chat.NoticeInfo, "Completed tool calls with no text reply.")
+			h.addAnnotation(chat.AnnotationInfo, "Completed tool calls with no text reply.")
 		}
 	default:
-		h.addNotice(chat.NoticeWarning, formatStopNotice(result.StopReason, result.StopDetail))
+		h.addAnnotation(chat.AnnotationWarning, formatStopAnnotation(result.StopReason, result.StopDetail))
 	}
 }
 
-func formatStopNotice(reason core.StopReason, detail string) string {
+func formatStopAnnotation(reason core.StopReason, detail string) string {
 	var base string
 	switch reason {
 	case core.StopRefused:
@@ -927,13 +927,13 @@ func (h *Host) restoreSessionMetadata() {
 	// Report any unfinished model/tool work recorded before an interrupted exit.
 	unfinished := snap.UnfinishedOnResume()
 	if len(unfinished.Inferences) > 0 {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Resumed with %d unfinished model call(s); no response was committed and no call was retried.", len(unfinished.Inferences)))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Resumed with %d unfinished model call(s); no response was committed and no call was retried.", len(unfinished.Inferences)))
 	}
 	for _, call := range unfinished.NeverRan {
-		h.addNotice(chat.NoticeWarning, "Tool call "+call+" did not pass its permission gate; it was not run.")
+		h.addAnnotation(chat.AnnotationWarning, "Tool call "+call+" did not pass its permission gate; it was not run.")
 	}
 	for _, call := range unfinished.Unknown {
-		h.addNotice(chat.NoticeWarning, "Tool call "+call+" was allowed but has no committed completion; its outcome is unknown and it was not retried.")
+		h.addAnnotation(chat.AnnotationWarning, "Tool call "+call+" was allowed but has no committed completion; its outcome is unknown and it was not retried.")
 	}
 	h.refreshStatus()
 	if h.engine != nil {
@@ -1043,7 +1043,7 @@ func reportFocus(p []byte, onFocus func(bool)) {
 // ── Async Hook Rewake Queue & FileWatcher ───────────────────────────────────
 
 type asyncHookRewake struct {
-	Notice             string
+	Annotation         string
 	Context            []string
 	ContinuationPrompt string
 }
@@ -1091,7 +1091,7 @@ func (h *Host) configureAsyncHookCallback() {
 			reason = "asynchronous hook requested a rewake"
 		}
 		h.asyncHooks.push(asyncHookRewake{
-			Notice:             fmt.Sprintf("Async hook blocked: %s", reason),
+			Annotation:         fmt.Sprintf("Async hook blocked: %s", reason),
 			Context:            []string{formatAsyncHookContinuationContext(res, reason)},
 			ContinuationPrompt: "A background policy hook reported a blocking condition. Re-evaluate the plan and choose a safer next step.",
 		})
@@ -1106,8 +1106,8 @@ func (h *Host) drainAsyncHookQueue() bool {
 	if !ok {
 		return false
 	}
-	if item.Notice != "" {
-		h.addNotice(chat.NoticeInfo, item.Notice)
+	if item.Annotation != "" {
+		h.addAnnotation(chat.AnnotationInfo, item.Annotation)
 	}
 	if len(item.Context) > 0 && h.reminders != nil {
 		for _, ctxText := range item.Context {
@@ -1270,7 +1270,7 @@ func (h *Host) noteUntrustedWorkspace(cwd string) {
 	if len(findings) == 0 {
 		return
 	}
-	h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
+	h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
 		setting.TrustKey(cwd), strings.Join(findings, "\n- ")))
 }
 

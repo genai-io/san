@@ -210,7 +210,7 @@ func backgroundStatusLabel(status string) string {
 	}
 }
 
-func (e parsedEnvelope) renderTaskNoticeLine(th *theme.Theme, width int, name, description string, clr theme.Color, tintName bool) string {
+func (e parsedEnvelope) renderTaskMessageLine(th *theme.Theme, width int, name, description string, clr theme.Color, tintName bool) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -253,7 +253,7 @@ func (e parsedEnvelope) renderTaskNoticeLine(th *theme.Theme, width int, name, d
 	return ansi.Truncate(line, max(1, width), "…")
 }
 
-func (e parsedEnvelope) renderDeskNoticeLine(th *theme.Theme, width int) string {
+func (e parsedEnvelope) renderDeskMessageLine(th *theme.Theme, width int) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -298,7 +298,7 @@ func envelopeAttr(tag, name string) string {
 }
 
 // Envelope renders an XML-wrapped message delivered into a session as a
-// compact, expandable (Ctrl+O / Ctrl+E) notice row. Supported envelope types:
+// compact, expandable (click or Ctrl+O / Ctrl+E) card. Supported envelope types:
 //   - <task-message>: background task/subagent completion (e.g. "● Run tests · Completed")
 //   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
 //   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
@@ -386,20 +386,20 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 			if found {
 				name := AgentDisplayName(identity, a.identities)
 				description := agentDescription(identity.Name, env.description)
-				rows = []string{env.renderTaskNoticeLine(th, effCols, name, description, agentIdentityColor(th, identity, a.colors), true)}
+				rows = []string{env.renderTaskMessageLine(th, effCols, name, description, agentIdentityColor(th, identity, a.colors), true)}
 			} else {
-				rows = []string{env.renderTaskNoticeLine(th, effCols, env.description, "", backgroundIdentityColor(th, env.taskID), false)}
+				rows = []string{env.renderTaskMessageLine(th, effCols, env.description, "", backgroundIdentityColor(th, env.taskID), false)}
 			}
 		case env.kind == envelopeDesk:
-			rows = []string{env.renderDeskNoticeLine(th, effCols)}
+			rows = []string{env.renderDeskMessageLine(th, effCols)}
 		case env.kind == envelopeGroup:
 			if from, subject, note := env.groupMessageHeading(); from != "" {
 				rows = []string{renderMemberLine(th, "●", "From", from, subject, effCols, a.memberColors, note)}
 			} else {
-				rows = []string{renderAgentNoticeLine(th, env.summary(effCols), effCols, a.memberColors)}
+				rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 			}
 		default:
-			rows = []string{renderAgentNoticeLine(th, env.summary(effCols), effCols, a.memberColors)}
+			rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 		}
 
 		if a.expanded {

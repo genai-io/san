@@ -132,9 +132,9 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 				}
 				if h.settings != nil && len(view.AllowRules) > 0 {
 					if path, err := h.settings.AddLocalAllowRules(h.cwd, view.AllowRules); err != nil {
-						h.addNotice(chat.NoticeWarning, "Approved once; could not save project allow rule: "+err.Error())
+						h.addAnnotation(chat.AnnotationWarning, "Approved once; could not save project allow rule: "+err.Error())
 					} else {
-						h.addNotice(chat.NoticeSuccess, "Always allowed "+strings.Join(view.AllowRules, ", ")+" in "+chat.ShortenPathForProject(path, h.cwd))
+						h.addAnnotation(chat.AnnotationSuccess, "Always allowed "+strings.Join(view.AllowRules, ", ")+" in "+chat.ShortenPathForProject(path, h.cwd))
 					}
 				}
 			default:

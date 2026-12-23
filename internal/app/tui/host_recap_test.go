@@ -82,7 +82,7 @@ func TestRecapOnReturnShowsDraftWrittenAhead(t *testing.T) {
 		t.Fatal("the draft written ahead must be shown, not rewritten")
 	}
 	history := h.session.Snapshot()
-	if got := history.UserTurnsSinceNotice(recapNoticePrefix); got != 0 {
+	if got := history.UserTurnsSinceAnnotation(recapAnnotationPrefix); got != 0 {
 		t.Fatalf("turns since the recorded recap = %d, want 0", got)
 	}
 

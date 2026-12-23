@@ -34,7 +34,7 @@ func (h *Host) attachPendingImage(att core.Attachment) {
 func (h *Host) pasteImageFromClipboard() bool {
 	att, text, err := image.ReadClipboardContent()
 	if err != nil {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Clipboard error: %v", err))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Clipboard error: %v", err))
 		return true
 	}
 	if att != nil {
@@ -61,7 +61,7 @@ func (h *Host) pasteImageFromPath(raw string) bool {
 	}
 	att, err := image.Load(path)
 	if err != nil {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Image error: %v", err))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Image error: %v", err))
 		return true
 	}
 	h.attachPendingImage(att)
@@ -260,7 +260,7 @@ func (h *Host) extractInlinePendingImages(content string) (string, []core.Attach
 func (h *Host) resolveUserImages(raw string) (content, display string, attachments []core.Attachment, ok bool) {
 	cleaned, fileImages, err := processImageRefs(h.cwd, raw)
 	if err != nil {
-		h.addNotice(chat.NoticeError, "Image error: "+err.Error())
+		h.addAnnotation(chat.AnnotationError, "Image error: "+err.Error())
 		return "", "", nil, false
 	}
 	cleaned, inlineImages := h.extractInlinePendingImages(cleaned)

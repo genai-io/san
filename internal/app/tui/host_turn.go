@@ -117,7 +117,7 @@ func (h *Host) executeSubmission(text string, background bool) {
 	if (h.provider == nil || h.currentModel == nil) && h.activeRoute == "" {
 		if h.runUserPromptSubmitHook(text) {
 			h.recordInputHistory(text, background)
-			h.addNotice(chat.NoticeWarning, "No model configured. Run /model to select a provider and model.")
+			h.addAnnotation(chat.AnnotationWarning, "No model configured. Run /model to select a provider and model.")
 			h.openModelPicker()
 		}
 		return
@@ -294,7 +294,7 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 		UserRequest: display,
 		RecallQuery: display,
 	}); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 		return false
 	}
 	return true
@@ -351,7 +351,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.restoreThinkingKeywordOverride()
 			h.view.Wait.Stop()
 			h.syncGroupState()
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -376,7 +376,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.restoreThinkingKeywordOverride()
 			h.view.Wait.Stop()
 			h.syncGroupState()
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -397,7 +397,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.refreshMissionOffer()
 			h.syncGroupState()
 			if !errors.Is(err, context.Canceled) {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
 			h.drainIdleQueues()
 			if h.engine != nil {
@@ -450,7 +450,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.syncGroupState()
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -476,7 +476,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.syncGroupState()
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -504,7 +504,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.refreshMissionOffer()
 			h.syncGroupState()
 			if !errors.Is(err, context.Canceled) {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Auto routing unavailable: %v", err))
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
 			h.drainIdleQueues()
 			if h.engine != nil {
@@ -1003,12 +1003,12 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.compressions++
 		h.routeState.Compacted = true
 		h.refreshStatus()
-		h.addNotice(chat.NoticeInfo, "Conversation compacted.")
+		h.addAnnotation(chat.AnnotationInfo, "Conversation compacted.")
 		h.drainIdleQueues()
 
 	case runtime.MemoryRecalled:
 		if titles := chat.RecallTitlesFromIDs(e.NoteIDs); len(titles) > 0 {
-			h.appendDocumentNode(chat.NewMemoryRecallNotice(titles, true))
+			h.appendDocumentNode(chat.NewMemoryRecallAnnotation(titles, true))
 		}
 
 	case core.TurnEnded:
@@ -1019,7 +1019,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			e.Result.Finalization.Acknowledge(core.ErrTurnCompleted)
 		}
 		if e.Result.StopReason == core.StopError && e.Result.StopDetail != "" {
-			h.addNotice(chat.NoticeError, e.Result.StopDetail)
+			h.addAnnotation(chat.AnnotationError, e.Result.StopDetail)
 		}
 		var stopErr error
 		if e.Result.StopReason == core.StopCanceled {
@@ -1245,7 +1245,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	h.restoreThinkingKeywordOverride()
 	h.view.Wait.Stop()
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
-		h.addNotice(chat.NoticeError, stopErr.Error())
+		h.addAnnotation(chat.AnnotationError, stopErr.Error())
 	}
 	if stopErr == nil && h.tracker != nil && h.tracker.AllMarkedCompleted() &&
 		!slices.ContainsFunc(h.tracker.List(), func(item *todo.Item) bool {
@@ -1263,7 +1263,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.pollGitBarAsync()
 	}
 	if stopErr == nil {
-		h.showStopNotice(result)
+		h.showStopAnnotation(result)
 	}
 	// Drain next queued follow-up prompt or scheduled cron job when turn completed cleanly.
 	if stopErr == nil && h.drainIdleQueues() {

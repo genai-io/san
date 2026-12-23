@@ -82,12 +82,12 @@ func toggleStateLabel(name string, enabled bool) string {
 
 func (h *Host) openTreePanel() {
 	if h.session == nil {
-		h.addNotice(chat.NoticeWarning, "No active session.")
+		h.addAnnotation(chat.AnnotationWarning, "No active session.")
 		return
 	}
 	tree := h.session.Tree()
 	if tree.Root() == nil {
-		h.addNotice(chat.NoticeInfo, "Session tree is empty. Send a message first.")
+		h.addAnnotation(chat.AnnotationInfo, "Session tree is empty. Send a message first.")
 		return
 	}
 	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, overlay.TreeFilterDefault)
@@ -138,7 +138,7 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 		return
 	}
 	if h.streaming || h.compacting || h.branchSummarizing {
-		h.addNotice(chat.NoticeWarning, "Cannot switch branches while busy.")
+		h.addAnnotation(chat.AnnotationWarning, "Cannot switch branches while busy.")
 		return
 	}
 	owner := h.session
@@ -149,11 +149,11 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 		if resolved, rerr := h.routeSlot(setting.SlotBranchSummary); rerr == nil {
 			client = resolved.Client(h.store, 0)
 		} else {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
 			return
 		}
 		if client != nil {
-			notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
+			notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
 			sumCtx, sumCancel := context.WithCancel(context.Background())
 			h.branchSummarizeSeq++
 			seq := h.branchSummarizeSeq
@@ -195,10 +195,10 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 					}
 					if err != nil {
 						if errors.Is(err, context.Canceled) {
-							h.updateNotice(notice, chat.NoticeInfo, "Branch summary canceled.")
+							h.updateAnnotation(notice, chat.AnnotationInfo, "Branch summary canceled.")
 							return
 						}
-						h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Branch summary failed: %v", err))
+						h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Branch summary failed: %v", err))
 						h.drainIdleQueues()
 						return
 					}
@@ -207,7 +207,7 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 					}
 					h.resetRecap()
 					h.rebuildTranscriptFromSession()
-					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
+					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
 					h.drainIdleQueues()
 				})
 			}()
@@ -217,16 +217,16 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 	ctx := context.Background()
 	if h.runtime != nil && h.runtime.Active() {
 		if _, err := h.runtime.SwitchBranch(ctx, h.session, target); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Branch switch failed: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: %v", err))
 			return
 		}
 	} else if err := h.session.SwitchBranch(ctx, target); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Branch switch failed: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: %v", err))
 		return
 	}
 	h.resetRecap()
 	h.rebuildTranscriptFromSession()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 }
 
 var systemReminderTagRe = regexp.MustCompile(`(?s)<system-reminder(?:\s[^>]*)?>(.*?)</system-reminder>`)
@@ -802,7 +802,7 @@ func (h *Host) openMemoryPanel() {
 
 func (h *Host) openLoopPanel() {
 	if h.cron == nil {
-		h.addNotice(chat.NoticeWarning, "Loop scheduler unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Loop scheduler unavailable.")
 		return
 	}
 	build := func() []overlay.ListRow {
@@ -944,7 +944,7 @@ func skillStateSummary(name string, st skill.SkillState) string {
 
 func (h *Host) openSkillsPanel() {
 	if h.skills == nil {
-		h.addNotice(chat.NoticeWarning, "Skill registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Skill registry unavailable.")
 		return
 	}
 
@@ -1032,7 +1032,7 @@ func (h *Host) openSkillsPanel() {
 
 func (h *Host) openAgentsPanel() {
 	if h.subagents == nil {
-		h.addNotice(chat.NoticeWarning, "Agent registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Agent registry unavailable.")
 		return
 	}
 	h.openToggleListPanel("◈", "Agents", "predefined subagents", "Type to filter agents...", "No subagents registered",
@@ -1066,7 +1066,7 @@ func (h *Host) openAgentsPanel() {
 
 func (h *Host) openToolsPanel() {
 	if h.tools == nil {
-		h.addNotice(chat.NoticeWarning, "Tool registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Tool registry unavailable.")
 		return
 	}
 	h.openToggleListPanel("⚒", "Tools", "built-in and MCP tools available to the model", "Type to filter tools...", "No tools registered",
@@ -1125,7 +1125,7 @@ func (h *Host) openToolsPanel() {
 
 func (h *Host) openPersonaPanel() {
 	if h.personas == nil {
-		h.addNotice(chat.NoticeWarning, "Persona registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Persona registry unavailable.")
 		return
 	}
 	activeName := ""
@@ -1178,7 +1178,7 @@ func personaScopeLabel(s persona.Scope) string {
 func (h *Host) applyPersona(name string) {
 	if h.personas != nil {
 		if err := h.personas.Validate(name); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 	}
@@ -1192,7 +1192,7 @@ func (h *Host) applyPersona(name string) {
 		scope = setting.ScopeProject
 	}
 	if err := setting.SavePersonaAt(h.cwd, name, scope); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save persona: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save persona: %v", err))
 		return
 	}
 	h.personaOverride = ""
@@ -1210,12 +1210,12 @@ func (h *Host) applyPersona(name string) {
 		}
 	}
 	h.reconfigureAgentTool()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Switched persona to %s", name))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched persona to %s", name))
 }
 
 func (h *Host) openMCPPanel() {
 	if h.mcp == nil {
-		h.addNotice(chat.NoticeWarning, "MCP service unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "MCP service unavailable.")
 		return
 	}
 	build := func() []overlay.ListRow {
@@ -1287,7 +1287,7 @@ func (h *Host) openMCPPanel() {
 
 func (h *Host) openPluginPanel() {
 	if h.plugins == nil {
-		h.addNotice(chat.NoticeWarning, "Plugin registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Plugin registry unavailable.")
 		return
 	}
 	h.openToggleListPanel("❖", "Plugins", "installed extensions", "Type to filter plugins...", "No plugins installed",
@@ -1328,7 +1328,7 @@ func (h *Host) openPluginPanel() {
 
 func (h *Host) reloadPlugins() {
 	if err := plugin.Initialize(context.Background(), plugin.Options{CWD: h.cwd}); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Reload plugins failed: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Reload plugins failed: %v", err))
 		return
 	}
 	source := ext.Plugin{Registry: plugin.Default()}
@@ -1354,12 +1354,12 @@ func (h *Host) reloadPlugins() {
 	}
 	h.agentReloadPending = true
 	h.reconfigureAgentTool()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Reloaded %d plugin(s).", h.plugins.Count()))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Reloaded %d plugin(s).", h.plugins.Count()))
 }
 
 func (h *Host) openSearchPanel() {
 	if h.store == nil {
-		h.addNotice(chat.NoticeWarning, "Settings store unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Settings store unavailable.")
 		return
 	}
 	cur := h.store.SearchProvider()
@@ -1407,13 +1407,13 @@ func (h *Host) openSearchPanel() {
 		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
 			if err := h.store.SetSearchProvider(row.ID); err != nil {
-				h.addNotice(chat.NoticeError, err.Error())
+				h.addAnnotation(chat.AnnotationError, err.Error())
 				return
 			}
 			if h.settings != nil {
 				h.settings.SetSearchProvider(row.ID)
 			}
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Web search engine set to %s", row.Name))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Web search engine set to %s", row.Name))
 		},
 		OnCancel: h.dismissOverlay,
 	})
@@ -1467,7 +1467,7 @@ func (h *Host) openSessionPicker() {
 
 func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 	if h.sessions == nil {
-		h.addNotice(chat.NoticeWarning, "Session store unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Session store unavailable.")
 		return
 	}
 	loadItems := func() ([]overlay.SessionItem, error) {
@@ -1521,11 +1521,11 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 	}
 	items, err := loadItems()
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to list sessions: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to list sessions: %v", err))
 		return
 	}
 	if len(items) == 0 {
-		h.addNotice(chat.NoticeInfo, "No saved sessions in this workspace.")
+		h.addAnnotation(chat.AnnotationInfo, "No saved sessions in this workspace.")
 		return
 	}
 	store := h.sessions
@@ -1536,7 +1536,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 		OnResume: func(item overlay.SessionItem) {
 			h.dismissOverlay()
 			if err := h.resumeSessionByID(context.Background(), item.ID); err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume session: %v", err))
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to resume session: %v", err))
 			}
 		},
 		OnRename: func(item overlay.SessionItem, newName string) error {
@@ -1690,7 +1690,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 
 func (h *Host) openTaskViewer() {
 	if h.tasks == nil {
-		h.addNotice(chat.NoticeInfo, "No background tasks.")
+		h.addAnnotation(chat.AnnotationInfo, "No background tasks.")
 		return
 	}
 	build := func() []overlay.ListRow {
@@ -1763,7 +1763,7 @@ func (h *Host) openTaskViewer() {
 	}
 	rows := build()
 	if len(rows) == 0 {
-		h.addNotice(chat.NoticeInfo, "No background tasks.")
+		h.addAnnotation(chat.AnnotationInfo, "No background tasks.")
 		return
 	}
 	var viewer *overlay.ListPanel

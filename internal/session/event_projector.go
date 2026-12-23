@@ -59,9 +59,9 @@ type Projection struct {
 	messageIndex map[string]int
 }
 
-// UserTurnsSinceNotice counts settled user submissions on the active branch
+// UserTurnsSinceAnnotation counts settled user submissions on the active branch
 // after the most recent matching annotation, or from the start if none was displayed.
-func (p *Projection) UserTurnsSinceNotice(prefix string) int {
+func (p *Projection) UserTurnsSinceAnnotation(prefix string) int {
 	if p.data.State.UserTurns == nil {
 		return 0
 	}

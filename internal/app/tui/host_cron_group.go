@@ -90,7 +90,7 @@ func (h *Host) drainCronQueue() bool {
 }
 
 func (h *Host) injectCronPrompt(prompt string) {
-	h.addNotice(chat.NoticeInfo, "Scheduled task fired")
+	h.addAnnotation(chat.AnnotationInfo, "Scheduled task fired")
 	h.dispatchSyntheticTurn(prompt, prompt, nil)
 }
 
@@ -380,7 +380,7 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 				if msg.Subject != "" {
 					line += ": " + msg.Subject
 				}
-				h.addNotice(chat.NoticeInfo, line+" · waits for you")
+				h.addAnnotation(chat.AnnotationInfo, line+" · waits for you")
 			}
 		}
 		return
@@ -405,7 +405,7 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 			h.view.Transcript.ScrollToBottom()
 		}
 	} else {
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Group message from @%s", msgs[0].From))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Group message from @%s", msgs[0].From))
 	}
 	group.Delivered(msgs)
 	if h.provider != nil && h.currentModel != nil {
@@ -420,7 +420,7 @@ func (h *Host) deliverGroupTurnContent(content string) {
 			return
 		}
 		if err := h.ensureRuntime(); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver message: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to deliver message: %v", err))
 			return
 		}
 		h.streaming = true
@@ -441,7 +441,7 @@ func (h *Host) deliverGroupTurnContent(content string) {
 			h.view.Wait.Stop()
 			h.syncGroupState()
 		}
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 	}
 }
 
@@ -466,7 +466,7 @@ func (h *Host) attachWaitingGroupMessages(input core.Message) core.Message {
 }
 
 func (h *Host) deliverGroupReminder(line, text string) {
-	h.addNotice(chat.NoticeInfo, line)
+	h.addAnnotation(chat.AnnotationInfo, line)
 	if text == "" {
 		return
 	}
@@ -526,7 +526,7 @@ func (h *Host) releaseGroupOnSwitch() {
 	h.grp = groupState{pollStop: stop}
 	h.stopGroupPolling()
 	h.agentReloadPending = true
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Out of group %s: @%s stays with the previous session; /resume it to return", g, self.Name))
+	h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Out of group %s: @%s stays with the previous session; /resume it to return", g, self.Name))
 	if h.reminders != nil && h.reminders.Prepared() {
 		h.reminders.Enqueue("This session is not in group " + g + group.NoSendMessage)
 	}
@@ -538,12 +538,12 @@ func (h *Host) rejoinGroup(blob string) {
 	var ms groupMembershipRecord
 	if blob != "" && json.Unmarshal([]byte(blob), &ms) == nil && ms.Group != "" {
 		if self, err := group.Reclaim(ms.Group, ms.Name); err != nil {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Not rejoining group %s: %v", ms.Group, err))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Not rejoining group %s: %v", ms.Group, err))
 		} else {
 			h.grp.blob = currentGroupMembershipBlob()
 			h.grp.name = ms.Group
 			h.agentReloadPending = true
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Rejoined group %s as @%s", ms.Group, self.Name))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Rejoined group %s as @%s", ms.Group, self.Name))
 			h.startGroupPolling()
 			h.syncGroupState()
 			h.refreshStatus()
@@ -558,12 +558,12 @@ func (h *Host) renameGroupMember(name, role string) {
 	}
 	if name != "" {
 		if err := group.Rename(name); err != nil {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Group rename failed: %v", err))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Group rename failed: %v", err))
 		}
 	}
 	if role != "" {
 		if err := group.SetRole(role); err != nil {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Group role update failed: %v", err))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Group role update failed: %v", err))
 		}
 	}
 	h.reconcileGroupMembership()

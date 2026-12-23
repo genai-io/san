@@ -154,7 +154,7 @@ func (h *Host) initDeskHost() error {
 	}
 	if !hasHistory {
 		h.view.Document.Clear()
-		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, deskWelcomeText))
+		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, deskWelcomeText))
 	}
 	h.engine.SetRoot(h.view.Root)
 
@@ -387,7 +387,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 				dm.approvalSince[name] = now
 			} else if !dm.approvalAlerted[name] && now.Sub(dm.approvalSince[name]) >= deskApprovalAlertAfter {
 				dm.approvalAlerted[name] = true
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s has been waiting on approval for >60s", name))
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s has been waiting on approval for >60s", name))
 			}
 		} else {
 			delete(dm.approvalSince, name)
@@ -403,13 +403,13 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 				delete(dm.memberAutoMuted, name)
 			} else if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
 				dm.errorAlerted[name] = true
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s finished with an error · ask me to inspect %s or flip to its page", name, name))
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s finished with an error · ask me to inspect %s or flip to its page", name, name))
 				if dm.autonomy == setting.DeskAutonomyAssist || dm.autonomy == setting.DeskAutonomyAuto {
 					dm.memberErrorStreak[name]++
 					if dm.memberErrorStreak[name] > deskMaxMemberErrorStreak {
 						if !dm.memberAutoMuted[name] {
 							dm.memberAutoMuted[name] = true
-							h.addNotice(chat.NoticeWarning, fmt.Sprintf("Auto-wakeup paused for %s after %d consecutive errors · inspect %s or reply to reset", name, deskMaxMemberErrorStreak, name))
+							h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Auto-wakeup paused for %s after %d consecutive errors · inspect %s or reply to reset", name, deskMaxMemberErrorStreak, name))
 						}
 					} else {
 						h.queueDeskWakeup(deskWakeEvent{
@@ -538,14 +538,14 @@ func (h *Host) syncRemoteDeskApprovals() {
 			}
 		}
 		if err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to relay approval to %s: %v", target, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to relay approval to %s: %v", target, err))
 		} else {
 			dm.answeredApprovals[pa.ID] = true
 			verb := "Approved"
 			if decision == "reject" {
 				verb = "Rejected"
 			}
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("%s %s (%s) on %s", verb, pa.ToolName, decision, target))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("%s %s (%s) on %s", verb, pa.ToolName, decision, target))
 		}
 		h.syncRemoteDeskApprovals()
 		if h.engine != nil {
@@ -590,7 +590,7 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		in.SetExpanded(h.expanded)
 		h.allDeskInbounds = append(h.allDeskInbounds, in)
 		h.appendDocumentNode(in)
-		h.persistDeskAnnotation(chat.FormatDeskInboundNotice(msg.From, msg.Subject, broadcastID, msg.Content))
+		h.persistDeskAnnotation(chat.FormatDeskInboundAnnotation(msg.From, msg.Subject, broadcastID, msg.Content))
 		if broadcastID != "" {
 			if ev, ok := h.recordBroadcastReply(broadcastID, msg); ok {
 				completedBroadcasts = append(completedBroadcasts, broadcastID)
@@ -698,7 +698,7 @@ func (h *Host) recordBroadcastReply(broadcastID string, msg desk.Message) (deskW
 	}
 	h.deskMode.bcastMu.Unlock()
 	if summary != "" {
-		h.addNotice(chat.NoticeInfo, summary)
+		h.addAnnotation(chat.AnnotationInfo, summary)
 		if h.deskMode.autonomy == setting.DeskAutonomyAssist || h.deskMode.autonomy == setting.DeskAutonomyAuto {
 			return deskWakeEvent{
 				display:     fmt.Sprintf("◎ Event · broadcast %s complete", broadcastID),
@@ -724,7 +724,7 @@ func (h *Host) checkDeskFileOverlaps(members []desk.Member) {
 			continue
 		}
 		dm.conflictAlerted[key] = true
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("File overlap: %s all edited %s", strings.Join(ov.Members, ", "), ov.Path))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("File overlap: %s all edited %s", strings.Join(ov.Members, ", "), ov.Path))
 	}
 	for k := range dm.conflictAlerted {
 		if !active[k] {
@@ -810,7 +810,7 @@ func (h *Host) pruneDeskWatchesForMissing(present map[string]desk.Member) {
 	dm.watches = keep
 	dm.watchMu.Unlock()
 	for _, w := range cancelled {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Watch %s cancelled: a watched session left Desk", w.ID))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Watch %s cancelled: a watched session left Desk", w.ID))
 	}
 }
 
@@ -878,7 +878,7 @@ func (h *Host) queueDeskWakeup(ev deskWakeEvent) {
 	if dm.wakeFuseTripped(time.Now()) {
 		if !dm.autoPauseNotified {
 			dm.autoPauseNotified = true
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
 		}
 		return
 	}
@@ -902,7 +902,7 @@ func (h *Host) drainDeskWakeQueue() bool {
 		dm.wakeQueue = nil
 		if !dm.autoPauseNotified {
 			dm.autoPauseNotified = true
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
 		}
 		return false
 	}
@@ -1006,7 +1006,7 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {
 			if w.On == "error" {
 				continue
 			}
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Watch %s cancelled: %s ended with %s (did not trigger → %s)", w.ID, act.trigger, m.LastOutcome, w.Target))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Watch %s cancelled: %s ended with %s (did not trigger → %s)", w.ID, act.trigger, m.LastOutcome, w.Target))
 			continue
 		}
 		if w.Target == desk.DeskName {
@@ -1017,7 +1017,7 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {
 				}
 			}
 			prompt := fmt.Sprintf("<desk-event type=\"watch\" id=%q sources=%q outcomes=%q>%s</desk-event>", w.ID, srcLabel, strings.Join(parts, ","), w.Prompt)
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Watch %s fired (%s) → waking Desk AI", w.ID, srcLabel))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Watch %s fired (%s) → waking Desk AI", w.ID, srcLabel))
 			h.queueDeskWakeup(deskWakeEvent{
 				display:     fmt.Sprintf("◎ Watch %s fired (%s)", w.ID, srcLabel),
 				prompt:      prompt,
@@ -1027,10 +1027,10 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {
 			continue
 		}
 		if _, err := desk.SendTo(w.Target, "handoff from "+srcLabel, w.Prompt); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Watch %s failed to notify %s: %v", w.ID, w.Target, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Watch %s failed to notify %s: %v", w.ID, w.Target, err))
 			continue
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Watch %s fired: %s finished → sent to %s", w.ID, srcLabel, w.Target))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Watch %s fired: %s finished → sent to %s", w.ID, srcLabel, w.Target))
 	}
 }
 
@@ -1227,15 +1227,15 @@ func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readE
 	prevScroll := h.view.Transcript.ScrollTop()
 
 	h.view.Document.Clear()
-	h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, formatMemberPageHeader(m)))
+	h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, formatMemberPageHeader(m)))
 
 	switch {
 	case m.SessionPath == "":
-		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, "No persisted transcript yet (session is new or ephemeral)."))
+		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, "No persisted transcript yet (session is new or ephemeral)."))
 	case readErr != nil:
-		h.view.Document.Append(chat.NewNotice(chat.NoticeWarning, fmt.Sprintf("Could not read transcript: %v", readErr)))
+		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationWarning, fmt.Sprintf("Could not read transcript: %v", readErr)))
 	case len(rows) == 0:
-		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, "Transcript is empty."))
+		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, "Transcript is empty."))
 	default:
 		h.appendReadOnlyChatRows(rows)
 	}
@@ -1424,15 +1424,10 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 }
 
 func (h *Host) persistDeskAnnotation(text string) {
-	if !h.isDeskHost() || h.session == nil || strings.TrimSpace(text) == "" {
+	if !h.isDeskHost() {
 		return
 	}
-	ctx := context.Background()
-	if err := h.session.Append(ctx, session.Event{
-		Payload: session.AnnotationAddPayload{Text: text},
-	}); err == nil {
-		_ = h.session.Save(ctx)
-	}
+	h.persistAnnotation(text)
 }
 
 func deskSendStatusTag(m desk.Member) string {
@@ -1458,7 +1453,7 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 		target := dm.activePage
 		m, err := desk.SendTo(target, "", text)
 		if err != nil {
-			h.view.Document.Append(chat.NewNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", target, err)))
+			h.view.Document.Append(chat.NewAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err)))
 			return true
 		}
 		h.view.Document.Append(chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m)))
@@ -1484,12 +1479,12 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 		if _, exists := dm.members[head]; exists {
 			m, err := desk.SendTo(head, "", body)
 			if err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", head, err))
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", head, err))
 				return true
 			}
 			tag := deskSendStatusTag(m)
 			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
-			h.persistDeskAnnotation(chat.FormatDeskOutboundNotice(m.Name, body, tag))
+			h.persistDeskAnnotation(chat.FormatDeskOutboundAnnotation(m.Name, body, tag))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -1510,7 +1505,7 @@ func broadcastOnlineRecipients(res desk.BroadcastResult) []string {
 func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		h.addNotice(chat.NoticeInfo, "Usage: /all <message> (FYI) or /all? <message> (request report)")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /all <message> (FYI) or /all? <message> (request report)")
 		return
 	}
 	res, err := desk.Broadcast(desk.BroadcastOptions{
@@ -1518,7 +1513,7 @@ func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 		RequireReply: requireReply,
 	})
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Broadcast failed: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Broadcast failed: %v", err))
 		return
 	}
 	if requireReply {
@@ -1526,12 +1521,12 @@ func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 			h.registerBroadcastTracker(res.BroadcastID, recipients)
 		}
 	}
-	h.addNotice(chat.NoticeInfo, desk.FormatBroadcastResult(res))
+	h.addAnnotation(chat.AnnotationInfo, desk.FormatBroadcastResult(res))
 }
 
 func (h *Host) handleDeskLinkCommand(rawArgs string) {
 	if !h.isDeskHost() {
-		h.addNotice(chat.NoticeWarning, "/link is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/link is only available inside san desk.")
 		return
 	}
 	fields := strings.Fields(rawArgs)
@@ -1545,7 +1540,7 @@ func (h *Host) handleDeskLinkCommand(rawArgs string) {
 		pos = append(pos, strings.TrimPrefix(f, "@"))
 	}
 	if len(pos) < 2 {
-		h.addNotice(chat.NoticeInfo, "Usage: /link <group> <member1> [member2...] [--move]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /link <group> <member1> [member2...] [--move]")
 		return
 	}
 	grpName := pos[0]
@@ -1564,17 +1559,17 @@ func (h *Host) handleDeskLinkCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addNotice(chat.NoticeInfo, strings.Join(parts, "\n"))
+	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
 }
 
 func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
 	if !h.isDeskHost() || h.deskMode == nil {
-		h.addNotice(chat.NoticeWarning, "/unlink is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/unlink is only available inside san desk.")
 		return
 	}
 	fields := strings.Fields(rawArgs)
 	if len(fields) == 0 {
-		h.addNotice(chat.NoticeInfo, "Usage: /unlink <group> [member1 member2...]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /unlink <group> [member1 member2...]")
 		return
 	}
 	grpName := fields[0]
@@ -1607,7 +1602,7 @@ func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
 		if len(errs) > 0 {
 			parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 		}
-		h.addNotice(chat.NoticeInfo, strings.Join(parts, "\n"))
+		h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
 		return
 	}
 	for _, gm := range group.Members(grpName) {
@@ -1622,11 +1617,11 @@ func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
 		}
 	}
 	if err := group.Disband(grpName); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Disband group %s failed: %v", grpName, err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Disband group %s failed: %v", grpName, err))
 		return
 	}
 	h.syncDeskBar()
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Disbanded group %s", grpName))
+	h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Disbanded group %s", grpName))
 }
 
 func (h *Host) handleDeskRenameCommand(rawArgs string) {
@@ -1650,13 +1645,13 @@ func (h *Host) handleDeskRenameCommand(rawArgs string) {
 		oldName = strings.TrimPrefix(fields[0], "@")
 		newName = strings.TrimPrefix(fields[1], "@")
 	default:
-		h.addNotice(chat.NoticeInfo, "Usage: /name <old> <new> [--role TEXT] (or /name <new> [--role TEXT] while viewing a session page)")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /name <old> <new> [--role TEXT] (or /name <new> [--role TEXT] while viewing a session page)")
 		return
 	}
 	patch := desk.ConfigurePatch{NewName: newName, Role: role}
 	online, err := desk.SendConfigure(oldName, patch)
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Update failed: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Update failed: %v", err))
 		return
 	}
 	var desc []string
@@ -1669,10 +1664,10 @@ func (h *Host) handleDeskRenameCommand(rawArgs string) {
 		desc = append(desc, "role: "+role)
 	}
 	if online {
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Requested update: %s (takes effect within 1s)", strings.Join(desc, " · ")))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Requested update: %s (takes effect within 1s)", strings.Join(desc, " · ")))
 	} else {
 		h.applyLocalDeskMemberConfigure(oldName, patch)
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Updated offline session: %s", strings.Join(desc, " · ")))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Updated offline session: %s", strings.Join(desc, " · ")))
 	}
 }
 
@@ -1743,7 +1738,7 @@ func (h *Host) removeDeskMembersLocally(names []string) {
 
 func (h *Host) handleDeskDropCommand(rawArgs string) {
 	if !h.isDeskHost() || h.deskMode == nil {
-		h.addNotice(chat.NoticeWarning, "/drop is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/drop is only available inside san desk.")
 		return
 	}
 	fields := strings.Fields(rawArgs)
@@ -1751,7 +1746,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 		if h.deskMode.activePage != chat.DeskTargetDesk {
 			fields = []string{h.deskMode.activePage}
 		} else {
-			h.addNotice(chat.NoticeInfo, "Usage: /drop <member1> [member2...] or /drop --keep <keep1> [keep2...]")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /drop <member1> [member2...] or /drop --keep <keep1> [keep2...]")
 			return
 		}
 	}
@@ -1762,7 +1757,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 			keep[strings.TrimPrefix(f, "@")] = true
 		}
 		if len(keep) == 0 {
-			h.addNotice(chat.NoticeInfo, "Usage: /drop --keep <member1> [member2...]")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /drop --keep <member1> [member2...]")
 			return
 		}
 		matchedKeep := 0
@@ -1774,11 +1769,11 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 			}
 		}
 		if matchedKeep == 0 {
-			h.addNotice(chat.NoticeWarning, "None of the --keep names match current Desk sessions; aborting drop.")
+			h.addAnnotation(chat.AnnotationWarning, "None of the --keep names match current Desk sessions; aborting drop.")
 			return
 		}
 		if len(targets) == 0 {
-			h.addNotice(chat.NoticeInfo, "No other sessions to remove.")
+			h.addAnnotation(chat.AnnotationInfo, "No other sessions to remove.")
 			return
 		}
 	} else {
@@ -1805,13 +1800,13 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addNotice(chat.NoticeInfo, strings.Join(parts, "\n"))
+	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
 }
 
 func (h *Host) handleDeskBriefCommand() {
 	members := desk.Members()
 	if len(members) == 0 {
-		h.addNotice(chat.NoticeInfo, "Desk is empty. Start `san` in any terminal or run `/desk` inside an existing session.")
+		h.addAnnotation(chat.AnnotationInfo, "Desk is empty. Start `san` in any terminal or run `/desk` inside an existing session.")
 		return
 	}
 	var b strings.Builder
@@ -1834,13 +1829,13 @@ func (h *Host) handleDeskBriefCommand() {
 			b.WriteString(fmt.Sprintf("  ! %s (%s)\n", ov.Path, strings.Join(ov.Members, ", ")))
 		}
 	}
-	h.addNotice(chat.NoticeInfo, strings.TrimSpace(b.String()))
+	h.addAnnotation(chat.AnnotationInfo, strings.TrimSpace(b.String()))
 }
 
 func (h *Host) handleDeskStopCommand(rawArgs string) {
 	dm := h.deskMode
 	if dm == nil || !h.isDeskHost() {
-		h.addNotice(chat.NoticeWarning, "/stop is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/stop is only available inside san desk.")
 		return
 	}
 	fields := strings.Fields(rawArgs)
@@ -1854,7 +1849,7 @@ func (h *Host) handleDeskStopCommand(rawArgs string) {
 		targets = []string{dm.activePage}
 	}
 	if len(targets) == 0 {
-		h.addNotice(chat.NoticeInfo, "Usage: /stop <member1> [member2...] (or /stop while viewing a session page)")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /stop <member1> [member2...] (or /stop while viewing a session page)")
 		return
 	}
 	var stopped, errs []string
@@ -1872,23 +1867,23 @@ func (h *Host) handleDeskStopCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addNotice(chat.NoticeInfo, strings.Join(parts, "\n"))
+	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
 }
 
 func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	dm := h.deskMode
 	if dm == nil || !h.isDeskHost() {
-		h.addNotice(chat.NoticeWarning, "/autonomy is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/autonomy is only available inside san desk.")
 		return
 	}
 	arg := strings.TrimSpace(rawArgs)
 	if arg == "" {
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk event autonomy: %s (manual = no background wakeups · assist = read-only diagnosis/summary · auto = active Desk coordination; separate from Auto model routing and session Autopilot)\nUsage: /autonomy manual|assist|auto", dm.autonomy))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk event autonomy: %s (manual = no background wakeups · assist = read-only diagnosis/summary · auto = active Desk coordination; separate from Auto model routing and session Autopilot)\nUsage: /autonomy manual|assist|auto", dm.autonomy))
 		return
 	}
 	next, ok := setting.ParseDeskAutonomy(arg)
 	if !ok {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown autonomy mode %q (want manual, assist, or auto)", arg))
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Unknown autonomy mode %q (want manual, assist, or auto)", arg))
 		return
 	}
 	dm.stateMu.Lock()
@@ -1919,7 +1914,7 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
-	h.addNotice(chat.NoticeInfo, fmt.Sprintf("Desk autonomy set to %s", next))
+	h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy set to %s", next))
 }
 
 func (h *Host) deskAtSuggestions(text string) ([]chat.CommandSuggestion, bool) {

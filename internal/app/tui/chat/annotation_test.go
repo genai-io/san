@@ -10,43 +10,39 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-func TestNoticeAlignmentIconsAndInPlaceUpdate(t *testing.T) {
+func TestAnnotationAlignmentIconsAndInPlaceUpdate(t *testing.T) {
 	ctx := tui.RenderContext{Theme: LightTheme()}
 
-	n := NewNotice(NoticeInfo, "Fetching Copilot quota…")
+	n := NewAnnotation(AnnotationInfo, "Fetching Copilot quota…")
 	got := ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "○ Fetching Copilot quota…\n" {
-		t.Fatalf("info notice = %q, want %q", got, "○ Fetching Copilot quota…\n")
+		t.Fatalf("info annotation = %q, want %q", got, "○ Fetching Copilot quota…\n")
 	}
 
-	// Updating in place swaps icon and body on the same component without extra indent.
-	n.Set(NoticeSuccess, "Copilot Premium 10.4% left (17d 12h)")
+	n.Set(AnnotationSuccess, "Copilot Premium 10.4% left (17d 12h)")
 	got = ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "✓ Copilot Premium 10.4% left (17d 12h)\n" {
-		t.Fatalf("updated success notice = %q, want %q", got, "✓ Copilot Premium 10.4% left (17d 12h)\n")
+		t.Fatalf("updated success annotation = %q, want %q", got, "✓ Copilot Premium 10.4% left (17d 12h)\n")
 	}
 
-	// Multi-line body wraps/continues on column 2, aligned under the first line's text.
-	n.Set(NoticeWarning, "line one\nline two")
+	n.Set(AnnotationWarning, "line one\nline two")
 	got = ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "⚠ line one\n  line two\n" {
-		t.Fatalf("multiline warning notice = %q, want %q", got, "⚠ line one\n  line two\n")
+		t.Fatalf("multiline warning annotation = %q, want %q", got, "⚠ line one\n  line two\n")
 	}
 }
 
-func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
+func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	// Normal pick renders compactly as a hanging child line matching autopilot style.
-	n1 := NewAutoRouteNotice(AutoRouteTransition{
+	got1 := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, AutoRouteTransition{
 		Show:   true,
 		Model:  "Gemini 4 Neon",
 		Effort: "low",
 		Reason: "standard",
-	})
-	got1 := ansi.Strip(strings.Join(n1.Render(ctx, 80), "\n"))
+	}, 79), "\n"))
 	if got1 != "  ↳  Gemini 4 Neon (low)" {
-		t.Fatalf("standard auto notice = %q", got1)
+		t.Fatalf("standard auto route = %q", got1)
 	}
 
 	// Attached directly beneath UserMessage with no blank line between prompt and route line,
@@ -78,16 +74,16 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
-	n2 := NewAutoRouteNotice(AutoRouteTransition{
+	escRoute := AutoRouteTransition{
 		Show:      true,
 		Model:     "Gemini 4 Neon",
 		Effort:    "high",
 		Reason:    "escalate:complex-task",
 		Escalated: true,
-	})
-	got2 := ansi.Strip(strings.Join(n2.Render(ctx, 80), "\n"))
+	}
+	got2 := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, escRoute, 79), "\n"))
 	if got2 != "  ↳  ↑ Gemini 4 Neon (high) · complex" {
-		t.Fatalf("escalated auto notice = %q", got2)
+		t.Fatalf("escalated auto route = %q", got2)
 	}
 
 	// StatusBar displays "◈ Model (effort) · cached 18k" on wide terminals, drops reason on narrow ones,
@@ -126,21 +122,20 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation from simple to standard must say "standard", not "complex".
-	nStdEsc := NewAutoRouteNotice(AutoRouteTransition{
+	stdEsc := AutoRouteTransition{
 		Show:      true,
 		Model:     "GPT-5.4",
 		Effort:    "medium",
 		Reason:    "escalate:standard",
 		Escalated: true,
-	})
-	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "  ↳  ↑ GPT-5.4 (medium) · standard" {
-		t.Fatalf("standard escalation notice = %q", got)
+	}
+	if got := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, stdEsc, 79), "\n")); got != "  ↳  ↑ GPT-5.4 (medium) · standard" {
+		t.Fatalf("standard escalation route = %q", got)
 	}
 
-	// Narrow wrapping keeps every continuation line strictly within cols-1.
-	for _, row := range n2.Render(ctx, 24) {
+	for _, row := range renderAutoRouteLines(ctx.Theme, escRoute, 23) {
 		if w := ansi.Width(row); w > 23 {
-			t.Fatalf("wrapped auto notice row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
+			t.Fatalf("wrapped auto route row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
 		}
 	}
 

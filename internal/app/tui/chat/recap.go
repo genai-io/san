@@ -7,12 +7,12 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-const recapNoticePrefix = "/recap "
+const recapAnnotationPrefix = "/recap "
 
-// RecapNotice formats the persisted notice text recording one recap: measured
+// RecapAnnotation formats the persisted annotation text recording one recap: measured
 // facts followed by the model-written summary.
-func RecapNotice(facts, body string) string {
-	return recapNoticePrefix + facts + "\n\n" + body
+func RecapAnnotation(facts, body string) string {
+	return recapAnnotationPrefix + facts + "\n\n" + body
 }
 
 // Recap is the return-to-session note. While it is being written only its
