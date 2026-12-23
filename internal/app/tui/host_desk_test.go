@@ -588,6 +588,30 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if h.promptSuggestionEnabled() {
 		t.Fatal("expected ghost prompt suggestions disabled in san desk")
 	}
+	// Verify deskHostReminder reflects autonomy semantics, coordinator boundary, read-only constraint, and active watches.
+	h.deskMode.stateMu.Lock()
+	h.deskMode.autonomy = setting.DeskAutonomyManual
+	h.deskMode.stateMu.Unlock()
+	h.deskMode.autoTurnAdvisor.Store(true)
+	h.deskMode.watchMu.Lock()
+	h.deskMode.watches = []deskWatchRule{{ID: "w9", Sources: []string{"api", "web"}, On: "ok", Target: "qa"}}
+	h.deskMode.watchMu.Unlock()
+	rem := h.deskHostReminder()
+	for _, want := range []string{
+		"Coordinate work through attached sessions",
+		"Current Desk autonomy mode: manual (wait for user instructions",
+		"Read-only wakeup constraint:",
+		"Active watches:",
+		"w9: when api + web (ok) → qa",
+	} {
+		if !strings.Contains(rem, want) {
+			t.Fatalf("deskHostReminder missing %q:\n%s", want, rem)
+		}
+	}
+	h.deskMode.autoTurnAdvisor.Store(false)
+	h.deskMode.watchMu.Lock()
+	h.deskMode.watches = nil
+	h.deskMode.watchMu.Unlock()
 	if h.shouldAutoRecap(setting.RecapSettings{AfterMinutes: 5, Turns: 0}) {
 		t.Fatal("expected automatic recap disabled in san desk")
 	}

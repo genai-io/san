@@ -1932,14 +1932,27 @@ func (h *Host) deskAtSuggestions(text string) ([]chat.CommandSuggestion, bool) {
 	return out, true
 }
 
+func deskAutonomyReminderLine(autonomy setting.DeskAutonomy) string {
+	switch autonomy {
+	case setting.DeskAutonomyAssist:
+		return "Current Desk autonomy mode: assist (on background wakeups, inspect and recommend next steps read-only; act with Desk tools when the user replies)."
+	case setting.DeskAutonomyAuto:
+		return "Current Desk autonomy mode: auto (on background wakeups, you may proactively inspect sessions, send targeted follow-ups, or arm watches to advance the user's active goal; keep autonomous actions minimal and concise)."
+	default:
+		return "Current Desk autonomy mode: manual (wait for user instructions before acting)."
+	}
+}
+
 func (h *Host) deskHostReminder() string {
 	dm := h.deskMode
 	var b strings.Builder
 	b.WriteString("You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions.\n")
+	b.WriteString("Coordinate work through attached sessions (DeskSession/DeskMessage/DeskGroup/DeskWatch) rather than editing worker codebases directly from Desk unless the user explicitly asks.\n")
 	var autonomy setting.DeskAutonomy
 	var ordered []string
 	var membersSnap map[string]desk.Member
 	var reportsSnap []desk.Message
+	var watchesSnap []deskWatchRule
 	if dm != nil {
 		dm.stateMu.RLock()
 		autonomy = dm.autonomy
@@ -1947,9 +1960,12 @@ func (h *Host) deskHostReminder() string {
 		membersSnap = maps.Clone(dm.members)
 		reportsSnap = slices.Clone(dm.recentReports)
 		dm.stateMu.RUnlock()
-		b.WriteString(fmt.Sprintf("Current Desk autonomy mode: %s.\n", autonomy))
+		dm.watchMu.Lock()
+		watchesSnap = slices.Clone(dm.watches)
+		dm.watchMu.Unlock()
+		b.WriteString(deskAutonomyReminderLine(autonomy) + "\n")
 		if dm.autoTurnAdvisor.Load() {
-			b.WriteString("Desk assist wakeup constraint: this turn is read-only. You may inspect sessions and recommend next steps, but mutating tools are disabled until the user replies.\n")
+			b.WriteString("Read-only wakeup constraint: this background wakeup is read-only. You may inspect sessions and recommend next steps, but mutating tools are disabled until the user replies.\n")
 		}
 	}
 	b.WriteString("Available Desk tools:\n")
@@ -1974,6 +1990,12 @@ func (h *Host) deskHostReminder() string {
 				for _, ov := range overlaps {
 					b.WriteString(fmt.Sprintf("- %s: edited by %s\n", ov.Path, strings.Join(ov.Members, ", ")))
 				}
+			}
+		}
+		if len(watchesSnap) > 0 {
+			b.WriteString("\nActive watches:\n")
+			for _, w := range watchesSnap {
+				b.WriteString(fmt.Sprintf("- %s: when %s (%s) → %s\n", w.ID, strings.Join(w.Sources, " + "), w.On, w.Target))
 			}
 		}
 		if len(reportsSnap) > 0 {
