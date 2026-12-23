@@ -697,3 +697,51 @@ func TestDeskDedicatedSessionStoreAndCrossDirResume(t *testing.T) {
 		t.Fatalf("expected resumed Desk transcript preserved after initDeskHost, got:\n%s", replayed)
 	}
 }
+
+func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	desk.BindSession(func() string { return "worker-s1" })
+	if _, err := desk.Join(desk.Member{Name: "api", Role: "API server", Cwd: cwd}); err != nil {
+		t.Fatalf("desk.Join: %v", err)
+	}
+	desk.Forget()
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(100, 30),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	// Long incoming report renders collapsed by default and expands via ToggleToolsExpanded (Ctrl+E).
+	longContent := "row 1\n\nrow 2\n\nrow 3\n\nrow 4\n\nrow 5\n\nrow 6"
+	h.handleDeskReports([]desk.Message{{From: "api", Subject: "Deploy", Content: longContent}})
+	if len(h.allDeskReports) != 1 {
+		t.Fatalf("expected 1 tracked DeskReport, got %d", len(h.allDeskReports))
+	}
+	collapsed := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if !strings.Contains(collapsed, "ctrl+e to expand") || strings.Contains(collapsed, "row 6") {
+		t.Fatalf("expected report collapsed before Ctrl+E:\n%s", collapsed)
+	}
+	h.ToggleToolsExpanded()
+	expanded := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if strings.Contains(expanded, "ctrl+e to expand") || !strings.Contains(expanded, "row 6") {
+		t.Fatalf("expected report expanded after Ctrl+E:\n%s", expanded)
+	}
+
+	// Direct message typed on a member page stays on that member page and does not echo into savedDeskNodes.
+	h.selectDeskPage("api")
+	savedBefore := len(h.deskMode.savedDeskNodes)
+	if !h.handleDeskDirectSubmission("run migrations") {
+		t.Fatal("expected member page direct submission handled")
+	}
+	if len(h.deskMode.savedDeskNodes) != savedBefore {
+		t.Fatalf("member page direct message leaked into savedDeskNodes: before=%d after=%d", savedBefore, len(h.deskMode.savedDeskNodes))
+	}
+}

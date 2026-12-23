@@ -1,11 +1,14 @@
 package chat
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
+
+const deskReportPreviewLines = 4
 
 type DeskReport struct {
 	tui.Node
@@ -13,6 +16,7 @@ type DeskReport struct {
 	subject     string
 	broadcastID string
 	md          *chatMarkdown
+	expanded    bool
 }
 
 func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
@@ -29,18 +33,26 @@ func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
 	return r
 }
 
+func (r *DeskReport) SetExpanded(expanded bool) {
+	if r.expanded == expanded {
+		return
+	}
+	r.expanded = expanded
+	r.Changed()
+}
+
 func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 	return r.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		cols = max(1, cols)
 		maxHeaderW := max(1, cols-1)
 
-		dot := th.Fg(deskOnlineColor(th), "●")
 		from := r.from
 		if from == "" {
 			from = "session"
 		}
-		prefix := dot + " " + th.Style().Fg(th.TextBright).Bold().Render(from)
+		hue := memberColor(th, from, nil)
+		prefix := th.Fg(hue, "●") + " " + th.Style().Fg(hue).Bold().Render(from)
 		suffix := ""
 		if r.broadcastID != "" {
 			suffix = " " + th.Fg(th.Dim, "["+r.broadcastID+"]")
@@ -62,14 +74,77 @@ func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 		out := []string{header}
 		if r.md != nil {
 			bodyW := max(1, cols-4)
-			for _, line := range r.md.Render(ctx, bodyW) {
+			rendered := r.md.Render(ctx, bodyW)
+			for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
+				rendered = rendered[:len(rendered)-1]
+			}
+			truncated := 0
+			if !r.expanded && len(rendered) > deskReportPreviewLines {
+				truncated = len(rendered) - deskReportPreviewLines
+				rendered = rendered[:deskReportPreviewLines]
+				for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
+					rendered = rendered[:len(rendered)-1]
+					truncated++
+				}
+			}
+			for _, line := range rendered {
 				if line == "" {
 					out = append(out, "")
 				} else {
 					out = append(out, continuationGutter+line)
 				}
 			}
+			if truncated > 0 {
+				hint := fmt.Sprintf("… +%d lines (ctrl+e to expand)", truncated)
+				out = append(out, continuationGutter+th.Fg(th.Dim, ansi.Truncate(hint, bodyW, "…")))
+			}
 		}
 		return append(out, "")
+	})
+}
+
+type DeskOutbound struct {
+	tui.Node
+	to   string
+	body string
+	tag  string
+}
+
+func NewDeskOutbound(to, body, tag string) *DeskOutbound {
+	return &DeskOutbound{
+		to:   sanitizeSingleLine(to),
+		body: sanitizeSingleLine(body),
+		tag:  sanitizeSingleLine(tag),
+	}
+}
+
+func (o *DeskOutbound) Render(ctx tui.RenderContext, width int) []string {
+	return o.Cache(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		cols = max(1, cols)
+		maxW := max(1, cols-1)
+
+		to := o.to
+		if to == "" {
+			to = "session"
+		}
+		hue := memberColor(th, to, nil)
+		prefix := th.Fg(hue, "→ "+to) + th.Fg(th.Dim, ": ")
+		suffix := ""
+		if o.tag != "" {
+			suffix = " " + th.Fg(th.Dim, "("+o.tag+")")
+		}
+		avail := maxW - ansi.Width(prefix) - ansi.Width(suffix)
+		body := o.body
+		if avail > 0 {
+			body = ansi.Truncate(body, avail, "…")
+		} else {
+			body = ""
+		}
+		line := prefix + th.Fg(th.Text, body) + suffix
+		if ansi.Width(line) > maxW {
+			line = ansi.Truncate(line, maxW, "…")
+		}
+		return []string{line, ""}
 	})
 }

@@ -186,6 +186,7 @@ func (h *Host) resetConversation() {
 	h.activeSideNotes = nil
 	h.allTools = nil
 	h.allEnvelopes = nil
+	h.allDeskReports = nil
 	h.allAssistants = nil
 	clear(h.agentIdentities)
 	h.nextAgentColor = 0
@@ -227,6 +228,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.view.Document.Clear()
 	h.allTools = nil
 	h.allEnvelopes = nil
+	h.allDeskReports = nil
 	h.allAssistants = nil
 	h.activeSideNotes = nil
 	clear(h.activeTools)

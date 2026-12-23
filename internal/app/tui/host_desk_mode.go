@@ -554,7 +554,10 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		if msg.Broadcast != nil {
 			broadcastID = msg.Broadcast.ID
 		}
-		h.appendDocumentNode(chat.NewDeskReport(msg.From, msg.Subject, broadcastID, msg.Content))
+		rep := chat.NewDeskReport(msg.From, msg.Subject, broadcastID, msg.Content)
+		rep.SetExpanded(h.expanded)
+		h.allDeskReports = append(h.allDeskReports, rep)
+		h.appendDocumentNode(rep)
 		if broadcastID != "" {
 			if ev, ok := h.recordBroadcastReply(broadcastID, msg); ok {
 				completedBroadcasts = append(completedBroadcasts, broadcastID)
@@ -1421,14 +1424,14 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 	return false
 }
 
-func formatDirectSendNotice(m desk.Member, body string) string {
-	note := fmt.Sprintf("→ %s: %s", m.Name, body)
+func deskSendStatusTag(m desk.Member) string {
 	if !m.Online() {
-		note += " (queued · offline)"
-	} else if m.Hold {
-		note += " (queued · hold)"
+		return "queued · offline"
 	}
-	return note
+	if m.Hold {
+		return "queued · hold"
+	}
+	return ""
 }
 
 func (h *Host) handleDeskDirectSubmission(text string) bool {
@@ -1447,12 +1450,10 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 			h.view.Document.Append(chat.NewNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", target, err)))
 			return true
 		}
-		note := formatDirectSendNotice(m, text)
-		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, note))
+		h.view.Document.Append(chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m)))
 		if h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		}
-		dm.savedDeskNodes = append(dm.savedDeskNodes, chat.NewNotice(chat.NoticeInfo, note))
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
@@ -1475,7 +1476,10 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 				h.addNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", head, err))
 				return true
 			}
-			h.addNotice(chat.NoticeInfo, formatDirectSendNotice(m, body))
+			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, deskSendStatusTag(m)))
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
 			return true
 		}
 	}

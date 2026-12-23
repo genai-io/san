@@ -140,6 +140,7 @@ type Host struct {
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
 	allEnvelopes              []*chat.AgentEnvelope
+	allDeskReports            []*chat.DeskReport
 	allAssistants             []*chat.AssistantMessage
 	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
@@ -762,7 +763,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+o":
-		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 {
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskReports) == 0 {
 			h.openSessionPicker()
 			return true
 		}
@@ -817,6 +818,9 @@ func (h *Host) ToggleToolsExpanded() {
 	}
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
+	}
+	for _, rep := range h.allDeskReports {
+		rep.SetExpanded(h.expanded)
 	}
 	h.redraw()
 }
