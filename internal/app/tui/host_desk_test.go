@@ -583,4 +583,12 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if strings.Contains(replayPlain, "/btw ") || !strings.Contains(replayPlain, "Port 8080.") {
 		t.Fatalf("expected styled SideNote in Desk member replay, got:\n%s", replayPlain)
 	}
+
+	// 9. Desk host disables ghost prompt suggestions and automatic away-recaps.
+	if h.promptSuggestionEnabled() {
+		t.Fatal("expected ghost prompt suggestions disabled in san desk")
+	}
+	if h.shouldAutoRecap(setting.RecapSettings{AfterMinutes: 5, Turns: 0}) {
+		t.Fatal("expected automatic recap disabled in san desk")
+	}
 }

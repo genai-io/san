@@ -372,7 +372,7 @@ func (h *Host) startAutoUpdate() {
 // ── Ghost Prompt Suggestions & Mission Offer ────────────────────────────────
 
 func (h *Host) promptSuggestionEnabled() bool {
-	return h.autoPilot.Steers.SuggestOn() && !h.autopilotEngaged()
+	return h.autoPilot.Steers.SuggestOn() && !h.autopilotEngaged() && !h.isDeskHost()
 }
 
 func (h *Host) clearPromptSuggestion() {
