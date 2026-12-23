@@ -6,6 +6,8 @@ Running three or four AI sessions in parallel sounds productive until you spend 
 
 Terminal multiplexers arrange panes; they don't protect your attention. **Session desk (`san desk`)** gives your live San sessions one terminal-native control room where AI helps coordinate the work—while you decide how hands-on or hands-off to be.
 
+![Session desk — AI-assisted multi-session control room](../../assets/session-desk.gif)
+
 ## Zero setup, any terminal
 
 You don't need to launch sessions inside a special wrapper or switch terminals. Run `san` as usual in `tmux`, Ghostty, VS Code, or any shell. Interactive sessions automatically register with Desk; when `san desk` isn't open, they carry zero extra prompt overhead and zero status-bar clutter.
