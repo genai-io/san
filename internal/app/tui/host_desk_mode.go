@@ -586,11 +586,11 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		if msg.Broadcast != nil {
 			broadcastID = msg.Broadcast.ID
 		}
-		rep := chat.NewDeskReport(msg.From, msg.Subject, broadcastID, msg.Content)
-		rep.SetExpanded(h.expanded)
-		h.allDeskReports = append(h.allDeskReports, rep)
-		h.appendDocumentNode(rep)
-		h.persistDeskAnnotation(chat.FormatDeskReportNotice(msg.From, msg.Subject, broadcastID, msg.Content))
+		in := chat.NewDeskInbound(msg.From, msg.Subject, broadcastID, msg.Content)
+		in.SetExpanded(h.expanded)
+		h.allDeskInbounds = append(h.allDeskInbounds, in)
+		h.appendDocumentNode(in)
+		h.persistDeskAnnotation(chat.FormatDeskInboundNotice(msg.From, msg.Subject, broadcastID, msg.Content))
 		if broadcastID != "" {
 			if ev, ok := h.recordBroadcastReply(broadcastID, msg); ok {
 				completedBroadcasts = append(completedBroadcasts, broadcastID)
@@ -1461,7 +1461,7 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 			h.view.Document.Append(chat.NewNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", target, err)))
 			return true
 		}
-		h.view.Document.Append(chat.NewDeskDirective(m.Name, text, deskSendStatusTag(m)))
+		h.view.Document.Append(chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m)))
 		if h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		}
@@ -1488,8 +1488,8 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 				return true
 			}
 			tag := deskSendStatusTag(m)
-			h.appendDocumentNode(chat.NewDeskDirective(m.Name, body, tag))
-			h.persistDeskAnnotation(chat.FormatDeskDirectiveNotice(m.Name, body, tag))
+			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
+			h.persistDeskAnnotation(chat.FormatDeskOutboundNotice(m.Name, body, tag))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}

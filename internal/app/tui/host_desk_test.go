@@ -730,8 +730,8 @@ func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {
 	// Long incoming report renders collapsed by default and expands via ToggleToolsExpanded (Ctrl+E).
 	longContent := "row 1\n\nrow 2\n\nrow 3\n\nrow 4\n\nrow 5\n\nrow 6"
 	h.handleDeskReports([]desk.Message{{From: "api", Subject: "Deploy", Content: longContent}})
-	if len(h.allDeskReports) != 1 {
-		t.Fatalf("expected 1 tracked DeskReport, got %d", len(h.allDeskReports))
+	if len(h.allDeskInbounds) != 1 {
+		t.Fatalf("expected 1 tracked DeskInbound, got %d", len(h.allDeskInbounds))
 	}
 	collapsed := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
 	if !strings.Contains(collapsed, "ctrl+e to expand") || strings.Contains(collapsed, "row 6") {
@@ -884,7 +884,7 @@ func TestDeskMemberPageCtrlEAndReportResumeReplay(t *testing.T) {
 	_ = h1.closeActiveSession()
 	_ = h1.sessions.Close()
 
-	// Resume the Desk session from another directory and verify both DeskDirective and DeskReport replay cleanly.
+	// Resume the Desk session from another directory and verify both DeskOutbound and DeskInbound replay cleanly.
 	h2, err := NewHost(dirB, Options{
 		Run:      setting.RunOptions{DeskMode: setting.DeskModeHost, Resume: true, ResumeID: sessID},
 		Terminal: term.NewHeadless(100, 30),
@@ -898,19 +898,19 @@ func TestDeskMemberPageCtrlEAndReportResumeReplay(t *testing.T) {
 		_ = h2.closeActiveSession()
 		_ = h2.sessions.Close()
 	}()
-	if len(h2.allDeskReports) != 1 {
-		t.Fatalf("expected 1 replayed DeskReport tracked for Ctrl+E, got %d", len(h2.allDeskReports))
+	if len(h2.allDeskInbounds) != 1 {
+		t.Fatalf("expected 1 replayed DeskInbound tracked for Ctrl+E, got %d", len(h2.allDeskInbounds))
 	}
 	replayed := ansi.Strip(strings.Join(h2.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
 	if !strings.Contains(replayed, "→ api: check deploy logs") {
-		t.Fatalf("expected replayed DeskDirective in resumed Desk session:\n%s", replayed)
+		t.Fatalf("expected replayed DeskOutbound in resumed Desk session:\n%s", replayed)
 	}
 	if !strings.Contains(replayed, "Deploy status") || !strings.Contains(replayed, "ctrl+e to expand") || strings.Contains(replayed, "step 6") {
-		t.Fatalf("expected replayed DeskReport collapsed by default:\n%s", replayed)
+		t.Fatalf("expected replayed DeskInbound collapsed by default:\n%s", replayed)
 	}
 	h2.ToggleToolsExpanded()
 	expanded := ansi.Strip(strings.Join(h2.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
 	if !strings.Contains(expanded, "step 6") {
-		t.Fatalf("expected replayed DeskReport to expand on Ctrl+E:\n%s", expanded)
+		t.Fatalf("expected replayed DeskInbound to expand on Ctrl+E:\n%s", expanded)
 	}
 }

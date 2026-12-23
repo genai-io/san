@@ -10,26 +10,26 @@ import (
 )
 
 const (
-	deskReportPreviewLines    = 4
-	DeskReportNoticePrefix    = "/desk-report "
-	DeskDirectiveNoticePrefix = "/desk-directive "
+	deskInboundPreviewLines  = 4
+	DeskInboundNoticePrefix  = "/desk-inbound "
+	DeskOutboundNoticePrefix = "/desk-outbound "
 )
 
-type deskReportRecord struct {
+type deskInboundRecord struct {
 	From        string `json:"from"`
 	Subject     string `json:"subject,omitempty"`
 	BroadcastID string `json:"broadcastID,omitempty"`
 	Body        string `json:"body,omitempty"`
 }
 
-type deskDirectiveRecord struct {
+type deskOutboundRecord struct {
 	To   string `json:"to"`
 	Body string `json:"body"`
 	Tag  string `json:"tag,omitempty"`
 }
 
-func FormatDeskReportNotice(from, subject, broadcastID, body string) string {
-	raw, err := json.Marshal(deskReportRecord{
+func FormatDeskInboundNotice(from, subject, broadcastID, body string) string {
+	raw, err := json.Marshal(deskInboundRecord{
 		From:        sanitizeSingleLine(from),
 		Subject:     sanitizeSingleLine(subject),
 		BroadcastID: sanitizeSingleLine(broadcastID),
@@ -38,19 +38,19 @@ func FormatDeskReportNotice(from, subject, broadcastID, body string) string {
 	if err != nil {
 		return ""
 	}
-	return DeskReportNoticePrefix + string(raw)
+	return DeskInboundNoticePrefix + string(raw)
 }
 
-func ParseDeskReportNotice(raw string) (*DeskReport, bool) {
-	var rec deskReportRecord
+func ParseDeskInboundNotice(raw string) (*DeskInbound, bool) {
+	var rec deskInboundRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.From == "" {
 		return nil, false
 	}
-	return NewDeskReport(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
+	return NewDeskInbound(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
 }
 
-func FormatDeskDirectiveNotice(to, body, tag string) string {
-	raw, err := json.Marshal(deskDirectiveRecord{
+func FormatDeskOutboundNotice(to, body, tag string) string {
+	raw, err := json.Marshal(deskOutboundRecord{
 		To:   sanitizeSingleLine(to),
 		Body: sanitizeSingleLine(body),
 		Tag:  sanitizeSingleLine(tag),
@@ -58,18 +58,18 @@ func FormatDeskDirectiveNotice(to, body, tag string) string {
 	if err != nil {
 		return ""
 	}
-	return DeskDirectiveNoticePrefix + string(raw)
+	return DeskOutboundNoticePrefix + string(raw)
 }
 
-func ParseDeskDirectiveNotice(raw string) (*DeskDirective, bool) {
-	var rec deskDirectiveRecord
+func ParseDeskOutboundNotice(raw string) (*DeskOutbound, bool) {
+	var rec deskOutboundRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.To == "" {
 		return nil, false
 	}
-	return NewDeskDirective(rec.To, rec.Body, rec.Tag), true
+	return NewDeskOutbound(rec.To, rec.Body, rec.Tag), true
 }
 
-type DeskReport struct {
+type DeskInbound struct {
 	tui.Node
 	from        string
 	subject     string
@@ -78,8 +78,8 @@ type DeskReport struct {
 	expanded    bool
 }
 
-func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
-	r := &DeskReport{
+func NewDeskInbound(from, subject, broadcastID, body string) *DeskInbound {
+	r := &DeskInbound{
 		from:        sanitizeSingleLine(from),
 		subject:     sanitizeSingleLine(subject),
 		broadcastID: sanitizeSingleLine(broadcastID),
@@ -92,7 +92,7 @@ func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
 	return r
 }
 
-func (r *DeskReport) SetExpanded(expanded bool) {
+func (r *DeskInbound) SetExpanded(expanded bool) {
 	if r.expanded == expanded {
 		return
 	}
@@ -100,7 +100,7 @@ func (r *DeskReport) SetExpanded(expanded bool) {
 	r.Changed()
 }
 
-func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
+func (r *DeskInbound) Render(ctx tui.RenderContext, width int) []string {
 	return r.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		cols = max(1, cols)
@@ -138,9 +138,9 @@ func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 				rendered = rendered[:len(rendered)-1]
 			}
 			truncated := 0
-			if !r.expanded && len(rendered) > deskReportPreviewLines {
-				truncated = len(rendered) - deskReportPreviewLines
-				rendered = rendered[:deskReportPreviewLines]
+			if !r.expanded && len(rendered) > deskInboundPreviewLines {
+				truncated = len(rendered) - deskInboundPreviewLines
+				rendered = rendered[:deskInboundPreviewLines]
 				for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
 					rendered = rendered[:len(rendered)-1]
 					truncated++
@@ -162,39 +162,39 @@ func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-type DeskDirective struct {
+type DeskOutbound struct {
 	tui.Node
 	to   string
 	body string
 	tag  string
 }
 
-func NewDeskDirective(to, body, tag string) *DeskDirective {
-	return &DeskDirective{
+func NewDeskOutbound(to, body, tag string) *DeskOutbound {
+	return &DeskOutbound{
 		to:   sanitizeSingleLine(to),
 		body: sanitizeSingleLine(body),
 		tag:  sanitizeSingleLine(tag),
 	}
 }
 
-func (d *DeskDirective) Render(ctx tui.RenderContext, width int) []string {
-	return d.Cache(ctx, width, func(cols int) []string {
+func (o *DeskOutbound) Render(ctx tui.RenderContext, width int) []string {
+	return o.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		cols = max(1, cols)
 		maxW := max(1, cols-1)
 
-		to := d.to
+		to := o.to
 		if to == "" {
 			to = "session"
 		}
 		hue := memberColor(th, to, nil)
 		prefix := th.Fg(hue, "→ "+to) + th.Fg(th.Dim, ": ")
 		suffix := ""
-		if d.tag != "" {
-			suffix = " " + th.Fg(th.Dim, "("+d.tag+")")
+		if o.tag != "" {
+			suffix = " " + th.Fg(th.Dim, "("+o.tag+")")
 		}
 		avail := maxW - ansi.Width(prefix) - ansi.Width(suffix)
-		body := d.body
+		body := o.body
 		if avail > 0 {
 			body = ansi.Truncate(body, avail, "…")
 		} else {

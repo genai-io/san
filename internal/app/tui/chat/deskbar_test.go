@@ -207,8 +207,8 @@ func TestDeskSanitizationAndEnvelopes(t *testing.T) {
 		t.Fatalf("DeskBar leaked unsafe escape/newline: %q", lines[0])
 	}
 
-	// DeskReport strips ANSI/newlines, truncates long CJK headers, and uses trailing blank line.
-	rep := NewDeskReport(
+	// DeskInbound strips ANSI/newlines, truncates long CJK headers, and uses trailing blank line.
+	rep := NewDeskInbound(
 		"api\x1b]52;c;evil\x07\n",
 		"非常长的标题需要正确截断避免溢出终端宽度\x1b[31m\n第二行",
 		"bc-1234",
@@ -216,14 +216,14 @@ func TestDeskSanitizationAndEnvelopes(t *testing.T) {
 	)
 	repLines := rep.Render(ctx, 32)
 	if len(repLines) < 2 || repLines[0] == "" || repLines[len(repLines)-1] != "" {
-		t.Fatalf("DeskReport should have non-empty header and trailing blank line, got %q", repLines)
+		t.Fatalf("DeskInbound should have non-empty header and trailing blank line, got %q", repLines)
 	}
 	if ansi.Width(repLines[0]) > 31 {
-		t.Fatalf("DeskReport header overflowed cols-1 (31): width=%d line=%q", ansi.Width(repLines[0]), ansi.Strip(repLines[0]))
+		t.Fatalf("DeskInbound header overflowed cols-1 (31): width=%d line=%q", ansi.Width(repLines[0]), ansi.Strip(repLines[0]))
 	}
 	joined := strings.Join(repLines, "\n")
 	if strings.Contains(joined, "\x1b]52;") {
-		t.Fatalf("DeskReport leaked OSC sequence: %q", joined)
+		t.Fatalf("DeskInbound leaked OSC sequence: %q", joined)
 	}
 
 	// AgentEnvelope visually distinguishes direct Desk messages vs broadcasts (and reply-requested broadcasts).
@@ -288,15 +288,15 @@ func TestDeskToolHeaderFormatting(t *testing.T) {
 	}
 }
 
-func TestDeskReportRendersSingleIconAndMarkdown(t *testing.T) {
-	r := NewDeskReport("frontend", "联调完成", "bc-1234", "**已完成** `index.html` 联调。")
+func TestDeskInboundRendersSingleIconAndMarkdown(t *testing.T) {
+	r := NewDeskInbound("frontend", "联调完成", "bc-1234", "**已完成** `index.html` 联调。")
 	lines := r.Render(tui.RenderContext{Theme: LightTheme()}, 80)
 	plain := ansi.Strip(strings.Join(lines, "\n"))
 	if strings.Contains(plain, "○ ●") {
-		t.Fatalf("duplicate icon in DeskReport:\n%s", plain)
+		t.Fatalf("duplicate icon in DeskInbound:\n%s", plain)
 	}
 	if !strings.Contains(plain, "● frontend · 联调完成 [bc-1234]") {
-		t.Fatalf("unexpected DeskReport header:\n%s", plain)
+		t.Fatalf("unexpected DeskInbound header:\n%s", plain)
 	}
 	if strings.Contains(plain, "**已完成**") {
 		t.Fatalf("Markdown bold should be rendered, not raw asterisks:\n%s", plain)
@@ -305,23 +305,23 @@ func TestDeskReportRendersSingleIconAndMarkdown(t *testing.T) {
 		t.Fatalf("expected rendered body text:\n%s", plain)
 	}
 
-	// Long DeskReport collapses to preview lines by default and expands on SetExpanded(true).
+	// Long DeskInbound collapses to preview lines by default and expands on SetExpanded(true).
 	longBody := "line 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5\n\nline 6"
-	longRep := NewDeskReport("mgmt-mcp", "Phase 3", "", longBody)
+	longRep := NewDeskInbound("mgmt-mcp", "Phase 3", "", longBody)
 	collapsed := ansi.Strip(strings.Join(longRep.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if !strings.Contains(collapsed, "ctrl+e to expand") || strings.Contains(collapsed, "line 6") {
-		t.Fatalf("expected long DeskReport collapsed by default:\n%s", collapsed)
+		t.Fatalf("expected long DeskInbound collapsed by default:\n%s", collapsed)
 	}
 	longRep.SetExpanded(true)
 	expanded := ansi.Strip(strings.Join(longRep.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if strings.Contains(expanded, "ctrl+e to expand") || !strings.Contains(expanded, "line 6") {
-		t.Fatalf("expected expanded DeskReport to show full body:\n%s", expanded)
+		t.Fatalf("expected expanded DeskInbound to show full body:\n%s", expanded)
 	}
 
-	// DeskDirective renders clean colored outbound directive with optional status tag.
-	out := NewDeskDirective("mgmt-mcp", "check status", "queued · hold")
+	// DeskOutbound renders clean colored outbound message with optional status tag.
+	out := NewDeskOutbound("mgmt-mcp", "check status", "queued · hold")
 	outPlain := ansi.Strip(strings.Join(out.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if !strings.Contains(outPlain, "→ mgmt-mcp: check status (queued · hold)") {
-		t.Fatalf("unexpected DeskDirective render: %q", outPlain)
+		t.Fatalf("unexpected DeskOutbound render: %q", outPlain)
 	}
 }

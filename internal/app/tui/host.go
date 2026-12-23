@@ -140,7 +140,7 @@ type Host struct {
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
 	allEnvelopes              []*chat.AgentEnvelope
-	allDeskReports            []*chat.DeskReport
+	allDeskInbounds           []*chat.DeskInbound
 	allAssistants             []*chat.AssistantMessage
 	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
@@ -763,7 +763,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+o":
-		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskReports) == 0 && !h.memberPageHasExpandables() {
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskInbounds) == 0 && !h.memberPageHasExpandables() {
 			h.openSessionPicker()
 			return true
 		}
@@ -815,7 +815,7 @@ func (h *Host) memberPageHasExpandables() bool {
 	}
 	for _, c := range h.view.Document.Children() {
 		switch c.(type) {
-		case *chat.ToolCall, *chat.AgentEnvelope, *chat.DeskReport:
+		case *chat.ToolCall, *chat.AgentEnvelope, *chat.DeskInbound:
 			return true
 		}
 	}
@@ -832,8 +832,8 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
 	}
-	for _, rep := range h.allDeskReports {
-		rep.SetExpanded(h.expanded)
+	for _, msg := range h.allDeskInbounds {
+		msg.SetExpanded(h.expanded)
 	}
 	if h.deskViewingMemberPage() && h.view != nil && h.view.Document != nil {
 		for _, c := range h.view.Document.Children() {
@@ -842,7 +842,7 @@ func (h *Host) ToggleToolsExpanded() {
 				node.SetExpanded(h.expanded)
 			case *chat.AgentEnvelope:
 				node.SetExpanded(h.expanded)
-			case *chat.DeskReport:
+			case *chat.DeskInbound:
 				node.SetExpanded(h.expanded)
 			}
 		}
