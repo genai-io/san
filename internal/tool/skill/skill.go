@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/skill"
@@ -13,10 +12,6 @@ import (
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/ai"
-)
-
-const (
-	IconSkill = "⚡"
 )
 
 // SkillTool allows the LLM to invoke skills programmatically.
@@ -29,8 +24,6 @@ func (t *SkillTool) Name() string { return "Skill" }
 func (t *SkillTool) Description() string {
 	return "Execute a skill within the main conversation"
 }
-
-func (t *SkillTool) Icon() string { return IconSkill }
 
 func (t *SkillTool) RequiresPermission() bool {
 	return false
@@ -97,41 +90,35 @@ func (t *SkillTool) Execute(ctx context.Context, params map[string]any, cwd stri
 
 // execute is the internal implementation
 func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	start := time.Now()
-
 	skillName := tool.GetString(params, "skill")
 	if skillName == "" {
-		return toolresult.NewErrorResult(t.Name(), "skill parameter is required")
+		return toolresult.NewErrorResult("skill parameter is required")
 	}
 
 	args := tool.GetString(params, "args")
 
-	// Find skill in registry
 	if skill.FromContext(ctx) == nil {
-		return toolresult.NewErrorResult(t.Name(), "skill registry not initialized")
+		return toolresult.NewErrorResult("skill registry not initialized")
 	}
 
 	sk, ok := skill.FromContext(ctx).Get(skillName)
 	if !ok {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill not found: %s", skillName))
+		return toolresult.NewErrorResult(fmt.Sprintf("skill not found: %s", skillName))
 	}
 
-	// Check if skill is enabled and model-invocable
 	if !sk.IsEnabled() {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill is disabled: %s", sk.FullName()))
+		return toolresult.NewErrorResult(fmt.Sprintf("skill is disabled: %s", sk.FullName()))
 	}
 	if sk.DisableModelInvocation {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill %s cannot be invoked by the model (use /%s)", sk.FullName(), sk.FullName()))
+		return toolresult.NewErrorResult(fmt.Sprintf("skill %s cannot be invoked by the model (use /%s)", sk.FullName(), sk.FullName()))
 	}
 
 	name := sk.FullName()
 	prompt := sk.InvocationPrompt()
 	if prompt == "" {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill has no instructions: %s", name))
+		return toolresult.NewErrorResult(fmt.Sprintf("skill has no instructions: %s", name))
 	}
 
-	subtitle := name
-	scriptCount, refCount := len(sk.Scripts), len(sk.References)
 	var output string
 	if alreadyLoaded(ctx, name, prompt) {
 		output = fmt.Sprintf("<skill-already-loaded name=%q>\nThe full skill instructions are already in the conversation. Follow them for the current request.\n", name)
@@ -139,8 +126,6 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 			output += "User arguments: " + args + "\n"
 		}
 		output += "</skill-already-loaded>"
-		subtitle += " (already loaded)"
-		scriptCount, refCount = 0, 0
 	} else {
 		output = withArgs(prompt, args)
 	}
@@ -148,18 +133,6 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  output,
-		Metadata: toolresult.ResultMetadata{
-			Title:     t.Name(),
-			Icon:      t.Icon(),
-			Subtitle:  subtitle,
-			Duration:  time.Since(start),
-			ItemCount: scriptCount + refCount,
-		},
-		SkillInfo: &toolresult.SkillResultInfo{
-			SkillName:   name,
-			ScriptCount: scriptCount,
-			RefCount:    refCount,
-		},
 	}
 }
 

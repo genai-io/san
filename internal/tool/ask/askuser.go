@@ -33,10 +33,6 @@ func (t *AskUserQuestionTool) Description() string {
 	return "Ask the user questions to gather preferences, clarify requirements, or get decisions on implementation choices."
 }
 
-func (t *AskUserQuestionTool) Icon() string {
-	return "❓"
-}
-
 func (t *AskUserQuestionTool) RequiresInteraction() bool {
 	return true
 }
@@ -132,18 +128,13 @@ func (t *AskUserQuestionTool) PrepareInteraction(ctx context.Context, params map
 func (t *AskUserQuestionTool) ExecuteWithResponse(ctx context.Context, params map[string]any, response any, cwd string) toolresult.ToolResult {
 	resp, ok := response.(*tool.QuestionResponse)
 	if !ok {
-		return toolresult.NewErrorResult("AskUserQuestion", "invalid response type")
+		return toolresult.NewErrorResult("invalid response type")
 	}
 
 	if resp.Cancelled {
 		return toolresult.ToolResult{
 			Success: true,
 			Output:  "User cancelled the question prompt without answering.",
-			Metadata: toolresult.ResultMetadata{
-				Title:    "AskUserQuestion",
-				Icon:     "❓",
-				Subtitle: "Cancelled",
-			},
 		}
 	}
 
@@ -163,31 +154,19 @@ func (t *AskUserQuestionTool) ExecuteWithResponse(ctx context.Context, params ma
 
 	if len(parts) == 0 {
 		return toolresult.ToolResult{
-			Success:  true,
-			Output:   "User did not select any option.",
-			Metadata: toolresult.ResultMetadata{Title: "AskUserQuestion", Icon: "❓", Subtitle: "No selection"},
+			Success: true,
+			Output:  "User did not select any option.",
 		}
 	}
 
-	output := "User responses:\n" + strings.Join(parts, "\n")
-	subtitle := strings.Join(parts, "; ")
-	if len(subtitle) > 60 {
-		subtitle = subtitle[:57] + "..."
-	}
 	return toolresult.ToolResult{
 		Success: true,
-		Output:  output,
-		Metadata: toolresult.ResultMetadata{
-			Title:    "AskUserQuestion",
-			Icon:     "❓",
-			Subtitle: subtitle,
-		},
+		Output:  "User responses:\n" + strings.Join(parts, "\n"),
 	}
 }
 
-// Execute should not be called directly for interactive tools
 func (t *AskUserQuestionTool) Execute(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	return toolresult.NewErrorResult("AskUserQuestion", "this tool requires user interaction - use PrepareInteraction and ExecuteWithResponse")
+	return toolresult.NewErrorResult("this tool requires user interaction - use PrepareInteraction and ExecuteWithResponse")
 }
 
 func init() {

@@ -7,15 +7,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
-
-const IconEdit = "✏️"
 
 // maxStoredDiffLines caps the unified diff persisted with a result so a huge
 // rewrite doesn't bloat the session transcript; the UI shows the cap notice.
@@ -41,7 +38,6 @@ type editSpan struct {
 
 func (t *EditTool) Name() string        { return "Edit" }
 func (t *EditTool) Description() string { return "Edit file contents using exact string replacement" }
-func (t *EditTool) Icon() string        { return IconEdit }
 
 func (t *EditTool) RequiresPermission() bool { return true }
 
@@ -77,20 +73,19 @@ func (t *EditTool) PreparePermission(ctx context.Context, params map[string]any,
 }
 
 func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	start := time.Now()
 	filePath, edits, err := parseEditRequest(params)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 	filePath = resolveEditPath(filePath, cwd)
 
 	content, err := os.ReadFile(filePath)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), "failed to read file: "+err.Error())
+		return toolresult.NewErrorResult("failed to read file: " + err.Error())
 	}
 	view, err := requireObservedView(filePath, ctx)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	oldContent := string(content)
@@ -100,14 +95,14 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 		// wrong, or the target may have been changed under the model. Name
 		// the staleness so the recovery (re-read) is obvious.
 		if view == viewStale {
-			return toolresult.NewErrorResult(t.Name(),
+			return toolresult.NewErrorResult(
 				fmt.Sprintf("%s changed on disk after it was last read, and against its current content: %s. Read the file again", filePath, err.Error()))
 		}
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	if err := atomicfile.WriteFile(filePath, []byte(newContent), 0o644); err != nil {
-		return toolresult.NewErrorResult(t.Name(), "failed to write file: "+err.Error())
+		return toolresult.NewErrorResult("failed to write file: " + err.Error())
 	}
 	RecordFileWritten(filePath, ctx)
 
@@ -154,7 +149,6 @@ func (t *EditTool) ExecuteApproved(ctx context.Context, params map[string]any, c
 			TruncatedDiffLines: truncatedDiffLines,
 		},
 		HookResponse: hookResponse,
-		Metadata:     toolresult.ResultMetadata{Title: t.Name(), Icon: t.Icon(), Subtitle: filePath, Duration: time.Since(start)},
 	}
 }
 

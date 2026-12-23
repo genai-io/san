@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/task"
+	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
 func TestOutputCaptureKeepsBoundedPrefixWhileDrainingFullStream(t *testing.T) {
@@ -42,8 +43,9 @@ func TestLargeForegroundOutputAlsoCapsHooks(t *testing.T) {
 	if !result.Success {
 		t.Fatal(result.Error)
 	}
-	if len(result.Output) > maxShellOutputBytes+40 || !utf8.ValidString(result.Output) || result.Metadata.LineCount != 400000 {
-		t.Fatalf("retained = %d, valid UTF-8 = %v, lines = %d", len(result.Output), utf8.ValidString(result.Output), result.Metadata.LineCount)
+	d, ok := result.Details.(toolresult.BashDetails)
+	if !ok || len(result.Output) > maxShellOutputBytes+40 || !utf8.ValidString(result.Output) || d.LineCount != 400000 {
+		t.Fatalf("retained = %d, valid UTF-8 = %v, lines = %d", len(result.Output), utf8.ValidString(result.Output), d.LineCount)
 	}
 	for _, stream := range []string{"stdout", "stderr"} {
 		text := result.HookResponse.(map[string]any)[stream].(string)

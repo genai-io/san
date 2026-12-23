@@ -1,7 +1,6 @@
 package toolresult
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -81,27 +80,19 @@ const (
 	SendMessageResumedPrefix = "Message accepted; agent "
 )
 
-// ToolResult represents the result of a tool execution
 type ToolResult struct {
-	Success      bool             // Whether the tool succeeded
-	Output       string           // Main output content
-	Error        string           // Error message if failed
-	Metadata     ResultMetadata   // Result metadata
-	Lines        []ContentLine    // Formatted content lines (optional)
-	Images       []ai.Image       // Multimodal image blocks attached to the result (optional)
-	SkillInfo    *SkillResultInfo // Skill-specific info (for Skill tool)
-	HookResponse any              // Structured response for PostToolUse hooks (CC-compatible)
-	Details      any              // Structured result data for UI rendering
+	Success      bool
+	Output       string
+	Error        string
+	Images       []ai.Image
+	HookResponse any
+	Details      any
 }
 
-// NewErrorResult creates an error result
-func NewErrorResult(title, errorMsg string) ToolResult {
+func NewErrorResult(errorMsg string) ToolResult {
 	return ToolResult{
 		Success: false,
 		Error:   errorMsg,
-		Metadata: ResultMetadata{
-			Title: title,
-		},
 	}
 }
 
@@ -110,7 +101,6 @@ func NewErrorResult(title, errorMsg string) ToolResult {
 // must stay one definition.
 const LineNumberFormat = "%6d\t%s\n"
 
-// FormatForLLM returns a plain text representation of the result for LLM consumption
 func (r ToolResult) FormatForLLM() string {
 	if !r.Success {
 		if r.Output != "" {
@@ -118,30 +108,5 @@ func (r ToolResult) FormatForLLM() string {
 		}
 		return "Error: " + r.Error
 	}
-
-	var sb strings.Builder
-
-	switch r.Metadata.Title {
-	case "Read":
-		if len(r.Lines) > 0 {
-			sb.Grow(len(r.Lines) * 40)
-			for _, line := range r.Lines {
-				fmt.Fprintf(&sb, LineNumberFormat, line.LineNo, line.Text)
-			}
-			// A trailing note (e.g. "output truncated at line N") must reach
-			// the model along with the lines.
-			if r.Output != "" {
-				sb.WriteString(r.Output)
-				sb.WriteByte('\n')
-			}
-		} else if r.Output != "" {
-			sb.WriteString(r.Output)
-		}
-	default:
-		if r.Output != "" {
-			sb.WriteString(r.Output)
-		}
-	}
-
-	return sb.String()
+	return r.Output
 }

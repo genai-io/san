@@ -26,8 +26,8 @@ func TestWebSearchResultSummary(t *testing.T) {
 		http.DefaultTransport = searchFixture(`{"result":{"content":[{"type":"text","text":"` + tc.text + `"}]}}`)
 		got := (&WebSearchTool{}).Execute(t.Context(), map[string]any{"query": "notes"}, "")
 		line, _, _ := strings.Cut(got.Output, "\n")
-		if !got.Success || line != tc.summary || got.Metadata.ItemCount != count {
-			t.Errorf("%d-result fixture: %q, count=%d", count, got.Output, got.Metadata.ItemCount)
+		if !got.Success || line != tc.summary {
+			t.Errorf("%d-result fixture: %q", count, got.Output)
 		}
 	}
 }

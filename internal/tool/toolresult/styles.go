@@ -5,17 +5,6 @@ import (
 	"time"
 )
 
-const (
-	IconRead     = "\U0001F4C4" // 📄
-	IconGlob     = "\U0001F50D" // 🔍
-	IconGrep     = "\U0001F50E" // 🔎
-	IconWeb      = "\U0001F310" // 🌐
-	IconError    = "\u274C"     // ❌
-	IconSuccess  = "\u2713"     // ✓
-	IconFile     = "\U0001F4C1" // 📁
-	IconDuration = "\u23F1"     // ⏱
-)
-
 func FormatSize(bytes int64) string {
 	const (
 		KB = 1024

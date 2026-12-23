@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
@@ -24,7 +23,6 @@ func (t *AgentStopTool) Name() string { return tool.ToolAgentStop }
 func (t *AgentStopTool) Description() string {
 	return "Stop an agent and prevent further message-triggered execution"
 }
-func (t *AgentStopTool) Icon() string { return tool.IconAgent }
 
 func (t *AgentStopTool) RequiresPermission() bool { return true }
 
@@ -56,21 +54,20 @@ func (t *AgentStopTool) Execute(ctx context.Context, params map[string]any, cwd 
 }
 
 func (t *AgentStopTool) execute(ctx context.Context, params map[string]any) toolresult.ToolResult {
-	start := time.Now()
 	taskID, err := tool.RequireString(params, "task_id")
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	bgTask, found := task.FromContext(ctx).Get(taskID)
 	if !found {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("agent task not found: %s", taskID))
+		return toolresult.NewErrorResult(fmt.Sprintf("agent task not found: %s", taskID))
 	}
 	if bgTask.GetType() != task.TaskTypeAgent {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("task %s is a background Bash command; stop its process group with Bash instead", taskID))
+		return toolresult.NewErrorResult(fmt.Sprintf("task %s is a background Bash command; stop its process group with Bash instead", taskID))
 	}
 	if owner := task.SessionIDFromContext(ctx); owner != "" && bgTask.GetStatus().ParentSessionID != "" && owner != bgTask.GetStatus().ParentSessionID {
-		return toolresult.NewErrorResult(t.Name(), "agent task belongs to a different parent session")
+		return toolresult.NewErrorResult("agent task belongs to a different parent session")
 	}
 	// Permission approval and graceful escalation stay pinned to the selected
 	// execution; an old stop request must not cancel a later continuation.
@@ -80,7 +77,7 @@ func (t *AgentStopTool) execute(ctx context.Context, params map[string]any) tool
 	}
 	err = task.FromContext(ctx).KillAttempt(taskID, attempt)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("failed to stop agent task: %v", err))
+		return toolresult.NewErrorResult(fmt.Sprintf("failed to stop agent task: %v", err))
 	}
 
 	info := bgTask.GetStatus()
@@ -96,12 +93,6 @@ func (t *AgentStopTool) execute(ctx context.Context, params map[string]any) tool
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  output,
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("Stopped: %s", taskID),
-			Duration: time.Since(start),
-		},
 	}
 }
 

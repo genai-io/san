@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/image"
@@ -40,17 +39,13 @@ type ReadTool struct{}
 
 func (t *ReadTool) Name() string        { return "Read" }
 func (t *ReadTool) Description() string { return "Read file contents" }
-func (t *ReadTool) Icon() string        { return toolresult.IconRead }
 
 func (t *ReadTool) Execute(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	start := time.Now()
-
 	filePath, err := tool.RequireString(params, "file_path")
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
-	// Resolve relative path
 	if !filepath.IsAbs(filePath) {
 		filePath = filepath.Join(cwd, filePath)
 	}
@@ -58,35 +53,31 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any, cwd strin
 	offset := tool.GetInt(params, "offset", 0)
 	limit := tool.GetInt(params, "limit", maxReadLines)
 
-	// Get file info
 	info, err := os.Stat(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return toolresult.NewErrorResult(t.Name(), "file not found: "+filePath)
+			return toolresult.NewErrorResult("file not found: " + filePath)
 		}
-		return toolresult.NewErrorResult(t.Name(), "failed to stat file: "+err.Error())
+		return toolresult.NewErrorResult("failed to stat file: " + err.Error())
 	}
 
 	if info.IsDir() {
-		return toolresult.NewErrorResult(t.Name(), "path is a directory: "+filePath)
+		return toolresult.NewErrorResult("path is a directory: " + filePath)
 	}
-	// Opening a FIFO or device can block forever.
 	if !info.Mode().IsRegular() {
-		return toolresult.NewErrorResult(t.Name(), "not a regular file: "+filePath)
+		return toolresult.NewErrorResult("not a regular file: " + filePath)
 	}
 
 	if isImagePath(filePath) {
-		return t.readImage(ctx, filePath, info, start)
+		return t.readImage(ctx, filePath, info)
 	}
 
-	// Open file
 	file, err := os.Open(filePath)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), "failed to open file: "+err.Error())
+		return toolresult.NewErrorResult("failed to open file: " + err.Error())
 	}
 	defer file.Close()
 
-	// Check for binary file by reading first 512 bytes
 	header := make([]byte, 512)
 	n, _ := file.Read(header)
 	if n > 0 {
@@ -95,26 +86,21 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any, cwd strin
 			return toolresult.ToolResult{
 				Success: true,
 				Output:  "Binary file detected: " + filePath,
-				Metadata: toolresult.ResultMetadata{
-					Title:    t.Name(),
-					Icon:     t.Icon(),
-					Subtitle: filePath + " (binary)",
-					Size:     info.Size(),
-				},
 			}
 		}
 	}
-	// Reset file position to beginning
 	if _, err := file.Seek(0, 0); err != nil {
-		return toolresult.NewErrorResult(t.Name(), "failed to seek file: "+err.Error())
+		return toolresult.NewErrorResult("failed to seek file: " + err.Error())
 	}
 
 	// Read lines without a length limit: a line longer than any buffer (a
 	// minified bundle) is cut to maxLineLen, never an error for the whole file.
-	var lines []toolresult.ContentLine
+	var outBuf strings.Builder
+	var hookBuf strings.Builder
 	reader := bufio.NewReader(file)
 	lineNo := 0
 	readCount := 0
+	lastReadLine := 0
 	emittedBytes := 0
 	truncated := false
 
@@ -124,98 +110,66 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any, cwd strin
 			break
 		}
 		if err != nil {
-			return toolresult.NewErrorResult(t.Name(), "error reading file: "+err.Error())
+			return toolresult.NewErrorResult("error reading file: " + err.Error())
 		}
 		lineNo++
 
-		// Skip lines before offset
 		if offset > 0 && lineNo < offset {
 			continue
 		}
 
-		// Check limit
 		if readCount >= limit || emittedBytes >= maxReadBytes {
 			truncated = true
 			break
 		}
 
-		// Truncate long lines (rune-aware to avoid splitting multi-byte characters)
 		if cut || utf8.RuneCountInString(text) > maxLineLen {
 			runes := []rune(text)
 			text = string(runes[:min(len(runes), maxLineLen)]) + lineTruncationMarker
 		}
 
-		lines = append(lines, toolresult.ContentLine{
-			LineNo: lineNo,
-			Text:   text,
-			Type:   toolresult.LineNormal,
-		})
+		fmt.Fprintf(&outBuf, toolresult.LineNumberFormat, lineNo, text)
+		hookBuf.WriteString(text)
+		hookBuf.WriteByte('\n')
 		readCount++
-		emittedBytes += len(text) + 8 // content plus the line-number prefix
+		lastReadLine = lineNo
+		emittedBytes += len(text) + 8
 	}
 
 	recordFileRead(filePath, info, ctx)
 
-	duration := time.Since(start)
-
-	// resultNote makes states the line dump alone can't convey visible to
-	// the model: an empty result would render as nothing, and a truncated
-	// read must say where to continue.
-	resultNote := ""
 	switch {
-	case len(lines) == 0 && lineNo > 0:
+	case readCount == 0 && lineNo > 0:
 		unit := "lines"
 		if lineNo == 1 {
 			unit = "line"
 		}
-		resultNote = fmt.Sprintf("no lines at offset %d: %s has %d %s", offset, filePath, lineNo, unit)
-	case len(lines) == 0:
-		resultNote = "file exists but is empty: " + filePath
+		fmt.Fprintf(&outBuf, "no lines at offset %d: %s has %d %s", offset, filePath, lineNo, unit)
+	case readCount == 0:
+		outBuf.WriteString("file exists but is empty: " + filePath)
 	case truncated:
-		lastLine := lines[len(lines)-1].LineNo
-		resultNote = fmt.Sprintf("(output truncated at line %d; continue with offset=%d)", lastLine, lastLine+1)
+		fmt.Fprintf(&outBuf, "(output truncated at line %d; continue with offset=%d)\n", lastReadLine, lastReadLine+1)
 	}
-
-	// Build content string for hook response
-	var hookBuf strings.Builder
-	for _, l := range lines {
-		hookBuf.WriteString(l.Text)
-		hookBuf.WriteByte('\n')
-	}
-	contentForHook := hookBuf.String()
 
 	startLine := 1
 	if offset > 0 {
 		startLine = offset
 	}
 
-	// Build result
-	result := toolresult.ToolResult{
+	return toolresult.ToolResult{
 		Success: true,
-		Output:  resultNote,
-		Lines:   lines,
+		Output:  outBuf.String(),
 		HookResponse: map[string]any{
 			"type": "text",
 			"file": map[string]any{
 				"filePath":   filePath,
-				"content":    contentForHook,
-				"numLines":   len(lines),
+				"content":    hookBuf.String(),
+				"numLines":   readCount,
 				"startLine":  startLine,
 				"totalLines": lineNo,
 			},
 		},
-		Metadata: toolresult.ResultMetadata{
-			Title:     t.Name(),
-			Icon:      t.Icon(),
-			Subtitle:  filePath,
-			Size:      info.Size(),
-			LineCount: len(lines),
-			Duration:  duration,
-			Truncated: truncated,
-		},
 	}
-
-	return result
 }
 
 // readCappedLine reads one line without its line ending, keeping at most
@@ -242,10 +196,10 @@ func readCappedLine(r *bufio.Reader, capBytes int) (line string, cut bool, err e
 	}
 }
 
-func (t *ReadTool) readImage(ctx context.Context, filePath string, info os.FileInfo, start time.Time) toolresult.ToolResult {
+func (t *ReadTool) readImage(ctx context.Context, filePath string, info os.FileInfo) toolresult.ToolResult {
 	att, err := image.Load(filePath)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("failed to read image %s: %v", filePath, err))
+		return toolresult.NewErrorResult(fmt.Sprintf("failed to read image %s: %v", filePath, err))
 	}
 	recordFileRead(filePath, info, ctx)
 	return toolresult.ToolResult{
@@ -259,13 +213,6 @@ func (t *ReadTool) readImage(ctx context.Context, filePath string, info os.FileI
 				"mediaType": att.Image.MediaType,
 				"size":      info.Size(),
 			},
-		},
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: filePath + " (image)",
-			Size:     info.Size(),
-			Duration: time.Since(start),
 		},
 	}
 }

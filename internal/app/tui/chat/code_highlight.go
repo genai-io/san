@@ -442,7 +442,7 @@ func InlineCodeStyle(th *theme.Theme) theme.Style {
 }
 
 // renderNativeMarkdown renders Markdown using chatMarkdown (widget.Markdown +
-// copy-clean fenced code blocks) without touching legacy MDRenderer.
+// copy-clean fenced code blocks).
 func renderNativeMarkdown(ctx tui.RenderContext, content string, width int) string {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
