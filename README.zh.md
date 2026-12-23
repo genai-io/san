@@ -31,7 +31,7 @@
 
 - **小而快** —— 单个原生 Go 二进制，保持精简的上下文开销，无需 Node.js 或 Python。
 - **更少预设的 Agent 框架** —— 不绑定模型厂商，通过统一接口，使用 system prompt、persona、skills 和工具塑造 Agent 行为。
-- **多 Agent 协作** —— 子 Agent 协作与跨会话 `/group` 消息通信。
+- **多 Agent 协作** —— 子 Agent 协作、跨会话 `/group` 通信，以及用 `san desk` 让 AI 辅助管理多个会话，介入深度由你掌控。
 - **控制与可观测性** —— 配置执行权限，检查模型上下文与工具调用。
 
 [功能](docs/features.zh.md) · [架构](docs/concepts/architecture.md)
@@ -100,6 +100,7 @@ mkdir -p ~/.local/bin && mv san ~/.local/bin/
 
 ```bash
 san                          # 交互模式
+san desk                     # 打开多会话中控台
 san "解释这个函数"            # 一次性运行
 san -p "做某件事"             # print 模式（无 TUI），可管道
 san --continue               # 恢复最近的会话

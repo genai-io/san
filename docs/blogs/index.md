@@ -2,6 +2,7 @@
 
 | English | 简体中文 |
 |---|---|
+| [Session desk: let AI help you manage your sessions](session-desk.md) | [会话中控台：让 AI 帮你管住多个会话](session-desk.zh.md) |
 | [Scheduling prompts with `/loop`](loop.md) | [用 `/loop` 让会话稍后再看一眼](loop.zh.md) |
 | [Session groups: multi-agent collaboration across sessions](session-groups.md) | [会话组：跨会话的多智能体协作](session-groups.zh.md) |
 | [ACP: use San from another client](acp.md) | [ACP：从其他客户端使用 San](acp.zh.md) |

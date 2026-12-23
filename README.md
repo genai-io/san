@@ -31,7 +31,7 @@
 
 - **Small and fast** — A single native Go binary with minimal context overhead. No Node.js or Python required.
 - **A less opinionated harness** — A model-agnostic runtime with a consistent interface for shaping agent behavior through system prompts, personas, skills, and tools.
-- **Multi-agent coordination** — Subagents and cross-session `/group` messaging.
+- **Multi-agent coordination** — Subagents, cross-session `/group` messaging, and `san desk` for AI-assisted multi-session control with adjustable human oversight.
 - **Control and visibility** — Configure execution permissions and inspect model context and tool calls.
 
 [Features](docs/features.md) · [Architecture](docs/concepts/architecture.md)
@@ -100,6 +100,7 @@ Run `san`, then choose a model and add its API key when prompted.
 
 ```bash
 san                          # interactive
+san desk                     # open the multi-session control room
 san "explain this function"  # one-shot
 san -p "do something"        # print mode (no TUI), pipe-friendly
 san --continue               # resume the latest session
