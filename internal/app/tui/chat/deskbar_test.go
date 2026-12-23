@@ -226,10 +226,10 @@ func TestDeskSanitizationAndEnvelopes(t *testing.T) {
 		t.Fatalf("DeskInbound leaked OSC sequence: %q", joined)
 	}
 
-	// InboundEnvelope visually distinguishes direct Desk messages vs broadcasts (and reply-requested broadcasts).
-	direct := NewInboundEnvelope(`<desk-message kind="message" from="desk" subject="deploy">check logs</desk-message>`, nil, nil)
-	bcast := NewInboundEnvelope(`<desk-message kind="broadcast" from="desk" subject="freeze" reply="none">code freeze</desk-message>`, nil, nil)
-	bcastReply := NewInboundEnvelope(`<desk-message kind="broadcast" from="desk" reply="report">report status</desk-message>`, nil, nil)
+	// Envelope visually distinguishes direct Desk messages vs broadcasts (and reply-requested broadcasts).
+	direct := NewEnvelope(`<desk-message kind="message" from="desk" subject="deploy">check logs</desk-message>`, nil, nil)
+	bcast := NewEnvelope(`<desk-message kind="broadcast" from="desk" subject="freeze" reply="none">code freeze</desk-message>`, nil, nil)
+	bcastReply := NewEnvelope(`<desk-message kind="broadcast" from="desk" reply="report">report status</desk-message>`, nil, nil)
 	directPlain := ansi.Strip(strings.Join(direct.Render(ctx, 80), "\n"))
 	bcastPlain := ansi.Strip(strings.Join(bcast.Render(ctx, 80), "\n"))
 	bcastReplyPlain := ansi.Strip(strings.Join(bcastReply.Render(ctx, 80), "\n"))

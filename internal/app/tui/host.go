@@ -139,7 +139,7 @@ type Host struct {
 	activeTools               map[string]*chat.ToolCall
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
-	allEnvelopes              []*chat.InboundEnvelope
+	allEnvelopes              []*chat.Envelope
 	allDeskInbounds           []*chat.DeskInbound
 	allAssistants             []*chat.AssistantMessage
 	agentIdentities           map[string]chat.AgentDisplay
@@ -815,7 +815,7 @@ func (h *Host) memberPageHasExpandables() bool {
 	}
 	for _, c := range h.view.Document.Children() {
 		switch c.(type) {
-		case *chat.ToolCall, *chat.InboundEnvelope, *chat.DeskInbound:
+		case *chat.ToolCall, *chat.Envelope, *chat.DeskInbound:
 			return true
 		}
 	}
@@ -840,7 +840,7 @@ func (h *Host) ToggleToolsExpanded() {
 			switch node := c.(type) {
 			case *chat.ToolCall:
 				node.SetExpanded(h.expanded)
-			case *chat.InboundEnvelope:
+			case *chat.Envelope:
 				node.SetExpanded(h.expanded)
 			case *chat.DeskInbound:
 				node.SetExpanded(h.expanded)

@@ -164,7 +164,7 @@ sequenceDiagram
 - **Human-only approvals**: Desk AI has no tool to answer approval prompts. Worker-side `ActionApprovalDecision` enforces `from == "desk"`, exact `approval.id`, and the prompt's `OnceOnly` / `AllowRules` bounds (matching `docs/operations/dependency-rules.md` Rule 4).
 - **Non-waivable `yolo` escalation**: `DeskSession(update, mode=yolo)` is classified in `setting.UnrecoverableReason` (`ConfirmationTier`), so Autopilot judges, session grants, and project allow rules cannot waive it; the worker additionally fails closed when `settings == nil || !AllowBypass()`.
 - **Untrusted framing & escaping**: worker reports (`FormatReport`) and `DeskSession(inspect)` tails (`FormatInspect`) are wrapped in `<desk-report untrusted="true">` with case-insensitive XML tag escaping (`desk-report`, `desk-message`, `system-reminder`, `desk`).
-- **TUI & terminal sanitization**: `DeskBar`, `DeskInbound`, `DeskOutbound`, `InboundEnvelope`, `Composer`, `StatusBar`, `compactToolLabel`, and OSC title writes strip ANSI escape sequences and control characters; Desk stays completely terminal-agnostic without coupling to any terminal multiplexer.
+- **TUI & terminal sanitization**: `DeskBar`, `DeskInbound`, `DeskOutbound`, `Envelope`, `Composer`, `StatusBar`, `compactToolLabel`, and OSC title writes strip ANSI escape sequences and control characters; Desk stays completely terminal-agnostic without coupling to any terminal multiplexer.
 
 ## Implementation Map
 
@@ -173,7 +173,7 @@ sequenceDiagram
 | `internal/desk/` | Disk layout (`sessions/<name>/`), atomic claim/rename/update/prune, `Message` & `Control` queues, `FormatInbound`/`FormatReport`/`FormatInspect`, lock-free `InspectSessionTail`. |
 | `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `DeskSession` permission rules & `ConfirmationTier`. |
 | `internal/tool/agent/sendmessage.go` | `SendMessage(to: "desk")` main-conversation routing to `~/.san/desk/inbox/`. |
-| `internal/app/tui/chat/` | `DeskBar` (`tui.MouseHandler`, caching, ordering, overflow), `DeskInbound`, `DeskOutbound`, Desk `InboundEnvelope` (`◎ Desk` / `◉ Desk [broadcast]`), `Composer` target prefix, `StatusBar` badge, Desk tool headers. |
+| `internal/app/tui/chat/` | `DeskBar` (`tui.MouseHandler`, caching, ordering, overflow), `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`◎ Desk` / `◉ Desk [broadcast]`), `Composer` target prefix, `StatusBar` badge, Desk tool headers. |
 | `internal/app/tui/host_desk.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, remote configure, approval publish/clear, lifecycle hooks. |
 | `internal/app/tui/host_desk_mode.go` | `san desk` control room loop, docked remote approval relay, async lock-free member pages, broadcasts, watches, shortcuts. |
 | `internal/app/tui/host_desk_tools.go` | Native `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch` tool implementations. |

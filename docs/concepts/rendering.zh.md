@@ -116,7 +116,7 @@ Root (tui.VStack)
   语法着色、滚动尾部 `bashPreviewLines` 输出预览与精确省略计数（`│ … (28)`）。
 - `tool_diff.go` —— `Edit` / `Write` 带行号内联 diff、红绿语义底色、`+N`/`-M` 增删汇总与
   `new file · +N lines`。
-- `tool_agent.go` / `inbound_envelope.go` —— 子 Agent 启动身份、实时活动进度、完成回执、入站 Group/Desk 信封与
+- `tool_agent.go` / `envelope.go` —— 子 Agent 启动身份、实时活动进度、完成回执、入站 Group/Desk 信封与
   `SendMessage`（`Queued` / `Resumed`）紧凑行。
 - `tool_memory.go` —— `✢ Memory` 召回与更新展示。
 - `tool_generic.go` —— `Read`、`Glob`、`Grep`、`WebSearch`、`WebFetch`、`Skill` 及 MCP

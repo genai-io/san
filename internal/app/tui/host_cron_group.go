@@ -396,8 +396,8 @@ func (h *Host) deliverGroupMessages(self group.Member, msgs []group.Message) {
 	if len(msgs) > 1 {
 		content = fmt.Sprintf("<group-messages count=\"%d\">\n%s\n</group-messages>", len(msgs), content)
 	}
-	if chat.IsInboundEnvelope(content) {
-		env := chat.NewInboundEnvelope(content, h.agentIdentities, h.agentColors())
+	if chat.IsEnvelope(content) {
+		env := chat.NewEnvelope(content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
 		h.view.Document.Append(env)

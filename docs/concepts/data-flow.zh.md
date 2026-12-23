@@ -146,7 +146,7 @@
    ② task 生命周期回调 → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ 立即追加 chat.InboundEnvelope / chat.Notice
+                                       ├─ 立即追加 chat.Envelope / chat.Notice
                                        ├─ 空闲：用 <task-notification> 启动新轮次
                                        └─ 运行中：runtime.SendInput(content)
                                        ▼

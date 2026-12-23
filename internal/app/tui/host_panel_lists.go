@@ -1635,7 +1635,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
-			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || core.IsOutputLimitResumePrompt(msg.Content) || chat.IsInboundEnvelope(msg.Content) {
+			if msg.ToolResult != nil || core.IsCompactSummary(msg.Content) || core.IsOutputLimitResumePrompt(msg.Content) || chat.IsEnvelope(msg.Content) {
 				continue
 			}
 			raw := msg.DisplayContent

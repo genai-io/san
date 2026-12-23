@@ -134,7 +134,7 @@ The `chat.ToolCall` family lives across domain-focused files in
 - `tool_header.go` — status icon, tool label, inline summaries, and elapsed time.
 - `tool_shell.go` / `tool_shell_syntax.go` — `$` command blocks with continuous `CommandBg` surface, syntax coloring, rolling `bashPreviewLines` output tail, and exact omission counts (`│ … (28)`).
 - `tool_diff.go` — numbered inline diffs for `Edit` and `Write`, red/green semantic backgrounds, `+N`/`-M` summaries, and `new file · +N lines`.
-- `tool_agent.go` / `inbound_envelope.go` — subagent launch identity, live worker activity, completion receipts, inbound group/desk envelopes, and `SendMessage` (`Queued` / `Resumed`) compact rows.
+- `tool_agent.go` / `envelope.go` — subagent launch identity, live worker activity, completion receipts, inbound group/desk envelopes, and `SendMessage` (`Queued` / `Resumed`) compact rows.
 - `tool_memory.go` — `✢ Memory` recall/update formatting.
 - `tool_generic.go` — structured argument/result fallbacks for `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`, `Skill`, and MCP tools.
 
