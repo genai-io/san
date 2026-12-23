@@ -123,7 +123,7 @@ func (p *Projection) userPrompt(latest bool) string {
 }
 
 // envelopePattern matches a message that is one machine envelope from end to
-// end — <task-notification …>…</task-notification>, <agent-message …>…, and
+// end — <task-message …>…</task-message>, <agent-message …>…, and
 // the like — which some delivery paths append as a user message without an
 // event source.
 var envelopePattern = regexp.MustCompile(`^<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[\s>][\s\S]*</([a-z][a-z0-9-]*)>$`)

@@ -136,6 +136,16 @@
 2. 待执行的 cron 提示。
 3. 待执行的异步 hook 续跑提示。
 
+### 消息可见性约定
+
+三类原语严格区分“给人看”和“给模型看”的边界：
+
+| 原语 | 可见对象 | 典型示例 |
+| --- | --- | --- |
+| `*-message`（`chat.Envelope`） | **LLM + 人** | `<task-message>`、`<agent-message>`、`<group-message>`、`<desk-message>`（注入模型对话历史，TUI 默认折叠展示） |
+| `Notice`（`chat.Notice` / `RichNotice`） | **仅人可见** | 本地命令回执、系统提示条、`/btw` 与 Desk 收发回放标记（默认不发给 LLM） |
+| `Reminder`（`<system-reminder>`） | **仅 LLM 可见** | 经 `internal/runtime/reminder` 注入的运行时提示词与宿主状态（TUI 聊天区隐藏） |
+
 ### 端到端链路：子任务完成 → 主 Agent
 
 ```
@@ -146,8 +156,8 @@
    ② task 生命周期回调 → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ 立即追加 chat.AgentEnvelope / chat.Notice
-                                       ├─ 空闲：用 <task-notification> 启动新轮次
+                                       ├─ 立即追加 chat.Envelope / chat.Notice
+                                       ├─ 空闲：用 <task-message> 启动新轮次
                                        └─ 运行中：runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ 运行中：下一 step 边界消费

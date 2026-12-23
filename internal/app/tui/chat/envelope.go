@@ -12,31 +12,30 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-type agentEnvelopeKind string
+type envelopeKind string
 
 const (
-	envelopeTask    agentEnvelopeKind = "<task-notification"
-	envelopeMessage agentEnvelopeKind = "<agent-message"
-	envelopeBatch   agentEnvelopeKind = "<agent-messages"
-	envelopeGroup   agentEnvelopeKind = "<group-message"
-	envelopeDesk    agentEnvelopeKind = "<desk-message"
+	envelopeTask    envelopeKind = "<task-message"
+	envelopeMessage envelopeKind = "<agent-message"
+	envelopeBatch   envelopeKind = "<agent-messages"
+	envelopeGroup   envelopeKind = "<group-message"
+	envelopeDesk    envelopeKind = "<desk-message"
 )
 
-// IsAgentEnvelope reports whether a user message's content is an injected
-// background-agent, task-notification, or group-message envelope.
-func IsAgentEnvelope(content string) bool {
-	return agentEnvelopeKindOf(strings.TrimSpace(content)) != ""
+// IsEnvelope reports whether content is a session-injected XML envelope.
+func IsEnvelope(content string) bool {
+	return envelopeKindOf(strings.TrimSpace(content)) != ""
 }
 
 type parsedEnvelope struct {
-	kind                                                            agentEnvelopeKind
+	kind                                                            envelopeKind
 	content, tag, body                                              string
 	attributed                                                      bool
 	taskID, agentID, from, status, description, subject, outputFile string
 }
 
-func agentEnvelopeKindOf(content string) agentEnvelopeKind {
-	for _, kind := range []agentEnvelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
+func envelopeKindOf(content string) envelopeKind {
+	for _, kind := range []envelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
 		if strings.HasPrefix(content, string(kind)) {
 			return kind
 		}
@@ -44,10 +43,10 @@ func agentEnvelopeKindOf(content string) agentEnvelopeKind {
 	return ""
 }
 
-func parseAgentEnvelope(content string) parsedEnvelope {
+func parseEnvelope(content string) parsedEnvelope {
 	s := strings.TrimSpace(content)
 	tag, body, _ := strings.Cut(s, ">")
-	kind := agentEnvelopeKindOf(s)
+	kind := envelopeKindOf(s)
 	return parsedEnvelope{
 		kind: kind, content: s, tag: tag, body: body,
 		attributed:  kind != "" && strings.HasPrefix(tag, string(kind)+" "),
@@ -298,10 +297,13 @@ func envelopeAttr(tag, name string) string {
 	return html.UnescapeString(value)
 }
 
-// AgentEnvelope renders an inbound background-task completion or subagent
-// message envelope using San's identity-colored notice layout (e.g.
-// "● Run go version · Completed"), supporting Ctrl+O expansion.
-type AgentEnvelope struct {
+// Envelope renders an XML-wrapped message delivered into a session as a
+// compact, expandable (Ctrl+O / Ctrl+E) notice row. Supported envelope types:
+//   - <task-message>: background task/subagent completion (e.g. "● Run tests · Completed")
+//   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
+//   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
+//   - <desk-message>: Desk directive or broadcast (e.g. "◎ Desk · deploy", "◉ Desk [broadcast] · freeze")
+type Envelope struct {
 	tui.Node
 	content      string
 	expanded     bool
@@ -311,15 +313,15 @@ type AgentEnvelope struct {
 	memberColors map[string]int
 }
 
-func NewAgentEnvelope(content string, identities map[string]AgentDisplay, colors map[string]string) *AgentEnvelope {
-	return &AgentEnvelope{
+func NewEnvelope(content string, identities map[string]AgentDisplay, colors map[string]string) *Envelope {
+	return &Envelope{
 		content:    content,
 		identities: maps.Clone(identities),
 		colors:     maps.Clone(colors),
 	}
 }
 
-func (a *AgentEnvelope) SetExpanded(expanded bool) {
+func (a *Envelope) SetExpanded(expanded bool) {
 	if a.expanded == expanded {
 		return
 	}
@@ -327,7 +329,15 @@ func (a *AgentEnvelope) SetExpanded(expanded bool) {
 	a.Changed()
 }
 
-func (a *AgentEnvelope) SetDockedModalActive(active bool) {
+func (a *Envelope) HandleClick(e tui.MouseEvent) bool {
+	if e.Y != 0 || parseEnvelope(a.content).expandedBody() == "" {
+		return false
+	}
+	a.SetExpanded(!a.expanded)
+	return true
+}
+
+func (a *Envelope) SetDockedModalActive(active bool) {
 	if a.dockedModal == active {
 		return
 	}
@@ -335,25 +345,25 @@ func (a *AgentEnvelope) SetDockedModalActive(active bool) {
 	a.Changed()
 }
 
-func (a *AgentEnvelope) SetAgentContext(identities map[string]AgentDisplay, colors map[string]string) {
+func (a *Envelope) SetAgentContext(identities map[string]AgentDisplay, colors map[string]string) {
 	a.identities = maps.Clone(identities)
 	a.colors = maps.Clone(colors)
 	a.Changed()
 }
 
-func (a *AgentEnvelope) SetMemberColors(colors map[string]int) {
+func (a *Envelope) SetMemberColors(colors map[string]int) {
 	a.memberColors = maps.Clone(colors)
 	a.Changed()
 }
 
-func (a *AgentEnvelope) Render(ctx tui.RenderContext, width int) []string {
+func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 	return a.Cache(ctx, width, func(cols int) []string {
 		if cols <= 0 {
 			cols = 80
 		}
 		th := ctx.ThemeOrDefault()
 		effCols := max(1, cols-1)
-		env := parseAgentEnvelope(a.content)
+		env := parseEnvelope(a.content)
 
 		var rows []string
 		switch {

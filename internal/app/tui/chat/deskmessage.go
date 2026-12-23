@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -8,19 +9,78 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-const deskReportPreviewLines = 4
+const (
+	deskInboundPreviewLines  = 4
+	DeskInboundNoticePrefix  = "/desk-inbound "
+	DeskOutboundNoticePrefix = "/desk-outbound "
+)
 
-type DeskReport struct {
+type deskInboundRecord struct {
+	From        string `json:"from"`
+	Subject     string `json:"subject,omitempty"`
+	BroadcastID string `json:"broadcastID,omitempty"`
+	Body        string `json:"body,omitempty"`
+}
+
+type deskOutboundRecord struct {
+	To   string `json:"to"`
+	Body string `json:"body"`
+	Tag  string `json:"tag,omitempty"`
+}
+
+func FormatDeskInboundNotice(from, subject, broadcastID, body string) string {
+	raw, err := json.Marshal(deskInboundRecord{
+		From:        sanitizeSingleLine(from),
+		Subject:     sanitizeSingleLine(subject),
+		BroadcastID: sanitizeSingleLine(broadcastID),
+		Body:        strings.TrimSpace(sanitizeMultiline(body)),
+	})
+	if err != nil {
+		return ""
+	}
+	return DeskInboundNoticePrefix + string(raw)
+}
+
+func ParseDeskInboundNotice(raw string) (*DeskInbound, bool) {
+	var rec deskInboundRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.From == "" {
+		return nil, false
+	}
+	return NewDeskInbound(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
+}
+
+func FormatDeskOutboundNotice(to, body, tag string) string {
+	raw, err := json.Marshal(deskOutboundRecord{
+		To:   sanitizeSingleLine(to),
+		Body: sanitizeSingleLine(body),
+		Tag:  sanitizeSingleLine(tag),
+	})
+	if err != nil {
+		return ""
+	}
+	return DeskOutboundNoticePrefix + string(raw)
+}
+
+func ParseDeskOutboundNotice(raw string) (*DeskOutbound, bool) {
+	var rec deskOutboundRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.To == "" {
+		return nil, false
+	}
+	return NewDeskOutbound(rec.To, rec.Body, rec.Tag), true
+}
+
+type DeskInbound struct {
 	tui.Node
 	from        string
 	subject     string
 	broadcastID string
 	md          *chatMarkdown
 	expanded    bool
+	foldable    bool
 }
 
-func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
-	r := &DeskReport{
+func NewDeskInbound(from, subject, broadcastID, body string) *DeskInbound {
+	r := &DeskInbound{
 		from:        sanitizeSingleLine(from),
 		subject:     sanitizeSingleLine(subject),
 		broadcastID: sanitizeSingleLine(broadcastID),
@@ -33,7 +93,7 @@ func NewDeskReport(from, subject, broadcastID, body string) *DeskReport {
 	return r
 }
 
-func (r *DeskReport) SetExpanded(expanded bool) {
+func (r *DeskInbound) SetExpanded(expanded bool) {
 	if r.expanded == expanded {
 		return
 	}
@@ -41,7 +101,18 @@ func (r *DeskReport) SetExpanded(expanded bool) {
 	r.Changed()
 }
 
-func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
+func (r *DeskInbound) HandleClick(e tui.MouseEvent) bool {
+	if !r.foldable || e.Y < 0 || e.Y >= e.Height-1 {
+		return false
+	}
+	if r.expanded && e.Y != 0 {
+		return false
+	}
+	r.SetExpanded(!r.expanded)
+	return true
+}
+
+func (r *DeskInbound) Render(ctx tui.RenderContext, width int) []string {
 	return r.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		cols = max(1, cols)
@@ -72,16 +143,18 @@ func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		out := []string{header}
+		r.foldable = false
 		if r.md != nil {
 			bodyW := max(1, cols-4)
 			rendered := r.md.Render(ctx, bodyW)
 			for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
 				rendered = rendered[:len(rendered)-1]
 			}
+			r.foldable = len(rendered) > deskInboundPreviewLines
 			truncated := 0
-			if !r.expanded && len(rendered) > deskReportPreviewLines {
-				truncated = len(rendered) - deskReportPreviewLines
-				rendered = rendered[:deskReportPreviewLines]
+			if !r.expanded && len(rendered) > deskInboundPreviewLines {
+				truncated = len(rendered) - deskInboundPreviewLines
+				rendered = rendered[:deskInboundPreviewLines]
 				for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
 					rendered = rendered[:len(rendered)-1]
 					truncated++

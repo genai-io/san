@@ -150,7 +150,7 @@ func (h *Host) initDeskHost() error {
 	hasHistory := false
 	if h.session != nil {
 		snap := h.session.Snapshot()
-		hasHistory = snap.HasMessages()
+		hasHistory = snap.HasMessages() || (h.sessions != nil && len(h.sessions.ChatRows(snap)) > 0)
 	}
 	if !hasHistory {
 		h.view.Document.Clear()
@@ -586,10 +586,11 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		if msg.Broadcast != nil {
 			broadcastID = msg.Broadcast.ID
 		}
-		rep := chat.NewDeskReport(msg.From, msg.Subject, broadcastID, msg.Content)
-		rep.SetExpanded(h.expanded)
-		h.allDeskReports = append(h.allDeskReports, rep)
-		h.appendDocumentNode(rep)
+		in := chat.NewDeskInbound(msg.From, msg.Subject, broadcastID, msg.Content)
+		in.SetExpanded(h.expanded)
+		h.allDeskInbounds = append(h.allDeskInbounds, in)
+		h.appendDocumentNode(in)
+		h.persistDeskAnnotation(chat.FormatDeskInboundNotice(msg.From, msg.Subject, broadcastID, msg.Content))
 		if broadcastID != "" {
 			if ev, ok := h.recordBroadcastReply(broadcastID, msg); ok {
 				completedBroadcasts = append(completedBroadcasts, broadcastID)
@@ -1422,6 +1423,18 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 	return false
 }
 
+func (h *Host) persistDeskAnnotation(text string) {
+	if !h.isDeskHost() || h.session == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	ctx := context.Background()
+	if err := h.session.Append(ctx, session.Event{
+		Payload: session.AnnotationAddPayload{Text: text},
+	}); err == nil {
+		_ = h.session.Save(ctx)
+	}
+}
+
 func deskSendStatusTag(m desk.Member) string {
 	if !m.Online() {
 		return "queued · offline"
@@ -1474,7 +1487,9 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 				h.addNotice(chat.NoticeError, fmt.Sprintf("Send to %s failed: %v", head, err))
 				return true
 			}
-			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, deskSendStatusTag(m)))
+			tag := deskSendStatusTag(m)
+			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
+			h.persistDeskAnnotation(chat.FormatDeskOutboundNotice(m.Name, body, tag))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}

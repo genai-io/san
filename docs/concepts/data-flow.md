@@ -150,6 +150,16 @@ next pending item in priority order:
 2. Deferred cron prompts.
 3. Deferred async hook continuations.
 
+### Message visibility contract
+
+Three distinct primitives separate what the human sees from what the model sees:
+
+| Primitive | Audience | Examples |
+| --- | --- | --- |
+| `*-message` (`chat.Envelope`) | **LLM + human** | `<task-message>`, `<agent-message>`, `<group-message>`, `<desk-message>` (injected into model history, collapsible in TUI) |
+| `Notice` (`chat.Notice` / `RichNotice`) | **Human only** | Local command feedback, status notices, `/btw` and Desk transcript annotations (never sent to the LLM) |
+| `Reminder` (`<system-reminder>`) | **LLM only** | Runtime nudges and host context injected via `internal/runtime/reminder` (hidden from the TUI transcript) |
+
 ### Subagent completion → main agent
 
 ```
@@ -160,8 +170,8 @@ next pending item in priority order:
    ② task lifecycle handler → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ append chat.AgentEnvelope / chat.Notice immediately
-                                       ├─ idle: start new turn with <task-notification>
+                                       ├─ append chat.Envelope / chat.Notice immediately
+                                       ├─ idle: start new turn with <task-message>
                                        └─ running: runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ running: enters at

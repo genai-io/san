@@ -187,7 +187,7 @@ func (h *Host) resetConversation() {
 	h.activeSideNotes = nil
 	h.allTools = nil
 	h.allEnvelopes = nil
-	h.allDeskReports = nil
+	h.allDeskInbounds = nil
 	h.allAssistants = nil
 	clear(h.agentIdentities)
 	h.nextAgentColor = 0
@@ -226,7 +226,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.view.Document.Clear()
 	h.allTools = nil
 	h.allEnvelopes = nil
-	h.allDeskReports = nil
+	h.allDeskInbounds = nil
 	h.allAssistants = nil
 	h.activeSideNotes = nil
 	clear(h.activeTools)
@@ -281,8 +281,8 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 			if msg.ToolResult != nil {
 				continue
 			}
-			if chat.IsAgentEnvelope(msg.Content) {
-				env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+			if chat.IsEnvelope(msg.Content) {
+				env := chat.NewEnvelope(msg.Content, identities, colors)
 				if memberColors != nil {
 					env.SetMemberColors(memberColors)
 				}
@@ -374,8 +374,8 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 		case core.ChatNotice:
 			switch {
 			case msg.AgentNotice:
-				if chat.IsAgentEnvelope(msg.Content) {
-					env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+				if chat.IsEnvelope(msg.Content) {
+					env := chat.NewEnvelope(msg.Content, identities, colors)
 					if memberColors != nil {
 						env.SetMemberColors(memberColors)
 					}
@@ -404,6 +404,20 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
+			case strings.HasPrefix(msg.Content, chat.DeskInboundNoticePrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskInboundNoticePrefix)
+				if in, ok := chat.ParseDeskInboundNotice(raw); ok {
+					in.SetExpanded(h.expanded)
+					if trackLive {
+						h.allDeskInbounds = append(h.allDeskInbounds, in)
+					}
+					h.view.Document.Append(in)
+				}
+			case strings.HasPrefix(msg.Content, chat.DeskOutboundNoticePrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskOutboundNoticePrefix)
+				if out, ok := chat.ParseDeskOutboundNotice(raw); ok {
+					h.view.Document.Append(out)
+				}
 			default:
 				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
 			}

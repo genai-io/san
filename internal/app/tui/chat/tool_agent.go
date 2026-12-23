@@ -461,6 +461,8 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 	if detail != "" && len(rows) > 0 {
 		rows[0] += detail
 	}
+	t.headerRows = max(1, len(rows))
+	t.foldable = t.expanded || hasResult || len(t.activity) > 0 || agent.Prompt != ""
 
 	if t.expanded && !hasResult {
 		rows = append(rows, formatAgentDefinitionLines(th, agent, width)...)

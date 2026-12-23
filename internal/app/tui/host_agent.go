@@ -591,8 +591,8 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 	}
 	h.refreshTracker()
 
-	if chat.IsAgentEnvelope(msg.Content) {
-		env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, h.agentColors())
+	if chat.IsEnvelope(msg.Content) {
+		env := chat.NewEnvelope(msg.Content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
 		// Keep an empty streaming assistant node below arrived notices so its
@@ -653,7 +653,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 	h.engine.RequestRender()
 }
 
-const maxHostTaskOutputInNotification = 20000
+const maxHostTaskOutputInMessage = 20000
 
 func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	status := hostTaskStatusLabel(info.Status)
@@ -667,7 +667,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 
 	result := strings.TrimSpace(info.Output)
 	var b strings.Builder
-	fmt.Fprintf(&b, `<task-notification task-id="%s" status="%s"`, html.EscapeString(info.ID), status)
+	fmt.Fprintf(&b, `<task-message task-id="%s" status="%s"`, html.EscapeString(info.ID), status)
 	if info.Attempt > 0 {
 		fmt.Fprintf(&b, ` attempt="%d"`, info.Attempt)
 	}
@@ -689,7 +689,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	if description != "" {
 		fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
 	}
-	oversized := len(result) > maxHostTaskOutputInNotification
+	oversized := len(result) > maxHostTaskOutputInMessage
 	needsOutputFile := oversized || (result == "" && (info.Error == "" || info.Type == task.TaskTypeAgent))
 	if info.OutputFile != "" && info.OutputError == "" && needsOutputFile {
 		fmt.Fprintf(&b, ` output-file="%s"`, html.EscapeString(info.OutputFile))
@@ -708,11 +708,11 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 		b.WriteString("\nPartial output:\n")
 	}
 	switch {
-	case len(result) > maxHostTaskOutputInNotification && info.OutputError != "":
-		head := utf8Head(result, maxHostTaskOutputInNotification)
+	case len(result) > maxHostTaskOutputInMessage && info.OutputError != "":
+		head := utf8Head(result, maxHostTaskOutputInMessage)
 		b.WriteString(tool.EscapeXMLText(head))
 		fmt.Fprintf(&b, "\n… %d retained bytes omitted. The output log is incomplete; this is only a preview.", len(result)-len(head))
-	case len(result) > maxHostTaskOutputInNotification && info.OutputFile != "":
+	case len(result) > maxHostTaskOutputInMessage && info.OutputFile != "":
 		fmt.Fprintf(&b, "Output is %d bytes — too large to inline. Read the full result from the output file above.", len(result))
 	case result != "":
 		b.WriteString(tool.EscapeXMLText(result))
@@ -720,7 +720,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	if info.Status == task.StatusFailed && info.Type == task.TaskTypeAgent && info.AgentSessionID != "" {
 		b.WriteString("\n\nRecovery decision required: inspect the failure and available partial findings. Choose whether to finish directly, continue the existing worker, or report a blocker. For a safe continuation, use SendMessage with to set to this task ID and message containing only a short corrective instruction; the original child session is restored internally. Do not copy its full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.")
 	}
-	b.WriteString("\n</task-notification>")
+	b.WriteString("\n</task-message>")
 
 	subject := fmt.Sprintf("%s %s", description, status)
 	if info.OutputError != "" {

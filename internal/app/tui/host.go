@@ -139,8 +139,8 @@ type Host struct {
 	activeTools               map[string]*chat.ToolCall
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
-	allEnvelopes              []*chat.AgentEnvelope
-	allDeskReports            []*chat.DeskReport
+	allEnvelopes              []*chat.Envelope
+	allDeskInbounds           []*chat.DeskInbound
 	allAssistants             []*chat.AssistantMessage
 	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
@@ -763,7 +763,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+o":
-		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskReports) == 0 {
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskInbounds) == 0 && !h.memberPageHasExpandables() {
 			h.openSessionPicker()
 			return true
 		}
@@ -809,6 +809,19 @@ func (h *Host) ToggleTUIMode() {
 	h.redraw()
 }
 
+func (h *Host) memberPageHasExpandables() bool {
+	if !h.deskViewingMemberPage() || h.view == nil || h.view.Document == nil {
+		return false
+	}
+	for _, c := range h.view.Document.Children() {
+		switch c.(type) {
+		case *chat.ToolCall, *chat.Envelope, *chat.DeskInbound:
+			return true
+		}
+	}
+	return false
+}
+
 // ToggleToolsExpanded expands or collapses every ToolCall in the conversation
 // history in place.
 func (h *Host) ToggleToolsExpanded() {
@@ -819,8 +832,20 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
 	}
-	for _, rep := range h.allDeskReports {
-		rep.SetExpanded(h.expanded)
+	for _, msg := range h.allDeskInbounds {
+		msg.SetExpanded(h.expanded)
+	}
+	if h.deskViewingMemberPage() && h.view != nil && h.view.Document != nil {
+		for _, c := range h.view.Document.Children() {
+			switch node := c.(type) {
+			case *chat.ToolCall:
+				node.SetExpanded(h.expanded)
+			case *chat.Envelope:
+				node.SetExpanded(h.expanded)
+			case *chat.DeskInbound:
+				node.SetExpanded(h.expanded)
+			}
+		}
 	}
 	h.redraw()
 }
@@ -1555,7 +1580,7 @@ func resolveExitResumeFor(sess *session.Session, currentCWD string, isDesk bool)
 		return exitResumeInfo{}, false
 	}
 	snap := sess.Snapshot()
-	if !snap.HasMessages() {
+	if !isDesk && !snap.HasMessages() {
 		return exitResumeInfo{}, false
 	}
 	info := exitResumeInfo{id: sess.ID(), desk: isDesk}
