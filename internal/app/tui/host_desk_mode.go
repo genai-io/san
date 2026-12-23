@@ -25,12 +25,14 @@ import (
 )
 
 const (
-	deskApprovalAlertAfter = 60 * time.Second
-	deskBroadcastTTL       = 10 * time.Minute
-	deskMaxRecentReports   = 12
-	deskMaxAutoWakeups     = 4
-	deskMaxWakeQueue       = 8
-	deskWelcomeText        = "San Desk · talk naturally to coordinate sessions, @name to message directly, Tab to flip pages, / for commands"
+	deskApprovalAlertAfter   = 60 * time.Second
+	deskBroadcastTTL         = 10 * time.Minute
+	deskMaxRecentReports     = 12
+	deskMaxMemberErrorStreak = 3
+	deskWakeFuseWindow       = 2 * time.Minute
+	deskWakeFuseLimit        = 10
+	deskMaxWakeQueue         = 16
+	deskWelcomeText          = "San Desk · talk naturally to coordinate sessions, @name to message directly, Tab to flip pages, / for commands"
 )
 
 type deskWatchRule struct {
@@ -86,8 +88,10 @@ type deskHostState struct {
 
 	autonomy          setting.DeskAutonomy
 	autoTurnAdvisor   atomic.Bool
-	autoWakeups       int
+	autoWakeTimes     []time.Time
 	autoPauseNotified bool
+	memberErrorStreak map[string]int
+	memberAutoMuted   map[string]bool
 	wakeQueue         []deskWakeEvent
 
 	stateMu   sync.RWMutex
@@ -135,6 +139,8 @@ func (h *Host) initDeskHost() error {
 		conflictAlerted:   map[string]bool{},
 		broadcasts:        map[string]*deskBroadcastTrack{},
 		answeredApprovals: map[string]bool{},
+		memberErrorStreak: map[string]int{},
+		memberAutoMuted:   map[string]bool{},
 		autonomy:          h.settings.DeskAutonomy(),
 		deskPinned:        true,
 	}
@@ -310,6 +316,12 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		if dm.errorAlerted[oldName] {
 			dm.errorAlerted[newName] = true
 		}
+		if streak := dm.memberErrorStreak[oldName]; streak > 0 {
+			dm.memberErrorStreak[newName] = streak
+		}
+		if dm.memberAutoMuted[oldName] {
+			dm.memberAutoMuted[newName] = true
+		}
 		if dm.activePage == oldName {
 			dm.activePage = newName
 			h.view.Composer.SetPromptTarget(newName)
@@ -338,6 +350,16 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	for name := range dm.errorAlerted {
 		if _, ok := dm.members[name]; !ok {
 			delete(dm.errorAlerted, name)
+		}
+	}
+	for name := range dm.memberErrorStreak {
+		if _, ok := dm.members[name]; !ok {
+			delete(dm.memberErrorStreak, name)
+		}
+	}
+	for name := range dm.memberAutoMuted {
+		if _, ok := dm.members[name]; !ok {
+			delete(dm.memberAutoMuted, name)
 		}
 	}
 
@@ -376,15 +398,26 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			delete(dm.errorAlerted, name)
 		}
 		if had && (was.State == desk.Working || was.State == desk.Approval) && m.State == desk.Idle {
-			if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
+			if m.LastOutcome == desk.OutcomeOK {
+				delete(dm.memberErrorStreak, name)
+				delete(dm.memberAutoMuted, name)
+			} else if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
 				dm.errorAlerted[name] = true
 				h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s finished with an error · ask me to inspect %s or flip to its page", name, name))
 				if dm.autonomy == setting.DeskAutonomyAssist || dm.autonomy == setting.DeskAutonomyAuto {
-					h.queueDeskWakeup(deskWakeEvent{
-						display:     fmt.Sprintf("◎ Event · %s finished with an error", name),
-						prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Inspect its recent transcript tail with DeskSession(action=\"inspect\") and briefly summarize the failure and recommended next step.</desk-event>", name, name),
-						advisorOnly: dm.autonomy == setting.DeskAutonomyAssist,
-					})
+					dm.memberErrorStreak[name]++
+					if dm.memberErrorStreak[name] > deskMaxMemberErrorStreak {
+						if !dm.memberAutoMuted[name] {
+							dm.memberAutoMuted[name] = true
+							h.addNotice(chat.NoticeWarning, fmt.Sprintf("Auto-wakeup paused for %s after %d consecutive errors · inspect %s or reply to reset", name, deskMaxMemberErrorStreak, name))
+						}
+					} else {
+						h.queueDeskWakeup(deskWakeEvent{
+							display:     fmt.Sprintf("◎ Event · %s finished with an error", name),
+							prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Inspect its recent transcript tail with DeskSession(action=\"inspect\") and briefly summarize the failure and recommended next step.</desk-event>", name, name),
+							advisorOnly: dm.autonomy == setting.DeskAutonomyAssist,
+						})
+					}
 				}
 			}
 			h.evaluateDeskWatches(name, m)
@@ -780,15 +813,71 @@ func (h *Host) pruneDeskWatchesForMissing(present map[string]desk.Member) {
 	}
 }
 
+func (dm *deskHostState) wakeFuseTripped(now time.Time) bool {
+	cutoff := now.Add(-deskWakeFuseWindow)
+	kept := dm.autoWakeTimes[:0]
+	for _, ts := range dm.autoWakeTimes {
+		if !ts.Before(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	dm.autoWakeTimes = kept
+	if len(dm.autoWakeTimes) < deskWakeFuseLimit {
+		dm.autoPauseNotified = false
+		return false
+	}
+	return true
+}
+
+func (dm *deskHostState) popCoalescedWakeBatch() (prompt, display string, advisorOnly, ok bool) {
+	var batch []deskWakeEvent
+	var rest []deskWakeEvent
+	batchAdvisor := false
+	for _, ev := range dm.wakeQueue {
+		if dm.autonomy == setting.DeskAutonomyManual && !ev.fromWatch {
+			continue
+		}
+		evAdvisor := ev.advisorOnly || dm.autonomy == setting.DeskAutonomyAssist
+		if len(batch) == 0 {
+			batchAdvisor = evAdvisor
+			batch = append(batch, ev)
+			continue
+		}
+		if evAdvisor == batchAdvisor {
+			batch = append(batch, ev)
+		} else {
+			rest = append(rest, ev)
+		}
+	}
+	dm.wakeQueue = rest
+	if len(batch) == 0 {
+		return "", "", false, false
+	}
+	if len(batch) == 1 {
+		return batch[0].prompt, batch[0].display, batchAdvisor, true
+	}
+	prompts := make([]string, len(batch))
+	labels := make([]string, len(batch))
+	for i, ev := range batch {
+		prompts[i] = ev.prompt
+		lbl := strings.TrimSpace(strings.TrimPrefix(ev.display, "◎ Event ·"))
+		lbl = strings.TrimSpace(strings.TrimPrefix(lbl, "◎"))
+		labels[i] = lbl
+	}
+	batchedPrompt := "Multiple Desk events arrived while you were busy; review them together and coordinate concisely:\n\n" + strings.Join(prompts, "\n\n")
+	batchedDisplay := fmt.Sprintf("◎ Events (%d) · %s", len(batch), strings.Join(labels, " · "))
+	return batchedPrompt, batchedDisplay, batchAdvisor, true
+}
+
 func (h *Host) queueDeskWakeup(ev deskWakeEvent) {
 	dm := h.deskMode
 	if dm == nil || !h.isDeskHost() {
 		return
 	}
-	if dm.autoWakeups >= deskMaxAutoWakeups {
+	if dm.wakeFuseTripped(time.Now()) {
 		if !dm.autoPauseNotified {
 			dm.autoPauseNotified = true
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused after %d consecutive events · reply to resume", deskMaxAutoWakeups))
+			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
 		}
 		return
 	}
@@ -807,35 +896,33 @@ func (h *Host) drainDeskWakeQueue() bool {
 	if h.provider == nil && h.activeRoute == "" {
 		return false
 	}
-	for len(dm.wakeQueue) > 0 {
-		if dm.autoWakeups >= deskMaxAutoWakeups {
-			dm.wakeQueue = nil
-			if !dm.autoPauseNotified {
-				dm.autoPauseNotified = true
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused after %d consecutive events · reply to resume", deskMaxAutoWakeups))
-			}
-			return false
+	now := time.Now()
+	if dm.wakeFuseTripped(now) {
+		dm.wakeQueue = nil
+		if !dm.autoPauseNotified {
+			dm.autoPauseNotified = true
+			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk AI auto-wakeup paused: rapid event loop (%d wakeups in %s) · reply or run /autonomy auto to resume", deskWakeFuseLimit, deskWakeFuseWindow))
 		}
-		ev := dm.wakeQueue[0]
-		dm.wakeQueue = dm.wakeQueue[1:]
-		if dm.autonomy == setting.DeskAutonomyManual && !ev.fromWatch {
-			continue
-		}
-		advisorOnly := ev.advisorOnly || dm.autonomy == setting.DeskAutonomyAssist
-		dm.autoWakeups++
-		dm.autoTurnAdvisor.Store(advisorOnly)
-		h.dispatchSyntheticTurn(ev.prompt, ev.display, nil)
-		return true
+		return false
 	}
-	return false
+	prompt, display, advisorOnly, ok := dm.popCoalescedWakeBatch()
+	if !ok {
+		return false
+	}
+	dm.autoWakeTimes = append(dm.autoWakeTimes, now)
+	dm.autoTurnAdvisor.Store(advisorOnly)
+	h.dispatchSyntheticTurn(prompt, display, nil)
+	return true
 }
 
 func (h *Host) resetDeskAutoTurnOnHumanInput() {
 	if h.deskMode == nil {
 		return
 	}
-	h.deskMode.autoWakeups = 0
+	h.deskMode.autoWakeTimes = nil
 	h.deskMode.autoPauseNotified = false
+	clear(h.deskMode.memberErrorStreak)
+	clear(h.deskMode.memberAutoMuted)
 	h.deskMode.autoTurnAdvisor.Store(false)
 }
 
@@ -1624,6 +1711,8 @@ func (h *Host) removeDeskMembersLocally(names []string) {
 		delete(dm.approvalSince, n)
 		delete(dm.approvalAlerted, n)
 		delete(dm.errorAlerted, n)
+		delete(dm.memberErrorStreak, n)
+		delete(dm.memberAutoMuted, n)
 		if dm.activePage == n {
 			h.selectDeskPage(chat.DeskTargetDesk)
 		}
@@ -1790,8 +1879,10 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	dm.stateMu.Lock()
 	dm.autonomy = next
 	dm.stateMu.Unlock()
-	dm.autoWakeups = 0
+	dm.autoWakeTimes = nil
 	dm.autoPauseNotified = false
+	clear(dm.memberErrorStreak)
+	clear(dm.memberAutoMuted)
 	switch next {
 	case setting.DeskAutonomyManual:
 		var kept []deskWakeEvent

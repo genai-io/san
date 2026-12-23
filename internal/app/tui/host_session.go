@@ -211,10 +211,7 @@ func (h *Host) resetConversation() {
 		h.view.Document.Append(h.view.Welcome)
 	} else if h.isDeskHost() {
 		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, deskWelcomeText))
-		if h.deskMode != nil {
-			h.deskMode.autoWakeups = 0
-			h.deskMode.autoPauseNotified = false
-		}
+		h.resetDeskAutoTurnOnHumanInput()
 	}
 	h.bindSessionLifecycle()
 	h.view.Transcript.ScrollToBottom()

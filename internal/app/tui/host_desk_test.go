@@ -753,3 +753,82 @@ func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {
 		t.Fatalf("member page direct message leaked into savedDeskNodes: before=%d after=%d", savedBefore, len(h.deskMode.savedDeskNodes))
 	}
 }
+
+func TestDeskWakeCoalescingPerMemberBreakerAndLoopFuse(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(100, 30),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	dm := h.deskMode
+	dm.autonomy = setting.DeskAutonomyAuto
+
+	// 1. Event coalescing merges multiple queued events into one batched turn.
+	dm.wakeQueue = []deskWakeEvent{
+		{display: "◎ Event · report from api", prompt: "<desk-event type=\"report\" member=\"api\">done</desk-event>"},
+		{display: "◎ Event · report from web", prompt: "<desk-event type=\"report\" member=\"web\">ready</desk-event>"},
+	}
+	prompt, display, advisorOnly, ok := dm.popCoalescedWakeBatch()
+	if !ok || advisorOnly || len(dm.wakeQueue) != 0 {
+		t.Fatalf("coalesce failed: ok=%v advisor=%v remaining=%d", ok, advisorOnly, len(dm.wakeQueue))
+	}
+	if !strings.Contains(display, "Events (2)") || !strings.Contains(prompt, "member=\"api\"") || !strings.Contains(prompt, "member=\"web\"") {
+		t.Fatalf("unexpected coalesced batch: display=%q prompt=%q", display, prompt)
+	}
+
+	// 2. Per-member error breaker mutes a flapping member after 3 errors without blocking healthy members.
+	dm.members["api"] = desk.Member{Name: "api", State: desk.Working, PID: os.Getpid()}
+	dm.members["web"] = desk.Member{Name: "web", State: desk.Working, PID: os.Getpid()}
+	for i := 1; i <= 4; i++ {
+		dm.members["api"] = desk.Member{Name: "api", State: desk.Working, PID: os.Getpid()}
+		delete(dm.errorAlerted, "api")
+		h.handleDeskHostPoll(deskHostPollResult{members: []desk.Member{
+			{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError, PID: os.Getpid()},
+			{Name: "web", State: desk.Working, PID: os.Getpid()},
+		}})
+	}
+	if !dm.memberAutoMuted["api"] {
+		t.Fatalf("expected api muted after >%d consecutive errors, streak=%v", deskMaxMemberErrorStreak, dm.memberErrorStreak)
+	}
+	if len(dm.wakeQueue) != deskMaxMemberErrorStreak {
+		t.Fatalf("expected %d queued error wakeups for api before mute, got %d", deskMaxMemberErrorStreak, len(dm.wakeQueue))
+	}
+	// Healthy member web still queues its error wakeup while api is muted.
+	h.handleDeskHostPoll(deskHostPollResult{members: []desk.Member{
+		{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError, PID: os.Getpid()},
+		{Name: "web", State: desk.Idle, LastOutcome: desk.OutcomeError, PID: os.Getpid()},
+	}})
+	if len(dm.wakeQueue) != deskMaxMemberErrorStreak+1 {
+		t.Fatalf("expected web wakeup unaffected by api mute, got %d queued", len(dm.wakeQueue))
+	}
+	// When api completes cleanly (OutcomeOK), its breaker resets automatically.
+	dm.members["api"] = desk.Member{Name: "api", State: desk.Working, PID: os.Getpid()}
+	h.handleDeskHostPoll(deskHostPollResult{members: []desk.Member{
+		{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK, PID: os.Getpid()},
+	}})
+	if dm.memberAutoMuted["api"] || dm.memberErrorStreak["api"] != 0 {
+		t.Fatalf("expected api breaker cleared on OutcomeOK, muted=%v streak=%d", dm.memberAutoMuted["api"], dm.memberErrorStreak["api"])
+	}
+
+	// 3. Sliding-window emergency fuse trips at limit within window and clears after window expires.
+	now := time.Now()
+	dm.autoWakeTimes = nil
+	for i := 0; i < deskWakeFuseLimit; i++ {
+		dm.autoWakeTimes = append(dm.autoWakeTimes, now.Add(-time.Duration(i)*time.Second))
+	}
+	if !dm.wakeFuseTripped(now) {
+		t.Fatal("expected emergency fuse to trip at limit within window")
+	}
+	if dm.wakeFuseTripped(now.Add(deskWakeFuseWindow + time.Second)) {
+		t.Fatal("expected emergency fuse to auto-recover after sliding window expires")
+	}
+}
