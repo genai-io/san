@@ -57,7 +57,10 @@ const (
 	ActionGroupLeave       ControlAction = "group.leave"
 	ActionConfigure        ControlAction = "configure"
 	ActionApprovalDecision ControlAction = "approval.decision"
+	ActionAbort            ControlAction = "abort"
 )
+
+const MaxRecentFiles = 12
 
 type BroadcastMeta struct {
 	ID           string `json:"id"`
@@ -149,10 +152,12 @@ type Member struct {
 	Group           string           `json:"group,omitempty"`
 	Mode            string           `json:"mode,omitempty"`
 	Model           string           `json:"model,omitempty"`
+	RecentFiles     []string         `json:"recentFiles,omitempty"`
 	PendingApproval *PendingApproval `json:"pendingApproval,omitempty"`
 }
 
 func (m Member) clone() Member {
+	m.RecentFiles = slices.Clone(m.RecentFiles)
 	m.PendingApproval = m.PendingApproval.clone()
 	return m
 }
@@ -791,6 +796,85 @@ func SendGroupControl(memberName string, action ControlAction, grp string, move 
 		SentAt: time.Now(),
 	}
 	return m, writeControl(m.Name, ctrl)
+}
+
+func SendAbort(memberName string) (Member, error) {
+	m, err := findMember(memberName)
+	if err != nil {
+		return Member{}, err
+	}
+	if !m.Online() {
+		return m, fmt.Errorf("session %q is offline", m.Name)
+	}
+	ctrl := Control{
+		From:   DeskName,
+		Action: ActionAbort,
+		SentAt: time.Now(),
+	}
+	return m, writeControl(m.Name, ctrl)
+}
+
+func RecordTouchedFile(cwd, path string) error {
+	clean := strings.TrimSpace(path)
+	if clean == "" {
+		return nil
+	}
+	if !filepath.IsAbs(clean) && strings.TrimSpace(cwd) != "" {
+		clean = filepath.Join(cwd, clean)
+	}
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	clean = filepath.Clean(clean)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = filepath.Clean(resolved)
+	}
+	return Update(func(m *Member) {
+		next := make([]string, 0, min(len(m.RecentFiles)+1, MaxRecentFiles))
+		next = append(next, clean)
+		for _, existing := range m.RecentFiles {
+			if existing == clean {
+				continue
+			}
+			next = append(next, existing)
+			if len(next) >= MaxRecentFiles {
+				break
+			}
+		}
+		m.RecentFiles = next
+	})
+}
+
+type FileOverlap struct {
+	Path    string
+	Members []string
+}
+
+func FindFileOverlaps(members []Member) []FileOverlap {
+	byFile := map[string][]string{}
+	for _, m := range members {
+		if !m.Online() || len(m.RecentFiles) == 0 {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, f := range m.RecentFiles {
+			if f == "" || seen[f] {
+				continue
+			}
+			seen[f] = true
+			byFile[f] = append(byFile[f], m.Name)
+		}
+	}
+	var out []FileOverlap
+	for path, names := range byFile {
+		if len(names) < 2 {
+			continue
+		}
+		sort.Strings(names)
+		out = append(out, FileOverlap{Path: path, Members: names})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
 }
 
 func newBroadcastID() string {

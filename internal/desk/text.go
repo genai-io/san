@@ -13,12 +13,17 @@ import (
 	"github.com/genai-io/san/internal/session"
 )
 
-var xmlTagEscapeRE = regexp.MustCompile(`(?i)</?(?:desk-message|desk-report|system-reminder|desk)\b`)
+var xmlTagEscapeRE = regexp.MustCompile(`(?i)</?(?:desk-message|desk-report|desk-event|system-reminder|desk)\b`)
 
 func escapeFramingTags(s string) string {
 	return xmlTagEscapeRE.ReplaceAllStringFunc(s, func(match string) string {
 		return "&lt;" + match[1:]
 	})
+}
+
+func FormatUntrustedExcerpt(from, body string) string {
+	return fmt.Sprintf("<desk-report from=%q untrusted=\"true\">\n%s\n</desk-report>",
+		sanitizeInlineAttr(from, 64), escapeFramingTags(strings.TrimSpace(body)))
 }
 
 func sanitizeInlineAttr(s string, maxRunes int) string {

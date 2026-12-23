@@ -129,6 +129,8 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 				return memberList + " · " + strings.Join(changes, ", "), true
 			}
 			return strings.TrimSpace("update " + memberList), true
+		case "stop", "abort", "interrupt":
+			return strings.TrimSpace("stop " + memberList), true
 		case "remove":
 			keepOnly, _ := params["keep_only"].(bool)
 			if keepOnly {
@@ -173,9 +175,21 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 		act := strings.ToLower(str("action"))
 		switch act {
 		case "add":
-			src, dst := str("source"), str("target")
+			var srcs []string
+			if s := str("source"); s != "" {
+				srcs = append(srcs, s)
+			}
+			for _, s := range strList("sources") {
+				if !slices.Contains(srcs, s) {
+					srcs = append(srcs, s)
+				}
+			}
+			src, dst := strings.Join(srcs, ", "), str("target")
+			if on := str("on"); on != "" && on != "ok" {
+				src += " [" + on + "]"
+			}
 			if src != "" || dst != "" {
-				return src + " → " + dst, true
+				return strings.TrimSpace(src) + " → " + dst, true
 			}
 		case "cancel":
 			if id := str("id"); id != "" {

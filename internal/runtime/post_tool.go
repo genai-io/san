@@ -14,6 +14,7 @@ type WorkspaceCallbacks struct {
 	ChangeCwd      func(string)
 	ReloadPersonas func(string)
 	TouchFile      func(string)
+	WriteFile      func(string)
 }
 
 // PostTool applies foreground workspace effects before scheduling PostTool hooks.
@@ -33,6 +34,9 @@ func PostTool(tr core.ToolResult, sideEffect any, hooks *hook.Engine, workspace 
 				}
 				if workspace.TouchFile != nil {
 					workspace.TouchFile(path)
+				}
+				if workspace.WriteFile != nil {
+					workspace.WriteFile(path)
 				}
 			}
 		case "Read":

@@ -12,9 +12,9 @@ import (
 )
 
 type deskSessionArgs struct {
-	Action   string   `json:"action" description:"inspect, models, update, or remove"`
-	Member   string   `json:"member,omitempty" description:"Single target session name (for inspect or update)"`
-	Members  []string `json:"members,omitempty" description:"Multiple session names (for batch update or remove)"`
+	Action   string   `json:"action" description:"inspect, models, update, stop, or remove"`
+	Member   string   `json:"member,omitempty" description:"Single target session name (for inspect, update, or stop)"`
+	Members  []string `json:"members,omitempty" description:"Multiple session names (for batch update, stop, or remove)"`
 	NewName  string   `json:"new_name,omitempty" description:"New short lowercase slug name (for single-session update)"`
 	Role     string   `json:"role,omitempty" description:"Short description of what the session owns (for update)"`
 	Mode     string   `json:"mode,omitempty" description:"Operation mode: normal, accept-edits, autopilot, or yolo (for update)"`
@@ -42,11 +42,40 @@ type deskGroupArgs struct {
 }
 
 type deskWatchArgs struct {
-	Action string `json:"action" description:"add, list, or cancel"`
-	Source string `json:"source,omitempty" description:"Session name to wait on (for add)"`
-	Target string `json:"target,omitempty" description:"Session name to notify once source finishes cleanly (for add)"`
-	Prompt string `json:"prompt,omitempty" description:"Directive sent to target when triggered (for add)"`
-	ID     string `json:"id,omitempty" description:"Watch ID to cancel (for cancel)"`
+	Action  string   `json:"action" description:"add, list, or cancel"`
+	Source  string   `json:"source,omitempty" description:"Single session name to wait on (for add)"`
+	Sources []string `json:"sources,omitempty" description:"Multiple session names for a fan-in barrier (for add; triggers once all finish)"`
+	On      string   `json:"on,omitempty" description:"Trigger condition: \"ok\" (default), \"error\" (any source fails), or \"any\" (all sources finish regardless of outcome)"`
+	Target  string   `json:"target,omitempty" description:"Target session name, or \"desk\" to wake Desk AI when triggered (for add)"`
+	Prompt  string   `json:"prompt,omitempty" description:"Directive sent to target or Desk AI when triggered (for add)"`
+	ID      string   `json:"id,omitempty" description:"Watch ID to cancel (for cancel)"`
+}
+
+func (h *Host) deskAdvisorReadOnlyActive() bool {
+	return h.deskMode != nil && h.deskMode.autoTurnAdvisor.Load()
+}
+
+func isDeskAdvisorReadOnlyTool(toolName string, args map[string]any) bool {
+	switch toolName {
+	case "Read", "Glob", "Grep", "LS":
+		return true
+	case "DeskSession":
+		act, _ := args["action"].(string)
+		act = strings.ToLower(strings.TrimSpace(act))
+		return act == "inspect" || act == "models"
+	case "DeskWatch":
+		act, _ := args["action"].(string)
+		return strings.EqualFold(strings.TrimSpace(act), "list")
+	default:
+		return false
+	}
+}
+
+func (h *Host) deskAdvisorReadOnlyError(toolName string) error {
+	if h.deskAdvisorReadOnlyActive() {
+		return fmt.Errorf("%s is disabled during an autonomous advisor wakeup; summarize your recommendation for the user instead", toolName)
+	}
+	return nil
 }
 
 func (h *Host) deskNativeTools() []core.Tool {
@@ -54,10 +83,10 @@ func (h *Host) deskNativeTools() []core.Tool {
 		return nil
 	}
 	return []core.Tool{
-		sdkagent.ToolFunc("DeskSession", "Inspect, list available models, configure (rename/role/mode/model/thinking), or remove attached Desk sessions.", h.execDeskSession),
+		sdkagent.ToolFunc("DeskSession", "Inspect, list available models, configure (rename/role/mode/model/thinking), interrupt (stop), or remove attached Desk sessions.", h.execDeskSession),
 		sdkagent.ToolFunc("DeskMessage", "Send a message to one or more Desk sessions, or broadcast to all/a group (defaults to reply=\"none\" to avoid reply storms).", h.execDeskMessage),
 		sdkagent.ToolFunc("DeskGroup", "Link sessions into a horizontal peer Group, unlink members, or disband a Group.", h.execDeskGroup),
-		sdkagent.ToolFunc("DeskWatch", "Manage one-shot handoff rules: when a session finishes cleanly, automatically notify another session.", h.execDeskWatch),
+		sdkagent.ToolFunc("DeskWatch", "Manage one-shot handoff rules or multi-session fan-in barriers (can notify another session or wake \"desk\").", h.execDeskWatch),
 	}
 }
 
@@ -105,6 +134,9 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		return sdkagent.TextResult("Available models:\n- " + strings.Join(lines, "\n- ")), nil
 
 	case "update":
+		if err := h.deskAdvisorReadOnlyError("DeskSession(update)"); err != nil {
+			return sdkagent.Result{}, err
+		}
 		targets := collectMemberTargets(args.Member, args.Members)
 		if len(targets) == 0 {
 			return sdkagent.Result{}, fmt.Errorf("member or members is required for update")
@@ -154,7 +186,35 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		}
 		return sdkagent.TextResult(out), nil
 
+	case "stop", "abort", "interrupt":
+		if err := h.deskAdvisorReadOnlyError("DeskSession(stop)"); err != nil {
+			return sdkagent.Result{}, err
+		}
+		targets := collectMemberTargets(args.Member, args.Members)
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("member or members is required for stop")
+		}
+		var stopped, errs []string
+		for _, name := range targets {
+			if _, err := desk.SendAbort(name); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			} else {
+				stopped = append(stopped, name)
+			}
+		}
+		if len(stopped) == 0 && len(errs) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errs, "; "))
+		}
+		out := "Sent interrupt to: " + strings.Join(stopped, ", ") + "."
+		if len(errs) > 0 {
+			out += " Errors: " + strings.Join(errs, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
 	case "remove":
+		if err := h.deskAdvisorReadOnlyError("DeskSession(remove)"); err != nil {
+			return sdkagent.Result{}, err
+		}
 		targets := collectMemberTargets(args.Member, args.Members)
 		if len(targets) == 0 {
 			return sdkagent.Result{}, fmt.Errorf("members are required for remove")
@@ -219,7 +279,7 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		return sdkagent.TextResult(out), nil
 
 	default:
-		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want inspect, models, update, or remove)", act)
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want inspect, models, update, stop, or remove)", act)
 	}
 }
 
@@ -241,6 +301,9 @@ func collectMemberTargets(single string, many []string) []string {
 }
 
 func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagent.Result, error) {
+	if err := h.deskAdvisorReadOnlyError("DeskMessage"); err != nil {
+		return sdkagent.Result{}, err
+	}
 	msg := strings.TrimSpace(args.Message)
 	if msg == "" {
 		return sdkagent.Result{}, fmt.Errorf("message is required")
@@ -312,6 +375,9 @@ func deskMembersMap() map[string]desk.Member {
 }
 
 func (h *Host) execDeskGroup(_ context.Context, args deskGroupArgs) (sdkagent.Result, error) {
+	if err := h.deskAdvisorReadOnlyError("DeskGroup"); err != nil {
+		return sdkagent.Result{}, err
+	}
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	grpName := strings.TrimSpace(args.Group)
 	if grpName == "" {
@@ -399,33 +465,53 @@ func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Re
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	switch act {
 	case "add":
-		src := strings.TrimPrefix(strings.TrimSpace(args.Source), "@")
-		dst := strings.TrimPrefix(strings.TrimSpace(args.Target), "@")
-		prompt := strings.TrimSpace(args.Prompt)
-		if src == "" || dst == "" || prompt == "" {
-			return sdkagent.Result{}, fmt.Errorf("source, target, and prompt are required")
+		if err := h.deskAdvisorReadOnlyError("DeskWatch(add)"); err != nil {
+			return sdkagent.Result{}, err
 		}
-		if src == dst {
-			return sdkagent.Result{}, fmt.Errorf("source and target must be different sessions")
+		sources := collectMemberTargets(args.Source, args.Sources)
+		dst := strings.TrimPrefix(strings.TrimSpace(args.Target), "@")
+		if strings.EqualFold(dst, desk.DeskName) {
+			dst = desk.DeskName
+		}
+		prompt := strings.TrimSpace(args.Prompt)
+		on := strings.ToLower(strings.TrimSpace(args.On))
+		if on == "" {
+			on = "ok"
+		}
+		if on != "ok" && on != "error" && on != "any" {
+			return sdkagent.Result{}, fmt.Errorf("invalid on condition %q (want ok, error, or any)", on)
+		}
+		if len(sources) == 0 || dst == "" || prompt == "" {
+			return sdkagent.Result{}, fmt.Errorf("source(s), target, and prompt are required")
 		}
 		members := deskMembersMap()
-		if _, ok := members[src]; !ok {
-			return sdkagent.Result{}, fmt.Errorf("source session %q not found on Desk", src)
+		for _, src := range sources {
+			if src == dst {
+				return sdkagent.Result{}, fmt.Errorf("source %q and target must be different", src)
+			}
+			if _, ok := members[src]; !ok {
+				return sdkagent.Result{}, fmt.Errorf("source session %q not found on Desk", src)
+			}
 		}
-		if _, ok := members[dst]; !ok {
-			return sdkagent.Result{}, fmt.Errorf("target session %q not found on Desk", dst)
+		if dst != desk.DeskName {
+			if _, ok := members[dst]; !ok {
+				return sdkagent.Result{}, fmt.Errorf("target session %q not found on Desk", dst)
+			}
 		}
 		dm.watchMu.Lock()
 		dm.nextWatch++
 		id := fmt.Sprintf("w%d", dm.nextWatch)
 		dm.watches = append(dm.watches, deskWatchRule{
-			ID:     id,
-			Source: src,
-			Target: dst,
-			Prompt: prompt,
+			ID:       id,
+			Sources:  sources,
+			Done:     map[string]bool{},
+			Outcomes: map[string]desk.Outcome{},
+			On:       on,
+			Target:   dst,
+			Prompt:   prompt,
 		})
 		dm.watchMu.Unlock()
-		return sdkagent.TextResult(fmt.Sprintf("Watch %s registered: when %s finishes cleanly → send to %s.", id, src, dst)), nil
+		return sdkagent.TextResult(fmt.Sprintf("Watch %s registered: when [%s] finish (%s) → %s.", id, strings.Join(sources, ", "), on, dst)), nil
 
 	case "list":
 		dm.watchMu.Lock()
@@ -435,11 +521,18 @@ func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Re
 		}
 		var b strings.Builder
 		for _, w := range dm.watches {
-			fmt.Fprintf(&b, "- %s: when %s finishes ok → %s: %s\n", w.ID, w.Source, w.Target, w.Prompt)
+			on := w.On
+			if on == "" {
+				on = "ok"
+			}
+			fmt.Fprintf(&b, "- %s: when [%s] (%s, %d/%d done) → %s: %s\n", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt)
 		}
 		return sdkagent.TextResult(strings.TrimSpace(b.String())), nil
 
 	case "cancel":
+		if err := h.deskAdvisorReadOnlyError("DeskWatch(cancel)"); err != nil {
+			return sdkagent.Result{}, err
+		}
 		id := strings.TrimSpace(args.ID)
 		if id == "" {
 			return sdkagent.Result{}, fmt.Errorf("id is required for cancel")

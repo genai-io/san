@@ -422,7 +422,29 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 			return
 		}
 		h.dsk.resolveApproval(choice)
+
+	case desk.ActionAbort:
+		if !h.foregroundBusy() && h.dsk.resolveApproval == nil {
+			return
+		}
+		h.Interrupt()
+		if resolve := h.dsk.resolveApproval; resolve != nil {
+			resolve(overlay.ApprovalReject)
+		}
+		h.dsk.lastOutcome = desk.OutcomeCancelled
+		h.syncDeskState()
+		h.addNotice(chat.NoticeWarning, "Turn interrupted by Desk")
 	}
+}
+
+func (h *Host) recordDeskTouchedFile(path string) {
+	if h.isDeskHost() || strings.TrimSpace(path) == "" {
+		return
+	}
+	if _, ok := desk.Current(); !ok {
+		return
+	}
+	_ = desk.RecordTouchedFile(h.cwd, path)
 }
 
 func (h *Host) publishDeskApproval(view *perm.PermissionRequest, resolve func(overlay.ApprovalChoice)) {
