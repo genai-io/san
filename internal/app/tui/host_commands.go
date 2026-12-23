@@ -31,12 +31,15 @@ func (h *Host) updateSlashSuggestions(text string) {
 		h.view.Suggestions.SetItems(items)
 		return
 	}
+	profile := h.activeProfile()
 	// @file path suggestions when the trailing token starts with '@'.
-	if atIdx := fileQueryStart(text); atIdx >= 0 {
-		query := text[atIdx+1:]
-		matches := matchFileSuggestions(h.cwd, text[:atIdx], query, 12)
-		h.view.Suggestions.SetItems(matches)
-		return
+	if profile.FileAtSuggest {
+		if atIdx := fileQueryStart(text); atIdx >= 0 {
+			query := text[atIdx+1:]
+			matches := matchFileSuggestions(h.cwd, text[:atIdx], query, 12)
+			h.view.Suggestions.SetItems(matches)
+			return
+		}
 	}
 	if !strings.HasPrefix(text, "/") {
 		h.view.Suggestions.Clear()
@@ -48,6 +51,9 @@ func (h *Host) updateSlashSuggestions(text string) {
 
 	if h.commands != nil {
 		for _, info := range h.commands.Matching(prefix) {
+			if profile.commandDisabled(info.Name) || (h.isDeskHost() && strings.EqualFold(info.Name, "desk")) {
+				continue
+			}
 			name := "/" + info.Name
 			if seen[name] {
 				continue
@@ -94,11 +100,14 @@ func (h *Host) updateSlashSuggestions(text string) {
 			{Name: "/mode", Description: "Toggle Fullscreen / Inline TUI screen mode"},
 			{Name: "/theme", Description: "Toggle Dark / Light theme"},
 		} {
+			if profile.commandDisabled(extra.Name) {
+				continue
+			}
 			if !seen[extra.Name] && strings.HasPrefix(strings.TrimPrefix(extra.Name, "/"), prefix) {
 				matches = append(matches, extra)
 			}
 		}
-	} else if strings.HasPrefix(prefix, "group ") {
+	} else if strings.HasPrefix(prefix, "group ") && !profile.commandDisabled("group") {
 		rawArgs := text[len("/group "):]
 		for _, sub := range groupSuggestionsForHost(rawArgs) {
 			if !seen[sub.Name] {
@@ -106,7 +115,7 @@ func (h *Host) updateSlashSuggestions(text string) {
 				matches = append(matches, sub)
 			}
 		}
-	} else if strings.HasPrefix(prefix, "desk ") {
+	} else if strings.HasPrefix(prefix, "desk ") && !h.isDeskHost() {
 		rawArgs := text[len("/desk "):]
 		for _, sub := range deskSuggestionsForHost(rawArgs) {
 			if !seen[sub.Name] {
@@ -135,11 +144,16 @@ func (h *Host) completeCommand(text string, row, col int) (widget.Completion, bo
 	head := string(runes[:min(col, len(runes))])
 	prefix := strings.TrimPrefix(strings.ToLower(head), "/")
 	if h.commands != nil {
-		if matches := h.commands.Matching(prefix); len(matches) > 0 {
-			full := "/" + matches[0].Name
+		profile := h.activeProfile()
+		for _, m := range h.commands.Matching(prefix) {
+			if profile.commandDisabled(m.Name) || (h.isDeskHost() && strings.EqualFold(m.Name, "desk")) {
+				continue
+			}
+			full := "/" + m.Name
 			if full != head {
 				return widget.Completion{Text: full, Offset: len([]rune(head))}, true
 			}
+			break
 		}
 	}
 	return widget.Completion{}, false
@@ -245,6 +259,10 @@ func (h *Host) handleSlashCommand(text string) bool {
 	cmdName, args, ok := command.ParseCommand(text)
 	if !ok {
 		return false
+	}
+	if notice := h.activeProfile().disabledCommandNotice(cmdName); notice != "" {
+		h.addNotice(chat.NoticeInfo, notice)
+		return true
 	}
 
 	switch cmdName {
@@ -669,7 +687,8 @@ func (h *Host) openCommandPalette() {
 	if h.engine.Mode() == tui.ModeInline {
 		modeName = "inline"
 	}
-	rows := []overlay.ListRow{
+	profile := h.activeProfile()
+	allRows := []overlay.ListRow{
 		{ID: "/models", Name: "Models & Providers", Meta: "/models", Description: "Switch model, adjust thinking effort, connect or configure providers"},
 		{ID: "/settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
 		{ID: "/resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
@@ -693,6 +712,20 @@ func (h *Host) openCommandPalette() {
 		{ID: "/clear", Name: "Clear Conversation", Meta: "Ctrl+L", Description: "Start a fresh session"},
 		{ID: "/quit", Name: "Quit San", Meta: "exit", Description: "Exit San cleanly"},
 	}
+	rows := make([]overlay.ListRow, 0, len(allRows)+3)
+	if h.isDeskHost() {
+		rows = append(rows,
+			overlay.ListRow{ID: "desk-sessions", Name: "Desk Sessions", Meta: "Alt+M", Description: "Switch between Desk and attached sessions"},
+			overlay.ListRow{ID: "/brief", Name: "Desk Brief", Meta: "/brief", Description: "Overview of all attached sessions, watches, and file overlaps"},
+			overlay.ListRow{ID: "/autonomy", Name: "Desk Autonomy", Meta: "/autonomy", Description: "View or switch Desk event autonomy (manual / assist / auto)"},
+		)
+	}
+	for _, r := range allRows {
+		if strings.HasPrefix(r.ID, "/") && profile.commandDisabled(r.ID) {
+			continue
+		}
+		rows = append(rows, r)
+	}
 
 	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
 		Glyph:          "✦",
@@ -705,8 +738,12 @@ func (h *Host) openCommandPalette() {
 		Hints:          "↑/↓ navigate · Enter open · Esc close",
 		OnAction: func(row overlay.ListRow, _ string) {
 			h.dismissOverlay()
-			if row.ID == "find" {
+			switch row.ID {
+			case "find":
 				h.engine.StartSearch()
+				return
+			case "desk-sessions":
+				h.openDeskMemberPicker()
 				return
 			}
 			h.handleSlashCommand(row.ID)

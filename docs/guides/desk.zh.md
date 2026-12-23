@@ -14,6 +14,7 @@
 交互式 `san` 会话默认自动向 Desk 登记——在任意终端（`tmux`、`rex`、Ghostty、VS Code 终端等）直接运行 `san`，需要统一指挥时打开 `san desk` 即可。未启动 `san desk` 时，普通会话零额外 prompt token、零状态栏噪音。
 
 - 默认零参数：直接跑 `san`，另开终端跑 `san desk`
+- 独立持久化与恢复：Desk 对话历史独立保存在 `~/.san/projects/desk/sessions/`（与各代码仓库会话隔离，支持在任意目录恢复）：`san desk -c`（续接最近一次）、`san desk -r [id]`（选择或按 ID 恢复）、`san desk --no-session`（临时会话不落盘）
 - 可选自定义短名：`san --desk-as api`
 - 单会话退出接入：`san --no-desk` 或会话内 `/desk off`（不影响已加入的 Group）
 - 全局关闭自动接入：`SAN_DESK=0` 或在 `~/.san/settings.json` 配置 `"desk": { "autoJoin": false }`

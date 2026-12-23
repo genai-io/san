@@ -14,6 +14,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room and Gr
 Interactive `san` sessions auto-register with Desk by default — start `san` normally in any terminal (`tmux`, `rex`, Ghostty, VS Code, etc.) and open `san desk` whenever you want a unified control room. When `san desk` is not running, attached sessions incur zero extra prompt tokens and zero status-bar clutter.
 
 - Default: run `san` normally, then run `san desk`
+- Resume previous Desk conversations (stored globally under `~/.san/projects/desk/sessions/`, isolated from repository sessions and resumable from any directory): `san desk -c` (latest), `san desk -r [id]` (picker or ID), or `san desk --no-session` (ephemeral)
 - Optional custom name: `san --desk-as api`
 - Opt-out per session: `san --no-desk` or `/desk off` (keeps any horizontal Group intact)
 - Opt-out globally: `SAN_DESK=0` or `"desk": { "autoJoin": false }` in `~/.san/settings.json`

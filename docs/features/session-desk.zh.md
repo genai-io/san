@@ -147,6 +147,8 @@ sequenceDiagram
   - `/clear` 与 `/fork` 自动释放/离开旧槽位并按配置重新接入；`/resume` 按 `sessionID` 认领离线成员（若已在另一进程在线则拒绝 `ErrOnlineElsewhere`）。
   - `/compact` 压缩后通过 `runtime.BuildParams.DeskReminder` 自动补回 `<desk>` reminder。
   - `san desk` 启动时执行 `PruneStale(24h)`，仅清理超过 24 小时且 `inbox/` 与 `ctrl/` 均为空的离线目录，绝不删除 `~/.san/projects/` 下的会话历史。
+  - Desk 自身对话历史独立保存在命名存储 `~/.san/projects/desk/sessions/`（通过 `session.OpenNamedStore`），与各仓库会话彻底隔离，可在任意目录通过 `san desk -c` / `san desk -r [id]` 或控制室内 `/resume` 恢复。
+  - Desk 运行在独立的 `runtimeProfile`（`internal/app/tui/host_profile.go`）下，统一在运行时钩子、`/` 自动补全与命令面板中关闭单仓库编码专属功能（输入框灰字预测、离开自动 Recap、项目自动记忆/自动 Skill、单会话 `/goal` 自动续跑、底部 `GitBar`、`/mode` 切换、`@file` 补全与 `/group` 成员模式）。
 
 ## 模型可见内容与开销控制
 

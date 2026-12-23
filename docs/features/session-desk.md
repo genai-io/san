@@ -147,6 +147,8 @@ sequenceDiagram
   - `/clear` and `/fork` release/leave the outgoing session and re-attach cleanly; `/resume` reclaims offline ownership by `sessionID` (rejecting duplicate online ownership with `ErrOnlineElsewhere`).
   - `/compact` re-emits the `<desk>` reminder via `runtime.BuildParams.DeskReminder`.
   - On `san desk` startup, `PruneStale(24h)` deletes offline `sessions/<name>/` directories whose `state.json` is older than 24h and whose `inbox/` and `ctrl/` are both empty. Session transcripts under `~/.san/projects/` are never touched.
+  - Desk's own conversation history is stored in a dedicated named store (`~/.san/projects/desk/sessions/` via `session.OpenNamedStore`), isolated from repository session stores and resumable from any directory via `san desk -c` / `san desk -r [id]` or `/resume`.
+  - Desk runs under a dedicated `runtimeProfile` (`internal/app/tui/host_profile.go`) that disables single-repo features (ghost prompt suggestions, automatic away-recap, project auto-memory/auto-skill, Autopilot `/goal` missions, bottom `GitBar`, `/mode` inline toggle, `@file` suggestions, and peer `/group` membership) across runtime hooks, slash suggestions, and Command Palette.
 
 ## Model Visibility and Overhead
 

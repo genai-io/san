@@ -59,7 +59,9 @@ func (h *Host) wireReminderProviders() {
 	h.reminders.Register(reminder.ProviderMemoryProject, func() string {
 		return h.cachedProjectInstructions
 	})
-	h.reminders.Register(reminder.ProviderGroup, group.Roster)
+	if h.activeProfile().PeerGroupMember {
+		h.reminders.Register(reminder.ProviderGroup, group.Roster)
+	}
 	h.reminders.Register(reminder.ProviderDesk, h.deskReminder)
 	h.reminders.Register(reminder.ProviderSubagentModels, h.subagentModelsReminder)
 }
@@ -159,14 +161,14 @@ func (h *Host) applyPersonaAgents() {
 }
 
 func (h *Host) autoMemoryStore() system.MemoryStore {
-	if h.settings == nil || !h.settings.AutoMemory() {
+	if !h.activeProfile().AutoMemory || h.settings == nil || !h.settings.AutoMemory() {
 		return ""
 	}
 	return setting.MemoryStoreFor(h.cwd)
 }
 
 func (h *Host) currentAutoMemory() runtime.AutoMemoryConfig {
-	if h.settings == nil {
+	if !h.activeProfile().AutoMemory || h.settings == nil {
 		return runtime.AutoMemoryConfig{}
 	}
 	return runtime.AutoMemoryConfig{

@@ -31,6 +31,7 @@ const (
 	deskMaxRecentReports   = 12
 	deskMaxAutoWakeups     = 4
 	deskMaxWakeQueue       = 8
+	deskWelcomeText        = "San Desk · talk naturally to coordinate sessions, @name to message directly, Tab to flip pages, / for commands"
 )
 
 type deskWatchRule struct {
@@ -140,9 +141,16 @@ func (h *Host) initDeskHost() error {
 	}
 	h.deskMode = dm
 	h.view.enableDeskBar(h.selectDeskPage)
-	h.view.Document.Clear()
 	h.view.Welcome = nil
-	h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, "San Desk · talk naturally to coordinate sessions, @name to message directly, Tab to flip pages, / for commands"))
+	hasHistory := false
+	if h.session != nil {
+		snap := h.session.Snapshot()
+		hasHistory = snap.HasMessages()
+	}
+	if !hasHistory {
+		h.view.Document.Clear()
+		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, deskWelcomeText))
+	}
 	h.engine.SetRoot(h.view.Root)
 
 	for _, m := range desk.Members() {

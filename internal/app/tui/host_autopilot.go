@@ -505,6 +505,9 @@ func (h *Host) autopilotKick(event autopilot.MissionEvent) bool {
 }
 
 func (h *Host) autopilotDecide(trigger autopilotTrigger) bool {
+	if !h.activeProfile().AutopilotMission {
+		return false
+	}
 	ar := h.autoPilot
 	mission := strings.TrimSpace(ar.Mission)
 	if ar.MissionState != setting.MissionRunning || mission == "" {

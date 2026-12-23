@@ -48,7 +48,7 @@ type memoryUpdateReq struct {
 }
 
 func (h *Host) autoMemoryUpdateEnabled() bool {
-	return h.settings != nil && h.settings.MemoryUpdate()
+	return h.activeProfile().AutoMemory && h.settings != nil && h.settings.MemoryUpdate()
 }
 
 func (h *Host) triggerManualMemoryUpdate() {
@@ -280,6 +280,10 @@ func (h *Host) wireAutoSkill(params runtime.BuildParams) {
 }
 
 func (h *Host) syncAutoSkill() {
+	if !h.activeProfile().AutoSkill {
+		h.teardownAutoSkill()
+		return
+	}
 	if h.settings == nil || h.session == nil {
 		return
 	}
@@ -372,7 +376,7 @@ func (h *Host) startAutoUpdate() {
 // ── Ghost Prompt Suggestions & Mission Offer ────────────────────────────────
 
 func (h *Host) promptSuggestionEnabled() bool {
-	return h.autoPilot.Steers.SuggestOn() && !h.autopilotEngaged() && !h.isDeskHost()
+	return h.activeProfile().GhostSuggestions && h.autoPilot.Steers.SuggestOn() && !h.autopilotEngaged()
 }
 
 func (h *Host) clearPromptSuggestion() {
@@ -476,7 +480,8 @@ func (h *Host) refreshMissionOffer() {
 		return
 	}
 	ar := h.autoPilot
-	visible := (ar.MissionState == "" || ar.MissionState == setting.MissionPaused) &&
+	visible := h.activeProfile().AutopilotMission &&
+		(ar.MissionState == "" || ar.MissionState == setting.MissionPaused) &&
 		strings.TrimSpace(ar.Mission) != "" && h.autopilotEngaged() &&
 		!h.autopilotOfferDismissed && !h.streaming && !h.autopilotDeciding
 	if !visible {
