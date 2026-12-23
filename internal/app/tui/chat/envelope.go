@@ -329,6 +329,14 @@ func (a *Envelope) SetExpanded(expanded bool) {
 	a.Changed()
 }
 
+func (a *Envelope) HandleClick(e tui.MouseEvent) bool {
+	if e.Y != 0 || parseEnvelope(a.content).expandedBody() == "" {
+		return false
+	}
+	a.SetExpanded(!a.expanded)
+	return true
+}
+
 func (a *Envelope) SetDockedModalActive(active bool) {
 	if a.dockedModal == active {
 		return
