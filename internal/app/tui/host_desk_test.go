@@ -10,6 +10,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/session"
@@ -567,5 +568,19 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MouseRelease, Button: term.MouseLeft, ScreenX: 20, ScreenY: 2})
 	if sel := h.Engine().Selection(); !strings.Contains(sel, "copy this") {
 		t.Fatalf("expected mouse selection on Desk transcript row 2 to work, got %q", sel)
+	}
+
+	// 8. Member read-only replay renders persisted /recap and /btw notices cleanly (not raw "○ /recap").
+	h.view.Document.Clear()
+	h.appendReadOnlyChatRows([]core.ChatMessage{
+		{Role: core.ChatNotice, Content: chat.RecapNotice("2 files changed", "Finished CI fix for PR #5.")},
+		{Role: core.ChatNotice, Content: "/btw what port?\n\nPort 8080."},
+	})
+	replayPlain := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 100), "\n"))
+	if strings.Contains(replayPlain, "/recap") || !strings.Contains(replayPlain, chat.RecapMark) || !strings.Contains(replayPlain, "Finished CI fix") {
+		t.Fatalf("expected styled Recap card in Desk member replay, got:\n%s", replayPlain)
+	}
+	if strings.Contains(replayPlain, "/btw ") || !strings.Contains(replayPlain, "Port 8080.") {
+		t.Fatalf("expected styled SideNote in Desk member replay, got:\n%s", replayPlain)
 	}
 }

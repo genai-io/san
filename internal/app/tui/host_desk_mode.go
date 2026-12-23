@@ -1261,7 +1261,35 @@ func (h *Host) appendReadOnlyChatRows(rows []core.ChatMessage) {
 				h.view.Document.Append(tc)
 			}
 		case core.ChatNotice:
-			h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
+			switch {
+			case msg.AgentNotice:
+				if chat.IsAgentEnvelope(msg.Content) {
+					env := chat.NewAgentEnvelope(msg.Content, nil, colors)
+					env.SetExpanded(h.expanded)
+					h.view.Document.Append(env)
+				} else {
+					h.view.Document.Append(chat.NewAgentNotice(msg.Content, nil))
+				}
+			case msg.AutoMemoryRecallNotice != nil:
+				h.view.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
+			case strings.HasPrefix(msg.Content, "/memory-recalled "):
+				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
+				if data, ok := chat.ParseMemoryRecallNotice(raw); ok {
+					h.view.Document.Append(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
+				}
+			case msg.AutoMemoryUpdated:
+				h.view.Document.Append(chat.NewMemoryUpdateNotice(msg.Content))
+			case strings.HasPrefix(msg.Content, recapNoticePrefix):
+				rest := strings.TrimPrefix(msg.Content, recapNoticePrefix)
+				facts, body, _ := strings.Cut(rest, "\n\n")
+				h.view.Document.Append(chat.NewRecapSettled(facts, body))
+			case strings.HasPrefix(msg.Content, "/btw "):
+				rest := strings.TrimPrefix(msg.Content, "/btw ")
+				q, a, _ := strings.Cut(rest, "\n\n")
+				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
+			default:
+				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
+			}
 		}
 	}
 }
