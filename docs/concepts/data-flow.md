@@ -160,7 +160,7 @@ next pending item in priority order:
    ② task lifecycle handler → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ append chat.AgentEnvelope / chat.Notice immediately
+                                       ├─ append chat.InboundEnvelope / chat.Notice immediately
                                        ├─ idle: start new turn with <task-notification>
                                        └─ running: runtime.SendInput(content)
                                        ▼

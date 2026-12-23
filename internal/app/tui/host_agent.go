@@ -591,8 +591,8 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 	}
 	h.refreshTracker()
 
-	if chat.IsAgentEnvelope(msg.Content) {
-		env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, h.agentColors())
+	if chat.IsInboundEnvelope(msg.Content) {
+		env := chat.NewInboundEnvelope(msg.Content, h.agentIdentities, h.agentColors())
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
 		// Keep an empty streaming assistant node below arrived notices so its

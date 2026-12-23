@@ -281,8 +281,8 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 			if msg.ToolResult != nil {
 				continue
 			}
-			if chat.IsAgentEnvelope(msg.Content) {
-				env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+			if chat.IsInboundEnvelope(msg.Content) {
+				env := chat.NewInboundEnvelope(msg.Content, identities, colors)
 				if memberColors != nil {
 					env.SetMemberColors(memberColors)
 				}
@@ -374,8 +374,8 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 		case core.ChatNotice:
 			switch {
 			case msg.AgentNotice:
-				if chat.IsAgentEnvelope(msg.Content) {
-					env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+				if chat.IsInboundEnvelope(msg.Content) {
+					env := chat.NewInboundEnvelope(msg.Content, identities, colors)
 					if memberColors != nil {
 						env.SetMemberColors(memberColors)
 					}

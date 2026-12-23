@@ -164,7 +164,7 @@ sequenceDiagram
 - **审批仅限人类**：Desk AI 无任何审批工具；Worker 处理 `ActionApprovalDecision` 时严格校验 `from == "desk"`、`approval.id` 匹配，以及原请求的 `OnceOnly` 和 `AllowRules`（遵守 `docs/operations/dependency-rules.md` 第 4 条）。
 - **不可绕过的 `yolo` 提权确认**：`DeskSession(update, mode=yolo)` 归入 `setting.UnrecoverableReason`（`ConfirmationTier`），Autopilot 裁判、会话级放行和项目级永久放行均无法豁免；Worker 侧对 `settings == nil || !AllowBypass()` 默认拒绝（fail-closed）。
 - **外部内容隔离与转义**：Worker 汇报（`FormatReport`）与 `DeskSession(inspect)` 尾部（`FormatInspect`）均包裹 `<desk-report untrusted="true">`，并对 `desk-report` / `desk-message` / `system-reminder` / `desk` 标签做大小写不敏感转义。
-- **终端输入净化**：`DeskBar`、`DeskInbound`、`DeskOutbound`、`AgentEnvelope`、`Composer`、`StatusBar`、`compactToolLabel` 及 OSC 标题写入均剥离 ANSI 转义与控制字符；Desk 完全保持终端无关，不绑定任何特定终端或复用器。
+- **终端输入净化**：`DeskBar`、`DeskInbound`、`DeskOutbound`、`InboundEnvelope`、`Composer`、`StatusBar`、`compactToolLabel` 及 OSC 标题写入均剥离 ANSI 转义与控制字符；Desk 完全保持终端无关，不绑定任何特定终端或复用器。
 
 ## 实现位置
 
@@ -173,7 +173,7 @@ sequenceDiagram
 | `internal/desk/` | 磁盘布局（`sessions/<name>/`）、原子注册/改名/更新/清理、`Message` 与 `Control` 队列、`FormatInbound`/`FormatReport`/`FormatInspect`、无锁 `InspectSessionTail`。 |
 | `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`DeskSession` 权限策略与 `ConfirmationTier`。 |
 | `internal/tool/agent/sendmessage.go` | 主对话通过 `SendMessage(to: "desk")` 向 `~/.san/desk/inbox/` 汇报。 |
-| `internal/app/tui/chat/` | `DeskBar`（`tui.MouseHandler`、缓存、排序、溢出）、`DeskInbound`、`DeskOutbound`、Desk `AgentEnvelope`（`◎ Desk` / `◉ Desk [broadcast]`）、`Composer` 目标前缀、`StatusBar` 徽标、Desk 工具摘要头。 |
+| `internal/app/tui/chat/` | `DeskBar`（`tui.MouseHandler`、缓存、排序、溢出）、`DeskInbound`、`DeskOutbound`、Desk `InboundEnvelope`（`◎ Desk` / `◉ Desk [broadcast]`）、`Composer` 目标前缀、`StatusBar` 徽标、Desk 工具摘要头。 |
 | `internal/app/tui/host_desk.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、远程配置、审批发布/清理与生命周期钩子。 |
 | `internal/app/tui/host_desk_mode.go` | `san desk` 控制室主循环、远程审批卡片中继、异步无锁成员页、广播聚合、Watch 接力与快捷键。 |
 | `internal/app/tui/host_desk_tools.go` | `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 四个原生工具实现。 |

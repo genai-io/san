@@ -660,8 +660,8 @@ func (h *Host) deliverDeskMessages(msgs []desk.Message) {
 	for i, msg := range claimed {
 		body := desk.FormatInbound(msg)
 		bodies[i] = body
-		if chat.IsAgentEnvelope(body) {
-			env := chat.NewAgentEnvelope(body, h.agentIdentities, h.agentColors())
+		if chat.IsInboundEnvelope(body) {
+			env := chat.NewInboundEnvelope(body, h.agentIdentities, h.agentColors())
 			env.SetExpanded(h.expanded)
 			h.allEnvelopes = append(h.allEnvelopes, env)
 			h.view.Document.Append(env)

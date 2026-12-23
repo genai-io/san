@@ -141,11 +141,11 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("oversized result must include output-file attribute: ok=%v content=%q", ok, msg.Content)
 	}
 
-	// 4. AgentEnvelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
-	env := chat.NewAgentEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())
+	// 4. InboundEnvelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
+	env := chat.NewInboundEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())
 	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160), "\n"))
 	if !strings.Contains(envPlain, "● Run go version · Completed") {
-		t.Fatalf("AgentEnvelope render = %q, want %q", envPlain, "● Run go version · Completed")
+		t.Fatalf("InboundEnvelope render = %q, want %q", envPlain, "● Run go version · Completed")
 	}
 
 	// 5. Wide terminal width: AssistantMessage and SideNote must use full width rather than capping at 100 cols.
