@@ -154,7 +154,7 @@ func TestRecorderUserTurns(t *testing.T) {
 	const prefix = "/recap "
 	turn("an input with a tool", true)
 	turn("generated follow-up", false)
-	if got := recorderSnapshot(s).UserTurnsSinceNotice(prefix); got != 1 || ran != 1 {
+	if got := recorderSnapshot(s).UserTurnsSinceAnnotation(prefix); got != 1 || ran != 1 {
 		t.Fatalf("want one user turn and one tool execution, got turns=%d tools=%d", got, ran)
 	}
 	if err := s.Append(t.Context(), Event{Payload: AnnotationAddPayload{Text: prefix + "status"}}); err != nil {
@@ -176,7 +176,7 @@ func TestRecorderUserTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := replayed.UserTurnsSinceNotice(prefix); got != 1 {
+	if got := replayed.UserTurnsSinceAnnotation(prefix); got != 1 {
 		t.Fatalf("replayed session counted %d turns since last recap, want 1", got)
 	}
 }

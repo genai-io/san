@@ -429,12 +429,12 @@ func (h *Host) reloadSettingsLive() {
 
 func (h *Host) openModelPicker() {
 	if h.store == nil {
-		h.addNotice(chat.NoticeWarning, "Model store unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Model store unavailable.")
 		return
 	}
 	choices, providers := h.buildModelPickerData()
 	if len(choices) == 0 && len(providers) == 0 {
-		h.addNotice(chat.NoticeWarning, "No providers available.")
+		h.addAnnotation(chat.AnnotationWarning, "No providers available.")
 		return
 	}
 
@@ -505,7 +505,7 @@ func (h *Host) openModelPicker() {
 				return
 			}
 			if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
-				h.addNotice(chat.NoticeWarning, fmt.Sprintf("Auto activated for this session, but saving settings failed: %v", err))
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Auto activated for this session, but saving settings failed: %v", err))
 			} else {
 				h.reloadSettingsLive()
 			}
@@ -741,7 +741,7 @@ func (h *Host) applyMainSlotLive() {
 	}
 	if setting.IsAutoModel(cfg.Model) {
 		if err := h.activateAutoMain(); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to activate Auto: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to activate Auto: %v", err))
 		}
 		return
 	}
@@ -752,7 +752,7 @@ func (h *Host) applyMainSlotLive() {
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
 		if err := h.runtime.Stop(context.Background()); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to stop active runtime: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to stop active runtime: %v", err))
 			return
 		}
 	}
@@ -825,7 +825,7 @@ func (h *Host) activateAutoMain() error {
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {
 	if err := h.switchModelErr(picked); err != nil {
-		h.addNotice(chat.NoticeError, err.Error())
+		h.addAnnotation(chat.AnnotationError, err.Error())
 	}
 }
 

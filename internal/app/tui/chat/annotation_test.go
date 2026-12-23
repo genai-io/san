@@ -10,35 +10,32 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-func TestNoticeAlignmentIconsAndInPlaceUpdate(t *testing.T) {
+func TestAnnotationAlignmentIconsAndInPlaceUpdate(t *testing.T) {
 	ctx := tui.RenderContext{Theme: LightTheme()}
 
-	n := NewNotice(NoticeInfo, "Fetching Copilot quota…")
+	n := NewAnnotation(AnnotationInfo, "Fetching Copilot quota…")
 	got := ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "○ Fetching Copilot quota…\n" {
-		t.Fatalf("info notice = %q, want %q", got, "○ Fetching Copilot quota…\n")
+		t.Fatalf("info annotation = %q, want %q", got, "○ Fetching Copilot quota…\n")
 	}
 
-	// Updating in place swaps icon and body on the same component without extra indent.
-	n.Set(NoticeSuccess, "Copilot Premium 10.4% left (17d 12h)")
+	n.Set(AnnotationSuccess, "Copilot Premium 10.4% left (17d 12h)")
 	got = ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "✓ Copilot Premium 10.4% left (17d 12h)\n" {
-		t.Fatalf("updated success notice = %q, want %q", got, "✓ Copilot Premium 10.4% left (17d 12h)\n")
+		t.Fatalf("updated success annotation = %q, want %q", got, "✓ Copilot Premium 10.4% left (17d 12h)\n")
 	}
 
-	// Multi-line body wraps/continues on column 2, aligned under the first line's text.
-	n.Set(NoticeWarning, "line one\nline two")
+	n.Set(AnnotationWarning, "line one\nline two")
 	got = ansi.Strip(strings.Join(n.Render(ctx, 80), "\n"))
 	if got != "⚠ line one\n  line two\n" {
-		t.Fatalf("multiline warning notice = %q, want %q", got, "⚠ line one\n  line two\n")
+		t.Fatalf("multiline warning annotation = %q, want %q", got, "⚠ line one\n  line two\n")
 	}
 }
 
-func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
+func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	// Normal pick renders compactly as a hanging child line matching autopilot style.
-	n1 := NewAutoRouteNotice(AutoRouteTransition{
+	n1 := NewAutoRouteAnnotation(AutoRouteTransition{
 		Show:   true,
 		Model:  "Gemini 4 Neon",
 		Effort: "low",
@@ -78,7 +75,7 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
-	n2 := NewAutoRouteNotice(AutoRouteTransition{
+	n2 := NewAutoRouteAnnotation(AutoRouteTransition{
 		Show:      true,
 		Model:     "Gemini 4 Neon",
 		Effort:    "high",
@@ -126,7 +123,7 @@ func TestAutoRouteNoticeAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation from simple to standard must say "standard", not "complex".
-	nStdEsc := NewAutoRouteNotice(AutoRouteTransition{
+	nStdEsc := NewAutoRouteAnnotation(AutoRouteTransition{
 		Show:      true,
 		Model:     "GPT-5.4",
 		Effort:    "medium",

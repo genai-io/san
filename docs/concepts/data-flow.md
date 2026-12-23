@@ -24,7 +24,7 @@ AI agent CLIs. Three primitives drive all control flow:
 - **Containers + cached `tui.Node` leaves** — upper containers (`Box`, `Stack`,
   `ScrollView`, `List`) own layout and virtualization; leaf `tui.Component`
   structs (`chat.UserMessage`, `chat.AssistantMessage`, `chat.ToolCall`,
-  `chat.Notice`, `chat.Composer`, `chat.Tracker`, `chat.WaitIndicator`,
+  `chat.Annotation`, `chat.Composer`, `chat.Tracker`, `chat.WaitIndicator`,
   `chat.StatusBar`, `chat.GitBar`, and `overlay.*`) embed `tui.Node`. Mutating a
   leaf calls `Changed()` (also notifying any parent `List` in `O(1)`); unchanged
   leaves hit `Node.Cache` keyed by `(width, theme.Version)`.
@@ -116,7 +116,7 @@ User types `/clear`, presses **Enter**.
   active runtime, shuts down the previous session's hook engine, calls
   `resetSessionScopedState()` to isolate `sessionPerms`, `fileViews`,
   `fileCache`, and any in-flight compaction or branch summary, creates a fresh
-  draft session, resets `View.Document`, and appends a `chat.Notice`).
+  draft session, resets `View.Document`, and appends a `chat.Annotation`).
 - Interactive panels (`/models`, `/resume`, `/settings`, `/reflect`, `/tasks`,
   `/memory`, `/tree`, `/mcp`, `/plugin`, `/skills`, `/agents`, `/persona`,
   `/autopilot`) mount an `overlay.*` node via `engine.ShowOverlay(...)`.
@@ -157,7 +157,7 @@ Three distinct primitives separate what the human sees from what the model sees:
 | Primitive | Audience | Examples |
 | --- | --- | --- |
 | `*-message` (`chat.Envelope`) | **LLM + human** | `<task-message>`, `<agent-message>`, `<group-message>`, `<desk-message>` (injected into model history, collapsible in TUI) |
-| `Notice` (`chat.Notice` / `RichNotice`) | **Human only** | Local command feedback, status notices, `/btw` and Desk transcript annotations (never sent to the LLM) |
+| `Annotation` (`session.Annotation` / `chat.Annotation`) | **Human only** | Session-fact annotations persisted for replay (`/btw`, `/recap`, Memory recall, Desk cards) and transient UI feedback (never sent to the LLM) |
 | `Reminder` (`<system-reminder>`) | **LLM only** | Runtime nudges and host context injected via `internal/runtime/reminder` (hidden from the TUI transcript) |
 
 ### Subagent completion → main agent
@@ -170,7 +170,7 @@ Three distinct primitives separate what the human sees from what the model sees:
    ② task lifecycle handler → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ append chat.Envelope / chat.Notice immediately
+                                       ├─ append chat.Envelope / chat.Annotation immediately
                                        ├─ idle: start new turn with <task-message>
                                        └─ running: runtime.SendInput(content)
                                        ▼

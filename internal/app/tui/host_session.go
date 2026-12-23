@@ -210,7 +210,7 @@ func (h *Host) resetConversation() {
 		h.view.Welcome.Invalidate()
 		h.view.Document.Append(h.view.Welcome)
 	} else if h.isDeskHost() {
-		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, deskWelcomeText))
+		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, deskWelcomeText))
 		h.resetDeskAutoTurnOnHumanInput()
 	}
 	h.bindSessionLifecycle()
@@ -298,7 +298,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				if summaryLabel == "" {
 					summaryLabel = "≡ Conversation compacted."
 				}
-				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, summaryLabel))
+				h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, summaryLabel))
 				continue
 			}
 			if core.IsOutputLimitResumePrompt(msg.Content) {
@@ -371,9 +371,9 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				h.view.Document.Append(tc)
 			}
 
-		case core.ChatNotice:
+		case core.ChatAnnotation:
 			switch {
-			case msg.AgentNotice:
+			case msg.AgentAnnotation:
 				if chat.IsEnvelope(msg.Content) {
 					env := chat.NewEnvelope(msg.Content, identities, colors)
 					if memberColors != nil {
@@ -385,41 +385,41 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 					}
 					h.view.Document.Append(env)
 				} else {
-					h.view.Document.Append(chat.NewAgentNotice(msg.Content, memberColors))
+					h.view.Document.Append(chat.NewAgentAnnotation(msg.Content, memberColors))
 				}
-			case msg.AutoMemoryRecallNotice != nil:
-				h.view.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
+			case msg.AutoMemoryRecallAnnotation != nil:
+				h.view.Document.Append(chat.NewMemoryRecallAnnotation(msg.AutoMemoryRecallAnnotation.Titles, msg.AutoMemoryRecallAnnotation.Compact))
 			case strings.HasPrefix(msg.Content, "/memory-recalled "):
 				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
-				if data, ok := chat.ParseMemoryRecallNotice(raw); ok {
-					h.view.Document.Append(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
+				if data, ok := chat.ParseMemoryRecallAnnotation(raw); ok {
+					h.view.Document.Append(chat.NewMemoryRecallAnnotation(data.Titles, data.Compact))
 				}
 			case msg.AutoMemoryUpdated:
-				h.view.Document.Append(chat.NewMemoryUpdateNotice(msg.Content))
-			case strings.HasPrefix(msg.Content, recapNoticePrefix):
-				rest := strings.TrimPrefix(msg.Content, recapNoticePrefix)
+				h.view.Document.Append(chat.NewMemoryUpdateAnnotation(msg.Content))
+			case strings.HasPrefix(msg.Content, recapAnnotationPrefix):
+				rest := strings.TrimPrefix(msg.Content, recapAnnotationPrefix)
 				facts, body, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewRecapSettled(facts, body))
 			case strings.HasPrefix(msg.Content, "/btw "):
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
-			case strings.HasPrefix(msg.Content, chat.DeskInboundNoticePrefix):
-				raw := strings.TrimPrefix(msg.Content, chat.DeskInboundNoticePrefix)
-				if in, ok := chat.ParseDeskInboundNotice(raw); ok {
+			case strings.HasPrefix(msg.Content, chat.DeskInboundAnnotationPrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskInboundAnnotationPrefix)
+				if in, ok := chat.ParseDeskInboundAnnotation(raw); ok {
 					in.SetExpanded(h.expanded)
 					if trackLive {
 						h.allDeskInbounds = append(h.allDeskInbounds, in)
 					}
 					h.view.Document.Append(in)
 				}
-			case strings.HasPrefix(msg.Content, chat.DeskOutboundNoticePrefix):
-				raw := strings.TrimPrefix(msg.Content, chat.DeskOutboundNoticePrefix)
-				if out, ok := chat.ParseDeskOutboundNotice(raw); ok {
+			case strings.HasPrefix(msg.Content, chat.DeskOutboundAnnotationPrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskOutboundAnnotationPrefix)
+				if out, ok := chat.ParseDeskOutboundAnnotation(raw); ok {
 					h.view.Document.Append(out)
 				}
 			default:
-				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
+				h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, msg.Content))
 			}
 		}
 	}

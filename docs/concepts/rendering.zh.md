@@ -44,7 +44,7 @@ Root (tui.VStack)
  │           ├── chat.UserMessage
  │           ├── chat.AssistantMessage（思考 + widget.Markdown）
  │           ├── chat.ToolCall        （随时就地折叠/展开）
- │           ├── chat.Notice          （记忆 / 摘要 / 系统通知）
+ │           ├── chat.Annotation      （记忆 / 摘要 / 系统旁注）
  │           ├── chat.BtwCard
  │           └── chat.ContextUsageView
  └── Dock (tui.VStack).Min(1)
@@ -168,6 +168,6 @@ Root (tui.VStack)
 | 欢迎页、用户/助手消息 | [`internal/app/tui/chat/welcome.go`](../../internal/app/tui/chat/welcome.go)、[`message.go`](../../internal/app/tui/chat/message.go) |
 | 零依赖代码语法高亮 | [`internal/app/tui/chat/code_highlight.go`](../../internal/app/tui/chat/code_highlight.go) |
 | 工具调用、Shell、Diff、记忆、子 Agent 块 | [`internal/app/tui/chat/tool.go`](../../internal/app/tui/chat/tool.go)、[`tool_shell.go`](../../internal/app/tui/chat/tool_shell.go)、[`tool_diff.go`](../../internal/app/tui/chat/tool_diff.go)、[`tool_agent.go`](../../internal/app/tui/chat/tool_agent.go) |
-| 通知、Recap、`/btw`、`/context` | [`internal/app/tui/chat/notice.go`](../../internal/app/tui/chat/notice.go)、[`recap.go`](../../internal/app/tui/chat/recap.go)、[`btw.go`](../../internal/app/tui/chat/btw.go)、[`context_usage.go`](../../internal/app/tui/chat/context_usage.go) |
+| 旁注、Recap、`/btw`、`/context` | [`internal/app/tui/chat/annotation.go`](../../internal/app/tui/chat/annotation.go)、[`recap.go`](../../internal/app/tui/chat/recap.go)、[`btw.go`](../../internal/app/tui/chat/btw.go)、[`context_usage.go`](../../internal/app/tui/chat/context_usage.go) |
 | 底部 Dock：输入框、队列、任务、等待、状态、Git | [`internal/app/tui/chat/composer.go`](../../internal/app/tui/chat/composer.go)、[`queue.go`](../../internal/app/tui/chat/queue.go)、[`tracker.go`](../../internal/app/tui/chat/tracker.go)、[`wait.go`](../../internal/app/tui/chat/wait.go)、[`statusbar.go`](../../internal/app/tui/chat/statusbar.go)、[`gitbar.go`](../../internal/app/tui/chat/gitbar.go) |
 | 贴底提示与居中浮层 | [`internal/app/tui/overlay/`](../../internal/app/tui/overlay/) |

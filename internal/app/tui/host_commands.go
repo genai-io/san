@@ -261,7 +261,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 		return false
 	}
 	if notice := h.activeProfile().disabledCommandNotice(cmdName); notice != "" {
-		h.addNotice(chat.NoticeInfo, notice)
+		h.addAnnotation(chat.AnnotationInfo, notice)
 		return true
 	}
 
@@ -303,7 +303,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 		return true
 
 	case "config":
-		h.addNotice(chat.NoticeInfo, "/config is deprecated — use /settings.")
+		h.addAnnotation(chat.AnnotationInfo, "/config is deprecated — use /settings.")
 		h.openSettingsPanel()
 		return true
 
@@ -350,7 +350,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 			h.openSessionPickerFiltered(true)
 		case trimmed != "":
 			if err := h.resumeSessionByID(context.Background(), trimmed); err != nil {
-				h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resume %s: %v", trimmed, err))
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to resume %s: %v", trimmed, err))
 			}
 		default:
 			h.openSessionPicker()
@@ -426,7 +426,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 			h.runDeskBroadcast(args, false)
 			return true
 		}
-		h.addNotice(chat.NoticeWarning, "/all is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/all is only available inside san desk.")
 		return true
 
 	case "all?":
@@ -434,7 +434,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 			h.runDeskBroadcast(args, true)
 			return true
 		}
-		h.addNotice(chat.NoticeWarning, "/all? is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/all? is only available inside san desk.")
 		return true
 
 	case "link":
@@ -450,7 +450,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 			h.handleDeskBriefCommand()
 			return true
 		}
-		h.addNotice(chat.NoticeWarning, "/brief is only available inside san desk.")
+		h.addAnnotation(chat.AnnotationWarning, "/brief is only available inside san desk.")
 		return true
 
 	case "drop":
@@ -517,7 +517,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 	if strings.Contains(cmdName, "/") {
 		return false
 	}
-	h.addNotice(chat.NoticeWarning, fmt.Sprintf("Unknown command /%s. Type /help for available commands.", cmdName))
+	h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Unknown command /%s. Type /help for available commands.", cmdName))
 	return true
 }
 
@@ -527,7 +527,7 @@ func (h *Host) submitOrQueue(prompt string) {
 
 func (h *Host) submitOrQueueWithDisplay(prompt, display string) {
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, noProviderMsg)
+		h.addAnnotation(chat.AnnotationWarning, noProviderMsg)
 		h.openModelPicker()
 		return
 	}
@@ -596,18 +596,18 @@ func (h *Host) showHelp() {
 	b.WriteString("  [TUI]\n")
 	b.WriteString(fmt.Sprintf("    /%-16s %s\n", "mode", "Toggle Fullscreen / Inline TUI screen mode"))
 	b.WriteString(fmt.Sprintf("    /%-16s %s\n", "theme", "Toggle Dark / Light theme"))
-	h.addNotice(chat.NoticeInfo, strings.TrimRight(b.String(), "\n"))
+	h.addAnnotation(chat.AnnotationInfo, strings.TrimRight(b.String(), "\n"))
 }
 
 func (h *Host) forkCurrentSession() {
 	if h.session == nil || h.sessions == nil {
-		h.addNotice(chat.NoticeWarning, "No active session to fork.")
+		h.addAnnotation(chat.AnnotationWarning, "No active session to fork.")
 		return
 	}
 	origID := h.session.ID()
 	forked, err := h.session.Fork(context.Background(), session.ForkOptions{})
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Fork failed: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Fork failed: %v", err))
 		return
 	}
 	if h.runtime != nil && h.runtime.Active() {
@@ -623,7 +623,7 @@ func (h *Host) forkCurrentSession() {
 	h.releaseDeskOnSwitch()
 	h.autoJoinDeskIfConfigured()
 	h.bindSessionLifecycle()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
 }
 
 func (h *Host) renameSession(args string) {
@@ -634,17 +634,17 @@ func (h *Host) renameSession(args string) {
 	name, role, _ := strings.Cut(args, "--role")
 	name, role = strings.TrimSpace(name), strings.Trim(strings.TrimSpace(role), `"'`)
 	if name == "" && role == "" {
-		h.addNotice(chat.NoticeInfo, "Usage: /name [session-name] [--role TEXT]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /name [session-name] [--role TEXT]")
 		return
 	}
 	if h.session == nil {
-		h.addNotice(chat.NoticeWarning, "No active session.")
+		h.addAnnotation(chat.AnnotationWarning, "No active session.")
 		return
 	}
 	var out []string
 	if name != "" {
 		if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{Title: session.SetField(name)}); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to rename session: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to rename session: %v", err))
 			return
 		}
 		out = append(out, "Session renamed to: "+name)
@@ -656,7 +656,7 @@ func (h *Host) renameSession(args string) {
 	deskRoleSaved := false
 	if _, inDesk := desk.Current(); inDesk && (groupName != "" || role != "") {
 		if err := h.renameDeskMember(groupName, role); err != nil {
-			h.addNotice(chat.NoticeWarning, fmt.Sprintf("Desk rename failed: %v", err))
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk rename failed: %v", err))
 		} else {
 			if groupName != "" {
 				out = append(out, "desk: "+groupName)
@@ -679,7 +679,7 @@ func (h *Host) renameSession(args string) {
 			out = append(out, "join a group with /group join to publish --role")
 		}
 	}
-	h.addNotice(chat.NoticeSuccess, strings.Join(out, " · "))
+	h.addAnnotation(chat.AnnotationSuccess, strings.Join(out, " · "))
 }
 
 func (h *Host) openCommandPalette() {
@@ -815,7 +815,7 @@ func (h *Host) handleModelsCommand(rawArgs string) {
 	case "auto", "router", "instruction":
 		h.handleModelsAutoCommand(rest)
 	default:
-		h.addNotice(chat.NoticeInfo, "Usage: /models  |  /models auto [init [project] | reset | <instruction>]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /models  |  /models auto [init [project] | reset | <instruction>]")
 	}
 }
 
@@ -830,7 +830,7 @@ func (h *Host) handleModelsAutoCommand(args string) {
 			text = llm.DefaultAutoRoutingInstruction
 			source = "default"
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Auto instruction (%s):\n%s\n\nCommands: /models auto init [project] · /models auto <text> · /models auto reset", source, text))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Auto instruction (%s):\n%s\n\nCommands: /models auto init [project] · /models auto <text> · /models auto reset", source, text))
 		return
 	}
 
@@ -845,35 +845,35 @@ func (h *Host) handleModelsAutoCommand(args string) {
 		case "project":
 			scope = setting.ScopeProject
 		default:
-			h.addNotice(chat.NoticeError, "Usage: /models auto init [user | project]")
+			h.addAnnotation(chat.AnnotationError, "Usage: /models auto init [user | project]")
 			return
 		}
 		path, err := setting.AutoInstructionFilePath(scope, h.cwd)
 		if err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to resolve %s path: %v", setting.AutoInstructionFilename, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to resolve %s path: %v", setting.AutoInstructionFilename, err))
 			return
 		}
 		if _, err := os.Stat(path); err == nil {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Already exists: %s", path))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Already exists: %s", path))
 			return
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to create directory: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to create directory: %v", err))
 			return
 		}
 		content := llm.DefaultAutoRoutingInstruction + "\n"
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to write %s: %v", path, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to write %s: %v", path, err))
 			return
 		}
 		if h.reminders != nil {
 			h.reminders.RequeueSystemReminders()
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Created %s (edit it to override the default Auto instruction).", path))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Created %s (edit it to override the default Auto instruction).", path))
 
 	case "reset", "clear":
 		if err := setting.UpdateAutoInstructionAt("", setting.ScopeUser); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to reset Auto instruction: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to reset Auto instruction: %v", err))
 			return
 		}
 		h.reloadSettingsLive()
@@ -885,14 +885,14 @@ func (h *Host) handleModelsAutoCommand(args string) {
 			effectiveSettingsInst = h.settings.Snapshot().AutoInstruction
 		}
 		if _, source := setting.ResolveAutoInstruction(h.cwd, effectiveSettingsInst); source != "" {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Cleared user settings.autoInstruction, but %s is still active.", source))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Cleared user settings.autoInstruction, but %s is still active.", source))
 			return
 		}
-		h.addNotice(chat.NoticeInfo, "Auto instruction reset to default.")
+		h.addAnnotation(chat.AnnotationInfo, "Auto instruction reset to default.")
 
 	default:
 		if err := setting.UpdateAutoInstructionAt(args, setting.ScopeUser); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to save Auto instruction: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save Auto instruction: %v", err))
 			return
 		}
 		h.reloadSettingsLive()
@@ -904,9 +904,9 @@ func (h *Host) handleModelsAutoCommand(args string) {
 			effectiveSettingsInst = h.settings.Snapshot().AutoInstruction
 		}
 		if _, source := setting.ResolveAutoInstruction(h.cwd, effectiveSettingsInst); source != "settings.json" && source != "" {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Saved to settings.json, but %s currently takes precedence.", source))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Saved to settings.json, but %s currently takes precedence.", source))
 			return
 		}
-		h.addNotice(chat.NoticeInfo, "Auto instruction updated.")
+		h.addAnnotation(chat.AnnotationInfo, "Auto instruction updated.")
 	}
 }

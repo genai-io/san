@@ -87,34 +87,34 @@ func (h *Host) handleContextCommand(args string) {
 
 func (h *Host) handleContextLimit(args string) {
 	if h.store == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, "No model selected. Use /models to select a model first.")
+		h.addAnnotation(chat.AnnotationWarning, "No model selected. Use /models to select a model first.")
 		return
 	}
 	args = strings.TrimSpace(args)
 	if args == "reset" {
 		if err := h.store.ClearContextLimitFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 		h.refreshStatus()
-		h.addNotice(chat.NoticeSuccess, "Cleared context limit override for "+h.currentModel.ModelID+".")
+		h.addAnnotation(chat.AnnotationSuccess, "Cleared context limit override for "+h.currentModel.ModelID+".")
 		return
 	}
 	var window, output int
 	if _, err := fmt.Sscanf(args, "%d %d", &window, &output); err != nil || window <= 0 || output <= 0 {
-		h.addNotice(chat.NoticeInfo, "Usage:\n  /context limit <window> <output>  override the current model's context window and max output\n  /context limit reset              drop the override")
+		h.addAnnotation(chat.AnnotationInfo, "Usage:\n  /context limit <window> <output>  override the current model's context window and max output\n  /context limit reset              drop the override")
 		return
 	}
 	if output >= window {
-		h.addNotice(chat.NoticeWarning, "Max output must be smaller than the context window.")
+		h.addAnnotation(chat.AnnotationWarning, "Max output must be smaller than the context window.")
 		return
 	}
 	if err := h.store.SetContextLimitFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, window, output); err != nil {
-		h.addNotice(chat.NoticeError, err.Error())
+		h.addAnnotation(chat.AnnotationError, err.Error())
 		return
 	}
 	h.refreshStatus()
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("%s: window %s · max output %s · safe prompt budget %s",
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("%s: window %s · max output %s · safe prompt budget %s",
 		h.currentModel.ModelID,
 		chat.FormatTokenCount(window),
 		chat.FormatTokenCount(output),
@@ -126,24 +126,24 @@ func (h *Host) handleContextLimit(args string) {
 
 func (h *Host) handleCompactCommand(args string) {
 	if h.provider == nil || h.currentModel == nil {
-		h.addNotice(chat.NoticeWarning, noProviderMsg)
+		h.addAnnotation(chat.AnnotationWarning, noProviderMsg)
 		return
 	}
 	if h.streaming {
-		h.addNotice(chat.NoticeWarning, "Cannot compact while streaming.")
+		h.addAnnotation(chat.AnnotationWarning, "Cannot compact while streaming.")
 		return
 	}
 	if h.compacting {
-		h.addNotice(chat.NoticeInfo, "Compaction is already in progress.")
+		h.addAnnotation(chat.AnnotationInfo, "Compaction is already in progress.")
 		return
 	}
 	if h.branchSummarizing {
-		h.addNotice(chat.NoticeWarning, "Cannot compact while summarizing a branch.")
+		h.addAnnotation(chat.AnnotationWarning, "Cannot compact while summarizing a branch.")
 		return
 	}
 	resolved, rerr := h.routeSlot(setting.SlotCompaction)
 	if rerr != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction model unavailable: %v", rerr))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Compaction model unavailable: %v", rerr))
 		return
 	}
 	client := resolved.Client(h.store, 0)
@@ -153,7 +153,7 @@ func (h *Host) handleCompactCommand(args string) {
 	native := h.activeMessages()
 	msgs := client.RequestMessages(native)
 	if len(msgs) < core.MinMessagesToCompact {
-		h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+		h.addAnnotation(chat.AnnotationInfo, "Not enough conversation history to compact.")
 		return
 	}
 
@@ -214,10 +214,10 @@ func (h *Host) handleCompactCommand(args string) {
 					_ = res.Completion.Close()
 				}
 				if errors.Is(res.Err, runtime.ErrNothingToCompact) {
-					h.addNotice(chat.NoticeInfo, "Not enough conversation history to compact.")
+					h.addAnnotation(chat.AnnotationInfo, "Not enough conversation history to compact.")
 					h.drainIdleQueues()
 				} else if !errors.Is(res.Err, context.Canceled) {
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction failed: %v", res.Err))
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Compaction failed: %v", res.Err))
 					h.drainIdleQueues()
 				}
 				return
@@ -227,7 +227,7 @@ func (h *Host) handleCompactCommand(args string) {
 					h.compacting = false
 					h.view.Wait.Stop()
 					_ = res.Completion.Close()
-					h.addNotice(chat.NoticeError, fmt.Sprintf("Compaction apply failed: %v", err))
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Compaction apply failed: %v", err))
 					h.drainIdleQueues()
 					return
 				} else if accepted {
@@ -250,13 +250,13 @@ func (h *Host) handleCompactCommand(args string) {
 					h.compressions++
 					h.routeState.Compacted = true
 					h.refreshStatus()
-					h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
+					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
 					h.drainIdleQueues()
 					return
 				}
 				_ = res.Completion.Close()
 			}
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
 			h.drainIdleQueues()
 		})
 	}()
@@ -275,12 +275,12 @@ func (h *Host) handleBtwCommand(args string) {
 	}
 	resolved, rerr := h.routeSlot(setting.SlotBtw)
 	if rerr != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Side question model unavailable: %v", rerr))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Side question model unavailable: %v", rerr))
 		return
 	}
 	client := resolved.Client(h.store, 0)
 	if client == nil {
-		h.addNotice(chat.NoticeWarning, noProviderMsg)
+		h.addAnnotation(chat.AnnotationWarning, noProviderMsg)
 		return
 	}
 	sysPrompt, schemas := h.asidePrefix()
@@ -326,7 +326,7 @@ func (h *Host) handleBtwCommand(args string) {
 				_ = rec.Close()
 				return
 			}
-			_ = aside.FinishChange(context.Background(), rec, chat.SideNotice(question, answer), nil)
+			_ = aside.FinishChange(context.Background(), rec, chat.SideAnnotation(question, answer), nil)
 			note.SetAnswer(answer, isErr)
 			h.engine.RequestRender()
 		})
@@ -337,15 +337,15 @@ func (h *Host) handleBtwCommand(args string) {
 
 func (h *Host) handleQuotaCommand(args string) {
 	if strings.TrimSpace(args) != "" {
-		h.addNotice(chat.NoticeInfo, "Usage: /quota")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /quota")
 		return
 	}
 	if h.currentModel == nil {
-		h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
+		h.addAnnotation(chat.AnnotationInfo, "No subscription quota available for the current model.")
 		return
 	}
 	if h.usesCopilot() {
-		notice := h.addNotice(chat.NoticeInfo, "Fetching Copilot quota…")
+		notice := h.addAnnotation(chat.AnnotationInfo, "Fetching Copilot quota…")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), quotaFetchTimeout)
 			defer cancel()
@@ -354,21 +354,21 @@ func (h *Host) handleQuotaCommand(args string) {
 				now := time.Now()
 				h.applyCopilotQuotaResult(q, err, now)
 				if err != nil {
-					h.updateNotice(notice, chat.NoticeWarning, fmt.Sprintf("Copilot quota unavailable: %v", err))
+					h.updateAnnotation(notice, chat.AnnotationWarning, fmt.Sprintf("Copilot quota unavailable: %v", err))
 					return
 				}
 				summary := formatCopilotQuota(q, now)
-				kind := chat.NoticeSuccess
+				kind := chat.AnnotationSuccess
 				if summary == "Copilot quota unavailable" || summary == "Copilot quota unknown" {
-					kind = chat.NoticeWarning
+					kind = chat.AnnotationWarning
 				}
-				h.updateNotice(notice, kind, summary)
+				h.updateAnnotation(notice, kind, summary)
 			})
 		}()
 		return
 	}
 	if h.usesChatGPTSubscription() {
-		notice := h.addNotice(chat.NoticeInfo, "Fetching ChatGPT subscription quota…")
+		notice := h.addAnnotation(chat.AnnotationInfo, "Fetching ChatGPT subscription quota…")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), quotaFetchTimeout)
 			defer cancel()
@@ -377,20 +377,20 @@ func (h *Host) handleQuotaCommand(args string) {
 				now := time.Now()
 				h.applyChatGPTUsageResult(u, err, now, false)
 				if err != nil {
-					h.updateNotice(notice, chat.NoticeWarning, fmt.Sprintf("ChatGPT limits unavailable: %v", err))
+					h.updateAnnotation(notice, chat.AnnotationWarning, fmt.Sprintf("ChatGPT limits unavailable: %v", err))
 					return
 				}
 				summary := formatCodexUsageSummary(u, now)
-				kind := chat.NoticeSuccess
+				kind := chat.AnnotationSuccess
 				if summary == "ChatGPT limits unknown" {
-					kind = chat.NoticeWarning
+					kind = chat.AnnotationWarning
 				}
-				h.updateNotice(notice, kind, summary)
+				h.updateAnnotation(notice, kind, summary)
 			})
 		}()
 		return
 	}
-	h.addNotice(chat.NoticeInfo, "No subscription quota available for the current model.")
+	h.addAnnotation(chat.AnnotationInfo, "No subscription quota available for the current model.")
 }
 
 // ── /think ──────────────────────────────────────────────────────────────────
@@ -424,16 +424,16 @@ func (h *Host) setThinkingEffort(args string) error {
 
 func (h *Host) handleThinkCommand(args string) {
 	if h.provider == nil || h.currentModel == nil || h.store == nil {
-		h.addNotice(chat.NoticeWarning, "No active model to adjust thinking effort.")
+		h.addAnnotation(chat.AnnotationWarning, "No active model to adjust thinking effort.")
 		return
 	}
 	efforts := llm.ThinkingEffortsForModel(h.provider, h.store, h.currentModel)
 	if len(efforts) == 0 {
-		h.addNotice(chat.NoticeInfo, "Current model does not expose configurable thinking efforts.")
+		h.addAnnotation(chat.AnnotationInfo, "Current model does not expose configurable thinking efforts.")
 		return
 	}
 	if err := h.setThinkingEffort(args); err != nil {
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("Usage: /think [%s]", strings.Join(efforts, "|")))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Usage: /think [%s]", strings.Join(efforts, "|")))
 	}
 }
 
@@ -442,23 +442,23 @@ func (h *Host) handleThinkCommand(args string) {
 func (h *Host) handleInitCommand(args string) {
 	res, err := handleInitCommand(h.cwd, args)
 	if err != nil {
-		h.addNotice(chat.NoticeError, err.Error())
+		h.addAnnotation(chat.AnnotationError, err.Error())
 		return
 	}
 	if res != "" {
-		h.addNotice(chat.NoticeInfo, res)
+		h.addAnnotation(chat.AnnotationInfo, res)
 	}
 }
 
 func (h *Host) handleTrustCommand() {
 	key := setting.TrustKey(h.cwd)
 	if setting.IsWorkspaceTrusted(h.cwd) {
-		h.addNotice(chat.NoticeInfo, key+" is already trusted.")
+		h.addAnnotation(chat.AnnotationInfo, key+" is already trusted.")
 		return
 	}
 	findings := trust.Findings(h.cwd)
 	if err := setting.TrustWorkspace(h.cwd); err != nil {
-		h.addNotice(chat.NoticeError, "Failed to trust "+key+": "+err.Error())
+		h.addAnnotation(chat.AnnotationError, "Failed to trust "+key+": "+err.Error())
 		return
 	}
 	setting.LoadWorkingDirEnv(h.cwd)
@@ -471,10 +471,10 @@ func (h *Host) handleTrustCommand() {
 	h.reloadPlugins()
 	h.refreshMemoryContext(h.cwd, "trust")
 	if len(findings) == 0 {
-		h.addNotice(chat.NoticeSuccess, "Trusted "+key+".")
+		h.addAnnotation(chat.AnnotationSuccess, "Trusted "+key+".")
 		return
 	}
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Trusted %s. Now on:\n- %s", key, strings.Join(findings, "\n- ")))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Trusted %s. Now on:\n- %s", key, strings.Join(findings, "\n- ")))
 }
 
 // ── /goal ───────────────────────────────────────────────────────────────────
@@ -487,9 +487,9 @@ func (h *Host) handleGoalCommand(args string) {
 	}
 	if goal == "" {
 		if cur := strings.TrimSpace(h.autoPilot.Mission); cur == "" {
-			h.addNotice(chat.NoticeInfo, "No goal set. /goal <what to achieve> — autopilot drives until it's done.")
+			h.addAnnotation(chat.AnnotationInfo, "No goal set. /goal <what to achieve> — autopilot drives until it's done.")
 		} else {
-			h.addNotice(chat.NoticeInfo, "Goal: "+cur+" (/goal clear to stand down)")
+			h.addAnnotation(chat.AnnotationInfo, "Goal: "+cur+" (/goal clear to stand down)")
 		}
 		return
 	}
@@ -506,7 +506,7 @@ const loopUsageText = "Usage:\n" +
 
 func (h *Host) handleLoopCommand(args string) {
 	if h.cron == nil {
-		h.addNotice(chat.NoticeWarning, "Loop scheduler unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Loop scheduler unavailable.")
 		return
 	}
 	args = strings.TrimSpace(args)
@@ -514,7 +514,7 @@ func (h *Host) handleLoopCommand(args string) {
 		if len(h.cron.List()) > 0 {
 			h.openLoopPanel()
 		} else {
-			h.addNotice(chat.NoticeInfo, loopUsageText)
+			h.addAnnotation(chat.AnnotationInfo, loopUsageText)
 		}
 		return
 	}
@@ -525,7 +525,7 @@ func (h *Host) handleLoopCommand(args string) {
 		return
 	case "delete", "del", "rm", "remove", "cancel":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /loop delete <job-id|all>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /loop delete <job-id|all>")
 			return
 		}
 		if strings.EqualFold(fields[1], "all") {
@@ -533,45 +533,45 @@ func (h *Host) handleLoopCommand(args string) {
 			for _, j := range jobs {
 				_ = h.cron.Delete(j.ID)
 			}
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cancelled %d scheduled task(s).", len(jobs)))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Cancelled %d scheduled task(s).", len(jobs)))
 			return
 		}
 		if err := h.cron.Delete(fields[1]); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cancelled scheduled task %s.", fields[1]))
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Cancelled scheduled task %s.", fields[1]))
 		return
 	}
 	if strings.HasPrefix(strings.ToLower(args), "once ") {
 		parsed, err := cron.ParseLoopOnceCommand(strings.TrimSpace(args[5:]), time.Now())
 		if err != nil {
-			h.addNotice(chat.NoticeInfo, loopUsageText)
+			h.addAnnotation(chat.AnnotationInfo, loopUsageText)
 			return
 		}
 		job, err := h.cron.CreateLoop(parsed)
 		if err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Scheduled one-shot task %s (%s).%s", job.ID, parsed.Human, parsed.Note))
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Scheduled one-shot task %s (%s).%s", job.ID, parsed.Human, parsed.Note))
 		return
 	}
 	parsed, err := cron.ParseLoopCommand(args, time.Now())
 	if err != nil {
-		h.addNotice(chat.NoticeInfo, loopUsageText)
+		h.addAnnotation(chat.AnnotationInfo, loopUsageText)
 		return
 	}
 	job, err := h.cron.CreateLoop(parsed)
 	if err != nil {
-		h.addNotice(chat.NoticeError, err.Error())
+		h.addAnnotation(chat.AnnotationError, err.Error())
 		return
 	}
 	schedule := parsed.Human
 	if parsed.Cron != "" {
 		schedule += fmt.Sprintf(", cron `%s`", parsed.Cron)
 	}
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Scheduled recurring task %s (%s).%s Executing now.", job.ID, schedule, parsed.Note))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Scheduled recurring task %s (%s).%s Executing now.", job.ID, schedule, parsed.Note))
 	h.submitOrQueue(parsed.Prompt)
 }
 
@@ -595,24 +595,24 @@ func (h *Host) handleGroupCommand(args string) {
 	}
 	fields, err := command.SplitArguments(args)
 	if err != nil || len(fields) == 0 {
-		h.addNotice(chat.NoticeInfo, groupUsageText)
+		h.addAnnotation(chat.AnnotationInfo, groupUsageText)
 		return
 	}
 	switch strings.ToLower(fields[0]) {
 	case "members":
 		if listing := group.Listing(); listing != "" {
-			h.addNotice(chat.NoticeInfo, listing)
+			h.addAnnotation(chat.AnnotationInfo, listing)
 		} else {
-			h.addNotice(chat.NoticeInfo, "Not in a group. Use /group join to join one.")
+			h.addAnnotation(chat.AnnotationInfo, "Not in a group. Use /group join to join one.")
 		}
 	case "list":
-		h.addNotice(chat.NoticeInfo, group.GroupsListing())
+		h.addAnnotation(chat.AnnotationInfo, group.GroupsListing())
 	case "join":
 		h.handleGroupJoin(fields[1:])
 	case "leave":
 		g, _ := group.Current()
 		if err := group.Leave(); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 		h.reconcileGroupMembership()
@@ -620,38 +620,38 @@ func (h *Host) handleGroupCommand(args string) {
 		h.deliverGroupReminder("Left group "+g+".", "You left group "+g+group.NoSendMessage)
 	case "hold":
 		if len(fields) != 2 || (fields[1] != "on" && fields[1] != "off") {
-			h.addNotice(chat.NoticeInfo, "Usage: /group hold on|off")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /group hold on|off")
 			return
 		}
 		if err := group.SetHold(fields[1] == "on"); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 		h.reconcileGroupMembership()
-		h.addNotice(chat.NoticeSuccess, "Group message hold: "+fields[1])
+		h.addAnnotation(chat.AnnotationSuccess, "Group message hold: "+fields[1])
 	case "kick":
 		if len(fields) != 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /group kick <member>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /group kick <member>")
 			return
 		}
 		if err := group.Kick(strings.TrimPrefix(fields[1], "@")); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, "Removed "+fields[1]+" from group.")
+		h.addAnnotation(chat.AnnotationSuccess, "Removed "+fields[1]+" from group.")
 	case "disband":
 		if len(fields) != 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /group disband <group>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /group disband <group>")
 			return
 		}
 		if err := group.Disband(fields[1]); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 		h.reconcileGroupMembership()
-		h.addNotice(chat.NoticeSuccess, "Disbanded group "+fields[1]+".")
+		h.addAnnotation(chat.AnnotationSuccess, "Disbanded group "+fields[1]+".")
 	default:
-		h.addNotice(chat.NoticeInfo, groupUsageText)
+		h.addAnnotation(chat.AnnotationInfo, groupUsageText)
 	}
 }
 
@@ -672,7 +672,7 @@ func (h *Host) handleGroupJoin(args []string) {
 		State:     group.Idle,
 	})
 	if err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to join group: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to join group: %v", err))
 		return
 	}
 	h.reconcileGroupMembership()
@@ -698,19 +698,19 @@ func (h *Host) handleTreeCommand(args string) {
 		seqStr, focus, _ := strings.Cut(strings.TrimSpace(rest), " ")
 		seq, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(seqStr), "#"), 10, 64)
 		if err != nil || seq == 0 {
-			h.addNotice(chat.NoticeInfo, "Usage: /tree summarize <seq> [focus]")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /tree summarize <seq> [focus]")
 			return
 		}
 		h.switchBranch(seq, true, strings.TrimSpace(focus))
 		return
 	case "label":
 		if h.session == nil {
-			h.addNotice(chat.NoticeWarning, "No active session.")
+			h.addAnnotation(chat.AnnotationWarning, "No active session.")
 			return
 		}
 		head := h.session.Head()
 		if head == 0 {
-			h.addNotice(chat.NoticeInfo, "No committed node to label yet.")
+			h.addAnnotation(chat.AnnotationInfo, "No committed node to label yet.")
 			return
 		}
 		label := strings.TrimSpace(rest)
@@ -724,17 +724,17 @@ func (h *Host) handleTreeCommand(args string) {
 		if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
 			Labels: map[uint64]session.PatchField[string]{head: patch},
 		}); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to label node #%d: %v", head, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to label node #%d: %v", head, err))
 			return
 		}
 		if label == "" {
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Cleared label on node #%d.", head))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Cleared label on node #%d.", head))
 		} else {
-			h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Labeled node #%d as %q.", head, label))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Labeled node #%d as %q.", head, label))
 		}
 		return
 	}
-	h.addNotice(chat.NoticeInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
+	h.addAnnotation(chat.AnnotationInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
 }
 
 func (h *Host) handleMemoryCommand(args string) {
@@ -749,7 +749,7 @@ func (h *Host) handleMemoryCommand(args string) {
 		h.openMemoryPanel()
 	case "on", "off":
 		if h.settings == nil {
-			h.addNotice(chat.NoticeWarning, "Settings unavailable.")
+			h.addAnnotation(chat.AnnotationWarning, "Settings unavailable.")
 			return
 		}
 		on := sub == "on"
@@ -758,7 +758,7 @@ func (h *Host) handleMemoryCommand(args string) {
 			scope = setting.ScopeProject
 		}
 		if err := setting.SaveAutoMemory(h.cwd, on, scope); err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
 		_ = h.settings.Reload(h.cwd)
@@ -768,10 +768,10 @@ func (h *Host) handleMemoryCommand(args string) {
 			if !on {
 				state = "on"
 			}
-			h.addNotice(chat.NoticeWarning, "Saved, but a higher-precedence setting keeps Auto Memory "+state+".")
+			h.addAnnotation(chat.AnnotationWarning, "Saved, but a higher-precedence setting keeps Auto Memory "+state+".")
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, "Auto Memory "+sub+" (from the next turn).")
+		h.addAnnotation(chat.AnnotationSuccess, "Auto Memory "+sub+" (from the next turn).")
 	case "edit":
 		scope := "project"
 		if len(fields) > 1 {
@@ -792,11 +792,11 @@ func (h *Host) handleMemoryCommand(args string) {
 			}
 		}
 		if editor := os.Getenv("VISUAL"); editor != "" {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
 		} else if editor := os.Getenv("EDITOR"); editor != "" {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Edit %s memory file:\n  %s %s", scope, editor, target))
 		} else {
-			h.addNotice(chat.NoticeInfo, fmt.Sprintf("Memory file (%s): %s", scope, target))
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Memory file (%s): %s", scope, target))
 		}
 	default:
 		paths := system.GetAllMemoryPaths(h.cwd)
@@ -809,7 +809,7 @@ func (h *Host) handleMemoryCommand(args string) {
 			b.WriteString("  Project: " + paths.Project[0] + " (not created)\n")
 		}
 		b.WriteString("  Local:   " + paths.Local)
-		h.addNotice(chat.NoticeInfo, b.String())
+		h.addAnnotation(chat.AnnotationInfo, b.String())
 	}
 }
 
@@ -820,7 +820,7 @@ func (h *Host) handleReflectCommand(args string) {
 	case "memory":
 		h.triggerManualMemoryUpdate()
 	default:
-		h.addNotice(chat.NoticeInfo, "Usage: /reflect [memory]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /reflect [memory]")
 	}
 }
 
@@ -832,81 +832,81 @@ func (h *Host) handleMCPCommand(args string) {
 	}
 	fields := strings.Fields(args)
 	if h.mcp == nil {
-		h.addNotice(chat.NoticeWarning, "MCP service unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "MCP service unavailable.")
 		return
 	}
 	switch strings.ToLower(fields[0]) {
 	case "connect":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /mcp connect <server>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp connect <server>")
 			return
 		}
 		name := fields[1]
-		notice := h.addNotice(chat.NoticeInfo, "Connecting MCP server "+name+"…")
+		notice := h.addAnnotation(chat.AnnotationInfo, "Connecting MCP server "+name+"…")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			err := h.mcp.Connect(ctx, name)
 			h.engine.Update(func() {
 				if err != nil {
-					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
+					h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("MCP connect %s failed: %v", name, err))
 				} else {
 					h.syncMCPTools()
-					h.updateNotice(notice, chat.NoticeSuccess, "Connected MCP server "+name)
+					h.updateAnnotation(notice, chat.AnnotationSuccess, "Connected MCP server "+name)
 				}
 			})
 		}()
 	case "disconnect":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /mcp disconnect <server>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp disconnect <server>")
 			return
 		}
 		h.mcp.Disconnect(fields[1])
 		h.syncMCPTools()
-		h.addNotice(chat.NoticeSuccess, "Disconnected MCP server "+fields[1])
+		h.addAnnotation(chat.AnnotationSuccess, "Disconnected MCP server "+fields[1])
 	case "reconnect":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /mcp reconnect <server>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp reconnect <server>")
 			return
 		}
 		name := fields[1]
 		h.mcp.Disconnect(name)
-		notice := h.addNotice(chat.NoticeInfo, "Reconnecting MCP server "+name+"…")
+		notice := h.addAnnotation(chat.AnnotationInfo, "Reconnecting MCP server "+name+"…")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			err := h.mcp.Connect(ctx, name)
 			h.engine.Update(func() {
 				if err != nil {
-					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("MCP reconnect %s failed: %v", name, err))
+					h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("MCP reconnect %s failed: %v", name, err))
 				} else {
 					h.syncMCPTools()
-					h.updateNotice(notice, chat.NoticeSuccess, "Reconnected MCP server "+name)
+					h.updateAnnotation(notice, chat.AnnotationSuccess, "Reconnected MCP server "+name)
 				}
 			})
 		}()
 	case "remove":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /mcp remove <server>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp remove <server>")
 			return
 		}
 		if err := h.mcp.RemoveServer(fields[1]); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove MCP server %s: %v", fields[1], err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to remove MCP server %s: %v", fields[1], err))
 			return
 		}
 		h.syncMCPTools()
-		h.addNotice(chat.NoticeSuccess, "Removed MCP server "+fields[1])
+		h.addAnnotation(chat.AnnotationSuccess, "Removed MCP server "+fields[1])
 	case "get":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /mcp get <server>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp get <server>")
 			return
 		}
 		cfg, ok := h.mcp.Config(fields[1])
 		if !ok {
-			h.addNotice(chat.NoticeWarning, "MCP server not found: "+fields[1])
+			h.addAnnotation(chat.AnnotationWarning, "MCP server not found: "+fields[1])
 			return
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("MCP %s: command=%q url=%q", fields[1], cfg.Command, cfg.URL))
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("MCP %s: command=%q url=%q", fields[1], cfg.Command, cfg.URL))
 	default:
 		h.openMCPPanel()
 	}
@@ -920,7 +920,7 @@ func (h *Host) handlePluginCommand(args string) {
 	}
 	fields := strings.Fields(args)
 	if h.plugins == nil {
-		h.addNotice(chat.NoticeWarning, "Plugin registry unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Plugin registry unavailable.")
 		return
 	}
 	switch strings.ToLower(fields[0]) {
@@ -944,18 +944,18 @@ func (h *Host) handlePluginCommand(args string) {
 			}
 		}
 		if sb.Len() == 0 {
-			h.addNotice(chat.NoticeInfo, "No plugin errors.")
+			h.addAnnotation(chat.AnnotationInfo, "No plugin errors.")
 		} else {
-			h.addNotice(chat.NoticeWarning, strings.TrimRight(sb.String(), "\n"))
+			h.addAnnotation(chat.AnnotationWarning, strings.TrimRight(sb.String(), "\n"))
 		}
 	case "enable", "disable":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /plugin "+fields[0]+" <name>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin "+fields[0]+" <name>")
 			return
 		}
 		p, ok := h.plugins.Get(fields[1])
 		if !ok {
-			h.addNotice(chat.NoticeWarning, "Plugin not found: "+fields[1])
+			h.addAnnotation(chat.AnnotationWarning, "Plugin not found: "+fields[1])
 			return
 		}
 		var err error
@@ -965,21 +965,21 @@ func (h *Host) handlePluginCommand(args string) {
 			err = h.plugins.Disable(p.FullName(), p.Scope)
 		}
 		if err != nil {
-			h.addNotice(chat.NoticeError, err.Error())
+			h.addAnnotation(chat.AnnotationError, err.Error())
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Updated plugin %s (run /reload-plugins to apply).", p.FullName()))
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Updated plugin %s (run /reload-plugins to apply).", p.FullName()))
 	case "info":
 		if len(fields) < 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /plugin info <name>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin info <name>")
 			return
 		}
 		p, ok := h.plugins.Get(fields[1])
 		if !ok {
-			h.addNotice(chat.NoticeWarning, "Plugin not found: "+fields[1])
+			h.addAnnotation(chat.AnnotationWarning, "Plugin not found: "+fields[1])
 			return
 		}
-		h.addNotice(chat.NoticeInfo, fmt.Sprintf("%s v%s [%s]\n%s\nPath: %s",
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("%s v%s [%s]\n%s\nPath: %s",
 			p.FullName(), p.Manifest.Version, p.Scope, p.Manifest.Description, filepath.Clean(p.Path)))
 	default:
 		h.openPluginPanel()
@@ -988,7 +988,7 @@ func (h *Host) handlePluginCommand(args string) {
 
 func (h *Host) handlePluginInstall(args []string) {
 	if len(args) == 0 || len(args) > 2 {
-		h.addNotice(chat.NoticeInfo, "Usage: /plugin install <plugin>@<marketplace> [user|project|local]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin install <plugin>@<marketplace> [user|project|local]")
 		return
 	}
 	scope, err := parsePluginScopeArg("")
@@ -996,11 +996,11 @@ func (h *Host) handlePluginInstall(args []string) {
 		scope, err = parsePluginScopeArg(args[1])
 	}
 	if err != nil {
-		h.addNotice(chat.NoticeWarning, err.Error())
+		h.addAnnotation(chat.AnnotationWarning, err.Error())
 		return
 	}
 	ref := args[0]
-	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Installing plugin %s (%s)…", ref, scope))
+	notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Installing plugin %s (%s)…", ref, scope))
 	cwd := h.cwd
 	reg := h.plugins
 	go func() {
@@ -1012,43 +1012,43 @@ func (h *Host) handlePluginInstall(args []string) {
 		}
 		h.engine.Update(func() {
 			if err != nil {
-				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to install plugin %s: %v", ref, err))
+				h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Failed to install plugin %s: %v", ref, err))
 				return
 			}
-			h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Installed plugin %s (%s). Run /reload-plugins to apply.", ref, scope))
+			h.updateAnnotation(notice, chat.AnnotationSuccess, fmt.Sprintf("Installed plugin %s (%s). Run /reload-plugins to apply.", ref, scope))
 		})
 	}()
 }
 
 func (h *Host) handlePluginUninstall(args []string) {
 	if len(args) != 1 {
-		h.addNotice(chat.NoticeInfo, "Usage: /plugin uninstall <name>")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin uninstall <name>")
 		return
 	}
 	p, ok := h.plugins.Get(args[0])
 	if !ok {
-		h.addNotice(chat.NoticeWarning, "Plugin not found: "+args[0])
+		h.addAnnotation(chat.AnnotationWarning, "Plugin not found: "+args[0])
 		return
 	}
 	inst := plugin.NewInstaller(h.plugins, h.cwd)
 	if err := inst.Uninstall(p.FullName(), p.Scope); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to uninstall %s: %v", p.FullName(), err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to uninstall %s: %v", p.FullName(), err))
 		return
 	}
-	h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Uninstalled plugin %s. Run /reload-plugins to apply.", p.FullName()))
+	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Uninstalled plugin %s. Run /reload-plugins to apply.", p.FullName()))
 }
 
 func (h *Host) handlePluginUpdate(args []string) {
 	if len(args) != 1 {
-		h.addNotice(chat.NoticeInfo, "Usage: /plugin update <name>")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin update <name>")
 		return
 	}
 	p, ok := h.plugins.Get(args[0])
 	if !ok {
-		h.addNotice(chat.NoticeWarning, "Plugin not found: "+args[0])
+		h.addAnnotation(chat.AnnotationWarning, "Plugin not found: "+args[0])
 		return
 	}
-	notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Updating plugin %s…", p.FullName()))
+	notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Updating plugin %s…", p.FullName()))
 	inst := plugin.NewInstaller(h.plugins, h.cwd)
 	name, scope := p.FullName(), p.Scope
 	go func() {
@@ -1060,17 +1060,17 @@ func (h *Host) handlePluginUpdate(args []string) {
 		}
 		h.engine.Update(func() {
 			if err != nil {
-				h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to update %s: %v", name, err))
+				h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Failed to update %s: %v", name, err))
 				return
 			}
-			h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Updated plugin %s. Run /reload-plugins to apply.", name))
+			h.updateAnnotation(notice, chat.AnnotationSuccess, fmt.Sprintf("Updated plugin %s. Run /reload-plugins to apply.", name))
 		})
 	}()
 }
 
 func (h *Host) handlePluginMarketplace(args []string) {
 	if len(args) == 0 {
-		h.addNotice(chat.NoticeInfo, strings.Join([]string{
+		h.addAnnotation(chat.AnnotationInfo, strings.Join([]string{
 			"Usage: /plugin marketplace <subcommand>",
 			"  /plugin marketplace list",
 			"  /plugin marketplace add <owner/repo|path> [id]",
@@ -1081,7 +1081,7 @@ func (h *Host) handlePluginMarketplace(args []string) {
 	}
 	mkts := plugin.NewMarketplaces(h.cwd)
 	if err := mkts.Load(); err != nil {
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to load marketplaces: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to load marketplaces: %v", err))
 		return
 	}
 	switch strings.ToLower(args[0]) {
@@ -1089,7 +1089,7 @@ func (h *Host) handlePluginMarketplace(args []string) {
 		ids := mkts.List()
 		sort.Strings(ids)
 		if len(ids) == 0 {
-			h.addNotice(chat.NoticeInfo, "No marketplaces configured. Add one with: /plugin marketplace add <owner/repo|path> [id]")
+			h.addAnnotation(chat.AnnotationInfo, "No marketplaces configured. Add one with: /plugin marketplace add <owner/repo|path> [id]")
 			return
 		}
 		var sb strings.Builder
@@ -1103,10 +1103,10 @@ func (h *Host) handlePluginMarketplace(args []string) {
 				fmt.Fprintf(&sb, "  %s  %s\n", id, src)
 			}
 		}
-		h.addNotice(chat.NoticeInfo, strings.TrimRight(sb.String(), "\n"))
+		h.addAnnotation(chat.AnnotationInfo, strings.TrimRight(sb.String(), "\n"))
 	case "add":
 		if len(args) < 2 || len(args) > 3 {
-			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace add <owner/repo|path> [id]")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin marketplace add <owner/repo|path> [id]")
 			return
 		}
 		explicitID := ""
@@ -1115,36 +1115,36 @@ func (h *Host) handlePluginMarketplace(args []string) {
 		}
 		id, norm, addFn, err := parseMarketplaceSource(h.cwd, args[1], explicitID)
 		if err != nil {
-			h.addNotice(chat.NoticeWarning, err.Error())
+			h.addAnnotation(chat.AnnotationWarning, err.Error())
 			return
 		}
 		if err := addFn(mkts, id); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to add marketplace: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to add marketplace: %v", err))
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Added marketplace %s (%s). Install with: /plugin install <plugin>@%s", id, norm, id))
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Added marketplace %s (%s). Install with: /plugin install <plugin>@%s", id, norm, id))
 	case "remove":
 		if len(args) != 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace remove <id>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin marketplace remove <id>")
 			return
 		}
 		id := strings.TrimSpace(args[1])
 		if _, ok := mkts.Get(id); !ok {
-			h.addNotice(chat.NoticeWarning, "Marketplace not found: "+id)
+			h.addAnnotation(chat.AnnotationWarning, "Marketplace not found: "+id)
 			return
 		}
 		if err := mkts.Remove(id); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to remove marketplace %s: %v", id, err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to remove marketplace %s: %v", id, err))
 			return
 		}
-		h.addNotice(chat.NoticeSuccess, fmt.Sprintf("Removed marketplace %s.", id))
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Removed marketplace %s.", id))
 	case "sync":
 		if len(args) != 2 {
-			h.addNotice(chat.NoticeInfo, "Usage: /plugin marketplace sync <id|all>")
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /plugin marketplace sync <id|all>")
 			return
 		}
 		target := strings.TrimSpace(args[1])
-		notice := h.addNotice(chat.NoticeInfo, fmt.Sprintf("Syncing marketplace %s…", target))
+		notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Syncing marketplace %s…", target))
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -1155,7 +1155,7 @@ func (h *Host) handlePluginMarketplace(args []string) {
 				}
 				h.engine.Update(func() {
 					if len(errs) == 0 {
-						h.updateNotice(notice, chat.NoticeSuccess, "Synced all marketplaces.")
+						h.updateAnnotation(notice, chat.AnnotationSuccess, "Synced all marketplaces.")
 						return
 					}
 					var sb strings.Builder
@@ -1163,7 +1163,7 @@ func (h *Host) handlePluginMarketplace(args []string) {
 					for _, err := range errs {
 						fmt.Fprintf(&sb, "  - %v\n", err)
 					}
-					h.updateNotice(notice, chat.NoticeError, strings.TrimRight(sb.String(), "\n"))
+					h.updateAnnotation(notice, chat.AnnotationError, strings.TrimRight(sb.String(), "\n"))
 				})
 				return
 			}
@@ -1173,14 +1173,14 @@ func (h *Host) handlePluginMarketplace(args []string) {
 			}
 			h.engine.Update(func() {
 				if err != nil {
-					h.updateNotice(notice, chat.NoticeError, fmt.Sprintf("Failed to sync marketplace %s: %v", target, err))
+					h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Failed to sync marketplace %s: %v", target, err))
 					return
 				}
-				h.updateNotice(notice, chat.NoticeSuccess, fmt.Sprintf("Synced marketplace %s.", target))
+				h.updateAnnotation(notice, chat.AnnotationSuccess, fmt.Sprintf("Synced marketplace %s.", target))
 			})
 		}()
 	default:
-		h.addNotice(chat.NoticeWarning, "Unknown marketplace subcommand: "+args[0])
+		h.addAnnotation(chat.AnnotationWarning, "Unknown marketplace subcommand: "+args[0])
 	}
 }
 

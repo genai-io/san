@@ -541,7 +541,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.rebuildAutopilotJudge()
 	h.refreshMissionOffer()
 	if len(untrustedFindings) > 0 {
-		h.addNotice(chat.NoticeWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s is not trusted, so its configuration is off:\n- %s\nRun /trust to turn it on.",
 			setting.TrustKey(cwd), strings.Join(untrustedFindings, "\n- ")))
 	}
 	h.refreshStatus()
@@ -797,7 +797,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 func (h *Host) ToggleTUIMode() {
 	if !h.activeProfile().ScreenModeToggle {
 		if msg := h.activeProfile().disabledCommandNotice("mode"); msg != "" {
-			h.addNotice(chat.NoticeInfo, msg)
+			h.addAnnotation(chat.AnnotationInfo, msg)
 		}
 		return
 	}
@@ -1271,20 +1271,32 @@ func (h *Host) removeDocumentNode(c tui.Component) {
 	h.view.Document.Remove(c)
 }
 
-func (h *Host) addNotice(kind chat.NoticeKind, text string) *chat.Notice {
-	n := chat.NewNotice(kind, text)
-	h.appendDocumentNode(n)
-	return n
+func (h *Host) addAnnotation(kind chat.AnnotationKind, text string) *chat.Annotation {
+	a := chat.NewAnnotation(kind, text)
+	h.appendDocumentNode(a)
+	return a
 }
 
-func (h *Host) updateNotice(n *chat.Notice, kind chat.NoticeKind, text string) {
-	if n == nil {
-		h.addNotice(kind, text)
+func (h *Host) updateAnnotation(a *chat.Annotation, kind chat.AnnotationKind, text string) {
+	if a == nil {
+		h.addAnnotation(kind, text)
 		return
 	}
-	n.Set(kind, text)
+	a.Set(kind, text)
 	if h.engine != nil {
 		h.engine.RequestRender()
+	}
+}
+
+func (h *Host) persistAnnotation(text string) {
+	if h.session == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	ctx := context.Background()
+	if err := h.session.Append(ctx, session.Event{
+		Payload: session.AnnotationAddPayload{Text: text},
+	}); err == nil {
+		_ = h.session.Save(ctx)
 	}
 }
 

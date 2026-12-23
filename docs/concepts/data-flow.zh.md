@@ -21,7 +21,7 @@
   切回 UI 线程执行，并在 `tui.App` 的帧节流下自动合并渲染。
 - **上层容器 + 内嵌 `tui.Node` 的缓存叶子组件** —— 上层容器（`Box`、`Stack`、
   `ScrollView`、`List`）负责布局与视口虚拟化；下层叶子 `tui.Component`
-  （`chat.UserMessage`、`chat.AssistantMessage`、`chat.ToolCall`、`chat.Notice`、
+  （`chat.UserMessage`、`chat.AssistantMessage`、`chat.ToolCall`、`chat.Annotation`、
   `chat.Composer`、`chat.Tracker`、`chat.WaitIndicator`、`chat.StatusBar`、
   `chat.GitBar` 与 `overlay.*`）内嵌 `tui.Node`。状态变更时调用 `Changed()`（并
   O(1) 通知所属 `List`），未变动的叶子直接命中按 `(width, theme.Version)` 索引的
@@ -105,7 +105,7 @@
 - 本地命令直接更新宿主或会话状态（例如 `/clear` 停止当前 runtime、关闭上一会话的
   hook 引擎，调用 `resetSessionScopedState()` 隔离 `sessionPerms`、`fileViews`、
   `fileCache` 与进行中的压缩/分支摘要任务，创建新草稿会话，清空 `View.Document`
-  并追加 `chat.Notice`）。
+  并追加 `chat.Annotation`）。
 - 交互式面板（`/models`、`/resume`、`/settings`、`/reflect`、`/tasks`、`/memory`、
   `/tree`、`/mcp`、`/plugin`、`/skills`、`/agents`、`/persona`、`/autopilot`）
   通过 `engine.ShowOverlay(...)` 挂载对应的 `overlay.*` 组件。
@@ -143,7 +143,7 @@
 | 原语 | 可见对象 | 典型示例 |
 | --- | --- | --- |
 | `*-message`（`chat.Envelope`） | **LLM + 人** | `<task-message>`、`<agent-message>`、`<group-message>`、`<desk-message>`（注入模型对话历史，TUI 默认折叠展示） |
-| `Notice`（`chat.Notice` / `RichNotice`） | **仅人可见** | 本地命令回执、系统提示条、`/btw` 与 Desk 收发回放标记（默认不发给 LLM） |
+| `Annotation`（`session.Annotation` / `chat.Annotation`） | **仅人可见** | 落盘回放的会话旁注（`/btw`、`/recap`、Memory recall、Desk 收发卡）与瞬态交互反馈（默认不发给 LLM） |
 | `Reminder`（`<system-reminder>`） | **仅 LLM 可见** | 经 `internal/runtime/reminder` 注入的运行时提示词与宿主状态（TUI 聊天区隐藏） |
 
 ### 端到端链路：子任务完成 → 主 Agent
@@ -156,7 +156,7 @@
    ② task 生命周期回调 → mail.Send("main")
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
-                                       ├─ 立即追加 chat.Envelope / chat.Notice
+                                       ├─ 立即追加 chat.Envelope / chat.Annotation
                                        ├─ 空闲：用 <task-message> 启动新轮次
                                        └─ 运行中：runtime.SendInput(content)
                                        ▼

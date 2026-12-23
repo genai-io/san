@@ -316,7 +316,7 @@ func (h *Host) openSettingsPanel() {
 
 func (h *Host) openReflectPanel() {
 	if h.settings == nil {
-		h.addNotice(chat.NoticeWarning, "Settings unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Settings unavailable.")
 		return
 	}
 	toggleSkill := func(mutate func(*setting.AutoSkillSettings)) {

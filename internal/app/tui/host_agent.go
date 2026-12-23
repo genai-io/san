@@ -610,7 +610,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 			h.refreshStatus()
 		}
 	} else if msg.Subject != "" {
-		h.addNotice(chat.NoticeInfo, msg.Subject)
+		h.addAnnotation(chat.AnnotationInfo, msg.Subject)
 	}
 	if strings.TrimSpace(msg.Content) == "" {
 		h.engine.RequestRender()
@@ -636,7 +636,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 	wasStreaming := h.streaming
 	if !wasStreaming {
 		if err := h.ensureRuntime(); err != nil {
-			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver background notification: %v", err))
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to deliver background notification: %v", err))
 			return
 		}
 		h.streaming = true
@@ -647,7 +647,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 			h.streaming = false
 			h.view.Wait.Stop()
 		}
-		h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to deliver background notification: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to deliver background notification: %v", err))
 		return
 	}
 	h.engine.RequestRender()

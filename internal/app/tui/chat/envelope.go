@@ -396,10 +396,10 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 			if from, subject, note := env.groupMessageHeading(); from != "" {
 				rows = []string{renderMemberLine(th, "●", "From", from, subject, effCols, a.memberColors, note)}
 			} else {
-				rows = []string{renderAgentNoticeLine(th, env.summary(effCols), effCols, a.memberColors)}
+				rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 			}
 		default:
-			rows = []string{renderAgentNoticeLine(th, env.summary(effCols), effCols, a.memberColors)}
+			rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 		}
 
 		if a.expanded {

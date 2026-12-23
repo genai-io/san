@@ -44,11 +44,11 @@ type ChatRole string
 const (
 	ChatUser      ChatRole = "user"
 	ChatAssistant ChatRole = "assistant"
-	// ChatNotice is San talking to the person. It never reaches a model.
-	ChatNotice ChatRole = "notice"
+	// ChatAnnotation is San talking to the person. It never reaches a model.
+	ChatAnnotation ChatRole = "annotation"
 )
 
-// AIRole is the conversation role this row maps to. A notice has none: it is
+// AIRole is the conversation role this row maps to. An annotation has none: it is
 // not a turn, which is why ToAI drops it rather than translating it.
 func (r ChatRole) AIRole() (ai.Role, bool) {
 	switch r {
@@ -96,8 +96,8 @@ type JudgeDecision struct {
 	Reason   string
 }
 
-// AutoMemoryRecallNotice is display-only context for a delivered Auto Memory recall.
-type AutoMemoryRecallNotice struct {
+// AutoMemoryRecallAnnotation is display-only context for a delivered Auto Memory recall.
+type AutoMemoryRecallAnnotation struct {
 	AfterMessageID string   `json:"afterMessageId"`
 	Titles         []string `json:"titles"`
 	Compact        bool     `json:"compact,omitempty"`
@@ -153,12 +153,12 @@ type ChatMessage struct {
 	// copilot typed it. Display-only: dropped by ToMessage, never persisted.
 	AutopilotNote string
 
-	// AgentNotice marks a RoleNotice that carries a message from a background
+	// AgentAnnotation marks a ChatAnnotation carrying a message from a background
 	// agent (a subagent completion or an interim report) rather than a plain
-	// system notice, so the renderer styles it distinctly. Display-only.
-	AgentNotice            bool
-	AutoMemoryUpdated      bool
-	AutoMemoryRecallNotice *AutoMemoryRecallNotice
+	// system annotation, so the renderer styles it distinctly. Display-only.
+	AgentAnnotation            bool
+	AutoMemoryUpdated          bool
+	AutoMemoryRecallAnnotation *AutoMemoryRecallAnnotation
 
 	// Streaming-commit progress. While an assistant message streams, completed
 	// markdown blocks are flushed to native scrollback (tea.Println) as they

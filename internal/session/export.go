@@ -100,7 +100,7 @@ type htmlDoc struct {
 }
 
 type htmlMessage struct {
-	Role   string // user, assistant, tool, notice
+	Role   string // user, assistant, tool, annotation
 	Blocks []htmlBlock
 }
 
@@ -127,7 +127,7 @@ header h1{margin:0 0 6px;font-size:18px}
 .meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px}
 .msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
 .msg.user{border-left:3px solid var(--user)}
-.msg.notice{border-style:dashed;color:var(--muted)}
+.msg.annotation{border-style:dashed;color:var(--muted)}
 .role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
 pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
@@ -234,13 +234,13 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
 		}
 		return msg
-	case core.ChatNotice:
+	case core.ChatAnnotation:
 		text := strings.TrimSpace(row.Content)
 		if text == "" {
 			return htmlMessage{}
 		}
 		return htmlMessage{
-			Role:   "notice",
+			Role:   "annotation",
 			Blocks: []htmlBlock{{Kind: "text", Text: text}},
 		}
 	default:

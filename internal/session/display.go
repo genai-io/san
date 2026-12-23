@@ -108,7 +108,7 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 				anchor = last
 			}
 			updated := event.Source != nil && (event.Source.Session == "" || event.Source.Session == projection.SessionID()) && memoryUpdates[event.Source.Seq]
-			after[anchor] = append(after[anchor], core.ChatMessage{Role: core.ChatNotice, Content: p.Text, AgentNotice: p.ByAgent, AutoMemoryUpdated: updated})
+			after[anchor] = append(after[anchor], core.ChatMessage{Role: core.ChatAnnotation, Content: p.Text, AgentAnnotation: p.ByAgent, AutoMemoryUpdated: updated})
 		case *ToolFinishPayload:
 			details[p.CallID] = slices.Clone(p.Details)
 		}

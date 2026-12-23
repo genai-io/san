@@ -575,8 +575,8 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	h.appendReadOnlyChatRows([]core.ChatMessage{
 		{Role: core.ChatUser, Content: core.CompactSummaryPrefix + "\n<summary>HUGE COMPACTED BODY SHOULD NOT RENDER</summary>"},
 		{Role: core.ChatUser, Content: core.OutputLimitResumePrompt},
-		{Role: core.ChatNotice, Content: chat.RecapNotice("2 files changed", "Finished CI fix for PR #5.")},
-		{Role: core.ChatNotice, Content: "/btw what port?\n\nPort 8080."},
+		{Role: core.ChatAnnotation, Content: chat.RecapAnnotation("2 files changed", "Finished CI fix for PR #5.")},
+		{Role: core.ChatAnnotation, Content: "/btw what port?\n\nPort 8080."},
 	})
 	replayPlain := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 100), "\n"))
 	if strings.Contains(replayPlain, "HUGE COMPACTED BODY") || !strings.Contains(replayPlain, "≡ Conversation compacted.") {

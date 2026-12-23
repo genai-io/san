@@ -56,7 +56,7 @@ func TestNativeDisplayImagesSignaturesAndAnnotations(t *testing.T) {
 		{Type: EventAnnotationAdd, Payload: &AnnotationAddPayload{Text: "anchored", AfterMessage: "user", ByAgent: true}},
 	}}}
 	rows := (&Store{}).ChatRows(p)
-	if len(rows) != 5 || rows[0].Content != "first" || rows[1].DisplayContent != "before[Image #1]after" || rows[2].Content != "own position" || rows[3].Content != "anchored" || !rows[3].AgentNotice {
+	if len(rows) != 5 || rows[0].Content != "first" || rows[1].DisplayContent != "before[Image #1]after" || rows[2].Content != "own position" || rows[3].Content != "anchored" || !rows[3].AgentAnnotation {
 		t.Fatalf("rows=%+v", rows)
 	}
 	if rows[4].ThinkingSignature != "signed" || len(rows[4].Reasoning) != 1 || rows[4].Reasoning[0].EncryptedContent != "opaque" {
@@ -150,7 +150,7 @@ func TestNativeDisplayDetachesParallelResultsAndSignatures(t *testing.T) {
 	}}
 	before := p.AllMessages()
 	rows := (&Store{}).ChatRows(p)
-	want := append(ChatRows(p.AllMessages()), core.ChatMessage{Role: core.ChatNotice, Content: "after both"})
+	want := append(ChatRows(p.AllMessages()), core.ChatMessage{Role: core.ChatAnnotation, Content: "after both"})
 	if len(rows) != 4 || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("parallel result and annotation rows = %+v", rows)
 	}

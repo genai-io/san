@@ -434,7 +434,7 @@ func (h *Host) tryAutopilotAnswerQuestion(ctx context.Context, req *tool.Questio
 	}
 	if h.engine != nil {
 		h.engine.Update(func() {
-			h.appendDocumentNode(chat.NewAutopilotNotice("answered for you", false))
+			h.appendDocumentNode(chat.NewAutopilotAnnotation("answered for you", false))
 		})
 	}
 	return &tool.QuestionResponse{RequestID: req.ID, Answers: res.answers}, true
@@ -487,7 +487,7 @@ func (h *Host) autopilotContinue(result core.Result) bool {
 		return false
 	case autopilot.BudgetHandback:
 		h.pauseMission()
-		h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(""), true))
+		h.appendDocumentNode(chat.NewAutopilotAnnotation(autopilotHandbackText(""), true))
 		return false
 	}
 	if !h.autopilotDecide(autopilotTrigger{event: autopilot.MissionTurnEnd, result: result, detail: situation}) {
@@ -579,7 +579,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	if !ready || h.compacting {
 		h.pauseMission()
 		if err != nil {
-			h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(chat.TruncateText(err.Error(), 120)), true))
+			h.appendDocumentNode(chat.NewAutopilotAnnotation(autopilotHandbackText(chat.TruncateText(err.Error(), 120)), true))
 		}
 		h.autopilotStandDown(trigger)
 		return
@@ -601,7 +601,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 				}})
 			}
 			if err == nil && status == setting.MissionDone {
-				h.appendDocumentNode(chat.NewAutopilotNotice("mission complete", false))
+				h.appendDocumentNode(chat.NewAutopilotAnnotation("mission complete", false))
 				h.finishMission()
 				h.autopilotStandDown(trigger)
 				return
@@ -613,7 +613,7 @@ func (h *Host) handleAutopilotDecision(r *autopilotRequest, trigger autopilotTri
 	if err != nil {
 		detail = chat.TruncateText(err.Error(), 120)
 	}
-	h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(detail), true))
+	h.appendDocumentNode(chat.NewAutopilotAnnotation(autopilotHandbackText(detail), true))
 	h.autopilotStandDown(trigger)
 }
 
@@ -642,7 +642,7 @@ func (h *Host) submitAutopilotInstruction(instruction string, completion *sessio
 		return
 	}
 	h.autopilotContinuations++
-	h.appendDocumentNode(chat.NewAutopilotNotice(h.continuationCount(), false))
+	h.appendDocumentNode(chat.NewAutopilotAnnotation(h.continuationCount(), false))
 	h.dispatchSyntheticTurn(instruction, instruction, completion)
 }
 
@@ -677,7 +677,7 @@ func (h *Host) autopilotRecover(err error) bool {
 	h.autopilotRecoveries++
 	delay := time.Duration(h.autopilotRecoveries) * autopilotRecoveryBackoff
 	failure := clipAutopilotText(err.Error(), 200)
-	h.appendDocumentNode(chat.NewAutopilotNotice(fmt.Sprintf("turn failed · reassessing in %s", delay), true))
+	h.appendDocumentNode(chat.NewAutopilotAnnotation(fmt.Sprintf("turn failed · reassessing in %s", delay), true))
 	r := h.newAutopilotRequest()
 	time.AfterFunc(delay, func() {
 		if h.engine != nil {
@@ -700,7 +700,7 @@ func (h *Host) handleAutopilotRecover(r *autopilotRequest, failure string) {
 		return
 	case r.ctx.Err() != nil:
 		h.pauseMission()
-		h.appendDocumentNode(chat.NewAutopilotNotice(autopilotHandbackText(r.ctx.Err().Error()), true))
+		h.appendDocumentNode(chat.NewAutopilotAnnotation(autopilotHandbackText(r.ctx.Err().Error()), true))
 		return
 	case h.autopilotSnap.Load() != r.snapshot || h.compacting || h.autopilotInputPending() ||
 		!h.continuationPolicy().CanKick() || !h.autoPilot.Steers.TurnEnd:
@@ -725,7 +725,7 @@ func (h *Host) startGoal(goal string) {
 	h.applyOperationMode(setting.ModeAutoPilot)
 	h.rebuildAutopilotJudge()
 	h.refreshStatus()
-	h.appendDocumentNode(chat.NewAutopilotNotice("goal set: "+goal, false))
+	h.appendDocumentNode(chat.NewAutopilotAnnotation("goal set: "+goal, false))
 	if h.streaming {
 		return
 	}
@@ -736,12 +736,12 @@ func (h *Host) startGoal(goal string) {
 
 func (h *Host) clearGoal() {
 	if strings.TrimSpace(h.autoPilot.Mission) == "" {
-		h.addNotice(chat.NoticeInfo, "No goal set.")
+		h.addAnnotation(chat.AnnotationInfo, "No goal set.")
 		return
 	}
 	h.cancelAutopilot()
 	h.endMission("", "")
-	h.appendDocumentNode(chat.NewAutopilotNotice("goal cleared", true))
+	h.appendDocumentNode(chat.NewAutopilotAnnotation("goal cleared", true))
 }
 
 func (h *Host) finishMission() {

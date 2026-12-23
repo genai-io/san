@@ -34,7 +34,7 @@ func TestVisualWrapSurfaceAndOverlayPolish(t *testing.T) {
 	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 60, Height: 18}}
 
 	// 1. Notice continuation lines preserve foreground ANSI styling on wrap.
-	n := chat.NewNotice(chat.NoticeWarning, strings.Repeat("warning-word ", 12))
+	n := chat.NewAnnotation(chat.AnnotationWarning, strings.Repeat("warning-word ", 12))
 	nRows := n.Render(ctx, 40)
 	if len(nRows) < 3 {
 		t.Fatalf("expected wrapped notice rows, got %d", len(nRows))
@@ -256,7 +256,7 @@ func TestMidStreamSlashQueueImagesResumeNoticesAndResize(t *testing.T) {
 	if err := h.session.AcceptInput(ctx, msg, nil); err != nil {
 		t.Fatalf("AcceptInput: %v", err)
 	}
-	rawRecall, _ := json.Marshal(core.AutoMemoryRecallNotice{Titles: []string{"arch-guide"}, Compact: true})
+	rawRecall, _ := json.Marshal(core.AutoMemoryRecallAnnotation{Titles: []string{"arch-guide"}, Compact: true})
 	if err := h.session.Append(ctx, session.Event{Payload: session.AnnotationAddPayload{
 		Text: "/recap \n\nNext: ship PR",
 	}}); err != nil {

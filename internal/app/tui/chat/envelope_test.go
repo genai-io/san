@@ -52,25 +52,24 @@ func TestEnvelopeIdentityAndGroup(t *testing.T) {
 	}
 }
 
-func TestNewAgentNoticeAndAutopilotNotice(t *testing.T) {
+func TestNewAgentAnnotationAndAutopilotAnnotation(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	n := NewAgentNotice("From @ops: deploy done · ok", map[string]int{"ops": 1})
+	n := NewAgentAnnotation("From @ops: deploy done · ok", map[string]int{"ops": 1})
 	got := ansi.Strip(strings.Join(n.Render(ctx, 100), "\n"))
 	if !strings.Contains(got, "From @ops: deploy done · ok") {
-		t.Fatalf("unexpected agent notice:\n%s", got)
+		t.Fatalf("unexpected agent annotation:\n%s", got)
 	}
 
-	ap := NewAutopilotNotice("goal set: ship it", false)
+	ap := NewAutopilotAnnotation("goal set: ship it", false)
 	gotAP := ansi.Strip(strings.Join(ap.Render(ctx, 100), "\n"))
 	if !strings.Contains(gotAP, "↳  autopilot · goal set: ship it") {
-		t.Fatalf("unexpected autopilot notice:\n%s", gotAP)
+		t.Fatalf("unexpected autopilot annotation:\n%s", gotAP)
 	}
 
-	// Long/multiline autopilot notices must wrap cleanly without embedded newlines.
-	longAP := NewAutopilotNotice("goal set: line one\nline two with lots of extra detail to force wrapping", true)
+	longAP := NewAutopilotAnnotation("goal set: line one\nline two with lots of extra detail to force wrapping", true)
 	apRows := longAP.Render(ctx, 40)
 	if len(apRows) < 3 {
-		t.Fatalf("expected wrapped multiline autopilot notice, got %#v", apRows)
+		t.Fatalf("expected wrapped multiline autopilot annotation, got %#v", apRows)
 	}
 	for i, row := range apRows {
 		if strings.Contains(row, "\n") || ansi.Width(row) > 40 {
@@ -78,8 +77,7 @@ func TestNewAgentNoticeAndAutopilotNotice(t *testing.T) {
 		}
 	}
 
-	// MemoryUpdateNotice must not duplicate "Memory · " and preserves 2-col hanging indent.
-	memUpd := NewMemoryUpdateNotice("Memory · saved demo.md and updated very long description to trigger wrapping")
+	memUpd := NewMemoryUpdateAnnotation("Memory · saved demo.md and updated very long description to trigger wrapping")
 	memRows := memUpd.Render(ctx, 40)
 	plainMem := ansi.Strip(strings.Join(memRows, "\n"))
 	if strings.Contains(plainMem, "Memory · Memory ·") {
@@ -89,8 +87,7 @@ func TestNewAgentNoticeAndAutopilotNotice(t *testing.T) {
 		t.Fatalf("unexpected memory update indentation: %#v", memRows)
 	}
 
-	// MemoryRecallNotice sanitizes newlines and Envelope normalizes ZWSP with "  ┊" rail.
-	recRows := NewMemoryRecallNotice([]string{"note\ninjected"}, false).Render(ctx, 80)
+	recRows := NewMemoryRecallAnnotation([]string{"note\ninjected"}, false).Render(ctx, 80)
 	for i, row := range recRows {
 		if strings.Contains(row, "\n") {
 			t.Fatalf("memory recall row %d has embedded newline: %q", i, row)
