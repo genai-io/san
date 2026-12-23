@@ -50,7 +50,7 @@ func TestChildInputCommitsPreparedSourceBeforeNativeAcceptance(t *testing.T) {
 	input := PendingInput{Message: core.UserMessage("child finding", nil), Source: &source, Destination: owner}
 	input.ID = "delivered-child-input"
 	prepared := input.Message
-	prepared.Content = ai.TextContent("<task-notification>child finding</task-notification>\nfinal reminder")
+	prepared.Content = ai.TextContent("<task-message>child finding</task-message>\nfinal reminder")
 	observed := false
 	params.OnEvent = func(event core.Event) {
 		if added, ok := event.(sdkagent.MessageAdded); ok && added.Message.ID == input.ID {

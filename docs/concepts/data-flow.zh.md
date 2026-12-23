@@ -147,7 +147,7 @@
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
                                        ├─ 立即追加 chat.Envelope / chat.Notice
-                                       ├─ 空闲：用 <task-notification> 启动新轮次
+                                       ├─ 空闲：用 <task-message> 启动新轮次
                                        └─ 运行中：runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ 运行中：下一 step 边界消费

@@ -161,7 +161,7 @@ next pending item in priority order:
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
                                        ├─ append chat.Envelope / chat.Notice immediately
-                                       ├─ idle: start new turn with <task-notification>
+                                       ├─ idle: start new turn with <task-message>
                                        └─ running: runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ running: enters at

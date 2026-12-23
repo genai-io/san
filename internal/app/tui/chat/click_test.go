@@ -187,7 +187,7 @@ func TestClickToExpandToolCallsIndividually(t *testing.T) {
 }
 
 func TestClickToExpandEnvelopeAndThinking(t *testing.T) {
-	env := NewEnvelope(`<task-notification task-id="t1" status="completed" description="Run tests">All 42 specs passed</task-notification>`, nil, nil)
+	env := NewEnvelope(`<task-message task-id="t1" status="completed" description="Run tests">All 42 specs passed</task-message>`, nil, nil)
 	msg := NewAssistantMessage(ThinkingCollapsed)
 	msg.SetThinking("Checking edge cases carefully", 2*time.Second)
 	msg.SetText("Here is the final answer.")

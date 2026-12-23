@@ -9,7 +9,7 @@ import (
 )
 
 func TestEnvelopeTaskNoticeAndExpansion(t *testing.T) {
-	raw := `<task-notification task-id="bg-123" status="completed" description="Run tests" output-file="/tmp/bg.log" result-truncated="true">All passed</task-notification>`
+	raw := `<task-message task-id="bg-123" status="completed" description="Run tests" output-file="/tmp/bg.log" result-truncated="true">All passed</task-message>`
 	if !IsEnvelope(raw) {
 		t.Fatal("expected IsEnvelope true")
 	}
@@ -96,7 +96,7 @@ func TestNewAgentNoticeAndAutopilotNotice(t *testing.T) {
 			t.Fatalf("memory recall row %d has embedded newline: %q", i, row)
 		}
 	}
-	zwEnv := NewEnvelope(`<task-notification task-id="t2" status="completed" description="Check">Line 1`+"\n\n\u200b\n\ufeff\nLine 2\n</task-notification>", nil, nil)
+	zwEnv := NewEnvelope(`<task-message task-id="t2" status="completed" description="Check">Line 1`+"\n\n\u200b\n\ufeff\nLine 2\n</task-message>", nil, nil)
 	zwEnv.SetExpanded(true)
 	gotZW := ansi.Strip(strings.Join(zwEnv.Render(ctx, 80), "\n"))
 	if !strings.Contains(gotZW, "  ┊ Line 1\n  ┊\n  ┊ Line 2\n") {

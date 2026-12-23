@@ -133,7 +133,7 @@ San:
 1. Looks up `test-runner` in the subagent registry.
 2. Builds a `core.Agent` with the subagent's charter and tool subset.
 3. Runs it foreground, or as a `task.AgentTask` when `run_in_background` is true.
-4. Returns a tool result (foreground) or completion `<task-notification>`
+4. Returns a tool result (foreground) or completion `<task-message>`
    (background).
 
 ## Talking to a Running Worker
@@ -154,7 +154,7 @@ A background subagent registers with the broker while running:
 3. Ask the foreground model something that should trigger spawning:
    "use the test-runner agent to check whether tests pass".
 4. Watch the task panel for a background subagent's progress; its final
-   result arrives as a `<task-notification>` in the parent's conversation.
+   result arrives as a `<task-message>` in the parent's conversation.
    A foreground subagent returns its final result directly as the `Agent`
    tool result.
 
