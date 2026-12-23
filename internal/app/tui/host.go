@@ -796,7 +796,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 // ToggleTUIMode switches live between ModeFullscreen and ModeInline.
 func (h *Host) ToggleTUIMode() {
 	if !h.activeProfile().ScreenModeToggle {
-		if msg := h.activeProfile().disabledCommandNotice("mode"); msg != "" {
+		if msg := h.activeProfile().disabledCommandReason("mode"); msg != "" {
 			h.addAnnotation(chat.AnnotationInfo, msg)
 		}
 		return

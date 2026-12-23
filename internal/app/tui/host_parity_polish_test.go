@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -256,14 +255,13 @@ func TestMidStreamSlashQueueImagesResumeNoticesAndResize(t *testing.T) {
 	if err := h.session.AcceptInput(ctx, msg, nil); err != nil {
 		t.Fatalf("AcceptInput: %v", err)
 	}
-	rawRecall, _ := json.Marshal(core.AutoMemoryRecallAnnotation{Titles: []string{"arch-guide"}, Compact: true})
 	if err := h.session.Append(ctx, session.Event{Payload: session.AnnotationAddPayload{
 		Text: "/recap \n\nNext: ship PR",
 	}}); err != nil {
 		t.Fatalf("append recap: %v", err)
 	}
 	if err := h.session.Append(ctx, session.Event{Payload: session.AnnotationAddPayload{
-		Text: "/memory-recalled " + string(rawRecall),
+		Text: `/memory-recalled {"titles":["arch-guide"],"compact":true}`,
 	}}); err != nil {
 		t.Fatalf("append recall: %v", err)
 	}

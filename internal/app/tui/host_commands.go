@@ -260,8 +260,8 @@ func (h *Host) handleSlashCommand(text string) bool {
 	if !ok {
 		return false
 	}
-	if notice := h.activeProfile().disabledCommandNotice(cmdName); notice != "" {
-		h.addAnnotation(chat.AnnotationInfo, notice)
+	if msg := h.activeProfile().disabledCommandReason(cmdName); msg != "" {
+		h.addAnnotation(chat.AnnotationInfo, msg)
 		return true
 	}
 

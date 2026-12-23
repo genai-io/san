@@ -35,15 +35,14 @@ func TestAnnotationAlignmentIconsAndInPlaceUpdate(t *testing.T) {
 func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	n1 := NewAutoRouteAnnotation(AutoRouteTransition{
+	got1 := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, AutoRouteTransition{
 		Show:   true,
 		Model:  "Gemini 4 Neon",
 		Effort: "low",
 		Reason: "standard",
-	})
-	got1 := ansi.Strip(strings.Join(n1.Render(ctx, 80), "\n"))
+	}, 79), "\n"))
 	if got1 != "  ↳  Gemini 4 Neon (low)" {
-		t.Fatalf("standard auto notice = %q", got1)
+		t.Fatalf("standard auto route = %q", got1)
 	}
 
 	// Attached directly beneath UserMessage with no blank line between prompt and route line,
@@ -75,16 +74,16 @@ func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation renders crisp upward arrow and human-readable reason.
-	n2 := NewAutoRouteAnnotation(AutoRouteTransition{
+	escRoute := AutoRouteTransition{
 		Show:      true,
 		Model:     "Gemini 4 Neon",
 		Effort:    "high",
 		Reason:    "escalate:complex-task",
 		Escalated: true,
-	})
-	got2 := ansi.Strip(strings.Join(n2.Render(ctx, 80), "\n"))
+	}
+	got2 := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, escRoute, 79), "\n"))
 	if got2 != "  ↳  ↑ Gemini 4 Neon (high) · complex" {
-		t.Fatalf("escalated auto notice = %q", got2)
+		t.Fatalf("escalated auto route = %q", got2)
 	}
 
 	// StatusBar displays "◈ Model (effort) · cached 18k" on wide terminals, drops reason on narrow ones,
@@ -123,21 +122,20 @@ func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 	}
 
 	// Escalation from simple to standard must say "standard", not "complex".
-	nStdEsc := NewAutoRouteAnnotation(AutoRouteTransition{
+	stdEsc := AutoRouteTransition{
 		Show:      true,
 		Model:     "GPT-5.4",
 		Effort:    "medium",
 		Reason:    "escalate:standard",
 		Escalated: true,
-	})
-	if got := ansi.Strip(strings.Join(nStdEsc.Render(ctx, 80), "\n")); got != "  ↳  ↑ GPT-5.4 (medium) · standard" {
-		t.Fatalf("standard escalation notice = %q", got)
+	}
+	if got := ansi.Strip(strings.Join(renderAutoRouteLines(ctx.Theme, stdEsc, 79), "\n")); got != "  ↳  ↑ GPT-5.4 (medium) · standard" {
+		t.Fatalf("standard escalation route = %q", got)
 	}
 
-	// Narrow wrapping keeps every continuation line strictly within cols-1.
-	for _, row := range n2.Render(ctx, 24) {
+	for _, row := range renderAutoRouteLines(ctx.Theme, escRoute, 23) {
 		if w := ansi.Width(row); w > 23 {
-			t.Fatalf("wrapped auto notice row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
+			t.Fatalf("wrapped auto route row overflowed cols-1 (23): width=%d row=%q", w, ansi.Strip(row))
 		}
 	}
 

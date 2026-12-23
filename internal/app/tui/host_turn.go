@@ -1263,7 +1263,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.pollGitBarAsync()
 	}
 	if stopErr == nil {
-		h.showStopNotice(result)
+		h.showStopAnnotation(result)
 	}
 	// Drain next queued follow-up prompt or scheduled cron job when turn completed cleanly.
 	if stopErr == nil && h.drainIdleQueues() {

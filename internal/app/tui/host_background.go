@@ -658,7 +658,7 @@ func (h *Host) finishTurnIdle(result core.Result) {
 	h.prepareRecap()
 }
 
-func (h *Host) showStopNotice(result core.Result) {
+func (h *Host) showStopAnnotation(result core.Result) {
 	switch result.StopReason {
 	case "", core.StopCanceled, core.StopError:
 		return
@@ -667,11 +667,11 @@ func (h *Host) showStopNotice(result core.Result) {
 			h.addAnnotation(chat.AnnotationInfo, "Completed tool calls with no text reply.")
 		}
 	default:
-		h.addAnnotation(chat.AnnotationWarning, formatStopNotice(result.StopReason, result.StopDetail))
+		h.addAnnotation(chat.AnnotationWarning, formatStopAnnotation(result.StopReason, result.StopDetail))
 	}
 }
 
-func formatStopNotice(reason core.StopReason, detail string) string {
+func formatStopAnnotation(reason core.StopReason, detail string) string {
 	var base string
 	switch reason {
 	case core.StopRefused:
@@ -1043,7 +1043,7 @@ func reportFocus(p []byte, onFocus func(bool)) {
 // ── Async Hook Rewake Queue & FileWatcher ───────────────────────────────────
 
 type asyncHookRewake struct {
-	Notice             string
+	Annotation         string
 	Context            []string
 	ContinuationPrompt string
 }
@@ -1091,7 +1091,7 @@ func (h *Host) configureAsyncHookCallback() {
 			reason = "asynchronous hook requested a rewake"
 		}
 		h.asyncHooks.push(asyncHookRewake{
-			Notice:             fmt.Sprintf("Async hook blocked: %s", reason),
+			Annotation:         fmt.Sprintf("Async hook blocked: %s", reason),
 			Context:            []string{formatAsyncHookContinuationContext(res, reason)},
 			ContinuationPrompt: "A background policy hook reported a blocking condition. Re-evaluate the plan and choose a safer next step.",
 		})
@@ -1106,8 +1106,8 @@ func (h *Host) drainAsyncHookQueue() bool {
 	if !ok {
 		return false
 	}
-	if item.Notice != "" {
-		h.addAnnotation(chat.AnnotationInfo, item.Notice)
+	if item.Annotation != "" {
+		h.addAnnotation(chat.AnnotationInfo, item.Annotation)
 	}
 	if len(item.Context) > 0 && h.reminders != nil {
 		for _, ctxText := range item.Context {

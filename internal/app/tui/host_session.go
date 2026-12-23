@@ -320,15 +320,12 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				}
 				um.SetImages(imgs)
 			}
-			if msg.AutopilotNote != "" {
-				um.SetAutopilotNote(msg.AutopilotNote)
-			}
 			h.view.Document.Append(um)
 
 		case core.ChatAssistant:
 			am := chat.NewAssistantMessage(h.thinking)
 			if msg.Thinking != "" {
-				am.SetThinking(msg.Thinking, msg.ThinkingDuration)
+				am.SetThinking(msg.Thinking, 0)
 			}
 			if msg.Content != "" {
 				am.SetText(msg.Content)
@@ -387,12 +384,10 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				} else {
 					h.view.Document.Append(chat.NewAgentAnnotation(msg.Content, memberColors))
 				}
-			case msg.AutoMemoryRecallAnnotation != nil:
-				h.view.Document.Append(chat.NewMemoryRecallAnnotation(msg.AutoMemoryRecallAnnotation.Titles, msg.AutoMemoryRecallAnnotation.Compact))
 			case strings.HasPrefix(msg.Content, "/memory-recalled "):
 				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
-				if data, ok := chat.ParseMemoryRecallAnnotation(raw); ok {
-					h.view.Document.Append(chat.NewMemoryRecallAnnotation(data.Titles, data.Compact))
+				if titles, compact, ok := chat.ParseMemoryRecallAnnotation(raw); ok {
+					h.view.Document.Append(chat.NewMemoryRecallAnnotation(titles, compact))
 				}
 			case msg.AutoMemoryUpdated:
 				h.view.Document.Append(chat.NewMemoryUpdateAnnotation(msg.Content))

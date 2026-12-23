@@ -8,7 +8,7 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-func TestEnvelopeTaskNoticeAndExpansion(t *testing.T) {
+func TestEnvelopeTaskMessageAndExpansion(t *testing.T) {
 	raw := `<task-message task-id="bg-123" status="completed" description="Run tests" output-file="/tmp/bg.log" result-truncated="true">All passed</task-message>`
 	if !IsEnvelope(raw) {
 		t.Fatal("expected IsEnvelope true")

@@ -65,7 +65,7 @@ func (p *runtimeProfile) commandDisabled(name string) bool {
 	return disabled
 }
 
-func (p *runtimeProfile) disabledCommandNotice(name string) string {
+func (p *runtimeProfile) disabledCommandReason(name string) string {
 	if p == nil || len(p.disabledCommands) == 0 {
 		return ""
 	}

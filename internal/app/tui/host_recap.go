@@ -32,7 +32,7 @@ const (
 	// default lasts five minutes) instead of paying for all of it on return.
 	recapCacheWindow = 4 * time.Minute
 
-	// recapNoticePrefix marks a displayed recap in the session record.
+	// recapAnnotationPrefix marks a displayed recap in the session record.
 	recapAnnotationPrefix = "/recap "
 )
 

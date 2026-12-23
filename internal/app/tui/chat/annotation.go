@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -212,12 +211,6 @@ func renderAutoRouteLines(th *theme.Theme, t AutoRouteTransition, width int) []s
 	return rows
 }
 
-func NewAutoRouteAnnotation(t AutoRouteTransition) *Annotation {
-	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
-		return renderAutoRouteLines(ctx.ThemeOrDefault(), t, max(1, cols-1))
-	})
-}
-
 func NewAutopilotAnnotation(note string, warning bool) *Annotation {
 	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
 		th := ctx.ThemeOrDefault()
@@ -289,12 +282,15 @@ func NewMemoryRecallAnnotation(titles []string, compact bool) *Annotation {
 	})
 }
 
-func ParseMemoryRecallAnnotation(raw string) (*core.AutoMemoryRecallAnnotation, bool) {
-	var data core.AutoMemoryRecallAnnotation
-	if json.Unmarshal([]byte(raw), &data) != nil || len(data.Titles) == 0 {
-		return nil, false
+func ParseMemoryRecallAnnotation(raw string) (titles []string, compact bool, ok bool) {
+	var data struct {
+		Titles  []string `json:"titles"`
+		Compact bool     `json:"compact,omitempty"`
 	}
-	return &data, true
+	if json.Unmarshal([]byte(raw), &data) != nil || len(data.Titles) == 0 {
+		return nil, false, false
+	}
+	return data.Titles, data.Compact, true
 }
 
 func RecallTitlesFromIDs(ids []string) []string {
