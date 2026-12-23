@@ -20,3 +20,19 @@
 - Move shared contracts downward only when multiple packages need them.
 - Avoid large rewrites when a file split or small interface will solve the
   coupling problem.
+
+## Message Visibility & Naming
+
+Use distinct terms and containers for the three visibility audiences across the
+runtime, session log, and TUI:
+
+- **`*-message` (`chat.Envelope`) — LLM + human**: structured external messages
+  injected into the session conversation and rendered as collapsible cards
+  (`<task-message>`, `<agent-message>` / `<agent-messages>`, `<group-message>`,
+  `<desk-message>`).
+- **`Notice` (`chat.Notice`, `chat.RichNotice`, UI annotations) — human only**:
+  local status lines and transcript annotations shown to the user by default and
+  never sent to the LLM.
+- **`Reminder` (`<system-reminder>` via `internal/runtime/reminder`) — LLM only**:
+  runtime guidance appended for the model and stripped/hidden from the user's
+  transcript.
