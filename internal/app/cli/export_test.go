@@ -234,4 +234,15 @@ func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
 	if !strings.Contains(string(treeData), "branch alpha") || !strings.Contains(string(treeData), "branch beta") || !strings.Contains(string(treeData), "Session Tree") {
 		t.Fatalf("unexpected full-tree HTML export:\n%s", string(treeData))
 	}
+
+	// Conflicting @seq and --seq or missing session ID before @ must error.
+	if _, err := Export(ctx, cwd, fmt.Sprintf("branched-cli@%d", alphaSeq), ExportOptions{
+		Format: session.ExportHTML,
+		Seq:    alphaSeq + 1,
+	}); err == nil || !strings.Contains(err.Error(), "conflicting branch seq") {
+		t.Fatalf("expected conflicting seq error, got %v", err)
+	}
+	if _, err := Export(ctx, cwd, "@2", ExportOptions{Format: session.ExportHTML}); err == nil {
+		t.Fatal("expected error for missing session ID before @")
+	}
 }

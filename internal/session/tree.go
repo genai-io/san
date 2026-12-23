@@ -205,7 +205,7 @@ func (t Tree) ResolveTarget(seq uint64) (BranchTarget, bool) {
 			if head == 0 {
 				head = 1
 			}
-			return BranchTarget{Head: head, EditorText: strings.TrimSpace(m.Text())}, true
+			return BranchTarget{Head: head, EditorText: strings.TrimSpace(harnessInjectedRe.ReplaceAllString(m.Text(), ""))}, true
 		}
 	}
 	return BranchTarget{Head: n.Seq}, true

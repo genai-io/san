@@ -40,14 +40,18 @@ func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (wri
 	seq := opts.Seq
 	if sessionID != "" {
 		if id, seqText, hasAt := strings.Cut(strings.TrimSpace(sessionID), "@"); hasAt {
+			if id == "" {
+				return "", fmt.Errorf("missing session ID in %q", sessionID)
+			}
 			parsed, perr := strconv.ParseUint(seqText, 10, 64)
 			if perr != nil || parsed == 0 {
 				return "", fmt.Errorf("invalid branch seq %q in %q", seqText, sessionID)
 			}
-			sessionID = id
-			if seq == 0 {
-				seq = parsed
+			if seq != 0 && seq != parsed {
+				return "", fmt.Errorf("conflicting branch seq: @%d and --seq %d", parsed, seq)
 			}
+			sessionID = id
+			seq = parsed
 		}
 	}
 	if sessionID == "" {
@@ -60,7 +64,7 @@ func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (wri
 		}
 		sessionID = page.Items[0].SessionID
 	}
-	format := opts.Format
+	format := session.ExportFormat(strings.ToLower(string(opts.Format)))
 	if format == "" {
 		format = session.ExportHTML
 	}

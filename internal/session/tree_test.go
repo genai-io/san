@@ -498,10 +498,68 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		"noisy log",
 		`data-branch="3"`,
 		`class="tree-btn`,
+		`id="tree-search"`,
+		`id="toggle-tree"`,
 	} {
 		if !strings.Contains(full, want) {
 			t.Fatalf("full-tree HTML missing %q:\n%s", want, full)
 		}
+	}
+
+	// Verify bookkeeping HEAD (inference.finish) rolls up in HTML tree instead of leaking,
+	// superseded compactions are marked inactive, and ResolveTarget strips system reminders.
+	s2, err := store.Create(ctx, CreateOptions{ID: "exp-edge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remUser := eventText("u-rem", ai.RoleUser, "<system-reminder>hidden</system-reminder>\n\nreal prompt")
+	if err := s2.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{remUser}}}); err != nil {
+		t.Fatal(err)
+	}
+	remSeq := s2.Head()
+	snap2 := s2.Snapshot()
+	inf, err := s2.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "t1",
+		Provider: "test",
+		Model:    ai.Model{ID: "m1"},
+		Request:  &ai.Request{Messages: snap2.Messages()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inf.Finish(ctx, &ai.Response{Content: ai.TextContent("reply"), StopReason: ai.StopEndTurn}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a1", ai.RoleAssistant, "reply")}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Append(ctx,
+		Event{Payload: ContextCompactPayload{Through: remSeq, Summary: eventText("cs1", ai.RoleUser, "old summary")}},
+		Event{Payload: ContextCompactPayload{Through: remSeq, Summary: eventText("cs2", ai.RoleUser, "new summary")}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	_ = s2.Close()
+
+	tree2, err := store.ReadTree(ctx, "exp-edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, ok := tree2.ResolveTarget(remSeq); !ok || target.EditorText != "real prompt" {
+		t.Fatalf("ResolveTarget should strip system-reminder, got %+v ok=%v", target, ok)
+	}
+	edgeHTML, err := store.Export(ctx, "exp-edge", ExportOptions{Format: ExportHTML, FullTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(edgeHTML), "inference.finish") {
+		t.Fatalf("full-tree HTML leaked inference.finish bookkeeping node:\n%s", string(edgeHTML))
+	}
+	if !strings.Contains(string(edgeHTML), "superseded") {
+		t.Fatalf("expected superseded compaction badge in HTML:\n%s", string(edgeHTML))
+	}
+	if _, err := store.Export(ctx, "exp-edge", ExportOptions{Format: ExportJSONL, FullTree: true, Seq: 99999}); err == nil {
+		t.Fatal("expected error for invalid Seq with FullTree JSONL export")
 	}
 }
 

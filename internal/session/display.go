@@ -124,36 +124,13 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			visit(ev)
 		}
 	}
-	const markerPrefix = "\n\n[Full output persisted to "
 	for i := range rows {
 		result := rows[i].ToolResult
 		if result == nil {
 			continue
 		}
 		rows[i].ToolDetails = displayToolDetails(details[result.ToolCallID])
-		if ValidateStorageID(projection.SessionID()) != nil {
-			continue
-		}
-		for j := range result.Content {
-			block := &result.Content[j]
-			if block.Type != ai.BlockText {
-				continue
-			}
-			idx := strings.LastIndex(block.Text, markerPrefix)
-			if idx < 0 {
-				continue
-			}
-			suffix := block.Text[idx+len(markerPrefix):]
-			// Resolve only inside this session, never by following an arbitrary
-			// path or another session's directory from the marker.
-			id := persistedToolResultID(suffix, result.ToolCallID)
-			if id == "" {
-				continue
-			}
-			if data, err := os.ReadFile(filepath.Join(s.toolResultsDir(projection.SessionID()), id)); err == nil {
-				block.Text = string(data)
-			}
-		}
+		s.hydrateToolResult(projection.SessionID(), result, nil)
 	}
 	if annotationCount == 0 && rows != nil {
 		return rows
@@ -167,6 +144,43 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 		}
 	}
 	return out
+}
+
+func (s *Store) hydrateToolResult(sessionID string, result *core.ToolResult, cache map[string]string) {
+	if result == nil || ValidateStorageID(sessionID) != nil {
+		return
+	}
+	const markerPrefix = "\n\n[Full output persisted to "
+	for j := range result.Content {
+		block := &result.Content[j]
+		if block.Type != ai.BlockText {
+			continue
+		}
+		idx := strings.LastIndex(block.Text, markerPrefix)
+		if idx < 0 {
+			continue
+		}
+		suffix := block.Text[idx+len(markerPrefix):]
+		// Resolve only inside this session, never by following an arbitrary
+		// path or another session's directory from the marker.
+		id := persistedToolResultID(suffix, result.ToolCallID)
+		if id == "" {
+			continue
+		}
+		if cache != nil {
+			if cached, ok := cache[id]; ok {
+				block.Text = cached
+				continue
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(s.toolResultsDir(sessionID), id)); err == nil {
+			text := string(data)
+			if cache != nil {
+				cache[id] = text
+			}
+			block.Text = text
+		}
+	}
 }
 
 func persistedToolResultID(markerSuffix, callID string) string {

@@ -226,7 +226,8 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
 - **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
   `Parent(U)` and pre-fills the editor with `U`'s text so editing and
   resubmitting forks a sibling branch naturally.
-- **`Enter` on any other node `N`**: moves `Head` to `N` with an empty editor.
+- **`Enter` on any other node `N`**: moves `Head` to `N` without replacing
+  your current editor draft.
 - **`Space` / `Ctrl+O`**: opens the structured node inspector showing full
   content, reminders, tool calls/results, `context.edit` patches, and active
   branch context counts.
@@ -237,7 +238,7 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
 - **`Ctrl+L`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
   without acquiring the writer lock; **`Ctrl+E`** exports a self-contained
   full-tree HTML viewer; typing filters nodes live and **`Tab`** cycles
-  `Default` / `User` / `All`.
+  `Default` / `User` / `Labeled` / `All`.
 
 ### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
 

@@ -516,13 +516,30 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 	}
 
 	jsonlOut := filepath.Join(t.TempDir(), "session.jsonl")
-	h.handleSlashCommand("/export --format jsonl " + jsonlOut)
+	h.handleSlashCommand("/export -o " + jsonlOut)
 	jsonlData, err := os.ReadFile(jsonlOut)
 	if err != nil {
 		t.Fatalf("read exported JSONL: %v", err)
 	}
 	if !strings.Contains(string(jsonlData), `"type":"context.edit"`) {
-		t.Fatalf("unexpected /export JSONL output:\n%s", string(jsonlData))
+		t.Fatalf("unexpected /export inferred JSONL output:\n%s", string(jsonlData))
+	}
+
+	// Labeled filter mode shows root, HEAD, and labeled nodes.
+	if err := h.session.SetAttrs(ctx, session.AttrsPatch{
+		Labels: map[uint64]session.PatchField[string]{u2Seq: session.SetField("checkpoint")},
+	}); err != nil {
+		t.Fatalf("SetAttrs: %v", err)
+	}
+	labeledItems := buildTreeOverlayItems(h.session.Tree(), overlay.TreeFilterLabeled)
+	var sawCheckpoint bool
+	for _, it := range labeledItems {
+		if it.Seq == u2Seq && it.Label == "checkpoint" {
+			sawCheckpoint = true
+		}
+	}
+	if !sawCheckpoint {
+		t.Fatalf("TreeFilterLabeled missing labeled node #%d: %+v", u2Seq, labeledItems)
 	}
 
 	// 3. Selecting a user node in /tree resolves to its parent and pre-fills the composer.

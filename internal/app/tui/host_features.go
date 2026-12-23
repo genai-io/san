@@ -768,7 +768,9 @@ func (h *Host) exportCurrentSession(opts session.ExportOptions, outPath string) 
 }
 
 func (h *Host) handleExportCommand(args string) {
+	const usage = "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [-o path]"
 	opts := session.ExportOptions{Format: session.ExportHTML}
+	formatExplicit := false
 	var outPath string
 	fields := strings.Fields(strings.TrimSpace(args))
 	for i := 0; i < len(fields); i++ {
@@ -778,16 +780,35 @@ func (h *Host) handleExportCommand(args string) {
 			opts.FullTree = true
 		case tok == "--format" || tok == "-f":
 			if i+1 >= len(fields) {
-				h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+				h.addAnnotation(chat.AnnotationInfo, usage)
 				return
 			}
 			i++
 			opts.Format = session.ExportFormat(strings.ToLower(fields[i]))
+			formatExplicit = true
 		case strings.HasPrefix(tok, "--format="):
 			opts.Format = session.ExportFormat(strings.ToLower(strings.TrimPrefix(tok, "--format=")))
+			formatExplicit = true
+		case tok == "-o" || tok == "--output":
+			if i+1 >= len(fields) {
+				h.addAnnotation(chat.AnnotationInfo, usage)
+				return
+			}
+			i++
+			if outPath != "" {
+				h.addAnnotation(chat.AnnotationInfo, usage)
+				return
+			}
+			outPath = fields[i]
+		case strings.HasPrefix(tok, "--output="):
+			if outPath != "" {
+				h.addAnnotation(chat.AnnotationInfo, usage)
+				return
+			}
+			outPath = strings.TrimPrefix(tok, "--output=")
 		case tok == "--seq":
 			if i+1 >= len(fields) {
-				h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+				h.addAnnotation(chat.AnnotationInfo, usage)
 				return
 			}
 			i++
@@ -807,12 +828,20 @@ func (h *Host) handleExportCommand(args string) {
 			opts.Seq = seq
 		case tok == "html" || tok == "jsonl":
 			opts.Format = session.ExportFormat(tok)
+			formatExplicit = true
 		case strings.HasPrefix(tok, "-"):
-			h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+			h.addAnnotation(chat.AnnotationInfo, usage)
 			return
 		default:
+			if outPath != "" {
+				h.addAnnotation(chat.AnnotationInfo, usage)
+				return
+			}
 			outPath = tok
 		}
+	}
+	if !formatExplicit && strings.EqualFold(filepath.Ext(outPath), ".jsonl") {
+		opts.Format = session.ExportJSONL
 	}
 	written, err := h.exportCurrentSession(opts, outPath)
 	if err != nil {

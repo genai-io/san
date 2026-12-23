@@ -252,15 +252,18 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		}
 	}
 
-	showNode := func(n *session.Node, visibleKids int) bool {
+	showNode := func(n *session.Node, visibleKids int, hasRolledLabel bool) bool {
 		if n.Seq == 1 {
 			return true
 		}
 		// Keep non-dialogue bookkeeping events (e.g. inference.start / inference.finish)
-		// out of Default and User views; their HEAD/Label rolls up to the nearest
-		// visible ancestor message node.
+		// out of Default, User and Labeled views; their HEAD/Label rolls up to the
+		// nearest visible ancestor message node.
 		if isBookkeeping(n) {
 			return mode == overlay.TreeFilterAll && (n.Seq == head || n.Label != "" || visibleKids > 1)
+		}
+		if mode == overlay.TreeFilterLabeled {
+			return n.Seq == head || n.Label != "" || hasRolledLabel || visibleKids > 1
 		}
 		if n.Seq == head || n.Label != "" || visibleKids > 1 {
 			return true
@@ -314,7 +317,7 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 				rolledLabel = res.rolledLabel
 			}
 		}
-		if showNode(n, len(kids)) {
+		if showNode(n, len(kids), rolledLabel != "") {
 			lbl := n.Label
 			if lbl == "" {
 				lbl = rolledLabel
@@ -327,6 +330,15 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 					label:      lbl,
 					rolledSeqs: rolledSeqs,
 				}},
+			}
+		}
+		// Only bookkeeping nodes roll labels upward; hidden dialogue nodes
+		// (e.g. assistant turns filtered out in User mode) must not transfer
+		// their bookkeeping labels onto an unrelated ancestor user node.
+		if !isBookkeeping(n) {
+			return compactResult{
+				nodes:      kids,
+				rolledHead: n.Seq == head || rolledHead,
 			}
 		}
 		lbl := n.Label

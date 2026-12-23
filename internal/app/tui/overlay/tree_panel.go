@@ -16,6 +16,7 @@ type TreeFilterMode int
 const (
 	TreeFilterDefault TreeFilterMode = iota
 	TreeFilterUser
+	TreeFilterLabeled
 	TreeFilterAll
 )
 
@@ -96,7 +97,7 @@ type TreePanel struct {
 	visibleEnd int
 }
 
-var treeFilterTabs = []string{"Default", "User", "All"}
+var treeFilterTabs = []string{"Default", "User", "Labeled", "All"}
 
 func NewTreePanel(opts TreePanelOptions) *TreePanel {
 	p := &TreePanel{

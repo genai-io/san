@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -39,7 +37,7 @@ func (s *Store) Export(ctx context.Context, id string, opts ExportOptions) ([]by
 	if err := s.checkID(ctx, id); err != nil {
 		return nil, err
 	}
-	format := opts.Format
+	format := ExportFormat(strings.ToLower(string(opts.Format)))
 	if format == "" {
 		format = ExportJSONL
 	}
@@ -64,6 +62,9 @@ func (s *Store) Export(ctx context.Context, id string, opts ExportOptions) ([]by
 func exportJSONL(proj Projection, opts ExportOptions) ([]byte, error) {
 	var events []Event
 	if opts.FullTree {
+		if opts.Seq != 0 && !proj.isTreeNode(opts.Seq) {
+			return nil, fmt.Errorf("event %d is not a tree node", opts.Seq)
+		}
 		events = proj.Events()
 	} else {
 		seq := opts.Seq
@@ -94,11 +95,14 @@ type htmlDoc struct {
 	Model            string
 	CWD              string
 	Head             uint64
+	FocusSeq         uint64
 	Branches         int
 	FullTree         bool
 	Usage            string
 	MessageCount     int
 	HasHistoryToggle bool
+	HasTools         bool
+	HasThinking      bool
 	TreeNodes        []htmlTreeNode
 	BranchViews      []htmlBranchView
 }
@@ -112,6 +116,7 @@ type htmlTreeNode struct {
 	Preview  string
 	OnActive bool
 	IsHead   bool
+	Selected bool
 }
 
 type htmlBranchView struct {
@@ -128,7 +133,7 @@ type htmlMessage struct {
 	Title      string // optional display header override (defaults to Role)
 	Label      string
 	Time       string
-	Tag        string // compacted, omitted, edited
+	Tag        string // compacted, superseded, omitted, edited
 	Blocks     []htmlBlock
 }
 
@@ -148,24 +153,33 @@ var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype
 <style>
 :root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
 @media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--accent:#0284c7;--ok:#16a34a;--warn:#d97706;--err:#dc2626}}
+*{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
-main{max-width:960px;margin:0 auto;padding:24px 16px 64px}
-header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
-header h1{margin:0 0 6px;font-size:18px}
-.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.controls{margin-top:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
-.controls label{cursor:pointer;display:inline-flex;align-items:center;gap:6px;user-select:none}
-.tree{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:20px}
-.tree summary{font-weight:600;color:var(--fg)}
-.tree-list{list-style:none;margin:8px 0 0;padding:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
-.tree-btn{display:flex;gap:6px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:2px 6px;border-radius:4px;cursor:pointer;font:inherit}
+.layout{max-width:960px;margin:0 auto;padding:24px 16px 64px}
+.layout.has-tree{max-width:1360px;display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start}
+.layout.has-tree.tree-collapsed{grid-template-columns:minmax(0,1fr)}
+.layout.has-tree.tree-collapsed .sidebar{display:none}
+@media (max-width:900px){.layout.has-tree{grid-template-columns:minmax(0,1fr)}.sidebar{position:static;max-height:42vh}}
+.sidebar{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px}
+.sidebar-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600}
+.tree-search{width:100%;margin-bottom:8px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:12px/1.4 ui-sans-serif,system-ui,sans-serif}
+.tree-list{list-style:none;margin:0;padding:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+.tree-btn{display:flex;gap:6px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:3px 6px;border-radius:4px;cursor:pointer;font:inherit}
 .tree-btn:hover{background:rgba(148,163,184,.12);color:var(--fg)}
 .tree-btn.active{color:var(--fg)}
 .tree-btn.head{color:var(--accent);font-weight:600}
-.tree-btn.selected{background:rgba(56,189,248,.14);color:var(--fg)}
+.tree-btn.selected{background:rgba(56,189,248,.16);color:var(--fg)}
 .tree-pre{white-space:pre;color:var(--muted)}
-.tree-kind{min-width:56px}
+.tree-kind{min-width:54px}
 .tree-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+main{min-width:0}
+header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
+header h1{margin:0 0 6px;font-size:18px}
+.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.controls{margin-top:10px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;color:var(--muted)}
+.controls label{cursor:pointer;display:inline-flex;align-items:center;gap:6px;user-select:none}
+.ctrl-btn{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font:12px/1.4 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.ctrl-btn:hover{border-color:var(--accent)}
 .msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
 .msg.user{border-left:3px solid var(--user)}
 .msg.annotation{border-style:dashed;color:var(--muted)}
@@ -189,7 +203,19 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
-<main>
+<div class="layout{{if .TreeNodes}} has-tree{{end}}" id="layout">
+{{if .TreeNodes}}
+<aside class="sidebar" aria-label="Session Tree">
+<div class="sidebar-head"><span>Session Tree ({{.Branches}} branch{{if ne .Branches 1}}es{{end}})</span></div>
+<input type="search" class="tree-search" id="tree-search" placeholder="Filter nodes, #seq, or label…">
+<ul class="tree-list">
+{{range .TreeNodes}}
+<li><button type="button" class="tree-btn{{if .IsHead}} head{{else if .OnActive}} active{{end}}{{if .Selected}} selected{{end}}" data-branch="{{.Branch}}" data-seq="{{.Seq}}">{{if .Prefix}}<span class="tree-pre">{{.Prefix}}</span>{{end}}<span>{{if .IsHead}}◆{{else if .OnActive}}●{{else}}○{{end}}</span><span>#{{.Seq}}</span><span class="tree-kind">{{.Kind}}</span>{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}<span class="tree-preview">{{.Preview}}</span>{{if .IsHead}}<span class="badge">HEAD</span>{{end}}</button></li>
+{{end}}
+</ul>
+</aside>
+{{end}}
+<main{{if .FocusSeq}} data-focus-seq="{{.FocusSeq}}"{{end}}>
 <header>
 <h1>{{.Title}}</h1>
 <div class="meta">
@@ -202,22 +228,15 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if .Usage}}<span>Tokens: {{.Usage}}</span>{{end}}
 <span>Messages: {{.MessageCount}}</span>
 </div>
-{{if .HasHistoryToggle}}
+{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking}}
 <div class="controls">
-<label><input type="checkbox" id="active-only"> Active model context only (hide compacted &amp; omitted)</label>
+{{if .TreeNodes}}<button type="button" class="ctrl-btn" id="toggle-tree">Hide tree</button>{{end}}
+{{if .HasHistoryToggle}}<label><input type="checkbox" id="active-only"> Active model context only (hide compacted &amp; omitted)</label>{{end}}
+{{if .HasTools}}<label><input type="checkbox" id="expand-tools"> Expand tools</label>{{end}}
+{{if .HasThinking}}<label><input type="checkbox" id="expand-thinking"> Expand thinking</label>{{end}}
 </div>
 {{end}}
 </header>
-{{if .TreeNodes}}
-<details class="tree" open>
-<summary>Session Tree ({{.Branches}} branch{{if ne .Branches 1}}es{{end}})</summary>
-<ul class="tree-list">
-{{range .TreeNodes}}
-<li><button type="button" class="tree-btn{{if .IsHead}} head{{else if .OnActive}} active{{end}}" data-branch="{{.Branch}}" data-seq="{{.Seq}}">{{if .Prefix}}<span class="tree-pre">{{.Prefix}}</span>{{end}}<span>{{if .IsHead}}◆{{else if .OnActive}}●{{else}}○{{end}}</span><span>#{{.Seq}}</span><span class="tree-kind">{{.Kind}}</span>{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}<span class="tree-preview">{{.Preview}}</span>{{if .IsHead}}<span class="badge">HEAD</span>{{end}}</button></li>
-{{end}}
-</ul>
-</details>
-{{end}}
 {{range .BranchViews}}
 <div class="branch-view" data-branch="{{.Seq}}"{{if not .Active}} hidden{{end}}>
 {{range .Messages}}
@@ -226,9 +245,9 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{range .Blocks}}
 {{if eq .Kind "meta"}}<p class="note">{{.Text}}</p>{{end}}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
-{{if eq .Kind "thinking"}}<details><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
-{{if eq .Kind "tool_call"}}<details><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
-{{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "thinking"}}<details class="blk-thinking"><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_call"}}<details class="blk-tool"><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
 </section>
@@ -236,22 +255,46 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 </div>
 {{end}}
 </main>
-{{if or .TreeNodes .HasHistoryToggle}}
+</div>
+{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking}}
 <script>
 (()=>{
+const layout=document.getElementById('layout');
 const main=document.querySelector('main');
-const toggle=document.getElementById('active-only');
-if(toggle){toggle.addEventListener('change',()=>main.classList.toggle('active-only',toggle.checked));}
+const activeOnly=document.getElementById('active-only');
+if(activeOnly){activeOnly.addEventListener('change',()=>main.classList.toggle('active-only',activeOnly.checked));}
+const bindExpand=(id,sel)=>{const cb=document.getElementById(id);if(cb){cb.addEventListener('change',()=>document.querySelectorAll(sel).forEach(d=>{d.open=cb.checked;}));}};
+bindExpand('expand-tools','details.blk-tool');
+bindExpand('expand-thinking','details.blk-thinking');
+const treeBtn=document.getElementById('toggle-tree');
+if(treeBtn){treeBtn.addEventListener('click',()=>{const c=layout.classList.toggle('tree-collapsed');treeBtn.textContent=c?'Show tree':'Hide tree';});}
+const search=document.getElementById('tree-search');
 const btns=document.querySelectorAll('.tree-btn');
 const views=document.querySelectorAll('.branch-view');
+if(search){search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();btns.forEach(b=>{b.parentElement.hidden=q!==''&&!b.textContent.toLowerCase().includes(q);});});}
+const focusNode=(view,seq)=>{
+if(seq==='1'){window.scrollTo({top:0,behavior:'smooth'});return;}
+const el=view&&view.querySelector('[data-seq="'+seq+'"]');
+if(!el)return;
+const sec=el.closest('.msg');
+if(!sec)return;
+if(sec.classList.contains('inactive')&&activeOnly&&activeOnly.checked){activeOnly.checked=false;main.classList.remove('active-only');}
+sec.scrollIntoView({behavior:'smooth',block:'center'});
+sec.classList.add('flash');
+setTimeout(()=>sec.classList.remove('flash'),900);
+};
 btns.forEach(b=>b.addEventListener('click',()=>{
 const br=b.dataset.branch,seq=b.dataset.seq;
+let cur=Array.from(views).find(v=>!v.hidden);
+if(!cur||!cur.querySelector('[data-seq="'+seq+'"]')){
 views.forEach(v=>{v.hidden=v.dataset.branch!==br;});
+cur=document.querySelector('.branch-view[data-branch="'+br+'"]');
+}
 btns.forEach(x=>x.classList.toggle('selected',x===b));
-const active=document.querySelector('.branch-view[data-branch="'+br+'"]');
-const el=active&&active.querySelector('[data-seq="'+seq+'"]');
-if(el){const sec=el.closest('.msg');if(sec){sec.scrollIntoView({behavior:'smooth',block:'center'});sec.classList.add('flash');setTimeout(()=>sec.classList.remove('flash'),900);}}
+focusNode(cur,seq);
 }));
+const initSeq=main&&main.dataset.focusSeq;
+if(initSeq){const cur=Array.from(views).find(v=>!v.hidden);if(cur)focusNode(cur,initSeq);}
 })();
 </script>
 {{end}}
@@ -259,22 +302,42 @@ if(el){const sec=el.closest('.msg');if(sec){sec.scrollIntoView({behavior:'smooth
 </html>
 `))
 
+type htmlBranchFlags struct {
+	hasHistoryToggle bool
+	hasTools         bool
+	hasThinking      bool
+}
+
+func (f *htmlBranchFlags) merge(other htmlBranchFlags) {
+	f.hasHistoryToggle = f.hasHistoryToggle || other.hasHistoryToggle
+	f.hasTools = f.hasTools || other.hasTools
+	f.hasThinking = f.hasThinking || other.hasThinking
+}
+
 func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]byte, error) {
 	activeSeq := opts.Seq
 	if activeSeq == 0 {
 		activeSeq = proj.Head()
 	}
-	target, err := proj.SnapshotAt(activeSeq)
-	if err != nil {
-		return nil, err
+	target := proj
+	if activeSeq != proj.Head() {
+		var err error
+		target, err = proj.SnapshotAt(activeSeq)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	cfg := target.Config()
+	headerProj := target
+	if opts.FullTree {
+		headerProj = proj
+	}
+	cfg := headerProj.Config()
 	doc := htmlDoc{
 		SessionID: proj.SessionID(),
 		Title:     proj.SessionID(),
-		CWD:       target.ExecutionCWD(),
-		Head:      target.Head(),
+		CWD:       headerProj.ExecutionCWD(),
+		Head:      headerProj.Head(),
 		Branches:  proj.BranchCount(),
 		FullTree:  opts.FullTree,
 	}
@@ -286,24 +349,26 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 	}
 	if title := strings.TrimSpace(attrs.Title); title != "" {
 		doc.Title = title
-	} else if st := target.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
+	} else if st := headerProj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
 		doc.Title = strings.TrimSpace(*st.Title)
 	}
-	if u := proj.TotalUsage(); u.Input > 0 || u.Output > 0 {
+	if u := headerProj.TotalUsage(); u.Input > 0 || u.Output > 0 {
 		doc.Usage = fmt.Sprintf("%d in / %d out", u.Input, u.Output)
 	}
 
-	tree := proj.Tree(attrs.Labels)
+	blobCache := map[string]string{}
+	var flags htmlBranchFlags
 	if !opts.FullTree {
-		msgs, hasToggle := s.buildHTMLBranchMessages(target, attrs.Labels)
+		msgs, bf := s.buildHTMLBranchMessages(target, attrs.Labels, blobCache)
+		flags.merge(bf)
 		doc.MessageCount = len(msgs)
-		doc.HasHistoryToggle = hasToggle
 		doc.BranchViews = []htmlBranchView{{
 			Seq:      target.Head(),
 			Active:   true,
 			Messages: msgs,
 		}}
 	} else {
+		tree := proj.Tree(attrs.Labels)
 		leaves := tree.Leaves()
 		activeBranch := activeSeq
 		if !slices.Contains(leaves, activeSeq) {
@@ -316,16 +381,27 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 		if len(leaves) == 0 && activeBranch != 0 {
 			leaves = []uint64{activeBranch}
 		}
-		doc.TreeNodes = buildHTMLTreeNodes(tree, leaves, activeBranch)
+		doc.TreeNodes = buildHTMLTreeNodes(tree, leaves, activeBranch, opts.Seq)
+		if opts.Seq != 0 {
+			doc.FocusSeq = opts.Seq
+			for _, tn := range doc.TreeNodes {
+				if tn.Selected {
+					doc.FocusSeq = tn.Seq
+					break
+				}
+			}
+		}
 		for _, leafSeq := range leaves {
-			snap, snapErr := proj.SnapshotAt(leafSeq)
-			if snapErr != nil {
-				continue
+			snap := proj
+			if leafSeq != proj.Head() {
+				var snapErr error
+				snap, snapErr = proj.SnapshotAt(leafSeq)
+				if snapErr != nil {
+					continue
+				}
 			}
-			msgs, hasToggle := s.buildHTMLBranchMessages(snap, attrs.Labels)
-			if hasToggle {
-				doc.HasHistoryToggle = true
-			}
+			msgs, bf := s.buildHTMLBranchMessages(snap, attrs.Labels, blobCache)
+			flags.merge(bf)
 			isActive := leafSeq == activeBranch
 			if isActive {
 				doc.MessageCount = len(msgs)
@@ -338,6 +414,9 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 			})
 		}
 	}
+	doc.HasHistoryToggle = flags.hasHistoryToggle
+	doc.HasTools = flags.hasTools
+	doc.HasThinking = flags.hasThinking
 
 	var buf bytes.Buffer
 	if err := htmlTemplate.Execute(&buf, doc); err != nil {
@@ -366,25 +445,23 @@ func findBranchContaining(tree Tree, leaves []uint64, preferHead, seq uint64) ui
 	return 0
 }
 
-func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]string) ([]htmlMessage, bool) {
+func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]string, blobCache map[string]string) ([]htmlMessage, htmlBranchFlags) {
 	events := proj.BranchEvents()
 	consumed := map[string]bool{}
-	var latestCompactThrough uint64
 	for _, e := range events {
-		switch p := e.Payload.(type) {
-		case *MessageAppendPayload:
-			if !p.Accepted {
-				for _, m := range p.Messages {
-					consumed[m.ID] = true
-				}
+		if p, ok := e.Payload.(*MessageAppendPayload); ok && !p.Accepted {
+			for _, m := range p.Messages {
+				consumed[m.ID] = true
 			}
-		case *ContextCompactPayload:
-			latestCompactThrough = p.Through
 		}
+	}
+	activeIDs := make(map[string]bool, len(proj.data.ActiveIDs))
+	for _, id := range proj.data.ActiveIDs {
+		activeIDs[id] = true
 	}
 
 	var out []htmlMessage
-	hasToggle := false
+	var flags htmlBranchFlags
 	for _, e := range events {
 		lbl := labels[e.Seq]
 		ts := formatExportTime(e.Time)
@@ -398,17 +475,25 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 				if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 && core.IsOutputLimitResumePrompt(m.Text()) {
 					continue
 				}
-				compacted := !p.Accepted && latestCompactThrough > 0 && e.Seq <= latestCompactThrough
 				edit, hasEdit := proj.data.ContextEdits[m.ID]
 				omitted := hasEdit && edit.Content.Value == nil
 				edited := hasEdit && edit.Content.Value != nil
+				compacted := !omitted && !activeIDs[m.ID]
 
 				rows := chatRows([]core.Message{m}, true)
 				for _, row := range rows {
-					s.hydrateExportToolResult(proj.SessionID(), &row)
+					s.hydrateToolResult(proj.SessionID(), row.ToolResult, blobCache)
 					hm := toHTMLMessage(row)
 					if len(hm.Blocks) == 0 {
 						continue
+					}
+					for _, blk := range hm.Blocks {
+						switch blk.Kind {
+						case "tool_call", "tool_result":
+							flags.hasTools = true
+						case "thinking":
+							flags.hasThinking = true
+						}
 					}
 					hm.Seq = e.Seq
 					hm.Label = lbl
@@ -417,11 +502,11 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 					case omitted:
 						hm.Tag = "omitted"
 						hm.ExtraClass = " inactive"
-						hasToggle = true
+						flags.hasHistoryToggle = true
 					case compacted:
 						hm.Tag = "compacted"
 						hm.ExtraClass = " inactive"
-						hasToggle = true
+						flags.hasHistoryToggle = true
 					case edited:
 						hm.Tag = "edited"
 					}
@@ -440,12 +525,19 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 			if summary := strings.TrimSpace(p.Summary.Text()); summary != "" {
 				blocks = append(blocks, htmlBlock{Kind: "details", Name: "Compaction summary", Text: summary})
 			}
+			extra, tag := " compact", ""
+			if !activeIDs[p.Summary.ID] {
+				extra += " inactive"
+				tag = "superseded"
+				flags.hasHistoryToggle = true
+			}
 			out = append(out, htmlMessage{
 				Seq:        e.Seq,
 				Role:       "event",
-				ExtraClass: " compact",
+				ExtraClass: extra,
 				Title:      "compaction",
 				Label:      lbl,
+				Tag:        tag,
 				Time:       ts,
 				Blocks:     blocks,
 			})
@@ -460,12 +552,19 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 			if summary := strings.TrimSpace(p.Summary.Text()); summary != "" {
 				blocks = append(blocks, htmlBlock{Kind: "details", Name: "Branch summary", Text: summary})
 			}
+			extra, tag := " branch", ""
+			if !activeIDs[p.Summary.ID] {
+				extra += " inactive"
+				tag = "compacted"
+				flags.hasHistoryToggle = true
+			}
 			out = append(out, htmlMessage{
 				Seq:        e.Seq,
 				Role:       "event",
-				ExtraClass: " branch",
+				ExtraClass: extra,
 				Title:      "branch summary",
 				Label:      lbl,
+				Tag:        tag,
 				Time:       ts,
 				Blocks:     blocks,
 			})
@@ -521,31 +620,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 			})
 		}
 	}
-	return out, hasToggle
-}
-
-func (s *Store) hydrateExportToolResult(sessionID string, row *core.ChatMessage) {
-	if row.ToolResult == nil || ValidateStorageID(sessionID) != nil {
-		return
-	}
-	const markerPrefix = "\n\n[Full output persisted to "
-	for j := range row.ToolResult.Content {
-		block := &row.ToolResult.Content[j]
-		if block.Type != ai.BlockText {
-			continue
-		}
-		idx := strings.LastIndex(block.Text, markerPrefix)
-		if idx < 0 {
-			continue
-		}
-		id := persistedToolResultID(block.Text[idx+len(markerPrefix):], row.ToolResult.ToolCallID)
-		if id == "" {
-			continue
-		}
-		if data, err := os.ReadFile(filepath.Join(s.toolResultsDir(sessionID), id)); err == nil {
-			block.Text = string(data)
-		}
-	}
+	return out, flags
 }
 
 func compactDetailsMeta(d *CompactDetails) []string {
@@ -627,15 +702,35 @@ func formatExportTime(ts int64) string {
 	return t.Local().Format("2006-01-02 15:04:05")
 }
 
-func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlTreeNode {
+func isTreeBookkeeping(n *Node) bool {
+	switch n.Event.Payload.(type) {
+	case *SessionCreatePayload, *MessageAppendPayload,
+		*ContextCompactPayload, *BranchSummarizePayload, *ContextEditPayload:
+		return false
+	default:
+		return true
+	}
+}
+
+func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint64) []htmlTreeNode {
 	root := tree.Root()
 	if root == nil {
 		return nil
 	}
 	head := tree.Head()
 	onActive := map[uint64]bool{}
-	for _, e := range tree.Path(activeBranch) {
+	for _, e := range tree.Path(head) {
 		onActive[e.Seq] = true
+	}
+
+	// Track consumed queued inputs so accepted duplicates do not appear twice.
+	consumed := map[string]bool{}
+	for _, e := range tree.projection.data.Events {
+		if p, ok := e.Payload.(*MessageAppendPayload); ok && !p.Accepted {
+			for _, m := range p.Messages {
+				consumed[m.ID] = true
+			}
+		}
 	}
 
 	// Map every node to a leaf branch containing it (prefer activeBranch).
@@ -653,15 +748,23 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 		children []*viewNode
 		isHead   bool
 		label    string
+		selected bool
 	}
 	type compactRes struct {
-		nodes       []*viewNode
-		rolledHead  bool
-		rolledLabel string
+		nodes         []*viewNode
+		rolledHead    bool
+		rolledLabel   string
+		rolledFocused bool
 	}
 
 	show := func(n *Node, kids int) bool {
-		if n.Seq == 1 || n.Seq == head || n.Label != "" || kids > 1 {
+		if n.Seq == 1 {
+			return true
+		}
+		if isTreeBookkeeping(n) {
+			return false
+		}
+		if n.Seq == head || n.Label != "" || kids > 1 {
 			return true
 		}
 		switch p := n.Event.Payload.(type) {
@@ -670,6 +773,9 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 				return false
 			}
 			m := p.Messages[0]
+			if p.Accepted && consumed[m.ID] {
+				return false
+			}
 			if m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())) {
 				return false
 			}
@@ -689,6 +795,7 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 		var kids []*viewNode
 		var rolledHead bool
 		var rolledLabel string
+		var rolledFocused bool
 		for _, c := range n.Children {
 			res := compact(c)
 			kids = append(kids, res.nodes...)
@@ -699,6 +806,9 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 				}
 			} else if res.rolledLabel != "" && rolledLabel == "" {
 				rolledLabel = res.rolledLabel
+			}
+			if res.rolledFocused {
+				rolledFocused = true
 			}
 		}
 		lbl := n.Label
@@ -712,13 +822,15 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 					children: kids,
 					isHead:   n.Seq == head || rolledHead,
 					label:    lbl,
+					selected: focusSeq != 0 && (n.Seq == focusSeq || rolledFocused),
 				}},
 			}
 		}
 		return compactRes{
-			nodes:       kids,
-			rolledHead:  n.Seq == head || rolledHead,
-			rolledLabel: lbl,
+			nodes:         kids,
+			rolledHead:    n.Seq == head || rolledHead,
+			rolledLabel:   lbl,
+			rolledFocused: focusSeq != 0 && (n.Seq == focusSeq || rolledFocused),
 		}
 	}
 
@@ -750,6 +862,7 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlT
 			Preview:  preview,
 			OnActive: onActive[vn.node.Seq],
 			IsHead:   vn.isHead,
+			Selected: vn.selected,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -811,6 +924,14 @@ func describeExportTreeNode(e Event) (kind, preview string) {
 	}
 }
 
+func prettyExportJSON(raw string) string {
+	var buf bytes.Buffer
+	if json.Indent(&buf, []byte(raw), "", "  ") == nil {
+		return buf.String()
+	}
+	return raw
+}
+
 func toHTMLMessage(row core.ChatMessage) htmlMessage {
 	if row.ToolResult != nil {
 		return htmlMessage{
@@ -845,7 +966,7 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "text", Text: row.Content})
 		}
 		for _, tc := range row.ToolCalls {
-			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "tool_call", Name: tc.Name, Text: tc.Input})
+			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "tool_call", Name: tc.Name, Text: prettyExportJSON(tc.Input)})
 		}
 		return msg
 	case core.ChatAnnotation:
