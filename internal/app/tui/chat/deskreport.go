@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -8,7 +9,65 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-const deskReportPreviewLines = 4
+const (
+	deskReportPreviewLines   = 4
+	DeskReportNoticePrefix   = "/desk-report "
+	DeskOutboundNoticePrefix = "/desk-outbound "
+)
+
+type deskReportRecord struct {
+	From        string `json:"from"`
+	Subject     string `json:"subject,omitempty"`
+	BroadcastID string `json:"broadcastID,omitempty"`
+	Body        string `json:"body,omitempty"`
+}
+
+type deskOutboundRecord struct {
+	To   string `json:"to"`
+	Body string `json:"body"`
+	Tag  string `json:"tag,omitempty"`
+}
+
+func FormatDeskReportNotice(from, subject, broadcastID, body string) string {
+	raw, err := json.Marshal(deskReportRecord{
+		From:        sanitizeSingleLine(from),
+		Subject:     sanitizeSingleLine(subject),
+		BroadcastID: sanitizeSingleLine(broadcastID),
+		Body:        strings.TrimSpace(sanitizeMultiline(body)),
+	})
+	if err != nil {
+		return ""
+	}
+	return DeskReportNoticePrefix + string(raw)
+}
+
+func ParseDeskReportNotice(raw string) (*DeskReport, bool) {
+	var rec deskReportRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.From == "" {
+		return nil, false
+	}
+	return NewDeskReport(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
+}
+
+func FormatDeskOutboundNotice(to, body, tag string) string {
+	raw, err := json.Marshal(deskOutboundRecord{
+		To:   sanitizeSingleLine(to),
+		Body: sanitizeSingleLine(body),
+		Tag:  sanitizeSingleLine(tag),
+	})
+	if err != nil {
+		return ""
+	}
+	return DeskOutboundNoticePrefix + string(raw)
+}
+
+func ParseDeskOutboundNotice(raw string) (*DeskOutbound, bool) {
+	var rec deskOutboundRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.To == "" {
+		return nil, false
+	}
+	return NewDeskOutbound(rec.To, rec.Body, rec.Tag), true
+}
 
 type DeskReport struct {
 	tui.Node

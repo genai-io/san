@@ -404,6 +404,20 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
+			case strings.HasPrefix(msg.Content, chat.DeskReportNoticePrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskReportNoticePrefix)
+				if rep, ok := chat.ParseDeskReportNotice(raw); ok {
+					rep.SetExpanded(h.expanded)
+					if trackLive {
+						h.allDeskReports = append(h.allDeskReports, rep)
+					}
+					h.view.Document.Append(rep)
+				}
+			case strings.HasPrefix(msg.Content, chat.DeskOutboundNoticePrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskOutboundNoticePrefix)
+				if out, ok := chat.ParseDeskOutboundNotice(raw); ok {
+					h.view.Document.Append(out)
+				}
 			default:
 				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
 			}
