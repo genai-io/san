@@ -23,7 +23,8 @@ the assignment changes.
 | `internal/app/ask` | `app` | User request lifetimes and permission resolution shared by TUI and ACP; no rendering or transport. |
 | `internal/app/acp` | `app` | ACP stdio host: native sessions, turns, permissions, extensions and workers, without the TUI. |
 | `internal/app/ext` | `app` | Exposes plugin-provided extensions to hosts. |
-| `internal/app/inspector` | `app` | Transcript inspector server, replay, stream, embedded UI. |
+| `internal/app/inspector` | `app` | Transcript inspector server, replay, stream. |
+| `internal/app/inspector/ui` | `app` | Embedded web UI assets for the transcript inspector. |
 | `internal/app/hook` | `app` | Binds hooks to sessions. |
 | `internal/app/cli` | `app` | `cli.Print` and `cli.RunAgent` execute one-shot runs. CLI and ACP share provider/model selection in `internal/llm`; `cmd/san` emits startup diagnostics. |
 
@@ -32,6 +33,7 @@ the assignment changes.
 | Path | Layer | Responsibility |
 | --- | --- | --- |
 | `internal/core` | `core` | Shared contracts for messages, tools, agents, sections, and system prompts. |
+| `internal/core/system` | `core` | System prompt assembly, environment context, and embedded prompt templates. |
 
 ## Feature Packages
 
@@ -46,7 +48,7 @@ Agent, persistence, and orchestration:
 | `internal/aside` | `feature` | Focused model calls outside the main conversation, with request snapshots and session-owned recording. |
 | `internal/reflect/memory` | `feature` | Repository memory updates, change validation, and note storage. |
 | `internal/llm` | `feature` | The active connection, the provider registry, the model store, error classification, cost tracking, and the `vendor_*` adapter reaching every vendor through `genai-io/sdk-go`. |
-| `internal/tool` | `feature` | Built-in tool schemas, registry, adapters, permission checks, execution. Subpackages hold the tool adapters, named after the capability they expose (`fs`, `agent`, `cron`, `skill`, `web`, `ask`, `group`); `register` blank-imports them all to trigger registration; `perm` and `toolresult` are shared types. |
+| `internal/tool` | `feature` | Built-in tool schemas, registry, adapters, permission checks, execution. Subpackages hold the tool adapters, named after the capability they expose (`fs`, `agent`, `cron`, `skill`, `web`, `ask`); `register` blank-imports them all to trigger registration; `perm` and `toolresult` are shared types. |
 | `internal/session` | `feature` | Canonical project/session identity, typed events and native messages, request/state/display projections, assets, resume-directory validation, resume, fork and retention. |
 | `internal/task` | `feature` | Background task storage and shutdown, bash and agent task execution, output storage. |
 | `internal/todo` | `feature` | Agent to-do list state and background worker items. |
@@ -65,7 +67,6 @@ Extension surfaces:
 | `internal/skill` | `feature` | Skill registry, loading, lazy loading metadata. |
 | `internal/plugin` | `feature` | Plugin compatibility, loading, installation, marketplace, integration. |
 | `internal/mcp` | `feature` | MCP config, client, registry, tool catalog synchronization, caller and hook integration. |
-| `internal/mcp/transport` | `feature` | MCP transport implementations. |
 | `internal/hook` | `feature` | Hook registry, matcher, engine, executors, store. |
 
 Configuration and supporting capabilities:

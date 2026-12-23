@@ -5,30 +5,30 @@ and [dependency rules](../operations/dependency-rules.md) for ownership and laye
 
 | Package | Purpose |
 |---|---|
-| [runtime](runtime.md) | Main agent lifecycle |
 | [app](app.md) | Terminal UI and event routing |
-| [mail](mail.md) | Agent messaging |
 | [cmd](cmd.md) | CLI entrypoint and wiring |
 | [command](command.md) | Slash commands |
 | [core](core.md) | Shared agent contracts |
 | [cron](cron.md) | Scheduled and recurring tasks |
 | [desk](desk.md) | Session Desk control plane (`~/.san/desk/`) |
 | [hook](hook.md) | Lifecycle hooks |
-| [upgrade](upgrade.md) | Verified release checks and binary replacement |
 | [infrastructure](infrastructure.md) | Logging, secrets, files, and process helpers |
 | [inspector](inspector.md) | Transcript inspection and replay |
 | [llm](llm.md) | Models and providers |
+| [mail](mail.md) | Agent messaging |
 | [mcp](mcp.md) | External tool servers |
 | [plugin](plugin.md) | Extension installation and loading |
-| [reminder](reminder.md) | Context reminders |
-| [search](search.md) | Web search backends |
 | [reflect/skill](auto-skill.md) | Auto Skill review and validated changes |
+| [reminder](reminder.md) | Context reminders |
+| [runtime](runtime.md) | Main agent lifecycle |
+| [search](search.md) | Web search backends |
 | [session](session.md) | Session persistence, resume, and fork |
 | [setting](setting.md) | Configuration and permission decisions |
 | [skill](skill.md) | Skill loading and visibility |
 | [subagent](subagent.md) | Subagent definitions and execution |
 | [task](task.md) | Background tasks and progress |
 | [tool](tool.md) | Tool schemas and execution |
+| [upgrade](upgrade.md) | Verified release checks and binary replacement |
 
 Use package names for filenames and `.zh.md` for translations.
 New package pages follow the [template](TEMPLATE.md).
