@@ -139,8 +139,8 @@ sequenceDiagram
 
 ## Polling, Lock-Free Flipping, and Lifecycle
 
-- **Worker polling (`host_desk.go`)**: starts only in `Host.Run`, runs every 1s off the UI goroutine, and carries a monotonic `pollGen` plus `(memberName, sessionID)` so stale ticks after rename or session switch are discarded. Files are atomically claimed via `os.Remove` before execution to prevent double delivery.
-- **Host polling & animation (`host_desk_mode.go`)**: polls `desk.Members()` and `desk.DeskInbox()` every 1s off-UI. The 140ms `DeskBar` animation loop is gated by an `atomic.Bool` — when all members are idle or offline, the UI loop wakes 0 times.
+- **Worker polling (`host_desk_member.go`)**: starts only in `Host.Run`, runs every 1s off the UI goroutine, and carries a monotonic `pollGen` plus `(memberName, sessionID)` so stale ticks after rename or session switch are discarded. Files are atomically claimed via `os.Remove` before execution to prevent double delivery.
+- **Host polling & animation (`host_desk_host.go`)**: polls `desk.Members()` and `desk.DeskInbox()` every 1s off-UI. The 140ms `DeskBar` animation loop is gated by an `atomic.Bool` — when all members are idle or offline, the UI loop wakes 0 times.
 - **Lock-free read-only page flipping**: viewing a member reads its persisted `events.jsonl` asynchronously via `session.ReadDir` with a load generation guard (`memberLoadGen`). While viewing a member page, Desk AI streaming output and notices route into `savedDeskNodes` instead of corrupting the member page, and direct submissions execute immediately even if Desk AI is streaming.
 - **Session lifecycle**:
   - Exiting a session with persisted messages calls `desk.Release()` (marks offline, clears `pendingApproval` and `state`); exiting an empty 0-message session calls `desk.Leave()` (no offline ghost).
@@ -174,7 +174,7 @@ sequenceDiagram
 | `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `DeskSession` permission rules & `ConfirmationTier`. |
 | `internal/tool/agent/sendmessage.go` | `SendMessage(to: "desk")` main-conversation routing to `~/.san/desk/inbox/`. |
 | `internal/app/tui/chat/` | `DeskBar` (`tui.MouseHandler`, caching, ordering, overflow), `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`◎ Desk` / `◉ Desk [broadcast]`), `Composer` target prefix, `StatusBar` badge, Desk tool headers. |
-| `internal/app/tui/host_desk.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, remote configure, approval publish/clear, lifecycle hooks. |
-| `internal/app/tui/host_desk_mode.go` | `san desk` control room loop, docked remote approval relay, async lock-free member pages, broadcasts, watches, shortcuts. |
+| `internal/app/tui/host_desk_member.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, remote configure, approval publish/clear, lifecycle hooks. |
+| `internal/app/tui/host_desk_{host,autonomy,pages,commands}.go` | `san desk` control room loop, autonomy wake guardrails & watches, async lock-free member pages, broadcasts, and Desk commands. |
 | `internal/app/tui/host_desk_tools.go` | Native `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch` tool implementations. |
 | `cmd/san/desk.go`, `cmd/san/main.go` | `san desk` subcommand and `--desk` / `--desk-as` / `--no-desk` flags. |
