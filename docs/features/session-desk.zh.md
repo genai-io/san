@@ -139,8 +139,8 @@ sequenceDiagram
 
 ## 轮询、无锁翻页与生命周期
 
-- **Worker 轮询（`host_desk.go`）**：仅在 `Host.Run` 启动后每秒在后台协程运行，携带单调递增代际号 `pollGen` 与 `(memberName, sessionID)`，防止改名或切换会话时旧轮询结果误踢当前身份；处理前通过 `os.Remove` 原子领取文件，避免重复执行。
-- **控制室轮询与动画（`host_desk_mode.go`）**：每秒在 UI 协程外读取 `desk.Members()` 和 `desk.DeskInbox()`；140ms 动画协程由 `atomic.Bool` 门控，所有成员空闲或离线时零 UI 唤醒。
+- **Worker 轮询（`host_desk_member.go`）**：仅在 `Host.Run` 启动后每秒在后台协程运行，携带单调递增代际号 `pollGen` 与 `(memberName, sessionID)`，防止改名或切换会话时旧轮询结果误踢当前身份；处理前通过 `os.Remove` 原子领取文件，避免重复执行。
+- **控制室轮询与动画（`host_desk_host.go`）**：每秒在 UI 协程外读取 `desk.Members()` 和 `desk.DeskInbox()`；140ms 动画协程由 `atomic.Bool` 门控，所有成员空闲或离线时零 UI 唤醒。
 - **无锁只读翻页**：切到成员页时通过 `session.ReadDir` 在后台异步读取其 `events.jsonl`（带 `memberLoadGen` 校验），绝不抢占 Worker 写锁也不阻塞主循环；在成员页停留期间，Desk AI 的流式输出与通知自动写入 `savedDeskNodes` 避免串页，直发消息即便在 Desk AI 忙碌时也立即送出不排队误投。
 - **会话生命周期**：
   - 含历史消息的会话退出时调用 `desk.Release()`（标为离线并清空 `pendingApproval` 与 `state`）；0 消息空会话退出时调用 `desk.Leave()` 直接清理。
@@ -174,7 +174,7 @@ sequenceDiagram
 | `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`DeskSession` 权限策略与 `ConfirmationTier`。 |
 | `internal/tool/agent/sendmessage.go` | 主对话通过 `SendMessage(to: "desk")` 向 `~/.san/desk/inbox/` 汇报。 |
 | `internal/app/tui/chat/` | `DeskBar`（`tui.MouseHandler`、缓存、排序、溢出）、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（`◎ Desk` / `◉ Desk [broadcast]`）、`Composer` 目标前缀、`StatusBar` 徽标、Desk 工具摘要头。 |
-| `internal/app/tui/host_desk.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、远程配置、审批发布/清理与生命周期钩子。 |
-| `internal/app/tui/host_desk_mode.go` | `san desk` 控制室主循环、远程审批卡片中继、异步无锁成员页、广播聚合、Watch 接力与快捷键。 |
+| `internal/app/tui/host_desk_member.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、远程配置、审批发布/清理与生命周期钩子。 |
+| `internal/app/tui/host_desk_{host,autonomy,pages,commands}.go` | `san desk` 控制室主循环、自主唤醒防抖/熔断与 Watch、异步无锁成员页、广播聚合与 Desk 控制室命令。 |
 | `internal/app/tui/host_desk_tools.go` | `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 四个原生工具实现。 |
 | `cmd/san/desk.go`、`cmd/san/main.go` | `san desk` 子命令与 `--desk` / `--desk-as` / `--no-desk` 启动参数。 |
