@@ -160,6 +160,38 @@
   .lst .lr b{color:var(--ink);font-weight:500}
   .lst .st.on{color:var(--accent)}
 
+  /* desk */
+  .dwin{left:0;top:0;width:708px;height:496px}
+  .deskbar{flex:none;height:36px;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--winbar);border-bottom:1.5px solid var(--ink);font-size:12px;color:var(--dim);white-space:nowrap}
+  .db-hub{color:var(--ink);font-weight:700}
+  .db-sep{color:var(--mute);opacity:.55}
+  .db-grp{display:inline-flex;align-items:center;gap:8px;padding:2px 0;border:1.5px solid transparent;border-radius:999px;transition:padding .25s ease,border-color .25s ease,background .25s ease}
+  .db-grp.linked{padding:2px 10px;border-color:var(--ink);background:var(--win)}
+  .db-gname{display:none;color:var(--accent-strong);font-weight:600}
+  .db-grp.linked .db-gname{display:inline}
+  .db-link{display:none;color:var(--accent-strong);font-size:11px;letter-spacing:-1px}
+  .db-grp.linked .db-link{display:inline}
+  .db-m{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-weight:500}
+  .db-m i{font-style:normal;color:var(--accent-strong)}
+  .db-m.warn i{color:var(--kd-3)}
+  .db-off{color:var(--mute);opacity:.7}
+  .db-rt{margin-left:auto;font-size:11px;color:var(--mute)}
+  .db-rt.warn{color:var(--win);background:var(--kd-3);padding:2px 8px;border-radius:999px;font-weight:600}
+  .dwin .body{padding:14px 18px;font-size:13px;line-height:1.72;overflow:hidden;display:flex;flex-direction:column}
+  .dchat{flex:1;overflow:hidden}
+  .dchat .gr{margin-bottom:2px}
+  .dchat .rep{margin-top:4px;padding:5px 10px;border-left:2.5px solid var(--accent-strong);background:var(--accent-soft);border-radius:0 6px 6px 0}
+  .dchat .rep b{color:var(--ink);font-weight:600;margin-right:10px}
+  .dapprove{position:absolute;left:18px;right:18px;bottom:14px;background:var(--win);border:2px solid var(--ink);border-radius:10px;box-shadow:4px 4px 0 var(--ink);padding:11px 14px;font-size:12.5px;line-height:1.5;z-index:4}
+  .dapprove-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;font-weight:600;color:var(--ink)}
+  .dapprove-h .warn{color:var(--kd-3)}
+  .dapprove-cmd{color:var(--dim);margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dapprove-cmd b{color:var(--ink)}
+  .dapprove-btns{display:flex;align-items:center;gap:8px}
+  .dbtn{font-size:11.5px;padding:3px 10px;border:1.5px solid var(--ink);border-radius:6px;background:var(--winbar);color:var(--ink);font-weight:600}
+  .dbtn.pick{background:var(--ink);color:var(--win)}
+  .dapprove-note{margin-left:auto;font-size:11px;color:var(--mute)}
+
   /* learn */
   .hist{opacity:.42}
   .evolve{margin-top:14px;padding-top:12px;border-top:2px dashed transparent;font-size:13px}
@@ -322,7 +354,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </div>
 
   <!-- ░░ INTRO ░░ -->
-  <section class="scene" id="intro" data-start="0" data-dur="5">
+  <section class="scene" id="intro" data-start="0" data-dur="4.8">
     <svg class="glayer" viewBox="0 0 1280 720" style="position:absolute;inset:0;width:1280px;height:720px"><g class="burst" id="i-burst"></g></svg>
     <div class="splash">
       <div class="sfx-tag" id="i-kind" style="position:relative;margin-bottom:6px">open-source agent runtime</div>
@@ -338,7 +370,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ ANY MODEL ░░ -->
-  <section class="scene" id="models" data-start="5" data-dur="3.4" data-pace="2.15">
+  <section class="scene" id="models" data-start="4.8" data-dur="3.2" data-pace="2.25">
     <div class="right">
       <div class="win solo">
         <div class="bar"><i></i><i></i><i></i><span class="t">san — ~/shop/api</span></div>
@@ -365,7 +397,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
 
 
   <!-- ░░ SUBAGENTS ░░ -->
-  <section class="scene" id="agents" data-start="8.4" data-dur="3.6" data-pace="2.15">
+  <section class="scene" id="agents" data-start="8" data-dur="3.4" data-pace="2.25">
     <div class="right">
       <div class="win solo">
         <div class="bar"><i></i><i></i><i></i><span class="t">san — ~/shop/api</span></div>
@@ -386,7 +418,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ SESSION GROUPS ░░ -->
-  <section class="scene" id="groups" data-start="12" data-dur="15.5">
+  <section class="scene" id="groups" data-start="11.4" data-dur="10.4" data-pace="1.4">
     <div class="right">
       <div class="win gwin" style="left:0;top:0;width:347px;height:306px">
         <div class="bar"><i></i><i></i><i></i><span class="t">api</span></div>
@@ -441,8 +473,55 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
     </div>
   </section>
 
+  <!-- ░░ SESSION DESK ░░ -->
+  <section class="scene" id="desk" data-start="21.8" data-dur="9.2">
+    <div class="right">
+      <div class="win dwin">
+        <div class="bar"><i></i><i></i><i></i><span class="t">san desk — control room</span></div>
+        <div class="deskbar">
+          <span class="db-hub">◎ Desk</span>
+          <span class="db-sep">│</span>
+          <span class="db-grp" id="dk-grp">
+            <span class="db-gname">shop ·</span>
+            <span class="db-m" id="dk-m1"><i id="dk-i1">●</i> api</span>
+            <span class="db-link">─●─</span>
+            <span class="db-m" id="dk-m2"><i id="dk-i2">●</i> web</span>
+          </span>
+          <span class="db-m" id="dk-m3"><i id="dk-i3">●</i> test</span>
+          <span class="db-sep">│</span>
+          <span class="db-off">◌ docs</span>
+          <span class="db-rt" id="dk-rt">Tab ⇄ · Alt+M</span>
+        </div>
+        <div class="body">
+          <div class="dchat" id="dk-chat">
+            <div class="gr"><span class="m prompt">❭</span><span class="c ink"><span id="dk-type"></span><span class="cur" id="dk-cur"></span></span></div>
+            <div class="gr tool r" id="dk-1"><span class="m accent">●</span><span class="c"><b>DeskGroup</b><span class="p">link shop ← api, web</span></span><span class="x">linked</span></div>
+            <div class="gr tool r" id="dk-2"><span class="m accent">●</span><span class="c"><b>DeskMessage</b><span class="p">api, web · ship coupons</span></span><span class="x">delivered</span></div>
+            <div class="gr tool r" id="dk-3"><span class="m accent">●</span><span class="c"><b>DeskWatch</b><span class="p">when web done → ping test</span></span><span class="x">watching</span></div>
+            <div class="gr r" id="dk-4" style="margin-top:4px"><span class="m accent">●</span><span class="c dim">Linked <span class="ink">shop</span>, dispatched <span class="ink">api</span> + <span class="ink">web</span>, watching for <span class="ink">test</span>.</span></div>
+            <div class="gr rep r" id="dk-5"><span class="m accent">●</span><span class="c"><b>api</b>Coupon endpoint ready · contract sent to <span class="accent">@web</span></span></div>
+            <div class="gr rep r" id="dk-6"><span class="m accent">●</span><span class="c"><b>web</b>Checkout wired · <span class="ink">npm test</span> green</span></div>
+            <div class="gr rep r" id="dk-7"><span class="m accent">●</span><span class="c"><b>test</b>Coupon E2E suite passing (<span class="add">14/14</span>)</span></div>
+          </div>
+          <div class="dapprove r" id="dk-app">
+            <div class="dapprove-h"><span><span class="warn">◉</span> api · approval required</span><span class="dim">1 queued</span></div>
+            <div class="dapprove-cmd"><b>Bash</b> go test ./orders/...</div>
+            <div class="dapprove-btns">
+              <span class="dbtn" id="dk-allow">Allow once</span>
+              <span class="dbtn">Allow session</span>
+              <span class="dbtn">Deny</span>
+              <span class="dapprove-note" id="dk-anote">human-only · no pane switch</span>
+            </div>
+          </div>
+        </div>
+        <div class="status"><span id="dk-sl">◎ 3 online · 1 offline</span><span id="dk-sr" class="on">Desk AI · your pace</span></div>
+      </div>
+    </div>
+    <div class="sfx" id="sfx-green" style="left:972px;top:476px">ALL GREEN!</div>
+  </section>
+
   <!-- ░░ SELF-LEARNING ░░ -->
-  <section class="scene" id="learn" data-start="27.5" data-dur="7.6">
+  <section class="scene" id="learn" data-start="31" data-dur="7.2">
     <div class="right">
       <div class="win solo">
         <div class="bar"><i></i><i></i><i></i><span class="t">san — ~/shop/api</span></div>
@@ -465,7 +544,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ RUNS ANYWHERE ░░ -->
-  <section class="scene" id="deploy" data-start="35.1" data-dur="6.7">
+  <section class="scene" id="deploy" data-start="38.2" data-dur="6.4">
     <div class="right">
       <svg class="glayer" viewBox="0 0 708 496" style="z-index:1">
         <g class="burst" id="dp-r1"></g><g class="burst" id="dp-r2"></g>
@@ -500,7 +579,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ OPEN ░░ -->
-  <section class="scene" id="open" data-start="41.8" data-dur="6.4">
+  <section class="scene" id="open" data-start="44.6" data-dur="5.6">
     <div class="right">
       <div class="grid">
         <div class="tile r" id="o-1"><span class="g">◇</span><div><div class="n">Personas</div><div class="d">Switchable minds you write</div></div></div>
@@ -518,7 +597,7 @@ body > .hud { position:static; max-width:1120px; margin:16px auto; padding:0 20p
   </section>
 
   <!-- ░░ OUTRO ░░ -->
-  <section class="scene" id="outro" data-start="48.2" data-dur="7">
+  <section class="scene" id="outro" data-start="50.2" data-dur="5">
     <div class="splash">
       <div class="logo r" id="z-logo"><svg class="kd-mark" viewBox="68 70 376 330" aria-hidden="true"><path d="M 256.00 82.00 L 303.52 164.31 L 175.04 386.84 L 80.00 386.84 Z" fill="var(--kd-1)"/><path d="M 320.24 193.27 L 367.76 275.57 L 303.52 386.84 L 208.48 386.84 Z" fill="var(--kd-2)"/><path d="M 384.48 304.53 L 432.00 386.84 L 336.96 386.84 Z" fill="var(--kd-3)"/></svg><span>SAN</span></div>
       <div class="tag r" id="z-tag">One binary. Any model. <em>Agents that work together.</em></div>
@@ -568,6 +647,7 @@ const CAPS = {
   models:   {k:'Any model', t:'Bring <em>any</em> model', d:['<b>Breadth</b> — 20+ providers','<b>Anywhere</b> — cloud or local','<b>Live</b> — lists fetched fresh','<b>Switch</b> — <code>/models</code>']},
   agents:   {k:'Subagents', t:'Delegate <em>in parallel</em>', d:['<b>Parallel</b> — side by side','<b>Per model</b> — the right one each','<b>Report</b> — results come back']},
   groups:   {k:'Session groups', t:'Sessions that <em>talk</em>', d:['<b>Group</b> — <code>/group join shop</code>','<b>Message</b> — members reach each other','<b>Review</b> — peers check and correct work','<b>Hold</b> — messages wait for you','<b>Local</b> — plain files, no server']},
+  desk:     {k:'Session desk', t:'One desk, <em>every</em> session', d:['<b>Zero setup</b> — <code>san desk</code> finds live sessions','<b>Your pace</b> — steer directly or ask Desk AI','<b>Dispatch</b> — link groups, tune, broadcast','<b>Approve</b> — one card for all, human-only']},
   learn:    {k:'Self-learning', t:'Learns as <em>you work</em>', d:['<b>Review</b> — after each session','<b>Remember</b> — writes memory','<b>Improve</b> — tunes skills','<b>Yours</b> — plain files to edit']},
   deploy:   {k:'Runs anywhere', t:'One binary, <em>everywhere</em>', d:['<b>Small</b> — &lt;10 MB download','<b>Desktop</b> — macOS · Linux · Windows','<b>Edge</b> — Pi, Jetson, industrial PCs','<b>Server</b> — cloud VMs, containers, CI','<b>Offline</b> — pair with a local model']},
   open:     {k:'Open all the way down', t:'Yours to <em>change</em>', d:['<b>Prompts</b> — written by you','<b>Tools</b> — add or remove','<b>Providers</b> — plug in any','<b>Binary</b> — nothing baked in']},
@@ -577,6 +657,7 @@ const chapterText = params.get('lang') === 'zh' ? [
   '选择模型：通过 /models 连接提供商，使用云端或本地模型，随时切换。',
   '子 Agent：并行委派任务，为每个 Agent 选择合适的模型，再汇总结果。',
   '会话组：用 /group 连接本地会话，交换消息、互相审查；hold 模式让消息等待你处理。',
+  '会话中控台：用 san desk 在一个控制室里让 AI 辅助管理多个会话，介入深度由你掌控，权限集中审批。',
   '自学习：回顾会话，将经验保存为可查看、可编辑的记忆与技能。',
   '跨平台：原生运行于 macOS、Linux 和 Windows；配合本地模型也可离线工作。',
   '开放扩展：自定义提示词、工具与提供商，通过权限和 Inspector 检查执行过程。',
@@ -586,6 +667,7 @@ const chapterText = params.get('lang') === 'zh' ? [
   'Choose a model: connect providers with /models, use cloud or local models, and switch when you need to.',
   'Subagents: delegate work in parallel, choose a model for each agent, and bring the results back together.',
   'Session groups: connect local sessions with /group to exchange messages and review work. Hold messages until you are ready.',
+  'Session desk: run san desk for an AI-assisted multi-session control room with centralized human-only approvals at your chosen pace.',
   'Self-learning: review sessions and keep lessons in memory and skills that you can inspect and edit.',
   'Runs anywhere: a native binary for macOS, Linux, and Windows. Pair with a local model to work offline.',
   'Open to change: customize prompts, tools, and providers. Use permissions and Inspector to control and inspect execution.',
@@ -604,14 +686,14 @@ if (standalone) {
   chapterSelect = document.createElement('select');
   chapterSelect.className = 'chapter-select';
   chapterSelect.setAttribute('aria-label', isZh ? '选择章节（暂停播放）' : 'Choose chapter (pauses playback)');
-  const names = isZh ? ['认识 San','选择模型','子 Agent','会话组','自学习','跨平台','开放扩展','开始使用'] : ['Meet San','Models','Subagents','Session groups','Self-learning','Platforms','Extensions','Get started'];
+  const names = isZh ? ['认识 San','选择模型','子 Agent','会话组','会话中控台','自学习','跨平台','开放扩展','开始使用'] : ['Meet San','Models','Subagents','Session groups','Session desk','Self-learning','Platforms','Extensions','Get started'];
   scenes.forEach((scene, index) => chapterSelect.add(new Option(`${index + 1}. ${names[index]}`, String(index))));
   chapterSelect.addEventListener('change', () => window.sanIntro.seek(scenes[+chapterSelect.value].start + .8));
   document.querySelector('.player-actions').appendChild(chapterSelect);
 }
 const TICKS = [
-  {t:0,l:'San'},{t:5,l:'models'},{t:8.4,l:'agents'},
-  {t:12,l:'groups'},{t:27.5,l:'learns'},{t:35.1,l:'anywhere'},{t:41.8,l:'open'},{t:48.2,l:'github'},
+  {t:0,l:'San'},{t:4.8,l:'models'},{t:8,l:'agents'},
+  {t:11.4,l:'groups'},{t:21.8,l:'desk'},{t:31,l:'learns'},{t:38.2,l:'anywhere'},{t:44.6,l:'open'},{t:50.2,l:'github'},
 ];
 TICKS.forEach(tk => { const s = document.createElement('span'); s.textContent = tk.l; s.style.left = (tk.t/TOTAL*100) + '%'; s.dataset.t = tk.t; $('ticks').appendChild(s); });
 
@@ -763,6 +845,28 @@ function landing(el, from){
   return { x, y: win.offsetTop + el.offsetTop + y };
 }
 
+function desk(lt){
+  typeInto($('dk-type'), 'link api + web into shop, ship coupons, watch tests', lt, .2, 1.6); cursor($('dk-cur'), lt, .1, 1.8);
+  show($('dk-1'), lt, 1.9); show($('dk-2'), lt, 2.5); show($('dk-3'), lt, 3.1); show($('dk-4'), lt, 3.6);
+  const linked = lt > 2.0;
+  $('dk-grp').classList.toggle('linked', linked);
+  const appOn = lt > 4.2 && lt < 5.9, appPicked = lt > 5.2 && lt < 5.9;
+  win($('dk-app'), lt, 4.2, 5.9);
+  $('dk-allow').classList.toggle('pick', appPicked);
+  $('dk-anote').textContent = appPicked ? '✓ approved in desk' : 'human-only · no pane switch';
+  show($('dk-5'), lt, 6.2); show($('dk-6'), lt, 7.0); show($('dk-7'), lt, 7.8);
+  const apiWork = lt > 2.6 && lt < 6.2, webWork = lt > 2.6 && lt < 7.0, testWork = lt > 7.1 && lt < 7.8;
+  $('dk-m1').classList.toggle('warn', appOn);
+  $('dk-i1').textContent = appOn ? '◉' : apiWork ? spin(lt) : '●';
+  $('dk-i2').textContent = webWork ? spin(lt + .25) : '●';
+  $('dk-i3').textContent = testWork ? spin(lt + .5) : '●';
+  $('dk-rt').textContent = appOn ? '◉ 1 approval' : 'Tab ⇄ · Alt+M';
+  $('dk-rt').classList.toggle('warn', appOn);
+  $('dk-sl').textContent = linked ? '◎ 3 online · 1 group · 1 offline' : '◎ 3 online · 1 offline';
+  $('dk-sr').textContent = appOn ? 'human-only approval' : lt > 7.8 ? 'all green' : 'Desk AI · your pace';
+  stamp('sfx-green', lt, 7.9, 9.1, -6);
+}
+
 function deploy(lt){
   show($('dp-bin'), lt, .2);
   // the binary lands, a ripple goes out, then each target links up clockwise
@@ -809,7 +913,7 @@ function outro(lt){
   [-6, 4, -3, 5].forEach((rot, i) => stamp('z-t' + (i + 1), lt, 2.3 + i * .22, 99, rot));   // stickers slap on one by one
 }
 
-const RUN = { intro, models, agents, groups, learn, deploy, open, outro };
+const RUN = { intro, models, agents, groups, desk, learn, deploy, open, outro };
 
 let base = null, paused = false, pausedAt = 0, t = 0, curCap = null;
 function renderTimeline(time){

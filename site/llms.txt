@@ -2,7 +2,7 @@
 
 > San is a lightweight, open-source, model-agnostic AI terminal coding agent distributed as a single native Go binary (Apache 2.0).
 
-San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (<10 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable agent behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session groups), and explicit permission control and inspection (`san inspector`).
+San runs on macOS, Linux, and Windows with no Node.js or Python runtime required. It prioritizes minimal client and context overhead (<10 MB download, ~0.01s `version` startup, ~2.3k tokens of harness context on an empty first turn), configurable agent behavior (system prompts, personas, skills, plugins, MCP tools), multi-agent coordination (subagents, cross-session groups, and `san desk` multi-session control room), and explicit permission control and inspection (`san inspector`).
 
 ## Website
 
@@ -30,5 +30,6 @@ San runs on macOS, Linux, and Windows with no Node.js or Python runtime required
 - [Context Management](https://github.com/genai-io/san/blob/main/docs/concepts/context-management.md): Model request layout, token budgets, compaction, and resume.
 - [Permission Model](https://github.com/genai-io/san/blob/main/docs/concepts/permission-model.md): Execution approval rules and Claude permission compatibility.
 - [Configuration Guide](https://github.com/genai-io/san/blob/main/docs/guides/configuration.md): Providers, models, themes, and runtime settings.
+- [Session Desk](https://github.com/genai-io/san/blob/main/docs/guides/desk.md): AI-assisted multi-session control room (`san desk`) with broadcasts, group orchestration, and centralized human approvals.
 - [Slash Commands](https://github.com/genai-io/san/blob/main/docs/guides/slash-commands.md): Interactive TUI commands.
-- [Blog](https://github.com/genai-io/san/blob/main/docs/blogs/index.md): Deep dives on ACP, autonomous development, Loop, and session groups.
+- [Blog](https://github.com/genai-io/san/blob/main/docs/blogs/index.md): Deep dives on Session desk, ACP, autonomous development, Loop, and session groups.

@@ -113,7 +113,7 @@
           <tr><td>简单任务（<code>-p</code>）</td><td class="san-col adv">~2.4 秒 / 39 MB 内存</td><td>~10.4 秒 / 286 MB 内存</td></tr>
           <tr><td>工具调用任务（<code>-p</code>）</td><td class="san-col adv">~3.3 秒 / 39 MB 内存</td><td>~26.0 秒 / 285 MB 内存</td></tr>
           <tr><td>首轮框架上下文</td><td class="san-col adv">~2.3k token（系统提示词 + 工具 schema）</td><td>~20.9k token</td></tr>
-          <tr><td>多 Agent 协作</td><td class="san-col">子 Agent、跨会话 <code>/group</code> 通信</td><td>Subagents 与 Agent Teams</td></tr>
+          <tr><td>多 Agent 协作</td><td class="san-col">子 Agent、跨会话 <code>/group</code> 通信与 <code>san desk</code> 会话中控台</td><td>Subagents 与 Agent Teams</td></tr>
           <tr><td>观测与调试</td><td class="san-col">内置 <code>san inspector</code> 浏览器界面（实时回放请求与事件）</td><td>会话日志 / 调试输出</td></tr>
           <tr><td>生态兼容</td><td class="san-col">支持 <code>AGENTS.md</code>、Skills、MCP，并兼容 Claude 权限规则语法</td><td>原生 <code>CLAUDE.md</code>、Skills、MCP、Hooks</td></tr>
         </tbody>
@@ -138,7 +138,7 @@
           <li><strong>极致轻量</strong> —— 不到 10 MB 下载体积的单文件静态二进制，约 0.01 秒启动，适合容器、远程 SSH 服务器、CI Runner 和低内存环境。</li>
           <li><strong>精简上下文开销</strong> —— 首轮框架开销仅约 2.3k token，把更多上下文窗口留给你的代码而不是冗长的内置提示词。</li>
           <li><strong>透明可控</strong> —— Apache 2.0 开源代码，可定制系统提示词与 Persona，并可用 <code>san inspector</code> 直接查看发给模型的完整请求。</li>
-          <li><strong>跨终端协作</strong> —— 用 <code>/group</code> 让多个独立终端会话协作。</li>
+          <li><strong>AI 辅助多会话调度</strong> —— 用 <code>/group</code> 连接多个独立终端会话，或打开 <code>san desk</code> 在一个控制室里统一分派、广播与集中审批，无需反复切换终端窗口。</li>
         </ul>
       </div>
       <div class="vs-card">
