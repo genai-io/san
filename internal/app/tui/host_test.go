@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -25,6 +26,7 @@ import (
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
@@ -1144,5 +1146,78 @@ func TestResetConversationCancelsAndDrainsSessionBackgroundCompletions(t *testin
 	snap := prev.Snapshot()
 	if u := snap.Unfinished(); len(u.Inferences) != 0 {
 		t.Fatalf("previous session left unfinished inferences after resetConversation: %+v", u)
+	}
+}
+
+func TestHostTerminalSGRClickExpandsSingleToolAndDeskCard(t *testing.T) {
+	sendSGRClick := func(h *Host, col0, row0 int) {
+		var dec term.InputDecoder
+		// SGR 1006 coordinates are 1-based.
+		raw := fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<0;%d;%dm", col0+1, row0+1, col0+1, row0+1)
+		for _, ev := range dec.Feed([]byte(raw)) {
+			h.Engine().DispatchEvent(ev)
+		}
+		h.Engine().RenderNow()
+	}
+	findRow := func(ht *term.Headless, needle string) int {
+		for i, line := range ht.ScreenLines() {
+			if strings.Contains(line, needle) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	h, ht := newTestHost(t, 100, 32)
+	sh1 := chat.NewToolCall("c1", tool.ToolBash, `{"command":"echo one"}`, 2, 4)
+	sh1.SetResult("t1-1\nt1-2\nt1-3\nt1-4\nt1-5\nt1-6\n", false, toolresult.BashDetails{LineCount: 6, Tail: "t1-5\nt1-6\n"})
+	sh2 := chat.NewToolCall("c2", tool.ToolBash, `{"command":"echo two"}`, 2, 4)
+	sh2.SetResult("t2-1\nt2-2\nt2-3\nt2-4\nt2-5\nt2-6\n", false, toolresult.BashDetails{LineCount: 6, Tail: "t2-5\nt2-6\n"})
+	h.view.Document.Append(sh1, sh2)
+	h.Engine().RenderNow()
+
+	row := findRow(ht, "t2-5")
+	if row < 0 {
+		t.Fatalf("missing sh2 preview row:\n%s", strings.Join(ht.ScreenLines(), "\n"))
+	}
+	sendSGRClick(h, 6, row)
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if strings.Contains(screen, "t1-1") || !strings.Contains(screen, "t2-1") {
+		t.Fatalf("expected SGR click to expand only sh2:\n%s", screen)
+	}
+	cmdRow := findRow(ht, "echo two")
+	sendSGRClick(h, 6, cmdRow)
+	if strings.Contains(strings.Join(ht.ScreenLines(), "\n"), "t2-1") {
+		t.Fatalf("expected SGR click on sh2 header to collapse:\n%s", strings.Join(ht.ScreenLines(), "\n"))
+	}
+
+	// Verify SGR click inside san desk (below DeskBar row 0) expands a single DeskInbound card.
+	t.Setenv("SAN_DESK_DIR", t.TempDir())
+	dhTerm := term.NewHeadless(100, 30)
+	dh, err := NewHost(t.TempDir(), Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: dhTerm,
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost desk: %v", err)
+	}
+	defer dh.exitDeskHost()
+	card := chat.NewDeskInbound("api", "Deploy", "", "- step 1\n- step 2\n- step 3\n- step 4\n- step 5\n- step 6")
+	dh.view.Document.Append(card)
+	dh.Engine().RenderNow()
+
+	stepRow := findRow(dhTerm, "step 1")
+	if stepRow < 0 {
+		t.Fatalf("missing DeskInbound preview row:\n%s", strings.Join(dhTerm.ScreenLines(), "\n"))
+	}
+	sendSGRClick(dh, 4, stepRow)
+	if !strings.Contains(strings.Join(dhTerm.ScreenLines(), "\n"), "step 6") {
+		t.Fatalf("expected SGR click in san desk to expand DeskInbound:\n%s", strings.Join(dhTerm.ScreenLines(), "\n"))
+	}
+	hdrRow := findRow(dhTerm, "api · Deploy")
+	sendSGRClick(dh, 4, hdrRow)
+	if strings.Contains(strings.Join(dhTerm.ScreenLines(), "\n"), "step 6") {
+		t.Fatalf("expected SGR click on DeskInbound header to collapse:\n%s", strings.Join(dhTerm.ScreenLines(), "\n"))
 	}
 }

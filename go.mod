@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/creack/pty v1.1.24
 	github.com/genai-io/sdk-go v0.9.3-0.20261218131459-e068e6d6257a
-	github.com/genai-io/tui-go v0.6.3-0.20261223104335-9a4b4f0335fe
+	github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/joho/godotenv v1.5.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
