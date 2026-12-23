@@ -70,13 +70,13 @@ async function evaluate(client, expression) {
   return value.result.value;
 }
 
-async function capture(theme, origin, directory) {
-  const frames = join(directory, theme);
+async function capture(label, urlPath, origin, directory) {
+  const frames = join(directory, label);
   await mkdir(frames);
   const chrome = spawn(chromePath, [
     '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
     '--no-default-browser-check', '--remote-debugging-port=0',
-    `--user-data-dir=${join(directory, 'chrome-' + theme)}`, 'about:blank',
+    `--user-data-dir=${join(directory, 'chrome-' + label)}`, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   let client;
   try {
@@ -100,7 +100,7 @@ async function capture(theme, origin, directory) {
     const loaded = client.waitFor('Page.loadEventFired');
     await Promise.all([
       loaded,
-      client.send('Page.navigate', { url: `${origin}/intro.html?variant=readme&theme=${theme}&t=0` }),
+      client.send('Page.navigate', { url: `${origin}${urlPath}` }),
     ]);
     // Wait for fonts rather than exporting a fallback-font animation.
     await evaluate(client, `(async () => {
@@ -117,12 +117,12 @@ async function capture(theme, origin, directory) {
     })()`);
     const duration = await evaluate(client, 'window.sanIntro.duration');
     const count = Math.ceil(duration * fps);
-    console.log(`${theme}: capturing ${count} frames (${duration.toFixed(1)}s)`);
+    console.log(`${label}: capturing ${count} frames (${duration.toFixed(1)}s)`);
     for (let index = 0; index < count; index++) {
       await evaluate(client, `window.sanIntro.seek(${index / fps})`);
       const { data } = await client.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       await writeFile(join(frames, `${String(index).padStart(5, '0')}.png`), Buffer.from(data, 'base64'));
-      if ((index + 1) % 240 === 0) console.log(`${theme}: ${index + 1}/${count} frames`);
+      if ((index + 1) % 240 === 0) console.log(`${label}: ${index + 1}/${count} frames`);
     }
     if (client.errors.length) throw new Error(JSON.stringify(client.errors));
   } finally {
@@ -133,7 +133,7 @@ async function capture(theme, origin, directory) {
       await stopped;
     }
   }
-  const gif = join(directory, `${theme}.gif`);
+  const gif = join(directory, `${label}.gif`);
   await run('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-framerate', String(fps),
     '-i', join(frames, '%05d.png'), '-filter_complex',
@@ -157,16 +157,22 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 try {
   const origin = `http://127.0.0.1:${server.address().port}`;
+  const deskOnly = process.argv.includes('--desk');
+  const jobs = deskOnly
+    ? [{ label: 'desk', path: '/intro.html?clip=desk&embed=true&t=0', out: 'session-desk.gif' }]
+    : [
+        { label: 'light', path: '/intro.html?variant=readme&theme=light&t=0', out: 'san-intro.gif' },
+        { label: 'dark', path: '/intro.html?variant=readme&theme=dark&t=0', out: 'san-intro-dark.gif' },
+      ];
   const results = [];
-  for (const theme of ['light', 'dark']) results.push(await capture(theme, origin, directory));
-  const names = ['san-intro.gif', 'san-intro-dark.gif'];
-  // Prepare both exports before replacing either checked-in asset.
+  for (const job of jobs) results.push(await capture(job.label, job.path, origin, directory));
+  // Prepare all exports before replacing checked-in assets.
   for (const [index, gif] of results.entries()) {
-    const target = join(repo, 'assets', names[index]);
+    const target = join(repo, 'assets', jobs[index].out);
     const staged = `${target}.${process.pid}.tmp`;
     await copyFile(gif, staged);
     await rename(staged, target);
-    console.log(`${names[index]}: ${((await stat(target)).size / 1024 / 1024).toFixed(2)} MB`);
+    console.log(`${jobs[index].out}: ${((await stat(target)).size / 1024 / 1024).toFixed(2)} MB`);
   }
 } finally {
   await new Promise(resolve => server.close(resolve));

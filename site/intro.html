@@ -631,7 +631,10 @@ let SEEK = params.has('t') ? (Number(params.get('t')) || 0) : reducedMotion.matc
 $('play-toggle').textContent = SEEK !== null ? labels.play : labels.pause;
 if (SEEK !== null) document.head.insertAdjacentHTML('beforeend', '<style>*,*::before,*::after{transition:none!important;animation:none!important}</style>');  // a frozen frame shows end states, not a half-finished fade
 
-const scenes = [...document.querySelectorAll('.scene')].map(el => ({ el, id: el.id, start: +el.dataset.start, dur: +el.dataset.dur, pace: +(el.dataset.pace || 1) }));
+const clipID = params.get('clip');
+const allScenes = [...document.querySelectorAll('.scene')].map(el => ({ el, id: el.id, start: +el.dataset.start, dur: +el.dataset.dur, pace: +(el.dataset.pace || 1) }));
+const clipScene = clipID && allScenes.find(s => s.id === clipID);
+const scenes = clipScene ? [{ ...clipScene, start: 0, dur: clipScene.dur + 0.8 }] : allScenes;
 const TOTAL = Math.max(...scenes.map(s => s.start + s.dur));
 const HOLD = 1.0, SPEED = 1.0;
 
@@ -864,7 +867,7 @@ function desk(lt){
   $('dk-rt').classList.toggle('warn', appOn);
   $('dk-sl').textContent = linked ? '◎ 3 online · 1 group · 1 offline' : '◎ 3 online · 1 offline';
   $('dk-sr').textContent = appOn ? 'human-only approval' : lt > 7.8 ? 'all green' : 'Desk AI · your pace';
-  stamp('sfx-green', lt, 7.9, 9.1, -6);
+  stamp('sfx-green', lt, 7.9, 10.5, -6);
 }
 
 function deploy(lt){
@@ -920,8 +923,9 @@ function renderTimeline(time){
   t = time;
   let act = null;
   scenes.forEach(s => {
-    const lt = t - s.start, on = lt >= 0 && lt < s.dur;
-    let op = 0; if (on) op = lt < .45 ? lt / .45 : (lt > s.dur - .45 ? Math.max(0, (s.dur - lt) / .45) : 1);
+    const lt = t - s.start, on = clipScene ? (lt >= 0 && lt <= s.dur) : (lt >= 0 && lt < s.dur);
+    let op = 0;
+    if (on) op = clipScene ? 1 : (lt < .45 ? lt / .45 : (lt > s.dur - .45 ? Math.max(0, (s.dur - lt) / .45) : 1));
     s.el.style.opacity = op;
     s.el.style.transform = on ? `translateY(${(1 - op) * 10}px)` : '';
     if (on) { act = { id: s.id, el: s.el, lt, dur: s.dur }; RUN[s.id](lt * s.pace); }   // pace: the scene's inner timeline runs faster than its slot
@@ -934,12 +938,18 @@ function renderTimeline(time){
     dispatchEvent(new CustomEvent('sanintrochapter', { detail: chapterText[index] }));
   }
   const cap = act && CAPS[act.id];
-  if (cap && act.id !== curCap) { $('cap-k').innerHTML = `<span class="kn">${String(Object.keys(CAPS).indexOf(act.id) + 1).padStart(2, '0')}</span>${cap.k}`; $('cap-t').innerHTML = cap.t; $('cap-d').innerHTML = cap.d.map(x => `<li>${x.replace('</b> — ', '</b><span>')}</span></li>`).join(''); curCap = act.id; }
+  if (cap && act.id !== curCap) {
+    const badge = clipScene ? 'SAN' : String(Object.keys(CAPS).indexOf(act.id) + 1).padStart(2, '0');
+    $('cap-k').innerHTML = `<span class="kn">${badge}</span>${cap.k}`;
+    $('cap-t').innerHTML = cap.t;
+    $('cap-d').innerHTML = cap.d.map(x => `<li>${x.replace('</b> — ', '</b><span>')}</span></li>`).join('');
+    curCap = act.id;
+  }
   if (cap) {   // a lone window is never shorter than the caption beside it
     const capH = $('cap-d').offsetTop + $('cap-d').offsetHeight - $('cap-k').offsetTop;
     act.el.querySelectorAll('.win.solo').forEach(w => { w.style.minHeight = capH + 'px'; });
   }
-  $('caption').classList.toggle('show', !!(cap && act.lt > .35 && act.lt < act.dur - .4));
+  $('caption').classList.toggle('show', !!(cap && (clipScene || (act.lt > .35 && act.lt < act.dur - .4))));
   document.querySelector('.brand').style.opacity = act && (act.id === 'intro' || act.id === 'outro') ? 0 : 1;   // the big logo is on screen there
   $('fill').style.width = (Math.min(t, TOTAL) / TOTAL * 100) + '%';
   document.querySelectorAll('.ticks span').forEach(s => s.classList.toggle('on', t >= +s.dataset.t - .05));
