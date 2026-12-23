@@ -20,7 +20,6 @@ import (
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool/perm"
-	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/term"
 )
@@ -1222,95 +1221,7 @@ func (h *Host) refreshActiveMemberPageIfChanged() {
 }
 
 func (h *Host) appendReadOnlyChatRows(rows []core.ChatMessage) {
-	results := make(map[string]core.ToolResult)
-	toolDetails := make(map[string]any)
-	for _, msg := range rows {
-		if msg.ToolResult != nil {
-			results[msg.ToolResult.ToolCallID] = *msg.ToolResult
-			if msg.ToolDetails != nil {
-				toolDetails[msg.ToolResult.ToolCallID] = msg.ToolDetails
-			}
-		}
-	}
-	colors := h.agentColors()
-	for _, msg := range rows {
-		switch msg.Role {
-		case core.ChatUser:
-			if msg.ToolResult != nil {
-				continue
-			}
-			if chat.IsAgentEnvelope(msg.Content) {
-				env := chat.NewAgentEnvelope(msg.Content, nil, colors)
-				env.SetExpanded(h.expanded)
-				h.view.Document.Append(env)
-				continue
-			}
-			display := msg.DisplayContent
-			if display == "" {
-				display = msg.Content
-			}
-			um := chat.NewUserMessage(display)
-			if len(msg.Images) > 0 {
-				imgs := make([]ai.Image, 0, len(msg.Images))
-				for _, att := range msg.Images {
-					imgs = append(imgs, att.Image)
-				}
-				um.SetImages(imgs)
-			}
-			h.view.Document.Append(um)
-		case core.ChatAssistant:
-			am := chat.NewAssistantMessage(h.thinking)
-			if msg.Thinking != "" {
-				am.SetThinking(msg.Thinking, msg.ThinkingDuration)
-			}
-			if msg.Content != "" {
-				am.SetText(msg.Content)
-			}
-			am.Finish(false)
-			if !am.Empty() {
-				h.view.Document.Append(am)
-			}
-			for _, call := range msg.ToolCalls {
-				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
-				tc.SetReplayed()
-				tc.SetExpanded(h.expanded)
-				if res, ok := results[call.ID]; ok {
-					tc.SetResult(res.Content.Text(), res.IsError, toolDetails[call.ID])
-				}
-				h.view.Document.Append(tc)
-			}
-		case core.ChatNotice:
-			switch {
-			case msg.AgentNotice:
-				if chat.IsAgentEnvelope(msg.Content) {
-					env := chat.NewAgentEnvelope(msg.Content, nil, colors)
-					env.SetExpanded(h.expanded)
-					h.view.Document.Append(env)
-				} else {
-					h.view.Document.Append(chat.NewAgentNotice(msg.Content, nil))
-				}
-			case msg.AutoMemoryRecallNotice != nil:
-				h.view.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
-			case strings.HasPrefix(msg.Content, "/memory-recalled "):
-				raw := strings.TrimPrefix(msg.Content, "/memory-recalled ")
-				if data, ok := chat.ParseMemoryRecallNotice(raw); ok {
-					h.view.Document.Append(chat.NewMemoryRecallNotice(data.Titles, data.Compact))
-				}
-			case msg.AutoMemoryUpdated:
-				h.view.Document.Append(chat.NewMemoryUpdateNotice(msg.Content))
-			case strings.HasPrefix(msg.Content, recapNoticePrefix):
-				rest := strings.TrimPrefix(msg.Content, recapNoticePrefix)
-				facts, body, _ := strings.Cut(rest, "\n\n")
-				h.view.Document.Append(chat.NewRecapSettled(facts, body))
-			case strings.HasPrefix(msg.Content, "/btw "):
-				rest := strings.TrimPrefix(msg.Content, "/btw ")
-				q, a, _ := strings.Cut(rest, "\n\n")
-				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
-			default:
-				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))
-			}
-		}
-	}
+	h.appendReplayedChatRows(rows, false)
 }
 
 func (h *Host) cycleDeskPage(delta int) {

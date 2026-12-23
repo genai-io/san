@@ -570,13 +570,21 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("expected mouse selection on Desk transcript row 2 to work, got %q", sel)
 	}
 
-	// 8. Member read-only replay renders persisted /recap and /btw notices cleanly (not raw "○ /recap").
+	// 8. Member read-only replay renders compacted summaries, output-limit prompts, /recap, and /btw cleanly.
 	h.view.Document.Clear()
 	h.appendReadOnlyChatRows([]core.ChatMessage{
+		{Role: core.ChatUser, Content: core.CompactSummaryPrefix + "\n<summary>HUGE COMPACTED BODY SHOULD NOT RENDER</summary>"},
+		{Role: core.ChatUser, Content: core.OutputLimitResumePrompt},
 		{Role: core.ChatNotice, Content: chat.RecapNotice("2 files changed", "Finished CI fix for PR #5.")},
 		{Role: core.ChatNotice, Content: "/btw what port?\n\nPort 8080."},
 	})
 	replayPlain := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 100), "\n"))
+	if strings.Contains(replayPlain, "HUGE COMPACTED BODY") || !strings.Contains(replayPlain, "≡ Conversation compacted.") {
+		t.Fatalf("expected compacted summary collapsed to notice in Desk member replay, got:\n%s", replayPlain)
+	}
+	if strings.Contains(replayPlain, core.OutputLimitResumePrompt) {
+		t.Fatalf("expected output-limit resume prompt hidden in Desk member replay, got:\n%s", replayPlain)
+	}
 	if strings.Contains(replayPlain, "/recap") || !strings.Contains(replayPlain, chat.RecapMark) || !strings.Contains(replayPlain, "Finished CI fix") {
 		t.Fatalf("expected styled Recap card in Desk member replay, got:\n%s", replayPlain)
 	}
