@@ -54,11 +54,18 @@ Direct shortcuts bypass Desk AI (zero tokens):
 - `/name <old> <new> [--role TEXT]` — rename a session and/or set its purpose (or `/name <new>` on a member page)
 - `/drop <m1> [m2...]` / `/drop --keep <m1>...` — dismiss sessions from Desk without deleting their history
 - `/stop <m1> [m2...]` — remotely interrupt a running session's current turn (or `/stop` while viewing its page)
-- `/autonomy [manual|assist|auto]` — control when Desk AI wakes up on background events (default `manual`; also configurable via `SAN_DESK_AUTONOMY` or `"desk": { "autonomy": "..." }` in `~/.san/settings.json`). This setting only governs Desk event wakeups — it is separate from **Auto model routing** (`/models`) and per-session **Autopilot** (`Shift+Tab`):
-  - `manual` — manual only; Desk AI never wakes on background events (zero surprise tokens)
-  - `assist` — wakes Desk AI read-only on member errors or completed `/all?` broadcasts to inspect and recommend next steps (mutating tools are hard-blocked at the permission gate; shown as `desk:assist` in `DeskBar`)
-  - `auto` — wakes Desk AI on reports, errors, and completed broadcasts with full Desk coordination tools (capped at 4 consecutive autonomous wakeups until you reply; approvals remain human-only; shown as `desk:auto` in `DeskBar`)
+- `/autonomy [manual|assist|auto]` — switch Desk event autonomy (default `manual`; also configurable via `SAN_DESK_AUTONOMY` or `"desk": { "autonomy": "..." }` in `~/.san/settings.json`). See [Desk Autonomy Modes](#desk-autonomy-modes) below.
 - `/brief` — instant overview across all members (state, mode, model, thinking effort, group, role, autonomy mode, active watches, and cross-session file overlaps)
+
+### Desk Autonomy Modes
+
+`/autonomy` controls **when Desk AI wakes up on background session events** and **what tools it may use** during those automatic wakeups. It is independent of **Auto model routing** (`/models` → `◈ auto` on the bottom-right) and per-session **Autopilot** (`Shift+Tab` → `⏵⏵ autopilot` on the bottom-left).
+
+| Mode | Status bar (bottom-left) | Background triggers | What Desk AI does & allowed tools |
+| --- | --- | --- | --- |
+| `manual` *(default)* | *(hidden — calm default)* | None (except explicit `DeskWatch` rules targeting `"desk"`) | Never wakes on background reports, errors, or broadcasts — zero surprise tokens. Only acts when you type on the `Desk` page. |
+| `assist` | `◎ desk:assist` *(accent)* | Worker errors; completed `/all?` broadcasts; `DeskWatch` rules targeting `"desk"` | Wakes in **read-only** mode to inspect transcripts (`DeskSession(inspect)`), diagnose failures, summarize broadcast replies, and recommend next steps. Mutating tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-blocked at the permission gate. |
+| `auto` | `◎ desk:auto` *(amber)* | Worker reports; worker errors; completed `/all?` broadcasts; `DeskWatch` rules targeting `"desk"` | Wakes with **full Desk coordination tools** (`DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`) to dispatch follow-ups, link groups, or summarize outcomes. Capped at **4 consecutive autonomous wakeups** until you reply; worker approvals always remain human-only. |
 
 Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, which exposes **4 Desk-only native tools** (while hiding worker-side `SendMessage` to avoid ambiguity):
 

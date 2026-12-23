@@ -155,6 +155,7 @@ func (h *Host) initDeskHost() error {
 		}
 	}
 	h.syncDeskBar()
+	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	return nil
 }
@@ -395,6 +396,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	}
 
 	h.syncDeskBar()
+	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {
 		h.engine.RequestRender()
@@ -958,9 +960,15 @@ func (h *Host) syncDeskBar() {
 	h.view.DeskBar.Update(chat.DeskBarState{
 		ActiveTarget: dm.activePage,
 		DeskUnread:   dm.unread[chat.DeskTargetDesk],
-		Autonomy:     string(dm.autonomy),
 		Members:      items,
 	})
+}
+
+func (h *Host) deskAutonomyLabel() string {
+	if !h.isDeskHost() || h.deskMode == nil || h.deskMode.autonomy == setting.DeskAutonomyManual {
+		return ""
+	}
+	return string(h.deskMode.autonomy)
 }
 
 func (h *Host) selectDeskPage(target string) {
@@ -1699,6 +1707,7 @@ func (h *Host) removeDeskMembersLocally(names []string) {
 	}
 	h.pruneDeskWatchesForMissing(dm.members)
 	h.syncDeskBar()
+	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {
 		h.engine.RequestRender()
@@ -1877,7 +1886,7 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	case setting.DeskAutonomyAuto:
 		dm.autoTurnAdvisor.Store(false)
 	}
-	h.syncDeskBar()
+	h.refreshStatus()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}

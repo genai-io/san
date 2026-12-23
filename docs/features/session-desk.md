@@ -155,7 +155,7 @@ sequenceDiagram
 | System prompt | unchanged | unchanged | unchanged |
 | `<desk>` reminder | none (0 tokens) | injected via `ProviderDesk` | Chief-of-Staff instructions + attached roster + recent reports |
 | Tools | `SendMessage` unchanged | `SendMessage` enabled (`to: "desk"`) | `DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch` (`SendMessage` hidden) |
-| Status bar / top bar | none | `◎ <name>` in `StatusBar` | 2-row `DeskBar` (`DeskBar` + hairline) |
+| Status bar / top bar | none | `◎ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `◎ desk:assist` / `◎ desk:auto` in `StatusBar` (hidden in `manual`) |
 
 ## Security Invariants
 

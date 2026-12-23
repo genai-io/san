@@ -155,7 +155,7 @@ sequenceDiagram
 | System prompt | 不变 | 不变 | 不变 |
 | `<desk>` reminder | 无（0 token） | 通过 `ProviderDesk` 注入 | 中枢编排说明 + 成员列表 + 近期汇报 |
 | 工具集 | 不变 | 开启 `SendMessage`（支持 `to: "desk"`） | `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`（隐藏 `SendMessage`） |
-| 界面元素 | 无 | 状态栏 `◎ <name>` | 顶部 2 行 `DeskBar` |
+| 界面元素 | 无 | 状态栏 `◎ <name>` | 顶部 2 行 `DeskBar` + 左下角 `◎ desk:assist` / `◎ desk:auto`（`manual` 默认隐藏） |
 
 ## 安全边界
 

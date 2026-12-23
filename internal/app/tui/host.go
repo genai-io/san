@@ -1161,6 +1161,7 @@ func (h *Host) refreshStatus() {
 		GroupApproval:       grpApproval,
 		DeskSelf:            deskSelf,
 		DeskOnline:          deskOnline,
+		DeskAutonomy:        h.deskAutonomyLabel(),
 	})
 }
 

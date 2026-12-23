@@ -54,11 +54,18 @@
 - `/name <旧名> <新名> [--role 职责]` — 改名/改职责（在成员页可直接 `/name <新名>`）
 - `/drop <成员...>` / `/drop --keep <保留成员...>` — 剔除不需要管理的会话（不删历史）
 - `/stop <成员...>` — 远程中断正在运行的会话当前回合（在成员页可直接输入 `/stop`）
-- `/autonomy [manual|assist|auto]` — 控制 Desk AI 在后台事件时的唤醒档位（默认 `manual`，也支持 `SAN_DESK_AUTONOMY` 或 `~/.san/settings.json` 中 `"desk": { "autonomy": "..." }`）。该选项仅控制 Desk 事件唤醒，与**自动路由模型**（`/models` 里的 `auto`）及单会话 **Autopilot**（`Shift+Tab`）相互独立：
-  - `manual` — 纯手动；后台事件不会自动唤醒 Desk AI（零意外 token 消耗）
-  - `assist` — 辅助只读：成员报错或 `/all?` 广播收齐时自动以只读方式唤醒 Desk AI 诊断并给建议（权限网关硬禁止所有写/变更工具，顶栏显示 `desk:assist`）
-  - `auto` — 自动协调：汇报、报错与广播完成时自动唤醒 Desk AI 统筹推进（连续自动唤醒上限 4 次，需用户回复后重置；权限审批依然仅限人工，顶栏显示 `desk:auto`）
+- `/autonomy [manual|assist|auto]` — 切换 Desk 后台事件自治档位（默认 `manual`；也支持 `SAN_DESK_AUTONOMY` 或 `~/.san/settings.json` 中 `"desk": { "autonomy": "..." }`），详见下方 [Desk 自治档位](#desk-自治档位)
 - `/brief` — 实时总览所有成员的状态、模式、模型、思考等级、分组、职责、自治档位、活跃 Watch 与跨会话文件编辑冲突
+
+### Desk 自治档位
+
+`/autonomy` 控制 **Desk AI 在后台事件发生时是否自动唤醒**，以及**自动唤醒回合中允许使用哪些工具**。它与**自动路由模型**（`/models` → 右下角 `◈ auto`）以及单会话 **Autopilot**（`Shift+Tab` → 左下角 `⏵⏵ autopilot`）相互独立。
+
+| 档位 | 左下角状态栏 | 自动唤醒触发条件 | Desk AI 会做什么 & 权限边界 |
+| --- | --- | --- | --- |
+| `manual` *（默认）* | *（默认隐藏，保持静默）* | 无（仅显式配置且 `target="desk"` 的 `DeskWatch` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
+| `assist` | `◎ desk:assist` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**只读模式**自动唤醒，查看会话尾部（`DeskSession(inspect)`）、诊断报错原因、汇总广播结果并给出下一步建议；权限网关硬禁止所有变更类工具（`Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。 |
+| `auto` | `◎ desk:auto` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`）自动推进后续派发、建群或汇总；连续自动唤醒上限 **4 次**（需用户回复后重置），所有 Worker 审批仍严格仅限人类确认。 |
 
 在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个正交的 Desk 专属工具**（并隐藏普通 `SendMessage` 避免混淆）：
 
