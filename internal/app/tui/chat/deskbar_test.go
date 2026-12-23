@@ -304,4 +304,24 @@ func TestDeskReportRendersSingleIconAndMarkdown(t *testing.T) {
 	if !strings.Contains(plain, "已完成") || !strings.Contains(plain, "index.html") {
 		t.Fatalf("expected rendered body text:\n%s", plain)
 	}
+
+	// Long DeskReport collapses to preview lines by default and expands on SetExpanded(true).
+	longBody := "line 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5\n\nline 6"
+	longRep := NewDeskReport("mgmt-mcp", "Phase 3", "", longBody)
+	collapsed := ansi.Strip(strings.Join(longRep.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
+	if !strings.Contains(collapsed, "ctrl+e to expand") || strings.Contains(collapsed, "line 6") {
+		t.Fatalf("expected long DeskReport collapsed by default:\n%s", collapsed)
+	}
+	longRep.SetExpanded(true)
+	expanded := ansi.Strip(strings.Join(longRep.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
+	if strings.Contains(expanded, "ctrl+e to expand") || !strings.Contains(expanded, "line 6") {
+		t.Fatalf("expected expanded DeskReport to show full body:\n%s", expanded)
+	}
+
+	// DeskOutbound renders clean colored outbound directive with optional status tag.
+	out := NewDeskOutbound("mgmt-mcp", "check status", "queued · hold")
+	outPlain := ansi.Strip(strings.Join(out.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
+	if !strings.Contains(outPlain, "→ mgmt-mcp: check status (queued · hold)") {
+		t.Fatalf("unexpected DeskOutbound render: %q", outPlain)
+	}
 }

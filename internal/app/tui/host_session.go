@@ -8,6 +8,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/tool"
@@ -186,6 +187,7 @@ func (h *Host) resetConversation() {
 	h.activeSideNotes = nil
 	h.allTools = nil
 	h.allEnvelopes = nil
+	h.allDeskReports = nil
 	h.allAssistants = nil
 	clear(h.agentIdentities)
 	h.nextAgentColor = 0
@@ -227,6 +229,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.view.Document.Clear()
 	h.allTools = nil
 	h.allEnvelopes = nil
+	h.allDeskReports = nil
 	h.allAssistants = nil
 	h.activeSideNotes = nil
 	clear(h.activeTools)
@@ -246,6 +249,13 @@ func (h *Host) rebuildTranscriptFromSession() {
 		h.view.Document.Append(h.view.Welcome)
 	}
 
+	h.appendReplayedChatRows(rows, true)
+	h.view.Transcript.ScrollToBottom()
+	h.refreshStatus()
+	h.engine.RequestRender()
+}
+
+func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
 	// replay with the exact same shell/agent layout as live turns.
 	results := make(map[string]core.ToolResult)
@@ -260,7 +270,14 @@ func (h *Host) rebuildTranscriptFromSession() {
 	}
 
 	colors := h.agentColors()
-	memStore := h.autoMemoryStore()
+	var memStore system.MemoryStore
+	var identities map[string]chat.AgentDisplay
+	var memberColors map[string]int
+	if trackLive {
+		memStore = h.autoMemoryStore()
+		identities = h.agentIdentities
+		memberColors = h.grp.colors
+	}
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -268,10 +285,14 @@ func (h *Host) rebuildTranscriptFromSession() {
 				continue
 			}
 			if chat.IsAgentEnvelope(msg.Content) {
-				env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
-				env.SetMemberColors(h.grp.colors)
+				env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+				if memberColors != nil {
+					env.SetMemberColors(memberColors)
+				}
 				env.SetExpanded(h.expanded)
-				h.allEnvelopes = append(h.allEnvelopes, env)
+				if trackLive {
+					h.allEnvelopes = append(h.allEnvelopes, env)
+				}
 				h.view.Document.Append(env)
 				continue
 			}
@@ -317,21 +338,29 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 			am.Finish(false)
 			if !am.Empty() {
-				h.allAssistants = append(h.allAssistants, am)
+				if trackLive {
+					h.allAssistants = append(h.allAssistants, am)
+				}
 				h.view.Document.Append(am)
 			}
 			for _, call := range msg.ToolCalls {
-				h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
-				if det, ok := toolDetails[call.ID]; ok {
-					h.bindAgentResultIdentity(call.ID, det)
+				if trackLive {
+					h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
+					if det, ok := toolDetails[call.ID]; ok {
+						h.bindAgentResultIdentity(call.ID, det)
+					}
 				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
 				tc.SetReplayed()
 				tc.SetExpanded(h.expanded)
-				tc.SetAutoMemoryStore(memStore)
-				tc.SetMemberColors(h.grp.colors)
-				if tool.IsAgentToolName(call.Name) {
-					tc.SetAgentContext(h.agentIdentities, colors)
+				if memStore != "" {
+					tc.SetAutoMemoryStore(memStore)
+				}
+				if memberColors != nil {
+					tc.SetMemberColors(memberColors)
+				}
+				if trackLive && tool.IsAgentToolName(call.Name) {
+					tc.SetAgentContext(identities, colors)
 				}
 				if res, ok := results[call.ID]; ok {
 					tc.SetResult(res.Content.Text(), res.IsError, toolDetails[call.ID])
@@ -339,7 +368,9 @@ func (h *Host) rebuildTranscriptFromSession() {
 						tc.SetImages(imgs)
 					}
 				}
-				h.allTools = append(h.allTools, tc)
+				if trackLive {
+					h.allTools = append(h.allTools, tc)
+				}
 				h.view.Document.Append(tc)
 			}
 
@@ -347,13 +378,17 @@ func (h *Host) rebuildTranscriptFromSession() {
 			switch {
 			case msg.AgentNotice:
 				if chat.IsAgentEnvelope(msg.Content) {
-					env := chat.NewAgentEnvelope(msg.Content, h.agentIdentities, colors)
-					env.SetMemberColors(h.grp.colors)
+					env := chat.NewAgentEnvelope(msg.Content, identities, colors)
+					if memberColors != nil {
+						env.SetMemberColors(memberColors)
+					}
 					env.SetExpanded(h.expanded)
-					h.allEnvelopes = append(h.allEnvelopes, env)
+					if trackLive {
+						h.allEnvelopes = append(h.allEnvelopes, env)
+					}
 					h.view.Document.Append(env)
 				} else {
-					h.view.Document.Append(chat.NewAgentNotice(msg.Content, h.grp.colors))
+					h.view.Document.Append(chat.NewAgentNotice(msg.Content, memberColors))
 				}
 			case msg.AutoMemoryRecallNotice != nil:
 				h.view.Document.Append(chat.NewMemoryRecallNotice(msg.AutoMemoryRecallNotice.Titles, msg.AutoMemoryRecallNotice.Compact))
@@ -377,9 +412,6 @@ func (h *Host) rebuildTranscriptFromSession() {
 			}
 		}
 	}
-	h.view.Transcript.ScrollToBottom()
-	h.refreshStatus()
-	h.engine.RequestRender()
 }
 
 func lastBranchContextTokens(proj *session.Projection) int {
