@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	deskReportPreviewLines   = 4
-	DeskReportNoticePrefix   = "/desk-report "
-	DeskOutboundNoticePrefix = "/desk-outbound "
+	deskReportPreviewLines    = 4
+	DeskReportNoticePrefix    = "/desk-report "
+	DeskDirectiveNoticePrefix = "/desk-directive "
 )
 
 type deskReportRecord struct {
@@ -22,7 +22,7 @@ type deskReportRecord struct {
 	Body        string `json:"body,omitempty"`
 }
 
-type deskOutboundRecord struct {
+type deskDirectiveRecord struct {
 	To   string `json:"to"`
 	Body string `json:"body"`
 	Tag  string `json:"tag,omitempty"`
@@ -49,8 +49,8 @@ func ParseDeskReportNotice(raw string) (*DeskReport, bool) {
 	return NewDeskReport(rec.From, rec.Subject, rec.BroadcastID, rec.Body), true
 }
 
-func FormatDeskOutboundNotice(to, body, tag string) string {
-	raw, err := json.Marshal(deskOutboundRecord{
+func FormatDeskDirectiveNotice(to, body, tag string) string {
+	raw, err := json.Marshal(deskDirectiveRecord{
 		To:   sanitizeSingleLine(to),
 		Body: sanitizeSingleLine(body),
 		Tag:  sanitizeSingleLine(tag),
@@ -58,15 +58,15 @@ func FormatDeskOutboundNotice(to, body, tag string) string {
 	if err != nil {
 		return ""
 	}
-	return DeskOutboundNoticePrefix + string(raw)
+	return DeskDirectiveNoticePrefix + string(raw)
 }
 
-func ParseDeskOutboundNotice(raw string) (*DeskOutbound, bool) {
-	var rec deskOutboundRecord
+func ParseDeskDirectiveNotice(raw string) (*DeskDirective, bool) {
+	var rec deskDirectiveRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.To == "" {
 		return nil, false
 	}
-	return NewDeskOutbound(rec.To, rec.Body, rec.Tag), true
+	return NewDeskDirective(rec.To, rec.Body, rec.Tag), true
 }
 
 type DeskReport struct {
@@ -162,39 +162,39 @@ func (r *DeskReport) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-type DeskOutbound struct {
+type DeskDirective struct {
 	tui.Node
 	to   string
 	body string
 	tag  string
 }
 
-func NewDeskOutbound(to, body, tag string) *DeskOutbound {
-	return &DeskOutbound{
+func NewDeskDirective(to, body, tag string) *DeskDirective {
+	return &DeskDirective{
 		to:   sanitizeSingleLine(to),
 		body: sanitizeSingleLine(body),
 		tag:  sanitizeSingleLine(tag),
 	}
 }
 
-func (o *DeskOutbound) Render(ctx tui.RenderContext, width int) []string {
-	return o.Cache(ctx, width, func(cols int) []string {
+func (d *DeskDirective) Render(ctx tui.RenderContext, width int) []string {
+	return d.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		cols = max(1, cols)
 		maxW := max(1, cols-1)
 
-		to := o.to
+		to := d.to
 		if to == "" {
 			to = "session"
 		}
 		hue := memberColor(th, to, nil)
 		prefix := th.Fg(hue, "→ "+to) + th.Fg(th.Dim, ": ")
 		suffix := ""
-		if o.tag != "" {
-			suffix = " " + th.Fg(th.Dim, "("+o.tag+")")
+		if d.tag != "" {
+			suffix = " " + th.Fg(th.Dim, "("+d.tag+")")
 		}
 		avail := maxW - ansi.Width(prefix) - ansi.Width(suffix)
-		body := o.body
+		body := d.body
 		if avail > 0 {
 			body = ansi.Truncate(body, avail, "…")
 		} else {

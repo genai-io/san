@@ -413,10 +413,10 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 					}
 					h.view.Document.Append(rep)
 				}
-			case strings.HasPrefix(msg.Content, chat.DeskOutboundNoticePrefix):
-				raw := strings.TrimPrefix(msg.Content, chat.DeskOutboundNoticePrefix)
-				if out, ok := chat.ParseDeskOutboundNotice(raw); ok {
-					h.view.Document.Append(out)
+			case strings.HasPrefix(msg.Content, chat.DeskDirectiveNoticePrefix):
+				raw := strings.TrimPrefix(msg.Content, chat.DeskDirectiveNoticePrefix)
+				if dir, ok := chat.ParseDeskDirectiveNotice(raw); ok {
+					h.view.Document.Append(dir)
 				}
 			default:
 				h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, msg.Content))

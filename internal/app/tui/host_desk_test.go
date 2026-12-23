@@ -884,7 +884,7 @@ func TestDeskMemberPageCtrlEAndReportResumeReplay(t *testing.T) {
 	_ = h1.closeActiveSession()
 	_ = h1.sessions.Close()
 
-	// Resume the Desk session from another directory and verify both DeskOutbound and DeskReport replay cleanly.
+	// Resume the Desk session from another directory and verify both DeskDirective and DeskReport replay cleanly.
 	h2, err := NewHost(dirB, Options{
 		Run:      setting.RunOptions{DeskMode: setting.DeskModeHost, Resume: true, ResumeID: sessID},
 		Terminal: term.NewHeadless(100, 30),
@@ -903,7 +903,7 @@ func TestDeskMemberPageCtrlEAndReportResumeReplay(t *testing.T) {
 	}
 	replayed := ansi.Strip(strings.Join(h2.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
 	if !strings.Contains(replayed, "→ api: check deploy logs") {
-		t.Fatalf("expected replayed DeskOutbound in resumed Desk session:\n%s", replayed)
+		t.Fatalf("expected replayed DeskDirective in resumed Desk session:\n%s", replayed)
 	}
 	if !strings.Contains(replayed, "Deploy status") || !strings.Contains(replayed, "ctrl+e to expand") || strings.Contains(replayed, "step 6") {
 		t.Fatalf("expected replayed DeskReport collapsed by default:\n%s", replayed)

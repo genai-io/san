@@ -318,10 +318,10 @@ func TestDeskReportRendersSingleIconAndMarkdown(t *testing.T) {
 		t.Fatalf("expected expanded DeskReport to show full body:\n%s", expanded)
 	}
 
-	// DeskOutbound renders clean colored outbound directive with optional status tag.
-	out := NewDeskOutbound("mgmt-mcp", "check status", "queued · hold")
+	// DeskDirective renders clean colored outbound directive with optional status tag.
+	out := NewDeskDirective("mgmt-mcp", "check status", "queued · hold")
 	outPlain := ansi.Strip(strings.Join(out.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if !strings.Contains(outPlain, "→ mgmt-mcp: check status (queued · hold)") {
-		t.Fatalf("unexpected DeskOutbound render: %q", outPlain)
+		t.Fatalf("unexpected DeskDirective render: %q", outPlain)
 	}
 }
