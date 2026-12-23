@@ -75,6 +75,8 @@ type ToolCall struct {
 	images          []*widget.Image
 	lastProto       ansi.ImageProtocol
 	expanded        bool
+	foldable        bool
+	headerRows      int
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -270,6 +272,20 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 	t.Changed()
 }
 
+func (t *ToolCall) HandleClick(e tui.MouseEvent) bool {
+	if !t.foldable || e.Y < 0 || e.Y >= e.Height-1 {
+		return false
+	}
+	headerRows := max(1, t.headerRows)
+	if t.expanded || t.call.Name == tool.ToolEdit || t.call.Name == tool.ToolWrite {
+		if e.Y >= headerRows {
+			return false
+		}
+	}
+	t.SetExpanded(!t.expanded)
+	return true
+}
+
 func (t *ToolCall) callIcon(th *theme.Theme) string {
 	if t.status != ToolRunning || t.resultData != nil || t.dockedModal {
 		return "●"
@@ -311,8 +327,11 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 		effCols := max(1, cols-1)
 
 		var lines []string
+		t.headerRows = 1
+		t.foldable = false
 		if op, ok := parseMemoryOp(t.autoMemoryStore, t.call.Name, t.call.Input); ok && !t.expanded && (t.resultData == nil || !t.resultData.IsError) {
 			if op.verb == "Read" && !op.index {
+				t.foldable = true
 				done := t.resultData != nil || t.status == ToolDone || t.status == ToolError
 				animate := !done && !t.dockedModal && t.status == ToolRunning
 				lines = renderMemoryReadLines(th, op, done, animate, t.frame, effCols)
@@ -323,6 +342,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			switch {
 			case t.call.Name == tool.ToolSendMessage:
 				if msg := parseSendMessage(t.call); msg.to != "" {
+					t.foldable = t.expanded || msg.body != "" || t.resultData != nil
 					lines = t.renderSendMessageCall(th, msg, effCols)
 				} else {
 					lines = t.renderGenericCall(th, effCols)

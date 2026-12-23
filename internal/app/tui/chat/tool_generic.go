@@ -163,6 +163,7 @@ func renderExpandedToolInputLines(th *theme.Theme, rawInput string, width int) [
 
 func (t *ToolCall) renderGenericCall(th *theme.Theme, width int) []string {
 	hasResult := t.resultData != nil
+	t.foldable = t.expanded || hasResult || strings.TrimSpace(t.call.Input) != ""
 	var result ToolResultData
 	if hasResult {
 		result = *t.resultData

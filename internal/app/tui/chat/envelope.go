@@ -15,7 +15,7 @@ import (
 type envelopeKind string
 
 const (
-	envelopeTask    envelopeKind = "<task-notification"
+	envelopeTask    envelopeKind = "<task-message"
 	envelopeMessage envelopeKind = "<agent-message"
 	envelopeBatch   envelopeKind = "<agent-messages"
 	envelopeGroup   envelopeKind = "<group-message"
@@ -299,7 +299,7 @@ func envelopeAttr(tag, name string) string {
 
 // Envelope renders an XML-wrapped message delivered into a session as a
 // compact, expandable (Ctrl+O / Ctrl+E) notice row. Supported envelope types:
-//   - <task-notification>: background task/subagent completion (e.g. "● Run tests · Completed")
+//   - <task-message>: background task/subagent completion (e.g. "● Run tests · Completed")
 //   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
 //   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
 //   - <desk-message>: Desk directive or broadcast (e.g. "◎ Desk · deploy", "◉ Desk [broadcast] · freeze")
@@ -327,6 +327,14 @@ func (a *Envelope) SetExpanded(expanded bool) {
 	}
 	a.expanded = expanded
 	a.Changed()
+}
+
+func (a *Envelope) HandleClick(e tui.MouseEvent) bool {
+	if e.Y != 0 || parseEnvelope(a.content).expandedBody() == "" {
+		return false
+	}
+	a.SetExpanded(!a.expanded)
+	return true
 }
 
 func (a *Envelope) SetDockedModalActive(active bool) {

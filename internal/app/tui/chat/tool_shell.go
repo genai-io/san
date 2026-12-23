@@ -132,8 +132,19 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 		blockRows = append(blockRows, blockRow{text: styled, width: w})
 	}
 
-	outRows, omittedOutLabel := t.shellOutputRows(rawContent, details, hasDetails, outRoom)
+	outRows, omittedOutLabel, outTruncated := t.shellOutputRows(rawContent, details, hasDetails, outRoom)
 	allowExpandHint := !t.dockedModal && t.status != ToolAwaitingApproval
+	hasHiddenDesc := description != "" && len(allCmdLines) == 1 && !commandStartsWithSameComment(command, description)
+	hasHiddenErr := t.status == ToolError &&
+		fullShellErrorReason(rawContent, details) != "" &&
+		!shellBadgeCoversReason(compactShellErrorBadge(rawContent, details), fullShellErrorReason(rawContent, details))
+	t.foldable = t.expanded ||
+		len(allCmdLines) > maxCollapsedCommandLines ||
+		omittedOutLabel != "" ||
+		outTruncated ||
+		details.TaskID != "" ||
+		hasHiddenDesc ||
+		hasHiddenErr
 
 	if omittedCmdLabel != "" {
 		if omittedOutLabel == "" {
@@ -183,6 +194,7 @@ func (t *ToolCall) renderShellCard(th *theme.Theme, cols int) []string {
 	if innerPad > 0 {
 		padLeftStr = bgSpace.Render(strings.Repeat(" ", innerPad))
 	}
+	t.headerRows = max(1, len(blockRows))
 	for i, br := range blockRows {
 		prefix := contPrefix
 		if i == 0 {
@@ -267,10 +279,10 @@ func (t *ToolCall) shellBadge(th *theme.Theme, details toolresult.BashDetails, r
 	}
 }
 
-func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDetails, hasDetails bool, room int) (lines []string, omitted string) {
+func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDetails, hasDetails bool, room int) (lines []string, omitted string, truncated bool) {
 	// Background task launch stays 1 line unless expanded.
 	if details.TaskID != "" && !t.expanded {
-		return nil, ""
+		return nil, "", false
 	}
 
 	var output string
@@ -280,7 +292,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	switch t.status {
 	case ToolRunning, ToolAwaitingApproval:
 		if t.progress == nil {
-			return nil, ""
+			return nil, "", false
 		}
 		output = t.progress.Tail
 		totalLines = t.progress.LineCount
@@ -313,13 +325,13 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	if (output == "" && extraError == "") || (t.status == ToolDone && hasDetails && details.LineCount == 0 && !t.expanded) {
 		if t.status == ToolRunning && t.progress != nil {
 			if counter := sanitizeShellLine(strings.TrimSpace(t.progress.Counter)); counter != "" {
-				return []string{counter}, ""
+				return []string{counter}, "", false
 			}
 		}
 		if t.resultData != nil && t.status == ToolDone && t.expanded && details.TaskID == "" {
-			return []string{"no output"}, ""
+			return []string{"no output"}, "", false
 		}
-		return nil, ""
+		return nil, "", false
 	}
 	if !t.expanded && t.status != ToolError && t.bashPreviewLines == 0 {
 		allLines := strings.Count(output, "\n") + 1
@@ -327,9 +339,9 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 			allLines = totalLines
 		}
 		if allLines == 1 {
-			return nil, "1 line"
+			return nil, "1 line", true
 		}
-		return nil, fmt.Sprintf("%d lines", allLines)
+		return nil, fmt.Sprintf("%d lines", allLines), true
 	}
 
 	if t.expanded {
@@ -340,7 +352,7 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		if extraError != "" {
 			out = append(out, wrapShellOutput(normalizeCRLF(extraError), room)...)
 		}
-		return out, ""
+		return out, "", false
 	}
 
 	limit := t.bashPreviewLines
@@ -348,13 +360,13 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 		limit = setting.MaxBashPreviewLines
 	}
 	if limit <= 0 {
-		return nil, ""
+		return nil, "", false
 	}
 
 	preview := toolresult.LastLines(output, limit)
 	preview = strings.TrimSuffix(normalizeCRLF(preview), "\n")
 	if preview == "" {
-		return nil, ""
+		return nil, "", false
 	}
 
 	rawPreviewLines := strings.Split(preview, "\n")
@@ -374,15 +386,18 @@ func (t *ToolCall) shellOutputRows(rawContent string, details toolresult.BashDet
 	}
 
 	if t.status == ToolError {
-		return wrapShellOutput(preview, room), omitted
+		return wrapShellOutput(preview, room), omitted, omitted != ""
 	}
 
 	out := make([]string, 0, len(rawPreviewLines))
 	for _, line := range rawPreviewLines {
 		clean := sanitizeShellLine(line)
+		if ansi.Width(clean) > room {
+			truncated = true
+		}
 		out = append(out, ansi.Truncate(clean, room, "…"))
 	}
-	return out, omitted
+	return out, omitted, truncated || omitted != ""
 }
 
 const expandHintSuffix = " (ctrl+o to expand)"

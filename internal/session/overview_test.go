@@ -143,7 +143,7 @@ func TestStampOf(t *testing.T) {
 func TestOverviewLastPromptIsWhatThePersonTyped(t *testing.T) {
 	store, s := overviewFixture(t)
 	commitTestEvents(t, s, "r", testEvent(3, "", MessageAppendPayload{Messages: []ai.Message{
-		eventText("u2", ai.RoleUser, "fix the\nlogin  bug\n\n"+reminder.Wrap("<task-notification task-id=\"x\"/>")),
+		eventText("u2", ai.RoleUser, "fix the\nlogin  bug\n\n"+reminder.Wrap("<task-message task-id=\"x\"/>")),
 	}}))
 	got, err := store.overview(context.Background(), s.ID())
 	if err != nil || got.LastPrompt != "fix the login bug" {
@@ -154,13 +154,13 @@ func TestOverviewLastPromptIsWhatThePersonTyped(t *testing.T) {
 func TestOverviewSkipsEnvelopeOnlyMessages(t *testing.T) {
 	store, s := overviewFixture(t)
 	commitTestEvents(t, s, "n", testEvent(3, "", MessageAppendPayload{Messages: []ai.Message{
-		eventText("u2", ai.RoleUser, "<task-notification task-id=\"a\" status=\"completed\">\ndone\n</task-notification>"),
+		eventText("u2", ai.RoleUser, "<task-message task-id=\"a\" status=\"completed\">\ndone\n</task-message>"),
 	}}))
 	got, err := store.overview(context.Background(), s.ID())
 	if err != nil || got.LastPrompt != "first question" {
 		t.Fatalf("last prompt = %q, %v", got.LastPrompt, err)
 	}
-	if isEnvelope("<b>bold</b>") || isEnvelope("<task-notification>a</agent-message>") {
+	if isEnvelope("<b>bold</b>") || isEnvelope("<task-message>a</agent-message>") {
 		t.Fatal("only a matched, hyphenated envelope tag counts")
 	}
 }

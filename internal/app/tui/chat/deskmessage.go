@@ -76,6 +76,7 @@ type DeskInbound struct {
 	broadcastID string
 	md          *chatMarkdown
 	expanded    bool
+	foldable    bool
 }
 
 func NewDeskInbound(from, subject, broadcastID, body string) *DeskInbound {
@@ -98,6 +99,17 @@ func (r *DeskInbound) SetExpanded(expanded bool) {
 	}
 	r.expanded = expanded
 	r.Changed()
+}
+
+func (r *DeskInbound) HandleClick(e tui.MouseEvent) bool {
+	if !r.foldable || e.Y < 0 || e.Y >= e.Height-1 {
+		return false
+	}
+	if r.expanded && e.Y != 0 {
+		return false
+	}
+	r.SetExpanded(!r.expanded)
+	return true
 }
 
 func (r *DeskInbound) Render(ctx tui.RenderContext, width int) []string {
@@ -131,12 +143,14 @@ func (r *DeskInbound) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		out := []string{header}
+		r.foldable = false
 		if r.md != nil {
 			bodyW := max(1, cols-4)
 			rendered := r.md.Render(ctx, bodyW)
 			for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
 				rendered = rendered[:len(rendered)-1]
 			}
+			r.foldable = len(rendered) > deskInboundPreviewLines
 			truncated := 0
 			if !r.expanded && len(rendered) > deskInboundPreviewLines {
 				truncated = len(rendered) - deskInboundPreviewLines

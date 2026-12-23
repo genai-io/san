@@ -295,7 +295,7 @@ func terminalMessageReason(to string, status task.TaskStatus) string {
 }
 
 // wrapAgentMessage tags peer mail so the recipient can tell it from real user
-// input, mirroring the <task-notification> convention. The body keeps its
+// input, mirroring the <task-message> convention. The body keeps its
 // newlines (tool.EscapeXMLText only neutralizes &, <, >), so multi-line
 // messages read naturally in the recipient's context.
 func wrapAgentMessage(from, subject, text string) string {

@@ -114,7 +114,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	if !h.tracker.AllMarkedCompleted() {
 		t.Fatalf("expected tracker worker to be marked completed")
 	}
-	if msg, ok := hostTaskCompletionMessage(info); !ok || !strings.Contains(msg.Content, `<task-notification task-id="t-1234" status="completed"`) {
+	if msg, ok := hostTaskCompletionMessage(info); !ok || !strings.Contains(msg.Content, `<task-message task-id="t-1234" status="completed"`) {
 		t.Fatalf("unexpected task completion message: ok=%v msg=%+v", ok, msg)
 	}
 	info.OutputFile = "/tmp/t-1234.log"
@@ -136,13 +136,13 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("failed agent without output must keep output-file attribute for transcript inspection: ok=%v content=%q", ok, msg.Content)
 	}
 	bigInfo := info
-	bigInfo.Output = strings.Repeat("x", maxHostTaskOutputInNotification+1)
+	bigInfo.Output = strings.Repeat("x", maxHostTaskOutputInMessage+1)
 	if msg, ok := hostTaskCompletionMessage(bigInfo); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) {
 		t.Fatalf("oversized result must include output-file attribute: ok=%v content=%q", ok, msg.Content)
 	}
 
 	// 4. Envelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
-	env := chat.NewEnvelope(`<task-notification task-id="t1" status="completed" description="Run go version">ok</task-notification>`, h.agentIdentities, h.agentColors())
+	env := chat.NewEnvelope(`<task-message task-id="t1" status="completed" description="Run go version">ok</task-message>`, h.agentIdentities, h.agentColors())
 	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160), "\n"))
 	if !strings.Contains(envPlain, "● Run go version · Completed") {
 		t.Fatalf("Envelope render = %q, want %q", envPlain, "● Run go version · Completed")

@@ -202,6 +202,18 @@ func (a *AssistantMessage) SetThinkingMode(mode ThinkingMode) {
 	a.Changed()
 }
 
+func (a *AssistantMessage) HandleClick(e tui.MouseEvent) bool {
+	if e.Y != 0 || !a.hasThinkingText || a.thinkingMode == ThinkingHidden {
+		return false
+	}
+	if a.thinkingMode == ThinkingCollapsed {
+		a.SetThinkingMode(ThinkingExpanded)
+	} else {
+		a.SetThinkingMode(ThinkingCollapsed)
+	}
+	return true
+}
+
 // AppendThinking appends a streamed reasoning delta and reports whether visible
 // UI state changed (collapsed/hidden modes skip per-token re-renders after the
 // initial header appears; TickThinking refreshes elapsed duration smoothly).
