@@ -20,6 +20,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -268,15 +269,13 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	h.setAutopilotUserRequest(display)
 	h.grp.unattended = 0
 	h.grp.userTyped = true
+	h.resetDeskAutoTurnOnHumanInput()
 
 	um := chat.NewUserMessage(display)
 	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
 		um.SetImages(imgs)
 	}
-	h.view.Document.Append(um)
-	if h.view.Transcript.PinnedBottom() {
-		h.view.Transcript.ScrollToBottom()
-	}
+	h.appendDocumentNode(um)
 	h.view.Wait.Start("")
 	h.recordInputHistory(text, true)
 	h.engine.RequestRender()
@@ -324,6 +323,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	h.setAutopilotUserRequest(display)
 	h.grp.unattended = 0
 	h.grp.userTyped = true
+	h.resetDeskAutoTurnOnHumanInput()
 
 	// Render the user turn immediately.
 	um := chat.NewUserMessage(display)
@@ -391,6 +391,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	h.startTurnRoute(content, len(attachments) > 0, nil, func(routeTransition chat.AutoRouteTransition, err error) {
 		if err != nil {
 			h.streaming = false
+			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.refreshTracker()
 			h.refreshMissionOffer()
@@ -425,10 +426,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 	h.clearPromptSuggestion()
 	um := chat.NewUserMessage(display)
-	h.view.Document.Append(um)
-	if h.view.Transcript.PinnedBottom() {
-		h.view.Transcript.ScrollToBottom()
-	}
+	h.appendDocumentNode(um)
 	h.streaming = true
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
@@ -449,6 +447,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 				_ = completion.Close()
 			}
 			h.streaming = false
+			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.syncGroupState()
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to start agent: %v", err))
@@ -460,6 +459,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		if h.reminders != nil {
 			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
 		if err := h.runtime.SendInput(runtime.PendingInput{
@@ -473,6 +473,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 				_ = completion.Close()
 			}
 			h.streaming = false
+			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.syncGroupState()
 			h.addNotice(chat.NoticeError, fmt.Sprintf("Failed to send message: %v", err))
@@ -497,6 +498,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 				_ = completion.Close()
 			}
 			h.streaming = false
+			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
 			h.refreshTracker()
 			h.refreshMissionOffer()
@@ -547,10 +549,12 @@ func (h *Host) Interrupt() {
 		h.pauseMission()
 		h.cancelPendingRoute()
 		h.streaming = false
+		h.clearDeskAutoTurnAdvisor()
 		h.view.Wait.Stop()
 		h.refreshTracker()
 		h.refreshMissionOffer()
 		h.syncGroupState()
+		h.syncDeskState()
 		h.drainPendingQueue()
 		if h.engine != nil {
 			h.engine.RequestRender()
@@ -593,6 +597,8 @@ func (h *Host) Interrupt() {
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.syncGroupState()
+	h.clearDeskAutoTurnAdvisor()
+	h.syncDeskState()
 	if receipt == nil {
 		h.drainPendingQueue()
 	}
@@ -691,7 +697,15 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 	params.Recording = h.session
 	params.FileCache = h.fileCache
 	params.FileViews = h.fileViews
-	params.PermissionRules = policy.Decide
+	params.PermissionRules = func(toolName string, args map[string]any) runtime.PermDecisionResult {
+		if h.deskAdvisorReadOnlyActive() && !isDeskAdvisorReadOnlyTool(toolName, args) {
+			return runtime.PermDecisionResult{
+				Decision: perm.Reject,
+				Reason:   "autonomous Desk advisor wakeup is read-only; summarize your recommendation for the user instead",
+			}
+		}
+		return policy.Decide(toolName, args)
+	}
 	params.CanApproveByHook = policy.CanApproveByHook
 	rec := h.session
 	params.PermissionJudge = func(ctx context.Context, name string, args map[string]any, reason string) runtime.PermJudgeResult {
@@ -967,6 +981,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 					h.fileCache.Touch(path)
 				}
 			},
+			WriteFile: func(path string) {
+				h.recordDeskTouchedFile(path)
+			},
 		})
 
 	case sdkagent.CompactionStart:
@@ -1238,6 +1255,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	}
 	h.refreshTracker()
 	h.recordDeskTurnOutcome(stopErr, result.StopReason)
+	h.clearDeskAutoTurnAdvisor()
 	h.syncGroupState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
@@ -1286,6 +1304,9 @@ func (h *Host) drainIdleQueues() bool {
 		return true
 	}
 	if h.drainCronQueue() {
+		return true
+	}
+	if h.drainDeskWakeQueue() {
 		return true
 	}
 	return h.drainAsyncHookQueue()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/session"
@@ -434,5 +435,152 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 	remaining := desk.Members()
 	if len(remaining) != 1 || remaining[0].Name != "api" {
 		t.Fatalf("expected only api remaining after keep_only, got %+v", remaining)
+	}
+}
+
+func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	desk.Forget()
+	desk.BindSession(nil)
+	t.Cleanup(func() {
+		desk.ReleaseDesk()
+		desk.Forget()
+		desk.BindSession(nil)
+	})
+
+	seed := func(name string, files []string) {
+		desk.BindSession(func() string { return "sess-" + name })
+		if _, err := desk.Join(desk.Member{
+			Name:        name,
+			Role:        name + " service",
+			Cwd:         "/tmp/" + name,
+			State:       desk.Working,
+			RecentFiles: files,
+		}); err != nil {
+			t.Fatalf("join %s: %v", name, err)
+		}
+		desk.Forget()
+	}
+	seed("api", []string{"/tmp/repo/shared.go"})
+	seed("web", []string{"/tmp/repo/shared.go"})
+	seed("test", nil)
+	desk.BindSession(nil)
+
+	h, err := NewHost(t.TempDir(), Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(120, 35),
+	})
+	if err != nil {
+		t.Fatalf("NewHost DeskHost: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+
+	// 1. /autonomy switches between silent, advisor, and orchestrator.
+	if h.deskMode.autonomy != setting.DeskAutonomySilent {
+		t.Fatalf("default autonomy = %q, want silent", h.deskMode.autonomy)
+	}
+	h.Submit("/autonomy advisor")
+	if h.deskMode.autonomy != setting.DeskAutonomyAdvisor {
+		t.Fatalf("autonomy after /autonomy advisor = %q", h.deskMode.autonomy)
+	}
+
+	// 2. Advisor autonomous turn enforces read-only guard on mutating Desk tools AND standard tools.
+	if isDeskAdvisorReadOnlyTool("Bash", nil) || isDeskAdvisorReadOnlyTool("Write", nil) || isDeskAdvisorReadOnlyTool("Edit", nil) || isDeskAdvisorReadOnlyTool("DeskMessage", nil) {
+		t.Fatal("mutating tools must not pass isDeskAdvisorReadOnlyTool")
+	}
+	if !isDeskAdvisorReadOnlyTool("Read", nil) || !isDeskAdvisorReadOnlyTool("DeskSession", map[string]any{"action": "inspect"}) || !isDeskAdvisorReadOnlyTool("DeskWatch", map[string]any{"action": "list"}) {
+		t.Fatal("read-only tools must pass isDeskAdvisorReadOnlyTool")
+	}
+	h.deskMode.autoTurnAdvisor.Store(true)
+	if _, err := h.execDeskMessage(context.Background(), deskMessageArgs{To: []string{"api"}, Message: "hi"}); err == nil {
+		t.Fatal("DeskMessage must be blocked during autonomous advisor wakeup")
+	}
+	if _, err := h.execDeskGroup(context.Background(), deskGroupArgs{Action: "link", Group: "g1", Members: []string{"api", "web"}}); err == nil {
+		t.Fatal("DeskGroup must be blocked during autonomous advisor wakeup")
+	}
+	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "stop", Member: "api"}); err == nil {
+		t.Fatal("DeskSession(stop) must be blocked during autonomous advisor wakeup")
+	}
+	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "models"}); err != nil {
+		t.Fatalf("DeskSession(models) should remain allowed in advisor mode: %v", err)
+	}
+	h.deskMode.autoTurnAdvisor.Store(false)
+
+	// 3. /stop sends ActionAbort to online worker.
+	h.Submit("/stop api")
+	apiCtrls, _ := os.ReadDir(filepath.Join(home, ".san", "desk", "sessions", "api", "ctrl"))
+	if len(apiCtrls) != 1 {
+		t.Fatalf("expected 1 abort control for api, got %d", len(apiCtrls))
+	}
+
+	// 4. Fan-in DeskWatch waits for BOTH api and web before firing to test.
+	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
+		Action:  "add",
+		Sources: []string{"api", "web"},
+		On:      "ok",
+		Target:  "test",
+		Prompt:  "run e2e after both",
+	}); err != nil {
+		t.Fatalf("DeskWatch fan-in add: %v", err)
+	}
+	testInbox := filepath.Join(home, ".san", "desk", "sessions", "test", "inbox")
+	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK})
+	if entries, _ := os.ReadDir(testInbox); len(entries) != 0 {
+		t.Fatal("fan-in watch must NOT fire when only 1 of 2 sources finished")
+	}
+	h.evaluateDeskWatches("web", desk.Member{Name: "web", State: desk.Idle, LastOutcome: desk.OutcomeOK})
+	if entries, _ := os.ReadDir(testInbox); len(entries) != 1 {
+		t.Fatalf("fan-in watch should fire once both sources finished, got %d", len(entries))
+	}
+
+	// 5. Watch targeting "desk" on error queues a Desk AI wakeup (with advisorOnly reflecting autonomy).
+	h.streaming = true
+	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
+		Action: "add",
+		Source: "api",
+		On:     "error",
+		Target: desk.DeskName,
+		Prompt: "diagnose api error",
+	}); err != nil {
+		t.Fatalf("DeskWatch error->desk add: %v", err)
+	}
+	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError})
+	if len(h.deskMode.wakeQueue) != 1 || !h.deskMode.wakeQueue[0].advisorOnly {
+		t.Fatalf("expected 1 advisorOnly desk wakeup queued, got %+v", h.deskMode.wakeQueue)
+	}
+
+	// 6. File overlap alert fires once in handleDeskHostPoll.
+	h.handleDeskHostPoll(deskHostPollResult{members: desk.Members()})
+	if len(h.deskMode.conflictAlerted) != 1 {
+		t.Fatalf("expected 1 file overlap alert recorded, got %+v", h.deskMode.conflictAlerted)
+	}
+
+	// 7. Mouse drag selection works inside san desk below DeskBar.
+	h.streaming = false
+	h.view.Document.Clear()
+	h.view.Document.Append(chat.NewUserMessage("copy this exact text from desk panel"))
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, ScreenX: 2, ScreenY: 2})
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MouseDrag, Button: term.MouseLeft, ScreenX: 20, ScreenY: 2})
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MouseRelease, Button: term.MouseLeft, ScreenX: 20, ScreenY: 2})
+	if sel := h.Engine().Selection(); !strings.Contains(sel, "copy this") {
+		t.Fatalf("expected mouse selection on Desk transcript row 2 to work, got %q", sel)
+	}
+
+	// 8. Member read-only replay renders persisted /recap and /btw notices cleanly (not raw "○ /recap").
+	h.view.Document.Clear()
+	h.appendReadOnlyChatRows([]core.ChatMessage{
+		{Role: core.ChatNotice, Content: chat.RecapNotice("2 files changed", "Finished CI fix for PR #5.")},
+		{Role: core.ChatNotice, Content: "/btw what port?\n\nPort 8080."},
+	})
+	replayPlain := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 100), "\n"))
+	if strings.Contains(replayPlain, "/recap") || !strings.Contains(replayPlain, chat.RecapMark) || !strings.Contains(replayPlain, "Finished CI fix") {
+		t.Fatalf("expected styled Recap card in Desk member replay, got:\n%s", replayPlain)
+	}
+	if strings.Contains(replayPlain, "/btw ") || !strings.Contains(replayPlain, "Port 8080.") {
+		t.Fatalf("expected styled SideNote in Desk member replay, got:\n%s", replayPlain)
 	}
 }

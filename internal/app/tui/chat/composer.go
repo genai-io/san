@@ -356,7 +356,7 @@ func commandExpectsArgs(cmd string) bool {
 		"/context limit", "/mcp connect", "/mcp disconnect",
 		"/plugin enable", "/plugin disable", "/plugin info",
 		"/group join", "/group hold", "/group kick", "/group disband",
-		"/desk", "/desk hold", "/link", "/unlink", "/all", "/all?", "/drop":
+		"/desk", "/desk hold", "/link", "/unlink", "/all", "/all?", "/drop", "/stop", "/autonomy":
 		return true
 	}
 	return false

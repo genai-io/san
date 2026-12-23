@@ -31,6 +31,7 @@ type DeskBarMember struct {
 type DeskBarState struct {
 	ActiveTarget string
 	DeskUnread   bool
+	Autonomy     string
 	Members      []DeskBarMember
 }
 
@@ -63,6 +64,7 @@ func (b *DeskBar) Update(state DeskBarState) {
 	}
 	if state.ActiveTarget == b.state.ActiveTarget &&
 		state.DeskUnread == b.state.DeskUnread &&
+		state.Autonomy == b.state.Autonomy &&
 		slices.Equal(state.Members, b.state.Members) {
 		return
 	}
@@ -142,7 +144,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			return b.finalizeRender(line.String(), th, cols)
 		}
 
-		rightMeta := renderDeskBarRightMeta(th, state.Members)
+		rightMeta := renderDeskBarRightMeta(th, state.Members, state.Autonomy)
 		rightMetaW := ansi.Width(rightMeta)
 		rightReserve := 0
 		if rightMetaW > 0 && cols >= 68 {
@@ -277,7 +279,7 @@ func sanitizeMultiline(s string) string {
 	return b.String()
 }
 
-func renderDeskBarRightMeta(th *theme.Theme, members []DeskBarMember) string {
+func renderDeskBarRightMeta(th *theme.Theme, members []DeskBarMember, autonomy string) string {
 	approvals := 0
 	for _, m := range members {
 		if m.Online && m.State == desk.Approval {
@@ -286,6 +288,12 @@ func renderDeskBarRightMeta(th *theme.Theme, members []DeskBarMember) string {
 	}
 	if approvals > 0 {
 		return th.Fg(adaptiveHex(th, "#F59E0B", "#B45309"), fmt.Sprintf("◉ %d awaiting approval", approvals))
+	}
+	switch autonomy {
+	case "advisor":
+		return th.Fg(th.Accent, "advisor") + th.Fg(th.Dim, " · Tab ⇄")
+	case "orchestrator":
+		return th.Fg(deskOnlineColor(th), "orchestrator") + th.Fg(th.Dim, " · Tab ⇄")
 	}
 	return th.Fg(th.Dim, "Tab ⇄ · Alt+M")
 }

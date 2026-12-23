@@ -65,6 +65,8 @@ func (h *Host) updateSlashSuggestions(text string) {
 		if h.isDeskHost() {
 			for _, extra := range []chat.CommandSuggestion{
 				{Name: "/brief", Description: "Overview of all attached Desk sessions"},
+				{Name: "/autonomy", Description: "Set Desk AI autonomy (/autonomy silent|advisor|orchestrator)"},
+				{Name: "/stop", Description: "Interrupt a running session (/stop <member> or /stop on a member page)"},
 				{Name: "/name", Description: "Rename a session or set its role (/name <old> <new> [--role TEXT])"},
 				{Name: "/drop", Description: "Remove sessions from Desk (/drop <m1>... or /drop --keep <m1>...)"},
 				{Name: "/link", Description: "Link sessions into a horizontal Group (/link <group> <m1> <m2>...)"},
@@ -435,6 +437,14 @@ func (h *Host) handleSlashCommand(text string) bool {
 
 	case "drop":
 		h.handleDeskDropCommand(args)
+		return true
+
+	case "stop":
+		h.handleDeskStopCommand(args)
+		return true
+
+	case "autonomy":
+		h.handleDeskAutonomyCommand(args)
 		return true
 
 	case "mode":

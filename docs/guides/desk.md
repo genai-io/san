@@ -53,20 +53,26 @@ Direct shortcuts bypass Desk AI (zero tokens):
 - `/unlink <group> [member]` — unlink a member or disband the Group
 - `/name <old> <new> [--role TEXT]` — rename a session and/or set its purpose (or `/name <new>` on a member page)
 - `/drop <m1> [m2...]` / `/drop --keep <m1>...` — dismiss sessions from Desk without deleting their history
-- `/brief` — instant overview across all members (state, mode, model, thinking effort, group, role)
+- `/stop <m1> [m2...]` — remotely interrupt a running session's current turn (or `/stop` while viewing its page)
+- `/autonomy [silent|advisor|orchestrator]` — switch Desk AI's event-driven autonomy tier (default `silent`; configurable via `SAN_DESK_AUTONOMY` or `"desk": { "autonomy": "..." }` in `~/.san/settings.json`):
+  - `silent` — manual only; Desk AI never wakes on background events (zero surprise tokens)
+  - `advisor` — wakes Desk AI read-only on member errors or completed `/all?` broadcasts to inspect and recommend next steps (mutating tools are hard-blocked at the permission gate)
+  - `orchestrator` — wakes Desk AI on reports, errors, and completed broadcasts with full Desk orchestration tools (capped at 4 consecutive autonomous wakeups until you reply; approvals remain human-only)
+- `/brief` — instant overview across all members (state, mode, model, thinking effort, group, role, autonomy mode, active watches, and cross-session file overlaps)
 
 Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, which exposes **4 Desk-only native tools** (while hiding worker-side `SendMessage` to avoid ambiguity):
 
 | Tool | Purpose | Key Actions / Parameters |
 | --- | --- | --- |
-| `DeskSession` | Inspect, list models, configure, or remove sessions | `inspect`, `models`, `update` (`new_name`, `role`, `mode`, `model`, `thinking`), `remove` (`keep_only`) |
+| `DeskSession` | Inspect, list models, configure, interrupt, or remove sessions | `inspect`, `models`, `update` (`new_name`, `role`, `mode`, `model`, `thinking`), `stop`, `remove` (`keep_only`) |
 | `DeskMessage` | Send to 1+ sessions or broadcast to all / a group | `to` (`["api"]`, `["api","web"]`, `["all"]`), `group`, `except`, `reply` (`"none"` \| `"report"`) |
 | `DeskGroup` | Orchestrate horizontal peer Groups | `link`, `unlink`, `disband` (`group`, `members`, `move`) |
-| `DeskWatch` | One-shot handoff triggers (fires only on clean `ok` outcome) | `add`, `list`, `cancel` (`source`, `target`, `prompt`, `id`) |
+| `DeskWatch` | Event-driven handoffs & fan-in barriers | `add`, `list`, `cancel` (`source`/`sources`, `on`: `"ok"` \| `"error"` \| `"any"`, `target`: `<member>` \| `"desk"`, `prompt`, `id`) |
 
 ## Security Invariants
 
 - **Human-only approvals**: Desk AI has no tool to answer worker approval prompts; approval decisions can only be emitted by human interaction with `san desk`'s docked approval card.
 - **Permission escalation gate**: Desk orchestration calls execute smoothly without confirmation spam, except escalating a worker's `mode` to `yolo` (`bypassPermissions`), which hits San's non-judgeable confirmation tier (cannot be waived by Autopilot or session/project allow rules) and obeys the worker's `allowBypass` setting.
-- **Control channel isolation**: Messages and broadcasts travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`group.join`, `group.leave`, `configure`, `approval.decision`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`, never from horizontal `~/.san/groups/`.
-- **Untrusted report framing**: Inbound worker reports and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` when surfaced to Desk AI.
+- **Control channel isolation**: Messages and broadcasts travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`group.join`, `group.leave`, `configure`, `approval.decision`, `abort`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`, never from horizontal `~/.san/groups/`.
+- **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
+- **Untrusted report framing & Advisor enforcement**: Inbound worker reports, broadcast replies, and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During autonomous `advisor` wakeups, non-read-only tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-denied at the permission gate.

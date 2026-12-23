@@ -53,20 +53,26 @@
 - `/unlink <组名> [成员]` — 移出成员或解散 Group
 - `/name <旧名> <新名> [--role 职责]` — 改名/改职责（在成员页可直接 `/name <新名>`）
 - `/drop <成员...>` / `/drop --keep <保留成员...>` — 剔除不需要管理的会话（不删历史）
-- `/brief` — 实时总览所有成员的状态、模式、模型、思考等级、分组与职责
+- `/stop <成员...>` — 远程中断正在运行的会话当前回合（在成员页可直接输入 `/stop`）
+- `/autonomy [silent|advisor|orchestrator]` — 切换 Desk AI 的事件驱动自治档位（默认 `silent`，也支持 `SAN_DESK_AUTONOMY` 或 `~/.san/settings.json` 中 `"desk": { "autonomy": "..." }`）：
+  - `silent` — 纯手动看板；不会在后台事件时自动唤醒 Desk AI（零意外 token 消耗）
+  - `advisor` — 参谋模式：成员报错或 `/all?` 广播收齐时自动以只读方式唤醒 Desk AI 诊断并给建议（权限网关硬禁止所有写/变更工具）
+  - `orchestrator` — 托管编排：汇报、报错与广播完成时自动唤醒 Desk AI 统筹推进（连续自动唤醒上限 4 次，需用户回复后重置；权限审批依然仅限人工）
+- `/brief` — 实时总览所有成员的状态、模式、模型、思考等级、分组、职责、自治档位、活跃 Watch 与跨会话文件编辑冲突
 
 在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个正交的 Desk 专属工具**（并隐藏普通 `SendMessage` 避免混淆）：
 
 | 工具名 | 职责 | 主要动作与参数 |
 | --- | --- | --- |
-| `DeskSession` | 查进度、查模型、改配置、剔除会话 | `inspect`、`models`、`update`（`new_name`、`role`、`mode`、`model`、`thinking`）、`remove`（支持 `keep_only`） |
+| `DeskSession` | 查进度、查模型、改配置、远程中断、剔除会话 | `inspect`、`models`、`update`（`new_name`、`role`、`mode`、`model`、`thinking`）、`stop`、`remove`（支持 `keep_only`） |
 | `DeskMessage` | 单发、指定多人发、全员/按组广播 | `to`（`["api"]` / `["api","web"]` / `["all"]`）、`group`、`except`、`reply`（`"none"` \| `"report"`） |
 | `DeskGroup` | 编排横向协作 Group | `link`、`unlink`、`disband`（`group`、`members`、`move`） |
-| `DeskWatch` | 一次性事件接力（仅在正常 `ok` 结束时触发） | `add`、`list`、`cancel`（`source`、`target`、`prompt`、`id`） |
+| `DeskWatch` | 事件接力与多源汇聚屏障 | `add`、`list`、`cancel`（`source`/`sources`、`on`：`"ok"` \| `"error"` \| `"any"`、`target`：`<成员>` \| `"desk"`、`prompt`、`id`） |
 
 ## 安全边界
 
 - **审批仅限人类操作**：Desk AI 没有任何工具可以审批 Worker 请求，审批决定只能由用户在 `san desk` 审批卡片上亲手触发。
 - **权限提权确认**：Desk 编排动作默认零弹窗放行，但将 Worker 的 `mode` 提权为 `yolo` 时会触发不可自动放行的确认层级（Autopilot 与会话/项目永久放行均不可绕过），且 Worker 侧严格遵守 `allowBypass` 配置。
-- **控制通道隔离**：消息与广播走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`group.join`、`group.leave`、`configure`、`approval.decision`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`，拒绝横向 Group 伪造。
-- **外部汇报隔离**：Worker 汇报以及 `DeskSession(inspect)` 读取的会话尾部进入 Desk AI 上下文时统一包裹 `<desk-report untrusted="true">`。
+- **控制通道隔离**：消息与广播走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`group.join`、`group.leave`、`configure`、`approval.decision`、`abort`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`，拒绝横向 Group 伪造。
+- **跨会话文件编辑冲突预警**：Worker 每次执行 `Write`/`Edit` 后将规范化的文件路径记录到 `state.json`；当两个及以上在线会话编辑同一文件时，Desk 立即发出冲突警告并在 `/brief` 与 Desk AI 上下文中提示。
+- **外部汇报隔离与 Advisor 只读硬守卫**：Worker 汇报、广播回复及 `DeskSession(inspect)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`advisor` 自动唤醒回合在权限网关层硬拒绝所有非只读工具（含 `Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。
