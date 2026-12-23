@@ -22,6 +22,7 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	var canceled bool
 	var labeledSeq uint64
 	var labeledText string
+	var exportedSeq uint64
 
 	panel := NewTreePanel(TreePanelOptions{
 		BranchCount: 2,
@@ -45,6 +46,10 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 			labeledSeq = seq
 			labeledText = label
 			return nil
+		},
+		OnExport: func(seq uint64) (string, error) {
+			exportedSeq = seq
+			return "session.html", nil
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			switchedSeq = seq
@@ -135,6 +140,12 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatalf("expected statusText cleared on navigation, got %q", panel.statusText)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})
+
+	// Ctrl+E exports from the selected node and sets statusText.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	if exportedSeq != 2 || !strings.Contains(panel.statusText, "session.html") {
+		t.Fatalf("Ctrl+E got (seq=%d, status=%q), want (2, contains session.html)", exportedSeq, panel.statusText)
+	}
 
 	// Enter triggers normal switch.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})

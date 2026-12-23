@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
 // ExportFormat selects the portable output format for Store.Export.
@@ -20,7 +25,8 @@ const (
 )
 
 // ExportOptions controls what and how Store.Export renders.
-// Seq zero selects the active Head; FullTree includes all branches (JSONL).
+// Seq zero selects the active Head; FullTree includes all branches for both
+// JSONL and HTML exports.
 type ExportOptions struct {
 	Format   ExportFormat
 	Seq      uint64
@@ -49,14 +55,7 @@ func (s *Store) Export(ctx context.Context, id string, opts ExportOptions) ([]by
 	case ExportJSONL:
 		return exportJSONL(proj, opts)
 	case ExportHTML:
-		target := proj
-		if opts.Seq != 0 {
-			target, err = proj.SnapshotAt(opts.Seq)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return exportHTML(target, attrs, s.ChatRows(target))
+		return s.exportHTML(proj, attrs, opts)
 	default:
 		return nil, fmt.Errorf("unsupported export format %q", format)
 	}
@@ -89,23 +88,52 @@ func exportJSONL(proj Projection, opts ExportOptions) ([]byte, error) {
 }
 
 type htmlDoc struct {
-	SessionID string
-	Title     string
-	Provider  string
-	Model     string
-	CWD       string
-	Head      uint64
-	Branches  int
-	Messages  []htmlMessage
+	SessionID        string
+	Title            string
+	Provider         string
+	Model            string
+	CWD              string
+	Head             uint64
+	Branches         int
+	FullTree         bool
+	Usage            string
+	MessageCount     int
+	HasHistoryToggle bool
+	TreeNodes        []htmlTreeNode
+	BranchViews      []htmlBranchView
+}
+
+type htmlTreeNode struct {
+	Seq      uint64
+	Branch   uint64
+	Prefix   string
+	Kind     string
+	Label    string
+	Preview  string
+	OnActive bool
+	IsHead   bool
+}
+
+type htmlBranchView struct {
+	Seq      uint64
+	Label    string
+	Active   bool
+	Messages []htmlMessage
 }
 
 type htmlMessage struct {
-	Role   string // user, assistant, tool, annotation
-	Blocks []htmlBlock
+	Seq        uint64
+	Role       string // user, assistant, tool, annotation, event
+	ExtraClass string // e.g. " inactive", " compact", " branch", " edit", " state"
+	Title      string // optional display header override (defaults to Role)
+	Label      string
+	Time       string
+	Tag        string // compacted, omitted, edited
+	Blocks     []htmlBlock
 }
 
 type htmlBlock struct {
-	Kind    string // text, thinking, tool_call, tool_result
+	Kind    string // text, meta, thinking, tool_call, tool_result, details
 	Name    string
 	Text    string
 	IsError bool
@@ -118,17 +146,42 @@ var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}} — San Session</title>
 <style>
-:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--err:#ef4444}
-@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--err:#dc2626}}
+:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
+@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--accent:#0284c7;--ok:#16a34a;--warn:#d97706;--err:#dc2626}}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
-main{max-width:900px;margin:0 auto;padding:24px 16px 64px}
+main{max-width:960px;margin:0 auto;padding:24px 16px 64px}
 header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
 header h1{margin:0 0 6px;font-size:18px}
-.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px}
+.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.controls{margin-top:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+.controls label{cursor:pointer;display:inline-flex;align-items:center;gap:6px;user-select:none}
+.tree{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:20px}
+.tree summary{font-weight:600;color:var(--fg)}
+.tree-list{list-style:none;margin:8px 0 0;padding:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+.tree-btn{display:flex;gap:6px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:2px 6px;border-radius:4px;cursor:pointer;font:inherit}
+.tree-btn:hover{background:rgba(148,163,184,.12);color:var(--fg)}
+.tree-btn.active{color:var(--fg)}
+.tree-btn.head{color:var(--accent);font-weight:600}
+.tree-btn.selected{background:rgba(56,189,248,.14);color:var(--fg)}
+.tree-pre{white-space:pre;color:var(--muted)}
+.tree-kind{min-width:56px}
+.tree-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
 .msg.user{border-left:3px solid var(--user)}
 .msg.annotation{border-style:dashed;color:var(--muted)}
-.role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
+.msg.event{border-left:3px solid var(--muted);padding:10px 14px}
+.msg.event.compact{border-left-color:var(--warn)}
+.msg.event.branch{border-left-color:var(--ok)}
+.msg.event.edit{border-left-color:var(--accent)}
+.msg.event.state{border-style:dashed;padding:8px 12px}
+.msg.inactive{opacity:.62;border-style:dashed}
+main.active-only .msg.inactive{display:none}
+.msg.flash{outline:2px solid var(--accent)}
+.role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seq,.ts{font-weight:400;text-transform:none;letter-spacing:0}
+.badge{font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;padding:1px 6px;border-radius:999px;border:1px solid var(--border);color:var(--accent)}
+.badge.tag{color:var(--warn);border-color:var(--warn)}
+.note{margin:2px 0 0;font-size:12px;color:var(--muted)}
 pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
 summary{cursor:pointer;font-size:12px;color:var(--muted)}
@@ -146,33 +199,84 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if .CWD}}<span>CWD: {{.CWD}}</span>{{end}}
 {{if .Head}}<span>Head: #{{.Head}}</span>{{end}}
 {{if gt .Branches 1}}<span>Branches: {{.Branches}}</span>{{end}}
-<span>Messages: {{len .Messages}}</span>
+{{if .Usage}}<span>Tokens: {{.Usage}}</span>{{end}}
+<span>Messages: {{.MessageCount}}</span>
 </div>
+{{if .HasHistoryToggle}}
+<div class="controls">
+<label><input type="checkbox" id="active-only"> Active model context only (hide compacted &amp; omitted)</label>
+</div>
+{{end}}
 </header>
+{{if .TreeNodes}}
+<details class="tree" open>
+<summary>Session Tree ({{.Branches}} branch{{if ne .Branches 1}}es{{end}})</summary>
+<ul class="tree-list">
+{{range .TreeNodes}}
+<li><button type="button" class="tree-btn{{if .IsHead}} head{{else if .OnActive}} active{{end}}" data-branch="{{.Branch}}" data-seq="{{.Seq}}">{{if .Prefix}}<span class="tree-pre">{{.Prefix}}</span>{{end}}<span>{{if .IsHead}}◆{{else if .OnActive}}●{{else}}○{{end}}</span><span>#{{.Seq}}</span><span class="tree-kind">{{.Kind}}</span>{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}<span class="tree-preview">{{.Preview}}</span>{{if .IsHead}}<span class="badge">HEAD</span>{{end}}</button></li>
+{{end}}
+</ul>
+</details>
+{{end}}
+{{range .BranchViews}}
+<div class="branch-view" data-branch="{{.Seq}}"{{if not .Active}} hidden{{end}}>
 {{range .Messages}}
-<section class="msg {{.Role}}">
-<div class="role">{{.Role}}</div>
+<section class="msg {{.Role}}{{.ExtraClass}}">
+<div class="role" data-seq="{{.Seq}}"><span>{{if .Title}}{{.Title}}{{else}}{{.Role}}{{end}}</span>{{if .Seq}}<span class="seq">#{{.Seq}}</span>{{end}}{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}{{if .Tag}}<span class="badge tag">{{.Tag}}</span>{{end}}{{if .Time}}<span class="ts">{{.Time}}</span>{{end}}</div>
 {{range .Blocks}}
+{{if eq .Kind "meta"}}<p class="note">{{.Text}}</p>{{end}}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
 {{if eq .Kind "thinking"}}<details><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool_call"}}<details><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool_result"}}<details><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
 </section>
 {{end}}
+</div>
+{{end}}
 </main>
+{{if or .TreeNodes .HasHistoryToggle}}
+<script>
+(()=>{
+const main=document.querySelector('main');
+const toggle=document.getElementById('active-only');
+if(toggle){toggle.addEventListener('change',()=>main.classList.toggle('active-only',toggle.checked));}
+const btns=document.querySelectorAll('.tree-btn');
+const views=document.querySelectorAll('.branch-view');
+btns.forEach(b=>b.addEventListener('click',()=>{
+const br=b.dataset.branch,seq=b.dataset.seq;
+views.forEach(v=>{v.hidden=v.dataset.branch!==br;});
+btns.forEach(x=>x.classList.toggle('selected',x===b));
+const active=document.querySelector('.branch-view[data-branch="'+br+'"]');
+const el=active&&active.querySelector('[data-seq="'+seq+'"]');
+if(el){const sec=el.closest('.msg');if(sec){sec.scrollIntoView({behavior:'smooth',block:'center'});sec.classList.add('flash');setTimeout(()=>sec.classList.remove('flash'),900);}}
+}));
+})();
+</script>
+{{end}}
 </body>
 </html>
 `))
 
-func exportHTML(proj Projection, attrs Attrs, rows []core.ChatMessage) ([]byte, error) {
-	cfg := proj.Config()
+func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]byte, error) {
+	activeSeq := opts.Seq
+	if activeSeq == 0 {
+		activeSeq = proj.Head()
+	}
+	target, err := proj.SnapshotAt(activeSeq)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg := target.Config()
 	doc := htmlDoc{
 		SessionID: proj.SessionID(),
 		Title:     proj.SessionID(),
-		CWD:       proj.ExecutionCWD(),
-		Head:      proj.Head(),
+		CWD:       target.ExecutionCWD(),
+		Head:      target.Head(),
 		Branches:  proj.BranchCount(),
+		FullTree:  opts.FullTree,
 	}
 	if cfg.Provider != nil {
 		doc.Provider = *cfg.Provider
@@ -182,19 +286,529 @@ func exportHTML(proj Projection, attrs Attrs, rows []core.ChatMessage) ([]byte, 
 	}
 	if title := strings.TrimSpace(attrs.Title); title != "" {
 		doc.Title = title
-	} else if st := proj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
+	} else if st := target.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
 		doc.Title = strings.TrimSpace(*st.Title)
 	}
-	for _, row := range rows {
-		if msg := toHTMLMessage(row); len(msg.Blocks) > 0 {
-			doc.Messages = append(doc.Messages, msg)
+	if u := proj.TotalUsage(); u.Input > 0 || u.Output > 0 {
+		doc.Usage = fmt.Sprintf("%d in / %d out", u.Input, u.Output)
+	}
+
+	tree := proj.Tree(attrs.Labels)
+	if !opts.FullTree {
+		msgs, hasToggle := s.buildHTMLBranchMessages(target, attrs.Labels)
+		doc.MessageCount = len(msgs)
+		doc.HasHistoryToggle = hasToggle
+		doc.BranchViews = []htmlBranchView{{
+			Seq:      target.Head(),
+			Active:   true,
+			Messages: msgs,
+		}}
+	} else {
+		leaves := tree.Leaves()
+		activeBranch := activeSeq
+		if !slices.Contains(leaves, activeSeq) {
+			if found := findBranchContaining(tree, leaves, proj.Head(), activeSeq); found != 0 {
+				activeBranch = found
+			} else {
+				leaves = append(leaves, activeSeq)
+			}
+		}
+		if len(leaves) == 0 && activeBranch != 0 {
+			leaves = []uint64{activeBranch}
+		}
+		doc.TreeNodes = buildHTMLTreeNodes(tree, leaves, activeBranch)
+		for _, leafSeq := range leaves {
+			snap, snapErr := proj.SnapshotAt(leafSeq)
+			if snapErr != nil {
+				continue
+			}
+			msgs, hasToggle := s.buildHTMLBranchMessages(snap, attrs.Labels)
+			if hasToggle {
+				doc.HasHistoryToggle = true
+			}
+			isActive := leafSeq == activeBranch
+			if isActive {
+				doc.MessageCount = len(msgs)
+			}
+			doc.BranchViews = append(doc.BranchViews, htmlBranchView{
+				Seq:      leafSeq,
+				Label:    attrs.Labels[leafSeq],
+				Active:   isActive,
+				Messages: msgs,
+			})
 		}
 	}
+
 	var buf bytes.Buffer
 	if err := htmlTemplate.Execute(&buf, doc); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func findBranchContaining(tree Tree, leaves []uint64, preferHead, seq uint64) uint64 {
+	contains := func(leaf uint64) bool {
+		for _, e := range tree.Path(leaf) {
+			if e.Seq == seq {
+				return true
+			}
+		}
+		return false
+	}
+	if preferHead != 0 && slices.Contains(leaves, preferHead) && contains(preferHead) {
+		return preferHead
+	}
+	for _, leaf := range leaves {
+		if contains(leaf) {
+			return leaf
+		}
+	}
+	return 0
+}
+
+func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]string) ([]htmlMessage, bool) {
+	events := proj.BranchEvents()
+	consumed := map[string]bool{}
+	var latestCompactThrough uint64
+	for _, e := range events {
+		switch p := e.Payload.(type) {
+		case *MessageAppendPayload:
+			if !p.Accepted {
+				for _, m := range p.Messages {
+					consumed[m.ID] = true
+				}
+			}
+		case *ContextCompactPayload:
+			latestCompactThrough = p.Through
+		}
+	}
+
+	var out []htmlMessage
+	hasToggle := false
+	for _, e := range events {
+		lbl := labels[e.Seq]
+		ts := formatExportTime(e.Time)
+
+		switch p := e.Payload.(type) {
+		case *MessageAppendPayload:
+			for _, m := range p.Messages {
+				if p.Accepted && consumed[m.ID] {
+					continue
+				}
+				if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 && core.IsOutputLimitResumePrompt(m.Text()) {
+					continue
+				}
+				compacted := !p.Accepted && latestCompactThrough > 0 && e.Seq <= latestCompactThrough
+				edit, hasEdit := proj.data.ContextEdits[m.ID]
+				omitted := hasEdit && edit.Content.Value == nil
+				edited := hasEdit && edit.Content.Value != nil
+
+				rows := chatRows([]core.Message{m}, true)
+				for _, row := range rows {
+					s.hydrateExportToolResult(proj.SessionID(), &row)
+					hm := toHTMLMessage(row)
+					if len(hm.Blocks) == 0 {
+						continue
+					}
+					hm.Seq = e.Seq
+					hm.Label = lbl
+					hm.Time = ts
+					switch {
+					case omitted:
+						hm.Tag = "omitted"
+						hm.ExtraClass = " inactive"
+						hasToggle = true
+					case compacted:
+						hm.Tag = "compacted"
+						hm.ExtraClass = " inactive"
+						hasToggle = true
+					case edited:
+						hm.Tag = "edited"
+					}
+					out = append(out, hm)
+				}
+			}
+
+		case *ContextCompactPayload:
+			var meta []string
+			meta = append(meta, fmt.Sprintf("Compacted through #%d", p.Through))
+			if p.TokensBefore > 0 {
+				meta = append(meta, fmt.Sprintf("%d tokens before", p.TokensBefore))
+			}
+			meta = append(meta, compactDetailsMeta(p.Details)...)
+			blocks := []htmlBlock{{Kind: "meta", Text: strings.Join(meta, " · ")}}
+			if summary := strings.TrimSpace(p.Summary.Text()); summary != "" {
+				blocks = append(blocks, htmlBlock{Kind: "details", Name: "Compaction summary", Text: summary})
+			}
+			out = append(out, htmlMessage{
+				Seq:        e.Seq,
+				Role:       "event",
+				ExtraClass: " compact",
+				Title:      "compaction",
+				Label:      lbl,
+				Time:       ts,
+				Blocks:     blocks,
+			})
+
+		case *BranchSummarizePayload:
+			from := fmt.Sprintf("Summarized from #%d", p.From)
+			if fromLbl := labels[p.From]; fromLbl != "" {
+				from += " [" + fromLbl + "]"
+			}
+			meta := append([]string{from}, compactDetailsMeta(p.Details)...)
+			blocks := []htmlBlock{{Kind: "meta", Text: strings.Join(meta, " · ")}}
+			if summary := strings.TrimSpace(p.Summary.Text()); summary != "" {
+				blocks = append(blocks, htmlBlock{Kind: "details", Name: "Branch summary", Text: summary})
+			}
+			out = append(out, htmlMessage{
+				Seq:        e.Seq,
+				Role:       "event",
+				ExtraClass: " branch",
+				Title:      "branch summary",
+				Label:      lbl,
+				Time:       ts,
+				Blocks:     blocks,
+			})
+
+		case *ContextEditPayload:
+			action := fmt.Sprintf("Message #%d replaced in model context", p.Target)
+			if p.Content.Value == nil {
+				action = fmt.Sprintf("Message #%d omitted from model context", p.Target)
+			}
+			if p.Reason != "" {
+				action += " · reason: " + p.Reason
+			}
+			blocks := []htmlBlock{{Kind: "meta", Text: action}}
+			if p.Content.Value != nil {
+				if txt := strings.TrimSpace(p.Content.Value.Text()); txt != "" {
+					blocks = append(blocks, htmlBlock{Kind: "details", Name: "Model-visible replacement", Text: txt})
+				}
+			}
+			out = append(out, htmlMessage{
+				Seq:        e.Seq,
+				Role:       "event",
+				ExtraClass: " edit",
+				Title:      "context edit",
+				Label:      lbl,
+				Time:       ts,
+				Blocks:     blocks,
+			})
+
+		case *SessionUpdatePayload:
+			if summary := describeExportSessionUpdate(p); summary != "" {
+				out = append(out, htmlMessage{
+					Seq:        e.Seq,
+					Role:       "event",
+					ExtraClass: " state",
+					Title:      "session update",
+					Label:      lbl,
+					Time:       ts,
+					Blocks:     []htmlBlock{{Kind: "meta", Text: summary}},
+				})
+			}
+
+		case *AnnotationAddPayload:
+			text := formatExportAnnotation(p.Text)
+			if text == "" {
+				continue
+			}
+			out = append(out, htmlMessage{
+				Seq:    e.Seq,
+				Role:   "annotation",
+				Label:  lbl,
+				Time:   ts,
+				Blocks: []htmlBlock{{Kind: "text", Text: text}},
+			})
+		}
+	}
+	return out, hasToggle
+}
+
+func (s *Store) hydrateExportToolResult(sessionID string, row *core.ChatMessage) {
+	if row.ToolResult == nil || ValidateStorageID(sessionID) != nil {
+		return
+	}
+	const markerPrefix = "\n\n[Full output persisted to "
+	for j := range row.ToolResult.Content {
+		block := &row.ToolResult.Content[j]
+		if block.Type != ai.BlockText {
+			continue
+		}
+		idx := strings.LastIndex(block.Text, markerPrefix)
+		if idx < 0 {
+			continue
+		}
+		id := persistedToolResultID(block.Text[idx+len(markerPrefix):], row.ToolResult.ToolCallID)
+		if id == "" {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(s.toolResultsDir(sessionID), id)); err == nil {
+			block.Text = string(data)
+		}
+	}
+}
+
+func compactDetailsMeta(d *CompactDetails) []string {
+	if d == nil {
+		return nil
+	}
+	var out []string
+	if len(d.ReadFiles) > 0 {
+		out = append(out, "read: "+strings.Join(d.ReadFiles, ", "))
+	}
+	if len(d.ModifiedFiles) > 0 {
+		out = append(out, "modified: "+strings.Join(d.ModifiedFiles, ", "))
+	}
+	return out
+}
+
+func describeExportSessionUpdate(p *SessionUpdatePayload) string {
+	var parts []string
+	if p.Config != nil {
+		if p.Config.Provider.Present && p.Config.Provider.Value != nil && *p.Config.Provider.Value != "" {
+			parts = append(parts, "provider → "+*p.Config.Provider.Value)
+		}
+		if p.Config.Model.Present && p.Config.Model.Value != nil && *p.Config.Model.Value != "" {
+			parts = append(parts, "model → "+*p.Config.Model.Value)
+		}
+		if p.Config.Mode.Present && p.Config.Mode.Value != nil && *p.Config.Mode.Value != "" {
+			parts = append(parts, "mode → "+*p.Config.Mode.Value)
+		}
+	}
+	if p.State != nil {
+		if p.State.ExecutionCWD.Present && p.State.ExecutionCWD.Value != nil && *p.State.ExecutionCWD.Value != "" {
+			parts = append(parts, "cwd → "+*p.State.ExecutionCWD.Value)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatExportAnnotation(raw string) string {
+	text := strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(text, "/memory-recalled "):
+		var payload struct {
+			Titles []string `json:"titles"`
+		}
+		if json.Unmarshal([]byte(strings.TrimPrefix(text, "/memory-recalled ")), &payload) == nil && len(payload.Titles) > 0 {
+			return "Memory recalled: " + strings.Join(payload.Titles, ", ")
+		}
+		return "Memory recalled"
+	case strings.HasPrefix(text, "/btw "):
+		rest := strings.TrimPrefix(text, "/btw ")
+		q, a, ok := strings.Cut(rest, "\n\n")
+		if ok {
+			return "Side note · " + strings.TrimSpace(q) + "\n\n" + strings.TrimSpace(a)
+		}
+		return "Side note · " + strings.TrimSpace(rest)
+	case strings.HasPrefix(text, "/recap "):
+		rest := strings.TrimPrefix(text, "/recap ")
+		facts, body, ok := strings.Cut(rest, "\n\n")
+		if ok {
+			if strings.TrimSpace(facts) != "" {
+				return "Recap · " + strings.TrimSpace(facts) + "\n\n" + strings.TrimSpace(body)
+			}
+			return "Recap\n\n" + strings.TrimSpace(body)
+		}
+		return "Recap · " + strings.TrimSpace(rest)
+	default:
+		return text
+	}
+}
+
+func formatExportTime(ts int64) string {
+	if ts <= 0 {
+		return ""
+	}
+	t := time.UnixMilli(ts)
+	if ts < 1e12 {
+		t = time.Unix(ts, 0)
+	}
+	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch uint64) []htmlTreeNode {
+	root := tree.Root()
+	if root == nil {
+		return nil
+	}
+	head := tree.Head()
+	onActive := map[uint64]bool{}
+	for _, e := range tree.Path(activeBranch) {
+		onActive[e.Seq] = true
+	}
+
+	// Map every node to a leaf branch containing it (prefer activeBranch).
+	nodeBranch := map[uint64]uint64{}
+	for _, leaf := range leaves {
+		for _, e := range tree.Path(leaf) {
+			if _, exists := nodeBranch[e.Seq]; !exists || leaf == activeBranch {
+				nodeBranch[e.Seq] = leaf
+			}
+		}
+	}
+
+	type viewNode struct {
+		node     *Node
+		children []*viewNode
+		isHead   bool
+		label    string
+	}
+	type compactRes struct {
+		nodes       []*viewNode
+		rolledHead  bool
+		rolledLabel string
+	}
+
+	show := func(n *Node, kids int) bool {
+		if n.Seq == 1 || n.Seq == head || n.Label != "" || kids > 1 {
+			return true
+		}
+		switch p := n.Event.Payload.(type) {
+		case *MessageAppendPayload:
+			if len(p.Messages) == 0 {
+				return false
+			}
+			m := p.Messages[0]
+			if m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())) {
+				return false
+			}
+			if m.Role == ai.RoleAssistant && strings.TrimSpace(m.Text()) == "" && len(m.ToolCalls()) > 0 {
+				return false
+			}
+			return true
+		case *ContextCompactPayload, *BranchSummarizePayload, *ContextEditPayload:
+			return true
+		default:
+			return false
+		}
+	}
+
+	var compact func(n *Node) compactRes
+	compact = func(n *Node) compactRes {
+		var kids []*viewNode
+		var rolledHead bool
+		var rolledLabel string
+		for _, c := range n.Children {
+			res := compact(c)
+			kids = append(kids, res.nodes...)
+			if res.rolledHead {
+				rolledHead = true
+				if res.rolledLabel != "" {
+					rolledLabel = res.rolledLabel
+				}
+			} else if res.rolledLabel != "" && rolledLabel == "" {
+				rolledLabel = res.rolledLabel
+			}
+		}
+		lbl := n.Label
+		if lbl == "" {
+			lbl = rolledLabel
+		}
+		if show(n, len(kids)) {
+			return compactRes{
+				nodes: []*viewNode{{
+					node:     n,
+					children: kids,
+					isHead:   n.Seq == head || rolledHead,
+					label:    lbl,
+				}},
+			}
+		}
+		return compactRes{
+			nodes:       kids,
+			rolledHead:  n.Seq == head || rolledHead,
+			rolledLabel: lbl,
+		}
+	}
+
+	roots := compact(root).nodes
+	var items []htmlTreeNode
+	var walk func(vn *viewNode, prefix string, isLast, isRoot, forked bool)
+	walk = func(vn *viewNode, prefix string, isLast, isRoot, forked bool) {
+		nodePrefix, childPrefix := prefix, prefix
+		if !isRoot && forked {
+			if isLast {
+				nodePrefix = prefix + "└─ "
+				childPrefix = prefix + "   "
+			} else {
+				nodePrefix = prefix + "├─ "
+				childPrefix = prefix + "│  "
+			}
+		}
+		kind, preview := describeExportTreeNode(vn.node.Event)
+		br := nodeBranch[vn.node.Seq]
+		if br == 0 {
+			br = activeBranch
+		}
+		items = append(items, htmlTreeNode{
+			Seq:      vn.node.Seq,
+			Branch:   br,
+			Prefix:   nodePrefix,
+			Kind:     kind,
+			Label:    vn.label,
+			Preview:  preview,
+			OnActive: onActive[vn.node.Seq],
+			IsHead:   vn.isHead,
+		})
+		isFork := len(vn.children) > 1
+		for i, c := range vn.children {
+			walk(c, childPrefix, i == len(vn.children)-1, false, isFork)
+		}
+	}
+	for i, r := range roots {
+		walk(r, "", i == len(roots)-1, true, len(roots) > 1)
+	}
+	return items
+}
+
+func describeExportTreeNode(e Event) (kind, preview string) {
+	clean := func(s string) string {
+		s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+		if r := []rune(s); len(r) > 100 {
+			return string(r[:100]) + "…"
+		}
+		return s
+	}
+	switch p := e.Payload.(type) {
+	case *SessionCreatePayload:
+		return "root", p.AgentID
+	case *MessageAppendPayload:
+		if len(p.Messages) == 0 {
+			return "msg", ""
+		}
+		m := p.Messages[0]
+		switch m.Role {
+		case ai.RoleUser:
+			if trs := m.ToolResults(); len(trs) > 0 {
+				return "tool", fmt.Sprintf("[%d tool result(s)]", len(trs))
+			}
+			return "user", clean(harnessInjectedRe.ReplaceAllString(m.Text(), ""))
+		case ai.RoleAssistant:
+			txt := clean(m.Text())
+			if txt == "" && len(m.ToolCalls()) > 0 {
+				txt = fmt.Sprintf("[%d tool call(s)]", len(m.ToolCalls()))
+			}
+			return "ai", txt
+		default:
+			return string(m.Role), clean(m.Text())
+		}
+	case *ContextCompactPayload:
+		return "compact", fmt.Sprintf("through #%d", p.Through)
+	case *BranchSummarizePayload:
+		return "branch", fmt.Sprintf("from #%d", p.From)
+	case *ContextEditPayload:
+		action := "replaced"
+		if p.Content.Value == nil {
+			action = "omitted"
+		}
+		if p.Reason != "" {
+			return "edit", fmt.Sprintf("#%d %s (%s)", p.Target, action, p.Reason)
+		}
+		return "edit", fmt.Sprintf("#%d %s", p.Target, action)
+	default:
+		return string(e.Type), ""
+	}
 }
 
 func toHTMLMessage(row core.ChatMessage) htmlMessage {

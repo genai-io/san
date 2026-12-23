@@ -58,6 +58,7 @@ type TreePanelOptions struct {
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
 	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
 	OnLabel     func(seq uint64, label string) error
+	OnExport    func(seq uint64) (string, error)
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
@@ -410,6 +411,19 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 					p.Changed()
 				}
 				return true
+			case 'e', 'E':
+				if p.opts.OnExport != nil && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+					sel := p.filtered[p.selected]
+					if path, err := p.opts.OnExport(sel.Seq); err != nil {
+						p.statusText = err.Error()
+						p.statusErr = true
+					} else {
+						p.statusText = "Exported: " + path
+						p.statusErr = false
+					}
+					p.Changed()
+				}
+				return true
 			case 'u', 'U':
 				p.clearStatus()
 				p.query = nil
@@ -552,6 +566,9 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		searchQuery := string(p.query)
 		searchHint := "Filter nodes by text, #seq, or label..."
 		hints := "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Tab filter · Esc close"
+		if p.opts.OnExport != nil {
+			hints = "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close"
+		}
 		if p.labeling {
 			searchQuery = string(p.labelInput)
 			searchHint = fmt.Sprintf("Label #%d (Enter to save, empty to clear)...", p.labelSeq)

@@ -194,13 +194,14 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
     └─ ◉ #8  branch     summary of #7
   ›    ● #9  user       [good-B] 试试方案B：context.WithTimeout  HEAD
 
-  ↑↓ Select   Enter Switch   s Summary   l Label   f Filter: all   / Search   Esc Close
+  ↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close
 ```
 
 - 选中**普通 User 消息 `U`** 按 `Enter`：`Tree.ResolveTarget(U)` 将 `Head` 移到 `Parent(U)` 并把 `U` 的文本回填输入框，改完重发即生成兄弟分支；
 - 选中**其他节点 `N`** 按 `Enter`：停在 `N`，清空输入框继续；
-- 按 **`s`**：执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
-- 按 **`l`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`；按 **`/`** 实时搜索节点（含工具名与参数）、按 **`f`** 循环切换过滤模式（`all` / `turns` / `user` / `labeled`）。
+- 按 **`Space` / `Ctrl+O`**：打开结构化节点详情，展示消息全文、系统提示、工具调用/结果、`context.edit` 变更及该节点处活跃上下文统计；
+- 按 **`Ctrl+S`**（或 `/tree summarize <seq> [focus]`）：执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
+- 按 **`Ctrl+L`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`；按 **`Ctrl+E`** 直接导出包含完整分支树与历史变化的独立 HTML；直接键入实时过滤节点、按 **`Tab`** 循环切换 `Default` / `User` / `All`。
 
 ### 2. `Fork` 底层变化：默认提取干净路径 vs 整树克隆
 
@@ -292,12 +293,17 @@ san --no-session
 san -r <session-id>
 san -r <session-id>@5
 
-# 导出活动分支为独立 HTML 或 JSONL
+# 导出活动分支为独立 HTML（含压缩/裁剪/分支摘要/配置变更等历史变化）或 JSONL
 san export -o transcript.html
+san export <session-id>@5 -o branch.html
 san export --format jsonl -o active-branch.jsonl
 
-# 导出完整树（含所有探索分支）
+# 导出完整树（含所有探索分支，HTML 与 JSONL 均支持）
+san export --full-tree -o full-tree.html
 san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
+
+# 在交互式 TUI 内直接导出当前会话（含 --no-session 内存会话）
+# /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]
 ```
 
 ---

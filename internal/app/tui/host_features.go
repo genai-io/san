@@ -20,6 +20,7 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
@@ -735,6 +736,90 @@ func (h *Host) handleTreeCommand(args string) {
 		return
 	}
 	h.addAnnotation(chat.AnnotationInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
+}
+
+func (h *Host) exportCurrentSession(opts session.ExportOptions, outPath string) (string, error) {
+	if h.session == nil || h.sessions == nil {
+		return "", fmt.Errorf("no active session to export")
+	}
+	ctx := context.Background()
+	if err := h.session.Save(ctx); err != nil {
+		return "", err
+	}
+	if opts.Format == "" {
+		opts.Format = session.ExportHTML
+	}
+	if opts.Format != session.ExportHTML && opts.Format != session.ExportJSONL {
+		return "", fmt.Errorf("unsupported export format %q (use html or jsonl)", opts.Format)
+	}
+	if outPath == "" {
+		outPath = filepath.Join(h.cwd, fmt.Sprintf("san-session-%s.%s", h.session.ID(), opts.Format))
+	} else if !filepath.IsAbs(outPath) {
+		outPath = filepath.Join(h.cwd, outPath)
+	}
+	data, err := h.sessions.Export(ctx, h.session.ID(), opts)
+	if err != nil {
+		return "", err
+	}
+	if err := atomicfile.WriteFile(outPath, data, 0o600); err != nil {
+		return "", err
+	}
+	return outPath, nil
+}
+
+func (h *Host) handleExportCommand(args string) {
+	opts := session.ExportOptions{Format: session.ExportHTML}
+	var outPath string
+	fields := strings.Fields(strings.TrimSpace(args))
+	for i := 0; i < len(fields); i++ {
+		tok := fields[i]
+		switch {
+		case tok == "--full-tree" || tok == "--tree":
+			opts.FullTree = true
+		case tok == "--format" || tok == "-f":
+			if i+1 >= len(fields) {
+				h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+				return
+			}
+			i++
+			opts.Format = session.ExportFormat(strings.ToLower(fields[i]))
+		case strings.HasPrefix(tok, "--format="):
+			opts.Format = session.ExportFormat(strings.ToLower(strings.TrimPrefix(tok, "--format=")))
+		case tok == "--seq":
+			if i+1 >= len(fields) {
+				h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+				return
+			}
+			i++
+			seq, err := strconv.ParseUint(strings.TrimPrefix(fields[i], "#"), 10, 64)
+			if err != nil || seq == 0 {
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid --seq value %q.", fields[i]))
+				return
+			}
+			opts.Seq = seq
+		case strings.HasPrefix(tok, "--seq="):
+			raw := strings.TrimPrefix(strings.TrimPrefix(tok, "--seq="), "#")
+			seq, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil || seq == 0 {
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid --seq value %q.", raw))
+				return
+			}
+			opts.Seq = seq
+		case tok == "html" || tok == "jsonl":
+			opts.Format = session.ExportFormat(tok)
+		case strings.HasPrefix(tok, "-"):
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]")
+			return
+		default:
+			outPath = tok
+		}
+	}
+	written, err := h.exportCurrentSession(opts, outPath)
+	if err != nil {
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Export failed: %v", err))
+		return
+	}
+	h.addAnnotation(chat.AnnotationSuccess, "Exported session to "+chat.ShortenPathForProject(written, h.cwd))
 }
 
 func (h *Host) handleMemoryCommand(args string) {

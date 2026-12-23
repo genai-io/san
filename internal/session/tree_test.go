@@ -399,6 +399,112 @@ func TestExportJSONLAndHTML(t *testing.T) {
 	}
 }
 
+func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
+	ctx := context.Background()
+	store := OpenMemoryStore("mem-proj", "/mem", "/mem")
+	defer store.Close()
+
+	s, err := store.Create(ctx, CreateOptions{ID: "exp-hist"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// seq 2: shared user turn
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "initial prompt")}}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 3: branch A work
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-a", ai.RoleUser, "branch A attempt")}}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 4: branch.summarize onto seq 2 summarizing seq 3
+	if err := s.SummarizeBranch(ctx, 2, 3, eventText("bsum", ai.RoleUser, "Branch A deadlocked"), nil, &CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 5: model update on branch B
+	if err := s.Append(ctx, Event{Payload: SessionUpdatePayload{Config: &ConfigPatch{Model: SetField("gpt-5")}}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 6: noisy user message
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-noise", ai.RoleUser, "noisy log")}}}); err != nil {
+		t.Fatal(err)
+	}
+	noiseSeq := s.Head()
+	// seq 7: context.edit omitting noisy message
+	if err := s.EditContext(ctx, ContextEditPayload{
+		Target:    noiseSeq,
+		MessageID: "u-noise",
+		Content:   ClearField[ai.Content](),
+		Reason:    "overflow_recovery",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 8: context.compact through seq 2
+	if err := s.Append(ctx, Event{Payload: ContextCompactPayload{
+		Through:      2,
+		TokensBefore: 12000,
+		Summary:      eventText("csum", ai.RoleUser, "Compacted summary"),
+		Details:      &CompactDetails{ModifiedFiles: []string{"client.go"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 9: formatted annotation
+	if err := s.Append(ctx, Event{Payload: AnnotationAddPayload{Text: `/memory-recalled {"titles":["auth-guide"]}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAttrs(ctx, "exp-hist", AttrsPatch{
+		Labels: map[uint64]PatchField[string]{2: SetField("baseline"), 3: SetField("dead-end")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// Single-branch HTML shows history mutations and hides sibling branch A.
+	singleBytes, err := store.Export(ctx, "exp-hist", ExportOptions{Format: ExportHTML})
+	if err != nil {
+		t.Fatal(err)
+	}
+	single := string(singleBytes)
+	for _, want := range []string{
+		"baseline",
+		"Summarized from #3 [dead-end]",
+		"read: auth.go",
+		"model → gpt-5",
+		"omitted",
+		"overflow_recovery",
+		"Compacted through #2",
+		"12000 tokens before",
+		"modified: client.go",
+		"compacted",
+		"Active model context only",
+		"Memory recalled: auth-guide",
+	} {
+		if !strings.Contains(single, want) {
+			t.Fatalf("single-branch HTML missing %q:\n%s", want, single)
+		}
+	}
+	if strings.Contains(single, "branch A attempt") {
+		t.Fatalf("single-branch HTML leaked sibling branch A:\n%s", single)
+	}
+
+	// FullTree HTML includes the interactive session tree and both branches.
+	fullBytes, err := store.Export(ctx, "exp-hist", ExportOptions{Format: ExportHTML, FullTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := string(fullBytes)
+	for _, want := range []string{
+		"Session Tree (2 branches)",
+		"branch A attempt",
+		"noisy log",
+		`data-branch="3"`,
+		`class="tree-btn`,
+	} {
+		if !strings.Contains(full, want) {
+			t.Fatalf("full-tree HTML missing %q:\n%s", want, full)
+		}
+	}
+}
+
 func TestAppendInvalidSelfParentDoesNotHang(t *testing.T) {
 	ctx := context.Background()
 	store := OpenMemoryStore("mem-proj", "/mem", "/mem")

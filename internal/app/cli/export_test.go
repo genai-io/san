@@ -166,3 +166,72 @@ func TestExportSessionErrors(t *testing.T) {
 		t.Fatal("expected error for unknown session ID")
 	}
 }
+
+func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	ctx := context.Background()
+
+	store, err := session.OpenStore(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.Create(ctx, session.CreateOptions{ID: "branched-cli", InitialCWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("shared root")}}}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "ua", Role: ai.RoleUser, Content: ai.TextContent("branch alpha")}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	alphaSeq := owner.Head()
+	if err := owner.SwitchBranch(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "ub", Role: ai.RoleUser, Content: ai.TextContent("branch beta")}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Export specific branch via <id>@<seq>.
+	alphaPath := filepath.Join(t.TempDir(), "alpha.html")
+	if _, err := Export(ctx, cwd, fmt.Sprintf("branched-cli@%d", alphaSeq), ExportOptions{
+		Format:  session.ExportHTML,
+		OutPath: alphaPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alphaData, err := os.ReadFile(alphaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(alphaData), "branch alpha") || strings.Contains(string(alphaData), "branch beta") {
+		t.Fatalf("unexpected @seq HTML export:\n%s", string(alphaData))
+	}
+
+	// Export full tree HTML containing both branches.
+	treePath := filepath.Join(t.TempDir(), "tree.html")
+	if _, err := Export(ctx, cwd, "branched-cli", ExportOptions{
+		Format:   session.ExportHTML,
+		FullTree: true,
+		OutPath:  treePath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	treeData, err := os.ReadFile(treePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(treeData), "branch alpha") || !strings.Contains(string(treeData), "branch beta") || !strings.Contains(string(treeData), "Session Tree") {
+		t.Fatalf("unexpected full-tree HTML export:\n%s", string(treeData))
+	}
+}

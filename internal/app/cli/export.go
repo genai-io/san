@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/session"
@@ -14,7 +16,8 @@ import (
 // ExportOptions configures CLI session export.
 type ExportOptions struct {
 	Format   session.ExportFormat // html (default) or jsonl
-	FullTree bool                 // include all branches when Format is jsonl
+	Seq      uint64               // optional branch node seq (0 = active head)
+	FullTree bool                 // include all branches (html and jsonl)
 	OutPath  string
 }
 
@@ -34,6 +37,19 @@ func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (wri
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 
+	seq := opts.Seq
+	if sessionID != "" {
+		if id, seqText, hasAt := strings.Cut(strings.TrimSpace(sessionID), "@"); hasAt {
+			parsed, perr := strconv.ParseUint(seqText, 10, 64)
+			if perr != nil || parsed == 0 {
+				return "", fmt.Errorf("invalid branch seq %q in %q", seqText, sessionID)
+			}
+			sessionID = id
+			if seq == 0 {
+				seq = parsed
+			}
+		}
+	}
 	if sessionID == "" {
 		page, err := store.List(ctx, session.ListQuery{Limit: 1, WithMessages: true})
 		if err != nil {
@@ -57,6 +73,7 @@ func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (wri
 	}
 	data, err := store.Export(ctx, sessionID, session.ExportOptions{
 		Format:   format,
+		Seq:      seq,
 		FullTree: opts.FullTree,
 	})
 	if err != nil {
