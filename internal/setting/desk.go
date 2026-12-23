@@ -8,19 +8,19 @@ import (
 type DeskAutonomy string
 
 const (
-	DeskAutonomySilent       DeskAutonomy = "silent"
-	DeskAutonomyAdvisor      DeskAutonomy = "advisor"
-	DeskAutonomyOrchestrator DeskAutonomy = "orchestrator"
+	DeskAutonomyManual DeskAutonomy = "manual"
+	DeskAutonomyAssist DeskAutonomy = "assist"
+	DeskAutonomyAuto   DeskAutonomy = "auto"
 )
 
 func ParseDeskAutonomy(raw string) (DeskAutonomy, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "silent", "passive", "off":
-		return DeskAutonomySilent, true
-	case "advisor", "assist", "assisted":
-		return DeskAutonomyAdvisor, true
-	case "orchestrator", "auto", "autopilot":
-		return DeskAutonomyOrchestrator, true
+	case "manual":
+		return DeskAutonomyManual, true
+	case "assist":
+		return DeskAutonomyAssist, true
+	case "auto":
+		return DeskAutonomyAuto, true
 	default:
 		return "", false
 	}
@@ -74,15 +74,15 @@ func (s *Settings) DeskAutonomy() DeskAutonomy {
 		}
 	}
 	if s == nil {
-		return DeskAutonomySilent
+		return DeskAutonomyManual
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.data == nil {
-		return DeskAutonomySilent
+		return DeskAutonomyManual
 	}
 	if parsed, valid := ParseDeskAutonomy(s.data.Desk.Autonomy); valid {
 		return parsed
 	}
-	return DeskAutonomySilent
+	return DeskAutonomyManual
 }

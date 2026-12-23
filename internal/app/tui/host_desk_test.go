@@ -477,13 +477,13 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	}
 	defer func() { _ = h.Close() }()
 
-	// 1. /autonomy switches between silent, advisor, and orchestrator.
-	if h.deskMode.autonomy != setting.DeskAutonomySilent {
-		t.Fatalf("default autonomy = %q, want silent", h.deskMode.autonomy)
+	// 1. /autonomy switches between manual, assist, and auto.
+	if h.deskMode.autonomy != setting.DeskAutonomyManual {
+		t.Fatalf("default autonomy = %q, want manual", h.deskMode.autonomy)
 	}
-	h.Submit("/autonomy advisor")
-	if h.deskMode.autonomy != setting.DeskAutonomyAdvisor {
-		t.Fatalf("autonomy after /autonomy advisor = %q", h.deskMode.autonomy)
+	h.Submit("/autonomy assist")
+	if h.deskMode.autonomy != setting.DeskAutonomyAssist {
+		t.Fatalf("autonomy after /autonomy assist = %q", h.deskMode.autonomy)
 	}
 
 	// 2. Advisor autonomous turn enforces read-only guard on mutating Desk tools AND standard tools.
@@ -582,5 +582,118 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	}
 	if strings.Contains(replayPlain, "/btw ") || !strings.Contains(replayPlain, "Port 8080.") {
 		t.Fatalf("expected styled SideNote in Desk member replay, got:\n%s", replayPlain)
+	}
+
+	// 9. Desk host runtimeProfile disables single-repo background hooks, GitBar, and conflicting slash commands.
+	if h.promptSuggestionEnabled() {
+		t.Fatal("expected ghost prompt suggestions disabled in san desk")
+	}
+	// Verify deskHostReminder reflects autonomy semantics, coordinator boundary, read-only constraint, and active watches.
+	h.deskMode.stateMu.Lock()
+	h.deskMode.autonomy = setting.DeskAutonomyManual
+	h.deskMode.stateMu.Unlock()
+	h.deskMode.autoTurnAdvisor.Store(true)
+	h.deskMode.watchMu.Lock()
+	h.deskMode.watches = []deskWatchRule{{ID: "w9", Sources: []string{"api", "web"}, On: "ok", Target: "qa"}}
+	h.deskMode.watchMu.Unlock()
+	rem := h.deskHostReminder()
+	for _, want := range []string{
+		"Coordinate work through attached sessions",
+		"Current Desk autonomy mode: manual (wait for user instructions",
+		"Read-only wakeup constraint:",
+		"Active watches:",
+		"w9: when api + web (ok) → qa",
+	} {
+		if !strings.Contains(rem, want) {
+			t.Fatalf("deskHostReminder missing %q:\n%s", want, rem)
+		}
+	}
+	h.deskMode.autoTurnAdvisor.Store(false)
+	h.deskMode.watchMu.Lock()
+	h.deskMode.watches = nil
+	h.deskMode.watchMu.Unlock()
+	if h.shouldAutoRecap(setting.RecapSettings{AfterMinutes: 5, Turns: 0}) {
+		t.Fatal("expected automatic recap disabled in san desk")
+	}
+	if h.showGitBar || h.view.showGitBar {
+		t.Fatal("expected GitBar disabled in san desk")
+	}
+	if h.autoMemoryUpdateEnabled() || h.autoMemoryStore() != "" {
+		t.Fatal("expected project auto-memory disabled in san desk")
+	}
+	if h.autopilotDecide(autopilotTrigger{}) {
+		t.Fatal("expected autopilot mission loop disabled in san desk")
+	}
+	for _, blocked := range []string{"/recap", "/group join foo", "/goal ship it", "/mode", "/memory", "/reflect", "/init"} {
+		before := len(h.view.Document.Children())
+		if !h.handleSlashCommand(blocked) {
+			t.Fatalf("expected disabled desk command %q to be handled with a notice", blocked)
+		}
+		if len(h.view.Document.Children()) <= before {
+			t.Fatalf("expected notice appended for disabled desk command %q", blocked)
+		}
+	}
+	h.updateSlashSuggestions("/rec")
+	if h.view.Suggestions.Visible() {
+		t.Fatalf("expected /recap filtered out of Desk slash suggestions")
+	}
+}
+
+func TestDeskDedicatedSessionStoreAndCrossDirResume(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	h1, err := NewHost(dirA, Options{
+		Run:      setting.RunOptions{DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(100, 30),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost(dirA): %v", err)
+	}
+	if h1.session == nil {
+		t.Fatal("expected Desk host session initialized")
+	}
+	if err := h1.session.Append(context.Background(), session.Event{
+		Payload: session.MessageAppendPayload{
+			Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("coordinate backend and web")}},
+		},
+	}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	sessID := h1.session.ID()
+	if !strings.Contains(h1.session.Path(), filepath.Join("projects", "desk", "sessions", sessID)) {
+		t.Fatalf("expected Desk session under projects/desk/sessions, got %q", h1.session.Path())
+	}
+	hint := ansi.Strip(renderExitHintFor(h1.session, dirB, true, chat.DarkTheme()))
+	if !strings.Contains(hint, "san desk -r "+sessID) || strings.Contains(hint, "cd ") {
+		t.Fatalf("unexpected Desk exit resume hint: %q", hint)
+	}
+	h1.exitDeskHost()
+	_ = h1.closeActiveSession()
+	_ = h1.sessions.Close()
+
+	// Resume from a completely different directory via -r <id>.
+	h2, err := NewHost(dirB, Options{
+		Run:      setting.RunOptions{DeskMode: setting.DeskModeHost, Resume: true, ResumeID: sessID},
+		Terminal: term.NewHeadless(100, 30),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost(dirB, resume): %v", err)
+	}
+	defer func() {
+		h2.exitDeskHost()
+		_ = h2.closeActiveSession()
+		_ = h2.sessions.Close()
+	}()
+	if h2.session.ID() != sessID {
+		t.Fatalf("resumed Desk session ID = %q, want %q", h2.session.ID(), sessID)
+	}
+	replayed := ansi.Strip(strings.Join(h2.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	if !strings.Contains(replayed, "coordinate backend and web") {
+		t.Fatalf("expected resumed Desk transcript preserved after initDeskHost, got:\n%s", replayed)
 	}
 }

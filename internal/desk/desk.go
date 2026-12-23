@@ -357,6 +357,9 @@ func Join(self Member) (Member, error) {
 	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
 		return Member{}, err
 	}
+	if self.SessionID != "" {
+		pruneOfflineDuplicates(self.SessionID)
+	}
 	dir := sessionDir(self.Name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -933,25 +936,67 @@ func DeskInbox() []Message {
 	return readMessages(deskInboxDir())
 }
 
+func memberQueuesEmpty(name string) bool {
+	if entries, err := os.ReadDir(inboxDir(name)); err == nil && len(entries) > 0 {
+		return false
+	}
+	if entries, err := os.ReadDir(ctrlDir(name)); err == nil && len(entries) > 0 {
+		return false
+	}
+	return true
+}
+
+func pruneOfflineDuplicates(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	for _, m := range Members() {
+		if m.Online() || m.SessionID != sessionID || !memberQueuesEmpty(m.Name) {
+			continue
+		}
+		_ = os.RemoveAll(sessionDir(m.Name))
+	}
+}
+
+// PruneEmptyOffline removes offline Desk entries that never persisted a
+// transcript (0-message drafts left behind by abrupt terminal closes) and have
+// empty queues so they do not block future auto-assigned names.
+func PruneEmptyOffline() []string {
+	var pruned []string
+	for _, m := range Members() {
+		if m.Online() || m.SessionPath != "" || !memberQueuesEmpty(m.Name) {
+			continue
+		}
+		_ = os.RemoveAll(sessionDir(m.Name))
+		pruned = append(pruned, m.Name)
+	}
+	return pruned
+}
+
 func PruneStale(maxAge time.Duration) []string {
 	if maxAge <= 0 {
 		maxAge = DefaultStaleAge
 	}
 	cutoff := time.Now().Add(-maxAge)
+	members := Members()
+	onlineSessions := make(map[string]bool, len(members))
+	for _, m := range members {
+		if m.Online() && m.SessionID != "" {
+			onlineSessions[m.SessionID] = true
+		}
+	}
 	var pruned []string
-	for _, m := range Members() {
-		if m.Online() {
+	for _, m := range members {
+		if m.Online() || !memberQueuesEmpty(m.Name) {
 			continue
 		}
-		info, err := os.Stat(stateFile(m.Name))
-		if err != nil || info.ModTime().After(cutoff) {
-			continue
-		}
-		if entries, err := os.ReadDir(inboxDir(m.Name)); err == nil && len(entries) > 0 {
-			continue
-		}
-		if entries, err := os.ReadDir(ctrlDir(m.Name)); err == nil && len(entries) > 0 {
-			continue
+		dupOnline := m.SessionID != "" && onlineSessions[m.SessionID]
+		emptyGhost := m.SessionPath == ""
+		if !dupOnline && !emptyGhost {
+			info, err := os.Stat(stateFile(m.Name))
+			if err != nil || info.ModTime().After(cutoff) {
+				continue
+			}
 		}
 		_ = os.RemoveAll(sessionDir(m.Name))
 		pruned = append(pruned, m.Name)

@@ -84,9 +84,12 @@ func (h *Host) resumeSessionByID(ctx context.Context, rawID string) error {
 			return err
 		}
 	}
-	resetCWD, err := validateResumeDirectory(history, h.cwd)
-	if err != nil {
-		return err
+	resetCWD := false
+	if h.activeProfile().ValidateResumeCWD {
+		resetCWD, err = validateResumeDirectory(history, h.cwd)
+		if err != nil {
+			return err
+		}
 	}
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
@@ -204,6 +207,12 @@ func (h *Host) resetConversation() {
 	if h.view.Welcome != nil {
 		h.view.Welcome.Invalidate()
 		h.view.Document.Append(h.view.Welcome)
+	} else if h.isDeskHost() {
+		h.view.Document.Append(chat.NewNotice(chat.NoticeInfo, deskWelcomeText))
+		if h.deskMode != nil {
+			h.deskMode.autoWakeups = 0
+			h.deskMode.autoPauseNotified = false
+		}
 	}
 	h.bindSessionLifecycle()
 	h.view.Transcript.ScrollToBottom()

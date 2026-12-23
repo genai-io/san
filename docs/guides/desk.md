@@ -14,6 +14,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room and Gr
 Interactive `san` sessions auto-register with Desk by default — start `san` normally in any terminal (`tmux`, `rex`, Ghostty, VS Code, etc.) and open `san desk` whenever you want a unified control room. When `san desk` is not running, attached sessions incur zero extra prompt tokens and zero status-bar clutter.
 
 - Default: run `san` normally, then run `san desk`
+- Resume previous Desk conversations (stored globally under `~/.san/projects/desk/sessions/`, isolated from repository sessions and resumable from any directory): `san desk -c` (latest), `san desk -r [id]` (picker or ID), or `san desk --no-session` (ephemeral)
 - Optional custom name: `san --desk-as api`
 - Opt-out per session: `san --no-desk` or `/desk off` (keeps any horizontal Group intact)
 - Opt-out globally: `SAN_DESK=0` or `"desk": { "autoJoin": false }` in `~/.san/settings.json`
@@ -54,11 +55,18 @@ Direct shortcuts bypass Desk AI (zero tokens):
 - `/name <old> <new> [--role TEXT]` — rename a session and/or set its purpose (or `/name <new>` on a member page)
 - `/drop <m1> [m2...]` / `/drop --keep <m1>...` — dismiss sessions from Desk without deleting their history
 - `/stop <m1> [m2...]` — remotely interrupt a running session's current turn (or `/stop` while viewing its page)
-- `/autonomy [silent|advisor|orchestrator]` — switch Desk AI's event-driven autonomy tier (default `silent`; configurable via `SAN_DESK_AUTONOMY` or `"desk": { "autonomy": "..." }` in `~/.san/settings.json`):
-  - `silent` — manual only; Desk AI never wakes on background events (zero surprise tokens)
-  - `advisor` — wakes Desk AI read-only on member errors or completed `/all?` broadcasts to inspect and recommend next steps (mutating tools are hard-blocked at the permission gate)
-  - `orchestrator` — wakes Desk AI on reports, errors, and completed broadcasts with full Desk orchestration tools (capped at 4 consecutive autonomous wakeups until you reply; approvals remain human-only)
+- `/autonomy [manual|assist|auto]` — switch Desk event autonomy (default `manual`; also configurable via `SAN_DESK_AUTONOMY` or `"desk": { "autonomy": "..." }` in `~/.san/settings.json`). See [Desk Autonomy Modes](#desk-autonomy-modes) below.
 - `/brief` — instant overview across all members (state, mode, model, thinking effort, group, role, autonomy mode, active watches, and cross-session file overlaps)
+
+### Desk Autonomy Modes
+
+`/autonomy` controls **when Desk AI wakes up on background session events** and **what tools it may use** during those automatic wakeups. It is independent of **Auto model routing** (`/models` → `◈ auto` on the bottom-right) and per-session **Autopilot** (`Shift+Tab` → `⏵⏵ autopilot` on the bottom-left).
+
+| Mode | Status bar (bottom-left) | Background triggers | What Desk AI does & allowed tools |
+| --- | --- | --- | --- |
+| `manual` *(default)* | *(hidden — calm default)* | None (except explicit `DeskWatch` rules targeting `"desk"`) | Never wakes on background reports, errors, or broadcasts — zero surprise tokens. Only acts when you type on the `Desk` page. |
+| `assist` | `◎ desk:assist` *(accent)* | Worker errors; completed `/all?` broadcasts; `DeskWatch` rules targeting `"desk"` | Wakes in **read-only** mode to inspect transcripts (`DeskSession(inspect)`), diagnose failures, summarize broadcast replies, and recommend next steps. Mutating tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-blocked at the permission gate. |
+| `auto` | `◎ desk:auto` *(amber)* | Worker reports; worker errors; completed `/all?` broadcasts; `DeskWatch` rules targeting `"desk"` | Wakes with **full Desk coordination tools** (`DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`) to dispatch follow-ups, link groups, or summarize outcomes. Capped at **4 consecutive autonomous wakeups** until you reply; worker approvals always remain human-only. |
 
 Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, which exposes **4 Desk-only native tools** (while hiding worker-side `SendMessage` to avoid ambiguity):
 
@@ -75,4 +83,4 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Permission escalation gate**: Desk orchestration calls execute smoothly without confirmation spam, except escalating a worker's `mode` to `yolo` (`bypassPermissions`), which hits San's non-judgeable confirmation tier (cannot be waived by Autopilot or session/project allow rules) and obeys the worker's `allowBypass` setting.
 - **Control channel isolation**: Messages and broadcasts travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`group.join`, `group.leave`, `configure`, `approval.decision`, `abort`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`, never from horizontal `~/.san/groups/`.
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
-- **Untrusted report framing & Advisor enforcement**: Inbound worker reports, broadcast replies, and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During autonomous `advisor` wakeups, non-read-only tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-denied at the permission gate.
+- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, non-read-only tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-denied at the permission gate.

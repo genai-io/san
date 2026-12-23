@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
+
+	"github.com/genai-io/san/internal/infra/atomicfile"
+	"github.com/genai-io/san/internal/infra/confdir"
 )
 
 // Store is one project's typed sessions: a directory per session under
@@ -36,6 +40,34 @@ func OpenStore(ctx context.Context, startDir string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{cwd: project.InitialCwd, projectID: project.ID, projectDir: project.Root, project: &project, workspace: project.Workspace}
+	return store.initPathLock()
+}
+
+// OpenNamedStore opens a global non-project session store under ~/.san/projects/<name>/.
+func OpenNamedStore(ctx context.Context, name, cwd string) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := ValidateStorageID(name); err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get home directory: %w", err)
+	}
+	root := filepath.Join(confdir.Dir(home), "projects", name)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	if err := atomicfile.WriteJSON(filepath.Join(root, "project.json"), projectFile{
+		Version: 1,
+		Kind:    "named",
+		Key:     name,
+		Name:    name,
+	}, 0o600); err != nil {
+		return nil, err
+	}
+	store := &Store{cwd: cwd, projectID: name, projectDir: root, workspace: root}
 	return store.initPathLock()
 }
 

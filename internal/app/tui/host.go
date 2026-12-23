@@ -252,7 +252,7 @@ func Run(opts Options) (runErr error) {
 	if host.engine != nil && host.engine.Theme() != nil {
 		th = host.engine.Theme()
 	}
-	if hint := renderExitHint(host.session, host.cwd, th); hint != "" {
+	if hint := renderExitHintFor(host.session, host.cwd, host.activeProfile().DeskSessionStore, th); hint != "" {
 		fmt.Println()
 		fmt.Println(hint)
 		fmt.Println()
@@ -298,10 +298,19 @@ func initServices(cwd string) error {
 // NewHost constructs a wired Host without starting the event loop (also used
 // directly in headless tests).
 func NewHost(cwd string, opts Options) (*Host, error) {
+	profile := &defaultRuntimeProfile
+	if opts.Run.DeskMode == setting.DeskModeHost {
+		profile = &deskRuntimeProfile
+	}
 	var store *session.Store
 	var err error
 	if opts.Run.NoSession {
 		store = session.OpenMemoryStore("memory", cwd, cwd)
+	} else if profile.DeskSessionStore {
+		store, err = session.OpenNamedStore(context.Background(), "desk", cwd)
+		if err != nil {
+			return nil, err
+		}
 	} else {
 		store, err = session.OpenStore(context.Background(), cwd)
 		if err != nil {
@@ -375,6 +384,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			autoPilot = snap.AutoPilot.Clone()
 		}
 	}
+	showGitBar = showGitBar && profile.GitBar
 	h := &Host{
 		runOpts:               opts.Run,
 		cwd:                   cwd,
@@ -556,8 +566,10 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopCronLoop()
 	h.startAutoUpdate()
 	h.autoConnectMCP()
-	h.startGroupPolling()
-	defer h.stopGroupPolling()
+	if h.activeProfile().PeerGroupMember {
+		h.startGroupPolling()
+		defer h.stopGroupPolling()
+	}
 	h.startDeskPolling()
 	defer h.stopDeskPolling()
 	h.startDeskHostLoops()
@@ -782,6 +794,12 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 
 // ToggleTUIMode switches live between ModeFullscreen and ModeInline.
 func (h *Host) ToggleTUIMode() {
+	if !h.activeProfile().ScreenModeToggle {
+		if msg := h.activeProfile().disabledCommandNotice("mode"); msg != "" {
+			h.addNotice(chat.NoticeInfo, msg)
+		}
+		return
+	}
 	if h.engine.Mode() == tui.ModeFullscreen {
 		h.engine.SetMode(tui.ModeInline)
 	} else {
@@ -1161,6 +1179,7 @@ func (h *Host) refreshStatus() {
 		GroupApproval:       grpApproval,
 		DeskSelf:            deskSelf,
 		DeskOnline:          deskOnline,
+		DeskAutonomy:        h.deskAutonomyLabel(),
 	})
 }
 
@@ -1515,11 +1534,16 @@ func (h *Host) stopPumps() {
 }
 
 type exitResumeInfo struct {
-	dir string
-	id  string
+	dir  string
+	id   string
+	desk bool
 }
 
 func resolveExitResume(sess *session.Session, currentCWD string) (exitResumeInfo, bool) {
+	return resolveExitResumeFor(sess, currentCWD, false)
+}
+
+func resolveExitResumeFor(sess *session.Session, currentCWD string, isDesk bool) (exitResumeInfo, bool) {
 	if sess == nil || sess.Path() == "" {
 		return exitResumeInfo{}, false
 	}
@@ -1530,16 +1554,18 @@ func resolveExitResume(sess *session.Session, currentCWD string) (exitResumeInfo
 	if !snap.HasMessages() {
 		return exitResumeInfo{}, false
 	}
-	info := exitResumeInfo{id: sess.ID()}
-	savedCWD := strings.TrimSpace(snap.ExecutionCWD())
-	if savedCWD == "" {
-		savedCWD = strings.TrimSpace(snap.Identity().InitialCWD)
-	}
-	if savedCWD != "" && currentCWD != "" {
-		cleanSaved := filepath.Clean(savedCWD)
-		cleanCurr := filepath.Clean(currentCWD)
-		if cleanSaved != cleanCurr {
-			info.dir = cleanSaved
+	info := exitResumeInfo{id: sess.ID(), desk: isDesk}
+	if !isDesk {
+		savedCWD := strings.TrimSpace(snap.ExecutionCWD())
+		if savedCWD == "" {
+			savedCWD = strings.TrimSpace(snap.Identity().InitialCWD)
+		}
+		if savedCWD != "" && currentCWD != "" {
+			cleanSaved := filepath.Clean(savedCWD)
+			cleanCurr := filepath.Clean(currentCWD)
+			if cleanSaved != cleanCurr {
+				info.dir = cleanSaved
+			}
 		}
 	}
 	return info, true
@@ -1550,6 +1576,9 @@ func (e exitResumeInfo) escapedDir() string {
 }
 
 func (e exitResumeInfo) command() string {
+	if e.desk {
+		return "san desk -r " + e.id
+	}
 	cmd := "san -r " + e.id
 	if e.dir != "" {
 		return fmt.Sprintf("cd '%s' && %s", e.escapedDir(), cmd)
@@ -1566,7 +1595,11 @@ func formatExitHint(sess *session.Session, currentCWD string) string {
 }
 
 func renderExitHint(sess *session.Session, currentCWD string, th *theme.Theme) string {
-	info, ok := resolveExitResume(sess, currentCWD)
+	return renderExitHintFor(sess, currentCWD, false, th)
+}
+
+func renderExitHintFor(sess *session.Session, currentCWD string, isDesk bool, th *theme.Theme) string {
+	info, ok := resolveExitResumeFor(sess, currentCWD, isDesk)
 	if !ok {
 		return ""
 	}
@@ -1576,11 +1609,16 @@ func renderExitHint(sess *session.Session, currentCWD string, th *theme.Theme) s
 
 	// Keep the command alone on its line with no prefix so triple-click copies it cleanly.
 	cmdBin := th.Style().Fg(th.Focus).Bold()
-	cmdLine := cmdBin.Render("san") + " " + th.Fg(th.Muted, "-r") + " " + th.Fg(th.TextBright, info.id)
-	if info.dir != "" {
-		cmdLine = cmdBin.Render("cd") + " " +
-			th.Fg(th.Text, "'"+info.escapedDir()+"'") + " " +
-			th.Fg(th.Dim, "&&") + " " + cmdLine
+	var cmdLine string
+	if info.desk {
+		cmdLine = cmdBin.Render("san desk") + " " + th.Fg(th.Muted, "-r") + " " + th.Fg(th.TextBright, info.id)
+	} else {
+		cmdLine = cmdBin.Render("san") + " " + th.Fg(th.Muted, "-r") + " " + th.Fg(th.TextBright, info.id)
+		if info.dir != "" {
+			cmdLine = cmdBin.Render("cd") + " " +
+				th.Fg(th.Text, "'"+info.escapedDir()+"'") + " " +
+				th.Fg(th.Dim, "&&") + " " + cmdLine
+		}
 	}
 
 	return th.Fg(th.Dim, "Resume:") + "\n" + cmdLine

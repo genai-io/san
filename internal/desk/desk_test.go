@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,10 +218,12 @@ func TestPruneStale(t *testing.T) {
 	isolate(t)
 	start, _ := process.StartTime(os.Getpid())
 
-	writeFakeMember(t, Member{Name: "old-empty", SessionID: "s1"})
-	writeFakeMember(t, Member{Name: "old-unread", SessionID: "s2"})
-	writeFakeMember(t, Member{Name: "fresh", SessionID: "s3"})
-	writeFakeMember(t, Member{Name: "live", SessionID: "s4", PID: os.Getpid(), ProcStart: start})
+	writeFakeMember(t, Member{Name: "old-empty", SessionID: "s1", SessionPath: "/tmp/s1/events.jsonl"})
+	writeFakeMember(t, Member{Name: "old-unread", SessionID: "s2", SessionPath: "/tmp/s2/events.jsonl"})
+	writeFakeMember(t, Member{Name: "fresh", SessionID: "s3", SessionPath: "/tmp/s3/events.jsonl"})
+	writeFakeMember(t, Member{Name: "dead-ephemeral", SessionID: "s5"})
+	writeFakeMember(t, Member{Name: "dup-offline", SessionID: "s4", SessionPath: "/tmp/s4/events.jsonl"})
+	writeFakeMember(t, Member{Name: "live", SessionID: "s4", SessionPath: "/tmp/s4/events.jsonl", PID: os.Getpid(), ProcStart: start})
 
 	oldTime := time.Now().Add(-48 * time.Hour)
 	_ = os.Chtimes(stateFile("old-empty"), oldTime, oldTime)
@@ -230,8 +233,22 @@ func TestPruneStale(t *testing.T) {
 	}
 
 	pruned := PruneStale(DefaultStaleAge)
-	if len(pruned) != 1 || pruned[0] != "old-empty" {
-		t.Fatalf("PruneStale = %v, want [old-empty]", pruned)
+	slices.Sort(pruned)
+	want := []string{"dead-ephemeral", "dup-offline", "old-empty"}
+	if !slices.Equal(pruned, want) {
+		t.Fatalf("PruneStale = %v, want %v", pruned, want)
+	}
+
+	// Join automatically drops an offline duplicate for the same SessionID.
+	BindSession(func() string { return "s-rejoin" })
+	writeFakeMember(t, Member{Name: "gaip", SessionID: "s-rejoin", SessionPath: "/tmp/s-rejoin/events.jsonl"})
+	if _, err := Join(Member{Name: "mgmt-mcp", Cwd: "/tmp/gaip"}); err != nil {
+		t.Fatalf("Join with duplicate offline session: %v", err)
+	}
+	for _, m := range Members() {
+		if m.Name == "gaip" {
+			t.Fatalf("expected offline duplicate gaip removed on Join, remaining: %+v", Members())
+		}
 	}
 }
 

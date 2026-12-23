@@ -119,6 +119,12 @@ func TestAutoRecapGates(t *testing.T) {
 	}
 	h.view.Composer.SetText("")
 
+	h.runOpts.DeskMode = setting.DeskModeHost
+	if h.shouldAutoRecap(cfg) {
+		t.Fatal("san desk host must disable automatic recaps")
+	}
+	h.runOpts.DeskMode = ""
+
 	h.streaming = true
 	h.recap.ready = draftFor(h, "Now: x.")
 	h.unfocusedSince = time.Now().Add(-time.Hour)

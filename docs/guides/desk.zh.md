@@ -14,6 +14,7 @@
 交互式 `san` 会话默认自动向 Desk 登记——在任意终端（`tmux`、`rex`、Ghostty、VS Code 终端等）直接运行 `san`，需要统一指挥时打开 `san desk` 即可。未启动 `san desk` 时，普通会话零额外 prompt token、零状态栏噪音。
 
 - 默认零参数：直接跑 `san`，另开终端跑 `san desk`
+- 独立持久化与恢复：Desk 对话历史独立保存在 `~/.san/projects/desk/sessions/`（与各代码仓库会话隔离，支持在任意目录恢复）：`san desk -c`（续接最近一次）、`san desk -r [id]`（选择或按 ID 恢复）、`san desk --no-session`（临时会话不落盘）
 - 可选自定义短名：`san --desk-as api`
 - 单会话退出接入：`san --no-desk` 或会话内 `/desk off`（不影响已加入的 Group）
 - 全局关闭自动接入：`SAN_DESK=0` 或在 `~/.san/settings.json` 配置 `"desk": { "autoJoin": false }`
@@ -54,11 +55,18 @@
 - `/name <旧名> <新名> [--role 职责]` — 改名/改职责（在成员页可直接 `/name <新名>`）
 - `/drop <成员...>` / `/drop --keep <保留成员...>` — 剔除不需要管理的会话（不删历史）
 - `/stop <成员...>` — 远程中断正在运行的会话当前回合（在成员页可直接输入 `/stop`）
-- `/autonomy [silent|advisor|orchestrator]` — 切换 Desk AI 的事件驱动自治档位（默认 `silent`，也支持 `SAN_DESK_AUTONOMY` 或 `~/.san/settings.json` 中 `"desk": { "autonomy": "..." }`）：
-  - `silent` — 纯手动看板；不会在后台事件时自动唤醒 Desk AI（零意外 token 消耗）
-  - `advisor` — 参谋模式：成员报错或 `/all?` 广播收齐时自动以只读方式唤醒 Desk AI 诊断并给建议（权限网关硬禁止所有写/变更工具）
-  - `orchestrator` — 托管编排：汇报、报错与广播完成时自动唤醒 Desk AI 统筹推进（连续自动唤醒上限 4 次，需用户回复后重置；权限审批依然仅限人工）
+- `/autonomy [manual|assist|auto]` — 切换 Desk 后台事件自治档位（默认 `manual`；也支持 `SAN_DESK_AUTONOMY` 或 `~/.san/settings.json` 中 `"desk": { "autonomy": "..." }`），详见下方 [Desk 自治档位](#desk-自治档位)
 - `/brief` — 实时总览所有成员的状态、模式、模型、思考等级、分组、职责、自治档位、活跃 Watch 与跨会话文件编辑冲突
+
+### Desk 自治档位
+
+`/autonomy` 控制 **Desk AI 在后台事件发生时是否自动唤醒**，以及**自动唤醒回合中允许使用哪些工具**。它与**自动路由模型**（`/models` → 右下角 `◈ auto`）以及单会话 **Autopilot**（`Shift+Tab` → 左下角 `⏵⏵ autopilot`）相互独立。
+
+| 档位 | 左下角状态栏 | 自动唤醒触发条件 | Desk AI 会做什么 & 权限边界 |
+| --- | --- | --- | --- |
+| `manual` *（默认）* | *（默认隐藏，保持静默）* | 无（仅显式配置且 `target="desk"` 的 `DeskWatch` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
+| `assist` | `◎ desk:assist` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**只读模式**自动唤醒，查看会话尾部（`DeskSession(inspect)`）、诊断报错原因、汇总广播结果并给出下一步建议；权限网关硬禁止所有变更类工具（`Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。 |
+| `auto` | `◎ desk:auto` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`）自动推进后续派发、建群或汇总；连续自动唤醒上限 **4 次**（需用户回复后重置），所有 Worker 审批仍严格仅限人类确认。 |
 
 在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个正交的 Desk 专属工具**（并隐藏普通 `SendMessage` 避免混淆）：
 
@@ -75,4 +83,4 @@
 - **权限提权确认**：Desk 编排动作默认零弹窗放行，但将 Worker 的 `mode` 提权为 `yolo` 时会触发不可自动放行的确认层级（Autopilot 与会话/项目永久放行均不可绕过），且 Worker 侧严格遵守 `allowBypass` 配置。
 - **控制通道隔离**：消息与广播走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`group.join`、`group.leave`、`configure`、`approval.decision`、`abort`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`，拒绝横向 Group 伪造。
 - **跨会话文件编辑冲突预警**：Worker 每次执行 `Write`/`Edit` 后将规范化的文件路径记录到 `state.json`；当两个及以上在线会话编辑同一文件时，Desk 立即发出冲突警告并在 `/brief` 与 Desk AI 上下文中提示。
-- **外部汇报隔离与 Advisor 只读硬守卫**：Worker 汇报、广播回复及 `DeskSession(inspect)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`advisor` 自动唤醒回合在权限网关层硬拒绝所有非只读工具（含 `Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。
+- **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `DeskSession(inspect)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合在权限网关层硬拒绝所有非只读工具（含 `Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。

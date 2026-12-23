@@ -143,6 +143,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 	branch := h.currentGitBranch()
 	name := strings.TrimPrefix(strings.TrimSpace(preferredName), "@")
 	if name == "" {
+		desk.PruneEmptyOffline()
 		name = desk.FreeName(filepath.Base(h.cwd), branch)
 	}
 	role = strings.TrimSpace(role)

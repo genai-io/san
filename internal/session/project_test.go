@@ -304,3 +304,58 @@ func TestProjectDirMatchesOpenStore(t *testing.T) {
 		t.Fatalf("ProjectDir(sub) = %q, want %q", got, gitStore.ProjectDir())
 	}
 }
+
+func TestOpenNamedStoreIsolatedAndCrossDirResumable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	deskStoreA, err := OpenNamedStore(t.Context(), "desk", dirA)
+	if err != nil {
+		t.Fatalf("OpenNamedStore(dirA): %v", err)
+	}
+	defer deskStoreA.Close()
+
+	projStore, err := OpenStore(t.Context(), dirA)
+	if err != nil {
+		t.Fatalf("OpenStore(dirA): %v", err)
+	}
+	defer projStore.Close()
+
+	if deskStoreA.ProjectDir() == projStore.ProjectDir() {
+		t.Fatalf("named store collided with project store: %q", deskStoreA.ProjectDir())
+	}
+	if !strings.HasSuffix(deskStoreA.ProjectDir(), filepath.Join("projects", "desk")) {
+		t.Fatalf("unexpected named store root: %q", deskStoreA.ProjectDir())
+	}
+
+	sess, err := deskStoreA.Create(t.Context(), CreateOptions{ID: "desk-1", InitialCWD: dirA})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	deskStoreB, err := OpenNamedStore(t.Context(), "desk", dirB)
+	if err != nil {
+		t.Fatalf("OpenNamedStore(dirB): %v", err)
+	}
+	defer deskStoreB.Close()
+
+	opened, err := deskStoreB.Open(t.Context(), "desk-1")
+	if err != nil {
+		t.Fatalf("Open from dirB: %v", err)
+	}
+	_ = opened.Close()
+
+	page, err := projStore.List(t.Context(), ListQuery{All: true})
+	if err != nil {
+		t.Fatalf("projStore.List: %v", err)
+	}
+	if len(page.Items) != 0 {
+		t.Fatalf("project store leaked Desk sessions: %+v", page.Items)
+	}
+}

@@ -171,7 +171,7 @@ func (h *Host) canRecap() bool {
 // read from the recorded recap notice rather than process-local state, so a
 // resumed session does not recap the same completed work again.
 func (h *Host) shouldAutoRecap(cfg setting.RecapSettings) bool {
-	if cfg.AfterMinutes < 0 || h.session == nil || !h.canRecap() || h.hasDraft() {
+	if !h.activeProfile().AutoRecap || cfg.AfterMinutes < 0 || h.session == nil || !h.canRecap() || h.hasDraft() {
 		return false
 	}
 	history := h.session.Snapshot()

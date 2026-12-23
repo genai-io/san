@@ -123,3 +123,70 @@ func TestStatusBarRightClusterUnifiedTone(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusBarDeskAutonomy(t *testing.T) {
+	sb := NewStatusBar()
+	th := DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	ctx := tui.RenderContext{Theme: th}
+
+	// Default manual mode stays silent (matching default permission mode).
+	for _, quiet := range []string{"", "manual"} {
+		sb.Update(Status{
+			OperationMode: setting.ModeBypassPermissions,
+			DeskAutonomy:  quiet,
+			AutoActive:    true,
+			ModelName:     "Gemini 4 Neon",
+		})
+		plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+		if strings.Contains(plain, "desk:") {
+			t.Fatalf("DeskAutonomy=%q should stay hidden: %q", quiet, plain)
+		}
+	}
+
+	// assist renders in Accent beside permission mode.
+	sb.Update(Status{
+		OperationMode: setting.ModeBypassPermissions,
+		DeskAutonomy:  "assist",
+		AutoActive:    true,
+		ModelName:     "Gemini 4 Neon",
+	})
+	assistRaw := strings.Join(sb.Render(ctx, 100), "\n")
+	assistPlain := ansi.Strip(assistRaw)
+	if !strings.HasPrefix(assistPlain, " ⏵⏵ YOLO  ◎ desk:assist") {
+		t.Fatalf("assist status bar prefix mismatch: %q", assistPlain)
+	}
+	if !strings.Contains(assistRaw, th.Fg(th.Accent, "◎ desk:assist")) {
+		t.Fatalf("assist badge should render in Accent: %q", assistRaw)
+	}
+
+	// auto renders in Warning (aligned with autopilot) and stays distinct from right-side ◈ auto model routing.
+	sb.Update(Status{
+		OperationMode: setting.ModeBypassPermissions,
+		DeskAutonomy:  "auto",
+		AutoActive:    true,
+		AutoPending:   true,
+		ModelName:     "Gemini 4 Neon",
+	})
+	autoRaw := strings.Join(sb.Render(ctx, 100), "\n")
+	autoPlain := ansi.Strip(autoRaw)
+	if !strings.HasPrefix(autoPlain, " ⏵⏵ YOLO  ◎ desk:auto") {
+		t.Fatalf("auto status bar prefix mismatch: %q", autoPlain)
+	}
+	if !strings.Contains(autoPlain, "◈ auto") {
+		t.Fatalf("auto model routing should remain visible on the right: %q", autoPlain)
+	}
+	if !strings.Contains(autoRaw, th.Fg(th.Warning, "◎ desk:auto")) {
+		t.Fatalf("auto badge should render in Warning: %q", autoRaw)
+	}
+
+	// In default permission mode, elevated Desk autonomy sits cleanly on the left inset alone.
+	sb.Update(Status{
+		DeskAutonomy: "auto",
+		ModelName:    "Gemini 4 Neon",
+	})
+	soloPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.HasPrefix(soloPlain, " ◎ desk:auto") {
+		t.Fatalf("default mode + auto prefix mismatch: %q", soloPlain)
+	}
+}
