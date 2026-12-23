@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/tool"
@@ -13,16 +12,10 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
-const (
-	IconWrite = "📝"
-)
-
-// WriteTool writes content to files
 type WriteTool struct{}
 
 func (t *WriteTool) Name() string        { return "Write" }
 func (t *WriteTool) Description() string { return "Write content to a file" }
-func (t *WriteTool) Icon() string        { return IconWrite }
 
 // RequiresPermission returns true - Write always requires permission
 func (t *WriteTool) RequiresPermission() bool {
@@ -89,46 +82,35 @@ func (t *WriteTool) PreparePermission(ctx context.Context, params map[string]any
 
 // ExecuteApproved performs the file write after user approval
 func (t *WriteTool) ExecuteApproved(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	start := time.Now()
-
-	// Get parameters — validate file_path even after approval, since params
-	// could differ from what PreparePermission validated.
 	filePath, err := tool.RequireString(params, "file_path")
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 	content, _ := params["content"].(string)
 
-	// Resolve relative path
 	if !filepath.IsAbs(filePath) {
 		filePath = filepath.Join(cwd, filePath)
 	}
 
-	// Check if file exists (for status message)
 	_, statErr := os.Stat(filePath)
 	isNewFile := os.IsNotExist(statErr)
 
-	// Read the old content before overwriting: the freshness gate needs the
-	// model to hold a current view, and the result carries a diff against it.
 	oldContent := ""
 	if !isNewFile {
 		if err := requireCurrentView(filePath, ctx); err != nil {
-			return toolresult.NewErrorResult(t.Name(), err.Error())
+			return toolresult.NewErrorResult(err.Error())
 		}
 		old, readErr := os.ReadFile(filePath)
 		if readErr != nil {
-			return toolresult.NewErrorResult(t.Name(), "failed to read existing file: "+readErr.Error())
+			return toolresult.NewErrorResult("failed to read existing file: " + readErr.Error())
 		}
 		oldContent = string(old)
 	}
 
-	// A new file gets 0644 less the umask; an existing one keeps its mode.
 	if err := atomicfile.WriteFile(filePath, []byte(content), 0o644); err != nil {
-		return toolresult.NewErrorResult(t.Name(), "failed to write file: "+err.Error())
+		return toolresult.NewErrorResult("failed to write file: " + err.Error())
 	}
 	RecordFileWritten(filePath, ctx)
-
-	duration := time.Since(start)
 
 	lineCount := countLines(content)
 
@@ -167,13 +149,6 @@ func (t *WriteTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 			"content":         content,
 			"structuredPatch": []any{},
 			"originalFile":    originalFile,
-		},
-		Metadata: toolresult.ResultMetadata{
-			Title:     t.Name(),
-			Icon:      t.Icon(),
-			Subtitle:  filePath,
-			LineCount: lineCount,
-			Duration:  duration,
 		},
 	}
 }

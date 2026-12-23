@@ -8,11 +8,6 @@ import (
 	"github.com/genai-io/san/internal/tool/toolresult"
 )
 
-const (
-	// IconAgent is the display icon for agent tool results.
-	IconAgent = "a"
-)
-
 // messagesGetterKey is the context key for parent messages getter (used by fork).
 type messagesGetterKey struct{}
 

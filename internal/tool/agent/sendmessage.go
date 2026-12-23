@@ -33,7 +33,6 @@ func (t *SendMessageTool) Name() string { return tool.ToolSendMessage }
 func (t *SendMessageTool) Description() string {
 	return "Send a message to another agent via the broker: main → an existing subagent (task id), or a subagent → \"main\""
 }
-func (t *SendMessageTool) Icon() string             { return tool.IconAgent }
 func (t *SendMessageTool) RequiresPermission() bool { return true }
 
 func (t *SendMessageTool) PreparePermission(ctx context.Context, params map[string]any, cwd string) (*perm.PermissionRequest, error) {
@@ -62,38 +61,31 @@ func (t *SendMessageTool) Execute(ctx context.Context, params map[string]any, cw
 }
 
 func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) toolresult.ToolResult {
-	start := time.Now()
 	tasks := task.FromContext(ctx)
 
 	message := tool.GetString(params, "message")
 	if message == "" {
-		return toolresult.NewErrorResult(t.Name(), "message is required")
+		return toolresult.NewErrorResult("message is required")
 	}
 	subject := strings.TrimSpace(tool.GetString(params, "subject"))
 	to := strings.TrimSpace(tool.GetString(params, "to"))
 	if to == "" {
-		return toolresult.NewErrorResult(t.Name(), "to is required (a subagent task id, \"main\", \"desk\", or a group member's name)")
+		return toolresult.NewErrorResult("to is required (a subagent task id, \"main\", \"desk\", or a group member's name)")
 	}
 
 	if to == desk.DeskName {
 		if _, ok := desk.Current(); ok {
 			if tool.AgentIDFromContext(ctx) != "" {
-				return toolresult.NewErrorResult(t.Name(), "only the main conversation can report to desk; report to main instead")
+				return toolresult.NewErrorResult("only the main conversation can report to desk; report to main instead")
 			}
 			broadcastID := strings.TrimSpace(tool.GetString(params, "broadcast_id"))
 			hostOnline, err := desk.Report(subject, message, broadcastID)
 			if err != nil {
-				return toolresult.NewErrorResult(t.Name(), err.Error())
+				return toolresult.NewErrorResult(err.Error())
 			}
 			return toolresult.ToolResult{
 				Success: true,
 				Output:  deskQueueStatus(hostOnline),
-				Metadata: toolresult.ResultMetadata{
-					Title:    t.Name(),
-					Icon:     t.Icon(),
-					Subtitle: "→ desk",
-					Duration: time.Since(start),
-				},
 			}
 		}
 	}
@@ -102,21 +94,15 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 	// a directory, not a broker route.
 	if _, ok := groupMember(tasks, to); ok {
 		if tool.AgentIDFromContext(ctx) != "" {
-			return toolresult.NewErrorResult(t.Name(), "only the main conversation can message group members; report to it instead")
+			return toolresult.NewErrorResult("only the main conversation can message group members; report to it instead")
 		}
 		member, err := group.Send(to, subject, message)
 		if err != nil {
-			return toolresult.NewErrorResult(t.Name(), err.Error())
+			return toolresult.NewErrorResult(err.Error())
 		}
 		return toolresult.ToolResult{
 			Success: true,
 			Output:  sentTo(member),
-			Metadata: toolresult.ResultMetadata{
-				Title:    t.Name(),
-				Icon:     t.Icon(),
-				Subtitle: "→ @" + to,
-				Duration: time.Since(start),
-			},
 		}
 	}
 
@@ -125,7 +111,7 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 		from = mail.Main
 	}
 	if from == to {
-		return toolresult.NewErrorResult(t.Name(), "cannot send a message to yourself")
+		return toolresult.NewErrorResult("cannot send a message to yourself")
 	}
 
 	// A stale broker route must never make an inactive execution or a non-agent
@@ -135,10 +121,10 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 	if bgTask, found := tasks.Get(to); found {
 		info := bgTask.GetStatus()
 		if sessionID := task.SessionIDFromContext(ctx); sessionID != "" && info.ParentSessionID != "" && sessionID != info.ParentSessionID {
-			return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("task %q belongs to a different parent session; use a running agent task ID from this session", to))
+			return toolresult.NewErrorResult(fmt.Sprintf("task %q belongs to a different parent session; use a running agent task ID from this session", to))
 		}
 		if bgTask.GetType() != task.TaskTypeAgent {
-			return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("task %q is a %s task, not an agent with a message inbox; inspect its output file and continue with the shell tools", to, bgTask.GetType()))
+			return toolresult.NewErrorResult(fmt.Sprintf("task %q is a %s task, not an agent with a message inbox; inspect its output file and continue with the shell tools", to, bgTask.GetType()))
 		}
 		observedWorker, _ = bgTask.(*task.AgentTask)
 		observedAttempt = info.Attempt
@@ -174,18 +160,12 @@ func (t *SendMessageTool) execute(ctx context.Context, params map[string]any) to
 				return t.handoffClosingWorker(ctx, observedWorker, observedAttempt, subject, message)
 			}
 		}
-		return toolresult.NewErrorResult(t.Name(), undeliverableReason(tasks, to, sendErr))
+		return toolresult.NewErrorResult(undeliverableReason(tasks, to, sendErr))
 	}
 
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  toolresult.SendMessageQueuedPrefix + recipientLabel(tasks, to) + "; the recipient reads queued messages at its next step or turn boundary. This is not an acknowledgment or completion. Continue with your task.",
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: "→ " + recipientLabel(tasks, to),
-			Duration: time.Since(start),
-		},
 	}
 }
 
@@ -319,7 +299,7 @@ type continuationApproval struct {
 // A sealed inbox, or a route removed after terminal publication, can hand off
 // the same execution. Missing routes never wait for a still-running worker.
 func (t *SendMessageTool) handoffClosingWorker(ctx context.Context, worker *task.AgentTask, attempt int, subject, message string) toolresult.ToolResult {
-	fail := func(reason string) toolresult.ToolResult { return toolresult.NewErrorResult(t.Name(), reason) }
+	fail := func(reason string) toolresult.ToolResult { return toolresult.NewErrorResult(reason) }
 	info := worker.GetStatus()
 	owner := task.SessionIDFromContext(ctx)
 	if tool.AgentIDFromContext(ctx) != "" || owner == "" || owner != info.ParentSessionID {
@@ -339,7 +319,7 @@ func (t *SendMessageTool) handoffClosingWorker(ctx context.Context, worker *task
 }
 
 func (t *SendMessageTool) continueWorker(ctx context.Context, info task.TaskInfo, subject, message string) toolresult.ToolResult {
-	fail := func(reason string) toolresult.ToolResult { return toolresult.NewErrorResult(t.Name(), reason) }
+	fail := func(reason string) toolresult.ToolResult { return toolresult.NewErrorResult(reason) }
 	if tool.AgentIDFromContext(ctx) != "" || task.SessionIDFromContext(ctx) == "" || task.SessionIDFromContext(ctx) != info.ParentSessionID {
 		return fail("only the owning main conversation can continue an idle agent")
 	}
@@ -380,6 +360,5 @@ func (t *SendMessageTool) continueWorker(ctx context.Context, info task.TaskInfo
 				"description": info.Description, "outputFile": next.OutputFile, "toolName": t.Name(),
 			},
 		},
-		Metadata: toolresult.ResultMetadata{Title: t.Name(), Icon: t.Icon()},
 	}
 }

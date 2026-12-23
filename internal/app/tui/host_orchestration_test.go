@@ -514,7 +514,6 @@ type midTurnGateTool struct {
 
 func (g *midTurnGateTool) Name() string        { return g.name }
 func (g *midTurnGateTool) Description() string { return "blocking test tool" }
-func (g *midTurnGateTool) Icon() string        { return "" }
 func (g *midTurnGateTool) Schema() core.ToolSchema {
 	return ai.ToolSchema[struct{}](g.name, "blocking test tool")
 }
@@ -524,7 +523,7 @@ func (g *midTurnGateTool) Execute(ctx context.Context, _ map[string]any, _ strin
 	case <-g.release:
 		return toolresult.ToolResult{Success: true, Output: "tool1_ok"}
 	case <-ctx.Done():
-		return toolresult.NewErrorResult(g.name, ctx.Err().Error())
+		return toolresult.NewErrorResult(ctx.Err().Error())
 	}
 }
 

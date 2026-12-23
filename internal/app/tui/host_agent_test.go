@@ -92,7 +92,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("Agent tool executor not configured after reconfigureAgentTool(): %+v", res)
 	}
 
-	// 3. Task lifecycle tracks created worker with Bubble Tea "≣ Tasks" footer and marks it completed.
+	// 3. Task lifecycle tracks created worker with "≣ Tasks" footer and marks it completed.
 	info := task.TaskInfo{
 		ID:              "t-1234",
 		Type:            task.TaskTypeBash,
@@ -106,7 +106,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	rctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 160, Height: 30}}
 	trackerPlain := ansi.Strip(strings.Join(h.view.Tracker.Render(rctx, 160), "\n"))
 	if !strings.Contains(trackerPlain, "≣ Tasks") || !strings.Contains(trackerPlain, "Run unit check") {
-		t.Fatalf("expected Bubble Tea tracker header and worker row, got:\n%s", trackerPlain)
+		t.Fatalf("expected tracker header and worker row, got:\n%s", trackerPlain)
 	}
 	info.Status = task.StatusCompleted
 	info.Output = "ok"
@@ -141,7 +141,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("oversized result must include output-file attribute: ok=%v content=%q", ok, msg.Content)
 	}
 
-	// 4. Envelope renders Bubble Tea identity-colored task notice ("● Run go version · Completed").
+	// 4. Envelope renders identity-colored task message ("● Run go version · Completed").
 	env := chat.NewEnvelope(`<task-message task-id="t1" status="completed" description="Run go version">ok</task-message>`, h.agentIdentities, h.agentColors())
 	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160), "\n"))
 	if !strings.Contains(envPlain, "● Run go version · Completed") {

@@ -29,7 +29,6 @@ func (t *AgentTool) Name() string { return "Agent" }
 func (t *AgentTool) Description() string {
 	return "Delegate an independently scoped task to a separate conversation"
 }
-func (t *AgentTool) Icon() string { return tool.IconAgent }
 
 // RequiresPermission returns true - Agent always requires permission
 func (t *AgentTool) RequiresPermission() bool {
@@ -268,18 +267,18 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 
 	prompt := tool.GetString(params, "prompt")
 	if prompt == "" {
-		return toolresult.NewErrorResult(t.Name(), "prompt is required")
+		return toolresult.NewErrorResult("prompt is required")
 	}
 
 	description := tool.GetString(params, "description")
 	runBackground := tool.GetBool(params, "run_in_background")
 	if err := validateAgentParams(params, t.executor); err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	allowTools, denyTools, err := parseAgentTools(params)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	var onActivity tool.ActivityFunc
@@ -293,9 +292,8 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 
 	maxSteps := tool.GetInt(params, "max_steps", 0)
 
-	// Check executor
 	if t.executor == nil {
-		return toolresult.NewErrorResult(t.Name(), "agent executor not configured")
+		return toolresult.NewErrorResult("agent executor not configured")
 	}
 
 	resolvedAgentConfig, _ := params["_resolvedAgentConfig"]
@@ -306,7 +304,7 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 	pinnedModel := t.pinnedAgentModel(agentName, fallbackConfigModel, resolvedAgentConfig)
 	selectedModel, selectedEffort, err := t.resolveAutoModelParams(params, pinnedModel)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 	// New work receives a self-contained brief.
 	req := tool.AgentExecRequest{
@@ -329,15 +327,13 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 		OnQuestion: onQuestion,
 	}
 
-	// Handle background execution
 	if runBackground {
 		taskInfo, err := t.executor.RunBackground(req)
 		if err != nil {
-			return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("failed to start background agent: %v", err))
+			return toolresult.NewErrorResult(fmt.Sprintf("failed to start background agent: %v", err))
 		}
 
 		output := fmt.Sprintf("Agent started in background.\nTask ID: %s\nDescription: %s", taskInfo.TaskID, description)
-		duration := time.Since(start)
 		return toolresult.ToolResult{
 			Success: true,
 			Details: toolresult.AgentDetails{TaskID: taskInfo.TaskID, Identity: taskInfo.Identity},
@@ -351,22 +347,15 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 					"toolName":    t.Name(),
 				},
 			},
-			Metadata: toolresult.ResultMetadata{
-				Title:    t.Name(),
-				Icon:     t.Icon(),
-				Subtitle: fmt.Sprintf("[background] %s: %s", displayAgentLabel(agentName), taskInfo.TaskID),
-				Duration: duration,
-			},
 		}
 	}
 
-	// Foreground execution
 	result, err := t.executor.Run(ctx, req)
 	if err != nil && result == nil {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("agent execution failed: %v", err))
+		return toolresult.NewErrorResult(fmt.Sprintf("agent execution failed: %v", err))
 	}
 	if result == nil {
-		return toolresult.NewErrorResult(t.Name(), "agent returned no result")
+		return toolresult.NewErrorResult("agent returned no result")
 	}
 	if err != nil {
 		result.Success = false
@@ -375,16 +364,9 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 		}
 	}
 
-	duration := time.Since(start)
-
-	displayName := displayAgentLabel(agentName)
 	agentDuration := result.Duration
 	if agentDuration == 0 {
-		agentDuration = duration
-	}
-	status := "finished"
-	if !result.Success {
-		status = "failed"
+		agentDuration = time.Since(start)
 	}
 	return toolresult.ToolResult{
 		Success:      result.Success,
@@ -398,12 +380,6 @@ func (t *AgentTool) execute(ctx context.Context, params map[string]any, cwd stri
 			InputTokens: result.TotalInputTokens, OutputTokens: result.TotalOutputTokens,
 			Duration: agentDuration, Activity: result.Activity, Error: result.Error,
 			Stopped: errors.Is(err, context.Canceled),
-		},
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("%s: %s (%d steps)", displayName, status, result.StepCount),
-			Duration: duration,
 		},
 	}
 }

@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	IconBash      = "$"
 	cwdFileEnvVar = "SAN_CWD_FILE"
 )
 
@@ -43,7 +42,6 @@ func (t *ShellTool) Name() string {
 	return shell.Kind.ToolName()
 }
 func (t *ShellTool) Description() string { return "Execute shell commands" }
-func (t *ShellTool) Icon() string        { return IconBash }
 
 // resolve is the shell to run under, or why there is none.
 func (t *ShellTool) resolve() (infrashell.Shell, error) {
@@ -100,40 +98,33 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 		tool.ReportShellLabel(ctx, shell.Label())
 	}
 	defer func() { result = withShellLabel(result, shell.Label()) }()
-	start := time.Now()
 	options, err := parseShellExecutionOptions(params)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 	command, err := tool.RequireString(params, "command")
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 	description := tool.GetString(params, "description")
 	timeout := options.timeout
 
 	if options.background {
 		if resolveErr != nil {
-			return toolresult.ToolResult{
-				Success:  false,
-				Error:    resolveErr.Error(),
-				Metadata: toolresult.ResultMetadata{Title: t.Name(), Icon: t.Icon()},
-			}
+			return toolresult.NewErrorResult(resolveErr.Error())
 		}
 		return t.executeBackground(ctx, shell, command, description, cwd, timeout, options.lifetime)
 	}
 
-	// Create context with timeout
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if resolveErr != nil {
-		return t.foregroundResult(ctx, description, "", "", resolveErr, time.Since(start), timeout, "", cwd, 0, "", false)
+		return t.foregroundResult(ctx, "", "", resolveErr, timeout, "", cwd, 0, "", false)
 	}
 
 	trackedCommand, trackedFile, cleanup := prepareCwdTracking(shell, command)
 	defer cleanup()
 
-	// Execute command
 	cmd := shellCommand(ctx, shell, trackedCommand, shellEnv(ctx))
 	cmd.Dir = cwd
 	if trackedFile != "" {
@@ -146,10 +137,9 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 			if cmd.Process == nil {
 				err = diagnoseShellStart(cmd, err)
 			}
-			duration := time.Since(start)
 			lines, byteCount := progress.totals()
 			tail := progress.lastTail()
-			return t.foregroundResult(ctx, description, out, "", err, duration, timeout, trackedFile, cwd, lines, tail, byteCount > int64(len(tail)))
+			return t.foregroundResult(ctx, out, "", err, timeout, trackedFile, cwd, lines, tail, byteCount > int64(len(tail)))
 		}
 		// Off unix there is no pty; fall through to the normal execution path.
 	}
@@ -178,7 +168,6 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 		err = cmd.Wait()
 	}
 	progress.stop()
-	duration := time.Since(start)
 
 	// A command that backgrounds a child inheriting the output pipe (e.g.
 	// "./server &") exits 0, but WaitDelay then fires because that child keeps
@@ -193,11 +182,11 @@ func (t *ShellTool) ExecuteApproved(ctx context.Context, params map[string]any, 
 
 	lines, byteCount := progress.totals()
 	tail := progress.lastTail()
-	return t.foregroundResult(ctx, description, output, errOutput, err, duration, timeout, trackedFile, cwd, lines, tail, byteCount > int64(len(tail)))
+	return t.foregroundResult(ctx, output, errOutput, err, timeout, trackedFile, cwd, lines, tail, byteCount > int64(len(tail)))
 }
 
 // tail is the output's real end as it interleaved, retained for the finished row.
-func (t *ShellTool) foregroundResult(ctx context.Context, description, output, errOutput string, err error, duration time.Duration, timeout time.Duration, trackedFile, cwd string, lineCount int, tail string, tailTruncated bool) toolresult.ToolResult {
+func (t *ShellTool) foregroundResult(ctx context.Context, output, errOutput string, err error, timeout time.Duration, trackedFile, cwd string, lineCount int, tail string, tailTruncated bool) toolresult.ToolResult {
 	fullOutput := output
 	if errOutput != "" {
 		if fullOutput != "" && !strings.HasSuffix(fullOutput, "\n") {
@@ -206,7 +195,6 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 		fullOutput += errOutput
 	}
 
-	truncated := len(fullOutput) > maxShellOutputBytes
 	fullOutput = truncateShellOutput(fullOutput)
 	// Retain the real interleaved end even when model-facing output is cut.
 	retainedTail := toolresult.LastLines(tail, previewTailLines)
@@ -216,7 +204,6 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 		TailTruncated: len(retainedTail) < len(tail) || tailTruncated,
 	}
 
-	// Build CC-compatible structured response for hooks
 	hookResponse := map[string]any{
 		"stdout":           truncateShellOutput(output),
 		"stderr":           truncateShellOutput(errOutput),
@@ -229,7 +216,6 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 	}
 
 	if err != nil {
-		// Check if it's a timeout
 		if ctx.Err() == context.DeadlineExceeded {
 			errorMsg := "command timed out after " + timeout.String() +
 				" — if it was waiting for interactive input, re-run with a non-interactive flag (e.g. -y, -m, BatchMode=yes) or supply input inline"
@@ -240,17 +226,9 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 				Error:        errorMsg,
 				Details:      details,
 				HookResponse: hookResponse,
-				Metadata: toolresult.ResultMetadata{
-					Title:     t.Name(),
-					Icon:      t.Icon(),
-					Subtitle:  "Timeout",
-					LineCount: lineCount,
-					Duration:  duration,
-				},
 			}
 		}
 
-		// Command failed
 		errorMsg := err.Error()
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			errorMsg = fmt.Sprintf("exit code %d", exitErr.ExitCode())
@@ -263,42 +241,6 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 			Error:        errorMsg,
 			Details:      details,
 			HookResponse: hookResponse,
-			Metadata: toolresult.ResultMetadata{
-				Title:     t.Name(),
-				Icon:      t.Icon(),
-				Subtitle:  "Failed: " + errorMsg,
-				LineCount: lineCount,
-				Duration:  duration,
-			},
-		}
-	}
-
-	// Build subtitle
-	subtitle := "Done"
-	if description != "" {
-		subtitle = description
-	} else if truncated || lineCount > 1 {
-		subtitle = fmt.Sprintf("%d lines", lineCount)
-		if lineCount == 1 {
-			subtitle = "1 line"
-		}
-		if truncated {
-			subtitle += " (truncated)"
-		}
-	} else if fullOutput != "" {
-		// Show first line preview for single-line output
-		firstLine, _, _ := strings.Cut(fullOutput, "\n")
-		firstLine = strings.TrimSpace(firstLine)
-		chars := 0
-		for i := range firstLine {
-			if chars == 50 {
-				firstLine = firstLine[:i] + "..."
-				break
-			}
-			chars++
-		}
-		if firstLine != "" {
-			subtitle = firstLine
 		}
 	}
 
@@ -307,13 +249,6 @@ func (t *ShellTool) foregroundResult(ctx context.Context, description, output, e
 		Output:       fullOutput,
 		Details:      details,
 		HookResponse: hookResponse,
-		Metadata: toolresult.ResultMetadata{
-			Title:     t.Name(),
-			Icon:      t.Icon(),
-			Subtitle:  subtitle,
-			LineCount: lineCount,
-			Duration:  duration,
-		},
 	}
 }
 
@@ -374,23 +309,15 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell infrashell.Shel
 	outputPipe, childOutput, err := os.Pipe()
 	if err != nil {
 		cancel()
-		return toolresult.NewErrorResult(t.Name(), "failed to create output pipe: "+err.Error())
+		return toolresult.NewErrorResult("failed to create output pipe: " + err.Error())
 	}
 	cmd.Stdout, cmd.Stderr = childOutput, childOutput
 
-	// Start the command
 	if err := diagnoseShellStart(cmd, process.StartGroup(cmd)); err != nil {
 		outputPipe.Close()
 		childOutput.Close()
 		cancel()
-		return toolresult.ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to start command: %v", err),
-			Metadata: toolresult.ResultMetadata{
-				Title: t.Name(),
-				Icon:  t.Icon(),
-			},
-		}
+		return toolresult.NewErrorResult(fmt.Sprintf("failed to start command: %v", err))
 	}
 
 	childOutput.Close()
@@ -464,11 +391,6 @@ func (t *ShellTool) executeBackground(ctx context.Context, shell infrashell.Shel
 		Details: toolresult.BashDetails{TaskID: bgTask.ID},
 		HookResponse: map[string]any{
 			"backgroundTask": backgroundMeta,
-		},
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("[background] %s", bgTask.ID),
 		},
 	}
 }

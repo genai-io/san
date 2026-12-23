@@ -18,7 +18,6 @@ type CronTool struct{}
 
 func (t *CronTool) Name() string        { return "Cron" }
 func (t *CronTool) Description() string { return "Manage scheduled prompts (create, delete, list)" }
-func (t *CronTool) Icon() string        { return "clock" }
 
 func (t *CronTool) Execute(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
 	switch action := tool.GetString(params, "action"); action {
@@ -29,21 +28,20 @@ func (t *CronTool) Execute(ctx context.Context, params map[string]any, cwd strin
 	case "list":
 		return t.list()
 	default:
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("action must be create, delete, or list; got %q", action))
+		return toolresult.NewErrorResult(fmt.Sprintf("action must be create, delete, or list; got %q", action))
 	}
 }
 
 func (t *CronTool) create(params map[string]any) toolresult.ToolResult {
 	cronExpr := tool.GetString(params, "cron")
 	if cronExpr == "" {
-		return toolresult.NewErrorResult(t.Name(), "cron expression is required for action create")
+		return toolresult.NewErrorResult("cron expression is required for action create")
 	}
 	prompt := tool.GetString(params, "prompt")
 	if prompt == "" {
-		return toolresult.NewErrorResult(t.Name(), "prompt is required for action create")
+		return toolresult.NewErrorResult("prompt is required for action create")
 	}
 
-	// recurring defaults to true if not specified
 	recurring := true
 	if v, ok := params["recurring"].(bool); ok {
 		recurring = v
@@ -52,7 +50,7 @@ func (t *CronTool) create(params map[string]any) toolresult.ToolResult {
 
 	job, err := cron.Default().Create(cronExpr, prompt, recurring, durable)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	desc := cron.Describe(cronExpr)
@@ -70,32 +68,22 @@ func (t *CronTool) create(params map[string]any) toolresult.ToolResult {
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  output,
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("Job %s: %s", job.ID, desc),
-		},
 	}
 }
 
 func (t *CronTool) delete(params map[string]any) toolresult.ToolResult {
 	id := tool.GetString(params, "id")
 	if id == "" {
-		return toolresult.NewErrorResult(t.Name(), "job id is required for action delete")
+		return toolresult.NewErrorResult("job id is required for action delete")
 	}
 
 	if err := cron.Default().Delete(id); err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  fmt.Sprintf("Cancelled cron job %s.", id),
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("Cancelled %s", id),
-		},
 	}
 }
 
@@ -105,10 +93,6 @@ func (t *CronTool) list() toolresult.ToolResult {
 		return toolresult.ToolResult{
 			Success: true,
 			Output:  "No scheduled jobs.",
-			Metadata: toolresult.ResultMetadata{
-				Title: t.Name(),
-				Icon:  t.Icon(),
-			},
 		}
 	}
 
@@ -131,11 +115,6 @@ func (t *CronTool) list() toolresult.ToolResult {
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  strings.TrimRight(sb.String(), "\n"),
-		Metadata: toolresult.ResultMetadata{
-			Title:    t.Name(),
-			Icon:     t.Icon(),
-			Subtitle: fmt.Sprintf("%d job(s)", len(jobs)),
-		},
 	}
 }
 

@@ -67,7 +67,7 @@ func (r *Registry) List() []string {
 func (r *Registry) Execute(ctx context.Context, name string, params map[string]any, cwd string) toolresult.ToolResult {
 	tool, ok := r.Get(name)
 	if !ok {
-		return toolresult.NewErrorResult(name, "unknown tool: "+name)
+		return toolresult.NewErrorResult("unknown tool: " + name)
 	}
 	return tool.Execute(ctx, params, cwd)
 }

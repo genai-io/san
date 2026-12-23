@@ -43,12 +43,12 @@ func TestRead_LineLimit_LargeFile(t *testing.T) {
 		if !result.Success {
 			t.Fatalf("Expected success, got error: %s", result.Output)
 		}
-		// 200 is below maxReadLines (2000), so all 200 lines should be returned
-		if len(result.Lines) != 200 {
-			t.Errorf("Expected 200 lines, got %d", len(result.Lines))
+		lines := readOutputLines(result.Output)
+		if len(lines) != 200 {
+			t.Errorf("Expected 200 lines, got %d", len(lines))
 		}
-		if result.Metadata.Truncated {
-			t.Error("Expected Truncated=false for 200-line file with default limit")
+		if strings.Contains(result.Output, "output truncated at line") {
+			t.Error("Expected non-truncated output for 200-line file with default limit")
 		}
 	})
 
@@ -62,11 +62,12 @@ func TestRead_LineLimit_LargeFile(t *testing.T) {
 		if !result.Success {
 			t.Fatalf("Expected success, got error: %s", result.Output)
 		}
-		if len(result.Lines) != limit {
-			t.Errorf("Expected %d lines, got %d", limit, len(result.Lines))
+		numLines := result.HookResponse.(map[string]any)["file"].(map[string]any)["numLines"].(int)
+		if numLines != limit {
+			t.Errorf("Expected %d lines, got %d", limit, numLines)
 		}
-		if !result.Metadata.Truncated {
-			t.Error("Expected Truncated=true when limit < total lines")
+		if !strings.Contains(result.Output, "output truncated at line 50") {
+			t.Error("Expected truncation note when limit < total lines")
 		}
 	})
 
@@ -79,11 +80,12 @@ func TestRead_LineLimit_LargeFile(t *testing.T) {
 		if !result.Success {
 			t.Fatalf("Expected success, got error: %s", result.Output)
 		}
-		if len(result.Lines) != 1 {
-			t.Errorf("Expected 1 line, got %d", len(result.Lines))
+		numLines := result.HookResponse.(map[string]any)["file"].(map[string]any)["numLines"].(int)
+		if numLines != 1 {
+			t.Errorf("Expected 1 line, got %d", numLines)
 		}
-		if result.Lines[0].Text != "line 1" {
-			t.Errorf("Expected first line text 'line 1', got %q", result.Lines[0].Text)
+		if lines := readOutputLines(result.Output); len(lines) == 0 || lines[0] != "line 1" {
+			t.Errorf("Expected first line text 'line 1', got %q", lines)
 		}
 	})
 
@@ -97,12 +99,12 @@ func TestRead_LineLimit_LargeFile(t *testing.T) {
 		if !result.Success {
 			t.Fatalf("Expected success, got error: %s", result.Output)
 		}
-		if len(result.Lines) != 10 {
-			t.Errorf("Expected 10 lines, got %d", len(result.Lines))
+		numLines := result.HookResponse.(map[string]any)["file"].(map[string]any)["numLines"].(int)
+		if numLines != 10 {
+			t.Errorf("Expected 10 lines, got %d", numLines)
 		}
-		// First returned line should be line 100 (offset is 1-based but lines before offset are skipped)
-		if !strings.HasPrefix(result.Lines[0].Text, "line ") {
-			t.Errorf("Unexpected first line text: %q", result.Lines[0].Text)
+		if lines := readOutputLines(result.Output); len(lines) == 0 || !strings.HasPrefix(lines[0], "line ") {
+			t.Errorf("Unexpected first line text: %q", lines)
 		}
 	})
 }
@@ -115,7 +117,7 @@ func TestReadPastEndReportsFileLength(t *testing.T) {
 			t.Fatal(err)
 		}
 		result := (&ReadTool{}).Execute(t.Context(), map[string]any{"file_path": path, "offset": float64(3)}, dir)
-		if !result.Success || len(result.Lines) != 0 || result.Output != "no lines at offset 3: "+path+" has "+length {
+		if !result.Success || result.Output != "no lines at offset 3: "+path+" has "+length {
 			t.Errorf("%s file: %q", length, result.Output)
 		}
 	}
@@ -140,8 +142,9 @@ func TestReadCapsTotalOutput(t *testing.T) {
 	if !result.Success {
 		t.Fatalf("read failed: %s", result.Error)
 	}
-	if !result.Metadata.Truncated || len(result.Lines) >= 100 {
-		t.Fatalf("read should stop at the byte cap, got %d lines, truncated=%v", len(result.Lines), result.Metadata.Truncated)
+	numLines := result.HookResponse.(map[string]any)["file"].(map[string]any)["numLines"].(int)
+	if numLines >= 100 {
+		t.Fatalf("read should stop at the byte cap, got %d lines", numLines)
 	}
 	out := result.FormatForLLM()
 	if len(out) >= 100_000 {

@@ -44,7 +44,7 @@ func TestShellLabelExecutionMetadata(t *testing.T) {
 					defer func() { manager.Cancel(); manager.Join() }()
 					result := sh.ExecuteApproved(task.WithRunSet(context.Background(), manager), tc.params, cwd)
 					details, ok := result.Details.(toolresult.BashDetails)
-					if result.Success != tc.success || !ok || details.ShellLabel != makeTool.name || result.Metadata.Title != tool.ToolBash {
+					if result.Success != tc.success || !ok || details.ShellLabel != makeTool.name {
 						t.Fatalf("result=%+v details=%+v", result, details)
 					}
 				})
@@ -75,7 +75,7 @@ func TestPowerShellLabelPermissionAndLaunchFailure(t *testing.T) {
 				params["execution_mode"] = mode
 				result := sh.ExecuteApproved(context.Background(), params, cwd)
 				details, ok := result.Details.(toolresult.BashDetails)
-				if result.Success || !ok || details.ShellLabel != tc.label || result.Metadata.Title != tool.ToolPowerShell {
+				if result.Success || !ok || details.ShellLabel != tc.label {
 					t.Fatalf("result=%+v details=%+v", result, details)
 				}
 			}

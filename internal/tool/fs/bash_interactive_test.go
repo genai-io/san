@@ -353,12 +353,10 @@ func TestLargeOutputCountAndTailWithResponder(t *testing.T) {
 	interactive := coretool.ContextWithBashPromptResponderProvider(t.Context(), func(context.Context) coretool.BashPromptResponder { return r })
 	for _, ctx := range []context.Context{t.Context(), interactive} {
 		result := bashTool(t).ExecuteApproved(ctx, map[string]any{"command": "seq 1 8000"}, t.TempDir())
-		if result.Metadata.Subtitle != "8000 lines (truncated)" {
-			t.Errorf("multiline subtitle %q", result.Metadata.Subtitle)
-		}
 		longLine := bashTool(t).ExecuteApproved(ctx, map[string]any{"command": "printf '%040000d' 1"}, t.TempDir())
-		if !longLine.Success || longLine.Metadata.Subtitle != "1 line (truncated)" {
-			t.Errorf("single-line subtitle %q", longLine.Metadata.Subtitle)
+		ld, lok := longLine.Details.(toolresult.BashDetails)
+		if !longLine.Success || !lok || ld.LineCount != 1 || !strings.HasSuffix(longLine.Output, "(output truncated)") {
+			t.Errorf("single-line truncated: success=%v details=%+v", longLine.Success, ld)
 		}
 		d, ok := result.Details.(toolresult.BashDetails)
 		if !result.Success || !ok || d.LineCount != 8000 || !strings.HasSuffix(d.Tail, "7999\n8000\n") || !d.TailTruncated || !strings.HasSuffix(result.Output, "(output truncated)") || r.answerCalls+r.secretCalls != 0 {

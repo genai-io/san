@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/genai-io/san/internal/search"
 	"github.com/genai-io/san/internal/tool"
@@ -16,14 +15,11 @@ type WebSearchTool struct{}
 
 func (t *WebSearchTool) Name() string        { return "WebSearch" }
 func (t *WebSearchTool) Description() string { return "Search the web for up-to-date information" }
-func (t *WebSearchTool) Icon() string        { return toolresult.IconWeb }
 
 func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any, cwd string) toolresult.ToolResult {
-	start := time.Now()
-
 	query, err := tool.RequireString(params, "query")
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), err.Error())
+		return toolresult.NewErrorResult(err.Error())
 	}
 
 	numResults := tool.GetInt(params, "num_results", 10)
@@ -56,7 +52,7 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any, cwd 
 
 	results, err := searchProvider.Search(ctx, query, opts)
 	if err != nil {
-		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("search failed: %v", err))
+		return toolresult.NewErrorResult(fmt.Sprintf("search failed: %v", err))
 	}
 
 	// Format results as Markdown
@@ -77,18 +73,9 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any, cwd 
 		}
 	}
 
-	duration := time.Since(start)
-
 	return toolresult.ToolResult{
 		Success: true,
 		Output:  sb.String(),
-		Metadata: toolresult.ResultMetadata{
-			Title:     t.Name(),
-			Icon:      t.Icon(),
-			Subtitle:  fmt.Sprintf("%s via %s", query, searchProvider.DisplayName()),
-			ItemCount: len(results),
-			Duration:  duration,
-		},
 	}
 }
 

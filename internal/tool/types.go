@@ -16,9 +16,6 @@ type Tool interface {
 	// Description returns a brief description of the tool
 	Description() string
 
-	// Icon returns the tool icon emoji
-	Icon() string
-
 	// Schema returns the model-facing tool definition (name, description, and
 	// JSON-schema parameters) sent to the LLM. Colocating it with the tool
 	// keeps the wire contract and the implementation from drifting apart.
