@@ -81,9 +81,10 @@ func TestMemberJoinUpdateReclaimAndFreeName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Join failed: %v", err)
 	}
-	if !m.Online() || m.State != Idle {
+	if !m.Online() || m.State != Idle || m.JoinedAt.IsZero() {
 		t.Fatalf("unexpected joined member: %+v", m)
 	}
+	joinedAt := m.JoinedAt
 	if got := FreeName("api", "feat/oauth"); got != "api-oauth" {
 		t.Fatalf("FreeName collision with branch = %q, want api-oauth", got)
 	}
@@ -101,8 +102,17 @@ func TestMemberJoinUpdateReclaimAndFreeName(t *testing.T) {
 		t.Fatalf("Update failed: %v", err)
 	}
 	cur, ok := Current()
-	if !ok || cur.Group != "coupons" || cur.LastOutcome != OutcomeOK || cur.StatusText != "running tests" {
+	if !ok || cur.Group != "coupons" || cur.LastOutcome != OutcomeOK || cur.StatusText != "running tests" || !cur.JoinedAt.Equal(joinedAt) {
 		t.Fatalf("unexpected Current after Update: %+v", cur)
+	}
+	if err := Rename("api-renamed"); err != nil {
+		t.Fatalf("Rename failed: %v", err)
+	}
+	if renamed, ok := Current(); !ok || !renamed.JoinedAt.Equal(joinedAt) {
+		t.Fatalf("Rename must preserve JoinedAt: got %+v, want %v", renamed, joinedAt)
+	}
+	if err := Rename("api"); err != nil {
+		t.Fatalf("Rename back failed: %v", err)
 	}
 
 	// Release clears PendingApproval and Reclaim resets State to Idle.
@@ -114,7 +124,7 @@ func TestMemberJoinUpdateReclaimAndFreeName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reclaim failed: %v", err)
 	}
-	if !reclaimed.Online() || reclaimed.Group != "coupons" || reclaimed.State != Idle || reclaimed.PendingApproval != nil {
+	if !reclaimed.Online() || reclaimed.Group != "coupons" || reclaimed.State != Idle || reclaimed.PendingApproval != nil || reclaimed.JoinedAt.Before(joinedAt) {
 		t.Fatalf("unexpected reclaimed member: %+v", reclaimed)
 	}
 

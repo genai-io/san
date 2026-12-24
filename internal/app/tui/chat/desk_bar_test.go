@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
@@ -63,9 +64,9 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 	if !strings.Contains(plain, "│  ◌ +1") {
 		t.Fatalf("expected compact collapsed offline counter tab in DeskBar: %q", plain)
 	}
-	// Approval single must sort ahead of Working group, and offline single last.
+	// Order stays fixed regardless of transient state (grouped online, single online, then offline).
 	order := OrderDeskBarMembers(bar.state.Members)
-	wantOrder := []string{"db", "api", "web", "docs", "old"}
+	wantOrder := []string{"api", "web", "db", "docs", "old"}
 	if !slices.Equal(order, wantOrder) {
 		t.Fatalf("OrderDeskBarMembers = %v, want %v", order, wantOrder)
 	}
@@ -111,7 +112,7 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 		t.Fatalf("Update reset animation frame from %d to %d", frameBefore, bar.frame)
 	}
 
-	// Narrow width folds lower-priority members into ○ +N.
+	// Narrow width folds trailing members into ○ +N.
 	narrow := bar.Render(ctx, 42)
 	narrowPlain := ansi.Strip(narrow[0])
 	if !strings.Contains(narrowPlain, "○ +") {
@@ -394,5 +395,54 @@ func TestDeskInboundRendersSingleIconAndMarkdown(t *testing.T) {
 	outPlain := ansi.Strip(strings.Join(out.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if !strings.Contains(outPlain, "→ mgmt-mcp: check status (queued · hold)") {
 		t.Fatalf("unexpected DeskOutbound render: %q", outPlain)
+	}
+}
+
+func TestOrderDeskBarMembersFixedAcrossStateTransitionsAndRename(t *testing.T) {
+	base := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	members := []DeskBarMember{
+		{Name: "web", State: desk.Idle, Online: true, SortAt: base},
+		{Name: "api", State: desk.Idle, Online: true, SortAt: base.Add(time.Second)},
+		{Name: "db", State: desk.Idle, Online: true, SortAt: base.Add(2 * time.Second)},
+		{Name: "off", State: desk.Idle, Online: false, SortAt: base.Add(-time.Hour)},
+	}
+	want := []string{"web", "api", "db", "off"}
+	if got := OrderDeskBarMembers(members); !slices.Equal(got, want) {
+		t.Fatalf("initial order = %v, want %v", got, want)
+	}
+
+	members[2].State = desk.Approval
+	members[1].State = desk.Working
+	members[0].LastOutcome = desk.OutcomeError
+	members[0].Unread = true
+	if got := OrderDeskBarMembers(members); !slices.Equal(got, want) {
+		t.Fatalf("order jumped after state changes: got %v, want %v", got, want)
+	}
+
+	members[1].Name = "zebra"
+	wantRenamed := []string{"web", "zebra", "db", "off"}
+	if got := OrderDeskBarMembers(members); !slices.Equal(got, wantRenamed) {
+		t.Fatalf("order jumped after rename preserving SortAt: got %v, want %v", got, wantRenamed)
+	}
+
+	members = append(members, DeskBarMember{Name: "aaa", State: desk.Working, Online: true, SortAt: base.Add(3 * time.Second)})
+	wantAppended := []string{"web", "zebra", "db", "aaa", "off"}
+	if got := OrderDeskBarMembers(members); !slices.Equal(got, wantAppended) {
+		t.Fatalf("new session shifted existing cards: got %v, want %v", got, wantAppended)
+	}
+}
+
+func TestOrderDeskBarMembersOfflineRecency(t *testing.T) {
+	base := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	members := []DeskBarMember{
+		{Name: "legacy", Online: true},
+		{Name: "new-svc", Online: true, SortAt: base},
+		{Name: "off-old", Online: false, SortAt: base.Add(-30 * time.Minute)},
+		{Name: "off-recent", Online: false, SortAt: base.Add(-2 * time.Minute)},
+		{Name: "off-unknown", Online: false},
+	}
+	want := []string{"legacy", "new-svc", "off-recent", "off-old", "off-unknown"}
+	if got := OrderDeskBarMembers(members); !slices.Equal(got, want) {
+		t.Fatalf("OrderDeskBarMembers = %v, want %v", got, want)
 	}
 }
