@@ -13,6 +13,8 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // ExportFormat selects the portable output format for Store.Export.
@@ -134,6 +136,7 @@ type htmlBranchView struct {
 
 type htmlUsage struct {
 	Model      string
+	Context    string
 	Duration   string
 	Input      int
 	Output     int
@@ -158,11 +161,12 @@ type htmlMessage struct {
 }
 
 type htmlBlock struct {
-	Kind        string // text, meta, thinking, reminder, tool, tool_result, details
+	Kind        string // text, md, meta, thinking, reminder, tool, tool_result, details
 	CallID      string
 	Name        string
 	Detail      string
 	Text        string
+	HTML        template.HTML
 	ResultText  string
 	HasResult   bool
 	ResultSeq   uint64
@@ -204,6 +208,10 @@ body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-sans-serif,
 .tree-btn.selected{background:rgba(56,189,248,.16);color:var(--fg)}
 .tree-pre{white-space:pre;color:var(--muted)}
 .tree-kind{min-width:44px}
+.tree-btn[data-kind="user"] .tree-kind{color:var(--user);font-weight:600}
+.tree-btn[data-kind="ai"] .tree-kind{color:var(--ok)}
+.tree-btn[data-kind="tool"] .tree-kind{color:var(--accent)}
+.tree-btn[data-kind="compact"] .tree-kind,.tree-btn[data-kind="branch"] .tree-kind{color:var(--warn)}
 .tree-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .sidebar-foot{padding:5px 10px;border-top:1px solid var(--border);font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);display:flex;justify-content:space-between}
 main{min-width:0}
@@ -231,14 +239,33 @@ main.active-only .msg.inactive{display:none}
 .badge.tag{color:var(--warn);border-color:var(--warn)}
 .note{margin:1px 0 0;font-size:11.5px;color:var(--muted)}
 pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12.5px/1.42 ui-monospace,SFMono-Regular,Menlo,monospace}
+.md{margin:2px 0 0;font-size:13px;line-height:1.5;word-break:break-word}
+.md>*:first-child{margin-top:0}
+.md>*:last-child{margin-bottom:0}
+.md p{margin:0 0 6px}
+.md h1,.md h2,.md h3,.md h4{margin:10px 0 4px;line-height:1.3}
+.md h1{font-size:15px}.md h2{font-size:14px}.md h3,.md h4{font-size:13px}
+.md ul,.md ol{margin:0 0 6px;padding-left:20px}
+.md li{margin:2px 0}
+.md blockquote{margin:6px 0;padding:2px 10px;border-left:3px solid var(--border);color:var(--muted)}
+.md code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(148,163,184,.16);padding:1px 4px;border-radius:4px}
+.md pre{margin:6px 0;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:5px;overflow:auto;max-height:420px}
+.md pre code{background:none;padding:0;border-radius:0;font-size:12px}
+.md table{border-collapse:collapse;margin:6px 0;font-size:12px;max-width:100%;display:block;overflow:auto}
+.md th,.md td{border:1px solid var(--border);padding:3px 8px;text-align:left}
+.md th{background:rgba(148,163,184,.1)}
+.md a{color:var(--accent);text-decoration:none}
+.md a:hover{text-decoration:underline}
 details{margin-top:5px;border:1px solid var(--border);border-radius:5px;padding:4px 8px}
+details pre{max-height:420px;overflow:auto}
 summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 .tool-detail{color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;margin-left:4px}
 .tool-meta{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;margin-left:6px}
 .tool-part{margin-top:5px;padding-top:4px;border-top:1px dashed var(--border)}
 .tool-part-hdr{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .err{color:var(--err)}
-.usage{margin-top:6px;padding-top:5px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.usage{margin-top:6px;padding-top:5px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;align-items:center;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.usage span+span::before{content:"·";margin-right:6px;color:var(--border)}
 .kv-hit{color:var(--ok);font-weight:600}
 .kv-write{color:var(--warn)}
 .kv-miss{color:var(--err);font-weight:600}
@@ -303,6 +330,7 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 {{range .Blocks}}
 {{if eq .Kind "meta"}}<p class="note">{{.Text}}</p>{{end}}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
+{{if eq .Kind "md"}}<div class="md">{{.HTML}}</div>{{end}}
 {{if eq .Kind "thinking"}}<details class="blk-thinking"><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "reminder"}}<details class="blk-reminder"><summary>Reminder · {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool"}}<details class="blk-tool"{{if .ResultSeq}} data-seq="{{.ResultSeq}}"{{end}}><summary{{if .IsError}} class="err"{{end}}>Tool: {{.Name}}{{if .Detail}} <span class="tool-detail">{{.Detail}}</span>{{end}}{{if .IsError}} (error){{end}}{{if .Duration}} <span class="tool-meta">{{.Duration}}</span>{{end}}{{if .ResultSeq}} <span class="tool-meta">#{{.ResultSeq}}</span>{{end}}{{if .ResultLabel}} <span class="badge">{{.ResultLabel}}</span>{{end}}{{if .ResultTag}} <span class="badge tag">{{.ResultTag}}</span>{{end}}</summary><div class="tool-part"><div class="tool-part-hdr">Input</div><pre>{{.Text}}</pre></div>{{if .HasResult}}<div class="tool-part"><div class="tool-part-hdr{{if .IsError}} err{{end}}">{{if .IsError}}Error{{else}}Result{{end}}</div><pre>{{.ResultText}}</pre></div>{{end}}</details>{{end}}
@@ -312,6 +340,7 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 {{if .Usage}}
 <div class="usage">
 {{if .Usage.Model}}<span>{{.Usage.Model}}</span>{{end}}
+{{if .Usage.Context}}<span>ctx {{.Usage.Context}}</span>{{end}}
 <span>in {{.Usage.Input}} · out {{.Usage.Output}}</span>
 {{if .Usage.CacheRead}}<span class="kv-hit">cache read {{.Usage.CacheRead}} ({{.Usage.CacheHit}})</span>{{else if .Usage.CacheMiss}}<span class="kv-miss">cache read 0 (miss)</span>{{else if .Usage.Input}}<span>cache read 0</span>{{end}}
 {{if .Usage.CacheWrite}}<span class="kv-write">cache write {{.Usage.CacheWrite}}</span>{{end}}
@@ -612,6 +641,9 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 			CacheWrite: u.CacheWrite,
 			Reasoning:  u.Reasoning,
 			StopReason: fin.StopReason,
+		}
+		if ctxTok := u.Input + u.CacheRead; ctxTok > 0 {
+			hu.Context = formatExportCompactTokens(ctxTok)
 		}
 		if st := infStarts[e.Source.Seq]; st != nil && st.Request.Model != nil {
 			hu.Model = *st.Request.Model
@@ -1370,6 +1402,29 @@ func prettyExportJSON(raw string) string {
 	return raw
 }
 
+var exportMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+)
+
+func renderExportMarkdown(src string) template.HTML {
+	var buf bytes.Buffer
+	if err := exportMarkdown.Convert([]byte(src), &buf); err != nil {
+		return template.HTML("<pre>" + template.HTMLEscapeString(src) + "</pre>")
+	}
+	return template.HTML(buf.String())
+}
+
+func formatExportCompactTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.2fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}
+
 func formatExportToolDuration(startTS, endTS int64) string {
 	if startTS <= 0 || endTS <= startTS {
 		return ""
@@ -1421,7 +1476,7 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "thinking", Text: row.Thinking})
 		}
 		if strings.TrimSpace(row.Content) != "" {
-			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "text", Text: row.Content})
+			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "md", HTML: renderExportMarkdown(row.Content)})
 		}
 		for _, tc := range row.ToolCalls {
 			info := summarizeExportToolCall(tc)

@@ -573,11 +573,11 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := inf2.Finish(ctx, &ai.Response{
-		Content:    ai.TextContent("reply two"),
+		Content:    ai.TextContent("reply **two** with `san` <script>alert(1)</script>"),
 		StopReason: ai.StopEndTurn,
 		Usage:      ai.Usage{Input: 5000, Output: 110, CacheRead: 0},
 	}, nil,
-		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a2", ai.RoleAssistant, "reply two")}}},
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a2", ai.RoleAssistant, "reply **two** with `san` <script>alert(1)</script>")}}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -610,6 +610,9 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if strings.Contains(edge, `<section class="msg tool">`) {
 		t.Fatalf("matched tool result should merge into assistant card rather than rendering a separate tool card:\n%s", edge)
 	}
+	if strings.Contains(edge, "<script>alert(1)</script>") {
+		t.Fatalf("assistant markdown leaked raw script tag:\n%s", edge)
+	}
 	for _, want := range []string{
 		"superseded",
 		`data-filter="default"`,
@@ -623,9 +626,11 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		`<div class="tool-part-hdr">Input</div>`,
 		`<div class="tool-part-hdr">Result</div>`,
 		`package auth`,
+		`<div class="md"><p>reply <strong>two</strong> with <code>san</code>`,
 		`<summary>Reminder · Environment</summary>`,
 		`Expand reminders`,
 		"KV Cache:",
+		"ctx 4.5k",
 		"in 300 · out 90",
 		"cache read 4200 (93% hit)",
 		"cache write 150",
