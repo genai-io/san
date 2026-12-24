@@ -13,16 +13,17 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-// ImageModelEntry describes one selectable image-generation model.
+// ImageModelEntry describes one dynamically discovered or custom-configured
+// image-generation model.
 type ImageModelEntry struct {
 	// Ref is the canonical slot reference stored in settings.json ("models.image").
-	Ref                string
-	Provider           string
-	ModelID            string
-	Name               string
-	API                ai.API
-	SupportsReferences bool
-	Custom             bool
+	Ref                string `json:"ref"`
+	Provider           string `json:"provider"`
+	ModelID            string `json:"modelId"`
+	Name               string `json:"name"`
+	API                ai.API `json:"api"`
+	SupportsReferences bool   `json:"supportsReferences,omitempty"`
+	Custom             bool   `json:"custom,omitempty"`
 }
 
 // ImageTarget identifies the resolved model used for an image generation call.
@@ -33,78 +34,26 @@ type ImageTarget struct {
 	API      ai.API
 }
 
-// Curated built-in image models for providers San supports.
-var builtinImageCatalog = []ImageModelEntry{
-	{
-		Ref:                "google:api_key/gemini-2.5-flash-image",
-		Provider:           "google:api_key",
-		ModelID:            "gemini-2.5-flash-image",
-		Name:               "Gemini 2.5 Flash Image",
-		API:                ai.APIGoogleGenAI,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "google:api_key/gemini-3-pro-image-preview",
-		Provider:           "google:api_key",
-		ModelID:            "gemini-3-pro-image-preview",
-		Name:               "Gemini 3 Pro Image (Preview)",
-		API:                ai.APIGoogleGenAI,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "google:vertex/gemini-2.5-flash-image",
-		Provider:           "google:vertex",
-		ModelID:            "gemini-2.5-flash-image",
-		Name:               "Gemini 2.5 Flash Image (Vertex)",
-		API:                ai.APIGoogleVertex,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "openai:api_key/gpt-image-1",
-		Provider:           "openai:api_key",
-		ModelID:            "gpt-image-1",
-		Name:               "GPT Image 1",
-		API:                ai.APIOpenAIImages,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "openai:api_key/gpt-image-1-mini",
-		Provider:           "openai:api_key",
-		ModelID:            "gpt-image-1-mini",
-		Name:               "GPT Image 1 Mini",
-		API:                ai.APIOpenAIImages,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "openai:api_key/dall-e-3",
-		Provider:           "openai:api_key",
-		ModelID:            "dall-e-3",
-		Name:               "DALL-E 3",
-		API:                ai.APIOpenAIImages,
-		SupportsReferences: false,
-	},
-	{
-		Ref:                "openrouter/google/gemini-2.5-flash-image",
-		Provider:           "openrouter",
-		ModelID:            "google/gemini-2.5-flash-image",
-		Name:               "Gemini 2.5 Flash Image (OpenRouter)",
-		API:                ai.APIOpenRouterChatImages,
-		SupportsReferences: true,
-	},
-	{
-		Ref:                "openrouter/black-forest-labs/flux.2-pro",
-		Provider:           "openrouter",
-		ModelID:            "black-forest-labs/flux.2-pro",
-		Name:               "FLUX.2 Pro (OpenRouter)",
-		API:                ai.APIOpenRouterImages,
-		SupportsReferences: true,
-	},
-}
-
-// AvailableImageModels returns image generation models whose backing provider
-// has usable credentials or custom configuration.
+// AvailableImageModels dynamically discovers image generation models from:
+//  1. Custom endpoints declared in settings.json ("imageModels")
+//  2. Live provider image listings cached in ~/.san/cache/image-models.json
+//     (refreshed from OpenAI /v1/models, Google /v1beta/models, OpenRouter /api/v1/models)
+//  3. Connected providers' cached model lists in providers.json
+//  4. Daily-refreshed models.dev / san.json / ~/.san/models.json metadata
+//     (models declaring "image" in modalities.output)
 func AvailableImageModels(store *Store, cfg *setting.Data) []ImageModelEntry {
+	seen := make(map[string]bool)
 	var out []ImageModelEntry
+	add := func(e ImageModelEntry) {
+		key := strings.ToLower(strings.TrimSpace(e.Ref))
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, e)
+	}
+
+	// 1. User-declared custom imageModels (settings.json) come first.
 	if cfg != nil && len(cfg.ImageModels) > 0 {
 		names := make([]string, 0, len(cfg.ImageModels))
 		for name := range cfg.ImageModels {
@@ -115,7 +64,7 @@ func AvailableImageModels(store *Store, cfg *setting.Data) []ImageModelEntry {
 			ic := cfg.ImageModels[name]
 			api := parseImageAPI(ic.API)
 			modelID := cmp.Or(strings.TrimSpace(ic.Model), name)
-			out = append(out, ImageModelEntry{
+			add(ImageModelEntry{
 				Ref:                name,
 				Provider:           "custom",
 				ModelID:            modelID,
@@ -130,33 +79,150 @@ func AvailableImageModels(store *Store, cfg *setting.Data) []ImageModelEntry {
 	hasGoogleKey := hasGoogleImageKey(store)
 	hasGoogleVertex := hasGoogleVertexConfig(store)
 	hasOpenAIKey := hasOpenAIImageKey(store)
-	hasOpenRouterKey := strings.TrimSpace(secret.Resolve("OPENROUTER_API_KEY")) != ""
+	hasOpenRouterKey := hasOpenRouterImageKey()
+	hasCustom := store != nil && store.CustomProvider() != nil && strings.TrimSpace(store.CustomProvider().BaseURL) != ""
 
-	for _, entry := range builtinImageCatalog {
-		switch entry.Provider {
-		case "google:api_key":
-			if hasGoogleKey {
-				out = append(out, entry)
+	byProvider := make(map[string][]ImageModelEntry)
+	collect := func(e ImageModelEntry) {
+		key := strings.ToLower(strings.TrimSpace(e.Ref))
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		byProvider[e.Provider] = append(byProvider[e.Provider], e)
+	}
+
+	// 2. Cached live image discovery (~/.san/cache/image-models.json).
+	imgCache := loadImageModelCache()
+	for provKey, pc := range imgCache.Providers {
+		if !imageProviderEnabled(provKey, hasGoogleKey, hasGoogleVertex, hasOpenAIKey, hasOpenRouterKey, hasCustom) {
+			continue
+		}
+		for _, e := range pc.Models {
+			collect(e)
+		}
+	}
+
+	// 3. Live models already fetched into providers.json (e.g. Google /v1beta/models
+	// and Custom /v1/models include image generation models directly).
+	if store != nil {
+		for provKey, models := range store.CachedModelsByProvider() {
+			if !imageProviderEnabled(provKey, hasGoogleKey, hasGoogleVertex, hasOpenAIKey, hasOpenRouterKey, hasCustom) {
+				continue
 			}
-		case "google:vertex":
-			if hasGoogleVertex {
-				out = append(out, entry)
+			api, ok := imageAPIForProviderKey(provKey)
+			if !ok {
+				continue
 			}
-		case "openai:api_key":
-			if hasOpenAIKey {
-				out = append(out, entry)
-			}
-		case "openrouter":
-			if hasOpenRouterKey {
-				out = append(out, entry)
+			for _, m := range models {
+				if !isImageGenModelID(m.ID) {
+					continue
+				}
+				collect(ImageModelEntry{
+					Ref:                provKey + "/" + m.ID,
+					Provider:           provKey,
+					ModelID:            m.ID,
+					Name:               formatImageModelDisplayName(m.ID, m.Name),
+					API:                api,
+					SupportsReferences: !strings.HasPrefix(strings.ToLower(m.ID), "dall-e-3"),
+				})
 			}
 		}
+	}
+
+	// 4. Daily-refreshed models.dev / san.json / ~/.san/models.json lineups
+	// (models whose output modalities include "image").
+	allLineups := loadedModelData()
+	collectLineup := func(vendorID, provKey string, api ai.API) {
+		l, ok := allLineups[vendorID]
+		if !ok {
+			return
+		}
+		for id, spec := range l.Models {
+			if spec.Modalities == nil || !slices.Contains(spec.Modalities.Output, "image") {
+				continue
+			}
+			if isNonImageGenID(strings.ToLower(id)) {
+				continue
+			}
+			if spec.Status == "retired" {
+				continue
+			}
+			collect(ImageModelEntry{
+				Ref:                provKey + "/" + id,
+				Provider:           provKey,
+				ModelID:            id,
+				Name:               formatImageModelDisplayName(id, spec.Name),
+				API:                api,
+				SupportsReferences: spec.Modalities == nil || slices.Contains(spec.Modalities.Input, "image"),
+			})
+		}
+	}
+	if hasGoogleKey {
+		collectLineup("google", "google:api_key", ai.APIGoogleGenAI)
+	}
+	if hasGoogleVertex {
+		collectLineup("google-vertex", "google:vertex", ai.APIGoogleVertex)
+		// Vertex serves Gemini image models under the same Gemini model IDs.
+		for _, g := range byProvider["google:api_key"] {
+			collect(ImageModelEntry{
+				Ref:                "google:vertex/" + g.ModelID,
+				Provider:           "google:vertex",
+				ModelID:            g.ModelID,
+				Name:               g.Name,
+				API:                ai.APIGoogleVertex,
+				SupportsReferences: g.SupportsReferences,
+			})
+		}
+	}
+	if hasOpenAIKey {
+		collectLineup("openai", "openai:api_key", ai.APIOpenAIImages)
+	}
+
+	// Present providers in a predictable order, with models sorted newest-first inside each.
+	for _, provKey := range []string{"google:api_key", "google:vertex", "openai:api_key", "openrouter", "custom:api_key"} {
+		models := byProvider[provKey]
+		if len(models) == 0 {
+			continue
+		}
+		sortImageModels(models)
+		out = append(out, models...)
 	}
 	return out
 }
 
-// HasImageGenerator reports whether at least one image generation model is
-// configured or auto-discoverable from connected providers.
+func imageProviderEnabled(provKey string, hasGoogleKey, hasGoogleVertex, hasOpenAIKey, hasOpenRouterKey, hasCustom bool) bool {
+	switch provKey {
+	case "google:api_key":
+		return hasGoogleKey
+	case "google:vertex":
+		return hasGoogleVertex
+	case "openai:api_key":
+		return hasOpenAIKey
+	case "openrouter":
+		return hasOpenRouterKey
+	case "custom:api_key":
+		return hasCustom
+	default:
+		return false
+	}
+}
+
+func imageAPIForProviderKey(provKey string) (ai.API, bool) {
+	switch provKey {
+	case "google:api_key":
+		return ai.APIGoogleGenAI, true
+	case "google:vertex":
+		return ai.APIGoogleVertex, true
+	case "openai:api_key", "custom:api_key":
+		return ai.APIOpenAIImages, true
+	default:
+		return "", false
+	}
+}
+
+// HasImageGenerator reports whether an image generation model is configured or
+// a connected image-capable provider can discover one.
 func HasImageGenerator(store *Store, cfg *setting.Data) bool {
 	if cfg != nil {
 		if m := strings.TrimSpace(cfg.Models[setting.SlotImage].Model); m != "" && !strings.EqualFold(m, "inherit") {
@@ -166,12 +232,15 @@ func HasImageGenerator(store *Store, cfg *setting.Data) bool {
 			return true
 		}
 	}
-	return len(AvailableImageModels(store, cfg)) > 0
+	if len(AvailableImageModels(store, cfg)) > 0 {
+		return true
+	}
+	return hasGoogleImageKey(store) || hasGoogleVertexConfig(store) || hasOpenAIImageKey(store) || hasOpenRouterImageKey()
 }
 
 // ResolveImageClient constructs a ready *ai.ImageClient for overrideRef,
-// settings.models.image, or the best available connected image provider.
-func ResolveImageClient(_ context.Context, store *Store, cfg *setting.Data, overrideRef string) (*ai.ImageClient, ImageTarget, error) {
+// settings.models.image, or the best dynamically discovered image model.
+func ResolveImageClient(ctx context.Context, store *Store, cfg *setting.Data, overrideRef string) (*ai.ImageClient, ImageTarget, error) {
 	ref := strings.TrimSpace(overrideRef)
 	if ref == "" && cfg != nil {
 		slot := cfg.Models[setting.SlotImage]
@@ -181,8 +250,12 @@ func ResolveImageClient(_ context.Context, store *Store, cfg *setting.Data, over
 	}
 	if ref == "" {
 		avail := AvailableImageModels(store, cfg)
+		if len(avail) == 0 && (hasGoogleImageKey(store) || hasOpenAIImageKey(store) || hasOpenRouterImageKey()) {
+			_, _ = RefreshImageModels(ctx, store, cfg)
+			avail = AvailableImageModels(store, cfg)
+		}
 		if len(avail) == 0 {
-			return nil, ImageTarget{}, fmt.Errorf("no image generation model configured: connect OpenAI or Google Gemini/Vertex in /models, set OPENROUTER_API_KEY, or define imageModels in settings.json")
+			return nil, ImageTarget{}, fmt.Errorf("no image generation model discovered: connect OpenAI or Google Gemini/Vertex in /models, set OPENROUTER_API_KEY, or define imageModels in settings.json")
 		}
 		ref = pickDefaultImageRef(store, avail)
 	}
@@ -197,7 +270,7 @@ func ResolveImageClient(_ context.Context, store *Store, cfg *setting.Data, over
 	// 2. Provider-qualified reference: provider[:auth]/modelID.
 	providerPart, modelID, ok := strings.Cut(ref, "/")
 	if !ok || strings.TrimSpace(modelID) == "" {
-		return nil, ImageTarget{}, fmt.Errorf("invalid image model reference %q: expected provider/model (e.g. openai:api_key/gpt-image-1 or google:api_key/gemini-2.5-flash-image) or a custom imageModels alias", ref)
+		return nil, ImageTarget{}, fmt.Errorf("invalid image model reference %q: expected provider/model (e.g. openai:api_key/gpt-image-1 or google:api_key/gemini-3.1-flash-image) or a custom imageModels alias", ref)
 	}
 	providerPart = strings.ToLower(strings.TrimSpace(providerPart))
 	modelID = strings.TrimSpace(modelID)
@@ -302,7 +375,7 @@ func ResolveImageClient(_ context.Context, store *Store, cfg *setting.Data, over
 		if err != nil {
 			return nil, ImageTarget{}, err
 		}
-		return client, ImageTarget{Ref: "custom/" + modelID, Provider: "custom", ModelID: modelID, API: ai.APIOpenAIImages}, nil
+		return client, ImageTarget{Ref: "custom:api_key/" + modelID, Provider: "custom:api_key", ModelID: modelID, API: ai.APIOpenAIImages}, nil
 
 	default:
 		return nil, ImageTarget{}, fmt.Errorf("unsupported image provider %q in %q (supported: openai, google, google:vertex, openrouter, custom, or imageModels aliases)", providerPart, ref)
@@ -397,4 +470,8 @@ func hasOpenAIImageKey(store *Store) bool {
 		return true
 	}
 	return store != nil && store.IsConnected(OpenAI, AuthAPIKey)
+}
+
+func hasOpenRouterImageKey() bool {
+	return strings.TrimSpace(secret.Resolve("OPENROUTER_API_KEY")) != ""
 }

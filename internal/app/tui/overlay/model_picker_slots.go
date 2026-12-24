@@ -596,6 +596,8 @@ func imageProviderHeader(provider string) string {
 		return "OpenAI · Direct API"
 	case "openrouter":
 		return "OpenRouter"
+	case "custom:api_key":
+		return "Custom · Direct API"
 	case "custom":
 		return "Custom (imageModels)"
 	default:

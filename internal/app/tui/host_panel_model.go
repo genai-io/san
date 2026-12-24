@@ -724,6 +724,26 @@ func (h *Host) openModelPicker() {
 	picker.SetMaxHeightPct(96)
 
 	h.showCardOverlaySized(picker, 98, 220, 96)
+
+	// Refresh live image models (OpenAI /v1/models, Google /v1beta/models,
+	// OpenRouter /api/v1/models) in the background when the cache is stale.
+	if llm.ImageModelCacheStale(h.store) {
+		store := h.store
+		var snap *setting.Data
+		if h.settings != nil {
+			snap = h.settings.Snapshot()
+		}
+		go func() {
+			n, _ := llm.RefreshImageModels(context.Background(), store, snap)
+			if n == 0 {
+				return
+			}
+			h.engine.Update(func() {
+				picker.SetAutoConfig(h.buildAutoPoolConfig())
+				h.engine.RequestRender()
+			})
+		}()
+	}
 }
 
 func (h *Host) applyMainSlotLive() {
