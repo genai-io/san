@@ -7,7 +7,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/genai-io/san/internal/app/cli"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 var (
@@ -19,7 +21,7 @@ var (
 func init() {
 	exportCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "Output file path (default: san-session-<id>.<ext>)")
 	exportCmd.Flags().StringVar(&exportFormat, "format", "html", "Export format: html or jsonl")
-	exportCmd.Flags().BoolVar(&exportFullTree, "full-tree", false, "Include all session branches (JSONL only)")
+	exportCmd.Flags().BoolVar(&exportFullTree, "full-tree", false, "Include all session branches (HTML and JSONL)")
 	rootCmd.AddCommand(exportCmd)
 }
 
@@ -34,7 +36,7 @@ When session-id is omitted, exports the most recent non-empty session.
 
 Examples:
   san export
-  san export -o transcript.html
+  san export --full-tree -o tree.html
   san export --format jsonl -o branch.jsonl
   san export --format jsonl --full-tree <session-id>`,
 	Args: cobra.MaximumNArgs(1),
@@ -55,7 +57,11 @@ Examples:
 		if err != nil {
 			return err
 		}
-		fmt.Println(written)
+		out := written
+		if fi, statErr := os.Stdout.Stat(); statErr == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			out = ansi.Hyperlink(written, launcher.FileURL(written))
+		}
+		fmt.Println(out)
 		return nil
 	},
 }

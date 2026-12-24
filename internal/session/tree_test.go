@@ -399,6 +399,252 @@ func TestExportJSONLAndHTML(t *testing.T) {
 	}
 }
 
+func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
+	ctx := context.Background()
+	store := OpenMemoryStore("mem-proj", "/mem", "/mem")
+	defer store.Close()
+
+	s, err := store.Create(ctx, CreateOptions{ID: "exp-hist"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// seq 2: initial model + shared user turn
+	if err := s.Append(ctx,
+		Event{Payload: SessionUpdatePayload{Config: &ConfigPatch{Model: SetField("claude-sonnet-4")}}},
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "initial prompt")}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	u1Seq := s.Head()
+	// branch A work
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-a", ai.RoleUser, "branch A attempt")}}}); err != nil {
+		t.Fatal(err)
+	}
+	branchASeq := s.Head()
+	// branch.summarize onto u1Seq summarizing branch A
+	if err := s.SummarizeBranch(ctx, u1Seq, branchASeq, eventText("bsum", ai.RoleUser, "Branch A deadlocked"), nil, &CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	// model switch on branch B (claude-sonnet-4 -> gpt-5)
+	if err := s.Append(ctx, Event{Payload: SessionUpdatePayload{Config: &ConfigPatch{Model: SetField("gpt-5")}}}); err != nil {
+		t.Fatal(err)
+	}
+	// seq 6: noisy user message
+	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-noise", ai.RoleUser, "noisy log")}}}); err != nil {
+		t.Fatal(err)
+	}
+	noiseSeq := s.Head()
+	// seq 7: context.edit omitting noisy message
+	if err := s.EditContext(ctx, ContextEditPayload{
+		Target:    noiseSeq,
+		MessageID: "u-noise",
+		Content:   ClearField[ai.Content](),
+		Reason:    "overflow_recovery",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// context.compact through u1Seq
+	if err := s.Append(ctx, Event{Payload: ContextCompactPayload{
+		Through:      u1Seq,
+		TokensBefore: 12000,
+		Summary:      eventText("csum", ai.RoleUser, "Compacted summary"),
+		Details:      &CompactDetails{ModifiedFiles: []string{"client.go"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// formatted annotation
+	if err := s.Append(ctx, Event{Payload: AnnotationAddPayload{Text: `/memory-recalled {"titles":["auth-guide"]}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAttrs(ctx, "exp-hist", AttrsPatch{
+		Labels: map[uint64]PatchField[string]{u1Seq: SetField("baseline"), branchASeq: SetField("dead-end")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// Single-branch HTML shows history mutations and hides sibling branch A.
+	singleBytes, err := store.Export(ctx, "exp-hist", ExportOptions{Format: ExportHTML})
+	if err != nil {
+		t.Fatal(err)
+	}
+	single := string(singleBytes)
+	for _, want := range []string{
+		"baseline",
+		"Summarized from #4 [dead-end]",
+		"read: auth.go",
+		"model → gpt-5",
+		"omitted",
+		"overflow_recovery",
+		"Compacted through #3",
+		"12000 tokens before",
+		"modified: client.go",
+		"compacted",
+		"Active model context only",
+		"Memory recalled: auth-guide",
+	} {
+		if !strings.Contains(single, want) {
+			t.Fatalf("single-branch HTML missing %q:\n%s", want, single)
+		}
+	}
+	if strings.Contains(single, "branch A attempt") {
+		t.Fatalf("single-branch HTML leaked sibling branch A:\n%s", single)
+	}
+
+	// FullTree HTML includes the interactive session tree and both branches.
+	fullBytes, err := store.Export(ctx, "exp-hist", ExportOptions{Format: ExportHTML, FullTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := string(fullBytes)
+	for _, want := range []string{
+		"Session Tree (2 branches)",
+		"branch A attempt",
+		"noisy log",
+		`data-branch="4"`,
+		`class="tree-btn`,
+		`id="tree-search"`,
+		`id="toggle-tree"`,
+	} {
+		if !strings.Contains(full, want) {
+			t.Fatalf("full-tree HTML missing %q:\n%s", want, full)
+		}
+	}
+
+	// Verify bookkeeping HEAD (inference.finish) rolls up in HTML tree instead of leaking,
+	// superseded compactions are marked inactive, per-response KV cache & token usage appear,
+	// tool executions show name+detail in Default, reminders collapse cleanly, and ResolveTarget strips reminders.
+	s2, err := store.Create(ctx, CreateOptions{ID: "exp-edge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remUser := eventText("u-rem", ai.RoleUser, "<system-reminder source=\"environment\">\ncwd: /tmp\n</system-reminder>\n\nreal prompt")
+	if err := s2.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{remUser}}}); err != nil {
+		t.Fatal(err)
+	}
+	remSeq := s2.Head()
+	snap2 := s2.Snapshot()
+	inf, err := s2.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "t1",
+		Provider: "test",
+		Model:    ai.Model{ID: "claude-sonnet-4"},
+		Request:  &ai.Request{Messages: snap2.Messages()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolCallMsg := ai.Message{
+		ID:   "a1",
+		Role: ai.RoleAssistant,
+		Content: ai.Content{
+			ai.ToolCallBlock(ai.ToolCall{ID: "call-read-1", Name: "Read", Input: `{"file_path":"internal/auth/client.go"}`}),
+		},
+	}
+	if err := inf.Finish(ctx, &ai.Response{
+		Content:    toolCallMsg.Content,
+		StopReason: ai.StopToolUse,
+		Usage:      ai.Usage{Input: 300, Output: 90, CacheRead: 4200, CacheWrite: 150},
+	}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{toolCallMsg}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	trMsg := ai.ToolResultsMessage(ai.ToolResult{ToolCallID: "call-read-1", ToolName: "Read", Content: ai.TextContent("package auth")})
+	trMsg.ID = "tr1"
+	if err := s2.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{trMsg}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Repeating the same model/provider in session.update should NOT emit a noisy no-op card.
+	if err := s2.Append(ctx, Event{Payload: SessionUpdatePayload{
+		Config: &ConfigPatch{Provider: SetField("test"), Model: SetField("claude-sonnet-4")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	snap2b := s2.Snapshot()
+	inf2, err := s2.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "t2",
+		Provider: "test",
+		Model:    ai.Model{ID: "claude-sonnet-4"},
+		Request:  &ai.Request{Messages: snap2b.Messages()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inf2.Finish(ctx, &ai.Response{
+		Content:    ai.TextContent("reply **two** with `san` <script>alert(1)</script>"),
+		StopReason: ai.StopEndTurn,
+		Usage:      ai.Usage{Input: 5000, Output: 110, CacheRead: 0},
+	}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a2", ai.RoleAssistant, "reply **two** with `san` <script>alert(1)</script>")}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Append(ctx,
+		Event{Payload: ContextCompactPayload{Through: remSeq, Summary: eventText("cs1", ai.RoleUser, "old summary")}},
+		Event{Payload: ContextCompactPayload{Through: remSeq, Summary: eventText("cs2", ai.RoleUser, "new summary")}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	_ = s2.Close()
+
+	tree2, err := store.ReadTree(ctx, "exp-edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, ok := tree2.ResolveTarget(remSeq); !ok || target.EditorText != "real prompt" {
+		t.Fatalf("ResolveTarget should strip system-reminder, got %+v ok=%v", target, ok)
+	}
+	edgeHTML, err := store.Export(ctx, "exp-edge", ExportOptions{Format: ExportHTML, FullTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := string(edgeHTML)
+	if strings.Contains(edge, "inference.finish") {
+		t.Fatalf("full-tree HTML leaked inference.finish bookkeeping node:\n%s", edge)
+	}
+	if strings.Contains(edge, "session update") {
+		t.Fatalf("no-op session.update should not render a card:\n%s", edge)
+	}
+	if strings.Contains(edge, `<section class="msg tool">`) {
+		t.Fatalf("matched tool result should merge into assistant card rather than rendering a separate tool card:\n%s", edge)
+	}
+	if strings.Contains(edge, "<script>alert(1)</script>") {
+		t.Fatalf("assistant markdown leaked raw script tag:\n%s", edge)
+	}
+	for _, want := range []string{
+		"superseded",
+		`data-filter="default"`,
+		`data-filter="no-tools"`,
+		`data-filter="user"`,
+		`data-filter="labeled"`,
+		`data-filter="all"`,
+		`data-kind="tool" data-default="1" data-tool="1"`,
+		`Read internal/auth/client.go`,
+		`Tool: Read <span class="tool-detail">internal/auth/client.go</span>`,
+		`<div class="tool-part-hdr">Input</div>`,
+		`<div class="tool-part-hdr">Result</div>`,
+		`package auth`,
+		`<div class="md"><p>reply <strong>two</strong> with <code>san</code>`,
+		`<summary>Reminder · Environment</summary>`,
+		`Expand reminders`,
+		"KV Cache:",
+		"ctx 4.5k",
+		"in 300 · out 90",
+		"cache read 4200 (93% hit)",
+		"cache write 150",
+		"cache read 0 (miss)",
+	} {
+		if !strings.Contains(edge, want) {
+			t.Fatalf("expected %q in exported HTML:\n%s", want, edge)
+		}
+	}
+	if _, err := store.Export(ctx, "exp-edge", ExportOptions{Format: ExportJSONL, FullTree: true, Seq: 99999}); err == nil {
+		t.Fatal("expected error for invalid Seq with FullTree JSONL export")
+	}
+}
+
 func TestAppendInvalidSelfParentDoesNotHang(t *testing.T) {
 	ctx := context.Background()
 	store := OpenMemoryStore("mem-proj", "/mem", "/mem")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/session"
@@ -14,7 +15,7 @@ import (
 // ExportOptions configures CLI session export.
 type ExportOptions struct {
 	Format   session.ExportFormat // html (default) or jsonl
-	FullTree bool                 // include all branches when Format is jsonl
+	FullTree bool                 // include all branches (html and jsonl)
 	OutPath  string
 }
 
@@ -44,7 +45,7 @@ func Export(ctx context.Context, cwd, sessionID string, opts ExportOptions) (wri
 		}
 		sessionID = page.Items[0].SessionID
 	}
-	format := opts.Format
+	format := session.ExportFormat(strings.ToLower(string(opts.Format)))
 	if format == "" {
 		format = session.ExportHTML
 	}

@@ -13,11 +13,13 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 // ── /tree ───────────────────────────────────────────────────────────────────
@@ -32,11 +34,14 @@ func (h *Host) openTreePanel() {
 		h.addAnnotation(chat.AnnotationInfo, "Session tree is empty. Send a message first.")
 		return
 	}
-	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, overlay.TreeFilterDefault)
+	currentMode := overlay.TreeFilterDefault
+	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, currentMode)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount: visibleBranches,
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
-			items, _, _, _ := buildTreeOverlayData(tree, mode)
+			currentMode = mode
+			var items []overlay.TreeNodeItem
+			items, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, mode)
 			return items
 		},
 		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
@@ -63,11 +68,41 @@ func (h *Host) openTreePanel() {
 				return err
 			}
 			tree = h.session.Tree()
-			_, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, overlay.TreeFilterDefault)
+			_, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, currentMode)
 			return nil
+		},
+		OnExport: func(seq uint64) (string, error) {
+			written, err := h.exportCurrentSession(session.ExportOptions{
+				Format:   session.ExportHTML,
+				Seq:      seq,
+				FullTree: true,
+			}, "")
+			if err != nil {
+				return "", err
+			}
+			display := chat.ShortenPathForProject(written, h.cwd)
+			fileURL := launcher.FileURL(written)
+			h.appendDocumentNode(chat.NewLinkAnnotation(
+				chat.AnnotationSuccess,
+				"Exported session to ",
+				display,
+				fileURL,
+			))
+			return ansi.Hyperlink(display, fileURL), nil
+		},
+		OnOpenURL: func(u string) {
+			_ = launcher.OpenURL(u)
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()
+			if !summarize {
+				if target, ok := tree.ResolveTarget(seq); ok {
+					if h.switchBranch(target.Head, false, "") && target.EditorText != "" && h.view != nil && h.view.Composer != nil {
+						h.view.Composer.SetText(target.EditorText)
+					}
+					return
+				}
+			}
 			h.switchBranch(seq, summarize, "")
 		},
 		OnCancel: h.dismissOverlay,
@@ -75,13 +110,13 @@ func (h *Host) openTreePanel() {
 	h.showCardOverlaySized(panel, 98, 220, 96)
 }
 
-func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
+func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
 	if h.session == nil {
-		return
+		return false
 	}
 	if h.streaming || h.compacting || h.branchSummarizing {
 		h.addAnnotation(chat.AnnotationWarning, "Cannot switch branches while busy.")
-		return
+		return false
 	}
 	owner := h.session
 	tree := owner.Tree()
@@ -92,7 +127,7 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 			client = resolved.Client(h.store, 0)
 		} else {
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
-			return
+			return false
 		}
 		if client != nil {
 			notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
@@ -153,22 +188,23 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) {
 					h.drainIdleQueues()
 				})
 			}()
-			return
+			return true
 		}
 	}
 	ctx := context.Background()
 	if h.runtime != nil && h.runtime.Active() {
 		if _, err := h.runtime.SwitchBranch(ctx, h.session, target); err != nil {
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: %v", err))
-			return
+			return false
 		}
 	} else if err := h.session.SwitchBranch(ctx, target); err != nil {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: %v", err))
-		return
+		return false
 	}
 	h.resetRecap()
 	h.rebuildTranscriptFromSession()
 	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
+	return true
 }
 
 var systemReminderTagRe = regexp.MustCompile(`(?s)<system-reminder(?:\s[^>]*)?>(.*?)</system-reminder>`)
@@ -229,15 +265,18 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		}
 	}
 
-	showNode := func(n *session.Node, visibleKids int) bool {
+	showNode := func(n *session.Node, visibleKids int, hasRolledLabel bool) bool {
 		if n.Seq == 1 {
 			return true
 		}
 		// Keep non-dialogue bookkeeping events (e.g. inference.start / inference.finish)
-		// out of Default and User views; their HEAD/Label rolls up to the nearest
-		// visible ancestor message node.
+		// out of Default, User and Labeled views; their HEAD/Label rolls up to the
+		// nearest visible ancestor message node.
 		if isBookkeeping(n) {
 			return mode == overlay.TreeFilterAll && (n.Seq == head || n.Label != "" || visibleKids > 1)
+		}
+		if mode == overlay.TreeFilterLabeled {
+			return n.Seq == head || n.Label != "" || hasRolledLabel || visibleKids > 1
 		}
 		if n.Seq == head || n.Label != "" || visibleKids > 1 {
 			return true
@@ -291,7 +330,7 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 				rolledLabel = res.rolledLabel
 			}
 		}
-		if showNode(n, len(kids)) {
+		if showNode(n, len(kids), rolledLabel != "") {
 			lbl := n.Label
 			if lbl == "" {
 				lbl = rolledLabel
@@ -304,6 +343,15 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 					label:      lbl,
 					rolledSeqs: rolledSeqs,
 				}},
+			}
+		}
+		// Only bookkeeping nodes roll labels upward; hidden dialogue nodes
+		// (e.g. assistant turns filtered out in User mode) must not transfer
+		// their bookkeeping labels onto an unrelated ancestor user node.
+		if !isBookkeeping(n) {
+			return compactResult{
+				nodes:      kids,
+				rolledHead: n.Seq == head || rolledHead,
 			}
 		}
 		lbl := n.Label
@@ -443,6 +491,16 @@ func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[u
 			return "branch", fromTag, fromTag
 		}
 		return "branch", fromTag + ": " + summary, fromTag + "\n" + strings.TrimSpace(p.Summary.Text())
+	case *session.ContextEditPayload:
+		action := "replaced"
+		if p.Content.Value == nil {
+			action = "omitted"
+		}
+		preview := fmt.Sprintf("#%d %s", p.Target, action)
+		if p.Reason != "" {
+			preview += " (" + p.Reason + ")"
+		}
+		return "edit", preview, preview
 	default:
 		return string(e.Type), "", ""
 	}
@@ -480,6 +538,16 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 			ts = time.Unix(e.Time, 0)
 		}
 		metaLines = append(metaLines, "time:  "+ts.Local().Format("2006-01-02 15:04:05"))
+	}
+	if snap, err := tree.SnapshotAt(e.Seq); err == nil {
+		active, total := len(snap.Messages()), len(snap.AllMessages())
+		ctxLine := fmt.Sprintf("context: %d active / %d total msgs", active, total)
+		if !isHead {
+			if left := len(tree.Abandoned(tree.Head(), e.Seq)); left > 0 {
+				ctxLine += fmt.Sprintf(" · switching leaves %d event(s)", left)
+			}
+		}
+		metaLines = append(metaLines, ctxLine)
 	}
 	sections := []overlay.TreeDetailSection{{
 		Kind:  overlay.TreeDetailMeta,
@@ -615,6 +683,32 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 			Body:  strings.Join(info, "\n"),
 		})
 		appendMessage(p.Summary)
+	case *session.ContextEditPayload:
+		action := "replaced in model context"
+		if p.Content.Value == nil {
+			action = "omitted from model context"
+		}
+		info := []string{
+			fmt.Sprintf("target: #%d (%s)", p.Target, p.MessageID),
+			"action: " + action,
+		}
+		if p.Reason != "" {
+			info = append(info, "reason: "+p.Reason)
+		}
+		sections = append(sections, overlay.TreeDetailSection{
+			Kind:  overlay.TreeDetailSummary,
+			Title: "context.edit",
+			Body:  strings.Join(info, "\n"),
+		})
+		if p.Content.Value != nil {
+			if txt := strings.TrimSpace(p.Content.Value.Text()); txt != "" {
+				sections = append(sections, overlay.TreeDetailSection{
+					Kind:  overlay.TreeDetailText,
+					Title: "replacement content",
+					Body:  txt,
+				})
+			}
+		}
 	default:
 		if raw, err := json.MarshalIndent(e.Payload, "", "  "); err == nil {
 			sections = append(sections, overlay.TreeDetailSection{

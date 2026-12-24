@@ -220,20 +220,25 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
     └─ ◉ #8  branch     summary of #7
   ›    ● #9  user       [good-B] Try approach B: context.WithTimeout  HEAD
 
-  ↑↓ Select   Enter Switch   s Summary   l Label   f Filter: all   / Search   Esc Close
+  ↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close
 ```
 
 - **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
   `Parent(U)` and pre-fills the editor with `U`'s text so editing and
   resubmitting forks a sibling branch naturally.
-- **`Enter` on any other node `N`**: moves `Head` to `N` with an empty editor.
-- **`s`**: runs `runtime.SummarizeBranchRequest` (two-pass
-  `core.PrepareBranchSummary` accumulating `ReadFiles`/`ModifiedFiles` and
-  reverse token-budgeted message selection) and commits `branch.summarize`.
-- **`l`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
-  without acquiring the writer lock; **`/`** searches nodes (including tool
-  names and arguments) live and **`f`** cycles filters
-  (`all` / `turns` / `user` / `labeled`).
+- **`Enter` on any other node `N`**: moves `Head` to `N` without replacing
+  your current editor draft.
+- **`Space` / `Ctrl+O`**: opens the structured node inspector showing full
+  content, reminders, tool calls/results, `context.edit` patches, and active
+  branch context counts.
+- **`Ctrl+S`** (or `/tree summarize <seq> [focus]`): runs
+  `runtime.SummarizeBranchRequest` (two-pass `core.PrepareBranchSummary`
+  accumulating `ReadFiles`/`ModifiedFiles` and reverse token-budgeted message
+  selection) and commits `branch.summarize`.
+- **`Ctrl+L`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
+  without acquiring the writer lock; **`Ctrl+E`** exports a self-contained
+  full-tree HTML viewer; typing filters nodes live and **`Tab`** cycles
+  `Default` / `User` / `Labeled` / `All`.
 
 ### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
 
@@ -318,12 +323,16 @@ san --no-session
 san -r <session-id>
 san -r <session-id>@5
 
-# Export active branch to standalone HTML or JSONL
+# Export active branch to standalone HTML (with history changes) or JSONL
 san export -o transcript.html
 san export --format jsonl -o active-branch.jsonl
 
-# Export full session tree including all sibling branches
+# Export full session tree including all sibling branches (HTML or JSONL)
+san export --full-tree -o full-tree.html
 san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
+
+# Inside interactive TUI, export the current branch path (or --full-tree)
+# /export [--full-tree] [path]   (.jsonl path exports JSONL)
 ```
 
 ---

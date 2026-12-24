@@ -22,6 +22,9 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 	var canceled bool
 	var labeledSeq uint64
 	var labeledText string
+	var exportedSeq uint64
+	var openedURL string
+	const exportURL = "file:///tmp/session.html"
 
 	panel := NewTreePanel(TreePanelOptions{
 		BranchCount: 2,
@@ -45,6 +48,13 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 			labeledSeq = seq
 			labeledText = label
 			return nil
+		},
+		OnExport: func(seq uint64) (string, error) {
+			exportedSeq = seq
+			return ansi.Hyperlink("session.html", exportURL), nil
+		},
+		OnOpenURL: func(u string) {
+			openedURL = u
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			switchedSeq = seq
@@ -135,6 +145,25 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatalf("expected statusText cleared on navigation, got %q", panel.statusText)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})
+
+	// Ctrl+E exports from the selected node and sets clickable statusText.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	if exportedSeq != 2 || !strings.Contains(panel.statusText, "session.html") {
+		t.Fatalf("Ctrl+E got (seq=%d, status=%q), want (2, contains session.html)", exportedSeq, panel.statusText)
+	}
+	exportedRows := panel.Render(ctx, 84)
+	clicked := false
+	for y, row := range exportedRows {
+		plain := ansi.Strip(row)
+		if idx := strings.Index(plain, "session.html"); idx >= 0 {
+			panel.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: ansi.Width(plain[:idx]), Y: y})
+			clicked = true
+			break
+		}
+	}
+	if !clicked || openedURL != exportURL {
+		t.Fatalf("clicking exported status link: clicked=%v openedURL=%q, want %q", clicked, openedURL, exportURL)
+	}
 
 	// Enter triggers normal switch.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})

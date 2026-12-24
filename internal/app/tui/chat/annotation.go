@@ -52,25 +52,73 @@ func (a *Annotation) Set(kind AnnotationKind, text string) {
 	a.Changed()
 }
 
+func annotationChrome(th *theme.Theme, kind AnnotationKind) (prefix string, bodyClr theme.Color) {
+	bodyClr = th.Muted
+	switch kind {
+	case AnnotationSuccess:
+		prefix = th.Fg(th.Success, "✓ ")
+	case AnnotationWarning:
+		prefix = th.Fg(th.Warning, "⚠ ")
+	case AnnotationError:
+		prefix = th.Fg(th.Error, "✗ ")
+		bodyClr = th.Text
+	default:
+		prefix = th.Fg(th.Dim, "○ ")
+	}
+	return prefix, bodyClr
+}
+
+func NewLinkAnnotation(kind AnnotationKind, prefix, label, targetURL string) *Annotation {
+	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
+		th := ctx.ThemeOrDefault()
+		icon, bodyClr := annotationChrome(th, kind)
+		prefixW := ansi.Width(icon)
+		innerW := max(1, cols-1-prefixW)
+		contPad := strings.Repeat(" ", prefixW)
+
+		linkStyle := th.Style().Fg(th.Accent).Underline()
+		renderLink := func(seg string) string {
+			styled := linkStyle.Render(seg)
+			if targetURL == "" {
+				return styled
+			}
+			return ansi.Hyperlink(styled, targetURL)
+		}
+
+		var rows []string
+		if ansi.Width(prefix)+ansi.Width(label) <= innerW {
+			rows = []string{th.Fg(bodyClr, prefix) + renderLink(label)}
+		} else {
+			if p := strings.TrimRight(prefix, " "); p != "" {
+				rows = append(rows, WrapStyled(p, innerW, func(line string) string {
+					return th.Fg(bodyClr, line)
+				})...)
+			}
+			for _, seg := range WrapProse(label, innerW) {
+				rows = append(rows, renderLink(seg))
+			}
+		}
+
+		out := make([]string, 0, len(rows)+1)
+		for i, wl := range rows {
+			if i == 0 {
+				out = append(out, icon+wl)
+			} else {
+				out = append(out, contPad+wl)
+			}
+		}
+		out = append(out, "")
+		return out
+	})
+}
+
 func (a *Annotation) Render(ctx tui.RenderContext, width int) []string {
 	return a.Cache(ctx, width, func(cols int) []string {
 		if a.render != nil {
 			return a.render(ctx, cols)
 		}
 		th := ctx.ThemeOrDefault()
-		var prefix string
-		bodyClr := th.Muted
-		switch a.kind {
-		case AnnotationSuccess:
-			prefix = th.Fg(th.Success, "✓ ")
-		case AnnotationWarning:
-			prefix = th.Fg(th.Warning, "⚠ ")
-		case AnnotationError:
-			prefix = th.Fg(th.Error, "✗ ")
-			bodyClr = th.Text
-		default:
-			prefix = th.Fg(th.Dim, "○ ")
-		}
+		prefix, bodyClr := annotationChrome(th, a.kind)
 		prefixW := ansi.Width(prefix)
 		innerW := max(1, cols-1-prefixW)
 		contPad := strings.Repeat(" ", prefixW)

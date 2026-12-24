@@ -282,6 +282,10 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleTreeCommand(args)
 		return true
 
+	case "export":
+		h.handleExportCommand(args)
+		return true
+
 	case "fork":
 		h.forkCurrentSession()
 		return true
@@ -693,6 +697,7 @@ func (h *Host) openCommandPalette() {
 		{ID: "/settings", Name: "Settings", Meta: "/settings", Description: "Appearance, permissions, context bar, git bar, preview lines"},
 		{ID: "/resume", Name: "Resume Session", Meta: "/resume", Description: "Browse, resume, fork, or delete saved sessions"},
 		{ID: "/tree", Name: "Session Tree", Meta: "/tree", Description: "Browse history and switch branches in this session"},
+		{ID: "/export", Name: "Export Session", Meta: "/export", Description: "Export this session to standalone HTML or JSONL"},
 		{ID: "/memory", Name: "Memory & Instructions", Meta: "/memory", Description: "Inspect AGENTS.md files and repository auto-memory"},
 		{ID: "/reflect", Name: "Reflection", Meta: "/reflect", Description: "Configure Auto Memory, Auto Skill, and Recap"},
 		{ID: "/autopilot", Name: "Autopilot", Meta: "/autopilot", Description: "Configure autopilot steers, continuations, and mission"},

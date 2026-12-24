@@ -86,8 +86,9 @@ tree via `Parent` (`1 <= Parent < Seq`):
   at the path's LCA, copying only referenced blobs, and detaching live group
   hints and unfinished background workers. `ForkOptions{FullTree: true}`
   clones the entire tree prefix unchanged.
-- `Store.Export` writes portable `ExportJSONL` (active branch or full tree)
-  and standalone `ExportHTML` without acquiring the writer lock.
+- `Store.Export` writes portable `ExportJSONL` and standalone `ExportHTML`
+  (active branch with history/context mutation markers, or interactive full
+  tree when `FullTree: true`) without acquiring the writer lock.
 - `Delete`, `Restore` and `Clean` manage whole-directory trash (7-day purge
   window), immediate permanent removal (`DeleteOptions{Permanent: true}`), pin
   protection, dry-run retention and unreferenced blob GC.

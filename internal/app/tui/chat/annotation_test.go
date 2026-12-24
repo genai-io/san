@@ -158,3 +158,54 @@ func TestAutoRouteAnnotationAndStatusBarDisplay(t *testing.T) {
 		t.Fatalf("unavailable auto status bar = %q", unavail)
 	}
 }
+
+func TestLinkAnnotationHyperlinkAndWrapping(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	fileURL := "file:///tmp/san-session-ff083feb3ea00c4a9034d68c.html"
+	label := "san-session-ff083feb3ea00c4a9034d68c.html"
+	ann := NewLinkAnnotation(AnnotationSuccess, "Exported session to ", label, fileURL)
+
+	wide := ann.Render(ctx, 100)
+	if len(wide) < 2 {
+		t.Fatalf("wide rows = %d, want >= 2", len(wide))
+	}
+	plain := ansi.Strip(wide[0])
+	if plain != "✓ Exported session to "+label {
+		t.Fatalf("plain = %q, want %q", plain, "✓ Exported session to "+label)
+	}
+	if got := ansi.LinkAt(wide[0], ansi.Width("✓ Exported")); got != "" {
+		t.Fatalf("prefix should not be linked, got %q", got)
+	}
+	linkStart := ansi.Width("✓ Exported session to ")
+	if got := ansi.LinkAt(wide[0], linkStart); got != fileURL {
+		t.Fatalf("LinkAt(start) = %q, want %q", got, fileURL)
+	}
+	if got := ansi.LinkAt(wide[0], linkStart+len(label)-1); got != fileURL {
+		t.Fatalf("LinkAt(end) = %q, want %q", got, fileURL)
+	}
+
+	// Narrow width wraps the filename across multiple rows; every wrapped part of the label must remain clickable.
+	narrow := ann.Render(ctx, 34)
+	if len(narrow) < 3 {
+		t.Fatalf("expected wrapped rows at cols=34, got %d: %#v", len(narrow), narrow)
+	}
+	var linkedRows int
+	for _, row := range narrow {
+		p := ansi.Strip(row)
+		if idx := strings.Index(p, "san-session"); idx >= 0 {
+			if got := ansi.LinkAt(row, ansi.Width(p[:idx])); got != fileURL {
+				t.Fatalf("wrapped row start LinkAt = %q, want %q (row=%q)", got, fileURL, row)
+			}
+			linkedRows++
+		}
+		if idx := strings.Index(p, ".html"); idx >= 0 {
+			if got := ansi.LinkAt(row, ansi.Width(p[:idx])); got != fileURL {
+				t.Fatalf("wrapped row tail LinkAt = %q, want %q (row=%q)", got, fileURL, row)
+			}
+			linkedRows++
+		}
+	}
+	if linkedRows < 2 {
+		t.Fatalf("expected filename split across >=2 linked rows, got linkedRows=%d rows=%#v", linkedRows, narrow)
+	}
+}

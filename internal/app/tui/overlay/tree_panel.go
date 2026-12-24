@@ -16,6 +16,7 @@ type TreeFilterMode int
 const (
 	TreeFilterDefault TreeFilterMode = iota
 	TreeFilterUser
+	TreeFilterLabeled
 	TreeFilterAll
 )
 
@@ -58,6 +59,8 @@ type TreePanelOptions struct {
 	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
 	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
 	OnLabel     func(seq uint64, label string) error
+	OnExport    func(seq uint64) (string, error)
+	OnOpenURL   func(url string)
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
@@ -93,9 +96,10 @@ type TreePanel struct {
 	tabRowY    int
 	firstListY int
 	visibleEnd int
+	lastRows   []string
 }
 
-var treeFilterTabs = []string{"Default", "User", "All"}
+var treeFilterTabs = []string{"Default", "User", "Labeled", "All"}
 
 func NewTreePanel(opts TreePanelOptions) *TreePanel {
 	p := &TreePanel{
@@ -410,6 +414,19 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 					p.Changed()
 				}
 				return true
+			case 'e', 'E':
+				if p.opts.OnExport != nil && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+					sel := p.filtered[p.selected]
+					if path, err := p.opts.OnExport(sel.Seq); err != nil {
+						p.statusText = err.Error()
+						p.statusErr = true
+					} else {
+						p.statusText = "Exported: " + path
+						p.statusErr = false
+					}
+					p.Changed()
+				}
+				return true
 			case 'u', 'U':
 				p.clearStatus()
 				p.query = nil
@@ -452,6 +469,14 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			p.Changed()
 		}
 		return tui.MouseResult{Handled: true}
+	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+		if p.opts.OnOpenURL != nil && e.Y >= 0 && e.Y < len(p.lastRows) {
+			if u := ansi.LinkAt(p.lastRows[e.Y], e.X); u != "" {
+				p.opts.OnOpenURL(u)
+				return tui.MouseResult{Handled: true}
+			}
+		}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
 		if e.Y == p.tabRowY {
@@ -504,7 +529,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			if len(wrapped) > budget {
 				hints = fmt.Sprintf("lines %d–%d of %d · %s", p.detailScroll+1, end, len(wrapped), hints)
 			}
-			return RenderCard(ctx, cols, CardFrame{
+			rows := RenderCard(ctx, cols, CardFrame{
 				Glyph:         "⎇",
 				Title:         "Session Tree",
 				Breadcrumb:    p.detailTitle,
@@ -514,6 +539,8 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 				MaxBodyHeight: budget,
 				Hints:         hints,
 			})
+			p.lastRows = rows
+			return rows
 		}
 
 		_, p.tabSpans = layoutTabStrip(th, treeFilterTabs, int(p.mode), inner)
@@ -552,6 +579,9 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		searchQuery := string(p.query)
 		searchHint := "Filter nodes by text, #seq, or label..."
 		hints := "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Tab filter · Esc close"
+		if p.opts.OnExport != nil {
+			hints = "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close"
+		}
 		if p.labeling {
 			searchQuery = string(p.labelInput)
 			searchHint = fmt.Sprintf("Label #%d (Enter to save, empty to clear)...", p.labelSeq)
@@ -560,7 +590,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			hints = "Type label · Enter save · Ctrl+U clear · Esc cancel"
 		}
 
-		return RenderCard(ctx, cols, CardFrame{
+		rows := RenderCard(ctx, cols, CardFrame{
 			Glyph:         "⎇",
 			Title:         "Session Tree",
 			Tagline:       tagline,
@@ -580,6 +610,8 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			StatusErr:     p.statusErr,
 			Hints:         hints,
 		})
+		p.lastRows = rows
+		return rows
 	})
 }
 

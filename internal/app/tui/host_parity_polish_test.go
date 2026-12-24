@@ -14,6 +14,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	agentruntime "github.com/genai-io/san/internal/runtime"
@@ -441,5 +442,144 @@ func TestFailedOrCanceledInferenceDoesNotSpawnZombieTools(t *testing.T) {
 	h.applyOutboxEvent(core.TurnEnded{Result: core.Result{StopReason: core.StopCanceled}})
 	if len(h.activeTools) != 0 {
 		t.Fatalf("expected TurnEnded to settle leftover activeTools, got %d", len(h.activeTools))
+	}
+}
+
+func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, _ := newTestHost(t, 100, 24)
+	ctx := context.Background()
+
+	u1 := ai.UserMessage("first question")
+	u1.ID = "u1"
+	u2 := ai.UserMessage("second question")
+	u2.ID = "u2"
+	if err := h.session.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{u1}}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{u2}}},
+	); err != nil {
+		t.Fatalf("append messages: %v", err)
+	}
+	u2Seq := h.session.Head()
+	if err := h.session.EditContext(ctx, session.ContextEditPayload{
+		Target:    u2Seq,
+		MessageID: "u2",
+		Content:   session.ClearField[ai.Content](),
+		Reason:    "trim-noise",
+	}); err != nil {
+		t.Fatalf("EditContext: %v", err)
+	}
+	editSeq := h.session.Head()
+
+	// 1. context.edit renders cleanly in tree rows and detail sections.
+	tree := h.session.Tree()
+	items := buildTreeOverlayItems(tree, overlay.TreeFilterDefault)
+	var editItem *overlay.TreeNodeItem
+	for i := range items {
+		if items[i].Seq == editSeq {
+			editItem = &items[i]
+			break
+		}
+	}
+	if editItem == nil || editItem.Kind != "edit" || !strings.Contains(editItem.Preview, "omitted") || !strings.Contains(editItem.Preview, "trim-noise") {
+		t.Fatalf("unexpected context.edit tree item: %+v", editItem)
+	}
+	editNode, ok := tree.Node(editSeq)
+	if !ok {
+		t.Fatalf("missing edit node #%d", editSeq)
+	}
+	detail := formatTreeNodeDetail(tree, editNode, true, true, "", nil)
+	var metaBody, summaryBody string
+	for _, sec := range detail {
+		if sec.Kind == overlay.TreeDetailMeta {
+			metaBody = sec.Body
+		}
+		if sec.Kind == overlay.TreeDetailSummary {
+			summaryBody = sec.Body
+		}
+	}
+	if !strings.Contains(metaBody, "context: 1 active / 2 total msgs") {
+		t.Fatalf("expected context summary in node detail meta, got:\n%s", metaBody)
+	}
+	if !strings.Contains(summaryBody, "omitted from model context") || !strings.Contains(summaryBody, "trim-noise") {
+		t.Fatalf("expected formatted context.edit detail, got:\n%s", summaryBody)
+	}
+
+	// 2. /export defaults to the current branch path HTML (with sidebar filters), supports --full-tree, and infers .jsonl.
+	pathOut := filepath.Join(t.TempDir(), "branch.html")
+	h.handleSlashCommand("/export " + pathOut)
+	pathData, err := os.ReadFile(pathOut)
+	if err != nil {
+		t.Fatalf("read exported branch HTML: %v", err)
+	}
+	if !strings.Contains(string(pathData), "trim-noise") || !strings.Contains(string(pathData), `data-filter="no-tools"`) {
+		t.Fatalf("unexpected default /export HTML output:\n%s", string(pathData))
+	}
+	// The transcript annotation must render a clickable OSC 8 file:// hyperlink to the exported file.
+	docRows := h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 200)
+	wantFileURL := launcher.FileURL(pathOut)
+	var sawClickableExport bool
+	for _, row := range docRows {
+		plain := ansi.Strip(row)
+		if idx := strings.Index(plain, "branch.html"); idx >= 0 && ansi.LinkAt(row, ansi.Width(plain[:idx])) == wantFileURL {
+			sawClickableExport = true
+			break
+		}
+	}
+	if !sawClickableExport {
+		t.Fatalf("expected clickable OSC 8 hyperlink %q for /export annotation in rows:\n%s", wantFileURL, strings.Join(docRows, "\n"))
+	}
+
+	htmlOut := filepath.Join(t.TempDir(), "session-tree.html")
+	h.handleSlashCommand("/export --full-tree " + htmlOut)
+	htmlData, err := os.ReadFile(htmlOut)
+	if err != nil {
+		t.Fatalf("read exported HTML: %v", err)
+	}
+	if !strings.Contains(string(htmlData), "Session Tree") || !strings.Contains(string(htmlData), "trim-noise") {
+		t.Fatalf("unexpected /export --full-tree HTML output:\n%s", string(htmlData))
+	}
+
+	jsonlOut := filepath.Join(t.TempDir(), "session.jsonl")
+	h.handleSlashCommand("/export " + jsonlOut)
+	jsonlData, err := os.ReadFile(jsonlOut)
+	if err != nil {
+		t.Fatalf("read exported JSONL: %v", err)
+	}
+	if !strings.Contains(string(jsonlData), `"type":"context.edit"`) {
+		t.Fatalf("unexpected /export inferred JSONL output:\n%s", string(jsonlData))
+	}
+
+	// Labeled filter mode shows root, HEAD, and labeled nodes.
+	if err := h.session.SetAttrs(ctx, session.AttrsPatch{
+		Labels: map[uint64]session.PatchField[string]{u2Seq: session.SetField("checkpoint")},
+	}); err != nil {
+		t.Fatalf("SetAttrs: %v", err)
+	}
+	labeledItems := buildTreeOverlayItems(h.session.Tree(), overlay.TreeFilterLabeled)
+	var sawCheckpoint bool
+	for _, it := range labeledItems {
+		if it.Seq == u2Seq && it.Label == "checkpoint" {
+			sawCheckpoint = true
+		}
+	}
+	if !sawCheckpoint {
+		t.Fatalf("TreeFilterLabeled missing labeled node #%d: %+v", u2Seq, labeledItems)
+	}
+
+	// 3. Selecting a user node in /tree resolves to its parent and pre-fills the composer.
+	h.openTreePanel()
+	panel, ok := h.activeOverlayComp.(*overlay.TreePanel)
+	if !ok {
+		t.Fatalf("expected TreePanel overlay, got %T", h.activeOverlayComp)
+	}
+	// Move from HEAD (editSeq) up to u2Seq and press Enter.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if h.session.Head() != u2Seq-1 {
+		t.Fatalf("Head after Enter on user node #%d = %d, want parent %d", u2Seq, h.session.Head(), u2Seq-1)
+	}
+	if got := h.view.Composer.Text(); got != "second question" {
+		t.Fatalf("Composer.Text() = %q, want %q", got, "second question")
 	}
 }

@@ -108,11 +108,12 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		"<summary>Thinking</summary>",
 		"inspecting files",
 		"Let me check both files.",
-		"<summary>Tool call: Read</summary>",
-		`<section class="msg tool">`,
-		"<summary>Tool result: Read</summary>",
+		`Tool: Read <span class="tool-detail">note.txt</span>`,
+		`<div class="tool-part-hdr">Input</div>`,
+		`<div class="tool-part-hdr">Result</div>`,
 		"hello from note",
-		`<summary class="err">Tool result: Read (error)</summary>`,
+		`<summary class="err">Tool: Read <span class="tool-detail">missing.txt</span> (error)`,
+		`<div class="tool-part-hdr err">Error</div>`,
 		"Finished reviewing.",
 	} {
 		if !strings.Contains(html, want) {
@@ -122,6 +123,7 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 	for _, forbid := range []string{
 		"<script>alert(1)</script>",
 		"system-reminder",
+		`<section class="msg tool">`,
 	} {
 		if strings.Contains(html, forbid) {
 			t.Fatalf("unexpected %q in HTML:\n%s", forbid, html)
@@ -164,5 +166,56 @@ func TestExportSessionErrors(t *testing.T) {
 	}
 	if _, err := ExportSession(context.Background(), cwd, "nonexistent-session", ""); err == nil {
 		t.Fatal("expected error for unknown session ID")
+	}
+}
+
+func TestExportFullTreeHTML(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	ctx := context.Background()
+
+	store, err := session.OpenStore(ctx, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.Create(ctx, session.CreateOptions{ID: "branched-cli", InitialCWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "u1", Role: ai.RoleUser, Content: ai.TextContent("shared root")}}}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "ua", Role: ai.RoleUser, Content: ai.TextContent("branch alpha")}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.SwitchBranch(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Append(ctx,
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{{ID: "ub", Role: ai.RoleUser, Content: ai.TextContent("branch beta")}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	treePath := filepath.Join(t.TempDir(), "tree.html")
+	if _, err := Export(ctx, cwd, "branched-cli", ExportOptions{
+		Format:   session.ExportHTML,
+		FullTree: true,
+		OutPath:  treePath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	treeData, err := os.ReadFile(treePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(treeData), "branch alpha") || !strings.Contains(string(treeData), "branch beta") || !strings.Contains(string(treeData), "Session Tree") {
+		t.Fatalf("unexpected full-tree HTML export:\n%s", string(treeData))
 	}
 }

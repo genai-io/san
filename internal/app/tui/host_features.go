@@ -20,7 +20,9 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
@@ -735,6 +737,70 @@ func (h *Host) handleTreeCommand(args string) {
 		return
 	}
 	h.addAnnotation(chat.AnnotationInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
+}
+
+func (h *Host) exportCurrentSession(opts session.ExportOptions, outPath string) (string, error) {
+	if h.session == nil || h.sessions == nil {
+		return "", fmt.Errorf("no active session to export")
+	}
+	ctx := context.Background()
+	if err := h.session.Save(ctx); err != nil {
+		return "", err
+	}
+	if opts.Format == "" {
+		opts.Format = session.ExportHTML
+	}
+	if opts.Format != session.ExportHTML && opts.Format != session.ExportJSONL {
+		return "", fmt.Errorf("unsupported export format %q (use html or jsonl)", opts.Format)
+	}
+	if outPath == "" {
+		outPath = filepath.Join(h.cwd, fmt.Sprintf("san-session-%s.%s", h.session.ID(), opts.Format))
+	} else if !filepath.IsAbs(outPath) {
+		outPath = filepath.Join(h.cwd, outPath)
+	}
+	data, err := h.sessions.Export(ctx, h.session.ID(), opts)
+	if err != nil {
+		return "", err
+	}
+	if err := atomicfile.WriteFile(outPath, data, 0o600); err != nil {
+		return "", err
+	}
+	return outPath, nil
+}
+
+func (h *Host) handleExportCommand(args string) {
+	const usage = "Usage: /export [--full-tree] [path]"
+	opts := session.ExportOptions{Format: session.ExportHTML}
+	var outPath string
+	for _, tok := range strings.Fields(strings.TrimSpace(args)) {
+		switch {
+		case tok == "--full-tree":
+			opts.FullTree = true
+		case strings.HasPrefix(tok, "-"):
+			h.addAnnotation(chat.AnnotationInfo, usage)
+			return
+		default:
+			if outPath != "" {
+				h.addAnnotation(chat.AnnotationInfo, usage)
+				return
+			}
+			outPath = tok
+		}
+	}
+	if strings.EqualFold(filepath.Ext(outPath), ".jsonl") {
+		opts.Format = session.ExportJSONL
+	}
+	written, err := h.exportCurrentSession(opts, outPath)
+	if err != nil {
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Export failed: %v", err))
+		return
+	}
+	h.appendDocumentNode(chat.NewLinkAnnotation(
+		chat.AnnotationSuccess,
+		"Exported session to ",
+		chat.ShortenPathForProject(written, h.cwd),
+		launcher.FileURL(written),
+	))
 }
 
 func (h *Host) handleMemoryCommand(args string) {
