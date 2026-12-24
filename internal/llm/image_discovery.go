@@ -21,8 +21,7 @@ import (
 )
 
 const (
-	imageModelCacheTTL  = 24 * time.Hour
-	imageDiscoverTimout = 6 * time.Second
+	imageDiscoverTimeout = 6 * time.Second
 )
 
 type imageModelCacheFile struct {
@@ -69,36 +68,77 @@ func saveImageModelCache(f imageModelCacheFile) error {
 	return atomicfile.WriteJSON(p, f, 0o600)
 }
 
-// ImageModelCacheStale reports whether any connected image-capable provider has
-// no fresh entry in ~/.san/cache/image-models.json.
-func ImageModelCacheStale(store *Store) bool {
-	cache := loadImageModelCache()
-	now := time.Now()
-	stale := func(key string) bool {
-		c, ok := cache.Providers[key]
-		return !ok || len(c.Models) == 0 || now.Sub(c.CachedAt) > imageModelCacheTTL
+// RemoveCachedImageModels clears cached image models for a disconnected provider.
+func RemoveCachedImageModels(provider ProviderID, auth AuthMethod) {
+	key := providerKey(provider, auth)
+	existing := loadImageModelCache()
+	if len(existing.Providers) == 0 {
+		return
 	}
-	if hasOpenAIImageKey(store) && stale("openai:api_key") {
-		return true
+	if _, ok := existing.Providers[key]; !ok {
+		return
 	}
-	if hasGoogleImageKey(store) && stale("google:api_key") {
-		return true
+	delete(existing.Providers, key)
+	_ = saveImageModelCache(existing)
+}
+
+// RefreshImageModelsForProvider dynamically queries one provider's live image
+// models (called on provider Connect or Refresh in /models) and saves them to
+// ~/.san/cache/image-models.json.
+func RefreshImageModelsForProvider(ctx context.Context, provider ProviderID, auth AuthMethod) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, imageDiscoverTimeout)
+	defer cancel()
+
+	client := &http.Client{Timeout: imageDiscoverTimeout}
+	key := providerKey(provider, auth)
+
+	var (
+		models []ImageModelEntry
+		err    error
+	)
+	switch key {
+	case "openai:api_key":
+		apiKey := secret.Resolve("OPENAI_API_KEY")
+		if apiKey == "" {
+			return 0, nil
+		}
+		base := cmp.Or(secret.Resolve("OPENAI_BASE_URL"), "https://api.openai.com/v1")
+		models, err = discoverOpenAIImageModels(ctx, client, base, apiKey)
+	case "google:api_key":
+		apiKey := cmp.Or(secret.Resolve("GOOGLE_API_KEY"), secret.Resolve("GEMINI_API_KEY"))
+		if apiKey == "" {
+			return 0, nil
+		}
+		base := cmp.Or(secret.Resolve("GOOGLE_BASE_URL"), secret.Resolve("GEMINI_BASE_URL"), "https://generativelanguage.googleapis.com")
+		models, err = discoverGoogleImageModels(ctx, client, base, apiKey)
+	default:
+		return 0, nil
 	}
-	if hasOpenRouterImageKey() && stale("openrouter") {
-		return true
+	if err != nil || len(models) == 0 {
+		return 0, err
 	}
-	return false
+
+	existing := loadImageModelCache()
+	if existing.Providers == nil {
+		existing.Providers = make(map[string]imageProviderCache)
+	}
+	existing.Providers[key] = imageProviderCache{
+		CachedAt: time.Now(),
+		Models:   models,
+	}
+	_ = saveImageModelCache(existing)
+	return len(models), nil
 }
 
 // RefreshImageModels dynamically queries connected providers (OpenAI /v1/models,
 // Google /v1beta/models, OpenRouter /api/v1/models) and updates
 // ~/.san/cache/image-models.json. Individual provider errors are ignored so a
 // single unreachable endpoint never blocks the rest.
-func RefreshImageModels(ctx context.Context, store *Store, _ *setting.Data) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, imageDiscoverTimout)
+func RefreshImageModels(ctx context.Context, _ *Store, _ *setting.Data) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, imageDiscoverTimeout)
 	defer cancel()
 
-	client := &http.Client{Timeout: imageDiscoverTimout}
+	client := &http.Client{Timeout: imageDiscoverTimeout}
 	existing := loadImageModelCache()
 	if existing.Providers == nil {
 		existing.Providers = make(map[string]imageProviderCache)

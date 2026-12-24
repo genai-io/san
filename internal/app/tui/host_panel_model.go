@@ -486,6 +486,7 @@ func (h *Host) openModelPicker() {
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
+			_, _ = llm.RefreshImageModelsForProvider(ctx, pid, auth)
 			router.Reset()
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
@@ -687,6 +688,7 @@ func (h *Host) openModelPicker() {
 				_ = llm.Logout(pid, auth)
 				_ = h.store.Disconnect(pid, auth)
 				_ = h.store.RemoveCachedModels(pid, auth)
+				llm.RemoveCachedImageModels(pid, auth)
 				router.Reset()
 				h.engine.Update(func() {
 					if h.routeState.Active.ProviderID == pid && (h.routeState.Active.AuthMethod == "" || h.routeState.Active.AuthMethod == auth) {
@@ -724,26 +726,6 @@ func (h *Host) openModelPicker() {
 	picker.SetMaxHeightPct(96)
 
 	h.showCardOverlaySized(picker, 98, 220, 96)
-
-	// Refresh live image models (OpenAI /v1/models, Google /v1beta/models,
-	// OpenRouter /api/v1/models) in the background when the cache is stale.
-	if llm.ImageModelCacheStale(h.store) {
-		store := h.store
-		var snap *setting.Data
-		if h.settings != nil {
-			snap = h.settings.Snapshot()
-		}
-		go func() {
-			n, _ := llm.RefreshImageModels(context.Background(), store, snap)
-			if n == 0 {
-				return
-			}
-			h.engine.Update(func() {
-				picker.SetAutoConfig(h.buildAutoPoolConfig())
-				h.engine.RequestRender()
-			})
-		}()
-	}
 }
 
 func (h *Host) applyMainSlotLive() {
