@@ -33,6 +33,7 @@ type AutoPoolConfig struct {
 	ActiveEffort string
 	ActiveReason string
 	Slots        map[setting.ModelSlot]setting.ModelConfig
+	ImageModels  []llm.ImageModelEntry
 }
 
 type autoRowKind int

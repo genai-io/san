@@ -160,6 +160,13 @@ func ProjectSettingsFindings(cwd string) []string {
 			modelSlots = append(modelSlots, string(SlotAutopilot))
 		}
 		add("route models for", modelSlots)
+		if len(d.ImageModels) > 0 {
+			names := make([]string, 0, len(d.ImageModels))
+			for k := range d.ImageModels {
+				names = append(names, k)
+			}
+			add("define custom image models", names)
+		}
 		if len(d.Auto) > 0 {
 			autoModels := make([]string, 0, len(d.Auto))
 			for _, e := range d.Auto {

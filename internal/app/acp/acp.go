@@ -347,6 +347,14 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			if skills == nil || !skills.HasModelInvocable() {
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
+		case "GenerateImage":
+			var store *llm.Store
+			if s.modelRouter != nil {
+				store = s.modelRouter.Store()
+			}
+			if !llm.HasImageGenerator(store, settings) {
+				s.runtimeBuildParams.DisabledTools[schema.Name] = true
+			}
 		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Agent":
 		default:
 			s.runtimeBuildParams.DisabledTools[schema.Name] = true

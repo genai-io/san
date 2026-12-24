@@ -30,6 +30,7 @@ var configurableModelSlots = []slotMeta{
 	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches.", section: "General"},
 	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "General"},
 	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "General"},
+	{slot: setting.SlotImage, label: "Image", desc: "Image generation & editing model (GenerateImage tool).", section: "General"},
 
 	{slot: setting.SlotReflect, label: "Default", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
 	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true},
@@ -393,6 +394,9 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 	}
 
 	rows := make([]slotPickRow, 0, len(m.choices)+4)
+	if meta.slot == setting.SlotImage {
+		return m.buildImageSlotPickerRows(curCfg, matches)
+	}
 	if parentHasExplicit {
 		parentVal := m.formatSlotConfigShort(parentCfg)
 		inheritTitle := fmt.Sprintf("Inherit from %s", slotDisplayLabel(parentSlot))
@@ -522,6 +526,83 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 	return rows, activeIdx
 }
 
+func (m *ModelPicker) buildImageSlotPickerRows(curCfg setting.ModelConfig, matches func(...string) bool) ([]slotPickRow, int) {
+	rows := make([]slotPickRow, 0, len(m.autoCfg.ImageModels)+4)
+	if matches("Auto", "default", "best available", "reset") {
+		rows = append(rows, slotPickRow{
+			kind:     slotPickInheritParent,
+			title:    "Auto (best available)",
+			subtitle: "pick from connected image providers",
+			active:   curCfg.IsZero() || curCfg.IsInherit(),
+		})
+	}
+	type imgGroup struct {
+		header string
+		items  []llm.ImageModelEntry
+	}
+	groups := make(map[string]*imgGroup)
+	var order []string
+	for _, entry := range m.autoCfg.ImageModels {
+		if !matches(entry.Name, entry.ModelID, entry.Provider, entry.Ref) {
+			continue
+		}
+		hdr := imageProviderHeader(entry.Provider)
+		g, ok := groups[entry.Provider]
+		if !ok {
+			g = &imgGroup{header: hdr}
+			groups[entry.Provider] = g
+			order = append(order, entry.Provider)
+		}
+		g.items = append(g.items, entry)
+	}
+	for _, key := range order {
+		g := groups[key]
+		rows = append(rows, slotPickRow{kind: slotPickHeader, title: g.header})
+		for _, entry := range g.items {
+			badge := "gen"
+			if entry.SupportsReferences {
+				badge = "gen+edit"
+			}
+			rows = append(rows, slotPickRow{
+				kind:     slotPickModel,
+				ref:      entry.Ref,
+				subtitle: badge,
+				choice: ModelChoice{
+					ProviderID: entry.Provider,
+					ModelID:    entry.ModelID,
+					Display:    entry.Name,
+				},
+				active: strings.EqualFold(strings.TrimSpace(curCfg.Model), entry.Ref),
+			})
+		}
+	}
+	activeIdx := -1
+	for i, r := range rows {
+		if r.focusable() && r.active {
+			activeIdx = i
+			break
+		}
+	}
+	return rows, activeIdx
+}
+
+func imageProviderHeader(provider string) string {
+	switch provider {
+	case "google:api_key":
+		return "Google · Direct API"
+	case "google:vertex":
+		return "Google · Vertex AI"
+	case "openai:api_key":
+		return "OpenAI · Direct API"
+	case "openrouter":
+		return "OpenRouter"
+	case "custom":
+		return "Custom (imageModels)"
+	default:
+		return provider
+	}
+}
+
 func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 	if m.slotPicker.active {
 		return m.handleSlotPickerKey(k)
@@ -580,7 +661,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 		}
 		switch k.Rune {
 		case 'a', 'A':
-			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotRouter {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage {
 				if setting.IsAutoModel(r.cfg.Model) {
 					m.applySlotConfig(r.meta.slot, setting.ModelConfig{})
 				} else {
@@ -1040,6 +1121,12 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme) []surfaceSpan {
 	cfg := r.cfg
 	if cfg.IsZero() {
+		if r.meta.slot == setting.SlotImage {
+			if len(m.autoCfg.ImageModels) == 0 {
+				return []surfaceSpan{{text: "not configured", style: th.Style().Fg(th.Dim)}}
+			}
+			return []surfaceSpan{{text: "auto · " + m.autoCfg.ImageModels[0].Name, style: th.Style().Fg(th.Dim)}}
+		}
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
@@ -1059,6 +1146,12 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
+		if r.meta.slot == setting.SlotImage {
+			if len(m.autoCfg.ImageModels) == 0 {
+				return []surfaceSpan{{text: "not configured", style: th.Style().Fg(th.Dim)}}
+			}
+			return []surfaceSpan{{text: "auto · " + m.autoCfg.ImageModels[0].Name, style: th.Style().Fg(th.Muted)}}
+		}
 		base := "Main"
 		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
@@ -1100,6 +1193,29 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 			)
 		}
 		return spans
+	}
+
+	if r.meta.slot == setting.SlotImage {
+		disp := cfg.Model
+		found := false
+		for _, entry := range m.autoCfg.ImageModels {
+			if strings.EqualFold(entry.Ref, cfg.Model) {
+				disp = entry.Name
+				found = true
+				break
+			}
+		}
+		if found {
+			if isSel {
+				return []surfaceSpan{{text: disp, style: th.Style().Fg(th.TextBright).Bold()}}
+			}
+			return []surfaceSpan{{text: disp, style: th.Style().Fg(th.Text)}}
+		}
+		return []surfaceSpan{
+			{text: disp, style: th.Style().Fg(th.Warning)},
+			{text: "  ", style: th.Style()},
+			{text: "unverified", style: th.Style().Fg(th.Dim)},
+		}
 	}
 
 	disp, connected := m.formatModelRefShort(cfg.Model)
@@ -1358,6 +1474,9 @@ func (m *ModelPicker) renderSlotPickerPane(th *theme.Theme, w, bodyBudget int, s
 			}
 			padded := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
 			winText := fmt.Sprintf("%5s", formatWindowColumn(r.choice.ContextWindow))
+			if r.subtitle != "" {
+				winText = r.subtitle
+			}
 			if isSel {
 				body = append(body, renderSurfaceRow(th, w,
 					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},

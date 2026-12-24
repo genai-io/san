@@ -351,6 +351,8 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 				lines = t.renderAgentCall(ctx, th, effCols)
 			case t.call.Name == tool.ToolAskUserQuestion:
 				lines = t.renderAskUserCall(th, effCols)
+			case t.call.Name == tool.ToolGenerateImage:
+				lines = t.renderImageGenCall(ctx, th, effCols)
 			default:
 				lines = t.renderGenericCall(th, effCols)
 			}

@@ -56,6 +56,8 @@ type Data struct {
 	SubagentModel string `json:"subagentModel,omitempty"`
 	// Models assigns models (and optional effort/strict policy) per AI slot.
 	Models map[ModelSlot]ModelConfig `json:"models,omitempty"`
+	// ImageModels declares custom image-generation models/endpoints keyed by alias.
+	ImageModels map[string]ImageModelConfig `json:"imageModels,omitempty"`
 	// Auto defines the pool of physical models (and optional allowed efforts)
 	// eligible for automatic routing when a slot is set to "auto".
 	Auto []AutoModelEntry `json:"auto,omitempty"`
@@ -830,6 +832,7 @@ func (s *Data) Clone() *Data {
 	dst.AutoPilot = s.AutoPilot.Clone()
 	dst.Desk = s.Desk.Clone()
 	dst.Models = maps.Clone(s.Models)
+	dst.ImageModels = cloneImageModels(s.ImageModels)
 	dst.Auto = cloneAutoPool(s.Auto)
 	dst.AllowBypass = clonePtr(s.AllowBypass)
 	dst.AutoUpdate = clonePtr(s.AutoUpdate)

@@ -1,6 +1,11 @@
 package image
 
 import (
+	"bytes"
+	"encoding/base64"
+	stdimage "image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,5 +56,31 @@ func Test_supportedTypes(t *testing.T) {
 		if supportedTypes[ext] != mimeType {
 			t.Errorf("supportedTypes[%q] = %q, want %q", ext, supportedTypes[ext], mimeType)
 		}
+	}
+}
+
+func TestNormalizeBase64AndDataURL(t *testing.T) {
+	var buf bytes.Buffer
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString(buf.Bytes())
+
+	got, err := NormalizeBase64("data:image/png;base64,"+b64, "shot.png")
+	if err != nil {
+		t.Fatalf("NormalizeBase64(data URL) error = %v", err)
+	}
+	if got.MediaType != "image/png" || got.FileName != "shot.png" || got.Data == "" {
+		t.Fatalf("unexpected normalized image: %+v", got)
+	}
+
+	if _, err := NormalizeBase64("not-valid-base64!!!", ""); err == nil {
+		t.Fatal("expected error for invalid base64")
+	}
+	svg := base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`))
+	if _, err := NormalizeBase64(svg, "evil.svg"); err == nil {
+		t.Fatal("expected error for SVG payload")
 	}
 }

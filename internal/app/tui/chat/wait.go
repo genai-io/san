@@ -395,6 +395,8 @@ func FormatToolProgressLabel(toolName string) string {
 		return "Loading skill…"
 	case tool.ToolCron:
 		return "Scheduling…"
+	case tool.ToolGenerateImage:
+		return "Generating image…"
 	}
 	if rest, ok := strings.CutPrefix(toolName, "mcp__"); ok {
 		if server, _, ok := strings.Cut(rest, "__"); ok && server != "" {

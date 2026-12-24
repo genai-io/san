@@ -105,6 +105,8 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		"Debug &lt;login&gt;",
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
 		"[Image #1]",
+		`src="data:image/png;base64,aW1n"`,
+		`id="img-lightbox"`,
 		"<summary>Thinking</summary>",
 		"inspecting files",
 		"Let me check both files.",

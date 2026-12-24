@@ -29,7 +29,46 @@ const (
 	SlotBtw            ModelSlot = "btw"
 	SlotSuggest        ModelSlot = "suggest"
 	SlotHook           ModelSlot = "hook"
+	SlotImage          ModelSlot = "image"
 )
+
+// ImageModelConfig declares a custom image-generation endpoint/model under
+// settings.json ("imageModels"). It lets users plug in any OpenAI-images,
+// OpenRouter, or Gemini-compatible gateway without writing Go code.
+type ImageModelConfig struct {
+	API       string            `json:"api,omitempty"`       // "openai-images", "google-genai", "openrouter-images", "openrouter-chat-images"
+	BaseURL   string            `json:"baseURL,omitempty"`   // Custom endpoint base URL
+	Model     string            `json:"model,omitempty"`     // Upstream model ID sent to the API
+	APIKeyEnv string            `json:"apiKeyEnv,omitempty"` // Environment variable holding the API key
+	Headers   map[string]string `json:"headers,omitempty"`   // Extra HTTP headers
+}
+
+func cloneImageModels(m map[string]ImageModelConfig) map[string]ImageModelConfig {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]ImageModelConfig, len(m))
+	for k, v := range m {
+		v.Headers = maps.Clone(v.Headers)
+		out[k] = v
+	}
+	return out
+}
+
+func mergeImageModels(base, overlay map[string]ImageModelConfig) map[string]ImageModelConfig {
+	if len(base) == 0 && len(overlay) == 0 {
+		return nil
+	}
+	out := cloneImageModels(base)
+	if out == nil {
+		out = make(map[string]ImageModelConfig, len(overlay))
+	}
+	for k, v := range overlay {
+		v.Headers = maps.Clone(v.Headers)
+		out[k] = v
+	}
+	return out
+}
 
 // ParentModelSlot returns the category slot that slot inherits from before
 // falling back to the active session model, or "" for top-level slots.

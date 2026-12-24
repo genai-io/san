@@ -392,6 +392,9 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotMain).Model)
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
 		cfg.Slots = effectiveSlotMap(snap)
+		cfg.ImageModels = llm.AvailableImageModels(h.store, snap)
+	} else {
+		cfg.ImageModels = llm.AvailableImageModels(h.store, nil)
 	}
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
 	var curName string
@@ -604,7 +607,7 @@ func (h *Host) openModelPicker() {
 				}
 			case setting.SlotAutopilot, setting.SlotAutopilotJudge, setting.SlotAutopilotSteer:
 				h.rebuildAutopilotJudge()
-			case setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall, setting.SlotReflectSkill:
+			case setting.SlotCompaction, setting.SlotReflect, setting.SlotReflectRecall, setting.SlotReflectSkill, setting.SlotImage:
 				h.agentReloadPending = true
 			}
 			c, p := h.buildModelPickerData()

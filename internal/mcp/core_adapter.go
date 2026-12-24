@@ -3,8 +3,10 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/image"
 	"github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
@@ -23,11 +25,55 @@ func (t *mcpCoreTool) Run(ctx context.Context, call ai.ToolCall) (agent.Result, 
 	if err != nil {
 		return agent.Result{}, err
 	}
-	content := ExtractContent(result.Content)
+	content := buildAgentContent(result.Content)
 	if result.IsError {
-		return agent.TextResult(content), fmt.Errorf("%s", content)
+		errText := strings.TrimSpace(ExtractContent(result.Content))
+		if errText == "" {
+			errText = "MCP tool returned an error"
+		}
+		return agent.Result{Content: content}, fmt.Errorf("%s", errText)
 	}
-	return agent.TextResult(content), nil
+	return agent.Result{Content: content}, nil
+}
+
+// buildAgentContent preserves text and normalized image blocks from an MCP tool
+// result so downstream models, session storage, TUI inline previews, and the
+// browser inspector receive images intact.
+func buildAgentContent(contents []ToolResultContent) ai.Content {
+	var blocks ai.Content
+	var textParts []string
+	flushText := func() {
+		if len(textParts) == 0 {
+			return
+		}
+		blocks = append(blocks, ai.TextBlock(strings.Join(textParts, "\n")))
+		textParts = textParts[:0]
+	}
+
+	for _, c := range contents {
+		switch c.Type {
+		case "image":
+			if strings.TrimSpace(c.Data) == "" {
+				continue
+			}
+			img, err := image.NormalizeBase64(c.Data, "")
+			if err != nil {
+				textParts = append(textParts, fmt.Sprintf("[image omitted: %v]", err))
+				continue
+			}
+			flushText()
+			blocks = append(blocks, ai.ImageBlock(img))
+		default:
+			if c.Text != "" {
+				textParts = append(textParts, c.Text)
+			}
+		}
+	}
+	flushText()
+	if len(blocks) == 0 {
+		return ai.Content{ai.TextBlock("")}
+	}
+	return blocks
 }
 
 // AsCoreTools converts MCP tool schemas into core.Tool implementations
