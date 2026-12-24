@@ -356,7 +356,7 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 	return m.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(16, cols-cardFrameWidth)
-		bodyStartY := CardBodyStartY(false, false)
+		bodyStartY := CardBodyStartY(false, false) - 1
 		m.firstRowY, m.nameRowY, m.roleRowY, m.replyRowY = -1, -1, -1, -1
 
 		glyph := m.opts.Glyph
@@ -370,6 +370,7 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 			Focused:   m.focused,
 			Status:    m.errText,
 			StatusErr: m.errText != "",
+			Compact:   true,
 		}
 
 		switch m.mode {

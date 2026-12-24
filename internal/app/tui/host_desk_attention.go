@@ -963,14 +963,14 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 
 	actions := []overlay.DeskMenuAction{
 		{ID: "rename", Label: "Rename", Key: 'r', KeyHint: "r"},
+		{ID: "drop", Label: "Drop", Key: 'd', KeyHint: "d", Warning: true},
 	}
 	if m.Online() {
-		actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
 		if m.State == desk.Working {
 			actions = append(actions, overlay.DeskMenuAction{ID: "stop", Label: "Stop", Key: 's', KeyHint: "s", Warning: true})
 		}
+		actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
 	}
-	actions = append(actions, overlay.DeskMenuAction{ID: "drop", Label: "Drop", Key: 'd', KeyHint: "d", Warning: true})
 
 	tagline := ""
 	glyph := "●"
@@ -1034,7 +1034,7 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 				scrollTop = h.view.Transcript.ScrollTop()
 				vpH = h.view.Transcript.ViewportHeight()
 			}
-			const estMenuHeight = 11
+			const estMenuHeight = 9
 			belowY := 2 + y2 + 1 - scrollTop
 			aboveY := 2 + y1 - scrollTop - estMenuHeight
 			offY := belowY

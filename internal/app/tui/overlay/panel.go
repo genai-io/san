@@ -32,6 +32,7 @@ type CardFrame struct {
 	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
 	Status        string
 	StatusErr     bool
+	Compact       bool // omit the top breathing row below the header rule for tight popovers
 	Hints         string
 }
 
@@ -228,7 +229,7 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 		}
 		rows = append(rows, renderSurfaceRow(th, innerW, spans...))
 		rows = append(rows, "")
-	} else {
+	} else if !frame.Compact {
 		rows = append(rows, "")
 	}
 
