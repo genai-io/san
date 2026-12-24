@@ -112,57 +112,54 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		deskAuto := sanitizeSingleLine(snap.DeskAutonomy)
 		isDeskHost := deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto"
 
-		modeLabel, modeHint := formatOperationMode(snap, th)
-		left := modeLabel
-		if !isDeskHost {
+		var left string
+		s.deskAutoStart, s.deskAutoEnd = 0, 0
+		if isDeskHost {
+			switch deskAuto {
+			case "auto":
+				badge := th.Fg(th.Warning, "⊞ auto")
+				left = badge
+				s.deskAutoStart = inset
+				s.deskAutoEnd = inset + ansi.Width(badge)
+			case "assist":
+				badge := th.Fg(th.Focus, "⊞ assist")
+				left = badge
+				s.deskAutoStart = inset
+				s.deskAutoEnd = inset + ansi.Width(badge)
+			default:
+				if snap.ModeHint {
+					left = th.Fg(th.Muted, "manual (shift+tab to cycle · / for commands)")
+					s.deskAutoStart = inset
+					s.deskAutoEnd = inset + ansi.Width("manual")
+				}
+			}
+		} else {
+			modeLabel, modeHint := formatOperationMode(snap, th)
+			left = modeLabel
 			switch {
 			case snap.ModeHint && modeLabel == "":
 				left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 			case snap.ModeHint:
 				left += modeHint
 			}
-		}
-		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
-			if left == "" {
-				left = groupLabel
-			} else {
-				left += th.Fg(th.Dim, "  ") + groupLabel
+			if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
+				if left == "" {
+					left = groupLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + groupLabel
+				}
 			}
-		}
-		s.deskAutoStart, s.deskAutoEnd = 0, 0
-		if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
-			glyphColor := th.Dim
-			if snap.DeskOnline {
-				glyphColor = th.Focus
-			}
-			deskLabel := th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)
-			if left == "" {
-				left = deskLabel
-			} else {
-				left += th.Fg(th.Dim, "  ") + deskLabel
-			}
-		} else if isDeskHost {
-			var badge string
-			switch deskAuto {
-			case "auto":
-				badge = th.Fg(th.Warning, "⊞ auto")
-			case "assist":
-				badge = th.Fg(th.Focus, "⊞ assist")
-			default:
-				badge = th.Fg(th.Muted, "⊞ manual")
-			}
-			prefixW := inset
-			if left == "" {
-				left = badge
-			} else {
-				left += th.Fg(th.Dim, "  ·  ")
-				prefixW += ansi.Width(left)
-				left += badge
-			}
-			s.deskAutoStart = prefixW
-			s.deskAutoEnd = prefixW + ansi.Width(badge)
-			if snap.ModeHint {
-				left += th.Fg(th.Dim, "  ·  click or /autonomy  ·  shift+tab mode")
+			if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
+				glyphColor := th.Dim
+				if snap.DeskOnline {
+					glyphColor = th.Focus
+				}
+				deskLabel := th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)
+				if left == "" {
+					left = deskLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + deskLabel
+				}
 			}
 		}
 		if left != "" {

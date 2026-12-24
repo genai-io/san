@@ -143,7 +143,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("empty DeskAutonomy should stay hidden: %q", plain)
 	}
 
-	// assist renders in Focus beside permission mode.
+	// assist renders cleanly as Desk's sole mode badge in Focus (no competing YOLO prefix).
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "assist",
@@ -152,14 +152,14 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	assistRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	assistPlain := ansi.Strip(assistRaw)
-	if !strings.HasPrefix(assistPlain, " ⏵⏵ YOLO  ·  ⊞ assist") {
+	if !strings.HasPrefix(assistPlain, " ⊞ assist") || strings.Contains(assistPlain, "YOLO") {
 		t.Fatalf("assist status bar prefix mismatch: %q", assistPlain)
 	}
 	if !strings.Contains(assistRaw, th.Fg(th.Focus, "⊞ assist")) {
 		t.Fatalf("assist badge should render in Focus: %q", assistRaw)
 	}
 
-	// auto renders in Warning (aligned with autopilot) and stays distinct from right-side ◈ auto model routing.
+	// auto renders in Warning and stays distinct from right-side ◈ auto model routing.
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "auto",
@@ -169,7 +169,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	autoRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	autoPlain := ansi.Strip(autoRaw)
-	if !strings.HasPrefix(autoPlain, " ⏵⏵ YOLO  ·  ⊞ auto") {
+	if !strings.HasPrefix(autoPlain, " ⊞ auto") {
 		t.Fatalf("auto status bar prefix mismatch: %q", autoPlain)
 	}
 	if !strings.Contains(autoPlain, "◈ auto") {
@@ -179,17 +179,18 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("auto badge should render in Warning: %q", autoRaw)
 	}
 
-	// In default permission mode, elevated Desk autonomy sits cleanly on the left inset alone.
+	// manual Desk mode stays silent after ModeHint clears (mirroring default mode in normal san).
 	sb.Update(Status{
-		DeskAutonomy: "auto",
+		DeskAutonomy: "manual",
+		ModeHint:     false,
 		ModelName:    "Gemini 4 Neon",
 	})
-	soloPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-	if !strings.HasPrefix(soloPlain, " ⊞ auto") {
-		t.Fatalf("default mode + auto prefix mismatch: %q", soloPlain)
+	quietManual := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if strings.Contains(quietManual, "manual") || strings.Contains(quietManual, "⊞") {
+		t.Fatalf("manual Desk mode should stay silent once ModeHint clears: %q", quietManual)
 	}
 
-	// manual Desk autonomy shows clean startup hint without double parentheses and supports click-to-cycle.
+	// On startup (ModeHint=true), manual shows the unified shift+tab hint and supports click-to-cycle.
 	clicked := 0
 	sb.SetDeskAutonomyClick(func() { clicked++ })
 	sb.Update(Status{
@@ -198,10 +199,10 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		ModelName:    "Gemini 4 Neon",
 	})
 	manualPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-	if !strings.Contains(manualPlain, "⊞ manual  ·  click or /autonomy  ·  shift+tab mode") || strings.Contains(manualPlain, "default mode") {
-		t.Fatalf("manual Desk autonomy startup status unexpected: %q", manualPlain)
+	if !strings.HasPrefix(manualPlain, " manual (shift+tab to cycle · / for commands)") {
+		t.Fatalf("manual Desk startup hint unexpected: %q", manualPlain)
 	}
 	if res := sb.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 3, Y: 0}); !res.Handled || clicked != 1 {
-		t.Fatalf("expected click on ⊞ manual badge to cycle autonomy, res=%+v clicked=%d", res, clicked)
+		t.Fatalf("expected click on manual hint to cycle autonomy, res=%+v clicked=%d", res, clicked)
 	}
 }

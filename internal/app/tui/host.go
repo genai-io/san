@@ -1080,6 +1080,10 @@ func (h *Host) resetSessionScopedState() {
 
 // CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
 func (h *Host) CycleOperationMode() {
+	if h.isDeskHost() {
+		h.cycleDeskAutonomy()
+		return
+	}
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
 	h.modeHint = false
 	h.applyOperationMode(h.mode.NextWithBypass(allowBypass))
