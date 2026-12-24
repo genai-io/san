@@ -81,7 +81,8 @@ type ToolCall struct {
 	imageStartRow   int
 	imageEndRow     int
 	imageSavedPath  string
-	imageCopyStatus string // "", "copied", "error"
+	imageCopyStatus string // "", "copying", "copied", "error"
+	onAsync         func(func())
 	onImageOpen     func(string) error
 	onImageReveal   func(string) error
 	onImageCopy     func(string) error
@@ -153,6 +154,12 @@ func (t *ToolCall) SetAutoMemoryStore(store system.MemoryStore) {
 func (t *ToolCall) SetMemberColors(colors map[string]int) {
 	t.memberColors = maps.Clone(colors)
 	t.Changed()
+}
+
+// SetAsyncDispatch registers a UI-thread dispatcher so slow card actions
+// (such as copying an image to the OS clipboard) run off the render/input loop.
+func (t *ToolCall) SetAsyncDispatch(fn func(func())) {
+	t.onAsync = fn
 }
 
 func (t *ToolCall) ID() string   { return t.call.ID }

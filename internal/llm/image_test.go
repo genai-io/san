@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/genai-io/san/internal/setting"
@@ -199,5 +201,80 @@ func TestDynamicImageModelDiscoveryFromLiveEndpointsAndStore(t *testing.T) {
 	}
 	if refs["openrouter/google/gemini-3.1-flash-image"].API != ai.APIOpenRouterChatImages {
 		t.Errorf("openrouter gemini API = %q, want openrouter-chat-images", refs["openrouter/google/gemini-3.1-flash-image"].API)
+	}
+}
+
+func TestImageSlotAutoAndVertexADCAndCustomVertex(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	t.Setenv("VERTEX_PROJECT", "")
+	t.Setenv("ANTHROPIC_VERTEX_PROJECT_ID", "")
+	t.Setenv("GCLOUD_PROJECT", "")
+	t.Setenv("CLOUDSDK_CORE_PROJECT", "")
+	t.Setenv("CLOUDSDK_CONFIG", filepath.Join(home, "no-gcloud"))
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(home, "missing-adc.json"))
+
+	autoCfg := &setting.Data{
+		Models: map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotImage: {Model: "auto"},
+		},
+	}
+	if HasImageGenerator(nil, autoCfg) {
+		t.Fatal("HasImageGenerator should be false when models.image is 'auto' and no image provider is configured")
+	}
+
+	// Write ADC file with quota_project_id and verify google:vertex + custom google-vertex resolve cleanly.
+	adcPath := filepath.Join(home, "adc.json")
+	adcJSON := `{"type":"authorized_user","client_id":"cid","client_secret":"csec","refresh_token":"rtok","quota_project_id":"adc-proj-123"}`
+	if err := os.WriteFile(adcPath, []byte(adcJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", adcPath)
+	t.Setenv("CLOUD_ML_REGION", "us-central1")
+
+	client, target, err := ResolveImageClient(context.Background(), nil, autoCfg, "google:vertex/gemini-2.5-flash-image")
+	if err != nil {
+		t.Fatalf("ResolveImageClient(google:vertex via ADC) error = %v", err)
+	}
+	if client == nil || target.API != ai.APIGoogleVertex || target.ModelID != "gemini-2.5-flash-image" {
+		t.Fatalf("unexpected vertex target: %+v", target)
+	}
+
+	customVertexCfg := &setting.Data{
+		ImageModels: map[string]setting.ImageModelConfig{
+			"vertex-img": {
+				API:     "google-vertex",
+				Model:   "gemini-2.5-flash-image",
+				Project: "explicit-proj",
+				Region:  "global",
+			},
+			"vertex-adc": {
+				API:   "google-vertex",
+				Model: "gemini-2.5-flash-image",
+			},
+		},
+	}
+	if _, target, err := ResolveImageClient(context.Background(), nil, customVertexCfg, "vertex-img"); err != nil || target.API != ai.APIGoogleVertex {
+		t.Fatalf("custom google-vertex explicit failed: target=%+v err=%v", target, err)
+	}
+	if _, target, err := ResolveImageClient(context.Background(), nil, customVertexCfg, "vertex-adc"); err != nil || target.API != ai.APIGoogleVertex {
+		t.Fatalf("custom google-vertex ADC fallback failed: target=%+v err=%v", target, err)
+	}
+
+	// Auto resolution with custom image model succeeds even when models.image is "auto" or overrideRef is "auto".
+	autoWithCustom := &setting.Data{
+		Models:      autoCfg.Models,
+		ImageModels: customVertexCfg.ImageModels,
+	}
+	if !HasImageGenerator(nil, autoWithCustom) {
+		t.Fatal("HasImageGenerator should be true with custom imageModels")
+	}
+	if _, target, err := ResolveImageClient(context.Background(), nil, autoWithCustom, "auto"); err != nil || target.Provider != "custom" {
+		t.Fatalf("ResolveImageClient(override=auto) target=%+v err=%v", target, err)
 	}
 }

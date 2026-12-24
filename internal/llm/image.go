@@ -221,11 +221,39 @@ func imageAPIForProviderKey(provKey string) (ai.API, bool) {
 	}
 }
 
+func isAutoOrEmptyImageRef(ref string) bool {
+	trimmed := strings.TrimSpace(ref)
+	return trimmed == "" || strings.EqualFold(trimmed, "inherit") || setting.IsAutoModel(trimmed)
+}
+
+func resolveVertexImageProject() string {
+	return cmp.Or(ResolveVertexProject(googleCloudProjectEnv), strings.TrimSpace(secret.Resolve("VERTEX_PROJECT")))
+}
+
+func resolveVertexImageRegion() string {
+	return cmp.Or(
+		strings.TrimSpace(secret.Resolve(googleCloudLocationEnv)),
+		strings.TrimSpace(secret.Resolve("VERTEX_LOCATION")),
+		strings.TrimSpace(secret.Resolve(cloudMLRegionEnv)),
+		ai.VertexDefaultRegion,
+	)
+}
+
+// DefaultImageModel returns the image model that ResolveImageClient selects
+// when models.image is unset or "auto".
+func DefaultImageModel(store *Store, cfg *setting.Data) (ImageModelEntry, bool) {
+	avail := AvailableImageModels(store, cfg)
+	if len(avail) == 0 {
+		return ImageModelEntry{}, false
+	}
+	return pickDefaultImageEntry(store, avail), true
+}
+
 // HasImageGenerator reports whether an image generation model is configured or
 // a connected image-capable provider can discover one.
 func HasImageGenerator(store *Store, cfg *setting.Data) bool {
 	if cfg != nil {
-		if m := strings.TrimSpace(cfg.Models[setting.SlotImage].Model); m != "" && !strings.EqualFold(m, "inherit") {
+		if !isAutoOrEmptyImageRef(cfg.Models[setting.SlotImage].Model) {
 			return true
 		}
 		if len(cfg.ImageModels) > 0 {
@@ -242,9 +270,12 @@ func HasImageGenerator(store *Store, cfg *setting.Data) bool {
 // settings.models.image, or the best dynamically discovered image model.
 func ResolveImageClient(ctx context.Context, store *Store, cfg *setting.Data, overrideRef string) (*ai.ImageClient, ImageTarget, error) {
 	ref := strings.TrimSpace(overrideRef)
-	if ref == "" && cfg != nil {
+	if isAutoOrEmptyImageRef(ref) {
+		ref = ""
+	}
+	if ref == "" && cfg != nil && !setting.IsAutoModel(overrideRef) {
 		slot := cfg.Models[setting.SlotImage]
-		if !slot.IsZero() && !slot.IsInherit() {
+		if !slot.IsZero() && !isAutoOrEmptyImageRef(slot.Model) {
 			ref = strings.TrimSpace(slot.Model)
 		}
 	}
@@ -257,7 +288,7 @@ func ResolveImageClient(ctx context.Context, store *Store, cfg *setting.Data, ov
 		if len(avail) == 0 {
 			return nil, ImageTarget{}, fmt.Errorf("no image generation model discovered: connect OpenAI or Google Gemini/Vertex in /models, set OPENROUTER_API_KEY, or define imageModels in settings.json")
 		}
-		ref = pickDefaultImageRef(store, avail)
+		ref = pickDefaultImageEntry(store, avail).Ref
 	}
 
 	// 1. Custom alias declared in settings.json ("imageModels").
@@ -315,11 +346,11 @@ func ResolveImageClient(ctx context.Context, store *Store, cfg *setting.Data, ov
 		return client, ImageTarget{Ref: "google:api_key/" + modelID, Provider: "google:api_key", ModelID: modelID, API: ai.APIGoogleGenAI}, nil
 
 	case "google:vertex", "vertex":
-		project := cmp.Or(secret.Resolve("GOOGLE_CLOUD_PROJECT"), secret.Resolve("VERTEX_PROJECT"))
+		project := resolveVertexImageProject()
 		if project == "" {
 			return nil, ImageTarget{}, fmt.Errorf("GOOGLE_CLOUD_PROJECT is not set for Vertex image model %s", ref)
 		}
-		region := cmp.Or(secret.Resolve("GOOGLE_CLOUD_LOCATION"), secret.Resolve("VERTEX_LOCATION"), ai.VertexDefaultRegion)
+		region := resolveVertexImageRegion()
 		aiCfg := ai.Config{
 			Model: ai.Model{
 				ID:  modelID,
@@ -398,6 +429,14 @@ func buildCustomImageClient(alias string, cfg setting.ImageModelConfig) (*ai.Ima
 		},
 		APIKey: apiKey,
 	}
+	if api == ai.APIGoogleVertex {
+		project := cmp.Or(strings.TrimSpace(cfg.Project), resolveVertexImageProject())
+		if project == "" {
+			return nil, ImageTarget{}, fmt.Errorf("GOOGLE_CLOUD_PROJECT (or imageModels.%s.project) is not set for Vertex image model %s", alias, alias)
+		}
+		region := cmp.Or(strings.TrimSpace(cfg.Region), resolveVertexImageRegion())
+		aiCfg.Vertex = &ai.VertexConfig{Project: project, Region: region}
+	}
 	client, err := ai.NewImageClient(aiCfg)
 	if err != nil {
 		return nil, ImageTarget{}, err
@@ -430,11 +469,11 @@ func inferOpenRouterImageAPI(modelID string) ai.API {
 	return ai.APIOpenRouterImages
 }
 
-func pickDefaultImageRef(store *Store, avail []ImageModelEntry) string {
+func pickDefaultImageEntry(store *Store, avail []ImageModelEntry) ImageModelEntry {
 	// Prefer a user-defined custom image model first.
 	for _, e := range avail {
 		if e.Custom {
-			return e.Ref
+			return e
 		}
 	}
 	// Otherwise prefer an image model on the current session's active provider.
@@ -443,12 +482,12 @@ func pickDefaultImageRef(store *Store, avail []ImageModelEntry) string {
 			key := providerKey(cur.Provider, cur.AuthMethod)
 			for _, e := range avail {
 				if e.Provider == key {
-					return e.Ref
+					return e
 				}
 			}
 		}
 	}
-	return avail[0].Ref
+	return avail[0]
 }
 
 func hasGoogleImageKey(store *Store) bool {

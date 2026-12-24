@@ -180,7 +180,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 	} {
 		disabled[name] = true
 	}
-	if _, explicit := disabled[tool.ToolGenerateImage]; !explicit {
+	if !disabled[tool.ToolGenerateImage] {
 		store, _ := llm.NewStoreForCwd(cwd)
 		if !llm.HasImageGenerator(store, settings) {
 			disabled[tool.ToolGenerateImage] = true

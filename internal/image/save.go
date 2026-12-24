@@ -54,28 +54,27 @@ func SaveGenerated(raw []byte, outPath, cwd, fallbackDir string) (SavedImage, er
 		if filepath.Ext(destPath) == "" {
 			destPath += ext
 		}
-		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-			return SavedImage{}, fmt.Errorf("creating output directory: %w", err)
-		}
 	} else {
 		dir := strings.TrimSpace(fallbackDir)
 		if dir == "" {
 			dir = filepath.Join(os.TempDir(), "san-images")
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return SavedImage{}, fmt.Errorf("creating image directory: %w", err)
-		}
 		sum := sha256.Sum256(raw)
 		destPath = filepath.Join(dir, "gen-"+hex.EncodeToString(sum[:8])+ext)
 	}
 
-	if err := atomicfile.WriteFile(destPath, raw, 0o644); err != nil {
-		return SavedImage{}, fmt.Errorf("saving generated image: %w", err)
-	}
-
+	// Validate full image integrity, raster format whitelist, and limits before
+	// creating directories or overwriting any file on disk.
 	preview, err := NormalizeBytes(raw, filepath.Base(destPath))
 	if err != nil {
 		return SavedImage{}, fmt.Errorf("normalizing generated image preview: %w", err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return SavedImage{}, fmt.Errorf("creating output directory: %w", err)
+	}
+	if err := atomicfile.WriteFile(destPath, raw, 0o644); err != nil {
+		return SavedImage{}, fmt.Errorf("saving generated image: %w", err)
 	}
 
 	displayPath := destPath

@@ -105,3 +105,80 @@ func TestToolImageCardRenderingAndClickActions(t *testing.T) {
 		t.Fatalf("expanded render missing prompt/note:\n%s", expanded)
 	}
 }
+
+func TestToolImageCardNarrowWidthHitboxesAndAsyncCopy(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), ImageProtocol: ansi.ImageProtocolNone}
+
+	tc := NewToolCall("img-narrow", tool.ToolGenerateImage, `{"prompt":"fox","aspect_ratio":"16:9","size":"2K"}`, 4, 4)
+	longPath := "/var/folders/aa/bb/T/san-images/generated-banner-final-v2.png"
+	tc.SetResult("Generated image saved to "+longPath, false, toolresult.ImageGenDetails{
+		Path:        longPath,
+		DisplayPath: longPath,
+		Width:       1536,
+		Height:      1024,
+		Bytes:       2097152,
+		MediaType:   "image/png",
+		Model:       "black-forest-labs/flux.2-pro-ultra-preview",
+		AspectRatio: "16:9",
+		Size:        "2K",
+	})
+
+	var opened, revealed, copied string
+	tc.onImageOpen = func(p string) error { opened = p; return nil }
+	tc.onImageReveal = func(p string) error { revealed = p; return nil }
+	tc.onImageCopy = func(p string) error { copied = p; return nil }
+
+	// Render at a narrow terminal width (54 cols): no header/action line may wrap,
+	// and every action hit coordinate must still resolve accurately.
+	const cols = 54
+	lines := tc.Render(ctx, cols)
+	for i, line := range lines {
+		if w := ansi.Width(line); w > cols-1 {
+			t.Fatalf("row %d exceeds effCols (%d > %d): %q", i, w, cols-1, ansi.Strip(line))
+		}
+	}
+	if len(tc.imageActions) < 4 {
+		t.Fatalf("expected path + Open + Reveal + Copy hitboxes, got %+v", tc.imageActions)
+	}
+	for _, hit := range tc.imageActions {
+		if hit.row < 0 || hit.row >= len(lines) {
+			t.Fatalf("hitbox row out of range: %+v (lines=%d)", hit, len(lines))
+		}
+		if !tc.HandleClick(tui.MouseEvent{Button: tui.MouseLeft, X: hit.x0, Y: hit.row, Height: len(lines)}) {
+			t.Fatalf("narrow HandleClick missed %+v", hit)
+		}
+	}
+	if opened != longPath || revealed != longPath || copied != longPath {
+		t.Fatalf("narrow click actions: opened=%q revealed=%q copied=%q", opened, revealed, copied)
+	}
+
+	// Async copy dispatch transitions Copying… -> ✓ Copied without blocking HandleClick.
+	tc.imageCopyStatus = ""
+	done := make(chan func(), 1)
+	tc.SetAsyncDispatch(func(fn func()) { done <- fn })
+	tc.Render(ctx, 100)
+	var copyHit imageActionHit
+	for _, h := range tc.imageActions {
+		if h.kind == imageActionCopy {
+			copyHit = h
+		}
+	}
+	if !tc.HandleClick(tui.MouseEvent{Button: tui.MouseLeft, X: copyHit.x0, Y: copyHit.row, Height: 6}) {
+		t.Fatal("async copy click missed")
+	}
+	if tc.imageCopyStatus != "copying" {
+		t.Fatalf("status immediately after async click = %q, want copying", tc.imageCopyStatus)
+	}
+	fn := <-done
+	fn()
+	if tc.imageCopyStatus != "copied" {
+		t.Fatalf("status after async completion = %q, want copied", tc.imageCopyStatus)
+	}
+}
+
+func TestExtractSavedImagePathWithParensInFilename(t *testing.T) {
+	full, disp := extractSavedImagePath("Generated image saved to assets/banner (v2).png (1024x1024, PNG, 1.2 MB, model: gpt-image-1)")
+	if disp != "assets/banner (v2).png" || full != "assets/banner (v2).png" {
+		t.Fatalf("got full=%q disp=%q, want assets/banner (v2).png", full, disp)
+	}
+}

@@ -393,8 +393,14 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
 		cfg.Slots = effectiveSlotMap(snap)
 		cfg.ImageModels = llm.AvailableImageModels(h.store, snap)
+		if defImg, ok := llm.DefaultImageModel(h.store, snap); ok {
+			cfg.DefaultImageModel = defImg.Name
+		}
 	} else {
 		cfg.ImageModels = llm.AvailableImageModels(h.store, nil)
+		if defImg, ok := llm.DefaultImageModel(h.store, nil); ok {
+			cfg.DefaultImageModel = defImg.Name
+		}
 	}
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
 	var curName string
@@ -446,6 +452,7 @@ func (h *Host) openModelPicker() {
 	reloadPicker := func(status string, isErr bool) {
 		h.engine.Update(func() {
 			if !isErr {
+				h.agentReloadPending = true
 				if setting.IsAutoModel(h.activeRoute) && h.provider == nil {
 					_ = h.activateAutoMain()
 				}
@@ -619,6 +626,8 @@ func (h *Host) openModelPicker() {
 				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), true)
 			case cfg.IsZero() && slot == setting.SlotRouter:
 				picker.SetStatus("Cleared Router model (required for Auto mode)", false)
+			case cfg.IsZero() && slot == setting.SlotImage:
+				picker.SetStatus("✓ image → auto", false)
 			case cfg.IsZero():
 				picker.SetStatus(fmt.Sprintf("✓ %s → inherit", slot), false)
 			case cfg.IsInherit():
@@ -691,6 +700,7 @@ func (h *Host) openModelPicker() {
 				llm.RemoveCachedImageModels(pid, auth)
 				router.Reset()
 				h.engine.Update(func() {
+					h.agentReloadPending = true
 					if h.routeState.Active.ProviderID == pid && (h.routeState.Active.AuthMethod == "" || h.routeState.Active.AuthMethod == auth) {
 						h.routeState = llm.RouteSessionState{}
 						h.activeRouteReason = ""

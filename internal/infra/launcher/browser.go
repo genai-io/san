@@ -34,17 +34,18 @@ func FileURL(path string) string {
 // caller. It is best-effort: sign-in flows call it as a convenience and still
 // show the URL, because there is no handler to launch on a headless box or
 // over SSH.
-func OpenURL(url string) error {
+func OpenURL(rawURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", rawURL)
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", url)
+		// rundll32 invokes ShellExecute directly without cmd.exe metacharacter parsing.
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
 	default:
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", rawURL)
 	}
-	return cmd.Start()
+	return startDetached(cmd)
 }
 
 // RevealInFileManager opens the OS file manager (Finder on macOS, Explorer on
@@ -66,7 +67,15 @@ func RevealInFileManager(path string) error {
 	default:
 		cmd = exec.Command("xdg-open", filepath.Dir(path))
 	}
-	return cmd.Start()
+	return startDetached(cmd)
+}
+
+func startDetached(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // FileManagerLabel returns the platform-native short label ("Finder", "Explorer",

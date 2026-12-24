@@ -3,23 +3,91 @@ package setting
 import (
 	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // PermissionPaths returns a copy with native file paths resolved against the
 // execution directory. It never changes the arguments passed to the tool.
 func PermissionPaths(name string, args map[string]any, cwd string) map[string]any {
+	if cwd == "" {
+		return args
+	}
 	switch name {
 	case "Read", "Write", "Edit":
+		path, _ := args["file_path"].(string)
+		if path == "" || filepath.IsAbs(path) {
+			return args
+		}
+		resolved := maps.Clone(args)
+		resolved["file_path"] = filepath.Join(cwd, path)
+		return resolved
+	case "GenerateImage":
+		var resolved map[string]any
+		ensureCopy := func() {
+			if resolved == nil {
+				resolved = maps.Clone(args)
+			}
+		}
+		if outPath := ruleFilePath(name, args); outPath != "" && !filepath.IsAbs(outPath) {
+			ensureCopy()
+			resolved["output_path"] = filepath.Join(cwd, outPath)
+		}
+		switch raw := args["reference_images"].(type) {
+		case []any:
+			var next []any
+			for i, item := range raw {
+				p, ok := item.(string)
+				if !ok {
+					continue
+				}
+				trimmed := strings.TrimSpace(p)
+				if trimmed == "" || filepath.IsAbs(trimmed) {
+					continue
+				}
+				if next == nil {
+					next = slices.Clone(raw)
+				}
+				next[i] = filepath.Join(cwd, trimmed)
+			}
+			if next != nil {
+				ensureCopy()
+				resolved["reference_images"] = next
+			}
+		case []string:
+			var next []string
+			for i, p := range raw {
+				trimmed := strings.TrimSpace(p)
+				if trimmed == "" || filepath.IsAbs(trimmed) {
+					continue
+				}
+				if next == nil {
+					next = slices.Clone(raw)
+				}
+				next[i] = filepath.Join(cwd, trimmed)
+			}
+			if next != nil {
+				ensureCopy()
+				resolved["reference_images"] = next
+			}
+		}
+		if resolved != nil {
+			return resolved
+		}
+		return args
 	default:
 		return args
 	}
-	path, _ := args["file_path"].(string)
-	if path == "" || filepath.IsAbs(path) || cwd == "" {
-		return args
+}
+
+func permissionPathsChanged(name string, orig, resolved map[string]any) bool {
+	if ruleFilePath(name, orig) != ruleFilePath(name, resolved) {
+		return true
 	}
-	resolved := maps.Clone(args)
-	resolved["file_path"] = filepath.Join(cwd, path)
-	return resolved
+	if name == "GenerateImage" {
+		return !slices.Equal(referenceImagePaths(orig), referenceImagePaths(resolved))
+	}
+	return false
 }
 
 // ScopedPermissions keeps rule matching on both the submitted and execution
@@ -31,9 +99,7 @@ type ScopedPermissions struct {
 
 func (s ScopedPermissions) prepare(name string, args map[string]any) (*Data, map[string]any) {
 	resolved := PermissionPaths(name, args, s.CWD)
-	path, _ := args["file_path"].(string)
-	resolvedPath, _ := resolved["file_path"].(string)
-	if resolvedPath == path {
+	if !permissionPathsChanged(name, args, resolved) {
 		return s.Data, resolved
 	}
 	data := *s.Data
@@ -44,8 +110,8 @@ func (s ScopedPermissions) prepare(name string, args map[string]any) (*Data, map
 		}
 		return rules
 	}
-	data.Permissions.Deny = extend(data.Permissions.Deny, matchAnyForm(name, args, data.Permissions.Deny) != "")
-	data.Permissions.Ask = extend(data.Permissions.Ask, matchAnyForm(name, args, data.Permissions.Ask) != "")
+	data.Permissions.Deny = extend(data.Permissions.Deny, s.Data.DenyRule(name, args) != "")
+	data.Permissions.Ask = extend(data.Permissions.Ask, s.Data.askRule(name, args) != "")
 	_, allowed := MatchAllowList(name, cleanPathArgs(name, args), data.Permissions.Allow)
 	data.Permissions.Allow = extend(data.Permissions.Allow, allowed)
 	return &data, resolved

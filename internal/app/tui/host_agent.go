@@ -207,7 +207,7 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	if h.skills == nil || !h.skills.HasModelInvocable() {
 		disabled[tool.ToolSkill] = true
 	}
-	if _, explicit := disabled[tool.ToolGenerateImage]; !explicit {
+	if !disabled[tool.ToolGenerateImage] {
 		var snap *setting.Data
 		if h.settings != nil {
 			snap = h.settings.Snapshot()

@@ -1058,4 +1058,28 @@ func TestModelPickerImageSlotSelection(t *testing.T) {
 	if savedSlot != setting.SlotImage || savedCfg.Model != "google:api_key/gemini-2.5-flash-image" {
 		t.Fatalf("saved slot=%q cfg=%+v, want image / google:api_key/gemini-2.5-flash-image", savedSlot, savedCfg)
 	}
+
+	// Footer hints omit "a auto" on Image slot, and 's' does not toggle Strict.
+	if hints := p.slotsFooterHints(); strings.Contains(hints, "a auto") {
+		t.Fatalf("Image slot footer hints should omit 'a auto': %q", hints)
+	}
+	savedCfg = setting.ModelConfig{}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
+	if savedCfg.Strict {
+		t.Fatal("Image slot should ignore Strict toggle")
+	}
+
+	// Explicit "auto" in models.image displays DefaultImageModel rather than chat pool empty.
+	p.SetAutoConfig(AutoPoolConfig{
+		Slots:             map[setting.ModelSlot]setting.ModelConfig{setting.SlotImage: {Model: "auto"}},
+		DefaultImageModel: "GPT Image 1",
+		ImageModels: []llm.ImageModelEntry{
+			{Ref: "google:api_key/gemini-2.5-flash-image", Provider: "google:api_key", ModelID: "gemini-2.5-flash-image", Name: "Gemini 2.5 Flash Image"},
+			{Ref: "openai:api_key/gpt-image-1", Provider: "openai:api_key", ModelID: "gpt-image-1", Name: "GPT Image 1"},
+		},
+	})
+	autoRendered := ansi.Strip(strings.Join(p.Render(ctx, 116), "\n"))
+	if !strings.Contains(autoRendered, "auto · GPT Image 1") || strings.Contains(autoRendered, "pool empty") {
+		t.Fatalf("Image slot with model='auto' rendered unexpectedly:\n%s", autoRendered)
+	}
 }

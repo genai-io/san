@@ -200,7 +200,8 @@ Custom image-generation endpoints can be declared under `"imageModels"` in
 }
 ```
 
-Supported `"api"` values: `openai-images`, `google-genai`, `google-vertex`,
+Supported `"api"` values: `openai-images`, `google-genai`, `google-vertex`
+(optional `"project"` / `"region"`, falling back to GCP env/ADC),
 `openrouter-images`, and `openrouter-chat-images`.
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax (or

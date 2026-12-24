@@ -36,10 +36,12 @@ const (
 // settings.json ("imageModels"). It lets users plug in any OpenAI-images,
 // OpenRouter, or Gemini-compatible gateway without writing Go code.
 type ImageModelConfig struct {
-	API       string            `json:"api,omitempty"`       // "openai-images", "google-genai", "openrouter-images", "openrouter-chat-images"
+	API       string            `json:"api,omitempty"`       // "openai-images", "google-genai", "google-vertex", "openrouter-images", "openrouter-chat-images"
 	BaseURL   string            `json:"baseURL,omitempty"`   // Custom endpoint base URL
 	Model     string            `json:"model,omitempty"`     // Upstream model ID sent to the API
 	APIKeyEnv string            `json:"apiKeyEnv,omitempty"` // Environment variable holding the API key
+	Project   string            `json:"project,omitempty"`   // GCP project ID for google-vertex
+	Region    string            `json:"region,omitempty"`    // GCP region for google-vertex
 	Headers   map[string]string `json:"headers,omitempty"`   // Extra HTTP headers
 }
 

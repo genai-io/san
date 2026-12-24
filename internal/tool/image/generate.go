@@ -2,7 +2,6 @@ package image
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -94,7 +93,7 @@ func (t *GenerateImageTool) Execute(ctx context.Context, params map[string]any, 
 	var saved []sanimage.SavedImage
 	var previews []ai.Image
 	for i, img := range resp.Images {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(img.Data))
+		raw, err := sanimage.DecodeBase64(img.Data)
 		if err != nil {
 			return toolresult.NewErrorResult(fmt.Sprintf("failed to decode generated image #%d: %v", i+1, err))
 		}

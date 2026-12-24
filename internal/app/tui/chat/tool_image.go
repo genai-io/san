@@ -54,8 +54,10 @@ func extractSavedImagePath(content string) (fullPath, displayPath string) {
 		if rest, ok := strings.CutPrefix(line, "Full path: "); ok {
 			fullPath = strings.TrimSpace(rest)
 		} else if rest, ok := strings.CutPrefix(line, "Generated image saved to "); ok {
-			if p, _, ok := strings.Cut(rest, " ("); ok {
-				displayPath = strings.TrimSpace(p)
+			if idx := strings.LastIndex(rest, " ("); idx >= 0 {
+				displayPath = strings.TrimSpace(rest[:idx])
+			} else {
+				displayPath = strings.TrimSpace(rest)
 			}
 		}
 	}
@@ -66,6 +68,31 @@ func extractSavedImagePath(content string) (fullPath, displayPath string) {
 		displayPath = fullPath
 	}
 	return fullPath, displayPath
+}
+
+func truncatePathTail(path string, maxW int) string {
+	if maxW <= 0 || ansi.Width(path) <= maxW {
+		return path
+	}
+	if maxW <= 3 {
+		return ansi.Truncate(path, maxW, "…")
+	}
+	runes := []rune(path)
+	budget := maxW - 1 // reserve 1 cell for leading "…"
+	used := 0
+	start := len(runes)
+	for i := len(runes) - 1; i >= 0; i-- {
+		rw := ansi.Width(string(runes[i]))
+		if used+rw > budget {
+			break
+		}
+		used += rw
+		start = i
+	}
+	if start >= len(runes) {
+		return "…"
+	}
+	return "…" + string(runes[start:])
 }
 
 func (t *ToolCall) handleImageCardClick(e tui.MouseEvent) bool {
@@ -106,9 +133,29 @@ func (t *ToolCall) runImageAction(kind imageActionKind, path string) {
 		}
 		_ = launcher.RevealInFileManager(path)
 	case imageActionCopy:
+		if t.imageCopyStatus == "copying" {
+			return
+		}
 		copyFn := sanimage.CopyFileToClipboard
 		if t.onImageCopy != nil {
 			copyFn = t.onImageCopy
+		}
+		if t.onAsync != nil {
+			t.imageCopyStatus = "copying"
+			t.Changed()
+			dispatch := t.onAsync
+			go func() {
+				err := copyFn(path)
+				dispatch(func() {
+					if err != nil {
+						t.imageCopyStatus = "error"
+					} else {
+						t.imageCopyStatus = "copied"
+					}
+					t.Changed()
+				})
+			}()
+			return
 		}
 		if err := copyFn(path); err != nil {
 			t.imageCopyStatus = "error"
@@ -141,19 +188,20 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 	if displayPath == "" {
 		displayPath = savedPath
 	}
+	displayPath = sanitizeSingleLine(ansi.Strip(displayPath))
 	t.imageSavedPath = savedPath
 
 	var badges []string
-	ar := details.AspectRatio
+	ar := sanitizeSingleLine(ansi.Strip(details.AspectRatio))
 	if ar == "" {
-		ar = in.AspectRatio
+		ar = sanitizeSingleLine(ansi.Strip(in.AspectRatio))
 	}
 	if ar != "" {
 		badges = append(badges, ar)
 	}
-	sz := details.Size
+	sz := sanitizeSingleLine(ansi.Strip(details.Size))
 	if sz == "" {
-		sz = in.Size
+		sz = sanitizeSingleLine(ansi.Strip(in.Size))
 	}
 	if sz != "" {
 		badges = append(badges, sz)
@@ -171,7 +219,7 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 	icon := t.callIcon(th)
 	if t.resultData != nil && t.resultData.IsError {
 		t.foldable = true
-		target := strings.TrimSpace(in.OutputPath)
+		target := sanitizeSingleLine(ansi.Strip(strings.TrimSpace(in.OutputPath)))
 		if target == "" {
 			if p := strings.Join(strings.Fields(strings.TrimSpace(in.Prompt)), " "); p != "" {
 				target = fmt.Sprintf("%q", TruncateText(p, 44))
@@ -189,7 +237,7 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 
 	// Running state: show target path or prompt snippet + badges + elapsed timer.
 	if t.resultData == nil {
-		target := strings.TrimSpace(in.OutputPath)
+		target := sanitizeSingleLine(ansi.Strip(strings.TrimSpace(in.OutputPath)))
 		if target == "" {
 			if p := strings.Join(strings.Fields(strings.TrimSpace(in.Prompt)), " "); p != "" {
 				target = fmt.Sprintf("%q", TruncateText(p, 44))
@@ -210,6 +258,8 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 	// Completed state:
 	//   ● GenerateImage  tmp/fox.png  · 16:9
 	//     └ 1344×768 PNG · 1.5 MB · gemini-2.5-flash-image · Open · Finder · Copy
+	// Keep row 0 and the action row strictly within width so ToolCall.Render
+	// never hard-wraps them and shifts click hitboxes.
 	t.foldable = true
 
 	var headBuilder strings.Builder
@@ -217,23 +267,51 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 	headBuilder.WriteString(headPrefix)
 	col := ansi.Width(headPrefix)
 
-	if displayPath != "" {
-		headBuilder.WriteString("  ")
-		col += 2
-		pathStyled := th.Style().Fg(th.Accent).Underline().Render(displayPath)
-		if savedPath != "" {
-			if u := launcher.FileURL(savedPath); u != "" {
-				pathStyled = ansi.Hyperlink(pathStyled, u)
-			}
-			wPath := ansi.Width(displayPath)
-			t.imageActions = append(t.imageActions, imageActionHit{
-				row: 0, x0: col, x1: col + wPath, kind: imageActionOpen, path: savedPath,
-			})
-		}
-		headBuilder.WriteString(pathStyled)
-	}
+	badgeSuffix := ""
 	if len(badges) > 0 {
-		headBuilder.WriteString(th.Fg(th.Dim, "  · "+strings.Join(badges, " · ")))
+		badgeSuffix = "  · " + strings.Join(badges, " · ")
+	}
+	badgeW := ansi.Width(badgeSuffix)
+
+	if displayPath != "" {
+		renderedPath := displayPath
+		if width > 0 {
+			availWithBadges := width - col - 2 - badgeW
+			availNoBadges := width - col - 2
+			switch {
+			case availWithBadges >= ansi.Width(renderedPath):
+				// Everything fits without truncation.
+			case availWithBadges >= 12:
+				renderedPath = truncatePathTail(renderedPath, availWithBadges)
+			case availNoBadges >= 4:
+				badgeSuffix = ""
+				badgeW = 0
+				renderedPath = truncatePathTail(renderedPath, availNoBadges)
+			default:
+				renderedPath = ""
+				badgeSuffix = ""
+				badgeW = 0
+			}
+		}
+		if renderedPath != "" {
+			headBuilder.WriteString("  ")
+			col += 2
+			pathStyled := th.Style().Fg(th.Accent).Underline().Render(renderedPath)
+			if savedPath != "" {
+				if u := launcher.FileURL(savedPath); u != "" {
+					pathStyled = ansi.Hyperlink(pathStyled, u)
+				}
+				wPath := ansi.Width(renderedPath)
+				t.imageActions = append(t.imageActions, imageActionHit{
+					row: 0, x0: col, x1: col + wPath, kind: imageActionOpen, path: savedPath,
+				})
+			}
+			headBuilder.WriteString(pathStyled)
+			col += ansi.Width(renderedPath)
+		}
+	}
+	if badgeSuffix != "" && (width <= 0 || col+badgeW <= width) {
+		headBuilder.WriteString(th.Fg(th.Dim, badgeSuffix))
 	}
 	rows := []string{headBuilder.String()}
 
@@ -252,53 +330,29 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 			meta = append(meta, toolresult.FormatSize(details.Bytes))
 		}
 		if details.Model != "" {
-			meta = append(meta, details.Model)
+			meta = append(meta, sanitizeSingleLine(ansi.Strip(details.Model)))
 		}
 	} else if firstLine, _, _ := strings.Cut(strings.TrimSpace(t.resultData.Content), "\n"); firstLine != "" {
 		// Replayed session fallback: extract parenthetical metadata if present.
-		if _, after, ok := strings.Cut(firstLine, " ("); ok {
-			meta = append(meta, strings.TrimSuffix(after, ")"))
+		if idx := strings.LastIndex(firstLine, " ("); idx >= 0 {
+			meta = append(meta, sanitizeSingleLine(ansi.Strip(strings.TrimSuffix(firstLine[idx+2:], ")"))))
 		}
 	}
 
-	var sub strings.Builder
-	subPrefix := th.Fg(th.Dim, "  └ ")
-	sub.WriteString(subPrefix)
-	subCol := ansi.Width(subPrefix)
-
-	if len(meta) > 0 {
-		metaText := strings.Join(meta, " · ")
-		sub.WriteString(th.Fg(th.Dim, metaText))
-		subCol += ansi.Width(metaText)
+	type actionSpec struct {
+		label string
+		style theme.Style
+		kind  imageActionKind
 	}
-
+	var actions []actionSpec
 	if savedPath != "" {
-		if len(meta) > 0 {
-			sep := "  ·  "
-			sub.WriteString(th.Fg(th.Dim, sep))
-			subCol += ansi.Width(sep)
-		}
-
-		addAction := func(label string, style theme.Style, kind imageActionKind, needSep bool) {
-			if needSep {
-				sub.WriteString(th.Fg(th.Dim, " · "))
-				subCol += 3
-			}
-			wLbl := ansi.Width(label)
-			t.imageActions = append(t.imageActions, imageActionHit{
-				row: 1, x0: subCol, x1: subCol + wLbl, kind: kind, path: savedPath,
-			})
-			sub.WriteString(style.Render(label))
-			subCol += wLbl
-		}
-
 		actionStyle := th.Style().Fg(th.Accent)
-		addAction("Open", actionStyle, imageActionOpen, false)
-		addAction(launcher.FileManagerLabel(), actionStyle, imageActionReveal, true)
-
 		copyLabel := "Copy"
 		copyStyle := actionStyle
 		switch t.imageCopyStatus {
+		case "copying":
+			copyLabel = "Copying…"
+			copyStyle = th.Style().Fg(th.Dim)
 		case "copied":
 			copyLabel = "✓ Copied"
 			copyStyle = th.Style().Fg(th.Success)
@@ -306,9 +360,89 @@ func (t *ToolCall) renderImageGenCall(ctx tui.RenderContext, th *theme.Theme, wi
 			copyLabel = "✗ Copy failed"
 			copyStyle = th.Style().Fg(th.Error)
 		}
-		addAction(copyLabel, copyStyle, imageActionCopy, true)
+		actions = []actionSpec{
+			{label: "Open", style: actionStyle, kind: imageActionOpen},
+			{label: launcher.FileManagerLabel(), style: actionStyle, kind: imageActionReveal},
+			{label: copyLabel, style: copyStyle, kind: imageActionCopy},
+		}
 	}
-	rows = append(rows, sub.String())
+	actionsW := 0
+	for i, a := range actions {
+		if i > 0 {
+			actionsW += 3 // " · "
+		}
+		actionsW += ansi.Width(a.label)
+	}
+
+	renderActions := func(b *strings.Builder, rowIdx, startCol int) {
+		col := startCol
+		for i, a := range actions {
+			if i > 0 {
+				b.WriteString(th.Fg(th.Dim, " · "))
+				col += 3
+			}
+			wLbl := ansi.Width(a.label)
+			if width <= 0 || col+wLbl <= width {
+				t.imageActions = append(t.imageActions, imageActionHit{
+					row: rowIdx, x0: col, x1: col + wLbl, kind: a.kind, path: savedPath,
+				})
+			}
+			b.WriteString(a.style.Render(a.label))
+			col += wLbl
+		}
+	}
+
+	metaText := strings.Join(meta, " · ")
+	subPrefix := th.Fg(th.Dim, "  └ ")
+	subPrefixW := ansi.Width(subPrefix)
+	const metaActionSep = "  ·  "
+	sepW := ansi.Width(metaActionSep)
+
+	splitActionsRow := false
+	if len(actions) > 0 && metaText != "" && width > 0 {
+		availMeta := width - subPrefixW - sepW - actionsW
+		if availMeta < ansi.Width(metaText) {
+			if availMeta >= 14 {
+				metaText = ansi.Truncate(metaText, availMeta, "…")
+			} else {
+				splitActionsRow = true
+			}
+		}
+	} else if len(actions) == 0 && metaText != "" && width > 0 {
+		if availMeta := width - subPrefixW; availMeta > 0 && ansi.Width(metaText) > availMeta {
+			metaText = ansi.Truncate(metaText, availMeta, "…")
+		}
+	}
+
+	if splitActionsRow {
+		metaRowText := metaText
+		if avail := width - subPrefixW; avail > 0 && ansi.Width(metaRowText) > avail {
+			metaRowText = ansi.Truncate(metaRowText, avail, "…")
+		}
+		rows = append(rows, subPrefix+th.Fg(th.Dim, metaRowText))
+
+		var actRow strings.Builder
+		actIndent := "    "
+		actRow.WriteString(actIndent)
+		renderActions(&actRow, len(rows), ansi.Width(actIndent))
+		rows = append(rows, actRow.String())
+	} else {
+		var sub strings.Builder
+		sub.WriteString(subPrefix)
+		subCol := subPrefixW
+		if metaText != "" {
+			sub.WriteString(th.Fg(th.Dim, metaText))
+			subCol += ansi.Width(metaText)
+		}
+		if len(actions) > 0 {
+			if metaText != "" {
+				sub.WriteString(th.Fg(th.Dim, metaActionSep))
+				subCol += sepW
+			}
+			renderActions(&sub, len(rows), subCol)
+		}
+		rows = append(rows, sub.String())
+	}
 
 	if ctx.ImageProtocol == ansi.ImageProtocolNone && len(t.images) > 0 && savedPath != "" {
 		rows = append(rows, th.Fg(th.Dim, "    Click Open / "+launcher.FileManagerLabel()+" / Copy above (or run /export)"))

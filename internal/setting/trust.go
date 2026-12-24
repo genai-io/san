@@ -146,7 +146,8 @@ func ProjectSettingsFindings(cwd string) []string {
 		}
 		var modelSlots []string
 		for slot, cfg := range d.Models {
-			if isRoutedModel(cfg.Model) {
+			trimmed := strings.TrimSpace(cfg.Model)
+			if isRoutedModel(trimmed) || (slot == SlotImage && trimmed != "" && !strings.EqualFold(trimmed, "inherit")) {
 				modelSlots = append(modelSlots, string(slot))
 			}
 		}

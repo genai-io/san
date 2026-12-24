@@ -104,28 +104,38 @@ func NormalizeBytes(raw []byte, fileName string) (ai.Image, error) {
 	}, nil
 }
 
-// NormalizeBase64 decodes a base64-encoded raster image and normalizes it for
-// model and TUI consumption.
-func NormalizeBase64(b64, fileName string) (ai.Image, error) {
+// DecodeBase64 decodes a base64-encoded image payload, tolerating optional
+// whitespace, data URL prefixes ("data:image/png;base64,..."), and missing
+// padding while bounding the input size.
+func DecodeBase64(b64 string) ([]byte, error) {
 	trimmed := strings.TrimSpace(b64)
 	if trimmed == "" {
-		return ai.Image{}, fmt.Errorf("empty image data")
+		return nil, fmt.Errorf("empty image data")
 	}
-	// Strip optional data URL prefix (e.g. "data:image/png;base64,...").
 	if strings.HasPrefix(trimmed, "data:") {
 		if _, after, ok := strings.Cut(trimmed, ","); ok {
 			trimmed = strings.TrimSpace(after)
 		}
 	}
 	if len(trimmed) > base64.StdEncoding.EncodedLen(maxInputSize)+1024 {
-		return ai.Image{}, fmt.Errorf("image input too large")
+		return nil, fmt.Errorf("image input too large")
 	}
 	raw, err := base64.StdEncoding.DecodeString(trimmed)
 	if err != nil {
 		raw, err = base64.RawStdEncoding.DecodeString(trimmed)
 		if err != nil {
-			return ai.Image{}, fmt.Errorf("invalid base64 image data: %w", err)
+			return nil, fmt.Errorf("invalid base64 image data: %w", err)
 		}
+	}
+	return raw, nil
+}
+
+// NormalizeBase64 decodes a base64-encoded raster image and normalizes it for
+// model and TUI consumption.
+func NormalizeBase64(b64, fileName string) (ai.Image, error) {
+	raw, err := DecodeBase64(b64)
+	if err != nil {
+		return ai.Image{}, err
 	}
 	return NormalizeBytes(raw, fileName)
 }

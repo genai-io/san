@@ -533,7 +533,7 @@ func (m *ModelPicker) buildImageSlotPickerRows(curCfg setting.ModelConfig, match
 			kind:     slotPickInheritParent,
 			title:    "Auto (best available)",
 			subtitle: "pick from connected image providers",
-			active:   curCfg.IsZero() || curCfg.IsInherit(),
+			active:   curCfg.IsZero() || curCfg.IsInherit() || setting.IsAutoModel(curCfg.Model),
 		})
 	}
 	type imgGroup struct {
@@ -672,7 +672,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 			}
 			return true
 		case 's', 'S':
-			if r, ok := m.focusedSlotRow(); ok && !r.cfg.IsZero() && !r.cfg.IsInherit() {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotImage && !r.cfg.IsZero() && !r.cfg.IsInherit() {
 				next := r.cfg
 				next.Strict = !next.Strict
 				m.applySlotConfig(r.meta.slot, next)
@@ -885,11 +885,15 @@ func (m *ModelPicker) slotsFooterHints() string {
 		return "↑/↓ move · type filter · Space/Enter select · ←/Esc back · Tab"
 	}
 	if r, ok := m.focusedSlotRow(); ok {
-		parts := []string{"Enter/→ pick", "a auto"}
+		allowAuto := r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage
+		parts := []string{"Enter/→ pick"}
 		if m.canStepSlotEffort() {
-			parts = []string{"Enter pick", "←/→ thinking", "a auto"}
+			parts = []string{"Enter pick", "←/→ thinking"}
 		}
-		if r.cfg.Strict {
+		if allowAuto {
+			parts = append(parts, "a auto")
+		}
+		if r.cfg.Strict && r.meta.slot != setting.SlotImage {
 			parts = append(parts, "s strict")
 		}
 		if !r.cfg.IsZero() {
@@ -1122,13 +1126,39 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 
 func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme) []surfaceSpan {
 	cfg := r.cfg
-	if cfg.IsZero() {
-		if r.meta.slot == setting.SlotImage {
+	if r.meta.slot == setting.SlotImage {
+		if cfg.IsZero() || cfg.IsInherit() || strings.TrimSpace(cfg.Model) == "" || setting.IsAutoModel(cfg.Model) {
 			if len(m.autoCfg.ImageModels) == 0 {
 				return []surfaceSpan{{text: "not configured", style: th.Style().Fg(th.Dim)}}
 			}
-			return []surfaceSpan{{text: "auto · " + m.autoCfg.ImageModels[0].Name, style: th.Style().Fg(th.Dim)}}
+			defName := strings.TrimSpace(m.autoCfg.DefaultImageModel)
+			if defName == "" {
+				defName = m.autoCfg.ImageModels[0].Name
+			}
+			return []surfaceSpan{{text: "auto · " + defName, style: th.Style().Fg(th.Dim)}}
 		}
+		disp := cfg.Model
+		found := false
+		for _, entry := range m.autoCfg.ImageModels {
+			if strings.EqualFold(entry.Ref, cfg.Model) {
+				disp = entry.Name
+				found = true
+				break
+			}
+		}
+		if found {
+			if isSel {
+				return []surfaceSpan{{text: disp, style: th.Style().Fg(th.TextBright).Bold()}}
+			}
+			return []surfaceSpan{{text: disp, style: th.Style().Fg(th.Text)}}
+		}
+		return []surfaceSpan{
+			{text: disp, style: th.Style().Fg(th.Warning)},
+			{text: "  ", style: th.Style()},
+			{text: "unverified", style: th.Style().Fg(th.Dim)},
+		}
+	}
+	if cfg.IsZero() {
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
@@ -1148,12 +1178,6 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
-		if r.meta.slot == setting.SlotImage {
-			if len(m.autoCfg.ImageModels) == 0 {
-				return []surfaceSpan{{text: "not configured", style: th.Style().Fg(th.Dim)}}
-			}
-			return []surfaceSpan{{text: "auto · " + m.autoCfg.ImageModels[0].Name, style: th.Style().Fg(th.Muted)}}
-		}
 		base := "Main"
 		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
@@ -1195,29 +1219,6 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 			)
 		}
 		return spans
-	}
-
-	if r.meta.slot == setting.SlotImage {
-		disp := cfg.Model
-		found := false
-		for _, entry := range m.autoCfg.ImageModels {
-			if strings.EqualFold(entry.Ref, cfg.Model) {
-				disp = entry.Name
-				found = true
-				break
-			}
-		}
-		if found {
-			if isSel {
-				return []surfaceSpan{{text: disp, style: th.Style().Fg(th.TextBright).Bold()}}
-			}
-			return []surfaceSpan{{text: disp, style: th.Style().Fg(th.Text)}}
-		}
-		return []surfaceSpan{
-			{text: disp, style: th.Style().Fg(th.Warning)},
-			{text: "  ", style: th.Style()},
-			{text: "unverified", style: th.Style().Fg(th.Dim)},
-		}
 	}
 
 	disp, connected := m.formatModelRefShort(cfg.Model)

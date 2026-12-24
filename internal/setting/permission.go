@@ -54,7 +54,60 @@ func decideGrant(reason string) PermissionDecision {
 
 // DenyRule returns the deny rule that matches the call, or "".
 func (s *Data) DenyRule(toolName string, args map[string]any) string {
-	return matchAnyForm(toolName, args, s.Permissions.Deny)
+	if pat := matchAnyForm(toolName, args, s.Permissions.Deny); pat != "" {
+		return pat
+	}
+	if toolName == "GenerateImage" {
+		return matchReferenceImages(args, s.Permissions.Deny)
+	}
+	return ""
+}
+
+func (s *Data) askRule(toolName string, args map[string]any) string {
+	if pat := matchAnyForm(toolName, args, s.Permissions.Ask); pat != "" {
+		return pat
+	}
+	if toolName == "GenerateImage" {
+		return matchReferenceImages(args, s.Permissions.Ask)
+	}
+	return ""
+}
+
+func matchReferenceImages(args map[string]any, patterns []string) string {
+	if len(patterns) == 0 {
+		return ""
+	}
+	for _, ref := range referenceImagePaths(args) {
+		if pat := matchAnyForm("Read", map[string]any{"file_path": ref}, patterns); pat != "" {
+			return pat
+		}
+	}
+	return ""
+}
+
+func referenceImagePaths(args map[string]any) []string {
+	switch raw := args["reference_images"].(type) {
+	case []any:
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if p, ok := item.(string); ok {
+				if p = strings.TrimSpace(p); p != "" {
+					out = append(out, p)
+				}
+			}
+		}
+		return out
+	case []string:
+		out := make([]string, 0, len(raw))
+		for _, p := range raw {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // matchAnyForm returns the first pattern matching any spelling of the call's
@@ -79,41 +132,54 @@ func matchAnyForm(toolName string, args map[string]any, patterns []string) strin
 // target when the path is absolute.
 func pathForms(toolName string, args map[string]any) []map[string]any {
 	forms := []map[string]any{args}
+	key := ruleFilePathKey(toolName)
 	raw := ruleFilePath(toolName, args)
-	if raw == "" {
+	if key == "" || raw == "" {
 		return forms
 	}
 	cleaned := filepath.Clean(raw)
 	if cleaned != raw {
 		form := maps.Clone(args)
-		form["file_path"] = cleaned
+		form[key] = cleaned
 		forms = append(forms, form)
 	}
 	if filepath.IsAbs(raw) {
 		if resolved := resolvePath(raw); resolved != raw && resolved != cleaned {
 			form := maps.Clone(args)
-			form["file_path"] = resolved
+			form[key] = resolved
 			forms = append(forms, form)
 		}
 	}
 	return forms
 }
 
-func ruleFilePath(toolName string, args map[string]any) string {
+func ruleFilePathKey(toolName string) string {
 	switch toolName {
 	case "Read", "Write", "Edit", "NotebookEdit":
-		path, _ := args["file_path"].(string)
-		return path
+		return "file_path"
+	case "GenerateImage":
+		return "output_path"
+	default:
+		return ""
 	}
-	return ""
+}
+
+func ruleFilePath(toolName string, args map[string]any) string {
+	key := ruleFilePathKey(toolName)
+	if key == "" {
+		return ""
+	}
+	path, _ := args[key].(string)
+	return strings.TrimSpace(path)
 }
 
 // cleanPathArgs normalizes the file path before matching an allow rule.
 func cleanPathArgs(toolName string, args map[string]any) map[string]any {
+	key := ruleFilePathKey(toolName)
 	path := ruleFilePath(toolName, args)
-	if path != "" && filepath.Clean(path) != path {
+	if key != "" && path != "" && filepath.Clean(path) != path {
 		args = maps.Clone(args)
-		args["file_path"] = filepath.Clean(path)
+		args[key] = filepath.Clean(path)
 	}
 	return args
 }
@@ -152,7 +218,7 @@ func (s *Data) HasPermissionToUseTool(toolName string, args map[string]any, sess
 	}
 
 	// ── Step 5: Ask rules ──
-	if pattern := matchAnyForm(toolName, args, s.Permissions.Ask); pattern != "" {
+	if pattern := s.askRule(toolName, args); pattern != "" {
 		return coerceAsk(decide(perm.Prompt, "ask rule: "+pattern), session)
 	}
 	if confirmation != "" {
@@ -189,9 +255,19 @@ func (s *Data) confirmationPromptReason(toolName string, args map[string]any, se
 	}
 
 	if session != nil && len(session.WorkingDirectories) > 0 {
-		if toolName == "Edit" || toolName == "Write" {
+		switch toolName {
+		case "Edit", "Write":
 			if fp, ok := args["file_path"].(string); ok && !isInWorkingDirectory(fp, session.WorkingDirectories) {
 				return "outside working directory", false
+			}
+		case "GenerateImage":
+			if outPath := ruleFilePath(toolName, args); outPath != "" && !isInWorkingDirectory(outPath, session.WorkingDirectories) {
+				return "outside working directory", false
+			}
+			for _, ref := range referenceImagePaths(args) {
+				if !isInWorkingDirectory(ref, session.WorkingDirectories) {
+					return "outside working directory", false
+				}
 			}
 		}
 	}
@@ -320,7 +396,7 @@ func (s *Data) CanApproveByHook(toolName string, args map[string]any, session *S
 	if reason, _ := s.confirmationPromptReason(toolName, args, session); reason != "" {
 		return false
 	}
-	return matchAnyForm(toolName, args, s.Permissions.Ask) == ""
+	return s.askRule(toolName, args) == ""
 }
 
 // CheckPermission is a convenience wrapper returning just the behavior.
@@ -355,6 +431,9 @@ func BuildRule(toolName string, args map[string]any) string {
 		if fp, ok := args["file_path"].(string); ok {
 			argStr = fp
 		}
+
+	case "GenerateImage":
+		argStr = ruleFilePath(toolName, args)
 
 	case "PowerShell":
 		// The whole command, so a grant covers exactly the command approved.
@@ -699,6 +778,17 @@ func UnrecoverableReason(toolName string, args map[string]any) string {
 	case "Edit", "Write", "NotebookEdit":
 		if fp, ok := args["file_path"].(string); ok {
 			if reason := isSensitivePath(fp); reason != "" {
+				return reason
+			}
+		}
+	case "GenerateImage":
+		if outPath := ruleFilePath(toolName, args); outPath != "" {
+			if reason := isSensitivePath(outPath); reason != "" {
+				return reason
+			}
+		}
+		for _, ref := range referenceImagePaths(args) {
+			if reason := isSensitivePath(ref); reason != "" {
 				return reason
 			}
 		}
