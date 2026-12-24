@@ -508,7 +508,7 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 		return
 	}
 	h.setDeskAutonomy(next)
-	h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy · %s", next), true)
+	h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy · %s", next), false)
 }
 
 func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {

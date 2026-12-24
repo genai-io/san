@@ -143,7 +143,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("empty DeskAutonomy should stay hidden: %q", plain)
 	}
 
-	// assist renders cleanly as Desk's sole mode badge in Focus (no competing YOLO prefix).
+	// assist renders with a single chevron in Focus (distinct from workspace ⊞ and no YOLO prefix).
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "assist",
@@ -152,14 +152,14 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	assistRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	assistPlain := ansi.Strip(assistRaw)
-	if !strings.HasPrefix(assistPlain, " ⊞ assist") || strings.Contains(assistPlain, "YOLO") {
+	if !strings.HasPrefix(assistPlain, " ⏵ assist") || strings.Contains(assistPlain, "YOLO") || strings.Contains(assistPlain, "⊞") {
 		t.Fatalf("assist status bar prefix mismatch: %q", assistPlain)
 	}
-	if !strings.Contains(assistRaw, th.Fg(th.Focus, "⊞ assist")) {
+	if !strings.Contains(assistRaw, th.Fg(th.Focus, "⏵ assist")) {
 		t.Fatalf("assist badge should render in Focus: %q", assistRaw)
 	}
 
-	// auto renders in Warning and stays distinct from right-side ◈ auto model routing.
+	// auto renders as double-chevron "autonomous" in Warning, clearly distinct from right-side ◈ auto model routing.
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "auto",
@@ -169,13 +169,13 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	autoRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	autoPlain := ansi.Strip(autoRaw)
-	if !strings.HasPrefix(autoPlain, " ⊞ auto") {
+	if !strings.HasPrefix(autoPlain, " ⏵⏵ autonomous") {
 		t.Fatalf("auto status bar prefix mismatch: %q", autoPlain)
 	}
 	if !strings.Contains(autoPlain, "◈ auto") {
 		t.Fatalf("auto model routing should remain visible on the right: %q", autoPlain)
 	}
-	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⊞ auto")) {
+	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⏵⏵ autonomous")) {
 		t.Fatalf("auto badge should render in Warning: %q", autoRaw)
 	}
 
@@ -186,7 +186,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		ModelName:    "Gemini 4 Neon",
 	})
 	quietManual := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-	if strings.Contains(quietManual, "manual") || strings.Contains(quietManual, "⊞") {
+	if strings.Contains(quietManual, "manual") || strings.Contains(quietManual, "⏵") || strings.Contains(quietManual, "⊞") {
 		t.Fatalf("manual Desk mode should stay silent once ModeHint clears: %q", quietManual)
 	}
 

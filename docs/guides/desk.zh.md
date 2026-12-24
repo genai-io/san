@@ -64,8 +64,8 @@
 | 档位 | 左下角状态栏 | 自动唤醒触发条件 | Desk AI 会做什么 & 权限边界 |
 | --- | --- | --- | --- |
 | `manual` *（默认）* | *（启动提示后默认隐藏）* | 无（仅显式配置且 `target="desk"` 的 `DeskWatch` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
-| `assist` | `⊞ assist` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**只读模式**自动唤醒，查看会话尾部（`DeskSession(inspect)`）、诊断报错原因、汇总广播结果并给出下一步建议；权限网关硬禁止所有变更类工具（`Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。 |
-| `auto` | `⊞ auto` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`）自动推进后续派发、建群或汇总。内置三层防失控护栏：**事件合批**（忙时积压事件合并成 1 次唤醒）、**单成员熔断**（单个会话连续报错 3 次仅静音该成员，不影响其他健康会话）、以及**高频兜底熔断**（2 分钟内超过 10 次唤醒自动暂停）；所有 Worker 审批仍严格仅限人类确认。 |
+| `assist` | `⏵ assist` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**只读模式**自动唤醒，查看会话尾部（`DeskSession(inspect)`）、诊断报错原因、汇总广播结果并给出下一步建议；权限网关硬禁止所有变更类工具（`Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。 |
+| `auto` | `⏵⏵ autonomous` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`）自动推进后续派发、建群或汇总。内置三层防失控护栏：**事件合批**（忙时积压事件合并成 1 次唤醒）、**单成员熔断**（单个会话连续报错 3 次仅静音该成员，不影响其他健康会话）、以及**高频兜底熔断**（2 分钟内超过 10 次唤醒自动暂停）；所有 Worker 审批仍严格仅限人类确认。 |
 
 在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个正交的 Desk 专属工具**（并隐藏普通 `SendMessage` 避免混淆）：
 

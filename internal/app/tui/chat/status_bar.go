@@ -117,13 +117,19 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		if isDeskHost {
 			switch deskAuto {
 			case "auto":
-				badge := th.Fg(th.Warning, "⊞ auto")
+				badge := th.Fg(th.Warning, "⏵⏵ autonomous")
 				left = badge
+				if snap.ModeHint {
+					left += th.Fg(th.Muted, " (shift+tab to cycle)")
+				}
 				s.deskAutoStart = inset
 				s.deskAutoEnd = inset + ansi.Width(badge)
 			case "assist":
-				badge := th.Fg(th.Focus, "⊞ assist")
+				badge := th.Fg(th.Focus, "⏵ assist")
 				left = badge
+				if snap.ModeHint {
+					left += th.Fg(th.Muted, " (shift+tab to cycle)")
+				}
 				s.deskAutoStart = inset
 				s.deskAutoEnd = inset + ansi.Width(badge)
 			default:

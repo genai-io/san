@@ -1195,7 +1195,8 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if h.deskMode.selectedBoardMember == beforeSel || h.deskMode.selectedBoardMember == "stale-off" {
 		t.Fatalf("Tab on Board should advance to another active card, before=%q after=%q", beforeSel, h.deskMode.selectedBoardMember)
 	}
-	// Shift+Tab cycles Desk autonomy directly (manual -> assist -> auto -> manual).
+	// Shift+Tab cycles Desk autonomy directly (manual -> assist -> auto -> manual) without polluting right-side status toast.
+	h.statusMsg = ""
 	h.handleDeskAutonomyCommand("manual")
 	if got := h.deskAutonomyLabel(); got != "manual" {
 		t.Fatalf("deskAutonomyLabel = %q, want manual", got)
@@ -1204,13 +1205,22 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if got := h.deskAutonomyLabel(); got != "assist" {
 		t.Fatalf("after 1st Shift+Tab deskAutonomyLabel = %q, want assist", got)
 	}
+	if h.statusMsg != "" {
+		t.Fatalf("Shift+Tab autonomy cycle should not pollute right-side status toast: %q", h.statusMsg)
+	}
 	h.CycleOperationMode()
 	if got := h.deskAutonomyLabel(); got != "auto" {
 		t.Fatalf("after 2nd Shift+Tab deskAutonomyLabel = %q, want auto", got)
 	}
+	if h.statusMsg != "" {
+		t.Fatalf("Shift+Tab to auto should not pollute right-side status toast: %q", h.statusMsg)
+	}
 	h.CycleOperationMode()
 	if got := h.deskAutonomyLabel(); got != "manual" {
 		t.Fatalf("after 3rd Shift+Tab deskAutonomyLabel = %q, want manual", got)
+	}
+	if h.statusMsg != "" {
+		t.Fatalf("Shift+Tab to manual should not pollute right-side status toast: %q", h.statusMsg)
 	}
 
 	// cycleDeskPage skips offline sessions and wraps cleanly across Desk + online members.

@@ -79,7 +79,6 @@ func (h *Host) cycleDeskAutonomy() {
 		next = setting.DeskAutonomyAssist
 	}
 	h.setDeskAutonomy(next)
-	h.showStatus(fmt.Sprintf("Desk autonomy · %s", next))
 }
 
 func (h *Host) syncDeskChatToggle() {
