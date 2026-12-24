@@ -47,12 +47,14 @@ func (h *Host) wireReminderProviders() {
 	h.reminders.Register(reminder.ProviderEnvironment, func() string {
 		return reminder.FormatEnvironment(h.cwd, reminder.Today())
 	})
-	h.reminders.Register(reminder.ProviderSkillsDirectory, func() string {
-		if h.skills == nil {
-			return ""
-		}
-		return h.skills.PromptSection()
-	})
+	if !h.isDeskHost() {
+		h.reminders.Register(reminder.ProviderSkillsDirectory, func() string {
+			if h.skills == nil {
+				return ""
+			}
+			return h.skills.PromptSection()
+		})
+	}
 	h.reminders.Register(reminder.ProviderMemoryUser, func() string {
 		return h.cachedUserInstructions
 	})
@@ -135,6 +137,9 @@ func (h *Host) personaPrompt() system.Persona {
 		out = system.Persona{Identity: p.Identity, Behavior: p.Behavior, Rules: p.Rules}
 	}
 	if h.isDeskHost() {
+		if strings.TrimSpace(out.Identity) == "" {
+			out.Identity = deskHostStaticIdentity()
+		}
 		deskRules := deskHostStaticRules()
 		if out.Rules != "" {
 			out.Rules += "\n\n" + deskRules
@@ -207,7 +212,19 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 		disabled[tool.ToolAgentStop] = true
 	}
 	if h.isDeskHost() {
-		disabled[tool.ToolSendMessage] = true
+		for _, name := range []string{
+			tool.ToolEdit,
+			tool.ToolWrite,
+			tool.ToolWebFetch,
+			tool.ToolWebSearch,
+			tool.ToolAgent,
+			tool.ToolAgentStop,
+			tool.ToolSendMessage,
+			tool.ToolSkill,
+			tool.ToolCron,
+		} {
+			disabled[name] = true
+		}
 	} else if !explicitSendMessageDisabled {
 		delete(disabled, tool.ToolSendMessage)
 	}
@@ -221,21 +238,30 @@ func (h *Host) promptParams() runtime.BuildParams {
 	if h.mcp != nil {
 		mcpTools = mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp)
 	}
-	return runtime.BuildParams{
-		CWD:     h.cwd,
-		Persona: h.personaPrompt(),
-		AgentCatalog: func() string {
+	var agentCatalog func() string
+	skills := h.skills
+	groupRoster := group.Roster
+	if !h.isDeskHost() {
+		agentCatalog = func() string {
 			if h.subagents == nil {
 				return ""
 			}
 			return h.subagents.AgentCatalog()
-		},
+		}
+	} else {
+		skills = nil
+		groupRoster = nil
+	}
+	return runtime.BuildParams{
+		CWD:            h.cwd,
+		Persona:        h.personaPrompt(),
+		AgentCatalog:   agentCatalog,
 		DisabledTools:  h.effectiveDisabledTools(),
 		MCPTools:       mcpTools,
 		NativeTools:    h.deskNativeTools(),
 		AutoMemory:     h.currentAutoMemory(),
-		Skills:         h.skills,
-		GroupRoster:    group.Roster,
+		Skills:         skills,
+		GroupRoster:    groupRoster,
 		DeskReminder:   h.deskReminder,
 		SubagentModels: h.subagentModelsReminder,
 		DocsDir:        runtime.EnsureDocsDir(),

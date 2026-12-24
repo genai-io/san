@@ -597,10 +597,25 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if h.promptSuggestionEnabled() {
 		t.Fatal("expected ghost prompt suggestions disabled in san desk")
 	}
-	// Verify static Desk Host rules live in the cached persona prompt (not repeated in dynamic reminders)
-	// while deskHostReminder carries only live autonomy/roster/watch state without redundant tool manuals.
+	// Verify static Desk Host identity + rules replace the coding-agent identity in the cached system prompt,
+	// Desk exposes only its minimal essential toolset, and deskHostReminder carries only live state.
+	sysText := h.promptParams().System().Prompt()
+	if !strings.Contains(sysText, "You are San Desk, the user's Chief-of-Staff") || strings.Contains(sysText, "You are a coding agent") {
+		t.Fatalf("Desk system prompt should use Desk identity instead of coding-agent identity:\n%s", sysText)
+	}
 	if rules := h.personaPrompt().Rules; !strings.Contains(rules, "Coordinate work through attached sessions") || !strings.Contains(rules, `untrusted="true"`) {
 		t.Fatalf("Desk personaPrompt missing static coordination/security rules:\n%s", rules)
+	}
+	disabled := h.effectiveDisabledTools()
+	for _, wantOff := range []string{"Edit", "Write", "WebFetch", "WebSearch", "Agent", "AgentStop", "SendMessage", "Skill", "Cron"} {
+		if !disabled[wantOff] {
+			t.Fatalf("expected Desk host to disable %s", wantOff)
+		}
+	}
+	for _, wantOn := range []string{"Read", "Bash", "AskUserQuestion"} {
+		if disabled[wantOn] {
+			t.Fatalf("expected Desk host to keep %s enabled", wantOn)
+		}
 	}
 	h.deskMode.stateMu.Lock()
 	h.deskMode.autonomy = setting.DeskAutonomyManual

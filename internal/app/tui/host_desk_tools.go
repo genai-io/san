@@ -57,7 +57,7 @@ func (h *Host) deskAdvisorReadOnlyActive() bool {
 
 func isDeskAdvisorReadOnlyTool(toolName string, args map[string]any) bool {
 	switch toolName {
-	case "Read", "Glob", "Grep", "LS":
+	case "Read":
 		return true
 	case "DeskSession":
 		act, _ := args["action"].(string)
