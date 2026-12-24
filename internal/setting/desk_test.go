@@ -40,8 +40,8 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 	// ReadOnly and DontAsk must reject mutating Desk tools while permitting read-only queries.
 	for _, act := range []string{"status", "  INSPECT ", "models"} {
 		d := ModeDefaultForCall("DeskSession", map[string]any{"action": act}, ModeReadOnly)
-		if d.Behavior != perm.Permit || d.By != perm.ByMode {
-			t.Fatalf("DeskSession(%q) in ReadOnly = %+v, want Permit by mode", act, d)
+		if d.Behavior != perm.Permit || d.By != perm.ByPolicy {
+			t.Fatalf("DeskSession(%q) in ReadOnly = %+v, want Permit by policy", act, d)
 		}
 	}
 	if d := ModeDefaultForCall("DeskMessage", map[string]any{"message": "hi"}, ModeReadOnly); d.Behavior != perm.Reject {

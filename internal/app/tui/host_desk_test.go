@@ -1419,7 +1419,7 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		}
 		res := gate.Resolve(ctx, name, args, false, "")
 		res.CallID = callID
-		if !perm.ValidDecider(res.By) {
+		if !res.By.Valid() {
 			t.Fatalf("%s(%v) returned invalid decider %q: %+v", name, args, res.By, res)
 		}
 		if err := rec.RecordPermission(ctx, res); err != nil {
@@ -1428,11 +1428,11 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		return res
 	}
 
-	if res := recordCall("call-status", "DeskSession", map[string]any{"action": "status"}); res.Decision != "allow" || res.By != perm.ByMode {
-		t.Fatalf("DeskSession(status) = %+v, want allow by mode", res)
+	if res := recordCall("call-status", "DeskSession", map[string]any{"action": "status"}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("DeskSession(status) = %+v, want allow by policy", res)
 	}
-	if res := recordCall("call-inspect", "DeskSession", map[string]any{"action": "inspect", "member": "api"}); res.Decision != "allow" || res.By != perm.ByMode {
-		t.Fatalf("DeskSession(inspect) = %+v, want allow by mode", res)
+	if res := recordCall("call-inspect", "DeskSession", map[string]any{"action": "inspect", "member": "api"}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("DeskSession(inspect) = %+v, want allow by policy", res)
 	}
 
 	// Escalating a worker to yolo must still go through ConfirmationTier instead of being bypassed.
@@ -1445,14 +1445,14 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		Permissions: setting.PermissionSettings{Deny: []string{"DeskMessage"}},
 	})
 	rulesWithDeny := h.buildRuntimeParams().PermissionRules
-	if d := rulesWithDeny("DeskMessage", map[string]any{"to": []string{"api"}, "message": "hi"}); d.Decision != perm.Reject || d.By != perm.ByConfig {
-		t.Fatalf("denied DeskMessage = %+v, want Reject by config", d)
+	if d := rulesWithDeny("DeskMessage", map[string]any{"to": []string{"api"}, "message": "hi"}); d.Decision != perm.Reject || d.By != perm.ByPolicy {
+		t.Fatalf("denied DeskMessage = %+v, want Reject by policy", d)
 	}
 
-	// Read-only assist wakeups must reject mutating/host tools with a valid mode decider.
+	// Read-only assist wakeups must reject mutating/host tools with a valid policy decider.
 	h.deskMode.autoTurnAdvisor.Store(true)
 	defer h.deskMode.autoTurnAdvisor.Store(false)
-	if res := recordCall("call-advisor-deny", "Bash", map[string]any{"command": "ls"}); res.Decision != "deny" || res.By != perm.ByMode {
-		t.Fatalf("advisor Bash = %+v, want deny by mode", res)
+	if res := recordCall("call-advisor-deny", "Bash", map[string]any{"command": "ls"}); res.Decision != "deny" || res.By != perm.ByPolicy {
+		t.Fatalf("advisor Bash = %+v, want deny by policy", res)
 	}
 }

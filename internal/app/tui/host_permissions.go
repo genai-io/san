@@ -100,7 +100,7 @@ func (h *Host) showApprovalNow(req *runtime.PermGateRequest) {
 			}
 
 			resp := runtime.PermGateResponse{
-				By:    "user",
+				By:    perm.ByUser,
 				Asked: &asked,
 			}
 			switch choice {

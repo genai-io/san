@@ -62,7 +62,7 @@ func AppendMessages(owner *session.Session, messages []ai.Message) error {
 				}
 			}
 			if !decided {
-				if err := owner.Append(ctx, session.Event{Payload: session.PermissionDecidePayload{CallID: result.ToolCallID, Decision: "allow", By: session.ByConfig}}); err != nil {
+				if err := owner.Append(ctx, session.Event{Payload: session.PermissionDecidePayload{CallID: result.ToolCallID, Decision: "allow", By: session.ByPolicy}}); err != nil {
 					return err
 				}
 			}

@@ -271,15 +271,14 @@ type InferenceFinishPayload struct {
 	Output     *InferenceOutput `json:"output,omitempty"`
 }
 
-// Permission deciders. Grant is an earlier session-scoped approval and is never
-// restored on resume.
+// Permission deciders identify the authority that resolved a tool call.
+type Decider = perm.Decider
+
 const (
-	ByConfig = perm.ByConfig
-	ByMode   = perm.ByMode
-	ByGrant  = perm.ByGrant
-	ByUser   = perm.ByUser
+	ByPolicy = perm.ByPolicy
 	ByHook   = perm.ByHook
 	ByJudge  = perm.ByJudge
+	ByUser   = perm.ByUser
 )
 
 // Asked keeps what the person was shown when a decision needed asking.
@@ -289,12 +288,12 @@ type Asked struct {
 	At      int64           `json:"at,omitempty"`
 }
 type PermissionDecidePayload struct {
-	CallID   string `json:"call_id"`
-	Decision string `json:"decision"`
-	By       string `json:"by"`
-	Scope    string `json:"scope,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Asked    *Asked `json:"asked,omitempty"`
+	CallID   string  `json:"call_id"`
+	Decision string  `json:"decision"`
+	By       Decider `json:"by"`
+	Scope    string  `json:"scope,omitempty"`
+	Reason   string  `json:"reason,omitempty"`
+	Asked    *Asked  `json:"asked,omitempty"`
 }
 type ToolFinishPayload struct {
 	CallID       string          `json:"call_id"`

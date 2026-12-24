@@ -73,7 +73,7 @@ func TestBuildAgentExportsRuntimeEnvToShell(t *testing.T) {
 		Plugins:    plugins,
 		PluginRoot: func() string { return "/plugins/demo" },
 		PermissionRules: func(string, map[string]any) PermDecisionResult {
-			return PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+			return PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 		},
 		OnEvent: func(ev core.Event) {
 			if end, ok := ev.(sdkagent.ToolEnd); ok {

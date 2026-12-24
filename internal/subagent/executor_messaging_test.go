@@ -65,7 +65,7 @@ func TestOwnedExecutorAcceptsStartupAndRunningMessages(t *testing.T) {
 	args, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "live instruction"})
 	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "live-send", Name: tool.ToolSendMessage, Input: string(args)}), aitest.Says("parent finished"))
 	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, DisabledTools: map[string]bool{tool.ToolSendMessage: false}, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
-		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}
 	if _, err := agentruntime.RunHeadless(tool.WithMessageSource(ctx, "stale-source", 999), params, core.UserMessage("send live instruction", nil), nil); err != nil {
 		t.Fatal(err)

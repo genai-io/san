@@ -40,7 +40,7 @@ func (s *acpSession) configureAgents() error {
 		return acpWorkerResolver{resolve: func(ctx context.Context, name string, input map[string]any, force bool, reason string) perm.Resolution {
 			if name == "Bash" {
 				if mode, _ := input["execution_mode"].(string); mode != "" && mode != "foreground" {
-					return perm.Resolution{Decision: "deny", By: "config", Reason: "ACP workers may only run foreground Bash commands"}
+					return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "ACP workers may only run foreground Bash commands"}
 				}
 			}
 			if !background {
@@ -48,7 +48,7 @@ func (s *acpSession) configureAgents() error {
 					rules := func(string, map[string]any) runtime.PermDecisionResult { return policy.Decide(name, input) }
 					return gate.WithRules(rules).Resolve(ctx, name, setting.PermissionPaths(name, input, cwd), force, reason)
 				}
-				return perm.Resolution{Decision: "deny", By: "config", Reason: "parent prompt is unavailable"}
+				return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "parent prompt is unavailable"}
 			}
 			decision := policy.Decide(name, input)
 			if !force && decision.Decision == perm.Permit {
@@ -57,7 +57,7 @@ func (s *acpSession) configureAgents() error {
 			if decision.Decision == perm.Reject {
 				return perm.Resolution{Decision: "deny", By: decision.By, Scope: decision.Scope, Reason: decision.Reason}
 			}
-			return perm.Resolution{Decision: "deny", By: "config", Reason: "headless worker: " + decision.Reason}
+			return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "headless worker: " + decision.Reason}
 		}}
 	}, func(ctx context.Context, source string) context.Context {
 		ctx = plugin.WithRegistry(ctx, s.runtimeBuildParams.Plugins)

@@ -75,7 +75,7 @@ func (b *testInteractionBridge) Approve(ctx context.Context, source tool.AgentIn
 
 func (b *testInteractionBridge) ResolveApproval(ctx context.Context, source tool.AgentInteractionSource, view *perm.PermissionRequest, input map[string]any) perm.Resolution {
 	cancelled := func(err error, asked *perm.Asked) perm.Resolution {
-		return perm.Resolution{Decision: "cancelled", By: "user", Reason: err.Error(), Asked: asked}
+		return perm.Resolution{Decision: "cancelled", By: perm.ByUser, Reason: err.Error(), Asked: asked}
 	}
 	req, cancel, err := b.begin(ctx)
 	if err != nil {
@@ -191,7 +191,7 @@ func (r integrationApprovalResolver) Resolve(ctx context.Context, name string, i
 		if aware, ok := registered.(tool.PermissionAwareTool); ok {
 			prepared, err := aware.PreparePermission(ctx, input, r.source.WorkingDirectory)
 			if err != nil {
-				return perm.Resolution{Decision: "deny", By: "config", Reason: err.Error()}
+				return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: err.Error()}
 			}
 			if prepared != nil {
 				view = prepared

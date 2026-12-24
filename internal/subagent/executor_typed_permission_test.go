@@ -22,8 +22,8 @@ func (r *childTestResolver) Resolve(context.Context, string, map[string]any, boo
 }
 
 func TestTypedChildPreservesOwnerPermissionAuthority(t *testing.T) {
-	for _, by := range []string{"mode", "grant", "user", "judge"} {
-		t.Run(by, func(t *testing.T) {
+	for _, by := range []perm.Decider{perm.ByPolicy, perm.ByHook, perm.ByUser, perm.ByJudge} {
+		t.Run(string(by), func(t *testing.T) {
 			finished := false
 			owner := &childTestResolver{resolution: perm.Resolution{Decision: "allow", By: by, Asked: &perm.Asked{}, Finish: func(context.Context, perm.Resolution) error { finished = true; return nil }}}
 			policy := childPermission{config: baseAgentConfig(), mode: PermissionDefault, parent: func(*session.Session, bool, tool.AgentInteractionSource) tool.Resolver { return owner }}

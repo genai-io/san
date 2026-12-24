@@ -63,7 +63,7 @@ func TestRunPrintJSONStreamsStructuredEvents(t *testing.T) {
 		ModelID:  "fake",
 		CWD:      cwd,
 		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
-			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 		},
 	}
 	var buf bytes.Buffer
@@ -124,7 +124,7 @@ func TestRunPrintJSONReturnsWriteError(t *testing.T) {
 		ModelID:  "fake",
 		CWD:      cwd,
 		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
-			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 		},
 	}
 	writeErr := errors.New("broken pipe")
@@ -147,7 +147,7 @@ func TestRunPrintNoSessionWritesNothingToDisk(t *testing.T) {
 		ModelID:  "fake",
 		CWD:      cwd,
 		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
-			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 		},
 	}
 	var buf bytes.Buffer

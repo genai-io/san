@@ -212,7 +212,7 @@ func TestRecorderToolOutcomes(t *testing.T) {
 					if tc.deny {
 						decision = "deny"
 					}
-					err := r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: decision, By: ByConfig})
+					err := r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: decision, By: ByPolicy})
 					return sdkagent.Decision{Block: tc.deny, Reason: "policy"}, err
 				}
 				c.ResultFilter = func(context.Context, sdkagent.PostToolContext) (*sdkagent.Result, error) {
@@ -296,7 +296,7 @@ func TestRecorderStorageBoundaries(t *testing.T) {
 					}
 				}
 				c.Gate = func(ctx context.Context, p sdkagent.PreToolContext) (sdkagent.Decision, error) {
-					if err := r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: "allow", By: ByConfig}); err != nil {
+					if err := r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: "allow", By: ByPolicy}); err != nil {
 						return sdkagent.Decision{}, err
 					}
 					if boundary == "tool" {
@@ -417,7 +417,7 @@ func TestRecorderExecutedOutcomeSurvivesPostToolFailure(t *testing.T) {
 			a := recorderAgent(r, d, func(c *core.Config) {
 				c.Tools = core.NewTools(recorderTool{ran: &ran, details: raw})
 				c.Gate = func(ctx context.Context, p sdkagent.PreToolContext) (sdkagent.Decision, error) {
-					return sdkagent.Decision{}, r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: "allow", By: ByConfig})
+					return sdkagent.Decision{}, r.Decide(ctx, PermissionDecidePayload{CallID: p.Call.ID, Decision: "allow", By: ByPolicy})
 				}
 				c.ResultFilter = func(context.Context, sdkagent.PostToolContext) (*sdkagent.Result, error) {
 					if cancelled {

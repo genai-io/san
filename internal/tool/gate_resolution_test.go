@@ -32,13 +32,13 @@ func TestFinalPermissionRecording(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		outcome       hook.HookOutcome
-		by            string
+		by            perm.Decider
 		block, called bool
 	}{
-		{"static", hook.HookOutcome{}, "config", false, true},
-		{"hook allow", hook.HookOutcome{PermissionAllow: true}, "hook", false, false},
-		{"hook deny", hook.HookOutcome{ShouldBlock: true}, "hook", true, false},
-		{"forced ask", hook.HookOutcome{ForceAsk: true, UpdatedInput: map[string]any{"command": "rewritten"}}, "user", false, true},
+		{"static", hook.HookOutcome{}, perm.ByPolicy, false, true},
+		{"hook allow", hook.HookOutcome{PermissionAllow: true}, perm.ByHook, false, false},
+		{"hook deny", hook.HookOutcome{ShouldBlock: true}, perm.ByHook, true, false},
+		{"forced ask", hook.HookOutcome{ForceAsk: true, UpdatedInput: map[string]any{"command": "rewritten"}}, perm.ByUser, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: tc.by}}
@@ -71,7 +71,7 @@ func TestRecorderFailureStopsRealSDKDispatch(t *testing.T) {
 	driver := aitest.New(aitest.Asks(ai.ToolCall{ID: "call-1", Name: "Bash", Input: `{}`}), aitest.Says("must not dispatch"))
 	client := ai.NewClientWithDriver(driver, ai.Model{ID: "stub", API: "stub", ContextWindow: 200000})
 	boom := errors.New("recorder unavailable")
-	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "config"}}
+	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: perm.ByPolicy}}
 	var records atomic.Int32
 	ag := core.NewAgent(core.Config{
 		System: core.NewSystem(), OutboxBuf: -1, MaxSteps: 3,
@@ -108,7 +108,7 @@ func TestHookRecordingFailureStopsRealSDKDispatch(t *testing.T) {
 		return hook.HookOutput{HookSpecificOutput: &hook.HookSpecificOutput{PermissionDecision: "allow"}}, nil
 	}})
 	engine.SetCompletionRecorder(func(context.Context, hook.HookFiredAudit) error { return boom })
-	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "config"}}
+	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: perm.ByPolicy}}
 	ag := core.NewAgent(core.Config{
 		System: core.NewSystem(), OutboxBuf: -1, MaxSteps: 3,
 		Inference: core.InferenceConfig{ResolveClient: func([]core.Message) (*ai.Client, error) { return client, nil }},
@@ -143,7 +143,7 @@ func TestCancelledPermissionRecordsWithLiveContext(t *testing.T) {
 func TestCancelledAllowDecisionBecomesCancelledWithoutJudge(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "mode"}}
+	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: perm.ByPolicy}}
 	var recorded perm.Resolution
 	gate := HookedPermission(nil, checker, func(ctx context.Context, r perm.Resolution) error {
 		recorded = r
@@ -168,12 +168,12 @@ func TestJudgeCompletionUsesFinalPermission(t *testing.T) {
 			defer cancel()
 			boom := errors.New("judge accounting failed")
 			finishes, records := 0, 0
-			checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "judge"}}
+			checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: perm.ByJudge}}
 			checker.result.Finish = func(ctx context.Context, r perm.Resolution) error {
 				finishes++
-				wantDecision, wantBy := "allow", "judge"
+				wantDecision, wantBy := "allow", perm.ByJudge
 				if mode == "rewrite-denied" {
-					wantDecision, wantBy = "deny", "hook"
+					wantDecision, wantBy = "deny", perm.ByHook
 				} else if mode == "cancelled" {
 					wantDecision = "cancelled"
 				}
@@ -221,7 +221,7 @@ func TestJudgeCompletionUsesFinalPermission(t *testing.T) {
 func TestPermissionRecordingFailsClosed(t *testing.T) {
 	boom := errors.New("record failed")
 	recorder := func(context.Context, perm.Resolution) error { return boom }
-	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: "mode"}}
+	checker := &resolvedChecker{result: perm.Resolution{Decision: "allow", By: perm.ByPolicy}}
 	c := sdkagent.PreToolContext{Call: ai.ToolCall{Name: "Bash", Input: `{}`}}
 	if _, err := HookedPermission(nil, checker, recorder)(context.Background(), c); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)

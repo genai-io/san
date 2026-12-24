@@ -158,7 +158,7 @@ func TestUnfinishedOnResumeFiltersStaleAndBackgroundHelpers(t *testing.T) {
 	}}
 	if err := s.Append(ctx,
 		Event{Source: &ref1, Payload: MessageAppendPayload{Messages: []ai.Message{a1}}},
-		Event{Payload: PermissionDecidePayload{CallID: "old-unknown", Decision: "allow", By: ByMode}},
+		Event{Payload: PermissionDecidePayload{CallID: "old-unknown", Decision: "allow", By: ByPolicy}},
 	); err != nil {
 		t.Fatal(err)
 	}

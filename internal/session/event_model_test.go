@@ -83,7 +83,7 @@ func fullEventFixture(t *testing.T) *eventFixture {
 	f.commit(t,
 		from(start.Seq, MessageAppendPayload{Messages: []ai.Message{call}}),
 		from(start.Seq, InferenceFinishPayload{Outcome: OutcomeSuccess}),
-		spec(PermissionDecidePayload{CallID: "call", Decision: "allow", By: ByConfig}),
+		spec(PermissionDecidePayload{CallID: "call", Decision: "allow", By: ByPolicy}),
 	)
 	result := ai.Message{ID: "tool-result", Role: ai.RoleUser, Content: ai.Content{ai.ToolResultBlock(ai.ToolResult{ToolCallID: "call", ToolName: "Read", Content: ai.Content{ai.TextBlock("before"), ai.ImageBlock(ai.Image{MediaType: "image/png", Data: "aGVsbG8="}), ai.TextBlock("after")}})}}
 	f.commit(t, spec(MessageAppendPayload{Messages: []ai.Message{result}}), spec(ToolFinishPayload{CallID: "call", Outcome: OutcomeSuccess, ChildSession: "child"}))
@@ -235,7 +235,7 @@ func TestEventGateAndUnfinished(t *testing.T) {
 	two := ai.Message{ID: "calls", Role: ai.RoleAssistant, Content: ai.Content{
 		ai.ToolCallBlock(ai.ToolCall{ID: "ran", Name: "Read", Input: `{}`}), ai.ToolCallBlock(ai.ToolCall{ID: "never", Name: "Read", Input: `{}`}), ai.ToolCallBlock(ai.ToolCall{ID: "denied", Name: "Read", Input: `{}`})}}
 	f.commit(t, from(start.Seq, MessageAppendPayload{Messages: []ai.Message{two}}))
-	f.commit(t, spec(PermissionDecidePayload{CallID: "ran", Decision: "allow", By: ByGrant}), spec(PermissionDecidePayload{CallID: "denied", Decision: "deny", By: ByUser, Asked: &Asked{Options: []string{"allow", "deny"}}}))
+	f.commit(t, spec(PermissionDecidePayload{CallID: "ran", Decision: "allow", By: ByPolicy, Scope: "session"}), spec(PermissionDecidePayload{CallID: "denied", Decision: "deny", By: ByUser, Asked: &Asked{Options: []string{"allow", "deny"}}}))
 	u := f.p.Unfinished()
 	if !reflect.DeepEqual(u, Unfinished{Inferences: []uint64{start.Seq}, NeverRan: []string{"never"}, Unknown: []string{"ran"}}) {
 		t.Fatalf("unfinished: %+v", u)

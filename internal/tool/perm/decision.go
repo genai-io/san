@@ -5,18 +5,18 @@ import (
 	"encoding/json"
 )
 
+type Decider string
+
 const (
-	ByConfig = "config"
-	ByMode   = "mode"
-	ByGrant  = "grant"
-	ByUser   = "user"
-	ByHook   = "hook"
-	ByJudge  = "judge"
+	ByPolicy Decider = "policy"
+	ByHook   Decider = "hook"
+	ByJudge  Decider = "judge"
+	ByUser   Decider = "user"
 )
 
-func ValidDecider(by string) bool {
-	switch by {
-	case ByConfig, ByMode, ByGrant, ByUser, ByHook, ByJudge:
+func (d Decider) Valid() bool {
+	switch d {
+	case ByPolicy, ByHook, ByJudge, ByUser:
 		return true
 	default:
 		return false
@@ -27,7 +27,7 @@ func ValidDecider(by string) bool {
 type Resolution struct {
 	CallID   string
 	Decision string // allow, deny, or cancelled
-	By       string
+	By       Decider
 	Scope    string
 	Reason   string
 	Asked    *Asked

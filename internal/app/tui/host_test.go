@@ -1067,7 +1067,7 @@ func TestResumeIgnoresStaleAndBackgroundUnfinishedNotices(t *testing.T) {
 	}}
 	if err := h.session.Append(ctx,
 		session.Event{Source: &ref1, Payload: session.MessageAppendPayload{Messages: []ai.Message{a1}}},
-		session.Event{Payload: session.PermissionDecidePayload{CallID: "stale-call", Decision: "allow", By: session.ByMode}},
+		session.Event{Payload: session.PermissionDecidePayload{CallID: "stale-call", Decision: "allow", By: session.ByPolicy}},
 	); err != nil {
 		t.Fatalf("append stale tool call: %v", err)
 	}

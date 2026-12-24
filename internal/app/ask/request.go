@@ -59,7 +59,7 @@ func (r *Request) Cancel() {
 	switch {
 	case r.Permission != nil:
 		select {
-		case r.Permission.Response <- runtime.PermGateResponse{Reason: "interaction cancelled", Cancelled: true, By: "user"}:
+		case r.Permission.Response <- runtime.PermGateResponse{Reason: "interaction cancelled", Cancelled: true, By: perm.ByUser}:
 		default:
 		}
 	case r.Question != nil:

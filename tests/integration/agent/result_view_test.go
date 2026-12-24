@@ -44,7 +44,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	if err := scope.FinishMessage(context.Background(), owner); err != nil {
 		t.Fatal(err)
 	}
-	if err := rec.Append(context.Background(), session.Event{Payload: session.PermissionDecidePayload{CallID: "worker-1", Decision: "allow", By: session.ByConfig}}); err != nil {
+	if err := rec.Append(context.Background(), session.Event{Payload: session.PermissionDecidePayload{CallID: "worker-1", Decision: "allow", By: session.ByPolicy}}); err != nil {
 		t.Fatal(err)
 	}
 	result, runErr := adapted.Run(context.Background(), ai.ToolCall{ID: "worker-1", Name: "Agent", Input: `{"prompt":"Investigate"}`})

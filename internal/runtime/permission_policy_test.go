@@ -46,8 +46,8 @@ func TestPermissionPolicyRules(t *testing.T) {
 	if d := p.Decide("Bash", args); d.Decision != perm.Reject {
 		t.Fatalf("headless prompt: %+v", d)
 	}
-	if d := (PermissionPolicy{}).Decide("Read", nil); d.Decision != perm.Reject || d.By != perm.ByConfig {
-		t.Fatalf("missing policy decision = %+v, want Reject by config", d)
+	if d := (PermissionPolicy{}).Decide("Read", nil); d.Decision != perm.Reject || d.By != perm.ByPolicy {
+		t.Fatalf("missing policy decision = %+v, want Reject by policy", d)
 	}
 	if (PermissionPolicy{}).CanApproveByHook("Read", nil) {
 		t.Fatal("missing policy honored hook")
@@ -73,7 +73,7 @@ func TestPermissionPolicyMemoryWriteUsesNormalRules(t *testing.T) {
 		t.Fatalf("ungranted headless memory write should be rejected: %+v", d)
 	}
 	data.Permissions.Deny = []string{"Write(**/a.md)"}
-	if d := p.Decide("Write", args); d.Decision != perm.Reject || d.By != "config" {
+	if d := p.Decide("Write", args); d.Decision != perm.Reject || d.By != perm.ByPolicy {
 		t.Fatalf("memory bypassed deny: %+v", d)
 	}
 }

@@ -116,7 +116,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 				return sdkagent.Decision{}, out.Error
 			}
 			if !out.ShouldContinue || out.ShouldBlock {
-				resolved = perm.Resolution{Decision: "deny", By: "hook", Reason: blockReason(out)}
+				resolved = perm.Resolution{Decision: "deny", By: perm.ByHook, Reason: blockReason(out)}
 				return sdkagent.Decision{Block: true, Reason: blockReason(out)}, nil
 			}
 			if out.UpdatedInput != nil {
@@ -133,7 +133,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 			// CanApproveByHook reports on.
 			waived := allowByHook && !forceAsk && check.CanApproveByHook(c.Call.Name, input)
 			if waived {
-				resolved = perm.Resolution{Decision: "allow", By: "hook", Reason: permissionReason}
+				resolved = perm.Resolution{Decision: "allow", By: perm.ByHook, Reason: permissionReason}
 			}
 			if !waived {
 				if resolver, ok := check.(Resolver); ok {
@@ -157,7 +157,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 		if err != nil {
 			// The hook's edit cannot be expressed, and running the original
 			// would run what the hook rejected. Refuse instead.
-			resolved.Decision, resolved.By, resolved.Reason = "deny", "hook", "the hook's arguments could not be encoded"
+			resolved.Decision, resolved.By, resolved.Reason = "deny", perm.ByHook, "the hook's arguments could not be encoded"
 			return sdkagent.Decision{Block: true, Reason: "the hook's arguments could not be encoded"}, nil
 		}
 		return sdkagent.Decision{Arguments: string(rewritten)}, nil

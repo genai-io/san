@@ -18,15 +18,15 @@ func TestIsSafeTool(t *testing.T) {
 	}
 }
 
-func TestValidDecider(t *testing.T) {
-	for _, by := range []string{ByConfig, ByMode, ByGrant, ByUser, ByHook, ByJudge} {
-		if !ValidDecider(by) {
-			t.Errorf("ValidDecider(%q) = false, want true", by)
+func TestDeciderValid(t *testing.T) {
+	for _, by := range []Decider{ByPolicy, ByHook, ByJudge, ByUser} {
+		if !by.Valid() {
+			t.Errorf("%q.Valid() = false, want true", by)
 		}
 	}
-	for _, by := range []string{"", "desk", "unknown"} {
-		if ValidDecider(by) {
-			t.Errorf("ValidDecider(%q) = true, want false", by)
+	for _, by := range []Decider{"", "desk", "config", "mode", "grant", "unknown"} {
+		if by.Valid() {
+			t.Errorf("%q.Valid() = true, want false", by)
 		}
 	}
 }

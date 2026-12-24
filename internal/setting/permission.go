@@ -16,8 +16,7 @@ import (
 type PermissionDecision struct {
 	Behavior perm.Decision
 	Reason   string // e.g. "deny rule: Read(**/.env)", "confirmation: .git/ directory"
-	// By identifies the final authority: config, mode, or grant.
-	By string
+	By       perm.Decider
 	// Scope describes authorization scope, not config storage. Only runtime
 	// session grants set it to "session"; config and mode leave it empty.
 	Scope string
@@ -26,13 +25,12 @@ type PermissionDecision struct {
 	Judgeable bool
 }
 
-// decide is a shorthand for building a PermissionDecision.
-func decide(b perm.Decision, by, reason string) PermissionDecision {
-	d := PermissionDecision{Behavior: b, By: by, Reason: reason}
-	if by == perm.ByGrant {
-		d.Scope = "session"
-	}
-	return d
+func decide(b perm.Decision, reason string) PermissionDecision {
+	return PermissionDecision{Behavior: b, By: perm.ByPolicy, Reason: reason}
+}
+
+func decideGrant(reason string) PermissionDecision {
+	return PermissionDecision{Behavior: perm.Permit, By: perm.ByPolicy, Scope: "session", Reason: reason}
 }
 
 // ---------------------------------------------------------------------------
@@ -132,33 +130,33 @@ func (s *Data) HasPermissionToUseTool(toolName string, args map[string]any, sess
 
 	// ── Step 1: Deny rules ──
 	if pattern := s.DenyRule(toolName, args); pattern != "" {
-		return decide(perm.Reject, perm.ByConfig, "deny rule: "+pattern)
+		return decide(perm.Reject, "deny rule: "+pattern)
 	}
 
 	// ── Step 2: Circuit breaker ──
 	// The one check no mode may skip: a recursive removal of the filesystem
 	// root or the home directory. A guard against model error, not policy.
 	if reason := CircuitBreakerReason(toolName, args); reason != "" {
-		return coerceAsk(decide(perm.Prompt, perm.ByConfig, "circuit breaker: "+reason), session)
+		return coerceAsk(decide(perm.Prompt, "circuit breaker: "+reason), session)
 	}
 
 	// ── Step 3: BypassPermissions mode ──
 	if session != nil && session.Mode == ModeBypassPermissions {
-		return decide(perm.Permit, perm.ByMode, "mode: bypass permissions")
+		return decide(perm.Permit, "mode: bypass permissions")
 	}
 
 	// ── Step 4: Human-only confirmation checks ──
 	confirmation, judgeable := s.confirmationPromptReason(toolName, args, session)
 	if confirmation != "" && !judgeable {
-		return coerceAsk(decide(perm.Prompt, perm.ByConfig, confirmation), session)
+		return coerceAsk(decide(perm.Prompt, confirmation), session)
 	}
 
 	// ── Step 5: Ask rules ──
 	if pattern := matchAnyForm(toolName, args, s.Permissions.Ask); pattern != "" {
-		return coerceAsk(decide(perm.Prompt, perm.ByConfig, "ask rule: "+pattern), session)
+		return coerceAsk(decide(perm.Prompt, "ask rule: "+pattern), session)
 	}
 	if confirmation != "" {
-		d := decide(perm.Prompt, perm.ByConfig, confirmation)
+		d := decide(perm.Prompt, confirmation)
 		d.Judgeable = session != nil && session.Mode == ModeAutoPilot
 		return coerceAsk(d, session)
 	}
@@ -167,16 +165,16 @@ func (s *Data) HasPermissionToUseTool(toolName string, args map[string]any, sess
 	args = cleanPathArgs(toolName, args)
 	if session != nil {
 		if session.IsToolAllowed(toolName) {
-			return decide(perm.Permit, perm.ByGrant, "session: allow all "+toolName)
+			return decideGrant("session: allow all " + toolName)
 		}
 		if pattern, ok := MatchAllowList(toolName, args, slices.Collect(maps.Keys(session.AllowedPatterns))); ok {
-			return decide(perm.Permit, perm.ByGrant, "session pattern: "+pattern)
+			return decideGrant("session pattern: " + pattern)
 		}
 	}
 
 	// ── Step 7: Allow rules ──
 	if pattern, ok := MatchAllowList(toolName, args, s.Permissions.Allow); ok {
-		return decide(perm.Permit, perm.ByConfig, "allow rule: "+pattern)
+		return decide(perm.Permit, "allow rule: "+pattern)
 	}
 
 	// ── Step 8/9: Mode default + headless coercion ──
@@ -206,32 +204,32 @@ func (s *Data) confirmationPromptReason(toolName string, args map[string]any, se
 // shares this one mode table instead of carrying its own (perm.Checker).
 func ModeDefault(toolName string, mode OperationMode) PermissionDecision {
 	if perm.IsSafeTool(toolName) {
-		return decide(perm.Permit, perm.ByMode, "mode: safe tool")
+		return decide(perm.Permit, "mode: safe tool")
 	}
 
 	switch mode {
 	case ModeBypassPermissions:
-		return decide(perm.Permit, perm.ByMode, "mode: bypass permissions")
+		return decide(perm.Permit, "mode: bypass permissions")
 	case ModeAutoAccept:
 		if perm.IsEditTool(toolName) {
-			return decide(perm.Permit, perm.ByMode, "mode: accept edits")
+			return decide(perm.Permit, "mode: accept edits")
 		}
-		return decide(perm.Prompt, perm.ByMode, "mode: accept edits requires confirmation")
+		return decide(perm.Prompt, "mode: accept edits requires confirmation")
 	case ModeAutoPilot:
 		// Edits are auto-approved like accept-edits; non-edit tools fall to a
 		// judgeable Prompt — the gray zone the judge judges.
 		if perm.IsEditTool(toolName) {
-			return decide(perm.Permit, perm.ByMode, "mode: autopilot (edits)")
+			return decide(perm.Permit, "mode: autopilot (edits)")
 		}
-		d := decide(perm.Prompt, perm.ByMode, "mode: autopilot review")
+		d := decide(perm.Prompt, "mode: autopilot review")
 		d.Judgeable = true
 		return d
 	case ModeReadOnly:
-		return decide(perm.Reject, perm.ByMode, "mode: read-only")
+		return decide(perm.Reject, "mode: read-only")
 	case ModeDontAsk:
-		return decide(perm.Reject, perm.ByMode, "mode: don't ask (auto-deny)")
+		return decide(perm.Reject, "mode: don't ask (auto-deny)")
 	default: // ModeNormal
-		return decide(perm.Prompt, perm.ByMode, "mode: default requires confirmation")
+		return decide(perm.Prompt, "mode: default requires confirmation")
 	}
 }
 
@@ -243,13 +241,13 @@ func ModeDefault(toolName string, mode OperationMode) PermissionDecision {
 // Permissions deliberately skips confirmation checks after honoring deny rules.
 func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode) PermissionDecision {
 	if cmd, ok := args["command"].(string); ok && IsReadOnlyShellCommand(toolName, cmd) {
-		return decide(perm.Permit, perm.ByMode, "mode: read-only "+strings.ToLower(toolName)+" command")
+		return decide(perm.Permit, "mode: read-only "+strings.ToLower(toolName)+" command")
 	}
 	// Listing scheduled jobs is read-only; create/delete still follow the
 	// mode default like any other mutating call.
 	if toolName == "Cron" {
 		if action, ok := args["action"].(string); ok && action == "list" {
-			return decide(perm.Permit, perm.ByMode, "mode: read-only cron listing")
+			return decide(perm.Permit, "mode: read-only cron listing")
 		}
 	}
 	switch toolName {
@@ -257,26 +255,26 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 		if action, ok := args["action"].(string); ok {
 			act := strings.ToLower(strings.TrimSpace(action))
 			if act == "status" || act == "inspect" || act == "models" {
-				return decide(perm.Permit, perm.ByMode, "mode: read-only desk session query")
+				return decide(perm.Permit, "mode: read-only desk session query")
 			}
 		}
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}
-		return decide(perm.Permit, perm.ByMode, "mode: desk session management")
+		return decide(perm.Permit, "mode: desk session management")
 	case "DeskWatch":
 		if action, ok := args["action"].(string); ok && strings.ToLower(strings.TrimSpace(action)) == "list" {
-			return decide(perm.Permit, perm.ByMode, "mode: read-only desk watch listing")
+			return decide(perm.Permit, "mode: read-only desk watch listing")
 		}
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}
-		return decide(perm.Permit, perm.ByMode, "mode: desk orchestration tool")
+		return decide(perm.Permit, "mode: desk orchestration tool")
 	case "DeskMessage", "DeskGroup":
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}
-		return decide(perm.Permit, perm.ByMode, "mode: desk orchestration tool")
+		return decide(perm.Permit, "mode: desk orchestration tool")
 	}
 	return ModeDefault(toolName, mode)
 }
@@ -294,10 +292,10 @@ func coerceAsk(decision PermissionDecision, session *SessionPermissions) Permiss
 		return decision
 	}
 	if session.Mode == ModeDontAsk {
-		return decide(perm.Reject, perm.ByMode, "mode: don't ask (auto-deny): "+decision.Reason)
+		return decide(perm.Reject, "mode: don't ask (auto-deny): "+decision.Reason)
 	}
 	if session.ShouldAvoidPrompts {
-		return decide(perm.Reject, perm.ByMode, "headless: "+decision.Reason)
+		return decide(perm.Reject, "headless: "+decision.Reason)
 	}
 	return decision
 }

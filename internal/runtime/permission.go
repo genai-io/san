@@ -17,7 +17,7 @@ import (
 // passes it back unchanged when the user/hook decision lands.
 type PermDecisionResult struct {
 	Decision    perm.Decision
-	By          string
+	By          perm.Decider
 	Scope       string
 	Reason      string
 	ToolName    string
@@ -94,7 +94,7 @@ func (r *PermGateRequest) AskedSnapshot() *perm.Asked {
 
 // PermGateResponse is the user's decision on a permission request.
 type PermGateResponse struct {
-	By        string
+	By        perm.Decider
 	Scope     string
 	Asked     *perm.Asked
 	Cancelled bool
@@ -199,10 +199,10 @@ func (pg *PermissionGate) Resolve(ctx context.Context, name string, input map[st
 			return perm.Resolution{Err: rv.Err}
 		}
 		if rv.Revise {
-			return perm.Resolution{Decision: "deny", By: "judge", Reason: rv.Reason, Finish: rv.Finish}
+			return perm.Resolution{Decision: "deny", By: perm.ByJudge, Reason: rv.Reason, Finish: rv.Finish}
 		}
 		if rv.Allow {
-			return perm.Resolution{Decision: "allow", By: "judge", Scope: rv.Scope, Reason: rv.Reason, Finish: rv.Finish}
+			return perm.Resolution{Decision: "allow", By: perm.ByJudge, Scope: rv.Scope, Reason: rv.Reason, Finish: rv.Finish}
 		}
 	}
 
@@ -216,7 +216,7 @@ func (pg *PermissionGate) Resolve(ctx context.Context, name string, input map[st
 
 func (pg *PermissionGate) promptResolution(ctx context.Context, req *PermGateRequest) perm.Resolution {
 	cancelled := func() perm.Resolution {
-		return perm.Resolution{Decision: "cancelled", By: "user", Reason: "cancelled", Asked: req.asked.Load()}
+		return perm.Resolution{Decision: "cancelled", By: perm.ByUser, Reason: "cancelled", Asked: req.asked.Load()}
 	}
 	requestCtx, cancel := context.WithCancel(ctx)
 	req.Context = requestCtx
@@ -257,7 +257,7 @@ func (pg *PermissionGate) promptResolution(ctx context.Context, req *PermGateReq
 		}
 		by := resp.By
 		if by == "" {
-			by = "user"
+			by = perm.ByUser
 		}
 		if resp.Asked == nil {
 			resp.Asked = req.asked.Load()

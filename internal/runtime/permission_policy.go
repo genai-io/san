@@ -34,7 +34,7 @@ type PermissionPolicy struct {
 
 func (p PermissionPolicy) Decide(name string, args map[string]any) PermDecisionResult {
 	if p.Settings == nil || p.Session == nil {
-		return PermDecisionResult{Decision: perm.Reject, By: perm.ByConfig, Reason: "permission policy unavailable"}
+		return PermDecisionResult{Decision: perm.Reject, By: perm.ByPolicy, Reason: "permission policy unavailable"}
 	}
 	d := p.Settings.HasPermissionToUseTool(name, args, p.Session)
 	if d.Behavior == perm.Permit || d.Behavior == perm.Reject {
@@ -187,7 +187,7 @@ func (p PermissionPolicy) Judge(ctx context.Context, name string, args map[strin
 			if err := scope.FinishPermission(ctx, resolved); err != nil {
 				return err
 			}
-			if resolved.Decision == "allow" && resolved.By == "judge" {
+			if resolved.Decision == "allow" && resolved.By == perm.ByJudge {
 				approve()
 			} else {
 				observe(false, resolved.Reason)
