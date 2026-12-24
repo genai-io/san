@@ -207,6 +207,9 @@ func (h *Host) drainDeskWakeQueue() bool {
 	}
 	dm.autoWakeTimes = append(dm.autoWakeTimes, now)
 	dm.autoTurnAdvisor.Store(advisorOnly)
+	dm.autoWakeActive = true
+	h.refreshStatus()
+	h.syncDeskBar()
 	h.dispatchSyntheticTurn(prompt, display, nil)
 	return true
 }
@@ -220,6 +223,7 @@ func (h *Host) resetDeskAutoTurnOnHumanInput() {
 	clear(h.deskMode.memberErrorStreak)
 	clear(h.deskMode.memberAutoMuted)
 	h.deskMode.autoTurnAdvisor.Store(false)
+	h.deskMode.autoWakeActive = false
 }
 
 func (h *Host) clearDeskAutoTurnAdvisor() {
@@ -227,6 +231,10 @@ func (h *Host) clearDeskAutoTurnAdvisor() {
 		return
 	}
 	h.deskMode.autoTurnAdvisor.Store(false)
+	if h.deskMode.autoWakeActive {
+		h.deskMode.autoWakeActive = false
+		h.refreshStatus()
+	}
 }
 
 func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {

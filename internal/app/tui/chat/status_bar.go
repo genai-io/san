@@ -51,6 +51,7 @@ type Status struct {
 	DeskSelf     string
 	DeskOnline   bool
 	DeskAutonomy string
+	DeskAutoWake bool
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -59,12 +60,18 @@ type Status struct {
 type StatusBar struct {
 	tui.Node
 	snap                Status
+	frame               int
 	onDeskAutonomyClick func()
 	deskAutoStart       int
 	deskAutoEnd         int
 }
 
 func NewStatusBar() *StatusBar { return &StatusBar{} }
+
+func (s *StatusBar) AdvanceFrame() {
+	s.frame++
+	s.Changed()
+}
 
 func (s *StatusBar) SetDeskAutonomyClick(fn func()) {
 	s.onDeskAutonomyClick = fn
@@ -118,6 +125,17 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 			switch deskAuto {
 			case "auto":
 				badge := th.Fg(th.Warning, "⏵⏵ autonomous")
+				if snap.DeskAutoWake {
+					amberSeq := [6]theme.Color{
+						adaptiveHex(th, "#B45309", "#D97706"),
+						adaptiveHex(th, "#B45309", "#D97706"),
+						adaptiveHex(th, "#F59E0B", "#B45309"),
+						adaptiveHex(th, "#FDE68A", "#92400E"),
+						adaptiveHex(th, "#FDE68A", "#92400E"),
+						adaptiveHex(th, "#F59E0B", "#B45309"),
+					}
+					badge = th.Fg(breathColor(s.frame, amberSeq), "⏵⏵") + th.Fg(th.Warning, " autonomous")
+				}
 				left = badge
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")
@@ -126,6 +144,17 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				s.deskAutoEnd = inset + ansi.Width(badge)
 			case "assist":
 				badge := th.Fg(th.Focus, "⏵ assistant")
+				if snap.DeskAutoWake {
+					blueSeq := [6]theme.Color{
+						adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+						adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+						adaptiveHex(th, "#60A5FA", "#2563EB"),
+						adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+						adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+						adaptiveHex(th, "#60A5FA", "#2563EB"),
+					}
+					badge = th.Fg(breathColor(s.frame, blueSeq), "⏵") + th.Fg(th.Focus, " assistant")
+				}
 				left = badge
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")

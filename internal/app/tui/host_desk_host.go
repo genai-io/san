@@ -101,6 +101,7 @@ type deskHostState struct {
 
 	autonomy          setting.DeskAutonomy
 	autoTurnAdvisor   atomic.Bool
+	autoWakeActive    bool
 	autoWakeTimes     []time.Time
 	autoPauseNotified bool
 	memberErrorStreak map[string]int
@@ -266,6 +267,9 @@ func (h *Host) startDeskHostLoops() {
 								if h.deskMode.memberCache.liveFooter != nil {
 									h.deskMode.memberCache.liveFooter.AdvanceFrame()
 								}
+								if h.deskMode.autoWakeActive && h.view.StatusBar != nil {
+									h.view.StatusBar.AdvanceFrame()
+								}
 							}
 							h.engine.RequestRender()
 						}
@@ -320,6 +324,9 @@ func pollDeskHostOffUI() deskHostPollResult {
 func (h *Host) deskBarNeedsAnimation() bool {
 	if h.deskMode == nil {
 		return false
+	}
+	if h.streaming || h.routing {
+		return true
 	}
 	for _, it := range h.deskMode.attention {
 		if it.RecapPending {

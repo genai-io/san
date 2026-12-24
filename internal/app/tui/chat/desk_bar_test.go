@@ -11,6 +11,7 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
@@ -305,6 +306,33 @@ func TestComposerPromptTarget(t *testing.T) {
 	plain := ansi.Strip(lines[0])
 	if !strings.HasPrefix(plain, "api bad ❭ ") {
 		t.Fatalf("got %q, want sanitized prefix", plain)
+	}
+}
+
+func TestDeskBarStreamingBreathingGlyph(t *testing.T) {
+	th := DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	ctx := tui.RenderContext{Theme: th}
+
+	bar := NewDeskBar(nil)
+	bar.Update(DeskBarState{ActiveTarget: DeskTargetDesk, DeskStreaming: false})
+	idle0 := bar.Render(ctx, 80)[0]
+	bar.AdvanceFrame()
+	bar.AdvanceFrame()
+	bar.AdvanceFrame()
+	idle3 := bar.Render(ctx, 80)[0]
+	if idle0 != idle3 {
+		t.Fatalf("idle Desk tab should stay completely static across frames")
+	}
+
+	bar.Update(DeskBarState{ActiveTarget: DeskTargetDesk, DeskStreaming: true})
+	run0 := bar.Render(ctx, 80)[0]
+	for range 3 {
+		bar.AdvanceFrame()
+	}
+	run3 := bar.Render(ctx, 80)[0]
+	if run0 == run3 {
+		t.Fatalf("streaming Desk tab ⊞ glyph should breathe across frames")
 	}
 }
 

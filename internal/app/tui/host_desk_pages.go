@@ -48,6 +48,7 @@ func (h *Host) syncDeskBar() {
 		ActiveTarget:     dm.activePage,
 		SelectedMember:   selectedOnBoard,
 		DeskUnread:       dm.unread[chat.DeskTargetDesk],
+		DeskStreaming:    h.streaming || h.routing,
 		AttentionCount:   totalAttn,
 		BgApprovalMember: bgMember,
 		BgApprovalCount:  bgCount,
@@ -92,6 +93,7 @@ func (h *Host) syncDeskChatToggle() {
 	if h.view.DeskChatFooter != nil {
 		h.view.DeskChatFooter.Update(dm.chatExpanded && !h.streaming && len(dm.savedDeskNodes) > 0)
 	}
+	h.syncDeskBar()
 }
 
 func (h *Host) rebuildDeskHomeDocument(scrollToBottom bool) {

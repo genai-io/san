@@ -1226,6 +1226,7 @@ func (h *Host) refreshStatus() {
 		DeskSelf:            deskSelf,
 		DeskOnline:          deskOnline,
 		DeskAutonomy:        h.deskAutonomyLabel(),
+		DeskAutoWake:        h.deskMode != nil && h.deskMode.autoWakeActive,
 	})
 }
 

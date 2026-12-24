@@ -205,4 +205,24 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	if res := sb.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 3, Y: 0}); !res.Handled || clicked != 1 {
 		t.Fatalf("expected click on manual hint to cycle autonomy, res=%+v clicked=%d", res, clicked)
 	}
+
+	// DeskAutoWake pulses the mode chevron across frames while leaving idle state completely static.
+	sb.Update(Status{DeskAutonomy: "auto", DeskAutoWake: false, ModelName: "Gemini 4 Neon"})
+	steady0 := sb.Render(ctx, 100)[0]
+	for range 3 {
+		sb.AdvanceFrame()
+	}
+	steady3 := sb.Render(ctx, 100)[0]
+	if steady0 != steady3 {
+		t.Fatalf("idle Desk autonomy badge should stay completely static across frames")
+	}
+	sb.Update(Status{DeskAutonomy: "auto", DeskAutoWake: true, ModelName: "Gemini 4 Neon"})
+	wake0 := sb.Render(ctx, 100)[0]
+	for range 3 {
+		sb.AdvanceFrame()
+	}
+	wake3 := sb.Render(ctx, 100)[0]
+	if wake0 == wake3 {
+		t.Fatalf("active DeskAutoWake should pulse the ⏵⏵ chevron across frames")
+	}
 }

@@ -35,6 +35,7 @@ type DeskBarState struct {
 	ActiveTarget     string
 	SelectedMember   string
 	DeskUnread       bool
+	DeskStreaming    bool
 	AttentionCount   int
 	BgApprovalMember string
 	BgApprovalCount  int
@@ -76,6 +77,7 @@ func (b *DeskBar) Update(state DeskBarState) {
 	if state.ActiveTarget == b.state.ActiveTarget &&
 		state.SelectedMember == b.state.SelectedMember &&
 		state.DeskUnread == b.state.DeskUnread &&
+		state.DeskStreaming == b.state.DeskStreaming &&
 		state.AttentionCount == b.state.AttentionCount &&
 		state.BgApprovalMember == b.state.BgApprovalMember &&
 		state.BgApprovalCount == b.state.BgApprovalCount &&
@@ -158,7 +160,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			x += ansi.Width(s)
 		}
 
-		deskText, deskClickTarget := renderSingleDeskTab(th, state)
+		deskText, deskClickTarget := renderSingleDeskTab(th, state, frame)
 		deskStart := x
 		write(deskText)
 		b.hits = append(b.hits, deskBarHit{target: deskClickTarget, start: deskStart, end: x})
@@ -408,10 +410,20 @@ func renderDeskHairline(th *theme.Theme, width, activeStart, activeEnd int) stri
 	return b.String()
 }
 
-func renderSingleDeskTab(th *theme.Theme, state DeskBarState) (string, string) {
+func renderSingleDeskTab(th *theme.Theme, state DeskBarState, frame int) (string, string) {
 	active := state.ActiveTarget == "" || state.ActiveTarget == DeskTargetDesk
 	glyphColor := th.Muted
-	if active {
+	if state.DeskStreaming {
+		blueSeq := [6]theme.Color{
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#60A5FA", "#2563EB"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#60A5FA", "#2563EB"),
+		}
+		glyphColor = breathColor(frame, blueSeq)
+	} else if active {
 		glyphColor = th.Focus
 	}
 	label := "Desk"
