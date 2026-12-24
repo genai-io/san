@@ -77,6 +77,14 @@ type ToolCall struct {
 	expanded        bool
 	foldable        bool
 	headerRows      int
+	imageActions    []imageActionHit
+	imageStartRow   int
+	imageEndRow     int
+	imageSavedPath  string
+	imageCopyStatus string // "", "copied", "error"
+	onImageOpen     func(string) error
+	onImageReveal   func(string) error
+	onImageCopy     func(string) error
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -273,6 +281,9 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 }
 
 func (t *ToolCall) HandleClick(e tui.MouseEvent) bool {
+	if t.call.Name == tool.ToolGenerateImage && t.handleImageCardClick(e) {
+		return true
+	}
 	if !t.foldable || e.Y < 0 || e.Y >= e.Height-1 {
 		return false
 	}
@@ -371,12 +382,19 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			lines = wrapped
 		}
 
+		t.imageStartRow = -1
+		t.imageEndRow = -1
 		if ctx.ImageProtocol != ansi.ImageProtocolNone && len(t.images) > 0 {
+			if len(lines) > 0 {
+				lines = append(lines, "")
+			}
+			t.imageStartRow = len(lines)
 			for _, im := range t.images {
 				if imgLines := im.Render(ctx, cols); len(imgLines) > 0 {
 					lines = append(lines, imgLines...)
 				}
 			}
+			t.imageEndRow = len(lines)
 		}
 		if len(lines) == 0 {
 			return []string{}

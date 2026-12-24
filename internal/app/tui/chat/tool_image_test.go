@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -32,7 +33,7 @@ func testSmallPNG(t *testing.T) ai.Image {
 	}
 }
 
-func TestToolImageCardRendering(t *testing.T) {
+func TestToolImageCardRenderingAndClickActions(t *testing.T) {
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), ImageProtocol: ansi.ImageProtocolNone}
 
 	tc := NewToolCall("img-1", tool.ToolGenerateImage, `{"prompt":"A minimalist watercolor fox in winter snow","output_path":"assets/fox.png","aspect_ratio":"16:9","size":"2K"}`, 4, 4)
@@ -40,6 +41,11 @@ func TestToolImageCardRendering(t *testing.T) {
 	if !strings.Contains(ansi.Strip(running), "GenerateImage(assets/fox.png)") || !strings.Contains(ansi.Strip(running), "16:9") {
 		t.Fatalf("unexpected running render:\n%s", ansi.Strip(running))
 	}
+
+	var opened, revealed, copied string
+	tc.onImageOpen = func(p string) error { opened = p; return nil }
+	tc.onImageReveal = func(p string) error { revealed = p; return nil }
+	tc.onImageCopy = func(p string) error { copied = p; return nil }
 
 	tc.SetResult("Generated image saved to assets/fox.png", false, toolresult.ImageGenDetails{
 		Path:          "/tmp/work/assets/fox.png",
@@ -59,18 +65,37 @@ func TestToolImageCardRendering(t *testing.T) {
 	settledRaw := strings.Join(tc.Render(ctx, 100), "\n")
 	settled := ansi.Strip(settledRaw)
 	for _, want := range []string{
-		"GenerateImage(assets/fox.png)",
-		"Saved assets/fox.png",
+		"GenerateImage  assets/fox.png",
 		"1536×1024 PNG",
 		"gpt-image-1",
-		"Click path to open full image",
+		"Open",
+		launcher.FileManagerLabel(),
+		"Copy",
 	} {
 		if !strings.Contains(settled, want) {
 			t.Fatalf("settled render missing %q:\n%s", want, settled)
 		}
 	}
+	if strings.Count(settled, "assets/fox.png") != 1 {
+		t.Fatalf("expected assets/fox.png once (no duplication), got:\n%s", settled)
+	}
 	if !strings.Contains(settledRaw, "file:///tmp/work/assets/fox.png") {
 		t.Fatalf("expected OSC-8 file:// hyperlink in raw output:\n%q", settledRaw)
+	}
+
+	// Click each registered action button (Open, Finder/Folder, Copy) and verify callbacks.
+	for _, hit := range tc.imageActions {
+		if !tc.HandleClick(tui.MouseEvent{Button: tui.MouseLeft, X: hit.x0, Y: hit.row, Height: 6}) {
+			t.Fatalf("HandleClick missed action %+v", hit)
+		}
+	}
+	if opened != "/tmp/work/assets/fox.png" || revealed != "/tmp/work/assets/fox.png" || copied != "/tmp/work/assets/fox.png" {
+		t.Fatalf("actions: opened=%q revealed=%q copied=%q", opened, revealed, copied)
+	}
+
+	afterCopy := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
+	if !strings.Contains(afterCopy, "✓ Copied") {
+		t.Fatalf("expected ✓ Copied feedback after Copy click:\n%s", afterCopy)
 	}
 
 	// Expanded view reveals full prompt and revised note.

@@ -457,6 +457,21 @@ func TestCopilotOptsIntoVisionOnlyWhenSendingImages(t *testing.T) {
 	if followUp["Copilot-Vision-Request"] != "true" {
 		t.Error("a turn carrying an image did not opt into vision")
 	}
+
+	toolImageFollowUp := headers([]core.Message{
+		core.UserMessage("draw a fox", nil),
+		ai.ToolResultsMessage(ai.ToolResult{
+			ToolCallID: "call-1",
+			ToolName:   "GenerateImage",
+			Content: ai.Content{
+				ai.TextBlock("saved"),
+				ai.ImageBlock(ai.Image{MediaType: "image/png", Data: "x"}),
+			},
+		}),
+	})
+	if toolImageFollowUp["Copilot-Vision-Request"] != "true" {
+		t.Error("a turn carrying a tool-result image did not opt into vision")
+	}
 }
 
 func TestEveryRegisteredVendorResolves(t *testing.T) {

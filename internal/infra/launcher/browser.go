@@ -46,3 +46,38 @@ func OpenURL(url string) error {
 	}
 	return cmd.Start()
 }
+
+// RevealInFileManager opens the OS file manager (Finder on macOS, Explorer on
+// Windows, xdg-open on Linux) with path selected or its parent folder opened.
+func RevealInFileManager(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", "-R", path)
+	case "windows":
+		cmd = exec.Command("explorer", "/select,"+path)
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(path))
+	}
+	return cmd.Start()
+}
+
+// FileManagerLabel returns the platform-native short label ("Finder", "Explorer",
+// or "Folder") for UI controls that call RevealInFileManager.
+func FileManagerLabel() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Finder"
+	case "windows":
+		return "Explorer"
+	default:
+		return "Folder"
+	}
+}
