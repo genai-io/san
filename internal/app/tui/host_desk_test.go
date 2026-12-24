@@ -774,6 +774,7 @@ func TestDeskDedicatedSessionStoreAndCrossDirResume(t *testing.T) {
 	if err := os.RemoveAll(dirA); err != nil {
 		t.Fatalf("RemoveAll(dirA): %v", err)
 	}
+	h2.runtime = &runtime.Runtime{}
 	h2.provider = driverTestProvider{driver: aitest.New()}
 	h2.currentModel = &llm.CurrentModelInfo{ModelID: "test-model"}
 	if err := h2.ensureRuntime(); err != nil {
