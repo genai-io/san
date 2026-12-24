@@ -60,12 +60,36 @@ func parseEnvelope(content string) parsedEnvelope {
 	}
 }
 
+func (e parsedEnvelope) closingTag() string {
+	if e.kind == "" {
+		return ""
+	}
+	return "</" + strings.TrimPrefix(string(e.kind), "<") + ">"
+}
+
 func (e parsedEnvelope) text() string {
 	body := e.body
+	if closing := e.closingTag(); closing != "" {
+		if end := strings.Index(body, closing); end >= 0 {
+			return html.UnescapeString(strings.TrimSpace(body[:end]))
+		}
+	}
 	if end := strings.LastIndex(body, "</"); end >= 0 {
 		body = body[:end]
 	}
 	return html.UnescapeString(strings.TrimSpace(body))
+}
+
+func (e parsedEnvelope) trailingReminders() string {
+	closing := e.closingTag()
+	if closing == "" {
+		return ""
+	}
+	_, rest, ok := strings.Cut(e.body, closing)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(rest)
 }
 
 func (e parsedEnvelope) expandedBody() string {
@@ -80,7 +104,10 @@ func (e parsedEnvelope) expandedBody() string {
 	if e.shouldShowOutputFile(body) {
 		parts = append(parts, "Output file: "+ShortenPath(e.outputFile))
 	}
-	return strings.Join(parts, "\n")
+	if rem := e.trailingReminders(); rem != "" {
+		parts = append(parts, rem)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (e parsedEnvelope) shouldShowOutputFile(body string) bool {
@@ -259,6 +286,7 @@ func (e parsedEnvelope) renderDeskMessageLine(th *theme.Theme, width int) string
 	}
 	isBroadcast := envelopeAttr(e.tag, "kind") == "broadcast"
 	requireReply := envelopeAttr(e.tag, "reply") == "report"
+	isDeskAI := envelopeAttr(e.tag, "origin") == "desk-ai"
 	preview := sanitizeSingleLine(e.subject)
 	if preview == "" {
 		first, _, _ := strings.Cut(e.text(), "\n")
@@ -272,15 +300,25 @@ func (e parsedEnvelope) renderDeskMessageLine(th *theme.Theme, width int) string
 		if requireReply {
 			badge = "broadcast · reply"
 		}
-		head = th.Fg(bcastColor, "◉") + " " +
-			th.Style().Fg(th.TextBright).Bold().Render("Desk") + " " +
-			th.Fg(bcastColor, "["+badge+"]")
+		if isDeskAI {
+			badge = "AI · " + badge
+		}
+		head = th.Fg(bcastColor, "⊞") + " " + th.Fg(bcastColor, "["+badge+"]")
+		if preview != "" {
+			head += th.Fg(th.Dim, " · ") + th.Fg(th.Text, preview)
+		}
+	} else if isDeskAI {
+		head = th.Fg(th.Focus, "⊞") + " " + th.Fg(th.Dim, "[AI]")
+		if preview != "" {
+			head += th.Fg(th.Dim, " · ") + th.Fg(th.Text, preview)
+		}
 	} else {
-		head = th.Fg(th.Accent, "◎") + " " +
-			th.Style().Fg(th.TextBright).Bold().Render("Desk")
-	}
-	if preview != "" {
-		head += th.Fg(th.Dim, " · ") + th.Fg(th.Text, preview)
+		head = th.Fg(th.Focus, "⊞")
+		if preview != "" {
+			head += " " + th.Fg(th.Text, preview)
+		} else {
+			head += " " + th.Style().Fg(th.TextBright).Bold().Render("Desk")
+		}
 	}
 	return ansi.Truncate(head, max(1, width), "…")
 }
@@ -402,7 +440,15 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 			rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 		}
 
-		if a.expanded {
+		expandable := env.expandedBody() != ""
+		if env.kind == envelopeDesk && env.subject == "" && env.trailingReminders() == "" {
+			body := env.text()
+			if !strings.Contains(body, "\n") && ansi.Width(body) <= effCols-12 {
+				expandable = false
+			}
+		}
+
+		if a.expanded && expandable {
 			if body := env.expandedBody(); body != "" {
 				rows = append(rows, renderNestedBodyLines(th, body, effCols)...)
 			}
@@ -411,7 +457,7 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 		if len(rows) == 0 {
 			return []string{}
 		}
-		if !a.expanded && !a.dockedModal && len(rows) > 0 {
+		if !a.expanded && expandable && !a.dockedModal && len(rows) > 0 {
 			const hint = " (ctrl+o to expand)"
 			if ansi.Width(rows[0])+len(hint) <= effCols {
 				rows[0] += th.Fg(th.Dim, hint)

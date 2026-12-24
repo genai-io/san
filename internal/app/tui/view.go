@@ -7,24 +7,28 @@ package tui
 import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/term"
 )
 
 // View holds the single declarative component tree shared across both
 // ModeFullscreen and ModeInline, matching original San's visual hierarchy.
 type View struct {
-	Root        *tui.Stack
-	DeskBar     *chat.DeskBar
-	Transcript  *tui.ScrollView
-	Document    *tui.List
-	Welcome     *chat.Welcome
-	Queue       *chat.QueuePreview
-	Tracker     *chat.Tracker
-	Suggestions *chat.Suggestions
-	Wait        *chat.WaitIndicator
-	Prompt      *tui.BoxView
-	Composer    *chat.Composer
-	StatusBar   *chat.StatusBar
-	GitBar      *chat.GitBar
+	Root           *tui.Stack
+	DeskBar        *chat.DeskBar
+	DeskBoard      *chat.DeskBoard
+	DeskChatToggle *chat.DeskChatToggle
+	DeskChatFooter *chat.DeskChatFooter
+	Transcript     *tui.ScrollView
+	Document       *tui.List
+	Welcome        *chat.Welcome
+	Queue          *chat.QueuePreview
+	Tracker        *chat.Tracker
+	Suggestions    *chat.Suggestions
+	Wait           *chat.WaitIndicator
+	Prompt         *tui.BoxView
+	Composer       *chat.Composer
+	StatusBar      *chat.StatusBar
+	GitBar         *chat.GitBar
 
 	showGitBar  bool
 	hideTracker bool
@@ -123,15 +127,53 @@ func newView(welcome *chat.Welcome, composerOpts chat.ComposerOptions) *View {
 	return v
 }
 
-func (v *View) enableDeskBar(onSelect func(string)) {
+func (v *View) enableDeskBar(onSelect, onOpenBoardSession, onContextSession func(string), onSpotlightAction func(chat.DeskBoardAction), onToggleChat func()) {
 	if v == nil || v.DeskBar != nil {
 		return
 	}
 	bar := chat.NewDeskBar(onSelect)
+	bar.SetContextHandler(onContextSession)
 	v.DeskBar = bar
+	v.DeskBoard = chat.NewDeskBoard(onOpenBoardSession, onContextSession, onSpotlightAction)
+	v.DeskChatToggle = chat.NewDeskChatToggle(onToggleChat)
+	v.DeskChatFooter = chat.NewDeskChatFooter(onToggleChat)
 	children := v.Root.Children()
 	items := make([]tui.Component, 0, len(children)+1)
 	items = append(items, tui.Box(bar).Fixed(2))
-	items = append(items, children...)
+	for _, child := range children {
+		if child == v.Transcript {
+			items = append(items, &deskViewportMouse{
+				Stack: tui.VStack(v.Transcript).Fill(),
+				sv:    v.Transcript,
+				board: v.DeskBoard,
+				doc:   v.Document,
+			})
+			continue
+		}
+		items = append(items, child)
+	}
 	v.Root = tui.VStack(items...)
+}
+
+type deskViewportMouse struct {
+	*tui.Stack
+	sv    *tui.ScrollView
+	board *chat.DeskBoard
+	doc   *tui.List
+}
+
+var _ tui.MouseHandler = (*deskViewportMouse)(nil)
+
+func (w *deskViewportMouse) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if e.Type != term.MousePress || e.Button != term.MouseRight || w.board == nil || w.doc == nil || w.sv == nil {
+		return tui.MouseResult{}
+	}
+	children := w.doc.Children()
+	if len(children) == 0 || children[0] != w.board {
+		return tui.MouseResult{}
+	}
+	if w.board.HandleRightClick(e.X, e.Y+w.sv.ScrollTop()) {
+		return tui.MouseResult{Handled: true}
+	}
+	return tui.MouseResult{}
 }

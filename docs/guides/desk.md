@@ -24,24 +24,23 @@ Interactive `san` sessions auto-register with Desk by default — start `san` no
 
 ## Control Room UI (`san desk`)
 
-`san desk` runs in fullscreen mode with a 2-row top bar (`DeskBar`) leaving ~95% canvas space:
+`san desk` runs in fullscreen mode with a 2-row top bar (`DeskBar`) leaving ~95% canvas space. Fresh starts open directly onto the **Board** (`⊞ Board`) for a live global overview (resuming an existing Desk conversation with `-c`/`-r` opens on `◎ Desk` chat):
 
-- **Active vs. Offline zones**: Online sessions appear on the left; offline/stopped sessions sit quietly to the right of a muted `│` divider.
-- **State icons** (140ms fluid animation when active; zero redraws when all idle):
-  - `◎ Desk` — control room hub
-  - `●` — online ready (emerald; gentle pulse + bold name on unread report)
-  - `◜ ◠ ◝ ◞ ◡ ◟` — working (rotating blue-cyan arc)
-  - `◉ ↔ ◎` — awaiting approval (amber radar pulse)
+- **Attention-driven Board (`⊞ Desk`)**: Displays active sessions in a responsive 2/3-column card grid (1-column on narrow terminals) with semantic state surfaces, live tool/streaming progress (`live.json`), Git branch, edited file count, and latest prompt or `Recap` summary; offline sessions collapse cleanly under `▫ OFFLINE` (click to show/hide) whenever active sessions are present, stay out of the top bar unless opened, and stay omitted from Desk AI's per-session context unless explicitly inspected. Left-click any card (or press `Enter`) to open it; right-click any card for a compact popover anchored directly to that card (`Rename`, `Recap`, `Stop`, `Drop`); press `Ctrl+R` on a selected card to rename immediately.
+- **Top Attention Spotlight & Triage Queue (`Alt+N`)**: Blocking items (`P0 Approval > P1 File conflict / Auto fuse > P2 Error`) promote into a full-width Spotlight on Board when you are idle, while routine reports stay non-intrusive digest badges. Same-Group tie-breaking reduces context switching. Spotlight action pills (`[Enter] Apply & send`, `Open`, `Reply`, `Recap`, `Snooze`) are directly clickable; manual selection pins the tile (`Esc` to unpin) so polling never fights you.
+- **Unified `⊞ Desk` home**: One `⊞ Desk` tab hosts the live session Board on top and a collapsible Desk AI chat flow right below it — typing expands chat naturally as the cards scroll up; clicking `⊞ DESK CHAT` (or `Esc`) collapses it back to a single-line summary bar. Operational notices stay in status Toasts and inbound reports default to 1-line collapsed previews.
+  - `●` — online ready (emerald) / working (calm blue breathing dot on Board cards, steady blue in top bar)
+  - `◉` — awaiting approval (amber)
   - `⊘` — last turn failed (red)
   - `◌` — offline / stopped (dim dotted circle)
 - **Inline Group pills**: Members sharing the same Group automatically cluster as `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`.
-- **Right-edge status**: Shows `◉ N awaiting approval` in amber when any worker needs approval, otherwise subtle `Tab ⇄ · Alt+M`. Narrow terminals fold overflow into a clickable `○ +N` picker.
-- **Lock-free read-only page flipping**: Click any member in the top bar, or use `Tab` (empty composer), `Ctrl+Left/Right`, `Alt+[/]`, `Alt+0..9`, or `Alt+M` (picker overlay). Viewing a member reads its persisted `events.jsonl` lock-free; typing on that page sends directly to that member with zero Desk AI tokens.
-- **Markdown reports & distinct worker envelopes**: Worker reports via `SendMessage(to: "desk")` render directly in Desk using San's native Markdown engine (zero Desk AI tokens). On the worker side, inbound Desk messages visually distinguish direct directives (`◎ Desk · ...`) from broadcasts (`◉ Desk [broadcast] · ...` / `[broadcast · reply]`).
+- **Right-edge status**: Shows clickable attention/approval alerts (`◉ <name> approval · Alt+N` or `◉ N · Alt+N`) in amber when items wait, otherwise subtle `Tab ⇄ · Alt+M`. Narrow terminals fold overflow into a clickable `○ +N` picker.
+- **Incremental live member pages**: Click any Board card or top-bar member, or use `Tab` (empty composer), `Ctrl+Left/Right`, `Alt+[/]`, `Alt+0..9`, or `Alt+M`. Member pages incrementally append new committed events lock-free and render a live streaming footer while the worker is active; typing sends directly with `origin="user"` and zero Desk AI tokens.
+- **Distinct worker envelopes**: Inbound Desk messages on workers distinguish user directives (`⊞ ...`) from Desk AI orchestration (`⊞ [AI] · ...`) and broadcasts (`⊞ [broadcast] · ...`).
 
 ## Centralized Human-Only Approval Relay
 
-When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` (labeled with the worker's name and queued count). You can approve (`Allow once`, `Allow session`, `Always allow in project`) or reject without switching terminals — whichever terminal you answer first wins and dismisses the other automatically.
+When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` on `Board`, `Desk`, or that worker's own page. While you are reading a *different* member's page, background approvals do not pop over your screen — instead the top bar flashes an amber alert (`◉ <name> approval · Alt+N`) so you can finish reading and jump over with `Alt+N`. Whichever terminal answers first wins and dismisses the other automatically.
 
 ## Shortcuts & Desk AI Tools
 

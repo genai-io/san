@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	deskInboundPreviewLines      = 4
+	deskInboundPreviewLines      = 1
 	DeskInboundAnnotationPrefix  = "/desk-inbound "
 	DeskOutboundAnnotationPrefix = "/desk-outbound "
 )

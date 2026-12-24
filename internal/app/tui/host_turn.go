@@ -332,6 +332,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}
 	h.appendDocumentNode(um)
 	h.streaming = true
+	h.syncDeskChatToggle()
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
 		h.view.Wait.Start("Routing…")
@@ -428,6 +429,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	um := chat.NewUserMessage(display)
 	h.appendDocumentNode(um)
 	h.streaming = true
+	h.syncDeskChatToggle()
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
 		h.view.Wait.Start("Routing…")
@@ -598,7 +600,9 @@ func (h *Host) Interrupt() {
 	h.refreshMissionOffer()
 	h.syncGroupState()
 	h.clearDeskAutoTurnAdvisor()
+	h.clearDeskLive()
 	h.syncDeskState()
+	h.syncDeskChatToggle()
 	if receipt == nil {
 		h.drainPendingQueue()
 	}
@@ -864,6 +868,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
 		}
 		h.view.Wait.Start(label)
+		h.markDeskTurnStarted()
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
 		h.allAssistants = append(h.allAssistants, am)
@@ -915,6 +920,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
 			tc.SetInput(e.Args)
 		}
+		h.updateDeskLiveTool(e.Name, e.Args, compactDeskToolDetail(e.Args), "", true)
 		h.syncDeskState()
 
 	case sdkagent.ToolUpdate:
@@ -928,6 +934,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 					LineCount:     details.LineCount,
 					TailTruncated: details.TailTruncated,
 				})
+				h.updateDeskLiveTool(tc.Name(), "", "", details.Tail, false)
 			case toolresult.AgentDetails:
 				h.bindAgentResultIdentity(e.ID, details)
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
@@ -958,6 +965,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			}
 			delete(h.activeTools, e.ID)
 		}
+		h.updateDeskLiveTool("", "", "", "", true)
 		h.syncDeskState()
 		tr := core.ToolResult{
 			ToolCallID: e.ID,
@@ -1071,9 +1079,11 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			if h.activeAssistant.AppendThinking(ev.Block.Text) {
 				changed = true
 			}
+			h.appendDeskLiveChunk("thinking", ev.Block.Text)
 		default:
 			h.view.Wait.Stop()
 			h.activeAssistant.AppendText(ev.Block.Text)
+			h.appendDeskLiveChunk("text", ev.Block.Text)
 			changed = true
 		}
 		if changed && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom() {
@@ -1256,6 +1266,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	h.refreshTracker()
 	h.recordDeskTurnOutcome(stopErr, result.StopReason)
 	h.clearDeskAutoTurnAdvisor()
+	h.syncDeskChatToggle()
 	h.syncGroupState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()

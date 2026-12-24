@@ -24,6 +24,9 @@ import (
 const (
 	DeskName        = "desk"
 	DefaultStaleAge = 24 * time.Hour
+
+	OriginUser   = "user"
+	OriginDeskAI = "desk-ai"
 )
 
 type State = group.State
@@ -58,6 +61,7 @@ const (
 	ActionConfigure        ControlAction = "configure"
 	ActionApprovalDecision ControlAction = "approval.decision"
 	ActionAbort            ControlAction = "abort"
+	ActionRecap            ControlAction = "recap"
 )
 
 const MaxRecentFiles = 12
@@ -69,6 +73,7 @@ type BroadcastMeta struct {
 
 type Message struct {
 	From      string         `json:"from"`
+	Origin    string         `json:"origin,omitempty"`
 	Subject   string         `json:"subject,omitempty"`
 	Content   string         `json:"content"`
 	Broadcast *BroadcastMeta `json:"broadcast,omitempty"`
@@ -94,12 +99,18 @@ type ApprovalDecision struct {
 	Decision string `json:"decision"`
 }
 
+type RecapControl struct {
+	Kind    string `json:"kind"`
+	TurnSeq uint64 `json:"turnSeq,omitempty"`
+}
+
 type Control struct {
 	From      string            `json:"from"`
 	Action    ControlAction     `json:"action"`
 	Group     *GroupControl     `json:"group,omitempty"`
 	Configure *ConfigurePatch   `json:"configure,omitempty"`
 	Approval  *ApprovalDecision `json:"approval,omitempty"`
+	Recap     *RecapControl     `json:"recap,omitempty"`
 	SentAt    time.Time         `json:"sentAt"`
 	File      string            `json:"-"`
 }
@@ -146,8 +157,12 @@ type Member struct {
 	PID             int              `json:"pid"`
 	ProcStart       string           `json:"procStart"`
 	Cwd             string           `json:"cwd"`
+	Branch          string           `json:"branch,omitempty"`
 	State           State            `json:"state,omitempty"`
+	StateSince      time.Time        `json:"stateSince,omitempty"`
+	TurnSeq         uint64           `json:"turnSeq,omitempty"`
 	LastOutcome     Outcome          `json:"lastOutcome,omitempty"`
+	LastPrompt      string           `json:"lastPrompt,omitempty"`
 	StatusText      string           `json:"statusText,omitempty"`
 	Group           string           `json:"group,omitempty"`
 	Mode            string           `json:"mode,omitempty"`
@@ -171,6 +186,7 @@ func (m Member) Online() bool {
 }
 
 type BroadcastOptions struct {
+	Origin         string
 	Subject        string
 	Content        string
 	RequireReply   bool
@@ -217,6 +233,8 @@ func deskInboxDir() string          { return filepath.Join(deskDir(), "inbox") }
 func sessionsDir() string           { return filepath.Join(deskDir(), "sessions") }
 func sessionDir(name string) string { return filepath.Join(sessionsDir(), name) }
 func stateFile(name string) string  { return filepath.Join(sessionDir(name), "state.json") }
+func liveFile(name string) string   { return filepath.Join(sessionDir(name), "live.json") }
+func recapFile(name string) string  { return filepath.Join(sessionDir(name), "recap.json") }
 func inboxDir(name string) string   { return filepath.Join(sessionDir(name), "inbox") }
 func ctrlDir(name string) string    { return filepath.Join(sessionDir(name), "ctrl") }
 
@@ -354,6 +372,9 @@ func Join(self Member) (Member, error) {
 	if self.State == "" {
 		self.State = Idle
 	}
+	if self.StateSince.IsZero() {
+		self.StateSince = time.Now()
+	}
 	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
 		return Member{}, err
 	}
@@ -403,7 +424,9 @@ func Reclaim(name string) (Member, error) {
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
 	self.State = Idle
+	self.StateSince = time.Now()
 	self.PendingApproval = nil
+	_ = os.Remove(liveFile(name))
 	if err := atomicfile.WriteJSON(stateFile(name), self, 0o600); err != nil {
 		return Member{}, err
 	}
@@ -427,7 +450,9 @@ func Release() {
 	if err := readJSON(stateFile(self.Name), &onDisk); err != nil || onDisk.SessionID != self.SessionID {
 		return
 	}
+	_ = os.Remove(liveFile(self.Name))
 	self.PID, self.ProcStart, self.State, self.PendingApproval = 0, "", "", nil
+	self.StateSince = time.Now()
 	_ = atomicfile.WriteJSON(stateFile(self.Name), self, 0o600)
 }
 
@@ -754,17 +779,42 @@ func findMember(name string) (Member, error) {
 }
 
 func SendTo(memberName, subject, content string) (Member, error) {
+	return SendToWithOrigin(memberName, "", subject, content)
+}
+
+func SendToWithOrigin(memberName, origin, subject, content string) (Member, error) {
 	m, err := findMember(memberName)
 	if err != nil {
 		return Member{}, err
 	}
 	msg := Message{
 		From:    DeskName,
+		Origin:  origin,
 		Subject: subject,
 		Content: content,
 		SentAt:  time.Now(),
 	}
 	return m, writeMessage(m.Name, msg)
+}
+
+func SendRecapRequest(memberName, kind string, turnSeq uint64) error {
+	m, err := findMember(memberName)
+	if err != nil {
+		return err
+	}
+	if !m.Online() {
+		return fmt.Errorf("session %q is offline", m.Name)
+	}
+	if strings.TrimSpace(kind) == "" {
+		kind = "manual"
+	}
+	ctrl := Control{
+		From:   DeskName,
+		Action: ActionRecap,
+		Recap:  &RecapControl{Kind: kind, TurnSeq: turnSeq},
+		SentAt: time.Now(),
+	}
+	return writeControl(m.Name, ctrl)
 }
 
 func SendApprovalDecision(memberName, approvalID, decision string) error {
@@ -910,6 +960,7 @@ func Broadcast(opts BroadcastOptions) (BroadcastResult, error) {
 		}
 		msg := Message{
 			From:      DeskName,
+			Origin:    opts.Origin,
 			Subject:   opts.Subject,
 			Content:   opts.Content,
 			Broadcast: &BroadcastMeta{ID: id, RequireReply: opts.RequireReply},

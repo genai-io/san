@@ -322,6 +322,7 @@ func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagen
 	if grp != "" || isAll {
 		requireReply := strings.EqualFold(strings.TrimSpace(args.Reply), "report")
 		res, err := desk.Broadcast(desk.BroadcastOptions{
+			Origin:         desk.OriginDeskAI,
 			Subject:        subj,
 			Content:        msg,
 			RequireReply:   requireReply,
@@ -342,7 +343,7 @@ func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagen
 
 	var sent, errs []string
 	for _, to := range targets {
-		m, err := desk.SendTo(to, subj, msg)
+		m, err := desk.SendToWithOrigin(to, desk.OriginDeskAI, subj, msg)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", to, err))
 			continue

@@ -559,6 +559,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 
 	// 7. Mouse drag selection works inside san desk below DeskBar.
 	h.streaming = false
+	h.selectDeskPage(chat.DeskTargetDesk)
 	h.view.Document.Clear()
 	h.view.Document.Append(chat.NewUserMessage("copy this exact text from desk panel"))
 	h.Engine().RequestRender()
@@ -726,6 +727,7 @@ func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {
 		t.Fatalf("NewHost: %v", err)
 	}
 	defer h.exitDeskHost()
+	h.setDeskChatExpanded(true)
 
 	// Long incoming report renders collapsed by default and expands via ToggleToolsExpanded (Ctrl+E).
 	longContent := "row 1\n\nrow 2\n\nrow 3\n\nrow 4\n\nrow 5\n\nrow 6"
@@ -912,5 +914,262 @@ func TestDeskMemberPageCtrlEAndReportResumeReplay(t *testing.T) {
 	expanded := ansi.Strip(strings.Join(h2.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
 	if !strings.Contains(expanded, "step 6") {
 		t.Fatalf("expected replayed DeskInbound to expand on Ctrl+E:\n%s", expanded)
+	}
+}
+
+func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	workerCwd := t.TempDir()
+	ws, err := session.OpenStore(context.Background(), workerCwd)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	wSess, err := ws.NewDraft(context.Background(), session.CreateOptions{ID: "sess-api", InitialCWD: workerCwd})
+	if err != nil {
+		t.Fatalf("NewDraft worker session: %v", err)
+	}
+	if err := wSess.Append(context.Background(),
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{
+			{ID: "m1", Role: ai.RoleUser, Content: ai.Content{ai.TextBlock("first turn")}},
+			{ID: "m2", Role: ai.RoleUser, Content: ai.Content{ai.TextBlock("follow-up")}},
+		}}},
+	); err != nil {
+		t.Fatalf("Append initial worker events: %v", err)
+	}
+	apiSessionPath := wSess.Path()
+
+	desk.BindSession(func() string { return "sess-api" })
+	if _, err := desk.Join(desk.Member{
+		Name:        "api",
+		Role:        "API service",
+		Group:       "pay",
+		SessionPath: apiSessionPath,
+		Cwd:         workerCwd,
+		State:       desk.Working,
+		TurnSeq:     1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	desk.Forget()
+
+	desk.BindSession(func() string { return "sess-web" })
+	if _, err := desk.Join(desk.Member{
+		Name:    "web",
+		Role:    "Web UI",
+		Group:   "pay",
+		Cwd:     t.TempDir(),
+		State:   desk.Idle,
+		TurnSeq: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	desk.Forget()
+
+	desk.BindSession(func() string { return "sess-docs" })
+	if _, err := desk.Join(desk.Member{
+		Name:    "docs",
+		Role:    "Docs",
+		Cwd:     t.TempDir(),
+		State:   desk.Idle,
+		TurnSeq: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	desk.Forget()
+	desk.BindSession(nil)
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(110, 32),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer func() {
+		h.exitDeskHost()
+		_ = wSess.Close()
+		_ = ws.Close()
+	}()
+
+	// Fresh san desk opens on unified Desk with Board visible and chat collapsed.
+	if h.deskMode.activePage != chat.DeskTargetDesk || h.deskMode.chatExpanded {
+		t.Fatalf("activePage=%q chatExpanded=%v, want desk + collapsed", h.deskMode.activePage, h.deskMode.chatExpanded)
+	}
+
+	// 1. Assist error triggers Spotlight + ctrl/recap; arriving recap.json enables Enter Apply & Send.
+	h.handleDeskAutonomyCommand("assist")
+	apiErr := h.deskMode.members["api"]
+	apiErr.State = desk.Idle
+	apiErr.LastOutcome = desk.OutcomeError
+	apiErr.TurnSeq = 2
+	apiErr.StatusText = "last turn failed"
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{apiErr, h.deskMode.members["web"], h.deskMode.members["docs"]},
+		recaps: map[string]*desk.Recap{
+			"api": {
+				TurnSeq:    2,
+				Kind:       "error",
+				Summary:    "Coupon tests failed",
+				RootCause:  "Missing REDIS_URL",
+				NextAction: "Switch to in-memory stub",
+				NextPrompt: "Use in-memory stub for Redis and re-run tests",
+			},
+		},
+	})
+	if it := h.focusedAttentionItem(); it == nil || it.Member != "api" || it.Kind != attnError {
+		t.Fatalf("expected api error focused in Spotlight, got %+v", it)
+	}
+	if !h.applyFocusedSuggestedPrompt() {
+		t.Fatal("expected applyFocusedSuggestedPrompt to send NextPrompt")
+	}
+	apiInbox, _ := os.ReadDir(filepath.Join(home, ".san", "desk", "sessions", "api", "inbox"))
+	if len(apiInbox) != 1 {
+		t.Fatalf("expected 1 message sent to api inbox, got %d", len(apiInbox))
+	}
+
+	// 2. Group affinity: after handling api (group:pay), web (group:pay) ranks ahead of docs (no group) at equal priority.
+	h.enqueueAttention(&attentionItem{Key: "error:docs:2", Kind: attnError, Member: "docs", Group: "", TurnSeq: 2, CreatedAt: time.Now().Add(-time.Second), Title: "docs failed"})
+	h.enqueueAttention(&attentionItem{Key: "error:web:2", Kind: attnError, Member: "web", Group: "pay", TurnSeq: 2, CreatedAt: time.Now(), Title: "web failed"})
+	if first := h.highestUnsnoozedAttention(); first == nil || first.Member != "web" {
+		t.Fatalf("expected same-group web ranked ahead of docs, got %+v", first)
+	}
+
+	// 3. Snooze suppresses web until a newer turn arrives.
+	h.deskMode.focusedAttnKey = "error:web:2"
+	if !h.snoozeFocusedAttention() {
+		t.Fatal("expected snoozeFocusedAttention to succeed")
+	}
+	if first := h.highestUnsnoozedAttention(); first == nil || first.Member != "docs" {
+		t.Fatalf("expected docs next after snoozing web, got %+v", first)
+	}
+
+	// 4. Non-interrupting approval on other Member pages, direct confirmation on Desk home:
+	// While viewing "web", background approval on "api" must NOT pop overlay.Approval, only surface DeskBar badge.
+	h.selectDeskPage("web")
+	apiAppr := apiErr
+	apiAppr.State = desk.Approval
+	apiAppr.PendingApproval = &desk.PendingApproval{ID: "apr-bg-1", ToolName: "Bash", Command: "go test ./..."}
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{apiAppr, h.deskMode.members["web"], h.deskMode.members["docs"]},
+	})
+	if h.promptActive() {
+		t.Fatal("background approval for api must NOT pop approval prompt while viewing web page")
+	}
+	bgMember, bgCount := h.backgroundApprovalsOnMemberPage()
+	if bgMember != "api" || bgCount != 1 {
+		t.Fatalf("backgroundApprovalsOnMemberPage = (%q, %d), want (api, 1)", bgMember, bgCount)
+	}
+
+	// Alt+N returns to Desk Board (collapsing chat) and docks the approval box directly on Desk
+	// (while suppressing the duplicate yellow Spotlight so ACTIVE cards remain cleanly visible).
+	if !h.jumpToNextAttention() {
+		t.Fatal("expected jumpToNextAttention to switch to Desk for approval")
+	}
+	if h.deskMode.activePage != chat.DeskTargetDesk || h.deskMode.chatExpanded {
+		t.Fatalf("after Alt+N activePage=%q chatExpanded=%v, want desk + collapsed", h.deskMode.activePage, h.deskMode.chatExpanded)
+	}
+	if !h.promptActive() {
+		t.Fatal("expected approval prompt docked directly on Desk Board after Alt+N")
+	}
+
+	// 5. Member page incremental append + live streaming footer.
+	h.dismissDockedPromptIf(h.deskMode.activeApproval.prompt)
+	h.deskMode.activeApproval = nil
+	apiLive := apiErr
+	apiLive.State = desk.Working
+	apiLive.PendingApproval = nil
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{apiLive, h.deskMode.members["web"], h.deskMode.members["docs"]},
+		lives: map[string]*desk.Live{
+			"api": {TurnSeq: 3, Phase: "tool", Tool: "Bash", Detail: "go test ./...", Snippet: "running suite"},
+		},
+	})
+	h.selectDeskPage("api")
+	if h.deskMode.memberCache.renderedRows != 2 || h.deskMode.memberCache.liveFooter == nil {
+		t.Fatalf("expected 2 rendered rows and live footer on api page, got rows=%d footer=%v", h.deskMode.memberCache.renderedRows, h.deskMode.memberCache.liveFooter != nil)
+	}
+	headerBefore := h.deskMode.memberCache.headerNode
+	if err := wSess.Append(context.Background(),
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{
+			{ID: "m3", Role: ai.RoleUser, Content: ai.Content{ai.TextBlock("second turn")}},
+		}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	h.refreshActiveMemberPageIfChanged()
+	if h.deskMode.memberCache.headerNode != headerBefore || h.deskMode.memberCache.renderedRows != 3 {
+		t.Fatalf("expected incremental append preserving headerNode and renderedRows=3, got rows=%d sameHeader=%v",
+			h.deskMode.memberCache.renderedRows, h.deskMode.memberCache.headerNode == headerBefore)
+	}
+
+	// 6. Right-click context menu with in-panel Rename & Reply (no focus jump) + unified chat expand/collapse.
+	h.selectDeskPage(chat.DeskTargetDesk)
+	h.setDeskChatExpanded(false)
+	h.openDeskSessionMenu("web")
+	if h.activeOverlay == nil {
+		t.Fatal("expected DeskSessionMenu overlay to open")
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'r'})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	h.Engine().DispatchEvent(term.PasteEvent{Text: "frontend"})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	h.Engine().DispatchEvent(term.PasteEvent{Text: "Checkout UI"})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	if h.activeOverlay != nil {
+		t.Fatal("expected menu overlay to close after in-panel rename")
+	}
+	// Reply also happens right inside the same popover.
+	h.openDeskSessionMenuMode("api", overlay.DeskMenuReply)
+	if h.activeOverlay == nil {
+		t.Fatal("expected DeskSessionMenu in DeskMenuReply mode")
+	}
+	h.Engine().DispatchEvent(term.PasteEvent{Text: "looks good"})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	if h.activeOverlay != nil {
+		t.Fatal("expected menu overlay to close after in-panel reply")
+	}
+	// Typing natural language on Desk expands chat in-place; Esc collapses back to Board cards.
+	if h.handleDeskDirectSubmission("summarize all sessions") {
+		t.Fatal("natural language submission should pass through to Desk AI")
+	}
+	if !h.deskMode.chatExpanded {
+		t.Fatal("expected natural language submission to expand Desk chat")
+	}
+	h.setDeskChatExpanded(false)
+	if h.deskMode.chatExpanded {
+		t.Fatal("expected setDeskChatExpanded(false) to collapse chat back to Board")
+	}
+
+	// 7. Offline sessions stay collapsed by default when active sessions exist, toggle on click,
+	// and are omitted from Desk AI's per-session reminder context.
+	h.deskMode.stateMu.Lock()
+	h.deskMode.members["stale-off"] = desk.Member{
+		Name:  "stale-off",
+		Role:  "Old migration",
+		PID:   0,
+		State: desk.Idle,
+		Cwd:   "/tmp/old",
+		Model: "auto",
+	}
+	h.deskMode.ordered = append(h.deskMode.ordered, "stale-off")
+	h.deskMode.stateMu.Unlock()
+	if h.deskOfflineExpanded() {
+		t.Fatal("expected offline section collapsed by default while active sessions exist")
+	}
+	h.handleBoardSpotlightAction(chat.BoardActionToggleOffline)
+	if !h.deskOfflineExpanded() {
+		t.Fatal("expected BoardActionToggleOffline to expand offline section")
+	}
+	rem := h.deskHostReminder()
+	if strings.Contains(rem, "Old migration") || strings.Contains(rem, "- stale-off ") {
+		t.Fatalf("expected offline session details omitted from deskHostReminder:\n%s", rem)
+	}
+	if !strings.Contains(rem, "Offline sessions (1): omitted from context") {
+		t.Fatalf("expected compact offline summary in deskHostReminder:\n%s", rem)
 	}
 }

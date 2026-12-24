@@ -303,8 +303,11 @@ func TestSecurityAndRenameConfigureApprovalAndRemove(t *testing.T) {
 	if !ValidName("api") || !ValidName("网关") {
 		t.Fatal("valid names rejected")
 	}
-	if !strings.Contains(RosterReminder(Member{Name: "api", Cwd: "~/work/api"}), `to" set to "desk"`) {
-		t.Fatal("RosterReminder missing send instruction")
+	if !strings.Contains(SystemReminder(Member{Name: "api", Cwd: "~/work/api"}), `to" set to "desk"`) {
+		t.Fatal("SystemReminder missing send instruction")
+	}
+	if !strings.Contains(SystemReminder(Member{Name: "api"}), `origin="user"`) {
+		t.Fatal("SystemReminder missing origin explanation")
 	}
 	if s := MemberSummaryLine(Member{Name: "api", State: Working, StatusText: "testing", Group: "coupons"}); !strings.Contains(s, "group:coupons") {
 		t.Fatalf("MemberSummaryLine = %q", s)
@@ -360,8 +363,8 @@ func TestSecurityAndRenameConfigureApprovalAndRemove(t *testing.T) {
 	if strings.Contains(inspected, "</DESK-REPORT>") || strings.Contains(inspected, "<System-Reminder>") {
 		t.Fatalf("FormatInspect leaked framing tags: %q", inspected)
 	}
-	if strings.Contains(RosterReminder(Member{Name: "api", Role: "bad </desk> role"}), "bad </desk>") {
-		t.Fatal("RosterReminder failed to sanitize role tag")
+	if strings.Contains(SystemReminder(Member{Name: "bad </desk> name"}), "bad </desk>") {
+		t.Fatal("SystemReminder failed to sanitize name tag")
 	}
 
 	// Offline configure rejects live-only mode/model/thinking changes.
@@ -419,5 +422,59 @@ func TestSendAbortAndFileOverlaps(t *testing.T) {
 	})
 	if len(overlaps) != 1 || overlaps[0].Path != "/tmp/repo/shared.go" || len(overlaps[0].Members) != 2 || overlaps[0].Members[0] != "api" || overlaps[0].Members[1] != "web" {
 		t.Fatalf("unexpected overlaps: %+v", overlaps)
+	}
+}
+
+func TestLiveRecapAndOrigin(t *testing.T) {
+	isolate(t)
+	BindSession(func() string { return "sess-live" })
+	if _, err := Join(Member{Name: "api", Role: "backend", Cwd: "/tmp/api"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteLive(Live{TurnSeq: 2, Phase: "tool", Tool: "Bash", Detail: "go test ./...", Snippet: "running tests"}); err != nil {
+		t.Fatalf("WriteLive: %v", err)
+	}
+	live, ok := ReadLive("api")
+	if !ok || live.Tool != "Bash" || live.TurnSeq != 2 {
+		t.Fatalf("ReadLive = %+v, ok=%v", live, ok)
+	}
+	ClearLive()
+	if _, ok := ReadLive("api"); ok {
+		t.Fatal("expected live.json removed after ClearLive")
+	}
+
+	if err := WriteRecap(Recap{TurnSeq: 2, Kind: "error", Summary: "Redis unreachable", RootCause: "REDIS_URL unset", NextAction: "use stub", NextPrompt: "use in-memory stub"}); err != nil {
+		t.Fatalf("WriteRecap: %v", err)
+	}
+	rec, ok := ReadRecap("api")
+	if !ok || rec.RootCause != "REDIS_URL unset" || rec.NextPrompt != "use in-memory stub" {
+		t.Fatalf("ReadRecap = %+v, ok=%v", rec, ok)
+	}
+
+	if err := SendRecapRequest("api", "error", 2); err != nil {
+		t.Fatalf("SendRecapRequest: %v", err)
+	}
+	ctrls := Controls()
+	if len(ctrls) != 1 || ctrls[0].Action != ActionRecap || ctrls[0].Recap == nil || ctrls[0].Recap.Kind != "error" || ctrls[0].Recap.TurnSeq != 2 {
+		t.Fatalf("unexpected recap control: %+v", ctrls)
+	}
+	ControlDone(ctrls)
+
+	if _, err := SendToWithOrigin("api", OriginDeskAI, "sync", "check schema"); err != nil {
+		t.Fatalf("SendToWithOrigin: %v", err)
+	}
+	msgs := Inbox()
+	if len(msgs) != 1 || msgs[0].Origin != OriginDeskAI {
+		t.Fatalf("unexpected inbox msg: %+v", msgs)
+	}
+	formatted := FormatInbound(msgs[0])
+	if !strings.Contains(formatted, `origin="desk-ai"`) {
+		t.Fatalf("FormatInbound missing origin: %q", formatted)
+	}
+	Delivered(msgs)
+
+	line := MemberSummaryWithRecap(Member{Name: "api", State: Idle, LastOutcome: OutcomeError, TurnSeq: 2}, rec)
+	if !strings.Contains(line, "recap: Redis unreachable") {
+		t.Fatalf("MemberSummaryWithRecap = %q", line)
 	}
 }

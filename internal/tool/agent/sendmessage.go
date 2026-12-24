@@ -31,7 +31,7 @@ func NewSendMessageTool() *SendMessageTool { return &SendMessageTool{} }
 
 func (t *SendMessageTool) Name() string { return tool.ToolSendMessage }
 func (t *SendMessageTool) Description() string {
-	return "Send a message to another agent via the broker: main → an existing subagent (task id), or a subagent → \"main\""
+	return "Send a message to a subagent (task id), \"main\", a horizontal group member (by name), or \"desk\" when connected to San Desk"
 }
 func (t *SendMessageTool) RequiresPermission() bool { return true }
 

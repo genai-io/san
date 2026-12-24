@@ -191,13 +191,13 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	if h.skills == nil || !h.skills.HasModelInvocable() {
 		disabled[tool.ToolSkill] = true
 	}
+	explicitSendMessageDisabled := disabled[tool.ToolSendMessage]
 	if disabled[tool.ToolAgent] {
-		disabled[tool.ToolSendMessage] = true
 		disabled[tool.ToolAgentStop] = true
 	}
 	if h.isDeskHost() {
 		disabled[tool.ToolSendMessage] = true
-	} else if group.Roster() != "" || h.deskActiveForModel() {
+	} else if !explicitSendMessageDisabled {
 		delete(disabled, tool.ToolSendMessage)
 	}
 	return disabled
