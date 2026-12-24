@@ -1098,7 +1098,7 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	}
 
 	// 3. Snooze suppresses web until a newer turn arrives.
-	h.deskMode.focusedAttnKey = "error:web:2"
+	h.deskMode.focusedAttentionKey = "error:web:2"
 	if !h.snoozeFocusedAttention() {
 		t.Fatal("expected snoozeFocusedAttention to succeed")
 	}

@@ -29,6 +29,22 @@ import (
 	"go.uber.org/zap"
 )
 
+type deskWorkerLive struct {
+	startedAt time.Time
+	lastWrite time.Time
+	phase     string
+	tool      string
+	toolArgs  string
+	detail    string
+	snippet   string
+}
+
+type deskWorkerPrompt struct {
+	local      string
+	desk       string
+	preferDesk bool
+}
+
 type deskWorkerState struct {
 	pollStop               chan struct{}
 	pollGen                uint64
@@ -41,16 +57,8 @@ type deskWorkerState struct {
 	hostOnline             atomic.Bool
 	explicit               atomic.Bool
 	gitBranch              string
-	lastLocalPrompt        string
-	lastDeskPrompt         string
-	preferDeskPrompt       bool
-	liveStartedAt          time.Time
-	liveLastWrite          time.Time
-	livePhase              string
-	liveTool               string
-	liveToolArgs           string
-	liveDetail             string
-	liveSnippet            string
+	prompt                 deskWorkerPrompt
+	live                   deskWorkerLive
 	lastRecapTurn          uint64
 	lastRecapKind          string
 	activeApprovalID       string
@@ -295,7 +303,7 @@ func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 	}
-	if !prevOnline && res.hostOnline && !h.dsk.liveStartedAt.IsZero() {
+	if !prevOnline && res.hostOnline && !h.dsk.live.startedAt.IsZero() {
 		h.flushDeskLive(true)
 	}
 	if res.status == desk.Removed {
@@ -687,8 +695,8 @@ func (h *Host) deliverDeskMessages(msgs []desk.Message) {
 	bodies := make([]string, len(claimed))
 	for i, msg := range claimed {
 		if c := strings.Join(strings.Fields(strings.TrimSpace(msg.Content)), " "); c != "" {
-			h.dsk.lastDeskPrompt = clipRunes(c, 100)
-			h.dsk.preferDeskPrompt = true
+			h.dsk.prompt.desk = clipRunes(c, 100)
+			h.dsk.prompt.preferDesk = true
 		}
 		body := desk.FormatInbound(msg)
 		bodies[i] = body
@@ -800,15 +808,15 @@ func (h *Host) syncDeskState() {
 		snap := h.session.Snapshot()
 		if lp := latestDeskOrUserPrompt(snap.AllMessages()); lp != "" {
 			lp = clipRunes(lp, 100)
-			if lp != h.dsk.lastLocalPrompt {
-				h.dsk.lastLocalPrompt = lp
-				h.dsk.preferDeskPrompt = false
+			if lp != h.dsk.prompt.local {
+				h.dsk.prompt.local = lp
+				h.dsk.prompt.preferDesk = false
 			}
 		} else if lp := strings.TrimSpace(snap.LastUserPrompt()); lp != "" {
 			lp = clipRunes(lp, 100)
-			if lp != h.dsk.lastLocalPrompt {
-				h.dsk.lastLocalPrompt = lp
-				h.dsk.preferDeskPrompt = false
+			if lp != h.dsk.prompt.local {
+				h.dsk.prompt.local = lp
+				h.dsk.prompt.preferDesk = false
 			}
 		}
 		if !h.dsk.roleLocked && !h.streaming && len(snap.AllMessages()) > 0 {
@@ -818,12 +826,12 @@ func (h *Host) syncDeskState() {
 			}
 		}
 	}
-	if h.dsk.preferDeskPrompt && h.dsk.lastDeskPrompt != "" {
-		lastPrompt = h.dsk.lastDeskPrompt
-	} else if h.dsk.lastLocalPrompt != "" {
-		lastPrompt = h.dsk.lastLocalPrompt
+	if h.dsk.prompt.preferDesk && h.dsk.prompt.desk != "" {
+		lastPrompt = h.dsk.prompt.desk
+	} else if h.dsk.prompt.local != "" {
+		lastPrompt = h.dsk.prompt.local
 	} else {
-		lastPrompt = h.dsk.lastDeskPrompt
+		lastPrompt = h.dsk.prompt.desk
 	}
 
 	needUpdate := state != self.State ||
@@ -921,19 +929,16 @@ func (h *Host) syncDeskToolsReload() {
 }
 
 func (h *Host) markDeskTurnStarted() {
-	if h.isDeskHost() || !h.dsk.liveStartedAt.IsZero() {
+	if h.isDeskHost() || !h.dsk.live.startedAt.IsZero() {
 		return
 	}
 	if _, ok := desk.Current(); !ok {
 		return
 	}
-	now := time.Now()
-	h.dsk.liveStartedAt = now
-	h.dsk.livePhase = "thinking"
-	h.dsk.liveTool = ""
-	h.dsk.liveToolArgs = ""
-	h.dsk.liveDetail = ""
-	h.dsk.liveSnippet = ""
+	h.dsk.live = deskWorkerLive{
+		startedAt: time.Now(),
+		phase:     "thinking",
+	}
 	h.flushDeskLive(true)
 }
 
@@ -944,20 +949,20 @@ func (h *Host) appendDeskLiveChunk(phase, chunk string) {
 	if _, ok := desk.Current(); !ok {
 		return
 	}
-	if h.dsk.liveStartedAt.IsZero() {
-		h.dsk.liveStartedAt = time.Now()
+	if h.dsk.live.startedAt.IsZero() {
+		h.dsk.live.startedAt = time.Now()
 	}
-	h.dsk.livePhase = phase
-	h.dsk.liveTool = ""
-	h.dsk.liveToolArgs = ""
-	h.dsk.liveDetail = ""
-	h.dsk.liveSnippet += chunk
-	if len(h.dsk.liveSnippet) > 640 {
-		s := h.dsk.liveSnippet[len(h.dsk.liveSnippet)-512:]
+	h.dsk.live.phase = phase
+	h.dsk.live.tool = ""
+	h.dsk.live.toolArgs = ""
+	h.dsk.live.detail = ""
+	h.dsk.live.snippet += chunk
+	if len(h.dsk.live.snippet) > 640 {
+		s := h.dsk.live.snippet[len(h.dsk.live.snippet)-512:]
 		for len(s) > 0 && !utf8.RuneStart(s[0]) {
 			s = s[1:]
 		}
-		h.dsk.liveSnippet = s
+		h.dsk.live.snippet = s
 	}
 	h.flushDeskLive(false)
 }
@@ -986,26 +991,26 @@ func (h *Host) updateDeskLiveTool(toolName, rawArgs, detail, tail string, force 
 	if _, ok := desk.Current(); !ok {
 		return
 	}
-	if h.dsk.liveStartedAt.IsZero() {
-		h.dsk.liveStartedAt = time.Now()
+	if h.dsk.live.startedAt.IsZero() {
+		h.dsk.live.startedAt = time.Now()
 	}
 	if toolName == "" {
-		h.dsk.livePhase = "thinking"
-		h.dsk.liveTool = ""
-		h.dsk.liveToolArgs = ""
-		h.dsk.liveDetail = ""
+		h.dsk.live.phase = "thinking"
+		h.dsk.live.tool = ""
+		h.dsk.live.toolArgs = ""
+		h.dsk.live.detail = ""
 	} else {
-		h.dsk.livePhase = "tool"
-		h.dsk.liveTool = toolName
+		h.dsk.live.phase = "tool"
+		h.dsk.live.tool = toolName
 		if rawArgs != "" {
-			h.dsk.liveToolArgs = rawArgs
-			h.dsk.liveSnippet = ""
+			h.dsk.live.toolArgs = rawArgs
+			h.dsk.live.snippet = ""
 		}
 		if detail != "" {
-			h.dsk.liveDetail = detail
+			h.dsk.live.detail = detail
 		}
 		if tail != "" {
-			h.dsk.liveSnippet = tail
+			h.dsk.live.snippet = tail
 		}
 	}
 	h.flushDeskLive(force)
@@ -1016,18 +1021,18 @@ func (h *Host) flushDeskLive(force bool) {
 		return
 	}
 	now := time.Now()
-	if !force && now.Sub(h.dsk.liveLastWrite) < 300*time.Millisecond {
+	if !force && now.Sub(h.dsk.live.lastWrite) < 300*time.Millisecond {
 		return
 	}
-	h.dsk.liveLastWrite = now
+	h.dsk.live.lastWrite = now
 	_ = desk.WriteLive(desk.Live{
 		TurnSeq:   h.dsk.turnSeq + 1,
-		Phase:     h.dsk.livePhase,
-		Tool:      h.dsk.liveTool,
-		ToolArgs:  h.dsk.liveToolArgs,
-		Detail:    h.dsk.liveDetail,
-		Snippet:   h.dsk.liveSnippet,
-		StartedAt: h.dsk.liveStartedAt,
+		Phase:     h.dsk.live.phase,
+		Tool:      h.dsk.live.tool,
+		ToolArgs:  h.dsk.live.toolArgs,
+		Detail:    h.dsk.live.detail,
+		Snippet:   h.dsk.live.snippet,
+		StartedAt: h.dsk.live.startedAt,
 		UpdatedAt: now,
 	})
 }
@@ -1036,13 +1041,7 @@ func (h *Host) clearDeskLive() {
 	if h.isDeskHost() {
 		return
 	}
-	h.dsk.liveStartedAt = time.Time{}
-	h.dsk.liveLastWrite = time.Time{}
-	h.dsk.livePhase = ""
-	h.dsk.liveTool = ""
-	h.dsk.liveToolArgs = ""
-	h.dsk.liveDetail = ""
-	h.dsk.liveSnippet = ""
+	h.dsk.live = deskWorkerLive{}
 	desk.ClearLive()
 }
 

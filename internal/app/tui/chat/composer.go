@@ -28,6 +28,26 @@ type ComposerOptions struct {
 	Completer         widget.Completer
 }
 
+type textPos struct {
+	row int
+	col int
+}
+
+type composerSelection struct {
+	dragging bool
+	active   bool
+	anchor   textPos
+	focus    textPos
+}
+
+func (s composerSelection) ordered() (start, end textPos) {
+	start, end = s.anchor, s.focus
+	if start.row > end.row || (start.row == end.row && start.col > end.col) {
+		start, end = end, start
+	}
+	return start, end
+}
+
 // Composer wraps widget.Editor with San's prompt glyph, upward slash-command
 // suggestions navigation, Shift+Tab mode cycling, queued-prompt recall, image
 // clipboard paste, ghost prompt suggestions, and Esc turn interruption while
@@ -48,14 +68,9 @@ type Composer struct {
 	missionOffer      string
 	promptTarget      string
 
-	lastLines     []string
-	promptPrefixW int
-	selDragging   bool
-	selActive     bool
-	selAnchorRow  int
-	selAnchorCol  int
-	selFocusRow   int
-	selFocusCol   int
+	renderedLines []string
+	promptWidth   int
+	selection     composerSelection
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -180,26 +195,26 @@ func (c *Composer) HandlePaste(e term.PasteEvent) bool {
 }
 
 func (c *Composer) Selection() string {
-	if !c.selActive || len(c.lastLines) == 0 {
+	if !c.selection.active || len(c.renderedLines) == 0 {
 		return ""
 	}
-	sr, sc, er, ec := c.orderedSelection()
-	sr = max(0, min(sr, len(c.lastLines)-1))
-	er = max(0, min(er, len(c.lastLines)-1))
-	if sr > er {
+	start, end := c.selection.ordered()
+	startRow := max(0, min(start.row, len(c.renderedLines)-1))
+	endRow := max(0, min(end.row, len(c.renderedLines)-1))
+	if startRow > endRow {
 		return ""
 	}
 	var out []string
-	for row := sr; row <= er; row++ {
-		line := c.lastLines[row]
+	for row := startRow; row <= endRow; row++ {
+		line := c.renderedLines[row]
 		lineW := ansi.Width(line)
-		lo := c.promptPrefixW
+		lo := c.promptWidth
 		hi := lineW
-		if row == sr {
-			lo = max(c.promptPrefixW, min(sc, lineW))
+		if row == startRow {
+			lo = max(c.promptWidth, min(start.col, lineW))
 		}
-		if row == er {
-			hi = max(lo, min(ec, lineW))
+		if row == endRow {
+			hi = max(lo, min(end.col, lineW))
 		}
 		if hi <= lo {
 			out = append(out, "")
@@ -211,49 +226,26 @@ func (c *Composer) Selection() string {
 }
 
 func (c *Composer) ClearSelection() {
-	if !c.selActive && !c.selDragging {
+	if !c.selection.active && !c.selection.dragging {
 		return
 	}
-	c.selActive = false
-	c.selDragging = false
+	c.selection.active = false
+	c.selection.dragging = false
 	c.editor.Changed()
 }
 
-func (c *Composer) orderedSelection() (sr, sc, er, ec int) {
-	sr, sc = c.selAnchorRow, c.selAnchorCol
-	er, ec = c.selFocusRow, c.selFocusCol
-	if sr > er || (sr == er && sc > ec) {
-		sr, sc, er, ec = er, ec, sr, sc
-	}
-	return sr, sc, er, ec
-}
-
 func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	if len(c.lastLines) == 0 || c.editor.Text() == "" {
+	if len(c.renderedLines) == 0 || c.editor.Text() == "" {
 		if e.Type == term.MousePress && e.Button == term.MouseLeft {
 			c.ClearSelection()
 			return tui.MouseResult{Focus: true}
 		}
 		return tui.MouseResult{}
 	}
-	clampRow := func(y int) int {
-		if y < 0 {
-			return 0
-		}
-		if y >= len(c.lastLines) {
-			return len(c.lastLines) - 1
-		}
-		return y
-	}
-	clampCol := func(row, x int) int {
-		w := ansi.Width(c.lastLines[row])
-		if x < c.promptPrefixW {
-			return c.promptPrefixW
-		}
-		if x > w {
-			return w
-		}
-		return x
+	clampPos := func(x, y int) textPos {
+		row := max(0, min(y, len(c.renderedLines)-1))
+		col := max(c.promptWidth, min(x, ansi.Width(c.renderedLines[row])))
+		return textPos{row: row, col: col}
 	}
 
 	switch e.Type {
@@ -261,34 +253,26 @@ func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		if e.Button != term.MouseLeft {
 			return tui.MouseResult{}
 		}
-		row := clampRow(e.Y)
-		col := clampCol(row, e.X)
-		c.selDragging = true
-		c.selActive = false
-		c.selAnchorRow, c.selAnchorCol = row, col
-		c.selFocusRow, c.selFocusCol = row, col
+		pos := clampPos(e.X, e.Y)
+		c.selection = composerSelection{dragging: true, anchor: pos, focus: pos}
 		c.editor.Changed()
 		return tui.MouseResult{Handled: true, Focus: true, Capture: true}
 	case term.MouseDrag:
-		if !c.selDragging {
+		if !c.selection.dragging {
 			return tui.MouseResult{}
 		}
-		row := clampRow(e.Y)
-		col := clampCol(row, e.X)
-		c.selFocusRow, c.selFocusCol = row, col
-		c.selActive = c.selAnchorRow != c.selFocusRow || c.selAnchorCol != c.selFocusCol
+		c.selection.focus = clampPos(e.X, e.Y)
+		c.selection.active = c.selection.anchor != c.selection.focus
 		c.editor.Changed()
 		return tui.MouseResult{Handled: true}
 	case term.MouseRelease:
-		if !c.selDragging {
+		if !c.selection.dragging {
 			return tui.MouseResult{}
 		}
-		row := clampRow(e.Y)
-		col := clampCol(row, e.X)
-		c.selFocusRow, c.selFocusCol = row, col
-		c.selActive = c.selAnchorRow != c.selFocusRow || c.selAnchorCol != c.selFocusCol
-		c.selDragging = false
-		if c.selActive && c.onCopy != nil {
+		c.selection.focus = clampPos(e.X, e.Y)
+		c.selection.active = c.selection.anchor != c.selection.focus
+		c.selection.dragging = false
+		if c.selection.active && c.onCopy != nil {
 			if sel := c.Selection(); sel != "" {
 				c.onCopy(sel)
 			}
@@ -300,7 +284,7 @@ func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
 }
 
 func (c *Composer) HandleKey(e term.KeyEvent) bool {
-	if c.selActive {
+	if c.selection.active {
 		if e.Code == term.KeyEscape {
 			c.ClearSelection()
 			return true
@@ -547,24 +531,24 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		}
 		lines = out
 	}
-	c.promptPrefixW = prefixW + ansi.Width(userPromptGlyph)
-	c.lastLines = append(c.lastLines[:0], lines...)
-	if !c.selActive || len(lines) == 0 {
+	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
+	c.renderedLines = append(c.renderedLines[:0], lines...)
+	if !c.selection.active || len(lines) == 0 {
 		return lines
 	}
 	selPrefix := composerSelectionPrefix(th)
-	sr, sc, er, ec := c.orderedSelection()
+	start, end := c.selection.ordered()
 	out := make([]string, len(lines))
 	copy(out, lines)
-	for row := max(0, sr); row <= min(len(out)-1, er); row++ {
+	for row := max(0, start.row); row <= min(len(out)-1, end.row); row++ {
 		w := ansi.Width(out[row])
-		lo := c.promptPrefixW
+		lo := c.promptWidth
 		hi := w
-		if row == sr {
-			lo = max(c.promptPrefixW, min(sc, w))
+		if row == start.row {
+			lo = max(c.promptWidth, min(start.col, w))
 		}
-		if row == er {
-			hi = max(lo, min(ec, w))
+		if row == end.row {
+			hi = max(lo, min(end.col, w))
 		}
 		if hi > lo {
 			out[row] = ansi.Highlight(out[row], lo, hi, selPrefix)

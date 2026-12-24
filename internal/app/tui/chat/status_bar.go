@@ -54,6 +54,15 @@ type Status struct {
 	DeskAutoWake bool
 }
 
+type colSpan struct {
+	start int
+	end   int
+}
+
+func (r colSpan) contains(x int) bool {
+	return r.end > r.start && x >= r.start && x < r.end
+}
+
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
 // (empty in default mode once ModeHint expires) and right-aligned priority-
 // dropping cluster flush with the cols-1 composer separator above it.
@@ -62,8 +71,7 @@ type StatusBar struct {
 	snap                Status
 	frame               int
 	onDeskAutonomyClick func()
-	deskAutoStart       int
-	deskAutoEnd         int
+	autonomyBadge       colSpan
 }
 
 func NewStatusBar() *StatusBar { return &StatusBar{} }
@@ -81,7 +89,7 @@ func (s *StatusBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type != term.MousePress || e.Button != term.MouseLeft || e.Y != 0 {
 		return tui.MouseResult{}
 	}
-	if s.onDeskAutonomyClick != nil && s.deskAutoEnd > s.deskAutoStart && e.X >= s.deskAutoStart && e.X < s.deskAutoEnd {
+	if s.onDeskAutonomyClick != nil && s.autonomyBadge.contains(e.X) {
 		s.onDeskAutonomyClick()
 		return tui.MouseResult{Handled: true}
 	}
@@ -120,7 +128,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		isDeskHost := deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto"
 
 		var left string
-		s.deskAutoStart, s.deskAutoEnd = 0, 0
+		s.autonomyBadge = colSpan{}
 		if isDeskHost {
 			switch deskAuto {
 			case "auto":
@@ -140,8 +148,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")
 				}
-				s.deskAutoStart = inset
-				s.deskAutoEnd = inset + ansi.Width(badge)
+				s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width(badge)}
 			case "assist":
 				badge := th.Fg(th.Focus, "⏵ assistant")
 				if snap.DeskAutoWake {
@@ -159,13 +166,11 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")
 				}
-				s.deskAutoStart = inset
-				s.deskAutoEnd = inset + ansi.Width(badge)
+				s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width(badge)}
 			default:
 				if snap.ModeHint {
 					left = th.Fg(th.Muted, "manual mode (shift+tab to cycle · / for commands)")
-					s.deskAutoStart = inset
-					s.deskAutoEnd = inset + ansi.Width("manual mode")
+					s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width("manual mode")}
 				}
 			}
 		} else {

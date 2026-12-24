@@ -38,6 +38,17 @@ type DeskSessionMenuOptions struct {
 	OnCancel    func()
 }
 
+type deskMenuHitRows struct {
+	firstAction int
+	nameInput   int
+	roleInput   int
+	replyInput  int
+}
+
+func (r *deskMenuHitRows) reset() {
+	*r = deskMenuHitRows{firstAction: -1, nameInput: -1, roleInput: -1, replyInput: -1}
+}
+
 type DeskSessionMenu struct {
 	tui.Node
 	opts       DeskSessionMenuOptions
@@ -49,10 +60,7 @@ type DeskSessionMenu struct {
 	roleBuf    []rune
 	replyBuf   []rune
 	errText    string
-	firstRowY  int
-	nameRowY   int
-	roleRowY   int
-	replyRowY  int
+	hitRows    deskMenuHitRows
 }
 
 var (
@@ -64,15 +72,12 @@ var (
 
 func NewDeskSessionMenu(opts DeskSessionMenuOptions) *DeskSessionMenu {
 	m := &DeskSessionMenu{
-		opts:      opts,
-		mode:      opts.InitialMode,
-		nameBuf:   []rune(opts.Name),
-		roleBuf:   []rune(opts.Role),
-		firstRowY: -1,
-		nameRowY:  -1,
-		roleRowY:  -1,
-		replyRowY: -1,
+		opts:    opts,
+		mode:    opts.InitialMode,
+		nameBuf: []rune(opts.Name),
+		roleBuf: []rune(opts.Role),
 	}
+	m.hitRows.reset()
 	return m
 }
 
@@ -326,8 +331,8 @@ func (m *DeskSessionMenu) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	}
 	switch m.mode {
 	case DeskMenuActions:
-		if m.firstRowY >= 0 {
-			idx := e.Y - m.firstRowY
+		if m.hitRows.firstAction >= 0 {
+			idx := e.Y - m.hitRows.firstAction
 			if idx >= 0 && idx < len(m.opts.Actions) {
 				m.selected = idx
 				m.triggerAction(m.opts.Actions[idx].ID)
@@ -335,12 +340,12 @@ func (m *DeskSessionMenu) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			}
 		}
 	case DeskMenuRename:
-		if e.Y == m.nameRowY {
+		if e.Y == m.hitRows.nameInput {
 			m.renameStep = 0
 			m.Changed()
 			return tui.MouseResult{Handled: true, Focus: true}
 		}
-		if e.Y == m.roleRowY {
+		if e.Y == m.hitRows.roleInput {
 			m.renameStep = 1
 			m.Changed()
 			return tui.MouseResult{Handled: true, Focus: true}
@@ -357,7 +362,7 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(16, cols-cardFrameWidth)
 		bodyStartY := CardBodyStartY(false, false) - 1
-		m.firstRowY, m.nameRowY, m.roleRowY, m.replyRowY = -1, -1, -1, -1
+		m.hitRows.reset()
 
 		glyph := m.opts.Glyph
 		if glyph == "" {
@@ -377,8 +382,8 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 		case DeskMenuRename:
 			frame.Breadcrumb = "Rename"
 			frame.Hints = "Tab next · Enter save · Esc back"
-			m.nameRowY = bodyStartY + 1
-			m.roleRowY = bodyStartY + 4
+			m.hitRows.nameInput = bodyStartY + 1
+			m.hitRows.roleInput = bodyStartY + 4
 			frame.Body = []string{
 				th.Fg(th.Muted, "Name"),
 				renderDeskMenuInput(th, innerW, string(m.nameBuf), "session name", m.focused && m.renameStep == 0),
@@ -389,14 +394,14 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 		case DeskMenuReply:
 			frame.Breadcrumb = "Reply"
 			frame.Hints = "Enter send · Esc back"
-			m.replyRowY = bodyStartY + 1
+			m.hitRows.replyInput = bodyStartY + 1
 			frame.Body = []string{
 				th.Fg(th.Muted, "Message to "+m.opts.Name),
 				renderDeskMenuInput(th, innerW, string(m.replyBuf), "type message…", m.focused),
 			}
 		default:
 			frame.Hints = "↑/↓ select · Enter run · Esc close"
-			m.firstRowY = bodyStartY
+			m.hitRows.firstAction = bodyStartY
 			body := make([]string, 0, len(m.opts.Actions))
 			for i, a := range m.opts.Actions {
 				sel := i == m.selected

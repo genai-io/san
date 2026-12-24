@@ -197,7 +197,7 @@ func (h *Host) enqueueAttention(item *attentionItem) {
 	if !item.Snoozed && h.canAutoFocusAttention() {
 		if cur := h.focusedAttentionItem(); cur == nil || item.Kind < cur.Kind {
 			if item.Kind.isInterrupt() || cur == nil {
-				dm.focusedAttnKey = item.Key
+				dm.focusedAttentionKey = item.Key
 				if item.Member != "" {
 					dm.selectedBoardMember = item.Member
 				}
@@ -212,8 +212,8 @@ func (h *Host) removeAttentionByKey(key string) {
 		return
 	}
 	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool { return it.Key == key })
-	if dm.focusedAttnKey == key {
-		dm.focusedAttnKey = ""
+	if dm.focusedAttentionKey == key {
+		dm.focusedAttentionKey = ""
 	}
 }
 
@@ -231,8 +231,8 @@ func (h *Host) resolveAttentionForMember(member string, kinds ...attentionKind) 
 		}
 		return slices.Contains(kinds, it.Kind)
 	})
-	if dm.focusedAttnKey != "" && h.findAttentionByKey(dm.focusedAttnKey) == nil {
-		dm.focusedAttnKey = ""
+	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
+		dm.focusedAttentionKey = ""
 	}
 }
 
@@ -254,18 +254,18 @@ func (h *Host) focusedAttentionItem() *attentionItem {
 	if dm == nil {
 		return nil
 	}
-	if dm.focusedAttnKey != "" {
-		if it := h.findAttentionByKey(dm.focusedAttnKey); it != nil && !it.Snoozed {
+	if dm.focusedAttentionKey != "" {
+		if it := h.findAttentionByKey(dm.focusedAttentionKey); it != nil && !it.Snoozed {
 			return it
 		}
-		dm.focusedAttnKey = ""
+		dm.focusedAttentionKey = ""
 	}
 	if dm.pinnedMember != "" {
 		return nil
 	}
 	for _, it := range dm.attention {
 		if !it.Snoozed && it.Kind.isInterrupt() {
-			dm.focusedAttnKey = it.Key
+			dm.focusedAttentionKey = it.Key
 			return it
 		}
 	}
@@ -441,13 +441,13 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 	}
 
 	h.sortAttentionLocked()
-	if dm.focusedAttnKey != "" && h.findAttentionByKey(dm.focusedAttnKey) == nil {
-		dm.focusedAttnKey = ""
+	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
+		dm.focusedAttentionKey = ""
 	}
-	if dm.focusedAttnKey == "" && h.canAutoFocusAttention() {
+	if dm.focusedAttentionKey == "" && h.canAutoFocusAttention() {
 		for _, it := range dm.attention {
 			if !it.Snoozed && it.Kind.isInterrupt() {
-				dm.focusedAttnKey = it.Key
+				dm.focusedAttentionKey = it.Key
 				if it.Member != "" {
 					dm.selectedBoardMember = it.Member
 				}
@@ -538,7 +538,7 @@ func (h *Host) jumpToNextAttention() bool {
 		return false
 	}
 	dm.pinnedMember = ""
-	dm.focusedAttnKey = next.Key
+	dm.focusedAttentionKey = next.Key
 	if next.Member != "" {
 		dm.selectedBoardMember = next.Member
 	}
@@ -591,10 +591,10 @@ func (h *Host) advanceAfterAction(handledMember string) {
 		h.view.Composer.SetPromptTarget("")
 	}
 	h.sortAttentionLocked()
-	dm.focusedAttnKey = ""
+	dm.focusedAttentionKey = ""
 	for _, it := range dm.attention {
 		if !it.Snoozed && it.Kind.isInterrupt() {
-			dm.focusedAttnKey = it.Key
+			dm.focusedAttentionKey = it.Key
 			if it.Member != "" {
 				dm.selectedBoardMember = it.Member
 			}
@@ -720,8 +720,8 @@ func (h *Host) syncDeskBoard() {
 		}
 		lastPrompt := m.LastPrompt
 		recap := h.matchingMemberRecap(m.Name)
-		if sent := dm.lastSentPrompt[m.Name]; sent != "" && (lastPrompt == "" || m.TurnSeq <= dm.lastSentPromptSeq[m.Name]) {
-			lastPrompt = sent
+		if sent, ok := dm.lastSent[m.Name]; ok && sent.text != "" && (lastPrompt == "" || m.TurnSeq <= sent.turnSeq) {
+			lastPrompt = sent.text
 			recap = nil
 		}
 		sessions = append(sessions, chat.DeskBoardSession{
@@ -908,19 +908,18 @@ func (h *Host) recordDeskSentPrompt(target, body string) {
 	if clean == "" {
 		return
 	}
-	if dm.lastSentPrompt == nil {
-		dm.lastSentPrompt = map[string]string{}
+	if dm.lastSent == nil {
+		dm.lastSent = map[string]deskSentPrompt{}
 	}
-	if dm.lastSentPromptSeq == nil {
-		dm.lastSentPromptSeq = map[string]uint64{}
-	}
-	dm.lastSentPrompt[target] = clipRunes(clean, 100)
+	clipped := clipRunes(clean, 100)
 	dm.stateMu.Lock()
+	var seq uint64
 	if m, ok := dm.members[target]; ok {
-		dm.lastSentPromptSeq[target] = m.TurnSeq
-		m.LastPrompt = dm.lastSentPrompt[target]
+		seq = m.TurnSeq
+		m.LastPrompt = clipped
 		dm.members[target] = m
 	}
+	dm.lastSent[target] = deskSentPrompt{text: clipped, turnSeq: seq}
 	dm.stateMu.Unlock()
 	h.syncDeskBoard()
 }

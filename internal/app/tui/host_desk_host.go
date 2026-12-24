@@ -69,6 +69,11 @@ type remoteDeskApproval struct {
 	prompt     *overlay.Approval
 }
 
+type deskSentPrompt struct {
+	text    string
+	turnSeq uint64
+}
+
 type deskHostState struct {
 	activePage        string
 	chatExpanded      bool
@@ -86,14 +91,13 @@ type deskHostState struct {
 	conflictAlerted   map[string]bool
 	broadcasts        map[string]*deskBroadcastTrack
 	recentReports     []desk.Message
-	lastSentPrompt    map[string]string
-	lastSentPromptSeq map[string]uint64
+	lastSent          map[string]deskSentPrompt
 	activeApproval    *remoteDeskApproval
 	answeredApprovals map[string]bool
 
 	attention           []*attentionItem
 	snoozedKeys         map[string]bool
-	focusedAttnKey      string
+	focusedAttentionKey string
 	selectedBoardMember string
 	pinnedMember        string
 	lastHandledGroup    string
@@ -108,11 +112,11 @@ type deskHostState struct {
 	memberAutoMuted   map[string]bool
 	wakeQueue         []deskWakeEvent
 
-	stateMu   sync.RWMutex
-	watchMu   sync.Mutex
-	watches   []deskWatchRule
-	nextWatch int
-	bcastMu   sync.Mutex
+	stateMu     sync.RWMutex
+	watchMu     sync.Mutex
+	watches     []deskWatchRule
+	nextWatch   int
+	broadcastMu sync.Mutex
 
 	savedDeskNodes []tui.Component
 	deskScrollTop  int
@@ -156,8 +160,7 @@ func (h *Host) initDeskHost() error {
 		errorAlerted:      map[string]bool{},
 		conflictAlerted:   map[string]bool{},
 		broadcasts:        map[string]*deskBroadcastTrack{},
-		lastSentPrompt:    map[string]string{},
-		lastSentPromptSeq: map[string]uint64{},
+		lastSent:          map[string]deskSentPrompt{},
 		answeredApprovals: map[string]bool{},
 		snoozedKeys:       map[string]bool{},
 		memberErrorStreak: map[string]int{},
@@ -411,13 +414,9 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		if dm.pinnedMember == oldName {
 			dm.pinnedMember = newName
 		}
-		if p, ok := dm.lastSentPrompt[oldName]; ok {
-			dm.lastSentPrompt[newName] = p
-			delete(dm.lastSentPrompt, oldName)
-		}
-		if seq, ok := dm.lastSentPromptSeq[oldName]; ok {
-			dm.lastSentPromptSeq[newName] = seq
-			delete(dm.lastSentPromptSeq, oldName)
+		if sent, ok := dm.lastSent[oldName]; ok {
+			dm.lastSent[newName] = sent
+			delete(dm.lastSent, oldName)
 		}
 		for _, it := range dm.attention {
 			if it.Member == oldName {
@@ -460,10 +459,9 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			delete(dm.memberAutoMuted, name)
 		}
 	}
-	for name := range dm.lastSentPrompt {
+	for name := range dm.lastSent {
 		if _, ok := dm.members[name]; !ok {
-			delete(dm.lastSentPrompt, name)
-			delete(dm.lastSentPromptSeq, name)
+			delete(dm.lastSent, name)
 		}
 	}
 
@@ -756,14 +754,14 @@ func (h *Host) registerBroadcastTracker(id string, delivered []string) {
 	for _, n := range delivered {
 		exp[n] = true
 	}
-	h.deskMode.bcastMu.Lock()
+	h.deskMode.broadcastMu.Lock()
 	h.deskMode.broadcasts[id] = &deskBroadcastTrack{
 		ID:       id,
 		Expected: exp,
 		Replies:  map[string]string{},
 		SentAt:   time.Now(),
 	}
-	h.deskMode.bcastMu.Unlock()
+	h.deskMode.broadcastMu.Unlock()
 }
 
 func (h *Host) pruneExpiredBroadcasts(now time.Time) {
@@ -771,7 +769,7 @@ func (h *Host) pruneExpiredBroadcasts(now time.Time) {
 	if dm == nil {
 		return
 	}
-	dm.bcastMu.Lock()
+	dm.broadcastMu.Lock()
 	for id, tr := range dm.broadcasts {
 		if now.Sub(tr.SentAt) > deskBroadcastTTL {
 			delete(dm.broadcasts, id)
@@ -791,21 +789,21 @@ func (h *Host) pruneExpiredBroadcasts(now time.Time) {
 			delete(dm.broadcasts, id)
 		}
 	}
-	dm.bcastMu.Unlock()
+	dm.broadcastMu.Unlock()
 }
 
 func (h *Host) recordBroadcastReply(broadcastID string, msg desk.Message) (deskWakeEvent, bool) {
 	if h.deskMode == nil || broadcastID == "" {
 		return deskWakeEvent{}, false
 	}
-	h.deskMode.bcastMu.Lock()
+	h.deskMode.broadcastMu.Lock()
 	tr, ok := h.deskMode.broadcasts[broadcastID]
 	if !ok {
-		h.deskMode.bcastMu.Unlock()
+		h.deskMode.broadcastMu.Unlock()
 		return deskWakeEvent{}, false
 	}
 	if !tr.Expected[msg.From] {
-		h.deskMode.bcastMu.Unlock()
+		h.deskMode.broadcastMu.Unlock()
 		return deskWakeEvent{}, false
 	}
 	tr.Replies[msg.From] = strings.TrimSpace(msg.Content)
@@ -834,7 +832,7 @@ func (h *Host) recordBroadcastReply(broadcastID string, msg desk.Message) (deskW
 		summary = strings.Join(lines, "\n")
 		delete(h.deskMode.broadcasts, tr.ID)
 	}
-	h.deskMode.bcastMu.Unlock()
+	h.deskMode.broadcastMu.Unlock()
 	if summary != "" {
 		h.recordDeskEvent(chat.AnnotationInfo, summary, true)
 		if h.deskMode.autonomy != setting.DeskAutonomyAuto {

@@ -78,9 +78,13 @@ type DeskBoardState struct {
 }
 
 type boardRect struct {
-	x1, y1, x2, y2 int
-	member         string
-	action         DeskBoardAction
+	left, top, right, bottom int
+	member                   string
+	action                   DeskBoardAction
+}
+
+func (r boardRect) contains(x, y int) bool {
+	return y >= r.top && y <= r.bottom && x >= r.left && x < r.right
 }
 
 type boardCardPalette struct {
@@ -139,13 +143,13 @@ func (b *DeskBoard) LastWidth() int {
 	return b.lastCols
 }
 
-func (b *DeskBoard) CardRect(member string) (x1, y1, x2, y2 int, ok bool) {
+func (b *DeskBoard) CardRect(member string) (left, top, right, bottom int, ok bool) {
 	if member == "" {
 		return 0, 0, 0, 0, false
 	}
 	for _, r := range b.rects {
 		if r.member == member && r.action == "" {
-			return r.x1, r.y1, r.x2, r.y2, true
+			return r.left, r.top, r.right, r.bottom, true
 		}
 	}
 	return 0, 0, 0, 0, false
@@ -156,7 +160,7 @@ func (b *DeskBoard) HandleClick(e tui.MouseEvent) bool {
 		return false
 	}
 	for _, r := range b.rects {
-		if e.Y >= r.y1 && e.Y <= r.y2 && e.X >= r.x1 && e.X < r.x2 {
+		if r.contains(e.X, e.Y) {
 			if r.action != "" {
 				if b.onSpotlightAction != nil {
 					b.onSpotlightAction(r.action)
@@ -179,7 +183,7 @@ func (b *DeskBoard) HandleRightClick(x, y int) bool {
 		return false
 	}
 	for _, r := range b.rects {
-		if y >= r.y1 && y <= r.y2 && x >= r.x1 && x < r.x2 && r.member != "" {
+		if r.contains(x, y) && r.member != "" {
 			if b.onContextSession != nil {
 				b.onContextSession(r.member)
 			}
@@ -229,10 +233,10 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 			}
 			for _, btn := range spotBtns {
 				b.rects = append(b.rects, boardRect{
-					x1:     cardInset + btn.x1,
-					y1:     baseY + btn.y1,
-					x2:     cardInset + btn.x2,
-					y2:     baseY + btn.y2,
+					left:   cardInset + btn.left,
+					top:    baseY + btn.top,
+					right:  cardInset + btn.right,
+					bottom: baseY + btn.bottom,
 					action: btn.action,
 				})
 			}
@@ -271,19 +275,19 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 			if !state.OfflineExpanded {
 				out = append(out, renderOfflineToggleLine(th, len(offline), false, len(active) > 0, headerW))
 				b.rects = append(b.rects, boardRect{
-					x1:     0,
-					y1:     headerY,
-					x2:     headerW,
-					y2:     headerY,
+					left:   0,
+					top:    headerY,
+					right:  headerW,
+					bottom: headerY,
 					action: BoardActionToggleOffline,
 				})
 			} else {
 				out = append(out, renderOfflineToggleLine(th, len(offline), true, len(active) > 0, headerW))
 				b.rects = append(b.rects, boardRect{
-					x1:     0,
-					y1:     headerY,
-					x2:     headerW,
-					y2:     headerY,
+					left:   0,
+					top:    headerY,
+					right:  headerW,
+					bottom: headerY,
 					action: BoardActionToggleOffline,
 				})
 				out = append(out, "")
@@ -305,10 +309,10 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 					hint := th.Fg(boardFooterFg(th), "  click to browse · /drop to clean")
 					out = append(out, cardPad+ansi.Truncate(pill+hint, cardW, "…"))
 					b.rects = append(b.rects, boardRect{
-						x1:     cardInset,
-						y1:     y,
-						x2:     cardInset + cardW,
-						y2:     y,
+						left:   cardInset,
+						top:    y,
+						right:  cardInset + cardW,
+						bottom: y,
 						action: BoardActionOpenOverflow,
 					})
 				}
@@ -389,7 +393,7 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 type DeskChatFooter struct {
 	tui.Node
 	visible    bool
-	hitEndX    int
+	labelEndX  int
 	onCollapse func()
 }
 
@@ -403,7 +407,7 @@ func (f *DeskChatFooter) Update(visible bool) {
 	}
 	f.visible = visible
 	if !visible {
-		f.hitEndX = 0
+		f.labelEndX = 0
 	}
 	f.Changed()
 }
@@ -412,7 +416,7 @@ func (f *DeskChatFooter) HandleClick(e tui.MouseEvent) bool {
 	if !f.visible || e.Y != 0 {
 		return false
 	}
-	if f.hitEndX > 0 && (e.X < 2 || e.X >= f.hitEndX) {
+	if f.labelEndX > 0 && (e.X < 2 || e.X >= f.labelEndX) {
 		return false
 	}
 	if f.onCollapse != nil {
@@ -431,7 +435,7 @@ func (f *DeskChatFooter) Render(ctx tui.RenderContext, width int) []string {
 		label := "↳ click or Esc to collapse"
 		avail := max(1, cols-4)
 		shown := ansi.Truncate(label, avail, "…")
-		f.hitEndX = 2 + ansi.Width(shown)
+		f.labelEndX = 2 + ansi.Width(shown)
 		return []string{"  " + th.Fg(footerFg, shown), ""}
 	})
 }
@@ -550,10 +554,10 @@ func (b *DeskBoard) appendTileGrid(out *[]string, th *theme.Theme, list []DeskBo
 		for j, s := range rowItems {
 			w := widths[j]
 			b.rects = append(b.rects, boardRect{
-				x1:     xCur,
-				y1:     baseY,
-				x2:     xCur + w,
-				y2:     baseY + maxRows - 1,
+				left:   xCur,
+				top:    baseY,
+				right:  xCur + w,
+				bottom: baseY + maxRows - 1,
 				member: s.Name,
 			})
 			xCur += w + gapW
@@ -840,10 +844,10 @@ func (b *DeskBoard) renderSpotlight(th *theme.Theme, sp DeskBoardSpotlight, widt
 		btnLine.WriteString(piece)
 		x += pw
 		btns = append(btns, boardRect{
-			x1:     3 + start,
-			y1:     actionRowY,
-			x2:     3 + x,
-			y2:     actionRowY,
+			left:   3 + start,
+			top:    actionRowY,
+			right:  3 + x,
+			bottom: actionRowY,
 			action: spec.action,
 		})
 	}
