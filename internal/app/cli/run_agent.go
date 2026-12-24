@@ -70,7 +70,7 @@ type permissionResolver struct{ policy runtime.PermissionPolicy }
 
 func (r permissionResolver) Resolve(ctx context.Context, name string, input map[string]any, force bool, reason string) perm.Resolution {
 	if err := ctx.Err(); err != nil {
-		return perm.Resolution{Decision: "cancelled", By: "config", Reason: err.Error()}
+		return perm.Resolution{Decision: "cancelled", By: perm.ByPolicy, Reason: err.Error()}
 	}
 	decision := r.policy.Decide(name, input)
 	if decision.Decision == perm.Permit && !force {
@@ -79,7 +79,7 @@ func (r permissionResolver) Resolve(ctx context.Context, name string, input map[
 	if decision.Decision == perm.Reject {
 		return perm.Resolution{Decision: "deny", By: decision.By, Scope: decision.Scope, Reason: decision.Reason}
 	}
-	return perm.Resolution{Decision: "deny", By: "config", Reason: "headless agent cannot ask for approval: " + reason}
+	return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "headless agent cannot ask for approval: " + reason}
 }
 
 // Validate checks the required headless options before startup.

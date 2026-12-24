@@ -45,7 +45,7 @@ func TestNativePermissionFactoryReceivesExactRunInteractionSource(t *testing.T) 
 		if source.AgentID == source.TaskID || source.AgentID != run.hookID || source.AgentName != "actual-reviewer" || source.ToolCallID != "current-read" || source.ParentToolCallID != "launch-call" || source.WorkingDirectory != cwd || source.PermissionMode != "default" {
 			t.Errorf("lost actual run/source identity: %+v", source)
 		}
-		return &childTestResolver{resolution: perm.Resolution{Decision: "allow", By: "config"}}
+		return &childTestResolver{resolution: perm.Resolution{Decision: "allow", By: perm.ByPolicy}}
 	}, nil)
 	if _, err := e.runPrepared(ctx, run); err != nil {
 		t.Fatal(err)

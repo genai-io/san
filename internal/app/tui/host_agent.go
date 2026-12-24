@@ -472,13 +472,13 @@ func newHostWorkerResolver(settings *setting.Settings, grants *setting.SessionPe
 
 func (p *hostWorkerResolver) Resolve(ctx context.Context, name string, input map[string]any, forced bool, reason string) perm.Resolution {
 	if p.child == nil || p.settings == nil || p.grants == nil {
-		return perm.Resolution{Decision: "deny", By: "config", Reason: "worker permission owner unavailable"}
+		return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "worker permission owner unavailable"}
 	}
 	if err := p.child.Err(); err != nil {
 		return perm.Resolution{Err: err}
 	}
 	if err := ctx.Err(); err != nil {
-		return perm.Resolution{Decision: "cancelled", By: "user", Reason: err.Error()}
+		return perm.Resolution{Decision: "cancelled", By: perm.ByUser, Reason: err.Error()}
 	}
 	grants := p.grants.Snapshot()
 	grants.Mode = p.mode
@@ -492,7 +492,7 @@ func (p *hostWorkerResolver) Resolve(ctx context.Context, name string, input map
 		return perm.Resolution{Decision: decision, By: d.By, Scope: d.Scope, Reason: d.Reason}
 	}
 	if p.interactions == nil {
-		return perm.Resolution{Decision: "deny", By: "config", Reason: "worker approval UI unavailable"}
+		return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: "worker approval UI unavailable"}
 	}
 	if forced {
 		d.Description = reason
@@ -507,7 +507,7 @@ func (p *hostWorkerResolver) Resolve(ctx context.Context, name string, input map
 	}
 	view, err := ask.PreparePermission(req, p.cwd, p.mode.PersistenceName(), p.settings, grants)
 	if err != nil {
-		return perm.Resolution{Decision: "deny", By: "config", Reason: err.Error()}
+		return perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: err.Error()}
 	}
 	view.OnceOnly, view.AllowRules = true, nil
 	source := p.source
@@ -517,12 +517,12 @@ func (p *hostWorkerResolver) Resolve(ctx context.Context, name string, input map
 	}
 	allow, respReason := p.interactions.Approve(ctx, source, view, input)
 	if ctx.Err() != nil {
-		return perm.Resolution{Decision: "cancelled", By: "user", Reason: ctx.Err().Error()}
+		return perm.Resolution{Decision: "cancelled", By: perm.ByUser, Reason: ctx.Err().Error()}
 	}
 	if allow {
-		return perm.Resolution{Decision: "allow", By: "user", Scope: "once", Reason: respReason}
+		return perm.Resolution{Decision: "allow", By: perm.ByUser, Scope: "once", Reason: respReason}
 	}
-	return perm.Resolution{Decision: "deny", By: "user", Scope: "once", Reason: respReason}
+	return perm.Resolution{Decision: "deny", By: perm.ByUser, Scope: "once", Reason: respReason}
 }
 
 // ── Background task lifecycle & broker mail delivery ────────────────────────

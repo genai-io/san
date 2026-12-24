@@ -29,7 +29,7 @@ func TestHTTPAllThirteenNativeFamilies(t *testing.T) {
 	if err = start.Finish(ctx, &ai.Response{}, nil, session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{call}}}); err != nil {
 		t.Fatal(err)
 	}
-	appendPayload(t, w, session.PermissionDecidePayload{CallID: "call", Decision: "allow", By: session.ByConfig})
+	appendPayload(t, w, session.PermissionDecidePayload{CallID: "call", Decision: "allow", By: session.ByPolicy})
 	result := ai.Message{ID: "result", Role: ai.RoleUser, Content: ai.Content{ai.ToolResultBlock(ai.ToolResult{ToolCallID: "call", ToolName: "Read", Content: ai.TextContent("result")})}}
 	if err = w.Append(ctx, session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{result}}}, session.Event{Payload: session.ToolFinishPayload{CallID: "call", Outcome: session.OutcomeSuccess, Details: json.RawMessage(`{"raw":"details"}`)}}); err != nil {
 		t.Fatal(err)

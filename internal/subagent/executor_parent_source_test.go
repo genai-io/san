@@ -50,7 +50,7 @@ func TestParentBuildSendMessageContinuesOriginalChildWithNativeSource(t *testing
 	args, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "inspect previous result"})
 	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "parent-followup", Name: tool.ToolSendMessage, Input: string(args)}), aitest.Says("parent finished"))
 	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, DisabledTools: map[string]bool{tool.ToolSendMessage: false}, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
-		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}
 	// The build closure must replace inherited provenance with this actual call.
 	_, err = agentruntime.RunHeadless(tool.WithMessageSource(ctx, "stale-source", 999), params, core.UserMessage("send a follow-up", nil), nil)

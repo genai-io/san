@@ -35,7 +35,7 @@ func resumeFixture(t *testing.T) (*session.Session, BuildParams, *aitest.Driver)
 	t.Cleanup(func() { _ = owner.Close() })
 	driver := aitest.Always(aitest.Says("done"))
 	return owner, BuildParams{Recording: owner, CWD: cwd, Provider: headlessProvider{driver}, ModelID: "fake", Skills: skill.NewRegistry(), PermissionRules: func(string, map[string]any) PermDecisionResult {
-		return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig, Reason: "current deny"}
+		return PermDecisionResult{Decision: perm.Reject, By: session.ByPolicy, Reason: "current deny"}
 	}}, driver
 }
 
@@ -66,7 +66,7 @@ func TestResumeActiveContextAndUnfinished(t *testing.T) {
 	}
 	calls := ai.Message{ID: "calls", Role: ai.RoleAssistant, Content: ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "never", Name: "Read", Input: `{}`}), ai.ToolCallBlock(ai.ToolCall{ID: "unknown", Name: "Read", Input: `{}`})}}
 	ref := inference.Ref()
-	if err := owner.Append(t.Context(), session.Event{Source: &ref, Payload: session.MessageAppendPayload{Messages: []ai.Message{calls}}}, session.Event{Payload: session.PermissionDecidePayload{CallID: "unknown", Decision: "allow", By: session.ByGrant}}); err != nil {
+	if err := owner.Append(t.Context(), session.Event{Source: &ref, Payload: session.MessageAppendPayload{Messages: []ai.Message{calls}}}, session.Event{Payload: session.PermissionDecidePayload{CallID: "unknown", Decision: "allow", By: session.ByPolicy, Scope: "session"}}); err != nil {
 		t.Fatal(err)
 	}
 	before := owner.Snapshot()
@@ -227,7 +227,7 @@ func TestResumeCurrentDenyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := inference.Ref()
-	if err := owner.Append(t.Context(), session.Event{Source: &ref, Payload: session.MessageAppendPayload{Messages: []ai.Message{old}}}, session.Event{Payload: session.PermissionDecidePayload{CallID: "old", Decision: "allow", By: session.ByGrant}}); err != nil {
+	if err := owner.Append(t.Context(), session.Event{Source: &ref, Payload: session.MessageAppendPayload{Messages: []ai.Message{old}}}, session.Event{Payload: session.PermissionDecidePayload{CallID: "old", Decision: "allow", By: session.ByPolicy, Scope: "session"}}); err != nil {
 		t.Fatal(err)
 	}
 	ran := false
@@ -259,7 +259,7 @@ func TestResumeCurrentDenyRules(t *testing.T) {
 				denied := false
 				for _, event := range p.Events() {
 					if decision, ok := event.Payload.(*session.PermissionDecidePayload); ok && decision.CallID == "new" {
-						denied = decision.Decision == "deny" && decision.By == session.ByConfig
+						denied = decision.Decision == "deny" && decision.By == session.ByPolicy
 					}
 				}
 				if !denied {

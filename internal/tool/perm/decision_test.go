@@ -18,5 +18,18 @@ func TestIsSafeTool(t *testing.T) {
 	}
 }
 
+func TestDeciderValid(t *testing.T) {
+	for _, by := range []Decider{ByPolicy, ByHook, ByJudge, ByUser} {
+		if !by.Valid() {
+			t.Errorf("%q.Valid() = false, want true", by)
+		}
+	}
+	for _, by := range []Decider{"", "desk", "config", "mode", "grant", "unknown"} {
+		if by.Valid() {
+			t.Errorf("%q.Valid() = true, want false", by)
+		}
+	}
+}
+
 // Mode-default policy (formerly the perm.Checker family) now lives in
 // setting.ModeDefault; its behavior is covered by setting and subagent tests.

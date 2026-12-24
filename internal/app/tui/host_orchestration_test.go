@@ -44,14 +44,14 @@ func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
 	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoAccept || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("ModeAutoAccept snapshot = %+v, want ModeAutoAccept without session blanket flags", snap)
 	}
-	if d := data.HasPermissionToUseTool("Edit", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Edit", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Edit under ModeAutoAccept = %+v, want Permit by mode", d)
 	}
 	h.applyOperationMode(setting.ModeAutoPilot)
 	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeAutoPilot || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("ModeAutoPilot snapshot = %+v, want ModeAutoPilot without session blanket flags", snap)
 	}
-	if d := data.HasPermissionToUseTool("Write", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Write", editArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Write under ModeAutoPilot = %+v, want Permit by mode", d)
 	}
 	// YOLO (bypass) must preserve ModeBypassPermissions.
@@ -59,7 +59,7 @@ func TestOperationModeSwitchAndResumeEscalationGuard(t *testing.T) {
 	if snap := h.sessionPerms.Snapshot(); snap.Mode != setting.ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("ModeBypassPermissions must preserve bypass mode and clear allowances: %+v", snap)
 	}
-	if d := data.HasPermissionToUseTool("Bash", bashArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, h.sessionPerms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Bash under ModeBypassPermissions = %+v, want Permit by mode", d)
 	}
 	h.applyOperationMode(setting.ModeNormal)

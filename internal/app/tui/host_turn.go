@@ -705,13 +705,8 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		if h.deskAdvisorReadOnlyActive() && !isDeskAdvisorReadOnlyTool(toolName, args) {
 			return runtime.PermDecisionResult{
 				Decision: perm.Reject,
+				By:       perm.ByPolicy,
 				Reason:   "read-only Desk assist wakeup; summarize your recommendation for the user instead",
-			}
-		}
-		if h.isDeskHost() {
-			switch toolName {
-			case "DeskSession", "DeskMessage", "DeskGroup", "DeskWatch":
-				return runtime.PermDecisionResult{Decision: perm.Permit, By: "desk", Reason: "desk coordination tool"}
 			}
 		}
 		return policy.Decide(toolName, args)

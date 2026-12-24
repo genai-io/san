@@ -53,7 +53,7 @@ func TestSetModeTransitions(t *testing.T) {
 	if snap := perms.Snapshot(); snap.Mode != ModeAutoAccept || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("SetMode(AutoAccept) = %+v, want AutoAccept with mode-owned edit policy", snap)
 	}
-	if d := data.HasPermissionToUseTool("Edit", editArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Edit", editArgs, perms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Edit in AutoAccept = %+v, want Permit by mode", d)
 	}
 
@@ -61,7 +61,7 @@ func TestSetModeTransitions(t *testing.T) {
 	if snap := perms.Snapshot(); snap.Mode != ModeAutoPilot || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("SetMode(AutoPilot) = %+v, want AutoPilot with mode-owned edit policy", snap)
 	}
-	if d := data.HasPermissionToUseTool("Write", editArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Write", editArgs, perms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Write in AutoPilot = %+v, want Permit by mode", d)
 	}
 
@@ -69,7 +69,7 @@ func TestSetModeTransitions(t *testing.T) {
 	if snap := perms.Snapshot(); snap.Mode != ModeBypassPermissions || snap.AllowAllEdits || snap.AllowAllWrites {
 		t.Fatalf("SetMode(Bypass) = %+v, want Bypass with cleared allowances", snap)
 	}
-	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Permit || d.By != "mode" || d.Scope != "" {
+	if d := data.HasPermissionToUseTool("Bash", bashArgs, perms); d.Behavior != perm.Permit || d.By != perm.ByPolicy || d.Scope != "" {
 		t.Fatalf("Bash in YOLO mode = %+v, want Permit by mode", d)
 	}
 

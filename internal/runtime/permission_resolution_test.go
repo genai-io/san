@@ -8,7 +8,7 @@ import (
 )
 
 func TestResolvedPermissionAuthority(t *testing.T) {
-	for _, by := range []string{"config", "mode", "grant"} {
+	for _, by := range []perm.Decider{perm.ByPolicy, perm.ByHook} {
 		gate := NewPermissionGate(func(string, map[string]any) PermDecisionResult {
 			return PermDecisionResult{Decision: perm.Permit, By: by, Scope: "session", Reason: "not authority"}
 		})
@@ -25,7 +25,7 @@ func TestResolvedPermissionAuthority(t *testing.T) {
 	gate.SetJudge(func(context.Context, string, map[string]any, string) PermJudgeResult {
 		return PermJudgeResult{Allow: true, Reason: "reviewed"}
 	})
-	if r := gate.Resolve(context.Background(), "Bash", nil, false, ""); r.By != "judge" || r.Decision != "allow" {
+	if r := gate.Resolve(context.Background(), "Bash", nil, false, ""); r.By != perm.ByJudge || r.Decision != "allow" {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -43,9 +43,9 @@ func TestResolvedPromptReplyAndCancellation(t *testing.T) {
 	if !ok {
 		t.Fatal("no prompt")
 	}
-	req.Response <- PermGateResponse{Cancelled: true, By: "user", Asked: &perm.Asked{Options: []string{"Allow", "Deny"}, At: 123}}
+	req.Response <- PermGateResponse{Cancelled: true, By: perm.ByUser, Asked: &perm.Asked{Options: []string{"Allow", "Deny"}, At: 123}}
 	r := <-result
-	if r.Decision != "cancelled" || r.By != "user" || r.Asked == nil || r.Asked.At != 123 {
+	if r.Decision != "cancelled" || r.By != perm.ByUser || r.Asked == nil || r.Asked.At != 123 {
 		t.Fatalf("%+v", r)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

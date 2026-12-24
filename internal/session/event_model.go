@@ -13,6 +13,7 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -270,15 +271,14 @@ type InferenceFinishPayload struct {
 	Output     *InferenceOutput `json:"output,omitempty"`
 }
 
-// Permission deciders. Grant is an earlier session-scoped approval and is never
-// restored on resume.
+// Permission deciders identify the authority that resolved a tool call.
+type Decider = perm.Decider
+
 const (
-	ByConfig = "config"
-	ByMode   = "mode"
-	ByGrant  = "grant"
-	ByUser   = "user"
-	ByHook   = "hook"
-	ByJudge  = "judge"
+	ByPolicy = perm.ByPolicy
+	ByHook   = perm.ByHook
+	ByJudge  = perm.ByJudge
+	ByUser   = perm.ByUser
 )
 
 // Asked keeps what the person was shown when a decision needed asking.
@@ -288,12 +288,12 @@ type Asked struct {
 	At      int64           `json:"at,omitempty"`
 }
 type PermissionDecidePayload struct {
-	CallID   string `json:"call_id"`
-	Decision string `json:"decision"`
-	By       string `json:"by"`
-	Scope    string `json:"scope,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Asked    *Asked `json:"asked,omitempty"`
+	CallID   string  `json:"call_id"`
+	Decision string  `json:"decision"`
+	By       Decider `json:"by"`
+	Scope    string  `json:"scope,omitempty"`
+	Reason   string  `json:"reason,omitempty"`
+	Asked    *Asked  `json:"asked,omitempty"`
 }
 type ToolFinishPayload struct {
 	CallID       string          `json:"call_id"`

@@ -5,11 +5,29 @@ import (
 	"encoding/json"
 )
 
+type Decider string
+
+const (
+	ByPolicy Decider = "policy"
+	ByHook   Decider = "hook"
+	ByJudge  Decider = "judge"
+	ByUser   Decider = "user"
+)
+
+func (d Decider) Valid() bool {
+	switch d {
+	case ByPolicy, ByHook, ByJudge, ByUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Resolution is the final authorization verdict, independent of audit storage.
 type Resolution struct {
 	CallID   string
 	Decision string // allow, deny, or cancelled
-	By       string
+	By       Decider
 	Scope    string
 	Reason   string
 	Asked    *Asked

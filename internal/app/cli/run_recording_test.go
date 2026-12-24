@@ -182,7 +182,7 @@ func TestPrintStorageFailurePreventsModelInvocation(t *testing.T) {
 	t.Setenv("HOME", home)
 	driver := aitest.New(aitest.Says("must not run"))
 	_, err := runRecordedPrint(t.Context(), runtime.BuildParams{CWD: cwd, Provider: staticTestProvider{driver.Client()}, ModelID: "test", MaxTokens: 64, PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
-		return runtime.PermDecisionResult{Decision: perm.Reject, By: "config"}
+		return runtime.PermDecisionResult{Decision: perm.Reject, By: perm.ByPolicy}
 	}}, core.UserMessage("fail closed", nil), nil)
 	if err == nil || driver.Calls() != 0 {
 		t.Fatalf("err=%v calls=%d", err, driver.Calls())

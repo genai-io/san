@@ -162,7 +162,7 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 				GroupRoster:      func() string { return roster },
 				CompactionPolicy: func() core.CompactionPolicy { return policy },
 				PermissionRules: func(string, map[string]any) PermDecisionResult {
-					return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
+					return PermDecisionResult{Decision: perm.Reject, By: session.ByPolicy}
 				},
 				CWD: t.TempDir(), Recording: owner, OnEvent: func(event core.Event) {
 					if info, ok := event.(core.Compacted); ok {
@@ -281,7 +281,7 @@ func TestAutoCompactionKeepsRecentTurnsAndDisablesCacheWrites(t *testing.T) {
 		Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
 		CompactionPolicy: func() core.CompactionPolicy { return core.CompactionPolicy{TokensK: 1} },
 		PermissionRules: func(string, map[string]any) PermDecisionResult {
-			return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
+			return PermDecisionResult{Decision: perm.Reject, By: session.ByPolicy}
 		},
 		CWD: t.TempDir(), Recording: owner,
 	}, withoutOutbox())
@@ -365,7 +365,7 @@ func TestAutoCompactionRepeatedKeepsOnlyLatestSummary(t *testing.T) {
 		Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
 		CompactionPolicy: func() core.CompactionPolicy { return core.CompactionPolicy{TokensK: 1} },
 		PermissionRules: func(string, map[string]any) PermDecisionResult {
-			return PermDecisionResult{Decision: perm.Reject, By: session.ByConfig}
+			return PermDecisionResult{Decision: perm.Reject, By: session.ByPolicy}
 		},
 		CWD: t.TempDir(), Recording: owner,
 	}, withoutOutbox())

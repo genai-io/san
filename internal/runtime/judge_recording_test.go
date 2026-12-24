@@ -207,9 +207,9 @@ func TestJudgeRecordingDispatch(t *testing.T) {
 					}
 				case *session.PermissionDecidePayload:
 					decisions++
-					want := "judge"
+					want := session.ByJudge
 					if fallback {
-						want = "user"
+						want = session.ByUser
 					}
 					if fallback && event.Source != nil || !fallback && (event.Source == nil || event.Source.Seq != judgeSource) {
 						t.Fatalf("misattributed final decision: %+v", event.Source)

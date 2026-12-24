@@ -47,7 +47,7 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		CWD:      cwd,
 		Tasks:    task.NewRunSet(),
 		PermissionRules: func(string, map[string]any) runtime.PermDecisionResult {
-			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByConfig}
+			return runtime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 		},
 	}
 	userMsg := ai.Message{

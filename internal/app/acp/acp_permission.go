@@ -80,7 +80,7 @@ func (s *acpSession) handlePermissionRequests(ctx context.Context, turn *acp.Tur
 			s.runtime.Cancel()
 		}
 		select {
-		case req.Response <- runtime.PermGateResponse{Allow: allow, Reason: reason, By: "user", Scope: "once", Asked: &asked, Cancelled: err != nil || req.Context.Err() != nil}:
+		case req.Response <- runtime.PermGateResponse{Allow: allow, Reason: reason, By: perm.ByUser, Scope: "once", Asked: &asked, Cancelled: err != nil || req.Context.Err() != nil}:
 		case <-req.Context.Done():
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -1366,5 +1367,92 @@ func TestDeskBoardCardOrderStaysFixedAcrossStateChanges(t *testing.T) {
 	})
 	if wantWithOff := []string{"web", "api", "docs", "off-new", "off-old"}; !slices.Equal(h.deskMode.ordered, wantWithOff) {
 		t.Fatalf("ordered with offline recency = %v, want %v", h.deskMode.ordered, wantWithOff)
+	}
+}
+
+func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cwd := t.TempDir()
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{DeskMode: setting.DeskModeHost},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(100, 30),
+	})
+	if err != nil {
+		t.Fatalf("NewHost DeskHost: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+
+	h.settings = setting.New(setting.NewData())
+	h.applyOperationMode(setting.ModeNormal)
+	rules := h.buildRuntimeParams().PermissionRules
+	gate := runtime.NewPermissionGate(rules)
+	rec := session.NewRecorder(h.session, "test")
+
+	recordCall := func(callID, name string, args map[string]any) perm.Resolution {
+		t.Helper()
+		ctx := t.Context()
+		if d := rules(name, args); d.Decision == perm.Prompt {
+			t.Fatalf("%s(%v) unexpectedly prompted: %+v", name, args, d)
+		}
+		inf, err := h.session.StartInference(ctx, session.InferenceOptions{
+			Purpose:  session.PurposeTurn,
+			TurnID:   "turn-" + callID,
+			Provider: "test",
+			Model:    ai.Model{ID: "model"},
+			Request:  &ai.Request{},
+		})
+		if err != nil {
+			t.Fatalf("StartInference %s: %v", callID, err)
+		}
+		err = inf.Finish(ctx, &ai.Response{}, nil, session.Event{Payload: session.MessageAppendPayload{
+			Messages: []ai.Message{{
+				ID:   "msg-" + callID,
+				Role: ai.RoleAssistant,
+				Content: ai.Content{
+					ai.ToolCallBlock(ai.ToolCall{ID: callID, Name: name, Input: `{}`}),
+				},
+			}},
+		}})
+		if err != nil {
+			t.Fatalf("append assistant tool call %s: %v", callID, err)
+		}
+		res := gate.Resolve(ctx, name, args, false, "")
+		res.CallID = callID
+		if !res.By.Valid() {
+			t.Fatalf("%s(%v) returned invalid decider %q: %+v", name, args, res.By, res)
+		}
+		if err := rec.RecordPermission(ctx, res); err != nil {
+			t.Fatalf("RecordPermission(%s, %+v) failed: %v", name, res, err)
+		}
+		return res
+	}
+
+	if res := recordCall("call-status", "DeskSession", map[string]any{"action": "status"}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("DeskSession(status) = %+v, want allow by policy", res)
+	}
+	if res := recordCall("call-inspect", "DeskSession", map[string]any{"action": "inspect", "member": "api"}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("DeskSession(inspect) = %+v, want allow by policy", res)
+	}
+
+	// Escalating a worker to yolo must still go through ConfirmationTier instead of being bypassed.
+	if d := rules("DeskSession", map[string]any{"action": "update", "member": "api", "mode": "yolo"}); d.Decision != perm.Prompt || d.Judgeable {
+		t.Fatalf("DeskSession(update, mode=yolo) = %+v, want non-judgeable Prompt", d)
+	}
+
+	// Explicit deny rules must still apply to Desk tools.
+	h.settings = setting.New(&setting.Data{
+		Permissions: setting.PermissionSettings{Deny: []string{"DeskMessage"}},
+	})
+	rulesWithDeny := h.buildRuntimeParams().PermissionRules
+	if d := rulesWithDeny("DeskMessage", map[string]any{"to": []string{"api"}, "message": "hi"}); d.Decision != perm.Reject || d.By != perm.ByPolicy {
+		t.Fatalf("denied DeskMessage = %+v, want Reject by policy", d)
+	}
+
+	// Read-only assist wakeups must reject mutating/host tools with a valid policy decider.
+	h.deskMode.autoTurnAdvisor.Store(true)
+	defer h.deskMode.autoTurnAdvisor.Store(false)
+	if res := recordCall("call-advisor-deny", "Bash", map[string]any{"command": "ls"}); res.Decision != "deny" || res.By != perm.ByPolicy {
+		t.Fatalf("advisor Bash = %+v, want deny by policy", res)
 	}
 }
