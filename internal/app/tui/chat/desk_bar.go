@@ -143,9 +143,9 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		state := b.state
 		frame := b.frame
 
-		inset := 1
+		rightInset := 2
 		if cols < 32 {
-			inset = 0
+			rightInset = 0
 		}
 		var line strings.Builder
 		b.hits = b.hits[:0]
@@ -155,9 +155,6 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		write := func(s string) {
 			line.WriteString(s)
 			x += ansi.Width(s)
-		}
-		if inset > 0 {
-			write(" ")
 		}
 
 		deskText, deskClickTarget := renderSingleDeskTab(th, state)
@@ -172,7 +169,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		entries := orderDeskBarEntries(state.Members)
 		if len(entries) == 0 {
 			hint := "  " + th.Fg(th.Dim, "no sessions yet · open san in any terminal")
-			if x+ansi.Width(hint) < cols-inset {
+			if x+ansi.Width(hint) < cols-rightInset {
 				write(hint)
 			}
 			return b.finalizeRender(line.String(), th, cols, activeStart, activeEnd)
@@ -205,7 +202,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			rightReserve = rightMetaW + 3
 		}
 
-		maxX := cols - inset - rightReserve
+		maxX := cols - rightInset - rightReserve
 		sep := th.Fg(th.Border, "  │  ")
 		sepW := ansi.Width(sep)
 		overflowReserve := ansi.Width(fmt.Sprintf("   ○ +%d", len(state.Members)))
@@ -299,7 +296,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		if rightReserve > 0 {
-			targetStart := cols - inset - rightMetaW
+			targetStart := cols - rightInset - rightMetaW
 			if pad := targetStart - x; pad >= 2 {
 				line.WriteString(strings.Repeat(" ", pad))
 				x += pad

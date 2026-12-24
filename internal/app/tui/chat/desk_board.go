@@ -205,12 +205,8 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 		}
 		b.rects = b.rects[:0]
 
-		inset := 2
-		if cols < 52 {
-			inset = 1
-		}
-		innerW := max(24, cols-inset*2)
-		pad := strings.Repeat(" ", inset)
+		pad := ""
+		innerW := max(24, cols-2)
 
 		var out []string
 		out = append(out, "")
@@ -223,9 +219,9 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 			}
 			for _, btn := range spotBtns {
 				b.rects = append(b.rects, boardRect{
-					x1:     inset + btn.x1,
+					x1:     btn.x1,
 					y1:     baseY + btn.y1,
-					x2:     inset + btn.x2,
+					x2:     btn.x2,
 					y2:     baseY + btn.y2,
 					action: btn.action,
 				})
@@ -253,7 +249,7 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 		if len(active) > 0 {
 			out = append(out, pad+renderBoardSectionHeader(th, "ACTIVE", len(active), "right-click to edit", innerW))
 			out = append(out, "")
-			b.appendTileGrid(&out, th, active, gridCols, inset, innerW, now, false)
+			b.appendTileGrid(&out, th, active, gridCols, 0, innerW, now, false)
 		} else {
 			banner := renderNoActiveBanner(th, innerW)
 			out = append(out, pad+banner)
@@ -265,18 +261,18 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 			if !state.OfflineExpanded {
 				out = append(out, pad+renderOfflineToggleLine(th, len(offline), false, len(active) > 0, innerW))
 				b.rects = append(b.rects, boardRect{
-					x1:     inset,
+					x1:     0,
 					y1:     headerY,
-					x2:     inset + innerW,
+					x2:     innerW,
 					y2:     headerY,
 					action: BoardActionToggleOffline,
 				})
 			} else {
 				out = append(out, pad+renderOfflineToggleLine(th, len(offline), true, len(active) > 0, innerW))
 				b.rects = append(b.rects, boardRect{
-					x1:     inset,
+					x1:     0,
 					y1:     headerY,
-					x2:     inset + innerW,
+					x2:     innerW,
 					y2:     headerY,
 					action: BoardActionToggleOffline,
 				})
@@ -291,7 +287,7 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 					shown = offline[:limit]
 					hidden = len(offline) - limit
 				}
-				b.appendTileGrid(&out, th, shown, gridCols, inset, innerW, now, true)
+				b.appendTileGrid(&out, th, shown, gridCols, 0, innerW, now, true)
 				if hidden > 0 {
 					out = append(out, "")
 					y := len(out)
@@ -299,9 +295,9 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 					hint := th.Fg(boardFooterFg(th), "  click to browse · /drop to clean")
 					out = append(out, pad+ansi.Truncate(pill+hint, innerW, "…"))
 					b.rects = append(b.rects, boardRect{
-						x1:     inset,
+						x1:     0,
 						y1:     y,
-						x2:     inset + innerW,
+						x2:     innerW,
 						y2:     y,
 						action: BoardActionOpenOverflow,
 					})
@@ -354,17 +350,12 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		inset := 2
-		if cols < 52 {
-			inset = 1
-		}
-		innerW := max(16, cols-inset*2)
-		pad := strings.Repeat(" ", inset)
+		innerW := max(16, cols-2)
 		footerFg := boardFooterFg(th)
 
-		left := ""
+		promptClr := footerFg
 		if t.unread {
-			left = th.Fg(deskOnlineColor(th), "● ")
+			promptClr = deskOnlineColor(th)
 		}
 		summary := t.preview
 		if summary == "" {
@@ -376,9 +367,9 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 		} else if !strings.HasSuffix(summary, "…") {
 			summary += "…"
 		}
-		left += th.Fg(footerFg, "chat · "+summary)
+		left := th.Fg(promptClr, userPromptGlyph) + th.Fg(footerFg, summary)
 		right := th.Fg(footerFg, "click to expand")
-		return []string{pad + composeSplitLine(left, right, innerW), ""}
+		return []string{composeSplitLine(left, right, innerW), ""}
 	})
 }
 
@@ -416,19 +407,14 @@ func (f *DeskChatFooter) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return f.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		inset := 2
-		if cols < 52 {
-			inset = 1
-		}
-		innerW := max(16, cols-inset*2)
-		pad := strings.Repeat(" ", inset)
+		innerW := max(16, cols-2)
 		footerFg := boardFooterFg(th)
 		label := "click or Esc to collapse"
 		lw := ansi.Width(label)
 		if innerW <= lw {
-			return []string{pad + th.Fg(footerFg, ansi.Truncate(label, innerW, "…")), ""}
+			return []string{th.Fg(footerFg, ansi.Truncate(label, innerW, "…")), ""}
 		}
-		return []string{pad + strings.Repeat(" ", innerW-lw) + th.Fg(footerFg, label), ""}
+		return []string{strings.Repeat(" ", innerW-lw) + th.Fg(footerFg, label), ""}
 	})
 }
 
@@ -444,14 +430,14 @@ func renderNoActiveBanner(th *theme.Theme, width int) string {
 }
 
 func renderBoardSectionHeader(th *theme.Theme, label string, count int, hint string, width int) string {
-	icon := "▪ "
+	icon := "■ "
 	iconColor := th.Dim
 	switch label {
 	case "ACTIVE":
-		icon = "▪ "
+		icon = "■ "
 		iconColor = deskOnlineColor(th)
 	case "OFFLINE":
-		icon = "▫ "
+		icon = "□ "
 		iconColor = th.Dim
 	}
 	left := th.Fg(iconColor, icon) + th.Style().Fg(th.Text).Bold().Render(label) + th.Fg(boardFooterFg(th), fmt.Sprintf("  %d", count))
@@ -485,13 +471,22 @@ func (b *DeskBoard) appendTileGrid(out *[]string, th *theme.Theme, list []DeskBo
 	}
 	gapW := 2
 	pad := strings.Repeat(" ", inset)
-	tileW := (innerW - gapW*(cols-1)) / cols
+	baseTileW := (innerW - gapW*(cols-1)) / cols
+	remW := innerW - (baseTileW*cols + gapW*(cols-1))
 	if len(list) == 1 && !compact && innerW > 74 {
-		tileW = 74
+		baseTileW = 74
+		remW = 0
 	}
-	if tileW < 34 {
+	if baseTileW < 34 {
 		cols = 1
-		tileW = innerW
+		baseTileW = innerW
+		remW = 0
+	}
+	tileWidthFor := func(col int) int {
+		if col < remW {
+			return baseTileW + 1
+		}
+		return baseTileW
 	}
 	gap := strings.Repeat(" ", gapW)
 
@@ -499,12 +494,15 @@ func (b *DeskBoard) appendTileGrid(out *[]string, th *theme.Theme, list []DeskBo
 		end := min(i+cols, len(list))
 		rowItems := list[i:end]
 		rendered := make([][]string, len(rowItems))
+		widths := make([]int, len(rowItems))
 		maxRows := 0
 		for j, s := range rowItems {
+			w := tileWidthFor(j)
+			widths[j] = w
 			if compact {
-				rendered[j] = b.renderCompactOfflineTile(th, s, tileW, now)
+				rendered[j] = b.renderCompactOfflineTile(th, s, w, now)
 			} else {
-				rendered[j] = b.renderSessionTile(th, s, tileW, now)
+				rendered[j] = b.renderSessionTile(th, s, w, now)
 			}
 			if len(rendered[j]) > maxRows {
 				maxRows = len(rendered[j])
@@ -523,22 +521,24 @@ func (b *DeskBoard) appendTileGrid(out *[]string, th *theme.Theme, list []DeskBo
 					seg = rendered[j][r]
 				}
 				if j < len(rowItems)-1 {
-					line.WriteString(padRightVisual(seg, tileW))
+					line.WriteString(padRightVisual(seg, widths[j]))
 				} else {
 					line.WriteString(seg)
 				}
 			}
 			*out = append(*out, line.String())
 		}
+		xCur := inset
 		for j, s := range rowItems {
-			x1 := inset + j*(tileW+gapW)
+			w := widths[j]
 			b.rects = append(b.rects, boardRect{
-				x1:     x1,
+				x1:     xCur,
 				y1:     baseY,
-				x2:     x1 + tileW,
+				x2:     xCur + w,
 				y2:     baseY + maxRows - 1,
 				member: s.Name,
 			})
+			xCur += w + gapW
 		}
 		if end < len(list) {
 			*out = append(*out, "")

@@ -68,7 +68,7 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 	if !slices.Equal(order, wantOrder) {
 		t.Fatalf("OrderDeskBarMembers = %v, want %v", order, wantOrder)
 	}
-	for _, g := range []string{"⊞", "▪", "▫", "◎", "●", "◉", "⊘", "◌"} {
+	for _, g := range []string{"⊞", "■", "□", "◎", "●", "◉", "⊘", "◌"} {
 		if w := ansi.Width(g); w != 1 {
 			t.Fatalf("glyph %q width = %d, want 1", g, w)
 		}

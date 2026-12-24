@@ -87,7 +87,7 @@ func TestDeskBoardLayoutClickAndSpotlight(t *testing.T) {
 	if board.Columns() != 2 {
 		t.Fatalf("expected 2 columns at width 120, got %d", board.Columns())
 	}
-	for _, want := range []string{"api", "ERROR", "REDIS_URL unset", "Use miniredis stub", "$ go test ./...", "UI ready for coupon endpoint", "feat/coupons", "3 files", "auto · Helium", "right-click to edit", "▪ ACTIVE  2", "▫ OFFLINE  1", "show"} {
+	for _, want := range []string{"api", "ERROR", "REDIS_URL unset", "Use miniredis stub", "$ go test ./...", "UI ready for coupon endpoint", "feat/coupons", "3 files", "auto · Helium", "right-click to edit", "■ ACTIVE  2", "□ OFFLINE  1", "show"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("DeskBoard missing %q:\n%s", want, joined)
 		}
@@ -175,7 +175,7 @@ func TestDeskBoardLayoutClickAndSpotlight(t *testing.T) {
 		t.Fatalf("expected 3 columns at width 144, got %d", board.Columns())
 	}
 	widePlain := ansi.Strip(strings.Join(wide, "\n"))
-	if !strings.Contains(widePlain, "▫ OFFLINE  1") || !strings.Contains(widePlain, "hide") || !strings.Contains(widePlain, "◌ infra") {
+	if !strings.Contains(widePlain, "□ OFFLINE  1") || !strings.Contains(widePlain, "hide") || !strings.Contains(widePlain, "◌ infra") {
 		t.Fatalf("expected expanded OFFLINE section with card tile:\n%s", widePlain)
 	}
 	// Light theme renders distinct status surface backgrounds cleanly.
@@ -218,10 +218,10 @@ func TestDeskChatToggleAndFooter(t *testing.T) {
 	footer := NewDeskChatFooter(func() { toggled++ })
 	ctx := tui.RenderContext{Theme: LightTheme()}
 
-	// Collapsed state shows a minimal non-intrusive hint without a section title or divider lines.
+	// Collapsed state shows a minimal non-intrusive prompt preview without a section title or divider lines.
 	toggle.Update(false, 2, "summarize all sessions", true)
 	collapsed := ansi.Strip(strings.Join(toggle.Render(ctx, 90), "\n"))
-	for _, want := range []string{"chat · summarize all sessions…", "click to expand"} {
+	for _, want := range []string{"❭ summarize all sessions…", "click to expand"} {
 		if !strings.Contains(collapsed, want) {
 			t.Fatalf("collapsed DeskChatToggle missing %q:\n%s", want, collapsed)
 		}
