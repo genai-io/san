@@ -223,7 +223,6 @@ func (h *Host) selectDeskPage(target string) {
 		h.engine.ClearSelection()
 	}
 
-	dm.replyTarget = ""
 	dm.activePage = target
 	dm.memberLoadGen++
 	if target == chat.DeskTargetDesk {
@@ -773,15 +772,6 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 			}
 		}
 	case "esc":
-		if dm.replyTarget != "" {
-			dm.replyTarget = ""
-			h.view.Composer.SetPromptTarget("")
-			h.showStatus("Cancelled direct reply")
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			return true
-		}
 		if dm.activePage == chat.DeskTargetDesk && dm.chatExpanded && emptyComposer && !h.streaming {
 			h.setDeskChatExpanded(false)
 			return true

@@ -117,7 +117,7 @@ func (h *Host) canAutoFocusAttention() bool {
 	if h.engine != nil && h.engine.Selection() != "" {
 		return false
 	}
-	if dm.pinnedMember != "" || dm.replyTarget != "" {
+	if dm.pinnedMember != "" {
 		return false
 	}
 	return true
@@ -538,7 +538,6 @@ func (h *Host) jumpToNextAttention() bool {
 		return false
 	}
 	dm.pinnedMember = ""
-	dm.replyTarget = ""
 	dm.focusedAttnKey = next.Key
 	if next.Member != "" {
 		dm.selectedBoardMember = next.Member
@@ -588,7 +587,6 @@ func (h *Host) advanceAfterAction(handledMember string) {
 		}
 	}
 	dm.pinnedMember = ""
-	dm.replyTarget = ""
 	if h.view != nil && h.view.Composer != nil && dm.activePage == chat.DeskTargetDesk {
 		h.view.Composer.SetPromptTarget("")
 	}
@@ -917,11 +915,13 @@ func (h *Host) recordDeskSentPrompt(target, body string) {
 		dm.lastSentPromptSeq = map[string]uint64{}
 	}
 	dm.lastSentPrompt[target] = clipRunes(clean, 100)
+	dm.stateMu.Lock()
 	if m, ok := dm.members[target]; ok {
 		dm.lastSentPromptSeq[target] = m.TurnSeq
 		m.LastPrompt = dm.lastSentPrompt[target]
 		dm.members[target] = m
 	}
+	dm.stateMu.Unlock()
 	h.syncDeskBoard()
 }
 
@@ -958,8 +958,8 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 		return
 	}
 	dm.selectedBoardMember = name
-	dm.pinnedMember = name
 	h.syncDeskBoard()
+	h.syncDeskBar()
 
 	actions := []overlay.DeskMenuAction{
 		{ID: "rename", Label: "Rename", Key: 'r', KeyHint: "r"},
@@ -1034,7 +1034,13 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 				scrollTop = h.view.Transcript.ScrollTop()
 				vpH = h.view.Transcript.ViewportHeight()
 			}
-			const estMenuHeight = 9
+			estMenuHeight := 6 + len(actions)
+			switch mode {
+			case overlay.DeskMenuRename:
+				estMenuHeight = 11
+			case overlay.DeskMenuReply:
+				estMenuHeight = 8
+			}
 			belowY := 2 + y2 + 1 - scrollTop
 			aboveY := 2 + y1 - scrollTop - estMenuHeight
 			offY := belowY
@@ -1165,29 +1171,51 @@ func (h *Host) moveBoardSelectionFiltered(dx, dy int, activeOnly bool) bool {
 	if dm == nil || dm.activePage != chat.DeskTargetDesk || dm.chatExpanded || len(dm.ordered) == 0 {
 		return false
 	}
-	showOffline := !activeOnly && h.deskOfflineExpanded()
-	visible := make([]string, 0, len(dm.ordered))
+	gridCols := 1
+	if h.view != nil && h.view.DeskBoard != nil {
+		gridCols = h.view.DeskBoard.Columns()
+	}
+	var active, offline []string
 	for _, name := range dm.ordered {
 		m, ok := dm.members[name]
 		if !ok {
 			continue
 		}
-		if m.Online() || showOffline {
-			visible = append(visible, name)
+		if m.Online() {
+			active = append(active, name)
+		} else if !activeOnly && h.deskOfflineExpanded() {
+			offline = append(offline, name)
 		}
 	}
+	if len(offline) > 0 {
+		limit := gridCols * 2
+		if len(active) == 0 {
+			limit = gridCols * 3
+		}
+		if len(offline) > limit {
+			offline = offline[:limit]
+		}
+	}
+	visible := make([]string, 0, len(active)+len(offline))
+	visible = append(visible, active...)
+	visible = append(visible, offline...)
 	if len(visible) == 0 {
+		return false
+	}
+	if activeOnly && len(visible) == 1 && dm.selectedBoardMember == visible[0] {
 		return false
 	}
 	idx := slices.Index(visible, dm.selectedBoardMember)
 	if idx < 0 {
 		idx = 0
 	}
-	cols := 1
-	if h.view != nil && h.view.DeskBoard != nil {
-		cols = h.view.DeskBoard.Columns()
+	rowStride := gridCols
+	if idx < len(active) {
+		rowStride = min(gridCols, len(active))
+	} else if len(offline) > 0 {
+		rowStride = min(gridCols, len(offline))
 	}
-	step := dx + dy*cols
+	step := dx + dy*rowStride
 	if step == 0 {
 		return false
 	}

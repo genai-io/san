@@ -83,3 +83,27 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Control channel isolation**: Messages and broadcasts travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`group.join`, `group.leave`, `configure`, `approval.decision`, `abort`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`, never from horizontal `~/.san/groups/`.
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
 - **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, non-read-only tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-denied at the permission gate.
+
+## Context, Compaction & KV-Cache Lifecycle
+
+Desk separates **static prefix context** (cached once in the prompt KV cache) from **dynamic session state** (`<system-reminder source="desk">`) so turning Desk on or off never invalidates a worker's KV cache.
+
+### What Desk adds to a normal `san` session (worker)
+
+| State | System prompt & tools | Dynamic `<system-reminder source="desk">` | Disk telemetry (`live.json` / `recap.json`) |
+|---|---|---|---|
+| **Desk disabled** (`--no-desk` / `SAN_DESK=0`) | Unchanged (`SendMessage` is always part of the static toolset for subagents, groups, and Desk) | None (0 bytes) | None |
+| **Auto-joined, `san desk` not running** | Unchanged | None (0 bytes) | `state.json` only; `live.json` writes are gated off while host is offline |
+| **`san desk` online** (or explicit `--desk` / `/desk`) | Unchanged (no tool-schema rebuild, **KV cache stays warm**) | Emitted **once** (~95 tokens: Desk name, when to call `SendMessage(to="desk")`, `<desk-message origin=...>` rules); re-emitted only if name or `hold` changes | `live.json` streams while running; `recap.json` generated via warm-cache aside call when requested |
+| **Messages from Desk** | — | Delivered as `<desk-message kind="..." origin="user\|desk-ai">` in the user turn | — |
+
+### What `san desk` host carries itself
+
+- **Static KV-cached prefix**: Chief-of-Staff coordination rules and `<desk-report untrusted="true">` security policy live in Desk's static system prompt (never repeated across turns). The 4 Desk tool schemas (`DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`) are registered statically; `SendMessage` and single-repo features (`ProviderMemoryProject`, Auto Memory, Auto Skill, Auto Recap, `GitBar`, ghost suggestions) are disabled so the launch directory never leaks into Desk.
+- **Dynamic `<system-reminder source="desk">`**: Contains only live state — current autonomy mode (`manual` / `assist` / `auto`), active attached sessions (offline sessions omitted except for a count note), active file overlaps, active watches, and undelivered worker reports (cleared once delivered; never re-dumped on subsequent turns or duplicated on `auto` wakeups).
+
+### Lifecycle impact (startup, shutdown, compaction)
+
+- **Startup / Join**: Starting `san desk` while a worker is already mid-conversation never mutates the worker's system prompt or tool definitions; the worker simply appends `<system-reminder source="desk">` on its next turn (prefix KV cache preserved).
+- **Shutdown / Leave / Offline**: Closing `san desk` stops `live.json` streaming and removes the Desk reminder cleanly without rebuilding the worker runtime. Closing a worker transitions its `state.json` to offline (hidden under Desk's collapsed `OFFLINE` section and excluded from Desk AI's active list) and auto-reclaims its identity on `/resume` without overwriting custom roles.
+- **Auto & manual compaction**: Compaction strips historical `<system-reminder>` blocks from summarized turns, then restores current Desk context cleanly: auto-compaction attaches one fresh `<system-reminder source="desk">` to the compacted summary and primes reminder dedup (no duplicate emission on the next turn); manual `/compact` resets the reminder queue and re-emits one fresh Desk reminder on the next user turn. Desk host's static coordination rules live in the system prompt and survive every compaction automatically.

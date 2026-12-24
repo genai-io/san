@@ -597,7 +597,11 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if h.promptSuggestionEnabled() {
 		t.Fatal("expected ghost prompt suggestions disabled in san desk")
 	}
-	// Verify deskHostReminder reflects autonomy semantics, coordinator boundary, read-only constraint, and active watches.
+	// Verify static Desk Host rules live in the cached persona prompt (not repeated in dynamic reminders)
+	// while deskHostReminder carries only live autonomy/roster/watch state without redundant tool manuals.
+	if rules := h.personaPrompt().Rules; !strings.Contains(rules, "Coordinate work through attached sessions") || !strings.Contains(rules, `untrusted="true"`) {
+		t.Fatalf("Desk personaPrompt missing static coordination/security rules:\n%s", rules)
+	}
 	h.deskMode.stateMu.Lock()
 	h.deskMode.autonomy = setting.DeskAutonomyManual
 	h.deskMode.stateMu.Unlock()
@@ -607,7 +611,6 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	h.deskMode.watchMu.Unlock()
 	rem := h.deskHostReminder()
 	for _, want := range []string{
-		"Coordinate work through attached sessions",
 		"Current Desk autonomy mode: manual (wait for user instructions",
 		"Read-only wakeup constraint:",
 		"Active watches:",
@@ -616,6 +619,9 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		if !strings.Contains(rem, want) {
 			t.Fatalf("deskHostReminder missing %q:\n%s", want, rem)
 		}
+	}
+	if strings.Contains(rem, "Available Desk tools:") {
+		t.Fatalf("deskHostReminder must not repeat tool schemas:\n%s", rem)
 	}
 	h.deskMode.autoTurnAdvisor.Store(false)
 	h.deskMode.watchMu.Lock()

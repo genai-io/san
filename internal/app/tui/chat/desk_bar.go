@@ -74,6 +74,7 @@ func (b *DeskBar) Update(state DeskBarState) {
 		state.ActiveTarget = DeskTargetDesk
 	}
 	if state.ActiveTarget == b.state.ActiveTarget &&
+		state.SelectedMember == b.state.SelectedMember &&
 		state.DeskUnread == b.state.DeskUnread &&
 		state.AttentionCount == b.state.AttentionCount &&
 		state.BgApprovalMember == b.state.BgApprovalMember &&
@@ -105,7 +106,7 @@ func (b *DeskBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		for _, hit := range b.hits {
 			if e.X >= hit.start && e.X < hit.end {
-				if hit.target != DeskTargetDesk && hit.target != DeskTargetDeskToggle && hit.target != DeskTargetOverflow && hit.target != DeskTargetAttention {
+				if hit.target != DeskTargetDesk && hit.target != DeskTargetDeskToggle && hit.target != DeskTargetOverflow && hit.target != DeskTargetOffline && hit.target != DeskTargetAttention {
 					b.onContext(hit.target)
 					return tui.MouseResult{Handled: true}
 				}
@@ -448,7 +449,7 @@ func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selec
 		pos += ansi.Width(s)
 	}
 	online := entryHasOnline(entry)
-	bracketColor := adaptiveHex(th, "#4B5563", "#94A3B8")
+	bracketColor := adaptiveHex(th, "#6B7280", "#64748B")
 	appendStr(th.Fg(bracketColor, "[ "))
 	if grp := sanitizeSingleLine(entry.group); grp != "" {
 		appendStr(th.Fg(th.Dim, grp+" · "))
@@ -457,7 +458,7 @@ func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selec
 		if i > 0 {
 			railColor := th.Dim
 			if online {
-				railColor = adaptiveHex(th, "#4B5563", "#CBD5E1")
+				railColor = adaptiveHex(th, "#6B7280", "#94A3B8")
 			}
 			appendStr(th.Fg(railColor, " ─── "))
 		}

@@ -88,7 +88,6 @@ type boardCardPalette struct {
 	bg       theme.Color
 	pillBg   theme.Color
 	pillFg   theme.Color
-	pillSet  bool
 	titleFg  theme.Color
 	bodyFg   theme.Color
 	metaFg   theme.Color
@@ -212,8 +211,11 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 		if cols < 52 {
 			cardInset = 1
 		}
-		headerW := max(24, cols-cardInset)
-		cardW := max(24, cols-cardInset*2)
+		if cols < 20 {
+			cardInset = 0
+		}
+		headerW := max(1, cols-cardInset)
+		cardW := max(1, cols-cardInset*2)
 		cardPad := strings.Repeat(" ", cardInset)
 
 		var out []string
@@ -299,7 +301,7 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 				if hidden > 0 {
 					out = append(out, "")
 					y := len(out)
-					pill := th.Style().Fg(th.Muted).Bg(th.SurfaceBg).Render(fmt.Sprintf(" ○ +%d more offline ", hidden))
+					pill := th.Style().Fg(th.Muted).Bg(th.SurfaceBg).Render(fmt.Sprintf(" ◌ +%d more offline ", hidden))
 					hint := th.Fg(boardFooterFg(th), "  click to browse · /drop to clean")
 					out = append(out, cardPad+ansi.Truncate(pill+hint, cardW, "…"))
 					b.rects = append(b.rects, boardRect{
@@ -358,7 +360,10 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		innerW := max(16, cols-2)
+		innerW := max(1, cols-2)
+		if cols < 20 {
+			innerW = cols
+		}
 		footerFg := boardFooterFg(th)
 
 		promptClr := footerFg
@@ -384,6 +389,7 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 type DeskChatFooter struct {
 	tui.Node
 	visible    bool
+	hitEndX    int
 	onCollapse func()
 }
 
@@ -396,11 +402,17 @@ func (f *DeskChatFooter) Update(visible bool) {
 		return
 	}
 	f.visible = visible
+	if !visible {
+		f.hitEndX = 0
+	}
 	f.Changed()
 }
 
 func (f *DeskChatFooter) HandleClick(e tui.MouseEvent) bool {
-	if !f.visible || e.Y < 0 || e.Y > 1 {
+	if !f.visible || e.Y != 0 {
+		return false
+	}
+	if f.hitEndX > 0 && (e.X < 2 || e.X >= f.hitEndX) {
 		return false
 	}
 	if f.onCollapse != nil {
@@ -415,21 +427,19 @@ func (f *DeskChatFooter) Render(ctx tui.RenderContext, width int) []string {
 	}
 	return f.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
-		innerW := max(16, cols-2)
 		footerFg := boardFooterFg(th)
-		label := "click or Esc to collapse"
-		lw := ansi.Width(label)
-		if innerW <= lw {
-			return []string{th.Fg(footerFg, ansi.Truncate(label, innerW, "…")), ""}
-		}
-		return []string{strings.Repeat(" ", innerW-lw) + th.Fg(footerFg, label), ""}
+		label := "↳ click or Esc to collapse"
+		avail := max(1, cols-4)
+		shown := ansi.Truncate(label, avail, "…")
+		f.hitEndX = 2 + ansi.Width(shown)
+		return []string{"  " + th.Fg(footerFg, shown), ""}
 	})
 }
 
 func renderNoActiveBanner(th *theme.Theme, width int) string {
 	bg := th.SurfaceBg
 	stripe := th.Focus
-	inner := max(1, width-3)
+	inner := max(1, width-4)
 	text := th.Style().Fg(th.TextBright).Bg(bg).Bold().Render("ACTIVE · 0") +
 		th.Style().Fg(th.Muted).Bg(bg).Render("   Start ") +
 		th.Style().Fg(th.Focus).Bg(bg).Bold().Render("san") +
@@ -466,7 +476,7 @@ func renderOfflineToggleLine(th *theme.Theme, count int, expanded, hasActive boo
 }
 
 func boardFooterFg(th *theme.Theme) theme.Color {
-	return adaptiveHex(th, "#7A8494", "#8C99AA")
+	return adaptiveHex(th, "#8690A0", "#5E6B7C")
 }
 
 func (b *DeskBoard) appendTileGrid(out *[]string, th *theme.Theme, list []DeskBoardSession, maxCols, inset, innerW int, now time.Time, compact bool) {
@@ -582,7 +592,6 @@ func spotlightPalette(th *theme.Theme, severity string) boardCardPalette {
 			bg:      adaptiveHex(th, "#2B2112", "#FEF7E0"),
 			pillBg:  adaptiveHex(th, "#78350F", "#FDE68A"),
 			pillFg:  adaptiveHex(th, "#FDE68A", "#92400E"),
-			pillSet: true,
 			titleFg: th.TextBright,
 			bodyFg:  th.Text,
 			metaFg:  th.Muted,
@@ -594,7 +603,6 @@ func spotlightPalette(th *theme.Theme, severity string) boardCardPalette {
 			bg:      errorSurfaceBg(th),
 			pillBg:  adaptiveHex(th, "#7F1D1D", "#FECACA"),
 			pillFg:  adaptiveHex(th, "#FECACA", "#991B1B"),
-			pillSet: true,
 			titleFg: th.TextBright,
 			bodyFg:  th.Text,
 			metaFg:  th.Muted,
@@ -606,7 +614,6 @@ func spotlightPalette(th *theme.Theme, severity string) boardCardPalette {
 			bg:      adaptiveHex(th, "#142720", "#ECFDF5"),
 			pillBg:  adaptiveHex(th, "#064E3B", "#A7F3D0"),
 			pillFg:  adaptiveHex(th, "#6EE7B7", "#065F46"),
-			pillSet: true,
 			titleFg: th.TextBright,
 			bodyFg:  th.Text,
 			metaFg:  th.Muted,
@@ -621,11 +628,10 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 	switch {
 	case !s.Online:
 		p = boardCardPalette{
-			stripe:   adaptiveHex(th, "#4B5563", "#CBD5E1"),
-			bg:       adaptiveHex(th, "#1A1E26", "#F8FAFC"),
+			stripe:   adaptiveHex(th, "#4B5563", "#94A3B8"),
+			bg:       adaptiveHex(th, "#1A1E26", "#F1F5F9"),
 			pillBg:   adaptiveHex(th, "#232833", "#E2E8F0"),
-			pillFg:   adaptiveHex(th, "#9BA3B0", "#64748B"),
-			pillSet:  false,
+			pillFg:   adaptiveHex(th, "#9BA3B0", "#475569"),
 			titleFg:  th.Muted,
 			bodyFg:   th.Muted,
 			metaFg:   th.Dim,
@@ -638,11 +644,10 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 			bg:       adaptiveHex(th, "#2B2112", "#FEF7E0"),
 			pillBg:   adaptiveHex(th, "#78350F", "#FDE68A"),
 			pillFg:   adaptiveHex(th, "#FDE68A", "#92400E"),
-			pillSet:  true,
 			titleFg:  th.TextBright,
 			bodyFg:   th.Text,
 			metaFg:   th.Muted,
-			footerFg: adaptiveHex(th, "#A89474", "#968362"),
+			footerFg: adaptiveHex(th, "#B5A17E", "#6E5A38"),
 			barChar:  "▌",
 		}
 	case s.LastOutcome == desk.OutcomeError && s.State == desk.Idle:
@@ -651,11 +656,10 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 			bg:       errorSurfaceBg(th),
 			pillBg:   adaptiveHex(th, "#7F1D1D", "#FECACA"),
 			pillFg:   adaptiveHex(th, "#FECACA", "#991B1B"),
-			pillSet:  true,
 			titleFg:  th.TextBright,
 			bodyFg:   th.Text,
 			metaFg:   th.Muted,
-			footerFg: adaptiveHex(th, "#B0878D", "#9E747A"),
+			footerFg: adaptiveHex(th, "#BC9197", "#7A4C52"),
 			barChar:  "▌",
 		}
 	case s.State == desk.Working:
@@ -664,11 +668,10 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 			bg:       adaptiveHex(th, "#152434", "#EFF6FF"),
 			pillBg:   adaptiveHex(th, "#0C4A6E", "#BAE6FD"),
 			pillFg:   adaptiveHex(th, "#7DD3FC", "#075985"),
-			pillSet:  true,
 			titleFg:  th.TextBright,
 			bodyFg:   th.Text,
 			metaFg:   th.Muted,
-			footerFg: adaptiveHex(th, "#7B95B0", "#768EA8"),
+			footerFg: adaptiveHex(th, "#89A4C2", "#47607A"),
 			barChar:  "▌",
 		}
 	case s.Unread:
@@ -677,11 +680,10 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 			bg:       adaptiveHex(th, "#142720", "#ECFDF5"),
 			pillBg:   adaptiveHex(th, "#064E3B", "#A7F3D0"),
 			pillFg:   adaptiveHex(th, "#6EE7B7", "#065F46"),
-			pillSet:  true,
 			titleFg:  th.TextBright,
 			bodyFg:   th.Text,
 			metaFg:   th.Muted,
-			footerFg: adaptiveHex(th, "#7AA396", "#6E9487"),
+			footerFg: adaptiveHex(th, "#83AD9E", "#3B6658"),
 			barChar:  "▌",
 		}
 	default:
@@ -690,7 +692,6 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 			bg:       th.SurfaceBg,
 			pillBg:   adaptiveHex(th, "#1D332B", "#DCFCE7"),
 			pillFg:   adaptiveHex(th, "#6EE7B7", "#15803D"),
-			pillSet:  true,
 			titleFg:  th.TextBright,
 			bodyFg:   th.Text,
 			metaFg:   th.Dim,
@@ -704,7 +705,7 @@ func sessionCardPalette(th *theme.Theme, s DeskBoardSession, selected bool) boar
 		p.bg = adaptiveHex(th, "#233044", "#E2EEFF")
 		p.titleFg = th.TextBright
 		p.bodyFg = th.Text
-		p.footerFg = adaptiveHex(th, "#8BA3C0", "#7088A6")
+		p.footerFg = adaptiveHex(th, "#94ACC8", "#435C7A")
 		p.barChar = "▌"
 	}
 	return p
@@ -867,9 +868,9 @@ func (b *DeskBoard) renderSessionTile(th *theme.Theme, s DeskBoardSession, width
 		th.Style().Bg(bg).Render(" ") +
 		nameStyle.Render(sanitizeSingleLine(s.Name))
 	if s.Group != "" {
-		grpBg := adaptiveHex(th, "#283244", "#E2E8F0")
+		grpBg := adaptiveHex(th, "#2E3A4E", "#D8E3F0")
 		left1 += th.Style().Bg(bg).Render(" ") +
-			th.Style().Fg(th.Muted).Bg(grpBg).Render(" "+sanitizeSingleLine(s.Group)+" ")
+			th.Style().Fg(th.Text).Bg(grpBg).Render(" "+sanitizeSingleLine(s.Group)+" ")
 	}
 	elapsed := formatBoardElapsed(s.StateSince, s.Live, now)
 	badge := renderBoardStatusBadge(th, pal, s)
@@ -954,7 +955,7 @@ func renderBoardFooterLeft(th *theme.Theme, bg, footerFg theme.Color, s DeskBoar
 		parts = append(parts, th.Style().Fg(footerFg).Bg(bg).Render(p))
 	}
 	if br := sanitizeSingleLine(s.Branch); br != "" {
-		brColor := adaptiveHex(th, "#7DD3FC", "#5B7FA3")
+		brColor := adaptiveHex(th, "#7DD3FC", "#3B628A")
 		parts = append(parts, th.Style().Fg(brColor).Bg(bg).Render(ansi.Truncate(br, 20, "…")))
 	}
 	if s.HasConflict {
@@ -975,22 +976,22 @@ func (b *DeskBoard) boardGlyph(th *theme.Theme, s DeskBoardSession) (string, the
 		return "◌", th.Dim
 	case s.State == desk.Approval:
 		amberSeq := [6]theme.Color{
-			adaptiveHex(th, "#B45309", "#F59E0B"),
-			adaptiveHex(th, "#B45309", "#F59E0B"),
-			adaptiveHex(th, "#F59E0B", "#D97706"),
-			adaptiveHex(th, "#FDE68A", "#B45309"),
-			adaptiveHex(th, "#FDE68A", "#B45309"),
-			adaptiveHex(th, "#F59E0B", "#D97706"),
+			adaptiveHex(th, "#B45309", "#D97706"),
+			adaptiveHex(th, "#B45309", "#D97706"),
+			adaptiveHex(th, "#F59E0B", "#B45309"),
+			adaptiveHex(th, "#FDE68A", "#92400E"),
+			adaptiveHex(th, "#FDE68A", "#92400E"),
+			adaptiveHex(th, "#F59E0B", "#B45309"),
 		}
 		return "◉", breathColor(b.frame, amberSeq)
 	case s.State == desk.Working:
 		blueSeq := [6]theme.Color{
-			adaptiveHex(th, "#2B6CB0", "#93C5FD"),
-			adaptiveHex(th, "#2B6CB0", "#93C5FD"),
-			adaptiveHex(th, "#38BDF8", "#38BDF8"),
-			adaptiveHex(th, "#93C5FD", "#0284C7"),
-			adaptiveHex(th, "#93C5FD", "#0284C7"),
-			adaptiveHex(th, "#38BDF8", "#38BDF8"),
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#38BDF8", "#0284C7"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#38BDF8", "#0284C7"),
 		}
 		return "●", breathColor(b.frame, blueSeq)
 	case s.LastOutcome == desk.OutcomeError:
@@ -1090,7 +1091,7 @@ func renderBoardFooterMeta(th *theme.Theme, bg, footerFg theme.Color, s DeskBoar
 		if mode == "yolo" {
 			clr = yoloColor(th)
 		} else if mode == "accept" {
-			clr = adaptiveHex(th, "#60A5FA", "#6488A8")
+			clr = adaptiveHex(th, "#60A5FA", "#3B628A")
 		}
 		parts = append(parts, th.Style().Fg(clr).Bg(bg).Render(mode))
 	}
@@ -1181,7 +1182,8 @@ func formatBoardElapsed(since time.Time, live *desk.Live, now time.Time) string 
 }
 
 func renderCardSurfaceRow(th *theme.Theme, stripe, bg theme.Color, barChar string, innerW int, content string) string {
-	content = ansi.Truncate(content, innerW, "…")
+	ellipsis := th.Style().Fg(th.Muted).Bg(bg).Render("…")
+	content = ansi.Truncate(content, innerW, ellipsis)
 	padR := max(0, innerW-ansi.Width(content))
 	lead := th.Style().Fg(stripe).Bg(bg).Render(barChar) + th.Style().Bg(bg).Render("  ")
 	tail := th.Style().Bg(bg).Render(strings.Repeat(" ", padR+1))
@@ -1192,12 +1194,13 @@ func composeSplitLineBg(th *theme.Theme, bg theme.Color, left, right string, wid
 	if width <= 0 {
 		return ""
 	}
+	ellipsis := th.Style().Fg(th.Muted).Bg(bg).Render("…")
 	rw := ansi.Width(right)
 	if rw == 0 || rw+4 >= width {
-		return ansi.Truncate(left, width, "…")
+		return ansi.Truncate(left, width, ellipsis)
 	}
 	maxLeft := width - rw - 2
-	left = ansi.Truncate(left, max(1, maxLeft), "…")
+	left = ansi.Truncate(left, max(1, maxLeft), ellipsis)
 	lw := ansi.Width(left)
 	gap := max(1, width-lw-rw)
 	return left + th.Style().Bg(bg).Render(strings.Repeat(" ", gap)) + right

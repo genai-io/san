@@ -26,7 +26,6 @@ const (
 	deskWakeFuseWindow       = 2 * time.Minute
 	deskWakeFuseLimit        = 10
 	deskMaxWakeQueue         = 16
-	deskWelcomeText          = "San Desk · talk naturally to coordinate sessions, @name to message directly, Tab to flip pages, / for commands"
 )
 
 type deskWatchRule struct {
@@ -86,7 +85,7 @@ type deskHostState struct {
 	errorAlerted      map[string]bool
 	conflictAlerted   map[string]bool
 	broadcasts        map[string]*deskBroadcastTrack
-	recentReports     []desk.Message
+	pendingReports    []desk.Message
 	lastSentPrompt    map[string]string
 	lastSentPromptSeq map[string]uint64
 	activeApproval    *remoteDeskApproval
@@ -98,7 +97,6 @@ type deskHostState struct {
 	selectedBoardMember string
 	pinnedMember        string
 	lastHandledGroup    string
-	replyTarget         string
 	events              []deskEventEntry
 
 	autonomy          setting.DeskAutonomy
@@ -406,8 +404,13 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		if dm.pinnedMember == oldName {
 			dm.pinnedMember = newName
 		}
-		if dm.replyTarget == oldName {
-			dm.replyTarget = newName
+		if p, ok := dm.lastSentPrompt[oldName]; ok {
+			dm.lastSentPrompt[newName] = p
+			delete(dm.lastSentPrompt, oldName)
+		}
+		if seq, ok := dm.lastSentPromptSeq[oldName]; ok {
+			dm.lastSentPromptSeq[newName] = seq
+			delete(dm.lastSentPromptSeq, oldName)
 		}
 		for _, it := range dm.attention {
 			if it.Member == oldName {
@@ -448,6 +451,12 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	for name := range dm.memberAutoMuted {
 		if _, ok := dm.members[name]; !ok {
 			delete(dm.memberAutoMuted, name)
+		}
+	}
+	for name := range dm.lastSentPrompt {
+		if _, ok := dm.members[name]; !ok {
+			delete(dm.lastSentPrompt, name)
+			delete(dm.lastSentPromptSeq, name)
 		}
 	}
 
@@ -669,15 +678,6 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		return
 	}
 	var pendingWakeups []deskWakeEvent
-	var completedBroadcasts []string
-	dm.stateMu.Lock()
-	for _, msg := range msgs {
-		dm.recentReports = append(dm.recentReports, msg)
-		if len(dm.recentReports) > deskMaxRecentReports {
-			dm.recentReports = dm.recentReports[len(dm.recentReports)-deskMaxRecentReports:]
-		}
-	}
-	dm.stateMu.Unlock()
 	desk.Delivered(msgs)
 
 	for _, msg := range msgs {
@@ -701,7 +701,6 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		h.persistDeskAnnotation(chat.FormatDeskInboundAnnotation(msg.From, msg.Subject, broadcastID, msg.Content))
 		if broadcastID != "" {
 			if ev, ok := h.recordBroadcastReply(broadcastID, msg); ok {
-				completedBroadcasts = append(completedBroadcasts, broadcastID)
 				pendingWakeups = append(pendingWakeups, ev)
 			}
 		} else if dm.autonomy == setting.DeskAutonomyAuto {
@@ -711,11 +710,17 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 				advisorOnly: false,
 			})
 		} else {
+			dm.stateMu.Lock()
+			dm.pendingReports = append(dm.pendingReports, msg)
+			if len(dm.pendingReports) > deskMaxRecentReports {
+				dm.pendingReports = dm.pendingReports[len(dm.pendingReports)-deskMaxRecentReports:]
+			}
+			dm.stateMu.Unlock()
+
 			reportKey := "report:" + msg.File
 			if msg.File == "" {
 				reportKey = fmt.Sprintf("report:%s:%d", msg.From, msg.SentAt.UnixNano())
 			}
-			first, _, _ := strings.Cut(strings.TrimSpace(msg.Content), "\n")
 			title := msg.From + " reported"
 			if msg.Subject != "" {
 				title = msg.From + " · " + msg.Subject
@@ -730,7 +735,6 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 			})
 		}
 	}
-	_ = completedBroadcasts
 	for _, ev := range pendingWakeups {
 		h.queueDeskWakeup(ev)
 	}

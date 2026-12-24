@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -37,8 +38,8 @@ type deskWorkerState struct {
 	roleLocked             bool
 	oscTitleActive         bool
 	oscLastTitle           string
-	hostOnline             bool
-	explicit               bool
+	hostOnline             atomic.Bool
+	explicit               atomic.Bool
 	gitBranch              string
 	lastLocalPrompt        string
 	lastDeskPrompt         string
@@ -75,7 +76,7 @@ func (h *Host) deskActiveForModel() bool {
 		return true
 	}
 	_, joined := desk.Current()
-	return joined && (h.dsk.explicit || h.dsk.hostOnline)
+	return joined && (h.dsk.explicit.Load() || h.dsk.hostOnline.Load())
 }
 
 func (h *Host) deskReminder() string {
@@ -188,9 +189,10 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 	}
 	h.dsk.gitBranch = branch
 	h.dsk.roleLocked = roleExplicit
-	h.dsk.explicit = explicit
-	h.dsk.hostOnline = desk.HostOnline()
-	if h.dsk.explicit || h.dsk.hostOnline {
+	h.dsk.explicit.Store(explicit)
+	hostOnline := desk.HostOnline()
+	h.dsk.hostOnline.Store(hostOnline)
+	if explicit || hostOnline {
 		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 	}
@@ -199,7 +201,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 	h.refreshStatus()
 	if notify {
 		state := "Desk offline (will appear when san desk starts)"
-		if h.dsk.hostOnline {
+		if hostOnline {
 			state = "Desk online"
 		}
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Joined Desk as %s · %s", mem.Name, state))
@@ -288,11 +290,13 @@ func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 	if res.memberName != "" && (res.memberName != self.Name || res.sessionID != self.SessionID) {
 		return
 	}
-	prevOnline := h.dsk.hostOnline
-	h.dsk.hostOnline = res.hostOnline
-	if prevOnline != res.hostOnline && !h.dsk.explicit {
+	prevOnline := h.dsk.hostOnline.Swap(res.hostOnline)
+	if prevOnline != res.hostOnline && !h.dsk.explicit.Load() {
 		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
+	}
+	if !prevOnline && res.hostOnline && !h.dsk.liveStartedAt.IsZero() {
+		h.flushDeskLive(true)
 	}
 	if res.status == desk.Removed {
 		desk.Forget()
@@ -1008,6 +1012,9 @@ func (h *Host) updateDeskLiveTool(toolName, rawArgs, detail, tail string, force 
 }
 
 func (h *Host) flushDeskLive(force bool) {
+	if !h.dsk.hostOnline.Load() {
+		return
+	}
 	now := time.Now()
 	if !force && now.Sub(h.dsk.liveLastWrite) < 300*time.Millisecond {
 		return
@@ -1190,9 +1197,12 @@ func (h *Host) reclaimDeskOnResume() {
 				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Could not reconnect to Desk as %s: %v", m.Name, err))
 				return
 			}
-			h.dsk.explicit = h.runOpts.DeskMode == setting.DeskModeJoin
-			h.dsk.hostOnline = desk.HostOnline()
+			h.dsk.explicit.Store(h.runOpts.DeskMode == setting.DeskModeJoin)
+			h.dsk.hostOnline.Store(desk.HostOnline())
 			h.dsk.turnSeq = reclaimed.TurnSeq
+			if strings.TrimSpace(reclaimed.Role) != "" && !strings.EqualFold(reclaimed.Role, "Untitled Session") {
+				h.dsk.roleLocked = true
+			}
 			h.syncDeskToolsReload()
 			h.requeueDeskReminder()
 			h.startDeskPolling()
@@ -1210,10 +1220,11 @@ func (h *Host) deskStatusSnapshot() (selfName string, online bool) {
 		return "", false
 	}
 	self, ok := desk.Current()
-	if !ok || (!h.dsk.explicit && !h.dsk.hostOnline) {
+	online = h.dsk.hostOnline.Load()
+	if !ok || (!h.dsk.explicit.Load() && !online) {
 		return "", false
 	}
-	return self.Name, h.dsk.hostOnline
+	return self.Name, online
 }
 
 func (h *Host) handleDeskCommand(rawArgs string) {

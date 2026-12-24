@@ -453,12 +453,11 @@ func renderDeskMenuActionRow(th *theme.Theme, innerW int, a DeskMenuAction, sele
 
 func renderDeskMenuInput(th *theme.Theme, innerW int, value, placeholder string, active bool) string {
 	var spans []surfaceSpan
-	lead := " "
 	if active {
 		spans = append(spans, surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus)})
 		spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
 	} else {
-		spans = append(spans, surfaceSpan{text: lead, style: th.Style()})
+		spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
 	}
 	budget := max(4, innerW-4)
 	if value == "" {

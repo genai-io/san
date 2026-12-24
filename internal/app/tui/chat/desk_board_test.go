@@ -244,10 +244,13 @@ func TestDeskChatToggleAndFooter(t *testing.T) {
 	}
 	footer.Update(true)
 	fPlain := ansi.Strip(strings.Join(footer.Render(ctx, 90), "\n"))
-	if !strings.Contains(fPlain, "click or Esc to collapse") || strings.Contains(fPlain, "─") {
-		t.Fatalf("expected minimal line-free collapse hint in DeskChatFooter, got %q", fPlain)
+	if !strings.HasPrefix(fPlain, "  ↳ click or Esc to collapse") || strings.Contains(fPlain, "─") {
+		t.Fatalf("expected left-aligned col-2 collapse hint in DeskChatFooter, got %q", fPlain)
 	}
-	if !footer.HandleClick(tui.MouseEvent{X: 20, Y: 0}) || toggled != 2 {
-		t.Fatalf("expected DeskChatFooter click to collapse, toggled=%d", toggled)
+	if footer.HandleClick(tui.MouseEvent{X: 60, Y: 0}) || toggled != 1 {
+		t.Fatalf("clicking empty whitespace to the right should not collapse, toggled=%d", toggled)
+	}
+	if !footer.HandleClick(tui.MouseEvent{X: 10, Y: 0}) || toggled != 2 {
+		t.Fatalf("expected DeskChatFooter label click to collapse, toggled=%d", toggled)
 	}
 }

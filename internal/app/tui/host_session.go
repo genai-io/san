@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -209,12 +210,20 @@ func (h *Host) resetConversation() {
 	if h.view.Welcome != nil {
 		h.view.Welcome.Invalidate()
 		h.view.Document.Append(h.view.Welcome)
-	} else if h.isDeskHost() {
-		h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, deskWelcomeText))
+	} else if h.isDeskHost() && h.deskMode != nil {
+		h.deskMode.savedDeskNodes = nil
+		h.deskMode.chatExpanded = false
+		h.deskMode.chatPreview = ""
+		delete(h.deskMode.unread, chat.DeskTargetDesk)
+		h.clearPendingDeskReports()
 		h.resetDeskAutoTurnOnHumanInput()
+		h.syncDeskBoard()
+		h.rebuildDeskHomeDocument(false)
 	}
 	h.bindSessionLifecycle()
-	h.view.Transcript.ScrollToBottom()
+	if !h.isDeskHost() {
+		h.view.Transcript.ScrollToBottom()
+	}
 	h.refreshStatus()
 	h.engine.RequestRender()
 }
@@ -247,7 +256,18 @@ func (h *Host) rebuildTranscriptFromSession() {
 	}
 
 	h.appendReplayedChatRows(rows, true)
-	h.view.Transcript.ScrollToBottom()
+	if h.isDeskHost() && h.deskMode != nil {
+		h.deskMode.savedDeskNodes = slices.Clone(h.view.Document.Children())
+		h.deskMode.chatExpanded = len(h.deskMode.savedDeskNodes) > 0
+		h.deskMode.chatPreview = ""
+		if lp := strings.TrimSpace(snap.LastUserPrompt()); lp != "" {
+			h.deskMode.chatPreview = clipRunes(lp, 72)
+		}
+		h.syncDeskBoard()
+		h.rebuildDeskHomeDocument(h.deskMode.chatExpanded)
+	} else {
+		h.view.Transcript.ScrollToBottom()
+	}
 	h.refreshStatus()
 	h.engine.RequestRender()
 }

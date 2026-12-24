@@ -56,21 +56,6 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 		return true
 	}
 
-	if dm.activePage == chat.DeskTargetDesk && dm.replyTarget != "" {
-		target := dm.replyTarget
-		m, err := desk.SendToWithOrigin(target, desk.OriginUser, "", text)
-		if err != nil {
-			h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err), true)
-			return true
-		}
-		tag := deskSendStatusTag(m)
-		h.persistDeskAnnotation(chat.FormatDeskOutboundAnnotation(m.Name, text, tag))
-		h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Sent to %s", m.Name), true)
-		h.resolveAttentionForMember(m.Name, attnError, attnReport)
-		h.advanceAfterAction(m.Name)
-		return true
-	}
-
 	if strings.HasPrefix(text, "@") {
 		head, body, ok := strings.Cut(text[1:], " ")
 		body = strings.TrimSpace(body)
@@ -179,7 +164,7 @@ func (h *Host) handleDeskLinkCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
+	h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
 }
 
 func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
@@ -204,7 +189,9 @@ func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
 				}
 				_ = desk.ClearOfflineGroup(member, grpName)
 				m.Group = ""
+				h.deskMode.stateMu.Lock()
 				h.deskMode.members[member] = m
+				h.deskMode.stateMu.Unlock()
 				okList = append(okList, member+" (offline)")
 				continue
 			}
@@ -232,7 +219,9 @@ func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
 			} else {
 				_ = desk.ClearOfflineGroup(gm.Name, grpName)
 				m.Group = ""
+				h.deskMode.stateMu.Lock()
 				h.deskMode.members[gm.Name] = m
+				h.deskMode.stateMu.Unlock()
 			}
 		}
 	}
@@ -324,6 +313,7 @@ func (h *Host) applyLocalDeskMemberConfigure(oldName string, patch desk.Configur
 		h.loadMemberPage(m.Name, false)
 	}
 	h.syncDeskBar()
+	h.syncDeskBoard()
 }
 
 func (h *Host) removeDeskMembersLocally(names []string) {
@@ -350,6 +340,7 @@ func (h *Host) removeDeskMembersLocally(names []string) {
 	}
 	h.pruneDeskWatchesForMissing(dm.members)
 	h.syncDeskBar()
+	h.syncDeskBoard()
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {
@@ -421,7 +412,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
+	h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
 }
 
 func (h *Host) handleDeskBriefCommand() {
@@ -488,7 +479,7 @@ func (h *Host) handleDeskStopCommand(rawArgs string) {
 	if len(errs) > 0 {
 		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
 	}
-	h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
+	h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
 }
 
 func (h *Host) handleDeskAutonomyCommand(rawArgs string) {

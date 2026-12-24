@@ -56,9 +56,11 @@ func (h *Host) wireReminderProviders() {
 	h.reminders.Register(reminder.ProviderMemoryUser, func() string {
 		return h.cachedUserInstructions
 	})
-	h.reminders.Register(reminder.ProviderMemoryProject, func() string {
-		return h.cachedProjectInstructions
-	})
+	if !h.isDeskHost() {
+		h.reminders.Register(reminder.ProviderMemoryProject, func() string {
+			return h.cachedProjectInstructions
+		})
+	}
 	if h.activeProfile().PeerGroupMember {
 		h.reminders.Register(reminder.ProviderGroup, group.Roster)
 	}
@@ -128,10 +130,19 @@ func (h *Host) activePersona() *persona.Persona {
 }
 
 func (h *Host) personaPrompt() system.Persona {
+	var out system.Persona
 	if p := h.activePersona(); p != nil {
-		return system.Persona{Identity: p.Identity, Behavior: p.Behavior, Rules: p.Rules}
+		out = system.Persona{Identity: p.Identity, Behavior: p.Behavior, Rules: p.Rules}
 	}
-	return system.Persona{}
+	if h.isDeskHost() {
+		deskRules := deskHostStaticRules()
+		if out.Rules != "" {
+			out.Rules += "\n\n" + deskRules
+		} else {
+			out.Rules = deskRules
+		}
+	}
+	return out
 }
 
 func (h *Host) applyPersonaSkills() {
