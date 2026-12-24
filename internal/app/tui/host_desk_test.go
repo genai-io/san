@@ -1185,12 +1185,26 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if h.deskMode.selectedBoardMember == beforeSel || h.deskMode.selectedBoardMember == "stale-off" {
 		t.Fatalf("Tab on Board should advance to another active card, before=%q after=%q", beforeSel, h.deskMode.selectedBoardMember)
 	}
-	// Shift+Tab moves selection back to the previous active card.
-	if !h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift}) {
-		t.Fatal("expected Shift+Tab on Board to be handled")
+	// Shift+Tab must NOT be intercepted by Desk tab cycling (reserved for San's operation mode cycling).
+	if h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift}) {
+		t.Fatal("Shift+Tab must not be intercepted by handleDeskGlobalKey")
 	}
-	if h.deskMode.selectedBoardMember != beforeSel {
-		t.Fatalf("Shift+Tab on Board should restore %q, got %q", beforeSel, h.deskMode.selectedBoardMember)
+	// Desk autonomy defaults to visible "manual" and cycles manual -> assist -> auto -> manual.
+	h.handleDeskAutonomyCommand("manual")
+	if got := h.deskAutonomyLabel(); got != "manual" {
+		t.Fatalf("deskAutonomyLabel = %q, want manual", got)
+	}
+	h.cycleDeskAutonomy()
+	if got := h.deskAutonomyLabel(); got != "assist" {
+		t.Fatalf("after 1st cycle deskAutonomyLabel = %q, want assist", got)
+	}
+	h.cycleDeskAutonomy()
+	if got := h.deskAutonomyLabel(); got != "auto" {
+		t.Fatalf("after 2nd cycle deskAutonomyLabel = %q, want auto", got)
+	}
+	h.cycleDeskAutonomy()
+	if got := h.deskAutonomyLabel(); got != "manual" {
+		t.Fatalf("after 3rd cycle deskAutonomyLabel = %q, want manual", got)
 	}
 
 	// cycleDeskPage skips offline sessions and wraps cleanly across Desk + online members.

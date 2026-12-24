@@ -55,7 +55,7 @@ func LightTheme() *theme.Theme {
 		Border:         theme.Hex("#CFD8E3"),
 		BorderFocus:    theme.Hex("#305C9F"),
 		SurfaceBg:      theme.Hex("#F1F5F9"),
-		SelectionBg:    theme.Hex("#DBEAFE"),
+		SelectionBg:    theme.Hex("#BFDBFE"),
 		SelectionFg:    theme.Hex("#111827"),
 		ScrollbarTrack: theme.Hex("#CFD8E3"),
 		ScrollbarThumb: theme.Hex("#64748B"),

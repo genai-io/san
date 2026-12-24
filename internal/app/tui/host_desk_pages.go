@@ -56,10 +56,29 @@ func (h *Host) syncDeskBar() {
 }
 
 func (h *Host) deskAutonomyLabel() string {
-	if !h.isDeskHost() || h.deskMode == nil || h.deskMode.autonomy == setting.DeskAutonomyManual {
+	if !h.isDeskHost() || h.deskMode == nil {
 		return ""
 	}
+	if h.deskMode.autonomy == "" {
+		return string(setting.DeskAutonomyManual)
+	}
 	return string(h.deskMode.autonomy)
+}
+
+func (h *Host) cycleDeskAutonomy() {
+	if !h.isDeskHost() || h.deskMode == nil {
+		return
+	}
+	var next setting.DeskAutonomy
+	switch h.deskMode.autonomy {
+	case setting.DeskAutonomyAssist:
+		next = setting.DeskAutonomyAuto
+	case setting.DeskAutonomyAuto:
+		next = setting.DeskAutonomyManual
+	default:
+		next = setting.DeskAutonomyAssist
+	}
+	h.handleDeskAutonomyCommand(string(next))
 }
 
 func (h *Host) syncDeskChatToggle() {
@@ -728,16 +747,6 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 				}
 			}
 			h.cycleDeskPage(1)
-			return true
-		}
-	case "shift+tab":
-		if emptyComposer {
-			if onBoard {
-				if h.moveBoardSelectionActive(-1) {
-					return true
-				}
-			}
-			h.cycleDeskPage(-1)
 			return true
 		}
 	case "alt+m":

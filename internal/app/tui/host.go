@@ -210,6 +210,7 @@ type Host struct {
 	watchMu                 sync.Mutex
 	activeTaskViewer        *overlay.ListPanel
 	activeTaskViewerBuild   func() []overlay.ListRow
+	copyText                func(string)
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -448,6 +449,17 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		h.resolveInitialModel(llmStore)
 	}
 
+	h.copyText = func(text string) {
+		seq := []byte(ansi.OSC52(text))
+		if opts.Terminal != nil {
+			_, _ = opts.Terminal.Write(seq)
+		} else {
+			_, _ = os.Stdout.Write(seq)
+			go writeSystemClipboard(text)
+		}
+		h.showStatus(fmt.Sprintf("Copied %d chars", len([]rune(text))))
+	}
+
 	welcome := chat.NewWelcome(cwd)
 	h.view = newView(welcome, chat.ComposerOptions{
 		OnSubmit:          h.Submit,
@@ -459,6 +471,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		OnPasteImage:      h.pasteImageFromClipboard,
 		OnPasteText:       h.pasteImageFromPath,
 		OnAcceptMission:   h.acceptMissionOffer,
+		OnCopy:            h.copyText,
 		Completer:         h.completeCommand,
 	})
 	h.view.showGitBar = showGitBar
@@ -493,16 +506,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			}
 			h.refreshStatus()
 		},
-		OnCopy: func(text string) {
-			seq := []byte(ansi.OSC52(text))
-			if opts.Terminal != nil {
-				_, _ = opts.Terminal.Write(seq)
-			} else {
-				_, _ = os.Stdout.Write(seq)
-				go writeSystemClipboard(text)
-			}
-			h.showStatus(fmt.Sprintf("Copied %d chars", len([]rune(text))))
-		},
+		OnCopy: h.copyText,
 		OnOpenURL: func(url string) {
 			_ = launcher.OpenURL(url)
 		},
@@ -688,9 +692,18 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// If transcript text is currently selected (e.g. mouse drag in fullscreen mode
 	// on Windows/Linux/macOS), Ctrl+C copies the selection instead of clearing the
 	// composer draft, interrupting a turn, cancelling a docked prompt, or exiting.
-	if key := e.String(); (strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c")) && h.engine != nil && h.engine.CopySelection() {
-		h.engine.ClearSelection()
-		return true
+	if key := e.String(); strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c") {
+		if h.view != nil && h.view.Composer != nil {
+			if sel := h.view.Composer.Selection(); sel != "" {
+				h.view.Composer.ClearSelection()
+				h.copyText(sel)
+				return true
+			}
+		}
+		if h.engine != nil && h.engine.CopySelection() {
+			h.engine.ClearSelection()
+			return true
+		}
 	}
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so

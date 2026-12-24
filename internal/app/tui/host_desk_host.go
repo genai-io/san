@@ -167,6 +167,9 @@ func (h *Host) initDeskHost() error {
 	}
 	h.deskMode = dm
 	h.view.enableDeskBar(h.selectDeskPage, h.openBoardSession, h.openDeskSessionMenu, h.handleBoardSpotlightAction, h.toggleDeskChat)
+	if h.view.StatusBar != nil {
+		h.view.StatusBar.SetDeskAutonomyClick(h.cycleDeskAutonomy)
+	}
 	h.view.Welcome = nil
 	hasHistory := false
 	if h.session != nil {
@@ -509,7 +512,9 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 
 	h.syncDeskBar()
 	h.syncAttentionFromPoll(overlaps, now)
-	h.syncDeskBoard()
+	if h.engine == nil || h.engine.Selection() == "" {
+		h.syncDeskBoard()
+	}
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {

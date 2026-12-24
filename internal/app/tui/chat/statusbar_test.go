@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
 )
 
@@ -130,18 +131,16 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	th.Profile = theme.ProfileTrueColor
 	ctx := tui.RenderContext{Theme: th}
 
-	// Default manual mode stays silent (matching default permission mode).
-	for _, quiet := range []string{"", "manual"} {
-		sb.Update(Status{
-			OperationMode: setting.ModeBypassPermissions,
-			DeskAutonomy:  quiet,
-			AutoActive:    true,
-			ModelName:     "Gemini 4 Neon",
-		})
-		plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-		if strings.Contains(plain, "desk:") {
-			t.Fatalf("DeskAutonomy=%q should stay hidden: %q", quiet, plain)
-		}
+	// Non-Desk sessions (empty DeskAutonomy) stay silent.
+	sb.Update(Status{
+		OperationMode: setting.ModeBypassPermissions,
+		DeskAutonomy:  "",
+		AutoActive:    true,
+		ModelName:     "Gemini 4 Neon",
+	})
+	plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if strings.Contains(plain, "desk:") {
+		t.Fatalf("empty DeskAutonomy should stay hidden: %q", plain)
 	}
 
 	// assist renders in Accent beside permission mode.
@@ -188,5 +187,20 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	soloPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
 	if !strings.HasPrefix(soloPlain, " ◎ desk:auto") {
 		t.Fatalf("default mode + auto prefix mismatch: %q", soloPlain)
+	}
+
+	// manual Desk autonomy displays a subtle /autonomy hint and supports click-to-cycle.
+	clicked := 0
+	sb.SetDeskAutonomyClick(func() { clicked++ })
+	sb.Update(Status{
+		DeskAutonomy: "manual",
+		ModelName:    "Gemini 4 Neon",
+	})
+	manualPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(manualPlain, "◎ desk:manual (/autonomy)") {
+		t.Fatalf("manual Desk autonomy hint missing: %q", manualPlain)
+	}
+	if res := sb.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 4, Y: 0}); !res.Handled || clicked != 1 {
+		t.Fatalf("expected click on desk:manual badge to cycle autonomy, res=%+v clicked=%d", res, clicked)
 	}
 }

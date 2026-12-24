@@ -9,6 +9,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
 )
 
@@ -57,10 +58,28 @@ type Status struct {
 // dropping cluster flush with the cols-1 composer separator above it.
 type StatusBar struct {
 	tui.Node
-	snap Status
+	snap                Status
+	onDeskAutonomyClick func()
+	deskAutoStart       int
+	deskAutoEnd         int
 }
 
 func NewStatusBar() *StatusBar { return &StatusBar{} }
+
+func (s *StatusBar) SetDeskAutonomyClick(fn func()) {
+	s.onDeskAutonomyClick = fn
+}
+
+func (s *StatusBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if e.Type != term.MousePress || e.Button != term.MouseLeft || e.Y != 0 {
+		return tui.MouseResult{}
+	}
+	if s.onDeskAutonomyClick != nil && s.deskAutoEnd > s.deskAutoStart && e.X >= s.deskAutoStart && e.X < s.deskAutoEnd {
+		s.onDeskAutonomyClick()
+		return tui.MouseResult{Handled: true}
+	}
+	return tui.MouseResult{}
+}
 
 func (s *StatusBar) Update(snap Status) {
 	s.snap = snap
@@ -105,6 +124,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				left += th.Fg(th.Dim, "  ") + groupLabel
 			}
 		}
+		s.deskAutoStart, s.deskAutoEnd = 0, 0
 		if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
 			glyphColor := th.Dim
 			if snap.DeskOnline {
@@ -116,17 +136,26 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 			} else {
 				left += th.Fg(th.Dim, "  ") + deskLabel
 			}
-		} else if deskAuto := sanitizeSingleLine(snap.DeskAutonomy); deskAuto == "assist" || deskAuto == "auto" {
-			color := th.Accent
-			if deskAuto == "auto" {
-				color = th.Warning
+		} else if deskAuto := sanitizeSingleLine(snap.DeskAutonomy); deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto" {
+			var deskLabel string
+			switch deskAuto {
+			case "auto":
+				deskLabel = th.Fg(th.Warning, "◎ desk:auto")
+			case "assist":
+				deskLabel = th.Fg(th.Accent, "◎ desk:assist")
+			default:
+				deskLabel = th.Fg(th.Muted, "◎ desk:manual") + th.Fg(th.Dim, " (/autonomy)")
 			}
-			deskLabel := th.Fg(color, "◎ desk:"+deskAuto)
+			prefixW := inset
 			if left == "" {
 				left = deskLabel
 			} else {
-				left += th.Fg(th.Dim, "  ") + deskLabel
+				left += th.Fg(th.Dim, "  ")
+				prefixW += ansi.Width(left)
+				left += deskLabel
 			}
+			s.deskAutoStart = prefixW
+			s.deskAutoEnd = prefixW + ansi.Width(deskLabel)
 		}
 		if left != "" {
 			left = margin + left

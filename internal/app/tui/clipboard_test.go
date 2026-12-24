@@ -113,6 +113,34 @@ func TestCtrlCCopiesSelectionWithoutClearingDraftOrInterrupting(t *testing.T) {
 	if delta := ht.RawOutput()[beforeShift:]; !strings.Contains(delta, "\x1b]52;c;") {
 		t.Fatalf("expected OSC 52 on Ctrl+Shift+C, delta len=%d", len(delta))
 	}
+
+	// 6. Mouse drag selection inside Composer input box copies text without clearing the draft.
+	h.view.Composer.SetText("copy from composer input")
+	h.Engine().RequestRender()
+	h.Engine().RenderNow()
+	composerRow := -1
+	for i, line := range ht.ScreenLines() {
+		if strings.Contains(line, "copy from composer input") {
+			composerRow = i
+			break
+		}
+	}
+	if composerRow < 0 {
+		t.Fatalf("composer text not rendered on screen:\n%s", strings.Join(ht.ScreenLines(), "\n"))
+	}
+	beforeComp := len(ht.RawOutput())
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, ScreenX: 2, ScreenY: composerRow})
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MouseDrag, Button: term.MouseLeft, ScreenX: 16, ScreenY: composerRow})
+	h.Engine().DispatchEvent(term.MouseEvent{Type: term.MouseRelease, Button: term.MouseLeft, ScreenX: 16, ScreenY: composerRow})
+	if got := h.view.Composer.Selection(); !strings.Contains(got, "copy from") {
+		t.Fatalf("expected Composer drag selection to capture text, got %q", got)
+	}
+	if delta := ht.RawOutput()[beforeComp:]; !strings.Contains(delta, "\x1b]52;c;") {
+		t.Fatalf("expected OSC 52 on Composer copy-on-select, delta len=%d", len(delta))
+	}
+	if got := h.view.Composer.Text(); got != "copy from composer input" {
+		t.Fatalf("Composer drag selection altered draft: %q", got)
+	}
 }
 
 func TestEncodeUTF16LEWithBOM(t *testing.T) {
