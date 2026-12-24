@@ -22,6 +22,7 @@ import (
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
@@ -794,7 +795,12 @@ func (h *Host) handleExportCommand(args string) {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Export failed: %v", err))
 		return
 	}
-	h.addAnnotation(chat.AnnotationSuccess, "Exported session to "+chat.ShortenPathForProject(written, h.cwd))
+	h.appendDocumentNode(chat.NewLinkAnnotation(
+		chat.AnnotationSuccess,
+		"Exported session to ",
+		chat.ShortenPathForProject(written, h.cwd),
+		launcher.FileURL(written),
+	))
 }
 
 func (h *Host) handleMemoryCommand(args string) {

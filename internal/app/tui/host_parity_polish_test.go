@@ -14,6 +14,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	agentruntime "github.com/genai-io/san/internal/runtime"
@@ -513,6 +514,20 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 	}
 	if !strings.Contains(string(pathData), "trim-noise") || !strings.Contains(string(pathData), `data-filter="no-tools"`) {
 		t.Fatalf("unexpected default /export HTML output:\n%s", string(pathData))
+	}
+	// The transcript annotation must render a clickable OSC 8 file:// hyperlink to the exported file.
+	docRows := h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 200)
+	wantFileURL := launcher.FileURL(pathOut)
+	var sawClickableExport bool
+	for _, row := range docRows {
+		plain := ansi.Strip(row)
+		if idx := strings.Index(plain, "branch.html"); idx >= 0 && ansi.LinkAt(row, ansi.Width(plain[:idx])) == wantFileURL {
+			sawClickableExport = true
+			break
+		}
+	}
+	if !sawClickableExport {
+		t.Fatalf("expected clickable OSC 8 hyperlink %q for /export annotation in rows:\n%s", wantFileURL, strings.Join(docRows, "\n"))
 	}
 
 	htmlOut := filepath.Join(t.TempDir(), "session-tree.html")

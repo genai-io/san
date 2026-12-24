@@ -13,11 +13,13 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 // ── /tree ───────────────────────────────────────────────────────────────────
@@ -78,7 +80,18 @@ func (h *Host) openTreePanel() {
 			if err != nil {
 				return "", err
 			}
-			return chat.ShortenPathForProject(written, h.cwd), nil
+			display := chat.ShortenPathForProject(written, h.cwd)
+			fileURL := launcher.FileURL(written)
+			h.appendDocumentNode(chat.NewLinkAnnotation(
+				chat.AnnotationSuccess,
+				"Exported session to ",
+				display,
+				fileURL,
+			))
+			return ansi.Hyperlink(display, fileURL), nil
+		},
+		OnOpenURL: func(u string) {
+			_ = launcher.OpenURL(u)
 		},
 		OnSwitch: func(seq uint64, summarize bool) {
 			h.dismissOverlay()

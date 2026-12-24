@@ -60,6 +60,7 @@ type TreePanelOptions struct {
 	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
 	OnLabel     func(seq uint64, label string) error
 	OnExport    func(seq uint64) (string, error)
+	OnOpenURL   func(url string)
 	OnSwitch    func(seq uint64, summarize bool)
 	OnCancel    func()
 }
@@ -95,6 +96,7 @@ type TreePanel struct {
 	tabRowY    int
 	firstListY int
 	visibleEnd int
+	lastRows   []string
 }
 
 var treeFilterTabs = []string{"Default", "User", "Labeled", "All"}
@@ -468,6 +470,14 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		return tui.MouseResult{Handled: true}
 	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+		if p.opts.OnOpenURL != nil && e.Y >= 0 && e.Y < len(p.lastRows) {
+			if u := ansi.LinkAt(p.lastRows[e.Y], e.X); u != "" {
+				p.opts.OnOpenURL(u)
+				return tui.MouseResult{Handled: true}
+			}
+		}
+	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && !p.inDetail {
 		if e.Y == p.tabRowY {
 			for i, sp := range p.tabSpans {
@@ -519,7 +529,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			if len(wrapped) > budget {
 				hints = fmt.Sprintf("lines %d–%d of %d · %s", p.detailScroll+1, end, len(wrapped), hints)
 			}
-			return RenderCard(ctx, cols, CardFrame{
+			rows := RenderCard(ctx, cols, CardFrame{
 				Glyph:         "⎇",
 				Title:         "Session Tree",
 				Breadcrumb:    p.detailTitle,
@@ -529,6 +539,8 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 				MaxBodyHeight: budget,
 				Hints:         hints,
 			})
+			p.lastRows = rows
+			return rows
 		}
 
 		_, p.tabSpans = layoutTabStrip(th, treeFilterTabs, int(p.mode), inner)
@@ -578,7 +590,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			hints = "Type label · Enter save · Ctrl+U clear · Esc cancel"
 		}
 
-		return RenderCard(ctx, cols, CardFrame{
+		rows := RenderCard(ctx, cols, CardFrame{
 			Glyph:         "⎇",
 			Title:         "Session Tree",
 			Tagline:       tagline,
@@ -598,6 +610,8 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			StatusErr:     p.statusErr,
 			Hints:         hints,
 		})
+		p.lastRows = rows
+		return rows
 	})
 }
 
