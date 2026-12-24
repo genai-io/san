@@ -18,6 +18,7 @@ const (
 	DeskTargetDesk       = desk.DeskName
 	DeskTargetDeskToggle = "+desk-toggle"
 	DeskTargetOverflow   = "+more"
+	DeskTargetOffline    = "+offline"
 	DeskTargetAttention  = "+attention"
 )
 
@@ -271,16 +272,20 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 				write(pill)
 				b.hits = append(b.hits, deskBarHit{target: DeskTargetOverflow, start: start, end: x})
 			}
-		} else if !hasOnline && len(hiddenOffline) > 0 {
+		} else if len(hiddenOffline) > 0 {
 			b.overflow = hiddenOffline
-			pill := th.Fg(th.Dim, fmt.Sprintf("◌ %d offline", len(hiddenOffline)))
+			label := fmt.Sprintf("▫ %d", len(hiddenOffline))
+			if !hasOnline {
+				label = fmt.Sprintf("▫ %d offline", len(hiddenOffline))
+			}
+			pill := th.Fg(th.Dim, label)
 			pillW := ansi.Width(pill)
 			var prefix string
 			switch {
-			case shownAny:
-				prefix = "   "
 			case x+sepW+pillW <= maxX:
 				prefix = sep
+			case shownAny && x+3+pillW <= maxX:
+				prefix = "   "
 			case x+1+pillW <= maxX:
 				prefix = " "
 			}
@@ -288,7 +293,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 				write(prefix)
 				start := x
 				write(pill)
-				b.hits = append(b.hits, deskBarHit{target: DeskTargetOverflow, start: start, end: x})
+				b.hits = append(b.hits, deskBarHit{target: DeskTargetOffline, start: start, end: x})
 			}
 		}
 

@@ -150,6 +150,26 @@ func (h *Host) selectDeskPage(target string) {
 		h.openDeskMemberPicker()
 		return
 	}
+	if target == chat.DeskTargetOffline {
+		if dm.activePage != chat.DeskTargetDesk || dm.chatExpanded {
+			dm.offlineExpanded = true
+			dm.offlineToggleSet = true
+			if dm.activePage != chat.DeskTargetDesk {
+				h.selectDeskPage(chat.DeskTargetDesk)
+			}
+			if dm.chatExpanded {
+				h.setDeskChatExpanded(false)
+			}
+		} else {
+			dm.offlineExpanded = !h.deskOfflineExpanded()
+			dm.offlineToggleSet = true
+			h.syncDeskBoard()
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+		}
+		return
+	}
 	if target == chat.DeskTargetAttention {
 		h.jumpToNextAttention()
 		return
