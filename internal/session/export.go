@@ -158,10 +158,18 @@ type htmlMessage struct {
 }
 
 type htmlBlock struct {
-	Kind    string // text, meta, thinking, tool_call, tool_result, details
-	Name    string
-	Text    string
-	IsError bool
+	Kind        string // text, meta, thinking, reminder, tool, tool_result, details
+	CallID      string
+	Name        string
+	Detail      string
+	Text        string
+	ResultText  string
+	HasResult   bool
+	ResultSeq   uint64
+	ResultLabel string
+	ResultTag   string
+	Duration    string
+	IsError     bool
 }
 
 var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype html>
@@ -216,7 +224,7 @@ header h1{margin:0 0 4px;font-size:16px}
 .msg.event.state{border-style:dashed;padding:5px 10px}
 .msg.inactive{opacity:.62;border-style:dashed}
 main.active-only .msg.inactive{display:none}
-.msg.flash{outline:2px solid var(--accent)}
+.msg.flash,.blk-tool.flash{outline:2px solid var(--accent)}
 .role{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:3px;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .seq,.ts{font-weight:400;text-transform:none;letter-spacing:0}
 .badge{font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;padding:0 5px;border-radius:999px;border:1px solid var(--border);color:var(--accent)}
@@ -225,6 +233,10 @@ main.active-only .msg.inactive{display:none}
 pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12.5px/1.42 ui-monospace,SFMono-Regular,Menlo,monospace}
 details{margin-top:5px;border:1px solid var(--border);border-radius:5px;padding:4px 8px}
 summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
+.tool-detail{color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;margin-left:4px}
+.tool-meta{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;margin-left:6px}
+.tool-part{margin-top:5px;padding-top:4px;border-top:1px dashed var(--border)}
+.tool-part-hdr{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .err{color:var(--err)}
 .usage{margin-top:6px;padding-top:5px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
 .kv-hit{color:var(--ok);font-weight:600}
@@ -293,7 +305,7 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
 {{if eq .Kind "thinking"}}<details class="blk-thinking"><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "reminder"}}<details class="blk-reminder"><summary>Reminder · {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
-{{if eq .Kind "tool_call"}}<details class="blk-tool"><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool"}}<details class="blk-tool"{{if .ResultSeq}} data-seq="{{.ResultSeq}}"{{end}}><summary{{if .IsError}} class="err"{{end}}>Tool: {{.Name}}{{if .Detail}} <span class="tool-detail">{{.Detail}}</span>{{end}}{{if .IsError}} (error){{end}}{{if .Duration}} <span class="tool-meta">{{.Duration}}</span>{{end}}{{if .ResultSeq}} <span class="tool-meta">#{{.ResultSeq}}</span>{{end}}{{if .ResultLabel}} <span class="badge">{{.ResultLabel}}</span>{{end}}{{if .ResultTag}} <span class="badge tag">{{.ResultTag}}</span>{{end}}</summary><div class="tool-part"><div class="tool-part-hdr">Input</div><pre>{{.Text}}</pre></div>{{if .HasResult}}<div class="tool-part"><div class="tool-part-hdr{{if .IsError}} err{{end}}">{{if .IsError}}Error{{else}}Result{{end}}</div><pre>{{.ResultText}}</pre></div>{{end}}</details>{{end}}
 {{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
@@ -301,7 +313,7 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 <div class="usage">
 {{if .Usage.Model}}<span>{{.Usage.Model}}</span>{{end}}
 <span>in {{.Usage.Input}} · out {{.Usage.Output}}</span>
-{{if .Usage.CacheRead}}<span class="kv-hit">cache read {{.Usage.CacheRead}} ({{.Usage.CacheHit}})</span>{{else if .Usage.CacheMiss}}<span class="kv-miss">cache read 0 (miss)</span>{{end}}
+{{if .Usage.CacheRead}}<span class="kv-hit">cache read {{.Usage.CacheRead}} ({{.Usage.CacheHit}})</span>{{else if .Usage.CacheMiss}}<span class="kv-miss">cache read 0 (miss)</span>{{else if .Usage.Input}}<span>cache read 0</span>{{end}}
 {{if .Usage.CacheWrite}}<span class="kv-write">cache write {{.Usage.CacheWrite}}</span>{{end}}
 {{if .Usage.Reasoning}}<span>reasoning {{.Usage.Reasoning}}</span>{{end}}
 {{if .Usage.Duration}}<span>{{.Usage.Duration}}</span>{{end}}
@@ -363,9 +375,10 @@ if(!el)return;
 const sec=el.closest('.msg');
 if(!sec)return;
 if(sec.classList.contains('inactive')&&activeOnly&&activeOnly.checked){activeOnly.checked=false;main.classList.remove('active-only');}
-sec.scrollIntoView({behavior:'smooth',block:'center'});
-sec.classList.add('flash');
-setTimeout(()=>sec.classList.remove('flash'),900);
+const target=el.matches('details.blk-tool')?el:sec;
+target.scrollIntoView({behavior:'smooth',block:'center'});
+target.classList.add('flash');
+setTimeout(()=>target.classList.remove('flash'),900);
 };
 btns.forEach(b=>b.addEventListener('click',()=>{
 const br=b.dataset.branch,seq=b.dataset.seq;
@@ -447,6 +460,8 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 		if u.CacheRead > 0 {
 			hit := int(float64(u.CacheRead) / float64(u.Input+u.CacheRead) * 100)
 			cacheParts = append(cacheParts, fmt.Sprintf("%d read (%d%% hit)", u.CacheRead, hit))
+		} else if u.Input > 0 {
+			cacheParts = append(cacheParts, "0 read (0% hit)")
 		}
 		if u.CacheWrite > 0 {
 			cacheParts = append(cacheParts, fmt.Sprintf("%d write", u.CacheWrite))
@@ -614,6 +629,58 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 		return hu
 	}
 
+	type branchToolResult struct {
+		seq     uint64
+		timeMS  int64
+		text    string
+		isError bool
+		label   string
+		tag     string
+	}
+	toolResults := map[string]branchToolResult{}
+	for _, e := range events {
+		p, ok := e.Payload.(*MessageAppendPayload)
+		if !ok {
+			continue
+		}
+		for _, m := range p.Messages {
+			if p.Accepted && consumed[m.ID] {
+				continue
+			}
+			if len(m.ToolResults()) == 0 {
+				continue
+			}
+			edit, hasEdit := proj.data.ContextEdits[m.ID]
+			omitted := hasEdit && edit.Content.Value == nil
+			edited := hasEdit && edit.Content.Value != nil
+			compacted := !omitted && !activeIDs[m.ID]
+			tag := ""
+			switch {
+			case omitted:
+				tag = "omitted"
+			case compacted:
+				tag = "compacted"
+			case edited:
+				tag = "edited"
+			}
+			for _, row := range chatRows([]core.Message{m}, true) {
+				if row.ToolResult == nil || row.ToolResult.ToolCallID == "" {
+					continue
+				}
+				s.hydrateToolResult(proj.SessionID(), row.ToolResult, blobCache)
+				toolResults[row.ToolResult.ToolCallID] = branchToolResult{
+					seq:     e.Seq,
+					timeMS:  e.Time,
+					text:    row.ToolResult.Content.Text(),
+					isError: row.ToolResult.IsError,
+					label:   labels[e.Seq],
+					tag:     tag,
+				}
+			}
+		}
+	}
+	mergedToolCalls := map[string]bool{}
+
 	var out []htmlMessage
 	var flags htmlBranchFlags
 	var curProvider, curModel, curMode, curCWD, curEffort string
@@ -675,8 +742,28 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 					reminders = extractExportReminders(m)
 				}
 				for idx, row := range rows {
+					if row.ToolResult != nil && mergedToolCalls[row.ToolResult.ToolCallID] {
+						continue
+					}
 					s.hydrateToolResult(proj.SessionID(), row.ToolResult, blobCache)
 					hm := toHTMLMessage(row)
+					if hm.Role == "assistant" {
+						for bi := range hm.Blocks {
+							if hm.Blocks[bi].Kind != "tool" || hm.Blocks[bi].CallID == "" {
+								continue
+							}
+							if res, ok := toolResults[hm.Blocks[bi].CallID]; ok {
+								hm.Blocks[bi].HasResult = true
+								hm.Blocks[bi].ResultText = res.text
+								hm.Blocks[bi].IsError = res.isError
+								hm.Blocks[bi].ResultSeq = res.seq
+								hm.Blocks[bi].ResultLabel = res.label
+								hm.Blocks[bi].ResultTag = res.tag
+								hm.Blocks[bi].Duration = formatExportToolDuration(e.Time, res.timeMS)
+								mergedToolCalls[hm.Blocks[bi].CallID] = true
+							}
+						}
+					}
 					if hm.Role == "user" && idx == len(rows)-1 && len(reminders) > 0 {
 						hm.Blocks = append(hm.Blocks, reminders...)
 						flags.hasReminders = true
@@ -686,7 +773,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 					}
 					for _, blk := range hm.Blocks {
 						switch blk.Kind {
-						case "tool_call", "tool_result":
+						case "tool", "tool_result":
 							flags.hasTools = true
 						case "thinking":
 							flags.hasThinking = true
@@ -1283,6 +1370,26 @@ func prettyExportJSON(raw string) string {
 	return raw
 }
 
+func formatExportToolDuration(startTS, endTS int64) string {
+	if startTS <= 0 || endTS <= startTS {
+		return ""
+	}
+	norm := func(ts int64) int64 {
+		if ts < 1e12 {
+			return ts * 1000
+		}
+		return ts
+	}
+	diff := norm(endTS) - norm(startTS)
+	if diff <= 0 {
+		return ""
+	}
+	if diff < 1000 {
+		return fmt.Sprintf("%dms", diff)
+	}
+	return fmt.Sprintf("%.1fs", float64(diff)/1000)
+}
+
 func toHTMLMessage(row core.ChatMessage) htmlMessage {
 	if row.ToolResult != nil {
 		return htmlMessage{
@@ -1317,7 +1424,14 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "text", Text: row.Content})
 		}
 		for _, tc := range row.ToolCalls {
-			msg.Blocks = append(msg.Blocks, htmlBlock{Kind: "tool_call", Name: tc.Name, Text: prettyExportJSON(tc.Input)})
+			info := summarizeExportToolCall(tc)
+			msg.Blocks = append(msg.Blocks, htmlBlock{
+				Kind:   "tool",
+				CallID: tc.ID,
+				Name:   tc.Name,
+				Detail: info.Detail,
+				Text:   prettyExportJSON(tc.Input),
+			})
 		}
 		return msg
 	case core.ChatAnnotation:

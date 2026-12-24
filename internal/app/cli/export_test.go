@@ -108,11 +108,12 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		"<summary>Thinking</summary>",
 		"inspecting files",
 		"Let me check both files.",
-		"<summary>Tool call: Read</summary>",
-		`<section class="msg tool">`,
-		"<summary>Tool result: Read</summary>",
+		`Tool: Read <span class="tool-detail">note.txt</span>`,
+		`<div class="tool-part-hdr">Input</div>`,
+		`<div class="tool-part-hdr">Result</div>`,
 		"hello from note",
-		`<summary class="err">Tool result: Read (error)</summary>`,
+		`<summary class="err">Tool: Read <span class="tool-detail">missing.txt</span> (error)`,
+		`<div class="tool-part-hdr err">Error</div>`,
 		"Finished reviewing.",
 	} {
 		if !strings.Contains(html, want) {
@@ -122,6 +123,7 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 	for _, forbid := range []string{
 		"<script>alert(1)</script>",
 		"system-reminder",
+		`<section class="msg tool">`,
 	} {
 		if strings.Contains(html, forbid) {
 			t.Fatalf("unexpected %q in HTML:\n%s", forbid, html)

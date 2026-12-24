@@ -607,6 +607,9 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if strings.Contains(edge, "session update") {
 		t.Fatalf("no-op session.update should not render a card:\n%s", edge)
 	}
+	if strings.Contains(edge, `<section class="msg tool">`) {
+		t.Fatalf("matched tool result should merge into assistant card rather than rendering a separate tool card:\n%s", edge)
+	}
 	for _, want := range []string{
 		"superseded",
 		`data-filter="default"`,
@@ -616,6 +619,10 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		`data-filter="all"`,
 		`data-kind="tool" data-default="1" data-tool="1"`,
 		`Read internal/auth/client.go`,
+		`Tool: Read <span class="tool-detail">internal/auth/client.go</span>`,
+		`<div class="tool-part-hdr">Input</div>`,
+		`<div class="tool-part-hdr">Result</div>`,
+		`package auth`,
 		`<summary>Reminder · Environment</summary>`,
 		`Expand reminders`,
 		"KV Cache:",
