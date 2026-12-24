@@ -296,6 +296,31 @@ func TestResumeSavedExecutionDirectory(t *testing.T) {
 	}
 }
 
+func TestResumeAllowCrossDirResume(t *testing.T) {
+	owner, params, _ := resumeFixture(t)
+	removedDir := t.TempDir()
+	if err := owner.Append(t.Context(), session.Event{Payload: session.SessionUpdatePayload{State: &session.StatePatch{ExecutionCWD: session.SetField(removedDir)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(removedDir); err != nil {
+		t.Fatal(err)
+	}
+
+	otherDir := t.TempDir()
+	params.CWD = otherDir
+
+	var rt Runtime
+	if _, err := rt.Resume(params); err == nil {
+		t.Fatal("expected Resume without AllowCrossDirResume to fail on mismatched/missing dir")
+	}
+
+	params.AllowCrossDirResume = true
+	defer resumeStop(t, &rt)
+	if _, err := rt.Resume(params); err != nil {
+		t.Fatalf("Resume with AllowCrossDirResume failed: %v", err)
+	}
+}
+
 func TestResumeChangedCataloguesAndRequest(t *testing.T) {
 	owner, params, driver := resumeFixture(t)
 	params.Skills = skill.NewRegistryForTest(map[string]*skill.Skill{"fixture": {Name: "fixture", State: skill.StateEnable}}, nil, nil)

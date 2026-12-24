@@ -47,6 +47,9 @@ type BuildParams struct {
 
 	CWD     string
 	CWDFunc func() string // dynamic CWD for tool execution; falls back to CWD if nil
+	// AllowCrossDirResume skips saved-vs-requested CWD validation on Resume for
+	// global non-project sessions (such as San Desk).
+	AllowCrossDirResume bool
 
 	// Stream timeout tuning. Zero values (default) use the core defaults:
 	// FirstChunkTimeout = 5m, IdleTimeout = 3m.

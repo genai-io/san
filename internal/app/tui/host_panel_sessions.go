@@ -97,6 +97,10 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 			if preview == title {
 				preview = ""
 			}
+			workspace := shortenHomePath(s.InitialCWD)
+			if h.isDeskHost() {
+				workspace = ""
+			}
 			items = append(items, overlay.SessionItem{
 				ID:         s.SessionID,
 				Title:      title,
@@ -109,7 +113,7 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 				LastActive: time.UnixMilli(s.LastActive),
 				Current:    currentID != "" && s.SessionID == currentID,
 				Forked:     s.ForkedFrom != "",
-				Workspace:  shortenHomePath(s.InitialCWD),
+				Workspace:  workspace,
 			})
 		}
 		return items, nil
@@ -120,13 +124,21 @@ func (h *Host) openSessionPickerFiltered(namedOnly bool) {
 		return
 	}
 	if len(items) == 0 {
-		h.addAnnotation(chat.AnnotationInfo, "No saved sessions in this workspace.")
+		msg := "No saved sessions in this workspace."
+		if h.isDeskHost() {
+			msg = "No saved Desk sessions."
+		}
+		h.addAnnotation(chat.AnnotationInfo, msg)
 		return
 	}
 	store := h.sessions
+	workspaceLabel := shortenHomePath(h.cwd)
+	if h.isDeskHost() {
+		workspaceLabel = "San Desk (global)"
+	}
 	var picker *overlay.SessionPicker
 	picker = overlay.NewSessionPicker(items, overlay.SessionPickerOptions{
-		Workspace: shortenHomePath(h.cwd),
+		Workspace: workspaceLabel,
 		NamedOnly: namedOnly,
 		OnResume: func(item overlay.SessionItem) {
 			h.dismissOverlay()
