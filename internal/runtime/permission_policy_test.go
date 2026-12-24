@@ -46,8 +46,8 @@ func TestPermissionPolicyRules(t *testing.T) {
 	if d := p.Decide("Bash", args); d.Decision != perm.Reject {
 		t.Fatalf("headless prompt: %+v", d)
 	}
-	if d := (PermissionPolicy{}).Decide("Read", nil); d.Decision != perm.Reject {
-		t.Fatal("missing policy allowed")
+	if d := (PermissionPolicy{}).Decide("Read", nil); d.Decision != perm.Reject || d.By != perm.ByConfig {
+		t.Fatalf("missing policy decision = %+v, want Reject by config", d)
 	}
 	if (PermissionPolicy{}).CanApproveByHook("Read", nil) {
 		t.Fatal("missing policy honored hook")

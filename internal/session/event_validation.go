@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -349,9 +350,7 @@ func (p *Projection) applyPayload(e Event, replaying bool) error {
 		if v.Decision != "allow" && v.Decision != "deny" && v.Decision != "cancelled" {
 			return invalidEvent("invalid permission decision")
 		}
-		switch v.By {
-		case ByConfig, ByMode, ByGrant, ByUser, ByHook, ByJudge:
-		default:
+		if !perm.ValidDecider(v.By) {
 			return invalidEvent("invalid decider")
 		}
 		if v.Decision == "cancelled" && v.Reason == "" || len(v.Reason) > maxReason || len(v.Scope) > 1024 {

@@ -13,6 +13,7 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -273,12 +274,12 @@ type InferenceFinishPayload struct {
 // Permission deciders. Grant is an earlier session-scoped approval and is never
 // restored on resume.
 const (
-	ByConfig = "config"
-	ByMode   = "mode"
-	ByGrant  = "grant"
-	ByUser   = "user"
-	ByHook   = "hook"
-	ByJudge  = "judge"
+	ByConfig = perm.ByConfig
+	ByMode   = perm.ByMode
+	ByGrant  = perm.ByGrant
+	ByUser   = perm.ByUser
+	ByHook   = perm.ByHook
+	ByJudge  = perm.ByJudge
 )
 
 // Asked keeps what the person was shown when a decision needed asking.

@@ -5,6 +5,24 @@ import (
 	"encoding/json"
 )
 
+const (
+	ByConfig = "config"
+	ByMode   = "mode"
+	ByGrant  = "grant"
+	ByUser   = "user"
+	ByHook   = "hook"
+	ByJudge  = "judge"
+)
+
+func ValidDecider(by string) bool {
+	switch by {
+	case ByConfig, ByMode, ByGrant, ByUser, ByHook, ByJudge:
+		return true
+	default:
+		return false
+	}
+}
+
 // Resolution is the final authorization verdict, independent of audit storage.
 type Resolution struct {
 	CallID   string

@@ -34,7 +34,7 @@ type PermissionPolicy struct {
 
 func (p PermissionPolicy) Decide(name string, args map[string]any) PermDecisionResult {
 	if p.Settings == nil || p.Session == nil {
-		return PermDecisionResult{Decision: perm.Reject, Reason: "permission policy unavailable"}
+		return PermDecisionResult{Decision: perm.Reject, By: perm.ByConfig, Reason: "permission policy unavailable"}
 	}
 	d := p.Settings.HasPermissionToUseTool(name, args, p.Session)
 	if d.Behavior == perm.Permit || d.Behavior == perm.Reject {
