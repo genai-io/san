@@ -109,13 +109,18 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		// Left side: operation mode indicator + group telemetry.
 		// (HookStatusMessage replaces the right-side model segment so the
 		// active operation mode on the left is never hidden.)
+		deskAuto := sanitizeSingleLine(snap.DeskAutonomy)
+		isDeskHost := deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto"
+
 		modeLabel, modeHint := formatOperationMode(snap, th)
 		left := modeLabel
-		switch {
-		case snap.ModeHint && modeLabel == "":
-			left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
-		case snap.ModeHint:
-			left += modeHint
+		if !isDeskHost {
+			switch {
+			case snap.ModeHint && modeLabel == "":
+				left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+			case snap.ModeHint:
+				left += modeHint
+			}
 		}
 		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
 			if left == "" {
@@ -128,34 +133,37 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
 			glyphColor := th.Dim
 			if snap.DeskOnline {
-				glyphColor = th.Accent
+				glyphColor = th.Focus
 			}
-			deskLabel := th.Fg(glyphColor, "◎ ") + th.Fg(th.Muted, deskSelf)
+			deskLabel := th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)
 			if left == "" {
 				left = deskLabel
 			} else {
 				left += th.Fg(th.Dim, "  ") + deskLabel
 			}
-		} else if deskAuto := sanitizeSingleLine(snap.DeskAutonomy); deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto" {
-			var deskLabel string
+		} else if isDeskHost {
+			var badge string
 			switch deskAuto {
 			case "auto":
-				deskLabel = th.Fg(th.Warning, "◎ desk:auto")
+				badge = th.Fg(th.Warning, "⊞ auto")
 			case "assist":
-				deskLabel = th.Fg(th.Accent, "◎ desk:assist")
+				badge = th.Fg(th.Focus, "⊞ assist")
 			default:
-				deskLabel = th.Fg(th.Muted, "◎ desk:manual") + th.Fg(th.Dim, " (/autonomy)")
+				badge = th.Fg(th.Muted, "⊞ manual")
 			}
 			prefixW := inset
 			if left == "" {
-				left = deskLabel
+				left = badge
 			} else {
-				left += th.Fg(th.Dim, "  ")
+				left += th.Fg(th.Dim, "  ·  ")
 				prefixW += ansi.Width(left)
-				left += deskLabel
+				left += badge
 			}
 			s.deskAutoStart = prefixW
-			s.deskAutoEnd = prefixW + ansi.Width(deskLabel)
+			s.deskAutoEnd = prefixW + ansi.Width(badge)
+			if snap.ModeHint {
+				left += th.Fg(th.Dim, "  ·  click or /autonomy  ·  shift+tab mode")
+			}
 		}
 		if left != "" {
 			left = margin + left

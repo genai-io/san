@@ -507,6 +507,16 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Unknown autonomy mode %q (want manual, assist, or auto)", arg))
 		return
 	}
+	h.setDeskAutonomy(next)
+	h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy · %s", next), true)
+}
+
+func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {
+	dm := h.deskMode
+	if dm == nil || !h.isDeskHost() {
+		return
+	}
+	h.modeHint = false
 	dm.stateMu.Lock()
 	dm.autonomy = next
 	dm.stateMu.Unlock()
@@ -531,11 +541,11 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	case setting.DeskAutonomyAuto:
 		dm.autoTurnAdvisor.Store(false)
 	}
+	h.syncDeskBoard()
 	h.refreshStatus()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
-	h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy set to %s", next))
 }
 
 func (h *Host) deskAtSuggestions(text string) ([]chat.CommandSuggestion, bool) {
