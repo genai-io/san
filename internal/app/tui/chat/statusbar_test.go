@@ -159,7 +159,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("assist badge should render in Focus: %q", assistRaw)
 	}
 
-	// auto renders as double-chevron "autopilot" in Warning, symmetric with "assistant" and distinct from right-side ◈ auto.
+	// auto renders as double-chevron "autonomous" in Warning, paired with "assistant" and distinct from right-side ◈ auto.
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "auto",
@@ -169,13 +169,13 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	autoRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	autoPlain := ansi.Strip(autoRaw)
-	if !strings.HasPrefix(autoPlain, " ⏵⏵ autopilot") {
+	if !strings.HasPrefix(autoPlain, " ⏵⏵ autonomous") {
 		t.Fatalf("auto status bar prefix mismatch: %q", autoPlain)
 	}
 	if !strings.Contains(autoPlain, "◈ auto") {
 		t.Fatalf("auto model routing should remain visible on the right: %q", autoPlain)
 	}
-	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⏵⏵ autopilot")) {
+	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⏵⏵ autonomous")) {
 		t.Fatalf("auto badge should render in Warning: %q", autoRaw)
 	}
 
