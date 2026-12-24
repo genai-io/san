@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/genai-io/san/internal/desk"
@@ -29,6 +30,7 @@ type DeskBarMember struct {
 	LastOutcome desk.Outcome
 	Online      bool
 	Unread      bool
+	SortAt      time.Time
 }
 
 type DeskBarState struct {
@@ -540,14 +542,40 @@ func OrderDeskBarMembers(members []DeskBarMember) []string {
 	return out
 }
 
-func entryPriority(entry deskBarEntry) int {
-	best := 5
-	for _, m := range entry.members {
-		if p := memberPriority(m); p < best {
-			best = p
-		}
+func entrySortAt(entry deskBarEntry) time.Time {
+	if len(entry.members) == 0 {
+		return time.Time{}
 	}
-	return best
+	return entry.members[0].SortAt
+}
+
+func compareSortAt(a, b time.Time, online bool) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		if online {
+			return -1
+		}
+		return 1
+	case b.IsZero():
+		if online {
+			return 1
+		}
+		return -1
+	case a.Equal(b):
+		return 0
+	case online:
+		if a.Before(b) {
+			return -1
+		}
+		return 1
+	default:
+		if a.After(b) {
+			return -1
+		}
+		return 1
+	}
 }
 
 func entrySortKey(entry deskBarEntry) string {
@@ -599,7 +627,7 @@ func orderDeskBarEntries(members []DeskBarMember) []deskBarEntry {
 			bGroup = 1
 		}
 		return cmp.Or(
-			cmp.Compare(entryPriority(a), entryPriority(b)),
+			compareSortAt(entrySortAt(a), entrySortAt(b), aOnline),
 			cmp.Compare(aGroup, bGroup),
 			cmp.Compare(entrySortKey(a), entrySortKey(b)),
 		)
@@ -607,26 +635,15 @@ func orderDeskBarEntries(members []DeskBarMember) []deskBarEntry {
 	return entries
 }
 
-func memberPriority(m DeskBarMember) int {
-	switch {
-	case !m.Online:
-		return 5
-	case m.State == desk.Approval:
-		return 0
-	case m.State == desk.Working:
-		return 1
-	case m.LastOutcome == desk.OutcomeError:
-		return 2
-	case m.Unread:
-		return 3
-	default:
-		return 4
-	}
-}
-
 func compareDeskMembers(a, b DeskBarMember) int {
+	if a.Online != b.Online {
+		if a.Online {
+			return -1
+		}
+		return 1
+	}
 	return cmp.Or(
-		cmp.Compare(memberPriority(a), memberPriority(b)),
+		compareSortAt(a.SortAt, b.SortAt, a.Online),
 		cmp.Compare(a.Name, b.Name),
 	)
 }

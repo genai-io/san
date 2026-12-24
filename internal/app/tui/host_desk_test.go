@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1293,5 +1294,77 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	}
 	if !visited[chat.DeskTargetDesk] || !visited["api"] {
 		t.Fatalf("expected cycleDeskPage to visit Desk and active members, got %v", visited)
+	}
+}
+
+func TestDeskBoardCardOrderStaysFixedAcrossStateChanges(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	base := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	for i, name := range []string{"web", "api", "docs"} {
+		sid := "sess-" + name
+		desk.BindSession(func() string { return sid })
+		if _, err := desk.Join(desk.Member{
+			Name:     name,
+			Cwd:      t.TempDir(),
+			State:    desk.Idle,
+			JoinedAt: base.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatalf("desk.Join(%s): %v", name, err)
+		}
+		desk.Forget()
+	}
+	desk.BindSession(nil)
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(140, 32),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	want := []string{"web", "api", "docs"}
+	if !slices.Equal(h.deskMode.ordered, want) {
+		t.Fatalf("initial ordered = %v, want %v", h.deskMode.ordered, want)
+	}
+
+	docs := h.deskMode.members["docs"]
+	docs.State = desk.Approval
+	docs.PendingApproval = &desk.PendingApproval{ID: "apr-1", ToolName: "Bash", Command: "go test ./..."}
+	api := h.deskMode.members["api"]
+	api.State = desk.Working
+	web := h.deskMode.members["web"]
+	web.State = desk.Idle
+	web.LastOutcome = desk.OutcomeError
+	h.deskMode.unread["web"] = true
+
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{web, api, docs},
+	})
+	if !slices.Equal(h.deskMode.ordered, want) {
+		t.Fatalf("ordered jumped after state transitions: got %v, want %v", h.deskMode.ordered, want)
+	}
+
+	h.view.DeskBoard.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140)
+	wx, _, _, _, wok := h.view.DeskBoard.CardRect("web")
+	ax, _, _, _, aok := h.view.DeskBoard.CardRect("api")
+	dx, _, _, _, dok := h.view.DeskBoard.CardRect("docs")
+	if !wok || !aok || !dok || !(wx < ax && ax < dx) {
+		t.Fatalf("expected board cards fixed left-to-right web < api < docs, got x=(%d,%d,%d) ok=(%v,%v,%v)", wx, ax, dx, wok, aok, dok)
+	}
+
+	// Offline sessions sort by most recent StateSince descending regardless of JoinedAt.
+	offOld := desk.Member{Name: "off-old", PID: 0, State: desk.Idle, JoinedAt: base.Add(-time.Hour), StateSince: base.Add(-30 * time.Minute)}
+	offNew := desk.Member{Name: "off-new", PID: 0, State: desk.Idle, JoinedAt: base.Add(-2 * time.Hour), StateSince: base.Add(-time.Minute)}
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{web, api, docs, offOld, offNew},
+	})
+	if wantWithOff := []string{"web", "api", "docs", "off-new", "off-old"}; !slices.Equal(h.deskMode.ordered, wantWithOff) {
+		t.Fatalf("ordered with offline recency = %v, want %v", h.deskMode.ordered, wantWithOff)
 	}
 }

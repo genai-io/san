@@ -160,6 +160,7 @@ type Member struct {
 	Cwd             string           `json:"cwd"`
 	Branch          string           `json:"branch,omitempty"`
 	State           State            `json:"state,omitempty"`
+	JoinedAt        time.Time        `json:"joinedAt,omitempty"`
 	StateSince      time.Time        `json:"stateSince,omitempty"`
 	TurnSeq         uint64           `json:"turnSeq,omitempty"`
 	LastOutcome     Outcome          `json:"lastOutcome,omitempty"`
@@ -373,8 +374,12 @@ func Join(self Member) (Member, error) {
 	if self.State == "" {
 		self.State = Idle
 	}
+	now := time.Now().Round(0)
+	if self.JoinedAt.IsZero() {
+		self.JoinedAt = now
+	}
 	if self.StateSince.IsZero() {
-		self.StateSince = time.Now()
+		self.StateSince = now
 	}
 	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
 		return Member{}, err
@@ -422,10 +427,12 @@ func Reclaim(name string) (Member, error) {
 	if self.PID != os.Getpid() && self.Online() {
 		return Member{}, ErrOnlineElsewhere
 	}
+	now := time.Now().Round(0)
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
 	self.State = Idle
-	self.StateSince = time.Now()
+	self.JoinedAt = now
+	self.StateSince = now
 	self.PendingApproval = nil
 	_ = os.Remove(liveFile(name))
 	if err := atomicfile.WriteJSON(stateFile(name), self, 0o600); err != nil {

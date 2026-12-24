@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -24,15 +25,24 @@ func (h *Host) syncDeskBar() {
 	dm := h.deskMode
 	items := make([]chat.DeskBarMember, 0, len(dm.members))
 	for _, m := range dm.members {
+		online := m.Online()
+		sortAt := m.JoinedAt
+		if !online {
+			sortAt = m.StateSince
+		}
 		items = append(items, chat.DeskBarMember{
 			Name:        m.Name,
 			Group:       m.Group,
 			State:       m.State,
 			LastOutcome: m.LastOutcome,
-			Online:      m.Online(),
+			Online:      online,
 			Unread:      dm.unread[m.Name],
+			SortAt:      sortAt,
 		})
 	}
+	slices.SortFunc(items, func(a, b chat.DeskBarMember) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 	dm.stateMu.Lock()
 	dm.ordered = chat.OrderDeskBarMembers(items)
 	dm.stateMu.Unlock()
