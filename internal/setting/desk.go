@@ -17,9 +17,9 @@ func ParseDeskAutonomy(raw string) (DeskAutonomy, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "manual":
 		return DeskAutonomyManual, true
-	case "assist":
+	case "assist", "assistant":
 		return DeskAutonomyAssist, true
-	case "auto":
+	case "auto", "autopilot", "autonomous":
 		return DeskAutonomyAuto, true
 	default:
 		return "", false

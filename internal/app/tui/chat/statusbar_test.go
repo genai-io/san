@@ -143,7 +143,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("empty DeskAutonomy should stay hidden: %q", plain)
 	}
 
-	// assist renders with a single chevron in Focus (distinct from workspace ⊞ and no YOLO prefix).
+	// assist renders as single-chevron "assistant" in Focus (distinct from workspace ⊞ and no YOLO prefix).
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "assist",
@@ -152,14 +152,14 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	assistRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	assistPlain := ansi.Strip(assistRaw)
-	if !strings.HasPrefix(assistPlain, " ⏵ assist") || strings.Contains(assistPlain, "YOLO") || strings.Contains(assistPlain, "⊞") {
+	if !strings.HasPrefix(assistPlain, " ⏵ assistant") || strings.Contains(assistPlain, "YOLO") || strings.Contains(assistPlain, "⊞") {
 		t.Fatalf("assist status bar prefix mismatch: %q", assistPlain)
 	}
-	if !strings.Contains(assistRaw, th.Fg(th.Focus, "⏵ assist")) {
+	if !strings.Contains(assistRaw, th.Fg(th.Focus, "⏵ assistant")) {
 		t.Fatalf("assist badge should render in Focus: %q", assistRaw)
 	}
 
-	// auto renders as double-chevron "autonomous" in Warning, clearly distinct from right-side ◈ auto model routing.
+	// auto renders as double-chevron "autopilot" in Warning, symmetric with "assistant" and distinct from right-side ◈ auto.
 	sb.Update(Status{
 		OperationMode: setting.ModeBypassPermissions,
 		DeskAutonomy:  "auto",
@@ -169,13 +169,13 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 	})
 	autoRaw := strings.Join(sb.Render(ctx, 100), "\n")
 	autoPlain := ansi.Strip(autoRaw)
-	if !strings.HasPrefix(autoPlain, " ⏵⏵ autonomous") {
+	if !strings.HasPrefix(autoPlain, " ⏵⏵ autopilot") {
 		t.Fatalf("auto status bar prefix mismatch: %q", autoPlain)
 	}
 	if !strings.Contains(autoPlain, "◈ auto") {
 		t.Fatalf("auto model routing should remain visible on the right: %q", autoPlain)
 	}
-	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⏵⏵ autonomous")) {
+	if !strings.Contains(autoRaw, th.Fg(th.Warning, "⏵⏵ autopilot")) {
 		t.Fatalf("auto badge should render in Warning: %q", autoRaw)
 	}
 
@@ -199,7 +199,7 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		ModelName:    "Gemini 4 Neon",
 	})
 	manualPlain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-	if !strings.HasPrefix(manualPlain, " manual (shift+tab to cycle · / for commands)") {
+	if !strings.HasPrefix(manualPlain, " manual mode (shift+tab to cycle · / for commands)") {
 		t.Fatalf("manual Desk startup hint unexpected: %q", manualPlain)
 	}
 	if res := sb.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 3, Y: 0}); !res.Handled || clicked != 1 {

@@ -117,7 +117,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		if isDeskHost {
 			switch deskAuto {
 			case "auto":
-				badge := th.Fg(th.Warning, "⏵⏵ autonomous")
+				badge := th.Fg(th.Warning, "⏵⏵ autopilot")
 				left = badge
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")
@@ -125,7 +125,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				s.deskAutoStart = inset
 				s.deskAutoEnd = inset + ansi.Width(badge)
 			case "assist":
-				badge := th.Fg(th.Focus, "⏵ assist")
+				badge := th.Fg(th.Focus, "⏵ assistant")
 				left = badge
 				if snap.ModeHint {
 					left += th.Fg(th.Muted, " (shift+tab to cycle)")
@@ -134,9 +134,9 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				s.deskAutoEnd = inset + ansi.Width(badge)
 			default:
 				if snap.ModeHint {
-					left = th.Fg(th.Muted, "manual (shift+tab to cycle · / for commands)")
+					left = th.Fg(th.Muted, "manual mode (shift+tab to cycle · / for commands)")
 					s.deskAutoStart = inset
-					s.deskAutoEnd = inset + ansi.Width("manual")
+					s.deskAutoEnd = inset + ansi.Width("manual mode")
 				}
 			}
 		} else {
