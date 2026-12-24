@@ -504,7 +504,17 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 		t.Fatalf("expected formatted context.edit detail, got:\n%s", summaryBody)
 	}
 
-	// 2. /export writes full-tree HTML and JSONL files for the active session.
+	// 2. /export defaults to the current branch path HTML, supports --full-tree, and infers .jsonl.
+	pathOut := filepath.Join(t.TempDir(), "branch.html")
+	h.handleSlashCommand("/export " + pathOut)
+	pathData, err := os.ReadFile(pathOut)
+	if err != nil {
+		t.Fatalf("read exported branch HTML: %v", err)
+	}
+	if !strings.Contains(string(pathData), "trim-noise") || strings.Contains(string(pathData), "Session Tree") {
+		t.Fatalf("unexpected default /export HTML output:\n%s", string(pathData))
+	}
+
 	htmlOut := filepath.Join(t.TempDir(), "session-tree.html")
 	h.handleSlashCommand("/export --full-tree " + htmlOut)
 	htmlData, err := os.ReadFile(htmlOut)
@@ -512,11 +522,11 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 		t.Fatalf("read exported HTML: %v", err)
 	}
 	if !strings.Contains(string(htmlData), "Session Tree") || !strings.Contains(string(htmlData), "trim-noise") {
-		t.Fatalf("unexpected /export HTML output:\n%s", string(htmlData))
+		t.Fatalf("unexpected /export --full-tree HTML output:\n%s", string(htmlData))
 	}
 
 	jsonlOut := filepath.Join(t.TempDir(), "session.jsonl")
-	h.handleSlashCommand("/export -o " + jsonlOut)
+	h.handleSlashCommand("/export " + jsonlOut)
 	jsonlData, err := os.ReadFile(jsonlOut)
 	if err != nil {
 		t.Fatalf("read exported JSONL: %v", err)

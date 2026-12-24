@@ -167,7 +167,7 @@ func TestExportSessionErrors(t *testing.T) {
 	}
 }
 
-func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
+func TestExportFullTreeHTML(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	cwd := t.TempDir()
 	ctx := context.Background()
@@ -186,7 +186,6 @@ func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	alphaSeq := owner.Head()
 	if err := owner.SwitchBranch(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -202,23 +201,6 @@ func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Export specific branch via <id>@<seq>.
-	alphaPath := filepath.Join(t.TempDir(), "alpha.html")
-	if _, err := Export(ctx, cwd, fmt.Sprintf("branched-cli@%d", alphaSeq), ExportOptions{
-		Format:  session.ExportHTML,
-		OutPath: alphaPath,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	alphaData, err := os.ReadFile(alphaPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(alphaData), "branch alpha") || strings.Contains(string(alphaData), "branch beta") {
-		t.Fatalf("unexpected @seq HTML export:\n%s", string(alphaData))
-	}
-
-	// Export full tree HTML containing both branches.
 	treePath := filepath.Join(t.TempDir(), "tree.html")
 	if _, err := Export(ctx, cwd, "branched-cli", ExportOptions{
 		Format:   session.ExportHTML,
@@ -233,16 +215,5 @@ func TestExportFullTreeHTMLAndAtSeq(t *testing.T) {
 	}
 	if !strings.Contains(string(treeData), "branch alpha") || !strings.Contains(string(treeData), "branch beta") || !strings.Contains(string(treeData), "Session Tree") {
 		t.Fatalf("unexpected full-tree HTML export:\n%s", string(treeData))
-	}
-
-	// Conflicting @seq and --seq or missing session ID before @ must error.
-	if _, err := Export(ctx, cwd, fmt.Sprintf("branched-cli@%d", alphaSeq), ExportOptions{
-		Format: session.ExportHTML,
-		Seq:    alphaSeq + 1,
-	}); err == nil || !strings.Contains(err.Error(), "conflicting branch seq") {
-		t.Fatalf("expected conflicting seq error, got %v", err)
-	}
-	if _, err := Export(ctx, cwd, "@2", ExportOptions{Format: session.ExportHTML}); err == nil {
-		t.Fatal("expected error for missing session ID before @")
 	}
 }

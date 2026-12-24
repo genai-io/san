@@ -768,67 +768,13 @@ func (h *Host) exportCurrentSession(opts session.ExportOptions, outPath string) 
 }
 
 func (h *Host) handleExportCommand(args string) {
-	const usage = "Usage: /export [--full-tree] [--format html|jsonl] [--seq <n>] [-o path]"
+	const usage = "Usage: /export [--full-tree] [path]"
 	opts := session.ExportOptions{Format: session.ExportHTML}
-	formatExplicit := false
 	var outPath string
-	fields := strings.Fields(strings.TrimSpace(args))
-	for i := 0; i < len(fields); i++ {
-		tok := fields[i]
+	for _, tok := range strings.Fields(strings.TrimSpace(args)) {
 		switch {
-		case tok == "--full-tree" || tok == "--tree":
+		case tok == "--full-tree":
 			opts.FullTree = true
-		case tok == "--format" || tok == "-f":
-			if i+1 >= len(fields) {
-				h.addAnnotation(chat.AnnotationInfo, usage)
-				return
-			}
-			i++
-			opts.Format = session.ExportFormat(strings.ToLower(fields[i]))
-			formatExplicit = true
-		case strings.HasPrefix(tok, "--format="):
-			opts.Format = session.ExportFormat(strings.ToLower(strings.TrimPrefix(tok, "--format=")))
-			formatExplicit = true
-		case tok == "-o" || tok == "--output":
-			if i+1 >= len(fields) {
-				h.addAnnotation(chat.AnnotationInfo, usage)
-				return
-			}
-			i++
-			if outPath != "" {
-				h.addAnnotation(chat.AnnotationInfo, usage)
-				return
-			}
-			outPath = fields[i]
-		case strings.HasPrefix(tok, "--output="):
-			if outPath != "" {
-				h.addAnnotation(chat.AnnotationInfo, usage)
-				return
-			}
-			outPath = strings.TrimPrefix(tok, "--output=")
-		case tok == "--seq":
-			if i+1 >= len(fields) {
-				h.addAnnotation(chat.AnnotationInfo, usage)
-				return
-			}
-			i++
-			seq, err := strconv.ParseUint(strings.TrimPrefix(fields[i], "#"), 10, 64)
-			if err != nil || seq == 0 {
-				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid --seq value %q.", fields[i]))
-				return
-			}
-			opts.Seq = seq
-		case strings.HasPrefix(tok, "--seq="):
-			raw := strings.TrimPrefix(strings.TrimPrefix(tok, "--seq="), "#")
-			seq, err := strconv.ParseUint(raw, 10, 64)
-			if err != nil || seq == 0 {
-				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid --seq value %q.", raw))
-				return
-			}
-			opts.Seq = seq
-		case tok == "html" || tok == "jsonl":
-			opts.Format = session.ExportFormat(tok)
-			formatExplicit = true
 		case strings.HasPrefix(tok, "-"):
 			h.addAnnotation(chat.AnnotationInfo, usage)
 			return
@@ -840,7 +786,7 @@ func (h *Host) handleExportCommand(args string) {
 			outPath = tok
 		}
 	}
-	if !formatExplicit && strings.EqualFold(filepath.Ext(outPath), ".jsonl") {
+	if strings.EqualFold(filepath.Ext(outPath), ".jsonl") {
 		opts.Format = session.ExportJSONL
 	}
 	written, err := h.exportCurrentSession(opts, outPath)

@@ -295,15 +295,14 @@ san -r <session-id>@5
 
 # 导出活动分支为独立 HTML（含压缩/裁剪/分支摘要/配置变更等历史变化）或 JSONL
 san export -o transcript.html
-san export <session-id>@5 -o branch.html
 san export --format jsonl -o active-branch.jsonl
 
 # 导出完整树（含所有探索分支，HTML 与 JSONL 均支持）
 san export --full-tree -o full-tree.html
 san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 
-# 在交互式 TUI 内直接导出当前会话（含 --no-session 内存会话）
-# /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]
+# 在交互式 TUI 内直接导出当前分支路径（含 --no-session 内存会话）
+# /export [--full-tree] [path]   （.jsonl 后缀自动导出 JSONL）
 ```
 
 ---

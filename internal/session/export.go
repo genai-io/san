@@ -352,8 +352,12 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 	} else if st := headerProj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
 		doc.Title = strings.TrimSpace(*st.Title)
 	}
-	if u := headerProj.TotalUsage(); u.Input > 0 || u.Output > 0 {
+	if u := headerProj.TotalUsage(); u.Input > 0 || u.Output > 0 || u.CacheRead > 0 {
 		doc.Usage = fmt.Sprintf("%d in / %d out", u.Input, u.Output)
+		if u.CacheRead > 0 {
+			hit := int(float64(u.CacheRead) / float64(u.Input+u.CacheRead) * 100)
+			doc.Usage += fmt.Sprintf(" (%d%% cache hit)", hit)
+		}
 	}
 
 	blobCache := map[string]string{}

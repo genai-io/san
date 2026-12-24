@@ -325,15 +325,14 @@ san -r <session-id>@5
 
 # Export active branch to standalone HTML (with history changes) or JSONL
 san export -o transcript.html
-san export <session-id>@5 -o branch.html
 san export --format jsonl -o active-branch.jsonl
 
 # Export full session tree including all sibling branches (HTML or JSONL)
 san export --full-tree -o full-tree.html
 san export --format jsonl --full-tree <session-id> -o full-tree.jsonl
 
-# Inside interactive TUI, export the active session (including --no-session)
-# /export [--full-tree] [--format html|jsonl] [--seq <n>] [path]
+# Inside interactive TUI, export the current branch path (or --full-tree)
+# /export [--full-tree] [path]   (.jsonl path exports JSONL)
 ```
 
 ---
