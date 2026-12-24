@@ -899,14 +899,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			for _, tc := range e.Response.ToolCalls() {
 				h.reserveAgentCallIdentity(tc.ID, tc.Name, string(tc.Input))
 				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
-				if h.engine != nil {
-					node.SetAsyncDispatch(func(fn func()) {
-						h.engine.Update(func() {
-							fn()
-							h.engine.RequestRender()
-						})
-					})
-				}
+				h.bindImageCardActions(node)
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
 				node.SetMemberColors(h.grp.colors)

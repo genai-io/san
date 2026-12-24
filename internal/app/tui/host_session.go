@@ -367,14 +367,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 					}
 				}
 				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
-				if h.engine != nil {
-					tc.SetAsyncDispatch(func(fn func()) {
-						h.engine.Update(func() {
-							fn()
-							h.engine.RequestRender()
-						})
-					})
-				}
+				h.bindImageCardActions(tc)
 				tc.SetReplayed()
 				tc.SetExpanded(h.expanded)
 				if memStore != "" {

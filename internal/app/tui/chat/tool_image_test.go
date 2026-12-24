@@ -45,7 +45,10 @@ func TestToolImageCardRenderingAndClickActions(t *testing.T) {
 	var opened, revealed, copied string
 	tc.onImageOpen = func(p string) error { opened = p; return nil }
 	tc.onImageReveal = func(p string) error { revealed = p; return nil }
-	tc.onImageCopy = func(p string) error { copied = p; return nil }
+	tc.SetOnImageCopy(func(p string) {
+		copied = p
+		tc.SetImageCopyStatus("copied")
+	})
 
 	tc.SetResult("Generated image saved to assets/fox.png", false, toolresult.ImageGenDetails{
 		Path:          "/tmp/work/assets/fox.png",
@@ -126,7 +129,10 @@ func TestToolImageCardNarrowWidthHitboxesAndAsyncCopy(t *testing.T) {
 	var opened, revealed, copied string
 	tc.onImageOpen = func(p string) error { opened = p; return nil }
 	tc.onImageReveal = func(p string) error { revealed = p; return nil }
-	tc.onImageCopy = func(p string) error { copied = p; return nil }
+	tc.SetOnImageCopy(func(p string) {
+		copied = p
+		tc.SetImageCopyStatus("copied")
+	})
 
 	// Render at a narrow terminal width (54 cols): no header/action line may wrap,
 	// and every action hit coordinate must still resolve accurately.
@@ -152,10 +158,13 @@ func TestToolImageCardNarrowWidthHitboxesAndAsyncCopy(t *testing.T) {
 		t.Fatalf("narrow click actions: opened=%q revealed=%q copied=%q", opened, revealed, copied)
 	}
 
-	// Async copy dispatch transitions Copying… -> ✓ Copied without blocking HandleClick.
-	tc.imageCopyStatus = ""
-	done := make(chan func(), 1)
-	tc.SetAsyncDispatch(func(fn func()) { done <- fn })
+	// Host-driven copy status transitions: copying -> copied (and ignores duplicate clicks while copying).
+	copyCalls := 0
+	tc.SetImageCopyStatus("")
+	tc.SetOnImageCopy(func(p string) {
+		copyCalls++
+		tc.SetImageCopyStatus("copying")
+	})
 	tc.Render(ctx, 100)
 	var copyHit imageActionHit
 	for _, h := range tc.imageActions {
@@ -164,15 +173,21 @@ func TestToolImageCardNarrowWidthHitboxesAndAsyncCopy(t *testing.T) {
 		}
 	}
 	if !tc.HandleClick(tui.MouseEvent{Button: tui.MouseLeft, X: copyHit.x0, Y: copyHit.row, Height: 6}) {
-		t.Fatal("async copy click missed")
+		t.Fatal("copy click missed")
 	}
-	if tc.imageCopyStatus != "copying" {
-		t.Fatalf("status immediately after async click = %q, want copying", tc.imageCopyStatus)
+	if tc.imageCopyStatus != "copying" || copyCalls != 1 {
+		t.Fatalf("status=%q calls=%d, want copying / 1", tc.imageCopyStatus, copyCalls)
 	}
-	fn := <-done
-	fn()
-	if tc.imageCopyStatus != "copied" {
-		t.Fatalf("status after async completion = %q, want copied", tc.imageCopyStatus)
+	if copyingView := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n")); !strings.Contains(copyingView, "Copying…") {
+		t.Fatalf("expected Copying… indicator:\n%s", copyingView)
+	}
+	tc.HandleClick(tui.MouseEvent{Button: tui.MouseLeft, X: copyHit.x0, Y: copyHit.row, Height: 6})
+	if copyCalls != 1 {
+		t.Fatalf("duplicate click while copying invoked callback %d times, want 1", copyCalls)
+	}
+	tc.SetImageCopyStatus("copied")
+	if copiedView := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n")); !strings.Contains(copiedView, "✓ Copied") {
+		t.Fatalf("expected ✓ Copied indicator:\n%s", copiedView)
 	}
 }
 

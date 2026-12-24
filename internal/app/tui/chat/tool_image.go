@@ -136,33 +136,15 @@ func (t *ToolCall) runImageAction(kind imageActionKind, path string) {
 		if t.imageCopyStatus == "copying" {
 			return
 		}
-		copyFn := sanimage.CopyFileToClipboard
 		if t.onImageCopy != nil {
-			copyFn = t.onImageCopy
-		}
-		if t.onAsync != nil {
-			t.imageCopyStatus = "copying"
-			t.Changed()
-			dispatch := t.onAsync
-			go func() {
-				err := copyFn(path)
-				dispatch(func() {
-					if err != nil {
-						t.imageCopyStatus = "error"
-					} else {
-						t.imageCopyStatus = "copied"
-					}
-					t.Changed()
-				})
-			}()
+			t.onImageCopy(path)
 			return
 		}
-		if err := copyFn(path); err != nil {
-			t.imageCopyStatus = "error"
+		if err := sanimage.CopyFileToClipboard(path); err != nil {
+			t.SetImageCopyStatus("error")
 		} else {
-			t.imageCopyStatus = "copied"
+			t.SetImageCopyStatus("copied")
 		}
-		t.Changed()
 	}
 }
 

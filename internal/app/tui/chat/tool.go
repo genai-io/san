@@ -82,10 +82,9 @@ type ToolCall struct {
 	imageEndRow     int
 	imageSavedPath  string
 	imageCopyStatus string // "", "copying", "copied", "error"
-	onAsync         func(func())
 	onImageOpen     func(string) error
 	onImageReveal   func(string) error
-	onImageCopy     func(string) error
+	onImageCopy     func(string)
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -156,10 +155,19 @@ func (t *ToolCall) SetMemberColors(colors map[string]int) {
 	t.Changed()
 }
 
-// SetAsyncDispatch registers a UI-thread dispatcher so slow card actions
-// (such as copying an image to the OS clipboard) run off the render/input loop.
-func (t *ToolCall) SetAsyncDispatch(fn func(func())) {
-	t.onAsync = fn
+// SetOnImageCopy overrides the Copy button handler on GenerateImage cards so
+// the host can run clipboard writes off the UI loop.
+func (t *ToolCall) SetOnImageCopy(fn func(path string)) {
+	t.onImageCopy = fn
+}
+
+// SetImageCopyStatus updates the Copy button feedback ("", "copying", "copied", "error").
+func (t *ToolCall) SetImageCopyStatus(status string) {
+	if t.imageCopyStatus == status {
+		return
+	}
+	t.imageCopyStatus = status
+	t.Changed()
 }
 
 func (t *ToolCall) ID() string   { return t.call.ID }
