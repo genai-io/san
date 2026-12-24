@@ -72,13 +72,14 @@ type BroadcastMeta struct {
 }
 
 type Message struct {
-	From      string         `json:"from"`
-	Origin    string         `json:"origin,omitempty"`
-	Subject   string         `json:"subject,omitempty"`
-	Content   string         `json:"content"`
-	Broadcast *BroadcastMeta `json:"broadcast,omitempty"`
-	SentAt    time.Time      `json:"sentAt"`
-	File      string         `json:"-"`
+	From         string         `json:"from"`
+	Origin       string         `json:"origin,omitempty"`
+	Subject      string         `json:"subject,omitempty"`
+	Content      string         `json:"content"`
+	RequireReply bool           `json:"requireReply,omitempty"`
+	Broadcast    *BroadcastMeta `json:"broadcast,omitempty"`
+	SentAt       time.Time      `json:"sentAt"`
+	File         string         `json:"-"`
 }
 
 type GroupControl struct {
@@ -783,16 +784,21 @@ func SendTo(memberName, subject, content string) (Member, error) {
 }
 
 func SendToWithOrigin(memberName, origin, subject, content string) (Member, error) {
+	return SendToWithReply(memberName, origin, subject, content, false)
+}
+
+func SendToWithReply(memberName, origin, subject, content string, requireReply bool) (Member, error) {
 	m, err := findMember(memberName)
 	if err != nil {
 		return Member{}, err
 	}
 	msg := Message{
-		From:    DeskName,
-		Origin:  origin,
-		Subject: subject,
-		Content: content,
-		SentAt:  time.Now(),
+		From:         DeskName,
+		Origin:       origin,
+		Subject:      subject,
+		Content:      content,
+		RequireReply: requireReply,
+		SentAt:       time.Now(),
 	}
 	return m, writeMessage(m.Name, msg)
 }

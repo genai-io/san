@@ -29,7 +29,7 @@ type deskMessageArgs struct {
 	To             []string `json:"to,omitempty" description:"Target session name(s) without @, or [\"all\"] to broadcast to all online sessions"`
 	Group          string   `json:"group,omitempty" description:"Optional: broadcast to all online members in this horizontal group"`
 	Except         []string `json:"except,omitempty" description:"Optional: session names to exclude when broadcasting"`
-	Reply          string   `json:"reply,omitempty" description:"For broadcasts: \"none\" (default, FYI with no reply storm) or \"report\" (collect one reply per session)"`
+	Reply          string   `json:"reply,omitempty" description:"\"none\" (default, no reply needed) or \"report\" (request a concise SendMessage report back to desk)"`
 	Subject        string   `json:"subject,omitempty" description:"Optional short subject line"`
 	Message        string   `json:"message" description:"Directive or broadcast message body"`
 	IncludeOffline bool     `json:"include_offline,omitempty" description:"Also queue broadcasts for offline sessions"`
@@ -360,7 +360,7 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		return sdkagent.TextResult(out), nil
 
 	default:
-		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want inspect, models, update, stop, or remove)", act)
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want status, inspect, models, update, stop, or remove)", act)
 	}
 }
 
@@ -400,8 +400,8 @@ func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagen
 	if grp != "" && len(targets) > 0 && !isAll {
 		return sdkagent.Result{}, fmt.Errorf("cannot specify both group and explicit to targets")
 	}
+	requireReply := strings.EqualFold(strings.TrimSpace(args.Reply), "report")
 	if grp != "" || isAll {
-		requireReply := strings.EqualFold(strings.TrimSpace(args.Reply), "report")
 		res, err := desk.Broadcast(desk.BroadcastOptions{
 			Origin:         desk.OriginDeskAI,
 			Subject:        subj,
@@ -424,7 +424,7 @@ func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagen
 
 	var sent, errs []string
 	for _, to := range targets {
-		m, err := desk.SendToWithOrigin(to, desk.OriginDeskAI, subj, msg)
+		m, err := desk.SendToWithReply(to, desk.OriginDeskAI, subj, msg, requireReply)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", to, err))
 			continue

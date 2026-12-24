@@ -312,6 +312,12 @@ func TestSecurityAndRenameConfigureApprovalAndRemove(t *testing.T) {
 	if s := MemberSummaryLine(Member{Name: "api", State: Working, StatusText: "testing", Group: "coupons"}); !strings.Contains(s, "group:coupons") {
 		t.Fatalf("MemberSummaryLine = %q", s)
 	}
+	if directReport := FormatInbound(Message{From: DeskName, Origin: OriginDeskAI, Content: "check redis", RequireReply: true}); !strings.Contains(directReport, `reply="report"`) {
+		t.Fatalf("direct RequireReply message missing reply=\"report\": %q", directReport)
+	}
+	if directQuiet := FormatInbound(Message{From: DeskName, Origin: OriginUser, Content: "hi"}); strings.Contains(directQuiet, `reply=`) {
+		t.Fatalf("plain direct message should omit reply attr: %q", directQuiet)
+	}
 
 	// Path traversal and reserved "desk" must be rejected by SendConfigure and Reclaim.
 	for _, bad := range []string{"desk", "../outside", "a/b"} {
