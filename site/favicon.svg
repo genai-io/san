@@ -1,6 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect x="8" y="8" width="496" height="496" rx="108" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="16"/>
-  <path d="M 256.00 68.08 L 307.32 156.97 L 168.56 397.31 L 65.92 397.31 Z" fill="#305C9F"/>
-  <path d="M 325.38 188.25 L 376.70 277.14 L 307.32 397.31 L 204.68 397.31 Z" fill="#6D54B8"/>
-  <path d="M 394.76 308.42 L 446.08 397.31 L 343.44 397.31 Z" fill="#B84A52"/>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCFBF8"/>
+      <stop offset="100%" stop-color="#F2F0E8"/>
+    </linearGradient>
+    <linearGradient id="g1" x1="95" y1="383" x2="265" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#274E8A"/>
+      <stop offset="100%" stop-color="#3E73C4"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="205" y1="383" x2="345" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B43A3"/>
+      <stop offset="100%" stop-color="#8468D4"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="325" y1="383" x2="405" y2="295" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A33B44"/>
+      <stop offset="100%" stop-color="#D45E67"/>
+    </linearGradient>
+    <clipPath id="clip">
+      <rect x="8" y="8" width="496" height="496" rx="112"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#paper)"/>
+    <path d="M 105.93 378.00 Q 99.00 390.00 112.86 390.00 L 181.10 390.00 Q 185.72 390.00 188.03 386.00 L 303.05 186.77 Q 305.36 182.77 303.05 178.77 L 268.93 119.68 Q 262.00 107.68 255.07 119.68 Z" fill="#252722" fill-opacity="0.16"/>
+    <path d="M 221.98 378.00 Q 215.06 390.00 228.91 390.00 L 297.15 390.00 Q 301.77 390.00 304.08 386.00 L 361.08 287.28 Q 363.39 283.28 361.08 279.28 L 326.96 220.18 Q 320.03 208.18 313.10 220.18 Z" fill="#252722" fill-opacity="0.16"/>
+    <path d="M 338.04 378.00 Q 331.11 390.00 344.97 390.00 L 411.14 390.00 Q 425.00 390.00 418.07 378.00 L 384.98 320.69 Q 378.06 308.69 371.13 320.69 Z" fill="#252722" fill-opacity="0.16"/>
+    <path d="M 99.93 371.00 Q 93.00 383.00 106.86 383.00 L 175.10 383.00 Q 179.72 383.00 182.03 379.00 L 297.05 179.77 Q 299.36 175.77 297.05 171.77 L 262.93 112.68 Q 256.00 100.68 249.07 112.68 Z" fill="url(#g1)"/>
+    <path d="M 215.98 371.00 Q 209.06 383.00 222.91 383.00 L 291.15 383.00 Q 295.77 383.00 298.08 379.00 L 355.08 280.28 Q 357.39 276.28 355.08 272.28 L 320.96 213.18 Q 314.03 201.18 307.10 213.18 Z" fill="url(#g2)"/>
+    <path d="M 332.04 371.00 Q 325.11 383.00 338.97 383.00 L 405.14 383.00 Q 419.00 383.00 412.07 371.00 L 378.98 313.69 Q 372.06 301.69 365.13 313.69 Z" fill="url(#g3)"/>
+  </g>
+  <rect x="10" y="10" width="492" height="492" rx="110" fill="none" stroke="#D3D3C9" stroke-width="4"/>
 </svg>
