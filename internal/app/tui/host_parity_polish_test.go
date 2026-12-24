@@ -504,14 +504,14 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 		t.Fatalf("expected formatted context.edit detail, got:\n%s", summaryBody)
 	}
 
-	// 2. /export defaults to the current branch path HTML, supports --full-tree, and infers .jsonl.
+	// 2. /export defaults to the current branch path HTML (with sidebar filters), supports --full-tree, and infers .jsonl.
 	pathOut := filepath.Join(t.TempDir(), "branch.html")
 	h.handleSlashCommand("/export " + pathOut)
 	pathData, err := os.ReadFile(pathOut)
 	if err != nil {
 		t.Fatalf("read exported branch HTML: %v", err)
 	}
-	if !strings.Contains(string(pathData), "trim-noise") || strings.Contains(string(pathData), "Session Tree") {
+	if !strings.Contains(string(pathData), "trim-noise") || !strings.Contains(string(pathData), `data-filter="no-tools"`) {
 		t.Fatalf("unexpected default /export HTML output:\n%s", string(pathData))
 	}
 

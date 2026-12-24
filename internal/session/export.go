@@ -99,6 +99,7 @@ type htmlDoc struct {
 	Branches         int
 	FullTree         bool
 	Usage            string
+	CacheSummary     string
 	MessageCount     int
 	HasHistoryToggle bool
 	HasTools         bool
@@ -108,15 +109,18 @@ type htmlDoc struct {
 }
 
 type htmlTreeNode struct {
-	Seq      uint64
-	Branch   uint64
-	Prefix   string
-	Kind     string
-	Label    string
-	Preview  string
-	OnActive bool
-	IsHead   bool
-	Selected bool
+	Seq       uint64
+	Branch    uint64
+	Prefix    string
+	Kind      string
+	Label     string
+	Preview   string
+	OnActive  bool
+	IsHead    bool
+	Selected  bool
+	InDefault bool
+	IsTool    bool
+	IsFork    bool
 }
 
 type htmlBranchView struct {
@@ -124,6 +128,19 @@ type htmlBranchView struct {
 	Label    string
 	Active   bool
 	Messages []htmlMessage
+}
+
+type htmlUsage struct {
+	Model      string
+	Duration   string
+	Input      int
+	Output     int
+	CacheRead  int
+	CacheWrite int
+	Reasoning  int
+	CacheHit   string
+	CacheMiss  bool
+	StopReason string
 }
 
 type htmlMessage struct {
@@ -135,6 +152,7 @@ type htmlMessage struct {
 	Time       string
 	Tag        string // compacted, superseded, omitted, edited
 	Blocks     []htmlBlock
+	Usage      *htmlUsage
 }
 
 type htmlBlock struct {
@@ -151,18 +169,23 @@ var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}} — San Session</title>
 <style>
-:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#1d4ed8;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
+:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#2563eb;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
 @media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--accent:#0284c7;--ok:#16a34a;--warn:#d97706;--err:#dc2626}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
 .layout{max-width:960px;margin:0 auto;padding:24px 16px 64px}
-.layout.has-tree{max-width:1360px;display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start}
+.layout.has-tree{max-width:1380px;display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
 .layout.has-tree.tree-collapsed{grid-template-columns:minmax(0,1fr)}
 .layout.has-tree.tree-collapsed .sidebar{display:none}
 @media (max-width:900px){.layout.has-tree{grid-template-columns:minmax(0,1fr)}.sidebar{position:static;max-height:42vh}}
-.sidebar{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px}
-.sidebar-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600}
-.tree-search{width:100%;margin-bottom:8px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:12px/1.4 ui-sans-serif,system-ui,sans-serif}
+.sidebar{position:sticky;top:16px;max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.sidebar-top{padding:10px 12px 8px;border-bottom:1px solid var(--border)}
+.tree-search{width:100%;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:12px/1.4 ui-sans-serif,system-ui,sans-serif}
+.tree-filters{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.filter-btn{background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font:11px/1.4 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.filter-btn:hover{color:var(--fg);border-color:var(--muted)}
+.filter-btn.active{color:var(--accent);border-color:var(--accent);background:rgba(56,189,248,.12);font-weight:600}
+.tree-scroll{overflow:auto;padding:6px 8px;flex:1}
 .tree-list{list-style:none;margin:0;padding:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
 .tree-btn{display:flex;gap:6px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:3px 6px;border-radius:4px;cursor:pointer;font:inherit}
 .tree-btn:hover{background:rgba(148,163,184,.12);color:var(--fg)}
@@ -170,8 +193,9 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,s
 .tree-btn.head{color:var(--accent);font-weight:600}
 .tree-btn.selected{background:rgba(56,189,248,.16);color:var(--fg)}
 .tree-pre{white-space:pre;color:var(--muted)}
-.tree-kind{min-width:54px}
+.tree-kind{min-width:50px}
 .tree-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.sidebar-foot{padding:6px 12px;border-top:1px solid var(--border);font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);display:flex;justify-content:space-between}
 main{min-width:0}
 header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
 header h1{margin:0 0 6px;font-size:18px}
@@ -200,19 +224,37 @@ pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-m
 details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
 summary{cursor:pointer;font-size:12px;color:var(--muted)}
 .err{color:var(--err)}
+.usage{margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.kv-hit{color:var(--ok);font-weight:600}
+.kv-write{color:var(--warn)}
+.kv-miss{color:var(--err);font-weight:600}
 </style>
 </head>
 <body>
 <div class="layout{{if .TreeNodes}} has-tree{{end}}" id="layout">
 {{if .TreeNodes}}
 <aside class="sidebar" aria-label="Session Tree">
-<div class="sidebar-head"><span>Session Tree ({{.Branches}} branch{{if ne .Branches 1}}es{{end}})</span></div>
-<input type="search" class="tree-search" id="tree-search" placeholder="Filter nodes, #seq, or label…">
+<div class="sidebar-top">
+<input type="search" class="tree-search" id="tree-search" placeholder="Search…">
+<div class="tree-filters" role="group" aria-label="Tree filters">
+<button type="button" class="filter-btn active" data-filter="default">Default</button>
+<button type="button" class="filter-btn" data-filter="no-tools">No-tools</button>
+<button type="button" class="filter-btn" data-filter="user">User</button>
+<button type="button" class="filter-btn" data-filter="labeled">Labeled</button>
+<button type="button" class="filter-btn" data-filter="all">All</button>
+</div>
+</div>
+<div class="tree-scroll">
 <ul class="tree-list">
 {{range .TreeNodes}}
-<li><button type="button" class="tree-btn{{if .IsHead}} head{{else if .OnActive}} active{{end}}{{if .Selected}} selected{{end}}" data-branch="{{.Branch}}" data-seq="{{.Seq}}">{{if .Prefix}}<span class="tree-pre">{{.Prefix}}</span>{{end}}<span>{{if .IsHead}}◆{{else if .OnActive}}●{{else}}○{{end}}</span><span>#{{.Seq}}</span><span class="tree-kind">{{.Kind}}</span>{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}<span class="tree-preview">{{.Preview}}</span>{{if .IsHead}}<span class="badge">HEAD</span>{{end}}</button></li>
+<li{{if not .InDefault}} hidden{{end}}><button type="button" class="tree-btn{{if .IsHead}} head{{else if .OnActive}} active{{end}}{{if .Selected}} selected{{end}}" data-branch="{{.Branch}}" data-seq="{{.Seq}}" data-kind="{{.Kind}}" data-default="{{if .InDefault}}1{{else}}0{{end}}" data-tool="{{if .IsTool}}1{{else}}0{{end}}" data-labeled="{{if .Label}}1{{else}}0{{end}}" data-head="{{if .IsHead}}1{{else}}0{{end}}" data-fork="{{if .IsFork}}1{{else}}0{{end}}">{{if .Prefix}}<span class="tree-pre">{{.Prefix}}</span>{{end}}<span>{{if .IsHead}}◆{{else if .OnActive}}●{{else}}○{{end}}</span><span>#{{.Seq}}</span><span class="tree-kind">{{.Kind}}</span>{{if .Label}}<span class="badge">{{.Label}}</span>{{end}}<span class="tree-preview">{{.Preview}}</span>{{if .IsHead}}<span class="badge">HEAD</span>{{end}}</button></li>
 {{end}}
 </ul>
+</div>
+<div class="sidebar-foot">
+<span>Session Tree ({{.Branches}} branch{{if ne .Branches 1}}es{{end}})</span>
+<span id="tree-count"></span>
+</div>
 </aside>
 {{end}}
 <main{{if .FocusSeq}} data-focus-seq="{{.FocusSeq}}"{{end}}>
@@ -226,6 +268,7 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if .Head}}<span>Head: #{{.Head}}</span>{{end}}
 {{if gt .Branches 1}}<span>Branches: {{.Branches}}</span>{{end}}
 {{if .Usage}}<span>Tokens: {{.Usage}}</span>{{end}}
+{{if .CacheSummary}}<span>KV Cache: {{.CacheSummary}}</span>{{end}}
 <span>Messages: {{.MessageCount}}</span>
 </div>
 {{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking}}
@@ -250,6 +293,17 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
+{{if .Usage}}
+<div class="usage">
+{{if .Usage.Model}}<span>{{.Usage.Model}}</span>{{end}}
+<span>in {{.Usage.Input}} · out {{.Usage.Output}}</span>
+{{if .Usage.CacheRead}}<span class="kv-hit">cache read {{.Usage.CacheRead}} ({{.Usage.CacheHit}})</span>{{else if .Usage.CacheMiss}}<span class="kv-miss">cache read 0 (miss)</span>{{end}}
+{{if .Usage.CacheWrite}}<span class="kv-write">cache write {{.Usage.CacheWrite}}</span>{{end}}
+{{if .Usage.Reasoning}}<span>reasoning {{.Usage.Reasoning}}</span>{{end}}
+{{if .Usage.Duration}}<span>{{.Usage.Duration}}</span>{{end}}
+{{if .Usage.StopReason}}<span>{{.Usage.StopReason}}</span>{{end}}
+</div>
+{{end}}
 </section>
 {{end}}
 </div>
@@ -269,9 +323,34 @@ bindExpand('expand-thinking','details.blk-thinking');
 const treeBtn=document.getElementById('toggle-tree');
 if(treeBtn){treeBtn.addEventListener('click',()=>{const c=layout.classList.toggle('tree-collapsed');treeBtn.textContent=c?'Show tree':'Hide tree';});}
 const search=document.getElementById('tree-search');
+const filterBtns=document.querySelectorAll('.filter-btn');
 const btns=document.querySelectorAll('.tree-btn');
+const countEl=document.getElementById('tree-count');
 const views=document.querySelectorAll('.branch-view');
-if(search){search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();btns.forEach(b=>{b.parentElement.hidden=q!==''&&!b.textContent.toLowerCase().includes(q);});});}
+let activeFilter='default';
+const applyTreeFilter=()=>{
+const q=search?search.value.trim().toLowerCase():'';
+let shown=0;
+btns.forEach(b=>{
+const d=b.dataset;
+let match=true;
+if(activeFilter==='default')match=d.default==='1';
+else if(activeFilter==='no-tools')match=d.default==='1'&&d.tool!=='1';
+else if(activeFilter==='user')match=d.kind==='root'||d.kind==='user'||d.head==='1'||d.fork==='1';
+else if(activeFilter==='labeled')match=d.kind==='root'||d.labeled==='1'||d.head==='1';
+if(match&&q!=='')match=b.textContent.toLowerCase().includes(q);
+b.parentElement.hidden=!match;
+if(match)shown++;
+});
+if(countEl)countEl.textContent=shown+'/'+btns.length;
+};
+filterBtns.forEach(fb=>fb.addEventListener('click',()=>{
+activeFilter=fb.dataset.filter;
+filterBtns.forEach(x=>x.classList.toggle('active',x===fb));
+applyTreeFilter();
+}));
+if(search)search.addEventListener('input',applyTreeFilter);
+if(btns.length)applyTreeFilter();
 const focusNode=(view,seq)=>{
 if(seq==='1'){window.scrollTo({top:0,behavior:'smooth'});return;}
 const el=view&&view.querySelector('[data-seq="'+seq+'"]');
@@ -338,8 +417,11 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 		Title:     proj.SessionID(),
 		CWD:       headerProj.ExecutionCWD(),
 		Head:      headerProj.Head(),
-		Branches:  proj.BranchCount(),
+		Branches:  1,
 		FullTree:  opts.FullTree,
+	}
+	if opts.FullTree {
+		doc.Branches = proj.BranchCount()
 	}
 	if cfg.Provider != nil {
 		doc.Provider = *cfg.Provider
@@ -352,11 +434,18 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 	} else if st := headerProj.State(); st.Title != nil && strings.TrimSpace(*st.Title) != "" {
 		doc.Title = strings.TrimSpace(*st.Title)
 	}
-	if u := headerProj.TotalUsage(); u.Input > 0 || u.Output > 0 || u.CacheRead > 0 {
+	if u := headerProj.TotalUsage(); u.Input > 0 || u.Output > 0 || u.CacheRead > 0 || u.CacheWrite > 0 {
 		doc.Usage = fmt.Sprintf("%d in / %d out", u.Input, u.Output)
+		var cacheParts []string
 		if u.CacheRead > 0 {
 			hit := int(float64(u.CacheRead) / float64(u.Input+u.CacheRead) * 100)
-			doc.Usage += fmt.Sprintf(" (%d%% cache hit)", hit)
+			cacheParts = append(cacheParts, fmt.Sprintf("%d read (%d%% hit)", u.CacheRead, hit))
+		}
+		if u.CacheWrite > 0 {
+			cacheParts = append(cacheParts, fmt.Sprintf("%d write", u.CacheWrite))
+		}
+		if len(cacheParts) > 0 {
+			doc.CacheSummary = strings.Join(cacheParts, " · ")
 		}
 	}
 
@@ -366,6 +455,7 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 		msgs, bf := s.buildHTMLBranchMessages(target, attrs.Labels, blobCache)
 		flags.merge(bf)
 		doc.MessageCount = len(msgs)
+		doc.TreeNodes = buildHTMLPathTreeNodes(target, attrs.Labels, target.Head())
 		doc.BranchViews = []htmlBranchView{{
 			Seq:      target.Head(),
 			Active:   true,
@@ -464,6 +554,58 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 		activeIDs[id] = true
 	}
 
+	// Index inference.start & inference.finish (including detached finishes) to
+	// attach per-response token usage and KV cache metrics to assistant outputs.
+	infStarts := map[uint64]*InferenceStartPayload{}
+	infFinishes := map[uint64]*InferenceFinishPayload{}
+	for _, e := range proj.data.Events {
+		switch p := e.Payload.(type) {
+		case *InferenceStartPayload:
+			infStarts[e.Seq] = p
+		case *InferenceFinishPayload:
+			if e.Source != nil && e.Source.Session == "" {
+				infFinishes[e.Source.Seq] = p
+			}
+		}
+	}
+
+	sawCacheHit := false
+	lookupUsage := func(e Event) *htmlUsage {
+		if e.Source == nil || e.Source.Session != "" {
+			return nil
+		}
+		fin := infFinishes[e.Source.Seq]
+		if fin == nil || fin.Usage == nil {
+			return nil
+		}
+		u := *fin.Usage
+		if u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrite == 0 && u.Reasoning == 0 {
+			return nil
+		}
+		hu := &htmlUsage{
+			Input:      u.Input,
+			Output:     u.Output,
+			CacheRead:  u.CacheRead,
+			CacheWrite: u.CacheWrite,
+			Reasoning:  u.Reasoning,
+			StopReason: fin.StopReason,
+		}
+		if st := infStarts[e.Source.Seq]; st != nil && st.Request.Model != nil {
+			hu.Model = *st.Request.Model
+		}
+		if fin.DurationMS != nil && *fin.DurationMS > 0 {
+			hu.Duration = fmt.Sprintf("%dms", *fin.DurationMS)
+		}
+		if u.CacheRead > 0 {
+			hit := int(float64(u.CacheRead) / float64(u.Input+u.CacheRead) * 100)
+			hu.CacheHit = fmt.Sprintf("%d%% hit", hit)
+			sawCacheHit = true
+		} else if sawCacheHit && u.Input > 0 {
+			hu.CacheMiss = true
+		}
+		return hu
+	}
+
 	var out []htmlMessage
 	var flags htmlBranchFlags
 	for _, e := range events {
@@ -472,6 +614,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 
 		switch p := e.Payload.(type) {
 		case *MessageAppendPayload:
+			usage := lookupUsage(e)
 			for _, m := range p.Messages {
 				if p.Accepted && consumed[m.ID] {
 					continue
@@ -485,7 +628,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 				compacted := !omitted && !activeIDs[m.ID]
 
 				rows := chatRows([]core.Message{m}, true)
-				for _, row := range rows {
+				for idx, row := range rows {
 					s.hydrateToolResult(proj.SessionID(), row.ToolResult, blobCache)
 					hm := toHTMLMessage(row)
 					if len(hm.Blocks) == 0 {
@@ -502,6 +645,9 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 					hm.Seq = e.Seq
 					hm.Label = lbl
 					hm.Time = ts
+					if hm.Role == "assistant" && idx == len(rows)-1 && usage != nil {
+						hm.Usage = usage
+					}
 					switch {
 					case omitted:
 						hm.Tag = "omitted"
@@ -544,6 +690,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 				Tag:        tag,
 				Time:       ts,
 				Blocks:     blocks,
+				Usage:      lookupUsage(e),
 			})
 
 		case *BranchSummarizePayload:
@@ -571,6 +718,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 				Tag:        tag,
 				Time:       ts,
 				Blocks:     blocks,
+				Usage:      lookupUsage(e),
 			})
 
 		case *ContextEditPayload:
@@ -716,6 +864,36 @@ func isTreeBookkeeping(n *Node) bool {
 	}
 }
 
+func isTreeToolOnly(e Event) bool {
+	p, ok := e.Payload.(*MessageAppendPayload)
+	if !ok || len(p.Messages) == 0 {
+		return false
+	}
+	m := p.Messages[0]
+	if m.Role == ai.RoleUser && len(m.ToolResults()) > 0 {
+		return true
+	}
+	return m.Role == ai.RoleAssistant && strings.TrimSpace(m.Text()) == "" && len(m.ToolCalls()) > 0
+}
+
+// buildHTMLPathTreeNodes builds the left sidebar tree strictly for the single
+// active branch path (no sibling branch events are included).
+func buildHTMLPathTreeNodes(proj Projection, labels map[uint64]string, branchSeq uint64) []htmlTreeNode {
+	events := proj.BranchEvents()
+	if len(events) == 0 {
+		return nil
+	}
+	pathProj := Projection{
+		data: projectionData{
+			SessionID: proj.SessionID(),
+			Events:    events,
+			Head:      proj.Head(),
+		},
+	}
+	tree := pathProj.Tree(labels)
+	return buildHTMLTreeNodes(tree, []uint64{branchSeq}, branchSeq, 0)
+}
+
 func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint64) []htmlTreeNode {
 	root := tree.Root()
 	if root == nil {
@@ -761,18 +939,14 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 		rolledFocused bool
 	}
 
-	show := func(n *Node, kids int) bool {
+	show := func(n *Node) bool {
 		if n.Seq == 1 {
 			return true
 		}
 		if isTreeBookkeeping(n) {
 			return false
 		}
-		if n.Seq == head || n.Label != "" || kids > 1 {
-			return true
-		}
-		switch p := n.Event.Payload.(type) {
-		case *MessageAppendPayload:
+		if p, ok := n.Event.Payload.(*MessageAppendPayload); ok {
 			if len(p.Messages) == 0 {
 				return false
 			}
@@ -780,18 +954,11 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 			if p.Accepted && consumed[m.ID] {
 				return false
 			}
-			if m.Role == ai.RoleUser && (len(m.ToolResults()) > 0 || core.IsOutputLimitResumePrompt(m.Text())) {
+			if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 && core.IsOutputLimitResumePrompt(m.Text()) {
 				return false
 			}
-			if m.Role == ai.RoleAssistant && strings.TrimSpace(m.Text()) == "" && len(m.ToolCalls()) > 0 {
-				return false
-			}
-			return true
-		case *ContextCompactPayload, *BranchSummarizePayload, *ContextEditPayload:
-			return true
-		default:
-			return false
 		}
+		return true
 	}
 
 	var compact func(n *Node) compactRes
@@ -819,7 +986,7 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 		if lbl == "" {
 			lbl = rolledLabel
 		}
-		if show(n, len(kids)) {
+		if show(n) {
 			return compactRes{
 				nodes: []*viewNode{{
 					node:     n,
@@ -857,18 +1024,24 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 		if br == 0 {
 			br = activeBranch
 		}
-		items = append(items, htmlTreeNode{
-			Seq:      vn.node.Seq,
-			Branch:   br,
-			Prefix:   nodePrefix,
-			Kind:     kind,
-			Label:    vn.label,
-			Preview:  preview,
-			OnActive: onActive[vn.node.Seq],
-			IsHead:   vn.isHead,
-			Selected: vn.selected,
-		})
 		isFork := len(vn.children) > 1
+		toolOnly := isTreeToolOnly(vn.node.Event)
+		isToolResult := kind == "tool"
+		inDefault := vn.node.Seq == 1 || vn.isHead || vn.label != "" || isFork || !isToolResult
+		items = append(items, htmlTreeNode{
+			Seq:       vn.node.Seq,
+			Branch:    br,
+			Prefix:    nodePrefix,
+			Kind:      kind,
+			Label:     vn.label,
+			Preview:   preview,
+			OnActive:  onActive[vn.node.Seq],
+			IsHead:    vn.isHead,
+			Selected:  vn.selected,
+			InDefault: inDefault,
+			IsTool:    toolOnly,
+			IsFork:    isFork,
+		})
 		for i, c := range vn.children {
 			walk(c, childPrefix, i == len(vn.children)-1, false, isFork)
 		}

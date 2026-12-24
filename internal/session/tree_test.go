@@ -507,7 +507,8 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	}
 
 	// Verify bookkeeping HEAD (inference.finish) rolls up in HTML tree instead of leaking,
-	// superseded compactions are marked inactive, and ResolveTarget strips system reminders.
+	// superseded compactions are marked inactive, per-response KV cache & token usage appear,
+	// and ResolveTarget strips system reminders.
 	s2, err := store.Create(ctx, CreateOptions{ID: "exp-edge"})
 	if err != nil {
 		t.Fatal(err)
@@ -522,14 +523,38 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		Purpose:  PurposeTurn,
 		TurnID:   "t1",
 		Provider: "test",
-		Model:    ai.Model{ID: "m1"},
+		Model:    ai.Model{ID: "claude-sonnet-4"},
 		Request:  &ai.Request{Messages: snap2.Messages()},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := inf.Finish(ctx, &ai.Response{Content: ai.TextContent("reply"), StopReason: ai.StopEndTurn}, nil,
-		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a1", ai.RoleAssistant, "reply")}}},
+	if err := inf.Finish(ctx, &ai.Response{
+		Content:    ai.TextContent("reply one"),
+		StopReason: ai.StopEndTurn,
+		Usage:      ai.Usage{Input: 300, Output: 90, CacheRead: 4200, CacheWrite: 150},
+	}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a1", ai.RoleAssistant, "reply one")}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	snap2b := s2.Snapshot()
+	inf2, err := s2.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "t2",
+		Provider: "test",
+		Model:    ai.Model{ID: "claude-sonnet-4"},
+		Request:  &ai.Request{Messages: snap2b.Messages()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inf2.Finish(ctx, &ai.Response{
+		Content:    ai.TextContent("reply two"),
+		StopReason: ai.StopEndTurn,
+		Usage:      ai.Usage{Input: 5000, Output: 110, CacheRead: 0},
+	}, nil,
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a2", ai.RoleAssistant, "reply two")}}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -552,11 +577,26 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(edgeHTML), "inference.finish") {
-		t.Fatalf("full-tree HTML leaked inference.finish bookkeeping node:\n%s", string(edgeHTML))
+	edge := string(edgeHTML)
+	if strings.Contains(edge, "inference.finish") {
+		t.Fatalf("full-tree HTML leaked inference.finish bookkeeping node:\n%s", edge)
 	}
-	if !strings.Contains(string(edgeHTML), "superseded") {
-		t.Fatalf("expected superseded compaction badge in HTML:\n%s", string(edgeHTML))
+	for _, want := range []string{
+		"superseded",
+		`data-filter="default"`,
+		`data-filter="no-tools"`,
+		`data-filter="user"`,
+		`data-filter="labeled"`,
+		`data-filter="all"`,
+		"KV Cache:",
+		"in 300 · out 90",
+		"cache read 4200 (93% hit)",
+		"cache write 150",
+		"cache read 0 (miss)",
+	} {
+		if !strings.Contains(edge, want) {
+			t.Fatalf("expected %q in exported HTML:\n%s", want, edge)
+		}
 	}
 	if _, err := store.Export(ctx, "exp-edge", ExportOptions{Format: ExportJSONL, FullTree: true, Seq: 99999}); err == nil {
 		t.Fatal("expected error for invalid Seq with FullTree JSONL export")
