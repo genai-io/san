@@ -59,7 +59,7 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 	if strings.Contains(plain, "◌ old") {
 		t.Fatalf("offline member old must not clutter DeskBar when online sessions exist: %q", plain)
 	}
-	if !strings.Contains(plain, "│  ▫ 1") {
+	if !strings.Contains(plain, "│  ◌ +1") {
 		t.Fatalf("expected compact collapsed offline counter tab in DeskBar: %q", plain)
 	}
 	// Approval single must sort ahead of Working group, and offline single last.

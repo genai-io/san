@@ -40,8 +40,13 @@ func (h *Host) syncDeskBar() {
 
 	totalAttn, _ := h.unsnoozedAttentionCounts()
 	bgMember, bgCount := h.backgroundApprovalsOnMemberPage()
+	selectedOnBoard := ""
+	if dm.activePage == chat.DeskTargetDesk && !dm.chatExpanded {
+		selectedOnBoard = dm.selectedBoardMember
+	}
 	h.view.DeskBar.Update(chat.DeskBarState{
 		ActiveTarget:     dm.activePage,
+		SelectedMember:   selectedOnBoard,
 		DeskUnread:       dm.unread[chat.DeskTargetDesk],
 		AttentionCount:   totalAttn,
 		BgApprovalMember: bgMember,
@@ -619,7 +624,22 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 	switch e.String() {
 	case "tab":
 		if emptyComposer {
+			if onBoard {
+				if h.moveBoardSelectionActive(1) {
+					return true
+				}
+			}
 			h.cycleDeskPage(1)
+			return true
+		}
+	case "shift+tab":
+		if emptyComposer {
+			if onBoard {
+				if h.moveBoardSelectionActive(-1) {
+					return true
+				}
+			}
+			h.cycleDeskPage(-1)
 			return true
 		}
 	case "alt+m":

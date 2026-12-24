@@ -33,6 +33,7 @@ type DeskBarMember struct {
 
 type DeskBarState struct {
 	ActiveTarget     string
+	SelectedMember   string
 	DeskUnread       bool
 	AttentionCount   int
 	BgApprovalMember string
@@ -229,7 +230,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 				reserve = overflowReserve
 			}
 
-			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, frame)
+			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, state.SelectedMember, frame)
 			if segText == "" {
 				continue
 			}
@@ -274,9 +275,9 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			}
 		} else if len(hiddenOffline) > 0 {
 			b.overflow = hiddenOffline
-			label := fmt.Sprintf("▫ %d", len(hiddenOffline))
+			label := fmt.Sprintf("◌ +%d", len(hiddenOffline))
 			if !hasOnline {
-				label = fmt.Sprintf("▫ %d offline", len(hiddenOffline))
+				label = fmt.Sprintf("◌ +%d offline", len(hiddenOffline))
 			}
 			pill := th.Fg(th.Dim, label)
 			pillW := ansi.Width(pill)
@@ -432,13 +433,14 @@ func renderSingleDeskTab(th *theme.Theme, state DeskBarState) (string, string) {
 	return th.Fg(glyphColor, "⊞") + " " + label + dot, clickTarget
 }
 
-func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget string, frame int) (string, []deskBarHit) {
+func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selectedMember string, _ int) (string, []deskBarHit) {
 	if len(entry.members) == 0 {
 		return "", nil
 	}
+	onBoard := activeTarget == "" || activeTarget == DeskTargetDesk
 	if entry.group == "" || len(entry.members) == 1 {
 		m := entry.members[0]
-		s := renderDeskMember(th, m, activeTarget == m.Name)
+		s := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
 		return s, []deskBarHit{{target: m.Name, start: 0, end: ansi.Width(s)}}
 	}
 	var out strings.Builder
@@ -463,7 +465,7 @@ func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget string
 			appendStr(th.Fg(railColor, " ─── "))
 		}
 		start := pos
-		ms := renderDeskMember(th, m, activeTarget == m.Name)
+		ms := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
 		appendStr(ms)
 		hits = append(hits, deskBarHit{target: m.Name, start: start, end: pos})
 	}
@@ -480,7 +482,7 @@ func entryHasOnline(entry deskBarEntry) bool {
 	return false
 }
 
-func renderDeskMember(th *theme.Theme, m DeskBarMember, active bool) string {
+func renderDeskMember(th *theme.Theme, m DeskBarMember, active, selectedOnBoard, onBoard bool) string {
 	var glyph string
 	var gColor theme.Color
 	switch {
@@ -503,12 +505,14 @@ func renderDeskMember(th *theme.Theme, m DeskBarMember, active bool) string {
 
 	var nameStyle theme.Style
 	switch {
-	case active:
+	case active || selectedOnBoard:
 		nameStyle = th.Style().Fg(th.TextBright).Bold()
 	case !m.Online:
 		nameStyle = th.Style().Fg(th.Dim)
 	case m.Unread:
 		nameStyle = th.Style().Fg(th.TextBright).Bold()
+	case onBoard:
+		nameStyle = th.Style().Fg(th.Muted)
 	default:
 		nameStyle = th.Style().Fg(th.Text)
 	}

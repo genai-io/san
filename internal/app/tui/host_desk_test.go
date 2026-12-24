@@ -1172,8 +1172,28 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if !strings.Contains(rem, "Offline sessions (1): omitted from context") {
 		t.Fatalf("expected compact offline summary in deskHostReminder:\n%s", rem)
 	}
-	// Tab / cycleDeskPage skips offline sessions and wraps cleanly across Desk + online members.
+	// On Board, Tab moves card selection across active cards without leaving Board.
 	h.selectDeskPage(chat.DeskTargetDesk)
+	h.setDeskChatExpanded(false)
+	beforeSel := h.deskMode.selectedBoardMember
+	if !h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
+		t.Fatal("expected Tab on Board to be handled")
+	}
+	if h.deskMode.activePage != chat.DeskTargetDesk {
+		t.Fatalf("Tab on Board must stay on Desk Board, got activePage=%q", h.deskMode.activePage)
+	}
+	if h.deskMode.selectedBoardMember == beforeSel || h.deskMode.selectedBoardMember == "stale-off" {
+		t.Fatalf("Tab on Board should advance to another active card, before=%q after=%q", beforeSel, h.deskMode.selectedBoardMember)
+	}
+	// Shift+Tab moves selection back to the previous active card.
+	if !h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift}) {
+		t.Fatal("expected Shift+Tab on Board to be handled")
+	}
+	if h.deskMode.selectedBoardMember != beforeSel {
+		t.Fatalf("Shift+Tab on Board should restore %q, got %q", beforeSel, h.deskMode.selectedBoardMember)
+	}
+
+	// cycleDeskPage skips offline sessions and wraps cleanly across Desk + online members.
 	visited := map[string]bool{}
 	for range 8 {
 		h.cycleDeskPage(1)

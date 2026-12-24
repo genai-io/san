@@ -1141,11 +1141,19 @@ func (h *Host) deskOfflineExpanded() bool {
 }
 
 func (h *Host) moveBoardSelection(dx, dy int) bool {
+	return h.moveBoardSelectionFiltered(dx, dy, false)
+}
+
+func (h *Host) moveBoardSelectionActive(delta int) bool {
+	return h.moveBoardSelectionFiltered(delta, 0, true)
+}
+
+func (h *Host) moveBoardSelectionFiltered(dx, dy int, activeOnly bool) bool {
 	dm := h.deskMode
 	if dm == nil || dm.activePage != chat.DeskTargetDesk || dm.chatExpanded || len(dm.ordered) == 0 {
 		return false
 	}
-	showOffline := h.deskOfflineExpanded()
+	showOffline := !activeOnly && h.deskOfflineExpanded()
 	visible := make([]string, 0, len(dm.ordered))
 	for _, name := range dm.ordered {
 		m, ok := dm.members[name]
@@ -1175,6 +1183,7 @@ func (h *Host) moveBoardSelection(dx, dy int) bool {
 	dm.selectedBoardMember = visible[next]
 	dm.pinnedMember = dm.selectedBoardMember
 	h.syncDeskBoard()
+	h.syncDeskBar()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
