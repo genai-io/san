@@ -49,7 +49,7 @@ func sanitizeInlineAttr(s string, maxRunes int) string {
 
 func SystemReminder(self Member) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Connected to San Desk as %s (other Desk sessions are isolated unless linked in a shared group).\n", sanitizeInlineAttr(self.Name, 64))
+	fmt.Fprintf(&b, "Connected to San Desk as %s.\n", sanitizeInlineAttr(self.Name, 64))
 	if self.Hold {
 		b.WriteString("Messages from Desk are held until your user next types.\n")
 	}
