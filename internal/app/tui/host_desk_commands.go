@@ -44,7 +44,9 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 			return true
 		}
 		h.recordDeskSentPrompt(m.Name, text)
-		h.view.Document.Append(chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m)))
+		out := chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m))
+		h.view.Document.Append(out)
+		dm.memberCache.pendingOutbound = append(dm.memberCache.pendingOutbound, out)
 		if h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		}

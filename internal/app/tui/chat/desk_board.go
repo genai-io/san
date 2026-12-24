@@ -205,23 +205,31 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 		}
 		b.rects = b.rects[:0]
 
-		pad := ""
-		innerW := max(24, cols-2)
+		// Headers and col-0 rail icons start at column 0 (matching Composer/UserMessage),
+		// while surface cards sit symmetrically with 2-col left and right margins
+		// aligned directly under the header text at column 2.
+		cardInset := 2
+		if cols < 52 {
+			cardInset = 1
+		}
+		headerW := max(24, cols-cardInset)
+		cardW := max(24, cols-cardInset*2)
+		cardPad := strings.Repeat(" ", cardInset)
 
 		var out []string
 		out = append(out, "")
 
 		if state.Spotlight != nil {
-			spotLines, spotBtns := b.renderSpotlight(th, *state.Spotlight, innerW)
+			spotLines, spotBtns := b.renderSpotlight(th, *state.Spotlight, cardW)
 			baseY := len(out)
 			for _, l := range spotLines {
-				out = append(out, pad+l)
+				out = append(out, cardPad+l)
 			}
 			for _, btn := range spotBtns {
 				b.rects = append(b.rects, boardRect{
-					x1:     btn.x1,
+					x1:     cardInset + btn.x1,
 					y1:     baseY + btn.y1,
-					x2:     btn.x2,
+					x2:     cardInset + btn.x2,
 					y2:     baseY + btn.y2,
 					action: btn.action,
 				})
@@ -239,40 +247,40 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		if len(active) == 0 && len(offline) == 0 {
-			for _, l := range renderEmptyBoard(th, innerW) {
-				out = append(out, pad+l)
+			for _, l := range renderEmptyBoard(th, cardW) {
+				out = append(out, cardPad+l)
 			}
 			return append(out, "")
 		}
 
 		gridCols := b.Columns()
 		if len(active) > 0 {
-			out = append(out, pad+renderBoardSectionHeader(th, "ACTIVE", len(active), "right-click to edit", innerW))
+			out = append(out, renderBoardSectionHeader(th, "ACTIVE", len(active), "right-click to edit", headerW))
 			out = append(out, "")
-			b.appendTileGrid(&out, th, active, gridCols, 0, innerW, now, false)
+			b.appendTileGrid(&out, th, active, gridCols, cardInset, cardW, now, false)
 		} else {
-			banner := renderNoActiveBanner(th, innerW)
-			out = append(out, pad+banner)
+			banner := renderNoActiveBanner(th, cardW)
+			out = append(out, cardPad+banner)
 		}
 
 		if len(offline) > 0 {
 			out = append(out, "")
 			headerY := len(out)
 			if !state.OfflineExpanded {
-				out = append(out, pad+renderOfflineToggleLine(th, len(offline), false, len(active) > 0, innerW))
+				out = append(out, renderOfflineToggleLine(th, len(offline), false, len(active) > 0, headerW))
 				b.rects = append(b.rects, boardRect{
 					x1:     0,
 					y1:     headerY,
-					x2:     innerW,
+					x2:     headerW,
 					y2:     headerY,
 					action: BoardActionToggleOffline,
 				})
 			} else {
-				out = append(out, pad+renderOfflineToggleLine(th, len(offline), true, len(active) > 0, innerW))
+				out = append(out, renderOfflineToggleLine(th, len(offline), true, len(active) > 0, headerW))
 				b.rects = append(b.rects, boardRect{
 					x1:     0,
 					y1:     headerY,
-					x2:     innerW,
+					x2:     headerW,
 					y2:     headerY,
 					action: BoardActionToggleOffline,
 				})
@@ -287,17 +295,17 @@ func (b *DeskBoard) Render(ctx tui.RenderContext, width int) []string {
 					shown = offline[:limit]
 					hidden = len(offline) - limit
 				}
-				b.appendTileGrid(&out, th, shown, gridCols, 0, innerW, now, true)
+				b.appendTileGrid(&out, th, shown, gridCols, cardInset, cardW, now, true)
 				if hidden > 0 {
 					out = append(out, "")
 					y := len(out)
 					pill := th.Style().Fg(th.Muted).Bg(th.SurfaceBg).Render(fmt.Sprintf(" ○ +%d more offline ", hidden))
 					hint := th.Fg(boardFooterFg(th), "  click to browse · /drop to clean")
-					out = append(out, pad+ansi.Truncate(pill+hint, innerW, "…"))
+					out = append(out, cardPad+ansi.Truncate(pill+hint, cardW, "…"))
 					b.rects = append(b.rects, boardRect{
-						x1:     0,
+						x1:     cardInset,
 						y1:     y,
-						x2:     innerW,
+						x2:     cardInset + cardW,
 						y2:     y,
 						action: BoardActionOpenOverflow,
 					})

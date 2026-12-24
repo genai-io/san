@@ -1093,9 +1093,15 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 		t.Fatalf("expected 2 rendered rows and live footer on api page, got rows=%d footer=%v", h.deskMode.memberCache.renderedRows, h.deskMode.memberCache.liveFooter != nil)
 	}
 	headerBefore := h.deskMode.memberCache.headerNode
+	if !h.handleDeskDirectSubmission("second turn") {
+		t.Fatal("expected direct submission on api member page to be handled")
+	}
+	if len(h.deskMode.memberCache.pendingOutbound) != 1 {
+		t.Fatalf("expected 1 optimistic outbound node tracked, got %d", len(h.deskMode.memberCache.pendingOutbound))
+	}
 	if err := wSess.Append(context.Background(),
 		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{
-			{ID: "m3", Role: ai.RoleUser, Content: ai.Content{ai.TextBlock("second turn")}},
+			{ID: "m3", Role: ai.RoleUser, Content: ai.Content{ai.TextBlock("<desk-message kind=\"message\" from=\"desk\" origin=\"user\">\nsecond turn\n</desk-message>")}},
 		}}},
 	); err != nil {
 		t.Fatal(err)
@@ -1104,6 +1110,10 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if h.deskMode.memberCache.headerNode != headerBefore || h.deskMode.memberCache.renderedRows != 3 {
 		t.Fatalf("expected incremental append preserving headerNode and renderedRows=3, got rows=%d sameHeader=%v",
 			h.deskMode.memberCache.renderedRows, h.deskMode.memberCache.headerNode == headerBefore)
+	}
+	memberDoc := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.LightTheme()}, 100), "\n"))
+	if strings.Contains(memberDoc, "→ api: second turn") || !strings.Contains(memberDoc, "⊞ second turn") {
+		t.Fatalf("expected optimistic outbound echo replaced by persisted Desk envelope without duplication:\n%s", memberDoc)
 	}
 
 	// 6. Right-click context menu with in-panel Rename & Reply (no focus jump) + unified chat expand/collapse.

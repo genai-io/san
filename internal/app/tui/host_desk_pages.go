@@ -386,7 +386,15 @@ func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readE
 			dm.memberCache.headerNode = prev.headerNode
 		}
 		if len(rows) > prev.renderedRows {
+			for _, pending := range prev.pendingOutbound {
+				h.view.Document.Remove(pending)
+			}
+			if dm != nil {
+				dm.memberCache.pendingOutbound = nil
+			}
 			h.appendReadOnlyChatRows(rows[prev.renderedRows:])
+		} else if dm != nil {
+			dm.memberCache.pendingOutbound = prev.pendingOutbound
 		}
 		h.syncMemberLiveFooter(m)
 	} else {
@@ -396,6 +404,7 @@ func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readE
 		if dm != nil {
 			dm.memberCache.headerNode = header
 			dm.memberCache.liveFooter = nil
+			dm.memberCache.pendingOutbound = nil
 		}
 
 		switch {

@@ -54,13 +54,14 @@ type deskBroadcastTrack struct {
 }
 
 type deskMemberViewCache struct {
-	path         string
-	size         int64
-	modTime      time.Time
-	metaHash     string
-	renderedRows int
-	headerNode   *chat.Annotation
-	liveFooter   *chat.DeskLiveFooter
+	path            string
+	size            int64
+	modTime         time.Time
+	metaHash        string
+	renderedRows    int
+	headerNode      *chat.Annotation
+	liveFooter      *chat.DeskLiveFooter
+	pendingOutbound []tui.Component
 }
 
 type remoteDeskApproval struct {
