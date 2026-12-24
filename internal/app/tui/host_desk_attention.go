@@ -972,21 +972,21 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 	}
 	actions = append(actions, overlay.DeskMenuAction{ID: "drop", Label: "Drop", Key: 'd', KeyHint: "d", Warning: true})
 
-	status := "offline"
-	if m.Online() {
-		status = string(m.State)
-		if m.Branch != "" {
-			status += " · " + m.Branch
-		}
+	tagline := ""
+	glyph := "●"
+	if !m.Online() {
+		tagline = "offline"
+		glyph = "◌"
 	}
 	role := m.Role
 	if strings.EqualFold(role, "Untitled Session") {
 		role = ""
 	}
 	menu := overlay.NewDeskSessionMenu(overlay.DeskSessionMenuOptions{
+		Glyph:       glyph,
 		Name:        m.Name,
 		Role:        role,
-		Tagline:     status,
+		Tagline:     tagline,
 		Actions:     actions,
 		InitialMode: mode,
 		OnAction: func(id string) {
@@ -1018,11 +1018,15 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 		OnCancel: h.dismissOverlay,
 	})
 	if h.view != nil && h.view.DeskBoard != nil && dm.activePage == chat.DeskTargetDesk {
-		if x1, y1, x2, _, ok := h.view.DeskBoard.CardRect(name); ok {
-			popW := min(max(x2-x1, 42), 52)
+		if x1, y1, x2, y2, ok := h.view.DeskBoard.CardRect(name); ok {
+			cardW := x2 - x1
+			popW := max(cardW, 38)
+			if popW > 52 {
+				popW = 52
+			}
 			offX := x1
-			if termW := h.view.DeskBoard.LastWidth(); termW > 0 && offX+popW > termW-1 {
-				offX = max(1, termW-popW-1)
+			if termW := h.view.DeskBoard.LastWidth(); termW > 0 && offX+popW > termW-2 {
+				offX = max(2, termW-popW-2)
 			}
 			scrollTop := 0
 			vpH := 0
@@ -1030,20 +1034,28 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 				scrollTop = h.view.Transcript.ScrollTop()
 				vpH = h.view.Transcript.ViewportHeight()
 			}
-			offY := max(2, 2+y1-scrollTop)
 			const estMenuHeight = 11
-			if vpH > 0 && offY+estMenuHeight > 2+vpH {
-				offY = max(2, 2+vpH-estMenuHeight)
+			belowY := 2 + y2 + 1 - scrollTop
+			aboveY := 2 + y1 - scrollTop - estMenuHeight
+			offY := belowY
+			if vpH > 0 && belowY+estMenuHeight > 2+vpH {
+				if aboveY >= 2 {
+					offY = aboveY
+				} else {
+					offY = max(2, 2+vpH-estMenuHeight)
+				}
+			}
+			if offY < 2 {
+				offY = 2
 			}
 			h.showOverlay(menu, tui.OverlayOptions{
 				Anchor:          tui.AnchorTopLeft,
 				OffsetX:         offX,
 				OffsetY:         offY,
 				Width:           tui.Cells(popW),
-				MinWidth:        38,
+				MinWidth:        36,
 				MaxWidth:        52,
 				MaxHeight:       tui.Percent(70),
-				Margin:          tui.UniformMargin(1),
 				BackdropDim:     false,
 				OnBackdropClick: h.dismissOverlay,
 			})

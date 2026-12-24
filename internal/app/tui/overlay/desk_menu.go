@@ -26,6 +26,7 @@ type DeskMenuAction struct {
 }
 
 type DeskSessionMenuOptions struct {
+	Glyph       string
 	Name        string
 	Role        string
 	Tagline     string
@@ -358,8 +359,12 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 		bodyStartY := CardBodyStartY(false, false)
 		m.firstRowY, m.nameRowY, m.roleRowY, m.replyRowY = -1, -1, -1, -1
 
+		glyph := m.opts.Glyph
+		if glyph == "" {
+			glyph = "●"
+		}
 		frame := CardFrame{
-			Glyph:     "⊞",
+			Glyph:     glyph,
 			Title:     m.opts.Name,
 			Tagline:   m.opts.Tagline,
 			Focused:   m.focused,
