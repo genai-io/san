@@ -622,62 +622,96 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) []string {
 				r := p.filtered[i]
 				isSel := i == p.selected
 
-				dot := ""
+				var dotText string
+				var dotStyle theme.Style
 				dotW := 0
 				if p.opts.RadioSelect {
 					if r.Selected {
-						dot = th.Fg(th.Focus, "●") + "  "
+						dotText, dotStyle = "●", th.Style().Fg(th.Focus)
 					} else {
-						dot = th.Fg(th.Dim, "○") + "  "
+						dotText, dotStyle = "○", th.Style().Fg(th.Dim)
 					}
 					dotW = 3
 				} else if p.opts.ShowStatusDot {
-					dot = dotForState(r.Enabled, r.Warning, r.Error, th) + "  "
+					dotText, dotStyle = statusDotParts(r.Enabled, r.Warning, r.Error, th)
 					dotW = 3
 				}
 
-				// Compose right-aligned column: optional dim Meta + optional semantic StateLabel.
-				right := ""
 				rightW := 0
 				if r.Meta != "" && r.StateLabel != "" {
-					right = th.Fg(th.Dim, r.Meta) + "  " + renderRowStateLabel(r, th)
 					rightW = ansi.Width(r.Meta) + 2 + ansi.Width(r.StateLabel)
 				} else if r.StateLabel != "" {
-					right = renderRowStateLabel(r, th)
 					rightW = ansi.Width(r.StateLabel)
 				} else if r.Meta != "" {
-					right = th.Fg(th.Dim, r.Meta)
 					rightW = ansi.Width(r.Meta)
 				}
 
 				name := ansi.PadRight(ansi.Truncate(r.Name, nameColW, "…"), nameColW)
-				var left string
-				if isSel {
-					left = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + th.Style().Fg(th.TextBright).Bold().Render(name)
-				} else {
-					left = "  " + dot + th.Fg(th.Text, name)
-				}
 				leftW := 2 + dotW + nameColW
-
-				// Inline muted description when enabled and space permits without crowding right column.
+				descText := ""
 				if p.opts.ShowInlineDesc && strings.TrimSpace(r.Description) != "" {
-					descRoom := innerW - leftW - rightW - 4
+					descRoom := innerW - leftW - rightW - 5
 					if rightW == 0 {
-						descRoom = innerW - leftW - 2
+						descRoom = innerW - leftW - 3
 					}
 					if descRoom >= 12 {
 						cleanDesc := strings.Join(strings.Fields(r.Description), " ")
-						trunc := ansi.Truncate(cleanDesc, descRoom, "…")
-						left += "  " + th.Fg(th.Muted, trunc)
-						leftW += 2 + ansi.Width(trunc)
+						descText = ansi.Truncate(cleanDesc, descRoom, "…")
+						leftW += 2 + ansi.Width(descText)
 					}
+				}
+
+				if isSel {
+					spans := []surfaceSpan{
+						{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+						{text: " ", style: th.Style()},
+					}
+					if dotW > 0 {
+						spans = append(spans, surfaceSpan{text: dotText, style: dotStyle}, surfaceSpan{text: "  ", style: th.Style()})
+					}
+					spans = append(spans, surfaceSpan{text: name, style: th.Style().Fg(th.TextBright).Bold()})
+					if descText != "" {
+						spans = append(spans, surfaceSpan{text: "  ", style: th.Style()}, surfaceSpan{text: descText, style: th.Style().Fg(th.Muted)})
+					}
+					if rightW > 0 {
+						gap := max(2, innerW-1-leftW-rightW)
+						spans = append(spans, surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()})
+						if r.Meta != "" {
+							spans = append(spans, surfaceSpan{text: r.Meta, style: th.Style().Fg(th.Dim)})
+							if r.StateLabel != "" {
+								spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+							}
+						}
+						if r.StateLabel != "" {
+							spans = append(spans, surfaceSpan{text: r.StateLabel, style: rowStateStyle(r, th)})
+						}
+					}
+					body = append(body, renderSurfaceRow(th, innerW, spans...))
+					continue
+				}
+
+				dot := ""
+				if dotW > 0 {
+					dot = dotStyle.Render(dotText) + "  "
+				}
+				left := "  " + dot + th.Fg(th.Text, name)
+				if descText != "" {
+					left += "  " + th.Fg(th.Muted, descText)
+				}
+				right := ""
+				if r.Meta != "" && r.StateLabel != "" {
+					right = th.Fg(th.Dim, r.Meta) + "  " + renderRowStateLabel(r, th)
+				} else if r.StateLabel != "" {
+					right = renderRowStateLabel(r, th)
+				} else if r.Meta != "" {
+					right = th.Fg(th.Dim, r.Meta)
 				}
 
 				var row string
 				if right == "" {
 					row = left
-				} else if leftW+2+rightW <= innerW {
-					row = left + strings.Repeat(" ", innerW-leftW-rightW) + right
+				} else if leftW+2+rightW < innerW {
+					row = left + strings.Repeat(" ", innerW-1-leftW-rightW) + right
 				} else {
 					row = left + "  " + right
 				}
@@ -716,15 +750,32 @@ func (p *ListPanel) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
-func renderRowStateLabel(r ListRow, th *theme.Theme) string {
+func statusDotParts(enabled, warning, errored bool, th *theme.Theme) (string, theme.Style) {
+	switch {
+	case errored:
+		return "✗", th.Style().Fg(th.Error)
+	case warning:
+		return "◐", th.Style().Fg(th.Warning)
+	case enabled:
+		return "●", th.Style().Fg(th.Success)
+	default:
+		return "○", th.Style().Fg(th.Dim)
+	}
+}
+
+func rowStateStyle(r ListRow, th *theme.Theme) theme.Style {
 	switch {
 	case r.Error:
-		return th.Fg(th.Error, r.StateLabel)
+		return th.Style().Fg(th.Error)
 	case r.Warning:
-		return th.Fg(th.Warning, r.StateLabel)
+		return th.Style().Fg(th.Warning)
 	case r.Enabled:
-		return th.Fg(th.Success, r.StateLabel)
+		return th.Style().Fg(th.Success)
 	default:
-		return th.Fg(th.Dim, r.StateLabel)
+		return th.Style().Fg(th.Dim)
 	}
+}
+
+func renderRowStateLabel(r ListRow, th *theme.Theme) string {
+	return rowStateStyle(r, th).Render(r.StateLabel)
 }

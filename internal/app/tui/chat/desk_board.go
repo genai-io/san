@@ -880,7 +880,7 @@ func (b *DeskBoard) renderSessionTile(th *theme.Theme, s DeskBoardSession, width
 	row2 := headStyle.Render(ansi.Truncate(sanitizeSingleLine(headline), innerW, "…"))
 
 	// Row 3: recessed metadata footer — path + branch + files/conflict on left, compact model + mode on right.
-	leftMeta := renderBoardFooterLeft(th, bg, pal.footerFg, s)
+	leftMeta := renderBoardFooterLeft(th, bg, pal.footerFg, s, innerW)
 	rightMeta := renderBoardFooterMeta(th, bg, pal.footerFg, s)
 	row3 := composeSplitLineBg(th, bg, leftMeta, rightMeta, innerW)
 
@@ -930,14 +930,20 @@ func (b *DeskBoard) renderCompactOfflineTile(th *theme.Theme, s DeskBoardSession
 	}
 }
 
-func renderBoardFooterLeft(th *theme.Theme, bg, footerFg theme.Color, s DeskBoardSession) string {
+func renderBoardFooterLeft(th *theme.Theme, bg, footerFg theme.Color, s DeskBoardSession, innerW int) string {
 	if s.Online && s.State == desk.Working && s.Live != nil && strings.TrimSpace(s.Live.Snippet) != "" {
 		return th.Style().Fg(footerFg).Bg(bg).Italic().Render("“" + sanitizeSingleLine(s.Live.Snippet) + "”")
 	}
 	sep := th.Style().Fg(footerFg).Bg(bg).Render(" · ")
 	var parts []string
 	if s.Cwd != "" {
-		parts = append(parts, th.Style().Fg(footerFg).Bg(bg).Render(compactBoardPath(s.Cwd)))
+		p := compactBoardPath(s.Cwd)
+		if innerW < 44 {
+			if base := filepath.Base(filepath.Clean(sanitizeSingleLine(s.Cwd))); base != "" && base != "." && base != string(filepath.Separator) {
+				p = base
+			}
+		}
+		parts = append(parts, th.Style().Fg(footerFg).Bg(bg).Render(p))
 	}
 	if br := sanitizeSingleLine(s.Branch); br != "" {
 		brColor := adaptiveHex(th, "#7DD3FC", "#5B7FA3")
@@ -1135,6 +1141,8 @@ func compactBoardMode(mode string) string {
 		return "accept"
 	case "bypass permissions", "yolo":
 		return "yolo"
+	case "autopilot":
+		return "pilot"
 	default:
 		return mode
 	}

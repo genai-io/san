@@ -306,16 +306,3 @@ type cardLines []string
 func (l cardLines) Render(_ tui.RenderContext, _ int) []string {
 	return l
 }
-
-func dotForState(enabled, warning, errored bool, th *theme.Theme) string {
-	switch {
-	case errored:
-		return th.Fg(th.Error, "✗")
-	case warning:
-		return th.Fg(th.Warning, "◐")
-	case enabled:
-		return th.Fg(th.Success, "●")
-	default:
-		return th.Fg(th.Dim, "○")
-	}
-}

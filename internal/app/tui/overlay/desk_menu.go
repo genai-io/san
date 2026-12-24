@@ -404,10 +404,6 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func renderDeskMenuActionRow(th *theme.Theme, innerW int, a DeskMenuAction, selected bool) string {
-	prefix := "  "
-	if selected {
-		prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
-	}
 	labelStyle := th.Style().Fg(th.Text)
 	if a.Warning {
 		labelStyle = th.Style().Fg(th.Warning)
@@ -418,18 +414,35 @@ func renderDeskMenuActionRow(th *theme.Theme, innerW int, a DeskMenuAction, sele
 		} else {
 			labelStyle = th.Style().Fg(th.TextBright).Bold()
 		}
+		spans := []surfaceSpan{
+			{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+			{text: " ", style: th.Style()},
+			{text: a.Label, style: labelStyle},
+		}
+		if a.KeyHint != "" {
+			lw := 2 + ansi.Width(a.Label)
+			rw := ansi.Width(a.KeyHint)
+			if lw+rw+3 <= innerW {
+				gap := innerW - 1 - lw - rw
+				spans = append(spans,
+					surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+					surfaceSpan{text: a.KeyHint, style: th.Style().Fg(th.Dim)},
+				)
+			}
+		}
+		return renderSurfaceRow(th, innerW, spans...)
 	}
-	left := prefix + labelStyle.Render(a.Label)
+	left := "  " + labelStyle.Render(a.Label)
 	right := ""
 	if a.KeyHint != "" {
 		right = th.Fg(th.Dim, a.KeyHint)
 	}
 	lw := ansi.Width(left)
 	rw := ansi.Width(right)
-	if rw == 0 || lw+rw+2 > innerW {
+	if rw == 0 || lw+rw+3 > innerW {
 		return ansi.Truncate(left, innerW, "…")
 	}
-	return left + strings.Repeat(" ", innerW-lw-rw) + right
+	return left + strings.Repeat(" ", innerW-1-lw-rw) + right
 }
 
 func renderDeskMenuInput(th *theme.Theme, innerW int, value, placeholder string, active bool) string {

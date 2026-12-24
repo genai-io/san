@@ -42,8 +42,8 @@ func TestDeskSessionMenuInlineRenameAndReply(t *testing.T) {
 
 	ctx := tui.RenderContext{}
 	out := ansi.Strip(strings.Join(menu.Render(ctx, 44), "\n"))
-	if !strings.Contains(out, "Rename") || !strings.Contains(out, "Reply") {
-		t.Fatalf("missing actions in menu:\n%s", out)
+	if !strings.Contains(out, "▎ Open") || !strings.Contains(out, "Rename") || !strings.Contains(out, "Reply") {
+		t.Fatalf("missing focus bar or actions in menu:\n%s", out)
 	}
 
 	// Press 'r' enters inline Rename without leaving the popover.
