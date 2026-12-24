@@ -1172,4 +1172,17 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if !strings.Contains(rem, "Offline sessions (1): omitted from context") {
 		t.Fatalf("expected compact offline summary in deskHostReminder:\n%s", rem)
 	}
+	// Tab / cycleDeskPage skips offline sessions and wraps cleanly across Desk + online members.
+	h.selectDeskPage(chat.DeskTargetDesk)
+	visited := map[string]bool{}
+	for range 8 {
+		h.cycleDeskPage(1)
+		if h.deskMode.activePage == "stale-off" {
+			t.Fatal("cycleDeskPage must skip offline sessions")
+		}
+		visited[h.deskMode.activePage] = true
+	}
+	if !visited[chat.DeskTargetDesk] || !visited["api"] {
+		t.Fatalf("expected cycleDeskPage to visit Desk and active members, got %v", visited)
+	}
 }

@@ -468,20 +468,39 @@ func (h *Host) appendReadOnlyChatRows(rows []core.ChatMessage) {
 	h.appendReplayedChatRows(rows, false)
 }
 
+func (h *Host) deskActiveOrder() []string {
+	dm := h.deskMode
+	if dm == nil {
+		return nil
+	}
+	active := make([]string, 0, len(dm.ordered))
+	for _, name := range dm.ordered {
+		if m, ok := dm.members[name]; ok && m.Online() {
+			active = append(active, name)
+		}
+	}
+	return active
+}
+
 func (h *Host) cycleDeskPage(delta int) {
 	dm := h.deskMode
 	if dm == nil {
 		return
 	}
-	pages := make([]string, 0, len(dm.ordered)+1)
+	active := h.deskActiveOrder()
+	pages := make([]string, 0, len(active)+1)
 	pages = append(pages, chat.DeskTargetDesk)
-	pages = append(pages, dm.ordered...)
+	pages = append(pages, active...)
 	if len(pages) <= 1 {
+		if dm.activePage != chat.DeskTargetDesk {
+			h.selectDeskPage(chat.DeskTargetDesk)
+		}
 		return
 	}
 	idx := slices.Index(pages, dm.activePage)
 	if idx < 0 {
-		idx = 0
+		h.selectDeskPage(chat.DeskTargetDesk)
+		return
 	}
 	next := (idx + delta + len(pages)) % len(pages)
 	h.selectDeskPage(pages[next])
@@ -557,9 +576,10 @@ func (h *Host) handleDeskPromptActiveKey(e term.KeyEvent) bool {
 		return true
 	}
 	if len(key) == 5 && strings.HasPrefix(key, "alt+") && key[4] >= '1' && key[4] <= '9' {
+		active := h.deskActiveOrder()
 		idx := int(key[4] - '1')
-		if idx < len(h.deskMode.ordered) {
-			h.selectDeskPage(h.deskMode.ordered[idx])
+		if idx < len(active) {
+			h.selectDeskPage(active[idx])
 			return true
 		}
 	}
