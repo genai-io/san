@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -104,6 +105,7 @@ type htmlDoc struct {
 	HasHistoryToggle bool
 	HasTools         bool
 	HasThinking      bool
+	HasReminders     bool
 	TreeNodes        []htmlTreeNode
 	BranchViews      []htmlBranchView
 }
@@ -172,59 +174,59 @@ var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype
 :root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#e2e8f0;--muted:#94a3b8;--border:#334155;--user:#2563eb;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
 @media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--user:#2563eb;--accent:#0284c7;--ok:#16a34a;--warn:#d97706;--err:#dc2626}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif}
-.layout{max-width:960px;margin:0 auto;padding:24px 16px 64px}
-.layout.has-tree{max-width:1380px;display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,sans-serif}
+.layout{max-width:1100px;margin:0 auto;padding:12px 14px 36px}
+.layout.has-tree{max-width:none;display:grid;grid-template-columns:320px minmax(0,1fr);gap:14px;align-items:start}
 .layout.has-tree.tree-collapsed{grid-template-columns:minmax(0,1fr)}
 .layout.has-tree.tree-collapsed .sidebar{display:none}
 @media (max-width:900px){.layout.has-tree{grid-template-columns:minmax(0,1fr)}.sidebar{position:static;max-height:42vh}}
-.sidebar{position:sticky;top:16px;max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden}
-.sidebar-top{padding:10px 12px 8px;border-bottom:1px solid var(--border)}
-.tree-search{width:100%;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:12px/1.4 ui-sans-serif,system-ui,sans-serif}
-.tree-filters{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
-.filter-btn{background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font:11px/1.4 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.sidebar{position:sticky;top:12px;max-height:calc(100vh - 24px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.sidebar-top{padding:8px 10px 6px;border-bottom:1px solid var(--border)}
+.tree-search{width:100%;padding:4px 7px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--fg);font:12px/1.35 ui-sans-serif,system-ui,sans-serif}
+.tree-filters{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.filter-btn{background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font:11px/1.35 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
 .filter-btn:hover{color:var(--fg);border-color:var(--muted)}
 .filter-btn.active{color:var(--accent);border-color:var(--accent);background:rgba(56,189,248,.12);font-weight:600}
-.tree-scroll{overflow:auto;padding:6px 8px;flex:1}
-.tree-list{list-style:none;margin:0;padding:0;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
-.tree-btn{display:flex;gap:6px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:3px 6px;border-radius:4px;cursor:pointer;font:inherit}
+.tree-scroll{overflow:auto;padding:4px 6px;flex:1}
+.tree-list{list-style:none;margin:0;padding:0;font:11.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+.tree-btn{display:flex;gap:5px;width:100%;text-align:left;background:none;border:0;color:var(--muted);padding:2px 5px;border-radius:4px;cursor:pointer;font:inherit}
 .tree-btn:hover{background:rgba(148,163,184,.12);color:var(--fg)}
 .tree-btn.active{color:var(--fg)}
 .tree-btn.head{color:var(--accent);font-weight:600}
 .tree-btn.selected{background:rgba(56,189,248,.16);color:var(--fg)}
 .tree-pre{white-space:pre;color:var(--muted)}
-.tree-kind{min-width:50px}
+.tree-kind{min-width:44px}
 .tree-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.sidebar-foot{padding:6px 12px;border-top:1px solid var(--border);font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);display:flex;justify-content:space-between}
+.sidebar-foot{padding:5px 10px;border-top:1px solid var(--border);font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);display:flex;justify-content:space-between}
 main{min-width:0}
-header{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:20px}
-header h1{margin:0 0 6px;font-size:18px}
-.meta{color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.controls{margin-top:10px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;color:var(--muted)}
-.controls label{cursor:pointer;display:inline-flex;align-items:center;gap:6px;user-select:none}
-.ctrl-btn{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font:12px/1.4 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+header{border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:10px}
+header h1{margin:0 0 4px;font-size:16px}
+.meta{color:var(--muted);font-size:11.5px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.controls{margin-top:6px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px;color:var(--muted)}
+.controls label{cursor:pointer;display:inline-flex;align-items:center;gap:5px;user-select:none}
+.ctrl-btn{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:2px 7px;font:11.5px/1.35 ui-sans-serif,system-ui,sans-serif;cursor:pointer}
 .ctrl-btn:hover{border-color:var(--accent)}
-.msg{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.msg{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px 11px;margin-bottom:7px}
 .msg.user{border-left:3px solid var(--user)}
-.msg.annotation{border-style:dashed;color:var(--muted)}
-.msg.event{border-left:3px solid var(--muted);padding:10px 14px}
+.msg.annotation{border-style:dashed;color:var(--muted);padding:6px 10px}
+.msg.event{border-left:3px solid var(--muted);padding:6px 10px}
 .msg.event.compact{border-left-color:var(--warn)}
 .msg.event.branch{border-left-color:var(--ok)}
 .msg.event.edit{border-left-color:var(--accent)}
-.msg.event.state{border-style:dashed;padding:8px 12px}
+.msg.event.state{border-style:dashed;padding:5px 10px}
 .msg.inactive{opacity:.62;border-style:dashed}
 main.active-only .msg.inactive{display:none}
 .msg.flash{outline:2px solid var(--accent)}
-.role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.role{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:3px;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .seq,.ts{font-weight:400;text-transform:none;letter-spacing:0}
-.badge{font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;padding:1px 6px;border-radius:999px;border:1px solid var(--border);color:var(--accent)}
+.badge{font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;padding:0 5px;border-radius:999px;border:1px solid var(--border);color:var(--accent)}
 .badge.tag{color:var(--warn);border-color:var(--warn)}
-.note{margin:2px 0 0;font-size:12px;color:var(--muted)}
-pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-details{margin-top:8px;border:1px solid var(--border);border-radius:6px;padding:6px 10px}
-summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.note{margin:1px 0 0;font-size:11.5px;color:var(--muted)}
+pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font:12.5px/1.42 ui-monospace,SFMono-Regular,Menlo,monospace}
+details{margin-top:5px;border:1px solid var(--border);border-radius:5px;padding:4px 8px}
+summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 .err{color:var(--err)}
-.usage{margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.usage{margin-top:6px;padding-top:5px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
 .kv-hit{color:var(--ok);font-weight:600}
 .kv-write{color:var(--warn)}
 .kv-miss{color:var(--err);font-weight:600}
@@ -271,12 +273,13 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if .CacheSummary}}<span>KV Cache: {{.CacheSummary}}</span>{{end}}
 <span>Messages: {{.MessageCount}}</span>
 </div>
-{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking}}
+{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking .HasReminders}}
 <div class="controls">
 {{if .TreeNodes}}<button type="button" class="ctrl-btn" id="toggle-tree">Hide tree</button>{{end}}
 {{if .HasHistoryToggle}}<label><input type="checkbox" id="active-only"> Active model context only (hide compacted &amp; omitted)</label>{{end}}
 {{if .HasTools}}<label><input type="checkbox" id="expand-tools"> Expand tools</label>{{end}}
 {{if .HasThinking}}<label><input type="checkbox" id="expand-thinking"> Expand thinking</label>{{end}}
+{{if .HasReminders}}<label><input type="checkbox" id="expand-reminders"> Expand reminders</label>{{end}}
 </div>
 {{end}}
 </header>
@@ -289,6 +292,7 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{if eq .Kind "meta"}}<p class="note">{{.Text}}</p>{{end}}
 {{if eq .Kind "text"}}<pre>{{.Text}}</pre>{{end}}
 {{if eq .Kind "thinking"}}<details class="blk-thinking"><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "reminder"}}<details class="blk-reminder"><summary>Reminder · {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool_call"}}<details class="blk-tool"><summary>Tool call: {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
@@ -310,7 +314,7 @@ summary{cursor:pointer;font-size:12px;color:var(--muted)}
 {{end}}
 </main>
 </div>
-{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking}}
+{{if or .TreeNodes .HasHistoryToggle .HasTools .HasThinking .HasReminders}}
 <script>
 (()=>{
 const layout=document.getElementById('layout');
@@ -320,6 +324,7 @@ if(activeOnly){activeOnly.addEventListener('change',()=>main.classList.toggle('a
 const bindExpand=(id,sel)=>{const cb=document.getElementById(id);if(cb){cb.addEventListener('change',()=>document.querySelectorAll(sel).forEach(d=>{d.open=cb.checked;}));}};
 bindExpand('expand-tools','details.blk-tool');
 bindExpand('expand-thinking','details.blk-thinking');
+bindExpand('expand-reminders','details.blk-reminder');
 const treeBtn=document.getElementById('toggle-tree');
 if(treeBtn){treeBtn.addEventListener('click',()=>{const c=layout.classList.toggle('tree-collapsed');treeBtn.textContent=c?'Show tree':'Hide tree';});}
 const search=document.getElementById('tree-search');
@@ -385,12 +390,14 @@ type htmlBranchFlags struct {
 	hasHistoryToggle bool
 	hasTools         bool
 	hasThinking      bool
+	hasReminders     bool
 }
 
 func (f *htmlBranchFlags) merge(other htmlBranchFlags) {
 	f.hasHistoryToggle = f.hasHistoryToggle || other.hasHistoryToggle
 	f.hasTools = f.hasTools || other.hasTools
 	f.hasThinking = f.hasThinking || other.hasThinking
+	f.hasReminders = f.hasReminders || other.hasReminders
 }
 
 func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]byte, error) {
@@ -511,6 +518,7 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 	doc.HasHistoryToggle = flags.hasHistoryToggle
 	doc.HasTools = flags.hasTools
 	doc.HasThinking = flags.hasThinking
+	doc.HasReminders = flags.hasReminders
 
 	var buf bytes.Buffer
 	if err := htmlTemplate.Execute(&buf, doc); err != nil {
@@ -608,11 +616,45 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 
 	var out []htmlMessage
 	var flags htmlBranchFlags
+	var curProvider, curModel, curMode, curCWD, curEffort string
 	for _, e := range events {
 		lbl := labels[e.Seq]
 		ts := formatExportTime(e.Time)
 
 		switch p := e.Payload.(type) {
+		case *SessionCreatePayload:
+			curCWD = p.InitialCWD
+			if p.Config != nil {
+				if p.Config.Provider != nil {
+					curProvider = *p.Config.Provider
+				}
+				if p.Config.Model != nil {
+					curModel = *p.Config.Model
+				}
+				if p.Config.Mode != nil {
+					curMode = *p.Config.Mode
+				}
+				if p.Config.GenerationOptions != nil {
+					curEffort = string(p.Config.GenerationOptions.Effort)
+				}
+			}
+
+		case *InferenceStartPayload:
+			if p.Purpose == PurposeTurn {
+				if curProvider == "" && p.Request.Provider != nil {
+					curProvider = *p.Request.Provider
+				}
+				if curModel == "" && p.Request.Model != nil {
+					curModel = *p.Request.Model
+				}
+				if curMode == "" && p.Request.Mode != nil {
+					curMode = *p.Request.Mode
+				}
+				if curEffort == "" && p.Request.GenerationOptions != nil {
+					curEffort = string(p.Request.GenerationOptions.Effort)
+				}
+			}
+
 		case *MessageAppendPayload:
 			usage := lookupUsage(e)
 			for _, m := range p.Messages {
@@ -628,9 +670,17 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 				compacted := !omitted && !activeIDs[m.ID]
 
 				rows := chatRows([]core.Message{m}, true)
+				var reminders []htmlBlock
+				if m.Role == ai.RoleUser && len(m.ToolResults()) == 0 {
+					reminders = extractExportReminders(m)
+				}
 				for idx, row := range rows {
 					s.hydrateToolResult(proj.SessionID(), row.ToolResult, blobCache)
 					hm := toHTMLMessage(row)
+					if hm.Role == "user" && idx == len(rows)-1 && len(reminders) > 0 {
+						hm.Blocks = append(hm.Blocks, reminders...)
+						flags.hasReminders = true
+					}
 					if len(hm.Blocks) == 0 {
 						continue
 					}
@@ -746,7 +796,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 			})
 
 		case *SessionUpdatePayload:
-			if summary := describeExportSessionUpdate(p); summary != "" {
+			if summary := describeExportSessionUpdate(p, &curProvider, &curModel, &curMode, &curCWD, &curEffort); summary != "" {
 				out = append(out, htmlMessage{
 					Seq:        e.Seq,
 					Role:       "event",
@@ -789,22 +839,34 @@ func compactDetailsMeta(d *CompactDetails) []string {
 	return out
 }
 
-func describeExportSessionUpdate(p *SessionUpdatePayload) string {
+func describeExportSessionUpdate(p *SessionUpdatePayload, curProvider, curModel, curMode, curCWD, curEffort *string) string {
 	var parts []string
+	track := func(label string, cur *string, next string) {
+		if next == "" {
+			return
+		}
+		if *cur != "" && *cur != next {
+			parts = append(parts, label+" → "+next)
+		}
+		*cur = next
+	}
 	if p.Config != nil {
-		if p.Config.Provider.Present && p.Config.Provider.Value != nil && *p.Config.Provider.Value != "" {
-			parts = append(parts, "provider → "+*p.Config.Provider.Value)
+		if p.Config.Provider.Present && p.Config.Provider.Value != nil {
+			track("provider", curProvider, *p.Config.Provider.Value)
 		}
-		if p.Config.Model.Present && p.Config.Model.Value != nil && *p.Config.Model.Value != "" {
-			parts = append(parts, "model → "+*p.Config.Model.Value)
+		if p.Config.Model.Present && p.Config.Model.Value != nil {
+			track("model", curModel, *p.Config.Model.Value)
 		}
-		if p.Config.Mode.Present && p.Config.Mode.Value != nil && *p.Config.Mode.Value != "" {
-			parts = append(parts, "mode → "+*p.Config.Mode.Value)
+		if p.Config.Mode.Present && p.Config.Mode.Value != nil {
+			track("mode", curMode, *p.Config.Mode.Value)
+		}
+		if p.Config.GenerationOptions.Present && p.Config.GenerationOptions.Value != nil {
+			track("thinking", curEffort, string(p.Config.GenerationOptions.Value.Effort))
 		}
 	}
 	if p.State != nil {
-		if p.State.ExecutionCWD.Present && p.State.ExecutionCWD.Value != nil && *p.State.ExecutionCWD.Value != "" {
-			parts = append(parts, "cwd → "+*p.State.ExecutionCWD.Value)
+		if p.State.ExecutionCWD.Present && p.State.ExecutionCWD.Value != nil {
+			track("cwd", curCWD, *p.State.ExecutionCWD.Value)
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -864,16 +926,40 @@ func isTreeBookkeeping(n *Node) bool {
 	}
 }
 
-func isTreeToolOnly(e Event) bool {
+func isAssistantToolCallOnly(e Event) bool {
 	p, ok := e.Payload.(*MessageAppendPayload)
 	if !ok || len(p.Messages) == 0 {
 		return false
 	}
 	m := p.Messages[0]
-	if m.Role == ai.RoleUser && len(m.ToolResults()) > 0 {
-		return true
-	}
 	return m.Role == ai.RoleAssistant && strings.TrimSpace(m.Text()) == "" && len(m.ToolCalls()) > 0
+}
+
+type exportToolCallInfo struct {
+	Name   string
+	Detail string
+}
+
+func summarizeExportToolCall(tc ai.ToolCall) exportToolCallInfo {
+	info := exportToolCallInfo{Name: tc.Name}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(tc.Input), &args); err == nil {
+		for _, key := range []string{"file_path", "path", "command", "pattern", "query", "url", "description"} {
+			if raw, ok := args[key]; ok {
+				if s, ok := raw.(string); ok {
+					s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+					if s != "" {
+						if r := []rune(s); len(r) > 60 {
+							s = string(r[:60]) + "…"
+						}
+						info.Detail = s
+						break
+					}
+				}
+			}
+		}
+	}
+	return info
 }
 
 // buildHTMLPathTreeNodes builds the left sidebar tree strictly for the single
@@ -905,12 +991,21 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 		onActive[e.Seq] = true
 	}
 
-	// Track consumed queued inputs so accepted duplicates do not appear twice.
+	// Track consumed queued inputs and index tool calls by ID so tool result
+	// rows display their tool name and target/command details cleanly.
 	consumed := map[string]bool{}
+	toolCalls := map[string]exportToolCallInfo{}
 	for _, e := range tree.projection.data.Events {
-		if p, ok := e.Payload.(*MessageAppendPayload); ok && !p.Accepted {
+		if p, ok := e.Payload.(*MessageAppendPayload); ok {
 			for _, m := range p.Messages {
-				consumed[m.ID] = true
+				if !p.Accepted {
+					consumed[m.ID] = true
+				}
+				for _, tc := range m.ToolCalls() {
+					if tc.ID != "" {
+						toolCalls[tc.ID] = summarizeExportToolCall(tc)
+					}
+				}
 			}
 		}
 	}
@@ -1019,15 +1114,19 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview := describeExportTreeNode(vn.node.Event)
+		kind, preview := describeExportTreeNode(vn.node.Event, toolCalls)
 		br := nodeBranch[vn.node.Seq]
 		if br == 0 {
 			br = activeBranch
 		}
 		isFork := len(vn.children) > 1
-		toolOnly := isTreeToolOnly(vn.node.Event)
-		isToolResult := kind == "tool"
-		inDefault := vn.node.Seq == 1 || vn.isHead || vn.label != "" || isFork || !isToolResult
+		toolCallOnly := isAssistantToolCallOnly(vn.node.Event)
+		isSettings := kind == "edit"
+		// Default mirrors pi: show user, assistant prose, tool executions (with name & details),
+		// compaction, and branch summaries; hide duplicate tool-call-only assistant nodes and
+		// internal settings/edits (still visible in All).
+		inDefault := vn.node.Seq == 1 || vn.isHead || vn.label != "" || isFork || (!toolCallOnly && !isSettings)
+		isTool := kind == "tool" || toolCallOnly
 		items = append(items, htmlTreeNode{
 			Seq:       vn.node.Seq,
 			Branch:    br,
@@ -1039,7 +1138,7 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 			IsHead:    vn.isHead,
 			Selected:  vn.selected,
 			InDefault: inDefault,
-			IsTool:    toolOnly,
+			IsTool:    isTool,
 			IsFork:    isFork,
 		})
 		for i, c := range vn.children {
@@ -1052,13 +1151,26 @@ func buildHTMLTreeNodes(tree Tree, leaves []uint64, activeBranch, focusSeq uint6
 	return items
 }
 
-func describeExportTreeNode(e Event) (kind, preview string) {
+func describeExportTreeNode(e Event, toolCalls map[string]exportToolCallInfo) (kind, preview string) {
 	clean := func(s string) string {
 		s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 		if r := []rune(s); len(r) > 100 {
 			return string(r[:100]) + "…"
 		}
 		return s
+	}
+	formatToolSummary := func(info exportToolCallInfo, isErr bool) string {
+		out := info.Name
+		if out == "" {
+			out = "tool"
+		}
+		if info.Detail != "" {
+			out += " " + info.Detail
+		}
+		if isErr {
+			out += " [err]"
+		}
+		return out
 	}
 	switch p := e.Payload.(type) {
 	case *SessionCreatePayload:
@@ -1071,13 +1183,33 @@ func describeExportTreeNode(e Event) (kind, preview string) {
 		switch m.Role {
 		case ai.RoleUser:
 			if trs := m.ToolResults(); len(trs) > 0 {
-				return "tool", fmt.Sprintf("[%d tool result(s)]", len(trs))
+				var parts []string
+				for _, tr := range trs {
+					info := toolCalls[tr.ToolCallID]
+					if info.Name == "" {
+						info.Name = tr.ToolName
+					}
+					parts = append(parts, formatToolSummary(info, tr.IsError))
+				}
+				if len(parts) > 2 {
+					return "tool", fmt.Sprintf("%s, %s (+%d)", parts[0], parts[1], len(parts)-2)
+				}
+				return "tool", strings.Join(parts, ", ")
 			}
 			return "user", clean(harnessInjectedRe.ReplaceAllString(m.Text(), ""))
 		case ai.RoleAssistant:
 			txt := clean(m.Text())
-			if txt == "" && len(m.ToolCalls()) > 0 {
-				txt = fmt.Sprintf("[%d tool call(s)]", len(m.ToolCalls()))
+			if txt == "" {
+				if tcs := m.ToolCalls(); len(tcs) > 0 {
+					var parts []string
+					for _, tc := range tcs {
+						parts = append(parts, formatToolSummary(summarizeExportToolCall(tc), false))
+					}
+					if len(parts) > 2 {
+						return "tool", fmt.Sprintf("%s, %s (+%d)", parts[0], parts[1], len(parts)-2)
+					}
+					return "tool", strings.Join(parts, ", ")
+				}
 			}
 			return "ai", txt
 		default:
@@ -1099,6 +1231,48 @@ func describeExportTreeNode(e Event) (kind, preview string) {
 	default:
 		return string(e.Type), ""
 	}
+}
+
+var exportReminderRe = regexp.MustCompile(`(?s)<system-reminder(?:\s+source="([^"]*)")?[^>]*>(.*?)</system-reminder>`)
+
+var exportReminderTitles = map[string]string{
+	"environment":             "Environment",
+	"memory-user":             "User instructions",
+	"memory-project":          "Project instructions",
+	"memory-auto":             "Auto Memory index",
+	"memory-recall":           "Auto Memory recall",
+	"skills-directory":        "Skills directory",
+	"group":                   "Session group",
+	"hook-session-start":      "Session start hook",
+	"hook-user-prompt-submit": "User prompt hook",
+	"restored-files":          "Restored files",
+}
+
+func extractExportReminders(m ai.Message) []htmlBlock {
+	var out []htmlBlock
+	for _, b := range m.Content {
+		if b.Type != ai.BlockText {
+			continue
+		}
+		for _, match := range exportReminderRe.FindAllStringSubmatch(b.Text, -1) {
+			if len(match) < 3 {
+				continue
+			}
+			body := strings.TrimSpace(match[2])
+			if body == "" {
+				continue
+			}
+			name := exportReminderTitles[match[1]]
+			if name == "" {
+				name = strings.TrimSpace(match[1])
+			}
+			if name == "" {
+				name = "Context"
+			}
+			out = append(out, htmlBlock{Kind: "reminder", Name: name, Text: body})
+		}
+	}
+	return out
 }
 
 func prettyExportJSON(raw string) string {

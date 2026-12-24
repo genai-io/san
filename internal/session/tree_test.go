@@ -408,19 +408,24 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// seq 2: shared user turn
-	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "initial prompt")}}}); err != nil {
+	// seq 2: initial model + shared user turn
+	if err := s.Append(ctx,
+		Event{Payload: SessionUpdatePayload{Config: &ConfigPatch{Model: SetField("claude-sonnet-4")}}},
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u1", ai.RoleUser, "initial prompt")}}},
+	); err != nil {
 		t.Fatal(err)
 	}
-	// seq 3: branch A work
+	u1Seq := s.Head()
+	// branch A work
 	if err := s.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("u-a", ai.RoleUser, "branch A attempt")}}}); err != nil {
 		t.Fatal(err)
 	}
-	// seq 4: branch.summarize onto seq 2 summarizing seq 3
-	if err := s.SummarizeBranch(ctx, 2, 3, eventText("bsum", ai.RoleUser, "Branch A deadlocked"), nil, &CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
+	branchASeq := s.Head()
+	// branch.summarize onto u1Seq summarizing branch A
+	if err := s.SummarizeBranch(ctx, u1Seq, branchASeq, eventText("bsum", ai.RoleUser, "Branch A deadlocked"), nil, &CompactDetails{ReadFiles: []string{"auth.go"}}); err != nil {
 		t.Fatal(err)
 	}
-	// seq 5: model update on branch B
+	// model switch on branch B (claude-sonnet-4 -> gpt-5)
 	if err := s.Append(ctx, Event{Payload: SessionUpdatePayload{Config: &ConfigPatch{Model: SetField("gpt-5")}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -438,21 +443,21 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// seq 8: context.compact through seq 2
+	// context.compact through u1Seq
 	if err := s.Append(ctx, Event{Payload: ContextCompactPayload{
-		Through:      2,
+		Through:      u1Seq,
 		TokensBefore: 12000,
 		Summary:      eventText("csum", ai.RoleUser, "Compacted summary"),
 		Details:      &CompactDetails{ModifiedFiles: []string{"client.go"}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	// seq 9: formatted annotation
+	// formatted annotation
 	if err := s.Append(ctx, Event{Payload: AnnotationAddPayload{Text: `/memory-recalled {"titles":["auth-guide"]}`}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetAttrs(ctx, "exp-hist", AttrsPatch{
-		Labels: map[uint64]PatchField[string]{2: SetField("baseline"), 3: SetField("dead-end")},
+		Labels: map[uint64]PatchField[string]{u1Seq: SetField("baseline"), branchASeq: SetField("dead-end")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -466,12 +471,12 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	single := string(singleBytes)
 	for _, want := range []string{
 		"baseline",
-		"Summarized from #3 [dead-end]",
+		"Summarized from #4 [dead-end]",
 		"read: auth.go",
 		"model → gpt-5",
 		"omitted",
 		"overflow_recovery",
-		"Compacted through #2",
+		"Compacted through #3",
 		"12000 tokens before",
 		"modified: client.go",
 		"compacted",
@@ -496,7 +501,7 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		"Session Tree (2 branches)",
 		"branch A attempt",
 		"noisy log",
-		`data-branch="3"`,
+		`data-branch="4"`,
 		`class="tree-btn`,
 		`id="tree-search"`,
 		`id="toggle-tree"`,
@@ -508,12 +513,12 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 
 	// Verify bookkeeping HEAD (inference.finish) rolls up in HTML tree instead of leaking,
 	// superseded compactions are marked inactive, per-response KV cache & token usage appear,
-	// and ResolveTarget strips system reminders.
+	// tool executions show name+detail in Default, reminders collapse cleanly, and ResolveTarget strips reminders.
 	s2, err := store.Create(ctx, CreateOptions{ID: "exp-edge"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	remUser := eventText("u-rem", ai.RoleUser, "<system-reminder>hidden</system-reminder>\n\nreal prompt")
+	remUser := eventText("u-rem", ai.RoleUser, "<system-reminder source=\"environment\">\ncwd: /tmp\n</system-reminder>\n\nreal prompt")
 	if err := s2.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{remUser}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -529,13 +534,31 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	toolCallMsg := ai.Message{
+		ID:   "a1",
+		Role: ai.RoleAssistant,
+		Content: ai.Content{
+			ai.ToolCallBlock(ai.ToolCall{ID: "call-read-1", Name: "Read", Input: `{"file_path":"internal/auth/client.go"}`}),
+		},
+	}
 	if err := inf.Finish(ctx, &ai.Response{
-		Content:    ai.TextContent("reply one"),
-		StopReason: ai.StopEndTurn,
+		Content:    toolCallMsg.Content,
+		StopReason: ai.StopToolUse,
 		Usage:      ai.Usage{Input: 300, Output: 90, CacheRead: 4200, CacheWrite: 150},
 	}, nil,
-		Event{Payload: MessageAppendPayload{Messages: []ai.Message{eventText("a1", ai.RoleAssistant, "reply one")}}},
+		Event{Payload: MessageAppendPayload{Messages: []ai.Message{toolCallMsg}}},
 	); err != nil {
+		t.Fatal(err)
+	}
+	trMsg := ai.ToolResultsMessage(ai.ToolResult{ToolCallID: "call-read-1", ToolName: "Read", Content: ai.TextContent("package auth")})
+	trMsg.ID = "tr1"
+	if err := s2.Append(ctx, Event{Payload: MessageAppendPayload{Messages: []ai.Message{trMsg}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Repeating the same model/provider in session.update should NOT emit a noisy no-op card.
+	if err := s2.Append(ctx, Event{Payload: SessionUpdatePayload{
+		Config: &ConfigPatch{Provider: SetField("test"), Model: SetField("claude-sonnet-4")},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	snap2b := s2.Snapshot()
@@ -581,6 +604,9 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 	if strings.Contains(edge, "inference.finish") {
 		t.Fatalf("full-tree HTML leaked inference.finish bookkeeping node:\n%s", edge)
 	}
+	if strings.Contains(edge, "session update") {
+		t.Fatalf("no-op session.update should not render a card:\n%s", edge)
+	}
 	for _, want := range []string{
 		"superseded",
 		`data-filter="default"`,
@@ -588,6 +614,10 @@ func TestExportHTMLHistoryChangesAndFullTree(t *testing.T) {
 		`data-filter="user"`,
 		`data-filter="labeled"`,
 		`data-filter="all"`,
+		`data-kind="tool" data-default="1" data-tool="1"`,
+		`Read internal/auth/client.go`,
+		`<summary>Reminder · Environment</summary>`,
+		`Expand reminders`,
 		"KV Cache:",
 		"in 300 · out 90",
 		"cache read 4200 (93% hit)",
