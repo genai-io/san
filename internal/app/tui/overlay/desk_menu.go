@@ -389,7 +389,7 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 				renderDeskMenuInput(th, innerW, string(m.replyBuf), "type message…", m.focused),
 			}
 		default:
-			frame.Hints = "↑/↓ · Enter · Esc"
+			frame.Hints = "↑/↓ select · Enter run · Esc close"
 			m.firstRowY = bodyStartY
 			body := make([]string, 0, len(m.opts.Actions))
 			for i, a := range m.opts.Actions {
@@ -406,7 +406,7 @@ func (m *DeskSessionMenu) Render(ctx tui.RenderContext, width int) []string {
 func renderDeskMenuActionRow(th *theme.Theme, innerW int, a DeskMenuAction, selected bool) string {
 	prefix := "  "
 	if selected {
-		prefix = th.Fg(th.Focus, "▸ ")
+		prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
 	}
 	labelStyle := th.Style().Fg(th.Text)
 	if a.Warning {

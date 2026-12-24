@@ -1019,7 +1019,7 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 	})
 	if h.view != nil && h.view.DeskBoard != nil && dm.activePage == chat.DeskTargetDesk {
 		if x1, y1, x2, _, ok := h.view.DeskBoard.CardRect(name); ok {
-			popW := min(max(x2-x1, 40), 48)
+			popW := min(max(x2-x1, 42), 52)
 			offX := x1
 			if termW := h.view.DeskBoard.LastWidth(); termW > 0 && offX+popW > termW-1 {
 				offX = max(1, termW-popW-1)
@@ -1040,8 +1040,8 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 				OffsetX:         offX,
 				OffsetY:         offY,
 				Width:           tui.Cells(popW),
-				MinWidth:        36,
-				MaxWidth:        48,
+				MinWidth:        38,
+				MaxWidth:        52,
 				MaxHeight:       tui.Percent(70),
 				Margin:          tui.UniformMargin(1),
 				BackdropDim:     false,
@@ -1053,7 +1053,7 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 			return
 		}
 	}
-	h.showCardOverlay(menu, 44, 46)
+	h.showCardOverlay(menu, 48, 52)
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}

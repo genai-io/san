@@ -531,49 +531,147 @@ func (h *Host) cycleDeskPage(delta int) {
 	h.selectDeskPage(pages[next])
 }
 
+func (h *Host) buildDeskPickerRows() []overlay.ListRow {
+	dm := h.deskMode
+	if dm == nil {
+		return nil
+	}
+	const (
+		tabActive  = 0
+		tabOffline = 1
+		tabAll     = 2
+	)
+	makeRow := func(tab int, m desk.Member) overlay.ListRow {
+		online := m.Online()
+		var metaParts []string
+		if m.Group != "" {
+			metaParts = append(metaParts, m.Group)
+		}
+		if model := chat.CompactBoardModel(m.Model); model != "" {
+			metaParts = append(metaParts, model)
+		}
+		if m.Branch != "" {
+			metaParts = append(metaParts, m.Branch)
+		}
+		stateLabel := "offline"
+		enabled, warning, isErr := false, false, false
+		if online {
+			switch {
+			case m.State == desk.Approval:
+				stateLabel = "approval"
+				warning = true
+			case m.State == desk.Working:
+				stateLabel = "running"
+				enabled = true
+			case m.LastOutcome == desk.OutcomeError:
+				stateLabel = "error"
+				isErr = true
+			default:
+				stateLabel = "ready"
+				enabled = true
+			}
+		}
+		desc := strings.TrimSpace(m.LastPrompt)
+		if rec := h.matchingMemberRecap(m.Name); rec != nil && strings.TrimSpace(rec.Summary) != "" {
+			desc = strings.TrimSpace(rec.Summary)
+		}
+		if desc == "" && m.Role != "" && !strings.EqualFold(m.Role, "Untitled Session") {
+			desc = m.Role
+		}
+		return overlay.ListRow{
+			ID:          m.Name,
+			Name:        m.Name,
+			Meta:        strings.Join(metaParts, " · "),
+			StateLabel:  stateLabel,
+			Description: desc,
+			Hint:        shortenHomePath(m.Cwd),
+			Tab:         tab,
+			Enabled:     enabled,
+			Warning:     warning,
+			Error:       isErr,
+		}
+	}
+
+	var rows []overlay.ListRow
+	deskRow := func(tab int) overlay.ListRow {
+		return overlay.ListRow{
+			ID:          chat.DeskTargetDesk,
+			Name:        "⊞ Desk",
+			Meta:        "board & AI chat",
+			StateLabel:  "home",
+			Description: "Attention board, active session cards, and Desk AI chat",
+			Tab:         tab,
+			Enabled:     true,
+		}
+	}
+	rows = append(rows, deskRow(tabActive))
+	for _, name := range dm.ordered {
+		m := dm.members[name]
+		if m.Online() {
+			rows = append(rows, makeRow(tabActive, m))
+		} else {
+			rows = append(rows, makeRow(tabOffline, m))
+		}
+	}
+	rows = append(rows, deskRow(tabAll))
+	for _, name := range dm.ordered {
+		rows = append(rows, makeRow(tabAll, dm.members[name]))
+	}
+	return rows
+}
+
 func (h *Host) openDeskMemberPicker() {
 	dm := h.deskMode
 	if dm == nil {
 		return
 	}
-	rows := []overlay.ListRow{{
-		ID:          chat.DeskTargetDesk,
-		Name:        "⊞ Desk",
-		Meta:        "control room",
-		Description: "Session cards, attention spotlight, and Desk AI chat",
-	}}
-	for _, name := range dm.ordered {
-		m := dm.members[name]
-		meta := "offline"
-		if m.Online() {
-			meta = string(m.State)
-			if m.Group != "" {
-				meta += " · group:" + m.Group
-			}
-		}
-		rows = append(rows, overlay.ListRow{
-			ID:          m.Name,
-			Name:        m.Name,
-			Meta:        meta,
-			Description: m.Role,
-		})
-	}
-	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
+	var panel *overlay.ListPanel
+	panel = overlay.NewListPanel(h.buildDeskPickerRows(), overlay.ListPanelOptions{
 		Glyph:          "⊞",
-		Title:          "Desk Sessions",
-		Tagline:        "flip to any session or return to Desk",
+		Title:          "Sessions",
+		Tagline:        "switch sessions or manage Desk",
+		Tabs:           []string{"Active", "Offline", "All"},
 		Searchable:     true,
+		ShowStatusDot:  true,
 		ShowInlineDesc: true,
-		SearchHint:     "Filter sessions...",
-		EmptyMessage:   "No connected sessions yet",
-		Hints:          "↑/↓ navigate · Enter open · Esc close",
-		OnAction: func(row overlay.ListRow, _ string) {
-			h.dismissOverlay()
-			h.selectDeskPage(row.ID)
+		SearchHint:     "Filter sessions…",
+		EmptyMessage:   "No sessions in this view",
+		Hints:          "↑/↓ navigate · Tab view · Enter open · Ctrl+R rename · Ctrl+D drop · Esc close",
+		Shortcuts: map[rune]string{
+			'r': "rename",
+			'd': "drop",
+		},
+		ConfirmActions: map[string]string{
+			"drop": "drop",
+		},
+		OnAction: func(row overlay.ListRow, action string) {
+			switch action {
+			case "rename":
+				if row.ID == chat.DeskTargetDesk {
+					return
+				}
+				h.dismissOverlay()
+				h.openDeskSessionMenuMode(row.ID, overlay.DeskMenuRename)
+			case "drop":
+				if row.ID == chat.DeskTargetDesk {
+					return
+				}
+				h.handleDeskDropCommand(row.ID)
+				if panel != nil {
+					panel.Reload(h.buildDeskPickerRows())
+					panel.SetStatus("Dropped "+row.ID, false)
+				}
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+			default:
+				h.dismissOverlay()
+				h.selectDeskPage(row.ID)
+			}
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	h.showStandardCard(panel)
+	h.showCardOverlaySized(panel, 94, 136, 90)
 	h.engine.RequestRender()
 }
 
