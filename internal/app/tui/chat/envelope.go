@@ -340,7 +340,7 @@ func envelopeAttr(tag, name string) string {
 //   - <task-message>: background task/subagent completion (e.g. "● Run tests · Completed")
 //   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
 //   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
-//   - <desk-message>: Desk directive or broadcast (e.g. "◎ Desk · deploy", "◉ Desk [broadcast] · freeze")
+//   - <desk-message>: Desk directive or broadcast (e.g. "⊞ deploy", "⊞ [AI] · deploy", "⊞ [broadcast] · freeze")
 type Envelope struct {
 	tui.Node
 	content      string

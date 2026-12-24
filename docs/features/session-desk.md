@@ -146,7 +146,7 @@ sequenceDiagram
 - **Worker polling (`host_desk_member.go`)**: starts only in `Host.Run`, runs every 1s off the UI goroutine, and carries a monotonic `pollGen` plus `(memberName, sessionID)` so stale ticks after rename or session switch are discarded. Files are atomically claimed via `os.Remove` before execution to prevent double delivery.
 - **Host polling, attention engine & animation (`host_desk_host.go`, `host_desk_attention.go`)**: polls `desk.Members()`, `live.json`, `recap.json`, and `desk.DeskInbox()` every 1s off-UI. The attention engine ranks pending items (`P0 Approval > P1 Conflict/Fuse > P2 Error > P3 Watch/Broadcast > P4 Report`) with same-Group affinity, snooze cooldowns, a manual-pin focus guard, and non-interrupting approval alerts while reading another member's page. The 140ms animation loop advances `DeskBar`, `DeskBoard`, and the active member `DeskLiveFooter`, gated by an `atomic.Bool` so idle desks wake 0 times.
 - **Unified warm-cache Worker Recap (`host_recap.go`, `internal/reflect/recap`)**: workers export completed `Recap` summaries to `recap.json` with zero extra calls, and handle Desk `ctrl/recap` error/manual diagnosis requests through the same `aside.NewSnapshot` warm-KV-cache single-flight path. `SendMessage` remains stable in worker tool schemas across Desk online/offline transitions to preserve worker prompt caches.
-- **Incremental live member pages**: viewing a member reads `events.jsonl` asynchronously via `session.ReadDir` with `memberLoadGen`, incrementally appending new committed rows without clearing scroll state or selections, and renders `live.json` in a live footer while working. On the unified `◎ Desk` home, Desk AI chat stays collapsible below the Board cards and operational notices route cleanly to status Toasts.
+- **Incremental live member pages**: viewing a member reads `events.jsonl` asynchronously via `session.ReadDir` with `memberLoadGen`, incrementally appending new committed rows without clearing scroll state or selections, and renders `live.json` in a live footer while working. On the unified `⊞ Desk` home, Desk AI chat stays collapsible below the Board cards and operational notices route cleanly to status Toasts.
 - **Session lifecycle**:
   - Exiting a session with persisted messages calls `desk.Release()` (marks offline, clears `pendingApproval` and `state`); exiting an empty 0-message session calls `desk.Leave()` (no offline ghost).
   - `/clear` and `/fork` release/leave the outgoing session and re-attach cleanly; `/resume` reclaims offline ownership by `sessionID` (rejecting duplicate online ownership with `ErrOnlineElsewhere`).
@@ -159,10 +159,18 @@ sequenceDiagram
 
 | Surface | Worker (Desk offline) | Worker (Desk online or `--desk`) | `san desk` Host |
 |---|---|---|---|
-| System prompt | unchanged | unchanged | unchanged |
-| `<desk>` reminder | none (0 tokens) | injected via `ProviderDesk` | Chief-of-Staff instructions + attached roster + recent reports |
-| Tools | `SendMessage` unchanged | `SendMessage` enabled (`to: "desk"`) | `DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch` (`SendMessage` hidden) |
-| Status bar / top bar | none | `◎ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `◎ desk:assist` / `◎ desk:auto` in `StatusBar` (hidden in `manual`) |
+| System prompt | unchanged | unchanged | dedicated Chief-of-Staff identity + Desk coordination/security rules |
+| `<system-reminder source="desk">` | none (0 tokens) | concise once-emitted Desk protocol (~60 tokens) | stable active roster + autonomy mode + file overlaps + active watches |
+| Tools | `SendMessage` unchanged | `SendMessage` (`to: "desk"`) | minimal 7-tool set (`DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
+| Status bar / top bar | none | `⊞ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `⏵ assistant` / `⏵⏵ autonomous` (silent in `manual`) |
+
+### Desk Message & Event Primitives
+
+| Tag | Direction | UI Glyph | Role |
+|---|---|---|---|
+| `<desk-message>` | Desk → Worker | `⊞` | Directive or broadcast delivered into a Worker's turn (`origin="user\|desk-ai"`, optional `reply="report\|none"`). |
+| `<desk-event>` | Desk host → Desk AI | `◉` | Control-room background wakeup (`error`, `watch`, `broadcast_complete`, `report`), gated by `manual`/`assist`/`auto`. |
+| `<desk-report untrusted="true">` | Worker → Desk (data) | `● <name>` | Untrusted external payload for worker reports (`DeskInbound` / `DeskSession(status)`) and `DeskSession(inspect)` tails. |
 
 ## Security Invariants
 

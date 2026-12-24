@@ -140,12 +140,12 @@ func (dm *deskHostState) popCoalescedWakeBatch() (prompt, display string, adviso
 	labels := make([]string, len(batch))
 	for i, ev := range batch {
 		prompts[i] = ev.prompt
-		lbl := strings.TrimSpace(strings.TrimPrefix(ev.display, "◎ Event ·"))
-		lbl = strings.TrimSpace(strings.TrimPrefix(lbl, "◎"))
+		lbl := strings.TrimSpace(strings.TrimPrefix(ev.display, "◉ Event ·"))
+		lbl = strings.TrimSpace(strings.TrimPrefix(lbl, "◉"))
 		labels[i] = lbl
 	}
 	batchedPrompt := "Multiple Desk events arrived while you were busy; review them together and coordinate concisely:\n\n" + strings.Join(prompts, "\n\n")
-	batchedDisplay := fmt.Sprintf("◎ Events (%d) · %s", len(batch), strings.Join(labels, " · "))
+	batchedDisplay := fmt.Sprintf("◉ Events (%d) · %s", len(batch), strings.Join(labels, " · "))
 	return batchedPrompt, batchedDisplay, batchAdvisor, true
 }
 
@@ -324,7 +324,7 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) {
 				})
 			}
 			h.queueDeskWakeup(deskWakeEvent{
-				display:     fmt.Sprintf("◎ Watch %s fired (%s)", w.ID, srcLabel),
+				display:     fmt.Sprintf("◉ Watch %s fired (%s)", w.ID, srcLabel),
 				prompt:      prompt,
 				advisorOnly: dm.autonomy != setting.DeskAutonomyAuto,
 				fromWatch:   true,

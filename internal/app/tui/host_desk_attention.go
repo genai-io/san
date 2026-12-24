@@ -677,7 +677,7 @@ func (h *Host) handleAttentionMemberError(name string, m desk.Member) {
 			}
 		} else {
 			h.queueDeskWakeup(deskWakeEvent{
-				display:     fmt.Sprintf("◎ Event · %s finished with an error", name),
+				display:     fmt.Sprintf("◉ Event · %s finished with an error", name),
 				prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Inspect its recent transcript tail with DeskSession(action=\"inspect\") and briefly summarize the failure and recommended next step.</desk-event>", name, name),
 				advisorOnly: false,
 			})

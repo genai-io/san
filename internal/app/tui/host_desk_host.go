@@ -713,7 +713,7 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 			}
 		} else if dm.autonomy == setting.DeskAutonomyAuto {
 			pendingWakeups = append(pendingWakeups, deskWakeEvent{
-				display:     fmt.Sprintf("◎ Event · report from %s", msg.From),
+				display:     fmt.Sprintf("◉ Event · report from %s", msg.From),
 				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report and coordinate any next step or summarize briefly for the user.</desk-event>", msg.From, desk.FormatReport(msg)),
 				advisorOnly: false,
 			})
@@ -841,7 +841,7 @@ func (h *Host) recordBroadcastReply(broadcastID string, msg desk.Message) (deskW
 		}
 		if h.deskMode.autonomy == setting.DeskAutonomyAssist || h.deskMode.autonomy == setting.DeskAutonomyAuto {
 			return deskWakeEvent{
-				display:     fmt.Sprintf("◎ Event · broadcast %s complete", broadcastID),
+				display:     fmt.Sprintf("◉ Event · broadcast %s complete", broadcastID),
 				prompt:      fmt.Sprintf("<desk-event type=\"broadcast_complete\" id=%q>\n%s\nSummarize the collected replies concisely and highlight any blockers or next steps.</desk-event>", broadcastID, strings.Join(untrustedLines, "\n")),
 				advisorOnly: h.deskMode.autonomy == setting.DeskAutonomyAssist,
 			}, true

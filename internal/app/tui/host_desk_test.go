@@ -835,8 +835,8 @@ func TestDeskWakeCoalescingPerMemberBreakerAndLoopFuse(t *testing.T) {
 
 	// 1. Event coalescing merges multiple queued events into one batched turn.
 	dm.wakeQueue = []deskWakeEvent{
-		{display: "◎ Event · report from api", prompt: "<desk-event type=\"report\" member=\"api\">done</desk-event>"},
-		{display: "◎ Event · report from web", prompt: "<desk-event type=\"report\" member=\"web\">ready</desk-event>"},
+		{display: "◉ Event · report from api", prompt: "<desk-event type=\"report\" member=\"api\">done</desk-event>"},
+		{display: "◉ Event · report from web", prompt: "<desk-event type=\"report\" member=\"web\">ready</desk-event>"},
 	}
 	prompt, display, advisorOnly, ok := dm.popCoalescedWakeBatch()
 	if !ok || advisorOnly || len(dm.wakeQueue) != 0 {

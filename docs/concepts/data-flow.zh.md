@@ -142,7 +142,7 @@
 
 | 原语 | 可见对象 | 典型示例 |
 | --- | --- | --- |
-| `*-message`（`chat.Envelope`） | **LLM + 人** | `<task-message>`、`<agent-message>`、`<group-message>`、`<desk-message>`（注入模型对话历史，TUI 默认折叠展示） |
+| `*-message` / `<desk-event>`（`chat.Envelope`） | **LLM + 人** | `<task-message>`、`<agent-message>`、`<group-message>`、`<desk-message>`（`⊞`）及 Desk 后台唤醒 `<desk-event>`（`◉`）（注入模型对话历史并在 TUI 展示） |
 | `Annotation`（`session.Annotation` / `chat.Annotation`） | **仅人可见** | 落盘回放的会话旁注（`/btw`、`/recap`、Memory recall、Desk 收发卡）与瞬态交互反馈（默认不发给 LLM） |
 | `Reminder`（`<system-reminder>`） | **仅 LLM 可见** | 经 `internal/runtime/reminder` 注入的运行时提示词与宿主状态（TUI 聊天区隐藏） |
 
