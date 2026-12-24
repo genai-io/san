@@ -349,7 +349,7 @@ func (t *DeskChatToggle) HandleClick(e tui.MouseEvent) bool {
 }
 
 func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
-	if width <= 0 || (t.count == 0 && !t.expanded) {
+	if width <= 0 || t.count == 0 || t.expanded {
 		return nil
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
@@ -362,37 +362,22 @@ func (t *DeskChatToggle) Render(ctx tui.RenderContext, width int) []string {
 		pad := strings.Repeat(" ", inset)
 		footerFg := boardFooterFg(th)
 
-		if t.expanded {
-			left := th.Fg(th.Focus, "⊞ ") + th.Style().Fg(th.Text).Bold().Render("DESK CHAT")
-			right := th.Fg(footerFg, "hide · Esc")
-			line := composeSplitLine(left, right, innerW)
-			ruleStyle := th.Style().Fg(th.Border)
-			if !isLight(th) {
-				ruleStyle = ruleStyle.Faint()
-			}
-			rule := ruleStyle.Render(strings.Repeat("─", innerW))
-			return []string{pad + line, pad + rule, ""}
-		}
-
-		left := th.Fg(th.Focus, "⊞ ") + th.Style().Fg(th.Text).Bold().Render("DESK CHAT")
+		left := ""
 		if t.unread {
-			left += th.Fg(deskOnlineColor(th), " ●")
+			left = th.Fg(deskOnlineColor(th), "● ")
 		}
 		summary := t.preview
-		if summary == "" && t.count > 0 {
+		if summary == "" {
 			unit := "messages"
 			if t.count == 1 {
 				unit = "message"
 			}
 			summary = fmt.Sprintf("%d %s", t.count, unit)
+		} else if !strings.HasSuffix(summary, "…") {
+			summary += "…"
 		}
-		if summary != "" {
-			if !strings.HasSuffix(summary, "…") {
-				summary += "…"
-			}
-			left += th.Fg(footerFg, "  ·  "+summary)
-		}
-		right := th.Fg(footerFg, "show")
+		left += th.Fg(footerFg, "chat · "+summary)
+		right := th.Fg(footerFg, "click to expand")
 		return []string{pad + composeSplitLine(left, right, innerW), ""}
 	})
 }
@@ -440,16 +425,10 @@ func (f *DeskChatFooter) Render(ctx tui.RenderContext, width int) []string {
 		footerFg := boardFooterFg(th)
 		label := "click or Esc to collapse"
 		lw := ansi.Width(label)
-		if innerW <= lw+4 {
+		if innerW <= lw {
 			return []string{pad + th.Fg(footerFg, ansi.Truncate(label, innerW, "…")), ""}
 		}
-		ruleLen := innerW - lw - 2
-		ruleStyle := th.Style().Fg(th.Border)
-		if !isLight(th) {
-			ruleStyle = ruleStyle.Faint()
-		}
-		line := ruleStyle.Render(strings.Repeat("─", ruleLen)) + "  " + th.Fg(footerFg, label)
-		return []string{pad + line, ""}
+		return []string{pad + strings.Repeat(" ", innerW-lw) + th.Fg(footerFg, label), ""}
 	})
 }
 

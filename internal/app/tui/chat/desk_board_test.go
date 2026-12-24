@@ -218,23 +218,25 @@ func TestDeskChatToggleAndFooter(t *testing.T) {
 	footer := NewDeskChatFooter(func() { toggled++ })
 	ctx := tui.RenderContext{Theme: LightTheme()}
 
-	// Collapsed state shows lightweight preview with ellipsis and "show" action.
+	// Collapsed state shows a minimal non-intrusive hint without a section title or divider lines.
 	toggle.Update(false, 2, "summarize all sessions", true)
 	collapsed := ansi.Strip(strings.Join(toggle.Render(ctx, 90), "\n"))
-	for _, want := range []string{"⊞ DESK CHAT", "summarize all sessions…", "show"} {
+	for _, want := range []string{"chat · summarize all sessions…", "click to expand"} {
 		if !strings.Contains(collapsed, want) {
 			t.Fatalf("collapsed DeskChatToggle missing %q:\n%s", want, collapsed)
 		}
+	}
+	if strings.Contains(collapsed, "DESK CHAT") || strings.Contains(collapsed, "─") {
+		t.Fatalf("collapsed DeskChatToggle must stay minimal without heading/rules:\n%s", collapsed)
 	}
 	if !toggle.HandleClick(tui.MouseEvent{X: 10, Y: 0}) || toggled != 1 {
 		t.Fatalf("expected collapsed DeskChatToggle click to toggle, toggled=%d", toggled)
 	}
 
-	// Expanded state shows clean hairline header and clickable bottom collapse footer when idle.
+	// Expanded state hides the top toggle entirely and renders a minimal line-free collapse footer when idle.
 	toggle.Update(true, 2, "summarize all sessions", false)
-	expanded := ansi.Strip(strings.Join(toggle.Render(ctx, 90), "\n"))
-	if !strings.Contains(expanded, "⊞ DESK CHAT") || !strings.Contains(expanded, "hide · Esc") {
-		t.Fatalf("expanded DeskChatToggle = %q", expanded)
+	if lines := toggle.Render(ctx, 90); len(lines) != 0 {
+		t.Fatalf("expected no top toggle header while chat is expanded, got %q", lines)
 	}
 	footer.Update(false)
 	if lines := footer.Render(ctx, 90); len(lines) != 0 {
@@ -242,8 +244,8 @@ func TestDeskChatToggleAndFooter(t *testing.T) {
 	}
 	footer.Update(true)
 	fPlain := ansi.Strip(strings.Join(footer.Render(ctx, 90), "\n"))
-	if !strings.Contains(fPlain, "click or Esc to collapse") {
-		t.Fatalf("expected bottom collapse hint in DeskChatFooter, got %q", fPlain)
+	if !strings.Contains(fPlain, "click or Esc to collapse") || strings.Contains(fPlain, "─") {
+		t.Fatalf("expected minimal line-free collapse hint in DeskChatFooter, got %q", fPlain)
 	}
 	if !footer.HandleClick(tui.MouseEvent{X: 20, Y: 0}) || toggled != 2 {
 		t.Fatalf("expected DeskChatFooter click to collapse, toggled=%d", toggled)
