@@ -11,11 +11,12 @@ const maxSearchResponseSize = 2 * 1024 * 1024 // 2MB limit for search API respon
 type ProviderName string
 
 const (
-	ProviderExa      ProviderName = "exa"
-	ProviderTavily   ProviderName = "tavily"
-	ProviderSerper   ProviderName = "serper"
-	ProviderBrave    ProviderName = "brave"
-	ProviderKeenable ProviderName = "keenable"
+	ProviderExa       ProviderName = "exa"
+	ProviderTavily    ProviderName = "tavily"
+	ProviderSerper    ProviderName = "serper"
+	ProviderBrave     ProviderName = "brave"
+	ProviderKeenable  ProviderName = "keenable"
+	ProviderSearchApi ProviderName = "searchapi"
 )
 
 // SearchResult represents a single search result
@@ -99,6 +100,12 @@ func AllProviders() []Meta {
 			DisplayName:    "Keenable",
 			RequiresAPIKey: false, // keyless by default; KEENABLE_API_KEY is optional
 			EnvVars:        []string{keenableEnvKey},
+		},
+		{
+			Name:           ProviderSearchApi,
+			DisplayName:    "SearchApi (Google)",
+			RequiresAPIKey: true,
+			EnvVars:        []string{searchApiEnvKey},
 		},
 	}
 }

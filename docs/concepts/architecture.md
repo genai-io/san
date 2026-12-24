@@ -35,7 +35,7 @@ For a grouped capability list, see the [feature overview](../features.md).
    transcript files are neither read nor converted.
 5. **Providers** — every LLM vendor through one adapter
    (`internal/llm/vendor*.go`, over `genai-io/sdk-go`) and search backends
-   (`internal/search/{exa,tavily,brave,serper}`).
+   (`internal/search/{exa,tavily,brave,serper,keenable,searchapi}`).
 
 ## Runtime Model
 
