@@ -163,6 +163,22 @@ func TestOverviewSkipsEnvelopeOnlyMessages(t *testing.T) {
 	if isEnvelope("<b>bold</b>") || isEnvelope("<task-message>a</agent-message>") {
 		t.Fatal("only a matched, hyphenated envelope tag counts")
 	}
+
+	// Human-typed Desk directives (origin="user") count as user prompts, while desk-ai ones stay skipped.
+	commitTestEvents(t, s, "d1", testEvent(4, "", MessageAppendPayload{Messages: []ai.Message{
+		eventText("u3", ai.RoleUser, "<desk-message kind=\"message\" from=\"desk\" origin=\"user\">\n你挺厉害呀\n</desk-message>"),
+	}}))
+	got, err = store.overview(context.Background(), s.ID())
+	if err != nil || got.LastPrompt != "你挺厉害呀" {
+		t.Fatalf("desk user message last prompt = %q, %v; want %q", got.LastPrompt, err, "你挺厉害呀")
+	}
+	commitTestEvents(t, s, "d2", testEvent(5, "", MessageAppendPayload{Messages: []ai.Message{
+		eventText("u4", ai.RoleUser, "<desk-message kind=\"message\" from=\"desk\" origin=\"desk-ai\">\nautomated check\n</desk-message>"),
+	}}))
+	got, err = store.overview(context.Background(), s.ID())
+	if err != nil || got.LastPrompt != "你挺厉害呀" {
+		t.Fatalf("desk-ai message should not override user prompt, got %q, %v", got.LastPrompt, err)
+	}
 }
 
 func TestOverviewAndTreeSkipOutputLimitResumePrompts(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 )
 
 func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
@@ -37,8 +38,12 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 		t.Fatalf("expected 2 rows (nav + hairline), got %d", len(lines))
 	}
 	plain := ansi.Strip(lines[0])
-	if !strings.Contains(plain, "◎ Desk") {
+	hairline := ansi.Strip(lines[1])
+	if !strings.Contains(plain, "⊞ Desk") {
 		t.Fatalf("missing Desk tab: %q", plain)
+	}
+	if strings.Count(hairline, "━") != ansi.Width("⊞ Desk") {
+		t.Fatalf("expected hairline active bar width %d matching ⊞ Desk, got %d in %q", ansi.Width("⊞ Desk"), strings.Count(hairline, "━"), hairline)
 	}
 	if strings.Contains(plain, "@") {
 		t.Fatalf("DeskBar must not render @ prefixes: %q", plain)
@@ -52,8 +57,11 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 	if !strings.Contains(plain, "● docs") {
 		t.Fatalf("expected online/unread solid dot for docs: %q", plain)
 	}
-	if !strings.Contains(plain, "│  ◌ old") {
-		t.Fatalf("expected offline zone divider and dotted circle for old: %q", plain)
+	if strings.Contains(plain, "◌ old") {
+		t.Fatalf("offline member old must not clutter DeskBar when online sessions exist: %q", plain)
+	}
+	if !strings.Contains(plain, "│  ◌ +1") {
+		t.Fatalf("expected compact collapsed offline counter tab in DeskBar: %q", plain)
 	}
 	// Approval single must sort ahead of Working group, and offline single last.
 	order := OrderDeskBarMembers(bar.state.Members)
@@ -61,7 +69,7 @@ func TestDeskBarRenderGroupingOverflowAndMouse(t *testing.T) {
 	if !slices.Equal(order, wantOrder) {
 		t.Fatalf("OrderDeskBarMembers = %v, want %v", order, wantOrder)
 	}
-	for _, g := range append([]string{"◎", "●", "◉", "⊘", "◌"}, deskSpinGlyphs[:]...) {
+	for _, g := range []string{"⊞", "■", "□", "◎", "●", "◉", "⊘", "◌"} {
 		if w := ansi.Width(g); w != 1 {
 			t.Fatalf("glyph %q width = %d, want 1", g, w)
 		}
@@ -140,9 +148,23 @@ func TestDeskBarNarrowWidthsOfflineGroupAndCJK(t *testing.T) {
 		t.Fatalf("offline group sorted before online member: %v", gotOrder)
 	}
 	wide := ansi.Strip(bar.Render(ctx, 100)[0])
-	if !strings.Contains(wide, "网关  │  [ legacy") {
-		t.Fatalf("expected offline group after divider, got %q", wide)
+	if !strings.Contains(wide, "◉ 网关") || strings.Contains(wide, "off1") {
+		t.Fatalf("expected only active member in DeskBar while offline members stay hidden, got %q", wide)
 	}
+	// Viewing an offline member explicitly shows its active tab cleanly.
+	bar.Update(DeskBarState{
+		ActiveTarget: "off1",
+		Members:      bar.state.Members,
+	})
+	wideViewingOff := ansi.Strip(bar.Render(ctx, 100)[0])
+	if !strings.Contains(wideViewingOff, "◌ off1") {
+		t.Fatalf("expected currently viewed offline member tab in DeskBar, got %q", wideViewingOff)
+	}
+	bar.Update(DeskBarState{
+		ActiveTarget: DeskTargetDesk,
+		DeskUnread:   true,
+		Members:      bar.state.Members,
+	})
 
 	// Width sweep must never overflow cols, never leave dangling │, and keep hits in bounds.
 	for _, w := range []int{0, 1, 5, 10, 15, 20, 31, 32, 40, 60, 67, 68} {
@@ -228,19 +250,41 @@ func TestDeskSanitizationAndEnvelopes(t *testing.T) {
 
 	// Envelope visually distinguishes direct Desk messages vs broadcasts (and reply-requested broadcasts).
 	direct := NewEnvelope(`<desk-message kind="message" from="desk" subject="deploy">check logs</desk-message>`, nil, nil)
+	deskAI := NewEnvelope(`<desk-message kind="message" from="desk" origin="desk-ai" subject="deploy">check logs</desk-message>`, nil, nil)
 	bcast := NewEnvelope(`<desk-message kind="broadcast" from="desk" subject="freeze" reply="none">code freeze</desk-message>`, nil, nil)
 	bcastReply := NewEnvelope(`<desk-message kind="broadcast" from="desk" reply="report">report status</desk-message>`, nil, nil)
 	directPlain := ansi.Strip(strings.Join(direct.Render(ctx, 80), "\n"))
+	deskAIPlain := ansi.Strip(strings.Join(deskAI.Render(ctx, 80), "\n"))
 	bcastPlain := ansi.Strip(strings.Join(bcast.Render(ctx, 80), "\n"))
 	bcastReplyPlain := ansi.Strip(strings.Join(bcastReply.Render(ctx, 80), "\n"))
-	if !strings.Contains(directPlain, "◎ Desk · deploy") {
+	if !strings.Contains(directPlain, "⊞ deploy") {
 		t.Fatalf("direct envelope = %q", directPlain)
 	}
-	if !strings.Contains(bcastPlain, "◉ Desk [broadcast] · freeze") {
+	if !strings.Contains(deskAIPlain, "⊞ [AI] · deploy") {
+		t.Fatalf("desk-ai envelope = %q", deskAIPlain)
+	}
+	if !strings.Contains(bcastPlain, "⊞ [broadcast] · freeze") {
 		t.Fatalf("broadcast envelope = %q", bcastPlain)
 	}
-	if !strings.Contains(bcastReplyPlain, "◉ Desk [broadcast · reply] · report status") {
+	if !strings.Contains(bcastReplyPlain, "⊞ [broadcast · reply] · report status") {
 		t.Fatalf("broadcast reply envelope = %q", bcastReplyPlain)
+	}
+	// Collapsed Desk envelope hides trailing <system-reminder>; expanding cleanly shows it for troubleshooting without stray </desk-message>.
+	withRem := NewEnvelope("<desk-message kind=\"message\" from=\"desk\" origin=\"user\">\n你挺厉害呀\n</desk-message>\n\n<system-reminder source=\"desk\">\n<desk>You are connected to San Desk as milo.</desk>\n</system-reminder>", nil, nil)
+	collapsedPlain := ansi.Strip(strings.Join(withRem.Render(ctx, 80), "\n"))
+	if !strings.Contains(collapsedPlain, "⊞ 你挺厉害呀") || !strings.Contains(collapsedPlain, "ctrl+o to expand") {
+		t.Fatalf("collapsed desk envelope unexpected: %q", collapsedPlain)
+	}
+	if strings.Contains(collapsedPlain, "system-reminder") || strings.Contains(collapsedPlain, "</desk-message>") {
+		t.Fatalf("collapsed desk envelope leaked reminder/tag: %q", collapsedPlain)
+	}
+	withRem.SetExpanded(true)
+	withRemPlain := ansi.Strip(strings.Join(withRem.Render(ctx, 80), "\n"))
+	if !strings.Contains(withRemPlain, "⊞ 你挺厉害呀") || !strings.Contains(withRemPlain, "<system-reminder source=\"desk\">") {
+		t.Fatalf("expanded desk envelope should include reminder for troubleshooting: %q", withRemPlain)
+	}
+	if strings.Contains(withRemPlain, "</desk-message>") {
+		t.Fatalf("expanded desk envelope leaked stray closing tag: %q", withRemPlain)
 	}
 
 	// StatusBar sanitizes DeskSelf.
@@ -262,6 +306,33 @@ func TestComposerPromptTarget(t *testing.T) {
 	plain := ansi.Strip(lines[0])
 	if !strings.HasPrefix(plain, "api bad ❭ ") {
 		t.Fatalf("got %q, want sanitized prefix", plain)
+	}
+}
+
+func TestDeskBarStreamingBreathingGlyph(t *testing.T) {
+	th := DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	ctx := tui.RenderContext{Theme: th}
+
+	bar := NewDeskBar(nil)
+	bar.Update(DeskBarState{ActiveTarget: DeskTargetDesk, DeskStreaming: false})
+	idle0 := bar.Render(ctx, 80)[0]
+	bar.AdvanceFrame()
+	bar.AdvanceFrame()
+	bar.AdvanceFrame()
+	idle3 := bar.Render(ctx, 80)[0]
+	if idle0 != idle3 {
+		t.Fatalf("idle Desk tab should stay completely static across frames")
+	}
+
+	bar.Update(DeskBarState{ActiveTarget: DeskTargetDesk, DeskStreaming: true})
+	run0 := bar.Render(ctx, 80)[0]
+	for range 3 {
+		bar.AdvanceFrame()
+	}
+	run3 := bar.Render(ctx, 80)[0]
+	if run0 == run3 {
+		t.Fatalf("streaming Desk tab ⊞ glyph should breathe across frames")
 	}
 }
 

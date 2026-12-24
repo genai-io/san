@@ -9,6 +9,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 	"github.com/genai-io/tui-go/theme"
 )
 
@@ -50,6 +51,16 @@ type Status struct {
 	DeskSelf     string
 	DeskOnline   bool
 	DeskAutonomy string
+	DeskAutoWake bool
+}
+
+type colSpan struct {
+	start int
+	end   int
+}
+
+func (r colSpan) contains(x int) bool {
+	return r.end > r.start && x >= r.start && x < r.end
 }
 
 // StatusBar renders San's exact bottom status row: left-aligned operation mode
@@ -57,10 +68,33 @@ type Status struct {
 // dropping cluster flush with the cols-1 composer separator above it.
 type StatusBar struct {
 	tui.Node
-	snap Status
+	snap                Status
+	frame               int
+	onDeskAutonomyClick func()
+	autonomyBadge       colSpan
 }
 
 func NewStatusBar() *StatusBar { return &StatusBar{} }
+
+func (s *StatusBar) AdvanceFrame() {
+	s.frame++
+	s.Changed()
+}
+
+func (s *StatusBar) SetDeskAutonomyClick(fn func()) {
+	s.onDeskAutonomyClick = fn
+}
+
+func (s *StatusBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if e.Type != term.MousePress || e.Button != term.MouseLeft || e.Y != 0 {
+		return tui.MouseResult{}
+	}
+	if s.onDeskAutonomyClick != nil && s.autonomyBadge.contains(e.X) {
+		s.onDeskAutonomyClick()
+		return tui.MouseResult{Handled: true}
+	}
+	return tui.MouseResult{}
+}
 
 func (s *StatusBar) Update(snap Status) {
 	s.snap = snap
@@ -90,42 +124,82 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		// Left side: operation mode indicator + group telemetry.
 		// (HookStatusMessage replaces the right-side model segment so the
 		// active operation mode on the left is never hidden.)
-		modeLabel, modeHint := formatOperationMode(snap, th)
-		left := modeLabel
-		switch {
-		case snap.ModeHint && modeLabel == "":
-			left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
-		case snap.ModeHint:
-			left += modeHint
-		}
-		if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
-			if left == "" {
-				left = groupLabel
-			} else {
-				left += th.Fg(th.Dim, "  ") + groupLabel
+		deskAuto := sanitizeSingleLine(snap.DeskAutonomy)
+		isDeskHost := deskAuto == "manual" || deskAuto == "assist" || deskAuto == "auto"
+
+		var left string
+		s.autonomyBadge = colSpan{}
+		if isDeskHost {
+			switch deskAuto {
+			case "auto":
+				badge := th.Fg(th.Warning, "⏵⏵ autonomous")
+				if snap.DeskAutoWake {
+					amberSeq := [6]theme.Color{
+						adaptiveHex(th, "#B45309", "#D97706"),
+						adaptiveHex(th, "#B45309", "#D97706"),
+						adaptiveHex(th, "#F59E0B", "#B45309"),
+						adaptiveHex(th, "#FDE68A", "#92400E"),
+						adaptiveHex(th, "#FDE68A", "#92400E"),
+						adaptiveHex(th, "#F59E0B", "#B45309"),
+					}
+					badge = th.Fg(breathColor(s.frame, amberSeq), "⏵⏵") + th.Fg(th.Warning, " autonomous")
+				}
+				left = badge
+				if snap.ModeHint {
+					left += th.Fg(th.Muted, " (shift+tab to cycle)")
+				}
+				s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width(badge)}
+			case "assist":
+				badge := th.Fg(th.Focus, "⏵ assistant")
+				if snap.DeskAutoWake {
+					blueSeq := [6]theme.Color{
+						adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+						adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+						adaptiveHex(th, "#60A5FA", "#2563EB"),
+						adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+						adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+						adaptiveHex(th, "#60A5FA", "#2563EB"),
+					}
+					badge = th.Fg(breathColor(s.frame, blueSeq), "⏵") + th.Fg(th.Focus, " assistant")
+				}
+				left = badge
+				if snap.ModeHint {
+					left += th.Fg(th.Muted, " (shift+tab to cycle)")
+				}
+				s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width(badge)}
+			default:
+				if snap.ModeHint {
+					left = th.Fg(th.Muted, "manual mode (shift+tab to cycle · / for commands)")
+					s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width("manual mode")}
+				}
 			}
-		}
-		if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
-			glyphColor := th.Dim
-			if snap.DeskOnline {
-				glyphColor = th.Accent
+		} else {
+			modeLabel, modeHint := formatOperationMode(snap, th)
+			left = modeLabel
+			switch {
+			case snap.ModeHint && modeLabel == "":
+				left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
+			case snap.ModeHint:
+				left += modeHint
 			}
-			deskLabel := th.Fg(glyphColor, "◎ ") + th.Fg(th.Muted, deskSelf)
-			if left == "" {
-				left = deskLabel
-			} else {
-				left += th.Fg(th.Dim, "  ") + deskLabel
+			if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
+				if left == "" {
+					left = groupLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + groupLabel
+				}
 			}
-		} else if deskAuto := sanitizeSingleLine(snap.DeskAutonomy); deskAuto == "assist" || deskAuto == "auto" {
-			color := th.Accent
-			if deskAuto == "auto" {
-				color = th.Warning
-			}
-			deskLabel := th.Fg(color, "◎ desk:"+deskAuto)
-			if left == "" {
-				left = deskLabel
-			} else {
-				left += th.Fg(th.Dim, "  ") + deskLabel
+			if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
+				glyphColor := th.Dim
+				if snap.DeskOnline {
+					glyphColor = th.Focus
+				}
+				deskLabel := th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)
+				if left == "" {
+					left = deskLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + deskLabel
+				}
 			}
 		}
 		if left != "" {

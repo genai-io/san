@@ -101,6 +101,8 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 		}
 		memberList := strings.Join(members, ", ")
 		switch act {
+		case "status":
+			return strings.TrimSpace("status " + memberList), true
 		case "inspect":
 			return strings.TrimSpace("inspect " + memberList), true
 		case "models":

@@ -156,7 +156,7 @@ Three distinct primitives separate what the human sees from what the model sees:
 
 | Primitive | Audience | Examples |
 | --- | --- | --- |
-| `*-message` (`chat.Envelope`) | **LLM + human** | `<task-message>`, `<agent-message>`, `<group-message>`, `<desk-message>` (injected into model history, collapsible in TUI) |
+| `*-message` / `<desk-event>` (`chat.Envelope`) | **LLM + human** | `<task-message>`, `<agent-message>`, `<group-message>`, `<desk-message>` (`⊞`), and Desk wakeup `<desk-event>` (`◉`) (injected into model history, rendered in TUI) |
 | `Annotation` (`session.Annotation` / `chat.Annotation`) | **Human only** | Session-fact annotations persisted for replay (`/btw`, `/recap`, Memory recall, Desk cards) and transient UI feedback (never sent to the LLM) |
 | `Reminder` (`<system-reminder>`) | **LLM only** | Runtime nudges and host context injected via `internal/runtime/reminder` (hidden from the TUI transcript) |
 

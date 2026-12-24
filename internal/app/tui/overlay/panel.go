@@ -32,6 +32,7 @@ type CardFrame struct {
 	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
 	Status        string
 	StatusErr     bool
+	Compact       bool // omit the top breathing row below the header rule for tight popovers
 	Hints         string
 }
 
@@ -228,7 +229,7 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 		}
 		rows = append(rows, renderSurfaceRow(th, innerW, spans...))
 		rows = append(rows, "")
-	} else {
+	} else if !frame.Compact {
 		rows = append(rows, "")
 	}
 
@@ -305,17 +306,4 @@ type cardLines []string
 
 func (l cardLines) Render(_ tui.RenderContext, _ int) []string {
 	return l
-}
-
-func dotForState(enabled, warning, errored bool, th *theme.Theme) string {
-	switch {
-	case errored:
-		return th.Fg(th.Error, "✗")
-	case warning:
-		return th.Fg(th.Warning, "◐")
-	case enabled:
-		return th.Fg(th.Success, "●")
-	default:
-		return th.Fg(th.Dim, "○")
-	}
 }

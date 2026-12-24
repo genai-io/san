@@ -31,3 +31,21 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDiagnostic(t *testing.T) {
+	raw := "```json\n{\"summary\":\"Tests failed\",\"root_cause\":\"Missing REDIS_URL\",\"next_action\":\"Mock Redis\",\"next_prompt\":\"Use miniredis\"}\n```"
+	d, ok := ParseDiagnostic(raw)
+	if !ok {
+		t.Fatal("expected ParseDiagnostic to succeed")
+	}
+	if d.Summary != "Tests failed" || d.RootCause != "Missing REDIS_URL" || d.NextAction != "Mock Redis" || d.NextPrompt != "Use miniredis" {
+		t.Fatalf("unexpected Diagnostic: %+v", d)
+	}
+	if _, ok := ParseDiagnostic(`{"summary":""}`); ok {
+		t.Fatal("empty summary should fail")
+	}
+	instr := DiagnosticInstructions("1 failed", "ship v1", "error")
+	if !strings.Contains(instr, "root_cause") || !strings.Contains(instr, "Focus on why the last turn failed") {
+		t.Fatalf("unexpected DiagnosticInstructions: %q", instr)
+	}
+}

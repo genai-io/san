@@ -39,7 +39,7 @@ func newTestHost(t *testing.T, width, height int) (*Host, *term.Headless) {
 	ht := term.NewHeadless(width, height)
 	tmp := t.TempDir()
 	h, err := NewHost(tmp, Options{
-		Run:      setting.RunOptions{Version: "test"},
+		Run:      setting.RunOptions{Version: "test", DeskMode: setting.DeskModeOff},
 		Mode:     tui.ModeFullscreen,
 		Terminal: ht,
 	})
@@ -1192,7 +1192,7 @@ func TestHostTerminalSGRClickExpandsSingleToolAndDeskCard(t *testing.T) {
 	}
 
 	// Verify SGR click inside san desk (below DeskBar row 0) expands a single DeskInbound card.
-	t.Setenv("SAN_DESK_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	dhTerm := term.NewHeadless(100, 30)
 	dh, err := NewHost(t.TempDir(), Options{
 		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
@@ -1203,6 +1203,7 @@ func TestHostTerminalSGRClickExpandsSingleToolAndDeskCard(t *testing.T) {
 		t.Fatalf("NewHost desk: %v", err)
 	}
 	defer dh.exitDeskHost()
+	dh.setDeskChatExpanded(true)
 	card := chat.NewDeskInbound("api", "Deploy", "", "- step 1\n- step 2\n- step 3\n- step 4\n- step 5\n- step 6")
 	dh.view.Document.Append(card)
 	dh.Engine().RenderNow()

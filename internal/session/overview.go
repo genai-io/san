@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,11 +116,30 @@ func (p *Projection) userPrompt(latest bool) string {
 			}
 			text = strings.TrimSpace(prefix)
 		}
+		if deskPrompt := extractDeskUserPrompt(text); deskPrompt != "" {
+			return truncateRunes(deskPrompt, lastPromptRunes)
+		}
 		if text != "" && !isEnvelope(text) && !core.IsOutputLimitResumePrompt(text) {
 			return truncateRunes(strings.Join(strings.Fields(text), " "), lastPromptRunes)
 		}
 	}
 	return ""
+}
+
+func extractDeskUserPrompt(text string) string {
+	if !strings.HasPrefix(text, "<desk-message") {
+		return ""
+	}
+	tag, rest, ok := strings.Cut(text, ">")
+	if !ok || !strings.Contains(tag, `origin="user"`) {
+		return ""
+	}
+	end := strings.Index(rest, "</desk-message>")
+	if end < 0 {
+		return ""
+	}
+	body := html.UnescapeString(strings.TrimSpace(rest[:end]))
+	return strings.Join(strings.Fields(body), " ")
 }
 
 // envelopePattern matches a message that is one machine envelope from end to

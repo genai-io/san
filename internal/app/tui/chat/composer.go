@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
+	"github.com/genai-io/tui-go/theme"
 	"github.com/genai-io/tui-go/widget"
 )
 
@@ -21,8 +23,29 @@ type ComposerOptions struct {
 	OnPasteImage      func() bool
 	OnPasteText       func(text string) bool
 	OnAcceptMission   func() bool
+	OnCopy            func(text string)
 	Suggestions       *Suggestions
 	Completer         widget.Completer
+}
+
+type textPos struct {
+	row int
+	col int
+}
+
+type composerSelection struct {
+	dragging bool
+	active   bool
+	anchor   textPos
+	focus    textPos
+}
+
+func (s composerSelection) ordered() (start, end textPos) {
+	start, end = s.anchor, s.focus
+	if start.row > end.row || (start.row == end.row && start.col > end.col) {
+		start, end = end, start
+	}
+	return start, end
 }
 
 // Composer wraps widget.Editor with San's prompt glyph, upward slash-command
@@ -40,9 +63,14 @@ type Composer struct {
 	onPasteImage      func() bool
 	onPasteText       func(text string) bool
 	onAcceptMission   func() bool
+	onCopy            func(text string)
 	ghostSuggestion   string
 	missionOffer      string
 	promptTarget      string
+
+	renderedLines []string
+	promptWidth   int
+	selection     composerSelection
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -65,6 +93,7 @@ func NewComposer(opts ComposerOptions) *Composer {
 		onPasteImage:      opts.OnPasteImage,
 		onPasteText:       opts.OnPasteText,
 		onAcceptMission:   opts.OnAcceptMission,
+		onCopy:            opts.OnCopy,
 	}
 }
 
@@ -151,6 +180,7 @@ func (c *Composer) SetMissionOffer(s string) {
 }
 
 func (c *Composer) HandlePaste(e term.PasteEvent) bool {
+	c.ClearSelection()
 	c.ghostSuggestion = ""
 	if e.Text == "" {
 		if c.onPasteImage != nil && c.onPasteImage() {
@@ -164,7 +194,103 @@ func (c *Composer) HandlePaste(e term.PasteEvent) bool {
 	return c.editor.HandlePaste(e)
 }
 
+func (c *Composer) Selection() string {
+	if !c.selection.active || len(c.renderedLines) == 0 {
+		return ""
+	}
+	start, end := c.selection.ordered()
+	startRow := max(0, min(start.row, len(c.renderedLines)-1))
+	endRow := max(0, min(end.row, len(c.renderedLines)-1))
+	if startRow > endRow {
+		return ""
+	}
+	var out []string
+	for row := startRow; row <= endRow; row++ {
+		line := c.renderedLines[row]
+		lineW := ansi.Width(line)
+		lo := c.promptWidth
+		hi := lineW
+		if row == startRow {
+			lo = max(c.promptWidth, min(start.col, lineW))
+		}
+		if row == endRow {
+			hi = max(lo, min(end.col, lineW))
+		}
+		if hi <= lo {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, strings.TrimRight(ansi.ExtractRange(line, lo, hi), " "))
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func (c *Composer) ClearSelection() {
+	if !c.selection.active && !c.selection.dragging {
+		return
+	}
+	c.selection.active = false
+	c.selection.dragging = false
+	c.editor.Changed()
+}
+
+func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if len(c.renderedLines) == 0 || c.editor.Text() == "" {
+		if e.Type == term.MousePress && e.Button == term.MouseLeft {
+			c.ClearSelection()
+			return tui.MouseResult{Focus: true}
+		}
+		return tui.MouseResult{}
+	}
+	clampPos := func(x, y int) textPos {
+		row := max(0, min(y, len(c.renderedLines)-1))
+		col := max(c.promptWidth, min(x, ansi.Width(c.renderedLines[row])))
+		return textPos{row: row, col: col}
+	}
+
+	switch e.Type {
+	case term.MousePress:
+		if e.Button != term.MouseLeft {
+			return tui.MouseResult{}
+		}
+		pos := clampPos(e.X, e.Y)
+		c.selection = composerSelection{dragging: true, anchor: pos, focus: pos}
+		c.editor.Changed()
+		return tui.MouseResult{Handled: true, Focus: true, Capture: true}
+	case term.MouseDrag:
+		if !c.selection.dragging {
+			return tui.MouseResult{}
+		}
+		c.selection.focus = clampPos(e.X, e.Y)
+		c.selection.active = c.selection.anchor != c.selection.focus
+		c.editor.Changed()
+		return tui.MouseResult{Handled: true}
+	case term.MouseRelease:
+		if !c.selection.dragging {
+			return tui.MouseResult{}
+		}
+		c.selection.focus = clampPos(e.X, e.Y)
+		c.selection.active = c.selection.anchor != c.selection.focus
+		c.selection.dragging = false
+		if c.selection.active && c.onCopy != nil {
+			if sel := c.Selection(); sel != "" {
+				c.onCopy(sel)
+			}
+		}
+		c.editor.Changed()
+		return tui.MouseResult{Handled: true}
+	}
+	return tui.MouseResult{}
+}
+
 func (c *Composer) HandleKey(e term.KeyEvent) bool {
+	if c.selection.active {
+		if e.Code == term.KeyEscape {
+			c.ClearSelection()
+			return true
+		}
+		c.ClearSelection()
+	}
 	// Clipboard paste (Ctrl+V on macOS/Linux, Alt+V on Windows/WSL).
 	key := e.String()
 	isCtrlV := strings.EqualFold(key, "ctrl+v")
@@ -393,17 +519,56 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 			lines = []string{row}
 		}
 	}
-	if prefixW == 0 {
+	if prefixW > 0 {
+		pad := strings.Repeat(" ", prefixW)
+		out := make([]string, len(lines))
+		for i, l := range lines {
+			if i == 0 {
+				out[i] = prefix + l
+			} else {
+				out[i] = pad + l
+			}
+		}
+		lines = out
+	}
+	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
+	c.renderedLines = append(c.renderedLines[:0], lines...)
+	if !c.selection.active || len(lines) == 0 {
 		return lines
 	}
-	pad := strings.Repeat(" ", prefixW)
+	selPrefix := composerSelectionPrefix(th)
+	start, end := c.selection.ordered()
 	out := make([]string, len(lines))
-	for i, l := range lines {
-		if i == 0 {
-			out[i] = prefix + l
-		} else {
-			out[i] = pad + l
+	copy(out, lines)
+	for row := max(0, start.row); row <= min(len(out)-1, end.row); row++ {
+		w := ansi.Width(out[row])
+		lo := c.promptWidth
+		hi := w
+		if row == start.row {
+			lo = max(c.promptWidth, min(start.col, w))
+		}
+		if row == end.row {
+			hi = max(lo, min(end.col, w))
+		}
+		if hi > lo {
+			out[row] = ansi.Highlight(out[row], lo, hi, selPrefix)
 		}
 	}
 	return out
+}
+
+func composerSelectionPrefix(th *theme.Theme) string {
+	if th == nil || th.Profile == theme.ProfileNone {
+		return "\x1b[7m"
+	}
+	fg := th.SelectionFg.ANSI(true, th.Profile)
+	bg := th.SelectionBg.ANSI(false, th.Profile)
+	switch {
+	case fg != "" && bg != "":
+		return fmt.Sprintf("\x1b[%s;%sm", fg, bg)
+	case bg != "":
+		return fmt.Sprintf("\x1b[%sm", bg)
+	default:
+		return "\x1b[7m"
+	}
 }

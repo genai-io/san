@@ -17,6 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/aside"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/reflect/recap"
@@ -285,6 +286,7 @@ func (h *Host) onRecapWritten(seq uint64, d recapDraft, text string, err error) 
 		return
 	}
 	d.text = text
+	h.exportDeskRecap("recap", text, "", "", "")
 	if show {
 		h.showRecap(d)
 		return
@@ -349,6 +351,73 @@ func closeRecording(c *session.Completion) {
 	if err := c.Close(); err != nil {
 		log.Logger().Error("close recap recording", zap.Error(err))
 	}
+}
+
+func (h *Host) runDeskRecapDiagnostic(req *desk.RecapControl) {
+	if req == nil || h.isDeskHost() || h.streaming || h.recap.busy || !h.canRecap() {
+		return
+	}
+	if req.TurnSeq != 0 && req.TurnSeq != h.dsk.turnSeq {
+		return
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = "manual"
+	}
+	if kind != "manual" && h.dsk.lastRecapTurn == h.dsk.turnSeq && h.dsk.lastRecapKind == kind {
+		return
+	}
+	resolved, rerr := h.routeSlot(setting.SlotReflectRecap)
+	var client *llm.Client
+	if rerr == nil {
+		client = resolved.Client(h.store, 0)
+	}
+	eng := h.engine
+	if client == nil || eng == nil {
+		return
+	}
+	system, tools := h.asidePrefix()
+	msgs := h.activeMessages()
+	owner := h.session
+	snap := aside.NewSnapshot(aside.SnapshotOptions{
+		Client:   client,
+		System:   system,
+		Tools:    tools,
+		Messages: msgs,
+		Owner:    owner,
+		Purpose:  session.PurposeRecap,
+	}, recap.DiagnosticInstructions(h.recapFacts(), h.recapGoal(), kind))
+
+	ctx, cancel := context.WithTimeout(context.Background(), recapTimeout)
+	h.recap.seq++
+	seq := h.recap.seq
+	turnSeq := h.dsk.turnSeq
+	h.recap.busy, h.recap.cancel, h.recap.pending = true, cancel, snap.Recording()
+	draft := recapDraft{owner: owner, chainLen: len(msgs), recording: snap.Recording()}
+	go func() {
+		defer cancel()
+		text, err := recap.Generate(ctx, snap.Complete)
+		eng.Update(func() {
+			if seq != h.recap.seq {
+				closeRecording(draft.recording)
+				return
+			}
+			h.recap.busy, h.recap.cancel, h.recap.pending = false, nil, nil
+			closeRecording(draft.recording)
+			if err != nil || text == "" || !h.recapCurrent(draft) || turnSeq != h.dsk.turnSeq {
+				return
+			}
+			diag, ok := recap.ParseDiagnostic(text)
+			if !ok {
+				diag = recap.Diagnostic{Summary: strings.TrimSpace(text)}
+			}
+			h.exportDeskRecap(kind, diag.Summary, diag.RootCause, diag.NextAction, diag.NextPrompt)
+			if diag.Summary != "" {
+				h.clearRecapDraft()
+				h.recap.ready = recapDraft{owner: owner, chainLen: draft.chainLen, text: diag.Summary}
+			}
+		})
+	}()
 }
 
 // ── Card ────────────────────────────────────────────────────────────────────

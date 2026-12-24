@@ -64,12 +64,13 @@ type Member struct {
 Primary operations:
 - Host lifecycle: `ClaimDesk() error`, `ReleaseDesk()`, `HostOnline() bool`, `DeskInbox() []Message`, `PruneStale(maxAge time.Duration) []string`
 - Worker lifecycle: `BindSession(func() string)`, `Join(Member) (Member, error)`, `Reclaim(name) (Member, error)`, `Release()`, `Leave() error`, `Update(func(*Member)) error`, `Rename(newName) error`, `CheckMembership() Status`, `Current() (Member, bool)`, `Forget()`
-- Messaging & controls: `SendTo`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendGroupControl`, `SendConfigure`, `SendApprovalDecision`, `Controls`, `ControlDone`, `ClearOfflineGroup`, `RemoveMember`
-- Framing & inspection: `RosterReminder`, `FormatInbound`, `FormatReport`, `FormatInspect`, `FormatBroadcastResult`, `MemberSummaryLine`, `InspectSessionTail`
+- Messaging & controls: `SendTo`, `SendToWithOrigin`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendGroupControl`, `SendConfigure`, `SendApprovalDecision`, `SendAbort`, `SendRecapRequest`, `Controls`, `ControlDone`, `ClearOfflineGroup`, `RemoveMember`
+- Live & recap snapshots: `WriteLive`, `ClearLive`, `ReadLive`, `WriteRecap`, `ReadRecap`
+- Framing & inspection: `SystemReminder`, `FormatInbound`, `FormatReport`, `FormatInspect`, `FormatBroadcastResult`, `MemberSummaryLine`, `MemberSummaryWithRecap`, `InspectSessionTail`
 
 ## Internals
 
-- **Directory layout**: `~/.san/desk/desk.json` (exclusive host lock via temp-file + `os.Link`), `~/.san/desk/inbox/` (worker reports), and `~/.san/desk/sessions/<name>/{state.json, inbox/, ctrl/}` (per-session state, chat queue, and control queue).
+- **Directory layout**: `~/.san/desk/desk.json` (exclusive host lock via temp-file + `os.Link`), `~/.san/desk/inbox/` (worker reports), and `~/.san/desk/sessions/<name>/{state.json, live.json, recap.json, inbox/, ctrl/}` (per-session state, transient live activity, turn-scoped recap/diagnostic, chat queue, and control queue).
 - **Atomic writes & naming**: `Join` claims `sessions/<name>` atomically with `os.Mkdir`, `Rename` moves the session directory with `os.Rename`, and all JSON mutations go through `internal/infra/atomicfile`. Queue filenames combine `UnixNano`, an `atomic.Uint64` sequence counter, and sender name to prevent collisions.
 - **Presence**: `Member.Online()` and host liveness verify both PID existence and OS process start time via `internal/infra/process.StartTime`.
 - **Untrusted framing**: `text.go` applies case-insensitive XML tag escaping (`desk-message`, `desk-report`, `system-reminder`, `desk`) and single-line attribute sanitization before exposing worker output to a model, and `InspectSessionTail` slices UTF-8 safely via `utf8.RuneStart`.

@@ -32,9 +32,11 @@ Every session owns one self-contained directory under `sessions/<name>/`, isolat
 ├── inbox/                      # worker -> desk reports ([]Message)
 └── sessions/
     └── <name>/
-        ├── state.json          # worker state snapshot (Member + PendingApproval)
-        ├── inbox/              # desk -> worker messages & broadcasts ([]Message)
-        └── ctrl/               # desk -> worker control commands ([]Control)
+        ├── state.json          # worker state snapshot (Member + TurnSeq + StateSince + PendingApproval)
+        ├── live.json           # transient in-turn progress (Live, 300ms throttled, removed on turn end)
+        ├── recap.json          # turn-scoped summary / diagnostic exported by Worker Recap Aside
+        ├── inbox/              # desk -> worker messages & broadcasts ([]Message, with origin)
+        └── ctrl/               # desk -> worker control commands ([]Control, incl. recap)
 ```
 
 - **No shared writes**: workers write only their own `state.json` (via atomic temp-file + rename); senders write new timestamp-and-sequence-named files (`<unixNano>-<seq>-<from>.json`) into the target queue. Directories are `0700`, files `0600`.
@@ -74,10 +76,11 @@ Written by the worker whenever state, group, mode, model, session path, outcome,
 
 Chat messages and system commands travel in separate queues with distinct structs:
 
-- **`inbox/*.json` (`Message`)** — reaches the model:
+- **`inbox/*.json` (`Message`)** — reaches the model (carrying `origin`: `"user"` or `"desk-ai"`):
   ```json
   {
     "from": "desk",
+    "origin": "user",
     "subject": "schema freeze",
     "content": "Hold migrations until 18:00.",
     "broadcast": { "id": "bc-a1b2c3d4", "requireReply": false },
@@ -91,6 +94,7 @@ Chat messages and system commands travel in separate queues with distinct struct
   { "from": "desk", "action": "group.join", "group": { "group": "pomodoro", "move": false }, "sentAt": "..." }
   { "from": "desk", "action": "configure", "configure": { "mode": "accept-edits", "model": "auto" }, "sentAt": "..." }
   { "from": "desk", "action": "approval.decision", "approval": { "id": "apr-7f2a", "decision": "allow_once" }, "sentAt": "..." }
+  { "from": "desk", "action": "recap", "recap": { "kind": "error", "turnSeq": 4 }, "sentAt": "..." }
   ```
 
 Because `/desk hold on` only pauses `inbox/`, control commands (`ctrl/`) continue to execute immediately.
@@ -140,8 +144,9 @@ sequenceDiagram
 ## Polling, Lock-Free Flipping, and Lifecycle
 
 - **Worker polling (`host_desk_member.go`)**: starts only in `Host.Run`, runs every 1s off the UI goroutine, and carries a monotonic `pollGen` plus `(memberName, sessionID)` so stale ticks after rename or session switch are discarded. Files are atomically claimed via `os.Remove` before execution to prevent double delivery.
-- **Host polling & animation (`host_desk_host.go`)**: polls `desk.Members()` and `desk.DeskInbox()` every 1s off-UI. The 140ms `DeskBar` animation loop is gated by an `atomic.Bool` — when all members are idle or offline, the UI loop wakes 0 times.
-- **Lock-free read-only page flipping**: viewing a member reads its persisted `events.jsonl` asynchronously via `session.ReadDir` with a load generation guard (`memberLoadGen`). While viewing a member page, Desk AI streaming output and notices route into `savedDeskNodes` instead of corrupting the member page, and direct submissions execute immediately even if Desk AI is streaming.
+- **Host polling, attention engine & animation (`host_desk_host.go`, `host_desk_attention.go`)**: polls `desk.Members()`, `live.json`, `recap.json`, and `desk.DeskInbox()` every 1s off-UI. The attention engine ranks pending items (`P0 Approval > P1 Conflict/Fuse > P2 Error > P3 Watch/Broadcast > P4 Report`) with same-Group affinity, snooze cooldowns, a manual-pin focus guard, and non-interrupting approval alerts while reading another member's page. The 140ms animation loop advances `DeskBar`, `DeskBoard`, and the active member `DeskLiveFooter`, gated by an `atomic.Bool` so idle desks wake 0 times.
+- **Unified warm-cache Worker Recap (`host_recap.go`, `internal/reflect/recap`)**: workers export completed `Recap` summaries to `recap.json` with zero extra calls, and handle Desk `ctrl/recap` error/manual diagnosis requests through the same `aside.NewSnapshot` warm-KV-cache single-flight path. `SendMessage` remains stable in worker tool schemas across Desk online/offline transitions to preserve worker prompt caches.
+- **Incremental live member pages**: viewing a member reads `events.jsonl` asynchronously via `session.ReadDir` with `memberLoadGen`, incrementally appending new committed rows without clearing scroll state or selections, and renders `live.json` in a live footer while working. On the unified `⊞ Desk` home, Desk AI chat stays collapsible below the Board cards and operational notices route cleanly to status Toasts.
 - **Session lifecycle**:
   - Exiting a session with persisted messages calls `desk.Release()` (marks offline, clears `pendingApproval` and `state`); exiting an empty 0-message session calls `desk.Leave()` (no offline ghost).
   - `/clear` and `/fork` release/leave the outgoing session and re-attach cleanly; `/resume` reclaims offline ownership by `sessionID` (rejecting duplicate online ownership with `ErrOnlineElsewhere`).
@@ -154,10 +159,18 @@ sequenceDiagram
 
 | Surface | Worker (Desk offline) | Worker (Desk online or `--desk`) | `san desk` Host |
 |---|---|---|---|
-| System prompt | unchanged | unchanged | unchanged |
-| `<desk>` reminder | none (0 tokens) | injected via `ProviderDesk` | Chief-of-Staff instructions + attached roster + recent reports |
-| Tools | `SendMessage` unchanged | `SendMessage` enabled (`to: "desk"`) | `DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch` (`SendMessage` hidden) |
-| Status bar / top bar | none | `◎ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `◎ desk:assist` / `◎ desk:auto` in `StatusBar` (hidden in `manual`) |
+| System prompt | unchanged | unchanged | dedicated Chief-of-Staff identity + Desk coordination/security rules |
+| `<system-reminder source="desk">` | none (0 tokens) | concise once-emitted Desk protocol (~60 tokens) | stable active roster + autonomy mode + file overlaps + active watches |
+| Tools | `SendMessage` unchanged | `SendMessage` (`to: "desk"`) | minimal 7-tool set (`DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
+| Status bar / top bar | none | `⊞ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `⏵ assistant` / `⏵⏵ autonomous` (silent in `manual`) |
+
+### Desk Message & Event Primitives
+
+| Tag | Direction | UI Glyph | Role |
+|---|---|---|---|
+| `<desk-message>` | Desk → Worker | `⊞` | Directive or broadcast delivered into a Worker's turn (`origin="user\|desk-ai"`, optional `reply="report\|none"`). |
+| `<desk-event>` | Desk host → Desk AI | `◉` | Control-room background wakeup (`error`, `watch`, `broadcast_complete`, `report`), gated by `manual`/`assist`/`auto`. |
+| `<desk-report untrusted="true">` | Worker → Desk (data) | `● <name>` | Untrusted external payload for worker reports (`DeskInbound` / `DeskSession(status)`) and `DeskSession(inspect)` tails. |
 
 ## Security Invariants
 
@@ -170,11 +183,11 @@ sequenceDiagram
 
 | Path | Responsibility |
 |---|---|
-| `internal/desk/` | Disk layout (`sessions/<name>/`), atomic claim/rename/update/prune, `Message` & `Control` queues, `FormatInbound`/`FormatReport`/`FormatInspect`, lock-free `InspectSessionTail`. |
+| `internal/desk/` | Disk layout (`sessions/<name>/`: `state.json`, `live.json`, `recap.json`), atomic claim/rename/update/prune, `Message` & `Control` queues, `SystemReminder`/`FormatInbound`/`FormatReport`/`FormatInspect`, lock-free `InspectSessionTail`. |
 | `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `DeskSession` permission rules & `ConfirmationTier`. |
 | `internal/tool/agent/sendmessage.go` | `SendMessage(to: "desk")` main-conversation routing to `~/.san/desk/inbox/`. |
-| `internal/app/tui/chat/` | `DeskBar` (`tui.MouseHandler`, caching, ordering, overflow), `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`◎ Desk` / `◉ Desk [broadcast]`), `Composer` target prefix, `StatusBar` badge, Desk tool headers. |
-| `internal/app/tui/host_desk_member.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, remote configure, approval publish/clear, lifecycle hooks. |
-| `internal/app/tui/host_desk_{host,autonomy,pages,commands}.go` | `san desk` control room loop, autonomy wake guardrails & watches, async lock-free member pages, broadcasts, and Desk commands. |
+| `internal/app/tui/chat/` | `DeskBar`, `DeskBoard` (2-col/1-col grid, Spotlight, 2D mouse hit-testing), `DeskLiveFooter`, `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`origin` badges), `Composer` target prefix, `StatusBar` badge. |
+| `internal/app/tui/host_desk_member.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, `live.json` streaming throttle, `recap.json` export, remote configure, approval publish/clear, lifecycle hooks. |
+| `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` control room loop, attention triage queue & event drawer, autonomy guardrails & watches, `Board`/`Desk`/`Member` 3-view switching, incremental member pages, broadcasts, and Desk commands. |
 | `internal/app/tui/host_desk_tools.go` | Native `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch` tool implementations. |
 | `cmd/san/desk.go`, `cmd/san/main.go` | `san desk` subcommand and `--desk` / `--desk-as` / `--no-desk` flags. |

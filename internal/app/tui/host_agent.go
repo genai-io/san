@@ -47,18 +47,22 @@ func (h *Host) wireReminderProviders() {
 	h.reminders.Register(reminder.ProviderEnvironment, func() string {
 		return reminder.FormatEnvironment(h.cwd, reminder.Today())
 	})
-	h.reminders.Register(reminder.ProviderSkillsDirectory, func() string {
-		if h.skills == nil {
-			return ""
-		}
-		return h.skills.PromptSection()
-	})
+	if !h.isDeskHost() {
+		h.reminders.Register(reminder.ProviderSkillsDirectory, func() string {
+			if h.skills == nil {
+				return ""
+			}
+			return h.skills.PromptSection()
+		})
+	}
 	h.reminders.Register(reminder.ProviderMemoryUser, func() string {
 		return h.cachedUserInstructions
 	})
-	h.reminders.Register(reminder.ProviderMemoryProject, func() string {
-		return h.cachedProjectInstructions
-	})
+	if !h.isDeskHost() {
+		h.reminders.Register(reminder.ProviderMemoryProject, func() string {
+			return h.cachedProjectInstructions
+		})
+	}
 	if h.activeProfile().PeerGroupMember {
 		h.reminders.Register(reminder.ProviderGroup, group.Roster)
 	}
@@ -128,10 +132,22 @@ func (h *Host) activePersona() *persona.Persona {
 }
 
 func (h *Host) personaPrompt() system.Persona {
+	var out system.Persona
 	if p := h.activePersona(); p != nil {
-		return system.Persona{Identity: p.Identity, Behavior: p.Behavior, Rules: p.Rules}
+		out = system.Persona{Identity: p.Identity, Behavior: p.Behavior, Rules: p.Rules}
 	}
-	return system.Persona{}
+	if h.isDeskHost() {
+		if strings.TrimSpace(out.Identity) == "" {
+			out.Identity = deskHostStaticIdentity()
+		}
+		deskRules := deskHostStaticRules()
+		if out.Rules != "" {
+			out.Rules += "\n\n" + deskRules
+		} else {
+			out.Rules = deskRules
+		}
+	}
+	return out
 }
 
 func (h *Host) applyPersonaSkills() {
@@ -191,13 +207,25 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	if h.skills == nil || !h.skills.HasModelInvocable() {
 		disabled[tool.ToolSkill] = true
 	}
+	explicitSendMessageDisabled := disabled[tool.ToolSendMessage]
 	if disabled[tool.ToolAgent] {
-		disabled[tool.ToolSendMessage] = true
 		disabled[tool.ToolAgentStop] = true
 	}
 	if h.isDeskHost() {
-		disabled[tool.ToolSendMessage] = true
-	} else if group.Roster() != "" || h.deskActiveForModel() {
+		for _, name := range []string{
+			tool.ToolEdit,
+			tool.ToolWrite,
+			tool.ToolWebFetch,
+			tool.ToolWebSearch,
+			tool.ToolAgent,
+			tool.ToolAgentStop,
+			tool.ToolSendMessage,
+			tool.ToolSkill,
+			tool.ToolCron,
+		} {
+			disabled[name] = true
+		}
+	} else if !explicitSendMessageDisabled {
 		delete(disabled, tool.ToolSendMessage)
 	}
 	return disabled
@@ -210,21 +238,30 @@ func (h *Host) promptParams() runtime.BuildParams {
 	if h.mcp != nil {
 		mcpTools = mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp)
 	}
-	return runtime.BuildParams{
-		CWD:     h.cwd,
-		Persona: h.personaPrompt(),
-		AgentCatalog: func() string {
+	var agentCatalog func() string
+	skills := h.skills
+	groupRoster := group.Roster
+	if !h.isDeskHost() {
+		agentCatalog = func() string {
 			if h.subagents == nil {
 				return ""
 			}
 			return h.subagents.AgentCatalog()
-		},
+		}
+	} else {
+		skills = nil
+		groupRoster = nil
+	}
+	return runtime.BuildParams{
+		CWD:            h.cwd,
+		Persona:        h.personaPrompt(),
+		AgentCatalog:   agentCatalog,
 		DisabledTools:  h.effectiveDisabledTools(),
 		MCPTools:       mcpTools,
 		NativeTools:    h.deskNativeTools(),
 		AutoMemory:     h.currentAutoMemory(),
-		Skills:         h.skills,
-		GroupRoster:    group.Roster,
+		Skills:         skills,
+		GroupRoster:    groupRoster,
 		DeskReminder:   h.deskReminder,
 		SubagentModels: h.subagentModelsReminder,
 		DocsDir:        runtime.EnsureDocsDir(),

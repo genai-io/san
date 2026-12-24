@@ -210,6 +210,7 @@ type Host struct {
 	watchMu                 sync.Mutex
 	activeTaskViewer        *overlay.ListPanel
 	activeTaskViewerBuild   func() []overlay.ListRow
+	copyText                func(string)
 }
 
 // Run initializes San's services and runs the tui-go interactive Host.
@@ -448,6 +449,17 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		h.resolveInitialModel(llmStore)
 	}
 
+	h.copyText = func(text string) {
+		seq := []byte(ansi.OSC52(text))
+		if opts.Terminal != nil {
+			_, _ = opts.Terminal.Write(seq)
+		} else {
+			_, _ = os.Stdout.Write(seq)
+			go writeSystemClipboard(text)
+		}
+		h.showStatus(fmt.Sprintf("Copied %d chars", len([]rune(text))))
+	}
+
 	welcome := chat.NewWelcome(cwd)
 	h.view = newView(welcome, chat.ComposerOptions{
 		OnSubmit:          h.Submit,
@@ -459,6 +471,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		OnPasteImage:      h.pasteImageFromClipboard,
 		OnPasteText:       h.pasteImageFromPath,
 		OnAcceptMission:   h.acceptMissionOffer,
+		OnCopy:            h.copyText,
 		Completer:         h.completeCommand,
 	})
 	h.view.showGitBar = showGitBar
@@ -493,16 +506,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			}
 			h.refreshStatus()
 		},
-		OnCopy: func(text string) {
-			seq := []byte(ansi.OSC52(text))
-			if opts.Terminal != nil {
-				_, _ = opts.Terminal.Write(seq)
-			} else {
-				_, _ = os.Stdout.Write(seq)
-				go writeSystemClipboard(text)
-			}
-			h.showStatus(fmt.Sprintf("Copied %d chars", len([]rune(text))))
-		},
+		OnCopy: h.copyText,
 		OnOpenURL: func(url string) {
 			_ = launcher.OpenURL(url)
 		},
@@ -688,9 +692,18 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// If transcript text is currently selected (e.g. mouse drag in fullscreen mode
 	// on Windows/Linux/macOS), Ctrl+C copies the selection instead of clearing the
 	// composer draft, interrupting a turn, cancelling a docked prompt, or exiting.
-	if key := e.String(); (strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c")) && h.engine != nil && h.engine.CopySelection() {
-		h.engine.ClearSelection()
-		return true
+	if key := e.String(); strings.EqualFold(key, "ctrl+c") || strings.EqualFold(key, "ctrl+shift+c") {
+		if h.view != nil && h.view.Composer != nil {
+			if sel := h.view.Composer.Selection(); sel != "" {
+				h.view.Composer.ClearSelection()
+				h.copyText(sel)
+				return true
+			}
+		}
+		if h.engine != nil && h.engine.CopySelection() {
+			h.engine.ClearSelection()
+			return true
+		}
 	}
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
@@ -1067,6 +1080,10 @@ func (h *Host) resetSessionScopedState() {
 
 // CycleOperationMode cycles Default -> Accept Edits -> Autopilot -> YOLO.
 func (h *Host) CycleOperationMode() {
+	if h.isDeskHost() {
+		h.cycleDeskAutonomy()
+		return
+	}
 	allowBypass := h.settings != nil && h.settings.AllowBypass()
 	h.modeHint = false
 	h.applyOperationMode(h.mode.NextWithBypass(allowBypass))
@@ -1209,6 +1226,7 @@ func (h *Host) refreshStatus() {
 		DeskSelf:            deskSelf,
 		DeskOnline:          deskOnline,
 		DeskAutonomy:        h.deskAutonomyLabel(),
+		DeskAutoWake:        h.deskMode != nil && h.deskMode.autoWakeActive,
 	})
 }
 
@@ -1243,10 +1261,44 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 }
 
 func (h *Host) appendDocumentNode(c tui.Component) {
-	if h.deskViewingMemberPage() {
-		h.deskMode.savedDeskNodes = append(h.deskMode.savedDeskNodes, c)
-		h.deskMode.unread[chat.DeskTargetDesk] = true
-		h.syncDeskBar()
+	if h.isDeskHost() && h.deskMode != nil {
+		dm := h.deskMode
+		dm.savedDeskNodes = append(dm.savedDeskNodes, c)
+		if h.deskViewingMemberPage() {
+			dm.unread[chat.DeskTargetDesk] = true
+			h.syncDeskChatToggle()
+			h.syncDeskBar()
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
+		}
+		if !dm.chatExpanded {
+			if _, isInbound := c.(*chat.DeskInbound); isInbound {
+				dm.unread[chat.DeskTargetDesk] = true
+				h.rebuildDeskHomeDocument(false)
+				h.syncDeskBar()
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+				return
+			}
+			h.setDeskChatExpanded(true)
+			return
+		}
+		h.syncDeskChatToggle()
+		if h.view.DeskChatFooter != nil {
+			h.view.Document.Remove(h.view.DeskChatFooter)
+		}
+		h.view.Document.Append(c)
+		if h.view.DeskChatFooter != nil {
+			h.view.Document.Append(h.view.DeskChatFooter)
+		}
+		if h.view.Transcript.PinnedBottom() {
+			h.view.Transcript.ScrollToBottom()
+		} else {
+			h.refreshStatus()
+		}
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
@@ -1264,8 +1316,12 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 }
 
 func (h *Host) removeDocumentNode(c tui.Component) {
-	if h.deskViewingMemberPage() {
+	if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = slices.DeleteFunc(h.deskMode.savedDeskNodes, func(n tui.Component) bool { return n == c })
+		if !h.deskViewingMemberPage() && h.deskMode.chatExpanded {
+			h.view.Document.Remove(c)
+		}
+		h.syncDeskChatToggle()
 		return
 	}
 	h.view.Document.Remove(c)

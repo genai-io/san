@@ -2,11 +2,14 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -22,19 +25,42 @@ import (
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"go.uber.org/zap"
 )
+
+type deskWorkerLive struct {
+	startedAt time.Time
+	lastWrite time.Time
+	phase     string
+	tool      string
+	toolArgs  string
+	detail    string
+	snippet   string
+}
+
+type deskWorkerPrompt struct {
+	local      string
+	desk       string
+	preferDesk bool
+}
 
 type deskWorkerState struct {
 	pollStop               chan struct{}
 	pollGen                uint64
 	announced              map[string]bool
+	turnSeq                uint64
 	lastOutcome            desk.Outcome
 	roleLocked             bool
 	oscTitleActive         bool
 	oscLastTitle           string
-	hostOnline             bool
-	explicit               bool
+	hostOnline             atomic.Bool
+	explicit               atomic.Bool
+	gitBranch              string
+	prompt                 deskWorkerPrompt
+	live                   deskWorkerLive
+	lastRecapTurn          uint64
+	lastRecapKind          string
 	activeApprovalID       string
 	activeApprovalTool     string
 	activeApprovalOnceOnly bool
@@ -58,7 +84,7 @@ func (h *Host) deskActiveForModel() bool {
 		return true
 	}
 	_, joined := desk.Current()
-	return joined && (h.dsk.explicit || h.dsk.hostOnline)
+	return joined && (h.dsk.explicit.Load() || h.dsk.hostOnline.Load())
 }
 
 func (h *Host) deskReminder() string {
@@ -69,7 +95,7 @@ func (h *Host) deskReminder() string {
 		return ""
 	}
 	if self, ok := desk.Current(); ok {
-		return desk.RosterReminder(self)
+		return desk.SystemReminder(self)
 	}
 	return ""
 }
@@ -163,16 +189,19 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 		Hold:        hold,
 		SessionPath: h.currentSessionPath(""),
 		Cwd:         h.cwd,
+		Branch:      branch,
 		Group:       grpName,
 	})
 	if err != nil {
 		return err
 	}
+	h.dsk.gitBranch = branch
 	h.dsk.roleLocked = roleExplicit
-	h.dsk.explicit = explicit
-	h.dsk.hostOnline = desk.HostOnline()
-	if h.dsk.explicit || h.dsk.hostOnline {
-		h.agentReloadPending = true
+	h.dsk.explicit.Store(explicit)
+	hostOnline := desk.HostOnline()
+	h.dsk.hostOnline.Store(hostOnline)
+	if explicit || hostOnline {
+		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 	}
 	h.startDeskPolling()
@@ -180,7 +209,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 	h.refreshStatus()
 	if notify {
 		state := "Desk offline (will appear when san desk starts)"
-		if h.dsk.hostOnline {
+		if hostOnline {
 			state = "Desk online"
 		}
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Joined Desk as %s · %s", mem.Name, state))
@@ -269,16 +298,18 @@ func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 	if res.memberName != "" && (res.memberName != self.Name || res.sessionID != self.SessionID) {
 		return
 	}
-	prevOnline := h.dsk.hostOnline
-	h.dsk.hostOnline = res.hostOnline
-	if prevOnline != res.hostOnline && !h.dsk.explicit {
-		h.agentReloadPending = true
+	prevOnline := h.dsk.hostOnline.Swap(res.hostOnline)
+	if prevOnline != res.hostOnline && !h.dsk.explicit.Load() {
+		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
+	}
+	if !prevOnline && res.hostOnline && !h.dsk.live.startedAt.IsZero() {
+		h.flushDeskLive(true)
 	}
 	if res.status == desk.Removed {
 		desk.Forget()
 		h.resetDeskWorkerState()
-		h.agentReloadPending = true
+		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk")
 		h.refreshStatus()
@@ -435,6 +466,11 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 		h.dsk.lastOutcome = desk.OutcomeCancelled
 		h.syncDeskState()
 		h.addAnnotation(chat.AnnotationWarning, "Turn interrupted by Desk")
+
+	case desk.ActionRecap:
+		if ctrl.Recap != nil {
+			h.runDeskRecapDiagnostic(ctrl.Recap)
+		}
 	}
 }
 
@@ -658,6 +694,10 @@ func (h *Host) deliverDeskMessages(msgs []desk.Message) {
 	}
 	bodies := make([]string, len(claimed))
 	for i, msg := range claimed {
+		if c := strings.Join(strings.Fields(strings.TrimSpace(msg.Content)), " "); c != "" {
+			h.dsk.prompt.desk = clipRunes(c, 100)
+			h.dsk.prompt.preferDesk = true
+		}
 		body := desk.FormatInbound(msg)
 		bodies[i] = body
 		if chat.IsEnvelope(body) {
@@ -672,6 +712,7 @@ func (h *Host) deliverDeskMessages(msgs []desk.Message) {
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	}
+	h.syncDeskState()
 	h.deliverGroupTurnContent(strings.Join(bodies, "\n\n"))
 }
 
@@ -726,7 +767,7 @@ func (h *Host) deriveDeskStatusText() string {
 		return "awaiting approval"
 	case h.streaming:
 		if toolName := h.activeToolNameSorted(); toolName != "" {
-			return "running " + toolName
+			return toolName
 		}
 		return "thinking"
 	case h.dsk.lastOutcome == desk.OutcomeError:
@@ -762,18 +803,35 @@ func (h *Host) syncDeskState() {
 	}
 
 	var newRole string
-	if !h.dsk.roleLocked && !h.streaming && h.session != nil {
+	var lastPrompt string
+	if h.session != nil {
 		snap := h.session.Snapshot()
-		if len(snap.AllMessages()) > 0 {
+		if lp := latestDeskOrUserPrompt(snap.AllMessages()); lp != "" {
+			lp = clipRunes(lp, 100)
+			if lp != h.dsk.prompt.local {
+				h.dsk.prompt.local = lp
+				h.dsk.prompt.preferDesk = false
+			}
+		} else if lp := strings.TrimSpace(snap.LastUserPrompt()); lp != "" {
+			lp = clipRunes(lp, 100)
+			if lp != h.dsk.prompt.local {
+				h.dsk.prompt.local = lp
+				h.dsk.prompt.preferDesk = false
+			}
+		}
+		if !h.dsk.roleLocked && !h.streaming && len(snap.AllMessages()) > 0 {
 			if title := strings.TrimSpace(session.GenerateTitle(snap.AllMessages())); title != "" && !strings.EqualFold(title, "Untitled Session") {
-				if utf8.RuneCountInString(title) > 60 {
-					r := []rune(title)
-					title = string(r[:59]) + "…"
-				}
-				newRole = title
+				newRole = clipRunes(title, 60)
 				h.dsk.roleLocked = true
 			}
 		}
+	}
+	if h.dsk.prompt.preferDesk && h.dsk.prompt.desk != "" {
+		lastPrompt = h.dsk.prompt.desk
+	} else if h.dsk.prompt.local != "" {
+		lastPrompt = h.dsk.prompt.local
+	} else {
+		lastPrompt = h.dsk.prompt.desk
 	}
 
 	needUpdate := state != self.State ||
@@ -781,21 +839,36 @@ func (h *Host) syncDeskState() {
 		grpName != self.Group ||
 		modeName != self.Mode ||
 		modelName != self.Model ||
+		(h.dsk.gitBranch != "" && h.dsk.gitBranch != self.Branch) ||
 		(sessPath != "" && sessPath != self.SessionPath) ||
 		outcome != self.LastOutcome ||
+		(lastPrompt != "" && lastPrompt != self.LastPrompt) ||
+		h.dsk.turnSeq != self.TurnSeq ||
 		(newRole != "" && newRole != self.Role)
 
 	if needUpdate {
+		stateChanged := state != self.State || self.StateSince.IsZero()
+		now := time.Now()
 		_ = desk.Update(func(m *desk.Member) {
 			m.State = state
+			if stateChanged {
+				m.StateSince = now
+			}
+			m.TurnSeq = h.dsk.turnSeq
 			m.StatusText = statusText
 			m.Group = grpName
 			m.Mode = modeName
 			m.Model = modelName
+			if h.dsk.gitBranch != "" {
+				m.Branch = h.dsk.gitBranch
+			}
 			if sessPath != "" {
 				m.SessionPath = sessPath
 			}
 			m.LastOutcome = outcome
+			if lastPrompt != "" {
+				m.LastPrompt = lastPrompt
+			}
 			if newRole != "" {
 				m.Role = newRole
 			}
@@ -804,9 +877,202 @@ func (h *Host) syncDeskState() {
 	h.updateDeskOSCTitle(self.Name, state == desk.Approval)
 }
 
+func latestDeskOrUserPrompt(msgs []ai.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != ai.RoleUser || len(m.ToolResults()) != 0 {
+			continue
+		}
+		text := strings.TrimSpace(m.Text())
+		for _, b := range slices.Backward(reminder.Blocks(text)) {
+			prefix, ok := strings.CutSuffix(text, b.Text)
+			if !ok || prefix != "" && !strings.HasSuffix(prefix, "\n\n") {
+				break
+			}
+			text = strings.TrimSpace(prefix)
+		}
+		if text == "" || core.IsOutputLimitResumePrompt(text) {
+			continue
+		}
+		if strings.HasPrefix(text, "<desk-message") {
+			if _, rest, ok := strings.Cut(text, ">"); ok {
+				if end := strings.Index(rest, "</desk-message>"); end >= 0 {
+					rest = rest[:end]
+				}
+				body := strings.Join(strings.Fields(html.UnescapeString(strings.TrimSpace(rest))), " ")
+				if body != "" {
+					return body
+				}
+			}
+			continue
+		}
+		if chat.IsEnvelope(text) {
+			continue
+		}
+		return strings.Join(strings.Fields(text), " ")
+	}
+	return ""
+}
+
+func clipRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes-1]) + "…"
+}
+
+func (h *Host) syncDeskToolsReload() {
+	if h.disabledToolsSignature() != h.agentDisabledToolsSig {
+		h.agentReloadPending = true
+	}
+}
+
+func (h *Host) markDeskTurnStarted() {
+	if h.isDeskHost() || !h.dsk.live.startedAt.IsZero() {
+		return
+	}
+	if _, ok := desk.Current(); !ok {
+		return
+	}
+	h.dsk.live = deskWorkerLive{
+		startedAt: time.Now(),
+		phase:     "thinking",
+	}
+	h.flushDeskLive(true)
+}
+
+func (h *Host) appendDeskLiveChunk(phase, chunk string) {
+	if h.isDeskHost() || chunk == "" {
+		return
+	}
+	if _, ok := desk.Current(); !ok {
+		return
+	}
+	if h.dsk.live.startedAt.IsZero() {
+		h.dsk.live.startedAt = time.Now()
+	}
+	h.dsk.live.phase = phase
+	h.dsk.live.tool = ""
+	h.dsk.live.toolArgs = ""
+	h.dsk.live.detail = ""
+	h.dsk.live.snippet += chunk
+	if len(h.dsk.live.snippet) > 640 {
+		s := h.dsk.live.snippet[len(h.dsk.live.snippet)-512:]
+		for len(s) > 0 && !utf8.RuneStart(s[0]) {
+			s = s[1:]
+		}
+		h.dsk.live.snippet = s
+	}
+	h.flushDeskLive(false)
+}
+
+func compactDeskToolDetail(rawArgs string) string {
+	rawArgs = strings.TrimSpace(rawArgs)
+	if rawArgs == "" {
+		return ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(rawArgs), &m); err != nil {
+		return ""
+	}
+	for _, key := range []string{"command", "file_path", "path", "pattern", "query", "url", "description"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.Join(strings.Fields(v), " ")
+		}
+	}
+	return ""
+}
+
+func (h *Host) updateDeskLiveTool(toolName, rawArgs, detail, tail string, force bool) {
+	if h.isDeskHost() {
+		return
+	}
+	if _, ok := desk.Current(); !ok {
+		return
+	}
+	if h.dsk.live.startedAt.IsZero() {
+		h.dsk.live.startedAt = time.Now()
+	}
+	if toolName == "" {
+		h.dsk.live.phase = "thinking"
+		h.dsk.live.tool = ""
+		h.dsk.live.toolArgs = ""
+		h.dsk.live.detail = ""
+	} else {
+		h.dsk.live.phase = "tool"
+		h.dsk.live.tool = toolName
+		if rawArgs != "" {
+			h.dsk.live.toolArgs = rawArgs
+			h.dsk.live.snippet = ""
+		}
+		if detail != "" {
+			h.dsk.live.detail = detail
+		}
+		if tail != "" {
+			h.dsk.live.snippet = tail
+		}
+	}
+	h.flushDeskLive(force)
+}
+
+func (h *Host) flushDeskLive(force bool) {
+	if !h.dsk.hostOnline.Load() {
+		return
+	}
+	now := time.Now()
+	if !force && now.Sub(h.dsk.live.lastWrite) < 300*time.Millisecond {
+		return
+	}
+	h.dsk.live.lastWrite = now
+	_ = desk.WriteLive(desk.Live{
+		TurnSeq:   h.dsk.turnSeq + 1,
+		Phase:     h.dsk.live.phase,
+		Tool:      h.dsk.live.tool,
+		ToolArgs:  h.dsk.live.toolArgs,
+		Detail:    h.dsk.live.detail,
+		Snippet:   h.dsk.live.snippet,
+		StartedAt: h.dsk.live.startedAt,
+		UpdatedAt: now,
+	})
+}
+
+func (h *Host) clearDeskLive() {
+	if h.isDeskHost() {
+		return
+	}
+	h.dsk.live = deskWorkerLive{}
+	desk.ClearLive()
+}
+
+func (h *Host) exportDeskRecap(kind, summary, rootCause, nextAction, nextPrompt string) {
+	if h.isDeskHost() || strings.TrimSpace(summary) == "" {
+		return
+	}
+	if _, ok := desk.Current(); !ok {
+		return
+	}
+	_ = desk.WriteRecap(desk.Recap{
+		TurnSeq:    h.dsk.turnSeq,
+		Kind:       kind,
+		Summary:    summary,
+		RootCause:  rootCause,
+		NextAction: nextAction,
+		NextPrompt: nextPrompt,
+		UpdatedAt:  time.Now(),
+	})
+	h.dsk.lastRecapTurn = h.dsk.turnSeq
+	h.dsk.lastRecapKind = kind
+}
+
 func (h *Host) recordDeskTurnOutcome(stopErr error, stopReason core.StopReason) {
 	if h.isDeskHost() {
 		return
+	}
+	h.clearDeskLive()
+	h.dsk.turnSeq++
+	if b := h.currentGitBranch(); b != "" {
+		h.dsk.gitBranch = b
 	}
 	switch {
 	case stopErr != nil && stopReason != core.StopCanceled:
@@ -909,7 +1175,7 @@ func (h *Host) releaseDeskOnSwitch() {
 		desk.Release()
 	}
 	h.resetDeskWorkerState()
-	h.agentReloadPending = true
+	h.syncDeskToolsReload()
 	h.requeueDeskReminder()
 	h.refreshStatus()
 }
@@ -930,9 +1196,13 @@ func (h *Host) reclaimDeskOnResume() {
 				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Could not reconnect to Desk as %s: %v", m.Name, err))
 				return
 			}
-			h.dsk.explicit = h.runOpts.DeskMode == setting.DeskModeJoin
-			h.dsk.hostOnline = desk.HostOnline()
-			h.agentReloadPending = true
+			h.dsk.explicit.Store(h.runOpts.DeskMode == setting.DeskModeJoin)
+			h.dsk.hostOnline.Store(desk.HostOnline())
+			h.dsk.turnSeq = reclaimed.TurnSeq
+			if strings.TrimSpace(reclaimed.Role) != "" && !strings.EqualFold(reclaimed.Role, "Untitled Session") {
+				h.dsk.roleLocked = true
+			}
+			h.syncDeskToolsReload()
 			h.requeueDeskReminder()
 			h.startDeskPolling()
 			h.syncDeskState()
@@ -949,10 +1219,11 @@ func (h *Host) deskStatusSnapshot() (selfName string, online bool) {
 		return "", false
 	}
 	self, ok := desk.Current()
-	if !ok || (!h.dsk.explicit && !h.dsk.hostOnline) {
+	online = h.dsk.hostOnline.Load()
+	if !ok || (!h.dsk.explicit.Load() && !online) {
 		return "", false
 	}
-	return self.Name, h.dsk.hostOnline
+	return self.Name, online
 }
 
 func (h *Host) handleDeskCommand(rawArgs string) {
@@ -994,7 +1265,7 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 		}
 		h.resetDeskWorkerState()
 		_ = desk.Leave()
-		h.agentReloadPending = true
+		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 		h.refreshStatus()
 		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk (any active Group membership is unchanged).")

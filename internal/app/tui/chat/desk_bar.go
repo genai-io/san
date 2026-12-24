@@ -15,8 +15,11 @@ import (
 )
 
 const (
-	DeskTargetDesk     = desk.DeskName
-	DeskTargetOverflow = "+more"
+	DeskTargetDesk       = desk.DeskName
+	DeskTargetDeskToggle = "+desk-toggle"
+	DeskTargetOverflow   = "+more"
+	DeskTargetOffline    = "+offline"
+	DeskTargetAttention  = "+attention"
 )
 
 type DeskBarMember struct {
@@ -29,9 +32,14 @@ type DeskBarMember struct {
 }
 
 type DeskBarState struct {
-	ActiveTarget string
-	DeskUnread   bool
-	Members      []DeskBarMember
+	ActiveTarget     string
+	SelectedMember   string
+	DeskUnread       bool
+	DeskStreaming    bool
+	AttentionCount   int
+	BgApprovalMember string
+	BgApprovalCount  int
+	Members          []DeskBarMember
 }
 
 type deskBarHit struct {
@@ -41,11 +49,12 @@ type deskBarHit struct {
 
 type DeskBar struct {
 	tui.Node
-	state    DeskBarState
-	frame    int
-	onSelect func(target string)
-	hits     []deskBarHit
-	overflow []DeskBarMember
+	state     DeskBarState
+	frame     int
+	onSelect  func(target string)
+	onContext func(target string)
+	hits      []deskBarHit
+	overflow  []DeskBarMember
 }
 
 var _ tui.MouseHandler = (*DeskBar)(nil)
@@ -57,12 +66,21 @@ func NewDeskBar(onSelect func(target string)) *DeskBar {
 	}
 }
 
+func (b *DeskBar) SetContextHandler(onContext func(target string)) {
+	b.onContext = onContext
+}
+
 func (b *DeskBar) Update(state DeskBarState) {
 	if state.ActiveTarget == "" {
 		state.ActiveTarget = DeskTargetDesk
 	}
 	if state.ActiveTarget == b.state.ActiveTarget &&
+		state.SelectedMember == b.state.SelectedMember &&
 		state.DeskUnread == b.state.DeskUnread &&
+		state.DeskStreaming == b.state.DeskStreaming &&
+		state.AttentionCount == b.state.AttentionCount &&
+		state.BgApprovalMember == b.state.BgApprovalMember &&
+		state.BgApprovalCount == b.state.BgApprovalCount &&
 		slices.Equal(state.Members, b.state.Members) {
 		return
 	}
@@ -81,7 +99,24 @@ func (b *DeskBar) OverflowMembers() []DeskBarMember {
 }
 
 func (b *DeskBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	if e.Type != term.MousePress || e.Button != term.MouseLeft || e.Y != 0 {
+	if e.Type != term.MousePress || e.Y != 0 {
+		return tui.MouseResult{}
+	}
+	if e.Button == term.MouseRight {
+		if b.onContext == nil {
+			return tui.MouseResult{}
+		}
+		for _, hit := range b.hits {
+			if e.X >= hit.start && e.X < hit.end {
+				if hit.target != DeskTargetDesk && hit.target != DeskTargetDeskToggle && hit.target != DeskTargetOverflow && hit.target != DeskTargetOffline && hit.target != DeskTargetAttention {
+					b.onContext(hit.target)
+					return tui.MouseResult{Handled: true}
+				}
+			}
+		}
+		return tui.MouseResult{}
+	}
+	if e.Button != term.MouseLeft {
 		return tui.MouseResult{}
 	}
 	for _, hit := range b.hits {
@@ -111,9 +146,9 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		state := b.state
 		frame := b.frame
 
-		inset := 1
+		rightInset := 2
 		if cols < 32 {
-			inset = 0
+			rightInset = 0
 		}
 		var line strings.Builder
 		b.hits = b.hits[:0]
@@ -124,33 +159,54 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			line.WriteString(s)
 			x += ansi.Width(s)
 		}
-		if inset > 0 {
-			write(" ")
-		}
 
-		deskText := renderDeskTab(th, state.ActiveTarget == DeskTargetDesk, state.DeskUnread)
+		deskText, deskClickTarget := renderSingleDeskTab(th, state, frame)
 		deskStart := x
 		write(deskText)
-		b.hits = append(b.hits, deskBarHit{target: DeskTargetDesk, start: deskStart, end: x})
+		b.hits = append(b.hits, deskBarHit{target: deskClickTarget, start: deskStart, end: x})
+		activeStart, activeEnd := -1, -1
+		if state.ActiveTarget == "" || state.ActiveTarget == DeskTargetDesk {
+			activeStart, activeEnd = deskStart, x
+		}
 
 		entries := orderDeskBarEntries(state.Members)
 		if len(entries) == 0 {
 			hint := "  " + th.Fg(th.Dim, "no sessions yet · open san in any terminal")
-			if x+ansi.Width(hint) < cols-inset {
+			if x+ansi.Width(hint) < cols-rightInset {
 				write(hint)
 			}
-			return b.finalizeRender(line.String(), th, cols)
+			return b.finalizeRender(line.String(), th, cols, activeStart, activeEnd)
 		}
 
-		rightMeta := renderDeskBarRightMeta(th, state.Members)
+		// Keep the top bar focused on active (online) sessions; only show an
+		// offline session tab if the user explicitly navigated into it.
+		var visibleEntries []deskBarEntry
+		var hiddenOffline []DeskBarMember
+		hasOnline := false
+		for _, entry := range entries {
+			if entryHasOnline(entry) {
+				hasOnline = true
+				visibleEntries = append(visibleEntries, entry)
+				continue
+			}
+			for _, m := range entry.members {
+				if m.Name == state.ActiveTarget {
+					visibleEntries = append(visibleEntries, deskBarEntry{members: []DeskBarMember{m}})
+				} else {
+					hiddenOffline = append(hiddenOffline, m)
+				}
+			}
+		}
+
+		rightMeta, rightClickable := renderDeskBarRightMeta(th, state, frame)
 		rightMetaW := ansi.Width(rightMeta)
 		rightReserve := 0
 		if rightMetaW > 0 && cols >= 68 {
 			rightReserve = rightMetaW + 3
 		}
 
-		maxX := cols - inset - rightReserve
-		sep := th.Fg(th.Dim, "  │  ")
+		maxX := cols - rightInset - rightReserve
+		sep := th.Fg(th.Border, "  │  ")
 		sepW := ansi.Width(sep)
 		overflowReserve := ansi.Width(fmt.Sprintf("   ○ +%d", len(state.Members)))
 
@@ -158,7 +214,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 		shownAny := false
 		sepWritten := false
 		prevOnline := true
-		for i, entry := range entries {
+		for i, entry := range visibleEntries {
 			entryOnline := entryHasOnline(entry)
 			gap := ""
 			if !sepWritten {
@@ -168,13 +224,13 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			} else {
 				gap = "   "
 			}
-			hasMore := i < len(entries)-1
+			hasMore := i < len(visibleEntries)-1
 			reserve := 0
 			if hasMore || len(folded) > 0 {
 				reserve = overflowReserve
 			}
 
-			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, frame)
+			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, state.SelectedMember, frame)
 			if segText == "" {
 				continue
 			}
@@ -188,14 +244,18 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 			baseX := x
 			write(segText)
 			for _, h := range segHits {
-				b.hits = append(b.hits, deskBarHit{target: h.target, start: baseX + h.start, end: baseX + h.end})
+				hs, he := baseX+h.start, baseX+h.end
+				b.hits = append(b.hits, deskBarHit{target: h.target, start: hs, end: he})
+				if h.target == state.ActiveTarget {
+					activeStart, activeEnd = hs, he
+				}
 			}
 			shownAny = true
 			prevOnline = entryOnline
 		}
 
 		if len(folded) > 0 {
-			b.overflow = folded
+			b.overflow = append(folded, hiddenOffline...)
 			pill := th.Fg(th.Muted, fmt.Sprintf("○ +%d", len(folded)))
 			pillW := ansi.Width(pill)
 			var prefix string
@@ -213,21 +273,50 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 				write(pill)
 				b.hits = append(b.hits, deskBarHit{target: DeskTargetOverflow, start: start, end: x})
 			}
-		}
-
-		if rightReserve > 0 {
-			targetStart := cols - inset - rightMetaW
-			if pad := targetStart - x; pad >= 2 {
-				line.WriteString(strings.Repeat(" ", pad))
-				line.WriteString(rightMeta)
+		} else if len(hiddenOffline) > 0 {
+			b.overflow = hiddenOffline
+			label := fmt.Sprintf("◌ +%d", len(hiddenOffline))
+			if !hasOnline {
+				label = fmt.Sprintf("◌ +%d offline", len(hiddenOffline))
+			}
+			pill := th.Fg(th.Dim, label)
+			pillW := ansi.Width(pill)
+			var prefix string
+			switch {
+			case x+sepW+pillW <= maxX:
+				prefix = sep
+			case shownAny && x+3+pillW <= maxX:
+				prefix = "   "
+			case x+1+pillW <= maxX:
+				prefix = " "
+			}
+			if prefix != "" && x+ansi.Width(prefix)+pillW <= maxX {
+				write(prefix)
+				start := x
+				write(pill)
+				b.hits = append(b.hits, deskBarHit{target: DeskTargetOffline, start: start, end: x})
 			}
 		}
 
-		return b.finalizeRender(line.String(), th, cols)
+		if rightReserve > 0 {
+			targetStart := cols - rightInset - rightMetaW
+			if pad := targetStart - x; pad >= 2 {
+				line.WriteString(strings.Repeat(" ", pad))
+				x += pad
+				start := x
+				line.WriteString(rightMeta)
+				x += rightMetaW
+				if rightClickable {
+					b.hits = append(b.hits, deskBarHit{target: DeskTargetAttention, start: start, end: x})
+				}
+			}
+		}
+
+		return b.finalizeRender(line.String(), th, cols, activeStart, activeEnd)
 	})
 }
 
-func (b *DeskBar) finalizeRender(row string, th *theme.Theme, cols int) []string {
+func (b *DeskBar) finalizeRender(row string, th *theme.Theme, cols, activeStart, activeEnd int) []string {
 	if ansi.Width(row) > cols {
 		row = ansi.Truncate(row, cols, "")
 	}
@@ -244,11 +333,11 @@ func (b *DeskBar) finalizeRender(row string, th *theme.Theme, cols int) []string
 		}
 	}
 	b.hits = clipped
-	return []string{row, renderDeskHairline(th, cols)}
+	return []string{row, renderDeskHairline(th, cols, activeStart, activeEnd)}
 }
 
 func deskOnlineColor(th *theme.Theme) theme.Color {
-	return adaptiveHex(th, "#10B981", "#059669")
+	return adaptiveHex(th, "#34D399", "#059669")
 }
 
 func sanitizeSingleLine(s string) string {
@@ -277,49 +366,91 @@ func sanitizeMultiline(s string) string {
 	return b.String()
 }
 
-func renderDeskBarRightMeta(th *theme.Theme, members []DeskBarMember) string {
+func renderDeskBarRightMeta(th *theme.Theme, state DeskBarState, _ int) (string, bool) {
+	amber := adaptiveHex(th, "#FBBF24", "#B45309")
+	if state.BgApprovalCount > 0 {
+		if state.BgApprovalCount == 1 && state.BgApprovalMember != "" {
+			return th.Fg(amber, fmt.Sprintf("◉ %s approval", sanitizeSingleLine(state.BgApprovalMember))), true
+		}
+		return th.Fg(amber, fmt.Sprintf("◉ %d approvals", state.BgApprovalCount)), true
+	}
 	approvals := 0
-	for _, m := range members {
+	for _, m := range state.Members {
 		if m.Online && m.State == desk.Approval {
 			approvals++
 		}
 	}
 	if approvals > 0 {
-		return th.Fg(adaptiveHex(th, "#F59E0B", "#B45309"), fmt.Sprintf("◉ %d awaiting approval", approvals))
+		return th.Fg(amber, fmt.Sprintf("◉ %d awaiting approval", approvals)), true
 	}
-	return th.Fg(th.Dim, "Tab ⇄ · Alt+M")
+	if state.AttentionCount > 0 {
+		return th.Fg(amber, fmt.Sprintf("◉ %d pending", state.AttentionCount)), true
+	}
+	return th.Fg(th.Dim, "Tab ⇄ · Alt+M"), false
 }
 
-func renderDeskHairline(th *theme.Theme, width int) string {
-	return th.Fg(th.Border, strings.Repeat("─", max(1, width)))
+func renderDeskHairline(th *theme.Theme, width, activeStart, activeEnd int) string {
+	if width <= 0 {
+		return ""
+	}
+	if activeStart < 0 || activeEnd <= activeStart || activeStart >= width {
+		return th.Fg(th.Border, strings.Repeat("─", width))
+	}
+	if activeEnd > width {
+		activeEnd = width
+	}
+	var b strings.Builder
+	if activeStart > 0 {
+		b.WriteString(th.Fg(th.Border, strings.Repeat("─", activeStart)))
+	}
+	b.WriteString(th.Fg(th.Focus, strings.Repeat("━", activeEnd-activeStart)))
+	if activeEnd < width {
+		b.WriteString(th.Fg(th.Border, strings.Repeat("─", width-activeEnd)))
+	}
+	return b.String()
 }
 
-func renderDeskTab(th *theme.Theme, active, unread bool) string {
+func renderSingleDeskTab(th *theme.Theme, state DeskBarState, frame int) (string, string) {
+	active := state.ActiveTarget == "" || state.ActiveTarget == DeskTargetDesk
 	glyphColor := th.Muted
-	if active {
-		glyphColor = th.Accent
+	if state.DeskStreaming {
+		blueSeq := [6]theme.Color{
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#2B6CB0", "#3B82F6"),
+			adaptiveHex(th, "#60A5FA", "#2563EB"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#93C5FD", "#1D4ED8"),
+			adaptiveHex(th, "#60A5FA", "#2563EB"),
+		}
+		glyphColor = breathColor(frame, blueSeq)
+	} else if active {
+		glyphColor = th.Focus
 	}
-	glyph := th.Fg(glyphColor, "◎")
 	label := "Desk"
 	if active {
-		label = th.Style().Fg(th.TextBright).Bold().Underline().Render(label)
+		label = th.Style().Fg(th.TextBright).Bold().Render(label)
 	} else {
 		label = th.Fg(th.Muted, label)
 	}
 	dot := ""
-	if unread && !active {
+	if state.DeskUnread {
 		dot = " " + th.Fg(deskOnlineColor(th), "•")
 	}
-	return glyph + " " + label + dot
+	clickTarget := DeskTargetDesk
+	if active {
+		clickTarget = DeskTargetDeskToggle
+	}
+	return th.Fg(glyphColor, "⊞") + " " + label + dot, clickTarget
 }
 
-func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget string, frame int) (string, []deskBarHit) {
+func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selectedMember string, _ int) (string, []deskBarHit) {
 	if len(entry.members) == 0 {
 		return "", nil
 	}
+	onBoard := activeTarget == "" || activeTarget == DeskTargetDesk
 	if entry.group == "" || len(entry.members) == 1 {
 		m := entry.members[0]
-		s := renderDeskMember(th, m, activeTarget == m.Name, frame)
+		s := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
 		return s, []deskBarHit{{target: m.Name, start: 0, end: ansi.Width(s)}}
 	}
 	var out strings.Builder
@@ -330,29 +461,27 @@ func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget string
 		pos += ansi.Width(s)
 	}
 	online := entryHasOnline(entry)
-	bracketColor := adaptiveHex(th, "#4B5563", "#94A3B8")
+	bracketColor := adaptiveHex(th, "#6B7280", "#64748B")
 	appendStr(th.Fg(bracketColor, "[ "))
 	if grp := sanitizeSingleLine(entry.group); grp != "" {
 		appendStr(th.Fg(th.Dim, grp+" · "))
 	}
 	for i, m := range entry.members {
 		if i > 0 {
+			railColor := th.Dim
 			if online {
-				appendStr(renderGroupFlowRail(th, frame+i))
-			} else {
-				appendStr(th.Fg(th.Dim, " ───── "))
+				railColor = adaptiveHex(th, "#6B7280", "#94A3B8")
 			}
+			appendStr(th.Fg(railColor, " ─── "))
 		}
 		start := pos
-		ms := renderDeskMember(th, m, activeTarget == m.Name, frame)
+		ms := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
 		appendStr(ms)
 		hits = append(hits, deskBarHit{target: m.Name, start: start, end: pos})
 	}
 	appendStr(th.Fg(bracketColor, " ]"))
 	return out.String(), hits
 }
-
-var deskSpinGlyphs = [...]string{"◜", "◠", "◝", "◞", "◡", "◟"}
 
 func entryHasOnline(entry deskBarEntry) bool {
 	for _, m := range entry.members {
@@ -363,7 +492,7 @@ func entryHasOnline(entry deskBarEntry) bool {
 	return false
 }
 
-func renderDeskMember(th *theme.Theme, m DeskBarMember, active bool, frame int) string {
+func renderDeskMember(th *theme.Theme, m DeskBarMember, active, selectedOnBoard, onBoard bool) string {
 	var glyph string
 	var gColor theme.Color
 	switch {
@@ -371,46 +500,14 @@ func renderDeskMember(th *theme.Theme, m DeskBarMember, active bool, frame int) 
 		glyph = "◌"
 		gColor = th.Dim
 	case m.State == desk.Approval:
-		if (frame/2)%2 == 0 {
-			glyph = "◉"
-		} else {
-			glyph = "◎"
-		}
-		amberSeq := [6]theme.Color{
-			adaptiveHex(th, "#B45309", "#B45309"),
-			adaptiveHex(th, "#D97706", "#C2410C"),
-			adaptiveHex(th, "#F59E0B", "#D97706"),
-			adaptiveHex(th, "#FBBF24", "#EA580C"),
-			adaptiveHex(th, "#F59E0B", "#D97706"),
-			adaptiveHex(th, "#D97706", "#C2410C"),
-		}
-		gColor = breathColor(frame, amberSeq)
+		glyph = "◉"
+		gColor = adaptiveHex(th, "#F59E0B", "#D97706")
 	case m.State == desk.Working:
-		idx := ((frame % len(deskSpinGlyphs)) + len(deskSpinGlyphs)) % len(deskSpinGlyphs)
-		glyph = deskSpinGlyphs[idx]
-		blueSeq := [6]theme.Color{
-			adaptiveHex(th, "#38BDF8", "#0284C7"),
-			adaptiveHex(th, "#60A5FA", "#2563EB"),
-			adaptiveHex(th, "#818CF8", "#4F46E5"),
-			adaptiveHex(th, "#60A5FA", "#2563EB"),
-			adaptiveHex(th, "#38BDF8", "#0284C7"),
-			adaptiveHex(th, "#22D3EE", "#0891B2"),
-		}
-		gColor = breathColor(frame, blueSeq)
+		glyph = "●"
+		gColor = adaptiveHex(th, "#38BDF8", "#0284C7")
 	case m.LastOutcome == desk.OutcomeError:
 		glyph = "⊘"
 		gColor = th.Error
-	case m.Unread:
-		glyph = "●"
-		mintSeq := [6]theme.Color{
-			adaptiveHex(th, "#059669", "#047857"),
-			adaptiveHex(th, "#10B981", "#059669"),
-			adaptiveHex(th, "#34D399", "#10B981"),
-			adaptiveHex(th, "#6EE7B7", "#059669"),
-			adaptiveHex(th, "#34D399", "#10B981"),
-			adaptiveHex(th, "#10B981", "#047857"),
-		}
-		gColor = breathColor(frame/2, mintSeq)
 	default:
 		glyph = "●"
 		gColor = deskOnlineColor(th)
@@ -418,46 +515,18 @@ func renderDeskMember(th *theme.Theme, m DeskBarMember, active bool, frame int) 
 
 	var nameStyle theme.Style
 	switch {
-	case active:
-		nameStyle = th.Style().Fg(th.TextBright).Bold().Underline()
+	case active || selectedOnBoard:
+		nameStyle = th.Style().Fg(th.TextBright).Bold()
 	case !m.Online:
 		nameStyle = th.Style().Fg(th.Dim)
 	case m.Unread:
 		nameStyle = th.Style().Fg(th.TextBright).Bold()
+	case onBoard:
+		nameStyle = th.Style().Fg(th.Muted)
 	default:
 		nameStyle = th.Style().Fg(th.Text)
 	}
 	return th.Fg(gColor, glyph) + " " + nameStyle.Render(sanitizeSingleLine(m.Name))
-}
-
-func renderGroupFlowRail(th *theme.Theme, frame int) string {
-	railDim := adaptiveHex(th, "#374151", "#CBD5E1")
-	beadTail := adaptiveHex(th, "#3B82F6", "#60A5FA")
-	beadCore := adaptiveHex(th, "#38BDF8", "#2563EB")
-	step := ((frame % 8) + 8) % 8
-	pos := step
-	if pos > 4 {
-		pos = 8 - pos
-	}
-	chars := [5]string{"─", "─", "─", "─", "─"}
-	colors := [5]theme.Color{railDim, railDim, railDim, railDim, railDim}
-	chars[pos] = "●"
-	colors[pos] = beadCore
-	if pos > 0 {
-		chars[pos-1] = "━"
-		colors[pos-1] = beadTail
-	}
-	if pos < 4 {
-		chars[pos+1] = "━"
-		colors[pos+1] = beadTail
-	}
-	var b strings.Builder
-	b.WriteByte(' ')
-	for i := range chars {
-		b.WriteString(th.Fg(colors[i], chars[i]))
-	}
-	b.WriteByte(' ')
-	return b.String()
 }
 
 func OrderDeskBarMembers(members []DeskBarMember) []string {
