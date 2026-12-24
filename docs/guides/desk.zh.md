@@ -84,39 +84,18 @@
 - **跨会话文件编辑冲突预警**：Worker 每次执行 `Write`/`Edit` 后将规范化的文件路径记录到 `state.json`；当两个及以上在线会话编辑同一文件时，Desk 立即发出冲突警告并在 `/brief` 与 Desk AI 上下文中提示。
 - **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `DeskSession(inspect)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合在权限网关层硬拒绝所有非只读工具（含 `Bash`、`Write`、`Edit`、`DeskMessage`、`DeskGroup` 等）。
 
-## 上下文、压缩与 KV-Cache 生命周期
+## Context 与 KV-Cache 生命周期
 
-Desk 严格区分**静态前缀上下文**（随 System Prompt / Tool Schema 驻留 KV Cache，不随回合重复）与**动态会话状态**（`<system-reminder source="desk">`），确保开启或关闭 Desk 不会打断普通会话的 KV Cache。
+Desk 将静态 System/工具前缀与动态 `<system-reminder source="desk">` 分离，启停 Desk 或触发压缩均不破坏 KV Cache。
 
-### 对原有 `san` 会话（Worker）增加了什么
-
-| 运行状态 | System Prompt 与工具定义 | 动态 `<system-reminder source="desk">` | 磁盘状态文件（`live.json` / `recap.json`） |
-|---|---|---|---|
-| **关闭 Desk**（`--no-desk` / `SAN_DESK=0`） | 完全不变（`SendMessage` 本身就是子代理、Group 与 Desk 共用的静态工具） | 无（0 字节） | 无 |
-| **自动挂载，但 `san desk` 未启动** | 完全不变 | 无（0 字节） | 仅维护 `state.json`；Host 离线时不写 `live.json` |
-| **`san desk` 在线**（或显式 `--desk` / `/desk`） | 完全不变（不触发工具重载，**KV Cache 保持热命中**） | 仅注入**一次**（约 95 tokens：本机名称、何时使用 `SendMessage(to="desk")`、`<desk-message origin=...>` 规则）；仅在改名或切换 `hold` 时更新 | 运行中节流写 `live.json`；需要诊断时复用热缓存旁路生成 `recap.json` |
-| **收到来自 Desk 的指令** | — | 以 `<desk-message kind="..." origin="user\|desk-ai">` 随用户消息送达 | — |
-
-### `san desk` 宿主会话本身包含什么
-
-- **静态缓存 System Prompt 与极简工具集**：Desk 直接替换默认的 coding-agent Identity，在静态缓存 System Prompt 中定义 Chief-of-Staff 身份与协作/安全规则（`<desk-report untrusted="true">`、默认聚焦活跃会话），整段会话只占一次、不随状态刷新重复。工具集精简为 7 个必需工具：`DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`、`Read`、`Bash`/`PowerShell`（保持权限门控，并在只读 `assist` 唤醒中硬禁止）与 `AskUserQuestion`；其余编码/单仓工具（`Edit`、`Write`、`Agent`、`AgentStop`、`SendMessage`、`Skill`、`Cron`、`WebSearch`、`WebFetch`）及单仓上下文（项目级 `AGENTS.md`、Skills 目录、Subagent 模型池、Auto Memory、Auto Skill、Auto Recap、`GitBar`、Ghost 补全）全部关闭。
-- **动态 `<system-reminder source="desk">`**：纯实时状态快照——当前自治模式（`manual` / `assist` / `auto`）、在线活跃会话摘要（离线会话仅保留数量提示）、跨会话文件编辑冲突、活跃 Watch 规则，以及**尚未送达过的新 Worker 汇报**（送达后立即清空，后续回合不再重复灌入，`auto` 模式唤醒也不会重复注入）。
-
-### 启动、关闭与上下文压缩的影响
-
-- **启动 / 接入**：在普通 `san` 已进行到一半时再启动 `san desk`，不会改动 Worker 的 System Prompt 或工具列表，仅在下一轮增量附带一次 `<system-reminder source="desk">`，原有前缀 KV Cache 完整保留。
-- **关闭 / 离开 / 离线**：关闭 `san desk` 后 Worker 停止写 `live.json` 并移除 Desk 提醒，不重建运行时；Worker 退出后变为离线（折叠进 `OFFLINE` 区域，且从 Desk AI 活跃上下文中排除），后续 `/resume` 会自动认领原名并保留自定义 Role。
-- **自动压缩与手动 `/compact`**：压缩时会自动剥离历史对话中的旧 `<system-reminder>`；压缩完成后，**自动压缩**直接向压缩摘要附带一份最新 `<system-reminder source="desk">` 并同步去重状态（下一轮不会重复发），**手动 `/compact`** 重置提醒队列并在下一轮用户输入时重新注入一份最新 Desk 状态；Desk Host 的静态总控规则位于 System Prompt 中，历次压缩均自动保留。
-
-### Context 变化过程样例
-
-#### 1. `san desk` 宿主实例
+### 1. `san desk` 宿主实例
 
 ```text
 [静态 KV 缓存前缀 — 仅首次建立，压缩后原样保留]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
          + <behavior> + <rules>（通过 Desk 工具编排 · 默认聚焦活跃会话 · <desk-report untrusted="true"> 安全规则）
 Tools:   DeskSession, DeskMessage, DeskGroup, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
+         （已关闭 Edit/Write/Agent/AgentStop/SendMessage/Skill/Cron/WebSearch/WebFetch 及单仓项目记忆）
 
 [Turn 1 — 用户问“现在各会话在干嘛？”]
 User:    现在各会话在干嘛？
@@ -143,27 +122,27 @@ User:    总结下 api 的汇报
          （送达后 pendingReports 立即清空 -> Turn 3 不再重复注入）
 
 [Turn 3 — 活跃状态无变化，用户说“让 web 执行构建”]
-         （静态前缀不变；ProviderDesk 内容未变化 -> 去重跳过，0 字节新增 reminder）
+         （ProviderDesk 内容未变化 -> 去重跳过，0 字节新增 reminder）
 User:    让 web 执行构建
 
 [上下文压缩后]
-         静态 System + 7 个工具保持不变；历史旧 <system-reminder> 被剥离；
-         自动压缩直接随摘要附带 1 份最新 <system-reminder source="desk">，手动 /compact 在下一轮用户消息补发 1 份。
+         静态 System + 7 个工具原样保留；历史旧 <system-reminder> 被剥离；
+         自动压缩随摘要附带 1 份最新 <system-reminder source="desk">，手动 /compact 在下一轮用户消息补发 1 份。
 ```
 
-#### 2. 被 Desk 管理的 `san` Worker 实例（`api`）
+### 2. 被 Desk 管理的 `san` Worker 实例（`api`）
 
 ```text
 [静态 KV 缓存前缀 — 无论 san desk 开不开都完全不变]
 System:  You are a coding agent running in a terminal. + <behavior> + <rules>
 Tools:   完整编码工具集（SendMessage 始终在静态工具集中）
 
-[Turn 1 — san desk 未启动]
+[Turn 1 — san desk 未启动（或 --no-desk / SAN_DESK=0）]
 User:    修复 coupon 越界 bug
          <system-reminder source="environment">...</system-reminder>
-         （无任何 Desk reminder，0 字节额外上下文，不写 live.json）
+         （0 字节 Desk 上下文，不写 live.json）
 
-[Turn 2 — 用户启动 san desk，并从 Desk 发来一条消息]
+[Turn 2 — san desk 启动并从 Desk 发来一条消息]
          （静态 System 与 Tools 零改动 -> KV Cache 保持热命中）
 User:    <desk-message kind="message" from="desk" origin="user" sent="...">
          顺便检查下 Redis 超时配置

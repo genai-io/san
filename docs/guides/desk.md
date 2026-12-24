@@ -84,39 +84,18 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
 - **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `DeskSession(inspect)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, non-read-only tools (`Bash`, `Write`, `Edit`, `DeskMessage`, `DeskGroup`, etc.) are hard-denied at the permission gate.
 
-## Context, Compaction & KV-Cache Lifecycle
+## Context & KV-Cache Lifecycle
 
-Desk separates **static prefix context** (cached once in the prompt KV cache) from **dynamic session state** (`<system-reminder source="desk">`) so turning Desk on or off never invalidates a worker's KV cache.
+Desk separates static system/tool prefixes from dynamic `<system-reminder source="desk">` blocks so starting, stopping, or compacting never invalidates KV cache.
 
-### What Desk adds to a normal `san` session (worker)
-
-| State | System prompt & tools | Dynamic `<system-reminder source="desk">` | Disk telemetry (`live.json` / `recap.json`) |
-|---|---|---|---|
-| **Desk disabled** (`--no-desk` / `SAN_DESK=0`) | Unchanged (`SendMessage` is always part of the static toolset for subagents, groups, and Desk) | None (0 bytes) | None |
-| **Auto-joined, `san desk` not running** | Unchanged | None (0 bytes) | `state.json` only; `live.json` writes are gated off while host is offline |
-| **`san desk` online** (or explicit `--desk` / `/desk`) | Unchanged (no tool-schema rebuild, **KV cache stays warm**) | Emitted **once** (~95 tokens: Desk name, when to call `SendMessage(to="desk")`, `<desk-message origin=...>` rules); re-emitted only if name or `hold` changes | `live.json` streams while running; `recap.json` generated via warm-cache aside call when requested |
-| **Messages from Desk** | — | Delivered as `<desk-message kind="..." origin="user\|desk-ai">` in the user turn | — |
-
-### What `san desk` host carries itself
-
-- **Static KV-cached system prompt & minimal toolset**: Desk replaces the default coding-agent identity with its own Chief-of-Staff identity and static coordination/security rules (`<desk-report untrusted="true">`, focus on active sessions) in the cached system prompt — never repeated across turns. Its toolset is trimmed to 7 essential tools: `DeskSession`, `DeskMessage`, `DeskGroup`, `DeskWatch`, `Read`, `Bash`/`PowerShell` (permission-gated; denied on read-only `assist` wakeups), and `AskUserQuestion`. Coding/single-repo tools (`Edit`, `Write`, `Agent`, `AgentStop`, `SendMessage`, `Skill`, `Cron`, `WebSearch`, `WebFetch`) and single-repo context (`ProviderMemoryProject`, `ProviderSkillsDirectory`, `ProviderSubagentModels`, Auto Memory, Auto Skill, Auto Recap, `GitBar`, ghost suggestions) are disabled.
-- **Dynamic `<system-reminder source="desk">`**: Pure live state only — current autonomy mode (`manual` / `assist` / `auto`), active attached sessions (offline sessions omitted except for a compact count), active file overlaps, active watches, and undelivered worker reports (cleared once delivered; never re-dumped on subsequent turns or duplicated on `auto` wakeups).
-
-### Lifecycle impact (startup, shutdown, compaction)
-
-- **Startup / Join**: Starting `san desk` while a worker is already mid-conversation never mutates the worker's system prompt or tool definitions; the worker simply appends `<system-reminder source="desk">` on its next turn (prefix KV cache preserved).
-- **Shutdown / Leave / Offline**: Closing `san desk` stops `live.json` streaming and removes the Desk reminder cleanly without rebuilding the worker runtime. Closing a worker transitions its `state.json` to offline (hidden under Desk's collapsed `OFFLINE` section and excluded from Desk AI's active list) and auto-reclaims its identity on `/resume` without overwriting custom roles.
-- **Auto & manual compaction**: Compaction strips historical `<system-reminder>` blocks from summarized turns, then restores current Desk context cleanly: auto-compaction attaches one fresh `<system-reminder source="desk">` to the compacted summary and primes reminder dedup (no duplicate emission on the next turn); manual `/compact` resets the reminder queue and re-emits one fresh Desk reminder on the next user turn. Desk host's static coordination rules live in the system prompt and survive every compaction automatically.
-
-### Context Progression Examples
-
-#### 1. `san desk` host instance
+### 1. `san desk` host instance
 
 ```text
 [Static KV-cached prefix — sent once, survives compaction]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
          + <behavior> + <rules> (coordinate via Desk tools · focus on active · untrusted <desk-report>)
 Tools:   DeskSession, DeskMessage, DeskGroup, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
+         (Edit, Write, Agent, AgentStop, SendMessage, Skill, Cron, WebSearch, WebFetch & project memory disabled)
 
 [Turn 1 — user asks "What are the sessions doing?"]
 User:    What are the sessions doing?
@@ -143,7 +122,7 @@ User:    Summarize api's report
          (pendingReports cleared after dispatch -> not repeated on Turn 3)
 
 [Turn 3 — nothing changed on Desk, user asks "Tell web to build"]
-         (Static prefix unchanged; ProviderDesk unchanged -> deduped, 0 reminder bytes added)
+         (ProviderDesk unchanged -> deduped, 0 reminder bytes added)
 User:    Tell web to build
 
 [After compaction]
@@ -151,20 +130,20 @@ User:    Tell web to build
          one fresh <system-reminder source="desk"> attached (auto-compact) or emitted on next turn (/compact).
 ```
 
-#### 2. Managed `san` worker instance (`api`)
+### 2. Managed `san` worker instance (`api`)
 
 ```text
-[Static KV-cached prefix — unchanged regardless of whether san desk is running]
+[Static KV-cached prefix — unchanged whether san desk is running or not]
 System:  You are a coding agent running in a terminal. + <behavior> + <rules>
-Tools:   Full coding toolset (SendMessage is always present in the static toolset)
+Tools:   Standard coding toolset (SendMessage is always in the static toolset)
 
-[Turn 1 — san desk is NOT running]
+[Turn 1 — san desk is NOT running (or --no-desk / SAN_DESK=0)]
 User:    Fix the coupon bug
          <system-reminder source="environment">...</system-reminder>
-         (No Desk reminder, 0 Desk bytes, no live.json writes)
+         (0 Desk bytes; live.json writes gated off)
 
-[Turn 2 — user starts san desk and sends a message from Desk]
-         (Static System + Tools untouched -> KV cache stays warm!)
+[Turn 2 — san desk starts and sends a message from Desk]
+         (Static System + Tools untouched -> KV cache stays warm)
 User:    <desk-message kind="message" from="desk" origin="user" sent="...">
          Also check Redis timeout
          </desk-message>
@@ -179,7 +158,7 @@ User:    <desk-message kind="message" from="desk" origin="user" sent="...">
 User:    Run go test ./...
 
 [san desk closes -> Turn 4]
-         (Static System + Tools still untouched -> KV cache stays warm!)
+         (Static System + Tools untouched -> KV cache stays warm)
 User:    Commit the fix
          <system-reminder source="desk">...removed...</system-reminder>  (emitted once; live.json writes stop)
 
