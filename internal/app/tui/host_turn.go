@@ -693,6 +693,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		}
 		return h.cwd
 	}
+	params.AllowCrossDirResume = !h.activeProfile().ValidateResumeCWD
 	params.Tasks = h.tasks
 	params.Plugins = h.plugins
 	if h.runtime != nil {

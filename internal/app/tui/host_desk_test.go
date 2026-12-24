@@ -14,11 +14,13 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -766,6 +768,20 @@ func TestDeskDedicatedSessionStoreAndCrossDirResume(t *testing.T) {
 	if !strings.Contains(replayed, "coordinate backend and web") {
 		t.Fatalf("expected resumed Desk transcript preserved after initDeskHost, got:\n%s", replayed)
 	}
+
+	// Ensure starting the runtime (as happens when the user sends a message)
+	// succeeds from a different directory, even if the original directory is gone.
+	if err := os.RemoveAll(dirA); err != nil {
+		t.Fatalf("RemoveAll(dirA): %v", err)
+	}
+	h2.runtime = &runtime.Runtime{}
+	h2.provider = driverTestProvider{driver: aitest.New()}
+	h2.currentModel = &llm.CurrentModelInfo{ModelID: "test-model"}
+	if err := h2.ensureRuntime(); err != nil {
+		t.Fatalf("ensureRuntime() on cross-dir resumed Desk session failed: %v", err)
+	}
+	h2.stopPumps()
+	_ = h2.runtime.Stop(context.Background())
 }
 
 func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {

@@ -51,6 +51,9 @@ func (h *Host) openOrResumeSession(ctx context.Context) error {
 		page, err := h.sessions.List(ctx, session.ListQuery{Limit: 20, WithMessages: true})
 		if err == nil {
 			for _, item := range page.Items {
+				if item.Err != nil || item.Trashed != nil {
+					continue
+				}
 				if item.Overview.Parent == "" {
 					return h.resumeSessionByID(ctx, item.SessionID)
 				}

@@ -23,11 +23,13 @@ func (s *Runtime) Resume(params BuildParams) (session.Unfinished, error) {
 	projection := params.Recording.Snapshot()
 	cwd := projection.ExecutionCWD()
 	// Runtime needs an explicit execution directory even for older recordings.
-	if cwd == "" || params.CWD == "" {
+	if params.CWD == "" || (!params.AllowCrossDirResume && cwd == "") {
 		return session.Unfinished{}, fmt.Errorf("execution directory is missing")
 	}
-	if err := session.ValidateResumeDirectory(cwd, params.CWD); err != nil {
-		return session.Unfinished{}, err
+	if !params.AllowCrossDirResume {
+		if err := session.ValidateResumeDirectory(cwd, params.CWD); err != nil {
+			return session.Unfinished{}, err
+		}
 	}
 	params.resuming = true
 	if err := s.start(params, projection.Messages()); err != nil {
