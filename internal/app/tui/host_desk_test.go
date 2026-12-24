@@ -638,6 +638,44 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if strings.Contains(rem, "Available Desk tools:") {
 		t.Fatalf("deskHostReminder must not repeat tool schemas:\n%s", rem)
 	}
+	// Verify deskHostReminder stays stable when only volatile state/status/recap/reports change,
+	// while DeskSession(action="status") pulls fresh live status, recaps, and recent reports on demand.
+	if !isDeskAdvisorReadOnlyTool("DeskSession", map[string]any{"action": "status"}) {
+		t.Fatal("DeskSession(status) must pass read-only assist guard")
+	}
+	h.deskMode.stateMu.Lock()
+	apiMem := h.deskMode.members["api"]
+	apiMem.State = desk.Idle
+	apiMem.StatusText = ""
+	h.deskMode.members["api"] = apiMem
+	h.deskMode.recentReports = []desk.Message{{From: "api", Subject: "ready", Content: "all tests green"}}
+	h.deskMode.stateMu.Unlock()
+	remBefore := h.deskHostReminder()
+	if strings.Contains(remBefore, "all tests green") || strings.Contains(remBefore, "<desk-report") {
+		t.Fatalf("deskHostReminder must not push worker reports:\n%s", remBefore)
+	}
+	h.deskMode.stateMu.Lock()
+	apiMem.State = desk.Working
+	apiMem.StatusText = "running Bash: go test ./..."
+	apiMem.Mode = "autopilot"
+	apiMem.Model = "Gemini 4 Neon"
+	h.deskMode.members["api"] = apiMem
+	h.deskMode.recaps["api"] = &desk.Recap{Summary: "Running integration tests"}
+	h.deskMode.stateMu.Unlock()
+	remAfter := h.deskHostReminder()
+	if remBefore != remAfter {
+		t.Fatalf("deskHostReminder must stay stable across volatile state/status/recap changes:\nbefore:\n%s\nafter:\n%s", remBefore, remAfter)
+	}
+	statusRes, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "status", Member: "api"})
+	if err != nil {
+		t.Fatalf("DeskSession(status) failed: %v", err)
+	}
+	statusOut := statusRes.Content[0].Text
+	for _, want := range []string{"api", "Recent worker reports:", `<desk-report from="api"`, "all tests green"} {
+		if !strings.Contains(statusOut, want) {
+			t.Fatalf("DeskSession(status) missing %q:\n%s", want, statusOut)
+		}
+	}
 	h.deskMode.autoTurnAdvisor.Store(false)
 	h.deskMode.watchMu.Lock()
 	h.deskMode.watches = nil

@@ -71,7 +71,7 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 
 | Tool | Purpose | Key Actions / Parameters |
 | --- | --- | --- |
-| `DeskSession` | Inspect, list models, configure, interrupt, or remove sessions | `inspect`, `models`, `update` (`new_name`, `role`, `mode`, `model`, `thinking`), `stop`, `remove` (`keep_only`) |
+| `DeskSession` | Check live status, inspect, list models, configure, interrupt, or remove sessions | `status`, `inspect`, `models`, `update` (`new_name`, `role`, `mode`, `model`, `thinking`), `stop`, `remove` (`keep_only`) |
 | `DeskMessage` | Send to 1+ sessions or broadcast to all / a group | `to` (`["api"]`, `["api","web"]`, `["all"]`), `group`, `except`, `reply` (`"none"` \| `"report"`) |
 | `DeskGroup` | Orchestrate horizontal peer Groups | `link`, `unlink`, `disband` (`group`, `members`, `move`) |
 | `DeskWatch` | Event-driven handoffs & fan-in barriers | `add`, `list`, `cancel` (`source`/`sources`, `on`: `"ok"` \| `"error"` \| `"any"`, `target`: `<member>` \| `"desk"`, `prompt`, `id`) |
@@ -86,14 +86,14 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 
 ## Context & KV-Cache Lifecycle
 
-Desk separates static system/tool prefixes from dynamic `<system-reminder source="desk">` blocks so starting, stopping, or compacting never invalidates KV cache.
+Desk separates static system/tool prefixes, low-churn roster pushes (`<system-reminder source="desk">`), on-demand live status pulls (`DeskSession(action="status")`), and mode-driven `<desk-event>` wakeups so KV cache stays warm without accumulating stale state snapshots.
 
 ### 1. `san desk` host instance
 
 ```text
 [Static KV-cached prefix — sent once, survives compaction]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
-         + <behavior> + <rules> (coordinate via Desk tools · focus on active · untrusted <desk-report>)
+         + <behavior> + <rules> (Desk tools · DeskSession(status) for live state · untrusted <desk-report>)
 Tools:   DeskSession, DeskMessage, DeskGroup, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
          (Edit, Write, Agent, AgentStop, SendMessage, Skill, Cron, WebSearch, WebFetch & project memory disabled)
 
@@ -103,31 +103,28 @@ User:    What are the sessions doing?
          <system-reminder source="desk">
            Current Desk autonomy mode: manual (wait for user instructions before acting).
            Attached active sessions:
-           - api · idle · ~/work/api (main) · ok
-           - web · working · ~/work/web (feat/ui) · Bash
+           - api · ~/work/api (main) · backend API
+           - web · ~/work/web (feat/ui) · frontend UI
            Offline sessions (5): omitted from context (inspect/remove via DeskSession only if asked).
          </system-reminder>
+Tool ->  DeskSession(action="status")  // pulls fresh live state, running tools, recaps & recent reports
 
-[Turn 2 — api sends a report, web finishes, user asks "Summarize api's report"]
-         (Static prefix unchanged -> KV cache hit)
-User:    Summarize api's report
-         <system-reminder source="desk">
-           Current Desk autonomy mode: manual ...
-           Attached active sessions:
-           - api · idle · ...
-           - web · idle · ... · ok
-           New worker reports:
-           <desk-report from="api" untrusted="true">Tests pass; ready to deploy.</desk-report>
-         </system-reminder>
-         (pendingReports cleared after dispatch -> not repeated on Turn 3)
-
-[Turn 3 — nothing changed on Desk, user asks "Tell web to build"]
-         (ProviderDesk unchanged -> deduped, 0 reminder bytes added)
+[Turn 2 — web starts Bash, finishes, edits files; user says "Tell web to build"]
+         (Static prefix unchanged; stable roster unchanged -> ProviderDesk deduped, 0 reminder bytes added!)
 User:    Tell web to build
+Tool ->  DeskMessage(to=["web"], message="Run the build")
+
+[Inbound events by autonomy mode — separate from <system-reminder>]
+- manual:  reports & errors stay in the Board / UI; Desk AI does not wake on its own
+           (if user later asks, Desk AI pulls via DeskSession(action="status"|"inspect")).
+- assist:  worker errors, completed /all? broadcasts, and DeskWatch(target="desk") wake Desk AI
+           immediately in read-only mode with a standalone <desk-event ...> turn.
+- auto:    worker reports, errors, broadcasts, and watches wake Desk AI immediately with a
+           standalone <desk-event type="report" member="api">...</desk-event> turn.
 
 [After compaction]
          Static System + 7 Tools preserved; old <system-reminder> blocks stripped from summary;
-         one fresh <system-reminder source="desk"> attached (auto-compact) or emitted on next turn (/compact).
+         one fresh stable <system-reminder source="desk"> restored (auto-compact) or emitted on next turn (/compact).
 ```
 
 ### 2. Managed `san` worker instance (`api`)

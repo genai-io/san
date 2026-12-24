@@ -286,7 +286,6 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 		h.reminders.RequeueProvider(reminder.ProviderDesk)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-	h.clearPendingDeskReports()
 	msg = h.attachWaitingGroupMessages(msg)
 	msg = h.attachWaitingDeskMessages(msg)
 	if err := h.runtime.SendInput(runtime.PendingInput{
@@ -366,7 +365,6 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-		h.clearPendingDeskReports()
 		msg = h.attachWaitingGroupMessages(msg)
 		msg = h.attachWaitingDeskMessages(msg)
 		if err := h.runtime.SendInput(runtime.PendingInput{
@@ -466,7 +464,6 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
-		h.clearPendingDeskReports()
 		if err := h.runtime.SendInput(runtime.PendingInput{
 			Message:     msg,
 			FromUser:    true,

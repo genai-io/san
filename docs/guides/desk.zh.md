@@ -71,7 +71,7 @@
 
 | 工具名 | 职责 | 主要动作与参数 |
 | --- | --- | --- |
-| `DeskSession` | 查进度、查模型、改配置、远程中断、剔除会话 | `inspect`、`models`、`update`（`new_name`、`role`、`mode`、`model`、`thinking`）、`stop`、`remove`（支持 `keep_only`） |
+| `DeskSession` | 查实时状态、看会话尾部、查模型、改配置、远程中断、剔除会话 | `status`、`inspect`、`models`、`update`（`new_name`、`role`、`mode`、`model`、`thinking`）、`stop`、`remove`（支持 `keep_only`） |
 | `DeskMessage` | 单发、指定多人发、全员/按组广播 | `to`（`["api"]` / `["api","web"]` / `["all"]`）、`group`、`except`、`reply`（`"none"` \| `"report"`） |
 | `DeskGroup` | 编排横向协作 Group | `link`、`unlink`、`disband`（`group`、`members`、`move`） |
 | `DeskWatch` | 事件接力与多源汇聚屏障 | `add`、`list`、`cancel`（`source`/`sources`、`on`：`"ok"` \| `"error"` \| `"any"`、`target`：`<成员>` \| `"desk"`、`prompt`、`id`） |
@@ -86,14 +86,14 @@
 
 ## Context 与 KV-Cache 生命周期
 
-Desk 将静态 System/工具前缀与动态 `<system-reminder source="desk">` 分离，启停 Desk 或触发压缩均不破坏 KV Cache。
+Desk 采用「静态前缀 + 低频稳定名录 Push + 按需实时状态 Pull + 按模式分流 `<desk-event>`」结构，全程保持 KV Cache 热命中，不堆积过时状态快照。
 
 ### 1. `san desk` 宿主实例
 
 ```text
 [静态 KV 缓存前缀 — 仅首次建立，压缩后原样保留]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
-         + <behavior> + <rules>（通过 Desk 工具编排 · 默认聚焦活跃会话 · <desk-report untrusted="true"> 安全规则）
+         + <behavior> + <rules>（Desk 工具编排 · DeskSession(status) 拉实时状态 · <desk-report untrusted="true"> 安全规则）
 Tools:   DeskSession, DeskMessage, DeskGroup, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
          （已关闭 Edit/Write/Agent/AgentStop/SendMessage/Skill/Cron/WebSearch/WebFetch 及单仓项目记忆）
 
@@ -103,31 +103,28 @@ User:    现在各会话在干嘛？
          <system-reminder source="desk">
            Current Desk autonomy mode: manual (wait for user instructions before acting).
            Attached active sessions:
-           - api · idle · ~/work/api (main) · ok
-           - web · working · ~/work/web (feat/ui) · Bash
+           - api · ~/work/api (main) · backend API
+           - web · ~/work/web (feat/ui) · frontend UI
            Offline sessions (5): omitted from context (inspect/remove via DeskSession only if asked).
          </system-reminder>
+Tool ->  DeskSession(action="status")  // 按需拉取最新实时状态、运行中工具、recap 与最近汇报
 
-[Turn 2 — api 发来汇报、web 执行完毕，用户问“总结下 api 的汇报”]
-         （静态前缀不变 -> 命中 KV Cache）
-User:    总结下 api 的汇报
-         <system-reminder source="desk">
-           Current Desk autonomy mode: manual ...
-           Attached active sessions:
-           - api · idle · ...
-           - web · idle · ... · ok
-           New worker reports:
-           <desk-report from="api" untrusted="true">Tests pass; ready to deploy.</desk-report>
-         </system-reminder>
-         （送达后 pendingReports 立即清空 -> Turn 3 不再重复注入）
-
-[Turn 3 — 活跃状态无变化，用户说“让 web 执行构建”]
-         （ProviderDesk 内容未变化 -> 去重跳过，0 字节新增 reminder）
+[Turn 2 — web 期间切了多个工具并执行完毕，用户说“让 web 执行构建”]
+         （静态前缀不变；稳定名录未变化 -> ProviderDesk 去重跳过，0 字节新增 reminder！）
 User:    让 web 执行构建
+Tool ->  DeskMessage(to=["web"], message="执行构建")
+
+[三种自治模式下的入站事件流（不混入 <system-reminder>）]
+- manual:  汇报与报错留在 Board / UI，不自动唤醒 Desk AI
+           （用户后续追问时由 Desk AI 按需调 DeskSession(action="status"|"inspect")）。
+- assist:  Worker 报错、/all? 广播收齐、Watch(target="desk") 立即以只读 <desk-event> 独立唤醒；
+           普通汇报留在 UI 按需拉取。
+- auto:    Worker 汇报、报错、广播与 Watch 均立即以独立回合 <desk-event type="report" member="api"> 唤醒，
+           不等用户输入。
 
 [上下文压缩后]
          静态 System + 7 个工具原样保留；历史旧 <system-reminder> 被剥离；
-         自动压缩随摘要附带 1 份最新 <system-reminder source="desk">，手动 /compact 在下一轮用户消息补发 1 份。
+         自动压缩随摘要恢复 1 份稳定 <system-reminder source="desk">，手动 /compact 在下一轮用户消息补发 1 份。
 ```
 
 ### 2. 被 Desk 管理的 `san` Worker 实例（`api`）

@@ -215,7 +215,6 @@ func (h *Host) resetConversation() {
 		h.deskMode.chatExpanded = false
 		h.deskMode.chatPreview = ""
 		delete(h.deskMode.unread, chat.DeskTargetDesk)
-		h.clearPendingDeskReports()
 		h.resetDeskAutoTurnOnHumanInput()
 		h.syncDeskBoard()
 		h.rebuildDeskHomeDocument(false)

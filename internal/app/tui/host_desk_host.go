@@ -85,7 +85,7 @@ type deskHostState struct {
 	errorAlerted      map[string]bool
 	conflictAlerted   map[string]bool
 	broadcasts        map[string]*deskBroadcastTrack
-	pendingReports    []desk.Message
+	recentReports     []desk.Message
 	lastSentPrompt    map[string]string
 	lastSentPromptSeq map[string]uint64
 	activeApproval    *remoteDeskApproval
@@ -678,6 +678,14 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		return
 	}
 	var pendingWakeups []deskWakeEvent
+	dm.stateMu.Lock()
+	for _, msg := range msgs {
+		dm.recentReports = append(dm.recentReports, msg)
+		if len(dm.recentReports) > deskMaxRecentReports {
+			dm.recentReports = dm.recentReports[len(dm.recentReports)-deskMaxRecentReports:]
+		}
+	}
+	dm.stateMu.Unlock()
 	desk.Delivered(msgs)
 
 	for _, msg := range msgs {
@@ -710,13 +718,6 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 				advisorOnly: false,
 			})
 		} else {
-			dm.stateMu.Lock()
-			dm.pendingReports = append(dm.pendingReports, msg)
-			if len(dm.pendingReports) > deskMaxRecentReports {
-				dm.pendingReports = dm.pendingReports[len(dm.pendingReports)-deskMaxRecentReports:]
-			}
-			dm.stateMu.Unlock()
-
 			reportKey := "report:" + msg.File
 			if msg.File == "" {
 				reportKey = fmt.Sprintf("report:%s:%d", msg.From, msg.SentAt.UnixNano())

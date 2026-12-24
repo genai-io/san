@@ -212,6 +212,29 @@ func clipText(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
+func MemberRosterLine(m Member) string {
+	var parts []string
+	parts = append(parts, m.Name)
+	loc := strings.TrimSpace(m.Cwd)
+	if br := strings.TrimSpace(m.Branch); br != "" {
+		if loc != "" {
+			loc += " (" + br + ")"
+		} else {
+			loc = "(" + br + ")"
+		}
+	}
+	if loc != "" {
+		parts = append(parts, loc)
+	}
+	if m.Group != "" {
+		parts = append(parts, "group:"+m.Group)
+	}
+	if r := strings.TrimSpace(m.Role); r != "" && !strings.EqualFold(r, "Untitled Session") {
+		parts = append(parts, clipText(sanitizeInlineAttr(r, 80), 80))
+	}
+	return strings.Join(parts, " · ")
+}
+
 func MemberSummaryLine(m Member) string {
 	return MemberSummaryWithRecap(m, nil)
 }
