@@ -15,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/image"
 	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/skill"
 )
 
@@ -76,6 +77,88 @@ func skillCommandInfos() []command.Info {
 		infos = append(infos, command.Info{Name: sk.FullName(), Description: description})
 	}
 	return infos
+}
+
+// mcpPromptCommandInfos projects MCP server prompts into slash-command
+// completion rows (/mcp__<server>__<prompt>), matching the user-controlled
+// MCP Prompts specification.
+func mcpPromptCommandInfos() []command.Info {
+	servers := mcp.Default()
+	if servers == nil {
+		return nil
+	}
+	prompts := servers.Prompts()
+	infos := make([]command.Info, 0, len(prompts))
+	for _, p := range prompts {
+		desc := strings.TrimSpace(p.Description)
+		if hint := formatMCPPromptArgHint(p.Arguments); hint != "" {
+			if desc != "" {
+				desc += " " + hint
+			} else {
+				desc = hint
+			}
+		}
+		if desc == "" {
+			desc = fmt.Sprintf("MCP prompt from %s", p.Server)
+		}
+		infos = append(infos, command.Info{
+			Name:        mcp.FormatPromptCommand(p.Server, p.Name),
+			Description: desc,
+		})
+	}
+	return infos
+}
+
+func formatMCPPromptArgHint(args []mcp.MCPPromptArgument) string {
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		if a.Required {
+			parts = append(parts, "<"+a.Name+">")
+		} else {
+			parts = append(parts, "["+a.Name+"]")
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// parseMCPPromptSlashArgs maps slash-command arguments onto an MCP prompt's
+// declared arguments. Supports both `key=value` pairs and positional values
+// (in declared argument order).
+func parseMCPPromptSlashArgs(specs []mcp.MCPPromptArgument, raw string) (map[string]string, []string, error) {
+	parsed := make(map[string]string)
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		tokens, err := command.SplitArguments(trimmed)
+		if err != nil {
+			return nil, nil, err
+		}
+		posIdx := 0
+		for _, tok := range tokens {
+			if k, v, ok := strings.Cut(tok, "="); ok && k != "" {
+				parsed[k] = v
+				continue
+			}
+			for posIdx < len(specs) {
+				name := specs[posIdx].Name
+				posIdx++
+				if _, exists := parsed[name]; !exists {
+					parsed[name] = tok
+					break
+				}
+			}
+		}
+	}
+
+	var missing []string
+	for _, s := range specs {
+		if s.Required && strings.TrimSpace(parsed[s.Name]) == "" {
+			missing = append(missing, s.Name)
+		}
+	}
+	return parsed, missing, nil
 }
 
 // leadingImagePath returns the first token of input when it is an existing

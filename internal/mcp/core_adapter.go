@@ -77,17 +77,20 @@ func buildAgentContent(contents []ToolResultContent) ai.Content {
 }
 
 // AsCoreTools converts MCP tool schemas into core.Tool implementations
-// that route execution through servers.
+// that route execution through servers, and appends host-level MCP resource
+// tools (ListMcpResources, ReadMcpResource) whenever any connected server
+// advertises resources or resource templates.
 func AsCoreTools(schemas []core.ToolSchema, servers *ServerSet) []core.Tool {
-	if servers == nil || len(schemas) == 0 {
+	if servers == nil {
 		return nil
 	}
-	out := make([]core.Tool, 0, len(schemas))
+	out := make([]core.Tool, 0, len(schemas)+2)
 	for _, schema := range schemas {
 		if !IsMCPTool(schema.Name) {
 			continue
 		}
 		out = append(out, &mcpCoreTool{schema: schema, servers: servers})
 	}
+	out = append(out, ResourceTools(servers)...)
 	return out
 }

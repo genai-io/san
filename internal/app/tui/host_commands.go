@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
@@ -15,6 +16,7 @@ import (
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -513,6 +515,42 @@ func (h *Host) handleSlashCommand(text string) bool {
 					h.submitOrQueueWithDisplay(wrapped, display)
 					return true
 				}
+			}
+		}
+	}
+
+	// Support MCP server prompts as user-controlled slash commands: /mcp__<server>__<prompt> [args...]
+	if h.mcp != nil {
+		if serverName, promptName, ok := mcp.ParsePromptCommand(cmdName); ok {
+			if p, found := h.mcp.LookupPrompt(serverName, promptName); found {
+				promptArgs, missing, parseErr := parseMCPPromptSlashArgs(p.Arguments, args)
+				if parseErr != nil {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid arguments for /%s: %v", cmdName, parseErr))
+					return true
+				}
+				if len(missing) > 0 {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("/%s requires argument(s): %s", cmdName, strings.Join(missing, ", ")))
+					return true
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				res, err := h.mcp.GetPrompt(ctx, serverName, promptName, promptArgs)
+				cancel()
+				if err != nil {
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("MCP prompt /%s failed: %v", cmdName, err))
+					return true
+				}
+				expanded := mcp.RenderPromptMessages(res)
+				if strings.TrimSpace(expanded) == "" {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("MCP prompt /%s returned no content.", cmdName))
+					return true
+				}
+				wrapped := command.WrapInvocation(cmdName, expanded)
+				display := "/" + cmdName
+				if strings.TrimSpace(args) != "" {
+					display += " " + strings.TrimSpace(args)
+				}
+				h.submitOrQueueWithDisplay(wrapped, display)
+				return true
 			}
 		}
 	}

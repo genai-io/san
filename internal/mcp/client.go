@@ -25,7 +25,10 @@ import (
 type conn interface {
 	Tools(ctx context.Context) ([]core.Tool, error)
 	Resources(ctx context.Context) ([]sdkmcp.Resource, error)
+	ResourceTemplates(ctx context.Context) ([]sdkmcp.ResourceTemplate, error)
+	ReadResource(ctx context.Context, uri string) ([]sdkmcp.ResourceContent, error)
 	Prompts(ctx context.Context) ([]sdkmcp.Prompt, error)
+	GetPrompt(ctx context.Context, name string, args map[string]string) (*sdkmcp.PromptResult, error)
 	Alive() bool
 	Close() error
 }
@@ -37,12 +40,12 @@ type Client struct {
 	// dial opens the session. Tests replace it; see conn.
 	dial func(ctx context.Context, onToolsChanged func()) (conn, error)
 
-	mu      sync.RWMutex
-	session conn
-	tools   []core.Tool
-	// Nothing reads a resource or a prompt here; /mcp says how many there are.
-	resourceCount int
-	promptCount   int
+	mu                sync.RWMutex
+	session           conn
+	tools             []core.Tool
+	resources         []MCPResource
+	resourceTemplates []MCPResourceTemplate
+	prompts           []MCPPrompt
 
 	onToolsChanged func()
 }
@@ -124,12 +127,50 @@ func (c *Client) refresh(ctx context.Context) error {
 	}
 	// A server need not offer resources or prompts, and saying so is not a
 	// failure worth dropping the connection over.
-	resources, _ := session.Resources(ctx)
-	prompts, _ := session.Prompts(ctx)
+	sdkResources, _ := session.Resources(ctx)
+	sdkTemplates, _ := session.ResourceTemplates(ctx)
+	sdkPrompts, _ := session.Prompts(ctx)
+
+	resources := make([]MCPResource, 0, len(sdkResources))
+	for _, r := range sdkResources {
+		resources = append(resources, MCPResource{
+			URI:         r.URI,
+			Name:        r.Name,
+			Description: r.Description,
+			MimeType:    r.MediaType,
+		})
+	}
+	templates := make([]MCPResourceTemplate, 0, len(sdkTemplates))
+	for _, tmpl := range sdkTemplates {
+		templates = append(templates, MCPResourceTemplate{
+			URITemplate: tmpl.URITemplate,
+			Name:        tmpl.Name,
+			Description: tmpl.Description,
+			MimeType:    tmpl.MediaType,
+		})
+	}
+	prompts := make([]MCPPrompt, 0, len(sdkPrompts))
+	for _, p := range sdkPrompts {
+		args := make([]MCPPromptArgument, 0, len(p.Arguments))
+		for _, a := range p.Arguments {
+			args = append(args, MCPPromptArgument{
+				Name:        a.Name,
+				Description: a.Description,
+				Required:    a.Required,
+			})
+		}
+		prompts = append(prompts, MCPPrompt{
+			Name:        p.Name,
+			Description: p.Description,
+			Arguments:   args,
+		})
+	}
 
 	c.mu.Lock()
 	c.tools = tools
-	c.resourceCount, c.promptCount = len(resources), len(prompts)
+	c.resources = resources
+	c.resourceTemplates = templates
+	c.prompts = prompts
 	c.mu.Unlock()
 	return nil
 }
@@ -139,7 +180,7 @@ func (c *Client) Disconnect() error {
 	c.mu.Lock()
 	session := c.session
 	c.session, c.tools = nil, nil
-	c.resourceCount, c.promptCount = 0, 0
+	c.resources, c.resourceTemplates, c.prompts = nil, nil, nil
 	c.mu.Unlock()
 
 	if session == nil {
@@ -172,6 +213,87 @@ func (c *Client) CachedTools() []MCPTool {
 		out = append(out, MCPTool{Name: schema.Name, Description: schema.Description, InputSchema: schema.Definition})
 	}
 	return out
+}
+
+// CachedResources returns the last listed static resources from this server.
+func (c *Client) CachedResources() []MCPResource {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.resources) == 0 {
+		return nil
+	}
+	out := make([]MCPResource, len(c.resources))
+	copy(out, c.resources)
+	return out
+}
+
+// CachedResourceTemplates returns the last listed resource URI templates from this server.
+func (c *Client) CachedResourceTemplates() []MCPResourceTemplate {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.resourceTemplates) == 0 {
+		return nil
+	}
+	out := make([]MCPResourceTemplate, len(c.resourceTemplates))
+	copy(out, c.resourceTemplates)
+	return out
+}
+
+// CachedPrompts returns the last listed prompt templates from this server.
+func (c *Client) CachedPrompts() []MCPPrompt {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.prompts) == 0 {
+		return nil
+	}
+	out := make([]MCPPrompt, len(c.prompts))
+	copy(out, c.prompts)
+	return out
+}
+
+// ReadResource reads one resource URI from the connected MCP server.
+func (c *Client) ReadResource(ctx context.Context, uri string) ([]MCPResourceContent, error) {
+	session := c.conn()
+	if session == nil || !session.Alive() {
+		return nil, fmt.Errorf("not connected")
+	}
+	contents, err := session.ReadResource(ctx, uri)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MCPResourceContent, 0, len(contents))
+	for _, item := range contents {
+		out = append(out, MCPResourceContent{
+			URI:      item.URI,
+			MimeType: item.MediaType,
+			Text:     item.Text,
+			Blob:     item.Blob,
+		})
+	}
+	return out, nil
+}
+
+// GetPrompt resolves a prompt template on the connected MCP server.
+func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]string) (*MCPPromptResult, error) {
+	session := c.conn()
+	if session == nil || !session.Alive() {
+		return nil, fmt.Errorf("not connected")
+	}
+	res, err := session.GetPrompt(ctx, name, args)
+	if err != nil {
+		return nil, err
+	}
+	msgs := make([]MCPPromptMessage, 0, len(res.Messages))
+	for _, m := range res.Messages {
+		msgs = append(msgs, MCPPromptMessage{
+			Role:    string(m.Role),
+			Content: m.Content.Text(),
+		})
+	}
+	return &MCPPromptResult{
+		Description: res.Description,
+		Messages:    msgs,
+	}, nil
 }
 
 // CallTool runs one of this server's tools, by the server's own name for it.
@@ -262,15 +384,21 @@ func (c *Client) notifyToolsChanged() {
 func (c *Client) ToServer() Server {
 	c.mu.RLock()
 	status := c.statusLocked()
-	resources, prompts := c.resourceCount, c.promptCount
 	c.mu.RUnlock()
 
+	resources := c.CachedResources()
+	templates := c.CachedResourceTemplates()
+	prompts := c.CachedPrompts()
+
 	return Server{
-		Config:        c.config,
-		Status:        status,
-		Tools:         c.CachedTools(),
-		ResourceCount: resources,
-		PromptCount:   prompts,
+		Config:            c.config,
+		Status:            status,
+		Tools:             c.CachedTools(),
+		Resources:         resources,
+		ResourceTemplates: templates,
+		Prompts:           prompts,
+		ResourceCount:     len(resources) + len(templates),
+		PromptCount:       len(prompts),
 	}
 }
 
