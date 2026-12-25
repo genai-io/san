@@ -7,7 +7,7 @@ layer: feature
 
 Pluggable web search backends behind a small consumer-defined `Provider`
 interface. Implementations: Exa (default, no API key), Tavily, Serper,
-Brave.
+Brave, Keenable, SearchApi.
 
 ## Purpose
 
@@ -54,6 +54,7 @@ const (
     ProviderSerper ProviderName = "serper"
     ProviderBrave  ProviderName = "brave"
     ProviderKeenable ProviderName = "keenable"
+    ProviderSearchApi ProviderName = "searchapi"
 )
 
 func AllProviders() []Meta   // metadata for the selector UI
@@ -75,9 +76,9 @@ check), the value types are flat structs, and there is no singleton.
 
 - `factory.go` — name → constructor map. `New(name)` returns a
   `Provider` for the named backend.
-- `exa.go`, `tavily.go`, `brave.go`, `serper.go`, `keenable.go` — backend
-  implementations. Each handles its provider's auth, request shape, and
-  response normalization.
+- `exa.go`, `tavily.go`, `brave.go`, `serper.go`, `keenable.go`,
+  `searchapi.go` — backend implementations. Each handles its provider's
+  auth, request shape, and response normalization.
 - `types.go` — `Provider`, `SearchResult`, `SearchOptions`, and the
   `AllProviders()` metadata table.
 
@@ -94,6 +95,7 @@ check), the value types are flat structs, and there is no singleton.
 internal/search/exa_test.go      — Exa request/response.
 internal/search/factory_test.go  — name → constructor mapping.
 internal/search/tavily_test.go   — Tavily request/response.
+internal/search/searchapi_test.go — SearchApi request/response.
 ```
 
 ## See Also

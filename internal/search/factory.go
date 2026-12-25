@@ -29,6 +29,8 @@ func CreateProvider(name ProviderName) Provider {
 		return NewTavilyProvider(secret.Resolve(tavilyEnvKey))
 	case ProviderKeenable:
 		return NewKeenableProvider(secret.Resolve(keenableEnvKey))
+	case ProviderSearchApi:
+		return NewSearchApiProvider(secret.Resolve(searchApiEnvKey))
 	case ProviderExa:
 		fallthrough
 	default:

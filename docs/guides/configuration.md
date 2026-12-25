@@ -30,6 +30,7 @@ Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscript
 | Brave search | `BRAVE_API_KEY` |
 | Serper search | `SERPER_API_KEY` |
 | Keenable search | None (optional `KEENABLE_API_KEY`) |
+| SearchApi search | `SEARCHAPI_API_KEY` |
 
 Google also supports Vertex AI (`google:vertex`) using Google Application Default
 Credentials (ADC), serving both Gemini and Claude partner models over a single
