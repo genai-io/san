@@ -727,6 +727,8 @@ func (h *Host) syncDeskBoard() {
 		sessions = append(sessions, chat.DeskBoardSession{
 			Name:        m.Name,
 			Role:        m.Role,
+			Agent:       m.Agent,
+			Transport:   m.Transport,
 			Group:       m.Group,
 			Mode:        m.Mode,
 			Model:       m.Model,
@@ -778,7 +780,7 @@ func (h *Host) syncDeskBoard() {
 				if model := chat.CompactBoardModel(m.Model); model != "" {
 					metaParts = append(metaParts, model)
 				}
-				canDiagnose = m.Online() && m.State == desk.Idle
+				canDiagnose = m.Online() && m.State == desk.Idle && m.Supports(desk.CapTranscript)
 			}
 		}
 		sp := &chat.DeskBoardSpotlight{

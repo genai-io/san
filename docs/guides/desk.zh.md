@@ -163,3 +163,38 @@ User:    提交刚才的改动
 [上下文压缩后（san desk 在线期间）]
          历史旧 <system-reminder> 被剥离，压缩后自动恢复 1 份最新 <system-reminder source="desk">。
 ```
+
+## 接入外部 Agent（MCP）
+
+除了原生 `san` 会话外，`san desk` 还可以通过 MCP 桥接统一管理 **Antigravity**、**Claude Code**、**Codex**、**GitHub Copilot (VS Code)** 以及任意支持 MCP 的编码工具。
+
+### 一键接入与零残留卸载
+
+```bash
+# 接入 Antigravity（写入 user 级 mcp_config.json 与独立托管的 SKILL.md）
+san desk setup antigravity
+
+# 或自动接入本机检测到的所有支持客户端
+san desk setup --all
+
+# 按项目级 scope 配置（项目内配置写便携命令 "san"，不修改用户全局文件）
+san desk setup claude --scope project
+san desk setup antigravity --scope project
+
+# 查看接入状态、预览变更或打印通用 JSON 配置（适配任意 MCP 客户端）
+san desk setup --status
+san desk setup antigravity --dry-run
+san desk setup --print-config
+
+# 干净卸载（仅移除 san-desk 配置项、托管 SKILL.md，并清理该 Agent 的离线残留目录）
+san desk setup --remove antigravity
+```
+
+### 原理与边界
+
+外部客户端通过 stdio 启动 `san desk mcp serve`，暴露 6 个轻量工具（`desk_register`、`desk_update`、`desk_report`、`desk_poll`、`desk_wait`、`desk_leave`）：
+
+- **看板可见与冲突检测**：外部会话在看板上显示 Agent 徽标（如 `antigravity`）、实时状态、阶段摘要，以及修改文件列表（可与 `san` 会话联动触发文件冲突告警）。
+- **指令拉取与待命模式**：由于 MCP 无法主动唤醒处于空闲状态的外部会话，Desk 发出的指令会排队并在 `desk_poll` 或每次 `desk_update`/`desk_report` 时附带送达；也可让外部 Agent 调用 `desk_wait` 进入待命值守模式近实时接活。
+- **安全与能力边界**：MCP 桥接只能操作自身注册的成员，不开放审批决策或控制其他会话的权限；远程中断与切换模型/模式仅对支持的原生会话生效。
+

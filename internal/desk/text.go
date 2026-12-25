@@ -213,9 +213,24 @@ func clipText(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
+func externalTag(m Member) string {
+	if !m.IsExternal() {
+		return ""
+	}
+	agent := sanitizeInlineAttr(m.ResolvedAgent(), 32)
+	if strings.EqualFold(strings.TrimSpace(m.Transport), TransportMCP) {
+		return "[" + agent + "·mcp]"
+	}
+	return "[" + agent + "]"
+}
+
 func MemberRosterLine(m Member) string {
 	var parts []string
-	parts = append(parts, m.Name)
+	name := m.Name
+	if tag := externalTag(m); tag != "" {
+		name += " " + tag
+	}
+	parts = append(parts, name)
 	loc := strings.TrimSpace(m.Cwd)
 	if br := strings.TrimSpace(m.Branch); br != "" {
 		if loc != "" {
@@ -248,7 +263,11 @@ func MemberSummaryWithRecap(m Member, r *Recap) string {
 		state = "idle(error)"
 	}
 	var parts []string
-	parts = append(parts, m.Name, state)
+	name := m.Name
+	if tag := externalTag(m); tag != "" {
+		name += " " + tag
+	}
+	parts = append(parts, name, state)
 	if m.Mode != "" {
 		parts = append(parts, m.Mode)
 	}

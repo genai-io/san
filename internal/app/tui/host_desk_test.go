@@ -1472,3 +1472,75 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		t.Fatalf("advisor Bash = %+v, want deny by policy", res)
 	}
 }
+
+func TestDeskExternalMCPMemberToolsAndPage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, err := NewHost(t.TempDir(), Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(100, 30),
+	})
+	if err != nil {
+		t.Fatalf("NewHost desk host: %v", err)
+	}
+	defer func() {
+		h.exitDeskHost()
+		_ = h.Close()
+	}()
+
+	handle, err := desk.JoinHandle(desk.Member{
+		Name:         "ag-web",
+		Role:         "Checkout UI",
+		Agent:        "antigravity",
+		Transport:    desk.TransportMCP,
+		Capabilities: []string{desk.CapReport, desk.CapPoll, desk.CapRename, desk.CapRecap},
+		Cwd:          "/tmp/web",
+	})
+	if err != nil {
+		t.Fatalf("JoinHandle: %v", err)
+	}
+	defer handle.Leave()
+	if err := handle.WriteRecap(desk.Recap{Kind: "turn", Summary: "Refactored cart drawer"}); err != nil {
+		t.Fatalf("WriteRecap: %v", err)
+	}
+	_ = handle.RecordTouchedFiles("/tmp/web", []string{"src/Cart.tsx"})
+
+	// Refresh host state from disk.
+	h.handleDeskHostPoll(deskHostPollResult{members: desk.Members()})
+
+	// DeskSession(inspect) shows structured external summary instead of ephemeral placeholder.
+	inspectRes, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "inspect", Member: "ag-web"})
+	if err != nil {
+		t.Fatalf("DeskSession(inspect): %v", err)
+	}
+	inspectText := inspectRes.Content.Text()
+	if !strings.Contains(inspectText, "antigravity") || !strings.Contains(inspectText, "Refactored cart drawer") {
+		t.Fatalf("unexpected inspect output: %q", inspectText)
+	}
+
+	// DeskSession(update, model) and DeskSession(stop) fail cleanly due to MCP capability bounds.
+	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "update", Member: "ag-web", Model: "opus"}); err == nil {
+		t.Fatal("expected error updating model on external MCP member")
+	}
+	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "stop", Member: "ag-web"}); err == nil {
+		t.Fatal("expected error stopping external MCP member")
+	}
+
+	// DeskMessage reports queued-for-MCP-pull receipt.
+	msgRes, err := h.execDeskMessage(t.Context(), deskMessageArgs{To: []string{"ag-web"}, Message: "check tests"})
+	if err != nil {
+		t.Fatalf("DeskMessage: %v", err)
+	}
+	if got := msgRes.Content.Text(); !strings.Contains(got, "queued for MCP pull") {
+		t.Fatalf("DeskMessage receipt = %q, want queued for MCP pull", got)
+	}
+
+	// Opening the external member page renders cleanly without a San events.jsonl file.
+	h.selectDeskPage("ag-web")
+	if h.deskMode.activePage != "ag-web" {
+		t.Fatalf("activePage = %q, want ag-web", h.deskMode.activePage)
+	}
+	if len(h.view.Document.Children()) < 3 {
+		t.Fatalf("expected header + MCP info + summary nodes on external member page, got %d", len(h.view.Document.Children()))
+	}
+}

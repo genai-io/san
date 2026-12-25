@@ -22,6 +22,7 @@ the assignment changes.
 | `internal/app/tui/overlay` | `app` | Anchored modal and picker overlays for `tui`. |
 | `internal/app/ask` | `app` | User request lifetimes and permission resolution shared by TUI and ACP; no rendering or transport. |
 | `internal/app/acp` | `app` | ACP stdio host: native sessions, turns, permissions, extensions and workers, without the TUI. |
+| `internal/app/deskmcp` | `app` | Desk MCP stdio bridge (`san desk mcp serve`) and external-agent setup/uninstall adapters (`san desk setup`). |
 | `internal/app/ext` | `app` | Exposes plugin-provided extensions to hosts. |
 | `internal/app/inspector` | `app` | Transcript inspector server, replay, stream. |
 | `internal/app/inspector/ui` | `app` | Embedded web UI assets for the transcript inspector. |
