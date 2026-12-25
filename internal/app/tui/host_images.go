@@ -14,6 +14,7 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/image"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -308,6 +309,26 @@ func (h *Host) describeImages(content string, images []core.Attachment) string {
 		fmt.Fprintf(&sb, "[Image #%d: %s]\n", i+1, path)
 	}
 	return strings.TrimSpace(sb.String())
+}
+
+func (h *Host) bindImageCardActions(tc *chat.ToolCall) {
+	if tc == nil || tc.Name() != tool.ToolGenerateImage || h.engine == nil {
+		return
+	}
+	tc.SetOnImageCopy(func(path string) {
+		tc.SetImageCopyStatus("copying")
+		go func() {
+			err := image.CopyFileToClipboard(path)
+			h.engine.Update(func() {
+				if err != nil {
+					tc.SetImageCopyStatus("error")
+				} else {
+					tc.SetImageCopyStatus("copied")
+				}
+				h.engine.RequestRender()
+			})
+		}()
+	})
 }
 
 func attachmentsToAIImages(atts []core.Attachment) []ai.Image {

@@ -52,7 +52,17 @@ func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Dat
 		policy := runtime.PermissionPolicy{Settings: setting.ScopedPermissions{Data: settings, CWD: cwd}, Session: permissions}
 		return permissionResolver{policy: policy}
 	}, nil)
-	executor.SetDisabledTools(setting.WithDefaultDisabledTools(settings.DisabledTools))
+	disabled := setting.WithDefaultDisabledTools(settings.DisabledTools)
+	if !disabled[tool.ToolGenerateImage] {
+		var llmStore *llm.Store
+		if router != nil {
+			llmStore = router.Store()
+		}
+		if !llm.HasImageGenerator(llmStore, settings) {
+			disabled[tool.ToolGenerateImage] = true
+		}
+	}
+	executor.SetDisabledTools(disabled)
 	executor.SetChildHooks(func(owner *session.Session, provider llm.Provider, model string) (hook.Handler, func(llm.Provider, string), func()) {
 		projection := owner.Snapshot()
 		engine := hook.NewEngine(settings, owner.ID(), projection.Identity().InitialCWD, owner.Path())

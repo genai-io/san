@@ -127,6 +127,11 @@ func turnHeadersFor(vendorID string) func([]core.Message) map[string]string {
 			if msg.Content.HasImages() {
 				vision = true
 			}
+			for _, tr := range msg.ToolResults() {
+				if tr.Content.HasImages() {
+					vision = true
+				}
+			}
 		}
 		headers := map[string]string{"X-Initiator": initiator}
 		if vision {

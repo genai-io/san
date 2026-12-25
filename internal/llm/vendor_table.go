@@ -17,7 +17,9 @@ import (
 	_ "github.com/genai-io/sdk-go/pkg/ai/driver/google"
 	_ "github.com/genai-io/sdk-go/pkg/ai/driver/google/vertex"
 	_ "github.com/genai-io/sdk-go/pkg/ai/driver/openai/chat"
+	_ "github.com/genai-io/sdk-go/pkg/ai/driver/openai/images"
 	_ "github.com/genai-io/sdk-go/pkg/ai/driver/openai/responses"
+	_ "github.com/genai-io/sdk-go/pkg/ai/driver/openrouter/images"
 )
 
 // Which San provider is which catalog vendor.

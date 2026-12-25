@@ -180,6 +180,12 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 	} {
 		disabled[name] = true
 	}
+	if !disabled[tool.ToolGenerateImage] {
+		store, _ := llm.NewStoreForCwd(cwd)
+		if !llm.HasImageGenerator(store, settings) {
+			disabled[tool.ToolGenerateImage] = true
+		}
+	}
 	return runtime.BuildParams{
 		AutoMemory:       runtime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
 		CompactionPolicy: setting.New(settings).Compaction,

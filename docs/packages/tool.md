@@ -54,6 +54,16 @@ func ResetDefaultRegistry()           // test-only
 Delegate only for a clear benefit and with little need for prior conversation
 context; otherwise work directly.
 
+## Image generation
+
+`GenerateImage` (`internal/tool/image`) generates or edits images through
+`sdk-go/pkg/ai.ImageClient` (OpenAI Images, Google Gemini/Vertex, OpenRouter,
+or custom `imageModels` endpoints). It is exposed automatically when at least
+one image model is configured or discoverable from connected providers, saves
+full-resolution output to disk (`output_path` or a temp path), and attaches a
+normalized preview to the tool result for model inspection, inline TUI display,
+and browser preview (`/export` and `san inspector`).
+
 ## Shell arguments
 
 The model-facing `Bash` interface requires `command` (string) and accepts:

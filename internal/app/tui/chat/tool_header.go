@@ -448,7 +448,7 @@ func settledToolHeading(th *theme.Theme, tc core.ToolCall, data ToolResultData, 
 		return nil, false
 	}
 	switch tc.Name {
-	case tool.ToolBash, tool.ToolPowerShell, tool.ToolAgent, tool.ToolSendMessage, tool.ToolAskUserQuestion:
+	case tool.ToolBash, tool.ToolPowerShell, tool.ToolAgent, tool.ToolSendMessage, tool.ToolAskUserQuestion, tool.ToolGenerateImage:
 		return nil, false
 	case tool.ToolEdit, tool.ToolWrite:
 		details, ok := data.Details.(toolresult.FileChangeDetails)

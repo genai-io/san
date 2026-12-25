@@ -207,6 +207,15 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	if h.skills == nil || !h.skills.HasModelInvocable() {
 		disabled[tool.ToolSkill] = true
 	}
+	if !disabled[tool.ToolGenerateImage] {
+		var snap *setting.Data
+		if h.settings != nil {
+			snap = h.settings.Snapshot()
+		}
+		if !llm.HasImageGenerator(h.store, snap) {
+			disabled[tool.ToolGenerateImage] = true
+		}
+	}
 	explicitSendMessageDisabled := disabled[tool.ToolSendMessage]
 	if disabled[tool.ToolAgent] {
 		disabled[tool.ToolAgentStop] = true
@@ -222,6 +231,7 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			tool.ToolSendMessage,
 			tool.ToolSkill,
 			tool.ToolCron,
+			tool.ToolGenerateImage,
 		} {
 			disabled[name] = true
 		}

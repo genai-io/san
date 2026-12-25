@@ -84,9 +84,40 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 			ai.ImageBlock(ai.Image{MediaType: "image/png", Data: "aW1n"}),
 		},
 	}
+	toolImgCall := ai.Message{
+		ID:   core.NewMessageID(),
+		Role: ai.RoleAssistant,
+		Content: ai.Content{
+			ai.ToolCallBlock(ai.ToolCall{ID: "call-img", Name: "GenerateImage", Input: `{"prompt":"fox"}`}),
+		},
+	}
+	toolImgRes := ai.Message{
+		ID:   core.NewMessageID(),
+		Role: ai.RoleUser,
+		Content: ai.Content{
+			ai.ToolResultBlock(ai.ToolResult{
+				ToolCallID: "call-img",
+				ToolName:   "GenerateImage",
+				Content: ai.Content{
+					ai.TextBlock("Generated image saved to fox.png"),
+					ai.ImageBlock(ai.Image{MediaType: "image/png", Data: "dG9vbGltZw=="}),
+					ai.ImageBlock(ai.Image{MediaType: "image/svg+xml", Data: "PHN2Zz48L3N2Zz4="}),
+				},
+			}),
+		},
+	}
+	var infSeq uint64
+	snap := owner.Snapshot()
+	for _, ev := range snap.Events() {
+		if ev.Type == session.EventInferenceStart {
+			infSeq = ev.Seq
+		}
+	}
 	if err := owner.Append(context.Background(),
 		session.Event{Payload: session.SessionUpdatePayload{State: &session.StatePatch{Title: session.SetField("Debug <login>")}}},
 		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{imageMsg}}},
+		session.Event{Source: &session.EventRef{Seq: infSeq}, Payload: session.MessageAppendPayload{Messages: []ai.Message{toolImgCall}}},
+		session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{toolImgRes}}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +136,8 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		"Debug &lt;login&gt;",
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
 		"[Image #1]",
+		`src="data:image/png;base64,aW1n"`,
+		`id="img-lightbox"`,
 		"<summary>Thinking</summary>",
 		"inspecting files",
 		"Let me check both files.",
@@ -124,10 +157,14 @@ func TestExportHTMLRendersAndEscapesSession(t *testing.T) {
 		"<script>alert(1)</script>",
 		"system-reminder",
 		`<section class="msg tool">`,
+		"image/svg+xml",
 	} {
 		if strings.Contains(html, forbid) {
 			t.Fatalf("unexpected %q in HTML:\n%s", forbid, html)
 		}
+	}
+	if got := strings.Count(html, `src="data:image/png;base64,dG9vbGltZw=="`); got != 1 {
+		t.Fatalf("expected tool-result image embedded once (no duplication), got %d", got)
 	}
 
 	// Custom output path with latest session default.

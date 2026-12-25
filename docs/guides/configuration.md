@@ -178,6 +178,31 @@ Supported roles (sub-roles inherit their parent category, then the session model
 - `compaction`
 - `reflect` (`reflect.recall`, `reflect.memory`, `reflect.skill`, `reflect.recap`)
 - `branchSummary`, `btw`, `suggest`, `hook`
+- `image` — dedicated image generation & editing model for `GenerateImage` (does not inherit `main`; configurable in `/models` → **Roles** → **Image**, or auto-selected from connected OpenAI / Google Gemini / Vertex / OpenRouter / custom `imageModels`)
+
+Custom image-generation endpoints can be declared under `"imageModels"` in
+`settings.json` (keyed by alias and referenced from `models.image` or per-call
+`model` overrides):
+
+```json
+{
+  "models": {
+    "image": "local-flux"
+  },
+  "imageModels": {
+    "local-flux": {
+      "api": "openai-images",
+      "baseURL": "http://localhost:8188/v1",
+      "model": "flux.2-pro",
+      "apiKeyEnv": "LOCAL_FLUX_KEY"
+    }
+  }
+}
+```
+
+Supported `"api"` values: `openai-images`, `google-genai`, `google-vertex`
+(optional `"project"` / `"region"`, falling back to GCP env/ADC),
+`openrouter-images`, and `openrouter-chat-images`.
 
 CLI `--model` accepts the same `provider:auth/model` reference syntax (or
 `auto`) across `san`, `san -p`, `san agent run`, and `san acp`.

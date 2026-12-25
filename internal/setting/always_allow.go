@@ -61,6 +61,13 @@ func ExactAllowRules(toolName string, args map[string]any) []string {
 			return nil
 		}
 		fallthrough
+	case "GenerateImage":
+		if toolName == "GenerateImage" {
+			if ruleFilePath(toolName, args) == "" || len(referenceImagePaths(args)) > 0 {
+				return nil
+			}
+		}
+		rules = []string{BuildRule(toolName, args)}
 	default:
 		rules = []string{BuildRule(toolName, args)}
 	}

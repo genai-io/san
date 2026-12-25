@@ -62,7 +62,7 @@ func TestBuiltinToolsAllRegistered(t *testing.T) {
 		tool.ToolRead, tool.ToolWebFetch, tool.ToolWebSearch,
 		tool.ToolEdit, tool.ToolWrite, tool.ToolAskUserQuestion,
 		tool.ToolSkill, tool.ToolAgent, tool.ToolAgentStop, tool.ToolSendMessage,
-		tool.ToolCron,
+		tool.ToolCron, tool.ToolGenerateImage,
 	} {
 		if _, ok := findSchema(schemas, name); !ok {
 			t.Errorf("built-in tool %q is missing from GetToolSchemas output", name)

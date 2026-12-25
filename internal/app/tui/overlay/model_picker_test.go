@@ -995,3 +995,91 @@ func TestRenderSurfaceRowOverflowAndCardHints(t *testing.T) {
 		t.Fatalf("non-reasoning model footer hints = %q", got)
 	}
 }
+
+func TestModelPickerImageSlotSelection(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 116, Height: 30}}
+	var savedSlot setting.ModelSlot
+	var savedCfg setting.ModelConfig
+
+	p := NewModelPicker(nil, nil, ModelPickerCallbacks{
+		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {
+			savedSlot = slot
+			savedCfg = cfg
+		},
+	})
+	p.SetAutoConfig(AutoPoolConfig{
+		ImageModels: []llm.ImageModelEntry{
+			{
+				Ref:                "google:api_key/gemini-2.5-flash-image",
+				Provider:           "google:api_key",
+				ModelID:            "gemini-2.5-flash-image",
+				Name:               "Gemini 2.5 Flash Image",
+				SupportsReferences: true,
+			},
+			{
+				Ref:                "openai:api_key/gpt-image-1",
+				Provider:           "openai:api_key",
+				ModelID:            "gpt-image-1",
+				Name:               "GPT Image 1",
+				SupportsReferences: true,
+			},
+		},
+	})
+
+	// Switch to Roles tab and move selection to the Image slot.
+	p.switchToSlotsTab()
+	found := false
+	for i, r := range p.slotRows {
+		if r.kind == slotRowSlot && r.meta.slot == setting.SlotImage {
+			p.slotSelected = i
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("Image slot missing from Roles tab")
+	}
+
+	// Open picker for Image slot and confirm curated image models render cleanly.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.slotPicker.active {
+		t.Fatal("expected Image slot picker to open")
+	}
+	rendered := ansi.Strip(strings.Join(p.Render(ctx, 116), "\n"))
+	for _, want := range []string{"auto · Gemini 2.5 Flash", "Auto (best available)", "Gemini 2.5 Flash Image", "GPT Image 1", "gen+edit"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("Image slot picker missing %q:\n%s", want, rendered)
+		}
+	}
+
+	// Move to the first concrete image model and select it.
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if savedSlot != setting.SlotImage || savedCfg.Model != "google:api_key/gemini-2.5-flash-image" {
+		t.Fatalf("saved slot=%q cfg=%+v, want image / google:api_key/gemini-2.5-flash-image", savedSlot, savedCfg)
+	}
+
+	// Footer hints omit "a auto" on Image slot, and 's' does not toggle Strict.
+	if hints := p.slotsFooterHints(); strings.Contains(hints, "a auto") {
+		t.Fatalf("Image slot footer hints should omit 'a auto': %q", hints)
+	}
+	savedCfg = setting.ModelConfig{}
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's'})
+	if savedCfg.Strict {
+		t.Fatal("Image slot should ignore Strict toggle")
+	}
+
+	// Explicit "auto" in models.image displays DefaultImageModel rather than chat pool empty.
+	p.SetAutoConfig(AutoPoolConfig{
+		Slots:             map[setting.ModelSlot]setting.ModelConfig{setting.SlotImage: {Model: "auto"}},
+		DefaultImageModel: "GPT Image 1",
+		ImageModels: []llm.ImageModelEntry{
+			{Ref: "google:api_key/gemini-2.5-flash-image", Provider: "google:api_key", ModelID: "gemini-2.5-flash-image", Name: "Gemini 2.5 Flash Image"},
+			{Ref: "openai:api_key/gpt-image-1", Provider: "openai:api_key", ModelID: "gpt-image-1", Name: "GPT Image 1"},
+		},
+	})
+	autoRendered := ansi.Strip(strings.Join(p.Render(ctx, 116), "\n"))
+	if !strings.Contains(autoRendered, "auto · GPT Image 1") || strings.Contains(autoRendered, "pool empty") {
+		t.Fatalf("Image slot with model='auto' rendered unexpectedly:\n%s", autoRendered)
+	}
+}

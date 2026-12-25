@@ -73,6 +73,10 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Query -> selected provider -> normalized results`
 
+- [Image generation](packages/tool.md#image-generation) — Generates or edits images via `GenerateImage` (OpenAI, Google Gemini/Vertex, OpenRouter, or custom `imageModels` endpoints), saves full-resolution files to disk, and passes normalized previews through to the model, TUI inline display, `san inspector`, and `/export` HTML (with MCP image passthrough supported on the same pipeline).
+
+  `Prompt [+ reference images] -> GenerateImage -> full-res file + inline preview`
+
 - [Skills](packages/skill.md) — Keeps reusable procedures out of the default context until needed. San discovers `SKILL.md` files and advertises only metadata for active skills. Invocation loads the full instructions and points the agent to bundled resources.
 
   `SKILL.md -> metadata catalog -> full instructions on invocation`

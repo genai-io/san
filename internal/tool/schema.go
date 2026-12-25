@@ -19,6 +19,7 @@ const (
 	ToolSkill           = "Skill"
 	ToolCron            = "Cron"
 	ToolAskUserQuestion = "AskUserQuestion"
+	ToolGenerateImage   = "GenerateImage"
 )
 
 // IsShellTool reports whether name is a tool that runs shell commands: Bash
@@ -56,6 +57,7 @@ var builtinToolOrder = []string{
 	ToolSkill,
 	ToolAgent, ToolAgentStop, ToolSendMessage,
 	ToolCron,
+	ToolGenerateImage,
 }
 
 // GetToolSchemasWith returns tool schemas with dynamic content from opts.

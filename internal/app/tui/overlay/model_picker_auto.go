@@ -24,15 +24,17 @@ var modelPickerTabs = []string{"Models", "Auto", "Roles"}
 // AutoPoolConfig carries the current settings.auto pool, active main model
 // summary, and per-slot assignments rendered across the /models tabs.
 type AutoPoolConfig struct {
-	Entries      []setting.AutoModelEntry
-	MainActive   bool
-	MainSlotAuto bool
-	SubagentAuto bool
-	MainLabel    string
-	ActiveModel  string
-	ActiveEffort string
-	ActiveReason string
-	Slots        map[setting.ModelSlot]setting.ModelConfig
+	Entries           []setting.AutoModelEntry
+	MainActive        bool
+	MainSlotAuto      bool
+	SubagentAuto      bool
+	MainLabel         string
+	ActiveModel       string
+	ActiveEffort      string
+	ActiveReason      string
+	Slots             map[setting.ModelSlot]setting.ModelConfig
+	ImageModels       []llm.ImageModelEntry
+	DefaultImageModel string
 }
 
 type autoRowKind int

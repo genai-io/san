@@ -108,6 +108,7 @@ type htmlDoc struct {
 	HasTools         bool
 	HasThinking      bool
 	HasReminders     bool
+	HasImages        bool
 	TreeNodes        []htmlTreeNode
 	BranchViews      []htmlBranchView
 }
@@ -160,20 +161,28 @@ type htmlMessage struct {
 	Usage      *htmlUsage
 }
 
+type htmlImage struct {
+	Src     template.URL
+	Alt     string
+	Caption string
+}
+
 type htmlBlock struct {
-	Kind        string // text, md, meta, thinking, reminder, tool, tool_result, details
-	CallID      string
-	Name        string
-	Detail      string
-	Text        string
-	HTML        template.HTML
-	ResultText  string
-	HasResult   bool
-	ResultSeq   uint64
-	ResultLabel string
-	ResultTag   string
-	Duration    string
-	IsError     bool
+	Kind         string // text, md, meta, thinking, reminder, tool, tool_result, details, images
+	CallID       string
+	Name         string
+	Detail       string
+	Text         string
+	HTML         template.HTML
+	Images       []htmlImage
+	ResultText   string
+	ResultImages []htmlImage
+	HasResult    bool
+	ResultSeq    uint64
+	ResultLabel  string
+	ResultTag    string
+	Duration     string
+	IsError      bool
 }
 
 var htmlTemplate = template.Must(template.New("session-export").Parse(`<!doctype html>
@@ -269,6 +278,14 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 .kv-hit{color:var(--ok);font-weight:600}
 .kv-write{color:var(--warn)}
 .kv-miss{color:var(--err);font-weight:600}
+.img-gallery{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.img-card{margin:0;border:1px solid var(--border);border-radius:6px;background:var(--bg);padding:5px;max-width:420px}
+.img-card img{display:block;max-width:100%;max-height:320px;border-radius:4px;cursor:zoom-in;object-fit:contain}
+.img-card figcaption{margin-top:4px;font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);word-break:break-all}
+dialog.img-lightbox{padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg);max-width:94vw;max-height:94vh}
+dialog.img-lightbox::backdrop{background:rgba(15,23,42,.78)}
+dialog.img-lightbox img{display:block;max-width:90vw;max-height:84vh;border-radius:4px;object-fit:contain;cursor:zoom-out}
+dialog.img-lightbox .lb-cap{margin-top:6px;font:11.5px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);text-align:center}
 </style>
 </head>
 <body>
@@ -333,8 +350,9 @@ summary{cursor:pointer;font-size:11.5px;color:var(--muted)}
 {{if eq .Kind "md"}}<div class="md">{{.HTML}}</div>{{end}}
 {{if eq .Kind "thinking"}}<details class="blk-thinking"><summary>Thinking</summary><pre>{{.Text}}</pre></details>{{end}}
 {{if eq .Kind "reminder"}}<details class="blk-reminder"><summary>Reminder · {{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
-{{if eq .Kind "tool"}}<details class="blk-tool"{{if .ResultSeq}} data-seq="{{.ResultSeq}}"{{end}}><summary{{if .IsError}} class="err"{{end}}>Tool: {{.Name}}{{if .Detail}} <span class="tool-detail">{{.Detail}}</span>{{end}}{{if .IsError}} (error){{end}}{{if .Duration}} <span class="tool-meta">{{.Duration}}</span>{{end}}{{if .ResultSeq}} <span class="tool-meta">#{{.ResultSeq}}</span>{{end}}{{if .ResultLabel}} <span class="badge">{{.ResultLabel}}</span>{{end}}{{if .ResultTag}} <span class="badge tag">{{.ResultTag}}</span>{{end}}</summary><div class="tool-part"><div class="tool-part-hdr">Input</div><pre>{{.Text}}</pre></div>{{if .HasResult}}<div class="tool-part"><div class="tool-part-hdr{{if .IsError}} err{{end}}">{{if .IsError}}Error{{else}}Result{{end}}</div><pre>{{.ResultText}}</pre></div>{{end}}</details>{{end}}
-{{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary><pre>{{.Text}}</pre></details>{{end}}
+{{if eq .Kind "tool"}}<details class="blk-tool"{{if .ResultSeq}} data-seq="{{.ResultSeq}}"{{end}}><summary{{if .IsError}} class="err"{{end}}>Tool: {{.Name}}{{if .Detail}} <span class="tool-detail">{{.Detail}}</span>{{end}}{{if .IsError}} (error){{end}}{{if .Duration}} <span class="tool-meta">{{.Duration}}</span>{{end}}{{if .ResultSeq}} <span class="tool-meta">#{{.ResultSeq}}</span>{{end}}{{if .ResultLabel}} <span class="badge">{{.ResultLabel}}</span>{{end}}{{if .ResultTag}} <span class="badge tag">{{.ResultTag}}</span>{{end}}</summary><div class="tool-part"><div class="tool-part-hdr">Input</div><pre>{{.Text}}</pre></div>{{if .HasResult}}<div class="tool-part"><div class="tool-part-hdr{{if .IsError}} err{{end}}">{{if .IsError}}Error{{else}}Result{{end}}</div>{{if .ResultText}}<pre>{{.ResultText}}</pre>{{end}}</div>{{end}}</details>{{if .ResultImages}}<div class="img-gallery">{{range .ResultImages}}<figure class="img-card"><img src="{{.Src}}" alt="{{.Alt}}" loading="lazy">{{if .Caption}}<figcaption>{{.Caption}}</figcaption>{{end}}</figure>{{end}}</div>{{end}}{{end}}
+{{if eq .Kind "tool_result"}}<details class="blk-tool"><summary{{if .IsError}} class="err"{{end}}>Tool result{{if .Name}}: {{.Name}}{{end}}{{if .IsError}} (error){{end}}</summary>{{if .Text}}<pre>{{.Text}}</pre>{{end}}</details>{{if .Images}}<div class="img-gallery">{{range .Images}}<figure class="img-card"><img src="{{.Src}}" alt="{{.Alt}}" loading="lazy">{{if .Caption}}<figcaption>{{.Caption}}</figcaption>{{end}}</figure>{{end}}</div>{{end}}{{end}}
+{{if eq .Kind "images"}}<div class="img-gallery">{{range .Images}}<figure class="img-card"><img src="{{.Src}}" alt="{{.Alt}}" loading="lazy">{{if .Caption}}<figcaption>{{.Caption}}</figcaption>{{end}}</figure>{{end}}</div>{{end}}
 {{if eq .Kind "details"}}<details><summary>{{.Name}}</summary><pre>{{.Text}}</pre></details>{{end}}
 {{end}}
 {{if .Usage}}
@@ -424,6 +442,25 @@ if(initSeq){const cur=Array.from(views).find(v=>!v.hidden);if(cur)focusNode(cur,
 })();
 </script>
 {{end}}
+{{if .HasImages}}
+<dialog class="img-lightbox" id="img-lightbox"><img alt=""><div class="lb-cap"></div></dialog>
+<script>
+(()=>{
+const lb=document.getElementById('img-lightbox');
+if(!lb)return;
+const lbImg=lb.querySelector('img'),lbCap=lb.querySelector('.lb-cap');
+document.addEventListener('click',e=>{
+const img=e.target.closest&&e.target.closest('.img-card img');
+if(!img)return;
+lbImg.src=img.src;lbImg.alt=img.alt||'';
+const cap=img.closest('.img-card')?.querySelector('figcaption')?.textContent||'';
+lbCap.textContent=cap;lbCap.hidden=!cap;
+lb.showModal();
+});
+lb.addEventListener('click',()=>lb.close());
+})();
+</script>
+{{end}}
 </body>
 </html>
 `))
@@ -433,6 +470,7 @@ type htmlBranchFlags struct {
 	hasTools         bool
 	hasThinking      bool
 	hasReminders     bool
+	hasImages        bool
 }
 
 func (f *htmlBranchFlags) merge(other htmlBranchFlags) {
@@ -440,6 +478,7 @@ func (f *htmlBranchFlags) merge(other htmlBranchFlags) {
 	f.hasTools = f.hasTools || other.hasTools
 	f.hasThinking = f.hasThinking || other.hasThinking
 	f.hasReminders = f.hasReminders || other.hasReminders
+	f.hasImages = f.hasImages || other.hasImages
 }
 
 func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]byte, error) {
@@ -563,6 +602,7 @@ func (s *Store) exportHTML(proj Projection, attrs Attrs, opts ExportOptions) ([]
 	doc.HasTools = flags.hasTools
 	doc.HasThinking = flags.hasThinking
 	doc.HasReminders = flags.hasReminders
+	doc.HasImages = flags.hasImages
 
 	var buf bytes.Buffer
 	if err := htmlTemplate.Execute(&buf, doc); err != nil {
@@ -665,6 +705,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 		seq     uint64
 		timeMS  int64
 		text    string
+		images  []htmlImage
 		isError bool
 		label   string
 		tag     string
@@ -704,6 +745,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 					seq:     e.Seq,
 					timeMS:  e.Time,
 					text:    row.ToolResult.Content.Text(),
+					images:  extractExportContentImages(row.ToolResult.Content),
 					isError: row.ToolResult.IsError,
 					label:   labels[e.Seq],
 					tag:     tag,
@@ -787,6 +829,7 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 							if res, ok := toolResults[hm.Blocks[bi].CallID]; ok {
 								hm.Blocks[bi].HasResult = true
 								hm.Blocks[bi].ResultText = res.text
+								hm.Blocks[bi].ResultImages = res.images
 								hm.Blocks[bi].IsError = res.isError
 								hm.Blocks[bi].ResultSeq = res.seq
 								hm.Blocks[bi].ResultLabel = res.label
@@ -809,6 +852,9 @@ func (s *Store) buildHTMLBranchMessages(proj Projection, labels map[uint64]strin
 							flags.hasTools = true
 						case "thinking":
 							flags.hasThinking = true
+						}
+						if len(blk.Images) > 0 || len(blk.ResultImages) > 0 {
+							flags.hasImages = true
 						}
 					}
 					hm.Seq = e.Seq
@@ -1445,6 +1491,50 @@ func formatExportToolDuration(startTS, endTS int64) string {
 	return fmt.Sprintf("%.1fs", float64(diff)/1000)
 }
 
+var exportBase64Re = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+
+func isSafeExportImage(img ai.Image) bool {
+	switch img.MediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		return false
+	}
+	return img.Data != "" && exportBase64Re.MatchString(img.Data)
+}
+
+func buildExportImages(imgs []ai.Image) []htmlImage {
+	var out []htmlImage
+	for i, img := range imgs {
+		if !isSafeExportImage(img) {
+			continue
+		}
+		alt := img.FileName
+		if alt == "" {
+			alt = fmt.Sprintf("Image #%d", i+1)
+		}
+		caption := img.MediaType
+		if img.FileName != "" {
+			caption = img.FileName + " · " + img.MediaType
+		}
+		out = append(out, htmlImage{
+			Src:     template.URL("data:" + img.MediaType + ";base64," + img.Data),
+			Alt:     alt,
+			Caption: caption,
+		})
+	}
+	return out
+}
+
+func extractExportContentImages(content ai.Content) []htmlImage {
+	var imgs []ai.Image
+	for _, blk := range content {
+		if blk.Type == ai.BlockImage && blk.Image != nil {
+			imgs = append(imgs, *blk.Image)
+		}
+	}
+	return buildExportImages(imgs)
+}
+
 func toHTMLMessage(row core.ChatMessage) htmlMessage {
 	if row.ToolResult != nil {
 		return htmlMessage{
@@ -1453,6 +1543,7 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 				Kind:    "tool_result",
 				Name:    row.ToolResult.ToolName,
 				Text:    row.ToolResult.Content.Text(),
+				Images:  extractExportContentImages(row.ToolResult.Content),
 				IsError: row.ToolResult.IsError,
 			}},
 		}
@@ -1463,12 +1554,24 @@ func toHTMLMessage(row core.ChatMessage) htmlMessage {
 		if text == "" {
 			text = strings.TrimSpace(row.Content)
 		}
-		if text == "" {
+		var rawImgs []ai.Image
+		for _, att := range row.Images {
+			rawImgs = append(rawImgs, att.Image)
+		}
+		imgs := buildExportImages(rawImgs)
+		if text == "" && len(imgs) == 0 {
 			return htmlMessage{}
+		}
+		var blocks []htmlBlock
+		if text != "" {
+			blocks = append(blocks, htmlBlock{Kind: "text", Text: text})
+		}
+		if len(imgs) > 0 {
+			blocks = append(blocks, htmlBlock{Kind: "images", Images: imgs})
 		}
 		return htmlMessage{
 			Role:   "user",
-			Blocks: []htmlBlock{{Kind: "text", Text: text}},
+			Blocks: blocks,
 		}
 	case core.ChatAssistant:
 		msg := htmlMessage{Role: "assistant"}

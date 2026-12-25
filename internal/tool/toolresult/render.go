@@ -74,6 +74,23 @@ type AgentDetails struct {
 	TaskID       string // set only for a background launch
 }
 
+// ImageGenDetails describes a completed GenerateImage call for rich UI rendering.
+type ImageGenDetails struct {
+	Path           string   `json:"path,omitempty"`
+	DisplayPath    string   `json:"displayPath,omitempty"`
+	Width          int      `json:"width,omitempty"`
+	Height         int      `json:"height,omitempty"`
+	Bytes          int64    `json:"bytes,omitempty"`
+	MediaType      string   `json:"mediaType,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	AspectRatio    string   `json:"aspectRatio,omitempty"`
+	Size           string   `json:"size,omitempty"`
+	Prompt         string   `json:"prompt,omitempty"`
+	RevisedPrompt  string   `json:"revisedPrompt,omitempty"`
+	ReferencePaths []string `json:"referencePaths,omitempty"`
+	Count          int      `json:"count,omitempty"`
+}
+
 // SendMessage receipt prefixes identify outcomes in live and saved results.
 const (
 	SendMessageQueuedPrefix  = "Message accepted and queued for "
