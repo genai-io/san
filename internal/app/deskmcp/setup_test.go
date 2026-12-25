@@ -276,3 +276,142 @@ func TestFormatGenericConfig(t *testing.T) {
 	// Suppress unused import check if desk isn't referenced directly.
 	_ = desk.DeskName
 }
+
+func TestSetupJSONNullEmptySymlinkAndZeroResidueProject(t *testing.T) {
+	home := isolateDeskHome(t)
+	work := t.TempDir()
+
+	// 1. JSON file containing literal "null" must not panic on install.
+	nullPath := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(nullPath, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallClient(ClientClaude, SetupOptions{HomeDir: home, WorkDir: work, BinaryPath: "/bin/san", Scope: ScopeUser}); err != nil {
+		t.Fatalf("InstallClient on null JSON: %v", err)
+	}
+
+	// 2. Empty JSON file on remove returns unchanged instead of parse error.
+	if err := os.WriteFile(nullPath, []byte("   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remEmpty, err := RemoveClient(ClientClaude, SetupOptions{HomeDir: home, WorkDir: work, Scope: ScopeUser, NoSkill: true})
+	if err != nil {
+		t.Fatalf("RemoveClient on empty JSON: %v", err)
+	}
+	if remEmpty.Changes[0].Action != "unchanged" {
+		t.Fatalf("expected unchanged on empty JSON, got %+v", remEmpty.Changes)
+	}
+
+	// 3. Symlinked user config must remain a symlink (dotfiles-safe).
+	dotTarget := filepath.Join(t.TempDir(), "claude-dotfiles.json")
+	if err := os.WriteFile(dotTarget, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(nullPath)
+	if err := os.Symlink(dotTarget, nullPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallClient(ClientClaude, SetupOptions{HomeDir: home, WorkDir: work, BinaryPath: "/bin/san", Scope: ScopeUser, NoSkill: true}); err != nil {
+		t.Fatalf("InstallClient on symlinked config: %v", err)
+	}
+	if info, err := os.Lstat(nullPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected %s to remain a symlink after install", nullPath)
+	}
+
+	// 4. Project scope creates readable file, removes empty .mcp.json cleanly on
+	// uninstall, and never prunes global ~/.san/desk/sessions/.
+	offlineDir := filepath.Join(home, ".san", "desk", "sessions", "claude-old")
+	if err := os.MkdirAll(offlineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(offlineDir, "state.json"),
+		[]byte(`{"name":"claude-old","agent":"claude","transport":"mcp","sessionID":"s1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projOpts := SetupOptions{HomeDir: home, WorkDir: work, Scope: ScopeProject}
+	if _, err := InstallClient(ClientClaude, projOpts); err != nil {
+		t.Fatalf("Claude project install: %v", err)
+	}
+	projMCP := filepath.Join(work, ".mcp.json")
+	if _, err := RemoveClient(ClientClaude, projOpts); err != nil {
+		t.Fatalf("Claude project remove: %v", err)
+	}
+	if fileExists(projMCP) {
+		t.Fatalf("expected empty project %s removed for zero-residue uninstall", projMCP)
+	}
+	if !dirExists(offlineDir) {
+		t.Fatal("project-scope remove must not prune user-global ~/.san/desk/sessions/")
+	}
+
+	// 5. Shared project skill (.agents/skills/san-desk/SKILL.md) stays installed
+	// when removing codex while copilot still uses it.
+	if _, err := InstallClient(ClientCodex, projOpts); err != nil {
+		t.Fatalf("Codex project install: %v", err)
+	}
+	if _, err := InstallClient(ClientCopilot, projOpts); err != nil {
+		t.Fatalf("Copilot project install: %v", err)
+	}
+	sharedSkill := filepath.Join(work, ".agents", "skills", "san-desk", "SKILL.md")
+	if _, err := RemoveClient(ClientCodex, projOpts); err != nil {
+		t.Fatalf("Codex project remove: %v", err)
+	}
+	if !fileExists(sharedSkill) {
+		t.Fatal("expected shared project SKILL.md kept while copilot still installed")
+	}
+	if fileExists(filepath.Join(work, ".codex", "config.toml")) {
+		t.Fatal("expected empty project .codex/config.toml removed")
+	}
+	if _, err := RemoveClient(ClientCopilot, projOpts); err != nil {
+		t.Fatalf("Copilot project remove: %v", err)
+	}
+	if fileExists(sharedSkill) {
+		t.Fatal("expected shared project SKILL.md removed once last client uninstalled")
+	}
+
+	// 6. User-scope remove respects opts.HomeDir without touching $HOME.
+	otherHome := t.TempDir()
+	otherOffline := filepath.Join(otherHome, ".san", "desk", "sessions", "claude-isolated")
+	if err := os.MkdirAll(otherOffline, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherOffline, "state.json"),
+		[]byte(`{"name":"claude-isolated","agent":"claude","transport":"mcp","sessionID":"s2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveClient(ClientClaude, SetupOptions{HomeDir: otherHome, WorkDir: work, Scope: ScopeUser, NoSkill: true}); err != nil {
+		t.Fatalf("RemoveClient isolated HomeDir: %v", err)
+	}
+	if dirExists(otherOffline) {
+		t.Fatal("expected offline session under opts.HomeDir pruned")
+	}
+	if !dirExists(offlineDir) {
+		t.Fatal("RemoveClient with custom opts.HomeDir must not prune $HOME Desk sessions")
+	}
+}
+
+func TestSetupCodexTOMLSubtablesAndCRLF(t *testing.T) {
+	home := isolateDeskHome(t)
+	work := t.TempDir()
+	codexDir := filepath.Join(home, ".codex")
+	if err := os.MkdirAll(codexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tomlPath := filepath.Join(codexDir, "config.toml")
+	raw := "model = \"o3\"\r\n\r\n[mcp_servers.\"san-desk\"]\r\ncommand = \"san\"\r\n\r\n[mcp_servers.\"san-desk\".env]\r\nFOO = \"1\"\r\n\r\n[mcp_servers.other]\r\ncommand = \"other\"\r\n"
+	if err := os.WriteFile(tomlPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !mcpEntryInstalled(tomlPath, formatTOMLCodex) {
+		t.Fatal("expected quoted [mcp_servers.\"san-desk\"] detected as installed")
+	}
+	if _, err := RemoveClient(ClientCodex, SetupOptions{HomeDir: home, WorkDir: work, Scope: ScopeUser, NoSkill: true}); err != nil {
+		t.Fatalf("RemoveClient: %v", err)
+	}
+	after, _ := os.ReadFile(tomlPath)
+	if strings.Contains(string(after), "san-desk") || strings.Contains(string(after), "FOO") {
+		t.Fatalf("expected san-desk table and .env subtable removed, got:\n%s", string(after))
+	}
+	if !strings.Contains(string(after), "[mcp_servers.other]") {
+		t.Fatalf("expected other table preserved, got:\n%s", string(after))
+	}
+}

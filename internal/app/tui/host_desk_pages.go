@@ -263,6 +263,53 @@ func (h *Host) selectDeskPage(target string) {
 	}
 }
 
+func (h *Host) externalMemberRecap(name string) *desk.Recap {
+	if dm := h.deskMode; dm != nil {
+		dm.stateMu.RLock()
+		rec := dm.recaps[name]
+		dm.stateMu.RUnlock()
+		if rec != nil {
+			return rec
+		}
+	}
+	if !h.running {
+		if rec, ok := desk.ReadRecap(name); ok {
+			return rec
+		}
+	}
+	return nil
+}
+
+func (h *Host) memberPageHash(m desk.Member) string {
+	base := memberMetaHash(m)
+	if m.SessionPath != "" || !m.IsExternal() {
+		return base
+	}
+	var b strings.Builder
+	b.WriteString(base)
+	b.WriteByte('|')
+	b.WriteString(strings.Join(m.RecentFiles, ","))
+	if rec := h.externalMemberRecap(m.Name); rec != nil {
+		fmt.Fprintf(&b, "|rec:%d:%s:%s", rec.UpdatedAt.UnixNano(), rec.Summary, rec.NextAction)
+	}
+	if dm := h.deskMode; dm != nil {
+		dm.stateMu.RLock()
+		count := 0
+		var lastNano int64
+		var lastSubj string
+		for _, r := range dm.recentReports {
+			if r.From == m.Name {
+				count++
+				lastNano = r.SentAt.UnixNano()
+				lastSubj = r.Subject
+			}
+		}
+		dm.stateMu.RUnlock()
+		fmt.Fprintf(&b, "|rep:%d:%d:%s", count, lastNano, lastSubj)
+	}
+	return b.String()
+}
+
 func memberMetaHash(m desk.Member) string {
 	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s|%v",
 		m.Name, m.Agent, m.Transport, m.Role, m.Mode, m.Model, m.Group, m.State, m.StatusText, m.Online())
@@ -320,7 +367,7 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 	if !ok {
 		return
 	}
-	metaHash := memberMetaHash(m)
+	metaHash := h.memberPageHash(m)
 	prevCache := dm.memberCache
 	if m.SessionPath == "" {
 		dm.memberCache = deskMemberViewCache{metaHash: metaHash}
@@ -492,7 +539,7 @@ func (h *Host) refreshActiveMemberPageIfChanged() {
 	if h.view.Transcript.PinnedBottom() && dm.memberCache.liveFooter != nil {
 		h.view.Transcript.ScrollToBottom()
 	}
-	metaChanged := dm.memberCache.metaHash != memberMetaHash(m)
+	metaChanged := dm.memberCache.metaHash != h.memberPageHash(m)
 	if m.SessionPath == "" {
 		if dm.memberCache.path != "" || metaChanged {
 			h.loadMemberPage(dm.activePage, false)
@@ -853,7 +900,7 @@ func (h *Host) appendExternalMemberSummary(m desk.Member) {
 	info := fmt.Sprintf("Connected via MCP (%s). Directives sent here are queued and delivered when the agent polls or updates.", m.ResolvedAgent())
 	h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, info))
 
-	if rec, ok := desk.ReadRecap(m.Name); ok && strings.TrimSpace(rec.Summary) != "" {
+	if rec := h.externalMemberRecap(m.Name); rec != nil && strings.TrimSpace(rec.Summary) != "" {
 		var lines []string
 		lines = append(lines, "Latest summary: "+rec.Summary)
 		if rec.NextAction != "" {

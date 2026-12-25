@@ -967,10 +967,12 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 		{ID: "drop", Label: "Drop", Key: 'd', KeyHint: "d", Warning: true},
 	}
 	if m.Online() {
-		if m.State == desk.Working {
+		if m.State == desk.Working && m.Supports(desk.CapAbort) {
 			actions = append(actions, overlay.DeskMenuAction{ID: "stop", Label: "Stop", Key: 's', KeyHint: "s", Warning: true})
 		}
-		actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
+		if m.Supports(desk.CapRecap) {
+			actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
+		}
 	}
 
 	tagline := ""
@@ -1119,7 +1121,7 @@ func (h *Host) handleBoardSpotlightAction(action chat.DeskBoardAction) {
 				h.engine.RequestRender()
 			}
 		} else if targetMember != "" {
-			if m, ok := dm.members[targetMember]; ok && m.Online() {
+			if m, ok := dm.members[targetMember]; ok && m.Online() && m.Supports(desk.CapRecap) {
 				_ = desk.SendRecapRequest(m.Name, "manual", m.TurnSeq)
 				h.showStatus("Requested Worker Recap from " + m.Name)
 			}

@@ -23,6 +23,9 @@ func deskSendStatusTag(m desk.Member) string {
 	if m.Hold {
 		return "queued · hold"
 	}
+	if strings.EqualFold(strings.TrimSpace(m.Transport), desk.TransportMCP) {
+		return "queued · mcp"
+	}
 	return ""
 }
 

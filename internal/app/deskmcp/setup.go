@@ -335,7 +335,7 @@ func InstallClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 	args := serverArgsFor(id, opts.AutoJoin)
 
 	if mcpPath != "" {
-		action, err := installMCPEntry(mcpPath, spec.mcpFormat, command, args, opts.DryRun)
+		action, err := installMCPEntry(mcpPath, spec.mcpFormat, scope, command, args, opts.DryRun)
 		if err != nil {
 			return res, err
 		}
@@ -383,7 +383,7 @@ func RemoveClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 	res := SetupResult{Client: id, Scope: scope}
 
 	if mcpPath := spec.mcpPath(home, cwd, scope); mcpPath != "" {
-		action, err := removeMCPEntry(mcpPath, spec.mcpFormat, opts.DryRun)
+		action, err := removeMCPEntry(mcpPath, spec.mcpFormat, scope, opts.DryRun)
 		if err != nil {
 			return res, err
 		}
@@ -396,44 +396,76 @@ func RemoveClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 
 	if !opts.NoSkill {
 		if skillPath := spec.skillPath(home, cwd, scope); skillPath != "" {
-			action, detail, err := removeManagedSkill(skillPath, opts.DryRun)
-			if err != nil {
-				return res, err
+			if other := sharedSkillStillInUse(id, skillPath, home, cwd, scope); other != "" {
+				res.Changes = append(res.Changes, FileChange{
+					Action: "unchanged",
+					Path:   skillPath,
+					Detail: fmt.Sprintf("kept (still used by %s)", other),
+				})
+			} else {
+				action, detail, err := removeManagedSkill(skillPath, opts.DryRun)
+				if err != nil {
+					return res, err
+				}
+				res.Changes = append(res.Changes, FileChange{
+					Action: action,
+					Path:   skillPath,
+					Detail: detail,
+				})
 			}
-			res.Changes = append(res.Changes, FileChange{
-				Action: action,
-				Path:   skillPath,
-				Detail: detail,
-			})
 		}
 	}
 
-	// Clean up offline Desk session directories belonging to this agent.
-	if opts.DryRun {
-		var offline []string
-		for _, m := range desk.Members() {
-			if !m.Online() && strings.EqualFold(m.ResolvedAgent(), string(id)) {
-				offline = append(offline, m.Name)
+	// Only prune global ~/.san/desk/sessions/ during user-scope uninstall so
+	// project-scope uninstall never mutates user-global Desk state.
+	if scope == ScopeUser {
+		if opts.DryRun {
+			offline := desk.OfflineAgentMembersIn(home, string(id))
+			sort.Strings(offline)
+			if len(offline) > 0 {
+				res.Changes = append(res.Changes, FileChange{
+					Action: "pruned",
+					Path:   "~/.san/desk/sessions/",
+					Detail: fmt.Sprintf("offline %s sessions: %s", id, strings.Join(offline, ", ")),
+				})
 			}
-		}
-		sort.Strings(offline)
-		if len(offline) > 0 {
+		} else if pruned := desk.PruneAgentIn(home, string(id)); len(pruned) > 0 {
+			sort.Strings(pruned)
 			res.Changes = append(res.Changes, FileChange{
 				Action: "pruned",
 				Path:   "~/.san/desk/sessions/",
-				Detail: fmt.Sprintf("offline %s sessions: %s", id, strings.Join(offline, ", ")),
+				Detail: fmt.Sprintf("removed offline %s sessions: %s", id, strings.Join(pruned, ", ")),
 			})
 		}
-	} else if pruned := desk.PruneAgent(string(id)); len(pruned) > 0 {
-		sort.Strings(pruned)
-		res.Changes = append(res.Changes, FileChange{
-			Action: "pruned",
-			Path:   "~/.san/desk/sessions/",
-			Detail: fmt.Sprintf("removed offline %s sessions: %s", id, strings.Join(pruned, ", ")),
-		})
 	}
 
 	return res, nil
+}
+
+func sharedSkillStillInUse(excluding ClientID, skillPath, home, cwd, scope string) ClientID {
+	if skillPath == "" {
+		return ""
+	}
+	for _, other := range SupportedClients() {
+		if other == excluding {
+			continue
+		}
+		spec := clientSpecs[other]
+		if spec.skillPath(home, cwd, scope) != skillPath {
+			continue
+		}
+		if mcpPath := spec.mcpPath(home, cwd, scope); mcpPath != "" && mcpEntryInstalled(mcpPath, spec.mcpFormat) {
+			return other
+		}
+	}
+	return ""
+}
+
+func filePermForScope(scope string) os.FileMode {
+	if scope == ScopeProject {
+		return 0o644
+	}
+	return 0o600
 }
 
 // FormatGenericConfig returns a standard MCP JSON configuration snippet that
@@ -490,42 +522,42 @@ func jsonEntryExists(data []byte, topKey, entry string) bool {
 	return exists
 }
 
-func installMCPEntry(path string, format configFormat, command string, args []string, dryRun bool) (string, error) {
+func installMCPEntry(path string, format configFormat, scope, command string, args []string, dryRun bool) (string, error) {
 	switch format {
 	case formatJSONMCPServers:
 		entry := map[string]any{
 			"command": command,
 			"args":    args,
 		}
-		return upsertJSONEntry(path, "mcpServers", ServerEntryName, entry, dryRun)
+		return upsertJSONEntry(path, "mcpServers", ServerEntryName, scope, entry, dryRun)
 	case formatJSONVSCode:
 		entry := map[string]any{
 			"type":    "stdio",
 			"command": command,
 			"args":    args,
 		}
-		return upsertJSONEntry(path, "servers", ServerEntryName, entry, dryRun)
+		return upsertJSONEntry(path, "servers", ServerEntryName, scope, entry, dryRun)
 	case formatTOMLCodex:
-		return upsertTOMLCodexEntry(path, command, args, dryRun)
+		return upsertTOMLCodexEntry(path, scope, command, args, dryRun)
 	default:
 		return "", fmt.Errorf("unsupported config format %q", format)
 	}
 }
 
-func removeMCPEntry(path string, format configFormat, dryRun bool) (string, error) {
+func removeMCPEntry(path string, format configFormat, scope string, dryRun bool) (string, error) {
 	switch format {
 	case formatJSONMCPServers:
-		return deleteJSONEntry(path, "mcpServers", ServerEntryName, dryRun)
+		return deleteJSONEntry(path, "mcpServers", ServerEntryName, scope, dryRun)
 	case formatJSONVSCode:
-		return deleteJSONEntry(path, "servers", ServerEntryName, dryRun)
+		return deleteJSONEntry(path, "servers", ServerEntryName, scope, dryRun)
 	case formatTOMLCodex:
-		return deleteTOMLCodexEntry(path, dryRun)
+		return deleteTOMLCodexEntry(path, scope, dryRun)
 	default:
 		return "", fmt.Errorf("unsupported config format %q", format)
 	}
 }
 
-func upsertJSONEntry(path, topKey, entryKey string, entry map[string]any, dryRun bool) (string, error) {
+func upsertJSONEntry(path, topKey, entryKey, scope string, entry map[string]any, dryRun bool) (string, error) {
 	root := map[string]any{}
 	existed := false
 	if data, err := os.ReadFile(path); err == nil {
@@ -534,13 +566,22 @@ func upsertJSONEntry(path, topKey, entryKey string, entry map[string]any, dryRun
 			if err := json.Unmarshal(trimmed, &root); err != nil {
 				return "", fmt.Errorf("parse %s: %w", path, err)
 			}
+			if root == nil {
+				root = map[string]any{}
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 
-	servers, ok := root[topKey].(map[string]any)
-	if !ok || servers == nil {
+	var servers map[string]any
+	if raw, exists := root[topKey]; exists && raw != nil {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return "", fmt.Errorf("parse %s: %q is not a JSON object", path, topKey)
+		}
+		servers = m
+	} else {
 		servers = map[string]any{}
 		root[topKey] = servers
 	}
@@ -559,16 +600,18 @@ func upsertJSONEntry(path, topKey, entryKey string, entry map[string]any, dryRun
 	if dryRun {
 		return action, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
 		return "", err
 	}
-	if err := atomicfile.WriteJSON(path, root, 0o600); err != nil {
+	out = append(out, '\n')
+	if err := atomicfile.WriteFile(path, out, filePermForScope(scope)); err != nil {
 		return "", err
 	}
 	return action, nil
 }
 
-func deleteJSONEntry(path, topKey, entryKey string, dryRun bool) (string, error) {
+func deleteJSONEntry(path, topKey, entryKey, scope string, dryRun bool) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -576,9 +619,16 @@ func deleteJSONEntry(path, topKey, entryKey string, dryRun bool) (string, error)
 		}
 		return "", err
 	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return "unchanged", nil
+	}
 	var root map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(data), &root); err != nil {
+	if err := json.Unmarshal(trimmed, &root); err != nil {
 		return "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	if root == nil {
+		return "unchanged", nil
 	}
 	servers, ok := root[topKey].(map[string]any)
 	if !ok {
@@ -588,10 +638,27 @@ func deleteJSONEntry(path, topKey, entryKey string, dryRun bool) (string, error)
 		return "unchanged", nil
 	}
 	delete(servers, entryKey)
+	if len(servers) == 0 {
+		delete(root, topKey)
+	}
 	if dryRun {
 		return "removed", nil
 	}
-	if err := atomicfile.WriteJSON(path, root, 0o600); err != nil {
+	if len(root) == 0 && scope == ScopeProject {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if filepath.Base(filepath.Dir(path)) == ".vscode" {
+			_ = os.Remove(filepath.Dir(path))
+		}
+		return "removed", nil
+	}
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	out = append(out, '\n')
+	if err := atomicfile.WriteFile(path, out, filePermForScope(scope)); err != nil {
 		return "", err
 	}
 	return "removed", nil
@@ -611,12 +678,29 @@ func formatTOMLCodexBlock(command string, args []string) string {
 	return b.String()
 }
 
+func isSanDeskTOMLHeader(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "[") || !strings.HasSuffix(trimmed, "]") {
+		return false
+	}
+	inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	for _, prefix := range []string{
+		`mcp_servers.san-desk`,
+		`mcp_servers."san-desk"`,
+		`mcp_servers.'san-desk'`,
+	} {
+		if inner == prefix || strings.HasPrefix(inner, prefix+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func tomlEntryExists(content string) bool {
 	if strings.Contains(content, tomlBeginMarker) {
 		return true
 	}
 	for _, line := range strings.Split(content, "\n") {
-		if strings.TrimSpace(line) == "[mcp_servers.san-desk]" {
+		if isSanDeskTOMLHeader(strings.TrimSpace(line)) {
 			return true
 		}
 	}
@@ -628,11 +712,13 @@ func stripTOMLCodexBlock(content string) (string, bool) {
 	if start := strings.Index(content, tomlBeginMarker); start >= 0 {
 		if end := strings.Index(content[start:], tomlEndMarker); end >= 0 {
 			endIdx := start + end + len(tomlEndMarker)
-			if endIdx < len(content) && content[endIdx] == '\n' {
+			if endIdx+1 < len(content) && content[endIdx] == '\r' && content[endIdx+1] == '\n' {
+				endIdx += 2
+			} else if endIdx < len(content) && content[endIdx] == '\n' {
 				endIdx++
 			}
-			before := strings.TrimRight(content[:start], "\n")
-			after := strings.TrimLeft(content[endIdx:], "\n")
+			before := strings.TrimRight(content[:start], "\r\n")
+			after := strings.TrimLeft(content[endIdx:], "\r\n")
 			switch {
 			case before == "" && after == "":
 				return "", true
@@ -646,14 +732,15 @@ func stripTOMLCodexBlock(content string) (string, bool) {
 		}
 	}
 
-	// Fallback: strip an unmarked [mcp_servers.san-desk] table up to the next [section].
+	// Fallback: strip an unmarked [mcp_servers.san-desk] table and its subtables
+	// up to the next unrelated [section].
 	lines := strings.Split(content, "\n")
 	var out []string
 	skipping := false
 	removed := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "[mcp_servers.san-desk]" {
+		if isSanDeskTOMLHeader(trimmed) {
 			skipping = true
 			removed = true
 			continue
@@ -675,7 +762,7 @@ func stripTOMLCodexBlock(content string) (string, bool) {
 	return cleaned, true
 }
 
-func upsertTOMLCodexEntry(path, command string, args []string, dryRun bool) (string, error) {
+func upsertTOMLCodexEntry(path, scope, command string, args []string, dryRun bool) (string, error) {
 	block := formatTOMLCodexBlock(command, args)
 	existed := false
 	existing := ""
@@ -691,7 +778,7 @@ func upsertTOMLCodexEntry(path, command string, args []string, dryRun bool) (str
 	if strings.TrimSpace(stripped) == "" {
 		next = block
 	} else {
-		next = strings.TrimRight(stripped, "\n") + "\n\n" + block
+		next = strings.TrimRight(stripped, "\r\n") + "\n\n" + block
 	}
 	if existed && next == existing {
 		return "unchanged", nil
@@ -704,16 +791,13 @@ func upsertTOMLCodexEntry(path, command string, args []string, dryRun bool) (str
 	if dryRun {
 		return action, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	if err := atomicfile.Write(path, []byte(next), 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(next), filePermForScope(scope)); err != nil {
 		return "", err
 	}
 	return action, nil
 }
 
-func deleteTOMLCodexEntry(path string, dryRun bool) (string, error) {
+func deleteTOMLCodexEntry(path, scope string, dryRun bool) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -728,7 +812,14 @@ func deleteTOMLCodexEntry(path string, dryRun bool) (string, error) {
 	if dryRun {
 		return "removed", nil
 	}
-	if err := atomicfile.Write(path, []byte(next), 0o600); err != nil {
+	if strings.TrimSpace(next) == "" && scope == ScopeProject {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		_ = os.Remove(filepath.Dir(path))
+		return "removed", nil
+	}
+	if err := atomicfile.WriteFile(path, []byte(next), filePermForScope(scope)); err != nil {
 		return "", err
 	}
 	return "removed", nil
@@ -770,10 +861,7 @@ func installManagedSkill(path string, dryRun bool) (string, error) {
 	if dryRun {
 		return action, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	if err := atomicfile.Write(path, []byte(managedSkillContent), 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(managedSkillContent), 0o644); err != nil {
 		return "", err
 	}
 	return action, nil

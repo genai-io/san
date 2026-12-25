@@ -644,6 +644,9 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 		if (patch.Mode != "" || patch.Model != "" || patch.Thinking != "") && !target.Supports(CapConfigure) {
 			return true, fmt.Errorf("%q (%s) does not support remote mode/model/thinking changes", oldName, target.ResolvedAgent())
 		}
+		if patch.Group != "" && !target.Supports(CapGroup) && !target.Supports(CapConfigure) {
+			return true, fmt.Errorf("%q (%s) does not support group membership changes", oldName, target.ResolvedAgent())
+		}
 		if (patch.NewName != "" || patch.Role != "") && !target.Supports(CapRename) && !target.Supports(CapConfigure) {
 			return true, fmt.Errorf("%q (%s) does not support remote rename/role updates", oldName, target.ResolvedAgent())
 		}
@@ -809,20 +812,24 @@ func HostOnline() bool {
 	return readJSON(deskRecordFile(), &rec) == nil && rec.online()
 }
 
-func Members() []Member {
-	entries, _ := os.ReadDir(sessionsDir())
+func membersInDir(dir string) []Member {
+	entries, _ := os.ReadDir(dir)
 	var out []Member
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		var m Member
-		if readJSON(stateFile(e.Name()), &m) == nil && m.Name != "" {
+		if readJSON(filepath.Join(dir, e.Name(), "state.json"), &m) == nil && m.Name != "" {
 			out = append(out, m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func Members() []Member {
+	return membersInDir(sessionsDir())
 }
 
 // FindMember looks up a registered local session by name (exact first, then
@@ -1031,6 +1038,9 @@ func SendRecapRequest(memberName, kind string, turnSeq uint64) error {
 	if !m.Online() {
 		return fmt.Errorf("session %q is offline", m.Name)
 	}
+	if !m.Supports(CapRecap) {
+		return fmt.Errorf("%q (%s) does not support remote recap requests", m.Name, m.ResolvedAgent())
+	}
 	if strings.TrimSpace(kind) == "" {
 		kind = "manual"
 	}
@@ -1218,23 +1228,47 @@ func pruneOfflineDuplicates(sessionID string) {
 	}
 }
 
-// PruneAgent removes offline Desk session directories belonging to a specific
-// external agent (such as "antigravity"). Online sessions and native "san"
-// sessions are never removed.
-func PruneAgent(agent string) []string {
+func sessionsDirForHome(homeDir string) string {
+	homeDir = strings.TrimSpace(homeDir)
+	if homeDir == "" {
+		return sessionsDir()
+	}
+	return filepath.Join(confdir.Dir(homeDir), "desk", "sessions")
+}
+
+// OfflineAgentMembersIn lists offline Desk member names belonging to a specific
+// external agent under homeDir (or the current user's home if empty).
+func OfflineAgentMembersIn(homeDir, agent string) []string {
 	agent = strings.TrimSpace(agent)
 	if agent == "" || strings.EqualFold(agent, "san") {
 		return nil
 	}
-	var pruned []string
-	for _, m := range Members() {
+	var names []string
+	for _, m := range membersInDir(sessionsDirForHome(homeDir)) {
 		if m.Online() || !strings.EqualFold(m.ResolvedAgent(), agent) {
 			continue
 		}
-		_ = os.RemoveAll(sessionDir(m.Name))
-		pruned = append(pruned, m.Name)
+		names = append(names, m.Name)
 	}
-	return pruned
+	return names
+}
+
+// PruneAgentIn removes offline Desk session directories belonging to a specific
+// external agent under homeDir (or the current user's home if empty).
+func PruneAgentIn(homeDir, agent string) []string {
+	sessDir := sessionsDirForHome(homeDir)
+	names := OfflineAgentMembersIn(homeDir, agent)
+	for _, name := range names {
+		_ = os.RemoveAll(filepath.Join(sessDir, name))
+	}
+	return names
+}
+
+// PruneAgent removes offline Desk session directories belonging to a specific
+// external agent (such as "antigravity"). Online sessions and native "san"
+// sessions are never removed.
+func PruneAgent(agent string) []string {
+	return PruneAgentIn("", agent)
 }
 func PruneStale(maxAge time.Duration) []string {
 	if maxAge <= 0 {
