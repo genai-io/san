@@ -75,9 +75,15 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		if !ok {
 			return sdkagent.Result{}, fmt.Errorf("session %q not found on Desk", name)
 		}
-		tail, err := desk.InspectSessionTail(ctx, target.SessionPath, 3, 4096)
-		if err != nil {
-			return sdkagent.Result{}, err
+		var tail string
+		if target.SessionPath == "" && target.IsExternal() {
+			tail = h.externalMemberInspectSummary(target)
+		} else {
+			var err error
+			tail, err = desk.InspectSessionTail(ctx, target.SessionPath, 3, 4096)
+			if err != nil {
+				return sdkagent.Result{}, err
+			}
 		}
 		header := fmt.Sprintf("Session: %s\nCWD: %s\n", desk.MemberSummaryLine(target), target.Cwd)
 		return sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail)), nil
@@ -206,6 +212,8 @@ func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagen
 			status = "queued offline"
 		} else if m.Hold {
 			status = "queued hold"
+		} else if strings.EqualFold(strings.TrimSpace(m.Transport), desk.TransportMCP) {
+			status = "queued for MCP pull"
 		}
 		sent = append(sent, fmt.Sprintf("%s (%s)", m.Name, status))
 	}
@@ -472,4 +480,37 @@ func deskMembersMap() map[string]desk.Member {
 		out[m.Name] = m
 	}
 	return out
+}
+
+func (h *Host) externalMemberInspectSummary(m desk.Member) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "External agent (%s via %s); no local San transcript.\n", m.ResolvedAgent(), m.Transport)
+	if rec, ok := desk.ReadRecap(m.Name); ok && strings.TrimSpace(rec.Summary) != "" {
+		fmt.Fprintf(&b, "Latest summary: %s\n", rec.Summary)
+	}
+	if len(m.RecentFiles) > 0 {
+		fmt.Fprintf(&b, "Recent files: %s\n", strings.Join(m.RecentFiles, ", "))
+	}
+	if dm := h.deskMode; dm != nil {
+		dm.stateMu.RLock()
+		reports := slices.Clone(dm.recentReports)
+		dm.stateMu.RUnlock()
+		var matching []desk.Message
+		for _, r := range reports {
+			if r.From == m.Name {
+				matching = append(matching, r)
+			}
+		}
+		if len(matching) > 0 {
+			b.WriteString("Recent reports:\n")
+			for _, r := range matching {
+				if r.Subject != "" {
+					fmt.Fprintf(&b, "- [%s] %s\n", r.Subject, r.Content)
+				} else {
+					fmt.Fprintf(&b, "- %s\n", r.Content)
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

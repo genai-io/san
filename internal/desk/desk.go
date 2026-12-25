@@ -28,6 +28,19 @@ const (
 	OriginUser   = "user"
 	OriginDeskAI = "desk-ai"
 	OriginPeer   = "peer"
+
+	TransportNative = "native"
+	TransportMCP    = "mcp"
+
+	CapReport     = "report"
+	CapPoll       = "poll"
+	CapRename     = "rename"
+	CapGroup      = "group"
+	CapConfigure  = "configure"
+	CapAbort      = "abort"
+	CapApproval   = "approval"
+	CapTranscript = "transcript"
+	CapRecap      = "recap"
 )
 
 // State is what a session is doing so peers and Desk know when a message will
@@ -149,6 +162,9 @@ func (h hostRecord) online() bool {
 type Member struct {
 	Name            string           `json:"name"`
 	Role            string           `json:"role"`
+	Agent           string           `json:"agent,omitempty"`
+	Transport       string           `json:"transport,omitempty"`
+	Capabilities    []string         `json:"capabilities,omitempty"`
 	Hold            bool             `json:"hold,omitempty"`
 	SessionID       string           `json:"sessionID"`
 	SessionPath     string           `json:"sessionPath,omitempty"`
@@ -172,9 +188,32 @@ type Member struct {
 }
 
 func (m Member) clone() Member {
+	m.Capabilities = slices.Clone(m.Capabilities)
 	m.RecentFiles = slices.Clone(m.RecentFiles)
 	m.PendingApproval = m.PendingApproval.clone()
 	return m
+}
+
+func (m Member) ResolvedAgent() string {
+	if a := strings.TrimSpace(m.Agent); a != "" {
+		return a
+	}
+	return "san"
+}
+
+func (m Member) IsExternal() bool {
+	if strings.EqualFold(strings.TrimSpace(m.Transport), TransportMCP) {
+		return true
+	}
+	a := strings.TrimSpace(m.Agent)
+	return a != "" && !strings.EqualFold(a, "san")
+}
+
+func (m Member) Supports(cap string) bool {
+	if !m.IsExternal() && len(m.Capabilities) == 0 {
+		return true
+	}
+	return slices.Contains(m.Capabilities, cap)
 }
 
 func (m Member) Online() bool {
@@ -602,6 +641,12 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 		}
 	}
 	if target.Online() {
+		if (patch.Mode != "" || patch.Model != "" || patch.Thinking != "") && !target.Supports(CapConfigure) {
+			return true, fmt.Errorf("%q (%s) does not support remote mode/model/thinking changes", oldName, target.ResolvedAgent())
+		}
+		if (patch.NewName != "" || patch.Role != "") && !target.Supports(CapRename) && !target.Supports(CapConfigure) {
+			return true, fmt.Errorf("%q (%s) does not support remote rename/role updates", oldName, target.ResolvedAgent())
+		}
 		p := patch
 		ctrl := Control{
 			From:      DeskName,
@@ -1020,6 +1065,9 @@ func SendAbort(memberName string) (Member, error) {
 	if !m.Online() {
 		return m, fmt.Errorf("session %q is offline", m.Name)
 	}
+	if !m.Supports(CapAbort) {
+		return m, fmt.Errorf("%q (%s) does not support remote interrupt", m.Name, m.ResolvedAgent())
+	}
 	ctrl := Control{
 		From:   DeskName,
 		Action: ActionAbort,
@@ -1170,6 +1218,24 @@ func pruneOfflineDuplicates(sessionID string) {
 	}
 }
 
+// PruneAgent removes offline Desk session directories belonging to a specific
+// external agent (such as "antigravity"). Online sessions and native "san"
+// sessions are never removed.
+func PruneAgent(agent string) []string {
+	agent = strings.TrimSpace(agent)
+	if agent == "" || strings.EqualFold(agent, "san") {
+		return nil
+	}
+	var pruned []string
+	for _, m := range Members() {
+		if m.Online() || !strings.EqualFold(m.ResolvedAgent(), agent) {
+			continue
+		}
+		_ = os.RemoveAll(sessionDir(m.Name))
+		pruned = append(pruned, m.Name)
+	}
+	return pruned
+}
 func PruneStale(maxAge time.Duration) []string {
 	if maxAge <= 0 {
 		maxAge = DefaultStaleAge

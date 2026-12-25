@@ -47,6 +47,8 @@ type DeskBoardSpotlight struct {
 type DeskBoardSession struct {
 	Name        string
 	Role        string
+	Agent       string
+	Transport   string
 	Group       string
 	Mode        string
 	Model       string
@@ -577,7 +579,9 @@ func renderEmptyBoard(th *theme.Theme, width int) []string {
 		th.Style().Fg(th.Dim).Bg(bg).Render("  ·  control room ready")
 	line1 := th.Style().Fg(th.Text).Bg(bg).Render("Start ") +
 		th.Style().Fg(th.Focus).Bg(bg).Bold().Render("san") +
-		th.Style().Fg(th.Text).Bg(bg).Render(" in any terminal — sessions appear here automatically.")
+		th.Style().Fg(th.Text).Bg(bg).Render(" in any terminal, or connect external agents with ") +
+		th.Style().Fg(th.Focus).Bg(bg).Bold().Render("san desk setup") +
+		th.Style().Fg(th.Text).Bg(bg).Render(".")
 	line2 := th.Style().Fg(th.Muted).Bg(bg).Render("Type below to talk to Desk AI  ·  click Desk to switch view")
 	return []string{
 		blank,
@@ -871,6 +875,11 @@ func (b *DeskBoard) renderSessionTile(th *theme.Theme, s DeskBoardSession, width
 	left1 := th.Style().Fg(glyphColor).Bg(bg).Render(glyph) +
 		th.Style().Bg(bg).Render(" ") +
 		nameStyle.Render(sanitizeSingleLine(s.Name))
+	if agent := strings.TrimSpace(s.Agent); agent != "" && !strings.EqualFold(agent, "san") {
+		agentBg := adaptiveHex(th, "#253042", "#E2E8F0")
+		left1 += th.Style().Bg(bg).Render(" ") +
+			th.Style().Fg(th.Muted).Bg(agentBg).Render(" "+sanitizeSingleLine(agent)+" ")
+	}
 	if s.Group != "" {
 		grpBg := adaptiveHex(th, "#2E3A4E", "#D8E3F0")
 		left1 += th.Style().Bg(bg).Render(" ") +

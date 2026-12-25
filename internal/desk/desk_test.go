@@ -494,3 +494,121 @@ func TestLiveRecapAndOrigin(t *testing.T) {
 		t.Fatalf("MemberSummaryWithRecap = %q", line)
 	}
 }
+
+func TestHandleMultiSessionAndCapabilities(t *testing.T) {
+	isolate(t)
+
+	h1, err := JoinHandle(Member{
+		Name:         "ag-web",
+		Role:         "frontend refactor",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename, CapRecap},
+		Cwd:          "/tmp/web",
+	})
+	if err != nil {
+		t.Fatalf("JoinHandle h1: %v", err)
+	}
+	defer h1.Leave()
+
+	h2, err := JoinHandle(Member{
+		Name:         "ag-api",
+		Role:         "api docs",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename, CapRecap},
+		Cwd:          "/tmp/api",
+	})
+	if err != nil {
+		t.Fatalf("JoinHandle h2: %v", err)
+	}
+	defer h2.Leave()
+
+	m1, ok := h1.Member()
+	if !ok || !m1.IsExternal() || m1.ResolvedAgent() != "antigravity" {
+		t.Fatalf("unexpected h1 member: %+v, ok=%v", m1, ok)
+	}
+	if !m1.Supports(CapReport) || m1.Supports(CapAbort) || m1.Supports(CapConfigure) {
+		t.Fatalf("unexpected capabilities: %+v", m1.Capabilities)
+	}
+
+	// Capability checks on SendConfigure and SendAbort.
+	if _, err := SendConfigure("ag-web", ConfigurePatch{Model: "opus"}); err == nil {
+		t.Fatal("expected error configuring model on MCP member")
+	}
+	if _, err := SendAbort("ag-web"); err == nil {
+		t.Fatal("expected error aborting MCP member")
+	}
+	if _, err := SendConfigure("ag-web", ConfigurePatch{Role: "updated role"}); err != nil {
+		t.Fatalf("expected role update allowed for CapRename member, got: %v", err)
+	}
+	ctrls := h1.ClaimControls()
+	if len(ctrls) != 1 || ctrls[0].Action != ActionConfigure || ctrls[0].Configure.Role != "updated role" {
+		t.Fatalf("unexpected claimed controls: %+v", ctrls)
+	}
+	if again := h1.ClaimControls(); len(again) != 0 {
+		t.Fatalf("expected second ClaimControls empty, got %d", len(again))
+	}
+
+	// Messaging and reporting.
+	if _, err := SendTo("ag-web", "ping", "please check login"); err != nil {
+		t.Fatalf("SendTo: %v", err)
+	}
+	msgs := h1.ClaimInbox()
+	if len(msgs) != 1 || msgs[0].Content != "please check login" {
+		t.Fatalf("ClaimInbox = %+v", msgs)
+	}
+	if _, err := h1.Report("done", "login fixed", ""); err != nil {
+		t.Fatalf("Handle.Report: %v", err)
+	}
+	if deskMsgs := DeskInbox(); len(deskMsgs) != 1 || deskMsgs[0].From != "ag-web" {
+		t.Fatalf("DeskInbox = %+v", deskMsgs)
+	}
+
+	// Update, Rename, Live, Recap, RecentFiles.
+	if err := h1.RecordTouchedFiles("/tmp/web", []string{"app.tsx"}); err != nil {
+		t.Fatalf("RecordTouchedFiles: %v", err)
+	}
+	if err := h1.WriteLive(Live{Phase: "working", Tool: "edit", Detail: "app.tsx"}); err != nil {
+		t.Fatalf("WriteLive: %v", err)
+	}
+	if live, ok := ReadLive("ag-web"); !ok || live.Tool != "edit" {
+		t.Fatalf("ReadLive = %+v, ok=%v", live, ok)
+	}
+	h1.ClearLive()
+	if _, ok := ReadLive("ag-web"); ok {
+		t.Fatal("expected live.json cleared")
+	}
+	if err := h1.WriteRecap(Recap{Kind: "turn", Summary: "Updated login flow"}); err != nil {
+		t.Fatalf("WriteRecap: %v", err)
+	}
+	if newName, err := h1.Rename("ag-login"); err != nil || newName != "ag-login" {
+		t.Fatalf("Rename = %q, %v", newName, err)
+	}
+
+	// Roster and summary lines include external tag.
+	m1, _ = h1.Member()
+	if roster := MemberRosterLine(m1); !strings.Contains(roster, "[antigravity·mcp]") {
+		t.Fatalf("MemberRosterLine = %q", roster)
+	}
+	if sum := MemberSummaryLine(m1); !strings.Contains(sum, "[antigravity·mcp]") {
+		t.Fatalf("MemberSummaryLine = %q", sum)
+	}
+
+	// PruneAgent removes only offline matching external members.
+	writeFakeMember(t, Member{Name: "ag-old", Agent: "antigravity", Transport: TransportMCP, SessionID: "s-old"})
+	writeFakeMember(t, Member{Name: "san-old", SessionID: "s-san", SessionPath: "/tmp/san/events.jsonl"})
+	pruned := PruneAgent("antigravity")
+	if len(pruned) != 1 || pruned[0] != "ag-old" {
+		t.Fatalf("PruneAgent = %v, want [ag-old]", pruned)
+	}
+	// Online ag-login and native san-old must survive.
+	var names []string
+	for _, m := range Members() {
+		names = append(names, m.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "ag-login") || !strings.Contains(joined, "ag-api") || !strings.Contains(joined, "san-old") {
+		t.Fatalf("unexpected surviving members: %v", names)
+	}
+}

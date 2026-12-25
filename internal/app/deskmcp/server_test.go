@@ -1,0 +1,201 @@
+package deskmcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/genai-io/san/internal/desk"
+)
+
+func isolateDeskHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	desk.Forget()
+	t.Cleanup(func() {
+		desk.ReleaseDesk()
+		desk.Forget()
+	})
+	return home
+}
+
+func connectInMemory(t *testing.T, opts ServerOptions, clientName string) (*Bridge, *mcp.ClientSession) {
+	t.Helper()
+	ctx := context.Background()
+	b := NewBridge(opts)
+	b.pollInterval = 20 * time.Millisecond
+	t.Cleanup(b.Close)
+
+	srv := NewMCPServer(b)
+	st, ct := mcp.NewInMemoryTransports()
+
+	srvSess, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	t.Cleanup(func() { _ = srvSess.Close() })
+
+	client := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: "1.0.0"}, nil)
+	cliSess, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cliSess.Close() })
+
+	return b, cliSess
+}
+
+func callText(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) string {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      name,
+		Arguments: args,
+	})
+	if err != nil {
+		t.Fatalf("CallTool(%s): %v", name, err)
+	}
+	if res.IsError {
+		t.Fatalf("CallTool(%s) returned tool error: %+v", name, res.Content)
+	}
+	var out []string
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			out = append(out, tc.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestBridgeAntigravityLifecycleAndPiggyback(t *testing.T) {
+	isolateDeskHome(t)
+	_, sess := connectInMemory(t, ServerOptions{Version: "test"}, "Antigravity IDE")
+
+	// 1. Register with explicit workspace cwd & role.
+	regText := callText(t, sess, "desk_register", map[string]any{
+		"name":  "ag-ui",
+		"role":  "refactor checkout page",
+		"cwd":   "/tmp/my-web-app",
+		"model": "gemini-3-pro",
+	})
+	if !strings.Contains(regText, `Registered on San Desk as "ag-ui"`) || !strings.Contains(regText, "agent=antigravity") {
+		t.Fatalf("unexpected register output: %q", regText)
+	}
+
+	// Verify state.json on disk.
+	members := desk.Members()
+	if len(members) != 1 {
+		t.Fatalf("expected 1 member, got %d", len(members))
+	}
+	m := members[0]
+	if m.Name != "ag-ui" || m.ResolvedAgent() != "antigravity" || m.Transport != desk.TransportMCP || !m.Online() {
+		t.Fatalf("unexpected member state: %+v", m)
+	}
+
+	// 2. Update working state, live.json, recentFiles.
+	callText(t, sess, "desk_update", map[string]any{
+		"state":        "working",
+		"detail":       "editing Cart.tsx",
+		"recent_files": []string{"src/Cart.tsx"},
+	})
+	if live, ok := desk.ReadLive("ag-ui"); !ok || live.Detail != "editing Cart.tsx" {
+		t.Fatalf("ReadLive = %+v, ok=%v", live, ok)
+	}
+
+	// 3. Desk sends a directive AND a rename control while agent is working.
+	if _, err := desk.SendToWithOrigin("ag-ui", desk.OriginUser, "freeze", "Keep old props for backward compatibility."); err != nil {
+		t.Fatalf("SendToWithOrigin: %v", err)
+	}
+	if _, err := desk.SendConfigure("ag-ui", desk.ConfigurePatch{NewName: "ag-checkout"}); err != nil {
+		t.Fatalf("SendConfigure rename: %v", err)
+	}
+
+	// 4. Agent reports progress -> piggybacks both rename & unread directive!
+	repText := callText(t, sess, "desk_report", map[string]any{
+		"subject": "Cart updated",
+		"content": "Refactored Cart.tsx and kept legacy prop adapter.",
+	})
+	if !strings.Contains(repText, `renamed this session from "ag-ui" to "ag-checkout"`) {
+		t.Fatalf("expected rename note in piggyback: %q", repText)
+	}
+	if !strings.Contains(repText, "Keep old props for backward compatibility.") {
+		t.Fatalf("expected queued Desk message piggybacked: %q", repText)
+	}
+	if inbox := desk.DeskInbox(); len(inbox) != 1 || inbox[0].Subject != "Cart updated" {
+		t.Fatalf("DeskInbox = %+v", inbox)
+	}
+
+	// 5. Standby wait receives a directive sent concurrently.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = desk.SendTo("ag-checkout", "next", "Run npm test")
+	}()
+	waitText := callText(t, sess, "desk_wait", map[string]any{
+		"timeout_seconds": 3,
+	})
+	if !strings.Contains(waitText, "Run npm test") {
+		t.Fatalf("desk_wait output = %q", waitText)
+	}
+
+	// 6. Leave removes member directory cleanly.
+	callText(t, sess, "desk_leave", map[string]any{})
+	if members := desk.Members(); len(members) != 0 {
+		t.Fatalf("expected 0 members after leave, got %+v", members)
+	}
+}
+
+func TestBridgeMultiConversationAndAutoCleanupOnClose(t *testing.T) {
+	isolateDeskHome(t)
+	b, sess := connectInMemory(t, ServerOptions{Agent: "antigravity"}, "Antigravity")
+
+	callText(t, sess, "desk_register", map[string]any{"name": "task-a", "role": "API"})
+	callText(t, sess, "desk_register", map[string]any{"name": "task-b", "role": "Web"})
+
+	if len(desk.Members()) != 2 {
+		t.Fatalf("expected 2 concurrent handles, got %d", len(desk.Members()))
+	}
+
+	// Omitting name when 2 handles exist should return an error listing both names.
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "desk_poll",
+		Arguments: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("CallTool transport error: %v", err)
+	}
+	if !res.IsError {
+		t.Fatal("expected tool error when name is omitted with multiple active sessions")
+	}
+
+	// Explicit name works.
+	pollA := callText(t, sess, "desk_poll", map[string]any{"name": "task-a"})
+	if !strings.Contains(pollA, `No pending messages for "task-a"`) {
+		t.Fatalf("unexpected pollA: %q", pollA)
+	}
+
+	// Closing bridge removes all registered handles (no stale ghosts).
+	b.Close()
+	if len(desk.Members()) != 0 {
+		t.Fatalf("expected all handles cleaned on Close, got %+v", desk.Members())
+	}
+}
+
+func TestBridgeAutoJoinOnInitialize(t *testing.T) {
+	isolateDeskHome(t)
+	b, _ := connectInMemory(t, ServerOptions{Agent: "codex", AutoJoin: true, CWD: "/tmp/repo"}, "codex")
+	b.ensureAutoJoined(context.Background())
+
+	members := desk.Members()
+	if len(members) != 1 || members[0].ResolvedAgent() != "codex" {
+		t.Fatalf("expected auto-joined codex member, got %+v", members)
+	}
+	// Calling ensureAutoJoined again is idempotent (no duplicate card).
+	b.ensureAutoJoined(context.Background())
+	if len(desk.Members()) != 1 {
+		t.Fatalf("expected idempotent auto-join, got %d members", len(desk.Members()))
+	}
+}
