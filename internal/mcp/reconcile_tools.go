@@ -16,7 +16,7 @@ func ReconcileTools(tools *core.Tools, catalog []core.Tool, disabled map[string]
 		tools.Add(t, "mcp:"+name)
 	}
 	for _, schema := range tools.Schemas() {
-		if IsMCPTool(schema.Name) && !live[schema.Name] {
+		if (IsMCPTool(schema.Name) || IsMCPResourceTool(schema.Name)) && !live[schema.Name] {
 			tools.Remove(schema.Name, "mcp:"+schema.Name)
 		}
 	}

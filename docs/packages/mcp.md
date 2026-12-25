@@ -34,8 +34,14 @@ or execute them. Session-owned MCP processes use the session's execution directo
 `mcp.ServerSet` holds the configured servers by name, including disabled or
 not-yet-connected servers. Each live connection belongs to one server in the
 set. `List` shows the servers; `Connect` and `Disconnect` change their live
-connections. `ToolSchemas` lists tools and `CallTool` routes a call to the
-server that provides it.
+connections. `ToolSchemas` lists only real MCP server tools, `CallTool` routes
+calls to the owning server, and `Resources` / `ResourceTemplates` /
+`ReadResource` / `Prompts` / `GetPrompt` expose direct access to MCP resources
+and prompts. Following the MCP specification's control model:
+
+- **Tools** (model-controlled): exposed as `mcp__<server>__<tool>` via `ToolSchemas` + `AsCoreTools`.
+- **Resources** (application-controlled): exposed via host-level `ListMcpResources` and `ReadMcpResource` tools (`ResourceTools` / `AsCoreTools`) only when a connected server advertises resources or URI templates.
+- **Prompts** (user-controlled): exposed in the TUI as dynamic slash commands (`/mcp__<server>__<prompt>`), rather than injected into the model's tool list.
 
 `mcp.Default()` returns the package-level set. `mcp.NewSession(...)` creates
 a separate set for a session. Tests can replace the default with `SetDefault`
@@ -57,6 +63,7 @@ or restore an empty set with `ResetDefault`.
 internal/mcp/config_test.go               — config parse/merge.
 internal/mcp/worktree_config_test.go      — checked-out config, isolated edits, trust and runtime cwd.
 internal/mcp/server_set_connecting_test.go  — connect/disconnect cycles.
+internal/mcp/resources_prompts_test.go    — MCP resources/prompts unit tests and live ontomcp integration.
 internal/mcp/hooks_test.go                — lifecycle hook emission.
 ```
 

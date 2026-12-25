@@ -20,8 +20,12 @@ import (
 type fakeSession struct {
 	// closeDelay is how long a teardown takes, for the tests about not
 	// blocking on one.
-	closeDelay time.Duration
-	resources  []sdkmcp.Resource
+	closeDelay        time.Duration
+	resources         []sdkmcp.Resource
+	resourceTemplates []sdkmcp.ResourceTemplate
+	resourceBodies    map[string][]sdkmcp.ResourceContent
+	prompts           []sdkmcp.Prompt
+	promptResults     map[string]*sdkmcp.PromptResult
 
 	mu       sync.Mutex
 	closed   bool
@@ -40,7 +44,29 @@ func (s *fakeSession) Tools(context.Context) ([]core.Tool, error) { return nil, 
 
 func (s *fakeSession) Resources(context.Context) ([]sdkmcp.Resource, error) { return s.resources, nil }
 
-func (s *fakeSession) Prompts(context.Context) ([]sdkmcp.Prompt, error) { return nil, nil }
+func (s *fakeSession) ResourceTemplates(context.Context) ([]sdkmcp.ResourceTemplate, error) {
+	return s.resourceTemplates, nil
+}
+
+func (s *fakeSession) ReadResource(_ context.Context, uri string) ([]sdkmcp.ResourceContent, error) {
+	if s.resourceBodies != nil {
+		if body, ok := s.resourceBodies[uri]; ok {
+			return body, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *fakeSession) Prompts(context.Context) ([]sdkmcp.Prompt, error) { return s.prompts, nil }
+
+func (s *fakeSession) GetPrompt(_ context.Context, name string, _ map[string]string) (*sdkmcp.PromptResult, error) {
+	if s.promptResults != nil {
+		if res, ok := s.promptResults[name]; ok {
+			return res, nil
+		}
+	}
+	return &sdkmcp.PromptResult{}, nil
+}
 
 func (s *fakeSession) Alive() bool {
 	s.mu.Lock()

@@ -273,7 +273,7 @@ func initServices(cwd string) error {
 	command.Initialize(command.Options{
 		CWD:                cwd,
 		PluginCommandPaths: source.CommandPaths,
-		DynamicProviders:   []func() []command.Info{skillCommandInfos},
+		DynamicProviders:   []func() []command.Info{skillCommandInfos, mcpPromptCommandInfos},
 	})
 	_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})
@@ -328,7 +328,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			command.Initialize(command.Options{
 				CWD:                cwd,
 				PluginCommandPaths: source.CommandPaths,
-				DynamicProviders:   []func() []command.Info{skillCommandInfos},
+				DynamicProviders:   []func() []command.Info{skillCommandInfos, mcpPromptCommandInfos},
 			})
 			_ = subagent.Initialize(subagent.Options{CWD: cwd, PluginAgentPaths: source.AgentPaths})
 			_ = mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers})

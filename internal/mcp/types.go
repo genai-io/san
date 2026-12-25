@@ -92,14 +92,83 @@ const (
 	StatusError        ServerStatus = "error"
 )
 
+// MCPResource represents a static resource exposed by an MCP server.
+type MCPResource struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+}
+
+// MCPResourceTemplate represents a parameterized resource URI template.
+type MCPResourceTemplate struct {
+	URITemplate string `json:"uriTemplate"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+}
+
+// MCPResourceContent represents one content block returned by reading an MCP resource.
+type MCPResourceContent struct {
+	URI      string `json:"uri"`
+	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     []byte `json:"blob,omitempty"`
+}
+
+// MCPPromptArgument describes an argument accepted by an MCP prompt.
+type MCPPromptArgument struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+// MCPPrompt represents a prompt template exposed by an MCP server.
+type MCPPrompt struct {
+	Name        string              `json:"name"`
+	Description string              `json:"description,omitempty"`
+	Arguments   []MCPPromptArgument `json:"arguments,omitempty"`
+}
+
+// MCPPromptMessage represents one rendered message returned by GetPrompt.
+type MCPPromptMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// MCPPromptResult represents the rendered prompt returned by GetPrompt.
+type MCPPromptResult struct {
+	Description string             `json:"description,omitempty"`
+	Messages    []MCPPromptMessage `json:"messages,omitempty"`
+}
+
+// ServerResource pairs an MCPResource with the owning server name.
+type ServerResource struct {
+	Server string `json:"server"`
+	MCPResource
+}
+
+// ServerResourceTemplate pairs an MCPResourceTemplate with the owning server name.
+type ServerResourceTemplate struct {
+	Server string `json:"server"`
+	MCPResourceTemplate
+}
+
+// ServerPrompt pairs an MCPPrompt with the owning server name.
+type ServerPrompt struct {
+	Server string `json:"server"`
+	MCPPrompt
+}
+
 // Server represents a connected MCP server with its current state
 type Server struct {
-	Config ServerConfig `json:"config"`
-	Status ServerStatus `json:"status"`
-	Error  string       `json:"error,omitempty"`
-	Tools  []MCPTool    `json:"tools,omitempty"`
-	// What the server offers to read and to fill in, as counts: /mcp says how
-	// many, and nothing here reads one.
-	ResourceCount int `json:"resourceCount,omitempty"`
-	PromptCount   int `json:"promptCount,omitempty"`
+	Config            ServerConfig          `json:"config"`
+	Status            ServerStatus          `json:"status"`
+	Error             string                `json:"error,omitempty"`
+	Tools             []MCPTool             `json:"tools,omitempty"`
+	Resources         []MCPResource         `json:"resources,omitempty"`
+	ResourceTemplates []MCPResourceTemplate `json:"resourceTemplates,omitempty"`
+	Prompts           []MCPPrompt           `json:"prompts,omitempty"`
+	ResourceCount     int                   `json:"resourceCount,omitempty"`
+	PromptCount       int                   `json:"promptCount,omitempty"`
 }

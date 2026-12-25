@@ -719,7 +719,7 @@ func (h *Host) reloadPlugins() {
 	command.Initialize(command.Options{
 		CWD:                h.cwd,
 		PluginCommandPaths: source.CommandPaths,
-		DynamicProviders:   []func() []command.Info{skillCommandInfos},
+		DynamicProviders:   []func() []command.Info{skillCommandInfos, mcpPromptCommandInfos},
 	})
 	_ = subagent.Initialize(subagent.Options{CWD: h.cwd, PluginAgentPaths: source.AgentPaths})
 	_ = mcp.Initialize(mcp.Options{CWD: h.cwd, PluginServers: source.MCPServers})
