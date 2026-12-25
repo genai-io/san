@@ -164,6 +164,15 @@ Examples:
 			return printDeskSetupStatus(opts)
 		}
 
+		if len(args) == 0 && !deskSetupOpts.all && !deskSetupOpts.remove {
+			if err := printDeskSetupStatus(opts); err != nil {
+				return err
+			}
+			fmt.Println()
+			fmt.Println("Run `san desk setup <client>` (e.g. antigravity, claude, codex, copilot) or `san desk setup --all` to connect.")
+			return nil
+		}
+
 		targets, err := resolveDeskSetupTargets(args, opts)
 		if err != nil {
 			return err
@@ -216,10 +225,13 @@ func resolveDeskSetupTargets(args []string, opts deskmcp.SetupOptions) ([]deskmc
 		}
 		return out, nil
 	}
-	if deskSetupOpts.all || !deskSetupOpts.remove {
+	if deskSetupOpts.all {
 		return deskmcp.DetectInstalledClients(opts)
 	}
-	return nil, fmt.Errorf("specify which client to remove (e.g. `san desk setup --remove antigravity`) or pass --all")
+	if deskSetupOpts.remove {
+		return nil, fmt.Errorf("specify which client to remove (e.g. `san desk setup --remove antigravity`) or pass --all")
+	}
+	return nil, fmt.Errorf("specify which client to connect (e.g. `san desk setup antigravity`) or pass --all")
 }
 
 func printDeskSetupStatus(opts deskmcp.SetupOptions) error {

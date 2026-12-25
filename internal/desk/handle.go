@@ -90,19 +90,46 @@ func (h *Handle) Member() (Member, bool) {
 	return h.self.clone(), h.joined
 }
 
-func (h *Handle) Update(fn func(*Member)) error {
+func (h *Handle) CheckMembership() Status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.joined {
-		return errNotJoined
+		return NotJoined
+	}
+	var onDisk Member
+	err := readJSON(stateFile(h.self.Name), &onDisk)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && onDisk.SessionID != h.self.SessionID) {
+		h.joined, h.self = false, Member{}
+		return Removed
+	}
+	return Joined
+}
+
+func (h *Handle) verifyOwnershipLocked() (Member, error) {
+	if !h.joined {
+		return Member{}, errNotJoined
 	}
 	self := h.self.clone()
 	var onDisk Member
 	if err := readJSON(stateFile(self.Name), &onDisk); err != nil || onDisk.SessionID != self.SessionID {
 		h.joined, h.self = false, Member{}
-		return errNotJoined
+		return Member{}, errNotJoined
 	}
+	return self, nil
+}
+
+func (h *Handle) Update(fn func(*Member)) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return err
+	}
+	prevCwd := self.Cwd
 	fn(&self)
+	if self.Cwd != prevCwd {
+		self.Cwd = homeRelative(self.Cwd)
+	}
 	if err := atomicfile.WriteJSON(stateFile(self.Name), self, 0o600); err != nil {
 		return err
 	}
@@ -186,9 +213,11 @@ func (h *Handle) RecordTouchedFiles(cwd string, paths []string) error {
 }
 
 func (h *Handle) WriteLive(live Live) error {
-	self, ok := h.Member()
-	if !ok {
-		return errNotJoined
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return err
 	}
 	live.Phase = sanitizeInlineAttr(live.Phase, 32)
 	live.Tool = sanitizeInlineAttr(live.Tool, 64)
@@ -204,17 +233,20 @@ func (h *Handle) WriteLive(live Live) error {
 }
 
 func (h *Handle) ClearLive() {
-	self, ok := h.Member()
-	if !ok {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.joined {
 		return
 	}
-	_ = os.Remove(liveFile(self.Name))
+	_ = os.Remove(liveFile(h.self.Name))
 }
 
 func (h *Handle) WriteRecap(r Recap) error {
-	self, ok := h.Member()
-	if !ok {
-		return errNotJoined
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return err
 	}
 	r.Kind = sanitizeInlineAttr(r.Kind, 32)
 	r.Summary = strings.TrimSpace(r.Summary)
@@ -228,9 +260,11 @@ func (h *Handle) WriteRecap(r Recap) error {
 }
 
 func (h *Handle) Report(subject, content, broadcastID string) (hostOnline bool, err error) {
-	self, ok := h.Member()
-	if !ok {
-		return false, errNotJoined
+	h.mu.Lock()
+	self, err := h.verifyOwnershipLocked()
+	h.mu.Unlock()
+	if err != nil {
+		return false, err
 	}
 	if err := os.MkdirAll(deskInboxDir(), 0o700); err != nil {
 		return false, err
@@ -300,13 +334,12 @@ func (h *Handle) ClaimControls() []Control {
 
 func (h *Handle) Leave() {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if !h.joined {
-		h.mu.Unlock()
 		return
 	}
 	self := h.self.clone()
 	h.joined, h.self = false, Member{}
-	h.mu.Unlock()
 
 	var onDisk Member
 	if err := readJSON(stateFile(self.Name), &onDisk); err == nil && onDisk.SessionID != self.SessionID {

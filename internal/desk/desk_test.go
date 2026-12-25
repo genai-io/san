@@ -503,7 +503,7 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 		Role:         "frontend refactor",
 		Agent:        "antigravity",
 		Transport:    TransportMCP,
-		Capabilities: []string{CapReport, CapPoll, CapRename, CapRecap},
+		Capabilities: []string{CapReport, CapPoll, CapRename},
 		Cwd:          "/tmp/web",
 	})
 	if err != nil {
@@ -532,12 +532,18 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 		t.Fatalf("unexpected capabilities: %+v", m1.Capabilities)
 	}
 
-	// Capability checks on SendConfigure and SendAbort.
+	// Capability checks on SendConfigure, SendAbort, SendGroupControl, and SendRecapRequest.
 	if _, err := SendConfigure("ag-web", ConfigurePatch{Model: "opus"}); err == nil {
 		t.Fatal("expected error configuring model on MCP member")
 	}
 	if _, err := SendAbort("ag-web"); err == nil {
 		t.Fatal("expected error aborting MCP member")
+	}
+	if _, err := SendGroupControl("ag-web", ActionGroupJoin, "frontend", false); err == nil {
+		t.Fatal("expected error linking MCP member without CapGroup")
+	}
+	if err := SendRecapRequest("ag-web", "manual", 0); err == nil {
+		t.Fatal("expected error requesting remote recap on MCP member without CapRecap")
 	}
 	if _, err := SendConfigure("ag-web", ConfigurePatch{Role: "updated role"}); err != nil {
 		t.Fatalf("expected role update allowed for CapRename member, got: %v", err)
@@ -610,5 +616,23 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 	joined := strings.Join(names, ",")
 	if !strings.Contains(joined, "ag-login") || !strings.Contains(joined, "ag-api") || !strings.Contains(joined, "san-old") {
 		t.Fatalf("unexpected surviving members: %v", names)
+	}
+
+	// Removing a handle externally invalidates CheckMembership and prevents
+	// WriteLive/WriteRecap from recreating orphaned directories.
+	if err := RemoveMember("ag-api"); err != nil {
+		t.Fatalf("RemoveMember(ag-api): %v", err)
+	}
+	if st := h2.CheckMembership(); st != Removed {
+		t.Fatalf("CheckMembership after RemoveMember = %v, want Removed", st)
+	}
+	if err := h2.WriteLive(Live{Phase: "working"}); err == nil {
+		t.Fatal("expected WriteLive to fail after external removal")
+	}
+	if err := h2.WriteRecap(Recap{Summary: "late"}); err == nil {
+		t.Fatal("expected WriteRecap to fail after external removal")
+	}
+	if _, err := os.Stat(sessionDir("ag-api")); !os.IsNotExist(err) {
+		t.Fatalf("WriteLive/WriteRecap recreated removed session dir: %v", err)
 	}
 }

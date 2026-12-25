@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
@@ -202,7 +203,7 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		}
 		var tail string
 		if target.SessionPath == "" && target.IsExternal() {
-			tail = h.externalMemberInspectSummary(*target)
+			tail = h.externalMemberInspectSummary(*target, maxBytes)
 		} else {
 			var err error
 			tail, err = desk.InspectSessionTail(ctx, target.SessionPath, 3, maxBytes)
@@ -642,9 +643,13 @@ func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Re
 	}
 }
 
-func (h *Host) externalMemberInspectSummary(m desk.Member) string {
+func (h *Host) externalMemberInspectSummary(m desk.Member, maxBytes int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "External agent (%s via %s); no local San transcript.\n", m.ResolvedAgent(), m.Transport)
+	if t := strings.TrimSpace(m.Transport); t != "" {
+		fmt.Fprintf(&b, "External agent (%s via %s); no local San transcript.\n", m.ResolvedAgent(), t)
+	} else {
+		fmt.Fprintf(&b, "External agent (%s); no local San transcript.\n", m.ResolvedAgent())
+	}
 	if rec, ok := desk.ReadRecap(m.Name); ok && strings.TrimSpace(rec.Summary) != "" {
 		fmt.Fprintf(&b, "Latest summary: %s\n", rec.Summary)
 	}
@@ -672,5 +677,13 @@ func (h *Host) externalMemberInspectSummary(m desk.Member) string {
 			}
 		}
 	}
-	return strings.TrimSpace(b.String())
+	out := strings.TrimSpace(b.String())
+	if maxBytes > 0 && len(out) > maxBytes {
+		end := maxBytes
+		for end > 0 && !utf8.RuneStart(out[end]) {
+			end--
+		}
+		out = strings.TrimSpace(out[:end]) + "…"
+	}
+	return out
 }

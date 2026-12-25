@@ -1493,7 +1493,7 @@ func TestDeskExternalMCPMemberToolsAndPage(t *testing.T) {
 		Role:         "Checkout UI",
 		Agent:        "antigravity",
 		Transport:    desk.TransportMCP,
-		Capabilities: []string{desk.CapReport, desk.CapPoll, desk.CapRename, desk.CapRecap},
+		Capabilities: []string{desk.CapReport, desk.CapPoll, desk.CapRename},
 		Cwd:          "/tmp/web",
 	})
 	if err != nil {
@@ -1518,15 +1518,18 @@ func TestDeskExternalMCPMemberToolsAndPage(t *testing.T) {
 		t.Fatalf("unexpected inspect output: %q", inspectText)
 	}
 
-	// DeskSession(update, model) and DeskSession(stop) fail cleanly due to MCP capability bounds.
+	// DeskSession(update, model), DeskSession(stop), and DeskGroup(link) fail cleanly due to MCP capability bounds.
 	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "update", Member: "ag-web", Model: "opus"}); err == nil {
 		t.Fatal("expected error updating model on external MCP member")
 	}
 	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "stop", Member: "ag-web"}); err == nil {
 		t.Fatal("expected error stopping external MCP member")
 	}
+	if _, err := h.execDeskGroup(t.Context(), deskGroupArgs{Action: "link", Group: "web", Members: []string{"ag-web"}}); err == nil {
+		t.Fatal("expected error linking external MCP member without CapGroup")
+	}
 
-	// DeskMessage reports queued-for-MCP-pull receipt.
+	// DeskMessage reports queued-for-MCP-pull receipt and TUI tag reflects MCP queue.
 	msgRes, err := h.execDeskMessage(t.Context(), deskMessageArgs{To: []string{"ag-web"}, Message: "check tests"})
 	if err != nil {
 		t.Fatalf("DeskMessage: %v", err)
@@ -1534,13 +1537,25 @@ func TestDeskExternalMCPMemberToolsAndPage(t *testing.T) {
 	if got := msgRes.Content.Text(); !strings.Contains(got, "queued for MCP pull") {
 		t.Fatalf("DeskMessage receipt = %q, want queued for MCP pull", got)
 	}
+	if m, ok := handle.Member(); !ok || deskSendStatusTag(m) != "queued · mcp" {
+		t.Fatalf("deskSendStatusTag = %q, want queued · mcp", deskSendStatusTag(m))
+	}
 
-	// Opening the external member page renders cleanly without a San events.jsonl file.
+	// Opening the external member page renders cleanly without a San events.jsonl file
+	// and live-refreshes when a new report arrives while the page is open.
 	h.selectDeskPage("ag-web")
 	if h.deskMode.activePage != "ag-web" {
 		t.Fatalf("activePage = %q, want ag-web", h.deskMode.activePage)
 	}
-	if len(h.view.Document.Children()) < 3 {
-		t.Fatalf("expected header + MCP info + summary nodes on external member page, got %d", len(h.view.Document.Children()))
+	beforeNodes := len(h.view.Document.Children())
+	if beforeNodes < 3 {
+		t.Fatalf("expected header + MCP info + summary nodes on external member page, got %d", beforeNodes)
+	}
+	if _, err := handle.Report("Tests", "All 42 checkout tests pass", ""); err != nil {
+		t.Fatalf("handle.Report: %v", err)
+	}
+	h.handleDeskHostPoll(pollDeskHostOffUI())
+	if afterNodes := len(h.view.Document.Children()); afterNodes <= beforeNodes {
+		t.Fatalf("expected external member page to refresh with new report (before=%d, after=%d)", beforeNodes, afterNodes)
 	}
 }

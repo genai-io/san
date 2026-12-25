@@ -186,7 +186,7 @@ func TestBridgeMultiConversationAndAutoCleanupOnClose(t *testing.T) {
 
 func TestBridgeAutoJoinOnInitialize(t *testing.T) {
 	isolateDeskHome(t)
-	b, _ := connectInMemory(t, ServerOptions{Agent: "codex", AutoJoin: true, CWD: "/tmp/repo"}, "codex")
+	b, sess := connectInMemory(t, ServerOptions{Agent: "codex", AutoJoin: true, CWD: "/tmp/repo"}, "codex")
 	b.ensureAutoJoined(context.Background())
 
 	members := desk.Members()
@@ -197,5 +197,111 @@ func TestBridgeAutoJoinOnInitialize(t *testing.T) {
 	b.ensureAutoJoined(context.Background())
 	if len(desk.Members()) != 1 {
 		t.Fatalf("expected idempotent auto-join, got %d members", len(desk.Members()))
+	}
+
+	// First desk_register without name adopts the auto-joined card instead of
+	// creating a duplicate card.
+	regText := callText(t, sess, "desk_register", map[string]any{
+		"role": "refactor parser",
+		"cwd":  "/tmp/repo-new",
+	})
+	if !strings.Contains(regText, "Updated on San Desk") {
+		t.Fatalf("expected desk_register to adopt auto-joined card, got: %q", regText)
+	}
+	members = desk.Members()
+	if len(members) != 1 || members[0].Role != "refactor parser" || members[0].Cwd != "/tmp/repo-new" {
+		t.Fatalf("expected adopted single member with updated role & cwd, got %+v", members)
+	}
+}
+
+func TestBridgeDroppedHandleEvictionAndRejoin(t *testing.T) {
+	isolateDeskHome(t)
+	_, sess := connectInMemory(t, ServerOptions{Agent: "antigravity"}, "Antigravity")
+
+	callText(t, sess, "desk_register", map[string]any{
+		"name": "ag-drop",
+		"role": "initial task",
+		"cwd":  "/tmp/app-v1",
+	})
+	// Re-registering with updated cwd refreshes Member.Cwd on disk.
+	callText(t, sess, "desk_register", map[string]any{
+		"name": "ag-drop",
+		"cwd":  "/tmp/app-v2",
+	})
+	if members := desk.Members(); len(members) != 1 || members[0].Cwd != "/tmp/app-v2" {
+		t.Fatalf("expected updated Cwd=/tmp/app-v2, got %+v", members)
+	}
+
+	// Desk drops the member externally.
+	if err := desk.RemoveMember("ag-drop"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+
+	// desk_poll reports removal instead of returning empty name.
+	pollRes, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "desk_poll",
+		Arguments: map[string]any{"name": "ag-drop"},
+	})
+	if err != nil {
+		t.Fatalf("CallTool(desk_poll): %v", err)
+	}
+	if !pollRes.IsError {
+		t.Fatalf("expected tool error on poll after removal, got %+v", pollRes.Content)
+	}
+
+	// Calling desk_register again cleanly re-joins with the same name.
+	rejoinText := callText(t, sess, "desk_register", map[string]any{
+		"name": "ag-drop",
+		"role": "resumed task",
+		"cwd":  "/tmp/app-v2",
+	})
+	if !strings.Contains(rejoinText, `Registered on San Desk as "ag-drop"`) {
+		t.Fatalf("expected clean re-registration as ag-drop, got %q", rejoinText)
+	}
+	if members := desk.Members(); len(members) != 1 || members[0].Name != "ag-drop" || members[0].Role != "resumed task" {
+		t.Fatalf("unexpected member after rejoin: %+v", members)
+	}
+}
+
+func TestBridgeWaitCancelClearsStandbyAndExitsOnRemoval(t *testing.T) {
+	isolateDeskHome(t)
+	_, sess := connectInMemory(t, ServerOptions{Agent: "antigravity"}, "Antigravity")
+	callText(t, sess, "desk_register", map[string]any{"name": "ag-wait", "role": "standby"})
+
+	// Canceling desk_wait clears the standby StatusText.
+	waitCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	_, _ = sess.CallTool(waitCtx, &mcp.CallToolParams{
+		Name:      "desk_wait",
+		Arguments: map[string]any{"name": "ag-wait", "timeout_seconds": 30},
+	})
+	// Wait briefly for server handler to finish cleanup after cancellation.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		members := desk.Members()
+		if len(members) == 1 && members[0].StatusText == "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if members := desk.Members(); len(members) != 1 || members[0].StatusText != "" {
+		t.Fatalf("expected standby StatusText cleared after cancel, got %+v", members)
+	}
+
+	// Dropping member while desk_wait is blocking exits promptly with an error.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = desk.RemoveMember("ag-wait")
+	}()
+	start := time.Now()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "desk_wait",
+		Arguments: map[string]any{"name": "ag-wait", "timeout_seconds": 30},
+	})
+	if err != nil {
+		t.Fatalf("CallTool transport error: %v", err)
+	}
+	if !res.IsError || time.Since(start) > 2*time.Second {
+		t.Fatalf("expected prompt tool error after mid-wait removal, isError=%v elapsed=%v", res.IsError, time.Since(start))
 	}
 }

@@ -33,7 +33,6 @@ var mcpCapabilities = []string{
 	desk.CapReport,
 	desk.CapPoll,
 	desk.CapRename,
-	desk.CapRecap,
 }
 
 // ServerOptions configures the Desk MCP stdio bridge.
@@ -50,14 +49,17 @@ type ServerOptions struct {
 type Bridge struct {
 	opts ServerOptions
 
-	mu            sync.Mutex
-	handles       map[string]*desk.Handle
-	handleCWDs    map[string]string
-	defaultName   string
-	detectedAgent string
-	rootCWD       string
-	rootsChecked  bool
-	pollInterval  time.Duration
+	mu                  sync.Mutex
+	autoJoinMu          sync.Mutex
+	handles             map[string]*desk.Handle
+	handleCWDs          map[string]string
+	defaultName         string
+	autoJoinedName      string
+	autoJoinedUntouched bool
+	detectedAgent       string
+	rootCWD             string
+	rootsChecked        bool
+	pollInterval        time.Duration
 }
 
 // NewBridge creates a Desk MCP bridge with the given options.
@@ -80,6 +82,8 @@ func (b *Bridge) Close() {
 	b.handles = make(map[string]*desk.Handle)
 	b.handleCWDs = make(map[string]string)
 	b.defaultName = ""
+	b.autoJoinedName = ""
+	b.autoJoinedUntouched = false
 	b.mu.Unlock()
 
 	for _, h := range handles {
@@ -144,31 +148,77 @@ func NewMCPServer(b *Bridge) *mcp.Server {
 func RunStdio(ctx context.Context, opts ServerOptions) error {
 	b := NewBridge(opts)
 	defer b.Close()
-	if opts.AutoJoin {
-		b.ensureAutoJoined(ctx)
-	}
 	server := NewMCPServer(b)
 	return server.Run(ctx, &mcp.StdioTransport{})
+}
+
+func (b *Bridge) evictHandleLocked(name string) {
+	delete(b.handles, name)
+	delete(b.handleCWDs, name)
+	if b.autoJoinedName == name {
+		b.autoJoinedName = ""
+		b.autoJoinedUntouched = false
+	}
+	if b.defaultName == name {
+		b.defaultName = ""
+		for n := range b.handles {
+			b.defaultName = n
+			break
+		}
+	}
 }
 
 // ensureAutoJoined registers one default Desk member if none is active yet, or
 // refreshes its detected agent/cwd when session metadata arrives.
 func (b *Bridge) ensureAutoJoined(ctx context.Context) {
+	b.autoJoinMu.Lock()
+	defer b.autoJoinMu.Unlock()
+
 	b.mu.Lock()
+	var liveDef *desk.Handle
+	var liveName string
+	for n, h := range b.handles {
+		if h.CheckMembership() != desk.Joined {
+			b.evictHandleLocked(n)
+			continue
+		}
+		if n == b.defaultName || liveDef == nil {
+			liveDef = h
+			liveName = n
+		}
+	}
 	count := len(b.handles)
-	def := b.handles[b.defaultName]
 	b.mu.Unlock()
+
 	if count == 0 {
-		_, _, _ = b.registerMember(ctx, registerArgs{})
+		h, created, err := b.registerMember(ctx, registerArgs{})
+		if err == nil && created && h != nil {
+			b.mu.Lock()
+			b.autoJoinedName = h.Name()
+			b.autoJoinedUntouched = true
+			b.mu.Unlock()
+		}
 		return
 	}
-	if def != nil {
+	if liveDef != nil {
 		agent := b.resolvedAgent()
-		_ = def.Update(func(m *desk.Member) {
+		cwd := b.resolvedCWD("")
+		branch := detectGitBranch(ctx, cwd)
+		if err := liveDef.Update(func(m *desk.Member) {
 			if m.Agent == "" || m.Agent == "mcp" {
 				m.Agent = agent
 			}
-		})
+			if cwd != "" && (m.Cwd == "" || m.Cwd == "~" || m.Cwd == "/") {
+				m.Cwd = cwd
+			}
+			if branch != "" && m.Branch == "" {
+				m.Branch = branch
+			}
+		}); err != nil {
+			b.mu.Lock()
+			b.evictHandleLocked(liveName)
+			b.mu.Unlock()
+		}
 	}
 }
 
@@ -287,33 +337,101 @@ func (b *Bridge) registerMember(ctx context.Context, args registerArgs) (*desk.H
 	agent := b.resolvedAgent()
 
 	requested := strings.TrimPrefix(strings.TrimSpace(args.Name), "@")
+	explicitCWD := strings.TrimSpace(args.CWD)
+
+	var reuse *desk.Handle
+	var reuseName string
+	var adoptAuto bool
 
 	b.mu.Lock()
 	if requested != "" {
 		if existing, ok := b.handles[requested]; ok {
-			if cwd != "" {
-				b.handleCWDs[requested] = cwd
+			if existing.CheckMembership() == desk.Joined {
+				reuse = existing
+				reuseName = requested
+			} else {
+				b.evictHandleLocked(requested)
 			}
-			b.mu.Unlock()
-			_ = existing.Update(func(m *desk.Member) {
-				if r := strings.TrimSpace(args.Role); r != "" {
-					m.Role = r
-				}
-				if mod := strings.TrimSpace(args.Model); mod != "" {
-					m.Model = mod
-				}
-				if branch != "" {
-					m.Branch = branch
-				}
-			})
-			return existing, false, nil
+		}
+	}
+	if reuse == nil && b.autoJoinedUntouched && b.autoJoinedName != "" && len(b.handles) == 1 {
+		if existing, ok := b.handles[b.autoJoinedName]; ok {
+			if existing.CheckMembership() == desk.Joined {
+				reuse = existing
+				reuseName = b.autoJoinedName
+				adoptAuto = true
+			} else {
+				b.evictHandleLocked(b.autoJoinedName)
+			}
 		}
 	}
 	b.mu.Unlock()
 
+	if reuse != nil {
+		err := reuse.Update(func(m *desk.Member) {
+			if r := strings.TrimSpace(args.Role); r != "" {
+				m.Role = r
+			}
+			if mod := strings.TrimSpace(args.Model); mod != "" {
+				m.Model = mod
+			}
+			if explicitCWD != "" || (adoptAuto && cwd != "") {
+				m.Cwd = cwd
+			}
+			if branch != "" {
+				m.Branch = branch
+			}
+		})
+		if err == nil {
+			finalName := reuseName
+			if adoptAuto && requested != "" && requested != reuseName {
+				target := requested
+				if !desk.ValidName(target) {
+					if slug := group.NameFrom(requested); slug != "" {
+						target = desk.FreeName(slug, branch)
+					} else {
+						target = ""
+					}
+				}
+				if target != "" {
+					renamed, rerr := reuse.Rename(target)
+					if rerr != nil {
+						renamed, rerr = reuse.Rename(desk.FreeName(target, branch))
+					}
+					if rerr == nil && renamed != "" {
+						finalName = renamed
+					}
+				}
+			}
+			b.mu.Lock()
+			if finalName != reuseName {
+				delete(b.handles, reuseName)
+				delete(b.handleCWDs, reuseName)
+				b.handles[finalName] = reuse
+				if b.defaultName == reuseName {
+					b.defaultName = finalName
+				}
+			}
+			if cwd != "" {
+				b.handleCWDs[finalName] = cwd
+			}
+			if adoptAuto || b.autoJoinedName == reuseName {
+				b.autoJoinedName = ""
+				b.autoJoinedUntouched = false
+			}
+			b.mu.Unlock()
+			return reuse, false, nil
+		}
+		b.mu.Lock()
+		b.evictHandleLocked(reuseName)
+		b.mu.Unlock()
+	}
+
 	var name string
 	if requested != "" && desk.ValidName(requested) {
 		name = requested
+	} else if slug := group.NameFrom(requested); requested != "" && slug != "" {
+		name = desk.FreeName(slug, branch)
 	} else {
 		base := agent
 		if cwd != "" {
@@ -372,10 +490,19 @@ func (b *Bridge) resolveHandle(ctx context.Context, name string, autoCreate bool
 	if req != "" {
 		h, ok := b.handles[req]
 		cwd := b.handleCWDs[req]
-		b.mu.Unlock()
 		if ok {
+			if h.CheckMembership() != desk.Joined {
+				b.evictHandleLocked(req)
+				b.mu.Unlock()
+				return nil, "", fmt.Errorf("desk session %q was removed from San Desk; call desk_register to rejoin", req)
+			}
+			if b.autoJoinedName == req {
+				b.autoJoinedUntouched = false
+			}
+			b.mu.Unlock()
 			return h, cwd, nil
 		}
+		b.mu.Unlock()
 		if !autoCreate {
 			return nil, "", fmt.Errorf("desk session %q is not registered in this MCP server", req)
 		}
@@ -386,15 +513,31 @@ func (b *Bridge) resolveHandle(ctx context.Context, name string, autoCreate bool
 		return h, b.resolvedCWD(""), nil
 	}
 
+	hadHandles := len(b.handles) > 0
+	var evicted []string
+	for n, h := range b.handles {
+		if h.CheckMembership() != desk.Joined {
+			b.evictHandleLocked(n)
+			evicted = append(evicted, n)
+		}
+	}
+
 	switch len(b.handles) {
 	case 1:
 		for n, h := range b.handles {
 			cwd := b.handleCWDs[n]
+			if b.autoJoinedName == n {
+				b.autoJoinedUntouched = false
+			}
 			b.mu.Unlock()
 			return h, cwd, nil
 		}
 	case 0:
 		b.mu.Unlock()
+		if hadHandles && len(evicted) > 0 {
+			sort.Strings(evicted)
+			return nil, "", fmt.Errorf("desk session %q was removed from San Desk; call desk_register to rejoin", evicted[0])
+		}
 		if !autoCreate {
 			return nil, "", fmt.Errorf("no desk session is registered; call desk_register first")
 		}
@@ -443,19 +586,13 @@ func (b *Bridge) drainPending(h *desk.Handle) (messages string, notes []string) 
 					if b.defaultName == oldName {
 						b.defaultName = renamed
 					}
+					if b.autoJoinedName == oldName {
+						b.autoJoinedName = renamed
+					}
 					b.mu.Unlock()
 					notes = append(notes, fmt.Sprintf("Desk renamed this session from %q to %q.", oldName, renamed))
 				}
 			}
-		case desk.ActionGroupJoin:
-			if ctrl.Group != nil && group.ValidName(ctrl.Group.Group) {
-				grp := ctrl.Group.Group
-				_ = h.Update(func(m *desk.Member) { m.Group = grp })
-				notes = append(notes, fmt.Sprintf("Desk linked this session to group %q.", grp))
-			}
-		case desk.ActionGroupLeave:
-			_ = h.Update(func(m *desk.Member) { m.Group = "" })
-			notes = append(notes, "Desk unlinked this session from its group.")
 		}
 	}
 
@@ -684,22 +821,31 @@ func (b *Bridge) handleWait(ctx context.Context, req *mcp.CallToolRequest, args 
 		timeout = 120
 	}
 
-	_ = h.Update(func(m *desk.Member) {
-		if m.State != desk.Idle {
-			m.State = desk.Idle
-			m.StateSince = time.Now()
-		}
-		m.StatusText = "standby · waiting for Desk"
-	})
-	h.ClearLive()
-
-	// Check immediately before sleeping.
-	if pending, notes := b.drainPending(h); pending != "" || len(notes) > 0 {
+	clearStandby := func() {
 		_ = h.Update(func(m *desk.Member) {
 			if m.StatusText == "standby · waiting for Desk" {
 				m.StatusText = ""
 			}
 		})
+	}
+
+	if err := h.Update(func(m *desk.Member) {
+		if m.State != desk.Idle {
+			m.State = desk.Idle
+			m.StateSince = time.Now()
+		}
+		m.StatusText = "standby · waiting for Desk"
+	}); err != nil {
+		b.mu.Lock()
+		b.evictHandleLocked(h.Name())
+		b.mu.Unlock()
+		return nil, nil, err
+	}
+	h.ClearLive()
+
+	// Check immediately before sleeping.
+	if pending, notes := b.drainPending(h); pending != "" || len(notes) > 0 {
+		clearStandby()
 		return formatResultWithPending("", pending, notes), nil, nil
 	}
 
@@ -715,16 +861,20 @@ func (b *Bridge) handleWait(ctx context.Context, req *mcp.CallToolRequest, args 
 	for {
 		select {
 		case <-ctx.Done():
+			clearStandby()
 			return nil, nil, ctx.Err()
 		case <-deadline.C:
 			return formatResultWithPending(fmt.Sprintf("No new directives for %q after %ds (still on standby).", h.Name(), timeout), "", nil), nil, nil
 		case <-ticker.C:
+			curName := h.Name()
+			if h.CheckMembership() != desk.Joined {
+				b.mu.Lock()
+				b.evictHandleLocked(curName)
+				b.mu.Unlock()
+				return nil, nil, fmt.Errorf("desk session %q was removed from San Desk", curName)
+			}
 			if pending, notes := b.drainPending(h); pending != "" || len(notes) > 0 {
-				_ = h.Update(func(m *desk.Member) {
-					if m.StatusText == "standby · waiting for Desk" {
-						m.StatusText = ""
-					}
-				})
+				clearStandby()
 				return formatResultWithPending("", pending, notes), nil, nil
 			}
 		}
@@ -740,15 +890,7 @@ func (b *Bridge) handleLeave(ctx context.Context, _ *mcp.CallToolRequest, args l
 	h.Leave()
 
 	b.mu.Lock()
-	delete(b.handles, name)
-	delete(b.handleCWDs, name)
-	if b.defaultName == name {
-		b.defaultName = ""
-		for n := range b.handles {
-			b.defaultName = n
-			break
-		}
-	}
+	b.evictHandleLocked(name)
 	b.mu.Unlock()
 
 	return formatResultWithPending(fmt.Sprintf("Unregistered %q from San Desk.", name), "", nil), nil, nil
