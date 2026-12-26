@@ -163,3 +163,38 @@ User:    Commit the fix
 [After compaction (while san desk is online)]
          Old <system-reminder> blocks stripped; one fresh <system-reminder source="desk"> restored cleanly.
 ```
+
+## Connecting External Agents (MCP)
+
+`san desk` can also supervise external MCP-capable coding agents—such as **Antigravity**, **Claude Code**, **Codex**, and **GitHub Copilot (VS Code)**—alongside native `san` sessions.
+
+### Quick setup & clean uninstall
+
+```bash
+# Connect Antigravity (writes ~/.gemini/config/mcp_config.json + managed SKILL.md)
+san desk setup antigravity
+
+# Or connect all detected agents on this machine
+san desk setup --all
+
+# Project-level scope (keeps project configs portable and never mutates user-global files)
+san desk setup claude --scope project
+san desk setup antigravity --scope project
+
+# Check status, preview changes, or print generic JSON for any other MCP client
+san desk setup --status
+san desk setup antigravity --dry-run
+san desk setup --print-config
+
+# Clean zero-residue uninstall (removes only the san-desk entry, managed skill, and offline state)
+san desk setup --remove antigravity
+```
+
+### How it works
+
+External clients launch `san desk mcp serve` over stdio. It exposes six scoped tools (`desk_register`, `desk_update`, `desk_report`, `desk_poll`, `desk_wait`, `desk_leave`) backed by `~/.san/desk/`:
+
+- **Board visibility & conflict alerts**: external sessions show an agent badge (e.g. `antigravity`), live status, recaps, and recent files for cross-agent file-overlap detection.
+- **Pull delivery & standby**: MCP servers cannot push turns into an idle external agent; Desk directives queue in `inbox/` and are delivered on `desk_poll` or piggybacked onto `desk_update`/`desk_report` responses. Calling `desk_wait` puts an agent on standby for near-real-time dispatch.
+- **Security & capability bounds**: external MCP handles can only touch their own registration and reports—remote interrupts, model/mode changes, and human approvals remain scoped to native `san` workers.
+

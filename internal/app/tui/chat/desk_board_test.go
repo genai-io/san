@@ -254,3 +254,26 @@ func TestDeskChatToggleAndFooter(t *testing.T) {
 		t.Fatalf("expected DeskChatFooter label click to collapse, toggled=%d", toggled)
 	}
 }
+
+func TestDeskBoardRendersExternalAgentBadge(t *testing.T) {
+	board := NewDeskBoard(nil, nil, nil)
+	now := time.Now()
+	board.Update(DeskBoardState{
+		Now: now,
+		Sessions: []DeskBoardSession{
+			{
+				Name:      "ag-web",
+				Agent:     "antigravity",
+				Transport: desk.TransportMCP,
+				Role:      "Checkout UI refactor",
+				Cwd:       "~/work/web",
+				State:     desk.Working,
+				Online:    true,
+			},
+		},
+	})
+	plain := ansi.Strip(strings.Join(board.Render(tui.RenderContext{Theme: DarkTheme()}, 100), "\n"))
+	if !strings.Contains(plain, "ag-web") || !strings.Contains(plain, "antigravity") {
+		t.Fatalf("expected external agent badge on board card:\n%s", plain)
+	}
+}

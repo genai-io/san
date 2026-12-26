@@ -64,6 +64,7 @@ type Member struct {
 Primary operations:
 - Host lifecycle: `ClaimDesk() error`, `ReleaseDesk()`, `HostOnline() bool`, `DeskInbox() []Message`, `PruneStale(maxAge time.Duration) []string`
 - Worker lifecycle: `BindSession(func() string)`, `Join(Member) (Member, error)`, `Reclaim(name) (Member, error)`, `Release()`, `Leave() error`, `Update(func(*Member)) error`, `Rename(newName) error`, `CheckMembership() Status`, `Current() (Member, bool)`, `Forget()`
+- Multi-session external handles: `JoinHandle(Member) (*Handle, error)` (for external MCP bridges serving multiple conversations in one process), `PruneAgent(agent string) []string`, and `Member` capability checks (`ResolvedAgent`, `IsExternal`, `Supports`)
 - Messaging & controls: `SendTo`, `SendToWithOrigin`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendGroupControl`, `SendConfigure`, `SendApprovalDecision`, `SendAbort`, `SendRecapRequest`, `Controls`, `ControlDone`, `ClearOfflineGroup`, `RemoveMember`
 - Live & recap snapshots: `WriteLive`, `ClearLive`, `ReadLive`, `WriteRecap`, `ReadRecap`
 - Framing & inspection: `SystemReminder`, `FormatInbound`, `FormatReport`, `FormatInspect`, `FormatBroadcastResult`, `MemberSummaryLine`, `MemberSummaryWithRecap`, `InspectSessionTail`

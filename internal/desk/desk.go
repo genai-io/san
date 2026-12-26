@@ -27,6 +27,19 @@ const (
 
 	OriginUser   = "user"
 	OriginDeskAI = "desk-ai"
+
+	TransportNative = "native"
+	TransportMCP    = "mcp"
+
+	CapReport     = "report"
+	CapPoll       = "poll"
+	CapRename     = "rename"
+	CapGroup      = "group"
+	CapConfigure  = "configure"
+	CapAbort      = "abort"
+	CapApproval   = "approval"
+	CapTranscript = "transcript"
+	CapRecap      = "recap"
 )
 
 type State = group.State
@@ -152,6 +165,9 @@ func (h hostRecord) online() bool {
 type Member struct {
 	Name            string           `json:"name"`
 	Role            string           `json:"role"`
+	Agent           string           `json:"agent,omitempty"`
+	Transport       string           `json:"transport,omitempty"`
+	Capabilities    []string         `json:"capabilities,omitempty"`
 	Hold            bool             `json:"hold,omitempty"`
 	SessionID       string           `json:"sessionID"`
 	SessionPath     string           `json:"sessionPath,omitempty"`
@@ -174,9 +190,32 @@ type Member struct {
 }
 
 func (m Member) clone() Member {
+	m.Capabilities = slices.Clone(m.Capabilities)
 	m.RecentFiles = slices.Clone(m.RecentFiles)
 	m.PendingApproval = m.PendingApproval.clone()
 	return m
+}
+
+func (m Member) ResolvedAgent() string {
+	if a := strings.TrimSpace(m.Agent); a != "" {
+		return a
+	}
+	return "san"
+}
+
+func (m Member) IsExternal() bool {
+	if strings.EqualFold(strings.TrimSpace(m.Transport), TransportMCP) {
+		return true
+	}
+	a := strings.TrimSpace(m.Agent)
+	return a != "" && !strings.EqualFold(a, "san")
+}
+
+func (m Member) Supports(cap string) bool {
+	if !m.IsExternal() && len(m.Capabilities) == 0 {
+		return true
+	}
+	return slices.Contains(m.Capabilities, cap)
 }
 
 func (m Member) Online() bool {
@@ -209,6 +248,7 @@ type BroadcastResult struct {
 var (
 	ErrDeskOnline      = errors.New("another san desk is already running")
 	ErrOnlineElsewhere = errors.New("this session is online in another san process")
+	ErrNameTaken       = errors.New("already taken on desk")
 	errNotJoined       = errors.New("this session is not joined to desk")
 
 	root = func() string {
@@ -329,6 +369,13 @@ func FreeName(base, branch string) string {
 		name = "session"
 	}
 	taken := map[string]bool{DeskName: true}
+	if entries, err := os.ReadDir(sessionsDir()); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				taken[e.Name()] = true
+			}
+		}
+	}
 	for _, m := range Members() {
 		taken[m.Name] = true
 	}
@@ -390,7 +437,7 @@ func Join(self Member) (Member, error) {
 	dir := sessionDir(self.Name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return Member{}, fmt.Errorf("%q is already taken on desk", self.Name)
+			return Member{}, fmt.Errorf("%q is %w", self.Name, ErrNameTaken)
 		}
 		return Member{}, err
 	}
@@ -513,11 +560,14 @@ func Forget() { setCurrent(false, Member{}) }
 
 func renameSessionDir(oldName, newName string, m Member) error {
 	if _, err := os.Stat(sessionDir(newName)); err == nil {
-		return fmt.Errorf("%q is already taken on desk", newName)
+		return fmt.Errorf("%q is %w", newName, ErrNameTaken)
 	}
 	if err := os.Rename(sessionDir(oldName), sessionDir(newName)); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%q is already taken on desk", newName)
+			return fmt.Errorf("%q is %w", newName, ErrNameTaken)
+		}
+		if _, statErr := os.Stat(sessionDir(newName)); statErr == nil {
+			return fmt.Errorf("%q is %w", newName, ErrNameTaken)
 		}
 		return err
 	}
@@ -577,6 +627,12 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 		}
 	}
 	if target.Online() {
+		if (patch.Mode != "" || patch.Model != "" || patch.Thinking != "") && !target.Supports(CapConfigure) {
+			return true, fmt.Errorf("%q (%s) does not support remote mode/model/thinking changes", oldName, target.ResolvedAgent())
+		}
+		if (patch.NewName != "" || patch.Role != "") && !target.Supports(CapRename) && !target.Supports(CapConfigure) {
+			return true, fmt.Errorf("%q (%s) does not support remote rename/role updates", oldName, target.ResolvedAgent())
+		}
 		p := patch
 		ctrl := Control{
 			From:      DeskName,
@@ -754,20 +810,24 @@ func HostOnline() bool {
 	return readJSON(deskRecordFile(), &rec) == nil && rec.online()
 }
 
-func Members() []Member {
-	entries, _ := os.ReadDir(sessionsDir())
+func membersInDir(dir string) []Member {
+	entries, _ := os.ReadDir(dir)
 	var out []Member
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		var m Member
-		if readJSON(stateFile(e.Name()), &m) == nil && m.Name != "" {
+		if readJSON(filepath.Join(dir, e.Name(), "state.json"), &m) == nil && m.Name != "" {
 			out = append(out, m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func Members() []Member {
+	return membersInDir(sessionsDir())
 }
 
 func findMember(name string) (Member, error) {
@@ -818,6 +878,9 @@ func SendRecapRequest(memberName, kind string, turnSeq uint64) error {
 	if !m.Online() {
 		return fmt.Errorf("session %q is offline", m.Name)
 	}
+	if !m.Supports(CapRecap) {
+		return fmt.Errorf("%q (%s) does not support remote recap requests", m.Name, m.ResolvedAgent())
+	}
 	if strings.TrimSpace(kind) == "" {
 		kind = "manual"
 	}
@@ -834,6 +897,9 @@ func SendApprovalDecision(memberName, approvalID, decision string) error {
 	m, err := findMember(memberName)
 	if err != nil {
 		return err
+	}
+	if !m.Supports(CapApproval) {
+		return fmt.Errorf("%q (%s) does not support remote approval decisions", m.Name, m.ResolvedAgent())
 	}
 	ctrl := Control{
 		From:     DeskName,
@@ -855,6 +921,9 @@ func SendGroupControl(memberName string, action ControlAction, grp string, move 
 	if err != nil {
 		return Member{}, err
 	}
+	if !m.Supports(CapGroup) {
+		return m, fmt.Errorf("%q (%s) does not support horizontal groups", m.Name, m.ResolvedAgent())
+	}
 	ctrl := Control{
 		From:   DeskName,
 		Action: action,
@@ -871,6 +940,9 @@ func SendAbort(memberName string) (Member, error) {
 	}
 	if !m.Online() {
 		return m, fmt.Errorf("session %q is offline", m.Name)
+	}
+	if !m.Supports(CapAbort) {
+		return m, fmt.Errorf("%q (%s) does not support remote interrupt", m.Name, m.ResolvedAgent())
 	}
 	ctrl := Control{
 		From:   DeskName,
@@ -1020,6 +1092,49 @@ func pruneOfflineDuplicates(sessionID string) {
 		}
 		_ = os.RemoveAll(sessionDir(m.Name))
 	}
+}
+
+func sessionsDirForHome(homeDir string) string {
+	homeDir = strings.TrimSpace(homeDir)
+	if homeDir == "" {
+		return sessionsDir()
+	}
+	return filepath.Join(confdir.Dir(homeDir), "desk", "sessions")
+}
+
+// OfflineAgentMembersIn lists offline Desk member names belonging to a specific
+// external agent under homeDir (or the current user's home if empty).
+func OfflineAgentMembersIn(homeDir, agent string) []string {
+	agent = strings.TrimSpace(agent)
+	if agent == "" || strings.EqualFold(agent, "san") {
+		return nil
+	}
+	var names []string
+	for _, m := range membersInDir(sessionsDirForHome(homeDir)) {
+		if !ValidName(m.Name) || m.Online() || !strings.EqualFold(m.ResolvedAgent(), agent) {
+			continue
+		}
+		names = append(names, m.Name)
+	}
+	return names
+}
+
+// PruneAgentIn removes offline Desk session directories belonging to a specific
+// external agent under homeDir (or the current user's home if empty).
+func PruneAgentIn(homeDir, agent string) []string {
+	sessDir := sessionsDirForHome(homeDir)
+	names := OfflineAgentMembersIn(homeDir, agent)
+	for _, name := range names {
+		_ = os.RemoveAll(filepath.Join(sessDir, name))
+	}
+	return names
+}
+
+// PruneAgent removes offline Desk session directories belonging to a specific
+// external agent (such as "antigravity"). Online sessions and native "san"
+// sessions are never removed.
+func PruneAgent(agent string) []string {
+	return PruneAgentIn("", agent)
 }
 
 // PruneEmptyOffline removes offline Desk entries that never persisted a

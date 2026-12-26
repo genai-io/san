@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
@@ -200,9 +201,15 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		if maxBytes > 8192 {
 			maxBytes = 8192
 		}
-		tail, err := desk.InspectSessionTail(ctx, target.SessionPath, 3, maxBytes)
-		if err != nil {
-			return sdkagent.Result{}, err
+		var tail string
+		if target.SessionPath == "" && target.IsExternal() {
+			tail = h.externalMemberInspectSummary(*target, maxBytes)
+		} else {
+			var err error
+			tail, err = desk.InspectSessionTail(ctx, target.SessionPath, 3, maxBytes)
+			if err != nil {
+				return sdkagent.Result{}, err
+			}
 		}
 		header := fmt.Sprintf("Session: %s\nCWD: %s\n", desk.MemberSummaryLine(*target), target.Cwd)
 		return sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail)), nil
@@ -434,6 +441,8 @@ func (h *Host) execDeskMessage(_ context.Context, args deskMessageArgs) (sdkagen
 			status = "queued offline"
 		} else if m.Hold {
 			status = "queued hold"
+		} else if strings.EqualFold(strings.TrimSpace(m.Transport), desk.TransportMCP) {
+			status = "queued for MCP pull"
 		}
 		sent = append(sent, fmt.Sprintf("%s (%s)", m.Name, status))
 	}
@@ -632,4 +641,49 @@ func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Re
 	default:
 		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want add, list, or cancel)", act)
 	}
+}
+
+func (h *Host) externalMemberInspectSummary(m desk.Member, maxBytes int) string {
+	var b strings.Builder
+	if t := strings.TrimSpace(m.Transport); t != "" {
+		fmt.Fprintf(&b, "External agent (%s via %s); no local San transcript.\n", m.ResolvedAgent(), t)
+	} else {
+		fmt.Fprintf(&b, "External agent (%s); no local San transcript.\n", m.ResolvedAgent())
+	}
+	if rec, ok := desk.ReadRecap(m.Name); ok && strings.TrimSpace(rec.Summary) != "" {
+		fmt.Fprintf(&b, "Latest summary: %s\n", rec.Summary)
+	}
+	if len(m.RecentFiles) > 0 {
+		fmt.Fprintf(&b, "Recent files: %s\n", strings.Join(m.RecentFiles, ", "))
+	}
+	if dm := h.deskMode; dm != nil {
+		dm.stateMu.RLock()
+		reports := slices.Clone(dm.recentReports)
+		dm.stateMu.RUnlock()
+		var matching []desk.Message
+		for _, r := range reports {
+			if r.From == m.Name {
+				matching = append(matching, r)
+			}
+		}
+		if len(matching) > 0 {
+			b.WriteString("Recent reports:\n")
+			for _, r := range matching {
+				if r.Subject != "" {
+					fmt.Fprintf(&b, "- [%s] %s\n", r.Subject, r.Content)
+				} else {
+					fmt.Fprintf(&b, "- %s\n", r.Content)
+				}
+			}
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if maxBytes > 0 && len(out) > maxBytes {
+		end := maxBytes
+		for end > 0 && !utf8.RuneStart(out[end]) {
+			end--
+		}
+		out = strings.TrimSpace(out[:end]) + "…"
+	}
+	return out
 }

@@ -494,3 +494,202 @@ func TestLiveRecapAndOrigin(t *testing.T) {
 		t.Fatalf("MemberSummaryWithRecap = %q", line)
 	}
 }
+
+func TestHandleMultiSessionAndCapabilities(t *testing.T) {
+	isolate(t)
+
+	h1, err := JoinHandle(Member{
+		Name:         "ag-web",
+		Role:         "frontend refactor",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename},
+		Cwd:          "/tmp/web",
+	})
+	if err != nil {
+		t.Fatalf("JoinHandle h1: %v", err)
+	}
+	defer h1.Leave()
+
+	h2, err := JoinHandle(Member{
+		Name:         "ag-api",
+		Role:         "api docs",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename, CapRecap},
+		Cwd:          "/tmp/api",
+	})
+	if err != nil {
+		t.Fatalf("JoinHandle h2: %v", err)
+	}
+	defer h2.Leave()
+
+	m1, ok := h1.Member()
+	if !ok || !m1.IsExternal() || m1.ResolvedAgent() != "antigravity" {
+		t.Fatalf("unexpected h1 member: %+v, ok=%v", m1, ok)
+	}
+	if !m1.Supports(CapReport) || m1.Supports(CapAbort) || m1.Supports(CapConfigure) {
+		t.Fatalf("unexpected capabilities: %+v", m1.Capabilities)
+	}
+
+	// Capability checks on SendConfigure, SendAbort, SendGroupControl, and SendRecapRequest.
+	if _, err := SendConfigure("ag-web", ConfigurePatch{Model: "opus"}); err == nil {
+		t.Fatal("expected error configuring model on MCP member")
+	}
+	if _, err := SendAbort("ag-web"); err == nil {
+		t.Fatal("expected error aborting MCP member")
+	}
+	if _, err := SendGroupControl("ag-web", ActionGroupJoin, "frontend", false); err == nil {
+		t.Fatal("expected error linking MCP member without CapGroup")
+	}
+	if err := SendRecapRequest("ag-web", "manual", 0); err == nil {
+		t.Fatal("expected error requesting remote recap on MCP member without CapRecap")
+	}
+	if err := SendApprovalDecision("ag-web", "appr-1", "allow"); err == nil {
+		t.Fatal("expected error sending approval decision to MCP member without CapApproval")
+	}
+	if _, err := SendConfigure("ag-web", ConfigurePatch{Role: "updated role"}); err != nil {
+		t.Fatalf("expected role update allowed for CapRename member, got: %v", err)
+	}
+	ctrls := h1.ClaimControls()
+	if len(ctrls) != 1 || ctrls[0].Action != ActionConfigure || ctrls[0].Configure.Role != "updated role" {
+		t.Fatalf("unexpected claimed controls: %+v", ctrls)
+	}
+	if again := h1.ClaimControls(); len(again) != 0 {
+		t.Fatalf("expected second ClaimControls empty, got %d", len(again))
+	}
+
+	// Messaging and reporting.
+	if _, err := SendTo("ag-web", "ping", "please check login"); err != nil {
+		t.Fatalf("SendTo: %v", err)
+	}
+	msgs := h1.ClaimInbox()
+	if len(msgs) != 1 || msgs[0].Content != "please check login" {
+		t.Fatalf("ClaimInbox = %+v", msgs)
+	}
+	if _, err := h1.Report("done", "login fixed", ""); err != nil {
+		t.Fatalf("Handle.Report: %v", err)
+	}
+	if deskMsgs := DeskInbox(); len(deskMsgs) != 1 || deskMsgs[0].From != "ag-web" {
+		t.Fatalf("DeskInbox = %+v", deskMsgs)
+	}
+
+	// Update, Rename, Live, Recap, RecentFiles.
+	if err := h1.RecordTouchedFiles("/tmp/web", []string{"app.tsx"}); err != nil {
+		t.Fatalf("RecordTouchedFiles: %v", err)
+	}
+	if err := h1.WriteLive(Live{Phase: "working", Tool: "edit", Detail: "app.tsx"}); err != nil {
+		t.Fatalf("WriteLive: %v", err)
+	}
+	if live, ok := ReadLive("ag-web"); !ok || live.Tool != "edit" {
+		t.Fatalf("ReadLive = %+v, ok=%v", live, ok)
+	}
+	h1.ClearLive()
+	if _, ok := ReadLive("ag-web"); ok {
+		t.Fatal("expected live.json cleared")
+	}
+	if err := h1.WriteRecap(Recap{Kind: "turn", Summary: "Updated login flow"}); err != nil {
+		t.Fatalf("WriteRecap: %v", err)
+	}
+	if newName, err := h1.Rename("ag-login"); err != nil || newName != "ag-login" {
+		t.Fatalf("Rename = %q, %v", newName, err)
+	}
+
+	// Roster and summary lines include external tag.
+	m1, _ = h1.Member()
+	if roster := MemberRosterLine(m1); !strings.Contains(roster, "[antigravity·mcp]") {
+		t.Fatalf("MemberRosterLine = %q", roster)
+	}
+	if sum := MemberSummaryLine(m1); !strings.Contains(sum, "[antigravity·mcp]") {
+		t.Fatalf("MemberSummaryLine = %q", sum)
+	}
+
+	// PruneAgent removes only offline matching external members.
+	writeFakeMember(t, Member{Name: "ag-old", Agent: "antigravity", Transport: TransportMCP, SessionID: "s-old"})
+	writeFakeMember(t, Member{Name: "san-old", SessionID: "s-san", SessionPath: "/tmp/san/events.jsonl"})
+	pruned := PruneAgent("antigravity")
+	if len(pruned) != 1 || pruned[0] != "ag-old" {
+		t.Fatalf("PruneAgent = %v, want [ag-old]", pruned)
+	}
+	// Online ag-login and native san-old must survive.
+	var names []string
+	for _, m := range Members() {
+		names = append(names, m.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "ag-login") || !strings.Contains(joined, "ag-api") || !strings.Contains(joined, "san-old") {
+		t.Fatalf("unexpected surviving members: %v", names)
+	}
+
+	// Removing a handle externally invalidates CheckMembership and prevents
+	// WriteLive/WriteRecap from recreating orphaned directories.
+	if err := RemoveMember("ag-api"); err != nil {
+		t.Fatalf("RemoveMember(ag-api): %v", err)
+	}
+	if st := h2.CheckMembership(); st != Removed {
+		t.Fatalf("CheckMembership after RemoveMember = %v, want Removed", st)
+	}
+	if err := h2.WriteLive(Live{Phase: "working"}); err == nil {
+		t.Fatal("expected WriteLive to fail after external removal")
+	}
+	if err := h2.WriteRecap(Recap{Summary: "late"}); err == nil {
+		t.Fatal("expected WriteRecap to fail after external removal")
+	}
+	if _, err := os.Stat(sessionDir("ag-api")); !os.IsNotExist(err) {
+		t.Fatalf("WriteLive/WriteRecap recreated removed session dir: %v", err)
+	}
+
+	// A replacement session reusing "ag-api" must be isolated from stale h2.
+	h2New, err := JoinHandle(Member{
+		Name:         "ag-api",
+		Role:         "replacement",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename},
+	})
+	if err != nil {
+		t.Fatalf("replacement JoinHandle: %v", err)
+	}
+	defer h2New.Leave()
+	if err := h2New.WriteLive(Live{Phase: "working", Detail: "new work"}); err != nil {
+		t.Fatalf("h2New.WriteLive: %v", err)
+	}
+	if _, err := SendTo("ag-api", "msg", "for replacement"); err != nil {
+		t.Fatalf("SendTo replacement: %v", err)
+	}
+	if _, err := SendConfigure("ag-api", ConfigurePatch{Role: "new role"}); err != nil {
+		t.Fatalf("SendConfigure replacement: %v", err)
+	}
+
+	if _, err := h2.Rename("stolen"); err == nil {
+		t.Fatal("stale handle must not rename replacement session")
+	}
+	h2.ClearLive()
+	if _, ok := ReadLive("ag-api"); !ok {
+		t.Fatal("stale handle ClearLive deleted replacement session live.json")
+	}
+	if stolen := h2.ClaimInbox(); len(stolen) != 0 {
+		t.Fatalf("stale handle stole replacement inbox: %+v", stolen)
+	}
+	if stolen := h2.ClaimControls(); len(stolen) != 0 {
+		t.Fatalf("stale handle stole replacement controls: %+v", stolen)
+	}
+	h2.Leave()
+	if h2New.CheckMembership() != Joined {
+		t.Fatal("stale handle Leave removed replacement session")
+	}
+	if msgs := h2New.ClaimInbox(); len(msgs) != 1 || msgs[0].Content != "for replacement" {
+		t.Fatalf("replacement session lost inbox message: %+v", msgs)
+	}
+	if ctrls := h2New.ClaimControls(); len(ctrls) != 1 {
+		t.Fatalf("replacement session lost control message: %+v", ctrls)
+	}
+
+	// FreeName must skip half-created directories (os.Mkdir without state.json yet).
+	if err := os.MkdirAll(sessionDir("half-created"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := FreeName("half-created", ""); got == "half-created" {
+		t.Fatalf("FreeName returned half-created directory name %q", got)
+	}
+}
