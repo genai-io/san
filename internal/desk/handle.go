@@ -140,14 +140,14 @@ func (h *Handle) Update(fn func(*Member)) error {
 func (h *Handle) Rename(newName string) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.joined {
-		return "", errNotJoined
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return "", err
 	}
 	newName = strings.TrimPrefix(strings.TrimSpace(newName), "@")
 	if !ValidName(newName) {
 		return "", fmt.Errorf("invalid desk member name %q", newName)
 	}
-	self := h.self.clone()
 	if newName == self.Name {
 		return self.Name, nil
 	}
@@ -235,10 +235,11 @@ func (h *Handle) WriteLive(live Live) error {
 func (h *Handle) ClearLive() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.joined {
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
 		return
 	}
-	_ = os.Remove(liveFile(h.self.Name))
+	_ = os.Remove(liveFile(self.Name))
 }
 
 func (h *Handle) WriteRecap(r Recap) error {
@@ -285,26 +286,16 @@ func (h *Handle) Report(subject, content, broadcastID string) (hostOnline bool, 
 	return HostOnline(), nil
 }
 
-func (h *Handle) Inbox() []Message {
-	self, ok := h.Member()
-	if !ok {
-		return nil
-	}
-	return readMessages(inboxDir(self.Name))
-}
-
-func (h *Handle) Controls() []Control {
-	self, ok := h.Member()
-	if !ok {
-		return nil
-	}
-	return readControls(ctrlDir(self.Name))
-}
-
 // ClaimInbox atomically claims unread messages via os.Remove so concurrent
 // pollers never deliver the same message twice.
 func (h *Handle) ClaimInbox() []Message {
-	msgs := h.Inbox()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return nil
+	}
+	msgs := readMessages(inboxDir(self.Name))
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -319,7 +310,13 @@ func (h *Handle) ClaimInbox() []Message {
 
 // ClaimControls atomically claims pending control commands via os.Remove.
 func (h *Handle) ClaimControls() []Control {
-	ctrls := h.Controls()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	self, err := h.verifyOwnershipLocked()
+	if err != nil {
+		return nil
+	}
+	ctrls := readControls(ctrlDir(self.Name))
 	if len(ctrls) == 0 {
 		return nil
 	}
@@ -342,7 +339,7 @@ func (h *Handle) Leave() {
 	h.joined, h.self = false, Member{}
 
 	var onDisk Member
-	if err := readJSON(stateFile(self.Name), &onDisk); err == nil && onDisk.SessionID != self.SessionID {
+	if err := readJSON(stateFile(self.Name), &onDisk); err != nil || onDisk.SessionID != self.SessionID {
 		return
 	}
 	_ = os.RemoveAll(sessionDir(self.Name))

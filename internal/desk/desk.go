@@ -887,6 +887,9 @@ func SendApprovalDecision(memberName, approvalID, decision string) error {
 	if err != nil {
 		return err
 	}
+	if !m.Supports(CapApproval) {
+		return fmt.Errorf("%q (%s) does not support remote approval decisions", m.Name, m.ResolvedAgent())
+	}
 	ctrl := Control{
 		From:     DeskName,
 		Action:   ActionApprovalDecision,
@@ -1097,7 +1100,7 @@ func OfflineAgentMembersIn(homeDir, agent string) []string {
 	}
 	var names []string
 	for _, m := range membersInDir(sessionsDirForHome(homeDir)) {
-		if m.Online() || !strings.EqualFold(m.ResolvedAgent(), agent) {
+		if !ValidName(m.Name) || m.Online() || !strings.EqualFold(m.ResolvedAgent(), agent) {
 			continue
 		}
 		names = append(names, m.Name)

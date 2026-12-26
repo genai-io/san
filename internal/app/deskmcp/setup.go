@@ -135,20 +135,22 @@ var clientSpecs = map[ClientID]clientSpec{
 		id:          ClientAntigravity,
 		displayName: "Antigravity",
 		detect: func(home, _ string) bool {
-			return dirExists(filepath.Join(home, ".gemini", "antigravity"))
+			return dirExists(filepath.Join(home, ".gemini", "config")) ||
+				dirExists(filepath.Join(home, ".gemini", "antigravity")) ||
+				dirExists(filepath.Join(home, ".gemini", "antigravity-cli"))
 		},
-		mcpPath: func(home, _, scope string) string {
-			if scope != ScopeUser {
-				return ""
+		mcpPath: func(home, cwd, scope string) string {
+			if scope == ScopeProject {
+				return filepath.Join(cwd, ".agents", "mcp_config.json")
 			}
-			return filepath.Join(home, ".gemini", "antigravity", "mcp_config.json")
+			return filepath.Join(antigravityUserConfigDir(home), "mcp_config.json")
 		},
 		mcpFormat: formatJSONMCPServers,
 		skillPath: func(home, cwd, scope string) string {
 			if scope == ScopeProject {
-				return filepath.Join(cwd, ".agent", "skills", ServerEntryName, "SKILL.md")
+				return filepath.Join(cwd, ".agents", "skills", ServerEntryName, "SKILL.md")
 			}
-			return filepath.Join(home, ".gemini", "antigravity", "skills", ServerEntryName, "SKILL.md")
+			return filepath.Join(antigravityUserConfigDir(home), "skills", ServerEntryName, "SKILL.md")
 		},
 	},
 	ClientClaude: {
@@ -323,6 +325,9 @@ func InstallClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 	if err != nil {
 		return SetupResult{}, err
 	}
+	if scope == ScopeProject && filepath.Clean(cwd) == filepath.Clean(home) {
+		return SetupResult{}, fmt.Errorf("project scope cannot be used from your home directory %s (use --scope user)", home)
+	}
 	res := SetupResult{Client: id, Scope: scope}
 
 	mcpPath := spec.mcpPath(home, cwd, scope)
@@ -356,14 +361,14 @@ func InstallClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 	}
 
 	if !opts.NoSkill && skillPath != "" {
-		action, err := installManagedSkill(skillPath, opts.DryRun)
+		action, detail, err := installManagedSkill(skillPath, opts.DryRun)
 		if err != nil {
 			return res, err
 		}
 		res.Changes = append(res.Changes, FileChange{
 			Action: action,
 			Path:   skillPath,
-			Detail: "San Desk coordination skill",
+			Detail: detail,
 		})
 	}
 	return res, nil
@@ -379,6 +384,9 @@ func RemoveClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 	home, cwd, scope, err := resolveSetupPaths(opts)
 	if err != nil {
 		return SetupResult{}, err
+	}
+	if scope == ScopeProject && filepath.Clean(cwd) == filepath.Clean(home) {
+		return SetupResult{}, fmt.Errorf("project scope cannot be used from your home directory %s (use --scope user)", home)
 	}
 	res := SetupResult{Client: id, Scope: scope}
 
@@ -403,7 +411,7 @@ func RemoveClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 					Detail: fmt.Sprintf("kept (still used by %s)", other),
 				})
 			} else {
-				action, detail, err := removeManagedSkill(skillPath, opts.DryRun)
+				action, detail, err := removeManagedSkill(skillPath, scope, opts.DryRun)
 				if err != nil {
 					return res, err
 				}
@@ -412,6 +420,42 @@ func RemoveClient(id ClientID, opts SetupOptions) (SetupResult, error) {
 					Path:   skillPath,
 					Detail: detail,
 				})
+			}
+		}
+	}
+
+	if id == ClientAntigravity && scope == ScopeUser {
+		legacyDir := filepath.Join(home, ".gemini", "antigravity")
+		if antigravityUserConfigDir(home) != legacyDir {
+			legacyMCP := filepath.Join(legacyDir, "mcp_config.json")
+			if mcpEntryInstalled(legacyMCP, spec.mcpFormat) {
+				action, err := removeMCPEntry(legacyMCP, spec.mcpFormat, scope, opts.DryRun)
+				if err != nil {
+					return res, err
+				}
+				if action == "removed" {
+					res.Changes = append(res.Changes, FileChange{
+						Action: action,
+						Path:   legacyMCP,
+						Detail: fmt.Sprintf("legacy MCP server %q", ServerEntryName),
+					})
+				}
+			}
+			if !opts.NoSkill {
+				legacySkill := filepath.Join(legacyDir, "skills", ServerEntryName, "SKILL.md")
+				if fileExists(legacySkill) {
+					action, detail, err := removeManagedSkill(legacySkill, scope, opts.DryRun)
+					if err != nil {
+						return res, err
+					}
+					if action == "removed" {
+						res.Changes = append(res.Changes, FileChange{
+							Action: action,
+							Path:   legacySkill,
+							Detail: "legacy " + detail,
+						})
+					}
+				}
 			}
 		}
 	}
@@ -648,7 +692,8 @@ func deleteJSONEntry(path, topKey, entryKey, scope string, dryRun bool) (string,
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-		if filepath.Base(filepath.Dir(path)) == ".vscode" {
+		switch filepath.Base(filepath.Dir(path)) {
+		case ".vscode", ".agents":
 			_ = os.Remove(filepath.Dir(path))
 		}
 		return "removed", nil
@@ -678,11 +723,40 @@ func formatTOMLCodexBlock(command string, args []string) string {
 	return b.String()
 }
 
-func isSanDeskTOMLHeader(trimmed string) bool {
-	if !strings.HasPrefix(trimmed, "[") || !strings.HasSuffix(trimmed, "]") {
+func stripTOMLComment(line string) string {
+	var inSingle, inDouble, escaped bool
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inDouble && ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+		} else if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if ch == '#' && !inSingle && !inDouble {
+			return strings.TrimSpace(line[:i])
+		}
+	}
+	return strings.TrimSpace(line)
+}
+
+func isTOMLSectionHeader(line string) bool {
+	cleaned := stripTOMLComment(line)
+	return strings.HasPrefix(cleaned, "[") && strings.HasSuffix(cleaned, "]")
+}
+
+func isSanDeskTOMLHeader(line string) bool {
+	cleaned := stripTOMLComment(line)
+	if !strings.HasPrefix(cleaned, "[") || !strings.HasSuffix(cleaned, "]") {
 		return false
 	}
-	inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	inner := strings.TrimSpace(cleaned[1 : len(cleaned)-1])
 	for _, prefix := range []string{
 		`mcp_servers.san-desk`,
 		`mcp_servers."san-desk"`,
@@ -739,13 +813,12 @@ func stripTOMLCodexBlock(content string) (string, bool) {
 	skipping := false
 	removed := false
 	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if isSanDeskTOMLHeader(trimmed) {
+		if isSanDeskTOMLHeader(line) {
 			skipping = true
 			removed = true
 			continue
 		}
-		if skipping && strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		if skipping && isTOMLSectionHeader(line) {
 			skipping = false
 		}
 		if !skipping {
@@ -844,30 +917,33 @@ You have access to the ` + "`san-desk`" + ` MCP server. Use it to stay visible i
 6. **Finishing up**: Call ` + "`desk_leave`" + ` when the task is completely finished.
 `
 
-func installManagedSkill(path string, dryRun bool) (string, error) {
+func installManagedSkill(path string, dryRun bool) (action, detail string, err error) {
 	existed := false
 	if data, err := os.ReadFile(path); err == nil {
 		existed = true
 		if string(data) == managedSkillContent {
-			return "unchanged", nil
+			return "unchanged", "San Desk coordination skill", nil
+		}
+		if !strings.Contains(string(data), skillManagedMarker) {
+			return "unchanged", "skipped (not managed by san-desk)", nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", "", err
 	}
-	action := "updated"
+	action = "updated"
 	if !existed {
 		action = "created"
 	}
 	if dryRun {
-		return action, nil
+		return action, "San Desk coordination skill", nil
 	}
 	if err := atomicfile.WriteFile(path, []byte(managedSkillContent), 0o644); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return action, nil
+	return action, "San Desk coordination skill", nil
 }
 
-func removeManagedSkill(path string, dryRun bool) (action, detail string, err error) {
+func removeManagedSkill(path, scope string, dryRun bool) (action, detail string, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -884,9 +960,27 @@ func removeManagedSkill(path string, dryRun bool) (action, detail string, err er
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", "", err
 	}
-	// Remove empty san-desk skill directory without touching parent skills/.
 	_ = os.Remove(filepath.Dir(path))
+	if scope == ScopeProject {
+		skillsDir := filepath.Dir(filepath.Dir(path))
+		if os.Remove(skillsDir) == nil {
+			parent := filepath.Dir(skillsDir)
+			switch filepath.Base(parent) {
+			case ".agents", ".agent", ".claude":
+				_ = os.Remove(parent)
+			}
+		}
+	}
 	return "removed", "managed San Desk skill", nil
+}
+
+func antigravityUserConfigDir(home string) string {
+	modern := filepath.Join(home, ".gemini", "config")
+	legacy := filepath.Join(home, ".gemini", "antigravity")
+	if !dirExists(modern) && fileExists(filepath.Join(legacy, "mcp_config.json")) {
+		return legacy
+	}
+	return modern
 }
 
 func vscodeUserDir(home string) string {
@@ -895,7 +989,9 @@ func vscodeUserDir(home string) string {
 		return filepath.Join(home, "Library", "Application Support", "Code", "User")
 	case "windows":
 		if appData := os.Getenv("APPDATA"); appData != "" {
-			return filepath.Join(appData, "Code", "User")
+			if userHome, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == filepath.Clean(userHome) {
+				return filepath.Join(appData, "Code", "User")
+			}
 		}
 		return filepath.Join(home, "AppData", "Roaming", "Code", "User")
 	default:
