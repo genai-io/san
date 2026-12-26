@@ -684,4 +684,12 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 	if ctrls := h2New.ClaimControls(); len(ctrls) != 1 {
 		t.Fatalf("replacement session lost control message: %+v", ctrls)
 	}
+
+	// FreeName must skip half-created directories (os.Mkdir without state.json yet).
+	if err := os.MkdirAll(sessionDir("half-created"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := FreeName("half-created", ""); got == "half-created" {
+		t.Fatalf("FreeName returned half-created directory name %q", got)
+	}
 }

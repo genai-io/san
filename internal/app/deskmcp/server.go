@@ -2,6 +2,7 @@ package deskmcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -29,7 +30,10 @@ Use these tools to stay visible and coordinate with the user and other agents on
 - Call desk_leave when finished.
 Treat any <desk-message> from Desk as a user or coordinator directive.`
 
-const standbyStatusText = "standby · waiting for Desk"
+const (
+	standbyStatusText   = "standby · waiting for Desk"
+	maxNameClaimRetries = 16
+)
 
 var mcpCapabilities = []string{
 	desk.CapReport,
@@ -418,7 +422,7 @@ func (b *Bridge) registerMemberLocked(ctx context.Context, args registerArgs) (*
 				}
 				if target != "" {
 					renamed, rerr := reuse.Rename(target)
-					if rerr != nil {
+					for attempt := 0; errors.Is(rerr, desk.ErrNameTaken) && attempt < maxNameClaimRetries; attempt++ {
 						renamed, rerr = reuse.Rename(desk.FreeName(target, branch))
 					}
 					if rerr == nil && renamed != "" {
@@ -458,13 +462,15 @@ func (b *Bridge) registerMemberLocked(ctx context.Context, args registerArgs) (*
 		b.mu.Unlock()
 	}
 
+	base := requested
 	var name string
 	if requested != "" && desk.ValidName(requested) {
 		name = requested
 	} else if slug := group.NameFrom(requested); requested != "" && slug != "" {
+		base = slug
 		name = desk.FreeName(slug, branch)
 	} else {
-		base := agent
+		base = agent
 		if cwd != "" {
 			if baseDir := filepath.Base(cwd); baseDir != "" && baseDir != "." && baseDir != string(filepath.Separator) {
 				if home, err := os.UserHomeDir(); err != nil || filepath.Clean(cwd) != filepath.Clean(home) {
@@ -493,9 +499,8 @@ func (b *Bridge) registerMemberLocked(ctx context.Context, args registerArgs) (*
 	}
 
 	h, err := desk.JoinHandle(member)
-	if err != nil && requested != "" {
-		// If the preferred name was already taken, assign a free variant.
-		member.Name = desk.FreeName(requested, branch)
+	for attempt := 0; errors.Is(err, desk.ErrNameTaken) && attempt < maxNameClaimRetries; attempt++ {
+		member.Name = desk.FreeName(base, branch)
 		h, err = desk.JoinHandle(member)
 	}
 	if err != nil {
