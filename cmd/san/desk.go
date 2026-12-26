@@ -137,7 +137,7 @@ GitHub Copilot) to appear in San Desk.
 
 Examples:
   san desk setup antigravity                     Connect Antigravity (user scope)
-  san desk setup antigravity --scope project     Install project-level Antigravity skill
+  san desk setup antigravity --scope project     Connect Antigravity (project scope)
   san desk setup --all                           Connect all detected agents on this machine
   san desk setup --remove antigravity            Cleanly uninstall and prune offline state
   san desk setup --status                        Inspect connection status

@@ -169,7 +169,7 @@ User:    Commit the fix
 ### Quick setup & clean uninstall
 
 ```bash
-# Connect Antigravity (writes ~/.gemini/antigravity/mcp_config.json + managed SKILL.md)
+# Connect Antigravity (writes ~/.gemini/config/mcp_config.json + managed SKILL.md)
 san desk setup antigravity
 
 # Or connect all detected agents on this machine

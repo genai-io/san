@@ -780,7 +780,7 @@ func (h *Host) syncDeskBoard() {
 				if model := chat.CompactBoardModel(m.Model); model != "" {
 					metaParts = append(metaParts, model)
 				}
-				canDiagnose = m.Online() && m.State == desk.Idle && m.Supports(desk.CapTranscript)
+				canDiagnose = m.Online() && m.State == desk.Idle && m.Supports(desk.CapRecap)
 			}
 		}
 		sp := &chat.DeskBoardSpotlight{

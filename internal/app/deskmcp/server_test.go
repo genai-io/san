@@ -232,21 +232,46 @@ func TestBridgeDroppedHandleEvictionAndRejoin(t *testing.T) {
 		t.Fatalf("expected updated Cwd=/tmp/app-v2, got %+v", members)
 	}
 
+	// Re-registering without cwd preserves the existing handle CWD for relative recent_files.
+	callText(t, sess, "desk_register", map[string]any{
+		"name": "ag-drop",
+		"role": "updated role",
+	})
+	callText(t, sess, "desk_update", map[string]any{
+		"name":         "ag-drop",
+		"state":        "working",
+		"recent_files": []string{"src/main.go"},
+	})
+	if members := desk.Members(); len(members) != 1 || len(members[0].RecentFiles) != 1 || !strings.HasSuffix(members[0].RecentFiles[0], "/app-v2/src/main.go") {
+		t.Fatalf("expected relative recent_files resolved against /tmp/app-v2, got %+v", members)
+	}
+
 	// Desk drops the member externally.
 	if err := desk.RemoveMember("ag-drop"); err != nil {
 		t.Fatalf("RemoveMember: %v", err)
 	}
 
-	// desk_poll reports removal instead of returning empty name.
-	pollRes, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "desk_poll",
-		Arguments: map[string]any{"name": "ag-drop"},
-	})
-	if err != nil {
-		t.Fatalf("CallTool(desk_poll): %v", err)
+	// Repeated polls (with explicit or omitted name) must NOT resurrect the dropped session
+	// or create phantom cards for unknown names.
+	for _, args := range []map[string]any{
+		{"name": "ag-drop"},
+		{"name": "ag-drop"},
+		{},
+		{"name": "typo-name"},
+	} {
+		pollRes, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "desk_poll",
+			Arguments: args,
+		})
+		if err != nil {
+			t.Fatalf("CallTool(desk_poll %v): %v", args, err)
+		}
+		if !pollRes.IsError {
+			t.Fatalf("expected tool error on poll(%v) after removal, got %+v", args, pollRes.Content)
+		}
 	}
-	if !pollRes.IsError {
-		t.Fatalf("expected tool error on poll after removal, got %+v", pollRes.Content)
+	if members := desk.Members(); len(members) != 0 {
+		t.Fatalf("poll after drop must not resurrect sessions, got %+v", members)
 	}
 
 	// Calling desk_register again cleanly re-joins with the same name.
@@ -303,5 +328,30 @@ func TestBridgeWaitCancelClearsStandbyAndExitsOnRemoval(t *testing.T) {
 	}
 	if !res.IsError || time.Since(start) > 2*time.Second {
 		t.Fatalf("expected prompt tool error after mid-wait removal, isError=%v elapsed=%v", res.IsError, time.Since(start))
+	}
+}
+
+func TestBridgeUpdateWorkingClearsStaleStandbyStatus(t *testing.T) {
+	isolateDeskHome(t)
+	_, sess := connectInMemory(t, ServerOptions{Agent: "antigravity"}, "Antigravity")
+	callText(t, sess, "desk_register", map[string]any{"name": "ag-standby", "role": "worker"})
+
+	// Wait times out after 1s, leaving standby StatusText set.
+	waitText := callText(t, sess, "desk_wait", map[string]any{"name": "ag-standby", "timeout_seconds": 1})
+	if !strings.Contains(waitText, "still on standby") {
+		t.Fatalf("unexpected wait timeout output: %q", waitText)
+	}
+	if members := desk.Members(); len(members) != 1 || members[0].StatusText != standbyStatusText {
+		t.Fatalf("expected standby StatusText after wait timeout, got %+v", members)
+	}
+
+	// Transitioning back to working without status_text clears stale standby label.
+	callText(t, sess, "desk_update", map[string]any{
+		"name":   "ag-standby",
+		"state":  "working",
+		"detail": "fixing tests",
+	})
+	if members := desk.Members(); len(members) != 1 || members[0].State != desk.Working || members[0].StatusText != "" {
+		t.Fatalf("expected stale standby StatusText cleared on working, got %+v", members)
 	}
 }

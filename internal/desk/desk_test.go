@@ -545,6 +545,9 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 	if err := SendRecapRequest("ag-web", "manual", 0); err == nil {
 		t.Fatal("expected error requesting remote recap on MCP member without CapRecap")
 	}
+	if err := SendApprovalDecision("ag-web", "appr-1", "allow"); err == nil {
+		t.Fatal("expected error sending approval decision to MCP member without CapApproval")
+	}
 	if _, err := SendConfigure("ag-web", ConfigurePatch{Role: "updated role"}); err != nil {
 		t.Fatalf("expected role update allowed for CapRename member, got: %v", err)
 	}
@@ -634,5 +637,51 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 	}
 	if _, err := os.Stat(sessionDir("ag-api")); !os.IsNotExist(err) {
 		t.Fatalf("WriteLive/WriteRecap recreated removed session dir: %v", err)
+	}
+
+	// A replacement session reusing "ag-api" must be isolated from stale h2.
+	h2New, err := JoinHandle(Member{
+		Name:         "ag-api",
+		Role:         "replacement",
+		Agent:        "antigravity",
+		Transport:    TransportMCP,
+		Capabilities: []string{CapReport, CapPoll, CapRename},
+	})
+	if err != nil {
+		t.Fatalf("replacement JoinHandle: %v", err)
+	}
+	defer h2New.Leave()
+	if err := h2New.WriteLive(Live{Phase: "working", Detail: "new work"}); err != nil {
+		t.Fatalf("h2New.WriteLive: %v", err)
+	}
+	if _, err := SendTo("ag-api", "msg", "for replacement"); err != nil {
+		t.Fatalf("SendTo replacement: %v", err)
+	}
+	if _, err := SendConfigure("ag-api", ConfigurePatch{Role: "new role"}); err != nil {
+		t.Fatalf("SendConfigure replacement: %v", err)
+	}
+
+	if _, err := h2.Rename("stolen"); err == nil {
+		t.Fatal("stale handle must not rename replacement session")
+	}
+	h2.ClearLive()
+	if _, ok := ReadLive("ag-api"); !ok {
+		t.Fatal("stale handle ClearLive deleted replacement session live.json")
+	}
+	if stolen := h2.ClaimInbox(); len(stolen) != 0 {
+		t.Fatalf("stale handle stole replacement inbox: %+v", stolen)
+	}
+	if stolen := h2.ClaimControls(); len(stolen) != 0 {
+		t.Fatalf("stale handle stole replacement controls: %+v", stolen)
+	}
+	h2.Leave()
+	if h2New.CheckMembership() != Joined {
+		t.Fatal("stale handle Leave removed replacement session")
+	}
+	if msgs := h2New.ClaimInbox(); len(msgs) != 1 || msgs[0].Content != "for replacement" {
+		t.Fatalf("replacement session lost inbox message: %+v", msgs)
+	}
+	if ctrls := h2New.ClaimControls(); len(ctrls) != 1 {
+		t.Fatalf("replacement session lost control message: %+v", ctrls)
 	}
 }
