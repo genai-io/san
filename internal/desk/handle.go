@@ -53,7 +53,7 @@ func JoinHandle(self Member) (*Handle, error) {
 	dir := sessionDir(self.Name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("%q is already taken on desk", self.Name)
+			return nil, fmt.Errorf("%q is %w", self.Name, ErrNameTaken)
 		}
 		return nil, err
 	}

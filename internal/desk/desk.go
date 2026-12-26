@@ -248,6 +248,7 @@ type BroadcastResult struct {
 var (
 	ErrDeskOnline      = errors.New("another san desk is already running")
 	ErrOnlineElsewhere = errors.New("this session is online in another san process")
+	ErrNameTaken       = errors.New("already taken on desk")
 	errNotJoined       = errors.New("this session is not joined to desk")
 
 	root = func() string {
@@ -368,6 +369,13 @@ func FreeName(base, branch string) string {
 		name = "session"
 	}
 	taken := map[string]bool{DeskName: true}
+	if entries, err := os.ReadDir(sessionsDir()); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				taken[e.Name()] = true
+			}
+		}
+	}
 	for _, m := range Members() {
 		taken[m.Name] = true
 	}
@@ -429,7 +437,7 @@ func Join(self Member) (Member, error) {
 	dir := sessionDir(self.Name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return Member{}, fmt.Errorf("%q is already taken on desk", self.Name)
+			return Member{}, fmt.Errorf("%q is %w", self.Name, ErrNameTaken)
 		}
 		return Member{}, err
 	}
@@ -552,11 +560,14 @@ func Forget() { setCurrent(false, Member{}) }
 
 func renameSessionDir(oldName, newName string, m Member) error {
 	if _, err := os.Stat(sessionDir(newName)); err == nil {
-		return fmt.Errorf("%q is already taken on desk", newName)
+		return fmt.Errorf("%q is %w", newName, ErrNameTaken)
 	}
 	if err := os.Rename(sessionDir(oldName), sessionDir(newName)); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%q is already taken on desk", newName)
+			return fmt.Errorf("%q is %w", newName, ErrNameTaken)
+		}
+		if _, statErr := os.Stat(sessionDir(newName)); statErr == nil {
+			return fmt.Errorf("%q is %w", newName, ErrNameTaken)
 		}
 		return err
 	}

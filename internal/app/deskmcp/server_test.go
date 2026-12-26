@@ -2,7 +2,9 @@ package deskmcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -353,5 +355,70 @@ func TestBridgeUpdateWorkingClearsStaleStandbyStatus(t *testing.T) {
 	})
 	if members := desk.Members(); len(members) != 1 || members[0].State != desk.Working || members[0].StatusText != "" {
 		t.Fatalf("expected stale standby StatusText cleared on working, got %+v", members)
+	}
+}
+
+func TestBridgeConcurrentMultiInstanceSameProject(t *testing.T) {
+	isolateDeskHome(t)
+
+	const instances = 10
+	sessions := make([]*mcp.ClientSession, instances)
+	for i := range instances {
+		_, sessions[i] = connectInMemory(t, ServerOptions{Agent: "antigravity"}, "Antigravity")
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, instances)
+	names := make(chan string, instances)
+
+	for i := range instances {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			res, err := sessions[idx].CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "desk_register",
+				Arguments: map[string]any{
+					"cwd":  "/tmp/shared-repo",
+					"role": fmt.Sprintf("worker-%d", idx),
+				},
+			})
+			if err != nil {
+				errs <- fmt.Errorf("instance %d transport err: %w", idx, err)
+				return
+			}
+			if res.IsError {
+				errs <- fmt.Errorf("instance %d tool error: %+v", idx, res.Content)
+				return
+			}
+			for _, c := range res.Content {
+				if tc, ok := c.(*mcp.TextContent); ok {
+					names <- tc.Text
+					return
+				}
+			}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(names)
+
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	members := desk.Members()
+	if len(members) != instances {
+		t.Fatalf("expected %d distinct Desk members from concurrent instances, got %d (%+v)", instances, len(members), members)
+	}
+	seen := make(map[string]bool, instances)
+	for _, m := range members {
+		if seen[m.Name] {
+			t.Fatalf("duplicate Desk member name %q", m.Name)
+		}
+		seen[m.Name] = true
 	}
 }
