@@ -25,13 +25,19 @@
 
 启动时全量加载，只是在第 1 轮交了一笔固定税；而会话中途改写 `req.Tools`，会把这笔税在第 2 轮到第 30 轮反复放大。
 
-## 为什么几个直觉捷径各有硬伤
+## 主流 Coding Agent 是怎么解这道题的
 
-社区里最常见的三种缓解思路，落地时都会遇到明显瓶颈：
+在当前的 Coding Agent 生态里，几个代表性项目各自给出了不同取向的解法：
 
-- **让开发者按任务手动开关工具**：心智负担太高。真实使用里，人们要么关完就忘了自己装过这个工具，要么干脆全开，继续默默付 token 税。
-- **依赖特定厂商的 `defer_loading` 参数**：在只绑定单一模型 API 时很顺手，但只要 Agent 需要跨 Anthropic、OpenAI、Gemini 以及各类兼容网关工作，上下文控制就不能绑死在某一家私有协议上。
-- **往 `mcp.json` 里扩展私有字段**：本地标注起来方便，却会破坏团队在多个编辑器和工具之间共享标准 `mcp.json` 的互操作性。
+| Agent | 工具加载策略 | 取舍 |
+| --- | --- | --- |
+| **Claude Code** | `ToolSearch` + Anthropic 原生 `defer_loading` 参数 | 与 Claude 模型协议结合最紧密；但 `defer_loading` 依赖特定厂商 API。 |
+| **Pi** | 极简 4 工具核心 + 渐进式披露与原生 MCP | 上下文洁净度与可组合性标杆；更偏向 JS 扩展工作流。 |
+| **Codex CLI** | 精简核心 + OpenAI Responses `tool_search` 与 `defer_loading` | 与 Responses API 契合度高；绑定 Responses 语义且缺少单工具钉死能力。 |
+| **OpenCode** | 多供应商支持 + 按 Agent / MCP 服务粒度开关工具 | 跨模型灵活、心智直接；偏向手动启停，默认缺少缓存锁定式的延迟代理。 |
+| **San** | 7 工具极简核心 + 供应商无关的 `ToolSearch`/`ToolCall`（Proxy & Promote）+ 冷启动锁定 + `★ direct` 钉死 | 在 Anthropic / OpenAI / Gemini 及各类兼容网关上一致保持热缓存；首次调用延迟工具会多一跳检索。 |
+
+这些实践给了我们两条非常清晰的启发：**Pi** 验证了极简默认核心的威力，**Claude Code** 和 **Codex CLI** 验证了按需 `ToolSearch` 远胜于人工开关。对于一个多供应商的终端 Coding Agent 来说，真正缺的那块拼图，是在**不依赖任何厂商私有参数**、也**不污染标准 `mcp.json`** 的前提下，同时做到极简前缀与缓存稳定。
 
 ## 我们在 San 里的解法
 
@@ -80,6 +86,11 @@ Proxy 模式并非零成本。一个延迟工具在会话里第一次被用到�
 
 **一句话总结：** 工具扩展从来不只是上下文长度问题，本质上是前缀稳定性问题。把默认前缀压到最小、在缓存温热期间把它冻住、把按需发现留在对话体内而不是去改写请求头，才能在所有模型供应商上同时拿到低成本与稳定体验。
 
----
+## 参考资料
 
-系列下篇：解决了启动时的 schema 膨胀后，多步工作流里的海量中间结果成了下一个瓶颈——继续阅读[别让大模型当 JSON 管道](toolscript-code-mode.zh.md)。如需查看 San 的完整配置项、面板交互与 CLI 用法，请参阅[工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md)。
+- Anthropic — [Introducing advanced tool use on the Claude Developer Platform](https://www.anthropic.com/news/advanced-tool-use)（`ToolSearch` 与 `defer_loading`）
+- Model Context Protocol — [MCP 规范](https://modelcontextprotocol.io/)（含 SEP-2640 Skills over MCP）
+- Pi — [badlogic/pi-mono](https://github.com/badlogic/pi-mono)
+- OpenAI Codex CLI — [openai/codex](https://github.com/openai/codex)
+- OpenCode — [anomalyco/opencode](https://github.com/anomalyco/opencode)
+- San — [工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md) · 系列下篇：[别让大模型当 JSON 管道](toolscript-code-mode.zh.md)

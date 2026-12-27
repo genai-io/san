@@ -39,6 +39,15 @@
 
 Coding Agent 真正需要的不是一个更强的 Shell，而恰恰相反：一个**零宿主权限的纯计算胶水层**——它对外界产生影响的唯一出口，就是回调 Agent 自己既有的工具注册表。
 
+## 生态正在向 Code Mode 收敛
+
+让 Agent 写一小段编排代码、而不是在多轮对话里来回倒腾原始 JSON——也就是社区常说的 **Code Mode**——正在从多个方向形成共识：
+
+- **Cloudflare** 提出了 *Code Mode for MCP*，展示如何把庞大的 API 压缩进隔离 JS 运行时的 `search()` + `execute()`，用极少 token 覆盖数千接口并把中间数据留在沙箱内。
+- **Anthropic** 推出了 *Programmatic Tool Calling* 与 *Code Execution with MCP*，让模型在沙箱容器里编排工具调用、先过滤掉大体积响应再交回上下文。
+- **Pi** 把轻量级的 QuickJS *Codemode* 直接带进了本地 Coding Agent，不依赖云端容器就能完成低开销的工具组合。
+- 相比之下，**Codex CLI**、**OpenCode** 等主流开源引擎在多步脚本编排上目前仍主要依赖本地 Shell 工具（如 `Bash`）——处理本地文件很顺手，却无法复用已连接的 MCP 会话，也难以对内部每次工具调用做细粒度权限拦截。
+
 ## 我们在 San 里的实现：`ToolScript`
 
 在终端原生、多模型供应商的 Coding Agent——**[San](../../README.md)** 中遇到这个瓶颈后，我们引入了 **`ToolScript`**，也就是 San 的按需开启版 Code Mode。
@@ -81,6 +90,10 @@ Code Mode 并不是放之四海而皆准的银弹。在探索式调试场景里�
 
 **一句话总结：** 大模型应该负责决定**编排什么**，而不是在两个接口之间充当 JSON 管道。
 
----
+## 参考资料
 
-如需查看 San 的沙箱 API、资源护栏与启用配置，请参阅[工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md)。
+- Cloudflare — [Code Mode: the better way to use MCP](https://blog.cloudflare.com/code-mode/) & [Code Mode: give agents an entire API in 1,000 tokens](https://blog.cloudflare.com/code-mode-mcp/)
+- Anthropic — [Code execution with MCP for efficient agents](https://www.anthropic.com/news/code-execution-with-mcp) & [Introducing advanced tool use](https://www.anthropic.com/news/advanced-tool-use)
+- Pi — [badlogic/pi-mono](https://github.com/badlogic/pi-mono)
+- OpenAI Codex CLI — [openai/codex](https://github.com/openai/codex) · OpenCode — [anomalyco/opencode](https://github.com/anomalyco/opencode)
+- San — [工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md) · 系列上篇：[工具越多越贵，根源在缓存](tool-loading-and-mcp.zh.md)

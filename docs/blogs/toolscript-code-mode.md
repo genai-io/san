@@ -39,6 +39,15 @@ Three structural walls make a general shell the wrong primitive for tool orchest
 
 What coding agents actually need isn't a stronger shell—it's the opposite: a **zero-privilege computation layer** whose *only* way to affect the outside world is calling back through the agent's own tool registry.
 
+## How the ecosystem is converging on Code Mode
+
+The idea of letting agents write tiny orchestration scripts instead of chattering raw JSON across turns—widely called **Code Mode**—has been converging from multiple directions:
+
+- **Cloudflare** popularized *Code Mode for MCP*, showing how turning large API surfaces into `search()` + `execute()` inside an isolated JS runtime compresses thousands of endpoints into ~1,000 tokens and keeps intermediate data out of context.
+- **Anthropic** introduced *Programmatic Tool Calling* and *Code Execution with MCP*, letting Claude execute orchestration code in a sandboxed container so noisy payloads are filtered before reaching the model.
+- **Pi** brought a lightweight QuickJS *Codemode* directly into a local coding agent, keeping context overhead minimal without a cloud container.
+- Meanwhile, general-purpose CLI agents like **Codex CLI** and **OpenCode** still rely mostly on local shell tools (`Bash`) when scripting across steps—which works well for local files, but can't share connected MCP sessions or enforce per-tool approval gates on every inner call.
+
 ## How we built it in San: `ToolScript`
 
 When we hit this bottleneck in **[San](../../README.md)**—our terminal-native, multi-provider coding agent—we added **`ToolScript`**, San's opt-in Code Mode.
@@ -81,6 +90,10 @@ That's why `ToolScript` ships **off by default** in San. Everyday editing stays 
 
 **The takeaway:** LLMs should decide *what* to orchestrate, not act as a JSON pipe between two APIs.
 
----
+## References
 
-For San's sandbox API, exact resource guardrails, and configuration details, see the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md).
+- Cloudflare — [Code Mode: the better way to use MCP](https://blog.cloudflare.com/code-mode/) & [Code Mode: give agents an entire API in 1,000 tokens](https://blog.cloudflare.com/code-mode-mcp/)
+- Anthropic — [Code execution with MCP for efficient agents](https://www.anthropic.com/news/code-execution-with-mcp) & [Introducing advanced tool use](https://www.anthropic.com/news/advanced-tool-use)
+- Pi — [badlogic/pi-mono](https://github.com/badlogic/pi-mono)
+- OpenAI Codex CLI — [openai/codex](https://github.com/openai/codex) · OpenCode — [anomalyco/opencode](https://github.com/anomalyco/opencode)
+- San — [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md) · Part 1: [Tool Scaling Is a Cache Problem](tool-loading-and-mcp.md)

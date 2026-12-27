@@ -25,13 +25,19 @@ Typical eager MCP integration
 
 Loading too many tools upfront wastes tokens once on turn 1. Mutating `req.Tools` mid-session multiplies that waste across turns 2 through 30.
 
-## Why the obvious shortcuts fall short
+## How leading coding agents approach tool scaling
 
-Three common workarounds show up across the ecosystem, and each leaves a real gap:
+Across the current coding-agent ecosystem, several thoughtful designs have emerged—each optimizing for a different point in the trade-off space:
 
-- **Manual toggling** pushes tool hygiene onto the developer. In practice, people either disable tools and forget they exist, or leave everything on and silently pay the token tax.
-- **Vendor-specific `defer_loading` flags** help only when an agent targets a single API. Any multi-provider agent—spanning Anthropic, OpenAI, Gemini, and OpenAI-compatible gateways—needs a loading strategy that doesn't depend on one provider's wire format.
-- **Custom fields inside `mcp.json`** make server annotations easy locally, but break portability for a file teams share across editors and tools.
+| Agent | Tool-loading strategy | Trade-off |
+| --- | --- | --- |
+| **Claude Code** | `ToolSearch` + Anthropic's native `defer_loading` API flag | Deepest native integration on Claude models; `defer_loading` is tied to vendor API support. |
+| **Pi** | Radical 4-tool minimal core + progressive disclosure & native MCP | Sets the bar for context hygiene and composability; leans heavily on a JS-centric extension model. |
+| **Codex CLI** | Compact core + OpenAI Responses `tool_search` & `defer_loading` | Strong Responses API integration; tied to Responses semantics and lacks per-tool pinning. |
+| **OpenCode** | Multi-provider toolset with per-agent / per-server enablement toggles | Broad provider support and simple mental model; toggling tools manually still shifts `req.Tools` rather than cache-locking deferred calls. |
+| **San** | Minimal 7-tool core + provider-agnostic `ToolSearch`/`ToolCall` (Proxy & Promote) + cold-start lock + `★ direct` pinning | Works identically across Anthropic, OpenAI, Gemini, and compatible gateways with warm prompt caches; adds one lookup hop on first use of a deferred tool. |
+
+Those prior designs taught us two clear lessons: **Pi** proved how far a tiny default core goes, while **Claude Code** and **Codex CLI** proved that on-demand `ToolSearch` beats manual toggling. The missing piece for a multi-provider terminal agent was achieving the same cache-stable progressive disclosure *without* depending on any single vendor's wire flag—and *without* adding proprietary fields to `mcp.json`.
 
 ## How we solved it in San
 
@@ -80,6 +86,11 @@ In practice, that trade-off pays for itself almost immediately. Most coding turn
 
 **The takeaway:** tool scaling isn't just a context-length problem—it's a prefix-stability problem. Keep the default prefix tiny, freeze it while the cache is warm, and let discovery happen inside the conversation rather than mutating the request header.
 
----
+## References
 
-Next in this series: once schemas stop bloating your context, raw intermediate tool results become the next bottleneck—[Stop Using the LLM as a JSON Pipe](toolscript-code-mode.md). For full settings, commands, and panel behavior in San, see the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md).
+- Anthropic — [Introducing advanced tool use on the Claude Developer Platform](https://www.anthropic.com/news/advanced-tool-use) (`ToolSearch` and `defer_loading`)
+- Model Context Protocol — [MCP Specification](https://modelcontextprotocol.io/) (including SEP-2640 Skills over MCP)
+- Pi — [badlogic/pi-mono](https://github.com/badlogic/pi-mono)
+- OpenAI Codex CLI — [openai/codex](https://github.com/openai/codex)
+- OpenCode — [anomalyco/opencode](https://github.com/anomalyco/opencode)
+- San — [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md) · Next in series: [Stop Using the LLM as a JSON Pipe](toolscript-code-mode.md)
