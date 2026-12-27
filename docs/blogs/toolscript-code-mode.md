@@ -1,67 +1,53 @@
-# ToolScript (Code Mode): run multi-tool workflows in a Wasm sandbox
+# From single tool calls to sandboxed orchestration: why San added ToolScript (Code Mode)
 
-[简体中文](toolscript-code-mode.zh.md) · Previous in series: [Deferred tool loading & MCP](tool-loading-and-mcp.md)
+[简体中文](toolscript-code-mode.zh.md) · Previous in series: [Why we stopped loading every tool upfront](tool-loading-and-mcp.md)
 
-Deferred tool loading keeps unused schemas out of your prompt. But once a task starts calling tools in earnest, a second kind of context bloat takes over: **intermediate result bloat**.
+Deferred loading solves **schema bloat** before turn 1. Once we started running real multi-step MCP workflows on top of it, a second bottleneck stood out immediately: **intermediate result bloat**.
 
-Imagine asking an agent: *"Check our 20 open pull requests, find the ones untouched for 24 hours whose CI failed, mark their linked Linear issues as blocked, and give me a short summary."*
+Consider a routine engineering request: *"Inspect our 20 open pull requests, find the ones idle for 24 hours whose CI failed, mark their linked Linear issues as blocked, and give me a short summary."*
 
-In a normal tool loop, every single intermediate payload flows straight through the model's context window:
+In a classic one-call-at-a-time agent loop, every raw API payload has to pass through the model's context window just so the model can filter a few fields and issue the next call:
 
 ```text
-Traditional multi-turn tool loop
-  Turn 1: mcp__github__list_prs        ──▶  42 KB JSON into model context
-  Turn 2: 6× mcp__github__get_checks   ──▶  18 KB CI payloads into model context
-  Turn 3: 2× mcp__linear__update_issue ──▶  4 KB responses
+Classic single-step tool loop
+  Turn 1: list_prs          ──▶  42 KB JSON enters model context
+  Turn 2: 6× get_checks     ──▶  18 KB CI logs enter model context
+  Turn 3: 2× update_issue   ──▶  4 KB responses
   Turn 4: final summary
-  Total: 4 LLM round-trips · ~64 KB of noisy intermediate data billed & carried forward
+  Cost: 4 LLM round-trips · ~64 KB of transient noise billed and retained in context
 
-With ToolScript (Code Mode)
-  Turn 1: 1 async JS script in Wasm    ──▶  42 KB + 18 KB filtered INSIDE sandbox
-                                       ──▶  only 2 compact rows (380 bytes) returned to model
+Sandboxed orchestration (ToolScript)
+  Turn 1: 1 async JS script ──▶  42 KB + 18 KB filtered INSIDE Wasm sandbox
+                            ──▶  only 2 compact rows (380 bytes) returned to model
   Turn 2: final summary
-  Total: 2 LLM round-trips · ~99% less intermediate context noise
+  Cost: 2 LLM round-trips · ~99% less intermediate context noise
 ```
 
-**`ToolScript`** is San's opt-in **Code Mode**—a pure-Go WebAssembly JavaScript sandbox (`wazero` + QuickJS-NG, zero CGO) that lets the model orchestrate **both MCP tools and built-in tools** (`Read`, `Edit`, `Bash`, …) in one turn while keeping raw intermediate data out of the conversation.
+The model doesn't need to *read* 60 KB of raw JSON to filter an array by timestamp and status—a 15-line loop does that deterministically, faster, and without polluting the conversation.
 
-## Three primitives, zero host escapes
+## Why `Bash` wasn't the right answer
 
-Inside the Wasm sandbox, ES2023 async JavaScript runs with **no host filesystem, no environment variables, and no raw sockets**. Scripts can only interact with the world through three host bindings:
+An obvious question is: *"San already has `Bash`—why not just let the model write a Python or curl script?"*
 
-| Binding | What it does |
-| --- | --- |
-| `tools.search(query?)` | Search available MCP and built-in tool schemas (compact names & parameter shapes). |
-| `await tools.call(name, args)` | Invoke any enabled MCP or built-in tool. JSON string responses auto-parse; `Promise.all(...)` fans out concurrently across Go goroutines. |
-| `console.log(...)` | Write short diagnostic lines into a bounded `16 KiB` log buffer returned alongside the final value. |
+Three reasons make `Bash` the wrong primitive for tool orchestration:
 
-Here is that entire PR-triage workflow in one `ToolScript` call:
+1. **No access to connected MCP servers.** Shell scripts can't invoke San's already-authenticated stdio/HTTP MCP sessions without rebuilding credentials and transport plumbing from scratch.
+2. **Bypasses per-tool governance.** A shell script collapses twenty fine-grained tool calls (some read-only, some mutating) into one opaque command, defeating San's per-tool permission rules and hooks.
+3. **Too much host privilege for pure orchestration.** Filtering JSON across two APIs shouldn't require raw host filesystem, environment, and network access.
 
-```js
-// Raw PR and CI payloads stay inside Wasm; only the 2 failing rows reach the model.
-const prs = await tools.call("mcp__github__list_prs", {
-  repo: "genai-io/san", state: "open", per_page: 20
-});
-const stale = prs.filter(p => Date.now() - Date.parse(p.updated_at) > 86400e3);
-const checks = await Promise.all(
-  stale.map(p => tools.call("mcp__github__get_checks", { repo: "genai-io/san", pr: p.number }))
-);
-const failed = stale.filter((_, i) => checks[i].conclusion === "failure");
-for (const p of failed) {
-  const issueId = p.title.match(/SAN-\d+/)?.[0];
-  if (issueId) {
-    // Each write still hits San's PermissionGate and hooks before executing.
-    await tools.call("mcp__linear__update_issue", { id: issueId, state: "blocked" });
-  }
-}
-return failed.map(p => ({ pr: p.number, title: p.title, author: p.user.login }));
-```
+What we actually needed was a **pure-computation glue layer** whose *only* side effects go back through San's existing tool registry and permission gate.
 
-It works identically for local built-in tools too—for instance, reading five files concurrently with `Promise.all`, counting lines and extracting headers in JS, and returning a compact JSON summary without dumping five full files into context.
+## Why pure-Go `wazero` + QuickJS-NG—and only three host primitives
 
-## Security by construction: sandboxed code, real permission gates
+When choosing the sandbox runtime, we optimized for zero operational friction and a tiny attack surface:
 
-Running model-generated code should never mean bypassing your security boundary. `ToolScript` enforces two independent layers:
+- **Zero CGO, zero external dependencies.** Embedding QuickJS-NG inside `wazero` (pure-Go WebAssembly) keeps `san` a single static binary across macOS, Linux, and Windows—no Node.js, Python, or container daemon required.
+- **Tool-agnostic by construction.** Because the sandbox calls back into San's unified tool registry, `ToolScript` orchestrates **both MCP tools and built-in tools** (`Read`, `Edit`, `Bash`, …) in the same script—not just MCP.
+- **Just three host bindings:** `tools.search(query?)`, `await tools.call(name, args)` (auto-parsing JSON and mapping `Promise.all` onto concurrent Go goroutines), and `console.log(...)`. Keeping the API minimal makes scripts predictable and easy for any model to write accurately.
+
+## Our security & rollout strategy
+
+Running model-generated orchestration code only works if the security model stays airtight:
 
 ```text
   ┌────────────────────────────────────────────┐
@@ -76,30 +62,14 @@ Running model-generated code should never mean bypassing your security boundary.
   │   1. Block recursion (no ToolScript/Call)  │
   │   2. Run PreToolUse hooks                  │
   │   3. Enforce PermissionGate (ask/deny/allow)│
-  │   4. Execute tool (MCP or built-in)        │
+  │   4. Execute real tool (MCP or built-in)   │
   │   5. Run PostToolUse hooks + 24 KB cap     │
   └────────────────────────────────────────────┘
 ```
 
-- **No silent privilege escalation**: Calling `Bash`, `Edit`, or a mutating MCP tool from inside `ToolScript` triggers the exact same permission prompt and hook rules as calling it directly.
-- **Hard resource guardrails**: `60s` wall-clock timeout, `30` tool calls max, `8` concurrent calls, `32 MiB` Wasm memory, `512 KiB` JS stack, `16 KiB` log buffer, and `24 KB` output protection via `ToolOutputPolicy`.
-- **Live TUI visibility**: While a script runs, San streams nested child calls live in an orchestration card and folds the completed script down to a clean 1-line summary once finished.
+- **Two independent boundaries.** Wasm isolates execution and caps resources (`60s` timeout, `30` calls, `8` concurrent, `32 MiB` memory, `512 KiB` stack, `16 KiB` logs, `24 KB` output cap). Every real effect crosses into San's host orchestrator, where `PermissionGate` and hooks apply identically to direct tool calls—`ToolScript` can never silently escalate privileges.
+- **Opt-in by default.** Simple editing sessions shouldn't pay for an orchestration tool they don't need. `ToolScript` ships `off` by default and can be toggled on whenever a workflow involves batch MCP queries or multi-file data reduction.
 
-## Opt in with two keystrokes
+---
 
-`ToolScript` ships **off** by default so minimal sessions carry zero extra schema overhead. Turn it on anytime:
-
-1. Open **`/tools`** and press **`Tab`** to switch to **`Policy`**.
-2. Select **`ToolScript (Code Mode)`** and press **`Enter`** or **`→`** to flip it **`on`**.
-
-Or persist it in `~/.san/settings.json`:
-
-```json
-{
-  "disabledTools": {
-    "ToolScript": false
-  }
-}
-```
-
-For full configuration details and interaction with `ToolSearch` and MCP limits, read the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md).
+For the sandbox API, exact resource limits, and configuration, see the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md).

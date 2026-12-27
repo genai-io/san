@@ -4,8 +4,8 @@
 
 | English | 简体中文 |
 |---|---|
-| [Tools that stay out of your context until you need them](tool-loading-and-mcp.md) | [只在需要时进入上下文：San 的按需工具加载与 MCP 管理](tool-loading-and-mcp.zh.md) |
-| [ToolScript (Code Mode): run multi-tool workflows in a Wasm sandbox](toolscript-code-mode.md) | [ToolScript（Code Mode）：在 Wasm 沙箱里编排多工具，把 40 KB 噪声挡在上下文之外](toolscript-code-mode.zh.md) |
+| [Why we stopped loading every tool upfront: San's tool loading and MCP strategy](tool-loading-and-mcp.md) | [为什么不再把所有工具一股脑塞进上下文：San 的工具加载与 MCP 演进](tool-loading-and-mcp.zh.md) |
+| [From single tool calls to sandboxed orchestration: why San added ToolScript (Code Mode)](toolscript-code-mode.md) | [从单次工具调用到沙箱编排：San 为什么引入 ToolScript（Code Mode）](toolscript-code-mode.zh.md) |
 
 ## Multi-Session & Automation · 多会话协作与自动化
 

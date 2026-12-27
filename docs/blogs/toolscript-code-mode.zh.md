@@ -1,67 +1,53 @@
-# ToolScript（Code Mode）：在 Wasm 沙箱里编排多工具，把 40 KB 噪声挡在上下文之外
+# 从单次工具调用到沙箱编排：San 为什么引入 ToolScript（Code Mode）
 
-[English](toolscript-code-mode.md) · 系列上一篇：[按需工具加载与 MCP 管理](tool-loading-and-mcp.zh.md)
+[English](toolscript-code-mode.md) · 系列上一篇：[San 的工具加载与 MCP 演进](tool-loading-and-mcp.zh.md)
 
-按需延迟加载解决了启动阶段的 **schema 膨胀**；但一旦任务进入多步执行，另一种上下文浪费会立刻浮现——**中间结果膨胀**。
+按需延迟加载解决了第 1 轮之前的 **Schema 膨胀**。但在真实的多步 MCP 工作流跑起来之后，第二个瓶颈很快浮出水面：**中间结果膨胀**。
 
-想象这样一个很常见的请求：*“查一下仓库里 20 个开放 PR，找出超过 24 小时没动静且 CI 失败的，把关联的 Linear Issue 标成 blocked，最后给我一份精简摘要。”*
+以一个很典型的研发巡检任务为例：*“查一下仓库里 20 个开放 PR，挑出超过 24 小时没动静且 CI 失败的，把关联的 Linear Issue 标成 blocked，最后给我一份精简摘要。”*
 
-在传统的逐轮工具调用循环里，每一步的原始 JSON 都要先塞进模型上下文，再由模型逐个发下一轮调用：
+在经典的逐次工具调用循环里，哪怕模型只是想按时间戳和状态过滤一个数组，每一份庞大的原始 JSON 都必须先流过模型上下文，再由模型发出下一轮调用：
 
 ```text
-传统多轮工具循环
-  第 1 轮：mcp__github__list_prs        ──▶  42 KB 原始 JSON 灌入上下文
-  第 2 轮：6× mcp__github__get_checks   ──▶  18 KB CI 详情灌入上下文
-  第 3 轮：2× mcp__linear__update_issue ──▶  4 KB 响应
+传统单步工具循环
+  第 1 轮：list_prs        ──▶  42 KB 原始 JSON 进入上下文
+  第 2 轮：6× get_checks   ──▶  18 KB CI 详情进入上下文
+  第 3 轮：2× update_issue ──▶  4 KB 响应
   第 4 轮：输出最终摘要
-  合计：4 次 LLM 往返 · 约 64 KB 噪声数据反复计费并挤占上下文
+  代价：4 次 LLM 往返 · ~64 KB 瞬态噪声被反复计费并滞留在上下文中
 
-使用 ToolScript（Code Mode）
-  第 1 轮：1 段异步 JS 在 Wasm 内跑完   ──▶  42 KB + 18 KB 全部在沙箱内过滤消化
-                                        ──▶  只把 2 行精简 JSON（380 字节）返回给模型
+沙箱编排（ToolScript）
+  第 1 轮：1 段异步 JS     ──▶  42 KB + 18 KB 全部在 Wasm 沙箱内过滤消化
+                           ──▶  只把 2 行精简结果（380 字节）返回给模型
   第 2 轮：输出最终摘要
-  合计：2 次 LLM 往返 · 中间上下文噪声降低 ~99%
+  代价：2 次 LLM 往返 · 中间上下文噪声降低 ~99%
 ```
 
-**`ToolScript`** 是 San 的按需开启版 **Code Mode**——基于纯 Go `wazero` + QuickJS-NG 的 WebAssembly 沙箱（零 CGO），让模型在一轮内并发编排 **MCP 工具与内置工具**（`Read`、`Edit`、`Bash` 等），同时把庞大的中间结果留在沙箱里，绝不污染主对话。
+模型本来不需要亲自“通读” 60 KB 原始 JSON 去做一次过滤和聚合——十几行确定性代码算得更快、更准，而且不会污染主对话上下文。
 
-## 只有 3 个原语，零宿主逃逸
+## 为什么不用 `Bash` 来解决？
 
-沙箱内运行 ES2023 异步 JavaScript，**无宿主文件系统、无环境变量、无裸网络权限**，脚本只能通过三个宿主原语与外界交互：
+一个很自然的追问是：*“San 已经有 `Bash` 了，为什么不直接让模型写 Python 或 curl 脚本？”*
 
-| 原语 | 作用 |
-| --- | --- |
-| `tools.search(query?)` | 检索当前可用的 MCP 与内置工具 schema（紧凑名称与参数定义）。 |
-| `await tools.call(name, args)` | 调用任意已启用的 MCP 或内置工具。JSON 字符串响应会自动解析；支持用 `Promise.all(...)` 在 Go goroutine 上并发扇出。 |
-| `console.log(...)` | 向受限的 `16 KiB` 日志缓冲区写入调试信息，随最终返回值一并返回。 |
+我们在实践里发现，`Bash` 并不适合承担工具编排层：
 
-上面整个 PR 巡检流程，在一次 `ToolScript` 调用里就能完成：
+1. **调不到已连接的 MCP 服务。** Shell 脚本无法直接复用 San 已经完成握手与鉴权的 stdio/HTTP MCP 会话，除非把认证与协议逻辑重写一遍。
+2. **破坏细粒度权限治理。** 把二十次读写混合的工具调用打包进一条黑盒 Shell 命令后，San 的单工具权限规则与 Hook 无法逐条介入审批。
+3. **宿主权限过大。** 仅仅是为了把两个接口的 JSON 做个筛选和聚合，完全不应该授予脚本直接访问宿主文件系统、环境变量和裸网络的权限。
 
-```js
-// 42 KB PR 列表与 18 KB CI 详情全部留在 Wasm 内，只有 2 行精简结果返回给模型。
-const prs = await tools.call("mcp__github__list_prs", {
-  repo: "genai-io/san", state: "open", per_page: 20
-});
-const stale = prs.filter(p => Date.now() - Date.parse(p.updated_at) > 86400e3);
-const checks = await Promise.all(
-  stale.map(p => tools.call("mcp__github__get_checks", { repo: "genai-io/san", pr: p.number }))
-);
-const failed = stale.filter((_, i) => checks[i].conclusion === "failure");
-for (const p of failed) {
-  const issueId = p.title.match(/SAN-\d+/)?.[0];
-  if (issueId) {
-    // 每一条写操作依然经过 San 的 PermissionGate 与 Hook 审批。
-    await tools.call("mcp__linear__update_issue", { id: issueId, state: "blocked" });
-  }
-}
-return failed.map(p => ({ pr: p.number, title: p.title, author: p.user.login }));
-```
+我们真正需要的，是一个**纯计算的胶水层**——它本身没有任何宿主副作用，所有外部动作都必须回到 San 既有的工具注册表与权限门禁中执行。
 
-同样的写法也适用于本地内置工具——比如用 `Promise.all` 并发 `Read` 多个文件，在 JS 里直接统计行数、提取首个非空行或匹配模式，只把最终的精简 JSON 交回给模型，不必把整份文件内容全部塞进上下文。
+## 技术选型：为什么是纯 Go `wazero` + QuickJS-NG，且只给 3 个原语
 
-## 架构级安全：沙箱执行，真实权限门禁
+在设计沙箱运行时时，我们把“零部署依赖”和“最小攻击面”放在第一位：
 
-让模型写编排脚本，绝不意味着绕开安全边界。`ToolScript` 同时由两层独立防线保护：
+- **零 CGO、零外部运行时依赖。** 把 QuickJS-NG 嵌入纯 Go 实现的 `wazero` WebAssembly 运行时，让 `san` 在 macOS、Linux、Windows 上依然保持单文件静态二进制分发，不需要用户额外装 Node.js、Python 或容器引擎。
+- **天然工具无关。** 由于沙箱回调的是 San 统一的工具注册表，`ToolScript` 不局限于 MCP——同一段脚本可以无缝混编 **MCP 工具与内置工具**（如 `Read`、`Edit`、`Bash` 等）。
+- **只暴露 3 个宿主原语：** `tools.search(query?)`、`await tools.call(name, args)`（自动解析 JSON，且 `Promise.all` 直接映射到 Go goroutine 并发扇出）以及 `console.log(...)`。API 足够小，各类模型都能稳定写出正确的编排脚本。
+
+## 我们的安全与推广策略
+
+让模型编写编排脚本，前提是安全边界绝对不可松动：
 
 ```text
   ┌────────────────────────────────────────────┐
@@ -74,32 +60,16 @@ return failed.map(p => ({ pr: p.number, title: p.title, author: p.user.login }))
   ┌────────────────────────────────────────────┐
   │          San 宿主工具编排与权限层          │
   │   1. 禁止递归（屏蔽 ToolScript/ToolCall）   │
-  │   2. 触发 PreToolUse Hook                  │
-  │   3. 经过 PermissionGate（放行/拒绝/弹窗） │
-  │   4. 执行真实工具（MCP 或内置工具）         │
-  │   5. 触发 PostToolUse Hook + 24 KB 截断    │
+  │   2. 执行 PreToolUse Hook                  │
+  │   3. 经过 PermissionGate（放行/拒绝/审批） │
+  │   4. 调用真实工具（MCP 或内置工具）         │
+  │   5. 执行 PostToolUse Hook + 24 KB 截断    │
   └────────────────────────────────────────────┘
 ```
 
-- **绝不静默提权**：在 `ToolScript` 内调用 `Bash`、`Edit` 或任何写操作 MCP 工具，都会触发与直接调用完全一致的权限审批弹窗和 Hook 规则。
-- **硬性资源护栏**：`60s` 总超时、最多 `30` 次调用、最大 `8` 路并发、`32 MiB` Wasm 内存、`512 KiB` JS 栈、`16 KiB` 日志缓冲，以及 `ToolOutputPolicy` 的 `24 KB` 输出保护。
-- **TUI 实时可见**：脚本执行期间，终端卡片实时流式展示每一次内部子调用；执行完成后自动折叠为一行精简摘要。
+- **两道独立防线**：Wasm 负责计算隔离与资源硬限（`60s` 超时、`30` 次调用、`8` 路并发、`32 MiB` 内存、`512 KiB` 栈、`16 KiB` 日志、`24 KB` 输出上限）；每一条真实副作用都必须回到宿主层，与模型直接调用一样接受 `PermissionGate` 与 Hook 检查——脚本绝不可能静默提权。
+- **默认关闭、按需开启**：普通改代码场景不承担任何额外工具 schema 开销；需要批量 MCP 巡检或多文件聚合过滤时再按需启用。
 
-## 两下按键即可启用
+---
 
-`ToolScript` 默认**关闭**，普通会话零额外开销。需要时随时开启：
-
-1. 输入 **`/tools`**，按 **`Tab`** 切到 **`Policy`** 页。
-2. 选中 **`ToolScript (Code Mode)`**，按 **`Enter`** 或 **`→`** 切到 **`on`**。
-
-也可以直接写入 `~/.san/settings.json`：
-
-```json
-{
-  "disabledTools": {
-    "ToolScript": false
-  }
-}
-```
-
-想了解完整配置项以及与 `ToolSearch`、MCP 阈值的配合方式，请参阅[工具按需加载、ToolScript 与 MCP 完整文档](../features/tool-loading-and-mcp.zh.md)。
+完整的沙箱 API、资源护栏与配置说明请参阅[工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md)。
