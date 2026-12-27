@@ -77,7 +77,7 @@
 
   `插件包 -> 按作用域启用 -> 各模块加载扩展`
 
-- [MCP 外部工具与 ToolScript（Code Mode）](packages/mcp.md) —— 通过按需延迟加载（`ToolSearch` + `ToolCall` 代理/直载模式、`★ direct` 钉死与 24 KB 结构化 JSON 预览）接入外部 MCP 服务。在 `/tools` 中启用 `ToolScript`（San 的 Code Mode，对应 Pi / Claude Code 中的 `codemode`）后，可在无文件/无网络的 `wazero` + QuickJS Wasm 沙箱内用异步 JS 并发编排 MCP 与内置工具（如 `Bash`、`Read`、`Edit`），并在本地过滤大结果，同时每条内部调用仍严格经过 San 权限审批与 Hook。
+- [MCP 外部工具与 ToolScript（Code Mode）](packages/mcp.md) —— 通过按需延迟加载（`ToolSearch` + `ToolCall` 代理/直载模式、`★ direct` 钉死与 24 KB 结构化 JSON 预览）接入外部 MCP 服务。在 `/tools` 中启用 `ToolScript`（Code Mode）后，可在无文件/无网络的 `wazero` + QuickJS Wasm 沙箱内用异步 JS 并发编排 MCP 与内置工具（如 `Bash`、`Read`、`Edit`），并在本地过滤大结果，同时每条内部调用仍严格经过 San 权限审批与 Hook。
 
   `按需发现（ToolSearch）-> 单点代理/直载（ToolCall）或沙箱 JS 并发编排（ToolScript）`
 

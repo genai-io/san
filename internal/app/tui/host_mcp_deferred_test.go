@@ -89,28 +89,51 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 		}
 	}
 
-	// Filter to Cron and press Enter to enable a factory default-disabled tool.
+	// Filter to Cron and cycle through all 3 states: off -> direct -> deferred -> off.
 	for _, r := range "Cron" {
 		h.Engine().DispatchEvent(term.KeyEvent{Rune: r})
 	}
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	h.Engine().RenderNow()
 	screen = strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "● Cron") || !strings.Contains(screen, "Cron enabled") {
-		t.Fatalf("expected Cron to toggle on from default-disabled:\n%s", screen)
+	if !strings.Contains(screen, "● Cron") || !strings.Contains(screen, "Cron → direct") {
+		t.Fatalf("expected Cron to step from off to direct:\n%s", screen)
 	}
 	if h.effectiveDisabledTools()[tool.ToolCron] {
 		t.Fatal("expected Cron to be enabled in effectiveDisabledTools")
 	}
 
-	// Pressing Enter again returns Cron to off.
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
 	h.Engine().RenderNow()
 	screen = strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "○ Cron") {
-		t.Fatalf("expected Cron to toggle back off:\n%s", screen)
+	if !strings.Contains(screen, "◐ Cron") || !strings.Contains(screen, "Cron → deferred") {
+		t.Fatalf("expected Cron to step from direct to deferred:\n%s", screen)
+	}
+
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "○ Cron") || !strings.Contains(screen, "Cron → off") {
+		t.Fatalf("expected Cron to step back to off:\n%s", screen)
 	}
 	if !h.effectiveDisabledTools()[tool.ToolCron] {
 		t.Fatal("expected Cron to be disabled again in effectiveDisabledTools")
+	}
+
+	// Filter to ToolScript and verify 2-state toggle (off -> codemode -> off) with Left/Right.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	for _, r := range "ToolScript" {
+		h.Engine().DispatchEvent(term.KeyEvent{Rune: r})
+	}
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "○ ToolScript") {
+		t.Fatalf("expected ToolScript default off:\n%s", screen)
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRight})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "● ToolScript") || !strings.Contains(screen, "codemode") {
+		t.Fatalf("expected ToolScript to toggle to codemode:\n%s", screen)
 	}
 }

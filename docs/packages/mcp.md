@@ -36,10 +36,10 @@ re-evaluates only on cold-cache boundaries (start, `/clear`, `/resume`,
 `/compact`, physical `/model` switch). Deferred tools are served via
 `ToolSearch` (discovery) and `ToolCall` (proxy when ON; Promote mode when OFF),
 with a compact bare-name directory in `reminder.ProviderDeferredTools`.
-Users can also opt into `ToolScript` (San's Code Mode — comparable to
-`codemode` in Pi / Claude Code) via `/tools` to orchestrate MCP and built-in
-tools concurrently inside a `wazero` + QuickJS Wasm sandbox while routing every
-inner `tools.call` through San's permission gate and hooks.
+Users can also opt into `ToolScript` (San's Code Mode) via `/tools` to
+orchestrate MCP and built-in tools concurrently inside a `wazero` + QuickJS
+Wasm sandbox while routing every inner `tools.call` through San's permission
+gate and hooks.
 
 ## Internals & Lifecycle
 

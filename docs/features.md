@@ -81,7 +81,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Plugin bundle -> scoped enablement -> extension loaders`
 
-- [MCP & ToolScript (Code Mode)](packages/mcp.md) — Reuses the agent's tool interface for programs outside San with progressive disclosure (`ToolSearch` + `ToolCall` proxy/promote modes, `★ direct` pinning, and 24 KB structured JSON previews). Opting into `ToolScript` via `/tools` enables San's sandboxed JS Code Mode (comparable to `codemode` in Pi / Claude Code), orchestrating MCP and built-in tools (`Bash`, `Read`, `Edit`, …) concurrently inside `wazero` + QuickJS while enforcing San permissions and hooks on every inner call.
+- [MCP & ToolScript (Code Mode)](packages/mcp.md) — Reuses the agent's tool interface for programs outside San with progressive disclosure (`ToolSearch` + `ToolCall` proxy/promote modes, `★ direct` pinning, and 24 KB structured JSON previews). Opting into `ToolScript` via `/tools` enables San's sandboxed JS Code Mode, orchestrating MCP and built-in tools (`Bash`, `Read`, `Edit`, …) concurrently inside `wazero` + QuickJS while enforcing San permissions and hooks on every inner call.
 
   `Discover schemas (ToolSearch) -> proxy/promote (ToolCall) or sandboxed JS orchestration (ToolScript)`
 

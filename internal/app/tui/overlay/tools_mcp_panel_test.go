@@ -5,21 +5,22 @@ import (
 	"testing"
 
 	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
 )
 
 func TestToolsMCPPanelThreeStateAndProgressiveCollapse(t *testing.T) {
-	var deferredID, steppedID string
-	var steppedDir int
+	var steppedToolID, steppedID string
+	var steppedToolDir, steppedDir int
 
 	autoData := ToolsMCPData{
 		ToolsTagline: "1 direct · 2 deferred",
 		MCPTagline:   "Session: Deferred (auto)",
 		Tools: []ToolEntry{
-			{ID: "Read", Name: "Read", Meta: "built-in · direct · 310", State: ToolStateDirect},
-			{ID: "Cron", Name: "Cron", Meta: "built-in · deferred · 480", State: ToolStateDeferred},
-			{ID: "mcp__codegraph__explore", Name: "mcp__codegraph__explore", Meta: "mcp · deferred · 340", State: ToolStateDeferred, IsMCP: true},
-			{ID: "ToolSearch", Name: "ToolSearch", Meta: "system · active · 190", State: ToolStateDirect, Managed: true},
+			{ID: "Read", Name: "Read", Source: "built-in", StateLabel: "direct", Tokens: "310", State: ToolStateDirect},
+			{ID: "Cron", Name: "Cron", Source: "built-in", StateLabel: "deferred", Tokens: "480", State: ToolStateDeferred},
+			{ID: "mcp__codegraph__explore", Name: "mcp__codegraph__explore", Source: "mcp", StateLabel: "deferred", Tokens: "340", State: ToolStateDeferred, IsMCP: true},
+			{ID: "ToolSearch", Name: "ToolSearch", Source: "system", StateLabel: "active", Tokens: "190", State: ToolStateDirect, Managed: true},
 		},
 		Servers: []MCPServerEntry{
 			{ID: "codegraph", Name: "codegraph", Meta: "connected · 1 tool · ~340", Connected: true},
@@ -32,21 +33,48 @@ func TestToolsMCPPanelThreeStateAndProgressiveCollapse(t *testing.T) {
 	}
 
 	panel := NewToolsMCPPanel(autoData, 0, ToolsMCPCallbacks{
-		OnToggleDefer: func(e ToolEntry) { deferredID = e.ID },
-		OnStepPolicy:  func(id string, dir int) { steppedID, steppedDir = id, dir },
+		OnStepTool:   func(e ToolEntry, dir int) { steppedToolID, steppedToolDir = e.ID, dir },
+		OnStepPolicy: func(id string, dir int) { steppedID, steppedDir = id, dir },
 	})
 
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
-	renderedTools := strings.Join(panel.Render(ctx, 90), "\n")
+	rows := panel.Render(ctx, 90)
+	renderedTools := strings.Join(rows, "\n")
 	if !strings.Contains(renderedTools, "●") || !strings.Contains(renderedTools, "◐") || !strings.Contains(renderedTools, "◆") {
 		t.Fatalf("expected ● direct, ◐ deferred, and ◆ managed glyphs:\n%s", renderedTools)
 	}
 
-	// Tab 0: Left/Right toggles direct/deferred on built-in tools too.
+	// Columns (source and state) must align visually across rows without jitter.
+	var readCol, cronCol int
+	for _, r := range rows {
+		plain := ansi.Strip(r)
+		if idx := strings.Index(plain, "built-in"); idx >= 0 {
+			col := ansi.Width(plain[:idx])
+			if strings.Contains(plain, "Read") {
+				readCol = col
+			}
+			if strings.Contains(plain, "Cron") {
+				cronCol = col
+			}
+		}
+	}
+	if readCol == 0 || readCol != cronCol {
+		t.Fatalf("source column misaligned: Read=%d Cron=%d\n%s", readCol, cronCol, ansi.Strip(renderedTools))
+	}
+
+	// Tab 0: Left/Right and Enter step states with direction.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Cron
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRight})
-	if deferredID != "Cron" {
-		t.Fatalf("Right key toggled defer on = %q, want Cron", deferredID)
+	if steppedToolID != "Cron" || steppedToolDir != 1 {
+		t.Fatalf("Right key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	if steppedToolID != "Cron" || steppedToolDir != -1 {
+		t.Fatalf("Left key stepped = (%q, %d), want (Cron, -1)", steppedToolID, steppedToolDir)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if steppedToolID != "Cron" || steppedToolDir != 1 {
+		t.Fatalf("Enter key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
 	}
 
 	// Switch to Tab 1 (MCP) and verify progressive auto rows.

@@ -23,7 +23,10 @@ const (
 type ToolEntry struct {
 	ID          string
 	Name        string
-	Meta        string
+	Source      string
+	StateLabel  string
+	Tokens      string
+	Pending     bool
 	Description string
 	State       ToolState
 	IsMCP       bool
@@ -62,12 +65,11 @@ type ToolsMCPData struct {
 
 // ToolsMCPCallbacks handles actions from ToolsMCPPanel.
 type ToolsMCPCallbacks struct {
-	OnToggleTool  func(entry ToolEntry)
-	OnToggleDefer func(entry ToolEntry)
-	OnConnectMCP  func(srv MCPServerEntry)
-	OnDisconnect  func(srv MCPServerEntry)
-	OnStepPolicy  func(id string, dir int)
-	OnCancel      func()
+	OnStepTool   func(entry ToolEntry, dir int)
+	OnConnectMCP func(srv MCPServerEntry)
+	OnDisconnect func(srv MCPServerEntry)
+	OnStepPolicy func(id string, dir int)
+	OnCancel     func()
 }
 
 // ToolsMCPPanel is San's unified two-tab /tools ⇄ /mcp overlay.
@@ -120,7 +122,10 @@ func (p *ToolsMCPPanel) ActiveTab() int    { return p.activeTab }
 
 // Reload replaces the panel snapshot while preserving tab, query, and safe cursor bounds.
 func (p *ToolsMCPPanel) Reload(data ToolsMCPData) {
-	var prevPolicyID string
+	var prevToolID, prevPolicyID string
+	if p.activeTab == 0 && p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
+		prevToolID = p.filteredTool[p.toolSel].ID
+	}
 	if p.activeTab == 1 && p.mcpSel >= len(p.data.Servers) {
 		pi := p.mcpSel - len(p.data.Servers)
 		if pi >= 0 && pi < len(p.data.Policy) {
@@ -129,6 +134,14 @@ func (p *ToolsMCPPanel) Reload(data ToolsMCPData) {
 	}
 	p.data = data
 	p.applyToolFilter()
+	if prevToolID != "" {
+		for i, t := range p.filteredTool {
+			if t.ID == prevToolID {
+				p.toolSel = i
+				break
+			}
+		}
+	}
 	if prevPolicyID != "" {
 		found := false
 		for i, item := range p.data.Policy {
@@ -161,7 +174,8 @@ func (p *ToolsMCPPanel) applyToolFilter() {
 	out := p.filteredTool[:0]
 	for _, t := range p.data.Tools {
 		if strings.Contains(strings.ToLower(t.Name), q) ||
-			strings.Contains(strings.ToLower(t.Meta), q) ||
+			strings.Contains(strings.ToLower(t.Source), q) ||
+			strings.Contains(strings.ToLower(t.StateLabel), q) ||
 			strings.Contains(strings.ToLower(t.Description), q) {
 			out = append(out, t)
 		}
@@ -231,13 +245,13 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 			p.toolSel = (p.toolSel + 1) % len(p.filteredTool)
 			p.Changed()
 		}
-	case term.KeyLeft, term.KeyRight:
-		if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnToggleDefer != nil {
-			p.cb.OnToggleDefer(p.filteredTool[p.toolSel])
+	case term.KeyLeft:
+		if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnStepTool != nil {
+			p.cb.OnStepTool(p.filteredTool[p.toolSel], -1)
 		}
-	case term.KeyEnter:
-		if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnToggleTool != nil {
-			p.cb.OnToggleTool(p.filteredTool[p.toolSel])
+	case term.KeyRight, term.KeyEnter:
+		if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnStepTool != nil {
+			p.cb.OnStepTool(p.filteredTool[p.toolSel], 1)
 		}
 	case term.KeyBackspace:
 		if len(p.query) > 0 {
@@ -251,8 +265,8 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 		if k.Mod.Has(term.ModCtrl) {
 			switch k.Rune {
 			case 'p', 'P':
-				if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnToggleDefer != nil {
-					p.cb.OnToggleDefer(p.filteredTool[p.toolSel])
+				if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) && p.cb.OnStepTool != nil {
+					p.cb.OnStepTool(p.filteredTool[p.toolSel], 1)
 				}
 			case 'u':
 				p.query = nil
@@ -385,8 +399,8 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		if p.activeTab == 0 && rel >= 0 && rel < p.visibleRows {
 			idx := p.toolScroll + rel
 			if idx >= 0 && idx < len(p.filteredTool) {
-				if p.toolSel == idx && p.cb.OnToggleTool != nil {
-					p.cb.OnToggleTool(p.filteredTool[idx])
+				if p.toolSel == idx && p.cb.OnStepTool != nil {
+					p.cb.OnStepTool(p.filteredTool[idx], 1)
 				} else {
 					p.toolSel = idx
 					p.Changed()
@@ -431,7 +445,7 @@ func (p *ToolsMCPPanel) Render(ctx tui.RenderContext, width int) []string {
 
 func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
 	p.firstRowY = CardBodyStartY(true, true)
-	var footer []string
+	footer := make([]string, 0, 3)
 	if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
 		if desc := strings.TrimSpace(p.filteredTool[p.toolSel].Description); desc != "" {
 			lines := wrapStyled(desc, max(1, innerW-2), func(line string) string { return th.Fg(th.Muted, line) })
@@ -443,16 +457,23 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 			}
 		}
 	}
-	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
-	totalFooter := len(footer)
+	for len(footer) < 2 {
+		footer = append(footer, "")
+	}
 	if p.statusText != "" {
-		totalFooter++
+		clr := th.Success
+		if p.statusErr {
+			clr = th.Error
+		}
+		footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(p.statusText, max(1, innerW-2), "…")))
+	} else {
+		footer = append(footer, "")
 	}
-	footerNeed := totalFooter
-	if footerNeed > 0 {
-		footerNeed++
-	}
-	vis := max(3, budget-footerNeed)
+	// Reserve a fixed footer budget (divider + 2 description lines + 1 status line)
+	// so navigating or toggling states never shifts scroll or resizes the card.
+	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
+	const fixedFooterNeed = 4
+	vis := max(3, budget-fixedFooterNeed)
 	if len(p.filteredTool) > vis {
 		if p.toolSel < p.toolScroll {
 			p.toolScroll = p.toolSel
@@ -473,6 +494,36 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 		body = append(body, "  "+th.Fg(th.Dim, "No matching tools"))
 		p.visibleRows = 0
 	} else {
+		// Compute stable column widths across the full tool list so scrolling
+		// and cycling states never cause horizontal jitter.
+		sourceW, stateW, tokW := 8, 9, 4
+		for _, t := range p.data.Tools {
+			if w := ansi.Width(t.Source); w > sourceW {
+				sourceW = w
+			}
+			lbl := t.StateLabel
+			if t.Pending {
+				lbl += "*"
+			}
+			if w := ansi.Width(lbl); w > stateW {
+				stateW = w
+			}
+			if w := ansi.Width(t.Tokens); w > tokW {
+				tokW = w
+			}
+		}
+		stateCellW := stateW + 4 // "‹ " + state + " ›" (or matching spaces)
+		showSource := innerW >= 46
+		showTokens := innerW >= 36
+
+		rightW := stateCellW
+		if showSource {
+			rightW += sourceW + 2
+		}
+		if showTokens {
+			rightW += tokW + 2
+		}
+
 		end := min(len(p.filteredTool), p.toolScroll+vis)
 		p.visibleRows = end - p.toolScroll
 		for i := p.toolScroll; i < end; i++ {
@@ -493,18 +544,43 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 			if isSel {
 				prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + " "
 			}
-			metaText := ansi.Truncate(t.Meta, max(12, innerW/2), "…")
-			metaStyled := th.Fg(th.Muted, metaText)
-			switch {
-			case t.State == ToolStateOff:
-				metaStyled = th.Fg(th.Dim, metaText)
-			case t.Pinned:
-				metaStyled = th.Fg(th.Focus, metaText)
-			case t.State == ToolStateDeferred:
-				metaStyled = th.Fg(th.Accent, metaText)
+
+			stateText := t.StateLabel
+			if t.Pending {
+				stateText += "*"
 			}
-			metaW := ansi.Width(metaText)
-			nameBudget := max(1, innerW-ansi.Width(prefix)-metaW-2)
+			stateText = ansi.Truncate(stateText, stateW, "…")
+			statePad := strings.Repeat(" ", max(0, stateW-ansi.Width(stateText)))
+			var stateStyled string
+			switch {
+			case isSel && !t.Managed:
+				stateStyled = th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(stateText) + th.Fg(th.Focus, " ›") + statePad
+			case t.State == ToolStateOff:
+				stateStyled = "  " + th.Fg(th.Dim, stateText) + "  " + statePad
+			case t.Pinned:
+				stateStyled = "  " + th.Fg(th.Focus, stateText) + "  " + statePad
+			case t.State == ToolStateDeferred:
+				stateStyled = "  " + th.Fg(th.Accent, stateText) + "  " + statePad
+			case t.Managed:
+				stateStyled = "  " + th.Fg(th.Muted, stateText) + "  " + statePad
+			default:
+				stateStyled = "  " + th.Fg(th.Success, stateText) + "  " + statePad
+			}
+
+			var right strings.Builder
+			if showSource {
+				src := ansi.Truncate(t.Source, sourceW, "…")
+				right.WriteString(th.Fg(th.Dim, src+strings.Repeat(" ", max(0, sourceW-ansi.Width(src)))))
+				right.WriteString("  ")
+			}
+			right.WriteString(stateStyled)
+			if showTokens {
+				tok := ansi.Truncate(t.Tokens, tokW, "…")
+				right.WriteString("  ")
+				right.WriteString(th.Fg(th.Dim, strings.Repeat(" ", max(0, tokW-ansi.Width(tok)))+tok))
+			}
+
+			nameBudget := max(1, innerW-ansi.Width(prefix)-rightW-2)
 			nameText := ansi.Truncate(t.Name, nameBudget, "…")
 			var nameStyled string
 			if isSel {
@@ -514,8 +590,8 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 			} else {
 				nameStyled = th.Fg(th.Dim, nameText)
 			}
-			gap := max(2, innerW-ansi.Width(prefix)-ansi.Width(nameText)-metaW)
-			body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+metaStyled, innerW, "…"))
+			gap := max(2, innerW-ansi.Width(prefix)-ansi.Width(nameText)-rightW)
+			body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+right.String(), innerW, "…"))
 		}
 	}
 
@@ -523,7 +599,7 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 	if len(p.query) > 0 {
 		searchCount = fmt.Sprintf("(%d/%d)", len(p.filteredTool), len(p.data.Tools))
 	}
-	hints := "↑/↓ navigate · Enter on/off · ←/→ direct/defer · Tab MCP · Esc close"
+	hints := "↑/↓ navigate · ←/→ or Enter adjust · Tab MCP · Esc close"
 	return RenderCard(ctx, cols, CardFrame{
 		Glyph:         "⚒",
 		Title:         "Tools",
@@ -539,8 +615,6 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 		Body:          body,
 		MinBodyHeight: 8,
 		Footer:        footer,
-		Status:        p.statusText,
-		StatusErr:     p.statusErr,
 		Hints:         hints,
 	})
 }
@@ -698,8 +772,6 @@ func (p *ToolsMCPPanel) renderMCPTab(ctx tui.RenderContext, cols, innerW int, th
 		Body:          body,
 		MinBodyHeight: 8,
 		Footer:        footer,
-		Status:        p.statusText,
-		StatusErr:     p.statusErr,
 		Hints:         hints,
 	})
 }
