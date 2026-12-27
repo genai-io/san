@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/tool"
@@ -17,6 +18,7 @@ const (
 	peerActionList    = "list"
 	peerActionInspect = "inspect"
 	peerActionSend    = "send"
+	peerIdleFoldAfter = 30 * time.Minute
 )
 
 // PeerTool discovers and messages peer San sessions on this machine (and San
@@ -84,6 +86,11 @@ func (t *PeerTool) PreparePermission(ctx context.Context, params map[string]any,
 		}
 		if self, ok := desk.Current(); ok && strings.EqualFold(to, self.Name) {
 			return nil, fmt.Errorf("cannot send a peer message to yourself (@%s)", self.Name)
+		}
+		if !strings.EqualFold(to, desk.DeskName) {
+			if _, err := desk.FindPeer(to); err != nil {
+				return nil, err
+			}
 		}
 		return &perm.PermissionRequest{
 			ID:          tool.GenerateRequestID(),
@@ -155,29 +162,35 @@ func (t *PeerTool) execute(ctx context.Context, params map[string]any) toolresul
 
 func listPeers() toolresult.ToolResult {
 	self, joined := desk.Current()
-	members := desk.Members()
-	var online []desk.Member
-	offlineCount := 0
-	for _, m := range members {
-		if joined && (m.Name == self.Name || (self.SessionID != "" && m.SessionID == self.SessionID)) {
-			continue
-		}
-		if m.Online() {
-			online = append(online, m)
-		} else {
-			offlineCount++
+	now := time.Now()
+	var active, staleIdle []desk.Member
+	if joined {
+		for _, m := range desk.Members() {
+			if m.Name == self.Name || (self.SessionID != "" && m.SessionID == self.SessionID) {
+				continue
+			}
+			if !m.Online() || !desk.SamePeerScope(self, m) {
+				continue
+			}
+			if isPeerStaleIdle(m, now) {
+				staleIdle = append(staleIdle, m)
+			} else {
+				active = append(active, m)
+			}
 		}
 	}
-	slices.SortFunc(online, func(a, b desk.Member) int {
-		if joined && self.Group != "" {
-			aSame := a.Group == self.Group
-			bSame := b.Group == self.Group
-			if aSame != bSame {
-				if aSame {
-					return -1
-				}
-				return 1
-			}
+	slices.SortFunc(active, func(a, b desk.Member) int {
+		if ap, bp := peerActivityRank(a.State), peerActivityRank(b.State); ap != bp {
+			return cmp.Compare(ap, bp)
+		}
+		if !a.StateSince.Equal(b.StateSince) {
+			return b.StateSince.Compare(a.StateSince)
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	slices.SortFunc(staleIdle, func(a, b desk.Member) int {
+		if !a.StateSince.Equal(b.StateSince) {
+			return b.StateSince.Compare(a.StateSince)
 		}
 		return cmp.Compare(a.Name, b.Name)
 	})
@@ -208,46 +221,77 @@ func listPeers() toolresult.ToolResult {
 		b.WriteString("Desk: offline\n")
 	}
 
-	if len(online) == 0 {
-		b.WriteString("Peers: none online")
+	if len(active) == 0 && len(staleIdle) == 0 {
+		b.WriteString("Peers: none online in this repo/group (use /desk group <tag> to bridge across repos)")
 	} else {
-		fmt.Fprintf(&b, "Peers (%d online):", len(online))
-		for _, m := range online {
-			state := cmp.Or(string(m.State), string(desk.Idle))
-			fmt.Fprintf(&b, "\n- @%s [%s]", m.Name, state)
-			if m.Hold {
-				b.WriteString(" [hold]")
-			}
-			if m.Group != "" {
-				fmt.Fprintf(&b, " [group:%s]", desk.SanitizeInline(m.Group, 40))
-			}
-			if br := desk.SanitizeInline(m.Branch, 80); br != "" {
-				fmt.Fprintf(&b, " (%s)", br)
-			}
-			if role := desk.SanitizeInline(m.Role, 120); role != "" {
-				fmt.Fprintf(&b, " — %s", role)
-			}
-			if cwd := desk.SanitizeInline(m.Cwd, 160); cwd != "" {
-				fmt.Fprintf(&b, " (%s)", cwd)
+		if len(active) > 0 {
+			fmt.Fprintf(&b, "Peers (%d online):", len(active))
+			for _, m := range active {
+				state := cmp.Or(string(m.State), string(desk.Idle))
+				fmt.Fprintf(&b, "\n- @%s [%s]", m.Name, state)
+				if m.Hold {
+					b.WriteString(" [hold]")
+				}
+				if m.Group != "" {
+					fmt.Fprintf(&b, " [group:%s]", desk.SanitizeInline(m.Group, 40))
+				}
+				if br := desk.SanitizeInline(m.Branch, 80); br != "" {
+					fmt.Fprintf(&b, " (%s)", br)
+				}
+				if role := desk.SanitizeInline(m.Role, 120); role != "" {
+					fmt.Fprintf(&b, " — %s", role)
+				}
 			}
 		}
-	}
-	if offlineCount > 0 {
-		fmt.Fprintf(&b, "\n(%d offline peer session(s) omitted; use Peer(action=\"inspect\", name=...) if needed)", offlineCount)
+		if len(staleIdle) > 0 {
+			if len(active) > 0 {
+				b.WriteString("\n")
+			}
+			names := make([]string, len(staleIdle))
+			for i, m := range staleIdle {
+				names[i] = fmt.Sprintf("@%s (%s)", m.Name, formatIdleAge(now.Sub(m.StateSince)))
+			}
+			fmt.Fprintf(&b, "Idle >30m (%d): %s", len(staleIdle), strings.Join(names, ", "))
+		}
 	}
 	return toolresult.ToolResult{Success: true, Output: b.String()}
 }
 
+func isPeerStaleIdle(m desk.Member, now time.Time) bool {
+	if m.State == desk.Working || m.State == desk.Approval {
+		return false
+	}
+	return !m.StateSince.IsZero() && now.Sub(m.StateSince) > peerIdleFoldAfter
+}
+
+func peerActivityRank(st desk.State) int {
+	switch st {
+	case desk.Working:
+		return 0
+	case desk.Approval:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func formatIdleAge(d time.Duration) string {
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", max(1, int(d.Minutes())))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
 func inspectPeer(name string) toolresult.ToolResult {
-	m, ok := desk.FindMember(name)
-	if !ok {
-		return toolresult.NewErrorResult(fmt.Sprintf("peer session not found: @%s", name))
+	m, err := desk.FindPeer(name)
+	if err != nil {
+		return toolresult.NewErrorResult(err.Error())
 	}
 	var b strings.Builder
-	state := "offline"
-	if m.Online() {
-		state = "online · " + cmp.Or(string(m.State), string(desk.Idle))
-	}
+	state := "online · " + cmp.Or(string(m.State), string(desk.Idle))
 	fmt.Fprintf(&b, "Peer: @%s\nStatus: %s", m.Name, state)
 	if m.Hold {
 		b.WriteString(" (holds messages until user types)")

@@ -189,6 +189,16 @@ func TestWorkerDeskControlAndSecurityGate(t *testing.T) {
 		t.Fatal("stale poll generation must not disconnect active membership")
 	}
 
+	// /desk group sets and clears lightweight cross-repo group tag cleanly.
+	h.handleDeskCommand("group shop")
+	if cur, ok := desk.Current(); !ok || cur.Group != "shop" {
+		t.Fatalf("expected group=shop after /desk group shop, got %+v ok=%v", cur, ok)
+	}
+	h.handleDeskCommand("group off")
+	if cur, ok := desk.Current(); !ok || cur.Group != "" {
+		t.Fatalf("expected empty group after /desk group off, got %+v ok=%v", cur, ok)
+	}
+
 	// /desk off disconnects from Desk cleanly.
 	h.handleDeskCommand("off")
 	if _, ok := desk.Current(); ok {

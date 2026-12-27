@@ -101,10 +101,10 @@ var agentToolParameters = map[string]any{
 func (t *PeerTool) Schema() core.ToolSchema {
 	return core.ToolSchema{
 		Name: "Peer",
-		Description: `Collaborate with peer San sessions on this machine or report to San Desk ("desk").
-- action="list": read-only list of online peer sessions (name, branch, cwd, state) and Desk status.
-- action="inspect": read-only summary of one peer session (state, cwd, recent files, recap).
-- action="send": send a brief, self-contained, actionable message to a peer session name or "desk".
+		Description: `Collaborate with online peer San sessions in the same repo/worktree or group tag, or report to San Desk ("desk").
+- action="list": read-only list of online peers in your repo/group (active first; long-idle folded) and Desk status.
+- action="inspect": read-only summary of one online peer in your repo/group (state, branch, recent files, recap).
+- action="send": send a brief, self-contained, actionable message to an online peer or "desk".
 - Send only what the recipient needs to decide or act, or explicitly requested. Acceptance is not acknowledgment or completion.
 - No routine progress, test-pass updates, repeated blockers, or acknowledgment/reply loops.`,
 		Definition: map[string]any{

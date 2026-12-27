@@ -6,7 +6,7 @@
 
 ## 统一底座：Peer 平级协作 + 可选 Desk 控制室
 
-- **Peer 平级协作（`Peer` 工具）**：每个交互式 `san` 会话零配置自动登记到 `~/.san/desk/sessions/<name>/`，无需手动建群。会话之间可直接通过 `Peer(action="list")` 发现对方、`Peer(action="inspect")` 查看状态与摘要、`Peer(action="send")` 互发 `<peer-message>`——即使未启动 `san desk` 也能协作。
+- **Peer 平级协作（`Peer` 工具）**：每个交互式 `san` 会话零配置自动登记到 `~/.san/desk/sessions/<name>/`。`Peer`（`list` | `inspect` | `send`）默认严格限定在**同一 Git 仓库/Worktree 的在线会话**内互通（不展示离线会话，空闲 >30 分钟的标签页折叠为一行摘要，无关仓库默认硬隔离）；如需跨仓库直连，用 `/desk group <tag>` 或在 `san desk` 打同一分组标签即可桥接。
 - **Desk 控制室（`san desk`）**：叠加在同一套 `~/.san/desk/` 会话之上的可选全屏指挥台，提供实时状态看板、集中式人工审批、零 token 直发/广播、用于广播筛选的轻量 `group` 标签，以及由 `DeskSession`、`DeskMessage`、`DeskWatch` 驱动的中枢 AI。
 
 ## 零配置自动接入
@@ -19,7 +19,7 @@
 - 单会话退出接入：`san --no-desk` 或会话内 `/desk off`
 - 全局关闭自动接入：`SAN_DESK=0` 或在 `~/.san/settings.json` 配置 `"desk": { "autoJoin": false }`
 - 过期离线清理：启动 `san desk` 时自动清理超过 24 小时且收件箱为空的离线记录（绝不删除会话历史）
-- 会话内命令：`/desk`（查看状态或接入）、`/desk hold on|off`、`/desk off`、`/name <新名> [--role 职责]`
+- 会话内命令：`/desk`（查看状态或接入）、`/desk group <标签|off>`、`/desk hold on|off`、`/desk off`、`/name <新名> [--role 职责]`
 - 非交互模式（`san -p`、子代理、未显式加 `--desk` 的 `--no-session`）不会自动接入；0 消息空会话退出时自动清理，不留离线占位。
 
 ## 控制室界面（`san desk`）

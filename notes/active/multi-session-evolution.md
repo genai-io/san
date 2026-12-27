@@ -10,6 +10,6 @@ Keep only **two** collaboration primitives across San:
 
 ## Delivered Architecture
 
-1. **Single `~/.san/desk/` substrate**: Every interactive session auto-registers under `~/.san/desk/sessions/<name>/{state.json,live.json,recap.json,inbox/,ctrl/}` with zero join ritual.
-2. **Minimal `Peer` tool**: Parent-only, default `deferred`. `list` and `inspect` are read-only (auto-permitted); `send` delivers `<peer-message>` directly to local peers or reports to `"desk"`. Unattended peer exchanges pause after 5 consecutive unattended turns until the user types.
-3. **Optional `san desk` overlay**: Uses the same registry with 3 tools (`DeskSession`, `DeskMessage`, `DeskWatch`); `DeskSession(update, group=...)` sets a lightweight `group` tag for broadcast filtering.
+1. **Single `~/.san/desk/` substrate**: Every interactive session auto-registers under `~/.san/desk/sessions/<name>/{state.json,live.json,recap.json,inbox/,ctrl/}` with its Git `RepoRoot` (resolving worktrees via `commondir`) and auto-prunes stale offline entries on `Join`.
+2. **Scoped & liveness-aware `Peer` tool**: Parent-only, default `deferred`. `list`/`inspect`/`send` scope strictly to **online sessions in the same Git repo/worktree or shared `group` tag** (`/desk group <tag>` or `DeskSession(update, group=...)`); tabs idle >30m fold into a compact 1-line summary; offline sessions and unrelated repos are hidden. Unattended peer exchanges pause after 5 consecutive unattended turns until the user types.
+3. **Optional `san desk` overlay**: Spans all repos on the same registry with 3 tools (`DeskSession`, `DeskMessage`, `DeskWatch`) for cross-repo orchestration, approvals, broadcasts, and watches.

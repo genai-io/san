@@ -6,7 +6,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room built 
 
 ## One Substrate: Peer Sessions + Optional Desk Control Room
 
-- **Peer collaboration (`Peer` tool)**: Every interactive `san` session auto-registers under `~/.san/desk/sessions/<name>/` with zero join ritual. Sessions can discover each other (`Peer(action="list")`), read status/recap summaries (`Peer(action="inspect")`), and exchange direct `<peer-message>` messages (`Peer(action="send")`) — even when `san desk` is not running.
+- **Peer collaboration (`Peer` tool)**: Every interactive `san` session auto-registers under `~/.san/desk/sessions/<name>/` with zero join ritual. By default, `Peer` (`list` | `inspect` | `send`) scopes strictly to **online sessions in the same Git repository/worktree** (folding tabs idle >30m into a 1-line summary and hiding offline/unrelated repos). To bridge two separate repos directly, tag them with `/desk group <tag>` (or via `san desk`).
 - **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding a live Board, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`DeskSession`, `DeskMessage`, `DeskWatch`).
 
 ## Zero-Config Attachment
@@ -19,7 +19,7 @@ Interactive `san` sessions auto-register with Desk by default — start `san` no
 - Opt-out per session: `san --no-desk` or `/desk off`
 - Opt-out globally: `SAN_DESK=0` or `"desk": { "autoJoin": false }` in `~/.san/settings.json`
 - Stale offline cleanup: offline entries with empty inboxes are pruned automatically after 24h on Desk startup (never deletes session transcripts)
-- In-session commands: `/desk` (join or show status), `/desk hold on|off`, `/desk off`, `/name <name> [--role TEXT]`
+- In-session commands: `/desk` (join or show status), `/desk group <tag|off>`, `/desk hold on|off`, `/desk off`, `/name <name> [--role TEXT]`
 - Non-interactive runs (`san -p`, subagents, `--no-session` without `--desk`) never auto-join Desk. Empty 0-message sessions leave cleanly on exit without leaving offline ghosts.
 
 ## Control Room UI (`san desk`)

@@ -155,6 +155,7 @@ type Member struct {
 	PID             int              `json:"pid"`
 	ProcStart       string           `json:"procStart"`
 	Cwd             string           `json:"cwd"`
+	RepoRoot        string           `json:"repoRoot,omitempty"`
 	Branch          string           `json:"branch,omitempty"`
 	State           State            `json:"state,omitempty"`
 	JoinedAt        time.Time        `json:"joinedAt,omitempty"`
@@ -384,6 +385,9 @@ func Join(self Member) (Member, error) {
 	self.SessionID = currentSession()
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
+	if self.RepoRoot == "" && self.Cwd != "" {
+		self.RepoRoot = ResolveRepoRoot(self.Cwd)
+	}
 	self.Cwd = homeRelative(self.Cwd)
 	if self.State == "" {
 		self.State = Idle
@@ -444,6 +448,9 @@ func Reclaim(name string) (Member, error) {
 	now := time.Now().Round(0)
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
+	if self.RepoRoot == "" && self.Cwd != "" {
+		self.RepoRoot = ResolveRepoRoot(self.Cwd)
+	}
 	self.State = Idle
 	self.JoinedAt = now
 	self.StateSince = now
@@ -810,9 +817,117 @@ func findMember(name string) (Member, error) {
 	return Member{}, fmt.Errorf("no peer session named %q; available: %s", clean, strings.Join(names, ", "))
 }
 
+// ResolveRepoRoot maps cwd to the shared Git repository root (resolving
+// worktrees via commondir to the main repo root), or canonical cwd outside Git.
+func ResolveRepoRoot(cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ""
+	}
+	if strings.HasPrefix(cwd, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			cwd = filepath.Join(home, cwd[2:])
+		}
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return filepath.Clean(cwd)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	for dir := abs; ; {
+		dotGit := filepath.Join(dir, ".git")
+		if info, err := os.Stat(dotGit); err == nil {
+			if info.IsDir() {
+				return dir
+			}
+			if root := resolveWorktreeCommonRoot(dir, dotGit); root != "" {
+				return root
+			}
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return abs
+}
+
+func resolveWorktreeCommonRoot(wtDir, dotGitFile string) string {
+	raw, err := os.ReadFile(dotGitFile)
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(string(raw))
+	gitDir, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(wtDir, gitDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+	commonRaw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return ""
+	}
+	common := strings.TrimSpace(string(commonRaw))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	common = filepath.Clean(common)
+	if resolved, err := filepath.EvalSymlinks(common); err == nil {
+		common = resolved
+	}
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	return common
+}
+
+// SamePeerScope reports whether two sessions may discover and message each
+// other via Peer: they share either the same Git repository/worktree root or
+// the same explicit group tag.
+func SamePeerScope(a, b Member) bool {
+	if a.Group != "" && a.Group == b.Group {
+		return true
+	}
+	if a.RepoRoot != "" && b.RepoRoot != "" {
+		return a.RepoRoot == b.RepoRoot
+	}
+	return a.Cwd != "" && a.Cwd == b.Cwd
+}
+
+// FindPeer resolves an online peer session within the current session's scope
+// (same repo/worktree or same group tag). Out-of-scope sessions are hidden.
+func FindPeer(name string) (Member, error) {
+	self, ok := Current()
+	if !ok {
+		return Member{}, errNotJoined
+	}
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if clean == "" {
+		return Member{}, fmt.Errorf("peer name is required")
+	}
+	m, ok := FindMember(clean)
+	if !ok || !SamePeerScope(self, m) {
+		return Member{}, fmt.Errorf("no peer session named %q in this repo/group (use /desk group <tag> to bridge across repos)", clean)
+	}
+	if !m.Online() {
+		return Member{}, fmt.Errorf("peer @%s is offline", m.Name)
+	}
+	return m, nil
+}
+
 // SendPeer delivers a direct peer-to-peer message from the current session to
-// another local San session's inbox without requiring san desk or manual group
-// setup.
+// an online peer in the same repo/worktree or group tag.
 func SendPeer(targetName, subject, content string) (Member, error) {
 	self, ok := Current()
 	if !ok {
@@ -822,7 +937,7 @@ func SendPeer(targetName, subject, content string) (Member, error) {
 	if strings.EqualFold(clean, self.Name) {
 		return Member{}, fmt.Errorf("cannot send a message to yourself (@%s)", self.Name)
 	}
-	m, err := findMember(clean)
+	m, err := FindPeer(clean)
 	if err != nil {
 		return Member{}, err
 	}

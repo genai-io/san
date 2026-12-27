@@ -481,7 +481,7 @@ func commandExpectsArgs(cmd string) bool {
 	case "/btw", "/goal", "/name", "/loop", "/loop once", "/loop delete",
 		"/context limit", "/mcp connect", "/mcp disconnect",
 		"/plugin enable", "/plugin disable", "/plugin info",
-		"/desk", "/desk hold", "/all", "/all?", "/drop", "/stop", "/autonomy":
+		"/desk", "/desk group", "/desk hold", "/all", "/all?", "/drop", "/stop", "/autonomy":
 		return true
 	}
 	return false
