@@ -1,0 +1,308 @@
+package overlay
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+)
+
+// MCPServerEntry is one server row in MCPPanel.
+type MCPServerEntry struct {
+	ID          string
+	Name        string
+	Meta        string
+	Description string
+	Connected   bool
+	Connecting  bool
+	Error       bool
+}
+
+// MCPData is the snapshot rendered by MCPPanel.
+type MCPData struct {
+	Tagline string
+	Servers []MCPServerEntry
+}
+
+// MCPCallbacks handles actions from MCPPanel.
+type MCPCallbacks struct {
+	OnConnect    func(srv MCPServerEntry)
+	OnDisconnect func(srv MCPServerEntry)
+	OnCancel     func()
+}
+
+// MCPPanel is San's standalone /mcp overlay for managing MCP server
+// connections and inspecting exposed tools, skills, prompts, and resources.
+type MCPPanel struct {
+	tui.Node
+	data    MCPData
+	cb      MCPCallbacks
+	sel     int
+	scroll  int
+	focused bool
+
+	confirmDisconnectID string
+	statusText          string
+	statusErr           bool
+	statusGen           uint64
+
+	firstRowY   int
+	visibleRows int
+}
+
+func NewMCPPanel(data MCPData, cb MCPCallbacks) *MCPPanel {
+	p := &MCPPanel{
+		data: data,
+		cb:   cb,
+	}
+	p.clampSelection()
+	return p
+}
+
+func (p *MCPPanel) Focused() bool     { return p.focused }
+func (p *MCPPanel) SetFocused(f bool) { p.focused = f; p.Changed() }
+
+// Reload replaces the server snapshot while preserving the selected server ID.
+func (p *MCPPanel) Reload(data MCPData) {
+	var prevID string
+	if p.sel >= 0 && p.sel < len(p.data.Servers) {
+		prevID = p.data.Servers[p.sel].ID
+	}
+	p.data = data
+	if prevID != "" {
+		for i, srv := range p.data.Servers {
+			if srv.ID == prevID {
+				p.sel = i
+				break
+			}
+		}
+	}
+	p.clampSelection()
+	p.Changed()
+}
+
+func (p *MCPPanel) SetStatus(text string, isErr bool) {
+	p.statusGen++
+	p.statusText = text
+	p.statusErr = isErr
+	p.Changed()
+}
+
+func (p *MCPPanel) StatusGen() uint64 { return p.statusGen }
+
+func (p *MCPPanel) ClearStatus() {
+	if p.statusText == "" && !p.statusErr {
+		return
+	}
+	p.statusGen++
+	p.statusText = ""
+	p.statusErr = false
+	p.Changed()
+}
+
+func (p *MCPPanel) ClearStatusIfGen(gen uint64) {
+	if p.statusGen != gen {
+		return
+	}
+	p.ClearStatus()
+}
+
+func (p *MCPPanel) clearStatusSilent() {
+	if p.statusText != "" || p.statusErr {
+		p.statusGen++
+		p.statusText = ""
+		p.statusErr = false
+	}
+}
+
+func (p *MCPPanel) clearConfirmStatus() {
+	if p.confirmDisconnectID != "" {
+		p.confirmDisconnectID = ""
+		p.clearStatusSilent()
+	}
+}
+
+func (p *MCPPanel) clampSelection() {
+	if len(p.data.Servers) == 0 {
+		p.sel = 0
+		p.scroll = 0
+		return
+	}
+	p.sel = max(0, min(p.sel, len(p.data.Servers)-1))
+}
+
+func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
+	if k.Code == term.KeyEscape {
+		if p.cb.OnCancel != nil {
+			p.cb.OnCancel()
+		}
+		return true
+	}
+
+	total := len(p.data.Servers)
+	if total == 0 {
+		return true
+	}
+
+	switch k.Code {
+	case term.KeyUp:
+		p.clearConfirmStatus()
+		p.clearStatusSilent()
+		p.sel = (p.sel - 1 + total) % total
+		p.Changed()
+	case term.KeyDown:
+		p.clearConfirmStatus()
+		p.clearStatusSilent()
+		p.sel = (p.sel + 1) % total
+		p.Changed()
+	case term.KeyEnter:
+		p.confirmDisconnectID = ""
+		if p.cb.OnConnect != nil {
+			p.cb.OnConnect(p.data.Servers[p.sel])
+		}
+	case term.KeyRune:
+		if k.Mod.Has(term.ModCtrl) {
+			srv := p.data.Servers[p.sel]
+			switch k.Rune {
+			case 'r', 'R':
+				p.confirmDisconnectID = ""
+				if p.cb.OnConnect != nil {
+					p.cb.OnConnect(srv)
+				}
+			case 'd', 'D':
+				if p.confirmDisconnectID != srv.ID {
+					p.confirmDisconnectID = srv.ID
+					p.SetStatus(fmt.Sprintf("Press Ctrl+D again to disconnect %s", srv.Name), false)
+					return true
+				}
+				p.confirmDisconnectID = ""
+				if p.cb.OnDisconnect != nil {
+					p.cb.OnDisconnect(srv)
+				}
+			}
+		}
+	}
+	return true
+}
+
+func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	total := len(p.data.Servers)
+	if e.Type == term.MouseWheel && total > 0 {
+		p.clearConfirmStatus()
+		p.clearStatusSilent()
+		if e.WheelDelta < 0 {
+			p.sel = max(0, p.sel-1)
+		} else {
+			p.sel = min(total-1, p.sel+1)
+		}
+		p.Changed()
+		return tui.MouseResult{Handled: true}
+	}
+	if e.Type == term.MousePress && e.Button == term.MouseLeft {
+		rel := e.Y - p.firstRowY
+		if rel >= 0 && rel < p.visibleRows {
+			idx := p.scroll + rel
+			if idx >= 0 && idx < total {
+				if p.sel == idx {
+					p.confirmDisconnectID = ""
+					if p.cb.OnConnect != nil {
+						p.cb.OnConnect(p.data.Servers[idx])
+					}
+				} else {
+					p.sel = idx
+					p.clearConfirmStatus()
+					p.clearStatusSilent()
+					p.Changed()
+				}
+				return tui.MouseResult{Handled: true}
+			}
+		}
+	}
+	return tui.MouseResult{Handled: true}
+}
+
+func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
+	return p.Cache(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		innerW := max(1, cols-cardFrameWidth)
+		p.firstRowY = CardBodyStartY(false, false)
+
+		desc := ""
+		if p.sel >= 0 && p.sel < len(p.data.Servers) {
+			desc = p.data.Servers[p.sel].Description
+		}
+		footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
+
+		budget := CardBodyHeight(ctx.Viewport.Height, false, false)
+		const fixedFooterNeed = 4 // divider + 2 description lines + 1 status line
+		vis := max(3, budget-fixedFooterNeed)
+		if len(p.data.Servers) > vis {
+			if p.sel < p.scroll {
+				p.scroll = p.sel
+			}
+			if p.sel >= p.scroll+vis {
+				p.scroll = p.sel - vis + 1
+			}
+			maxScroll := max(0, len(p.data.Servers)-vis)
+			if p.scroll > maxScroll {
+				p.scroll = maxScroll
+			}
+		} else {
+			p.scroll = 0
+		}
+
+		var body []string
+		if len(p.data.Servers) == 0 {
+			body = append(body, "  "+th.Fg(th.Dim, "No MCP servers configured"))
+			p.visibleRows = 0
+		} else {
+			end := min(len(p.data.Servers), p.scroll+vis)
+			p.visibleRows = end - p.scroll
+			for i := p.scroll; i < end; i++ {
+				srv := p.data.Servers[i]
+				isSel := i == p.sel
+				dot := th.Fg(th.Dim, "○")
+				if srv.Error {
+					dot = th.Fg(th.Error, "●")
+				} else if srv.Connecting {
+					dot = th.Fg(th.Warning, "●")
+				} else if srv.Connected {
+					dot = th.Fg(th.Success, "●")
+				}
+				prefix := "  " + dot + " "
+				if isSel {
+					prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + " "
+				}
+				metaText := ansi.Truncate(srv.Meta, max(12, innerW*2/3), "…")
+				metaStyled := th.Fg(th.Muted, metaText)
+				if srv.Error {
+					metaStyled = th.Fg(th.Error, metaText)
+				}
+				metaW := ansi.Width(metaText)
+				nameBudget := max(1, innerW-ansi.Width(prefix)-metaW-2)
+				nameText := ansi.Truncate(srv.Name, nameBudget, "…")
+				var nameStyled string
+				if isSel {
+					nameStyled = th.Style().Fg(th.TextBright).Bold().Render(nameText)
+				} else {
+					nameStyled = th.Fg(th.Text, nameText)
+				}
+				gap := max(2, innerW-ansi.Width(prefix)-ansi.Width(nameText)-metaW)
+				body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+metaStyled, innerW, "…"))
+			}
+		}
+
+		return RenderCard(ctx, cols, CardFrame{
+			Glyph:         "⬡",
+			Title:         "MCP",
+			Tagline:       p.data.Tagline,
+			Focused:       p.focused,
+			Body:          body,
+			MinBodyHeight: 8,
+			Footer:        footer,
+			Hints:         "↑/↓ navigate · Enter/Ctrl+R connect · Ctrl+D disconnect · Esc close",
+		})
+	})
+}

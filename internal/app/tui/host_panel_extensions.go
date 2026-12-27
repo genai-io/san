@@ -386,21 +386,37 @@ func (h *Host) openAgentsPanel() {
 		})
 }
 
+type flashableStatusPanel interface {
+	SetStatus(text string, isErr bool)
+	StatusGen() uint64
+	ClearStatusIfGen(gen uint64)
+}
+
+func (h *Host) flashPanelStatus(panel flashableStatusPanel, timer **time.Timer, text string, isErr bool) {
+	if *timer != nil {
+		(*timer).Stop()
+		*timer = nil
+	}
+	panel.SetStatus(text, isErr)
+	gen := panel.StatusGen()
+	if !isErr && h.engine != nil {
+		*timer = time.AfterFunc(2500*time.Millisecond, func() {
+			h.engine.Update(func() {
+				if any(h.activeOverlayComp) == any(panel) {
+					panel.ClearStatusIfGen(gen)
+				}
+			})
+		})
+	}
+}
+
 func (h *Host) openToolsPanel() {
-	h.openToolsMCPPanel(0)
-}
-
-func (h *Host) openMCPPanel() {
-	h.openToolsMCPPanel(1)
-}
-
-func (h *Host) openToolsMCPPanel(initialTab int) {
 	if h.tools == nil && h.mcp == nil {
-		h.addAnnotation(chat.AnnotationWarning, "Tool and MCP registries unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Tool registry unavailable.")
 		return
 	}
 
-	build := func() overlay.ToolsMCPData {
+	build := func() overlay.ToolsData {
 		policy := h.mcpPolicy()
 		locked := h.isToolExposureLocked()
 		activeOverrides := h.deferredOverrides()
@@ -650,77 +666,25 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 		if decision.Mode == mcp.ExposureDeferred {
 			modeTitle = "Deferred"
 		}
-		var mcpTagParts []string
+		var cfgTagParts []string
 		if locked {
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("Session: %s (%s)", modeTitle, decision.Configured))
+			cfgTagParts = append(cfgTagParts, fmt.Sprintf("Session: %s (%s)", modeTitle, decision.Configured))
 		} else {
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("%s (%s)", modeTitle, decision.Configured))
+			cfgTagParts = append(cfgTagParts, fmt.Sprintf("%s (%s)", modeTitle, decision.Configured))
 		}
 		if decision.TotalTools > 0 {
 			toolWord := "tools"
 			if decision.TotalTools == 1 {
 				toolWord = "tool"
 			}
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("%d %s", decision.TotalTools, toolWord))
+			cfgTagParts = append(cfgTagParts, fmt.Sprintf("%d %s", decision.TotalTools, toolWord))
 			if decision.PinnedCount > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("★ %d direct", decision.PinnedCount))
+				cfgTagParts = append(cfgTagParts, fmt.Sprintf("★ %d direct", decision.PinnedCount))
 			}
 			if decision.Mode == mcp.ExposureDeferred && decision.DeferredTokens > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("~%s saved", chat.FormatTokenCount(decision.DeferredTokens)))
+				cfgTagParts = append(cfgTagParts, fmt.Sprintf("~%s saved", chat.FormatTokenCount(decision.DeferredTokens)))
 			} else if decision.TotalTokens > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("~%s", chat.FormatTokenCount(decision.TotalTokens)))
-			}
-		}
-
-		var serverEntries []overlay.MCPServerEntry
-		if h.mcp != nil {
-			servers := h.mcp.List()
-			sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
-			for _, srv := range servers {
-				desc := srv.Config.Command
-				if desc == "" {
-					desc = srv.Config.URL
-				}
-				if srv.Error != "" {
-					desc = "Error: " + srv.Error
-				}
-				pinnedOnServer := 0
-				for _, t := range srv.Tools {
-					fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
-					if !disabled[fullName] {
-						if ov, ok := activeOverrides[fullName]; ok && !ov {
-							pinnedOnServer++
-						}
-					}
-				}
-				meta := string(srv.Status)
-				if srv.Status == mcp.StatusConnected {
-					toolWord := "tools"
-					if len(srv.Tools) == 1 {
-						toolWord = "tool"
-					}
-					srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools)
-					meta = fmt.Sprintf("connected · %d %s · ~%s", len(srv.Tools), toolWord, chat.FormatTokenCount(srvTok))
-					if len(srv.Skills) > 0 {
-						skillWord := "skills"
-						if len(srv.Skills) == 1 {
-							skillWord = "skill"
-						}
-						meta += fmt.Sprintf(" · %d %s", len(srv.Skills), skillWord)
-					}
-					if pinnedOnServer > 0 {
-						meta += fmt.Sprintf(" · ★ %d direct", pinnedOnServer)
-					}
-				}
-				serverEntries = append(serverEntries, overlay.MCPServerEntry{
-					ID:          srv.Config.Name,
-					Name:        srv.Config.Name,
-					Meta:        meta,
-					Description: desc,
-					Connected:   srv.Status == mcp.StatusConnected,
-					Connecting:  srv.Status == mcp.StatusConnecting,
-					Error:       srv.Error != "",
-				})
+				cfgTagParts = append(cfgTagParts, fmt.Sprintf("~%s", chat.FormatTokenCount(decision.TotalTokens)))
 			}
 		}
 
@@ -746,7 +710,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 		if envOverride {
 			loadingDesc = "Overridden by SAN_MCP_TOOL_LOADING. " + loadingDesc
 		}
-		policyItems := []overlay.MCPPolicyItem{
+		configItems := []overlay.ToolConfigItem{
 			{
 				ID:          "tool_loading",
 				Label:       "Tool loading",
@@ -764,15 +728,15 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				budget := mcp.PercentTokenBudget(decision.WindowTokens, pctLimit)
 				pctVal = fmt.Sprintf("%d%% (~%s)", pctLimit, chat.FormatTokenCount(budget))
 			}
-			policyItems = append(policyItems,
-				overlay.MCPPolicyItem{
+			configItems = append(configItems,
+				overlay.ToolConfigItem{
 					ID:          "defer_tools",
 					Label:       "Above tools",
 					Value:       toolsVal,
 					Description: "Auto-defer when enabled MCP tools exceed this count.",
 					Indented:    true,
 				},
-				overlay.MCPPolicyItem{
+				overlay.ToolConfigItem{
 					ID:          "defer_percent",
 					Label:       "Above context",
 					Value:       pctVal,
@@ -782,36 +746,21 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			)
 		}
 
-		return overlay.ToolsMCPData{
-			ToolsTagline: toolsTagline,
-			MCPTagline:   strings.Join(mcpTagParts, " · "),
-			Tools:        toolEntries,
-			Servers:      serverEntries,
-			Policy:       policyItems,
+		return overlay.ToolsData{
+			ToolsTagline:  toolsTagline,
+			ConfigTagline: strings.Join(cfgTagParts, " · "),
+			Tools:         toolEntries,
+			Config:        configItems,
 		}
 	}
 
-	var panel *overlay.ToolsMCPPanel
+	var panel *overlay.ToolsPanel
 	var statusTimer *time.Timer
 	flashStatus := func(text string, isErr bool) {
-		if statusTimer != nil {
-			statusTimer.Stop()
-			statusTimer = nil
-		}
-		panel.SetStatus(text, isErr)
-		gen := panel.StatusGen()
-		if !isErr && h.engine != nil {
-			statusTimer = time.AfterFunc(2500*time.Millisecond, func() {
-				h.engine.Update(func() {
-					if h.activeOverlayComp == panel {
-						panel.ClearStatusIfGen(gen)
-					}
-				})
-			})
-		}
+		h.flashPanelStatus(panel, &statusTimer, text, isErr)
 	}
 
-	panel = overlay.NewToolsMCPPanel(build(), initialTab, overlay.ToolsMCPCallbacks{
+	panel = overlay.NewToolsPanel(build(), overlay.ToolsCallbacks{
 		OnStepTool: func(entry overlay.ToolEntry, dir int) {
 			if entry.Managed {
 				flashStatus(entry.Name+" is managed automatically while deferred tools are active", false)
@@ -942,38 +891,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			panel.Reload(build())
 			flashStatus(label+suffix, false)
 		},
-		OnConnectMCP: func(srv overlay.MCPServerEntry) {
-			if h.mcp == nil {
-				return
-			}
-			flashStatus("Connecting "+srv.Name+"…", false)
-			go func(name string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				err := h.mcp.Connect(ctx, name)
-				h.engine.Update(func() {
-					if err != nil {
-						panel.Reload(build())
-						flashStatus(fmt.Sprintf("%s: %v", name, err), true)
-					} else {
-						h.syncMCPTools()
-						panel.Reload(build())
-						flashStatus("✓ Connected "+name, false)
-					}
-					h.engine.RequestRender()
-				})
-			}(srv.ID)
-		},
-		OnDisconnect: func(srv overlay.MCPServerEntry) {
-			if h.mcp == nil {
-				return
-			}
-			h.mcp.Disconnect(srv.ID)
-			h.syncMCPTools()
-			panel.Reload(build())
-			flashStatus("Disconnected "+srv.Name, false)
-		},
-		OnStepPolicy: func(id string, dir int) {
+		OnStepConfig: func(id string, dir int) {
 			policy := h.mcpPolicy()
 			switch id {
 			case "tool_loading":
@@ -1011,6 +929,150 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			panel.Reload(build())
 			flashStatus(status, false)
+		},
+		OnCancel: func() {
+			if statusTimer != nil {
+				statusTimer.Stop()
+				statusTimer = nil
+			}
+			h.dismissOverlay()
+		},
+	})
+	h.showWideCard(panel)
+}
+
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+func (h *Host) openMCPPanel() {
+	if h.mcp == nil {
+		h.addAnnotation(chat.AnnotationWarning, "MCP service unavailable.")
+		return
+	}
+
+	build := func() overlay.MCPData {
+		activeOverrides := h.deferredOverrides()
+		disabled := h.effectiveDisabledTools()
+
+		servers := h.mcp.List()
+		sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
+
+		connectedCount, totalTools, totalSkills, totalPrompts, totalResources := 0, 0, 0, 0, 0
+		entries := make([]overlay.MCPServerEntry, 0, len(servers))
+		for _, srv := range servers {
+			desc := srv.Config.Command
+			if desc == "" {
+				desc = srv.Config.URL
+			}
+			if srv.Error != "" {
+				desc = "Error: " + srv.Error
+			}
+			pinnedOnServer := 0
+			for _, t := range srv.Tools {
+				fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
+				if !disabled[fullName] {
+					if ov, ok := activeOverrides[fullName]; ok && !ov {
+						pinnedOnServer++
+					}
+				}
+			}
+			meta := string(srv.Status)
+			if srv.Status == mcp.StatusConnected {
+				connectedCount++
+				totalTools += len(srv.Tools)
+				totalSkills += len(srv.Skills)
+				totalPrompts += len(srv.Prompts)
+				totalResources += srv.ResourceCount
+
+				parts := []string{"connected", pluralCount(len(srv.Tools), "tool", "tools")}
+				if len(srv.Skills) > 0 {
+					parts = append(parts, pluralCount(len(srv.Skills), "skill", "skills"))
+				}
+				if len(srv.Prompts) > 0 {
+					parts = append(parts, pluralCount(len(srv.Prompts), "prompt", "prompts"))
+				}
+				if srv.ResourceCount > 0 {
+					parts = append(parts, pluralCount(srv.ResourceCount, "resource", "resources"))
+				}
+				if srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools); srvTok > 0 {
+					parts = append(parts, "~"+chat.FormatTokenCount(srvTok))
+				}
+				if pinnedOnServer > 0 {
+					parts = append(parts, fmt.Sprintf("★ %d direct", pinnedOnServer))
+				}
+				meta = strings.Join(parts, " · ")
+			}
+			entries = append(entries, overlay.MCPServerEntry{
+				ID:          srv.Config.Name,
+				Name:        srv.Config.Name,
+				Meta:        meta,
+				Description: desc,
+				Connected:   srv.Status == mcp.StatusConnected,
+				Connecting:  srv.Status == mcp.StatusConnecting,
+				Error:       srv.Error != "",
+			})
+		}
+
+		var tagParts []string
+		if len(servers) == 0 {
+			tagParts = append(tagParts, "no servers configured")
+		} else {
+			tagParts = append(tagParts, fmt.Sprintf("%d/%d connected", connectedCount, len(servers)))
+			if totalTools > 0 {
+				tagParts = append(tagParts, pluralCount(totalTools, "tool", "tools"))
+			}
+			if totalSkills > 0 {
+				tagParts = append(tagParts, pluralCount(totalSkills, "skill", "skills"))
+			}
+			if totalPrompts > 0 {
+				tagParts = append(tagParts, pluralCount(totalPrompts, "prompt", "prompts"))
+			}
+			if totalResources > 0 {
+				tagParts = append(tagParts, pluralCount(totalResources, "resource", "resources"))
+			}
+		}
+
+		return overlay.MCPData{
+			Tagline: strings.Join(tagParts, " · "),
+			Servers: entries,
+		}
+	}
+
+	var panel *overlay.MCPPanel
+	var statusTimer *time.Timer
+	flashStatus := func(text string, isErr bool) {
+		h.flashPanelStatus(panel, &statusTimer, text, isErr)
+	}
+
+	panel = overlay.NewMCPPanel(build(), overlay.MCPCallbacks{
+		OnConnect: func(srv overlay.MCPServerEntry) {
+			flashStatus("Connecting "+srv.Name+"…", false)
+			go func(name string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				err := h.mcp.Connect(ctx, name)
+				h.engine.Update(func() {
+					if err != nil {
+						panel.Reload(build())
+						flashStatus(fmt.Sprintf("%s: %v", name, err), true)
+					} else {
+						h.syncMCPTools()
+						panel.Reload(build())
+						flashStatus("✓ Connected "+name, false)
+					}
+					h.engine.RequestRender()
+				})
+			}(srv.ID)
+		},
+		OnDisconnect: func(srv overlay.MCPServerEntry) {
+			h.mcp.Disconnect(srv.ID)
+			h.syncMCPTools()
+			panel.Reload(build())
+			flashStatus("Disconnected "+srv.Name, false)
 		},
 		OnCancel: func() {
 			if statusTimer != nil {

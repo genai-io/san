@@ -1,0 +1,164 @@
+package overlay
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
+)
+
+func TestToolsPanelThreeStateAndConfigTab(t *testing.T) {
+	var steppedToolID, steppedConfigID string
+	var steppedToolDir, steppedConfigDir int
+
+	data := ToolsData{
+		ToolsTagline:  "1 direct · 2 deferred",
+		ConfigTagline: "Session: Deferred (auto)",
+		Tools: []ToolEntry{
+			{ID: "Read", Name: "Read", Source: "built-in", StateLabel: "direct", Tokens: "310", State: ToolStateDirect},
+			{ID: "Cron", Name: "Cron", Source: "built-in", StateLabel: "deferred", Tokens: "480", State: ToolStateDeferred},
+			{ID: "mcp__codegraph__explore", Name: "mcp__codegraph__explore", Source: "mcp", StateLabel: "deferred", Tokens: "340", State: ToolStateDeferred, IsMCP: true},
+			{ID: "ToolSearch", Name: "ToolSearch", Source: "system", StateLabel: "active", Tokens: "190", State: ToolStateDirect, Managed: true},
+		},
+		Config: []ToolConfigItem{
+			{ID: "tool_loading", Label: "Tool loading", Value: "auto"},
+			{ID: "defer_tools", Label: "Above tools", Value: "15 tools", Indented: true},
+			{ID: "defer_percent", Label: "Above context", Value: "5% (~10.0k)", Indented: true},
+		},
+	}
+
+	panel := NewToolsPanel(data, ToolsCallbacks{
+		OnStepTool:   func(e ToolEntry, dir int) { steppedToolID, steppedToolDir = e.ID, dir },
+		OnStepConfig: func(id string, dir int) { steppedConfigID, steppedConfigDir = id, dir },
+	})
+
+	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
+	rows := panel.Render(ctx, 90)
+	renderedTools := ansi.Strip(strings.Join(rows, "\n"))
+	for _, want := range []string{"Tools", "Config", "●", "◐", "◆"} {
+		if !strings.Contains(renderedTools, want) {
+			t.Fatalf("Tools tab missing %q:\n%s", want, renderedTools)
+		}
+	}
+
+	// Source column aligns across built-in rows.
+	var readCol, cronCol int
+	for _, r := range rows {
+		plain := ansi.Strip(r)
+		if idx := strings.Index(plain, "built-in"); idx >= 0 {
+			col := ansi.Width(plain[:idx])
+			if strings.Contains(plain, "Read") {
+				readCol = col
+			}
+			if strings.Contains(plain, "Cron") {
+				cronCol = col
+			}
+		}
+	}
+	if readCol == 0 || readCol != cronCol {
+		t.Fatalf("source column misaligned: Read=%d Cron=%d\n%s", readCol, cronCol, renderedTools)
+	}
+
+	// Tab 0: Left/Right/Enter step tools.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Cron
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if steppedToolID != "Cron" || steppedToolDir != 1 {
+		t.Fatalf("Right key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyLeft})
+	if steppedToolID != "Cron" || steppedToolDir != -1 {
+		t.Fatalf("Left key stepped = (%q, %d), want (Cron, -1)", steppedToolID, steppedToolDir)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if steppedToolID != "Cron" || steppedToolDir != 1 {
+		t.Fatalf("Enter key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
+	}
+
+	// Switch to Tab 1 (Config) and verify progressive auto rows.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if panel.ActiveTab() != 1 {
+		t.Fatalf("ActiveTab = %d, want 1", panel.ActiveTab())
+	}
+	renderedCfg := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	for _, want := range []string{"Tool loading", "Above tools", "Above context"} {
+		if !strings.Contains(renderedCfg, want) {
+			t.Fatalf("Config tab missing %q:\n%s", want, renderedCfg)
+		}
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if steppedConfigID != "tool_loading" || steppedConfigDir != 1 {
+		t.Fatalf("step = (%q, %d), want (tool_loading, 1)", steppedConfigID, steppedConfigDir)
+	}
+
+	// Collapse auto rows when switching to deferred; cursor remains valid.
+	deferredData := data
+	deferredData.Config = []ToolConfigItem{
+		{ID: "tool_loading", Label: "Tool loading", Value: "deferred"},
+	}
+	panel.Reload(deferredData)
+	renderedDeferred := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	if strings.Contains(renderedDeferred, "Above tools") || strings.Contains(renderedDeferred, "Above context") {
+		t.Fatalf("auto-only rows should collapse when deferred:\n%s", renderedDeferred)
+	}
+
+	// Status renders on Config tab and clears on tab switch / mouse wheel.
+	panel.SetStatus("Saved · applied to current session", false)
+	if !strings.Contains(ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n")), "Saved · applied to current session") {
+		t.Fatal("Config tab did not render status text")
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if panel.statusText != "" {
+		t.Fatalf("switching tabs left stale statusText: %q", panel.statusText)
+	}
+	panel.SetStatus("wheel-clear", false)
+	panel.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: 1})
+	if panel.statusText != "" {
+		t.Fatalf("mouse wheel left stale statusText: %q", panel.statusText)
+	}
+}
+
+func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
+	var connectedID, disconnectedID string
+	data := MCPData{
+		Tagline: "1 connected · 2 tools · 1 skill",
+		Servers: []MCPServerEntry{
+			{ID: "demo", Name: "demo", Meta: "connected · 2 tools · 1 skill · ~320", Description: "python3 mock_mcp.py", Connected: true},
+			{ID: "github", Name: "github", Meta: "disconnected", Description: "https://api.github.com/mcp"},
+		},
+	}
+	panel := NewMCPPanel(data, MCPCallbacks{
+		OnConnect:    func(s MCPServerEntry) { connectedID = s.ID },
+		OnDisconnect: func(s MCPServerEntry) { disconnectedID = s.ID },
+	})
+
+	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 24}}
+	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	for _, want := range []string{"⬡ MCP", "demo", "connected · 2 tools · 1 skill", "github"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("MCPPanel missing %q:\n%s", want, rendered)
+		}
+	}
+
+	// Enter connects/reconnects selected server.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if connectedID != "demo" {
+		t.Fatalf("connectedID = %q, want demo", connectedID)
+	}
+
+	// Ctrl+D confirmation prompt renders and cannot be wiped by an older statusGen.
+	panel.SetStatus("Connected demo", false)
+	oldGen := panel.StatusGen()
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	panel.ClearStatusIfGen(oldGen)
+	confirmRendered := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	if !strings.Contains(confirmRendered, "Press Ctrl+D again to disconnect demo") {
+		t.Fatalf("MCPPanel missing Ctrl+D confirm status:\n%s", confirmRendered)
+	}
+	// Second Ctrl+D executes disconnect.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if disconnectedID != "demo" {
+		t.Fatalf("disconnectedID = %q, want demo", disconnectedID)
+	}
+}
