@@ -14,7 +14,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/fork` | Fork the active branch into a new independent session |
 | `/resume` | Resume a previous session (`/resume named` opens named sessions only; press `Tab` to toggle, `Ctrl+D` twice to delete permanently) |
 | `/help` | Show commands grouped by task, then skills, custom commands and keys |
-| `/tools` | Enable / disable tools |
+| `/tools` | Manage built-in & MCP tool states (`Tools` tab) and loading/execution policy (`Policy` tab: `Tool loading`, `ToolSearch`, `ToolScript`) |
 | `/skills` | Manage skill states |
 | `/agents` | Manage agents |
 | `/tasks` | Inspect background tasks, review approvals and stop a task |
@@ -26,7 +26,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/memory` | View or edit instruction files and the repository's Auto Memory; `t` toggles Auto Memory and `d` repoints its directory without moving notes |
 | `/reflect` | Configure Auto Memory (Recall, Update, and [index preview options](../concepts/auto-memory.md#index-preview)), Auto Skill, and [Recap](../concepts/aside.md#recap); press Tab to switch tabs |
 | `/reflect memory` | Run a one-off [Auto Memory Update](../concepts/auto-memory.md#update) after an eligible completed turn, even when automatic Update is off; does not edit project instructions |
-| `/mcp` | Manage MCP servers |
+| `/mcp` | Manage MCP servers (`Servers` tab: search, connect/reconnect, disconnect, remove; `Add` tab: add `stdio`/`http`/`sse` server) |
 | `/plugin` | Manage plugins |
 | `/reload-plugins` | Reload plugins and refresh plugin-backed components |
 | `/trust` | Trust the current folder so its own hooks, MCP servers, plugins and allow rules apply without restarting |

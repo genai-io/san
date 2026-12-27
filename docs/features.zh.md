@@ -77,7 +77,7 @@
 
   `插件包 -> 按作用域启用 -> 各模块加载扩展`
 
-- [MCP 外部工具与 ToolScript（Code Mode）](packages/mcp.md) —— 通过按需延迟加载（`ToolSearch` + `ToolCall` 代理/直载模式、`★ direct` 钉死与 24 KB 结构化 JSON 预览）、SEP-2640 Skills over MCP（通过 `ProviderSkillsDirectory` reminder 增量注入元数据、正文按需拉取并强制 SHA-256 校验）、用户侧 `/mcp__<server>__<prompt>` 模板命令，以及 `san mcp tools` / `san mcp call` 命令行调试接入外部 MCP 服务。在 `/tools` 中启用 `ToolScript`（Code Mode）后，可在无文件/无网络的 `wazero` + QuickJS Wasm 沙箱内用异步 JS 并发编排 MCP 与内置工具（如 `Bash`、`Read`、`Edit`），并在本地过滤大结果，同时每条内部调用仍严格经过 San 权限审批与 Hook。
+- [工具按需加载、ToolScript（Code Mode）与 MCP](blogs/tool-loading-and-mcp.zh.md)（[完整文档](features/tool-loading-and-mcp.zh.md) · [内部实现](packages/mcp.md)）—— 通过按需延迟加载（`ToolSearch` 代理/直载模式、`★ direct` 钉死、缓存边界锁定与 24 KB 结构化 JSON 预览）、独立的 `/tools`（`Tools` | `Policy`）与 `/mcp`（`Servers` | `Add`）管理面板、SEP-2640 Skills over MCP（通过 `ProviderSkillsDirectory` reminder 增量注入元数据、正文按需拉取并强制 SHA-256 校验）、用户侧 `/mcp__<server>__<prompt>` 模板命令，以及 `san mcp tools` / `san mcp call` 命令行调试接入外部 MCP 服务。在 `/tools` → `Policy` 中启用 `ToolScript`（Code Mode）后，可在无文件/无网络的 `wazero` + QuickJS Wasm 沙箱内用异步 JS 并发编排 MCP 与内置工具（如 `Bash`、`Read`、`Edit`），并在本地过滤大结果，同时每条内部调用仍严格经过 San 权限审批与 Hook。
 
   `按需发现（ToolSearch）-> 单点代理/直载（ToolCall）或沙箱 JS 并发编排（ToolScript）`
 
