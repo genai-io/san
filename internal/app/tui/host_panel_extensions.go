@@ -908,13 +908,64 @@ func (h *Host) openMCPPanel() {
 		connectedCount, totalTools, totalSkills, totalPrompts, totalResources := 0, 0, 0, 0, 0
 		entries := make([]overlay.MCPServerEntry, 0, len(servers))
 		for _, srv := range servers {
-			desc := srv.Config.Command
-			if desc == "" {
-				desc = srv.Config.URL
+			transport := string(srv.Config.GetType())
+			var endpoint string
+			if srv.Config.URL != "" {
+				endpoint = transport + " · " + srv.Config.URL
+			} else if srv.Config.Command != "" {
+				cmdParts := append([]string{srv.Config.Command}, srv.Config.Args...)
+				endpoint = transport + " · " + strings.Join(cmdParts, " ")
 			}
+
+			var detail string
+			detailErr := false
 			if srv.Error != "" {
-				desc = "Error: " + srv.Error
+				detail = "Error: " + srv.Error
+				detailErr = true
+			} else if srv.Status == mcp.StatusConnected {
+				var caps []string
+				if len(srv.Tools) > 0 {
+					names := make([]string, len(srv.Tools))
+					for i, t := range srv.Tools {
+						names[i] = t.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Tools: "+strings.Join(names, ", "))
+				}
+				if len(srv.Skills) > 0 {
+					names := make([]string, len(srv.Skills))
+					for i, sk := range srv.Skills {
+						names[i] = sk.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Skills: "+strings.Join(names, ", "))
+				}
+				if len(srv.Prompts) > 0 {
+					names := make([]string, len(srv.Prompts))
+					for i, pr := range srv.Prompts {
+						names[i] = pr.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Prompts: "+strings.Join(names, ", "))
+				}
+				if len(caps) > 0 {
+					detail = strings.Join(caps, "  ·  ")
+				} else {
+					detail = "Connected (no tools or skills advertised)"
+				}
+			} else if srv.Status == mcp.StatusConnecting {
+				detail = "Connecting…"
+			} else {
+				detail = "Not connected — press Enter to connect"
 			}
+
+			scopeLabel := string(srv.Config.Scope)
+			removable := true
+			if strings.HasPrefix(scopeLabel, "plugin:") {
+				scopeLabel = "plugin"
+				removable = false
+			}
+
 			pinnedOnServer := 0
 			for _, t := range srv.Tools {
 				fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
@@ -952,13 +1003,17 @@ func (h *Host) openMCPPanel() {
 				meta = strings.Join(parts, " · ")
 			}
 			entries = append(entries, overlay.MCPServerEntry{
-				ID:          srv.Config.Name,
-				Name:        srv.Config.Name,
-				Meta:        meta,
-				Description: desc,
-				Connected:   srv.Status == mcp.StatusConnected,
-				Connecting:  srv.Status == mcp.StatusConnecting,
-				Error:       srv.Error != "",
+				ID:         srv.Config.Name,
+				Name:       srv.Config.Name,
+				Scope:      scopeLabel,
+				Meta:       meta,
+				Endpoint:   endpoint,
+				Detail:     detail,
+				DetailErr:  detailErr,
+				Connected:  srv.Status == mcp.StatusConnected,
+				Connecting: srv.Status == mcp.StatusConnecting,
+				Error:      srv.Error != "",
+				Removable:  removable,
 			})
 		}
 
@@ -1011,60 +1066,64 @@ func (h *Host) openMCPPanel() {
 		h.flashPanelStatus(panel, &statusTimer, text, isErr)
 	}
 
+	var connectServer func(name string, reconnecting bool)
+	connectServer = func(name string, reconnecting bool) {
+		serverSet := h.mcp
+		if serverSet == nil {
+			return
+		}
+		if reconnecting {
+			serverSet.Disconnect(name)
+		}
+		serverSet.SetConnecting(name, true)
+		panel.Reload(build())
+		if statusTimer != nil {
+			statusTimer.Stop()
+			statusTimer = nil
+		}
+		if reconnecting {
+			panel.SetStatus("Reconnecting "+name+"…", false)
+		} else {
+			panel.SetStatus("Connecting "+name+"…", false)
+		}
+		go func(serverName string, wasConnected bool) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := serverSet.Connect(ctx, serverName)
+			serverSet.SetConnecting(serverName, false)
+			if err != nil {
+				serverSet.SetConnectError(serverName, err.Error())
+			} else {
+				serverSet.SetConnectError(serverName, "")
+			}
+			if h.engine == nil {
+				return
+			}
+			h.engine.Update(func() {
+				if err == nil {
+					h.syncMCPTools()
+				}
+				if any(h.activeOverlayComp) == any(panel) {
+					panel.Reload(build())
+					if err != nil {
+						flashStatus(fmt.Sprintf("%s: %v", serverName, err), true)
+					} else if wasConnected {
+						flashStatus("Reconnected "+serverName, false)
+					} else {
+						flashStatus("Connected "+serverName, false)
+					}
+				}
+				h.engine.RequestRender()
+			})
+		}(name, reconnecting)
+	}
+
 	panel = overlay.NewMCPPanel(build(), overlay.MCPCallbacks{
 		OnConnect: func(srv overlay.MCPServerEntry) {
 			if srv.Connecting {
 				return
 			}
-			serverSet := h.mcp
-			if serverSet == nil {
-				return
-			}
-			reconnecting := srv.Connected
-			if reconnecting {
-				serverSet.Disconnect(srv.ID)
-			}
-			serverSet.SetConnecting(srv.ID, true)
-			panel.Reload(build())
-			if statusTimer != nil {
-				statusTimer.Stop()
-				statusTimer = nil
-			}
-			if reconnecting {
-				panel.SetStatus("Reconnecting "+srv.Name+"…", false)
-			} else {
-				panel.SetStatus("Connecting "+srv.Name+"…", false)
-			}
-			go func(name string, wasConnected bool) {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				err := serverSet.Connect(ctx, name)
-				serverSet.SetConnecting(name, false)
-				if err != nil {
-					serverSet.SetConnectError(name, err.Error())
-				} else {
-					serverSet.SetConnectError(name, "")
-				}
-				if h.engine == nil {
-					return
-				}
-				h.engine.Update(func() {
-					if err == nil {
-						h.syncMCPTools()
-					}
-					if any(h.activeOverlayComp) == any(panel) {
-						panel.Reload(build())
-						if err != nil {
-							flashStatus(fmt.Sprintf("%s: %v", name, err), true)
-						} else if wasConnected {
-							flashStatus("✓ Reconnected "+name, false)
-						} else {
-							flashStatus("✓ Connected "+name, false)
-						}
-					}
-					h.engine.RequestRender()
-				})
-			}(srv.ID, reconnecting)
+			connectServer(srv.ID, srv.Connected)
 		},
 		OnDisconnect: func(srv overlay.MCPServerEntry) {
 			if h.mcp == nil || (!srv.Connected && !srv.Connecting) {
@@ -1075,6 +1134,45 @@ func (h *Host) openMCPPanel() {
 			panel.Reload(build())
 			flashStatus("Disconnected "+srv.Name, false)
 		},
+		OnRemove: func(srv overlay.MCPServerEntry) {
+			if h.mcp == nil {
+				return
+			}
+			if err := h.mcp.RemoveServer(srv.ID); err != nil {
+				flashStatus(fmt.Sprintf("Failed to remove %s: %v", srv.Name, err), true)
+				return
+			}
+			h.syncMCPTools()
+			panel.Reload(build())
+			flashStatus("Removed "+srv.Name, false)
+		},
+		OnAdd: func(req overlay.MCPAddRequest) error {
+			if h.mcp == nil {
+				return fmt.Errorf("MCP service unavailable")
+			}
+			scope := mcp.ScopeProject
+			switch req.Scope {
+			case string(mcp.ScopeLocal):
+				scope = mcp.ScopeLocal
+			case string(mcp.ScopeUser):
+				scope = mcp.ScopeUser
+			}
+			cfg := mcp.ServerConfig{
+				Name:    req.Name,
+				Type:    mcp.TransportType(req.Transport),
+				Command: req.Command,
+				Args:    req.Args,
+				URL:     req.URL,
+				CWD:     h.cwd,
+			}
+			if err := h.mcp.AddServer(req.Name, cfg, scope); err != nil {
+				return err
+			}
+			panel.Reload(build())
+			panel.SelectServer(req.Name)
+			connectServer(req.Name, false)
+			return nil
+		},
 		OnCancel: func() {
 			if statusTimer != nil {
 				statusTimer.Stop()
@@ -1083,7 +1181,7 @@ func (h *Host) openMCPPanel() {
 			h.dismissOverlay()
 		},
 	})
-	h.showWideCard(panel)
+	h.showCardOverlaySized(panel, 92, 124, 88)
 }
 
 func (h *Host) openPersonaPanel() {
