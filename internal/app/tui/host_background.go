@@ -466,7 +466,7 @@ func (h *Host) runtimeNeedsReload() bool {
 }
 
 func (h *Host) subagentAutoSelectActive() bool {
-	return !h.effectiveDisabledTools()[tool.ToolAgent] && h.modelRouter().SubagentAutoModelSelectionEnabled()
+	return !h.effectiveDisabledTools()[tool.ToolSubagent] && h.modelRouter().SubagentAutoModelSelectionEnabled()
 }
 
 func (h *Host) currentAutoMemoryConfig() runtime.AutoMemoryConfig {

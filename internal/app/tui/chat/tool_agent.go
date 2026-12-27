@@ -535,7 +535,7 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 	}
 
 	taskID := ""
-	if hasResult && t.call.Name == tool.ToolAgent {
+	if hasResult && t.call.Name == tool.ToolSubagent {
 		taskID = backgroundAgentTaskID(result)
 		if taskID != "" && !identified {
 			clr = backgroundIdentityColor(th, taskID)

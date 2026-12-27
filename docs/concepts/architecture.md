@@ -55,7 +55,7 @@ watcher, git polling) marshal state changes onto the UI goroutine via
 ```text
    Source 1 (User)         Source 2 (Agents)        Source 3 (System)
    Composer submit         task completion          cron tick
-   slash command           Peer / Agent             async hook callback
+   slash command           Peer / Subagent          async hook callback
    overlay / prompt        self-learn notice        file watcher / group mail
             \                    |                       /
              \___________________|______________________/

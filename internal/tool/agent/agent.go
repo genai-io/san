@@ -53,7 +53,7 @@ func (t *AgentTool) SetMessagingEnabled(enabled bool) {
 	t.messagingEnabled = enabled
 }
 
-func (t *AgentTool) Name() string { return "Agent" }
+func (t *AgentTool) Name() string { return tool.ToolSubagent }
 func (t *AgentTool) Description() string {
 	return "Manage isolated subagents (start, continue, inspect, list, kill) by unique name"
 }
@@ -99,14 +99,14 @@ func (t *AgentTool) resolveAutoModelParams(params map[string]any, pinnedAgentMod
 	if hasModel {
 		s, ok := params["model"].(string)
 		if !ok {
-			return "", "", fmt.Errorf("Agent model must be a string")
+			return "", "", fmt.Errorf("Subagent model must be a string")
 		}
 		rawModel = strings.TrimSpace(s)
 	}
 	if hasEffort {
 		s, ok := params["effort"].(string)
 		if !ok {
-			return "", "", fmt.Errorf("Agent effort must be a string")
+			return "", "", fmt.Errorf("Subagent effort must be a string")
 		}
 		rawEffort = strings.TrimSpace(s)
 	}

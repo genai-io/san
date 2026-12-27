@@ -68,7 +68,7 @@ func (h *Host) wireReminderProviders() {
 }
 
 func (h *Host) subagentModelsReminder() string {
-	if h.effectiveDisabledTools()[tool.ToolAgent] {
+	if h.effectiveDisabledTools()[tool.ToolSubagent] {
 		return ""
 	}
 	return h.modelRouter().SubagentAutoPoolReminder()
@@ -436,7 +436,7 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			tool.ToolWrite,
 			tool.ToolWebFetch,
 			tool.ToolWebSearch,
-			tool.ToolAgent,
+			tool.ToolSubagent,
 			tool.ToolPeer,
 			tool.ToolSkill,
 			tool.ToolCron,
@@ -630,7 +630,7 @@ func (h *Host) reconfigureAgentTool() {
 	adapter := subagent.NewExecutorAdapter(executor)
 	type executorSetter interface{ SetExecutor(tool.AgentExecutor) }
 	if h.tools != nil {
-		if t, ok := h.tools.Get(tool.ToolAgent); ok {
+		if t, ok := h.tools.Get(tool.ToolSubagent); ok {
 			if setter, ok := t.(executorSetter); ok {
 				setter.SetExecutor(adapter)
 			}
@@ -931,7 +931,7 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 		if agentName == "" {
 			agentName = info.ID
 		}
-		fmt.Fprintf(&b, `<agent-result name="%s" status="%s"`, html.EscapeString(agentName), status)
+		fmt.Fprintf(&b, `<subagent-result name="%s" status="%s"`, html.EscapeString(agentName), status)
 		if info.Attempt > 0 {
 			fmt.Fprintf(&b, ` attempt="%d"`, info.Attempt)
 		}
@@ -992,12 +992,12 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 		if agentName == "" {
 			agentName = info.ID
 		}
-		recovery := fmt.Sprintf("Recovery decision required: inspect the failure and partial findings. Choose whether to finish directly, resume with Agent(action=\"continue\", name=%q, prompt=\"...\"), or report a blocker. Do not copy full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.", agentName)
+		recovery := fmt.Sprintf("Recovery decision required: inspect the failure and partial findings. Choose whether to finish directly, resume with Subagent(action=\"continue\", name=%q, prompt=\"...\"), or report a blocker. Do not copy full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.", agentName)
 		b.WriteString("\n\n")
 		b.WriteString(tool.EscapeXMLText(recovery))
 	}
 	if isAgent {
-		b.WriteString("\n</agent-result>")
+		b.WriteString("\n</subagent-result>")
 	} else {
 		b.WriteString("\n</shell-result>")
 	}
@@ -1213,7 +1213,7 @@ func (h *Host) agentColors() map[string]string {
 
 func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 	toolName, rawInput = tool.ResolveToolCall(toolName, rawInput)
-	if callID == "" || toolName != tool.ToolAgent {
+	if callID == "" || toolName != tool.ToolSubagent {
 		return
 	}
 	if h.agentIdentities == nil {

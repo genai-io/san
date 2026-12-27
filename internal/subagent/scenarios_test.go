@@ -166,7 +166,7 @@ func TestPermissionScenarios(t *testing.T) {
 		{
 			name: "agent spawn denied for worker even in bypass mode",
 			mode: PermissionBypass,
-			tool: "Agent", input: map[string]any{"prompt": "subtask"},
+			tool: "Subagent", input: map[string]any{"prompt": "subtask"},
 			want: false, wantMatch: "reserved for the main conversation",
 		},
 		{

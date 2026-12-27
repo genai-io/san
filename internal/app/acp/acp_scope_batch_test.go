@@ -27,7 +27,7 @@ func TestACPWorkerBatchDirectorySnapshot(t *testing.T) {
 				ai.ToolCall{ID: "write", Name: "Write", Input: `{"file_path":"snapshot.txt","content":"owned"}`},
 			)(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF"}`})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Subagent", Input: `{"name":"worker","prompt":"WORKER_BRIEF"}`})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(_ context.Context, r protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		if r.ToolCall.ToolCallID == "write" {

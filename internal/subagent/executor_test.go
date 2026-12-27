@@ -483,7 +483,7 @@ func TestBuildUnfinishedAgentResultUsesPreparedRunMetadata(t *testing.T) {
 }
 
 func TestFormatToolActivityUsesReadableAgentLabel(t *testing.T) {
-	got := formatToolActivity("Agent", map[string]any{
+	got := formatToolActivity("Subagent", map[string]any{
 		"name":        "custom-reviewer",
 		"description": "HA code structure",
 		"prompt":      "Inspect the codebase",
@@ -495,7 +495,7 @@ func TestFormatToolActivityUsesReadableAgentLabel(t *testing.T) {
 }
 
 func TestFormatToolActivityPreservesLiteralSubagentName(t *testing.T) {
-	got := formatToolActivity("Agent", map[string]any{
+	got := formatToolActivity("Subagent", map[string]any{
 		"name":        "subagent",
 		"description": "update repo references",
 	})
@@ -517,7 +517,7 @@ func TestFormatToolActivityUsesOneDefaultAgentLabel(t *testing.T) {
 		{agent: "subagent", mode: "explore", desc: "inspect repo", want: "Agent - Subagent: inspect repo"},
 		{agent: "explorer", mode: "acceptEdits", desc: "update files", want: "Agent - Explorer: update files"},
 	} {
-		got := formatToolActivity("Agent", map[string]any{
+		got := formatToolActivity("Subagent", map[string]any{
 			"name":        tc.agent,
 			"description": tc.desc,
 			"mode":        tc.mode,
@@ -943,7 +943,7 @@ func TestAcceptEditsModeFiltersApprovalOnlyToolSchemas(t *testing.T) {
 		{Name: "Edit"},
 		{Name: "Write"},
 		{Name: "Bash"},
-		{Name: "Agent"},
+		{Name: "Subagent"},
 	}
 
 	// Bash stays visible (read-only invocations auto-permit). Agent never
@@ -974,7 +974,7 @@ func TestBypassModeAllowsEverything(t *testing.T) {
 	}
 	// Parent-only tools stay denied even in bypass mode — the agent model
 	// is flat, and the gate backs up the schema-level exclusion.
-	allow, _ = check(context.Background(), "Agent", map[string]any{})
+	allow, _ = check(context.Background(), "Subagent", map[string]any{})
 	if allow {
 		t.Fatal("parent-only Agent should be denied for workers even in bypass mode")
 	}

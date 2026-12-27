@@ -5,7 +5,7 @@
 ## Core Principle
 
 Keep only **two** collaboration primitives across San:
-- **In-session**: `Agent` (`start` | `continue` | `inspect` | `list` | `kill`).
+- **In-session**: `Subagent` (`start` | `continue` | `inspect` | `list` | `kill`).
 - **Cross-session**: `Peer` (`list` | `inspect` | `send`) over the single `~/.san/desk/` local session registry, with optional `san desk` control room (`DeskSession`, `DeskMessage`, `DeskWatch`).
 
 ## Delivered Architecture

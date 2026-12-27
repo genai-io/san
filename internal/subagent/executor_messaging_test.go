@@ -63,7 +63,7 @@ func TestOwnedExecutorAcceptsStartupAndRunningMessages(t *testing.T) {
 		t.Fatal("worker did not start")
 	}
 	args, _ := json.Marshal(map[string]string{"action": "continue", "name": "live-worker", "prompt": "live instruction"})
-	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "live-send", Name: tool.ToolAgent, Input: string(args)}), aitest.Says("parent finished"))
+	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "live-send", Name: tool.ToolSubagent, Input: string(args)}), aitest.Says("parent finished"))
 	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
 		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}

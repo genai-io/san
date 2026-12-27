@@ -14,9 +14,9 @@ type envelopeKind string
 
 const (
 	envelopeShellResult envelopeKind = "<shell-result"
-	envelopeAgentResult envelopeKind = "<agent-result"
-	envelopeMessage     envelopeKind = "<agent-message"
-	envelopeBatch       envelopeKind = "<agent-messages"
+	envelopeAgentResult envelopeKind = "<subagent-result"
+	envelopeMessage     envelopeKind = "<subagent-message"
+	envelopeBatch       envelopeKind = "<subagent-messages"
 	envelopePeer        envelopeKind = "<peer-message"
 	envelopeDesk        envelopeKind = "<desk-message"
 )
@@ -317,9 +317,9 @@ func envelopeAttr(tag, name string) string {
 
 // Envelope renders an XML-wrapped message delivered into a session as a
 // compact, expandable (click or Ctrl+O / Ctrl+E) card. Supported envelope types:
-//   - <agent-result>: background subagent completion (e.g. "● reviewer · Completed")
+//   - <subagent-result>: background subagent completion (e.g. "● reviewer · Completed")
 //   - <shell-result>: background shell completion (e.g. "● Run tests · Completed")
-//   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
+//   - <subagent-message> / <subagent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
 //   - <peer-message>: cross-session peer message (e.g. "● From @api: schema ready")
 //   - <desk-message>: Desk directive or broadcast (e.g. "⊞ deploy", "⊞ [AI] · deploy", "⊞ [broadcast] · freeze")
 type Envelope struct {

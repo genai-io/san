@@ -16,7 +16,7 @@ argument, review that target instead. Treat this diff as the review scope.
 
 ## Phase 1 — Review (4 cleanup agents in parallel)
 
-Launch **4 independent review agents** via the Agent tool, all in a single
+Launch **4 independent review agents** via the Subagent tool, all in a single
 message with `mode: "explore"` and `run_in_background: false` so they run
 concurrently and the tool batch waits for all four results before your next
 inference. These reviews block the fixes; do not launch them in the background.

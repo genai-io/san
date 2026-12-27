@@ -19,7 +19,7 @@ func TestInteractionPromptDoesNotOverrideHardRejects(t *testing.T) {
 		{name: "constraint", mode: PermissionDefault, allow: ToolList{{Name: "Bash", Pattern: "git diff*"}}, tool: tool.ToolBash, input: map[string]any{"command": "make"}},
 		{name: "read only", mode: PermissionExplore, tool: tool.ToolBash, input: map[string]any{"command": "make"}},
 		{name: "breaker", mode: PermissionBypass, tool: tool.ToolBash, input: map[string]any{"command": "rm -rf /"}},
-		{name: "parent only", mode: PermissionBypass, tool: tool.ToolAgent},
+		{name: "parent only", mode: PermissionBypass, tool: tool.ToolSubagent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false

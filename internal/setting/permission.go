@@ -325,11 +325,11 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 			return decide(perm.Permit, "mode: read-only cron listing")
 		}
 	}
-	if toolName == "Agent" {
+	if toolName == "Subagent" {
 		if action, ok := args["action"].(string); ok {
 			act := strings.ToLower(strings.TrimSpace(action))
 			if act == "inspect" || act == "list" {
-				return decide(perm.Permit, "mode: read-only agent "+act)
+				return decide(perm.Permit, "mode: read-only subagent "+act)
 			}
 		}
 	}

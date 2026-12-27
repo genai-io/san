@@ -92,7 +92,7 @@ The Update request retains the admitted main prefix and appends the final assist
 
 ```yaml
 System: <main session system prompt, unchanged>
-Tools: [Agent, AskUserQuestion, Bash, Edit, Peer, Read, Skill, WebFetch, WebSearch, Write]
+Tools: [AskUserQuestion, Bash, Edit, Peer, Read, Skill, Subagent, WebFetch, WebSearch, Write]
 Messages:
   - role: user
     content: |

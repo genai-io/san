@@ -1,7 +1,7 @@
 # Writing a Subagent
 
 A subagent definition is a markdown file providing a system prompt, tool subset,
-and permission mode for isolated tasks launched via the `Agent` tool.
+and permission mode for isolated tasks launched via the `Subagent` tool.
 
 ## Where to Put It
 
@@ -33,7 +33,7 @@ Detect the project's test command, run it, and report only failing tests with
 
 | Field | Required | Purpose |
 |---|---|---|
-| `name` | yes | Definition name; pass it in `Agent(name=...)` to load this config. |
+| `name` | yes | Definition name; pass it in `Subagent(name=...)` to load this config. |
 | `description` | yes | Helps the main model decide when to delegate to this agent. |
 | `allow_tools` | no | Allowed tools or `mcp__<server>__*` server wildcards (aliases: `allowed-tools`, `tools`). |
 | `deny_tools` | no | Excluded tools, `mcp__<server>__*` wildcards, or `Tool(pattern)` rules (wins over `allow_tools`). |
@@ -51,24 +51,24 @@ Detect the project's test command, run it, and report only failing tests with
 | `edit` | `Edit`/`Write` allowed; other gated tools prompt/deny. |
 | `bypassPermissions` | Allows everything after `deny_tools` except root/home removal. |
 
-Both `Agent` and `Peer` are parent-only: subagents cannot spawn child
+Both `Subagent` and `Peer` are parent-only: subagents cannot spawn child
 agents or message horizontal peers/Desk, and return findings on completion.
 
 ## Managing Subagents
 
-The main agent manages workers through the single 5-action `Agent` tool,
+The main agent manages workers through the single 5-action `Subagent` tool,
 addressed solely by `name`:
 
 | Action | Behavior |
 |---|---|
-| `Agent(action="start", name=..., prompt=...)` | Default action. Launches a new foreground or background (`run_in_background: true`) subagent. Matching a predefined name loads its definition. |
-| `Agent(action="continue", name=..., prompt=...)` | Steers a running agent with new instructions, or resumes an idle/failed one in its original session. |
-| `Agent(action="inspect", name=...)` | Read-only check of status, steps, output, and transcript path. |
-| `Agent(action="list")` | Read-only list of agents in the current session. |
-| `Agent(action="kill", name=...)` | Permanently terminates an agent so it cannot be resumed. |
+| `Subagent(action="start", name=..., prompt=...)` | Default action. Launches a new foreground or background (`run_in_background: true`) subagent. Matching a predefined name loads its definition. |
+| `Subagent(action="continue", name=..., prompt=...)` | Steers a running subagent with new instructions, or resumes an idle/failed one in its original session. |
+| `Subagent(action="inspect", name=...)` | Read-only check of status, steps, output, and transcript path. |
+| `Subagent(action="list")` | Read-only list of subagents in the current session. |
+| `Subagent(action="kill", name=...)` | Permanently terminates a subagent so it cannot be resumed. |
 
 - Foreground runs return findings directly as the tool result; background runs
-  deliver `<agent-result name="..." status="...">` on completion.
+  deliver `<subagent-result name="..." status="...">` on completion.
 - A `name` cannot collide with a currently running agent in the same session.
   Once an agent finishes or is killed, `start` can reuse that name to launch a
   fresh, isolated instance (so predefined templates like `test-runner` can be

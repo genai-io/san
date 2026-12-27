@@ -29,7 +29,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Agent and session collaboration
 
-- [Subagents](packages/subagent.md) — Delegation separates a job from the parent's conversation. The `Agent` tool starts a worker with its own context and effective tool permissions. Foreground work returns a tool result; background work gets a task ID so the parent can continue.
+- [Subagents](packages/subagent.md) — Delegation separates a job from the parent's conversation. The `Subagent` tool starts a worker with its own context and effective tool permissions. Foreground work returns a tool result; background work gets a task ID so the parent can continue.
 
   `Agent call -> separate worker -> foreground result or background task`
 

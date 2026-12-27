@@ -53,7 +53,7 @@ func TestForegroundAgentsRunInParallelAndJoinBeforeParentInference(t *testing.T)
 	calls := make([]ai.ToolCall, 4)
 	for i := range calls {
 		calls[i] = ai.ToolCall{
-			ID: fmt.Sprintf("review-%d", i), Name: tool.ToolAgent,
+			ID: fmt.Sprintf("review-%d", i), Name: tool.ToolSubagent,
 			Input: fmt.Sprintf(`{"name":"reviewer-%d","description":"Review changes","prompt":"review-%d","run_in_background":false}`, i, i),
 		}
 	}

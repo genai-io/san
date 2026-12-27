@@ -98,7 +98,7 @@ func (s *acpSession) configureAgents() error {
 	worker.SetExecutor(subagent.NewExecutorAdapter(e))
 	worker.SetMessagingEnabled(false)
 	schema := worker.Schema()
-	schema.Description += " ACP supports foreground workers and session-owned background workers. Background requests requiring human approval are denied; use Agent(action=\"inspect\", name=...) or Agent(action=\"list\") to inspect, and Agent(action=\"kill\", name=...) to terminate (action=\"continue\" is unavailable in ACP)."
+	schema.Description += " ACP supports foreground workers and session-owned background workers. Background requests requiring human approval are denied; use Subagent(action=\"inspect\", name=...) or Subagent(action=\"list\") to inspect, and Subagent(action=\"kill\", name=...) to terminate (action=\"continue\" is unavailable in ACP)."
 	// Only foreground workers inherit the prompt responder; RunBackground starts a fresh context.
 	s.runtimeBuildParams.NativeTools = append(s.runtimeBuildParams.Tasks.Tools(), tool.AdaptTool(worker, schema, func() string { return s.runtimeBuildParams.CWD },
 		tool.WithToolContext(func(ctx context.Context) context.Context {

@@ -84,7 +84,7 @@ var toolActivityParams = map[string]string{
 const defaultToolActivityMaxChars = 512
 
 func formatToolActivityLimit(toolName string, params map[string]any, maxChars int) string {
-	if toolName == "Agent" {
+	if toolName == tool.ToolSubagent {
 		if label := formatAgentActivity(params, maxChars); label != "" {
 			return label
 		}

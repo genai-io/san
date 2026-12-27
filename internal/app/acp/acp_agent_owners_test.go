@@ -40,7 +40,7 @@ func TestACPAgentSkillAndResponseOwners(t *testing.T) {
 		if hasResult(req) {
 			return aitest.Says("done")(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "shared-agent-call", Name: "Agent", Input: fmt.Sprintf(`{"name":"local-worker","prompt":%q}`, "WORKER_BRIEF "+owner)})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "shared-agent-call", Name: "Subagent", Input: fmt.Sprintf(`{"name":"local-worker","prompt":%q}`, "WORKER_BRIEF "+owner)})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		return acpChoice("allow_once"), nil
@@ -67,7 +67,7 @@ func TestACPAgentSkillAndResponseOwners(t *testing.T) {
 		ids[owner] = id
 		response := make(chan any, 1)
 		responses[owner] = response
-		f.host.sessions[id].hooks.AddSessionFunctionHook(hook.PostToolUse, "Agent", hook.FunctionHook{Callback: func(_ context.Context, in hook.HookInput) (hook.HookOutput, error) {
+		f.host.sessions[id].hooks.AddSessionFunctionHook(hook.PostToolUse, "Subagent", hook.FunctionHook{Callback: func(_ context.Context, in hook.HookInput) (hook.HookOutput, error) {
 			response <- in.ToolResponse
 			return hook.HookOutput{}, nil
 		}})

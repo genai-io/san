@@ -157,8 +157,8 @@ successor request. Both gates retain `setting.ModeDefault` as their mode table.
 One subagent-specific rule composes with the pipeline:
 
 - **Flat spawning** — only the main conversation spawns subagents or exchanges
-  cross-session messages. Both `Agent` and `Peer` are parent-only, so a
-  subagent never sees their schemas; `Agent(action="inspect"|"list")` and
+  cross-session messages. Both `Subagent` and `Peer` are parent-only, so a
+  subagent never sees their schemas; `Subagent(action="inspect"|"list")` and
   `Peer(action="list"|"inspect")` are read-only and auto-permitted. See
   [`packages/mail.md`](../packages/mail.md).
 

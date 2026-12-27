@@ -10,7 +10,7 @@ import (
 
 var _ tool.AgentCatalogAwareTool = (*AgentTool)(nil)
 
-// Schema returns the single model-facing Agent tool definition.
+// Schema returns the single model-facing Subagent tool definition.
 func (t *AgentTool) Schema() core.ToolSchema {
 	return agentSchema("", t.supportsAutoModelSelection())
 }
@@ -52,7 +52,7 @@ func agentSchema(agentCatalog string, allowAutoModel ...bool) core.ToolSchema {
 	}
 
 	return core.ToolSchema{
-		Name:        "Agent",
+		Name:        tool.ToolSubagent,
 		Description: sb.String(),
 		Definition:  params,
 	}

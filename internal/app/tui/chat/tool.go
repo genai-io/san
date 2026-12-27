@@ -368,7 +368,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			switch {
 			case t.call.Name == tool.ToolPeer:
 				lines = t.renderPeerCall(th, parsePeerCall(t.call), effCols)
-			case t.call.Name == tool.ToolAgent:
+			case t.call.Name == tool.ToolSubagent:
 				lines = t.renderAgentCall(ctx, th, effCols)
 			case t.call.Name == tool.ToolAskUserQuestion:
 				lines = t.renderAskUserCall(th, effCols)

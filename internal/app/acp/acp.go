@@ -280,7 +280,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 	})
 	s.reminders.Register(reminder.ProviderSkillsDirectory, skills.PromptSection)
 	s.reminders.Register(reminder.ProviderSubagentModels, func() string {
-		if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Agent"] {
+		if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Subagent"] {
 			return ""
 		}
 		return s.modelRouter.SubagentAutoPoolReminder()
@@ -328,7 +328,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		CompactionPolicy: setting.New(settings).Compaction,
 		FileCache:        filecache.New(),
 		SubagentModels: func() string {
-			if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Agent"] {
+			if s.modelRouter == nil || s.runtimeBuildParams.DisabledTools["Subagent"] {
 				return ""
 			}
 			return s.modelRouter.SubagentAutoPoolReminder()
@@ -364,7 +364,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			if !llm.HasImageGenerator(store, settings) {
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
-		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Agent":
+		case "Read", "Write", "Edit", "Bash", "PowerShell", "Glob", "Grep", "Subagent":
 		default:
 			s.runtimeBuildParams.DisabledTools[schema.Name] = true
 		}

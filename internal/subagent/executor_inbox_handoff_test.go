@@ -105,7 +105,7 @@ func TestAgentSendContinuesAfterWorkerCleanup(t *testing.T) {
 	agentTool.SetExecutor(NewExecutorAdapter(e))
 	var approvals atomic.Int32
 	adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, input map[string]any) (bool, string) {
-		if name == tool.ToolAgent {
+		if name == tool.ToolSubagent {
 			if _, isCont := input["_continuation"]; isCont {
 				approvals.Add(1)
 			}
@@ -116,7 +116,7 @@ func TestAgentSendContinuesAfterWorkerCleanup(t *testing.T) {
 	result := make(chan error, 1)
 	waitCtx := &handoffWaitContext{Context: task.WithSessionID(t.Context(), parent.ID()), waiting: make(chan struct{})}
 	go func() {
-		_, err := adapted.Run(waitCtx, ai.ToolCall{Name: tool.ToolAgent, Input: string(input)})
+		_, err := adapted.Run(waitCtx, ai.ToolCall{Name: tool.ToolSubagent, Input: string(input)})
 		result <- err
 	}()
 	select {

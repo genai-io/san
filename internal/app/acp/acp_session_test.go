@@ -52,7 +52,7 @@ func TestACPConcurrentSessions(t *testing.T) {
 		params := &f.host.sessions[id].runtimeBuildParams
 		params.AutoMemory.Recall = setting.MemoryRecallConfig{Mode: setting.MemoryRecallWait, Timeout: 5 * time.Second}
 		// configureAgents adds these even if they were absent from the initial catalog.
-		for _, name := range []string{"Agent", "TaskOutput", "TaskStop"} {
+		for _, name := range []string{"Subagent", "TaskOutput", "TaskStop"} {
 			params.DisabledTools[name] = true
 		}
 		for _, schema := range params.Schemas() {

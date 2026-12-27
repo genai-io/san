@@ -61,7 +61,7 @@ func TestBuiltinToolsAllRegistered(t *testing.T) {
 	for _, name := range []string{
 		tool.ToolRead, tool.ToolWebFetch, tool.ToolWebSearch,
 		tool.ToolEdit, tool.ToolWrite, tool.ToolAskUserQuestion,
-		tool.ToolSkill, tool.ToolAgent, tool.ToolPeer,
+		tool.ToolSkill, tool.ToolSubagent, tool.ToolPeer,
 		tool.ToolCron, tool.ToolGenerateImage,
 	} {
 		if _, ok := findSchema(schemas, name); !ok {
@@ -115,7 +115,7 @@ func TestBuiltinOrderCoversEveryRegisteredTool(t *testing.T) {
 }
 
 func TestAgentSchemaHasOneWorkerInterface(t *testing.T) {
-	agent, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), tool.ToolAgent)
+	agent, ok := findSchema(tool.GetToolSchemasWith(tool.SchemaOptions{}), tool.ToolSubagent)
 	if !ok {
 		t.Fatal("Agent schema not found")
 	}

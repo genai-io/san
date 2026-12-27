@@ -214,7 +214,7 @@ func TestHostResumeUnmatchedToolCallsRenderSettled(t *testing.T) {
 			{ID: "a1", Role: ai.RoleAssistant, Content: ai.Content{
 				ai.ToolCallBlock(ai.ToolCall{ID: "sh-1", Name: tool.ToolBash, Input: `{"command":"echo hi"}`}),
 				ai.ToolCallBlock(ai.ToolCall{ID: "rd-1", Name: tool.ToolRead, Input: `{"file_path":"README.md"}`}),
-				ai.ToolCallBlock(ai.ToolCall{ID: "ag-1", Name: tool.ToolAgent, Input: `{"name":"auditor","description":"Inspect logs","prompt":"check"}`}),
+				ai.ToolCallBlock(ai.ToolCall{ID: "ag-1", Name: tool.ToolSubagent, Input: `{"name":"auditor","description":"Inspect logs","prompt":"check"}`}),
 			}},
 		}},
 	}); err != nil {

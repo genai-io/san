@@ -97,7 +97,7 @@ func TestToolCallMemoryReadAndPeerAndAskUser(t *testing.T) {
 func TestToolCallAgentExpandedAndDecision(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 	resp := "All checks passed."
-	tc := NewToolCall("a1", tool.ToolAgent, `{"name":"auditor","description":"Audit deps","prompt":"Inspect go.mod"}`, 4, 4)
+	tc := NewToolCall("a1", tool.ToolSubagent, `{"name":"auditor","description":"Audit deps","prompt":"Inspect go.mod"}`, 4, 4)
 	tc.SetAgentContext(map[string]AgentDisplay{"a1": {ID: "a1", Name: "auditor", ColorKey: 1}}, nil)
 	tc.SetDecision(&core.JudgeDecision{Approved: true, Reason: "safe read-only audit"})
 	tc.SetResult(resp, false, toolresult.AgentDetails{
@@ -122,7 +122,7 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
 	// 1. Agent(action="kill"|"inspect"|"list"|"continue") render calm action-specific rows.
-	killTC := NewToolCall("as1", tool.ToolAgent, `{"action":"kill","name":"reviewer"}`, 4, 4)
+	killTC := NewToolCall("as1", tool.ToolSubagent, `{"action":"kill","name":"reviewer"}`, 4, 4)
 	killTC.SetResult("Agent killed.\nAgent: reviewer", false, nil)
 	killCollapsed := ansi.Strip(strings.Join(killTC.Render(ctx, 80), "\n"))
 	if !strings.Contains(killCollapsed, "Kill") || !strings.Contains(killCollapsed, "Killed") {
@@ -133,19 +133,19 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 	if !strings.Contains(gotKill, "Agent killed.") || !strings.Contains(gotKill, "Agent: reviewer") {
 		t.Fatalf("Agent kill lost summary:\n%s", gotKill)
 	}
-	inspectTC := NewToolCall("ast1", tool.ToolAgent, `{"action":"inspect","name":"reviewer"}`, 4, 4)
+	inspectTC := NewToolCall("ast1", tool.ToolSubagent, `{"action":"inspect","name":"reviewer"}`, 4, 4)
 	inspectTC.SetResult("Agent: reviewer\nStatus: running\nSteps: 3", false, nil)
 	gotInspect := ansi.Strip(strings.Join(inspectTC.Render(ctx, 80), "\n"))
 	if !strings.Contains(gotInspect, "Inspect") || !strings.Contains(gotInspect, "running") {
 		t.Fatalf("Agent inspect row unexpected:\n%s", gotInspect)
 	}
-	listTC := NewToolCall("al1", tool.ToolAgent, `{"action":"list"}`, 4, 4)
+	listTC := NewToolCall("al1", tool.ToolSubagent, `{"action":"list"}`, 4, 4)
 	listTC.SetResult("reviewer [running] — Review PR", false, nil)
 	gotList := ansi.Strip(strings.Join(listTC.Render(ctx, 80), "\n"))
 	if !strings.Contains(gotList, "Agents") || !strings.Contains(gotList, "1 agent") {
 		t.Fatalf("Agent list row unexpected:\n%s", gotList)
 	}
-	msgTC := NewToolCall("am1", tool.ToolAgent, `{"action":"continue","name":"reviewer","description":"Check tests","prompt":"Run go test"}`, 4, 4)
+	msgTC := NewToolCall("am1", tool.ToolSubagent, `{"action":"continue","name":"reviewer","description":"Check tests","prompt":"Run go test"}`, 4, 4)
 	msgTC.SetResult(toolresult.SendMessageQueuedPrefix+"reviewer; queued.", false, nil)
 	gotMsg := ansi.Strip(strings.Join(msgTC.Render(ctx, 80), "\n"))
 	if !strings.Contains(gotMsg, "To") || !strings.Contains(gotMsg, "Queued") {
@@ -177,7 +177,7 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 	recallBlock := "\n" + reminder.WrapWithSource("SECRET_RECALL_NOTE", reminder.ProviderMemoryRecall)
 	for _, tc := range []*ToolCall{
 		func() *ToolCall {
-			c := NewToolCall("r-ag", tool.ToolAgent, `{"name":"w","prompt":"hi"}`, 4, 4)
+			c := NewToolCall("r-ag", tool.ToolSubagent, `{"name":"w","prompt":"hi"}`, 4, 4)
 			c.SetResult("Visible answer"+recallBlock, false, nil)
 			return c
 		}(),
@@ -204,7 +204,7 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 	}
 
 	// 4. No ToolCall.Render row may contain an embedded newline.
-	multilineTC := NewToolCall("ml-1", tool.ToolAgent, `{"name":"w","prompt":"p"}`, 4, 4)
+	multilineTC := NewToolCall("ml-1", tool.ToolSubagent, `{"name":"w","prompt":"p"}`, 4, 4)
 	multilineTC.AppendActivity("step 1\nstep 2")
 	multilineTC.SetDecision(&core.JudgeDecision{Approved: false, Reason: "line A\nline B"})
 	multilineTC.SetExpanded(true)
@@ -266,7 +266,7 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 
 func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	tc := NewToolCall("ag-wide", tool.ToolAgent, `{"name":"worker","description":"Sync config vars","prompt":"sync"}`, 4, 3)
+	tc := NewToolCall("ag-wide", tool.ToolSubagent, `{"name":"worker","description":"Sync config vars","prompt":"sync"}`, 4, 3)
 	tc.AppendActivity("Read(services/example-api/staging/values.yaml)")
 	tc.AppendActivity("Bash(set -e repo=repos/example-service-deploy-workspace; svc=example-backend-api; cfg=$svc/staging/values.yaml; ./scripts/lint-config.sh --strict $repo/$svc -f $repo/$cfg && git -C $repo status)")
 
@@ -302,7 +302,7 @@ func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 		t.Fatalf("expected expanded agent activity to wrap with 5-space continuation gutter:\n%s", ansi.Strip(strings.Join(expandedRows, "\n")))
 	}
 
-	ansiOnly := NewToolCall("ag-ansi", tool.ToolAgent, `{"name":"worker","prompt":"sync"}`, 4, 1)
+	ansiOnly := NewToolCall("ag-ansi", tool.ToolSubagent, `{"name":"worker","prompt":"sync"}`, 4, 1)
 	ansiOnly.AppendActivity("\x1b[0m")
 	if got := ansi.Strip(strings.Join(ansiOnly.Render(ctx, 80), "\n")); !strings.Contains(got, "Starting...") {
 		t.Fatalf("expected previewLines==1 with ANSI-only activity to fall back to Starting...:\n%s", got)

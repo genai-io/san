@@ -134,7 +134,7 @@ The `chat.ToolCall` family lives across domain-focused files in
 - `tool_header.go` — status icon, tool label, inline summaries, and elapsed time.
 - `tool_shell.go` / `tool_shell_syntax.go` — `$` command blocks with continuous `CommandBg` surface, syntax coloring, rolling `bashPreviewLines` output tail, and exact omission counts (`│ … (28)`).
 - `tool_diff.go` — numbered inline diffs for `Edit` and `Write`, red/green semantic backgrounds, `+N`/`-M` summaries, and `new file · +N lines`.
-- `tool_agent.go` / `envelope.go` — subagent launch identity, live worker activity, completion receipts, inbound peer/desk envelopes, and `Peer` / `Agent(continue)` (`Queued` / `Resumed`) compact rows.
+- `tool_agent.go` / `envelope.go` — subagent launch identity, live worker activity, completion receipts, inbound peer/desk envelopes, and `Peer` / `Subagent(continue)` (`Queued` / `Resumed`) compact rows.
 - `tool_memory.go` — `✢ Memory` recall/update formatting.
 - `tool_generic.go` — structured argument/result fallbacks for `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`, `Skill`, and MCP tools.
 
@@ -162,7 +162,7 @@ The `chat.ToolCall` family lives across domain-focused files in
   launch through completion. Foreground completion replaces activity with bounded
   result prose without a redundant `Completed` row. Background launch is a handoff
   acknowledgment (`└ Background`) whose final outcome arrives later as one concise
-  completion notice. Compact `Peer` / `Agent(continue)` receipts show `Queued` or `Resumed`
+  completion notice. Compact `Peer` / `Subagent(continue)` receipts show `Queued` or `Resumed`
   inline; expanded view retains original text.
 - **Inference waiting indicator**: `chat.WaitIndicator` stays above the composer
   divider (or flush-right on `chat.Tracker`'s `≣ Tasks` header when tasks are

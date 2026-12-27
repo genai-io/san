@@ -32,9 +32,9 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	bindIntegrationSessions(t, executor, store, rec)
 	agentTool := agenttool.NewAgentTool()
 	agentTool.SetExecutor(subagent.NewExecutorAdapter(executor))
-	adapted := tool.AdaptTool(agentTool, core.ToolSchema{Name: "Agent"}, func() string { return "." })
+	adapted := tool.AdaptTool(agentTool, core.ToolSchema{Name: "Subagent"}, func() string { return "." })
 	owner := core.Message{ID: "call-1", Role: ai.RoleAssistant, Content: ai.Content{{Type: ai.BlockToolCall, ToolCall: &ai.ToolCall{
-		ID: "worker-1", Name: "Agent", Input: `{"name":"investigator","prompt":"Investigate"}`,
+		ID: "worker-1", Name: "Subagent", Input: `{"name":"investigator","prompt":"Investigate"}`,
 	}}}}
 	scope := rec.Completion(session.PurposeBtw)
 	callProvider := &testutil.FakeProvider{Responses: []llm.CompletionResponse{{Content: owner.Content, StopReason: ai.StopToolUse}}}
@@ -47,7 +47,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	if err := rec.Append(context.Background(), session.Event{Payload: session.PermissionDecidePayload{CallID: "worker-1", Decision: "allow", By: session.ByPolicy}}); err != nil {
 		t.Fatal(err)
 	}
-	result, runErr := adapted.Run(context.Background(), ai.ToolCall{ID: "worker-1", Name: "Agent", Input: `{"name":"investigator","prompt":"Investigate"}`})
+	result, runErr := adapted.Run(context.Background(), ai.ToolCall{ID: "worker-1", Name: "Subagent", Input: `{"name":"investigator","prompt":"Investigate"}`})
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
@@ -56,7 +56,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	if strings.Contains(text, "Tokens:") || !strings.Contains(text, "Transcript:") {
 		t.Fatalf("model result must contain findings and inspection pointers: %q", text)
 	}
-	msg := core.ToolResultMessage(core.ToolResult{ToolCallID: "worker-1", ToolName: "Agent", Content: ai.TextContent(text)})
+	msg := core.ToolResultMessage(core.ToolResult{ToolCallID: "worker-1", ToolName: "Subagent", Content: ai.TextContent(text)})
 	msg.ID = "result-1"
 	details, err := json.Marshal(result.Details)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 		t.Fatalf("agent details lost on resume: %+v", store.ChatRows(loaded))
 	}
 	// Rendering receives the resolved preference; zero explicitly hides previews.
-	tc := chat.NewToolCall("worker-1", "Agent", `{"name":"investigator","prompt":"Investigate"}`, 4, setting.NewData().AgentPreviewLineCount())
+	tc := chat.NewToolCall("worker-1", "Subagent", `{"name":"investigator","prompt":"Investigate"}`, 4, setting.NewData().AgentPreviewLineCount())
 	tc.SetResult(store.ChatRows(loaded)[1].ToolResult.Content.Text(), false, store.ChatRows(loaded)[1].ToolDetails)
 	ctx := tui.RenderContext{Theme: chat.DarkTheme()}
 	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))

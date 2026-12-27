@@ -39,7 +39,7 @@ func TestParentBuildAgentSendContinuesOriginalChildWithNativeSource(t *testing.T
 	if before.Error != "" {
 		t.Fatal(before.Error)
 	}
-	originalTool, ok := tool.Get(tool.ToolAgent)
+	originalTool, ok := tool.Get(tool.ToolSubagent)
 	if !ok {
 		t.Fatal("Agent not registered")
 	}
@@ -48,7 +48,7 @@ func TestParentBuildAgentSendContinuesOriginalChildWithNativeSource(t *testing.T
 	tool.Register(agentTool)
 	t.Cleanup(func() { tool.Register(originalTool) })
 	args, _ := json.Marshal(map[string]string{"action": "continue", "name": "source-worker", "prompt": "inspect previous result"})
-	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "parent-followup", Name: tool.ToolAgent, Input: string(args)}), aitest.Says("parent finished"))
+	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "parent-followup", Name: tool.ToolSubagent, Input: string(args)}), aitest.Says("parent finished"))
 	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
 		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}

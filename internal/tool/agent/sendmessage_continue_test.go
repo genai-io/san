@@ -39,7 +39,7 @@ func TestAgentSendContinuationGate(t *testing.T) {
 			if tc.gate {
 				opts = append(opts, tool.WithPermissionCheck(perm.PermissionFunc(func(ctx context.Context, name string, input map[string]any) (bool, string) {
 					checks++
-					if name != tool.ToolAgent {
+					if name != tool.ToolSubagent {
 						t.Fatalf("wrong tool permission check: %s %+v", name, input)
 					}
 					if _, isCont := input["_continuation"]; isCont {
@@ -57,7 +57,7 @@ func TestAgentSendContinuationGate(t *testing.T) {
 			if tc.sender != "" {
 				ctx = tool.WithAgentID(ctx, tc.sender)
 			}
-			result, err := adapted.Run(ctx, ai.ToolCall{ID: "followup", Name: tool.ToolAgent, Input: string(input)})
+			result, err := adapted.Run(ctx, ai.ToolCall{ID: "followup", Name: tool.ToolSubagent, Input: string(input)})
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) || executor.runReq.ResumeTaskID != "" {
 					t.Fatalf("unexpected continuation: %+v %v %+v", result, err, executor.runReq)

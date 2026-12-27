@@ -40,7 +40,7 @@ func TestPrintUsesEffectiveToolAndPermissionSettings(t *testing.T) {
 		}
 		for _, schema := range params.Schemas() {
 			switch schema.Name {
-			case tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent, tool.ToolPeer, tool.ToolCron:
+			case tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolSubagent, tool.ToolPeer, tool.ToolCron:
 				t.Fatalf("headless print exposed unavailable tool %s", schema.Name)
 			}
 			if schema.Name == "Read" || (name != "" && schema.Name == "Edit") {

@@ -58,7 +58,7 @@ func TestAgentSendMissingRouteAfterRetirement(t *testing.T) {
 				return mail.ErrNoRecipient
 			})
 			input, _ := json.Marshal(map[string]string{"action": "continue", "name": "reviewer", "prompt": "follow up"})
-			_, err := adapted.Run(ctx, ai.ToolCall{ID: "retired-route", Name: tool.ToolAgent, Input: string(input)})
+			_, err := adapted.Run(ctx, ai.ToolCall{ID: "retired-route", Name: tool.ToolSubagent, Input: string(input)})
 			if calls != 1 {
 				t.Fatalf("retried missing route %d times", calls)
 			}
@@ -100,7 +100,7 @@ func TestAgentSendClosingHandoff(t *testing.T) {
 			adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, input map[string]any) (bool, string) {
 				if _, isCont := input["_continuation"]; isCont {
 					checks++
-					if name != tool.ToolAgent || worker.GetStatus().Status != task.StatusCompleted {
+					if name != tool.ToolSubagent || worker.GetStatus().Status != task.StatusCompleted {
 						t.Errorf("permission checked before exact execution retired: %s %+v", name, worker.GetStatus())
 					}
 					return scenario != "denied", "denied by policy"
@@ -136,7 +136,7 @@ func TestAgentSendClosingHandoff(t *testing.T) {
 			input, _ := json.Marshal(map[string]string{"action": "continue", "name": "reviewer", "prompt": "follow up"})
 			done := make(chan error, 1)
 			go func() {
-				_, err := adapted.Run(ctx, ai.ToolCall{ID: "handoff", Name: tool.ToolAgent, Input: string(input)})
+				_, err := adapted.Run(ctx, ai.ToolCall{ID: "handoff", Name: tool.ToolSubagent, Input: string(input)})
 				done <- err
 			}()
 			<-entered

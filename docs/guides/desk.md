@@ -92,7 +92,7 @@ Desk separates static system/tool prefixes, low-churn roster pushes (`<system-re
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
          + <behavior> + <rules> (Desk tools · DeskSession(status) for live state · untrusted <desk-report>)
 Tools:   DeskSession, DeskMessage, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
-         (Edit, Write, Agent, Peer, Skill, Cron, WebSearch, WebFetch & project memory disabled)
+         (Edit, Write, Subagent, Peer, Skill, Cron, WebSearch, WebFetch & project memory disabled)
 
 [Turn 1 — user asks "What are the sessions doing?"]
 User:    What are the sessions doing?

@@ -45,7 +45,7 @@ func TestSimplifyShipsAsBuiltinPromptCommand(t *testing.T) {
 		t.Fatal("builtin command needs a description for the /help listing")
 	}
 	instructions := pc.Instructions()
-	for _, want := range []string{"Phase 0", "Reuse", "Simplification", "Efficiency", "Altitude", "Agent tool"} {
+	for _, want := range []string{"Phase 0", "Reuse", "Simplification", "Efficiency", "Altitude", "Subagent tool"} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("simplify workflow should mention %q, got %d bytes", want, len(instructions))
 		}
