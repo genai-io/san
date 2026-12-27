@@ -244,7 +244,7 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 		if p.sel >= 0 && p.sel < len(p.data.Servers) {
 			desc = p.data.Servers[p.sel].Description
 		}
-		footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
+		footer := buildPanelFooter(th, desc, innerW)
 
 		budget := CardBodyHeight(ctx.Viewport.Height, false, false)
 		footerNeed := len(footer)
@@ -331,6 +331,9 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 			Body:          body,
 			MinBodyHeight: 8,
 			Footer:        footer,
+			Toast:         p.statusText,
+			ToastErr:      p.statusErr,
+			ToastWarn:     p.confirmDisconnectID != "",
 			Hints:         hints,
 		})
 	})

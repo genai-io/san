@@ -406,9 +406,8 @@ func formatPanelDescLines(th *theme.Theme, desc string, innerW int) []string {
 	if desc == "" {
 		return nil
 	}
-	rail := th.Style().Fg(th.Border).Faint().Render("│ ")
 	descStyle := th.Style().Fg(th.Muted).Italic()
-	lines := wrapStyled(desc, max(1, innerW-4), func(line string) string {
+	lines := wrapStyled(desc, max(1, innerW-2), func(line string) string {
 		return descStyle.Render(line)
 	})
 	if len(lines) > 2 {
@@ -416,24 +415,17 @@ func formatPanelDescLines(th *theme.Theme, desc string, innerW int) []string {
 	}
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = "  " + rail + l
+		out[i] = "  " + l
 	}
 	return out
 }
 
-func buildPanelFooter(th *theme.Theme, desc, statusText string, statusErr bool, innerW int) []string {
+func buildPanelFooter(th *theme.Theme, desc string, innerW int) []string {
+	divider := th.Style().Fg(th.Border).Faint().Render(strings.Repeat("┄", innerW))
 	footer := make([]string, 0, 3)
+	footer = append(footer, divider)
 	footer = append(footer, formatPanelDescLines(th, desc, innerW)...)
-	for len(footer) < 2 {
-		footer = append(footer, "")
-	}
-	if statusText != "" {
-		clr := th.Success
-		if statusErr {
-			clr = th.Error
-		}
-		footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(statusText, max(1, innerW-2), "…")))
-	} else {
+	for len(footer) < 3 {
 		footer = append(footer, "")
 	}
 	return footer
@@ -445,7 +437,7 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 	if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
 		desc = p.filteredTool[p.toolSel].Description
 	}
-	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
+	footer := buildPanelFooter(th, desc, innerW)
 
 	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
 	footerNeed := len(footer)
@@ -587,6 +579,8 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 		Body:          body,
 		MinBodyHeight: 8,
 		Footer:        footer,
+		Toast:         p.statusText,
+		ToastErr:      p.statusErr,
 		Hints:         "↑/↓ navigate · ←/→ or Enter adjust · Tab Policy · Esc close",
 	})
 }
@@ -597,7 +591,7 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 	if p.policySel >= 0 && p.policySel < len(p.data.Policy) {
 		desc = p.data.Policy[p.policySel].Description
 	}
-	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
+	footer := buildPanelFooter(th, desc, innerW)
 
 	var body []string
 	if len(p.data.Policy) == 0 {
@@ -642,6 +636,8 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 		Body:          body,
 		MinBodyHeight: 8,
 		Footer:        footer,
+		Toast:         p.statusText,
+		ToastErr:      p.statusErr,
 		Hints:         "↑/↓ navigate · ←/→ or Enter adjust · Tab Tools · Esc close",
 	})
 }
