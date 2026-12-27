@@ -92,6 +92,7 @@ type ToolsMCPPanel struct {
 	confirmDisconnectID string
 	statusText          string
 	statusErr           bool
+	statusGen           uint64
 
 	tabSpans    []tabSpan
 	tabRowY     int
@@ -160,18 +161,39 @@ func (p *ToolsMCPPanel) Reload(data ToolsMCPData) {
 }
 
 func (p *ToolsMCPPanel) SetStatus(text string, isErr bool) {
+	p.statusGen++
 	p.statusText = text
 	p.statusErr = isErr
 	p.Changed()
+}
+
+func (p *ToolsMCPPanel) StatusGen() uint64 {
+	return p.statusGen
 }
 
 func (p *ToolsMCPPanel) ClearStatus() {
 	if p.statusText == "" && !p.statusErr {
 		return
 	}
+	p.statusGen++
 	p.statusText = ""
 	p.statusErr = false
 	p.Changed()
+}
+
+func (p *ToolsMCPPanel) ClearStatusIfGen(gen uint64) {
+	if p.statusGen != gen {
+		return
+	}
+	p.ClearStatus()
+}
+
+func (p *ToolsMCPPanel) clearStatusSilent() {
+	if p.statusText != "" || p.statusErr {
+		p.statusGen++
+		p.statusText = ""
+		p.statusErr = false
+	}
 }
 
 func (p *ToolsMCPPanel) applyToolFilter() {
@@ -211,6 +233,7 @@ func (p *ToolsMCPPanel) clampSelections() {
 func (p *ToolsMCPPanel) HandleKey(k term.KeyEvent) bool {
 	if k.Code == term.KeyEscape {
 		if p.activeTab == 0 && len(p.query) > 0 {
+			p.clearStatusSilent()
 			p.query = nil
 			p.applyToolFilter()
 			p.clampSelections()
@@ -225,8 +248,7 @@ func (p *ToolsMCPPanel) HandleKey(k term.KeyEvent) bool {
 
 	if k.Code == term.KeyTab {
 		p.clearConfirmStatus()
-		p.statusText = ""
-		p.statusErr = false
+		p.clearStatusSilent()
 		if k.Mod.Has(term.ModShift) {
 			p.activeTab = (p.activeTab - 1 + len(toolsMCPTabs)) % len(toolsMCPTabs)
 		} else {
@@ -246,15 +268,13 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:
 		if len(p.filteredTool) > 0 {
-			p.statusText = ""
-			p.statusErr = false
+			p.clearStatusSilent()
 			p.toolSel = (p.toolSel - 1 + len(p.filteredTool)) % len(p.filteredTool)
 			p.Changed()
 		}
 	case term.KeyDown:
 		if len(p.filteredTool) > 0 {
-			p.statusText = ""
-			p.statusErr = false
+			p.clearStatusSilent()
 			p.toolSel = (p.toolSel + 1) % len(p.filteredTool)
 			p.Changed()
 		}
@@ -268,8 +288,7 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 		}
 	case term.KeyBackspace:
 		if len(p.query) > 0 {
-			p.statusText = ""
-			p.statusErr = false
+			p.clearStatusSilent()
 			p.query = p.query[:len(p.query)-1]
 			p.applyToolFilter()
 			p.toolSel = 0
@@ -284,8 +303,7 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 					p.cb.OnStepTool(p.filteredTool[p.toolSel], 1)
 				}
 			case 'u':
-				p.statusText = ""
-				p.statusErr = false
+				p.clearStatusSilent()
 				p.query = nil
 				p.applyToolFilter()
 				p.toolSel = 0
@@ -295,8 +313,7 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 			return true
 		}
 		if k.Rune >= 32 && k.Rune != 127 {
-			p.statusText = ""
-			p.statusErr = false
+			p.clearStatusSilent()
 			p.query = append(p.query, k.Rune)
 			p.applyToolFilter()
 			p.toolSel = 0
@@ -310,8 +327,7 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 func (p *ToolsMCPPanel) clearConfirmStatus() {
 	if p.confirmDisconnectID != "" {
 		p.confirmDisconnectID = ""
-		p.statusText = ""
-		p.statusErr = false
+		p.clearStatusSilent()
 	}
 }
 
@@ -323,16 +339,14 @@ func (p *ToolsMCPPanel) handleMCPKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:
 		p.clearConfirmStatus()
-		p.statusText = ""
-		p.statusErr = false
+		p.clearStatusSilent()
 		if total > 0 {
 			p.mcpSel = (p.mcpSel - 1 + total) % total
 			p.Changed()
 		}
 	case term.KeyDown:
 		p.clearConfirmStatus()
-		p.statusText = ""
-		p.statusErr = false
+		p.clearStatusSilent()
 		if total > 0 {
 			p.mcpSel = (p.mcpSel + 1) % total
 			p.Changed()
@@ -384,6 +398,7 @@ func (p *ToolsMCPPanel) handleMCPKey(k term.KeyEvent) bool {
 func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	if e.Type == term.MouseWheel {
 		if p.activeTab == 0 && len(p.filteredTool) > 0 {
+			p.clearStatusSilent()
 			if e.WheelDelta < 0 {
 				p.toolSel = max(0, p.toolSel-1)
 			} else {
@@ -393,6 +408,8 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		} else if p.activeTab == 1 {
 			total := len(p.data.Servers) + len(p.data.Policy)
 			if total > 0 {
+				p.clearConfirmStatus()
+				p.clearStatusSilent()
 				if e.WheelDelta < 0 {
 					p.mcpSel = max(0, p.mcpSel-1)
 				} else {
@@ -410,8 +427,7 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 					if p.activeTab != i {
 						p.activeTab = i
 						p.confirmDisconnectID = ""
-						p.statusText = ""
-						p.statusErr = false
+						p.clearStatusSilent()
 						p.Changed()
 					}
 					return tui.MouseResult{Handled: true}
@@ -425,8 +441,7 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				if p.toolSel == idx && p.cb.OnStepTool != nil {
 					p.cb.OnStepTool(p.filteredTool[idx], 1)
 				} else {
-					p.statusText = ""
-					p.statusErr = false
+					p.clearStatusSilent()
 					p.toolSel = idx
 					p.Changed()
 				}
@@ -445,6 +460,7 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				} else {
 					p.mcpSel = idx
 					p.clearConfirmStatus()
+					p.clearStatusSilent()
 					p.Changed()
 				}
 				return tui.MouseResult{Handled: true}
@@ -488,24 +504,31 @@ func formatPanelDescLines(th *theme.Theme, desc string, innerW int) []string {
 	return out
 }
 
-func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
-	p.firstRowY = CardBodyStartY(true, true)
+func buildPanelFooter(th *theme.Theme, desc, statusText string, statusErr bool, innerW int) []string {
 	footer := make([]string, 0, 3)
-	if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
-		footer = append(footer, formatPanelDescLines(th, p.filteredTool[p.toolSel].Description, innerW)...)
-	}
+	footer = append(footer, formatPanelDescLines(th, desc, innerW)...)
 	for len(footer) < 2 {
 		footer = append(footer, "")
 	}
-	if p.statusText != "" {
+	if statusText != "" {
 		clr := th.Success
-		if p.statusErr {
+		if statusErr {
 			clr = th.Error
 		}
-		footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(p.statusText, max(1, innerW-2), "…")))
+		footer = append(footer, "  "+th.Fg(clr, ansi.Truncate(statusText, max(1, innerW-2), "…")))
 	} else {
 		footer = append(footer, "")
 	}
+	return footer
+}
+
+func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
+	p.firstRowY = CardBodyStartY(true, true)
+	desc := ""
+	if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
+		desc = p.filteredTool[p.toolSel].Description
+	}
+	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
 	// Reserve a fixed footer budget (divider + 2 description lines + 1 status line)
 	// so navigating or toggling states never shifts scroll or resizes the card.
 	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
@@ -658,29 +681,22 @@ func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, 
 
 func (p *ToolsMCPPanel) renderMCPTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
 	p.firstRowY = CardBodyStartY(true, false)
-	var footer []string
+	desc := ""
 	total := len(p.data.Servers) + len(p.data.Policy)
 	if p.mcpSel >= 0 && p.mcpSel < len(p.data.Servers) {
-		footer = append(footer, formatPanelDescLines(th, p.data.Servers[p.mcpSel].Description, innerW)...)
+		desc = p.data.Servers[p.mcpSel].Description
 	} else if p.mcpSel >= len(p.data.Servers) && p.mcpSel < total {
-		it := p.data.Policy[p.mcpSel-len(p.data.Servers)]
-		footer = append(footer, formatPanelDescLines(th, it.Description, innerW)...)
+		desc = p.data.Policy[p.mcpSel-len(p.data.Servers)].Description
 	}
+	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
 
 	budget := CardBodyHeight(ctx.Viewport.Height, true, false)
-	totalFooter := len(footer)
-	if p.statusText != "" {
-		totalFooter++
-	}
-	footerNeed := totalFooter
-	if footerNeed > 0 {
-		footerNeed++
-	}
+	const fixedFooterNeed = 4 // divider + 2 description lines + 1 status line
 	policyNeed := len(p.data.Policy)
 	if policyNeed > 0 {
 		policyNeed++
 	}
-	serverVis := max(2, budget-footerNeed-policyNeed)
+	serverVis := max(2, budget-fixedFooterNeed-policyNeed)
 
 	if len(p.data.Servers) > serverVis {
 		if p.mcpSel < len(p.data.Servers) {

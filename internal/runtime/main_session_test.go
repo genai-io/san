@@ -369,6 +369,7 @@ func TestToolScriptRecordedSession(t *testing.T) {
 		}),
 		aitest.Says("all checked"),
 	)
+	var innerJudgeCalled atomic.Bool
 	params := BuildParams{
 		Provider:        headlessProvider{driver},
 		ModelID:         "fake",
@@ -376,7 +377,13 @@ func TestToolScriptRecordedSession(t *testing.T) {
 		SessionID:       mainSession.Session.ID(),
 		Recording:       mainSession.Session,
 		PermissionRules: policy.Decide,
-		DisabledTools:   map[string]bool{}, // ToolScript enabled
+		PermissionJudge: func(_ context.Context, name string, _ map[string]any, _ string) PermJudgeResult {
+			if name != tool.ToolToolScript {
+				innerJudgeCalled.Store(true)
+			}
+			return PermJudgeResult{Allow: true, Reason: "judge approved"}
+		},
+		DisabledTools: map[string]bool{}, // ToolScript enabled
 	}
 	rt := &Runtime{}
 	if err := rt.Start(params, nil); err != nil {
@@ -414,6 +421,9 @@ func TestToolScriptRecordedSession(t *testing.T) {
 				}
 				if !sawResult {
 					t.Fatal("missing recorded ToolScript result")
+				}
+				if innerJudgeCalled.Load() {
+					t.Fatal("PermissionJudge must not run for inner ToolScript sub-calls")
 				}
 				return
 			}

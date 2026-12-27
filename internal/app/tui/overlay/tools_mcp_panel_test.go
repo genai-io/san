@@ -110,15 +110,40 @@ func TestToolsMCPPanelThreeStateAndProgressiveCollapse(t *testing.T) {
 		t.Fatalf("cursor jumped after collapse: got %d, want 1", panel.mcpSel)
 	}
 
-	// Status text must not clip bottom policy rows, and switching tabs clears stale status.
+	// Status text must render on MCP tab (including errors & Ctrl+D confirm) without clipping policy rows.
 	panel.Reload(autoData)
 	panel.SetStatus("Saved · applies on next session", false)
-	renderedWithStatus := strings.Join(panel.Render(tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 20}}, 90), "\n")
+	gen1 := panel.StatusGen()
+	renderedWithStatus := ansi.Strip(strings.Join(panel.Render(tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 22}}, 90), "\n"))
+	if !strings.Contains(renderedWithStatus, "Saved · applies on next session") {
+		t.Fatalf("MCP tab failed to render status text:\n%s", renderedWithStatus)
+	}
 	if !strings.Contains(renderedWithStatus, "Above context") {
 		t.Fatalf("status line clipped bottom policy row:\n%s", renderedWithStatus)
 	}
+
+	// Ctrl+D confirmation prompt bumps statusGen so an older timer cannot clear it.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyUp}) // back to server 0
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	panel.ClearStatusIfGen(gen1) // stale timer must be ignored
+	renderedConfirm := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	if !strings.Contains(renderedConfirm, "Press Ctrl+D again to disconnect codegraph") {
+		t.Fatalf("MCP tab lost Ctrl+D confirm status:\n%s", renderedConfirm)
+	}
+	panel.ClearStatusIfGen(panel.StatusGen())
+	if panel.statusText != "" {
+		t.Fatalf("ClearStatusIfGen with matching gen did not clear statusText: %q", panel.statusText)
+	}
+
+	// Switching tabs and mouse wheel clear stale status.
+	panel.SetStatus("stale", false)
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	if panel.statusText != "" {
 		t.Fatalf("switching tabs left stale statusText: %q", panel.statusText)
+	}
+	panel.SetStatus("stale-wheel", false)
+	panel.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: 1})
+	if panel.statusText != "" {
+		t.Fatalf("mouse wheel left stale statusText: %q", panel.statusText)
 	}
 }
