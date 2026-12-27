@@ -11,6 +11,7 @@ import (
 
 	"github.com/genai-io/san/internal/runtime"
 
+	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/mcp"
@@ -85,6 +86,13 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	}
 
 	s.runtime.SetPluginRoot(pluginRoot)
+	if ext.SyncMCPSkills(s.mcp, s.runtimeBuildParams.Skills) {
+		s.reminders.RequeueProvider(reminder.ProviderSkillsDirectory)
+		if s.skillAutoDisabled && s.runtimeBuildParams.Skills != nil && s.runtimeBuildParams.Skills.HasModelInvocable() {
+			delete(s.runtimeBuildParams.DisabledTools, tool.ToolSkill)
+			s.skillAutoDisabled = false
+		}
+	}
 	s.lockMCPExposure()
 	s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
 	s.runtimeBuildParams.MCPTools = s.mcpDirectTools()

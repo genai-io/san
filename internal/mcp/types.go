@@ -160,6 +160,32 @@ type ServerPrompt struct {
 	MCPPrompt
 }
 
+// MCPSkillResource describes one file in a SEP-2640 skill manifest.
+type MCPSkillResource struct {
+	URI      string         `json:"uri"`
+	Digest   string         `json:"digest,omitempty"`
+	Size     int64          `json:"size,omitempty"`
+	MimeType string         `json:"mimeType,omitempty"`
+	Meta     map[string]any `json:"_meta,omitempty"`
+}
+
+// MCPSkill represents a SEP-2640 skill exposed by an MCP server.
+type MCPSkill struct {
+	URI          string             `json:"uri"`
+	Name         string             `json:"name"`
+	Description  string             `json:"description,omitempty"`
+	AllowedTools []string           `json:"allowedTools,omitempty"`
+	ArgumentHint string             `json:"argumentHint,omitempty"`
+	Resources    []MCPSkillResource `json:"resources,omitempty"`
+	Meta         map[string]any     `json:"_meta,omitempty"`
+}
+
+// ServerSkill pairs an MCPSkill with the owning server name.
+type ServerSkill struct {
+	Server string `json:"server"`
+	MCPSkill
+}
+
 // Server represents a connected MCP server with its current state
 type Server struct {
 	Config            ServerConfig          `json:"config"`
@@ -169,6 +195,8 @@ type Server struct {
 	Resources         []MCPResource         `json:"resources,omitempty"`
 	ResourceTemplates []MCPResourceTemplate `json:"resourceTemplates,omitempty"`
 	Prompts           []MCPPrompt           `json:"prompts,omitempty"`
+	Skills            []MCPSkill            `json:"skills,omitempty"`
 	ResourceCount     int                   `json:"resourceCount,omitempty"`
 	PromptCount       int                   `json:"promptCount,omitempty"`
+	SkillCount        int                   `json:"skillCount,omitempty"`
 }

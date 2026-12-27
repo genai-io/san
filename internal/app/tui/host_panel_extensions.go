@@ -241,7 +241,7 @@ func (h *Host) openLoopPanel() {
 
 func skillScopeIsUser(s skill.SkillScope) bool {
 	switch s {
-	case skill.ScopeClaudeUser, skill.ScopeUserPlugin, skill.ScopeUser:
+	case skill.ScopeMCP, skill.ScopeClaudeUser, skill.ScopeUserPlugin, skill.ScopeUser:
 		return true
 	}
 	return false
@@ -294,7 +294,9 @@ func (h *Host) openSkillsPanel() {
 			}
 			entries[name] = skillEntry{state: st, scope: sc, disableModelInvocation: sk.DisableModelInvocation}
 			var metaParts []string
-			if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
+			if sk.Scope == skill.ScopeMCP && sk.Namespace != "" {
+				metaParts = append(metaParts, "[MCP: "+sk.Namespace+"]")
+			} else if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
 				metaParts = append(metaParts, "[Plugin: "+sk.Namespace+"]")
 			}
 			if sk.DisableModelInvocation {
@@ -699,6 +701,13 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					}
 					srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools)
 					meta = fmt.Sprintf("connected · %d %s · ~%s", len(srv.Tools), toolWord, chat.FormatTokenCount(srvTok))
+					if len(srv.Skills) > 0 {
+						skillWord := "skills"
+						if len(srv.Skills) == 1 {
+							skillWord = "skill"
+						}
+						meta += fmt.Sprintf(" · %d %s", len(srv.Skills), skillWord)
+					}
 					if pinnedOnServer > 0 {
 						meta += fmt.Sprintf(" · ★ %d direct", pinnedOnServer)
 					}
@@ -783,21 +792,19 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 	}
 
 	var panel *overlay.ToolsMCPPanel
-	var statusGen uint64
 	var statusTimer *time.Timer
 	flashStatus := func(text string, isErr bool) {
-		statusGen++
-		gen := statusGen
 		if statusTimer != nil {
 			statusTimer.Stop()
 			statusTimer = nil
 		}
 		panel.SetStatus(text, isErr)
+		gen := panel.StatusGen()
 		if !isErr && h.engine != nil {
 			statusTimer = time.AfterFunc(2500*time.Millisecond, func() {
 				h.engine.Update(func() {
-					if statusGen == gen {
-						panel.ClearStatus()
+					if h.activeOverlayComp == panel {
+						panel.ClearStatusIfGen(gen)
 					}
 				})
 			})
@@ -914,7 +921,8 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			if h.settings != nil {
 				if err := h.settings.UpdateDeferredToolAt(entry.ID, nextPtr, setting.ScopeUser); err != nil {
-					panel.SetStatus(err.Error(), true)
+					panel.Reload(build())
+					flashStatus(err.Error(), true)
 					return
 				}
 				_ = h.settings.Reload(h.cwd)
@@ -1093,6 +1101,7 @@ func (h *Host) applyPersona(name string) {
 	}
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
+	ext.SyncMCPSkills(h.mcp, h.skills)
 	if h.reminders != nil {
 		h.reminders.RequeueSystemReminders()
 	}
@@ -1169,6 +1178,7 @@ func (h *Host) reloadPlugins() {
 	h.syncSettingsToHookEngine()
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
+	ext.SyncMCPSkills(h.mcp, h.skills)
 	if h.reminders != nil {
 		h.reminders.RequeueSystemReminders()
 	}

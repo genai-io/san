@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -40,6 +41,11 @@ type Registry struct {
 	// ClearPersona removes exactly them and restores the shadowed ones without
 	// touching skills.json. nil when no persona skills are loaded.
 	personaSkills []personaSkill
+
+	// mcpSkills stores the live ScopeMCP skills synchronized from connected MCP
+	// servers so persona load/clear cycles never resurrect disconnected MCP
+	// skills or lose live ones.
+	mcpSkills map[string]*Skill
 }
 
 // StateChangeObserver is the callback shape SetStateChangeObserver registers.
@@ -159,33 +165,36 @@ func (r *Registry) Get(name string) (*Skill, bool) {
 }
 
 // FindByPartialName finds a skill by partial name match.
-// It tries exact match first, then checks if name is a suffix (e.g., "commit" matches "git:commit").
+// It tries exact match first, then deterministically picks the highest-priority
+// scope matching as a suffix or case-insensitive full name.
 func (r *Registry) FindByPartialName(name string) *Skill {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	// Exact match first
 	if skill, ok := r.skills[name]; ok {
 		return skill
 	}
 
-	// Try suffix match (e.g., "commit" -> "git:commit")
-	name = strings.ToLower(name)
-	for fullName, skill := range r.skills {
-		// Check if name matches the part after ":"
-		if idx := strings.LastIndex(fullName, ":"); idx >= 0 {
-			shortName := strings.ToLower(fullName[idx+1:])
-			if shortName == name {
-				return skill
+	needle := strings.ToLower(name)
+	var best *Skill
+	var bestKey string
+	for fullName, sk := range r.skills {
+		matched := strings.ToLower(fullName) == needle
+		if !matched {
+			if idx := strings.LastIndex(fullName, ":"); idx >= 0 {
+				matched = strings.ToLower(fullName[idx+1:]) == needle
 			}
 		}
-		// Also try lowercase full match
-		if strings.ToLower(fullName) == name {
-			return skill
+		if !matched {
+			continue
+		}
+		if best == nil || sk.Scope > best.Scope || (sk.Scope == best.Scope && fullName < bestKey) {
+			best = sk
+			bestKey = fullName
 		}
 	}
 
-	return nil
+	return best
 }
 
 // List returns all skills sorted by full name (namespace:name).
@@ -332,10 +341,16 @@ func (r *Registry) PromptSection() string {
 			if len(skill.Scripts) > 0 {
 				resources = append(resources, fmt.Sprintf("%d scripts", len(skill.Scripts)))
 			}
-			if len(skill.References) > 0 {
-				resources = append(resources, fmt.Sprintf("%d refs", len(skill.References)))
+			refCount := len(skill.References)
+			if refCount == 0 {
+				refCount = len(skill.ResourceURIs)
 			}
-			sb.WriteString(fmt.Sprintf(" [%s]", strings.Join(resources, ", ")))
+			if refCount > 0 {
+				resources = append(resources, fmt.Sprintf("%d refs", refCount))
+			}
+			if len(resources) > 0 {
+				sb.WriteString(fmt.Sprintf(" [%s]", strings.Join(resources, ", ")))
+			}
 		}
 		sb.WriteString("\n")
 	}
@@ -360,9 +375,25 @@ func (r *Registry) SkillInvocationPrompt(name string) string {
 
 // InvocationPrompt renders the skill's instructions and resource paths without arguments.
 func (s *Skill) InvocationPrompt() string {
-	instructions := s.Instructions()
+	prompt, _ := s.InvocationPromptE()
+	return prompt
+}
+
+// InvocationPromptE renders the skill's instructions and resource paths,
+// surfacing any remote load or SHA-256 verification error.
+func (s *Skill) InvocationPromptE() (string, error) {
+	return s.InvocationPromptWithContext(context.Background())
+}
+
+// InvocationPromptWithContext renders the skill's instructions and resource
+// paths, propagating ctx to remote loaders.
+func (s *Skill) InvocationPromptWithContext(ctx context.Context) (string, error) {
+	instructions, err := s.InstructionsWithContext(ctx)
+	if err != nil {
+		return "", err
+	}
 	if instructions == "" {
-		return ""
+		return "", nil
 	}
 
 	var sb strings.Builder
@@ -383,12 +414,22 @@ func (s *Skill) InvocationPrompt() string {
 			}
 			sb.WriteString("\n")
 		}
+	} else if len(s.ResourceURIs) > 0 {
+		if s.Namespace != "" {
+			fmt.Fprintf(&sb, "Reference resources (use ReadMcpResource with server=%q when needed):\n", s.Namespace)
+		} else {
+			sb.WriteString("Reference resources (use ReadMcpResource when needed):\n")
+		}
+		for _, uri := range s.ResourceURIs {
+			fmt.Fprintf(&sb, "  - %s\n", uri)
+		}
+		sb.WriteString("\n")
 	}
 
 	sb.WriteString(instructions)
 	sb.WriteString("\n</skill-invocation>")
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // Count returns the total number of loaded skills.

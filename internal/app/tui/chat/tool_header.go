@@ -7,13 +7,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
-	"github.com/genai-io/sdk-go/pkg/agent/toolscript"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
 )
@@ -445,12 +443,6 @@ func settledToolHeading(th *theme.Theme, tc core.ToolCall, data ToolResultData, 
 		summary = formatToolResultSize(tc.Name, withoutRecall(data.Content))
 	case tool.ToolSkill:
 		summary = skillLoadStatus(data.Content)
-	case tool.ToolToolScript:
-		if rr, ok := data.Details.(*toolscript.RunResult); ok {
-			summary = formatToolScriptSummary(rr)
-		} else {
-			summary = formatLineCount(withoutRecall(data.Content))
-		}
 	}
 	if summary == "" {
 		return nil, false
@@ -571,47 +563,4 @@ func renderDecisionLines(th *theme.Theme, v *core.JudgeDecision, showReason bool
 		note += " · " + v.Reason
 	}
 	return renderAutopilotLines(th, note, !v.Approved, width)
-}
-
-func formatToolScriptSummary(rr *toolscript.RunResult) string {
-	if rr == nil {
-		return "done"
-	}
-	var parts []string
-	if len(rr.Calls) == 0 {
-		parts = append(parts, "0 calls")
-	} else {
-		counts := make(map[string]int)
-		var order []string
-		for _, c := range rr.Calls {
-			label := ToolDisplayName(c.Name)
-			if counts[label] == 0 {
-				order = append(order, label)
-			}
-			counts[label]++
-		}
-		names := make([]string, 0, min(3, len(order)))
-		for i, label := range order {
-			if i == 3 {
-				names = append(names, "…")
-				break
-			}
-			if counts[label] > 1 {
-				names = append(names, fmt.Sprintf("%s ×%d", label, counts[label]))
-			} else {
-				names = append(names, label)
-			}
-		}
-		noun := "calls"
-		if len(rr.Calls) == 1 {
-			noun = "call"
-		}
-		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(rr.Calls), noun, strings.Join(names, ", ")))
-	}
-	if rr.Elapsed >= time.Second {
-		parts = append(parts, fmt.Sprintf("%.1fs", rr.Elapsed.Seconds()))
-	} else if rr.Elapsed > 0 {
-		parts = append(parts, fmt.Sprintf("%dms", rr.Elapsed.Milliseconds()))
-	}
-	return strings.Join(parts, " · ")
 }

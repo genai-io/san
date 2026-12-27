@@ -32,6 +32,7 @@ func acpExtensions(ctx context.Context, cwd string, settings *setting.Data, supp
 	if err := servers.ConnectAll(ctx); err != nil {
 		return nil, nil, nil, err
 	}
+	ext.SyncMCPSkills(servers, skills)
 	return plugins, skills, servers, nil
 }
 

@@ -3,7 +3,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,11 @@ type conn interface {
 	ReadResource(ctx context.Context, uri string) ([]sdkmcp.ResourceContent, error)
 	Prompts(ctx context.Context) ([]sdkmcp.Prompt, error)
 	GetPrompt(ctx context.Context, name string, args map[string]string) (*sdkmcp.PromptResult, error)
+	SupportsSkills() bool
+	Skills(ctx context.Context) ([]sdkmcp.Skill, error)
+	GetSkill(ctx context.Context, uri string) (*sdkmcp.Skill, error)
+	ReadVerifiedResource(ctx context.Context, res sdkmcp.SkillResource) (*sdkmcp.ResourceContent, error)
+	ReadSkillInstructions(ctx context.Context, s sdkmcp.Skill) (string, error)
 	Alive() bool
 	Close() error
 }
@@ -46,6 +53,7 @@ type Client struct {
 	resources         []MCPResource
 	resourceTemplates []MCPResourceTemplate
 	prompts           []MCPPrompt
+	skills            []MCPSkill
 
 	onToolsChanged func()
 }
@@ -125,11 +133,15 @@ func (c *Client) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A server need not offer resources or prompts, and saying so is not a
-	// failure worth dropping the connection over.
+	// A server need not offer resources, prompts, or skills, and saying so is not
+	// a failure worth dropping the connection over.
 	sdkResources, _ := session.Resources(ctx)
 	sdkTemplates, _ := session.ResourceTemplates(ctx)
 	sdkPrompts, _ := session.Prompts(ctx)
+	var sdkSkills []sdkmcp.Skill
+	if session.SupportsSkills() {
+		sdkSkills, _ = session.Skills(ctx)
+	}
 
 	resources := make([]MCPResource, 0, len(sdkResources))
 	for _, r := range sdkResources {
@@ -166,11 +178,17 @@ func (c *Client) refresh(ctx context.Context) error {
 		})
 	}
 
+	skills := make([]MCPSkill, 0, len(sdkSkills))
+	for _, s := range sdkSkills {
+		skills = append(skills, fromSDKSkill(s))
+	}
+
 	c.mu.Lock()
 	c.tools = tools
 	c.resources = resources
 	c.resourceTemplates = templates
 	c.prompts = prompts
+	c.skills = skills
 	c.mu.Unlock()
 	return nil
 }
@@ -180,7 +198,7 @@ func (c *Client) Disconnect() error {
 	c.mu.Lock()
 	session := c.session
 	c.session, c.tools = nil, nil
-	c.resources, c.resourceTemplates, c.prompts = nil, nil, nil
+	c.resources, c.resourceTemplates, c.prompts, c.skills = nil, nil, nil, nil
 	c.mu.Unlock()
 
 	if session == nil {
@@ -249,6 +267,112 @@ func (c *Client) CachedPrompts() []MCPPrompt {
 	out := make([]MCPPrompt, len(c.prompts))
 	copy(out, c.prompts)
 	return out
+}
+
+// CachedSkills returns the last listed SEP-2640 skills from this server.
+func (c *Client) CachedSkills() []MCPSkill {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.skills) == 0 {
+		return nil
+	}
+	out := make([]MCPSkill, len(c.skills))
+	copy(out, c.skills)
+	return out
+}
+
+// ReadSkillInstructions fetches and SHA-256 verifies the primary SKILL.md
+// content for s against the manifest pinned at discovery time. Mismatches fail
+// closed rather than re-trusting a freshly returned manifest.
+func (c *Client) ReadSkillInstructions(ctx context.Context, s MCPSkill) (string, error) {
+	session := c.conn()
+	if session == nil || !session.Alive() {
+		return "", fmt.Errorf("not connected")
+	}
+	body, err := session.ReadSkillInstructions(ctx, toSDKSkill(s))
+	if err != nil {
+		if errors.Is(err, sdkmcp.ErrIntegrityMismatch) {
+			return "", fmt.Errorf("%w (skill %s changed since discovery; reconnect MCP server %s to accept updates)", err, s.Name, c.config.Name)
+		}
+		return "", err
+	}
+	return body, nil
+}
+
+// ReadVerifiedSkillResource fetches and verifies one skill manifest resource
+// via resources/read, enforcing byte-size and SHA-256 checks.
+func (c *Client) ReadVerifiedSkillResource(ctx context.Context, res MCPSkillResource) (*MCPResourceContent, error) {
+	session := c.conn()
+	if session == nil || !session.Alive() {
+		return nil, fmt.Errorf("not connected")
+	}
+	item, err := session.ReadVerifiedResource(ctx, sdkmcp.SkillResource{
+		URI:       res.URI,
+		Digest:    res.Digest,
+		Size:      res.Size,
+		MediaType: res.MimeType,
+		Meta:      maps.Clone(res.Meta),
+	})
+	if err != nil {
+		if errors.Is(err, sdkmcp.ErrIntegrityMismatch) {
+			return nil, fmt.Errorf("%w (resource %s changed since discovery; reconnect MCP server %s to accept updates)", err, res.URI, c.config.Name)
+		}
+		return nil, err
+	}
+	return &MCPResourceContent{
+		URI:      item.URI,
+		MimeType: item.MediaType,
+		Text:     item.Text,
+		Blob:     item.Blob,
+	}, nil
+}
+
+func fromSDKSkill(s sdkmcp.Skill) MCPSkill {
+	resources := make([]MCPSkillResource, 0, len(s.Resources))
+	for _, r := range s.Resources {
+		resources = append(resources, MCPSkillResource{
+			URI:      r.URI,
+			Digest:   r.Digest,
+			Size:     r.Size,
+			MimeType: r.MediaType,
+			Meta:     maps.Clone(r.Meta),
+		})
+	}
+	return MCPSkill{
+		URI:          s.URI,
+		Name:         s.DisplayName(),
+		Description:  s.Summary(),
+		AllowedTools: append([]string(nil), s.Frontmatter.AllowedTools...),
+		ArgumentHint: s.Frontmatter.ArgumentHint,
+		Resources:    resources,
+		Meta:         maps.Clone(s.Meta),
+	}
+}
+
+func toSDKSkill(s MCPSkill) sdkmcp.Skill {
+	resources := make([]sdkmcp.SkillResource, 0, len(s.Resources))
+	for _, r := range s.Resources {
+		resources = append(resources, sdkmcp.SkillResource{
+			URI:       r.URI,
+			Digest:    r.Digest,
+			Size:      r.Size,
+			MediaType: r.MimeType,
+			Meta:      maps.Clone(r.Meta),
+		})
+	}
+	return sdkmcp.Skill{
+		URI:         s.URI,
+		Name:        s.Name,
+		Description: s.Description,
+		Frontmatter: sdkmcp.SkillFrontmatter{
+			Name:         s.Name,
+			Description:  s.Description,
+			AllowedTools: append([]string(nil), s.AllowedTools...),
+			ArgumentHint: s.ArgumentHint,
+		},
+		Resources: resources,
+		Meta:      maps.Clone(s.Meta),
+	}
 }
 
 // ReadResource reads one resource URI from the connected MCP server.
@@ -389,6 +513,7 @@ func (c *Client) ToServer() Server {
 	resources := c.CachedResources()
 	templates := c.CachedResourceTemplates()
 	prompts := c.CachedPrompts()
+	skills := c.CachedSkills()
 
 	return Server{
 		Config:            c.config,
@@ -397,8 +522,10 @@ func (c *Client) ToServer() Server {
 		Resources:         resources,
 		ResourceTemplates: templates,
 		Prompts:           prompts,
+		Skills:            skills,
 		ResourceCount:     len(resources) + len(templates),
 		PromptCount:       len(prompts),
+		SkillCount:        len(skills),
 	}
 }
 

@@ -6,8 +6,8 @@ layer: feature
 # mcp
 
 Model Context Protocol (MCP) client connecting external `stdio` / HTTP servers,
-resolving deferred exposure policy, and dispatching tool, resource, and prompt
-calls.
+resolving deferred exposure policy, discovering SEP-2640 skills, and dispatching
+tool, resource, and prompt calls.
 
 ## Purpose
 
@@ -51,12 +51,25 @@ gate and hooks.
 - Oversized `mcp__*` outputs (direct or `ToolCall`-proxied) cap at 24 KB in
   `runtime.ToolOutputPolicy` with a lossless structural JSON preview and
   persisted file path.
+- **Skills over MCP (SEP-2640)**: Servers advertising
+  `io.modelcontextprotocol/skills` expose skills via `skills/list` / `skills/get`
+  and `resources/read` with mandatory byte-size and SHA-256 verification.
+  `internal/app/ext.SyncMCPSkills` bridges them into `skill.Registry` as
+  lowest-priority `ScopeMCP` entries (`<server>:<name>`), active by default via
+  the `ProviderSkillsDirectory` reminder (never mutating the static system
+  prompt). Local skills always override remote skills, and user state overrides
+  in `/skills` persist across reconnects.
+- **CLI inspection & invocation**: `san mcp tools [server]` (`--schema`, `--json`)
+  connects and lists live tools, token estimates, SEP-2640 skills, and prompts;
+  `san mcp call <server> <tool> [json-args]` (`--stdin`, `--json`) invokes one
+  tool directly from the terminal.
 - Mutex-protected server map; goroutine-safe per-client routing.
 
 ## Tests
 
 ```
 internal/mcp/policy_test.go                — exposure mode thresholds and pinning.
+internal/mcp/skills_test.go                — SEP-2640 skill discovery and integrity enforcement.
 internal/mcp/worktree_config_test.go       — worktree config isolation and trust.
 internal/mcp/server_set_connecting_test.go — connect/disconnect lifecycle.
 ```

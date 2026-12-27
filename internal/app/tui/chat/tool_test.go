@@ -396,4 +396,40 @@ func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 			t.Fatalf("error ToolScript card missing %q:\n%s", want, errPlain)
 		}
 	}
+
+	// Edge cases: rr == nil replay with "(no output)", embedded newlines/tabs/ANSI, narrow width, and click toggle.
+	replayTC := NewToolCall("ts-replay", tool.ToolToolScript, `{"code":"return;"}`, 4, 4)
+	replayTC.SetResult("(no output)", false, nil)
+	replayPlain := ansi.Strip(strings.Join(replayTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(replayPlain, "ToolScript · js sandbox · done") || strings.Contains(replayPlain, "1 line") {
+		t.Fatalf("replay (no output) header unexpected:\n%s", replayPlain)
+	}
+
+	dirtyTC := NewToolCall("ts-dirty", tool.ToolToolScript, `{"code":"const x = 1;\nreturn x;"}`, 4, 4)
+	dirtyTC.SetDecision(&core.JudgeDecision{Approved: true, Reason: "safe"})
+	dirtyTC.SetResult("line1\tcol2\nline2\nline3", false, &toolscript.RunResult{
+		Calls: []toolscript.CallSummary{{Name: "bad\nname", DurationMs: 5}},
+	})
+	for _, w := range []int{16, 80} {
+		for i, row := range dirtyTC.Render(ctx, w) {
+			if strings.Contains(row, "\n") {
+				t.Fatalf("ToolScript row %d at width %d contains embedded newline: %q", i, w, row)
+			}
+			if strings.Contains(ansi.Strip(row), "\t") {
+				t.Fatalf("ToolScript row %d at width %d contains unexpanded tab: %q", i, w, row)
+			}
+			if ansi.Width(row) > w {
+				t.Fatalf("ToolScript row %d exceeded width %d (%d): %q", i, w, ansi.Width(row), ansi.Strip(row))
+			}
+		}
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(dirtyTC.Render(ctx, 80), "\n")), "ctrl+e to expand") {
+		t.Fatalf("expected ctrl+e hint on omitted output")
+	}
+	if !dirtyTC.HandleClick(tui.MouseEvent{Y: 0, Height: 6}) || !dirtyTC.expanded {
+		t.Fatalf("expected click on collapsed ToolScript card to expand")
+	}
+	if !dirtyTC.HandleClick(tui.MouseEvent{Y: 0, Height: 10}) || dirtyTC.expanded {
+		t.Fatalf("expected click on expanded ToolScript header to collapse")
+	}
 }

@@ -73,7 +73,7 @@ func (r *ServerSet) ResourceTemplates() []ServerResourceTemplate {
 }
 
 // HasResources reports whether any connected MCP server advertises static
-// resources or resource URI templates.
+// resources, resource URI templates, or SEP-2640 skill reference resources.
 func (r *ServerSet) HasResources() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -82,11 +82,49 @@ func (r *ServerSet) HasResources() bool {
 		if !client.IsConnected() {
 			continue
 		}
-		if len(client.CachedResources()) > 0 || len(client.CachedResourceTemplates()) > 0 {
+		if len(client.CachedResources()) > 0 || len(client.CachedResourceTemplates()) > 0 || hasSkillReferenceResources(client.CachedSkills()) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasSkillReferenceResources(skills []MCPSkill) bool {
+	for _, sk := range skills {
+		for _, res := range sk.Resources {
+			if res.URI != "" && res.URI != sk.URI {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lookupSkillResource returns the manifest entry if uri belongs to a cached
+// SEP-2640 skill on serverName, so ReadMcpResource verifies its SHA-256 digest.
+func (r *ServerSet) lookupSkillResource(serverName, uri string) (MCPSkillResource, bool) {
+	client, ok := r.Client(serverName)
+	if !ok {
+		return MCPSkillResource{}, false
+	}
+	for _, sk := range client.CachedSkills() {
+		for _, res := range sk.Resources {
+			if res.URI == uri {
+				return res, true
+			}
+		}
+	}
+	return MCPSkillResource{}, false
+}
+
+// ReadVerifiedSkillResource fetches and verifies one skill manifest resource
+// from the named connected MCP server.
+func (r *ServerSet) ReadVerifiedSkillResource(ctx context.Context, serverName string, res MCPSkillResource) (*MCPResourceContent, error) {
+	client, ok := r.Client(serverName)
+	if !ok {
+		return nil, fmt.Errorf("MCP server not connected: %s", serverName)
+	}
+	return client.ReadVerifiedSkillResource(ctx, res)
 }
 
 // ReadResource reads a resource URI from a specific connected MCP server.
@@ -140,6 +178,39 @@ func (r *ServerSet) GetPrompt(ctx context.Context, serverName, name string, args
 		return nil, fmt.Errorf("MCP server not connected: %s", serverName)
 	}
 	return client.GetPrompt(ctx, name, args)
+}
+
+// Skills returns all SEP-2640 skills advertised across connected MCP servers.
+func (r *ServerSet) Skills() []ServerSkill {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var out []ServerSkill
+	for serverName, client := range r.clients {
+		if !client.IsConnected() {
+			continue
+		}
+		for _, s := range client.CachedSkills() {
+			out = append(out, ServerSkill{Server: serverName, MCPSkill: s})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Server != out[j].Server {
+			return out[i].Server < out[j].Server
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// ReadSkillInstructions fetches and verifies one SEP-2640 skill's primary
+// SKILL.md content from the named connected MCP server.
+func (r *ServerSet) ReadSkillInstructions(ctx context.Context, serverName string, s MCPSkill) (string, error) {
+	client, ok := r.Client(serverName)
+	if !ok {
+		return "", fmt.Errorf("MCP server not connected: %s", serverName)
+	}
+	return client.ReadSkillInstructions(ctx, s)
 }
 
 // FormatPromptCommand formats a connected MCP prompt as a slash-command name
@@ -263,9 +334,23 @@ func (t *readMcpResourceTool) Run(ctx context.Context, call ai.ToolCall) (agent.
 		return agent.TextResult("server and uri are required"), fmt.Errorf("server and uri are required")
 	}
 
-	contents, err := t.servers.ReadResource(ctx, server, uri)
-	if err != nil {
-		return agent.Result{}, err
+	var (
+		contents []MCPResourceContent
+		err      error
+	)
+	if skillRes, ok := t.servers.lookupSkillResource(server, uri); ok {
+		item, vErr := t.servers.ReadVerifiedSkillResource(ctx, server, skillRes)
+		if vErr != nil {
+			return agent.Result{}, vErr
+		}
+		if item != nil {
+			contents = []MCPResourceContent{*item}
+		}
+	} else {
+		contents, err = t.servers.ReadResource(ctx, server, uri)
+		if err != nil {
+			return agent.Result{}, err
+		}
 	}
 
 	out := make([]ToolResultContent, 0, len(contents))

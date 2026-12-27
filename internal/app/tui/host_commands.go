@@ -459,18 +459,24 @@ func (h *Host) handleSlashCommand(text string) bool {
 	// Support invocable enabled skills (/<skill-name> [args]).
 	if h.skills != nil {
 		if sk, ok := h.skills.Get(cmdName); ok && sk != nil && sk.IsEnabled() {
-			prompt := h.skills.SkillInvocationPrompt(sk.FullName())
-			if strings.TrimSpace(prompt) != "" {
-				userMsg := "/" + sk.FullName()
-				if args != "" {
-					userMsg += " " + args
-				}
-				if h.runtime != nil && !h.streaming {
-					h.runtime.SetPluginRoot(plugin.FindPluginRootForPath(sk.SkillDir))
-				}
-				h.submitOrQueueWithDisplay(prompt+"\n\n"+userMsg, userMsg)
+			prompt, err := sk.InvocationPromptE()
+			if err != nil {
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Skill /%s failed: %v", sk.FullName(), err))
 				return true
 			}
+			if strings.TrimSpace(prompt) == "" {
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Skill /%s has no instructions.", sk.FullName()))
+				return true
+			}
+			userMsg := "/" + sk.FullName()
+			if args != "" {
+				userMsg += " " + args
+			}
+			if h.runtime != nil && !h.streaming {
+				h.runtime.SetPluginRoot(plugin.FindPluginRootForPath(sk.SkillDir))
+			}
+			h.submitOrQueueWithDisplay(prompt+"\n\n"+userMsg, userMsg)
+			return true
 		}
 	}
 

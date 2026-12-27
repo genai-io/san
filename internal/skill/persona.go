@@ -31,7 +31,11 @@ func (r *Registry) LoadPersona(skillDirs []string, states map[string]string) {
 	var loaded []personaSkill
 	for _, s := range bundled {
 		fn := s.FullName()
-		loaded = append(loaded, personaSkill{fullName: fn, shadowed: r.skills[fn]})
+		shadowed := r.skills[fn]
+		if shadowed != nil && shadowed.Scope == ScopeMCP {
+			shadowed = nil
+		}
+		loaded = append(loaded, personaSkill{fullName: fn, shadowed: shadowed})
 		s.State = bundledState(states, s)
 		r.skills[fn] = s
 	}
@@ -55,6 +59,7 @@ func (r *Registry) clearPersonaLocked() {
 		}
 	}
 	r.personaSkills = nil
+	r.overlayMCPSkillsLocked()
 }
 
 // parsePersonaSkills parses the SKILL.md in each directory into a *Skill,

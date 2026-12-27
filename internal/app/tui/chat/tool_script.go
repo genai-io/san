@@ -20,7 +20,16 @@ func parseToolScriptCode(input string) string {
 	if json.Unmarshal([]byte(input), &params) != nil {
 		return ""
 	}
-	return strings.TrimSpace(normalizeNewlines(params.Code))
+	clean := ansi.Strip(normalizeNewlines(params.Code))
+	clean = strings.ReplaceAll(clean, "\t", "    ")
+	return strings.TrimSpace(clean)
+}
+
+func sanitizeScriptSingleLine(s string) string {
+	s = ansi.Strip(normalizeNewlines(s))
+	s = strings.ReplaceAll(s, "\t", "    ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.TrimSpace(visibleLine(s))
 }
 
 func bgEscapePrefix(th *theme.Theme, bg theme.Color) string {
@@ -37,7 +46,9 @@ func applySurfaceBg(styled, bgPrefix string) string {
 	if bgPrefix == "" {
 		return styled
 	}
-	return bgPrefix + strings.ReplaceAll(styled, "\x1b[0m", "\x1b[0m"+bgPrefix) + "\x1b[0m"
+	replaced := strings.ReplaceAll(styled, "\x1b[0m", "\x1b[0m"+bgPrefix)
+	replaced = strings.ReplaceAll(replaced, "\x1b[m", "\x1b[m"+bgPrefix)
+	return bgPrefix + replaced + "\x1b[0m"
 }
 
 // renderToolScriptCard renders ToolScript as a sandboxed tool orchestrator,
@@ -79,7 +90,7 @@ func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 
 	outRows, omittedOutLabel := t.toolScriptOutputRows(rawContent, outRoom)
 	allowExpandHint := !t.dockedModal && t.status != ToolAwaitingApproval
-	t.foldable = t.expanded || code != "" || omittedOutLabel != "" || (rr != nil && len(rr.Calls) > 0)
+	t.foldable = t.expanded || code != "" || omittedOutLabel != "" || (rr != nil && len(rr.Calls) > 0) || (t.status == ToolError && strings.TrimSpace(rawContent) != "")
 	t.headerRows = 1
 
 	showHeaderHint := !t.expanded && allowExpandHint && t.foldable && omittedOutLabel == "" && t.status != ToolRunning
@@ -88,7 +99,9 @@ func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 	}
 
 	if t.decision != nil {
-		rows = append(rows, renderDecisionLines(th, t.decision, t.expanded || t.status == ToolError, effectiveOutW)...)
+		for _, dl := range renderDecisionLines(th, t.decision, t.expanded || t.status == ToolError, effectiveOutW) {
+			rows = append(rows, ansi.Truncate(dl, effectiveOutW, ""))
+		}
 	}
 
 	if t.expanded {
@@ -121,8 +134,14 @@ func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 			railItems = append(railItems, th.Fg(outClr, ol))
 		}
 		if omittedOutLabel != "" {
-			hint := appendExpandHint(omittedOutLabel, outRoom, allowExpandHint)
-			railItems = append(railItems, th.Style().Fg(th.Dim).Italic().Render(hint))
+			hint := omittedOutLabel
+			if allowExpandHint {
+				const suffix = " · ctrl+e to expand"
+				if ansi.Width(hint)+ansi.Width(suffix) <= outRoom {
+					hint += suffix
+				}
+			}
+			railItems = append(railItems, th.Style().Fg(th.Dim).Italic().Render(ansi.Truncate(hint, outRoom, "…")))
 		}
 	}
 
@@ -169,8 +188,10 @@ func (t *ToolCall) renderToolScriptHeader(th *theme.Theme, rr *toolscript.RunRes
 				parts = append(parts, th.Fg(th.Dim, el))
 			}
 		}
-		if t.progress != nil && t.progress.Counter != "" {
-			parts = append(parts, th.Fg(th.Dim, t.progress.Counter))
+		if t.progress != nil {
+			if counter := sanitizeScriptSingleLine(t.progress.Counter); counter != "" {
+				parts = append(parts, th.Fg(th.Dim, counter))
+			}
 		}
 	case ToolAwaitingApproval:
 		parts = append(parts, th.Fg(th.Warning, "waiting for approval"))
@@ -190,7 +211,7 @@ func (t *ToolCall) renderToolScriptHeader(th *theme.Theme, rr *toolscript.RunRes
 			if el := formatScriptDuration(rr.Elapsed); el != "" {
 				parts = append(parts, th.Fg(th.Dim, el))
 			}
-		} else if trimmed := strings.TrimSpace(rawContent); trimmed != "" {
+		} else if trimmed := strings.TrimSpace(rawContent); trimmed != "" && trimmed != "(no output)" {
 			parts = append(parts, th.Fg(th.Dim, formatLineCount(trimmed)))
 		} else {
 			parts = append(parts, th.Fg(th.Dim, "done"))
@@ -286,8 +307,12 @@ func renderToolScriptCallsSummary(th *theme.Theme, calls []toolscript.CallSummar
 	index := make(map[callGroupKey]int, len(calls))
 	var groups []callGroup
 	for _, c := range calls {
+		label := sanitizeScriptSingleLine(ToolDisplayName(c.Name))
+		if label == "" {
+			label = "tool"
+		}
 		key := callGroupKey{
-			label:  ToolDisplayName(c.Name),
+			label:  label,
 			failed: c.Error != "",
 		}
 		if idx, ok := index[key]; ok {
@@ -337,7 +362,10 @@ func renderToolScriptCallsExpanded(th *theme.Theme, calls []toolscript.CallSumma
 	sep := th.Fg(th.Dim, " · ")
 	rows := make([]string, 0, len(calls))
 	for _, c := range calls {
-		label := ToolDisplayName(c.Name)
+		label := sanitizeScriptSingleLine(ToolDisplayName(c.Name))
+		if label == "" {
+			label = "tool"
+		}
 		var line string
 		if c.Error != "" {
 			line = th.Fg(th.Error, "✗ ") + th.Fg(th.Error, label)
@@ -349,7 +377,7 @@ func renderToolScriptCallsExpanded(th *theme.Theme, calls []toolscript.CallSumma
 		}
 		if c.Error != "" {
 			errLine, _, _ := strings.Cut(strings.TrimSpace(normalizeNewlines(c.Error)), "\n")
-			if errLine = visibleLine(errLine); errLine != "" {
+			if errLine = sanitizeScriptSingleLine(errLine); errLine != "" {
 				line += sep + th.Fg(th.Error, errLine)
 			}
 		}
@@ -409,14 +437,14 @@ func (t *ToolCall) toolScriptOutputRows(rawContent string, outRoom int) (rows []
 	}
 	if t.status == ToolError {
 		if !t.expanded {
-			reason := firstFailureLine(rawContent)
+			reason := strings.ReplaceAll(firstFailureLine(rawContent), "\t", "    ")
 			if reason != "" {
 				return []string{ansi.Truncate(reason, outRoom, "…")}, ""
 			}
 			return nil, ""
 		}
 		for _, line := range normalizeDisplayLines(rawContent) {
-			clean := visibleLine(line)
+			clean := strings.ReplaceAll(visibleLine(line), "\t", "    ")
 			for _, w := range ansi.Wrap(clean, outRoom) {
 				rows = append(rows, w)
 			}
@@ -429,7 +457,7 @@ func (t *ToolCall) toolScriptOutputRows(rawContent string, outRoom int) (rows []
 	}
 	var all []string
 	for _, line := range normalizeDisplayLines(trimmed) {
-		clean := visibleLine(line)
+		clean := strings.ReplaceAll(visibleLine(line), "\t", "    ")
 		if t.expanded {
 			all = append(all, ansi.Wrap(clean, outRoom)...)
 		} else {
