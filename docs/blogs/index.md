@@ -4,8 +4,8 @@
 
 | English | 简体中文 |
 |---|---|
-| [Tool scaling is a prefix-stability problem](tool-loading-and-mcp.md) | [工具越多越贵，不只是 token 问题：San 的工具加载与 MCP 演进](tool-loading-and-mcp.zh.md) |
-| [Stop using the LLM as a JSON pipe: why we built ToolScript](toolscript-code-mode.md) | [别让大模型当人肉 JSON 管道：我们为什么用 Wasm 沙箱做 ToolScript](toolscript-code-mode.zh.md) |
+| [Tool Scaling Is a Cache Problem](tool-loading-and-mcp.md) | [工具越多越贵，根源在缓存](tool-loading-and-mcp.zh.md) |
+| [Stop Using the LLM as a JSON Pipe](toolscript-code-mode.md) | [别让大模型当 JSON 管道](toolscript-code-mode.zh.md) |
 
 ## Multi-Session & Automation · 多会话协作与自动化
 
