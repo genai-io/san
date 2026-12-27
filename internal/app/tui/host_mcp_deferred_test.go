@@ -2,12 +2,14 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/tui-go/term"
 )
 
 func TestHostUnifiedDeferredColdStartLockAndBuiltinDefer(t *testing.T) {
@@ -69,5 +71,46 @@ func TestHostUnifiedDeferredColdStartLockAndBuiltinDefer(t *testing.T) {
 	s := core.ToolSchema{Name: "mcp__github__get_pr", Description: "Fetch a PR"}
 	if mcp.EstimateToolTokens(s) != core.EstimateToolSchemaTokens(s) {
 		t.Fatal("mcp.EstimateToolTokens drifted from core.EstimateToolSchemaTokens")
+	}
+}
+
+func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h, ht := newTestHost(t, 120, 40)
+	h.settings = setting.New(&setting.Data{})
+
+	h.Submit("/tools")
+	h.Engine().RenderNow()
+	screen := strings.Join(ht.ScreenLines(), "\n")
+
+	for _, want := range []string{"● Read", "◐ WebFetch", "○ Cron", "◆ ToolSearch", "● CallTool"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("/tools screen missing %q:\n%s", want, screen)
+		}
+	}
+
+	// Filter to Cron and press Enter to enable a factory default-disabled tool.
+	for _, r := range "Cron" {
+		h.Engine().DispatchEvent(term.KeyEvent{Rune: r})
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "● Cron") || !strings.Contains(screen, "Cron enabled") {
+		t.Fatalf("expected Cron to toggle on from default-disabled:\n%s", screen)
+	}
+	if h.effectiveDisabledTools()[tool.ToolCron] {
+		t.Fatal("expected Cron to be enabled in effectiveDisabledTools")
+	}
+
+	// Pressing Enter again returns Cron to off.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "○ Cron") {
+		t.Fatalf("expected Cron to toggle back off:\n%s", screen)
+	}
+	if !h.effectiveDisabledTools()[tool.ToolCron] {
+		t.Fatal("expected Cron to be disabled again in effectiveDisabledTools")
 	}
 }

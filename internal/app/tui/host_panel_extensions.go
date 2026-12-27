@@ -481,9 +481,17 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 		activeDeferredCount := 0
 		offCount := 0
 
-		var toolEntries []overlay.ToolEntry
+		var builtinEntries []overlay.ToolEntry
 		if h.tools != nil {
-			names := h.tools.List()
+			rawNames := h.tools.List()
+			names := make([]string, 0, len(rawNames))
+			for _, raw := range rawNames {
+				name := raw
+				if t, ok := h.tools.Get(raw); ok && t != nil && t.Name() != "" {
+					name = t.Name()
+				}
+				names = append(names, name)
+			}
 			sort.Strings(names)
 			for _, name := range names {
 				desc := ""
@@ -528,7 +536,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				if !disabled[name] && activeDef {
 					activeDeferredCount++
 				}
-				toolEntries = append(toolEntries, overlay.ToolEntry{
+				builtinEntries = append(builtinEntries, overlay.ToolEntry{
 					ID:          name,
 					Name:        name,
 					Meta:        meta,
@@ -537,6 +545,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				})
 			}
 		}
+		var mcpEntries []overlay.ToolEntry
 		if h.mcp != nil {
 			schemas := h.mcp.ToolSchemas()
 			sort.Slice(schemas, func(i, j int) bool { return schemas[i].Name < schemas[j].Name })
@@ -596,7 +605,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					directCount++
 					directTok += tok
 				}
-				toolEntries = append(toolEntries, overlay.ToolEntry{
+				mcpEntries = append(mcpEntries, overlay.ToolEntry{
 					ID:          schema.Name,
 					Name:        schema.Name,
 					Meta:        meta,
@@ -608,9 +617,11 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 		}
 
-		// Show ToolSearch/CallTool when deferred tools are active.
-		// ToolSearch is managed while deferred tools exist; CallTool can be toggled
-		// off to switch ToolSearch into promote mode (loads tools directly into req.Tools).
+		// Show ToolSearch/CallTool right after built-in tools (above MCP tools)
+		// when deferred tools are active. ToolSearch is managed while deferred
+		// tools exist; CallTool can be toggled off to switch ToolSearch into
+		// promote mode (loads searched tools directly into req.Tools).
+		var systemEntries []overlay.ToolEntry
 		showManaged := activeDeferredCount > 0 || deferredCount > 0 || h.mcpDeferredActive(decision.Mode, activeOverrides, disabled)
 		if showManaged {
 			promoteMode := disabled[tool.ToolCallTool]
@@ -630,7 +641,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			directCount++
 			directTok += searchTok
-			toolEntries = append(toolEntries, overlay.ToolEntry{
+			systemEntries = append(systemEntries, overlay.ToolEntry{
 				ID:          searchSchema.Name,
 				Name:        searchSchema.Name,
 				Meta:        searchMeta,
@@ -653,7 +664,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				directCount++
 				directTok += callTok
 			}
-			toolEntries = append(toolEntries, overlay.ToolEntry{
+			systemEntries = append(systemEntries, overlay.ToolEntry{
 				ID:          callSchema.Name,
 				Name:        callSchema.Name,
 				Meta:        callMeta,
@@ -661,6 +672,11 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				State:       callState,
 			})
 		}
+
+		toolEntries := make([]overlay.ToolEntry, 0, len(builtinEntries)+len(systemEntries)+len(mcpEntries))
+		toolEntries = append(toolEntries, builtinEntries...)
+		toolEntries = append(toolEntries, systemEntries...)
+		toolEntries = append(toolEntries, mcpEntries...)
 
 		var tagParts []string
 		tagParts = append(tagParts, fmt.Sprintf("%d direct (%s)", directCount, chat.FormatTokenCount(directTok)))
@@ -751,10 +767,10 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 		if envOverride {
 			loadingVal += " (env)"
 		}
-		loadingDesc := "Decide direct or deferred at session start using the limits below."
+		loadingDesc := "Evaluate direct vs deferred on a fresh cache (start, /compact, /model)."
 		switch loading {
 		case setting.MCPToolLoadingDeferred:
-			loadingDesc = "Always defer MCP tools behind ToolSearch and CallTool (except ★ direct overrides)."
+			loadingDesc = "Always defer MCP tools behind ToolSearch (except ★ direct overrides)."
 		case setting.MCPToolLoadingDirect:
 			loadingDesc = "Always expose enabled MCP tools directly in the model request."
 		default:
@@ -788,7 +804,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					ID:          "defer_tools",
 					Label:       "Above tools",
 					Value:       toolsVal,
-					Description: "Auto-defer when enabled MCP tools exceed this count at session start.",
+					Description: "Auto-defer when enabled MCP tools exceed this count.",
 					Indented:    true,
 				},
 				overlay.MCPPolicyItem{
@@ -829,9 +845,17 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			if h.settings != nil {
 				var ptr *bool
+				defaultDisabled := setting.IsDefaultDisabledTool(entry.ID)
 				if nowDisabled {
-					v := true
-					ptr = &v
+					if !defaultDisabled {
+						v := true
+						ptr = &v
+					}
+				} else {
+					if defaultDisabled {
+						v := false
+						ptr = &v
+					}
 				}
 				_ = h.settings.UpdateDisabledToolAt(entry.ID, ptr, setting.ScopeUser)
 				_ = h.settings.Reload(h.cwd)
