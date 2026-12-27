@@ -36,10 +36,11 @@ func (p ToolOutputPolicy) Filter(_ context.Context, c sdkagent.PostToolContext) 
 	full := c.Result.Content.Text()
 	effName := tool.ResolveToolCallName(c.Call.Name, c.Call.Input)
 	isMCP := strings.HasPrefix(effName, "mcp__")
+	isScript := effName == tool.ToolToolScript
 
 	threshold := defaultOverflowThreshold
 	previewSize := defaultPreviewSize
-	if isMCP {
+	if isMCP || isScript {
 		threshold = mcpOverflowThreshold
 		previewSize = mcpPreviewSize
 	}
@@ -52,7 +53,7 @@ func (p ToolOutputPolicy) Filter(_ context.Context, c sdkagent.PostToolContext) 
 	case tool.IsShellTool(effName):
 		tail := core.UTF8Suffix(full, previewSize)
 		preview = fmt.Sprintf("[Showing last %d of %d bytes]\n\n%s", len(tail), len(full), tail)
-	case isMCP:
+	case isMCP || isScript:
 		if structured, ok := formatJSONOutputPreview(full, previewSize); ok {
 			preview = structured
 		} else {

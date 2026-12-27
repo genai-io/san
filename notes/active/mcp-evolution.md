@@ -1,6 +1,6 @@
 # MCP & Tool Evolution
 
-> Status: P0 merged (PR #1014) · P1 merged (PR #1015) · P1.5 (`Peer` multi-session unification) in progress · P2–P3 & Blog planned.
+> Status: P0 merged (#1014) · P1 merged (#1015) · P1.5 merged (#1016, #1018, #1019) · P2 (`ToolScript` / Code Mode) in progress (`sdk-go#129` + `san`) · P3 & Blog planned.
 
 ## Core Design Decisions
 
@@ -22,6 +22,30 @@
   - `ToolOutputPolicy` caps `mcp__*` (direct & `ToolCall`) at 24 KB with lossless structural JSON preview + persisted file path.
 - **`san` vs `sdk-go`**: Protocol/sandbox primitives in `sdk-go`; policy, permissions, hooks, and UI in `san`.
 
+## P2 Design: Sandboxed JS `ToolScript` (Code Mode)
+
+- **Naming**: Exposed as **`ToolScript`** alongside `ToolSearch` / `ToolCall` (`Tool*` trio); docs and `/tools` explicitly note it is San's **Code Mode** (comparable to `codemode` in Pi / Claude Code).
+- **Stack**: `github.com/fastschema/qjs` (`wazero` pure Go, zero CGO + embedded QuickJS-NG `.wasm`, ES2023 + `async/await` + `Promise.all`, `DisableFilesystem: true`, no host env/network) in `sdk-go/pkg/agent/toolscript`.
+- **Sandbox API (3 primitives only)**: `tools.search(query?)`, `await tools.call(name, args)` (auto-parses JSON responses, goroutine-backed `Promise.all` concurrency), `console.log(...)`.
+- **Tool-agnostic & permission-safe**: `tools.call` routes through San's normal tool registry, `PermissionGate`, and `PreToolUse`/`PostToolUse` hooks — orchestrating **both MCP tools and built-in tools (`Bash`, `Read`, `Edit`, …)** without letting Wasm touch the host directly (excludes `ToolScript`/`ToolSearch`/`ToolCall`).
+- **Guardrails & exposure**: Ships `○ off` by default (opt-in via `/tools` or `"disabledTools": { "ToolScript": false }`, zero extra `mcp.toolLoading` enum needed); hard limits `60s` timeout, `30` calls, `32 MiB` memory, `512 KiB` stack, `8` concurrency, `16 KiB` log buffer, and 24 KB `ToolOutputPolicy`. TUI streams child calls live via `agent.Report` and folds finished scripts to a 1-line summary.
+- **Example orchestration (GitHub + Linear MCP / built-in `Bash`)**:
+
+```js
+// 1 turn: fetch 20 PRs (42 KB stays inside Wasm), check CI in parallel, update Linear (each write hits PermissionGate), return 2 compact rows.
+const prs = await tools.call("mcp__github__list_prs", { repo: "genai-io/san", state: "open", per_page: 20 });
+const stale = prs.filter(p => Date.now() - Date.parse(p.updated_at) > 86400e3);
+const checks = await Promise.all(
+  stale.map(p => tools.call("mcp__github__get_checks", { repo: "genai-io/san", pr: p.number }))
+);
+const failed = stale.filter((_, i) => checks[i].conclusion === "failure");
+for (const p of failed) {
+  const issueId = p.title.match(/SAN-\d+/)?.[0];
+  if (issueId) await tools.call("mcp__linear__update_issue", { id: issueId, state: "blocked" });
+}
+return failed.map(p => ({ pr: p.number, title: p.title, author: p.user.login }));
+```
+
 ## Coding Agent Comparison (Blog Reference)
 
 | Agent | Strategy | Trade-off |
@@ -29,7 +53,7 @@
 | **Claude Code** | `ToolSearch` + native `defer_loading` + experimental JS Code Mode | Deepest Anthropic integration; `defer_loading` tied to vendor API. |
 | **Pi** | Minimal 4-tool core + Pi 1.0 Native MCP + QuickJS `Codemode` | Top context hygiene & composability; JS-centric workflow. |
 | **Codex CLI** | Compact core + Responses `tool_search` + `defer_loading` | Strong Responses integration; lacks per-tool pinning. |
-| **San** | Provider-agnostic `ToolSearch`/`ToolCall` (Proxy + Promote) + `★ direct` pinning + Pi defaults + atomic `Subagent` & `Peer` | Works across OpenAI/Anthropic/Gemini/Copilot with warm prompt cache. |
+| **San** | Provider-agnostic `ToolSearch`/`ToolCall` (Proxy + Promote) + `★ direct` pinning + Pi defaults + atomic `Subagent` & `Peer` + optional `CodeMode` | Works across OpenAI/Anthropic/Gemini/Copilot with warm prompt cache. |
 
 ## Roadmap
 
@@ -37,7 +61,7 @@
 | --- | --- | --- |
 | **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
 | **P1** | Merged (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
-| **P1.5** | Merged (#1016) + #1018 | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag, rename `Agent` → `Subagent`, 4 crisp Desk tools (`SessionInspect`/`SessionSend`/`SessionControl`/`SessionHandoff`), retire `SendMessage`/`/group`/`DeskGroup` & stale docs |
-| **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`) |
+| **P1.5** | Merged (#1016, #1018, #1019) | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag, rename `Agent` → `Subagent`, 4 crisp Desk tools (`SessionInspect`/`SessionSend`/`SessionControl`/`SessionHandoff`), retire `SendMessage`/`/group`/`DeskGroup` & stale docs |
+| **P2** | In progress (`sdk-go#129` + `san`) | `sdk-go/pkg/agent/toolscript` (`wazero` + QuickJS-NG) + `san` `ToolScript` (Code Mode, opt-in via `/tools`, MCP + built-ins like `Bash` via permission/hook gate) + TUI live child-call progress & summary |
 | **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
 | **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session Tree subagent export/drill-down |

@@ -178,14 +178,18 @@ func (p BuildParams) Schemas() []core.ToolSchema {
 }
 
 // ToolSchemas returns the tool definitions an agent built from p sends, MCP
-// tools and ToolSearch/ToolCall included, in the order it sends them.
+// tools and ToolSearch/ToolCall/ToolScript included, in the order it sends them.
 func (p BuildParams) ToolSchemas() []core.ToolSchema {
 	tools := tool.AdaptToolRegistry(p.Schemas(), func() string { return p.CWD })
-	p.applyTools(tools)
+	p.applyTools(tools, nil, nil)
 	return tools.Schemas()
 }
 
-func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
+func (p BuildParams) applyTools(
+	tools *core.Tools,
+	gateRef *core.Gate,
+	postTool func(ctx context.Context, call ai.ToolCall, res sdkagent.Result, err error),
+) func() []core.Tool {
 	var deferredStatic []core.Tool
 	if len(p.DeferredTools) > 0 {
 		for _, t := range tools.All() {
@@ -213,6 +217,7 @@ func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
 		}
 		tools.Add(t, "mcp:"+t.Schema().Name)
 	}
+	var deferredCatalog func() []core.Tool
 	hasDeferredMCP := p.DeferredActive || (p.DeferredMCP != nil && len(p.DeferredMCP()) > 0)
 	if len(deferredStatic) > 0 || hasDeferredMCP {
 		deferredMCP := p.DeferredMCP
@@ -233,14 +238,43 @@ func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
 				tools.Add(item, "promoted:"+item.Schema().Name)
 			})
 			tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
-			return nil
+		} else {
+			searchTool, callTool := tool.NewDeferredTools(catalog)
+			tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
+			tools.Add(callTool, "deferred:"+tool.ToolToolCall)
+			deferredCatalog = catalog
 		}
-		searchTool, callTool := tool.NewDeferredTools(catalog)
-		tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
-		tools.Add(callTool, "deferred:"+tool.ToolToolCall)
-		return catalog
 	}
-	return nil
+	if !p.DisabledTools[tool.ToolToolScript] {
+		deferredMCP := p.DeferredMCP
+		scriptCatalog := func() []core.Tool {
+			direct := tools.All()
+			var extra []core.Tool
+			if deferredMCP != nil {
+				extra = deferredMCP()
+			}
+			out := make([]core.Tool, 0, len(direct)+len(deferredStatic)+len(extra))
+			out = append(out, direct...)
+			out = append(out, deferredStatic...)
+			out = append(out, extra...)
+			return out
+		}
+		var gate core.Gate
+		if gateRef != nil {
+			gate = func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
+				if *gateRef == nil {
+					return sdkagent.Decision{}, nil
+				}
+				return (*gateRef)(ctx, call)
+			}
+		}
+		tools.Add(tool.NewToolScriptTool(tool.ToolScriptConfig{
+			Catalog:  scriptCatalog,
+			Gate:     gate,
+			PostTool: postTool,
+		}), "script:"+tool.ToolToolScript)
+	}
+	return deferredCatalog
 }
 
 // DeferredBuiltinNames returns the enabled built-in/native tool names that
@@ -380,7 +414,21 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		return ag.Messages()
 	}))
 	tools := tool.AdaptToolRegistry(schemas, cwdFunc, adaptOpts...)
-	deferredCatalog := p.applyTools(tools)
+	var scriptGate core.Gate
+	scriptPostTool := func(_ context.Context, call ai.ToolCall, res sdkagent.Result, err error) {
+		eng, ok := p.HookEngine.(*hook.Engine)
+		if !ok || eng == nil {
+			return
+		}
+		tr := core.ToolResult{
+			ToolCallID: call.ID,
+			ToolName:   call.Name,
+			Content:    sdkagent.ResultContent(res, err),
+			IsError:    err != nil,
+		}
+		PostTool(tr, tool.PopSideEffect(call.ID), eng, WorkspaceCallbacks{})
+	}
+	deferredCatalog := p.applyTools(tools, &scriptGate, scriptPostTool)
 
 	compactClient := client
 	if p.CompactClient != nil {
@@ -480,6 +528,10 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			return false
 		})
 	}
+	wrappedGate := func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
+		return permissionGate(core.WithToolCallID(toolContext(ctx), call.Call.ID), call)
+	}
+	scriptGate = wrappedGate
 	if err := p.recordCatalogues(sys, tools); err != nil {
 		pg.Close()
 		return nil, nil, err
@@ -495,11 +547,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			Budget:    client.CompactionThresholdFunc(p.CompactionPolicy),
 			Summarize: compactFunc,
 		},
-		System: sys,
-		Tools:  tools,
-		Gate: func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
-			return permissionGate(core.WithToolCallID(toolContext(ctx), call.Call.ID), call)
-		},
+		System:       sys,
+		Tools:        tools,
+		Gate:         wrappedGate,
 		ResultFilter: p.ResultFilter,
 		OnEvent:      p.OnEvent,
 		OnStep:       p.OnStep,

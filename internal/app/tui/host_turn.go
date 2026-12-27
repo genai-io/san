@@ -23,6 +23,7 @@ import (
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
+	"github.com/genai-io/sdk-go/pkg/agent/toolscript"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -942,6 +943,12 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			case toolresult.AgentDetails:
 				h.bindAgentResultIdentity(e.ID, details)
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
+			case *toolscript.Progress:
+				tc.SetProgress(chat.ToolProgress{
+					Counter: e.Partial.Content.Text(),
+					Tail:    formatToolScriptProgressTail(details),
+				})
+				h.updateDeskLiveTool(tc.Name(), "", e.Partial.Content.Text(), "", false)
 			}
 		}
 
@@ -1369,4 +1376,26 @@ func (h *Host) detectThinkingKeywords(input string) {
 		h.thinkingKeywordActive = true
 	}
 	h.applyThinkingEffort(efforts[targetIdx], false)
+}
+
+func formatToolScriptProgressTail(p *toolscript.Progress) string {
+	if p == nil {
+		return ""
+	}
+	var lines []string
+	start := 0
+	if len(p.Calls) > 3 {
+		start = len(p.Calls) - 3
+	}
+	for _, c := range p.Calls[start:] {
+		glyph := "✓"
+		if c.Error != "" {
+			glyph = "✗"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s", glyph, chat.ToolDisplayName(c.Name)))
+	}
+	for _, name := range p.Running {
+		lines = append(lines, fmt.Sprintf("◐ %s", chat.ToolDisplayName(name)))
+	}
+	return strings.Join(lines, "\n")
 }

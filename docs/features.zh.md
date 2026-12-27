@@ -77,9 +77,9 @@
 
   `插件包 -> 按作用域启用 -> 各模块加载扩展`
 
-- [MCP 外部工具](packages/mcp.md) —— 让 San 之外的程序复用同一套工具接口。管理器通过 stdio 或 HTTP 连接已启用的服务，发现参数定义并向代理公开带命名空间的工具。获准的调用会转回发布该工具的服务。
+- [MCP 外部工具与 ToolScript（Code Mode）](packages/mcp.md) —— 通过按需延迟加载（`ToolSearch` + `ToolCall` 代理/直载模式、`★ direct` 钉死与 24 KB 结构化 JSON 预览）接入外部 MCP 服务。在 `/tools` 中启用 `ToolScript`（San 的 Code Mode，对应 Pi / Claude Code 中的 `codemode`）后，可在无文件/无网络的 `wazero` + QuickJS Wasm 沙箱内用异步 JS 并发编排 MCP 与内置工具（如 `Bash`、`Read`、`Edit`），并在本地过滤大结果，同时每条内部调用仍严格经过 San 权限审批与 Hook。
 
-  `从服务发现参数定义 -> 向代理公布工具 -> 转回获准调用`
+  `按需发现（ToolSearch）-> 单点代理/直载（ToolCall）或沙箱 JS 并发编排（ToolScript）`
 
 - [钩子](packages/hook.md) —— 不改代理循环也能在生命周期节点加入自定义行为。引擎按事件和输入（例如工具名）匹配处理器。同步钩子的结果可以影响操作是否继续，异步钩子则独立运行。
 

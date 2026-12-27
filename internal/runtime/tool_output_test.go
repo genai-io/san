@@ -212,4 +212,13 @@ func TestToolOutputPolicyMCPThresholdJSONPreviewPrecisionAndImages(t *testing.T)
 	if strings.Contains(res.Content.Text(), "[JSON object:") {
 		t.Fatalf("NDJSON was mis-summarized as a single JSON object:\n%s", res.Content.Text())
 	}
+
+	// ToolScript shares the 24 KB threshold and structured JSON preview.
+	res, err = policy.Filter(context.Background(), sdkagent.PostToolContext{
+		Call:   ai.ToolCall{ID: "ts1", Name: tool.ToolToolScript, Input: `{"code":"return big;"}`},
+		Result: sdkagent.Result{Content: ai.TextContent(string(objBlob))},
+	})
+	if err != nil || res == nil || !strings.Contains(res.Content.Text(), "[JSON object: 3 keys") {
+		t.Fatalf("expected ToolScript JSON overflow preview, got res=%v err=%v", res, err)
+	}
 }

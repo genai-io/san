@@ -92,6 +92,7 @@ var readOnlyTools = map[string]bool{
 var safeTools = func() map[string]bool {
 	m := map[string]bool{
 		"AskUserQuestion": true,
+		"ToolScript":      true,
 	}
 	for name := range readOnlyTools {
 		m[name] = true

@@ -81,9 +81,9 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Plugin bundle -> scoped enablement -> extension loaders`
 
-- [MCP](packages/mcp.md) — Reuses the agent's tool interface for programs outside San. The manager connects to enabled servers over stdio or HTTP, discovers their tool schemas, and exposes namespaced tools to the agent. An allowed call is routed back to the server that advertised it.
+- [MCP & ToolScript (Code Mode)](packages/mcp.md) — Reuses the agent's tool interface for programs outside San with progressive disclosure (`ToolSearch` + `ToolCall` proxy/promote modes, `★ direct` pinning, and 24 KB structured JSON previews). Opting into `ToolScript` via `/tools` enables San's sandboxed JS Code Mode (comparable to `codemode` in Pi / Claude Code), orchestrating MCP and built-in tools (`Bash`, `Read`, `Edit`, …) concurrently inside `wazero` + QuickJS while enforcing San permissions and hooks on every inner call.
 
-  `Discover schemas from server -> expose tools -> route allowed calls back`
+  `Discover schemas (ToolSearch) -> proxy/promote (ToolCall) or sandboxed JS orchestration (ToolScript)`
 
 - [Hooks](packages/hook.md) — Adds behavior at lifecycle events without changing the agent loop. The engine matches handlers against the event and its input, such as a tool name. Synchronous results can affect whether an operation continues; async hooks run separately.
 
