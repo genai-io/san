@@ -1,6 +1,6 @@
 # MCP & Tool Evolution
 
-> Status: P0 merged (#1014) · P1 merged (#1015) · P1.5 merged (#1016, #1018, #1019) · P2 (`ToolScript` / Code Mode) in progress (`sdk-go#129` + `san`) · P3 & Blog planned.
+> Status: Completed & archived. P0 (#1014) · P1 (#1015) · P1.5 (#1016, #1018, #1019) · P2 (`sdk-go#129`, `sdk-go#130`, #1020, #1021) · P3 (`sdk-go#131`, #1022) · UI decoupling & hardening (#1023, #1024) · Docs & EN/ZH blog shipped.
 
 ## Core Design Decisions
 
@@ -62,6 +62,8 @@ return failed.map(p => ({ pr: p.number, title: p.title, author: p.user.login }))
 | **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
 | **P1** | Merged (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
 | **P1.5** | Merged (#1016, #1018, #1019) | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag, rename `Agent` → `Subagent`, 4 crisp Desk tools (`SessionInspect`/`SessionSend`/`SessionControl`/`SessionHandoff`), retire `SendMessage`/`/group`/`DeskGroup` & stale docs |
-| **P2** | In progress (`sdk-go#129` + `san`) | `sdk-go/pkg/agent/toolscript` (`wazero` + QuickJS-NG) + `san` `ToolScript` (Code Mode, opt-in via `/tools`, MCP + built-ins like `Bash` via permission/hook gate) + TUI live child-call progress & summary |
-| **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
-| **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session Tree subagent export/drill-down |
+| **P2** | Merged (`sdk-go#129`, `#130`, `san#1020`, `#1021`) | `sdk-go/pkg/agent/toolscript` (`wazero` + QuickJS-NG) + `san` `ToolScript` (Code Mode, opt-in via `/tools` → `Policy`, MCP + built-ins like `Bash` via permission/hook gate) + TUI live child-call progress & summary |
+| **P3** | Merged (`sdk-go#131`, `san#1022`) | Skills over MCP (SEP-2640, SHA-256 + byte-size fail-closed verification, `ScopeMCP` reminder bridge), `_meta` capability negotiation, `san mcp tools` / `san mcp call` CLI |
+| **UI Decoupling** | Merged (`san#1023`, `#1024`) | Decoupled `/tools` (`Tools` \| `Policy` with unified `Tool loading`, `ToolSearch`, `ToolScript`) and standalone `/mcp` (`Servers` \| `Add` with search, async connect/cancel, add/remove, untrusted `/trust` hint, paste support) |
+| **Docs & Blog** | Shipped | Feature reference (`docs/features/tool-loading-and-mcp.{md,zh.md}`), EN/ZH blog (`docs/blogs/tool-loading-and-mcp.{md,zh.md}`), updated feature index & guides |
+| **Deferred follow-up** | Independent | Session Tree (`/tree`) subagent export/drill-down (tracked separately) |

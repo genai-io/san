@@ -369,7 +369,8 @@ Set it from `/settings` → Appearance → THINKING, or directly in
 
 ## UI Interactions
 
-- **`/tools`**: shows which tools are direct, deferred, or disabled (`disabledTools` / `deferredTools`). Factory defaults live in `internal/setting/tool_defaults.go` (e.g. `Cron` ships disabled; `WebFetch`, `WebSearch`, `Peer`, `GenerateImage` ship deferred). An explicit `"Cron": false` entry overrides the factory default.
+- **`/tools` (`Tools` | `Policy`)**: manages per-tool `direct` / `deferred` / `off` states (`disabledTools` / `deferredTools`) on the `Tools` tab and unified loading/execution policy (`mcp.{toolLoading, autoDeferTools, autoDeferPercent}`, `ToolSearch` proxy/promote, and `ToolScript` Code Mode) on the `Policy` tab. Factory defaults live in `internal/setting/tool_defaults.go` (e.g. `Cron` and `ToolScript` ship off; `WebFetch`, `WebSearch`, `Peer`, `GenerateImage` ship deferred unless `mcp.toolLoading` is `"direct"`). See [Tool loading, ToolScript, and MCP](../features/tool-loading-and-mcp.md).
+- **`/mcp` (`Servers` | `Add`)**: manages MCP server connections (search, connect/reconnect, disconnect, remove, and interactive server creation into `project` / `local` / `user` `mcp.json`). Project `.san/mcp.json` files require `/trust`.
 - **Env vars**: injected into the Bash tool's environment automatically.
 - **Theme**: applied at startup; no restart needed when changed via `/models` or similar commands.
 

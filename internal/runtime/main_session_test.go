@@ -394,7 +394,8 @@ func TestToolScriptRecordedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	timeout := time.NewTimer(10 * time.Second)
+	// Cold QuickJS-NG WASM compilation under -race -covermode=atomic can exceed 10s on CI.
+	timeout := time.NewTimer(60 * time.Second)
 	defer timeout.Stop()
 	for {
 		select {
