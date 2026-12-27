@@ -783,10 +783,31 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 	}
 
 	var panel *overlay.ToolsMCPPanel
+	var statusGen uint64
+	var statusTimer *time.Timer
+	flashStatus := func(text string, isErr bool) {
+		statusGen++
+		gen := statusGen
+		if statusTimer != nil {
+			statusTimer.Stop()
+			statusTimer = nil
+		}
+		panel.SetStatus(text, isErr)
+		if !isErr && h.engine != nil {
+			statusTimer = time.AfterFunc(2500*time.Millisecond, func() {
+				h.engine.Update(func() {
+					if statusGen == gen {
+						panel.ClearStatus()
+					}
+				})
+			})
+		}
+	}
+
 	panel = overlay.NewToolsMCPPanel(build(), initialTab, overlay.ToolsMCPCallbacks{
 		OnStepTool: func(entry overlay.ToolEntry, dir int) {
 			if entry.Managed {
-				panel.SetStatus(entry.Name+" is managed automatically while deferred tools are active", false)
+				flashStatus(entry.Name+" is managed automatically while deferred tools are active", false)
 				return
 			}
 
@@ -826,16 +847,16 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				panel.Reload(build())
 				if entry.ID == tool.ToolToolCall {
 					if nowDisabled {
-						panel.SetStatus("ToolCall → off (ToolSearch now loads searched tools directly)", false)
+						flashStatus("ToolCall → off (ToolSearch now loads searched tools directly)", false)
 					} else {
-						panel.SetStatus("ToolCall → proxy (deferred tools stay cache-stable)", false)
+						flashStatus("ToolCall → proxy (deferred tools stay cache-stable)", false)
 					}
 					return
 				}
 				if nowDisabled {
-					panel.SetStatus("ToolScript → off", false)
+					flashStatus("ToolScript → off", false)
 				} else {
-					panel.SetStatus("ToolScript → codemode (active on next turn)", false)
+					flashStatus("ToolScript → codemode (active on next turn)", false)
 				}
 				return
 			}
@@ -851,7 +872,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				}
 				h.syncMCPTools()
 				panel.Reload(build())
-				panel.SetStatus(entry.Name+" → off", false)
+				flashStatus(entry.Name+" → off", false)
 				return
 			}
 
@@ -911,13 +932,13 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				h.syncMCPTools()
 			}
 			panel.Reload(build())
-			panel.SetStatus(label+suffix, false)
+			flashStatus(label+suffix, false)
 		},
 		OnConnectMCP: func(srv overlay.MCPServerEntry) {
 			if h.mcp == nil {
 				return
 			}
-			panel.SetStatus("Connecting "+srv.Name+"…", false)
+			flashStatus("Connecting "+srv.Name+"…", false)
 			go func(name string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
@@ -925,11 +946,11 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				h.engine.Update(func() {
 					if err != nil {
 						panel.Reload(build())
-						panel.SetStatus(fmt.Sprintf("%s: %v", name, err), true)
+						flashStatus(fmt.Sprintf("%s: %v", name, err), true)
 					} else {
 						h.syncMCPTools()
 						panel.Reload(build())
-						panel.SetStatus("✓ Connected "+name, false)
+						flashStatus("✓ Connected "+name, false)
 					}
 					h.engine.RequestRender()
 				})
@@ -942,7 +963,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			h.mcp.Disconnect(srv.ID)
 			h.syncMCPTools()
 			panel.Reload(build())
-			panel.SetStatus("Disconnected "+srv.Name, false)
+			flashStatus("Disconnected "+srv.Name, false)
 		},
 		OnStepPolicy: func(id string, dir int) {
 			policy := h.mcpPolicy()
@@ -963,7 +984,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				return
 			}
 			if err := setting.SaveMCPPolicy(policy); err != nil {
-				panel.SetStatus(err.Error(), true)
+				flashStatus(err.Error(), true)
 				return
 			}
 			if h.settings != nil {
@@ -971,7 +992,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			if id == "tool_loading" && strings.TrimSpace(setting.Getenv("MCP_TOOL_LOADING")) != "" {
 				panel.Reload(build())
-				panel.SetStatus("SAN_MCP_TOOL_LOADING overrides settings.json", false)
+				flashStatus("SAN_MCP_TOOL_LOADING overrides settings.json", false)
 				return
 			}
 			status := "Saved · applies on /compact, /model, or next session"
@@ -981,9 +1002,15 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				status = "Saved · applied to current session"
 			}
 			panel.Reload(build())
-			panel.SetStatus(status, false)
+			flashStatus(status, false)
 		},
-		OnCancel: h.dismissOverlay,
+		OnCancel: func() {
+			if statusTimer != nil {
+				statusTimer.Stop()
+				statusTimer = nil
+			}
+			h.dismissOverlay()
+		},
 	})
 	h.showWideCard(panel)
 }

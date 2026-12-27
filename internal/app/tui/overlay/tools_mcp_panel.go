@@ -165,6 +165,15 @@ func (p *ToolsMCPPanel) SetStatus(text string, isErr bool) {
 	p.Changed()
 }
 
+func (p *ToolsMCPPanel) ClearStatus() {
+	if p.statusText == "" && !p.statusErr {
+		return
+	}
+	p.statusText = ""
+	p.statusErr = false
+	p.Changed()
+}
+
 func (p *ToolsMCPPanel) applyToolFilter() {
 	q := strings.ToLower(strings.TrimSpace(string(p.query)))
 	if q == "" {
@@ -237,11 +246,15 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:
 		if len(p.filteredTool) > 0 {
+			p.statusText = ""
+			p.statusErr = false
 			p.toolSel = (p.toolSel - 1 + len(p.filteredTool)) % len(p.filteredTool)
 			p.Changed()
 		}
 	case term.KeyDown:
 		if len(p.filteredTool) > 0 {
+			p.statusText = ""
+			p.statusErr = false
 			p.toolSel = (p.toolSel + 1) % len(p.filteredTool)
 			p.Changed()
 		}
@@ -255,6 +268,8 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 		}
 	case term.KeyBackspace:
 		if len(p.query) > 0 {
+			p.statusText = ""
+			p.statusErr = false
 			p.query = p.query[:len(p.query)-1]
 			p.applyToolFilter()
 			p.toolSel = 0
@@ -269,6 +284,8 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 					p.cb.OnStepTool(p.filteredTool[p.toolSel], 1)
 				}
 			case 'u':
+				p.statusText = ""
+				p.statusErr = false
 				p.query = nil
 				p.applyToolFilter()
 				p.toolSel = 0
@@ -278,6 +295,8 @@ func (p *ToolsMCPPanel) handleToolsKey(k term.KeyEvent) bool {
 			return true
 		}
 		if k.Rune >= 32 && k.Rune != 127 {
+			p.statusText = ""
+			p.statusErr = false
 			p.query = append(p.query, k.Rune)
 			p.applyToolFilter()
 			p.toolSel = 0
@@ -304,12 +323,16 @@ func (p *ToolsMCPPanel) handleMCPKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:
 		p.clearConfirmStatus()
+		p.statusText = ""
+		p.statusErr = false
 		if total > 0 {
 			p.mcpSel = (p.mcpSel - 1 + total) % total
 			p.Changed()
 		}
 	case term.KeyDown:
 		p.clearConfirmStatus()
+		p.statusText = ""
+		p.statusErr = false
 		if total > 0 {
 			p.mcpSel = (p.mcpSel + 1) % total
 			p.Changed()
@@ -402,6 +425,8 @@ func (p *ToolsMCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				if p.toolSel == idx && p.cb.OnStepTool != nil {
 					p.cb.OnStepTool(p.filteredTool[idx], 1)
 				} else {
+					p.statusText = ""
+					p.statusErr = false
 					p.toolSel = idx
 					p.Changed()
 				}
@@ -443,19 +468,31 @@ func (p *ToolsMCPPanel) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
+func formatPanelDescLines(th *theme.Theme, desc string, innerW int) []string {
+	desc = strings.TrimSpace(desc)
+	if desc == "" {
+		return nil
+	}
+	rail := th.Style().Fg(th.Border).Faint().Render("│ ")
+	descStyle := th.Style().Fg(th.Muted).Italic()
+	lines := wrapStyled(desc, max(1, innerW-4), func(line string) string {
+		return descStyle.Render(line)
+	})
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = "  " + rail + l
+	}
+	return out
+}
+
 func (p *ToolsMCPPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
 	p.firstRowY = CardBodyStartY(true, true)
 	footer := make([]string, 0, 3)
 	if p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
-		if desc := strings.TrimSpace(p.filteredTool[p.toolSel].Description); desc != "" {
-			lines := wrapStyled(desc, max(1, innerW-2), func(line string) string { return th.Fg(th.Muted, line) })
-			if len(lines) > 2 {
-				lines = lines[:2]
-			}
-			for _, l := range lines {
-				footer = append(footer, "  "+l)
-			}
-		}
+		footer = append(footer, formatPanelDescLines(th, p.filteredTool[p.toolSel].Description, innerW)...)
 	}
 	for len(footer) < 2 {
 		footer = append(footer, "")
@@ -624,26 +661,10 @@ func (p *ToolsMCPPanel) renderMCPTab(ctx tui.RenderContext, cols, innerW int, th
 	var footer []string
 	total := len(p.data.Servers) + len(p.data.Policy)
 	if p.mcpSel >= 0 && p.mcpSel < len(p.data.Servers) {
-		if desc := strings.TrimSpace(p.data.Servers[p.mcpSel].Description); desc != "" {
-			lines := wrapStyled(desc, max(1, innerW-2), func(line string) string { return th.Fg(th.Muted, line) })
-			if len(lines) > 2 {
-				lines = lines[:2]
-			}
-			for _, l := range lines {
-				footer = append(footer, "  "+l)
-			}
-		}
+		footer = append(footer, formatPanelDescLines(th, p.data.Servers[p.mcpSel].Description, innerW)...)
 	} else if p.mcpSel >= len(p.data.Servers) && p.mcpSel < total {
 		it := p.data.Policy[p.mcpSel-len(p.data.Servers)]
-		if desc := strings.TrimSpace(it.Description); desc != "" {
-			lines := wrapStyled(desc, max(1, innerW-2), func(line string) string { return th.Fg(th.Muted, line) })
-			if len(lines) > 2 {
-				lines = lines[:2]
-			}
-			for _, l := range lines {
-				footer = append(footer, "  "+l)
-			}
-		}
+		footer = append(footer, formatPanelDescLines(th, it.Description, innerW)...)
 	}
 
 	budget := CardBodyHeight(ctx.Viewport.Height, true, false)
