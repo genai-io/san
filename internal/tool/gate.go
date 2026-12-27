@@ -33,7 +33,7 @@ func Permission(check perm.PermissionFunc) core.Gate {
 		input, _ := core.ParseToolInput(c.Call.Input)
 		effName, effInput, wrapped, valid := unwrapCallTool(c.Call.Name, input)
 		if wrapped && !valid {
-			return sdkagent.Decision{Block: true, Reason: "CallTool requires a valid tool name and object arguments"}, nil
+			return sdkagent.Decision{Block: true, Reason: "ToolCall requires a valid tool name and object arguments"}, nil
 		}
 		if allow, reason := check(ctx, effName, effInput); !allow {
 			return sdkagent.Decision{Block: true, Reason: reason}, nil
@@ -138,7 +138,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 		input, _ := core.ParseToolInput(c.Call.Input)
 		effName, effInput, wrapped, valid := unwrapCallTool(c.Call.Name, input)
 		if wrapped && !valid {
-			reason := "CallTool requires a valid tool name and object arguments"
+			reason := "ToolCall requires a valid tool name and object arguments"
 			resolved = perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: reason}
 			return sdkagent.Decision{Block: true, Reason: reason}, nil
 		}
