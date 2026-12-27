@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,23 +313,87 @@ func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 
 func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	tc := NewToolCall("ts-1", tool.ToolToolScript, `{"code":"const x = await tools.call('mcp__github__list_prs');\nreturn x;"}`, 4, 4)
-	tc.SetResult(`[{"pr":1}]`, false, &toolscript.RunResult{
-		Value: `[{"pr":1}]`,
+	code := "const files = ['a.txt', 'b.txt'];\nconst res = await Promise.all(files.map(f => tools.call('Read', { file_path: f })));\nconst counts = res.map(s => s.length);\nreturn { counts };"
+	tc := NewToolCall("ts-1", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	tc.SetResult(`{"counts":[10,20]}`, false, &toolscript.RunResult{
+		Value: `{"counts":[10,20]}`,
 		Calls: []toolscript.CallSummary{
 			{Name: "mcp__github__list_prs", DurationMs: 120},
 			{Name: "mcp__github__get_checks", DurationMs: 200},
 			{Name: "mcp__github__get_checks", DurationMs: 180},
+			{Name: tool.ToolWrite, DurationMs: 1, Error: "blocked: deny rule"},
 		},
 		Elapsed: 1200 * time.Millisecond,
 	})
-	plain := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
-	if strings.Contains(plain, "const x =") {
-		t.Fatalf("ToolScript collapsed header leaked raw JS code:\n%s", plain)
-	}
-	for _, want := range []string{"ToolScript", "3 calls", "github · list_prs", "github · get_checks ×2", "1.2s"} {
+
+	// Collapsed view foregrounds sandboxed tool orchestration, not raw JS code.
+	collapsedRows := tc.Render(ctx, 100)
+	plain := ansi.Strip(strings.Join(collapsedRows, "\n"))
+	for _, want := range []string{
+		"ToolScript · js sandbox · 4 calls · 1.2s",
+		"ctrl+e for script",
+		"✓ github · list_prs",
+		"✓ github · get_checks ×2",
+		"✗ Write",
+		`{"counts":[10,20]}`,
+	} {
 		if !strings.Contains(plain, want) {
-			t.Fatalf("ToolScript summary missing %q:\n%s", want, plain)
+			t.Fatalf("ToolScript collapsed card missing %q:\n%s", want, plain)
+		}
+	}
+	for _, hidden := range []string{"const files", "return { counts };"} {
+		if strings.Contains(plain, hidden) {
+			t.Fatalf("collapsed ToolScript card should hide raw JS %q:\n%s", hidden, plain)
+		}
+	}
+
+	// Expanded view reveals the syntax-highlighted JS sandbox inspector + per-call breakdown.
+	tc.SetExpanded(true)
+	rawExpanded := strings.Join(tc.Render(ctx, 100), "\n")
+	expanded := ansi.Strip(rawExpanded)
+	if !strings.Contains(rawExpanded, "\x1b[") {
+		t.Fatalf("expected syntax highlighting ANSI escapes in expanded ToolScript card:\n%q", rawExpanded)
+	}
+	for _, want := range []string{
+		"// js · 4 lines",
+		"const files",
+		"return { counts };",
+		"✓ github · list_prs · 120ms",
+		"✓ github · get_checks · 200ms",
+		"✗ Write · 1ms · blocked: deny rule",
+		`{"counts":[10,20]}`,
+	} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded ToolScript card missing %q:\n%s", want, expanded)
+		}
+	}
+
+	// Running view shows live sandbox child call progress without JS code clutter.
+	runningTC := NewToolCall("ts-run", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	runningTC.SetProgress(ToolProgress{
+		Counter: "2 calls",
+		Tail:    "✓ github · list_prs\n◐ github · get_checks",
+	})
+	runningPlain := ansi.Strip(strings.Join(runningTC.Render(ctx, 100), "\n"))
+	for _, want := range []string{"ToolScript · js sandbox", "2 calls", "✓ github · list_prs", "◐ github · get_checks"} {
+		if !strings.Contains(runningPlain, want) {
+			t.Fatalf("running ToolScript card missing %q:\n%s", want, runningPlain)
+		}
+	}
+	if strings.Contains(runningPlain, "const files") {
+		t.Fatalf("running collapsed ToolScript card should hide raw JS:\n%s", runningPlain)
+	}
+
+	// Error view keeps orchestration summary + concise failure reason.
+	errTC := NewToolCall("ts-err", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	errTC.SetResult("Error: toolscript: blocked: deny rule", true, &toolscript.RunResult{
+		Calls:   []toolscript.CallSummary{{Name: tool.ToolWrite, DurationMs: 1, Error: "blocked: deny rule"}},
+		Elapsed: 18 * time.Millisecond,
+	})
+	errPlain := ansi.Strip(strings.Join(errTC.Render(ctx, 100), "\n"))
+	for _, want := range []string{"ToolScript · js sandbox · failed · 1 call · 18ms", "✗ Write", "toolscript: blocked: deny rule"} {
+		if !strings.Contains(errPlain, want) {
+			t.Fatalf("error ToolScript card missing %q:\n%s", want, errPlain)
 		}
 	}
 }
