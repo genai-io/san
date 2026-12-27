@@ -1,67 +1,89 @@
-# Why we stopped loading every tool upfront: San's tool loading and MCP strategy
+# Tool scaling is a prefix-stability problem
 
-[简体中文](tool-loading-and-mcp.zh.md) · Next in series: [Why San added ToolScript (Code Mode)](toolscript-code-mode.md)
+[简体中文](tool-loading-and-mcp.zh.md) · Part 2: [Stop using the LLM as a JSON pipe](toolscript-code-mode.md)
 
-Early on, adding a new tool or connecting an MCP server felt free: register its schema, pass it in `req.Tools`, and let the model decide whether to call it. That assumption breaks quickly once a workspace grows past a handful of tools.
+Open a coding agent in a real repository with four MCP servers attached—GitHub, Linear, Sentry, and a code index—and look at the very first API request before you type a single line of code.
 
-Connect three or four everyday MCP servers—GitHub, Linear, Sentry, a code-graph or database helper—and two distinct problems show up before the agent solves a single line of code:
+Fifty external tools plus a full built-in catalog can quietly place 16,000 tokens into `req.Tools` on turn 1. Most people notice that number first and treat tool scaling as a **context-length problem**: *"Too many schemas; let's load fewer of them."*
 
-1. **The upfront schema tax.** Fifty external tools plus a full built-in catalog easily consume 12,000–20,000 tokens of `req.Tools` on *every* turn, even when the task only needs `Read`, `Edit`, and `Bash`. Tool selection quality degrades alongside token cost.
-2. **The prompt cache cliff.** Even worse than static size is *mutation*. If a slow MCP server finishes its handshake on turn 2, or a tool definition changes mid-conversation, the provider's prompt cache prefix is invalidated and the entire prior context has to be re-billed from scratch.
+That diagnosis is only half right. The cost that actually hurts in long coding sessions is **prefix instability**.
 
-## Why the obvious workarounds fall short
+## The silent cache cliff
 
-Before designing San's loading architecture, we looked at three common shortcuts and why each one breaks down:
+Modern LLM providers bill long sessions cheaply because they cache the immutable prefix of a request—system prompt, tool definitions, and prior turns. Tool definitions sit right at the front of that prefix. Touch `req.Tools` on turn 4, and everything after it misses the cache.
 
-- **Manually toggling tools before each task.** High friction; users either turn tools off and forget they exist, or leave everything enabled and silently pay the token tax.
-- **Depending on a vendor-specific `defer_loading` API.** Ties the agent loop to one provider's wire protocol. San runs across Anthropic, OpenAI, Gemini, and OpenAI-compatible backends—context hygiene has to work everywhere.
-- **Extending `mcp.json` with San-specific flags.** Breaks interoperability with standard MCP configs shared across teams and tools.
-
-## San's strategy: four deliberate bets
-
-### 1. Minimal core by default, unified three-state control
-
-Instead of treating built-in tools and MCP tools as separate worlds, San models every tool with the same three states—**`direct`**, **`deferred`**, and **`off`**—and starts from a minimal core:
-
-- **7 core built-ins load `direct`**: `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, and `Subagent`.
-- **Optional built-ins (`WebFetch`, `WebSearch`, `Peer`, `GenerateImage`) start `deferred`**: `0` schema tokens in `req.Tools` until needed.
-- **MCP servers default to `auto`**: direct when small, automatically deferred once enabled MCP tools exceed `15` tools or `5%` of the active model's context window.
-
-Every global mode (`auto` / `deferred` / `direct`) governs both optional built-ins and MCP tools consistently, while any individual tool can still be overridden (for example, pinning one hot MCP tool as `★ direct` even in deferred mode). All policy lives in `settings.json`, leaving `mcp.json` 100% standard.
+With MCP servers, `req.Tools` wants to change constantly:
 
 ```text
-Eager loading (45 MCP + 11 built-in)
-  ~16,400 schema tokens in req.Tools every turn · late connect breaks prompt cache
-
-San default ("auto")
-  7 core built-ins (~3,100 tok) + 0 schema tokens for deferred tools
-  Bare names advertised in a compact reminder · discovered on demand via ToolSearch
+Naive MCP integration
+  Turn 1: [System] [11 built-ins + 30 MCP tools] [User 1]           ──▶ cache write
+  Turn 2: (4th MCP server finishes handshake, +15 tools injected)
+          [System] [11 built-ins + 45 MCP tools] [User 1..2]        ──▶ CACHE MISS (re-bill everything)
+  Turn 5: (user searches & dynamically loads 2 more schemas)
+          [System] [11 built-ins + 47 MCP tools] [User 1..5]        ──▶ CACHE MISS again
 ```
 
-### 2. Proxy by default for cache stability; Promote when you want direct calls
+Once we traced real sessions in San's inspector, the pattern was unmistakable. Loading too many tools upfront wasted tokens on turn 1, but mutating `req.Tools` mid-session multiplied that waste across turns 2 through 30.
 
-Discovering a deferred tool via `ToolSearch` leaves a critical design choice: *how should the model invoke it once found?*
+## Why the obvious answers didn't fit San
 
-- **Proxy mode (`ToolSearch` + `ToolCall`, default):** `ToolSearch` returns the matched schema inside its tool result, and `ToolCall` executes it. Because `req.Tools` never changes between turns, prompt caches stay warm across every provider.
-- **Promote mode (`ToolSearch` only):** Disable `ToolCall` and `ToolSearch` injects matched schemas directly into `req.Tools` for direct invocation on the next turn.
+We considered three common shortcuts and rejected each for a specific reason.
 
-Making **Proxy** the default prioritizes cache stability and provider independence, while **Promote** stays one switch away for workflows that prefer direct tool calls.
+**Manual toggling** shifts the burden onto the developer. In practice, people either turn tools off and forget they exist, or leave everything enabled and silently pay the tax.
 
-### 3. Lock exposure while the prompt cache is warm
+**Vendor-specific `defer_loading` flags** work nicely when an agent only targets one API. San runs across Anthropic, OpenAI, Gemini, and OpenAI-compatible gateways; our context hygiene cannot depend on a single vendor's wire format.
 
-Even with deferred loading, hot-reloading `req.Tools` mid-session would still bust the cache. San evaluates effective exposure at session cold start and **locks** it for the lifetime of the warm cache:
+**Custom fields in `mcp.json`** would let us annotate every server inline, but it would fork a file teams share across editors and tools. Standard `mcp.json` had to stay untouched.
 
-- Mid-session policy changes are saved immediately and queued as pending until the next natural cache boundary (`/compact`, physical model switch, `/clear`, or a new session).
-- If MCP servers are still connecting when turn 1 begins under `auto`, San locks MCP exposure to `deferred` upfront so late-connecting servers never inject schemas mid-conversation.
+## The strategy: shrink the prefix, then freeze it
 
-### 4. Scale MCP safely beyond tool schemas
+Our solution rests on two ideas that reinforce each other: **start from a minimal core**, and **never mutate the tool prefix while a prompt cache is warm**.
 
-Solving schema loading alone isn't enough when MCP servers also return huge payloads, spawn subagents, or distribute skills:
+### Start with seven tools, not fifty
 
-- **Output protection & subagent ceiling:** Oversized MCP responses (direct or proxied) cap at `24 KB` with a lossless structural JSON preview and a saved file path on disk. Generic subagents omit parent-deferred MCP servers by default so delegated workers stay lean unless explicitly granted `mcp__<server>__*` access.
-- **Skills over MCP (SEP-2640) with fail-closed integrity:** Servers advertising `io.modelcontextprotocol/skills` contribute remote skills at the *lowest* priority via the skills directory reminder—local user/project skills always win, and the static system prompt never mutates. Fetching remote `SKILL.md` or bundled resources enforces mandatory byte-size and SHA-256 verification before any content reaches the model.
-- **Clear separation of concerns:** Tool exposure & execution policy live in one place, MCP server lifecycle & capability inspection in another, and skill enablement in a third—no tangled settings and no workspace-trust bypasses on untrusted project configs.
+We stopped treating built-in tools and MCP tools as separate worlds. Every tool in San now shares one three-state lifecycle—`direct`, `deferred`, or `off`—and every session starts from a deliberately small core:
+
+- Only seven everyday tools load `direct` on turn 1 (`Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Subagent`).
+- Optional built-ins (`WebFetch`, `WebSearch`, `Peer`, `GenerateImage`) start `deferred`, costing `0` schema tokens until needed.
+- MCP servers default to `auto`: if a workspace only connects a handful of small tools, San exposes them directly with zero ceremony; once enabled MCP tools cross `15` tools or `5%` of the model's context window, San defers them automatically.
+
+Everything lives in `settings.json`, never in `mcp.json`. Any global mode (`auto`, `deferred`, `direct`) applies coherently across both optional built-ins and MCP tools, while per-tool overrides always win—so you can pin one high-frequency MCP tool as `★ direct` even inside a deferred session.
+
+### Proxy by default, Promote by choice
+
+Once a tool is deferred, the model discovers its schema on demand through `ToolSearch`. The subtle architectural fork happens right after discovery: *how should the model call it?*
+
+If `ToolSearch` appends the newly discovered schema into `req.Tools` (**Promote mode**), the model gets to call the tool natively on the next turn—at the price of invalidating the prompt cache prefix.
+
+If instead San pairs `ToolSearch` with a single fixed `ToolCall` tool (**Proxy mode**), the discovered schema stays inside the conversation turn and `ToolCall` routes the execution:
+
+```text
+San locked exposure (Proxy mode, default)
+  Turn 1: [System] [7 core + ToolSearch + ToolCall] [Reminder: bare names] [User 1] ──▶ cache write
+  Turn 2: (4th MCP server connects in background -> stays deferred behind ToolSearch)
+          [System] [7 core + ToolSearch + ToolCall] [User 1..2]                     ──▶ CACHE HIT
+  Turn 5: Model calls ToolSearch("github pr") -> ToolCall("mcp__github__list_prs")
+          [System] [7 core + ToolSearch + ToolCall] [User 1..5]                     ──▶ CACHE HIT
+```
+
+We made **Proxy** the default and kept **Promote** as a first-class switch. And to close the last loophole, San **locks** effective tool exposure at cold start: if an MCP server is still connecting when turn 1 fires in `auto` mode, San locks MCP exposure to `deferred` upfront rather than letting a late handshake poison the cache. Any policy edits made mid-session are persisted immediately and only take effect on the next genuine cache boundary—`/compact`, a physical model switch, `/clear`, or a new session.
+
+### Extending MCP without inheriting its blast radius
+
+Once MCP servers stop bloating `req.Tools`, three secondary failure modes surface in production:
+
+1. **Oversized responses.** One noisy MCP call can still dump 120 KB of JSON into the conversation. San caps `mcp__*` outputs (direct or proxied) at `24 KB`, replacing the tail with a lossless structural JSON preview and a file path on disk so the model can inspect only what it needs.
+2. **Subagent inheritance.** Delegating a focused code search to a subagent shouldn't drag 40 parent MCP tools along with it. Generic subagents omit parent-deferred MCP servers by default; specialized subagents opt in explicitly with `mcp__<server>__*` patterns.
+3. **Remote skills (SEP-2640).** Servers advertising `io.modelcontextprotocol/skills` can distribute reusable workflows alongside tools. We inject those remote skills at the *lowest* priority via the dynamic skills directory reminder—so local skills always override remote ones and the static system prompt never changes—and enforce fail-closed byte-size and SHA-256 verification before any remote `SKILL.md` or bundled reference reaches the model.
+
+## What this trade-off costs—and why it's worth it
+
+Proxy mode isn't free. Calling a deferred tool takes one extra `ToolSearch` lookup the first time it's used in a session, and invoking it through `ToolCall(name, arguments)` is slightly more indirect than calling a top-level function signature.
+
+In practice, that trade-off pays for itself almost immediately. Most coding turns never touch 90% of connected MCP servers; paying a tiny one-time lookup on the rare turn that *does* need Linear or Sentry is vastly cheaper than paying 15,000 schema tokens on every turn—or invalidating a 60,000-token prompt cache halfway through a debugging session. And when a workflow *does* depend heavily on one MCP tool, pinning it `★ direct` removes even that one-time hop.
+
+**The takeaway we landed on:** tool scaling isn't just a context-length problem—it's a prefix-stability problem. Keep the default prefix tiny, freeze it while the cache is warm, and let discovery happen inside the conversation rather than mutating the request header.
 
 ---
 
-For full configuration options, panel details, and CLI commands, see the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md). To see how San tackles the *second* half of context bloat—large intermediate tool results—continue to [From single tool calls to sandboxed orchestration: why San added ToolScript (Code Mode)](toolscript-code-mode.md).
+Next in this series: once schemas stop bloating your context, raw intermediate tool results become the next bottleneck—[Stop using the LLM as a JSON pipe: why we built ToolScript](toolscript-code-mode.md). For full settings, commands, and panel behavior, see the [Tool loading, ToolScript, and MCP reference](../features/tool-loading-and-mcp.md).

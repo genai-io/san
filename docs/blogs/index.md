@@ -4,8 +4,8 @@
 
 | English | 简体中文 |
 |---|---|
-| [Why we stopped loading every tool upfront: San's tool loading and MCP strategy](tool-loading-and-mcp.md) | [为什么不再把所有工具一股脑塞进上下文：San 的工具加载与 MCP 演进](tool-loading-and-mcp.zh.md) |
-| [From single tool calls to sandboxed orchestration: why San added ToolScript (Code Mode)](toolscript-code-mode.md) | [从单次工具调用到沙箱编排：San 为什么引入 ToolScript（Code Mode）](toolscript-code-mode.zh.md) |
+| [Tool scaling is a prefix-stability problem](tool-loading-and-mcp.md) | [工具越多越贵，不只是 token 问题：San 的工具加载与 MCP 演进](tool-loading-and-mcp.zh.md) |
+| [Stop using the LLM as a JSON pipe: why we built ToolScript](toolscript-code-mode.md) | [别让大模型当人肉 JSON 管道：我们为什么用 Wasm 沙箱做 ToolScript](toolscript-code-mode.zh.md) |
 
 ## Multi-Session & Automation · 多会话协作与自动化
 

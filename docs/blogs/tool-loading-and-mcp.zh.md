@@ -1,67 +1,89 @@
-# 为什么不再把所有工具一股脑塞进上下文：San 的工具加载与 MCP 演进
+# 工具越多越贵，不只是 token 问题：San 的工具加载与 MCP 演进
 
-[English](tool-loading-and-mcp.md) · 系列下一篇：[San 为什么引入 ToolScript（Code Mode）](toolscript-code-mode.zh.md)
+[English](tool-loading-and-mcp.md) · 系列下篇：[别让大模型当人肉 JSON 管道：为什么做 ToolScript](toolscript-code-mode.zh.md)
 
-在项目早期，新增一个内置工具或接一个 MCP 服务看起来几乎没有成本：注册 schema，塞进 `req.Tools`，让模型自己决定要不要调。但只要工作区里的工具数量一多，这个假设很快就会失效。
+在一个真实仓库里给 Coding Agent 接上四个常用 MCP 服务——GitHub、Linear、Sentry，再加一个代码索引——还没等你写下第一行代码，先看一眼第 1 轮发出去的 API 请求。
 
-只要同时接上三四个常用 MCP 服务（GitHub、Linear、Sentry、代码图谱或数据库工具），还没开始解决真正的问题，两个隐性代价就会立刻显现：
+五十个外部工具加上完整内置工具集，轻轻松松就会往 `req.Tools` 里塞进 16,000 个 token。绝大多数人第一眼看到这个数字，会把工具扩展归结为一个**上下文长度问题**：“schema 太多了，少传点就行。”
 
-1. **启动阶段的 Schema 税。** 五十个外部工具加上完整内置工具集，很容易让每轮请求的 `req.Tools` 固定消耗 12,000–20,000 token——哪怕当前任务只用到 `Read`、`Edit` 和 `Bash`。工具过多不仅烧 token，还会直接拉低模型选工具的准确率。
-2. **Prompt Cache 断崖。** 比静态体积更致命的是**中途变动**。只要某个较慢的 MCP 服务在第 2 轮才连上，或者对话中途工具列表被改写，模型供应商的 Prompt Cache 前缀就会瞬间失效，整段历史上下文被迫重新计费。
+但这个判断只对了一半。在长对话里真正让成本和延迟失控的，是**前缀稳定性问题**。
 
-## 为什么几个直觉方案都走不通
+## 看不见的 Prompt Cache 断崖
 
-在收敛出当前方案之前，我们评估过三种最常见的做法，它们各自都有硬伤：
+现代模型供应商之所以能让多轮对话保持低成本，靠的是对“不可变前缀”（系统提示词 + 工具定义 + 历史消息）的 Prompt Cache 命中。工具定义就排在整个前缀的最前面——只要第 4 轮改了 `req.Tools`，后面整段上下文都会瞬间缓存失效。
 
-- **让用户每次手动开关工具**：心智负担太重，结果要么是关完忘了有这个工具，要么干脆全开、继续默默付 token 税。
-- **依赖特定模型厂商的私有 `defer_loading` 接口**：会把 Agent 主循环锁死在单一供应商上。San 需要跨 OpenAI、Anthropic、Gemini 以及各类兼容后端一致工作，上下文控制必须**与供应商无关**。
-- **往 `mcp.json` 里加 San 私有字段**：会破坏团队与生态间共享标准 `mcp.json` 的互操作性。
-
-## San 的演进与四个核心策略
-
-### 1. 最小核心起步，统一三态控制
-
-我们不再把内置工具和 MCP 工具割裂成两套心智模型，而是让所有工具共用同一套三态——**`direct`**、**`deferred`**、**`off`**——并从最小核心出发：
-
-- **7 个高频核心内置工具默认 `direct`**：`Read`、`Edit`、`Write`、`Bash`/`PowerShell`、`Skill`、`AskUserQuestion`、`Subagent`。
-- **可选内置工具默认 `deferred`**：`WebFetch`、`WebSearch`、`Peer`、`GenerateImage` 启动时在 `req.Tools` 中占 `0` token。
-- **MCP 服务默认 `auto`**：规模小时直载；一旦启用的 MCP 工具超过 `15` 个或超过当前模型上下文窗口的 `5%`，自动转为延迟加载。
-
-全局加载模式（`auto` / `deferred` / `direct`）同时覆盖内置可选工具与 MCP 工具，而任意单个工具依然可以按需覆盖（例如在全局延迟模式下把某个高频 MCP 工具钉死为 `★ direct`）。所有策略全部落在 `settings.json`，让 `mcp.json` 保持 100% 标准格式。
+而 MCP 服务天生就是动态的，`req.Tools` 随时都想变：
 
 ```text
-传统全量直载（45 MCP + 11 内置）
-  每轮固定 ~16,400 schema tokens · 服务晚连上直接击穿 Prompt Cache
-
-San 默认策略（"auto"）
-  7 个核心内置（~3,100 tok）+ 延迟工具占 0 schema tokens
-  紧凑 reminder 列出 bare name · 需要时通过 ToolSearch 按需发现
+朴素的 MCP 接入方式
+  第 1 轮：[System] [11 个内置 + 30 个 MCP 工具] [User 1]           ──▶ 写入缓存
+  第 2 轮：（第 4 个 MCP 服务握手完成，中途新增 15 个工具）
+          [System] [11 个内置 + 45 个 MCP 工具] [User 1..2]         ──▶ 缓存失效（全量重算）
+  第 5 轮：（动态搜索并展开了 2 个新工具 schema）
+          [System] [11 个内置 + 47 个 MCP 工具] [User 1..5]         ──▶ 再次缓存失效
 ```
 
-### 2. 默认 Proxy 保缓存，按需切 Promote 直调
+当我们用 San 的 Inspector 回放真实长会话时，结论非常清楚：启动时全量加载只是在第 1 轮交了一笔固定税，而会话中途改写 `req.Tools`，会把这笔税在第 2 轮到第 30 轮反复放大。
 
-通过 `ToolSearch` 发现延迟工具后，真正关键的分岔口在于：**找到之后怎么执行？**
+## 为什么几个常见捷径不适合 San
 
-- **Proxy 模式（`ToolSearch` + `ToolCall`，默认）**：`ToolSearch` 在工具结果里返回匹配 schema，再由 `ToolCall` 代理执行。整个会话期间 `req.Tools` 字节级不变，跨所有模型供应商稳定命中 Prompt Cache。
-- **Promote 模式（仅 `ToolSearch`）**：关闭 `ToolCall`，由 `ToolSearch` 把命中的 schema 直接展开进 `req.Tools`，下一轮直接原生调用。
+收敛方案前，我们排除了三条最容易想到的路：
 
-把 **Proxy** 设为默认，本质上是用一次极轻的间接寻址，换取跨供应商的缓存稳定性；而对更看重原生直调的场景，**Promote** 也始终保留为一键切换的策略项。
+**让用户按任务手动开关工具**心智负担太高。真实使用里，人们要么关掉后彻底忘了自己装过这个工具，要么干脆全开，继续默默交 token 税。
 
-### 3. 缓存温热期间锁定暴露集
+**依赖特定厂商的 `defer_loading` 参数**在单一供应商场景下很好用，但 San 同时面向 Anthropic、OpenAI、Gemini 以及各类兼容网关，上下文控制机制必须**与模型供应商无关**。
 
-即使有了延迟加载，如果在对话中途动态改写 `req.Tools`，缓存依然会失效。因此 San 采取**冷启动评估 + 缓存边界解锁**策略：
+**往 `mcp.json` 里扩展私有字段**虽然写起来省事，却会破坏团队在多个工具之间共享标准 `mcp.json` 的约定。标准配置文件必须保持零污染。
 
-- 会话中途修改加载策略或单工具状态会立刻落盘并标出待生效，但真正生效会等到下一个自然缓存边界（`/compact`、切换物理模型、`/clear` 或新会话）。
-- 在 `auto` 模式下，如果第 1 轮开始时仍有 MCP 服务正在后台握手，San 会直接把本轮 MCP 暴露模式锁定为 `deferred`，杜绝后连上的服务中途向 `req.Tools` 塞入 schema。
+## 我们的策略：先把前缀缩到最小，再把它冻住
 
-### 4. 把 MCP 扩展到工具之外，同时守住安全与体积边界
+San 的架构由两个互相咬合的设计组成：**以极简核心起步**，并且**在缓存温热期间绝不改写工具前缀**。
 
-解决 schema 膨胀只是第一步，大规模接入 MCP 还会带来大结果、子代理继承与远端技能信任问题：
+### 从 7 个工具出发，而不是 50 个
 
-- **24 KB 输出保护与子代理上限**：超大 MCP 返回值（无论直载还是代理）统一在 `24 KB` 截断，给出无损结构化 JSON 预览与落盘路径；通用子代理默认不继承父会话已延迟的 MCP 服务，避免委派任务时把臃肿工具集一并带进去，需要时再通过 `mcp__<server>__*` 精确放行。
-- **Skills over MCP（SEP-2640）的零信任接入**：支持 `io.modelcontextprotocol/skills` 扩展的服务通过技能目录 reminder 以**最低优先级**注入元数据——本地用户/项目技能永远优先覆盖，且静态 system prompt 零变动；拉取正文与参考资源时强制执行 fail-closed 字节数与 SHA-256 摘要校验，不通过绝不进入模型上下文。
-- **职责解耦**：工具策略、MCP 服务生命周期与能力核验、技能启停各自独立，互不缠绕；项目级 MCP 配置严格受工作区信任边界保护。
+我们不再把内置工具和 MCP 工具当成两套割裂的系统。所有工具统一收敛到同一种三态模型（`direct`、`deferred`、`off`），并从最小核心起步：
+
+- 第 1 轮只直接暴露 7 个高频核心工具（`Read`、`Edit`、`Write`、`Bash`/`PowerShell`、`Skill`、`AskUserQuestion`、`Subagent`）。
+- 可选内置工具（`WebFetch`、`WebSearch`、`Peer`、`GenerateImage`）默认进入 `deferred`，启动时在 `req.Tools` 中占 `0` token。
+- MCP 服务默认采用 `auto` 策略：只挂了几个小工具时直接直载，零多余步骤；一旦启用的 MCP 工具总数超过 `15` 个，或占用超过当前模型上下文窗口的 `5%`，自动切换为延迟加载。
+
+所有策略全部收敛在 `settings.json`，`mcp.json` 保持 100% 标准。全局加载模式（`auto` / `deferred` / `direct`）对内置可选工具与 MCP 工具保持一致语义，而任意单工具覆盖始终优先级最高——即便整场会话处于延迟模式，也可以把某个最高频的 MCP 工具钉死为 `★ direct`。
+
+### 默认 Proxy 保缓存，按需提供 Promote
+
+延迟加载之后，模型会在需要时通过 `ToolSearch` 按需检索 schema。真正决定缓存命运的分岔口在下一步：**查到 schema 之后怎么调用？**
+
+如果让 `ToolSearch` 把新查到的 schema 动态塞进 `req.Tools`（**Promote 模式**），模型下一轮确实可以用原生函数名直接调用——但代价是立刻击穿前缀缓存。
+
+如果改用固定不变的 `ToolCall` 代理工具承接执行（**Proxy 模式**），新查到的 schema 只停留在对话轮次的结果里，`req.Tools` 始终一字不变：
+
+```text
+San 锁定暴露策略（默认 Proxy 模式）
+  第 1 轮：[System] [7 核心 + ToolSearch + ToolCall] [紧凑工具名清单] [User 1] ──▶ 写入缓存
+  第 2 轮：（第 4 个 MCP 服务后台连上 -> 自动归入 ToolSearch，不改 req.Tools）
+          [System] [7 核心 + ToolSearch + ToolCall] [User 1..2]                 ──▶ 命中缓存
+  第 5 轮：模型调 ToolSearch("github pr") -> ToolCall("mcp__github__list_prs")
+          [System] [7 核心 + ToolSearch + ToolCall] [User 1..5]                 ──▶ 命中缓存
+```
+
+因此我们把 **Proxy** 设为默认，同时保留 **Promote** 作为可切换策略。为了堵上最后一个缓存漏洞，San 还在冷启动时**锁定**有效暴露集：在 `auto` 模式下，如果第 1 轮开始时仍有 MCP 服务正在后台握手，San 会直接提前锁定为 `deferred`，杜绝后连上的服务中途破坏缓存；会话中途修改的任何策略也会立刻持久化，但等到下一个自然缓存边界（`/compact`、切换物理模型、`/clear` 或新会话）才统一切换。
+
+### 管住 MCP 在 schema 之外的三种溢出风险
+
+把 `req.Tools` 瘦下来之后，真实工程环境里很快会遇到另外三个问题：
+
+1. **单次超大返回值。** 一个嘈杂的 MCP 接口照样可能一次吐出 120 KB JSON。San 对所有 `mcp__*` 输出（无论直载还是经 `ToolCall` 代理）统一施加 `24 KB` 上限，超出部分替换为无损结构化 JSON 预览与落盘路径，让模型按需读取细节。
+2. **子代理继承膨胀。** 派一个子代理去搜代码，不应该把父会话挂的 40 个 MCP 工具全带过去。通用子代理默认省略父会话已延迟的 MCP 服务，专用子代理再通过 `mcp__<server>__*` 通配符按需授权。
+3. **远端技能信任边界（SEP-2640）。** 支持 `io.modelcontextprotocol/skills` 扩展的 MCP 服务可以随工具分发团队流程。San 将远端技能以**最低优先级**接入动态技能目录 reminder——本地用户/项目技能永远优先，静态 system prompt 绝不改动；拉取正文与参考资源时强制执行 fail-closed 字节数与 SHA-256 摘要校验，任何不一致都在进入模型上下文前直接拦截。
+
+## 这个取舍付出了什么代价，为什么值得
+
+Proxy 模式并非零成本。一个延迟工具在会话里第一次被用到时，需要多走一次 `ToolSearch`；通过 `ToolCall(name, arguments)` 调用，也比顶级原生函数签名多了一层间接封装。
+
+但在真实编码会话里，这笔交易几乎立刻回本。绝大多数轮次根本不会触碰 90% 已挂载的 MCP 服务；偶尔需要查一次 Linear 或 Sentry 时多花一次极轻的检索，远远便宜于每轮白付 15,000 个 schema token——更便宜于在调试到第 15 轮时击穿一份 60,000 token 的热缓存。而对于确实每轮都离不开的某个外部工具，把它钉死为 `★ direct`，连这唯一一次检索也省掉了。
+
+**我们最终沉淀下来的判断很简单：** 工具扩展从来不只是上下文长度问题，本质上是前缀稳定性问题。把默认前缀压到最小、在缓存温热期间把它冻住、把按需发现留在对话体内而不是去改写请求头，才能在所有模型供应商上同时拿到低成本和稳定体验。
 
 ---
 
-完整的配置字段、交互细节与 CLI 用法请参阅[工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md)。要了解我们如何进一步解决上下文膨胀的**另一半问题**——大体积中间结果，请继续阅读系列下一篇：[从单次工具调用到沙箱编排：San 为什么引入 ToolScript（Code Mode）](toolscript-code-mode.zh.md)。
+系列下篇：解决了启动时的 schema 膨胀后，多步工作流里的海量中间结果成了下一个瓶颈——继续阅读[别让大模型当人肉 JSON 管道：我们为什么用 Wasm 沙箱做 ToolScript](toolscript-code-mode.zh.md)。如需查看完整配置项、面板操作与 CLI 命令，请参阅[工具按需加载、ToolScript 与 MCP 技术文档](../features/tool-loading-and-mcp.zh.md)。
