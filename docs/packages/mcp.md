@@ -27,7 +27,7 @@ manage live connections and dispatch. `mcp.Default()` returns the shared set;
 `mcp.json` stays 100% standard. San exposure policy lives in `settings.json`:
 
 - `deferredTools`: per-tool overrides for built-in and MCP tools (`true` defers; `false` pins MCP tools `★ direct`).
-- `mcp.toolLoading`: `"auto"` (default), `"deferred"`, or `"direct"` (`SAN_MCP_TOOL_LOADING` overrides).
+- `mcp.toolLoading`: `"auto"` (default — defers optional built-ins and auto-defers MCP tools above the limits), `"deferred"` (defers optional built-ins and all MCP tools), or `"direct"` (loads all enabled built-in and MCP tools directly unless explicitly deferred; `SAN_MCP_TOOL_LOADING` overrides).
 - `mcp.autoDeferTools`: tool-count threshold (default `15`, `0` disables).
 - `mcp.autoDeferPercent`: context-window percentage threshold (default `5`, `0` disables; `8000`-token fallback when window is unknown).
 
@@ -46,8 +46,11 @@ gate and hooks.
 - `Initialize(Options{CWD, PluginServers})` loads config without connecting;
   worktrees read their own checked-out `.san/mcp.json` without falling back to
   the main checkout, gated by workspace trust.
-- `ConnectAll(ctx)` connects enabled servers; `/mcp` (tab 2 of `/tools`)
-  manages servers and exposure policy live.
+- `ConnectAll(ctx)` connects enabled servers; `/mcp` opens the
+  standalone MCP management panel (`Servers` | `Add` with search, connect/reconnect,
+  disconnect, add, and remove), while `/tools` (`Tools` | `Policy`) manages
+  per-tool exposure and loading/execution policy (`Tool loading`,
+  `ToolSearch`, and `ToolScript`).
 - Oversized `mcp__*` outputs (direct or `ToolCall`-proxied) cap at 24 KB in
   `runtime.ToolOutputPolicy` with a lossless structural JSON preview and
   persisted file path.

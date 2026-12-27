@@ -88,6 +88,29 @@ func TestDefaultToolPolicy(t *testing.T) {
 		t.Fatal("explicit false should override default-deferred WebSearch to direct")
 	}
 	if !overridden["Subagent"] {
-		t.Fatal("explicit true should defer Agent")
+		t.Fatal("explicit true should defer Subagent")
+	}
+
+	// Direct tool loading promotes optional built-ins to direct while honoring explicit overrides.
+	direct := WithDefaultDeferredToolsForLoading(map[string]bool{"Peer": true}, MCPToolLoadingDirect)
+	for _, name := range []string{"WebFetch", "WebSearch", "GenerateImage"} {
+		if direct[name] {
+			t.Fatalf("%s should load direct under MCPToolLoadingDirect", name)
+		}
+	}
+	if !direct["Peer"] {
+		t.Fatal("explicit true should keep Peer deferred even under MCPToolLoadingDirect")
+	}
+
+	s := New(&Data{
+		MCP:           &MCPPolicy{ToolLoading: MCPToolLoadingDirect},
+		DeferredTools: map[string]bool{"WebFetch": true},
+	})
+	got := s.DeferredTools()
+	if got["WebSearch"] || got["Peer"] || got["GenerateImage"] {
+		t.Fatalf("Settings.DeferredTools() under direct should not auto-defer optional built-ins: %v", got)
+	}
+	if !got["WebFetch"] {
+		t.Fatalf("Settings.DeferredTools() should keep explicit override WebFetch=true: %v", got)
 	}
 }

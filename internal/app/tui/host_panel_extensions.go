@@ -23,6 +23,7 @@ import (
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/search"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/tool"
@@ -386,21 +387,37 @@ func (h *Host) openAgentsPanel() {
 		})
 }
 
+type flashableStatusPanel interface {
+	SetStatus(text string, isErr bool)
+	StatusGen() uint64
+	ClearStatusIfGen(gen uint64)
+}
+
+func (h *Host) flashPanelStatus(panel flashableStatusPanel, timer **time.Timer, text string, isErr bool) {
+	if *timer != nil {
+		(*timer).Stop()
+		*timer = nil
+	}
+	panel.SetStatus(text, isErr)
+	gen := panel.StatusGen()
+	if !isErr && h.engine != nil {
+		*timer = time.AfterFunc(2500*time.Millisecond, func() {
+			h.engine.Update(func() {
+				if any(h.activeOverlayComp) == any(panel) {
+					panel.ClearStatusIfGen(gen)
+				}
+			})
+		})
+	}
+}
+
 func (h *Host) openToolsPanel() {
-	h.openToolsMCPPanel(0)
-}
-
-func (h *Host) openMCPPanel() {
-	h.openToolsMCPPanel(1)
-}
-
-func (h *Host) openToolsMCPPanel(initialTab int) {
 	if h.tools == nil && h.mcp == nil {
-		h.addAnnotation(chat.AnnotationWarning, "Tool and MCP registries unavailable.")
+		h.addAnnotation(chat.AnnotationWarning, "Tool registry unavailable.")
 		return
 	}
 
-	build := func() overlay.ToolsMCPData {
+	build := func() overlay.ToolsData {
 		policy := h.mcpPolicy()
 		locked := h.isToolExposureLocked()
 		activeOverrides := h.deferredOverrides()
@@ -415,7 +432,6 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 
 		directCount, directTok := 0, 0
 		deferredCount, deferredTok := 0, 0
-		activeDeferredCount := 0
 		offCount := 0
 
 		var builtinEntries []overlay.ToolEntry
@@ -463,9 +479,6 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					directCount++
 					directTok += tok
 				}
-				if !disabled[name] && activeDef {
-					activeDeferredCount++
-				}
 				builtinEntries = append(builtinEntries, overlay.ToolEntry{
 					ID:          name,
 					Name:        name,
@@ -491,9 +504,6 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				activeDef := decision.Mode == mcp.ExposureDeferred
 				if hasActiveOv {
 					activeDef = activeOv
-				}
-				if !isDisabled && activeDef {
-					activeDeferredCount++
 				}
 
 				liveOv, hasLiveOv := liveOverrides[schema.Name]
@@ -542,98 +552,8 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 		}
 
-		// Always show system tools (ToolSearch, ToolCall, ToolScript) in a fixed
-		// order so toggling deferred tools never causes rows to pop in or out.
-		var systemEntries []overlay.ToolEntry
-		if !h.isDeskHost() {
-			deferredActive := activeDeferredCount > 0 || deferredCount > 0 || h.mcpDeferredActive(decision.Mode, activeOverrides, disabled)
-			promoteMode := disabled[tool.ToolToolCall]
-			var searchTool core.Tool
-			if promoteMode {
-				searchTool = tool.NewDeferredSearchTool(nil, func(core.Tool) {})
-			} else {
-				searchTool = tool.NewDeferredSearchTool(nil, nil)
-			}
-			callTool := tool.NewDeferredCallTool(nil)
-
-			searchSchema := searchTool.Schema()
-			searchTok := core.EstimateToolSchemaTokens(searchSchema)
-			searchState := overlay.ToolStateDirect
-			searchLabel := "active"
-			if !deferredActive {
-				searchState = overlay.ToolStateOff
-				searchLabel = "idle"
-			} else if promoteMode {
-				searchLabel = "promote"
-			}
-			if deferredActive {
-				directCount++
-				directTok += searchTok
-			}
-			systemEntries = append(systemEntries, overlay.ToolEntry{
-				ID:          searchSchema.Name,
-				Name:        searchSchema.Name,
-				Source:      "system",
-				StateLabel:  searchLabel,
-				Tokens:      chat.FormatTokenCount(searchTok),
-				Description: searchSchema.Description,
-				State:       searchState,
-				Managed:     true,
-			})
-
-			callSchema := callTool.Schema()
-			callTok := core.EstimateToolSchemaTokens(callSchema)
-			callState := overlay.ToolStateDirect
-			callLabel := "proxy"
-			callDesc := "Proxy executor for deferred tools (keeps req.Tools cache-stable). Switch to off to put ToolSearch in promote mode."
-			if promoteMode {
-				callState = overlay.ToolStateOff
-				callLabel = "off"
-				callDesc = "Disabled — ToolSearch is in promote mode and loads searched tools directly into req.Tools. Switch to proxy to keep req.Tools cache-stable."
-				offCount++
-			} else if deferredActive {
-				directCount++
-				directTok += callTok
-			}
-			systemEntries = append(systemEntries, overlay.ToolEntry{
-				ID:          callSchema.Name,
-				Name:        callSchema.Name,
-				Source:      "system",
-				StateLabel:  callLabel,
-				Tokens:      chat.FormatTokenCount(callTok),
-				Description: callDesc,
-				State:       callState,
-			})
-
-			scriptSchema := tool.NewToolScriptTool(tool.ToolScriptConfig{}).Schema()
-			scriptTok := core.EstimateToolSchemaTokens(scriptSchema)
-			scriptOff := disabled[tool.ToolToolScript]
-			scriptState := overlay.ToolStateDirect
-			scriptLabel := "codemode"
-			scriptDesc := "Sandboxed JS tool orchestrator (Code Mode). Runs async JS (tools.search / await tools.call / Promise.all) across MCP and built-in tools with full permission and hook checks."
-			if scriptOff {
-				scriptState = overlay.ToolStateOff
-				scriptLabel = "off"
-				scriptDesc = "Sandboxed JS tool orchestrator (Code Mode). Chains or parallelizes MCP and built-in tools inside Wasm QuickJS and filters large outputs locally."
-				offCount++
-			} else {
-				directCount++
-				directTok += scriptTok
-			}
-			systemEntries = append(systemEntries, overlay.ToolEntry{
-				ID:          scriptSchema.Name,
-				Name:        scriptSchema.Name,
-				Source:      "system",
-				StateLabel:  scriptLabel,
-				Tokens:      chat.FormatTokenCount(scriptTok),
-				Description: scriptDesc,
-				State:       scriptState,
-			})
-		}
-
-		toolEntries := make([]overlay.ToolEntry, 0, len(builtinEntries)+len(systemEntries)+len(mcpEntries))
+		toolEntries := make([]overlay.ToolEntry, 0, len(builtinEntries)+len(mcpEntries))
 		toolEntries = append(toolEntries, builtinEntries...)
-		toolEntries = append(toolEntries, systemEntries...)
 		toolEntries = append(toolEntries, mcpEntries...)
 
 		var tagParts []string
@@ -646,107 +566,60 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 		}
 		toolsTagline := strings.Join(tagParts, " · ")
 
-		modeTitle := "Direct"
-		if decision.Mode == mcp.ExposureDeferred {
-			modeTitle = "Deferred"
-		}
-		var mcpTagParts []string
-		if locked {
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("Session: %s (%s)", modeTitle, decision.Configured))
-		} else {
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("%s (%s)", modeTitle, decision.Configured))
-		}
-		if decision.TotalTools > 0 {
-			toolWord := "tools"
-			if decision.TotalTools == 1 {
-				toolWord = "tool"
-			}
-			mcpTagParts = append(mcpTagParts, fmt.Sprintf("%d %s", decision.TotalTools, toolWord))
-			if decision.PinnedCount > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("★ %d direct", decision.PinnedCount))
-			}
-			if decision.Mode == mcp.ExposureDeferred && decision.DeferredTokens > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("~%s saved", chat.FormatTokenCount(decision.DeferredTokens)))
-			} else if decision.TotalTokens > 0 {
-				mcpTagParts = append(mcpTagParts, fmt.Sprintf("~%s", chat.FormatTokenCount(decision.TotalTokens)))
-			}
-		}
-
-		var serverEntries []overlay.MCPServerEntry
-		if h.mcp != nil {
-			servers := h.mcp.List()
-			sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
-			for _, srv := range servers {
-				desc := srv.Config.Command
-				if desc == "" {
-					desc = srv.Config.URL
-				}
-				if srv.Error != "" {
-					desc = "Error: " + srv.Error
-				}
-				pinnedOnServer := 0
-				for _, t := range srv.Tools {
-					fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
-					if !disabled[fullName] {
-						if ov, ok := activeOverrides[fullName]; ok && !ov {
-							pinnedOnServer++
-						}
-					}
-				}
-				meta := string(srv.Status)
-				if srv.Status == mcp.StatusConnected {
-					toolWord := "tools"
-					if len(srv.Tools) == 1 {
-						toolWord = "tool"
-					}
-					srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools)
-					meta = fmt.Sprintf("connected · %d %s · ~%s", len(srv.Tools), toolWord, chat.FormatTokenCount(srvTok))
-					if len(srv.Skills) > 0 {
-						skillWord := "skills"
-						if len(srv.Skills) == 1 {
-							skillWord = "skill"
-						}
-						meta += fmt.Sprintf(" · %d %s", len(srv.Skills), skillWord)
-					}
-					if pinnedOnServer > 0 {
-						meta += fmt.Sprintf(" · ★ %d direct", pinnedOnServer)
-					}
-				}
-				serverEntries = append(serverEntries, overlay.MCPServerEntry{
-					ID:          srv.Config.Name,
-					Name:        srv.Config.Name,
-					Meta:        meta,
-					Description: desc,
-					Connected:   srv.Status == mcp.StatusConnected,
-					Connecting:  srv.Status == mcp.StatusConnecting,
-					Error:       srv.Error != "",
-				})
-			}
-		}
+		promoteMode := disabled[tool.ToolToolCall]
+		scriptOff := disabled[tool.ToolToolScript]
 
 		loading := policy.ResolvedLoading()
 		envOverride := strings.TrimSpace(setting.Getenv("MCP_TOOL_LOADING")) != ""
 		toolsLimit := policy.DeferToolsLimit()
 		pctLimit := policy.DeferPercentLimit()
+
+		var policyTagParts []string
+		loadingTag := "Loading: " + string(loading)
+		if loading == setting.MCPToolLoadingAuto {
+			mcpMode := "direct"
+			if decision.Mode == mcp.ExposureDeferred {
+				mcpMode = "deferred"
+			}
+			loadingTag += " (MCP " + mcpMode + ")"
+		}
+		if locked {
+			loadingTag += " · locked"
+		}
+		policyTagParts = append(policyTagParts, loadingTag)
+		if !h.isDeskHost() {
+			switch {
+			case deferredCount == 0:
+				policyTagParts = append(policyTagParts, "ToolSearch idle")
+			case promoteMode:
+				policyTagParts = append(policyTagParts, "Promote")
+			default:
+				policyTagParts = append(policyTagParts, "ToolCall proxy")
+			}
+			if !scriptOff {
+				policyTagParts = append(policyTagParts, "Code Mode on")
+			}
+		}
+
 		loadingVal := string(loading)
 		if envOverride {
 			loadingVal += " (env)"
 		}
-		loadingDesc := "Evaluate direct vs deferred on a fresh cache (start, /compact, /model)."
+		loadingDesc := "Defer optional built-ins (WebSearch, WebFetch, Peer, GenerateImage) and auto-defer MCP tools above the limits below."
 		switch loading {
 		case setting.MCPToolLoadingDeferred:
-			loadingDesc = "Always defer MCP tools behind ToolSearch (except ★ direct overrides)."
+			loadingDesc = "Defer optional built-ins and all MCP tools behind ToolSearch (core tools and ★ direct overrides stay direct)."
 		case setting.MCPToolLoadingDirect:
-			loadingDesc = "Always expose enabled MCP tools directly in the model request."
+			loadingDesc = "Load all enabled built-in and MCP tools directly in the model request (unless explicitly set deferred)."
 		default:
 			if toolsLimit == 0 && pctLimit == 0 {
-				loadingDesc = "Both auto limits are off — effectively direct."
+				loadingDesc = "Defer optional built-ins; MCP auto limits are off so MCP tools load directly."
 			}
 		}
 		if envOverride {
 			loadingDesc = "Overridden by SAN_MCP_TOOL_LOADING. " + loadingDesc
 		}
-		policyItems := []overlay.MCPPolicyItem{
+		policyItems := []overlay.ToolPolicyItem{
 			{
 				ID:          "tool_loading",
 				Label:       "Tool loading",
@@ -765,115 +638,105 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				pctVal = fmt.Sprintf("%d%% (~%s)", pctLimit, chat.FormatTokenCount(budget))
 			}
 			policyItems = append(policyItems,
-				overlay.MCPPolicyItem{
+				overlay.ToolPolicyItem{
 					ID:          "defer_tools",
-					Label:       "Above tools",
+					Label:       "MCP tools limit",
 					Value:       toolsVal,
-					Description: "Auto-defer when enabled MCP tools exceed this count.",
+					Description: "Auto-defer MCP tools when enabled MCP tools exceed this count.",
 					Indented:    true,
 				},
-				overlay.MCPPolicyItem{
+				overlay.ToolPolicyItem{
 					ID:          "defer_percent",
-					Label:       "Above context",
+					Label:       "MCP context limit",
 					Value:       pctVal,
-					Description: "Auto-defer when MCP tool schemas exceed this share of the context window.",
+					Description: "Auto-defer MCP tools when MCP tool schemas exceed this share of the context window.",
 					Indented:    true,
 				},
 			)
 		}
+		if !h.isDeskHost() {
+			searchVal := "proxy (+ ToolCall)"
+			searchDesc := "Search deferred tools and invoke via ToolCall proxy (keeps prompt cache stable; active when deferred tools exist)."
+			if promoteMode {
+				searchVal = "promote"
+				searchDesc = "Search deferred tools and promote schemas directly into req.Tools (ToolCall off; active when deferred tools exist)."
+			}
+			if deferredCount == 0 {
+				if promoteMode {
+					searchVal = "promote (idle)"
+				} else {
+					searchVal = "proxy (+ ToolCall · idle)"
+				}
+			}
+			scriptVal := "on"
+			scriptDesc := "Sandboxed JS tool orchestrator (wazero + QuickJS) chaining MCP and built-in tools with full permission and hook checks."
+			if scriptOff {
+				scriptVal = "off"
+			}
+			policyItems = append(policyItems,
+				overlay.ToolPolicyItem{
+					ID:          "tool_search",
+					Label:       "ToolSearch",
+					Value:       searchVal,
+					Description: searchDesc,
+				},
+				overlay.ToolPolicyItem{
+					ID:          "tool_script",
+					Label:       "ToolScript (Code Mode)",
+					Value:       scriptVal,
+					Description: scriptDesc,
+				},
+			)
+		}
 
-		return overlay.ToolsMCPData{
-			ToolsTagline: toolsTagline,
-			MCPTagline:   strings.Join(mcpTagParts, " · "),
-			Tools:        toolEntries,
-			Servers:      serverEntries,
-			Policy:       policyItems,
+		return overlay.ToolsData{
+			ToolsTagline:  toolsTagline,
+			PolicyTagline: strings.Join(policyTagParts, " · "),
+			Tools:         toolEntries,
+			Policy:        policyItems,
 		}
 	}
 
-	var panel *overlay.ToolsMCPPanel
+	var panel *overlay.ToolsPanel
 	var statusTimer *time.Timer
 	flashStatus := func(text string, isErr bool) {
-		if statusTimer != nil {
-			statusTimer.Stop()
-			statusTimer = nil
+		h.flashPanelStatus(panel, &statusTimer, text, isErr)
+	}
+	saveDisabledTool := func(toolID string, nowDisabled bool) {
+		if h.disabledTools == nil {
+			h.disabledTools = make(map[string]bool)
 		}
-		panel.SetStatus(text, isErr)
-		gen := panel.StatusGen()
-		if !isErr && h.engine != nil {
-			statusTimer = time.AfterFunc(2500*time.Millisecond, func() {
-				h.engine.Update(func() {
-					if h.activeOverlayComp == panel {
-						panel.ClearStatusIfGen(gen)
-					}
-				})
-			})
+		if nowDisabled {
+			h.disabledTools[toolID] = true
+		} else {
+			delete(h.disabledTools, toolID)
+		}
+		if h.settings != nil {
+			var ptr *bool
+			defaultDisabled := setting.IsDefaultDisabledTool(toolID)
+			if nowDisabled {
+				if !defaultDisabled {
+					v := true
+					ptr = &v
+				}
+			} else if defaultDisabled {
+				v := false
+				ptr = &v
+			}
+			_ = h.settings.UpdateDisabledToolAt(toolID, ptr, setting.ScopeUser)
+			_ = h.settings.Reload(h.cwd)
+			h.disabledTools = h.settings.DisabledTools()
 		}
 	}
 
-	panel = overlay.NewToolsMCPPanel(build(), initialTab, overlay.ToolsMCPCallbacks{
+	panel = overlay.NewToolsPanel(build(), overlay.ToolsCallbacks{
 		OnStepTool: func(entry overlay.ToolEntry, dir int) {
-			if entry.Managed {
-				flashStatus(entry.Name+" is managed automatically while deferred tools are active", false)
-				return
-			}
-
-			saveDisabled := func(nowDisabled bool) {
-				if h.disabledTools == nil {
-					h.disabledTools = make(map[string]bool)
-				}
-				if nowDisabled {
-					h.disabledTools[entry.ID] = true
-				} else {
-					delete(h.disabledTools, entry.ID)
-				}
-				if h.settings != nil {
-					var ptr *bool
-					defaultDisabled := setting.IsDefaultDisabledTool(entry.ID)
-					if nowDisabled {
-						if !defaultDisabled {
-							v := true
-							ptr = &v
-						}
-					} else if defaultDisabled {
-						v := false
-						ptr = &v
-					}
-					_ = h.settings.UpdateDisabledToolAt(entry.ID, ptr, setting.ScopeUser)
-					_ = h.settings.Reload(h.cwd)
-					h.disabledTools = h.settings.DisabledTools()
-				}
-			}
-
-			// 2-state system tools: ToolCall (proxy ⇄ off) and ToolScript (codemode ⇄ off).
-			if entry.ID == tool.ToolToolCall || entry.ID == tool.ToolToolScript {
-				nowDisabled := entry.State != overlay.ToolStateOff
-				saveDisabled(nowDisabled)
-				h.agentReloadPending = true
-				h.syncMCPTools()
-				panel.Reload(build())
-				if entry.ID == tool.ToolToolCall {
-					if nowDisabled {
-						flashStatus("ToolCall → off (ToolSearch now loads searched tools directly)", false)
-					} else {
-						flashStatus("ToolCall → proxy (deferred tools stay cache-stable)", false)
-					}
-					return
-				}
-				if nowDisabled {
-					flashStatus("ToolScript → off", false)
-				} else {
-					flashStatus("ToolScript → codemode (active on next turn)", false)
-				}
-				return
-			}
-
 			// 3-state tools: direct ⇄ deferred ⇄ off.
 			states := []overlay.ToolState{overlay.ToolStateDirect, overlay.ToolStateDeferred, overlay.ToolStateOff}
 			nextState := stepChoice(entry.State, states, dir)
 
 			if nextState == overlay.ToolStateOff {
-				saveDisabled(true)
+				saveDisabledTool(entry.ID, true)
 				if !entry.IsMCP {
 					h.agentReloadPending = true
 				}
@@ -883,11 +746,11 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				return
 			}
 
-			saveDisabled(false)
+			saveDisabledTool(entry.ID, false)
 			var nextPtr *bool
 			var label string
 			if !entry.IsMCP {
-				defaultDef := setting.IsDefaultDeferredTool(entry.ID)
+				defaultDef := setting.IsDefaultDeferredToolForLoading(entry.ID, h.mcpPolicy().ResolvedLoading())
 				if nextState == overlay.ToolStateDirect {
 					if defaultDef {
 						v := false
@@ -942,38 +805,34 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			panel.Reload(build())
 			flashStatus(label+suffix, false)
 		},
-		OnConnectMCP: func(srv overlay.MCPServerEntry) {
-			if h.mcp == nil {
-				return
-			}
-			flashStatus("Connecting "+srv.Name+"…", false)
-			go func(name string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				err := h.mcp.Connect(ctx, name)
-				h.engine.Update(func() {
-					if err != nil {
-						panel.Reload(build())
-						flashStatus(fmt.Sprintf("%s: %v", name, err), true)
-					} else {
-						h.syncMCPTools()
-						panel.Reload(build())
-						flashStatus("✓ Connected "+name, false)
-					}
-					h.engine.RequestRender()
-				})
-			}(srv.ID)
-		},
-		OnDisconnect: func(srv overlay.MCPServerEntry) {
-			if h.mcp == nil {
-				return
-			}
-			h.mcp.Disconnect(srv.ID)
-			h.syncMCPTools()
-			panel.Reload(build())
-			flashStatus("Disconnected "+srv.Name, false)
-		},
 		OnStepPolicy: func(id string, dir int) {
+			switch id {
+			case "tool_search":
+				nowPromote := !h.effectiveDisabledTools()[tool.ToolToolCall]
+				saveDisabledTool(tool.ToolToolCall, nowPromote)
+				h.agentReloadPending = true
+				h.syncMCPTools()
+				panel.Reload(build())
+				if nowPromote {
+					flashStatus("ToolSearch → promote (loads schemas directly, ToolCall off)", false)
+				} else {
+					flashStatus("ToolSearch → proxy (routes deferred calls via ToolCall)", false)
+				}
+				return
+			case "tool_script":
+				nowDisabled := !h.effectiveDisabledTools()[tool.ToolToolScript]
+				saveDisabledTool(tool.ToolToolScript, nowDisabled)
+				h.agentReloadPending = true
+				h.syncMCPTools()
+				panel.Reload(build())
+				if nowDisabled {
+					flashStatus("ToolScript (Code Mode) → off", false)
+				} else {
+					flashStatus("ToolScript (Code Mode) → on (active on next turn)", false)
+				}
+				return
+			}
+
 			policy := h.mcpPolicy()
 			switch id {
 			case "tool_loading":
@@ -1006,6 +865,9 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			status := "Saved · applies on /compact, /model, or next session"
 			if !h.isToolExposureLocked() {
 				h.unlockToolExposure()
+				if id == "tool_loading" {
+					h.agentReloadPending = true
+				}
 				h.syncMCPTools()
 				status = "Saved · applied to current session"
 			}
@@ -1020,7 +882,306 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			h.dismissOverlay()
 		},
 	})
-	h.showWideCard(panel)
+	h.showCardOverlaySized(panel, 92, 124, 92)
+}
+
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+func (h *Host) openMCPPanel() {
+	if h.mcp == nil {
+		h.addAnnotation(chat.AnnotationWarning, "MCP service unavailable.")
+		return
+	}
+
+	build := func() overlay.MCPData {
+		activeOverrides := h.deferredOverrides()
+		disabled := h.effectiveDisabledTools()
+
+		servers := h.mcp.List()
+		sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
+
+		connectedCount, totalTools, totalSkills, totalPrompts, totalResources := 0, 0, 0, 0, 0
+		entries := make([]overlay.MCPServerEntry, 0, len(servers))
+		for _, srv := range servers {
+			transport := string(srv.Config.GetType())
+			var endpoint string
+			if srv.Config.URL != "" {
+				endpoint = transport + " · " + srv.Config.URL
+			} else if srv.Config.Command != "" {
+				cmdParts := append([]string{srv.Config.Command}, srv.Config.Args...)
+				endpoint = transport + " · " + strings.Join(cmdParts, " ")
+			}
+
+			var detail string
+			detailErr := false
+			if srv.Error != "" {
+				detail = "Error: " + srv.Error
+				detailErr = true
+			} else if srv.Status == mcp.StatusConnected {
+				var caps []string
+				if len(srv.Tools) > 0 {
+					names := make([]string, len(srv.Tools))
+					for i, t := range srv.Tools {
+						names[i] = t.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Tools: "+strings.Join(names, ", "))
+				}
+				if len(srv.Skills) > 0 {
+					names := make([]string, len(srv.Skills))
+					for i, sk := range srv.Skills {
+						names[i] = sk.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Skills: "+strings.Join(names, ", "))
+				}
+				if len(srv.Prompts) > 0 {
+					names := make([]string, len(srv.Prompts))
+					for i, pr := range srv.Prompts {
+						names[i] = pr.Name
+					}
+					sort.Strings(names)
+					caps = append(caps, "Prompts: "+strings.Join(names, ", "))
+				}
+				if len(caps) > 0 {
+					detail = strings.Join(caps, "  ·  ")
+				} else {
+					detail = "Connected (no tools or skills advertised)"
+				}
+			} else if srv.Status == mcp.StatusConnecting {
+				detail = "Connecting…"
+			} else {
+				detail = "Not connected — press Enter to connect"
+			}
+
+			scopeLabel := string(srv.Config.Scope)
+			removable := true
+			if strings.HasPrefix(scopeLabel, "plugin:") {
+				scopeLabel = "plugin"
+				removable = false
+			}
+
+			pinnedOnServer := 0
+			for _, t := range srv.Tools {
+				fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
+				if !disabled[fullName] {
+					if ov, ok := activeOverrides[fullName]; ok && !ov {
+						pinnedOnServer++
+					}
+				}
+			}
+			meta := string(srv.Status)
+			if srv.Status == mcp.StatusConnected {
+				connectedCount++
+				totalTools += len(srv.Tools)
+				totalSkills += len(srv.Skills)
+				totalPrompts += len(srv.Prompts)
+				totalResources += srv.ResourceCount
+
+				// Green ● dot already signals connected state; omit redundant "connected · " to save width.
+				parts := []string{pluralCount(len(srv.Tools), "tool", "tools")}
+				if len(srv.Skills) > 0 {
+					parts = append(parts, pluralCount(len(srv.Skills), "skill", "skills"))
+				}
+				if len(srv.Prompts) > 0 {
+					parts = append(parts, pluralCount(len(srv.Prompts), "prompt", "prompts"))
+				}
+				if srv.ResourceCount > 0 {
+					parts = append(parts, pluralCount(srv.ResourceCount, "resource", "resources"))
+				}
+				if srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools); srvTok > 0 {
+					parts = append(parts, "~"+chat.FormatTokenCount(srvTok))
+				}
+				if pinnedOnServer > 0 {
+					parts = append(parts, fmt.Sprintf("★ %d direct", pinnedOnServer))
+				}
+				meta = strings.Join(parts, " · ")
+			}
+			entries = append(entries, overlay.MCPServerEntry{
+				ID:         srv.Config.Name,
+				Name:       srv.Config.Name,
+				Scope:      scopeLabel,
+				Meta:       meta,
+				Endpoint:   endpoint,
+				Detail:     detail,
+				DetailErr:  detailErr,
+				Connected:  srv.Status == mcp.StatusConnected,
+				Connecting: srv.Status == mcp.StatusConnecting,
+				Error:      srv.Error != "",
+				Removable:  removable,
+			})
+		}
+
+		var tagParts []string
+		var emptyTitle, emptyHint string
+		if len(servers) == 0 {
+			untrustedMCP := false
+			if h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+				for _, f := range trust.Findings(h.cwd) {
+					if strings.Contains(strings.ToLower(f), "mcp") {
+						untrustedMCP = true
+						break
+					}
+				}
+			}
+			if untrustedMCP {
+				tagParts = append(tagParts, "untrusted workspace")
+				emptyTitle = "Project MCP servers skipped until workspace is trusted"
+				emptyHint = "Run /trust to load .san/mcp.json"
+			} else {
+				tagParts = append(tagParts, "no servers configured")
+			}
+		} else {
+			tagParts = append(tagParts, fmt.Sprintf("%d/%d connected", connectedCount, len(servers)))
+			if totalTools > 0 {
+				tagParts = append(tagParts, pluralCount(totalTools, "tool", "tools"))
+			}
+			if totalSkills > 0 {
+				tagParts = append(tagParts, pluralCount(totalSkills, "skill", "skills"))
+			}
+			if totalPrompts > 0 {
+				tagParts = append(tagParts, pluralCount(totalPrompts, "prompt", "prompts"))
+			}
+			if totalResources > 0 {
+				tagParts = append(tagParts, pluralCount(totalResources, "resource", "resources"))
+			}
+		}
+
+		return overlay.MCPData{
+			Tagline:    strings.Join(tagParts, " · "),
+			Servers:    entries,
+			EmptyTitle: emptyTitle,
+			EmptyHint:  emptyHint,
+		}
+	}
+
+	var panel *overlay.MCPPanel
+	var statusTimer *time.Timer
+	flashStatus := func(text string, isErr bool) {
+		h.flashPanelStatus(panel, &statusTimer, text, isErr)
+	}
+
+	var connectServer func(name string, reconnecting bool)
+	connectServer = func(name string, reconnecting bool) {
+		serverSet := h.mcp
+		if serverSet == nil {
+			return
+		}
+		if reconnecting {
+			serverSet.Disconnect(name)
+		}
+		serverSet.SetConnecting(name, true)
+		panel.Reload(build())
+		if statusTimer != nil {
+			statusTimer.Stop()
+			statusTimer = nil
+		}
+		if reconnecting {
+			panel.SetStatus("Reconnecting "+name+"…", false)
+		} else {
+			panel.SetStatus("Connecting "+name+"…", false)
+		}
+		go func(serverName string, wasConnected bool) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := serverSet.Connect(ctx, serverName)
+			serverSet.SetConnecting(serverName, false)
+			if err != nil {
+				serverSet.SetConnectError(serverName, err.Error())
+			} else {
+				serverSet.SetConnectError(serverName, "")
+			}
+			if h.engine == nil {
+				return
+			}
+			h.engine.Update(func() {
+				if err == nil {
+					h.syncMCPTools()
+				}
+				if any(h.activeOverlayComp) == any(panel) {
+					panel.Reload(build())
+					if err != nil {
+						flashStatus(fmt.Sprintf("%s: %v", serverName, err), true)
+					} else if wasConnected {
+						flashStatus("Reconnected "+serverName, false)
+					} else {
+						flashStatus("Connected "+serverName, false)
+					}
+				}
+				h.engine.RequestRender()
+			})
+		}(name, reconnecting)
+	}
+
+	panel = overlay.NewMCPPanel(build(), overlay.MCPCallbacks{
+		OnConnect: func(srv overlay.MCPServerEntry) {
+			if srv.Connecting {
+				return
+			}
+			connectServer(srv.ID, srv.Connected)
+		},
+		OnDisconnect: func(srv overlay.MCPServerEntry) {
+			if h.mcp == nil || (!srv.Connected && !srv.Connecting) {
+				return
+			}
+			h.mcp.Disconnect(srv.ID)
+			h.syncMCPTools()
+			panel.Reload(build())
+			flashStatus("Disconnected "+srv.Name, false)
+		},
+		OnRemove: func(srv overlay.MCPServerEntry) {
+			if h.mcp == nil {
+				return
+			}
+			if err := h.mcp.RemoveServer(srv.ID); err != nil {
+				flashStatus(fmt.Sprintf("Failed to remove %s: %v", srv.Name, err), true)
+				return
+			}
+			h.syncMCPTools()
+			panel.Reload(build())
+			flashStatus("Removed "+srv.Name, false)
+		},
+		OnAdd: func(req overlay.MCPAddRequest) error {
+			if h.mcp == nil {
+				return fmt.Errorf("MCP service unavailable")
+			}
+			scope := mcp.ScopeProject
+			switch req.Scope {
+			case string(mcp.ScopeLocal):
+				scope = mcp.ScopeLocal
+			case string(mcp.ScopeUser):
+				scope = mcp.ScopeUser
+			}
+			cfg := mcp.ServerConfig{
+				Name:    req.Name,
+				Type:    mcp.TransportType(req.Transport),
+				Command: req.Command,
+				Args:    req.Args,
+				URL:     req.URL,
+				CWD:     h.cwd,
+			}
+			if err := h.mcp.AddServer(req.Name, cfg, scope); err != nil {
+				return err
+			}
+			panel.Reload(build())
+			panel.SelectServer(req.Name)
+			connectServer(req.Name, false)
+			return nil
+		},
+		OnCancel: func() {
+			if statusTimer != nil {
+				statusTimer.Stop()
+				statusTimer = nil
+			}
+			h.dismissOverlay()
+		},
+	})
+	h.showCardOverlaySized(panel, 92, 124, 88)
 }
 
 func (h *Host) openPersonaPanel() {

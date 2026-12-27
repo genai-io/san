@@ -137,16 +137,21 @@ func (s *Settings) MCP() MCPPolicy {
 }
 
 // DeferredTools returns effective per-tool deferred overrides with factory
-// defaults applied: true = deferred, false = explicitly pinned direct.
+// defaults applied for the active tool loading policy: true = deferred,
+// false = explicitly pinned direct.
 func (s *Settings) DeferredTools() map[string]bool {
 	if s != nil {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		if s.data != nil {
-			return WithDefaultDeferredTools(s.data.DeferredTools)
+			var policy MCPPolicy
+			if s.data.MCP != nil {
+				policy = *s.data.MCP
+			}
+			return WithDefaultDeferredToolsForLoading(s.data.DeferredTools, policy.ResolvedLoading())
 		}
 	}
-	return WithDefaultDeferredTools(nil)
+	return WithDefaultDeferredToolsForLoading(nil, MCPPolicy{}.ResolvedLoading())
 }
 
 func SaveMCPPolicy(policy MCPPolicy) error {

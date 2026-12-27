@@ -89,14 +89,14 @@ func (h *Host) deferredOverrides() map[string]bool {
 		return maps.Clone(locked)
 	}
 	if h.settings == nil {
-		return setting.WithDefaultDeferredTools(nil)
+		return setting.WithDefaultDeferredToolsForLoading(nil, setting.MCPPolicy{}.ResolvedLoading())
 	}
 	return h.settings.DeferredTools()
 }
 
 func (h *Host) liveDeferredOverrides() map[string]bool {
 	if h.settings == nil {
-		return setting.WithDefaultDeferredTools(nil)
+		return setting.WithDefaultDeferredToolsForLoading(nil, setting.MCPPolicy{}.ResolvedLoading())
 	}
 	return h.settings.DeferredTools()
 }
@@ -197,7 +197,7 @@ func (h *Host) lockMCPExposure() mcp.ExposureMode {
 		if h.settings != nil {
 			maps.Copy(lockedDef, h.settings.DeferredTools())
 		} else {
-			maps.Copy(lockedDef, setting.WithDefaultDeferredTools(nil))
+			maps.Copy(lockedDef, setting.WithDefaultDeferredToolsForLoading(nil, setting.MCPPolicy{}.ResolvedLoading()))
 		}
 	}
 

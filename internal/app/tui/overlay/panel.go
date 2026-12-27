@@ -32,6 +32,9 @@ type CardFrame struct {
 	Footer        []string // 0..2 lines pinned at bottom of body (description / status)
 	Status        string
 	StatusErr     bool
+	Toast         string // transient bottom-bar feedback replacing Hints while active
+	ToastErr      bool
+	ToastWarn     bool
 	Compact       bool // omit the top breathing row below the header rule for tight popovers
 	Hints         string
 }
@@ -270,13 +273,25 @@ func RenderCard(ctx tui.RenderContext, width int, frame CardFrame) []string {
 	}
 	rows = append(rows, footer...)
 
-	// 5. Bottom hairline + scannable key hints (bold key caps, muted labels).
+	// 5. Bottom hairline + transient toast or scannable key hints (bold key caps, muted labels).
 	rows = append(rows, rule)
-	hints := frame.Hints
-	if hints == "" {
-		hints = "↑/↓ navigate · Enter select · Esc close"
+	if frame.Toast != "" {
+		icon, clr := "✓ ", th.Success
+		switch {
+		case frame.ToastErr:
+			icon, clr = "✗ ", th.Error
+		case frame.ToastWarn:
+			icon, clr = "! ", th.Warning
+		}
+		msg := ansi.Truncate(frame.Toast, max(1, innerW-ansi.Width(icon)), "…")
+		rows = append(rows, th.Style().Fg(clr).Bold().Render(icon)+th.Fg(clr, msg))
+	} else {
+		hints := frame.Hints
+		if hints == "" {
+			hints = "↑/↓ navigate · Enter select · Esc close"
+		}
+		rows = append(rows, renderCardHints(th, hints, innerW))
 	}
-	rows = append(rows, renderCardHints(th, hints, innerW))
 
 	// Keep outer frame quiet (th.Border) so the active tab pill and focused row
 	// own the accent color rather than competing with a loud full-perimeter frame.
