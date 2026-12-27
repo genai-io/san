@@ -26,6 +26,9 @@ type fakeSession struct {
 	resourceBodies    map[string][]sdkmcp.ResourceContent
 	prompts           []sdkmcp.Prompt
 	promptResults     map[string]*sdkmcp.PromptResult
+	skills            []sdkmcp.Skill
+	skillBodies       map[string]string
+	skillReadErr      map[string]error
 
 	mu       sync.Mutex
 	closed   bool
@@ -66,6 +69,32 @@ func (s *fakeSession) GetPrompt(_ context.Context, name string, _ map[string]str
 		}
 	}
 	return &sdkmcp.PromptResult{}, nil
+}
+
+func (s *fakeSession) SupportsSkills() bool { return len(s.skills) > 0 }
+
+func (s *fakeSession) Skills(context.Context) ([]sdkmcp.Skill, error) { return s.skills, nil }
+
+func (s *fakeSession) GetSkill(_ context.Context, uri string) (*sdkmcp.Skill, error) {
+	for i := range s.skills {
+		if s.skills[i].URI == uri {
+			cp := s.skills[i]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *fakeSession) ReadSkillInstructions(_ context.Context, sk sdkmcp.Skill) (string, error) {
+	if s.skillReadErr != nil {
+		if err, ok := s.skillReadErr[sk.URI]; ok && err != nil {
+			return "", err
+		}
+	}
+	if s.skillBodies != nil {
+		return s.skillBodies[sk.URI], nil
+	}
+	return "", nil
 }
 
 func (s *fakeSession) Alive() bool {

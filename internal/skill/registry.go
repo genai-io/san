@@ -332,10 +332,16 @@ func (r *Registry) PromptSection() string {
 			if len(skill.Scripts) > 0 {
 				resources = append(resources, fmt.Sprintf("%d scripts", len(skill.Scripts)))
 			}
-			if len(skill.References) > 0 {
-				resources = append(resources, fmt.Sprintf("%d refs", len(skill.References)))
+			refCount := len(skill.References)
+			if refCount == 0 {
+				refCount = len(skill.ResourceURIs)
 			}
-			sb.WriteString(fmt.Sprintf(" [%s]", strings.Join(resources, ", ")))
+			if refCount > 0 {
+				resources = append(resources, fmt.Sprintf("%d refs", refCount))
+			}
+			if len(resources) > 0 {
+				sb.WriteString(fmt.Sprintf(" [%s]", strings.Join(resources, ", ")))
+			}
 		}
 		sb.WriteString("\n")
 	}
@@ -360,9 +366,19 @@ func (r *Registry) SkillInvocationPrompt(name string) string {
 
 // InvocationPrompt renders the skill's instructions and resource paths without arguments.
 func (s *Skill) InvocationPrompt() string {
-	instructions := s.Instructions()
+	prompt, _ := s.InvocationPromptE()
+	return prompt
+}
+
+// InvocationPromptE renders the skill's instructions and resource paths,
+// surfacing any remote load or SHA-256 verification error.
+func (s *Skill) InvocationPromptE() (string, error) {
+	instructions, err := s.InstructionsE()
+	if err != nil {
+		return "", err
+	}
 	if instructions == "" {
-		return ""
+		return "", nil
 	}
 
 	var sb strings.Builder
@@ -383,12 +399,18 @@ func (s *Skill) InvocationPrompt() string {
 			}
 			sb.WriteString("\n")
 		}
+	} else if len(s.ResourceURIs) > 0 {
+		sb.WriteString("Reference resources (use ReadMcpResource when needed):\n")
+		for _, uri := range s.ResourceURIs {
+			fmt.Fprintf(&sb, "  - %s\n", uri)
+		}
+		sb.WriteString("\n")
 	}
 
 	sb.WriteString(instructions)
 	sb.WriteString("\n</skill-invocation>")
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // Count returns the total number of loaded skills.

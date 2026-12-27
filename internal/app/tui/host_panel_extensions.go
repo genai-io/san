@@ -241,7 +241,7 @@ func (h *Host) openLoopPanel() {
 
 func skillScopeIsUser(s skill.SkillScope) bool {
 	switch s {
-	case skill.ScopeClaudeUser, skill.ScopeUserPlugin, skill.ScopeUser:
+	case skill.ScopeMCP, skill.ScopeClaudeUser, skill.ScopeUserPlugin, skill.ScopeUser:
 		return true
 	}
 	return false
@@ -294,7 +294,9 @@ func (h *Host) openSkillsPanel() {
 			}
 			entries[name] = skillEntry{state: st, scope: sc, disableModelInvocation: sk.DisableModelInvocation}
 			var metaParts []string
-			if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
+			if sk.Scope == skill.ScopeMCP && sk.Namespace != "" {
+				metaParts = append(metaParts, "[MCP: "+sk.Namespace+"]")
+			} else if skillScopeIsPlugin(sk.Scope) && sk.Namespace != "" {
 				metaParts = append(metaParts, "[Plugin: "+sk.Namespace+"]")
 			}
 			if sk.DisableModelInvocation {
@@ -699,6 +701,13 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					}
 					srvTok := mcp.EstimateServerTokens(srv.Config.Name, srv.Tools)
 					meta = fmt.Sprintf("connected · %d %s · ~%s", len(srv.Tools), toolWord, chat.FormatTokenCount(srvTok))
+					if len(srv.Skills) > 0 {
+						skillWord := "skills"
+						if len(srv.Skills) == 1 {
+							skillWord = "skill"
+						}
+						meta += fmt.Sprintf(" · %d %s", len(srv.Skills), skillWord)
+					}
 					if pinnedOnServer > 0 {
 						meta += fmt.Sprintf(" · ★ %d direct", pinnedOnServer)
 					}

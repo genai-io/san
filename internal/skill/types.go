@@ -3,6 +3,12 @@
 // or proactively by the model when active.
 package skill
 
+import (
+	"strings"
+
+	"github.com/genai-io/san/internal/infra/markdown"
+)
+
 // SkillState represents the state of a skill.
 // Three states control visibility and model awareness.
 type SkillState string
@@ -39,8 +45,11 @@ func (s SkillState) NextState() SkillState {
 type SkillScope int
 
 const (
-	// ScopeClaudeUser is ~/.claude/skills/ (lowest priority, Claude compatibility)
-	ScopeClaudeUser SkillScope = iota
+	// ScopeMCP is a remote skill discovered over MCP (SEP-2640, lowest priority).
+	ScopeMCP SkillScope = iota
+
+	// ScopeClaudeUser is ~/.claude/skills/ (Claude compatibility)
+	ScopeClaudeUser
 
 	// ScopeUserPlugin is ~/.san/plugins/*/skills/ (User plugins)
 	ScopeUserPlugin
@@ -68,6 +77,8 @@ const (
 // String returns the display name for the scope.
 func (s SkillScope) String() string {
 	switch s {
+	case ScopeMCP:
+		return "mcp"
 	case ScopeClaudeUser:
 		return "claude-user"
 	case ScopeUserPlugin:
@@ -113,6 +124,10 @@ type Skill struct {
 	Scripts    []string `yaml:"-"` // Files in scripts/ directory
 	References []string `yaml:"-"` // Files in references/ directory
 	Assets     []string `yaml:"-"` // Files in assets/ directory
+
+	// Remote MCP skill metadata (SEP-2640, in-memory only)
+	ResourceURIs     []string               `yaml:"-"` // Non-primary skill:// reference URIs
+	LoadInstructions func() (string, error) `yaml:"-"` // Lazy verified loader for non-disk skills
 }
 
 // FullName returns the namespaced skill name (namespace:name or just name).
@@ -133,17 +148,34 @@ func (s *Skill) IsActive() bool {
 	return s.State == StateActive && !s.DisableModelInvocation
 }
 
-// Instructions returns the full skill instructions, reading from disk each time.
-// This ensures modifications to SKILL.md files are immediately reflected.
+// Instructions returns the full skill instructions, reading from disk or its
+// configured remote loader each time.
 func (s *Skill) Instructions() string {
-	if s.FilePath == "" {
-		return ""
-	}
-	instructions, _ := loadInstructions(s.FilePath)
-	return instructions
+	body, _ := s.InstructionsE()
+	return body
 }
 
-// HasResources returns true if the skill has any bundled resources.
+// InstructionsE returns the full skill instructions along with any load or
+// integrity-verification error.
+func (s *Skill) InstructionsE() (string, error) {
+	if s.LoadInstructions != nil {
+		raw, err := s.LoadInstructions()
+		if err != nil {
+			return "", err
+		}
+		src := strings.ReplaceAll(raw, "\r\n", "\n")
+		if _, body, fmErr := markdown.SplitFrontmatter(src); fmErr == nil {
+			return strings.TrimSpace(body), nil
+		}
+		return strings.TrimSpace(src), nil
+	}
+	if s.FilePath == "" {
+		return "", nil
+	}
+	return loadInstructions(s.FilePath)
+}
+
+// HasResources returns true if the skill has any bundled or remote resources.
 func (s *Skill) HasResources() bool {
-	return len(s.Scripts) > 0 || len(s.References) > 0 || len(s.Assets) > 0
+	return len(s.Scripts) > 0 || len(s.References) > 0 || len(s.Assets) > 0 || len(s.ResourceURIs) > 0
 }

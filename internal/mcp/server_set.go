@@ -171,6 +171,14 @@ func (stubConn) Prompts(context.Context) ([]sdkmcp.Prompt, error) { return nil, 
 func (stubConn) GetPrompt(context.Context, string, map[string]string) (*sdkmcp.PromptResult, error) {
 	return nil, nil
 }
+func (stubConn) SupportsSkills() bool                           { return false }
+func (stubConn) Skills(context.Context) ([]sdkmcp.Skill, error) { return nil, nil }
+func (stubConn) GetSkill(context.Context, string) (*sdkmcp.Skill, error) {
+	return nil, nil
+}
+func (stubConn) ReadSkillInstructions(context.Context, sdkmcp.Skill) (string, error) {
+	return "", nil
+}
 func (stubConn) Alive() bool  { return true }
 func (stubConn) Close() error { return nil }
 

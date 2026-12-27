@@ -114,7 +114,10 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 	}
 
 	name := sk.FullName()
-	prompt := sk.InvocationPrompt()
+	prompt, err := sk.InvocationPromptE()
+	if err != nil {
+		return toolresult.NewErrorResult(fmt.Sprintf("failed to load skill %s: %v", name, err))
+	}
 	if prompt == "" {
 		return toolresult.NewErrorResult(fmt.Sprintf("skill has no instructions: %s", name))
 	}

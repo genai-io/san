@@ -142,6 +142,39 @@ func (r *ServerSet) GetPrompt(ctx context.Context, serverName, name string, args
 	return client.GetPrompt(ctx, name, args)
 }
 
+// Skills returns all SEP-2640 skills advertised across connected MCP servers.
+func (r *ServerSet) Skills() []ServerSkill {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var out []ServerSkill
+	for serverName, client := range r.clients {
+		if !client.IsConnected() {
+			continue
+		}
+		for _, s := range client.CachedSkills() {
+			out = append(out, ServerSkill{Server: serverName, MCPSkill: s})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Server != out[j].Server {
+			return out[i].Server < out[j].Server
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// ReadSkillInstructions fetches and verifies one SEP-2640 skill's primary
+// SKILL.md content from the named connected MCP server.
+func (r *ServerSet) ReadSkillInstructions(ctx context.Context, serverName string, s MCPSkill) (string, error) {
+	client, ok := r.Client(serverName)
+	if !ok {
+		return "", fmt.Errorf("MCP server not connected: %s", serverName)
+	}
+	return client.ReadSkillInstructions(ctx, s)
+}
+
 // FormatPromptCommand formats a connected MCP prompt as a slash-command name
 // matching Claude Code's `mcp__<server>__<prompt>` convention.
 func FormatPromptCommand(serverName, promptName string) string {

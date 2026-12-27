@@ -11,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/autopilot"
@@ -702,6 +703,9 @@ func (h *Host) syncMCPTools() {
 				mcp.ReconcileTools(tools, h.mcpDirectTools(), disabled)
 			}
 		}
+	}
+	if ext.SyncMCPSkills(h.mcp, h.skills) && h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderSkillsDirectory)
 	}
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
