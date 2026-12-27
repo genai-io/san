@@ -703,7 +703,18 @@ func (h *Host) syncMCPTools() {
 	}
 	if h.runtime != nil {
 		if tools := h.runtime.Tools(); tools != nil {
-			mcp.ReconcileTools(tools, h.mcpDirectTools(), h.effectiveDisabledTools())
+			disabled := h.effectiveDisabledTools()
+			if disabled[tool.ToolCallTool] {
+				liveMCP := make(map[string]bool)
+				for _, sc := range h.mcp.ToolSchemas() {
+					liveMCP[sc.Name] = true
+				}
+				mcp.ReconcileTools(tools, h.mcpDirectTools(), disabled, func(name string) bool {
+					return liveMCP[name]
+				})
+			} else {
+				mcp.ReconcileTools(tools, h.mcpDirectTools(), disabled)
+			}
 		}
 	}
 	if h.reminders != nil {

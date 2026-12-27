@@ -89,7 +89,17 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
 	s.runtimeBuildParams.MCPTools = s.mcpDirectTools()
 	if tools := s.runtime.Tools(); tools != nil {
-		mcp.ReconcileTools(tools, s.runtimeBuildParams.MCPTools, s.runtimeBuildParams.DisabledTools)
+		if s.runtimeBuildParams.DisabledTools[tool.ToolCallTool] && s.mcp != nil {
+			liveMCP := make(map[string]bool)
+			for _, sc := range s.mcp.ToolSchemas() {
+				liveMCP[sc.Name] = true
+			}
+			mcp.ReconcileTools(tools, s.runtimeBuildParams.MCPTools, s.runtimeBuildParams.DisabledTools, func(name string) bool {
+				return liveMCP[name]
+			})
+		} else {
+			mcp.ReconcileTools(tools, s.runtimeBuildParams.MCPTools, s.runtimeBuildParams.DisabledTools)
+		}
 	}
 	if !s.runtime.Active() {
 		if err := s.configureAgents(); err != nil {
@@ -236,6 +246,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 				}
 				return response, errors.Join(e.Err, transportErr, s.nativeSession.Session.Err())
 			case core.Compacted:
+				s.mcpExposureLocked = ""
 				runtime.PostCompact(e, s.hooks, s.reminders, s.runtimeBuildParams.FileCache, s.refreshMemory)
 			case sdkagent.ToolEnd:
 				s.postTool(e)
@@ -346,7 +357,7 @@ func (s *acpSession) deferredDirectoryReminder() string {
 		_, deferredMCP := mcp.PartitionTools(s.mcp.ToolSchemas(), s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
 		all = append(all, deferredMCP...)
 	}
-	return tool.FormatDeferredReminder(all)
+	return tool.FormatDeferredReminder(all, s.runtimeBuildParams.DisabledTools[tool.ToolCallTool])
 }
 
 func (s *acpSession) postTool(e sdkagent.ToolEnd) {

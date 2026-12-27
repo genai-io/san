@@ -2,7 +2,6 @@ package setting
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,17 +136,17 @@ func (s *Settings) MCP() MCPPolicy {
 	return MCPPolicy{}
 }
 
-// DeferredTools returns a copy of per-tool deferred overrides:
-// true = explicitly deferred, false = explicitly pinned direct.
+// DeferredTools returns effective per-tool deferred overrides with factory
+// defaults applied: true = deferred, false = explicitly pinned direct.
 func (s *Settings) DeferredTools() map[string]bool {
 	if s != nil {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
-		if s.data != nil && len(s.data.DeferredTools) > 0 {
-			return maps.Clone(s.data.DeferredTools)
+		if s.data != nil {
+			return WithDefaultDeferredTools(s.data.DeferredTools)
 		}
 	}
-	return map[string]bool{}
+	return WithDefaultDeferredTools(nil)
 }
 
 func SaveMCPPolicy(policy MCPPolicy) error {

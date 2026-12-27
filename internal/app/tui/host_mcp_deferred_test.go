@@ -56,10 +56,13 @@ func TestHostUnifiedDeferredColdStartLockAndBuiltinDefer(t *testing.T) {
 		t.Fatalf("expected ToolSearch and CallTool in req.Tools, got %v", names)
 	}
 
-	// Resetting session-scoped state unlocks exposure for the next cold start.
-	h.resetSessionScopedState()
+	// Cache-boundary invalidation unlocks and schedules runtime reload when policy changed.
+	h.invalidateToolExposureOnCacheBoundary()
+	if !h.agentReloadPending {
+		t.Fatal("expected cache boundary invalidation to mark agentReloadPending=true when policy changed")
+	}
 	if got := h.mcpExposureDecision().Mode; got != mcp.ExposureDirect {
-		t.Fatalf("after reset mode = %q, want direct", got)
+		t.Fatalf("after cache boundary mode = %q, want direct", got)
 	}
 
 	// Verify estimator consistency.

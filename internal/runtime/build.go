@@ -228,6 +228,15 @@ func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
 			out = append(out, extra...)
 			return out
 		}
+		if p.DisabledTools[tool.ToolCallTool] {
+			// Promote mode: CallTool is disabled, so ToolSearch loads matched
+			// deferred tools directly into req.Tools for native invocation.
+			searchTool := tool.NewDeferredSearchTool(catalog, func(item core.Tool) {
+				tools.Add(item, "promoted:"+item.Schema().Name)
+			})
+			tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
+			return nil
+		}
 		searchTool, callTool := tool.NewDeferredTools(catalog)
 		tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
 		tools.Add(callTool, "deferred:"+tool.ToolCallTool)

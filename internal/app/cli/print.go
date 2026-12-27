@@ -209,7 +209,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 			}
 		}
 		if len(deferredSchemas) > 0 {
-			dirText := tool.FormatDeferredReminder(deferredSchemas)
+			dirText := tool.FormatDeferredReminder(deferredSchemas, disabled[tool.ToolCallTool])
 			params.DeferredDirectory = func() string { return dirText }
 		}
 	}

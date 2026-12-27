@@ -608,24 +608,58 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 		}
 
-		// Show ToolSearch/CallTool when active in the current session (or unlocked cold state).
-		showManaged := activeDeferredCount > 0 || h.mcpDeferredActive(decision.Mode, activeOverrides, disabled)
+		// Show ToolSearch/CallTool when deferred tools are active.
+		// ToolSearch is managed while deferred tools exist; CallTool can be toggled
+		// off to switch ToolSearch into promote mode (loads tools directly into req.Tools).
+		showManaged := activeDeferredCount > 0 || deferredCount > 0 || h.mcpDeferredActive(decision.Mode, activeOverrides, disabled)
 		if showManaged {
-			searchTool, callTool := tool.NewDeferredTools(nil)
-			for _, sysTool := range []core.Tool{searchTool, callTool} {
-				s := sysTool.Schema()
-				tok := core.EstimateToolSchemaTokens(s)
-				directCount++
-				directTok += tok
-				toolEntries = append(toolEntries, overlay.ToolEntry{
-					ID:          s.Name,
-					Name:        s.Name,
-					Meta:        fmt.Sprintf("system · active · %s", chat.FormatTokenCount(tok)),
-					Description: s.Description,
-					State:       overlay.ToolStateDirect,
-					Managed:     true,
-				})
+			promoteMode := disabled[tool.ToolCallTool]
+			var searchTool core.Tool
+			if promoteMode {
+				searchTool = tool.NewDeferredSearchTool(nil, func(core.Tool) {})
+			} else {
+				searchTool = tool.NewDeferredSearchTool(nil, nil)
 			}
+			callTool := tool.NewDeferredCallTool(nil)
+
+			searchSchema := searchTool.Schema()
+			searchTok := core.EstimateToolSchemaTokens(searchSchema)
+			searchMeta := fmt.Sprintf("system · active · %s", chat.FormatTokenCount(searchTok))
+			if promoteMode {
+				searchMeta = fmt.Sprintf("system · promote · %s", chat.FormatTokenCount(searchTok))
+			}
+			directCount++
+			directTok += searchTok
+			toolEntries = append(toolEntries, overlay.ToolEntry{
+				ID:          searchSchema.Name,
+				Name:        searchSchema.Name,
+				Meta:        searchMeta,
+				Description: searchSchema.Description,
+				State:       overlay.ToolStateDirect,
+				Managed:     true,
+			})
+
+			callSchema := callTool.Schema()
+			callTok := core.EstimateToolSchemaTokens(callSchema)
+			callState := overlay.ToolStateDirect
+			callMeta := fmt.Sprintf("system · proxy · %s", chat.FormatTokenCount(callTok))
+			callDesc := "Proxy executor for deferred tools (keeps req.Tools cache-stable). Press Enter to disable and switch ToolSearch to promote mode (loads searched tools directly into req.Tools)."
+			if promoteMode {
+				callState = overlay.ToolStateOff
+				callMeta = fmt.Sprintf("system · off (promote) · %s", chat.FormatTokenCount(callTok))
+				callDesc = "Disabled — ToolSearch is in promote mode and loads searched tools directly into req.Tools. Press Enter to re-enable CallTool proxy mode."
+				offCount++
+			} else {
+				directCount++
+				directTok += callTok
+			}
+			toolEntries = append(toolEntries, overlay.ToolEntry{
+				ID:          callSchema.Name,
+				Name:        callSchema.Name,
+				Meta:        callMeta,
+				Description: callDesc,
+				State:       callState,
+			})
 		}
 
 		var tagParts []string
@@ -805,11 +839,23 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			h.syncMCPTools()
 			panel.Reload(build())
+			if entry.ID == tool.ToolCallTool {
+				if nowDisabled {
+					panel.SetStatus("Disabled CallTool — ToolSearch now loads searched tools directly (promote mode)", false)
+				} else {
+					panel.SetStatus("Enabled CallTool — deferred tools run via proxy (cache-stable)", false)
+				}
+				return
+			}
 			panel.SetStatus(toggleStateLabel(entry.Name, !nowDisabled), false)
 		},
 		OnToggleDefer: func(entry overlay.ToolEntry) {
 			if entry.Managed {
 				panel.SetStatus(entry.Name+" is managed automatically while deferred tools are active", false)
+				return
+			}
+			if entry.ID == tool.ToolCallTool {
+				panel.SetStatus("CallTool cannot be deferred — press Enter to toggle proxy vs promote mode", false)
 				return
 			}
 			if entry.State == overlay.ToolStateOff {
@@ -819,12 +865,22 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			var nextPtr *bool
 			var label string
 			if !entry.IsMCP {
+				defaultDef := setting.IsDefaultDeferredTool(entry.ID)
 				if entry.State == overlay.ToolStateDeferred {
-					nextPtr = nil
+					if defaultDef {
+						v := false
+						nextPtr = &v
+					} else {
+						nextPtr = nil
+					}
 					label = entry.Name + " → direct"
 				} else {
-					v := true
-					nextPtr = &v
+					if defaultDef {
+						nextPtr = nil
+					} else {
+						v := true
+						nextPtr = &v
+					}
 					label = entry.Name + " → deferred"
 				}
 			} else {
@@ -856,7 +912,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				}
 				_ = h.settings.Reload(h.cwd)
 			}
-			suffix := " · applies on next session"
+			suffix := " · applies on /compact, /model, or next session"
 			if !h.isToolExposureLocked() {
 				h.unlockToolExposure()
 				h.syncMCPTools()
@@ -926,7 +982,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				panel.SetStatus("SAN_MCP_TOOL_LOADING overrides settings.json", false)
 				return
 			}
-			status := "Saved · applies on next session"
+			status := "Saved · applies on /compact, /model, or next session"
 			if !h.isToolExposureLocked() {
 				h.unlockToolExposure()
 				h.syncMCPTools()

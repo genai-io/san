@@ -15,7 +15,6 @@ import (
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/log"
-	"github.com/genai-io/san/internal/infra/shell"
 )
 
 // Loader handles loading and merging settings from multiple sources.
@@ -435,52 +434,6 @@ func sanitizePresetName(name string) string {
 		return ""
 	}
 	return name
-}
-
-// defaultDisabledTools are tools that ship disabled: rarely-used features
-// whose schemas should not cost every conversation context. The /tool panel
-// enables one by writing an explicit "false" entry, which overrides the
-// default here.
-var defaultDisabledTools = map[string]bool{
-	"Cron": true,
-	// Stopping a background agent is uncommon and destructive. It remains
-	// available through /tool when a user wants the model to manage workers.
-	"AgentStop": true,
-}
-
-// IsDefaultDisabledTool reports whether the tool ships disabled. The /tool
-// panel uses this to write an explicit enable entry instead of deleting the
-// key (deletion would fall back to the default).
-func IsDefaultDisabledTool(name string) bool {
-	return defaultDisabledTools[name] || name == secondShellTool()
-}
-
-// secondShellTool names the shell tool offered beside the default one — Bash,
-// on a Windows that has Git Bash — which ships disabled. Empty when there is
-// none.
-func secondShellTool() string {
-	if second, ok := shell.SecondShell(); ok {
-		return second.Kind.ToolName()
-	}
-	return ""
-}
-
-// WithDefaultDisabledTools overlays the factory defaults onto explicit
-// settings entries: an explicit entry (true or false) always wins; absent
-// keys fall back to the default.
-func WithDefaultDisabledTools(explicit map[string]bool) map[string]bool {
-	result := make(map[string]bool, len(explicit)+len(defaultDisabledTools)+1)
-	maps.Copy(result, defaultDisabledTools)
-	if second := secondShellTool(); second != "" {
-		result[second] = true
-	}
-	maps.Copy(result, explicit)
-	for name, disabled := range result {
-		if !disabled {
-			delete(result, name)
-		}
-	}
-	return result
 }
 
 // DisabledToolsAt returns disabled tools from a single settings file (not merged).

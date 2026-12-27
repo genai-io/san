@@ -93,14 +93,14 @@ func (h *Host) deferredOverrides() map[string]bool {
 		return maps.Clone(locked)
 	}
 	if h.settings == nil {
-		return nil
+		return setting.WithDefaultDeferredTools(nil)
 	}
 	return h.settings.DeferredTools()
 }
 
 func (h *Host) liveDeferredOverrides() map[string]bool {
 	if h.settings == nil {
-		return nil
+		return setting.WithDefaultDeferredTools(nil)
 	}
 	return h.settings.DeferredTools()
 }
@@ -122,6 +122,30 @@ func (h *Host) unlockToolExposure() {
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil
 	h.toolExposureMu.Unlock()
+}
+
+// invalidateToolExposureOnCacheBoundary unlocks tool exposure at a confirmed
+// prompt-cache boundary (e.g. /compact or physical model switch) and schedules
+// a runtime rebuild only if the freshly evaluated policy actually differs.
+func (h *Host) invalidateToolExposureOnCacheBoundary() {
+	h.toolExposureMu.RLock()
+	prevMode := h.mcpExposureLocked
+	prevDef := maps.Clone(h.deferredLocked)
+	h.toolExposureMu.RUnlock()
+
+	h.unlockToolExposure()
+
+	if prevMode == "" && prevDef == nil {
+		return
+	}
+	nextMode := h.mcpExposureDecision().Mode
+	nextDef := h.liveDeferredOverrides()
+	if prevMode != nextMode || !maps.Equal(prevDef, nextDef) {
+		h.agentReloadPending = true
+		if h.reminders != nil {
+			h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
+		}
+	}
 }
 
 func (h *Host) mcpHasConnectingServers() bool {
@@ -176,6 +200,8 @@ func (h *Host) lockMCPExposure() mcp.ExposureMode {
 		lockedDef = make(map[string]bool)
 		if h.settings != nil {
 			maps.Copy(lockedDef, h.settings.DeferredTools())
+		} else {
+			maps.Copy(lockedDef, setting.WithDefaultDeferredTools(nil))
 		}
 	}
 
@@ -266,7 +292,7 @@ func formatDeferredDirectory(servers *mcp.ServerSet, mode mcp.ExposureMode, over
 		_, deferredMCP := mcp.PartitionTools(servers.ToolSchemas(), mode, overrides, disabled)
 		all = append(all, deferredMCP...)
 	}
-	return tool.FormatDeferredReminder(all)
+	return tool.FormatDeferredReminder(all, disabled[tool.ToolCallTool])
 }
 
 func (h *Host) refreshMemoryContext(cwd, loadReason string) {

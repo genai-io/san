@@ -197,3 +197,49 @@ func TestDeferredEdgeCasesDotsNullAndAmbiguousSelect(t *testing.T) {
 		t.Fatalf("server-filtered select failed: %s (err=%v)", narrowRes.Content.Text(), err)
 	}
 }
+
+func TestDeferredPromoteModeWhenCallToolDisabled(t *testing.T) {
+	webSearch := &stubDeferredTool{
+		schema: core.ToolSchema{
+			Name:        "WebSearch",
+			Description: "Search the web.",
+			Definition:  map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}},
+		},
+		run: func(_ context.Context, _ ai.ToolCall) (agent.Result, error) {
+			return agent.Result{Content: ai.TextContent("results")}, nil
+		},
+	}
+
+	toolSet := core.NewTools()
+	search := NewDeferredSearchTool(
+		func() []core.Tool { return []core.Tool{webSearch} },
+		func(item core.Tool) { toolSet.Add(item, "promoted:"+item.Schema().Name) },
+	)
+	toolSet.Add(search, "deferred:ToolSearch")
+
+	if toolSet.Get("WebSearch") != nil {
+		t.Fatal("WebSearch should not be in req.Tools before ToolSearch")
+	}
+	if !strings.Contains(search.Schema().Description, "load them directly") {
+		t.Fatalf("promote mode schema description missing promote wording: %s", search.Schema().Description)
+	}
+
+	res, err := search.Run(context.Background(), ai.ToolCall{
+		Name:  ToolToolSearch,
+		Input: `{"select":["WebSearch"]}`,
+	})
+	if err != nil {
+		t.Fatalf("promote ToolSearch error: %v", err)
+	}
+	if !strings.Contains(res.Content.Text(), `"mode": "promote"`) {
+		t.Fatalf("expected promote mode metadata in result: %s", res.Content.Text())
+	}
+	if toolSet.Get("WebSearch") == nil {
+		t.Fatal("WebSearch was not promoted into req.Tools after ToolSearch")
+	}
+
+	rem := FormatDeferredReminder([]core.ToolSchema{webSearch.Schema()}, true)
+	if strings.Contains(rem, "CallTool") || !strings.Contains(rem, "load matching tools directly") {
+		t.Fatalf("promote reminder wording wrong:\n%s", rem)
+	}
+}

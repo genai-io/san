@@ -6,7 +6,13 @@ import (
 
 // ReconcileTools syncs the MCP tools in a tool set with the live direct catalog,
 // minus disabled tools. Built-in tools (including ToolSearch/CallTool) are untouched.
-func ReconcileTools(tools *core.Tools, catalog []core.Tool, disabled map[string]bool) {
+// When keep is non-nil (e.g. promote mode where ToolSearch loaded deferred MCP
+// tools directly into req.Tools), live promoted tools matching keep are retained.
+func ReconcileTools(tools *core.Tools, catalog []core.Tool, disabled map[string]bool, keep ...func(string) bool) {
+	var retain func(string) bool
+	if len(keep) > 0 {
+		retain = keep[0]
+	}
 	live := make(map[string]bool)
 	for _, t := range catalog {
 		name := t.Schema().Name
@@ -18,6 +24,9 @@ func ReconcileTools(tools *core.Tools, catalog []core.Tool, disabled map[string]
 	}
 	for _, schema := range tools.Schemas() {
 		if (IsMCPTool(schema.Name) || IsMCPResourceTool(schema.Name)) && !live[schema.Name] {
+			if retain != nil && !disabled[schema.Name] && retain(schema.Name) {
+				continue
+			}
 			tools.Remove(schema.Name, "mcp:"+schema.Name)
 		}
 	}

@@ -288,11 +288,14 @@ func SelectDeferredSchemas(schemas []core.ToolSchema, names []string) (found []c
 }
 
 // FormatDeferredReminder renders a compact bare-name directory of all deferred
-// built-in and MCP tools for reminder.ProviderDeferredTools.
-func FormatDeferredReminder(deferred []core.ToolSchema) string {
+// built-in and MCP tools for reminder.ProviderDeferredTools. When promoteMode
+// is true (CallTool disabled), instructions tell the model that ToolSearch
+// loads matched tools directly into its available tool list.
+func FormatDeferredReminder(deferred []core.ToolSchema, promoteMode ...bool) string {
 	if len(deferred) == 0 {
 		return ""
 	}
+	promote := len(promoteMode) > 0 && promoteMode[0]
 	var builtins []string
 	mcpGroups := make(map[string][]string)
 	for _, s := range deferred {
@@ -312,9 +315,15 @@ func FormatDeferredReminder(deferred []core.ToolSchema) string {
 	slices.Sort(servers)
 
 	var b strings.Builder
-	b.WriteString("Deferred tools are available via ToolSearch and CallTool (schemas omitted to save context).\n")
-	b.WriteString("Only use ToolSearch for the deferred tools listed below; do not search tools already available directly.\n")
-	b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to inspect inputSchema, then invoke via CallTool.\n\n")
+	if promote {
+		b.WriteString("Deferred tools are available via ToolSearch (schemas omitted to save context).\n")
+		b.WriteString("Only use ToolSearch for the deferred tools listed below; do not search tools already available directly.\n")
+		b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to load matching tools directly into your tool list, then invoke them directly.\n\n")
+	} else {
+		b.WriteString("Deferred tools are available via ToolSearch and CallTool (schemas omitted to save context).\n")
+		b.WriteString("Only use ToolSearch for the deferred tools listed below; do not search tools already available directly.\n")
+		b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to inspect inputSchema, then invoke via CallTool.\n\n")
+	}
 	if len(builtins) > 0 {
 		fmt.Fprintf(&b, "- built-in: %s\n", strings.Join(builtins, ", "))
 	}
@@ -489,7 +498,8 @@ func tokenizeDeferred(text string) []string {
 }
 
 type deferredSearchTool struct {
-	catalog func() []core.Tool
+	catalog   func() []core.Tool
+	onPromote func(core.Tool)
 }
 
 type deferredCallTool struct {
@@ -497,15 +507,31 @@ type deferredCallTool struct {
 }
 
 // NewDeferredTools returns the fixed ToolSearch + CallTool pair backed by a
-// live catalog of deferred built-in and MCP core.Tools.
+// live catalog of deferred built-in and MCP core.Tools (proxy mode).
 func NewDeferredTools(catalog func() []core.Tool) (searchTool, callTool core.Tool) {
-	return &deferredSearchTool{catalog: catalog}, &deferredCallTool{catalog: catalog}
+	return NewDeferredSearchTool(catalog, nil), NewDeferredCallTool(catalog)
+}
+
+// NewDeferredSearchTool returns ToolSearch. When onPromote is non-nil (promote
+// mode, used when CallTool is disabled), matched deferred tools are promoted
+// directly into req.Tools so the model can invoke them natively.
+func NewDeferredSearchTool(catalog func() []core.Tool, onPromote func(core.Tool)) core.Tool {
+	return &deferredSearchTool{catalog: catalog, onPromote: onPromote}
+}
+
+// NewDeferredCallTool returns CallTool for invoking deferred tools in proxy mode.
+func NewDeferredCallTool(catalog func() []core.Tool) core.Tool {
+	return &deferredCallTool{catalog: catalog}
 }
 
 func (t *deferredSearchTool) Schema() core.ToolSchema {
+	desc := "Discover deferred tools (built-in or MCP) listed in <system-reminder> and inspect their JSON input schemas. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke via CallTool. Do not search tools already available directly."
+	if t.onPromote != nil {
+		desc = "Discover deferred tools (built-in or MCP) listed in <system-reminder> and load them directly into your available tool list. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke loaded tools directly. Do not search tools already available directly."
+	}
 	return core.ToolSchema{
 		Name:        ToolToolSearch,
-		Description: "Discover deferred tools (built-in or MCP) listed in <system-reminder> and inspect their JSON input schemas. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke via CallTool. Do not search tools already available directly.",
+		Description: desc,
 		Definition: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -516,7 +542,7 @@ func (t *deferredSearchTool) Schema() core.ToolSchema {
 				"select": map[string]any{
 					"type":        "array",
 					"items":       map[string]any{"type": "string"},
-					"description": "Exact deferred tool names to fetch full schemas for (e.g. [\"Cron\", \"mcp__github__get_pr\"]).",
+					"description": "Exact deferred tool names to fetch full schemas for (e.g. [\"WebSearch\", \"mcp__github__get_pr\"]).",
 				},
 				"server": map[string]any{
 					"type":        "string",
@@ -536,10 +562,16 @@ func (t *deferredSearchTool) Run(_ context.Context, call ai.ToolCall) (agent.Res
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("invalid ToolSearch input: %w", err)
 	}
+	var liveTools []core.Tool
 	var schemas []core.ToolSchema
+	byName := make(map[string]core.Tool)
 	if t.catalog != nil {
-		for _, item := range t.catalog() {
-			schemas = append(schemas, item.Schema())
+		liveTools = t.catalog()
+		schemas = make([]core.ToolSchema, 0, len(liveTools))
+		for _, item := range liveTools {
+			s := item.Schema()
+			schemas = append(schemas, s)
+			byName[s.Name] = item
 		}
 	}
 
@@ -586,16 +618,27 @@ func (t *deferredSearchTool) Run(_ context.Context, call ai.ToolCall) (agent.Res
 		InputSchema any    `json:"inputSchema"`
 	}
 	docs := make([]toolDoc, len(matched))
+	var promoted []string
 	for i, s := range matched {
 		docs[i] = toolDoc{
 			Name:        s.Name,
 			Description: s.Description,
 			InputSchema: schemaOrEmpty(s.Definition),
 		}
+		if t.onPromote != nil {
+			if target := byName[s.Name]; target != nil {
+				t.onPromote(target)
+				promoted = append(promoted, s.Name)
+			}
+		}
 	}
 	payload := map[string]any{
 		"tools":          docs,
 		"deferred_total": len(schemas),
+	}
+	if len(promoted) > 0 {
+		payload["loaded"] = promoted
+		payload["mode"] = "promote"
 	}
 	if len(missing) > 0 {
 		payload["not_found"] = missing

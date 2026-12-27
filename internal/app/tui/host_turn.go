@@ -1019,6 +1019,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.contextTokens = 0
 		h.compressions++
 		h.routeState.Compacted = true
+		h.invalidateToolExposureOnCacheBoundary()
 		h.refreshStatus()
 		h.addAnnotation(chat.AnnotationInfo, "Conversation compacted.")
 		h.drainIdleQueues()
@@ -1212,6 +1213,7 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 		h.llmConn.SetCurrentModel(h.currentModel)
 	}
 	if targetChanged {
+		h.unlockToolExposure()
 		h.agentReloadPending = true
 		if h.hooks != nil && h.currentModel != nil {
 			apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())

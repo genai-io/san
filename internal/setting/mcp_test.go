@@ -65,3 +65,29 @@ func TestMergeMCPPolicyAndDeferredTools(t *testing.T) {
 		t.Fatalf("DeferredTools lost pinned=false entry: %v", got.DeferredTools)
 	}
 }
+
+func TestDefaultToolPolicy(t *testing.T) {
+	def := WithDefaultDeferredTools(nil)
+	for _, name := range []string{"WebFetch", "WebSearch", "SendMessage", "GenerateImage"} {
+		if !IsDefaultDeferredTool(name) || !def[name] {
+			t.Fatalf("%s should default deferred", name)
+		}
+	}
+	for _, name := range []string{"Read", "Edit", "Write", "Bash", "Skill", "AskUserQuestion", "Agent"} {
+		if IsDefaultDeferredTool(name) || def[name] {
+			t.Fatalf("%s should default direct", name)
+		}
+	}
+	for _, name := range []string{"Cron", "AgentStop"} {
+		if !IsDefaultDisabledTool(name) {
+			t.Fatalf("%s should default disabled", name)
+		}
+	}
+	overridden := WithDefaultDeferredTools(map[string]bool{"WebSearch": false, "Agent": true})
+	if overridden["WebSearch"] {
+		t.Fatal("explicit false should override default-deferred WebSearch to direct")
+	}
+	if !overridden["Agent"] {
+		t.Fatal("explicit true should defer Agent")
+	}
+}
