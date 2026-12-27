@@ -68,8 +68,12 @@ type Data struct {
 	Env             map[string]string `json:"env,omitempty"`
 	EnabledPlugins  map[string]bool   `json:"enabledPlugins,omitempty"`
 	DisabledTools   map[string]bool   `json:"disabledTools,omitempty"`
-	Theme           string            `json:"theme,omitempty"`
-	SearchProvider  string            `json:"searchProvider,omitempty"`
+	// DeferredTools records per-tool loading overrides: true defers a tool
+	// behind ToolSearch/CallTool; false pins a tool direct even when MCP
+	// deferred mode is active. Absent entries follow the default policy.
+	DeferredTools  map[string]bool `json:"deferredTools,omitempty"`
+	Theme          string          `json:"theme,omitempty"`
+	SearchProvider string          `json:"searchProvider,omitempty"`
 	// AllowBypass gates Bypass Permissions mode. Opt-out: nil/absent means
 	// allowed (bypass is in the Shift+Tab cycle by default); set false to
 	// lock it out. Read via Settings.AllowBypass().
@@ -107,6 +111,7 @@ type Data struct {
 	HookUITimeout string `json:"hookUITimeout,omitempty"`
 	// Compaction replaces the entire lower-priority policy when present.
 	Compaction *core.CompactionPolicy `json:"compaction,omitempty"`
+	MCP        *MCPPolicy             `json:"mcp,omitempty"`
 
 	// ContextBar toggles the visual context-usage bar ([██████░░░░] 71%) in
 	// the status line. Pointer so an explicit "off" persists distinctly from
@@ -769,6 +774,7 @@ func NewData() *Data {
 		Env:            make(map[string]string),
 		EnabledPlugins: make(map[string]bool),
 		DisabledTools:  make(map[string]bool),
+		DeferredTools:  make(map[string]bool),
 	}
 }
 
@@ -840,15 +846,17 @@ func (s *Data) Clone() *Data {
 	dst.MemoryUpdate = clonePtr(s.MemoryUpdate)
 	dst.SkillUpdate = clonePtr(s.SkillUpdate)
 	dst.Compaction = cloneCompactionPolicy(s.Compaction)
+	dst.MCP = cloneMCPPolicy(s.MCP)
 	dst.ContextBar = clonePtr(s.ContextBar)
 	dst.GitBar = clonePtr(s.GitBar)
 	dst.BashPreviewLines = clonePtr(s.BashPreviewLines)
 	dst.AgentPreviewLines = clonePtr(s.AgentPreviewLines)
 	empty := NewData() // the maps are never nil on a clone
-	dst.Env, dst.EnabledPlugins, dst.DisabledTools, dst.Hooks = empty.Env, empty.EnabledPlugins, empty.DisabledTools, empty.Hooks
+	dst.Env, dst.EnabledPlugins, dst.DisabledTools, dst.DeferredTools, dst.Hooks = empty.Env, empty.EnabledPlugins, empty.DisabledTools, empty.DeferredTools, empty.Hooks
 	maps.Copy(dst.Env, s.Env)
 	maps.Copy(dst.EnabledPlugins, s.EnabledPlugins)
 	maps.Copy(dst.DisabledTools, s.DisabledTools)
+	maps.Copy(dst.DeferredTools, s.DeferredTools)
 	for event, hooks := range s.Hooks {
 		clonedHooks := make([]Hook, len(hooks))
 		for i, hook := range hooks {

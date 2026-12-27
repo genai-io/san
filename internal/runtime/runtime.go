@@ -21,16 +21,17 @@ var (
 )
 
 type run struct {
-	agent     core.Agent
-	client    *llm.Client
-	cancel    context.CancelFunc
-	done      chan struct{}
-	pending   []core.Message // accepted inputs not yet announced by MessageAdded; Runtime.mu guards
-	stopped   bool
-	onEvent   func(core.Event)
-	recording *session.Session
-	recorder  *session.Recorder
-	recall    *fastRecall
+	agent           core.Agent
+	client          *llm.Client
+	cancel          context.CancelFunc
+	done            chan struct{}
+	pending         []core.Message // accepted inputs not yet announced by MessageAdded; Runtime.mu guards
+	stopped         bool
+	onEvent         func(core.Event)
+	recording       *session.Session
+	recorder        *session.Recorder
+	recall          *fastRecall
+	deferredBuiltin []string
 }
 
 type Runtime struct {
@@ -68,7 +69,7 @@ func (s *Runtime) start(params BuildParams, messages []core.Message) error {
 			cancel()
 		}
 	}()
-	run := &run{done: make(chan struct{}), onEvent: params.OnEvent, recording: params.Recording, recorder: params.recorder, recall: params.newFastRecall(ctx)}
+	run := &run{done: make(chan struct{}), onEvent: params.OnEvent, recording: params.Recording, recorder: params.recorder, recall: params.newFastRecall(ctx), deferredBuiltin: params.DeferredBuiltinNames()}
 	params.OnEvent = func(ev core.Event) {
 		switch e := ev.(type) {
 		case sdkagent.MessageAdded:
@@ -396,7 +397,13 @@ func (s *Runtime) ParentToolSource(owner *session.Session, startup []core.ToolSc
 		if s.run.recording != owner {
 			return []string{}
 		}
-		return names(s.run.agent.Tools().Schemas())
+		out := names(s.run.agent.Tools().Schemas())
+		for _, name := range s.run.deferredBuiltin {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		return out
 	}
 }
 

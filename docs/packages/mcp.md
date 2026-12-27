@@ -43,6 +43,24 @@ and prompts. Following the MCP specification's control model:
 - **Resources** (application-controlled): exposed via host-level `ListMcpResources` and `ReadMcpResource` tools (`ResourceTools` / `AsCoreTools`) only when a connected server advertises resources or URI templates.
 - **Prompts** (user-controlled): exposed in the TUI as dynamic slash commands (`/mcp__<server>__<prompt>`), rather than injected into the model's tool list.
 
+### Deferred Tool Loading & Exposure Policy
+
+`mcp.json` remains strictly standard (`command`/`args`/`env`/`url`/`headers`/`type`).
+Loading policy lives in `settings.json`:
+
+- `deferredTools`: per-tool tri-state overrides for both built-in and MCP tools (`true` defers behind `ToolSearch`/`CallTool`; `false` pins an MCP tool direct even in deferred mode; absent follows default policy).
+- `mcp.toolLoading`: `"auto"` (default), `"deferred"`, or `"direct"` (`SAN_MCP_TOOL_LOADING` overrides).
+- `mcp.autoDeferTools`: tool-count threshold (default `15`, `0` disables).
+- `mcp.autoDeferPercent`: context-window percentage threshold (default `5`, `0` disables; falls back to `8000` tokens when model window is unknown).
+
+Exposure mode and deferred overrides are evaluated once at session cold start
+(`ResolveExposure`) and locked for the session so `req.Tools` never flips
+mid-conversation. Deferred built-in and MCP tools are served through two fixed
+tools — `ToolSearch` (read-only catalog search/select) and `CallTool`
+(schema-validated proxy whose hooks and permissions unwrap to the canonical
+target tool name) — while a compact bare-name directory travels via
+`reminder.ProviderDeferredTools`.
+
 `mcp.Default()` returns the package-level set. `mcp.NewSession(...)` creates
 a separate set for a session. Tests can replace the default with `SetDefault`
 or restore an empty set with `ResetDefault`.

@@ -199,6 +199,9 @@ type Host struct {
 	agentAutoMemory         runtime.AutoMemoryConfig
 	agentSubagentAutoSelect bool
 	agentReloadPending      bool
+	toolExposureMu          sync.RWMutex
+	mcpExposureLocked       mcp.ExposureMode
+	deferredLocked          map[string]bool
 	personaOverride         string
 	compressions            int
 	unfocusedSince          time.Time
@@ -1069,6 +1072,10 @@ func (h *Host) resetSessionScopedState() {
 	h.routeState = llm.RouteSessionState{}
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
+	h.toolExposureMu.Lock()
+	h.mcpExposureLocked = ""
+	h.deferredLocked = nil
+	h.toolExposureMu.Unlock()
 	h.sessionPerms = setting.NewSessionPermissions()
 	h.sessionPerms.AddWorkingDirectory(h.cwd)
 	h.applyOperationMode(h.mode)

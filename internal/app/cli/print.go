@@ -186,7 +186,8 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 			disabled[tool.ToolGenerateImage] = true
 		}
 	}
-	return runtime.BuildParams{
+	deferredOverrides := setting.New(settings).DeferredTools()
+	params := runtime.BuildParams{
 		AutoMemory:       runtime.AutoMemoryConfig{Store: memory, Recall: settings.MemoryRecall(), IndexLimits: settings.MemoryPreview()},
 		CompactionPolicy: setting.New(settings).Compaction,
 		ModelID:          settings.Model,
@@ -195,8 +196,22 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 		DocsDir:          runtime.EnsureDocsDir(),
 		Persona:          parts,
 		DisabledTools:    disabled,
+		DeferredTools:    deferredOverrides,
 		// Headless uses the same effective policy; prompts become refusals.
 		PermissionRules:  policy.Decide,
 		CanApproveByHook: policy.CanApproveByHook,
-	}, settings, nil
+	}
+	if len(deferredOverrides) > 0 {
+		var deferredSchemas []core.ToolSchema
+		for _, s := range params.Schemas() {
+			if deferredOverrides[s.Name] {
+				deferredSchemas = append(deferredSchemas, s)
+			}
+		}
+		if len(deferredSchemas) > 0 {
+			dirText := tool.FormatDeferredReminder(deferredSchemas)
+			params.DeferredDirectory = func() string { return dirText }
+		}
+	}
+	return params, settings, nil
 }

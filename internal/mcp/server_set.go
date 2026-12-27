@@ -380,6 +380,13 @@ func (r *ServerSet) Config(name string) (ServerConfig, bool) {
 	return config, ok
 }
 
+// HasConfiguredServers reports whether at least one MCP server is configured.
+func (r *ServerSet) HasConfiguredServers() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.configs) > 0
+}
+
 // List returns all configured servers with their current status
 func (r *ServerSet) List() []Server {
 	r.mu.RLock()

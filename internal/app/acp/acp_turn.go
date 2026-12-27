@@ -85,7 +85,9 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	}
 
 	s.runtime.SetPluginRoot(pluginRoot)
-	s.runtimeBuildParams.MCPTools = mcp.AsCoreTools(s.mcp.ToolSchemas(), s.mcp)
+	s.lockMCPExposure()
+	s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
+	s.runtimeBuildParams.MCPTools = s.mcpDirectTools()
 	if tools := s.runtime.Tools(); tools != nil {
 		mcp.ReconcileTools(tools, s.runtimeBuildParams.MCPTools, s.runtimeBuildParams.DisabledTools)
 	}
@@ -136,6 +138,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	}
 	s.reminders.RequeueProvider(reminder.ProviderEnvironment)
 	s.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+	s.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 	msg := s.reminders.PrepareInput(prepared.Message)
 	if err := s.runtime.SendInput(runtime.PendingInput{Message: msg, Completion: prepared.Completion, FromUser: true, RecallQuery: userInput.Text()}); err != nil {
 		return response, err
@@ -269,9 +272,86 @@ func acpStopFailure(err error) error {
 	return err
 }
 
+func (s *acpSession) mcpContextWindow() int {
+	for _, m := range s.models {
+		if m.ID == s.runtimeBuildParams.ModelID && m.ContextWindow > 0 {
+			return m.ContextWindow
+		}
+	}
+	return 0
+}
+
+func (s *acpSession) lockMCPExposure() mcp.ExposureMode {
+	if s.mcpExposureLocked == "" {
+		s.mcpExposureLocked = s.mcpExposureMode()
+	}
+	return s.mcpExposureLocked
+}
+
+func (s *acpSession) mcpExposureMode() mcp.ExposureMode {
+	if s.mcpExposureLocked != "" {
+		return s.mcpExposureLocked
+	}
+	if s.mcp == nil {
+		return mcp.ExposureDirect
+	}
+	return mcp.ResolveExposure(s.mcp.ToolSchemas(), s.mcpPolicy, s.deferredOverrides, s.runtimeBuildParams.DisabledTools, s.mcpContextWindow()).Mode
+}
+
+func (s *acpSession) mcpDeferredActive() bool {
+	if s.mcp == nil || !s.mcp.HasConfiguredServers() {
+		return false
+	}
+	if s.mcpExposureMode() == mcp.ExposureDeferred {
+		return true
+	}
+	for name, deferred := range s.deferredOverrides {
+		if deferred && mcp.IsMCPTool(name) && !s.runtimeBuildParams.DisabledTools[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *acpSession) mcpDirectTools() []core.Tool {
+	if s.mcp == nil {
+		return nil
+	}
+	return mcp.DirectTools(s.mcp, s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
+}
+
+func (s *acpSession) mcpDeferredTools() []core.Tool {
+	if s.mcp == nil {
+		return nil
+	}
+	return mcp.DeferredTools(s.mcp, s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
+}
+
+func (s *acpSession) deferredDirectoryReminder() string {
+	var all []core.ToolSchema
+	if len(s.deferredOverrides) > 0 {
+		for _, sc := range s.runtimeBuildParams.Schemas() {
+			if s.deferredOverrides[sc.Name] {
+				all = append(all, sc)
+			}
+		}
+		for _, t := range s.runtimeBuildParams.NativeTools {
+			sc := t.Schema()
+			if !s.runtimeBuildParams.DisabledTools[sc.Name] && s.deferredOverrides[sc.Name] {
+				all = append(all, sc)
+			}
+		}
+	}
+	if s.mcp != nil {
+		_, deferredMCP := mcp.PartitionTools(s.mcp.ToolSchemas(), s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
+		all = append(all, deferredMCP...)
+	}
+	return tool.FormatDeferredReminder(all)
+}
+
 func (s *acpSession) postTool(e sdkagent.ToolEnd) {
 	handoff, _ := s.toolResponses.LoadAndDelete(e.ID)
-	runtime.PostTool(core.ToolResult{ToolCallID: e.ID, ToolName: e.Name, Content: e.Result.Content, IsError: e.Err != nil}, handoff, s.hooks, runtime.WorkspaceCallbacks{TouchFile: s.runtimeBuildParams.FileCache.Touch})
+	runtime.PostTool(core.ToolResult{ToolCallID: e.ID, ToolName: tool.ResolveCallToolName(e.Name, e.Args), Content: e.Result.Content, IsError: e.Err != nil}, handoff, s.hooks, runtime.WorkspaceCallbacks{TouchFile: s.runtimeBuildParams.FileCache.Touch})
 }
 
 func acpMessageChunk(text string) protocol.SessionUpdate {

@@ -283,6 +283,7 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 		h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+		h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 		h.reminders.RequeueProvider(reminder.ProviderDesk)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
@@ -347,6 +348,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}
 
 	startInput := func() {
+		h.lockMCPExposure()
 		if err := h.ensureRuntime(); err != nil {
 			h.streaming = false
 			h.restoreThinkingKeywordOverride()
@@ -362,6 +364,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		if h.reminders != nil {
 			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+			h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
@@ -444,6 +447,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 
 	startInput := func() {
+		h.lockMCPExposure()
 		if err := h.ensureRuntime(); err != nil {
 			if completion != nil {
 				_ = completion.Close()
@@ -461,6 +465,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 		if h.reminders != nil {
 			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+			h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
@@ -946,7 +951,8 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case sdkagent.ToolEnd:
 		decision := h.takeJudgeDecision(e.ID)
-		if e.Name == tool.ToolSkill {
+		effName := tool.ResolveCallToolName(e.Name, e.Args)
+		if effName == tool.ToolSkill {
 			h.skillUsedThisTurn = true
 		}
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
@@ -959,7 +965,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			if decision != nil {
 				tc.SetDecision(decision)
 			}
-			if tool.IsAgentToolName(e.Name) {
+			if tool.IsAgentToolName(effName) {
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
 			}
 			tc.SetResult(content, e.Err != nil, e.Result.Details)
@@ -972,7 +978,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.syncDeskState()
 		tr := core.ToolResult{
 			ToolCallID: e.ID,
-			ToolName:   e.Name,
+			ToolName:   effName,
 			Content:    resContent,
 			IsError:    e.Err != nil,
 		}

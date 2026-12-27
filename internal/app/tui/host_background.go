@@ -703,8 +703,11 @@ func (h *Host) syncMCPTools() {
 	}
 	if h.runtime != nil {
 		if tools := h.runtime.Tools(); tools != nil {
-			mcp.ReconcileTools(tools, mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp), h.effectiveDisabledTools())
+			mcp.ReconcileTools(tools, h.mcpDirectTools(), h.effectiveDisabledTools())
 		}
+	}
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 	}
 	h.reconfigureAgentTool()
 }

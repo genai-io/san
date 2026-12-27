@@ -30,7 +30,11 @@ func Permission(check perm.PermissionFunc) core.Gate {
 	}
 	return func(ctx context.Context, c sdkagent.PreToolContext) (sdkagent.Decision, error) {
 		input, _ := core.ParseToolInput(c.Call.Input)
-		if allow, reason := check(ctx, c.Call.Name, input); !allow {
+		effName, effInput, wrapped, valid := unwrapCallTool(c.Call.Name, input)
+		if wrapped && !valid {
+			return sdkagent.Decision{Block: true, Reason: "CallTool requires a valid tool name and object arguments"}, nil
+		}
+		if allow, reason := check(ctx, effName, effInput); !allow {
 			return sdkagent.Decision{Block: true, Reason: reason}, nil
 		}
 		return sdkagent.Decision{}, nil
@@ -103,13 +107,19 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 			err = finish(context.WithoutCancel(ctx), resolved)
 		}()
 		input, _ := core.ParseToolInput(c.Call.Input)
+		effName, effInput, wrapped, valid := unwrapCallTool(c.Call.Name, input)
+		if wrapped && !valid {
+			reason := "CallTool requires a valid tool name and object arguments"
+			resolved = perm.Resolution{Decision: "deny", By: perm.ByPolicy, Reason: reason}
+			return sdkagent.Decision{Block: true, Reason: reason}, nil
+		}
 		edited := false
 		allowByHook, forceAsk, permissionReason := false, false, ""
 
 		if hooks != nil && hooks.HasHooks(hook.PreToolUse) {
 			out := hooks.Execute(ctx, hook.PreToolUse, hook.HookInput{
-				ToolName:  c.Call.Name,
-				ToolInput: input,
+				ToolName:  effName,
+				ToolInput: effInput,
 			})
 			var recording *hook.RecordingError
 			if errors.As(out.Error, &recording) {
@@ -120,7 +130,12 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 				return sdkagent.Decision{Block: true, Reason: blockReason(out)}, nil
 			}
 			if out.UpdatedInput != nil {
-				input, edited = out.UpdatedInput, true
+				effInput, edited = out.UpdatedInput, true
+				if wrapped {
+					input = map[string]any{"tool": effName, "arguments": effInput}
+				} else {
+					input = effInput
+				}
 			}
 			allowByHook, forceAsk, permissionReason = out.PermissionAllow, out.ForceAsk, out.PermissionReason
 		}
@@ -131,20 +146,20 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 			// two hooks disagree; so does a deny rule, the circuit breaker,
 			// either confirmation tier or an explicit ask rule, which is what
 			// CanApproveByHook reports on.
-			waived := allowByHook && !forceAsk && check.CanApproveByHook(c.Call.Name, input)
+			waived := allowByHook && !forceAsk && check.CanApproveByHook(effName, effInput)
 			if waived {
 				resolved = perm.Resolution{Decision: "allow", By: perm.ByHook, Reason: permissionReason}
 			}
 			if !waived {
 				if resolver, ok := check.(Resolver); ok {
-					resolved = resolver.Resolve(ctx, c.Call.Name, input, forceAsk, permissionReason)
+					resolved = resolver.Resolve(ctx, effName, effInput, forceAsk, permissionReason)
 					if resolved.Err != nil {
 						return sdkagent.Decision{}, resolved.Err
 					}
 					if resolved.Decision != "allow" {
 						return sdkagent.Decision{Block: true, Reason: resolved.Reason}, nil
 					}
-				} else if allow, reason := check.Check(ctx, c.Call.Name, input, forceAsk, permissionReason); !allow {
+				} else if allow, reason := check.Check(ctx, effName, effInput, forceAsk, permissionReason); !allow {
 					return sdkagent.Decision{Block: true, Reason: reason}, nil
 				}
 			}
@@ -171,4 +186,42 @@ func blockReason(out hook.HookOutcome) string {
 		}
 	}
 	return "blocked by PreToolUse hook"
+}
+
+// GateDeferredTarget rejects CallTool invocations whose target is not in the
+// live deferred catalog before PreToolUse hooks, judges, or approval prompts run.
+func GateDeferredTarget(inner core.Gate, available func(string) bool) core.Gate {
+	if available == nil {
+		return inner
+	}
+	return func(ctx context.Context, c sdkagent.PreToolContext) (sdkagent.Decision, error) {
+		if c.Call.Name == ToolCallTool {
+			input, _ := core.ParseToolInput(c.Call.Input)
+			target, _, ok := ParseCallToolInput(input)
+			if !ok {
+				return sdkagent.Decision{Block: true, Reason: "CallTool requires a valid tool name and object arguments"}, nil
+			}
+			if !available(target) {
+				return sdkagent.Decision{Block: true, Reason: fmt.Sprintf("deferred tool %q is not available; call ToolSearch to inspect available deferred tools", target)}, nil
+			}
+		}
+		if inner == nil {
+			return sdkagent.Decision{}, nil
+		}
+		return inner(ctx, c)
+	}
+}
+
+// unwrapCallTool resolves CallTool proxy invocations to their canonical target
+// tool name (built-in or mcp__<server>__<tool>) and argument map so hooks,
+// permission rules, judges, and approval prompts authorize the real tool.
+func unwrapCallTool(name string, input map[string]any) (effName string, effInput map[string]any, wrapped bool, valid bool) {
+	if name != ToolCallTool {
+		return name, input, false, true
+	}
+	target, args, ok := ParseCallToolInput(input)
+	if !ok {
+		return name, input, true, false
+	}
+	return target, args, true, true
 }

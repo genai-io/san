@@ -81,11 +81,12 @@ func IsEditTool(name string) bool {
 // --- Tool classification ---
 
 var readOnlyTools = map[string]bool{
-	"Read":      true,
-	"WebFetch":  true,
-	"WebSearch": true,
-	"LSP":       true,
-	"Skill":     true,
+	"Read":       true,
+	"WebFetch":   true,
+	"WebSearch":  true,
+	"LSP":        true,
+	"Skill":      true,
+	"ToolSearch": true,
 }
 
 var safeTools = func() map[string]bool {
