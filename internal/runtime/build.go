@@ -531,7 +531,16 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	wrappedGate := func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
 		return permissionGate(core.WithToolCallID(toolContext(ctx), call.Call.ID), call)
 	}
-	scriptGate = wrappedGate
+	// ToolScript inner tools.call invocations have synthetic child IDs that are
+	// not top-level assistant tool.call events in the session transcript, so they
+	// enforce hooks, rules, and interactive approval cards without recording
+	// orphan permission.decide events (or invoking judge FinishPermission).
+	scriptPG := pg.WithRules(p.PermissionRules)
+	scriptPG.SetJudge(nil)
+	innerPermissionGate := tool.HookedPermission(p.HookEngine, scriptPG)
+	scriptGate = func(ctx context.Context, call sdkagent.PreToolContext) (sdkagent.Decision, error) {
+		return innerPermissionGate(core.WithToolCallID(toolContext(ctx), call.Call.ID), call)
+	}
 	if err := p.recordCatalogues(sys, tools); err != nil {
 		pg.Close()
 		return nil, nil, err

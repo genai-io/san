@@ -230,7 +230,7 @@ func (t *ToolCall) Tick() {
 }
 
 func (t *ToolCall) TickClock() bool {
-	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name)) {
+	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name) && t.call.Name != tool.ToolToolScript) {
 		return false
 	}
 	t.Changed()
@@ -364,6 +364,8 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			}
 		} else if tool.IsShellTool(t.call.Name) {
 			lines = t.renderShellCard(th, cols)
+		} else if t.call.Name == tool.ToolToolScript {
+			lines = t.renderToolScriptCard(th, cols)
 		} else {
 			switch {
 			case t.call.Name == tool.ToolPeer:
@@ -378,7 +380,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 				lines = t.renderGenericCall(th, effCols)
 			}
 		}
-		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) {
+		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) && t.call.Name != tool.ToolToolScript {
 			wrapped := make([]string, 0, len(lines))
 			for _, line := range lines {
 				for part := range strings.SplitSeq(normalizeNewlines(line), "\n") {

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
 	"github.com/genai-io/san/tests/integration/testutil"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
@@ -328,5 +330,95 @@ func TestMainSessionCancelledJudgeCannotGrant(t *testing.T) {
 	}
 	if strings.Contains(string(bytes), "permission.decide") {
 		t.Fatal("late verdict recorded as approval")
+	}
+}
+
+func TestToolScriptRecordedSession(t *testing.T) {
+	mainSession := mainSessionFixture(t)
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "a.txt"), []byte("alpha\nline2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "b.txt"), []byte("beta\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := setting.NewData()
+	data.Permissions.Deny = []string{"Write(*)"}
+	policy := PermissionPolicy{Settings: data, Session: setting.NewSessionPermissions()}
+
+	scriptInput, _ := json.Marshal(map[string]any{
+		"code": `
+			const [a, b] = await Promise.all([
+				tools.call("Read", { file_path: "a.txt" }),
+				tools.call("Read", { file_path: "b.txt" }),
+			]);
+			let denied = "";
+			try {
+				await tools.call("Write", { file_path: "c.txt", content: "nope" });
+			} catch (e) {
+				denied = e.message;
+			}
+			return { aHasAlpha: a.includes("alpha"), bHasBeta: b.includes("beta"), denied };
+		`,
+	})
+
+	driver := aitest.New(
+		aitest.Replies(ai.Response{
+			Content:    ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "ts-call-1", Name: tool.ToolToolScript, Input: string(scriptInput)})},
+			StopReason: ai.StopToolUse,
+		}),
+		aitest.Says("all checked"),
+	)
+	params := BuildParams{
+		Provider:        headlessProvider{driver},
+		ModelID:         "fake",
+		CWD:             cwd,
+		SessionID:       mainSession.Session.ID(),
+		Recording:       mainSession.Session,
+		PermissionRules: policy.Decide,
+		DisabledTools:   map[string]bool{}, // ToolScript enabled
+	}
+	rt := &Runtime{}
+	if err := rt.Start(params, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer stopRuntime(t, rt)
+	if err := rt.Send(core.UserMessage("run toolscript", nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case ev := <-rt.Outbox():
+			if _, ok := ev.(core.TurnEnded); ok {
+				if err := mainSession.Session.Err(); err != nil {
+					t.Fatalf("session recording failed: %v", err)
+				}
+				history, err := mainSession.Store.Read(context.Background(), mainSession.Session.ID())
+				if err != nil {
+					t.Fatalf("read recorded session: %v", err)
+				}
+				var sawResult bool
+				for _, m := range history.Messages() {
+					for _, b := range m.Content {
+						if b.Type == ai.BlockToolResult && b.ToolResult != nil && b.ToolResult.ToolCallID == "ts-call-1" {
+							sawResult = true
+							txt := b.ToolResult.Content.Text()
+							if !strings.Contains(txt, `"aHasAlpha":true`) || !strings.Contains(txt, `"bHasBeta":true`) || !strings.Contains(txt, "blocked:") {
+								t.Fatalf("unexpected ToolScript result: %q", txt)
+							}
+						}
+					}
+				}
+				if !sawResult {
+					t.Fatal("missing recorded ToolScript result")
+				}
+				return
+			}
+		case <-timeout.C:
+			t.Fatal("timed out waiting for ToolScript turn")
+		}
 	}
 }
