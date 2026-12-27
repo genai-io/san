@@ -1170,21 +1170,6 @@ func pruneOfflineDuplicates(sessionID string) {
 	}
 }
 
-// PruneEmptyOffline removes offline Desk entries that never persisted a
-// transcript (0-message drafts left behind by abrupt terminal closes) and have
-// empty queues so they do not block future auto-assigned names.
-func PruneEmptyOffline() []string {
-	var pruned []string
-	for _, m := range Members() {
-		if m.Online() || m.SessionPath != "" || !memberQueuesEmpty(m.Name) {
-			continue
-		}
-		_ = os.RemoveAll(sessionDir(m.Name))
-		pruned = append(pruned, m.Name)
-	}
-	return pruned
-}
-
 func PruneStale(maxAge time.Duration) []string {
 	if maxAge <= 0 {
 		maxAge = DefaultStaleAge
