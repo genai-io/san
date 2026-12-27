@@ -16,8 +16,11 @@ name: Release Tag
 # here and then explicitly dispatch release.yml via workflow_dispatch —
 # the documented exception — which requires `actions: write`.
 
+# Use pull_request_target so release PRs opened from forks keep write
+# permissions on GITHUB_TOKEN. The job only runs after merge and checks out
+# merge_commit_sha directly without executing untrusted PR code.
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
     branches: [main]
 
@@ -32,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           fetch-tags: true
 
