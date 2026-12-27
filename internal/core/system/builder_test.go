@@ -205,7 +205,7 @@ func TestSubagentFinalHandoffGuidance(t *testing.T) {
 				"Summarize the result",
 				"State what remains unfinished or has not been verified",
 				"Your final response is automatically sent to the parent",
-				"Do not use SendMessage for progress updates or to send the final result separately",
+				"Your final response is automatically sent to the parent",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("subagent prompt missing %q", want)

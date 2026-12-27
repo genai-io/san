@@ -15,7 +15,7 @@ func TestMainSchemasDiscoverConfiguredAgentsAndRefreshCatalog(t *testing.T) {
 	params := BuildParams{AgentCatalog: r.AgentCatalog}
 	description := func() string {
 		for _, schema := range params.Schemas() {
-			if schema.Name == tool.ToolAgent {
+			if schema.Name == tool.ToolSubagent {
 				return schema.Description
 			}
 		}
@@ -36,7 +36,7 @@ func TestMainSchemasDiscoverConfiguredAgentsAndRefreshCatalog(t *testing.T) {
 	calls := 0
 	child := tool.Set{IsAgent: true, AgentCatalog: func() string { calls++; return r.AgentCatalog() }}
 	for _, schema := range child.Tools() {
-		if schema.Name == tool.ToolAgent {
+		if schema.Name == tool.ToolSubagent {
 			t.Fatal("worker can recursively spawn agents")
 		}
 	}

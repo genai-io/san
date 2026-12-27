@@ -87,7 +87,7 @@
      普通消息会连同粘贴图片附件一起排入 `h.pendingQueue`，通过 `chat.QueuePreview`
      显示在底部 Dock 上方（排队期间仍支持 `↑` 撤回编辑和 `Ctrl+U` 清空）。
      普通用户消息会在下一个步骤边界（当前工具批次结束后、下一次模型推理前）默认
-     mid-turn 注入；slash 命令仍等待回合结束；旁路命令（`/btw`、`/recap`、`/group`）
+     mid-turn 注入；slash 命令仍等待回合结束；旁路命令（`/btw`、`/recap`、`/desk`）
      仍立即执行。
    - 否则分发 slash 命令（Path B）、`!` shell 命令，或通过 `dispatchTurnWithDisplay`
      发起新一轮 agent 对话：
@@ -120,8 +120,8 @@
 | --- | --- | --- |
 | Cron 定时任务 | `host_cron_group.go` 后台定时器 | 繁忙时排队，回合结束时作为新轮次注入 |
 | 异步 hook 结果 | Hook 执行 goroutine（`host_background.go`） | `<hook-result>` 上下文 + 可选后续提示 |
-| 子任务 / 后台 Shell 完成 | `task` 生命周期回调 → `mail.Send(mail.Main, ...)` | 经 `engine.Update` 投递给 `Host`；通知行立即显示，`<agent-result>`（子 Agent）或 `<shell-result>`（Bash/PowerShell）进入主对话队列 |
-| 群组信箱与文件监听 | 后台 watcher（`host_cron_group.go`、`host_background.go`） | 经 `engine.Update` 回到 UI 线程 |
+| 子任务 / 后台 Shell 完成 | `task` 生命周期回调 → `mail.Send(mail.Main, ...)` | 经 `engine.Update` 投递给 `Host`；通知行立即显示，`<subagent-result>`（子 Agent）或 `<shell-result>`（Bash/PowerShell）进入主对话队列 |
+| Desk/Peer 信箱与文件监听 | 后台 watcher（`host_desk_member.go`、`host_background.go`） | 经 `engine.Update` 回到 UI 线程 |
 
 ### 步骤边界与回合边界排空
 
@@ -142,7 +142,7 @@
 
 | 原语 | 可见对象 | 典型示例 |
 | --- | --- | --- |
-| `*-result` / `*-message` / `<desk-event>`（`chat.Envelope`） | **LLM + 人** | `<agent-result>`（子 Agent 完成）、`<shell-result>`（后台 Shell 完成）、`<hook-result>`（异步 Hook）、`<agent-message>`、`<group-message>`、`<desk-message>`（`⊞`）及 Desk 后台唤醒 `<desk-event>`（`◉`）（注入模型对话历史并在 TUI 展示） |
+| `*-result` / `*-message` / `<desk-event>`（`chat.Envelope`） | **LLM + 人** | `<subagent-result>`（子 Agent 完成）、`<shell-result>`（后台 Shell 完成）、`<hook-result>`（异步 Hook）、`<subagent-message>`、`<peer-message>`、`<desk-message>`（`⊞`）及 Desk 后台唤醒 `<desk-event>`（`◉`）（注入模型对话历史并在 TUI 展示） |
 | `Annotation`（`session.Annotation` / `chat.Annotation`） | **仅人可见** | 落盘回放的会话旁注（`/btw`、`/recap`、Memory recall、Desk 收发卡）与瞬态交互反馈（默认不发给 LLM） |
 | `Reminder`（`<system-reminder>`） | **仅 LLM 可见** | 经 `internal/runtime/reminder` 注入的运行时提示词与宿主状态（TUI 聊天区隐藏） |
 
@@ -157,7 +157,7 @@
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
                                        ├─ 立即追加 chat.Envelope / chat.Annotation
-                                       ├─ 空闲：用 <agent-result> 启动新轮次
+                                       ├─ 空闲：用 <subagent-result> 启动新轮次
                                        └─ 运行中：runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ 运行中：下一 step 边界消费

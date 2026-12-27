@@ -29,7 +29,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Agent and session collaboration
 
-- [Subagents](packages/subagent.md) — Delegation separates a job from the parent's conversation. The `Agent` tool starts a worker with its own context and effective tool permissions. Foreground work returns a tool result; background work gets a task ID so the parent can continue.
+- [Subagents](packages/subagent.md) — Delegation separates a job from the parent's conversation. The `Subagent` tool starts a worker with its own context and effective tool permissions. Foreground work returns a tool result; background work gets a task ID so the parent can continue.
 
   `Agent call -> separate worker -> foreground result or background task`
 
@@ -37,13 +37,9 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Addressed message -> in-process broker -> recipient inbox`
 
-- [Session groups](blogs/session-groups.md) — When one terminal changes an API and another owns its caller, let the two sessions exchange the new contract directly. Each keeps its own conversation, and messages can wait while a member is offline.
+- [Cross-session peers & Session desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — Interactive San sessions auto-register under `~/.san/desk/sessions/<name>/` with zero config. Sessions can discover, inspect (status & recap), and message each other directly via the `Peer` tool (`list` | `inspect` | `send`), or open `san desk` as an optional terminal control room with live status cards, lock-free transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, and `DeskWatch`.
 
-  `[Sending session] --> [Member inbox on disk] --> [Receiving session]`
-
-- [Session desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — A terminal control room (`san desk`) for supervising interactive San sessions from one screen. Sessions auto-attach with zero config and stay isolated unless linked into a horizontal Group; Desk provides active/offline status indicators, lock-free read-only transcript flipping, centralized human-only permission approvals, zero-token direct sends/broadcasts, Markdown worker reports, and a Chief-of-Staff AI backed by `DeskSession`, `DeskMessage`, `DeskGroup`, and `DeskWatch`.
-
-  `[Worker sessions] <--> [~/.san/desk/sessions/<name>/] <--> [san desk control room]`
+  `[Peer sessions] <--> [~/.san/desk/sessions/<name>/] <--> [optional san desk control room]`
 
 ## Sessions, tasks, and automation
 

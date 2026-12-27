@@ -21,7 +21,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/filecache"
@@ -177,10 +176,9 @@ type Host struct {
 	pendingDecisions        sync.Map
 	isGit                   bool
 
-	// /loop cron, /group, /desk, images, and background reflection state
+	// /loop cron, /desk, images, and background reflection state
 	cronQueue               []string
 	cronStop                chan struct{}
-	grp                     groupState
 	dsk                     deskWorkerState
 	deskMode                *deskHostState
 	running                 bool
@@ -432,12 +430,6 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 		personaOverride:       personaOverride,
 		terminal:              opts.Terminal,
 	}
-	group.BindSession(func() string {
-		if h.session == nil {
-			return ""
-		}
-		return h.session.ID()
-	})
 	desk.BindSession(func() string {
 		if h.session == nil {
 			return ""
@@ -574,10 +566,6 @@ func (h *Host) Run(ctx context.Context) error {
 	defer h.stopCronLoop()
 	h.startAutoUpdate()
 	h.autoConnectMCP()
-	if h.activeProfile().PeerGroupMember {
-		h.startGroupPolling()
-		defer h.stopGroupPolling()
-	}
 	h.startDeskPolling()
 	defer h.stopDeskPolling()
 	h.startDeskHostLoops()
@@ -673,7 +661,6 @@ func (h *Host) Close() error {
 	h.stopFileWatcher()
 	mail.Unregister(mail.Main)
 	task.SetLifecycleHandler(nil)
-	h.exitGroup()
 	h.exitDesk()
 	desk.BindSession(nil)
 	var err error
@@ -1187,8 +1174,7 @@ func (h *Host) refreshStatus() {
 		return
 	}
 	hasUnread := h.streaming && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom()
-	grpName, grpSelf, grpHold, grpWaiting, grpApproval := h.groupStatusSnapshot()
-	deskSelf, deskOnline := h.deskStatusSnapshot()
+	deskSelf, deskOnline, deskHold, deskWaiting := h.deskStatusSnapshot()
 	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
 	threshold := 0
 	if h.settings != nil && window > 0 {
@@ -1225,13 +1211,10 @@ func (h *Host) refreshStatus() {
 		CompactionThreshold: threshold,
 		Compressions:        h.compressions,
 		HookStatusMessage:   hookStatus,
-		Group:               grpName,
-		GroupSelf:           grpSelf,
-		GroupHold:           grpHold,
-		GroupWaiting:        grpWaiting,
-		GroupApproval:       grpApproval,
 		DeskSelf:            deskSelf,
 		DeskOnline:          deskOnline,
+		DeskHold:            deskHold,
+		DeskWaiting:         deskWaiting,
 		DeskAutonomy:        h.deskAutonomyLabel(),
 		DeskAutoWake:        h.deskMode != nil && h.deskMode.autoWakeActive,
 	})
@@ -1458,7 +1441,7 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 	for _, env := range h.allEnvelopes {
 		env.SetDockedModalActive(true)
 	}
-	h.syncGroupState()
+	h.syncDeskState()
 	h.engine.SetFocus(h.view.Prompt)
 	h.engine.RequestRender()
 }
@@ -1468,7 +1451,7 @@ func (h *Host) clearDockedPrompt() {
 		return
 	}
 	h.view.Prompt.Clear()
-	h.syncGroupState()
+	h.syncDeskState()
 	if len(h.pendingPrompts) > 0 {
 		next := h.pendingPrompts[0]
 		h.pendingPrompts = h.pendingPrompts[1:]

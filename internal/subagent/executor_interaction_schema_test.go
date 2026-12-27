@@ -8,7 +8,7 @@ import (
 )
 
 func TestInteractiveSchemasExposePromptsWithoutWideningReadonlyOrWhitelist(t *testing.T) {
-	schemas := []core.ToolSchema{{Name: "Read"}, {Name: "Write"}, {Name: "Agent"}}
+	schemas := []core.ToolSchema{{Name: "Read"}, {Name: "Write"}, {Name: "Subagent"}}
 	for _, tc := range []struct {
 		name        string
 		mode        PermissionMode

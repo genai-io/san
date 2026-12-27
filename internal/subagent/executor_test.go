@@ -483,7 +483,7 @@ func TestBuildUnfinishedAgentResultUsesPreparedRunMetadata(t *testing.T) {
 }
 
 func TestFormatToolActivityUsesReadableAgentLabel(t *testing.T) {
-	got := formatToolActivity("Agent", map[string]any{
+	got := formatToolActivity("Subagent", map[string]any{
 		"name":        "custom-reviewer",
 		"description": "HA code structure",
 		"prompt":      "Inspect the codebase",
@@ -495,7 +495,7 @@ func TestFormatToolActivityUsesReadableAgentLabel(t *testing.T) {
 }
 
 func TestFormatToolActivityPreservesLiteralSubagentName(t *testing.T) {
-	got := formatToolActivity("Agent", map[string]any{
+	got := formatToolActivity("Subagent", map[string]any{
 		"name":        "subagent",
 		"description": "update repo references",
 	})
@@ -517,7 +517,7 @@ func TestFormatToolActivityUsesOneDefaultAgentLabel(t *testing.T) {
 		{agent: "subagent", mode: "explore", desc: "inspect repo", want: "Agent - Subagent: inspect repo"},
 		{agent: "explorer", mode: "acceptEdits", desc: "update files", want: "Agent - Explorer: update files"},
 	} {
-		got := formatToolActivity("Agent", map[string]any{
+		got := formatToolActivity("Subagent", map[string]any{
 			"name":        tc.agent,
 			"description": tc.desc,
 			"mode":        tc.mode,
@@ -943,7 +943,7 @@ func TestAcceptEditsModeFiltersApprovalOnlyToolSchemas(t *testing.T) {
 		{Name: "Edit"},
 		{Name: "Write"},
 		{Name: "Bash"},
-		{Name: "Agent"},
+		{Name: "Subagent"},
 	}
 
 	// Bash stays visible (read-only invocations auto-permit). Agent never
@@ -974,7 +974,7 @@ func TestBypassModeAllowsEverything(t *testing.T) {
 	}
 	// Parent-only tools stay denied even in bypass mode — the agent model
 	// is flat, and the gate backs up the schema-level exclusion.
-	allow, _ = check(context.Background(), "Agent", map[string]any{})
+	allow, _ = check(context.Background(), "Subagent", map[string]any{})
 	if allow {
 		t.Fatal("parent-only Agent should be denied for workers even in bypass mode")
 	}
@@ -1043,7 +1043,7 @@ func TestResolveAgentConfigRejectsDisabledDefinition(t *testing.T) {
 
 func TestSubagentToolSetOwnsFilterInputs(t *testing.T) {
 	allow := []string{tool.ToolRead}
-	disallow := []string{tool.ToolSendMessage}
+	disallow := []string{tool.ToolPeer}
 	disabled := map[string]bool{tool.ToolWrite: true}
 	set := newAgentToolSet(allow, disallow, disabled, nil)
 
@@ -1054,7 +1054,7 @@ func TestSubagentToolSetOwnsFilterInputs(t *testing.T) {
 	if len(set.Allow) != 1 || set.Allow[0] != tool.ToolRead {
 		t.Fatalf("tool set retained caller-owned allow slice: %v", set.Allow)
 	}
-	if len(set.Disallow) != 1 || set.Disallow[0] != tool.ToolSendMessage {
+	if len(set.Disallow) != 1 || set.Disallow[0] != tool.ToolPeer {
 		t.Fatalf("tool set retained caller-owned disallow slice: %v", set.Disallow)
 	}
 	if !set.Disabled[tool.ToolWrite] {
@@ -1063,7 +1063,7 @@ func TestSubagentToolSetOwnsFilterInputs(t *testing.T) {
 }
 
 func TestSubagentToolSetInheritsDisabledTools(t *testing.T) {
-	const disabledName = tool.ToolSendMessage
+	const disabledName = tool.ToolPeer
 
 	disabled := map[string]bool{disabledName: true}
 	set := newAgentToolSet(nil, nil, disabled, nil)
@@ -1080,15 +1080,15 @@ func TestSubagentToolSetInheritsDisabledTools(t *testing.T) {
 	}
 }
 
-func TestSubagentToolSetExcludesParentOnlySendMessage(t *testing.T) {
-	set := newAgentToolSet(nil, nil, map[string]bool{tool.ToolSendMessage: false}, nil)
+func TestSubagentToolSetExcludesParentOnlyPeer(t *testing.T) {
+	set := newAgentToolSet(nil, nil, map[string]bool{tool.ToolPeer: false}, nil)
 	for _, schema := range set.Tools() {
-		if schema.Name == tool.ToolSendMessage {
-			t.Fatalf("parent-only %s leaked into subagent tool schema", tool.ToolSendMessage)
+		if schema.Name == tool.ToolPeer {
+			t.Fatalf("parent-only %s leaked into subagent tool schema", tool.ToolPeer)
 		}
 	}
-	if executor := tool.AdaptToolRegistry(set.Tools(), func() string { return "" }).Get(tool.ToolSendMessage); executor != nil {
-		t.Fatalf("parent-only %s leaked into subagent executor", tool.ToolSendMessage)
+	if executor := tool.AdaptToolRegistry(set.Tools(), func() string { return "" }).Get(tool.ToolPeer); executor != nil {
+		t.Fatalf("parent-only %s leaked into subagent executor", tool.ToolPeer)
 	}
 }
 
@@ -1317,8 +1317,8 @@ func formatToolActivity(toolName string, params map[string]any) string {
 // confirmation tiers — only the root/home-removal circuit breaker holds in
 // every mode.
 //
-// Both Agent and SendMessage are parent-only tools and never exposed to
-// workers: subagents cannot spawn child agents or message horizontal peers/Desk;
+// Both Agent and Peer are parent-only tools and never exposed to
+// workers: subagents cannot spawn child agents or message peer sessions/Desk;
 // they return their findings to the parent on completion.
 func subagentPermissionFunc(mode PermissionMode, allowRules, denyRules ToolList) perm.PermissionFunc {
 	return subagentPermissionFuncWithPrompt(mode, allowRules, denyRules, nil)

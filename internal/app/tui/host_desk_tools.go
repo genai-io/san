@@ -8,7 +8,6 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 )
 
@@ -18,6 +17,7 @@ type deskSessionArgs struct {
 	Members  []string `json:"members,omitempty" description:"Multiple session names (for status, batch update, stop, or remove)"`
 	NewName  string   `json:"new_name,omitempty" description:"New short lowercase slug name (for single-session update)"`
 	Role     string   `json:"role,omitempty" description:"Short description of what the session owns (for update)"`
+	Group    string   `json:"group,omitempty" description:"Optional group tag for DeskMessage(group=...) filtering; pass \"-\" or \"none\" to clear (for update)"`
 	Mode     string   `json:"mode,omitempty" description:"Operation mode: normal, accept-edits, autopilot, or yolo (for update)"`
 	Model    string   `json:"model,omitempty" description:"Model name/ref or \"auto\" (for update; call action=models first if unsure)"`
 	Thinking string   `json:"thinking,omitempty" description:"Thinking effort such as off, low, medium, high (for update)"`
@@ -27,19 +27,12 @@ type deskSessionArgs struct {
 
 type deskMessageArgs struct {
 	To             []string `json:"to,omitempty" description:"Target session name(s) without @, or [\"all\"] to broadcast to all online sessions"`
-	Group          string   `json:"group,omitempty" description:"Optional: broadcast to all online members in this horizontal group"`
+	Group          string   `json:"group,omitempty" description:"Optional: broadcast to all online sessions tagged with this group"`
 	Except         []string `json:"except,omitempty" description:"Optional: session names to exclude when broadcasting"`
-	Reply          string   `json:"reply,omitempty" description:"\"none\" (default, no reply needed) or \"report\" (request a concise SendMessage report back to desk)"`
+	Reply          string   `json:"reply,omitempty" description:"\"none\" (default, no reply needed) or \"report\" (request a concise report back to desk via Peer)"`
 	Subject        string   `json:"subject,omitempty" description:"Optional short subject line"`
 	Message        string   `json:"message" description:"Directive or broadcast message body"`
 	IncludeOffline bool     `json:"include_offline,omitempty" description:"Also queue broadcasts for offline sessions"`
-}
-
-type deskGroupArgs struct {
-	Action  string   `json:"action" description:"link (create or join), unlink (remove members), or disband"`
-	Group   string   `json:"group" description:"Horizontal peer group name"`
-	Members []string `json:"members,omitempty" description:"Session names for link or unlink"`
-	Move    bool     `json:"move,omitempty" description:"Allow moving a session that is already in another group"`
 }
 
 type deskWatchArgs struct {
@@ -84,9 +77,8 @@ func (h *Host) deskNativeTools() []core.Tool {
 		return nil
 	}
 	return []core.Tool{
-		sdkagent.ToolFunc("DeskSession", "Check live status/recaps/recent reports (status), inspect transcript tails (inspect), list available models (models), configure (rename/role/mode/model/thinking), interrupt (stop), or remove attached Desk sessions.", h.execDeskSession),
-		sdkagent.ToolFunc("DeskMessage", "Send a message to one or more Desk sessions, or broadcast to all/a group (defaults to reply=\"none\" to avoid reply storms).", h.execDeskMessage),
-		sdkagent.ToolFunc("DeskGroup", "Link sessions into a horizontal peer Group, unlink members, or disband a Group.", h.execDeskGroup),
+		sdkagent.ToolFunc("DeskSession", "Check live status/recaps/recent reports (status), inspect transcript tails (inspect), list available models (models), configure (rename/role/group/mode/model/thinking), interrupt (stop), or remove attached Desk sessions.", h.execDeskSession),
+		sdkagent.ToolFunc("DeskMessage", "Send a message to one or more Desk sessions, or broadcast to all/a group tag (defaults to reply=\"none\" to avoid reply storms).", h.execDeskMessage),
 		sdkagent.ToolFunc("DeskWatch", "Manage one-shot handoff rules or multi-session fan-in barriers (can notify another session or wake \"desk\").", h.execDeskWatch),
 	}
 }
@@ -228,12 +220,13 @@ func (h *Host) execDeskSession(ctx context.Context, args deskSessionArgs) (sdkag
 		patch := desk.ConfigurePatch{
 			NewName:  strings.TrimPrefix(strings.TrimSpace(args.NewName), "@"),
 			Role:     strings.TrimSpace(args.Role),
+			Group:    strings.TrimSpace(args.Group),
 			Mode:     strings.TrimSpace(args.Mode),
 			Model:    strings.TrimSpace(args.Model),
 			Thinking: strings.TrimSpace(args.Thinking),
 		}
 		if patch == (desk.ConfigurePatch{}) {
-			return sdkagent.Result{}, fmt.Errorf("provide at least one field to update (new_name, role, mode, model, or thinking)")
+			return sdkagent.Result{}, fmt.Errorf("provide at least one field to update (new_name, role, group, mode, model, or thinking)")
 		}
 		var okList, errList []string
 		for _, member := range targets {
@@ -454,89 +447,6 @@ func deskMembersMap() map[string]desk.Member {
 		out[m.Name] = m
 	}
 	return out
-}
-
-func (h *Host) execDeskGroup(_ context.Context, args deskGroupArgs) (sdkagent.Result, error) {
-	if err := h.deskAdvisorReadOnlyError("DeskGroup"); err != nil {
-		return sdkagent.Result{}, err
-	}
-	act := strings.ToLower(strings.TrimSpace(args.Action))
-	grpName := strings.TrimSpace(args.Group)
-	if grpName == "" {
-		return sdkagent.Result{}, fmt.Errorf("group is required")
-	}
-	switch act {
-	case "link", "create", "join":
-		targets := collectMemberTargets("", args.Members)
-		if len(targets) == 0 {
-			return sdkagent.Result{}, fmt.Errorf("members are required for link")
-		}
-		var okList, errList []string
-		for _, m := range targets {
-			if _, err := desk.SendGroupControl(m, desk.ActionGroupJoin, grpName, args.Move); err != nil {
-				errList = append(errList, fmt.Sprintf("%s: %v", m, err))
-			} else {
-				okList = append(okList, m)
-			}
-		}
-		if len(okList) == 0 && len(errList) > 0 {
-			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
-		}
-		out := fmt.Sprintf("Linked into %s: %s.", grpName, strings.Join(okList, ", "))
-		if len(errList) > 0 {
-			out += " Errors: " + strings.Join(errList, "; ")
-		}
-		return sdkagent.TextResult(out), nil
-
-	case "unlink", "leave":
-		targets := collectMemberTargets("", args.Members)
-		if len(targets) == 0 {
-			return sdkagent.Result{}, fmt.Errorf("members are required for unlink")
-		}
-		members := deskMembersMap()
-		var okList, errList []string
-		for _, m := range targets {
-			if mem, ok := members[m]; ok && !mem.Online() {
-				if err := group.RemoveMember(grpName, m); err != nil {
-					errList = append(errList, fmt.Sprintf("%s: %v", m, err))
-				} else {
-					_ = desk.ClearOfflineGroup(m, grpName)
-					okList = append(okList, m+"(offline-removed)")
-				}
-				continue
-			}
-			if _, err := desk.SendGroupControl(m, desk.ActionGroupLeave, grpName, false); err != nil {
-				errList = append(errList, fmt.Sprintf("%s: %v", m, err))
-			} else {
-				okList = append(okList, m)
-			}
-		}
-		if len(okList) == 0 && len(errList) > 0 {
-			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
-		}
-		out := fmt.Sprintf("Unlinked from %s: %s.", grpName, strings.Join(okList, ", "))
-		if len(errList) > 0 {
-			out += " Errors: " + strings.Join(errList, "; ")
-		}
-		return sdkagent.TextResult(out), nil
-
-	case "disband":
-		members := deskMembersMap()
-		for _, gm := range group.Members(grpName) {
-			if gm.Online() {
-				_, _ = desk.SendGroupControl(gm.Name, desk.ActionGroupLeave, grpName, false)
-			} else if _, ok := members[gm.Name]; ok {
-				_ = desk.ClearOfflineGroup(gm.Name, grpName)
-			}
-		}
-		if err := group.Disband(grpName); err != nil {
-			return sdkagent.Result{}, err
-		}
-		return sdkagent.TextResult(fmt.Sprintf("Disbanded group %s.", grpName)), nil
-
-	default:
-		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want link, unlink, or disband)", act)
-	}
 }
 
 func (h *Host) execDeskWatch(_ context.Context, args deskWatchArgs) (sdkagent.Result, error) {

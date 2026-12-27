@@ -323,7 +323,7 @@ func TestAgentRunningToCompletedTOCTOUStillChecksContinuationPermission(t *testi
 
 	permChecked := false
 	adapted := tool.AdaptTool(a, a.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, toolName string, _ map[string]any) (bool, string) {
-		if toolName == tool.ToolAgent {
+		if toolName == tool.ToolSubagent {
 			permChecked = true
 		}
 		return false, "continuation denied"
@@ -339,7 +339,7 @@ func TestAgentRunningToCompletedTOCTOUStillChecksContinuationPermission(t *testi
 	worker.Complete(nil)
 	res, err := adapted.Run(ctx, ai.ToolCall{
 		ID:    "call-toctou",
-		Name:  tool.ToolAgent,
+		Name:  tool.ToolSubagent,
 		Input: `{"action":"continue","name":"reviewer","prompt":"check"}`,
 	})
 	if err == nil || !permChecked || !strings.Contains(err.Error(), "continuation denied") {

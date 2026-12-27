@@ -18,9 +18,9 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
@@ -45,10 +45,14 @@ type deskWorkerPrompt struct {
 	preferDesk bool
 }
 
+const maxUnattendedPeerTurns = 5
+
 type deskWorkerState struct {
 	pollStop               chan struct{}
 	pollGen                uint64
 	announced              map[string]bool
+	peerUnattended         int
+	peerColors             map[string]int
 	turnSeq                uint64
 	lastOutcome            desk.Outcome
 	roleLocked             bool
@@ -182,7 +186,6 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 			role = base
 		}
 	}
-	grpName, _ := group.Current()
 	mem, err := desk.Join(desk.Member{
 		Name:        name,
 		Role:        role,
@@ -190,7 +193,6 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 		SessionPath: h.currentSessionPath(""),
 		Cwd:         h.cwd,
 		Branch:      branch,
-		Group:       grpName,
 	})
 	if err != nil {
 		return err
@@ -341,35 +343,72 @@ func claimInboxFile(path string) bool {
 	return os.Remove(path) == nil
 }
 
+func isInboundDeskOrPeer(msg desk.Message) bool {
+	return msg.From == desk.DeskName || (msg.Origin == desk.OriginPeer && msg.From != "")
+}
+
+func (h *Host) peerColorSlot(name string) int {
+	if name == "" {
+		return 0
+	}
+	if h.dsk.peerColors == nil {
+		h.dsk.peerColors = map[string]int{}
+	}
+	if slot, ok := h.dsk.peerColors[name]; ok {
+		return slot
+	}
+	slot := len(h.dsk.peerColors)
+	h.dsk.peerColors[name] = slot
+	return slot
+}
+
+func (h *Host) announceHeldInbound(msg desk.Message, suffix string) {
+	if h.dsk.announced == nil {
+		h.dsk.announced = map[string]bool{}
+	}
+	if h.dsk.announced[msg.File] {
+		return
+	}
+	h.dsk.announced[msg.File] = true
+	line := "From Desk"
+	if msg.Origin == desk.OriginPeer && msg.From != "" {
+		line = "From @" + msg.From
+	}
+	if msg.Subject != "" {
+		line += ": " + msg.Subject
+	}
+	h.addAnnotation(chat.AnnotationInfo, line+suffix)
+}
+
 func (h *Host) processDeskInbox(self desk.Member, msgs []desk.Message) {
-	var directives []desk.Message
+	var valid []desk.Message
 	for _, msg := range msgs {
-		if msg.From != desk.DeskName {
+		if !isInboundDeskOrPeer(msg) {
 			_ = claimInboxFile(msg.File)
 			continue
 		}
-		directives = append(directives, msg)
+		valid = append(valid, msg)
 	}
-	if len(directives) == 0 {
+	if len(valid) == 0 {
 		return
 	}
 	if self.Hold {
-		if h.dsk.announced == nil {
-			h.dsk.announced = map[string]bool{}
-		}
-		for _, msg := range directives {
-			if !h.dsk.announced[msg.File] {
-				h.dsk.announced[msg.File] = true
-				line := "From Desk"
-				if msg.Subject != "" {
-					line += ": " + msg.Subject
-				}
-				h.addAnnotation(chat.AnnotationInfo, line+" · waits for you")
-			}
+		for _, msg := range valid {
+			h.announceHeldInbound(msg, " · waits for you")
 		}
 		return
 	}
-	h.deliverDeskMessages(directives)
+	var deliver []desk.Message
+	for _, msg := range valid {
+		if msg.Origin == desk.OriginPeer && h.dsk.peerUnattended >= maxUnattendedPeerTurns {
+			h.announceHeldInbound(msg, fmt.Sprintf(" · paused after %d unattended peer turns; type to resume", maxUnattendedPeerTurns))
+			continue
+		}
+		deliver = append(deliver, msg)
+	}
+	if len(deliver) > 0 {
+		h.deliverDeskMessages(deliver)
+	}
 }
 
 func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
@@ -377,52 +416,6 @@ func (h *Host) handleDeskControl(self desk.Member, ctrl desk.Control) {
 		return
 	}
 	switch ctrl.Action {
-	case desk.ActionGroupJoin:
-		if ctrl.Group == nil {
-			return
-		}
-		target := strings.TrimSpace(ctrl.Group.Group)
-		if target == "" {
-			return
-		}
-		cur, _ := group.Current()
-		if cur == target {
-			h.syncDeskState()
-			return
-		}
-		if cur != "" && cur != target {
-			if !ctrl.Group.Move {
-				_, _ = desk.Report("group.join declined", fmt.Sprintf("already in group %q; pass move=true to switch to %q", cur, target), "")
-				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk asked to join group %s, but already in %s", target, cur))
-				return
-			}
-			_ = group.Leave()
-		}
-		if _, err := group.Join(target, group.Member{Name: self.Name, Role: self.Role, Hold: self.Hold, Cwd: h.cwd}); err != nil {
-			_, _ = desk.Report("group.join failed", fmt.Sprintf("could not join group %q: %v", target, err), "")
-			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk could not join group %s: %v", target, err))
-			return
-		}
-		h.reconcileGroupMembership()
-		h.startGroupPolling()
-		h.syncGroupState()
-		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk linked this session into group %s", target))
-
-	case desk.ActionGroupLeave:
-		cur, _ := group.Current()
-		if cur == "" {
-			h.syncDeskState()
-			return
-		}
-		if ctrl.Group != nil && ctrl.Group.Group != "" && cur != ctrl.Group.Group {
-			return
-		}
-		_ = group.Leave()
-		h.reconcileGroupMembership()
-		h.stopGroupPolling()
-		h.syncDeskState()
-		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk unlinked this session from group %s", cur))
-
 	case desk.ActionConfigure:
 		if ctrl.Configure != nil {
 			h.applyDeskConfigureControl(*ctrl.Configure)
@@ -540,10 +533,11 @@ func (h *Host) clearDeskApproval(approvalID string) {
 func (h *Host) applyDeskConfigureControl(patch desk.ConfigurePatch) {
 	target := strings.TrimSpace(patch.NewName)
 	role := strings.TrimSpace(patch.Role)
+	groupRaw := strings.TrimSpace(patch.Group)
 	modeRaw := strings.TrimSpace(patch.Mode)
 	modelRaw := strings.TrimSpace(patch.Model)
 	thinkRaw := strings.TrimSpace(patch.Thinking)
-	if target == "" && role == "" && modeRaw == "" && modelRaw == "" && thinkRaw == "" {
+	if target == "" && role == "" && groupRaw == "" && modeRaw == "" && modelRaw == "" && thinkRaw == "" {
 		return
 	}
 	var parts []string
@@ -551,10 +545,6 @@ func (h *Host) applyDeskConfigureControl(patch desk.ConfigurePatch) {
 		if err := desk.Rename(target); err != nil {
 			_, _ = desk.Report("configure failed", fmt.Sprintf("could not rename to %q: %v", target, err), "")
 		} else {
-			if g, _ := group.Current(); g != "" {
-				_ = group.Rename(target)
-				h.reconcileGroupMembership()
-			}
 			if h.session != nil {
 				_ = h.session.SetAttrs(context.Background(), session.AttrsPatch{Title: session.SetField(target)})
 			}
@@ -565,12 +555,21 @@ func (h *Host) applyDeskConfigureControl(patch desk.ConfigurePatch) {
 	if role != "" {
 		_ = desk.Update(func(m *desk.Member) { m.Role = role })
 		h.dsk.roleLocked = true
-		if g, _ := group.Current(); g != "" {
-			_ = group.SetRole(role)
-			h.reconcileGroupMembership()
-		}
 		h.requeueDeskReminder()
 		parts = append(parts, "role → "+role)
+	}
+	if groupRaw != "" {
+		if groupRaw == "-" || strings.EqualFold(groupRaw, "none") {
+			_ = desk.Update(func(m *desk.Member) { m.Group = "" })
+			h.requeueDeskReminder()
+			parts = append(parts, "group → none")
+		} else if !desk.ValidName(groupRaw) {
+			_, _ = desk.Report("configure failed", fmt.Sprintf("invalid group name %q", groupRaw), "")
+		} else {
+			_ = desk.Update(func(m *desk.Member) { m.Group = groupRaw })
+			h.requeueDeskReminder()
+			parts = append(parts, "group → "+groupRaw)
+		}
 	}
 	if modeRaw != "" {
 		nextMode, valid := setting.ParseOperationMode(modeRaw)
@@ -680,45 +679,106 @@ func (h *Host) renameDeskMember(name, role string) error {
 }
 
 func (h *Host) deliverDeskMessages(msgs []desk.Message) {
-	if h.provider == nil || h.currentModel == nil || (!h.streaming && h.foregroundBusy()) {
+	if h.provider == nil || h.currentModel == nil || h.routing || h.compacting || h.branchSummarizing {
+		return
+	}
+	if h.streaming && (h.runtime == nil || !h.runtime.Active()) {
 		return
 	}
 	var claimed []desk.Message
+	hasPeer := false
 	for _, msg := range msgs {
 		if claimInboxFile(msg.File) {
 			claimed = append(claimed, msg)
+			if msg.Origin == desk.OriginPeer {
+				hasPeer = true
+				h.peerColorSlot(msg.From)
+			}
 		}
 	}
 	if len(claimed) == 0 {
 		return
 	}
+	if !h.streaming && hasPeer {
+		h.dsk.peerUnattended++
+	}
 	bodies := make([]string, len(claimed))
 	for i, msg := range claimed {
-		if c := strings.Join(strings.Fields(strings.TrimSpace(msg.Content)), " "); c != "" {
-			h.dsk.prompt.desk = clipRunes(c, 100)
-			h.dsk.prompt.preferDesk = true
-		}
-		body := desk.FormatInbound(msg)
-		bodies[i] = body
-		if chat.IsEnvelope(body) {
-			env := chat.NewEnvelope(body, h.agentIdentities, h.agentColors())
-			env.SetExpanded(h.expanded)
-			h.allEnvelopes = append(h.allEnvelopes, env)
-			h.view.Document.Append(env)
-		} else {
-			h.addAnnotation(chat.AnnotationInfo, "Message from Desk")
-		}
+		bodies[i] = h.appendInboundMessageNode(msg)
 	}
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	}
 	h.syncDeskState()
-	h.deliverGroupTurnContent(strings.Join(bodies, "\n\n"))
+	for _, body := range bodies {
+		h.deliverInboundTurnContent(body)
+	}
+}
+
+func (h *Host) appendInboundMessageNode(msg desk.Message) string {
+	if msg.From == desk.DeskName {
+		if c := strings.Join(strings.Fields(strings.TrimSpace(msg.Content)), " "); c != "" {
+			h.dsk.prompt.desk = clipRunes(c, 100)
+			h.dsk.prompt.preferDesk = true
+		}
+	} else if msg.Origin == desk.OriginPeer {
+		h.peerColorSlot(msg.From)
+	}
+	body := desk.FormatInbound(msg)
+	if chat.IsEnvelope(body) {
+		env := chat.NewEnvelope(body, h.agentIdentities, h.agentColors())
+		if len(h.dsk.peerColors) > 0 {
+			env.SetMemberColors(h.dsk.peerColors)
+		}
+		env.SetExpanded(h.expanded)
+		h.allEnvelopes = append(h.allEnvelopes, env)
+		h.view.Document.Append(env)
+	} else if msg.Origin == desk.OriginPeer {
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Message from @%s", msg.From))
+	} else {
+		h.addAnnotation(chat.AnnotationInfo, "Message from Desk")
+	}
+	return body
+}
+
+func (h *Host) deliverInboundTurnContent(content string) {
+	wasStreaming := h.streaming
+	if !wasStreaming {
+		if h.foregroundBusy() {
+			return
+		}
+		if err := h.ensureRuntime(); err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to deliver message: %v", err))
+			return
+		}
+		h.streaming = true
+		h.view.Wait.Start("")
+		h.refreshTracker()
+		h.syncDeskState()
+	}
+	msg := core.UserMessage(content, nil)
+	if h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderDesk)
+		msg = h.reminders.PrepareInput(msg)
+	}
+	if err := h.runtime.SendInput(runtime.PendingInput{
+		Message: msg,
+	}); err != nil {
+		if !wasStreaming {
+			h.streaming = false
+			h.view.Wait.Stop()
+			h.syncDeskState()
+		}
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
+	}
 }
 
 func (h *Host) attachWaitingDeskMessages(input core.Message) core.Message {
 	self, ok := desk.Current()
-	if !ok || !self.Hold {
+	if !ok {
+		return input
+	}
+	if !self.Hold && len(h.dsk.announced) == 0 && h.dsk.peerUnattended < maxUnattendedPeerTurns {
 		return input
 	}
 	msgs := desk.Inbox()
@@ -726,17 +786,26 @@ func (h *Host) attachWaitingDeskMessages(input core.Message) core.Message {
 		return input
 	}
 	var texts []string
+	renderedAny := false
 	for _, msg := range msgs {
-		if msg.From != desk.DeskName {
+		if !isInboundDeskOrPeer(msg) {
 			_ = claimInboxFile(msg.File)
 			continue
 		}
 		if claimInboxFile(msg.File) {
-			texts = append(texts, desk.FormatInbound(msg))
+			if !h.dsk.announced[msg.File] {
+				texts = append(texts, h.appendInboundMessageNode(msg))
+				renderedAny = true
+			} else {
+				texts = append(texts, desk.FormatInbound(msg))
+			}
 		}
 	}
 	if len(texts) == 0 {
 		return input
+	}
+	if renderedAny && h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
 	}
 	h.dsk.announced = nil
 	input.Content = reminder.AppendBlocks(input.Content, texts...)
@@ -793,7 +862,6 @@ func (h *Host) syncDeskState() {
 		state = desk.Working
 	}
 	statusText := h.deriveDeskStatusText()
-	grpName, _ := group.Current()
 	sessPath := h.currentSessionPath(self.SessionPath)
 	outcome := h.dsk.lastOutcome
 	modeName := h.mode.String()
@@ -836,7 +904,6 @@ func (h *Host) syncDeskState() {
 
 	needUpdate := state != self.State ||
 		statusText != self.StatusText ||
-		grpName != self.Group ||
 		modeName != self.Mode ||
 		modelName != self.Model ||
 		(h.dsk.gitBranch != "" && h.dsk.gitBranch != self.Branch) ||
@@ -856,7 +923,6 @@ func (h *Host) syncDeskState() {
 			}
 			m.TurnSeq = h.dsk.turnSeq
 			m.StatusText = statusText
-			m.Group = grpName
 			m.Mode = modeName
 			m.Model = modelName
 			if h.dsk.gitBranch != "" {
@@ -1214,16 +1280,17 @@ func (h *Host) reclaimDeskOnResume() {
 	h.autoJoinDeskIfConfigured()
 }
 
-func (h *Host) deskStatusSnapshot() (selfName string, online bool) {
+func (h *Host) deskStatusSnapshot() (selfName string, online, hold bool, waiting int) {
 	if h.isDeskHost() {
-		return "", false
+		return "", false, false, 0
 	}
 	self, ok := desk.Current()
 	online = h.dsk.hostOnline.Load()
-	if !ok || (!h.dsk.explicit.Load() && !online) {
-		return "", false
+	waiting = len(h.dsk.announced)
+	if !ok || (!h.dsk.explicit.Load() && !online && !self.Hold && waiting == 0) {
+		return "", false, false, 0
 	}
-	return self.Name, online
+	return self.Name, online, self.Hold, waiting
 }
 
 func (h *Host) handleDeskCommand(rawArgs string) {
@@ -1268,7 +1335,7 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 		h.syncDeskToolsReload()
 		h.requeueDeskReminder()
 		h.refreshStatus()
-		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk (any active Group membership is unchanged).")
+		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk.")
 
 	case "hold":
 		if _, ok := desk.Current(); !ok {
@@ -1285,10 +1352,10 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 			return
 		}
 		if hold {
-			h.addAnnotation(chat.AnnotationInfo, "Desk hold is on: Desk messages wait until you next type.")
+			h.addAnnotation(chat.AnnotationInfo, "Hold is on: Desk and peer messages wait until you next type.")
 		} else {
 			h.dsk.announced = nil
-			h.addAnnotation(chat.AnnotationInfo, "Desk hold is off: Desk messages deliver immediately.")
+			h.addAnnotation(chat.AnnotationInfo, "Hold is off: Desk and peer messages deliver immediately.")
 		}
 		h.requeueDeskReminder()
 		h.refreshStatus()
@@ -1308,10 +1375,6 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 				if err := desk.Rename(name); err != nil {
 					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk rename failed: %v", err))
 					return
-				}
-				if g, _ := group.Current(); g != "" {
-					_ = group.Rename(name)
-					h.reconcileGroupMembership()
 				}
 			}
 			if role != "" || hold {
@@ -1378,7 +1441,7 @@ func deskSuggestionsForHost(args string) []chat.CommandSuggestion {
 			sub, desc string
 			show      bool
 		}{
-			{"off", "disconnect from Desk (keeps any Group)", joined},
+			{"off", "disconnect from Desk", joined},
 			{"hold", "on: wait until you type · off: act right away", joined},
 			{"--as", "NAME · join with a specific name", !joined},
 			{"--role", "TEXT · describe what this session owns", true},
@@ -1392,7 +1455,7 @@ func deskSuggestionsForHost(args string) []chat.CommandSuggestion {
 	if sub == "hold" && joined {
 		var out []chat.CommandSuggestion
 		for _, opt := range []struct{ val, desc string }{
-			{"on", "hold incoming Desk messages until you type"},
+			{"on", "hold incoming Desk and peer messages until you type"},
 			{"off", "deliver incoming Desk messages immediately"},
 		} {
 			if strings.HasPrefix(opt.val, strings.TrimSpace(rest)) {

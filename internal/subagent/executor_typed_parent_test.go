@@ -17,7 +17,7 @@ import (
 type typedChildTool struct{ executor *Executor }
 
 func (typedChildTool) Schema() ai.Schema {
-	return ai.Schema{Name: "Agent", Definition: map[string]any{"type": "object"}}
+	return ai.Schema{Name: "Subagent", Definition: map[string]any{"type": "object"}}
 }
 func (t typedChildTool) Run(ctx context.Context, call ai.ToolCall) (sdkagent.Result, error) {
 	child, err := t.executor.Run(core.WithToolCallID(ctx, call.ID), tool.AgentExecRequest{Prompt: "child work"})
@@ -46,7 +46,7 @@ func TestTypedParentRecorderAcceptsChildLink(t *testing.T) {
 	if err := e.SetSessions(store, parent); err != nil {
 		t.Fatal(err)
 	}
-	driver := aitest.New(aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: "{}"}), aitest.Says("accepted"))
+	driver := aitest.New(aitest.Asks(ai.ToolCall{ID: "launch", Name: "Subagent", Input: "{}"}), aitest.Says("accepted"))
 	recorder := session.NewRecorder(parent, "aitest")
 	tools := core.NewTools()
 	tools.Add(typedChildTool{e}, "test")

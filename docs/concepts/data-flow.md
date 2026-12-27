@@ -95,7 +95,7 @@ User types `hello`, presses **Enter**.
      queued, prompts remain editable (`↑`) and clearable (`Ctrl+U`). Ordinary
      user prompts inject mid-turn at the next step boundary (after a tool batch
      finishes, before the next inference); slash commands wait for the turn
-     boundary. Side commands (`/btw`, `/recap`, `/group`) still execute immediately.
+     boundary. Side commands (`/btw`, `/recap`, `/desk`) still execute immediately.
    - Otherwise, dispatches slash commands (Path B), shell `!` escapes, or sends
      a user turn via `dispatchTurnWithDisplay`:
      - Resolves pasted and file-referenced images (`host_images.go`).
@@ -131,8 +131,8 @@ Three producers can fire while no user is typing:
 | --- | --- | --- |
 | Cron tick | Background ticker in `host_cron_group.go` | Queued when busy; injected as a new turn at turn boundary |
 | Async hook result | Hook runner goroutine (`host_background.go`) | `<hook-result>` context + optional continuation prompt |
-| Subagent / background shell completion | `task` lifecycle handler → `mail.Send(mail.Main, ...)` | Forwarded to `Host` via `engine.Update`; display notice renders immediately, `<agent-result>` (subagent) or `<shell-result>` (Bash/PowerShell) enters agent inbox |
-| Group inbox & file watcher | Background watchers (`host_cron_group.go`, `host_background.go`) | Delivered onto UI goroutine via `engine.Update` |
+| Subagent / background shell completion | `task` lifecycle handler → `mail.Send(mail.Main, ...)` | Forwarded to `Host` via `engine.Update`; display notice renders immediately, `<subagent-result>` (subagent) or `<shell-result>` (Bash/PowerShell) enters agent inbox |
+| Desk/Peer inbox & file watcher | Background watchers (`host_desk_member.go`, `host_background.go`) | Delivered onto UI goroutine via `engine.Update` |
 
 ### Drain at step & turn boundaries
 
@@ -156,7 +156,7 @@ Three distinct primitives separate what the human sees from what the model sees:
 
 | Primitive | Audience | Examples |
 | --- | --- | --- |
-| `*-result` / `*-message` / `<desk-event>` (`chat.Envelope`) | **LLM + human** | `<agent-result>` (subagent completion), `<shell-result>` (shell completion), `<hook-result>` (async hook), `<agent-message>`, `<group-message>`, `<desk-message>` (`⊞`), and Desk wakeup `<desk-event>` (`◉`) (injected into model history, rendered in TUI) |
+| `*-result` / `*-message` / `<desk-event>` (`chat.Envelope`) | **LLM + human** | `<subagent-result>` (subagent completion), `<shell-result>` (shell completion), `<hook-result>` (async hook), `<subagent-message>`, `<peer-message>`, `<desk-message>` (`⊞`), and Desk wakeup `<desk-event>` (`◉`) (injected into model history, rendered in TUI) |
 | `Annotation` (`session.Annotation` / `chat.Annotation`) | **Human only** | Session-fact annotations persisted for replay (`/btw`, `/recap`, Memory recall, Desk cards) and transient UI feedback (never sent to the LLM) |
 | `Reminder` (`<system-reminder>`) | **LLM only** | Runtime nudges and host context injected via `internal/runtime/reminder` (hidden from the TUI transcript) |
 
@@ -171,7 +171,7 @@ Three distinct primitives separate what the human sees from what the model sees:
        ▼
    ③ engine.Update(func()) ─────► ④ Host.deliverMainMail(owner, msg)
                                        ├─ append chat.Envelope / chat.Annotation immediately
-                                       ├─ idle: start new turn with <agent-result>
+                                       ├─ idle: start new turn with <subagent-result>
                                        └─ running: runtime.SendInput(content)
                                        ▼
                                     ⑤ core.Agent.Append ─────────► ⑥ running: enters at

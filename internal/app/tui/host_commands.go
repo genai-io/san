@@ -14,7 +14,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/plugin"
@@ -67,8 +66,7 @@ func (h *Host) updateSlashSuggestions(text string) {
 			})
 		}
 	}
-	// Also include tui-native convenience commands when matching a top-level prefix,
-	// and /group subcommands when typing "/group ...".
+	// Also include tui-native convenience commands when matching a top-level prefix.
 	if !strings.Contains(prefix, " ") {
 		if h.isDeskHost() {
 			for _, extra := range []chat.CommandSuggestion{
@@ -77,8 +75,6 @@ func (h *Host) updateSlashSuggestions(text string) {
 				{Name: "/stop", Description: "Interrupt a running session (/stop <member> or /stop on a member page)"},
 				{Name: "/name", Description: "Rename a session or set its role (/name <old> <new> [--role TEXT])"},
 				{Name: "/drop", Description: "Remove sessions from Desk (/drop <m1>... or /drop --keep <m1>...)"},
-				{Name: "/link", Description: "Link sessions into a horizontal Group (/link <group> <m1> <m2>...)"},
-				{Name: "/unlink", Description: "Unlink a member or disband a Group (/unlink <group> [member])"},
 				{Name: "/all", Description: "Broadcast FYI message to all online sessions (no reply storm)"},
 				{Name: "/all?", Description: "Broadcast and collect one reply per online session"},
 			} {
@@ -107,14 +103,6 @@ func (h *Host) updateSlashSuggestions(text string) {
 			}
 			if !seen[extra.Name] && strings.HasPrefix(strings.TrimPrefix(extra.Name, "/"), prefix) {
 				matches = append(matches, extra)
-			}
-		}
-	} else if strings.HasPrefix(prefix, "group ") && !profile.commandDisabled("group") {
-		rawArgs := text[len("/group "):]
-		for _, sub := range groupSuggestionsForHost(rawArgs) {
-			if !seen[sub.Name] {
-				seen[sub.Name] = true
-				matches = append(matches, sub)
 			}
 		}
 	} else if strings.HasPrefix(prefix, "desk ") && !h.isDeskHost() {
@@ -419,10 +407,6 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleTrustCommand()
 		return true
 
-	case "group":
-		h.handleGroupCommand(args)
-		return true
-
 	case "desk":
 		h.handleDeskCommand(args)
 		return true
@@ -441,14 +425,6 @@ func (h *Host) handleSlashCommand(text string) bool {
 			return true
 		}
 		h.addAnnotation(chat.AnnotationWarning, "/all? is only available inside san desk.")
-		return true
-
-	case "link":
-		h.handleDeskLinkCommand(args)
-		return true
-
-	case "unlink":
-		h.handleDeskUnlinkCommand(args)
 		return true
 
 	case "brief":
@@ -659,7 +635,6 @@ func (h *Host) forkCurrentSession() {
 	h.cancelSessionBackground()
 	h.shutdownSessionHooks()
 	_ = h.closeActiveSession()
-	h.releaseGroupOnSwitch()
 	h.resetSessionScopedState()
 	h.session = forked
 	h.releaseDeskOnSwitch()
@@ -691,35 +666,23 @@ func (h *Host) renameSession(args string) {
 		}
 		out = append(out, "Session renamed to: "+name)
 	}
-	groupName := ""
-	if name != "" && group.ValidName(name) {
-		groupName = name
+	handleName := ""
+	if name != "" && desk.ValidName(name) {
+		handleName = name
 	}
-	deskRoleSaved := false
-	if _, inDesk := desk.Current(); inDesk && (groupName != "" || role != "") {
-		if err := h.renameDeskMember(groupName, role); err != nil {
+	if _, inDesk := desk.Current(); inDesk && (handleName != "" || role != "") {
+		if err := h.renameDeskMember(handleName, role); err != nil {
 			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Desk rename failed: %v", err))
 		} else {
-			if groupName != "" {
-				out = append(out, "desk: "+groupName)
+			if handleName != "" {
+				out = append(out, "desk: "+handleName)
 			}
-			deskRoleSaved = role != ""
-		}
-	}
-	if g, _ := group.Current(); g != "" && (groupName != "" || role != "") {
-		h.renameGroupMember(groupName, role)
-		if groupName != "" {
-			out = append(out, "group member @"+groupName)
-		}
-		if role != "" {
-			out = append(out, "role: "+role)
+			if role != "" {
+				out = append(out, "role: "+role)
+			}
 		}
 	} else if role != "" {
-		if deskRoleSaved {
-			out = append(out, "role: "+role)
-		} else if _, inDesk := desk.Current(); !inDesk {
-			out = append(out, "join a group with /group join to publish --role")
-		}
+		out = append(out, "run /desk to publish --role")
 	}
 	h.addAnnotation(chat.AnnotationSuccess, strings.Join(out, " · "))
 }
@@ -747,7 +710,6 @@ func (h *Host) openCommandPalette() {
 		{ID: "/plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
 		{ID: "/tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
 		{ID: "/loop list", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},
-		{ID: "/group", Name: "Session Group", Meta: "/group", Description: "Inspect group members and collaborate across sessions"},
 		{ID: "/search", Name: "Search Engine", Meta: "/search", Description: "Select web search provider"},
 		{ID: "/mode", Name: "Toggle Screen Mode", Meta: modeName, Description: "Switch between Fullscreen and Inline TUI modes"},
 		{ID: "/theme", Name: "Toggle Theme", Meta: h.engine.Theme().Name, Description: "Switch between Dark and Light themes"},

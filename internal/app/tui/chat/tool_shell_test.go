@@ -376,7 +376,7 @@ func TestReplayedToolCallsSettleWithoutResultOrElapsed(t *testing.T) {
 		t.Fatalf("replayed unmatched Read must not render synthetic elapsed badge, got %q", ansi.Strip(rdRows[0]))
 	}
 
-	ag := NewToolCall("ag-replayed", tool.ToolAgent, `{"name":"auditor","description":"Inspect logs","prompt":"check"}`, 4, 4)
+	ag := NewToolCall("ag-replayed", tool.ToolSubagent, `{"name":"auditor","description":"Inspect logs","prompt":"check"}`, 4, 4)
 	ag.startedAt = time.Now().Add(-5 * time.Second)
 	ag.SetReplayed()
 	agRaw := strings.Join(ag.Render(ctx, 80), "\n")

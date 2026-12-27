@@ -68,9 +68,9 @@ func TestStatusBarAndGitBarSymmetricInsetAlignment(t *testing.T) {
 			prefix: " default mode",
 		},
 		{
-			name:   "group only",
-			snap:   Status{Group: "core", GroupSelf: "lead", ModelName: "DeepSeek V4 Pro"},
-			prefix: " ◆ core/lead",
+			name:   "desk hold with waiting",
+			snap:   Status{DeskSelf: "api", DeskOnline: true, DeskHold: true, DeskWaiting: 2, ModelName: "DeepSeek V4 Pro"},
+			prefix: " ⊞ api · hold · 2 waiting",
 		},
 	}
 	for _, tc := range cases {

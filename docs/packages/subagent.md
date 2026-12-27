@@ -11,11 +11,11 @@ isolated foreground or background `core.Agent` workers for the main session.
 ## Purpose
 
 While [`runtime`](runtime.md) owns the main conversation, `subagent` owns
-delegated worker sessions launched via `Agent`. Each worker runs an isolated
+delegated worker sessions launched via `Subagent`. Each worker runs an isolated
 `core.Agent` loop with its own cwd changes, tool subset, permission mode, and
 persisted child session (`ParentLink{Session, CallID}`). Foreground runs return
 findings directly as the tool result; background runs execute under a
-`task.AgentTask` and report `<agent-result>` to `main` on completion.
+`task.AgentTask` and report `<subagent-result>` to `main` on completion.
 
 ## Contract
 
@@ -43,7 +43,7 @@ func Default() *Registry
 - `registry.go` / `loader.go` — loads markdown definitions from `.san/agents/`,
   `.claude/agents/`, and plugins (higher-priority scopes win by name; bodies
   load lazily). `AgentCatalog` exposes only enabled names, descriptions, and
-  optional `when-to-use` hints to the main `Agent` schema.
+  optional `when-to-use` hints to the main `Subagent` schema.
 - `executor.go` / `executor_run.go` / `executor_prompt.go` / `executor_session.go` —
   resolves config/model/tools, runs the worker loop, persists native child
   history, and tracks attempt-scoped continuations.
@@ -64,12 +64,12 @@ func Default() *Registry
   recording; `ConfigureOwner` binds the session `task.RunSet`, registry, and
   permission resolver. ACP and headless hosts call `SetMessaging(false)` to
   disable TUI broker routes.
-- **Flat delegation**: Both `Agent` and `SendMessage` are parent-only in
+- **Flat delegation**: Both `Subagent` and `Peer` are parent-only in
   `tool.Set` — workers cannot spawn child agents or message horizontal
   Group/Desk peers.
 - **Steering & continuation**: While running in TUI, a worker registers its
   task ID with [`mail`](mail.md) (capped at 64 queued messages) so main can
-  steer it via `Agent(action="continue", name=..., prompt=...)`. After normal
+  steer it via `Subagent(action="continue", name=..., prompt=...)`. After normal
   completion or recoverable failure, `continue` reopens the child session via
   `AgentTask.BeginAttemptWithSetup` with the original frozen policy. See
   [task lifecycle and continuation](task.md#continuation-and-failure-handling).

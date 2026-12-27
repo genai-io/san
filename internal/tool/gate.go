@@ -59,7 +59,7 @@ func markPreAuthorizedAgentCall(ctx context.Context, callID string) {
 // ConsumePreAuthorized reports whether HookedPermission already authorized this
 // tool call via policy, judge, or a PreToolUse hook waiver (without user prompt).
 func ConsumePreAuthorized(ctx context.Context, toolName string) bool {
-	if toolName != ToolAgent {
+	if toolName != ToolSubagent {
 		return false
 	}
 	callID := core.ToolCallIDFromContext(ctx)
@@ -194,7 +194,7 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 			}
 		}
 
-		if effName == ToolAgent && (resolved.By == perm.ByHook || resolved.By == perm.ByJudge || resolved.By == perm.ByPolicy) && resolved.Decision == "allow" {
+		if effName == ToolSubagent && (resolved.By == perm.ByHook || resolved.By == perm.ByJudge || resolved.By == perm.ByPolicy) && resolved.Decision == "allow" {
 			markPreAuthorizedAgentCall(ctx, c.Call.ID)
 		}
 		if !edited {

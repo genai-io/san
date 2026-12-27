@@ -369,7 +369,7 @@ Set it from `/settings` → Appearance → THINKING, or directly in
 
 ## UI Interactions
 
-- **`/tools`**: shows which tools are direct, deferred, or disabled (`disabledTools` / `deferredTools`). Factory defaults live in `internal/setting/tool_defaults.go` (e.g. `Cron` ships disabled; `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage` ship deferred). An explicit `"Cron": false` entry overrides the factory default.
+- **`/tools`**: shows which tools are direct, deferred, or disabled (`disabledTools` / `deferredTools`). Factory defaults live in `internal/setting/tool_defaults.go` (e.g. `Cron` ships disabled; `WebFetch`, `WebSearch`, `Peer`, `GenerateImage` ship deferred). An explicit `"Cron": false` entry overrides the factory default.
 - **Env vars**: injected into the Bash tool's environment automatically.
 - **Theme**: applied at startup; no restart needed when changed via `/models` or similar commands.
 

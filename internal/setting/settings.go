@@ -649,7 +649,7 @@ func (sp *SessionPermissions) IsToolAllowed(toolName string) bool {
 		return sp.AllowAllBash
 	case "Skill":
 		return sp.AllowAllSkills
-	case "Agent":
+	case "Subagent":
 		return sp.AllowAllTasks
 	}
 	return false

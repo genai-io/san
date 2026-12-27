@@ -17,7 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/group"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/mail"
 	"github.com/genai-io/san/internal/session"
@@ -100,12 +100,12 @@ func TestAutopilotRuntimeStatusBarAndSecretPrompt(t *testing.T) {
 	}
 }
 
-func TestCronAndGroupRuntimeWiring(t *testing.T) {
+func TestCronAndDeskHoldRuntimeWiring(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	h, ht := newTestHost(t, 140, 30)
 	t.Cleanup(func() {
-		_ = group.Leave()
+		_ = desk.Leave()
 		mail.Unregister(mail.Main)
 		task.SetLifecycleHandler(nil)
 	})
@@ -121,56 +121,28 @@ func TestCronAndGroupRuntimeWiring(t *testing.T) {
 		t.Fatalf("cron.Create: %v", err)
 	}
 	h.streaming = true
-	// Simulate a queued cron job drained cleanly on tick/finish.
 	h.cronQueue = append(h.cronQueue, "check build status")
 	if len(h.cronQueue) != 1 || now.IsZero() {
 		t.Fatalf("expected cronQueue entry")
 	}
 	h.streaming = false
 
-	// 2. /group dynamic suggestions outside vs inside a group, plus StatusBar telemetry.
-	beforeJoin := groupSuggestionsForHost("")
-	hasJoin := false
-	for _, s := range beforeJoin {
-		if s.Name == "/group join" {
-			hasJoin = true
-		}
+	// 2. /desk registration with --hold surfaces status bar telemetry cleanly.
+	h.handleDeskCommand("lead --hold")
+	self, ok := desk.Current()
+	if !ok || self.Name != "lead" || !self.Hold {
+		t.Fatalf("expected joined desk as lead hold=true, got ok=%v self=%+v", ok, self)
 	}
-	if !hasJoin {
-		t.Fatalf("expected /group join suggestion before joining, got %+v", beforeJoin)
-	}
-
-	h.handleGroupCommand("join alpha --as lead --hold")
-	g, self := group.Current()
-	if g != "alpha" || self.Name != "lead" || !self.Hold {
-		t.Fatalf("expected joined group alpha/@lead hold=true, got g=%q self=%+v", g, self)
-	}
-	if !h.agentReloadPending {
-		t.Fatalf("expected joining a group to mark agentReloadPending=true")
-	}
-
 	h.refreshStatus()
 	h.Engine().RequestRender()
 	h.Engine().RenderNow()
 	screen := strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "alpha/lead") || !strings.Contains(screen, "hold") {
-		t.Fatalf("expected group status (alpha/lead · hold) on status bar, got:\n%s", screen)
+	if !strings.Contains(screen, "lead") || !strings.Contains(screen, "hold") {
+		t.Fatalf("expected desk status (lead · hold) on status bar, got:\n%s", screen)
 	}
-
-	afterJoin := groupSuggestionsForHost("")
-	hasLeave := false
-	for _, s := range afterJoin {
-		if s.Name == "/group leave" {
-			hasLeave = true
-		}
-	}
-	if !hasLeave {
-		t.Fatalf("expected /group leave suggestion while in group, got %+v", afterJoin)
-	}
-
-	h.handleGroupCommand("leave")
-	if cur, _ := group.Current(); cur != "" {
-		t.Fatalf("expected empty group after /group leave, got %q", cur)
+	h.handleDeskCommand("off")
+	if _, ok := desk.Current(); ok {
+		t.Fatalf("expected disconnected after /desk off")
 	}
 }
 
@@ -292,7 +264,7 @@ func TestImagesAndPersistence(t *testing.T) {
 
 func TestRemainingParityPolish(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	h, ht := newTestHost(t, 140, 30)
+	h, _ := newTestHost(t, 140, 30)
 	t.Cleanup(func() {
 		mail.Unregister(mail.Main)
 		task.SetLifecycleHandler(nil)
@@ -382,15 +354,7 @@ func TestRemainingParityPolish(t *testing.T) {
 		t.Fatalf("expected error-colored context ratio at >=95%% of compaction threshold, got raw:\n%q", errRaw)
 	}
 
-	// 4. Unrecognized /group subcommands print explicit usage instead of invoking an LLM parser.
-	h.handleGroupCommand("please kick bob")
-	h.Engine().RequestRender()
-	h.Engine().RenderNow()
-	if screen := strings.Join(ht.ScreenLines(), "\n"); !strings.Contains(screen, "/group join [group]") || !strings.Contains(screen, "/group kick <member>") {
-		t.Fatalf("expected explicit /group usage notice, got:\n%s", screen)
-	}
-
-	// 5. Focus-intercept terminal detects CSI O / CSI I focus transitions.
+	// 4. Focus-intercept terminal detects CSI O / CSI I focus transitions.
 	var focusEvents []bool
 	rawTerm := term.NewHeadless(80, 24)
 	wrapped := newFocusInterceptTerminal(rawTerm, func(focused bool) {

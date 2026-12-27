@@ -373,10 +373,10 @@ func FormatToolProgressLabel(toolName string) string {
 	switch toolName {
 	case tool.ToolBash, tool.ToolPowerShell:
 		return "Drafting command…"
-	case tool.ToolAgent:
+	case tool.ToolSubagent:
 		return "Delegating…"
-	case tool.ToolSendMessage:
-		return "Messaging…"
+	case tool.ToolPeer:
+		return "Messaging peer…"
 	case tool.ToolRead:
 		return "Reading…"
 	case tool.ToolEdit:

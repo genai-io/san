@@ -38,10 +38,10 @@ func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 
 	// Steering local workers is available without joining a group, but users
 	// retain the ability to disable messaging explicitly.
-	if IsDefaultDisabledTool("SendMessage") || WithDefaultDisabledTools(nil)["SendMessage"] {
-		t.Fatal("SendMessage must be available for ordinary background workers")
+	if IsDefaultDisabledTool("Peer") || WithDefaultDisabledTools(nil)["Peer"] {
+		t.Fatal("Peer must not be disabled by default")
 	}
-	if !WithDefaultDisabledTools(map[string]bool{"SendMessage": true})["SendMessage"] {
+	if !WithDefaultDisabledTools(map[string]bool{"Peer": true})["Peer"] {
 		t.Fatal("explicit messaging disable was ignored")
 	}
 }

@@ -160,7 +160,7 @@ func TestOverviewSkipsEnvelopeOnlyMessages(t *testing.T) {
 	if err != nil || got.LastPrompt != "first question" {
 		t.Fatalf("last prompt = %q, %v", got.LastPrompt, err)
 	}
-	if isEnvelope("<b>bold</b>") || isEnvelope("<shell-result>a</agent-message>") {
+	if isEnvelope("<b>bold</b>") || isEnvelope("<shell-result>a</subagent-message>") {
 		t.Fatal("only a matched, hyphenated envelope tag counts")
 	}
 

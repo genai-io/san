@@ -27,12 +27,12 @@ func TestACPAgentStopOwnership(t *testing.T) {
 		}
 		last := req.Messages[len(req.Messages)-1]
 		if last.Role == ai.RoleUser && strings.Contains(last.Content.Text(), "stop worker") {
-			return aitest.Asks(ai.ToolCall{ID: "stop", Name: "Agent", Input: `{"action":"kill","name":"worker"}`})(ctx, req)
+			return aitest.Asks(ai.ToolCall{ID: "stop", Name: "Subagent", Input: `{"action":"kill","name":"worker"}`})(ctx, req)
 		}
 		if hasResult(req) {
 			return aitest.Says("done")(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Subagent", Input: `{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		return acpChoice("allow_once"), nil

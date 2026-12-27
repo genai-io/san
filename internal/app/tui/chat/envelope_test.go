@@ -32,7 +32,7 @@ func TestEnvelopeShellResultAndExpansion(t *testing.T) {
 }
 
 func TestEnvelopeAgentResultAndExpansion(t *testing.T) {
-	raw := `<agent-result name="reviewer" status="completed" description="Review PR">No blocking issues found.</agent-result>`
+	raw := `<subagent-result name="reviewer" status="completed" description="Review PR">No blocking issues found.</subagent-result>`
 	if !IsEnvelope(raw) {
 		t.Fatal("expected IsEnvelope true for agent-result")
 	}
@@ -56,7 +56,7 @@ func TestEnvelopeAgentResultAndExpansion(t *testing.T) {
 		t.Fatalf("unexpected expanded agent-result envelope:\n%s", expanded)
 	}
 
-	failed := NewEnvelope(`<agent-result name="reviewer" status="failed" output-file="/tmp/reviewer.log">Error: reached max steps</agent-result>`, identities, nil)
+	failed := NewEnvelope(`<subagent-result name="reviewer" status="failed" output-file="/tmp/reviewer.log">Error: reached max steps</subagent-result>`, identities, nil)
 	failed.SetExpanded(true)
 	failedOut := ansi.Strip(strings.Join(failed.Render(ctx, 100), "\n"))
 	if !strings.Contains(failedOut, "Output file: /tmp/reviewer.log") {
@@ -71,17 +71,17 @@ func TestEnvelopeIdentityAndGroup(t *testing.T) {
 		"a2": {ID: "a2", Name: "reviewer", ColorKey: 1},
 	}
 
-	msgEnv := NewEnvelope(`<agent-message from="a1" subject="From reviewer: Found a bug">details</agent-message>`, identities, nil)
+	msgEnv := NewEnvelope(`<subagent-message from="a1" subject="From reviewer: Found a bug">details</subagent-message>`, identities, nil)
 	got := ansi.Strip(strings.Join(msgEnv.Render(ctx, 100), "\n"))
 	if !strings.Contains(got, "From reviewer · a1: Found a bug") {
 		t.Fatalf("expected disambiguated agent sender, got:\n%s", got)
 	}
 
-	groupEnv := NewEnvelope("<group-message count=\"2\">\nFrom: @api\nSubject: schema ready\nUnattended-Turns: 2\n\nbody</group-message>", nil, nil)
-	groupEnv.SetMemberColors(map[string]int{"api": 2})
-	gotGroup := ansi.Strip(strings.Join(groupEnv.Render(ctx, 100), "\n"))
-	if !strings.Contains(gotGroup, "From @api: schema ready") || !strings.Contains(gotGroup, "+1 more") {
-		t.Fatalf("unexpected group envelope:\n%s", gotGroup)
+	peerEnv := NewEnvelope(`<peer-message from="@api" sent="2026-12-27 12:00" subject="schema ready">body</peer-message>`, nil, nil)
+	peerEnv.SetMemberColors(map[string]int{"api": 2})
+	gotPeer := ansi.Strip(strings.Join(peerEnv.Render(ctx, 100), "\n"))
+	if !strings.Contains(gotPeer, "From @api: schema ready") {
+		t.Fatalf("unexpected peer envelope:\n%s", gotPeer)
 	}
 }
 

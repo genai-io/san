@@ -47,8 +47,8 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 	if d := ModeDefaultForCall("DeskMessage", map[string]any{"message": "hi"}, ModeReadOnly); d.Behavior != perm.Reject {
 		t.Fatalf("DeskMessage in ReadOnly = %v, want Reject", d.Behavior)
 	}
-	if d := ModeDefaultForCall("DeskGroup", map[string]any{"action": "link"}, ModeDontAsk); d.Behavior != perm.Reject {
-		t.Fatalf("DeskGroup in DontAsk = %v, want Reject", d.Behavior)
+	if d := ModeDefaultForCall("DeskMessage", map[string]any{"message": "hi"}, ModeDontAsk); d.Behavior != perm.Reject {
+		t.Fatalf("DeskMessage in DontAsk = %v, want Reject", d.Behavior)
 	}
 	if m, ok := ParseOperationMode("bogus"); ok || m != ModeNormal {
 		t.Fatalf("ParseOperationMode(bogus) = (%v, %v), want (ModeNormal, false)", m, ok)

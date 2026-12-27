@@ -5,15 +5,15 @@ layer: feature
 
 # desk
 
-Machine-local file-based control plane backing `san desk` multi-session supervision and horizontal Group orchestration.
+Machine-local file-based control plane backing cross-session `Peer` messaging and `san desk` supervision.
 
 ## Purpose
 
-`internal/desk` owns the on-disk state under `~/.san/desk/`, the process-level Desk membership and host lock, message/broadcast queues, control-command queues, and lock-free session tail inspection. `internal/app/tui` (both worker sessions and the `san desk` host) and `internal/tool/agent` (`SendMessage(to: "desk")`) depend on it so sessions can coordinate without a daemon or network socket.
+`internal/desk` owns the on-disk state under `~/.san/desk/`, process-level session membership and host lock, peer & Desk message/broadcast queues, control-command queues, and lock-free session tail inspection. `internal/app/tui` (worker sessions and `san desk` host) and `internal/tool/agent` (`Peer`) depend on it so sessions coordinate without a daemon or network socket.
 
 ## Contract
 
-`internal/desk` exposes concrete types and package-level functions rather than speculative interfaces (matching `internal/group`). Key exported surface from `internal/desk/desk.go` and `internal/desk/text.go`:
+`internal/desk` exposes concrete types and package-level functions rather than speculative interfaces. Key exported surface from `internal/desk/desk.go` and `internal/desk/text.go`:
 
 ```go
 package desk
@@ -35,7 +35,6 @@ type Message struct {
 type Control struct {
 	From      string            `json:"from"`
 	Action    ControlAction     `json:"action"`
-	Group     *GroupControl     `json:"group,omitempty"`
 	Configure *ConfigurePatch   `json:"configure,omitempty"`
 	Approval  *ApprovalDecision `json:"approval,omitempty"`
 	SentAt    time.Time         `json:"sentAt"`
@@ -64,7 +63,7 @@ type Member struct {
 Primary operations:
 - Host lifecycle: `ClaimDesk() error`, `ReleaseDesk()`, `HostOnline() bool`, `DeskInbox() []Message`, `PruneStale(maxAge time.Duration) []string`
 - Worker lifecycle: `BindSession(func() string)`, `Join(Member) (Member, error)`, `Reclaim(name) (Member, error)`, `Release()`, `Leave() error`, `Update(func(*Member)) error`, `Rename(newName) error`, `CheckMembership() Status`, `Current() (Member, bool)`, `Forget()`
-- Messaging & controls: `SendTo`, `SendToWithOrigin`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendGroupControl`, `SendConfigure`, `SendApprovalDecision`, `SendAbort`, `SendRecapRequest`, `Controls`, `ControlDone`, `ClearOfflineGroup`, `RemoveMember`
+- Messaging & controls: `SendTo`, `SendToWithOrigin`, `SendPeer`, `FindMember`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendConfigure`, `SendApprovalDecision`, `SendAbort`, `SendRecapRequest`, `Controls`, `ControlDone`, `RemoveMember`
 - Live & recap snapshots: `WriteLive`, `ClearLive`, `ReadLive`, `WriteRecap`, `ReadRecap`
 - Framing & inspection: `SystemReminder`, `FormatInbound`, `FormatReport`, `FormatInspect`, `FormatBroadcastResult`, `MemberSummaryLine`, `MemberSummaryWithRecap`, `InspectSessionTail`
 
@@ -73,7 +72,7 @@ Primary operations:
 - **Directory layout**: `~/.san/desk/desk.json` (exclusive host lock via temp-file + `os.Link`), `~/.san/desk/inbox/` (worker reports), and `~/.san/desk/sessions/<name>/{state.json, live.json, recap.json, inbox/, ctrl/}` (per-session state, transient live activity, turn-scoped recap/diagnostic, chat queue, and control queue).
 - **Atomic writes & naming**: `Join` claims `sessions/<name>` atomically with `os.Mkdir`, `Rename` moves the session directory with `os.Rename`, and all JSON mutations go through `internal/infra/atomicfile`. Queue filenames combine `UnixNano`, an `atomic.Uint64` sequence counter, and sender name to prevent collisions.
 - **Presence**: `Member.Online()` and host liveness verify both PID existence and OS process start time via `internal/infra/process.StartTime`.
-- **Untrusted framing**: `text.go` applies case-insensitive XML tag escaping (`desk-message`, `desk-report`, `system-reminder`, `desk`) and single-line attribute sanitization before exposing worker output to a model, and `InspectSessionTail` slices UTF-8 safely via `utf8.RuneStart`.
+- **Untrusted framing**: `text.go` applies case-insensitive XML tag escaping (`desk-message`, `peer-message`, `desk-report`, `system-reminder`, `desk`) and single-line attribute sanitization before exposing worker output to a model, and `InspectSessionTail` slices UTF-8 safely via `utf8.RuneStart`.
 
 ## Lifecycle
 

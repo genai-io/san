@@ -16,7 +16,6 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/mcp"
@@ -183,7 +182,7 @@ func (h *Host) openMemoryPanel() {
 	h.showStandardCard(panel)
 }
 
-// ── /loop, /group panels ────────────────────────────────────────────────────
+// ── /loop panel ─────────────────────────────────────────────────────────────
 
 func (h *Host) openLoopPanel() {
 	if h.cron == nil {
@@ -231,70 +230,6 @@ func (h *Host) openLoopPanel() {
 				}
 				panel.Reload(build())
 				panel.SetStatus("Cancelled loop "+row.ID, false)
-			}
-		},
-		OnCancel: h.dismissOverlay,
-	})
-	h.showStandardCard(panel)
-}
-
-func (h *Host) openGroupPanel() {
-	g, self := group.Current()
-	var rows []overlay.ListRow
-	tagline := "session collaboration"
-	if g != "" {
-		tagline = fmt.Sprintf("group %q · you are @%s", g, self.Name)
-		for _, m := range group.Members(g) {
-			online := m.Online()
-			meta := string(m.State)
-			if !online {
-				meta = "offline"
-			}
-			if m.SessionID == self.SessionID {
-				meta += " · you"
-			}
-			desc := m.Role
-			if desc == "" {
-				desc = m.Cwd
-			}
-			rows = append(rows, overlay.ListRow{
-				ID:          m.Name,
-				Name:        "@" + m.Name,
-				Meta:        meta,
-				Description: desc,
-				Enabled:     online,
-				Warning:     online && m.State == group.Approval,
-			})
-		}
-	} else {
-		for _, name := range group.Groups() {
-			mems := group.Members(name)
-			rows = append(rows, overlay.ListRow{
-				ID:          name,
-				Name:        name,
-				Meta:        group.MemberCount(len(mems)),
-				Description: "Press Enter to join group " + name,
-				Enabled:     len(mems) > 0,
-			})
-		}
-	}
-	hints := "↑/↓ navigate · Esc close (/group join [name] to join)"
-	if g == "" && len(rows) > 0 {
-		hints = "↑/↓ navigate · Enter join group · Esc close"
-	}
-	panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
-		Glyph:         "◎",
-		Title:         "Session Group",
-		Tagline:       tagline,
-		Searchable:    true,
-		ShowStatusDot: true,
-		SearchHint:    "Filter members or groups...",
-		EmptyMessage:  "Not in a group. Run /group join to create or join one.",
-		Hints:         hints,
-		OnAction: func(row overlay.ListRow, _ string) {
-			if g == "" {
-				h.dismissOverlay()
-				h.handleGroupJoin([]string{row.ID})
 			}
 		},
 		OnCancel: h.dismissOverlay,

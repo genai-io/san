@@ -49,7 +49,7 @@ func TestRunningWorkerHonorsParentRevocation(t *testing.T) {
 
 func TestWorkerToolSelection(t *testing.T) {
 	e := &Executor{}
-	e.SetParentTools(func() []string { return []string{"Read", "Agent", "Bash"} })
+	e.SetParentTools(func() []string { return []string{"Read", "Subagent", "Bash"} })
 	for _, tc := range []struct {
 		name    string
 		tools   []string
@@ -57,7 +57,7 @@ func TestWorkerToolSelection(t *testing.T) {
 		invalid bool
 	}{
 		{"inherit", nil, []string{"Read", "Bash"}, false}, {"none", []string{}, []string{}, false}, {"subset", []string{"Read"}, []string{"Read"}, false},
-		{"unknown", []string{"not-a-tool"}, nil, true}, {"duplicate", []string{"Read", "Read"}, nil, true}, {"parent-only", []string{"Agent"}, nil, true}, {"outside parent", []string{"Skill"}, nil, true}, {"pattern", []string{"Bash(git *)"}, nil, true},
+		{"unknown", []string{"not-a-tool"}, nil, true}, {"duplicate", []string{"Read", "Read"}, nil, true}, {"parent-only", []string{"Subagent"}, nil, true}, {"outside parent", []string{"Skill"}, nil, true}, {"pattern", []string{"Bash(git *)"}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolved, err := e.selectTools(tool.AgentExecRequest{AllowTools: tc.tools})

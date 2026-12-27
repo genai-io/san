@@ -13,7 +13,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
@@ -39,7 +38,6 @@ func TestWorkerDeskControlAndSecurityGate(t *testing.T) {
 	}
 	defer func() {
 		_ = h.Close()
-		_ = group.Leave()
 	}()
 
 	self, ok := desk.Current()
@@ -49,50 +47,36 @@ func TestWorkerDeskControlAndSecurityGate(t *testing.T) {
 
 	// Forged control command from a non-desk sender must be ignored.
 	h.handleDeskControl(self, desk.Control{
-		From:   "evil",
-		Action: desk.ActionGroupJoin,
-		Group:  &desk.GroupControl{Group: "hijack"},
+		From:      "evil",
+		Action:    desk.ActionConfigure,
+		Configure: &desk.ConfigurePatch{Group: "hijack"},
 	})
-	if g, _ := group.Current(); g != "" {
-		t.Fatalf("forged control joined group %q", g)
+	if cur, _ := desk.Current(); cur.Group != "" {
+		t.Fatalf("forged control set group %q", cur.Group)
 	}
 
-	// Legitimate Desk control joins horizontal Group and mirrors it to Desk.
+	// Legitimate Desk control updates lightweight group tag and clears it on "-".
 	h.handleDeskControl(self, desk.Control{
-		From:   desk.DeskName,
-		Action: desk.ActionGroupJoin,
-		Group:  &desk.GroupControl{Group: "auth"},
+		From:      desk.DeskName,
+		Action:    desk.ActionConfigure,
+		Configure: &desk.ConfigurePatch{Group: "auth"},
 	})
-	if g, _ := group.Current(); g != "auth" {
-		t.Fatalf("expected group auth, got %q", g)
+	if cur, ok := desk.Current(); !ok || cur.Group != "auth" {
+		t.Fatalf("expected Desk member group=auth, got %+v", cur)
 	}
-	updated, ok := desk.Current()
-	if !ok || updated.Group != "auth" {
-		t.Fatalf("expected Desk member to mirror group=auth, got %+v", updated)
+	h.handleDeskControl(self, desk.Control{
+		From:      desk.DeskName,
+		Action:    desk.ActionConfigure,
+		Configure: &desk.ConfigurePatch{Group: "-"},
+	})
+	if cur, ok := desk.Current(); !ok || cur.Group != "" {
+		t.Fatalf("expected Desk member group cleared, got %+v", cur)
 	}
 
-	// Requesting another group without Move=true declines and reports to Desk.
-	h.handleDeskControl(updated, desk.Control{
-		From:   desk.DeskName,
-		Action: desk.ActionGroupJoin,
-		Group:  &desk.GroupControl{Group: "billing", Move: false},
-	})
-	if g, _ := group.Current(); g != "auth" {
-		t.Fatalf("should remain in auth without Move, got %q", g)
-	}
-	if reports := desk.DeskInbox(); len(reports) == 0 || !strings.Contains(reports[0].Content, "already in group") {
-		t.Fatalf("expected decline report in desk inbox, got %+v", reports)
-	} else {
-		desk.Delivered(reports)
-	}
-
-	// Worker self-rename via /name updates Desk & Group cleanly.
+	// Worker self-rename via /name updates Desk cleanly.
 	h.renameSession("api-v2")
 	if renamed, ok := desk.Current(); !ok || renamed.Name != "api-v2" {
 		t.Fatalf("expected Desk renamed to api-v2, got %+v ok=%v", renamed, ok)
-	}
-	if _, gm := group.Current(); gm.Name != "api-v2" {
-		t.Fatalf("expected Group renamed to api-v2, got %+v", gm)
 	}
 
 	// Desk control ActionConfigure renames worker, updates role, and switches mode cleanly.
@@ -205,16 +189,53 @@ func TestWorkerDeskControlAndSecurityGate(t *testing.T) {
 		t.Fatal("stale poll generation must not disconnect active membership")
 	}
 
-	// /desk off disconnects from Desk while keeping horizontal Group intact.
+	// /desk off disconnects from Desk cleanly.
 	h.handleDeskCommand("off")
 	if _, ok := desk.Current(); ok {
 		t.Fatal("expected worker disconnected from Desk after /desk off")
 	}
-	if g, _ := group.Current(); g != "auth" {
-		t.Fatalf("/desk off must not leave horizontal group; got %q", g)
+
+	// Inbound peer messages respect Hold and unattended-turn cap, and attach when user types.
+	h.resetConversation()
+	cur, ok = desk.Current()
+	if !ok || cur.Name != "api" {
+		t.Fatalf("expected /clear to re-join cleanly as api, got %+v ok=%v", cur, ok)
 	}
+	h.dsk.peerUnattended = maxUnattendedPeerTurns
+	h.processDeskInbox(cur, []desk.Message{{
+		From:    "web",
+		Origin:  desk.OriginPeer,
+		Subject: "ping",
+		Content: "loop check",
+		File:    "fake-1.json",
+	}})
+	if len(h.dsk.announced) != 1 {
+		t.Fatalf("expected paused peer message to be announced once, got %+v", h.dsk.announced)
+	}
+	h.dsk.peerUnattended = 0
+	h.dsk.announced = nil
+
+	// deliverDeskMessages must not claim inbox files while Auto routing is in flight,
+	// and attachWaitingDeskMessages must not silently claim messages when not held/paused.
+	if _, err := desk.SendToWithOrigin("api", desk.OriginUser, "s", "hello"); err != nil {
+		t.Fatalf("SendToWithOrigin: %v", err)
+	}
+	h.routing = true
+	h.streaming = true
+	h.deliverDeskMessages(desk.Inbox())
+	h.routing = false
+	h.streaming = false
+	if msgs := desk.Inbox(); len(msgs) != 1 {
+		t.Fatalf("deliverDeskMessages claimed inbox during routing: remaining=%d", len(msgs))
+	}
+	_ = h.attachWaitingDeskMessages(core.UserMessage("hi", nil))
+	if msgs := desk.Inbox(); len(msgs) != 1 {
+		t.Fatalf("attachWaitingDeskMessages silently claimed unheld/unpaused inbox: remaining=%d", len(msgs))
+	}
+	desk.Delivered(desk.Inbox())
 
 	// Partial flag completion replaces trailing token instead of duplicating (when not joined).
+	h.handleDeskCommand("off")
 	sugs := deskSuggestionsForHost("--as foo --r")
 	if len(sugs) != 1 || sugs[0].Name != "/desk --as foo --role" {
 		t.Fatalf("deskSuggestionsForHost(--as foo --r) = %+v", sugs)
@@ -370,12 +391,12 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 		t.Fatalf("DeskMessage multi-target failed: err=%v out=%q", err, msgRes.Content.Text())
 	}
 
-	// Test DeskGroup link & error when all targets fail.
-	if _, err := h.execDeskGroup(context.Background(), deskGroupArgs{Action: "link", Group: "auth", Members: []string{"nonexistent"}}); err == nil {
-		t.Fatal("DeskGroup link with all failing targets must return error")
+	// Test DeskSession(update) group tag batch assignment & error when all targets fail.
+	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"nonexistent"}, Group: "auth"}); err == nil {
+		t.Fatal("DeskSession update with all failing targets must return error")
 	}
-	if _, err := h.execDeskGroup(context.Background(), deskGroupArgs{Action: "link", Group: "auth", Members: []string{"api", "web"}}); err != nil {
-		t.Fatalf("DeskGroup link failed: %v", err)
+	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"api", "web"}, Group: "auth"}); err != nil {
+		t.Fatalf("DeskSession group update failed: %v", err)
 	}
 
 	// Test DeskWatch: error outcome cancels (does NOT fire), ok outcome fires!
@@ -501,8 +522,8 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if _, err := h.execDeskMessage(context.Background(), deskMessageArgs{To: []string{"api"}, Message: "hi"}); err == nil {
 		t.Fatal("DeskMessage must be blocked during autonomous advisor wakeup")
 	}
-	if _, err := h.execDeskGroup(context.Background(), deskGroupArgs{Action: "link", Group: "g1", Members: []string{"api", "web"}}); err == nil {
-		t.Fatal("DeskGroup must be blocked during autonomous advisor wakeup")
+	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"api", "web"}, Group: "g1"}); err == nil {
+		t.Fatal("DeskSession(update) must be blocked during autonomous advisor wakeup")
 	}
 	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "stop", Member: "api"}); err == nil {
 		t.Fatal("DeskSession(stop) must be blocked during autonomous advisor wakeup")
@@ -611,7 +632,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("Desk personaPrompt missing static coordination/security rules:\n%s", rules)
 	}
 	disabled := h.effectiveDisabledTools()
-	for _, wantOff := range []string{"Edit", "Write", "WebFetch", "WebSearch", "Agent", "SendMessage", "Skill", "Cron"} {
+	for _, wantOff := range []string{"Edit", "Write", "WebFetch", "WebSearch", "Subagent", "Peer", "Skill", "Cron"} {
 		if !disabled[wantOff] {
 			t.Fatalf("expected Desk host to disable %s", wantOff)
 		}
@@ -696,7 +717,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if h.autopilotDecide(autopilotTrigger{}) {
 		t.Fatal("expected autopilot mission loop disabled in san desk")
 	}
-	for _, blocked := range []string{"/recap", "/group join foo", "/goal ship it", "/mode", "/memory", "/reflect", "/init"} {
+	for _, blocked := range []string{"/recap", "/goal ship it", "/mode", "/memory", "/reflect", "/init"} {
 		before := len(h.view.Document.Children())
 		if !h.handleSlashCommand(blocked) {
 			t.Fatalf("expected disabled desk command %q to be handled with a notice", blocked)

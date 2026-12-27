@@ -142,10 +142,10 @@ func TestModeDefaultForCallPermitsCronListing(t *testing.T) {
 	if d := ModeDefaultForCall("Cron", map[string]any{"action": "create", "cron": "0 9 * * *", "prompt": "x"}, ModeNormal); d.Behavior == perm.Permit {
 		t.Fatal("Cron create must not auto-permit")
 	}
-	if d := ModeDefaultForCall("Agent", map[string]any{"action": "inspect", "name": "reviewer"}, ModeNormal); d.Behavior != perm.Permit {
+	if d := ModeDefaultForCall("Subagent", map[string]any{"action": "inspect", "name": "reviewer"}, ModeNormal); d.Behavior != perm.Permit {
 		t.Fatalf("Agent inspect = %v, want Permit", d.Behavior)
 	}
-	if d := ModeDefaultForCall("Agent", map[string]any{"action": "list"}, ModeNormal); d.Behavior != perm.Permit {
+	if d := ModeDefaultForCall("Subagent", map[string]any{"action": "list"}, ModeNormal); d.Behavior != perm.Permit {
 		t.Fatalf("Agent list = %v, want Permit", d.Behavior)
 	}
 	for _, action := range []string{"", "start", "continue", "kill"} {
@@ -153,8 +153,16 @@ func TestModeDefaultForCallPermitsCronListing(t *testing.T) {
 		if action != "" {
 			args["action"] = action
 		}
-		if d := ModeDefaultForCall("Agent", args, ModeNormal); d.Behavior == perm.Permit {
+		if d := ModeDefaultForCall("Subagent", args, ModeNormal); d.Behavior == perm.Permit {
 			t.Fatalf("Agent action=%q must not auto-permit", action)
 		}
+	}
+	for _, action := range []string{"list", "inspect"} {
+		if d := ModeDefaultForCall("Peer", map[string]any{"action": action, "name": "api"}, ModeNormal); d.Behavior != perm.Permit {
+			t.Fatalf("Peer %s = %v, want Permit", action, d.Behavior)
+		}
+	}
+	if d := ModeDefaultForCall("Peer", map[string]any{"action": "send", "to": "api", "message": "hi"}, ModeNormal); d.Behavior == perm.Permit {
+		t.Fatal("Peer send must not auto-permit")
 	}
 }

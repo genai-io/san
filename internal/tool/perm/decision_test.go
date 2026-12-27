@@ -10,7 +10,7 @@ func TestIsSafeTool(t *testing.T) {
 		}
 	}
 
-	notSafe := []string{"Edit", "Bash", "Write", "Agent"}
+	notSafe := []string{"Edit", "Bash", "Write", "Subagent"}
 	for _, name := range notSafe {
 		if IsSafeTool(name) {
 			t.Errorf("IsSafeTool(%q) = true, want false", name)

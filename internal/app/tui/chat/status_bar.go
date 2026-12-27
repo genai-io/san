@@ -40,16 +40,11 @@ type Status struct {
 	Compressions        int
 	HookStatusMessage   string
 
-	// Group live telemetry rendered on the left after the mode badge.
-	Group         string
-	GroupSelf     string
-	GroupHold     bool
-	GroupWaiting  int
-	GroupApproval []string
-
 	// Desk worker / host telemetry rendered subtly on the left after the mode badge.
 	DeskSelf     string
 	DeskOnline   bool
+	DeskHold     bool
+	DeskWaiting  int
 	DeskAutonomy string
 	DeskAutoWake bool
 }
@@ -121,7 +116,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 		margin := strings.Repeat(" ", inset)
 		effectiveW := max(1, cols-1-inset)
 
-		// Left side: operation mode indicator + group telemetry.
+		// Left side: operation mode indicator + Desk telemetry.
 		// (HookStatusMessage replaces the right-side model segment so the
 		// active operation mode on the left is never hidden.)
 		deskAuto := sanitizeSingleLine(snap.DeskAutonomy)
@@ -182,19 +177,7 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 			case snap.ModeHint:
 				left += modeHint
 			}
-			if groupLabel := formatGroupStatus(snap, th); groupLabel != "" {
-				if left == "" {
-					left = groupLabel
-				} else {
-					left += th.Fg(th.Dim, "  ") + groupLabel
-				}
-			}
-			if deskSelf := sanitizeSingleLine(snap.DeskSelf); deskSelf != "" {
-				glyphColor := th.Dim
-				if snap.DeskOnline {
-					glyphColor = th.Focus
-				}
-				deskLabel := th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)
+			if deskLabel := formatDeskStatus(snap, th); deskLabel != "" {
 				if left == "" {
 					left = deskLabel
 				} else {
@@ -417,25 +400,21 @@ func formatOperationMode(snap Status, th *theme.Theme) (label, hint string) {
 	}
 }
 
-func formatGroupStatus(snap Status, th *theme.Theme) string {
-	if snap.Group == "" {
+func formatDeskStatus(snap Status, th *theme.Theme) string {
+	deskSelf := sanitizeSingleLine(snap.DeskSelf)
+	if deskSelf == "" {
 		return ""
 	}
-	name := snap.Group
-	if snap.GroupSelf != "" {
-		name += "/" + snap.GroupSelf
+	glyphColor := th.Dim
+	if snap.DeskOnline {
+		glyphColor = th.Focus
 	}
-	parts := []string{th.Fg(th.Accent, "◆ ") + th.Fg(th.Text, name)}
-	if snap.GroupHold {
+	parts := []string{th.Fg(glyphColor, "⊞ ") + th.Fg(th.Muted, deskSelf)}
+	if snap.DeskHold {
 		parts = append(parts, th.Fg(th.Warning, "hold"))
 	}
-	if snap.GroupWaiting > 0 {
-		parts = append(parts, th.Fg(th.Focus, fmt.Sprintf("%d waiting", snap.GroupWaiting)))
-	}
-	if len(snap.GroupApproval) == 1 {
-		parts = append(parts, th.Fg(th.Warning, "@"+snap.GroupApproval[0]+" needs approval"))
-	} else if len(snap.GroupApproval) > 1 {
-		parts = append(parts, th.Fg(th.Warning, fmt.Sprintf("@%s +%d need approval", snap.GroupApproval[0], len(snap.GroupApproval)-1)))
+	if snap.DeskWaiting > 0 {
+		parts = append(parts, th.Fg(th.Focus, fmt.Sprintf("%d waiting", snap.DeskWaiting)))
 	}
 	return strings.Join(parts, th.Fg(th.Dim, " · "))
 }

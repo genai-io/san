@@ -36,7 +36,7 @@ func TestDefaultToolActivityKeepsWideCommandAndNormalizesLines(t *testing.T) {
 		t.Fatalf("formatToolActivityLimit() = %q, want %q", got, want)
 	}
 
-	gotDesc := formatToolActivityLimit("Agent", map[string]any{
+	gotDesc := formatToolActivityLimit("Subagent", map[string]any{
 		"name":        "worker",
 		"description": "sync\n  staging\tconfig values",
 	}, 16)
@@ -44,7 +44,7 @@ func TestDefaultToolActivityKeepsWideCommandAndNormalizesLines(t *testing.T) {
 		t.Fatalf("formatToolActivityLimit(Agent description) = %q", gotDesc)
 	}
 
-	gotBlankDesc := formatToolActivityLimit("Agent", map[string]any{
+	gotBlankDesc := formatToolActivityLimit("Subagent", map[string]any{
 		"name":        "worker",
 		"description": " \n\t ",
 		"prompt":      "check\n  deploy status",

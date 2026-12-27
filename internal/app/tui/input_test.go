@@ -23,7 +23,7 @@ func TestPromptParsingHelpers(t *testing.T) {
 	if !isExitRequest("EXIT") || !isExitRequest(" quit ") || isExitRequest("exiting") {
 		t.Fatal("isExitRequest mismatch")
 	}
-	if !isSideCommand("/btw why") || !isSideCommand("/recap") || !isSideCommand("/group status") || isSideCommand("/help") {
+	if !isSideCommand("/btw why") || !isSideCommand("/recap") || !isSideCommand("/desk hold on") || isSideCommand("/help") {
 		t.Fatal("isSideCommand mismatch")
 	}
 }

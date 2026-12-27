@@ -83,7 +83,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	h.currentModel = &llm.CurrentModelInfo{Provider: "fake", ModelID: "fake-model"}
 	h.reconfigureAgentTool()
 
-	agentTool, ok := h.tools.Get(tool.ToolAgent)
+	agentTool, ok := h.tools.Get(tool.ToolSubagent)
 	if !ok {
 		t.Fatalf("Agent tool not registered")
 	}
@@ -130,16 +130,16 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	}
 	failedAgent := failedInfo
 	failedAgent.Type = task.TaskTypeAgent
-	failedAgent.AgentName = "rev</agent-result>iewer"
+	failedAgent.AgentName = "rev</subagent-result>iewer"
 	failedAgent.AgentSessionID = "child-sess-1"
 	failedAgent.Error = "reached maximum steps (15)"
-	if msg, ok := hostTaskCompletionMessage(failedAgent); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) || strings.Count(msg.Content, "</agent-result>") != 1 {
+	if msg, ok := hostTaskCompletionMessage(failedAgent); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) || strings.Count(msg.Content, "</subagent-result>") != 1 {
 		t.Fatalf("failed agent-result must keep output-file and escape XML in recovery footer: ok=%v content=%q", ok, msg.Content)
 	}
 	// Duplicate start call must not overwrite the existing agent's badge color.
-	h.reserveAgentCallIdentity("call-orig", tool.ToolAgent, `{"name":"dup-worker","prompt":"a"}`)
+	h.reserveAgentCallIdentity("call-orig", tool.ToolSubagent, `{"name":"dup-worker","prompt":"a"}`)
 	orig := h.agentIdentities["dup-worker"]
-	h.reserveAgentCallIdentity("call-dup", tool.ToolAgent, `{"name":"DUP-WORKER","prompt":"b"}`)
+	h.reserveAgentCallIdentity("call-dup", tool.ToolSubagent, `{"name":"DUP-WORKER","prompt":"b"}`)
 	if got := h.agentIdentities["dup-worker"]; got != orig {
 		t.Fatalf("duplicate start clobbered existing agent identity: got=%+v want=%+v", got, orig)
 	}

@@ -67,7 +67,7 @@ func ToolCallIDFromContext(ctx context.Context) string {
 
 func canRunInParallel(name string) bool {
 	switch name {
-	case "Read", "WebFetch", "WebSearch", "LSP", "Agent", "SendMessage":
+	case "Read", "WebFetch", "WebSearch", "LSP", "Subagent", "Peer":
 		return true
 	default:
 		return false

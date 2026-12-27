@@ -290,7 +290,7 @@ func continueWorker(ctx context.Context, executor tool.AgentExecutor, toolName s
 		if !approvedCont.WasRunning {
 			alreadyApproved = true
 		}
-	} else if !escalatedFromRunning && tool.ConsumePreAuthorized(ctx, tool.ToolAgent) {
+	} else if !escalatedFromRunning && tool.ConsumePreAuthorized(ctx, tool.ToolSubagent) {
 		alreadyApproved = true
 	}
 	if !alreadyApproved {
@@ -305,7 +305,7 @@ func continueWorker(ctx context.Context, executor tool.AgentExecutor, toolName s
 			"description":   subject,
 			"_continuation": continuationApproval{TaskID: info.ID, Name: targetName, Attempt: info.Attempt},
 		}
-		if allowed, reason := tool.CheckPermission(ctx, tool.ToolAgent, input); !allowed {
+		if allowed, reason := tool.CheckPermission(ctx, tool.ToolSubagent, input); !allowed {
 			return fail(reason)
 		}
 	}
@@ -362,13 +362,13 @@ func terminalMessageReason(name string, status task.TaskStatus) string {
 	if status == task.StatusStopped || status == task.StatusKilled {
 		return fmt.Sprintf("agent %q was terminated (status %s) and cannot be resumed; use action=\"start\" to launch a fresh agent", name, status)
 	}
-	return fmt.Sprintf("agent %q has no active execution (status %s); use Agent(action=\"continue\", name=%q, prompt=...) from main to resume it", name, status, name)
+	return fmt.Sprintf("agent %q has no active execution (status %s); use Subagent(action=\"continue\", name=%q, prompt=...) from main to resume it", name, status, name)
 }
 
 func wrapAgentMessage(from, subject, text string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<agent-message from=\"%s\" subject=\"%s\">\n", html.EscapeString(from), html.EscapeString(subject))
+	fmt.Fprintf(&b, "<subagent-message from=\"%s\" subject=\"%s\">\n", html.EscapeString(from), html.EscapeString(subject))
 	b.WriteString(tool.EscapeXMLText(text))
-	b.WriteString("\n</agent-message>")
+	b.WriteString("\n</subagent-message>")
 	return b.String()
 }

@@ -14,11 +14,9 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/aside"
-	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
 	"github.com/genai-io/san/internal/cron"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
@@ -575,115 +573,6 @@ func (h *Host) handleLoopCommand(args string) {
 	}
 	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Scheduled recurring task %s (%s).%s Executing now.", job.ID, schedule, parsed.Note))
 	h.submitOrQueue(parsed.Prompt)
-}
-
-// ── /group ──────────────────────────────────────────────────────────────────
-
-const groupUsageText = "Usage:\n" +
-	"  /group                                                   open group panel\n" +
-	"  /group members                                           who is in your group\n" +
-	"  /group list                                              every group\n" +
-	"  /group join [group] [--as NAME] [--role TEXT] [--hold]   join or create a group\n" +
-	"  /group leave                                             leave your group\n" +
-	"  /group hold on|off                                       hold incoming messages\n" +
-	"  /group kick <member>                                     remove a member\n" +
-	"  /group disband <group>                                   remove a group"
-
-func (h *Host) handleGroupCommand(args string) {
-	args = strings.TrimSpace(args)
-	if args == "" {
-		h.openGroupPanel()
-		return
-	}
-	fields, err := command.SplitArguments(args)
-	if err != nil || len(fields) == 0 {
-		h.addAnnotation(chat.AnnotationInfo, groupUsageText)
-		return
-	}
-	switch strings.ToLower(fields[0]) {
-	case "members":
-		if listing := group.Listing(); listing != "" {
-			h.addAnnotation(chat.AnnotationInfo, listing)
-		} else {
-			h.addAnnotation(chat.AnnotationInfo, "Not in a group. Use /group join to join one.")
-		}
-	case "list":
-		h.addAnnotation(chat.AnnotationInfo, group.GroupsListing())
-	case "join":
-		h.handleGroupJoin(fields[1:])
-	case "leave":
-		g, _ := group.Current()
-		if err := group.Leave(); err != nil {
-			h.addAnnotation(chat.AnnotationError, err.Error())
-			return
-		}
-		h.reconcileGroupMembership()
-		h.stopGroupPolling()
-		h.deliverGroupReminder("Left group "+g+".", "You left group "+g+group.NoSendMessage)
-	case "hold":
-		if len(fields) != 2 || (fields[1] != "on" && fields[1] != "off") {
-			h.addAnnotation(chat.AnnotationInfo, "Usage: /group hold on|off")
-			return
-		}
-		if err := group.SetHold(fields[1] == "on"); err != nil {
-			h.addAnnotation(chat.AnnotationError, err.Error())
-			return
-		}
-		h.reconcileGroupMembership()
-		h.addAnnotation(chat.AnnotationSuccess, "Group message hold: "+fields[1])
-	case "kick":
-		if len(fields) != 2 {
-			h.addAnnotation(chat.AnnotationInfo, "Usage: /group kick <member>")
-			return
-		}
-		if err := group.Kick(strings.TrimPrefix(fields[1], "@")); err != nil {
-			h.addAnnotation(chat.AnnotationError, err.Error())
-			return
-		}
-		h.addAnnotation(chat.AnnotationSuccess, "Removed "+fields[1]+" from group.")
-	case "disband":
-		if len(fields) != 2 {
-			h.addAnnotation(chat.AnnotationInfo, "Usage: /group disband <group>")
-			return
-		}
-		if err := group.Disband(fields[1]); err != nil {
-			h.addAnnotation(chat.AnnotationError, err.Error())
-			return
-		}
-		h.reconcileGroupMembership()
-		h.addAnnotation(chat.AnnotationSuccess, "Disbanded group "+fields[1]+".")
-	default:
-		h.addAnnotation(chat.AnnotationInfo, groupUsageText)
-	}
-}
-
-func (h *Host) handleGroupJoin(args []string) {
-	grpName, asName, role, hold := parseGroupJoinArgs(args)
-	if asName == "" {
-		asName, _ = group.Fallback("", h.cwd)
-		asName = group.FreeName(grpName, asName)
-	}
-	sessID := h.sessionID()
-	mem, err := group.Join(grpName, group.Member{
-		Name:      asName,
-		Role:      role,
-		SessionID: sessID,
-		Cwd:       h.cwd,
-		PID:       os.Getpid(),
-		Hold:      hold,
-		State:     group.Idle,
-	})
-	if err != nil {
-		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to join group: %v", err))
-		return
-	}
-	h.reconcileGroupMembership()
-	h.startGroupPolling()
-	h.syncGroupState()
-	h.deliverGroupReminder(
-		fmt.Sprintf("Joined group %s as @%s", grpName, mem.Name),
-		fmt.Sprintf("You joined group %s as @%s.", grpName, mem.Name),
-	)
 }
 
 // ── /tree, /memory, /reflect, /mcp, /plugin subcommand dispatch ─────────────

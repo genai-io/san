@@ -1,10 +1,8 @@
 package chat
 
 import (
-	"fmt"
 	"html"
 	"maps"
-	"strconv"
 	"strings"
 
 	"github.com/genai-io/tui-go"
@@ -16,10 +14,10 @@ type envelopeKind string
 
 const (
 	envelopeShellResult envelopeKind = "<shell-result"
-	envelopeAgentResult envelopeKind = "<agent-result"
-	envelopeMessage     envelopeKind = "<agent-message"
-	envelopeBatch       envelopeKind = "<agent-messages"
-	envelopeGroup       envelopeKind = "<group-message"
+	envelopeAgentResult envelopeKind = "<subagent-result"
+	envelopeMessage     envelopeKind = "<subagent-message"
+	envelopeBatch       envelopeKind = "<subagent-messages"
+	envelopePeer        envelopeKind = "<peer-message"
 	envelopeDesk        envelopeKind = "<desk-message"
 )
 
@@ -36,7 +34,7 @@ type parsedEnvelope struct {
 }
 
 func envelopeKindOf(content string) envelopeKind {
-	for _, kind := range []envelopeKind{envelopeAgentResult, envelopeShellResult, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
+	for _, kind := range []envelopeKind{envelopeAgentResult, envelopeShellResult, envelopeBatch, envelopeMessage, envelopePeer, envelopeDesk} {
 		if strings.HasPrefix(content, string(kind)) {
 			return kind
 		}
@@ -129,28 +127,6 @@ func (e parsedEnvelope) shouldShowOutputFile(body string) bool {
 		strings.Contains(body, "retained bytes omitted")
 }
 
-func (e parsedEnvelope) groupMessageHeading() (from, subject, note string) {
-	head, _, _ := strings.Cut(e.content, "\n\n")
-	var unattended int
-	for line := range strings.SplitSeq(head, "\n") {
-		if v, ok := strings.CutPrefix(line, "From: @"); ok {
-			from = v
-		} else if v, ok := strings.CutPrefix(line, "Subject: "); ok {
-			subject = v
-		} else if v, ok := strings.CutPrefix(line, "Unattended-Turns: "); ok {
-			unattended, _ = strconv.Atoi(v)
-		}
-	}
-	var notes []string
-	if count, _ := strconv.Atoi(envelopeAttr(e.tag, "count")); count > 1 {
-		notes = append(notes, fmt.Sprintf("(+%d more)", count-1))
-	}
-	if unattended >= 2 {
-		notes = append(notes, fmt.Sprintf("unattended %d", unattended))
-	}
-	return from, subject, strings.Join(notes, ", ")
-}
-
 func (e parsedEnvelope) summary(width int) string {
 	if width <= 0 {
 		width = 80
@@ -165,15 +141,12 @@ func (e parsedEnvelope) summary(width int) string {
 			return label + ": " + sanitizeSingleLine(e.subject)
 		}
 		return label
-	case envelopeGroup:
-		from, subject, note := e.groupMessageHeading()
+	case envelopePeer:
+		from := strings.TrimPrefix(strings.TrimSpace(e.from), "@")
 		if from != "" {
 			line := "From @" + from
-			if subject != "" {
-				line += ": " + subject
-			}
-			if note != "" {
-				line += " · " + note
+			if e.subject != "" {
+				line += ": " + sanitizeSingleLine(e.subject)
 			}
 			return line
 		}
@@ -344,10 +317,10 @@ func envelopeAttr(tag, name string) string {
 
 // Envelope renders an XML-wrapped message delivered into a session as a
 // compact, expandable (click or Ctrl+O / Ctrl+E) card. Supported envelope types:
-//   - <agent-result>: background subagent completion (e.g. "● reviewer · Completed")
+//   - <subagent-result>: background subagent completion (e.g. "● reviewer · Completed")
 //   - <shell-result>: background shell completion (e.g. "● Run tests · Completed")
-//   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
-//   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
+//   - <subagent-message> / <subagent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
+//   - <peer-message>: cross-session peer message (e.g. "● From @api: schema ready")
 //   - <desk-message>: Desk directive or broadcast (e.g. "⊞ deploy", "⊞ [AI] · deploy", "⊞ [broadcast] · freeze")
 type Envelope struct {
 	tui.Node
@@ -462,9 +435,14 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 			}
 		case env.kind == envelopeDesk:
 			rows = []string{env.renderDeskMessageLine(th, effCols)}
-		case env.kind == envelopeGroup:
-			if from, subject, note := env.groupMessageHeading(); from != "" {
-				rows = []string{renderMemberLine(th, "●", "From", from, subject, effCols, a.memberColors, note)}
+		case env.kind == envelopePeer:
+			from := strings.TrimPrefix(strings.TrimSpace(env.from), "@")
+			if from != "" {
+				subject := env.subject
+				if subject == "" {
+					subject = sanitizeSingleLine(env.text())
+				}
+				rows = []string{renderMemberLine(th, "●", "From", from, subject, effCols, a.memberColors)}
 			} else {
 				rows = []string{renderAgentAnnotationLine(th, env.summary(effCols), effCols, a.memberColors)}
 			}

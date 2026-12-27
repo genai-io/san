@@ -37,7 +37,7 @@ func TestACPWorkerShellInput(t *testing.T) {
 					if workerRequest(req) {
 						return aitest.Asks(ai.ToolCall{ID: "shell", Name: "Bash", Input: string(args)})(ctx, req)
 					}
-					return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
+					return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Subagent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
 				})
 				var forms atomic.Int32
 				f := newACPFixtureOptions(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {

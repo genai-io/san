@@ -129,18 +129,20 @@ func TestStatusBarWaitComposerAndKeybindingParity(t *testing.T) {
 	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 120, Height: 30}}
 
 	// 1. StatusBar keeps left operation mode when HookStatusMessage is set,
-	// and uses plural grammar for multiple group approvals.
+	// and renders Desk hold/waiting badges alongside it.
 	sb := chat.NewStatusBar()
 	sb.Update(chat.Status{
 		OperationMode:     setting.ModeAutoAccept,
 		ModelName:         "GPT-6.2",
 		HookStatusMessage: "Running lint hook…",
 		Compressions:      10,
-		Group:             "shop",
-		GroupApproval:     []string{"alice", "bob", "carol"},
+		DeskSelf:          "api",
+		DeskOnline:        true,
+		DeskHold:          true,
+		DeskWaiting:       2,
 	})
 	sbPlain := ansi.Strip(strings.Join(sb.Render(ctx, 120), "\n"))
-	for _, want := range []string{"accept edits", "Running lint hook…", "@alice +2 need approval", "compacted ×10"} {
+	for _, want := range []string{"accept edits", "Running lint hook…", "⊞ api · hold · 2 waiting", "compacted ×10"} {
 		if !strings.Contains(sbPlain, want) {
 			t.Fatalf("StatusBar missing %q:\n%s", want, sbPlain)
 		}

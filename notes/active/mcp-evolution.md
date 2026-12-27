@@ -1,6 +1,6 @@
 # MCP & Tool Evolution
 
-> Status: P0 merged (PR #1014) · P1 open (PR #1015) · P2–P3 & Blog planned.
+> Status: P0 merged (PR #1014) · P1 merged (PR #1015) · P1.5 (`Peer` multi-session unification) in progress · P2–P3 & Blog planned.
 
 ## Core Design Decisions
 
@@ -10,14 +10,13 @@
   - Zero `mcp.json` changes — all policy lives in `settings.json` (`disabledTools`, `deferredTools`, `mcp.{toolLoading, autoDeferTools, autoDeferPercent}`).
   - Cache-boundary re-evaluation only (start, `/clear`, `/resume`, `/compact`, physical `/model` switch); 2-tab `/tools` ⇄ `/mcp` panel + `/context` token ledger.
 - **Pi-inspired defaults (`internal/setting/tool_defaults.go`)**:
-  - Direct (7): `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`.
-  - Deferred (4): `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage`; MCP `auto` (`>15` tools or `>5%` context).
+  - Direct (7): `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Subagent`.
+  - Deferred (4): `WebFetch`, `WebSearch`, `Peer`, `GenerateImage`; MCP `auto` (`>15` tools or `>5%` context).
   - Disabled: `Cron`, secondary Windows shell.
-- **Atomic `Agent` lifecycle (5 actions, unique `name` only)**:
-  - `start` (default) | `continue` (steer running / resume idle) | `inspect` (read-only) | `list` (read-only) | `kill` (permanent). Zero `agent_id` / `AgentStop` / `TaskOutput` coupling.
-  - Only concurrently `running` same-name agents collide; finished/killed names can be reused by `start` for a fresh isolated instance (`CreatedSeq` picks latest).
-  - `SendMessage` is strictly cross-session (Group peers & San Desk) and parent-only.
-  - Orthogonal envelopes: `*-result` (`<agent-result>`, `<shell-result>`, `<hook-result>`), `*-message` (`<agent-message>`, `<group-message>`, `<desk-message>`), `*-event` (`<desk-event>`).
+- **Two collaboration primitives only**:
+  - **In-session (`Subagent`)**: 5 actions (`start` | `continue` | `inspect` | `list` | `kill`) keyed by session `name` only (zero `agent_id` / `AgentStop` / `TaskOutput`). Only concurrently running same-name subagents collide; finished/killed names can be reused cleanly (`CreatedSeq` picks latest).
+  - **Cross-session (`Peer`)**: 3 actions (`list` | `inspect` | `send`), parent-only, default `deferred`. Replaces `SendMessage`, `/group`, `internal/group`, and `DeskGroup` on top of the single `~/.san/desk/` local session registry (`<peer-message>`). `san desk` keeps 3 tools (`DeskSession`, `DeskMessage`, `DeskWatch`) with a lightweight `group` tag on `DeskSession(update)`.
+  - Orthogonal envelopes: `*-result` (`<subagent-result>`, `<shell-result>`, `<hook-result>`), `*-message` (`<subagent-message>`, `<peer-message>`, `<desk-message>`), `*-event` (`<desk-event>`).
 - **Subagent MCP ceiling & output protection**:
   - Generic workers omit parent-deferred MCPs; `allow_tools` / `deny_tools` accept `mcp__<server>__*` wildcards.
   - `ToolOutputPolicy` caps `mcp__*` (direct & `ToolCall`) at 24 KB with lossless structural JSON preview + persisted file path.
@@ -30,14 +29,15 @@
 | **Claude Code** | `ToolSearch` + native `defer_loading` + experimental JS Code Mode | Deepest Anthropic integration; `defer_loading` tied to vendor API. |
 | **Pi** | Minimal 4-tool core + Pi 1.0 Native MCP + QuickJS `Codemode` | Top context hygiene & composability; JS-centric workflow. |
 | **Codex CLI** | Compact core + Responses `tool_search` + `defer_loading` | Strong Responses integration; lacks per-tool pinning. |
-| **San** | Provider-agnostic `ToolSearch`/`ToolCall` (Proxy + Promote) + `★ direct` pinning + Pi defaults + atomic `Agent` | Works across OpenAI/Anthropic/Gemini/Copilot with warm prompt cache. |
+| **San** | Provider-agnostic `ToolSearch`/`ToolCall` (Proxy + Promote) + `★ direct` pinning + Pi defaults + atomic `Subagent` & `Peer` | Works across OpenAI/Anthropic/Gemini/Copilot with warm prompt cache. |
 
 ## Roadmap
 
 | Phase | Status | Scope |
 | --- | --- | --- |
 | **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
-| **P1** | Open (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, Group/Desk-only `SendMessage`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
+| **P1** | Merged (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
+| **P1.5** | Open (#1016) | Unified `Peer` (`list`/`inspect`/`send`) on `~/.san/desk/`, `<peer-message>`, rename `Agent` → `Subagent` (`<subagent-result>`/`<subagent-message>`), retire `SendMessage`/`/group`/`DeskGroup` |
 | **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`) |
 | **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
-| **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session UX: expandable subagent tree in `Store.Export` & `/tree`/Inspector via `ParentLink{Session, CallID}` |
+| **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session Tree subagent export/drill-down |

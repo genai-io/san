@@ -444,7 +444,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestToolParallelEligibility(t *testing.T) {
 	tools := []Tool{
 		namedTool("Read"), namedTool("WebFetch"), namedTool("WebSearch"), namedTool("LSP"),
-		namedTool("Agent"), namedTool("SendMessage"),
+		namedTool("Subagent"), namedTool("Peer"),
 		namedTool("Edit"), namedTool("Bash"), namedTool("Write"),
 	}
 	ag := NewAgent(Config{
@@ -460,7 +460,7 @@ func TestToolParallelEligibility(t *testing.T) {
 		unmarked[t.Schema().Name] = plain
 	}
 
-	for _, name := range []string{"Read", "WebFetch", "WebSearch", "LSP", "Agent", "SendMessage"} {
+	for _, name := range []string{"Read", "WebFetch", "WebSearch", "LSP", "Subagent", "Peer"} {
 		if !unmarked[name] {
 			t.Errorf("%s was marked sequential; want parallel eligible", name)
 		}

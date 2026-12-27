@@ -51,7 +51,7 @@ type ToolResultData struct {
 
 // ToolCall renders a single tool invocation as a persistent, width-and-theme
 // cached tui.Node component, delegating to domain renderers for Shell, Diff,
-// Memory, Agent/SendMessage/AskUserQuestion, and generic tools.
+// Memory, Agent/Peer/AskUserQuestion, and generic tools.
 type ToolCall struct {
 	tui.Node
 	call              core.ToolCall
@@ -366,14 +366,9 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			lines = t.renderShellCard(th, cols)
 		} else {
 			switch {
-			case t.call.Name == tool.ToolSendMessage:
-				if msg := parseSendMessage(t.call); msg.to != "" {
-					t.foldable = t.expanded || msg.body != "" || t.resultData != nil
-					lines = t.renderSendMessageCall(th, msg, effCols)
-				} else {
-					lines = t.renderGenericCall(th, effCols)
-				}
-			case t.call.Name == tool.ToolAgent:
+			case t.call.Name == tool.ToolPeer:
+				lines = t.renderPeerCall(th, parsePeerCall(t.call), effCols)
+			case t.call.Name == tool.ToolSubagent:
 				lines = t.renderAgentCall(ctx, th, effCols)
 			case t.call.Name == tool.ToolAskUserQuestion:
 				lines = t.renderAskUserCall(th, effCols)

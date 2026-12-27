@@ -121,8 +121,8 @@ func TestFormatToolProgressLabel(t *testing.T) {
 	cases := map[string]string{
 		"Bash":                   "Drafting command…",
 		"PowerShell":             "Drafting command…",
-		"Agent":                  "Delegating…",
-		"SendMessage":            "Messaging…",
+		"Subagent":               "Delegating…",
+		"Peer":                   "Messaging peer…",
 		"Read":                   "Reading…",
 		"Edit":                   "Editing…",
 		"Write":                  "Writing…",

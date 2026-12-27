@@ -163,7 +163,7 @@ func TestMessagesControlAndBroadcast(t *testing.T) {
 	if _, err := SendTo("api", "check tests", "please run go test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SendGroupControl("api", ActionGroupJoin, "coupons", false); err != nil {
+	if _, err := SendConfigure("api", ConfigurePatch{Group: "coupons"}); err != nil {
 		t.Fatal(err)
 	}
 	inbox := Inbox()
@@ -175,8 +175,8 @@ func TestMessagesControlAndBroadcast(t *testing.T) {
 		t.Fatal("Delivered did not remove inbox messages")
 	}
 	ctrls := Controls()
-	if len(ctrls) != 1 || ctrls[0].Action != ActionGroupJoin || ctrls[0].Group == nil || ctrls[0].Group.Group != "coupons" {
-		t.Fatalf("expected 1 group.join control, got %+v", ctrls)
+	if len(ctrls) != 1 || ctrls[0].Action != ActionConfigure || ctrls[0].Configure == nil || ctrls[0].Configure.Group != "coupons" {
+		t.Fatalf("expected 1 configure group control, got %+v", ctrls)
 	}
 	ControlDone(ctrls)
 	if len(Controls()) != 0 {
@@ -313,8 +313,8 @@ func TestSecurityAndRenameConfigureApprovalAndRemove(t *testing.T) {
 	if !ValidName("api") || !ValidName("网关") {
 		t.Fatal("valid names rejected")
 	}
-	if !strings.Contains(SystemReminder(Member{Name: "api", Cwd: "~/work/api"}), `to" set to "desk"`) {
-		t.Fatal("SystemReminder missing send instruction")
+	if !strings.Contains(SystemReminder(Member{Name: "api", Cwd: "~/work/api"}), `to="desk"`) {
+		t.Fatal("SystemReminder missing Peer send instruction")
 	}
 	if !strings.Contains(SystemReminder(Member{Name: "api"}), `origin="user"`) {
 		t.Fatal("SystemReminder missing origin explanation")
@@ -367,8 +367,8 @@ func TestSecurityAndRenameConfigureApprovalAndRemove(t *testing.T) {
 	Release()
 	Forget()
 
-	if err := ClearOfflineGroup("backend", "coupons"); err != nil {
-		t.Fatalf("ClearOfflineGroup: %v", err)
+	if _, err := SendConfigure("backend", ConfigurePatch{Group: "-"}); err != nil {
+		t.Fatalf("SendConfigure clear group: %v", err)
 	}
 	if ms := Members(); len(ms) != 1 || ms[0].Group != "" {
 		t.Fatalf("expected Group cleared on offline member, got %+v", ms)
