@@ -46,7 +46,7 @@ gate and hooks.
 - `Initialize(Options{CWD, PluginServers})` loads config without connecting;
   worktrees read their own checked-out `.san/mcp.json` without falling back to
   the main checkout, gated by workspace trust.
-- `ConnectAll(ctx)` connects enabled servers; `/mcp` (alias `/mcps`) opens the
+- `ConnectAll(ctx)` connects enabled servers; `/mcp` opens the
   standalone MCP server panel, while `/tools` (`Tools` | `Policy`) manages
   per-tool exposure and loading/execution policy (`Tool loading`,
   `ToolSearch`, and `ToolScript`).

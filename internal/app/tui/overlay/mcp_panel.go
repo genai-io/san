@@ -22,8 +22,10 @@ type MCPServerEntry struct {
 
 // MCPData is the snapshot rendered by MCPPanel.
 type MCPData struct {
-	Tagline string
-	Servers []MCPServerEntry
+	Tagline    string
+	Servers    []MCPServerEntry
+	EmptyTitle string
+	EmptyHint  string
 }
 
 // MCPCallbacks handles actions from MCPPanel.
@@ -269,9 +271,17 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 
 		var body []string
 		if len(p.data.Servers) == 0 {
+			emptyTitle := p.data.EmptyTitle
+			if emptyTitle == "" {
+				emptyTitle = "No MCP servers configured"
+			}
+			emptyHint := p.data.EmptyHint
+			if emptyHint == "" {
+				emptyHint = "Add servers in .san/mcp.json or run: san mcp add …"
+			}
 			body = append(body,
-				"  "+th.Fg(th.Dim, "No MCP servers configured"),
-				"  "+th.Style().Fg(th.Dim).Italic().Render(ansi.Truncate("Add servers in .san/mcp.json or run: san mcp add …", max(1, innerW-2), "…")),
+				"  "+th.Fg(th.Dim, emptyTitle),
+				"  "+th.Style().Fg(th.Dim).Italic().Render(ansi.Truncate(emptyHint, max(1, innerW-2), "…")),
 			)
 			p.visibleRows = 0
 		} else {

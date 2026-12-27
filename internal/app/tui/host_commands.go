@@ -321,7 +321,7 @@ func (h *Host) handleSlashCommand(text string) bool {
 		}
 		return true
 
-	case "mcp", "mcps":
+	case "mcp":
 		h.handleMCPCommand(args)
 		return true
 

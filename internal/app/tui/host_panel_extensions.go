@@ -23,6 +23,7 @@ import (
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/search"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/tool"
@@ -962,8 +963,24 @@ func (h *Host) openMCPPanel() {
 		}
 
 		var tagParts []string
+		var emptyTitle, emptyHint string
 		if len(servers) == 0 {
-			tagParts = append(tagParts, "no servers configured")
+			untrustedMCP := false
+			if h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+				for _, f := range trust.Findings(h.cwd) {
+					if strings.Contains(strings.ToLower(f), "mcp") {
+						untrustedMCP = true
+						break
+					}
+				}
+			}
+			if untrustedMCP {
+				tagParts = append(tagParts, "untrusted workspace")
+				emptyTitle = "Project MCP servers skipped until workspace is trusted"
+				emptyHint = "Run /trust to load .san/mcp.json"
+			} else {
+				tagParts = append(tagParts, "no servers configured")
+			}
 		} else {
 			tagParts = append(tagParts, fmt.Sprintf("%d/%d connected", connectedCount, len(servers)))
 			if totalTools > 0 {
@@ -981,8 +998,10 @@ func (h *Host) openMCPPanel() {
 		}
 
 		return overlay.MCPData{
-			Tagline: strings.Join(tagParts, " · "),
-			Servers: entries,
+			Tagline:    strings.Join(tagParts, " · "),
+			Servers:    entries,
+			EmptyTitle: emptyTitle,
+			EmptyHint:  emptyHint,
 		}
 	}
 

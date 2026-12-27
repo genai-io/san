@@ -368,7 +368,6 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 		{"/agents", "Agents"},
 		{"/persona", "Persona"},
 		{"/mcp", "MCP"},
-		{"/mcps", "MCP"},
 		{"/plugin", "Plugins"},
 		{"/search", "Search Engine"},
 	}
