@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
 | **P1** | Merged (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
-| **P1.5** | Open (#1016) | Unified `Peer` (`list`/`inspect`/`send`) on `~/.san/desk/`, `<peer-message>`, rename `Agent` → `Subagent` (`<subagent-result>`/`<subagent-message>`), retire `SendMessage`/`/group`/`DeskGroup` |
+| **P1.5** | Merged (#1016) + #1018 | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag (`<peer-message>`), rename `Agent` → `Subagent` (`<subagent-result>`/`<subagent-message>`), retire `SendMessage`/`/group`/`DeskGroup` |
 | **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`) |
 | **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
 | **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session Tree subagent export/drill-down |

@@ -137,8 +137,8 @@ Always overrides `allow_tools` and permission mode. Denied tools are removed fro
 
 ```yaml
 deny_tools:
-  - Agent
-  - SendMessage
+  - Subagent
+  - Peer
   - Bash(rm *)            # Block dangerous bash patterns
 ```
 
