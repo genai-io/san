@@ -10,20 +10,34 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
+// MCPCapabilityItem is one tool, skill, prompt, or resource shown when
+// expanding a server inside MCPPanel.
+type MCPCapabilityItem struct {
+	Kind        string // "Tools", "Skills", "Prompts", "Resources"
+	Name        string
+	Meta        string
+	Description string
+	Glyph       string // "●", "◐", "○", "◆", "⌘", "◇"
+	State       ToolState
+	Pinned      bool
+}
+
 // MCPServerEntry is one server row on the Servers tab of MCPPanel.
 type MCPServerEntry struct {
-	ID          string
-	Name        string
-	Scope       string
-	Meta        string
-	Endpoint    string
-	Detail      string
-	DetailErr   bool
-	Description string // fallback single-line description when Endpoint/Detail are empty
-	Connected   bool
-	Connecting  bool
-	Error       bool
-	Removable   bool
+	ID           string
+	Name         string
+	Scope        string
+	Meta         string
+	Endpoint     string
+	Detail       string
+	DetailErr    bool
+	ErrorDetail  string
+	Description  string // fallback single-line description when Endpoint/Detail are empty
+	Connected    bool
+	Connecting   bool
+	Error        bool
+	Removable    bool
+	Capabilities []MCPCapabilityItem
 }
 
 // MCPAddRequest holds validated fields submitted from the Add tab of MCPPanel.
@@ -103,6 +117,11 @@ type MCPPanel struct {
 	addTarget    []rune
 	addScope     int
 
+	detailID     string
+	detailSel    int
+	detailScroll int
+	detailRowMap []int // visible row index -> capability index (-1 for non-selectable rows)
+
 	tabSpans    []tabSpan
 	tabRowY     int
 	firstRowY   int
@@ -122,8 +141,43 @@ func NewMCPPanel(data MCPData, cb MCPCallbacks) *MCPPanel {
 func (p *MCPPanel) Focused() bool     { return p.focused }
 func (p *MCPPanel) SetFocused(f bool) { p.focused = f; p.Changed() }
 func (p *MCPPanel) ActiveTab() int    { return p.activeTab }
+func (p *MCPPanel) InDetail() bool    { return p.detailID != "" }
+
+func (p *MCPPanel) detailServer() (MCPServerEntry, bool) {
+	if p.detailID == "" {
+		return MCPServerEntry{}, false
+	}
+	for _, s := range p.data.Servers {
+		if s.ID == p.detailID {
+			return s, true
+		}
+	}
+	return MCPServerEntry{}, false
+}
+
+func (p *MCPPanel) openDetail(id string) {
+	p.clearConfirm()
+	p.clearStatusSilent()
+	p.detailID = id
+	p.detailSel = 0
+	p.detailScroll = 0
+	p.Changed()
+}
+
+func (p *MCPPanel) closeDetail() {
+	p.clearConfirm()
+	p.clearStatusSilent()
+	p.detailID = ""
+	p.detailSel = 0
+	p.detailScroll = 0
+	p.detailRowMap = nil
+	p.Changed()
+}
 
 func (p *MCPPanel) SelectServer(id string) {
+	p.detailID = ""
+	p.detailSel = 0
+	p.detailScroll = 0
 	p.activeTab = 0
 	p.query = nil
 	p.applyFilter()
@@ -227,6 +281,20 @@ func (p *MCPPanel) applyFilter() {
 }
 
 func (p *MCPPanel) clampSelection() {
+	if p.detailID != "" {
+		srv, ok := p.detailServer()
+		if !ok {
+			p.detailID = ""
+			p.detailSel = 0
+			p.detailScroll = 0
+			p.detailRowMap = nil
+		} else if len(srv.Capabilities) == 0 {
+			p.detailSel = 0
+			p.detailScroll = 0
+		} else {
+			p.detailSel = max(0, min(p.detailSel, len(srv.Capabilities)-1))
+		}
+	}
 	if len(p.filtered) == 0 {
 		p.sel = 0
 		p.scroll = 0
@@ -234,7 +302,7 @@ func (p *MCPPanel) clampSelection() {
 		return
 	}
 	p.sel = max(0, min(p.sel, len(p.filtered)-1))
-	if p.confirmID != "" && p.filtered[p.sel].ID != p.confirmID {
+	if p.confirmID != "" && p.detailID == "" && p.filtered[p.sel].ID != p.confirmID {
 		p.clearConfirm()
 	}
 }
@@ -245,6 +313,10 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 			p.clearConfirm()
 			p.clearStatusSilent()
 			p.Changed()
+			return true
+		}
+		if p.detailID != "" {
+			p.closeDetail()
 			return true
 		}
 		if p.activeTab == 0 && len(p.query) > 0 {
@@ -259,6 +331,10 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 			p.cb.OnCancel()
 		}
 		return true
+	}
+
+	if p.detailID != "" {
+		return p.handleDetailKey(k)
 	}
 
 	if k.Code == term.KeyTab {
@@ -279,6 +355,77 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 	return p.handleAddKey(k)
 }
 
+func (p *MCPPanel) handleDetailKey(k term.KeyEvent) bool {
+	srv, ok := p.detailServer()
+	if !ok {
+		p.closeDetail()
+		return true
+	}
+	total := len(srv.Capabilities)
+	switch k.Code {
+	case term.KeyLeft, term.KeyBackspace:
+		p.closeDetail()
+	case term.KeyUp:
+		if total > 0 {
+			p.clearConfirm()
+			p.clearStatusSilent()
+			p.detailSel = (p.detailSel - 1 + total) % total
+			p.Changed()
+		}
+	case term.KeyDown:
+		if total > 0 {
+			p.clearConfirm()
+			p.clearStatusSilent()
+			p.detailSel = (p.detailSel + 1) % total
+			p.Changed()
+		}
+	case term.KeyEnter:
+		if !srv.Connected && !srv.Connecting && p.cb.OnConnect != nil {
+			p.clearConfirm()
+			p.cb.OnConnect(srv)
+		}
+	case term.KeyRune:
+		if k.Mod.Has(term.ModCtrl) {
+			switch k.Rune {
+			case 'r', 'R':
+				p.clearConfirm()
+				if p.cb.OnConnect != nil {
+					p.cb.OnConnect(srv)
+				}
+			case 'd', 'D':
+				if !srv.Connected && !srv.Connecting {
+					p.clearConfirm()
+					p.SetStatus(fmt.Sprintf("%s is not connected", srv.Name), false)
+					return true
+				}
+				if p.confirmAction != "disconnect" || p.confirmID != srv.ID {
+					p.setConfirmStatus("disconnect", srv.ID, fmt.Sprintf("Press Ctrl+D again to disconnect %s · Esc cancel", srv.Name))
+					return true
+				}
+				p.clearConfirm()
+				if p.cb.OnDisconnect != nil {
+					p.cb.OnDisconnect(srv)
+				}
+			case 'x', 'X':
+				if !srv.Removable {
+					p.clearConfirm()
+					p.SetStatus(fmt.Sprintf("%s is managed by a plugin (disable via /plugin)", srv.Name), true)
+					return true
+				}
+				if p.confirmAction != "remove" || p.confirmID != srv.ID {
+					p.setConfirmStatus("remove", srv.ID, fmt.Sprintf("Press Ctrl+X again to remove %s from config · Esc cancel", srv.Name))
+					return true
+				}
+				p.clearConfirm()
+				if p.cb.OnRemove != nil {
+					p.cb.OnRemove(srv)
+				}
+			}
+		}
+	}
+	return true
+}
+
 func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 	total := len(p.filtered)
 	switch k.Code {
@@ -296,11 +443,20 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 			p.sel = (p.sel + 1) % total
 			p.Changed()
 		}
+	case term.KeyRight:
+		if total > 0 {
+			p.openDetail(p.filtered[p.sel].ID)
+		}
 	case term.KeyEnter:
 		if total > 0 {
-			p.clearConfirm()
-			if p.cb.OnConnect != nil {
-				p.cb.OnConnect(p.filtered[p.sel])
+			srv := p.filtered[p.sel]
+			if srv.Connected {
+				p.openDetail(srv.ID)
+			} else {
+				p.clearConfirm()
+				if p.cb.OnConnect != nil {
+					p.cb.OnConnect(srv)
+				}
 			}
 		}
 	case term.KeyBackspace:
@@ -644,6 +800,36 @@ func splitCommandArgs(raw string) ([]string, error) {
 }
 
 func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if p.detailID != "" {
+		srv, ok := p.detailServer()
+		if !ok {
+			p.closeDetail()
+			return tui.MouseResult{Handled: true}
+		}
+		if e.Type == term.MouseWheel && len(srv.Capabilities) > 0 {
+			p.clearConfirm()
+			p.clearStatusSilent()
+			if e.WheelDelta < 0 {
+				p.detailSel = max(0, p.detailSel-1)
+			} else {
+				p.detailSel = min(len(srv.Capabilities)-1, p.detailSel+1)
+			}
+			p.Changed()
+			return tui.MouseResult{Handled: true}
+		}
+		if e.Type == term.MousePress && e.Button == term.MouseLeft {
+			rel := e.Y - p.firstRowY
+			if rel >= 0 && rel < len(p.detailRowMap) {
+				if capIdx := p.detailRowMap[rel]; capIdx >= 0 && capIdx < len(srv.Capabilities) {
+					p.clearConfirm()
+					p.clearStatusSilent()
+					p.detailSel = capIdx
+					p.Changed()
+				}
+			}
+		}
+		return tui.MouseResult{Handled: true}
+	}
 	if e.Type == term.MouseWheel {
 		if p.activeTab == 0 && len(p.filtered) > 0 {
 			p.clearConfirm()
@@ -684,9 +870,14 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			idx := p.scroll + rel
 			if idx >= 0 && idx < len(p.filtered) {
 				if p.sel == idx {
-					p.clearConfirm()
-					if p.cb.OnConnect != nil {
-						p.cb.OnConnect(p.filtered[idx])
+					srv := p.filtered[idx]
+					if srv.Connected {
+						p.openDetail(srv.ID)
+					} else {
+						p.clearConfirm()
+						if p.cb.OnConnect != nil {
+							p.cb.OnConnect(srv)
+						}
 					}
 				} else {
 					p.sel = idx
@@ -723,6 +914,11 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 	return p.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()
 		innerW := max(1, cols-cardFrameWidth)
+		if srv, ok := p.detailServer(); ok {
+			p.tabSpans = nil
+			p.tabRowY = -1
+			return p.renderDetailView(ctx, cols, innerW, th, srv)
+		}
 		_, p.tabSpans = layoutTabStrip(th, mcpPanelTabs, p.activeTab, innerW)
 		p.tabRowY = cardTabRowY
 
@@ -900,11 +1096,11 @@ func (p *MCPPanel) renderServersTab(ctx tui.RenderContext, cols, innerW int, th 
 		sel := p.filtered[p.sel]
 		var parts []string
 		if sel.Connected {
-			parts = append(parts, "Enter reconnect", "Ctrl+D disconnect")
+			parts = append(parts, "Enter inspect", "Ctrl+R reconnect", "Ctrl+D disconnect")
 		} else if sel.Connecting {
-			parts = append(parts, "Ctrl+D disconnect")
+			parts = append(parts, "→ inspect", "Ctrl+D disconnect")
 		} else {
-			parts = append(parts, "Enter connect")
+			parts = append(parts, "Enter connect", "→ inspect")
 		}
 		if sel.Removable {
 			parts = append(parts, "Ctrl+X remove")
@@ -1098,5 +1294,235 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		Toast:         p.statusText,
 		ToastErr:      p.statusErr,
 		Hints:         "↑/↓ field · ←/→ switch · Enter next/save · Ctrl+S save · Tab Servers · Esc close",
+	})
+}
+
+func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th *theme.Theme, srv MCPServerEntry) []string {
+	p.firstRowY = CardBodyStartY(false, false)
+
+	var footLine1, footLine2 string
+	footErr := false
+	if p.detailSel >= 0 && p.detailSel < len(srv.Capabilities) {
+		it := srv.Capabilities[p.detailSel]
+		footLine1 = it.Kind + " · " + it.Name
+		if it.Meta != "" {
+			footLine1 += "  (" + it.Meta + ")"
+		}
+		footLine2 = it.Description
+		if footLine2 == "" {
+			footLine2 = "No description provided by server."
+		}
+	} else if srv.ErrorDetail != "" {
+		footLine1 = srv.Endpoint
+		footLine2 = "Error: " + srv.ErrorDetail
+		footErr = true
+	} else {
+		footLine1 = srv.Endpoint
+		footLine2 = srv.Detail
+		footErr = srv.DetailErr
+	}
+	footer := buildMCPDetailFooter(th, footLine1, footLine2, footErr, innerW)
+
+	// Breadcrumb hides the tab strip and search bar (-3 top rows vs Servers tab),
+	// so +3 body rows keeps the exact same outer card height.
+	serversBudget := CardBodyHeightFor(ctx.Viewport.Height, mcpCardMaxHeightPct, mcpCardMaxBodyRows, true, true)
+	detailBudget := serversBudget + 3
+	footerNeed := len(footer)
+	if footerNeed > 0 {
+		footerNeed++
+	}
+	detailBodyHeight := max(3, detailBudget-footerNeed)
+
+	dotChar, statusLabel := "○", "disconnected"
+	dotStyle := th.Style().Fg(th.Dim)
+	statusStyle := th.Style().Fg(th.Dim)
+	switch {
+	case srv.Error:
+		dotChar, statusLabel = "●", "error"
+		dotStyle = th.Style().Fg(th.Error)
+		statusStyle = th.Style().Fg(th.Error)
+	case srv.Connecting:
+		dotChar, statusLabel = "●", "connecting"
+		dotStyle = th.Style().Fg(th.Warning)
+		statusStyle = th.Style().Fg(th.Warning)
+	case srv.Connected:
+		dotChar, statusLabel = "●", "connected"
+		dotStyle = th.Style().Fg(th.Success)
+		statusStyle = th.Style().Fg(th.Success)
+	}
+	var hdrParts []string
+	if srv.Scope != "" {
+		hdrParts = append(hdrParts, srv.Scope)
+	}
+	if srv.Endpoint != "" {
+		hdrParts = append(hdrParts, srv.Endpoint)
+	}
+	summaryLine := "  " + dotStyle.Render(dotChar) + " " + statusStyle.Render(statusLabel)
+	if len(hdrParts) > 0 {
+		summaryLine += th.Fg(th.Dim, "  ·  ") + th.Fg(th.Muted, strings.Join(hdrParts, "  ·  "))
+	}
+	summaryLine = ansi.Truncate(summaryLine, innerW, "…")
+
+	type detailRow struct {
+		text     string
+		capIdx   int // -1 for non-selectable rows
+		isHeader bool
+	}
+
+	var rows []detailRow
+	if len(srv.Capabilities) == 0 {
+		if srv.ErrorDetail != "" {
+			for _, l := range wrapStyled("Error: "+srv.ErrorDetail, max(1, innerW-4), func(line string) string {
+				return th.Fg(th.Error, line)
+			}) {
+				rows = append(rows, detailRow{text: "  " + l, capIdx: -1})
+			}
+		} else if srv.Connecting {
+			rows = append(rows, detailRow{text: "  " + th.Fg(th.Warning, "Connecting to server…"), capIdx: -1})
+		} else if srv.Connected {
+			rows = append(rows, detailRow{text: "  " + th.Fg(th.Dim, "Server connected (no tools, skills, prompts, or resources advertised)"), capIdx: -1})
+		} else {
+			rows = append(rows, detailRow{text: "  " + th.Fg(th.Dim, "Server is disconnected — press Enter to connect"), capIdx: -1})
+		}
+	} else {
+		// Count items per section in order of appearance.
+		counts := make(map[string]int)
+		for _, c := range srv.Capabilities {
+			counts[c.Kind]++
+		}
+		lastKind := ""
+		for i, c := range srv.Capabilities {
+			if c.Kind != lastKind {
+				lastKind = c.Kind
+				header := fmt.Sprintf("  %s (%d)", strings.ToUpper(c.Kind), counts[c.Kind])
+				rows = append(rows, detailRow{
+					text:     th.Style().Fg(th.Muted).Bold().Render(header),
+					capIdx:   -1,
+					isHeader: true,
+				})
+			}
+			isSel := i == p.detailSel
+			glyph := c.Glyph
+			if glyph == "" {
+				glyph = "·"
+			}
+			glyphStyle := th.Style().Fg(th.Muted)
+			switch c.Kind {
+			case "Tools":
+				switch {
+				case c.State == ToolStateOff:
+					glyphStyle = th.Style().Fg(th.Dim)
+				case c.Pinned:
+					glyphStyle = th.Style().Fg(th.Focus)
+				case c.State == ToolStateDeferred:
+					glyphStyle = th.Style().Fg(th.Accent)
+				default:
+					glyphStyle = th.Style().Fg(th.Success)
+				}
+			case "Skills":
+				glyphStyle = th.Style().Fg(th.Focus)
+			case "Prompts":
+				glyphStyle = th.Style().Fg(th.Accent)
+			case "Resources":
+				glyphStyle = th.Style().Fg(th.Dim)
+			}
+
+			metaText := ansi.Truncate(c.Meta, max(12, innerW/2), "…")
+			metaW := ansi.Width(metaText)
+			// Prefix is "  " (or "▎ ") + "  " + glyph + " " = 6 cols.
+			nameBudget := max(1, innerW-6-metaW-2-1)
+			nameText := ansi.Truncate(c.Name, nameBudget, "…")
+			gap := max(2, innerW-6-ansi.Width(nameText)-metaW-1)
+
+			var line string
+			if isSel {
+				line = renderSurfaceRow(th, innerW,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "   ", style: th.Style()},
+					surfaceSpan{text: glyph, style: glyphStyle},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: nameText, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+					surfaceSpan{text: metaText, style: th.Style().Fg(th.Muted)},
+					surfaceSpan{text: " ", style: th.Style()},
+				)
+			} else {
+				nameStyle := th.Style().Fg(th.Text)
+				if c.Kind == "Tools" && c.State == ToolStateOff {
+					nameStyle = th.Style().Fg(th.Dim)
+				}
+				line = ansi.Truncate("    "+glyphStyle.Render(glyph)+" "+nameStyle.Render(nameText)+strings.Repeat(" ", gap)+th.Fg(th.Dim, metaText)+" ", innerW, "…")
+			}
+			rows = append(rows, detailRow{text: line, capIdx: i})
+		}
+	}
+
+	listVis := max(1, detailBodyHeight-2)
+	selRowIdx := -1
+	for idx, r := range rows {
+		if r.capIdx == p.detailSel && p.detailSel >= 0 {
+			selRowIdx = idx
+			break
+		}
+	}
+	if len(rows) > listVis {
+		if selRowIdx >= 0 {
+			topTarget := selRowIdx
+			if topTarget > 0 && rows[topTarget-1].isHeader {
+				topTarget--
+			}
+			if topTarget < p.detailScroll {
+				p.detailScroll = topTarget
+			}
+			if selRowIdx >= p.detailScroll+listVis {
+				p.detailScroll = selRowIdx - listVis + 1
+			}
+		}
+		maxScroll := max(0, len(rows)-listVis)
+		p.detailScroll = max(0, min(p.detailScroll, maxScroll))
+	} else {
+		p.detailScroll = 0
+	}
+
+	end := min(len(rows), p.detailScroll+listVis)
+	body := make([]string, 0, 2+(end-p.detailScroll))
+	body = append(body, summaryLine, "")
+	p.detailRowMap = make([]int, 0, len(body)+(end-p.detailScroll))
+	p.detailRowMap = append(p.detailRowMap, -1, -1)
+	for i := p.detailScroll; i < end; i++ {
+		body = append(body, rows[i].text)
+		p.detailRowMap = append(p.detailRowMap, rows[i].capIdx)
+	}
+	p.visibleRows = len(body)
+
+	var hintParts []string
+	if len(srv.Capabilities) > 0 {
+		hintParts = append(hintParts, "↑/↓ browse")
+	}
+	if srv.Connected {
+		hintParts = append(hintParts, "Ctrl+R reconnect", "Ctrl+D disconnect")
+	} else if srv.Connecting {
+		hintParts = append(hintParts, "Ctrl+D disconnect")
+	} else {
+		hintParts = append(hintParts, "Enter connect")
+	}
+	if srv.Removable {
+		hintParts = append(hintParts, "Ctrl+X remove")
+	}
+	hintParts = append(hintParts, "←/Esc back")
+
+	return RenderCard(ctx, cols, CardFrame{
+		Glyph:         "⬡",
+		Title:         "MCP Servers",
+		Breadcrumb:    srv.Name,
+		Focused:       p.focused,
+		Body:          body,
+		MinBodyHeight: detailBodyHeight,
+		MaxBodyHeight: detailBudget,
+		Footer:        footer,
+		Toast:         p.statusText,
+		ToastErr:      p.statusErr,
+		ToastWarn:     p.confirmID != "",
+		Hints:         strings.Join(hintParts, " · "),
 	})
 }
