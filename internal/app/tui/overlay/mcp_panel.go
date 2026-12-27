@@ -280,34 +280,42 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 			for i := p.scroll; i < end; i++ {
 				srv := p.data.Servers[i]
 				isSel := i == p.sel
-				dot := th.Fg(th.Dim, "○")
+				dotChar := "○"
+				dotStyle := th.Style().Fg(th.Dim)
 				if srv.Error {
-					dot = th.Fg(th.Error, "●")
+					dotChar = "●"
+					dotStyle = th.Style().Fg(th.Error)
 				} else if srv.Connecting {
-					dot = th.Fg(th.Warning, "●")
+					dotChar = "●"
+					dotStyle = th.Style().Fg(th.Warning)
 				} else if srv.Connected {
-					dot = th.Fg(th.Success, "●")
-				}
-				prefix := "  " + dot + " "
-				if isSel {
-					prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + " "
+					dotChar = "●"
+					dotStyle = th.Style().Fg(th.Success)
 				}
 				metaText := ansi.Truncate(srv.Meta, max(12, innerW*2/3), "…")
-				metaStyled := th.Fg(th.Muted, metaText)
+				metaStyle := th.Style().Fg(th.Muted)
 				if srv.Error {
-					metaStyled = th.Fg(th.Error, metaText)
+					metaStyle = th.Style().Fg(th.Error)
 				}
 				metaW := ansi.Width(metaText)
-				nameBudget := max(1, innerW-ansi.Width(prefix)-metaW-2)
+				nameBudget := max(1, innerW-4-metaW-1-2)
 				nameText := ansi.Truncate(srv.Name, nameBudget, "…")
-				var nameStyled string
+				gap := max(2, innerW-4-ansi.Width(nameText)-metaW-1)
 				if isSel {
-					nameStyled = th.Style().Fg(th.TextBright).Bold().Render(nameText)
-				} else {
-					nameStyled = th.Fg(th.Text, nameText)
+					body = append(body, renderSurfaceRow(th, innerW,
+						surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+						surfaceSpan{text: " ", style: th.Style()},
+						surfaceSpan{text: dotChar, style: dotStyle},
+						surfaceSpan{text: " ", style: th.Style()},
+						surfaceSpan{text: nameText, style: th.Style().Fg(th.TextBright).Bold()},
+						surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+						surfaceSpan{text: metaText, style: metaStyle},
+						surfaceSpan{text: " ", style: th.Style()},
+					))
+					continue
 				}
-				gap := max(2, innerW-ansi.Width(prefix)-ansi.Width(nameText)-metaW)
-				body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+metaStyled, innerW, "…"))
+				prefix := "  " + dotStyle.Render(dotChar) + " "
+				body = append(body, ansi.Truncate(prefix+th.Fg(th.Text, nameText)+strings.Repeat(" ", gap)+metaStyle.Render(metaText)+" ", innerW, "…"))
 			}
 		}
 

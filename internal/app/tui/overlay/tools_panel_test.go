@@ -77,13 +77,18 @@ func TestToolsPanelThreeStateAndPolicyTab(t *testing.T) {
 		t.Fatalf("Enter key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
 	}
 
-	// Switch to Tab 1 (Policy) and verify loading + execution rows.
+	// Switch to Tab 1 (Policy) and verify loading + execution rows and identical outer card height.
+	toolsHeight := len(rows)
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	if panel.ActiveTab() != 1 {
 		t.Fatalf("ActiveTab = %d, want 1", panel.ActiveTab())
 	}
-	renderedPolicy := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
-	for _, want := range []string{"Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "ToolScript (Code Mode)"} {
+	policyRows := panel.Render(ctx, 90)
+	if len(policyRows) != toolsHeight {
+		t.Fatalf("Tools and Policy card heights differ: Tools=%d Policy=%d", toolsHeight, len(policyRows))
+	}
+	renderedPolicy := ansi.Strip(strings.Join(policyRows, "\n"))
+	for _, want := range []string{"▎ ", "Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "ToolScript (Code Mode)"} {
 		if !strings.Contains(renderedPolicy, want) {
 			t.Fatalf("Policy tab missing %q:\n%s", want, renderedPolicy)
 		}

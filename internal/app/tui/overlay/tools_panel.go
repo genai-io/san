@@ -431,6 +431,11 @@ func buildPanelFooter(th *theme.Theme, desc string, innerW int) []string {
 	return footer
 }
 
+const (
+	toolsCardMaxHeightPct = 92
+	toolsCardMaxBodyRows  = 26
+)
+
 func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
 	p.firstRowY = CardBodyStartY(true, true)
 	desc := ""
@@ -439,7 +444,7 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 	}
 	footer := buildPanelFooter(th, desc, innerW)
 
-	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
+	budget := CardBodyHeightFor(ctx.Viewport.Height, toolsCardMaxHeightPct, toolsCardMaxBodyRows, true, true)
 	footerNeed := len(footer)
 	if footerNeed > 0 {
 		footerNeed++
@@ -498,18 +503,15 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 		for i := p.toolScroll; i < end; i++ {
 			t := p.filteredTool[i]
 			isSel := i == p.toolSel
-			var dot string
+			dotChar := "○"
+			dotStyle := th.Style().Fg(th.Dim)
 			switch t.State {
 			case ToolStateDirect:
-				dot = th.Fg(th.Success, "●")
+				dotChar = "●"
+				dotStyle = th.Style().Fg(th.Success)
 			case ToolStateDeferred:
-				dot = th.Fg(th.Accent, "◐")
-			default:
-				dot = th.Fg(th.Dim, "○")
-			}
-			prefix := "  " + dot + " "
-			if isSel {
-				prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ") + dot + " "
+				dotChar = "◐"
+				dotStyle = th.Style().Fg(th.Accent)
 			}
 
 			stateText := t.StateLabel
@@ -518,10 +520,55 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 			}
 			stateText = ansi.Truncate(stateText, stateW, "…")
 			statePad := strings.Repeat(" ", max(0, stateW-ansi.Width(stateText)))
+
+			var srcPadded, tokPadded string
+			if showSource {
+				src := ansi.Truncate(t.Source, sourceW, "…")
+				srcPadded = src + strings.Repeat(" ", max(0, sourceW-ansi.Width(src)))
+			}
+			if showTokens {
+				tok := ansi.Truncate(t.Tokens, tokW, "…")
+				tokPadded = strings.Repeat(" ", max(0, tokW-ansi.Width(tok))) + tok
+			}
+
+			nameBudget := max(1, innerW-4-rightW-1-2)
+			nameText := ansi.Truncate(t.Name, nameBudget, "…")
+			gap := max(2, innerW-4-ansi.Width(nameText)-rightW-1)
+
+			if isSel {
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: " ", style: th.Style()},
+					{text: dotChar, style: dotStyle},
+					{text: " ", style: th.Style()},
+					{text: nameText, style: th.Style().Fg(th.TextBright).Bold()},
+					{text: strings.Repeat(" ", gap), style: th.Style()},
+				}
+				if showSource {
+					spans = append(spans,
+						surfaceSpan{text: srcPadded, style: th.Style().Fg(th.Dim)},
+						surfaceSpan{text: "  ", style: th.Style()},
+					)
+				}
+				spans = append(spans,
+					surfaceSpan{text: "‹ ", style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: stateText, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: " ›", style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: statePad, style: th.Style()},
+				)
+				if showTokens {
+					spans = append(spans,
+						surfaceSpan{text: "  ", style: th.Style()},
+						surfaceSpan{text: tokPadded, style: th.Style().Fg(th.Dim)},
+					)
+				}
+				spans = append(spans, surfaceSpan{text: " ", style: th.Style()})
+				body = append(body, renderSurfaceRow(th, innerW, spans...))
+				continue
+			}
+
 			var stateStyled string
 			switch {
-			case isSel:
-				stateStyled = th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(stateText) + th.Fg(th.Focus, " ›") + statePad
 			case t.State == ToolStateOff:
 				stateStyled = "  " + th.Fg(th.Dim, stateText) + "  " + statePad
 			case t.Pinned:
@@ -534,29 +581,23 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 
 			var right strings.Builder
 			if showSource {
-				src := ansi.Truncate(t.Source, sourceW, "…")
-				right.WriteString(th.Fg(th.Dim, src+strings.Repeat(" ", max(0, sourceW-ansi.Width(src)))))
+				right.WriteString(th.Fg(th.Dim, srcPadded))
 				right.WriteString("  ")
 			}
 			right.WriteString(stateStyled)
 			if showTokens {
-				tok := ansi.Truncate(t.Tokens, tokW, "…")
 				right.WriteString("  ")
-				right.WriteString(th.Fg(th.Dim, strings.Repeat(" ", max(0, tokW-ansi.Width(tok)))+tok))
+				right.WriteString(th.Fg(th.Dim, tokPadded))
 			}
 
-			nameBudget := max(1, innerW-ansi.Width(prefix)-rightW-2)
-			nameText := ansi.Truncate(t.Name, nameBudget, "…")
 			var nameStyled string
-			if isSel {
-				nameStyled = th.Style().Fg(th.TextBright).Bold().Render(nameText)
-			} else if t.State != ToolStateOff {
+			if t.State != ToolStateOff {
 				nameStyled = th.Fg(th.Text, nameText)
 			} else {
 				nameStyled = th.Fg(th.Dim, nameText)
 			}
-			gap := max(2, innerW-ansi.Width(prefix)-ansi.Width(nameText)-rightW)
-			body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+right.String(), innerW, "…"))
+			prefix := "  " + dotStyle.Render(dotChar) + " "
+			body = append(body, ansi.Truncate(prefix+nameStyled+strings.Repeat(" ", gap)+right.String()+" ", innerW, "…"))
 		}
 	}
 
@@ -577,7 +618,8 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 		SearchCount:   searchCount,
 		ShowCursor:    p.focused,
 		Body:          body,
-		MinBodyHeight: 8,
+		MinBodyHeight: vis,
+		MaxBodyHeight: budget,
 		Footer:        footer,
 		Toast:         p.statusText,
 		ToastErr:      p.statusErr,
@@ -593,6 +635,15 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 	}
 	footer := buildPanelFooter(th, desc, innerW)
 
+	// Match Tools tab's exact outer card height (+1 body row compensates for no search bar).
+	toolsBudget := CardBodyHeightFor(ctx.Viewport.Height, toolsCardMaxHeightPct, toolsCardMaxBodyRows, true, true)
+	policyBudget := toolsBudget + 1
+	footerNeed := len(footer)
+	if footerNeed > 0 {
+		footerNeed++
+	}
+	policyBodyHeight := max(1, policyBudget-footerNeed)
+
 	var body []string
 	if len(p.data.Policy) == 0 {
 		body = append(body, "  "+th.Fg(th.Dim, "No tool policy options"))
@@ -600,27 +651,40 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 		for i, it := range p.data.Policy {
 			isSel := i == p.policySel
 			valText := ansi.Truncate(it.Value, max(10, innerW/2), "…")
-			var val string
-			var valW int
-			if isSel {
-				val = th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(valText) + th.Fg(th.Focus, " ›")
-				valW = ansi.Width(valText) + 4
-			} else {
-				val = settingValueStyle(th, valText) + "  "
-				valW = ansi.Width(valText) + 2
-			}
 			indent := ""
 			if it.Indented {
 				indent = "  ↳ "
 			}
-			labelBudget := max(1, innerW-2-ansi.Width(indent)-valW-2)
-			labelText := ansi.Truncate(it.Label, labelBudget, "…")
-			var left string
+			indentW := ansi.Width(indent)
+
 			if isSel {
-				left = th.Style().Fg(th.Focus).Bold().Render("▸ ") + th.Fg(th.Muted, indent) + th.Style().Fg(th.TextBright).Bold().Render(labelText)
-			} else {
-				left = "  " + th.Fg(th.Dim, indent) + th.Fg(th.Text, labelText)
+				valW := ansi.Width(valText) + 5 // "‹ " + val + " › "
+				labelBudget := max(1, innerW-2-indentW-valW-2)
+				labelText := ansi.Truncate(it.Label, labelBudget, "…")
+				gap := max(2, innerW-2-indentW-ansi.Width(labelText)-valW)
+				spans := []surfaceSpan{
+					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					{text: " ", style: th.Style()},
+				}
+				if indent != "" {
+					spans = append(spans, surfaceSpan{text: indent, style: th.Style().Fg(th.Muted)})
+				}
+				spans = append(spans,
+					surfaceSpan{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+					surfaceSpan{text: "‹ ", style: th.Style().Fg(th.Focus)},
+					surfaceSpan{text: valText, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: " › ", style: th.Style().Fg(th.Focus)},
+				)
+				body = append(body, renderSurfaceRow(th, innerW, spans...))
+				continue
 			}
+
+			val := settingValueStyle(th, valText) + "   "
+			valW := ansi.Width(valText) + 3
+			labelBudget := max(1, innerW-2-indentW-valW-2)
+			labelText := ansi.Truncate(it.Label, labelBudget, "…")
+			left := "  " + th.Fg(th.Dim, indent) + th.Fg(th.Text, labelText)
 			gap := max(2, innerW-ansi.Width(left)-valW)
 			body = append(body, ansi.Truncate(left+strings.Repeat(" ", gap)+val, innerW, "…"))
 		}
@@ -634,7 +698,8 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 		ActiveTab:     1,
 		Focused:       p.focused,
 		Body:          body,
-		MinBodyHeight: 8,
+		MinBodyHeight: policyBodyHeight,
+		MaxBodyHeight: policyBudget,
 		Footer:        footer,
 		Toast:         p.statusText,
 		ToastErr:      p.statusErr,

@@ -881,7 +881,7 @@ func (h *Host) openToolsPanel() {
 			h.dismissOverlay()
 		},
 	})
-	h.showWideCard(panel)
+	h.showCardOverlaySized(panel, 92, 124, 92)
 }
 
 func pluralCount(n int, singular, plural string) string {
