@@ -29,6 +29,12 @@ func TestParseMCPCallArgs(t *testing.T) {
 		t.Fatalf("dash stdin args = (%v, %v)", got, err)
 	}
 
+	if _, err := parseMCPCallArgs(`{"a":1}`, true, strings.NewReader(`{"b":2}`)); err == nil {
+		t.Fatal("expected positional args + --stdin conflict to fail")
+	}
+	if _, err := parseMCPCallArgs(`null`, false, strings.NewReader("")); err == nil {
+		t.Fatal("expected JSON null to fail object check")
+	}
 	if _, err := parseMCPCallArgs(`[1,2,3]`, false, strings.NewReader("")); err == nil {
 		t.Fatal("expected JSON array to fail object check")
 	}
@@ -51,11 +57,11 @@ func TestFormatMCPInspectText(t *testing.T) {
 			}},
 			Skills: []mcp.MCPSkill{{
 				Name:        "triage",
-				Description: "Triage incoming PRs",
+				Description: "Triage incoming PRs\nExtra skill line",
 			}},
 			Prompts: []mcp.MCPPrompt{{
 				Name:        "review",
-				Description: "Review a PR",
+				Description: "Review a PR\nExtra prompt line",
 			}},
 			ResourceCount: 2,
 		},
@@ -80,7 +86,9 @@ func TestFormatMCPInspectText(t *testing.T) {
 			t.Fatalf("formatMCPInspectText missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "Second line omitted") {
-		t.Fatalf("expected single-line tool description:\n%s", out)
+	for _, hidden := range []string{"Second line omitted", "Extra skill line", "Extra prompt line"} {
+		if strings.Contains(out, hidden) {
+			t.Fatalf("expected single-line description, leaked %q:\n%s", hidden, out)
+		}
 	}
 }

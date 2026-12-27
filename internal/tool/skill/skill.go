@@ -62,6 +62,10 @@ func (t *SkillTool) PreparePermission(ctx context.Context, params map[string]any
 		desc = fmt.Sprintf("Load skill: %s with args: %s", sk.FullName(), args)
 	}
 
+	refs := sk.References
+	if len(refs) == 0 {
+		refs = sk.ResourceURIs
+	}
 	return &perm.PermissionRequest{
 		ID:          tool.GenerateRequestID(),
 		ToolName:    t.Name(),
@@ -71,9 +75,9 @@ func (t *SkillTool) PreparePermission(ctx context.Context, params map[string]any
 			Description: sk.Description,
 			Args:        args,
 			ScriptCount: len(sk.Scripts),
-			RefCount:    len(sk.References),
+			RefCount:    len(refs),
 			Scripts:     sk.Scripts,
-			References:  sk.References,
+			References:  refs,
 		},
 	}, nil
 }
@@ -114,7 +118,7 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 	}
 
 	name := sk.FullName()
-	prompt, err := sk.InvocationPromptE()
+	prompt, err := sk.InvocationPromptWithContext(ctx)
 	if err != nil {
 		return toolresult.NewErrorResult(fmt.Sprintf("failed to load skill %s: %v", name, err))
 	}

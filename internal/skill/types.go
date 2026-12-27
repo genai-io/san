@@ -4,6 +4,7 @@
 package skill
 
 import (
+	"context"
 	"strings"
 
 	"github.com/genai-io/san/internal/infra/markdown"
@@ -126,8 +127,8 @@ type Skill struct {
 	Assets     []string `yaml:"-"` // Files in assets/ directory
 
 	// Remote MCP skill metadata (SEP-2640, in-memory only)
-	ResourceURIs     []string               `yaml:"-"` // Non-primary skill:// reference URIs
-	LoadInstructions func() (string, error) `yaml:"-"` // Lazy verified loader for non-disk skills
+	ResourceURIs     []string                                  `yaml:"-"` // Non-primary skill:// reference URIs
+	LoadInstructions func(ctx context.Context) (string, error) `yaml:"-"` // Lazy verified loader for non-disk skills
 }
 
 // FullName returns the namespaced skill name (namespace:name or just name).
@@ -158,8 +159,17 @@ func (s *Skill) Instructions() string {
 // InstructionsE returns the full skill instructions along with any load or
 // integrity-verification error.
 func (s *Skill) InstructionsE() (string, error) {
+	return s.InstructionsWithContext(context.Background())
+}
+
+// InstructionsWithContext returns the full skill instructions, propagating ctx
+// to remote loaders when present.
+func (s *Skill) InstructionsWithContext(ctx context.Context) (string, error) {
 	if s.LoadInstructions != nil {
-		raw, err := s.LoadInstructions()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		raw, err := s.LoadInstructions(ctx)
 		if err != nil {
 			return "", err
 		}

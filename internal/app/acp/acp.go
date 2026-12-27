@@ -156,6 +156,7 @@ type acpSession struct {
 	mcpPolicy          setting.MCPPolicy
 	deferredOverrides  map[string]bool
 	mcpExposureLocked  mcp.ExposureMode
+	skillAutoDisabled  bool
 	permissions        *acpPermissions
 	commands           *command.Registry
 	lastSentCommands   []command.Info // Last command list sent to the client; unchanged lists are not resent.
@@ -354,6 +355,9 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			}
 		case "Skill":
 			if skills == nil || !skills.HasModelInvocable() {
+				if !s.runtimeBuildParams.DisabledTools[schema.Name] {
+					s.skillAutoDisabled = true
+				}
 				s.runtimeBuildParams.DisabledTools[schema.Name] = true
 			}
 		case "GenerateImage":

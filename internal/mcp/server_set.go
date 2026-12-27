@@ -176,6 +176,9 @@ func (stubConn) Skills(context.Context) ([]sdkmcp.Skill, error) { return nil, ni
 func (stubConn) GetSkill(context.Context, string) (*sdkmcp.Skill, error) {
 	return nil, nil
 }
+func (stubConn) ReadVerifiedResource(context.Context, sdkmcp.SkillResource) (*sdkmcp.ResourceContent, error) {
+	return nil, nil
+}
 func (stubConn) ReadSkillInstructions(context.Context, sdkmcp.Skill) (string, error) {
 	return "", nil
 }

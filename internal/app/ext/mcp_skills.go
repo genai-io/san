@@ -41,10 +41,13 @@ func SyncMCPSkills(servers *mcp.ServerSet, skills *skill.Registry) bool {
 			Origin:       "mcp:" + serverName,
 			Scope:        skill.ScopeMCP,
 			ResourceURIs: refs,
-			LoadInstructions: func() (string, error) {
-				ctx, cancel := context.WithTimeout(context.Background(), mcpSkillFetchTimeout)
+			LoadInstructions: func(ctx context.Context) (string, error) {
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				fetchCtx, cancel := context.WithTimeout(ctx, mcpSkillFetchTimeout)
 				defer cancel()
-				return servers.ReadSkillInstructions(ctx, serverName, mcpSkill)
+				return servers.ReadSkillInstructions(fetchCtx, serverName, mcpSkill)
 			},
 		})
 	}

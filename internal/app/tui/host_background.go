@@ -688,6 +688,10 @@ func (h *Host) syncMCPTools() {
 	if h.mcp == nil {
 		return
 	}
+	skillsChanged := ext.SyncMCPSkills(h.mcp, h.skills)
+	if skillsChanged && h.reminders != nil {
+		h.reminders.RequeueProvider(reminder.ProviderSkillsDirectory)
+	}
 	if h.runtime != nil {
 		if tools := h.runtime.Tools(); tools != nil {
 			disabled := h.effectiveDisabledTools()
@@ -702,10 +706,21 @@ func (h *Host) syncMCPTools() {
 			} else {
 				mcp.ReconcileTools(tools, h.mcpDirectTools(), disabled)
 			}
+			// If MCP skills made Skill invocable after a runtime started with 0
+			// skills (and Skill isn't explicitly disabled), rebuild on next turn.
+			if skillsChanged && h.skills != nil && h.skills.HasModelInvocable() && !h.disabledTools[tool.ToolSkill] {
+				hasSkillTool := false
+				for _, sc := range tools.Schemas() {
+					if sc.Name == tool.ToolSkill {
+						hasSkillTool = true
+						break
+					}
+				}
+				if !hasSkillTool {
+					h.agentReloadPending = true
+				}
+			}
 		}
-	}
-	if ext.SyncMCPSkills(h.mcp, h.skills) && h.reminders != nil {
-		h.reminders.RequeueProvider(reminder.ProviderSkillsDirectory)
 	}
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderDeferredTools)

@@ -1102,6 +1102,7 @@ func (h *Host) applyPersona(name string) {
 	}
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
+	ext.SyncMCPSkills(h.mcp, h.skills)
 	if h.reminders != nil {
 		h.reminders.RequeueSystemReminders()
 	}
@@ -1178,6 +1179,7 @@ func (h *Host) reloadPlugins() {
 	h.syncSettingsToHookEngine()
 	h.applyPersonaSkills()
 	h.applyPersonaAgents()
+	ext.SyncMCPSkills(h.mcp, h.skills)
 	if h.reminders != nil {
 		h.reminders.RequeueSystemReminders()
 	}

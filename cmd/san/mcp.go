@@ -10,9 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/mcp"
+	"github.com/genai-io/san/internal/plugin"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/spf13/cobra"
 )
 
@@ -310,16 +314,43 @@ type mcpInspectOutput struct {
 	ResourceCount int               `json:"resourceCount,omitempty"`
 }
 
+const maxMCPCallStdinBytes = 4 << 20 // 4 MiB cap on --stdin JSON arguments
+
+func loadCLIMCPConfigs(ctx context.Context, cwd string, errW io.Writer) (map[string]mcp.ServerConfig, error) {
+	if findings := trust.ReviewAndTrustIfClean(cwd); len(findings) > 0 && errW != nil {
+		fmt.Fprintf(errW, "san: %s is not trusted, so project MCP configuration was skipped:\n  - %s\n",
+			setting.TrustKey(cwd), strings.Join(findings, "\n  - "))
+	}
+	plugins := plugin.NewRegistry()
+	_ = plugins.Load(ctx, cwd)
+	source := ext.Plugin{Registry: plugins}
+	if err := mcp.Initialize(mcp.Options{CWD: cwd, PluginServers: source.MCPServers}); err != nil {
+		return nil, fmt.Errorf("failed to load MCP configs: %w", err)
+	}
+	list := mcp.Default().List()
+	configs := make(map[string]mcp.ServerConfig, len(list))
+	for _, srv := range list {
+		configs[srv.Config.Name] = srv.Config
+	}
+	return configs, nil
+}
+
 var mcpToolsCmd = &cobra.Command{
-	Use:   "tools [server]",
-	Short: "Connect to MCP server(s) and list live tools, skills, and prompts",
-	Args:  cobra.MaximumNArgs(1),
+	Use:          "tools [server]",
+	Short:        "Connect to MCP server(s) and list live tools, skills, and prompts",
+	Args:         cobra.MaximumNArgs(1),
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cwd, _ := os.Getwd()
-		loader := mcp.NewConfigLoader(cwd)
-		configs, err := loader.LoadAll()
+		if mcpToolsTimeout <= 0 {
+			return fmt.Errorf("--timeout must be positive")
+		}
+		cwd, err := os.Getwd()
 		if err != nil {
-			return fmt.Errorf("failed to load configs: %w", err)
+			return fmt.Errorf("failed to determine working directory: %w", err)
+		}
+		configs, err := loadCLIMCPConfigs(cmd.Context(), cwd, cmd.ErrOrStderr())
+		if err != nil {
+			return err
 		}
 
 		var targets []string
@@ -330,7 +361,11 @@ var mcpToolsCmd = &cobra.Command{
 			targets = []string{args[0]}
 		} else {
 			if len(configs) == 0 {
-				fmt.Println("No MCP servers configured.")
+				if mcpToolsJSON {
+					fmt.Fprintln(cmd.OutOrStdout(), "[]")
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "No MCP servers configured.")
+				}
 				return nil
 			}
 			for name := range configs {
@@ -342,6 +377,9 @@ var mcpToolsCmd = &cobra.Command{
 		results := make([]mcpInspectOutput, 0, len(targets))
 		failed := 0
 		for _, name := range targets {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
 			cfg := configs[name]
 			cfg.Name = name
 			cfg.CWD = cwd
@@ -379,16 +417,17 @@ var mcpToolsCmd = &cobra.Command{
 		} else {
 			formatMCPInspectText(cmd.OutOrStdout(), results, mcpToolsSchema)
 		}
-		if failed == len(results) && len(results) > 0 {
-			return fmt.Errorf("failed to connect to %d MCP server(s)", failed)
+		if failed > 0 {
+			return fmt.Errorf("failed to connect to %d of %d MCP server(s)", failed, len(results))
 		}
 		return nil
 	},
 }
 
 var mcpCallCmd = &cobra.Command{
-	Use:   "call <server> <tool> [json-args]",
-	Short: "Invoke a tool on a configured MCP server",
+	Use:          "call <server> <tool> [json-args]",
+	Short:        "Invoke a tool on a configured MCP server",
+	SilenceUsage: true,
 	Long: `Connect to a configured MCP server and call one of its tools directly.
 
 Examples:
@@ -396,6 +435,9 @@ Examples:
   echo '{"query":"auth"}' | san mcp call codegraph explore --stdin`,
 	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if mcpCallTimeout <= 0 {
+			return fmt.Errorf("--timeout must be positive")
+		}
 		serverName, toolName := args[0], args[1]
 		rawArg := ""
 		if len(args) == 3 {
@@ -406,11 +448,13 @@ Examples:
 			return err
 		}
 
-		cwd, _ := os.Getwd()
-		loader := mcp.NewConfigLoader(cwd)
-		configs, err := loader.LoadAll()
+		cwd, err := os.Getwd()
 		if err != nil {
-			return fmt.Errorf("failed to load configs: %w", err)
+			return fmt.Errorf("failed to determine working directory: %w", err)
+		}
+		configs, err := loadCLIMCPConfigs(cmd.Context(), cwd, cmd.ErrOrStderr())
+		if err != nil {
+			return err
 		}
 		cfg, ok := configs[serverName]
 		if !ok {
@@ -458,25 +502,39 @@ Examples:
 }
 
 func parseMCPCallArgs(raw string, useStdin bool, stdin io.Reader) (map[string]any, error) {
-	if useStdin || strings.TrimSpace(raw) == "-" {
-		data, err := io.ReadAll(stdin)
+	trimmed := strings.TrimSpace(raw)
+	if useStdin && trimmed != "" && trimmed != "-" {
+		return nil, fmt.Errorf("cannot specify both positional JSON arguments and --stdin")
+	}
+	if useStdin || trimmed == "-" {
+		data, err := io.ReadAll(io.LimitReader(stdin, maxMCPCallStdinBytes+1))
 		if err != nil {
 			return nil, fmt.Errorf("reading stdin arguments: %w", err)
 		}
-		raw = string(data)
+		if len(data) > maxMCPCallStdinBytes {
+			return nil, fmt.Errorf("stdin arguments exceed %d byte limit", maxMCPCallStdinBytes)
+		}
+		trimmed = strings.TrimSpace(string(data))
 	}
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if trimmed == "" {
 		return map[string]any{}, nil
 	}
+	if trimmed == "null" {
+		return nil, fmt.Errorf("invalid JSON object arguments: expected object, got null")
+	}
 	var out map[string]any
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
 		return nil, fmt.Errorf("invalid JSON object arguments: %w", err)
 	}
 	if out == nil {
-		return map[string]any{}, nil
+		return nil, fmt.Errorf("invalid JSON object arguments: expected object")
 	}
 	return out, nil
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")), "\n")
+	return line
 }
 
 func formatMCPInspectText(w io.Writer, results []mcpInspectOutput, showSchema bool) {
@@ -506,7 +564,7 @@ func formatMCPInspectText(w io.Writer, results []mcpInspectOutput, showSchema bo
 				Description: t.Description,
 				Definition:  t.InputSchema,
 			})
-			desc, _, _ := strings.Cut(strings.TrimSpace(t.Description), "\n")
+			desc := firstLine(t.Description)
 			if desc != "" {
 				fmt.Fprintf(w, "  %-28s (~%d tok)  %s\n", t.Name, tok, desc)
 			} else {
@@ -519,10 +577,10 @@ func formatMCPInspectText(w io.Writer, results []mcpInspectOutput, showSchema bo
 			}
 		}
 		for _, sk := range r.Skills {
-			fmt.Fprintf(w, "  skill  %s:%s  %s\n", r.Server, sk.Name, strings.TrimSpace(sk.Description))
+			fmt.Fprintf(w, "  skill  %s:%s  %s\n", r.Server, sk.Name, firstLine(sk.Description))
 		}
 		for _, pr := range r.Prompts {
-			fmt.Fprintf(w, "  prompt /%s  %s\n", mcp.FormatPromptCommand(r.Server, pr.Name), strings.TrimSpace(pr.Description))
+			fmt.Fprintf(w, "  prompt /%s  %s\n", mcp.FormatPromptCommand(r.Server, pr.Name), firstLine(pr.Description))
 		}
 	}
 }

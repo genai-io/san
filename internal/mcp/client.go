@@ -34,6 +34,7 @@ type conn interface {
 	SupportsSkills() bool
 	Skills(ctx context.Context) ([]sdkmcp.Skill, error)
 	GetSkill(ctx context.Context, uri string) (*sdkmcp.Skill, error)
+	ReadVerifiedResource(ctx context.Context, res sdkmcp.SkillResource) (*sdkmcp.ResourceContent, error)
 	ReadSkillInstructions(ctx context.Context, s sdkmcp.Skill) (string, error)
 	Alive() bool
 	Close() error
@@ -281,26 +282,49 @@ func (c *Client) CachedSkills() []MCPSkill {
 }
 
 // ReadSkillInstructions fetches and SHA-256 verifies the primary SKILL.md
-// content for s. On an integrity mismatch it refreshes the manifest once via
-// skills/get and retries before failing closed.
+// content for s against the manifest pinned at discovery time. Mismatches fail
+// closed rather than re-trusting a freshly returned manifest.
 func (c *Client) ReadSkillInstructions(ctx context.Context, s MCPSkill) (string, error) {
 	session := c.conn()
 	if session == nil || !session.Alive() {
 		return "", fmt.Errorf("not connected")
 	}
-	sdkSkill := toSDKSkill(s)
-	body, err := session.ReadSkillInstructions(ctx, sdkSkill)
-	if err == nil {
-		return body, nil
-	}
-	if !errors.Is(err, sdkmcp.ErrIntegrityMismatch) || s.URI == "" {
+	body, err := session.ReadSkillInstructions(ctx, toSDKSkill(s))
+	if err != nil {
+		if errors.Is(err, sdkmcp.ErrIntegrityMismatch) {
+			return "", fmt.Errorf("%w (skill %s changed since discovery; reconnect MCP server %s to accept updates)", err, s.Name, c.config.Name)
+		}
 		return "", err
 	}
-	refreshed, getErr := session.GetSkill(ctx, s.URI)
-	if getErr != nil || refreshed == nil {
-		return "", err
+	return body, nil
+}
+
+// ReadVerifiedSkillResource fetches and verifies one skill manifest resource
+// via resources/read, enforcing byte-size and SHA-256 checks.
+func (c *Client) ReadVerifiedSkillResource(ctx context.Context, res MCPSkillResource) (*MCPResourceContent, error) {
+	session := c.conn()
+	if session == nil || !session.Alive() {
+		return nil, fmt.Errorf("not connected")
 	}
-	return session.ReadSkillInstructions(ctx, *refreshed)
+	item, err := session.ReadVerifiedResource(ctx, sdkmcp.SkillResource{
+		URI:       res.URI,
+		Digest:    res.Digest,
+		Size:      res.Size,
+		MediaType: res.MimeType,
+		Meta:      maps.Clone(res.Meta),
+	})
+	if err != nil {
+		if errors.Is(err, sdkmcp.ErrIntegrityMismatch) {
+			return nil, fmt.Errorf("%w (resource %s changed since discovery; reconnect MCP server %s to accept updates)", err, res.URI, c.config.Name)
+		}
+		return nil, err
+	}
+	return &MCPResourceContent{
+		URI:      item.URI,
+		MimeType: item.MediaType,
+		Text:     item.Text,
+		Blob:     item.Blob,
+	}, nil
 }
 
 func fromSDKSkill(s sdkmcp.Skill) MCPSkill {

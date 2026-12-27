@@ -85,6 +85,26 @@ func (s *fakeSession) GetSkill(_ context.Context, uri string) (*sdkmcp.Skill, er
 	return nil, nil
 }
 
+func (s *fakeSession) ReadVerifiedResource(_ context.Context, res sdkmcp.SkillResource) (*sdkmcp.ResourceContent, error) {
+	if s.skillReadErr != nil {
+		if err, ok := s.skillReadErr[res.URI]; ok && err != nil {
+			return nil, err
+		}
+	}
+	if s.resourceBodies != nil {
+		if items, ok := s.resourceBodies[res.URI]; ok && len(items) > 0 {
+			cp := items[0]
+			return &cp, nil
+		}
+	}
+	if s.skillBodies != nil {
+		if body, ok := s.skillBodies[res.URI]; ok {
+			return &sdkmcp.ResourceContent{URI: res.URI, Text: body}, nil
+		}
+	}
+	return &sdkmcp.ResourceContent{URI: res.URI}, nil
+}
+
 func (s *fakeSession) ReadSkillInstructions(_ context.Context, sk sdkmcp.Skill) (string, error) {
 	if s.skillReadErr != nil {
 		if err, ok := s.skillReadErr[sk.URI]; ok && err != nil {
