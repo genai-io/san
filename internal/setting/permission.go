@@ -344,7 +344,7 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 	switch toolName {
 	case "SessionInspect":
 		return decide(perm.Permit, "mode: read-only session inspection")
-	case "SessionSend", "SessionControl", "SessionWatch":
+	case "SessionSend", "SessionControl", "SessionHandoff":
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}

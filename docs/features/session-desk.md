@@ -20,7 +20,7 @@ Desk and Group solve different coordination shapes and stay completely decoupled
 ```
 
 - **Desk (`~/.san/desk/`)** is a vertical hub-and-spoke control plane. Interactive `san` sessions auto-register on startup and remain isolated from one another by default.
-- **Peer messaging (`~/.san/desk/sessions/<name>/inbox/`)** runs over the exact same registry via `Peer(list|inspect|send)` scoped to online sessions in the same Git repo/worktree or shared `group` tag (`SessionControl(action="update", group=...)` / `/desk group <tag>`).
+- **Peer messaging (`~/.san/desk/sessions/<name>/inbox/`)** runs over the exact same registry via `Peer(list|inspect|send)` scoped to online sessions in the same Git repo/worktree or shared `group` tag (`SessionControl(action="group", ...)` / `/desk group <tag>`).
 
 ## On-Disk Layout
 
@@ -160,8 +160,8 @@ sequenceDiagram
 | Surface | Worker (Desk offline) | Worker (Desk online or `--desk`) | `san desk` Host |
 |---|---|---|---|
 | System prompt | unchanged | unchanged | dedicated Chief-of-Staff identity + Desk coordination/security rules |
-| `<system-reminder source="desk">` | none (0 tokens) | concise once-emitted Desk protocol (~60 tokens) | stable active roster + autonomy mode + file overlaps + active watches |
-| Tools | `Peer` deferred unchanged | `Peer` (`to: "desk"` or `@peer`) | minimal 7-tool set (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
+| `<system-reminder source="desk">` | none (0 tokens) | concise once-emitted Desk protocol (~60 tokens) | stable active roster + autonomy mode + file overlaps + active handoffs |
+| Tools | `Peer` deferred unchanged | `Peer` (`to: "desk"` or `@peer`) | minimal 7-tool set (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
 | Status bar / top bar | none | `⊞ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `⏵ assistant` / `⏵⏵ autonomous` (silent in `manual`) |
 
 ### Desk Message & Event Primitives
@@ -189,5 +189,5 @@ sequenceDiagram
 | `internal/app/tui/chat/` | `DeskBar`, `DeskBoard` (2-col/1-col grid, Spotlight, 2D mouse hit-testing), `DeskLiveFooter`, `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`origin` badges), `Composer` target prefix, `StatusBar` badge. |
 | `internal/app/tui/host_desk_member.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, `live.json` streaming throttle, `recap.json` export, remote configure, approval publish/clear, lifecycle hooks. |
 | `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` control room loop, attention triage queue & event drawer, autonomy guardrails & watches, `Board`/`Desk`/`Member` 3-view switching, incremental member pages, broadcasts, and Desk commands. |
-| `internal/app/tui/host_desk_tools.go` | Native `SessionInspect`, `SessionSend`, `SessionControl`, and `SessionWatch` tool implementations. |
+| `internal/app/tui/host_desk_tools.go` | Native `SessionInspect`, `SessionSend`, `SessionControl`, and `SessionHandoff` tool implementations. |
 | `cmd/san/desk.go`, `cmd/san/main.go` | `san desk` subcommand and `--desk` / `--desk-as` / `--no-desk` flags. |

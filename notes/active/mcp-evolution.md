@@ -15,7 +15,7 @@
   - Disabled: `Cron`, secondary Windows shell.
 - **Two collaboration primitives only**:
   - **In-session (`Subagent`)**: 5 actions (`start` | `continue` | `inspect` | `list` | `kill`) keyed by session `name` only (zero `agent_id` / `AgentStop` / `TaskOutput`). Only concurrently running same-name subagents collide; finished/killed names can be reused cleanly (`CreatedSeq` picks latest).
-  - **Cross-session (`Peer`)**: 3 actions (`list` | `inspect` | `send`), parent-only, default `deferred`, scoped strictly to online sessions in the same Git repo/worktree or shared `group` tag (idle >30m folded). Replaces `SendMessage`, `/group`, `internal/group`, and `DeskGroup` on `~/.san/desk/` (`<peer-message>`). `san desk` exposes 4 crisp `<Domain><Verb>` tools (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`).
+  - **Cross-session (`Peer`)**: 3 actions (`list` | `inspect` | `send`), parent-only, default `deferred`, scoped strictly to online sessions in the same Git repo/worktree or shared `group` tag (idle >30m folded). Replaces `SendMessage`, `/group`, `internal/group`, and `DeskGroup` on `~/.san/desk/` (`<peer-message>`). `san desk` exposes 4 crisp `<Domain><Verb>` tools (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
   - Orthogonal envelopes: `*-result` (`<subagent-result>`, `<shell-result>`, `<hook-result>`), `*-message` (`<subagent-message>`, `<peer-message>`, `<desk-message>`), `*-event` (`<desk-event>`).
 - **Subagent MCP ceiling & output protection**:
   - Generic workers omit parent-deferred MCPs; `allow_tools` / `deny_tools` accept `mcp__<server>__*` wildcards.
@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
 | **P1** | Merged (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
-| **P1.5** | Merged (#1016) + #1018 | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag, rename `Agent` → `Subagent`, 4 crisp Desk tools (`SessionInspect`/`SessionSend`/`SessionControl`/`SessionWatch`), retire `SendMessage`/`/group`/`DeskGroup` & stale docs |
+| **P1.5** | Merged (#1016) + #1018 | Unified `Peer` (`list`/`inspect`/`send`) scoped to repo/worktree or `group` tag, rename `Agent` → `Subagent`, 4 crisp Desk tools (`SessionInspect`/`SessionSend`/`SessionControl`/`SessionHandoff`), retire `SendMessage`/`/group`/`DeskGroup` & stale docs |
 | **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`) |
 | **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
 | **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session Tree subagent export/drill-down |

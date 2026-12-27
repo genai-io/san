@@ -350,9 +350,17 @@ func TestDeskToolHeaderFormatting(t *testing.T) {
 	if !ok || got != "backend, frontend · mode=yolo, think=low" {
 		t.Fatalf("SessionControl header = %q (ok=%v)", got, ok)
 	}
-	got, ok = formatDeskToolArgs("SessionWatch", `{"action":"cancel","id":"w2"}`)
-	if !ok || got != "cancel w2" {
-		t.Fatalf("SessionWatch cancel header = %q (ok=%v)", got, ok)
+	got, ok = formatDeskToolArgs("SessionControl", `{"action":"group","names":["api","web"],"group":"shop"}`)
+	if !ok || got != "group shop ← api, web" {
+		t.Fatalf("SessionControl group header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("SessionControl", `{"action":"ungroup","names":["web"]}`)
+	if !ok || got != "ungroup web" {
+		t.Fatalf("SessionControl ungroup header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("SessionHandoff", `{"action":"cancel","id":"h2"}`)
+	if !ok || got != "cancel h2" {
+		t.Fatalf("SessionHandoff cancel header = %q (ok=%v)", got, ok)
 	}
 	lbl := compactToolLabel(core.ToolCall{Name: "SessionSend", Input: `{"to":["api"],"message":"hi\x1b]52;c;x\x07\nline2"}`})
 	if strings.Contains(lbl, "\x1b]52;") || strings.Contains(lbl, "\n") {

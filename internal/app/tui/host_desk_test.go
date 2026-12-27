@@ -401,22 +401,28 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 		t.Fatalf("SessionSend multi-target failed: err=%v out=%q", err, msgRes.Content.Text())
 	}
 
-	// Test SessionControl(update) group tag batch assignment & error when all targets fail.
-	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"nonexistent"}, Group: "auth"}); err == nil {
-		t.Fatal("SessionControl update with all failing targets must return error")
+	// Test SessionControl(group/ungroup) batch assignment, error on all failing targets, and rejection of group inside update.
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"api"}, Group: "auth"}); err == nil {
+		t.Fatal("SessionControl(update) with group field must direct caller to action=group")
 	}
-	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"api", "web"}, Group: "auth"}); err != nil {
-		t.Fatalf("SessionControl group update failed: %v", err)
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "group", Names: []string{"nonexistent"}, Group: "auth"}); err == nil {
+		t.Fatal("SessionControl group with all failing targets must return error")
+	}
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "group", Names: []string{"api", "web"}, Group: "auth"}); err != nil {
+		t.Fatalf("SessionControl group failed: %v", err)
+	}
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "ungroup", Names: []string{"web"}}); err != nil {
+		t.Fatalf("SessionControl ungroup failed: %v", err)
 	}
 
-	// Test SessionWatch: error outcome cancels (does NOT fire), ok outcome fires!
-	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+	// Test SessionHandoff: error outcome cancels (does NOT fire), ok outcome fires!
+	if _, err := h.execSessionHandoff(context.Background(), sessionHandoffArgs{
 		Action:  "add",
 		After:   []string{"api"},
 		To:      "web",
 		Message: "run e2e tests",
 	}); err != nil {
-		t.Fatalf("SessionWatch add: %v", err)
+		t.Fatalf("SessionHandoff add: %v", err)
 	}
 	webInboxDir := filepath.Join(home, ".san", "desk", "sessions", "web", "inbox")
 	beforeWeb, _ := os.ReadDir(webInboxDir)
@@ -424,21 +430,21 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError})
 	afterErrWeb, _ := os.ReadDir(webInboxDir)
 	if len(afterErrWeb) != len(beforeWeb) {
-		t.Fatal("SessionWatch must NOT fire when source ended with OutcomeError")
+		t.Fatal("SessionHandoff must NOT fire when source ended with OutcomeError")
 	}
 
-	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+	if _, err := h.execSessionHandoff(context.Background(), sessionHandoffArgs{
 		Action:  "add",
 		After:   []string{"api"},
 		To:      "web",
 		Message: "run e2e tests now",
 	}); err != nil {
-		t.Fatalf("SessionWatch add 2: %v", err)
+		t.Fatalf("SessionHandoff add 2: %v", err)
 	}
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK})
 	afterOKWeb, _ := os.ReadDir(webInboxDir)
 	if len(afterOKWeb) != len(beforeWeb)+1 {
-		t.Fatalf("SessionWatch should fire on OutcomeOK: before=%d after=%d", len(beforeWeb), len(afterOKWeb))
+		t.Fatalf("SessionHandoff should fire on OutcomeOK: before=%d after=%d", len(beforeWeb), len(afterOKWeb))
 	}
 
 	// Test SessionControl: update (rename + role + mode) and remove.
@@ -512,7 +518,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	}
 
 	// 2. Advisor autonomous turn enforces read-only guard on mutating Desk tools AND standard tools.
-	if isDeskAdvisorReadOnlyTool("Bash", nil) || isDeskAdvisorReadOnlyTool("Write", nil) || isDeskAdvisorReadOnlyTool("Edit", nil) || isDeskAdvisorReadOnlyTool("SessionSend", nil) || isDeskAdvisorReadOnlyTool("SessionControl", nil) || isDeskAdvisorReadOnlyTool("SessionWatch", nil) {
+	if isDeskAdvisorReadOnlyTool("Bash", nil) || isDeskAdvisorReadOnlyTool("Write", nil) || isDeskAdvisorReadOnlyTool("Edit", nil) || isDeskAdvisorReadOnlyTool("SessionSend", nil) || isDeskAdvisorReadOnlyTool("SessionControl", nil) || isDeskAdvisorReadOnlyTool("SessionHandoff", nil) {
 		t.Fatal("mutating tools must not pass isDeskAdvisorReadOnlyTool")
 	}
 	if !isDeskAdvisorReadOnlyTool("Read", nil) || !isDeskAdvisorReadOnlyTool("SessionInspect", nil) {
@@ -522,8 +528,8 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if _, err := h.execSessionSend(context.Background(), sessionSendArgs{To: []string{"api"}, Message: "hi"}); err == nil {
 		t.Fatal("SessionSend must be blocked during autonomous advisor wakeup")
 	}
-	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"api", "web"}, Group: "g1"}); err == nil {
-		t.Fatal("SessionControl(update) must be blocked during autonomous advisor wakeup")
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "group", Names: []string{"api", "web"}, Group: "g1"}); err == nil {
+		t.Fatal("SessionControl(group) must be blocked during autonomous advisor wakeup")
 	}
 	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "stop", Names: []string{"api"}}); err == nil {
 		t.Fatal("SessionControl(stop) must be blocked during autonomous advisor wakeup")
@@ -540,36 +546,36 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("expected 1 abort control for api, got %d", len(apiCtrls))
 	}
 
-	// 4. Fan-in SessionWatch waits for BOTH api and web before firing to test.
-	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+	// 4. Fan-in SessionHandoff waits for BOTH api and web before firing to test.
+	if _, err := h.execSessionHandoff(context.Background(), sessionHandoffArgs{
 		Action:  "add",
 		After:   []string{"api", "web"},
 		On:      "ok",
 		To:      "test",
 		Message: "run e2e after both",
 	}); err != nil {
-		t.Fatalf("SessionWatch fan-in add: %v", err)
+		t.Fatalf("SessionHandoff fan-in add: %v", err)
 	}
 	testInbox := filepath.Join(home, ".san", "desk", "sessions", "test", "inbox")
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK})
 	if entries, _ := os.ReadDir(testInbox); len(entries) != 0 {
-		t.Fatal("fan-in watch must NOT fire when only 1 of 2 sources finished")
+		t.Fatal("fan-in handoff must NOT fire when only 1 of 2 sources finished")
 	}
 	h.evaluateDeskWatches("web", desk.Member{Name: "web", State: desk.Idle, LastOutcome: desk.OutcomeOK})
 	if entries, _ := os.ReadDir(testInbox); len(entries) != 1 {
-		t.Fatalf("fan-in watch should fire once both sources finished, got %d", len(entries))
+		t.Fatalf("fan-in handoff should fire once both sources finished, got %d", len(entries))
 	}
 
-	// 5. Watch targeting "desk" on error queues a Desk AI wakeup (with advisorOnly reflecting autonomy).
+	// 5. Handoff targeting "desk" on error queues a Desk AI wakeup (with advisorOnly reflecting autonomy).
 	h.streaming = true
-	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+	if _, err := h.execSessionHandoff(context.Background(), sessionHandoffArgs{
 		Action:  "add",
 		After:   []string{"api"},
 		On:      "error",
 		To:      desk.DeskName,
 		Message: "diagnose api error",
 	}); err != nil {
-		t.Fatalf("SessionWatch error->desk add: %v", err)
+		t.Fatalf("SessionHandoff error->desk add: %v", err)
 	}
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError})
 	if len(h.deskMode.wakeQueue) != 1 || !h.deskMode.wakeQueue[0].advisorOnly {
@@ -647,14 +653,14 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	h.deskMode.stateMu.Unlock()
 	h.deskMode.autoTurnAdvisor.Store(true)
 	h.deskMode.watchMu.Lock()
-	h.deskMode.watches = []deskWatchRule{{ID: "w9", Sources: []string{"api", "web"}, On: "ok", Target: "qa"}}
+	h.deskMode.watches = []deskWatchRule{{ID: "h9", Sources: []string{"api", "web"}, On: "ok", Target: "qa"}}
 	h.deskMode.watchMu.Unlock()
 	rem := h.deskHostReminder()
 	for _, want := range []string{
 		"Current Desk autonomy mode: manual (wait for user instructions",
 		"Read-only wakeup constraint:",
-		"Active watches:",
-		"w9: when api + web (ok) → qa",
+		"Active handoffs:",
+		"h9: after api + web (ok) → qa",
 	} {
 		if !strings.Contains(rem, want) {
 			t.Fatalf("deskHostReminder missing %q:\n%s", want, rem)
@@ -696,7 +702,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("SessionInspect() failed: %v", err)
 	}
 	statusOut := statusRes.Content[0].Text
-	for _, want := range []string{"api", "Recent worker reports:", `<desk-report from="api"`, "all tests green", "Active watches:", "w9:"} {
+	for _, want := range []string{"api", "Recent worker reports:", `<desk-report from="api"`, "all tests green", "Active handoffs:", "h9:"} {
 		if !strings.Contains(statusOut, want) {
 			t.Fatalf("SessionInspect() missing %q:\n%s", want, statusOut)
 		}

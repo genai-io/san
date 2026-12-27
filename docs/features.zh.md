@@ -37,7 +37,7 @@
 
   `带地址的消息 -> 进程内路由 -> 接收方收件箱`
 
-- [跨会话协同（Peer）与会话中控台（Session Desk）](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 交互式 `san` 会话默认零配置登记到 `~/.san/desk/sessions/<name>/`。同 Git 仓库/Worktree（或同 `group` 标签）的在线会话可通过 `Peer` 工具（`list` | `inspect` | `send`）直接互发 `<peer-message>`；需要跨仓集中指挥时，随时打开 `san desk` 控制室，获得实时状态卡片、无锁只读翻页、集中式人工权限审批、零延迟直发与广播，以及由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch` 驱动的中枢 AI。
+- [跨会话协同（Peer）与会话中控台（Session Desk）](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 交互式 `san` 会话默认零配置登记到 `~/.san/desk/sessions/<name>/`。同 Git 仓库/Worktree（或同 `group` 标签）的在线会话可通过 `Peer` 工具（`list` | `inspect` | `send`）直接互发 `<peer-message>`；需要跨仓集中指挥时，随时打开 `san desk` 控制室，获得实时状态卡片、无锁只读翻页、集中式人工权限审批、零延迟直发与广播，以及由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 驱动的中枢 AI。
 
   `[多个 Peer 会话] <--> [~/.san/desk/sessions/<name>/] <--> [可选 san desk 控制室]`
 

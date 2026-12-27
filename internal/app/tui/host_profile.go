@@ -36,7 +36,7 @@ var (
 		DeskSessionStore: true,
 		disabledCommands: map[string]string{
 			"recap":      "Recap is disabled in san desk — use /brief for a live overview of all sessions.",
-			"goal":       "/goal is for single-session missions — in san desk, use /autonomy and SessionWatch to coordinate sessions.",
+			"goal":       "/goal is for single-session missions — in san desk, use /autonomy and SessionHandoff to coordinate sessions.",
 			"autopilot":  "/autopilot mission config is disabled in san desk — use /autonomy manual|assist|auto.",
 			"memory":     "Project auto-memory is disabled in san desk because Desk spans multiple repositories.",
 			"reflect":    "Background reflection (auto-memory, auto-skill, auto-recap) is disabled in san desk.",

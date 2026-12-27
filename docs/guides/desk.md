@@ -7,7 +7,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room built 
 ## One Substrate: Peer Sessions + Optional Desk Control Room
 
 - **Peer collaboration (`Peer` tool)**: Every interactive `san` session auto-registers under `~/.san/desk/sessions/<name>/` with zero join ritual. By default, `Peer` (`list` | `inspect` | `send`) scopes strictly to **online sessions in the same Git repository/worktree** (folding tabs idle >30m into a 1-line summary and hiding offline/unrelated repos). To bridge two separate repos directly, tag them with `/desk group <tag>` (or via `san desk`).
-- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding a live Board, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`).
+- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding a live Board, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
 
 ## Zero-Config Attachment
 
@@ -57,22 +57,22 @@ Direct shortcuts bypass Desk AI (zero tokens):
 
 ### Desk Autonomy Modes
 
-Press `Shift+Tab` (or click the bottom-left badge, or run `/autonomy`) inside `san desk` to cycle Desk's single mode: `manual → assist → auto`. It controls **when Desk AI wakes up on background session events** and **what tools it may use** during those automatic wakeups. Desk coordination tools (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`) run without permission prompts outside read-only `assist` wakeups, while local host tools (`Bash`, `Edit`, `Write`) remain permission-gated.
+Press `Shift+Tab` (or click the bottom-left badge, or run `/autonomy`) inside `san desk` to cycle Desk's single mode: `manual → assist → auto`. It controls **when Desk AI wakes up on background session events** and **what tools it may use** during those automatic wakeups. Desk coordination tools (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`) run without permission prompts outside read-only `assist` wakeups, while local host tools (`Bash`, `Edit`, `Write`) remain permission-gated.
 
 | Mode | Status bar (bottom-left) | Background triggers | What Desk AI does & allowed tools |
 | --- | --- | --- | --- |
-| `manual` *(default)* | *(hidden after startup hint)* | None (except explicit `SessionWatch` rules targeting `"desk"`) | Never wakes on background reports, errors, or broadcasts — zero surprise tokens. Only acts when you type on the `Desk` page. |
-| `assist` | `⏵ assistant` *(accent)* | Worker errors; completed `/all?` broadcasts; `SessionWatch` rules targeting `"desk"` | Wakes in **read-only** mode (`SessionInspect` + `Read`) to inspect transcripts, diagnose failures, summarize broadcast replies, and recommend next steps. All mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionWatch`, etc.) are hard-blocked at the permission gate. |
-| `auto` | `⏵⏵ autonomous` *(amber)* | Worker reports; worker errors; completed `/all?` broadcasts; `SessionWatch` rules targeting `"desk"` | Wakes with **full Desk coordination tools** (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`) to dispatch follow-ups, update group tags, or summarize outcomes. Protected by **event coalescing** (bursts merge into one turn), a **per-member circuit breaker** (mutes auto-wakeup for a single session after 3 consecutive errors without affecting others), and a **rapid-loop emergency fuse** (10 wakeups within 2 minutes). Worker approvals always remain human-only. |
+| `manual` *(default)* | *(hidden after startup hint)* | None (except explicit `SessionHandoff` rules targeting `"desk"`) | Never wakes on background reports, errors, or broadcasts — zero surprise tokens. Only acts when you type on the `Desk` page. |
+| `assist` | `⏵ assistant` *(accent)* | Worker errors; completed `/all?` broadcasts; `SessionHandoff` rules targeting `"desk"` | Wakes in **read-only** mode (`SessionInspect` + `Read`) to inspect transcripts, diagnose failures, summarize broadcast replies, and recommend next steps. All mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-blocked at the permission gate. |
+| `auto` | `⏵⏵ autonomous` *(amber)* | Worker reports; worker errors; completed `/all?` broadcasts; `SessionHandoff` rules targeting `"desk"` | Wakes with **full Desk coordination tools** (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`) to dispatch follow-ups, update group tags, or summarize outcomes. Protected by **event coalescing** (bursts merge into one turn), a **per-member circuit breaker** (mutes auto-wakeup for a single session after 3 consecutive errors without affecting others), and a **rapid-loop emergency fuse** (10 wakeups within 2 minutes). Worker approvals always remain human-only. |
 
 Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, which exposes **4 crisp Desk-only native tools** (while hiding worker-side `Peer` to avoid ambiguity):
 
 | Tool | Read/Write | Key Parameters |
 | --- | --- | --- |
-| `SessionInspect` | Read-only | `name?` — omit to list live sessions, recaps, overlaps, recent reports, and active watches; set to read that session's transcript tail |
+| `SessionInspect` | Read-only | `name?` — omit to list live sessions, recaps, overlaps, recent reports, and active handoffs; set to read that session's transcript tail |
 | `SessionSend` | Write | `to` (`["api"]`, `["api","web"]`, `["all"]`, `["group:<tag>"]`), `message`, `report?` (`bool`, default `false`) |
-| `SessionControl` | Write | `action` (`update` \| `stop` \| `remove`), `names`, plus optional `new_name`, `role`, `group` (`"-"` clears), `mode`, `model` (`"?"` lists models), `thinking` |
-| `SessionWatch` | Write | `action` (`add` \| `cancel`), `after` (`["api"]` or fan-in `["api","web"]`), `to` (`<session>` \| `"desk"`), `message`, `on` (`ok` \| `error` \| `any`), `id` |
+| `SessionControl` | Write | `action` (`update` \| `group` \| `ungroup` \| `stop` \| `remove`), `names`, plus `group` (for `group`) or `new_name` / `role` / `mode` / `model` (`"?"` lists models) / `thinking` (for `update`) |
+| `SessionHandoff` | Write | `action` (`add` \| `cancel`), `after` (`["api"]` or fan-in `["api","web"]`), `to` (`<session>` \| `"desk"`), `message`, `on` (`ok` \| `error` \| `any`), `id` |
 
 ## Security Invariants
 
@@ -80,7 +80,7 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Permission escalation gate**: Desk orchestration calls execute smoothly without confirmation spam, except escalating a worker's `mode` to `yolo` (`bypassPermissions`), which hits San's non-judgeable confirmation tier (cannot be waived by Autopilot or session/project allow rules) and obeys the worker's `allowBypass` setting.
 - **Control channel isolation**: Messages and peer messages travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`configure`, `approval.decision`, `abort`, `recap`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`. Unattended peer-to-peer exchanges pause automatically after 5 consecutive unattended turns until the user types.
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
-- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect` and `Read` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionWatch`, etc.) are hard-denied at the permission gate.
+- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect` and `Read` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-denied at the permission gate.
 
 ## Context & KV-Cache Lifecycle
 
@@ -91,8 +91,8 @@ Desk separates static system/tool prefixes, low-churn roster pushes (`<system-re
 ```text
 [Static KV-cached prefix — sent once, survives compaction]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
-         + <behavior> + <rules> (SessionInspect/SessionSend/SessionControl/SessionWatch · untrusted <desk-report>)
-Tools:   SessionInspect, SessionSend, SessionControl, SessionWatch, Read, Bash/PowerShell, AskUserQuestion
+         + <behavior> + <rules> (SessionInspect/SessionSend/SessionControl/SessionHandoff · untrusted <desk-report>)
+Tools:   SessionInspect, SessionSend, SessionControl, SessionHandoff, Read, Bash/PowerShell, AskUserQuestion
          (Edit, Write, Subagent, Peer, Skill, Cron, WebSearch, WebFetch & project memory disabled)
 
 [Turn 1 — user asks "What are the sessions doing?"]
@@ -105,7 +105,7 @@ User:    What are the sessions doing?
            - web · ~/work/web (feat/ui) · frontend UI
            Offline sessions (5): omitted from context (inspect/remove via SessionInspect/SessionControl only if asked).
          </system-reminder>
-Tool ->  SessionInspect()  // pulls fresh live state, running tools, recaps, watches & recent reports
+Tool ->  SessionInspect()  // pulls fresh live state, running tools, recaps, handoffs & recent reports
 
 [Turn 2 — web starts Bash, finishes, edits files; user says "Tell web to build"]
          (Static prefix unchanged; stable roster unchanged -> ProviderDesk deduped, 0 reminder bytes added!)
@@ -115,9 +115,9 @@ Tool ->  SessionSend(to=["web"], message="Run the build")
 [Inbound events by autonomy mode — separate from <system-reminder>]
 - manual:  reports & errors stay in the Board / UI; Desk AI does not wake on its own
            (if user later asks, Desk AI pulls via SessionInspect()).
-- assist:  worker errors, completed /all? broadcasts, and SessionWatch(to="desk") wake Desk AI
+- assist:  worker errors, completed /all? broadcasts, and SessionHandoff(to="desk") wake Desk AI
            immediately in read-only mode with a standalone <desk-event ...> turn.
-- auto:    worker reports, errors, broadcasts, and watches wake Desk AI immediately with a
+- auto:    worker reports, errors, broadcasts, and handoffs wake Desk AI immediately with a
            standalone <desk-event type="report" member="api">...</desk-event> turn.
 
 [After compaction]

@@ -29,7 +29,7 @@ Different tasks—and different habits—call for different levels of autonomy. 
 
   > Tag `api` and `web` with group `shop`, ask `api` to add the coupon endpoint and send the request contract directly to `@web`, have `web` wire up checkout once it receives the contract, and let me know when both finish.
 
-  Desk AI has four dedicated orchestration tools—`SessionInspect`, `SessionSend`, `SessionControl`, and `SessionWatch`—to inspect progress, adjust a session's model, thinking effort, or group tag, broadcast updates, and chain follow-up handoffs automatically when a session finishes cleanly.
+  Desk AI has four dedicated orchestration tools—`SessionInspect`, `SessionSend`, `SessionControl`, and `SessionHandoff`—to inspect progress, group/ungroup sessions, adjust a session's model or thinking effort, broadcast updates, and chain follow-up handoffs automatically when upstream sessions finish cleanly.
 
 You can switch freely between the two in the same minute: let Desk AI set up the group and watch the handoff, then flip straight into `api` to steer one tricky decision yourself.
 
@@ -46,6 +46,6 @@ Just as important: **Desk AI cannot approve permissions on your behalf.** It has
 Both share one plain-file directory (`~/.san/desk/`):
 
 - **Peer (`Peer` tool)**: Online sessions in the same Git repository/worktree automatically discover and message each other with zero config; unrelated repos stay isolated unless bridged with the same `group` tag (`/desk group <tag>`).
-- **Desk (`san desk`)**: An optional full-screen control room spanning all repos on the machine—adding centralized approvals, broadcasts, watches, and `SessionControl(action="update", group=...)` to link or unlink cross-repo peers anytime.
+- **Desk (`san desk`)**: An optional full-screen control room spanning all repos on the machine—adding centralized approvals, broadcasts, handoffs, and `SessionControl(action="group"|"ungroup")` to link or unlink cross-repo peers anytime.
 
 To explore every shortcut, tool, and configuration option, read the [Session desk guide](../guides/desk.md) or dive into [how Session desk works](../features/session-desk.md).
