@@ -8,8 +8,8 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-func TestEnvelopeTaskMessageAndExpansion(t *testing.T) {
-	raw := `<task-message task-id="bg-123" status="completed" description="Run tests" output-file="/tmp/bg.log" result-truncated="true">All passed</task-message>`
+func TestEnvelopeShellResultAndExpansion(t *testing.T) {
+	raw := `<shell-result task-id="bg-123" status="completed" description="Run tests" output-file="/tmp/bg.log" result-truncated="true">All passed</shell-result>`
 	if !IsEnvelope(raw) {
 		t.Fatal("expected IsEnvelope true")
 	}
@@ -28,6 +28,39 @@ func TestEnvelopeTaskMessageAndExpansion(t *testing.T) {
 	expanded := ansi.Strip(strings.Join(env.Render(ctx, 100), "\n"))
 	if !strings.Contains(expanded, "Task ID: bg-123") || !strings.Contains(expanded, "All passed") || !strings.Contains(expanded, "Output file:") {
 		t.Fatalf("unexpected expanded envelope:\n%s", expanded)
+	}
+}
+
+func TestEnvelopeAgentResultAndExpansion(t *testing.T) {
+	raw := `<agent-result name="reviewer" status="completed" description="Review PR">No blocking issues found.</agent-result>`
+	if !IsEnvelope(raw) {
+		t.Fatal("expected IsEnvelope true for agent-result")
+	}
+	identities := map[string]AgentDisplay{
+		"reviewer": {ID: "reviewer", Name: "reviewer", ColorKey: 1},
+	}
+	env := NewEnvelope(raw, identities, nil)
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	collapsed := ansi.Strip(strings.Join(env.Render(ctx, 100), "\n"))
+	if !strings.Contains(collapsed, "reviewer") || !strings.Contains(collapsed, "Completed") || !strings.Contains(collapsed, "ctrl+o to expand") {
+		t.Fatalf("unexpected collapsed agent-result envelope:\n%s", collapsed)
+	}
+	if strings.Contains(collapsed, "No blocking issues found.") {
+		t.Fatalf("collapsed agent-result envelope should hide body:\n%s", collapsed)
+	}
+
+	env.SetExpanded(true)
+	expanded := ansi.Strip(strings.Join(env.Render(ctx, 100), "\n"))
+	if !strings.Contains(expanded, "Agent: reviewer") || !strings.Contains(expanded, "No blocking issues found.") {
+		t.Fatalf("unexpected expanded agent-result envelope:\n%s", expanded)
+	}
+
+	failed := NewEnvelope(`<agent-result name="reviewer" status="failed" output-file="/tmp/reviewer.log">Error: reached max steps</agent-result>`, identities, nil)
+	failed.SetExpanded(true)
+	failedOut := ansi.Strip(strings.Join(failed.Render(ctx, 100), "\n"))
+	if !strings.Contains(failedOut, "Output file: /tmp/reviewer.log") {
+		t.Fatalf("expanded failed agent-result hid output file:\n%s", failedOut)
 	}
 }
 
@@ -93,7 +126,7 @@ func TestNewAgentAnnotationAndAutopilotAnnotation(t *testing.T) {
 			t.Fatalf("memory recall row %d has embedded newline: %q", i, row)
 		}
 	}
-	zwEnv := NewEnvelope(`<task-message task-id="t2" status="completed" description="Check">Line 1`+"\n\n\u200b\n\ufeff\nLine 2\n</task-message>", nil, nil)
+	zwEnv := NewEnvelope(`<shell-result task-id="t2" status="completed" description="Check">Line 1`+"\n\n\u200b\n\ufeff\nLine 2\n</shell-result>", nil, nil)
 	zwEnv.SetExpanded(true)
 	gotZW := ansi.Strip(strings.Join(zwEnv.Render(ctx, 80), "\n"))
 	if !strings.Contains(gotZW, "  ┊ Line 1\n  ┊\n  ┊ Line 2\n") {

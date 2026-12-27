@@ -42,8 +42,8 @@ func TestAgentRejectsRemovedContinuationInput(t *testing.T) {
 	executor := &continuationExecutor{}
 	agent.SetExecutor(executor)
 	for _, value := range []any{nil, "", "new", "/dev/null", "existing-id", 42} {
-		params := map[string]any{"resume_task_id": value, "prompt": "Continue", "description": "Follow up"}
-		if result := agent.Execute(context.Background(), params, "."); result.Success || !strings.Contains(result.Error, "use SendMessage") || executor.runReq.Prompt != "" {
+		params := map[string]any{"resume_task_id": value, "name": "reviewer", "prompt": "Continue", "description": "Follow up"}
+		if result := agent.Execute(context.Background(), params, "."); result.Success || !strings.Contains(result.Error, "resume_task_id") || executor.runReq.Prompt != "" {
 			t.Fatalf("removed input created work: %+v", result)
 		}
 	}

@@ -176,7 +176,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 	// executor, cron loop, or group membership; prune tools that can never succeed.
 	for _, name := range []string{
 		tool.ToolAskUserQuestion, tool.ToolSkill, tool.ToolAgent,
-		tool.ToolAgentStop, tool.ToolSendMessage, tool.ToolCron,
+		tool.ToolSendMessage, tool.ToolCron,
 	} {
 		disabled[name] = true
 	}

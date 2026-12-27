@@ -36,7 +36,7 @@ func TestACPScopedDenyRules(t *testing.T) {
 						return aitest.Says("done")(ctx, req)
 					}
 					if worker && !workerRequest(req) {
-						return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"prompt":"WORKER_BRIEF"}`})(ctx, req)
+						return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF"}`})(ctx, req)
 					}
 					return aitest.Asks(ai.ToolCall{ID: "write", Name: "Write", Input: `{"file_path":"denied.txt","content":"denied"}`})(ctx, req)
 				})

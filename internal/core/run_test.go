@@ -556,7 +556,7 @@ func TestAppendMidTurnReachesTheNextStep(t *testing.T) {
 	ag = NewAgent(Config{
 		ID: "test", Inference: InferenceConfig{ResolveClient: testClient(driver)}, System: NewSystem(),
 		Tools: NewTools(cancelOnRunTool{name: "work", ran: &ran, ranOnDead: &ranOnDead, onRun: func() {
-			ag.Append(UserMessage("<task-message>finished</task-message>", nil))
+			ag.Append(UserMessage("<shell-result>finished</shell-result>", nil))
 		}}),
 	})
 	go func() {

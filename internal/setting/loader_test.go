@@ -44,16 +44,6 @@ func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 	if !WithDefaultDisabledTools(map[string]bool{"SendMessage": true})["SendMessage"] {
 		t.Fatal("explicit messaging disable was ignored")
 	}
-
-	// Optional tools ship disabled and can be enabled explicitly.
-	for _, name := range []string{"AgentStop"} {
-		if !IsDefaultDisabledTool(name) || !WithDefaultDisabledTools(nil)[name] {
-			t.Fatalf("%s should be disabled by default", name)
-		}
-		if WithDefaultDisabledTools(map[string]bool{name: false})[name] {
-			t.Fatalf("explicit enable must override the %s default", name)
-		}
-	}
 }
 
 // On a Windows that also has Git Bash, Bash ships disabled beside the default

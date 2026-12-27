@@ -149,6 +149,9 @@ func (r ToolRule) names(name string) bool {
 	if r.Name == name {
 		return true
 	}
+	if r.Pattern == "" && strings.HasSuffix(r.Name, "__*") && tool.MatchToolSelector(r.Name, name) {
+		return true
+	}
 	return r.Pattern == "" && tool.IsShellTool(r.Name) && tool.IsShellTool(name)
 }
 

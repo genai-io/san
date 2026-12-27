@@ -1,49 +1,43 @@
 # MCP & Tool Evolution
 
-> Status: Active — P0 shipped in PR #1014 (`feat/deferred-tools-mcp`); P1–P3 and Feature Doc / Blog planned.
+> Status: P0 merged (PR #1014) · P1 open (PR #1015) · P2–P3 & Blog planned.
 
-## Problem
+## Core Design Decisions
 
-Eager MCP 1.0 loading causes two forms of context bloat:
-1. **Static schema bloat**: 5–10 MCP servers consume 30k–55k tokens before turn 1, causing Context Rot.
-2. **Dynamic intermediate bloat**: multi-step tool loops bounce large JSON payloads back through the model.
-
-## Naming & Core Design Decisions (Do Not Lose)
-
-- **Canonical pair**: `ToolSearch` (read-only discovery, `◆ system`) + `ToolCall` (proxy executor, toggleable). Symmetric with `WebSearch`/`WebFetch` and `Agent`/`AgentStop`.
-- **Unified 3-state model** (built-in + MCP): `● direct` (MCP pin = `★ direct`), `◐ deferred`, `○ off`.
-- **Proxy vs Promote (zero extra config knob)**:
-  - `ToolCall` ON → **Proxy mode** (`req.Tools` immutable, maximal prompt-cache hit rate).
-  - `ToolCall` OFF → **Promote mode** (`ToolSearch` loads matched tools directly into `req.Tools`).
-- **Zero `mcp.json` pollution**: Keep `mcp.json` 100% standard. All San policy lives in `settings.json` (`disabledTools`, `deferredTools`, `mcp.{toolLoading, autoDeferTools, autoDeferPercent}`).
+- **Deferred loading (`ToolSearch` + `ToolCall`)**:
+  - Unified 3-state model (built-in + MCP): `● direct` (MCP pin `★ direct`), `◐ deferred`, `○ off`.
+  - Zero extra mode knob: `ToolCall` ON = **Proxy mode** (cache-stable `req.Tools`); `ToolCall` OFF = **Promote mode** (`ToolSearch` loads schemas directly).
+  - Zero `mcp.json` changes — all policy lives in `settings.json` (`disabledTools`, `deferredTools`, `mcp.{toolLoading, autoDeferTools, autoDeferPercent}`).
+  - Cache-boundary re-evaluation only (start, `/clear`, `/resume`, `/compact`, physical `/model` switch); 2-tab `/tools` ⇄ `/mcp` panel + `/context` token ledger.
 - **Pi-inspired defaults (`internal/setting/tool_defaults.go`)**:
-  - Direct (7): `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`
-  - Deferred (4): `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage`; MCP `auto` (`>15` tools or `>5%` context, `8k` fallback)
-  - Disabled: `Cron`, `AgentStop`, secondary Windows shell
-- **Cache-boundary re-evaluation**: Lock exposure while prompt cache is warm; re-evaluate on cold-cache boundaries (start, `/clear`, `/resume`, `/compact`, physical `/model` switch).
-- **Transparent UX**: 2-tab `/tools` ⇄ `/mcp` panel (progressive-disclosure `auto` thresholds), `ToolSearch`/`ToolCall` visible only when deferred is active (with Proxy/Promote notes), calibrated `EstimateToolSchemaTokens` shared with `/context`.
-- **Fail-closed security**: `GateDeferredTarget` blocks unavailable targets before hooks/prompts; `HookedPermission`, `PostTool`, `ToolOutputPolicy`, and UI unwrap `ToolCall` to canonical target names. `ParentToolSource` keeps deferred built-ins available to subagents.
-- **`san` vs `sdk-go`**: Protocol/sandbox primitives go in `sdk-go`; policy, permissions, hooks, and UI stay in `san`.
+  - Direct (7): `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`.
+  - Deferred (4): `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage`; MCP `auto` (`>15` tools or `>5%` context).
+  - Disabled: `Cron`, secondary Windows shell.
+- **Atomic `Agent` lifecycle (5 actions, unique `name` only)**:
+  - `start` (default) | `continue` (steer running / resume idle) | `inspect` (read-only) | `list` (read-only) | `kill` (permanent). Zero `agent_id` / `AgentStop` / `TaskOutput` coupling.
+  - Only concurrently `running` same-name agents collide; finished/killed names can be reused by `start` for a fresh isolated instance (`CreatedSeq` picks latest).
+  - `SendMessage` is strictly cross-session (Group peers & San Desk) and parent-only.
+  - Orthogonal envelopes: `*-result` (`<agent-result>`, `<shell-result>`, `<hook-result>`), `*-message` (`<agent-message>`, `<group-message>`, `<desk-message>`), `*-event` (`<desk-event>`).
+- **Subagent MCP ceiling & output protection**:
+  - Generic workers omit parent-deferred MCPs; `allow_tools` / `deny_tools` accept `mcp__<server>__*` wildcards.
+  - `ToolOutputPolicy` caps `mcp__*` (direct & `ToolCall`) at 24 KB with lossless structural JSON preview + persisted file path.
+- **`san` vs `sdk-go`**: Protocol/sandbox primitives in `sdk-go`; policy, permissions, hooks, and UI in `san`.
 
-## Coding Agent Comparison (Feature Doc & Blog Reference)
+## Coding Agent Comparison (Blog Reference)
 
-| Agent | Evolution | Context Strategy | Key Trade-off |
-| --- | --- | --- | --- |
-| **Claude Code** | Eager MCP → `MCPSearch` → `ToolSearch` (+ built-ins) → experimental Code Mode + Skills over MCP | Native `defer_loading` + `ToolSearch`, JS Code Mode | Deepest Anthropic integration; native `defer_loading` tied to vendor API. |
-| **Pi** | Minimal 4-tool core (*"No MCP"*) → Pi 1.0 Native MCP + QuickJS `Codemode` | Minimal surface + default JS sandbox orchestration | Top context hygiene & composability; developer/JS-centric workflow. |
-| **Codex CLI** | Compact core + MCP + `SKILL.md` → Responses `tool_search` + `defer_loading: true` | Server-side `tool_search` + skill tool deps | Strong Responses integration; reports of silent completion without per-tool pinning. |
-| **San** | Eager MCP + #1012 Resources/Prompts → **P0 Unified Deferred (`ToolSearch`/`ToolCall` Proxy + Promote, Pi defaults, cache-boundary re-eval)** → P1 Isolation → P2 WASM Code Mode | Multi-provider cache-stable Proxy + 1-toggle Promote + `★ direct` pinning + token ledger | Provider-agnostic (OpenAI/Anthropic/Gemini/Copilot), solves silent completion via pinning & bare-name directory. |
+| Agent | Strategy | Trade-off |
+| --- | --- | --- |
+| **Claude Code** | `ToolSearch` + native `defer_loading` + experimental JS Code Mode | Deepest Anthropic integration; `defer_loading` tied to vendor API. |
+| **Pi** | Minimal 4-tool core + Pi 1.0 Native MCP + QuickJS `Codemode` | Top context hygiene & composability; JS-centric workflow. |
+| **Codex CLI** | Compact core + Responses `tool_search` + `defer_loading` | Strong Responses integration; lacks per-tool pinning. |
+| **San** | Provider-agnostic `ToolSearch`/`ToolCall` (Proxy + Promote) + `★ direct` pinning + Pi defaults + atomic `Agent` | Works across OpenAI/Anthropic/Gemini/Copilot with warm prompt cache. |
 
 ## Roadmap
 
-| Phase | Status | Focus |
+| Phase | Status | Scope |
 | --- | --- | --- |
-| **P0** | Shipped (PR #1014) | Unified `ToolSearch`/`ToolCall` (Proxy + Promote), Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp` & `/context`, ACP/headless parity |
-| **P1** | Planned | Subagent MCP isolation (decouple ceiling from parent prompt), lazy stdio connect, tighter MCP `ToolOutputPolicy` (~24–30k + JSON preview) |
-| **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`, permission-gated `tools.*` bridge) |
+| **P0** | Merged (#1014) | `ToolSearch`/`ToolCall`, Pi defaults, cache-boundary re-eval, `/tools` ⇄ `/mcp`, ACP/headless parity |
+| **P1** | Open (#1015) | 5-action `Agent`, `<agent-result>`/`<shell-result>`/`<hook-result>`, Group/Desk-only `SendMessage`, `mcp__<server>__*` ceiling, 24 KB MCP JSON preview |
+| **P2** | Planned | Sandboxed JS Code Mode (`wazero` + QuickJS in `sdk-go`, `mcp.toolLoading: "codemode"`) |
 | **P3** | Planned | Skills over MCP (SEP-2640), `_meta` capability negotiation, `san mcp tools/call` CLI |
-
-## Planned Docs & Blog
-
-- **Feature Doc**: `docs/features/deferred-tools.md` + `docs/features.md` / `docs/features.zh.md` updates.
-- **Blog (EN + ZH in `docs/blogs/`)**: *How Coding Agents Evolved Past MCP 1.0 Context Bloat (Claude Code vs Pi vs Codex vs San)* — static vs dynamic bloat, industry convergence, San's first-principles P0 design, and P1/P2 outlook.
+| **Follow-ups** | Planned | Feature doc (`docs/features/deferred-tools.md`) + EN/ZH blog (`docs/blogs/`); Session UX: expandable subagent tree in `Store.Export` & `/tree`/Inspector via `ParentLink{Session, CallID}` |

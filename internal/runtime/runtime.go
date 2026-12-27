@@ -32,6 +32,7 @@ type run struct {
 	recorder        *session.Recorder
 	recall          *fastRecall
 	deferredBuiltin []string
+	deferredMCP     func() []core.Tool
 }
 
 type Runtime struct {
@@ -69,7 +70,7 @@ func (s *Runtime) start(params BuildParams, messages []core.Message) error {
 			cancel()
 		}
 	}()
-	run := &run{done: make(chan struct{}), onEvent: params.OnEvent, recording: params.Recording, recorder: params.recorder, recall: params.newFastRecall(ctx), deferredBuiltin: params.DeferredBuiltinNames()}
+	run := &run{done: make(chan struct{}), onEvent: params.OnEvent, recording: params.Recording, recorder: params.recorder, recall: params.newFastRecall(ctx), deferredBuiltin: params.DeferredBuiltinNames(), deferredMCP: params.DeferredMCP}
 	params.OnEvent = func(ev core.Event) {
 		switch e := ev.(type) {
 		case sdkagent.MessageAdded:
@@ -376,10 +377,11 @@ func (s *Runtime) Tools() *core.Tools {
 	return s.run.agent.Tools()
 }
 
-// ParentToolSource binds worker launches to their owner's catalogue, falling back
-// to the host's startup catalogue before the first main turn. Never borrow a
+// ParentToolSource binds worker launches to their owner's authorized catalogue
+// (direct tools plus deferred built-in and MCP tools), falling back to the
+// host's startup catalogue before the first main turn. Never borrow a
 // replacement session's running tools.
-func (s *Runtime) ParentToolSource(owner *session.Session, startup []core.ToolSchema) func() []string {
+func (s *Runtime) ParentToolSource(owner *session.Session, startup []core.ToolSchema, startupDeferredBuiltins []string, startupDeferredMCP ...func() []core.Tool) func() []string {
 	names := func(schemas []core.ToolSchema) []string {
 		out := make([]string, 0, len(schemas))
 		for _, schema := range schemas {
@@ -387,19 +389,72 @@ func (s *Runtime) ParentToolSource(owner *session.Session, startup []core.ToolSc
 		}
 		return out
 	}
-	fallback := names(startup)
+	appendUnique := func(out, extra []string) []string {
+		for _, name := range extra {
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	appendDeferred := func(out []string, get func() []core.Tool) []string {
+		if get == nil {
+			return out
+		}
+		for _, item := range get() {
+			name := item.Schema().Name
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	var fallbackDeferredMCP func() []core.Tool
+	if len(startupDeferredMCP) > 0 {
+		fallbackDeferredMCP = startupDeferredMCP[0]
+	}
+	fallback := appendUnique(names(startup), startupDeferredBuiltins)
 	return func() []string {
 		s.mu.RLock()
-		defer s.mu.RUnlock()
 		if s.run == nil {
-			return slices.Clone(fallback)
+			s.mu.RUnlock()
+			return appendDeferred(slices.Clone(fallback), fallbackDeferredMCP)
 		}
 		if s.run.recording != owner {
+			s.mu.RUnlock()
 			return []string{}
 		}
-		out := names(s.run.agent.Tools().Schemas())
-		for _, name := range s.run.deferredBuiltin {
-			if !slices.Contains(out, name) {
+		out := appendUnique(names(s.run.agent.Tools().Schemas()), s.run.deferredBuiltin)
+		getDeferredMCP := s.run.deferredMCP
+		s.mu.RUnlock()
+		return appendDeferred(out, getDeferredMCP)
+	}
+}
+
+// ParentDeferredTools reports tool names currently deferred on the owning
+// parent session, so generic subagents without an explicit allow_tools list
+// avoid pulling deferred MCP schemas into their context.
+func (s *Runtime) ParentDeferredTools(owner *session.Session, startupDeferred ...func() []core.Tool) func() []string {
+	var fallbackDeferred func() []core.Tool
+	if len(startupDeferred) > 0 {
+		fallbackDeferred = startupDeferred[0]
+	}
+	return func() []string {
+		s.mu.RLock()
+		var get func() []core.Tool
+		if s.run == nil {
+			get = fallbackDeferred
+		} else if s.run.recording == owner {
+			get = s.run.deferredMCP
+		}
+		s.mu.RUnlock()
+		if get == nil {
+			return nil
+		}
+		items := get()
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			if name := item.Schema().Name; name != "" {
 				out = append(out, name)
 			}
 		}

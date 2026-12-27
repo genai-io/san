@@ -39,9 +39,9 @@ func TestOwnedExecutorAcceptsStartupAndRunningMessages(t *testing.T) {
 	e.ConfigureOwner(task.Default(), Default(), nil, nil)
 	bindContinuationSessions(t, e, store, parent)
 	worker, err := e.RunBackground(tool.AgentExecRequest{
-		Prompt: "original task", ParentToolCallID: "launch",
+		Agent: "live-worker", Prompt: "original task", ParentToolCallID: "launch",
 		OnIdentity: func(identity toolresult.AgentIdentity) {
-			result := agenttools.NewSendMessageTool().Execute(task.WithSessionID(ctx, parent.ID()), map[string]any{"to": identity.ID, "message": "startup instruction"}, ".")
+			result := agenttools.NewAgentTool().Execute(task.WithSessionID(ctx, parent.ID()), map[string]any{"action": "continue", "name": "live-worker", "prompt": "startup instruction"}, ".")
 			if !result.Success {
 				t.Errorf("startup message rejected: %s", result.Error)
 			}
@@ -62,9 +62,9 @@ func TestOwnedExecutorAcceptsStartupAndRunningMessages(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not start")
 	}
-	args, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "live instruction"})
-	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "live-send", Name: tool.ToolSendMessage, Input: string(args)}), aitest.Says("parent finished"))
-	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, DisabledTools: map[string]bool{tool.ToolSendMessage: false}, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
+	args, _ := json.Marshal(map[string]string{"action": "continue", "name": "live-worker", "prompt": "live instruction"})
+	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "live-send", Name: tool.ToolAgent, Input: string(args)}), aitest.Says("parent finished"))
+	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
 		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}
 	if _, err := agentruntime.RunHeadless(tool.WithMessageSource(ctx, "stale-source", 999), params, core.UserMessage("send live instruction", nil), nil); err != nil {

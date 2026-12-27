@@ -5,7 +5,7 @@ import "strings"
 // xmlBodyEscaper escapes only the three characters that would let a body break
 // out of an XML-ish envelope tag. Unlike encoding/xml.EscapeText it leaves
 // newlines and tabs intact, so multi-line agent output and interim messages
-// stay readable when wrapped in an <agent-message> or <task-message>
+// stay readable when wrapped in an <agent-message>, <agent-result>, or <shell-result>
 // block instead of turning every line break into a "&#xA;" entity.
 var xmlBodyEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 

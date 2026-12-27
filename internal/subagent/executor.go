@@ -42,6 +42,7 @@ type ProviderResolver interface {
 // Executor runs agent LLM loops
 type Executor struct {
 	parentTools                func() []string
+	parentDeferredTools        func() []string
 	interactions               tool.AgentInteractions
 	provider                   llm.Provider
 	registry                   *Registry
@@ -258,10 +259,18 @@ func (e *Executor) PinnedAgentModel(name string, resolvedConfig any) string {
 		return ""
 	}
 	var cfg *AgentConfig
-	if c, ok := resolvedConfig.(*AgentConfig); ok && c != nil {
+	switch c := resolvedConfig.(type) {
+	case *toolSelection:
+		if c != nil {
+			cfg = c.definition
+		}
+	case *AgentConfig:
 		cfg = c
-	} else if c, ok := e.resolveAgentConfig(name); ok {
-		cfg = c
+	}
+	if cfg == nil {
+		if c, ok := e.resolveAgentConfig(name); ok {
+			cfg = c
+		}
 	}
 	if cfg == nil || cfg.displayOnly {
 		return ""
@@ -303,7 +312,10 @@ func (e *Executor) Run(ctx context.Context, req tool.AgentExecRequest) (*AgentRe
 			run.inbox.close()
 		}
 	}()
-	worker := e.taskPool().CreateForegroundAgentTask(run.req.TaskID, run.cfg.config.Name, req.Description, ctx, cancel)
+	worker, err := e.taskPool().TryCreateForegroundAgentTask(run.req.TaskID, run.cfg.config.Name, req.Description, ctx, cancel)
+	if err != nil {
+		return nil, err
+	}
 	worker.SetLaunchState(run.checkpoint)
 	worker.SetPermissionMode(string(run.cfg.permMode))
 	result, err := e.runPrepared(ctx, run)
@@ -454,13 +466,20 @@ func (e *Executor) RunBackground(req tool.AgentExecRequest) (*task.AgentTask, er
 			cancel()
 			return nil, err
 		}
-		agentTask = e.taskPool().CreateAgentTask(
+		agentTask, err = e.taskPool().TryCreateAgentTask(
 			run.req.TaskID,
 			identity,
 			req.Description,
 			ctx,
 			cancel,
 		)
+		if err != nil {
+			if run.inbox != nil {
+				run.inbox.close()
+			}
+			cancel()
+			return nil, err
+		}
 		agentTask.SetLaunchState(run.checkpoint)
 	}
 	agentTask.SetIdentity(identity, "")
@@ -1196,7 +1215,7 @@ func subagentPermissionFuncWithPrompt(mode PermissionMode, allowRules, denyRules
 		// may narrow its tools but cannot elevate it to workspace mutation.
 		if mode == PermissionExplore {
 			switch {
-			case perm.IsSafeTool(name), name == tool.ToolSendMessage, name == tool.ToolSkill:
+			case perm.IsSafeTool(name), name == tool.ToolSkill:
 				return true, ""
 			case tool.IsShellTool(name):
 				command, _ := input["command"].(string)
@@ -1206,12 +1225,6 @@ func subagentPermissionFuncWithPrompt(mode PermissionMode, allowRules, denyRules
 				return false, fmt.Sprintf("tool %s is denied in %s mode: only commands classified as read-only are allowed; general-purpose interpreters are not classified as read-only", name, display)
 			}
 			return false, fmt.Sprintf("tool %s is denied in %s mode", name, display)
-		}
-		// Communication carve-out (see doc comment): a mode-gated worker may
-		// always reach main or a peer via SendMessage. A worker with an explicit
-		// allow_tools list is governed by that list instead.
-		if name == tool.ToolSendMessage && allowRules == nil {
-			return true, ""
 		}
 		if allowRules.Allows(name, input) {
 			return true, ""
@@ -1275,11 +1288,7 @@ func filterSchemasForPermission(schemas []core.ToolSchema, mode PermissionMode, 
 }
 
 func modeAllowsSchema(mode PermissionMode, name string) bool {
-	// SendMessage is a communication tool, kept visible in every mode so a
-	// mode-gated worker can report to main (the gate permits it — see
-	// subagentPermissionFunc). A worker with an explicit allow_tools list takes
-	// the whitelist branch in filterSchemasForPermission instead of this one.
-	if perm.IsSafeTool(name) || name == tool.ToolSendMessage {
+	if perm.IsSafeTool(name) {
 		return true
 	}
 	switch mode {

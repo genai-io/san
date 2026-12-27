@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
@@ -39,6 +40,34 @@ func Permission(check perm.PermissionFunc) core.Gate {
 		}
 		return sdkagent.Decision{}, nil
 	}
+}
+
+var preAuthorizedAgentCalls sync.Map // callID -> struct{}
+
+func markPreAuthorizedAgentCall(ctx context.Context, callID string) {
+	if callID == "" {
+		return
+	}
+	preAuthorizedAgentCalls.Store(callID, struct{}{})
+	if ctx != nil {
+		context.AfterFunc(ctx, func() {
+			preAuthorizedAgentCalls.Delete(callID)
+		})
+	}
+}
+
+// ConsumePreAuthorized reports whether HookedPermission already authorized this
+// tool call via policy, judge, or a PreToolUse hook waiver (without user prompt).
+func ConsumePreAuthorized(ctx context.Context, toolName string) bool {
+	if toolName != ToolAgent {
+		return false
+	}
+	callID := core.ToolCallIDFromContext(ctx)
+	if callID == "" {
+		return false
+	}
+	_, ok := preAuthorizedAgentCalls.LoadAndDelete(callID)
+	return ok
 }
 
 // HookAwareChecker is the permission check as the hook path needs it: one that
@@ -165,6 +194,9 @@ func HookedPermission(hooks hook.Handler, check HookAwareChecker, record ...perm
 			}
 		}
 
+		if effName == ToolAgent && (resolved.By == perm.ByHook || resolved.By == perm.ByJudge || resolved.By == perm.ByPolicy) && resolved.Decision == "allow" {
+			markPreAuthorizedAgentCall(ctx, c.Call.ID)
+		}
 		if !edited {
 			return sdkagent.Decision{}, nil
 		}

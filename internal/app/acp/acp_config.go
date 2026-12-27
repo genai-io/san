@@ -74,8 +74,10 @@ func (h *acpHost) setConfig(ctx context.Context, request protocol.SetSessionConf
 		if err := s.nativeSession.Session.Append(ctx, session.Event{Payload: session.SessionUpdatePayload{Config: &session.ConfigPatch{Model: session.SetField(id)}}}); err != nil {
 			return protocol.SetSessionConfigOptionResponse{}, err
 		}
+		s.mcpPolicyMu.Lock()
 		s.runtimeBuildParams.ModelID = id
 		s.mcpExposureLocked = ""
+		s.mcpPolicyMu.Unlock()
 		s.refreshRuntimeModels(ctx)
 		apphook.Bind(s.hooks, s.runtimeBuildParams.Provider, s.nativeSession.Session, id, s.modelRouter)
 	}

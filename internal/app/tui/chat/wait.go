@@ -375,8 +375,6 @@ func FormatToolProgressLabel(toolName string) string {
 		return "Drafting command…"
 	case tool.ToolAgent:
 		return "Delegating…"
-	case tool.ToolAgentStop:
-		return "Stopping agent…"
 	case tool.ToolSendMessage:
 		return "Messaging…"
 	case tool.ToolRead:

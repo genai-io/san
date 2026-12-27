@@ -13,7 +13,6 @@ const (
 	ToolBash        = "Bash"
 	ToolPowerShell  = "PowerShell"
 	ToolAgent       = "Agent"
-	ToolAgentStop   = "AgentStop"
 	ToolSendMessage = "SendMessage"
 
 	ToolSkill           = "Skill"
@@ -31,7 +30,7 @@ func IsShellTool(name string) bool {
 
 // IsAgentToolName reports whether the tool name represents an agent-like worker tool.
 func IsAgentToolName(name string) bool {
-	return name == ToolAgent || name == ToolAgentStop || name == ToolSendMessage
+	return name == ToolAgent || name == ToolSendMessage
 }
 
 // SchemaOptions configures dynamic content embedded in tool schemas.
@@ -55,7 +54,7 @@ type SchemaOptions struct {
 var builtinToolOrder = []string{
 	ToolRead, ToolWebFetch, ToolWebSearch, ToolEdit, ToolWrite, ToolBash, ToolPowerShell, ToolAskUserQuestion,
 	ToolSkill,
-	ToolAgent, ToolAgentStop, ToolSendMessage,
+	ToolAgent, ToolSendMessage,
 	ToolCron,
 	ToolGenerateImage,
 }

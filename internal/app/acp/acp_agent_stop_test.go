@@ -2,7 +2,6 @@ package acp
 
 import (
 	"context"
-	"fmt"
 	"iter"
 	"strings"
 	"testing"
@@ -14,7 +13,6 @@ import (
 )
 
 func TestACPAgentStopOwnership(t *testing.T) {
-	var taskID string
 	started := make(chan struct{}, 1)
 	driver := aitest.Always(func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
 		if workerRequest(req) {
@@ -29,12 +27,12 @@ func TestACPAgentStopOwnership(t *testing.T) {
 		}
 		last := req.Messages[len(req.Messages)-1]
 		if last.Role == ai.RoleUser && strings.Contains(last.Content.Text(), "stop worker") {
-			return aitest.Asks(ai.ToolCall{ID: "stop", Name: "TaskStop", Input: fmt.Sprintf(`{"task_id":%q}`, taskID)})(ctx, req)
+			return aitest.Asks(ai.ToolCall{ID: "stop", Name: "Agent", Input: `{"action":"kill","name":"worker"}`})(ctx, req)
 		}
 		if hasResult(req) {
 			return aitest.Says("done")(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		return acpChoice("allow_once"), nil
@@ -55,7 +53,6 @@ func TestACPAgentStopOwnership(t *testing.T) {
 	if len(jobs) != 1 {
 		t.Fatalf("jobs=%d", len(jobs))
 	}
-	taskID = jobs[0].GetID()
 	if _, err := f.prompt(foreign, "stop worker"); err != nil {
 		t.Fatal(err)
 	}

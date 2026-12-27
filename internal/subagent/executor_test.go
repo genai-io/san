@@ -1080,20 +1080,15 @@ func TestSubagentToolSetInheritsDisabledTools(t *testing.T) {
 	}
 }
 
-func TestSubagentToolSetKeepsExplicitlyEnabledSendMessage(t *testing.T) {
+func TestSubagentToolSetExcludesParentOnlySendMessage(t *testing.T) {
 	set := newAgentToolSet(nil, nil, map[string]bool{tool.ToolSendMessage: false}, nil)
-	var found bool
 	for _, schema := range set.Tools() {
 		if schema.Name == tool.ToolSendMessage {
-			found = true
-			break
+			t.Fatalf("parent-only %s leaked into subagent tool schema", tool.ToolSendMessage)
 		}
 	}
-	if !found {
-		t.Fatalf("explicitly enabled %s missing from subagent tool schema", tool.ToolSendMessage)
-	}
-	if executor := tool.AdaptToolRegistry(set.Tools(), func() string { return "" }).Get(tool.ToolSendMessage); executor == nil {
-		t.Fatalf("explicitly enabled %s missing subagent executor", tool.ToolSendMessage)
+	if executor := tool.AdaptToolRegistry(set.Tools(), func() string { return "" }).Get(tool.ToolSendMessage); executor != nil {
+		t.Fatalf("parent-only %s leaked into subagent executor", tool.ToolSendMessage)
 	}
 }
 
@@ -1322,14 +1317,9 @@ func formatToolActivity(toolName string, params map[string]any) string {
 // confirmation tiers — only the root/home-removal circuit breaker holds in
 // every mode.
 //
-// One communication carve-out sits between deny and allow_tools: for a
-// mode-gated worker (no explicit allow_tools list) SendMessage is permitted in
-// every mode, so even a read-only or default worker can report to main or
-// answer a peer — it only moves text between agents and never touches the
-// workspace. deny_tools still blocks it, and an explicit allow_tools list is
-// honored as written (leave SendMessage out to silence a worker). Spawning is
-// not gated here: the Agent tool is parent-only, so workers never see it — the
-// agent model is flat.
+// Both Agent and SendMessage are parent-only tools and never exposed to
+// workers: subagents cannot spawn child agents or message horizontal peers/Desk;
+// they return their findings to the parent on completion.
 func subagentPermissionFunc(mode PermissionMode, allowRules, denyRules ToolList) perm.PermissionFunc {
 	return subagentPermissionFuncWithPrompt(mode, allowRules, denyRules, nil)
 }

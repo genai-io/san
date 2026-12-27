@@ -12,7 +12,7 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-func TestSendMessageContinuationGate(t *testing.T) {
+func TestAgentSendContinuationGate(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		status         task.TaskStatus
@@ -26,39 +26,38 @@ func TestSendMessageContinuationGate(t *testing.T) {
 		{"no gate", task.StatusCompleted, "parent", "", true, false, "parent permission gate"},
 		{"peer", task.StatusCompleted, "parent", "peer", true, true, "owning main"},
 		{"wrong owner", task.StatusCompleted, "other", "", true, true, "different parent"},
-		{"stopped", task.StatusStopped, "parent", "", true, true, "deliberately stopped"},
-		{"killed", task.StatusKilled, "parent", "", true, true, "deliberately stopped"},
+		{"stopped", task.StatusStopped, "parent", "", true, true, "terminated"},
+		{"killed", task.StatusKilled, "parent", "", true, true, "terminated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			worker := endedContinuationTask(t, tc.status)
 			executor := &continuationExecutor{recordingExecutor: recordingExecutor{resumeConfig: tool.AgentConfigInfo{PermissionMode: worker.GetStatus().PermissionMode}}}
-			sender := NewSendMessageTool()
-			sender.SetExecutor(executor)
+			agentTool := NewAgentTool()
+			agentTool.SetExecutor(executor)
 			checks := 0
 			var opts []tool.AdaptOption
 			if tc.gate {
 				opts = append(opts, tool.WithPermissionCheck(perm.PermissionFunc(func(ctx context.Context, name string, input map[string]any) (bool, string) {
 					checks++
-					snapshot, ok := input["_continuation"].(continuationApproval)
-					if name != tool.ToolAgent || !ok || snapshot.TaskID != worker.GetID() || snapshot.Attempt != 1 {
-						t.Fatalf("wrong capability/snapshot: %s %+v", name, input)
+					if name != tool.ToolAgent {
+						t.Fatalf("wrong tool permission check: %s %+v", name, input)
 					}
-					creator := NewAgentTool()
-					creator.SetExecutor(executor)
-					preview, err := creator.PreparePermission(ctx, input, ".")
-					if err != nil || preview.AgentMeta.PermissionMode != "explore" || !preview.AgentMeta.Background {
-						t.Fatalf("lost original policy: %+v %v", preview, err)
+					if _, isCont := input["_continuation"]; isCont {
+						preview, err := agentTool.PreparePermission(ctx, input, ".")
+						if err != nil || preview.AgentMeta.PermissionMode != "explore" || !preview.AgentMeta.Background {
+							t.Fatalf("lost original policy: %+v %v", preview, err)
+						}
 					}
 					return tc.allow, "denied by policy"
 				})))
 			}
-			adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, opts...)
-			input, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "Verify existing work"})
+			adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, opts...)
+			input, _ := json.Marshal(map[string]string{"action": "continue", "name": "reviewer", "prompt": "Verify existing work"})
 			ctx := task.WithSessionID(context.Background(), tc.parent)
 			if tc.sender != "" {
 				ctx = tool.WithAgentID(ctx, tc.sender)
 			}
-			result, err := adapted.Run(ctx, ai.ToolCall{ID: "followup", Name: tool.ToolSendMessage, Input: string(input)})
+			result, err := adapted.Run(ctx, ai.ToolCall{ID: "followup", Name: tool.ToolAgent, Input: string(input)})
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) || executor.runReq.ResumeTaskID != "" {
 					t.Fatalf("unexpected continuation: %+v %v %+v", result, err, executor.runReq)

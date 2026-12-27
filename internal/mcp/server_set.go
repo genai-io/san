@@ -14,6 +14,9 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/log"
+	"github.com/genai-io/sdk-go/pkg/agent"
+	sdkmcp "github.com/genai-io/sdk-go/pkg/agent/mcp"
+	"github.com/genai-io/sdk-go/pkg/ai"
 	"go.uber.org/zap"
 )
 
@@ -147,6 +150,61 @@ func newEmptyServerSet() *ServerSet {
 func NewServerSetForTest(configs map[string]ServerConfig) *ServerSet {
 	return &ServerSet{
 		clients:    make(map[string]*Client),
+		configs:    configs,
+		disabled:   make(map[string]bool),
+		connecting: make(map[string]bool),
+		connectErr: make(map[string]string),
+	}
+}
+
+type stubConn struct{}
+
+func (stubConn) Tools(context.Context) ([]core.Tool, error)           { return nil, nil }
+func (stubConn) Resources(context.Context) ([]sdkmcp.Resource, error) { return nil, nil }
+func (stubConn) ResourceTemplates(context.Context) ([]sdkmcp.ResourceTemplate, error) {
+	return nil, nil
+}
+func (stubConn) ReadResource(context.Context, string) ([]sdkmcp.ResourceContent, error) {
+	return nil, nil
+}
+func (stubConn) Prompts(context.Context) ([]sdkmcp.Prompt, error) { return nil, nil }
+func (stubConn) GetPrompt(context.Context, string, map[string]string) (*sdkmcp.PromptResult, error) {
+	return nil, nil
+}
+func (stubConn) Alive() bool  { return true }
+func (stubConn) Close() error { return nil }
+
+type stubTool struct{ schema core.ToolSchema }
+
+func (s stubTool) Schema() core.ToolSchema { return s.schema }
+func (s stubTool) Run(context.Context, ai.ToolCall) (agent.Result, error) {
+	return agent.Result{}, nil
+}
+
+// NewServerSetForTestWithTools returns a server set with synthetic connected
+// servers exposing the provided tools, requiring no network or subprocesses.
+func NewServerSetForTestWithTools(serverTools map[string][]MCPTool) *ServerSet {
+	configs := make(map[string]ServerConfig, len(serverTools))
+	clients := make(map[string]*Client, len(serverTools))
+	for name, tools := range serverTools {
+		cfg := ServerConfig{Name: name, Command: "stub"}
+		configs[name] = cfg
+		coreTools := make([]core.Tool, len(tools))
+		for i, mt := range tools {
+			coreTools[i] = stubTool{schema: core.ToolSchema{
+				Name:        mt.Name,
+				Description: mt.Description,
+				Definition:  mt.InputSchema,
+			}}
+		}
+		clients[name] = &Client{
+			config:  cfg,
+			session: stubConn{},
+			tools:   coreTools,
+		}
+	}
+	return &ServerSet{
+		clients:    clients,
 		configs:    configs,
 		disabled:   make(map[string]bool),
 		connecting: make(map[string]bool),

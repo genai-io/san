@@ -254,7 +254,7 @@ func (q *asyncHookQueue) pop() (asyncHookRewake, bool) {
 
 func formatAsyncHookContinuationContext(result hook.AsyncHookResult, reason string) string {
 	return fmt.Sprintf(
-		"<background-hook-result>\nstatus: blocked\nevent: %s\nhook_type: %s\nhook_source: %s\nhook_name: %s\nreason: %s\ninstruction: Re-evaluate the plan before any further model or tool action.\n</background-hook-result>",
+		"<hook-result>\nstatus: blocked\nevent: %s\nhook_type: %s\nhook_source: %s\nhook_name: %s\nreason: %s\ninstruction: Re-evaluate the plan before any further model or tool action.\n</hook-result>",
 		result.Event,
 		result.HookType,
 		result.HookSource,

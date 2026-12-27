@@ -34,7 +34,7 @@ func TestBackgroundLaunchUsesInheritedConfiguration(t *testing.T) {
 	agentTool := NewAgentTool()
 	executor := &recordingExecutor{configOK: true}
 	agentTool.SetExecutor(executor)
-	result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Validate", "run_in_background": true}, ".")
+	result := agentTool.Execute(context.Background(), map[string]any{"name": "validator", "prompt": "Validate", "run_in_background": true}, ".")
 	if !result.Success || strings.Contains(result.Output, "General") || strings.Contains(result.Output, "Permissions:") {
 		t.Fatalf("launch exposed worker variants: %#v", result)
 	}
@@ -65,7 +65,7 @@ func TestAgentRejectsRemovedOverridesBeforeExecution(t *testing.T) {
 		executor := &recordingExecutor{configOK: true}
 		agentTool := NewAgentTool()
 		agentTool.SetExecutor(executor)
-		params := map[string]any{"prompt": "Inspect", field: "explore"}
+		params := map[string]any{"name": "inspector", "prompt": "Inspect", field: "explore"}
 		if _, err := agentTool.PreparePermission(context.Background(), params, "."); err == nil {
 			t.Fatalf("approval accepted removed %s argument", field)
 		}
@@ -90,7 +90,7 @@ func TestAgentToolPreservesUnfinishedResult(t *testing.T) {
 			}
 			agentTool := NewAgentTool()
 			agentTool.SetExecutor(executor)
-			result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Investigate"}, ".")
+			result := agentTool.Execute(context.Background(), map[string]any{"name": "investigator", "prompt": "Investigate"}, ".")
 			if result.Success || !strings.Contains(result.Output, "partial findings") || result.Error != "execution stopped" {
 				t.Fatalf("unfinished result lost output or status: %#v", result)
 			}
@@ -108,7 +108,7 @@ func TestAgentToolPreservesUnfinishedResult(t *testing.T) {
 func TestAgentToolExecutionErrorWithoutResult(t *testing.T) {
 	agentTool := NewAgentTool()
 	agentTool.SetExecutor(&recordingExecutor{configOK: true, runErr: errors.New("failed to initialize")})
-	result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Investigate"}, ".")
+	result := agentTool.Execute(context.Background(), map[string]any{"name": "investigator", "prompt": "Investigate"}, ".")
 	if result.Success || !strings.Contains(result.Error, "failed to initialize") {
 		t.Fatalf("startup failure = %#v", result)
 	}
@@ -117,7 +117,7 @@ func TestAgentToolExecutionErrorWithoutResult(t *testing.T) {
 func TestAgentToolRejectsMissingResult(t *testing.T) {
 	agentTool := NewAgentTool()
 	agentTool.SetExecutor(&recordingExecutor{emptyResult: true})
-	result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Investigate"}, ".")
+	result := agentTool.Execute(context.Background(), map[string]any{"name": "investigator", "prompt": "Investigate"}, ".")
 	if result.Success || result.Error == "" {
 		t.Fatalf("missing executor result must be an error: %#v", result)
 	}
@@ -129,8 +129,8 @@ func TestAgentToolExecutionErrorOverridesSuccess(t *testing.T) {
 		configOK: true, runErr: errors.New("provider unavailable"),
 		runResult: &tool.AgentExecResult{Success: true, Content: "partial findings"},
 	})
-	result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Investigate"}, ".")
-	if result.Success || result.Output != "partial findings" || result.Error != "provider unavailable" {
+	result := agentTool.Execute(context.Background(), map[string]any{"name": "investigator", "prompt": "Investigate"}, ".")
+	if result.Success || !strings.Contains(result.Output, "partial findings") || result.Error != "provider unavailable" {
 		t.Fatalf("execution error must win over the result's success flag: %#v", result)
 	}
 }
@@ -142,7 +142,7 @@ func TestAgentToolKeepsDisplayMetadataOutOfModelContext(t *testing.T) {
 		TotalInputTokens: 100, TotalOutputTokens: 25, Activity: []string{"Read(main.go)"},
 		AgentID: "child-1", OutputFile: "/tmp/child-1.jsonl",
 	}})
-	result := agentTool.Execute(context.Background(), map[string]any{"prompt": "Investigate"}, ".")
+	result := agentTool.Execute(context.Background(), map[string]any{"name": "investigator", "prompt": "Investigate"}, ".")
 	if !result.Success || result.Details == nil {
 		t.Fatalf("agent display metadata is missing: %#v", result)
 	}
@@ -151,7 +151,7 @@ func TestAgentToolKeepsDisplayMetadataOutOfModelContext(t *testing.T) {
 			t.Fatalf("display metadata leaked into model context: %q", result.FormatForLLM())
 		}
 	}
-	for _, evidence := range []string{"Verified finding", "child-1", "/tmp/child-1.jsonl"} {
+	for _, evidence := range []string{"Verified finding", "investigator", "/tmp/child-1.jsonl"} {
 		if !strings.Contains(result.FormatForLLM(), evidence) {
 			t.Fatalf("result lost evidence %q: %q", evidence, result.FormatForLLM())
 		}
@@ -231,21 +231,17 @@ func TestAgentToolApprovedParamsCarryResolvedConfiguration(t *testing.T) {
 	}
 }
 
-func TestAgentToolOmittedNameStaysEmpty(t *testing.T) {
+func TestAgentToolRequiresNameOnRun(t *testing.T) {
 	executor := &recordingExecutor{configOK: true}
 	agentTool := NewAgentTool()
 	agentTool.SetExecutor(executor)
 	params := map[string]any{"description": "Inspect code", "prompt": "Find references"}
 
-	if _, err := agentTool.PreparePermission(context.Background(), params, "."); err != nil {
-		t.Fatalf("PreparePermission() error: %v", err)
+	if _, err := agentTool.PreparePermission(context.Background(), params, "."); err == nil {
+		t.Fatal("PreparePermission() should require name")
 	}
-	if executor.selectedAgentName != "" {
-		t.Fatalf("omitted name lookup = %q, want empty", executor.selectedAgentName)
-	}
-	agentTool.Execute(context.Background(), params, ".")
-	if executor.runReq.Agent != "" {
-		t.Fatalf("omitted execution name = %q, want empty", executor.runReq.Agent)
+	if res := agentTool.Execute(context.Background(), params, "."); res.Success || !strings.Contains(res.Error, "name is required") {
+		t.Fatalf("Execute() without name = %+v, want error", res)
 	}
 }
 
@@ -330,6 +326,7 @@ func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
 
 	// Whitelisted model + effort succeeds and surfaces in approval metadata + request.
 	params := map[string]any{
+		"name":        "concurrency-reviewer",
 		"description": "Review concurrency",
 		"prompt":      "Review the diff",
 		"model":       "google:vertex/gemini-4-neon",
@@ -348,7 +345,7 @@ func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
 	}
 
 	// Omitting model shows "auto" in approval metadata and leaves req.Model empty for ClassifyTask fallback.
-	omitParams := map[string]any{"description": "Quick check", "prompt": "Find references"}
+	omitParams := map[string]any{"name": "quick-check", "description": "Quick check", "prompt": "Find references"}
 	permReq, err = agentTool.PreparePermission(context.Background(), omitParams, ".")
 	if err != nil || permReq.AgentMeta.Model != "auto" {
 		t.Fatalf("PreparePermission(omit) = (%+v, %v), want Model=auto", permReq, err)
@@ -356,10 +353,10 @@ func TestAgentAutoPoolWhitelistSchemaAndSelection(t *testing.T) {
 
 	// Non-pool model, disallowed effort, and non-string types fail closed before execution.
 	for _, bad := range []map[string]any{
-		{"description": "Bad model", "prompt": "Test", "model": "anthropic/claude-opus-4-7"},
-		{"description": "Bad effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": "medium"},
-		{"description": "Non-string model", "prompt": "Test", "model": 123},
-		{"description": "Non-string effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": true},
+		{"name": "w1", "description": "Bad model", "prompt": "Test", "model": "anthropic/claude-opus-4-7"},
+		{"name": "w2", "description": "Bad effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": "medium"},
+		{"name": "w3", "description": "Non-string model", "prompt": "Test", "model": 123},
+		{"name": "w4", "description": "Non-string effort", "prompt": "Test", "model": "google:vertex/gemini-4-neon", "effort": true},
 	} {
 		if _, err := agentTool.PreparePermission(context.Background(), bad, "."); err == nil {
 			t.Fatalf("PreparePermission(%v) unexpectedly succeeded", bad)

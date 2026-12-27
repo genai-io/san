@@ -14,7 +14,7 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
-func TestSendMessageMissingRouteAfterRetirement(t *testing.T) {
+func TestAgentSendMissingRouteAfterRetirement(t *testing.T) {
 	for _, scenario := range []string{"completed", "failed", "running", "denied", "changed attempt", "replaced task", "peer"} {
 		t.Run(scenario, func(t *testing.T) {
 			mail.Reset()
@@ -25,12 +25,15 @@ func TestSendMessageMissingRouteAfterRetirement(t *testing.T) {
 				ctx = tool.WithAgentID(ctx, "peer")
 			}
 			executor := &continuationExecutor{}
-			sender := NewSendMessageTool()
-			sender.SetExecutor(executor)
+			agentTool := NewAgentTool()
+			agentTool.SetExecutor(executor)
 			checks := 0
-			adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(context.Context, string, map[string]any) (bool, string) {
-				checks++
-				return scenario != "denied", "denied by policy"
+			adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, _ string, input map[string]any) (bool, string) {
+				if _, isCont := input["_continuation"]; isCont {
+					checks++
+					return scenario != "denied", "denied by policy"
+				}
+				return true, ""
 			})))
 			calls := 0
 			mail.RegisterAccept(worker.GetID(), func(mail.Message) error {
@@ -49,13 +52,13 @@ func TestSendMessageMissingRouteAfterRetirement(t *testing.T) {
 				}
 				if scenario == "replaced task" {
 					task.Default().Remove(worker.GetID())
-					task.Default().CreateAgentTask(worker.GetID(), "replacement", "new work", ctx, nil)
+					task.Default().CreateAgentTask(worker.GetID(), "reviewer", "new work", ctx, nil)
 				}
 				mail.Unregister(worker.GetID())
 				return mail.ErrNoRecipient
 			})
-			input, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "follow up"})
-			_, err := adapted.Run(ctx, ai.ToolCall{ID: "retired-route", Name: tool.ToolSendMessage, Input: string(input)})
+			input, _ := json.Marshal(map[string]string{"action": "continue", "name": "reviewer", "prompt": "follow up"})
+			_, err := adapted.Run(ctx, ai.ToolCall{ID: "retired-route", Name: tool.ToolAgent, Input: string(input)})
 			if calls != 1 {
 				t.Fatalf("retried missing route %d times", calls)
 			}
@@ -73,13 +76,13 @@ func TestSendMessageMissingRouteAfterRetirement(t *testing.T) {
 					t.Fatalf("retirement bypassed permission: %v checks=%d", err, checks)
 				}
 			} else if checks != 0 {
-				t.Fatalf("ineligible missing route reached Agent gate %d times", checks)
+				t.Fatalf("ineligible missing route reached continuation gate %d times", checks)
 			}
 		})
 	}
 }
 
-func TestSendMessageClosingHandoff(t *testing.T) {
+func TestAgentSendClosingHandoff(t *testing.T) {
 	for _, scenario := range []string{"wait", "canceled", "denied", "changed attempt", "peer", "stopped", "full during completion", "rejected during completion"} {
 		t.Run(scenario, func(t *testing.T) {
 			mail.Reset()
@@ -91,15 +94,18 @@ func TestSendMessageClosingHandoff(t *testing.T) {
 				ctx = tool.WithAgentID(ctx, "peer")
 			}
 			executor := &continuationExecutor{}
-			sender := NewSendMessageTool()
-			sender.SetExecutor(executor)
+			agentTool := NewAgentTool()
+			agentTool.SetExecutor(executor)
 			checks := 0
-			adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, input map[string]any) (bool, string) {
-				checks++
-				if name != tool.ToolAgent || worker.GetStatus().Status != task.StatusCompleted {
-					t.Errorf("permission checked before exact execution retired: %s %+v", name, worker.GetStatus())
+			adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, input map[string]any) (bool, string) {
+				if _, isCont := input["_continuation"]; isCont {
+					checks++
+					if name != tool.ToolAgent || worker.GetStatus().Status != task.StatusCompleted {
+						t.Errorf("permission checked before exact execution retired: %s %+v", name, worker.GetStatus())
+					}
+					return scenario != "denied", "denied by policy"
 				}
-				return scenario != "denied", "denied by policy"
+				return true, ""
 			})))
 			entered := make(chan struct{})
 			calls := 0
@@ -127,10 +133,10 @@ func TestSendMessageClosingHandoff(t *testing.T) {
 				}
 				return mail.ErrInboxClosing
 			})
-			input, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "follow up"})
+			input, _ := json.Marshal(map[string]string{"action": "continue", "name": "reviewer", "prompt": "follow up"})
 			done := make(chan error, 1)
 			go func() {
-				_, err := adapted.Run(ctx, ai.ToolCall{ID: "handoff", Name: tool.ToolSendMessage, Input: string(input)})
+				_, err := adapted.Run(ctx, ai.ToolCall{ID: "handoff", Name: tool.ToolAgent, Input: string(input)})
 				done <- err
 			}()
 			<-entered
@@ -147,12 +153,20 @@ func TestSendMessageClosingHandoff(t *testing.T) {
 				}
 				return
 			}
-			want := map[string]string{"canceled": "context canceled", "denied": "denied by policy", "changed attempt": "execution changed", "peer": "owning main", "stopped": "deliberately stopped", "full during completion": "recipient inbox is full", "rejected during completion": "recipient rejected the message"}[scenario]
+			want := map[string]string{
+				"canceled":                   "context canceled",
+				"denied":                     "denied by policy",
+				"changed attempt":            "execution changed",
+				"peer":                       "owning main",
+				"stopped":                    "terminated",
+				"full during completion":     "maximum number of unread messages",
+				"rejected during completion": "rejected",
+			}[scenario]
 			if err == nil || !strings.Contains(err.Error(), want) || executor.runReq.ResumeTaskID != "" {
 				t.Fatalf("unsafe handoff: err=%v req=%+v, want %q", err, executor.runReq, want)
 			}
 			if scenario != "denied" && checks != 0 {
-				t.Fatalf("ineligible handoff reached Agent gate %d times", checks)
+				t.Fatalf("ineligible handoff reached continuation gate %d times", checks)
 			}
 		})
 	}

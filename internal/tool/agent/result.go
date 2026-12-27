@@ -2,19 +2,22 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/genai-io/san/internal/tool"
 )
 
-// The parent needs findings and inspection pointers; usage and activity travel
-// separately in Details, so the UI never has to parse the worker's prose.
-func formatForegroundAgentResult(result *tool.AgentExecResult) string {
+func formatForegroundAgentResult(requestedName string, result *tool.AgentExecResult) string {
 	output := result.Content
-	if result.Identity.ID != "" {
-		output += fmt.Sprintf("\n\nTask ID: %s", result.Identity.ID)
+	name := strings.TrimSpace(result.AgentName)
+	if name == "" {
+		name = strings.TrimSpace(result.Identity.Name)
 	}
-	if result.AgentID != "" {
-		output += fmt.Sprintf("\n\nAgentID: %s", result.AgentID)
+	if name == "" {
+		name = strings.TrimSpace(requestedName)
+	}
+	if name != "" {
+		output += fmt.Sprintf("\n\nAgent: %s", name)
 	}
 	if result.OutputFile != "" {
 		output += "\n\nTranscript: " + result.OutputFile

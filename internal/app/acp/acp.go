@@ -152,6 +152,7 @@ type acpSession struct {
 	reminders          *reminder.Queue
 	toolResponses      sync.Map
 	mcp                *mcp.ServerSet
+	mcpPolicyMu        sync.RWMutex
 	mcpPolicy          setting.MCPPolicy
 	deferredOverrides  map[string]bool
 	mcpExposureLocked  mcp.ExposureMode

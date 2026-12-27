@@ -902,8 +902,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			h.recordInferenceUsage(e.Response)
 			colors := h.agentColors()
 			for _, tc := range e.Response.ToolCalls() {
-				h.reserveAgentCallIdentity(tc.ID, tc.Name, string(tc.Input))
-				node := chat.NewToolCall(tc.ID, tc.Name, string(tc.Input), h.bashPreviewLines, h.agentPreviewLines)
+				effName, effInput := tool.ResolveToolCall(tc.Name, string(tc.Input))
+				h.reserveAgentCallIdentity(tc.ID, effName, effInput)
+				node := chat.NewToolCall(tc.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
 				h.bindImageCardActions(node)
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
@@ -911,7 +912,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				if h.promptActive() {
 					node.SetDockedModalActive(true)
 				}
-				if tool.IsAgentToolName(tc.Name) {
+				if tool.IsAgentToolName(effName) {
 					node.SetAgentContext(h.agentIdentities, colors)
 				}
 				h.activeTools[tc.ID] = node
@@ -926,7 +927,8 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case sdkagent.ToolStart:
 		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
-			tc.SetInput(e.Args)
+			_, effArgs := tool.ResolveToolCall(e.Name, e.Args)
+			tc.SetInput(effArgs)
 		}
 		h.updateDeskLiveTool(e.Name, e.Args, compactDeskToolDetail(e.Args), "", true)
 		h.syncDeskState()

@@ -11,13 +11,13 @@ import (
 func TestParentToolSourceUsesOwnerCatalogue(t *testing.T) {
 	var runtime Runtime
 	startup := []core.ToolSchema{{Name: "startup-only"}}
-	tools := runtime.ParentToolSource(nil, startup)
+	tools := runtime.ParentToolSource(nil, startup, []string{"WebSearch"})
 	startup[0].Name = "changed"
 	tools()[0] = "changed"
-	if got := tools(); !slices.Equal(got, []string{"startup-only"}) {
+	if got := tools(); !slices.Equal(got, []string{"startup-only", "WebSearch"}) {
 		t.Fatalf("startup catalogue was not isolated: %v", got)
 	}
-	other := runtime.ParentToolSource(new(session.Session), startup)
+	other := runtime.ParentToolSource(new(session.Session), startup, nil)
 	if err := runtime.Start(BuildParams{Provider: stubProvider{}, ModelID: "m"}, nil); err != nil {
 		t.Fatal(err)
 	}

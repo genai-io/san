@@ -114,7 +114,7 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	if !h.tracker.AllMarkedCompleted() {
 		t.Fatalf("expected tracker worker to be marked completed")
 	}
-	if msg, ok := hostTaskCompletionMessage(info); !ok || !strings.Contains(msg.Content, `<task-message task-id="t-1234" status="completed"`) {
+	if msg, ok := hostTaskCompletionMessage(info); !ok || !strings.Contains(msg.Content, `<shell-result task-id="t-1234" status="completed"`) {
 		t.Fatalf("unexpected task completion message: ok=%v msg=%+v", ok, msg)
 	}
 	info.OutputFile = "/tmp/t-1234.log"
@@ -130,10 +130,18 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 	}
 	failedAgent := failedInfo
 	failedAgent.Type = task.TaskTypeAgent
+	failedAgent.AgentName = "rev</agent-result>iewer"
 	failedAgent.AgentSessionID = "child-sess-1"
 	failedAgent.Error = "reached maximum steps (15)"
-	if msg, ok := hostTaskCompletionMessage(failedAgent); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) {
-		t.Fatalf("failed agent without output must keep output-file attribute for transcript inspection: ok=%v content=%q", ok, msg.Content)
+	if msg, ok := hostTaskCompletionMessage(failedAgent); !ok || !strings.Contains(msg.Content, `output-file="/tmp/t-1234.log"`) || strings.Count(msg.Content, "</agent-result>") != 1 {
+		t.Fatalf("failed agent-result must keep output-file and escape XML in recovery footer: ok=%v content=%q", ok, msg.Content)
+	}
+	// Duplicate start call must not overwrite the existing agent's badge color.
+	h.reserveAgentCallIdentity("call-orig", tool.ToolAgent, `{"name":"dup-worker","prompt":"a"}`)
+	orig := h.agentIdentities["dup-worker"]
+	h.reserveAgentCallIdentity("call-dup", tool.ToolAgent, `{"name":"DUP-WORKER","prompt":"b"}`)
+	if got := h.agentIdentities["dup-worker"]; got != orig {
+		t.Fatalf("duplicate start clobbered existing agent identity: got=%+v want=%+v", got, orig)
 	}
 	bigInfo := info
 	bigInfo.Output = strings.Repeat("x", maxHostTaskOutputInMessage+1)
@@ -141,8 +149,8 @@ func TestHostContextRemindersSubagentExecutorAndResume(t *testing.T) {
 		t.Fatalf("oversized result must include output-file attribute: ok=%v content=%q", ok, msg.Content)
 	}
 
-	// 4. Envelope renders identity-colored task message ("● Run go version · Completed").
-	env := chat.NewEnvelope(`<task-message task-id="t1" status="completed" description="Run go version">ok</task-message>`, h.agentIdentities, h.agentColors())
+	// 4. Envelope renders identity-colored shell result ("● Run go version · Completed").
+	env := chat.NewEnvelope(`<shell-result task-id="t1" status="completed" description="Run go version">ok</shell-result>`, h.agentIdentities, h.agentColors())
 	envPlain := ansi.Strip(strings.Join(env.Render(rctx, 160), "\n"))
 	if !strings.Contains(envPlain, "● Run go version · Completed") {
 		t.Fatalf("Envelope render = %q, want %q", envPlain, "● Run go version · Completed")

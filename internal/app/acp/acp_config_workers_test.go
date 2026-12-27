@@ -92,7 +92,7 @@ func TestACPConfigurationCannotWidenRunningWorkerPolicy(t *testing.T) {
 			}
 			return aitest.Asks(ai.ToolCall{ID: "write", Name: "Write", Input: `{"file_path":"result.txt","content":"must not write"}`})(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		return acpChoice("allow_once"), nil

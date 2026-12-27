@@ -199,7 +199,7 @@ func TestAsyncHookCallbackPreservesBackgroundHookContextBlock(t *testing.T) {
 		HookSource: "project",
 		HookName:   "policy-guard",
 	}, "unsafe command")
-	if !strings.Contains(ctxBlock, "<background-hook-result>") || !strings.Contains(ctxBlock, "policy-guard") || !strings.Contains(ctxBlock, "unsafe command") {
+	if !strings.Contains(ctxBlock, "<hook-result>") || !strings.Contains(ctxBlock, "policy-guard") || !strings.Contains(ctxBlock, "unsafe command") {
 		t.Fatalf("unexpected async hook context block:\n%s", ctxBlock)
 	}
 }

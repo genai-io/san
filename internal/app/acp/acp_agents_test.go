@@ -47,7 +47,7 @@ func TestACPAgentExecution(t *testing.T) {
 				if hasResult(req) {
 					return aitest.Says("parent completed")(ctx, req)
 				}
-				return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"prompt":"WORKER_BRIEF","description":"worker test","run_in_background":%t}`, background)})(ctx, req)
+				return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","description":"worker test","run_in_background":%t}`, background)})(ctx, req)
 			})
 			f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 				approvals.Add(1)
@@ -91,7 +91,7 @@ func TestACPAgentPermissionOwnership(t *testing.T) {
 					if workerRequest(req) {
 						return aitest.Asks(ai.ToolCall{ID: "write", Name: "Write", Input: `{"file_path":"result.txt","content":"worker write"}`})(ctx, req)
 					}
-					return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
+					return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
 				})
 				f := newACPFixture(t, driver, func(_ context.Context, r protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 					if r.ToolCall.ToolCallID == "write" {
@@ -148,7 +148,7 @@ func TestACPAgentDisconnectReaps(t *testing.T) {
 		if hasResult(req) {
 			return aitest.Says("launched")(ctx, req)
 		}
-		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
+		return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: `{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":true}`})(ctx, req)
 	})
 	f := newACPFixture(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 		return acpChoice("allow_once"), nil

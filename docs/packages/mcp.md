@@ -5,83 +5,60 @@ layer: feature
 
 # mcp
 
-Model Context Protocol (MCP) client — connects to external MCP servers,
-lists their tools, and routes tool calls to the corresponding server.
+Model Context Protocol (MCP) client connecting external `stdio` / HTTP servers,
+resolving deferred exposure policy, and dispatching tool, resource, and prompt
+calls.
 
 ## Purpose
 
-MCP is how San talks to **external** tool providers (file system
-servers, GitHub servers, custom user servers, …). Each configured MCP
-server is a separate subprocess (`stdio`) or HTTP endpoint that publishes
-a list of tools; this package maintains the connection, surfaces those
-tools as `core.ToolSchema` to the agent loop, and dispatches calls
-through `ServerSet.CallTool`.
-
-Config lives at `<project>/.san/mcp.json` (San) or
-`<project>/.claude/mcp_servers.json` (Claude-compat).
-
-When launched at a worktree root, native project configuration comes from that
-worktree's `.san/mcp.json`, not the main checkout's copy. Git-tracked configuration
-is available when present in the checked-out commit; uncommitted/ignored files are
-not automatically shared, and subsequent edits are independent. Missing project
-configuration does not trigger a main-checkout fallback. User-level configuration
-and the existing `mcp.local.json` compatibility precedence remain unchanged.
-Workspace trust still gates project servers; loading configuration does not connect
-or execute them. Session-owned MCP processes use the session's execution directory.
+Connects San to external MCP servers configured in `<project>/.san/mcp.json`
+(or `.claude/mcp_servers.json` / user config / plugins), exposes their tools as
+`core.ToolSchema`, and routes invocations through `ServerSet.CallTool`.
 
 ## Contract
 
-`mcp.ServerSet` holds the configured servers by name, including disabled or
-not-yet-connected servers. Each live connection belongs to one server in the
-set. `List` shows the servers; `Connect` and `Disconnect` change their live
-connections. `ToolSchemas` lists only real MCP server tools, `CallTool` routes
-calls to the owning server, and `Resources` / `ResourceTemplates` /
-`ReadResource` / `Prompts` / `GetPrompt` expose direct access to MCP resources
-and prompts. Following the MCP specification's control model:
+`mcp.ServerSet` tracks configured servers by name (enabled, disabled, or
+disconnected). `List`, `Connect`, `Disconnect`, `ToolSchemas`, and `CallTool`
+manage live connections and dispatch. `mcp.Default()` returns the shared set;
+`mcp.NewSession(...)` creates a session-owned set.
 
-- **Tools** (model-controlled): exposed as `mcp__<server>__<tool>` via `ToolSchemas` + `AsCoreTools`.
-- **Resources** (application-controlled): exposed via host-level `ListMcpResources` and `ReadMcpResource` tools (`ResourceTools` / `AsCoreTools`) only when a connected server advertises resources or URI templates.
-- **Prompts** (user-controlled): exposed in the TUI as dynamic slash commands (`/mcp__<server>__<prompt>`), rather than injected into the model's tool list.
+### Deferred Tool Loading & Exposure Policy
 
-### Deferred Tool Loading
+`mcp.json` stays 100% standard. San exposure policy lives in `settings.json`:
 
-`mcp.json` stays standard; loading policy lives in `settings.json` (`deferredTools`, `mcp.{toolLoading, autoDeferTools, autoDeferPercent}`, env `SAN_MCP_TOOL_LOADING`) with defaults in `internal/setting/tool_defaults.go`:
+- `deferredTools`: per-tool overrides for built-in and MCP tools (`true` defers; `false` pins MCP tools `★ direct`).
+- `mcp.toolLoading`: `"auto"` (default), `"deferred"`, or `"direct"` (`SAN_MCP_TOOL_LOADING` overrides).
+- `mcp.autoDeferTools`: tool-count threshold (default `15`, `0` disables).
+- `mcp.autoDeferPercent`: context-window percentage threshold (default `5`, `0` disables; `8000`-token fallback when window is unknown).
 
-- **Direct**: `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`.
-- **Deferred**: `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage`; MCP defaults to `auto` (`>15` tools or `>5%` context, `8000` token fallback).
-- **Disabled**: `Cron`, `AgentStop`, secondary Windows shell.
+`ResolveExposure` locks exposure while the prompt cache is warm and
+re-evaluates only on cold-cache boundaries (start, `/clear`, `/resume`,
+`/compact`, physical `/model` switch). Deferred tools are served via
+`ToolSearch` (discovery) and `ToolCall` (proxy when ON; Promote mode when OFF),
+with a compact bare-name directory in `reminder.ProviderDeferredTools`.
 
-Exposure locks during warm-cache turns and re-evaluates on cold-cache boundaries (start, `/clear`, `/resume`, `/compact`, `/model`). Deferred tools run via `ToolSearch` + `ToolCall` (proxy mode, cache-stable, permissions/hooks unwrap to canonical targets). Disabling `ToolCall` in `/tools` switches `ToolSearch` to **promote mode** (loads matched tools directly into `req.Tools`).
+## Internals & Lifecycle
 
-`mcp.Default()` returns the package-level set. `mcp.NewSession(...)` creates
-a separate set for a session. Tests can replace the default with `SetDefault`
-or restore an empty set with `ResetDefault`.
-
-## Lifecycle
-
-- Construction: `Initialize(Options{CWD, PluginServers})` reads config,
-  merges plugin-supplied servers, but does **not** connect.
-- Per-connect: `ConnectAll(ctx)` connects enabled servers in order. On a connection
-  failure it closes the owned clients and returns an error.
-- Reload: `/mcp` slash command edits config and reconnects.
-- Concurrency: the server set is mutex-protected; per-client message routing
-  is goroutine-safe.
+- `Initialize(Options{CWD, PluginServers})` loads config without connecting;
+  worktrees read their own checked-out `.san/mcp.json` without falling back to
+  the main checkout, gated by workspace trust.
+- `ConnectAll(ctx)` connects enabled servers; `/mcp` (tab 2 of `/tools`)
+  manages servers and exposure policy live.
+- Oversized `mcp__*` outputs (direct or `ToolCall`-proxied) cap at 24 KB in
+  `runtime.ToolOutputPolicy` with a lossless structural JSON preview and
+  persisted file path.
+- Mutex-protected server map; goroutine-safe per-client routing.
 
 ## Tests
 
 ```
-internal/mcp/config_test.go               — config parse/merge.
-internal/mcp/worktree_config_test.go      — checked-out config, isolated edits, trust and runtime cwd.
-internal/mcp/server_set_connecting_test.go  — connect/disconnect cycles.
-internal/mcp/resources_prompts_test.go    — MCP resources/prompts unit tests and live ontomcp integration.
-internal/mcp/hooks_test.go                — lifecycle hook emission.
+internal/mcp/policy_test.go                — exposure mode thresholds and pinning.
+internal/mcp/worktree_config_test.go       — worktree config isolation and trust.
+internal/mcp/server_set_connecting_test.go — connect/disconnect lifecycle.
 ```
 
 ## See Also
 
 - Code: `internal/mcp/`
-- Tools: [`packages/tool.md`](tool.md) (MCP tools register here via `core_adapter`)
-- Plugins: [`packages/plugin.md`](plugin.md) (plugins can ship MCP servers)
-- Reference: [`guides/configuration.md`](../guides/configuration.md)
-- Concepts: [`concepts/extension-model.md`](../concepts/extension-model.md)
+- Related: [`packages/tool.md`](tool.md), [`guides/configuration.md`](../guides/configuration.md)
 - Layer: `feature`

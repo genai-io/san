@@ -14,6 +14,7 @@ import (
 // It implements the BackgroundTask interface
 type AgentTask struct {
 	parentSessionID string // fixed before registration
+	createdSeq      uint64 // fixed under RunSet.mu on registration
 
 	ID          string     // Unique task ID
 	AgentName   string     // Exact optional agent name
@@ -391,6 +392,7 @@ func (t *AgentTask) statusLocked() TaskInfo {
 		Progress:         t.progress,
 		Activity:         append([]string(nil), t.activity...),
 		AgentName:        t.AgentName,
+		CreatedSeq:       t.createdSeq,
 		PermissionMode:   t.permissionMode,
 		SourceMessageSeq: t.sourceMessageSeq,
 		AgentSessionID:   t.SessionID,

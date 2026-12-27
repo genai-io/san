@@ -15,29 +15,28 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
-func TestNativeSendMessageAcceptedInputProvenance(t *testing.T) {
+func TestNativeAgentSendAcceptedInputProvenance(t *testing.T) {
 	ctx := context.Background()
-	store, parent := continuationSessions(t, "owner")
+	store, source := continuationSessions(t, "owner")
+	message := core.UserMessage("parent instruction", nil)
+	message.ID = core.NewMessageID()
+	if err := source.Append(ctx, session.Event{Payload: session.MessageAppendPayload{Messages: []ai.Message{message}}}); err != nil {
+		t.Fatal(err)
+	}
 	recipient, err := store.Create(ctx, session.CreateOptions{AgentID: "recipient"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer recipient.Close()
 	route := task.NewID()
-	senderDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "interim-send", Name: tool.ToolSendMessage, Input: `{"to":"` + route + `","message":"interim report"}`}), aitest.Says("sender final answer"))
-	sender := NewExecutor(continuationProvider{senderDriver}, t.TempDir(), "aitest", nil)
-	sender.SetParentPermissionMode(func() PermissionMode { return PermissionBypass })
-	sender.SetDisabledTools(map[string]bool{tool.ToolSendMessage: false})
-	if err := sender.SetSessions(store, parent); err != nil {
-		t.Fatal(err)
-	}
-	var senderResult *AgentResult
+	bg := task.Default().CreateAgentTask(route, "prov-worker", "test", task.WithSessionID(ctx, source.ID()), func() {})
+	t.Cleanup(func() { task.Default().Remove(route) })
+
 	receiverDriver := aitest.New(func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
-		var sendErr error
-		senderResult, sendErr = sender.Run(ctx, tool.AgentExecRequest{Prompt: "send interim report", ParentToolCallID: "spawn-sender"})
-		if sendErr != nil {
-			t.Error(sendErr)
-			return aitest.Fails(sendErr)(ctx, req)
+		callCtx := tool.WithMessageSource(task.WithSessionID(ctx, source.ID()), source.ID(), 2)
+		sent := agenttools.NewAgentTool().Execute(callCtx, map[string]any{"action": "continue", "name": "prov-worker", "prompt": "interim report"}, ".")
+		if !sent.Success {
+			t.Errorf("Agent(action=send) failed: %s", sent.Error)
 		}
 		return aitest.Says("receiver first answer")(ctx, req)
 	}, aitest.Says("receiver processed report"))
@@ -45,28 +44,21 @@ func TestNativeSendMessageAcceptedInputProvenance(t *testing.T) {
 	ag := core.NewAgent(core.Config{Inference: core.InferenceConfig{ResolveClient: func([]core.Message) (*ai.Client, error) { return receiverDriver.Client(), nil }}, System: core.NewSystem(), Tools: core.NewTools(), MaxSteps: 2, OutboxBuf: -1, InferenceAdmission: recorder.InferenceAdmission, ToolAdmission: recorder.ToolAdmission, OutputAdmission: recorder.OutputAdmission, OnEvent: recorder.RecordEvent})
 	ag.Append(core.UserMessage("recipient initial task", nil))
 	result, err := runWithInbox(ctx, ag, route, 2, recipient)
+	bg.Complete(err)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if recorder.Err() != nil {
 		t.Fatal(recorder.Err())
 	}
-	if result.Content != "receiver processed report" || senderResult == nil {
+	if result.Content != "receiver processed report" {
 		t.Fatalf("exchange failed: %+v", result)
-	}
-	sent, err := store.Read(ctx, senderResult.AgentID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, ok := sent.ToolCallSource("interim-send")
-	if !ok || source.Session != senderResult.AgentID || source.Seq == senderResult.SourceMessageSeq {
-		t.Fatalf("interim source fabricated from final answer: %+v", source)
 	}
 	projection := recipient.Snapshot()
 	accepted := 0
 	var deliveredID string
 	for _, event := range projection.Events() {
-		if event.Source == nil || event.Source.Session != source.Session || event.Source.Seq != source.Seq {
+		if event.Source == nil || event.Source.Session != source.ID() || event.Source.Seq != 2 {
 			continue
 		}
 		payload, ok := event.Payload.(*session.MessageAppendPayload)
@@ -107,6 +99,8 @@ func TestSourcedInboxRejectsInvalidOrClosedStorageWithoutSendAck(t *testing.T) {
 			}
 			defer recipient.Close()
 			route := task.NewID()
+			bg := task.Default().CreateAgentTask(route, "reject-worker", "test", task.WithSessionID(ctx, source.ID()), func() {})
+			t.Cleanup(func() { task.Default().Remove(route) })
 			d := aitest.New(func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
 				seq := uint64(2)
 				if kind == "closed" {
@@ -120,8 +114,8 @@ func TestSourcedInboxRejectsInvalidOrClosedStorageWithoutSendAck(t *testing.T) {
 				if kind == "incomplete-source" {
 					seq = 0
 				}
-				callCtx := tool.WithMessageSource(tool.WithAgentID(ctx, "sender"), source.ID(), seq)
-				sent := agenttools.NewSendMessageTool().Execute(callCtx, map[string]any{"to": route, "message": "must reject"}, ".")
+				callCtx := tool.WithMessageSource(task.WithSessionID(ctx, source.ID()), source.ID(), seq)
+				sent := agenttools.NewAgentTool().Execute(callCtx, map[string]any{"action": "continue", "name": "reject-worker", "prompt": "must reject"}, ".")
 				if sent.Success {
 					t.Errorf("positive send acknowledgement despite %s: %+v", kind, sent)
 				}
@@ -129,7 +123,12 @@ func TestSourcedInboxRejectsInvalidOrClosedStorageWithoutSendAck(t *testing.T) {
 			})
 			ag := core.NewAgent(core.Config{Inference: core.InferenceConfig{ResolveClient: func([]core.Message) (*ai.Client, error) { return d.Client(), nil }}, System: core.NewSystem(), Tools: core.NewTools(), MaxSteps: 1, OutboxBuf: -1})
 			ag.Append(core.UserMessage("initial task", nil))
-			if _, err := runWithInbox(ctx, ag, route, 1, recipient); err != nil {
+			err = func() error {
+				_, runErr := runWithInbox(ctx, ag, route, 1, recipient)
+				return runErr
+			}()
+			bg.Complete(err)
+			if err != nil {
 				t.Fatal(err)
 			}
 			for _, m := range ag.Messages() {

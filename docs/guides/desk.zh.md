@@ -95,7 +95,7 @@ Desk 采用「静态前缀 + 低频稳定名录 Push + 按需实时状态 Pull +
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
          + <behavior> + <rules>（Desk 工具编排 · DeskSession(status) 拉实时状态 · <desk-report untrusted="true"> 安全规则）
 Tools:   DeskSession, DeskMessage, DeskGroup, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
-         （已关闭 Edit/Write/Agent/AgentStop/SendMessage/Skill/Cron/WebSearch/WebFetch 及单仓项目记忆）
+         （已关闭 Edit/Write/Agent/SendMessage/Skill/Cron/WebSearch/WebFetch 及单仓项目记忆）
 
 [Turn 1 — 用户问“现在各会话在干嘛？”]
 User:    现在各会话在干嘛？
