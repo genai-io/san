@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +32,7 @@ type RunSet struct {
 	active    atomic.Int64
 	mu        sync.RWMutex
 	tasks     map[string]BackgroundTask
+	nextSeq   uint64
 	outputDir string
 	sessionID string
 }
@@ -59,6 +61,43 @@ func (m *RunSet) CreateAgentTask(id, agentName, description string, ctx context.
 	task.parentSessionID = m.ownerSession(ctx)
 	m.RegisterTask(task)
 	return task
+}
+
+// TryCreateAgentTask atomically checks that no running agent with the same name
+// (case-insensitive) exists in the same parent session, then registers the new
+// background agent task. Completed, failed, or killed agents do not block
+// starting a fresh instance with the same name.
+func (m *RunSet) TryCreateAgentTask(id, agentName, description string, ctx context.Context, cancel context.CancelFunc) (*AgentTask, error) {
+	owner := m.ownerSession(ctx)
+	t := NewAgentTask(id, agentName, description, ctx, cancel, m.outputPath(id))
+	t.parentSessionID = owner
+	if err := m.registerUniqueAgent(t); err != nil {
+		return nil, err
+	}
+	notifyTaskCreated(t.GetStatus())
+	return t, nil
+}
+
+func (m *RunSet) registerUniqueAgent(t *AgentTask) error {
+	trimmed := strings.TrimSpace(t.AgentName)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if trimmed != "" {
+		for _, existing := range m.tasks {
+			if existing.GetType() != TaskTypeAgent {
+				continue
+			}
+			info := existing.GetStatus()
+			sameOwner := t.parentSessionID == "" || info.ParentSessionID == "" || info.ParentSessionID == t.parentSessionID
+			if sameOwner && info.Status == StatusRunning && strings.EqualFold(strings.TrimSpace(info.AgentName), trimmed) {
+				return fmt.Errorf("agent %q is already running; use action=\"continue\" to steer it, or pick a different name", trimmed)
+			}
+		}
+	}
+	m.nextSeq++
+	t.createdSeq = m.nextSeq
+	m.tasks[t.GetID()] = t
+	return nil
 }
 
 // SetOutputDir changes only this run set's output store. Multiple run sets can
@@ -90,6 +129,10 @@ func (m *RunSet) outputPath(taskID string) string {
 // RegisterTask registers an existing task
 func (m *RunSet) RegisterTask(task BackgroundTask) {
 	m.mu.Lock()
+	if at, ok := task.(*AgentTask); ok && at.createdSeq == 0 {
+		m.nextSeq++
+		at.createdSeq = m.nextSeq
+	}
 	m.tasks[task.GetID()] = task
 	m.mu.Unlock()
 
@@ -219,7 +262,21 @@ func (m *RunSet) CreateForegroundAgentTask(id, name, description string, ctx con
 	t.parentSessionID = m.ownerSession(ctx)
 	t.foreground = true
 	m.mu.Lock()
+	m.nextSeq++
+	t.createdSeq = m.nextSeq
 	m.tasks[id] = t
 	m.mu.Unlock()
 	return t
+}
+
+// TryCreateForegroundAgentTask atomically enforces per-session agent name
+// uniqueness before registering a foreground agent task.
+func (m *RunSet) TryCreateForegroundAgentTask(id, name, description string, ctx context.Context, cancel context.CancelFunc) (*AgentTask, error) {
+	t := NewAgentTask(id, name, description, ctx, cancel, m.outputPath(id))
+	t.parentSessionID = m.ownerSession(ctx)
+	t.foreground = true
+	if err := m.registerUniqueAgent(t); err != nil {
+		return nil, err
+	}
+	return t, nil
 }

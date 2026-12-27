@@ -360,13 +360,14 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				h.view.Document.Append(am)
 			}
 			for _, call := range msg.ToolCalls {
+				effName, effInput := tool.ResolveToolCall(call.Name, call.Input)
 				if trackLive {
-					h.reserveAgentCallIdentity(call.ID, call.Name, call.Input)
+					h.reserveAgentCallIdentity(call.ID, effName, effInput)
 					if det, ok := toolDetails[call.ID]; ok {
 						h.bindAgentResultIdentity(call.ID, det)
 					}
 				}
-				tc := chat.NewToolCall(call.ID, call.Name, call.Input, h.bashPreviewLines, h.agentPreviewLines)
+				tc := chat.NewToolCall(call.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
 				h.bindImageCardActions(tc)
 				tc.SetReplayed()
 				tc.SetExpanded(h.expanded)
@@ -376,7 +377,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				if memberColors != nil {
 					tc.SetMemberColors(memberColors)
 				}
-				if trackLive && tool.IsAgentToolName(call.Name) {
+				if trackLive && tool.IsAgentToolName(effName) {
 					tc.SetAgentContext(identities, colors)
 				}
 				if res, ok := results[call.ID]; ok {

@@ -18,7 +18,7 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
-func TestParentBuildSendMessageContinuesOriginalChildWithNativeSource(t *testing.T) {
+func TestParentBuildAgentSendContinuesOriginalChildWithNativeSource(t *testing.T) {
 	ctx := context.Background()
 	store, parent := continuationSessions(t, "owner")
 	d := aitest.New(aitest.Says("first answer"), aitest.Says("continued answer"))
@@ -27,7 +27,7 @@ func TestParentBuildSendMessageContinuesOriginalChildWithNativeSource(t *testing
 	if err := e.SetSessions(store, parent); err != nil {
 		t.Fatal(err)
 	}
-	worker, err := e.RunBackground(tool.AgentExecRequest{Prompt: "original task", ParentToolCallID: "original-launch"})
+	worker, err := e.RunBackground(tool.AgentExecRequest{Agent: "source-worker", Prompt: "original task", ParentToolCallID: "original-launch"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,17 +39,17 @@ func TestParentBuildSendMessageContinuesOriginalChildWithNativeSource(t *testing
 	if before.Error != "" {
 		t.Fatal(before.Error)
 	}
-	originalTool, ok := tool.Get(tool.ToolSendMessage)
+	originalTool, ok := tool.Get(tool.ToolAgent)
 	if !ok {
-		t.Fatal("SendMessage not registered")
+		t.Fatal("Agent not registered")
 	}
-	sender := agenttools.NewSendMessageTool()
-	sender.SetExecutor(NewExecutorAdapter(e))
-	tool.Register(sender)
+	agentTool := agenttools.NewAgentTool()
+	agentTool.SetExecutor(NewExecutorAdapter(e))
+	tool.Register(agentTool)
 	t.Cleanup(func() { tool.Register(originalTool) })
-	args, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "inspect previous result"})
-	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "parent-followup", Name: tool.ToolSendMessage, Input: string(args)}), aitest.Says("parent finished"))
-	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, DisabledTools: map[string]bool{tool.ToolSendMessage: false}, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
+	args, _ := json.Marshal(map[string]string{"action": "continue", "name": "source-worker", "prompt": "inspect previous result"})
+	parentDriver := aitest.New(aitest.Asks(ai.ToolCall{ID: "parent-followup", Name: tool.ToolAgent, Input: string(args)}), aitest.Says("parent finished"))
+	params := agentruntime.BuildParams{Provider: continuationProvider{parentDriver}, ModelID: "aitest", CWD: t.TempDir(), SessionID: parent.ID(), Tasks: task.Default(), Recording: parent, PermissionRules: func(string, map[string]any) agentruntime.PermDecisionResult {
 		return agentruntime.PermDecisionResult{Decision: perm.Permit, By: session.ByPolicy}
 	}}
 	// The build closure must replace inherited provenance with this actual call.

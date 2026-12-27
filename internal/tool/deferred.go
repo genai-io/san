@@ -76,17 +76,56 @@ func ParseToolCallInput(input map[string]any) (toolName string, args map[string]
 // ResolveToolCallName unwraps a ToolCall invocation's raw JSON arguments to the
 // canonical target tool name for hooks and display.
 func ResolveToolCallName(name, rawArgs string) string {
+	effName, _ := ResolveToolCall(name, rawArgs)
+	return effName
+}
+
+// ResolveToolCall unwraps a ToolCall proxy invocation to its canonical target
+// tool name and inner JSON arguments object. Non-ToolCall invocations return
+// their inputs unchanged.
+func ResolveToolCall(name, rawArgs string) (effName, effArgs string) {
 	if name != ToolToolCall {
-		return name
+		return name, rawArgs
 	}
 	input, err := core.ParseToolInput(rawArgs)
 	if err != nil {
-		return name
+		return name, rawArgs
 	}
-	if target, _, ok := ParseToolCallInput(input); ok {
-		return target
+	target, args, ok := ParseToolCallInput(input)
+	if !ok {
+		return name, rawArgs
 	}
-	return name
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return target, rawArgs
+	}
+	return target, string(encoded)
+}
+
+var validMCPServerSegment = regexp.MustCompile(`^[A-Za-z0-9.-]+(_[A-Za-z0-9.-]+)*$`)
+
+// IsValidToolSelector reports whether sel is either a valid exact tool name or
+// a strict MCP server wildcard ("mcp__<server>__*", rejecting embedded "__").
+func IsValidToolSelector(sel string) bool {
+	if prefix, ok := strings.CutSuffix(sel, "__*"); ok {
+		srv, ok := strings.CutPrefix(prefix, "mcp__")
+		return ok && srv != "" && validMCPServerSegment.MatchString(srv)
+	}
+	return validDeferredToolName.MatchString(sel)
+}
+
+// MatchToolSelector reports whether selector matches toolName, supporting
+// case-insensitive exact names and strict "mcp__<server>__*" server wildcards.
+func MatchToolSelector(selector, toolName string) bool {
+	if prefix, ok := strings.CutSuffix(selector, "__*"); ok {
+		srv, ok := strings.CutPrefix(prefix, "mcp__")
+		if !ok || srv == "" || !validMCPServerSegment.MatchString(srv) {
+			return false
+		}
+		targetSrv, _, isMCP := splitMCPName(toolName)
+		return isMCP && strings.EqualFold(targetSrv, srv)
+	}
+	return strings.EqualFold(selector, toolName)
 }
 
 type scoredSchema struct {

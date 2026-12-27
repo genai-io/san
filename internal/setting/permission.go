@@ -319,11 +319,18 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 	if cmd, ok := args["command"].(string); ok && IsReadOnlyShellCommand(toolName, cmd) {
 		return decide(perm.Permit, "mode: read-only "+strings.ToLower(toolName)+" command")
 	}
-	// Listing scheduled jobs is read-only; create/delete still follow the
-	// mode default like any other mutating call.
+	// Listing scheduled jobs or inspecting subagent status is read-only.
 	if toolName == "Cron" {
 		if action, ok := args["action"].(string); ok && action == "list" {
 			return decide(perm.Permit, "mode: read-only cron listing")
+		}
+	}
+	if toolName == "Agent" {
+		if action, ok := args["action"].(string); ok {
+			act := strings.ToLower(strings.TrimSpace(action))
+			if act == "inspect" || act == "list" {
+				return decide(perm.Permit, "mode: read-only agent "+act)
+			}
 		}
 	}
 	switch toolName {

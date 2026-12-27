@@ -15,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/subagent"
+	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 	agenttool "github.com/genai-io/san/internal/tool/agent"
 	"github.com/genai-io/san/internal/tool/fs"
@@ -84,7 +85,8 @@ func (s *acpSession) configureAgents() error {
 		return err
 	}
 	e.SetDisabledTools(s.runtimeBuildParams.DisabledTools)
-	e.SetParentTools(s.runtime.ParentToolSource(s.nativeSession.Session, nil))
+	e.SetParentTools(s.runtime.ParentToolSource(s.nativeSession.Session, s.runtimeBuildParams.ToolSchemas(), s.runtimeBuildParams.DeferredBuiltinNames(), s.runtimeBuildParams.DeferredMCP))
+	e.SetParentDeferredTools(s.runtime.ParentDeferredTools(s.nativeSession.Session, s.runtimeBuildParams.DeferredMCP))
 	e.SetMCPDependencies(s.mcp)
 	e.SetSkillsDirectory(s.runtimeBuildParams.Skills.PromptSection())
 	e.SetSkillResolver(s.runtimeBuildParams.Skills.SkillInvocationPrompt)
@@ -94,10 +96,18 @@ func (s *acpSession) configureAgents() error {
 	}
 	worker := agenttool.NewAgentTool()
 	worker.SetExecutor(subagent.NewExecutorAdapter(e))
+	worker.SetMessagingEnabled(false)
 	schema := worker.Schema()
-	schema.Description += " ACP supports foreground workers and session-owned background workers. Background requests requiring human approval are denied; use TaskOutput and TaskStop to inspect or cancel."
+	schema.Description += " ACP supports foreground workers and session-owned background workers. Background requests requiring human approval are denied; use Agent(action=\"inspect\", name=...) or Agent(action=\"list\") to inspect, and Agent(action=\"kill\", name=...) to terminate (action=\"continue\" is unavailable in ACP)."
 	// Only foreground workers inherit the prompt responder; RunBackground starts a fresh context.
-	s.runtimeBuildParams.NativeTools = append(s.runtimeBuildParams.Tasks.Tools(), tool.AdaptTool(worker, schema, func() string { return s.runtimeBuildParams.CWD }, tool.WithSideEffectHandler(s.runtimeBuildParams.ToolResponse), tool.WithAskUser(s.runtimeBuildParams.AskUser), tool.WithBashPromptResponderProvider(s.runtimeBuildParams.BashPromptResponder)))
+	s.runtimeBuildParams.NativeTools = append(s.runtimeBuildParams.Tasks.Tools(), tool.AdaptTool(worker, schema, func() string { return s.runtimeBuildParams.CWD },
+		tool.WithToolContext(func(ctx context.Context) context.Context {
+			return task.WithRunSet(task.WithSessionID(ctx, s.runtimeBuildParams.SessionID), s.runtimeBuildParams.Tasks)
+		}),
+		tool.WithSideEffectHandler(s.runtimeBuildParams.ToolResponse),
+		tool.WithAskUser(s.runtimeBuildParams.AskUser),
+		tool.WithBashPromptResponderProvider(s.runtimeBuildParams.BashPromptResponder),
+	))
 	s.runtimeBuildParams.AgentCatalog = s.agents.AgentCatalog
 	return nil
 }

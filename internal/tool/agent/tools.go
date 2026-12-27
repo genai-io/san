@@ -2,12 +2,11 @@ package agent
 
 import (
 	"fmt"
-	"regexp"
+
+	"github.com/genai-io/san/internal/tool"
 )
 
-const exactToolNamePattern = `^[a-zA-Z0-9_-]+$`
-
-var exactToolName = regexp.MustCompile(exactToolNamePattern)
+const agentToolSelectorPattern = `^([a-zA-Z0-9_.:/-]+|mcp__[a-zA-Z0-9.-]+(_[a-zA-Z0-9.-]+)*__\*)$`
 
 func parseAgentTools(params map[string]any) (allow, deny []string, err error) {
 	if _, present := params["tools"]; present {
@@ -38,19 +37,19 @@ func parseToolList(params map[string]any, field string) ([]string, error) {
 			for i, item := range list {
 				s, ok := item.(string)
 				if !ok {
-					return nil, fmt.Errorf("%s[%d] must be an exact tool name", field, i)
+					return nil, fmt.Errorf("%s[%d] must be a tool name or mcp__<server>__* wildcard", field, i)
 				}
 				names[i] = s
 			}
 		}
 	}
 	if names == nil {
-		return nil, fmt.Errorf("%s must be an array of exact tool names", field)
+		return nil, fmt.Errorf("%s must be an array of tool names or mcp__<server>__* wildcards", field)
 	}
 	seen := make(map[string]bool, len(names))
 	for i, s := range names {
-		if !exactToolName.MatchString(s) {
-			return nil, fmt.Errorf("%s[%d] must be an exact tool name", field, i)
+		if !tool.IsValidToolSelector(s) {
+			return nil, fmt.Errorf("%s[%d] must be a tool name or mcp__<server>__* wildcard", field, i)
 		}
 		if seen[s] {
 			return nil, fmt.Errorf("duplicate tool name %q", s)

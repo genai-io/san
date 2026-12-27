@@ -41,7 +41,7 @@ func TestACPExecutionDirectoryPermissions(t *testing.T) {
 							if hasResult(req) {
 								return aitest.Says("parent done")(ctx, req)
 							}
-							return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
+							return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
 						}
 						switch step.Add(1) {
 						case 1:

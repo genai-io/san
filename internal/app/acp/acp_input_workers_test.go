@@ -23,7 +23,7 @@ func TestACPWorkerQuestions(t *testing.T) {
 				if workerRequest(req) {
 					return aitest.Asks(ai.ToolCall{ID: "child-question", Name: "AskUserQuestion", Input: `{"options":["A","B"]}`})(ctx, req)
 				}
-				return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
+				return aitest.Asks(ai.ToolCall{ID: "launch", Name: "Agent", Input: fmt.Sprintf(`{"name":"worker","prompt":"WORKER_BRIEF","run_in_background":%t}`, background)})(ctx, req)
 			})
 			f := newACPFixtureOptions(t, driver, func(context.Context, protocol.RequestPermissionRequest) (protocol.RequestPermissionResponse, error) {
 				return acpChoice("allow_once"), nil

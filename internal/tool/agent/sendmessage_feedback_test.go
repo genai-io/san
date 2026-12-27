@@ -10,7 +10,7 @@ import (
 	"github.com/genai-io/san/internal/task"
 )
 
-func TestSendMessageRunningRouteFailure(t *testing.T) {
+func TestAgentSendRunningRouteFailure(t *testing.T) {
 	for _, route := range []string{"absent", "rejecting", "provenance", "storage", "full", "wrapped full", "stopped during send"} {
 		t.Run(route, func(t *testing.T) {
 			mail.Reset()
@@ -38,11 +38,17 @@ func TestSendMessageRunningRouteFailure(t *testing.T) {
 					return mail.ErrRejected
 				})
 			}
-			result := NewSendMessageTool().Execute(ctx, map[string]any{"to": id, "message": "new instruction"}, ".")
+			result := NewAgentTool().Execute(ctx, map[string]any{"action": "continue", "name": "worker", "prompt": "new instruction"}, ".")
 			if result.Success {
 				t.Fatalf("failed route reported success: %+v", result)
 			}
-			want := map[string]string{"provenance": "incomplete message provenance", "storage": "worker session is not writable", "full": "maximum number of unread messages", "wrapped full": "maximum number of unread messages", "stopped during send": "cannot be resumed automatically"}[route]
+			want := map[string]string{
+				"provenance":          "incomplete message provenance",
+				"storage":             "worker session is not writable",
+				"full":                "maximum number of unread messages",
+				"wrapped full":        "maximum number of unread messages",
+				"stopped during send": "terminated",
+			}[route]
 			if want == "" {
 				want = "still marked running"
 			}
@@ -60,11 +66,6 @@ func TestSendMessageRunningRouteFailure(t *testing.T) {
 						t.Errorf("queue-full feedback = %q, missing %q", result.Error, guidance)
 					}
 				}
-				for _, misleading := range []string{"Do not resend", "only new actionable information"} {
-					if strings.Contains(result.Error, misleading) {
-						t.Errorf("queue-full feedback drops responsibility: %q", result.Error)
-					}
-				}
 			}
 			if calls > 1 {
 				t.Fatalf("retried rejected delivery %d times", calls)
@@ -75,7 +76,7 @@ func TestSendMessageRunningRouteFailure(t *testing.T) {
 
 func TestSendMessageSchemaCadence(t *testing.T) {
 	description := NewSendMessageTool().Schema().Description
-	for _, guidance := range []string{"actionable", "routine progress", "test-pass updates", "final result automatically", "pre-sent final results", "needs to decide or act", "explicitly requested", "acknowledgment/reply loops"} {
+	for _, guidance := range []string{"actionable", "routine progress", "test-pass updates", "needs to decide or act", "explicitly requested", "acknowledgment/reply loops"} {
 		if !strings.Contains(description, guidance) {
 			t.Errorf("schema missing cadence guidance %q", guidance)
 		}

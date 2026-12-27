@@ -34,7 +34,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	agentTool.SetExecutor(subagent.NewExecutorAdapter(executor))
 	adapted := tool.AdaptTool(agentTool, core.ToolSchema{Name: "Agent"}, func() string { return "." })
 	owner := core.Message{ID: "call-1", Role: ai.RoleAssistant, Content: ai.Content{{Type: ai.BlockToolCall, ToolCall: &ai.ToolCall{
-		ID: "worker-1", Name: "Agent", Input: `{"prompt":"Investigate"}`,
+		ID: "worker-1", Name: "Agent", Input: `{"name":"investigator","prompt":"Investigate"}`,
 	}}}}
 	scope := rec.Completion(session.PurposeBtw)
 	callProvider := &testutil.FakeProvider{Responses: []llm.CompletionResponse{{Content: owner.Content, StopReason: ai.StopToolUse}}}
@@ -47,7 +47,7 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 	if err := rec.Append(context.Background(), session.Event{Payload: session.PermissionDecidePayload{CallID: "worker-1", Decision: "allow", By: session.ByPolicy}}); err != nil {
 		t.Fatal(err)
 	}
-	result, runErr := adapted.Run(context.Background(), ai.ToolCall{ID: "worker-1", Name: "Agent", Input: `{"prompt":"Investigate"}`})
+	result, runErr := adapted.Run(context.Background(), ai.ToolCall{ID: "worker-1", Name: "Agent", Input: `{"name":"investigator","prompt":"Investigate"}`})
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
@@ -73,14 +73,14 @@ func TestAgent_ResultSurvivesPersistenceAndRendering(t *testing.T) {
 		t.Fatalf("agent details lost on resume: %+v", store.ChatRows(loaded))
 	}
 	// Rendering receives the resolved preference; zero explicitly hides previews.
-	tc := chat.NewToolCall("worker-1", "Agent", `{"prompt":"Investigate"}`, 4, setting.NewData().AgentPreviewLineCount())
+	tc := chat.NewToolCall("worker-1", "Agent", `{"name":"investigator","prompt":"Investigate"}`, 4, setting.NewData().AgentPreviewLineCount())
 	tc.SetResult(store.ChatRows(loaded)[1].ToolResult.Content.Text(), false, store.ChatRows(loaded)[1].ToolDetails)
 	ctx := tui.RenderContext{Theme: chat.DarkTheme()}
 	collapsed := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
 	if !strings.Contains(collapsed, "Verified finding") {
 		t.Fatalf("resumed UI lost its result: %q", collapsed)
 	}
-	for _, metadata := range []string{"125 tokens", "worker-model", "Transcript:", "AgentID:"} {
+	for _, metadata := range []string{"125 tokens", "worker-model", "Transcript:", "Agent:"} {
 		if strings.Contains(collapsed, metadata) {
 			t.Fatalf("default result leaked body/metadata %q: %q", metadata, collapsed)
 		}

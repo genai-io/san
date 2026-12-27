@@ -28,7 +28,7 @@ audience and persistence are never ambiguous:
 
 - **`*-message` (`chat.Envelope`) — LLM + human**: structured external messages
   injected into the session conversation and rendered as collapsible cards
-  (`<task-message>`, `<agent-message>` / `<agent-messages>`, `<group-message>`,
+  (`<agent-result>`, `<shell-result>`, `<hook-result>`, `<agent-message>` / `<agent-messages>`, `<group-message>`,
   `<desk-message>`).
 - **`Annotation` (`session.Annotation`, `core.ChatAnnotation`, `chat.Annotation`) — human only**:
   shown to the user and never sent to the LLM. Session-fact annotations

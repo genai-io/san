@@ -148,8 +148,9 @@ and TaskOutput/TaskStop, subject to disabled tools and native permission rules.
 - **Subagents** (`acp_agents.go`): foreground workers are prompt-bound and can
   request approval. Background workers are headless and deny unresolved approvals;
   child settings cannot override parent denies. Workers cannot launch nested agents
-  or background Bash, and hook-forced approvals deny. Use TaskOutput/TaskStop;
-  AgentStop, messaging and continuation are unavailable.
+  or background Bash, and hook-forced approvals deny. Use `Agent(action="inspect", name=...)`,
+  `Agent(action="list")`, and `Agent(action="kill", name=...)` to observe and terminate workers;
+  `action="continue"` steering and continuation are unavailable in ACP.
 - **Input** (`acp_input.go`): clients advertising
   `initialize.clientCapabilities.elicitation.form` get AskUserQuestion choices
   with optional Other text, plus ordinary line-input replies for foreground Unix

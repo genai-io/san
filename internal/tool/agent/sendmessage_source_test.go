@@ -5,21 +5,30 @@ import (
 	"testing"
 
 	"github.com/genai-io/san/internal/runtime/mail"
+	"github.com/genai-io/san/internal/task"
 	"github.com/genai-io/san/internal/tool"
 )
 
-func TestSendMessageProvenanceComesOnlyFromTrustedContext(t *testing.T) {
+func TestAgentSendProvenanceComesOnlyFromTrustedContext(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "host-origin", true: "native-call"}[trusted], func(t *testing.T) {
-			route := "provenance-receiver"
+			mail.Reset()
+			t.Cleanup(mail.Reset)
+			worker := endedContinuationTask(t, task.StatusRunning)
 			var got mail.Message
-			mail.Register(route, func(m mail.Message) bool { got = m; return true })
-			defer mail.Unregister(route)
-			ctx := context.Background()
+			mail.Register(worker.GetID(), func(m mail.Message) bool { got = m; return true })
+			defer mail.Unregister(worker.GetID())
+			ctx := task.WithSessionID(context.Background(), "parent")
 			if trusted {
 				ctx = tool.WithMessageSource(ctx, "original-session", 42)
 			}
-			result := NewSendMessageTool().Execute(ctx, map[string]any{"to": route, "message": "interim report", "source_session": "forged", "source_seq": 999}, ".")
+			result := NewAgentTool().Execute(ctx, map[string]any{
+				"action":         "continue",
+				"name":           "reviewer",
+				"prompt":         "interim follow-up",
+				"source_session": "forged",
+				"source_seq":     999,
+			}, ".")
 			if !result.Success {
 				t.Fatal(result.Error)
 			}

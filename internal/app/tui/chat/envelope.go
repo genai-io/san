@@ -15,11 +15,12 @@ import (
 type envelopeKind string
 
 const (
-	envelopeTask    envelopeKind = "<task-message"
-	envelopeMessage envelopeKind = "<agent-message"
-	envelopeBatch   envelopeKind = "<agent-messages"
-	envelopeGroup   envelopeKind = "<group-message"
-	envelopeDesk    envelopeKind = "<desk-message"
+	envelopeShellResult envelopeKind = "<shell-result"
+	envelopeAgentResult envelopeKind = "<agent-result"
+	envelopeMessage     envelopeKind = "<agent-message"
+	envelopeBatch       envelopeKind = "<agent-messages"
+	envelopeGroup       envelopeKind = "<group-message"
+	envelopeDesk        envelopeKind = "<desk-message"
 )
 
 // IsEnvelope reports whether content is a session-injected XML envelope.
@@ -28,14 +29,14 @@ func IsEnvelope(content string) bool {
 }
 
 type parsedEnvelope struct {
-	kind                                                            envelopeKind
-	content, tag, body                                              string
-	attributed                                                      bool
-	taskID, agentID, from, status, description, subject, outputFile string
+	kind                                                                  envelopeKind
+	content, tag, body                                                    string
+	attributed                                                            bool
+	taskID, agentID, name, from, status, description, subject, outputFile string
 }
 
 func envelopeKindOf(content string) envelopeKind {
-	for _, kind := range []envelopeKind{envelopeTask, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
+	for _, kind := range []envelopeKind{envelopeAgentResult, envelopeShellResult, envelopeBatch, envelopeMessage, envelopeGroup, envelopeDesk} {
 		if strings.HasPrefix(content, string(kind)) {
 			return kind
 		}
@@ -52,6 +53,7 @@ func parseEnvelope(content string) parsedEnvelope {
 		attributed:  kind != "" && strings.HasPrefix(tag, string(kind)+" "),
 		taskID:      envelopeAttr(tag, "task-id"),
 		agentID:     envelopeAttr(tag, "agent-id"),
+		name:        envelopeAttr(tag, "name"),
 		from:        envelopeAttr(tag, "from"),
 		status:      envelopeAttr(tag, "status"),
 		description: envelopeAttr(tag, "description"),
@@ -95,7 +97,9 @@ func (e parsedEnvelope) trailingReminders() string {
 func (e parsedEnvelope) expandedBody() string {
 	body := strings.TrimSpace(e.text())
 	var parts []string
-	if e.taskID != "" {
+	if e.kind == envelopeAgentResult && e.name != "" {
+		parts = append(parts, "Agent: "+e.name)
+	} else if e.taskID != "" {
 		parts = append(parts, "Task ID: "+e.taskID)
 	}
 	if body != "" {
@@ -117,7 +121,7 @@ func (e parsedEnvelope) shouldShowOutputFile(body string) bool {
 	if body == "" || envelopeAttr(e.tag, "result-truncated") == "true" {
 		return true
 	}
-	if e.agentID != "" && strings.HasPrefix(body, "Error: ") && !strings.Contains(body, "Partial output:") {
+	if (e.kind == envelopeAgentResult || e.agentID != "") && strings.HasPrefix(body, "Error: ") && !strings.Contains(body, "Partial output:") {
 		return true
 	}
 	return strings.Contains(body, "too large to inline") ||
@@ -173,9 +177,12 @@ func (e parsedEnvelope) summary(width int) string {
 			}
 			return line
 		}
-	case envelopeTask:
+	case envelopeShellResult, envelopeAgentResult:
 		status := strings.Join(strings.Fields(e.status), " ")
 		description := strings.Join(strings.Fields(e.description), " ")
+		if description == "" && e.name != "" {
+			description = strings.Join(strings.Fields(e.name), " ")
+		}
 		if status != "" || description != "" {
 			line := status
 			if reason, ok := strings.CutPrefix(e.text(), "Error: "); ok && (status == "failed" || status == "stopped" || status == "killed" || status == "interrupted" || status == "timeout" || status == "timed_out") {
@@ -337,7 +344,8 @@ func envelopeAttr(tag, name string) string {
 
 // Envelope renders an XML-wrapped message delivered into a session as a
 // compact, expandable (click or Ctrl+O / Ctrl+E) card. Supported envelope types:
-//   - <task-message>: background task/subagent completion (e.g. "● Run tests · Completed")
+//   - <agent-result>: background subagent completion (e.g. "● reviewer · Completed")
+//   - <shell-result>: background shell completion (e.g. "● Run tests · Completed")
 //   - <agent-message> / <agent-messages>: subagent mail (e.g. "● From reviewer: Found a bug")
 //   - <group-message>: horizontal Group peer message (e.g. "● From @api: schema ready")
 //   - <desk-message>: Desk directive or broadcast (e.g. "⊞ deploy", "⊞ [AI] · deploy", "⊞ [broadcast] · freeze")
@@ -416,7 +424,31 @@ func (a *Envelope) Render(ctx tui.RenderContext, width int) []string {
 				subject = env.text()
 			}
 			rows = []string{renderAgentMessageLine(th, "●", "From", env.from, subject, effCols, a.identities, a.colors, a.memberColors)}
-		case env.kind == envelopeTask && env.attributed:
+		case env.kind == envelopeAgentResult && env.attributed:
+			identity, found := a.identities[strings.ToLower(env.name)]
+			if !found {
+				identity, found = a.identities[env.name]
+			}
+			if !found && env.taskID != "" {
+				identity, found = a.identities[env.taskID]
+			}
+			if !found && env.agentID != "" {
+				identity, found = a.identities[env.agentID]
+			}
+			if found {
+				name := AgentDisplayName(identity, a.identities)
+				description := agentDescription(identity.Name, env.description)
+				rows = []string{env.renderTaskMessageLine(th, effCols, name, description, agentIdentityColor(th, identity, a.colors), true)}
+			} else {
+				label := env.name
+				desc := env.description
+				if label == "" {
+					label = env.description
+					desc = ""
+				}
+				rows = []string{env.renderTaskMessageLine(th, effCols, label, desc, backgroundIdentityColor(th, label), true)}
+			}
+		case env.kind == envelopeShellResult && env.attributed:
 			identity, found := a.identities[env.taskID]
 			if !found {
 				identity, found = a.identities[env.agentID]

@@ -246,7 +246,9 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 				}
 				return response, errors.Join(e.Err, transportErr, s.nativeSession.Session.Err())
 			case core.Compacted:
+				s.mcpPolicyMu.Lock()
 				s.mcpExposureLocked = ""
+				s.mcpPolicyMu.Unlock()
 				runtime.PostCompact(e, s.hooks, s.reminders, s.runtimeBuildParams.FileCache, s.refreshMemory)
 			case sdkagent.ToolEnd:
 				s.postTool(e)
@@ -283,7 +285,7 @@ func acpStopFailure(err error) error {
 	return err
 }
 
-func (s *acpSession) mcpContextWindow() int {
+func (s *acpSession) mcpContextWindowLocked() int {
 	for _, m := range s.models {
 		if m.ID == s.runtimeBuildParams.ModelID && m.ContextWindow > 0 {
 			return m.ContextWindow
@@ -293,27 +295,37 @@ func (s *acpSession) mcpContextWindow() int {
 }
 
 func (s *acpSession) lockMCPExposure() mcp.ExposureMode {
+	s.mcpPolicyMu.Lock()
+	defer s.mcpPolicyMu.Unlock()
 	if s.mcpExposureLocked == "" {
-		s.mcpExposureLocked = s.mcpExposureMode()
+		s.mcpExposureLocked = s.mcpExposureModeLocked()
 	}
 	return s.mcpExposureLocked
 }
 
-func (s *acpSession) mcpExposureMode() mcp.ExposureMode {
+func (s *acpSession) mcpExposureModeLocked() mcp.ExposureMode {
 	if s.mcpExposureLocked != "" {
 		return s.mcpExposureLocked
 	}
 	if s.mcp == nil {
 		return mcp.ExposureDirect
 	}
-	return mcp.ResolveExposure(s.mcp.ToolSchemas(), s.mcpPolicy, s.deferredOverrides, s.runtimeBuildParams.DisabledTools, s.mcpContextWindow()).Mode
+	return mcp.ResolveExposure(s.mcp.ToolSchemas(), s.mcpPolicy, s.deferredOverrides, s.runtimeBuildParams.DisabledTools, s.mcpContextWindowLocked()).Mode
+}
+
+func (s *acpSession) mcpExposureMode() mcp.ExposureMode {
+	s.mcpPolicyMu.RLock()
+	defer s.mcpPolicyMu.RUnlock()
+	return s.mcpExposureModeLocked()
 }
 
 func (s *acpSession) mcpDeferredActive() bool {
+	s.mcpPolicyMu.RLock()
+	defer s.mcpPolicyMu.RUnlock()
 	if s.mcp == nil || !s.mcp.HasConfiguredServers() {
 		return false
 	}
-	if s.mcpExposureMode() == mcp.ExposureDeferred {
+	if s.mcpExposureModeLocked() == mcp.ExposureDeferred {
 		return true
 	}
 	for name, deferred := range s.deferredOverrides {
@@ -325,17 +337,29 @@ func (s *acpSession) mcpDeferredActive() bool {
 }
 
 func (s *acpSession) mcpDirectTools() []core.Tool {
-	if s.mcp == nil {
+	s.mcpPolicyMu.RLock()
+	mode := s.mcpExposureModeLocked()
+	overrides := s.deferredOverrides
+	disabled := s.runtimeBuildParams.DisabledTools
+	servers := s.mcp
+	s.mcpPolicyMu.RUnlock()
+	if servers == nil {
 		return nil
 	}
-	return mcp.DirectTools(s.mcp, s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
+	return mcp.DirectTools(servers, mode, overrides, disabled)
 }
 
 func (s *acpSession) mcpDeferredTools() []core.Tool {
-	if s.mcp == nil {
+	s.mcpPolicyMu.RLock()
+	mode := s.mcpExposureModeLocked()
+	overrides := s.deferredOverrides
+	disabled := s.runtimeBuildParams.DisabledTools
+	servers := s.mcp
+	s.mcpPolicyMu.RUnlock()
+	if servers == nil {
 		return nil
 	}
-	return mcp.DeferredTools(s.mcp, s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
+	return mcp.DeferredTools(servers, mode, overrides, disabled)
 }
 
 func (s *acpSession) deferredDirectoryReminder() string {

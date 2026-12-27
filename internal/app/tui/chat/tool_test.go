@@ -109,13 +109,35 @@ func TestToolCallAgentExpandedAndDecision(t *testing.T) {
 func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
-	// 1. AgentStop must retain its stop summary rather than being misrouted into Agent result parsing.
-	stopTC := NewToolCall("as1", tool.ToolAgentStop, `{"agent_id":"a1"}`, 4, 4)
-	stopTC.SetResult("Agent stopped successfully.\nTask ID: a1", false, nil)
-	stopTC.SetExpanded(true)
-	gotStop := ansi.Strip(strings.Join(stopTC.Render(ctx, 80), "\n"))
-	if !strings.Contains(gotStop, "Agent stopped successfully.") || !strings.Contains(gotStop, "Task ID: a1") {
-		t.Fatalf("AgentStop lost stop summary:\n%s", gotStop)
+	// 1. Agent(action="kill"|"inspect"|"list"|"continue") render calm action-specific rows.
+	killTC := NewToolCall("as1", tool.ToolAgent, `{"action":"kill","name":"reviewer"}`, 4, 4)
+	killTC.SetResult("Agent killed.\nAgent: reviewer", false, nil)
+	killCollapsed := ansi.Strip(strings.Join(killTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(killCollapsed, "Kill") || !strings.Contains(killCollapsed, "Killed") {
+		t.Fatalf("collapsed Agent kill row unexpected:\n%s", killCollapsed)
+	}
+	killTC.SetExpanded(true)
+	gotKill := ansi.Strip(strings.Join(killTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotKill, "Agent killed.") || !strings.Contains(gotKill, "Agent: reviewer") {
+		t.Fatalf("Agent kill lost summary:\n%s", gotKill)
+	}
+	inspectTC := NewToolCall("ast1", tool.ToolAgent, `{"action":"inspect","name":"reviewer"}`, 4, 4)
+	inspectTC.SetResult("Agent: reviewer\nStatus: running\nSteps: 3", false, nil)
+	gotInspect := ansi.Strip(strings.Join(inspectTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotInspect, "Inspect") || !strings.Contains(gotInspect, "running") {
+		t.Fatalf("Agent inspect row unexpected:\n%s", gotInspect)
+	}
+	listTC := NewToolCall("al1", tool.ToolAgent, `{"action":"list"}`, 4, 4)
+	listTC.SetResult("reviewer [running] — Review PR", false, nil)
+	gotList := ansi.Strip(strings.Join(listTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotList, "Agents") || !strings.Contains(gotList, "1 agent") {
+		t.Fatalf("Agent list row unexpected:\n%s", gotList)
+	}
+	msgTC := NewToolCall("am1", tool.ToolAgent, `{"action":"continue","name":"reviewer","description":"Check tests","prompt":"Run go test"}`, 4, 4)
+	msgTC.SetResult(toolresult.SendMessageQueuedPrefix+"reviewer; queued.", false, nil)
+	gotMsg := ansi.Strip(strings.Join(msgTC.Render(ctx, 80), "\n"))
+	if !strings.Contains(gotMsg, "To") || !strings.Contains(gotMsg, "Queued") {
+		t.Fatalf("Agent continue row unexpected:\n%s", gotMsg)
 	}
 
 	// 2. Empty/streaming SendMessage must not render as "● Agent / Starting...".

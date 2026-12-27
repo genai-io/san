@@ -61,7 +61,7 @@ func TestBuiltinToolsAllRegistered(t *testing.T) {
 	for _, name := range []string{
 		tool.ToolRead, tool.ToolWebFetch, tool.ToolWebSearch,
 		tool.ToolEdit, tool.ToolWrite, tool.ToolAskUserQuestion,
-		tool.ToolSkill, tool.ToolAgent, tool.ToolAgentStop, tool.ToolSendMessage,
+		tool.ToolSkill, tool.ToolAgent, tool.ToolSendMessage,
 		tool.ToolCron, tool.ToolGenerateImage,
 	} {
 		if _, ok := findSchema(schemas, name); !ok {
@@ -100,8 +100,7 @@ func TestBuiltinOrderCoversEveryRegisteredTool(t *testing.T) {
 
 	for _, name := range tool.List() {
 		// Resolve each registry entry back to its tool and compare on the
-		// canonical Schema().Name, so deprecated aliases (e.g. AgentStop →
-		// TaskStop) fold onto the tool the model actually sees.
+		// canonical Schema().Name.
 		canonical := name
 		if tl, ok := tool.Get(name); ok {
 			canonical = tl.Schema().Name

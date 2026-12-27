@@ -35,7 +35,7 @@ func TestAgentSchemaRetainsDelegationGuidance(t *testing.T) {
 		"Include the validation plan",
 		"report the failed tool and reason",
 		"When delegating multiple independent tasks, launch them concurrently",
-		"use foreground execution when you need the result to proceed",
+		"Use foreground execution when you need the result to proceed",
 		"background execution when you can continue independent work",
 		"Do not duplicate delegated work",
 		"Verify the result before reporting it",
@@ -50,7 +50,7 @@ func TestAgentBackgroundGuidancePreservesContinuation(t *testing.T) {
 	properties := agentToolParameters["properties"].(map[string]any)
 	background := properties["run_in_background"].(map[string]any)
 	description := background["description"].(string)
-	for _, want := range []string{"Defaults to false for new work", "useful independent work"} {
+	for _, want := range []string{"Defaults to false for new work", "independent work"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("background description should contain %q", want)
 		}
@@ -63,9 +63,24 @@ func TestAgentSchemaExplainsNameResolution(t *testing.T) {
 	if !ok {
 		t.Fatal("Agent schema should expose name")
 	}
-	want := "Optional name for this agent. New names label the task; an existing custom definition supplies its configuration."
-	if description := name["description"]; description != want {
-		t.Fatalf("name description = %q, want %q", description, want)
+	desc, _ := name["description"].(string)
+	if !strings.Contains(desc, "Unique name") || !strings.Contains(desc, "predefined agent") {
+		t.Fatalf("name description = %q", desc)
+	}
+}
+
+func TestAgentSchemaExposesUnifiedFiveActionsWithoutAgentID(t *testing.T) {
+	properties := agentToolParameters["properties"].(map[string]any)
+	action, ok := properties["action"].(map[string]any)
+	if !ok {
+		t.Fatal("Agent schema should expose action")
+	}
+	enum, _ := action["enum"].([]string)
+	if len(enum) != 5 || enum[0] != "start" || enum[1] != "continue" || enum[2] != "inspect" || enum[3] != "list" || enum[4] != "kill" {
+		t.Fatalf("action enum = %v, want [start continue inspect list kill]", enum)
+	}
+	if _, ok := properties["agent_id"]; ok {
+		t.Fatal("Agent schema must not expose agent_id")
 	}
 }
 
@@ -80,13 +95,5 @@ func TestAgentSchemaOmitsModelOverride(t *testing.T) {
 	properties := agentToolParameters["properties"].(map[string]any)
 	if _, ok := properties["model"]; ok {
 		t.Fatal("Agent schema should not expose a model override")
-	}
-}
-
-func TestAgentStopSchemaRequiresOnlyTaskID(t *testing.T) {
-	params := (&AgentStopTool{}).Schema().Definition.(map[string]any)
-	required := params["required"].([]string)
-	if len(required) != 1 || required[0] != "task_id" {
-		t.Fatalf("AgentStop required fields = %#v, want [task_id]", required)
 	}
 }

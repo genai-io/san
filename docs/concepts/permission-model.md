@@ -156,11 +156,11 @@ successor request. Both gates retain `setting.ModeDefault` as their mode table.
 
 One subagent-specific rule composes with the pipeline:
 
-- **Flat spawning** — only the main conversation spawns subagents. The `Agent`
-  tool is parent-only, so a subagent never sees its schema; there is no
-  spawn-permission logic on the subagent side at all. `SendMessage` (main ↔ a
-  running subagent) follows the ordinary mode pipeline like any other tool.
-  See [`packages/mail.md`](../packages/mail.md).
+- **Flat spawning** — only the main conversation spawns subagents or sends
+  cross-session Group/Desk messages. Both `Agent` and `SendMessage` are
+  parent-only, so a subagent never sees their schemas; `Agent(action="inspect")`
+  and `Agent(action="list")` are read-only and auto-permitted. See
+  [`packages/mail.md`](../packages/mail.md).
 
 ## The Gray Zone: The Judge
 

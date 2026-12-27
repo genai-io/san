@@ -611,7 +611,7 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("Desk personaPrompt missing static coordination/security rules:\n%s", rules)
 	}
 	disabled := h.effectiveDisabledTools()
-	for _, wantOff := range []string{"Edit", "Write", "WebFetch", "WebSearch", "Agent", "AgentStop", "SendMessage", "Skill", "Cron"} {
+	for _, wantOff := range []string{"Edit", "Write", "WebFetch", "WebSearch", "Agent", "SendMessage", "Skill", "Cron"} {
 		if !disabled[wantOff] {
 			t.Fatalf("expected Desk host to disable %s", wantOff)
 		}

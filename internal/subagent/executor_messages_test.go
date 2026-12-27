@@ -17,12 +17,12 @@ import (
 	"github.com/genai-io/sdk-go/pkg/ai/aitest"
 )
 
-func TestSendMessageContinuesForegroundSession(t *testing.T) {
+func TestAgentSendContinuesForegroundSession(t *testing.T) {
 	store, parent := continuationSessions(t, "message-parent")
 	driver := aitest.New(aitest.Says("original findings"), aitest.Says("follow-up verified"))
 	executor := NewExecutor(continuationProvider{driver}, t.TempDir(), "aitest", nil)
 	bindContinuationSessions(t, executor, store, parent)
-	first, err := executor.Run(context.Background(), tool.AgentExecRequest{Prompt: "Inspect original task", MaxSteps: 3})
+	first, err := executor.Run(context.Background(), tool.AgentExecRequest{Agent: "fg-worker", Prompt: "Inspect original task", MaxSteps: 3})
 	if err != nil || first == nil || !first.Success {
 		t.Fatalf("first execution: %+v %v", first, err)
 	}
@@ -32,12 +32,12 @@ func TestSendMessageContinuesForegroundSession(t *testing.T) {
 	}
 	t.Cleanup(func() { task.Default().Remove(first.Identity.ID) })
 	before := worker.GetStatus()
-	sender := agenttools.NewSendMessageTool()
-	sender.SetExecutor(NewExecutorAdapter(executor))
+	agentTool := agenttools.NewAgentTool()
+	agentTool.SetExecutor(NewExecutorAdapter(executor))
 	allowed := false
-	adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(context.Context, string, map[string]any) (bool, string) { return allowed, "denied by Agent policy" })))
-	input, _ := json.Marshal(map[string]string{"to": first.Identity.ID, "message": "Verify original findings"})
-	call := ai.ToolCall{ID: "follow-up", Name: tool.ToolSendMessage, Input: string(input)}
+	adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(context.Context, string, map[string]any) (bool, string) { return allowed, "denied by Agent policy" })))
+	input, _ := json.Marshal(map[string]string{"action": "continue", "name": "fg-worker", "prompt": "Verify original findings"})
+	call := ai.ToolCall{ID: "follow-up", Name: tool.ToolAgent, Input: string(input)}
 	ctx := task.WithSessionID(context.Background(), "message-parent")
 	if _, err := adapted.Run(ctx, call); err == nil || worker.GetStatus().Attempt != 1 {
 		t.Fatal("message bypassed Agent permission")
@@ -70,19 +70,19 @@ func TestSendMessageContinuesForegroundSession(t *testing.T) {
 	}
 }
 
-func TestSendMessageApprovalCannotResumeLaterAttempt(t *testing.T) {
+func TestAgentSendApprovalCannotResumeLaterAttempt(t *testing.T) {
 	store, parent := continuationSessions(t, "owner")
 	executor := NewExecutor(continuationProvider{aitest.New(aitest.Says("done"))}, t.TempDir(), "aitest", nil)
 	bindContinuationSessions(t, executor, store, parent)
-	first, err := executor.Run(context.Background(), tool.AgentExecRequest{Prompt: "work"})
+	first, err := executor.Run(context.Background(), tool.AgentExecRequest{Agent: "attempt-worker", Prompt: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	worker, _ := task.Default().Get(first.Identity.ID)
 	t.Cleanup(func() { task.Default().Remove(first.Identity.ID) })
-	sender := agenttools.NewSendMessageTool()
-	sender.SetExecutor(NewExecutorAdapter(executor))
-	adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(context.Context, string, map[string]any) (bool, string) {
+	agentTool := agenttools.NewAgentTool()
+	agentTool.SetExecutor(NewExecutorAdapter(executor))
+	adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(context.Context, string, map[string]any) (bool, string) {
 		a := worker.(*task.AgentTask)
 		n, err := a.BeginAttempt("owner", context.Background(), func() {})
 		if err != nil {
@@ -91,9 +91,9 @@ func TestSendMessageApprovalCannotResumeLaterAttempt(t *testing.T) {
 		a.CompleteAttempt(n, nil)
 		return true, ""
 	})))
-	input, _ := json.Marshal(map[string]string{"to": first.Identity.ID, "message": "verify"})
-	_, err = adapted.Run(task.WithSessionID(context.Background(), "owner"), ai.ToolCall{Name: tool.ToolSendMessage, Input: string(input)})
-	if err == nil || !strings.Contains(err.Error(), "changed before continuation") || worker.GetStatus().Attempt != 2 {
+	input, _ := json.Marshal(map[string]string{"action": "continue", "name": "attempt-worker", "prompt": "verify"})
+	_, err = adapted.Run(task.WithSessionID(context.Background(), "owner"), ai.ToolCall{Name: tool.ToolAgent, Input: string(input)})
+	if err == nil || !strings.Contains(err.Error(), "changed") || worker.GetStatus().Attempt != 2 {
 		t.Fatalf("stale approval executed: %v %+v", err, worker.GetStatus())
 	}
 }

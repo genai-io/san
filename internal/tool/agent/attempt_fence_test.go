@@ -10,9 +10,9 @@ import (
 
 func TestStopApprovalCannotCancelLaterAttempt(t *testing.T) {
 	worker := endedContinuationTask(t, task.StatusRunning)
-	stopper := NewAgentStopTool()
+	stopper := NewAgentTool()
 	ctx := task.WithSessionID(context.Background(), "parent")
-	params := map[string]any{"task_id": worker.GetID()}
+	params := map[string]any{"action": "kill", "name": "reviewer"}
 	if _, err := stopper.PreparePermission(ctx, params, "."); err != nil {
 		t.Fatal(err)
 	}

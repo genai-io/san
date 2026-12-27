@@ -15,7 +15,7 @@ func TestAgentToolSelection(t *testing.T) {
 			executor := &recordingExecutor{configOK: true}
 			a := NewAgentTool()
 			a.SetExecutor(executor)
-			params := map[string]any{"prompt": "Review", "run_in_background": bg}
+			params := map[string]any{"name": "reviewer", "prompt": "Review", "run_in_background": bg}
 			if tc.raw != nil {
 				params["allow_tools"] = tc.raw
 				params["deny_tools"] = []any{"Bash"}
@@ -45,7 +45,7 @@ func TestInvalidAgentTools(t *testing.T) {
 			executor := &recordingExecutor{configOK: true}
 			a := NewAgentTool()
 			a.SetExecutor(executor)
-			params := map[string]any{field: bad, "prompt": "Inspect"}
+			params := map[string]any{"name": "inspector", field: bad, "prompt": "Inspect"}
 			if _, err := a.PreparePermission(t.Context(), params, "."); err == nil {
 				t.Errorf("preview accepted %s=%#v", field, bad)
 			}
@@ -60,7 +60,7 @@ func TestAgentRejectsDeprecatedTools(t *testing.T) {
 	executor := &recordingExecutor{configOK: true}
 	a := NewAgentTool()
 	a.SetExecutor(executor)
-	for _, params := range []map[string]any{{"prompt": "Inspect", "tools": []any{}}, {"prompt": "Inspect", "tools": nil, "allow_tools": []any{"Read"}}} {
+	for _, params := range []map[string]any{{"name": "inspector", "prompt": "Inspect", "tools": []any{}}, {"name": "inspector", "prompt": "Inspect", "tools": nil, "allow_tools": []any{"Read"}}} {
 		if _, err := a.PreparePermission(t.Context(), params, "."); err == nil || !strings.Contains(err.Error(), "no longer accepts tools") {
 			t.Fatalf("preview error: %v", err)
 		}

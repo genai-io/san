@@ -3,6 +3,8 @@ package task
 import (
 	"context"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -141,5 +143,66 @@ func TestRunSet_RegisterTask(t *testing.T) {
 	}
 	if retrieved.GetID() != "manual-id" {
 		t.Error("retrieved task should match registered task")
+	}
+}
+
+func TestRunSet_TryCreateAgentTaskConcurrentUniqueness(t *testing.T) {
+	m := NewRunSet()
+	ctxA := WithSessionID(context.Background(), "session-a")
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := "Reviewer"
+			if i%2 == 1 {
+				name = "reviewer"
+			}
+			_, err := m.TryCreateForegroundAgentTask(NewID(), name, "check", ctxA, func() {})
+			if err == nil {
+				wins.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := wins.Load(); got != 1 {
+		t.Fatalf("concurrent duplicate starts succeeded %d times, want 1", got)
+	}
+	// Once the running agent finishes, starting a fresh one with the same name succeeds
+	// with a strictly higher CreatedSeq and a distinct task ID.
+	var first *AgentTask
+	for _, bt := range m.List() {
+		if at, ok := bt.(*AgentTask); ok && at.parentSessionID == "session-a" {
+			first = at
+			break
+		}
+	}
+	if first == nil {
+		t.Fatal("missing winning agent task")
+	}
+	first.Complete(nil)
+	second, err := m.TryCreateForegroundAgentTask(NewID(), "reviewer", "fresh run", ctxA, func() {})
+	if err != nil {
+		t.Fatalf("expected fresh start after completion to succeed: %v", err)
+	}
+	if second.GetID() == first.GetID() || second.GetStatus().CreatedSeq <= first.GetStatus().CreatedSeq {
+		t.Fatalf("fresh task did not get distinct ID and higher CreatedSeq: first=%+v second=%+v", first.GetStatus(), second.GetStatus())
+	}
+	// Same holds after Kill().
+	if err := second.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	third, err := m.TryCreateAgentTask(NewID(), "reviewer", "after kill", ctxA, func() {})
+	if err != nil {
+		t.Fatalf("expected fresh start after kill to succeed: %v", err)
+	}
+	if third.GetStatus().CreatedSeq <= second.GetStatus().CreatedSeq {
+		t.Fatalf("third task did not get higher CreatedSeq: second=%d third=%d", second.GetStatus().CreatedSeq, third.GetStatus().CreatedSeq)
+	}
+	// A different session may still register the same name while session-a's third is running.
+	ctxB := WithSessionID(context.Background(), "session-b")
+	if _, err := m.TryCreateAgentTask(NewID(), "reviewer", "other session", ctxB, func() {}); err != nil {
+		t.Fatalf("different session rejected same agent name: %v", err)
 	}
 }

@@ -1,12 +1,7 @@
 # Writing a Subagent
 
-A subagent definition is a markdown-defined system prompt + tool
-subset + permission mode that the foreground agent can spawn via the
-`Agent` tool. Foreground subagents return a tool result; background ones notify
-the main conversation when done.
-
-For the system-level design see [`packages/subagent.md`](../packages/subagent.md)
-and [`concepts/extension-model.md`](../concepts/extension-model.md).
+A subagent definition is a markdown file providing a system prompt, tool subset,
+and permission mode for isolated tasks launched via the `Agent` tool.
 
 ## Where to Put It
 
@@ -16,9 +11,9 @@ and [`concepts/extension-model.md`](../concepts/extension-model.md).
 | User | `~/.san/agents/<name>.md` |
 | Claude-compat | `<project>/.claude/agents/<name>.md`, `~/.claude/agents/<name>.md` |
 
-Project overrides user overrides Claude-compat by `name`.
+Priority: project `.san` > user `~/.san` > project `.claude` > user `~/.claude` > plugins.
 
-## Minimal Example
+## Example
 
 `./.san/agents/test-runner.md`:
 
@@ -30,154 +25,59 @@ allow_tools: [Bash, Read]
 mode: bypass
 ---
 
-You are a test runner. Your job is to:
-
-1. Detect the project's test command from package.json / Makefile / go.mod.
-2. Run it. Capture stdout/stderr.
-3. If failures exist, summarize the failing tests with file:line and
-   one-line reasons. If everything passes, say "all green".
-
-Be terse. No code suggestions — that is the parent agent's job.
+Detect the project's test command, run it, and report only failing tests with
+`file:line` and one-line causes (or "all green").
 ```
 
 ## Frontmatter Fields
 
 | Field | Required | Purpose |
 |---|---|---|
-| `name` | yes | Agent definition name; pass it in the `Agent` tool's optional `name` field. |
-| `description` | yes | Helps the foreground model decide when to spawn this agent. |
-| `allow_tools` | no | Allowed tools. Defaults to all; aliases: `allowed-tools`, `tools`. |
-| `deny_tools` | no | Removes tools or `Tool(pattern)` rules. |
-| `mode` | no | `default`, `explore`, `edit` (`acceptEdits`), or `bypassPermissions`; alias: `permission-mode`. |
-| `model` | no | Defaults to the parent's model. Aliases/bare IDs use its provider; `vendor/model` uses a connected provider or falls back to the parent. |
-| `max-steps` | no | Maximum LLM steps; default: 500. Alias: `max_steps`. A positive `Agent(max_steps=...)` overrides this budget, including a smaller limit. |
+| `name` | yes | Definition name; pass it in `Agent(name=...)` to load this config. |
+| `description` | yes | Helps the main model decide when to delegate to this agent. |
+| `allow_tools` | no | Allowed tools or `mcp__<server>__*` server wildcards (aliases: `allowed-tools`, `tools`). |
+| `deny_tools` | no | Excluded tools, `mcp__<server>__*` wildcards, or `Tool(pattern)` rules (wins over `allow_tools`). |
+| `mode` | no | `default`, `explore`, `edit` (`acceptEdits`), or `bypassPermissions` (alias: `permission-mode`). |
+| `model` | no | `inherit` (default), alias/bare ID on parent provider, or `vendor/model` on a connected provider. |
+| `max-steps` | no | Maximum LLM steps; default `500` (alias: `max_steps`). |
 | `skills` | no | Skills preloaded into the agent charter. |
 
-Canonical keys win when both a canonical key and its alias are present.
-
-## Cross-Provider Models
-
-The `model:` field selects a model for this subagent. `vendor/model` routes to
-a connected provider:
-
-| Agent | `model:` | Why |
-|---|---|---|
-| `planner` | `anthropic/claude-opus-4-7` | strongest reasoning for decomposition |
-| `coder` | `deepseek/deepseek-v4` | cheap, fast bulk implementation |
-| `reviewer` | `anthropic/claude-sonnet-4-6` | independent review on a *different* model |
-
-`model:` accepts:
-
-- `inherit` (or empty) — the parent conversation's model.
-- an alias (`opus` / `sonnet` / `haiku`) or a bare id — served by the parent's
-  provider.
-- `vendor/model` (e.g. `deepseek/deepseek-v4`) — routed to another **connected**
-  provider.
-
-The vendor names the model family, not its hosting platform: Claude on Vertex
-is still `anthropic/…`. If unavailable, San uses the parent's provider and
-model.
-
-The foreground agent selects an agent by `description` / `when-to-use`; that
-also selects its model.
-
-## Permission Mode
-
-Subagents have no UI, so permission prompts cannot be shown. The mode
-controls what happens when a tool call would normally `ask`:
+## Permission Modes
 
 | Mode | Behavior |
 |---|---|
-| `explore` | Read-only; mutating tools are unavailable. |
-| `default` | Reads allowed; `ask` becomes `deny`, unless allowed by `allow_tools`. |
-| `edit` (= `acceptEdits`) | Edit/Write allowed; other gated tools, such as unrestricted Bash, are denied. |
-| `bypassPermissions` | Allows everything after `deny_tools`; only a root/home-directory removal stays denied (circuit breaker). Use only for trusted agents. |
+| `explore` | Read-only; mutating tools are excluded. |
+| `default` | Reads allowed; prompts become `deny` unless matched by `allow_tools` (interactive foreground/TUI workers forward prompts to the UI). |
+| `edit` | `Edit`/`Write` allowed; other gated tools prompt/deny. |
+| `bypassPermissions` | Allows everything after `deny_tools` except root/home removal. |
 
-Subagents cannot spawn subagents. `SendMessage(to="main", ...)` follows the
-normal mode rules.
+Both `Agent` and `SendMessage` are parent-only: subagents cannot spawn child
+agents or message horizontal peers/Desk, and return findings on completion.
 
-See [`packages/mail.md`](../packages/mail.md)
-for the message queue and [`concepts/permission-model.md`](../concepts/permission-model.md)
-for the full decision pipeline.
+## Managing Subagents
 
-## How the Parent Spawns It
+The main agent manages workers through the single 5-action `Agent` tool,
+addressed solely by `name`:
 
-The foreground agent calls the single `Agent` tool. `name` is optional: it
-labels a new worker or selects an existing custom definition. There are no
-built-in Explorer/Edit presets and no tool arguments for `mode` or `model`.
-A named definition supplies its configured model; ordinary workers use the
-`subagentModel` setting, or the current main-session model when unset.
+| Action | Behavior |
+|---|---|
+| `Agent(action="start", name=..., prompt=...)` | Default action. Launches a new foreground or background (`run_in_background: true`) subagent. Matching a predefined name loads its definition. |
+| `Agent(action="continue", name=..., prompt=...)` | Steers a running agent with new instructions, or resumes an idle/failed one in its original session. |
+| `Agent(action="inspect", name=...)` | Read-only check of status, steps, output, and transcript path. |
+| `Agent(action="list")` | Read-only list of agents in the current session. |
+| `Agent(action="kill", name=...)` | Permanently terminates an agent so it cannot be resumed. |
 
-The Agent tool description lists enabled definitions under **Available
-predefined agents**, using only their names, descriptions, and optional
-`when-to-use` hints. Disabled or persona-hidden definitions are omitted. Full
-prompt bodies are loaded only into the selected worker's system context.
-
-Workers inherit all delegable main-agent tools, including MCP tools, by default.
-`allow_tools` narrows that set; `deny_tools` removes names and wins on overlap.
-`allow_tools: []` gives no tools. Calls use exact names; only
-definitions accept argument patterns.
-
-Example using a configured definition:
-
-```json
-{
-  "name": "test-runner",
-  "description": "Run the unit tests for the auth package",
-  "prompt": "Focus on internal/auth/*_test.go and report failures."
-}
-```
-
-San:
-
-1. Looks up `test-runner` in the subagent registry.
-2. Builds a `core.Agent` with the subagent's charter and tool subset.
-3. Runs it foreground, or as a `task.AgentTask` when `run_in_background` is true.
-4. Returns a tool result (foreground) or completion `<task-message>`
-   (background).
-
-## Talking to a Running Worker
-
-A background subagent registers with the broker while running:
-
-- **Steer**: `SendMessage(to=<task id>, message)` sends a message that it reads
-  on its next step. Delivery is best-effort.
-- **Coordinate with main**: `SendMessage(to="main", message)` sends information
-  needed before completion to decide or act. Keep routine progress and test results
-  for the final answer, which returns automatically on completion.
-- **Stop**: `AgentStop` with the task id cancels the run. This optional tool is disabled by default; enable it with `/tool` when the model should manage running workers. Start a new subagent to continue.
-
-## Trying It
-
-1. Save the agent file.
-2. Restart `san`.
-3. Ask the foreground model something that should trigger spawning:
-   "use the test-runner agent to check whether tests pass".
-4. Watch the task panel for a background subagent's progress; its final
-   result arrives as a `<task-message>` in the parent's conversation.
-   A foreground subagent returns its final result directly as the `Agent`
-   tool result.
-
-## Common Pitfalls
-
-- **No prompt argument.** The `Agent` call fails because `prompt` is
-  required.
-- **`allow_tools` too narrow.** Forgot `Bash`? The subagent can't run
-  anything — and a whitelist without `SendMessage` also removes reporting
-  to main.
-- **`bypassPermissions` on a write-class subagent.** Verify carefully
-  — the subagent has no human in the loop.
-- **Same name in several locations.** Priority is project `.san` > user
-  `~/.san` > project `.claude` > user `~/.claude` > plugins; the
-  higher-priority definition wins.
+- Foreground runs return findings directly as the tool result; background runs
+  deliver `<agent-result name="..." status="...">` on completion.
+- A `name` cannot collide with a currently running agent in the same session.
+  Once an agent finishes or is killed, `start` can reuse that name to launch a
+  fresh, isolated instance (so predefined templates like `test-runner` can be
+  invoked repeatedly in one session).
+- Generic workers omit parent-deferred MCP tools to stay lean; specify
+  `allow_tools: ["mcp__<server>__*"]` (or exact tool names) to grant them.
 
 ## See Also
 
-- [`packages/mail.md`](../packages/mail.md) —
-  how the main conversation and its subagents message each other.
-- [`packages/subagent.md`](../packages/subagent.md) — registry +
-  executor design.
-- [`packages/runtime.md`](../packages/runtime.md) — foreground agent
-  lifecycle.
-- [`concepts/extension-model.md`](../concepts/extension-model.md).
-- [`concepts/permission-model.md`](../concepts/permission-model.md).
+- [`packages/subagent.md`](../packages/subagent.md) — registry and executor internals.
+- [`packages/task.md`](../packages/task.md) — task lifecycle and continuation rules.
+- [`concepts/permission-model.md`](../concepts/permission-model.md) — full permission pipeline.

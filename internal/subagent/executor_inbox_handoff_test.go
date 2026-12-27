@@ -76,7 +76,7 @@ func TestWorkerInboxSealsUntilTaskRetires(t *testing.T) {
 	}
 }
 
-func TestSendMessageContinuesAfterWorkerCleanup(t *testing.T) {
+func TestAgentSendContinuesAfterWorkerCleanup(t *testing.T) {
 	store, parent := continuationSessions(t, "handoff-owner")
 	driver := aitest.New(aitest.Says("first answer"), aitest.Says("follow-up answer"))
 	e := NewExecutor(continuationProvider{driver}, t.TempDir(), "aitest", nil)
@@ -88,7 +88,7 @@ func TestSendMessageContinuesAfterWorkerCleanup(t *testing.T) {
 	e.SetChildHooks(func(*session.Session, llm.Provider, string) (hook.Handler, func(llm.Provider, string), func()) {
 		return nil, nil, func() { cleanupOnce.Do(func() { close(cleaning); <-release }) }
 	})
-	worker, err := e.RunBackground(tool.AgentExecRequest{Prompt: "original task"})
+	worker, err := e.RunBackground(tool.AgentExecRequest{Agent: "handoff-worker", Prompt: "original task"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,20 +101,22 @@ func TestSendMessageContinuesAfterWorkerCleanup(t *testing.T) {
 	if err := mail.SendErr(mail.Message{To: worker.GetID()}); !errors.Is(err, mail.ErrInboxClosing) {
 		t.Fatalf("cleanup route = %v, want closing", err)
 	}
-	sender := agenttools.NewSendMessageTool()
-	sender.SetExecutor(NewExecutorAdapter(e))
+	agentTool := agenttools.NewAgentTool()
+	agentTool.SetExecutor(NewExecutorAdapter(e))
 	var approvals atomic.Int32
-	adapted := tool.AdaptTool(sender, sender.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, _ map[string]any) (bool, string) {
+	adapted := tool.AdaptTool(agentTool, agentTool.Schema(), func() string { return "." }, tool.WithPermissionCheck(perm.PermissionFunc(func(_ context.Context, name string, input map[string]any) (bool, string) {
 		if name == tool.ToolAgent {
-			approvals.Add(1)
+			if _, isCont := input["_continuation"]; isCont {
+				approvals.Add(1)
+			}
 		}
 		return true, ""
 	})))
-	input, _ := json.Marshal(map[string]string{"to": worker.GetID(), "message": "verify the original findings"})
+	input, _ := json.Marshal(map[string]string{"action": "continue", "name": "handoff-worker", "prompt": "verify the original findings"})
 	result := make(chan error, 1)
 	waitCtx := &handoffWaitContext{Context: task.WithSessionID(t.Context(), parent.ID()), waiting: make(chan struct{})}
 	go func() {
-		_, err := adapted.Run(waitCtx, ai.ToolCall{Name: tool.ToolSendMessage, Input: string(input)})
+		_, err := adapted.Run(waitCtx, ai.ToolCall{Name: tool.ToolAgent, Input: string(input)})
 		result <- err
 	}()
 	select {

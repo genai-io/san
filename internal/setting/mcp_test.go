@@ -78,7 +78,7 @@ func TestDefaultToolPolicy(t *testing.T) {
 			t.Fatalf("%s should default direct", name)
 		}
 	}
-	for _, name := range []string{"Cron", "AgentStop"} {
+	for _, name := range []string{"Cron"} {
 		if !IsDefaultDisabledTool(name) {
 			t.Fatalf("%s should default disabled", name)
 		}

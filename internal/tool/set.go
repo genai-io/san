@@ -12,9 +12,9 @@ import (
 // Cron is parent-only because scheduling creates state that outlives the
 // worker and belongs to the session owner.
 var parentOnlyTools = map[string]bool{
-	ToolAgent:     true,
-	ToolAgentStop: true,
-	ToolCron:      true,
+	ToolAgent:       true,
+	ToolSendMessage: true,
+	ToolCron:        true,
 }
 
 // IsParentOnlyTool reports whether the tool is reserved for the main
@@ -101,15 +101,31 @@ func (s *Set) agentAllTools() []core.ToolSchema {
 func (s *Set) agentTools() []core.ToolSchema {
 	allTools := GetToolSchemasWith(SchemaOptions{ShellDirHelp: s.ShellDirHelp})
 
-	// Build allow set for fast lookup
+	// Build allow set for fast lookup + MCP server wildcards
 	allowSet := make(map[string]bool, len(s.Allow))
+	var allowWildcards []string
 	for _, name := range s.Allow {
-		allowSet[strings.ToLower(name)] = true
+		if strings.HasSuffix(name, "__*") {
+			allowWildcards = append(allowWildcards, name)
+		} else {
+			allowSet[strings.ToLower(name)] = true
+		}
+	}
+	allowed := func(name string) bool {
+		if allowSet[strings.ToLower(name)] {
+			return true
+		}
+		for _, sel := range allowWildcards {
+			if MatchToolSelector(sel, name) {
+				return true
+			}
+		}
+		return false
 	}
 
 	filtered := make([]core.ToolSchema, 0, len(s.Allow))
 	for _, t := range allTools {
-		if allowSet[strings.ToLower(t.Name)] && !parentOnlyTools[t.Name] && !s.Disabled[t.Name] && !s.isDisallowed(t.Name) {
+		if allowed(t.Name) && !parentOnlyTools[t.Name] && !s.Disabled[t.Name] && !s.isDisallowed(t.Name) {
 			filtered = append(filtered, t)
 		}
 	}
@@ -117,7 +133,7 @@ func (s *Set) agentTools() []core.ToolSchema {
 	// Include MCP tools that match the allow list
 	if s.MCP != nil {
 		for _, t := range s.MCP() {
-			if allowSet[strings.ToLower(t.Name)] && !s.Disabled[t.Name] && !s.isDisallowed(t.Name) {
+			if allowed(t.Name) && !s.Disabled[t.Name] && !s.isDisallowed(t.Name) {
 				filtered = append(filtered, t)
 			}
 		}
@@ -140,8 +156,16 @@ func (s *Set) InitDisallowSet() {
 
 // isDisallowed checks if a tool name is in the Disallow list.
 func (s *Set) isDisallowed(name string) bool {
-	if len(s.disallowSet) == 0 {
+	if len(s.disallowSet) == 0 && len(s.Disallow) == 0 {
 		return false
 	}
-	return s.disallowSet[strings.ToLower(name)]
+	if s.disallowSet[strings.ToLower(name)] {
+		return true
+	}
+	for _, d := range s.Disallow {
+		if strings.HasSuffix(d, "__*") && MatchToolSelector(d, name) {
+			return true
+		}
+	}
+	return false
 }

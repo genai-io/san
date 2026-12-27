@@ -435,9 +435,6 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 		}
 	}
 	explicitSendMessageDisabled := disabled[tool.ToolSendMessage]
-	if disabled[tool.ToolAgent] {
-		disabled[tool.ToolAgentStop] = true
-	}
 	if h.isDeskHost() {
 		for _, name := range []string{
 			tool.ToolEdit,
@@ -445,7 +442,6 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			tool.ToolWebFetch,
 			tool.ToolWebSearch,
 			tool.ToolAgent,
-			tool.ToolAgentStop,
 			tool.ToolSendMessage,
 			tool.ToolSkill,
 			tool.ToolCron,
@@ -636,17 +632,15 @@ func (h *Host) reconfigureAgentTool() {
 	executor.SetMCPDependencies(h.mcp)
 	executor.SetDisabledTools(h.effectiveDisabledTools())
 	if h.runtime != nil {
-		executor.SetParentTools(h.runtime.ParentToolSource(h.session, h.promptParams().ToolSchemas()))
+		params := h.promptParams()
+		executor.SetParentTools(h.runtime.ParentToolSource(h.session, params.ToolSchemas(), params.DeferredBuiltinNames(), params.DeferredMCP))
+		executor.SetParentDeferredTools(h.runtime.ParentDeferredTools(h.session, params.DeferredMCP))
 	}
 
 	adapter := subagent.NewExecutorAdapter(executor)
 	type executorSetter interface{ SetExecutor(tool.AgentExecutor) }
 	if h.tools != nil {
-		for _, name := range []string{tool.ToolAgent, tool.ToolSendMessage} {
-			t, ok := h.tools.Get(name)
-			if !ok {
-				continue
-			}
+		if t, ok := h.tools.Get(tool.ToolAgent); ok {
 			if setter, ok := t.(executorSetter); ok {
 				setter.SetExecutor(adapter)
 			}
@@ -940,31 +934,43 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	}
 
 	result := strings.TrimSpace(info.Output)
+	isAgent := info.Type == task.TaskTypeAgent
 	var b strings.Builder
-	fmt.Fprintf(&b, `<task-message task-id="%s" status="%s"`, html.EscapeString(info.ID), status)
-	if info.Attempt > 0 {
-		fmt.Fprintf(&b, ` attempt="%d"`, info.Attempt)
-	}
-	if info.Failure.Kind != "" {
-		fmt.Fprintf(&b, ` failure-kind="%s" exit-code="%d"`, html.EscapeString(string(info.Failure.Kind)), info.ExitCode)
-		if info.Failure.Signal != "" {
-			fmt.Fprintf(&b, ` signal="%s"`, html.EscapeString(info.Failure.Signal))
+	if isAgent {
+		agentName := strings.TrimSpace(info.AgentName)
+		if agentName == "" {
+			agentName = info.ID
 		}
-		if info.Failure.Timeout > 0 {
-			fmt.Fprintf(&b, ` timeout-ms="%d"`, info.Failure.Timeout.Milliseconds())
+		fmt.Fprintf(&b, `<agent-result name="%s" status="%s"`, html.EscapeString(agentName), status)
+		if info.Attempt > 0 {
+			fmt.Fprintf(&b, ` attempt="%d"`, info.Attempt)
 		}
-	}
-	if info.Lifetime != "" {
-		fmt.Fprintf(&b, ` lifetime="%s"`, html.EscapeString(string(info.Lifetime)))
-	}
-	if info.AgentSessionID != "" {
-		fmt.Fprintf(&b, ` agent-id="%s"`, html.EscapeString(info.AgentSessionID))
-	}
-	if description != "" {
-		fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
+		if description != "" && !strings.EqualFold(description, agentName) {
+			fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
+		}
+	} else {
+		fmt.Fprintf(&b, `<shell-result task-id="%s" status="%s"`, html.EscapeString(info.ID), status)
+		if info.Attempt > 0 {
+			fmt.Fprintf(&b, ` attempt="%d"`, info.Attempt)
+		}
+		if info.Failure.Kind != "" {
+			fmt.Fprintf(&b, ` failure-kind="%s" exit-code="%d"`, html.EscapeString(string(info.Failure.Kind)), info.ExitCode)
+			if info.Failure.Signal != "" {
+				fmt.Fprintf(&b, ` signal="%s"`, html.EscapeString(info.Failure.Signal))
+			}
+			if info.Failure.Timeout > 0 {
+				fmt.Fprintf(&b, ` timeout-ms="%d"`, info.Failure.Timeout.Milliseconds())
+			}
+		}
+		if info.Lifetime != "" {
+			fmt.Fprintf(&b, ` lifetime="%s"`, html.EscapeString(string(info.Lifetime)))
+		}
+		if description != "" {
+			fmt.Fprintf(&b, ` description="%s"`, html.EscapeString(description))
+		}
 	}
 	oversized := len(result) > maxHostTaskOutputInMessage
-	needsOutputFile := oversized || (result == "" && (info.Error == "" || info.Type == task.TaskTypeAgent))
+	needsOutputFile := oversized || (result == "" && (info.Error == "" || isAgent))
 	if info.OutputFile != "" && info.OutputError == "" && needsOutputFile {
 		fmt.Fprintf(&b, ` output-file="%s"`, html.EscapeString(info.OutputFile))
 	}
@@ -991,10 +997,20 @@ func hostTaskCompletionMessage(info task.TaskInfo) (mail.Message, bool) {
 	case result != "":
 		b.WriteString(tool.EscapeXMLText(result))
 	}
-	if info.Status == task.StatusFailed && info.Type == task.TaskTypeAgent && info.AgentSessionID != "" {
-		b.WriteString("\n\nRecovery decision required: inspect the failure and available partial findings. Choose whether to finish directly, continue the existing worker, or report a blocker. For a safe continuation, use SendMessage with to set to this task ID and message containing only a short corrective instruction; the original child session is restored internally. Do not copy its full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.")
+	if info.Status == task.StatusFailed && isAgent && info.AgentSessionID != "" {
+		agentName := strings.TrimSpace(info.AgentName)
+		if agentName == "" {
+			agentName = info.ID
+		}
+		recovery := fmt.Sprintf("Recovery decision required: inspect the failure and partial findings. Choose whether to finish directly, resume with Agent(action=\"continue\", name=%q, prompt=\"...\"), or report a blocker. Do not copy full history into the parent or blindly repeat uncertain side effects. Never bypass a denied command.", agentName)
+		b.WriteString("\n\n")
+		b.WriteString(tool.EscapeXMLText(recovery))
 	}
-	b.WriteString("\n</task-message>")
+	if isAgent {
+		b.WriteString("\n</agent-result>")
+	} else {
+		b.WriteString("\n</shell-result>")
+	}
 
 	subject := fmt.Sprintf("%s %s", description, status)
 	if info.OutputError != "" {
@@ -1206,6 +1222,7 @@ func (h *Host) agentColors() map[string]string {
 }
 
 func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
+	toolName, rawInput = tool.ResolveToolCall(toolName, rawInput)
 	if callID == "" || (toolName != tool.ToolAgent && toolName != tool.ToolSendMessage) {
 		return
 	}
@@ -1216,6 +1233,7 @@ func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 		return
 	}
 	var args struct {
+		Action      string `json:"action"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		To          string `json:"to"`
@@ -1227,15 +1245,37 @@ func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 		}
 		return
 	}
+	action := strings.ToLower(strings.TrimSpace(args.Action))
 	name := strings.TrimSpace(args.Name)
+	if action != "" && action != "start" {
+		if name != "" {
+			if d, ok := h.agentIdentities[strings.ToLower(name)]; ok {
+				h.agentIdentities[callID] = d
+			} else if d, ok := h.agentIdentities[name]; ok {
+				h.agentIdentities[callID] = d
+			}
+		}
+		return
+	}
+	if name != "" {
+		if existing, exists := h.agentIdentities[strings.ToLower(name)]; exists {
+			h.agentIdentities[callID] = existing
+			return
+		}
+	}
 	if name == "" {
 		name = strings.Join(strings.Fields(args.Description), " ")
 	}
 	const paletteLen = 6
-	h.agentIdentities[callID] = chat.AgentDisplay{
+	d := chat.AgentDisplay{
 		ID:       callID,
 		Name:     name,
 		ColorKey: h.nextAgentColor,
+	}
+	h.agentIdentities[callID] = d
+	if name != "" {
+		h.agentIdentities[name] = d
+		h.agentIdentities[strings.ToLower(name)] = d
 	}
 	h.nextAgentColor = (h.nextAgentColor + 1) % paletteLen
 }
@@ -1248,7 +1288,16 @@ func (h *Host) bindAgentResultIdentity(callID string, details any) {
 	if h.agentIdentities == nil {
 		h.agentIdentities = make(map[string]chat.AgentDisplay)
 	}
-	d, has := h.agentIdentities[callID]
+	var d chat.AgentDisplay
+	var has bool
+	for _, key := range []string{strings.ToLower(strings.TrimSpace(ad.Identity.Name)), strings.TrimSpace(ad.Identity.Name), ad.TaskID, ad.Identity.ID, callID} {
+		if key != "" {
+			if existing, ok := h.agentIdentities[key]; ok {
+				d, has = existing, true
+				break
+			}
+		}
+	}
 	if !has {
 		const paletteLen = 6
 		d = chat.AgentDisplay{ID: callID, ColorKey: h.nextAgentColor}
@@ -1262,7 +1311,7 @@ func (h *Host) bindAgentResultIdentity(callID string, details any) {
 	if name := strings.TrimSpace(ad.Identity.Name); name != "" {
 		d.Name = name
 	}
-	for _, key := range []string{callID, ad.TaskID, ad.Identity.ID} {
+	for _, key := range []string{callID, ad.TaskID, ad.Identity.ID, d.Name, strings.ToLower(d.Name)} {
 		if key != "" {
 			h.agentIdentities[key] = d
 		}

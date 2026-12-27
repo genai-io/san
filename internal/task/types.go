@@ -139,6 +139,7 @@ type TaskInfo struct {
 
 	// Agent-specific fields
 	AgentName        string
+	CreatedSeq       uint64 // Monotonic registration order within a RunSet.
 	PermissionMode   string // Effective launch-time mode for ordinary subagent tasks.
 	SourceMessageSeq uint64
 	AgentSessionID   string

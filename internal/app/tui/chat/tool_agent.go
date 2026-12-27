@@ -84,15 +84,19 @@ func (t *ToolCall) renderSendMessageCall(th *theme.Theme, msg sendMessageInput, 
 	if hasResult && !t.expanded && result.Decision == nil && status != "" {
 		notes = []string{status, timing}
 	}
+	icon := t.callIcon(th)
 	var head string
 	if msg.member || timing != "" {
-		head = renderMemberLine(th, "●", "To", msg.to, msg.subject, width, t.memberColors, notes...)
+		head = renderMemberLine(th, icon, "To", msg.to, msg.subject, width, t.memberColors, notes...)
 	} else {
-		head = renderAgentMessageLine(th, "●", "To", msg.to, msg.subject, width, t.agentIdentities, t.agentColors, t.memberColors, notes...)
+		head = renderAgentMessageLine(th, icon, "To", msg.to, msg.subject, width, t.agentIdentities, t.agentColors, t.memberColors, notes...)
 	}
 	rows := []string{head}
 	if len(notes) > 0 {
 		return rows
+	}
+	if !hasResult && t.status == ToolAwaitingApproval {
+		rows = append(rows, renderAgentLocalBodyLines(th, "Waiting for approval", width)...)
 	}
 	if t.expanded {
 		if msg.subject != "" {
@@ -223,6 +227,7 @@ func renderAskUserResultLines(th *theme.Theme, data ToolResultData, width int) [
 // ── Subagent ToolCall ───────────────────────────────────────────────────────
 
 type agentInput struct {
+	Action      string `json:"action"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Prompt      string `json:"prompt"`
@@ -309,7 +314,7 @@ func backgroundAgentTaskID(data ToolResultData) string {
 		return details.TaskID
 	}
 	if strings.HasPrefix(data.Content, "Agent started in background.\n") {
-		return extractField(data.Content, "Task ID: ", "")
+		return extractField(data.Content, "Agent: ", "")
 	}
 	return ""
 }
@@ -396,6 +401,24 @@ func (t *ToolCall) renderAgentCall(ctx tui.RenderContext, th *theme.Theme, width
 	}
 
 	agent := parseAgentInput(t.call.Input)
+	action := strings.ToLower(strings.TrimSpace(agent.Action))
+	target := strings.TrimSpace(agent.Name)
+	switch action {
+	case "kill":
+		return t.renderAgentKillCall(th, target, hasResult, result, width)
+	case "inspect":
+		return t.renderAgentInspectCall(th, target, hasResult, result, width)
+	case "list":
+		return t.renderAgentListCall(th, hasResult, result, width)
+	case "continue":
+		msg := sendMessageInput{
+			to:      target,
+			subject: strings.TrimSpace(agent.Description),
+			body:    agent.Prompt,
+		}
+		t.foldable = t.expanded || msg.body != "" || hasResult
+		return t.renderSendMessageCall(th, msg, width)
+	}
 	heading := agent
 	clr := agentColor(th, t.agentColors[strings.ToLower(agent.Name)])
 	identity, identified := t.agentIdentities[t.call.ID]
@@ -606,16 +629,93 @@ func renderAgentDetailsLines(ctx tui.RenderContext, th *theme.Theme, data ToolRe
 	return rows
 }
 
+func (t *ToolCall) renderAgentInspectCall(th *theme.Theme, target string, hasResult bool, result ToolResultData, width int) []string {
+	var notes []string
+	if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
+		if status := extractField(result.Content, "Status: ", ""); status != "" {
+			notes = []string{status}
+		}
+	}
+	icon := t.callIcon(th)
+	head := renderAgentMessageLine(th, icon, "Inspect", target, "", width, t.agentIdentities, t.agentColors, t.memberColors, notes...)
+	t.foldable = t.expanded || hasResult
+	rows := []string{head}
+	if len(notes) > 0 {
+		return rows
+	}
+	if hasResult {
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+		rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
+	}
+	return rows
+}
+
+func (t *ToolCall) renderAgentListCall(th *theme.Theme, hasResult bool, result ToolResultData, width int) []string {
+	var note string
+	if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
+		if strings.HasPrefix(strings.TrimSpace(result.Content), "No agents") {
+			note = "0 agents"
+		} else {
+			lines := strings.Split(strings.TrimSpace(result.Content), "\n")
+			if len(lines) == 1 {
+				note = "1 agent"
+			} else {
+				note = fmt.Sprintf("%d agents", len(lines))
+			}
+		}
+	}
+	icon := t.callIcon(th)
+	detail := ""
+	if note != "" {
+		detail = optionalToolDetail(th, "Agents", note, width)
+	}
+	head := renderCompactToolRow(th, "Agents", detail, width, icon)
+	t.foldable = t.expanded || hasResult
+	rows := []string{head}
+	if note != "" {
+		return rows
+	}
+	if hasResult {
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+		rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
+	}
+	return rows
+}
+
+func (t *ToolCall) renderAgentKillCall(th *theme.Theme, agentName string, hasResult bool, result ToolResultData, width int) []string {
+	var notes []string
+	if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
+		notes = []string{"Killed"}
+	}
+	icon := t.callIcon(th)
+	head := renderAgentMessageLine(th, icon, "Kill", agentName, "", width, t.agentIdentities, t.agentColors, t.memberColors, notes...)
+	t.foldable = t.expanded || hasResult
+	rows := []string{head}
+	if len(notes) > 0 {
+		return rows
+	}
+	if !hasResult && t.status == ToolAwaitingApproval {
+		rows = append(rows, renderAgentLocalBodyLines(th, "Waiting for approval", width)...)
+	}
+	if hasResult {
+		rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+		rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
+	}
+	return rows
+}
+
 func renderCompactAgentResponseLines(ctx tui.RenderContext, th *theme.Theme, response string, width, previewLines int) []string {
 	response = strings.TrimSpace(response)
 	parts := strings.Split(response, "\n\n")
-	if len(parts) >= 3 {
-		id, hasID := strings.CutPrefix(parts[len(parts)-2], "AgentID: ")
-		path, hasPath := strings.CutPrefix(parts[len(parts)-1], "Transcript: ")
-		if hasID && hasPath && id != "" && !strings.ContainsAny(id, " /\\\n\r") && !strings.ContainsAny(path, "\n\r") && strings.HasSuffix(path, "/"+id+".jsonl") {
-			response = strings.TrimSpace(strings.Join(parts[:len(parts)-2], "\n\n"))
+	for len(parts) >= 2 {
+		last := parts[len(parts)-1]
+		if strings.HasPrefix(last, "Transcript: ") || strings.HasPrefix(last, "Agent: ") || strings.HasPrefix(last, "AgentID: ") {
+			parts = parts[:len(parts)-1]
+			continue
 		}
+		break
 	}
+	response = strings.TrimSpace(strings.Join(parts, "\n\n"))
 	return renderAgentResponsePreviewLines(ctx, th, response, width, previewLines)
 }
 

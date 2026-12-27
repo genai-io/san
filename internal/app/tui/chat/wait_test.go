@@ -122,7 +122,6 @@ func TestFormatToolProgressLabel(t *testing.T) {
 		"Bash":                   "Drafting command…",
 		"PowerShell":             "Drafting command…",
 		"Agent":                  "Delegating…",
-		"AgentStop":              "Stopping agent…",
 		"SendMessage":            "Messaging…",
 		"Read":                   "Reading…",
 		"Edit":                   "Editing…",
