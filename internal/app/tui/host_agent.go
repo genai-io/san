@@ -441,6 +441,7 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			tool.ToolSkill,
 			tool.ToolCron,
 			tool.ToolGenerateImage,
+			tool.ToolToolScript,
 		} {
 			disabled[name] = true
 		}

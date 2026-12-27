@@ -12,6 +12,7 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/toolresult"
+	"github.com/genai-io/sdk-go/pkg/agent/toolscript"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -306,5 +307,28 @@ func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 	ansiOnly.AppendActivity("\x1b[0m")
 	if got := ansi.Strip(strings.Join(ansiOnly.Render(ctx, 80), "\n")); !strings.Contains(got, "Starting...") {
 		t.Fatalf("expected previewLines==1 with ANSI-only activity to fall back to Starting...:\n%s", got)
+	}
+}
+
+func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	tc := NewToolCall("ts-1", tool.ToolToolScript, `{"code":"const x = await tools.call('mcp__github__list_prs');\nreturn x;"}`, 4, 4)
+	tc.SetResult(`[{"pr":1}]`, false, &toolscript.RunResult{
+		Value: `[{"pr":1}]`,
+		Calls: []toolscript.CallSummary{
+			{Name: "mcp__github__list_prs", DurationMs: 120},
+			{Name: "mcp__github__get_checks", DurationMs: 200},
+			{Name: "mcp__github__get_checks", DurationMs: 180},
+		},
+		Elapsed: 1200 * time.Millisecond,
+	})
+	plain := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
+	if strings.Contains(plain, "const x =") {
+		t.Fatalf("ToolScript collapsed header leaked raw JS code:\n%s", plain)
+	}
+	for _, want := range []string{"ToolScript", "3 calls", "github · list_prs", "github · get_checks ×2", "1.2s"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("ToolScript summary missing %q:\n%s", want, plain)
+		}
 	}
 }

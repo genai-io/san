@@ -6,7 +6,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown v1.6.0
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/creack/pty v1.1.24
-	github.com/genai-io/sdk-go v0.9.3-0.20261225055619-80d055ddcca1
+	github.com/genai-io/sdk-go v0.9.3-0.20261227072928-6477862e516f
 	github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/joho/godotenv v1.5.1
@@ -20,11 +20,13 @@ require (
 
 require (
 	github.com/PuerkitoBio/goquery v1.9.2 // indirect
+	github.com/fastschema/qjs v0.0.9 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
+	github.com/tetratelabs/wazero v1.9.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/term v0.49.0 // indirect
@@ -38,7 +40,6 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
-	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06
 	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/yuin/goldmark v1.8.8
 	go.uber.org/multierr v1.10.0 // indirect

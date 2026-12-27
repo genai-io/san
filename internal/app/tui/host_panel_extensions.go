@@ -608,6 +608,33 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			})
 		}
 
+		// ToolScript (San's Code Mode — comparable to codemode in Pi / Claude Code)
+		// is always listed so users can opt in via /tools.
+		if !h.isDeskHost() {
+			scriptSchema := tool.NewToolScriptTool(tool.ToolScriptConfig{}).Schema()
+			scriptTok := core.EstimateToolSchemaTokens(scriptSchema)
+			scriptOff := disabled[tool.ToolToolScript]
+			scriptState := overlay.ToolStateDirect
+			scriptMeta := fmt.Sprintf("system · codemode · %s", chat.FormatTokenCount(scriptTok))
+			scriptDesc := "Active (Code Mode — comparable to codemode in Pi / Claude Code). Runs sandboxed async JS (tools.search / await tools.call / Promise.all) across MCP & built-in tools with full permission & hook checks. Press Enter to disable."
+			if scriptOff {
+				scriptState = overlay.ToolStateOff
+				scriptMeta = fmt.Sprintf("system · off · codemode · %s", chat.FormatTokenCount(scriptTok))
+				scriptDesc = "Sandboxed JS tool orchestrator (Code Mode — comparable to codemode in Pi / Claude Code). Chains/parallelizes MCP & built-in tools in Wasm QuickJS and filters large outputs locally. Press Enter to enable."
+				offCount++
+			} else {
+				directCount++
+				directTok += scriptTok
+			}
+			systemEntries = append(systemEntries, overlay.ToolEntry{
+				ID:          scriptSchema.Name,
+				Name:        scriptSchema.Name,
+				Meta:        scriptMeta,
+				Description: scriptDesc,
+				State:       scriptState,
+			})
+		}
+
 		toolEntries := make([]overlay.ToolEntry, 0, len(builtinEntries)+len(systemEntries)+len(mcpEntries))
 		toolEntries = append(toolEntries, builtinEntries...)
 		toolEntries = append(toolEntries, systemEntries...)
@@ -796,6 +823,9 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				_ = h.settings.Reload(h.cwd)
 				h.disabledTools = h.settings.DisabledTools()
 			}
+			if !entry.IsMCP {
+				h.agentReloadPending = true
+			}
 			h.syncMCPTools()
 			panel.Reload(build())
 			if entry.ID == tool.ToolToolCall {
@@ -803,6 +833,14 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 					panel.SetStatus("Disabled ToolCall — ToolSearch now loads searched tools directly (promote mode)", false)
 				} else {
 					panel.SetStatus("Enabled ToolCall — deferred tools run via proxy (cache-stable)", false)
+				}
+				return
+			}
+			if entry.ID == tool.ToolToolScript {
+				if nowDisabled {
+					panel.SetStatus("Disabled ToolScript (Code Mode)", false)
+				} else {
+					panel.SetStatus("Enabled ToolScript (Code Mode) — sandboxed JS orchestration active on next turn", false)
 				}
 				return
 			}
@@ -815,6 +853,10 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			if entry.ID == tool.ToolToolCall {
 				panel.SetStatus("ToolCall cannot be deferred — press Enter to toggle proxy vs promote mode", false)
+				return
+			}
+			if entry.ID == tool.ToolToolScript {
+				panel.SetStatus("ToolScript (Code Mode) cannot be deferred — press Enter to enable or disable", false)
 				return
 			}
 			if entry.State == overlay.ToolStateOff {

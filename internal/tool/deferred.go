@@ -18,6 +18,7 @@ import (
 const (
 	ToolToolSearch = "ToolSearch"
 	ToolToolCall   = "ToolCall"
+	ToolToolScript = "ToolScript"
 
 	defaultDeferredSearchLimit = 8
 	maxDeferredSearchLimit     = 25
@@ -58,7 +59,7 @@ func ParseToolCallInput(input map[string]any) (toolName string, args map[string]
 	}
 	rawTool, _ := input["tool"].(string)
 	toolName = strings.TrimSpace(rawTool)
-	if !validDeferredToolName.MatchString(toolName) || toolName == ToolToolSearch || toolName == ToolToolCall {
+	if !validDeferredToolName.MatchString(toolName) || toolName == ToolToolSearch || toolName == ToolToolCall || toolName == ToolToolScript {
 		return toolName, nil, false
 	}
 	if rawArgs, exists := input["arguments"]; exists && rawArgs != nil {
