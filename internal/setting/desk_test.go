@@ -41,7 +41,7 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 	if d := ModeDefaultForCall("SessionInspect", map[string]any{}, ModeReadOnly); d.Behavior != perm.Permit || d.By != perm.ByPolicy {
 		t.Fatalf("SessionInspect in ReadOnly = %+v, want Permit by policy", d)
 	}
-	for _, toolName := range []string{"SessionSend", "SessionControl", "SessionWatch"} {
+	for _, toolName := range []string{"SessionSend", "SessionControl", "SessionHandoff"} {
 		if d := ModeDefaultForCall(toolName, map[string]any{}, ModeReadOnly); d.Behavior != perm.Reject {
 			t.Fatalf("%s in ReadOnly = %v, want Reject", toolName, d.Behavior)
 		}

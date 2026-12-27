@@ -123,9 +123,6 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 			if th := str("thinking"); th != "" {
 				changes = append(changes, "think="+th)
 			}
-			if g := str("group"); g != "" {
-				changes = append(changes, "group="+g)
-			}
 			if r := str("role"); r != "" {
 				changes = append(changes, oneLine(r, 24))
 			}
@@ -136,13 +133,21 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 				return memberList + " · " + strings.Join(changes, ", "), true
 			}
 			return strings.TrimSpace("update " + memberList), true
+		case "group":
+			g := str("group")
+			if g != "" && memberList != "" {
+				return "group " + g + " ← " + memberList, true
+			}
+			return strings.TrimSpace("group " + g + " " + memberList), true
+		case "ungroup":
+			return strings.TrimSpace("ungroup " + memberList), true
 		case "stop", "abort", "interrupt":
 			return strings.TrimSpace("stop " + memberList), true
 		case "remove":
 			return strings.TrimSpace("remove " + memberList), true
 		}
 		return act, true
-	case "SessionWatch":
+	case "SessionHandoff":
 		act := strings.ToLower(str("action"))
 		switch act {
 		case "add":

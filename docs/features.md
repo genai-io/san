@@ -37,7 +37,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Addressed message -> in-process broker -> recipient inbox`
 
-- [Cross-session peers & Session desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — Interactive San sessions auto-register under `~/.san/desk/sessions/<name>/` with zero config. Online sessions in the same Git repo/worktree (or shared `group` tag) collaborate directly via `Peer` (`list` | `inspect` | `send`), or open `san desk` as an optional control room with live status cards, lock-free transcript flipping, centralized human-only approvals, zero-token direct sends/broadcasts, and a Chief-of-Staff AI backed by `SessionInspect`, `SessionSend`, `SessionControl`, and `SessionWatch`.
+- [Cross-session peers & Session desk](guides/desk.md) ([architecture & internals](features/session-desk.md)) — Interactive San sessions auto-register under `~/.san/desk/sessions/<name>/` with zero config. Online sessions in the same Git repo/worktree (or shared `group` tag) collaborate directly via `Peer` (`list` | `inspect` | `send`), or open `san desk` as an optional control room with live status cards, lock-free transcript flipping, centralized human-only approvals, zero-token direct sends/broadcasts, and a Chief-of-Staff AI backed by `SessionInspect`, `SessionSend`, `SessionControl`, and `SessionHandoff`.
 
   `[Peer sessions] <--> [~/.san/desk/sessions/<name>/] <--> [optional san desk control room]`
 

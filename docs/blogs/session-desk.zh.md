@@ -29,7 +29,7 @@ san desk
 
   > 给 `api` 和 `web` 打上 `shop` 分组标签，让 `api` 加上优惠券接口并把请求契约直接发给 `@web`，`web` 收到契约后完成结算页联调，两侧完成后向我汇报。
 
-  Desk AI 内置了 4 个简洁正交的编排工具——`SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch`——可以查进度、动态调某个会话的模型、思考等级或分组标签、群发/按组广播，还能设置一次性接力监控，在某个会话顺利完成后自动触发下游任务。
+  Desk AI 内置了 4 个简洁正交的编排工具——`SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff`——可以查进度、拉组/解组、动态调某个会话的模型或思考等级、群发/按组广播，还能设置一次性接力，在上游会话顺利完成后自动触发下游任务。
 
 两种方式可以在同一分钟里无缝切换：让 Desk AI 把组拉好、把活派下去、盯着交接，遇到关键设计分歧时，按 `Tab` 切进对应会话亲自把关。
 
@@ -46,6 +46,6 @@ san desk
 两者共用同一套纯文件底座（`~/.san/desk/`）：
 
 - **Peer（`Peer` 工具）**：同一 Git 仓库/Worktree 下的在线会话默认零配置互通；不同仓库默认隔离，需要跨仓直连时用 `/desk group <标签>` 打同一个标签即可。
-- **Desk（`san desk`）**：叠加在所有本地会话之上的可选控制室，提供跨仓全局视图、集中审批、广播、Watch 接力，以及通过 `SessionControl(action="update", group=...)` 随时拉通或解散跨仓分组。
+- **Desk（`san desk`）**：叠加在所有本地会话之上的可选控制室，提供跨仓全局视图、集中审批、广播、自动接力，以及通过 `SessionControl(action="group"|"ungroup")` 随时拉通或解散跨仓分组。
 
 想查看完整快捷键、工具参数与配置项，可以继续阅读[会话中控台指南](../guides/desk.zh.md)，或了解[会话中控台的工作原理](../features/session-desk.zh.md)。

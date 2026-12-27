@@ -20,7 +20,7 @@ Desk 与 Group 解决两种不同维度的协作问题，彼此完全解耦：
 ```
 
 - **Desk（`~/.san/desk/`）**：垂直星型控制面。交互式 `san` 启动时默认自动登记，各会话之间默认隔离。
-- **Peer 平级协作（`~/.san/desk/sessions/<name>/inbox/`）**：直接复用同一本地目录，通过 `Peer(list|inspect|send)` 在同 Git 仓库/Worktree 或同 `group` 标签的在线会话间互通（通过 `/desk group <tag>` 或 `SessionControl(action="update", group=...)` 设置）。
+- **Peer 平级协作（`~/.san/desk/sessions/<name>/inbox/`）**：直接复用同一本地目录，通过 `Peer(list|inspect|send)` 在同 Git 仓库/Worktree 或同 `group` 标签的在线会话间互通（通过 `/desk group <tag>` 或 `SessionControl(action="group", ...)` 设置）。
 
 ## 磁盘目录布局
 
@@ -160,8 +160,8 @@ sequenceDiagram
 | 维度 | Worker（Desk 未运行） | Worker（Desk 在线或 `--desk`） | `san desk` 控制室 |
 |---|---|---|---|
 | System prompt | 不变 | 不变 | 专属 Chief-of-Staff 身份与编排/安全规则 |
-| `<system-reminder source="desk">` | 无（0 token） | 一次性极简 Desk 协议（~60 tokens） | 稳定在线名录 + 自治模式 + 文件冲突 + 活跃 Watch |
-| 工具集 | 不变（`Peer` 默认延迟加载） | `Peer`（支持 `to: "desk"` 与 `@peer`） | 极简 7 工具集（`SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
+| `<system-reminder source="desk">` | 无（0 token） | 一次性极简 Desk 协议（~60 tokens） | 稳定在线名录 + 自治模式 + 文件冲突 + 活跃接力 |
+| 工具集 | 不变（`Peer` 默认延迟加载） | `Peer`（支持 `to: "desk"` 与 `@peer`） | 极简 7 工具集（`SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
 | 界面元素 | 无 | 状态栏 `⊞ <name>` | 顶部 2 行 `DeskBar` + 左下角 `⏵ assistant` / `⏵⏵ autonomous`（`manual` 默认静默） |
 
 ### Desk 消息与事件原语区分
@@ -189,5 +189,5 @@ sequenceDiagram
 | `internal/app/tui/chat/` | `DeskBar`、`DeskBoard`（双列/单列卡片网格、聚光灯、2D 鼠标命中）、`DeskLiveFooter`、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（来源区分）、`Composer` 目标前缀、`StatusBar` 徽标。 |
 | `internal/app/tui/host_desk_member.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、`live.json` 节流写入、`recap.json` 同步导出、远程配置、审批发布/清理与生命周期钩子。 |
 | `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` 控制室主循环、注意力分诊队列与事件抽屉、自主唤醒防抖/熔断与 Watch、`Board`/`Desk`/`Member` 三页切换、增量成员页、广播聚合与 Desk 命令。 |
-| `internal/app/tui/host_desk_tools.go` | `SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch` 四个原生工具实现。 |
+| `internal/app/tui/host_desk_tools.go` | `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 四个原生工具实现。 |
 | `cmd/san/desk.go`、`cmd/san/main.go` | `san desk` 子命令与 `--desk` / `--desk-as` / `--no-desk` 启动参数。 |

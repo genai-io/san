@@ -12,7 +12,7 @@ import (
 )
 
 type sessionInspectArgs struct {
-	Name string `json:"name,omitempty" description:"Session name without @. Omit to list all active sessions, recaps, file overlaps, recent reports, and watches; set to read that session's recent transcript tail."`
+	Name string `json:"name,omitempty" description:"Session name without @. Omit to list all active sessions, recaps, file overlaps, recent reports, and active handoffs; set to read that session's recent transcript tail."`
 }
 
 type sessionSendArgs struct {
@@ -22,23 +22,23 @@ type sessionSendArgs struct {
 }
 
 type sessionControlArgs struct {
-	Action   string   `json:"action" description:"update, stop, or remove"`
+	Action   string   `json:"action" description:"update, group, ungroup, stop, or remove"`
 	Names    []string `json:"names,omitempty" description:"Target session name(s) without @"`
+	Group    string   `json:"group,omitempty" description:"Group tag to assign (for group)"`
 	NewName  string   `json:"new_name,omitempty" description:"New lowercase slug name (single-session update)"`
 	Role     string   `json:"role,omitempty" description:"Short description of what the session owns (update)"`
-	Group    string   `json:"group,omitempty" description:"Group tag for Peer/broadcast grouping; \"-\" or \"none\" clears (update)"`
 	Mode     string   `json:"mode,omitempty" description:"normal, accept-edits, autopilot, or yolo (update)"`
 	Model    string   `json:"model,omitempty" description:"Model name/ref, \"auto\", or \"?\" to list available models (update)"`
 	Thinking string   `json:"thinking,omitempty" description:"Thinking effort: off, low, medium, high (update)"`
 }
 
-type sessionWatchArgs struct {
-	Action  string   `json:"action" description:"add or cancel (active watches appear in SessionInspect)"`
+type sessionHandoffArgs struct {
+	Action  string   `json:"action" description:"add or cancel (active handoffs appear in SessionInspect)"`
 	After   []string `json:"after,omitempty" description:"Session name(s) to wait for (1 = handoff, 2+ = fan-in barrier; for add)"`
 	To      string   `json:"to,omitempty" description:"Target session name or \"desk\" to wake Desk AI (for add)"`
 	Message string   `json:"message,omitempty" description:"Directive sent when triggered (for add)"`
 	On      string   `json:"on,omitempty" description:"Trigger condition: \"ok\" (default), \"error\", or \"any\" (for add)"`
-	ID      string   `json:"id,omitempty" description:"Watch ID to cancel (for cancel)"`
+	ID      string   `json:"id,omitempty" description:"Handoff ID to cancel (for cancel)"`
 }
 
 func (h *Host) deskAdvisorReadOnlyActive() bool {
@@ -61,10 +61,10 @@ func (h *Host) deskNativeTools() []core.Tool {
 		return nil
 	}
 	return []core.Tool{
-		sdkagent.ToolFunc("SessionInspect", "Read-only inspection: omit name to list active sessions, recaps, overlaps, recent reports, and watches; pass name to read a session's recent transcript tail.", h.execSessionInspect),
+		sdkagent.ToolFunc("SessionInspect", "Read-only inspection: omit name to list active sessions, recaps, overlaps, recent reports, and active handoffs; pass name to read a session's recent transcript tail.", h.execSessionInspect),
 		sdkagent.ToolFunc("SessionSend", "Send a message to one or more sessions, [\"all\"], or [\"group:<tag>\"] (defaults to report=false to avoid reply storms).", h.execSessionSend),
-		sdkagent.ToolFunc("SessionControl", "Configure sessions (update: rename/role/group/mode/model/thinking, or model=\"?\" to list models), interrupt (stop), or remove from Desk (remove).", h.execSessionControl),
-		sdkagent.ToolFunc("SessionWatch", "Add or cancel one-shot handoff rules and multi-session fan-in barriers (can notify another session or wake \"desk\").", h.execSessionWatch),
+		sdkagent.ToolFunc("SessionControl", "Manage sessions: update (rename/role/mode/model/thinking, or model=\"?\" to list models), group/ungroup, stop, or remove from Desk.", h.execSessionControl),
+		sdkagent.ToolFunc("SessionHandoff", "Schedule or cancel one-shot handoffs when upstream session(s) finish (1 = handoff, 2+ = fan-in barrier; can notify another session or wake \"desk\").", h.execSessionHandoff),
 	}
 }
 
@@ -138,13 +138,13 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		watches := slices.Clone(h.deskMode.watches)
 		h.deskMode.watchMu.Unlock()
 		if len(watches) > 0 {
-			b.WriteString("\nActive watches:\n")
+			b.WriteString("\nActive handoffs:\n")
 			for _, w := range watches {
 				on := w.On
 				if on == "" {
 					on = "ok"
 				}
-				fmt.Fprintf(&b, "- %s: when [%s] (%s, %d/%d done) → %s: %s\n", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt)
+				fmt.Fprintf(&b, "- %s: after [%s] (%s, %d/%d done) → %s: %s\n", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt)
 			}
 		}
 	}
@@ -219,6 +219,32 @@ func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagen
 	return sdkagent.TextResult(out), nil
 }
 
+func (h *Host) applySessionConfigurePatch(targets []string, patch desk.ConfigurePatch) (okList, errList []string) {
+	for _, member := range targets {
+		online, err := desk.SendConfigure(member, patch)
+		if err != nil {
+			errList = append(errList, fmt.Sprintf("%s: %v", member, err))
+			continue
+		}
+		if !online && h.engine != nil {
+			m, p := member, patch
+			h.engine.Update(func() {
+				h.applyLocalDeskMemberConfigure(m, p)
+			})
+		}
+		label := member
+		if patch.NewName != "" {
+			label = member + " → " + patch.NewName
+		}
+		if online {
+			okList = append(okList, label+" (applies within 1s)")
+		} else {
+			okList = append(okList, label+" (offline updated)")
+		}
+	}
+	return okList, errList
+}
+
 func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (sdkagent.Result, error) {
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	if err := h.deskAdvisorReadOnlyError("SessionControl(" + act + ")"); err != nil {
@@ -238,47 +264,62 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 		if len(targets) == 0 {
 			return sdkagent.Result{}, fmt.Errorf("names is required for update")
 		}
+		if strings.TrimSpace(args.Group) != "" {
+			return sdkagent.Result{}, fmt.Errorf("use action=\"group\" or action=\"ungroup\" to change group membership")
+		}
 		if len(targets) > 1 && strings.TrimSpace(args.NewName) != "" {
 			return sdkagent.Result{}, fmt.Errorf("new_name can only be set when updating a single session")
 		}
 		patch := desk.ConfigurePatch{
 			NewName:  strings.TrimPrefix(strings.TrimSpace(args.NewName), "@"),
 			Role:     strings.TrimSpace(args.Role),
-			Group:    strings.TrimSpace(args.Group),
 			Mode:     strings.TrimSpace(args.Mode),
 			Model:    strings.TrimSpace(args.Model),
 			Thinking: strings.TrimSpace(args.Thinking),
 		}
 		if patch == (desk.ConfigurePatch{}) {
-			return sdkagent.Result{}, fmt.Errorf("provide at least one field to update (new_name, role, group, mode, model, or thinking)")
+			return sdkagent.Result{}, fmt.Errorf("provide at least one field to update (new_name, role, mode, model, or thinking)")
 		}
-		var okList, errList []string
-		for _, member := range targets {
-			online, err := desk.SendConfigure(member, patch)
-			if err != nil {
-				errList = append(errList, fmt.Sprintf("%s: %v", member, err))
-				continue
-			}
-			if !online && h.engine != nil {
-				m, p := member, patch
-				h.engine.Update(func() {
-					h.applyLocalDeskMemberConfigure(m, p)
-				})
-			}
-			label := member
-			if patch.NewName != "" {
-				label = member + " → " + patch.NewName
-			}
-			if online {
-				okList = append(okList, label+" (applies within 1s)")
-			} else {
-				okList = append(okList, label+" (offline updated)")
-			}
-		}
+		okList, errList := h.applySessionConfigurePatch(targets, patch)
 		if len(okList) == 0 && len(errList) > 0 {
 			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
 		}
 		out := "Updated: " + strings.Join(okList, ", ")
+		if len(errList) > 0 {
+			out += ". Errors: " + strings.Join(errList, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	case "group":
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("names is required for group")
+		}
+		tag := strings.TrimSpace(args.Group)
+		if tag == "" {
+			return sdkagent.Result{}, fmt.Errorf("group tag is required for group")
+		}
+		if tag == "-" || strings.EqualFold(tag, "none") {
+			return sdkagent.Result{}, fmt.Errorf("use action=\"ungroup\" to remove sessions from a group")
+		}
+		okList, errList := h.applySessionConfigurePatch(targets, desk.ConfigurePatch{Group: tag})
+		if len(okList) == 0 && len(errList) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
+		}
+		out := fmt.Sprintf("Grouped into %s: %s", tag, strings.Join(okList, ", "))
+		if len(errList) > 0 {
+			out += ". Errors: " + strings.Join(errList, "; ")
+		}
+		return sdkagent.TextResult(out), nil
+
+	case "ungroup":
+		if len(targets) == 0 {
+			return sdkagent.Result{}, fmt.Errorf("names is required for ungroup")
+		}
+		okList, errList := h.applySessionConfigurePatch(targets, desk.ConfigurePatch{Group: "-"})
+		if len(okList) == 0 && len(errList) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
+		}
+		out := "Ungrouped: " + strings.Join(okList, ", ")
 		if len(errList) > 0 {
 			out += ". Errors: " + strings.Join(errList, "; ")
 		}
@@ -331,17 +372,17 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 		return sdkagent.TextResult(out), nil
 
 	default:
-		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want update, stop, or remove)", act)
+		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want update, group, ungroup, stop, or remove)", act)
 	}
 }
 
-func (h *Host) execSessionWatch(_ context.Context, args sessionWatchArgs) (sdkagent.Result, error) {
+func (h *Host) execSessionHandoff(_ context.Context, args sessionHandoffArgs) (sdkagent.Result, error) {
 	dm := h.deskMode
 	if dm == nil {
 		return sdkagent.Result{}, fmt.Errorf("desk host state unavailable")
 	}
 	act := strings.ToLower(strings.TrimSpace(args.Action))
-	if err := h.deskAdvisorReadOnlyError("SessionWatch(" + act + ")"); err != nil {
+	if err := h.deskAdvisorReadOnlyError("SessionHandoff(" + act + ")"); err != nil {
 		return sdkagent.Result{}, err
 	}
 	switch act {
@@ -378,7 +419,7 @@ func (h *Host) execSessionWatch(_ context.Context, args sessionWatchArgs) (sdkag
 		}
 		dm.watchMu.Lock()
 		dm.nextWatch++
-		id := fmt.Sprintf("w%d", dm.nextWatch)
+		id := fmt.Sprintf("h%d", dm.nextWatch)
 		dm.watches = append(dm.watches, deskWatchRule{
 			ID:       id,
 			Sources:  sources,
@@ -389,7 +430,7 @@ func (h *Host) execSessionWatch(_ context.Context, args sessionWatchArgs) (sdkag
 			Prompt:   msg,
 		})
 		dm.watchMu.Unlock()
-		return sdkagent.TextResult(fmt.Sprintf("Watch %s registered: when [%s] finish (%s) → %s.", id, strings.Join(sources, ", "), on, dst)), nil
+		return sdkagent.TextResult(fmt.Sprintf("Handoff %s registered: after [%s] finish (%s) → %s.", id, strings.Join(sources, ", "), on, dst)), nil
 
 	case "cancel":
 		id := strings.TrimSpace(args.ID)
@@ -401,10 +442,10 @@ func (h *Host) execSessionWatch(_ context.Context, args sessionWatchArgs) (sdkag
 		for i, w := range dm.watches {
 			if w.ID == id {
 				dm.watches = append(dm.watches[:i], dm.watches[i+1:]...)
-				return sdkagent.TextResult(fmt.Sprintf("Cancelled watch %s.", id)), nil
+				return sdkagent.TextResult(fmt.Sprintf("Cancelled handoff %s.", id)), nil
 			}
 		}
-		return sdkagent.Result{}, fmt.Errorf("watch %q not found", id)
+		return sdkagent.Result{}, fmt.Errorf("handoff %q not found", id)
 
 	default:
 		return sdkagent.Result{}, fmt.Errorf("unknown action %q (want add or cancel)", act)
