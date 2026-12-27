@@ -70,6 +70,7 @@ type ToolsPanel struct {
 	toolSel      int
 	toolScroll   int
 	policySel    int
+	policyScroll int
 	focused      bool
 
 	statusText string
@@ -281,7 +282,7 @@ func (p *ToolsPanel) handleToolsKey(k term.KeyEvent) bool {
 			}
 			return true
 		}
-		if k.Rune >= 32 && k.Rune != 127 {
+		if !k.Mod.Has(term.ModAlt) && k.Rune >= 32 && k.Rune != 127 {
 			p.clearStatusSilent()
 			p.query = append(p.query, k.Rune)
 			p.applyToolFilter()
@@ -290,6 +291,23 @@ func (p *ToolsPanel) handleToolsKey(k term.KeyEvent) bool {
 			p.Changed()
 		}
 	}
+	return true
+}
+
+func (p *ToolsPanel) HandlePaste(ev term.PasteEvent) bool {
+	if p.activeTab != 0 {
+		return true
+	}
+	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
+	if clean == "" {
+		return true
+	}
+	p.clearStatusSilent()
+	p.query = append(p.query, []rune(clean)...)
+	p.applyToolFilter()
+	p.toolSel = 0
+	p.toolScroll = 0
+	p.Changed()
 	return true
 }
 
@@ -371,17 +389,20 @@ func (p *ToolsPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				return tui.MouseResult{Handled: true}
 			}
 		}
-		if p.activeTab == 1 && rel >= 0 && rel < len(p.data.Policy) {
-			if p.policySel == rel {
-				if p.cb.OnStepPolicy != nil {
-					p.cb.OnStepPolicy(p.data.Policy[rel].ID, 1)
+		if p.activeTab == 1 && rel >= 0 && rel < p.visibleRows {
+			idx := p.policyScroll + rel
+			if idx >= 0 && idx < len(p.data.Policy) {
+				if p.policySel == idx {
+					if p.cb.OnStepPolicy != nil {
+						p.cb.OnStepPolicy(p.data.Policy[idx].ID, 1)
+					}
+				} else {
+					p.clearStatusSilent()
+					p.policySel = idx
+					p.Changed()
 				}
-			} else {
-				p.clearStatusSilent()
-				p.policySel = rel
-				p.Changed()
+				return tui.MouseResult{Handled: true}
 			}
-			return tui.MouseResult{Handled: true}
 		}
 	}
 	return tui.MouseResult{Handled: true}
@@ -647,8 +668,26 @@ func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th
 	var body []string
 	if len(p.data.Policy) == 0 {
 		body = append(body, "  "+th.Fg(th.Dim, "No tool policy options"))
+		p.visibleRows = 0
 	} else {
-		for i, it := range p.data.Policy {
+		if len(p.data.Policy) > policyBodyHeight {
+			if p.policySel < p.policyScroll {
+				p.policyScroll = p.policySel
+			}
+			if p.policySel >= p.policyScroll+policyBodyHeight {
+				p.policyScroll = p.policySel - policyBodyHeight + 1
+			}
+			maxScroll := max(0, len(p.data.Policy)-policyBodyHeight)
+			if p.policyScroll > maxScroll {
+				p.policyScroll = maxScroll
+			}
+		} else {
+			p.policyScroll = 0
+		}
+		end := min(len(p.data.Policy), p.policyScroll+policyBodyHeight)
+		p.visibleRows = end - p.policyScroll
+		for i := p.policyScroll; i < end; i++ {
+			it := p.data.Policy[i]
 			isSel := i == p.policySel
 			valText := ansi.Truncate(it.Value, max(10, innerW/2), "…")
 			indent := ""

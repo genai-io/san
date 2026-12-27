@@ -247,4 +247,58 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 	if !strings.Contains(emptyRendered, "san mcp add") || strings.Contains(emptyRendered, "Ctrl+D disconnect") {
 		t.Fatalf("empty MCPPanel should show setup hint without disconnect hint:\n%s", emptyRendered)
 	}
+
+	// External SetStatus disarms an armed confirmation so a stale single Ctrl+X cannot silently remove.
+	panel.SelectServer("demo")
+	removedID = ""
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'x', Mod: term.ModCtrl})
+	if panel.confirmID != "demo" {
+		t.Fatalf("expected confirmID=demo, got %q", panel.confirmID)
+	}
+	panel.SetStatus("Connected github", false)
+	if panel.confirmID != "" || panel.confirmAction != "" {
+		t.Fatalf("external SetStatus must disarm pending confirmation, got action=%q id=%q", panel.confirmAction, panel.confirmID)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'x', Mod: term.ModCtrl})
+	if removedID != "" {
+		t.Fatalf("single Ctrl+X after SetStatus should re-arm, not immediately remove")
+	}
+
+	// Paste works in Servers search and Add form, and Add validates server names, quotes, and URLs.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape}) // cancel confirm
+	panel.HandlePaste(term.PasteEvent{Text: "git\n"})
+	if !strings.Contains(ansi.Strip(strings.Join(panel.Render(ctx, 100), "\n")), "github") {
+		t.Fatal("HandlePaste on Servers tab did not filter to github")
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab}) // Add tab
+	addedReq = MCPAddRequest{}
+	panel.HandlePaste(term.PasteEvent{Text: "bad__name"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "" || !strings.Contains(panel.statusText, "no '__'") {
+		t.Fatalf("expected __ server name rejection, got req=%+v status=%q", addedReq, panel.statusText)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	panel.HandlePaste(term.PasteEvent{Text: "remote-api"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // Transport
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRight}) // http
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // URL
+	panel.HandlePaste(term.PasteEvent{Text: "not-a-url"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "" || !strings.Contains(panel.statusText, "http://") {
+		t.Fatalf("expected URL validation failure, got req=%+v status=%q", addedReq, panel.statusText)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	panel.HandlePaste(term.PasteEvent{Text: "https://example.com/mcp"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "remote-api" || addedReq.Transport != "http" || addedReq.URL != "https://example.com/mcp" {
+		t.Fatalf("unexpected HTTP addedReq: %+v", addedReq)
+	}
+
+	// ToolsPanel also supports HandlePaste for filtering.
+	tp := NewToolsPanel(ToolsData{Tools: []ToolEntry{{ID: "Read", Name: "Read"}, {ID: "WebSearch", Name: "WebSearch"}}}, ToolsCallbacks{})
+	tp.HandlePaste(term.PasteEvent{Text: "Web\n"})
+	tpOut := ansi.Strip(strings.Join(tp.Render(ctx, 100), "\n"))
+	if strings.Contains(tpOut, "Read") || !strings.Contains(tpOut, "WebSearch") {
+		t.Fatalf("ToolsPanel HandlePaste failed to filter:\n%s", tpOut)
+	}
 }

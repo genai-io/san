@@ -23,7 +23,6 @@ import (
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/search"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/san/internal/setting/trust"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/tool"
@@ -432,6 +431,7 @@ func (h *Host) openToolsPanel() {
 
 		directCount, directTok := 0, 0
 		deferredCount, deferredTok := 0, 0
+		activeDeferredBuiltins := 0
 		offCount := 0
 
 		var builtinEntries []overlay.ToolEntry
@@ -459,6 +459,9 @@ func (h *Host) openToolsPanel() {
 				tokLabel := chat.FormatTokenCount(tok)
 				activeDef := activeOverrides[name]
 				liveDef := liveOverrides[name]
+				if !disabled[name] && activeDef {
+					activeDeferredBuiltins++
+				}
 				pending := locked && activeDef != liveDef
 				var state overlay.ToolState
 				var stateLabel string
@@ -491,9 +494,11 @@ func (h *Host) openToolsPanel() {
 				})
 			}
 		}
+		liveDecision := decision
 		var mcpEntries []overlay.ToolEntry
 		if h.mcp != nil {
 			schemas := h.mcp.ToolSchemas()
+			liveDecision = mcp.ResolveExposure(schemas, policy, liveOverrides, disabled, h.mcpContextWindow())
 			sort.Slice(schemas, func(i, j int) bool { return schemas[i].Name < schemas[j].Name })
 			for _, schema := range schemas {
 				tok := mcp.EstimateToolTokens(schema)
@@ -508,7 +513,7 @@ func (h *Host) openToolsPanel() {
 
 				liveOv, hasLiveOv := liveOverrides[schema.Name]
 				isPinned := hasLiveOv && !liveOv
-				isDeferred := decision.Mode == mcp.ExposureDeferred
+				isDeferred := liveDecision.Mode == mcp.ExposureDeferred
 				if hasLiveOv {
 					isDeferred = liveOv
 				}
@@ -578,7 +583,7 @@ func (h *Host) openToolsPanel() {
 		loadingTag := "Loading: " + string(loading)
 		if loading == setting.MCPToolLoadingAuto {
 			mcpMode := "direct"
-			if decision.Mode == mcp.ExposureDeferred {
+			if liveDecision.Mode == mcp.ExposureDeferred {
 				mcpMode = "deferred"
 			}
 			loadingTag += " (MCP " + mcpMode + ")"
@@ -587,9 +592,10 @@ func (h *Host) openToolsPanel() {
 			loadingTag += " · locked"
 		}
 		policyTagParts = append(policyTagParts, loadingTag)
+		hasDeferredTools := deferredCount > 0 || h.mcpDeferredActive(liveDecision.Mode, liveOverrides, disabled) || (locked && (activeDeferredBuiltins > 0 || decision.DeferredTools > 0))
 		if !h.isDeskHost() {
 			switch {
-			case deferredCount == 0:
+			case !hasDeferredTools:
 				policyTagParts = append(policyTagParts, "ToolSearch idle")
 			case promoteMode:
 				policyTagParts = append(policyTagParts, "Promote")
@@ -661,7 +667,7 @@ func (h *Host) openToolsPanel() {
 				searchVal = "promote"
 				searchDesc = "Search deferred tools and promote schemas directly into req.Tools (ToolCall off; active when deferred tools exist)."
 			}
-			if deferredCount == 0 {
+			if !hasDeferredTools {
 				if promoteMode {
 					searchVal = "promote (idle)"
 				} else {
@@ -765,9 +771,14 @@ func (h *Host) openToolsPanel() {
 					label = entry.Name + " → deferred"
 				}
 			} else {
-				decision := h.mcpExposureDecision()
+				var liveMode mcp.ExposureMode
+				if h.mcp != nil {
+					liveMode = mcp.ResolveExposure(h.mcp.ToolSchemas(), h.mcpPolicy(), h.liveDeferredOverrides(), h.effectiveDisabledTools(), h.mcpContextWindow()).Mode
+				} else {
+					liveMode = h.mcpExposureDecision().Mode
+				}
 				if nextState == overlay.ToolStateDirect {
-					if decision.Mode == mcp.ExposureDeferred {
+					if liveMode == mcp.ExposureDeferred {
 						v := false
 						nextPtr = &v
 						label = "★ " + entry.Name + " → direct"
@@ -775,7 +786,7 @@ func (h *Host) openToolsPanel() {
 						label = entry.Name + " → direct"
 					}
 				} else {
-					if decision.Mode != mcp.ExposureDeferred {
+					if liveMode != mcp.ExposureDeferred {
 						v := true
 						nextPtr = &v
 					}
@@ -905,6 +916,13 @@ func (h *Host) openMCPPanel() {
 		servers := h.mcp.List()
 		sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
 
+		pluginServers := make(map[string]bool)
+		if h.plugins != nil {
+			for _, ps := range h.plugins.MCPServers() {
+				pluginServers[ps.Name] = true
+			}
+		}
+
 		connectedCount, totalTools, totalSkills, totalPrompts, totalResources := 0, 0, 0, 0, 0
 		entries := make([]overlay.MCPServerEntry, 0, len(servers))
 		for _, srv := range servers {
@@ -961,7 +979,7 @@ func (h *Host) openMCPPanel() {
 
 			scopeLabel := string(srv.Config.Scope)
 			removable := true
-			if strings.HasPrefix(scopeLabel, "plugin:") {
+			if pluginServers[srv.Config.Name] {
 				scopeLabel = "plugin"
 				removable = false
 			}
@@ -1017,22 +1035,18 @@ func (h *Host) openMCPPanel() {
 			})
 		}
 
+		var skippedProjectCount int
+		if h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+			skippedProjectCount = len(mcp.ProjectServerFindings(h.cwd))
+		}
+
 		var tagParts []string
 		var emptyTitle, emptyHint string
 		if len(servers) == 0 {
-			untrustedMCP := false
-			if h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
-				for _, f := range trust.Findings(h.cwd) {
-					if strings.Contains(strings.ToLower(f), "mcp") {
-						untrustedMCP = true
-						break
-					}
-				}
-			}
-			if untrustedMCP {
-				tagParts = append(tagParts, "untrusted workspace")
+			if skippedProjectCount > 0 {
+				tagParts = append(tagParts, fmt.Sprintf("%d project skipped (untrusted)", skippedProjectCount))
 				emptyTitle = "Project MCP servers skipped until workspace is trusted"
-				emptyHint = "Run /trust to load .san/mcp.json"
+				emptyHint = "Run /trust to load .san/mcp.json (or press Tab to add a user/local server)"
 			} else {
 				tagParts = append(tagParts, "no servers configured")
 			}
@@ -1050,6 +1064,9 @@ func (h *Host) openMCPPanel() {
 			if totalResources > 0 {
 				tagParts = append(tagParts, pluralCount(totalResources, "resource", "resources"))
 			}
+			if skippedProjectCount > 0 {
+				tagParts = append(tagParts, fmt.Sprintf("%d project skipped (/trust)", skippedProjectCount))
+			}
 		}
 
 		return overlay.MCPData{
@@ -1066,12 +1083,27 @@ func (h *Host) openMCPPanel() {
 		h.flashPanelStatus(panel, &statusTimer, text, isErr)
 	}
 
+	connectCancels := make(map[string]context.CancelFunc)
+	connectSeq := make(map[string]uint64)
+	cancelConnect := func(name string) {
+		if cancel, ok := connectCancels[name]; ok {
+			cancel()
+			delete(connectCancels, name)
+		}
+		connectSeq[name]++
+	}
+
 	var connectServer func(name string, reconnecting bool)
 	connectServer = func(name string, reconnecting bool) {
 		serverSet := h.mcp
 		if serverSet == nil {
 			return
 		}
+		cancelConnect(name)
+		seq := connectSeq[name]
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		connectCancels[name] = cancel
+
 		if reconnecting {
 			serverSet.Disconnect(name)
 		}
@@ -1086,21 +1118,23 @@ func (h *Host) openMCPPanel() {
 		} else {
 			panel.SetStatus("Connecting "+name+"…", false)
 		}
-		go func(serverName string, wasConnected bool) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			err := serverSet.Connect(ctx, serverName)
-			serverSet.SetConnecting(serverName, false)
-			if err != nil {
-				serverSet.SetConnectError(serverName, err.Error())
-			} else {
-				serverSet.SetConnectError(serverName, "")
-			}
+		go func(serverName string, wasConnected bool, attempt uint64, runCtx context.Context, runCancel context.CancelFunc) {
+			defer runCancel()
+			err := serverSet.Connect(runCtx, serverName)
 			if h.engine == nil {
+				serverSet.SetConnecting(serverName, false)
 				return
 			}
 			h.engine.Update(func() {
-				if err == nil {
+				if connectSeq[serverName] != attempt {
+					return
+				}
+				delete(connectCancels, serverName)
+				serverSet.SetConnecting(serverName, false)
+				if err != nil {
+					serverSet.SetConnectError(serverName, err.Error())
+				} else {
+					serverSet.SetConnectError(serverName, "")
 					h.syncMCPTools()
 				}
 				if any(h.activeOverlayComp) == any(panel) {
@@ -1115,7 +1149,7 @@ func (h *Host) openMCPPanel() {
 				}
 				h.engine.RequestRender()
 			})
-		}(name, reconnecting)
+		}(name, reconnecting, seq, ctx, cancel)
 	}
 
 	panel = overlay.NewMCPPanel(build(), overlay.MCPCallbacks{
@@ -1129,6 +1163,9 @@ func (h *Host) openMCPPanel() {
 			if h.mcp == nil || (!srv.Connected && !srv.Connecting) {
 				return
 			}
+			cancelConnect(srv.ID)
+			h.mcp.SetConnecting(srv.ID, false)
+			h.mcp.SetConnectError(srv.ID, "")
 			h.mcp.Disconnect(srv.ID)
 			h.syncMCPTools()
 			panel.Reload(build())
@@ -1138,6 +1175,7 @@ func (h *Host) openMCPPanel() {
 			if h.mcp == nil {
 				return
 			}
+			cancelConnect(srv.ID)
 			if err := h.mcp.RemoveServer(srv.ID); err != nil {
 				flashStatus(fmt.Sprintf("Failed to remove %s: %v", srv.Name, err), true)
 				return
@@ -1150,12 +1188,18 @@ func (h *Host) openMCPPanel() {
 			if h.mcp == nil {
 				return fmt.Errorf("MCP service unavailable")
 			}
+			if _, exists := h.mcp.Config(req.Name); exists {
+				return fmt.Errorf("server %q already exists (remove it first)", req.Name)
+			}
 			scope := mcp.ScopeProject
 			switch req.Scope {
 			case string(mcp.ScopeLocal):
 				scope = mcp.ScopeLocal
 			case string(mcp.ScopeUser):
 				scope = mcp.ScopeUser
+			}
+			if scope == mcp.ScopeProject && h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+				return fmt.Errorf("workspace is untrusted — run /trust first or choose local/user scope")
 			}
 			cfg := mcp.ServerConfig{
 				Name:    req.Name,
