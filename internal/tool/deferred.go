@@ -17,7 +17,7 @@ import (
 
 const (
 	ToolToolSearch = "ToolSearch"
-	ToolCallTool   = "CallTool"
+	ToolToolCall   = "ToolCall"
 
 	defaultDeferredSearchLimit = 8
 	maxDeferredSearchLimit     = 25
@@ -50,15 +50,15 @@ func schemaOrEmpty(def any) any {
 	return def
 }
 
-// ParseCallToolInput extracts the target tool name and arguments map from a
-// CallTool invocation payload. Recursive calls to ToolSearch/CallTool are rejected.
-func ParseCallToolInput(input map[string]any) (toolName string, args map[string]any, ok bool) {
+// ParseToolCallInput extracts the target tool name and arguments map from a
+// ToolCall invocation payload. Recursive calls to ToolSearch/ToolCall are rejected.
+func ParseToolCallInput(input map[string]any) (toolName string, args map[string]any, ok bool) {
 	if input == nil {
 		return "", nil, false
 	}
 	rawTool, _ := input["tool"].(string)
 	toolName = strings.TrimSpace(rawTool)
-	if !validDeferredToolName.MatchString(toolName) || toolName == ToolToolSearch || toolName == ToolCallTool {
+	if !validDeferredToolName.MatchString(toolName) || toolName == ToolToolSearch || toolName == ToolToolCall {
 		return toolName, nil, false
 	}
 	if rawArgs, exists := input["arguments"]; exists && rawArgs != nil {
@@ -73,17 +73,17 @@ func ParseCallToolInput(input map[string]any) (toolName string, args map[string]
 	return toolName, args, true
 }
 
-// ResolveCallToolName unwraps a CallTool invocation's raw JSON arguments to the
+// ResolveToolCallName unwraps a ToolCall invocation's raw JSON arguments to the
 // canonical target tool name for hooks and display.
-func ResolveCallToolName(name, rawArgs string) string {
-	if name != ToolCallTool {
+func ResolveToolCallName(name, rawArgs string) string {
+	if name != ToolToolCall {
 		return name
 	}
 	input, err := core.ParseToolInput(rawArgs)
 	if err != nil {
 		return name
 	}
-	if target, _, ok := ParseCallToolInput(input); ok {
+	if target, _, ok := ParseToolCallInput(input); ok {
 		return target
 	}
 	return name
@@ -289,7 +289,7 @@ func SelectDeferredSchemas(schemas []core.ToolSchema, names []string) (found []c
 
 // FormatDeferredReminder renders a compact bare-name directory of all deferred
 // built-in and MCP tools for reminder.ProviderDeferredTools. When promoteMode
-// is true (CallTool disabled), instructions tell the model that ToolSearch
+// is true (ToolCall disabled), instructions tell the model that ToolSearch
 // loads matched tools directly into its available tool list.
 func FormatDeferredReminder(deferred []core.ToolSchema, promoteMode ...bool) string {
 	if len(deferred) == 0 {
@@ -320,9 +320,9 @@ func FormatDeferredReminder(deferred []core.ToolSchema, promoteMode ...bool) str
 		b.WriteString("Only use ToolSearch for the deferred tools listed below; do not search tools already available directly.\n")
 		b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to load matching tools directly into your tool list, then invoke them directly.\n\n")
 	} else {
-		b.WriteString("Deferred tools are available via ToolSearch and CallTool (schemas omitted to save context).\n")
+		b.WriteString("Deferred tools are available via ToolSearch and ToolCall (schemas omitted to save context).\n")
 		b.WriteString("Only use ToolSearch for the deferred tools listed below; do not search tools already available directly.\n")
-		b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to inspect inputSchema, then invoke via CallTool.\n\n")
+		b.WriteString("Call ToolSearch with select=[\"<name>\"] (or \"mcp__<server>__<tool>\" for MCP) or query=\"...\" to inspect inputSchema, then invoke via ToolCall.\n\n")
 	}
 	if len(builtins) > 0 {
 		fmt.Fprintf(&b, "- built-in: %s\n", strings.Join(builtins, ", "))
@@ -506,26 +506,26 @@ type deferredCallTool struct {
 	catalog func() []core.Tool
 }
 
-// NewDeferredTools returns the fixed ToolSearch + CallTool pair backed by a
+// NewDeferredTools returns the fixed ToolSearch + ToolCall pair backed by a
 // live catalog of deferred built-in and MCP core.Tools (proxy mode).
 func NewDeferredTools(catalog func() []core.Tool) (searchTool, callTool core.Tool) {
 	return NewDeferredSearchTool(catalog, nil), NewDeferredCallTool(catalog)
 }
 
 // NewDeferredSearchTool returns ToolSearch. When onPromote is non-nil (promote
-// mode, used when CallTool is disabled), matched deferred tools are promoted
+// mode, used when ToolCall is disabled), matched deferred tools are promoted
 // directly into req.Tools so the model can invoke them natively.
 func NewDeferredSearchTool(catalog func() []core.Tool, onPromote func(core.Tool)) core.Tool {
 	return &deferredSearchTool{catalog: catalog, onPromote: onPromote}
 }
 
-// NewDeferredCallTool returns CallTool for invoking deferred tools in proxy mode.
+// NewDeferredCallTool returns ToolCall for invoking deferred tools in proxy mode.
 func NewDeferredCallTool(catalog func() []core.Tool) core.Tool {
 	return &deferredCallTool{catalog: catalog}
 }
 
 func (t *deferredSearchTool) Schema() core.ToolSchema {
-	desc := "Discover deferred tools (built-in or MCP) listed in <system-reminder> and inspect their JSON input schemas. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke via CallTool. Do not search tools already available directly."
+	desc := "Discover deferred tools (built-in or MCP) listed in <system-reminder> and inspect their JSON input schemas. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke via ToolCall. Do not search tools already available directly."
 	if t.onPromote != nil {
 		desc = "Discover deferred tools (built-in or MCP) listed in <system-reminder> and load them directly into your available tool list. Pass select=[\"<name>\"] for exact lookup or query=\"...\" for keyword/regex search, then invoke loaded tools directly. Do not search tools already available directly."
 	}
@@ -655,7 +655,7 @@ func (t *deferredSearchTool) Run(_ context.Context, call ai.ToolCall) (agent.Res
 
 func (t *deferredCallTool) Schema() core.ToolSchema {
 	return core.ToolSchema{
-		Name:        ToolCallTool,
+		Name:        ToolToolCall,
 		Description: "Invoke a deferred built-in or MCP tool by name. Use ToolSearch first to inspect required arguments and inputSchema.",
 		Definition: map[string]any{
 			"type": "object",
@@ -677,11 +677,11 @@ func (t *deferredCallTool) Schema() core.ToolSchema {
 func (t *deferredCallTool) Run(ctx context.Context, call ai.ToolCall) (agent.Result, error) {
 	input, err := core.ParseToolInput(call.Input)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("invalid CallTool input: %w", err)
+		return agent.Result{}, fmt.Errorf("invalid ToolCall input: %w", err)
 	}
-	targetName, args, ok := ParseCallToolInput(input)
+	targetName, args, ok := ParseToolCallInput(input)
 	if !ok {
-		return agent.Result{}, fmt.Errorf("CallTool requires a valid tool name and object arguments")
+		return agent.Result{}, fmt.Errorf("ToolCall requires a valid tool name and object arguments")
 	}
 
 	var target core.Tool

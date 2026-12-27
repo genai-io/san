@@ -45,7 +45,7 @@ func TestHostUnifiedDeferredColdStartLockAndBuiltinDefer(t *testing.T) {
 		t.Fatal("mid-session built-in deferred lock was lost")
 	}
 
-	// ToolSchemas should omit deferred Cron and include ToolSearch + CallTool.
+	// ToolSchemas should omit deferred Cron and include ToolSearch + ToolCall.
 	schemas := h.promptParams().ToolSchemas()
 	names := make([]string, len(schemas))
 	for i, s := range schemas {
@@ -54,8 +54,8 @@ func TestHostUnifiedDeferredColdStartLockAndBuiltinDefer(t *testing.T) {
 	if slices.Contains(names, tool.ToolCron) {
 		t.Fatalf("deferred Cron should not appear directly in req.Tools: %v", names)
 	}
-	if !slices.Contains(names, tool.ToolToolSearch) || !slices.Contains(names, tool.ToolCallTool) {
-		t.Fatalf("expected ToolSearch and CallTool in req.Tools, got %v", names)
+	if !slices.Contains(names, tool.ToolToolSearch) || !slices.Contains(names, tool.ToolToolCall) {
+		t.Fatalf("expected ToolSearch and ToolCall in req.Tools, got %v", names)
 	}
 
 	// Cache-boundary invalidation unlocks and schedules runtime reload when policy changed.
@@ -83,7 +83,7 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 	h.Engine().RenderNow()
 	screen := strings.Join(ht.ScreenLines(), "\n")
 
-	for _, want := range []string{"● Read", "◐ WebFetch", "○ Cron", "◆ ToolSearch", "● CallTool"} {
+	for _, want := range []string{"● Read", "◐ WebFetch", "○ Cron", "◆ ToolSearch", "● ToolCall"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("/tools screen missing %q:\n%s", want, screen)
 		}

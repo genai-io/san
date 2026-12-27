@@ -32,7 +32,7 @@ const (
 	// is set to "auto", so the main agent can choose a whitelisted worker model.
 	ProviderSubagentModels = "subagent-models"
 	// ProviderDeferredTools lists deferred built-in and MCP tools available via
-	// ToolSearch and CallTool, keeping their JSON schemas out of req.Tools.
+	// ToolSearch and ToolCall, keeping their JSON schemas out of req.Tools.
 	ProviderDeferredTools = "deferred-tools"
 
 	SourceSessionStart     = "hook-session-start"

@@ -69,7 +69,7 @@ type Data struct {
 	EnabledPlugins  map[string]bool   `json:"enabledPlugins,omitempty"`
 	DisabledTools   map[string]bool   `json:"disabledTools,omitempty"`
 	// DeferredTools records per-tool loading overrides: true defers a tool
-	// behind ToolSearch/CallTool; false pins a tool direct even when MCP
+	// behind ToolSearch/ToolCall; false pins a tool direct even when MCP
 	// deferred mode is active. Absent entries follow the default policy.
 	DeferredTools  map[string]bool `json:"deferredTools,omitempty"`
 	Theme          string          `json:"theme,omitempty"`

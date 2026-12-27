@@ -951,7 +951,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 
 	case sdkagent.ToolEnd:
 		decision := h.takeJudgeDecision(e.ID)
-		effName := tool.ResolveCallToolName(e.Name, e.Args)
+		effName := tool.ResolveToolCallName(e.Name, e.Args)
 		if effName == tool.ToolSkill {
 			h.skillUsedThisTurn = true
 		}

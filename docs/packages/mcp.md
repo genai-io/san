@@ -43,24 +43,15 @@ and prompts. Following the MCP specification's control model:
 - **Resources** (application-controlled): exposed via host-level `ListMcpResources` and `ReadMcpResource` tools (`ResourceTools` / `AsCoreTools`) only when a connected server advertises resources or URI templates.
 - **Prompts** (user-controlled): exposed in the TUI as dynamic slash commands (`/mcp__<server>__<prompt>`), rather than injected into the model's tool list.
 
-### Deferred Tool Loading & Exposure Policy
+### Deferred Tool Loading
 
-`mcp.json` remains strictly standard (`command`/`args`/`env`/`url`/`headers`/`type`).
-Default tool policy is defined centrally in `internal/setting/tool_defaults.go`:
+`mcp.json` stays standard; loading policy lives in `settings.json` (`deferredTools`, `mcp.{toolLoading, autoDeferTools, autoDeferPercent}`, env `SAN_MCP_TOOL_LOADING`) with defaults in `internal/setting/tool_defaults.go`:
 
-- **Default Direct**: `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`.
-- **Default Deferred**: `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage` (overridable via `settings.json → deferredTools`).
-- **Default Disabled**: `Cron`, `AgentStop`, secondary Windows shell.
-- **MCP Policy (`settings.json → mcp`)**: `toolLoading` (`"auto"` default, `"deferred"`, `"direct"`; `SAN_MCP_TOOL_LOADING` overrides), `autoDeferTools` (default `15`, `0` disables), `autoDeferPercent` (default `5%`, `0` disables; `8000` token fallback when window unknown).
+- **Direct**: `Read`, `Edit`, `Write`, `Bash`/`PowerShell`, `Skill`, `AskUserQuestion`, `Agent`.
+- **Deferred**: `WebFetch`, `WebSearch`, `SendMessage`, `GenerateImage`; MCP defaults to `auto` (`>15` tools or `>5%` context, `8000` token fallback).
+- **Disabled**: `Cron`, `AgentStop`, secondary Windows shell.
 
-Exposure mode and deferred overrides lock while the prompt cache is warm and
-re-evaluate automatically at confirmed cache-cold boundaries (session start,
-`/clear`, `/resume`, `/compact` / auto-compact, and physical `/model` switches).
-By default, deferred built-in and MCP tools are served via `ToolSearch` +
-`CallTool` (proxy mode, keeping `req.Tools` cache-stable, with hooks and
-permissions unwrapping to the canonical target tool name). Disabling `CallTool`
-in `/tools` switches `ToolSearch` into **promote mode**, dynamically loading
-matched deferred tools directly into `req.Tools`.
+Exposure locks during warm-cache turns and re-evaluates on cold-cache boundaries (start, `/clear`, `/resume`, `/compact`, `/model`). Deferred tools run via `ToolSearch` + `ToolCall` (proxy mode, cache-stable, permissions/hooks unwrap to canonical targets). Disabling `ToolCall` in `/tools` switches `ToolSearch` to **promote mode** (loads matched tools directly into `req.Tools`).
 
 `mcp.Default()` returns the package-level set. `mcp.NewSession(...)` creates
 a separate set for a session. Tests can replace the default with `SetDefault`

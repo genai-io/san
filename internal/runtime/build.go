@@ -65,8 +65,8 @@ type BuildParams struct {
 	Persona system.Persona
 
 	DisabledTools  map[string]bool
-	DeferredTools  map[string]bool // true defers built-in/native tools behind ToolSearch/CallTool
-	DeferredActive bool            // keeps ToolSearch/CallTool registered for deferred MCP sessions
+	DeferredTools  map[string]bool // true defers built-in/native tools behind ToolSearch/ToolCall
+	DeferredActive bool            // keeps ToolSearch/ToolCall registered for deferred MCP sessions
 	DeferredMCP    func() []core.Tool
 	MCPTools       []core.Tool
 	NativeTools    []core.Tool     // host-owned tools, subject to the same permission gate
@@ -180,7 +180,7 @@ func (p BuildParams) Schemas() []core.ToolSchema {
 }
 
 // ToolSchemas returns the tool definitions an agent built from p sends, MCP
-// tools and ToolSearch/CallTool included, in the order it sends them.
+// tools and ToolSearch/ToolCall included, in the order it sends them.
 func (p BuildParams) ToolSchemas() []core.ToolSchema {
 	tools := tool.AdaptToolRegistry(p.Schemas(), func() string { return p.CWD })
 	p.applyTools(tools)
@@ -228,8 +228,8 @@ func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
 			out = append(out, extra...)
 			return out
 		}
-		if p.DisabledTools[tool.ToolCallTool] {
-			// Promote mode: CallTool is disabled, so ToolSearch loads matched
+		if p.DisabledTools[tool.ToolToolCall] {
+			// Promote mode: ToolCall is disabled, so ToolSearch loads matched
 			// deferred tools directly into req.Tools for native invocation.
 			searchTool := tool.NewDeferredSearchTool(catalog, func(item core.Tool) {
 				tools.Add(item, "promoted:"+item.Schema().Name)
@@ -239,14 +239,14 @@ func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
 		}
 		searchTool, callTool := tool.NewDeferredTools(catalog)
 		tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
-		tools.Add(callTool, "deferred:"+tool.ToolCallTool)
+		tools.Add(callTool, "deferred:"+tool.ToolToolCall)
 		return catalog
 	}
 	return nil
 }
 
 // DeferredBuiltinNames returns the enabled built-in/native tool names that
-// BuildParams defers behind ToolSearch/CallTool, so subagent parent ceilings
+// BuildParams defers behind ToolSearch/ToolCall, so subagent parent ceilings
 // remain intact even when main defers a built-in tool.
 func (p BuildParams) DeferredBuiltinNames() []string {
 	if len(p.DeferredTools) == 0 {

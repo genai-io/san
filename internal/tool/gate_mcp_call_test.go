@@ -63,12 +63,12 @@ func TestHookedPermissionUnwrapsCallToolForMCPAndBuiltin(t *testing.T) {
 	dec, err := gate(context.Background(), sdkagent.PreToolContext{
 		Call: ai.ToolCall{
 			ID:    "c1",
-			Name:  ToolCallTool,
+			Name:  ToolToolCall,
 			Input: `{"tool":"mcp__github__create_pr","arguments":{"owner":"genai-io","repo":"san"}}`,
 		},
 	})
 	if err != nil || dec.Block {
-		t.Fatalf("MCP CallTool gate failed: dec=%+v err=%v", dec, err)
+		t.Fatalf("MCP ToolCall gate failed: dec=%+v err=%v", dec, err)
 	}
 	if hooks.seenName != "mcp__github__create_pr" || resolver.seenName != "mcp__github__create_pr" {
 		t.Fatalf("seen names = hook:%q resolver:%q", hooks.seenName, resolver.seenName)
@@ -91,12 +91,12 @@ func TestHookedPermissionUnwrapsCallToolForMCPAndBuiltin(t *testing.T) {
 	dec2, err := gate2(context.Background(), sdkagent.PreToolContext{
 		Call: ai.ToolCall{
 			ID:    "c2",
-			Name:  ToolCallTool,
+			Name:  ToolToolCall,
 			Input: `{"tool":"Cron","arguments":{"schedule":"0 * * * *"}}`,
 		},
 	})
 	if err != nil || dec2.Block {
-		t.Fatalf("built-in CallTool gate failed: dec=%+v err=%v", dec2, err)
+		t.Fatalf("built-in ToolCall gate failed: dec=%+v err=%v", dec2, err)
 	}
 	if hooks2.seenName != "Cron" || resolver2.seenName != "Cron" || resolver2.seenInput["schedule"] != "0 * * * *" {
 		t.Fatalf("built-in unwrap mismatch: hook=%q resolver=%q input=%v", hooks2.seenName, resolver2.seenName, resolver2.seenInput)
@@ -109,23 +109,23 @@ func TestHookedPermissionRejectsInvalidCallTool(t *testing.T) {
 
 	for _, input := range []string{
 		`{}`,
-		`{"tool":"CallTool","arguments":{}}`,
+		`{"tool":"ToolCall","arguments":{}}`,
 		`{"tool":"ToolSearch","arguments":{}}`,
 		`{"tool":"bad name!","arguments":{}}`,
 		`{"tool":"Cron","arguments":"not-an-object"}`,
 	} {
 		dec, err := gate(context.Background(), sdkagent.PreToolContext{
-			Call: ai.ToolCall{ID: "c1", Name: ToolCallTool, Input: input},
+			Call: ai.ToolCall{ID: "c1", Name: ToolToolCall, Input: input},
 		})
 		if err != nil {
 			t.Fatalf("gate error for %s: %v", input, err)
 		}
 		if !dec.Block {
-			t.Fatalf("expected invalid CallTool %s to be blocked", input)
+			t.Fatalf("expected invalid ToolCall %s to be blocked", input)
 		}
 	}
 	if resolver.seenName != "" {
-		t.Fatalf("resolver should not have been called for invalid CallTool, got %q", resolver.seenName)
+		t.Fatalf("resolver should not have been called for invalid ToolCall, got %q", resolver.seenName)
 	}
 }
 
@@ -136,7 +136,7 @@ func TestGateDeferredTargetBlocksUnavailableBeforeHooksAndPrompts(t *testing.T) 
 	gate := GateDeferredTarget(inner, func(name string) bool { return name == "Cron" })
 
 	dec, err := gate(context.Background(), sdkagent.PreToolContext{
-		Call: ai.ToolCall{ID: "c1", Name: ToolCallTool, Input: `{"tool":"Bash","arguments":{"command":"ls"}}`},
+		Call: ai.ToolCall{ID: "c1", Name: ToolToolCall, Input: `{"tool":"Bash","arguments":{"command":"ls"}}`},
 	})
 	if err != nil {
 		t.Fatalf("gate error: %v", err)

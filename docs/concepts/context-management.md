@@ -14,7 +14,7 @@ San keeps the start of each request unchanged when it can, so the provider can r
 
 | Request field | What goes in it |
 |---|---|
-| `tools` | Schemas for the tools San advertises, including direct/pinned tools (and fixed `ToolSearch`/`CallTool` when deferred tool loading is active). |
+| `tools` | Direct/pinned tool schemas, plus `ToolSearch`/`ToolCall` when deferred loading is active. |
 | `system` | **Agent instructions** (identity, behavior, San's rules) and the **static environment** (platform, shell). A Persona can add guidance but cannot remove San's base rules. |
 | `messages` | User input, assistant replies, tool results, and reminders (volatile `date`/`cwd`, project instructions, skill descriptions, deferred tool bare-name directory, recalled note previews). |
 

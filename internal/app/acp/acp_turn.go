@@ -89,7 +89,7 @@ func (s *acpSession) prompt(ctx context.Context, turn *acp.Turn, req protocol.Pr
 	s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
 	s.runtimeBuildParams.MCPTools = s.mcpDirectTools()
 	if tools := s.runtime.Tools(); tools != nil {
-		if s.runtimeBuildParams.DisabledTools[tool.ToolCallTool] && s.mcp != nil {
+		if s.runtimeBuildParams.DisabledTools[tool.ToolToolCall] && s.mcp != nil {
 			liveMCP := make(map[string]bool)
 			for _, sc := range s.mcp.ToolSchemas() {
 				liveMCP[sc.Name] = true
@@ -357,12 +357,12 @@ func (s *acpSession) deferredDirectoryReminder() string {
 		_, deferredMCP := mcp.PartitionTools(s.mcp.ToolSchemas(), s.mcpExposureMode(), s.deferredOverrides, s.runtimeBuildParams.DisabledTools)
 		all = append(all, deferredMCP...)
 	}
-	return tool.FormatDeferredReminder(all, s.runtimeBuildParams.DisabledTools[tool.ToolCallTool])
+	return tool.FormatDeferredReminder(all, s.runtimeBuildParams.DisabledTools[tool.ToolToolCall])
 }
 
 func (s *acpSession) postTool(e sdkagent.ToolEnd) {
 	handoff, _ := s.toolResponses.LoadAndDelete(e.ID)
-	runtime.PostTool(core.ToolResult{ToolCallID: e.ID, ToolName: tool.ResolveCallToolName(e.Name, e.Args), Content: e.Result.Content, IsError: e.Err != nil}, handoff, s.hooks, runtime.WorkspaceCallbacks{TouchFile: s.runtimeBuildParams.FileCache.Touch})
+	runtime.PostTool(core.ToolResult{ToolCallID: e.ID, ToolName: tool.ResolveToolCallName(e.Name, e.Args), Content: e.Result.Content, IsError: e.Err != nil}, handoff, s.hooks, runtime.WorkspaceCallbacks{TouchFile: s.runtimeBuildParams.FileCache.Touch})
 }
 
 func acpMessageChunk(text string) protocol.SessionUpdate {

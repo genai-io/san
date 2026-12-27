@@ -84,11 +84,11 @@ func TestDeferredToolsUnifiedBuiltinAndMCP(t *testing.T) {
 	// Call deferred built-in tool.
 	callRes, err := caller.Run(context.Background(), ai.ToolCall{
 		ID:    "c1",
-		Name:  ToolCallTool,
+		Name:  ToolToolCall,
 		Input: `{"tool":"Cron","arguments":{"schedule":"0 * * * *"}}`,
 	})
 	if err != nil {
-		t.Fatalf("CallTool Cron error: %v", err)
+		t.Fatalf("ToolCall Cron error: %v", err)
 	}
 	if callRes.Content.Text() != "scheduled" || ranName != "Cron" || !strings.Contains(ranInput, "0 * * * *") {
 		t.Fatalf("unexpected Cron execution: res=%q name=%q input=%q", callRes.Content.Text(), ranName, ranInput)
@@ -97,7 +97,7 @@ func TestDeferredToolsUnifiedBuiltinAndMCP(t *testing.T) {
 	// Invalid MCP call fails fast with expected schema hint.
 	if _, err := caller.Run(context.Background(), ai.ToolCall{
 		ID:    "c2",
-		Name:  ToolCallTool,
+		Name:  ToolToolCall,
 		Input: `{"tool":"mcp__github__get_pr","arguments":{}}`,
 	}); err == nil || !strings.Contains(err.Error(), "missing required argument") {
 		t.Fatalf("expected missing required error, got %v", err)
@@ -106,11 +106,11 @@ func TestDeferredToolsUnifiedBuiltinAndMCP(t *testing.T) {
 	// Call deferred MCP tool.
 	callRes, err = caller.Run(context.Background(), ai.ToolCall{
 		ID:    "c3",
-		Name:  ToolCallTool,
+		Name:  ToolToolCall,
 		Input: `{"tool":"mcp__github__get_pr","arguments":{"number":42}}`,
 	})
 	if err != nil {
-		t.Fatalf("CallTool MCP error: %v", err)
+		t.Fatalf("ToolCall MCP error: %v", err)
 	}
 	if callRes.Content.Text() != "PR #42" || ranName != "mcp__github__get_pr" {
 		t.Fatalf("unexpected MCP execution: res=%q name=%q", callRes.Content.Text(), ranName)
@@ -118,13 +118,13 @@ func TestDeferredToolsUnifiedBuiltinAndMCP(t *testing.T) {
 
 	// req.Tools stayed 100% immutable.
 	after := toolSet.Schemas()
-	if len(after) != len(before) || after[0].Name != ToolCallTool || after[1].Name != ToolToolSearch {
+	if len(after) != len(before) || after[0].Name != ToolToolCall || after[1].Name != ToolToolSearch {
 		t.Fatalf("req.Tools mutated: before=%+v after=%+v", before, after)
 	}
 
 	// Reminder formats both built-in and MCP groups.
 	rem := FormatDeferredReminder([]core.ToolSchema{catalog[0].Schema(), catalog[1].Schema()})
-	for _, want := range []string{"ToolSearch", "CallTool", "- built-in: Cron", "- github: get_pr"} {
+	for _, want := range []string{"ToolSearch", "ToolCall", "- built-in: Cron", "- github: get_pr"} {
 		if !strings.Contains(rem, want) {
 			t.Fatalf("reminder missing %q:\n%s", want, rem)
 		}
@@ -165,7 +165,7 @@ func TestDeferredEdgeCasesDotsNullAndAmbiguousSelect(t *testing.T) {
 	// Null rejected for non-nullable string property.
 	if _, err := caller.Run(context.Background(), ai.ToolCall{
 		ID:    "n1",
-		Name:  ToolCallTool,
+		Name:  ToolToolCall,
 		Input: `{"tool":"mcp__io.github__repos.search","arguments":{"q":null}}`,
 	}); err == nil {
 		t.Fatal("expected null for string field to fail validation")
@@ -174,11 +174,11 @@ func TestDeferredEdgeCasesDotsNullAndAmbiguousSelect(t *testing.T) {
 	// Dotted tool name + nullable null passes.
 	res, err := caller.Run(context.Background(), ai.ToolCall{
 		ID:    "n2",
-		Name:  ToolCallTool,
+		Name:  ToolToolCall,
 		Input: `{"tool":"mcp__io.github__repos.search","arguments":{"q":"san","nullable":null}}`,
 	})
 	if err != nil || res.Content.Text() != "ok" {
-		t.Fatalf("dotted CallTool failed: res=%q err=%v", res.Content.Text(), err)
+		t.Fatalf("dotted ToolCall failed: res=%q err=%v", res.Content.Text(), err)
 	}
 
 	// Ambiguous bare name returns both canonical matches; server filter narrows to one.
@@ -198,7 +198,7 @@ func TestDeferredEdgeCasesDotsNullAndAmbiguousSelect(t *testing.T) {
 	}
 }
 
-func TestDeferredPromoteModeWhenCallToolDisabled(t *testing.T) {
+func TestDeferredPromoteModeWhenToolCallDisabled(t *testing.T) {
 	webSearch := &stubDeferredTool{
 		schema: core.ToolSchema{
 			Name:        "WebSearch",
@@ -239,7 +239,7 @@ func TestDeferredPromoteModeWhenCallToolDisabled(t *testing.T) {
 	}
 
 	rem := FormatDeferredReminder([]core.ToolSchema{webSearch.Schema()}, true)
-	if strings.Contains(rem, "CallTool") || !strings.Contains(rem, "load matching tools directly") {
+	if strings.Contains(rem, "ToolCall") || !strings.Contains(rem, "load matching tools directly") {
 		t.Fatalf("promote reminder wording wrong:\n%s", rem)
 	}
 }

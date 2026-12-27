@@ -617,14 +617,14 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 		}
 
-		// Show ToolSearch/CallTool right after built-in tools (above MCP tools)
+		// Show ToolSearch/ToolCall right after built-in tools (above MCP tools)
 		// when deferred tools are active. ToolSearch is managed while deferred
-		// tools exist; CallTool can be toggled off to switch ToolSearch into
+		// tools exist; ToolCall can be toggled off to switch ToolSearch into
 		// promote mode (loads searched tools directly into req.Tools).
 		var systemEntries []overlay.ToolEntry
 		showManaged := activeDeferredCount > 0 || deferredCount > 0 || h.mcpDeferredActive(decision.Mode, activeOverrides, disabled)
 		if showManaged {
-			promoteMode := disabled[tool.ToolCallTool]
+			promoteMode := disabled[tool.ToolToolCall]
 			var searchTool core.Tool
 			if promoteMode {
 				searchTool = tool.NewDeferredSearchTool(nil, func(core.Tool) {})
@@ -658,7 +658,7 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			if promoteMode {
 				callState = overlay.ToolStateOff
 				callMeta = fmt.Sprintf("system · off (promote) · %s", chat.FormatTokenCount(callTok))
-				callDesc = "Disabled — ToolSearch is in promote mode and loads searched tools directly into req.Tools. Press Enter to re-enable CallTool proxy mode."
+				callDesc = "Disabled — ToolSearch is in promote mode and loads searched tools directly into req.Tools. Press Enter to re-enable ToolCall proxy mode."
 				offCount++
 			} else {
 				directCount++
@@ -863,11 +863,11 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			h.syncMCPTools()
 			panel.Reload(build())
-			if entry.ID == tool.ToolCallTool {
+			if entry.ID == tool.ToolToolCall {
 				if nowDisabled {
-					panel.SetStatus("Disabled CallTool — ToolSearch now loads searched tools directly (promote mode)", false)
+					panel.SetStatus("Disabled ToolCall — ToolSearch now loads searched tools directly (promote mode)", false)
 				} else {
-					panel.SetStatus("Enabled CallTool — deferred tools run via proxy (cache-stable)", false)
+					panel.SetStatus("Enabled ToolCall — deferred tools run via proxy (cache-stable)", false)
 				}
 				return
 			}
@@ -878,8 +878,8 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 				panel.SetStatus(entry.Name+" is managed automatically while deferred tools are active", false)
 				return
 			}
-			if entry.ID == tool.ToolCallTool {
-				panel.SetStatus("CallTool cannot be deferred — press Enter to toggle proxy vs promote mode", false)
+			if entry.ID == tool.ToolToolCall {
+				panel.SetStatus("ToolCall cannot be deferred — press Enter to toggle proxy vs promote mode", false)
 				return
 			}
 			if entry.State == overlay.ToolStateOff {

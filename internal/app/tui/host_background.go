@@ -704,7 +704,7 @@ func (h *Host) syncMCPTools() {
 	if h.runtime != nil {
 		if tools := h.runtime.Tools(); tools != nil {
 			disabled := h.effectiveDisabledTools()
-			if disabled[tool.ToolCallTool] {
+			if disabled[tool.ToolToolCall] {
 				liveMCP := make(map[string]bool)
 				for _, sc := range h.mcp.ToolSchemas() {
 					liveMCP[sc.Name] = true

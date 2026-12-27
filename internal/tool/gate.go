@@ -188,18 +188,18 @@ func blockReason(out hook.HookOutcome) string {
 	return "blocked by PreToolUse hook"
 }
 
-// GateDeferredTarget rejects CallTool invocations whose target is not in the
+// GateDeferredTarget rejects ToolCall invocations whose target is not in the
 // live deferred catalog before PreToolUse hooks, judges, or approval prompts run.
 func GateDeferredTarget(inner core.Gate, available func(string) bool) core.Gate {
 	if available == nil {
 		return inner
 	}
 	return func(ctx context.Context, c sdkagent.PreToolContext) (sdkagent.Decision, error) {
-		if c.Call.Name == ToolCallTool {
+		if c.Call.Name == ToolToolCall {
 			input, _ := core.ParseToolInput(c.Call.Input)
-			target, _, ok := ParseCallToolInput(input)
+			target, _, ok := ParseToolCallInput(input)
 			if !ok {
-				return sdkagent.Decision{Block: true, Reason: "CallTool requires a valid tool name and object arguments"}, nil
+				return sdkagent.Decision{Block: true, Reason: "ToolCall requires a valid tool name and object arguments"}, nil
 			}
 			if !available(target) {
 				return sdkagent.Decision{Block: true, Reason: fmt.Sprintf("deferred tool %q is not available; call ToolSearch to inspect available deferred tools", target)}, nil
@@ -212,14 +212,14 @@ func GateDeferredTarget(inner core.Gate, available func(string) bool) core.Gate 
 	}
 }
 
-// unwrapCallTool resolves CallTool proxy invocations to their canonical target
+// unwrapCallTool resolves ToolCall proxy invocations to their canonical target
 // tool name (built-in or mcp__<server>__<tool>) and argument map so hooks,
 // permission rules, judges, and approval prompts authorize the real tool.
 func unwrapCallTool(name string, input map[string]any) (effName string, effInput map[string]any, wrapped bool, valid bool) {
-	if name != ToolCallTool {
+	if name != ToolToolCall {
 		return name, input, false, true
 	}
-	target, args, ok := ParseCallToolInput(input)
+	target, args, ok := ParseToolCallInput(input)
 	if !ok {
 		return name, input, true, false
 	}

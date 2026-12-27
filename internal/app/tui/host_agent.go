@@ -292,7 +292,7 @@ func formatDeferredDirectory(servers *mcp.ServerSet, mode mcp.ExposureMode, over
 		_, deferredMCP := mcp.PartitionTools(servers.ToolSchemas(), mode, overrides, disabled)
 		all = append(all, deferredMCP...)
 	}
-	return tool.FormatDeferredReminder(all, disabled[tool.ToolCallTool])
+	return tool.FormatDeferredReminder(all, disabled[tool.ToolToolCall])
 }
 
 func (h *Host) refreshMemoryContext(cwd, loadReason string) {

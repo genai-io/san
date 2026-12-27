@@ -10,7 +10,7 @@ import (
 //
 //   - Direct (core tools always in req.Tools):
 //     Read, Edit, Write, Bash (or PowerShell), Skill, AskUserQuestion, Agent
-//   - Deferred (0 schema tokens at startup; discovered via ToolSearch + CallTool):
+//   - Deferred (0 schema tokens at startup; discovered via ToolSearch + ToolCall):
 //     WebFetch, WebSearch, SendMessage, GenerateImage
 //     MCP servers default to toolLoading="auto" (>15 tools or >5% context window).
 //   - Disabled (rare, destructive, or platform-redundant; enable via /tools):
@@ -33,7 +33,7 @@ func IsDefaultDisabledTool(name string) bool {
 	return defaultDisabledTools[name] || name == secondShellTool()
 }
 
-// IsDefaultDeferredTool reports whether the tool ships deferred behind ToolSearch/CallTool.
+// IsDefaultDeferredTool reports whether the tool ships deferred behind ToolSearch/ToolCall.
 func IsDefaultDeferredTool(name string) bool {
 	return defaultDeferredTools[name]
 }

@@ -28,7 +28,7 @@ func (p ToolOutputPolicy) Filter(_ context.Context, c sdkagent.PostToolContext) 
 		return nil, nil
 	}
 	var preview string
-	if tool.IsShellTool(tool.ResolveCallToolName(c.Call.Name, c.Call.Input)) {
+	if tool.IsShellTool(tool.ResolveToolCallName(c.Call.Name, c.Call.Input)) {
 		tail := core.UTF8Suffix(full, previewSize)
 		preview = fmt.Sprintf("[Showing last %d of %d bytes]\n\n%s", len(tail), len(full), tail)
 	} else {
