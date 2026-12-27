@@ -83,9 +83,14 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 	h.Engine().RenderNow()
 	screen := strings.Join(ht.ScreenLines(), "\n")
 
-	for _, want := range []string{"● Read", "◐ WebFetch", "○ Cron", "◆ ToolSearch", "● ToolCall"} {
+	for _, want := range []string{"● Read", "◐ WebFetch", "○ Cron"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("/tools screen missing %q:\n%s", want, screen)
+		}
+	}
+	for _, unexpected := range []string{"ToolSearch", "ToolCall", "ToolScript"} {
+		if strings.Contains(screen, unexpected) {
+			t.Fatalf("/tools Tools tab should not list system control %q:\n%s", unexpected, screen)
 		}
 	}
 
@@ -120,20 +125,42 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 		t.Fatal("expected Cron to be disabled again in effectiveDisabledTools")
 	}
 
-	// Filter to ToolScript and verify 2-state toggle (off -> codemode -> off) with Left/Right.
+	// Clear filter, switch to Policy tab, and verify unified Tool loading + ToolScript controls.
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
-	for _, r := range "ToolScript" {
-		h.Engine().DispatchEvent(term.KeyEvent{Rune: r})
-	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
 	h.Engine().RenderNow()
 	screen = strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "○ ToolScript") {
-		t.Fatalf("expected ToolScript default off:\n%s", screen)
+	for _, want := range []string{"Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "ToolScript (Code Mode)"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("Policy tab missing %q:\n%s", want, screen)
+		}
 	}
+
+	// Step Tool loading: auto -> deferred -> direct (Left steps auto -> direct directly).
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyLeft})
+	h.Engine().RenderNow()
+	if h.liveDeferredOverrides()[tool.ToolWebFetch] || h.liveDeferredOverrides()[tool.ToolWebSearch] {
+		t.Fatalf("direct Tool loading should promote WebFetch/WebSearch to direct: %v", h.liveDeferredOverrides())
+	}
+
+	// Navigate to ToolScript (Code Mode) (row 2 when auto limits are collapsed) and toggle off -> on.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRight})
 	h.Engine().RenderNow()
 	screen = strings.Join(ht.ScreenLines(), "\n")
-	if !strings.Contains(screen, "● ToolScript") || !strings.Contains(screen, "codemode") {
-		t.Fatalf("expected ToolScript to toggle to codemode:\n%s", screen)
+	if !strings.Contains(screen, "ToolScript (Code Mode) → on") {
+		t.Fatalf("expected ToolScript to toggle on in Policy tab:\n%s", screen)
+	}
+	if h.effectiveDisabledTools()[tool.ToolToolScript] {
+		t.Fatal("expected ToolScript to be enabled after toggling on in Policy tab")
+	}
+
+	// Switch back to Tools tab and confirm WebFetch now renders as direct.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "● WebFetch") {
+		t.Fatalf("expected WebFetch to appear direct under direct Tool loading:\n%s", screen)
 	}
 }

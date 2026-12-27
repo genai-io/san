@@ -15,17 +15,17 @@ func TestToolsPanelThreeStateAndPolicyTab(t *testing.T) {
 
 	data := ToolsData{
 		ToolsTagline:  "1 direct · 2 deferred",
-		PolicyTagline: "MCP: Deferred (auto) · Proxy · Code Mode on",
+		PolicyTagline: "Loading: auto (MCP deferred) · Proxy · Code Mode on",
 		Tools: []ToolEntry{
 			{ID: "Read", Name: "Read", Source: "built-in", StateLabel: "direct", Tokens: "310", State: ToolStateDirect},
 			{ID: "Cron", Name: "Cron", Source: "built-in", StateLabel: "deferred", Tokens: "480", State: ToolStateDeferred},
 			{ID: "mcp__codegraph__explore", Name: "mcp__codegraph__explore", Source: "mcp", StateLabel: "deferred", Tokens: "340", State: ToolStateDeferred, IsMCP: true},
 		},
 		Policy: []ToolPolicyItem{
-			{ID: "tool_loading", Label: "MCP tool loading", Value: "auto"},
-			{ID: "defer_tools", Label: "Above tools", Value: "15 tools", Indented: true},
-			{ID: "defer_percent", Label: "Above context", Value: "5% (~10.0k)", Indented: true},
-			{ID: "deferred_execution", Label: "Deferred execution", Value: "proxy"},
+			{ID: "tool_loading", Label: "Tool loading", Value: "auto"},
+			{ID: "defer_tools", Label: "MCP tools limit", Value: "15 tools", Indented: true},
+			{ID: "defer_percent", Label: "MCP context limit", Value: "5% (~10.0k)", Indented: true},
+			{ID: "tool_search", Label: "ToolSearch", Value: "proxy"},
 			{ID: "tool_script", Label: "ToolScript (Code Mode)", Value: "on"},
 		},
 	}
@@ -83,7 +83,7 @@ func TestToolsPanelThreeStateAndPolicyTab(t *testing.T) {
 		t.Fatalf("ActiveTab = %d, want 1", panel.ActiveTab())
 	}
 	renderedPolicy := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
-	for _, want := range []string{"MCP tool loading", "Above tools", "Above context", "Deferred execution", "ToolScript (Code Mode)"} {
+	for _, want := range []string{"Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "ToolScript (Code Mode)"} {
 		if !strings.Contains(renderedPolicy, want) {
 			t.Fatalf("Policy tab missing %q:\n%s", want, renderedPolicy)
 		}
@@ -96,16 +96,16 @@ func TestToolsPanelThreeStateAndPolicyTab(t *testing.T) {
 	// Collapse auto rows when switching to deferred; remaining policy rows stay visible.
 	deferredData := data
 	deferredData.Policy = []ToolPolicyItem{
-		{ID: "tool_loading", Label: "MCP tool loading", Value: "deferred"},
-		{ID: "deferred_execution", Label: "Deferred execution", Value: "proxy"},
+		{ID: "tool_loading", Label: "Tool loading", Value: "deferred"},
+		{ID: "tool_search", Label: "ToolSearch", Value: "proxy"},
 		{ID: "tool_script", Label: "ToolScript (Code Mode)", Value: "on"},
 	}
 	panel.Reload(deferredData)
 	renderedDeferred := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
-	if strings.Contains(renderedDeferred, "Above tools") || strings.Contains(renderedDeferred, "Above context") {
+	if strings.Contains(renderedDeferred, "MCP tools limit") || strings.Contains(renderedDeferred, "MCP context limit") {
 		t.Fatalf("auto-only rows should collapse when deferred:\n%s", renderedDeferred)
 	}
-	if !strings.Contains(renderedDeferred, "Deferred execution") || !strings.Contains(renderedDeferred, "ToolScript (Code Mode)") {
+	if !strings.Contains(renderedDeferred, "ToolSearch") || !strings.Contains(renderedDeferred, "ToolScript (Code Mode)") {
 		t.Fatalf("execution policy rows should stay visible:\n%s", renderedDeferred)
 	}
 

@@ -38,6 +38,17 @@ func IsDefaultDeferredTool(name string) bool {
 	return defaultDeferredTools[name]
 }
 
+// IsDefaultDeferredToolForLoading reports whether name defaults to deferred
+// under the active tool loading policy. Direct loading promotes optional
+// built-ins (WebFetch, WebSearch, Peer, GenerateImage) to direct unless
+// explicitly overridden in deferredTools.
+func IsDefaultDeferredToolForLoading(name string, loading MCPToolLoading) bool {
+	if loading == MCPToolLoadingDirect {
+		return false
+	}
+	return defaultDeferredTools[name]
+}
+
 // secondShellTool names the shell tool offered beside the default one — Bash,
 // on a Windows that has Git Bash — which ships disabled. Empty when there is none.
 func secondShellTool() string {
@@ -69,6 +80,19 @@ func WithDefaultDisabledTools(explicit map[string]bool) map[string]bool {
 // direct (both default-deferred built-ins and MCP tools), and absent keys fall
 // back to the factory default.
 func WithDefaultDeferredTools(explicit map[string]bool) map[string]bool {
+	return WithDefaultDeferredToolsForLoading(explicit, MCPToolLoadingAuto)
+}
+
+// WithDefaultDeferredToolsForLoading resolves effective per-tool deferred
+// overrides for the given tool loading mode. Under MCPToolLoadingDirect,
+// optional built-in tools default to direct while explicit overrides still win.
+func WithDefaultDeferredToolsForLoading(explicit map[string]bool, loading MCPToolLoading) map[string]bool {
+	if loading == MCPToolLoadingDirect {
+		if len(explicit) == 0 {
+			return map[string]bool{}
+		}
+		return maps.Clone(explicit)
+	}
 	result := make(map[string]bool, len(explicit)+len(defaultDeferredTools))
 	maps.Copy(result, defaultDeferredTools)
 	maps.Copy(result, explicit)

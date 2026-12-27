@@ -568,16 +568,24 @@ func (h *Host) openToolsPanel() {
 		promoteMode := disabled[tool.ToolToolCall]
 		scriptOff := disabled[tool.ToolToolScript]
 
-		modeTitle := "Direct"
-		if decision.Mode == mcp.ExposureDeferred {
-			modeTitle = "Deferred"
-		}
+		loading := policy.ResolvedLoading()
+		envOverride := strings.TrimSpace(setting.Getenv("MCP_TOOL_LOADING")) != ""
+		toolsLimit := policy.DeferToolsLimit()
+		pctLimit := policy.DeferPercentLimit()
+
 		var policyTagParts []string
-		if locked {
-			policyTagParts = append(policyTagParts, fmt.Sprintf("MCP: %s (%s, locked)", modeTitle, decision.Configured))
-		} else {
-			policyTagParts = append(policyTagParts, fmt.Sprintf("MCP: %s (%s)", modeTitle, decision.Configured))
+		loadingTag := "Loading: " + string(loading)
+		if loading == setting.MCPToolLoadingAuto {
+			mcpMode := "direct"
+			if decision.Mode == mcp.ExposureDeferred {
+				mcpMode = "deferred"
+			}
+			loadingTag += " (MCP " + mcpMode + ")"
 		}
+		if locked {
+			loadingTag += " · locked"
+		}
+		policyTagParts = append(policyTagParts, loadingTag)
 		if !h.isDeskHost() {
 			if promoteMode {
 				policyTagParts = append(policyTagParts, "Promote")
@@ -589,23 +597,19 @@ func (h *Host) openToolsPanel() {
 			}
 		}
 
-		loading := policy.ResolvedLoading()
-		envOverride := strings.TrimSpace(setting.Getenv("MCP_TOOL_LOADING")) != ""
-		toolsLimit := policy.DeferToolsLimit()
-		pctLimit := policy.DeferPercentLimit()
 		loadingVal := string(loading)
 		if envOverride {
 			loadingVal += " (env)"
 		}
-		loadingDesc := "Auto-defer MCP tools on a fresh cache using the limits below (built-in tools are toggled on the Tools tab)."
+		loadingDesc := "Defer optional built-ins (WebSearch, WebFetch, Peer, GenerateImage) and auto-defer MCP tools above the limits below."
 		switch loading {
 		case setting.MCPToolLoadingDeferred:
-			loadingDesc = "Always defer MCP tools behind ToolSearch (except ★ direct overrides)."
+			loadingDesc = "Defer optional built-ins and all MCP tools behind ToolSearch (core tools and ★ direct overrides stay direct)."
 		case setting.MCPToolLoadingDirect:
-			loadingDesc = "Always expose enabled MCP tools directly in the model request."
+			loadingDesc = "Load all enabled built-in and MCP tools directly in the model request (unless explicitly set deferred)."
 		default:
 			if toolsLimit == 0 && pctLimit == 0 {
-				loadingDesc = "Both auto limits are off — MCP tools load directly."
+				loadingDesc = "Defer optional built-ins; MCP auto limits are off so MCP tools load directly."
 			}
 		}
 		if envOverride {
@@ -614,7 +618,7 @@ func (h *Host) openToolsPanel() {
 		policyItems := []overlay.ToolPolicyItem{
 			{
 				ID:          "tool_loading",
-				Label:       "MCP tool loading",
+				Label:       "Tool loading",
 				Value:       loadingVal,
 				Description: loadingDesc,
 			},
@@ -632,26 +636,26 @@ func (h *Host) openToolsPanel() {
 			policyItems = append(policyItems,
 				overlay.ToolPolicyItem{
 					ID:          "defer_tools",
-					Label:       "Above tools",
+					Label:       "MCP tools limit",
 					Value:       toolsVal,
-					Description: "Auto-defer when enabled MCP tools exceed this count.",
+					Description: "Auto-defer MCP tools when enabled MCP tools exceed this count.",
 					Indented:    true,
 				},
 				overlay.ToolPolicyItem{
 					ID:          "defer_percent",
-					Label:       "Above context",
+					Label:       "MCP context limit",
 					Value:       pctVal,
-					Description: "Auto-defer when MCP tool schemas exceed this share of the context window.",
+					Description: "Auto-defer MCP tools when MCP tool schemas exceed this share of the context window.",
 					Indented:    true,
 				},
 			)
 		}
 		if !h.isDeskHost() {
-			execVal := "proxy"
-			execDesc := "Route deferred tools through ToolCall (keeps req.Tools cache-stable; ToolSearch activates automatically)."
+			searchVal := "proxy"
+			searchDesc := "Search deferred tools and invoke via ToolCall proxy (keeps prompt cache stable; active when deferred tools exist)."
 			if promoteMode {
-				execVal = "promote"
-				execDesc = "ToolSearch loads matched deferred schemas directly into req.Tools instead of proxying through ToolCall."
+				searchVal = "promote"
+				searchDesc = "Search deferred tools and promote schemas directly into req.Tools (ToolCall off; active when deferred tools exist)."
 			}
 			scriptVal := "on"
 			scriptDesc := "Sandboxed JS tool orchestrator (wazero + QuickJS) chaining MCP and built-in tools with full permission and hook checks."
@@ -660,10 +664,10 @@ func (h *Host) openToolsPanel() {
 			}
 			policyItems = append(policyItems,
 				overlay.ToolPolicyItem{
-					ID:          "deferred_execution",
-					Label:       "Deferred execution",
-					Value:       execVal,
-					Description: execDesc,
+					ID:          "tool_search",
+					Label:       "ToolSearch",
+					Value:       searchVal,
+					Description: searchDesc,
 				},
 				overlay.ToolPolicyItem{
 					ID:          "tool_script",
@@ -735,7 +739,7 @@ func (h *Host) openToolsPanel() {
 			var nextPtr *bool
 			var label string
 			if !entry.IsMCP {
-				defaultDef := setting.IsDefaultDeferredTool(entry.ID)
+				defaultDef := setting.IsDefaultDeferredToolForLoading(entry.ID, h.mcpPolicy().ResolvedLoading())
 				if nextState == overlay.ToolStateDirect {
 					if defaultDef {
 						v := false
@@ -792,16 +796,16 @@ func (h *Host) openToolsPanel() {
 		},
 		OnStepPolicy: func(id string, dir int) {
 			switch id {
-			case "deferred_execution":
+			case "tool_search":
 				nowPromote := !h.effectiveDisabledTools()[tool.ToolToolCall]
 				saveDisabledTool(tool.ToolToolCall, nowPromote)
 				h.agentReloadPending = true
 				h.syncMCPTools()
 				panel.Reload(build())
 				if nowPromote {
-					flashStatus("Deferred execution → promote (ToolSearch loads schemas directly)", false)
+					flashStatus("ToolSearch → promote (loads schemas directly, ToolCall off)", false)
 				} else {
-					flashStatus("Deferred execution → proxy (cache-stable ToolCall)", false)
+					flashStatus("ToolSearch → proxy (routes deferred calls via ToolCall)", false)
 				}
 				return
 			case "tool_script":
@@ -850,6 +854,9 @@ func (h *Host) openToolsPanel() {
 			status := "Saved · applies on /compact, /model, or next session"
 			if !h.isToolExposureLocked() {
 				h.unlockToolExposure()
+				if id == "tool_loading" {
+					h.agentReloadPending = true
+				}
 				h.syncMCPTools()
 				status = "Saved · applied to current session"
 			}
