@@ -9,35 +9,36 @@ import (
 	"github.com/genai-io/tui-go/term"
 )
 
-func TestToolsPanelThreeStateAndConfigTab(t *testing.T) {
-	var steppedToolID, steppedConfigID string
-	var steppedToolDir, steppedConfigDir int
+func TestToolsPanelThreeStateAndPolicyTab(t *testing.T) {
+	var steppedToolID, steppedPolicyID string
+	var steppedToolDir, steppedPolicyDir int
 
 	data := ToolsData{
 		ToolsTagline:  "1 direct · 2 deferred",
-		ConfigTagline: "Session: Deferred (auto)",
+		PolicyTagline: "MCP: Deferred (auto) · Proxy · Code Mode on",
 		Tools: []ToolEntry{
 			{ID: "Read", Name: "Read", Source: "built-in", StateLabel: "direct", Tokens: "310", State: ToolStateDirect},
 			{ID: "Cron", Name: "Cron", Source: "built-in", StateLabel: "deferred", Tokens: "480", State: ToolStateDeferred},
 			{ID: "mcp__codegraph__explore", Name: "mcp__codegraph__explore", Source: "mcp", StateLabel: "deferred", Tokens: "340", State: ToolStateDeferred, IsMCP: true},
-			{ID: "ToolSearch", Name: "ToolSearch", Source: "system", StateLabel: "active", Tokens: "190", State: ToolStateDirect, Managed: true},
 		},
-		Config: []ToolConfigItem{
-			{ID: "tool_loading", Label: "Tool loading", Value: "auto"},
+		Policy: []ToolPolicyItem{
+			{ID: "tool_loading", Label: "MCP tool loading", Value: "auto"},
 			{ID: "defer_tools", Label: "Above tools", Value: "15 tools", Indented: true},
 			{ID: "defer_percent", Label: "Above context", Value: "5% (~10.0k)", Indented: true},
+			{ID: "deferred_execution", Label: "Deferred execution", Value: "proxy"},
+			{ID: "tool_script", Label: "ToolScript (Code Mode)", Value: "on"},
 		},
 	}
 
 	panel := NewToolsPanel(data, ToolsCallbacks{
 		OnStepTool:   func(e ToolEntry, dir int) { steppedToolID, steppedToolDir = e.ID, dir },
-		OnStepConfig: func(id string, dir int) { steppedConfigID, steppedConfigDir = id, dir },
+		OnStepPolicy: func(id string, dir int) { steppedPolicyID, steppedPolicyDir = id, dir },
 	})
 
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}
 	rows := panel.Render(ctx, 90)
 	renderedTools := ansi.Strip(strings.Join(rows, "\n"))
-	for _, want := range []string{"Tools", "Config", "●", "◐", "◆"} {
+	for _, want := range []string{"Tools", "Policy", "●", "◐"} {
 		if !strings.Contains(renderedTools, want) {
 			t.Fatalf("Tools tab missing %q:\n%s", want, renderedTools)
 		}
@@ -76,37 +77,42 @@ func TestToolsPanelThreeStateAndConfigTab(t *testing.T) {
 		t.Fatalf("Enter key stepped = (%q, %d), want (Cron, 1)", steppedToolID, steppedToolDir)
 	}
 
-	// Switch to Tab 1 (Config) and verify progressive auto rows.
+	// Switch to Tab 1 (Policy) and verify loading + execution rows.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	if panel.ActiveTab() != 1 {
 		t.Fatalf("ActiveTab = %d, want 1", panel.ActiveTab())
 	}
-	renderedCfg := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
-	for _, want := range []string{"Tool loading", "Above tools", "Above context"} {
-		if !strings.Contains(renderedCfg, want) {
-			t.Fatalf("Config tab missing %q:\n%s", want, renderedCfg)
+	renderedPolicy := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
+	for _, want := range []string{"MCP tool loading", "Above tools", "Above context", "Deferred execution", "ToolScript (Code Mode)"} {
+		if !strings.Contains(renderedPolicy, want) {
+			t.Fatalf("Policy tab missing %q:\n%s", want, renderedPolicy)
 		}
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRight})
-	if steppedConfigID != "tool_loading" || steppedConfigDir != 1 {
-		t.Fatalf("step = (%q, %d), want (tool_loading, 1)", steppedConfigID, steppedConfigDir)
+	if steppedPolicyID != "tool_loading" || steppedPolicyDir != 1 {
+		t.Fatalf("step = (%q, %d), want (tool_loading, 1)", steppedPolicyID, steppedPolicyDir)
 	}
 
-	// Collapse auto rows when switching to deferred; cursor remains valid.
+	// Collapse auto rows when switching to deferred; remaining policy rows stay visible.
 	deferredData := data
-	deferredData.Config = []ToolConfigItem{
-		{ID: "tool_loading", Label: "Tool loading", Value: "deferred"},
+	deferredData.Policy = []ToolPolicyItem{
+		{ID: "tool_loading", Label: "MCP tool loading", Value: "deferred"},
+		{ID: "deferred_execution", Label: "Deferred execution", Value: "proxy"},
+		{ID: "tool_script", Label: "ToolScript (Code Mode)", Value: "on"},
 	}
 	panel.Reload(deferredData)
 	renderedDeferred := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
 	if strings.Contains(renderedDeferred, "Above tools") || strings.Contains(renderedDeferred, "Above context") {
 		t.Fatalf("auto-only rows should collapse when deferred:\n%s", renderedDeferred)
 	}
+	if !strings.Contains(renderedDeferred, "Deferred execution") || !strings.Contains(renderedDeferred, "ToolScript (Code Mode)") {
+		t.Fatalf("execution policy rows should stay visible:\n%s", renderedDeferred)
+	}
 
-	// Status renders on Config tab and clears on tab switch / mouse wheel.
+	// Status renders on Policy tab and clears on tab switch / mouse wheel.
 	panel.SetStatus("Saved · applied to current session", false)
 	if !strings.Contains(ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n")), "Saved · applied to current session") {
-		t.Fatal("Config tab did not render status text")
+		t.Fatal("Policy tab did not render status text")
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
 	if panel.statusText != "" {

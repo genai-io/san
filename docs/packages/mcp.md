@@ -47,8 +47,9 @@ gate and hooks.
   worktrees read their own checked-out `.san/mcp.json` without falling back to
   the main checkout, gated by workspace trust.
 - `ConnectAll(ctx)` connects enabled servers; `/mcp` (alias `/mcps`) opens the
-  standalone MCP server panel, while `/tools` (`Tools` | `Config`) manages tool
-  states and exposure policy.
+  standalone MCP server panel, while `/tools` (`Tools` | `Policy`) manages
+  per-tool exposure and loading/execution policy (`MCP tool loading`,
+  `Deferred execution`, and `ToolScript`).
 - Oversized `mcp__*` outputs (direct or `ToolCall`-proxied) cap at 24 KB in
   `runtime.ToolOutputPolicy` with a lossless structural JSON preview and
   persisted file path.

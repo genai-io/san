@@ -31,11 +31,10 @@ type ToolEntry struct {
 	State       ToolState
 	IsMCP       bool
 	Pinned      bool
-	Managed     bool
 }
 
-// ToolConfigItem is one adjustable row on the Config tab of ToolsPanel.
-type ToolConfigItem struct {
+// ToolPolicyItem is one adjustable row on the Policy tab of ToolsPanel.
+type ToolPolicyItem struct {
 	ID          string
 	Label       string
 	Value       string
@@ -46,21 +45,21 @@ type ToolConfigItem struct {
 // ToolsData is the snapshot rendered by ToolsPanel.
 type ToolsData struct {
 	ToolsTagline  string
-	ConfigTagline string
+	PolicyTagline string
 	Tools         []ToolEntry
-	Config        []ToolConfigItem
+	Policy        []ToolPolicyItem
 }
 
 // ToolsCallbacks handles actions from ToolsPanel.
 type ToolsCallbacks struct {
 	OnStepTool   func(entry ToolEntry, dir int)
-	OnStepConfig func(id string, dir int)
+	OnStepPolicy func(id string, dir int)
 	OnCancel     func()
 }
 
 // ToolsPanel is San's /tools overlay with two tabs:
-//   - Tab 0 ("Tools"): built-in, system, and MCP tools with unified 3-state exposure
-//   - Tab 1 ("Config"): tool loading policy (auto/deferred/direct and thresholds)
+//   - Tab 0 ("Tools"): built-in and MCP tools with unified 3-state exposure
+//   - Tab 1 ("Policy"): loading and execution policy (MCP auto-defer, proxy/promote, ToolScript)
 type ToolsPanel struct {
 	tui.Node
 	data         ToolsData
@@ -70,7 +69,7 @@ type ToolsPanel struct {
 	filteredTool []ToolEntry
 	toolSel      int
 	toolScroll   int
-	configSel    int
+	policySel    int
 	focused      bool
 
 	statusText string
@@ -83,7 +82,7 @@ type ToolsPanel struct {
 	visibleRows int
 }
 
-var toolsPanelTabs = []string{"Tools", "Config"}
+var toolsPanelTabs = []string{"Tools", "Policy"}
 
 func NewToolsPanel(data ToolsData, cb ToolsCallbacks) *ToolsPanel {
 	p := &ToolsPanel{
@@ -101,12 +100,12 @@ func (p *ToolsPanel) ActiveTab() int    { return p.activeTab }
 
 // Reload replaces the panel snapshot while preserving tab, query, and safe cursor bounds.
 func (p *ToolsPanel) Reload(data ToolsData) {
-	var prevToolID, prevConfigID string
+	var prevToolID, prevPolicyID string
 	if p.activeTab == 0 && p.toolSel >= 0 && p.toolSel < len(p.filteredTool) {
 		prevToolID = p.filteredTool[p.toolSel].ID
 	}
-	if p.activeTab == 1 && p.configSel >= 0 && p.configSel < len(p.data.Config) {
-		prevConfigID = p.data.Config[p.configSel].ID
+	if p.activeTab == 1 && p.policySel >= 0 && p.policySel < len(p.data.Policy) {
+		prevPolicyID = p.data.Policy[p.policySel].ID
 	}
 	p.data = data
 	p.applyToolFilter()
@@ -118,17 +117,17 @@ func (p *ToolsPanel) Reload(data ToolsData) {
 			}
 		}
 	}
-	if prevConfigID != "" {
+	if prevPolicyID != "" {
 		found := false
-		for i, item := range p.data.Config {
-			if item.ID == prevConfigID {
-				p.configSel = i
+		for i, item := range p.data.Policy {
+			if item.ID == prevPolicyID {
+				p.policySel = i
 				found = true
 				break
 			}
 		}
 		if !found {
-			p.configSel = 0
+			p.policySel = 0
 		}
 	}
 	p.clampSelections()
@@ -194,10 +193,10 @@ func (p *ToolsPanel) clampSelections() {
 	} else {
 		p.toolSel = max(0, min(p.toolSel, len(p.filteredTool)-1))
 	}
-	if len(p.data.Config) == 0 {
-		p.configSel = 0
+	if len(p.data.Policy) == 0 {
+		p.policySel = 0
 	} else {
-		p.configSel = max(0, min(p.configSel, len(p.data.Config)-1))
+		p.policySel = max(0, min(p.policySel, len(p.data.Policy)-1))
 	}
 }
 
@@ -231,7 +230,7 @@ func (p *ToolsPanel) HandleKey(k term.KeyEvent) bool {
 	if p.activeTab == 0 {
 		return p.handleToolsKey(k)
 	}
-	return p.handleConfigKey(k)
+	return p.handlePolicyKey(k)
 }
 
 func (p *ToolsPanel) handleToolsKey(k term.KeyEvent) bool {
@@ -294,31 +293,31 @@ func (p *ToolsPanel) handleToolsKey(k term.KeyEvent) bool {
 	return true
 }
 
-func (p *ToolsPanel) handleConfigKey(k term.KeyEvent) bool {
-	total := len(p.data.Config)
+func (p *ToolsPanel) handlePolicyKey(k term.KeyEvent) bool {
+	total := len(p.data.Policy)
 	if total == 0 {
 		return true
 	}
 	switch k.Code {
 	case term.KeyUp:
 		p.clearStatusSilent()
-		p.configSel = (p.configSel - 1 + total) % total
+		p.policySel = (p.policySel - 1 + total) % total
 		p.Changed()
 	case term.KeyDown:
 		p.clearStatusSilent()
-		p.configSel = (p.configSel + 1) % total
+		p.policySel = (p.policySel + 1) % total
 		p.Changed()
 	case term.KeyLeft:
-		if p.cb.OnStepConfig != nil {
-			p.cb.OnStepConfig(p.data.Config[p.configSel].ID, -1)
+		if p.cb.OnStepPolicy != nil {
+			p.cb.OnStepPolicy(p.data.Policy[p.policySel].ID, -1)
 		}
 	case term.KeyRight, term.KeyEnter:
-		if p.cb.OnStepConfig != nil {
-			p.cb.OnStepConfig(p.data.Config[p.configSel].ID, 1)
+		if p.cb.OnStepPolicy != nil {
+			p.cb.OnStepPolicy(p.data.Policy[p.policySel].ID, 1)
 		}
 	case term.KeyRune:
-		if k.Rune == ' ' && p.cb.OnStepConfig != nil {
-			p.cb.OnStepConfig(p.data.Config[p.configSel].ID, 1)
+		if k.Rune == ' ' && p.cb.OnStepPolicy != nil {
+			p.cb.OnStepPolicy(p.data.Policy[p.policySel].ID, 1)
 		}
 	}
 	return true
@@ -334,12 +333,12 @@ func (p *ToolsPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				p.toolSel = min(len(p.filteredTool)-1, p.toolSel+1)
 			}
 			p.Changed()
-		} else if p.activeTab == 1 && len(p.data.Config) > 0 {
+		} else if p.activeTab == 1 && len(p.data.Policy) > 0 {
 			p.clearStatusSilent()
 			if e.WheelDelta < 0 {
-				p.configSel = max(0, p.configSel-1)
+				p.policySel = max(0, p.policySel-1)
 			} else {
-				p.configSel = min(len(p.data.Config)-1, p.configSel+1)
+				p.policySel = min(len(p.data.Policy)-1, p.policySel+1)
 			}
 			p.Changed()
 		}
@@ -372,14 +371,14 @@ func (p *ToolsPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				return tui.MouseResult{Handled: true}
 			}
 		}
-		if p.activeTab == 1 && rel >= 0 && rel < len(p.data.Config) {
-			if p.configSel == rel {
-				if p.cb.OnStepConfig != nil {
-					p.cb.OnStepConfig(p.data.Config[rel].ID, 1)
+		if p.activeTab == 1 && rel >= 0 && rel < len(p.data.Policy) {
+			if p.policySel == rel {
+				if p.cb.OnStepPolicy != nil {
+					p.cb.OnStepPolicy(p.data.Policy[rel].ID, 1)
 				}
 			} else {
 				p.clearStatusSilent()
-				p.configSel = rel
+				p.policySel = rel
 				p.Changed()
 			}
 			return tui.MouseResult{Handled: true}
@@ -398,7 +397,7 @@ func (p *ToolsPanel) Render(ctx tui.RenderContext, width int) []string {
 		if p.activeTab == 0 {
 			return p.renderToolsTab(ctx, cols, innerW, th)
 		}
-		return p.renderConfigTab(ctx, cols, innerW, th)
+		return p.renderPolicyTab(ctx, cols, innerW, th)
 	})
 }
 
@@ -508,12 +507,10 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 			t := p.filteredTool[i]
 			isSel := i == p.toolSel
 			var dot string
-			switch {
-			case t.Managed:
-				dot = th.Fg(th.Muted, "◆")
-			case t.State == ToolStateDirect:
+			switch t.State {
+			case ToolStateDirect:
 				dot = th.Fg(th.Success, "●")
-			case t.State == ToolStateDeferred:
+			case ToolStateDeferred:
 				dot = th.Fg(th.Accent, "◐")
 			default:
 				dot = th.Fg(th.Dim, "○")
@@ -531,7 +528,7 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 			statePad := strings.Repeat(" ", max(0, stateW-ansi.Width(stateText)))
 			var stateStyled string
 			switch {
-			case isSel && !t.Managed:
+			case isSel:
 				stateStyled = th.Fg(th.Focus, "‹ ") + th.Style().Fg(th.TextBright).Bold().Render(stateText) + th.Fg(th.Focus, " ›") + statePad
 			case t.State == ToolStateOff:
 				stateStyled = "  " + th.Fg(th.Dim, stateText) + "  " + statePad
@@ -539,8 +536,6 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 				stateStyled = "  " + th.Fg(th.Focus, stateText) + "  " + statePad
 			case t.State == ToolStateDeferred:
 				stateStyled = "  " + th.Fg(th.Accent, stateText) + "  " + statePad
-			case t.Managed:
-				stateStyled = "  " + th.Fg(th.Muted, stateText) + "  " + statePad
 			default:
 				stateStyled = "  " + th.Fg(th.Success, stateText) + "  " + statePad
 			}
@@ -592,24 +587,24 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 		Body:          body,
 		MinBodyHeight: 8,
 		Footer:        footer,
-		Hints:         "↑/↓ navigate · ←/→ or Enter adjust · Tab Config · Esc close",
+		Hints:         "↑/↓ navigate · ←/→ or Enter adjust · Tab Policy · Esc close",
 	})
 }
 
-func (p *ToolsPanel) renderConfigTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
+func (p *ToolsPanel) renderPolicyTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
 	p.firstRowY = CardBodyStartY(true, false)
 	desc := ""
-	if p.configSel >= 0 && p.configSel < len(p.data.Config) {
-		desc = p.data.Config[p.configSel].Description
+	if p.policySel >= 0 && p.policySel < len(p.data.Policy) {
+		desc = p.data.Policy[p.policySel].Description
 	}
 	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
 
 	var body []string
-	if len(p.data.Config) == 0 {
-		body = append(body, "  "+th.Fg(th.Dim, "No tool configuration options"))
+	if len(p.data.Policy) == 0 {
+		body = append(body, "  "+th.Fg(th.Dim, "No tool policy options"))
 	} else {
-		for i, it := range p.data.Config {
-			isSel := i == p.configSel
+		for i, it := range p.data.Policy {
+			isSel := i == p.policySel
 			valText := ansi.Truncate(it.Value, max(10, innerW/2), "…")
 			var val string
 			var valW int
@@ -640,7 +635,7 @@ func (p *ToolsPanel) renderConfigTab(ctx tui.RenderContext, cols, innerW int, th
 	return RenderCard(ctx, cols, CardFrame{
 		Glyph:         "⚒",
 		Title:         "Tools",
-		Tagline:       p.data.ConfigTagline,
+		Tagline:       p.data.PolicyTagline,
 		Tabs:          toolsPanelTabs,
 		ActiveTab:     1,
 		Focused:       p.focused,
