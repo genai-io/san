@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ func compactToolLabel(tc core.ToolCall) string {
 }
 
 func formatDeskToolArgs(name, input string) (string, bool) {
-	if !strings.HasPrefix(name, "Desk") {
+	if !strings.HasPrefix(name, "Session") {
 		return "", false
 	}
 	var params map[string]any
@@ -88,25 +87,28 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 		return ansi.Truncate(clean, maxW, "…")
 	}
 	switch name {
-	case "DeskSession":
+	case "SessionInspect":
+		if n := str("name"); n != "" {
+			return n, true
+		}
+		return "all", true
+	case "SessionSend":
+		targets := strList("to")
+		dest := strings.Join(targets, ", ")
+		if dest == "" {
+			dest = "all"
+		}
+		if report, _ := params["report"].(bool); report {
+			dest += " [report]"
+		}
+		if preview := oneLine(str("message"), 34); preview != "" {
+			return "→ " + dest + " · " + preview, true
+		}
+		return "→ " + dest, true
+	case "SessionControl":
 		act := strings.ToLower(str("action"))
-		var members []string
-		if mem := str("member"); mem != "" {
-			members = append(members, mem)
-		}
-		for _, m := range strList("members") {
-			if !slices.Contains(members, m) {
-				members = append(members, m)
-			}
-		}
-		memberList := strings.Join(members, ", ")
+		memberList := strings.Join(strList("names"), ", ")
 		switch act {
-		case "status":
-			return strings.TrimSpace("status " + memberList), true
-		case "inspect":
-			return strings.TrimSpace("inspect " + memberList), true
-		case "models":
-			return "models", true
 		case "update":
 			var changes []string
 			if nn := str("new_name"); nn != "" {
@@ -137,47 +139,14 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 		case "stop", "abort", "interrupt":
 			return strings.TrimSpace("stop " + memberList), true
 		case "remove":
-			keepOnly, _ := params["keep_only"].(bool)
-			if keepOnly {
-				return strings.TrimSpace("keep_only " + memberList), true
-			}
 			return strings.TrimSpace("remove " + memberList), true
 		}
 		return act, true
-	case "DeskMessage":
-		targets := strList("to")
-		grp := str("group")
-		dest := strings.Join(targets, ", ")
-		if grp != "" {
-			dest = "group:" + grp
-		} else if dest == "" {
-			dest = "all"
-		}
-		if strings.EqualFold(str("reply"), "report") {
-			dest += " [report]"
-		}
-		preview := oneLine(str("subject"), 34)
-		if preview == "" {
-			preview = oneLine(str("message"), 34)
-		}
-		if preview != "" {
-			return "→ " + dest + " · " + preview, true
-		}
-		return "→ " + dest, true
-	case "DeskWatch":
+	case "SessionWatch":
 		act := strings.ToLower(str("action"))
 		switch act {
 		case "add":
-			var srcs []string
-			if s := str("source"); s != "" {
-				srcs = append(srcs, s)
-			}
-			for _, s := range strList("sources") {
-				if !slices.Contains(srcs, s) {
-					srcs = append(srcs, s)
-				}
-			}
-			src, dst := strings.Join(srcs, ", "), str("target")
+			src, dst := strings.Join(strList("after"), ", "), str("to")
 			if on := str("on"); on != "" && on != "ok" {
 				src += " [" + on + "]"
 			}

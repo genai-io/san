@@ -20,7 +20,7 @@ Desk 与 Group 解决两种不同维度的协作问题，彼此完全解耦：
 ```
 
 - **Desk（`~/.san/desk/`）**：垂直星型控制面。交互式 `san` 启动时默认自动登记，各会话之间默认隔离。
-- **Peer 平级协作（`~/.san/desk/sessions/<name>/inbox/`）**：直接复用同一本地目录，通过 `Peer(list|inspect|send)` 零配置互发消息；`DeskSession(update, group=...)` 仅维护轻量分组标签用于广播筛选。
+- **Peer 平级协作（`~/.san/desk/sessions/<name>/inbox/`）**：直接复用同一本地目录，通过 `Peer(list|inspect|send)` 在同 Git 仓库/Worktree 或同 `group` 标签的在线会话间互通（通过 `/desk group <tag>` 或 `SessionControl(action="update", group=...)` 设置）。
 
 ## 磁盘目录布局
 
@@ -161,7 +161,7 @@ sequenceDiagram
 |---|---|---|---|
 | System prompt | 不变 | 不变 | 专属 Chief-of-Staff 身份与编排/安全规则 |
 | `<system-reminder source="desk">` | 无（0 token） | 一次性极简 Desk 协议（~60 tokens） | 稳定在线名录 + 自治模式 + 文件冲突 + 活跃 Watch |
-| 工具集 | 不变（`Peer` 默认延迟加载） | `Peer`（支持 `to: "desk"` 与 `@peer`） | 极简 6 工具集（`DeskSession`、`DeskMessage`、`DeskWatch`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
+| 工具集 | 不变（`Peer` 默认延迟加载） | `Peer`（支持 `to: "desk"` 与 `@peer`） | 极简 7 工具集（`SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
 | 界面元素 | 无 | 状态栏 `⊞ <name>` | 顶部 2 行 `DeskBar` + 左下角 `⏵ assistant` / `⏵⏵ autonomous`（`manual` 默认静默） |
 
 ### Desk 消息与事件原语区分
@@ -170,13 +170,13 @@ sequenceDiagram
 |---|---|---|---|
 | `<desk-message>` | Desk → Worker | `⊞` | 发往 Worker 的指令或广播（带 `origin="user\|desk-ai"`，可选 `reply="report\|none"`）。 |
 | `<desk-event>` | Desk 宿主 → Desk AI | `◉` | 控制室后台唤醒事件（`error`、`watch`、`broadcast_complete`、`report`），按 `manual`/`assist`/`auto` 分流。 |
-| `<desk-report untrusted="true">` | Worker → Desk（数据块） | `● <name>` | 外部不可信数据隔离框，用于 Worker 汇报（`DeskInbound` / `DeskSession(status)`）与 `DeskSession(inspect)` 尾部。 |
+| `<desk-report untrusted="true">` | Worker → Desk（数据块） | `● <name>` | 外部不可信数据隔离框，用于 Worker 汇报（`DeskInbound` / `SessionInspect()`）与 `SessionInspect(name=...)` 尾部。 |
 
 ## 安全边界
 
 - **审批仅限人类**：Desk AI 无任何审批工具；Worker 处理 `ActionApprovalDecision` 时严格校验 `from == "desk"`、`approval.id` 匹配，以及原请求的 `OnceOnly` 和 `AllowRules`（遵守 `docs/operations/dependency-rules.md` 第 4 条）。
-- **不可绕过的 `yolo` 提权确认**：`DeskSession(update, mode=yolo)` 归入 `setting.UnrecoverableReason`（`ConfirmationTier`），Autopilot 裁判、会话级放行和项目级永久放行均无法豁免；Worker 侧对 `settings == nil || !AllowBypass()` 默认拒绝（fail-closed）。
-- **外部内容隔离与转义**：Worker 汇报（`FormatReport`）与 `DeskSession(inspect)` 尾部（`FormatInspect`）均包裹 `<desk-report untrusted="true">`，并对 `desk-report` / `desk-message` / `system-reminder` / `desk` 标签做大小写不敏感转义。
+- **不可绕过的 `yolo` 提权确认**：`SessionControl(action="update", mode="yolo")` 归入 `setting.UnrecoverableReason`（`ConfirmationTier`），Autopilot 裁判、会话级放行和项目级永久放行均无法豁免；Worker 侧对 `settings == nil || !AllowBypass()` 默认拒绝（fail-closed）。
+- **外部内容隔离与转义**：Worker 汇报（`FormatReport`）与 `SessionInspect(name=...)` 尾部（`FormatInspect`）均包裹 `<desk-report untrusted="true">`，并对 `desk-report` / `desk-message` / `system-reminder` / `desk` 标签做大小写不敏感转义。
 - **终端输入净化**：`DeskBar`、`DeskInbound`、`DeskOutbound`、`Envelope`、`Composer`、`StatusBar`、`compactToolLabel` 及 OSC 标题写入均剥离 ANSI 转义与控制字符；Desk 完全保持终端无关，不绑定任何特定终端或复用器。
 
 ## 实现位置
@@ -184,10 +184,10 @@ sequenceDiagram
 | 路径 | 职责 |
 |---|---|
 | `internal/desk/` | 磁盘布局（`sessions/<name>/`：`state.json`、`live.json`、`recap.json`）、原子注册/改名/更新/清理、`Message` 与 `Control` 队列、`SystemReminder`/`FormatInbound`/`FormatReport`/`FormatInspect`、无锁 `InspectSessionTail`。 |
-| `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`DeskSession` 权限策略与 `ConfirmationTier`。 |
+| `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`Session*` 权限策略与 `ConfirmationTier`。 |
 | `internal/tool/agent/peer.go` | 主对话通过 `Peer(list\|inspect\|send)` 与本机 Peer 或 `~/.san/desk/inbox/` 交互。 |
 | `internal/app/tui/chat/` | `DeskBar`、`DeskBoard`（双列/单列卡片网格、聚光灯、2D 鼠标命中）、`DeskLiveFooter`、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（来源区分）、`Composer` 目标前缀、`StatusBar` 徽标。 |
 | `internal/app/tui/host_desk_member.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、`live.json` 节流写入、`recap.json` 同步导出、远程配置、审批发布/清理与生命周期钩子。 |
 | `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` 控制室主循环、注意力分诊队列与事件抽屉、自主唤醒防抖/熔断与 Watch、`Board`/`Desk`/`Member` 三页切换、增量成员页、广播聚合与 Desk 命令。 |
-| `internal/app/tui/host_desk_tools.go` | `DeskSession`、`DeskMessage`、`DeskWatch` 三个原生工具实现。 |
+| `internal/app/tui/host_desk_tools.go` | `SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch` 四个原生工具实现。 |
 | `cmd/san/desk.go`、`cmd/san/main.go` | `san desk` 子命令与 `--desk` / `--desk-as` / `--no-desk` 启动参数。 |

@@ -7,7 +7,7 @@
 ## 统一底座：Peer 平级协作 + 可选 Desk 控制室
 
 - **Peer 平级协作（`Peer` 工具）**：每个交互式 `san` 会话零配置自动登记到 `~/.san/desk/sessions/<name>/`。`Peer`（`list` | `inspect` | `send`）默认严格限定在**同一 Git 仓库/Worktree 的在线会话**内互通（不展示离线会话，空闲 >30 分钟的标签页折叠为一行摘要，无关仓库默认硬隔离）；如需跨仓库直连，用 `/desk group <tag>` 或在 `san desk` 打同一分组标签即可桥接。
-- **Desk 控制室（`san desk`）**：叠加在同一套 `~/.san/desk/` 会话之上的可选全屏指挥台，提供实时状态看板、集中式人工审批、零 token 直发/广播、用于广播筛选的轻量 `group` 标签，以及由 `DeskSession`、`DeskMessage`、`DeskWatch` 驱动的中枢 AI。
+- **Desk 控制室（`san desk`）**：叠加在同一套 `~/.san/desk/` 会话之上的可选全屏指挥台，提供实时状态看板、集中式人工审批、零 token 直发/广播、用于广播筛选的轻量 `group` 标签，以及由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch` 驱动的中枢 AI。
 
 ## 零配置自动接入
 
@@ -42,7 +42,7 @@
 
 当任意 Worker 触发工具权限确认时，若当前在 `Board`、`Desk` 页或正在查看该 Worker 本身，原生审批卡片会直接停靠在底部按回车审批；若你正在查看**其他成员页**的代码，后台审批不会弹窗打断你，仅在顶栏闪烁琥珀色提醒（`◉ <名> approval · Alt+N`），按 `Alt+N` 即可切过去批。在原终端或 Desk 任一侧先确认都会自动同步消掉另一侧。
 
-## 快捷方式与 3 个 Desk 专属工具
+## 快捷方式与 4 个 Desk 专属工具
 
 以下快捷操作绕过 Desk AI（零 token）：
 
@@ -57,21 +57,22 @@
 
 ### Desk 自治档位
 
-在 `san desk` 中直接按 `Shift+Tab`（或点击左下角状态栏徽标、或输入 `/autonomy`）即可循环切换 Desk 的唯一模式：`manual → assist → auto`。它控制 **Desk AI 在后台事件发生时是否自动唤醒** 及**自动唤醒回合中允许使用哪些工具**。Desk 编排工具（`DeskSession`、`DeskMessage`、`DeskWatch`）在非只读模式下自动放行，而本机危险工具（`Bash`、`Edit`、`Write`）仍受权限网关保护。
+在 `san desk` 中直接按 `Shift+Tab`（或点击左下角状态栏徽标、或输入 `/autonomy`）即可循环切换 Desk 的唯一模式：`manual → assist → auto`。它控制 **Desk AI 在后台事件发生时是否自动唤醒** 及**自动唤醒回合中允许使用哪些工具**。Desk 编排工具（`SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch`）在非只读模式下自动放行，而本机危险工具（`Bash`、`Edit`、`Write`）仍受权限网关保护。
 
 | 档位 | 左下角状态栏 | 自动唤醒触发条件 | Desk AI 会做什么 & 权限边界 |
 | --- | --- | --- | --- |
-| `manual` *（默认）* | *（启动提示后默认隐藏）* | 无（仅显式配置且 `target="desk"` 的 `DeskWatch` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
-| `assist` | `⏵ assistant` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**只读模式**自动唤醒，查看会话尾部（`DeskSession(inspect)`）、诊断报错原因、汇总广播结果并给出下一步建议；权限网关硬禁止所有变更类工具（`Bash`、`Write`、`Edit`、`DeskMessage`、`DeskSession(update\|stop\|remove)` 等）。 |
-| `auto` | `⏵⏵ autonomous` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`target="desk"` 的 `DeskWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `DeskSession`、`DeskMessage`、`DeskWatch`）自动推进后续派发、打组标签或汇总。内置三层防失控护栏：**事件合批**（忙时积压事件合并成 1 次唤醒）、**单成员熔断**（单个会话连续报错 3 次仅静音该成员，不影响其他健康会话）、以及**高频兜底熔断**（2 分钟内超过 10 次唤醒自动暂停）；所有 Worker 审批仍严格仅限人类确认。 |
+| `manual` *（默认）* | *（启动提示后默认隐藏）* | 无（仅显式配置且 `to="desk"` 的 `SessionWatch` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
+| `assist` | `⏵ assistant` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`to="desk"` 的 `SessionWatch` | 以**只读模式**自动唤醒（仅放行 `SessionInspect` 与 `Read`），查看会话尾部、诊断报错原因、汇总广播结果并给出下一步建议；所有变更类工具（`Bash`、`SessionSend`、`SessionControl`、`SessionWatch` 等）在权限网关层硬禁止。 |
+| `auto` | `⏵⏵ autonomous` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`to="desk"` 的 `SessionWatch` | 以**完整 Desk 编排权限**唤醒（可使用 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionWatch`）自动推进后续派发、打组标签或汇总。内置三层防失控护栏：**事件合批**（忙时积压事件合并成 1 次唤醒）、**单成员熔断**（单个会话连续报错 3 次仅静音该成员，不影响其他健康会话）、以及**高频兜底熔断**（2 分钟内超过 10 次唤醒自动暂停）；所有 Worker 审批仍严格仅限人类确认。 |
 
-在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **3 个正交的 Desk 专属工具**（并隐藏 Worker 侧 `Peer` 避免混淆）：
+在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个简洁正交的 Desk 专属工具**（并隐藏 Worker 侧 `Peer` 避免混淆）：
 
-| 工具名 | 职责 | 主要动作与参数 |
+| 工具名 | 读写 | 核心参数 |
 | --- | --- | --- |
-| `DeskSession` | 查实时状态、看会话尾部、查模型、改配置、远程中断、剔除会话 | `status`、`inspect`、`models`、`update`（`new_name`、`role`、`group`、`mode`、`model`、`thinking`）、`stop`、`remove`（支持 `keep_only`） |
-| `DeskMessage` | 单发、指定多人发、全员/按组标签广播 | `to`（`["api"]` / `["api","web"]` / `["all"]`）、`group`、`except`、`reply`（`"none"` \| `"report"`） |
-| `DeskWatch` | 事件接力与多源汇聚屏障 | `add`、`list`、`cancel`（`source`/`sources`、`on`：`"ok"` \| `"error"` \| `"any"`、`target`：`<成员>` \| `"desk"`、`prompt`、`id`） |
+| `SessionInspect` | 只读 | `name?`（省略看活跃会话总览、recap、冲突、汇报与 Watch；传入看单个会话对话尾部） |
+| `SessionSend` | 写 | `to`（`["api"]` / `["api","web"]` / `["all"]` / `["group:<标签>"]`）、`message`、`report?`（布尔，默认 `false`） |
+| `SessionControl` | 写 | `action`（`update` \| `stop` \| `remove`）、`names`，以及可选 `new_name`、`role`、`group`（`"-"` 清空）、`mode`、`model`（`"?"` 查可用模型）、`thinking` |
+| `SessionWatch` | 写 | `action`（`add` \| `cancel`）、`after`（单源或汇聚屏障）、`to`（`<成员>` \| `"desk"`）、`message`、`on`（`ok` \| `error` \| `any`）、`id` |
 
 ## 安全边界
 
@@ -79,7 +80,7 @@
 - **权限提权确认**：Desk 编排动作默认零弹窗放行，但将 Worker 的 `mode` 提权为 `yolo` 时会触发不可自动放行的确认层级（Autopilot 与会话/项目永久放行均不可绕过），且 Worker 侧严格遵守 `allowBypass` 配置。
 - **控制通道隔离**：Desk 与 Peer 消息走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`configure`、`approval.decision`、`abort`、`recap`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`。无人值守的 Peer 自动互发在连续 5 轮后自动暂停，等待用户输入后继续。
 - **跨会话文件编辑冲突预警**：Worker 每次执行 `Write`/`Edit` 后将规范化的文件路径记录到 `state.json`；当两个及以上在线会话编辑同一文件时，Desk 立即发出冲突警告并在 `/brief` 与 Desk AI 上下文中提示。
-- **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `DeskSession(inspect)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合在权限网关层硬拒绝所有非只读工具（含 `Bash`、`Write`、`Edit`、`DeskMessage`、`DeskSession(update|stop|remove)` 等）。
+- **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `SessionInspect(name=...)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合仅放行 `SessionInspect` 与 `Read`，其余变更类工具（含 `Bash`、`SessionSend`、`SessionControl`、`SessionWatch` 等）在权限网关层硬拒绝。
 
 ## Context 与 KV-Cache 生命周期
 
@@ -90,8 +91,8 @@ Desk 采用「静态前缀 + 低频稳定名录 Push + 按需实时状态 Pull +
 ```text
 [静态 KV 缓存前缀 — 仅首次建立，压缩后原样保留]
 System:  You are San Desk, the user's Chief-of-Staff coordinating their attached San sessions...
-         + <behavior> + <rules>（Desk 工具编排 · DeskSession(status) 拉实时状态 · <desk-report untrusted="true"> 安全规则）
-Tools:   DeskSession, DeskMessage, DeskWatch, Read, Bash/PowerShell, AskUserQuestion
+         + <behavior> + <rules>（SessionInspect/SessionSend/SessionControl/SessionWatch · <desk-report untrusted="true"> 安全规则）
+Tools:   SessionInspect, SessionSend, SessionControl, SessionWatch, Read, Bash/PowerShell, AskUserQuestion
          （已关闭 Edit/Write/Subagent/Peer/Skill/Cron/WebSearch/WebFetch 及单仓项目记忆）
 
 [Turn 1 — 用户问“现在各会话在干嘛？”]
@@ -102,18 +103,18 @@ User:    现在各会话在干嘛？
            Attached active sessions:
            - api · ~/work/api (main) · backend API
            - web · ~/work/web (feat/ui) · frontend UI
-           Offline sessions (5): omitted from context (inspect/remove via DeskSession only if asked).
+           Offline sessions (5): omitted from context (inspect/remove via SessionInspect/SessionControl only if asked).
          </system-reminder>
-Tool ->  DeskSession(action="status")  // 按需拉取最新实时状态、运行中工具、recap 与最近汇报
+Tool ->  SessionInspect()  // 按需拉取最新实时状态、运行中工具、recap、Watch 与最近汇报
 
 [Turn 2 — web 期间切了多个工具并执行完毕，用户说“让 web 执行构建”]
          （静态前缀不变；稳定名录未变化 -> ProviderDesk 去重跳过，0 字节新增 reminder！）
 User:    让 web 执行构建
-Tool ->  DeskMessage(to=["web"], message="执行构建")
+Tool ->  SessionSend(to=["web"], message="执行构建")
 
 [三种自治模式下的入站事件流（不混入 <system-reminder>）]
 - manual:  汇报与报错留在 Board / UI，不自动唤醒 Desk AI
-           （用户后续追问时由 Desk AI 按需调 DeskSession(action="status"|"inspect")）。
+           （用户后续追问时由 Desk AI 按需调 SessionInspect()）。
 - assist:  Worker 报错、/all? 广播收齐、Watch(target="desk") 立即以只读 <desk-event> 独立唤醒；
            普通汇报留在 UI 按需拉取。
 - auto:    Worker 汇报、报错、广播与 Watch 均立即以独立回合 <desk-event type="report" member="api"> 唤醒，

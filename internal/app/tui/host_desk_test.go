@@ -377,46 +377,46 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 		t.Fatalf("expected broadcast %s to complete after all expected replies", bcID)
 	}
 
-	// Test DeskSession(inspect) wraps transcript in untrusted <desk-report>.
-	inspectRes, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "inspect", Member: "api", MaxBytes: 1024})
+	// Test SessionInspect(name) wraps transcript in untrusted <desk-report>.
+	inspectRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{Name: "api"})
 	if err != nil || !strings.Contains(inspectRes.Content.Text(), "implement login API") || !strings.Contains(inspectRes.Content.Text(), `untrusted="true"`) {
-		t.Fatalf("DeskSession inspect failed: err=%v out=%q", err, inspectRes.Content.Text())
+		t.Fatalf("SessionInspect(api) failed: err=%v out=%q", err, inspectRes.Content.Text())
 	}
 
-	// Test DeskSession(models) returns auto.
-	modelsRes, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "models"})
+	// Test SessionControl(update, model="?") lists available models including auto.
+	modelsRes, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Model: "?"})
 	if err != nil || !strings.Contains(modelsRes.Content.Text(), "auto") {
-		t.Fatalf("DeskSession models failed: err=%v out=%q", err, modelsRes.Content.Text())
+		t.Fatalf("SessionControl model=? failed: err=%v out=%q", err, modelsRes.Content.Text())
 	}
 
-	// Test DeskMessage rejects empty/conflicting arguments and delivers multi-target.
-	if _, err := h.execDeskMessage(context.Background(), deskMessageArgs{Message: "missing target"}); err == nil {
-		t.Fatal("DeskMessage without to/group must return error")
+	// Test SessionSend rejects empty/conflicting targets and delivers multi-target + group:<tag>.
+	if _, err := h.execSessionSend(context.Background(), sessionSendArgs{Message: "missing target"}); err == nil {
+		t.Fatal("SessionSend without to must return error")
 	}
-	if _, err := h.execDeskMessage(context.Background(), deskMessageArgs{To: []string{"api"}, Group: "g1", Message: "conflict"}); err == nil {
-		t.Fatal("DeskMessage with both group and explicit to must return error")
+	if _, err := h.execSessionSend(context.Background(), sessionSendArgs{To: []string{"api", "group:g1"}, Message: "conflict"}); err == nil {
+		t.Fatal("SessionSend mixing group:* with explicit target must return error")
 	}
-	msgRes, err := h.execDeskMessage(context.Background(), deskMessageArgs{To: []string{"api", "web"}, Message: "sync check"})
+	msgRes, err := h.execSessionSend(context.Background(), sessionSendArgs{To: []string{"api", "web"}, Message: "sync check"})
 	if err != nil || !strings.Contains(msgRes.Content.Text(), "api") || !strings.Contains(msgRes.Content.Text(), "web") {
-		t.Fatalf("DeskMessage multi-target failed: err=%v out=%q", err, msgRes.Content.Text())
+		t.Fatalf("SessionSend multi-target failed: err=%v out=%q", err, msgRes.Content.Text())
 	}
 
-	// Test DeskSession(update) group tag batch assignment & error when all targets fail.
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"nonexistent"}, Group: "auth"}); err == nil {
-		t.Fatal("DeskSession update with all failing targets must return error")
+	// Test SessionControl(update) group tag batch assignment & error when all targets fail.
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"nonexistent"}, Group: "auth"}); err == nil {
+		t.Fatal("SessionControl update with all failing targets must return error")
 	}
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"api", "web"}, Group: "auth"}); err != nil {
-		t.Fatalf("DeskSession group update failed: %v", err)
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"api", "web"}, Group: "auth"}); err != nil {
+		t.Fatalf("SessionControl group update failed: %v", err)
 	}
 
-	// Test DeskWatch: error outcome cancels (does NOT fire), ok outcome fires!
-	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
-		Action: "add",
-		Source: "api",
-		Target: "web",
-		Prompt: "run e2e tests",
+	// Test SessionWatch: error outcome cancels (does NOT fire), ok outcome fires!
+	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+		Action:  "add",
+		After:   []string{"api"},
+		To:      "web",
+		Message: "run e2e tests",
 	}); err != nil {
-		t.Fatalf("DeskWatch add: %v", err)
+		t.Fatalf("SessionWatch add: %v", err)
 	}
 	webInboxDir := filepath.Join(home, ".san", "desk", "sessions", "web", "inbox")
 	beforeWeb, _ := os.ReadDir(webInboxDir)
@@ -424,52 +424,42 @@ func TestDeskHostPageFlipDirectSendBroadcastAndWatch(t *testing.T) {
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError})
 	afterErrWeb, _ := os.ReadDir(webInboxDir)
 	if len(afterErrWeb) != len(beforeWeb) {
-		t.Fatal("DeskWatch must NOT fire when source ended with OutcomeError")
+		t.Fatal("SessionWatch must NOT fire when source ended with OutcomeError")
 	}
 
-	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
-		Action: "add",
-		Source: "api",
-		Target: "web",
-		Prompt: "run e2e tests now",
+	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+		Action:  "add",
+		After:   []string{"api"},
+		To:      "web",
+		Message: "run e2e tests now",
 	}); err != nil {
-		t.Fatalf("DeskWatch add 2: %v", err)
+		t.Fatalf("SessionWatch add 2: %v", err)
 	}
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK})
 	afterOKWeb, _ := os.ReadDir(webInboxDir)
 	if len(afterOKWeb) != len(beforeWeb)+1 {
-		t.Fatalf("DeskWatch should fire on OutcomeOK: before=%d after=%d", len(beforeWeb), len(afterOKWeb))
+		t.Fatalf("SessionWatch should fire on OutcomeOK: before=%d after=%d", len(beforeWeb), len(afterOKWeb))
 	}
 
-	// Test DeskSession(remove, keep_only) refuses typo that matches zero members.
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{
-		Action:   "remove",
-		Members:  []string{"typo-nonexistent"},
-		KeepOnly: true,
-	}); err == nil {
-		t.Fatal("keep_only with zero matched sessions must fail instead of wiping all sessions")
-	}
-
-	// Test DeskSession: update (rename + role + mode) and remove(keep_only).
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{
+	// Test SessionControl: update (rename + role + mode) and remove.
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{
 		Action:  "update",
-		Member:  "api",
+		Names:   []string{"api"},
 		NewName: "backend",
 		Role:    "payments API",
 		Mode:    "accept-edits",
 	}); err != nil {
-		t.Fatalf("DeskSession update: %v", err)
+		t.Fatalf("SessionControl update: %v", err)
 	}
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{
-		Action:   "remove",
-		Members:  []string{"api"},
-		KeepOnly: true,
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{
+		Action: "remove",
+		Names:  []string{"web"},
 	}); err != nil {
-		t.Fatalf("DeskSession remove keep_only: %v", err)
+		t.Fatalf("SessionControl remove: %v", err)
 	}
 	remaining := desk.Members()
 	if len(remaining) != 1 || remaining[0].Name != "api" {
-		t.Fatalf("expected only api remaining after keep_only, got %+v", remaining)
+		t.Fatalf("expected only api remaining after remove, got %+v", remaining)
 	}
 }
 
@@ -522,24 +512,24 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	}
 
 	// 2. Advisor autonomous turn enforces read-only guard on mutating Desk tools AND standard tools.
-	if isDeskAdvisorReadOnlyTool("Bash", nil) || isDeskAdvisorReadOnlyTool("Write", nil) || isDeskAdvisorReadOnlyTool("Edit", nil) || isDeskAdvisorReadOnlyTool("DeskMessage", nil) {
+	if isDeskAdvisorReadOnlyTool("Bash", nil) || isDeskAdvisorReadOnlyTool("Write", nil) || isDeskAdvisorReadOnlyTool("Edit", nil) || isDeskAdvisorReadOnlyTool("SessionSend", nil) || isDeskAdvisorReadOnlyTool("SessionControl", nil) || isDeskAdvisorReadOnlyTool("SessionWatch", nil) {
 		t.Fatal("mutating tools must not pass isDeskAdvisorReadOnlyTool")
 	}
-	if !isDeskAdvisorReadOnlyTool("Read", nil) || !isDeskAdvisorReadOnlyTool("DeskSession", map[string]any{"action": "inspect"}) || !isDeskAdvisorReadOnlyTool("DeskWatch", map[string]any{"action": "list"}) {
+	if !isDeskAdvisorReadOnlyTool("Read", nil) || !isDeskAdvisorReadOnlyTool("SessionInspect", nil) {
 		t.Fatal("read-only tools must pass isDeskAdvisorReadOnlyTool")
 	}
 	h.deskMode.autoTurnAdvisor.Store(true)
-	if _, err := h.execDeskMessage(context.Background(), deskMessageArgs{To: []string{"api"}, Message: "hi"}); err == nil {
-		t.Fatal("DeskMessage must be blocked during autonomous advisor wakeup")
+	if _, err := h.execSessionSend(context.Background(), sessionSendArgs{To: []string{"api"}, Message: "hi"}); err == nil {
+		t.Fatal("SessionSend must be blocked during autonomous advisor wakeup")
 	}
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "update", Members: []string{"api", "web"}, Group: "g1"}); err == nil {
-		t.Fatal("DeskSession(update) must be blocked during autonomous advisor wakeup")
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "update", Names: []string{"api", "web"}, Group: "g1"}); err == nil {
+		t.Fatal("SessionControl(update) must be blocked during autonomous advisor wakeup")
 	}
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "stop", Member: "api"}); err == nil {
-		t.Fatal("DeskSession(stop) must be blocked during autonomous advisor wakeup")
+	if _, err := h.execSessionControl(context.Background(), sessionControlArgs{Action: "stop", Names: []string{"api"}}); err == nil {
+		t.Fatal("SessionControl(stop) must be blocked during autonomous advisor wakeup")
 	}
-	if _, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "models"}); err != nil {
-		t.Fatalf("DeskSession(models) should remain allowed in advisor mode: %v", err)
+	if _, err := h.execSessionInspect(context.Background(), sessionInspectArgs{}); err != nil {
+		t.Fatalf("SessionInspect should remain allowed in advisor mode: %v", err)
 	}
 	h.deskMode.autoTurnAdvisor.Store(false)
 
@@ -550,15 +540,15 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("expected 1 abort control for api, got %d", len(apiCtrls))
 	}
 
-	// 4. Fan-in DeskWatch waits for BOTH api and web before firing to test.
-	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
+	// 4. Fan-in SessionWatch waits for BOTH api and web before firing to test.
+	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
 		Action:  "add",
-		Sources: []string{"api", "web"},
+		After:   []string{"api", "web"},
 		On:      "ok",
-		Target:  "test",
-		Prompt:  "run e2e after both",
+		To:      "test",
+		Message: "run e2e after both",
 	}); err != nil {
-		t.Fatalf("DeskWatch fan-in add: %v", err)
+		t.Fatalf("SessionWatch fan-in add: %v", err)
 	}
 	testInbox := filepath.Join(home, ".san", "desk", "sessions", "test", "inbox")
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeOK})
@@ -572,14 +562,14 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 
 	// 5. Watch targeting "desk" on error queues a Desk AI wakeup (with advisorOnly reflecting autonomy).
 	h.streaming = true
-	if _, err := h.execDeskWatch(context.Background(), deskWatchArgs{
-		Action: "add",
-		Source: "api",
-		On:     "error",
-		Target: desk.DeskName,
-		Prompt: "diagnose api error",
+	if _, err := h.execSessionWatch(context.Background(), sessionWatchArgs{
+		Action:  "add",
+		After:   []string{"api"},
+		On:      "error",
+		To:      desk.DeskName,
+		Message: "diagnose api error",
 	}); err != nil {
-		t.Fatalf("DeskWatch error->desk add: %v", err)
+		t.Fatalf("SessionWatch error->desk add: %v", err)
 	}
 	h.evaluateDeskWatches("api", desk.Member{Name: "api", State: desk.Idle, LastOutcome: desk.OutcomeError})
 	if len(h.deskMode.wakeQueue) != 1 || !h.deskMode.wakeQueue[0].advisorOnly {
@@ -674,9 +664,9 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 		t.Fatalf("deskHostReminder must not repeat tool schemas:\n%s", rem)
 	}
 	// Verify deskHostReminder stays stable when only volatile state/status/recap/reports change,
-	// while DeskSession(action="status") pulls fresh live status, recaps, and recent reports on demand.
-	if !isDeskAdvisorReadOnlyTool("DeskSession", map[string]any{"action": "status"}) {
-		t.Fatal("DeskSession(status) must pass read-only assist guard")
+	// while SessionInspect() pulls fresh live status, recaps, watches, and recent reports on demand.
+	if !isDeskAdvisorReadOnlyTool("SessionInspect", nil) {
+		t.Fatal("SessionInspect must pass read-only assist guard")
 	}
 	h.deskMode.stateMu.Lock()
 	apiMem := h.deskMode.members["api"]
@@ -701,14 +691,14 @@ func TestDeskFanInWatchAutonomyAdvisorGuardStopAndOverlap(t *testing.T) {
 	if remBefore != remAfter {
 		t.Fatalf("deskHostReminder must stay stable across volatile state/status/recap changes:\nbefore:\n%s\nafter:\n%s", remBefore, remAfter)
 	}
-	statusRes, err := h.execDeskSession(context.Background(), deskSessionArgs{Action: "status", Member: "api"})
+	statusRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{})
 	if err != nil {
-		t.Fatalf("DeskSession(status) failed: %v", err)
+		t.Fatalf("SessionInspect() failed: %v", err)
 	}
 	statusOut := statusRes.Content[0].Text
-	for _, want := range []string{"api", "Recent worker reports:", `<desk-report from="api"`, "all tests green"} {
+	for _, want := range []string{"api", "Recent worker reports:", `<desk-report from="api"`, "all tests green", "Active watches:", "w9:"} {
 		if !strings.Contains(statusOut, want) {
-			t.Fatalf("DeskSession(status) missing %q:\n%s", want, statusOut)
+			t.Fatalf("SessionInspect() missing %q:\n%s", want, statusOut)
 		}
 	}
 	h.deskMode.autoTurnAdvisor.Store(false)
@@ -1475,25 +1465,25 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		return res
 	}
 
-	if res := recordCall("call-status", "DeskSession", map[string]any{"action": "status"}); res.Decision != "allow" || res.By != perm.ByPolicy {
-		t.Fatalf("DeskSession(status) = %+v, want allow by policy", res)
+	if res := recordCall("call-status", "SessionInspect", map[string]any{}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("SessionInspect() = %+v, want allow by policy", res)
 	}
-	if res := recordCall("call-inspect", "DeskSession", map[string]any{"action": "inspect", "member": "api"}); res.Decision != "allow" || res.By != perm.ByPolicy {
-		t.Fatalf("DeskSession(inspect) = %+v, want allow by policy", res)
+	if res := recordCall("call-inspect", "SessionInspect", map[string]any{"name": "api"}); res.Decision != "allow" || res.By != perm.ByPolicy {
+		t.Fatalf("SessionInspect(api) = %+v, want allow by policy", res)
 	}
 
 	// Escalating a worker to yolo must still go through ConfirmationTier instead of being bypassed.
-	if d := rules("DeskSession", map[string]any{"action": "update", "member": "api", "mode": "yolo"}); d.Decision != perm.Prompt || d.Judgeable {
-		t.Fatalf("DeskSession(update, mode=yolo) = %+v, want non-judgeable Prompt", d)
+	if d := rules("SessionControl", map[string]any{"action": "update", "names": []any{"api"}, "mode": "yolo"}); d.Decision != perm.Prompt || d.Judgeable {
+		t.Fatalf("SessionControl(update, mode=yolo) = %+v, want non-judgeable Prompt", d)
 	}
 
 	// Explicit deny rules must still apply to Desk tools.
 	h.settings = setting.New(&setting.Data{
-		Permissions: setting.PermissionSettings{Deny: []string{"DeskMessage"}},
+		Permissions: setting.PermissionSettings{Deny: []string{"SessionSend"}},
 	})
 	rulesWithDeny := h.buildRuntimeParams().PermissionRules
-	if d := rulesWithDeny("DeskMessage", map[string]any{"to": []string{"api"}, "message": "hi"}); d.Decision != perm.Reject || d.By != perm.ByPolicy {
-		t.Fatalf("denied DeskMessage = %+v, want Reject by policy", d)
+	if d := rulesWithDeny("SessionSend", map[string]any{"to": []string{"api"}, "message": "hi"}); d.Decision != perm.Reject || d.By != perm.ByPolicy {
+		t.Fatalf("denied SessionSend = %+v, want Reject by policy", d)
 	}
 
 	// Read-only assist wakeups must reject mutating/host tools with a valid policy decider.

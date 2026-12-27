@@ -342,30 +342,13 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 		}
 	}
 	switch toolName {
-	case "DeskSession":
-		if action, ok := args["action"].(string); ok {
-			act := strings.ToLower(strings.TrimSpace(action))
-			if act == "status" || act == "inspect" || act == "models" {
-				return decide(perm.Permit, "mode: read-only desk session query")
-			}
-		}
+	case "SessionInspect":
+		return decide(perm.Permit, "mode: read-only session inspection")
+	case "SessionSend", "SessionControl", "SessionWatch":
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}
-		return decide(perm.Permit, "mode: desk session management")
-	case "DeskWatch":
-		if action, ok := args["action"].(string); ok && strings.ToLower(strings.TrimSpace(action)) == "list" {
-			return decide(perm.Permit, "mode: read-only desk watch listing")
-		}
-		if mode == ModeReadOnly || mode == ModeDontAsk {
-			return ModeDefault(toolName, mode)
-		}
-		return decide(perm.Permit, "mode: desk orchestration tool")
-	case "DeskMessage":
-		if mode == ModeReadOnly || mode == ModeDontAsk {
-			return ModeDefault(toolName, mode)
-		}
-		return decide(perm.Permit, "mode: desk orchestration tool")
+		return decide(perm.Permit, "mode: desk session orchestration")
 	}
 	return ModeDefault(toolName, mode)
 }
@@ -820,7 +803,7 @@ func UnrecoverableReason(toolName string, args map[string]any) string {
 		if cmd, ok := shellCommandArg("PowerShell", toolName, args); ok && isDestructivePowerShellCommand(cmd) {
 			return "destructive command"
 		}
-	case "DeskSession":
+	case "SessionControl":
 		if modeArg, ok := args["mode"].(string); ok {
 			if m, valid := ParseOperationMode(modeArg); valid && m == ModeBypassPermissions {
 				return "escalating a session to bypass permissions (yolo)"
