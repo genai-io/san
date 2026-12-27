@@ -37,13 +37,9 @@
 
   `带地址的消息 -> 进程内路由 -> 接收方收件箱`
 
-- [会话组](blogs/session-groups.zh.md) —— 一个终端改了接口，另一个终端正在写调用方？让两个会话直接交接字段名和请求示例，不用来回复制。各自的对话保持独立，离线时消息也可以等。
+- [跨会话协同（Peer）与会话中控台（Session Desk）](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 交互式 `san` 会话默认零配置登记到 `~/.san/desk/sessions/<name>/`。任意本地会话无需建群即可通过 `Peer` 工具（`list` | `inspect` | `send`）直接发现、查看状态/摘要并互发 `<peer-message>`；需要多终端集中指挥时，随时打开 `san desk` 控制室，获得实时状态卡片、无锁只读翻页、集中式人工权限审批、零延迟直发与广播，以及由 `DeskSession`、`DeskMessage`、`DeskWatch` 驱动的中枢 AI。
 
-  `[发送会话] --> [磁盘上的成员收件箱] --> [接收会话]`
-
-- [会话中控台](guides/desk.zh.md)（[架构与内部机理](features/session-desk.zh.md)）—— 在一个终端控制室（`san desk`）里统筹所有交互式 `san` 会话。各会话默认零配置自动接入并彼此隔离，支持无锁只读翻页、集中式人工权限审批、零延迟直发与广播、动态拉入横向 Group 胶囊，以及由中枢 AI 通过 `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 统一编排。
-
-  `[多个 Worker 会话] <--> [~/.san/desk/sessions/<name>/] <--> [san desk 控制室]`
+  `[多个 Peer 会话] <--> [~/.san/desk/sessions/<name>/] <--> [可选 san desk 控制室]`
 
 ## 会话、任务与自动化
 

@@ -157,4 +157,12 @@ func TestModeDefaultForCallPermitsCronListing(t *testing.T) {
 			t.Fatalf("Agent action=%q must not auto-permit", action)
 		}
 	}
+	for _, action := range []string{"list", "inspect"} {
+		if d := ModeDefaultForCall("Peer", map[string]any{"action": action, "name": "api"}, ModeNormal); d.Behavior != perm.Permit {
+			t.Fatalf("Peer %s = %v, want Permit", action, d.Behavior)
+		}
+	}
+	if d := ModeDefaultForCall("Peer", map[string]any{"action": "send", "to": "api", "message": "hi"}, ModeNormal); d.Behavior == perm.Permit {
+		t.Fatal("Peer send must not auto-permit")
+	}
 }

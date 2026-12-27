@@ -159,7 +159,7 @@ func TestBuiltAgentRecordsAutomaticCompaction(t *testing.T) {
 			driver := aitest.New(steps...)
 			boundaries := 0
 			ag, gate, err := buildAgent(BuildParams{Provider: compactRecordingProvider{driver}, ModelID: "model", MaxTokens: 64,
-				GroupRoster:      func() string { return roster },
+				DeskReminder:     func() string { return roster },
 				CompactionPolicy: func() core.CompactionPolicy { return policy },
 				PermissionRules: func(string, map[string]any) PermDecisionResult {
 					return PermDecisionResult{Decision: perm.Reject, By: session.ByPolicy}

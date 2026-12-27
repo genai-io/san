@@ -50,7 +50,7 @@ func TestToolCallReadAndFailureDiagnostic(t *testing.T) {
 	}
 }
 
-func TestToolCallMemoryReadAndSendMessageAndAskUser(t *testing.T) {
+func TestToolCallMemoryReadAndPeerAndAskUser(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 
 	memDir := t.TempDir()
@@ -66,12 +66,24 @@ func TestToolCallMemoryReadAndSendMessageAndAskUser(t *testing.T) {
 		t.Fatalf("unexpected memory read render:\n%s", gotMem)
 	}
 
-	smTC := NewToolCall("s1", tool.ToolSendMessage, `{"to":"@api","subject":"Ready","message":"Check PR"}`, 4, 4)
-	smTC.SetMemberColors(map[string]int{"api": 0})
-	smTC.SetResult("Queued · awaiting next turn; stored", false, nil)
-	gotSM := ansi.Strip(strings.Join(smTC.Render(ctx, 90), "\n"))
-	if !strings.Contains(gotSM, "To @api: Ready · Queued") {
-		t.Fatalf("unexpected SendMessage render:\n%s", gotSM)
+	peerTC := NewToolCall("s1", tool.ToolPeer, `{"action":"send","to":"@api","subject":"Ready","message":"Check PR"}`, 4, 4)
+	peerTC.SetMemberColors(map[string]int{"api": 0})
+	peerTC.SetResult("Queued · awaiting next turn; stored", false, nil)
+	gotPeer := ansi.Strip(strings.Join(peerTC.Render(ctx, 90), "\n"))
+	if !strings.Contains(gotPeer, "To @api: Ready · Queued") {
+		t.Fatalf("unexpected Peer send render:\n%s", gotPeer)
+	}
+	peerList := NewToolCall("s2", tool.ToolPeer, `{"action":"list"}`, 4, 4)
+	peerList.SetResult("You: @web\nDesk: offline\nPeers (1 online):\n- @api [idle]", false, nil)
+	gotList := ansi.Strip(strings.Join(peerList.Render(ctx, 90), "\n"))
+	if !strings.Contains(gotList, "Peers") || !strings.Contains(gotList, "1 online") {
+		t.Fatalf("unexpected Peer list render:\n%s", gotList)
+	}
+	peerInsp := NewToolCall("s3", tool.ToolPeer, `{"action":"inspect","name":"api"}`, 4, 4)
+	peerInsp.SetResult("Peer: @api\nStatus: online · working", false, nil)
+	gotInsp := ansi.Strip(strings.Join(peerInsp.Render(ctx, 90), "\n"))
+	if !strings.Contains(gotInsp, "Inspect @api") || !strings.Contains(gotInsp, "working") {
+		t.Fatalf("unexpected Peer inspect render:\n%s", gotInsp)
 	}
 
 	askTC := NewToolCall("q1", tool.ToolAskUserQuestion, `{"question":"Proceed?"}`, 4, 4)
@@ -140,14 +152,28 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 		t.Fatalf("Agent continue row unexpected:\n%s", gotMsg)
 	}
 
-	// 2. Empty/streaming SendMessage must not render as "● Agent / Starting...".
-	emptySM := NewToolCall("sm-empty", tool.ToolSendMessage, `{}`, 4, 4)
-	gotEmptySM := ansi.Strip(strings.Join(emptySM.Render(ctx, 80), "\n"))
-	if strings.Contains(gotEmptySM, "Starting...") || strings.Contains(gotEmptySM, "● Agent") {
-		t.Fatalf("empty SendMessage misrouted as Agent:\n%s", gotEmptySM)
+	// 2. Empty/streaming Peer must not render as "● Agent / Starting..." or "Inspect @".
+	emptyPeer := NewToolCall("sm-empty", tool.ToolPeer, `{}`, 4, 4)
+	gotEmptyPeer := ansi.Strip(strings.Join(emptyPeer.Render(ctx, 80), "\n"))
+	if strings.Contains(gotEmptyPeer, "Starting...") || strings.Contains(gotEmptyPeer, "● Agent") {
+		t.Fatalf("empty Peer misrouted as Agent:\n%s", gotEmptyPeer)
+	}
+	partialInspect := NewToolCall("p-insp-empty", tool.ToolPeer, `{"action":"inspect"}`, 4, 4)
+	if got := ansi.Strip(strings.Join(partialInspect.Render(ctx, 80), "\n")); strings.Contains(got, "Inspect @") {
+		t.Fatalf("partial Peer inspect must not render bare @:\n%s", got)
+	}
+	peerList := NewToolCall("p-list", tool.ToolPeer, `{"action":"list"}`, 4, 4)
+	peerList.SetResult("You: @api\nDesk: offline\nPeers (2 online):\n- @web [idle]\n- @db [working]", false, nil)
+	if got := ansi.Strip(strings.Join(peerList.Render(ctx, 80), "\n")); !strings.Contains(got, "Peers · 2 online") || strings.Contains(got, "Peers  ·") {
+		t.Fatalf("unexpected Peer list rendering:\n%s", got)
+	}
+	deskSend := NewToolCall("p-desk", tool.ToolPeer, `{"action":"send","to":"desk","subject":"done","message":"ok"}`, 4, 4)
+	deskSend.SetResult("Queued · Desk is online and will see it shortly.", false, nil)
+	if got := ansi.Strip(strings.Join(deskSend.Render(ctx, 80), "\n")); !strings.Contains(got, "To desk") || strings.Contains(got, "@desk") || !strings.Contains(got, "Desk online") {
+		t.Fatalf("unexpected Peer send to desk rendering:\n%s", got)
 	}
 
-	// 3. Private memory-recall blocks must be stripped from Agent, SendMessage, AskUserQuestion, and Bash.
+	// 3. Private memory-recall blocks must be stripped from Agent, Peer, AskUserQuestion, and Bash.
 	recallBlock := "\n" + reminder.WrapWithSource("SECRET_RECALL_NOTE", reminder.ProviderMemoryRecall)
 	for _, tc := range []*ToolCall{
 		func() *ToolCall {
@@ -156,7 +182,7 @@ func TestToolCallRegressionsRecallRoutingNewlinesAndMemory(t *testing.T) {
 			return c
 		}(),
 		func() *ToolCall {
-			c := NewToolCall("r-sm", tool.ToolSendMessage, `{"to":"@api","subject":"Sync","message":"ok"}`, 4, 4)
+			c := NewToolCall("r-sm", tool.ToolPeer, `{"action":"send","to":"@api","subject":"Sync","message":"ok"}`, 4, 4)
 			c.SetResult("Queued · awaiting next turn"+recallBlock, false, nil)
 			return c
 		}(),

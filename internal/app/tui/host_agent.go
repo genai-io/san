@@ -17,7 +17,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
@@ -62,9 +61,6 @@ func (h *Host) wireReminderProviders() {
 		h.reminders.Register(reminder.ProviderMemoryProject, func() string {
 			return h.cachedProjectInstructions
 		})
-	}
-	if h.activeProfile().PeerGroupMember {
-		h.reminders.Register(reminder.ProviderGroup, group.Roster)
 	}
 	h.reminders.Register(reminder.ProviderDesk, h.deskReminder)
 	h.reminders.Register(reminder.ProviderSubagentModels, h.subagentModelsReminder)
@@ -434,7 +430,6 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			disabled[tool.ToolGenerateImage] = true
 		}
 	}
-	explicitSendMessageDisabled := disabled[tool.ToolSendMessage]
 	if h.isDeskHost() {
 		for _, name := range []string{
 			tool.ToolEdit,
@@ -442,15 +437,13 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 			tool.ToolWebFetch,
 			tool.ToolWebSearch,
 			tool.ToolAgent,
-			tool.ToolSendMessage,
+			tool.ToolPeer,
 			tool.ToolSkill,
 			tool.ToolCron,
 			tool.ToolGenerateImage,
 		} {
 			disabled[name] = true
 		}
-	} else if !explicitSendMessageDisabled {
-		delete(disabled, tool.ToolSendMessage)
 	}
 	return disabled
 }
@@ -468,10 +461,8 @@ func (h *Host) promptParams() runtime.BuildParams {
 
 	agentCatalog := h.builtinCatalogFunc()
 	skills := h.skills
-	groupRoster := group.Roster
 	if h.isDeskHost() {
 		skills = nil
-		groupRoster = nil
 	}
 
 	// Capture immutable snapshots so tool/compaction goroutines never race on Host fields.
@@ -493,7 +484,6 @@ func (h *Host) promptParams() runtime.BuildParams {
 		NativeTools:       h.deskNativeTools(),
 		AutoMemory:        h.currentAutoMemory(),
 		Skills:            skills,
-		GroupRoster:       groupRoster,
 		DeskReminder:      h.deskReminder,
 		SubagentModels:    h.subagentModelsReminder,
 		DeferredDirectory: deferredDirFn,
@@ -1223,7 +1213,7 @@ func (h *Host) agentColors() map[string]string {
 
 func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 	toolName, rawInput = tool.ResolveToolCall(toolName, rawInput)
-	if callID == "" || (toolName != tool.ToolAgent && toolName != tool.ToolSendMessage) {
+	if callID == "" || toolName != tool.ToolAgent {
 		return
 	}
 	if h.agentIdentities == nil {
@@ -1236,15 +1226,8 @@ func (h *Host) reserveAgentCallIdentity(callID, toolName, rawInput string) {
 		Action      string `json:"action"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
-		To          string `json:"to"`
 	}
 	_ = json.Unmarshal([]byte(rawInput), &args)
-	if toolName == tool.ToolSendMessage {
-		if d, ok := h.agentIdentities[strings.TrimSpace(args.To)]; ok {
-			h.agentIdentities[callID] = d
-		}
-		return
-	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	name := strings.TrimSpace(args.Name)
 	if action != "" && action != "start" {

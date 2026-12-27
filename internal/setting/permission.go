@@ -333,6 +333,14 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 			}
 		}
 	}
+	if toolName == "Peer" {
+		if action, ok := args["action"].(string); ok {
+			act := strings.ToLower(strings.TrimSpace(action))
+			if act == "list" || act == "inspect" {
+				return decide(perm.Permit, "mode: read-only peer "+act)
+			}
+		}
+	}
 	switch toolName {
 	case "DeskSession":
 		if action, ok := args["action"].(string); ok {
@@ -353,7 +361,7 @@ func ModeDefaultForCall(toolName string, args map[string]any, mode OperationMode
 			return ModeDefault(toolName, mode)
 		}
 		return decide(perm.Permit, "mode: desk orchestration tool")
-	case "DeskMessage", "DeskGroup":
+	case "DeskMessage":
 		if mode == ModeReadOnly || mode == ModeDontAsk {
 			return ModeDefault(toolName, mode)
 		}

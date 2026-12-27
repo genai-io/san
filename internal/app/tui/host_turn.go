@@ -73,7 +73,7 @@ func (h *Host) Submit(raw string) {
 	}
 
 	// While a turn is streaming, compacting, or summarizing a branch, only side
-	// commands (/btw, /recap, /group) execute immediately; all other slash commands
+	// commands (/btw, /recap) execute immediately; all other slash commands
 	// and prompts queue until the boundary finishes.
 	if h.foregroundBusy() {
 		if isSideCommand(text) {
@@ -267,8 +267,6 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	h.pauseMission()
 	h.autopilotOfferDismissed = false
 	h.setAutopilotUserRequest(display)
-	h.grp.unattended = 0
-	h.grp.userTyped = true
 	h.resetDeskAutoTurnOnHumanInput()
 
 	um := chat.NewUserMessage(display)
@@ -287,8 +285,8 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 		h.reminders.RequeueProvider(reminder.ProviderDesk)
 	}
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-	msg = h.attachWaitingGroupMessages(msg)
 	msg = h.attachWaitingDeskMessages(msg)
+	h.dsk.peerUnattended = 0
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
@@ -322,8 +320,6 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	h.pauseMission()
 	h.autopilotOfferDismissed = false
 	h.setAutopilotUserRequest(display)
-	h.grp.unattended = 0
-	h.grp.userTyped = true
 	h.resetDeskAutoTurnOnHumanInput()
 
 	// Render the user turn immediately.
@@ -342,7 +338,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}
 	h.refreshTracker()
 	h.refreshMissionOffer()
-	h.syncGroupState()
+	h.syncDeskState()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
@@ -353,7 +349,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.streaming = false
 			h.restoreThinkingKeywordOverride()
 			h.view.Wait.Stop()
-			h.syncGroupState()
+			h.syncDeskState()
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
@@ -368,8 +364,8 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-		msg = h.attachWaitingGroupMessages(msg)
 		msg = h.attachWaitingDeskMessages(msg)
+		h.dsk.peerUnattended = 0
 		if err := h.runtime.SendInput(runtime.PendingInput{
 			Message:     msg,
 			FromUser:    true,
@@ -379,7 +375,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.streaming = false
 			h.restoreThinkingKeywordOverride()
 			h.view.Wait.Stop()
-			h.syncGroupState()
+			h.syncDeskState()
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
@@ -399,7 +395,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 			h.view.Wait.Stop()
 			h.refreshTracker()
 			h.refreshMissionOffer()
-			h.syncGroupState()
+			h.syncDeskState()
 			if !errors.Is(err, context.Canceled) {
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
@@ -441,7 +437,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	}
 	h.refreshTracker()
 	h.refreshMissionOffer()
-	h.syncGroupState()
+	h.syncDeskState()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
@@ -455,7 +451,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.streaming = false
 			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
-			h.syncGroupState()
+			h.syncDeskState()
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
@@ -482,7 +478,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.streaming = false
 			h.clearDeskAutoTurnAdvisor()
 			h.view.Wait.Stop()
-			h.syncGroupState()
+			h.syncDeskState()
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 			if h.engine != nil {
 				h.engine.RequestRender()
@@ -509,7 +505,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.view.Wait.Stop()
 			h.refreshTracker()
 			h.refreshMissionOffer()
-			h.syncGroupState()
+			h.syncDeskState()
 			if !errors.Is(err, context.Canceled) {
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
 			}
@@ -560,7 +556,6 @@ func (h *Host) Interrupt() {
 		h.view.Wait.Stop()
 		h.refreshTracker()
 		h.refreshMissionOffer()
-		h.syncGroupState()
 		h.syncDeskState()
 		h.drainPendingQueue()
 		if h.engine != nil {
@@ -603,7 +598,6 @@ func (h *Host) Interrupt() {
 	h.view.Wait.Stop()
 	h.refreshTracker()
 	h.refreshMissionOffer()
-	h.syncGroupState()
 	h.clearDeskAutoTurnAdvisor()
 	h.clearDeskLive()
 	h.syncDeskState()
@@ -908,7 +902,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				h.bindImageCardActions(node)
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
-				node.SetMemberColors(h.grp.colors)
+				node.SetMemberColors(h.dsk.peerColors)
 				if h.promptActive() {
 					node.SetDockedModalActive(true)
 				}
@@ -1280,7 +1274,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	h.recordDeskTurnOutcome(stopErr, result.StopReason)
 	h.clearDeskAutoTurnAdvisor()
 	h.syncDeskChatToggle()
-	h.syncGroupState()
+	h.syncDeskState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
 	if h.showGitBar {

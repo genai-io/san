@@ -3,7 +3,6 @@ package tui
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/autopilot"
 	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
@@ -276,9 +274,6 @@ func (h *Host) persistSessionState() {
 	if h.tracker != nil {
 		update.State.Todos = session.SetField(h.tracker.Export())
 	}
-	if name, self := group.Current(); name != "" {
-		update.State.GroupHint = session.SetField(session.GroupHint{GroupID: name, MemberID: self.Name})
-	}
 	if snap.State().Title == nil {
 		if title := session.GenerateTitle(snap.AllMessages()); title != "" {
 			update.State.Title = session.SetField(title)
@@ -413,15 +408,6 @@ func (h *Host) restoreSessionMetadata() {
 			h.tracker.Import(*state.Todos)
 		}
 		h.refreshTracker()
-	}
-	if state.GroupHint != nil && state.GroupHint.GroupID != "" {
-		blob, _ := json.Marshal(groupMembershipRecord{
-			Group: state.GroupHint.GroupID,
-			Name:  state.GroupHint.MemberID,
-		})
-		h.rejoinGroup(string(blob))
-	} else {
-		h.releaseGroupOnSwitch()
 	}
 	h.reclaimDeskOnResume()
 	h.reconfigureAgentTool()

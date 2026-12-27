@@ -117,7 +117,7 @@ Root (tui.VStack)
 - `tool_diff.go` —— `Edit` / `Write` 带行号内联 diff、红绿语义底色、`+N`/`-M` 增删汇总与
   `new file · +N lines`。
 - `tool_agent.go` / `envelope.go` —— 子 Agent 启动身份、实时活动进度、完成回执、入站 Group/Desk 信封与
-  `SendMessage`（`Queued` / `Resumed`）紧凑行。
+  `Peer` / `Agent(continue)`（`Queued` / `Resumed`）紧凑行。
 - `tool_memory.go` —— `✢ Memory` 召回与更新展示。
 - `tool_generic.go` —— `Read`、`Glob`、`Grep`、`WebSearch`、`WebFetch`、`Skill` 及 MCP
   工具的结构化摘要与展开视图。
@@ -141,7 +141,7 @@ Root (tui.VStack)
   （单数 `line`，空文件 `0 lines`），无变更显示 `no changes`。
 - **子 Agent 身份与回执**：子 Agent 从启动到完成保持统一身份标识。前台完成直接以有界
   结果文本替换实时活动，不追加多余 `Completed` 行；后台启动只显示交接回执
-  （`└ Background`），最终结果随后作为单条简洁通知呈现。`SendMessage` 紧凑行就地显示
+  （`└ Background`），最终结果随后作为单条简洁通知呈现。`Peer` / `Agent(continue)` 紧凑行就地显示
   `Queued` 或 `Resumed`，展开后保留原文。
 - **推理等待指示器**：`chat.WaitIndicator` 位于输入框分割线上方（当任务条可见时右对齐
   合入 `≣ Tasks` 标题行），绝不混入对话记录。常规 `✦ On it · 17s` 会向可见的排队消息或

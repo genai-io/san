@@ -161,7 +161,6 @@ func (h *Host) resetConversation() {
 			h.session = sess
 		}
 	}
-	h.releaseGroupOnSwitch()
 	h.releaseDeskOnSwitch()
 	h.autoJoinDeskIfConfigured()
 	h.resetSessionScopedState()
@@ -295,7 +294,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 	if trackLive {
 		memStore = h.autoMemoryStore()
 		identities = h.agentIdentities
-		memberColors = h.grp.colors
+		memberColors = h.dsk.peerColors
 	}
 	for _, msg := range rows {
 		switch msg.Role {

@@ -68,7 +68,7 @@ func TestMergeMCPPolicyAndDeferredTools(t *testing.T) {
 
 func TestDefaultToolPolicy(t *testing.T) {
 	def := WithDefaultDeferredTools(nil)
-	for _, name := range []string{"WebFetch", "WebSearch", "SendMessage", "GenerateImage"} {
+	for _, name := range []string{"WebFetch", "WebSearch", "Peer", "GenerateImage"} {
 		if !IsDefaultDeferredTool(name) || !def[name] {
 			t.Fatalf("%s should default deferred", name)
 		}

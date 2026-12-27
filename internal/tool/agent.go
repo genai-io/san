@@ -11,8 +11,8 @@ import (
 // messagesGetterKey is the context key for parent messages getter (used by fork).
 type messagesGetterKey struct{}
 
-// agentIDKey carries the broker address of the agent whose tools are running,
-// so SendMessage can stamp the sender. Empty for the main conversation.
+// agentIDKey carries the broker address of the agent whose tools are running.
+// Empty for the main conversation.
 type agentIDKey struct{}
 
 type messageSourceKey struct{}

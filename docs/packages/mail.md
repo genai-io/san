@@ -60,7 +60,7 @@ func Reset() // test-only
 | `Agent(action="continue")` | Running worker task ID | Mid-run steering input (`<agent-message>`) |
 
 - Cross-session Group and San Desk messaging do not use `mail`; they route
-  through filesystem queues via `SendMessage`.
+  through filesystem queues via `Peer`.
 - Main validates `SessionID` before applying any queued notice so session
   switches never leak old worker results.
 

@@ -51,7 +51,7 @@ Detect the project's test command, run it, and report only failing tests with
 | `edit` | `Edit`/`Write` allowed; other gated tools prompt/deny. |
 | `bypassPermissions` | Allows everything after `deny_tools` except root/home removal. |
 
-Both `Agent` and `SendMessage` are parent-only: subagents cannot spawn child
+Both `Agent` and `Peer` are parent-only: subagents cannot spawn child
 agents or message horizontal peers/Desk, and return findings on completion.
 
 ## Managing Subagents

@@ -120,8 +120,6 @@ type BuildParams struct {
 	// FileCache tracks the files the session touched; an automatic compaction
 	// restores the most recent ones. Nil restores none.
 	FileCache *filecache.Cache
-	// GroupRoster supplies the main session's current group reminder, if any.
-	GroupRoster func() string
 	// DeskReminder supplies the main session's current Desk reminder, if any.
 	DeskReminder func() string
 	// SubagentModels supplies the main session's Auto subagent model pool reminder, if any.
@@ -455,9 +453,6 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		result.Reminders = postCompactReminders(cwdFunc(), cache, budget)
 		if p.Skills != nil {
 			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.Skills.PromptSection(), reminder.ProviderSkillsDirectory))
-		}
-		if p.GroupRoster != nil {
-			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.GroupRoster(), reminder.ProviderGroup))
 		}
 		if p.DeskReminder != nil {
 			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.DeskReminder(), reminder.ProviderDesk))

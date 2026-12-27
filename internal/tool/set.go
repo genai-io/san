@@ -12,9 +12,9 @@ import (
 // Cron is parent-only because scheduling creates state that outlives the
 // worker and belongs to the session owner.
 var parentOnlyTools = map[string]bool{
-	ToolAgent:       true,
-	ToolSendMessage: true,
-	ToolCron:        true,
+	ToolAgent: true,
+	ToolPeer:  true,
+	ToolCron:  true,
 }
 
 // IsParentOnlyTool reports whether the tool is reserved for the main

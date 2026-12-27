@@ -11,7 +11,7 @@ import (
 //   - Direct (core tools always in req.Tools):
 //     Read, Edit, Write, Bash (or PowerShell), Skill, AskUserQuestion, Agent
 //   - Deferred (0 schema tokens at startup; discovered via ToolSearch + ToolCall):
-//     WebFetch, WebSearch, SendMessage, GenerateImage
+//     WebFetch, WebSearch, Peer, GenerateImage
 //     MCP servers default to toolLoading="auto" (>15 tools or >5% context window).
 //   - Disabled (rare or platform-redundant; enable via /tools):
 //     Cron, secondary Windows shell (e.g. Bash beside PowerShell)
@@ -23,7 +23,7 @@ var defaultDisabledTools = map[string]bool{
 var defaultDeferredTools = map[string]bool{
 	"WebFetch":      true,
 	"WebSearch":     true,
-	"SendMessage":   true,
+	"Peer":          true,
 	"GenerateImage": true,
 }
 

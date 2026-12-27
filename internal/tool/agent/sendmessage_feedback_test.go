@@ -74,8 +74,8 @@ func TestAgentSendRunningRouteFailure(t *testing.T) {
 	}
 }
 
-func TestSendMessageSchemaCadence(t *testing.T) {
-	description := NewSendMessageTool().Schema().Description
+func TestPeerSchemaCadence(t *testing.T) {
+	description := NewPeerTool().Schema().Description
 	for _, guidance := range []string{"actionable", "routine progress", "test-pass updates", "needs to decide or act", "explicitly requested", "acknowledgment/reply loops"} {
 		if !strings.Contains(description, guidance) {
 			t.Errorf("schema missing cadence guidance %q", guidance)

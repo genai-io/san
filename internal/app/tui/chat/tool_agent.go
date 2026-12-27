@@ -24,23 +24,117 @@ const (
 	maxAgentActivityLines = 8
 )
 
-// ── SendMessage ─────────────────────────────────────────────────────────────
+// ── Peer & Agent messaging ──────────────────────────────────────────────────
+
+type peerCallInput struct {
+	action, name, to, subject, body string
+}
+
+func parsePeerCall(tc core.ToolCall) peerCallInput {
+	if tc.Name != tool.ToolPeer {
+		return peerCallInput{}
+	}
+	var p struct {
+		Action  string `json:"action"`
+		Name    string `json:"name"`
+		To      string `json:"to"`
+		Subject string `json:"subject"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(tc.Input), &p) != nil {
+		return peerCallInput{}
+	}
+	return peerCallInput{
+		action:  strings.ToLower(strings.TrimSpace(p.Action)),
+		name:    strings.TrimPrefix(strings.TrimSpace(p.Name), "@"),
+		to:      strings.TrimPrefix(strings.TrimSpace(p.To), "@"),
+		subject: strings.TrimSpace(p.Subject),
+		body:    p.Message,
+	}
+}
+
+func (t *ToolCall) renderPeerCall(th *theme.Theme, p peerCallInput, width int) []string {
+	hasResult := t.resultData != nil
+	var result ToolResultData
+	if hasResult {
+		result = *t.resultData
+		result.Expanded = t.expanded
+		result.Decision = t.decision
+		result.ToolInput = t.call.Input
+		result.Content = withoutRecall(result.Content)
+	}
+	switch p.action {
+	case "list":
+		summary := ""
+		if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
+			for line := range strings.SplitSeq(result.Content, "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "Peers: ") {
+					summary = strings.TrimPrefix(line, "Peers: ")
+					break
+				}
+				if rest, ok := strings.CutPrefix(line, "Peers ("); ok {
+					if count, _, ok := strings.Cut(rest, ")"); ok {
+						summary = count
+						break
+					}
+				}
+			}
+		}
+		icon := t.callIcon(th)
+		detail := ""
+		if summary != "" {
+			detail = optionalToolDetail(th, "Peers", summary, width)
+		}
+		head := renderCompactToolRow(th, "Peers", detail, width, icon)
+		t.foldable = t.expanded || hasResult
+		rows := []string{head}
+		if summary != "" {
+			return rows
+		}
+		if hasResult {
+			rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+			rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
+		}
+		return rows
+	case "inspect":
+		if p.name == "" {
+			return t.renderGenericCall(th, width)
+		}
+		var notes []string
+		if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
+			for line := range strings.SplitSeq(result.Content, "\n") {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Status: "); ok && v != "" {
+					notes = []string{v}
+					break
+				}
+			}
+		}
+		icon := t.callIcon(th)
+		head := renderMemberLine(th, icon, "Inspect", p.name, "", width, t.memberColors, notes...)
+		t.foldable = t.expanded || hasResult
+		rows := []string{head}
+		if len(notes) > 0 {
+			return rows
+		}
+		if hasResult {
+			rows = append(rows, renderDecisionLines(th, result.Decision, true, width)...)
+			rows = append(rows, renderNestedGenericResultLines(th, result, width)...)
+		}
+		return rows
+	case "send":
+		if p.to != "" {
+			msg := sendMessageInput{to: p.to, subject: p.subject, body: p.body, member: !strings.EqualFold(p.to, "desk")}
+			t.foldable = t.expanded || msg.body != "" || hasResult
+			return t.renderSendMessageCall(th, msg, width)
+		}
+	}
+	return t.renderGenericCall(th, width)
+}
 
 type sendMessageInput struct {
 	to, subject, body string
 	member            bool
-}
-
-func parseSendMessage(tc core.ToolCall) sendMessageInput {
-	if tc.Name != tool.ToolSendMessage {
-		return sendMessageInput{}
-	}
-	var p struct{ To, Subject, Message string }
-	if json.Unmarshal([]byte(tc.Input), &p) != nil {
-		return sendMessageInput{}
-	}
-	to, member := strings.CutPrefix(strings.TrimSpace(p.To), "@")
-	return sendMessageInput{to: to, subject: strings.TrimSpace(p.Subject), body: p.Message, member: member}
 }
 
 func sendMessageReceipt(result ToolResultData) (status, timing string) {
@@ -65,6 +159,13 @@ func sendMessageReceipt(result ToolResultData) (status, timing string) {
 		return "Queued", "Delivery between tool calls"
 	case "Queued · awaiting next turn":
 		return "Queued", "Delivery on the next turn"
+	case "Queued · Desk is online":
+		return "Queued", "Desk online"
+	case "Queued · Desk is offline":
+		return "Queued", "Desk offline"
+	}
+	if strings.HasPrefix(result.Content, "Queued · Desk is online") {
+		return "Queued", "Desk online"
 	}
 	return "", ""
 }
@@ -86,7 +187,7 @@ func (t *ToolCall) renderSendMessageCall(th *theme.Theme, msg sendMessageInput, 
 	}
 	icon := t.callIcon(th)
 	var head string
-	if msg.member || timing != "" {
+	if msg.member {
 		head = renderMemberLine(th, icon, "To", msg.to, msg.subject, width, t.memberColors, notes...)
 	} else {
 		head = renderAgentMessageLine(th, icon, "To", msg.to, msg.subject, width, t.agentIdentities, t.agentColors, t.memberColors, notes...)

@@ -338,11 +338,7 @@ func TestDeskBarStreamingBreathingGlyph(t *testing.T) {
 }
 
 func TestDeskToolHeaderFormatting(t *testing.T) {
-	got, ok := formatDeskToolArgs("DeskGroup", `{"action":"LINK","group":"pomodoro","members":["backend","frontend"]}`)
-	if !ok || got != "link pomodoro · backend, frontend" {
-		t.Fatalf("DeskGroup header = %q (ok=%v)", got, ok)
-	}
-	got, ok = formatDeskToolArgs("DeskMessage", `{"to":["backend","frontend"],"message":"line1\n\nline2"}`)
+	got, ok := formatDeskToolArgs("DeskMessage", `{"to":["backend","frontend"],"message":"line1\n\nline2"}`)
 	if !ok || !strings.HasPrefix(got, "→ backend, frontend · line1 line2") {
 		t.Fatalf("DeskMessage header = %q (ok=%v)", got, ok)
 	}

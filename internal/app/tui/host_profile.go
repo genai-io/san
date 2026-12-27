@@ -13,7 +13,6 @@ type runtimeProfile struct {
 	GitBar            bool
 	ScreenModeToggle  bool
 	FileAtSuggest     bool
-	PeerGroupMember   bool
 	ValidateResumeCWD bool
 	DeskSessionStore  bool
 
@@ -30,7 +29,6 @@ var (
 		GitBar:            true,
 		ScreenModeToggle:  true,
 		FileAtSuggest:     true,
-		PeerGroupMember:   true,
 		ValidateResumeCWD: true,
 	}
 
@@ -38,7 +36,6 @@ var (
 		DeskSessionStore: true,
 		disabledCommands: map[string]string{
 			"recap":      "Recap is disabled in san desk — use /brief for a live overview of all sessions.",
-			"group":      "/group is for peer sessions — in san desk, use /link and /unlink to orchestrate groups.",
 			"goal":       "/goal is for single-session missions — in san desk, use /autonomy and DeskWatch to coordinate sessions.",
 			"autopilot":  "/autopilot mission config is disabled in san desk — use /autonomy manual|assist|auto.",
 			"memory":     "Project auto-memory is disabled in san desk because Desk spans multiple repositories.",

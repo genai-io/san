@@ -369,7 +369,6 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 		{"/persona", "Persona"},
 		{"/mcp", "Tools"},
 		{"/plugin", "Plugins"},
-		{"/group", "Session Group"},
 		{"/search", "Search Engine"},
 	}
 	for _, tc := range borderedPanels {
@@ -387,14 +386,14 @@ func TestAllBuiltinSlashCommandsHandledAndBorderedPanels(t *testing.T) {
 		}
 	}
 
-	// Slash subcommand suggestions appear for both static (/memory ) and group (/group ).
+	// Slash subcommand suggestions appear for both static (/memory ) and desk (/desk ).
 	h.updateSlashSuggestions("/memory ")
 	if !h.View().Suggestions.Visible() {
 		t.Fatalf("expected subcommand suggestions for '/memory '")
 	}
-	h.updateSlashSuggestions("/group ")
+	h.updateSlashSuggestions("/desk ")
 	if !h.View().Suggestions.Visible() {
-		t.Fatalf("expected subcommand suggestions for '/group '")
+		t.Fatalf("expected subcommand suggestions for '/desk '")
 	}
 
 	// Plain "quit" and "/exit" are recognized as exit requests.

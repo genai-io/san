@@ -91,7 +91,7 @@ func formatToolActivityLimit(toolName string, params map[string]any, maxChars in
 		return toolName
 	}
 
-	if toolName == tool.ToolSendMessage {
+	if toolName == tool.ToolPeer {
 		to := strings.Join(strings.Fields(tool.GetString(params, "to")), " ")
 		if to == "" {
 			return toolName

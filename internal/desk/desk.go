@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -15,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/process"
@@ -27,22 +27,26 @@ const (
 
 	OriginUser   = "user"
 	OriginDeskAI = "desk-ai"
+	OriginPeer   = "peer"
 )
 
-type State = group.State
+// State is what a session is doing so peers and Desk know when a message will
+// be read or when a user approval is blocking progress.
+type State string
 
 const (
-	Idle     State = group.Idle
-	Working  State = group.Working
-	Approval State = group.Approval
+	Idle     State = "idle"
+	Working  State = "working"
+	Approval State = "approval"
 )
 
-type Status = group.Status
+// Status is how this process's local session registration stands on disk.
+type Status int
 
 const (
-	NotJoined Status = group.NotJoined
-	Joined    Status = group.Joined
-	Removed   Status = group.Removed
+	NotJoined Status = iota
+	Joined
+	Removed
 )
 
 type Outcome string
@@ -56,8 +60,6 @@ const (
 type ControlAction string
 
 const (
-	ActionGroupJoin        ControlAction = "group.join"
-	ActionGroupLeave       ControlAction = "group.leave"
 	ActionConfigure        ControlAction = "configure"
 	ActionApprovalDecision ControlAction = "approval.decision"
 	ActionAbort            ControlAction = "abort"
@@ -82,14 +84,10 @@ type Message struct {
 	File         string         `json:"-"`
 }
 
-type GroupControl struct {
-	Group string `json:"group"`
-	Move  bool   `json:"move,omitempty"`
-}
-
 type ConfigurePatch struct {
 	NewName  string `json:"newName,omitempty"`
 	Role     string `json:"role,omitempty"`
+	Group    string `json:"group,omitempty"`
 	Mode     string `json:"mode,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Thinking string `json:"thinking,omitempty"`
@@ -108,7 +106,6 @@ type RecapControl struct {
 type Control struct {
 	From      string            `json:"from"`
 	Action    ControlAction     `json:"action"`
-	Group     *GroupControl     `json:"group,omitempty"`
 	Configure *ConfigurePatch   `json:"configure,omitempty"`
 	Approval  *ApprovalDecision `json:"approval,omitempty"`
 	Recap     *RecapControl     `json:"recap,omitempty"`
@@ -319,12 +316,29 @@ func Current() (Member, bool) {
 	return current.self.clone(), current.joined
 }
 
+var (
+	validNameRE  = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_-]{0,39}$`)
+	nonNameChars = regexp.MustCompile(`[^\p{L}\p{N}_-]+`)
+)
+
 func ValidName(s string) bool {
-	return group.ValidName(s) && s != DeskName
+	return validNameRE.MatchString(s) && !strings.EqualFold(s, DeskName)
+}
+
+// NameFrom turns free text into a valid member slug, or "" when nothing remains.
+func NameFrom(s string) string {
+	s = strings.Trim(nonNameChars.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "-"), "-_")
+	if r := []rune(s); len(r) > 30 {
+		s = strings.TrimRight(string(r[:30]), "-_")
+	}
+	if !ValidName(s) {
+		return ""
+	}
+	return s
 }
 
 func FreeName(base, branch string) string {
-	name := group.NameFrom(base)
+	name := NameFrom(base)
 	if name == "" || name == DeskName {
 		name = "session"
 	}
@@ -336,7 +350,7 @@ func FreeName(base, branch string) string {
 		return name
 	}
 	if b := branchSlug(branch); b != "" {
-		candidate := group.NameFrom(name + "-" + b)
+		candidate := NameFrom(name + "-" + b)
 		if candidate != "" && !taken[candidate] {
 			return candidate
 		}
@@ -357,7 +371,7 @@ func branchSlug(branch string) string {
 	if i := strings.LastIndex(branch, "/"); i >= 0 && i+1 < len(branch) {
 		branch = branch[i+1:]
 	}
-	return group.NameFrom(branch)
+	return NameFrom(branch)
 }
 
 func Join(self Member) (Member, error) {
@@ -552,6 +566,7 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 	oldName = strings.TrimPrefix(strings.TrimSpace(oldName), "@")
 	patch.NewName = strings.TrimPrefix(strings.TrimSpace(patch.NewName), "@")
 	patch.Role = strings.TrimSpace(patch.Role)
+	patch.Group = strings.TrimSpace(patch.Group)
 	patch.Mode = strings.TrimSpace(patch.Mode)
 	patch.Model = strings.TrimSpace(patch.Model)
 	patch.Thinking = strings.TrimSpace(patch.Thinking)
@@ -560,6 +575,9 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 	}
 	if patch.NewName != "" && !ValidName(patch.NewName) {
 		return false, fmt.Errorf("invalid desk member name %q", patch.NewName)
+	}
+	if patch.Group != "" && patch.Group != "-" && !strings.EqualFold(patch.Group, "none") && !ValidName(patch.Group) {
+		return false, fmt.Errorf("invalid group tag %q", patch.Group)
 	}
 	if patch.NewName == oldName {
 		patch.NewName = ""
@@ -595,32 +613,17 @@ func SendConfigure(oldName string, patch ConfigurePatch) (online bool, err error
 	if patch.Role != "" {
 		target.Role = patch.Role
 	}
+	if patch.Group != "" {
+		if patch.Group == "-" || strings.EqualFold(patch.Group, "none") {
+			target.Group = ""
+		} else {
+			target.Group = patch.Group
+		}
+	}
 	if patch.NewName == "" {
 		return false, atomicfile.WriteJSON(stateFile(oldName), target, 0o600)
 	}
 	return false, renameSessionDir(oldName, patch.NewName, target)
-}
-
-func ClearOfflineGroup(name, groupName string) error {
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
-	if !ValidName(name) {
-		return fmt.Errorf("invalid desk member name %q", name)
-	}
-	var m Member
-	if err := readJSON(stateFile(name), &m); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if m.Online() || m.Group == "" {
-		return nil
-	}
-	if groupName != "" && m.Group != groupName {
-		return nil
-	}
-	m.Group = ""
-	return atomicfile.WriteJSON(stateFile(name), m, 0o600)
 }
 
 func RemoveMember(name string) error {
@@ -770,20 +773,70 @@ func Members() []Member {
 	return out
 }
 
-func findMember(name string) (Member, error) {
-	members := Members()
-	idx := slices.IndexFunc(members, func(m Member) bool { return m.Name == name })
-	if idx < 0 {
-		names := make([]string, len(members))
-		for i, m := range members {
-			names[i] = m.Name
-		}
-		if len(names) == 0 {
-			return Member{}, fmt.Errorf("no member named %q on desk (no sessions joined)", name)
-		}
-		return Member{}, fmt.Errorf("no member named %q on desk; members: %s", name, strings.Join(names, ", "))
+// FindMember looks up a registered local session by name (exact first, then
+// case-insensitive), ignoring a leading "@".
+func FindMember(name string) (Member, bool) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if clean == "" {
+		return Member{}, false
 	}
-	return members[idx], nil
+	members := Members()
+	for _, m := range members {
+		if m.Name == clean {
+			return m, true
+		}
+	}
+	for _, m := range members {
+		if strings.EqualFold(m.Name, clean) {
+			return m, true
+		}
+	}
+	return Member{}, false
+}
+
+func findMember(name string) (Member, error) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if m, ok := FindMember(clean); ok {
+		return m, nil
+	}
+	members := Members()
+	names := make([]string, len(members))
+	for i, m := range members {
+		names[i] = m.Name
+	}
+	if len(names) == 0 {
+		return Member{}, fmt.Errorf("no peer session named %q (no local sessions registered)", clean)
+	}
+	return Member{}, fmt.Errorf("no peer session named %q; available: %s", clean, strings.Join(names, ", "))
+}
+
+// SendPeer delivers a direct peer-to-peer message from the current session to
+// another local San session's inbox without requiring san desk or manual group
+// setup.
+func SendPeer(targetName, subject, content string) (Member, error) {
+	self, ok := Current()
+	if !ok {
+		return Member{}, errNotJoined
+	}
+	clean := strings.TrimPrefix(strings.TrimSpace(targetName), "@")
+	if strings.EqualFold(clean, self.Name) {
+		return Member{}, fmt.Errorf("cannot send a message to yourself (@%s)", self.Name)
+	}
+	m, err := findMember(clean)
+	if err != nil {
+		return Member{}, err
+	}
+	if m.SessionID != "" && self.SessionID != "" && m.SessionID == self.SessionID {
+		return Member{}, fmt.Errorf("cannot send a message to yourself (@%s)", self.Name)
+	}
+	msg := Message{
+		From:    self.Name,
+		Origin:  OriginPeer,
+		Subject: subject,
+		Content: content,
+		SentAt:  time.Now(),
+	}
+	return m, writeMessage(m.Name, msg)
 }
 
 func SendTo(memberName, subject, content string) (Member, error) {
@@ -842,26 +895,6 @@ func SendApprovalDecision(memberName, approvalID, decision string) error {
 		SentAt:   time.Now(),
 	}
 	return writeControl(m.Name, ctrl)
-}
-
-func SendGroupControl(memberName string, action ControlAction, grp string, move bool) (Member, error) {
-	if action != ActionGroupJoin && action != ActionGroupLeave {
-		return Member{}, fmt.Errorf("invalid group control action %q", action)
-	}
-	if !group.ValidName(grp) {
-		return Member{}, fmt.Errorf("invalid group name %q", grp)
-	}
-	m, err := findMember(memberName)
-	if err != nil {
-		return Member{}, err
-	}
-	ctrl := Control{
-		From:   DeskName,
-		Action: action,
-		Group:  &GroupControl{Group: grp, Move: move},
-		SentAt: time.Now(),
-	}
-	return m, writeControl(m.Name, ctrl)
 }
 
 func SendAbort(memberName string) (Member, error) {

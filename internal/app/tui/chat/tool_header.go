@@ -121,6 +121,9 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 			if th := str("thinking"); th != "" {
 				changes = append(changes, "think="+th)
 			}
+			if g := str("group"); g != "" {
+				changes = append(changes, "group="+g)
+			}
 			if r := str("role"); r != "" {
 				changes = append(changes, oneLine(r, 24))
 			}
@@ -161,18 +164,6 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 			return "→ " + dest + " · " + preview, true
 		}
 		return "→ " + dest, true
-	case "DeskGroup":
-		act := strings.ToLower(str("action"))
-		grp := str("group")
-		members := strList("members")
-		head := strings.TrimSpace(act + " " + grp)
-		if len(members) > 0 {
-			if head == "" {
-				return strings.Join(members, ", "), true
-			}
-			return head + " · " + strings.Join(members, ", "), true
-		}
-		return head, true
 	case "DeskWatch":
 		act := strings.ToLower(str("action"))
 		switch act {
@@ -348,7 +339,7 @@ func formatToolResultSize(toolName, content string) string {
 		return toolresult.FormatSize(int64(len(content)))
 	case tool.ToolWrite, tool.ToolEdit:
 		return extractTrailingParenContent(content, "completed")
-	case tool.ToolSendMessage:
+	case tool.ToolPeer:
 		first, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
 		first, _, _ = strings.Cut(first, "; ")
 		return strings.TrimSuffix(first, ".")
@@ -448,7 +439,7 @@ func settledToolHeading(th *theme.Theme, tc core.ToolCall, data ToolResultData, 
 		return nil, false
 	}
 	switch tc.Name {
-	case tool.ToolBash, tool.ToolPowerShell, tool.ToolAgent, tool.ToolSendMessage, tool.ToolAskUserQuestion, tool.ToolGenerateImage:
+	case tool.ToolBash, tool.ToolPowerShell, tool.ToolAgent, tool.ToolPeer, tool.ToolAskUserQuestion, tool.ToolGenerateImage:
 		return nil, false
 	case tool.ToolEdit, tool.ToolWrite:
 		details, ok := data.Details.(toolresult.FileChangeDetails)

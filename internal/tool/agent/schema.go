@@ -97,35 +97,46 @@ var agentToolParameters = map[string]any{
 	},
 }
 
-// Schema returns the model-facing tool definition for SendMessage.
-func (t *SendMessageTool) Schema() core.ToolSchema {
+// Schema returns the model-facing tool definition for Peer.
+func (t *PeerTool) Schema() core.ToolSchema {
 	return core.ToolSchema{
-		Name: "SendMessage",
-		Description: `Send a cross-session message to "desk" (when joined to San Desk) or a horizontal group member's name.
-- Group members appear in the <group> reminder.
-- Keep messages brief, self-contained, and actionable: send only what the recipient needs to decide or act, or explicitly requested. Acceptance is not acknowledgment or completion.
+		Name: "Peer",
+		Description: `Collaborate with peer San sessions on this machine or report to San Desk ("desk").
+- action="list": read-only list of online peer sessions (name, branch, cwd, state) and Desk status.
+- action="inspect": read-only summary of one peer session (state, cwd, recent files, recap).
+- action="send": send a brief, self-contained, actionable message to a peer session name or "desk".
+- Send only what the recipient needs to decide or act, or explicitly requested. Acceptance is not acknowledgment or completion.
 - No routine progress, test-pass updates, repeated blockers, or acknowledgment/reply loops.`,
 		Definition: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"action": map[string]any{
+					"type":        "string",
+					"enum":        []string{"list", "inspect", "send"},
+					"description": "Operation: \"list\" (list online peer sessions), \"inspect\" (read one peer's status/recap), or \"send\" (message a peer or \"desk\").",
+				},
+				"name": map[string]any{
+					"type":        "string",
+					"description": "Peer session name without \"@\" (required for action=\"inspect\").",
+				},
 				"to": map[string]any{
 					"type":        "string",
-					"description": "\"desk\" (when joined to San Desk) or a group member's name without \"@\".",
+					"description": "Peer session name without \"@\", or \"desk\" when reporting to San Desk (required for action=\"send\").",
 				},
 				"subject": map[string]any{
 					"type":        "string",
-					"description": "Optional one-line subject under ten words.",
+					"description": "Optional one-line subject under ten words (for action=\"send\").",
 				},
 				"message": map[string]any{
 					"type":        "string",
-					"description": "The message body.",
+					"description": "The message body (required for action=\"send\").",
 				},
 				"broadcast_id": map[string]any{
 					"type":        "string",
-					"description": "Optional broadcast_id echoed when replying to a Desk broadcast.",
+					"description": "Optional broadcast_id echoed when replying to a Desk broadcast (for action=\"send\" to \"desk\").",
 				},
 			},
-			"required": []string{"to", "message"},
+			"required": []string{"action"},
 		},
 	}
 }

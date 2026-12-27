@@ -16,11 +16,11 @@ Desk 与 Group 解决两种不同维度的协作问题，彼此完全解耦：
                    inbox/ctrl│           │inbox/ctrl
                  ┌───────────▼──┐     ┌──▼───────────┐
                  │  api 会话     │◄───►│  web 会话     │  水平点对点协作网
-                 └──────────────┘     └──────────────┘  （~/.san/groups/<g>/）
+                 └──────────────┘     └──────────────┘  （~/.san/desk/sessions/）
 ```
 
 - **Desk（`~/.san/desk/`）**：垂直星型控制面。交互式 `san` 启动时默认自动登记，各会话之间默认隔离。
-- **Group（`~/.san/groups/<g>/`）**：水平点对点协作网。Desk 可统一编排 Group 成员（`group.join` / `group.leave`），退出 Desk（`/desk off`）不会影响当前所在的 Group。
+- **Peer 平级协作（`~/.san/desk/sessions/<name>/inbox/`）**：直接复用同一本地目录，通过 `Peer(list|inspect|send)` 零配置互发消息；`DeskSession(update, group=...)` 仅维护轻量分组标签用于广播筛选。
 
 ## 磁盘目录布局
 
@@ -117,7 +117,7 @@ sequenceDiagram
     else hold == true
         W-->>W: 界面提示，随用户下次输入一起附上
     end
-    M->>FS: SendMessage(to: "desk", broadcast_id)<br/>写入 inbox/<ts>-api.json
+    M->>FS: Peer(action="send", to="desk", broadcast_id)<br/>写入 inbox/<ts>-api.json
     D->>FS: 每秒轮询 desk inbox/
     D-->>D: 渲染 DeskInbound（Markdown）并汇总广播回执
 ```
@@ -145,7 +145,7 @@ sequenceDiagram
 
 - **Worker 轮询（`host_desk_member.go`）**：仅在 `Host.Run` 启动后每秒在后台协程运行，携带单调递增代际号 `pollGen` 与 `(memberName, sessionID)`，防止改名或切换会话时旧轮询结果误踢当前身份；处理前通过 `os.Remove` 原子领取文件，避免重复执行。
 - **控制室轮询、注意力引擎与动画（`host_desk_host.go`、`host_desk_attention.go`）**：每秒在 UI 协程外读取 `desk.Members()`、`live.json`、`recap.json` 与 `desk.DeskInbox()`；注意力引擎按 `P0 审批 > P1 冲突/熔断 > P2 报错 > P3 Watch/广播 > P4 汇报` 排序，内置同 Group 黏性、冷却 Snooze、手动锁防抢焦点，以及在查看其他成员页时后台审批“仅顶栏闪烁提醒不弹窗打断”。140ms 动画协程同步驱动 `DeskBar`、`DeskBoard` 与成员页 `DeskLiveFooter`，全部空闲时零唤醒。
-- **融合式热缓存 Worker Recap（`host_recap.go`、`internal/reflect/recap`）**：常规 Recap 完成后自动零开销导出 `recap.json`；Desk 在 `assist` 报错或用户按 `Alt+I` 下发 `ctrl/recap` 时，复用同一条 `aside.NewSnapshot` 热 KV Cache 单飞通路产出根因与建议指令，避免重复调模型。`SendMessage` 在 Worker 侧保持稳定不因 `san desk` 上下线反复增删，保护 Worker KV Cache。
+- **融合式热缓存 Worker Recap（`host_recap.go`、`internal/reflect/recap`）**：常规 Recap 完成后自动零开销导出 `recap.json`；Desk 在 `assist` 报错或用户按 `Alt+I` 下发 `ctrl/recap` 时，复用同一条 `aside.NewSnapshot` 热 KV Cache 单飞通路产出根因与建议指令，避免重复调模型。`Peer` 在 Worker 侧默认延迟加载且不因 `san desk` 上下线反复增删，保护 Worker KV Cache。
 - **增量实时成员页**：切到成员页时通过 `session.ReadDir` 异步无锁读取 `events.jsonl`（带 `memberLoadGen` 校验），新事件增量追加不重置滚动与选区，并在 Worker 运行时于底部渲染 `live.json` 流式尾栏；在统一 `⊞ Desk` 主页中，Desk AI 对话在卡片下方可随时折叠展开，瞬态系统杂音走状态栏 Toast。
 - **会话生命周期**：
   - 含历史消息的会话退出时调用 `desk.Release()`（标为离线并清空 `pendingApproval` 与 `state`）；0 消息空会话退出时调用 `desk.Leave()` 直接清理。
@@ -153,7 +153,7 @@ sequenceDiagram
   - `/compact` 压缩后通过 `runtime.BuildParams.DeskReminder` 自动补回 `<desk>` reminder。
   - `san desk` 启动时执行 `PruneStale(24h)`，仅清理超过 24 小时且 `inbox/` 与 `ctrl/` 均为空的离线目录，绝不删除 `~/.san/projects/` 下的会话历史。
   - Desk 自身对话历史独立保存在命名存储 `~/.san/projects/desk/sessions/`（通过 `session.OpenNamedStore`），与各仓库会话彻底隔离，可在任意目录通过 `san desk -c` / `san desk -r [id]` 或控制室内 `/resume` 恢复。
-  - Desk 运行在独立的 `runtimeProfile`（`internal/app/tui/host_profile.go`）下，统一在运行时钩子、`/` 自动补全与命令面板中关闭单仓库编码专属功能（输入框灰字预测、离开自动 Recap、项目自动记忆/自动 Skill、单会话 `/goal` 自动续跑、底部 `GitBar`、`/mode` 切换、`@file` 补全与 `/group` 成员模式）。
+  - Desk 运行在独立的 `runtimeProfile`（`internal/app/tui/host_profile.go`）下，统一在运行时钩子、`/` 自动补全与命令面板中关闭单仓库编码专属功能（输入框灰字预测、离开自动 Recap、项目自动记忆/自动 Skill、单会话 `/goal` 自动续跑、底部 `GitBar`、`/mode` 切换与 `@file` 补全）。
 
 ## 模型可见内容与开销控制
 
@@ -161,7 +161,7 @@ sequenceDiagram
 |---|---|---|---|
 | System prompt | 不变 | 不变 | 专属 Chief-of-Staff 身份与编排/安全规则 |
 | `<system-reminder source="desk">` | 无（0 token） | 一次性极简 Desk 协议（~60 tokens） | 稳定在线名录 + 自治模式 + 文件冲突 + 活跃 Watch |
-| 工具集 | 不变 | `SendMessage`（支持 `to: "desk"`） | 极简 7 工具集（`DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
+| 工具集 | 不变（`Peer` 默认延迟加载） | `Peer`（支持 `to: "desk"` 与 `@peer`） | 极简 6 工具集（`DeskSession`、`DeskMessage`、`DeskWatch`、`Read`、`Bash`/`PowerShell`、`AskUserQuestion`） |
 | 界面元素 | 无 | 状态栏 `⊞ <name>` | 顶部 2 行 `DeskBar` + 左下角 `⏵ assistant` / `⏵⏵ autonomous`（`manual` 默认静默） |
 
 ### Desk 消息与事件原语区分
@@ -185,9 +185,9 @@ sequenceDiagram
 |---|---|
 | `internal/desk/` | 磁盘布局（`sessions/<name>/`：`state.json`、`live.json`、`recap.json`）、原子注册/改名/更新/清理、`Message` 与 `Control` 队列、`SystemReminder`/`FormatInbound`/`FormatReport`/`FormatInspect`、无锁 `InspectSessionTail`。 |
 | `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`DeskSession` 权限策略与 `ConfirmationTier`。 |
-| `internal/tool/agent/sendmessage.go` | 主对话通过 `SendMessage(to: "desk")` 向 `~/.san/desk/inbox/` 汇报。 |
+| `internal/tool/agent/peer.go` | 主对话通过 `Peer(list\|inspect\|send)` 与本机 Peer 或 `~/.san/desk/inbox/` 交互。 |
 | `internal/app/tui/chat/` | `DeskBar`、`DeskBoard`（双列/单列卡片网格、聚光灯、2D 鼠标命中）、`DeskLiveFooter`、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（来源区分）、`Composer` 目标前缀、`StatusBar` 徽标。 |
 | `internal/app/tui/host_desk_member.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、`live.json` 节流写入、`recap.json` 同步导出、远程配置、审批发布/清理与生命周期钩子。 |
 | `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` 控制室主循环、注意力分诊队列与事件抽屉、自主唤醒防抖/熔断与 Watch、`Board`/`Desk`/`Member` 三页切换、增量成员页、广播聚合与 Desk 命令。 |
-| `internal/app/tui/host_desk_tools.go` | `DeskSession`、`DeskMessage`、`DeskGroup`、`DeskWatch` 四个原生工具实现。 |
+| `internal/app/tui/host_desk_tools.go` | `DeskSession`、`DeskMessage`、`DeskWatch` 三个原生工具实现。 |
 | `cmd/san/desk.go`、`cmd/san/main.go` | `san desk` 子命令与 `--desk` / `--desk-as` / `--no-desk` 启动参数。 |

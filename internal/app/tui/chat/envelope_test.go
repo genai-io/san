@@ -77,11 +77,11 @@ func TestEnvelopeIdentityAndGroup(t *testing.T) {
 		t.Fatalf("expected disambiguated agent sender, got:\n%s", got)
 	}
 
-	groupEnv := NewEnvelope("<group-message count=\"2\">\nFrom: @api\nSubject: schema ready\nUnattended-Turns: 2\n\nbody</group-message>", nil, nil)
-	groupEnv.SetMemberColors(map[string]int{"api": 2})
-	gotGroup := ansi.Strip(strings.Join(groupEnv.Render(ctx, 100), "\n"))
-	if !strings.Contains(gotGroup, "From @api: schema ready") || !strings.Contains(gotGroup, "+1 more") {
-		t.Fatalf("unexpected group envelope:\n%s", gotGroup)
+	peerEnv := NewEnvelope(`<peer-message from="@api" sent="2026-12-27 12:00" subject="schema ready">body</peer-message>`, nil, nil)
+	peerEnv.SetMemberColors(map[string]int{"api": 2})
+	gotPeer := ansi.Strip(strings.Join(peerEnv.Render(ctx, 100), "\n"))
+	if !strings.Contains(gotPeer, "From @api: schema ready") {
+		t.Fatalf("unexpected peer envelope:\n%s", gotPeer)
 	}
 }
 

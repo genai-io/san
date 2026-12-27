@@ -6,7 +6,6 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	"github.com/genai-io/san/internal/setting"
 )
 
@@ -129,110 +128,6 @@ func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 	}
 }
 
-func (h *Host) handleDeskLinkCommand(rawArgs string) {
-	if !h.isDeskHost() {
-		h.addAnnotation(chat.AnnotationWarning, "/link is only available inside san desk.")
-		return
-	}
-	fields := strings.Fields(rawArgs)
-	var move bool
-	var pos []string
-	for _, f := range fields {
-		if f == "--move" {
-			move = true
-			continue
-		}
-		pos = append(pos, strings.TrimPrefix(f, "@"))
-	}
-	if len(pos) < 2 {
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /link <group> <member1> [member2...] [--move]")
-		return
-	}
-	grpName := pos[0]
-	var sent, errs []string
-	for _, member := range pos[1:] {
-		if _, err := desk.SendGroupControl(member, desk.ActionGroupJoin, grpName, move); err != nil {
-			errs = append(errs, fmt.Sprintf("%s (%v)", member, err))
-		} else {
-			sent = append(sent, member)
-		}
-	}
-	var parts []string
-	if len(sent) > 0 {
-		parts = append(parts, fmt.Sprintf("Linked %s into group %s", strings.Join(sent, ", "), grpName))
-	}
-	if len(errs) > 0 {
-		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
-	}
-	h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
-}
-
-func (h *Host) handleDeskUnlinkCommand(rawArgs string) {
-	if !h.isDeskHost() || h.deskMode == nil {
-		h.addAnnotation(chat.AnnotationWarning, "/unlink is only available inside san desk.")
-		return
-	}
-	fields := strings.Fields(rawArgs)
-	if len(fields) == 0 {
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /unlink <group> [member1 member2...]")
-		return
-	}
-	grpName := fields[0]
-	if len(fields) >= 2 {
-		var okList, errs []string
-		for _, raw := range fields[1:] {
-			member := strings.TrimPrefix(raw, "@")
-			if m, ok := h.deskMode.members[member]; ok && !m.Online() {
-				if err := group.RemoveMember(grpName, member); err != nil {
-					errs = append(errs, fmt.Sprintf("%s (%v)", member, err))
-					continue
-				}
-				_ = desk.ClearOfflineGroup(member, grpName)
-				m.Group = ""
-				h.deskMode.stateMu.Lock()
-				h.deskMode.members[member] = m
-				h.deskMode.stateMu.Unlock()
-				okList = append(okList, member+" (offline)")
-				continue
-			}
-			if _, err := desk.SendGroupControl(member, desk.ActionGroupLeave, grpName, false); err != nil {
-				errs = append(errs, fmt.Sprintf("%s (%v)", member, err))
-			} else {
-				okList = append(okList, member)
-			}
-		}
-		h.syncDeskBar()
-		var parts []string
-		if len(okList) > 0 {
-			parts = append(parts, fmt.Sprintf("Unlinked %s from group %s", strings.Join(okList, ", "), grpName))
-		}
-		if len(errs) > 0 {
-			parts = append(parts, "Errors: "+strings.Join(errs, "; "))
-		}
-		h.addAnnotation(chat.AnnotationInfo, strings.Join(parts, "\n"))
-		return
-	}
-	for _, gm := range group.Members(grpName) {
-		if m, ok := h.deskMode.members[gm.Name]; ok {
-			if gm.Online() {
-				_, _ = desk.SendGroupControl(gm.Name, desk.ActionGroupLeave, grpName, false)
-			} else {
-				_ = desk.ClearOfflineGroup(gm.Name, grpName)
-				m.Group = ""
-				h.deskMode.stateMu.Lock()
-				h.deskMode.members[gm.Name] = m
-				h.deskMode.stateMu.Unlock()
-			}
-		}
-	}
-	if err := group.Disband(grpName); err != nil {
-		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Disband group %s failed: %v", grpName, err))
-		return
-	}
-	h.syncDeskBar()
-	h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Disbanded group %s", grpName))
-}
-
 func (h *Host) handleDeskRenameCommand(rawArgs string) {
 	dm := h.deskMode
 	if dm == nil {
@@ -291,6 +186,13 @@ func (h *Host) applyLocalDeskMemberConfigure(oldName string, patch desk.Configur
 	}
 	if patch.Role != "" {
 		m.Role = patch.Role
+	}
+	if patch.Group != "" {
+		if patch.Group == "-" || strings.EqualFold(patch.Group, "none") {
+			m.Group = ""
+		} else {
+			m.Group = patch.Group
+		}
 	}
 	if patch.NewName != "" && patch.NewName != oldName {
 		dm.stateMu.Lock()

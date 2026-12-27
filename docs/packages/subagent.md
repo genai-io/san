@@ -64,7 +64,7 @@ func Default() *Registry
   recording; `ConfigureOwner` binds the session `task.RunSet`, registry, and
   permission resolver. ACP and headless hosts call `SetMessaging(false)` to
   disable TUI broker routes.
-- **Flat delegation**: Both `Agent` and `SendMessage` are parent-only in
+- **Flat delegation**: Both `Agent` and `Peer` are parent-only in
   `tool.Set` — workers cannot spawn child agents or message horizontal
   Group/Desk peers.
 - **Steering & continuation**: While running in TUI, a worker registers its
