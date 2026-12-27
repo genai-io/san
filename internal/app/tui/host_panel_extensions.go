@@ -668,9 +668,9 @@ func (h *Host) openToolsPanel() {
 		}
 		var cfgTagParts []string
 		if locked {
-			cfgTagParts = append(cfgTagParts, fmt.Sprintf("Session: %s (%s)", modeTitle, decision.Configured))
+			cfgTagParts = append(cfgTagParts, fmt.Sprintf("MCP · Session: %s (%s)", modeTitle, decision.Configured))
 		} else {
-			cfgTagParts = append(cfgTagParts, fmt.Sprintf("%s (%s)", modeTitle, decision.Configured))
+			cfgTagParts = append(cfgTagParts, fmt.Sprintf("MCP · %s (%s)", modeTitle, decision.Configured))
 		}
 		if decision.TotalTools > 0 {
 			toolWord := "tools"
@@ -686,6 +686,8 @@ func (h *Host) openToolsPanel() {
 			} else if decision.TotalTokens > 0 {
 				cfgTagParts = append(cfgTagParts, fmt.Sprintf("~%s", chat.FormatTokenCount(decision.TotalTokens)))
 			}
+		} else {
+			cfgTagParts = append(cfgTagParts, "0 MCP tools")
 		}
 
 		loading := policy.ResolvedLoading()
@@ -696,7 +698,7 @@ func (h *Host) openToolsPanel() {
 		if envOverride {
 			loadingVal += " (env)"
 		}
-		loadingDesc := "Evaluate direct vs deferred on a fresh cache (start, /compact, /model)."
+		loadingDesc := "Evaluate MCP direct vs deferred on a fresh cache (start, /compact, /model)."
 		switch loading {
 		case setting.MCPToolLoadingDeferred:
 			loadingDesc = "Always defer MCP tools behind ToolSearch (except ★ direct overrides)."
@@ -704,7 +706,7 @@ func (h *Host) openToolsPanel() {
 			loadingDesc = "Always expose enabled MCP tools directly in the model request."
 		default:
 			if toolsLimit == 0 && pctLimit == 0 {
-				loadingDesc = "Both auto limits are off — effectively direct."
+				loadingDesc = "Both auto limits are off — MCP tools load directly."
 			}
 		}
 		if envOverride {
@@ -713,7 +715,7 @@ func (h *Host) openToolsPanel() {
 		configItems := []overlay.ToolConfigItem{
 			{
 				ID:          "tool_loading",
-				Label:       "Tool loading",
+				Label:       "MCP tool loading",
 				Value:       loadingVal,
 				Description: loadingDesc,
 			},
@@ -988,7 +990,8 @@ func (h *Host) openMCPPanel() {
 				totalPrompts += len(srv.Prompts)
 				totalResources += srv.ResourceCount
 
-				parts := []string{"connected", pluralCount(len(srv.Tools), "tool", "tools")}
+				// Green ● dot already signals connected state; omit redundant "connected · " to save width.
+				parts := []string{pluralCount(len(srv.Tools), "tool", "tools")}
 				if len(srv.Skills) > 0 {
 					parts = append(parts, pluralCount(len(srv.Skills), "skill", "skills"))
 				}
@@ -1050,25 +1053,63 @@ func (h *Host) openMCPPanel() {
 
 	panel = overlay.NewMCPPanel(build(), overlay.MCPCallbacks{
 		OnConnect: func(srv overlay.MCPServerEntry) {
-			flashStatus("Connecting "+srv.Name+"…", false)
-			go func(name string) {
+			if srv.Connecting {
+				return
+			}
+			serverSet := h.mcp
+			if serverSet == nil {
+				return
+			}
+			reconnecting := srv.Connected
+			if reconnecting {
+				serverSet.Disconnect(srv.ID)
+			}
+			serverSet.SetConnecting(srv.ID, true)
+			panel.Reload(build())
+			if statusTimer != nil {
+				statusTimer.Stop()
+				statusTimer = nil
+			}
+			if reconnecting {
+				panel.SetStatus("Reconnecting "+srv.Name+"…", false)
+			} else {
+				panel.SetStatus("Connecting "+srv.Name+"…", false)
+			}
+			go func(name string, wasConnected bool) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				err := h.mcp.Connect(ctx, name)
+				err := serverSet.Connect(ctx, name)
+				serverSet.SetConnecting(name, false)
+				if err != nil {
+					serverSet.SetConnectError(name, err.Error())
+				} else {
+					serverSet.SetConnectError(name, "")
+				}
+				if h.engine == nil {
+					return
+				}
 				h.engine.Update(func() {
-					if err != nil {
-						panel.Reload(build())
-						flashStatus(fmt.Sprintf("%s: %v", name, err), true)
-					} else {
+					if err == nil {
 						h.syncMCPTools()
+					}
+					if any(h.activeOverlayComp) == any(panel) {
 						panel.Reload(build())
-						flashStatus("✓ Connected "+name, false)
+						if err != nil {
+							flashStatus(fmt.Sprintf("%s: %v", name, err), true)
+						} else if wasConnected {
+							flashStatus("✓ Reconnected "+name, false)
+						} else {
+							flashStatus("✓ Connected "+name, false)
+						}
 					}
 					h.engine.RequestRender()
 				})
-			}(srv.ID)
+			}(srv.ID, reconnecting)
 		},
 		OnDisconnect: func(srv overlay.MCPServerEntry) {
+			if h.mcp == nil || (!srv.Connected && !srv.Connecting) {
+				return
+			}
 			h.mcp.Disconnect(srv.ID)
 			h.syncMCPTools()
 			panel.Reload(build())

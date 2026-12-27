@@ -121,21 +121,23 @@ func TestToolsPanelThreeStateAndConfigTab(t *testing.T) {
 
 func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 	var connectedID, disconnectedID string
+	var cancelled bool
 	data := MCPData{
-		Tagline: "1 connected · 2 tools · 1 skill",
+		Tagline: "1/2 connected · 2 tools · 1 skill",
 		Servers: []MCPServerEntry{
-			{ID: "demo", Name: "demo", Meta: "connected · 2 tools · 1 skill · ~320", Description: "python3 mock_mcp.py", Connected: true},
+			{ID: "demo", Name: "demo", Meta: "2 tools · 1 skill · ~320", Description: "python3 mock_mcp.py", Connected: true},
 			{ID: "github", Name: "github", Meta: "disconnected", Description: "https://api.github.com/mcp"},
 		},
 	}
 	panel := NewMCPPanel(data, MCPCallbacks{
 		OnConnect:    func(s MCPServerEntry) { connectedID = s.ID },
 		OnDisconnect: func(s MCPServerEntry) { disconnectedID = s.ID },
+		OnCancel:     func() { cancelled = true },
 	})
 
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 24}}
 	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n"))
-	for _, want := range []string{"⬡ MCP", "demo", "connected · 2 tools · 1 skill", "github"} {
+	for _, want := range []string{"⬡ MCP", "demo", "2 tools · 1 skill", "github", "reconnect"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("MCPPanel missing %q:\n%s", want, rendered)
 		}
@@ -147,7 +149,7 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 		t.Fatalf("connectedID = %q, want demo", connectedID)
 	}
 
-	// Ctrl+D confirmation prompt renders and cannot be wiped by an older statusGen.
+	// Ctrl+D confirmation prompt renders, cannot be wiped by an older statusGen, and Esc cancels confirmation first.
 	panel.SetStatus("Connected demo", false)
 	oldGen := panel.StatusGen()
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
@@ -156,9 +158,33 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 	if !strings.Contains(confirmRendered, "Press Ctrl+D again to disconnect demo") {
 		t.Fatalf("MCPPanel missing Ctrl+D confirm status:\n%s", confirmRendered)
 	}
-	// Second Ctrl+D executes disconnect.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if cancelled || panel.confirmDisconnectID != "" {
+		t.Fatalf("Esc while confirm armed should cancel confirmation, not close panel (cancelled=%v, id=%q)", cancelled, panel.confirmDisconnectID)
+	}
+
+	// Arm + second Ctrl+D executes disconnect.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
 	if disconnectedID != "demo" {
 		t.Fatalf("disconnectedID = %q, want demo", disconnectedID)
+	}
+
+	// Ctrl+D on a disconnected server reports "not connected" instead of prompting.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // github (disconnected)
+	disconnectedID = ""
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	if panel.confirmDisconnectID != "" || disconnectedID != "" {
+		t.Fatalf("Ctrl+D on disconnected server should not arm confirm or disconnect")
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(panel.Render(ctx, 90), "\n")), "github is not connected") {
+		t.Fatalf("expected 'github is not connected' status")
+	}
+
+	// Empty state shows setup guidance and Esc-only hints.
+	empty := NewMCPPanel(MCPData{Tagline: "no servers configured"}, MCPCallbacks{})
+	emptyRendered := ansi.Strip(strings.Join(empty.Render(ctx, 90), "\n"))
+	if !strings.Contains(emptyRendered, "san mcp add") || strings.Contains(emptyRendered, "Ctrl+D disconnect") {
+		t.Fatalf("empty MCPPanel should show setup hint and Esc-only footer:\n%s", emptyRendered)
 	}
 }

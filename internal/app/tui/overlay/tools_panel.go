@@ -373,8 +373,10 @@ func (p *ToolsPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			}
 		}
 		if p.activeTab == 1 && rel >= 0 && rel < len(p.data.Config) {
-			if p.configSel == rel && p.cb.OnStepConfig != nil {
-				p.cb.OnStepConfig(p.data.Config[rel].ID, 1)
+			if p.configSel == rel {
+				if p.cb.OnStepConfig != nil {
+					p.cb.OnStepConfig(p.data.Config[rel].ID, 1)
+				}
 			} else {
 				p.clearStatusSilent()
 				p.configSel = rel
@@ -447,8 +449,11 @@ func (p *ToolsPanel) renderToolsTab(ctx tui.RenderContext, cols, innerW int, th 
 	footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
 
 	budget := CardBodyHeight(ctx.Viewport.Height, true, true)
-	const fixedFooterNeed = 4 // divider + 2 description lines + 1 status line
-	vis := max(3, budget-fixedFooterNeed)
+	footerNeed := len(footer)
+	if footerNeed > 0 {
+		footerNeed++
+	}
+	vis := max(1, budget-footerNeed)
 	if len(p.filteredTool) > vis {
 		if p.toolSel < p.toolScroll {
 			p.toolScroll = p.toolSel

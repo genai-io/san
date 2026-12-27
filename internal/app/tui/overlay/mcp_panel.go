@@ -66,6 +66,7 @@ func (p *MCPPanel) SetFocused(f bool) { p.focused = f; p.Changed() }
 
 // Reload replaces the server snapshot while preserving the selected server ID.
 func (p *MCPPanel) Reload(data MCPData) {
+	p.confirmDisconnectID = ""
 	var prevID string
 	if p.sel >= 0 && p.sel < len(p.data.Servers) {
 		prevID = p.data.Servers[p.sel].ID
@@ -135,6 +136,11 @@ func (p *MCPPanel) clampSelection() {
 
 func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 	if k.Code == term.KeyEscape {
+		if p.confirmDisconnectID != "" {
+			p.clearConfirmStatus()
+			p.Changed()
+			return true
+		}
 		if p.cb.OnCancel != nil {
 			p.cb.OnCancel()
 		}
@@ -158,7 +164,7 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 		p.sel = (p.sel + 1) % total
 		p.Changed()
 	case term.KeyEnter:
-		p.confirmDisconnectID = ""
+		p.clearConfirmStatus()
 		if p.cb.OnConnect != nil {
 			p.cb.OnConnect(p.data.Servers[p.sel])
 		}
@@ -167,11 +173,16 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 			srv := p.data.Servers[p.sel]
 			switch k.Rune {
 			case 'r', 'R':
-				p.confirmDisconnectID = ""
+				p.clearConfirmStatus()
 				if p.cb.OnConnect != nil {
 					p.cb.OnConnect(srv)
 				}
 			case 'd', 'D':
+				if !srv.Connected && !srv.Connecting {
+					p.clearConfirmStatus()
+					p.SetStatus(fmt.Sprintf("%s is not connected", srv.Name), false)
+					return true
+				}
 				if p.confirmDisconnectID != srv.ID {
 					p.confirmDisconnectID = srv.ID
 					p.SetStatus(fmt.Sprintf("Press Ctrl+D again to disconnect %s", srv.Name), false)
@@ -206,7 +217,7 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			idx := p.scroll + rel
 			if idx >= 0 && idx < total {
 				if p.sel == idx {
-					p.confirmDisconnectID = ""
+					p.clearConfirmStatus()
 					if p.cb.OnConnect != nil {
 						p.cb.OnConnect(p.data.Servers[idx])
 					}
@@ -236,8 +247,11 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 		footer := buildPanelFooter(th, desc, p.statusText, p.statusErr, innerW)
 
 		budget := CardBodyHeight(ctx.Viewport.Height, false, false)
-		const fixedFooterNeed = 4 // divider + 2 description lines + 1 status line
-		vis := max(3, budget-fixedFooterNeed)
+		footerNeed := len(footer)
+		if footerNeed > 0 {
+			footerNeed++
+		}
+		vis := max(1, budget-footerNeed)
 		if len(p.data.Servers) > vis {
 			if p.sel < p.scroll {
 				p.scroll = p.sel
@@ -255,7 +269,10 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 
 		var body []string
 		if len(p.data.Servers) == 0 {
-			body = append(body, "  "+th.Fg(th.Dim, "No MCP servers configured"))
+			body = append(body,
+				"  "+th.Fg(th.Dim, "No MCP servers configured"),
+				"  "+th.Style().Fg(th.Dim).Italic().Render(ansi.Truncate("Add servers in .san/mcp.json or run: san mcp add …", max(1, innerW-2), "…")),
+			)
 			p.visibleRows = 0
 		} else {
 			end := min(len(p.data.Servers), p.scroll+vis)
@@ -294,6 +311,18 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
+		hints := "Esc close"
+		if len(p.data.Servers) > 0 {
+			sel := p.data.Servers[p.sel]
+			if sel.Connected {
+				hints = "↑/↓ navigate · Enter/Ctrl+R reconnect · Ctrl+D disconnect · Esc close"
+			} else if sel.Connecting {
+				hints = "↑/↓ navigate · Ctrl+D disconnect · Esc close"
+			} else {
+				hints = "↑/↓ navigate · Enter/Ctrl+R connect · Esc close"
+			}
+		}
+
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "⬡",
 			Title:         "MCP",
@@ -302,7 +331,7 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 			Body:          body,
 			MinBodyHeight: 8,
 			Footer:        footer,
-			Hints:         "↑/↓ navigate · Enter/Ctrl+R connect · Ctrl+D disconnect · Esc close",
+			Hints:         hints,
 		})
 	})
 }

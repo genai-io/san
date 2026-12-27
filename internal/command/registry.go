@@ -55,6 +55,7 @@ func builtinCommands() []Info {
 		{Name: "memory", Description: "Browse instruction files and repository memory (browse/list/show/edit/on/off)", Group: "Memory & instructions"},
 		{Name: "reflect", Description: "Configure Auto Memory, Auto Skill, and Recap, or run a memory update", Group: "Memory & instructions"},
 		{Name: "mcp", Description: "Manage MCP servers (add/edit/remove/connect/list)", Group: "Extensions"},
+		{Name: "mcps", Description: "Manage MCP servers (add/edit/remove/connect/list)", Group: "Extensions", AliasOf: "mcp"},
 		{Name: "plugin", Description: "Manage plugins (list/install/marketplace/enable/disable/info)", Group: "Extensions"},
 		{Name: "reload-plugins", Description: "Reload plugins and refresh plugin-backed skills, agents, MCP, and hooks", Group: "Extensions"},
 		{Name: "quota", Description: "Show the current model's subscription quota", Group: "Model & context"},
