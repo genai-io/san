@@ -587,10 +587,13 @@ func (h *Host) openToolsPanel() {
 		}
 		policyTagParts = append(policyTagParts, loadingTag)
 		if !h.isDeskHost() {
-			if promoteMode {
+			switch {
+			case deferredCount == 0:
+				policyTagParts = append(policyTagParts, "ToolSearch idle")
+			case promoteMode:
 				policyTagParts = append(policyTagParts, "Promote")
-			} else {
-				policyTagParts = append(policyTagParts, "Proxy")
+			default:
+				policyTagParts = append(policyTagParts, "ToolCall proxy")
 			}
 			if !scriptOff {
 				policyTagParts = append(policyTagParts, "Code Mode on")
@@ -651,11 +654,18 @@ func (h *Host) openToolsPanel() {
 			)
 		}
 		if !h.isDeskHost() {
-			searchVal := "proxy"
+			searchVal := "proxy (+ ToolCall)"
 			searchDesc := "Search deferred tools and invoke via ToolCall proxy (keeps prompt cache stable; active when deferred tools exist)."
 			if promoteMode {
 				searchVal = "promote"
 				searchDesc = "Search deferred tools and promote schemas directly into req.Tools (ToolCall off; active when deferred tools exist)."
+			}
+			if deferredCount == 0 {
+				if promoteMode {
+					searchVal = "promote (idle)"
+				} else {
+					searchVal = "proxy (+ ToolCall · idle)"
+				}
 			}
 			scriptVal := "on"
 			scriptDesc := "Sandboxed JS tool orchestrator (wazero + QuickJS) chaining MCP and built-in tools with full permission and hook checks."

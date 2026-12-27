@@ -130,7 +130,7 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
 	h.Engine().RenderNow()
 	screen = strings.Join(ht.ScreenLines(), "\n")
-	for _, want := range []string{"Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "ToolScript (Code Mode)"} {
+	for _, want := range []string{"Tool loading", "MCP tools limit", "MCP context limit", "ToolSearch", "proxy (+ ToolCall)", "ToolScript (Code Mode)"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("Policy tab missing %q:\n%s", want, screen)
 		}
@@ -141,6 +141,10 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 	h.Engine().RenderNow()
 	if h.liveDeferredOverrides()[tool.ToolWebFetch] || h.liveDeferredOverrides()[tool.ToolWebSearch] {
 		t.Fatalf("direct Tool loading should promote WebFetch/WebSearch to direct: %v", h.liveDeferredOverrides())
+	}
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "proxy (+ ToolCall · idle)") {
+		t.Fatalf("expected ToolSearch value to show idle when no tools are deferred:\n%s", screen)
 	}
 
 	// Navigate to ToolScript (Code Mode) (row 2 when auto limits are collapsed) and toggle off -> on.
