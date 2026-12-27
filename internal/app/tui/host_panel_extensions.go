@@ -911,7 +911,9 @@ func (h *Host) openMCPPanel() {
 
 	build := func() overlay.MCPData {
 		activeOverrides := h.deferredOverrides()
+		liveOverrides := h.liveDeferredOverrides()
 		disabled := h.effectiveDisabledTools()
+		liveMode := mcp.ResolveExposure(h.mcp.ToolSchemas(), h.mcpPolicy(), liveOverrides, disabled, h.mcpContextWindow()).Mode
 
 		servers := h.mcp.List()
 		sort.Slice(servers, func(i, j int) bool { return servers[i].Config.Name < servers[j].Config.Name })
@@ -937,34 +939,130 @@ func (h *Host) openMCPPanel() {
 
 			var detail string
 			detailErr := false
+			var capabilities []overlay.MCPCapabilityItem
 			if srv.Error != "" {
 				detail = "Error: " + srv.Error
 				detailErr = true
 			} else if srv.Status == mcp.StatusConnected {
 				var caps []string
 				if len(srv.Tools) > 0 {
-					names := make([]string, len(srv.Tools))
-					for i, t := range srv.Tools {
+					sortedTools := append([]mcp.MCPTool(nil), srv.Tools...)
+					sort.Slice(sortedTools, func(i, j int) bool { return sortedTools[i].Name < sortedTools[j].Name })
+					names := make([]string, len(sortedTools))
+					for i, t := range sortedTools {
 						names[i] = t.Name
+						fullName := fmt.Sprintf("mcp__%s__%s", srv.Config.Name, t.Name)
+						tok := mcp.EstimateToolTokens(core.ToolSchema{Name: fullName, Description: t.Description, Definition: t.InputSchema})
+						ov, hasOv := liveOverrides[fullName]
+						isDef := liveMode == mcp.ExposureDeferred
+						if hasOv {
+							isDef = ov
+						}
+						isPinned := hasOv && !ov
+						var st overlay.ToolState
+						glyph, stateLabel := "●", "direct"
+						switch {
+						case disabled[fullName]:
+							st = overlay.ToolStateOff
+							glyph, stateLabel = "○", "off"
+						case isDef:
+							st = overlay.ToolStateDeferred
+							glyph, stateLabel = "◐", "deferred"
+						case isPinned:
+							st = overlay.ToolStateDirect
+							glyph, stateLabel = "●", "★ direct"
+						}
+						capabilities = append(capabilities, overlay.MCPCapabilityItem{
+							Kind:        "Tools",
+							Name:        t.Name,
+							Meta:        fmt.Sprintf("%s · ~%s", stateLabel, chat.FormatTokenCount(tok)),
+							Description: t.Description,
+							Glyph:       glyph,
+							State:       st,
+							Pinned:      isPinned,
+						})
 					}
-					sort.Strings(names)
 					caps = append(caps, "Tools: "+strings.Join(names, ", "))
 				}
 				if len(srv.Skills) > 0 {
-					names := make([]string, len(srv.Skills))
-					for i, sk := range srv.Skills {
+					sortedSkills := append([]mcp.MCPSkill(nil), srv.Skills...)
+					sort.Slice(sortedSkills, func(i, j int) bool { return sortedSkills[i].Name < sortedSkills[j].Name })
+					names := make([]string, len(sortedSkills))
+					for i, sk := range sortedSkills {
 						names[i] = sk.Name
+						meta := fmt.Sprintf("/%s:%s", srv.Config.Name, sk.Name)
+						if len(sk.Resources) > 0 {
+							meta += fmt.Sprintf(" · %s", pluralCount(len(sk.Resources), "file", "files"))
+						}
+						capabilities = append(capabilities, overlay.MCPCapabilityItem{
+							Kind:        "Skills",
+							Name:        sk.Name,
+							Meta:        meta,
+							Description: sk.Description,
+							Glyph:       "◆",
+						})
 					}
-					sort.Strings(names)
 					caps = append(caps, "Skills: "+strings.Join(names, ", "))
 				}
 				if len(srv.Prompts) > 0 {
-					names := make([]string, len(srv.Prompts))
-					for i, pr := range srv.Prompts {
+					sortedPrompts := append([]mcp.MCPPrompt(nil), srv.Prompts...)
+					sort.Slice(sortedPrompts, func(i, j int) bool { return sortedPrompts[i].Name < sortedPrompts[j].Name })
+					names := make([]string, len(sortedPrompts))
+					for i, pr := range sortedPrompts {
 						names[i] = pr.Name
+						meta := fmt.Sprintf("/mcp__%s__%s", srv.Config.Name, pr.Name)
+						if len(pr.Arguments) > 0 {
+							meta += fmt.Sprintf(" · %s", pluralCount(len(pr.Arguments), "arg", "args"))
+						}
+						capabilities = append(capabilities, overlay.MCPCapabilityItem{
+							Kind:        "Prompts",
+							Name:        pr.Name,
+							Meta:        meta,
+							Description: pr.Description,
+							Glyph:       "⌘",
+						})
 					}
-					sort.Strings(names)
 					caps = append(caps, "Prompts: "+strings.Join(names, ", "))
+				}
+				if len(srv.Resources) > 0 || len(srv.ResourceTemplates) > 0 {
+					sortedRes := append([]mcp.MCPResource(nil), srv.Resources...)
+					sort.Slice(sortedRes, func(i, j int) bool { return sortedRes[i].URI < sortedRes[j].URI })
+					for _, res := range sortedRes {
+						name := res.Name
+						if name == "" {
+							name = res.URI
+						}
+						meta := res.URI
+						if res.MimeType != "" {
+							meta = res.MimeType + " · " + res.URI
+						}
+						capabilities = append(capabilities, overlay.MCPCapabilityItem{
+							Kind:        "Resources",
+							Name:        name,
+							Meta:        meta,
+							Description: res.Description,
+							Glyph:       "◇",
+						})
+					}
+					sortedTpl := append([]mcp.MCPResourceTemplate(nil), srv.ResourceTemplates...)
+					sort.Slice(sortedTpl, func(i, j int) bool { return sortedTpl[i].URITemplate < sortedTpl[j].URITemplate })
+					for _, tpl := range sortedTpl {
+						name := tpl.Name
+						if name == "" {
+							name = tpl.URITemplate
+						}
+						meta := tpl.URITemplate
+						if tpl.MimeType != "" {
+							meta = tpl.MimeType + " · " + tpl.URITemplate
+						}
+						capabilities = append(capabilities, overlay.MCPCapabilityItem{
+							Kind:        "Resources",
+							Name:        name,
+							Meta:        meta,
+							Description: tpl.Description,
+							Glyph:       "◇",
+						})
+					}
 				}
 				if len(caps) > 0 {
 					detail = strings.Join(caps, "  ·  ")
@@ -1021,17 +1119,19 @@ func (h *Host) openMCPPanel() {
 				meta = strings.Join(parts, " · ")
 			}
 			entries = append(entries, overlay.MCPServerEntry{
-				ID:         srv.Config.Name,
-				Name:       srv.Config.Name,
-				Scope:      scopeLabel,
-				Meta:       meta,
-				Endpoint:   endpoint,
-				Detail:     detail,
-				DetailErr:  detailErr,
-				Connected:  srv.Status == mcp.StatusConnected,
-				Connecting: srv.Status == mcp.StatusConnecting,
-				Error:      srv.Error != "",
-				Removable:  removable,
+				ID:           srv.Config.Name,
+				Name:         srv.Config.Name,
+				Scope:        scopeLabel,
+				Meta:         meta,
+				Endpoint:     endpoint,
+				Detail:       detail,
+				DetailErr:    detailErr,
+				ErrorDetail:  srv.Error,
+				Connected:    srv.Status == mcp.StatusConnected,
+				Connecting:   srv.Status == mcp.StatusConnecting,
+				Error:        srv.Error != "",
+				Removable:    removable,
+				Capabilities: capabilities,
 			})
 		}
 

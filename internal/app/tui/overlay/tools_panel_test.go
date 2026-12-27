@@ -137,7 +137,16 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 	data := MCPData{
 		Tagline: "1/2 connected · 2 tools · 1 skill",
 		Servers: []MCPServerEntry{
-			{ID: "demo", Name: "demo", Scope: "project", Meta: "2 tools · 1 skill · ~320", Endpoint: "stdio · python3 mock_mcp.py", Detail: "Tools: ping, audit  ·  Skills: deploy-check", Connected: true, Removable: true},
+			{
+				ID: "demo", Name: "demo", Scope: "project", Meta: "2 tools · 1 skill · ~320",
+				Endpoint: "stdio · python3 mock_mcp.py", Detail: "Tools: ping, audit  ·  Skills: deploy-check",
+				Connected: true, Removable: true,
+				Capabilities: []MCPCapabilityItem{
+					{Kind: "Tools", Name: "ping", Meta: "direct · ~80", Description: "Ping the demo server.", Glyph: "●", State: ToolStateDirect},
+					{Kind: "Skills", Name: "deploy-check", Meta: "/demo:deploy-check · 1 file", Description: "Verify release checklist.", Glyph: "◆"},
+					{Kind: "Prompts", Name: "check-release", Meta: "/mcp__demo__check-release", Description: "Generate release audit prompt.", Glyph: "⌘"},
+				},
+			},
 			{ID: "github", Name: "github", Scope: "user", Meta: "disconnected", Endpoint: "http · https://api.github.com/mcp", Detail: "Not connected — press Enter to connect", Removable: true},
 		},
 	}
@@ -152,7 +161,7 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 	ctx := tui.RenderContext{Viewport: tui.Size{Width: 110, Height: 30}}
 	serversRows := panel.Render(ctx, 100)
 	rendered := ansi.Strip(strings.Join(serversRows, "\n"))
-	for _, want := range []string{"MCP Servers", "SERVERS", "ADD", "demo", "project", "2 tools · 1 skill", "github", "reconnect", "Ctrl+X remove"} {
+	for _, want := range []string{"MCP Servers", "SERVERS", "ADD", "demo", "project", "2 tools · 1 skill", "github", "Enter inspect", "Ctrl+R reconnect", "Ctrl+X remove"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("MCPPanel missing %q:\n%s", want, rendered)
 		}
@@ -171,10 +180,36 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 		t.Fatal("Esc with active filter should clear filter instead of closing panel")
 	}
 
-	// Enter connects/reconnects selected server.
+	// Enter on a connected server opens the detail drill-down view with identical outer height.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !panel.InDetail() {
+		t.Fatal("Enter on connected server should open detail view")
+	}
+	detailRows := panel.Render(ctx, 100)
+	if len(detailRows) != len(serversRows) {
+		t.Fatalf("Servers and Detail card heights differ: Servers=%d Detail=%d", len(serversRows), len(detailRows))
+	}
+	detailOut := ansi.Strip(strings.Join(detailRows, "\n"))
+	for _, want := range []string{"MCP Servers  ›  demo", "TOOLS (1)", "ping", "SKILLS (1)", "deploy-check", "PROMPTS (1)", "check-release", "Ping the demo server."} {
+		if !strings.Contains(detailOut, want) {
+			t.Fatalf("detail view missing %q:\n%s", want, detailOut)
+		}
+	}
+	// Down moves to Skill item and updates footer description.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	detailSkill := ansi.Strip(strings.Join(panel.Render(ctx, 100), "\n"))
+	if !strings.Contains(detailSkill, "Verify release checklist.") {
+		t.Fatalf("expected skill description in footer after Down:\n%s", detailSkill)
+	}
+	// Ctrl+R inside detail view reconnects.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r', Mod: term.ModCtrl})
 	if connectedID != "demo" {
-		t.Fatalf("connectedID = %q, want demo", connectedID)
+		t.Fatalf("Ctrl+R in detail view connectedID = %q, want demo", connectedID)
+	}
+	// Esc exits detail view back to Servers list without closing panel.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if cancelled || panel.InDetail() {
+		t.Fatalf("Esc in detail view should return to Servers list (cancelled=%v, inDetail=%v)", cancelled, panel.InDetail())
 	}
 
 	// Ctrl+D confirmation prompt renders, cannot be wiped by an older statusGen, and Esc cancels confirmation first.
