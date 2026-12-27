@@ -20,7 +20,7 @@ Desk and Group solve different coordination shapes and stay completely decoupled
 ```
 
 - **Desk (`~/.san/desk/`)** is a vertical hub-and-spoke control plane. Interactive `san` sessions auto-register on startup and remain isolated from one another by default.
-- **Peer messaging (`~/.san/desk/sessions/<name>/inbox/`)** runs over the exact same registry via `Peer(list|inspect|send)` with zero join ritual; lightweight `group` tags filter `DeskMessage(group=...)` broadcasts.
+- **Peer messaging (`~/.san/desk/sessions/<name>/inbox/`)** runs over the exact same registry via `Peer(list|inspect|send)` scoped to online sessions in the same Git repo/worktree or shared `group` tag (`SessionControl(action="update", group=...)` / `/desk group <tag>`).
 
 ## On-Disk Layout
 
@@ -161,7 +161,7 @@ sequenceDiagram
 |---|---|---|---|
 | System prompt | unchanged | unchanged | dedicated Chief-of-Staff identity + Desk coordination/security rules |
 | `<system-reminder source="desk">` | none (0 tokens) | concise once-emitted Desk protocol (~60 tokens) | stable active roster + autonomy mode + file overlaps + active watches |
-| Tools | `Peer` deferred unchanged | `Peer` (`to: "desk"` or `@peer`) | minimal 6-tool set (`DeskSession`, `DeskMessage`, `DeskWatch`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
+| Tools | `Peer` deferred unchanged | `Peer` (`to: "desk"` or `@peer`) | minimal 7-tool set (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionWatch`, `Read`, `Bash`/`PowerShell`, `AskUserQuestion`) |
 | Status bar / top bar | none | `⊞ <name>` in `StatusBar` | 2-row `DeskBar` + bottom-left `⏵ assistant` / `⏵⏵ autonomous` (silent in `manual`) |
 
 ### Desk Message & Event Primitives
@@ -170,13 +170,13 @@ sequenceDiagram
 |---|---|---|---|
 | `<desk-message>` | Desk → Worker | `⊞` | Directive or broadcast delivered into a Worker's turn (`origin="user\|desk-ai"`, optional `reply="report\|none"`). |
 | `<desk-event>` | Desk host → Desk AI | `◉` | Control-room background wakeup (`error`, `watch`, `broadcast_complete`, `report`), gated by `manual`/`assist`/`auto`. |
-| `<desk-report untrusted="true">` | Worker → Desk (data) | `● <name>` | Untrusted external payload for worker reports (`DeskInbound` / `DeskSession(status)`) and `DeskSession(inspect)` tails. |
+| `<desk-report untrusted="true">` | Worker → Desk (data) | `● <name>` | Untrusted external payload for worker reports (`DeskInbound` / `SessionInspect()`) and `SessionInspect(name=...)` tails. |
 
 ## Security Invariants
 
 - **Human-only approvals**: Desk AI has no tool to answer approval prompts. Worker-side `ActionApprovalDecision` enforces `from == "desk"`, exact `approval.id`, and the prompt's `OnceOnly` / `AllowRules` bounds (matching `docs/operations/dependency-rules.md` Rule 4).
-- **Non-waivable `yolo` escalation**: `DeskSession(update, mode=yolo)` is classified in `setting.UnrecoverableReason` (`ConfirmationTier`), so Autopilot judges, session grants, and project allow rules cannot waive it; the worker additionally fails closed when `settings == nil || !AllowBypass()`.
-- **Untrusted framing & escaping**: worker reports (`FormatReport`) and `DeskSession(inspect)` tails (`FormatInspect`) are wrapped in `<desk-report untrusted="true">` with case-insensitive XML tag escaping (`desk-report`, `desk-message`, `system-reminder`, `desk`).
+- **Non-waivable `yolo` escalation**: `SessionControl(action="update", mode="yolo")` is classified in `setting.UnrecoverableReason` (`ConfirmationTier`), so Autopilot judges, session grants, and project allow rules cannot waive it; the worker additionally fails closed when `settings == nil || !AllowBypass()`.
+- **Untrusted framing & escaping**: worker reports (`FormatReport`) and `SessionInspect(name=...)` tails (`FormatInspect`) are wrapped in `<desk-report untrusted="true">` with case-insensitive XML tag escaping (`desk-report`, `desk-message`, `system-reminder`, `desk`).
 - **TUI & terminal sanitization**: `DeskBar`, `DeskInbound`, `DeskOutbound`, `Envelope`, `Composer`, `StatusBar`, `compactToolLabel`, and OSC title writes strip ANSI escape sequences and control characters; Desk stays completely terminal-agnostic without coupling to any terminal multiplexer.
 
 ## Implementation Map
@@ -184,10 +184,10 @@ sequenceDiagram
 | Path | Responsibility |
 |---|---|
 | `internal/desk/` | Disk layout (`sessions/<name>/`: `state.json`, `live.json`, `recap.json`), atomic claim/rename/update/prune, `Message` & `Control` queues, `SystemReminder`/`FormatInbound`/`FormatReport`/`FormatInspect`, lock-free `InspectSessionTail`. |
-| `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `DeskSession` permission rules & `ConfirmationTier`. |
+| `internal/setting/` | `DeskSettings` (`autoJoin`, `SAN_DESK`), `RunOptions.DeskMode`, `ParseOperationMode`, `Session*` permission rules & `ConfirmationTier`. |
 | `internal/tool/agent/peer.go` | `Peer` (`list` \| `inspect` \| `send`) routing to peer inboxes or `~/.san/desk/inbox/`. |
 | `internal/app/tui/chat/` | `DeskBar`, `DeskBoard` (2-col/1-col grid, Spotlight, 2D mouse hit-testing), `DeskLiveFooter`, `DeskInbound`, `DeskOutbound`, Desk `Envelope` (`origin` badges), `Composer` target prefix, `StatusBar` badge. |
 | `internal/app/tui/host_desk_member.go` | Worker auto-join, `/desk` commands, 1s poll + `pollGen`, `ctrl/` execution, `live.json` streaming throttle, `recap.json` export, remote configure, approval publish/clear, lifecycle hooks. |
 | `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` control room loop, attention triage queue & event drawer, autonomy guardrails & watches, `Board`/`Desk`/`Member` 3-view switching, incremental member pages, broadcasts, and Desk commands. |
-| `internal/app/tui/host_desk_tools.go` | Native `DeskSession`, `DeskMessage`, and `DeskWatch` tool implementations. |
+| `internal/app/tui/host_desk_tools.go` | Native `SessionInspect`, `SessionSend`, `SessionControl`, and `SessionWatch` tool implementations. |
 | `cmd/san/desk.go`, `cmd/san/main.go` | `san desk` subcommand and `--desk` / `--desk-as` / `--no-desk` flags. |

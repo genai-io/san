@@ -173,7 +173,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 	branch := h.currentGitBranch()
 	name := strings.TrimPrefix(strings.TrimSpace(preferredName), "@")
 	if name == "" {
-		desk.PruneEmptyOffline()
+		desk.PruneStale(desk.DefaultStaleAge)
 		name = desk.FreeName(filepath.Base(h.cwd), branch)
 	}
 	role = strings.TrimSpace(role)
@@ -1314,7 +1314,7 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 			if self.Hold {
 				hold = "on"
 			}
-			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk: %s · role: %s · group: %s · hold: %s · host: %s\nUse /desk off to disconnect or /desk hold on|off.",
+			h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Desk: %s · role: %s · group: %s · hold: %s · host: %s\nUse /desk group <tag|off>, /desk hold on|off, or /desk off.",
 				self.Name, self.Role, grp, hold, status))
 			return
 		}
@@ -1336,6 +1336,45 @@ func (h *Host) handleDeskCommand(rawArgs string) {
 		h.requeueDeskReminder()
 		h.refreshStatus()
 		h.addAnnotation(chat.AnnotationInfo, "Disconnected from Desk.")
+
+	case "group":
+		self, ok := desk.Current()
+		if !ok {
+			h.addAnnotation(chat.AnnotationWarning, "Not connected to Desk. Run /desk first.")
+			return
+		}
+		if len(fields) < 2 {
+			if self.Group == "" {
+				h.addAnnotation(chat.AnnotationInfo, "No group tag set. Usage: /desk group <tag> (bridge peers across repos) or /desk group off")
+			} else {
+				h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Group tag: %s (use /desk group <tag> to switch or /desk group off to clear)", self.Group))
+			}
+			return
+		}
+		tag := strings.TrimSpace(fields[1])
+		if tag == "-" || strings.EqualFold(tag, "off") || strings.EqualFold(tag, "none") {
+			if err := desk.Update(func(m *desk.Member) { m.Group = "" }); err != nil {
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk update failed: %v", err))
+				return
+			}
+			h.requeueDeskReminder()
+			h.syncDeskState()
+			h.refreshStatus()
+			h.addAnnotation(chat.AnnotationInfo, "Cleared group tag (Peer scoped to current repo/worktree).")
+			return
+		}
+		if !desk.ValidName(tag) {
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Invalid group tag %q (use letters, digits, '-' or '_').", tag))
+			return
+		}
+		if err := desk.Update(func(m *desk.Member) { m.Group = tag }); err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Desk update failed: %v", err))
+			return
+		}
+		h.requeueDeskReminder()
+		h.syncDeskState()
+		h.refreshStatus()
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Group tag set to %s (peers with group:%s can now collaborate across repos).", tag, tag))
 
 	case "hold":
 		if _, ok := desk.Current(); !ok {
@@ -1442,6 +1481,7 @@ func deskSuggestionsForHost(args string) []chat.CommandSuggestion {
 			show      bool
 		}{
 			{"off", "disconnect from Desk", joined},
+			{"group", "tag: bridge peers across repos · off: repo-only", joined},
 			{"hold", "on: wait until you type · off: act right away", joined},
 			{"--as", "NAME · join with a specific name", !joined},
 			{"--role", "TEXT · describe what this session owns", true},

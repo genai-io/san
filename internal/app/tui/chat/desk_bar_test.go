@@ -338,19 +338,23 @@ func TestDeskBarStreamingBreathingGlyph(t *testing.T) {
 }
 
 func TestDeskToolHeaderFormatting(t *testing.T) {
-	got, ok := formatDeskToolArgs("DeskMessage", `{"to":["backend","frontend"],"message":"line1\n\nline2"}`)
-	if !ok || !strings.HasPrefix(got, "→ backend, frontend · line1 line2") {
-		t.Fatalf("DeskMessage header = %q (ok=%v)", got, ok)
+	got, ok := formatDeskToolArgs("SessionInspect", `{}`)
+	if !ok || got != "all" {
+		t.Fatalf("SessionInspect header = %q (ok=%v)", got, ok)
 	}
-	got, ok = formatDeskToolArgs("DeskSession", `{"action":"UPDATE","member":"backend","members":["frontend"],"mode":"yolo","thinking":"low"}`)
+	got, ok = formatDeskToolArgs("SessionSend", `{"to":["backend","frontend"],"message":"line1\n\nline2","report":true}`)
+	if !ok || !strings.HasPrefix(got, "→ backend, frontend [report] · line1 line2") {
+		t.Fatalf("SessionSend header = %q (ok=%v)", got, ok)
+	}
+	got, ok = formatDeskToolArgs("SessionControl", `{"action":"UPDATE","names":["backend","frontend"],"mode":"yolo","thinking":"low"}`)
 	if !ok || got != "backend, frontend · mode=yolo, think=low" {
-		t.Fatalf("DeskSession header = %q (ok=%v)", got, ok)
+		t.Fatalf("SessionControl header = %q (ok=%v)", got, ok)
 	}
-	got, ok = formatDeskToolArgs("DeskWatch", `{"action":"cancel","id":"w2"}`)
+	got, ok = formatDeskToolArgs("SessionWatch", `{"action":"cancel","id":"w2"}`)
 	if !ok || got != "cancel w2" {
-		t.Fatalf("DeskWatch cancel header = %q (ok=%v)", got, ok)
+		t.Fatalf("SessionWatch cancel header = %q (ok=%v)", got, ok)
 	}
-	lbl := compactToolLabel(core.ToolCall{Name: "DeskMessage", Input: `{"to":["api"],"subject":"hi\x1b]52;c;x\x07\nline2","message":"body"}`})
+	lbl := compactToolLabel(core.ToolCall{Name: "SessionSend", Input: `{"to":["api"],"message":"hi\x1b]52;c;x\x07\nline2"}`})
 	if strings.Contains(lbl, "\x1b]52;") || strings.Contains(lbl, "\n") {
 		t.Fatalf("compactToolLabel leaked escape/newline: %q", lbl)
 	}

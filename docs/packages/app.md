@@ -115,7 +115,7 @@ Stop continuations and SessionEnd use native helpers. Terminal handling records
 session state and acknowledges the native receipt before admitting a successor;
 disconnect joins callbacks and runtimes before closing transcript writers.
 
-The host supports text prompts, Read/Write/Edit/Glob/Grep, Bash, Agent, Skill,
+The host supports text prompts, Read/Write/Edit/Glob/Grep, Bash, Subagent, Skill,
 and TaskOutput/TaskStop, subject to disabled tools and native permission rules.
 
 - **Extensions** (`acp_extensions.go`, `acp_commands.go`): each session loads its
@@ -148,8 +148,8 @@ and TaskOutput/TaskStop, subject to disabled tools and native permission rules.
 - **Subagents** (`acp_agents.go`): foreground workers are prompt-bound and can
   request approval. Background workers are headless and deny unresolved approvals;
   child settings cannot override parent denies. Workers cannot launch nested agents
-  or background Bash, and hook-forced approvals deny. Use `Agent(action="inspect", name=...)`,
-  `Agent(action="list")`, and `Agent(action="kill", name=...)` to observe and terminate workers;
+  or background Bash, and hook-forced approvals deny. Use `Subagent(action="inspect", name=...)`,
+  `Subagent(action="list")`, and `Subagent(action="kill", name=...)` to observe and terminate workers;
   `action="continue"` steering and continuation are unavailable in ACP.
 - **Input** (`acp_input.go`): clients advertising
   `initialize.clientCapabilities.elicitation.form` get AskUserQuestion choices

@@ -69,14 +69,19 @@ func (t *ToolCall) renderPeerCall(th *theme.Theme, p peerCallInput, width int) [
 		if hasResult && !result.IsError && !t.expanded && result.Decision == nil {
 			for line := range strings.SplitSeq(result.Content, "\n") {
 				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "Peers: ") {
-					summary = strings.TrimPrefix(line, "Peers: ")
+				if strings.HasPrefix(line, "Peers: none online") {
+					summary = "none online"
 					break
 				}
 				if rest, ok := strings.CutPrefix(line, "Peers ("); ok {
 					if count, _, ok := strings.Cut(rest, ")"); ok {
 						summary = count
 						break
+					}
+				}
+				if rest, ok := strings.CutPrefix(line, "Idle >30m ("); ok {
+					if count, _, ok := strings.Cut(rest, ")"); ok {
+						summary = count + " idle"
 					}
 				}
 			}

@@ -37,18 +37,17 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 		t.Fatal("explicit AutoJoin=false must disable auto-join")
 	}
 
-	// ReadOnly and DontAsk must reject mutating Desk tools while permitting read-only queries.
-	for _, act := range []string{"status", "  INSPECT ", "models"} {
-		d := ModeDefaultForCall("DeskSession", map[string]any{"action": act}, ModeReadOnly)
-		if d.Behavior != perm.Permit || d.By != perm.ByPolicy {
-			t.Fatalf("DeskSession(%q) in ReadOnly = %+v, want Permit by policy", act, d)
+	// ReadOnly and DontAsk must reject mutating Desk tools while permitting read-only SessionInspect.
+	if d := ModeDefaultForCall("SessionInspect", map[string]any{}, ModeReadOnly); d.Behavior != perm.Permit || d.By != perm.ByPolicy {
+		t.Fatalf("SessionInspect in ReadOnly = %+v, want Permit by policy", d)
+	}
+	for _, toolName := range []string{"SessionSend", "SessionControl", "SessionWatch"} {
+		if d := ModeDefaultForCall(toolName, map[string]any{}, ModeReadOnly); d.Behavior != perm.Reject {
+			t.Fatalf("%s in ReadOnly = %v, want Reject", toolName, d.Behavior)
 		}
-	}
-	if d := ModeDefaultForCall("DeskMessage", map[string]any{"message": "hi"}, ModeReadOnly); d.Behavior != perm.Reject {
-		t.Fatalf("DeskMessage in ReadOnly = %v, want Reject", d.Behavior)
-	}
-	if d := ModeDefaultForCall("DeskMessage", map[string]any{"message": "hi"}, ModeDontAsk); d.Behavior != perm.Reject {
-		t.Fatalf("DeskMessage in DontAsk = %v, want Reject", d.Behavior)
+		if d := ModeDefaultForCall(toolName, map[string]any{}, ModeDontAsk); d.Behavior != perm.Reject {
+			t.Fatalf("%s in DontAsk = %v, want Reject", toolName, d.Behavior)
+		}
 	}
 	if m, ok := ParseOperationMode("bogus"); ok || m != ModeNormal {
 		t.Fatalf("ParseOperationMode(bogus) = (%v, %v), want (ModeNormal, false)", m, ok)
@@ -58,16 +57,16 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 	}
 
 	// Escalating a worker to yolo must be a non-judgeable ConfirmationTier gate (cannot be waived by Autopilot or session/project grants).
-	yoloArgs := map[string]any{"action": "update", "member": "api", "mode": "yolo"}
-	reason, judgeable := ConfirmationTier("DeskSession", yoloArgs)
+	yoloArgs := map[string]any{"action": "update", "names": []any{"api"}, "mode": "yolo"}
+	reason, judgeable := ConfirmationTier("SessionControl", yoloArgs)
 	if reason == "" || judgeable {
-		t.Fatalf("ConfirmationTier(DeskSession yolo) = (%q, %v), want non-empty reason and judgeable=false", reason, judgeable)
+		t.Fatalf("ConfirmationTier(SessionControl yolo) = (%q, %v), want non-empty reason and judgeable=false", reason, judgeable)
 	}
-	d := (&Data{}).HasPermissionToUseTool("DeskSession", yoloArgs, &SessionPermissions{
+	d := (&Data{}).HasPermissionToUseTool("SessionControl", yoloArgs, &SessionPermissions{
 		Mode:         ModeAutoPilot,
-		AllowedTools: map[string]bool{"DeskSession": true},
+		AllowedTools: map[string]bool{"SessionControl": true},
 	})
 	if d.Behavior != perm.Prompt || d.Judgeable {
-		t.Fatalf("DeskSession mode=yolo in AutoPilot with session grant = %+v, want non-judgeable Prompt", d)
+		t.Fatalf("SessionControl mode=yolo in AutoPilot with session grant = %+v, want non-judgeable Prompt", d)
 	}
 }
