@@ -389,6 +389,20 @@ func (r *ServerSet) Connect(ctx context.Context, serverName string) error {
 		_ = client.Disconnect()
 		return fmt.Errorf("MCP server set retired while connecting to %s", serverName)
 	}
+	if _, stillConfigured := r.configs[serverName]; !stillConfigured {
+		r.mu.Unlock()
+		r.connectionLifecycleMu.Unlock()
+		client.SetOnToolsChanged(nil)
+		closeInBackground(serverName, client)
+		return fmt.Errorf("MCP server %s was removed while connecting", serverName)
+	}
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		r.connectionLifecycleMu.Unlock()
+		client.SetOnToolsChanged(nil)
+		closeInBackground(serverName, client)
+		return fmt.Errorf("failed to connect to %s: %w", serverName, err)
+	}
 	r.clients[serverName] = client
 	r.mu.Unlock()
 	r.connectionLifecycleMu.Unlock()

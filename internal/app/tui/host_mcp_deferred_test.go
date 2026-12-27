@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -166,5 +168,79 @@ func TestHostToolsPanelCanonicalNamesAndDefaultDisabledToggle(t *testing.T) {
 	screen = strings.Join(ht.ScreenLines(), "\n")
 	if !strings.Contains(screen, "● WebFetch") {
 		t.Fatalf("expected WebFetch to appear direct under direct Tool loading:\n%s", screen)
+	}
+}
+
+func TestHostMCPPanelUntrustedHintDisconnectConnectingAndDuplicateAdd(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	projectDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, ".san"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, ".san", "mcp.json"), []byte(`{"mcpServers":{"demo":{"command":"echo"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h, ht := newTestHost(t, 120, 34)
+	h.cwd = projectDir
+	h.mcp = mcp.NewServerSetForTest(map[string]mcp.ServerConfig{})
+
+	// Untrusted workspace with .san/mcp.json shows explicit /trust hint in /mcp.
+	h.Submit("/mcp")
+	h.Engine().RenderNow()
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "Run /trust") {
+		t.Fatalf("expected untrusted workspace /trust hint in /mcp:\n%s", screen)
+	}
+
+	// Adding a project-scoped server in an untrusted workspace is blocked with a clear error.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	for _, r := range "newdemo" {
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	for _, r := range "echo hi" {
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "untrusted") {
+		t.Fatalf("expected untrusted project scope guard in Add tab:\n%s", screen)
+	}
+
+	// Ctrl+D on a connecting server clears its connecting status immediately.
+	h.dismissOverlay()
+	h.mcp = mcp.NewServerSetForTest(map[string]mcp.ServerConfig{
+		"slow": {Name: "slow", URL: "http://127.0.0.1:1/mcp"},
+	})
+	h.mcp.SetConnecting("slow", true)
+	h.Submit("/mcp")
+	h.Engine().RenderNow()
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 'd', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	for _, s := range h.mcp.List() {
+		if s.Config.Name == "slow" && s.Status == mcp.StatusConnecting {
+			t.Fatal("expected Ctrl+D on connecting server to clear connecting state immediately")
+		}
+	}
+
+	// Duplicate server name is rejected in Add tab.
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyTab})
+	for _, r := range "slow" {
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyEnter})
+	for _, r := range "echo hi" {
+		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})  // Scope
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRight}) // local
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "already exists") {
+		t.Fatalf("expected duplicate server name rejection in Add tab:\n%s", screen)
 	}
 }

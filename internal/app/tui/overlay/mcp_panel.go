@@ -97,6 +97,7 @@ type MCPPanel struct {
 	confirmID     string
 
 	addSel       int
+	addScroll    int
 	addName      []rune
 	addTransport int
 	addTarget    []rune
@@ -156,18 +157,29 @@ func (p *MCPPanel) Reload(data MCPData) {
 }
 
 func (p *MCPPanel) SetStatus(text string, isErr bool) {
+	p.clearConfirm()
 	p.statusGen++
 	p.statusText = text
 	p.statusErr = isErr
 	p.Changed()
 }
 
+func (p *MCPPanel) setConfirmStatus(action, id, text string) {
+	p.confirmAction = action
+	p.confirmID = id
+	p.statusGen++
+	p.statusText = text
+	p.statusErr = false
+	p.Changed()
+}
+
 func (p *MCPPanel) StatusGen() uint64 { return p.statusGen }
 
 func (p *MCPPanel) ClearStatus() {
-	if p.statusText == "" && !p.statusErr {
+	if p.statusText == "" && !p.statusErr && p.confirmID == "" {
 		return
 	}
+	p.clearConfirm()
 	p.statusGen++
 	p.statusText = ""
 	p.statusErr = false
@@ -330,9 +342,7 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 					return true
 				}
 				if p.confirmAction != "disconnect" || p.confirmID != srv.ID {
-					p.confirmAction = "disconnect"
-					p.confirmID = srv.ID
-					p.SetStatus(fmt.Sprintf("Press Ctrl+D again to disconnect %s · Esc cancel", srv.Name), false)
+					p.setConfirmStatus("disconnect", srv.ID, fmt.Sprintf("Press Ctrl+D again to disconnect %s · Esc cancel", srv.Name))
 					return true
 				}
 				p.clearConfirm()
@@ -350,9 +360,7 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 					return true
 				}
 				if p.confirmAction != "remove" || p.confirmID != srv.ID {
-					p.confirmAction = "remove"
-					p.confirmID = srv.ID
-					p.SetStatus(fmt.Sprintf("Press Ctrl+X again to remove %s from config · Esc cancel", srv.Name), false)
+					p.setConfirmStatus("remove", srv.ID, fmt.Sprintf("Press Ctrl+X again to remove %s from config · Esc cancel", srv.Name))
 					return true
 				}
 				p.clearConfirm()
@@ -362,7 +370,7 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 			}
 			return true
 		}
-		if k.Rune >= 32 && k.Rune != 127 {
+		if !k.Mod.Has(term.ModAlt) && k.Rune >= 32 && k.Rune != 127 {
 			p.clearConfirm()
 			p.clearStatusSilent()
 			p.query = append(p.query, k.Rune)
@@ -371,6 +379,36 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 			p.scroll = 0
 			p.Changed()
 		}
+	}
+	return true
+}
+
+func (p *MCPPanel) HandlePaste(ev term.PasteEvent) bool {
+	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
+	if clean == "" {
+		return true
+	}
+	p.clearConfirm()
+	p.clearStatusSilent()
+	if p.activeTab == 0 {
+		p.query = append(p.query, []rune(clean)...)
+		p.applyFilter()
+		p.sel = 0
+		p.scroll = 0
+		p.Changed()
+		return true
+	}
+	switch p.addSel {
+	case mcpAddFieldName:
+		for _, r := range clean {
+			if r != ' ' && r != '\t' {
+				p.addName = append(p.addName, r)
+			}
+		}
+		p.Changed()
+	case mcpAddFieldTarget:
+		p.addTarget = append(p.addTarget, []rune(clean)...)
+		p.Changed()
 	}
 	return true
 }
@@ -446,7 +484,7 @@ func (p *MCPPanel) handleAddKey(k term.KeyEvent) bool {
 				return true
 			}
 		}
-		if k.Rune >= 32 && k.Rune != 127 {
+		if !k.Mod.Has(term.ModAlt) && k.Rune >= 32 && k.Rune != 127 {
 			switch p.addSel {
 			case mcpAddFieldName:
 				if k.Rune != ' ' {
@@ -484,9 +522,9 @@ func (p *MCPPanel) submitAdd() {
 		p.SetStatus("Server name is required", true)
 		return
 	}
-	if strings.ContainsAny(name, " \t") {
+	if !isValidMCPServerName(name) {
 		p.addSel = mcpAddFieldName
-		p.SetStatus("Server name cannot contain spaces", true)
+		p.SetStatus("Server name must use letters, digits, '-' or '_' (no '__')", true)
 		return
 	}
 	transport := mcpAddTransports[p.addTransport]
@@ -535,6 +573,20 @@ func (p *MCPPanel) submitAdd() {
 	p.addSel = mcpAddFieldName
 	p.activeTab = 0
 	p.Changed()
+}
+
+func isValidMCPServerName(name string) bool {
+	if name == "" || strings.Contains(name, "__") {
+		return false
+	}
+	for _, r := range name {
+		isAlpha := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isDigit := r >= '0' && r <= '9'
+		if !isAlpha && !isDigit && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func splitCommandArgs(raw string) ([]string, error) {
@@ -645,20 +697,23 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				return tui.MouseResult{Handled: true}
 			}
 		}
-		if p.activeTab == 1 && rel >= 0 && rel < mcpAddFieldCount {
-			if p.addSel == rel {
-				switch rel {
-				case mcpAddFieldTransport, mcpAddFieldScope:
-					p.stepAddSelector(1)
-				case mcpAddFieldSubmit:
-					p.submitAdd()
+		if p.activeTab == 1 && rel >= 0 && rel < p.visibleRows {
+			idx := p.addScroll + rel
+			if idx >= 0 && idx < mcpAddFieldCount {
+				if p.addSel == idx {
+					switch idx {
+					case mcpAddFieldTransport, mcpAddFieldScope:
+						p.stepAddSelector(1)
+					case mcpAddFieldSubmit:
+						p.submitAdd()
+					}
+				} else {
+					p.addSel = idx
+					p.clearStatusSilent()
+					p.Changed()
 				}
-			} else {
-				p.addSel = rel
-				p.clearStatusSilent()
-				p.Changed()
+				return tui.MouseResult{Handled: true}
 			}
-			return tui.MouseResult{Handled: true}
 		}
 	}
 	return tui.MouseResult{Handled: true}
@@ -863,7 +918,7 @@ func (p *MCPPanel) renderServersTab(ctx tui.RenderContext, cols, innerW int, th 
 		searchCount = fmt.Sprintf("(%d/%d)", len(p.filtered), len(p.data.Servers))
 	}
 	return RenderCard(ctx, cols, CardFrame{
-		Glyph:         "⬡ ",
+		Glyph:         "⬡",
 		Title:         "MCP Servers",
 		Tagline:       p.data.Tagline,
 		Tabs:          mcpPanelTabs,
@@ -1004,16 +1059,33 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		submitRow = "  " + th.Style().Fg(th.Focus).Render("+ Save & Connect")
 	}
 
-	body := []string{
+	allRows := []string{
 		renderTextField(mcpAddFieldName, "Name", string(p.addName), "e.g. github, filesystem"),
 		renderSelectorField(mcpAddFieldTransport, "Transport", transport),
 		renderTextField(mcpAddFieldTarget, targetLabel, string(p.addTarget), targetPlaceholder),
 		renderSelectorField(mcpAddFieldScope, "Scope", scopeLabel),
 		submitRow,
 	}
+	if len(allRows) > addBodyHeight {
+		if p.addSel < p.addScroll {
+			p.addScroll = p.addSel
+		}
+		if p.addSel >= p.addScroll+addBodyHeight {
+			p.addScroll = p.addSel - addBodyHeight + 1
+		}
+		maxScroll := max(0, len(allRows)-addBodyHeight)
+		if p.addScroll > maxScroll {
+			p.addScroll = maxScroll
+		}
+	} else {
+		p.addScroll = 0
+	}
+	end := min(len(allRows), p.addScroll+addBodyHeight)
+	p.visibleRows = end - p.addScroll
+	body := allRows[p.addScroll:end]
 
 	return RenderCard(ctx, cols, CardFrame{
-		Glyph:         "⬡ ",
+		Glyph:         "⬡",
 		Title:         "MCP Servers",
 		Tagline:       "add server to mcp.json",
 		Tabs:          mcpPanelTabs,
