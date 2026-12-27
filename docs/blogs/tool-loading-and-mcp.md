@@ -14,14 +14,7 @@ Modern LLM APIs make long coding sessions affordable by caching the immutable pr
 
 Yet with MCP, `req.Tools` naturally wants to change at the worst possible moments:
 
-```text
-Typical eager MCP integration
-  Turn 1: [System] [11 built-ins + 30 MCP tools] [User 1]           ──▶ cache write
-  Turn 2: (4th MCP server finishes handshake, +15 tools injected)
-          [System] [11 built-ins + 45 MCP tools] [User 1..2]        ──▶ CACHE MISS (re-bill everything)
-  Turn 5: (agent searches & dynamically loads 2 more schemas)
-          [System] [11 built-ins + 47 MCP tools] [User 1..5]        ──▶ CACHE MISS again
-```
+![Why eager MCP loading breaks prompt caches](../images/blog-prefix-cache-cliff.png)
 
 Loading too many tools upfront wastes tokens once on turn 1. Mutating `req.Tools` mid-session multiplies that waste across turns 2 through 30.
 
@@ -59,14 +52,7 @@ Once a tool is deferred, the model discovers its schema on demand via `ToolSearc
 
 Appending the newly discovered schema into `req.Tools` (**Promote mode**) lets the model call the native function name on the next turn—at the cost of invalidating the prompt cache prefix. Pairing `ToolSearch` with one fixed `ToolCall` proxy (**Proxy mode**) keeps the schema inside the conversation turn while `req.Tools` stays byte-for-byte identical:
 
-```text
-San locked exposure (Proxy mode, default)
-  Turn 1: [System] [7 core + ToolSearch + ToolCall] [Reminder: bare names] [User 1] ──▶ cache write
-  Turn 2: (4th MCP server connects in background -> stays deferred behind ToolSearch)
-          [System] [7 core + ToolSearch + ToolCall] [User 1..2]                     ──▶ CACHE HIT
-  Turn 5: Model calls ToolSearch("github pr") -> ToolCall("mcp__github__list_prs")
-          [System] [7 core + ToolSearch + ToolCall] [User 1..5]                     ──▶ CACHE HIT
-```
+![San strategy: shrink the tool prefix, then freeze it](../images/blog-proxy-cache-hit.png)
 
 San defaults to **Proxy** for cross-provider cache stability while keeping **Promote** one toggle away. To close the last loophole, San **locks** effective tool exposure at cold start: if an MCP server is still connecting when turn 1 begins under `auto`, San locks MCP exposure to `deferred` upfront rather than letting a late handshake poison the cache. Mid-session edits persist immediately and take effect on the next genuine cache boundary—`/compact`, a physical model switch, `/clear`, or a new session.
 

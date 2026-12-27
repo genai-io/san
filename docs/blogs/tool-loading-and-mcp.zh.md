@@ -14,14 +14,7 @@
 
 而 MCP 服务天生是动态的，`req.Tools` 偏偏总在最不该变的时候变动：
 
-```text
-常见的朴素 MCP 接入方式
-  第 1 轮：[System] [11 个内置 + 30 个 MCP 工具] [User 1]           ──▶ 写入缓存
-  第 2 轮：（第 4 个 MCP 服务握手完成，中途新增 15 个工具）
-          [System] [11 个内置 + 45 个 MCP 工具] [User 1..2]         ──▶ 缓存失效（全量重算）
-  第 5 轮：（Agent 搜索并动态加载了 2 个新工具 schema）
-          [System] [11 个内置 + 47 个 MCP 工具] [User 1..5]         ──▶ 再次缓存失效
-```
+![为什么朴素的 MCP 全量加载会反复击穿 Prompt Cache](../images/blog-prefix-cache-cliff-zh.png)
 
 启动时全量加载，只是在第 1 轮交了一笔固定税；而会话中途改写 `req.Tools`，会把这笔税在第 2 轮到第 30 轮反复放大。
 
@@ -59,14 +52,7 @@ San 不再把内置工具和 MCP 工具当成两套割裂的系统。所有工�
 
 如果让 `ToolSearch` 把新查到的 schema 动态塞进 `req.Tools`（**Promote 模式**），模型下一轮确实可以用原生函数名直调——代价是立刻击穿前缀缓存。如果改用固定不变的 `ToolCall` 代理承接执行（**Proxy 模式**），新查到的 schema 只停留在对话轮次的工具结果里，`req.Tools` 始终一字不变：
 
-```text
-San 锁定暴露策略（默认 Proxy 模式）
-  第 1 轮：[System] [7 核心 + ToolSearch + ToolCall] [紧凑工具名清单] [User 1] ──▶ 写入缓存
-  第 2 轮：（第 4 个 MCP 服务后台连上 -> 自动归入 ToolSearch，不改 req.Tools）
-          [System] [7 核心 + ToolSearch + ToolCall] [User 1..2]                 ──▶ 命中缓存
-  第 5 轮：模型调 ToolSearch("github pr") -> ToolCall("mcp__github__list_prs")
-          [System] [7 核心 + ToolSearch + ToolCall] [User 1..5]                 ──▶ 命中缓存
-```
+![San 的策略：先把工具前缀缩到最小，再在缓存温热期间冻住](../images/blog-proxy-cache-hit-zh.png)
 
 因此 San 把 **Proxy** 设为默认，同时把 **Promote** 保留为可一键切换的策略。为了堵上最后一个缓存漏洞，San 还在冷启动时**锁定**有效暴露集：在 `auto` 模式下，如果第 1 轮开始时仍有 MCP 服务正在后台握手，San 会提前锁定为 `deferred`，杜绝后连上的服务中途破坏缓存；会话中途修改的策略也会立刻持久化，直到下一个自然缓存边界（`/compact`、切换物理模型、`/clear` 或新会话）再统一切换。
 

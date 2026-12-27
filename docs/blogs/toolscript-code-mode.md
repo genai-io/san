@@ -10,20 +10,7 @@ Consider a routine engineering request: *"Look through our 20 open PRs, find the
 
 In a classic one-call-at-a-time agent loop, the LLM ends up acting as a slow, expensive JSON pipe between APIs:
 
-```text
-Classic single-step tool loop
-  Turn 1: list_prs          ──▶  42 KB raw PR JSON enters context
-  Turn 2: 6× get_checks     ──▶  18 KB CI logs enter context
-  Turn 3: 2× update_issue   ──▶   4 KB responses
-  Turn 4: final summary
-  Cost: 4 LLM round-trips · ~64 KB of transient payloads carried and re-billed in context
-
-Sandboxed orchestration (Code Mode)
-  Turn 1: 1 async JS script ──▶  60 KB filtered and joined INSIDE sandbox
-                            ──▶  only 2 matching rows (380 bytes) enter context
-  Turn 2: final summary
-  Cost: 2 LLM round-trips · ~99% less intermediate noise
-```
+![The LLM as a JSON pipe vs. sandboxed ToolScript](../images/blog-json-pipe-vs-toolscript.png)
 
 Filtering an array by timestamp, fanning out six parallel status lookups, and matching a regex (`SAN-\d+`) is trivial deterministic computation. Pushing 60 KB of raw JSON through a frontier reasoning model just to execute `.filter()` uses the most expensive compute layer in the stack for the cheapest job.
 
@@ -62,23 +49,7 @@ Inside the sandbox, ES2023 async JavaScript sees exactly **three** host primitiv
 
 Letting an LLM write orchestration code only stays safe if the sandbox can never become a backdoor around your approval rules. `ToolScript` separates computation from authority with two independent walls:
 
-```text
-  ┌────────────────────────────────────────────┐
-  │   QuickJS-NG inside wazero Wasm Sandbox    │
-  │   ✗ no filesystem  ✗ no env  ✗ no network  │
-  │   (32 MiB mem · 512 KiB stack · 60s cap)   │
-  └─────────────────────┬──────────────────────┘
-                        │  tools.call(name, args)
-                        ▼
-  ┌────────────────────────────────────────────┐
-  │        San Host Tool Orchestrator          │
-  │   1. Block recursion (no ToolScript/Call)  │
-  │   2. Run PreToolUse hooks                  │
-  │   3. Enforce PermissionGate (ask/deny/allow)│
-  │   4. Execute real tool (MCP or built-in)   │
-  │   5. Run PostToolUse hooks + 24 KB cap     │
-  └────────────────────────────────────────────┘
-```
+![ToolScript security architecture: two independent walls](../images/blog-toolscript-two-walls.png)
 
 The Wasm wall bounds compute and memory (`60s` timeout, `30` calls, `8` concurrent, `32 MiB` memory, `512 KiB` stack, `16 KiB` logs, `24 KB` output cap). The host wall ensures that calling a mutating Linear tool, `Edit`, or `Bash` from inside a script triggers the exact same permission prompt and hooks as calling it directly.
 
