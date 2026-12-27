@@ -68,6 +68,7 @@ func (h *Host) wireReminderProviders() {
 	}
 	h.reminders.Register(reminder.ProviderDesk, h.deskReminder)
 	h.reminders.Register(reminder.ProviderSubagentModels, h.subagentModelsReminder)
+	h.reminders.Register(reminder.ProviderDeferredTools, h.deferredDirectoryReminder)
 }
 
 func (h *Host) subagentModelsReminder() string {
@@ -75,6 +76,223 @@ func (h *Host) subagentModelsReminder() string {
 		return ""
 	}
 	return h.modelRouter().SubagentAutoPoolReminder()
+}
+
+func (h *Host) mcpPolicy() setting.MCPPolicy {
+	if h.settings == nil {
+		return setting.MCPPolicy{}
+	}
+	return h.settings.MCP()
+}
+
+func (h *Host) deferredOverrides() map[string]bool {
+	h.toolExposureMu.RLock()
+	locked := h.deferredLocked
+	h.toolExposureMu.RUnlock()
+	if locked != nil {
+		return maps.Clone(locked)
+	}
+	if h.settings == nil {
+		return setting.WithDefaultDeferredTools(nil)
+	}
+	return h.settings.DeferredTools()
+}
+
+func (h *Host) liveDeferredOverrides() map[string]bool {
+	if h.settings == nil {
+		return setting.WithDefaultDeferredTools(nil)
+	}
+	return h.settings.DeferredTools()
+}
+
+func (h *Host) lockedMCPExposureMode() mcp.ExposureMode {
+	h.toolExposureMu.RLock()
+	defer h.toolExposureMu.RUnlock()
+	return h.mcpExposureLocked
+}
+
+func (h *Host) isToolExposureLocked() bool {
+	h.toolExposureMu.RLock()
+	defer h.toolExposureMu.RUnlock()
+	return h.mcpExposureLocked != "" || h.deferredLocked != nil
+}
+
+func (h *Host) unlockToolExposure() {
+	h.toolExposureMu.Lock()
+	h.mcpExposureLocked = ""
+	h.deferredLocked = nil
+	h.toolExposureMu.Unlock()
+}
+
+// invalidateToolExposureOnCacheBoundary unlocks tool exposure at a confirmed
+// prompt-cache boundary (e.g. /compact or physical model switch) and schedules
+// a runtime rebuild only if the freshly evaluated policy actually differs.
+func (h *Host) invalidateToolExposureOnCacheBoundary() {
+	h.toolExposureMu.RLock()
+	prevMode := h.mcpExposureLocked
+	prevDef := maps.Clone(h.deferredLocked)
+	h.toolExposureMu.RUnlock()
+
+	h.unlockToolExposure()
+
+	if prevMode == "" && prevDef == nil {
+		return
+	}
+	nextMode := h.mcpExposureDecision().Mode
+	nextDef := h.liveDeferredOverrides()
+	if prevMode != nextMode || !maps.Equal(prevDef, nextDef) {
+		h.agentReloadPending = true
+		if h.reminders != nil {
+			h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
+		}
+	}
+}
+
+func (h *Host) mcpHasConnectingServers() bool {
+	if h.mcp == nil {
+		return false
+	}
+	for _, srv := range h.mcp.List() {
+		if srv.Status == mcp.StatusConnecting {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) mcpContextWindow() int {
+	window, _ := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	return window
+}
+
+func (h *Host) mcpExposureDecision() mcp.ExposureDecision {
+	policy := h.mcpPolicy()
+	if h.mcp == nil {
+		return mcp.ExposureDecision{Mode: mcp.ExposureDirect, Configured: policy.ResolvedLoading(), WindowTokens: h.mcpContextWindow()}
+	}
+	schemas := h.mcp.ToolSchemas()
+	overrides := h.deferredOverrides()
+	disabled := h.effectiveDisabledTools()
+	window := h.mcpContextWindow()
+	if locked := h.lockedMCPExposureMode(); locked != "" {
+		return mcp.EvaluateWithLockedMode(schemas, locked, policy, overrides, disabled, window)
+	}
+	return mcp.ResolveExposure(schemas, policy, overrides, disabled, window)
+}
+
+func (h *Host) lockMCPExposure() mcp.ExposureMode {
+	h.toolExposureMu.RLock()
+	lockedMode := h.mcpExposureLocked
+	lockedDef := h.deferredLocked
+	h.toolExposureMu.RUnlock()
+
+	if lockedMode == "" {
+		decision := h.mcpExposureDecision()
+		lockedMode = decision.Mode
+		// If autoConnectMCP() is still connecting configured servers when Turn 1
+		// starts in auto mode, lock to deferred so late-connecting servers never
+		// dump schemas into req.Tools mid-session and invalidate the prompt cache.
+		if decision.Configured == setting.MCPToolLoadingAuto && lockedMode == mcp.ExposureDirect && h.mcpHasConnectingServers() {
+			lockedMode = mcp.ExposureDeferred
+		}
+	}
+	if lockedDef == nil {
+		lockedDef = make(map[string]bool)
+		if h.settings != nil {
+			maps.Copy(lockedDef, h.settings.DeferredTools())
+		} else {
+			maps.Copy(lockedDef, setting.WithDefaultDeferredTools(nil))
+		}
+	}
+
+	h.toolExposureMu.Lock()
+	if h.mcpExposureLocked == "" {
+		h.mcpExposureLocked = lockedMode
+	}
+	if h.deferredLocked == nil {
+		h.deferredLocked = lockedDef
+	}
+	mode := h.mcpExposureLocked
+	h.toolExposureMu.Unlock()
+	return mode
+}
+
+func (h *Host) mcpDirectTools() []core.Tool {
+	if h.mcp == nil {
+		return nil
+	}
+	return mcp.DirectTools(h.mcp, h.mcpExposureDecision().Mode, h.deferredOverrides(), h.effectiveDisabledTools())
+}
+
+func (h *Host) mcpDeferredActive(mode mcp.ExposureMode, overrides, disabled map[string]bool) bool {
+	if h.mcp == nil || !h.mcp.HasConfiguredServers() {
+		return false
+	}
+	if mode == mcp.ExposureDeferred {
+		return true
+	}
+	for name, deferred := range overrides {
+		if deferred && mcp.IsMCPTool(name) && !disabled[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) builtinCatalogFunc() func() string {
+	if h.isDeskHost() {
+		return nil
+	}
+	return func() string {
+		if h.subagents == nil {
+			return ""
+		}
+		return h.subagents.AgentCatalog()
+	}
+}
+
+func (h *Host) deferredStaticSchemas(overrides, disabled map[string]bool) (schemas []core.ToolSchema, tokens int) {
+	if len(overrides) == 0 {
+		return nil, 0
+	}
+	base := (&tool.Set{
+		Disabled:     disabled,
+		AgentCatalog: h.builtinCatalogFunc(),
+	}).Tools()
+	for _, s := range base {
+		if overrides[s.Name] {
+			schemas = append(schemas, s)
+			tokens += core.EstimateToolSchemaTokens(s)
+		}
+	}
+	for _, t := range h.deskNativeTools() {
+		s := t.Schema()
+		if !disabled[s.Name] && overrides[s.Name] {
+			schemas = append(schemas, s)
+			tokens += core.EstimateToolSchemaTokens(s)
+		}
+	}
+	return schemas, tokens
+}
+
+func (h *Host) deferredDirectoryReminder() string {
+	overrides := h.deferredOverrides()
+	disabled := h.effectiveDisabledTools()
+	mode := h.mcpExposureDecision().Mode
+	return formatDeferredDirectory(h.mcp, mode, overrides, disabled, func() []core.ToolSchema {
+		schemas, _ := h.deferredStaticSchemas(overrides, disabled)
+		return schemas
+	}())
+}
+
+func formatDeferredDirectory(servers *mcp.ServerSet, mode mcp.ExposureMode, overrides, disabled map[string]bool, staticSchemas []core.ToolSchema) string {
+	all := make([]core.ToolSchema, 0, len(staticSchemas))
+	all = append(all, staticSchemas...)
+	if servers != nil {
+		_, deferredMCP := mcp.PartitionTools(servers.ToolSchemas(), mode, overrides, disabled)
+		all = append(all, deferredMCP...)
+	}
+	return tool.FormatDeferredReminder(all, disabled[tool.ToolToolCall])
 }
 
 func (h *Host) refreshMemoryContext(cwd, loadReason string) {
@@ -244,37 +462,46 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 // promptParams builds the side-effect-free system prompt and toolset inputs
 // shared by buildRuntimeParams and /context accounting.
 func (h *Host) promptParams() runtime.BuildParams {
-	var mcpTools []core.Tool
-	if h.mcp != nil {
-		mcpTools = mcp.AsCoreTools(h.mcp.ToolSchemas(), h.mcp)
-	}
-	var agentCatalog func() string
+	decision := h.mcpExposureDecision()
+	mode := decision.Mode
+	overrides := maps.Clone(h.deferredOverrides())
+	disabled := maps.Clone(h.effectiveDisabledTools())
+	servers := h.mcp
+	mcpDirect := mcp.DirectTools(servers, mode, overrides, disabled)
+	staticDeferred, _ := h.deferredStaticSchemas(overrides, disabled)
+
+	agentCatalog := h.builtinCatalogFunc()
 	skills := h.skills
 	groupRoster := group.Roster
-	if !h.isDeskHost() {
-		agentCatalog = func() string {
-			if h.subagents == nil {
-				return ""
-			}
-			return h.subagents.AgentCatalog()
-		}
-	} else {
+	if h.isDeskHost() {
 		skills = nil
 		groupRoster = nil
 	}
+
+	// Capture immutable snapshots so tool/compaction goroutines never race on Host fields.
+	deferredMCPFn := func() []core.Tool {
+		return mcp.DeferredTools(servers, mode, overrides, disabled)
+	}
+	deferredDirFn := func() string {
+		return formatDeferredDirectory(servers, mode, overrides, disabled, staticDeferred)
+	}
 	return runtime.BuildParams{
-		CWD:            h.cwd,
-		Persona:        h.personaPrompt(),
-		AgentCatalog:   agentCatalog,
-		DisabledTools:  h.effectiveDisabledTools(),
-		MCPTools:       mcpTools,
-		NativeTools:    h.deskNativeTools(),
-		AutoMemory:     h.currentAutoMemory(),
-		Skills:         skills,
-		GroupRoster:    groupRoster,
-		DeskReminder:   h.deskReminder,
-		SubagentModels: h.subagentModelsReminder,
-		DocsDir:        runtime.EnsureDocsDir(),
+		CWD:               h.cwd,
+		Persona:           h.personaPrompt(),
+		AgentCatalog:      agentCatalog,
+		DisabledTools:     disabled,
+		DeferredTools:     overrides,
+		DeferredActive:    h.mcpDeferredActive(mode, overrides, disabled),
+		DeferredMCP:       deferredMCPFn,
+		MCPTools:          mcpDirect,
+		NativeTools:       h.deskNativeTools(),
+		AutoMemory:        h.currentAutoMemory(),
+		Skills:            skills,
+		GroupRoster:       groupRoster,
+		DeskReminder:      h.deskReminder,
+		SubagentModels:    h.subagentModelsReminder,
+		DeferredDirectory: deferredDirFn,
+		DocsDir:           runtime.EnsureDocsDir(),
 	}
 }
 
@@ -885,16 +1112,18 @@ func (h *Host) contextUsage() chat.ContextUsage {
 	if sys == nil || tools == nil {
 		params := h.promptParams()
 		usage.SystemPrompt = ai.EstimateTokens(params.System().Prompt())
-		for _, schema := range params.Schemas() {
-			usage.Tools += ai.EstimateTokens(hostToolSchemaWire(schema))
-		}
-		for _, t := range params.MCPTools {
-			usage.MCPTools += ai.EstimateTokens(hostToolSchemaWire(t.Schema()))
+		for _, schema := range params.ToolSchemas() {
+			size := core.EstimateToolSchemaTokens(schema)
+			if mcp.IsMCPTool(schema.Name) {
+				usage.MCPTools += size
+			} else {
+				usage.Tools += size
+			}
 		}
 	} else {
 		usage.SystemPrompt = ai.EstimateTokens(sys.Prompt())
 		for _, t := range tools.All() {
-			size := ai.EstimateTokens(hostToolSchemaWire(t.Schema()))
+			size := core.EstimateToolSchemaTokens(t.Schema())
 			if mcp.IsMCPTool(t.Schema().Name) {
 				usage.MCPTools += size
 				continue
@@ -902,6 +1131,10 @@ func (h *Host) contextUsage() chat.ContextUsage {
 			usage.Tools += size
 		}
 	}
+	defBuiltins, defBuiltinTok := h.deferredStaticSchemas(h.deferredOverrides(), h.effectiveDisabledTools())
+	decision := h.mcpExposureDecision()
+	usage.DeferredTools = len(defBuiltins) + decision.DeferredTools
+	usage.DeferredTokens = defBuiltinTok + decision.DeferredTokens
 
 	for _, msg := range messages {
 		addHostContextUsage(&usage, hostMessageWire(msg))
@@ -930,14 +1163,6 @@ func addHostContextUsage(usage *chat.ContextUsage, text string) {
 	if conversation > 0 {
 		usage.Messages += conversation
 	}
-}
-
-func hostToolSchemaWire(schema core.ToolSchema) string {
-	encoded, err := json.Marshal(schema)
-	if err != nil {
-		return schema.Name + schema.Description
-	}
-	return string(encoded)
 }
 
 func hostMessageWire(msg core.Message) string {

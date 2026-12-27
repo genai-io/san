@@ -787,6 +787,7 @@ func (h *Host) applyMainSlotLive() {
 	if h.hooks != nil && h.currentModel != nil {
 		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
+	h.unlockToolExposure()
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
@@ -829,6 +830,7 @@ func (h *Host) activateAutoMain() error {
 	if h.hooks != nil && h.currentModel != nil {
 		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
+	h.unlockToolExposure()
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)
@@ -887,6 +889,7 @@ func (h *Host) switchModelErr(picked overlay.ModelChoice) error {
 	if h.hooks != nil {
 		apphook.Bind(h.hooks, h.provider, h.session, h.currentModel.ModelID, h.modelRouter())
 	}
+	h.unlockToolExposure()
 	h.rebuildAutopilotJudge()
 	h.reconfigureAgentTool()
 	h.syncSubscriptionUsage(false)

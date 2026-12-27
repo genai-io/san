@@ -43,6 +43,11 @@ func RunHeadless(ctx context.Context, p BuildParams, message core.Message, onTex
 	// A run without them answers differently in the same repo, which is the
 	// one thing a headless run must not do.
 	message = withInstructions(p.CWD, prepared.Message)
+	if p.DeferredDirectory != nil {
+		if dir := reminder.WrapWithSource(p.DeferredDirectory(), reminder.ProviderDeferredTools); dir != "" {
+			message.Content = reminder.AppendBlocks(message.Content, dir)
+		}
+	}
 
 	if onText != nil {
 		caller := p.OnEvent

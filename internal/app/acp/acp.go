@@ -152,6 +152,9 @@ type acpSession struct {
 	reminders          *reminder.Queue
 	toolResponses      sync.Map
 	mcp                *mcp.ServerSet
+	mcpPolicy          setting.MCPPolicy
+	deferredOverrides  map[string]bool
+	mcpExposureLocked  mcp.ExposureMode
 	permissions        *acpPermissions
 	commands           *command.Registry
 	lastSentCommands   []command.Info // Last command list sent to the client; unchanged lists are not resent.
@@ -281,6 +284,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		}
 		return s.modelRouter.SubagentAutoPoolReminder()
 	})
+	s.reminders.Register(reminder.ProviderDeferredTools, s.deferredDirectoryReminder)
 	if err := s.nativeSession.Validate(); err != nil {
 		_ = servers.Close()
 		return protocol.NewSessionResponse{}, err
@@ -306,10 +310,13 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		memory = setting.MemoryStoreFor(req.CWD)
 	}
 	policy := s.permissions.ForDirectory(req.CWD)
+	s.mcpPolicy = setting.New(settings).MCP()
+	s.deferredOverrides = setting.New(settings).DeferredTools()
 	s.runtimeBuildParams = agentruntime.BuildParams{SessionID: opened.ID(), CWD: req.CWD, DocsDir: agentruntime.EnsureDocsDir(), Provider: h.provider, ModelID: modelID,
 		MaxTokens: setting.DefaultMaxTokens, Skills: skills, Plugins: plugins, PluginRoot: s.runtime.PluginRoot,
-		MCPTools:  mcp.AsCoreTools(servers.ToolSchemas(), servers),
-		FileViews: fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,
+		DeferredTools: s.deferredOverrides,
+		DeferredMCP:   s.mcpDeferredTools,
+		FileViews:     fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,
 		ToolResponse: func(callID string, response any) { s.toolResponses.Store(callID, response) },
 		Tasks:        tasks, NativeTools: tasks.Tools(),
 		PermissionRules:  policy.Decide,
@@ -325,6 +332,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 			}
 			return s.modelRouter.SubagentAutoPoolReminder()
 		},
+		DeferredDirectory: s.deferredDirectoryReminder,
 	}
 	s.refreshRuntimeModels(ctx)
 	if history != nil {
@@ -364,6 +372,8 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		s.runtimeBuildParams.AskUser = s.input.ask
 		s.runtimeBuildParams.BashPromptResponder = s.input.responder
 	}
+	s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
+	s.runtimeBuildParams.MCPTools = s.mcpDirectTools()
 	s.refreshMemory()
 	source := "startup"
 	if history != nil {
@@ -386,6 +396,9 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 		return protocol.NewSessionResponse{}, err
 	}
 	if history != nil {
+		s.lockMCPExposure()
+		s.runtimeBuildParams.DeferredActive = s.mcpDeferredActive()
+		s.runtimeBuildParams.MCPTools = s.mcpDirectTools()
 		if err := s.configureAgents(); err != nil {
 			_ = s.closeRuntime()
 			return protocol.NewSessionResponse{}, err

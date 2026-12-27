@@ -84,13 +84,21 @@ func AsCoreTools(schemas []core.ToolSchema, servers *ServerSet) []core.Tool {
 	if servers == nil {
 		return nil
 	}
-	out := make([]core.Tool, 0, len(schemas)+2)
+	out := asServerTools(schemas, servers)
+	out = append(out, ResourceTools(servers)...)
+	return out
+}
+
+func asServerTools(schemas []core.ToolSchema, servers *ServerSet) []core.Tool {
+	if servers == nil || len(schemas) == 0 {
+		return nil
+	}
+	out := make([]core.Tool, 0, len(schemas))
 	for _, schema := range schemas {
 		if !IsMCPTool(schema.Name) {
 			continue
 		}
 		out = append(out, &mcpCoreTool{schema: schema, servers: servers})
 	}
-	out = append(out, ResourceTools(servers)...)
 	return out
 }

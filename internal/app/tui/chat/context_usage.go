@@ -21,12 +21,14 @@ type ContextUsage struct {
 	Overridden          bool
 	ContextTokens       int
 
-	SystemPrompt int
-	Tools        int
-	MCPTools     int
-	Skills       int
-	MemoryFiles  int
-	Messages     int
+	SystemPrompt   int
+	Tools          int
+	MCPTools       int
+	DeferredTools  int
+	DeferredTokens int
+	Skills         int
+	MemoryFiles    int
+	Messages       int
 }
 
 type contextCategory struct {
@@ -217,6 +219,9 @@ func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 		for _, r := range legend {
 			labelW = max(labelW, ansi.Width(r.label))
 		}
+		if u.DeferredTools > 0 {
+			labelW = max(labelW, ansi.Width("Deferred tools"))
+		}
 		for i, r := range legend {
 			glyph := "█"
 			if i == freeRow {
@@ -228,6 +233,15 @@ func (v *ContextUsageView) Render(ctx tui.RenderContext, width int) []string {
 			}
 			chip := th.Fg(r.color, glyph)
 			rows = append(rows, ansi.Truncate(pad+formatAlignedRow(chip, r.label, labelW+alignedRowMinGap, numbers), innerW, "…"))
+		}
+		if u.DeferredTools > 0 {
+			defLabel := "Deferred tools"
+			summary := fmt.Sprintf("%d tools · 0 in prompt (~%s saved)", u.DeferredTools, FormatTokenCount(u.DeferredTokens))
+			if u.DeferredTools == 1 {
+				summary = fmt.Sprintf("1 tool · 0 in prompt (~%s saved)", FormatTokenCount(u.DeferredTokens))
+			}
+			chip := th.Fg(th.Muted, "◌")
+			rows = append(rows, ansi.Truncate(pad+formatAlignedRow(chip, defLabel, labelW+alignedRowMinGap, th.Fg(th.Muted, summary)), innerW, "…"))
 		}
 		rows = append(rows, renderGutteredProseLines(pad, pad, muted, u.footer(), innerW)...)
 		rows = append(rows, "")

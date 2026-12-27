@@ -14,9 +14,9 @@ San keeps the start of each request unchanged when it can, so the provider can r
 
 | Request field | What goes in it |
 |---|---|
-| `tools` | Schemas for the tools San advertises, including enabled MCP tools. |
+| `tools` | Direct/pinned tool schemas, plus `ToolSearch`/`ToolCall` when deferred loading is active. |
 | `system` | **Agent instructions** (identity, behavior, San's rules) and the **static environment** (platform, shell). A Persona can add guidance but cannot remove San's base rules. |
-| `messages` | User input, assistant replies, tool results, and reminders (volatile `date`/`cwd`, project instructions, skill descriptions, recalled note previews). |
+| `messages` | User input, assistant replies, tool results, and reminders (volatile `date`/`cwd`, project instructions, skill descriptions, deferred tool bare-name directory, recalled note previews). |
 
 In main sessions, `date` and `cwd` travel as `environment` reminders rather than in `system`, so directory changes and midnight rollovers do not invalidate the cached prefix (subagents still carry them in their own `system`). Check Git branch and status on demand. Anthropic caches prefixes in `tools → system → messages` order: changing a tool schema can invalidate the rest. Use `cache_read` to verify reuse.
 

@@ -91,3 +91,23 @@ func TestContextUsageViewDistinctCategoryColorsAndWidthClamp(t *testing.T) {
 		}
 	}
 }
+
+func TestContextUsageViewRendersDeferredToolsSummary(t *testing.T) {
+	v := NewContextUsageView(ContextUsage{
+		ModelName:      "claude-sonnet-4-6",
+		ContextWindow:  200000,
+		ContextBudget:  184000,
+		SystemPrompt:   3000,
+		Tools:          4500,
+		MCPTools:       340,
+		DeferredTools:  53,
+		DeferredTokens: 29600,
+		Messages:       12000,
+	})
+	plain := ansi.Strip(strings.Join(v.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
+	for _, want := range []string{"Deferred tools", "53 tools", "0 in prompt", "29.6k saved"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("missing %q in context view:\n%s", want, plain)
+		}
+	}
+}

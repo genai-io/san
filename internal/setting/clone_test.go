@@ -27,6 +27,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		Env:                     map[string]string{"K": "v"},
 		EnabledPlugins:          map[string]bool{"p": true},
 		DisabledTools:           map[string]bool{"WebFetch": true},
+		DeferredTools:           map[string]bool{"Cron": true, "mcp__codegraph__explore": false},
 		Theme:                   "dark",
 		SearchProvider:          "exa",
 		AllowBypass:             &yes,
@@ -42,6 +43,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		StreamIdleTimeout:       "2m",
 		HookUITimeout:           "30s",
 		Compaction:              &core.CompactionPolicy{Percent: 75, TokensK: 100},
+		MCP:                     &MCPPolicy{ToolLoading: MCPToolLoadingDeferred, AutoDeferTools: &three, AutoDeferPercent: &three},
 		ContextBar:              &yes,
 		GitBar:                  &yes,
 		ThinkingDisplay:         ThinkingDisplayCollapsed,
@@ -67,13 +69,15 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		t.Fatalf("Clone differs from its source:\n got %+v\nwant %+v", dst, src)
 	}
 	*dst.BashPreviewLines = 9
+	*dst.MCP.AutoDeferTools = 99
+	dst.DeferredTools["Cron"] = false
 	*dst.Desk.AutoJoin = false
 	dst.Permissions.Allow[0] = "changed"
 	dst.Env["K"] = "changed"
 	dst.Models[SlotCompaction] = ModelConfig{Model: "changed"}
 	dst.Auto[1].Efforts[0] = "changed"
 	dst.Hooks["PreToolUse"][0].Hooks[0].Command = "changed"
-	if *src.BashPreviewLines != 3 || !*src.Desk.AutoJoin || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
+	if *src.BashPreviewLines != 3 || *src.MCP.AutoDeferTools != 3 || !src.DeferredTools["Cron"] || !*src.Desk.AutoJoin || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
 		t.Fatal("Clone shares storage with its source")
 	}
 }

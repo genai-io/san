@@ -64,13 +64,16 @@ type BuildParams struct {
 	// from the active persona. Empty fields keep San's built-in defaults.
 	Persona system.Persona
 
-	DisabledTools map[string]bool
-	MCPTools      []core.Tool
-	NativeTools   []core.Tool     // host-owned tools, subject to the same permission gate
-	Tasks         *task.RunSet    // nil retains the native default
-	Skills        *skill.Registry // nil retains the native default
-	Plugins       *plugin.Registry
-	PluginRoot    func() string // optional session-owned invocation scope
+	DisabledTools  map[string]bool
+	DeferredTools  map[string]bool // true defers built-in/native tools behind ToolSearch/ToolCall
+	DeferredActive bool            // keeps ToolSearch/ToolCall registered for deferred MCP sessions
+	DeferredMCP    func() []core.Tool
+	MCPTools       []core.Tool
+	NativeTools    []core.Tool     // host-owned tools, subject to the same permission gate
+	Tasks          *task.RunSet    // nil retains the native default
+	Skills         *skill.Registry // nil retains the native default
+	Plugins        *plugin.Registry
+	PluginRoot     func() string // optional session-owned invocation scope
 
 	AutoMemory AutoMemoryConfig
 	// CompactionPolicy is read before inference; nil uses the default policy.
@@ -123,6 +126,8 @@ type BuildParams struct {
 	DeskReminder func() string
 	// SubagentModels supplies the main session's Auto subagent model pool reminder, if any.
 	SubagentModels func() string
+	// DeferredDirectory supplies the bare-name directory of deferred built-in and MCP tools.
+	DeferredDirectory func() string
 	// DocsDir points to San's materialized local docs directory (e.g. ~/.san/docs)
 	// so main sessions can read San documentation on demand.
 	DocsDir string
@@ -175,18 +180,34 @@ func (p BuildParams) Schemas() []core.ToolSchema {
 }
 
 // ToolSchemas returns the tool definitions an agent built from p sends, MCP
-// tools included, in the order it sends them.
+// tools and ToolSearch/ToolCall included, in the order it sends them.
 func (p BuildParams) ToolSchemas() []core.ToolSchema {
 	tools := tool.AdaptToolRegistry(p.Schemas(), func() string { return p.CWD })
-	p.addTools(tools)
+	p.applyTools(tools)
 	return tools.Schemas()
 }
 
-func (p BuildParams) addTools(tools *core.Tools) {
-	for _, t := range p.NativeTools {
-		if !p.DisabledTools[t.Schema().Name] {
-			tools.Add(t, "native:"+t.Schema().Name)
+func (p BuildParams) applyTools(tools *core.Tools) func() []core.Tool {
+	var deferredStatic []core.Tool
+	if len(p.DeferredTools) > 0 {
+		for _, t := range tools.All() {
+			name := t.Schema().Name
+			if p.DeferredTools[name] {
+				deferredStatic = append(deferredStatic, t)
+				tools.Remove(name, "deferred:"+name)
+			}
 		}
+	}
+	for _, t := range p.NativeTools {
+		name := t.Schema().Name
+		if p.DisabledTools[name] {
+			continue
+		}
+		if p.DeferredTools[name] {
+			deferredStatic = append(deferredStatic, t)
+			continue
+		}
+		tools.Add(t, "native:"+name)
 	}
 	for _, t := range p.MCPTools {
 		if p.DisabledTools[t.Schema().Name] {
@@ -194,6 +215,56 @@ func (p BuildParams) addTools(tools *core.Tools) {
 		}
 		tools.Add(t, "mcp:"+t.Schema().Name)
 	}
+	hasDeferredMCP := p.DeferredActive || (p.DeferredMCP != nil && len(p.DeferredMCP()) > 0)
+	if len(deferredStatic) > 0 || hasDeferredMCP {
+		deferredMCP := p.DeferredMCP
+		catalog := func() []core.Tool {
+			var extra []core.Tool
+			if deferredMCP != nil {
+				extra = deferredMCP()
+			}
+			out := make([]core.Tool, 0, len(deferredStatic)+len(extra))
+			out = append(out, deferredStatic...)
+			out = append(out, extra...)
+			return out
+		}
+		if p.DisabledTools[tool.ToolToolCall] {
+			// Promote mode: ToolCall is disabled, so ToolSearch loads matched
+			// deferred tools directly into req.Tools for native invocation.
+			searchTool := tool.NewDeferredSearchTool(catalog, func(item core.Tool) {
+				tools.Add(item, "promoted:"+item.Schema().Name)
+			})
+			tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
+			return nil
+		}
+		searchTool, callTool := tool.NewDeferredTools(catalog)
+		tools.Add(searchTool, "deferred:"+tool.ToolToolSearch)
+		tools.Add(callTool, "deferred:"+tool.ToolToolCall)
+		return catalog
+	}
+	return nil
+}
+
+// DeferredBuiltinNames returns the enabled built-in/native tool names that
+// BuildParams defers behind ToolSearch/ToolCall, so subagent parent ceilings
+// remain intact even when main defers a built-in tool.
+func (p BuildParams) DeferredBuiltinNames() []string {
+	if len(p.DeferredTools) == 0 {
+		return nil
+	}
+	var out []string
+	for _, s := range p.Schemas() {
+		if p.DeferredTools[s.Name] {
+			out = append(out, s.Name)
+		}
+	}
+	for _, t := range p.NativeTools {
+		name := t.Schema().Name
+		if !p.DisabledTools[name] && p.DeferredTools[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 type buildOption func(*core.Config, *llm.Client)
@@ -311,7 +382,7 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		return ag.Messages()
 	}))
 	tools := tool.AdaptToolRegistry(schemas, cwdFunc, adaptOpts...)
-	p.addTools(tools)
+	deferredCatalog := p.applyTools(tools)
 
 	compactClient := client
 	if p.CompactClient != nil {
@@ -394,12 +465,25 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		if p.SubagentModels != nil {
 			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.SubagentModels(), reminder.ProviderSubagentModels))
 		}
+		if p.DeferredDirectory != nil {
+			result.Reminders = append(result.Reminders, reminder.WrapWithSource(p.DeferredDirectory(), reminder.ProviderDeferredTools))
+		}
 		return result, nil
 	}
 
 	permissionGate := tool.HookedPermission(p.HookEngine, pg)
 	if p.recorder != nil {
 		permissionGate = tool.HookedPermission(p.HookEngine, pg, p.recorder.RecordPermission)
+	}
+	if deferredCatalog != nil {
+		permissionGate = tool.GateDeferredTarget(permissionGate, func(name string) bool {
+			for _, item := range deferredCatalog() {
+				if item.Schema().Name == name {
+					return true
+				}
+			}
+			return false
+		})
 	}
 	if err := p.recordCatalogues(sys, tools); err != nil {
 		pg.Close()
