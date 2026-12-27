@@ -1,6 +1,6 @@
 # Tool Loading, ToolScript (Code Mode), and MCP
 
-[简体中文](tool-loading-and-mcp.zh.md) · [Blog introduction](../blogs/tool-loading-and-mcp.md)
+[简体中文](tool-loading-and-mcp.zh.md) · Blogs: [Deferred tool loading & MCP](../blogs/tool-loading-and-mcp.md) · [ToolScript (Code Mode)](../blogs/toolscript-code-mode.md)
 
 San keeps the initial model context lean by exposing a small core of built-in tools directly and deferring optional built-ins and large MCP toolsets behind on-demand discovery. The same mechanism works uniformly across every LLM provider San supports while preserving prompt cache stability across turns.
 
@@ -73,7 +73,8 @@ Scripts run ES2023 async JavaScript with three host bindings:
 `/mcp` opens San's standalone **`MCP Servers`** management panel with two fixed-height tabs:
 
 - **`Servers`**: live search (`Type to filter servers...`), aligned `Name` / `Scope` / capability-and-token summary (`tools`, `skills`, `prompts`, `resources`, `~tokens`), rich 2-line detail footer (transport + full command/URL, exposed tools/skills/prompts or exact error), and keyboard actions:
-  - `Enter` / `Ctrl+R`: connect or reconnect asynchronously
+  - `Enter` (connected) / `→` (any server): expand the server detail view (`⬡ MCP Servers › <server>`) to browse all exposed Tools, Skills, Prompts, Resources, or multi-line errors (`←` / `Esc` returns)
+  - `Enter` (disconnected/error) / `Ctrl+R`: connect or reconnect asynchronously
   - `Ctrl+D` (twice): disconnect (also cancels an in-flight connection)
   - `Ctrl+X` (twice): remove from `mcp.json` (plugin-managed servers are protected and labeled `plugin`)
 - **`Add`**: interactive form to configure `Name`, `Transport` (`stdio` / `http` / `sse`), `Command` or `URL`, and `Scope` (`project`, `local`, `user`), then save and connect immediately (`Enter` / `Ctrl+S`, with bracketed paste support).

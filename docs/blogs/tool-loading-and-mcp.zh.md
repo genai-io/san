@@ -1,54 +1,129 @@
-# 只在需要时进入上下文：San 的工具按需加载、Code Mode 与 MCP 技能
+# 只在需要时进入上下文：San 的按需工具加载与 MCP 管理
 
-[English](tool-loading-and-mcp.md)
+[English](tool-loading-and-mcp.md) · 系列下一篇：[ToolScript（Code Mode）沙箱编排](toolscript-code-mode.zh.md)
 
-给 Coding Agent 接上三四个 MCP 服务后，很多开销其实在你发第一句话之前就已经产生了：四五十个甚至上百个工具 schema 直接塞进 `req.Tools`，每一轮对话白白消耗一两万 token——哪怕当前任务只用到 `Read`、`Edit` 和 `Bash`。更糟的是，如果某个 MCP 服务晚连上，或者对话中途工具列表发生变化，模型供应商的 Prompt Cache 会直接失效，前面缓存的上下文全部重新计费。
+给 Coding Agent 接上三四个 MCP 服务（GitHub、Linear、Sentry、数据库工具……）后，还没开始写第一行代码，上下文就已经先被吃掉一大截：五六十个工具 schema 全部塞进 `req.Tools`，每轮对话白白消耗 12,000–20,000 token——哪怕你只是让它用 `Read` 和 `Edit` 改一个拼写错误。更隐蔽的问题是：一旦某个服务在第 2 轮才连上，或者对话中途工具列表发生变化，模型供应商的 Prompt Cache 会瞬间失效，整段历史上下文被迫重新计费。
 
-San 的工具与 MCP 演进围绕一个核心目标展开：**不绑定特定模型厂商的私有 API、不修改标准 `mcp.json`，把上下文开销和缓存抖动降到最低。**
+San 的工具按需加载与 MCP 管理体系瞄准三个目标：**首轮极轻、全供应商通用且稳定命中 Prompt Cache、同时保持 `mcp.json` 100% 标准格式。**
 
-## 精简起步，按需披露
+## 一眼看清省掉了多少 token
 
-启动时，San 只把 7 个核心内置工具直接放进 `req.Tools`（`Read`、`Edit`、`Write`、`Bash`/`PowerShell`、`Skill`、`AskUserQuestion`、`Subagent`）。其余可选内置工具（`WebFetch`、`WebSearch`、`Peer`、`GenerateImage`）默认**延迟加载（`deferred`）**，启动时占 `0` schema token；MCP 服务默认走 `auto` 策略——工具数少时直载，超过 `15` 个工具或超过上下文窗口 `5%` 时自动切换为延迟加载。
+以一个挂载 3 个 MCP 服务（约 45 个外部工具）的工作区为例，对比第 1 轮送进 `req.Tools` 的内容：
 
-延迟加载并不意味着隐藏不可用。San 会在紧凑的 reminder 中列出工具名，并通过 **`ToolSearch`** 按需发现：
+```text
+传统全量直载
+  11 个内置工具 + 45 个 MCP 工具  ──▶  每轮固定消耗 ~16,400 schema tokens
+  第 2 轮新连上 MCP 服务          ──▶  req.Tools 变化 ──▶ Prompt Cache 失效
 
-- **Proxy 模式（`proxy (+ ToolCall)`，默认）**：`ToolSearch` 查出 schema 后，由 `ToolCall` 代理执行。整个会话期间 `req.Tools` 保持字节级不变，跨所有供应商稳定命中 Prompt Cache。
-- **Promote 模式（`promote`）**：在 `/tools` → `Policy` 切到 `promote`，`ToolCall` 关闭，由 `ToolSearch` 把命中的 schema 直接展开进 `req.Tools`。
-- **统一三态与钉死**：所有内置工具和 MCP 工具在 `/tools` 中共用同一套三态开关（`direct ⇄ deferred ⇄ off`）。即使全局处于延迟模式，也可以把高频 MCP 工具钉死为 `★ direct`；想一次性全部直载时，只需把 `Tool loading` 切到 `direct`。
-
-会话中途调整策略不会立刻破坏已经预热的缓存——San 会锁定当前暴露集，直到下一次自然的缓存边界（`/compact`、切换物理 `/model`、`/clear` 或新会话）才统一切换。
-
-## 当单次调用不够用：`ToolScript`（Code Mode）
-
-按需加载解决了 **schema 膨胀**，但多步任务里还有另一重开销——**中间结果膨胀**。比如“拉取 20 个 PR、并发查它们的 CI 状态、只挑出失败的 2 个”，传统方式要来回四五轮，把几十 KB 的原始 JSON 全部灌进模型上下文。
-
-在 `/tools` → `Policy` 打开 **`ToolScript (Code Mode)`** 后，模型可以写一小段异步 JavaScript，在纯 Go `wazero` + QuickJS WebAssembly 沙箱内一次跑完（无文件系统、无环境变量、无裸网络）：
-
-```js
-const prs = await tools.call("mcp__github__list_prs", { repo: "genai-io/san", state: "open", per_page: 20 });
-const stale = prs.filter(p => Date.now() - Date.parse(p.updated_at) > 86400e3);
-const checks = await Promise.all(
-  stale.map(p => tools.call("mcp__github__get_checks", { repo: "genai-io/san", pr: p.number }))
-);
-return stale
-  .filter((_, i) => checks[i].conclusion === "failure")
-  .map(p => ({ pr: p.number, title: p.title, author: p.user.login }));
+San 按需延迟加载（默认 "auto" 策略）
+  7 个核心内置工具                ──▶  ~3,100 schema tokens（Read/Edit/Write/Bash/Skill/Ask/Subagent）
+  4 个可选内置 + 45 个 MCP 工具   ──▶  启动占 0 schema tokens（仅紧凑 reminder 列出工具名）
+  ToolSearch + ToolCall 代理      ──▶  整个会话 req.Tools 字节级不变，缓存持续命中
 ```
 
-几十 KB 原始响应全部留在沙箱里消化，返回给模型的只有最终精简的 2 行结果。由于 `tools.call` 走的是 San 正常的工具注册表，`ToolScript` 可以同时编排 **MCP 工具与内置工具**（`Read`、`Edit`、`Bash` 等），而且每一条内部调用都同样经过 `PermissionGate` 与 `PreToolUse` / `PostToolUse` Hook 审批。
+随时在终端输入 `/context`，就能看到直载工具实际消耗的 token 与延迟加载省下的 token 账本。
 
-## Skills over MCP：先校验完整性，再交给模型
+## 两种延迟执行模式：Proxy 与 Promote
 
-外部服务除了提供工具，还常需要附带团队的工作流说明。San 实现了 **SEP-2640（Skills over MCP）**：声明 `io.modelcontextprotocol/skills` 扩展的 MCP 服务会自动把远端技能（`<server>:<name>`）以最低优先级接入技能目录 reminder——本地技能永远优先，静态 system prompt 也不受影响。
+当模型需要调用某个延迟工具（无论是内置的 `WebSearch`、`Peer`，还是外部的 `mcp__github__list_prs`）时，先通过 `ToolSearch` 检索；接下来的执行方式在 `/tools` → `Policy` 一键切换：
 
-拉取远端 `SKILL.md` 及通过 `ReadMcpResource` 读取附带参考文件时，San 强制执行 fail-closed 字节大小与 SHA-256 摘要校验，任何篡改或不一致都会在进入模型上下文前直接拦截。
+```text
+  Proxy 模式（默认 —— 跨所有供应商稳定保缓存）
+    Model ──▶ ToolSearch("github pr") ──▶ 在工具结果中返回匹配 schema
+    Model ──▶ ToolCall("mcp__github__list_prs", args) ──▶ PermissionGate ──▶ MCP 服务
+    效果：整个会话期间 req.Tools 从不改动，Prompt Cache 零抖动
 
-## 两个清晰的面板，加上 CLI 调试能力
+  Promote 模式（免代理直调）
+    Model ──▶ ToolSearch("github pr") ──▶ 将命中的 schema 直接展开进 req.Tools
+    Model ──▶ 下一轮直接调用 mcp__github__list_prs(args)
+```
 
-管理工具暴露策略和管理 MCP 连接是两件不同的事，San 将它们拆成两个各司其职的界面：
+- **统一三态控制**：所有内置工具与 MCP 工具共用一套开关（`● direct` ⇄ `◐ deferred` ⇄ `○ off`）。即使全局处于延迟模式，也能把高频 MCP 工具单独钉死为 `★ direct`；想一次性全部直载时，只需把 `Tool loading` 切到 `direct`。
+- **缓存边界锁定**：会话中途在 `/tools` 修改策略会立即落盘并标出 `*` 待生效，直到下一次自然缓存边界（`/compact`、切换物理 `/model`、`/clear` 或新会话）才统一切换，绝不中途击穿缓存。
 
-- **`/tools`（`Tools` | `Policy`）**：搜索并切换任意内置/MCP 工具的三态，或调整 `Tool loading`、`ToolSearch` 与 `ToolScript`。
-- **`/mcp`（`Servers` | `Add`）**：查看所有已配置服务、工具/技能/提示词数量、token 估算与报错详情，支持搜索、异步连接/重连、断开、移除，以及在 `Add` 页直接添加新的 `stdio` / `http` / `sse` 服务。
-- **`san mcp tools` 与 `san mcp call`**：不用进交互界面，直接从终端查看实时 schema 与 token 预算，或单点调用某个 MCP 工具调试。
+## 两个各司其职的终端面板：`/tools` 与 `/mcp`
 
-想查看全部配置项、资源护栏与细节机制，请继续阅读[工具按需加载、ToolScript 与 MCP 完整文档](../features/tool-loading-and-mcp.zh.md)。
+管理工具策略和管理 MCP 连接是两件事，San 把它们拆成两个等高、零抖动的原生卡片面板：
+
+### `/tools`：统一工具开关与加载策略
+
+```text
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│  ⚒ Tools   Loading: auto (MCP direct) · ToolCall proxy · Code Mode on                │
+│                                                                                      │
+│    TOOLS      POLICY                                                                 │
+│  ──────────────────────────────────────────────────────────────────────────────────  │
+│                                                                                      │
+│  ▎ Tool loading                                                            ‹ auto ›  │
+│      ↳ MCP tools limit                                                   15 tools    │
+│      ↳ MCP context limit                                              5% (~10.0k)    │
+│    ToolSearch                                                  proxy (+ ToolCall)    │
+│    ToolScript (Code Mode)                                                      on    │
+│                                                                                      │
+│  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄  │
+│    Defer optional built-ins (WebSearch, WebFetch, Peer, GenerateImage) and           │
+│    auto-defer MCP tools above the limits below.                                      │
+│  ──────────────────────────────────────────────────────────────────────────────────  │
+│  ↑/↓ navigate · ←/→ or Enter adjust · Tab Tools · Esc close                          │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `/mcp`：搜索、添加、连接，以及展开查看每个服务的全部能力
+
+`/mcp`（`Servers` | `Add`）支持实时搜索服务、在面板内直接添加 `stdio` / `http` / `sse` 服务（支持粘贴与工作区信任校验）、异步连接与随时取消连接；在任意服务上按 **`Enter`**（或 `→`），可以直接展开查看它暴露的全部 Tools、Skills、Prompts、Resources 与完整报错：
+
+```text
+╭──────────────────────────────────────────────────────────────────────────────────────╮
+│  ⬡ MCP Servers  ›  demo                                                              │
+│  ──────────────────────────────────────────────────────────────────────────────────  │
+│                                                                                      │
+│    ● connected  ·  project  ·  stdio · python3 /tmp/demo-sep2640/mock_mcp.py         │
+│                                                                                      │
+│    TOOLS (1)                                                                         │
+│  ▎   ● ping                                                           direct · ~80   │
+│    SKILLS (1)                                                                        │
+│      ◆ deploy-check                                    /demo:deploy-check · 1 file   │
+│    PROMPTS (1)                                                                       │
+│      ⌘ check-release                             /mcp__demo__check-release · 1 arg   │
+│    RESOURCES (1)                                                                     │
+│      ◇ checklist.md                text/markdown · skill://demo/deploy-check/refe…   │
+│                                                                                      │
+│  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄  │
+│    Tools · ping  (direct · ~80)                                                      │
+│    Ping the demo MCP server and return a timestamped pong response.                  │
+│  ──────────────────────────────────────────────────────────────────────────────────  │
+│  ↑/↓ browse · Ctrl+R reconnect · Ctrl+D disconnect · Ctrl+X remove · ←/Esc back      │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+## Skills over MCP（SEP-2640）：先校验完整性，再交给模型
+
+仅有工具还不够，团队经常希望把运维清单、发布规范等流程随 MCP 服务一起分发。San 实现了 **SEP-2640（Skills over MCP）**，同时坚持严格的零信任校验：
+
+```text
+  MCP 握手 ──▶ skills/list ──▶ 以最低优先级 ScopeMCP 接入 ProviderSkillsDirectory reminder
+                               （本地用户/项目技能永远优先，静态 system prompt 不变）
+                                           │
+  触发调用（/<server>:<skill>）─────────────▼
+    skills/get & ReadMcpResource ──▶ 强制校验字节大小与 SHA-256（fail-closed，上限 2 MiB）
+                                 ──▶ 校验通过后才将正文交给模型
+```
+
+远端技能会直接出现在 `/skills` 中，支持跨重连持久化开关，也可以随时输入 `/<server>:<skill>` 显式调用。
+
+## 不进交互界面也能直接调试 MCP
+
+开发或排查 MCP 服务时，可以直接用 CLI 检视实时 schema、token 估算并单点调工具：
+
+```bash
+# 查看所有服务的实时工具、token 估算、SEP-2640 技能与提示词
+san mcp tools
+san mcp tools demo --schema
+
+# 直接从终端调用单个 MCP 工具
+san mcp call toolbox calc '{"expr":"(12+8)*3"}'
+```
+
+## 下一步：多工具编排与结果减负
+
+按需加载解决了启动时的 **schema 膨胀**；当工作流需要串联几十次工具调用、过滤大体积 JSON 时，请继续阅读系列下一篇：[ToolScript（Code Mode）：在 Wasm 沙箱里编排多工具，把 40 KB 噪声挡在上下文之外](toolscript-code-mode.zh.md)，或查阅[完整技术参考](../features/tool-loading-and-mcp.zh.md)。

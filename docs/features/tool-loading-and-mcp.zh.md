@@ -1,6 +1,6 @@
 # 工具按需加载、ToolScript（Code Mode）与 MCP
 
-[English](tool-loading-and-mcp.md) · [功能博客](../blogs/tool-loading-and-mcp.zh.md)
+[English](tool-loading-and-mcp.md) · 博客：[按需工具加载与 MCP 管理](../blogs/tool-loading-and-mcp.zh.md) · [ToolScript（Code Mode）](../blogs/toolscript-code-mode.zh.md)
 
 San 通过“精简核心直载 + 可选与外部工具按需延迟加载”保持首轮上下文轻量，同时跨所有模型供应商统一工作、不破坏 Prompt Cache 稳定性。
 
@@ -73,7 +73,8 @@ San 通过“精简核心直载 + 可选与外部工具按需延迟加载”保�
 `/mcp` 打开独立的 **`MCP Servers`** 管理面板，包含两个等高 Tab：
 
 - **`Servers`**：支持实时搜索过滤、对齐展示服务名 / 作用域（`project`/`local`/`user`/`plugin`）/ 能力与 token 统计（`tools`、`skills`、`prompts`、`resources`、`~tokens`），底部两行详情区清晰显示传输协议、完整命令或 URL、以及暴露的工具/技能列表或完整报错。支持：
-  - `Enter` / `Ctrl+R`：异步连接或重连
+  - `Enter`（已连接）/ `→`（任意状态）：展开该服务详情页（`⬡ MCP Servers › <server>`），分组浏览全部 Tools / Skills / Prompts / Resources 与完整多行报错（`←` / `Esc` 返回）
+  - `Enter`（未连接/报错）/ `Ctrl+R`：异步连接或重连
   - `Ctrl+D`（连按两次）：断开连接（同时取消进行中的连接）
   - `Ctrl+X`（连按两次）：从 `mcp.json` 移除（插件托管的 MCP 服务受保护，禁止误删）
 - **`Add`**：交互式表单，直接填写 `Name`、`Transport`（`stdio` / `http` / `sse`）、`Command` 或 `URL`、`Scope`（`project` / `local` / `user`），支持括号粘贴，按 `Enter` 或 `Ctrl+S` 立即落盘并连接。
