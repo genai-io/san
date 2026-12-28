@@ -125,11 +125,11 @@ func (t *TmuxBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]Ter
 
 	args := []string{"list-panes"}
 	if scope == TerminalScopeCurrent {
-		if sid := t.resolveCurrentSessionID(ctx); sid != "" {
-			args = append(args, "-s", "-t", sid)
-		} else {
-			args = append(args, "-a")
+		sid := t.resolveCurrentSessionID(ctx)
+		if sid == "" {
+			return nil, nil
 		}
+		args = append(args, "-s", "-t", sid)
 	} else {
 		args = append(args, "-a")
 	}
@@ -377,6 +377,9 @@ func (t *TmuxBackend) SendText(ctx context.Context, paneID, text string) error {
 		return fmt.Errorf("invalid pane ID %q", paneID)
 	}
 	payload := sanitizeTerminalInput(text)
+	if payload == "" {
+		return fmt.Errorf("message is empty after removing control characters")
+	}
 	hasNewline := strings.Contains(payload, "\n")
 	if hasNewline {
 		bufName := fmt.Sprintf("san-desk-%d-%d", t.selfPID, tmuxPasteSeq.Add(1))
@@ -385,7 +388,9 @@ func (t *TmuxBackend) SendText(ctx context.Context, paneID, text string) error {
 		}
 		// -p lets tmux apply bracketed paste only when the target pane enabled it; -d deletes the temp buffer.
 		if _, err := t.runCmd(ctx, "", "paste-buffer", "-d", "-p", "-b", bufName, "-t", paneID); err != nil {
-			_, _ = t.runCmd(ctx, "", "delete-buffer", "-b", bufName)
+			delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			_, _ = t.runCmd(delCtx, "", "delete-buffer", "-b", bufName)
+			cancel()
 			return err
 		}
 	} else {

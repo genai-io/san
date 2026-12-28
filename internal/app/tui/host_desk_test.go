@@ -1910,9 +1910,47 @@ func TestDeskHostTerminalBackendLifecycle(t *testing.T) {
 		t.Fatalf("backend.focused = %v", backend.focused)
 	}
 
-	// /drop detaches the attached shell pane cleanly.
-	h.handleDeskDropCommand("zsh-ops")
+	// Native rename colliding with existing terminal member name is rejected.
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"api"}, NewName: "claude-web"}); err == nil {
+		t.Fatal("expected error renaming native session to existing terminal session name")
+	}
+
+	// Terminal rename preserves member state (unread/attention/approvalSince) across subsequent polls.
+	h.deskMode.unread["claude-web"] = true
+	h.deskMode.attention = append(h.deskMode.attention, &attentionItem{Key: "report:claude", Kind: attnReport, Member: "claude-web"})
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"CLAUDE-WEB"}, NewName: "ui"}); err != nil {
+		t.Fatalf("SessionControl(rename CLAUDE-WEB -> ui): %v", err)
+	}
+	h.syncDeskTerminalNow()
+	if !h.deskMode.unread["ui"] {
+		t.Fatal("expected unread flag migrated and preserved after terminal rename + poll")
+	}
+	if len(h.deskMode.attention) == 0 || h.deskMode.attention[0].Member != "ui" {
+		t.Fatalf("expected attention item migrated to ui, got %+v", h.deskMode.attention)
+	}
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"ui"}, NewName: "claude-web"}); err != nil {
+		t.Fatalf("SessionControl(rename back ui -> claude-web): %v", err)
+	}
+	h.syncDeskTerminalNow()
+
+	// Ctrl+F on a member page must NOT be intercepted by Desk focus (preserves transcript search); Alt+F focuses.
+	h.selectDeskPage("claude-web")
+	if h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'f', Mod: term.ModCtrl}) {
+		t.Fatal("Ctrl+F must not be hijacked by Desk terminal focus")
+	}
+	prevFocused := len(backend.focused)
+	if !h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'f', Mod: term.ModAlt}) {
+		t.Fatal("expected Alt+F to trigger Desk terminal focus on member page")
+	}
+	if len(backend.focused) != prevFocused+1 {
+		t.Fatalf("expected Alt+F to focus claude-web, focused=%v", backend.focused)
+	}
+
+	// Headless SessionControl(remove) detaches case-insensitively and updates local members immediately.
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "remove", Names: []string{"ZSH-OPS"}}); err != nil {
+		t.Fatalf("SessionControl(remove ZSH-OPS): %v", err)
+	}
 	if _, exists := h.deskMode.members["zsh-ops"]; exists {
-		t.Fatal("expected zsh-ops detached after /drop")
+		t.Fatal("expected zsh-ops removed locally after headless SessionControl(remove)")
 	}
 }

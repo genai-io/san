@@ -168,7 +168,11 @@ func (r *RexBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]Term
 		sess  rexSession
 		block rexBlock
 	}
-	var jobs []blockJob
+	var (
+		jobs            []blockJob
+		blockLsErrs     int
+		firstBlockLsErr error
+	)
 	for _, sess := range sessions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -178,10 +182,18 @@ func (r *RexBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]Term
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			blockLsErrs++
+			if firstBlockLsErr == nil {
+				firstBlockLsErr = err
+			}
 			continue
 		}
 		var br rexBlocksResp
 		if err := json.Unmarshal(out, &br); err != nil {
+			blockLsErrs++
+			if firstBlockLsErr == nil {
+				firstBlockLsErr = err
+			}
 			continue
 		}
 		for _, blk := range br.Blocks {
@@ -195,29 +207,45 @@ func (r *RexBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]Term
 		}
 	}
 	if len(jobs) == 0 {
+		if blockLsErrs > 0 && blockLsErrs == len(sessions) {
+			return nil, firstBlockLsErr
+		}
 		return nil, nil
 	}
 
 	const maxWorkers = 6
 	sem := make(chan struct{}, maxWorkers)
 	var (
-		wg    sync.WaitGroup
-		mu    sync.Mutex
-		panes []TerminalPane
+		wg              sync.WaitGroup
+		mu              sync.Mutex
+		panes           []TerminalPane
+		inspectErrs     int
+		firstInspectErr error
 	)
+loop:
 	for _, job := range jobs {
-		if ctx.Err() != nil {
-			break
+		select {
+		case <-ctx.Done():
+			break loop
+		case sem <- struct{}{}:
 		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(j blockJob) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			if ctx.Err() != nil {
 				return
 			}
-			pane, ok := r.inspectBlock(ctx, j.sess, j.block)
+			pane, ok, err := r.inspectBlock(ctx, j.sess, j.block)
+			if err != nil {
+				mu.Lock()
+				inspectErrs++
+				if firstInspectErr == nil {
+					firstInspectErr = err
+				}
+				mu.Unlock()
+				return
+			}
 			if !ok {
 				return
 			}
@@ -229,6 +257,9 @@ func (r *RexBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]Term
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(panes) == 0 && inspectErrs > 0 && inspectErrs == len(jobs) {
+		return nil, firstInspectErr
 	}
 	return panes, nil
 }
@@ -262,7 +293,7 @@ func (r *RexBackend) listSessions(ctx context.Context, scope TerminalScope) ([]r
 	}
 	targetSession := r.resolveCurrentSessionID(ctx)
 	if targetSession == "" {
-		return resp.Sessions, nil
+		return nil, nil
 	}
 	for _, s := range resp.Sessions {
 		if s.SessionID == targetSession {
@@ -272,17 +303,17 @@ func (r *RexBackend) listSessions(ctx context.Context, scope TerminalScope) ([]r
 	return nil, nil
 }
 
-func (r *RexBackend) inspectBlock(ctx context.Context, sess rexSession, blk rexBlock) (TerminalPane, bool) {
+func (r *RexBackend) inspectBlock(ctx context.Context, sess rexSession, blk rexBlock) (TerminalPane, bool, error) {
 	pOut, err := r.runCmd(ctx, "", "block", "call", "-b", blk.BlockID, "process")
 	if err != nil {
-		return TerminalPane{}, false
+		return TerminalPane{}, false, err
 	}
 	var proc rexProcessResp
 	if err := json.Unmarshal(pOut, &proc); err != nil {
-		return TerminalPane{}, false
+		return TerminalPane{}, false, err
 	}
 	if proc.LastExit != nil {
-		return TerminalPane{}, false
+		return TerminalPane{}, false, nil
 	}
 	var pid int
 	var procName, invoked, argv0, cwd string
@@ -303,7 +334,7 @@ func (r *RexBackend) inspectBlock(ctx context.Context, sess rexSession, blk rexB
 		}
 	}
 	if r.selfPID > 0 && (pid == r.selfPID || containsInt(ancestors, r.selfPID)) {
-		return TerminalPane{}, false
+		return TerminalPane{}, false, nil
 	}
 
 	pane := TerminalPane{
@@ -337,7 +368,7 @@ func (r *RexBackend) inspectBlock(ctx context.Context, sess rexSession, blk rexB
 			pane.Title = strings.TrimSpace(tr.Title)
 		}
 	}
-	return pane, true
+	return pane, true, nil
 }
 
 func containsInt(list []int, target int) bool {
@@ -406,8 +437,9 @@ func formatRexStatusText(rec rexProgramStatusRecord) string {
 }
 
 func (r *RexBackend) Capture(ctx context.Context, paneID string, maxLines, maxBytes int) (string, error) {
-	if strings.TrimSpace(paneID) == "" {
-		return "", fmt.Errorf("pane ID is required")
+	paneID = strings.TrimSpace(paneID)
+	if paneID == "" || strings.HasPrefix(paneID, "-") {
+		return "", fmt.Errorf("invalid pane ID %q", paneID)
 	}
 	out, err := r.runCmd(ctx, "", "capture", "-b", paneID, "--trim", "--unwrap")
 	if err != nil {
@@ -433,16 +465,18 @@ func sanitizeTerminalInput(text string) string {
 }
 
 func (r *RexBackend) SendText(ctx context.Context, paneID, text string) error {
-	if strings.TrimSpace(paneID) == "" {
-		return fmt.Errorf("pane ID is required")
+	paneID = strings.TrimSpace(paneID)
+	if paneID == "" || strings.HasPrefix(paneID, "-") {
+		return fmt.Errorf("invalid pane ID %q", paneID)
 	}
 	payload := sanitizeTerminalInput(text)
+	if payload == "" {
+		return fmt.Errorf("message is empty after removing control characters")
+	}
 	useBracketedPaste := false
-	isAltScreen := false
 	if mOut, err := r.runCmd(ctx, "", "block", "call", "-b", paneID, "modes"); err == nil {
 		var mr rexModesResp
 		if json.Unmarshal(mOut, &mr) == nil {
-			isAltScreen = strings.EqualFold(mr.Screen, "alternate")
 			for _, m := range mr.Modes {
 				if m.Name == "bracketed_paste" && m.Set {
 					useBracketedPaste = true
@@ -451,14 +485,13 @@ func (r *RexBackend) SendText(ctx context.Context, paneID, text string) error {
 			}
 		}
 	}
-	hasNewline := strings.Contains(payload, "\n")
-	if useBracketedPaste && hasNewline {
+	if useBracketedPaste && strings.Contains(payload, "\n") {
 		payload = "\x1b[200~" + payload + "\x1b[201~"
 	}
 	if _, err := r.runCmd(ctx, payload, "send", "-b", paneID); err != nil {
 		return err
 	}
-	if (isAltScreen || hasNewline) && r.enterDelay > 0 {
+	if r.enterDelay > 0 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -470,8 +503,9 @@ func (r *RexBackend) SendText(ctx context.Context, paneID, text string) error {
 }
 
 func (r *RexBackend) SendInterrupt(ctx context.Context, paneID string) error {
-	if strings.TrimSpace(paneID) == "" {
-		return fmt.Errorf("pane ID is required")
+	paneID = strings.TrimSpace(paneID)
+	if paneID == "" || strings.HasPrefix(paneID, "-") {
+		return fmt.Errorf("invalid pane ID %q", paneID)
 	}
 	_, err := r.runCmd(ctx, "", "send-key", "-b", paneID, "ctrl+c")
 	return err
@@ -504,17 +538,19 @@ func (r *RexBackend) Focus(ctx context.Context, sessionID, paneID string) error 
 func (r *RexBackend) WatchEvents(ctx context.Context, scope TerminalScope, onEvent func(TerminalEvent)) error {
 	args := []string{"--autostart=false", "--color=never", "events", "--json"}
 	if scope == TerminalScopeCurrent {
-		if sid := r.resolveCurrentSessionID(ctx); sid != "" {
-			args = append(args, "-s", sid)
-		} else {
-			args = append(args, "--all")
+		sid := r.resolveCurrentSessionID(ctx)
+		if sid == "" {
+			<-ctx.Done()
+			return ctx.Err()
 		}
+		args = append(args, "-s", sid)
 	} else {
 		args = append(args, "--all")
 	}
 	cmdCtx, cmdCancel := context.WithCancel(ctx)
 	defer cmdCancel()
 	cmd := exec.CommandContext(cmdCtx, r.bin, args...)
+	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
