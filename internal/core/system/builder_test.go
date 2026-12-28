@@ -33,8 +33,13 @@ func TestBuildEnvironmentStaticOmitsVolatileFields(t *testing.T) {
 	if !strings.Contains(body, "platform:") || !strings.Contains(body, "shell: bash") {
 		t.Fatalf("static environment lost platform/shell: %q", body)
 	}
-	if strings.Contains(body, "date:") || strings.Contains(body, "cwd:") {
-		t.Fatalf("static environment must omit volatile date/cwd: %q", body)
+	if strings.Contains(body, "date:") || strings.Contains(body, "cwd:") || strings.Contains(body, "github:") {
+		t.Fatalf("static environment must omit volatile date/cwd and absent gh: %q", body)
+	}
+
+	withGH := renderEnvironment(Environment{Shell: "zsh", HasGH: true})
+	if !strings.Contains(withGH, "github: gh (prefer for GitHub operations)") {
+		t.Fatalf("environment with gh missing github line: %q", withGH)
 	}
 }
 

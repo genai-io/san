@@ -34,6 +34,12 @@ func compactToolLabel(tc core.ToolCall) string {
 	if tc.Name == tool.ToolToolScript {
 		return ToolDisplayName(tc.Name)
 	}
+	if tc.Name == tool.ToolToolSearch {
+		if args := formatToolSearchArgs(tc.Input); args != "" {
+			return ToolDisplayName(tc.Name) + " " + args
+		}
+		return ToolDisplayName(tc.Name)
+	}
 	if deskArgs, ok := formatDeskToolArgs(tc.Name, tc.Input); ok {
 		deskArgs = sanitizeSingleLine(deskArgs)
 		if deskArgs == "" {
@@ -172,13 +178,151 @@ func formatDeskToolArgs(name, input string) (string, bool) {
 	}
 }
 
+func formatToolSearchName(name string) string {
+	rest, ok := strings.CutPrefix(name, "mcp__")
+	if !ok {
+		return name
+	}
+	server, toolName, ok := strings.Cut(rest, "__")
+	if !ok || server == "" || toolName == "" {
+		return name
+	}
+	return server + "/" + toolName
+}
+
+func formatToolSearchArgs(input string) string {
+	var params map[string]any
+	if err := json.Unmarshal([]byte(input), &params); err != nil || params == nil {
+		return ""
+	}
+	var selected []string
+	if rawSel, ok := params["select"].([]any); ok {
+		for _, item := range rawSel {
+			if s, ok := item.(string); ok {
+				if clean := sanitizeSingleLine(s); clean != "" {
+					selected = append(selected, formatToolSearchName(clean))
+				}
+			}
+		}
+	}
+	query := ""
+	if q, ok := params["query"].(string); ok {
+		query = sanitizeSingleLine(q)
+	}
+	server := ""
+	if s, ok := params["server"].(string); ok {
+		server = sanitizeSingleLine(s)
+	}
+	limit := 0
+	if l, ok := params["limit"].(float64); ok && l > 0 && l <= math.MaxInt32 {
+		limit = int(l)
+	}
+
+	var primary string
+	if len(selected) > 0 {
+		primary = strings.Join(selected, ", ")
+	} else if query != "" {
+		primary = query
+	}
+
+	var qualifiers []string
+	if server != "" {
+		qualifiers = append(qualifiers, "server: "+server)
+	}
+	if limit > 0 {
+		qualifiers = append(qualifiers, fmt.Sprintf("limit: %d", limit))
+	}
+
+	if primary != "" {
+		if len(qualifiers) > 0 {
+			return primary + " (" + strings.Join(qualifiers, ", ") + ")"
+		}
+		return primary
+	}
+	if len(qualifiers) > 0 {
+		return strings.Join(qualifiers, ", ")
+	}
+	return "all"
+}
+
+func toolSearchHasSelect(input string) bool {
+	var params map[string]any
+	if json.Unmarshal([]byte(input), &params) != nil || params == nil {
+		return false
+	}
+	rawSel, ok := params["select"].([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range rawSel {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func toolSearchSummary(input, content string) string {
+	var payload struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Loaded   []string `json:"loaded"`
+		NotFound []string `json:"not_found"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(content)), &payload); err != nil {
+		return ""
+	}
+	if payload.Tools == nil && payload.Loaded == nil && payload.NotFound == nil {
+		return ""
+	}
+	missingSuffix := ""
+	if n := len(payload.NotFound); n > 0 {
+		missingSuffix = fmt.Sprintf(" (%d not found)", n)
+	}
+	if len(payload.Tools) == 0 {
+		if n := len(payload.NotFound); n > 0 {
+			if n == 1 {
+				return "Not found"
+			}
+			return fmt.Sprintf("%d not found", n)
+		}
+		return "No matches"
+	}
+	isSelect := toolSearchHasSelect(input)
+	if n := len(payload.Loaded); n > 0 {
+		if n == 1 && len(payload.NotFound) == 0 {
+			if isSelect {
+				return "Loaded"
+			}
+			if name := sanitizeSingleLine(formatToolSearchName(payload.Loaded[0])); name != "" {
+				return "Loaded " + name
+			}
+			return "Loaded 1 tool"
+		}
+		if n == 1 {
+			return "Loaded 1 tool" + missingSuffix
+		}
+		return fmt.Sprintf("Loaded %d tools%s", n, missingSuffix)
+	}
+	if n := len(payload.Tools); n == 1 {
+		if !isSelect && len(payload.NotFound) == 0 {
+			if name := sanitizeSingleLine(formatToolSearchName(payload.Tools[0].Name)); name != "" {
+				return "Found " + name
+			}
+		}
+		return "1 tool" + missingSuffix
+	}
+	return fmt.Sprintf("%d tools%s", len(payload.Tools), missingSuffix)
+}
+
 func extractToolArgs(input string) string {
 	var params map[string]any
 	if err := json.Unmarshal([]byte(input), &params); err != nil {
 		return ""
 	}
-	for _, key := range []string{"file_path", "command", "pattern", "path", "url", "skill"} {
-		if v, ok := params[key].(string); ok {
+	for _, key := range []string{"file_path", "command", "pattern", "path", "url", "skill", "query"} {
+		if v, ok := params[key].(string); ok && strings.TrimSpace(v) != "" {
 			return v
 		}
 	}
@@ -194,8 +338,21 @@ func extractToolArgs(input string) string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if s, ok := params[k].(string); ok {
+		if s, ok := params[k].(string); ok && strings.TrimSpace(s) != "" {
 			return s
+		}
+	}
+	for _, k := range keys {
+		if list, ok := params[k].([]any); ok && len(list) > 0 {
+			var parts []string
+			for _, item := range list {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					parts = append(parts, s)
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, ", ")
+			}
 		}
 	}
 	return ""
@@ -240,7 +397,7 @@ func formatReadRange(input string) string {
 
 func hasCompactReceipt(name string) bool {
 	switch name {
-	case tool.ToolWebSearch, tool.ToolWebFetch, tool.ToolSkill:
+	case tool.ToolWebSearch, tool.ToolWebFetch, tool.ToolSkill, tool.ToolToolSearch:
 		return true
 	}
 	return false
@@ -309,6 +466,11 @@ func formatToolResultSize(toolName, content string) string {
 		return formatReadResultSummary(content)
 	case tool.ToolWebSearch:
 		if summary := webSearchSummary(content); summary != "" {
+			return summary
+		}
+		return formatLineCount(content)
+	case tool.ToolToolSearch:
+		if summary := toolSearchSummary("", content); summary != "" {
 			return summary
 		}
 		return formatLineCount(content)
@@ -443,6 +605,8 @@ func settledToolHeading(th *theme.Theme, tc core.ToolCall, data ToolResultData, 
 		summary = formatToolResultSize(tc.Name, withoutRecall(data.Content))
 	case tool.ToolSkill:
 		summary = skillLoadStatus(data.Content)
+	case tool.ToolToolSearch:
+		summary = toolSearchSummary(tc.Input, withoutRecall(data.Content))
 	}
 	if summary == "" {
 		return nil, false

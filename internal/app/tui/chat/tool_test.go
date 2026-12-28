@@ -433,3 +433,135 @@ func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 		t.Fatalf("expected click on expanded ToolScript header to collapse")
 	}
 }
+
+func TestToolSearchRendering(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	running := NewToolCall("ts-run", tool.ToolToolSearch, `{"select":["WebSearch","mcp__github__get_pr"]}`, 4, 4)
+	runningPlain := ansi.Strip(strings.Join(running.Render(ctx, 100), "\n"))
+	if !strings.Contains(runningPlain, "ToolSearch WebSearch, github/get_pr") || strings.Contains(runningPlain, "ToolSearch()") {
+		t.Fatalf("unexpected running ToolSearch render:\n%s", runningPlain)
+	}
+
+	singleSelect := NewToolCall("ts-1", tool.ToolToolSearch, `{"select":["WebSearch"]}`, 4, 4)
+	singleSelect.SetResult(`{"tools":[{"name":"WebSearch"}],"loaded":["WebSearch"],"mode":"promote"}`, false, nil)
+	if got := ansi.Strip(strings.Join(singleSelect.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch WebSearch · Loaded") {
+		t.Fatalf("unexpected single-select promote render:\n%s", got)
+	}
+
+	multiSelect := NewToolCall("ts-2", tool.ToolToolSearch, `{"select":["WebSearch","Cron"],"server":"built-in","limit":5}`, 4, 4)
+	multiSelect.SetResult(`{"tools":[{"name":"WebSearch"},{"name":"Cron"}],"loaded":["WebSearch","Cron"],"mode":"promote"}`, false, nil)
+	if got := ansi.Strip(strings.Join(multiSelect.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch WebSearch, Cron (server: built-in, limit: 5) · Loaded 2 tools") {
+		t.Fatalf("unexpected multi-select promote render:\n%s", got)
+	}
+
+	// Expanded view renders all parameter types (arrays, ints, strings) and summary trailer.
+	multiSelect.SetExpanded(true)
+	expanded := ansi.Strip(strings.Join(multiSelect.Render(ctx, 100), "\n"))
+	for _, want := range []string{"select: WebSearch, Cron", "server: built-in", "limit: 5", "Loaded 2 tools"} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded ToolSearch missing %q:\n%s", want, expanded)
+		}
+	}
+
+	partialMiss := NewToolCall("ts-3", tool.ToolToolSearch, `{"select":["WebSearch","Missing"]}`, 4, 4)
+	partialMiss.SetResult(`{"tools":[{"name":"WebSearch"}],"loaded":["WebSearch"],"not_found":["Missing"],"mode":"promote"}`, false, nil)
+	if got := ansi.Strip(strings.Join(partialMiss.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch WebSearch, Missing · Loaded 1 tool (1 not found)") {
+		t.Fatalf("unexpected partial-miss render:\n%s", got)
+	}
+
+	queryPromote := NewToolCall("ts-4", tool.ToolToolSearch, `{"query":"cron"}`, 4, 4)
+	queryPromote.SetResult(`{"tools":[{"name":"Cron"}],"loaded":["Cron"],"mode":"promote"}`, false, nil)
+	if got := ansi.Strip(strings.Join(queryPromote.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch cron · Loaded Cron") {
+		t.Fatalf("unexpected query promote render:\n%s", got)
+	}
+
+	queryProxy := NewToolCall("ts-5", tool.ToolToolSearch, `{"query":"pr","server":"github","limit":5}`, 4, 4)
+	queryProxy.SetResult(`{"tools":[{"name":"mcp__github__get_pr"},{"name":"mcp__github__list_prs"}]}`, false, nil)
+	if got := ansi.Strip(strings.Join(queryProxy.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch pr (server: github, limit: 5) · 2 tools") {
+		t.Fatalf("unexpected query proxy render:\n%s", got)
+	}
+
+	noMatch := NewToolCall("ts-6", tool.ToolToolSearch, `{"query":"nope"}`, 4, 4)
+	noMatch.SetResult(`{"tools":[],"deferred_total":4}`, false, nil)
+	if got := ansi.Strip(strings.Join(noMatch.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch nope · No matches") {
+		t.Fatalf("unexpected no-match render:\n%s", got)
+	}
+
+	notFound := NewToolCall("ts-7", tool.ToolToolSearch, `{"select":["Ghost"]}`, 4, 4)
+	notFound.SetResult(`{"tools":[],"not_found":["Ghost"]}`, false, nil)
+	if got := ansi.Strip(strings.Join(notFound.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch Ghost · Not found") {
+		t.Fatalf("unexpected not-found render:\n%s", got)
+	}
+
+	browseAll := NewToolCall("ts-8", tool.ToolToolSearch, `{}`, 4, 4)
+	browseAll.SetResult(`{"tools":[{"name":"WebFetch"},{"name":"WebSearch"}]}`, false, nil)
+	if got := ansi.Strip(strings.Join(browseAll.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch all · 2 tools") {
+		t.Fatalf("unexpected browse-all render:\n%s", got)
+	}
+
+	// Single-match proxy query shows Found <name>; single-select proxy shows 1 tool.
+	singleProxyQuery := NewToolCall("ts-9", tool.ToolToolSearch, `{"query":"cron"}`, 4, 4)
+	singleProxyQuery.SetResult(`{"tools":[{"name":"Cron"}]}`, false, nil)
+	if got := ansi.Strip(strings.Join(singleProxyQuery.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch cron · Found Cron") {
+		t.Fatalf("unexpected single-match proxy query render:\n%s", got)
+	}
+	singleProxySelect := NewToolCall("ts-10", tool.ToolToolSearch, `{"select":["Cron",123]}`, 4, 4)
+	singleProxySelect.SetResult(`{"tools":[{"name":"Cron"}]}`, false, nil)
+	if got := ansi.Strip(strings.Join(singleProxySelect.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch Cron · 1 tool") {
+		t.Fatalf("unexpected single-select mixed-array proxy render:\n%s", got)
+	}
+
+	// Null / unrelated JSON does not misclassify as "all" or "No matches".
+	if got := formatToolSearchArgs("null"); got != "" {
+		t.Fatalf("formatToolSearchArgs(null) = %q, want empty", got)
+	}
+	for _, bogus := range []string{"null", "{}", `{"other":1}`} {
+		if got := toolSearchSummary("", bogus); got != "" {
+			t.Fatalf("toolSearchSummary(%q) = %q, want empty", bogus, got)
+		}
+	}
+
+	// Dirty names / narrow widths produce no embedded newlines or width overflows.
+	dirty := NewToolCall("ts-dirty", tool.ToolToolSearch, `{"query":"a\nb\x1b[31m"}`, 4, 4)
+	dirty.SetResult(`{"tools":[{"name":"mcp__gh__bad\n\x1b[31mname"}],"loaded":["mcp__gh__bad\n\x1b[31mname"]}`, false, nil)
+	for _, w := range []int{16, 80} {
+		for i, row := range dirty.Render(ctx, w) {
+			if strings.Contains(row, "\n") {
+				t.Fatalf("ToolSearch row %d at width %d contains embedded newline: %q", i, w, row)
+			}
+			if ansi.Width(row) > w {
+				t.Fatalf("ToolSearch row %d exceeded width %d (%d): %q", i, w, ansi.Width(row), ansi.Strip(row))
+			}
+		}
+	}
+
+	// Error rendering includes args and failure diagnostic.
+	errSearch := NewToolCall("ts-err", tool.ToolToolSearch, `{"select":["Bad"]}`, 4, 4)
+	errSearch.SetResult("Error: invalid ToolSearch input", true, nil)
+	if got := ansi.Strip(strings.Join(errSearch.Render(ctx, 100), "\n")); !strings.Contains(got, "ToolSearch Bad · Failed: invalid ToolSearch input") {
+		t.Fatalf("unexpected ToolSearch error render:\n%s", got)
+	}
+
+	// extractToolArgs skips empty string keys and falls back to non-empty string or string array.
+	if got := extractToolArgs(`{"query":"","table":"users"}`); got != "users" {
+		t.Fatalf("extractToolArgs empty priority key = %q, want users", got)
+	}
+	if got := extractToolArgs(`{"a":"","ids":["x","y"]}`); got != "x, y" {
+		t.Fatalf("extractToolArgs empty string shadowing array = %q, want x, y", got)
+	}
+
+	// Expanded input rendering handles bool, nil, empty array, mixed array, nested object, and \r.
+	expandedInputs := ansi.Strip(strings.Join(renderExpandedToolInputLines(DarkTheme(), `{"flag":true,"nilVal":null,"empty":[],"mixed":["a",1],"obj":{"k":"v"},"cr":["a\rb"]}`, 80), "\n"))
+	for _, want := range []string{"flag: true", "empty: []", `mixed: ["a",1]`, `obj: {"k":"v"}`} {
+		if !strings.Contains(expandedInputs, want) {
+			t.Fatalf("expanded inputs missing %q:\n%s", want, expandedInputs)
+		}
+	}
+	if strings.Contains(expandedInputs, "nilVal") {
+		t.Fatalf("expanded inputs should omit nil value:\n%s", expandedInputs)
+	}
+	if strings.Contains(expandedInputs, "\r") {
+		t.Fatalf("expanded inputs leaked raw CR:\n%q", expandedInputs)
+	}
+}

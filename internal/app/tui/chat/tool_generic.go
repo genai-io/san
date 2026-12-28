@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/genai-io/san/internal/tool"
@@ -125,6 +126,47 @@ func parseSkillResultContent(content string) (skillName string, scriptCount, ref
 	return skillName, countSection("Available scripts"), countSection("Reference files")
 }
 
+func formatExpandedParamValue(v any) (string, bool) {
+	switch val := v.(type) {
+	case nil:
+		return "", false
+	case string:
+		return val, true
+	case bool:
+		return strconv.FormatBool(val), true
+	case float64:
+		return strconv.FormatFloat(val, 'f', -1, 64), true
+	case []any:
+		if len(val) == 0 {
+			return "[]", true
+		}
+		parts := make([]string, 0, len(val))
+		allStrings := true
+		for _, item := range val {
+			s, ok := item.(string)
+			if !ok || strings.ContainsAny(s, "\n\r") {
+				allStrings = false
+				break
+			}
+			parts = append(parts, s)
+		}
+		if allStrings {
+			return strings.Join(parts, ", "), true
+		}
+		raw, err := json.Marshal(val)
+		if err != nil {
+			return "", false
+		}
+		return string(raw), true
+	default:
+		raw, err := json.Marshal(val)
+		if err != nil {
+			return "", false
+		}
+		return string(raw), true
+	}
+}
+
 func renderExpandedToolInputLines(th *theme.Theme, rawInput string, width int) []string {
 	var params map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &params); err != nil {
@@ -139,12 +181,12 @@ func renderExpandedToolInputLines(th *theme.Theme, rawInput string, width int) [
 	style := th.Style().Fg(th.Dim)
 	var rows []string
 	for _, k := range keys {
-		s, ok := params[k].(string)
+		s, ok := formatExpandedParamValue(params[k])
 		if !ok {
 			continue
 		}
 		prefix := indent + k + ": "
-		if strings.Contains(s, "\n") || len(s) > 80 || (width > 0 && ansi.Width(prefix) >= width) {
+		if strings.ContainsAny(s, "\n\r") || len(s) > 80 || (width > 0 && ansi.Width(prefix) >= width) {
 			rows = append(rows, renderGutteredLines(indent, indent, style, k+":", width)...)
 			for _, line := range normalizeDisplayLines(s) {
 				if line == "" {

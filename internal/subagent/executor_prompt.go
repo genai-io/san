@@ -103,6 +103,31 @@ func formatToolActivityLimit(toolName string, params map[string]any, maxChars in
 		return truncateToolActivity(label, maxChars)
 	}
 
+	if toolName == tool.ToolToolSearch {
+		var parts []string
+		if rawSel, ok := params["select"].([]any); ok {
+			for _, item := range rawSel {
+				if s, ok := item.(string); ok {
+					if clean := strings.Join(strings.Fields(s), " "); clean != "" {
+						parts = append(parts, clean)
+					}
+				}
+			}
+		}
+		var primary string
+		if len(parts) > 0 {
+			primary = strings.Join(parts, ", ")
+		} else if q := strings.Join(strings.Fields(tool.GetString(params, "query")), " "); q != "" {
+			primary = q
+		} else if srv := strings.Join(strings.Fields(tool.GetString(params, "server")), " "); srv != "" {
+			primary = "server: " + srv
+		}
+		if primary == "" {
+			return fmt.Sprintf("%s()", toolName)
+		}
+		return fmt.Sprintf("%s(%s)", toolName, truncateToolActivity(primary, maxChars))
+	}
+
 	paramKey, ok := toolActivityParams[toolName]
 	if !ok {
 		return fmt.Sprintf("%s()", toolName)

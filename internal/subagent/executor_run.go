@@ -51,6 +51,7 @@ type preparedRun struct {
 	cfg         *runConfig
 	cwdMu       sync.RWMutex // Tool adapters read cwd from parallel goroutines.
 	cwd         string
+	hasGH       bool
 	system      core.System
 	sideEffects sync.Map // Each run owns handoffs, even when model call IDs repeat.
 	// Batch handoffs are owned by the turn goroutine. All sibling tools use
@@ -160,7 +161,12 @@ func (r *preparedRun) finishCwdHandoff(ctx context.Context, id string, canceled 
 	r.cwd = r.batchCwd
 	r.cwdMu.Unlock()
 	if r.system != nil {
-		r.system.Use(system.EnvironmentSection(system.Environment{Cwd: r.batchCwd, Date: time.Now().Format("2006-01-02"), Shell: shell.DefaultShellName()}), "subagent:cwd")
+		r.system.Use(system.EnvironmentSection(system.Environment{
+			Cwd:   r.batchCwd,
+			Date:  time.Now().Format("2006-01-02"),
+			Shell: shell.DefaultShellName(),
+			HasGH: r.hasGH,
+		}), "subagent:cwd")
 	}
 	r.batchCwd = ""
 }

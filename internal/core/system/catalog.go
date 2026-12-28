@@ -280,6 +280,8 @@ type Environment struct {
 	// Shell names what shell commands run under, e.g. "bash" or
 	// "Windows PowerShell 5.1"; empty when there is none.
 	Shell string
+	// HasGH reports whether the GitHub CLI (gh) is available in the shell.
+	HasGH bool
 }
 
 // WithEnvironment registers the initial environment section. Replace it with
@@ -310,6 +312,9 @@ func renderEnvironment(env Environment) string {
 	lines = append(lines, fmt.Sprintf("platform: %s/%s", runtime.GOOS, runtime.GOARCH))
 	if env.Shell != "" {
 		lines = append(lines, "shell: "+env.Shell)
+	}
+	if env.HasGH {
+		lines = append(lines, "github: gh (prefer for GitHub operations)")
 	}
 	return wrap("environment", nil, strings.Join(lines, "\n"))
 }

@@ -1589,3 +1589,15 @@ func TestDeskReviewRegressions(t *testing.T) {
 		t.Fatal("expected second jumpToNextAttention to report all clear")
 	}
 }
+
+func TestCompactDeskToolDetailToolSearch(t *testing.T) {
+	if got := compactDeskToolDetail(`{"select":["WebSearch","Cron"],"server":"built-in"}`); got != "WebSearch, Cron" {
+		t.Fatalf("compactDeskToolDetail(select+server) = %q, want WebSearch, Cron", got)
+	}
+	if got := compactDeskToolDetail(`{"query":"github pr","server":"github"}`); got != "github pr" {
+		t.Fatalf("compactDeskToolDetail(query+server) = %q, want github pr", got)
+	}
+	if got := compactDeskToolDetail(`{"server":"github"}`); got != "github" {
+		t.Fatalf("compactDeskToolDetail(server) = %q, want github", got)
+	}
+}
