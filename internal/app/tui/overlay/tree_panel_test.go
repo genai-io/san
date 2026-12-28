@@ -112,12 +112,15 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatalf("Ctrl+S on non-summarizable HEAD got summarizing=%v status=%q", panel.summarizing, panel.statusText)
 	}
 
-	// Space opens detail; pressing End BEFORE the first detail Render still scrolls to the bottom.
+	// Space opens detail; End followed by Down/PgDown/Wheel before Render must not overflow or panic.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEnd})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyPgDown})
+	panel.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: 3})
 	endDetail := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
 	if !strings.Contains(endDetail, "BOTTOM_LINE") {
-		t.Fatalf("End before first detail Render did not scroll to bottom:\n%s", endDetail)
+		t.Fatalf("End + Down/PgDown/Wheel before Render did not stay at bottom:\n%s", endDetail)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyHome})
 	detailLines := panel.Render(ctx, 84)

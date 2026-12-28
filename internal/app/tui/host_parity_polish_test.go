@@ -660,12 +660,18 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 		t.Fatalf("expected /tree label #%d clear to clear rolled-up finish label on #%d, got %q", aiSeq, finSeq, got)
 	}
 
-	// Ctrl+F on HEAD row forks with full HEAD (preserving inference.finish).
+	// Ctrl+S on visible HEAD row (trailing inference.finish) must NOT open the summarize prompt,
+	// and Ctrl+F on that visible HEAD row forks with full HEAD (preserving inference.finish).
 	beforeHeadForkID := h.session.ID()
 	h.openTreePanel()
 	panel, ok = h.activeOverlayComp.(*overlay.TreePanel)
 	if !ok {
 		t.Fatalf("expected TreePanel overlay, got %T", h.activeOverlayComp)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	afterCtrlS := ansi.Strip(strings.Join(panel.Render(tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 30}}, 90), "\n"))
+	if strings.Contains(afterCtrlS, "Optional focus") || !strings.Contains(afterCtrlS, "Already at HEAD") {
+		t.Fatalf("Ctrl+S on visible HEAD with trailing inference.finish should not open focus prompt:\n%s", afterCtrlS)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'f', Mod: term.ModCtrl})
 	if h.session.ID() == beforeHeadForkID {
@@ -674,6 +680,33 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 	headForkSnap := h.session.Snapshot()
 	if unfinished := headForkSnap.Unfinished().Inferences; len(unfinished) != 0 {
 		t.Fatalf("forking visible HEAD row dropped inference.finish: %+v", unfinished)
+	}
+
+	// In Labeled tab, an earlier labeled checkpoint gets IsHead rolled up onto it visually,
+	// but Ctrl+F must fork at that labeled node (not full HEAD).
+	firstUserSeq := u2Seq - 1
+	h.handleSlashCommand(fmt.Sprintf("/tree label #%d early-ckpt", firstUserSeq))
+	beforeLabeledForkID := h.session.ID()
+	h.openTreePanel()
+	panel, ok = h.activeOverlayComp.(*overlay.TreePanel)
+	if !ok {
+		t.Fatalf("expected TreePanel overlay, got %T", h.activeOverlayComp)
+	}
+	// Default -> User -> Labeled (2 Tabs), then Down from #1 root to #2 [early-ckpt].
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'f', Mod: term.ModCtrl})
+	if h.session.ID() == beforeLabeledForkID {
+		t.Fatal("expected Ctrl+F in Labeled tab to fork into a new session")
+	}
+	labeledForkSnap := h.session.Snapshot()
+	if msgs := labeledForkSnap.Messages(); len(msgs) != 1 {
+		t.Fatalf("Ctrl+F on early labeled node in Labeled tab forked %d active msgs (must not promote to full HEAD), want 1", len(msgs))
+	}
+	// Resume back to the pre-fork session to test /tree fork #<seq> directly.
+	if err := h.resumeSessionByID(ctx, beforeLabeledForkID); err != nil {
+		t.Fatalf("resumeSessionByID: %v", err)
 	}
 
 	// /tree fork #<seq> forks at an earlier node, rebuilds transcript (dropping later assistant reply),

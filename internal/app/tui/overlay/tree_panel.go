@@ -2,7 +2,6 @@ package overlay
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/genai-io/tui-go"
@@ -90,6 +89,7 @@ type TreePanel struct {
 	detailTitle    string
 	detailSections []TreeDetailSection
 	detailScroll   int
+	detailAtEnd    bool
 
 	labeling       bool
 	labelSeq       uint64
@@ -226,6 +226,7 @@ func (p *TreePanel) openDetail() {
 	p.detailTitle = title
 	p.detailSections = sections
 	p.detailScroll = 0
+	p.detailAtEnd = false
 	p.Changed()
 }
 
@@ -342,37 +343,47 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 		case term.KeyEscape, term.KeyBackspace:
 			p.inDetail = false
 			p.detailScroll = 0
+			p.detailAtEnd = false
 			p.Changed()
 		case term.KeyEnter:
 			if p.opts.OnSwitch != nil {
 				seq := p.detailSeq
 				p.inDetail = false
 				p.detailScroll = 0
+				p.detailAtEnd = false
 				p.Changed()
 				p.opts.OnSwitch(seq, false, "")
 			}
 		case term.KeyUp:
+			p.detailAtEnd = false
 			p.detailScroll = max(0, p.detailScroll-1)
 			p.Changed()
 		case term.KeyDown:
-			p.detailScroll++
+			if !p.detailAtEnd {
+				p.detailScroll++
+			}
 			p.Changed()
 		case term.KeyHome:
+			p.detailAtEnd = false
 			p.detailScroll = 0
 			p.Changed()
 		case term.KeyEnd:
-			p.detailScroll = math.MaxInt
+			p.detailAtEnd = true
 			p.Changed()
 		case term.KeyPgUp:
+			p.detailAtEnd = false
 			p.detailScroll = max(0, p.detailScroll-12)
 			p.Changed()
 		case term.KeyPgDown:
-			p.detailScroll += 12
+			if !p.detailAtEnd {
+				p.detailScroll += 12
+			}
 			p.Changed()
 		case term.KeyRune:
 			if ev.Rune == ' ' || (ev.Mod.Has(term.ModCtrl) && (ev.Rune == 'o' || ev.Rune == 'O')) {
 				p.inDetail = false
 				p.detailScroll = 0
+				p.detailAtEnd = false
 				p.Changed()
 			}
 		}
@@ -552,7 +563,12 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	}
 	if e.Type == term.MouseWheel {
 		if p.inDetail {
-			p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			if e.WheelDelta < 0 {
+				p.detailAtEnd = false
+				p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			} else if !p.detailAtEnd {
+				p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			}
 			p.Changed()
 			return tui.MouseResult{Handled: true}
 		}
@@ -614,9 +630,11 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 83, false, false)
 			wrapped := p.renderDetailLines(inner, th)
 			maxScroll := max(0, len(wrapped)-budget)
-			if p.detailScroll > maxScroll {
+			if p.detailAtEnd {
 				p.detailScroll = maxScroll
+				p.detailAtEnd = false
 			}
+			p.detailScroll = max(0, min(p.detailScroll, maxScroll))
 			end := min(len(wrapped), p.detailScroll+budget)
 			body := make([]string, 0, budget)
 			for _, l := range wrapped[p.detailScroll:end] {

@@ -35,18 +35,7 @@ func (h *Host) openTreePanel() {
 		return
 	}
 	currentMode := overlay.TreeFilterDefault
-	var headDisplaySeq uint64
-	updateHeadDisplay := func(items []overlay.TreeNodeItem) {
-		headDisplaySeq = 0
-		for _, it := range items {
-			if it.IsHead {
-				headDisplaySeq = it.Seq
-				break
-			}
-		}
-	}
-	initItems, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, currentMode)
-	updateHeadDisplay(initItems)
+	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, currentMode)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
 		BranchCount:     visibleBranches,
 		BranchCountFunc: func() int { return visibleBranches },
@@ -54,7 +43,6 @@ func (h *Host) openTreePanel() {
 			currentMode = mode
 			var items []overlay.TreeNodeItem
 			items, visibleBranches, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, mode)
-			updateHeadDisplay(items)
 			return items
 		},
 		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
@@ -69,22 +57,20 @@ func (h *Host) openTreePanel() {
 			if resolved, ok := tree.ResolveTarget(seq); ok {
 				target = resolved.Head
 			}
-			return len(tree.Abandoned(tree.Head(), target)) > 0
+			return hasSummarizableEvents(tree.Abandoned(tree.Head(), target))
 		},
 		OnLabel: func(seq uint64, label string) error {
 			if err := h.setTreeNodeLabel(seq, label, rolledLabelSeqs); err != nil {
 				return err
 			}
 			tree = h.session.Tree()
-			var refreshed []overlay.TreeNodeItem
-			refreshed, visibleBranches, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, currentMode)
-			updateHeadDisplay(refreshed)
+			_, visibleBranches, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, currentMode)
 			return nil
 		},
 		OnFork: func(seq uint64) {
 			h.dismissOverlay()
 			forkSeq := seq
-			if seq == headDisplaySeq || seq == tree.Head() {
+			if isEffectiveHead(tree, seq) {
 				forkSeq = 0
 			}
 			h.forkCurrentSessionAt(forkSeq, false)
@@ -166,7 +152,7 @@ func (h *Host) switchBranchWithEditor(target uint64, summarize bool, focus, edit
 		return false
 	}
 	fromHead := owner.Head()
-	if summarize && len(tree.Abandoned(fromHead, target)) > 0 {
+	if summarize && hasSummarizableEvents(tree.Abandoned(fromHead, target)) {
 		var client *llm.Client
 		if resolved, rerr := h.routeSlot(setting.SlotBranchSummary); rerr == nil {
 			client = resolved.Client(h.store, 0)
@@ -290,6 +276,47 @@ func splitSystemReminders(s string) (clean string, reminders []string) {
 	return clean, reminders
 }
 
+func isBookkeepingEvent(e session.Event) bool {
+	switch e.Payload.(type) {
+	case *session.SessionCreatePayload, *session.MessageAppendPayload,
+		*session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
+		return false
+	default:
+		return true
+	}
+}
+
+func isEffectiveHead(tree session.Tree, seq uint64) bool {
+	head := tree.Head()
+	if seq == 0 || head == 0 {
+		return false
+	}
+	for cur := head; cur != 0; {
+		if cur == seq {
+			return true
+		}
+		n, ok := tree.Node(cur)
+		if !ok || n == nil || !isBookkeepingEvent(n.Event) {
+			return false
+		}
+		if cur == 1 {
+			break
+		}
+		cur = n.Parent
+	}
+	return false
+}
+
+func hasSummarizableEvents(events []session.Event) bool {
+	for _, e := range events {
+		switch e.Payload.(type) {
+		case *session.MessageAppendPayload, *session.ContextCompactPayload, *session.BranchSummarizePayload:
+			return true
+		}
+	}
+	return false
+}
+
 func buildTreeOverlayItems(tree session.Tree, mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 	items, _, _, _ := buildTreeOverlayData(tree, mode)
 	return items
@@ -321,13 +348,7 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 	}
 
 	isBookkeeping := func(n *session.Node) bool {
-		switch n.Event.Payload.(type) {
-		case *session.SessionCreatePayload, *session.MessageAppendPayload,
-			*session.ContextCompactPayload, *session.BranchSummarizePayload, *session.ContextEditPayload:
-			return false
-		default:
-			return true
-		}
+		return isBookkeepingEvent(n.Event)
 	}
 
 	showNode := func(n *session.Node, visibleKids int, hasRolledLabel bool) bool {
