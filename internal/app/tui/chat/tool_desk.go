@@ -65,13 +65,16 @@ func deskToolActionVerb(name, rawInput string) string {
 	_ = json.Unmarshal([]byte(rawInput), &params)
 	str := func(k string) string {
 		if v, ok := params[k].(string); ok {
-			return strings.TrimSpace(v)
+			return sanitizeSingleLine(v)
 		}
 		return ""
 	}
+	slug := func(k string) string {
+		return strings.TrimSpace(strings.TrimPrefix(str(k), "@"))
+	}
 	switch name {
 	case "SessionInspect":
-		if str("name") == "" {
+		if slug("name") == "" {
 			return "Sessions"
 		}
 		return "Inspect"
@@ -83,7 +86,7 @@ func deskToolActionVerb(name, rawInput string) string {
 			if str("model") == "?" {
 				return "Models"
 			}
-			if str("new_name") != "" && str("role") == "" && str("mode") == "" && str("model") == "" && str("thinking") == "" {
+			if slug("new_name") != "" && str("role") == "" && str("mode") == "" && str("model") == "" && str("thinking") == "" {
 				return "Rename"
 			}
 			return "Update"
@@ -104,7 +107,7 @@ func deskToolActionVerb(name, rawInput string) string {
 }
 
 func renderStyledSessionName(th *theme.Theme, name string, colors map[string]int) string {
-	clean := strings.TrimPrefix(sanitizeSingleLine(name), "@")
+	clean := strings.TrimSpace(strings.TrimPrefix(sanitizeSingleLine(name), "@"))
 	if clean == "" {
 		return ""
 	}
@@ -279,8 +282,8 @@ func renderDeskToolVerbAndArgs(th *theme.Theme, name, rawInput, resultContent st
 		case "add":
 			src := renderStyledSessionList(th, strList("after"), colors, 0)
 			dst := renderStyledSessionName(th, str("to"), colors)
-			if on := str("on"); on != "" && on != "ok" {
-				src += " " + th.Fg(th.Dim, "["+on+"]")
+			if on := str("on"); on != "" && !strings.EqualFold(on, "ok") {
+				src += " " + th.Fg(th.Dim, "["+strings.ToLower(on)+"]")
 			}
 			if src != "" || dst != "" {
 				return verb, src + th.Fg(th.Dim, " → ") + dst
@@ -323,22 +326,45 @@ func (g *DeskToolGroup) Add(tc *ToolCall) {
 		return
 	}
 	tc.SetOnChange(g.Changed)
-	if g.expanded {
-		tc.SetExpanded(true)
+	if len(g.calls) == 0 {
+		g.expanded = tc.expanded
+	} else {
+		tc.SetExpanded(g.expanded)
 	}
 	g.calls = append(g.calls, tc)
 	g.Changed()
 }
 
-func (g *DeskToolGroup) SetExpanded(expanded bool) {
-	if g.expanded == expanded {
-		return
+func (g *DeskToolGroup) Children() []tui.Component {
+	if len(g.calls) == 0 {
+		return nil
 	}
+	out := make([]tui.Component, len(g.calls))
+	for i, tc := range g.calls {
+		out[i] = tc
+	}
+	return out
+}
+
+func (g *DeskToolGroup) Invalidate() {
+	for _, tc := range g.calls {
+		tc.invalidateLocal()
+	}
+	g.Node.Invalidate()
+}
+
+func (g *DeskToolGroup) SetExpanded(expanded bool) {
+	changed := g.expanded != expanded
 	g.expanded = expanded
 	for _, tc := range g.calls {
-		tc.SetExpanded(expanded)
+		if tc.expanded != expanded {
+			changed = true
+			tc.SetExpanded(expanded)
+		}
 	}
-	g.Changed()
+	if changed {
+		g.Changed()
+	}
 }
 
 func (g *DeskToolGroup) HandleClick(e tui.MouseEvent) bool {
@@ -457,7 +483,11 @@ func (g *DeskToolGroup) renderGroupHeader(th *theme.Theme, effW int, expanded bo
 
 	if runningTC != nil {
 		verb, args := renderDeskToolVerbAndArgs(th, runningTC.call.Name, runningTC.call.Input, "", runningTC.memberColors)
-		left := LiveDot(th, runningTC.frame) + " " +
+		dot := LiveDot(th, runningTC.frame)
+		if runningTC.dockedModal {
+			dot = th.Fg(th.Focus, "●")
+		}
+		left := dot + " " +
 			th.Style().Fg(th.TextBright).Bold().Render(verb)
 		if args != "" {
 			left += " " + args
@@ -489,7 +519,6 @@ func formatDeskToolGroupSummary(th *theme.Theme, calls []*ToolCall, failedCount 
 	for _, tc := range calls {
 		if tc.memberColors != nil {
 			colors = tc.memberColors
-			break
 		}
 	}
 	type bucket struct {
@@ -587,9 +616,6 @@ func deskToolTargets(name, rawInput string) []string {
 		if to := str("to"); to != "" {
 			return []string{to}
 		}
-		if id := str("id"); id != "" {
-			return []string{id}
-		}
 	}
 	return nil
 }
@@ -630,12 +656,19 @@ func (t *ToolCall) renderDeskToolCard(th *theme.Theme, cols int) []string {
 	if cols <= 0 {
 		cols = 80
 	}
+	var rows []string
 	switch t.call.Name {
 	case "SessionInspect":
-		return t.renderSessionInspectCard(th, cols)
+		rows = t.renderSessionInspectCard(th, cols)
 	default:
-		return t.renderDeskActionCard(th, cols)
+		rows = t.renderDeskActionCard(th, cols)
 	}
+	for i, row := range rows {
+		if ansi.Width(row) > cols {
+			rows[i] = ansi.Truncate(row, cols, "")
+		}
+	}
+	return rows
 }
 
 func (t *ToolCall) renderSessionInspectCard(th *theme.Theme, cols int) []string {
@@ -1233,11 +1266,11 @@ func cleanInspectTailLines(raw string) []string {
 	raw = normalizeNewlines(raw)
 	var out []string
 	for _, line := range strings.Split(raw, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "<desk-report") || trimmed == "</desk-report>" {
+		clean := sanitizeSingleLine(line)
+		if clean == "" || strings.HasPrefix(clean, "<desk-report") || clean == "</desk-report>" {
 			continue
 		}
-		out = append(out, sanitizeSingleLine(trimmed))
+		out = append(out, clean)
 	}
 	return out
 }

@@ -273,10 +273,10 @@ func TestDeskToolCardsListInspectClickAndReplay(t *testing.T) {
 	// Distinct session names receive distinct identity colors under TrueColor.
 	thTC := DarkTheme()
 	thTC.Profile = theme.ProfileTrueColor
-	coloredApi := renderStyledSessionName(thTC, "api", nil)
-	coloredWeb := renderStyledSessionName(thTC, "web", nil)
-	if coloredApi == "api" || coloredWeb == "web" {
-		t.Fatalf("expected session names to be color-styled, got api=%q web=%q", coloredApi, coloredWeb)
+	coloredApi := renderStyledSessionName(thTC, "api", map[string]int{"api": 0, "web": 1})
+	coloredWeb := renderStyledSessionName(thTC, "web", map[string]int{"api": 0, "web": 1})
+	if coloredApi == "api" || coloredWeb == "web" || strings.TrimSuffix(coloredApi, "api\x1b[0m") == strings.TrimSuffix(coloredWeb, "web\x1b[0m") {
+		t.Fatalf("expected distinct color styling for api vs web, got api=%q web=%q", coloredApi, coloredWeb)
 	}
 }
 
@@ -316,10 +316,12 @@ func TestDeskToolGroupBatchesConsecutiveCallsIntoSingleLine(t *testing.T) {
 			StateSince: now.Add(-5 * time.Second),
 		}},
 	})
+	upd := NewToolCall("m1b", "SessionControl", `{"action":"update","names":["api"],"mode":"accept-edits"}`, 0, 0)
+	upd.SetResult("Updated: api", false, nil)
 	send := NewToolCall("m2", "SessionSend", `{"to":["api"],"message":"keep going"}`, 0, 0)
 	send.SetResult("Sent to: api", false, nil)
 
-	mixed := NewDeskToolGroup(insp, c1, send)
+	mixed := NewDeskToolGroup(insp, upd, send)
 	mixedCollapsed := mixed.Render(ctx, 100)
 	if len(mixedCollapsed) != 2 {
 		t.Fatalf("expected mixed DeskToolGroup collapsed to 2 rows, got %d", len(mixedCollapsed))
@@ -472,5 +474,84 @@ func TestDeskToolCardsNarrowSanitizeTrailingClickAndFoldable(t *testing.T) {
 	parsed := parseSummaryLineFallback("api · working · bypass permissions · Gemini 4 Carbon · running")
 	if parsed.Mode != "bypass permissions" || parsed.Model != "Gemini 4 Carbon" || parsed.StatusText != "running" {
 		t.Fatalf("parseSummaryLineFallback = %+v", parsed)
+	}
+}
+
+func TestDeskToolGroupReviewRegressions(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	// 1. Expanded SessionSend sanitizes OSC/ANSI escapes and renders array/bool params without overflowing narrow/CJK widths.
+	sendTC := NewToolCall("osc-1", "SessionSend", `{"to":["api","web"],"report":true,"message":"检查\u001b]52;c;evil\u0007\u001b[31m失败\n第二行"}`, 0, 0)
+	sendTC.SetResult("Sent to: api, web", false, nil)
+	sendTC.SetExpanded(true)
+	expandedSend := strings.Join(sendTC.Render(ctx, 80), "\n")
+	if strings.Contains(expandedSend, "\x1b]52;") {
+		t.Fatalf("expanded SessionSend leaked OSC 52 sequence: %q", expandedSend)
+	}
+	plainSend := ansi.Strip(expandedSend)
+	for _, want := range []string{"to: api, web", "report: true", "检查", "第二行"} {
+		if !strings.Contains(plainSend, want) {
+			t.Fatalf("expanded SessionSend missing %q:\n%s", want, plainSend)
+		}
+	}
+	for _, cols := range []int{4, 5, 8, 12, 20} {
+		for i, row := range sendTC.Render(ctx, cols) {
+			if w := ansi.Width(row); w > cols {
+				t.Fatalf("expanded SessionSend cols=%d row[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(row))
+			}
+		}
+	}
+
+	// 2. Error card drops control-only lines and falls back cleanly; narrow CJK error never overflows.
+	errTC := NewToolCall("err-1", "SessionControl", `{"action":"stop","names":["api"]}`, 0, 0)
+	errTC.SetResult("\x1b[31m\x07\n", true, nil)
+	errTC.SetExpanded(true)
+	errPlain := ansi.Strip(strings.Join(errTC.Render(ctx, 60), "\n"))
+	if !strings.Contains(errPlain, "failed") {
+		t.Fatalf("expected error fallback in expanded error card:\n%s", errPlain)
+	}
+	errCJK := NewToolCall("err-2", "SessionSend", `{"to":["api"],"message":"测试"}`, 0, 0)
+	errCJK.SetResult("中文错误说明内容很长", true, nil)
+	errCJK.SetExpanded(true)
+	for _, cols := range []int{4, 5, 8, 12} {
+		for i, row := range errCJK.Render(ctx, cols) {
+			if w := ansi.Width(row); w > cols {
+				t.Fatalf("expanded error card cols=%d row[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(row))
+			}
+		}
+	}
+
+	// 3. DeskToolGroup propagates Invalidate() to children and syncs expanded state across single -> multi-call Add.
+	tc1 := NewToolCall("sync-1", "SessionControl", `{"action":"update","names":["api"],"mode":"normal"}`, 0, 0)
+	tc1.SetResult("Updated: api", false, nil)
+	tc1.SetExpanded(false)
+	grp := NewDeskToolGroup(tc1)
+	if len(grp.Children()) != 1 {
+		t.Fatalf("expected 1 child from DeskToolGroup.Children(), got %d", len(grp.Children()))
+	}
+	grp.Invalidate()
+	tc2 := NewToolCall("sync-2", "SessionControl", `{"action":"update","names":["web"],"mode":"normal"}`, 0, 0)
+	tc2.SetResult("Updated: web", false, nil)
+	tc2.SetExpanded(true)
+	grp.Add(tc2)
+	if grp.expanded || tc2.expanded {
+		t.Fatalf("expected adding expanded tc2 to collapsed group to sync tc2.expanded=false, got grp=%v tc2=%v", grp.expanded, tc2.expanded)
+	}
+
+	// 4. Running, awaiting-approval, and failed group headers render cleanly.
+	r1 := NewToolCall("run-1", "SessionInspect", `{}`, 0, 0)
+	r1.SetResult("Live Desk sessions:", false, DeskInspectListDetails{})
+	r2 := NewToolCall("run-2", "SessionSend", `{"to":["api"],"message":"hi"}`, 0, 0)
+	runGrp := NewDeskToolGroup(r1, r2)
+	if p := ansi.Strip(runGrp.Render(ctx, 80)[0]); !strings.Contains(p, "Send → api") || !strings.Contains(p, "1/2") {
+		t.Fatalf("unexpected running DeskToolGroup header: %q", p)
+	}
+	r2.SetAwaitingApproval(true)
+	if p := ansi.Strip(runGrp.Render(ctx, 80)[0]); !strings.Contains(p, "◉ Send") || !strings.Contains(p, "awaiting approval") {
+		t.Fatalf("unexpected approval DeskToolGroup header: %q", p)
+	}
+	r2.SetResult("boom", true, nil)
+	if p := ansi.Strip(runGrp.Render(ctx, 80)[0]); !strings.HasPrefix(p, "⊘ ") || !strings.Contains(p, "1 failed") {
+		t.Fatalf("unexpected failed DeskToolGroup header: %q", p)
 	}
 }

@@ -185,7 +185,7 @@ func (t *ToolCall) SetImageCopyStatus(status string) {
 		return
 	}
 	t.imageCopyStatus = status
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) ID() string   { return t.call.ID }
@@ -292,14 +292,21 @@ func (t *ToolCall) SetImages(imgs []ai.Image) {
 			t.images = append(t.images, w)
 		}
 	}
-	t.Changed()
+	t.markChanged()
 }
 
-func (t *ToolCall) Invalidate() {
+func (t *ToolCall) invalidateLocal() {
 	for _, im := range t.images {
 		im.Invalidate()
 	}
 	t.Node.Invalidate()
+}
+
+func (t *ToolCall) Invalidate() {
+	t.invalidateLocal()
+	if t.onChange != nil {
+		t.onChange()
+	}
 }
 
 func (t *ToolCall) SetExpanded(expanded bool) {
@@ -364,7 +371,7 @@ func (t *ToolCall) runningDetail(th *theme.Theme) string {
 func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 	if ctx.ImageProtocol != t.lastProto {
 		t.lastProto = ctx.ImageProtocol
-		t.Invalidate()
+		t.invalidateLocal()
 	}
 	return t.Cache(ctx, width, func(cols int) []string {
 		th := ctx.ThemeOrDefault()

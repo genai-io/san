@@ -1601,3 +1601,112 @@ func TestCompactDeskToolDetailToolSearch(t *testing.T) {
 		t.Fatalf("compactDeskToolDetail(server) = %q, want github", got)
 	}
 }
+
+func TestDeskToolGroupHostBatchingAndUngroupAttribution(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	for _, entry := range []struct {
+		name, group string
+	}{
+		{"api", "shop"},
+		{"web", "shop"},
+		{"solo", ""},
+	} {
+		sid := "sess-" + entry.name
+		desk.BindSession(func() string { return sid })
+		if _, err := desk.Join(desk.Member{
+			Name:  entry.name,
+			Group: entry.group,
+			Cwd:   t.TempDir(),
+			State: desk.Idle,
+		}); err != nil {
+			t.Fatalf("desk.Join(%s): %v", entry.name, err)
+		}
+		desk.Forget()
+	}
+	desk.BindSession(nil)
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(120, 32),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	// 1. Consecutive Session* calls batch into one DeskToolGroup; non-Desk tool splits batches.
+	tc1 := chat.NewToolCall("t1", "SessionControl", `{"action":"update","names":["api"],"mode":"normal"}`, 0, 0)
+	tc1.SetResult("Updated: api", false, nil)
+	tc2 := chat.NewToolCall("t2", "SessionControl", `{"action":"update","names":["web"],"mode":"normal"}`, 0, 0)
+	tc2.SetResult("Updated: web", false, nil)
+	bashTC := chat.NewToolCall("t3", "Bash", `{"command":"echo hi"}`, 0, 0)
+	tc3 := chat.NewToolCall("t4", "SessionSend", `{"to":["api"],"message":"ping"}`, 0, 0)
+	tc3.SetResult("Sent to: api", false, nil)
+
+	h.allTools = append(h.allTools, tc1, tc2, bashTC, tc3)
+	h.appendToolCallNode(tc1)
+	h.appendToolCallNode(tc2)
+	h.appendToolCallNode(bashTC)
+	h.appendToolCallNode(tc3)
+
+	if len(h.allDeskToolGroups) != 2 {
+		t.Fatalf("allDeskToolGroups = %d, want 2", len(h.allDeskToolGroups))
+	}
+	if len(h.allDeskToolGroups[0].Children()) != 2 {
+		t.Fatalf("first DeskToolGroup children = %d, want 2", len(h.allDeskToolGroups[0].Children()))
+	}
+	if len(h.allDeskToolGroups[1].Children()) != 1 {
+		t.Fatalf("second DeskToolGroup children = %d, want 1", len(h.allDeskToolGroups[1].Children()))
+	}
+
+	// Adding a consecutive Desk call while viewing a member page appends to the open group and marks Desk unread.
+	h.selectDeskPage("api")
+	tc4 := chat.NewToolCall("t5", "SessionSend", `{"to":["web"],"message":"ping"}`, 0, 0)
+	tc4.SetResult("Sent to: web", false, nil)
+	h.allTools = append(h.allTools, tc4)
+	h.appendToolCallNode(tc4)
+	if len(h.allDeskToolGroups[1].Children()) != 2 {
+		t.Fatalf("second DeskToolGroup children after member-page append = %d, want 2", len(h.allDeskToolGroups[1].Children()))
+	}
+	if !h.deskMode.unread[chat.DeskTargetDesk] {
+		t.Fatal("expected Desk unread flag set when tool batched while viewing member page")
+	}
+
+	// ToggleToolsExpanded expands and collapses DeskToolGroups cleanly.
+	h.selectDeskPage(chat.DeskTargetDesk)
+	h.ToggleToolsExpanded()
+	if !h.expanded {
+		t.Fatal("expected h.expanded=true after ToggleToolsExpanded")
+	}
+	h.ToggleToolsExpanded()
+	if h.expanded {
+		t.Fatal("expected h.expanded=false after second ToggleToolsExpanded")
+	}
+
+	// 2. execSessionControl(ungroup) only attributes a prior group when all succeeded targets share one non-empty group.
+	mixedRes, err := h.execSessionControl(context.Background(), sessionControlArgs{
+		Action: "ungroup",
+		Names:  []string{"api", "solo"},
+	})
+	if err != nil {
+		t.Fatalf("ungroup(api, solo): %v", err)
+	}
+	if strings.Contains(mixedRes.Content.Text(), "Removed from group shop:") {
+		t.Fatalf("must not attribute group shop when ungrouped member solo also succeeded: %q", mixedRes.Content.Text())
+	}
+
+	singleRes, err := h.execSessionControl(context.Background(), sessionControlArgs{
+		Action: "ungroup",
+		Names:  []string{"web", "missing"},
+	})
+	if err != nil {
+		t.Fatalf("ungroup(web, missing): %v", err)
+	}
+	if !strings.HasPrefix(singleRes.Content.Text(), "Removed from group shop:") {
+		t.Fatalf("expected common prior group shop for succeeded member web: %q", singleRes.Content.Text())
+	}
+}

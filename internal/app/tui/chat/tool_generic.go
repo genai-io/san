@@ -185,10 +185,15 @@ func renderExpandedToolInputLines(th *theme.Theme, rawInput string, width int) [
 		if !ok {
 			continue
 		}
-		prefix := indent + k + ": "
-		if strings.ContainsAny(s, "\n\r") || len(s) > 80 || (width > 0 && ansi.Width(prefix) >= width) {
-			rows = append(rows, renderGutteredLines(indent, indent, style, k+":", width)...)
-			for _, line := range normalizeDisplayLines(s) {
+		cleanKey := sanitizeSingleLine(k)
+		if cleanKey == "" {
+			continue
+		}
+		cleanVal := sanitizeMultiline(s)
+		prefix := indent + cleanKey + ": "
+		if strings.ContainsAny(cleanVal, "\n\r") || len(cleanVal) > 80 || (width > 0 && ansi.Width(prefix) >= width) {
+			rows = append(rows, renderGutteredLines(indent, indent, style, cleanKey+":", width)...)
+			for _, line := range normalizeDisplayLines(cleanVal) {
 				if line == "" {
 					rows = append(rows, "")
 					continue
@@ -197,7 +202,7 @@ func renderExpandedToolInputLines(th *theme.Theme, rawInput string, width int) [
 			}
 		} else {
 			cont := strings.Repeat(" ", ansi.Width(prefix))
-			rows = append(rows, renderGutteredLines(prefix, cont, style, s, width)...)
+			rows = append(rows, renderGutteredLines(prefix, cont, style, cleanVal, width)...)
 		}
 	}
 	return rows
