@@ -146,7 +146,7 @@ sequenceDiagram
 - **Worker 轮询（`host_desk_member.go`）**：仅在 `Host.Run` 启动后每秒在后台协程运行，携带单调递增代际号 `pollGen` 与 `(memberName, sessionID)`，防止改名或切换会话时旧轮询结果误踢当前身份；处理前通过 `os.Remove` 原子领取文件，避免重复执行。
 - **控制室轮询、注意力引擎与动画（`host_desk_host.go`、`host_desk_attention.go`）**：每秒在 UI 协程外读取 `desk.Members()`、`live.json`、`recap.json` 与 `desk.DeskInbox()`；注意力引擎按 `P0 审批 > P1 冲突/熔断 > P2 报错 > P3 Watch/广播 > P4 汇报` 排序，支持同 Group 黏性、`Alt+N` 跳转，以及在查看其他成员页时后台审批“仅顶栏闪烁提醒不弹窗打断”。140ms 动画协程同步驱动 `DeskBar`、成员页 `DeskLiveFooter` 与状态栏唤醒指示，全部空闲时零唤醒。
 - **融合式热缓存 Worker Recap（`host_recap.go`、`internal/reflect/recap`）**：常规 Recap 完成后自动零开销导出 `recap.json`；Desk 在 `assist` 报错或菜单下发 `ctrl/recap` 时，复用同一条 `aside.NewSnapshot` 热 KV Cache 单飞通路产出根因与建议指令，避免重复调模型。`Peer` 在 Worker 侧默认延迟加载且不因 `san desk` 上下线反复增删，保护 Worker KV Cache。
-- **对话原生主页与增量实时成员页**：`⊞ Desk` 主页初始显示零开销的 `DeskLanding` 静默提示，进入对话流后由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 直接以可交互语义卡片渲染（高关注会话展开、静默空闲会话折叠，点击卡片直接跳入成员页）；切到成员页时通过 `session.ReadDir` 异步无锁读取 `events.jsonl`（带 `memberLoadGen` 校验），新事件增量追加不重置滚动与选区，并在 Worker 运行时于底部渲染 `live.json` 流式尾栏，瞬态系统杂音走状态栏 Toast。
+- **对话原生主页与增量实时成员页**：`⊞ Desk` 主页初始显示零开销的 `DeskLanding` 静默提示，进入对话流后由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 默认折叠为紧凑单行动作摘要（连续调用自动聚合为 `DeskToolGroup`），点击或按 `Ctrl+E` 展开完整语义着色卡片（点击卡片直达对应成员页）；切到成员页时通过 `session.ReadDir` 异步无锁读取 `events.jsonl`（带 `memberLoadGen` 校验），新事件增量追加不重置滚动与选区，并在 Worker 运行时于底部渲染 `live.json` 流式尾栏，瞬态系统杂音走状态栏 Toast。
 - **会话生命周期**：
   - 含历史消息的会话退出时调用 `desk.Release()`（标为离线并清空 `pendingApproval` 与 `state`）；0 消息空会话退出时调用 `desk.Leave()` 直接清理。
   - `/clear` 与 `/fork` 自动释放/离开旧槽位并按配置重新接入；`/resume` 按 `sessionID` 认领离线成员（若已在另一进程在线则拒绝 `ErrOnlineElsewhere`）。

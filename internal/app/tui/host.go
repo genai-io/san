@@ -138,6 +138,7 @@ type Host struct {
 	activeTools               map[string]*chat.ToolCall
 	activeSideNotes           []*chat.SideNote
 	allTools                  []*chat.ToolCall
+	allDeskToolGroups         []*chat.DeskToolGroup
 	allEnvelopes              []*chat.Envelope
 	allDeskInbounds           []*chat.DeskInbound
 	allAssistants             []*chat.AssistantMessage
@@ -832,6 +833,9 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, tc := range h.allTools {
 		tc.SetExpanded(h.expanded)
 	}
+	for _, grp := range h.allDeskToolGroups {
+		grp.SetExpanded(h.expanded)
+	}
 	for _, env := range h.allEnvelopes {
 		env.SetExpanded(h.expanded)
 	}
@@ -1248,6 +1252,33 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 		Ahead:      st.Ahead,
 		Behind:     st.Behind,
 	}
+}
+
+func (h *Host) appendToolCallNode(tc *chat.ToolCall) {
+	if h.isDeskHost() && h.deskMode != nil && chat.IsDeskToolName(tc.Name()) {
+		dm := h.deskMode
+		if n := len(dm.savedDeskNodes); n > 0 {
+			if grp, ok := dm.savedDeskNodes[n-1].(*chat.DeskToolGroup); ok {
+				grp.Add(tc)
+				if h.deskViewingMemberPage() {
+					dm.unread[chat.DeskTargetDesk] = true
+					h.syncDeskBar()
+				} else if h.view.Transcript.PinnedBottom() {
+					h.view.Transcript.ScrollToBottom()
+				}
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+				return
+			}
+		}
+		grp := chat.NewDeskToolGroup(tc)
+		grp.SetExpanded(h.expanded)
+		h.allDeskToolGroups = append(h.allDeskToolGroups, grp)
+		h.appendDocumentNode(grp)
+		return
+	}
+	h.appendDocumentNode(tc)
 }
 
 func (h *Host) appendDocumentNode(c tui.Component) {

@@ -384,11 +384,29 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 		if len(targets) == 0 {
 			return sdkagent.Result{}, fmt.Errorf("names is required for ungroup")
 		}
+		prevGroupByName := map[string]string{}
+		for _, m := range desk.Members() {
+			prevGroupByName[m.Name] = m.Group
+		}
 		okList, errList := h.applySessionConfigurePatch(targets, desk.ConfigurePatch{Group: "-"})
 		if len(okList) == 0 && len(errList) > 0 {
 			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errList, "; "))
 		}
-		out := "Ungrouped: " + strings.Join(okList, ", ")
+		commonGroup := ""
+		allSameGroup := len(okList) > 0
+		for _, entry := range okList {
+			name, _, _ := strings.Cut(entry, " (")
+			grp := prevGroupByName[name]
+			if grp == "" || (commonGroup != "" && commonGroup != grp) {
+				allSameGroup = false
+				break
+			}
+			commonGroup = grp
+		}
+		out := "Removed from group: " + strings.Join(okList, ", ")
+		if allSameGroup && commonGroup != "" {
+			out = fmt.Sprintf("Removed from group %s: %s", commonGroup, strings.Join(okList, ", "))
+		}
 		if len(errList) > 0 {
 			out += ". Errors: " + strings.Join(errList, "; ")
 		}

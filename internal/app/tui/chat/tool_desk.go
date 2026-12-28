@@ -51,13 +51,573 @@ type deskToolHit struct {
 	member      string
 }
 
-func isDeskToolName(name string) bool {
+func IsDeskToolName(name string) bool {
 	switch name {
 	case "SessionInspect", "SessionSend", "SessionControl", "SessionHandoff":
 		return true
 	default:
 		return false
 	}
+}
+
+func deskToolActionVerb(name, rawInput string) string {
+	var params map[string]any
+	_ = json.Unmarshal([]byte(rawInput), &params)
+	str := func(k string) string {
+		if v, ok := params[k].(string); ok {
+			return sanitizeSingleLine(v)
+		}
+		return ""
+	}
+	slug := func(k string) string {
+		return strings.TrimSpace(strings.TrimPrefix(str(k), "@"))
+	}
+	switch name {
+	case "SessionInspect":
+		if slug("name") == "" {
+			return "Sessions"
+		}
+		return "Inspect"
+	case "SessionSend":
+		return "Send"
+	case "SessionControl":
+		switch strings.ToLower(str("action")) {
+		case "update":
+			if str("model") == "?" {
+				return "Models"
+			}
+			if slug("new_name") != "" && str("role") == "" && str("mode") == "" && str("model") == "" && str("thinking") == "" {
+				return "Rename"
+			}
+			return "Update"
+		case "group", "ungroup":
+			return "Group"
+		case "stop", "abort", "interrupt":
+			return "Stop"
+		case "remove":
+			return "Drop"
+		default:
+			return "Control"
+		}
+	case "SessionHandoff":
+		return "Handoff"
+	default:
+		return name
+	}
+}
+
+func renderStyledSessionName(th *theme.Theme, name string, colors map[string]int) string {
+	clean := strings.TrimSpace(strings.TrimPrefix(sanitizeSingleLine(name), "@"))
+	if clean == "" {
+		return ""
+	}
+	switch strings.ToLower(clean) {
+	case "all":
+		return th.Fg(th.Muted, clean)
+	case "desk":
+		return th.Fg(th.Focus, clean)
+	}
+	if strings.HasPrefix(strings.ToLower(clean), "group:") {
+		return th.Fg(th.Muted, clean)
+	}
+	return th.Fg(memberColor(th, clean, colors), clean)
+}
+
+func renderStyledSessionList(th *theme.Theme, names []string, colors map[string]int, limit int) string {
+	shown := names
+	extra := 0
+	if limit > 0 && len(names) > limit {
+		shown = names[:limit]
+		extra = len(names) - limit
+	}
+	parts := make([]string, 0, len(shown))
+	for _, n := range shown {
+		if s := renderStyledSessionName(th, n, colors); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	out := strings.Join(parts, th.Fg(th.Dim, ", "))
+	if extra > 0 {
+		out += th.Fg(th.Dim, fmt.Sprintf(" +%d", extra))
+	}
+	return out
+}
+
+func extractRemovedGroupName(resultContent string) string {
+	clean := strings.TrimSpace(ansi.Strip(resultContent))
+	rest, ok := strings.CutPrefix(clean, "Removed from group ")
+	if !ok {
+		return ""
+	}
+	grp, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return ""
+	}
+	return sanitizeSingleLine(grp)
+}
+
+func renderDeskToolVerbAndArgs(th *theme.Theme, name, rawInput, resultContent string, colors map[string]int) (verb, args string) {
+	verb = deskToolActionVerb(name, rawInput)
+	var params map[string]any
+	if json.Unmarshal([]byte(rawInput), &params) != nil || params == nil {
+		return verb, ""
+	}
+	str := func(k string) string {
+		if v, ok := params[k].(string); ok {
+			return sanitizeSingleLine(v)
+		}
+		return ""
+	}
+	strList := func(k string) []string {
+		raw, ok := params[k].([]any)
+		if !ok {
+			return nil
+		}
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if clean := strings.TrimPrefix(sanitizeSingleLine(s), "@"); clean != "" {
+					out = append(out, clean)
+				}
+			}
+		}
+		return out
+	}
+	oneLine := func(s string, maxW int) string {
+		clean := sanitizeSingleLine(s)
+		if ansi.Width(clean) <= maxW {
+			return clean
+		}
+		return ansi.Truncate(clean, maxW, "…")
+	}
+
+	switch name {
+	case "SessionInspect":
+		if n := str("name"); n != "" {
+			return verb, renderStyledSessionName(th, n, colors)
+		}
+		return verb, ""
+
+	case "SessionSend":
+		targets := strList("to")
+		dest := renderStyledSessionList(th, targets, colors, 0)
+		if dest == "" {
+			dest = th.Fg(th.Muted, "all")
+		}
+		out := th.Fg(th.Dim, "→ ") + dest
+		if report, _ := params["report"].(bool); report {
+			out += " " + th.Fg(th.Dim, "[report]")
+		}
+		if preview := oneLine(str("message"), 34); preview != "" {
+			out += th.Fg(th.Dim, " · ") + th.Fg(th.Muted, preview)
+		}
+		return verb, out
+
+	case "SessionControl":
+		act := strings.ToLower(str("action"))
+		names := strList("names")
+		memberList := renderStyledSessionList(th, names, colors, 0)
+		switch act {
+		case "update":
+			if str("model") == "?" {
+				return verb, ""
+			}
+			if verb == "Rename" {
+				nn := renderStyledSessionName(th, str("new_name"), colors)
+				if memberList != "" {
+					return verb, memberList + th.Fg(th.Dim, " → ") + nn
+				}
+				return verb, nn
+			}
+			var changes []string
+			if nn := str("new_name"); nn != "" {
+				changes = append(changes, th.Fg(th.Dim, "→ ")+renderStyledSessionName(th, nn, colors))
+			}
+			if m := str("mode"); m != "" {
+				changes = append(changes, th.Fg(th.Muted, "mode="+m))
+			}
+			if mdl := str("model"); mdl != "" {
+				changes = append(changes, th.Fg(th.Muted, "model="+mdl))
+			}
+			if tk := str("thinking"); tk != "" {
+				changes = append(changes, th.Fg(th.Muted, "think="+tk))
+			}
+			if r := str("role"); r != "" {
+				changes = append(changes, th.Fg(th.Muted, oneLine(r, 24)))
+			}
+			changeStr := strings.Join(changes, th.Fg(th.Dim, ", "))
+			if memberList != "" && changeStr != "" {
+				return verb, memberList + th.Fg(th.Dim, " · ") + changeStr
+			}
+			if memberList != "" {
+				return verb, memberList
+			}
+			return verb, changeStr
+		case "group":
+			g := str("group")
+			if g != "" && memberList != "" {
+				return verb, th.Fg(th.Text, g) + th.Fg(th.Dim, " + ") + memberList
+			}
+			if g != "" {
+				return verb, th.Fg(th.Text, g)
+			}
+			return verb, memberList
+		case "ungroup":
+			g := extractRemovedGroupName(resultContent)
+			if g != "" && memberList != "" {
+				return verb, th.Fg(th.Text, g) + th.Fg(th.Dim, " - ") + memberList
+			}
+			if memberList != "" {
+				return verb, th.Fg(th.Dim, "- ") + memberList
+			}
+			return verb, ""
+		case "stop", "abort", "interrupt", "remove":
+			return verb, memberList
+		}
+		return verb, th.Fg(th.Muted, act)
+
+	case "SessionHandoff":
+		act := strings.ToLower(str("action"))
+		switch act {
+		case "add":
+			src := renderStyledSessionList(th, strList("after"), colors, 0)
+			dst := renderStyledSessionName(th, str("to"), colors)
+			if on := str("on"); on != "" && !strings.EqualFold(on, "ok") {
+				src += " " + th.Fg(th.Dim, "["+strings.ToLower(on)+"]")
+			}
+			if src != "" || dst != "" {
+				return verb, src + th.Fg(th.Dim, " → ") + dst
+			}
+		case "cancel":
+			if id := str("id"); id != "" {
+				return verb, th.Fg(th.Muted, "cancel "+id)
+			}
+		}
+		return verb, th.Fg(th.Muted, act)
+	}
+	return verb, ""
+}
+
+type deskGroupChildHit struct {
+	top, bottom int
+	tc          *ToolCall
+}
+
+// DeskToolGroup batches consecutive Desk session tool calls in the same turn
+// into a single compact expandable row so multi-session orchestration does not
+// crowd the Desk conversation stream.
+type DeskToolGroup struct {
+	tui.Node
+	calls     []*ToolCall
+	expanded  bool
+	childHits []deskGroupChildHit
+}
+
+func NewDeskToolGroup(calls ...*ToolCall) *DeskToolGroup {
+	g := &DeskToolGroup{}
+	for _, tc := range calls {
+		g.Add(tc)
+	}
+	return g
+}
+
+func (g *DeskToolGroup) Add(tc *ToolCall) {
+	if tc == nil {
+		return
+	}
+	tc.SetOnChange(g.Changed)
+	if len(g.calls) == 0 {
+		g.expanded = tc.expanded
+	} else {
+		tc.SetExpanded(g.expanded)
+	}
+	g.calls = append(g.calls, tc)
+	g.Changed()
+}
+
+func (g *DeskToolGroup) Children() []tui.Component {
+	if len(g.calls) == 0 {
+		return nil
+	}
+	out := make([]tui.Component, len(g.calls))
+	for i, tc := range g.calls {
+		out[i] = tc
+	}
+	return out
+}
+
+func (g *DeskToolGroup) Invalidate() {
+	for _, tc := range g.calls {
+		tc.invalidateLocal()
+	}
+	g.Node.Invalidate()
+}
+
+func (g *DeskToolGroup) SetExpanded(expanded bool) {
+	changed := g.expanded != expanded
+	g.expanded = expanded
+	for _, tc := range g.calls {
+		if tc.expanded != expanded {
+			changed = true
+			tc.SetExpanded(expanded)
+		}
+	}
+	if changed {
+		g.Changed()
+	}
+}
+
+func (g *DeskToolGroup) HandleClick(e tui.MouseEvent) bool {
+	if len(g.calls) == 0 || e.Y < 0 || e.Y >= e.Height-1 {
+		return false
+	}
+	if len(g.calls) == 1 {
+		handled := g.calls[0].HandleClick(e)
+		g.expanded = g.calls[0].expanded
+		return handled
+	}
+	if !g.expanded {
+		if e.Y == 0 {
+			g.SetExpanded(true)
+			return true
+		}
+		return false
+	}
+	if e.Y == 0 {
+		g.SetExpanded(false)
+		return true
+	}
+	for _, h := range g.childHits {
+		if e.Y >= h.top && e.Y <= h.bottom {
+			local := e
+			local.Y = e.Y - h.top
+			local.Height = (h.bottom - h.top + 1) + 1
+			return h.tc.HandleClick(local)
+		}
+	}
+	return false
+}
+
+func (g *DeskToolGroup) Render(ctx tui.RenderContext, width int) []string {
+	if len(g.calls) == 0 {
+		return nil
+	}
+	if len(g.calls) == 1 {
+		return g.calls[0].Render(ctx, width)
+	}
+	return g.Cache(ctx, width, func(cols int) []string {
+		th := ctx.ThemeOrDefault()
+		if cols <= 0 {
+			cols = 80
+		}
+		effW := max(1, cols-1)
+		g.childHits = g.childHits[:0]
+
+		if !g.expanded {
+			return []string{g.renderGroupHeader(th, effW, false), ""}
+		}
+
+		rows := []string{g.renderGroupHeader(th, effW, true)}
+		for i, tc := range g.calls {
+			if i > 0 {
+				rows = append(rows, "")
+			}
+			childLines := tc.Render(ctx, cols)
+			// ToolCall.Render appends a trailing blank margin line; trim it inside the group.
+			if len(childLines) > 0 && childLines[len(childLines)-1] == "" {
+				childLines = childLines[:len(childLines)-1]
+			}
+			if len(childLines) == 0 {
+				continue
+			}
+			startY := len(rows)
+			rows = append(rows, childLines...)
+			g.childHits = append(g.childHits, deskGroupChildHit{
+				top:    startY,
+				bottom: len(rows) - 1,
+				tc:     tc,
+			})
+		}
+		return append(rows, "")
+	})
+}
+
+func (g *DeskToolGroup) renderGroupHeader(th *theme.Theme, effW int, expanded bool) string {
+	var (
+		runningTC   *ToolCall
+		approvalTC  *ToolCall
+		doneCount   int
+		failedCount int
+		totalDur    time.Duration
+	)
+	for _, tc := range g.calls {
+		switch tc.status {
+		case ToolRunning:
+			if runningTC == nil {
+				runningTC = tc
+			}
+		case ToolAwaitingApproval:
+			if approvalTC == nil {
+				approvalTC = tc
+			}
+		case ToolError:
+			doneCount++
+			failedCount++
+			totalDur += tc.elapsed
+		default:
+			doneCount++
+			totalDur += tc.elapsed
+		}
+	}
+
+	if approvalTC != nil {
+		verb, args := renderDeskToolVerbAndArgs(th, approvalTC.call.Name, approvalTC.call.Input, "", approvalTC.memberColors)
+		left := th.Fg(th.Warning, "◉") + " " +
+			th.Style().Fg(th.TextBright).Bold().Render(verb)
+		if args != "" {
+			left += " " + args
+		}
+		left += th.Fg(th.Warning, " · awaiting approval")
+		return ansi.Truncate(left, effW, "…")
+	}
+
+	if runningTC != nil {
+		verb, args := renderDeskToolVerbAndArgs(th, runningTC.call.Name, runningTC.call.Input, "", runningTC.memberColors)
+		dot := LiveDot(th, runningTC.frame)
+		if runningTC.dockedModal {
+			dot = th.Fg(th.Focus, "●")
+		}
+		left := dot + " " +
+			th.Style().Fg(th.TextBright).Bold().Render(verb)
+		if args != "" {
+			left += " " + args
+		}
+		left += th.Fg(th.Dim, fmt.Sprintf(" · %d/%d", doneCount, len(g.calls)))
+		return ansi.Truncate(left, effW, "…")
+	}
+
+	icon := th.Fg(th.Success, "●")
+	if failedCount > 0 {
+		icon = th.Fg(th.Error, "⊘")
+	}
+	summary := formatDeskToolGroupSummary(th, g.calls, failedCount)
+	left := icon + " " + summary
+	right := ""
+	if expanded {
+		right = th.Fg(th.Dim, "click to collapse")
+	} else if totalDur >= 100*time.Millisecond {
+		right = th.Fg(th.Dim, formatToolDuration(totalDur))
+	}
+	if right == "" {
+		return ansi.Truncate(left, effW, "…")
+	}
+	return composeSplitLine(left, right, effW)
+}
+
+func formatDeskToolGroupSummary(th *theme.Theme, calls []*ToolCall, failedCount int) string {
+	var colors map[string]int
+	for _, tc := range calls {
+		if tc.memberColors != nil {
+			colors = tc.memberColors
+		}
+	}
+	type bucket struct {
+		verb    string
+		count   int
+		targets []string
+		seen    map[string]bool
+	}
+	var order []string
+	buckets := map[string]*bucket{}
+	for _, tc := range calls {
+		verb := deskToolActionVerb(tc.call.Name, tc.call.Input)
+		b, ok := buckets[verb]
+		if !ok {
+			b = &bucket{verb: verb, seen: map[string]bool{}}
+			buckets[verb] = b
+			order = append(order, verb)
+		}
+		b.count++
+		for _, target := range deskToolTargets(tc.call.Name, tc.call.Input) {
+			if target != "" && !b.seen[target] {
+				b.seen[target] = true
+				b.targets = append(b.targets, target)
+			}
+		}
+	}
+
+	var parts []string
+	if len(order) == 1 {
+		b := buckets[order[0]]
+		head := th.Style().Fg(th.TextBright).Bold().Render(b.verb) +
+			th.Fg(th.Dim, fmt.Sprintf(" ×%d", b.count))
+		if len(b.targets) > 0 {
+			head += th.Fg(th.Dim, " · ") + renderStyledSessionList(th, b.targets, colors, 4)
+		}
+		parts = append(parts, head)
+	} else {
+		for _, k := range order {
+			b := buckets[k]
+			seg := th.Style().Fg(th.TextBright).Bold().Render(b.verb)
+			if b.count > 1 {
+				seg += th.Fg(th.Dim, fmt.Sprintf(" ×%d", b.count))
+			} else if len(b.targets) > 0 {
+				seg += " " + renderStyledSessionList(th, b.targets, colors, 2)
+			}
+			parts = append(parts, seg)
+		}
+	}
+	if failedCount > 0 {
+		parts = append(parts, th.Fg(th.Error, fmt.Sprintf("%d failed", failedCount)))
+	}
+	return strings.Join(parts, th.Fg(th.Dim, " · "))
+}
+
+func deskToolTargets(name, rawInput string) []string {
+	var params map[string]any
+	if json.Unmarshal([]byte(rawInput), &params) != nil || params == nil {
+		return nil
+	}
+	str := func(k string) string {
+		if v, ok := params[k].(string); ok {
+			return strings.TrimPrefix(sanitizeSingleLine(v), "@")
+		}
+		return ""
+	}
+	strList := func(k string) []string {
+		raw, ok := params[k].([]any)
+		if !ok {
+			return nil
+		}
+		var out []string
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if clean := strings.TrimPrefix(sanitizeSingleLine(s), "@"); clean != "" {
+					out = append(out, clean)
+				}
+			}
+		}
+		return out
+	}
+	switch name {
+	case "SessionInspect":
+		if n := str("name"); n != "" {
+			return []string{n}
+		}
+		return nil
+	case "SessionSend":
+		if list := strList("to"); len(list) > 0 {
+			return list
+		}
+		return []string{"all"}
+	case "SessionControl":
+		return strList("names")
+	case "SessionHandoff":
+		if to := str("to"); to != "" {
+			return []string{to}
+		}
+	}
+	return nil
 }
 
 func (t *ToolCall) handleDeskCardClick(e tui.MouseEvent) bool {
@@ -96,58 +656,214 @@ func (t *ToolCall) renderDeskToolCard(th *theme.Theme, cols int) []string {
 	if cols <= 0 {
 		cols = 80
 	}
+	var rows []string
 	switch t.call.Name {
 	case "SessionInspect":
-		return t.renderSessionInspectCard(th, cols)
+		rows = t.renderSessionInspectCard(th, cols)
 	default:
-		return t.renderDeskActionCard(th, cols)
+		rows = t.renderDeskActionCard(th, cols)
 	}
+	for i, row := range rows {
+		if ansi.Width(row) > cols {
+			rows[i] = ansi.Truncate(row, cols, "")
+		}
+	}
+	return rows
 }
 
 func (t *ToolCall) renderSessionInspectCard(th *theme.Theme, cols int) []string {
 	effW := max(1, cols-1)
-	header := t.renderDeskToolHeader(th, effW)
 	t.headerRows = 1
 
 	if t.resultData == nil {
-		return []string{header}
+		return []string{t.renderDeskToolHeader(th, effW, "")}
 	}
 	if t.resultData.IsError {
-		errText := sanitizeSingleLine(t.resultData.Content)
-		if errText == "" {
-			errText = "inspect failed"
-		}
-		return []string{header, "  " + th.Fg(th.Error, "└ "+ansi.Truncate(errText, max(1, effW-4), "…"))}
+		return t.renderDeskErrorCard(th, effW, "inspect failed")
 	}
 
 	switch det := t.resultData.Details.(type) {
 	case DeskInspectListDetails:
-		return t.renderSessionInspectList(th, header, det, cols)
+		return t.renderSessionInspectList(th, det, cols)
 	case *DeskInspectListDetails:
 		if det != nil {
-			return t.renderSessionInspectList(th, header, *det, cols)
+			return t.renderSessionInspectList(th, *det, cols)
 		}
 	case DeskInspectOneDetails:
-		return t.renderSessionInspectOne(th, header, det, cols)
+		return t.renderSessionInspectOne(th, det, cols)
 	case *DeskInspectOneDetails:
 		if det != nil {
-			return t.renderSessionInspectOne(th, header, *det, cols)
+			return t.renderSessionInspectOne(th, *det, cols)
 		}
 	}
 
 	// Replay fallback when structured Details are not present (e.g. resumed session).
 	if target := parseSessionInspectTarget(t.call.Input); target != "" {
 		det := parseDeskInspectOneFallback(target, t.resultData.Content)
-		return t.renderSessionInspectOne(th, header, det, cols)
+		return t.renderSessionInspectOne(th, det, cols)
 	}
 	det := parseDeskInspectListFallback(t.resultData.Content)
 	if len(det.Sessions) > 0 || det.OfflineCount > 0 || len(det.Overlaps) > 0 || len(det.Handoffs) > 0 {
-		return t.renderSessionInspectList(th, header, det, cols)
+		return t.renderSessionInspectList(th, det, cols)
 	}
 	return t.renderDeskActionCard(th, cols)
 }
 
-func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det DeskInspectListDetails, cols int) []string {
+func (t *ToolCall) renderDeskErrorCard(th *theme.Theme, effW int, fallback string) []string {
+	raw := strings.TrimPrefix(strings.TrimSpace(ansi.Strip(t.resultData.Content)), "Error: ")
+	if raw == "" {
+		raw = fallback
+	}
+	t.foldable = true
+	if !t.expanded {
+		single := sanitizeSingleLine(raw)
+		summary := th.Fg(th.Error, "failed")
+		if single != "" {
+			summary += th.Fg(th.Dim, ": ") + th.Fg(th.Muted, single)
+		}
+		return []string{t.renderDeskToolHeader(th, effW, summary)}
+	}
+	rows := []string{t.renderDeskToolHeader(th, effW, th.Fg(th.Error, "failed"))}
+	lines := cleanInspectTailLines(raw)
+	if len(lines) == 0 {
+		lines = []string{fallback}
+	}
+	outRoom := max(1, effW-5)
+	for i, line := range lines {
+		glyph := "│ "
+		if i == len(lines)-1 {
+			glyph = "└ "
+		}
+		rows = append(rows, "  "+th.Fg(th.Error, glyph)+th.Fg(th.Error, ansi.Truncate(line, outRoom, "…")))
+	}
+	return rows
+}
+
+func deskInspectListSummary(th *theme.Theme, det DeskInspectListDetails) string {
+	active := len(det.Sessions)
+	var approvals, errs, running int
+	for _, s := range det.Sessions {
+		if !s.Online {
+			continue
+		}
+		switch {
+		case s.State == desk.Approval:
+			approvals++
+		case s.LastOutcome == desk.OutcomeError && s.State == desk.Idle:
+			errs++
+		case s.State == desk.Working:
+			running++
+		}
+	}
+
+	var parts []string
+	activeText := th.Fg(th.Dim, fmt.Sprintf("%d active", active))
+	var sig []string
+	if approvals > 0 {
+		sig = append(sig, th.Fg(adaptiveHex(th, "#F59E0B", "#D97706"), fmt.Sprintf("%d approval", approvals)))
+	}
+	if errs > 0 {
+		sig = append(sig, th.Fg(th.Error, fmt.Sprintf("%d error", errs)))
+	}
+	if running > 0 {
+		sig = append(sig, th.Fg(adaptiveHex(th, "#38BDF8", "#0284C7"), fmt.Sprintf("%d running", running)))
+	}
+	if len(sig) > 0 {
+		activeText += th.Fg(th.Dim, " (") + strings.Join(sig, th.Fg(th.Dim, ", ")) + th.Fg(th.Dim, ")")
+	}
+	parts = append(parts, activeText)
+
+	if n := len(det.Overlaps); n > 0 {
+		unit := "overlap"
+		if n > 1 {
+			unit = "overlaps"
+		}
+		parts = append(parts, th.Fg(th.Warning, fmt.Sprintf("%d %s", n, unit)))
+	}
+	if n := len(det.Handoffs); n > 0 {
+		unit := "handoff"
+		if n > 1 {
+			unit = "handoffs"
+		}
+		parts = append(parts, th.Fg(th.Dim, fmt.Sprintf("%d %s", n, unit)))
+	}
+	if det.OfflineCount > 0 {
+		parts = append(parts, th.Fg(th.Dim, fmt.Sprintf("%d offline", det.OfflineCount)))
+	}
+	return strings.Join(parts, th.Fg(th.Dim, " · "))
+}
+
+func deskInspectOneSummary(th *theme.Theme, det DeskInspectOneDetails, tailCount int) string {
+	glyph, glyphClr := inlineSessionGlyph(th, det.Session)
+	stateText := "ready"
+	switch {
+	case !det.Session.Online:
+		stateText = "offline"
+	case det.Session.State == desk.Approval:
+		stateText = "approval"
+	case det.Session.LastOutcome == desk.OutcomeError && det.Session.State == desk.Idle:
+		stateText = "error"
+	case det.Session.State == desk.Working:
+		stateText = "running"
+	}
+	parts := []string{th.Fg(glyphClr, glyph+" "+stateText)}
+	if det.Session.HasConflict {
+		parts = append(parts, th.Fg(th.Error, "! conflict"))
+	}
+	if tailCount > 0 {
+		unit := "lines"
+		if tailCount == 1 {
+			unit = "line"
+		}
+		parts = append(parts, th.Fg(th.Dim, fmt.Sprintf("%d %s", tailCount, unit)))
+	}
+	return strings.Join(parts, th.Fg(th.Dim, " · "))
+}
+
+func deskActionSummary(toolName, _ string, content string) string {
+	clean := strings.TrimSpace(ansi.Strip(content))
+	hasPartialErr := strings.Contains(clean, "Errors:") || strings.Contains(clean, "terminal errors:")
+	switch toolName {
+	case "SessionSend":
+		if hasPartialErr {
+			return "partial errors"
+		}
+		if strings.HasPrefix(clean, "Broadcast") {
+			return "broadcast"
+		}
+		return ""
+	case "SessionControl":
+		if strings.HasPrefix(clean, "Available models:") {
+			count := strings.Count(clean, "\n- ")
+			if count > 0 {
+				return fmt.Sprintf("%d models", count)
+			}
+			return "models"
+		}
+		if hasPartialErr {
+			return "partial errors"
+		}
+		return ""
+	case "SessionHandoff":
+		if rest, ok := strings.CutPrefix(clean, "Handoff "); ok {
+			if id, _, ok := strings.Cut(rest, " "); ok && id != "" {
+				return sanitizeSingleLine(id)
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (t *ToolCall) renderSessionInspectList(th *theme.Theme, det DeskInspectListDetails, cols int) []string {
+	effW := max(1, cols-1)
+	t.foldable = len(det.Sessions) > 0 || det.OfflineCount > 0 || len(det.Overlaps) > 0 || len(det.Handoffs) > 0
+	if !t.expanded {
+		return []string{t.renderDeskToolHeader(th, effW, deskInspectListSummary(th, det))}
+	}
+
+	header := t.renderDeskToolHeader(th, effW, "")
 	cardInset := 2
 	if cols < 48 {
 		cardInset = 1
@@ -159,15 +875,6 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 	cardPad := strings.Repeat(" ", cardInset)
 	now := t.currentTime()
 
-	hasCollapsed := false
-	for _, s := range det.Sessions {
-		if !deskSessionIsHighSignal(s) {
-			hasCollapsed = true
-			break
-		}
-	}
-	t.foldable = hasCollapsed
-
 	rows := []string{header}
 	if len(det.Sessions) == 0 {
 		msg := "No active sessions attached"
@@ -178,29 +885,13 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 		return rows
 	}
 
-	foldedCount := 0
-	prevExpanded := false
 	for i, s := range det.Sessions {
-		highSignal := t.expanded || deskSessionIsHighSignal(s)
+		if i > 0 {
+			rows = append(rows, "")
+		}
 		startY := len(rows)
-		if highSignal {
-			if i > 0 {
-				rows = append(rows, "")
-				startY = len(rows)
-			}
-			cardLines := renderInlineSessionCard(th, s, cardW, now)
-			for _, cl := range cardLines {
-				rows = append(rows, cardPad+cl)
-			}
-			prevExpanded = true
-		} else {
-			if prevExpanded {
-				rows = append(rows, "")
-				startY = len(rows)
-			}
-			foldedCount++
-			rows = append(rows, cardPad+renderFoldedSessionLine(th, s, cardW, now))
-			prevExpanded = false
+		for _, cl := range renderInlineSessionCard(th, s, cardW, now) {
+			rows = append(rows, cardPad+cl)
 		}
 		t.deskHits = append(t.deskHits, deskToolHit{
 			top:    startY,
@@ -216,15 +907,8 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 	for _, h := range det.Handoffs {
 		notes = append(notes, th.Fg(th.Dim, "→ "+sanitizeSingleLine(h)))
 	}
-	var metaParts []string
-	if foldedCount > 0 && !t.expanded {
-		metaParts = append(metaParts, fmt.Sprintf("%d folded · ctrl+e to expand", foldedCount))
-	}
 	if det.OfflineCount > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%d offline", det.OfflineCount))
-	}
-	if len(metaParts) > 0 {
-		notes = append(notes, th.Fg(th.Dim, strings.Join(metaParts, " · ")))
+		notes = append(notes, th.Fg(th.Dim, fmt.Sprintf("%d offline", det.OfflineCount)))
 	}
 	for i, note := range notes {
 		glyph := "│ "
@@ -236,7 +920,15 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 	return rows
 }
 
-func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det DeskInspectOneDetails, cols int) []string {
+func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, det DeskInspectOneDetails, cols int) []string {
+	effW := max(1, cols-1)
+	tailLines := cleanInspectTailLines(det.Tail)
+	t.foldable = true
+	if !t.expanded {
+		return []string{t.renderDeskToolHeader(th, effW, deskInspectOneSummary(th, det, len(tailLines)))}
+	}
+
+	header := t.renderDeskToolHeader(th, effW, "")
 	cardInset := 2
 	if cols < 48 {
 		cardInset = 1
@@ -247,16 +939,6 @@ func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det D
 	cardW := max(1, cols-cardInset*2)
 	cardPad := strings.Repeat(" ", cardInset)
 	now := t.currentTime()
-
-	tailLines := cleanInspectTailLines(det.Tail)
-	const collapsedTailMax = 3
-	omitted := 0
-	shownTail := tailLines
-	if !t.expanded && len(tailLines) > collapsedTailMax {
-		omitted = len(tailLines) - collapsedTailMax
-		shownTail = tailLines[len(tailLines)-collapsedTailMax:]
-	}
-	t.foldable = len(tailLines) > collapsedTailMax
 
 	rows := []string{header}
 	startY := len(rows)
@@ -270,15 +952,8 @@ func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det D
 	})
 
 	outRoom := max(1, cols-6)
-	railItems := make([]string, 0, len(shownTail)+1)
-	if omitted > 0 {
-		unit := "lines"
-		if omitted == 1 {
-			unit = "line"
-		}
-		railItems = append(railItems, th.Fg(th.Dim, fmt.Sprintf("▸ %d earlier %s · click header or ctrl+e to expand", omitted, unit)))
-	}
-	for _, line := range shownTail {
+	railItems := make([]string, 0, len(tailLines))
+	for _, line := range tailLines {
 		styled := th.Fg(th.Muted, ansi.Truncate(line, outRoom, "…"))
 		switch {
 		case strings.HasPrefix(line, "Tool error:"):
@@ -302,50 +977,48 @@ func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det D
 
 func (t *ToolCall) renderDeskActionCard(th *theme.Theme, cols int) []string {
 	effW := max(1, cols-1)
-	header := t.renderDeskToolHeader(th, effW)
 	t.headerRows = 1
 	if t.resultData == nil {
-		return []string{header}
+		return []string{t.renderDeskToolHeader(th, effW, "")}
 	}
+	if t.resultData.IsError {
+		return t.renderDeskErrorCard(th, effW, "failed")
+	}
+
 	lines := cleanInspectTailLines(t.resultData.Content)
+	t.foldable = len(lines) > 0 || strings.TrimSpace(t.call.Input) != ""
+	if !t.expanded {
+		summary := deskActionSummary(t.call.Name, t.call.Input, t.resultData.Content)
+		if summary != "" {
+			summaryClr := th.Dim
+			if strings.Contains(summary, "partial errors") {
+				summaryClr = th.Warning
+			}
+			summary = th.Fg(summaryClr, summary)
+		}
+		return []string{t.renderDeskToolHeader(th, effW, summary)}
+	}
+
+	rows := []string{t.renderDeskToolHeader(th, effW, "")}
+	if inputRows := renderExpandedToolInputLines(th, t.call.Input, effW); len(inputRows) > 0 {
+		rows = append(rows, inputRows...)
+	}
 	if len(lines) == 0 {
-		return []string{header}
+		return rows
 	}
-	const maxCollapsed = 3
-	shown := lines
-	omitted := 0
-	if !t.expanded && len(lines) > maxCollapsed {
-		shown = lines[:maxCollapsed]
-		omitted = len(lines) - maxCollapsed
-	}
-	t.foldable = len(lines) > maxCollapsed
 
 	outRoom := max(1, cols-6)
-	clr := th.Muted
-	railClr := th.Border
-	if t.resultData.IsError {
-		clr = th.Error
-		railClr = th.Error
-	}
-	rows := []string{header}
-	items := make([]string, 0, len(shown)+1)
-	for _, l := range shown {
-		items = append(items, th.Fg(clr, ansi.Truncate(l, outRoom, "…")))
-	}
-	if omitted > 0 {
-		items = append(items, th.Fg(th.Dim, fmt.Sprintf("… +%d more · ctrl+e to expand", omitted)))
-	}
-	for i, item := range items {
+	for i, l := range lines {
 		glyph := "│ "
-		if i == len(items)-1 {
+		if i == len(lines)-1 {
 			glyph = "└ "
 		}
-		rows = append(rows, "  "+th.Fg(railClr, glyph)+item)
+		rows = append(rows, "  "+th.Fg(th.Border, glyph)+th.Fg(th.Muted, ansi.Truncate(l, outRoom, "…")))
 	}
 	return rows
 }
 
-func (t *ToolCall) renderDeskToolHeader(th *theme.Theme, effW int) string {
+func (t *ToolCall) renderDeskToolHeader(th *theme.Theme, effW int, summary string) string {
 	icon := t.callIcon(th)
 	iconClr := th.Success
 	switch t.status {
@@ -356,13 +1029,18 @@ func (t *ToolCall) renderDeskToolHeader(th *theme.Theme, effW int) string {
 	case ToolError:
 		iconClr = th.Error
 	}
-	label := compactToolLabel(t.call)
-	namePart, argPart, hasArg := strings.Cut(label, " ")
-	left := th.Fg(iconClr, icon) + " " + th.Style().Fg(th.TextBright).Bold().Render(namePart)
-	if hasArg && strings.TrimSpace(argPart) != "" {
-		left += "  " + th.Fg(th.Muted, argPart)
+	resultContent := ""
+	if t.resultData != nil {
+		resultContent = t.resultData.Content
 	}
-	if rt := t.runningDetail(th); rt != "" {
+	verb, args := renderDeskToolVerbAndArgs(th, t.call.Name, t.call.Input, resultContent, t.memberColors)
+	left := th.Fg(iconClr, icon) + " " + th.Style().Fg(th.TextBright).Bold().Render(verb)
+	if args != "" {
+		left += " " + args
+	}
+	if summary != "" {
+		left += th.Fg(th.Dim, " · ") + summary
+	} else if rt := t.runningDetail(th); rt != "" {
 		left += rt
 	}
 	right := ""
@@ -373,16 +1051,6 @@ func (t *ToolCall) renderDeskToolHeader(th *theme.Theme, effW int) string {
 		return ansi.Truncate(left, effW, "…")
 	}
 	return composeSplitLine(left, right, effW)
-}
-
-func deskSessionIsHighSignal(s DeskInspectSession) bool {
-	if !s.Online {
-		return false
-	}
-	return s.State == desk.Approval ||
-		s.State == desk.Working ||
-		s.LastOutcome == desk.OutcomeError ||
-		s.HasConflict
 }
 
 func deskInspectCardPalette(th *theme.Theme, s DeskInspectSession) boardCardPalette {
@@ -594,43 +1262,15 @@ func renderInlineSessionCard(th *theme.Theme, s DeskInspectSession, width int, n
 	}
 }
 
-func renderFoldedSessionLine(th *theme.Theme, s DeskInspectSession, width int, now time.Time) string {
-	glyph, glyphClr := inlineSessionGlyph(th, s)
-	left := th.Fg(th.Dim, "▸ ") +
-		th.Fg(glyphClr, glyph) + " " +
-		th.Style().Fg(th.Text).Bold().Render(sanitizeSingleLine(s.Name))
-	if s.Group != "" {
-		left += " " + th.Fg(th.Dim, "["+sanitizeSingleLine(s.Group)+"]")
-	}
-	var sub []string
-	if s.Branch != "" {
-		sub = append(sub, sanitizeSingleLine(s.Branch))
-	}
-	if h := sanitizeSingleLine(inlineSessionHeadline(s)); h != "" && h != "ready for input" {
-		sub = append(sub, h)
-	}
-	if len(sub) > 0 {
-		left += th.Fg(th.Muted, "  ·  "+strings.Join(sub, " · "))
-	}
-	right := ""
-	if elapsed := formatBoardElapsed(s.StateSince, nil, now); elapsed != "" {
-		right = th.Fg(th.Dim, elapsed)
-	}
-	if right == "" {
-		return ansi.Truncate(left, width, "…")
-	}
-	return composeSplitLine(left, right, width)
-}
-
 func cleanInspectTailLines(raw string) []string {
 	raw = normalizeNewlines(raw)
 	var out []string
 	for _, line := range strings.Split(raw, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "<desk-report") || trimmed == "</desk-report>" {
+		clean := sanitizeSingleLine(line)
+		if clean == "" || strings.HasPrefix(clean, "<desk-report") || clean == "</desk-report>" {
 			continue
 		}
-		out = append(out, sanitizeSingleLine(trimmed))
+		out = append(out, clean)
 	}
 	return out
 }
