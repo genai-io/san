@@ -16,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/genai-io/san/internal/desk"
-	"github.com/genai-io/san/internal/group"
 	infragit "github.com/genai-io/san/internal/infra/git"
 )
 
@@ -414,7 +413,7 @@ func (b *Bridge) registerMemberLocked(ctx context.Context, args registerArgs) (*
 			if adoptAuto && requested != "" && requested != reuseName {
 				target := requested
 				if !desk.ValidName(target) {
-					if slug := group.NameFrom(requested); slug != "" {
+					if slug := desk.NameFrom(requested); slug != "" {
 						target = desk.FreeName(slug, branch)
 					} else {
 						target = ""
@@ -466,7 +465,7 @@ func (b *Bridge) registerMemberLocked(ctx context.Context, args registerArgs) (*
 	var name string
 	if requested != "" && desk.ValidName(requested) {
 		name = requested
-	} else if slug := group.NameFrom(requested); requested != "" && slug != "" {
+	} else if slug := desk.NameFrom(requested); requested != "" && slug != "" {
 		base = slug
 		name = desk.FreeName(slug, branch)
 	} else {
@@ -962,7 +961,7 @@ func normalizeAgentName(raw string) string {
 	case strings.Contains(s, "gemini"):
 		return "gemini"
 	}
-	return group.NameFrom(s)
+	return desk.NameFrom(s)
 }
 
 func fileURIToPath(raw string) string {

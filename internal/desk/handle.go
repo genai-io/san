@@ -36,6 +36,9 @@ func JoinHandle(self Member) (*Handle, error) {
 	}
 	self.PID = os.Getpid()
 	self.ProcStart, _ = process.StartTime(self.PID)
+	if self.RepoRoot == "" && self.Cwd != "" {
+		self.RepoRoot = ResolveRepoRoot(self.Cwd)
+	}
 	self.Cwd = homeRelative(self.Cwd)
 	if self.State == "" {
 		self.State = Idle
@@ -128,6 +131,9 @@ func (h *Handle) Update(fn func(*Member)) error {
 	prevCwd := self.Cwd
 	fn(&self)
 	if self.Cwd != prevCwd {
+		if self.Cwd != "" {
+			self.RepoRoot = ResolveRepoRoot(self.Cwd)
+		}
 		self.Cwd = homeRelative(self.Cwd)
 	}
 	if err := atomicfile.WriteJSON(stateFile(self.Name), self, 0o600); err != nil {

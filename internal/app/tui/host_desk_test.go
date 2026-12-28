@@ -1535,34 +1535,34 @@ func TestDeskExternalMCPMemberToolsAndPage(t *testing.T) {
 	// Refresh host state from disk.
 	h.handleDeskHostPoll(deskHostPollResult{members: desk.Members()})
 
-	// DeskSession(inspect) shows structured external summary instead of ephemeral placeholder.
-	inspectRes, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "inspect", Member: "ag-web"})
+	// SessionInspect shows structured external summary instead of ephemeral placeholder.
+	inspectRes, err := h.execSessionInspect(t.Context(), sessionInspectArgs{Name: "ag-web"})
 	if err != nil {
-		t.Fatalf("DeskSession(inspect): %v", err)
+		t.Fatalf("SessionInspect: %v", err)
 	}
 	inspectText := inspectRes.Content.Text()
 	if !strings.Contains(inspectText, "antigravity") || !strings.Contains(inspectText, "Refactored cart drawer") {
 		t.Fatalf("unexpected inspect output: %q", inspectText)
 	}
 
-	// DeskSession(update, model), DeskSession(stop), and DeskGroup(link) fail cleanly due to MCP capability bounds.
-	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "update", Member: "ag-web", Model: "opus"}); err == nil {
+	// SessionControl(update model), SessionControl(stop), and SessionControl(group) fail cleanly due to MCP capability bounds.
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"ag-web"}, Model: "opus"}); err == nil {
 		t.Fatal("expected error updating model on external MCP member")
 	}
-	if _, err := h.execDeskSession(t.Context(), deskSessionArgs{Action: "stop", Member: "ag-web"}); err == nil {
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "stop", Names: []string{"ag-web"}}); err == nil {
 		t.Fatal("expected error stopping external MCP member")
 	}
-	if _, err := h.execDeskGroup(t.Context(), deskGroupArgs{Action: "link", Group: "web", Members: []string{"ag-web"}}); err == nil {
-		t.Fatal("expected error linking external MCP member without CapGroup")
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "group", Names: []string{"ag-web"}, Group: "web"}); err == nil {
+		t.Fatal("expected error grouping external MCP member without CapGroup")
 	}
 
-	// DeskMessage reports queued-for-MCP-pull receipt and TUI tag reflects MCP queue.
-	msgRes, err := h.execDeskMessage(t.Context(), deskMessageArgs{To: []string{"ag-web"}, Message: "check tests"})
+	// SessionSend reports queued-for-MCP-pull receipt and TUI tag reflects MCP queue.
+	msgRes, err := h.execSessionSend(t.Context(), sessionSendArgs{To: []string{"ag-web"}, Message: "check tests"})
 	if err != nil {
-		t.Fatalf("DeskMessage: %v", err)
+		t.Fatalf("SessionSend: %v", err)
 	}
 	if got := msgRes.Content.Text(); !strings.Contains(got, "queued for MCP pull") {
-		t.Fatalf("DeskMessage receipt = %q, want queued for MCP pull", got)
+		t.Fatalf("SessionSend receipt = %q, want queued for MCP pull", got)
 	}
 	if m, ok := handle.Member(); !ok || deskSendStatusTag(m) != "queued · mcp" {
 		t.Fatalf("deskSendStatusTag = %q, want queued · mcp", deskSendStatusTag(m))

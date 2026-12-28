@@ -532,15 +532,15 @@ func TestHandleMultiSessionAndCapabilities(t *testing.T) {
 		t.Fatalf("unexpected capabilities: %+v", m1.Capabilities)
 	}
 
-	// Capability checks on SendConfigure, SendAbort, SendGroupControl, and SendRecapRequest.
+	// Capability checks on SendConfigure (model/group), SendAbort, SendRecapRequest, and SendApprovalDecision.
 	if _, err := SendConfigure("ag-web", ConfigurePatch{Model: "opus"}); err == nil {
 		t.Fatal("expected error configuring model on MCP member")
 	}
 	if _, err := SendAbort("ag-web"); err == nil {
 		t.Fatal("expected error aborting MCP member")
 	}
-	if _, err := SendGroupControl("ag-web", ActionGroupJoin, "frontend", false); err == nil {
-		t.Fatal("expected error linking MCP member without CapGroup")
+	if _, err := SendConfigure("ag-web", ConfigurePatch{Group: "frontend"}); err == nil {
+		t.Fatal("expected error grouping MCP member without CapGroup")
 	}
 	if err := SendRecapRequest("ag-web", "manual", 0); err == nil {
 		t.Fatal("expected error requesting remote recap on MCP member without CapRecap")
