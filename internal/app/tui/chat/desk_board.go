@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/tool"
@@ -226,4 +227,56 @@ func (f *DeskLiveFooter) Render(ctx tui.RenderContext, width int) []string {
 		}
 		return append(out, "")
 	})
+}
+
+// NewDeskTerminalSnapshot renders a captured external terminal screen inside a
+// subtle verbatim surface block so ANSI/markdown artifacts never break layout.
+func NewDeskTerminalSnapshot(backend, screen string) *Annotation {
+	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
+		if cols <= 0 {
+			return nil
+		}
+		th := ctx.ThemeOrDefault()
+		inset := 2
+		if cols < 40 {
+			inset = 1
+		}
+		cardW := max(16, cols-inset*2)
+		pad := strings.Repeat(" ", inset)
+		innerW := max(10, cardW-4)
+		bg := th.SurfaceBg
+		stripe := th.Muted
+
+		label := "terminal screen"
+		if backend != "" {
+			label = backend + " · live screen"
+		}
+		title := th.Style().Fg(th.Muted).Bg(bg).Bold().Render(label)
+		lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+		out := make([]string, 0, len(lines)+4)
+		out = append(out, pad+renderCardSurfaceRow(th, stripe, bg, "▎", innerW, title))
+		for _, raw := range lines {
+			clean := sanitizeTerminalDisplayLine(ansi.Strip(raw))
+			styled := th.Style().Fg(th.Text).Bg(bg).Render(clean)
+			out = append(out, pad+renderCardSurfaceRow(th, stripe, bg, "▎", innerW, styled))
+		}
+		out = append(out, "")
+		return out
+	})
+}
+
+func sanitizeTerminalDisplayLine(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch {
+		case r == '\t':
+			b.WriteString("    ")
+		case unicode.IsControl(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

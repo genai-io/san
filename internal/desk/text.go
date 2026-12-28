@@ -230,6 +230,9 @@ func clipText(s string, maxRunes int) string {
 func MemberRosterLine(m Member) string {
 	var parts []string
 	parts = append(parts, m.Name)
+	if badge := m.Badge(); badge != "" {
+		parts = append(parts, "["+badge+"]")
+	}
 	loc := strings.TrimSpace(m.Cwd)
 	if br := strings.TrimSpace(m.Branch); br != "" {
 		if loc != "" {
@@ -263,6 +266,9 @@ func MemberSummaryWithRecap(m Member, r *Recap) string {
 	}
 	var parts []string
 	parts = append(parts, m.Name, state)
+	if badge := m.Badge(); badge != "" {
+		parts = append(parts, "["+badge+"]")
+	}
 	if m.Mode != "" {
 		parts = append(parts, m.Mode)
 	}

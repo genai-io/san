@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -57,6 +58,8 @@ type deskMemberViewCache struct {
 	size            int64
 	modTime         time.Time
 	metaHash        string
+	terminalHash    string
+	termCapInFlight bool
 	renderedRows    int
 	headerNode      *chat.Annotation
 	liveFooter      *chat.DeskLiveFooter
@@ -122,6 +125,10 @@ type deskHostState struct {
 	animNeeded atomic.Bool
 	pollStop   chan struct{}
 	animStop   chan struct{}
+
+	termCoord     *desk.TerminalCoordinator
+	termPollKick  chan struct{}
+	termEventStop context.CancelFunc
 }
 
 type deskHostPollResult struct {
@@ -164,6 +171,7 @@ func (h *Host) initDeskHost() error {
 		deskPinned:        true,
 	}
 	h.deskMode = dm
+	dm.termPollKick = make(chan struct{}, 1)
 	h.view.enableDeskBar(h.selectDeskPage, h.openDeskSessionMenu, h.cycleDeskAutonomy)
 	if h.view.StatusBar != nil {
 		h.view.StatusBar.SetDeskAutonomyClick(h.cycleDeskAutonomy)
@@ -179,13 +187,16 @@ func (h *Host) initDeskHost() error {
 	}
 	h.engine.SetRoot(h.view.Root)
 
-	for _, m := range desk.Members() {
+	initialMembers := desk.Members()
+	for _, m := range initialMembers {
 		dm.members[m.Name] = m
-		if live, ok := desk.ReadLive(m.Name); ok {
-			dm.lives[m.Name] = live
-		}
-		if rec, ok := desk.ReadRecap(m.Name); ok {
-			dm.recaps[m.Name] = rec
+		if !m.IsTerminal() {
+			if live, ok := desk.ReadLive(m.Name); ok {
+				dm.lives[m.Name] = live
+			}
+			if rec, ok := desk.ReadRecap(m.Name); ok {
+				dm.recaps[m.Name] = rec
+			}
 		}
 		if m.Online() && m.State == desk.Approval {
 			dm.approvalSince[m.Name] = time.Now()
@@ -198,7 +209,7 @@ func (h *Host) initDeskHost() error {
 		}
 	}
 	h.syncDeskBar()
-	h.syncAttentionFromPoll(desk.FindFileOverlaps(desk.Members()), time.Now())
+	h.syncAttentionFromPoll(desk.FindFileOverlaps(initialMembers), time.Now())
 	h.syncDeskLanding()
 	h.rebuildDeskHomeDocument(hasHistory)
 	h.refreshStatus()
@@ -214,27 +225,86 @@ func (h *Host) startDeskHostLoops() {
 	if dm.pollStop == nil {
 		stop := make(chan struct{})
 		dm.pollStop = stop
+		termEnabled := h.settings.DeskTerminalEnabled()
+		termCfg := desk.TerminalCoordinatorConfig{
+			Scope:  desk.TerminalScope(h.settings.DeskTerminalScope()),
+			Agents: h.settings.DeskTerminalAgents(),
+		}
+		evCtx, evCancel := context.WithCancel(context.Background())
+		dm.termEventStop = evCancel
+
+		startTermWatch := func(coord *desk.TerminalCoordinator) {
+			if coord == nil {
+				return
+			}
+			go func() {
+				backoff := 500 * time.Millisecond
+				for {
+					err := coord.WatchEvents(evCtx, func(_ desk.TerminalEvent) {
+						h.kickDeskTerminalPoll()
+					})
+					if evCtx.Err() != nil {
+						return
+					}
+					if err == nil {
+						backoff = 500 * time.Millisecond
+					}
+					select {
+					case <-evCtx.Done():
+						return
+					case <-time.After(backoff):
+					}
+					if backoff < 10*time.Second {
+						backoff *= 2
+					}
+				}
+			}()
+		}
+
 		go func() {
+			coord := h.deskTerminalCoordinator()
+			if coord == nil && termEnabled {
+				probeCtx, cancel := context.WithTimeout(evCtx, 2*time.Second)
+				backends := desk.DiscoverTerminalBackends(probeCtx)
+				cancel()
+				if len(backends) > 0 {
+					coord = desk.NewMultiTerminalCoordinator(backends, termCfg)
+					dm.stateMu.Lock()
+					dm.termCoord = coord
+					dm.stateMu.Unlock()
+					h.kickDeskTerminalPoll()
+				}
+			}
+			if coord != nil {
+				startTermWatch(coord)
+			}
+
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
+			var lastTermKick time.Time
 			for {
 				select {
 				case <-stop:
 					return
+				case <-dm.termPollKick:
+					if time.Since(lastTermKick) < 200*time.Millisecond {
+						continue
+					}
+					lastTermKick = time.Now()
 				case <-ticker.C:
-					if h.engine == nil {
-						return
-					}
-					res := pollDeskHostOffUI()
-					select {
-					case <-stop:
-						return
-					default:
-					}
-					h.engine.Update(func() {
-						h.handleDeskHostPoll(res)
-					})
 				}
+				if h.engine == nil {
+					return
+				}
+				res := pollDeskHostOffUI(evCtx, coord)
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				h.engine.Update(func() {
+					h.handleDeskHostPoll(res)
+				})
 			}
 		}()
 	}
@@ -281,6 +351,10 @@ func (h *Host) stopDeskHostLoops() {
 	if h.deskMode == nil {
 		return
 	}
+	if h.deskMode.termEventStop != nil {
+		h.deskMode.termEventStop()
+		h.deskMode.termEventStop = nil
+	}
 	if h.deskMode.pollStop != nil {
 		close(h.deskMode.pollStop)
 		h.deskMode.pollStop = nil
@@ -291,16 +365,85 @@ func (h *Host) stopDeskHostLoops() {
 	}
 }
 
+func (h *Host) kickDeskTerminalPoll() {
+	if h.deskMode == nil || h.deskMode.termPollKick == nil {
+		return
+	}
+	select {
+	case h.deskMode.termPollKick <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Host) deskTerminalCoordinator() *desk.TerminalCoordinator {
+	if h.deskMode == nil {
+		return nil
+	}
+	h.deskMode.stateMu.RLock()
+	coord := h.deskMode.termCoord
+	h.deskMode.stateMu.RUnlock()
+	return coord
+}
+
+func (h *Host) deskAllMembers() []desk.Member {
+	if h.deskMode != nil {
+		h.deskMode.stateMu.RLock()
+		if len(h.deskMode.members) > 0 {
+			out := make([]desk.Member, 0, len(h.deskMode.members))
+			for _, m := range h.deskMode.members {
+				out = append(out, m)
+			}
+			h.deskMode.stateMu.RUnlock()
+			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+			return out
+		}
+		h.deskMode.stateMu.RUnlock()
+	}
+	return desk.Members()
+}
+
+func (h *Host) findDeskMember(name string) (desk.Member, bool) {
+	clean := strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if clean == "" {
+		return desk.Member{}, false
+	}
+	if h.deskMode != nil {
+		h.deskMode.stateMu.RLock()
+		if m, ok := h.deskMode.members[clean]; ok {
+			h.deskMode.stateMu.RUnlock()
+			return m, true
+		}
+		for _, m := range h.deskMode.members {
+			if strings.EqualFold(m.Name, clean) {
+				h.deskMode.stateMu.RUnlock()
+				return m, true
+			}
+		}
+		h.deskMode.stateMu.RUnlock()
+	}
+	return desk.FindMember(clean)
+}
+
 func (h *Host) exitDeskHost() {
 	h.stopDeskHostLoops()
 	desk.ReleaseDesk()
 }
 
-func pollDeskHostOffUI() deskHostPollResult {
+func pollDeskHostOffUI(ctx context.Context, coord *desk.TerminalCoordinator) deskHostPollResult {
 	members := desk.Members()
+	if coord != nil {
+		syncCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if merged, _ := coord.Sync(syncCtx, members); merged != nil {
+			members = merged
+		}
+		cancel()
+	}
 	lives := make(map[string]*desk.Live, len(members))
 	recaps := make(map[string]*desk.Recap, len(members))
 	for _, m := range members {
+		if m.IsTerminal() {
+			continue
+		}
 		if m.Online() && m.State == desk.Working {
 			if live, ok := desk.ReadLive(m.Name); ok {
 				lives[m.Name] = live
@@ -400,6 +543,8 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		}
 		if dm.activePage == oldName {
 			dm.activePage = newName
+			dm.memberCache = deskMemberViewCache{}
+			dm.memberLoadGen++
 			h.view.Composer.SetPromptTarget(newName)
 		}
 		if seq, ok := dm.lastNotifiedTurn[oldName]; ok {
@@ -593,7 +738,7 @@ func (h *Host) syncRemoteDeskApprovals() {
 	if len(queue) == 0 || h.promptActive() {
 		return
 	}
-	if h.running && h.view.Composer != nil && h.view.Composer.Text() != "" {
+	if h.isRunning() && h.view.Composer != nil && h.view.Composer.Text() != "" {
 		return
 	}
 	var chosen pendingItem

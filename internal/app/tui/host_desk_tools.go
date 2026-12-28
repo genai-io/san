@@ -101,21 +101,40 @@ func deskInspectSessionSnapshot(m desk.Member, rec *desk.Recap, live *desk.Live,
 func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) (sdkagent.Result, error) {
 	name := strings.TrimPrefix(strings.TrimSpace(args.Name), "@")
 	if name != "" {
-		target, ok := desk.FindMember(name)
+		target, ok := h.findDeskMember(name)
 		if !ok {
 			return sdkagent.Result{}, fmt.Errorf("session %q not found on Desk", name)
 		}
-		tail, err := desk.InspectSessionTail(ctx, target.SessionPath, 3, 4096)
-		if err != nil {
-			return sdkagent.Result{}, err
-		}
-		rec, _ := desk.ReadRecap(target.Name)
-		var live *desk.Live
-		if target.Online() && target.State == desk.Working {
-			live, _ = desk.ReadLive(target.Name)
+		var (
+			tail string
+			err  error
+			rec  *desk.Recap
+			live *desk.Live
+		)
+		if target.IsTerminal() {
+			coord := h.deskTerminalCoordinator()
+			if coord == nil {
+				return sdkagent.Result{}, fmt.Errorf("terminal backend unavailable for %q", target.Name)
+			}
+			tail, err = coord.Capture(ctx, target, 120, 4096)
+			if err != nil {
+				return sdkagent.Result{}, err
+			}
+			if tail == "" {
+				tail = "(empty terminal screen)"
+			}
+		} else {
+			tail, err = desk.InspectSessionTail(ctx, target.SessionPath, 3, 4096)
+			if err != nil {
+				return sdkagent.Result{}, err
+			}
+			rec, _ = desk.ReadRecap(target.Name)
+			if target.Online() && target.State == desk.Working {
+				live, _ = desk.ReadLive(target.Name)
+			}
 		}
 		hasConflict := false
-		for _, ov := range desk.FindFileOverlaps(desk.Members()) {
+		for _, ov := range desk.FindFileOverlaps(h.deskAllMembers()) {
 			if slices.Contains(ov.Members, target.Name) {
 				hasConflict = true
 				break
@@ -130,7 +149,7 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		return res, nil
 	}
 
-	members := desk.Members()
+	members := h.deskAllMembers()
 	var online []desk.Member
 	offlineCount := 0
 	for _, m := range members {
@@ -160,10 +179,15 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 	} else {
 		b.WriteString("Live Desk sessions:\n")
 		for _, m := range online {
-			rec, _ := desk.ReadRecap(m.Name)
-			var live *desk.Live
-			if m.State == desk.Working {
-				live, _ = desk.ReadLive(m.Name)
+			var (
+				rec  *desk.Recap
+				live *desk.Live
+			)
+			if !m.IsTerminal() {
+				rec, _ = desk.ReadRecap(m.Name)
+				if m.State == desk.Working {
+					live, _ = desk.ReadLive(m.Name)
+				}
 			}
 			listDetails.Sessions = append(listDetails.Sessions, deskInspectSessionSnapshot(m, rec, live, conflictMembers[m.Name]))
 			line := desk.MemberSummaryWithRecap(m, rec)
@@ -220,7 +244,7 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 	return res, nil
 }
 
-func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagent.Result, error) {
+func (h *Host) execSessionSend(ctx context.Context, args sessionSendArgs) (sdkagent.Result, error) {
 	if err := h.deskAdvisorReadOnlyError("SessionSend"); err != nil {
 		return sdkagent.Result{}, err
 	}
@@ -260,21 +284,30 @@ func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagen
 				h.registerBroadcastTracker(res.BroadcastID, recipients)
 			}
 		}
-		return sdkagent.TextResult(desk.FormatBroadcastResult(res)), nil
+		termSent, termAwaiting, termErrs := h.broadcastToTerminalMembers(ctx, msg, groupTag)
+		if len(termSent) > 0 {
+			res.Delivered = append(res.Delivered, termSent...)
+		}
+		if len(termAwaiting) > 0 {
+			res.Awaiting = append(res.Awaiting, termAwaiting...)
+		}
+		totalDelivered := len(res.Delivered) + len(res.Held) + len(res.Awaiting) + len(res.OfflineQueued)
+		if totalDelivered == 0 && len(termErrs) > 0 {
+			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(termErrs, "; "))
+		}
+		out := desk.FormatBroadcastResult(res)
+		if len(termErrs) > 0 {
+			out += "\n  terminal errors: " + strings.Join(termErrs, "; ")
+		}
+		return sdkagent.TextResult(out), nil
 	}
 
 	var sent, errs []string
 	for _, to := range targets {
-		m, err := desk.SendToWithReply(to, desk.OriginDeskAI, "", msg, args.Report)
+		m, status, err := h.sendToDeskMember(ctx, to, desk.OriginDeskAI, "", msg, args.Report)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", to, err))
 			continue
-		}
-		status := "delivered"
-		if !m.Online() {
-			status = "queued offline"
-		} else if m.Hold {
-			status = "queued hold"
 		}
 		sent = append(sent, fmt.Sprintf("%s (%s)", m.Name, status))
 	}
@@ -290,31 +323,38 @@ func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagen
 
 func (h *Host) applySessionConfigurePatch(targets []string, patch desk.ConfigurePatch) (okList, errList []string) {
 	for _, member := range targets {
-		online, err := desk.SendConfigure(member, patch)
+		online, isTerm, err := h.configureDeskMember(member, patch)
 		if err != nil {
 			errList = append(errList, fmt.Sprintf("%s: %v", member, err))
 			continue
 		}
-		if !online && h.engine != nil {
-			m, p := member, patch
-			h.engine.Update(func() {
-				h.applyLocalDeskMemberConfigure(m, p)
-			})
+		if !online || isTerm {
+			if h.isRunning() && h.engine != nil {
+				m, p := member, patch
+				h.engine.Update(func() {
+					h.applyLocalDeskMemberConfigure(m, p)
+				})
+			} else if !h.wasStarted.Load() {
+				h.applyLocalDeskMemberConfigure(member, patch)
+			}
 		}
 		label := member
 		if patch.NewName != "" {
 			label = member + " → " + patch.NewName
 		}
-		if online {
+		switch {
+		case isTerm:
+			okList = append(okList, label+" (updated)")
+		case online:
 			okList = append(okList, label+" (applies within 1s)")
-		} else {
+		default:
 			okList = append(okList, label+" (offline updated)")
 		}
 	}
 	return okList, errList
 }
 
-func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (sdkagent.Result, error) {
+func (h *Host) execSessionControl(ctx context.Context, args sessionControlArgs) (sdkagent.Result, error) {
 	act := strings.ToLower(strings.TrimSpace(args.Action))
 	if err := h.deskAdvisorReadOnlyError("SessionControl(" + act + ")"); err != nil {
 		return sdkagent.Result{}, err
@@ -385,7 +425,7 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 			return sdkagent.Result{}, fmt.Errorf("names is required for ungroup")
 		}
 		prevGroupByName := map[string]string{}
-		for _, m := range desk.Members() {
+		for _, m := range h.deskAllMembers() {
 			prevGroupByName[m.Name] = m.Group
 		}
 		okList, errList := h.applySessionConfigurePatch(targets, desk.ConfigurePatch{Group: "-"})
@@ -418,7 +458,7 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 		}
 		var stopped, errs []string
 		for _, name := range targets {
-			if _, err := desk.SendAbort(name); err != nil {
+			if err := h.stopDeskMember(ctx, name); err != nil {
 				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 			} else {
 				stopped = append(stopped, name)
@@ -439,7 +479,7 @@ func (h *Host) execSessionControl(_ context.Context, args sessionControlArgs) (s
 		}
 		var removed, errs []string
 		for _, name := range targets {
-			if err := desk.RemoveMember(name); err != nil {
+			if err := h.removeDeskMember(name); err != nil {
 				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 			} else {
 				removed = append(removed, name)
@@ -490,7 +530,7 @@ func (h *Host) execSessionHandoff(_ context.Context, args sessionHandoffArgs) (s
 		if len(sources) == 0 || dst == "" || msg == "" {
 			return sdkagent.Result{}, fmt.Errorf("after, to, and message are required")
 		}
-		members := deskMembersMap()
+		members := h.deskMembersMap()
 		for _, src := range sources {
 			if src == dst {
 				return sdkagent.Result{}, fmt.Errorf("after session %q and target must be different", src)
@@ -552,8 +592,8 @@ func normalizeSessionNames(many []string) []string {
 	return out
 }
 
-func deskMembersMap() map[string]desk.Member {
-	list := desk.Members()
+func (h *Host) deskMembersMap() map[string]desk.Member {
+	list := h.deskAllMembers()
 	out := make(map[string]desk.Member, len(list))
 	for _, m := range list {
 		out[m.Name] = m

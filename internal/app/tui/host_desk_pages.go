@@ -169,12 +169,19 @@ func (h *Host) selectDeskPage(target string) {
 }
 
 func memberMetaHash(m desk.Member) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%v",
-		m.Name, m.Role, m.Mode, m.Model, m.Group, m.State, m.StatusText, m.Online())
+	pane := ""
+	if m.Terminal != nil {
+		pane = m.Terminal.Backend + ":" + m.Terminal.PaneID
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%v",
+		m.Name, m.Agent, m.Transport, pane, m.Role, m.Mode, m.Model, m.Group, m.State, m.StatusText, m.Online())
 }
 
 func formatMemberPageHeader(m desk.Member) string {
 	var meta []string
+	if badge := m.Badge(); badge != "" {
+		meta = append(meta, badge)
+	}
 	if m.Role != "" && !strings.EqualFold(m.Role, "Untitled Session") {
 		meta = append(meta, m.Role)
 	}
@@ -198,10 +205,21 @@ func formatMemberPageHeader(m desk.Member) string {
 	if len(meta) > 0 {
 		header += "  ·  " + strings.Join(meta, " · ")
 	}
+	if m.IsTerminal() {
+		if m.Cwd != "" {
+			header += "\n" + m.Cwd
+		}
+		header += "\nDirect input → " + m.Name + " (" + m.Terminal.Backend + ")  ·  Ctrl+F focus  ·  /stop sends Ctrl+C  ·  Esc back"
+		return header
+	}
 	if m.Online() && m.State == desk.Approval {
 		header += "\nAwaiting approval · answer the card below or in its own terminal"
 	}
-	header += "\nDirect message → " + m.Name + "  ·  Esc back"
+	if m.Terminal != nil {
+		header += "\nDirect message → " + m.Name + "  ·  Ctrl+F focus in " + m.Terminal.Backend + "  ·  Esc back"
+	} else {
+		header += "\nDirect message → " + m.Name + "  ·  Esc back"
+	}
 	return header
 }
 
@@ -216,12 +234,16 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 	}
 	metaHash := memberMetaHash(m)
 	prevCache := dm.memberCache
+	if m.IsTerminal() {
+		h.loadTerminalMemberPage(m, metaHash, prevCache, scrollToBottom)
+		return
+	}
 	if m.SessionPath == "" {
 		dm.memberCache = deskMemberViewCache{metaHash: metaHash}
 		h.applyMemberPageRows(m, nil, nil, scrollToBottom, prevCache)
 		return
 	}
-	if !h.running {
+	if !h.isRunning() {
 		var cache deskMemberViewCache
 		cache.metaHash = metaHash
 		if st, err := os.Stat(m.SessionPath); err == nil {
@@ -262,6 +284,96 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 			cache.renderedRows = len(rows)
 			h.deskMode.memberCache = cache
 			h.applyMemberPageRows(cur, rows, err, scrollToBottom, prior)
+			h.engine.RequestRender()
+		})
+	}()
+}
+
+func (h *Host) loadTerminalMemberPage(m desk.Member, metaHash string, prev deskMemberViewCache, scrollToBottom bool) {
+	dm := h.deskMode
+	coord := h.deskTerminalCoordinator()
+	if !scrollToBottom && dm != nil && dm.memberCache.termCapInFlight {
+		return
+	}
+	render := func(cur desk.Member, screen string, capErr error, prior deskMemberViewCache) {
+		screenHash := screen
+		if capErr != nil {
+			screenHash = "err:" + capErr.Error()
+		}
+		if dm != nil {
+			dm.memberCache.termCapInFlight = false
+		}
+		if !scrollToBottom && prior.headerNode != nil && prior.metaHash == memberMetaHash(cur) && prior.terminalHash == screenHash {
+			return
+		}
+		pinned := scrollToBottom || h.view.Transcript.PinnedBottom()
+		prevScroll := h.view.Transcript.ScrollTop()
+		h.view.Document.Clear()
+		header := chat.NewAnnotation(chat.AnnotationInfo, formatMemberPageHeader(cur))
+		h.view.Document.Append(header)
+		if capErr != nil {
+			h.view.Document.Append(chat.NewAnnotation(chat.AnnotationWarning, fmt.Sprintf("Could not capture terminal screen: %v", capErr)))
+		} else if strings.TrimSpace(screen) == "" {
+			h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, "(terminal screen is empty)"))
+		} else {
+			backend := ""
+			if cur.Terminal != nil {
+				backend = cur.Terminal.Backend
+			}
+			h.view.Document.Append(chat.NewDeskTerminalSnapshot(backend, screen))
+		}
+		if dm != nil {
+			dm.memberCache = deskMemberViewCache{
+				metaHash:     memberMetaHash(cur),
+				terminalHash: screenHash,
+				headerNode:   header,
+			}
+		}
+		if pinned {
+			h.view.Transcript.ScrollToBottom()
+		} else {
+			h.view.Transcript.ScrollTo(prevScroll)
+		}
+	}
+
+	if coord == nil {
+		render(m, "", fmt.Errorf("terminal backend unavailable"), prev)
+		return
+	}
+	if !h.isRunning() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		screen, err := coord.Capture(ctx, m, 80, 12288)
+		cancel()
+		render(m, screen, err, prev)
+		return
+	}
+	if dm != nil {
+		dm.memberCache.termCapInFlight = true
+	}
+	dm.memberLoadGen++
+	gen := dm.memberLoadGen
+	name := m.Name
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		screen, err := coord.Capture(ctx, m, 80, 12288)
+		cancel()
+		if h.engine == nil || !h.isRunning() {
+			return
+		}
+		h.engine.Update(func() {
+			if h.deskMode == nil || h.deskMode.activePage != name || h.deskMode.memberLoadGen != gen {
+				return
+			}
+			if !scrollToBottom && h.engine.Selection() != "" {
+				h.deskMode.memberCache.termCapInFlight = false
+				return
+			}
+			cur, ok := h.deskMode.members[name]
+			if !ok {
+				h.deskMode.memberCache.termCapInFlight = false
+				return
+			}
+			render(cur, screen, err, h.deskMode.memberCache)
 			h.engine.RequestRender()
 		})
 	}()
@@ -384,6 +496,10 @@ func (h *Host) refreshActiveMemberPageIfChanged() {
 	if h.view.Transcript.PinnedBottom() && dm.memberCache.liveFooter != nil {
 		h.view.Transcript.ScrollToBottom()
 	}
+	if m.IsTerminal() {
+		h.loadMemberPage(dm.activePage, false)
+		return
+	}
 	metaChanged := dm.memberCache.metaHash != memberMetaHash(m)
 	if m.SessionPath == "" {
 		if dm.memberCache.path != "" || metaChanged {
@@ -395,7 +511,7 @@ func (h *Host) refreshActiveMemberPageIfChanged() {
 		h.loadMemberPage(dm.activePage, false)
 		return
 	}
-	if !h.running {
+	if !h.isRunning() {
 		st, err := os.Stat(m.SessionPath)
 		if err != nil {
 			return
@@ -488,6 +604,9 @@ func (h *Host) buildDeskPickerRows() []overlay.ListRow {
 	makeRow := func(tab int, m desk.Member) overlay.ListRow {
 		online := m.Online()
 		var metaParts []string
+		if badge := m.Badge(); badge != "" {
+			metaParts = append(metaParts, badge)
+		}
 		if m.Group != "" {
 			metaParts = append(metaParts, m.Group)
 		}
@@ -672,6 +791,11 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 	case "ctrl+r":
 		if emptyComposer && h.deskViewingMemberPage() {
 			h.openDeskSessionMenuMode(dm.activePage, overlay.DeskMenuRename)
+			return true
+		}
+	case "ctrl+f":
+		if emptyComposer && h.deskViewingMemberPage() {
+			h.handleDeskFocusCommand(dm.activePage)
 			return true
 		}
 	case "esc":

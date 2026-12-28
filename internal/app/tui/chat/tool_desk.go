@@ -1405,6 +1405,8 @@ func parseSummaryLineFallback(line string) DeskInspectSession {
 		p = strings.TrimSpace(p)
 		low := strings.ToLower(p)
 		switch {
+		case strings.HasPrefix(p, "[") && strings.HasSuffix(p, "]"):
+			continue
 		case strings.HasPrefix(p, "group:"):
 			s.Group = strings.TrimPrefix(p, "group:")
 		case low == "normal" || low == "accept-edits" || low == "accept edits" || low == "autopilot" || low == "yolo" || low == "bypass permissions":

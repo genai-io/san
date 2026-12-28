@@ -71,6 +71,8 @@ func (h *Host) updateSlashSuggestions(text string) {
 		if h.isDeskHost() {
 			for _, extra := range []chat.CommandSuggestion{
 				{Name: "/brief", Description: "Overview of all attached Desk sessions"},
+				{Name: "/attach", Description: "Attach a terminal pane (Rex / tmux) to Desk (/attach [pane-id])"},
+				{Name: "/focus", Description: "Focus a session's terminal pane (/focus [member])"},
 				{Name: "/autonomy", Description: "Set Desk event autonomy (/autonomy manual|assist|auto)"},
 				{Name: "/stop", Description: "Interrupt a running session (/stop <member> or /stop on a member page)"},
 				{Name: "/name", Description: "Rename a session or set its role (/name <old> <new> [--role TEXT])"},
@@ -433,6 +435,14 @@ func (h *Host) handleSlashCommand(text string) bool {
 			return true
 		}
 		h.addAnnotation(chat.AnnotationWarning, "/brief is only available inside san desk.")
+		return true
+
+	case "attach":
+		h.handleDeskAttachCommand(args)
+		return true
+
+	case "focus":
+		h.handleDeskFocusCommand(args)
 		return true
 
 	case "drop":

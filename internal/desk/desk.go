@@ -28,6 +28,20 @@ const (
 	OriginUser   = "user"
 	OriginDeskAI = "desk-ai"
 	OriginPeer   = "peer"
+
+	TransportNative   = "native"
+	TransportTerminal = "terminal"
+
+	CapCapture    = "capture"
+	CapSend       = "send"
+	CapAbort      = "abort"
+	CapFocus      = "focus"
+	CapRename     = "rename"
+	CapGroup      = "group"
+	CapConfigure  = "configure"
+	CapApproval   = "approval"
+	CapTranscript = "transcript"
+	CapRecap      = "recap"
 )
 
 // State is what a session is doing so peers and Desk know when a message will
@@ -146,9 +160,31 @@ func (h hostRecord) online() bool {
 	return ok && start == h.ProcStart
 }
 
+type TerminalRef struct {
+	Backend      string `json:"backend"`
+	SessionID    string `json:"sessionID,omitempty"`
+	SessionLabel string `json:"sessionLabel,omitempty"`
+	WindowID     string `json:"windowID,omitempty"`
+	PaneID       string `json:"paneID"`
+	Label        string `json:"label,omitempty"`
+}
+
+func (t *TerminalRef) clone() *TerminalRef {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	return &cp
+}
+
 type Member struct {
 	Name            string           `json:"name"`
 	Role            string           `json:"role"`
+	Agent           string           `json:"agent,omitempty"`
+	Transport       string           `json:"transport,omitempty"`
+	Capabilities    []string         `json:"capabilities,omitempty"`
+	Terminal        *TerminalRef     `json:"terminal,omitempty"`
+	TerminalAlive   bool             `json:"-"`
 	Hold            bool             `json:"hold,omitempty"`
 	SessionID       string           `json:"sessionID"`
 	SessionPath     string           `json:"sessionPath,omitempty"`
@@ -172,12 +208,53 @@ type Member struct {
 }
 
 func (m Member) clone() Member {
+	m.Capabilities = slices.Clone(m.Capabilities)
+	m.Terminal = m.Terminal.clone()
 	m.RecentFiles = slices.Clone(m.RecentFiles)
 	m.PendingApproval = m.PendingApproval.clone()
 	return m
 }
 
+func (m Member) ResolvedAgent() string {
+	if a := strings.TrimSpace(m.Agent); a != "" {
+		return a
+	}
+	return "san"
+}
+
+func (m Member) IsTerminal() bool {
+	return strings.EqualFold(strings.TrimSpace(m.Transport), TransportTerminal) && m.Terminal != nil
+}
+
+func (m Member) IsExternal() bool {
+	if m.IsTerminal() {
+		return true
+	}
+	a := strings.TrimSpace(m.Agent)
+	return a != "" && !strings.EqualFold(a, "san")
+}
+
+func (m Member) Supports(cap string) bool {
+	if !m.IsExternal() && len(m.Capabilities) == 0 {
+		return true
+	}
+	return slices.Contains(m.Capabilities, cap)
+}
+
+func (m Member) Badge() string {
+	if m.IsTerminal() {
+		return m.Terminal.Backend + "/" + m.ResolvedAgent()
+	}
+	if m.IsExternal() {
+		return m.ResolvedAgent()
+	}
+	return ""
+}
+
 func (m Member) Online() bool {
+	if m.IsTerminal() {
+		return m.TerminalAlive
+	}
 	if m.PID <= 0 {
 		return false
 	}

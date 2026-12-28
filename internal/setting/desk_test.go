@@ -69,4 +69,27 @@ func TestDeskSettingsMergeEnvAndPermissions(t *testing.T) {
 	if d.Behavior != perm.Prompt || d.Judgeable {
 		t.Fatalf("SessionControl mode=yolo in AutoPilot with session grant = %+v, want non-judgeable Prompt", d)
 	}
+
+	// Desk terminal settings: defaults, merge, and env overrides.
+	t.Setenv("SAN_DESK_TERMINAL", "")
+	sTermEnvOff := New(&Data{Desk: DeskSettings{Terminal: DeskTerminalSettings{Enabled: &yes}}})
+	if sTermEnvOff.DeskTerminalEnabled() {
+		t.Fatal("empty SAN_DESK_TERMINAL should disable terminal discovery")
+	}
+	t.Setenv("SAN_DESK_TERMINAL", "1")
+	sTermEnvOn := New(&Data{Desk: DeskSettings{Terminal: DeskTerminalSettings{Enabled: &no}}})
+	if !sTermEnvOn.DeskTerminalEnabled() {
+		t.Fatal("SAN_DESK_TERMINAL=1 should enable terminal discovery")
+	}
+	t.Setenv("SAN_DESK_TERMINAL_SCOPE", "current")
+	if got := sTermEnvOn.DeskTerminalScope(); got != DeskTerminalScopeCurrent {
+		t.Fatalf("DeskTerminalScope = %q, want current", got)
+	}
+	mergedTerm := mergeSettings(
+		&Data{Desk: DeskSettings{Terminal: DeskTerminalSettings{Enabled: &yes, Scope: "all", Agents: []string{"my-agent"}}}},
+		&Data{Desk: DeskSettings{Terminal: DeskTerminalSettings{Scope: "current", Agents: []string{"claude", "custom"}}}},
+	)
+	if mergedTerm.Desk.Terminal.Scope != "current" || len(mergedTerm.Desk.Terminal.Agents) != 2 || mergedTerm.Desk.Terminal.Agents[1] != "custom" {
+		t.Fatalf("unexpected merged terminal settings: %+v", mergedTerm.Desk.Terminal)
+	}
 }

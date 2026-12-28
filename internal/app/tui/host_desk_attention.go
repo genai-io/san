@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -570,12 +571,12 @@ func (h *Host) applyDeskInlineRename(oldName, newName, newRole string) error {
 		h.showStatus("No changes")
 		return nil
 	}
-	online, err := desk.SendConfigure(oldName, patch)
+	online, isTerm, err := h.configureDeskMember(oldName, patch)
 	if err != nil {
 		return err
 	}
 	h.dismissOverlay()
-	if !online {
+	if !online || isTerm {
 		h.applyLocalDeskMemberConfigure(oldName, patch)
 		h.syncDeskLanding()
 	}
@@ -586,7 +587,7 @@ func (h *Host) applyDeskInlineRename(oldName, newName, newRole string) error {
 	if newRole != "" {
 		label += " (" + newRole + ")"
 	}
-	if online {
+	if online && !isTerm {
 		h.recordDeskEvent(chat.AnnotationInfo, "Renaming "+label+" (applies within 1s)", true)
 	} else {
 		h.recordDeskEvent(chat.AnnotationInfo, "Renamed "+label, true)
@@ -627,7 +628,30 @@ func (h *Host) applyDeskInlineReply(target, body string) error {
 	if body == "" {
 		return fmt.Errorf("message cannot be empty")
 	}
-	m, err := desk.SendToWithOrigin(target, desk.OriginUser, "", body)
+	if cur, ok := h.findDeskMember(target); ok && cur.IsTerminal() && h.isRunning() {
+		h.dismissOverlay()
+		h.runDeskAsync(func() func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			m, _, err := h.sendToDeskMember(ctx, target, desk.OriginUser, "", body, false)
+			cancel()
+			return func() {
+				if err != nil {
+					h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err), true)
+					return
+				}
+				h.recordDeskSentPrompt(m.Name, body)
+				tag := deskSendStatusTag(m)
+				h.persistDeskAnnotation(chat.FormatDeskOutboundAnnotation(m.Name, body, tag))
+				h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Sent to %s", m.Name), true)
+				h.resolveAttentionForMember(m.Name, attnError, attnReport)
+				h.advanceAfterAction(m.Name)
+			}
+		})
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	m, _, err := h.sendToDeskMember(ctx, target, desk.OriginUser, "", body, false)
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -656,21 +680,36 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 	}
 	h.syncDeskBar()
 
+	dropLabel := "Drop"
+	if m.IsTerminal() {
+		dropLabel = "Detach"
+	}
 	actions := []overlay.DeskMenuAction{
 		{ID: "rename", Label: "Rename", Key: 'r', KeyHint: "r"},
-		{ID: "drop", Label: "Drop", Key: 'd', KeyHint: "d", Warning: true},
+		{ID: "drop", Label: dropLabel, Key: 'd', KeyHint: "d", Warning: true},
+	}
+	if m.Terminal != nil {
+		actions = append([]overlay.DeskMenuAction{{ID: "focus", Label: "Focus in " + m.Terminal.Backend, Key: 'f', KeyHint: "f"}}, actions...)
 	}
 	if m.Online() {
-		if m.State == desk.Working {
-			actions = append(actions, overlay.DeskMenuAction{ID: "stop", Label: "Stop", Key: 's', KeyHint: "s", Warning: true})
+		if m.IsTerminal() {
+			actions = append(actions, overlay.DeskMenuAction{ID: "stop", Label: "Stop (Ctrl+C)", Key: 's', KeyHint: "s", Warning: true})
+		} else {
+			if m.State == desk.Working {
+				actions = append(actions, overlay.DeskMenuAction{ID: "stop", Label: "Stop", Key: 's', KeyHint: "s", Warning: true})
+			}
+			actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
 		}
-		actions = append(actions, overlay.DeskMenuAction{ID: "diagnose", Label: "Recap", Key: 'i', KeyHint: "i"})
 	}
 
-	tagline := ""
+	tagline := m.Badge()
 	glyph := "●"
 	if !m.Online() {
-		tagline = "offline"
+		if tagline != "" {
+			tagline += " · offline"
+		} else {
+			tagline = "offline"
+		}
 		glyph = "◌"
 	}
 	role := m.Role
@@ -689,6 +728,8 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 			switch id {
 			case "open":
 				h.selectDeskPage(name)
+			case "focus":
+				h.handleDeskFocusCommand(name)
 			case "diagnose":
 				if err := desk.SendRecapRequest(name, "manual", m.TurnSeq); err != nil {
 					h.showStatus("Recap request failed: " + err.Error())
