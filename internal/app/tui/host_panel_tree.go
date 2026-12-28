@@ -182,8 +182,12 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
 					if h.runtime != nil && h.runtime.Active() {
 						h.runtime.SetMessages(res.Projection.Messages())
 					}
+					changedCWD := h.syncCWDWithSessionBranch()
 					h.resetRecap()
 					h.rebuildTranscriptFromSession()
+					if changedCWD != "" {
+						h.noteUntrustedWorkspace(changedCWD)
+					}
 					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
 					h.drainIdleQueues()
 				})
@@ -201,8 +205,12 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: %v", err))
 		return false
 	}
+	changedCWD := h.syncCWDWithSessionBranch()
 	h.resetRecap()
 	h.rebuildTranscriptFromSession()
+	if changedCWD != "" {
+		h.noteUntrustedWorkspace(changedCWD)
+	}
 	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 	return true
 }
