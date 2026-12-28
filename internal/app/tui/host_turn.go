@@ -899,7 +899,11 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			for _, tc := range e.Response.ToolCalls() {
 				effName, effInput := tool.ResolveToolCall(tc.Name, string(tc.Input))
 				h.reserveAgentCallIdentity(tc.ID, effName, effInput)
-				node := chat.NewToolCall(tc.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
+				bashPreview, agentPreview := h.bashPreviewLines, h.agentPreviewLines
+				if h.isDeskHost() {
+					bashPreview, agentPreview = 0, 0
+				}
+				node := chat.NewToolCall(tc.ID, effName, effInput, bashPreview, agentPreview)
 				h.bindImageCardActions(node)
 				if h.isDeskHost() {
 					node.SetOnDeskOpen(h.selectDeskPage)
@@ -915,7 +919,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				}
 				h.activeTools[tc.ID] = node
 				h.allTools = append(h.allTools, node)
-				h.appendDocumentNode(node)
+				h.appendToolCallNode(node)
 			}
 			if len(h.activeTools) > 0 {
 				h.view.Wait.Stop()

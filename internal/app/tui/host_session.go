@@ -189,6 +189,7 @@ func (h *Host) resetConversation() {
 	clear(h.activeTools)
 	h.activeSideNotes = nil
 	h.allTools = nil
+	h.allDeskToolGroups = nil
 	h.allEnvelopes = nil
 	h.allDeskInbounds = nil
 	h.allAssistants = nil
@@ -233,6 +234,7 @@ func (h *Host) rebuildTranscriptFromSession() {
 	}
 	h.view.Document.Clear()
 	h.allTools = nil
+	h.allDeskToolGroups = nil
 	h.allEnvelopes = nil
 	h.allDeskInbounds = nil
 	h.allAssistants = nil
@@ -359,7 +361,11 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 						h.bindAgentResultIdentity(call.ID, det)
 					}
 				}
-				tc := chat.NewToolCall(call.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
+				bashPreview, agentPreview := h.bashPreviewLines, h.agentPreviewLines
+				if trackLive && h.isDeskHost() {
+					bashPreview, agentPreview = 0, 0
+				}
+				tc := chat.NewToolCall(call.ID, effName, effInput, bashPreview, agentPreview)
 				h.bindImageCardActions(tc)
 				if h.isDeskHost() {
 					tc.SetOnDeskOpen(h.selectDeskPage)
@@ -383,6 +389,20 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				}
 				if trackLive {
 					h.allTools = append(h.allTools, tc)
+				}
+				if trackLive && h.isDeskHost() && chat.IsDeskToolName(tc.Name()) {
+					children := h.view.Document.Children()
+					if n := len(children); n > 0 {
+						if grp, ok := children[n-1].(*chat.DeskToolGroup); ok {
+							grp.Add(tc)
+							continue
+						}
+					}
+					grp := chat.NewDeskToolGroup(tc)
+					grp.SetExpanded(h.expanded)
+					h.allDeskToolGroups = append(h.allDeskToolGroups, grp)
+					h.view.Document.Append(grp)
+					continue
 				}
 				h.view.Document.Append(tc)
 			}

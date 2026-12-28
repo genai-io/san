@@ -87,6 +87,18 @@ type ToolCall struct {
 	onImageCopy     func(string)
 	deskHits        []deskToolHit
 	onDeskOpen      func(string)
+	onChange        func()
+}
+
+func (t *ToolCall) SetOnChange(fn func()) {
+	t.onChange = fn
+}
+
+func (t *ToolCall) markChanged() {
+	t.Changed()
+	if t.onChange != nil {
+		t.onChange()
+	}
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -128,7 +140,7 @@ func (t *ToolCall) SetPreviewLines(bashLines, agentLines int) {
 	}
 	t.bashPreviewLines = bashLines
 	t.agentPreviewLines = agentLines
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetDecision(d *core.JudgeDecision) {
@@ -136,7 +148,7 @@ func (t *ToolCall) SetDecision(d *core.JudgeDecision) {
 	if t.resultData != nil {
 		t.resultData.Decision = d
 	}
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetDockedModalActive(active bool) {
@@ -144,17 +156,17 @@ func (t *ToolCall) SetDockedModalActive(active bool) {
 		return
 	}
 	t.dockedModal = active
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetAutoMemoryStore(store system.MemoryStore) {
 	t.autoMemoryStore = store
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetMemberColors(colors map[string]int) {
 	t.memberColors = maps.Clone(colors)
-	t.Changed()
+	t.markChanged()
 }
 
 // SetOnImageCopy overrides the Copy button handler on GenerateImage cards so
@@ -184,7 +196,7 @@ func (t *ToolCall) SetInput(raw string) {
 		return
 	}
 	t.call.Input = raw
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetAwaitingApproval(waiting bool) {
@@ -199,13 +211,13 @@ func (t *ToolCall) SetAwaitingApproval(waiting bool) {
 		return
 	}
 	t.status = next
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetProgress(prog ToolProgress) {
 	p := prog
 	t.progress = &p
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) AppendActivity(msg string) {
@@ -218,13 +230,13 @@ func (t *ToolCall) AppendActivity(msg string) {
 	if len(t.activity) > maxRetainedActivity {
 		t.activity = t.activity[len(t.activity)-maxRetainedActivity:]
 	}
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetAgentContext(identities map[string]AgentDisplay, colors map[string]string) {
 	t.agentIdentities = maps.Clone(identities)
 	t.agentColors = maps.Clone(colors)
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) Tick() {
@@ -232,14 +244,14 @@ func (t *ToolCall) Tick() {
 		return
 	}
 	t.frame++
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) TickClock() bool {
 	if t.status != ToolRunning || (!tool.IsShellTool(t.call.Name) && !tool.IsAgentToolName(t.call.Name) && t.call.Name != tool.ToolToolScript) {
 		return false
 	}
-	t.Changed()
+	t.markChanged()
 	return true
 }
 
@@ -249,7 +261,7 @@ func (t *ToolCall) SetReplayed() {
 	if t.status == ToolRunning {
 		t.status = ToolDone
 	}
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetResult(content string, isError bool, details any) {
@@ -270,7 +282,7 @@ func (t *ToolCall) SetResult(content string, isError bool, details any) {
 		Details:  details,
 		Decision: t.decision,
 	}
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) SetImages(imgs []ai.Image) {
@@ -298,11 +310,11 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 	if t.resultData != nil {
 		t.resultData.Expanded = expanded
 	}
-	t.Changed()
+	t.markChanged()
 }
 
 func (t *ToolCall) HandleClick(e tui.MouseEvent) bool {
-	if isDeskToolName(t.call.Name) {
+	if IsDeskToolName(t.call.Name) {
 		return t.handleDeskCardClick(e)
 	}
 	if t.call.Name == tool.ToolGenerateImage && t.handleImageCardClick(e) {
@@ -375,7 +387,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			lines = t.renderShellCard(th, cols)
 		} else if t.call.Name == tool.ToolToolScript {
 			lines = t.renderToolScriptCard(th, cols)
-		} else if isDeskToolName(t.call.Name) {
+		} else if IsDeskToolName(t.call.Name) {
 			lines = t.renderDeskToolCard(th, cols)
 		} else {
 			switch {
@@ -391,7 +403,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 				lines = t.renderGenericCall(th, effCols)
 			}
 		}
-		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) && t.call.Name != tool.ToolToolScript && !isDeskToolName(t.call.Name) {
+		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) && t.call.Name != tool.ToolToolScript && !IsDeskToolName(t.call.Name) {
 			wrapped := make([]string, 0, len(lines))
 			for _, line := range lines {
 				for part := range strings.SplitSeq(normalizeNewlines(line), "\n") {

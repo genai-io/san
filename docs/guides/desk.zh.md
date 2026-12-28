@@ -26,7 +26,7 @@
 
 `san desk` 固定全屏运行，顶部 2 行极简导航栏（`DeskBar`），保留约 95% 纯净画布。新开 `san desk` 显示零开销的**极简静默首屏**（`⊞ San Desk`、可点击切换的自治模式徽标、实时在线/离线计数），一旦发言或触发 `assist`/`auto` 事件即自然进入**对话原生卡片流**：
 
-- **对话原生会话卡片（`SessionInspect` / `SessionSend` / `SessionControl` / `SessionHandoff`）**：不再把界面割裂为顶部静态大盘和折叠聊天区，所有会话状态直接在 Desk 对话流内渲染为可交互的语义卡片。`SessionInspect()` 将高关注会话（运行中、待审批、报错、文件冲突）以语义色条卡片展开，低信息量的静默空闲会话自动折叠为 1 行摘要（点击标题或按 `Ctrl+E` 展开；点击任意卡片直接跳入该成员实时页）；`SessionInspect(name)` 渲染单会话语义着色卡片与可折叠尾部日志。
+- **紧凑折叠的会话工具流（`SessionInspect` / `SessionSend` / `SessionControl` / `SessionHandoff`）**：Desk 自身的会话工具默认全部折叠为简洁单行动作摘要（`Sessions`、`Inspect`、`Send`、`Update`、`Rename`、`Group <组名> +/-`、`Stop`、`Drop`、`Handoff`），不同会话名按身份色区分，同轮连续多次调用自动合并为单行（`DeskToolGroup`）；点击任意行或按 `Ctrl+E` 即展开完整语义着色会话卡片（点击卡片直达对应成员实时页）与执行明细；Desk 自身的 `Bash`/`PowerShell` 输出也默认折叠为 `0` 行预览。
 - **常驻实时顶栏（`DeskBar`）与快捷选择器（`Alt+M`）**：每秒无锁轮询更新在线会话（`●` 就绪/运行中、`◉` 待审批、`⊘` 报错）、Group 流光胶囊（`[ pomodoro · ● backend ─━●━─ ◜ frontend ]`）、可点击 `◌ +N`/`○ +N` 呼出搜索选择器（`Alt+M`）、右键会话菜单（`Rename` / `Recap` / `Stop` / `Drop`）及右侧琥珀色待处理提醒（`◉ <名> approval · Alt+N`）。
 - **增量实时成员页**：点击顶栏成员或对话内的 `SessionInspect` 卡片，或使用 `Tab`（空输入）、`Ctrl+←/→`、`Alt+[/]`、`Alt+0..9`、`Alt+M` 切页。成员页无锁增量追加新事件并在会话运行时渲染底部实时流式尾栏；输入内容即以 `origin="user"` 零 token 直发。
 - **消息来源清晰区分**：Worker 侧收到的 Desk 消息清晰区分用户直发（`⊞ ...`）、Desk AI 编排（`⊞ [AI] · ...`）与广播（`⊞ [broadcast] · ...`）。
