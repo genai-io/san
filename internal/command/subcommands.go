@@ -7,6 +7,12 @@ import "strings"
 // Commands with state-dependent arguments (such as group names) add those
 // suggestions in the app, after this static catalog has chosen the subcommand.
 var builtinSubcommands = map[string][]Info{
+	"tree": {
+		{Name: "tree switch", Description: "Switch branch to a node (#seq or label)"},
+		{Name: "tree summarize", Description: "Summarize abandoned branch and switch to a node"},
+		{Name: "tree label", Description: "Bookmark the current head or a specific #seq node"},
+		{Name: "tree fork", Description: "Fork the current head or a specific #seq node into a new session"},
+	},
 	"loop": {
 		{Name: "loop once", Description: "Schedule a prompt to run once"},
 		{Name: "loop list", Description: "List scheduled jobs"},

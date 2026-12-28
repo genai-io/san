@@ -35,13 +35,26 @@ func (h *Host) openTreePanel() {
 		return
 	}
 	currentMode := overlay.TreeFilterDefault
-	_, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, currentMode)
+	var headDisplaySeq uint64
+	updateHeadDisplay := func(items []overlay.TreeNodeItem) {
+		headDisplaySeq = 0
+		for _, it := range items {
+			if it.IsHead {
+				headDisplaySeq = it.Seq
+				break
+			}
+		}
+	}
+	initItems, visibleBranches, effectiveLabels, rolledLabelSeqs := buildTreeOverlayData(tree, currentMode)
+	updateHeadDisplay(initItems)
 	panel := overlay.NewTreePanel(overlay.TreePanelOptions{
-		BranchCount: visibleBranches,
+		BranchCount:     visibleBranches,
+		BranchCountFunc: func() int { return visibleBranches },
 		BuildRows: func(mode overlay.TreeFilterMode) []overlay.TreeNodeItem {
 			currentMode = mode
 			var items []overlay.TreeNodeItem
-			items, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, mode)
+			items, visibleBranches, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, mode)
+			updateHeadDisplay(items)
 			return items
 		},
 		LoadDetail: func(item overlay.TreeNodeItem) []overlay.TreeDetailSection {
@@ -51,25 +64,30 @@ func (h *Host) openTreePanel() {
 			}
 			return formatTreeNodeDetail(tree, node, item.IsHead, item.OnActiveBranch, item.Label, effectiveLabels)
 		},
+		CanSummarize: func(seq uint64) bool {
+			target := seq
+			if resolved, ok := tree.ResolveTarget(seq); ok {
+				target = resolved.Head
+			}
+			return len(tree.Abandoned(tree.Head(), target)) > 0
+		},
 		OnLabel: func(seq uint64, label string) error {
-			patch := session.ClearField[string]()
-			if label != "" {
-				patch = session.SetField(label)
-			}
-			labelsPatch := map[uint64]session.PatchField[string]{seq: patch}
-			for _, hiddenSeq := range rolledLabelSeqs[seq] {
-				if hiddenSeq != seq {
-					labelsPatch[hiddenSeq] = session.ClearField[string]()
-				}
-			}
-			if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
-				Labels: labelsPatch,
-			}); err != nil {
+			if err := h.setTreeNodeLabel(seq, label, rolledLabelSeqs); err != nil {
 				return err
 			}
 			tree = h.session.Tree()
-			_, _, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, currentMode)
+			var refreshed []overlay.TreeNodeItem
+			refreshed, visibleBranches, effectiveLabels, rolledLabelSeqs = buildTreeOverlayData(tree, currentMode)
+			updateHeadDisplay(refreshed)
 			return nil
+		},
+		OnFork: func(seq uint64) {
+			h.dismissOverlay()
+			forkSeq := seq
+			if seq == headDisplaySeq || seq == tree.Head() {
+				forkSeq = 0
+			}
+			h.forkCurrentSessionAt(forkSeq, false)
 		},
 		OnExport: func(seq uint64) (string, error) {
 			written, err := h.exportCurrentSession(session.ExportOptions{
@@ -93,33 +111,60 @@ func (h *Host) openTreePanel() {
 		OnOpenURL: func(u string) {
 			_ = launcher.OpenURL(u)
 		},
-		OnSwitch: func(seq uint64, summarize bool) {
+		OnSwitch: func(seq uint64, summarize bool, focus string) {
 			h.dismissOverlay()
-			if !summarize {
-				if target, ok := tree.ResolveTarget(seq); ok {
-					if h.switchBranch(target.Head, false, "") && target.EditorText != "" && h.view != nil && h.view.Composer != nil {
-						h.view.Composer.SetText(target.EditorText)
-					}
-					return
-				}
+			if target, ok := tree.ResolveTarget(seq); ok {
+				h.switchBranchWithEditor(target.Head, summarize, focus, target.EditorText)
+				return
 			}
-			h.switchBranch(seq, summarize, "")
+			h.switchBranch(seq, summarize, focus)
 		},
 		OnCancel: h.dismissOverlay,
 	})
 	h.showCardOverlaySized(panel, 98, 220, 96)
 }
 
+func (h *Host) setTreeNodeLabel(seq uint64, label string, rolledLabelSeqs map[uint64][]uint64) error {
+	if rolledLabelSeqs == nil {
+		_, _, _, rolledLabelSeqs = buildTreeOverlayData(h.session.Tree(), overlay.TreeFilterDefault)
+	}
+	patch := session.ClearField[string]()
+	if label != "" {
+		patch = session.SetField(label)
+	}
+	labelsPatch := map[uint64]session.PatchField[string]{seq: patch}
+	for _, hiddenSeq := range rolledLabelSeqs[seq] {
+		if hiddenSeq != seq {
+			labelsPatch[hiddenSeq] = session.ClearField[string]()
+		}
+	}
+	return h.session.SetAttrs(context.Background(), session.AttrsPatch{
+		Labels: labelsPatch,
+	})
+}
+
 func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
+	return h.switchBranchWithEditor(target, summarize, focus, "")
+}
+
+func (h *Host) switchBranchWithEditor(target uint64, summarize bool, focus, editorText string) bool {
 	if h.session == nil {
 		return false
 	}
-	if h.streaming || h.compacting || h.branchSummarizing {
+	if h.foregroundBusy() || h.autopilotDeciding {
 		h.addAnnotation(chat.AnnotationWarning, "Cannot switch branches while busy.")
 		return false
 	}
 	owner := h.session
 	tree := owner.Tree()
+	if target == 0 {
+		h.addAnnotation(chat.AnnotationError, "Branch switch failed: invalid target node #0.")
+		return false
+	}
+	if _, ok := tree.Node(target); !ok {
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch switch failed: node #%d is not a tree node.", target))
+		return false
+	}
 	fromHead := owner.Head()
 	if summarize && len(tree.Abandoned(fromHead, target)) > 0 {
 		var client *llm.Client
@@ -129,71 +174,80 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
 			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Branch summary model unavailable: %v", rerr))
 			return false
 		}
-		if client != nil {
-			notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
-			sumCtx, sumCancel := context.WithCancel(context.Background())
-			h.branchSummarizeSeq++
-			seq := h.branchSummarizeSeq
-			h.branchSummarizing = true
-			h.branchSummarizeCancel = sumCancel
-			if h.view != nil && h.view.Wait != nil {
-				h.view.Wait.Start("Summarizing branch…")
+		if client == nil {
+			h.addAnnotation(chat.AnnotationError, "Branch summary model unavailable.")
+			return false
+		}
+		notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Summarizing abandoned branch before switching to #%d…", target))
+		sumCtx, sumCancel := context.WithCancel(context.Background())
+		h.branchSummarizeSeq++
+		seq := h.branchSummarizeSeq
+		h.branchSummarizing = true
+		h.branchSummarizeCancel = sumCancel
+		if h.view != nil && h.view.Wait != nil {
+			h.view.Wait.Start("Summarizing branch…")
+		}
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		req := runtime.SummarizeBranchRequest{
+			Ctx:        sumCtx,
+			Owner:      owner,
+			Client:     client,
+			Completion: owner.Completion(session.PurposeBranchSummary),
+			Target:     target,
+			From:       fromHead,
+			Focus:      focus,
+		}
+		go func() {
+			res, err := req.Run()
+			if h.engine == nil {
+				sumCancel()
+				return
 			}
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			req := runtime.SummarizeBranchRequest{
-				Ctx:        sumCtx,
-				Owner:      owner,
-				Client:     client,
-				Completion: owner.Completion(session.PurposeBranchSummary),
-				Target:     target,
-				From:       fromHead,
-				Focus:      focus,
-			}
-			go func() {
-				res, err := req.Run()
-				if h.engine == nil {
-					sumCancel()
+			h.engine.Update(func() {
+				sumCancel()
+				if h.branchSummarizeSeq != seq {
 					return
 				}
-				h.engine.Update(func() {
-					sumCancel()
-					if h.branchSummarizeSeq != seq {
+				h.branchSummarizeCancel = nil
+				h.branchSummarizing = false
+				if h.view != nil && h.view.Wait != nil {
+					h.view.Wait.Stop()
+				}
+				if h.session != owner || h.streaming {
+					return
+				}
+				if err != nil {
+					if errors.Is(err, context.Canceled) {
+						h.updateAnnotation(notice, chat.AnnotationInfo, "Branch summary canceled.")
 						return
 					}
-					h.branchSummarizeCancel = nil
-					h.branchSummarizing = false
-					if h.view != nil && h.view.Wait != nil {
-						h.view.Wait.Stop()
-					}
-					if h.session != owner || h.streaming {
-						return
-					}
-					if err != nil {
-						if errors.Is(err, context.Canceled) {
-							h.updateAnnotation(notice, chat.AnnotationInfo, "Branch summary canceled.")
-							return
-						}
-						h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Branch summary failed: %v", err))
-						h.drainIdleQueues()
-						return
-					}
-					if h.runtime != nil && h.runtime.Active() {
-						h.runtime.SetMessages(res.Projection.Messages())
-					}
-					changedCWD := h.syncCWDWithSessionBranch()
-					h.resetRecap()
-					h.rebuildTranscriptFromSession()
-					if changedCWD != "" {
-						h.noteUntrustedWorkspace(changedCWD)
-					}
-					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
+					h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Branch summary failed: %v", err))
 					h.drainIdleQueues()
-				})
-			}()
-			return true
-		}
+					return
+				}
+				if h.runtime != nil && h.runtime.Active() {
+					h.runtime.SetMessages(res.Projection.Messages())
+				}
+				changedCWD := h.syncCWDWithSessionBranch()
+				h.resetRecap()
+				h.rebuildTranscriptFromSession()
+				if changedCWD != "" {
+					h.noteUntrustedWorkspace(changedCWD)
+				}
+				if editorText != "" && h.view != nil && h.view.Composer != nil && strings.TrimSpace(h.view.Composer.Text()) == "" && len(h.pendingImages) == 0 {
+					h.view.Composer.SetText(editorText)
+				}
+				if strings.TrimSpace(res.Summary.Text()) != "" {
+					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched to branch #%d with abandoned-branch summary.", target))
+				} else {
+					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched session branch to node #%d (nothing to summarize).", target))
+				}
+				h.drainIdleQueues()
+			})
+		}()
+		return true
 	}
 	ctx := context.Background()
 	if h.runtime != nil && h.runtime.Active() {
@@ -210,6 +264,9 @@ func (h *Host) switchBranch(target uint64, summarize bool, focus string) bool {
 	h.rebuildTranscriptFromSession()
 	if changedCWD != "" {
 		h.noteUntrustedWorkspace(changedCWD)
+	}
+	if editorText != "" && h.view != nil && h.view.Composer != nil {
+		h.view.Composer.SetText(editorText)
 	}
 	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Switched session branch to node #%d.", target))
 	return true

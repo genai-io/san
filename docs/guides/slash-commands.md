@@ -10,7 +10,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/models` | Select model and manage provider connections |
 | `/persona` | Switch the active persona (alias: `/identity`) |
 | `/clear` | Clear chat history |
-| `/tree` | Browse session history and switch branches (`Space`/`Ctrl+O` inspect node, `Enter` switch, `Ctrl+S` switch with summary, `Tab` filter; `/tree label <name>` \| `clear` bookmarks head) |
+| `/tree` | Browse session history and switch branches (`Space`/`Ctrl+O` inspect, `Enter` switch, `Ctrl+S` summarize with optional focus, `Ctrl+L` label, `Ctrl+F` fork, `Ctrl+E` export, `Tab` filter; subcommands: `/tree switch`, `summarize`, `label`, `fork`) |
 | `/fork` | Fork the active branch into a new independent session |
 | `/resume` | Resume a previous session (`/resume named` opens named sessions only; press `Tab` to toggle, `Ctrl+D` twice to delete permanently) |
 | `/help` | Show commands grouped by task, then skills, custom commands and keys |

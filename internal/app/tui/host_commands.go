@@ -624,12 +624,20 @@ func (h *Host) showHelp() {
 }
 
 func (h *Host) forkCurrentSession() {
+	h.forkCurrentSessionAt(0, false)
+}
+
+func (h *Host) forkCurrentSessionAt(seq uint64, fullTree bool) {
 	if h.session == nil || h.sessions == nil {
 		h.addAnnotation(chat.AnnotationWarning, "No active session to fork.")
 		return
 	}
+	if h.foregroundBusy() || h.autopilotDeciding {
+		h.addAnnotation(chat.AnnotationWarning, "Cannot fork session while busy.")
+		return
+	}
 	origID := h.session.ID()
-	forked, err := h.session.Fork(context.Background(), session.ForkOptions{})
+	forked, err := h.session.Fork(context.Background(), session.ForkOptions{Seq: seq, FullTree: fullTree})
 	if err != nil {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Fork failed: %v", err))
 		return
@@ -642,11 +650,38 @@ func (h *Host) forkCurrentSession() {
 	h.shutdownSessionHooks()
 	_ = h.closeActiveSession()
 	h.resetSessionScopedState()
+	h.contextTokens = 0
+	h.cost = llm.CostTotal{}
+	h.compressions = 0
 	h.session = forked
+	if h.tracker != nil {
+		_ = h.tracker.SetStorageDir("")
+	}
+	h.initTaskStorage(forked.ID())
+	if h.reminders != nil {
+		h.reminders.ResetConversation()
+	}
+	h.clearDockedPrompt()
+	if h.engine != nil {
+		h.engine.ClearImages()
+	}
+	if h.view != nil && h.view.Welcome != nil {
+		h.view.Welcome.Invalidate()
+	}
+	changedCWD := h.syncCWDWithSessionBranch()
 	h.releaseDeskOnSwitch()
 	h.autoJoinDeskIfConfigured()
+	h.rebuildTranscriptFromSession()
+	h.restoreSessionMetadata()
 	h.bindSessionLifecycle()
-	h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
+	if changedCWD != "" {
+		h.noteUntrustedWorkspace(changedCWD)
+	}
+	if seq > 0 {
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Forked node #%d to %s. Use /resume to switch back to %s.", seq, forked.ID(), origID))
+	} else {
+		h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Forked conversation to %s. Use /resume to switch back to %s.", forked.ID(), origID))
+	}
 }
 
 func (h *Host) renameSession(args string) {

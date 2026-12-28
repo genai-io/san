@@ -578,15 +578,62 @@ func (h *Host) handleLoopCommand(args string) {
 // ── /tree, /memory, /reflect, /mcp, /plugin subcommand dispatch ─────────────
 
 func (h *Host) handleTreeCommand(args string) {
+	const usage = "Usage: /tree  |  /tree switch <#seq|label>  |  /tree summarize <seq> [focus]  |  /tree label [#seq] <name|clear>  |  /tree fork [#seq] [--full-tree]"
 	args = strings.TrimSpace(args)
 	if args == "" {
 		h.openTreePanel()
 		return
 	}
 	sub, rest, _ := strings.Cut(args, " ")
+	rest = strings.TrimSpace(rest)
 	switch strings.ToLower(sub) {
+	case "switch":
+		if rest == "" {
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /tree switch <#seq|label>")
+			return
+		}
+		if h.session == nil {
+			h.addAnnotation(chat.AnnotationWarning, "No active session.")
+			return
+		}
+		seq, ok := resolveTreeCommandTarget(h.session.Tree(), rest)
+		if !ok {
+			h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("No tree node or label matching %q.", rest))
+			return
+		}
+		h.switchBranch(seq, false, "")
+		return
+	case "fork":
+		if h.session == nil {
+			h.addAnnotation(chat.AnnotationWarning, "No active session.")
+			return
+		}
+		var seq uint64
+		var fullTree bool
+		for _, tok := range strings.Fields(rest) {
+			if tok == "--full-tree" {
+				fullTree = true
+				continue
+			}
+			if strings.HasPrefix(tok, "-") || seq != 0 {
+				h.addAnnotation(chat.AnnotationInfo, "Usage: /tree fork [#seq] [--full-tree]")
+				return
+			}
+			parsed, err := strconv.ParseUint(strings.TrimPrefix(tok, "#"), 10, 64)
+			if err != nil || parsed == 0 {
+				h.addAnnotation(chat.AnnotationInfo, "Usage: /tree fork [#seq] [--full-tree]")
+				return
+			}
+			seq = parsed
+		}
+		h.forkCurrentSessionAt(seq, fullTree)
+		return
 	case "summarize":
-		seqStr, focus, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		if h.session == nil {
+			h.addAnnotation(chat.AnnotationWarning, "No active session.")
+			return
+		}
+		seqStr, focus, _ := strings.Cut(rest, " ")
 		seq, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(seqStr), "#"), 10, 64)
 		if err != nil || seq == 0 {
 			h.addAnnotation(chat.AnnotationInfo, "Usage: /tree summarize <seq> [focus]")
@@ -599,33 +646,86 @@ func (h *Host) handleTreeCommand(args string) {
 			h.addAnnotation(chat.AnnotationWarning, "No active session.")
 			return
 		}
-		head := h.session.Head()
-		if head == 0 {
+		tree := h.session.Tree()
+		targetSeq := h.session.Head()
+		labelText := rest
+		if strings.HasPrefix(rest, "#") {
+			seqTok, tail, hasTail := strings.Cut(rest, " ")
+			if parsed, err := strconv.ParseUint(strings.TrimPrefix(seqTok, "#"), 10, 64); err == nil {
+				if parsed == 0 || !hasTail || strings.TrimSpace(tail) == "" {
+					h.addAnnotation(chat.AnnotationInfo, "Usage: /tree label [#seq] <name|clear>")
+					return
+				}
+				if _, ok := tree.Node(parsed); !ok {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Tree node #%d not found.", parsed))
+					return
+				}
+				targetSeq = parsed
+				labelText = strings.TrimSpace(tail)
+			}
+		}
+		if targetSeq == 0 {
 			h.addAnnotation(chat.AnnotationInfo, "No committed node to label yet.")
 			return
 		}
-		label := strings.TrimSpace(rest)
+		if labelText == "" {
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /tree label [#seq] <name|clear>")
+			return
+		}
+		label := labelText
 		if strings.EqualFold(label, "clear") {
 			label = ""
 		}
-		patch := session.ClearField[string]()
-		if label != "" {
-			patch = session.SetField(label)
-		}
-		if err := h.session.SetAttrs(context.Background(), session.AttrsPatch{
-			Labels: map[uint64]session.PatchField[string]{head: patch},
-		}); err != nil {
-			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to label node #%d: %v", head, err))
+		if err := h.setTreeNodeLabel(targetSeq, label, nil); err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to label node #%d: %v", targetSeq, err))
 			return
 		}
 		if label == "" {
-			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Cleared label on node #%d.", head))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Cleared label on node #%d.", targetSeq))
 		} else {
-			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Labeled node #%d as %q.", head, label))
+			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Labeled node #%d as %q.", targetSeq, label))
 		}
 		return
 	}
-	h.addAnnotation(chat.AnnotationInfo, "Usage: /tree  |  /tree label <name>  |  /tree summarize <seq> [focus]")
+	h.addAnnotation(chat.AnnotationInfo, usage)
+}
+
+func resolveTreeCommandTarget(tree session.Tree, raw string) (uint64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	if strings.HasPrefix(raw, "#") {
+		if seq, err := strconv.ParseUint(strings.TrimPrefix(raw, "#"), 10, 64); err == nil && seq > 0 {
+			if _, ok := tree.Node(seq); ok {
+				return seq, true
+			}
+		}
+	}
+	var matched uint64
+	var walk func(n *session.Node)
+	walk = func(n *session.Node) {
+		if n == nil {
+			return
+		}
+		if n.Label != "" && strings.EqualFold(n.Label, raw) && n.Seq > matched {
+			matched = n.Seq
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(tree.Root())
+	if matched != 0 {
+		return matched, true
+	}
+	if !strings.HasPrefix(raw, "#") {
+		if seq, err := strconv.ParseUint(raw, 10, 64); err == nil && seq > 0 {
+			_, ok := tree.Node(seq)
+			return seq, ok
+		}
+	}
+	return 0, false
 }
 
 func (h *Host) exportCurrentSession(opts session.ExportOptions, outPath string) (string, error) {

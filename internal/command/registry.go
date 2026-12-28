@@ -36,7 +36,7 @@ func builtinCommands() []Info {
 	return []Info{
 		{Name: "models", Description: "Select model and manage provider connections", Group: "Model & context"},
 		{Name: "clear", Description: "Clear chat history", Group: "Session"},
-		{Name: "tree", Description: "Browse session history and switch branches (/tree label <name>)", Group: "Session"},
+		{Name: "tree", Description: "Browse session history and switch branches (/tree switch|summarize|label|fork)", Group: "Session"},
 		{Name: "export", Description: "Export current branch to HTML (/export [--full-tree] [path])", Group: "Session"},
 		{Name: "fork", Description: "Fork current conversation into a new session", Group: "Session"},
 		{Name: "resume", Description: "Resume a previous session (/resume named for named sessions only)", Group: "Session"},

@@ -220,7 +220,7 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
     └─ ◉ #8  branch     summary of #7
   ›    ● #9  user       [good-B] Try approach B: context.WithTimeout  HEAD
 
-  ↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close
+  Enter switch · Space inspect · Ctrl+S summarize · Ctrl+L label · Ctrl+F fork · Ctrl+E export · Tab filter · Esc close
 ```
 
 - **`Enter` on a user message `U`**: `Tree.ResolveTarget(U)` moves `Head` to
@@ -230,15 +230,17 @@ Appends `seq=11, parent=5, type="branch.summarize", from=10, summary=S2`:
   your current editor draft.
 - **`Space` / `Ctrl+O`**: opens the structured node inspector showing full
   content, reminders, tool calls/results, `context.edit` patches, and active
-  branch context counts.
-- **`Ctrl+S`** (or `/tree summarize <seq> [focus]`): runs
-  `runtime.SummarizeBranchRequest` (two-pass `core.PrepareBranchSummary`
-  accumulating `ReadFiles`/`ModifiedFiles` and reverse token-budgeted message
-  selection) and commits `branch.summarize`.
-- **`Ctrl+L`** (or `/tree label <name|clear>`): updates `attrs.json` `Labels`
-  without acquiring the writer lock; **`Ctrl+E`** exports a self-contained
-  full-tree HTML viewer; typing filters nodes live and **`Tab`** cycles
-  `Default` / `User` / `Labeled` / `All`.
+  branch context counts (`Enter` switches directly from the inspector).
+- **`Ctrl+S`** (or `/tree summarize <seq> [focus]`): prompts for an optional
+  summary focus, runs `runtime.SummarizeBranchRequest` (two-pass
+  `core.PrepareBranchSummary` accumulating `ReadFiles`/`ModifiedFiles` and
+  reverse token-budgeted message selection) and commits `branch.summarize`.
+- **`Ctrl+L`** (or `/tree label [#seq] <name|clear>`): updates `attrs.json`
+  `Labels` without acquiring the writer lock; **`Ctrl+F`** (or `/tree fork [#seq] [--full-tree]`)
+  forks the selected node into a new independent session; **`Ctrl+E`** exports
+  a self-contained full-tree HTML viewer; `/tree switch <#seq|label>` jumps
+  directly; typing filters nodes live and **`Tab`** cycles `Default` / `User`
+  / `Labeled` / `All`.
 
 ### 2. `Fork`: Clean Active-Path Extraction vs Full-Tree Clone
 

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -583,5 +584,123 @@ func TestTreeResolveTargetContextEditAndExportCommand(t *testing.T) {
 	}
 	if got := h.view.Composer.Text(); got != "second question" {
 		t.Fatalf("Composer.Text() = %q, want %q", got, "second question")
+	}
+
+	// 4. /tree subcommands: label #<seq> (including #wip labels and rolled-up bookkeeping labels),
+	// switch by label/#seq, invalid summarize rejection, and fork from a specific node.
+	h.handleSlashCommand(fmt.Sprintf("/tree label #%d start-node", u2Seq-1))
+	if got := h.session.Tree().Label(u2Seq - 1); got != "start-node" {
+		t.Fatalf("expected label start-node on #%d, got %q", u2Seq-1, got)
+	}
+	h.handleSlashCommand(fmt.Sprintf("/tree switch #%d", editSeq))
+	if h.session.Head() != editSeq {
+		t.Fatalf("Head after /tree switch #%d = %d, want %d", editSeq, h.session.Head(), editSeq)
+	}
+	h.handleSlashCommand("/tree switch start-node")
+	if h.session.Head() != u2Seq-1 {
+		t.Fatalf("Head after /tree switch start-node = %d, want %d", h.session.Head(), u2Seq-1)
+	}
+	// Hash-prefixed non-numeric label on HEAD works for both label and switch.
+	h.handleSlashCommand("/tree label #wip")
+	if got := h.session.Tree().Label(u2Seq - 1); got != "#wip" {
+		t.Fatalf("expected #wip label on #%d, got %q", u2Seq-1, got)
+	}
+	h.handleSlashCommand(fmt.Sprintf("/tree switch #%d", editSeq))
+	h.handleSlashCommand("/tree switch #wip")
+	if h.session.Head() != u2Seq-1 {
+		t.Fatalf("Head after /tree switch #wip = %d, want %d", h.session.Head(), u2Seq-1)
+	}
+	h.handleSlashCommand(fmt.Sprintf("/tree label #%d clear", u2Seq-1))
+	if got := h.session.Tree().Label(u2Seq - 1); got != "" {
+		t.Fatalf("expected cleared label on #%d, got %q", u2Seq-1, got)
+	}
+
+	// Invalid /tree summarize target rejects immediately without running summarization.
+	h.handleSlashCommand("/tree summarize 99999 keep focus")
+	if h.branchSummarizing {
+		t.Fatal("invalid /tree summarize target unexpectedly started branch summarization")
+	}
+
+	// Rolled-up bookkeeping labels (inference.finish) are cleared by /tree label #<visible> clear,
+	// and Ctrl+F on the visible HEAD row keeps inference.finish (no UnfinishedInferences).
+	h.handleSlashCommand(fmt.Sprintf("/tree switch #%d", editSeq))
+	curSnap := h.session.Snapshot()
+	instrDigest, toolDigest := curSnap.CatalogueDigests()
+	prov, mdl := "test", "test"
+	startEv := session.Event{
+		Type: session.EventInferenceStart,
+		Payload: session.InferenceStartPayload{
+			Purpose:            session.PurposeTurn,
+			TurnID:             "t1",
+			Request:            session.EventConfig{Provider: &prov, Model: &mdl},
+			Input:              session.InferenceInput{Conversation: &session.ConversationInput{}},
+			InstructionsDigest: instrDigest,
+			ToolsetDigest:      toolDigest,
+		},
+	}
+	if err := h.session.Append(ctx, startEv); err != nil {
+		t.Fatalf("append inference.start: %v", err)
+	}
+	infStartSeq := h.session.Head()
+	a1 := ai.Message{ID: "a1", Role: ai.RoleAssistant, Content: ai.TextContent("assistant reply")}
+	if err := h.session.Append(ctx,
+		session.Event{Source: &session.EventRef{Seq: infStartSeq}, Payload: session.MessageAppendPayload{Messages: []ai.Message{a1}}},
+		session.Event{Type: session.EventInferenceFinish, Source: &session.EventRef{Seq: infStartSeq}, Payload: session.InferenceFinishPayload{Outcome: session.OutcomeSuccess}},
+	); err != nil {
+		t.Fatalf("append assistant + finish: %v", err)
+	}
+	aiSeq := h.session.Head() - 1
+	finSeq := h.session.Head()
+	h.handleSlashCommand("/tree label rolled-tag")
+	if got := h.session.Tree().Label(finSeq); got != "rolled-tag" {
+		t.Fatalf("expected rolled-tag on finish node #%d, got %q", finSeq, got)
+	}
+	h.handleSlashCommand(fmt.Sprintf("/tree label #%d clear", aiSeq))
+	if got := h.session.Tree().Label(finSeq); got != "" {
+		t.Fatalf("expected /tree label #%d clear to clear rolled-up finish label on #%d, got %q", aiSeq, finSeq, got)
+	}
+
+	// Ctrl+F on HEAD row forks with full HEAD (preserving inference.finish).
+	beforeHeadForkID := h.session.ID()
+	h.openTreePanel()
+	panel, ok = h.activeOverlayComp.(*overlay.TreePanel)
+	if !ok {
+		t.Fatalf("expected TreePanel overlay, got %T", h.activeOverlayComp)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'f', Mod: term.ModCtrl})
+	if h.session.ID() == beforeHeadForkID {
+		t.Fatalf("expected Ctrl+F on HEAD to fork into new session")
+	}
+	headForkSnap := h.session.Snapshot()
+	if unfinished := headForkSnap.Unfinished().Inferences; len(unfinished) != 0 {
+		t.Fatalf("forking visible HEAD row dropped inference.finish: %+v", unfinished)
+	}
+
+	// /tree fork #<seq> forks at an earlier node, rebuilds transcript (dropping later assistant reply),
+	// and rebinds task tracker storage dir.
+	h.streaming = true
+	busyID := h.session.ID()
+	h.handleSlashCommand(fmt.Sprintf("/tree fork #%d", u2Seq))
+	if h.session.ID() != busyID {
+		t.Fatal("expected /tree fork to be refused while streaming")
+	}
+	h.streaming = false
+
+	origID := h.session.ID()
+	origTaskDir := h.tracker.StorageDir()
+	h.handleSlashCommand(fmt.Sprintf("/tree fork #%d", u2Seq))
+	if h.session.ID() == origID {
+		t.Fatalf("expected /tree fork #%d to switch into forked session, still on %s", u2Seq, origID)
+	}
+	snap := h.session.Snapshot()
+	if msgs := snap.Messages(); len(msgs) != 2 {
+		t.Fatalf("forked session from u2Seq has %d active msgs (post-fork events should be excluded), want 2", len(msgs))
+	}
+	forkDoc := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	if strings.Contains(forkDoc, "assistant reply") {
+		t.Fatalf("forked transcript still displayed post-fork assistant reply:\n%s", forkDoc)
+	}
+	if newDir := h.tracker.StorageDir(); origTaskDir != "" && newDir == origTaskDir {
+		t.Fatalf("forked session reused original task storage dir %q", newDir)
 	}
 }

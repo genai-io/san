@@ -8,6 +8,8 @@ import (
 func TestMatchingCompletesSubcommandsByLevel(t *testing.T) {
 	r := &Registry{}
 	for query, want := range map[string][]string{
+		"/tree ":               {"tree switch", "tree summarize", "tree label", "tree fork"},
+		"/tree f":              {"tree fork"},
 		"/loop ":               {"loop once", "loop list", "loop delete"},
 		"/loop o":              {"loop once"},
 		"/plugin marketplace ": {"plugin marketplace list", "plugin marketplace add", "plugin marketplace remove", "plugin marketplace sync"},

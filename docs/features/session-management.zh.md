@@ -194,14 +194,14 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
     └─ ◉ #8  branch     summary of #7
   ›    ● #9  user       [good-B] 试试方案B：context.WithTimeout  HEAD
 
-  ↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close
+  Enter switch · Space inspect · Ctrl+S summarize · Ctrl+L label · Ctrl+F fork · Ctrl+E export · Tab filter · Esc close
 ```
 
 - 选中**普通 User 消息 `U`** 按 `Enter`：`Tree.ResolveTarget(U)` 将 `Head` 移到 `Parent(U)` 并把 `U` 的文本回填输入框，改完重发即生成兄弟分支；
 - 选中**其他节点 `N`** 按 `Enter`：停在 `N`（不覆盖当前输入框草稿）；
-- 按 **`Space` / `Ctrl+O`**：打开结构化节点详情，展示消息全文、系统提示、工具调用/结果、`context.edit` 变更及该节点处活跃上下文统计；
-- 按 **`Ctrl+S`**（或 `/tree summarize <seq> [focus]`）：执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
-- 按 **`Ctrl+L`**（或命令 `/tree label <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`；按 **`Ctrl+E`** 直接导出包含完整分支树与历史变化的独立 HTML；直接键入实时过滤节点、按 **`Tab`** 循环切换 `Default` / `User` / `Labeled` / `All`。
+- 按 **`Space` / `Ctrl+O`**：打开结构化节点详情，展示消息全文、系统提示、工具调用/结果、`context.edit` 变更及该节点处活跃上下文统计（详情内可直接按 `Enter` 切换）；
+- 按 **`Ctrl+S`**（或 `/tree summarize <seq> [focus]`）：支持输入可选总结焦点，执行 `runtime.SummarizeBranchRequest`（双遍收集：全量累积 `read_files`/`modified_files` + 逆序按 token 预算选消息并跳过大 `toolResult`），无缓存生成摘要并原子提交 `branch.summarize`；
+- 按 **`Ctrl+L`**（或命令 `/tree label [#seq] <name|clear>`）：无写锁更新 `attrs.json` 中的 `Labels`；按 **`Ctrl+F`**（或 `/tree fork [#seq] [--full-tree]`）从选中节点分叉为独立新会话；按 **`Ctrl+E`** 直接导出包含完整分支树与历史变化的独立 HTML；`/tree switch <#seq|label>` 支持直切；直接键入实时过滤节点、按 **`Tab`** 循环切换 `Default` / `User` / `Labeled` / `All`。
 
 ### 2. `Fork` 底层变化：默认提取干净路径 vs 整树克隆
 
