@@ -12,7 +12,6 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/setting"
-	"github.com/genai-io/tui-go"
 )
 
 const (
@@ -35,27 +34,6 @@ const (
 
 func (k attentionKind) isInterrupt() bool {
 	return k <= attnError
-}
-
-func (k attentionKind) label() string {
-	switch k {
-	case attnApproval:
-		return "APPROVAL"
-	case attnConflict:
-		return "CONFLICT"
-	case attnFuse:
-		return "PAUSED"
-	case attnError:
-		return "ERROR"
-	case attnWatch:
-		return "WATCH"
-	case attnBroadcast:
-		return "BROADCAST"
-	case attnReport:
-		return "REPORT"
-	default:
-		return "ATTENTION"
-	}
 }
 
 type attentionItem struct {
@@ -101,26 +79,6 @@ func (h *Host) recordDeskEvent(kind chat.AnnotationKind, text string, toast bool
 		first, _, _ := strings.Cut(text, "\n")
 		h.showStatus(first)
 	}
-}
-
-func (h *Host) canAutoFocusAttention() bool {
-	dm := h.deskMode
-	if dm == nil || dm.activePage != chat.DeskTargetDesk || dm.chatExpanded {
-		return false
-	}
-	if h.view != nil && h.view.Composer != nil && h.view.Composer.Text() != "" {
-		return false
-	}
-	if h.promptActive() || h.activeOverlay != nil {
-		return false
-	}
-	if h.engine != nil && h.engine.Selection() != "" {
-		return false
-	}
-	if dm.pinnedMember != "" {
-		return false
-	}
-	return true
 }
 
 func (h *Host) sortAttentionLocked() {
@@ -194,16 +152,6 @@ func (h *Host) enqueueAttention(item *attentionItem) {
 	}
 	dm.attention = append(dm.attention, item)
 	h.sortAttentionLocked()
-	if !item.Snoozed && h.canAutoFocusAttention() {
-		if cur := h.focusedAttentionItem(); cur == nil || item.Kind < cur.Kind {
-			if item.Kind.isInterrupt() || cur == nil {
-				dm.focusedAttentionKey = item.Key
-				if item.Member != "" {
-					dm.selectedBoardMember = item.Member
-				}
-			}
-		}
-	}
 }
 
 func (h *Host) removeAttentionByKey(key string) {
@@ -243,29 +191,6 @@ func (h *Host) findAttentionByKey(key string) *attentionItem {
 	}
 	for _, it := range dm.attention {
 		if it.Key == key {
-			return it
-		}
-	}
-	return nil
-}
-
-func (h *Host) focusedAttentionItem() *attentionItem {
-	dm := h.deskMode
-	if dm == nil {
-		return nil
-	}
-	if dm.focusedAttentionKey != "" {
-		if it := h.findAttentionByKey(dm.focusedAttentionKey); it != nil && !it.Snoozed {
-			return it
-		}
-		dm.focusedAttentionKey = ""
-	}
-	if dm.pinnedMember != "" {
-		return nil
-	}
-	for _, it := range dm.attention {
-		if !it.Snoozed && it.Kind.isInterrupt() {
-			dm.focusedAttentionKey = it.Key
 			return it
 		}
 	}
@@ -321,19 +246,6 @@ func (h *Host) backgroundApprovalsOnMemberPage() (firstMember string, count int)
 		count++
 	}
 	return firstMember, count
-}
-
-func (h *Host) memberHasSnoozedAttention(name string) bool {
-	dm := h.deskMode
-	if dm == nil || name == "" {
-		return false
-	}
-	for _, it := range dm.attention {
-		if it.Member == name && it.Snoozed {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time) {
@@ -444,17 +356,6 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
 		dm.focusedAttentionKey = ""
 	}
-	if dm.focusedAttentionKey == "" && h.canAutoFocusAttention() {
-		for _, it := range dm.attention {
-			if !it.Snoozed && it.Kind.isInterrupt() {
-				dm.focusedAttentionKey = it.Key
-				if it.Member != "" {
-					dm.selectedBoardMember = it.Member
-				}
-				break
-			}
-		}
-	}
 }
 
 func (h *Host) matchingMemberRecap(name string) *desk.Recap {
@@ -502,7 +403,7 @@ func (h *Host) loadAttentionFallbackExcerpt(key, memberName string) {
 		h.engine.Update(func() {
 			if it := h.findAttentionByKey(key); it != nil {
 				it.FallbackExcerpt = tail
-				h.syncDeskBoard()
+				h.syncDeskLanding()
 				h.engine.RequestRender()
 			}
 		})
@@ -537,42 +438,27 @@ func (h *Host) jumpToNextAttention() bool {
 		h.showStatus("All clear · no pending attention items")
 		return false
 	}
-	dm.pinnedMember = ""
 	dm.focusedAttentionKey = next.Key
-	if next.Member != "" {
-		dm.selectedBoardMember = next.Member
-	}
-	if dm.activePage != chat.DeskTargetDesk {
-		h.selectDeskPage(chat.DeskTargetDesk)
-	}
-	if dm.chatExpanded {
-		h.setDeskChatExpanded(false)
-	} else {
-		h.syncDeskBoard()
+	if next.Kind == attnApproval {
+		if dm.activePage != chat.DeskTargetDesk && dm.activePage != next.Member {
+			h.selectDeskPage(chat.DeskTargetDesk)
+		}
 		h.syncDeskBar()
 		h.syncRemoteDeskApprovals()
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
+		return true
 	}
-	return true
-}
-
-func (h *Host) snoozeFocusedAttention() bool {
-	dm := h.deskMode
-	if dm == nil {
-		return false
+	if next.Member != "" {
+		if _, ok := dm.members[next.Member]; ok {
+			h.selectDeskPage(next.Member)
+			return true
+		}
 	}
-	it := h.focusedAttentionItem()
-	if it == nil {
-		return false
+	if dm.activePage != chat.DeskTargetDesk {
+		h.selectDeskPage(chat.DeskTargetDesk)
 	}
-	it.Snoozed = true
-	dm.snoozedKeys[it.Key] = true
-	member := it.Member
-	h.sortAttentionLocked()
-	h.showStatus(fmt.Sprintf("Snoozed %s until its next turn", cmp.Or(member, it.Key)))
-	h.advanceAfterAction(member)
 	return true
 }
 
@@ -586,7 +472,6 @@ func (h *Host) advanceAfterAction(handledMember string) {
 			dm.lastHandledGroup = m.Group
 		}
 	}
-	dm.pinnedMember = ""
 	if h.view != nil && h.view.Composer != nil && dm.activePage == chat.DeskTargetDesk {
 		h.view.Composer.SetPromptTarget("")
 	}
@@ -595,42 +480,16 @@ func (h *Host) advanceAfterAction(handledMember string) {
 	for _, it := range dm.attention {
 		if !it.Snoozed && it.Kind.isInterrupt() {
 			dm.focusedAttentionKey = it.Key
-			if it.Member != "" {
-				dm.selectedBoardMember = it.Member
-			}
 			break
 		}
 	}
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 	h.syncDeskBar()
 	h.syncRemoteDeskApprovals()
 	h.refreshStatus()
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
-}
-
-func (h *Host) applyFocusedSuggestedPrompt() bool {
-	dm := h.deskMode
-	if dm == nil {
-		return false
-	}
-	it := h.focusedAttentionItem()
-	if it == nil || it.Member == "" || it.Kind == attnApproval {
-		return false
-	}
-	rec := h.matchingMemberRecap(it.Member)
-	if rec == nil || strings.TrimSpace(rec.NextPrompt) == "" {
-		return false
-	}
-	if _, err := desk.SendToWithOrigin(it.Member, desk.OriginUser, "", rec.NextPrompt); err != nil {
-		h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Failed to send suggested action to %s: %v", it.Member, err), true)
-		return true
-	}
-	h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Sent suggested fix to %s", it.Member), true)
-	h.removeAttentionByKey(it.Key)
-	h.advanceAfterAction(it.Member)
-	return true
 }
 
 func (h *Host) handleAttentionMemberError(name string, m desk.Member) {
@@ -656,6 +515,11 @@ func (h *Host) handleAttentionMemberError(name string, m desk.Member) {
 	case setting.DeskAutonomyAssist:
 		h.enqueueAttention(item)
 		h.requestRecapForAttention(item, "error")
+		h.queueDeskWakeup(deskWakeEvent{
+			display:     fmt.Sprintf("◉ Event · %s finished with an error", name),
+			prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Call SessionInspect(name=%q) to inspect the failure, summarize the root cause briefly, and use AskUserQuestion if there are clear recovery options for the user to pick.</desk-event>", name, name, name),
+			advisorOnly: true,
+		})
 	case setting.DeskAutonomyAuto:
 		dm.memberErrorStreak[name]++
 		if dm.memberErrorStreak[name] > deskMaxMemberErrorStreak {
@@ -678,172 +542,37 @@ func (h *Host) handleAttentionMemberError(name string, m desk.Member) {
 		} else {
 			h.queueDeskWakeup(deskWakeEvent{
 				display:     fmt.Sprintf("◉ Event · %s finished with an error", name),
-				prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Inspect its recent transcript tail with SessionInspect(name=%q) and briefly summarize the failure and recommended next step.</desk-event>", name, name, name),
+				prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Call SessionInspect(name=%q) to inspect its transcript tail. If the fix is unambiguous and safe, send a targeted follow-up via SessionSend; if recovery involves a user choice or trade-off, ask via AskUserQuestion.</desk-event>", name, name, name),
 				advisorOnly: false,
 			})
 		}
 	}
 }
 
-func (h *Host) syncDeskBoard() {
+func (h *Host) syncDeskLanding() {
 	dm := h.deskMode
-	if dm == nil || h.view == nil || h.view.DeskBoard == nil {
+	if dm == nil || h.view == nil || h.view.DeskLanding == nil {
 		return
 	}
-	now := time.Now()
-	conflictMembers := map[string]bool{}
-	for _, ov := range desk.FindFileOverlaps(mapsValues(dm.members)) {
-		for _, n := range ov.Members {
-			conflictMembers[n] = true
-		}
-	}
-	sessions := make([]chat.DeskBoardSession, 0, len(dm.ordered))
-	selectedValid := false
-	selectedOnline := false
-	firstOnline := ""
-	activeCount := 0
+	activeCount, offlineCount := 0, 0
 	for _, name := range dm.ordered {
 		m, ok := dm.members[name]
 		if !ok {
 			continue
 		}
-		online := m.Online()
-		if online {
+		if m.Online() {
 			activeCount++
-			if firstOnline == "" {
-				firstOnline = name
-			}
+		} else {
+			offlineCount++
 		}
-		if name == dm.selectedBoardMember {
-			selectedValid = true
-			selectedOnline = online
-		}
-		lastPrompt := m.LastPrompt
-		recap := h.matchingMemberRecap(m.Name)
-		if sent, ok := dm.lastSent[m.Name]; ok && sent.text != "" && (lastPrompt == "" || m.TurnSeq <= sent.turnSeq) {
-			lastPrompt = sent.text
-			recap = nil
-		}
-		sessions = append(sessions, chat.DeskBoardSession{
-			Name:        m.Name,
-			Role:        m.Role,
-			Group:       m.Group,
-			Mode:        m.Mode,
-			Model:       m.Model,
-			Cwd:         m.Cwd,
-			Branch:      m.Branch,
-			Hold:        m.Hold,
-			EditedFiles: len(m.RecentFiles),
-			HasConflict: conflictMembers[m.Name],
-			State:       m.State,
-			LastOutcome: m.LastOutcome,
-			LastPrompt:  lastPrompt,
-			StatusText:  m.StatusText,
-			Online:      online,
-			Unread:      dm.unread[m.Name],
-			Snoozed:     h.memberHasSnoozedAttention(m.Name),
-			StateSince:  m.StateSince,
-			Live:        dm.lives[m.Name],
-			Recap:       recap,
-		})
-	}
-	if !selectedValid || (!selectedOnline && firstOnline != "" && dm.pinnedMember == "") {
-		dm.selectedBoardMember = ""
-		if firstOnline != "" {
-			dm.selectedBoardMember = firstOnline
-		} else if len(sessions) > 0 {
-			dm.selectedBoardMember = sessions[0].Name
-		}
-	}
-
-	var spotlight *chat.DeskBoardSpotlight
-	if it := h.focusedAttentionItem(); it != nil && !(it.Kind == attnApproval && dm.activeApproval != nil) {
-		severity := "info"
-		switch it.Kind {
-		case attnApproval, attnConflict:
-			severity = "approval"
-		case attnError, attnFuse:
-			severity = "error"
-		}
-		var metaParts []string
-		var canDiagnose bool
-		if it.Member != "" {
-			if m, ok := dm.members[it.Member]; ok {
-				if m.Group != "" {
-					metaParts = append(metaParts, m.Group)
-				}
-				if m.Mode != "" && !strings.EqualFold(m.Mode, "normal") {
-					metaParts = append(metaParts, m.Mode)
-				}
-				if model := chat.CompactBoardModel(m.Model); model != "" {
-					metaParts = append(metaParts, model)
-				}
-				canDiagnose = m.Online() && m.State == desk.Idle
-			}
-		}
-		sp := &chat.DeskBoardSpotlight{
-			Kind:            it.Kind.label(),
-			Severity:        severity,
-			Member:          it.Member,
-			Meta:            strings.Join(metaParts, " · "),
-			Elapsed:         formatAttentionElapsed(it.CreatedAt, now),
-			Title:           it.Title,
-			Detail:          it.Detail,
-			RecapLoading:    it.RecapPending,
-			FallbackExcerpt: it.FallbackExcerpt,
-			CanDiagnose:     canDiagnose,
-		}
-		if it.Kind != attnApproval {
-			if rec := h.matchingMemberRecap(it.Member); rec != nil {
-				sp.Summary = rec.Summary
-				sp.RootCause = rec.RootCause
-				sp.NextAction = rec.NextAction
-				sp.HasSuggestedPrompt = strings.TrimSpace(rec.NextPrompt) != ""
-			}
-		}
-		spotlight = sp
-	}
-
-	offlineExpanded := dm.offlineExpanded
-	if !dm.offlineToggleSet {
-		offlineExpanded = activeCount == 0
 	}
 	totalAttn, _ := h.unsnoozedAttentionCounts()
-	h.view.DeskBoard.Update(chat.DeskBoardState{
-		Spotlight:       spotlight,
-		Sessions:        sessions,
-		Selected:        dm.selectedBoardMember,
-		Autonomy:        string(dm.autonomy),
-		QueueCount:      totalAttn,
-		OfflineExpanded: offlineExpanded,
-		Now:             now,
+	h.view.DeskLanding.Update(chat.DeskLandingState{
+		Autonomy:     string(dm.autonomy),
+		ActiveCount:  activeCount,
+		OfflineCount: offlineCount,
+		PendingCount: totalAttn,
 	})
-}
-
-func formatAttentionElapsed(since, now time.Time) string {
-	if since.IsZero() {
-		return ""
-	}
-	d := now.Sub(since)
-	if d < 0 {
-		d = 0
-	}
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds ago", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	default:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	}
-}
-
-func mapsValues(m map[string]desk.Member) []desk.Member {
-	out := make([]desk.Member, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
 }
 
 func (h *Host) applyDeskInlineRename(oldName, newName, newRole string) error {
@@ -876,10 +605,7 @@ func (h *Host) applyDeskInlineRename(oldName, newName, newRole string) error {
 	h.dismissOverlay()
 	if !online {
 		h.applyLocalDeskMemberConfigure(oldName, patch)
-		if newName != "" && dm.selectedBoardMember == oldName {
-			dm.selectedBoardMember = newName
-		}
-		h.syncDeskBoard()
+		h.syncDeskLanding()
 	}
 	label := oldName
 	if newName != "" {
@@ -921,7 +647,7 @@ func (h *Host) recordDeskSentPrompt(target, body string) {
 	}
 	dm.lastSent[target] = deskSentPrompt{text: clipped, turnSeq: seq}
 	dm.stateMu.Unlock()
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 }
 
 func (h *Host) applyDeskInlineReply(target, body string) error {
@@ -956,8 +682,6 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 	if !ok {
 		return
 	}
-	dm.selectedBoardMember = name
-	h.syncDeskBoard()
 	h.syncDeskBar()
 
 	actions := []overlay.DeskMenuAction{
@@ -1016,215 +740,8 @@ func (h *Host) openDeskSessionMenuMode(name string, mode overlay.DeskMenuMode) {
 		},
 		OnCancel: h.dismissOverlay,
 	})
-	if h.view != nil && h.view.DeskBoard != nil && dm.activePage == chat.DeskTargetDesk {
-		if x1, y1, x2, y2, ok := h.view.DeskBoard.CardRect(name); ok {
-			cardW := x2 - x1
-			popW := max(cardW, 38)
-			if popW > 52 {
-				popW = 52
-			}
-			offX := x1
-			if termW := h.view.DeskBoard.LastWidth(); termW > 0 && offX+popW > termW-2 {
-				offX = max(2, termW-popW-2)
-			}
-			scrollTop := 0
-			vpH := 0
-			if h.view.Transcript != nil {
-				scrollTop = h.view.Transcript.ScrollTop()
-				vpH = h.view.Transcript.ViewportHeight()
-			}
-			estMenuHeight := 6 + len(actions)
-			switch mode {
-			case overlay.DeskMenuRename:
-				estMenuHeight = 11
-			case overlay.DeskMenuReply:
-				estMenuHeight = 8
-			}
-			belowY := 2 + y2 + 1 - scrollTop
-			aboveY := 2 + y1 - scrollTop - estMenuHeight
-			offY := belowY
-			if vpH > 0 && belowY+estMenuHeight > 2+vpH {
-				if aboveY >= 2 {
-					offY = aboveY
-				} else {
-					offY = max(2, 2+vpH-estMenuHeight)
-				}
-			}
-			if offY < 2 {
-				offY = 2
-			}
-			h.showOverlay(menu, tui.OverlayOptions{
-				Anchor:          tui.AnchorTopLeft,
-				OffsetX:         offX,
-				OffsetY:         offY,
-				Width:           tui.Cells(popW),
-				MinWidth:        36,
-				MaxWidth:        52,
-				MaxHeight:       tui.Percent(70),
-				BackdropDim:     false,
-				OnBackdropClick: h.dismissOverlay,
-			})
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			return
-		}
-	}
 	h.showCardOverlay(menu, 48, 52)
 	if h.engine != nil {
 		h.engine.RequestRender()
 	}
-}
-
-func (h *Host) openBoardSession(name string) {
-	dm := h.deskMode
-	if dm == nil || name == "" {
-		return
-	}
-	dm.selectedBoardMember = name
-	h.selectDeskPage(name)
-}
-
-func (h *Host) handleBoardSpotlightAction(action chat.DeskBoardAction) {
-	dm := h.deskMode
-	if dm == nil {
-		return
-	}
-	it := h.focusedAttentionItem()
-	targetMember := dm.selectedBoardMember
-	if it != nil && it.Member != "" {
-		targetMember = it.Member
-	}
-	switch action {
-	case chat.BoardActionApply:
-		if !h.applyFocusedSuggestedPrompt() && targetMember != "" {
-			h.selectDeskPage(targetMember)
-		}
-	case chat.BoardActionOpen:
-		if targetMember != "" {
-			h.selectDeskPage(targetMember)
-		}
-	case chat.BoardActionReply:
-		if targetMember != "" {
-			h.openDeskSessionMenuMode(targetMember, overlay.DeskMenuReply)
-		}
-	case chat.BoardActionDiagnose:
-		if it != nil && it.Member != "" {
-			h.requestRecapForAttention(it, "manual")
-			h.syncDeskBoard()
-			h.syncDeskBar()
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-		} else if targetMember != "" {
-			if m, ok := dm.members[targetMember]; ok && m.Online() {
-				_ = desk.SendRecapRequest(m.Name, "manual", m.TurnSeq)
-				h.showStatus("Requested Worker Recap from " + m.Name)
-			}
-		}
-	case chat.BoardActionSnooze:
-		h.snoozeFocusedAttention()
-	case chat.BoardActionStop:
-		if targetMember != "" {
-			h.handleDeskStopCommand(targetMember)
-		}
-	case chat.BoardActionOpenOverflow:
-		h.openDeskMemberPicker()
-	case chat.BoardActionToggleOffline:
-		cur := h.deskOfflineExpanded()
-		dm.offlineExpanded = !cur
-		dm.offlineToggleSet = true
-		h.syncDeskBoard()
-		if h.engine != nil {
-			h.engine.RequestRender()
-		}
-	}
-}
-
-func (h *Host) deskOfflineExpanded() bool {
-	dm := h.deskMode
-	if dm == nil {
-		return false
-	}
-	if dm.offlineToggleSet {
-		return dm.offlineExpanded
-	}
-	for _, name := range dm.ordered {
-		if m, ok := dm.members[name]; ok && m.Online() {
-			return false
-		}
-	}
-	return true
-}
-
-func (h *Host) moveBoardSelection(dx, dy int) bool {
-	return h.moveBoardSelectionFiltered(dx, dy, false)
-}
-
-func (h *Host) moveBoardSelectionActive(delta int) bool {
-	return h.moveBoardSelectionFiltered(delta, 0, true)
-}
-
-func (h *Host) moveBoardSelectionFiltered(dx, dy int, activeOnly bool) bool {
-	dm := h.deskMode
-	if dm == nil || dm.activePage != chat.DeskTargetDesk || dm.chatExpanded || len(dm.ordered) == 0 {
-		return false
-	}
-	gridCols := 1
-	if h.view != nil && h.view.DeskBoard != nil {
-		gridCols = h.view.DeskBoard.Columns()
-	}
-	var active, offline []string
-	for _, name := range dm.ordered {
-		m, ok := dm.members[name]
-		if !ok {
-			continue
-		}
-		if m.Online() {
-			active = append(active, name)
-		} else if !activeOnly && h.deskOfflineExpanded() {
-			offline = append(offline, name)
-		}
-	}
-	if len(offline) > 0 {
-		limit := gridCols * 2
-		if len(active) == 0 {
-			limit = gridCols * 3
-		}
-		if len(offline) > limit {
-			offline = offline[:limit]
-		}
-	}
-	visible := make([]string, 0, len(active)+len(offline))
-	visible = append(visible, active...)
-	visible = append(visible, offline...)
-	if len(visible) == 0 {
-		return false
-	}
-	if activeOnly && len(visible) == 1 && dm.selectedBoardMember == visible[0] {
-		return false
-	}
-	idx := slices.Index(visible, dm.selectedBoardMember)
-	if idx < 0 {
-		idx = 0
-	}
-	rowStride := gridCols
-	if idx < len(active) {
-		rowStride = min(gridCols, len(active))
-	} else if len(offline) > 0 {
-		rowStride = min(gridCols, len(offline))
-	}
-	step := dx + dy*rowStride
-	if step == 0 {
-		return false
-	}
-	next := (idx + step + len(visible)) % len(visible)
-	dm.selectedBoardMember = visible[next]
-	dm.pinnedMember = dm.selectedBoardMember
-	h.syncDeskBoard()
-	h.syncDeskBar()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
-	return true
 }

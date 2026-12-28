@@ -24,18 +24,11 @@
 
 ## 控制室界面（`san desk`）
 
-`san desk` 固定全屏运行，顶部 2 行极简导航栏（`DeskBar`），保留约 95% 纯净画布。新开 `san desk` 默认进入统一的 **`⊞ Desk` 注意力总览页**（聊天区折叠在卡片下方，带 `-c` / `-r` 恢复历史对话时自动展开）：
+`san desk` 固定全屏运行，顶部 2 行极简导航栏（`DeskBar`），保留约 95% 纯净画布。新开 `san desk` 显示零开销的**极简静默首屏**（`⊞ San Desk`、可点击切换的自治模式徽标、实时在线/离线计数），一旦发言或触发 `assist`/`auto` 事件即自然进入**对话原生卡片流**：
 
-- **注意力驱动的 Board（`⊞ Desk`）**：宽屏双列/三列色板卡片网格（窄屏单列），活跃卡片按接入/恢复顺序固定位置（状态变化不会导致卡片跳动），按状态区分柔和色板与左色条，实时展示执行工具与流式预览（`live.json`）、Git 分支、改动文件数与最新输入/`Recap` 摘要；离线会话按最近活跃时间倒序排列，存在活跃会话时默认折叠为 1 行可点击的 `▫ OFFLINE`（右侧 `show`/`hide` 切换），同时不再刷屏顶栏，也不会逐条注入 Desk AI 上下文。**左键单击卡片（或 `Enter`）直接打开会话**，**右键卡片在原位弹出极简管理框**（`Rename` / `Recap` / `Stop` / `Drop`，支持弹框内原地改名与单键 `r`/`i`/`s`/`d`），选中卡片按 `Ctrl+R` 可直接原地改名。
-- **顶部注意力聚光灯与分诊队列（`Alt+N`）**：真正阻断执行的事件（`P0 审批 > P1 文件冲突/熔断 > P2 报错`）在空闲巡航时自动浮到 Board 顶部全宽聚光灯，普通汇报则安静以未读徽标聚合不打扰；同优先级优先衔接同 Group 会话降低上下文切换成本。聚光灯按钮（`[Enter] Apply & send`、`Open`、`Reply`、`Recap`、`Snooze`）可直接鼠标点击；手动选卡会锁定焦点（`Esc` 解除），绝不与用户拔河。
-- **统一 `⊞ Desk` 主页**：顶栏左侧只留一个 `⊞ Desk`——上方是活的卡片 Board，下方是同页可折叠的 Desk AI 对话流：一输入回车对话自然展开、卡片上滑，点一下 `⊞ DESK CHAT`（或按 `Esc`）即收起为 1 行摘要条回到满屏卡片。瞬态系统杂音走状态栏 Toast，汇报默认折叠为 1 行预览。
-  - `●` — 在线就绪（翡翠绿）/ 执行中（卡片上柔和蓝色呼吸灯，顶栏静态蓝点不干扰）
-  - `◉` — 待审批（琥珀色）
-  - `⊘` — 上轮失败（珊瑚红）
-  - `◌` — 离线 / 已停止（淡灰虚线圆）
-- **Group 动态流光胶囊**：处于同一 Group 的成员自动合并为 `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`。
-- **右侧状态提示**：有待处理或后台待审批时以琥珀色显示可点击徽标（`◉ <名> approval · Alt+N` / `◉ N · Alt+N`），否则静默显示 `Tab ⇄ · Alt+M`；窄终端自动折叠溢出项为可点击的 `○ +N` 选择器。
-- **增量实时成员页**：点击 Board 卡片或顶栏成员，或使用 `Tab`（空输入）、`Ctrl+←/→`、`Alt+[/]`、`Alt+0..9`、`Alt+M` 切页。成员页无锁增量追加新事件并在会话运行时渲染底部实时流式尾栏；输入内容即以 `origin="user"` 零 token 直发。
+- **对话原生会话卡片（`SessionInspect` / `SessionSend` / `SessionControl` / `SessionHandoff`）**：不再把界面割裂为顶部静态大盘和折叠聊天区，所有会话状态直接在 Desk 对话流内渲染为可交互的语义卡片。`SessionInspect()` 将高关注会话（运行中、待审批、报错、文件冲突）以语义色条卡片展开，低信息量的静默空闲会话自动折叠为 1 行摘要（点击标题或按 `Ctrl+E` 展开；点击任意卡片直接跳入该成员实时页）；`SessionInspect(name)` 渲染单会话语义着色卡片与可折叠尾部日志。
+- **常驻实时顶栏（`DeskBar`）与快捷选择器（`Alt+M`）**：每秒无锁轮询更新在线会话（`●` 就绪/运行中、`◉` 待审批、`⊘` 报错）、Group 流光胶囊（`[ pomodoro · ● backend ─━●━─ ◜ frontend ]`）、可点击 `◌ +N`/`○ +N` 呼出搜索选择器（`Alt+M`）、右键会话菜单（`Rename` / `Recap` / `Stop` / `Drop`）及右侧琥珀色待处理提醒（`◉ <名> approval · Alt+N`）。
+- **增量实时成员页**：点击顶栏成员或对话内的 `SessionInspect` 卡片，或使用 `Tab`（空输入）、`Ctrl+←/→`、`Alt+[/]`、`Alt+0..9`、`Alt+M` 切页。成员页无锁增量追加新事件并在会话运行时渲染底部实时流式尾栏；输入内容即以 `origin="user"` 零 token 直发。
 - **消息来源清晰区分**：Worker 侧收到的 Desk 消息清晰区分用户直发（`⊞ ...`）、Desk AI 编排（`⊞ [AI] · ...`）与广播（`⊞ [broadcast] · ...`）。
 
 ## 集中式人工权限审批
@@ -62,8 +55,8 @@
 | 档位 | 左下角状态栏 | 自动唤醒触发条件 | Desk AI 会做什么 & 权限边界 |
 | --- | --- | --- | --- |
 | `manual` *（默认）* | *（启动提示后默认隐藏）* | 无（仅显式配置且 `to="desk"` 的 `SessionHandoff` 规则会唤醒） | 后台汇报、报错与广播均不自动唤醒 Desk AI，零意外 token 消耗；仅在你在 `Desk` 页发言时介入。 |
-| `assist` | `⏵ assistant` *（主题蓝）* | 成员报错；`/all?` 广播回执收齐；`to="desk"` 的 `SessionHandoff` | 以**只读模式**自动唤醒（仅放行 `SessionInspect` 与 `Read`），查看会话尾部、诊断报错原因、汇总广播结果并给出下一步建议；所有变更类工具（`Bash`、`SessionSend`、`SessionControl`、`SessionHandoff` 等）在权限网关层硬禁止。 |
-| `auto` | `⏵⏵ autonomous` *（琥珀黄）* | 成员汇报；成员报错；`/all?` 广播回执收齐；`to="desk"` 的 `SessionHandoff` | 以**完整 Desk 编排权限**唤醒（可使用 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff`）自动推进后续派发、打组标签或汇总。内置三层防失控护栏：**事件合批**（忙时积压事件合并成 1 次唤醒）、**单成员熔断**（单个会话连续报错 3 次仅静音该成员，不影响其他健康会话）、以及**高频兜底熔断**（2 分钟内超过 10 次唤醒自动暂停）；所有 Worker 审批仍严格仅限人类确认。 |
+| `assist` | `⏵ assistant` *（主题蓝）* | 成员报错；回合完成；文件冲突；成员汇报；`/all?` 广播收齐；`to="desk"` 的 `SessionHandoff` | 以**只读模式**自动唤醒（放行 `SessionInspect`、`Read`、`AskUserQuestion`），在对话中渲染卡片诊断进展/报错/冲突，需要人类选择方向时直接通过 `AskUserQuestion` 弹出结构化选项；所有变更类工具（`Bash`、`SessionSend`、`SessionControl`、`SessionHandoff` 等）在权限网关层硬禁止。 |
+| `auto` | `⏵⏵ autonomous` *（琥珀黄）* | 成员报错；回合完成；文件冲突；成员汇报；`/all?` 广播收齐；`to="desk"` 的 `SessionHandoff` | 以**完整 Desk 编排权限**唤醒（`SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff`、`AskUserQuestion`），及时推进后续派发、协调冲突，或在关键决策点用 `AskUserQuestion` 询问人类。内置事件合批、按回合去重、单成员 3 次连错熔断与 2 分钟 10 次紧急熔断；Worker 工具审批仍严格仅限人类确认。 |
 
 在 `Desk` 主页直接输入自然语言会由中枢 AI 编排处理，内置 **4 个简洁正交的 Desk 专属工具**（并隐藏 Worker 侧 `Peer` 避免混淆）：
 

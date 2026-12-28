@@ -330,7 +330,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	}
 	h.appendDocumentNode(um)
 	h.streaming = true
-	h.syncDeskChatToggle()
+	h.syncDeskBar()
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
 		h.view.Wait.Start("Routing…")
@@ -429,7 +429,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	um := chat.NewUserMessage(display)
 	h.appendDocumentNode(um)
 	h.streaming = true
-	h.syncDeskChatToggle()
+	h.syncDeskBar()
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
 		h.view.Wait.Start("Routing…")
@@ -602,7 +602,7 @@ func (h *Host) Interrupt() {
 	h.clearDeskAutoTurnAdvisor()
 	h.clearDeskLive()
 	h.syncDeskState()
-	h.syncDeskChatToggle()
+	h.syncDeskBar()
 	if receipt == nil {
 		h.drainPendingQueue()
 	}
@@ -901,6 +901,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				h.reserveAgentCallIdentity(tc.ID, effName, effInput)
 				node := chat.NewToolCall(tc.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
 				h.bindImageCardActions(node)
+				if h.isDeskHost() {
+					node.SetOnDeskOpen(h.selectDeskPage)
+				}
 				node.SetExpanded(h.expanded)
 				node.SetAutoMemoryStore(h.autoMemoryStore())
 				node.SetMemberColors(h.dsk.peerColors)
@@ -1280,7 +1283,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	h.refreshTracker()
 	h.recordDeskTurnOutcome(stopErr, result.StopReason)
 	h.clearDeskAutoTurnAdvisor()
-	h.syncDeskChatToggle()
+	h.syncDeskBar()
 	h.syncDeskState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()

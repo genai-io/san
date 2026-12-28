@@ -50,13 +50,8 @@ func (h *Host) syncDeskBar() {
 
 	totalAttn, _ := h.unsnoozedAttentionCounts()
 	bgMember, bgCount := h.backgroundApprovalsOnMemberPage()
-	selectedOnBoard := ""
-	if dm.activePage == chat.DeskTargetDesk && !dm.chatExpanded {
-		selectedOnBoard = dm.selectedBoardMember
-	}
 	h.view.DeskBar.Update(chat.DeskBarState{
 		ActiveTarget:     dm.activePage,
-		SelectedMember:   selectedOnBoard,
 		DeskUnread:       dm.unread[chat.DeskTargetDesk],
 		DeskStreaming:    h.streaming || h.routing,
 		AttentionCount:   totalAttn,
@@ -92,41 +87,21 @@ func (h *Host) cycleDeskAutonomy() {
 	h.setDeskAutonomy(next)
 }
 
-func (h *Host) syncDeskChatToggle() {
-	dm := h.deskMode
-	if dm == nil || h.view == nil {
-		return
-	}
-	if h.view.DeskChatToggle != nil {
-		h.view.DeskChatToggle.Update(dm.chatExpanded, len(dm.savedDeskNodes), dm.chatPreview, dm.unread[chat.DeskTargetDesk])
-	}
-	if h.view.DeskChatFooter != nil {
-		h.view.DeskChatFooter.Update(dm.chatExpanded && !h.streaming && len(dm.savedDeskNodes) > 0)
-	}
-	h.syncDeskBar()
-}
-
 func (h *Host) rebuildDeskHomeDocument(scrollToBottom bool) {
 	dm := h.deskMode
 	if dm == nil || h.view == nil || dm.activePage != chat.DeskTargetDesk {
 		return
 	}
-	h.syncDeskChatToggle()
+	h.syncDeskLanding()
 	h.view.Document.Clear()
-	if h.view.DeskBoard != nil {
-		h.view.Document.Append(h.view.DeskBoard)
-	}
-	if len(dm.savedDeskNodes) > 0 || dm.chatExpanded {
-		if h.view.DeskChatToggle != nil {
-			h.view.Document.Append(h.view.DeskChatToggle)
+	if len(dm.savedDeskNodes) == 0 {
+		if h.view.DeskLanding != nil {
+			h.view.Document.Append(h.view.DeskLanding)
 		}
-		if dm.chatExpanded && len(dm.savedDeskNodes) > 0 {
-			h.view.Document.Append(dm.savedDeskNodes...)
-			if h.view.DeskChatFooter != nil {
-				h.view.Document.Append(h.view.DeskChatFooter)
-			}
-		}
+		h.view.Transcript.ScrollToTop()
+		return
 	}
+	h.view.Document.Append(dm.savedDeskNodes...)
 	if scrollToBottom {
 		h.view.Transcript.ScrollToBottom()
 	} else {
@@ -134,87 +109,20 @@ func (h *Host) rebuildDeskHomeDocument(scrollToBottom bool) {
 	}
 }
 
-func (h *Host) setDeskChatExpanded(expanded bool) {
-	dm := h.deskMode
-	if dm == nil || h.view == nil {
-		return
-	}
-	if expanded {
-		delete(dm.unread, chat.DeskTargetDesk)
-	}
-	if dm.chatExpanded == expanded && dm.activePage == chat.DeskTargetDesk {
-		if expanded {
-			h.view.Transcript.ScrollToBottom()
-		} else {
-			h.view.Transcript.ScrollToTop()
-		}
-		return
-	}
-	dm.chatExpanded = expanded
-	if dm.activePage == chat.DeskTargetDesk {
-		h.rebuildDeskHomeDocument(expanded)
-	} else {
-		h.syncDeskChatToggle()
-	}
-	h.syncDeskBar()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
-}
-
-func (h *Host) toggleDeskChat() {
-	dm := h.deskMode
-	if dm == nil {
-		return
-	}
-	if dm.activePage != chat.DeskTargetDesk {
-		h.selectDeskPage(chat.DeskTargetDesk)
-		return
-	}
-	if !dm.chatExpanded && len(dm.savedDeskNodes) == 0 {
-		return
-	}
-	h.setDeskChatExpanded(!dm.chatExpanded)
-}
-
 func (h *Host) selectDeskPage(target string) {
 	dm := h.deskMode
 	if dm == nil || h.view == nil {
 		return
 	}
-	if target == chat.DeskTargetOverflow {
+	if target == chat.DeskTargetOverflow || target == chat.DeskTargetOffline {
 		h.openDeskMemberPicker()
-		return
-	}
-	if target == chat.DeskTargetOffline {
-		if dm.activePage != chat.DeskTargetDesk || dm.chatExpanded {
-			dm.offlineExpanded = true
-			dm.offlineToggleSet = true
-			if dm.activePage != chat.DeskTargetDesk {
-				h.selectDeskPage(chat.DeskTargetDesk)
-			}
-			if dm.chatExpanded {
-				h.setDeskChatExpanded(false)
-			}
-		} else {
-			dm.offlineExpanded = !h.deskOfflineExpanded()
-			dm.offlineToggleSet = true
-			h.syncDeskBoard()
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-		}
 		return
 	}
 	if target == chat.DeskTargetAttention {
 		h.jumpToNextAttention()
 		return
 	}
-	if target == chat.DeskTargetDeskToggle {
-		h.toggleDeskChat()
-		return
-	}
-	if target == "" {
+	if target == chat.DeskTargetDeskToggle || target == "" {
 		target = chat.DeskTargetDesk
 	}
 	if target == dm.activePage {
@@ -239,17 +147,14 @@ func (h *Host) selectDeskPage(target string) {
 	dm.memberLoadGen++
 	if target == chat.DeskTargetDesk {
 		h.view.Composer.SetPromptTarget("")
-		if dm.chatExpanded {
-			delete(dm.unread, chat.DeskTargetDesk)
-		}
-		h.syncDeskBoard()
-		h.rebuildDeskHomeDocument(dm.chatExpanded && dm.deskPinned)
-		if dm.chatExpanded && !dm.deskPinned {
+		delete(dm.unread, chat.DeskTargetDesk)
+		h.syncDeskLanding()
+		h.rebuildDeskHomeDocument(len(dm.savedDeskNodes) > 0 && dm.deskPinned)
+		if len(dm.savedDeskNodes) > 0 && !dm.deskPinned {
 			h.view.Transcript.ScrollTo(dm.deskScrollTop)
 		}
 	} else {
 		delete(dm.unread, target)
-		dm.selectedBoardMember = target
 		h.view.Composer.SetPromptTarget(target)
 		dm.memberCache = deskMemberViewCache{}
 		h.loadMemberPage(target, true)
@@ -727,9 +632,7 @@ func (h *Host) handleDeskPromptActiveKey(e term.KeyEvent) bool {
 		h.cycleDeskPage(-1)
 		return true
 	case "alt+0":
-		if h.deskMode.activePage == chat.DeskTargetDesk {
-			h.toggleDeskChat()
-		} else {
+		if h.deskMode.activePage != chat.DeskTargetDesk {
 			h.selectDeskPage(chat.DeskTargetDesk)
 		}
 		return true
@@ -757,15 +660,9 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 	}
 	dm := h.deskMode
 	emptyComposer := h.view != nil && h.view.Composer != nil && h.view.Composer.Text() == "" && !h.view.Suggestions.Visible()
-	onBoard := dm.activePage == chat.DeskTargetDesk && !dm.chatExpanded
 	switch e.String() {
 	case "tab":
 		if emptyComposer {
-			if onBoard {
-				if h.moveBoardSelectionActive(1) {
-					return true
-				}
-			}
 			h.cycleDeskPage(1)
 			return true
 		}
@@ -773,64 +670,14 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 		h.openDeskMemberPicker()
 		return true
 	case "ctrl+r":
-		if emptyComposer {
-			if h.deskViewingMemberPage() {
-				h.openDeskSessionMenuMode(dm.activePage, overlay.DeskMenuRename)
-				return true
-			}
-			if onBoard && dm.selectedBoardMember != "" {
-				h.openDeskSessionMenuMode(dm.selectedBoardMember, overlay.DeskMenuRename)
-				return true
-			}
+		if emptyComposer && h.deskViewingMemberPage() {
+			h.openDeskSessionMenuMode(dm.activePage, overlay.DeskMenuRename)
+			return true
 		}
 	case "esc":
-		if dm.activePage == chat.DeskTargetDesk && dm.chatExpanded && emptyComposer && !h.streaming {
-			h.setDeskChatExpanded(false)
-			return true
-		}
-		if onBoard && dm.pinnedMember != "" {
-			dm.pinnedMember = ""
-			h.syncDeskBoard()
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			return true
-		}
 		if emptyComposer && !h.streaming && h.deskViewingMemberPage() {
 			h.selectDeskPage(chat.DeskTargetDesk)
 			return true
-		}
-	case "up":
-		if emptyComposer && onBoard {
-			return h.moveBoardSelection(0, -1)
-		}
-	case "down":
-		if emptyComposer && onBoard {
-			return h.moveBoardSelection(0, 1)
-		}
-	case "left":
-		if emptyComposer && onBoard {
-			return h.moveBoardSelection(-1, 0)
-		}
-	case "right":
-		if emptyComposer && onBoard {
-			return h.moveBoardSelection(1, 0)
-		}
-	case "enter":
-		if emptyComposer && onBoard {
-			if it := h.focusedAttentionItem(); it != nil && dm.pinnedMember == "" {
-				if h.applyFocusedSuggestedPrompt() {
-					return true
-				}
-				if it.Member != "" {
-					h.selectDeskPage(it.Member)
-					return true
-				}
-			}
-			if dm.selectedBoardMember != "" {
-				h.selectDeskPage(dm.selectedBoardMember)
-				return true
-			}
 		}
 	}
 	return false
