@@ -55,21 +55,24 @@ type TreeNodeItem struct {
 
 // TreePanelOptions configures the dedicated /tree session branch overlay.
 type TreePanelOptions struct {
-	BranchCount int
-	BuildRows   func(mode TreeFilterMode) []TreeNodeItem
-	LoadDetail  func(item TreeNodeItem) []TreeDetailSection
-	OnLabel     func(seq uint64, label string) error
-	OnExport    func(seq uint64) (string, error)
-	OnOpenURL   func(url string)
-	OnSwitch    func(seq uint64, summarize bool)
-	OnCancel    func()
+	BranchCount     int
+	BranchCountFunc func() int
+	BuildRows       func(mode TreeFilterMode) []TreeNodeItem
+	LoadDetail      func(item TreeNodeItem) []TreeDetailSection
+	CanSummarize    func(seq uint64) bool
+	OnLabel         func(seq uint64, label string) error
+	OnFork          func(seq uint64)
+	OnExport        func(seq uint64) (string, error)
+	OnOpenURL       func(url string)
+	OnSwitch        func(seq uint64, summarize bool, focus string)
+	OnCancel        func()
 }
 
 // TreePanel renders a fixed-height, single-line tree view of the current
 // session's branches with clear active-path vs inactive-branch styling, a
 // structured Space/Ctrl+O node inspector, Tab filter switching
-// (Default / User / All), Ctrl+L inline labeling, and Enter / Ctrl+S branch
-// switching.
+// (Default / User / Labeled / All), Ctrl+L inline labeling, Ctrl+F node fork,
+// and Enter / Ctrl+S branch switching (with optional summary focus).
 type TreePanel struct {
 	tui.Node
 	opts      TreePanelOptions
@@ -82,15 +85,20 @@ type TreePanel struct {
 	focused   bool
 
 	inDetail       bool
+	detailSeq      uint64
 	detailTitle    string
 	detailSections []TreeDetailSection
 	detailScroll   int
+	detailAtEnd    bool
 
-	labeling   bool
-	labelSeq   uint64
-	labelInput []rune
-	statusText string
-	statusErr  bool
+	labeling       bool
+	labelSeq       uint64
+	labelInput     []rune
+	summarizing    bool
+	summarizeSeq   uint64
+	summarizeInput []rune
+	statusText     string
+	statusErr      bool
 
 	tabSpans   []tabSpan
 	tabRowY    int
@@ -214,9 +222,11 @@ func (p *TreePanel) openDetail() {
 	}
 	p.clearStatus()
 	p.inDetail = true
+	p.detailSeq = sel.Seq
 	p.detailTitle = title
 	p.detailSections = sections
 	p.detailScroll = 0
+	p.detailAtEnd = false
 	p.Changed()
 }
 
@@ -230,6 +240,11 @@ func (p *TreePanel) HandlePaste(ev term.PasteEvent) bool {
 	}
 	if p.labeling {
 		p.labelInput = append(p.labelInput, []rune(cleaned)...)
+		p.Changed()
+		return true
+	}
+	if p.summarizing {
+		p.summarizeInput = append(p.summarizeInput, []rune(cleaned)...)
 		p.Changed()
 		return true
 	}
@@ -289,28 +304,86 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 		return true
 	}
 
+	if p.summarizing {
+		switch ev.Code {
+		case term.KeyEscape:
+			p.summarizing = false
+			p.summarizeInput = nil
+			p.statusText = ""
+			p.statusErr = false
+			p.Changed()
+		case term.KeyEnter:
+			focus := strings.TrimSpace(string(p.summarizeInput))
+			seq := p.summarizeSeq
+			p.summarizing = false
+			p.summarizeInput = nil
+			if p.opts.OnSwitch != nil {
+				p.opts.OnSwitch(seq, true, focus)
+			}
+			p.Changed()
+		case term.KeyBackspace:
+			if len(p.summarizeInput) > 0 {
+				p.summarizeInput = p.summarizeInput[:len(p.summarizeInput)-1]
+				p.Changed()
+			}
+		case term.KeyRune:
+			if ev.Mod.Has(term.ModCtrl) && (ev.Rune == 'u' || ev.Rune == 'U') {
+				p.summarizeInput = nil
+				p.Changed()
+			} else if !ev.Mod.Has(term.ModCtrl) && !ev.Mod.Has(term.ModAlt) && ev.Rune >= 32 {
+				p.summarizeInput = append(p.summarizeInput, ev.Rune)
+				p.Changed()
+			}
+		}
+		return true
+	}
+
 	if p.inDetail {
 		switch ev.Code {
 		case term.KeyEscape, term.KeyBackspace:
 			p.inDetail = false
 			p.detailScroll = 0
+			p.detailAtEnd = false
 			p.Changed()
+		case term.KeyEnter:
+			if p.opts.OnSwitch != nil {
+				seq := p.detailSeq
+				p.inDetail = false
+				p.detailScroll = 0
+				p.detailAtEnd = false
+				p.Changed()
+				p.opts.OnSwitch(seq, false, "")
+			}
 		case term.KeyUp:
+			p.detailAtEnd = false
 			p.detailScroll = max(0, p.detailScroll-1)
 			p.Changed()
 		case term.KeyDown:
-			p.detailScroll++
+			if !p.detailAtEnd {
+				p.detailScroll++
+			}
+			p.Changed()
+		case term.KeyHome:
+			p.detailAtEnd = false
+			p.detailScroll = 0
+			p.Changed()
+		case term.KeyEnd:
+			p.detailAtEnd = true
 			p.Changed()
 		case term.KeyPgUp:
+			p.detailAtEnd = false
 			p.detailScroll = max(0, p.detailScroll-12)
 			p.Changed()
 		case term.KeyPgDown:
-			p.detailScroll += 12
+			if !p.detailAtEnd {
+				p.detailScroll += 12
+			}
 			p.Changed()
 		case term.KeyRune:
 			if ev.Rune == ' ' || (ev.Mod.Has(term.ModCtrl) && (ev.Rune == 'o' || ev.Rune == 'O')) {
 				p.inDetail = false
 				p.detailScroll = 0
+				p.detailAtEnd = false
 				p.Changed()
 			}
 		}
@@ -360,6 +433,22 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 		}
 		return true
 
+	case term.KeyHome:
+		if len(p.filtered) > 0 {
+			p.clearStatus()
+			p.selected = 0
+			p.Changed()
+		}
+		return true
+
+	case term.KeyEnd:
+		if len(p.filtered) > 0 {
+			p.clearStatus()
+			p.selected = len(p.filtered) - 1
+			p.Changed()
+		}
+		return true
+
 	case term.KeyTab:
 		p.clearStatus()
 		if ev.Mod.Has(term.ModShift) {
@@ -373,7 +462,7 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 	case term.KeyEnter:
 		if len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
 			if p.opts.OnSwitch != nil {
-				p.opts.OnSwitch(p.filtered[p.selected].Seq, false)
+				p.opts.OnSwitch(p.filtered[p.selected].Seq, false, "")
 			}
 		}
 		return true
@@ -394,10 +483,29 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 		if ev.Mod.Has(term.ModCtrl) {
 			switch ev.Rune {
 			case 's', 'S':
-				if len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
-					if p.opts.OnSwitch != nil {
-						p.opts.OnSwitch(p.filtered[p.selected].Seq, true)
+				if p.opts.OnSwitch != nil && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+					sel := p.filtered[p.selected]
+					if p.opts.CanSummarize != nil && !p.opts.CanSummarize(sel.Seq) {
+						if sel.IsHead {
+							p.statusText = "Already at HEAD — nothing to summarize"
+						} else {
+							p.statusText = fmt.Sprintf("Nothing to summarize for #%d — press Enter to switch", sel.Seq)
+						}
+						p.statusErr = false
+						p.Changed()
+						return true
 					}
+					p.summarizing = true
+					p.summarizeSeq = sel.Seq
+					p.summarizeInput = nil
+					p.statusText = ""
+					p.statusErr = false
+					p.Changed()
+				}
+				return true
+			case 'f', 'F':
+				if p.opts.OnFork != nil && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+					p.opts.OnFork(p.filtered[p.selected].Seq)
 				}
 				return true
 			case 'o', 'O':
@@ -450,12 +558,17 @@ func (p *TreePanel) HandleKey(ev term.KeyEvent) bool {
 }
 
 func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	if p.labeling {
+	if p.labeling || p.summarizing {
 		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MouseWheel {
 		if p.inDetail {
-			p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			if e.WheelDelta < 0 {
+				p.detailAtEnd = false
+				p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			} else if !p.detailAtEnd {
+				p.detailScroll = max(0, p.detailScroll+e.WheelDelta)
+			}
 			p.Changed()
 			return tui.MouseResult{Handled: true}
 		}
@@ -493,7 +606,7 @@ func (p *TreePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			idx := p.scrollTop + (e.Y - p.firstListY)
 			if idx >= p.scrollTop && idx < p.visibleEnd && idx < len(p.filtered) {
 				if idx == p.selected && p.opts.OnSwitch != nil {
-					p.opts.OnSwitch(p.filtered[idx].Seq, false)
+					p.opts.OnSwitch(p.filtered[idx].Seq, false, "")
 				} else {
 					p.clearStatus()
 					p.selected = idx
@@ -517,15 +630,20 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 83, false, false)
 			wrapped := p.renderDetailLines(inner, th)
 			maxScroll := max(0, len(wrapped)-budget)
-			if p.detailScroll > maxScroll {
+			if p.detailAtEnd {
 				p.detailScroll = maxScroll
+				p.detailAtEnd = false
 			}
+			p.detailScroll = max(0, min(p.detailScroll, maxScroll))
 			end := min(len(wrapped), p.detailScroll+budget)
 			body := make([]string, 0, budget)
 			for _, l := range wrapped[p.detailScroll:end] {
 				body = append(body, l)
 			}
-			hints := "↑/↓ scroll · PgUp/PgDn page · Space/Esc back"
+			hints := "↑/↓ scroll · PgUp/PgDn page · Home/End · Space/Esc back"
+			if p.opts.OnSwitch != nil {
+				hints = "↑/↓ scroll · PgUp/PgDn page · Home/End · Enter switch · Space/Esc back"
+			}
 			if len(wrapped) > budget {
 				hints = fmt.Sprintf("lines %d–%d of %d · %s", p.detailScroll+1, end, len(wrapped), hints)
 			}
@@ -574,20 +692,44 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		if len(p.filtered) > listBudget {
 			badge = fmt.Sprintf("%d/%d", p.selected+1, len(p.filtered))
 		}
-		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, p.opts.BranchCount))
+		branchCount := p.opts.BranchCount
+		if p.opts.BranchCountFunc != nil {
+			branchCount = p.opts.BranchCountFunc()
+		}
+		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, branchCount))
 
 		searchQuery := string(p.query)
 		searchHint := "Filter nodes by text, #seq, or label..."
-		hints := "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Tab filter · Esc close"
-		if p.opts.OnExport != nil {
-			hints = "↑/↓ move · Space inspect · Enter switch · Ctrl+S summarize · Ctrl+L label · Ctrl+E export · Tab filter · Esc close"
+		inspectHint := "Space inspect"
+		if len(p.query) > 0 {
+			inspectHint = "Ctrl+O inspect"
 		}
+		hintParts := []string{
+			"Enter switch",
+			inspectHint,
+			"Ctrl+S summarize",
+			"Ctrl+L label",
+		}
+		if p.opts.OnFork != nil {
+			hintParts = append(hintParts, "Ctrl+F fork")
+		}
+		if p.opts.OnExport != nil {
+			hintParts = append(hintParts, "Ctrl+E export")
+		}
+		hintParts = append(hintParts, "Tab filter", "Esc close")
+		hints := strings.Join(hintParts, " · ")
 		if p.labeling {
 			searchQuery = string(p.labelInput)
 			searchHint = fmt.Sprintf("Label #%d (Enter to save, empty to clear)...", p.labelSeq)
 			count = ""
 			badge = fmt.Sprintf("label #%d", p.labelSeq)
 			hints = "Type label · Enter save · Ctrl+U clear · Esc cancel"
+		} else if p.summarizing {
+			searchQuery = string(p.summarizeInput)
+			searchHint = fmt.Sprintf("Optional focus for summary to #%d (Enter to switch)...", p.summarizeSeq)
+			count = ""
+			badge = fmt.Sprintf("summarize #%d", p.summarizeSeq)
+			hints = "Optional focus · Enter summarize & switch · Ctrl+U clear · Esc cancel"
 		}
 
 		rows := RenderCard(ctx, cols, CardFrame{
