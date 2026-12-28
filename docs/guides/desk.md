@@ -7,7 +7,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room built 
 ## One Substrate: Peer Sessions + Optional Desk Control Room
 
 - **Peer collaboration (`Peer` tool)**: Every interactive `san` session auto-registers under `~/.san/desk/sessions/<name>/` with zero join ritual. By default, `Peer` (`list` | `inspect` | `send`) scopes strictly to **online sessions in the same Git repository/worktree** (folding tabs idle >30m into a 1-line summary and hiding offline/unrelated repos). To bridge two separate repos directly, tag them with `/desk group <tag>` (or via `san desk`).
-- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding a live Board, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
+- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding conversation-native session cards, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
 
 ## Zero-Config Attachment
 
@@ -33,7 +33,7 @@ Interactive `san` sessions auto-register with Desk by default — start `san` no
 
 ## Centralized Human-Only Approval Relay
 
-When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` on `Board`, `Desk`, or that worker's own page. While you are reading a *different* member's page, background approvals do not pop over your screen — instead the top bar flashes an amber alert (`◉ <name> approval · Alt+N`) so you can finish reading and jump over with `Alt+N`. Whichever terminal answers first wins and dismisses the other automatically.
+When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` on the `Desk` home or that worker's own page. While you are reading a *different* member's page, background approvals do not pop over your screen — instead the top bar flashes an amber alert (`◉ <name> approval · Alt+N`) so you can finish reading and jump over with `Alt+N`. Whichever terminal answers first wins and dismisses the other automatically.
 
 ## Shortcuts & Desk AI Tools
 
@@ -73,7 +73,7 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Permission escalation gate**: Desk orchestration calls execute smoothly without confirmation spam, except escalating a worker's `mode` to `yolo` (`bypassPermissions`), which hits San's non-judgeable confirmation tier (cannot be waived by Autopilot or session/project allow rules) and obeys the worker's `allowBypass` setting.
 - **Control channel isolation**: Messages and peer messages travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`configure`, `approval.decision`, `abort`, `recap`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`. Unattended peer-to-peer exchanges pause automatically after 5 consecutive unattended turns until the user types.
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
-- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect` and `Read` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-denied at the permission gate.
+- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect`, `Read`, and `AskUserQuestion` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-denied at the permission gate.
 
 ## Context & KV-Cache Lifecycle
 
@@ -106,12 +106,13 @@ User:    Tell web to build
 Tool ->  SessionSend(to=["web"], message="Run the build")
 
 [Inbound events by autonomy mode — separate from <system-reminder>]
-- manual:  reports & errors stay in the Board / UI; Desk AI does not wake on its own
+- manual:  reports & errors stay in the UI; Desk AI does not wake on its own
            (if user later asks, Desk AI pulls via SessionInspect()).
-- assist:  worker errors, completed /all? broadcasts, and SessionHandoff(to="desk") wake Desk AI
-           immediately in read-only mode with a standalone <desk-event ...> turn.
-- auto:    worker reports, errors, broadcasts, and handoffs wake Desk AI immediately with a
-           standalone <desk-event type="report" member="api">...</desk-event> turn.
+- assist:  worker errors, completed turns, file overlaps, reports, completed /all? broadcasts,
+           and SessionHandoff(to="desk") wake Desk AI immediately in read-only mode
+           (SessionInspect / Read / AskUserQuestion) with a standalone <desk-event ...> turn.
+- auto:    the same background events wake Desk AI immediately with full Desk coordination
+           tools in a standalone <desk-event type="..." member="...">...</desk-event> turn.
 
 [After compaction]
          Static System + 7 Tools preserved; old <system-reminder> blocks stripped from summary;

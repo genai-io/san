@@ -173,7 +173,9 @@ func (h *Host) queueDeskWakeup(ev deskWakeEvent) {
 		return
 	}
 	dm.wakeQueue = append(dm.wakeQueue, ev)
-	h.drainDeskWakeQueue()
+	if !dm.batchingPoll {
+		h.drainDeskWakeQueue()
+	}
 }
 
 func (h *Host) drainDeskWakeQueue() bool {
@@ -224,6 +226,7 @@ func (h *Host) resetDeskAutoTurnOnHumanInput() {
 	clear(h.deskMode.memberAutoMuted)
 	h.deskMode.autoTurnAdvisor.Store(false)
 	h.deskMode.autoWakeActive = false
+	h.clearDeskFuseAttention()
 }
 
 func (h *Host) clearDeskAutoTurnAdvisor() {
@@ -371,7 +374,7 @@ func (h *Host) handleDeskTurnCompleted(name string, m desk.Member) {
 		}
 		h.queueDeskWakeup(deskWakeEvent{
 			display:     fmt.Sprintf("◉ Event · %s finished a turn", name),
-			prompt:      fmt.Sprintf("<desk-event type=\"turn_done\" member=%q>Session %s finished a turn. Call SessionInspect(name=%q) to inspect the outcome. Summarize concisely in 1-2 lines, and if a clear next step or user decision is needed, call AskUserQuestion with concise options.</desk-event>", name, name, name),
+			prompt:      fmt.Sprintf("<desk-event type=\"turn_done\" member=%q>Session %s finished a turn. Call SessionInspect(name=%q) to inspect the outcome. Summarize concisely in 1-2 lines; if a user decision is helpful, call AskUserQuestion with concise options (note: write tools stay disabled in this read-only wakeup, so after the user chooses simply confirm the chosen plan).</desk-event>", name, name, name),
 			advisorOnly: true,
 		})
 	case setting.DeskAutonomyAuto:
@@ -393,7 +396,7 @@ func (h *Host) handleDeskFileOverlapWakeup(ov desk.FileOverlap) {
 	case setting.DeskAutonomyAssist:
 		h.queueDeskWakeup(deskWakeEvent{
 			display:     fmt.Sprintf("◉ Event · file overlap (%s)", joined),
-			prompt:      fmt.Sprintf("<desk-event type=\"conflict\" path=%q members=%q>Multiple sessions (%s) concurrently edited %s. Call SessionInspect to check their progress, warn concisely, and call AskUserQuestion if the user should choose how to coordinate or pause one session.</desk-event>", ov.Path, joined, joined, ov.Path),
+			prompt:      fmt.Sprintf("<desk-event type=\"conflict\" path=%q members=%q>Multiple sessions (%s) concurrently edited %s. Call SessionInspect to check their progress, warn concisely, and call AskUserQuestion if the user should choose a coordination plan (write tools stay disabled in this read-only wakeup; confirm the chosen plan without calling SessionSend/SessionControl).</desk-event>", ov.Path, joined, joined, ov.Path),
 			advisorOnly: true,
 		})
 	case setting.DeskAutonomyAuto:
@@ -446,7 +449,7 @@ func (h *Host) deskHostReminder() string {
 		dm.watchMu.Unlock()
 		b.WriteString(deskAutonomyReminderLine(autonomy) + "\n")
 		if dm.autoTurnAdvisor.Load() {
-			b.WriteString("Read-only wakeup constraint: this background wakeup is read-only. You may use SessionInspect, Read, and AskUserQuestion to inspect and present choices, while mutating tools stay disabled until the user replies.\n")
+			b.WriteString("Read-only wakeup constraint: this background wakeup is read-only. You may use SessionInspect, Read, and AskUserQuestion to inspect and gather the user's choice, while mutating tools (SessionSend, SessionControl, SessionHandoff, Bash) stay disabled for the entire wakeup turn — after AskUserQuestion returns, confirm the chosen plan concisely without calling write tools.\n")
 		}
 	}
 	if dm != nil {

@@ -114,10 +114,17 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		if target.Online() && target.State == desk.Working {
 			live, _ = desk.ReadLive(target.Name)
 		}
+		hasConflict := false
+		for _, ov := range desk.FindFileOverlaps(desk.Members()) {
+			if slices.Contains(ov.Members, target.Name) {
+				hasConflict = true
+				break
+			}
+		}
 		header := fmt.Sprintf("Session: %s\nCWD: %s\n", desk.MemberSummaryLine(target), target.Cwd)
 		res := sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail))
 		res.Details = chat.DeskInspectOneDetails{
-			Session: deskInspectSessionSnapshot(target, rec, live, false),
+			Session: deskInspectSessionSnapshot(target, rec, live, hasConflict),
 			Tail:    tail,
 		}
 		return res, nil
@@ -191,16 +198,18 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 			}
 		}
 		h.deskMode.watchMu.Lock()
-		watches := slices.Clone(h.deskMode.watches)
+		handoffLines := make([]string, 0, len(h.deskMode.watches))
+		for _, w := range h.deskMode.watches {
+			on := w.On
+			if on == "" {
+				on = "ok"
+			}
+			handoffLines = append(handoffLines, fmt.Sprintf("%s: after [%s] (%s, %d/%d done) → %s: %s", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt))
+		}
 		h.deskMode.watchMu.Unlock()
-		if len(watches) > 0 {
+		if len(handoffLines) > 0 {
 			b.WriteString("\nActive handoffs:\n")
-			for _, w := range watches {
-				on := w.On
-				if on == "" {
-					on = "ok"
-				}
-				hLine := fmt.Sprintf("%s: after [%s] (%s, %d/%d done) → %s: %s", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt)
+			for _, hLine := range handoffLines {
 				listDetails.Handoffs = append(listDetails.Handoffs, hLine)
 				fmt.Fprintf(&b, "- %s\n", hLine)
 			}

@@ -404,8 +404,12 @@ func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {
 	dm.autoPauseNotified = false
 	clear(dm.memberErrorStreak)
 	clear(dm.memberAutoMuted)
+	h.clearDeskFuseAttention()
 	switch next {
 	case setting.DeskAutonomyManual:
+		if dm.autoWakeActive {
+			dm.autoTurnAdvisor.Store(true)
+		}
 		var kept []deskWakeEvent
 		for _, ev := range dm.wakeQueue {
 			if ev.fromWatch {
@@ -415,6 +419,9 @@ func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {
 		}
 		dm.wakeQueue = kept
 	case setting.DeskAutonomyAssist:
+		if dm.autoWakeActive {
+			dm.autoTurnAdvisor.Store(true)
+		}
 		for i := range dm.wakeQueue {
 			dm.wakeQueue[i].advisorOnly = true
 		}

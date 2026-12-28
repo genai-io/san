@@ -1476,3 +1476,116 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 		t.Fatalf("advisor Bash = %+v, want deny by policy", res)
 	}
 }
+
+func TestDeskReviewRegressions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	base := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for i, name := range []string{"api", "web"} {
+		sid := "sess-" + name
+		desk.BindSession(func() string { return sid })
+		if _, err := desk.Join(desk.Member{
+			Name:        name,
+			Cwd:         t.TempDir(),
+			State:       desk.Working,
+			TurnSeq:     1,
+			RecentFiles: []string{"/tmp/conflict.go"},
+			JoinedAt:    base.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatalf("desk.Join(%s): %v", name, err)
+		}
+		desk.Forget()
+	}
+	desk.BindSession(nil)
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(120, 32),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	// 1. Fresh DeskLanding -> first appended node keeps Transcript pinned to bottom for auto-scroll.
+	h.view.Transcript.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 120)
+	h.appendDocumentNode(chat.NewAnnotation(chat.AnnotationInfo, "hello desk"))
+	if !h.view.Transcript.PinnedBottom() {
+		t.Fatal("expected first node appended after DeskLanding to keep Transcript pinned to bottom")
+	}
+
+	// 2. execSessionInspect(name=...) reports HasConflict accurately when file overlap exists.
+	oneRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{Name: "api"})
+	if err != nil {
+		t.Fatalf("execSessionInspect(api): %v", err)
+	}
+	if det, ok := oneRes.Details.(chat.DeskInspectOneDetails); !ok || !det.Session.HasConflict {
+		t.Fatalf("expected HasConflict=true for overlapping member, got %+v", oneRes.Details)
+	}
+
+	// 3. Same-poll report suppresses duplicate turn_done for the same member, while offline transition does not fire turn_done.
+	h.handleDeskAutonomyCommand("auto")
+	apiDone := h.deskMode.members["api"]
+	apiDone.State = desk.Idle
+	apiDone.LastOutcome = desk.OutcomeOK
+	apiDone.TurnSeq = 2
+	apiDone.RecentFiles = nil
+	webOff := h.deskMode.members["web"]
+	webOff.State = desk.Idle
+	webOff.PID = 0
+	webOff.TurnSeq = 2
+	webOff.RecentFiles = nil
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{apiDone, webOff},
+		inbox: []desk.Message{{
+			From:    "api",
+			Content: "build passed",
+			SentAt:  time.Now(),
+		}},
+	})
+	if len(h.deskMode.wakeQueue) != 1 || !strings.Contains(h.deskMode.wakeQueue[0].prompt, `type="report"`) {
+		t.Fatalf("expected single report wakeup without duplicate turn_done or offline wakeup, got %+v", h.deskMode.wakeQueue)
+	}
+	h.deskMode.wakeQueue = nil
+
+	// 4. Mid-wakeup downgrade auto -> assist immediately enforces read-only advisor gate.
+	h.deskMode.autoWakeActive = true
+	h.deskMode.autoTurnAdvisor.Store(false)
+	h.setDeskAutonomy(setting.DeskAutonomyAssist)
+	if !h.deskMode.autoTurnAdvisor.Load() {
+		t.Fatal("expected downgrading auto -> assist mid-wakeup to enable autoTurnAdvisor")
+	}
+	h.deskMode.autoWakeActive = false
+	h.deskMode.autoTurnAdvisor.Store(false)
+
+	// 5. Alt+N advances/clears non-blocking report & fuse items; human input clears fuse:global.
+	h.deskMode.attention = nil
+	h.enqueueAttention(&attentionItem{
+		Key:    "fuse:global",
+		Kind:   attnFuse,
+		Title:  "Desk auto-wakeup paused",
+		Detail: "Send any message to reset",
+	})
+	h.enqueueAttention(&attentionItem{
+		Key:    "report:api:1",
+		Kind:   attnReport,
+		Member: "api",
+		Title:  "Report from api",
+	})
+	h.resetDeskAutoTurnOnHumanInput()
+	if h.findAttentionByKey("fuse:global") != nil {
+		t.Fatal("expected resetDeskAutoTurnOnHumanInput to clear fuse:global attention")
+	}
+	if !h.jumpToNextAttention() {
+		t.Fatal("expected jumpToNextAttention to jump to report:api:1")
+	}
+	if h.findAttentionByKey("report:api:1") != nil {
+		t.Fatal("expected jumpToNextAttention to dismiss non-blocking report item")
+	}
+	if h.jumpToNextAttention() {
+		t.Fatal("expected second jumpToNextAttention to report all clear")
+	}
+}

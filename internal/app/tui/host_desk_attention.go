@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,9 +14,8 @@ import (
 )
 
 const (
-	deskMaxEvents       = 64
-	deskRecapTimeout    = 15 * time.Second
-	deskSpotlightMaxLen = 220
+	deskMaxEvents    = 64
+	deskRecapTimeout = 15 * time.Second
 )
 
 type attentionKind int
@@ -47,8 +45,6 @@ type attentionItem struct {
 	Detail           string
 	RecapPending     bool
 	RecapRequestedAt time.Time
-	FallbackExcerpt  string
-	Snoozed          bool
 }
 
 type deskEventEntry struct {
@@ -88,12 +84,6 @@ func (h *Host) sortAttentionLocked() {
 	}
 	affinity := dm.lastHandledGroup
 	slices.SortStableFunc(dm.attention, func(a, b *attentionItem) int {
-		if a.Snoozed != b.Snoozed {
-			if !a.Snoozed {
-				return -1
-			}
-			return 1
-		}
 		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
 			return c
 		}
@@ -129,9 +119,6 @@ func (h *Host) enqueueAttention(item *attentionItem) {
 		if m, ok := dm.members[item.Member]; ok {
 			item.Group = m.Group
 		}
-	}
-	if dm.snoozedKeys[item.Key] {
-		item.Snoozed = true
 	}
 	for _, existing := range dm.attention {
 		if existing.Key == item.Key {
@@ -197,17 +184,30 @@ func (h *Host) findAttentionByKey(key string) *attentionItem {
 	return nil
 }
 
-func (h *Host) highestUnsnoozedAttention() *attentionItem {
+func (h *Host) clearDeskFuseAttention() {
 	dm := h.deskMode
 	if dm == nil {
+		return
+	}
+	before := len(dm.attention)
+	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+		return it.Kind == attnFuse
+	})
+	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
+		dm.focusedAttentionKey = ""
+	}
+	if len(dm.attention) != before {
+		h.syncDeskLanding()
+		h.syncDeskBar()
+	}
+}
+
+func (h *Host) highestUnsnoozedAttention() *attentionItem {
+	dm := h.deskMode
+	if dm == nil || len(dm.attention) == 0 {
 		return nil
 	}
-	for _, it := range dm.attention {
-		if !it.Snoozed {
-			return it
-		}
-	}
-	return nil
+	return dm.attention[0]
 }
 
 func (h *Host) unsnoozedAttentionCounts() (total, interrupts int) {
@@ -216,9 +216,6 @@ func (h *Host) unsnoozedAttentionCounts() (total, interrupts int) {
 		return 0, 0
 	}
 	for _, it := range dm.attention {
-		if it.Snoozed {
-			continue
-		}
 		total++
 		if it.Kind.isInterrupt() {
 			interrupts++
@@ -283,11 +280,7 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 		})
 	}
 	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
-		if it.Kind == attnApproval && !activeApprovalKeys[it.Key] {
-			delete(dm.snoozedKeys, it.Key)
-			return true
-		}
-		return false
+		return it.Kind == attnApproval && !activeApprovalKeys[it.Key]
 	})
 
 	// 2. Reconcile file overlaps.
@@ -309,27 +302,21 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 		})
 	}
 	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
-		if it.Kind == attnConflict && !activeConflictKeys[it.Key] {
-			delete(dm.snoozedKeys, it.Key)
-			return true
-		}
-		return false
+		return it.Kind == attnConflict && !activeConflictKeys[it.Key]
 	})
 
-	// 3. Auto-resolve stale member errors & departed members; check recap arrival or fallback timeout.
+	// 3. Auto-resolve stale member errors & departed members; check recap arrival or timeout.
 	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
 		if it.Member == "" {
 			return false
 		}
 		m, ok := dm.members[it.Member]
 		if !ok {
-			delete(dm.snoozedKeys, it.Key)
 			return true
 		}
 		it.Group = m.Group
 		if it.Kind == attnError {
 			if m.State == desk.Working || (m.State == desk.Idle && m.LastOutcome == desk.OutcomeOK) || (it.TurnSeq > 0 && m.TurnSeq > it.TurnSeq) {
-				delete(dm.snoozedKeys, it.Key)
 				return true
 			}
 		}
@@ -346,9 +333,6 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 		}
 		if !it.RecapRequestedAt.IsZero() && now.Sub(it.RecapRequestedAt) >= deskRecapTimeout {
 			it.RecapPending = false
-			if it.FallbackExcerpt == "" {
-				h.loadAttentionFallbackExcerpt(it.Key, it.Member)
-			}
 		}
 	}
 
@@ -377,39 +361,6 @@ func (h *Host) matchingMemberRecap(name string) *desk.Recap {
 	return rec
 }
 
-func (h *Host) loadAttentionFallbackExcerpt(key, memberName string) {
-	dm := h.deskMode
-	if dm == nil {
-		return
-	}
-	m, ok := dm.members[memberName]
-	if !ok || m.SessionPath == "" {
-		return
-	}
-	if !h.running {
-		if tail, err := desk.InspectSessionTail(context.Background(), m.SessionPath, 1, 512); err == nil {
-			if it := h.findAttentionByKey(key); it != nil {
-				it.FallbackExcerpt = tail
-			}
-		}
-		return
-	}
-	sessPath := m.SessionPath
-	go func() {
-		tail, err := desk.InspectSessionTail(context.Background(), sessPath, 1, 512)
-		if err != nil || h.engine == nil {
-			return
-		}
-		h.engine.Update(func() {
-			if it := h.findAttentionByKey(key); it != nil {
-				it.FallbackExcerpt = tail
-				h.syncDeskLanding()
-				h.engine.RequestRender()
-			}
-		})
-	}()
-}
-
 func (h *Host) requestRecapForAttention(it *attentionItem, kind string) {
 	dm := h.deskMode
 	if dm == nil || it == nil || it.Member == "" {
@@ -417,11 +368,9 @@ func (h *Host) requestRecapForAttention(it *attentionItem, kind string) {
 	}
 	m, ok := dm.members[it.Member]
 	if !ok || !m.Online() {
-		h.loadAttentionFallbackExcerpt(it.Key, it.Member)
 		return
 	}
 	if err := desk.SendRecapRequest(m.Name, kind, m.TurnSeq); err != nil {
-		h.loadAttentionFallbackExcerpt(it.Key, it.Member)
 		return
 	}
 	it.RecapPending = true
@@ -438,6 +387,16 @@ func (h *Host) jumpToNextAttention() bool {
 		h.showStatus("All clear · no pending attention items")
 		return false
 	}
+	if dm.focusedAttentionKey == next.Key && len(dm.attention) > 1 {
+		next = dm.attention[1]
+	} else if dm.focusedAttentionKey != "" && len(dm.attention) > 1 {
+		for i, it := range dm.attention {
+			if it.Key == dm.focusedAttentionKey {
+				next = dm.attention[(i+1)%len(dm.attention)]
+				break
+			}
+		}
+	}
 	dm.focusedAttentionKey = next.Key
 	if next.Kind == attnApproval {
 		if dm.activePage != chat.DeskTargetDesk && dm.activePage != next.Member {
@@ -450,14 +409,28 @@ func (h *Host) jumpToNextAttention() bool {
 		}
 		return true
 	}
+	switch next.Kind {
+	case attnReport, attnWatch, attnBroadcast, attnFuse:
+		h.removeAttentionByKey(next.Key)
+	}
 	if next.Member != "" {
 		if _, ok := dm.members[next.Member]; ok {
 			h.selectDeskPage(next.Member)
+			h.syncDeskLanding()
+			h.syncDeskBar()
 			return true
 		}
 	}
 	if dm.activePage != chat.DeskTargetDesk {
 		h.selectDeskPage(chat.DeskTargetDesk)
+	}
+	if next.Title != "" {
+		h.showStatus(next.Title)
+	}
+	h.syncDeskLanding()
+	h.syncDeskBar()
+	if h.engine != nil {
+		h.engine.RequestRender()
 	}
 	return true
 }
@@ -478,7 +451,7 @@ func (h *Host) advanceAfterAction(handledMember string) {
 	h.sortAttentionLocked()
 	dm.focusedAttentionKey = ""
 	for _, it := range dm.attention {
-		if !it.Snoozed && it.Kind.isInterrupt() {
+		if it.Kind.isInterrupt() {
 			dm.focusedAttentionKey = it.Key
 			break
 		}
@@ -511,13 +484,12 @@ func (h *Host) handleAttentionMemberError(name string, m desk.Member) {
 	switch dm.autonomy {
 	case setting.DeskAutonomyManual:
 		h.enqueueAttention(item)
-		h.loadAttentionFallbackExcerpt(key, name)
 	case setting.DeskAutonomyAssist:
 		h.enqueueAttention(item)
 		h.requestRecapForAttention(item, "error")
 		h.queueDeskWakeup(deskWakeEvent{
 			display:     fmt.Sprintf("◉ Event · %s finished with an error", name),
-			prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Call SessionInspect(name=%q) to inspect the failure, summarize the root cause briefly, and use AskUserQuestion if there are clear recovery options for the user to pick.</desk-event>", name, name, name),
+			prompt:      fmt.Sprintf("<desk-event type=\"error\" member=%q>Session %s finished with an error. Call SessionInspect(name=%q) to inspect the failure, summarize the root cause briefly, and use AskUserQuestion if there are clear recovery options for the user to pick. Write tools remain disabled for this entire assist turn even after AskUserQuestion returns—confirm the chosen plan concisely instead of calling them.</desk-event>", name, name, name),
 			advisorOnly: true,
 		})
 	case setting.DeskAutonomyAuto:

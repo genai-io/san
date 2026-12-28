@@ -61,7 +61,7 @@ func isDeskToolName(name string) bool {
 }
 
 func (t *ToolCall) handleDeskCardClick(e tui.MouseEvent) bool {
-	if e.Y < 0 {
+	if e.Y < 0 || e.Y >= e.Height-1 {
 		return false
 	}
 	if e.Y < max(1, t.headerRows) {
@@ -152,7 +152,10 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 	if cols < 48 {
 		cardInset = 1
 	}
-	cardW := max(20, cols-cardInset*2)
+	if cols < 24 {
+		cardInset = 0
+	}
+	cardW := max(1, cols-cardInset*2)
 	cardPad := strings.Repeat(" ", cardInset)
 	now := t.currentTime()
 
@@ -163,7 +166,7 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 			break
 		}
 	}
-	t.foldable = hasCollapsed || t.expanded
+	t.foldable = hasCollapsed
 
 	rows := []string{header}
 	if len(det.Sessions) == 0 {
@@ -171,7 +174,7 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 		if det.OfflineCount > 0 {
 			msg = fmt.Sprintf("No active sessions (%d offline)", det.OfflineCount)
 		}
-		rows = append(rows, "  "+th.Fg(th.Muted, "└ "+msg))
+		rows = append(rows, "  "+th.Fg(th.Muted, ansi.Truncate("└ "+msg, max(1, cols-3), "…")))
 		return rows
 	}
 
@@ -208,7 +211,7 @@ func (t *ToolCall) renderSessionInspectList(th *theme.Theme, header string, det 
 
 	var notes []string
 	for _, ov := range det.Overlaps {
-		notes = append(notes, th.Fg(th.Warning, "! overlap: ")+th.Fg(th.Text, compactBoardPath(ov.Path))+th.Fg(th.Dim, " ("+strings.Join(ov.Members, ", ")+")"))
+		notes = append(notes, th.Fg(th.Warning, "! overlap: ")+th.Fg(th.Text, compactBoardPath(ov.Path))+th.Fg(th.Dim, " ("+sanitizeSingleLine(strings.Join(ov.Members, ", "))+")"))
 	}
 	for _, h := range det.Handoffs {
 		notes = append(notes, th.Fg(th.Dim, "→ "+sanitizeSingleLine(h)))
@@ -238,7 +241,10 @@ func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det D
 	if cols < 48 {
 		cardInset = 1
 	}
-	cardW := max(20, cols-cardInset*2)
+	if cols < 24 {
+		cardInset = 0
+	}
+	cardW := max(1, cols-cardInset*2)
 	cardPad := strings.Repeat(" ", cardInset)
 	now := t.currentTime()
 
@@ -250,7 +256,7 @@ func (t *ToolCall) renderSessionInspectOne(th *theme.Theme, header string, det D
 		omitted = len(tailLines) - collapsedTailMax
 		shownTail = tailLines[len(tailLines)-collapsedTailMax:]
 	}
-	t.foldable = omitted > 0 || t.expanded
+	t.foldable = len(tailLines) > collapsedTailMax
 
 	rows := []string{header}
 	startY := len(rows)
@@ -312,7 +318,7 @@ func (t *ToolCall) renderDeskActionCard(th *theme.Theme, cols int) []string {
 		shown = lines[:maxCollapsed]
 		omitted = len(lines) - maxCollapsed
 	}
-	t.foldable = omitted > 0 || t.expanded
+	t.foldable = len(lines) > maxCollapsed
 
 	outRoom := max(1, cols-6)
 	clr := th.Muted
@@ -515,7 +521,7 @@ func inlineSessionHeadline(s DeskInspectSession) string {
 func renderInlineSessionCard(th *theme.Theme, s DeskInspectSession, width int, now time.Time) []string {
 	pal := deskInspectCardPalette(th, s)
 	bg := pal.bg
-	innerW := max(16, width-4)
+	innerW := max(1, width-4)
 
 	glyph, glyphClr := inlineSessionGlyph(th, s)
 	left1 := th.Style().Fg(glyphClr).Bg(bg).Render(glyph) +
@@ -575,10 +581,16 @@ func renderInlineSessionCard(th *theme.Theme, s DeskInspectSession, width int, n
 	}
 	row3 := composeSplitLineBg(th, bg, strings.Join(leftMeta, sep), strings.Join(rightMeta, sep), innerW)
 
+	clamp := func(row string) string {
+		if width > 0 && ansi.Width(row) > width {
+			return ansi.Truncate(row, width, "")
+		}
+		return row
+	}
 	return []string{
-		renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row1),
-		renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row2),
-		renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row3),
+		clamp(renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row1)),
+		clamp(renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row2)),
+		clamp(renderCardSurfaceRow(th, pal.stripe, bg, pal.barChar, innerW, row3)),
 	}
 }
 
@@ -751,12 +763,13 @@ func parseSummaryLineFallback(line string) DeskInspectSession {
 	}
 	for _, p := range parts[2:] {
 		p = strings.TrimSpace(p)
+		low := strings.ToLower(p)
 		switch {
 		case strings.HasPrefix(p, "group:"):
 			s.Group = strings.TrimPrefix(p, "group:")
-		case p == "normal" || p == "accept-edits" || p == "accept edits" || p == "autopilot" || p == "yolo":
+		case low == "normal" || low == "accept-edits" || low == "accept edits" || low == "autopilot" || low == "yolo" || low == "bypass permissions":
 			s.Mode = p
-		case s.Model == "" && (strings.HasPrefix(p, "auto") || strings.Contains(p, "gemini") || strings.Contains(p, "claude") || strings.Contains(p, "gpt")):
+		case s.Model == "" && (strings.HasPrefix(low, "auto") || strings.Contains(low, "gemini") || strings.Contains(low, "claude") || strings.Contains(low, "gpt")):
 			s.Model = p
 		case s.StatusText == "":
 			s.StatusText = p

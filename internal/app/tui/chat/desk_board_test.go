@@ -199,3 +199,97 @@ func TestDeskLiveFooterRender(t *testing.T) {
 		t.Fatalf("unexpected thinking DeskLiveFooter output:\n%s", thinkPlain)
 	}
 }
+
+func TestDeskLandingNarrowWidthPendingAndHitGuard(t *testing.T) {
+	cycled := 0
+	landing := NewDeskLanding(func() { cycled++ })
+	landing.Update(DeskLandingState{
+		Autonomy:     "assist",
+		ActiveCount:  2,
+		OfflineCount: 1,
+		PendingCount: 3,
+	})
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	wide := ansi.Strip(strings.Join(landing.Render(ctx, 100), "\n"))
+	if !strings.Contains(wide, "◉ 3 pending") {
+		t.Fatalf("expected pending count in DeskLanding:\n%s", wide)
+	}
+
+	for _, cols := range []int{40, 24, 18, 10, 4} {
+		lines := landing.Render(ctx, cols)
+		for i, line := range lines {
+			if w := ansi.Width(line); w > cols {
+				t.Fatalf("cols=%d line[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(line))
+			}
+		}
+	}
+
+	// At narrow width where leftHead is truncated by composeSplitLineBg, clicking row 2 must not falsely trigger onCycleMode.
+	landing.Render(ctx, 18)
+	for x := range 18 {
+		if landing.HandleClick(tui.MouseEvent{X: x, Y: 2}) {
+			t.Fatalf("expected truncated DeskLanding click at x=%d to be ignored", x)
+		}
+	}
+	if cycled != 0 {
+		t.Fatalf("cycled = %d, want 0", cycled)
+	}
+}
+
+func TestDeskToolCardsNarrowSanitizeTrailingClickAndFoldable(t *testing.T) {
+	now := time.Now()
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	var opened []string
+	tc := NewToolCall("call-narrow", "SessionInspect", `{}`, 4, 4)
+	tc.now = func() time.Time { return now }
+	tc.SetOnDeskOpen(func(name string) { opened = append(opened, name) })
+	tc.SetResult("raw", false, DeskInspectListDetails{
+		Sessions: []DeskInspectSession{
+			{
+				Name:       "api",
+				Mode:       "custom\x1b[31m\nmode",
+				State:      desk.Working,
+				LiveTool:   "Bash",
+				LiveDetail: "go test ./...",
+				Online:     true,
+				StateSince: now.Add(-5 * time.Second),
+			},
+		},
+		Overlaps: []desk.FileOverlap{{Path: "/work/a.go", Members: []string{"api\x1b]52;c;evil\x07\n", "web"}}},
+	})
+
+	lines := tc.Render(ctx, 90)
+	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "\x1b]52;") {
+		t.Fatalf("SessionInspect leaked OSC escape in overlap members: %q", joined)
+	}
+	// Clicking trailing blank margin row must not be handled.
+	if tc.HandleClick(tui.MouseEvent{X: 4, Y: len(lines) - 1, Height: len(lines)}) {
+		t.Fatal("expected click on trailing blank margin row to be ignored")
+	}
+	if len(opened) != 0 {
+		t.Fatalf("opened = %v, want empty", opened)
+	}
+	// All sessions are high-signal, so foldable stays false even when globally expanded.
+	tc.SetExpanded(true)
+	tc.Render(ctx, 90)
+	if tc.foldable {
+		t.Fatal("expected non-foldable SessionInspect list to keep foldable=false when expanded")
+	}
+
+	// Narrow width sweep must never exceed cols.
+	for _, cols := range []int{24, 20, 14, 8} {
+		narrow := tc.Render(ctx, cols)
+		for i, line := range narrow {
+			if w := ansi.Width(line); w > cols {
+				t.Fatalf("cols=%d line[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(line))
+			}
+		}
+	}
+
+	// parseSummaryLineFallback handles "bypass permissions" and mixed-case model names.
+	parsed := parseSummaryLineFallback("api · working · bypass permissions · Gemini 4 Carbon · running")
+	if parsed.Mode != "bypass permissions" || parsed.Model != "Gemini 4 Carbon" || parsed.StatusText != "running" {
+		t.Fatalf("parseSummaryLineFallback = %+v", parsed)
+	}
+}

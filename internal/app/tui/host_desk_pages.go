@@ -122,7 +122,7 @@ func (h *Host) selectDeskPage(target string) {
 		h.jumpToNextAttention()
 		return
 	}
-	if target == chat.DeskTargetDeskToggle || target == "" {
+	if target == "" {
 		target = chat.DeskTargetDesk
 	}
 	if target == dm.activePage {
@@ -541,9 +541,9 @@ func (h *Host) buildDeskPickerRows() []overlay.ListRow {
 		return overlay.ListRow{
 			ID:          chat.DeskTargetDesk,
 			Name:        "⊞ Desk",
-			Meta:        "board & AI chat",
+			Meta:        "session cards & AI chat",
 			StateLabel:  "home",
-			Description: "Attention board, active session cards, and Desk AI chat",
+			Description: "Conversation-native session cards and Desk AI chat",
 			Tab:         tab,
 			Enabled:     true,
 		}

@@ -16,11 +16,10 @@ import (
 )
 
 const (
-	DeskTargetDesk       = desk.DeskName
-	DeskTargetDeskToggle = "+desk-toggle"
-	DeskTargetOverflow   = "+more"
-	DeskTargetOffline    = "+offline"
-	DeskTargetAttention  = "+attention"
+	DeskTargetDesk      = desk.DeskName
+	DeskTargetOverflow  = "+more"
+	DeskTargetOffline   = "+offline"
+	DeskTargetAttention = "+attention"
 )
 
 type DeskBarMember struct {
@@ -35,7 +34,6 @@ type DeskBarMember struct {
 
 type DeskBarState struct {
 	ActiveTarget     string
-	SelectedMember   string
 	DeskUnread       bool
 	DeskStreaming    bool
 	AttentionCount   int
@@ -77,7 +75,6 @@ func (b *DeskBar) Update(state DeskBarState) {
 		state.ActiveTarget = DeskTargetDesk
 	}
 	if state.ActiveTarget == b.state.ActiveTarget &&
-		state.SelectedMember == b.state.SelectedMember &&
 		state.DeskUnread == b.state.DeskUnread &&
 		state.DeskStreaming == b.state.DeskStreaming &&
 		state.AttentionCount == b.state.AttentionCount &&
@@ -110,7 +107,7 @@ func (b *DeskBar) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		for _, hit := range b.hits {
 			if e.X >= hit.start && e.X < hit.end {
-				if hit.target != DeskTargetDesk && hit.target != DeskTargetDeskToggle && hit.target != DeskTargetOverflow && hit.target != DeskTargetOffline && hit.target != DeskTargetAttention {
+				if hit.target != DeskTargetDesk && hit.target != DeskTargetOverflow && hit.target != DeskTargetOffline && hit.target != DeskTargetAttention {
 					b.onContext(hit.target)
 					return tui.MouseResult{Handled: true}
 				}
@@ -232,7 +229,7 @@ func (b *DeskBar) Render(ctx tui.RenderContext, width int) []string {
 				reserve = overflowReserve
 			}
 
-			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, state.SelectedMember, frame)
+			segText, segHits := renderDeskBarEntry(th, entry, state.ActiveTarget, frame)
 			if segText == "" {
 				continue
 			}
@@ -438,21 +435,17 @@ func renderSingleDeskTab(th *theme.Theme, state DeskBarState, frame int) (string
 	if state.DeskUnread {
 		dot = " " + th.Fg(deskOnlineColor(th), "•")
 	}
-	clickTarget := DeskTargetDesk
-	if active {
-		clickTarget = DeskTargetDeskToggle
-	}
-	return th.Fg(glyphColor, "⊞") + " " + label + dot, clickTarget
+	return th.Fg(glyphColor, "⊞") + " " + label + dot, DeskTargetDesk
 }
 
-func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selectedMember string, _ int) (string, []deskBarHit) {
+func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget string, _ int) (string, []deskBarHit) {
 	if len(entry.members) == 0 {
 		return "", nil
 	}
-	onBoard := activeTarget == "" || activeTarget == DeskTargetDesk
+	onDesk := activeTarget == "" || activeTarget == DeskTargetDesk
 	if entry.group == "" || len(entry.members) == 1 {
 		m := entry.members[0]
-		s := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
+		s := renderDeskMember(th, m, activeTarget == m.Name, onDesk)
 		return s, []deskBarHit{{target: m.Name, start: 0, end: ansi.Width(s)}}
 	}
 	var out strings.Builder
@@ -477,7 +470,7 @@ func renderDeskBarEntry(th *theme.Theme, entry deskBarEntry, activeTarget, selec
 			appendStr(th.Fg(railColor, " ─── "))
 		}
 		start := pos
-		ms := renderDeskMember(th, m, activeTarget == m.Name, onBoard && selectedMember == m.Name, onBoard)
+		ms := renderDeskMember(th, m, activeTarget == m.Name, onDesk)
 		appendStr(ms)
 		hits = append(hits, deskBarHit{target: m.Name, start: start, end: pos})
 	}
@@ -494,7 +487,7 @@ func entryHasOnline(entry deskBarEntry) bool {
 	return false
 }
 
-func renderDeskMember(th *theme.Theme, m DeskBarMember, active, selectedOnBoard, onBoard bool) string {
+func renderDeskMember(th *theme.Theme, m DeskBarMember, active, onDesk bool) string {
 	var glyph string
 	var gColor theme.Color
 	switch {
@@ -517,13 +510,13 @@ func renderDeskMember(th *theme.Theme, m DeskBarMember, active, selectedOnBoard,
 
 	var nameStyle theme.Style
 	switch {
-	case active || selectedOnBoard:
+	case active:
 		nameStyle = th.Style().Fg(th.TextBright).Bold()
 	case !m.Online:
 		nameStyle = th.Style().Fg(th.Dim)
 	case m.Unread:
 		nameStyle = th.Style().Fg(th.TextBright).Bold()
-	case onBoard:
+	case onDesk:
 		nameStyle = th.Style().Fg(th.Muted)
 	default:
 		nameStyle = th.Style().Fg(th.Text)

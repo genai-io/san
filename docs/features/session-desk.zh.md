@@ -144,9 +144,9 @@ sequenceDiagram
 ## 轮询、无锁翻页与生命周期
 
 - **Worker 轮询（`host_desk_member.go`）**：仅在 `Host.Run` 启动后每秒在后台协程运行，携带单调递增代际号 `pollGen` 与 `(memberName, sessionID)`，防止改名或切换会话时旧轮询结果误踢当前身份；处理前通过 `os.Remove` 原子领取文件，避免重复执行。
-- **控制室轮询、注意力引擎与动画（`host_desk_host.go`、`host_desk_attention.go`）**：每秒在 UI 协程外读取 `desk.Members()`、`live.json`、`recap.json` 与 `desk.DeskInbox()`；注意力引擎按 `P0 审批 > P1 冲突/熔断 > P2 报错 > P3 Watch/广播 > P4 汇报` 排序，内置同 Group 黏性、冷却 Snooze、手动锁防抢焦点，以及在查看其他成员页时后台审批“仅顶栏闪烁提醒不弹窗打断”。140ms 动画协程同步驱动 `DeskBar`、`DeskBoard` 与成员页 `DeskLiveFooter`，全部空闲时零唤醒。
-- **融合式热缓存 Worker Recap（`host_recap.go`、`internal/reflect/recap`）**：常规 Recap 完成后自动零开销导出 `recap.json`；Desk 在 `assist` 报错或用户按 `Alt+I` 下发 `ctrl/recap` 时，复用同一条 `aside.NewSnapshot` 热 KV Cache 单飞通路产出根因与建议指令，避免重复调模型。`Peer` 在 Worker 侧默认延迟加载且不因 `san desk` 上下线反复增删，保护 Worker KV Cache。
-- **增量实时成员页**：切到成员页时通过 `session.ReadDir` 异步无锁读取 `events.jsonl`（带 `memberLoadGen` 校验），新事件增量追加不重置滚动与选区，并在 Worker 运行时于底部渲染 `live.json` 流式尾栏；在统一 `⊞ Desk` 主页中，Desk AI 对话在卡片下方可随时折叠展开，瞬态系统杂音走状态栏 Toast。
+- **控制室轮询、注意力引擎与动画（`host_desk_host.go`、`host_desk_attention.go`）**：每秒在 UI 协程外读取 `desk.Members()`、`live.json`、`recap.json` 与 `desk.DeskInbox()`；注意力引擎按 `P0 审批 > P1 冲突/熔断 > P2 报错 > P3 Watch/广播 > P4 汇报` 排序，支持同 Group 黏性、`Alt+N` 跳转，以及在查看其他成员页时后台审批“仅顶栏闪烁提醒不弹窗打断”。140ms 动画协程同步驱动 `DeskBar`、成员页 `DeskLiveFooter` 与状态栏唤醒指示，全部空闲时零唤醒。
+- **融合式热缓存 Worker Recap（`host_recap.go`、`internal/reflect/recap`）**：常规 Recap 完成后自动零开销导出 `recap.json`；Desk 在 `assist` 报错或菜单下发 `ctrl/recap` 时，复用同一条 `aside.NewSnapshot` 热 KV Cache 单飞通路产出根因与建议指令，避免重复调模型。`Peer` 在 Worker 侧默认延迟加载且不因 `san desk` 上下线反复增删，保护 Worker KV Cache。
+- **对话原生主页与增量实时成员页**：`⊞ Desk` 主页初始显示零开销的 `DeskLanding` 静默提示，进入对话流后由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 直接以可交互语义卡片渲染（高关注会话展开、静默空闲会话折叠，点击卡片直接跳入成员页）；切到成员页时通过 `session.ReadDir` 异步无锁读取 `events.jsonl`（带 `memberLoadGen` 校验），新事件增量追加不重置滚动与选区，并在 Worker 运行时于底部渲染 `live.json` 流式尾栏，瞬态系统杂音走状态栏 Toast。
 - **会话生命周期**：
   - 含历史消息的会话退出时调用 `desk.Release()`（标为离线并清空 `pendingApproval` 与 `state`）；0 消息空会话退出时调用 `desk.Leave()` 直接清理。
   - `/clear` 与 `/fork` 自动释放/离开旧槽位并按配置重新接入；`/resume` 按 `sessionID` 认领离线成员（若已在另一进程在线则拒绝 `ErrOnlineElsewhere`）。
@@ -169,7 +169,7 @@ sequenceDiagram
 | 标签 | 方向 | UI 标识 | 职责 |
 |---|---|---|---|
 | `<desk-message>` | Desk → Worker | `⊞` | 发往 Worker 的指令或广播（带 `origin="user\|desk-ai"`，可选 `reply="report\|none"`）。 |
-| `<desk-event>` | Desk 宿主 → Desk AI | `◉` | 控制室后台唤醒事件（`error`、`watch`、`broadcast_complete`、`report`），按 `manual`/`assist`/`auto` 分流。 |
+| `<desk-event>` | Desk 宿主 → Desk AI | `◉` | 控制室后台唤醒事件（`error`、`turn_done`、`conflict`、`watch`、`broadcast_complete`、`report`），按 `manual`/`assist`/`auto` 分流。 |
 | `<desk-report untrusted="true">` | Worker → Desk（数据块） | `● <name>` | 外部不可信数据隔离框，用于 Worker 汇报（`DeskInbound` / `SessionInspect()`）与 `SessionInspect(name=...)` 尾部。 |
 
 ## 安全边界
@@ -186,8 +186,8 @@ sequenceDiagram
 | `internal/desk/` | 磁盘布局（`sessions/<name>/`：`state.json`、`live.json`、`recap.json`）、原子注册/改名/更新/清理、`Message` 与 `Control` 队列、`SystemReminder`/`FormatInbound`/`FormatReport`/`FormatInspect`、无锁 `InspectSessionTail`。 |
 | `internal/setting/` | `DeskSettings`（`autoJoin`、`SAN_DESK`）、`RunOptions.DeskMode`、`ParseOperationMode`、`Session*` 权限策略与 `ConfirmationTier`。 |
 | `internal/tool/agent/peer.go` | 主对话通过 `Peer(list\|inspect\|send)` 与本机 Peer 或 `~/.san/desk/inbox/` 交互。 |
-| `internal/app/tui/chat/` | `DeskBar`、`DeskBoard`（双列/单列卡片网格、聚光灯、2D 鼠标命中）、`DeskLiveFooter`、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（来源区分）、`Composer` 目标前缀、`StatusBar` 徽标。 |
+| `internal/app/tui/chat/` | `DeskBar`、`DeskLanding`（零开销静默首屏）、内嵌 Desk 工具卡片（`tool_desk.go`，负责 `SessionInspect`/`SessionSend`/`SessionControl`/`SessionHandoff`）、`DeskLiveFooter`、`DeskInbound`、`DeskOutbound`、Desk `Envelope`（来源区分）、`Composer` 目标前缀、`StatusBar` 徽标。 |
 | `internal/app/tui/host_desk_member.go` | Worker 自动接入、`/desk` 命令、1 秒轮询与 `pollGen`、`ctrl/` 执行、`live.json` 节流写入、`recap.json` 同步导出、远程配置、审批发布/清理与生命周期钩子。 |
-| `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` 控制室主循环、注意力分诊队列与事件抽屉、自主唤醒防抖/熔断与 Watch、`Board`/`Desk`/`Member` 三页切换、增量成员页、广播聚合与 Desk 命令。 |
+| `internal/app/tui/host_desk_{host,attention,autonomy,pages,commands}.go` | `san desk` 控制室主循环、注意力分诊队列、自主唤醒防抖/熔断与 Watch、`Desk`/`Member` 页面切换、增量成员页、广播聚合与 Desk 命令。 |
 | `internal/app/tui/host_desk_tools.go` | `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 四个原生工具实现。 |
 | `cmd/san/desk.go`、`cmd/san/main.go` | `san desk` 子命令与 `--desk` / `--desk-as` / `--no-desk` 启动参数。 |

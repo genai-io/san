@@ -1267,7 +1267,7 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 			h.view.Document.Remove(h.view.DeskLanding)
 		}
 		h.view.Document.Append(c)
-		if h.view.Transcript.PinnedBottom() {
+		if wasEmpty || h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		} else {
 			h.refreshStatus()

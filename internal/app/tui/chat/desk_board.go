@@ -85,7 +85,7 @@ func compactBoardMode(mode string) string {
 	case "autopilot":
 		return "pilot"
 	default:
-		return mode
+		return sanitizeSingleLine(mode)
 	}
 }
 

@@ -7,7 +7,7 @@
 ## 统一底座：Peer 平级协作 + 可选 Desk 控制室
 
 - **Peer 平级协作（`Peer` 工具）**：每个交互式 `san` 会话零配置自动登记到 `~/.san/desk/sessions/<name>/`。`Peer`（`list` | `inspect` | `send`）默认严格限定在**同一 Git 仓库/Worktree 的在线会话**内互通（不展示离线会话，空闲 >30 分钟的标签页折叠为一行摘要，无关仓库默认硬隔离）；如需跨仓库直连，用 `/desk group <tag>` 或在 `san desk` 打同一分组标签即可桥接。
-- **Desk 控制室（`san desk`）**：叠加在同一套 `~/.san/desk/` 会话之上的可选全屏指挥台，提供实时状态看板、集中式人工审批、零 token 直发/广播、用于广播筛选的轻量 `group` 标签，以及由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 驱动的中枢 AI。
+- **Desk 控制室（`san desk`）**：叠加在同一套 `~/.san/desk/` 会话之上的可选全屏指挥台，提供对话原生会话卡片、集中式人工审批、零 token 直发/广播、用于广播筛选的轻量 `group` 标签，以及由 `SessionInspect`、`SessionSend`、`SessionControl`、`SessionHandoff` 驱动的中枢 AI。
 
 ## 零配置自动接入
 
@@ -33,7 +33,7 @@
 
 ## 集中式人工权限审批
 
-当任意 Worker 触发工具权限确认时，若当前在 `Board`、`Desk` 页或正在查看该 Worker 本身，原生审批卡片会直接停靠在底部按回车审批；若你正在查看**其他成员页**的代码，后台审批不会弹窗打断你，仅在顶栏闪烁琥珀色提醒（`◉ <名> approval · Alt+N`），按 `Alt+N` 即可切过去批。在原终端或 Desk 任一侧先确认都会自动同步消掉另一侧。
+当任意 Worker 触发工具权限确认时，若当前在 `Desk` 主页或正在查看该 Worker 本身，原生审批卡片会直接停靠在底部按回车审批；若你正在查看**其他成员页**的代码，后台审批不会弹窗打断你，仅在顶栏闪烁琥珀色提醒（`◉ <名> approval · Alt+N`），按 `Alt+N` 即可切过去批。在原终端或 Desk 任一侧先确认都会自动同步消掉另一侧。
 
 ## 快捷方式与 4 个 Desk 专属工具
 
@@ -73,7 +73,7 @@
 - **权限提权确认**：Desk 编排动作默认零弹窗放行，但将 Worker 的 `mode` 提权为 `yolo` 时会触发不可自动放行的确认层级（Autopilot 与会话/项目永久放行均不可绕过），且 Worker 侧严格遵守 `allowBypass` 配置。
 - **控制通道隔离**：Desk 与 Peer 消息走 `~/.san/desk/sessions/<self>/inbox/`，控制指令（`configure`、`approval.decision`、`abort`、`recap`）走独立的 `~/.san/desk/sessions/<self>/ctrl/` 队列且仅接受 `from == "desk"`。无人值守的 Peer 自动互发在连续 5 轮后自动暂停，等待用户输入后继续。
 - **跨会话文件编辑冲突预警**：Worker 每次执行 `Write`/`Edit` 后将规范化的文件路径记录到 `state.json`；当两个及以上在线会话编辑同一文件时，Desk 立即发出冲突警告并在 `/brief` 与 Desk AI 上下文中提示。
-- **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `SessionInspect(name=...)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合仅放行 `SessionInspect` 与 `Read`，其余变更类工具（含 `Bash`、`SessionSend`、`SessionControl`、`SessionHandoff` 等）在权限网关层硬拒绝。
+- **外部汇报隔离与 Assist 只读硬守卫**：Worker 汇报、广播回复及 `SessionInspect(name=...)` 尾部进入 Desk AI 上下文时统一转义标签并包裹 `<desk-report untrusted="true">`；`assist` 自动唤醒回合仅放行 `SessionInspect`、`Read` 与 `AskUserQuestion`，其余变更类工具（含 `Bash`、`SessionSend`、`SessionControl`、`SessionHandoff` 等）在权限网关层硬拒绝。
 
 ## Context 与 KV-Cache 生命周期
 
@@ -106,12 +106,11 @@ User:    让 web 执行构建
 Tool ->  SessionSend(to=["web"], message="执行构建")
 
 [三种自治模式下的入站事件流（不混入 <system-reminder>）]
-- manual:  汇报与报错留在 Board / UI，不自动唤醒 Desk AI
+- manual:  汇报与报错留在界面内，不自动唤醒 Desk AI
            （用户后续追问时由 Desk AI 按需调 SessionInspect()）。
-- assist:  Worker 报错、/all? 广播收齐、SessionHandoff(to="desk") 立即以只读 <desk-event> 独立唤醒；
-           普通汇报留在 UI 按需拉取。
-- auto:    Worker 汇报、报错、广播与接力均立即以独立回合 <desk-event type="report" member="api"> 唤醒，
-           不等用户输入。
+- assist:  Worker 报错、回合完成、文件冲突、汇报、/all? 广播收齐、SessionHandoff(to="desk")
+           立即以只读 <desk-event>（放行 SessionInspect / Read / AskUserQuestion）独立唤醒。
+- auto:    上述后台事件立即以完整 Desk 编排权限独立回合 <desk-event> 唤醒，不等用户输入。
 
 [上下文压缩后]
          静态 System + 7 个工具原样保留；历史旧 <system-reminder> 被剥离；

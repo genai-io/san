@@ -93,7 +93,6 @@ type deskHostState struct {
 	answeredApprovals map[string]bool
 
 	attention           []*attentionItem
-	snoozedKeys         map[string]bool
 	focusedAttentionKey string
 	lastHandledGroup    string
 	events              []deskEventEntry
@@ -101,6 +100,7 @@ type deskHostState struct {
 	autonomy          setting.DeskAutonomy
 	autoTurnAdvisor   atomic.Bool
 	autoWakeActive    bool
+	batchingPoll      bool
 	autoWakeTimes     []time.Time
 	autoPauseNotified bool
 	memberErrorStreak map[string]int
@@ -158,7 +158,6 @@ func (h *Host) initDeskHost() error {
 		broadcasts:        map[string]*deskBroadcastTrack{},
 		lastSent:          map[string]deskSentPrompt{},
 		answeredApprovals: map[string]bool{},
-		snoozedKeys:       map[string]bool{},
 		memberErrorStreak: map[string]int{},
 		memberAutoMuted:   map[string]bool{},
 		autonomy:          h.settings.DeskAutonomy(),
@@ -469,6 +468,14 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		}
 	}
 
+	reportedMembers := make(map[string]bool, len(res.inbox))
+	for _, msg := range res.inbox {
+		if msg.From != "" {
+			reportedMembers[msg.From] = true
+		}
+	}
+
+	dm.batchingPoll = true
 	now := time.Now()
 	for name, m := range dm.members {
 		online := m.Online()
@@ -503,7 +510,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 				delete(dm.memberErrorStreak, name)
 				delete(dm.memberAutoMuted, name)
 				h.removeAttentionByKey("fuse:" + name)
-				if !firedHandoff {
+				if online && !firedHandoff && !reportedMembers[name] {
 					h.handleDeskTurnCompleted(name, m)
 				}
 			} else if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
@@ -521,6 +528,8 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	if len(res.inbox) > 0 {
 		h.handleDeskReports(res.inbox)
 	}
+	dm.batchingPoll = false
+	h.drainDeskWakeQueue()
 
 	if h.deskViewingMemberPage() {
 		h.refreshActiveMemberPageIfChanged()
@@ -602,6 +611,14 @@ func (h *Host) syncRemoteDeskApprovals() {
 		}
 	} else {
 		chosen = queue[0]
+		if wantID, ok := strings.CutPrefix(dm.focusedAttentionKey, "approval:"); ok && wantID != "" {
+			for _, item := range queue {
+				if item.approval.ID == wantID {
+					chosen = item
+					break
+				}
+			}
+		}
 	}
 	pa := chosen.approval
 	memberName := chosen.member.Name
@@ -711,7 +728,7 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		} else if dm.autonomy == setting.DeskAutonomyAssist {
 			pendingWakeups = append(pendingWakeups, deskWakeEvent{
 				display:     fmt.Sprintf("◉ Event · report from %s", msg.From),
-				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report read-only, summarize briefly, and call AskUserQuestion if there is a clear decision or next step for the user to choose.</desk-event>", msg.From, desk.FormatReport(msg)),
+				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report read-only, summarize briefly, and call AskUserQuestion if there is a user decision to gather (write tools remain disabled in this read-only wakeup; confirm the chosen plan without calling SessionSend/SessionControl).</desk-event>", msg.From, desk.FormatReport(msg)),
 				advisorOnly: true,
 			})
 		} else {

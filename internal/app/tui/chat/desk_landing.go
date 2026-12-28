@@ -56,10 +56,17 @@ func (l *DeskLanding) Render(ctx tui.RenderContext, width int) []string {
 		if cols < 40 {
 			inset = 1
 		}
-		cardW := max(16, cols-inset*2)
+		if cols < 20 {
+			inset = 0
+		}
+		cardW := cols - inset*2
+		if cardW < 6 {
+			inset = 0
+			cardW = max(1, cols)
+		}
 		pad := strings.Repeat(" ", inset)
 		bg := th.SurfaceBg
-		innerW := max(10, cardW-4)
+		innerW := max(1, cardW-4)
 
 		stripe := th.Focus
 		modeLabel := "manual"
@@ -82,16 +89,20 @@ func (l *DeskLanding) Render(ctx tui.RenderContext, width int) []string {
 		modePill := th.Style().Fg(modeFg).Bg(modeBg).Bold().Render(" " + modeLabel + " ")
 		leftHead := titlePart + modePill
 
-		var pulse []string
+		var rightParts []string
 		if l.state.ActiveCount > 0 {
-			pulse = append(pulse, fmt.Sprintf("%d active", l.state.ActiveCount))
+			rightParts = append(rightParts, th.Style().Fg(th.Muted).Bg(bg).Render(fmt.Sprintf("%d active", l.state.ActiveCount)))
 		} else {
-			pulse = append(pulse, "no active sessions")
+			rightParts = append(rightParts, th.Style().Fg(th.Muted).Bg(bg).Render("no active sessions"))
 		}
 		if l.state.OfflineCount > 0 {
-			pulse = append(pulse, fmt.Sprintf("%d offline", l.state.OfflineCount))
+			rightParts = append(rightParts, th.Style().Fg(th.Muted).Bg(bg).Render(fmt.Sprintf("%d offline", l.state.OfflineCount)))
 		}
-		rightHead := th.Style().Fg(th.Muted).Bg(bg).Render(strings.Join(pulse, " · "))
+		if l.state.PendingCount > 0 {
+			amber := adaptiveHex(th, "#FBBF24", "#B45309")
+			rightParts = append(rightParts, th.Style().Fg(amber).Bg(bg).Bold().Render(fmt.Sprintf("◉ %d pending", l.state.PendingCount)))
+		}
+		rightHead := strings.Join(rightParts, th.Style().Fg(th.Dim).Bg(bg).Render(" · "))
 
 		hint1 := "Ask Desk AI to inspect or coordinate sessions, or @name to message directly."
 		if l.state.ActiveCount == 0 {
@@ -99,18 +110,35 @@ func (l *DeskLanding) Render(ctx tui.RenderContext, width int) []string {
 		}
 		hint2 := "Shift+Tab cycles manual / assist / auto  ·  Alt+M browses sessions  ·  click any tab above"
 
-		l.modeHitRow = 2
-		l.modeHitStart = inset + 3 + ansi.Width(titlePart)
-		l.modeHitEnd = l.modeHitStart + ansi.Width(modePill)
+		rw := ansi.Width(rightHead)
+		availLeft := innerW
+		if rw > 0 && rw+4 < innerW {
+			availLeft = max(1, innerW-rw-2)
+		}
+		if cols >= 6 && ansi.Width(leftHead) <= availLeft {
+			l.modeHitRow = 2
+			l.modeHitStart = inset + 3 + ansi.Width(titlePart)
+			l.modeHitEnd = l.modeHitStart + ansi.Width(modePill)
+		} else {
+			l.modeHitRow = -1
+			l.modeHitStart = 0
+			l.modeHitEnd = 0
+		}
 
-		blank := renderCardSurfaceRow(th, stripe, bg, "▎", innerW, "")
+		clamp := func(row string) string {
+			if ansi.Width(row) > cols {
+				return ansi.Truncate(row, cols, "")
+			}
+			return row
+		}
+		blank := clamp(pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, ""))
 		return []string{
 			"",
-			pad + blank,
-			pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, composeSplitLineBg(th, bg, leftHead, rightHead, innerW)),
-			pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, th.Style().Fg(th.Text).Bg(bg).Render(ansi.Truncate(hint1, innerW, "…"))),
-			pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, th.Style().Fg(th.Muted).Bg(bg).Render(ansi.Truncate(hint2, innerW, "…"))),
-			pad + blank,
+			blank,
+			clamp(pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, composeSplitLineBg(th, bg, leftHead, rightHead, innerW))),
+			clamp(pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, th.Style().Fg(th.Text).Bg(bg).Render(ansi.Truncate(hint1, innerW, "…")))),
+			clamp(pad + renderCardSurfaceRow(th, stripe, bg, "▎", innerW, th.Style().Fg(th.Muted).Bg(bg).Render(ansi.Truncate(hint2, innerW, "…")))),
+			blank,
 			"",
 		}
 	})
