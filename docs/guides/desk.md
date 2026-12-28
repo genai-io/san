@@ -155,3 +155,28 @@ User:    Commit the fix
 [After compaction (while san desk is online)]
          Old <system-reminder> blocks stripped; one fresh <system-reminder source="desk"> restored cleanly.
 ```
+
+## Supervising External CLI Agents (Terminal Drivers)
+
+`san desk` can supervise third-party CLI coding agents—such as `claude`, `codex`, `agy`, `opencode`, `pi`, `aider`, and `gemini`—without modifying their configuration, prompts, or MCP setup by talking to terminal platform CLIs through a pluggable `TerminalBackend` interface. Built-in backends include **Rex** and **tmux** (probed concurrently; both can run side by side).
+
+- **Zero-dependency default**: if neither `rex` nor `tmux` is installed and running, terminal discovery stays silently off and native `san` supervision works unchanged.
+- **Two-tier model**:
+  - **Native `san` sessions** keep the full `~/.san/desk/` protocol (structured approvals, remote `/model`/`/mode`/`/thinking`, lock-free `events.jsonl` replay, `Peer`, and exact `recentFiles`). Native `san` sessions running inside Rex or tmux are matched by PID (never duplicated) and gain one-key focus jump.
+  - **Terminal-managed panes** (`[rex/claude]`, `[tmux/codex]`, etc.) are discovered automatically across local sessions, report live state (OSC 7501 `program_status` and event streams on Rex; process-tree and title signals on tmux), show live captured terminal output in member pages and `SessionInspect`, push sanitized input via `SessionSend` (with bracketed-paste safety), interrupt via `SessionControl(stop)` / `/stop` (`Ctrl+C`), and jump focus via `/focus` or `Ctrl+F`.
+- **Manual pane attach**: run `/attach` inside `san desk` to pick any non-agent pane across detected backends (such as a dev server or test runner), or `/drop <name>` to detach it without closing the terminal.
+- **Configuration** (`~/.san/settings.json`; `agents` appends extra process names on top of the built-in defaults):
+
+```json
+{
+  "desk": {
+    "terminal": {
+      "enabled": true,
+      "scope": "all",
+      "agents": ["my-agent"]
+    }
+  }
+}
+```
+
+Override via environment variables `SAN_DESK_TERMINAL=0|1` and `SAN_DESK_TERMINAL_SCOPE=all|current`.

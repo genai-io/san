@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -342,11 +343,30 @@ func (h *Host) evaluateDeskWatches(memberName string, m desk.Member) bool {
 			})
 			continue
 		}
-		if _, err := desk.SendToWithOrigin(w.Target, desk.OriginDeskAI, "handoff from "+srcLabel, w.Prompt); err != nil {
-			h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Watch %s failed to notify %s: %v", w.ID, w.Target, err), true)
+		watchID, watchTarget, watchPrompt, watchSrc := w.ID, w.Target, w.Prompt, srcLabel
+		if cur, ok := h.findDeskMember(watchTarget); ok && cur.IsTerminal() {
+			h.runDeskAsync(func() func() {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _, err := h.sendToDeskMember(sendCtx, watchTarget, desk.OriginDeskAI, "handoff from "+watchSrc, watchPrompt, false)
+				cancel()
+				return func() {
+					if err != nil {
+						h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Watch %s failed to notify %s: %v", watchID, watchTarget, err), true)
+						return
+					}
+					h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Watch %s fired: %s finished → sent to %s", watchID, watchSrc, watchTarget), true)
+				}
+			})
 			continue
 		}
-		h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Watch %s fired: %s finished → sent to %s", w.ID, srcLabel, w.Target), true)
+		sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err := h.sendToDeskMember(sendCtx, watchTarget, desk.OriginDeskAI, "handoff from "+watchSrc, watchPrompt, false)
+		cancel()
+		if err != nil {
+			h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Watch %s failed to notify %s: %v", watchID, watchTarget, err), true)
+			continue
+		}
+		h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Watch %s fired: %s finished → sent to %s", watchID, watchSrc, watchTarget), true)
 	}
 	for _, act := range actions {
 		if act.fire {

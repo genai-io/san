@@ -53,7 +53,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		AutoSkill:               skill,
 		SkillUpdate:             &yes,
 		AutoPilot:               AutoPilotSettings{Model: "openai/gpt"},
-		Desk:                    DeskSettings{AutoJoin: &yes},
+		Desk:                    DeskSettings{AutoJoin: &yes, Autonomy: "assist", Terminal: DeskTerminalSettings{Enabled: &yes, Scope: "current", Agents: []string{"custom"}}},
 		Recap:                   RecapSettings{AfterMinutes: 9, Turns: 7},
 		LastOperationMode:       "auto",
 	}
@@ -72,6 +72,8 @@ func TestCloneCopiesEveryField(t *testing.T) {
 	*dst.MCP.AutoDeferTools = 99
 	dst.DeferredTools["Cron"] = false
 	*dst.Desk.AutoJoin = false
+	*dst.Desk.Terminal.Enabled = false
+	dst.Desk.Terminal.Agents[0] = "mutated"
 	dst.Permissions.Allow[0] = "changed"
 	dst.Env["K"] = "changed"
 	dst.Models[SlotCompaction] = ModelConfig{Model: "changed"}

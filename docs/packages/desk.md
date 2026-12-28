@@ -64,6 +64,7 @@ Primary operations:
 - Host lifecycle: `ClaimDesk() error`, `ReleaseDesk()`, `HostOnline() bool`, `DeskInbox() []Message`, `PruneStale(maxAge time.Duration) []string`
 - Worker lifecycle: `BindSession(func() string)`, `Join(Member) (Member, error)`, `Reclaim(name) (Member, error)`, `Release()`, `Leave() error`, `Update(func(*Member)) error`, `Rename(newName) error`, `CheckMembership() Status`, `Current() (Member, bool)`, `Forget()`
 - Messaging & controls: `SendTo`, `SendToWithOrigin`, `SendPeer`, `FindMember`, `Broadcast`, `Report`, `Inbox`, `Delivered`, `SendConfigure`, `SendApprovalDecision`, `SendAbort`, `SendRecapRequest`, `Controls`, `ControlDone`, `RemoveMember`
+- Terminal drivers: `TerminalBackend`, `DiscoverTerminalBackends`, `TerminalCoordinator`, `RexBackend`, `TmuxBackend` (`internal/desk/terminal.go`, `internal/desk/terminal_rex.go`, `internal/desk/terminal_tmux.go`) — pluggable multi-backend external CLI supervision with PID deduplication, native `TerminalRef` enrichment, capture, sanitized push input, `Ctrl+C`, focus, and manual attach/detach
 - Live & recap snapshots: `WriteLive`, `ClearLive`, `ReadLive`, `WriteRecap`, `ReadRecap`
 - Framing & inspection: `SystemReminder`, `FormatInbound`, `FormatReport`, `FormatInspect`, `FormatBroadcastResult`, `MemberSummaryLine`, `MemberSummaryWithRecap`, `InspectSessionTail`
 
@@ -83,7 +84,8 @@ Primary operations:
 ## Tests
 
 ```
-internal/desk/desk_test.go    — host lock, join/update/reclaim/rename, Message/Control queues, broadcast, stale pruning, UTF-8 tail inspection, and framing escape tests.
+internal/desk/desk_test.go     — host lock, join/update/reclaim/rename, Message/Control queues, broadcast, stale pruning, UTF-8 tail inspection, and framing escape tests.
+internal/desk/terminal_test.go — TerminalCoordinator multi-backend reconciliation, PID dedup, native enrichment, attach/detach, capability bounds, and RexBackend/TmuxBackend CLI protocol tests.
 ```
 
 ## See Also

@@ -220,7 +220,7 @@ func (h *Host) joinDesk(preferredName, role string, hold, notify, explicit bool)
 }
 
 func (h *Host) startDeskPolling() {
-	if !h.running || h.isDeskHost() || h.dsk.pollStop != nil {
+	if !h.isRunning() || h.isDeskHost() || h.dsk.pollStop != nil {
 		return
 	}
 	if _, ok := desk.Current(); !ok {

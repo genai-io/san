@@ -37,7 +37,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 | `/autopilot` | Configure the autopilot copilot (steers, system prompt, mission) |
 | `/goal` | State a goal and let autopilot drive until it's met (`/goal <text>`, `/goal clear`) |
 | `/name` | Name this session and its Desk/peer handle (`--role TEXT`) |
-| `/desk` | Manage Desk & peer session registration (`/desk`, `/desk hold on\|off`, `/desk off`). Inside `san desk`, `/brief`, `/name`, `/drop`, `/stop`, `/autonomy`, `/all`, and `/all?` are also available |
+| `/desk` | Manage Desk & peer session registration (`/desk`, `/desk hold on\|off`, `/desk off`). Inside `san desk`, `/brief`, `/attach`, `/focus`, `/name`, `/drop`, `/stop`, `/autonomy`, `/all`, and `/all?` are also available |
 | `/quit` | Exit the application (`/exit` also works) |
 
 `/reflect memory` replaces `/memory update`; the old command is no longer accepted.

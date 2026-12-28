@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/setting"
 )
@@ -17,6 +20,9 @@ func (h *Host) persistDeskAnnotation(text string) {
 }
 
 func deskSendStatusTag(m desk.Member) string {
+	if m.IsTerminal() {
+		return "sent · " + m.Terminal.Backend
+	}
 	if !m.Online() {
 		return "queued · offline"
 	}
@@ -24,6 +30,133 @@ func deskSendStatusTag(m desk.Member) string {
 		return "queued · hold"
 	}
 	return ""
+}
+
+func (h *Host) sendToDeskMember(ctx context.Context, target, origin, subject, body string, requireReply bool) (desk.Member, string, error) {
+	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+		coord := h.deskTerminalCoordinator()
+		if coord == nil {
+			return m, "", fmt.Errorf("terminal backend unavailable for %q", m.Name)
+		}
+		if err := coord.SendText(ctx, m, body); err != nil {
+			return m, "", err
+		}
+		h.kickDeskTerminalPoll()
+		return m, "sent via " + m.Terminal.Backend, nil
+	}
+	var (
+		m   desk.Member
+		err error
+	)
+	if requireReply {
+		m, err = desk.SendToWithReply(target, origin, subject, body, true)
+	} else {
+		m, err = desk.SendToWithOrigin(target, origin, subject, body)
+	}
+	if err != nil {
+		return m, "", err
+	}
+	status := "delivered"
+	if !m.Online() {
+		status = "queued offline"
+	} else if m.Hold {
+		status = "queued hold"
+	}
+	return m, status, nil
+}
+
+func (h *Host) stopDeskMember(ctx context.Context, target string) error {
+	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+		coord := h.deskTerminalCoordinator()
+		if coord == nil {
+			return fmt.Errorf("terminal backend unavailable for %q", m.Name)
+		}
+		if err := coord.SendInterrupt(ctx, m); err != nil {
+			return err
+		}
+		h.kickDeskTerminalPoll()
+		return nil
+	}
+	_, err := desk.SendAbort(target)
+	return err
+}
+
+func (h *Host) configureDeskMember(target string, patch desk.ConfigurePatch) (online bool, isTerminal bool, err error) {
+	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+		coord := h.deskTerminalCoordinator()
+		if coord == nil {
+			return false, true, fmt.Errorf("terminal backend unavailable for %q", m.Name)
+		}
+		newName := strings.TrimPrefix(strings.TrimSpace(patch.NewName), "@")
+		if newName != "" && !strings.EqualFold(newName, m.Name) {
+			if _, exists := h.findDeskMember(newName); exists {
+				return true, true, fmt.Errorf("%q is already taken on desk", newName)
+			}
+		}
+		if err := coord.Configure(m.Name, patch); err != nil {
+			return true, true, err
+		}
+		return true, true, nil
+	}
+	online, err = desk.SendConfigure(target, patch)
+	return online, false, err
+}
+
+func (h *Host) removeDeskMember(target string) error {
+	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+		coord := h.deskTerminalCoordinator()
+		if coord == nil {
+			return fmt.Errorf("terminal backend unavailable for %q", m.Name)
+		}
+		return coord.Detach(m.Name)
+	}
+	return desk.RemoveMember(target)
+}
+
+func (h *Host) focusDeskMember(ctx context.Context, target string) error {
+	m, ok := h.findDeskMember(target)
+	if !ok {
+		return fmt.Errorf("session %q not found on Desk", target)
+	}
+	if m.Terminal == nil {
+		return fmt.Errorf("session %q is not linked to a terminal pane", m.Name)
+	}
+	coord := h.deskTerminalCoordinator()
+	if coord == nil {
+		return fmt.Errorf("terminal backend unavailable")
+	}
+	return coord.Focus(ctx, m)
+}
+
+func (h *Host) broadcastToTerminalMembers(ctx context.Context, body, groupTag string) (sent, awaiting, errs []string) {
+	coord := h.deskTerminalCoordinator()
+	if coord == nil {
+		return nil, nil, nil
+	}
+	for _, m := range h.deskAllMembers() {
+		if !m.IsTerminal() || !m.Online() {
+			continue
+		}
+		if groupTag != "" && m.Group != groupTag {
+			continue
+		}
+		if !coord.IsKnownAgent(m.Agent) {
+			continue
+		}
+		if m.State == desk.Approval {
+			awaiting = append(awaiting, m.Name)
+			continue
+		}
+		if err := coord.SendText(ctx, m, body); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", m.Name, err))
+			continue
+		}
+		sent = append(sent, m.Name)
+	}
+	if len(sent) > 0 {
+		h.kickDeskTerminalPoll()
+	}
+	return sent, awaiting, errs
 }
 
 func (h *Host) handleDeskDirectSubmission(text string) bool {
@@ -37,7 +170,36 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 
 	if h.deskViewingMemberPage() {
 		target := dm.activePage
-		m, err := desk.SendToWithOrigin(target, desk.OriginUser, "", text)
+		if cur, ok := h.findDeskMember(target); ok && cur.IsTerminal() {
+			h.runDeskAsync(func() func() {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				m, _, err := h.sendToDeskMember(sendCtx, target, desk.OriginUser, "", text, false)
+				cancel()
+				return func() {
+					if h.deskMode == nil || h.deskMode.activePage != target {
+						return
+					}
+					if err != nil {
+						h.view.Document.Append(chat.NewAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err)))
+					} else {
+						h.recordDeskSentPrompt(m.Name, text)
+						out := chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m))
+						h.view.Document.Append(out)
+						h.deskMode.memberCache.pendingOutbound = append(h.deskMode.memberCache.pendingOutbound, out)
+					}
+					if h.view.Transcript.PinnedBottom() {
+						h.view.Transcript.ScrollToBottom()
+					}
+					if h.engine != nil {
+						h.engine.RequestRender()
+					}
+				}
+			})
+			return true
+		}
+		sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m, _, err := h.sendToDeskMember(sendCtx, target, desk.OriginUser, "", text, false)
+		cancel()
 		if err != nil {
 			h.view.Document.Append(chat.NewAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err)))
 			return true
@@ -65,8 +227,31 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 			h.runDeskBroadcast(body, false)
 			return true
 		}
-		if _, exists := dm.members[head]; exists {
-			m, err := desk.SendToWithOrigin(head, desk.OriginUser, "", body)
+		if cur, exists := dm.members[head]; exists {
+			if cur.IsTerminal() {
+				h.runDeskAsync(func() func() {
+					sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					m, _, err := h.sendToDeskMember(sendCtx, head, desk.OriginUser, "", body, false)
+					cancel()
+					return func() {
+						if err != nil {
+							h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", head, err), true)
+							return
+						}
+						h.recordDeskSentPrompt(m.Name, body)
+						tag := deskSendStatusTag(m)
+						h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
+						h.persistDeskAnnotation(chat.FormatDeskOutboundAnnotation(m.Name, body, tag))
+						if h.engine != nil {
+							h.engine.RequestRender()
+						}
+					}
+				})
+				return true
+			}
+			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			m, _, err := h.sendToDeskMember(sendCtx, head, desk.OriginUser, "", body, false)
+			cancel()
 			if err != nil {
 				h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", head, err), true)
 				return true
@@ -112,7 +297,27 @@ func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 			h.registerBroadcastTracker(res.BroadcastID, recipients)
 		}
 	}
-	h.addAnnotation(chat.AnnotationInfo, desk.FormatBroadcastResult(res))
+	h.runDeskAsync(func() func() {
+		sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		termSent, termAwaiting, termErrs := h.broadcastToTerminalMembers(sendCtx, body, "")
+		cancel()
+		return func() {
+			if len(termSent) > 0 {
+				res.Delivered = append(res.Delivered, termSent...)
+			}
+			if len(termAwaiting) > 0 {
+				res.Awaiting = append(res.Awaiting, termAwaiting...)
+			}
+			msg := desk.FormatBroadcastResult(res)
+			if len(termErrs) > 0 {
+				msg += "\n  terminal errors: " + strings.Join(termErrs, "; ")
+			}
+			h.addAnnotation(chat.AnnotationInfo, msg)
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+		}
+	})
 }
 
 func (h *Host) handleDeskRenameCommand(rawArgs string) {
@@ -140,7 +345,7 @@ func (h *Host) handleDeskRenameCommand(rawArgs string) {
 		return
 	}
 	patch := desk.ConfigurePatch{NewName: newName, Role: role}
-	online, err := desk.SendConfigure(oldName, patch)
+	online, isTerm, err := h.configureDeskMember(oldName, patch)
 	if err != nil {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Update failed: %v", err))
 		return
@@ -154,7 +359,10 @@ func (h *Host) handleDeskRenameCommand(rawArgs string) {
 	if role != "" {
 		desc = append(desc, "role: "+role)
 	}
-	if online {
+	if isTerm {
+		h.applyLocalDeskMemberConfigure(oldName, patch)
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Updated terminal session: %s", strings.Join(desc, " · ")))
+	} else if online {
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Requested update: %s (takes effect within 1s)", strings.Join(desc, " · ")))
 	} else {
 		h.applyLocalDeskMemberConfigure(oldName, patch)
@@ -262,7 +470,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 			return
 		}
 		matchedKeep := 0
-		for _, m := range desk.Members() {
+		for _, m := range h.deskAllMembers() {
 			if keep[m.Name] {
 				matchedKeep++
 			} else {
@@ -285,7 +493,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 
 	var removed, errs []string
 	for _, name := range targets {
-		if err := desk.RemoveMember(name); err != nil {
+		if err := h.removeDeskMember(name); err != nil {
 			errs = append(errs, fmt.Sprintf("%s (%v)", name, err))
 		} else {
 			removed = append(removed, name)
@@ -305,7 +513,7 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 }
 
 func (h *Host) handleDeskBriefCommand() {
-	members := desk.Members()
+	members := h.deskAllMembers()
 	if len(members) == 0 {
 		h.addAnnotation(chat.AnnotationInfo, "Desk is empty. Start `san` in any terminal or run `/desk` inside an existing session.")
 		return
@@ -353,22 +561,28 @@ func (h *Host) handleDeskStopCommand(rawArgs string) {
 		h.addAnnotation(chat.AnnotationInfo, "Usage: /stop <member1> [member2...] (or /stop while viewing a session page)")
 		return
 	}
-	var stopped, errs []string
-	for _, name := range targets {
-		if _, err := desk.SendAbort(name); err != nil {
-			errs = append(errs, fmt.Sprintf("%s (%v)", name, err))
-		} else {
-			stopped = append(stopped, name)
+	h.runDeskAsync(func() func() {
+		var stopped, errs []string
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, name := range targets {
+			if err := h.stopDeskMember(stopCtx, name); err != nil {
+				errs = append(errs, fmt.Sprintf("%s (%v)", name, err))
+			} else {
+				stopped = append(stopped, name)
+			}
 		}
-	}
-	var parts []string
-	if len(stopped) > 0 {
-		parts = append(parts, "Sent interrupt to: "+strings.Join(stopped, ", "))
-	}
-	if len(errs) > 0 {
-		parts = append(parts, "Errors: "+strings.Join(errs, "; "))
-	}
-	h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
+		return func() {
+			var parts []string
+			if len(stopped) > 0 {
+				parts = append(parts, "Sent interrupt to: "+strings.Join(stopped, ", "))
+			}
+			if len(errs) > 0 {
+				parts = append(parts, "Errors: "+strings.Join(errs, "; "))
+			}
+			h.recordDeskEvent(chat.AnnotationInfo, strings.Join(parts, "\n"), true)
+		}
+	})
 }
 
 func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
@@ -389,6 +603,155 @@ func (h *Host) handleDeskAutonomyCommand(rawArgs string) {
 	}
 	h.setDeskAutonomy(next)
 	h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Desk autonomy · %s", next), false)
+}
+
+func (h *Host) handleDeskFocusCommand(rawArgs string) {
+	dm := h.deskMode
+	if dm == nil || !h.isDeskHost() {
+		h.addAnnotation(chat.AnnotationWarning, "/focus is only available inside san desk.")
+		return
+	}
+	target := strings.TrimPrefix(strings.TrimSpace(rawArgs), "@")
+	if target == "" && h.deskViewingMemberPage() {
+		target = dm.activePage
+	}
+	if target == "" {
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /focus <member> (or /focus / Ctrl+F while viewing a session page)")
+		return
+	}
+	h.runDeskAsync(func() func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := h.focusDeskMember(ctx, target)
+		cancel()
+		return func() {
+			if err != nil {
+				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Focus failed: %v", err))
+				return
+			}
+			h.showStatus("Focused " + target + " in terminal")
+		}
+	})
+}
+
+func (h *Host) handleDeskAttachCommand(rawArgs string) {
+	dm := h.deskMode
+	if dm == nil || !h.isDeskHost() {
+		h.addAnnotation(chat.AnnotationWarning, "/attach is only available inside san desk.")
+		return
+	}
+	coord := h.deskTerminalCoordinator()
+	if coord == nil {
+		h.addAnnotation(chat.AnnotationInfo, "No terminal backend detected (start Rex or tmux to discover or attach panes).")
+		return
+	}
+	arg := strings.TrimSpace(rawArgs)
+	if arg != "" {
+		if err := coord.Attach(arg); err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Attach failed: %v", err))
+			return
+		}
+		h.syncDeskTerminalNow()
+		h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Attached terminal pane %s", arg), true)
+		return
+	}
+
+	h.runDeskAsync(func() func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		cands, err := coord.Candidates(ctx, desk.Members())
+		cancel()
+		return func() {
+			if err != nil {
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Could not list terminal panes: %v", err))
+				return
+			}
+			if len(cands) == 0 {
+				h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("No other terminal panes found (%s).", coord.BackendName()))
+				return
+			}
+			nativeByKey := make(map[string]string, len(cands))
+			rows := make([]overlay.ListRow, 0, len(cands))
+			for _, c := range cands {
+				key := c.Pane.Key()
+				var meta []string
+				if c.Pane.Backend != "" {
+					meta = append(meta, c.Pane.Backend)
+				}
+				if c.Pane.SessionLabel != "" {
+					meta = append(meta, c.Pane.SessionLabel)
+				}
+				meta = append(meta, c.Agent)
+				stateLabel := "pane"
+				enabled := false
+				switch {
+				case c.NativeName != "":
+					stateLabel = "native:" + c.NativeName
+					nativeByKey[key] = c.NativeName
+					enabled = true
+				case c.Attached:
+					stateLabel = "attached"
+					enabled = true
+				case c.AutoAgent:
+					stateLabel = "auto"
+					enabled = true
+				}
+				title := c.Pane.Title
+				if title == "" {
+					title = c.Pane.Label
+				}
+				rows = append(rows, overlay.ListRow{
+					ID:          key,
+					Name:        c.Agent + " (" + c.Pane.PaneID + ")",
+					Meta:        strings.Join(meta, " · "),
+					StateLabel:  stateLabel,
+					Description: title,
+					Hint:        shortenHomePath(c.Pane.CWD),
+					Enabled:     enabled,
+				})
+			}
+			panel := overlay.NewListPanel(rows, overlay.ListPanelOptions{
+				Glyph:          "⊞",
+				Title:          "Attach Terminal Pane",
+				Tagline:        "supervise panes from " + coord.BackendName(),
+				Searchable:     true,
+				ShowStatusDot:  true,
+				ShowInlineDesc: true,
+				SearchHint:     "Filter panes…",
+				EmptyMessage:   "No terminal panes found",
+				Hints:          "↑/↓ navigate · Enter attach · Esc close",
+				OnAction: func(row overlay.ListRow, _ string) {
+					h.dismissOverlay()
+					if nativeName := nativeByKey[row.ID]; nativeName != "" {
+						h.selectDeskPage(nativeName)
+						return
+					}
+					if err := coord.Attach(row.ID); err != nil {
+						h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Attach failed: %v", err))
+						return
+					}
+					h.syncDeskTerminalNow()
+					h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Attached terminal pane %s", row.ID), true)
+				},
+				OnCancel: h.dismissOverlay,
+			})
+			h.showCardOverlaySized(panel, 94, 136, 90)
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+		}
+	})
+}
+
+func (h *Host) syncDeskTerminalNow() {
+	coord := h.deskTerminalCoordinator()
+	if coord == nil {
+		return
+	}
+	if !h.isRunning() {
+		res := pollDeskHostOffUI(context.Background(), coord)
+		h.handleDeskHostPoll(res)
+		return
+	}
+	h.kickDeskTerminalPoll()
 }
 
 func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {

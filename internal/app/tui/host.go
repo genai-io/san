@@ -182,7 +182,8 @@ type Host struct {
 	cronStop                chan struct{}
 	dsk                     deskWorkerState
 	deskMode                *deskHostState
-	running                 bool
+	running                 atomic.Bool
+	wasStarted              atomic.Bool
 	terminal                term.Terminal
 	pendingImages           map[int]core.Attachment
 	nextImageID             int
@@ -554,10 +555,40 @@ func (h *Host) Engine() *tui.App { return h.engine }
 // View exposes the root View for tests.
 func (h *Host) View() *View { return h.view }
 
+func (h *Host) isRunning() bool {
+	return h != nil && h.running.Load()
+}
+
+// runDeskAsync executes blocking off-UI work (such as external terminal CLI calls)
+// in a background goroutine while the TUI is running, marshaling the returned UI
+// callback back onto the engine loop. In headless unit tests (!isRunning), it
+// runs synchronously.
+func (h *Host) runDeskAsync(work func() func()) {
+	if !h.isRunning() {
+		if apply := work(); apply != nil {
+			apply()
+		}
+		return
+	}
+	go func() {
+		apply := work()
+		if apply == nil || h.engine == nil || !h.isRunning() {
+			return
+		}
+		h.engine.Update(func() {
+			if !h.isRunning() {
+				return
+			}
+			apply()
+		})
+	}()
+}
+
 // Run starts the spinner loop, optional initial prompt, and blocks on tui.App.Run.
 func (h *Host) Run(ctx context.Context) error {
-	h.running = true
-	defer func() { h.running = false }()
+	h.wasStarted.Store(true)
+	h.running.Store(true)
+	defer h.running.Store(false)
 	h.executeStartupHooks()
 	h.startSpinnerLoop()
 	defer h.stopSpinnerLoop()

@@ -1710,3 +1710,209 @@ func TestDeskToolGroupHostBatchingAndUngroupAttribution(t *testing.T) {
 		t.Fatalf("expected common prior group shop for succeeded member web: %q", singleRes.Content.Text())
 	}
 }
+
+type fakeHostTerminalBackend struct {
+	panes       []desk.TerminalPane
+	captured    map[string]string
+	sent        []string
+	interrupted []string
+	focused     []string
+}
+
+func (f *fakeHostTerminalBackend) Name() string                   { return "rex" }
+func (f *fakeHostTerminalBackend) Available(context.Context) bool { return true }
+func (f *fakeHostTerminalBackend) ListPanes(context.Context, desk.TerminalScope) ([]desk.TerminalPane, error) {
+	return append([]desk.TerminalPane(nil), f.panes...), nil
+}
+func (f *fakeHostTerminalBackend) Capture(_ context.Context, paneID string, _, _ int) (string, error) {
+	return f.captured[paneID], nil
+}
+func (f *fakeHostTerminalBackend) SendText(_ context.Context, paneID, text string) error {
+	f.sent = append(f.sent, paneID+":"+text)
+	return nil
+}
+func (f *fakeHostTerminalBackend) SendInterrupt(_ context.Context, paneID string) error {
+	f.interrupted = append(f.interrupted, paneID)
+	return nil
+}
+func (f *fakeHostTerminalBackend) Focus(_ context.Context, sessionID, paneID string) error {
+	f.focused = append(f.focused, sessionID+"/"+paneID)
+	return nil
+}
+func (f *fakeHostTerminalBackend) WatchEvents(ctx context.Context, _ desk.TerminalScope, _ func(desk.TerminalEvent)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestDeskHostTerminalBackendLifecycle(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("SAN_CONFIG_DIR", filepath.Join(tmp, ".san"))
+
+	desk.BindSession(func() string { return "sess-native-api" })
+	defer desk.BindSession(nil)
+	if _, err := desk.Join(desk.Member{Name: "api", Role: "API server", Cwd: "/tmp/api"}); err != nil {
+		t.Fatalf("desk.Join: %v", err)
+	}
+	defer func() { _ = desk.Leave() }()
+
+	nativePID := os.Getpid()
+	backend := &fakeHostTerminalBackend{
+		panes: []desk.TerminalPane{
+			{
+				Backend:      "rex",
+				SessionID:    "session:1",
+				SessionLabel: "San",
+				PaneID:       "block:native-api",
+				PID:          nativePID,
+				ProcessName:  "san",
+				CWD:          "/tmp/api",
+				Alive:        true,
+			},
+			{
+				Backend:      "rex",
+				SessionID:    "session:1",
+				SessionLabel: "San",
+				PaneID:       "block:claude-ui",
+				PID:          88001,
+				ProcessName:  "claude",
+				Title:        "Checkout UI",
+				CWD:          "/tmp/web",
+				State:        desk.Working,
+				StatusText:   "Editing Cart.tsx",
+				Alive:        true,
+			},
+			{
+				Backend:      "rex",
+				SessionID:    "session:2",
+				SessionLabel: "Ops",
+				PaneID:       "block:zsh-logs",
+				PID:          88002,
+				ProcessName:  "zsh",
+				Title:        "dev logs",
+				CWD:          "/tmp/ops",
+				Alive:        true,
+			},
+		},
+		captured: map[string]string{
+			"block:claude-ui": "$ vitest run\nPASS src/Cart.test.tsx (14 tests)",
+			"block:zsh-logs":  "listening on :8080",
+		},
+	}
+
+	t.Setenv("SAN_DESK_TERMINAL", "0")
+	h, err := NewHost(t.TempDir(), Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Mode:     tui.ModeFullscreen,
+		Terminal: term.NewHeadless(120, 35),
+	})
+	if err != nil {
+		t.Fatalf("NewHost DeskHost: %v", err)
+	}
+	defer func() { _ = h.Close() }()
+	h.deskMode.termCoord = desk.NewTerminalCoordinator(backend, desk.TerminalCoordinatorConfig{Scope: desk.TerminalScopeAll})
+	h.syncDeskTerminalNow()
+
+	// Native san matched by PID gets TerminalRef without duplication; claude auto-discovered; zsh not yet attached.
+	if len(h.deskMode.members) != 2 {
+		t.Fatalf("expected 2 members (api + claude-web), got %+v", h.deskMode.members)
+	}
+	if m := h.deskMode.members["api"]; m.Terminal == nil || m.Terminal.PaneID != "block:native-api" {
+		t.Fatalf("expected native api enriched with Rex TerminalRef, got %+v", m)
+	}
+	if m := h.deskMode.members["claude-web"]; !m.IsTerminal() || m.Badge() != "rex/claude" {
+		t.Fatalf("unexpected claude terminal member: %+v", m)
+	}
+
+	// SessionInspect overview + single terminal screen capture.
+	ovRes, err := h.execSessionInspect(t.Context(), sessionInspectArgs{})
+	if err != nil {
+		t.Fatalf("SessionInspect overview: %v", err)
+	}
+	if txt := ovRes.Content.Text(); !strings.Contains(txt, "claude-web") || !strings.Contains(txt, "[rex/claude]") {
+		t.Fatalf("overview missing terminal agent: %q", txt)
+	}
+	oneRes, err := h.execSessionInspect(t.Context(), sessionInspectArgs{Name: "claude-web"})
+	if err != nil {
+		t.Fatalf("SessionInspect(claude-web): %v", err)
+	}
+	if txt := oneRes.Content.Text(); !strings.Contains(txt, "PASS src/Cart.test.tsx") || !strings.Contains(txt, `untrusted="true"`) {
+		t.Fatalf("unexpected terminal inspect output: %q", txt)
+	}
+
+	// SessionSend pushes directly to Rex; broadcast reaches both native + terminal.
+	sendRes, err := h.execSessionSend(t.Context(), sessionSendArgs{To: []string{"claude-web"}, Message: "run lint"})
+	if err != nil {
+		t.Fatalf("SessionSend: %v", err)
+	}
+	if txt := sendRes.Content.Text(); !strings.Contains(txt, "sent via rex") {
+		t.Fatalf("SessionSend receipt = %q, want sent via rex", txt)
+	}
+	if len(backend.sent) != 1 || backend.sent[0] != "block:claude-ui:run lint" {
+		t.Fatalf("backend.sent = %v", backend.sent)
+	}
+	if _, err := h.execSessionSend(t.Context(), sessionSendArgs{To: []string{"all"}, Message: "status check"}); err != nil {
+		t.Fatalf("SessionSend(all): %v", err)
+	}
+	if len(backend.sent) != 2 || backend.sent[1] != "block:claude-ui:status check" {
+		t.Fatalf("expected broadcast to reach terminal member, backend.sent = %v", backend.sent)
+	}
+
+	// SessionControl: stop sends Ctrl+C; model update fails cleanly; rename/group succeed.
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "stop", Names: []string{"claude-web"}}); err != nil {
+		t.Fatalf("SessionControl(stop): %v", err)
+	}
+	if len(backend.interrupted) != 1 || backend.interrupted[0] != "block:claude-ui" {
+		t.Fatalf("backend.interrupted = %v", backend.interrupted)
+	}
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"claude-web"}, Model: "opus"}); err == nil {
+		t.Fatal("expected error updating model on terminal session")
+	}
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "update", Names: []string{"claude-web"}, NewName: "api"}); err == nil {
+		t.Fatal("expected error renaming terminal session to existing native session name")
+	}
+	if _, err := h.execSessionControl(t.Context(), sessionControlArgs{Action: "group", Names: []string{"claude-web"}, Group: "fe"}); err != nil {
+		t.Fatalf("SessionControl(group): %v", err)
+	}
+	if h.deskMode.members["claude-web"].Group != "fe" {
+		t.Fatalf("expected group=fe on claude-web, got %q", h.deskMode.members["claude-web"].Group)
+	}
+
+	// Broadcast must skip Approval-blocked terminal panes and manually attached non-agent shells.
+	h.handleDeskAttachCommand("block:zsh-logs")
+	if len(h.deskMode.members) != 3 {
+		t.Fatalf("expected 3 members after /attach, got %+v", h.deskMode.members)
+	}
+	backend.panes[1].State = desk.Approval
+	h.syncDeskTerminalNow()
+	prevSent := len(backend.sent)
+	bcRes, err := h.execSessionSend(t.Context(), sessionSendArgs{To: []string{"all"}, Message: "do not approve"})
+	if err != nil {
+		t.Fatalf("SessionSend(all) with blocked terminal: %v", err)
+	}
+	if len(backend.sent) != prevSent {
+		t.Fatalf("broadcast pushed text into Approval-blocked agent or zsh shell: %v", backend.sent[prevSent:])
+	}
+	if txt := bcRes.Content.Text(); !strings.Contains(txt, "awaiting approval: claude-web") {
+		t.Fatalf("expected claude-web reported as awaiting approval, got %q", txt)
+	}
+	backend.panes[1].State = desk.Working
+	h.syncDeskTerminalNow()
+
+	// Opening terminal member page renders captured screen; /focus jumps to both terminal and native Rex panes.
+	h.selectDeskPage("claude-web")
+	if len(h.view.Document.Children()) < 2 {
+		t.Fatalf("expected header + terminal snapshot nodes, got %d", len(h.view.Document.Children()))
+	}
+	h.handleDeskFocusCommand("claude-web")
+	h.handleDeskFocusCommand("api")
+	if len(backend.focused) != 2 || backend.focused[0] != "session:1/block:claude-ui" || backend.focused[1] != "session:1/block:native-api" {
+		t.Fatalf("backend.focused = %v", backend.focused)
+	}
+
+	// /drop detaches the attached shell pane cleanly.
+	h.handleDeskDropCommand("zsh-ops")
+	if _, exists := h.deskMode.members["zsh-ops"]; exists {
+		t.Fatal("expected zsh-ops detached after /drop")
+	}
+}
