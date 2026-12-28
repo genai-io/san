@@ -39,7 +39,8 @@ func NewRexBackend() *RexBackend {
 	}
 }
 
-func (r *RexBackend) Name() string { return "rex" }
+func (r *RexBackend) Name() string        { return "rex" }
+func (r *RexBackend) StreamsEvents() bool { return true }
 
 func (r *RexBackend) runCmd(ctx context.Context, stdin string, args ...string) ([]byte, error) {
 	if r.run != nil {
@@ -280,6 +281,9 @@ func (r *RexBackend) resolveCurrentSessionID(ctx context.Context) string {
 }
 
 func (r *RexBackend) listSessions(ctx context.Context, scope TerminalScope) ([]rexSession, error) {
+	if scope == TerminalScopeCurrent && r.selfBlockID == "" {
+		return nil, nil
+	}
 	out, err := r.runCmd(ctx, "", "ls", "--json")
 	if err != nil {
 		return nil, err

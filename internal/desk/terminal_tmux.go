@@ -305,8 +305,8 @@ func extractScriptToken(args string) string {
 
 func hasSpinnerRune(s string) bool {
 	for _, r := range s {
-		// Unicode Braille Patterns U+2800..U+28FF used by Claude Code / CLI spinners.
-		if r >= 0x2800 && r <= 0x28FF {
+		// Non-blank Unicode Braille Patterns U+2801..U+28FF used by CLI spinners.
+		if r >= 0x2801 && r <= 0x28FF {
 			return true
 		}
 	}
@@ -360,11 +360,17 @@ func (t *TmuxBackend) Capture(ctx context.Context, paneID string, maxLines, maxB
 	if paneID == "" || strings.HasPrefix(paneID, "-") {
 		return "", fmt.Errorf("invalid pane ID %q", paneID)
 	}
-	historyLines := maxLines
-	if historyLines <= 0 || historyLines < 200 {
-		historyLines = 200
+	// Small tail captures (e.g. status probes) inspect only the visible pane
+	// viewport so scrolled-off approval prompts never trigger false positives.
+	args := []string{"capture-pane", "-p", "-J", "-t", paneID}
+	if maxLines <= 0 || maxLines > 20 {
+		historyLines := maxLines
+		if historyLines < 200 {
+			historyLines = 200
+		}
+		args = append(args, "-S", fmt.Sprintf("-%d", historyLines))
 	}
-	out, err := t.runCmd(ctx, "", "capture-pane", "-p", "-J", "-t", paneID, "-S", fmt.Sprintf("-%d", historyLines))
+	out, err := t.runCmd(ctx, "", args...)
 	if err != nil {
 		return "", err
 	}

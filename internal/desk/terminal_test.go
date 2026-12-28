@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -662,5 +663,348 @@ func TestTerminalReviewRegressions(t *testing.T) {
 	}
 	if !deletedBuf {
 		t.Fatal("expected tmux delete-buffer cleanup with live context after paste-buffer cancellation")
+	}
+}
+
+type fakeStreamingBackend struct {
+	fakeTermBackend
+	listCalls    int
+	captureCalls int
+	evCh         chan TerminalEvent
+	watchStarted chan struct{}
+	mu           sync.Mutex
+}
+
+func (f *fakeStreamingBackend) StreamsEvents() bool { return true }
+
+func (f *fakeStreamingBackend) ListPanes(ctx context.Context, scope TerminalScope) ([]TerminalPane, error) {
+	f.mu.Lock()
+	f.listCalls++
+	f.mu.Unlock()
+	return f.fakeTermBackend.ListPanes(ctx, scope)
+}
+
+func (f *fakeStreamingBackend) Capture(ctx context.Context, paneID string, maxLines, maxBytes int) (string, error) {
+	f.mu.Lock()
+	f.captureCalls++
+	f.mu.Unlock()
+	return f.fakeTermBackend.Capture(ctx, paneID, maxLines, maxBytes)
+}
+
+func (f *fakeStreamingBackend) WatchEvents(ctx context.Context, _ TerminalScope, onEvent func(TerminalEvent)) error {
+	if f.watchStarted != nil {
+		select {
+		case <-f.watchStarted:
+		default:
+			close(f.watchStarted)
+		}
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case ev := <-f.evCh:
+			if onEvent != nil {
+				onEvent(ev)
+			}
+		}
+	}
+}
+
+func TestEventStreamingIdlePollThrottling(t *testing.T) {
+	now := time.Date(2026, 12, 28, 21, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+
+	b := &fakeStreamingBackend{
+		fakeTermBackend: fakeTermBackend{
+			name: "rex",
+			panes: []TerminalPane{{
+				Backend: "rex", SessionID: "s1", PaneID: "block:1",
+				PID: 5001, ProcessName: "claude", CWD: "/tmp/app", State: Idle, Alive: true,
+			}},
+			captured: map[string]string{
+				"block:1": "Do you want to proceed?\n1. Yes\n2. No (esc to cancel)",
+			},
+		},
+		evCh:         make(chan TerminalEvent, 4),
+		watchStarted: make(chan struct{}),
+	}
+
+	coord := NewTerminalCoordinator(b, TerminalCoordinatorConfig{
+		Now:               getNow,
+		EventPollInterval: 5 * time.Second,
+	})
+	ctx := context.Background()
+
+	// Without active WatchEvents, every Sync runs ListPanes.
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync 1: %v", err)
+	}
+	advance(time.Second)
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync 2: %v", err)
+	}
+	b.mu.Lock()
+	calls, capCalls := b.listCalls, b.captureCalls
+	b.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("expected 2 unthrottled ListPanes calls before WatchEvents, got %d", calls)
+	}
+	if capCalls != 0 {
+		t.Fatalf("expected 0 screen-probe captures for EventStreamingBackend, got %d", capCalls)
+	}
+
+	// Start WatchEvents: Sync within 5s reuses cache with 0 extra ListPanes calls.
+	watchCtx, watchCancel := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	notified := make(chan struct{}, 2)
+	go func() {
+		defer close(watchDone)
+		_ = coord.WatchEvents(watchCtx, func(TerminalEvent) {
+			notified <- struct{}{}
+		})
+	}()
+	<-b.watchStarted
+
+	advance(time.Second)
+	members, err := coord.Sync(ctx, nil)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("throttled Sync = (%+v, %v)", members, err)
+	}
+	b.mu.Lock()
+	calls = b.listCalls
+	b.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("expected cached Sync to skip ListPanes (still 2), got %d", calls)
+	}
+
+	// Incoming session-level event (empty PaneID) still marks backend dirty -> next Sync refreshes immediately.
+	b.evCh <- TerminalEvent{Kind: "session_created"}
+	<-notified
+	advance(500 * time.Millisecond)
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync after session event: %v", err)
+	}
+	b.mu.Lock()
+	calls = b.listCalls
+	b.mu.Unlock()
+	if calls != 3 {
+		t.Fatalf("expected dirty Sync after session_created event to call ListPanes (3), got %d", calls)
+	}
+
+	// SendText marks backend dirty -> next Sync refreshes immediately.
+	if err := coord.SendText(ctx, members[0], "status"); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	advance(500 * time.Millisecond)
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync after SendText: %v", err)
+	}
+	b.mu.Lock()
+	calls = b.listCalls
+	b.mu.Unlock()
+	if calls != 4 {
+		t.Fatalf("expected dirty Sync after SendText to call ListPanes (4), got %d", calls)
+	}
+
+	// Idle past EventPollInterval (5s) runs fallback refresh.
+	advance(6 * time.Second)
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync after interval: %v", err)
+	}
+	b.mu.Lock()
+	calls = b.listCalls
+	b.mu.Unlock()
+	if calls != 5 {
+		t.Fatalf("expected fallback Sync after 5s to call ListPanes (5), got %d", calls)
+	}
+
+	// Stopping WatchEvents disables throttling immediately.
+	watchCancel()
+	<-watchDone
+	advance(time.Second)
+	if _, err := coord.Sync(ctx, nil); err != nil {
+		t.Fatalf("Sync after watch stop: %v", err)
+	}
+	b.mu.Lock()
+	calls = b.listCalls
+	b.mu.Unlock()
+	if calls != 6 {
+		t.Fatalf("expected unthrottled Sync after WatchEvents exit (6), got %d", calls)
+	}
+}
+
+func TestScreenTailClassifierAndTmuxProbe(t *testing.T) {
+	cases := []struct {
+		name      string
+		tail      string
+		wantState State
+	}{
+		{
+			name:      "claude approval dialog",
+			tail:      "Bash(rm -rf dist)\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, don't ask again\n  3. No (esc to cancel)",
+			wantState: Approval,
+		},
+		{
+			name:      "codex command approval",
+			tail:      "Would you like to run the following command?\n  git push\nPress enter to confirm or esc to cancel",
+			wantState: Approval,
+		},
+		{
+			name:      "generic interactive y/n at bottom",
+			tail:      "Apply patch to server.go?\nConfirm [y/n]:",
+			wantState: Approval,
+		},
+		{
+			name:      "prose mentioning approve is idle",
+			tail:      "We should allow users to approve PRs in the dashboard.\nDo you want to proceed?\n❯",
+			wantState: Idle,
+		},
+		{
+			name:      "claude completed summary glyph above idle prompt is idle",
+			tail:      "Done fixing tests.\n✻ Brewed for 42s\n❯\n-- INSERT --",
+			wantState: Idle,
+		},
+		{
+			name:      "post-approval working beats scrolled-up approval lines",
+			tail:      "Do you want to proceed?\n1. Yes\n2. No (esc to cancel)\nRunning Bash(go test ./...)\n✻ Running… (esc to interrupt)",
+			wantState: Working,
+		},
+		{
+			name:      "braille blank rune is not working",
+			tail:      "⠀\n❯",
+			wantState: Idle,
+		},
+		{
+			name:      "claude active turn with esc to interrupt",
+			tail:      "Reading internal/desk/terminal.go\n✻ Thinking… (esc to interrupt · 12s)",
+			wantState: Working,
+		},
+		{
+			name:      "braille spinner working",
+			tail:      "Running tests\n⠋ go test ./...",
+			wantState: Working,
+		},
+		{
+			name:      "idle prompt",
+			tail:      "Done! All 14 tests pass.\n❯",
+			wantState: Idle,
+		},
+	}
+	for _, tc := range cases {
+		gotState, _ := classifyTerminalTail("claude", tc.tail)
+		if gotState != tc.wantState {
+			t.Errorf("%s: classifyTerminalTail = %q, want %q", tc.name, gotState, tc.wantState)
+		}
+	}
+
+	// End-to-end non-streaming probe: detects Approval on claude, skips zsh, rate-limits to 2s, invalidates on SendText.
+	now := time.Date(2026, 12, 28, 21, 10, 0, 0, time.UTC)
+	// Transient capture failure retains cached Approval state instead of flickering to Idle.
+	var failCapture bool
+	captureCalls := map[string]int{}
+	var capMu sync.Mutex
+	var tmuxCaptureArgs []string
+
+	tmuxB := &TmuxBackend{
+		bin:        "tmux-fake",
+		selfPaneID: "%0",
+		enterDelay: 0,
+		procSnap: func(context.Context) map[int][]tmuxProcInfo {
+			return parseUnixPSOutput(strings.Join([]string{
+				"6001 6000 /opt/homebrew/bin/node /opt/homebrew/bin/claude",
+				"6002 6100 /bin/zsh",
+			}, "\n"))
+		},
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			key := strings.Join(args, " ")
+			switch {
+			case strings.HasPrefix(key, "list-panes "):
+				row := func(parts ...string) string { return strings.Join(parts, tmuxFieldSep) }
+				return []byte(strings.Join([]string{
+					row("$1", "work", "@1", "ui", "%1", "6000", "node", "/tmp/web", "⠋ Claude", "0"),
+					row("$1", "work", "@2", "sh", "%2", "6100", "zsh", "/tmp/ops", "zsh", "0"),
+				}, "\n") + "\n"), nil
+			case strings.HasPrefix(key, "capture-pane "):
+				capMu.Lock()
+				tmuxCaptureArgs = append(tmuxCaptureArgs, key)
+				for i := 0; i < len(args)-1; i++ {
+					if args[i] == "-t" {
+						captureCalls[args[i+1]]++
+					}
+				}
+				shouldFail := failCapture
+				capMu.Unlock()
+				if shouldFail {
+					return nil, context.DeadlineExceeded
+				}
+				return []byte("Bash(npm test)\nDo you want to proceed?\n1. Yes\n2. No (esc to cancel)\n"), nil
+			case strings.HasPrefix(key, "send-keys "):
+				return nil, nil
+			default:
+				t.Fatalf("unexpected tmux command: %s", key)
+				return nil, nil
+			}
+		},
+	}
+
+	coord := NewTerminalCoordinator(tmuxB, TerminalCoordinatorConfig{
+		Now:                 func() time.Time { return now },
+		ScreenProbeInterval: 2 * time.Second,
+	})
+	members, err := coord.Sync(context.Background(), nil)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("Sync 1 = (%+v, %v), want 1 claude member", members, err)
+	}
+	if members[0].State != Approval || !strings.Contains(members[0].StatusText, "Do you want to proceed?") {
+		t.Fatalf("expected Approval from tmux screen probe overriding spinner title, got state=%q status=%q", members[0].State, members[0].StatusText)
+	}
+	if captureCalls["%1"] != 1 || captureCalls["%2"] != 0 {
+		t.Fatalf("expected capture only on claude pane %%1 (1), not zsh %%2 (0); got %v", captureCalls)
+	}
+	if len(tmuxCaptureArgs) != 1 || strings.Contains(tmuxCaptureArgs[0], "-S ") {
+		t.Fatalf("expected visible-viewport capture without -S for 14-line probe, got %v", tmuxCaptureArgs)
+	}
+
+	// Second Sync 500ms later reuses cached probe state without extra capture-pane call.
+	now = now.Add(500 * time.Millisecond)
+	members, err = coord.Sync(context.Background(), nil)
+	if err != nil || members[0].State != Approval {
+		t.Fatalf("cached probe Sync = (%+v, %v)", members, err)
+	}
+	if captureCalls["%1"] != 1 {
+		t.Fatalf("expected rate-limited probe to stay at 1 capture, got %d", captureCalls["%1"])
+	}
+
+	// SendText invalidates probe cache so next Sync re-captures immediately.
+	if err := coord.SendText(context.Background(), members[0], "y"); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	now = now.Add(100 * time.Millisecond)
+	if _, err := coord.Sync(context.Background(), nil); err != nil {
+		t.Fatalf("Sync after SendText: %v", err)
+	}
+	if captureCalls["%1"] != 2 {
+		t.Fatalf("expected re-probe after SendText (2), got %d", captureCalls["%1"])
+	}
+
+	// Transient capture failure retains prior cached Approval state instead of flickering.
+	capMu.Lock()
+	failCapture = true
+	capMu.Unlock()
+	now = now.Add(3 * time.Second)
+	members, err = coord.Sync(context.Background(), nil)
+	if err != nil || len(members) != 1 || members[0].State != Approval {
+		t.Fatalf("expected cached Approval retained on transient capture error, got (%+v, %v)", members, err)
 	}
 }

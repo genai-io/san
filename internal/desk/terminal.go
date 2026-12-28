@@ -129,9 +129,11 @@ func DiscoverTerminalBackends(ctx context.Context) []TerminalBackend {
 }
 
 type TerminalCoordinatorConfig struct {
-	Scope  TerminalScope
-	Agents []string
-	Now    func() time.Time
+	Scope               TerminalScope
+	Agents              []string
+	Now                 func() time.Time
+	EventPollInterval   time.Duration
+	ScreenProbeInterval time.Duration
 }
 
 type terminalPaneOverride struct {
@@ -164,11 +166,13 @@ type TerminalPaneCandidate struct {
 // enriching native members with TerminalRef for focus jump, and projecting
 // discovered or manually attached panes as virtual Desk members.
 type TerminalCoordinator struct {
-	backends  []TerminalBackend
-	byBackend map[string]TerminalBackend
-	scope     TerminalScope
-	agents    map[string]bool
-	nowFn     func() time.Time
+	backends            []TerminalBackend
+	byBackend           map[string]TerminalBackend
+	scope               TerminalScope
+	agents              map[string]bool
+	nowFn               func() time.Time
+	eventPollInterval   time.Duration
+	screenProbeInterval time.Duration
 
 	mu                  sync.Mutex
 	panes               map[string]TerminalPane
@@ -179,6 +183,11 @@ type TerminalCoordinator struct {
 	byName              map[string]string
 	lastPanesByBackend  map[string][]TerminalPane
 	consecutiveSyncErrs map[string]int
+	watching            map[string]bool
+	dirty               map[string]bool
+	lastListAt          map[string]time.Time
+	lastProbeAt         map[string]time.Time
+	probedState         map[string]probedPaneState
 }
 
 func NewTerminalCoordinator(backend TerminalBackend, cfg TerminalCoordinatorConfig) *TerminalCoordinator {
@@ -220,12 +229,22 @@ func NewMultiTerminalCoordinator(backends []TerminalBackend, cfg TerminalCoordin
 		clean = append(clean, b)
 		byBackend[b.Name()] = b
 	}
+	eventPollInterval := cfg.EventPollInterval
+	if eventPollInterval <= 0 {
+		eventPollInterval = defaultEventPollInterval
+	}
+	screenProbeInterval := cfg.ScreenProbeInterval
+	if screenProbeInterval <= 0 {
+		screenProbeInterval = defaultScreenProbeInterval
+	}
 	return &TerminalCoordinator{
 		backends:            clean,
 		byBackend:           byBackend,
 		scope:               scope,
 		agents:              agents,
 		nowFn:               nowFn,
+		eventPollInterval:   eventPollInterval,
+		screenProbeInterval: screenProbeInterval,
 		panes:               map[string]TerminalPane{},
 		meta:                map[string]*terminalPaneMeta{},
 		overrides:           map[string]terminalPaneOverride{},
@@ -234,6 +253,11 @@ func NewMultiTerminalCoordinator(backends []TerminalBackend, cfg TerminalCoordin
 		byName:              map[string]string{},
 		lastPanesByBackend:  map[string][]TerminalPane{},
 		consecutiveSyncErrs: map[string]int{},
+		watching:            map[string]bool{},
+		dirty:               map[string]bool{},
+		lastListAt:          map[string]time.Time{},
+		lastProbeAt:         map[string]time.Time{},
+		probedState:         map[string]probedPaneState{},
 	}
 }
 
@@ -248,21 +272,50 @@ func (c *TerminalCoordinator) BackendName() string {
 	return strings.Join(names, ", ")
 }
 
+func (c *TerminalCoordinator) setWatching(backend string, active bool) {
+	if c == nil || backend == "" {
+		return
+	}
+	c.mu.Lock()
+	if active {
+		c.watching[backend] = true
+	} else {
+		delete(c.watching, backend)
+	}
+	c.mu.Unlock()
+}
+
+func (c *TerminalCoordinator) markDirtyLocked(backend string) {
+	if backend != "" {
+		c.dirty[backend] = true
+		return
+	}
+	for _, b := range c.backends {
+		c.dirty[b.Name()] = true
+	}
+}
+
 func (c *TerminalCoordinator) WatchEvents(ctx context.Context, onNotify func(TerminalEvent)) error {
 	if c == nil || len(c.backends) == 0 {
 		return nil
 	}
-	if len(c.backends) == 1 {
-		b := c.backends[0]
-		return b.WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
+	runOne := func(backend TerminalBackend) error {
+		if isEventStreaming(backend) {
+			c.setWatching(backend.Name(), true)
+			defer c.setWatching(backend.Name(), false)
+		}
+		return backend.WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
 			if ev.Backend == "" {
-				ev.Backend = b.Name()
+				ev.Backend = backend.Name()
 			}
 			c.recordEvent(ev)
 			if onNotify != nil {
 				onNotify(ev)
 			}
 		})
+	}
+	if len(c.backends) == 1 {
+		return runOne(c.backends[0])
 	}
 	var wg sync.WaitGroup
 	for _, b := range c.backends {
@@ -271,15 +324,7 @@ func (c *TerminalCoordinator) WatchEvents(ctx context.Context, onNotify func(Ter
 			defer wg.Done()
 			backoff := 500 * time.Millisecond
 			for {
-				err := backend.WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
-					if ev.Backend == "" {
-						ev.Backend = backend.Name()
-					}
-					c.recordEvent(ev)
-					if onNotify != nil {
-						onNotify(ev)
-					}
-				})
+				err := runOne(backend)
 				if ctx.Err() != nil {
 					return
 				}
@@ -310,6 +355,9 @@ func (c *TerminalCoordinator) IsKnownAgent(agent string) bool {
 }
 
 func (c *TerminalCoordinator) recordEvent(ev TerminalEvent) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.markDirtyLocked(ev.Backend)
 	if ev.PaneID == "" {
 		return
 	}
@@ -318,8 +366,6 @@ func (c *TerminalCoordinator) recordEvent(ev TerminalEvent) {
 	if now.IsZero() {
 		now = c.nowFn()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	m := c.meta[key]
 	if m == nil {
 		m = &terminalPaneMeta{JoinedAt: now, StateSince: now}
@@ -416,13 +462,28 @@ func (c *TerminalCoordinator) Sync(ctx context.Context, native []Member) ([]Memb
 		return native, nil
 	}
 	type backendRes struct {
-		name  string
-		panes []TerminalPane
-		err   error
+		name   string
+		panes  []TerminalPane
+		err    error
+		cached bool
 	}
+	now := c.nowFn()
 	results := make([]backendRes, len(c.backends))
 	var wg sync.WaitGroup
+	c.mu.Lock()
 	for i, b := range c.backends {
+		name := b.Name()
+		if isEventStreaming(b) && c.watching[name] && !c.dirty[name] &&
+			c.consecutiveSyncErrs[name] == 0 && !c.lastListAt[name].IsZero() &&
+			now.Sub(c.lastListAt[name]) < c.eventPollInterval {
+			results[i] = backendRes{
+				name:   name,
+				panes:  slices.Clone(c.lastPanesByBackend[name]),
+				cached: true,
+			}
+			continue
+		}
+		delete(c.dirty, name)
 		wg.Add(1)
 		go func(idx int, backend TerminalBackend) {
 			defer wg.Done()
@@ -435,15 +496,22 @@ func (c *TerminalCoordinator) Sync(ctx context.Context, native []Member) ([]Memb
 			results[idx] = backendRes{name: backend.Name(), panes: panes, err: err}
 		}(i, b)
 	}
+	c.mu.Unlock()
 	wg.Wait()
 
 	var firstErr error
 	var combined []TerminalPane
+	doneAt := c.nowFn()
 	c.mu.Lock()
 	for _, r := range results {
+		if r.cached {
+			combined = append(combined, r.panes...)
+			continue
+		}
 		if r.err == nil {
 			c.consecutiveSyncErrs[r.name] = 0
 			c.lastPanesByBackend[r.name] = r.panes
+			c.lastListAt[r.name] = doneAt
 			combined = append(combined, r.panes...)
 			continue
 		}
@@ -463,9 +531,11 @@ func (c *TerminalCoordinator) Sync(ctx context.Context, native []Member) ([]Memb
 			}
 		} else {
 			delete(c.lastPanesByBackend, r.name)
+			delete(c.lastListAt, r.name)
 		}
 	}
 	c.mu.Unlock()
+	c.probeNonStreamingPanes(ctx, native, combined)
 	return c.Reconcile(native, combined), firstErr
 }
 
@@ -526,6 +596,16 @@ func (c *TerminalCoordinator) Reconcile(native []Member, panes []TerminalPane) [
 	for k := range c.overrides {
 		if !liveKeys[k] {
 			delete(c.overrides, k)
+		}
+	}
+	for k := range c.lastProbeAt {
+		if !liveKeys[k] {
+			delete(c.lastProbeAt, k)
+		}
+	}
+	for k := range c.probedState {
+		if !liveKeys[k] {
+			delete(c.probedState, k)
 		}
 	}
 
@@ -894,6 +974,9 @@ func (c *TerminalCoordinator) Attach(paneID string) error {
 	}
 	c.attached[key] = true
 	delete(c.hidden, key)
+	if backend, _, ok := strings.Cut(key, ":"); ok {
+		c.markDirtyLocked(backend)
+	}
 	return nil
 }
 
@@ -911,6 +994,9 @@ func (c *TerminalCoordinator) Detach(memberName string) error {
 	delete(c.attached, key)
 	c.hidden[key] = true
 	delete(c.byName, clean)
+	if backend, _, ok := strings.Cut(key, ":"); ok {
+		c.markDirtyLocked(backend)
+	}
 	return nil
 }
 
@@ -1003,7 +1089,11 @@ func (c *TerminalCoordinator) SendText(ctx context.Context, m Member, text strin
 	if err != nil {
 		return err
 	}
-	return b.SendText(ctx, m.Terminal.PaneID, text)
+	if err := b.SendText(ctx, m.Terminal.PaneID, text); err != nil {
+		return err
+	}
+	c.invalidatePaneFreshness(b.Name(), m.Terminal.PaneID)
+	return nil
 }
 
 func (c *TerminalCoordinator) SendInterrupt(ctx context.Context, m Member) error {
@@ -1014,7 +1104,21 @@ func (c *TerminalCoordinator) SendInterrupt(ctx context.Context, m Member) error
 	if err != nil {
 		return err
 	}
-	return b.SendInterrupt(ctx, m.Terminal.PaneID)
+	if err := b.SendInterrupt(ctx, m.Terminal.PaneID); err != nil {
+		return err
+	}
+	c.invalidatePaneFreshness(b.Name(), m.Terminal.PaneID)
+	return nil
+}
+
+func (c *TerminalCoordinator) invalidatePaneFreshness(backend, paneID string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.markDirtyLocked(backend)
+	delete(c.lastProbeAt, backend+":"+paneID)
+	c.mu.Unlock()
 }
 
 func (c *TerminalCoordinator) Focus(ctx context.Context, m Member) error {
