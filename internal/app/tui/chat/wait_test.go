@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -206,5 +207,14 @@ func TestWaitIndicatorTickClockDeduplicatesAfterQuiet(t *testing.T) {
 	now = base.Add(65*time.Second + 90*time.Millisecond)
 	if w.TickClock() {
 		t.Fatalf("expected unchanged 1m 5s sub-second tick to skip invalidation")
+	}
+}
+
+func TestFormatToolProgressLabelDeferredAndScript(t *testing.T) {
+	if got := FormatToolProgressLabel(tool.ToolToolSearch); got != "Searching tools…" {
+		t.Fatalf("FormatToolProgressLabel(ToolSearch) = %q, want Searching tools…", got)
+	}
+	if got := FormatToolProgressLabel(tool.ToolToolScript); got != "Running script…" {
+		t.Fatalf("FormatToolProgressLabel(ToolScript) = %q, want Running script…", got)
 	}
 }

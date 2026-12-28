@@ -3,6 +3,7 @@ package subagent
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestWorkerCwdBatchOrderAndCancellation(t *testing.T) {
 		for _, canceled := range []bool{false, true} {
 			initial := t.TempDir()
 			first, last := filepath.Join(initial, "first"), filepath.Join(initial, "last")
-			run := &preparedRun{cwd: initial, system: system.Build(core.ScopeSubagent, system.WithEnvironment(system.Environment{Cwd: initial}))}
+			run := &preparedRun{cwd: initial, hasGH: true, system: system.Build(core.ScopeSubagent, system.WithEnvironment(system.Environment{Cwd: initial, HasGH: true}))}
 			ctx, cancel := context.WithCancel(context.Background())
 			run.forwardEvent(ctx, sdkagent.ToolStart{ID: "first"})
 			run.forwardEvent(ctx, sdkagent.ToolStart{ID: "last"})
@@ -82,6 +83,9 @@ func TestWorkerCwdBatchOrderAndCancellation(t *testing.T) {
 			}
 			if got := run.currentCwd(); got != want {
 				t.Fatalf("reversed=%v canceled=%v cwd=%s want=%s", reversed, canceled, got, want)
+			}
+			if !strings.Contains(run.system.Prompt(), "github: gh (prefer for GitHub operations)") {
+				t.Fatalf("cwd handoff lost HasGH in system environment:\n%s", run.system.Prompt())
 			}
 			for _, id := range ids {
 				if effect, ok := run.sideEffects.Load(id); ok {

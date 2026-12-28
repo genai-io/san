@@ -161,8 +161,20 @@ func (p BuildParams) System() core.System {
 	return system.Build(core.ScopeMain,
 		system.WithPersona(p.Persona),
 		system.WithDocsDir(p.DocsDir),
-		system.WithEnvironment(system.Environment{Shell: shell.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{
+			Shell: shell.DefaultShellName(),
+			HasGH: p.hasGH(),
+		}),
 	)
+}
+
+func (p BuildParams) hasGH() bool {
+	for _, sh := range shell.Shells() {
+		if !p.DisabledTools[sh.Kind.ToolName()] && sh.HasCommand("gh") {
+			return true
+		}
+	}
+	return false
 }
 
 // Schemas returns the built-in tool definitions these params produce: the

@@ -702,9 +702,15 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	// ride on the first user message as <system-reminder> blocks built by
 	// loadConversation, keeping subagents on the same harness channel
 	// pattern as the main agent.
+	run.hasGH = subagentHasGH(schemas, rc.config, rc.permMode, e.permissionResolver != nil)
 	sys := system.Build(core.ScopeSubagent,
 		system.WithSubagentIdentity(brief),
-		system.WithEnvironment(system.Environment{Cwd: run.currentCwd(), Date: time.Now().Format("2006-01-02"), Shell: infrashell.DefaultShellName()}),
+		system.WithEnvironment(system.Environment{
+			Cwd:   run.currentCwd(),
+			Date:  time.Now().Format("2006-01-02"),
+			Shell: infrashell.DefaultShellName(),
+			HasGH: run.hasGH,
+		}),
 	)
 	run.system = sys
 	var subSessionID, subProvider, subTranscript string
@@ -888,6 +894,33 @@ func bashShell() infrashell.Shell {
 		}
 	}
 	return infrashell.Shell{Kind: infrashell.ShellBash}
+}
+
+func subagentHasGH(schemas []core.ToolSchema, config *AgentConfig, permMode PermissionMode, canPrompt bool) bool {
+	var allowRules, denyRules ToolList
+	if config != nil {
+		allowRules = config.AllowTools
+		denyRules = config.DenyTools
+	}
+	var prompt perm.PermissionFunc
+	if canPrompt {
+		prompt = func(context.Context, string, map[string]any) (bool, string) { return true, "" }
+	}
+	check := subagentPermissionFuncWithPrompt(permMode, allowRules, denyRules, prompt)
+	probe := map[string]any{"command": "gh pr view"}
+	for _, sh := range infrashell.Shells() {
+		toolName := sh.Kind.ToolName()
+		if !slices.ContainsFunc(schemas, func(s core.ToolSchema) bool { return s.Name == toolName }) {
+			continue
+		}
+		if !sh.HasCommand("gh") {
+			continue
+		}
+		if allowed, _ := check(context.Background(), toolName, probe); allowed {
+			return true
+		}
+	}
+	return false
 }
 
 func bashReadFallbackGuidance(hasCommand func(string) bool) string {

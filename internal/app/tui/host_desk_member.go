@@ -1042,7 +1042,23 @@ func compactDeskToolDetail(rawArgs string) string {
 	if err := json.Unmarshal([]byte(rawArgs), &m); err != nil {
 		return ""
 	}
-	for _, key := range []string{"command", "file_path", "path", "pattern", "query", "url", "description"} {
+	for _, key := range []string{"command", "file_path", "path", "pattern", "url", "description"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.Join(strings.Fields(v), " ")
+		}
+	}
+	if sel, ok := m["select"].([]any); ok {
+		var names []string
+		for _, item := range sel {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				names = append(names, strings.Join(strings.Fields(s), " "))
+			}
+		}
+		if len(names) > 0 {
+			return strings.Join(names, ", ")
+		}
+	}
+	for _, key := range []string{"query", "server"} {
 		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
 			return strings.Join(strings.Fields(v), " ")
 		}

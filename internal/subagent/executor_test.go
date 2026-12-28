@@ -16,6 +16,7 @@ import (
 
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/core/system"
+	infrashell "github.com/genai-io/san/internal/infra/shell"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/task"
@@ -535,6 +536,81 @@ func TestFormatToolActivityFallsBackToEmptyParensForUnmappedTool(t *testing.T) {
 
 	if got != "CustomTool()" {
 		t.Fatalf("formatToolActivity() = %q, want %q", got, "CustomTool()")
+	}
+
+	for _, tc := range []struct {
+		params map[string]any
+		want   string
+	}{
+		{map[string]any{"select": []any{"WebSearch", "Cron"}}, "ToolSearch(WebSearch, Cron)"},
+		{map[string]any{"query": "github pr"}, "ToolSearch(github pr)"},
+		{map[string]any{"server": "github"}, "ToolSearch(server: github)"},
+		{map[string]any{}, "ToolSearch()"},
+	} {
+		if got := formatToolActivity(tool.ToolToolSearch, tc.params); got != tc.want {
+			t.Fatalf("formatToolActivity(ToolSearch, %v) = %q, want %q", tc.params, got, tc.want)
+		}
+	}
+}
+
+func TestSubagentHasGH(t *testing.T) {
+	_, _ = infrashell.DefaultShell()
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATHEXT", ".EXE")
+	}
+	shells := infrashell.Shells()
+	if len(shells) == 0 {
+		t.Skip("no shell available")
+	}
+	shellToolName := shells[0].Kind.ToolName()
+	withShell := []core.ToolSchema{{Name: shellToolName}}
+	noShell := []core.ToolSchema{{Name: tool.ToolRead}}
+
+	emptyDir := t.TempDir()
+	t.Setenv("PATH", emptyDir)
+	if subagentHasGH(withShell, nil, PermissionBypass, true) {
+		t.Fatal("expected subagentHasGH=false when gh is absent from PATH")
+	}
+
+	withGH := t.TempDir()
+	ghName := "gh"
+	if runtime.GOOS == "windows" {
+		ghName += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(withGH, ghName), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", withGH)
+
+	if subagentHasGH(noShell, nil, PermissionBypass, true) {
+		t.Fatal("expected subagentHasGH=false when shell tool is absent")
+	}
+	if subagentHasGH(withShell, nil, PermissionExplore, true) {
+		t.Fatal("expected subagentHasGH=false in Explore mode")
+	}
+	if subagentHasGH(withShell, nil, PermissionDontAsk, true) {
+		t.Fatal("expected subagentHasGH=false in DontAsk mode without allow_tools")
+	}
+	if subagentHasGH(withShell, nil, PermissionDefault, false) {
+		t.Fatal("expected subagentHasGH=false in headless Default mode without prompt or allow_tools")
+	}
+	if !subagentHasGH(withShell, nil, PermissionDefault, true) {
+		t.Fatal("expected subagentHasGH=true in interactive Default mode")
+	}
+	if !subagentHasGH(withShell, nil, PermissionBypass, false) {
+		t.Fatal("expected subagentHasGH=true in Bypass mode")
+	}
+	denyGH := &AgentConfig{DenyTools: ToolList{{Name: shellToolName, Pattern: "gh*"}}}
+	if subagentHasGH(withShell, denyGH, PermissionBypass, true) {
+		t.Fatal("expected subagentHasGH=false when gh is denied")
+	}
+	onlyGit := &AgentConfig{AllowTools: ToolList{{Name: shellToolName, Pattern: "git diff*"}}}
+	if subagentHasGH(withShell, onlyGit, PermissionDefault, true) {
+		t.Fatal("expected subagentHasGH=false when allow_tools restricts shell away from gh")
+	}
+	allowGH := &AgentConfig{AllowTools: ToolList{{Name: shellToolName, Pattern: "gh*"}}}
+	if !subagentHasGH(withShell, allowGH, PermissionDontAsk, false) {
+		t.Fatal("expected subagentHasGH=true when allow_tools explicitly allows gh")
 	}
 }
 
