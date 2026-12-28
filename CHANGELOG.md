@@ -3,6 +3,21 @@
 All notable changes to San are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.27.1] - 2026-12-28
+
+### Added
+- Throttle idle event-streaming polls and probe non-OSC screen state ([@yanmxa](https://github.com/yanmxa) in [#1037](https://github.com/genai-io/san/pull/1037))
+- Add pluggable terminal drivers (Rex and tmux) for external CLI agents ([@yanmxa](https://github.com/yanmxa) in [#1035](https://github.com/genai-io/san/pull/1035))
+- Add /tree node fork, summary focus prompt, and subcommand polish ([@yanmxa](https://github.com/yanmxa) in [#1034](https://github.com/genai-io/san/pull/1034))
+- Fold Desk session tools to compact single-line rows and batch consecutive calls ([@yanmxa](https://github.com/yanmxa) in [#1031](https://github.com/genai-io/san/pull/1031))
+- Improve ToolSearch rendering and inject gh CLI in environment ([@yanmxa](https://github.com/yanmxa) in [#1030](https://github.com/genai-io/san/pull/1030))
+- Conversation-native session cards and timely assist/auto wakeups ([@yanmxa](https://github.com/yanmxa) in [#1029](https://github.com/genai-io/san/pull/1029))
+### Changed
+- Bump github.com/charmbracelet/x/ansi from 0.12.1 to 0.12.2 in the go-minor-and-patch group ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#1032](https://github.com/genai-io/san/pull/1032))
+- Allow fork release PRs to auto-tag via pull_request_target ([@yanmxa](https://github.com/yanmxa) in [#1028](https://github.com/genai-io/san/pull/1028))
+### Fixed
+- Address terminal driver review findings ([@yanmxa](https://github.com/yanmxa) in [#1036](https://github.com/genai-io/san/pull/1036))
+- Persist ExecutionCWD on workspace cd and branch switch ([@yanmxa](https://github.com/yanmxa) in [#1033](https://github.com/genai-io/san/pull/1033))
 ## [v1.27.0] - 2026-12-27
 
 ### Added
