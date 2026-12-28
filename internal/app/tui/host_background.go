@@ -3,8 +3,10 @@ package tui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -634,20 +636,103 @@ func (h *Host) stopFileWatcher() {
 
 // ── Workspace cd Full Project Reload ────────────────────────────────────────
 
+func normalizeWorkspaceCWD(base, raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	path := raw
+	if !filepath.IsAbs(path) {
+		if base != "" {
+			path = filepath.Join(base, path)
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", false
+		}
+		path = abs
+	} else {
+		path = filepath.Clean(path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return path, true
+}
+
+func (h *Host) persistExecutionCWD(cwd string) {
+	if h.session == nil || cwd == "" {
+		return
+	}
+	if !filepath.IsAbs(cwd) {
+		if h.cwd != "" {
+			cwd = filepath.Join(h.cwd, cwd)
+		}
+		abs, err := filepath.Abs(cwd)
+		if err != nil {
+			return
+		}
+		cwd = abs
+	} else {
+		cwd = filepath.Clean(cwd)
+	}
+	snap := h.session.Snapshot()
+	if saved := snap.ExecutionCWD(); saved != "" && session.ValidateResumeDirectory(saved, cwd) == nil {
+		return
+	}
+	if err := session.NewRecorder(h.session, "").RecordState(context.Background(), session.SessionUpdatePayload{
+		State: &session.StatePatch{
+			ExecutionCWD: session.SetField(cwd),
+		},
+	}); err != nil && !errors.Is(err, session.ErrClosed) {
+		log.Logger().Warn("persist execution cwd", zap.String("cwd", cwd), zap.Error(err))
+	}
+}
+
+func (h *Host) syncCWDWithSessionBranch() string {
+	if h.session == nil || !h.activeProfile().ValidateResumeCWD {
+		return ""
+	}
+	snap := h.session.Snapshot()
+	targetCWD := snap.ExecutionCWD()
+	if targetCWD == "" || session.ValidateResumeDirectory(targetCWD, h.cwd) == nil {
+		return ""
+	}
+	if h.applyWorkspaceCwdChange(targetCWD) {
+		return h.cwd
+	}
+	h.persistExecutionCWD(h.cwd)
+	return ""
+}
+
 func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
+	if h.applyWorkspaceCwdChange(newCWD) {
+		h.noteUntrustedWorkspace(h.cwd)
+	}
+}
+
+func (h *Host) applyWorkspaceCwdChange(newCWD string) bool {
 	oldCWD := h.cwd
-	h.cwd = newCWD
-	h.loadInputHistory(newCWD)
-	h.isGit = setting.IsGitRepo(newCWD)
+	normalized, ok := normalizeWorkspaceCWD(oldCWD, newCWD)
+	if !ok {
+		return false
+	}
+	if oldCWD != "" && session.ValidateResumeDirectory(oldCWD, normalized) == nil {
+		return false
+	}
+	h.cwd = normalized
+	h.persistExecutionCWD(normalized)
+	h.loadInputHistory(normalized)
+	h.isGit = setting.IsGitRepo(normalized)
 	h.refreshAutopilotSnapshot()
 	if h.sessionPerms != nil {
-		h.sessionPerms.AddWorkingDirectory(newCWD)
+		h.sessionPerms.AddWorkingDirectory(normalized)
 	}
 	if h.settings != nil {
-		_ = h.settings.Reload(newCWD)
+		_ = h.settings.Reload(normalized)
 	}
 	if h.plugins != nil {
-		_ = h.plugins.Load(context.Background(), newCWD)
+		_ = h.plugins.Load(context.Background(), normalized)
 	}
 	if h.personas != nil {
 		h.personas.Reload()
@@ -656,23 +741,23 @@ func (h *Host) reloadWorkspaceOnCwdChange(newCWD string) {
 	h.applyPersonaAgents()
 	h.syncSettingsToHookEngine()
 	if h.hooks != nil {
-		h.hooks.SetCwd(newCWD)
-		h.hooks.ExecuteAsync(hook.CwdChanged, hook.HookInput{OldCwd: oldCWD, NewCwd: newCWD})
+		h.hooks.SetCwd(normalized)
+		h.hooks.ExecuteAsync(hook.CwdChanged, hook.HookInput{OldCwd: oldCWD, NewCwd: normalized})
 	}
 	if h.view.Welcome != nil {
-		h.view.Welcome.SetCWD(newCWD)
+		h.view.Welcome.SetCWD(normalized)
 	}
-	h.refreshMemoryContext(newCWD, "cwd_changed")
+	h.refreshMemoryContext(normalized, "cwd_changed")
 	if h.reminders != nil {
 		h.reminders.RequeueProvider(reminder.ProviderEnvironment)
 		h.reminders.RequeueProvider(reminder.ProviderMemoryProject)
 	}
-	h.noteUntrustedWorkspace(newCWD)
 	h.agentReloadPending = true
 	h.reconfigureAgentTool()
 	if h.showGitBar {
 		h.pollGitBarAsync()
 	}
+	return true
 }
 
 func (h *Host) noteUntrustedWorkspace(cwd string) {
