@@ -36,6 +36,7 @@ import (
 
 func newTestHost(t *testing.T, width, height int) (*Host, *term.Headless) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	ht := term.NewHeadless(width, height)
 	tmp := t.TempDir()
 	h, err := NewHost(tmp, Options{
@@ -1202,9 +1203,8 @@ func TestHostTerminalSGRClickExpandsSingleToolAndDeskCard(t *testing.T) {
 		t.Fatalf("NewHost desk: %v", err)
 	}
 	defer dh.exitDeskHost()
-	dh.setDeskChatExpanded(true)
 	card := chat.NewDeskInbound("api", "Deploy", "", "- step 1\n- step 2\n- step 3\n- step 4\n- step 5\n- step 6")
-	dh.view.Document.Append(card)
+	dh.appendDocumentNode(card)
 	dh.Engine().RenderNow()
 
 	stepRow := findRow(dhTerm, "step 1")

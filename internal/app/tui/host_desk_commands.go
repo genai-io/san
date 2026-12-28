@@ -73,22 +73,13 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 			}
 			h.recordDeskSentPrompt(m.Name, body)
 			tag := deskSendStatusTag(m)
-			if !dm.chatExpanded {
-				h.recordDeskEvent(chat.AnnotationInfo, fmt.Sprintf("Sent to %s", m.Name), true)
-			} else {
-				h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
-			}
+			h.appendDocumentNode(chat.NewDeskOutbound(m.Name, body, tag))
 			h.persistDeskAnnotation(chat.FormatDeskOutboundAnnotation(m.Name, body, tag))
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
 			return true
 		}
-	}
-
-	if dm.activePage == chat.DeskTargetDesk {
-		dm.chatPreview = clipRunes(strings.Join(strings.Fields(text), " "), 64)
-		h.setDeskChatExpanded(true)
 	}
 	return false
 }
@@ -121,11 +112,7 @@ func (h *Host) runDeskBroadcast(body string, requireReply bool) {
 			h.registerBroadcastTracker(res.BroadcastID, recipients)
 		}
 	}
-	if h.deskMode != nil && !h.deskMode.chatExpanded {
-		h.recordDeskEvent(chat.AnnotationInfo, desk.FormatBroadcastResult(res), true)
-	} else {
-		h.addAnnotation(chat.AnnotationInfo, desk.FormatBroadcastResult(res))
-	}
+	h.addAnnotation(chat.AnnotationInfo, desk.FormatBroadcastResult(res))
 }
 
 func (h *Host) handleDeskRenameCommand(rawArgs string) {
@@ -215,7 +202,7 @@ func (h *Host) applyLocalDeskMemberConfigure(oldName string, patch desk.Configur
 		h.loadMemberPage(m.Name, false)
 	}
 	h.syncDeskBar()
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 }
 
 func (h *Host) removeDeskMembersLocally(names []string) {
@@ -242,7 +229,7 @@ func (h *Host) removeDeskMembersLocally(names []string) {
 	}
 	h.pruneDeskWatchesForMissing(dm.members)
 	h.syncDeskBar()
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {
@@ -417,8 +404,12 @@ func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {
 	dm.autoPauseNotified = false
 	clear(dm.memberErrorStreak)
 	clear(dm.memberAutoMuted)
+	h.clearDeskFuseAttention()
 	switch next {
 	case setting.DeskAutonomyManual:
+		if dm.autoWakeActive {
+			dm.autoTurnAdvisor.Store(true)
+		}
 		var kept []deskWakeEvent
 		for _, ev := range dm.wakeQueue {
 			if ev.fromWatch {
@@ -428,13 +419,16 @@ func (h *Host) setDeskAutonomy(next setting.DeskAutonomy) {
 		}
 		dm.wakeQueue = kept
 	case setting.DeskAutonomyAssist:
+		if dm.autoWakeActive {
+			dm.autoTurnAdvisor.Store(true)
+		}
 		for i := range dm.wakeQueue {
 			dm.wakeQueue[i].advisorOnly = true
 		}
 	case setting.DeskAutonomyAuto:
 		dm.autoTurnAdvisor.Store(false)
 	}
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 	h.refreshStatus()
 	if h.engine != nil {
 		h.engine.RequestRender()

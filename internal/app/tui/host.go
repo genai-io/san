@@ -1253,38 +1253,21 @@ func readGitSnapshot(cwd string) chat.GitSnapshot {
 func (h *Host) appendDocumentNode(c tui.Component) {
 	if h.isDeskHost() && h.deskMode != nil {
 		dm := h.deskMode
+		wasEmpty := len(dm.savedDeskNodes) == 0
 		dm.savedDeskNodes = append(dm.savedDeskNodes, c)
 		if h.deskViewingMemberPage() {
 			dm.unread[chat.DeskTargetDesk] = true
-			h.syncDeskChatToggle()
 			h.syncDeskBar()
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
 			return
 		}
-		if !dm.chatExpanded {
-			if _, isInbound := c.(*chat.DeskInbound); isInbound {
-				dm.unread[chat.DeskTargetDesk] = true
-				h.rebuildDeskHomeDocument(false)
-				h.syncDeskBar()
-				if h.engine != nil {
-					h.engine.RequestRender()
-				}
-				return
-			}
-			h.setDeskChatExpanded(true)
-			return
-		}
-		h.syncDeskChatToggle()
-		if h.view.DeskChatFooter != nil {
-			h.view.Document.Remove(h.view.DeskChatFooter)
+		if wasEmpty && h.view.DeskLanding != nil {
+			h.view.Document.Remove(h.view.DeskLanding)
 		}
 		h.view.Document.Append(c)
-		if h.view.DeskChatFooter != nil {
-			h.view.Document.Append(h.view.DeskChatFooter)
-		}
-		if h.view.Transcript.PinnedBottom() {
+		if wasEmpty || h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		} else {
 			h.refreshStatus()
@@ -1308,10 +1291,12 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 func (h *Host) removeDocumentNode(c tui.Component) {
 	if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = slices.DeleteFunc(h.deskMode.savedDeskNodes, func(n tui.Component) bool { return n == c })
-		if !h.deskViewingMemberPage() && h.deskMode.chatExpanded {
+		if !h.deskViewingMemberPage() {
 			h.view.Document.Remove(c)
+			if len(h.deskMode.savedDeskNodes) == 0 && h.view.DeskLanding != nil {
+				h.view.Document.Append(h.view.DeskLanding)
+			}
 		}
-		h.syncDeskChatToggle()
 		return
 	}
 	h.view.Document.Remove(c)

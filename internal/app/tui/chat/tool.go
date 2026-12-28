@@ -85,6 +85,8 @@ type ToolCall struct {
 	onImageOpen     func(string) error
 	onImageReveal   func(string) error
 	onImageCopy     func(string)
+	deskHits        []deskToolHit
+	onDeskOpen      func(string)
 }
 
 func (t *ToolCall) currentTime() time.Time {
@@ -159,6 +161,10 @@ func (t *ToolCall) SetMemberColors(colors map[string]int) {
 // the host can run clipboard writes off the UI loop.
 func (t *ToolCall) SetOnImageCopy(fn func(path string)) {
 	t.onImageCopy = fn
+}
+
+func (t *ToolCall) SetOnDeskOpen(fn func(member string)) {
+	t.onDeskOpen = fn
 }
 
 // SetImageCopyStatus updates the Copy button feedback ("", "copying", "copied", "error").
@@ -296,6 +302,9 @@ func (t *ToolCall) SetExpanded(expanded bool) {
 }
 
 func (t *ToolCall) HandleClick(e tui.MouseEvent) bool {
+	if isDeskToolName(t.call.Name) {
+		return t.handleDeskCardClick(e)
+	}
 	if t.call.Name == tool.ToolGenerateImage && t.handleImageCardClick(e) {
 		return true
 	}
@@ -366,6 +375,8 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 			lines = t.renderShellCard(th, cols)
 		} else if t.call.Name == tool.ToolToolScript {
 			lines = t.renderToolScriptCard(th, cols)
+		} else if isDeskToolName(t.call.Name) {
+			lines = t.renderDeskToolCard(th, cols)
 		} else {
 			switch {
 			case t.call.Name == tool.ToolPeer:
@@ -380,7 +391,7 @@ func (t *ToolCall) Render(ctx tui.RenderContext, width int) []string {
 				lines = t.renderGenericCall(th, effCols)
 			}
 		}
-		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) && t.call.Name != tool.ToolToolScript {
+		if len(lines) > 0 && effCols > 0 && !tool.IsShellTool(t.call.Name) && t.call.Name != tool.ToolToolScript && !isDeskToolName(t.call.Name) {
 			wrapped := make([]string, 0, len(lines))
 			for _, line := range lines {
 				for part := range strings.SplitSeq(normalizeNewlines(line), "\n") {

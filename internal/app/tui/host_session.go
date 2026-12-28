@@ -214,11 +214,9 @@ func (h *Host) resetConversation() {
 		h.view.Document.Append(h.view.Welcome)
 	} else if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = nil
-		h.deskMode.chatExpanded = false
-		h.deskMode.chatPreview = ""
 		delete(h.deskMode.unread, chat.DeskTargetDesk)
 		h.resetDeskAutoTurnOnHumanInput()
-		h.syncDeskBoard()
+		h.syncDeskLanding()
 		h.rebuildDeskHomeDocument(false)
 	}
 	h.bindSessionLifecycle()
@@ -259,13 +257,8 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.appendReplayedChatRows(rows, true)
 	if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = slices.Clone(h.view.Document.Children())
-		h.deskMode.chatExpanded = len(h.deskMode.savedDeskNodes) > 0
-		h.deskMode.chatPreview = ""
-		if lp := strings.TrimSpace(snap.LastUserPrompt()); lp != "" {
-			h.deskMode.chatPreview = clipRunes(lp, 72)
-		}
-		h.syncDeskBoard()
-		h.rebuildDeskHomeDocument(h.deskMode.chatExpanded)
+		h.syncDeskLanding()
+		h.rebuildDeskHomeDocument(len(h.deskMode.savedDeskNodes) > 0)
 	} else {
 		h.view.Transcript.ScrollToBottom()
 	}
@@ -368,6 +361,9 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				}
 				tc := chat.NewToolCall(call.ID, effName, effInput, h.bashPreviewLines, h.agentPreviewLines)
 				h.bindImageCardActions(tc)
+				if h.isDeskHost() {
+					tc.SetOnDeskOpen(h.selectDeskPage)
+				}
 				tc.SetReplayed()
 				tc.SetExpanded(h.expanded)
 				if memStore != "" {

@@ -76,10 +76,6 @@ type deskSentPrompt struct {
 
 type deskHostState struct {
 	activePage        string
-	chatExpanded      bool
-	chatPreview       string
-	offlineExpanded   bool
-	offlineToggleSet  bool
 	members           map[string]desk.Member
 	lives             map[string]*desk.Live
 	recaps            map[string]*desk.Recap
@@ -89,6 +85,7 @@ type deskHostState struct {
 	approvalAlerted   map[string]bool
 	errorAlerted      map[string]bool
 	conflictAlerted   map[string]bool
+	lastNotifiedTurn  map[string]uint64
 	broadcasts        map[string]*deskBroadcastTrack
 	recentReports     []desk.Message
 	lastSent          map[string]deskSentPrompt
@@ -96,16 +93,14 @@ type deskHostState struct {
 	answeredApprovals map[string]bool
 
 	attention           []*attentionItem
-	snoozedKeys         map[string]bool
 	focusedAttentionKey string
-	selectedBoardMember string
-	pinnedMember        string
 	lastHandledGroup    string
 	events              []deskEventEntry
 
 	autonomy          setting.DeskAutonomy
 	autoTurnAdvisor   atomic.Bool
 	autoWakeActive    bool
+	batchingPoll      bool
 	autoWakeTimes     []time.Time
 	autoPauseNotified bool
 	memberErrorStreak map[string]int
@@ -159,17 +154,17 @@ func (h *Host) initDeskHost() error {
 		approvalAlerted:   map[string]bool{},
 		errorAlerted:      map[string]bool{},
 		conflictAlerted:   map[string]bool{},
+		lastNotifiedTurn:  map[string]uint64{},
 		broadcasts:        map[string]*deskBroadcastTrack{},
 		lastSent:          map[string]deskSentPrompt{},
 		answeredApprovals: map[string]bool{},
-		snoozedKeys:       map[string]bool{},
 		memberErrorStreak: map[string]int{},
 		memberAutoMuted:   map[string]bool{},
 		autonomy:          h.settings.DeskAutonomy(),
 		deskPinned:        true,
 	}
 	h.deskMode = dm
-	h.view.enableDeskBar(h.selectDeskPage, h.openBoardSession, h.openDeskSessionMenu, h.handleBoardSpotlightAction, h.toggleDeskChat)
+	h.view.enableDeskBar(h.selectDeskPage, h.openDeskSessionMenu, h.cycleDeskAutonomy)
 	if h.view.StatusBar != nil {
 		h.view.StatusBar.SetDeskAutonomyClick(h.cycleDeskAutonomy)
 	}
@@ -181,7 +176,6 @@ func (h *Host) initDeskHost() error {
 	}
 	if hasHistory {
 		dm.savedDeskNodes = slices.Clone(h.view.Document.Children())
-		dm.chatExpanded = true
 	}
 	h.engine.SetRoot(h.view.Root)
 
@@ -199,11 +193,14 @@ func (h *Host) initDeskHost() error {
 		if m.LastOutcome == desk.OutcomeError {
 			dm.errorAlerted[m.Name] = true
 		}
+		if m.TurnSeq > 0 {
+			dm.lastNotifiedTurn[m.Name] = m.TurnSeq
+		}
 	}
 	h.syncDeskBar()
 	h.syncAttentionFromPoll(desk.FindFileOverlaps(desk.Members()), time.Now())
-	h.syncDeskBoard()
-	h.rebuildDeskHomeDocument(dm.chatExpanded)
+	h.syncDeskLanding()
+	h.rebuildDeskHomeDocument(hasHistory)
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	return nil
@@ -264,9 +261,6 @@ func (h *Host) startDeskHostLoops() {
 								h.view.DeskBar.AdvanceFrame()
 							}
 							if h.deskMode != nil {
-								if h.deskMode.activePage == chat.DeskTargetDesk && h.view.DeskBoard != nil {
-									h.view.DeskBoard.AdvanceFrame()
-								}
 								if h.deskMode.memberCache.liveFooter != nil {
 									h.deskMode.memberCache.liveFooter.AdvanceFrame()
 								}
@@ -408,11 +402,9 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			dm.activePage = newName
 			h.view.Composer.SetPromptTarget(newName)
 		}
-		if dm.selectedBoardMember == oldName {
-			dm.selectedBoardMember = newName
-		}
-		if dm.pinnedMember == oldName {
-			dm.pinnedMember = newName
+		if seq, ok := dm.lastNotifiedTurn[oldName]; ok {
+			dm.lastNotifiedTurn[newName] = seq
+			delete(dm.lastNotifiedTurn, oldName)
 		}
 		if sent, ok := dm.lastSent[oldName]; ok {
 			dm.lastSent[newName] = sent
@@ -464,6 +456,11 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			delete(dm.lastSent, name)
 		}
 	}
+	for name := range dm.lastNotifiedTurn {
+		if _, ok := dm.members[name]; !ok {
+			delete(dm.lastNotifiedTurn, name)
+		}
+	}
 
 	if h.deskViewingMemberPage() {
 		if _, stillThere := dm.members[dm.activePage]; !stillThere {
@@ -471,6 +468,14 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		}
 	}
 
+	reportedMembers := make(map[string]bool, len(res.inbox))
+	for _, msg := range res.inbox {
+		if msg.From != "" {
+			reportedMembers[msg.From] = true
+		}
+	}
+
+	dm.batchingPoll = true
 	now := time.Now()
 	for name, m := range dm.members {
 		online := m.Online()
@@ -500,16 +505,19 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 			delete(dm.errorAlerted, name)
 		}
 		if had && (was.State == desk.Working || was.State == desk.Approval) && m.State == desk.Idle {
+			firedHandoff := h.evaluateDeskWatches(name, m)
 			if m.LastOutcome == desk.OutcomeOK {
 				delete(dm.memberErrorStreak, name)
 				delete(dm.memberAutoMuted, name)
 				h.removeAttentionByKey("fuse:" + name)
+				if online && !firedHandoff && !reportedMembers[name] {
+					h.handleDeskTurnCompleted(name, m)
+				}
 			} else if m.LastOutcome == desk.OutcomeError && !dm.errorAlerted[name] {
 				dm.errorAlerted[name] = true
 				h.recordDeskEvent(chat.AnnotationWarning, fmt.Sprintf("%s finished with an error", name), true)
 				h.handleAttentionMemberError(name, m)
 			}
-			h.evaluateDeskWatches(name, m)
 		}
 	}
 
@@ -520,6 +528,8 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	if len(res.inbox) > 0 {
 		h.handleDeskReports(res.inbox)
 	}
+	dm.batchingPoll = false
+	h.drainDeskWakeQueue()
 
 	if h.deskViewingMemberPage() {
 		h.refreshActiveMemberPageIfChanged()
@@ -527,9 +537,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 
 	h.syncDeskBar()
 	h.syncAttentionFromPoll(overlaps, now)
-	if h.engine == nil || h.engine.Selection() == "" {
-		h.syncDeskBoard()
-	}
+	h.syncDeskLanding()
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()
 	if h.engine != nil {
@@ -575,7 +583,7 @@ func (h *Host) syncRemoteDeskApprovals() {
 		if !stillPending || blockedByOtherMemberPage {
 			dm.activeApproval = nil
 			h.dismissDockedPromptIf(cur.prompt)
-			h.syncDeskBoard()
+			h.syncDeskLanding()
 		} else {
 			cur.prompt.SetPendingCount(len(queue))
 			return
@@ -603,9 +611,9 @@ func (h *Host) syncRemoteDeskApprovals() {
 		}
 	} else {
 		chosen = queue[0]
-		if dm.selectedBoardMember != "" {
+		if wantID, ok := strings.CutPrefix(dm.focusedAttentionKey, "approval:"); ok && wantID != "" {
 			for _, item := range queue {
-				if item.member.Name == dm.selectedBoardMember {
+				if item.approval.ID == wantID {
 					chosen = item
 					break
 				}
@@ -674,7 +682,7 @@ func (h *Host) syncRemoteDeskApprovals() {
 		prompt:     prompt,
 	}
 	h.showDockedPrompt(prompt)
-	h.syncDeskBoard()
+	h.syncDeskLanding()
 }
 
 func (h *Host) handleDeskReports(msgs []desk.Message) {
@@ -705,11 +713,6 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		in.SetExpanded(h.expanded)
 		h.allDeskInbounds = append(h.allDeskInbounds, in)
 		first, _, _ := strings.Cut(strings.TrimSpace(msg.Content), "\n")
-		if msg.Subject != "" {
-			dm.chatPreview = msg.From + ": " + msg.Subject
-		} else if first != "" {
-			dm.chatPreview = msg.From + ": " + first
-		}
 		h.appendDocumentNode(in)
 		h.persistDeskAnnotation(chat.FormatDeskInboundAnnotation(msg.From, msg.Subject, broadcastID, msg.Content))
 		if broadcastID != "" {
@@ -719,8 +722,14 @@ func (h *Host) handleDeskReports(msgs []desk.Message) {
 		} else if dm.autonomy == setting.DeskAutonomyAuto {
 			pendingWakeups = append(pendingWakeups, deskWakeEvent{
 				display:     fmt.Sprintf("◉ Event · report from %s", msg.From),
-				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report and coordinate any next step or summarize briefly for the user.</desk-event>", msg.From, desk.FormatReport(msg)),
+				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report, call SessionInspect if more context is needed, and either coordinate the next step via SessionSend, ask the user via AskUserQuestion if a choice is needed, or summarize briefly.</desk-event>", msg.From, desk.FormatReport(msg)),
 				advisorOnly: false,
+			})
+		} else if dm.autonomy == setting.DeskAutonomyAssist {
+			pendingWakeups = append(pendingWakeups, deskWakeEvent{
+				display:     fmt.Sprintf("◉ Event · report from %s", msg.From),
+				prompt:      fmt.Sprintf("<desk-event type=\"report\" member=%q>New worker report arrived:\n%s\nReview this report read-only, summarize briefly, and call AskUserQuestion if there is a user decision to gather (write tools remain disabled in this read-only wakeup; confirm the chosen plan without calling SessionSend/SessionControl).</desk-event>", msg.From, desk.FormatReport(msg)),
+				advisorOnly: true,
 			})
 		} else {
 			reportKey := "report:" + msg.File
@@ -869,6 +878,7 @@ func (h *Host) checkDeskFileOverlaps(overlaps []desk.FileOverlap) {
 		}
 		dm.conflictAlerted[key] = true
 		h.recordDeskEvent(chat.AnnotationWarning, fmt.Sprintf("File overlap: %s all edited %s", strings.Join(ov.Members, ", "), ov.Path), true)
+		h.handleDeskFileOverlapWakeup(ov)
 	}
 	for k := range dm.conflictAlerted {
 		if !active[k] {

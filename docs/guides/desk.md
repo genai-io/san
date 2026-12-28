@@ -7,7 +7,7 @@ Session desk (`san desk`) is a terminal-native multi-session control room built 
 ## One Substrate: Peer Sessions + Optional Desk Control Room
 
 - **Peer collaboration (`Peer` tool)**: Every interactive `san` session auto-registers under `~/.san/desk/sessions/<name>/` with zero join ritual. By default, `Peer` (`list` | `inspect` | `send`) scopes strictly to **online sessions in the same Git repository/worktree** (folding tabs idle >30m into a 1-line summary and hiding offline/unrelated repos). To bridge two separate repos directly, tag them with `/desk group <tag>` (or via `san desk`).
-- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding a live Board, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
+- **Desk control room (`san desk`)**: An optional full-screen supervisor over the exact same `~/.san/desk/` sessions — adding conversation-native session cards, centralized human-only approval cards, zero-token direct sends/broadcasts, lightweight `group` tags for broadcast filtering, and a Chief-of-Staff AI (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`).
 
 ## Zero-Config Attachment
 
@@ -24,23 +24,16 @@ Interactive `san` sessions auto-register with Desk by default — start `san` no
 
 ## Control Room UI (`san desk`)
 
-`san desk` runs in fullscreen mode with a 2-row top bar (`DeskBar`) leaving ~95% canvas space. Fresh starts open directly onto the unified **`⊞ Desk`** Board with inline chat collapsed below (resuming an existing Desk conversation with `-c`/`-r` opens with chat expanded):
+`san desk` runs in fullscreen mode with a 2-row top bar (`DeskBar`) leaving ~95% canvas space. Fresh starts open onto a calm, zero-overhead **Desk landing hint** (`⊞ San Desk`, clickable autonomy pill, and live active/offline count) that gives way cleanly to the **conversation-native card stream** as soon as you type or Desk AI wakes up:
 
-- **Attention-driven Board (`⊞ Desk`)**: Displays active sessions in a responsive 2/3-column card grid (1-column on narrow terminals) with fixed join/resume card order (state changes never shuffle cards), semantic state surfaces, live tool/streaming progress (`live.json`), Git branch, edited file count, and latest prompt or `Recap` summary; offline sessions sort by most recently active and collapse cleanly under `▫ OFFLINE` (click to show/hide) whenever active sessions are present, stay out of the top bar unless opened, and stay omitted from Desk AI's per-session context unless explicitly inspected. Left-click any card (or press `Enter`) to open it; right-click any card for a compact popover anchored directly to that card (`Rename`, `Recap`, `Stop`, `Drop`); press `Ctrl+R` on a selected card to rename immediately.
-- **Top Attention Spotlight & Triage Queue (`Alt+N`)**: Blocking items (`P0 Approval > P1 File conflict / Auto fuse > P2 Error`) promote into a full-width Spotlight on Board when you are idle, while routine reports stay non-intrusive digest badges. Same-Group tie-breaking reduces context switching. Spotlight action pills (`[Enter] Apply & send`, `Open`, `Reply`, `Recap`, `Snooze`) are directly clickable; manual selection pins the tile (`Esc` to unpin) so polling never fights you.
-- **Unified `⊞ Desk` home**: One `⊞ Desk` tab hosts the live session Board on top and a collapsible Desk AI chat flow right below it — typing expands chat naturally as the cards scroll up; clicking `⊞ DESK CHAT` (or `Esc`) collapses it back to a single-line summary bar. Operational notices stay in status Toasts and inbound reports default to 1-line collapsed previews.
-  - `●` — online ready (emerald) / working (calm blue breathing dot on Board cards, steady blue in top bar)
-  - `◉` — awaiting approval (amber)
-  - `⊘` — last turn failed (red)
-  - `◌` — offline / stopped (dim dotted circle)
-- **Inline Group pills**: Members sharing the same Group automatically cluster as `[ pomodoro · ● backend ─━●━─ ◜ frontend ]`.
-- **Right-edge status**: Shows clickable attention/approval alerts (`◉ <name> approval · Alt+N` or `◉ N · Alt+N`) in amber when items wait, otherwise subtle `Tab ⇄ · Alt+M`. Narrow terminals fold overflow into a clickable `○ +N` picker.
-- **Incremental live member pages**: Click any Board card or top-bar member, or use `Tab` (empty composer), `Ctrl+Left/Right`, `Alt+[/]`, `Alt+0..9`, or `Alt+M`. Member pages incrementally append new committed events lock-free and render a live streaming footer while the worker is active; typing sends directly with `origin="user"` and zero Desk AI tokens.
+- **Conversation-native session cards (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`)**: Instead of splitting the screen between a static dashboard and a hidden chat pane, Desk renders session state directly inside the conversation stream as interactive visual cards. `SessionInspect()` displays high-signal active sessions (running, awaiting approval, error, file conflict) as semantic-colored left-stripe cards while folding quiet idle sessions to 1-line summaries (`Ctrl+E` or clicking the header expands them; clicking any card opens that session's live page). `SessionInspect(name)` renders a single semantic-colored card with a collapsible transcript tail.
+- **Live top bar (`DeskBar`) & quick picker (`Alt+M`)**: Always polls live every 1s with fixed join/resume order across active sessions (`●` ready/running, `◉` approval, `⊘` error), inline Group pills (`[ pomodoro · ● backend ─━●━─ ◜ frontend ]`), clickable `◌ +N` / `○ +N` overflow to open the searchable session picker (`Alt+M`), right-click popover (`Rename`, `Recap`, `Stop`, `Drop`), and amber attention alerts (`◉ <name> approval · Alt+N`) on the right.
+- **Incremental live member pages**: Click any top-bar member or inline `SessionInspect` card, or use `Tab` (empty composer), `Ctrl+Left/Right`, `Alt+[/]`, `Alt+0..9`, or `Alt+M`. Member pages incrementally append new committed events lock-free and render a live streaming footer while the worker is active; typing sends directly with `origin="user"` and zero Desk AI tokens.
 - **Distinct worker envelopes**: Inbound Desk messages on workers distinguish user directives (`⊞ ...`) from Desk AI orchestration (`⊞ [AI] · ...`) and broadcasts (`⊞ [broadcast] · ...`).
 
 ## Centralized Human-Only Approval Relay
 
-When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` on `Board`, `Desk`, or that worker's own page. While you are reading a *different* member's page, background approvals do not pop over your screen — instead the top bar flashes an amber alert (`◉ <name> approval · Alt+N`) so you can finish reading and jump over with `Alt+N`. Whichever terminal answers first wins and dismisses the other automatically.
+When an attached worker hits a permission gate, the native approval card docks directly at the bottom of `san desk` on the `Desk` home or that worker's own page. While you are reading a *different* member's page, background approvals do not pop over your screen — instead the top bar flashes an amber alert (`◉ <name> approval · Alt+N`) so you can finish reading and jump over with `Alt+N`. Whichever terminal answers first wins and dismisses the other automatically.
 
 ## Shortcuts & Desk AI Tools
 
@@ -62,8 +55,8 @@ Press `Shift+Tab` (or click the bottom-left badge, or run `/autonomy`) inside `s
 | Mode | Status bar (bottom-left) | Background triggers | What Desk AI does & allowed tools |
 | --- | --- | --- | --- |
 | `manual` *(default)* | *(hidden after startup hint)* | None (except explicit `SessionHandoff` rules targeting `"desk"`) | Never wakes on background reports, errors, or broadcasts — zero surprise tokens. Only acts when you type on the `Desk` page. |
-| `assist` | `⏵ assistant` *(accent)* | Worker errors; completed `/all?` broadcasts; `SessionHandoff` rules targeting `"desk"` | Wakes in **read-only** mode (`SessionInspect` + `Read`) to inspect transcripts, diagnose failures, summarize broadcast replies, and recommend next steps. All mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-blocked at the permission gate. |
-| `auto` | `⏵⏵ autonomous` *(amber)* | Worker reports; worker errors; completed `/all?` broadcasts; `SessionHandoff` rules targeting `"desk"` | Wakes with **full Desk coordination tools** (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`) to dispatch follow-ups, update group tags, or summarize outcomes. Protected by **event coalescing** (bursts merge into one turn), a **per-member circuit breaker** (mutes auto-wakeup for a single session after 3 consecutive errors without affecting others), and a **rapid-loop emergency fuse** (10 wakeups within 2 minutes). Worker approvals always remain human-only. |
+| `assist` | `⏵ assistant` *(accent)* | Worker errors; completed turns; file overlaps; worker reports; completed `/all?` broadcasts; `SessionHandoff` targeting `"desk"` | Wakes in **read-only** mode (`SessionInspect`, `Read`, `AskUserQuestion`) to render inspected session cards, summarize progress/failures/conflicts, and offer structured choices via `AskUserQuestion`. All mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-blocked at the permission gate. |
+| `auto` | `⏵⏵ autonomous` *(amber)* | Worker errors; completed turns; file overlaps; worker reports; completed `/all?` broadcasts; `SessionHandoff` targeting `"desk"` | Wakes with **full Desk coordination tools** (`SessionInspect`, `SessionSend`, `SessionControl`, `SessionHandoff`, `AskUserQuestion`) to inspect, dispatch follow-ups, coordinate conflicts, or ask for human direction via `AskUserQuestion`. Protected by **event coalescing**, per-turn deduplication, a **per-member 3-error circuit breaker**, and a **rapid-loop emergency fuse** (10 wakeups / 2 minutes). Worker tool approvals always remain human-only. |
 
 Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, which exposes **4 crisp Desk-only native tools** (while hiding worker-side `Peer` to avoid ambiguity):
 
@@ -80,7 +73,7 @@ Natural-language messages on the `Desk` page go to the Desk Chief-of-Staff AI, w
 - **Permission escalation gate**: Desk orchestration calls execute smoothly without confirmation spam, except escalating a worker's `mode` to `yolo` (`bypassPermissions`), which hits San's non-judgeable confirmation tier (cannot be waived by Autopilot or session/project allow rules) and obeys the worker's `allowBypass` setting.
 - **Control channel isolation**: Messages and peer messages travel via `~/.san/desk/sessions/<self>/inbox/`, while control commands (`configure`, `approval.decision`, `abort`, `recap`) travel in a separate `~/.san/desk/sessions/<self>/ctrl/` queue and are honored only when `from == "desk"`. Unattended peer-to-peer exchanges pause automatically after 5 consecutive unattended turns until the user types.
 - **Cross-session file overlap alerts**: Attached workers record their recently written/edited paths (`Write`/`Edit` only) in `state.json`. When two or more online sessions edit the same file, Desk raises a warning notice and surfaces the overlap in `/brief` and Desk AI's context.
-- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect` and `Read` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-denied at the permission gate.
+- **Untrusted report framing & Assist read-only gate**: Inbound worker reports, broadcast replies, and `SessionInspect(name=...)` transcript tails are wrapped in `<desk-report untrusted="true">` with framing tags escaped. During read-only `assist` wakeups, only `SessionInspect`, `Read`, and `AskUserQuestion` are permitted; all mutating tools (`Bash`, `SessionSend`, `SessionControl`, `SessionHandoff`, etc.) are hard-denied at the permission gate.
 
 ## Context & KV-Cache Lifecycle
 
@@ -113,12 +106,13 @@ User:    Tell web to build
 Tool ->  SessionSend(to=["web"], message="Run the build")
 
 [Inbound events by autonomy mode — separate from <system-reminder>]
-- manual:  reports & errors stay in the Board / UI; Desk AI does not wake on its own
+- manual:  reports & errors stay in the UI; Desk AI does not wake on its own
            (if user later asks, Desk AI pulls via SessionInspect()).
-- assist:  worker errors, completed /all? broadcasts, and SessionHandoff(to="desk") wake Desk AI
-           immediately in read-only mode with a standalone <desk-event ...> turn.
-- auto:    worker reports, errors, broadcasts, and handoffs wake Desk AI immediately with a
-           standalone <desk-event type="report" member="api">...</desk-event> turn.
+- assist:  worker errors, completed turns, file overlaps, reports, completed /all? broadcasts,
+           and SessionHandoff(to="desk") wake Desk AI immediately in read-only mode
+           (SessionInspect / Read / AskUserQuestion) with a standalone <desk-event ...> turn.
+- auto:    the same background events wake Desk AI immediately with full Desk coordination
+           tools in a standalone <desk-event type="..." member="...">...</desk-event> turn.
 
 [After compaction]
          Static System + 7 Tools preserved; old <system-reminder> blocks stripped from summary;

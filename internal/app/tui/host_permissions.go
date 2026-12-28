@@ -267,6 +267,9 @@ func (h *Host) askUserQuestionWithCaller(ctx context.Context, req *tool.Question
 				}
 				h.engine.RequestRender()
 			})
+			if caller == "" && h.isDeskHost() && h.deskMode != nil && h.deskMode.autoWakeActive {
+				caller = "Desk AI"
+			}
 			if caller != "" {
 				q.SetCaller(caller)
 			}

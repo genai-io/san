@@ -10,178 +10,167 @@ import (
 	"github.com/genai-io/tui-go/ansi"
 )
 
-func TestDeskBoardLayoutClickAndSpotlight(t *testing.T) {
-	var opened []string
-	var contexted []string
-	var actions []DeskBoardAction
-	board := NewDeskBoard(func(name string) {
-		opened = append(opened, name)
-	}, func(name string) {
-		contexted = append(contexted, name)
-	}, func(act DeskBoardAction) {
-		actions = append(actions, act)
-	})
-
-	now := time.Now()
-	board.Update(DeskBoardState{
-		Spotlight: &DeskBoardSpotlight{
-			Kind:               "ERROR",
-			Severity:           "error",
-			Member:             "api",
-			Meta:               "pay · accept · auto",
-			Elapsed:            "5s ago",
-			Detail:             "go test failed",
-			RootCause:          "REDIS_URL unset",
-			NextAction:         "Use miniredis stub",
-			HasSuggestedPrompt: true,
-			CanDiagnose:        true,
-		},
-		Sessions: []DeskBoardSession{
-			{
-				Name:       "api",
-				Role:       "Go HTTP API",
-				Group:      "pay",
-				Mode:       "accept edits",
-				Model:      "auto",
-				State:      desk.Working,
-				Online:     true,
-				StateSince: now.Add(-18 * time.Second),
-				Live:       &desk.Live{Tool: "Bash", Detail: "go test ./...", Snippet: "running coupon tests", StartedAt: now.Add(-18 * time.Second)},
-			},
-			{
-				Name:        "web",
-				Role:        "Next.js checkout",
-				Group:       "pay",
-				Mode:        "normal",
-				Model:       "auto (Gemini 4 Helium)",
-				Cwd:         "~/shop-web",
-				Branch:      "feat/coupons",
-				EditedFiles: 3,
-				State:       desk.Idle,
-				Online:      true,
-				Unread:      true,
-				StateSince:  now.Add(-2 * time.Minute),
-				Recap:       &desk.Recap{Summary: "UI ready for coupon endpoint"},
-			},
-			{
-				Name:       "infra",
-				Role:       "Terraform",
-				Cwd:        "~/work/infra",
-				Online:     false,
-				StateSince: now.Add(-2 * time.Hour),
-			},
-		},
-		Selected:        "api",
-		OfflineExpanded: false,
-		Now:             now,
+func TestDeskLandingRenderAndModeClick(t *testing.T) {
+	cycled := 0
+	landing := NewDeskLanding(func() { cycled++ })
+	landing.Update(DeskLandingState{
+		Autonomy:     "auto",
+		ActiveCount:  3,
+		OfflineCount: 2,
 	})
 
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	lines := board.Render(ctx, 120)
+	lines := landing.Render(ctx, 100)
+	plain := make([]string, len(lines))
+	for i, l := range lines {
+		plain[i] = ansi.Strip(l)
+	}
+	joined := strings.Join(plain, "\n")
+	for _, want := range []string{"⊞ San Desk", "⏵⏵ auto", "3 active · 2 offline", "Shift+Tab"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("DeskLanding missing %q:\n%s", want, joined)
+		}
+	}
+
+	// Clicking the mode pill cycles autonomy.
+	pillY, pillX := -1, -1
+	for y, line := range plain {
+		if idx := strings.Index(line, "⏵⏵ auto"); idx >= 0 {
+			pillY = y
+			pillX = ansi.Width(line[:idx])
+			break
+		}
+	}
+	if pillY < 0 {
+		t.Fatalf("mode pill not found:\n%s", joined)
+	}
+	if !landing.HandleClick(tui.MouseEvent{X: pillX, Y: pillY}) || cycled != 1 {
+		t.Fatalf("expected click on mode pill to cycle autonomy, cycled=%d", cycled)
+	}
+	if light := landing.Render(tui.RenderContext{Theme: LightTheme()}, 100); len(light) == 0 {
+		t.Fatal("expected non-empty LightTheme DeskLanding")
+	}
+}
+
+func TestDeskToolCardsListInspectClickAndReplay(t *testing.T) {
+	now := time.Now()
+	var opened []string
+	tc := NewToolCall("call-1", "SessionInspect", `{}`, 4, 4)
+	tc.now = func() time.Time { return now }
+	tc.SetOnDeskOpen(func(name string) { opened = append(opened, name) })
+	tc.SetResult("Live Desk sessions:\n- api\n- docs", false, DeskInspectListDetails{
+		Sessions: []DeskInspectSession{
+			{
+				Name:        "api",
+				Group:       "proto",
+				Cwd:         "~/work/san",
+				Branch:      "main",
+				Mode:        "accept-edits",
+				Model:       "auto (Gemini 4 Carbon)",
+				State:       desk.Working,
+				LiveTool:    "Bash",
+				LiveDetail:  "go test ./internal/desk/...",
+				EditedFiles: 3,
+				Online:      true,
+				StateSince:  now.Add(-18 * time.Second),
+			},
+			{
+				Name:       "docs",
+				Cwd:        "~/work/docs",
+				Branch:     "main",
+				State:      desk.Idle,
+				Recap:      "Rewrote desk guide",
+				Online:     true,
+				StateSince: now.Add(-12 * time.Minute),
+			},
+		},
+		OfflineCount: 2,
+		Overlaps:     []desk.FileOverlap{{Path: "/work/san/schema.go", Members: []string{"api", "web"}}},
+		Handoffs:     []string{"h1: after [api] (ok, 0/1 done) → web: run integration"},
+	})
+
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	lines := tc.Render(ctx, 100)
 	plain := make([]string, len(lines))
 	for i, l := range lines {
 		plain[i] = ansi.Strip(l)
 	}
 	joined := strings.Join(plain, "\n")
 
-	if board.Columns() != 2 {
-		t.Fatalf("expected 2 columns at width 120, got %d", board.Columns())
-	}
-	for _, want := range []string{"api", "ERROR", "REDIS_URL unset", "Use miniredis stub", "$ go test ./...", "UI ready for coupon endpoint", "feat/coupons", "3 files", "auto · Helium", "right-click to edit", "■ ACTIVE  2", "□ OFFLINE  1", "show"} {
+	for _, want := range []string{
+		"SessionInspect  all",
+		"api",
+		"RUNNING",
+		"$ go test ./internal/desk/...",
+		"▸ ● docs",
+		"Rewrote desk guide",
+		"1 folded · ctrl+e to expand",
+		"2 offline",
+		"! overlap:",
+		"→ h1: after [api]",
+	} {
 		if !strings.Contains(joined, want) {
-			t.Fatalf("DeskBoard missing %q:\n%s", want, joined)
+			t.Fatalf("SessionInspect list card missing %q:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "◌ infra") {
-		t.Fatalf("expected collapsed offline section to hide infra card:\n%s", joined)
-	}
-	if x1, y1, x2, y2, ok := board.CardRect("web"); !ok || x2 <= x1 || y2 <= y1 {
-		t.Fatalf("CardRect(web) = (%d,%d,%d,%d,%v), want valid non-empty rect", x1, y1, x2, y2, ok)
-	}
 
-	// Clicking the collapsed Offline row triggers BoardActionToggleOffline.
-	offY, offX := -1, -1
+	// Clicking a session card opens that member page directly.
+	apiY := -1
 	for y, line := range plain {
-		if idx := strings.Index(line, "OFFLINE  1"); idx >= 0 {
-			offY = y
-			offX = ansi.Width(line[:idx])
+		if strings.Contains(line, "$ go test ./internal/desk/...") {
+			apiY = y
 			break
 		}
 	}
-	if offY < 0 {
-		t.Fatalf("collapsed Offline row not found:\n%s", joined)
+	if apiY < 0 || !tc.HandleClick(tui.MouseEvent{X: 10, Y: apiY, Height: len(lines)}) {
+		t.Fatalf("expected click on api card to be handled (apiY=%d)", apiY)
 	}
-	if !board.HandleClick(tui.MouseEvent{X: offX, Y: offY}) {
-		t.Fatal("expected click on collapsed Offline row to be handled")
-	}
-	if len(actions) != 1 || actions[0] != BoardActionToggleOffline {
-		t.Fatalf("actions = %v, want [toggle_offline]", actions)
+	if len(opened) != 1 || opened[0] != "api" {
+		t.Fatalf("opened = %v, want [api]", opened)
 	}
 
-	// Left-click Spotlight Apply button triggers BoardActionApply.
-	btnY, btnX := -1, -1
-	for y, line := range plain {
-		if idx := strings.Index(line, "Apply & send"); idx >= 0 {
-			btnY = y
-			btnX = ansi.Width(line[:idx])
-			break
+	// Clicking header expands folded idle sessions into full cards.
+	if !tc.HandleClick(tui.MouseEvent{X: 4, Y: 0, Height: len(lines)}) {
+		t.Fatal("expected click on header to expand folded idle sessions")
+	}
+	expandedPlain := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
+	if !strings.Contains(expandedPlain, "READY") || strings.Contains(expandedPlain, "▸ ● docs") {
+		t.Fatalf("expected expanded SessionInspect to render docs as full READY card:\n%s", expandedPlain)
+	}
+
+	// Single-session inspect card renders semantic ERROR card + collapsible tail.
+	one := NewToolCall("call-2", "SessionInspect", `{"name":"api"}`, 4, 4)
+	one.now = func() time.Time { return now }
+	one.SetResult("raw", false, DeskInspectOneDetails{
+		Session: DeskInspectSession{
+			Name:        "api",
+			Cwd:         "~/work/san",
+			Branch:      "feat/fix",
+			Mode:        "normal",
+			Model:       "auto (Gemini 4 Carbon)",
+			State:       desk.Idle,
+			LastOutcome: desk.OutcomeError,
+			Recap:       "Redis test failed",
+			Online:      true,
+			StateSince:  now.Add(-2 * time.Minute),
+		},
+		Tail: "User: run tests\nTools: Bash\nTool error: REDIS_URL unset\nAssistant: tests failed\nUser: retry",
+	})
+	onePlain := ansi.Strip(strings.Join(one.Render(ctx, 100), "\n"))
+	for _, want := range []string{"SessionInspect  api", "ERROR", "Redis test failed", "2 earlier lines", "Tool error: REDIS_URL unset"} {
+		if !strings.Contains(onePlain, want) {
+			t.Fatalf("SessionInspect(one) missing %q:\n%s", want, onePlain)
 		}
 	}
-	if btnY < 0 {
-		t.Fatalf("Apply & send button not rendered:\n%s", joined)
-	}
-	if !board.HandleClick(tui.MouseEvent{X: btnX, Y: btnY}) {
-		t.Fatal("expected click on Apply & send button to be handled")
-	}
-	if len(actions) != 2 || actions[1] != BoardActionApply {
-		t.Fatalf("actions = %v, want [toggle_offline apply]", actions)
-	}
 
-	// Left-click "web" tile directly opens "web".
-	webY, webX := -1, -1
-	for y, line := range plain {
-		if idx := strings.Index(line, "UI ready for coupon endpoint"); idx >= 0 {
-			webY = y
-			webX = ansi.Width(line[:idx])
-			break
+	// Replay fallback without Details still renders structured cards cleanly.
+	replay := NewToolCall("call-3", "SessionInspect", `{}`, 4, 4)
+	replay.SetResult("Live Desk sessions:\n- api · working · accept-edits · auto · running tests [live: Bash(go test ./...)]\n- docs · idle · normal · auto — recap: updated docs\n\nOffline sessions: 1", false, nil)
+	replayPlain := ansi.Strip(strings.Join(replay.Render(ctx, 100), "\n"))
+	for _, want := range []string{"RUNNING", "$ go test ./...", "▸ ● docs", "1 offline"} {
+		if !strings.Contains(replayPlain, want) {
+			t.Fatalf("SessionInspect replay fallback missing %q:\n%s", want, replayPlain)
 		}
-	}
-	if webY < 0 {
-		t.Fatalf("web tile not rendered:\n%s", joined)
-	}
-	if !board.HandleClick(tui.MouseEvent{X: webX, Y: webY}) {
-		t.Fatal("expected click on web tile to be handled")
-	}
-	if len(opened) != 1 || opened[0] != "web" {
-		t.Fatalf("opened = %v, want [web]", opened)
-	}
-	// Right-click on "web" tile opens its context menu.
-	if !board.HandleRightClick(webX, webY) {
-		t.Fatal("expected right-click on web tile to be handled")
-	}
-	if len(contexted) != 1 || contexted[0] != "web" {
-		t.Fatalf("contexted = %v, want [web]", contexted)
-	}
-
-	// Expanding Offline renders the OFFLINE header and compact offline card.
-	board.state.OfflineExpanded = true
-	board.Changed()
-	narrow := board.Render(ctx, 72)
-	if board.Columns() != 1 || len(narrow) == 0 {
-		t.Fatalf("expected 1 column at width 72, got %d", board.Columns())
-	}
-	wide := board.Render(ctx, 144)
-	if board.Columns() != 3 || len(wide) == 0 {
-		t.Fatalf("expected 3 columns at width 144, got %d", board.Columns())
-	}
-	widePlain := ansi.Strip(strings.Join(wide, "\n"))
-	if !strings.Contains(widePlain, "□ OFFLINE  1") || !strings.Contains(widePlain, "hide") || !strings.Contains(widePlain, "◌ infra") {
-		t.Fatalf("expected expanded OFFLINE section with card tile:\n%s", widePlain)
-	}
-	// Light theme renders distinct status surface backgrounds cleanly.
-	lightLines := board.Render(tui.RenderContext{Theme: LightTheme()}, 110)
-	if len(lightLines) == 0 {
-		t.Fatal("expected light theme DeskBoard output")
 	}
 }
 
@@ -204,7 +193,6 @@ func TestDeskLiveFooterRender(t *testing.T) {
 		t.Fatalf("DeskLiveFooter must reuse native ToolCall card instead of custom 'running Bash:' text:\n%s", plain)
 	}
 
-	// Thinking state uses San's native LiveStar breathing indicator.
 	f.Update(&desk.Live{Phase: "thinking", StartedAt: now.Add(-4 * time.Second)}, now)
 	thinkPlain := ansi.Strip(strings.Join(f.Render(tui.RenderContext{Theme: DarkTheme()}, 80), "\n"))
 	if !strings.Contains(thinkPlain, "Thinking") {
@@ -212,45 +200,96 @@ func TestDeskLiveFooterRender(t *testing.T) {
 	}
 }
 
-func TestDeskChatToggleAndFooter(t *testing.T) {
-	toggled := 0
-	toggle := NewDeskChatToggle(func() { toggled++ })
-	footer := NewDeskChatFooter(func() { toggled++ })
-	ctx := tui.RenderContext{Theme: LightTheme()}
+func TestDeskLandingNarrowWidthPendingAndHitGuard(t *testing.T) {
+	cycled := 0
+	landing := NewDeskLanding(func() { cycled++ })
+	landing.Update(DeskLandingState{
+		Autonomy:     "assist",
+		ActiveCount:  2,
+		OfflineCount: 1,
+		PendingCount: 3,
+	})
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	wide := ansi.Strip(strings.Join(landing.Render(ctx, 100), "\n"))
+	if !strings.Contains(wide, "◉ 3 pending") {
+		t.Fatalf("expected pending count in DeskLanding:\n%s", wide)
+	}
 
-	// Collapsed state shows a minimal non-intrusive prompt preview without a section title or divider lines.
-	toggle.Update(false, 2, "summarize all sessions", true)
-	collapsed := ansi.Strip(strings.Join(toggle.Render(ctx, 90), "\n"))
-	for _, want := range []string{"❭ summarize all sessions…", "click to expand"} {
-		if !strings.Contains(collapsed, want) {
-			t.Fatalf("collapsed DeskChatToggle missing %q:\n%s", want, collapsed)
+	for _, cols := range []int{40, 24, 18, 10, 4} {
+		lines := landing.Render(ctx, cols)
+		for i, line := range lines {
+			if w := ansi.Width(line); w > cols {
+				t.Fatalf("cols=%d line[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(line))
+			}
 		}
 	}
-	if strings.Contains(collapsed, "DESK CHAT") || strings.Contains(collapsed, "─") {
-		t.Fatalf("collapsed DeskChatToggle must stay minimal without heading/rules:\n%s", collapsed)
+
+	// At narrow width where leftHead is truncated by composeSplitLineBg, clicking row 2 must not falsely trigger onCycleMode.
+	landing.Render(ctx, 18)
+	for x := range 18 {
+		if landing.HandleClick(tui.MouseEvent{X: x, Y: 2}) {
+			t.Fatalf("expected truncated DeskLanding click at x=%d to be ignored", x)
+		}
 	}
-	if !toggle.HandleClick(tui.MouseEvent{X: 10, Y: 0}) || toggled != 1 {
-		t.Fatalf("expected collapsed DeskChatToggle click to toggle, toggled=%d", toggled)
+	if cycled != 0 {
+		t.Fatalf("cycled = %d, want 0", cycled)
+	}
+}
+
+func TestDeskToolCardsNarrowSanitizeTrailingClickAndFoldable(t *testing.T) {
+	now := time.Now()
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+	var opened []string
+	tc := NewToolCall("call-narrow", "SessionInspect", `{}`, 4, 4)
+	tc.now = func() time.Time { return now }
+	tc.SetOnDeskOpen(func(name string) { opened = append(opened, name) })
+	tc.SetResult("raw", false, DeskInspectListDetails{
+		Sessions: []DeskInspectSession{
+			{
+				Name:       "api",
+				Mode:       "custom\x1b[31m\nmode",
+				State:      desk.Working,
+				LiveTool:   "Bash",
+				LiveDetail: "go test ./...",
+				Online:     true,
+				StateSince: now.Add(-5 * time.Second),
+			},
+		},
+		Overlaps: []desk.FileOverlap{{Path: "/work/a.go", Members: []string{"api\x1b]52;c;evil\x07\n", "web"}}},
+	})
+
+	lines := tc.Render(ctx, 90)
+	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "\x1b]52;") {
+		t.Fatalf("SessionInspect leaked OSC escape in overlap members: %q", joined)
+	}
+	// Clicking trailing blank margin row must not be handled.
+	if tc.HandleClick(tui.MouseEvent{X: 4, Y: len(lines) - 1, Height: len(lines)}) {
+		t.Fatal("expected click on trailing blank margin row to be ignored")
+	}
+	if len(opened) != 0 {
+		t.Fatalf("opened = %v, want empty", opened)
+	}
+	// All sessions are high-signal, so foldable stays false even when globally expanded.
+	tc.SetExpanded(true)
+	tc.Render(ctx, 90)
+	if tc.foldable {
+		t.Fatal("expected non-foldable SessionInspect list to keep foldable=false when expanded")
 	}
 
-	// Expanded state hides the top toggle entirely and renders a minimal line-free collapse footer when idle.
-	toggle.Update(true, 2, "summarize all sessions", false)
-	if lines := toggle.Render(ctx, 90); len(lines) != 0 {
-		t.Fatalf("expected no top toggle header while chat is expanded, got %q", lines)
+	// Narrow width sweep must never exceed cols.
+	for _, cols := range []int{24, 20, 14, 8} {
+		narrow := tc.Render(ctx, cols)
+		for i, line := range narrow {
+			if w := ansi.Width(line); w > cols {
+				t.Fatalf("cols=%d line[%d] overflowed: width=%d line=%q", cols, i, w, ansi.Strip(line))
+			}
+		}
 	}
-	footer.Update(false)
-	if lines := footer.Render(ctx, 90); len(lines) != 0 {
-		t.Fatalf("expected hidden footer while streaming, got %q", lines)
-	}
-	footer.Update(true)
-	fPlain := ansi.Strip(strings.Join(footer.Render(ctx, 90), "\n"))
-	if !strings.HasPrefix(fPlain, "  ↳ click or Esc to collapse") || strings.Contains(fPlain, "─") {
-		t.Fatalf("expected left-aligned col-2 collapse hint in DeskChatFooter, got %q", fPlain)
-	}
-	if footer.HandleClick(tui.MouseEvent{X: 60, Y: 0}) || toggled != 1 {
-		t.Fatalf("clicking empty whitespace to the right should not collapse, toggled=%d", toggled)
-	}
-	if !footer.HandleClick(tui.MouseEvent{X: 10, Y: 0}) || toggled != 2 {
-		t.Fatalf("expected DeskChatFooter label click to collapse, toggled=%d", toggled)
+
+	// parseSummaryLineFallback handles "bypass permissions" and mixed-case model names.
+	parsed := parseSummaryLineFallback("api · working · bypass permissions · Gemini 4 Carbon · running")
+	if parsed.Mode != "bypass permissions" || parsed.Model != "Gemini 4 Carbon" || parsed.StatusText != "running" {
+		t.Fatalf("parseSummaryLineFallback = %+v", parsed)
 	}
 }

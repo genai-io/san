@@ -831,7 +831,6 @@ func TestDeskFeedFoldingAndNoMemberCrossEcho(t *testing.T) {
 		t.Fatalf("NewHost: %v", err)
 	}
 	defer h.exitDeskHost()
-	h.setDeskChatExpanded(true)
 
 	// Long incoming report renders collapsed by default and expands via ToggleToolsExpanded (Ctrl+E).
 	longContent := "row 1\n\nrow 2\n\nrow 3\n\nrow 4\n\nrow 5\n\nrow 6"
@@ -1099,12 +1098,19 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 		_ = ws.Close()
 	}()
 
-	// Fresh san desk opens on unified Desk with Board visible and chat collapsed.
-	if h.deskMode.activePage != chat.DeskTargetDesk || h.deskMode.chatExpanded {
-		t.Fatalf("activePage=%q chatExpanded=%v, want desk + collapsed", h.deskMode.activePage, h.deskMode.chatExpanded)
+	// Fresh san desk opens directly onto the Desk conversation stream with quiet DeskLanding.
+	if h.deskMode.activePage != chat.DeskTargetDesk || len(h.deskMode.savedDeskNodes) != 0 {
+		t.Fatalf("activePage=%q savedDeskNodes=%d, want desk + empty landing", h.deskMode.activePage, len(h.deskMode.savedDeskNodes))
+	}
+	landingPlain := ansi.Strip(strings.Join(h.view.Document.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	if !strings.Contains(landingPlain, "⊞ San Desk") || !strings.Contains(landingPlain, "3 active") {
+		t.Fatalf("expected quiet DeskLanding on empty Desk home:\n%s", landingPlain)
 	}
 
-	// 1. Assist error triggers Spotlight + ctrl/recap; arriving recap.json enables Enter Apply & Send.
+	// 1. Assist error requests Worker Recap AND queues a read-only Desk AI wakeup (AskUserQuestion permitted).
+	if !isDeskAdvisorReadOnlyTool("AskUserQuestion", nil) {
+		t.Fatal("AskUserQuestion must be allowed during read-only Desk assist wakeups")
+	}
 	h.handleDeskAutonomyCommand("assist")
 	apiErr := h.deskMode.members["api"]
 	apiErr.State = desk.Idle
@@ -1113,45 +1119,22 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	apiErr.StatusText = "last turn failed"
 	h.handleDeskHostPoll(deskHostPollResult{
 		members: []desk.Member{apiErr, h.deskMode.members["web"], h.deskMode.members["docs"]},
-		recaps: map[string]*desk.Recap{
-			"api": {
-				TurnSeq:    2,
-				Kind:       "error",
-				Summary:    "Coupon tests failed",
-				RootCause:  "Missing REDIS_URL",
-				NextAction: "Switch to in-memory stub",
-				NextPrompt: "Use in-memory stub for Redis and re-run tests",
-			},
-		},
 	})
-	if it := h.focusedAttentionItem(); it == nil || it.Member != "api" || it.Kind != attnError {
-		t.Fatalf("expected api error focused in Spotlight, got %+v", it)
+	if len(h.deskMode.wakeQueue) != 1 || !h.deskMode.wakeQueue[0].advisorOnly || !strings.Contains(h.deskMode.wakeQueue[0].prompt, `type="error"`) {
+		t.Fatalf("expected read-only assist error wakeup queued, got %+v", h.deskMode.wakeQueue)
 	}
-	if !h.applyFocusedSuggestedPrompt() {
-		t.Fatal("expected applyFocusedSuggestedPrompt to send NextPrompt")
-	}
-	apiInbox, _ := os.ReadDir(filepath.Join(home, ".san", "desk", "sessions", "api", "inbox"))
-	if len(apiInbox) != 1 {
-		t.Fatalf("expected 1 message sent to api inbox, got %d", len(apiInbox))
-	}
+	h.deskMode.wakeQueue = nil
 
 	// 2. Group affinity: after handling api (group:pay), web (group:pay) ranks ahead of docs (no group) at equal priority.
+	h.resolveAttentionForMember("api", attnError)
+	h.advanceAfterAction("api")
 	h.enqueueAttention(&attentionItem{Key: "error:docs:2", Kind: attnError, Member: "docs", Group: "", TurnSeq: 2, CreatedAt: time.Now().Add(-time.Second), Title: "docs failed"})
 	h.enqueueAttention(&attentionItem{Key: "error:web:2", Kind: attnError, Member: "web", Group: "pay", TurnSeq: 2, CreatedAt: time.Now(), Title: "web failed"})
 	if first := h.highestUnsnoozedAttention(); first == nil || first.Member != "web" {
 		t.Fatalf("expected same-group web ranked ahead of docs, got %+v", first)
 	}
 
-	// 3. Snooze suppresses web until a newer turn arrives.
-	h.deskMode.focusedAttentionKey = "error:web:2"
-	if !h.snoozeFocusedAttention() {
-		t.Fatal("expected snoozeFocusedAttention to succeed")
-	}
-	if first := h.highestUnsnoozedAttention(); first == nil || first.Member != "docs" {
-		t.Fatalf("expected docs next after snoozing web, got %+v", first)
-	}
-
-	// 4. Non-interrupting approval on other Member pages, direct confirmation on Desk home:
+	// 3. Non-interrupting approval on other Member pages, direct confirmation on Desk home:
 	// While viewing "web", background approval on "api" must NOT pop overlay.Approval, only surface DeskBar badge.
 	h.selectDeskPage("web")
 	apiAppr := apiErr
@@ -1168,19 +1151,18 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 		t.Fatalf("backgroundApprovalsOnMemberPage = (%q, %d), want (api, 1)", bgMember, bgCount)
 	}
 
-	// Alt+N returns to Desk Board (collapsing chat) and docks the approval box directly on Desk
-	// (while suppressing the duplicate yellow Spotlight so ACTIVE cards remain cleanly visible).
+	// Alt+N returns to Desk and docks the approval card directly.
 	if !h.jumpToNextAttention() {
 		t.Fatal("expected jumpToNextAttention to switch to Desk for approval")
 	}
-	if h.deskMode.activePage != chat.DeskTargetDesk || h.deskMode.chatExpanded {
-		t.Fatalf("after Alt+N activePage=%q chatExpanded=%v, want desk + collapsed", h.deskMode.activePage, h.deskMode.chatExpanded)
+	if h.deskMode.activePage != chat.DeskTargetDesk {
+		t.Fatalf("after Alt+N activePage=%q, want desk", h.deskMode.activePage)
 	}
 	if !h.promptActive() {
-		t.Fatal("expected approval prompt docked directly on Desk Board after Alt+N")
+		t.Fatal("expected approval prompt docked directly on Desk after Alt+N")
 	}
 
-	// 5. Member page incremental append + live streaming footer.
+	// 4. Member page incremental append + live streaming footer.
 	h.dismissDockedPromptIf(h.deskMode.activeApproval.prompt)
 	h.deskMode.activeApproval = nil
 	apiLive := apiErr
@@ -1220,9 +1202,8 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 		t.Fatalf("expected optimistic outbound echo replaced by persisted Desk envelope without duplication:\n%s", memberDoc)
 	}
 
-	// 6. Right-click context menu with in-panel Rename & Reply (no focus jump) + unified chat expand/collapse.
+	// 5. Right-click context menu with in-panel Rename & Reply.
 	h.selectDeskPage(chat.DeskTargetDesk)
-	h.setDeskChatExpanded(false)
 	h.openDeskSessionMenu("web")
 	if h.activeOverlay == nil {
 		t.Fatal("expected DeskSessionMenu overlay to open")
@@ -1237,7 +1218,6 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if h.activeOverlay != nil {
 		t.Fatal("expected menu overlay to close after in-panel rename")
 	}
-	// Reply also happens right inside the same popover.
 	h.openDeskSessionMenuMode("api", overlay.DeskMenuReply)
 	if h.activeOverlay == nil {
 		t.Fatal("expected DeskSessionMenu in DeskMenuReply mode")
@@ -1247,20 +1227,11 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if h.activeOverlay != nil {
 		t.Fatal("expected menu overlay to close after in-panel reply")
 	}
-	// Typing natural language on Desk expands chat in-place; Esc collapses back to Board cards.
 	if h.handleDeskDirectSubmission("summarize all sessions") {
 		t.Fatal("natural language submission should pass through to Desk AI")
 	}
-	if !h.deskMode.chatExpanded {
-		t.Fatal("expected natural language submission to expand Desk chat")
-	}
-	h.setDeskChatExpanded(false)
-	if h.deskMode.chatExpanded {
-		t.Fatal("expected setDeskChatExpanded(false) to collapse chat back to Board")
-	}
 
-	// 7. Offline sessions stay collapsed by default when active sessions exist, toggle on click,
-	// and are omitted from Desk AI's per-session reminder context.
+	// 6. Offline sessions are omitted from Desk AI's per-session reminder context.
 	h.deskMode.stateMu.Lock()
 	h.deskMode.members["stale-off"] = desk.Member{
 		Name:  "stale-off",
@@ -1272,13 +1243,6 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	}
 	h.deskMode.ordered = append(h.deskMode.ordered, "stale-off")
 	h.deskMode.stateMu.Unlock()
-	if h.deskOfflineExpanded() {
-		t.Fatal("expected offline section collapsed by default while active sessions exist")
-	}
-	h.handleBoardSpotlightAction(chat.BoardActionToggleOffline)
-	if !h.deskOfflineExpanded() {
-		t.Fatal("expected BoardActionToggleOffline to expand offline section")
-	}
 	rem := h.deskHostReminder()
 	if strings.Contains(rem, "Old migration") || strings.Contains(rem, "- stale-off ") {
 		t.Fatalf("expected offline session details omitted from deskHostReminder:\n%s", rem)
@@ -1286,19 +1250,7 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	if !strings.Contains(rem, "Offline sessions (1): omitted from context") {
 		t.Fatalf("expected compact offline summary in deskHostReminder:\n%s", rem)
 	}
-	// On Board, Tab moves card selection across active cards without leaving Board.
-	h.selectDeskPage(chat.DeskTargetDesk)
-	h.setDeskChatExpanded(false)
-	beforeSel := h.deskMode.selectedBoardMember
-	if !h.handleDeskGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
-		t.Fatal("expected Tab on Board to be handled")
-	}
-	if h.deskMode.activePage != chat.DeskTargetDesk {
-		t.Fatalf("Tab on Board must stay on Desk Board, got activePage=%q", h.deskMode.activePage)
-	}
-	if h.deskMode.selectedBoardMember == beforeSel || h.deskMode.selectedBoardMember == "stale-off" {
-		t.Fatalf("Tab on Board should advance to another active card, before=%q after=%q", beforeSel, h.deskMode.selectedBoardMember)
-	}
+
 	// Shift+Tab cycles Desk autonomy directly (manual -> assist -> auto -> manual) without polluting right-side status toast.
 	h.statusMsg = ""
 	h.handleDeskAutonomyCommand("manual")
@@ -1341,19 +1293,20 @@ func TestDeskAttentionBoardEngineAndNonInterruptingApproval(t *testing.T) {
 	}
 }
 
-func TestDeskBoardCardOrderStaysFixedAcrossStateChanges(t *testing.T) {
+func TestDeskTimelyWakeupsAndInspectCardDetails(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	cwd := t.TempDir()
 
-	base := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	base := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
 	for i, name := range []string{"web", "api", "docs"} {
 		sid := "sess-" + name
 		desk.BindSession(func() string { return sid })
 		if _, err := desk.Join(desk.Member{
 			Name:     name,
 			Cwd:      t.TempDir(),
-			State:    desk.Idle,
+			State:    desk.Working,
+			TurnSeq:  1,
 			JoinedAt: base.Add(time.Duration(i) * time.Second),
 		}); err != nil {
 			t.Fatalf("desk.Join(%s): %v", name, err)
@@ -1364,7 +1317,7 @@ func TestDeskBoardCardOrderStaysFixedAcrossStateChanges(t *testing.T) {
 
 	h, err := NewHost(cwd, Options{
 		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
-		Terminal: term.NewHeadless(140, 32),
+		Terminal: term.NewHeadless(120, 32),
 		Mode:     tui.ModeFullscreen,
 	})
 	if err != nil {
@@ -1372,41 +1325,65 @@ func TestDeskBoardCardOrderStaysFixedAcrossStateChanges(t *testing.T) {
 	}
 	defer h.exitDeskHost()
 
+	// Member order stays fixed across state transitions.
 	want := []string{"web", "api", "docs"}
 	if !slices.Equal(h.deskMode.ordered, want) {
 		t.Fatalf("initial ordered = %v, want %v", h.deskMode.ordered, want)
 	}
 
-	docs := h.deskMode.members["docs"]
-	docs.State = desk.Approval
-	docs.PendingApproval = &desk.PendingApproval{ID: "apr-1", ToolName: "Bash", Command: "go test ./..."}
-	api := h.deskMode.members["api"]
-	api.State = desk.Working
-	web := h.deskMode.members["web"]
-	web.State = desk.Idle
-	web.LastOutcome = desk.OutcomeError
-	h.deskMode.unread["web"] = true
+	// SessionInspect() returns structured DeskInspectListDetails for inline card rendering.
+	listRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{})
+	if err != nil {
+		t.Fatalf("execSessionInspect(): %v", err)
+	}
+	listDet, ok := listRes.Details.(chat.DeskInspectListDetails)
+	if !ok || len(listDet.Sessions) != 3 {
+		t.Fatalf("expected DeskInspectListDetails with 3 sessions, got %T (%+v)", listRes.Details, listRes.Details)
+	}
 
+	// SessionInspect(name="api") returns structured DeskInspectOneDetails.
+	oneRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{Name: "api"})
+	if err != nil {
+		t.Fatalf("execSessionInspect(api): %v", err)
+	}
+	oneDet, ok := oneRes.Details.(chat.DeskInspectOneDetails)
+	if !ok || oneDet.Session.Name != "api" {
+		t.Fatalf("expected DeskInspectOneDetails for api, got %T (%+v)", oneRes.Details, oneRes.Details)
+	}
+
+	// In auto mode, Working -> Idle (OutcomeOK) queues a turn_done wakeup once per TurnSeq.
+	h.handleDeskAutonomyCommand("auto")
+	apiDone := h.deskMode.members["api"]
+	apiDone.State = desk.Idle
+	apiDone.LastOutcome = desk.OutcomeOK
+	apiDone.TurnSeq = 2
 	h.handleDeskHostPoll(deskHostPollResult{
-		members: []desk.Member{web, api, docs},
+		members: []desk.Member{h.deskMode.members["web"], apiDone, h.deskMode.members["docs"]},
 	})
-	if !slices.Equal(h.deskMode.ordered, want) {
-		t.Fatalf("ordered jumped after state transitions: got %v, want %v", h.deskMode.ordered, want)
+	if len(h.deskMode.wakeQueue) != 1 || h.deskMode.wakeQueue[0].advisorOnly || !strings.Contains(h.deskMode.wakeQueue[0].prompt, `type="turn_done"`) {
+		t.Fatalf("expected auto turn_done wakeup, got %+v", h.deskMode.wakeQueue)
 	}
+	h.deskMode.wakeQueue = nil
 
-	h.view.DeskBoard.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140)
-	wx, _, _, _, wok := h.view.DeskBoard.CardRect("web")
-	ax, _, _, _, aok := h.view.DeskBoard.CardRect("api")
-	dx, _, _, _, dok := h.view.DeskBoard.CardRect("docs")
-	if !wok || !aok || !dok || !(wx < ax && ax < dx) {
-		t.Fatalf("expected board cards fixed left-to-right web < api < docs, got x=(%d,%d,%d) ok=(%v,%v,%v)", wx, ax, dx, wok, aok, dok)
+	// File overlap triggers a conflict wakeup in assist/auto mode.
+	h.handleDeskAutonomyCommand("assist")
+	webOv := h.deskMode.members["web"]
+	docsOv := h.deskMode.members["docs"]
+	webOv.RecentFiles = []string{"/tmp/shared.go"}
+	docsOv.RecentFiles = []string{"/tmp/shared.go"}
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{webOv, apiDone, docsOv},
+	})
+	if len(h.deskMode.wakeQueue) != 1 || !h.deskMode.wakeQueue[0].advisorOnly || !strings.Contains(h.deskMode.wakeQueue[0].prompt, `type="conflict"`) {
+		t.Fatalf("expected assist read-only conflict wakeup, got %+v", h.deskMode.wakeQueue)
 	}
+	h.deskMode.wakeQueue = nil
 
 	// Offline sessions sort by most recent StateSince descending regardless of JoinedAt.
 	offOld := desk.Member{Name: "off-old", PID: 0, State: desk.Idle, JoinedAt: base.Add(-time.Hour), StateSince: base.Add(-30 * time.Minute)}
 	offNew := desk.Member{Name: "off-new", PID: 0, State: desk.Idle, JoinedAt: base.Add(-2 * time.Hour), StateSince: base.Add(-time.Minute)}
 	h.handleDeskHostPoll(deskHostPollResult{
-		members: []desk.Member{web, api, docs, offOld, offNew},
+		members: []desk.Member{webOv, apiDone, docsOv, offOld, offNew},
 	})
 	if wantWithOff := []string{"web", "api", "docs", "off-new", "off-old"}; !slices.Equal(h.deskMode.ordered, wantWithOff) {
 		t.Fatalf("ordered with offline recency = %v, want %v", h.deskMode.ordered, wantWithOff)
@@ -1497,5 +1474,118 @@ func TestDeskPermissionRulesRecordValidDeciders(t *testing.T) {
 	defer h.deskMode.autoTurnAdvisor.Store(false)
 	if res := recordCall("call-advisor-deny", "Bash", map[string]any{"command": "ls"}); res.Decision != "deny" || res.By != perm.ByPolicy {
 		t.Fatalf("advisor Bash = %+v, want deny by policy", res)
+	}
+}
+
+func TestDeskReviewRegressions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	base := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for i, name := range []string{"api", "web"} {
+		sid := "sess-" + name
+		desk.BindSession(func() string { return sid })
+		if _, err := desk.Join(desk.Member{
+			Name:        name,
+			Cwd:         t.TempDir(),
+			State:       desk.Working,
+			TurnSeq:     1,
+			RecentFiles: []string{"/tmp/conflict.go"},
+			JoinedAt:    base.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatalf("desk.Join(%s): %v", name, err)
+		}
+		desk.Forget()
+	}
+	desk.BindSession(nil)
+
+	h, err := NewHost(cwd, Options{
+		Run:      setting.RunOptions{NoSession: true, DeskMode: setting.DeskModeHost},
+		Terminal: term.NewHeadless(120, 32),
+		Mode:     tui.ModeFullscreen,
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	defer h.exitDeskHost()
+
+	// 1. Fresh DeskLanding -> first appended node keeps Transcript pinned to bottom for auto-scroll.
+	h.view.Transcript.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 120)
+	h.appendDocumentNode(chat.NewAnnotation(chat.AnnotationInfo, "hello desk"))
+	if !h.view.Transcript.PinnedBottom() {
+		t.Fatal("expected first node appended after DeskLanding to keep Transcript pinned to bottom")
+	}
+
+	// 2. execSessionInspect(name=...) reports HasConflict accurately when file overlap exists.
+	oneRes, err := h.execSessionInspect(context.Background(), sessionInspectArgs{Name: "api"})
+	if err != nil {
+		t.Fatalf("execSessionInspect(api): %v", err)
+	}
+	if det, ok := oneRes.Details.(chat.DeskInspectOneDetails); !ok || !det.Session.HasConflict {
+		t.Fatalf("expected HasConflict=true for overlapping member, got %+v", oneRes.Details)
+	}
+
+	// 3. Same-poll report suppresses duplicate turn_done for the same member, while offline transition does not fire turn_done.
+	h.handleDeskAutonomyCommand("auto")
+	apiDone := h.deskMode.members["api"]
+	apiDone.State = desk.Idle
+	apiDone.LastOutcome = desk.OutcomeOK
+	apiDone.TurnSeq = 2
+	apiDone.RecentFiles = nil
+	webOff := h.deskMode.members["web"]
+	webOff.State = desk.Idle
+	webOff.PID = 0
+	webOff.TurnSeq = 2
+	webOff.RecentFiles = nil
+	h.handleDeskHostPoll(deskHostPollResult{
+		members: []desk.Member{apiDone, webOff},
+		inbox: []desk.Message{{
+			From:    "api",
+			Content: "build passed",
+			SentAt:  time.Now(),
+		}},
+	})
+	if len(h.deskMode.wakeQueue) != 1 || !strings.Contains(h.deskMode.wakeQueue[0].prompt, `type="report"`) {
+		t.Fatalf("expected single report wakeup without duplicate turn_done or offline wakeup, got %+v", h.deskMode.wakeQueue)
+	}
+	h.deskMode.wakeQueue = nil
+
+	// 4. Mid-wakeup downgrade auto -> assist immediately enforces read-only advisor gate.
+	h.deskMode.autoWakeActive = true
+	h.deskMode.autoTurnAdvisor.Store(false)
+	h.setDeskAutonomy(setting.DeskAutonomyAssist)
+	if !h.deskMode.autoTurnAdvisor.Load() {
+		t.Fatal("expected downgrading auto -> assist mid-wakeup to enable autoTurnAdvisor")
+	}
+	h.deskMode.autoWakeActive = false
+	h.deskMode.autoTurnAdvisor.Store(false)
+
+	// 5. Alt+N advances/clears non-blocking report & fuse items; human input clears fuse:global.
+	h.deskMode.attention = nil
+	h.enqueueAttention(&attentionItem{
+		Key:    "fuse:global",
+		Kind:   attnFuse,
+		Title:  "Desk auto-wakeup paused",
+		Detail: "Send any message to reset",
+	})
+	h.enqueueAttention(&attentionItem{
+		Key:    "report:api:1",
+		Kind:   attnReport,
+		Member: "api",
+		Title:  "Report from api",
+	})
+	h.resetDeskAutoTurnOnHumanInput()
+	if h.findAttentionByKey("fuse:global") != nil {
+		t.Fatal("expected resetDeskAutoTurnOnHumanInput to clear fuse:global attention")
+	}
+	if !h.jumpToNextAttention() {
+		t.Fatal("expected jumpToNextAttention to jump to report:api:1")
+	}
+	if h.findAttentionByKey("report:api:1") != nil {
+		t.Fatal("expected jumpToNextAttention to dismiss non-blocking report item")
+	}
+	if h.jumpToNextAttention() {
+		t.Fatal("expected second jumpToNextAttention to report all clear")
 	}
 }

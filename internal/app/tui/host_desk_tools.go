@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
+	"github.com/genai-io/san/internal/tool"
 	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 )
 
@@ -46,7 +48,7 @@ func (h *Host) deskAdvisorReadOnlyActive() bool {
 }
 
 func isDeskAdvisorReadOnlyTool(toolName string, _ map[string]any) bool {
-	return toolName == "Read" || toolName == "SessionInspect"
+	return toolName == "Read" || toolName == "SessionInspect" || toolName == tool.ToolAskUserQuestion
 }
 
 func (h *Host) deskAdvisorReadOnlyError(toolName string) error {
@@ -68,6 +70,34 @@ func (h *Host) deskNativeTools() []core.Tool {
 	}
 }
 
+func deskInspectSessionSnapshot(m desk.Member, rec *desk.Recap, live *desk.Live, hasConflict bool) chat.DeskInspectSession {
+	s := chat.DeskInspectSession{
+		Name:        m.Name,
+		Role:        m.Role,
+		Group:       m.Group,
+		Branch:      m.Branch,
+		Cwd:         m.Cwd,
+		Mode:        m.Mode,
+		Model:       m.Model,
+		State:       m.State,
+		LastOutcome: m.LastOutcome,
+		StatusText:  m.StatusText,
+		LastPrompt:  m.LastPrompt,
+		EditedFiles: len(m.RecentFiles),
+		HasConflict: hasConflict,
+		Online:      m.Online(),
+		StateSince:  m.StateSince,
+	}
+	if rec != nil && strings.TrimSpace(rec.Summary) != "" && (m.TurnSeq == 0 || rec.TurnSeq == 0 || rec.TurnSeq == m.TurnSeq) {
+		s.Recap = rec.Summary
+	}
+	if live != nil {
+		s.LiveTool = live.Tool
+		s.LiveDetail = live.Detail
+	}
+	return s
+}
+
 func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) (sdkagent.Result, error) {
 	name := strings.TrimPrefix(strings.TrimSpace(args.Name), "@")
 	if name != "" {
@@ -79,8 +109,25 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		if err != nil {
 			return sdkagent.Result{}, err
 		}
+		rec, _ := desk.ReadRecap(target.Name)
+		var live *desk.Live
+		if target.Online() && target.State == desk.Working {
+			live, _ = desk.ReadLive(target.Name)
+		}
+		hasConflict := false
+		for _, ov := range desk.FindFileOverlaps(desk.Members()) {
+			if slices.Contains(ov.Members, target.Name) {
+				hasConflict = true
+				break
+			}
+		}
 		header := fmt.Sprintf("Session: %s\nCWD: %s\n", desk.MemberSummaryLine(target), target.Cwd)
-		return sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail)), nil
+		res := sdkagent.TextResult(header + "\n" + desk.FormatInspect(target.Name, tail))
+		res.Details = chat.DeskInspectOneDetails{
+			Session: deskInspectSessionSnapshot(target, rec, live, hasConflict),
+			Tail:    tail,
+		}
+		return res, nil
 	}
 
 	members := desk.Members()
@@ -94,6 +141,19 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		}
 	}
 
+	overlaps := desk.FindFileOverlaps(online)
+	conflictMembers := map[string]bool{}
+	for _, ov := range overlaps {
+		for _, n := range ov.Members {
+			conflictMembers[n] = true
+		}
+	}
+
+	listDetails := chat.DeskInspectListDetails{
+		OfflineCount: offlineCount,
+		Overlaps:     overlaps,
+	}
+
 	var b strings.Builder
 	if len(online) == 0 {
 		b.WriteString("No active sessions on Desk right now.")
@@ -101,19 +161,22 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 		b.WriteString("Live Desk sessions:\n")
 		for _, m := range online {
 			rec, _ := desk.ReadRecap(m.Name)
-			line := desk.MemberSummaryWithRecap(m, rec)
+			var live *desk.Live
 			if m.State == desk.Working {
-				if live, ok := desk.ReadLive(m.Name); ok && live.Tool != "" {
-					if live.Detail != "" {
-						line += fmt.Sprintf(" [live: %s(%s)]", live.Tool, live.Detail)
-					} else {
-						line += fmt.Sprintf(" [live: %s]", live.Tool)
-					}
+				live, _ = desk.ReadLive(m.Name)
+			}
+			listDetails.Sessions = append(listDetails.Sessions, deskInspectSessionSnapshot(m, rec, live, conflictMembers[m.Name]))
+			line := desk.MemberSummaryWithRecap(m, rec)
+			if live != nil && live.Tool != "" {
+				if live.Detail != "" {
+					line += fmt.Sprintf(" [live: %s(%s)]", live.Tool, live.Detail)
+				} else {
+					line += fmt.Sprintf(" [live: %s]", live.Tool)
 				}
 			}
 			b.WriteString("- " + line + "\n")
 		}
-		if overlaps := desk.FindFileOverlaps(online); len(overlaps) > 0 {
+		if len(overlaps) > 0 {
 			b.WriteString("\nActive file overlaps:\n")
 			for _, ov := range overlaps {
 				fmt.Fprintf(&b, "- %s: %s\n", ov.Path, strings.Join(ov.Members, ", "))
@@ -135,20 +198,26 @@ func (h *Host) execSessionInspect(ctx context.Context, args sessionInspectArgs) 
 			}
 		}
 		h.deskMode.watchMu.Lock()
-		watches := slices.Clone(h.deskMode.watches)
+		handoffLines := make([]string, 0, len(h.deskMode.watches))
+		for _, w := range h.deskMode.watches {
+			on := w.On
+			if on == "" {
+				on = "ok"
+			}
+			handoffLines = append(handoffLines, fmt.Sprintf("%s: after [%s] (%s, %d/%d done) → %s: %s", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt))
+		}
 		h.deskMode.watchMu.Unlock()
-		if len(watches) > 0 {
+		if len(handoffLines) > 0 {
 			b.WriteString("\nActive handoffs:\n")
-			for _, w := range watches {
-				on := w.On
-				if on == "" {
-					on = "ok"
-				}
-				fmt.Fprintf(&b, "- %s: after [%s] (%s, %d/%d done) → %s: %s\n", w.ID, strings.Join(w.Sources, ", "), on, len(w.Done), len(w.Sources), w.Target, w.Prompt)
+			for _, hLine := range handoffLines {
+				listDetails.Handoffs = append(listDetails.Handoffs, hLine)
+				fmt.Fprintf(&b, "- %s\n", hLine)
 			}
 		}
 	}
-	return sdkagent.TextResult(strings.TrimSpace(b.String())), nil
+	res := sdkagent.TextResult(strings.TrimSpace(b.String()))
+	res.Details = listDetails
+	return res, nil
 }
 
 func (h *Host) execSessionSend(_ context.Context, args sessionSendArgs) (sdkagent.Result, error) {
