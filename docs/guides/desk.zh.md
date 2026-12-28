@@ -161,7 +161,7 @@ User:    提交刚才的改动
 - **默认零依赖**：未安装或未运行 `rex` / `tmux` 时自动静默跳过，原生 `san desk` 完全不受影响。
 - **两级能力模型**：
   - **原生 `san` 会话**：继续走完整 `~/.san/desk/` 控制面（结构化审批、远程切 `/model`/`/mode`/`/thinking`、无锁 `events.jsonl` 回放、`Peer` 协作与精准文件冲突检测）；若跑在 Rex 或 tmux 中，按进程树 PID 精确去重并自动获得一键聚焦跳转能力。
-  - **Terminal 托管会话**（如 `[rex/claude]`、`[tmux/codex]`）：自动扫描本机终端会话中的已知 Agent（Rex 通过 OSC 7501 `program_status` 与 `rex events` 获取实时状态；tmux 通过进程树与标题识别）；成员详情页与 `SessionInspect` 直接读取实时终端输出；`SessionSend` 主动推送经安全净化的输入（支持多行 bracketed paste 保护）；`SessionControl(stop)` / `/stop` 发送真正的 `Ctrl+C`；`/focus` 或详情页 `Ctrl+F` 直接聚焦到对应终端 pane。
+  - **Terminal 托管会话**（如 `[rex/claude]`、`[tmux/codex]`）：自动扫描本机终端会话中的已知 Agent（Rex 通过 OSC 7501 `program_status` 与 `rex events` 获取实时状态；tmux 通过进程树与标题识别，因无结构化退出码，针对 tmux 窗格的 `SessionHandoff` 建议使用 `on="any"`）；成员详情页与 `SessionInspect` 直接读取实时终端输出；`SessionSend` 主动推送经安全净化的输入（支持多行 bracketed paste 保护）；`SessionControl(stop)` / `/stop` 发送真正的 `Ctrl+C`；`/focus` 或详情页 `Alt+F` 直接聚焦到对应终端 pane。
 - **手动纳管任意窗格**：在 `san desk` 内执行 `/attach` 可从交互列表挑选任意后端的普通 shell / 服务 / 测试 pane 纳入看板，`/drop <name>` 仅解绑而不关闭原终端。
 - **配置项**（`~/.san/settings.json`；`agents` 会在内置默认列表基础上追加自定义进程名）：
 

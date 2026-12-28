@@ -209,14 +209,14 @@ func formatMemberPageHeader(m desk.Member) string {
 		if m.Cwd != "" {
 			header += "\n" + m.Cwd
 		}
-		header += "\nDirect input → " + m.Name + " (" + m.Terminal.Backend + ")  ·  Ctrl+F focus  ·  /stop sends Ctrl+C  ·  Esc back"
+		header += "\nDirect input → " + m.Name + " (" + m.Terminal.Backend + ")  ·  Alt+F focus  ·  /stop sends Ctrl+C  ·  Esc back"
 		return header
 	}
 	if m.Online() && m.State == desk.Approval {
 		header += "\nAwaiting approval · answer the card below or in its own terminal"
 	}
 	if m.Terminal != nil {
-		header += "\nDirect message → " + m.Name + "  ·  Ctrl+F focus in " + m.Terminal.Backend + "  ·  Esc back"
+		header += "\nDirect message → " + m.Name + "  ·  Alt+F focus in " + m.Terminal.Backend + "  ·  Esc back"
 	} else {
 		header += "\nDirect message → " + m.Name + "  ·  Esc back"
 	}
@@ -793,7 +793,7 @@ func (h *Host) handleDeskGlobalKey(e term.KeyEvent) bool {
 			h.openDeskSessionMenuMode(dm.activePage, overlay.DeskMenuRename)
 			return true
 		}
-	case "ctrl+f":
+	case "alt+f":
 		if emptyComposer && h.deskViewingMemberPage() {
 			h.handleDeskFocusCommand(dm.activePage)
 			return true

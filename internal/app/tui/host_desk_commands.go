@@ -81,36 +81,46 @@ func (h *Host) stopDeskMember(ctx context.Context, target string) error {
 	return err
 }
 
-func (h *Host) configureDeskMember(target string, patch desk.ConfigurePatch) (online bool, isTerminal bool, err error) {
-	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+func (h *Host) configureDeskMember(target string, patch desk.ConfigurePatch) (canonical string, online bool, isTerminal bool, err error) {
+	m, found := h.findDeskMember(target)
+	canonical = strings.TrimPrefix(strings.TrimSpace(target), "@")
+	if found {
+		canonical = m.Name
+	}
+	newName := strings.TrimPrefix(strings.TrimSpace(patch.NewName), "@")
+	if newName != "" && !strings.EqualFold(newName, canonical) {
+		if existing, exists := h.findDeskMember(newName); exists && !strings.EqualFold(existing.Name, canonical) {
+			return canonical, found && m.Online(), found && m.IsTerminal(), fmt.Errorf("%q is already taken on desk", newName)
+		}
+	}
+	if found && m.IsTerminal() {
 		coord := h.deskTerminalCoordinator()
 		if coord == nil {
-			return false, true, fmt.Errorf("terminal backend unavailable for %q", m.Name)
-		}
-		newName := strings.TrimPrefix(strings.TrimSpace(patch.NewName), "@")
-		if newName != "" && !strings.EqualFold(newName, m.Name) {
-			if _, exists := h.findDeskMember(newName); exists {
-				return true, true, fmt.Errorf("%q is already taken on desk", newName)
-			}
+			return canonical, false, true, fmt.Errorf("terminal backend unavailable for %q", m.Name)
 		}
 		if err := coord.Configure(m.Name, patch); err != nil {
-			return true, true, err
+			return canonical, true, true, err
 		}
-		return true, true, nil
+		return canonical, true, true, nil
 	}
-	online, err = desk.SendConfigure(target, patch)
-	return online, false, err
+	online, err = desk.SendConfigure(canonical, patch)
+	return canonical, online, false, err
 }
 
-func (h *Host) removeDeskMember(target string) error {
-	if m, ok := h.findDeskMember(target); ok && m.IsTerminal() {
+func (h *Host) removeDeskMember(target string) (canonical string, err error) {
+	m, found := h.findDeskMember(target)
+	canonical = strings.TrimPrefix(strings.TrimSpace(target), "@")
+	if found {
+		canonical = m.Name
+	}
+	if found && m.IsTerminal() {
 		coord := h.deskTerminalCoordinator()
 		if coord == nil {
-			return fmt.Errorf("terminal backend unavailable for %q", m.Name)
+			return canonical, fmt.Errorf("terminal backend unavailable for %q", m.Name)
 		}
-		return coord.Detach(m.Name)
+		return canonical, coord.Detach(m.Name)
 	}
-	return desk.RemoveMember(target)
+	return canonical, desk.RemoveMember(canonical)
 }
 
 func (h *Host) focusDeskMember(ctx context.Context, target string) error {
@@ -176,17 +186,27 @@ func (h *Host) handleDeskDirectSubmission(text string) bool {
 				m, _, err := h.sendToDeskMember(sendCtx, target, desk.OriginUser, "", text, false)
 				cancel()
 				return func() {
+					if err != nil {
+						if h.deskMode != nil && h.deskMode.activePage == target {
+							h.view.Document.Append(chat.NewAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err)))
+							if h.view.Transcript.PinnedBottom() {
+								h.view.Transcript.ScrollToBottom()
+							}
+							if h.engine != nil {
+								h.engine.RequestRender()
+							}
+						} else {
+							h.recordDeskEvent(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err), true)
+						}
+						return
+					}
+					h.recordDeskSentPrompt(m.Name, text)
 					if h.deskMode == nil || h.deskMode.activePage != target {
 						return
 					}
-					if err != nil {
-						h.view.Document.Append(chat.NewAnnotation(chat.AnnotationError, fmt.Sprintf("Send to %s failed: %v", target, err)))
-					} else {
-						h.recordDeskSentPrompt(m.Name, text)
-						out := chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m))
-						h.view.Document.Append(out)
-						h.deskMode.memberCache.pendingOutbound = append(h.deskMode.memberCache.pendingOutbound, out)
-					}
+					out := chat.NewDeskOutbound(m.Name, text, deskSendStatusTag(m))
+					h.view.Document.Append(out)
+					h.deskMode.memberCache.pendingOutbound = append(h.deskMode.memberCache.pendingOutbound, out)
 					if h.view.Transcript.PinnedBottom() {
 						h.view.Transcript.ScrollToBottom()
 					}
@@ -345,28 +365,80 @@ func (h *Host) handleDeskRenameCommand(rawArgs string) {
 		return
 	}
 	patch := desk.ConfigurePatch{NewName: newName, Role: role}
-	online, isTerm, err := h.configureDeskMember(oldName, patch)
+	canonical, online, isTerm, err := h.configureDeskMember(oldName, patch)
 	if err != nil {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Update failed: %v", err))
 		return
 	}
 	var desc []string
 	if newName != "" {
-		desc = append(desc, fmt.Sprintf("%s → %s", oldName, newName))
+		desc = append(desc, fmt.Sprintf("%s → %s", canonical, newName))
 	} else {
-		desc = append(desc, oldName)
+		desc = append(desc, canonical)
 	}
 	if role != "" {
 		desc = append(desc, "role: "+role)
 	}
 	if isTerm {
-		h.applyLocalDeskMemberConfigure(oldName, patch)
+		h.applyLocalDeskMemberConfigure(canonical, patch)
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Updated terminal session: %s", strings.Join(desc, " · ")))
 	} else if online {
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Requested update: %s (takes effect within 1s)", strings.Join(desc, " · ")))
 	} else {
-		h.applyLocalDeskMemberConfigure(oldName, patch)
+		h.applyLocalDeskMemberConfigure(canonical, patch)
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Updated offline session: %s", strings.Join(desc, " · ")))
+	}
+}
+
+func (h *Host) migrateDeskMemberState(oldName, newName string) {
+	dm := h.deskMode
+	if dm == nil || oldName == "" || newName == "" || oldName == newName {
+		return
+	}
+	if dm.unread[oldName] {
+		dm.unread[newName] = true
+		delete(dm.unread, oldName)
+	}
+	if t, ok := dm.approvalSince[oldName]; ok {
+		dm.approvalSince[newName] = t
+		delete(dm.approvalSince, oldName)
+	}
+	if dm.approvalAlerted[oldName] {
+		dm.approvalAlerted[newName] = true
+		delete(dm.approvalAlerted, oldName)
+	}
+	if dm.errorAlerted[oldName] {
+		dm.errorAlerted[newName] = true
+		delete(dm.errorAlerted, oldName)
+	}
+	if streak := dm.memberErrorStreak[oldName]; streak > 0 {
+		dm.memberErrorStreak[newName] = streak
+		delete(dm.memberErrorStreak, oldName)
+	}
+	if dm.memberAutoMuted[oldName] {
+		dm.memberAutoMuted[newName] = true
+		delete(dm.memberAutoMuted, oldName)
+	}
+	if dm.activePage == oldName {
+		dm.activePage = newName
+		dm.memberCache = deskMemberViewCache{}
+		dm.memberLoadGen++
+		if h.view != nil && h.view.Composer != nil {
+			h.view.Composer.SetPromptTarget(newName)
+		}
+	}
+	if seq, ok := dm.lastNotifiedTurn[oldName]; ok {
+		dm.lastNotifiedTurn[newName] = seq
+		delete(dm.lastNotifiedTurn, oldName)
+	}
+	if sent, ok := dm.lastSent[oldName]; ok {
+		dm.lastSent[newName] = sent
+		delete(dm.lastSent, oldName)
+	}
+	for _, it := range dm.attention {
+		if it.Member == oldName {
+			it.Member = newName
+		}
 	}
 }
 
@@ -396,10 +468,7 @@ func (h *Host) applyLocalDeskMemberConfigure(oldName string, patch desk.Configur
 		dm.members[m.Name] = m
 		dm.stateMu.Unlock()
 		h.renameDeskWatches(map[string]string{oldName: patch.NewName})
-		if dm.activePage == oldName {
-			dm.activePage = patch.NewName
-			h.view.Composer.SetPromptTarget(patch.NewName)
-		}
+		h.migrateDeskMemberState(oldName, patch.NewName)
 	} else {
 		dm.stateMu.Lock()
 		dm.members[m.Name] = m
@@ -493,10 +562,10 @@ func (h *Host) handleDeskDropCommand(rawArgs string) {
 
 	var removed, errs []string
 	for _, name := range targets {
-		if err := h.removeDeskMember(name); err != nil {
+		if canonical, err := h.removeDeskMember(name); err != nil {
 			errs = append(errs, fmt.Sprintf("%s (%v)", name, err))
 		} else {
-			removed = append(removed, name)
+			removed = append(removed, canonical)
 		}
 	}
 	if len(removed) > 0 {
@@ -616,7 +685,7 @@ func (h *Host) handleDeskFocusCommand(rawArgs string) {
 		target = dm.activePage
 	}
 	if target == "" {
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /focus <member> (or /focus / Ctrl+F while viewing a session page)")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /focus <member> (or /focus / Alt+F while viewing a session page)")
 		return
 	}
 	h.runDeskAsync(func() func() {

@@ -39,7 +39,7 @@ type sessionHandoffArgs struct {
 	After   []string `json:"after,omitempty" description:"Session name(s) to wait for (1 = handoff, 2+ = fan-in barrier; for add)"`
 	To      string   `json:"to,omitempty" description:"Target session name or \"desk\" to wake Desk AI (for add)"`
 	Message string   `json:"message,omitempty" description:"Directive sent when triggered (for add)"`
-	On      string   `json:"on,omitempty" description:"Trigger condition: \"ok\" (default), \"error\", or \"any\" (for add)"`
+	On      string   `json:"on,omitempty" description:"Trigger condition: \"ok\" (default), \"error\", or \"any\" (use \"any\" for tmux panes, which lack structured exit outcomes; for add)"`
 	ID      string   `json:"id,omitempty" description:"Handoff ID to cancel (for cancel)"`
 }
 
@@ -323,24 +323,24 @@ func (h *Host) execSessionSend(ctx context.Context, args sessionSendArgs) (sdkag
 
 func (h *Host) applySessionConfigurePatch(targets []string, patch desk.ConfigurePatch) (okList, errList []string) {
 	for _, member := range targets {
-		online, isTerm, err := h.configureDeskMember(member, patch)
+		canonical, online, isTerm, err := h.configureDeskMember(member, patch)
 		if err != nil {
 			errList = append(errList, fmt.Sprintf("%s: %v", member, err))
 			continue
 		}
 		if !online || isTerm {
 			if h.isRunning() && h.engine != nil {
-				m, p := member, patch
+				m, p := canonical, patch
 				h.engine.Update(func() {
 					h.applyLocalDeskMemberConfigure(m, p)
 				})
 			} else if !h.wasStarted.Load() {
-				h.applyLocalDeskMemberConfigure(member, patch)
+				h.applyLocalDeskMemberConfigure(canonical, patch)
 			}
 		}
-		label := member
+		label := canonical
 		if patch.NewName != "" {
-			label = member + " → " + patch.NewName
+			label = canonical + " → " + patch.NewName
 		}
 		switch {
 		case isTerm:
@@ -479,15 +479,19 @@ func (h *Host) execSessionControl(ctx context.Context, args sessionControlArgs) 
 		}
 		var removed, errs []string
 		for _, name := range targets {
-			if err := h.removeDeskMember(name); err != nil {
+			if canonical, err := h.removeDeskMember(name); err != nil {
 				errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 			} else {
-				removed = append(removed, name)
+				removed = append(removed, canonical)
 			}
 		}
-		if len(removed) > 0 && h.engine != nil {
-			cp := append([]string(nil), removed...)
-			h.engine.Update(func() { h.removeDeskMembersLocally(cp) })
+		if len(removed) > 0 {
+			if h.isRunning() && h.engine != nil {
+				cp := append([]string(nil), removed...)
+				h.engine.Update(func() { h.removeDeskMembersLocally(cp) })
+			} else if !h.wasStarted.Load() {
+				h.removeDeskMembersLocally(removed)
+			}
 		}
 		if len(removed) == 0 && len(errs) > 0 {
 			return sdkagent.Result{}, fmt.Errorf("%s", strings.Join(errs, "; "))

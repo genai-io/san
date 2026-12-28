@@ -253,7 +253,11 @@ func (c *TerminalCoordinator) WatchEvents(ctx context.Context, onNotify func(Ter
 		return nil
 	}
 	if len(c.backends) == 1 {
-		return c.backends[0].WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
+		b := c.backends[0]
+		return b.WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
+			if ev.Backend == "" {
+				ev.Backend = b.Name()
+			}
 			c.recordEvent(ev)
 			if onNotify != nil {
 				onNotify(ev)
@@ -268,6 +272,9 @@ func (c *TerminalCoordinator) WatchEvents(ctx context.Context, onNotify func(Ter
 			backoff := 500 * time.Millisecond
 			for {
 				err := backend.WatchEvents(ctx, c.scope, func(ev TerminalEvent) {
+					if ev.Backend == "" {
+						ev.Backend = backend.Name()
+					}
 					c.recordEvent(ev)
 					if onNotify != nil {
 						onNotify(ev)
@@ -331,6 +338,9 @@ func (c *TerminalCoordinator) recordEvent(ev TerminalEvent) {
 		m.StateSince = now
 		if ev.State == Working {
 			m.Outcome = ""
+			if strings.TrimSpace(ev.Message) == "" {
+				m.LastEventMsg = ""
+			}
 		}
 	}
 	if ev.Outcome != "" {
@@ -530,17 +540,15 @@ func (c *TerminalCoordinator) Reconcile(native []Member, panes []TerminalPane) [
 		return sortedPanes[i].PaneID < sortedPanes[j].PaneID
 	})
 
-	// Pre-reserve surviving panes' names (explicit overrides first, then prior
-	// assigned names) so newly opened panes with earlier sort keys cannot steal them.
+	// Pre-reserve surviving materialized panes' names (explicit overrides first,
+	// then prior assigned names) so newly opened panes with earlier sort keys
+	// cannot steal them, while detached or exited-to-shell panes release theirs.
 	reserved := map[string]string{}
 	for _, p := range sortedPanes {
-		if p.PaneID == "" {
-			continue
-		}
 		if p.Backend == "" {
 			p.Backend = c.defaultBackendName()
 		}
-		if _, matched := matchNativeByPID(p, nativeByPID); matched {
+		if _, ok := c.materializedAgentLocked(p, nativeByPID); !ok {
 			continue
 		}
 		key := p.Key()
@@ -550,17 +558,14 @@ func (c *TerminalCoordinator) Reconcile(native []Member, panes []TerminalPane) [
 		}
 	}
 	for _, p := range sortedPanes {
-		if p.PaneID == "" {
-			continue
-		}
 		if p.Backend == "" {
 			p.Backend = c.defaultBackendName()
 		}
-		key := p.Key()
-		if reserved[key] != "" {
+		if _, ok := c.materializedAgentLocked(p, nativeByPID); !ok {
 			continue
 		}
-		if _, matched := matchNativeByPID(p, nativeByPID); matched {
+		key := p.Key()
+		if reserved[key] != "" {
 			continue
 		}
 		if m := c.meta[key]; m != nil && m.AssignedName != "" && ValidName(m.AssignedName) && !taken[m.AssignedName] {
@@ -584,23 +589,11 @@ func (c *TerminalCoordinator) Reconcile(native []Member, panes []TerminalPane) [
 			}
 			continue
 		}
-		if normalizeProcessToken(p.ProcessName) == "san" || baseProcessToken(p.InvokedPath) == "san" {
-			if !c.attached[p.Key()] {
-				continue
-			}
+		agent, ok := c.materializedAgentLocked(p, nativeByPID)
+		if !ok {
+			continue
 		}
-
 		key := p.Key()
-		if c.hidden[key] && !c.attached[key] {
-			continue
-		}
-		agent, isAgent := c.MatchAgent(p)
-		if !isAgent && !c.attached[key] {
-			continue
-		}
-		if agent == "" {
-			agent = firstNonEmpty(normalizeProcessToken(p.ProcessName), baseProcessToken(p.InvokedPath), p.Label, "shell")
-		}
 
 		meta := c.meta[key]
 		if meta == nil {
@@ -681,6 +674,32 @@ func (c *TerminalCoordinator) Reconcile(native []Member, panes []TerminalPane) [
 	return append(out, virtual...)
 }
 
+func (c *TerminalCoordinator) materializedAgentLocked(p TerminalPane, nativeByPID map[int]int) (string, bool) {
+	if p.PaneID == "" {
+		return "", false
+	}
+	if _, matched := matchNativeByPID(p, nativeByPID); matched {
+		return "", false
+	}
+	key := p.Key()
+	if normalizeProcessToken(p.ProcessName) == "san" || baseProcessToken(p.InvokedPath) == "san" {
+		if !c.attached[key] {
+			return "", false
+		}
+	}
+	if c.hidden[key] && !c.attached[key] {
+		return "", false
+	}
+	agent, isAgent := c.MatchAgent(p)
+	if !isAgent && !c.attached[key] {
+		return "", false
+	}
+	if agent == "" {
+		agent = firstNonEmpty(normalizeProcessToken(p.ProcessName), baseProcessToken(p.InvokedPath), p.Label, "shell")
+	}
+	return agent, true
+}
+
 func matchNativeByPID(p TerminalPane, nativeByPID map[int]int) (int, bool) {
 	if p.PID > 0 {
 		if idx, ok := nativeByPID[p.PID]; ok {
@@ -742,24 +761,39 @@ func (c *TerminalCoordinator) Candidates(ctx context.Context, native []Member) (
 	if c == nil || len(c.backends) == 0 {
 		return nil, fmt.Errorf("no terminal backend available")
 	}
+	type backendRes struct {
+		panes []TerminalPane
+		err   error
+	}
+	results := make([]backendRes, len(c.backends))
+	var wg sync.WaitGroup
+	for i, b := range c.backends {
+		wg.Add(1)
+		go func(idx int, backend TerminalBackend) {
+			defer wg.Done()
+			list, err := backend.ListPanes(ctx, c.scope)
+			for j := range list {
+				if list[j].Backend == "" {
+					list[j].Backend = backend.Name()
+				}
+			}
+			results[idx] = backendRes{panes: list, err: err}
+		}(i, b)
+	}
+	wg.Wait()
+
 	var (
 		panes    []TerminalPane
 		firstErr error
 	)
-	for _, b := range c.backends {
-		list, err := b.ListPanes(ctx, c.scope)
-		if err != nil {
+	for _, r := range results {
+		if r.err != nil {
 			if firstErr == nil {
-				firstErr = err
+				firstErr = r.err
 			}
 			continue
 		}
-		for i := range list {
-			if list[i].Backend == "" {
-				list[i].Backend = b.Name()
-			}
-		}
-		panes = append(panes, list...)
+		panes = append(panes, r.panes...)
 	}
 	if len(panes) == 0 && firstErr != nil {
 		return nil, firstErr
@@ -910,9 +944,11 @@ func (c *TerminalCoordinator) Configure(memberName string, patch ConfigurePatch)
 	if patch.Group != "" && patch.Group != "-" && !strings.EqualFold(patch.Group, "none") && !ValidName(patch.Group) {
 		return fmt.Errorf("invalid group tag %q", patch.Group)
 	}
-	if patch.NewName != "" && patch.NewName != clean {
-		if _, exists := c.byName[patch.NewName]; exists {
-			return fmt.Errorf("%q is already taken on desk", patch.NewName)
+	if patch.NewName != "" && !strings.EqualFold(patch.NewName, clean) {
+		for existing := range c.byName {
+			if strings.EqualFold(existing, patch.NewName) {
+				return fmt.Errorf("%q is already taken on desk", patch.NewName)
+			}
 		}
 	}
 	ov := c.overrides[key]

@@ -554,3 +554,113 @@ func TestMultiBackendCoordinatorRoutingAndIsolation(t *testing.T) {
 		t.Fatalf("expected attached key tmux:%%5, got %v", preSyncCoord.attached)
 	}
 }
+
+func TestTerminalReviewRegressions(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Scope=current without a hosting session returns empty instead of falling back to all.
+	rexNoHost := &RexBackend{
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if strings.Join(args, " ") == "ls --json" {
+				return []byte(`{"sessions":[{"session_id":"s1","label":"Work"}]}`), nil
+			}
+			t.Fatalf("unexpected rex call without host session: %v", args)
+			return nil, nil
+		},
+	}
+	if panes, err := rexNoHost.ListPanes(ctx, TerminalScopeCurrent); err != nil || len(panes) != 0 {
+		t.Fatalf("Rex ListPanes(current, no host) = (%+v, %v), want nil, nil", panes, err)
+	}
+	tmuxNoHost := &TmuxBackend{
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			t.Fatalf("unexpected tmux call without host pane: %v", args)
+			return nil, nil
+		},
+	}
+	if panes, err := tmuxNoHost.ListPanes(ctx, TerminalScopeCurrent); err != nil || len(panes) != 0 {
+		t.Fatalf("Tmux ListPanes(current, no host) = (%+v, %v), want nil, nil", panes, err)
+	}
+
+	// 2. RexBackend.ListPanes returns error when all block ls or inspectBlock calls fail.
+	rexBlockErr := &RexBackend{
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			switch strings.Join(args, " ") {
+			case "ls --json":
+				return []byte(`{"sessions":[{"session_id":"s1","label":"Work"}]}`), nil
+			default:
+				return nil, context.DeadlineExceeded
+			}
+		},
+	}
+	if _, err := rexBlockErr.ListPanes(ctx, TerminalScopeAll); err == nil {
+		t.Fatal("expected error when every rex block ls call fails")
+	}
+
+	// 3. Reconcile does not pre-reserve names for hidden (/drop) or exited-to-shell panes.
+	coord := NewTerminalCoordinator(&fakeTermBackend{name: "rex"}, TerminalCoordinatorConfig{})
+	p1 := TerminalPane{Backend: "rex", SessionID: "s1", PaneID: "block:1", PID: 1001, ProcessName: "claude", CWD: "/tmp/web", Alive: true}
+	p2 := TerminalPane{Backend: "rex", SessionID: "s1", PaneID: "block:2", PID: 1002, ProcessName: "claude", CWD: "/tmp/web", Alive: true}
+	coord.Reconcile(nil, []TerminalPane{p1})
+	if err := coord.Detach("claude-web"); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	members := coord.Reconcile(nil, []TerminalPane{p1, p2})
+	if len(members) != 1 || members[0].Name != "claude-web" || members[0].Terminal.PaneID != "block:2" {
+		t.Fatalf("detached pane should release claude-web name, got %+v", members)
+	}
+	// Exited-to-shell pane also releases its name.
+	p2Shell := p2
+	p2Shell.ProcessName = "zsh"
+	p3 := TerminalPane{Backend: "rex", SessionID: "s1", PaneID: "block:3", PID: 1003, ProcessName: "claude", CWD: "/tmp/web", Alive: true}
+	members = coord.Reconcile(nil, []TerminalPane{p2Shell, p3})
+	if len(members) != 1 || members[0].Name != "claude-web" || members[0].Terminal.PaneID != "block:3" {
+		t.Fatalf("exited-to-shell pane should release claude-web name, got %+v", members)
+	}
+
+	// 4. Control-only input is rejected without sending bare Enter; tmux deletes buffer on canceled ctx.
+	rexSend := &RexBackend{
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			t.Fatalf("unexpected rex send on empty sanitized input: %v", args)
+			return nil, nil
+		},
+	}
+	if err := rexSend.SendText(ctx, "block:1", "\x1b\x03\x00"); err == nil {
+		t.Fatal("expected Rex SendText error on control-only input")
+	}
+	if _, err := rexSend.Capture(ctx, "-evil", 10, 1024); err == nil {
+		t.Fatal("expected Rex Capture error on flag-like pane ID")
+	}
+
+	deletedBuf := false
+	cancelCtx, cancel := context.WithCancel(ctx)
+	tmuxCleanup := &TmuxBackend{
+		selfPID: 42,
+		run: func(callCtx context.Context, _ string, args ...string) ([]byte, error) {
+			switch args[0] {
+			case "load-buffer":
+				return nil, nil
+			case "paste-buffer":
+				cancel()
+				return nil, context.Canceled
+			case "delete-buffer":
+				if callCtx.Err() != nil {
+					t.Fatalf("delete-buffer reused canceled context: %v", callCtx.Err())
+				}
+				deletedBuf = true
+				return nil, nil
+			default:
+				t.Fatalf("unexpected tmux call: %v", args)
+				return nil, nil
+			}
+		},
+	}
+	if err := tmuxCleanup.SendText(ctx, "%1", "\x03\x00\x07"); err == nil {
+		t.Fatal("expected Tmux SendText error on control-only input")
+	}
+	if err := tmuxCleanup.SendText(cancelCtx, "%1", "line1\nline2"); err == nil {
+		t.Fatal("expected Tmux SendText paste-buffer error")
+	}
+	if !deletedBuf {
+		t.Fatal("expected tmux delete-buffer cleanup with live context after paste-buffer cancellation")
+	}
+}

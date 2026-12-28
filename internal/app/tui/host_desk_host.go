@@ -523,43 +523,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 		h.renameDeskWatches(renamed)
 	}
 	for oldName, newName := range renamed {
-		if dm.unread[oldName] {
-			dm.unread[newName] = true
-		}
-		if t, ok := dm.approvalSince[oldName]; ok {
-			dm.approvalSince[newName] = t
-		}
-		if dm.approvalAlerted[oldName] {
-			dm.approvalAlerted[newName] = true
-		}
-		if dm.errorAlerted[oldName] {
-			dm.errorAlerted[newName] = true
-		}
-		if streak := dm.memberErrorStreak[oldName]; streak > 0 {
-			dm.memberErrorStreak[newName] = streak
-		}
-		if dm.memberAutoMuted[oldName] {
-			dm.memberAutoMuted[newName] = true
-		}
-		if dm.activePage == oldName {
-			dm.activePage = newName
-			dm.memberCache = deskMemberViewCache{}
-			dm.memberLoadGen++
-			h.view.Composer.SetPromptTarget(newName)
-		}
-		if seq, ok := dm.lastNotifiedTurn[oldName]; ok {
-			dm.lastNotifiedTurn[newName] = seq
-			delete(dm.lastNotifiedTurn, oldName)
-		}
-		if sent, ok := dm.lastSent[oldName]; ok {
-			dm.lastSent[newName] = sent
-			delete(dm.lastSent, oldName)
-		}
-		for _, it := range dm.attention {
-			if it.Member == oldName {
-				it.Member = newName
-			}
-		}
+		h.migrateDeskMemberState(oldName, newName)
 	}
 	h.pruneDeskWatchesForMissing(dm.members)
 

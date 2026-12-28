@@ -571,18 +571,18 @@ func (h *Host) applyDeskInlineRename(oldName, newName, newRole string) error {
 		h.showStatus("No changes")
 		return nil
 	}
-	online, isTerm, err := h.configureDeskMember(oldName, patch)
+	canonical, online, isTerm, err := h.configureDeskMember(oldName, patch)
 	if err != nil {
 		return err
 	}
 	h.dismissOverlay()
 	if !online || isTerm {
-		h.applyLocalDeskMemberConfigure(oldName, patch)
+		h.applyLocalDeskMemberConfigure(canonical, patch)
 		h.syncDeskLanding()
 	}
-	label := oldName
+	label := canonical
 	if newName != "" {
-		label = oldName + " → " + newName
+		label = canonical + " → " + newName
 	}
 	if newRole != "" {
 		label += " (" + newRole + ")"
