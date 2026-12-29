@@ -168,14 +168,15 @@ upstream messages are preserved rather than collapsing to `OpenAI API error: 466
 `SAN_COPILOT_API_VERSION` (including `none`/`off` to omit the header) pins the
 API version explicitly.
 
-`copilot_routes.go` handles per-model Copilot protocol routing by reading each
-model's live `supported_endpoints` from `GET /models` without extra network
-calls: models advertising `/v1/messages` open on Anthropic Messages (with
-Bearer auth and model-specific `AnthropicCompat` adjustment), models
-advertising `/responses` open on OpenAI Responses (both Responses-only and dual
-`/chat/completions` + `/responses` models), and models advertising only
-`/chat/completions` (such as enterprise tenants omitting `/v1/messages`) stay
-on OpenAI Chat Completions.
+`copilot_routes.go` routes each Copilot model from its live `GET /models`
+entry without extra requests: `/v1/messages` opens on Anthropic Messages
+(Bearer auth + per-model `AnthropicCompat`), `/responses` opens on OpenAI
+Responses, and `/chat/completions`-only models stay on OpenAI Chat Completions
+with `ReasoningOpaque` enabled on reasoning-capable models for multi-turn
+`reasoning_opaque` / `reasoning_text` replay. A narrower
+`capabilities.limits.max_prompt_tokens` is cached on `ModelInfo.MaxPromptTokens`
+and clamps `Client.ContextBudget()` / `CompactionThreshold()` unless overridden
+by `/context limit`.
 
 `copilot_quota.go` provides `FetchCopilotQuota(ctx)`, querying GitHub's internal
 `/copilot_internal/user` endpoint with the existing GitHub OAuth credential and

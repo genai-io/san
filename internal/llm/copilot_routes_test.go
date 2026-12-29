@@ -219,8 +219,8 @@ func TestCopilotRouteTableParsesReasoningShapes(t *testing.T) {
 	if neon.Name != "Gemini 4 Neon" || neon.ContextWindow != 265536 || neon.MaxOutput != 65536 {
 		t.Fatalf("gemini-4-neon metadata = name=%q ctx=%d out=%d, want Gemini 4 Neon / 265536 / 65536", neon.Name, neon.ContextWindow, neon.MaxOutput)
 	}
-	if compat := ai.CompatOf[ai.OpenAIChatCompat](neon); compat.Thinking != ai.ThinkingEffort {
-		t.Fatalf("gemini-4-neon compat = %+v, want ThinkingEffort", compat)
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](neon); compat.Thinking != ai.ThinkingEffort || !compat.ReasoningOpaque {
+		t.Fatalf("gemini-4-neon compat = %+v, want ThinkingEffort + ReasoningOpaque", compat)
 	}
 	if want := []ai.Effort{ai.EffortLow, ai.EffortMedium, ai.EffortHigh, ai.EffortXHigh}; !slices.Equal(neon.Efforts(), want) {
 		t.Fatalf("gemini-4-neon efforts = %v, want %v", neon.Efforts(), want)
@@ -259,8 +259,8 @@ func TestCopilotRouteTableParsesReasoningShapes(t *testing.T) {
 	if gpt41.Name != "GPT-4.1" || gpt41.ContextWindow != 128000 || gpt41.MaxOutput != 16384 {
 		t.Fatalf("gpt-4.1 metadata = name=%q ctx=%d out=%d, want GPT-4.1 / 128000 / 16384", gpt41.Name, gpt41.ContextWindow, gpt41.MaxOutput)
 	}
-	if compat := ai.CompatOf[ai.OpenAIChatCompat](gpt41); compat.Thinking != ai.ThinkingNone {
-		t.Fatalf("gpt-4.1 compat = %+v, want ThinkingNone", compat)
+	if compat := ai.CompatOf[ai.OpenAIChatCompat](gpt41); compat.Thinking != ai.ThinkingNone || compat.ReasoningOpaque {
+		t.Fatalf("gpt-4.1 compat = %+v, want ThinkingNone and ReasoningOpaque=false", compat)
 	}
 	if len(gpt41.Efforts()) != 0 {
 		t.Fatalf("gpt-4.1 efforts = %v, want empty", gpt41.Efforts())
@@ -375,5 +375,139 @@ func TestCopilotChatReasoningWireEndToEnd(t *testing.T) {
 	mu.Unlock()
 	if strings.Contains(gotGPT41, `"reasoning_effort"`) {
 		t.Fatalf("gpt-4.1 must not send reasoning_effort: %s", gotGPT41)
+	}
+
+	if foundNeon.MaxPromptTokens != 200000 {
+		t.Fatalf("gemini-4-neon ModelInfo.MaxPromptTokens = %d, want 200000", foundNeon.MaxPromptTokens)
+	}
+	neonClient := NewClient(p, "gemini-4-neon", 0)
+	if got := neonClient.ContextBudget(); got != 200000 {
+		t.Fatalf("gemini-4-neon ContextBudget() = %d, want 200000 (max_prompt_tokens)", got)
+	}
+	if got := CompactionThreshold(core.CompactionPolicy{Percent: 90}, 265536, 65536, 200000); got != 180000 {
+		t.Fatalf("CompactionThreshold(90%%, 265536, 65536, 200000) = %d, want 180000", got)
+	}
+	if got := MaxPromptTokens(p, "gpt-4.1"); got != 0 {
+		t.Fatalf("gpt-4.1 MaxPromptTokens() = %d, want 0", got)
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	store, err := NewStore()
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if err := store.CacheModels(Copilot, AuthSubscription, listed); err != nil {
+		t.Fatalf("CacheModels: %v", err)
+	}
+	if got := store.EffectiveMaxPromptTokens(Copilot, AuthSubscription, "gemini-4-neon"); got != 200000 {
+		t.Fatalf("store.EffectiveMaxPromptTokens = %d, want 200000", got)
+	}
+	if err := store.SetContextLimitFor(Copilot, AuthSubscription, "gemini-4-neon", 300000, 32000); err != nil {
+		t.Fatalf("SetContextLimitFor: %v", err)
+	}
+	if got := store.EffectiveMaxPromptTokens(Copilot, AuthSubscription, "gemini-4-neon"); got != 0 {
+		t.Fatalf("manual override must clear EffectiveMaxPromptTokens, got %d", got)
+	}
+}
+
+func TestCopilotGeminiNeonReplaysReasoningOpaqueAcrossToolTurn(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		bodies []string
+		calls  int
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[
+				{"id":"gemini-4-neon","name":"Gemini 4 Neon","object":"model","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":265536,"max_prompt_tokens":200000,"max_output_tokens":65536},"supports":{"reasoning_effort":["low","medium","high","xhigh"]}}},
+				{"id":"claude-sonnet-4.5","name":"Claude Sonnet 4.5","object":"model","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":200000,"max_output_tokens":16384},"supports":{"reasoning_effort":true}}},
+				{"id":"gpt-4.1","name":"GPT-4.1","object":"model","supported_endpoints":["/chat/completions"],"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":16384},"supports":{"reasoning_effort":false}}}
+			]}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		step := calls
+		calls++
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		if step == 0 {
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"c1\",\"model\":\"gemini-4-neon\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_text\":\"inspect PR\"}}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"c1\",\"model\":\"gemini-4-neon\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_gh\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{\\\"command\\\":\\\"gh api ...\\\"}\"},\"extra_content\":{\"google\":{\"thought_signature\":\"c2lnLTE=\"}}}]}}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"c1\",\"model\":\"gemini-4-neon\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"opaque-sig-42\"},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"c2\",\"model\":\"gemini-4-neon\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PR looks good.\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	vendor, ok := catalog.Find(copilotVendor)
+	if !ok {
+		t.Fatal("the catalog has no copilot vendor")
+	}
+	p := newVendorProvider("copilot:subscription", vendor, endpoint.Config{
+		APIKey:     "test-copilot-token",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+	})
+
+	resp1, err := Complete(context.Background(), p, CompletionOptions{
+		Model:          "gemini-4-neon",
+		MaxTokens:      256,
+		ThinkingEffort: "high",
+		Messages:       []core.Message{core.UserMessage("check PR", nil)},
+	})
+	if err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if resp1.Thinking() != "inspect PR" {
+		t.Fatalf("first thinking = %q, want inspect PR", resp1.Thinking())
+	}
+
+	history := []core.Message{
+		core.UserMessage("check PR", nil),
+		resp1.Message(),
+		ai.ToolResultsMessage(ai.ToolResult{ToolCallID: "call_gh", ToolName: "Bash", Content: ai.TextContent("diff ok")}),
+	}
+	resp2, err := Complete(context.Background(), p, CompletionOptions{
+		Model:          "gemini-4-neon",
+		MaxTokens:      256,
+		ThinkingEffort: "high",
+		Messages:       history,
+	})
+	if err != nil || resp2.Text() != "PR looks good." {
+		t.Fatalf("second call: resp=%+v err=%v", resp2, err)
+	}
+
+	mu.Lock()
+	secondBody := bodies[1]
+	mu.Unlock()
+	for _, want := range []string{`"reasoning_opaque":"opaque-sig-42"`, `"reasoning_text":"inspect PR"`, `"thought_signature":"c2lnLTE="`} {
+		if !strings.Contains(secondBody, want) {
+			t.Fatalf("second Copilot request missing %s:\n%s", want, secondBody)
+		}
+	}
+
+	for idx, target := range []string{"gpt-4.1", "claude-sonnet-4.5"} {
+		if _, err := Complete(context.Background(), p, CompletionOptions{
+			Model:     target,
+			MaxTokens: 256,
+			Messages:  history,
+		}); err != nil {
+			t.Fatalf("switch to %s failed: %v", target, err)
+		}
+		mu.Lock()
+		body := bodies[2+idx]
+		mu.Unlock()
+		for _, forbidden := range []string{"reasoning_opaque", "reasoning_text", "thought_signature"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("switch to %s leaked %s:\n%s", target, forbidden, body)
+			}
+		}
 	}
 }

@@ -27,6 +27,7 @@ type copilotRoute struct {
 	compat            any
 	name              string
 	contextWindow     int
+	maxPromptTokens   int
 	maxOutput         int
 	supportsReasoning bool
 	reasoning         []ai.ReasoningLevel
@@ -80,10 +81,16 @@ func (r *copilotRouteTable) apply(m ai.Model) ai.Model {
 		m.Compat = route.compat
 		m.Reasoning = nil
 	}
-	if m.API == ai.APIOpenAIChat && route.supportsReasoning {
+	if m.API == ai.APIOpenAIChat {
 		compat := ai.CompatOf[ai.OpenAIChatCompat](m)
-		if compat.Thinking == ai.ThinkingNone {
-			compat.Thinking = ai.ThinkingEffort
+		if route.supportsReasoning {
+			if compat.Thinking == ai.ThinkingNone {
+				compat.Thinking = ai.ThinkingEffort
+			}
+			compat.ReasoningOpaque = true
+			m.Compat = compat
+		} else if compat.ReasoningOpaque {
+			compat.ReasoningOpaque = false
 			m.Compat = compat
 		}
 	}
@@ -100,6 +107,16 @@ func (r *copilotRouteTable) apply(m ai.Model) ai.Model {
 		m.MaxOutput = route.maxOutput
 	}
 	return m
+}
+
+func (r *copilotRouteTable) maxPromptTokens(modelID string) int {
+	if r == nil || modelID == "" {
+		return 0
+	}
+	r.mu.RLock()
+	route := r.routes[strings.ToLower(modelID)]
+	r.mu.RUnlock()
+	return route.maxPromptTokens
 }
 
 type copilotModelListingItem struct {
@@ -135,10 +152,11 @@ func (r *copilotRouteTable) recordModelsJSON(raw []byte) {
 		}
 		api, compat, hasProtocol := selectCopilotProtocol(item.SupportedEndpoints)
 		supportsReasoning, reasoning := parseCopilotReasoning(item)
-		var contextWindow, maxOutput int
+		var contextWindow, maxPromptTokens, maxOutput int
 		if item.Capabilities != nil && item.Capabilities.Limits != nil {
 			lim := item.Capabilities.Limits
 			contextWindow = cmp.Or(lim.MaxContextWindowTokens, lim.MaxPromptTokens)
+			maxPromptTokens = lim.MaxPromptTokens
 			maxOutput = lim.MaxOutputTokens
 		}
 		name := strings.TrimSpace(item.Name)
@@ -146,13 +164,14 @@ func (r *copilotRouteTable) recordModelsJSON(raw []byte) {
 			continue
 		}
 		if api == ai.APIOpenAIChat && supportsReasoning {
-			compat = ai.OpenAIChatCompat{Thinking: ai.ThinkingEffort}
+			compat = ai.OpenAIChatCompat{Thinking: ai.ThinkingEffort, ReasoningOpaque: true}
 		}
 		next[strings.ToLower(item.ID)] = copilotRoute{
 			api:               api,
 			compat:            compat,
 			name:              name,
 			contextWindow:     contextWindow,
+			maxPromptTokens:   maxPromptTokens,
 			maxOutput:         maxOutput,
 			supportsReasoning: supportsReasoning,
 			reasoning:         reasoning,

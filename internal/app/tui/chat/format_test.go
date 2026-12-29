@@ -3,6 +3,7 @@ package chat
 import (
 	"testing"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -117,6 +118,19 @@ func TestContextLimitOverrideWinsAndClears(t *testing.T) {
 	}
 	if got := GetContextWindow(store, current); got != 200000 {
 		t.Fatalf("GetContextWindow() after clear = %d, want 200000", got)
+	}
+
+	if err := store.CacheModels(llm.Copilot, llm.AuthSubscription, []llm.ModelInfo{
+		{ID: "gemini-4-neon", ContextWindow: 265536, MaxPromptTokens: 200000, MaxOutput: 65536},
+	}); err != nil {
+		t.Fatalf("CacheModels copilot: %v", err)
+	}
+	neon := &llm.CurrentModelInfo{ModelID: "gemini-4-neon", Provider: llm.Copilot, AuthMethod: llm.AuthSubscription}
+	if window, budget := GetContextLimits(store, neon, 0); window != 265536 || budget != 200000 {
+		t.Fatalf("GetContextLimits(gemini-4-neon) = (%d, %d), want (265536, 200000)", window, budget)
+	}
+	if threshold := GetCompactionThreshold(core.CompactionPolicy{Percent: 90}, store, neon, 0); threshold != 180000 {
+		t.Fatalf("GetCompactionThreshold(gemini-4-neon) = %d, want 180000", threshold)
 	}
 }
 

@@ -1091,10 +1091,11 @@ func (h *Host) sessionMaxOutput() int {
 }
 
 func (h *Host) contextUsage() chat.ContextUsage {
-	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	maxOutput := h.sessionMaxOutput()
+	window, budget := chat.GetContextLimits(h.store, h.currentModel, maxOutput)
 	var threshold int
 	if h.settings != nil {
-		threshold = h.settings.Compaction().Threshold(window, budget)
+		threshold = chat.GetCompactionThreshold(h.settings.Compaction(), h.store, h.currentModel, maxOutput)
 	}
 	usage := chat.ContextUsage{
 		ModelName:           h.modelDisplayName(),
