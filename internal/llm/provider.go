@@ -166,13 +166,14 @@ const (
 // Cached fields are provider metadata, not UI labels. Missing fields from older
 // caches retain their zero values; a zero token limit means unknown.
 type ModelInfo struct {
-	ID            string               `json:"id"`
-	Name          string               `json:"name"`
-	DisplayName   string               `json:"displayName,omitempty"`
-	Description   string               `json:"description,omitempty"`
-	ContextWindow int                  `json:"inputTokenLimit,omitempty"`
-	MaxOutput     int                  `json:"outputTokenLimit,omitempty"`
-	Reasoning     *ReasoningCapability `json:"reasoning,omitempty"`
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	DisplayName     string               `json:"displayName,omitempty"`
+	Description     string               `json:"description,omitempty"`
+	ContextWindow   int                  `json:"inputTokenLimit,omitempty"`
+	MaxPromptTokens int                  `json:"maxPromptTokens,omitempty"`
+	MaxOutput       int                  `json:"outputTokenLimit,omitempty"`
+	Reasoning       *ReasoningCapability `json:"reasoning,omitempty"`
 
 	// Replacement is the actionable half of a deprecation.
 	Lifecycle   ModelLifecycle `json:"lifecycle,omitempty"`
@@ -324,4 +325,18 @@ func TurnHeaders(p Provider, msgs []core.Message) map[string]string {
 		return nil
 	}
 	return th.TurnHeaders(msgs)
+}
+
+// PromptLimitProvider reports an explicit prompt token ceiling when an endpoint
+// caps input below ContextWindow - MaxOutput (0 when unset).
+type PromptLimitProvider interface {
+	MaxPromptTokens(model string) int
+}
+
+func MaxPromptTokens(p Provider, model string) int {
+	pl, ok := p.(PromptLimitProvider)
+	if !ok {
+		return 0
+	}
+	return pl.MaxPromptTokens(model)
 }

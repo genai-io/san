@@ -220,7 +220,11 @@ func (p *vendorProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	listed := slices.DeleteFunc(p.endpoint.Models(), func(m ai.Model) bool { return !m.Stage.Available() })
 	out := make([]ModelInfo, 0, len(listed))
 	for _, m := range listed {
-		out = append(out, toModelInfo(p.resolveModel(m)))
+		info := toModelInfo(p.resolveModel(m))
+		if cap := p.copilotRoutes.maxPromptTokens(m.ID); cap > 0 {
+			info.MaxPromptTokens = cap
+		}
+		out = append(out, info)
 	}
 	return out, nil
 }
@@ -288,9 +292,16 @@ func (p *vendorProvider) SupportsImages(model string) bool {
 	return p.model(model).Accepts(ai.ModalityImage)
 }
 
+// MaxPromptTokens returns an explicit prompt token ceiling advertised by the
+// live listing when narrower than ContextWindow - MaxOutput (0 when unset).
+func (p *vendorProvider) MaxPromptTokens(model string) int {
+	return p.copilotRoutes.maxPromptTokens(model)
+}
+
 var (
 	_ Provider               = (*vendorProvider)(nil)
 	_ ThinkingEffortProvider = (*vendorProvider)(nil)
 	_ ImageSupportProvider   = (*vendorProvider)(nil)
 	_ ModelLimitsFetcher     = (*vendorProvider)(nil)
+	_ PromptLimitProvider    = (*vendorProvider)(nil)
 )

@@ -277,6 +277,9 @@ func (s *Store) ContextLimit(modelID string) (contextWindow, maxOutput int, ok b
 // ContextLimitFor returns custom token limits for (provider, auth, modelID),
 // falling back to any legacy bare modelID entry.
 func (s *Store) ContextLimitFor(provider ProviderID, auth AuthMethod, modelID string) (contextWindow, maxOutput int, ok bool) {
+	if s == nil || modelID == "" {
+		return 0, 0, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -335,4 +338,21 @@ func (s *Store) EffectiveMaxOutput(provider ProviderID, auth AuthMethod, modelID
 	}
 	_, out := s.CachedModelLimits(modelID)
 	return out
+}
+
+// EffectiveMaxPromptTokens returns a provider's explicit prompt token ceiling
+// when cached for (provider, auth, modelID). A manual /context limit override
+// takes precedence and clears the provider ceiling.
+func (s *Store) EffectiveMaxPromptTokens(provider ProviderID, auth AuthMethod, modelID string) int {
+	if s == nil || modelID == "" {
+		return 0
+	}
+	if in, _, ok := s.ContextLimitFor(provider, auth, modelID); ok && in > 0 {
+		return 0
+	}
+	m, ok := s.cachedModel(provider, auth, modelID, func(m ModelInfo) bool { return m.MaxPromptTokens > 0 })
+	if !ok {
+		return 0
+	}
+	return m.MaxPromptTokens
 }

@@ -174,8 +174,14 @@ calls: models advertising `/v1/messages` open on Anthropic Messages (with
 Bearer auth and model-specific `AnthropicCompat` adjustment), models
 advertising `/responses` open on OpenAI Responses (both Responses-only and dual
 `/chat/completions` + `/responses` models), and models advertising only
-`/chat/completions` (such as enterprise tenants omitting `/v1/messages`) stay
-on OpenAI Chat Completions.
+`/chat/completions` (such as Gemini models or enterprise tenants omitting
+`/v1/messages`) stay on OpenAI Chat Completions, enabling `ReasoningOpaque` on
+reasoning-capable models for multi-turn `reasoning_opaque` / `reasoning_text`
+replay. When `/models` advertises a narrower `capabilities.limits.max_prompt_tokens`
+than `ContextWindow - OutputCap(MaxOutput)`, `ModelInfo.MaxPromptTokens` persists
+the ceiling in the store cache and `Client.ContextBudget()` / `CompactionThreshold()`
+clamp the budget and percentage headroom accordingly unless overridden by a
+manual `/context limit`.
 
 `copilot_quota.go` provides `FetchCopilotQuota(ctx)`, querying GitHub's internal
 `/copilot_internal/user` endpoint with the existing GitHub OAuth credential and

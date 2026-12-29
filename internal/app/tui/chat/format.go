@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -59,14 +60,38 @@ func GetContextWindow(store *llm.Store, currentModel *llm.CurrentModelInfo) int 
 	return store.EffectiveContextWindow(currentModel.Provider, auth, currentModel.ModelID)
 }
 
+// GetMaxPromptTokens returns the provider's cached prompt token ceiling when
+// present and not overridden by a manual /context limit.
+func GetMaxPromptTokens(store *llm.Store, currentModel *llm.CurrentModelInfo) int {
+	if store == nil || currentModel == nil {
+		return 0
+	}
+	auth := store.ResolveAuthMethod(currentModel)
+	return store.EffectiveMaxPromptTokens(currentModel.Provider, auth, currentModel.ModelID)
+}
+
 // GetContextLimits returns the model context window and the maximum prompt
-// budget after reserving room for reply output tokens.
+// budget after reserving room for reply output tokens (and clamping to any
+// endpoint prompt token ceiling).
 func GetContextLimits(store *llm.Store, currentModel *llm.CurrentModelInfo, maxOutput int) (window, budget int) {
 	window = GetContextWindow(store, currentModel)
 	if maxOutput <= 0 {
 		maxOutput = getMaxOutput(store, currentModel)
 	}
-	return window, llm.ContextBudget(window, maxOutput)
+	return window, llm.ContextBudgetWithPromptCap(window, maxOutput, GetMaxPromptTokens(store, currentModel))
+}
+
+// GetCompactionThreshold mirrors llm.Client.CompactionThresholdFunc so the
+// status bar and /context panel match runtime compaction triggers.
+func GetCompactionThreshold(policy core.CompactionPolicy, store *llm.Store, currentModel *llm.CurrentModelInfo, maxOutput int) int {
+	window := GetContextWindow(store, currentModel)
+	if window <= 0 {
+		return 0
+	}
+	if maxOutput <= 0 {
+		maxOutput = getMaxOutput(store, currentModel)
+	}
+	return llm.CompactionThreshold(policy, window, maxOutput, GetMaxPromptTokens(store, currentModel))
 }
 
 // TruncateText shortens text to at most maxLen display columns, ending in "…"

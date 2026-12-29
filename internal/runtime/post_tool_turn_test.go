@@ -23,30 +23,33 @@ func TestRecordedRuntimeDeliversToolResultBeforeEmptyEndTurn(t *testing.T) {
 		return sdkagent.TextResult("SAFE PREVIEW SUMMARY"), nil
 	})
 	sawToolResult := false
+	emptyStep := func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
+		for _, m := range req.Messages {
+			for _, tr := range m.ToolResults() {
+				if tr.ToolCallID == "call-1" && tr.Content.Text() == "SAFE PREVIEW SUMMARY" {
+					sawToolResult = true
+				}
+			}
+		}
+		return aitest.Replies(ai.Response{
+			Content: ai.Content{
+				ai.ReasoningBlock(ai.ReasoningItem{
+					API:              ai.APIOpenAIResponses,
+					ID:               "rs_empty",
+					EncryptedContent: "enc_only",
+				}),
+			},
+			StopReason: ai.StopEndTurn,
+		})(ctx, req)
+	}
 	driver := aitest.New(
 		aitest.Replies(ai.Response{
 			Content:    ai.Content{ai.ToolCallBlock(ai.ToolCall{ID: "call-1", Name: toolName, Input: `{}`})},
 			StopReason: ai.StopToolUse,
 		}),
-		func(ctx context.Context, req *ai.Request) iter.Seq2[ai.Delta, error] {
-			for _, m := range req.Messages {
-				for _, tr := range m.ToolResults() {
-					if tr.ToolCallID == "call-1" && tr.Content.Text() == "SAFE PREVIEW SUMMARY" {
-						sawToolResult = true
-					}
-				}
-			}
-			return aitest.Replies(ai.Response{
-				Content: ai.Content{
-					ai.ReasoningBlock(ai.ReasoningItem{
-						API:              ai.APIOpenAIResponses,
-						ID:               "rs_empty",
-						EncryptedContent: "enc_only",
-					}),
-				},
-				StopReason: ai.StopEndTurn,
-			})(ctx, req)
-		},
+		emptyStep,
+		emptyStep,
+		emptyStep,
 	)
 
 	policy := PermissionPolicy{Settings: data, Session: setting.NewSessionPermissions()}
@@ -101,8 +104,9 @@ func TestRecordedRuntimeDeliversToolResultBeforeEmptyEndTurn(t *testing.T) {
 	if !sawToolResult {
 		t.Fatal("second inference did not receive the executed tool result")
 	}
-	if driver.Calls() != 2 {
-		t.Fatalf("driver calls = %d, want 2", driver.Calls())
+	// Step 1 tool call + Step 2 initial attempt + 2 default post-tool empty-reply retries.
+	if driver.Calls() != 4 {
+		t.Fatalf("driver calls = %d, want 4", driver.Calls())
 	}
 	if turnEnd.Result.StopReason != core.StopEndTurn || turnEnd.Result.ToolUses != 1 || turnEnd.Result.Steps != 2 {
 		t.Fatalf("result = %+v, want StopEndTurn with 1 tool use and 2 steps", turnEnd.Result)

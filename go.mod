@@ -6,7 +6,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown v1.6.0
 	github.com/charmbracelet/x/ansi v0.12.2
 	github.com/creack/pty v1.1.24
-	github.com/genai-io/sdk-go v0.9.3-0.20261227093958-3db41a124892
+	github.com/genai-io/sdk-go v0.9.3-0.20261229045253-d7d0fd706992
 	github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/joho/godotenv v1.5.1

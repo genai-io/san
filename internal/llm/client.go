@@ -248,9 +248,25 @@ func storeIdentity(store *Store, p Provider) (ProviderID, AuthMethod) {
 	return provider, auth
 }
 
-// ContextBudget is the largest prompt that leaves room for the requested reply.
+// ContextBudget is the largest prompt that leaves room for the requested reply,
+// clamped by the endpoint's explicit prompt token ceiling when lower.
 func (l *Client) ContextBudget() int {
-	return ContextBudget(l.ContextWindow(), l.effectiveMaxTokens())
+	return ContextBudgetWithPromptCap(l.ContextWindow(), l.effectiveMaxTokens(), l.effectiveMaxPromptTokens())
+}
+
+func (l *Client) effectiveMaxPromptTokens() int {
+	p, model := l.provider, l.model
+	store := Default().Store()
+	provider, auth := storeIdentity(store, p)
+	if store != nil {
+		if in, _, ok := store.ContextLimitFor(provider, auth, model); ok && in > 0 {
+			return 0
+		}
+	}
+	if cap := MaxPromptTokens(p, model); cap > 0 {
+		return cap
+	}
+	return store.EffectiveMaxPromptTokens(provider, auth, model)
 }
 
 // CompactionThresholdFunc resolves the current policy and model limits at each
@@ -261,8 +277,7 @@ func (l *Client) CompactionThresholdFunc(policy func() core.CompactionPolicy) fu
 		if policy != nil {
 			p = policy()
 		}
-		window := l.ContextWindow()
-		return p.Threshold(window, ContextBudget(window, l.effectiveMaxTokens()))
+		return CompactionThreshold(p, l.ContextWindow(), l.effectiveMaxTokens(), l.effectiveMaxPromptTokens())
 	}
 }
 
@@ -293,6 +308,28 @@ func ContextBudget(contextWindow, maxOutput int) int {
 		return 0
 	}
 	return max(contextWindow-OutputCap(maxOutput), 0)
+}
+
+// ContextBudgetWithPromptCap clamps ContextBudget to an endpoint's explicit
+// prompt token ceiling when lower.
+func ContextBudgetWithPromptCap(contextWindow, maxOutput, maxPromptTokens int) int {
+	budget := ContextBudget(contextWindow, maxOutput)
+	if maxPromptTokens > 0 && (budget == 0 || maxPromptTokens < budget) {
+		return maxPromptTokens
+	}
+	return budget
+}
+
+// CompactionThreshold computes the effective compaction trigger, applying the
+// policy percentage against maxPromptTokens when the endpoint enforces a prompt
+// ceiling below the full context window so compaction leaves headroom.
+func CompactionThreshold(policy core.CompactionPolicy, contextWindow, maxOutput, maxPromptTokens int) int {
+	budget := ContextBudgetWithPromptCap(contextWindow, maxOutput, maxPromptTokens)
+	window := contextWindow
+	if maxPromptTokens > 0 && maxPromptTokens < window {
+		window = maxPromptTokens
+	}
+	return policy.Threshold(window, budget)
 }
 
 // completionOpts builds CompletionOptions from the Client's current configuration.

@@ -1210,10 +1210,11 @@ func (h *Host) refreshStatus() {
 	}
 	hasUnread := h.streaming && h.view.Transcript != nil && !h.view.Transcript.PinnedBottom()
 	deskSelf, deskOnline, deskHold, deskWaiting := h.deskStatusSnapshot()
-	window, budget := chat.GetContextLimits(h.store, h.currentModel, h.sessionMaxOutput())
+	maxOutput := h.sessionMaxOutput()
+	window, _ := chat.GetContextLimits(h.store, h.currentModel, maxOutput)
 	threshold := 0
 	if h.settings != nil && window > 0 {
-		threshold = h.settings.Compaction().Threshold(window, budget)
+		threshold = chat.GetCompactionThreshold(h.settings.Compaction(), h.store, h.currentModel, maxOutput)
 	}
 	hookStatus := ""
 	if h.hooks != nil {
