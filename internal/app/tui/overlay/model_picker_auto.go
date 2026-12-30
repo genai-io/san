@@ -31,8 +31,6 @@ type AutoPoolConfig struct {
 	SubagentAuto          bool
 	MainLabel             string
 	ActiveModel           string
-	ActiveEffort          string
-	ActiveReason          string
 	AutoInstruction       string
 	AutoInstructionSource string
 	AutoInstructionCustom string
@@ -649,10 +647,16 @@ func (m *ModelPicker) handleAutoConfigKey(k term.KeyEvent) bool {
 		}
 		return true
 	case term.KeyRight:
-		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
-			m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter && m.canStepRouterEffort() {
-			m.stepRouterEffort(1)
-			return true
+		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
+			switch m.autoConfigRows[m.autoConfigSelected].kind {
+			case autoConfigActivate:
+				return true
+			case autoConfigRouter:
+				if m.canStepRouterEffort() {
+					m.stepRouterEffort(1)
+					return true
+				}
+			}
 		}
 		m.activateAutoConfigRow()
 		return true
@@ -730,6 +734,7 @@ func (m *ModelPicker) activateAutoConfigRow() {
 		if initial == "" {
 			initial = strings.TrimSpace(m.autoCfg.AutoInstruction)
 		}
+		m.autoInstOriginal = initial
 		m.autoInstBuf = []rune(initial)
 		m.autoInstCursor = len(m.autoInstBuf)
 		m.Changed()
@@ -743,13 +748,20 @@ func (m *ModelPicker) handleAutoInstructionKey(k term.KeyEvent) bool {
 		m.autoInstEditing = false
 		m.autoInstBuf = nil
 		m.autoInstCursor = 0
+		m.autoInstOriginal = ""
 		m.Changed()
 		return true
 	case term.KeyEnter:
 		next := strings.TrimSpace(string(m.autoInstBuf))
+		orig := m.autoInstOriginal
 		m.autoInstEditing = false
 		m.autoInstBuf = nil
 		m.autoInstCursor = 0
+		m.autoInstOriginal = ""
+		if next == orig && strings.TrimSpace(m.autoCfg.AutoInstructionCustom) == "" {
+			m.Changed()
+			return true
+		}
 		m.applyAutoInstruction(next)
 		return true
 	case term.KeyLeft:
@@ -1174,11 +1186,17 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 		m.autoConfigScroll--
 	}
 	for m.autoConfigScroll < selIdx {
-		used := selIdx - m.autoConfigScroll + 1
-		if m.autoConfigScroll > 0 {
+		used := 0
+		if m.autoConfigScroll > 0 && bodyBudget > 1 {
 			used++
 		}
-		if selIdx < n-1 {
+		for i := m.autoConfigScroll; i <= selIdx; i++ {
+			if m.autoConfigRows[i].kind == autoConfigSection && used > 0 {
+				used++
+			}
+			used++
+		}
+		if selIdx < n-1 && bodyBudget > 1 {
 			used++
 		}
 		if used <= bodyBudget {
@@ -1214,7 +1232,7 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 					status = "active · " + m.autoCfg.ActiveModel
 				}
 				statusStyle = th.Style().Fg(th.Focus)
-			} else if len(m.autoCfg.Entries) == 0 || m.slotConfig(setting.SlotBlink).IsZero() {
+			} else if len(m.autoCfg.Entries) == 0 || m.slotConfig(setting.SlotBlink).IsZero() || m.slotConfig(setting.SlotBlink).IsInherit() {
 				status = "set Fast & Reasoning models"
 				statusStyle = th.Style().Fg(th.Warning)
 			}
@@ -1711,8 +1729,23 @@ func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget i
 
 	contentW := max(12, w-4)
 	if editing {
+		footerRows := 2
+		if source != "built-in default" && source != "settings.json" {
+			footerRows = 3
+		}
+		maxContentLines := max(1, bodyBudget-len(lines)-footerRows)
 		if len(m.autoInstBuf) == 0 {
-			lines = append(lines, "  "+th.Fg(th.Focus, "▏")+th.Fg(th.Dim, "Describe when to keep Fast model vs switch to Reasoning models…"))
+			ph := wrapProse("Describe when to keep Fast model vs switch to Reasoning models…", max(8, contentW-1))
+			for i, wl := range ph {
+				if i >= maxContentLines {
+					break
+				}
+				if i == 0 {
+					lines = append(lines, ansi.Truncate("  "+th.Fg(th.Focus, "▏")+th.Fg(th.Dim, wl), w, "…"))
+				} else {
+					lines = append(lines, ansi.Truncate("   "+th.Fg(th.Dim, wl), w, "…"))
+				}
+			}
 		} else {
 			pos := max(0, min(m.autoInstCursor, len(m.autoInstBuf)))
 			const cursorSentinel = "\x00"
@@ -1721,10 +1754,22 @@ func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget i
 			if len(wrapped) == 0 {
 				wrapped = []string{withMarker}
 			}
-			for _, wl := range wrapped {
-				if len(lines) >= bodyBudget-2 {
+			cursorLine := 0
+			for i, wl := range wrapped {
+				if strings.Contains(wl, cursorSentinel) {
+					cursorLine = i
 					break
 				}
+			}
+			start := 0
+			if len(wrapped) > maxContentLines {
+				start = max(0, cursorLine-maxContentLines+1)
+				if start+maxContentLines > len(wrapped) {
+					start = len(wrapped) - maxContentLines
+				}
+			}
+			end := min(len(wrapped), start+maxContentLines)
+			for _, wl := range wrapped[start:end] {
 				if before, after, ok := strings.Cut(wl, cursorSentinel); ok {
 					lines = append(lines, "  "+th.Fg(th.TextBright, before)+th.Fg(th.Focus, "▏")+th.Fg(th.TextBright, after))
 				} else {
@@ -1758,7 +1803,7 @@ func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget i
 		lines = append(lines, "")
 	}
 	if len(lines) < bodyBudget {
-		hint := "Enter edit switch rule · /auto-instruction edit to open Markdown file"
+		hint := "Enter edit · /models auto init [project] for Markdown"
 		if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || source == "settings.json" {
 			hint = "Enter edit · Backspace reset to default"
 		}

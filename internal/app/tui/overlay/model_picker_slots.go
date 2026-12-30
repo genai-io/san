@@ -128,6 +128,10 @@ func (m *ModelPicker) cycleTab(step int) {
 }
 
 func (m *ModelPicker) switchToTab(idx int) {
+	m.autoInstEditing = false
+	m.autoInstBuf = nil
+	m.autoInstCursor = 0
+	m.autoInstOriginal = ""
 	if idx == m.activeTab {
 		if m.slotPicker.active {
 			m.slotPicker = slotPickerState{}

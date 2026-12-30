@@ -291,6 +291,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 		identities = h.agentIdentities
 		memberColors = h.dsk.peerColors
 	}
+	lastReplayedModel := ""
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -337,6 +338,7 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				um.SetImages(imgs)
 			}
 			h.view.Document.Append(um)
+			lastReplayedModel = "main"
 
 		case core.ChatAssistant:
 			am := chat.NewAssistantMessage(h.thinking)
@@ -441,11 +443,20 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 			case strings.HasPrefix(msg.Content, "/blink"):
 				if q, a, badge, ok := chat.ParseBlinkAnnotation(msg.Content); ok {
 					um := chat.NewUserMessage(q)
-					reason := "fast"
-					if badge != "" {
-						reason = badge
+					if lastReplayedModel != "blink" {
+						reason := "fast"
+						if badge != "" {
+							reason = badge
+						}
+						modelName := "Fast model"
+						effort := ""
+						if target, tok := h.resolveBlinkTarget(); tok {
+							modelName = h.fastModelDisplayName(target)
+							effort = target.ThinkingEffort
+						}
+						um.SetAutoRoute(chat.AutoRouteTransition{Show: true, Model: modelName, Effort: effort, Reason: reason})
 					}
-					um.SetAutoRoute(chat.AutoRouteTransition{Show: true, Model: "Fast model", Reason: reason})
+					lastReplayedModel = "blink"
 					am := chat.NewAssistantMessage(chat.ThinkingHidden)
 					am.AppendText(a)
 					am.Finish(false)

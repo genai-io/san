@@ -411,6 +411,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 		}
 
 		if h.activeRoute == "" {
+			if h.currentModel != nil {
+				h.lastDisplayedModel = displayModelKey(h.currentModel.ModelID, h.effectiveThinkingEffort())
+			}
 			startInput()
 			return
 		}
@@ -564,6 +567,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
+	h.blinkBusySeq++
 	if h.compacting {
 		h.cancelCompaction()
 		h.drainPendingQueue()
@@ -1264,7 +1268,9 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 	}
 
 	var transition chat.AutoRouteTransition
-	if !h.autoAnnounced || targetChanged || effortChanged {
+	nextKey := displayModelKey(resolved.ModelID, h.effectiveThinkingEffort())
+	displayChanged := h.lastDisplayedModel != "" && h.lastDisplayedModel != nextKey
+	if !h.autoAnnounced || targetChanged || effortChanged || displayChanged {
 		escalated := h.autoAnnounced && prevTier > 0 && resolved.RouteTier > prevTier
 		transition = chat.AutoRouteTransition{
 			Show:      true,
@@ -1275,6 +1281,7 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 		}
 		h.autoAnnounced = true
 	}
+	h.lastDisplayedModel = nextKey
 	h.refreshStatus()
 	return transition
 }

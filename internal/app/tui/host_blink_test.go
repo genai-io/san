@@ -17,6 +17,8 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go"
+	"github.com/genai-io/tui-go/ansi"
 )
 
 type stubBlinkBackend struct {
@@ -517,5 +519,45 @@ func TestDeskModelIsolationAndBlinkSupport(t *testing.T) {
 	}
 	if blinkTarget, ok := h2.resolveBlinkTarget(); !ok || blinkTarget.ModelID != "user-blink-model" {
 		t.Fatalf("Desk resolveBlinkTarget = (%+v, %v), want user-blink-model", blinkTarget, ok)
+	}
+}
+
+func TestHostBlinkRouteBadgeOnlyOnModelSwitch(t *testing.T) {
+	backend := &stubBlinkBackend{
+		idleFn: func(_ context.Context, req blink.IdleRequest, cb blink.StreamCallbacks) (blink.Decision, error) {
+			if cb.OnDirective != nil {
+				cb.OnDirective(blink.ActionReply, 0, "")
+			}
+			return blink.Decision{Action: blink.ActionReply, Text: "Quick answer."}, nil
+		},
+	}
+	h := newBlinkTestHost(t, backend)
+	ctx := tui.RenderContext{Theme: chat.DarkTheme()}
+
+	// Turn 1: switches into Fast model -> route tag shown.
+	if !h.tryIdleBlink("hello", "hello", nil, func(*llm.ResolvedModel) {}) {
+		t.Fatal("turn 1 should use Blink")
+	}
+	// Turn 2: consecutive Fast model turn -> same model, no repeated route tag.
+	if !h.tryIdleBlink("what can you do?", "what can you do?", nil, func(*llm.ResolvedModel) {}) {
+		t.Fatal("turn 2 should use Blink")
+	}
+
+	var userMsgs []*chat.UserMessage
+	for _, child := range h.view.Document.Children() {
+		if um, ok := child.(*chat.UserMessage); ok {
+			userMsgs = append(userMsgs, um)
+		}
+	}
+	if len(userMsgs) != 2 {
+		t.Fatalf("userMsgs = %d, want 2", len(userMsgs))
+	}
+	turn1 := ansi.Strip(strings.Join(userMsgs[0].Render(ctx, 80), "\n"))
+	turn2 := ansi.Strip(strings.Join(userMsgs[1].Render(ctx, 80), "\n"))
+	if !strings.Contains(turn1, "fast-1") {
+		t.Fatalf("turn 1 should display model switch tag, got:\n%s", turn1)
+	}
+	if strings.Contains(turn2, "fast-1") {
+		t.Fatalf("turn 2 should omit repeated tag on same model, got:\n%s", turn2)
 	}
 }

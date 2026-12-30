@@ -109,6 +109,7 @@ type Host struct {
 	activeRoute               string
 	activeRouteReason         string
 	autoAnnounced             bool
+	lastDisplayedModel        string
 	routeState                llm.RouteSessionState
 	thinkingEffort            string
 	thinkingKeywordActive     bool
@@ -1149,6 +1150,7 @@ func (h *Host) resetSessionScopedState() {
 	h.routeState = llm.RouteSessionState{}
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
+	h.lastDisplayedModel = ""
 	h.blinkExchanges = nil
 	h.blinkBusySeq++
 	h.toolExposureMu.Lock()

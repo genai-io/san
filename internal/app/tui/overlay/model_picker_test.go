@@ -1070,3 +1070,58 @@ func TestModelPickerImageSlotSelection(t *testing.T) {
 		t.Fatalf("Image slot with model='auto' rendered unexpectedly:\n%s", autoRendered)
 	}
 }
+
+func TestAutoSwitchRuleEditorScrollUnchangedAndGuards(t *testing.T) {
+	var saved []string
+	var toggled int
+	p := NewModelPicker(nil, nil, ModelPickerCallbacks{
+		OnActivateAuto:          func() { toggled++ },
+		OnDeactivateAuto:        func() { toggled++ },
+		OnUpdateAutoInstruction: func(inst string) { saved = append(saved, inst) },
+	})
+	p.SetAutoConfig(AutoPoolConfig{
+		AutoInstruction: llm.DefaultAutoRoutingInstruction,
+	})
+	p.switchToAutoTab("")
+
+	// KeyRight on Use Auto row must not toggle Auto.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if toggled != 0 {
+		t.Fatalf("KeyRight on Use Auto toggled %d times, want 0", toggled)
+	}
+
+	// Move to Switch rule row and enter edit mode.
+	for i, r := range p.autoConfigRows {
+		if r.kind == autoConfigInstruction {
+			p.autoConfigSelected = i
+			break
+		}
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.autoInstEditing {
+		t.Fatal("expected Switch rule editor to open")
+	}
+
+	// On a short terminal viewport, the cursor at the end of the default rule must stay visible.
+	shortCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 22}}
+	rendered := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
+	if !strings.Contains(rendered, "▏") {
+		t.Fatalf("cursor clipped off-screen in short terminal:\n%s", rendered)
+	}
+
+	// Mouse wheel must not move selection out of Switch rule while editing.
+	selBefore := p.autoConfigSelected
+	p.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: -1})
+	if p.autoConfigSelected != selBefore || !p.autoInstEditing {
+		t.Fatalf("mouse bypassed edit mode: sel=%d (was %d) editing=%v", p.autoConfigSelected, selBefore, p.autoInstEditing)
+	}
+
+	// Pressing Enter without changes must not persist built-in default to settings.json.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.autoInstEditing {
+		t.Fatal("Enter should exit edit mode")
+	}
+	if len(saved) != 0 {
+		t.Fatalf("unchanged Enter leaked default instruction to settings.json: %v", saved)
+	}
+}

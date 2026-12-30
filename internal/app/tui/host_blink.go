@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,8 +29,6 @@ func (h *Host) blinkEnabled() bool {
 	if snap.Blink.Enabled != nil {
 		return *snap.Blink.Enabled
 	}
-	// In Auto mode, Fast model (System 1) handles quick triage/replies by
-	// default without an extra hop unless explicitly disabled via /blink off.
 	return setting.IsAutoModel(h.activeRoute)
 }
 
@@ -83,13 +80,8 @@ func (h *Host) fastModelDisplayName(target llm.ResolvedModel) string {
 	return target.ModelID
 }
 
-func (h *Host) removeActiveSideNote(note *chat.SideNote) {
-	if note == nil {
-		return
-	}
-	if idx := slices.Index(h.activeSideNotes, note); idx >= 0 {
-		h.activeSideNotes = slices.Delete(h.activeSideNotes, idx, idx+1)
-	}
+func displayModelKey(modelID, effort string) string {
+	return modelID + "\x00" + effort
 }
 
 func (h *Host) hasPendingImages(text string) bool {
@@ -294,20 +286,23 @@ func (h *Host) handleBusyBlink(text string) bool {
 	}
 
 	var (
-		um           *chat.UserMessage
-		am           *chat.AssistantMessage
-		streamedBody bool
+		um *chat.UserMessage
+		am *chat.AssistantMessage
 	)
 	fastModelName := h.fastModelDisplayName(target)
+	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
 	ensureTurn := func() *chat.AssistantMessage {
 		if um == nil {
 			um = chat.NewUserMessage(text)
-			um.SetAutoRoute(chat.AutoRouteTransition{
-				Show:   true,
-				Model:  fastModelName,
-				Effort: target.ThinkingEffort,
-				Reason: "fast",
-			})
+			if h.lastDisplayedModel != fastKey {
+				um.SetAutoRoute(chat.AutoRouteTransition{
+					Show:   true,
+					Model:  fastModelName,
+					Effort: target.ThinkingEffort,
+					Reason: "fast",
+				})
+			}
+			h.lastDisplayedModel = fastKey
 			am = chat.NewAssistantMessage(chat.ThinkingHidden)
 			h.appendDocumentNode(um)
 			h.appendDocumentNode(am)
@@ -324,7 +319,6 @@ func (h *Host) handleBusyBlink(text string) bool {
 			h.removeDocumentNode(um)
 			um = nil
 		}
-		streamedBody = false
 	}
 
 	parentCtx := h.sessionBackgroundContext()
@@ -353,7 +347,6 @@ func (h *Host) handleBusyBlink(text string) bool {
 					}
 					msg := ensureTurn()
 					msg.AppendText(delta)
-					streamedBody = true
 					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
 						h.view.Transcript.ScrollToBottom()
 					}
@@ -387,8 +380,8 @@ func (h *Host) handleBusyBlink(text string) bool {
 			switch dec.Action {
 			case blink.ActionReply:
 				msg := ensureTurn()
-				if !streamedBody && dec.Text != "" {
-					msg.AppendText(dec.Text)
+				if dec.Text != "" {
+					msg.SetText(dec.Text)
 				}
 				msg.Finish(false)
 				h.allAssistants = append(h.allAssistants, msg)
@@ -485,21 +478,28 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 		}
 	}
 
+	customSwitchInst := ""
+	if h.settings != nil {
+		if inst, _ := setting.ResolveAutoInstruction(h.cwd, h.settings.Snapshot().AutoInstruction); inst != "" {
+			customSwitchInst = inst
+		}
+	}
 	backend := h.blinkBackend(target)
 	req := blink.IdleRequest{
 		Input:             content,
 		HasImages:         len(attachments) > 0,
 		Snapshot:          h.buildBlinkSnapshot(false),
 		AutoPlan:          autoPlan,
-		SwitchInstruction: h.modelRouter().AutoRoutingInstruction(),
+		SwitchInstruction: customSwitchInst,
 	}
 
 	var (
-		um           *chat.UserMessage
-		am           *chat.AssistantMessage
-		streamedBody bool
+		um        *chat.UserMessage
+		am        *chat.AssistantMessage
+		showRoute bool
 	)
 	fastModelName := h.fastModelDisplayName(target)
+	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
 	discardTurn := func() {
 		if am != nil {
 			h.removeDocumentNode(am)
@@ -509,7 +509,6 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 			h.removeDocumentNode(um)
 			um = nil
 		}
-		streamedBody = false
 	}
 
 	blinkCtx, blinkCancel := context.WithCancel(h.sessionBackgroundContext())
@@ -529,19 +528,22 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 			reason = "clarify"
 		}
 		if um == nil {
-			h.view.Wait.Stop()
+			showRoute = h.lastDisplayedModel != fastKey
 			um = chat.NewUserMessage(display)
-			um.SetAutoRoute(chat.AutoRouteTransition{
-				Show:   true,
-				Model:  fastModelName,
-				Effort: target.ThinkingEffort,
-				Reason: reason,
-			})
+			if showRoute {
+				um.SetAutoRoute(chat.AutoRouteTransition{
+					Show:   true,
+					Model:  fastModelName,
+					Effort: target.ThinkingEffort,
+					Reason: reason,
+				})
+			}
+			h.lastDisplayedModel = fastKey
 			am = chat.NewAssistantMessage(chat.ThinkingHidden)
 			h.appendDocumentNode(um)
 			h.appendDocumentNode(am)
 			h.redraw()
-		} else if action == blink.ActionClarify {
+		} else if action == blink.ActionClarify && showRoute {
 			um.SetAutoRoute(chat.AutoRouteTransition{
 				Show:   true,
 				Model:  fastModelName,
@@ -576,9 +578,9 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 					if h.session != owner || h.routeSeq != seq || !h.streaming {
 						return
 					}
+					h.view.Wait.Stop()
 					msg := ensureTurn(blink.ActionReply)
 					msg.AppendText(delta)
-					streamedBody = true
 					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
 						h.view.Transcript.ScrollToBottom()
 					}
@@ -648,8 +650,8 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 					badge = "clarify"
 				}
 				msg := ensureTurn(dec.Action)
-				if !streamedBody && dec.Text != "" {
-					msg.AppendText(dec.Text)
+				if dec.Text != "" {
+					msg.SetText(dec.Text)
 				}
 				msg.Finish(false)
 				h.allAssistants = append(h.allAssistants, msg)

@@ -174,6 +174,7 @@ type ModelPicker struct {
 	autoInstEditing        bool
 	autoInstBuf            []rune
 	autoInstCursor         int
+	autoInstOriginal       string
 
 	slotRows           []slotListRow
 	slotSelected       int
@@ -932,7 +933,7 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 }
 
 func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	if m.credForm.active {
+	if m.credForm.active || m.autoInstEditing {
 		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft && e.Y == cardTabRowY {
