@@ -43,10 +43,11 @@ type Snapshot struct {
 }
 
 type IdleRequest struct {
-	Input     string
-	HasImages bool
-	Snapshot  Snapshot
-	AutoPlan  *llm.AutoPoolPlan
+	Input             string
+	HasImages         bool
+	Snapshot          Snapshot
+	AutoPlan          *llm.AutoPoolPlan
+	SwitchInstruction string
 }
 
 type BusyRequest struct {

@@ -24,18 +24,21 @@ var modelPickerTabs = []string{"Models", "Auto", "Roles"}
 // AutoPoolConfig carries the current settings.auto pool, active main model
 // summary, and per-slot assignments rendered across the /models tabs.
 type AutoPoolConfig struct {
-	Entries           []setting.AutoModelEntry
-	DeskMode          bool
-	MainActive        bool
-	MainSlotAuto      bool
-	SubagentAuto      bool
-	MainLabel         string
-	ActiveModel       string
-	ActiveEffort      string
-	ActiveReason      string
-	Slots             map[setting.ModelSlot]setting.ModelConfig
-	ImageModels       []llm.ImageModelEntry
-	DefaultImageModel string
+	Entries               []setting.AutoModelEntry
+	DeskMode              bool
+	MainActive            bool
+	MainSlotAuto          bool
+	SubagentAuto          bool
+	MainLabel             string
+	ActiveModel           string
+	ActiveEffort          string
+	ActiveReason          string
+	AutoInstruction       string
+	AutoInstructionSource string
+	AutoInstructionCustom string
+	Slots                 map[setting.ModelSlot]setting.ModelConfig
+	ImageModels           []llm.ImageModelEntry
+	DefaultImageModel     string
 }
 
 type autoRowKind int
@@ -60,6 +63,7 @@ const (
 	autoConfigRouter
 	autoConfigPoolModel
 	autoConfigAddModels
+	autoConfigInstruction
 )
 
 type autoConfigRow struct {
@@ -440,9 +444,14 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 		autoConfigRow{kind: autoConfigRouter, title: "Model"},
 	)
 
+	poolSub := "none"
+	if n := len(m.autoCfg.Entries); n > 0 {
+		poolSub = fmt.Sprintf("%d selected", n)
+	}
 	m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
-		kind:  autoConfigSection,
-		title: fmt.Sprintf("Reasoning models (%d) · System 2", len(m.autoCfg.Entries)),
+		kind:     autoConfigSection,
+		title:    "Reasoning models (System 2)",
+		subtitle: poolSub,
 	})
 	for _, entry := range m.autoCfg.Entries {
 		m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
@@ -454,6 +463,22 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 		kind:  autoConfigAddModels,
 		title: "Add / edit models",
 	})
+
+	instSub := "default"
+	if src := strings.TrimSpace(m.autoCfg.AutoInstructionSource); src != "" {
+		instSub = src
+	}
+	m.autoConfigRows = append(m.autoConfigRows,
+		autoConfigRow{
+			kind:     autoConfigSection,
+			title:    "System 1 → System 2 instruction",
+			subtitle: instSub,
+		},
+		autoConfigRow{
+			kind:  autoConfigInstruction,
+			title: "Switch instruction",
+		},
+	)
 
 	target := -1
 	if hasPrev {
@@ -483,6 +508,9 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 }
 
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
+	if m.autoInstEditing {
+		return m.handleAutoInstructionKey(k)
+	}
 	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		return m.handleSlotPickerKey(k)
 	}
@@ -636,6 +664,10 @@ func (m *ModelPicker) handleAutoConfigKey(k term.KeyEvent) bool {
 				}
 			case autoConfigPoolModel:
 				m.removeAutoPoolByRef(r.entry.Model)
+			case autoConfigInstruction:
+				if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || m.autoCfg.AutoInstructionSource == "settings.json" {
+					m.applyAutoInstruction("")
+				}
 			}
 		}
 		return true
@@ -682,7 +714,71 @@ func (m *ModelPicker) activateAutoConfigRow() {
 		m.autoPoolFocused = true
 		m.autoChipIdx = -1
 		m.Changed()
+	case autoConfigInstruction:
+		m.autoInstEditing = true
+		initial := strings.TrimSpace(m.autoCfg.AutoInstructionCustom)
+		if initial == "" {
+			initial = strings.TrimSpace(m.autoCfg.AutoInstruction)
+		}
+		m.autoInstBuf = []rune(initial)
+		m.Changed()
 	}
+}
+
+func (m *ModelPicker) handleAutoInstructionKey(k term.KeyEvent) bool {
+	switch k.Code {
+	case term.KeyEscape:
+		m.autoInstEditing = false
+		m.autoInstBuf = nil
+		m.Changed()
+		return true
+	case term.KeyEnter:
+		next := strings.TrimSpace(string(m.autoInstBuf))
+		m.autoInstEditing = false
+		m.autoInstBuf = nil
+		m.applyAutoInstruction(next)
+		return true
+	case term.KeyBackspace:
+		if len(m.autoInstBuf) > 0 {
+			m.autoInstBuf = m.autoInstBuf[:len(m.autoInstBuf)-1]
+			m.Changed()
+		}
+		return true
+	case term.KeyRune:
+		if k.Mod.Has(term.ModCtrl) {
+			if k.Rune == 'u' || k.Rune == 'U' {
+				m.autoInstBuf = nil
+				m.Changed()
+			}
+			return true
+		}
+		if k.Mod.Has(term.ModAlt) {
+			return true
+		}
+		m.autoInstBuf = append(m.autoInstBuf, k.Rune)
+		m.Changed()
+		return true
+	}
+	return true
+}
+
+func (m *ModelPicker) applyAutoInstruction(instruction string) {
+	instruction = strings.TrimSpace(instruction)
+	m.autoCfg.AutoInstructionCustom = instruction
+	if instruction == "" {
+		if m.autoCfg.AutoInstructionSource == "settings.json" {
+			m.autoCfg.AutoInstructionSource = ""
+			m.autoCfg.AutoInstruction = llm.DefaultAutoRoutingInstruction
+		}
+	} else if m.autoCfg.AutoInstructionSource == "" || m.autoCfg.AutoInstructionSource == "settings.json" {
+		m.autoCfg.AutoInstruction = instruction
+		m.autoCfg.AutoInstructionSource = "settings.json"
+	}
+	m.rebuildAutoConfigRows()
+	if m.callbacks.OnUpdateAutoInstruction != nil {
+		m.callbacks.OnUpdateAutoInstruction(instruction)
+	}
+	m.Changed()
 }
 
 func (m *ModelPicker) canStepRouterEffort() bool {
@@ -858,6 +954,9 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 }
 
 func (m *ModelPicker) autoFooterHints() string {
+	if m.autoInstEditing {
+		return "Enter save · Ctrl+U clear · Esc cancel"
+	}
 	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		return m.slotsFooterHints()
 	}
@@ -875,7 +974,12 @@ func (m *ModelPicker) autoFooterHints() string {
 			case autoConfigPoolModel:
 				return "Enter/→ edit efforts · Bksp remove · Tab · Esc"
 			case autoConfigAddModels:
-				return "Enter/→ edit pool · Tab · Esc"
+				return "Enter/→ edit models · Tab · Esc"
+			case autoConfigInstruction:
+				if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || m.autoCfg.AutoInstructionSource == "settings.json" {
+					return "Enter/→ edit · Bksp reset default · Tab · Esc"
+				}
+				return "Enter/→ edit instruction · Tab · Esc"
 			}
 		}
 		return "↑/↓ move · Enter/→ edit · Tab · Esc"
@@ -925,6 +1029,9 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	const splitMinW = 80
 	if w < splitMinW {
+		if m.autoInstEditing {
+			return m.renderAutoInstructionPane(th, w, bodyBudget, true)
+		}
 		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 			return m.renderSlotPickerPane(th, w, bodyBudget, &m.slotPicker, true, false)
 		}
@@ -942,11 +1049,15 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	routerFocused := m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
 		m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter
-	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink)
+	instFocused := m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
+		m.autoConfigRows[m.autoConfigSelected].kind == autoConfigInstruction
+	leftFocused := !m.autoPoolFocused && !m.autoInstEditing && !(m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink)
 
 	left := m.renderAutoConfigPane(th, leftW, bodyBudget, leftFocused)
 	var right []string
-	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
+	if m.autoInstEditing {
+		right = m.renderAutoInstructionPane(th, rightW, bodyBudget, true)
+	} else if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &m.slotPicker, true, true)
 	} else if !m.autoPoolFocused && routerFocused {
 		rows, activeIdx := m.buildSlotPickerRowsFor(routerSlotMeta, "")
@@ -957,6 +1068,8 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 			selected: max(0, activeIdx),
 		}
 		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &preview, false, true)
+	} else if !m.autoPoolFocused && instFocused {
+		right = m.renderAutoInstructionPane(th, rightW, bodyBudget, false)
 	} else {
 		right = m.renderAutoListPane(th, rightW, bodyBudget, true, m.autoPoolFocused)
 	}
@@ -1175,6 +1288,41 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 					prefix = th.Fg(th.Dim, "▎") + "  "
 				}
 				line := prefix + th.Fg(th.Focus, "+") + "  " + th.Fg(th.Muted, r.title)
+				body = append(body, ansi.Truncate(line, w, "…"))
+			}
+
+		case autoConfigInstruction:
+			text := strings.TrimSpace(m.autoCfg.AutoInstruction)
+			if text == "" {
+				text = llm.DefaultAutoRoutingInstruction
+			}
+			text = strings.Join(strings.Fields(text), " ")
+			isCustom := strings.TrimSpace(m.autoCfg.AutoInstructionSource) != ""
+			glyph := "○"
+			glyphStyle := th.Style().Fg(th.Dim)
+			if isCustom {
+				glyph = "●"
+				glyphStyle = th.Style().Fg(th.Focus)
+			}
+			preview := ansi.Truncate(text, max(10, w-8), "…")
+			if isSel && paneFocused {
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: glyph, style: glyphStyle},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: preview, style: th.Style().Fg(th.TextBright).Bold()},
+				))
+			} else {
+				prefix := "   "
+				if isSel {
+					prefix = th.Fg(th.Dim, "▎") + "  "
+				}
+				textStyle := th.Style().Fg(th.Muted)
+				if isCustom {
+					textStyle = th.Style().Fg(th.Text)
+				}
+				line := prefix + glyphStyle.Render(glyph) + "  " + textStyle.Render(preview)
 				body = append(body, ansi.Truncate(line, w, "…"))
 			}
 		}
@@ -1436,4 +1584,79 @@ func renderAutoThinkingSubRow(r autoListRow, focusedChip, w int, th *theme.Theme
 		shortLabel = th.Style().Fg(th.Text).Bold().Render("·")
 	}
 	return "    " + shortLabel + " " + strings.Join(parts, " ")
+}
+
+func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget int, editing bool) []string {
+	if bodyBudget <= 0 || w <= 0 {
+		return nil
+	}
+	var lines []string
+	title := "Fast (System 1) → Reasoning (System 2)"
+	lines = append(lines, ansi.Truncate("  "+th.Style().Fg(th.TextBright).Bold().Render(title), w, "…"))
+
+	source := strings.TrimSpace(m.autoCfg.AutoInstructionSource)
+	if source == "" {
+		source = "built-in default"
+	}
+	if editing {
+		lines = append(lines, ansi.Truncate("  "+th.Fg(th.Focus, "Editing · saves to settings.json"), w, "…"))
+	} else {
+		lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, "Source: "+source), w, "…"))
+	}
+	lines = append(lines, "")
+
+	contentW := max(12, w-4)
+	if editing {
+		raw := string(m.autoInstBuf)
+		if raw == "" {
+			lines = append(lines, "  "+th.Fg(th.Focus, "▏")+th.Fg(th.Dim, "Describe when to keep Fast model vs switch to Reasoning models…"))
+		} else {
+			wrapped := wrapProse(raw, contentW-1)
+			if len(wrapped) == 0 {
+				wrapped = []string{raw}
+			}
+			for i, wl := range wrapped {
+				if len(lines) >= bodyBudget-2 {
+					break
+				}
+				suffix := ""
+				if i == len(wrapped)-1 {
+					suffix = th.Fg(th.Focus, "▏")
+				}
+				lines = append(lines, "  "+th.Fg(th.TextBright, wl)+suffix)
+			}
+		}
+		if len(lines) < bodyBudget {
+			lines = append(lines, "")
+		}
+		if len(lines) < bodyBudget {
+			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, "Enter save · Ctrl+U clear · Esc cancel · empty resets default"), w, "…"))
+		}
+		if source != "built-in default" && source != "settings.json" && len(lines) < bodyBudget {
+			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Warning, "Note: "+source+" currently takes precedence over settings.json"), w, "…"))
+		}
+		return lines
+	}
+
+	text := strings.TrimSpace(m.autoCfg.AutoInstruction)
+	if text == "" {
+		text = llm.DefaultAutoRoutingInstruction
+	}
+	for _, wl := range wrapProse(text, contentW) {
+		if len(lines) >= bodyBudget-2 {
+			break
+		}
+		lines = append(lines, "  "+th.Fg(th.Text, wl))
+	}
+	if len(lines) < bodyBudget {
+		lines = append(lines, "")
+	}
+	if len(lines) < bodyBudget {
+		hint := "Enter edit instruction · /auto-instruction edit to open Markdown file"
+		if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || source == "settings.json" {
+			hint = "Enter edit · Backspace reset to default"
+		}
+		lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, hint), w, "…"))
+	}
+	return lines
 }

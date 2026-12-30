@@ -7,6 +7,7 @@ import (
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 )
 
 func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
@@ -14,7 +15,10 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 		{ProviderID: "anthropic", ProviderName: "Anthropic", AuthMethod: "api_key", ModelID: "claude-haiku-4-5", Display: "Claude Haiku 4.5"},
 		{ProviderID: "anthropic", ProviderName: "Anthropic", AuthMethod: "api_key", ModelID: "claude-opus-5", Display: "Claude Opus 5"},
 	}
-	p := NewModelPicker(choices, nil, ModelPickerCallbacks{})
+	var savedInst string
+	p := NewModelPicker(choices, nil, ModelPickerCallbacks{
+		OnUpdateAutoInstruction: func(inst string) { savedInst = inst },
+	})
 	p.SetAutoConfig(AutoPoolConfig{
 		MainLabel: "Claude Opus 5",
 		Entries: []setting.AutoModelEntry{
@@ -29,14 +33,41 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 
 	ctx := tui.RenderContext{}
 
-	// Auto tab shows Fast model (System 1) and Reasoning models (System 2), with no role list.
+	// Auto tab shows uniform Fast model (System 1), Reasoning models (System 2),
+	// and the System 1 → System 2 instruction section, with no role list.
 	p.switchToTab(modelTabAuto)
 	autoOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	if !strings.Contains(autoOut, "Fast model (System 1)") || !strings.Contains(autoOut, "Reasoning models (1) · System 2") {
-		t.Fatalf("expected Fast/Reasoning System 1/2 headers in Auto tab:\n%s", autoOut)
+	for _, want := range []string{"Fast model (System 1)", "Reasoning models (System 2)", "1 selected", "System 1 → System 2 instruction"} {
+		if !strings.Contains(autoOut, want) {
+			t.Fatalf("expected %q in Auto tab:\n%s", want, autoOut)
+		}
 	}
 	if strings.Contains(autoOut, "Subagents") || strings.Contains(autoOut, "Desk") {
 		t.Fatalf("Auto tab must not list roles:\n%s", autoOut)
+	}
+
+	// Focus instruction row, preview right pane, edit inline, save, and reset.
+	for i, r := range p.autoConfigRows {
+		if r.kind == autoConfigInstruction {
+			p.autoConfigSelected = i
+			p.Changed()
+			break
+		}
+	}
+	previewOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
+	if !strings.Contains(previewOut, "Fast (System 1) → Reasoning (System 2)") {
+		t.Fatalf("expected instruction preview title in right pane:\n%s", previewOut)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	p.HandlePaste(term.PasteEvent{Text: "Prefer fast model for docs and quick Q&A."})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if savedInst != "Prefer fast model for docs and quick Q&A." {
+		t.Fatalf("savedInst = %q, want custom instruction", savedInst)
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	if savedInst != "" {
+		t.Fatalf("expected Backspace to reset instruction to default, got %q", savedInst)
 	}
 
 	// Roles tab in normal mode renders only the 5 session roles (plus Current (Main) row) and omits Desk.

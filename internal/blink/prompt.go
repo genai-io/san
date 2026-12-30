@@ -19,14 +19,21 @@ func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("Choose exactly ONE action on line 1:\n")
 	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
 	sb.WriteString("- CLARIFY\n  Follow on line 2+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
+	switchInst := strings.TrimSpace(req.SwitchInstruction)
+	if switchInst == "" && req.AutoPlan != nil {
+		switchInst = strings.TrimSpace(req.AutoPlan.RoutingInstruction)
+	}
 	if req.AutoPlan != nil && len(req.AutoPlan.Candidates) > 1 {
-		sb.WriteString("- DELEGATE <choice> <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning. Pick the best 1-based candidate from the Auto pool below.\n\n")
-		sb.WriteString("Auto routing policy:\n")
-		sb.WriteString(req.AutoPlan.RoutingInstruction)
+		sb.WriteString("- DELEGATE <choice> <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning. Pick the best 1-based candidate from the Reasoning models (System 2) pool below.\n")
+		if switchInst != "" {
+			sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
+			sb.WriteString(switchInst)
+			sb.WriteByte('\n')
+		}
 		if req.AutoPlan.PoolOrdered {
-			sb.WriteString("\n\nCandidates (lightest to strongest):\n")
+			sb.WriteString("\nCandidates (lightest to strongest):\n")
 		} else {
-			sb.WriteString("\n\nCandidates:\n")
+			sb.WriteString("\nCandidates:\n")
 		}
 		for _, c := range req.AutoPlan.Candidates {
 			fmt.Fprintf(&sb, "%d: %s", c.Index, c.Model)
@@ -59,6 +66,11 @@ func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 		}
 	} else {
 		sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
+		if switchInst != "" {
+			sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
+			sb.WriteString(switchInst)
+			sb.WriteByte('\n')
+		}
 	}
 	sb.WriteString("\nWhen in doubt, ALWAYS choose DELEGATE. Output line 1 directive first with no markdown fences.")
 

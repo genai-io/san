@@ -401,11 +401,19 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(h.activeMainSlot()).Model)
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
 		cfg.Slots = effectiveSlotMap(snap)
+		cfg.AutoInstructionCustom = strings.TrimSpace(snap.AutoInstruction)
+		if inst, src := setting.ResolveAutoInstruction(h.cwd, snap.AutoInstruction); inst != "" {
+			cfg.AutoInstruction = inst
+			cfg.AutoInstructionSource = src
+		} else {
+			cfg.AutoInstruction = llm.DefaultAutoRoutingInstruction
+		}
 		cfg.ImageModels = llm.AvailableImageModels(h.store, snap)
 		if defImg, ok := llm.DefaultImageModel(h.store, snap); ok {
 			cfg.DefaultImageModel = defImg.Name
 		}
 	} else {
+		cfg.AutoInstruction = llm.DefaultAutoRoutingInstruction
 		cfg.ImageModels = llm.AvailableImageModels(h.store, nil)
 		if defImg, ok := llm.DefaultImageModel(h.store, nil); ok {
 			cfg.DefaultImageModel = defImg.Name
@@ -594,6 +602,27 @@ func (h *Host) openModelPicker() {
 				picker.SetStatus("✓ Saved (1 model)", false)
 			default:
 				picker.SetStatus(fmt.Sprintf("✓ Saved (%d models)", len(entries)), false)
+			}
+		},
+		OnUpdateAutoInstruction: func(instruction string) {
+			if err := setting.UpdateAutoInstructionAt(instruction, setting.ScopeUser); err != nil {
+				picker.SetStatus(fmt.Sprintf("Failed to save instruction: %v", err), true)
+				return
+			}
+			h.reloadSettingsLive()
+			router.Reset()
+			if h.reminders != nil {
+				h.reminders.RequeueSystemReminders()
+			}
+			autoCfg := h.buildAutoPoolConfig()
+			picker.SetAutoConfig(autoCfg)
+			switch {
+			case autoCfg.AutoInstructionSource != "" && autoCfg.AutoInstructionSource != "settings.json":
+				picker.SetStatus(fmt.Sprintf("Saved to settings.json (overridden by %s)", autoCfg.AutoInstructionSource), true)
+			case strings.TrimSpace(instruction) == "":
+				picker.SetStatus("✓ Reset instruction to default", false)
+			default:
+				picker.SetStatus("✓ Updated System 1 → System 2 instruction", false)
 			}
 		},
 		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {

@@ -54,17 +54,18 @@ type ProviderEntry struct {
 // ModelPickerCallbacks wires real provider & model actions from Host into the
 // overlay without coupling overlay to Host internals.
 type ModelPickerCallbacks struct {
-	OnPickModel          func(ModelChoice)
-	OnActivateAuto       func()
-	OnUpdateAutoPool     func(entries []setting.AutoModelEntry)
-	OnUpdateModelSlot    func(slot setting.ModelSlot, cfg setting.ModelConfig)
-	OnChangeEffort       func(modelID, effort string)
-	OnChangeChoiceEffort func(choice ModelChoice, effort string)
-	OnConnect            func(providerID string, auth llm.AuthMethod, secrets map[string]string)
-	OnLogin              func(providerID string, auth llm.AuthMethod)
-	OnDisconnect         func(providerID string, auth llm.AuthMethod)
-	OnRefresh            func(providerID string, auth llm.AuthMethod)
-	OnCancel             func()
+	OnPickModel             func(ModelChoice)
+	OnActivateAuto          func()
+	OnUpdateAutoPool        func(entries []setting.AutoModelEntry)
+	OnUpdateAutoInstruction func(instruction string)
+	OnUpdateModelSlot       func(slot setting.ModelSlot, cfg setting.ModelConfig)
+	OnChangeEffort          func(modelID, effort string)
+	OnChangeChoiceEffort    func(choice ModelChoice, effort string)
+	OnConnect               func(providerID string, auth llm.AuthMethod, secrets map[string]string)
+	OnLogin                 func(providerID string, auth llm.AuthMethod)
+	OnDisconnect            func(providerID string, auth llm.AuthMethod)
+	OnRefresh               func(providerID string, auth llm.AuthMethod)
+	OnCancel                func()
 }
 
 type modelRowKind int
@@ -178,6 +179,8 @@ type ModelPicker struct {
 	autoConfigSelected     int
 	autoConfigScroll       int
 	autoPoolFocused        bool
+	autoInstEditing        bool
+	autoInstBuf            []rune
 
 	slotRows           []slotListRow
 	slotSelected       int
@@ -624,7 +627,10 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		return true
 	}
 	if m.activeTab == modelTabAuto {
-		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
+		if m.autoInstEditing {
+			m.autoInstBuf = append(m.autoInstBuf, []rune(clean)...)
+			m.Changed()
+		} else if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 			m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
 			m.rebuildSlotPickerRows(false)
 			m.Changed()
@@ -1097,7 +1103,10 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		searchHint := "Type to filter models or providers..."
 		searchCount := ""
 		if m.activeTab == modelTabAuto {
-			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
+			if m.autoInstEditing {
+				searchQuery = ""
+				searchHint = "Editing System 1 → System 2 instruction · Enter save · Esc cancel"
+			} else if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 				searchHint = "Type to filter models for Fast model..."
 				searchQuery = string(m.slotPicker.query)
 				if len(m.slotPicker.query) > 0 {
@@ -1111,7 +1120,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				}
 			} else if m.autoPoolFocused {
 				searchQuery = string(m.autoQuery)
-				searchHint = "Type to filter models for Pooling..."
+				searchHint = "Type to filter models for Reasoning models..."
 				if len(m.autoQuery) > 0 {
 					cnt := 0
 					for _, r := range m.autoRows {
@@ -1123,11 +1132,17 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				}
 			} else {
 				searchQuery = ""
-				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
-					m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter {
-					searchHint = "Press Enter to pick & filter models for Fast model..."
+				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
+					switch m.autoConfigRows[m.autoConfigSelected].kind {
+					case autoConfigRouter:
+						searchHint = "Press Enter to pick & filter models for Fast model..."
+					case autoConfigInstruction:
+						searchHint = "Press Enter to edit System 1 → System 2 instruction..."
+					default:
+						searchHint = "Press Enter to edit & filter Reasoning models..."
+					}
 				} else {
-					searchHint = "Press Enter to edit & filter models for Pooling..."
+					searchHint = "Press Enter to edit & filter Reasoning models..."
 				}
 			}
 		} else if m.activeTab == modelTabSlots {

@@ -209,6 +209,30 @@ func TestHostIdleBlinkUnifiedAutoPoolDelegate(t *testing.T) {
 	}
 }
 
+func TestHostAutoModeEnablesSystem1ByDefaultUnlessExplicitlyOff(t *testing.T) {
+	h := newBlinkTestHost(t, &stubBlinkBackend{})
+	// Leave Blink.Enabled unset (nil): pinned model stays off, Auto mode turns System 1 on.
+	snap := h.settings.Snapshot()
+	snap.Blink.Enabled = nil
+	h.settings = setting.New(snap)
+
+	h.activeRoute = ""
+	if h.blinkEnabled() {
+		t.Fatal("unset blink.enabled should stay off for pinned models")
+	}
+	h.activeRoute = setting.AutoRouteName
+	if !h.blinkEnabled() {
+		t.Fatal("unset blink.enabled should default ON in Auto mode")
+	}
+	off := false
+	snap2 := h.settings.Snapshot()
+	snap2.Blink.Enabled = &off
+	h.settings = setting.New(snap2)
+	if h.blinkEnabled() {
+		t.Fatal("explicit blink.enabled=false must stay off even in Auto mode")
+	}
+}
+
 func TestHostIdleBlinkInterruptCleansUpPendingCard(t *testing.T) {
 	var h *Host
 	backend := &stubBlinkBackend{

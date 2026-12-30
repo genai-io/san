@@ -305,7 +305,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (2)") || !strings.Contains(autoView, "│") {
+	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (System 2)") || !strings.Contains(autoView, "2 selected") || !strings.Contains(autoView, "│") {
 		t.Fatalf("expected split-pane Auto tab with Fast/Reasoning System 1/2 headers:\n%s", autoView)
 	}
 	if strings.Contains(autoView, "Main · Subagents") {
@@ -492,7 +492,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Reasoning models (2)") || !strings.Contains(discView, "disconnec") {
+	if !strings.Contains(discView, "Reasoning models (System 2)") || !strings.Contains(discView, "disconnec") {
 		t.Fatalf("expected disconnected pool entry and Reasoning models header in Auto tab:\n%s", discView)
 	}
 	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigPoolModel || p.autoConfigRows[p.autoConfigSelected].entry.Model != "openai:subscription/removed-model" {
