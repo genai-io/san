@@ -218,3 +218,33 @@ func TestFormatToolProgressLabelDeferredAndScript(t *testing.T) {
 		t.Fatalf("FormatToolProgressLabel(ToolScript) = %q, want Running script…", got)
 	}
 }
+
+func TestWaitIndicatorModelHint(t *testing.T) {
+	w := NewWaitIndicator()
+	base := time.Date(2026, 4, 14, 10, 0, 0, 0, time.UTC)
+	now := base
+	w.now = func() time.Time { return now }
+	ctx := tui.RenderContext{Theme: DarkTheme()}
+
+	w.SetModel("Claude Opus")
+	w.Start("")
+	now = base.Add(1200 * time.Millisecond)
+	onIt := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n"))
+	if !strings.Contains(onIt, "On it · Claude Opus · 1.2s") {
+		t.Fatalf("routine On it missing model hint: %q", onIt)
+	}
+
+	now = base.Add(WaitQuietAfter + 500*time.Millisecond)
+	w.TickClock()
+	thinking := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n"))
+	if !strings.Contains(thinking, "Thinking · Claude Opus · 4.5s") {
+		t.Fatalf("quiet Thinking missing model hint: %q", thinking)
+	}
+
+	// Explicit labels omit the model hint so status rows stay uncluttered.
+	w.Start("Compacting context…")
+	comp := ansi.Strip(strings.Join(w.Render(ctx, 80), "\n"))
+	if strings.Contains(comp, "Claude Opus") {
+		t.Fatalf("explicit label should omit model hint: %q", comp)
+	}
+}

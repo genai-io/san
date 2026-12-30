@@ -20,6 +20,7 @@ type WaitIndicator struct {
 	tui.Node
 	active            bool
 	label             string
+	model             string // subtle dim model name shown during routine On it / Thinking in Auto mode
 	detail            string // optional streaming progress detail (e.g. "2.4 KB")
 	startedAt         time.Time
 	lastElapsedText   string
@@ -49,12 +50,26 @@ func (w *WaitIndicator) currentTime() time.Time {
 const WaitQuietAfter = 4 * time.Second
 
 func (w *WaitIndicator) Active() bool           { return w.active }
+func (w *WaitIndicator) Label() string          { return w.label }
 func (w *WaitIndicator) HasExplicitLabel() bool { return w.active && w.label != "" }
 func (w *WaitIndicator) HasUpdateNotice() bool  { return w.updateNotice != "" }
 
 // SetOnChange registers a callback invoked whenever wait state mutates so a
 // parent Tracker displaying the inline wait status stays live in sync.
 func (w *WaitIndicator) SetOnChange(fn func()) { w.onChange = fn }
+
+// SetModel sets an optional dim model hint rendered beside routine "On it" /
+// "Thinking" waits (e.g. in Auto mode). Explicit labels omit it.
+func (w *WaitIndicator) SetModel(model string) {
+	model = strings.TrimSpace(model)
+	if w.model == model {
+		return
+	}
+	w.model = model
+	if w.active && w.label == "" {
+		w.invalidateWait()
+	}
+}
 
 func (w *WaitIndicator) invalidateWait() {
 	w.Changed()
@@ -276,24 +291,38 @@ func (w *WaitIndicator) Render(ctx tui.RenderContext, width int) []string {
 				elapsed = now.Sub(w.startedAt)
 			}
 
-			label := w.label
-			if label == "" {
+			var row string
+			if w.label == "" {
+				base := "On it"
 				if w.isQuiet(now) {
-					label = "Thinking"
-				} else {
-					label = "On it"
+					base = "Thinking"
 				}
+				row = LiveStar(th, w.frame) + " " + th.Fg(th.Muted, base)
+				if w.model != "" {
+					row += th.Fg(th.Dim, " · "+w.model)
+				}
+				if w.detail != "" {
+					row += th.Fg(th.Muted, " · "+w.detail)
+				}
+				formatted := formatWaitElapsed(elapsed)
+				w.lastElapsedText = formatted
+				w.lastQuiet = w.isQuiet(now)
+				if formatted != "" {
+					row += th.Fg(th.Muted, " · "+formatted)
+				}
+			} else {
+				label := w.label
+				if w.detail != "" {
+					label += " · " + w.detail
+				}
+				formatted := formatWaitElapsed(elapsed)
+				w.lastElapsedText = formatted
+				w.lastQuiet = false
+				if formatted != "" {
+					label += " · " + formatted
+				}
+				row = LiveStar(th, w.frame) + " " + th.Fg(th.Muted, label)
 			}
-			if w.detail != "" {
-				label += " · " + w.detail
-			}
-			formatted := formatWaitElapsed(elapsed)
-			w.lastElapsedText = formatted
-			w.lastQuiet = w.label == "" && w.isQuiet(now)
-			if formatted != "" {
-				label += " · " + formatted
-			}
-			row := LiveStar(th, w.frame) + " " + th.Fg(th.Muted, label)
 			left = ansi.Truncate(row, avail, "…")
 		}
 		if !showHistory && !showUpdate {

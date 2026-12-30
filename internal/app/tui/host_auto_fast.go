@@ -1,0 +1,678 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/aside"
+	"github.com/genai-io/san/internal/auto"
+	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/runtime/reminder"
+	"github.com/genai-io/san/internal/session"
+	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/sdk-go/pkg/ai"
+)
+
+const maxFastExchanges = 2
+
+type autoFastState struct {
+	busySeq        uint64
+	busyActive     bool
+	exchanges      []auto.Exchange
+	backendFactory func(llm.ResolvedModel) auto.Backend
+}
+
+func (s *autoFastState) reset() {
+	s.exchanges = nil
+	s.busySeq++
+	s.busyActive = false
+}
+
+func (s *autoFastState) cancelBusy() {
+	s.busySeq++
+	s.busyActive = false
+}
+
+func (h *Host) autoFastEnabled() bool {
+	return setting.IsAutoModel(h.activeRoute)
+}
+
+func (h *Host) resolveFastTarget() (llm.ResolvedModel, bool) {
+	if h.settings == nil {
+		return llm.ResolvedModel{}, false
+	}
+	var cfg setting.ModelConfig
+	if h.isDeskHost() {
+		cfg = setting.UserModelSlot(setting.SlotFast)
+	} else {
+		cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotFast)
+	}
+	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
+		return llm.ResolvedModel{}, false
+	}
+	cfg.Strict = true
+	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
+		Slot:                setting.SlotFast,
+		Override:            cfg,
+		Fallback:            h.mainTarget(),
+		DefaultLowestEffort: true,
+	})
+	if err != nil || resolved.FellBack || resolved.Provider == nil || resolved.ModelID == "" {
+		return llm.ResolvedModel{}, false
+	}
+	return resolved, true
+}
+
+func (h *Host) fastBackend(target llm.ResolvedModel) auto.Backend {
+	if h.autoFast.backendFactory != nil {
+		return h.autoFast.backendFactory(target)
+	}
+	return &auto.TextBackend{
+		Client:  target.Client(h.store, 512),
+		Session: h.session,
+	}
+}
+
+func (h *Host) fastModelDisplayName(target llm.ResolvedModel) string {
+	if target.ModelID == "" {
+		return "Fast model"
+	}
+	if h.store != nil {
+		if disp := h.store.CachedModelDisplayName(target.ModelID); disp != "" {
+			return disp
+		}
+	}
+	return target.ModelID
+}
+
+func displayModelKey(modelID, effort string) string {
+	return modelID + "\x00" + effort
+}
+
+func (h *Host) hasPendingImages(text string) bool {
+	if len(h.pendingImages) == 0 {
+		return false
+	}
+	for _, m := range core.InlineImageTokenRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		if id, err := strconv.Atoi(m[1]); err == nil {
+			if _, ok := h.pendingImages[id]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Host) finishFastRecording(rec *session.Completion, annotationText string) {
+	if rec != nil {
+		_ = aside.FinishChange(context.Background(), rec, annotationText, nil)
+		return
+	}
+	h.persistAnnotation(annotationText)
+}
+
+func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
+	snap := auto.Snapshot{
+		Busy:             busy,
+		WarmCache:        h.isMainCacheWarm(),
+		WarmPrefixTokens: h.contextTokens,
+		RecentError:      h.routeState.RecentError,
+	}
+	if h.currentModel != nil {
+		snap.ActiveModel = h.currentModel.ModelID
+	}
+	if busy {
+		if len(h.activeTools) > 0 {
+			snap.ActivePhase = "tool"
+			for _, tc := range h.activeTools {
+				snap.ActiveTool = tc.Name()
+				break
+			}
+		} else if h.streaming {
+			snap.ActivePhase = "streaming"
+		} else if h.compacting {
+			snap.ActivePhase = "compacting"
+		}
+	}
+	if h.tasks != nil {
+		for _, t := range h.tasks.ListRunning() {
+			info := t.GetStatus()
+			snap.ActiveTasks = append(snap.ActiveTasks, auto.TaskSummary{
+				ID:          info.ID,
+				Kind:        string(info.Type),
+				Description: info.Description,
+				Status:      string(info.Status),
+			})
+		}
+	}
+	snap.RecentTurns = extractRecentTurnDigests(h.activeMessages(), 3)
+	return snap
+}
+
+func (h *Host) isMainCacheWarm() bool {
+	if h.contextTokens < setting.DefaultAutoCacheMinTokens {
+		return false
+	}
+	if !h.routeState.LastInferenceAt.IsZero() && !h.routeState.Compacted {
+		elapsed := time.Since(h.routeState.LastInferenceAt)
+		return elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL
+	}
+	return false
+}
+
+func extractRecentTurnDigests(msgs []core.Message, limit int) []auto.TurnDigest {
+	if len(msgs) == 0 || limit <= 0 {
+		return nil
+	}
+	var turns []auto.TurnDigest
+	for _, m := range msgs {
+		txt := strings.TrimSpace(m.Content.Text())
+		if txt == "" {
+			continue
+		}
+		switch m.Role {
+		case ai.RoleUser:
+			turns = append(turns, auto.TurnDigest{User: txt})
+		case ai.RoleAssistant:
+			if len(turns) == 0 {
+				turns = append(turns, auto.TurnDigest{Assistant: txt})
+			} else if turns[len(turns)-1].Assistant == "" {
+				turns[len(turns)-1].Assistant = txt
+			} else {
+				turns[len(turns)-1].Assistant += " " + txt
+			}
+		}
+	}
+	if len(turns) > limit {
+		turns = turns[len(turns)-limit:]
+	}
+	return turns
+}
+
+func (h *Host) recordFastExchange(ex auto.Exchange) {
+	if strings.TrimSpace(ex.Question) == "" || strings.TrimSpace(ex.Answer) == "" {
+		return
+	}
+	h.autoFast.exchanges = append(h.autoFast.exchanges, ex)
+	if len(h.autoFast.exchanges) > maxFastExchanges {
+		h.autoFast.exchanges = h.autoFast.exchanges[len(h.autoFast.exchanges)-maxFastExchanges:]
+	}
+}
+
+func (h *Host) attachFastReminder() {
+	if len(h.autoFast.exchanges) == 0 || h.reminders == nil {
+		return
+	}
+	body := auto.FormatReminder(h.autoFast.exchanges)
+	h.autoFast.exchanges = nil
+	if body != "" {
+		h.reminders.Enqueue(reminder.Wrap(body))
+	}
+}
+
+func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
+	if !h.autoFastEnabled() || h.routing || h.autoFast.busyActive || h.hasPendingImages(text) {
+		return false
+	}
+	target, ok := h.resolveFastTarget()
+	if !ok {
+		return false
+	}
+	backend := h.fastBackend(target)
+	req := auto.BusyRequest{
+		Input:    text,
+		Snapshot: h.buildFastSnapshot(true),
+	}
+	owner := h.session
+	startTurnCount := h.routeState.TurnCount
+	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
+	h.autoFast.busySeq++
+	seq := h.autoFast.busySeq
+	h.autoFast.busyActive = true
+	h.recordInputHistory(text, speakReply)
+
+	var (
+		um                 *chat.UserMessage
+		am                 *chat.AssistantMessage
+		prevDisplayedModel string
+		updatedDisplay     bool
+	)
+	fastModelName := h.fastModelDisplayName(target)
+	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
+	ensureTurn := func() *chat.AssistantMessage {
+		if um == nil {
+			prevDisplayedModel = h.lastDisplayedModel
+			updatedDisplay = true
+			um = chat.NewUserMessage(text)
+			if h.lastDisplayedModel != fastKey {
+				um.SetAutoRoute(chat.AutoRouteTransition{
+					Show:   true,
+					Model:  fastModelName,
+					Effort: target.ThinkingEffort,
+					Reason: "fast",
+				})
+			}
+			h.lastDisplayedModel = fastKey
+			am = chat.NewAssistantMessage(chat.ThinkingHidden)
+			h.appendDocumentNode(um)
+			h.appendDocumentNode(am)
+			h.redraw()
+		}
+		return am
+	}
+	discardTurn := func() {
+		if updatedDisplay {
+			if h.lastDisplayedModel == fastKey {
+				h.lastDisplayedModel = prevDisplayedModel
+			}
+			updatedDisplay = false
+		}
+		if am != nil {
+			h.removeDocumentNode(am)
+			am = nil
+		}
+		if um != nil {
+			h.removeDocumentNode(um)
+			um = nil
+		}
+	}
+
+	parentCtx := h.sessionBackgroundContext()
+	run := func() {
+		dec, err := backend.DecideBusy(parentCtx, req, auto.StreamCallbacks{
+			OnDirective: func(action auto.Action, _ int, _ string) {
+				if action != auto.ActionReply {
+					return
+				}
+				apply := func() {
+					if h.session != owner || h.autoFast.busySeq != seq {
+						return
+					}
+					ensureTurn()
+				}
+				if h.engine != nil {
+					h.engine.Update(apply)
+				} else {
+					apply()
+				}
+			},
+			OnDelta: func(delta string) {
+				apply := func() {
+					if h.session != owner || h.autoFast.busySeq != seq {
+						return
+					}
+					msg := ensureTurn()
+					msg.AppendText(delta)
+					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
+						h.view.Transcript.ScrollToBottom()
+					}
+					h.redraw()
+				}
+				if h.engine != nil {
+					h.engine.Update(apply)
+				} else {
+					apply()
+				}
+			},
+		})
+		finish := func() {
+			if h.session != owner || h.autoFast.busySeq != seq {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				return
+			}
+			h.autoFast.busyActive = false
+			if err != nil || dec.Fallback {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				h.pendingQueue.push(text, nil)
+				h.refreshQueuePreview()
+				h.redraw()
+				return
+			}
+			switch dec.Action {
+			case auto.ActionReply:
+				msg := ensureTurn()
+				if dec.Text != "" {
+					msg.SetText(dec.Text)
+				}
+				msg.Finish(false)
+				h.allAssistants = append(h.allAssistants, msg)
+				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(text, dec.Text, "", fastModelName, target.ThinkingEffort))
+				h.recordFastExchange(auto.Exchange{Question: text, Answer: dec.Text, Action: auto.ActionReply})
+				if speakReply {
+					h.speakVoiceReply(dec.Text)
+				}
+				h.redraw()
+			case auto.ActionInterrupt:
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
+				if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
+					h.pendingQueue.pushFront(text, nil, true)
+					h.refreshQueuePreview()
+					h.Interrupt()
+				} else if h.foregroundBusy() {
+					h.pendingQueue.push(text, nil)
+					h.refreshQueuePreview()
+				} else {
+					h.executeSubmission(text, true, true)
+				}
+				h.redraw()
+			default: // ActionSteer
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				h.pendingQueue.push(text, nil)
+				h.refreshQueuePreview()
+				h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
+				h.redraw()
+			}
+		}
+		if h.engine != nil {
+			h.engine.Update(finish)
+		} else {
+			finish()
+		}
+	}
+
+	if h.engine == nil {
+		run()
+		return true
+	}
+	go run()
+	return true
+}
+
+func (h *Host) tryIdleFast(content, display string, attachments []core.Attachment, onDelegate func(preRouted *llm.ResolvedModel), voiceOrigin ...bool) bool {
+	if !h.autoFastEnabled() {
+		return false
+	}
+	if bypass, _ := auto.ShouldBypassIdle(content, len(attachments) > 0, h.isMainCacheWarm()); bypass {
+		return false
+	}
+	target, ok := h.resolveFastTarget()
+	if !ok {
+		return false
+	}
+
+	var (
+		autoPlan     *llm.AutoPoolPlan
+		autoOuterCfg setting.ModelConfig
+		autoReq      llm.RouteRequest
+		prevMain     llm.ResolvedModel
+	)
+	if h.activeRoute != "" {
+		prevMain = h.mainTarget()
+		autoOuterCfg = setting.ModelConfig{Model: h.activeRoute, Strict: true}
+		if h.isDeskHost() {
+			if deskCfg := setting.UserModelSlot(setting.SlotDesk); setting.IsAutoModel(deskCfg.Model) {
+				autoOuterCfg = deskCfg
+			}
+		} else if h.settings != nil {
+			if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
+				autoOuterCfg = mainCfg
+			}
+		}
+		stateCopy := h.routeState
+		autoReq = llm.RouteRequest{
+			Slot:     h.activeMainSlot(),
+			Override: autoOuterCfg,
+			Fallback: prevMain,
+			Hints: llm.RouteHints{
+				Prompt:       content,
+				HasImages:    len(attachments) > 0,
+				PrefixTokens: h.contextTokens,
+				Session:      &stateCopy,
+			},
+		}
+		if plan, hasPlan := h.modelRouter().PrepareAutoPool(h.activeRoute, autoReq); hasPlan {
+			autoPlan = &plan
+		}
+	}
+
+	customSwitchInst := ""
+	if h.settings != nil {
+		if inst, _ := setting.ResolveAutoInstruction(h.cwd, h.settings.Snapshot().AutoInstruction); inst != "" {
+			customSwitchInst = inst
+		}
+	}
+	backend := h.fastBackend(target)
+	req := auto.IdleRequest{
+		Input:             content,
+		HasImages:         len(attachments) > 0,
+		Snapshot:          h.buildFastSnapshot(false),
+		AutoPlan:          autoPlan,
+		SwitchInstruction: customSwitchInst,
+	}
+
+	router := h.modelRouter()
+	var (
+		um                 *chat.UserMessage
+		am                 *chat.AssistantMessage
+		showRoute          bool
+		prevDisplayedModel string
+		updatedDisplay     bool
+	)
+	fastModelName := h.fastModelDisplayName(target)
+	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
+	discardTurn := func() {
+		if updatedDisplay {
+			if h.lastDisplayedModel == fastKey {
+				h.lastDisplayedModel = prevDisplayedModel
+			}
+			updatedDisplay = false
+		}
+		if am != nil {
+			h.removeDocumentNode(am)
+			am = nil
+		}
+		if um != nil {
+			h.removeDocumentNode(um)
+			um = nil
+		}
+	}
+
+	fastCtx, fastCancel := context.WithCancel(h.sessionBackgroundContext())
+	h.routeSeq++
+	seq := h.routeSeq
+	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
+	h.routing = true
+	h.routeCancel = fastCancel
+	h.routeCleanup = discardTurn
+	owner := h.session
+	h.streaming = true
+	if !h.voiceWaitActive() {
+		h.view.Wait.SetModel(fastModelName)
+		h.view.Wait.Start("")
+	}
+	h.redraw()
+
+	ensureTurn := func(action auto.Action) *chat.AssistantMessage {
+		reason := "fast"
+		if action == auto.ActionClarify {
+			reason = "clarify"
+		}
+		if um == nil {
+			prevDisplayedModel = h.lastDisplayedModel
+			updatedDisplay = true
+			showRoute = h.lastDisplayedModel != fastKey
+			um = chat.NewUserMessage(display)
+			if showRoute {
+				um.SetAutoRoute(chat.AutoRouteTransition{
+					Show:   true,
+					Model:  fastModelName,
+					Effort: target.ThinkingEffort,
+					Reason: reason,
+				})
+			}
+			h.lastDisplayedModel = fastKey
+			am = chat.NewAssistantMessage(chat.ThinkingHidden)
+			h.appendDocumentNode(um)
+			h.appendDocumentNode(am)
+			h.redraw()
+		} else if action == auto.ActionClarify && showRoute {
+			um.SetAutoRoute(chat.AutoRouteTransition{
+				Show:   true,
+				Model:  fastModelName,
+				Effort: target.ThinkingEffort,
+				Reason: "clarify",
+			})
+		}
+		return am
+	}
+
+	run := func() {
+		defer fastCancel()
+		dec, err := backend.DecideIdle(fastCtx, req, auto.StreamCallbacks{
+			OnDirective: func(action auto.Action, _ int, _ string) {
+				if action != auto.ActionReply && action != auto.ActionClarify {
+					return
+				}
+				apply := func() {
+					if h.session != owner || h.routeSeq != seq || !h.streaming {
+						return
+					}
+					ensureTurn(action)
+				}
+				if h.engine != nil {
+					h.engine.Update(apply)
+				} else {
+					apply()
+				}
+			},
+			OnDelta: func(delta string) {
+				apply := func() {
+					if h.session != owner || h.routeSeq != seq || !h.streaming {
+						return
+					}
+					if !h.voiceWaitActive() {
+						h.view.Wait.Stop()
+					}
+					msg := ensureTurn(auto.ActionReply)
+					msg.AppendText(delta)
+					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
+						h.view.Transcript.ScrollToBottom()
+					}
+					h.redraw()
+				}
+				if h.engine != nil {
+					h.engine.Update(apply)
+				} else {
+					apply()
+				}
+			},
+		})
+
+		var preRouted *llm.ResolvedModel
+		willDelegate := err != nil || dec.Fallback || dec.Action == auto.ActionDelegate
+		if willDelegate && autoPlan != nil && fastCtx.Err() == nil && !errors.Is(err, context.Canceled) {
+			desiredIdx := 0
+			classified := false
+			reason := "fallback"
+			if err == nil && !dec.Fallback && dec.Action == auto.ActionDelegate {
+				reason = dec.Reason
+				if dec.Choice >= 1 && dec.Choice <= len(autoPlan.Candidates) {
+					desiredIdx = dec.Choice - 1
+					classified = true
+					if reason == "" {
+						reason = "router"
+					}
+				} else if len(autoPlan.Candidates) == 1 {
+					classified = true
+					if reason == "" {
+						reason = "default"
+					}
+				} else {
+					reason = "fallback"
+				}
+			}
+			if resolved, rerr := router.ResolveAutoPoolChoice(fastCtx, *autoPlan, autoOuterCfg, autoReq, prevMain, desiredIdx, reason, classified); rerr == nil {
+				preRouted = &resolved
+			}
+		}
+
+		finish := func() {
+			if h.routeSeq != seq {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				return
+			}
+			h.routeCancel = nil
+			h.routeCleanup = nil
+			h.routing = false
+			if h.session != owner || !h.streaming {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				return
+			}
+			if err == nil && !dec.Fallback && (dec.Action == auto.ActionReply || dec.Action == auto.ActionClarify) {
+				badge := ""
+				if dec.Action == auto.ActionClarify {
+					badge = "clarify"
+				}
+				msg := ensureTurn(dec.Action)
+				if dec.Text != "" {
+					msg.SetText(dec.Text)
+				}
+				msg.Finish(false)
+				h.allAssistants = append(h.allAssistants, msg)
+				h.streaming = false
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
+				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(display, dec.Text, badge, fastModelName, target.ThinkingEffort))
+				h.recordFastExchange(auto.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
+				if speakReply {
+					h.speakVoiceReply(dec.Text)
+				}
+				h.syncDeskState()
+				h.refreshStatus()
+				h.drainIdleQueues()
+				h.redraw()
+				return
+			}
+			if dec.Recording != nil {
+				_ = dec.Recording.Close()
+			}
+			discardTurn()
+			h.streaming = false
+			if !h.voiceWaitActive() {
+				h.view.Wait.Stop()
+			}
+			h.refreshStatus()
+			onDelegate(preRouted)
+		}
+		if h.engine != nil {
+			h.engine.Update(finish)
+		} else {
+			finish()
+		}
+	}
+
+	if h.engine == nil {
+		run()
+		return true
+	}
+	go run()
+	return true
+}

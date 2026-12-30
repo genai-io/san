@@ -71,7 +71,7 @@ func (r *Router) HasAutoPool() bool {
 	return len(expanded) > 0
 }
 
-// HasAutoRouter reports whether the fast-brain slot (models.blink) is
+// HasAutoRouter reports whether the Fast model slot (models.fast) is
 // configured to a concrete model.
 func (r *Router) HasAutoRouter() bool {
 	if r == nil || r.settings == nil {
@@ -81,7 +81,7 @@ func (r *Router) HasAutoRouter() bool {
 	if data == nil {
 		return false
 	}
-	cfg := data.ResolveModelConfig(setting.SlotBlink)
+	cfg := data.ResolveModelConfig(setting.SlotFast)
 	return !cfg.IsZero() && !cfg.IsInherit() && !setting.IsAutoModel(cfg.Model)
 }
 
@@ -298,7 +298,7 @@ func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
 }
 
 // AutoPoolCandidateInfo describes one expanded candidate in settings.auto for
-// unified fast-brain (Blink + Auto) routing.
+// unified Auto System 1 -> System 2 routing.
 type AutoPoolCandidateInfo struct {
 	Index           int
 	Model           string
@@ -310,7 +310,7 @@ type AutoPoolCandidateInfo struct {
 }
 
 // AutoPoolPlan captures the expanded Auto candidate list and warm-cache state
-// so both Router.resolveAutoPool and Blink share one source of truth.
+// so both Router.resolveAutoPool and Auto System 1 share one source of truth.
 type AutoPoolPlan struct {
 	RouteName          string
 	Candidates         []AutoPoolCandidateInfo
@@ -396,7 +396,7 @@ func (r *Router) PrepareAutoPool(routeName string, req RouteRequest) (AutoPoolPl
 }
 
 // ResolveAutoPoolChoice applies warm-cache stickiness and fallback walking to
-// a 0-based desiredIdx chosen by either Auto router or Blink.
+// a 0-based desiredIdx chosen by Auto routing.
 func (r *Router) ResolveAutoPoolChoice(ctx context.Context, plan AutoPoolPlan, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel, desiredIdx int, matchedReason string, classified bool) (ResolvedModel, error) {
 	expanded := plan.expanded
 	if len(expanded) == 0 {
@@ -494,7 +494,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		return out, nil
 	}
 	if !r.HasAutoRouter() {
-		err := fmt.Errorf("auto mode requires a Router model (configure in /models → Auto)")
+		err := fmt.Errorf("auto mode requires a Fast model (configure in /models → Auto)")
 		if outerCfg.Strict || fallback.Provider == nil {
 			return ResolvedModel{}, err
 		}
@@ -846,7 +846,7 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	if data == nil {
 		return 0, "", false
 	}
-	routerCfg := data.ResolveModelConfig(setting.SlotBlink)
+	routerCfg := data.ResolveModelConfig(setting.SlotFast)
 	if routerCfg.IsZero() || routerCfg.IsInherit() || setting.IsAutoModel(routerCfg.Model) {
 		return 0, "", false
 	}
@@ -855,7 +855,7 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	defer cancel()
 
 	routerModel, err := r.resolveDirect(callCtx, routerCfg, RouteRequest{
-		Slot:                setting.SlotBlink,
+		Slot:                setting.SlotFast,
 		DefaultLowestEffort: true,
 	}, ResolvedModel{})
 	if err != nil || routerModel.Provider == nil || routerModel.ModelID == "" {

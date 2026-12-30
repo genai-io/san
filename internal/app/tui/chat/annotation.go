@@ -154,38 +154,77 @@ func SideAnnotation(question, answer string) string {
 }
 
 const (
-	blinkAnnotationPrefix        = "/blink "
-	blinkClarifyAnnotationPrefix = "/blink[clarify] "
+	fastAnnotationPrefix = "/fast "
+	fastMetaPrefix       = "/fast["
 )
 
-func BlinkAnnotation(question, answer, badge string) string {
-	prefix := blinkAnnotationPrefix
+func sanitizeFastMetaField(s string) string {
+	s = strings.NewReplacer("[", "", "]", "", "|", "", "\r", " ", "\n", " ").Replace(s)
+	return strings.TrimSpace(s)
+}
+
+func FastAnnotation(question, answer, badge string) string {
+	return FastAnnotationWithModel(question, answer, badge, "", "")
+}
+
+func FastAnnotationWithModel(question, answer, badge, model, effort string) string {
+	var meta []string
 	if strings.EqualFold(strings.TrimSpace(badge), "clarify") {
-		prefix = blinkClarifyAnnotationPrefix
+		meta = append(meta, "clarify")
+	}
+	if m := sanitizeFastMetaField(model); m != "" {
+		meta = append(meta, "model="+m)
+	}
+	if e := sanitizeFastMetaField(effort); e != "" {
+		meta = append(meta, "effort="+e)
+	}
+	prefix := fastAnnotationPrefix
+	if len(meta) > 0 {
+		prefix = fastMetaPrefix + strings.Join(meta, "|") + "] "
 	}
 	return prefix + sanitizeSideQuestion(question) + "\n\n" + answer
 }
 
-func ParseBlinkAnnotation(raw string) (question, answer, badge string, ok bool) {
-	switch {
-	case strings.HasPrefix(raw, blinkClarifyAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, blinkClarifyAnnotationPrefix)
-		q, a, _ := strings.Cut(rest, "\n\n")
-		return q, a, "clarify", true
-	case strings.HasPrefix(raw, blinkAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, blinkAnnotationPrefix)
-		q, a, _ := strings.Cut(rest, "\n\n")
-		return q, a, "", true
-	default:
-		return "", "", "", false
-	}
+func ParseFastAnnotation(raw string) (question, answer, badge string, ok bool) {
+	q, a, b, _, _, ok := ParseFastAnnotationWithModel(raw)
+	return q, a, b, ok
 }
 
-func NewBlinkActionAnnotation(note string) *Annotation {
+func ParseFastAnnotationWithModel(raw string) (question, answer, badge, model, effort string, ok bool) {
+	var rest string
+	switch {
+	case strings.HasPrefix(raw, fastMetaPrefix):
+		afterOpen := strings.TrimPrefix(raw, fastMetaPrefix)
+		metaStr, tail, found := strings.Cut(afterOpen, "] ")
+		if !found {
+			return "", "", "", "", "", false
+		}
+		for _, part := range strings.Split(metaStr, "|") {
+			part = strings.TrimSpace(part)
+			switch {
+			case strings.EqualFold(part, "clarify"):
+				badge = "clarify"
+			case strings.HasPrefix(part, "model="):
+				model = strings.TrimSpace(strings.TrimPrefix(part, "model="))
+			case strings.HasPrefix(part, "effort="):
+				effort = strings.TrimSpace(strings.TrimPrefix(part, "effort="))
+			}
+		}
+		rest = tail
+	case strings.HasPrefix(raw, fastAnnotationPrefix):
+		rest = strings.TrimPrefix(raw, fastAnnotationPrefix)
+	default:
+		return "", "", "", "", "", false
+	}
+	q, a, _ := strings.Cut(rest, "\n\n")
+	return q, a, badge, model, effort, true
+}
+
+func NewFastActionAnnotation(note string) *Annotation {
 	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
 		th := ctx.ThemeOrDefault()
 		clean := strings.Join(strings.Fields(ansi.Strip(normalizeNewlines(note))), " ")
-		head := "  " + th.Fg(th.Focus, "↳  blink")
+		head := "  " + th.Fg(th.Focus, "↳  auto")
 		w := max(1, cols-1)
 		if clean == "" {
 			return []string{ansi.Truncate(head, w, "…"), ""}
@@ -194,7 +233,7 @@ func NewBlinkActionAnnotation(note string) *Annotation {
 		if ansi.Width(line) <= w {
 			return []string{line, ""}
 		}
-		wrapped := ansi.Wrap(th.Fg(th.Focus, "↳  blink")+th.Fg(th.Dim, " · "+clean), max(1, w-2))
+		wrapped := ansi.Wrap(th.Fg(th.Focus, "↳  auto")+th.Fg(th.Dim, " · "+clean), max(1, w-2))
 		rows := make([]string, 0, len(wrapped)+1)
 		for _, wl := range wrapped {
 			rows = append(rows, "  "+wl)

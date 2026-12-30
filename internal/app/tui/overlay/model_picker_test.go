@@ -244,46 +244,23 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 
-	// 1. Models tab shows MODELS, AUTO, and ROLES tabs plus collapsible Auto · Virtual Provider peer header.
+	// 1. Models tab shows MODELS, AUTO, and ROLES tabs with ONLY real providers/models (no Auto · Virtual Provider section).
 	modelsView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
 	if !strings.Contains(modelsView, "MODELS") || !strings.Contains(modelsView, "AUTO") || !strings.Contains(modelsView, "ROLES") {
 		t.Fatalf("expected MODELS, AUTO, and ROLES tabs:\n%s", modelsView)
 	}
-	if !strings.Contains(modelsView, "▾ Auto · Virtual Provider") || !strings.Contains(modelsView, "low / high") {
-		t.Fatalf("expected collapsible Auto virtual provider section with pool models:\n%s", modelsView)
-	}
-	for p.rows[p.selected].kind != rowKindAutoHeader {
-		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
-	foldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(foldedAuto, "▎ › Auto · Virtual Provider") || strings.Contains(foldedAuto, "▸ ›") || strings.Contains(foldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to fold with ← using focus bar ▎ (no double arrows):\n%s", foldedAuto)
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
-	unfoldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(unfoldedAuto, "▎ ▾ Auto · Virtual Provider") || strings.Contains(unfoldedAuto, "▸ ▾") || !strings.Contains(unfoldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to unfold with → using focus bar ▎ (no double arrows):\n%s", unfoldedAuto)
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
-	if !p.rows[p.selected].collapsed {
-		t.Fatal("expected Space on Auto · Virtual Provider header to fold it")
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
-	if p.rows[p.selected].collapsed {
-		t.Fatal("expected Space on folded Auto · Virtual Provider header to unfold it")
+	if strings.Contains(modelsView, "Auto · Virtual Provider") {
+		t.Fatalf("Models tab must not duplicate Auto · Virtual Provider section:\n%s", modelsView)
 	}
 
-	// Navigate to Auto pool row while inactive -> Enter activates Auto.
-	for p.rows[p.selected].kind != rowKindAutoPoolModel {
-		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
-	}
+	// Switch to Auto tab -> Enter on top activation row activates Auto.
+	p.switchToTab(modelTabAuto)
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if !activatedAuto {
-		t.Fatal("Enter on inactive Auto pool row should invoke OnActivateAuto")
+		t.Fatal("Enter on Use Auto row should invoke OnActivateAuto")
 	}
 
-	// When Auto is active, Enter on an Auto pool row jumps directly into the Auto tab focused on that model.
+	// When Auto is active, switchToAutoTab focuses the target model in the right-hand pool list.
 	p.SetAutoConfig(AutoPoolConfig{
 		Entries: []setting.AutoModelEntry{
 			{Model: "google:vertex/gemini-2.5-flash"},
@@ -297,15 +274,12 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 			setting.SlotSubagent: {Model: setting.AutoRouteName},
 		},
 	})
-	for p.rows[p.selected].kind != rowKindAutoPoolModel || p.rows[p.selected].autoEntry.Model != "google:vertex/gemini-4-neon" {
-		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	}
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	p.switchToAutoTab("google:vertex/gemini-4-neon")
 	if p.activeTab != modelTabAuto {
-		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
+		t.Fatalf("expected Auto tab active, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (2)") || !strings.Contains(autoView, "│") {
+	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (System 2)") || !strings.Contains(autoView, "2 selected") || !strings.Contains(autoView, "│") {
 		t.Fatalf("expected split-pane Auto tab with Fast/Reasoning System 1/2 headers:\n%s", autoView)
 	}
 	if strings.Contains(autoView, "Main · Subagents") {
@@ -492,7 +466,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Reasoning models (2)") || !strings.Contains(discView, "disconnec") {
+	if !strings.Contains(discView, "Reasoning models (System 2)") || !strings.Contains(discView, "disconnec") {
 		t.Fatalf("expected disconnected pool entry and Reasoning models header in Auto tab:\n%s", discView)
 	}
 	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigPoolModel || p.autoConfigRows[p.autoConfigSelected].entry.Model != "openai:subscription/removed-model" {
@@ -503,7 +477,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("lastPool after removing disconnected model = %+v", lastPool)
 	}
 
-	// Opening /models when Auto is already active must land initial focus on the active Auto row.
+	// Opening /models when Auto is already active keeps Models tab clean (concrete models only)
+	// and shows Auto as active on the Auto tab.
 	choicesNoCur := append([]ModelChoice(nil), choices...)
 	choicesNoCur[1].Current = false
 	pActive := NewModelPicker(choicesNoCur, providers, ModelPickerCallbacks{})
@@ -515,8 +490,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		MainActive:   true,
 		MainSlotAuto: true,
 	})
-	if pActive.rows[pActive.selected].kind != rowKindAutoPoolModel {
-		t.Fatalf("initial focused row when Auto active = %v, want rowKindAutoPoolModel", pActive.rows[pActive.selected].kind)
+	if pActive.rows[pActive.selected].kind != rowKindModel {
+		t.Fatalf("initial focused row on Models tab = %v, want rowKindModel", pActive.rows[pActive.selected].kind)
+	}
+	pActive.switchToTab(modelTabAuto)
+	activeAutoView := ansi.Strip(strings.Join(pActive.Render(ctx, 96), "\n"))
+	if !strings.Contains(activeAutoView, "Use Auto") || !strings.Contains(activeAutoView, "active") {
+		t.Fatalf("expected active Auto status row in Auto tab:\n%s", activeAutoView)
 	}
 }
 
@@ -1088,5 +1068,78 @@ func TestModelPickerImageSlotSelection(t *testing.T) {
 	autoRendered := ansi.Strip(strings.Join(p.Render(ctx, 116), "\n"))
 	if !strings.Contains(autoRendered, "auto · GPT Image 1") || strings.Contains(autoRendered, "pool empty") {
 		t.Fatalf("Image slot with model='auto' rendered unexpectedly:\n%s", autoRendered)
+	}
+}
+
+func TestAutoSwitchRuleEditorScrollUnchangedAndGuards(t *testing.T) {
+	var saved []string
+	var toggled int
+	p := NewModelPicker(nil, nil, ModelPickerCallbacks{
+		OnActivateAuto:          func() { toggled++ },
+		OnDeactivateAuto:        func() { toggled++ },
+		OnUpdateAutoInstruction: func(inst string) { saved = append(saved, inst) },
+	})
+	p.SetAutoConfig(AutoPoolConfig{
+		AutoInstruction: llm.DefaultAutoRoutingInstruction,
+	})
+	p.switchToAutoTab("")
+
+	// KeyRight on Use Auto row must not toggle Auto.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
+	if toggled != 0 {
+		t.Fatalf("KeyRight on Use Auto toggled %d times, want 0", toggled)
+	}
+
+	// Move to Switch rule row and enter edit mode.
+	for i, r := range p.autoConfigRows {
+		if r.kind == autoConfigInstruction {
+			p.autoConfigSelected = i
+			break
+		}
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.autoInstEditing {
+		t.Fatal("expected Switch rule editor to open")
+	}
+
+	// On a short terminal viewport, the cursor at the end of the default rule must stay visible.
+	shortCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 22}}
+	rendered := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
+	if !strings.Contains(rendered, "▏") {
+		t.Fatalf("cursor clipped off-screen in short terminal:\n%s", rendered)
+	}
+
+	// Mouse wheel must not move selection out of Switch rule while editing.
+	selBefore := p.autoConfigSelected
+	p.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: -1})
+	if p.autoConfigSelected != selBefore || !p.autoInstEditing {
+		t.Fatalf("mouse bypassed edit mode: sel=%d (was %d) editing=%v", p.autoConfigSelected, selBefore, p.autoInstEditing)
+	}
+
+	// Pressing Enter without changes must not persist built-in default to settings.json.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.autoInstEditing {
+		t.Fatal("Enter should exit edit mode")
+	}
+	if len(saved) != 0 {
+		t.Fatalf("unchanged Enter leaked default instruction to settings.json: %v", saved)
+	}
+
+	// Pressing Enter without changes on an existing custom rule must also be a no-op.
+	p.SetAutoConfig(AutoPoolConfig{
+		AutoInstruction:       "Keep quick Q&A on Fast.",
+		AutoInstructionCustom: "Keep quick Q&A on Fast.",
+		AutoInstructionSource: "settings.json",
+	})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.autoInstEditing {
+		t.Fatal("expected Switch rule editor to open for custom rule")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.autoInstEditing {
+		t.Fatal("Enter should exit edit mode for custom rule")
+	}
+	if len(saved) != 0 {
+		t.Fatalf("unchanged Enter on custom rule triggered redundant save: %v", saved)
 	}
 }

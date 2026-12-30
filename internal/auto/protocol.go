@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"strconv"

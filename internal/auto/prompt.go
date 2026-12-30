@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"fmt"
@@ -14,19 +14,26 @@ const (
 
 func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 	var sb strings.Builder
-	sb.WriteString("You are Blink, San's fast System 1 triage and quick-response front-end.\n")
+	sb.WriteString("You are San's fast System 1 triage and quick-response front-end.\n")
 	sb.WriteString("You have NO tools and NO direct repository access. Never fabricate file contents, line numbers, or command outputs.\n\n")
 	sb.WriteString("Choose exactly ONE action on line 1:\n")
 	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
 	sb.WriteString("- CLARIFY\n  Follow on line 2+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
+	switchInst := strings.TrimSpace(req.SwitchInstruction)
+	if switchInst == "" && req.AutoPlan != nil {
+		switchInst = strings.TrimSpace(req.AutoPlan.RoutingInstruction)
+	}
 	if req.AutoPlan != nil && len(req.AutoPlan.Candidates) > 1 {
-		sb.WriteString("- DELEGATE <choice> <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning. Pick the best 1-based candidate from the Auto pool below.\n\n")
-		sb.WriteString("Auto routing policy:\n")
-		sb.WriteString(req.AutoPlan.RoutingInstruction)
+		sb.WriteString("- DELEGATE <choice> <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning. Pick the best 1-based candidate from the Reasoning models (System 2) pool below.\n")
+		if switchInst != "" {
+			sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
+			sb.WriteString(switchInst)
+			sb.WriteByte('\n')
+		}
 		if req.AutoPlan.PoolOrdered {
-			sb.WriteString("\n\nCandidates (lightest to strongest):\n")
+			sb.WriteString("\nCandidates (lightest to strongest):\n")
 		} else {
-			sb.WriteString("\n\nCandidates:\n")
+			sb.WriteString("\nCandidates:\n")
 		}
 		for _, c := range req.AutoPlan.Candidates {
 			fmt.Fprintf(&sb, "%d: %s", c.Index, c.Model)
@@ -59,6 +66,11 @@ func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 		}
 	} else {
 		sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
+		if switchInst != "" {
+			sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
+			sb.WriteString(switchInst)
+			sb.WriteByte('\n')
+		}
 	}
 	sb.WriteString("\nWhen in doubt, ALWAYS choose DELEGATE. Output line 1 directive first with no markdown fences.")
 
@@ -74,7 +86,7 @@ func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 
 func BuildBusyPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
 	var sb strings.Builder
-	sb.WriteString("You are Blink, San's fast System 1 front-end while the main coding agent (System 2) is currently busy.\n")
+	sb.WriteString("You are San's fast System 1 front-end while the main coding agent (System 2) is currently busy.\n")
 	sb.WriteString("You have NO tools. Only state facts present in the live snapshot below.\n\n")
 	sb.WriteString("Choose exactly ONE action on line 1:\n")
 	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, a concept, or a side question.\n")
@@ -144,7 +156,7 @@ func FormatSnapshot(snap Snapshot) string {
 	return strings.TrimSpace(sb.String())
 }
 
-// FormatReminder renders up to two recent unconsumed Blink exchanges into a
+// FormatReminder renders up to two recent unconsumed fast-model exchanges into a
 // compact reminder block attached to the tail of the next System 2 turn.
 func FormatReminder(exchanges []Exchange) string {
 	if len(exchanges) == 0 {
@@ -154,14 +166,14 @@ func FormatReminder(exchanges []Exchange) string {
 		exchanges = exchanges[len(exchanges)-maxReminderExchanges:]
 	}
 	var sb strings.Builder
-	sb.WriteString("Recent quick exchanges handled by Blink (System 1) before this turn:\n")
+	sb.WriteString("Recent quick exchanges handled by Fast model (System 1) before this turn:\n")
 	for _, ex := range exchanges {
 		q := truncateRunes(compactWhitespace(ex.Question), 200)
 		a := truncateRunes(compactWhitespace(ex.Answer), 300)
 		if q == "" && a == "" {
 			continue
 		}
-		fmt.Fprintf(&sb, "- User: %s\n  Blink (%s): %s\n", q, ex.Action, a)
+		fmt.Fprintf(&sb, "- User: %s\n  Fast (%s): %s\n", q, ex.Action, a)
 	}
 	return strings.TrimSpace(sb.String())
 }

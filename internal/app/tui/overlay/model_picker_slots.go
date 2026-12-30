@@ -128,6 +128,10 @@ func (m *ModelPicker) cycleTab(step int) {
 }
 
 func (m *ModelPicker) switchToTab(idx int) {
+	m.autoInstEditing = false
+	m.autoInstBuf = nil
+	m.autoInstCursor = 0
+	m.autoInstOriginal = ""
 	if idx == m.activeTab {
 		if m.slotPicker.active {
 			m.slotPicker = slotPickerState{}
@@ -439,12 +443,12 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 				active:   curCfg.IsInherit(),
 			})
 		}
-	} else if meta.slot == setting.SlotBlink {
+	} else if meta.slot == setting.SlotFast {
 		if matches("None", "clear", "unset", "reset") {
 			rows = append(rows, slotPickRow{
 				kind:     slotPickInheritParent,
 				title:    "None (unset)",
-				subtitle: "Fast model for System 1 (Blink) & Auto routing",
+				subtitle: "Fast model (System 1) for Auto replies & routing",
 				active:   curCfg.IsZero() || curCfg.IsInherit(),
 			})
 		}
@@ -472,7 +476,7 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 		}
 	}
 
-	if meta.slot != setting.SlotBlink {
+	if meta.slot != setting.SlotFast {
 		autoSub := "empty pool — configure in Auto tab"
 		if len(m.autoCfg.Entries) > 0 {
 			autoSub = "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
@@ -699,7 +703,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 		}
 		switch k.Rune {
 		case 'a', 'A':
-			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotFast && r.meta.slot != setting.SlotImage {
 				if setting.IsAutoModel(r.cfg.Model) {
 					m.applySlotConfig(r.meta.slot, setting.ModelConfig{})
 				} else {
@@ -921,7 +925,7 @@ func (m *ModelPicker) slotsFooterHints() string {
 		return "↑/↓ move · type filter · Space/Enter select · ←/Esc back · Tab"
 	}
 	if r, ok := m.focusedSlotRow(); ok {
-		allowAuto := r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage
+		allowAuto := r.meta.slot != setting.SlotFast && r.meta.slot != setting.SlotImage
 		parts := []string{"Enter/→ pick"}
 		if m.canStepSlotEffort() {
 			parts = []string{"Enter pick", "←/→ thinking"}

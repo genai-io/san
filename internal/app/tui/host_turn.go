@@ -58,6 +58,7 @@ func (h *Host) Submit(raw string) {
 	if text == "" {
 		return
 	}
+	h.stopVoiceSpeech()
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
 	h.clearPromptSuggestion()
 	h.view.Suggestions.Clear()
@@ -75,14 +76,14 @@ func (h *Host) Submit(raw string) {
 
 	// While a turn is streaming, compacting, or summarizing a branch, side
 	// commands (/btw, /recap) execute immediately; natural language routes
-	// through Blink when enabled; everything else queues until the boundary.
+	// through Auto's fast model when enabled; everything else queues until the boundary.
 	if h.foregroundBusy() {
 		if isSideCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
 			return
 		}
-		if !strings.HasPrefix(text, "/") && h.handleBusyBlink(text) {
+		if !strings.HasPrefix(text, "/") && h.handleBusyFast(text) {
 			return
 		}
 		h.enqueuePrompt(text)
@@ -94,7 +95,7 @@ func (h *Host) Submit(raw string) {
 
 // submitQueued executes a previously queued prompt when released in the
 // background, preserving any draft or history recall active in the composer.
-func (h *Host) submitQueued(raw string, skipIdleBlink bool) {
+func (h *Host) submitQueued(raw string, skipIdleFast bool) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return
@@ -103,11 +104,15 @@ func (h *Host) submitQueued(raw string, skipIdleBlink bool) {
 		h.engine.Stop()
 		return
 	}
-	h.executeSubmission(text, true, skipIdleBlink)
+	h.executeSubmission(text, true, skipIdleFast)
 }
 
-func (h *Host) executeSubmission(text string, background bool, skipIdleBlink ...bool) {
-	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
+func (h *Host) executeSubmission(text string, background bool, skipIdleFast ...bool) {
+	skipFast := len(skipIdleFast) > 0 && skipIdleFast[0]
+	h.executeSubmissionWithVoice(text, background, skipFast, false)
+}
+
+func (h *Host) executeSubmissionWithVoice(text string, background, skipFast, voiceOrigin bool) {
 	if strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			h.recordInputHistory(text, background)
@@ -128,15 +133,15 @@ func (h *Host) executeSubmission(text string, background bool, skipIdleBlink ...
 		return
 	}
 
-	if h.dispatchTurnWithDisplay(text, text, skipBlink) {
+	if h.dispatchTurnWithVoice(text, text, skipFast, voiceOrigin) {
 		h.recordInputHistory(text, background)
 	}
 }
 
 type queuedPrompt struct {
-	text          string
-	images        map[int]core.Attachment
-	skipIdleBlink bool
+	text         string
+	images       map[int]core.Attachment
+	skipIdleFast bool
 }
 
 type promptQueue struct {
@@ -160,8 +165,8 @@ func (q *promptQueue) push(text string, images map[int]core.Attachment) {
 	q.nonEmpty.Store(true)
 }
 
-func (q *promptQueue) pushFront(text string, images map[int]core.Attachment, skipIdleBlink bool) {
-	q.items = append([]queuedPrompt{{text: text, images: images, skipIdleBlink: skipIdleBlink}}, q.items...)
+func (q *promptQueue) pushFront(text string, images map[int]core.Attachment, skipIdleFast bool) {
+	q.items = append([]queuedPrompt{{text: text, images: images, skipIdleFast: skipIdleFast}}, q.items...)
 	q.nonEmpty.Store(true)
 }
 
@@ -310,8 +315,12 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	return true
 }
 
-func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bool) bool {
-	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
+func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleFast ...bool) bool {
+	skipFast := len(skipIdleFast) > 0 && skipIdleFast[0]
+	return h.dispatchTurnWithVoice(text, display, skipFast, false)
+}
+
+func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin bool) bool {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
@@ -344,10 +353,12 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 		h.streaming = true
 		h.syncDeskBar()
 		h.lastFailedAssistant = nil
-		if h.activeRoute != "" && preRouted == nil {
-			h.view.Wait.Start("Routing…")
-		} else {
-			h.view.Wait.Start("")
+		if !h.voiceWaitActive() {
+			if h.activeRoute != "" && preRouted == nil {
+				h.view.Wait.Start("Routing…")
+			} else {
+				h.view.Wait.Start("")
+			}
 		}
 		h.refreshTracker()
 		h.refreshMissionOffer()
@@ -361,7 +372,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 			if err := h.ensureRuntime(); err != nil {
 				h.streaming = false
 				h.restoreThinkingKeywordOverride()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.syncDeskState()
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 				if h.engine != nil {
@@ -375,7 +388,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 				h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
 				h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
 				h.reminders.RequeueProvider(reminder.ProviderDesk)
-				h.attachBlinkReminder()
+				h.attachFastReminder()
 			}
 			msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 			msg = h.attachWaitingDeskMessages(msg)
@@ -388,7 +401,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 			}); err != nil {
 				h.streaming = false
 				h.restoreThinkingKeywordOverride()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.syncDeskState()
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 				if h.engine != nil {
@@ -411,6 +426,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 		}
 
 		if h.activeRoute == "" {
+			if h.currentModel != nil {
+				h.lastDisplayedModel = displayModelKey(h.currentModel.ModelID, h.effectiveThinkingEffort())
+			}
 			startInput()
 			return
 		}
@@ -419,7 +437,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 			if err != nil {
 				h.streaming = false
 				h.clearDeskAutoTurnAdvisor()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.refreshTracker()
 				h.refreshMissionOffer()
 				h.syncDeskState()
@@ -438,7 +458,9 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 					h.view.Transcript.ScrollToBottom()
 				}
 			}
-			h.view.Wait.Start("")
+			if !h.voiceWaitActive() {
+				h.view.Wait.Start("")
+			}
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -446,7 +468,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 		})
 	}
 
-	if !skipBlink && h.tryIdleBlink(content, display, attachments, launchMain) {
+	if !skipFast && h.tryIdleFast(content, display, attachments, launchMain, voiceOrigin) {
 		return true
 	}
 	launchMain(nil)
@@ -564,6 +586,8 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
+	h.autoFast.cancelBusy()
+	h.stopVoiceSpeech()
 	if h.compacting {
 		h.cancelCompaction()
 		h.drainPendingQueue()
@@ -586,10 +610,13 @@ func (h *Host) Interrupt() {
 		h.cancelPendingRoute()
 		h.streaming = false
 		h.clearDeskAutoTurnAdvisor()
-		h.view.Wait.Stop()
+		if !h.voiceWaitActive() {
+			h.view.Wait.Stop()
+		}
 		h.refreshTracker()
 		h.refreshMissionOffer()
 		h.syncDeskState()
+		h.refreshStatus()
 		h.drainPendingQueue()
 		if h.engine != nil {
 			h.engine.RequestRender()
@@ -628,7 +655,9 @@ func (h *Host) Interrupt() {
 	}
 	h.streaming = false
 	h.restoreThinkingKeywordOverride()
-	h.view.Wait.Stop()
+	if !h.voiceWaitActive() {
+		h.view.Wait.Stop()
+	}
 	h.refreshTracker()
 	h.refreshMissionOffer()
 	h.clearDeskAutoTurnAdvisor()
@@ -901,7 +930,9 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		if e.Attempt > 1 {
 			label = fmt.Sprintf("Retrying · attempt %d", e.Attempt)
 		}
-		h.view.Wait.Start(label)
+		if !h.voiceWaitActive() {
+			h.view.Wait.Start(label)
+		}
 		h.markDeskTurnStarted()
 		am := chat.NewAssistantMessage(h.thinking)
 		h.activeAssistant = am
@@ -953,7 +984,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 				h.allTools = append(h.allTools, node)
 				h.appendToolCallNode(node)
 			}
-			if len(h.activeTools) > 0 {
+			if len(h.activeTools) > 0 && !h.voiceWaitActive() {
 				h.view.Wait.Stop()
 			}
 		}
@@ -1128,9 +1159,10 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			return false
 		}
 		changed := false
+		voiceWaitActive := h.voiceWaitActive()
 		switch ev.Block.Type {
 		case ai.BlockThinking:
-			if h.view.Wait.HasExplicitLabel() {
+			if !voiceWaitActive && h.view.Wait.HasExplicitLabel() {
 				h.view.Wait.Start("")
 				changed = true
 			}
@@ -1139,7 +1171,9 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			}
 			h.appendDeskLiveChunk("thinking", ev.Block.Text)
 		default:
-			h.view.Wait.Stop()
+			if !voiceWaitActive {
+				h.view.Wait.Stop()
+			}
 			h.activeAssistant.AppendText(ev.Block.Text)
 			h.appendDeskLiveChunk("text", ev.Block.Text)
 			changed = true
@@ -1270,7 +1304,9 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 	}
 
 	var transition chat.AutoRouteTransition
-	if !h.autoAnnounced || targetChanged || effortChanged {
+	nextKey := displayModelKey(resolved.ModelID, h.effectiveThinkingEffort())
+	displayChanged := h.lastDisplayedModel != "" && h.lastDisplayedModel != nextKey
+	if !h.autoAnnounced || targetChanged || effortChanged || displayChanged {
 		escalated := h.autoAnnounced && prevTier > 0 && resolved.RouteTier > prevTier
 		transition = chat.AutoRouteTransition{
 			Show:      true,
@@ -1281,6 +1317,7 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 		}
 		h.autoAnnounced = true
 	}
+	h.lastDisplayedModel = nextKey
 	h.refreshStatus()
 	return transition
 }
@@ -1310,7 +1347,9 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.routeState.RecentError = true
 	}
 	h.restoreThinkingKeywordOverride()
-	h.view.Wait.Stop()
+	if !h.voiceWaitActive() {
+		h.view.Wait.Stop()
+	}
 	if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
 		h.addAnnotation(chat.AnnotationError, stopErr.Error())
 	}
@@ -1360,7 +1399,7 @@ func (h *Host) drainPendingQueue() bool {
 	}
 	h.restoreQueuedImages(item.images)
 	h.refreshQueuePreview()
-	h.submitQueued(item.text, item.skipIdleBlink)
+	h.submitQueued(item.text, item.skipIdleFast)
 	return true
 }
 

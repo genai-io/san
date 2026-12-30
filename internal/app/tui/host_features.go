@@ -487,6 +487,7 @@ func (h *Host) handleTrustCommand() {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
+	h.syncVoiceCapability()
 	if h.personas != nil {
 		h.personas.Reload()
 	}

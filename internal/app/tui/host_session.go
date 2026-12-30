@@ -336,6 +336,20 @@ func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive
 		identities = h.agentIdentities
 		memberColors = h.dsk.peerColors
 	}
+	lastReplayedModel := ""
+	fallbackFastResolved := false
+	fallbackFastModel := "Fast model"
+	fallbackFastEffort := ""
+	resolveFallbackFast := func() (string, string) {
+		if !fallbackFastResolved {
+			fallbackFastResolved = true
+			if target, ok := h.resolveFastTarget(); ok {
+				fallbackFastModel = h.fastModelDisplayName(target)
+				fallbackFastEffort = target.ThinkingEffort
+			}
+		}
+		return fallbackFastModel, fallbackFastEffort
+	}
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -386,6 +400,7 @@ func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive
 				um.SetImages(imgs)
 			}
 			h.view.Document.Append(um)
+			lastReplayedModel = "main"
 
 		case core.ChatAssistant:
 			am := chat.NewAssistantMessage(h.thinking)
@@ -487,9 +502,29 @@ func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
-			case strings.HasPrefix(msg.Content, "/blink"):
-				if q, a, badge, ok := chat.ParseBlinkAnnotation(msg.Content); ok {
-					h.view.Document.Append(chat.NewBlinkNoteSettled(q, a, badge))
+			case strings.HasPrefix(msg.Content, "/fast"):
+				if q, a, badge, modelName, effort, ok := chat.ParseFastAnnotationWithModel(msg.Content); ok {
+					if modelName == "" {
+						modelName, effort = resolveFallbackFast()
+					}
+					fastKey := "fast:" + modelName + "\x00" + effort
+					um := chat.NewUserMessage(q)
+					if lastReplayedModel != fastKey {
+						reason := "fast"
+						if badge != "" {
+							reason = badge
+						}
+						um.SetAutoRoute(chat.AutoRouteTransition{Show: true, Model: modelName, Effort: effort, Reason: reason})
+					}
+					lastReplayedModel = fastKey
+					am := chat.NewAssistantMessage(chat.ThinkingHidden)
+					am.AppendText(a)
+					am.Finish(false)
+					h.view.Document.Append(um)
+					h.view.Document.Append(am)
+					if trackLive {
+						h.allAssistants = append(h.allAssistants, am)
+					}
 				} else {
 					h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, msg.Content))
 				}

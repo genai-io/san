@@ -6,45 +6,47 @@ import (
 	"testing"
 )
 
-func TestBlinkSlotAndSettings(t *testing.T) {
-	t.Run("blink slot resolves and merges cleanly", func(t *testing.T) {
+func TestFastSlotAndVoiceSettings(t *testing.T) {
+	t.Run("fast slot resolves and merges cleanly", func(t *testing.T) {
 		base := NewData()
 		base.Models = map[ModelSlot]ModelConfig{
-			SlotBlink: {Model: "anthropic/claude-haiku-4-5", Effort: "low"},
+			SlotFast: {Model: "anthropic/claude-haiku-4-5", Effort: "low"},
 		}
-		if got := base.ResolveModelConfig(SlotBlink); got.Model != "anthropic/claude-haiku-4-5" || got.Effort != "low" {
-			t.Fatalf("SlotBlink = %+v, want haiku low", got)
+		if got := base.ResolveModelConfig(SlotFast); got.Model != "anthropic/claude-haiku-4-5" || got.Effort != "low" {
+			t.Fatalf("SlotFast = %+v, want haiku low", got)
 		}
 
 		ov := NewData()
 		ov.Models = map[ModelSlot]ModelConfig{
-			SlotBlink: {Model: "google/gemini-2.5-flash", Effort: "minimal"},
+			SlotFast: {Model: "google/gemini-2.5-flash", Effort: "minimal"},
 		}
 		merged := mergeSettings(base, ov)
-		if got := merged.ResolveModelConfig(SlotBlink); got.Model != "google/gemini-2.5-flash" || got.Effort != "minimal" {
-			t.Fatalf("merged SlotBlink = %+v, want flash minimal", got)
+		if got := merged.ResolveModelConfig(SlotFast); got.Model != "google/gemini-2.5-flash" || got.Effort != "minimal" {
+			t.Fatalf("merged SlotFast = %+v, want flash minimal", got)
 		}
 	})
 
-	t.Run("blink enabled clone and merge", func(t *testing.T) {
-		tr, fl := true, false
+	t.Run("voice speak clone and merge", func(t *testing.T) {
+		if New(NewData()).VoiceSpeak() {
+			t.Fatal("Settings.VoiceSpeak() should default to false")
+		}
+		speakOn := true
 		base := NewData()
-		base.Blink.Enabled = &tr
-		ov := NewData()
-		ov.Blink.Enabled = &fl
-
+		base.Voice.Speak = &speakOn
 		cloned := base.Clone()
-		*base.Blink.Enabled = false
-		if !cloned.Blink.IsEnabled() {
-			t.Fatal("Clone shared Blink.Enabled pointer")
+		*base.Voice.Speak = false
+		if !cloned.Voice.SpeakEnabled() {
+			t.Fatal("Clone shared Voice.Speak pointer")
+		}
+		if !New(cloned).VoiceSpeak() {
+			t.Fatal("Settings.VoiceSpeak() should be true")
 		}
 
-		merged := mergeSettings(cloned, ov)
-		if merged.Blink.IsEnabled() {
-			t.Fatal("overlay false should override base true")
-		}
-		if New(cloned).BlinkEnabled() != true {
-			t.Fatal("Settings.BlinkEnabled() should be true")
+		speakOff := false
+		ov := NewData()
+		ov.Voice.Speak = &speakOff
+		if mergeSettings(cloned, ov).Voice.SpeakEnabled() {
+			t.Fatal("overlay speak=false should override base true")
 		}
 	})
 

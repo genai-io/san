@@ -67,10 +67,21 @@ type Composer struct {
 	ghostSuggestion   string
 	missionOffer      string
 	promptTarget      string
+	voiceReadyHint    string
+	voiceIndicator    VoiceIndicator
 
 	renderedLines []string
 	promptWidth   int
 	selection     composerSelection
+}
+
+// VoiceIndicator overrides the input row while Push-to-Talk voice recording is
+// active, preserving any underlying composer draft.
+type VoiceIndicator struct {
+	Active bool
+	Badge  string
+	Label  string
+	Hint   string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -179,7 +190,32 @@ func (c *Composer) SetMissionOffer(s string) {
 	c.editor.Changed()
 }
 
+func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
+	if c.voiceIndicator == v {
+		return
+	}
+	if v.Active {
+		c.ClearSelection()
+	}
+	c.voiceIndicator = v
+	c.editor.Changed()
+}
+
+// SetVoiceReadyHint displays a right-aligned idle hint on the input row when
+// Auto mode is active with an audio-capable Fast model (System 1).
+func (c *Composer) SetVoiceReadyHint(hint string) {
+	hint = strings.TrimSpace(hint)
+	if c.voiceReadyHint == hint {
+		return
+	}
+	c.voiceReadyHint = hint
+	c.editor.Changed()
+}
+
 func (c *Composer) HandlePaste(e term.PasteEvent) bool {
+	if c.voiceIndicator.Active {
+		return true
+	}
 	c.ClearSelection()
 	c.ghostSuggestion = ""
 	if e.Text == "" {
@@ -235,6 +271,9 @@ func (c *Composer) ClearSelection() {
 }
 
 func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if c.voiceIndicator.Active {
+		return tui.MouseResult{}
+	}
 	if len(c.renderedLines) == 0 || c.editor.Text() == "" {
 		if e.Type == term.MousePress && e.Button == term.MouseLeft {
 			c.ClearSelection()
@@ -489,6 +528,32 @@ func commandExpectsArgs(cmd string) bool {
 
 func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	th := ctx.ThemeOrDefault()
+	if c.voiceIndicator.Active {
+		badgeStyle := th.Style().Fg(th.Error).Bold()
+		var left strings.Builder
+		left.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
+		if c.voiceIndicator.Label != "" {
+			left.WriteString("  ")
+			left.WriteString(th.Fg(th.TextBright, c.voiceIndicator.Label))
+		}
+		leftStr := left.String()
+		row := leftStr
+		if c.voiceIndicator.Hint != "" {
+			hintPlain := c.voiceIndicator.Hint
+			hintStyled := th.Fg(th.Dim, hintPlain)
+			// Right-align controls with 1-col trailing margin when space allows,
+			// mirroring the idle ◎ Ctrl+Y voice right-edge placement.
+			if gap := width - ansi.Width(leftStr) - ansi.Width(hintPlain) - 1; gap >= 3 {
+				row = leftStr + strings.Repeat(" ", gap) + hintStyled
+			} else {
+				row = leftStr + "  " + th.Fg(th.Dim, "· "+hintPlain)
+			}
+		}
+		row = ansi.Truncate(row, max(1, width), "…")
+		c.promptWidth = 0
+		c.renderedLines = append(c.renderedLines[:0], row)
+		return []string{row}
+	}
 	prefix := ""
 	prefixW := 0
 	if c.promptTarget != "" {
@@ -532,6 +597,16 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	}
 	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
 	c.renderedLines = append(c.renderedLines[:0], lines...)
+	if !c.selection.active && c.voiceReadyHint != "" && len(lines) == 1 {
+		leftW := ansi.Width(lines[0])
+		hintW := ansi.Width(c.voiceReadyHint) + 1
+		if gap := width - leftW - hintW; gap >= 3 {
+			out := make([]string, len(lines))
+			copy(out, lines)
+			out[0] = lines[0] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, c.voiceReadyHint)
+			return out
+		}
+	}
 	if !c.selection.active || len(lines) == 0 {
 		return lines
 	}
@@ -554,6 +629,14 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		}
 	}
 	return out
+}
+
+func styleVoiceReadyHint(th *theme.Theme, hint string) string {
+	// Style "◎ Ctrl+Y voice" with a subtle icon + muted shortcut key + dim label.
+	if before, after, ok := strings.Cut(hint, " voice"); ok {
+		return th.Fg(th.Muted, before) + th.Fg(th.Dim, " voice"+after)
+	}
+	return th.Fg(th.Dim, hint)
 }
 
 func composerSelectionPrefix(th *theme.Theme) string {

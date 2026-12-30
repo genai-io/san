@@ -282,10 +282,10 @@ func TestTrimTranscriptSkipsModeInlineAndRespectsSelectionSearch(t *testing.T) {
 func TestCompactTranscriptManualClearsAndAutoKeepsTail(t *testing.T) {
 	h := newTrimTestHost(t, 40, 50, 80)
 
-	// Settled Blink card still sitting in activeSideNotes must not block compaction cleanup.
-	blinkCard := chat.NewBlinkNoteSettled("q?", "a.", "")
-	h.activeSideNotes = append(h.activeSideNotes, blinkCard)
-	h.appendDocumentNode(blinkCard)
+	// Settled SideNote card still sitting in activeSideNotes must not block compaction cleanup.
+	sideCard := chat.NewSideNoteSettled("q?", "a.")
+	h.activeSideNotes = append(h.activeSideNotes, sideCard)
+	h.appendDocumentNode(sideCard)
 
 	for i := range 30 {
 		h.appendDocumentNode(chat.NewUserMessage(fmt.Sprintf("msg %d", i)))
@@ -319,7 +319,7 @@ func TestCompactTranscriptManualClearsAndAutoKeepsTail(t *testing.T) {
 		t.Fatalf("manual compact doc len=%d allCompacts=%d, want 1 and 1", h.view.Document.Len(), len(h.allCompacts))
 	}
 	if len(h.activeSideNotes) != 0 {
-		t.Fatalf("settled blink card leaked in activeSideNotes: %d", len(h.activeSideNotes))
+		t.Fatalf("settled side note leaked in activeSideNotes: %d", len(h.activeSideNotes))
 	}
 }
 

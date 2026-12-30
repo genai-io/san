@@ -17,7 +17,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/blink"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -109,6 +108,7 @@ type Host struct {
 	activeRoute               string
 	activeRouteReason         string
 	autoAnnounced             bool
+	lastDisplayedModel        string
 	routeState                llm.RouteSessionState
 	thinkingEffort            string
 	thinkingKeywordActive     bool
@@ -131,9 +131,8 @@ type Host struct {
 	routeCancel               context.CancelFunc
 	routeCleanup              func()
 	routeSeq                  uint64
-	blinkBusySeq              uint64
-	blinkExchanges            []blink.Exchange
-	blinkBackendFactory       func(llm.ResolvedModel) blink.Backend
+	autoFast                  autoFastState
+	autoVoice                 autoVoiceState
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -556,6 +555,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			setting.TrustKey(cwd), strings.Join(untrustedFindings, "\n- ")))
 	}
 	h.refreshStatus()
+	h.syncVoiceComposer()
 	return h, nil
 }
 
@@ -667,6 +667,7 @@ func (h *Host) cancelSessionBackgroundContext() {
 }
 
 func (h *Host) cancelSessionBackground() {
+	h.stopAllVoice()
 	h.cancelSessionBackgroundContext()
 	h.cancelCompaction()
 	h.cancelBranchSummary()
@@ -740,6 +741,11 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
+	// Still allow Ctrl+Y to cancel an active voice session as defense-in-depth.
+	if (h.promptActive() || h.activeOverlay != nil) && h.autoVoice.phase != voiceIdle && strings.EqualFold(e.String(), "ctrl+y") {
+		h.cancelVoice(h.voiceCancelMessage())
+		return true
+	}
 	if h.promptActive() {
 		if h.handleDeskPromptActiveKey(e) {
 			return true
@@ -753,6 +759,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			return true
 		}
 		return false
+	}
+	if h.handleVoiceKey(e) {
+		return true
 	}
 	if h.handleDeskGlobalKey(e) {
 		return true
@@ -1173,8 +1182,8 @@ func (h *Host) resetSessionScopedState() {
 	h.routeState = llm.RouteSessionState{}
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
-	h.blinkExchanges = nil
-	h.blinkBusySeq++
+	h.lastDisplayedModel = ""
+	h.autoFast.reset()
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil
@@ -1307,6 +1316,13 @@ func (h *Host) refreshStatus() {
 		modelName = h.physicalModelDisplayName()
 	}
 	autoPending := autoActive && !h.autoAnnounced && h.contextTokens == 0 && modelName != ""
+	if h.view.Wait != nil && !h.routing {
+		if autoActive && !autoPending && modelName != "" {
+			h.view.Wait.SetModel(modelName)
+		} else {
+			h.view.Wait.SetModel("")
+		}
+	}
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
@@ -1532,6 +1548,9 @@ func (h *Host) persistAnnotation(text string) {
 }
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
+	if h.autoVoice.phase == voiceRecording {
+		h.cancelVoice("")
+	}
 	h.dismissOverlay()
 	if h.view != nil && h.view.Suggestions != nil {
 		h.view.Suggestions.Clear()
@@ -1614,6 +1633,9 @@ func (h *Host) promptActive() bool {
 }
 
 func (h *Host) showDockedPrompt(comp tui.Component) {
+	if h.autoVoice.phase == voiceRecording {
+		h.cancelVoice("Recording cancelled")
+	}
 	h.dismissOverlay()
 	if h.view == nil || h.view.Prompt == nil {
 		return

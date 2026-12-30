@@ -8,7 +8,7 @@ Slash commands are typed directly in the TUI input box. They trigger local UI ac
 |---------|----------|
 | `/quota` | Show the current model’s latest subscription quota snapshot (the same reading as the status bar); does not send a model request |
 | `/models` | Select model and manage provider connections |
-| `/blink` | Toggle Blink fast brain (System 1 quick reply, mid-turn steer/interrupt, and unified Auto routing); `/blink on\|off\|model` |
+| `/voice` | Start Push-to-Talk voice input (`Ctrl+Y`, in Auto mode when Fast model supports audio); `/voice speak [on\|off]` |
 | `/persona` | Switch the active persona (alias: `/identity`) |
 | `/clear` | Clear chat history |
 | `/tree` | Browse session history and switch branches (`Space`/`Ctrl+O` inspect, `Enter` switch, `Ctrl+S` summarize with optional focus, `Ctrl+L` label, `Ctrl+F` fork, `Ctrl+E` export, `Tab` filter; subcommands: `/tree switch`, `summarize`, `label`, `fork`) |
