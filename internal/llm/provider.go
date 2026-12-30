@@ -317,6 +317,9 @@ func streamComplete(ctx context.Context, provider Provider, model string, messag
 		sb        strings.Builder
 	)
 	for ev, err := range seq {
+		if ev.Response != nil {
+			finalResp = ev.Response
+		}
 		if err != nil {
 			streamErr = err
 			break
@@ -329,11 +332,17 @@ func streamComplete(ctx context.Context, provider Provider, model string, messag
 					onText(ev.Block.Text)
 				}
 			}
-		case ai.EventDone:
-			if ev.Response != nil {
-				finalResp = ev.Response
-			}
 		}
+	}
+
+	if streamErr == nil && finalResp != nil && finalResp.Err != nil {
+		streamErr = finalResp.Err
+	}
+	if finalResp == nil && sb.Len() > 0 {
+		finalResp = &CompletionResponse{Content: ai.Content{ai.TextBlock(sb.String())}}
+	}
+	if streamErr == nil && finalResp == nil {
+		streamErr = errors.New("llm: stream ended without response")
 	}
 
 	if finish != nil {
@@ -347,13 +356,7 @@ func streamComplete(ctx context.Context, provider Provider, model string, messag
 		}
 		return CompletionResponse{}, streamErr
 	}
-	if finalResp != nil {
-		return *finalResp, nil
-	}
-	if sb.Len() > 0 {
-		return CompletionResponse{Content: ai.Content{ai.TextBlock(sb.String())}}, nil
-	}
-	return CompletionResponse{}, nil
+	return *finalResp, nil
 }
 
 // callOptions turns San's per-call settings into the SDK's options.

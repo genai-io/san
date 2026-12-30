@@ -430,7 +430,7 @@ test('every model purpose labels its request and response consistently',async()=
   const v=await viewer();v.openSession('native');
   const purposes=[['turn',''],['btw','By the Way',true],['recall','Auto Memory',true,'Recall'],
     ['memory-update','Auto Memory',true,'Update'],['auto-skill','Auto Skill',true,'Review'],
-    ['recap','Recap',true],['suggest','Suggestion',true],
+    ['recap','Recap',true],['suggest','Suggestion',true],['blink','Blink',true],
     ['judge','Judge Side'],['flow','Flow Draft',true],['autopilot','AutoPilot',true],
     ['group','Group Side'],['compaction','Compaction'],['hook','Hook'],['new-purpose','new-purpose']];
   v.ingestBatch(batch(1,purposes.flatMap(([purpose],i)=>{

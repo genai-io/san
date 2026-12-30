@@ -57,7 +57,11 @@ func (p *streamParser) Feed(chunk string) {
 		p.resolveHeader(line)
 		p.buf.Reset()
 		if rest != "" {
-			p.emitBody(rest)
+			if p.body.Len() > 0 {
+				p.emitBody("\n" + rest)
+			} else {
+				p.emitBody(rest)
+			}
 		}
 		return
 	}

@@ -307,10 +307,15 @@ func UpdateAutoPilotAt(cfg AutoPilotSettings, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) { d.AutoPilot = cfg })
 }
 
-// UserModelSlot reads one model slot strictly from user settings
-// (~/.san/settings.json), ignoring project/local overlays.
+// UserModelSlot reads one model slot strictly from the user-level settings file
+// (~/.san/settings.json), never merging project or local overlays.
 func UserModelSlot(slot ModelSlot) ModelConfig {
-	d, err := Load()
+	l := NewLoader()
+	dir := l.dir(ScopeUser)
+	if dir == "" {
+		return ModelConfig{}
+	}
+	d, err := l.LoadFile(filepath.Join(dir, "settings.json"))
 	if err != nil || d == nil {
 		return ModelConfig{}
 	}
@@ -356,10 +361,10 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 		if d.Models == nil {
 			d.Models = make(map[ModelSlot]ModelConfig)
 		}
-		if slot == SlotBlink {
+		if slot == SlotBlink || slot == SlotRouter {
 			delete(d.Models, SlotRouter)
-		} else if slot == SlotRouter {
-			delete(d.Models, SlotBlink)
+			d.Models[SlotBlink] = n
+			return
 		}
 		d.Models[slot] = n
 	})

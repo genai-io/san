@@ -60,35 +60,38 @@ func repairCompositeModelSelection(store *llm.Store) {
 func (h *Host) resolveInitialModel(store *llm.Store) {
 	repairCompositeModelSelection(store)
 
-	resolved, ok := llm.ResolveProvider(context.Background(), store)
-	if ok {
-		pid, auth := parseModelCacheKey(store, resolved.Provider.Name())
-		if resolved.AuthMethod != "" {
-			auth = resolved.AuthMethod
-		}
+	if !h.isDeskHost() {
+		resolved, ok := llm.ResolveProvider(context.Background(), store)
+		if ok {
+			pid, auth := parseModelCacheKey(store, resolved.Provider.Name())
+			if resolved.AuthMethod != "" {
+				auth = resolved.AuthMethod
+			}
 
-		modelID := resolved.ModelID
-		if modelID == "" {
-			// ResolveProvider fell back to another connected provider because the
-			// saved model's provider was unavailable. Never pair that fallback
-			// provider with an incompatible model ID from a different vendor.
-			modelID = setting.DefaultModel(string(pid), string(auth))
+			modelID := resolved.ModelID
 			if modelID == "" {
-				if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
-					modelID = cached[0].ID
+				// ResolveProvider fell back to another connected provider because the
+				// saved model's provider was unavailable. Never pair that fallback
+				// provider with an incompatible model ID from a different vendor.
+				modelID = setting.DefaultModel(string(pid), string(auth))
+				if modelID == "" {
+					if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
+						modelID = cached[0].ID
+					}
+				}
+			}
+
+			h.provider = resolved.Provider
+			if modelID != "" {
+				h.currentModel = &llm.CurrentModelInfo{
+					Provider:   pid,
+					AuthMethod: auth,
+					ModelID:    modelID,
 				}
 			}
 		}
-
-		h.provider = resolved.Provider
-		if modelID != "" {
-			h.currentModel = &llm.CurrentModelInfo{
-				Provider:   pid,
-				AuthMethod: auth,
-				ModelID:    modelID,
-			}
-		}
 	}
+
 	slot := h.activeMainSlot()
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
 		isAuto := setting.IsAutoModel(modelFlag)
@@ -120,69 +123,10 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			}
 		}
 	} else if h.isDeskHost() {
-		// Desk model is strictly user-scoped (models.desk, falling back to
-		// models.blink) so project .san/settings.json or .san/providers.json
+		// Desk model is strictly user-scoped (models.desk -> models.blink ->
+		// user default provider) so project .san/settings.json or .san/providers.json
 		// never override san desk.
-		resolveSlot := setting.SlotDesk
-		cfg := setting.UserModelSlot(setting.SlotDesk)
-		if (cfg.IsZero() || cfg.IsInherit()) && h.settings != nil {
-			cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotDesk)
-		}
-		if cfg.IsZero() || cfg.IsInherit() {
-			if blinkCfg := setting.UserModelSlot(setting.SlotBlink); !blinkCfg.IsZero() && !blinkCfg.IsInherit() && !setting.IsAutoModel(blinkCfg.Model) {
-				resolveSlot = setting.SlotBlink
-				cfg = blinkCfg
-			} else if h.settings != nil {
-				if blinkCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotBlink); !blinkCfg.IsZero() && !blinkCfg.IsInherit() && !setting.IsAutoModel(blinkCfg.Model) {
-					resolveSlot = setting.SlotBlink
-					cfg = blinkCfg
-				}
-			}
-		}
-		if cfg.IsZero() || cfg.IsInherit() {
-			// Avoid inheriting a project-local providers.json override; prefer user default.
-			if store != nil {
-				if udef := store.UserDefaultModel(); udef != nil && udef.ModelID != "" && udef.Provider != "" {
-					auth := udef.AuthMethod
-					if auth == "" {
-						auth = store.ConnectionAuthMethod(udef.Provider)
-					}
-					cfg = setting.ModelConfig{Model: llm.FormatModelRef(udef.Provider, auth, udef.ModelID)}
-				}
-			}
-		}
-		if !cfg.IsZero() && !cfg.IsInherit() {
-			isAuto := setting.IsAutoModel(cfg.Model)
-			if mainResolved, rerr := h.routeSlot(resolveSlot, cfg); rerr != nil {
-				log.Logger().Warn("configured desk model unavailable", zap.String("slot", string(resolveSlot)), zap.Error(rerr))
-				h.statusMsg = fmt.Sprintf("models.%s unavailable: %v", resolveSlot, rerr)
-				if isAuto || cfg.Strict {
-					if isAuto {
-						h.activeRoute = setting.AutoRouteName
-					}
-					h.activeRouteReason = ""
-					h.routeState = llm.RouteSessionState{}
-					h.provider = nil
-					h.currentModel = nil
-				}
-			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
-				h.provider = mainResolved.Provider
-				h.currentModel = mainResolved.CurrentModelInfo()
-				if mainResolved.ThinkingEffort != "" {
-					h.thinkingEffort = mainResolved.ThinkingEffort
-				}
-				if mainResolved.RouteName != "" {
-					h.activeRoute = mainResolved.RouteName
-					h.activeRouteReason = mainResolved.RouteReason
-					h.routeState = llm.RouteSessionState{
-						RouteName:       mainResolved.RouteName,
-						Active:          mainResolved,
-						ActiveTier:      mainResolved.RouteTier,
-						ActiveCandidate: mainResolved.RouteCandidate,
-					}
-				}
-			}
-		}
+		h.resolveDeskInitialModel(store)
 	} else if h.settings != nil {
 		if cfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); !cfg.IsZero() && !cfg.IsInherit() {
 			isAuto := setting.IsAutoModel(cfg.Model)
@@ -825,15 +769,101 @@ func (h *Host) openModelPicker() {
 	h.showCardOverlaySized(picker, 98, 220, 96)
 }
 
+func (h *Host) resolveDeskDefaultConfig(store *llm.Store) (setting.ModelSlot, setting.ModelConfig) {
+	if cfg := setting.UserModelSlot(setting.SlotDesk); !cfg.IsZero() && !cfg.IsInherit() {
+		return setting.SlotDesk, cfg
+	}
+	if blinkCfg := setting.UserModelSlot(setting.SlotBlink); !blinkCfg.IsZero() && !blinkCfg.IsInherit() && !setting.IsAutoModel(blinkCfg.Model) {
+		return setting.SlotBlink, blinkCfg
+	}
+	if store != nil {
+		if udef := store.UserDefaultModel(); udef != nil && udef.ModelID != "" && udef.Provider != "" {
+			auth := udef.AuthMethod
+			if auth == "" {
+				auth = store.ConnectionAuthMethod(udef.Provider)
+			}
+			return setting.SlotDesk, setting.ModelConfig{Model: llm.FormatModelRef(udef.Provider, auth, udef.ModelID)}
+		}
+	}
+	return setting.SlotDesk, setting.ModelConfig{}
+}
+
+func (h *Host) resolveDeskInitialModel(store *llm.Store) {
+	resolveSlot, cfg := h.resolveDeskDefaultConfig(store)
+	if !cfg.IsZero() && !cfg.IsInherit() {
+		isAuto := setting.IsAutoModel(cfg.Model)
+		if mainResolved, rerr := h.routeSlot(resolveSlot, cfg); rerr != nil {
+			log.Logger().Warn("configured desk model unavailable", zap.String("slot", string(resolveSlot)), zap.Error(rerr))
+			h.statusMsg = fmt.Sprintf("models.%s unavailable: %v", resolveSlot, rerr)
+			if isAuto || cfg.Strict {
+				if isAuto {
+					h.activeRoute = setting.AutoRouteName
+				}
+				h.activeRouteReason = ""
+				h.routeState = llm.RouteSessionState{}
+				h.provider = nil
+				h.currentModel = nil
+				return
+			}
+		} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
+			h.provider = mainResolved.Provider
+			h.currentModel = mainResolved.CurrentModelInfo()
+			if mainResolved.ThinkingEffort != "" {
+				h.thinkingEffort = mainResolved.ThinkingEffort
+			}
+			if mainResolved.RouteName != "" {
+				h.activeRoute = mainResolved.RouteName
+				h.activeRouteReason = mainResolved.RouteReason
+				h.routeState = llm.RouteSessionState{
+					RouteName:       mainResolved.RouteName,
+					Active:          mainResolved,
+					ActiveTier:      mainResolved.RouteTier,
+					ActiveCandidate: mainResolved.RouteCandidate,
+				}
+			}
+			return
+		}
+	}
+	// Last resort when no user-level desk/blink/default model exists: open the
+	// first connected provider without honoring a project-local model override.
+	if store == nil {
+		return
+	}
+	conns := store.Connections()
+	for _, key := range slices.Sorted(maps.Keys(conns)) {
+		conn := conns[key]
+		pid, auth := parseModelCacheKey(store, key)
+		if conn.AuthMethod != "" {
+			auth = conn.AuthMethod
+		}
+		prov, err := llm.GetProvider(context.Background(), pid, auth)
+		if err != nil {
+			continue
+		}
+		modelID := setting.DefaultModel(string(pid), string(auth))
+		if modelID == "" {
+			if cached, ok := store.CachedModels(pid, auth); ok && len(cached) > 0 {
+				modelID = cached[0].ID
+			}
+		}
+		h.provider = prov
+		if modelID != "" {
+			h.currentModel = &llm.CurrentModelInfo{
+				Provider:   pid,
+				AuthMethod: auth,
+				ModelID:    modelID,
+			}
+		}
+		return
+	}
+}
+
 func (h *Host) applyMainSlotLive() {
 	if h.settings == nil {
 		return
 	}
 	if h.isDeskHost() {
-		cfg := setting.UserModelSlot(setting.SlotDesk)
-		if cfg.IsZero() {
-			cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotDesk)
-		}
+		resolveSlot, cfg := h.resolveDeskDefaultConfig(h.store)
 		if cfg.IsZero() || cfg.IsInherit() {
 			if h.activeRoute != "" {
 				h.activeRoute = ""
@@ -851,7 +881,7 @@ func (h *Host) applyMainSlotLive() {
 			}
 			return
 		}
-		resolved, err := h.routeSlot(setting.SlotDesk, cfg)
+		resolved, err := h.routeSlot(resolveSlot, cfg)
 		if err != nil || resolved.Provider == nil || resolved.ModelID == "" {
 			return
 		}

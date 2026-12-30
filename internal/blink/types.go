@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/session"
 )
 
 type Action string
@@ -54,13 +55,14 @@ type BusyRequest struct {
 }
 
 type Decision struct {
-	Action   Action
-	Text     string
-	Choice   int // 1-based Auto pool choice when Action == ActionDelegate and AutoPlan != nil
-	Reason   string
-	Elapsed  time.Duration
-	ModelID  string
-	Fallback bool
+	Action    Action
+	Text      string
+	Choice    int // 1-based Auto pool choice when Action == ActionDelegate and AutoPlan != nil
+	Reason    string
+	Elapsed   time.Duration
+	ModelID   string
+	Fallback  bool
+	Recording *session.Completion
 }
 
 // Exchange records one completed Blink reply/clarify interaction so the next

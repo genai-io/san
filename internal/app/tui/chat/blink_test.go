@@ -31,6 +31,12 @@ func TestBlinkSideNoteStreamingAndReplay(t *testing.T) {
 		t.Fatalf("ParseBlinkAnnotation = (%q, %q, %q, %v)", q, a, badge, ok)
 	}
 
+	rawMulti := BlinkAnnotation("line1\n\nline2", "answer body", "")
+	qm, am, bm, okm := ParseBlinkAnnotation(rawMulti)
+	if !okm || strings.Contains(qm, "\n\n") || am != "answer body" || bm != "" {
+		t.Fatalf("multiline ParseBlinkAnnotation = (%q, %q, %q, %v)", qm, am, bm, okm)
+	}
+
 	replayed := NewBlinkNoteSettled(q, a, badge)
 	repOut := ansi.Strip(strings.Join(replayed.Render(ctx, 80), "\n"))
 	if !strings.Contains(repOut, "clarify") || !strings.Contains(repOut, "Clarify scope?") {

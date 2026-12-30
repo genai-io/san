@@ -309,8 +309,14 @@ func mergeModels(base, overlay map[ModelSlot]ModelConfig) map[ModelSlot]ModelCon
 	}
 	out := make(map[ModelSlot]ModelConfig, len(base)+len(overlay))
 	maps.Copy(out, base)
+	// Deterministic alias precedence: if overlay defines both SlotBlink and
+	// legacy SlotRouter, SlotBlink always wins regardless of map iteration order.
+	overlayHasBlink := !overlay[SlotBlink].IsZero()
 	for slot, cfg := range overlay {
 		if cfg.IsZero() {
+			continue
+		}
+		if slot == SlotRouter && overlayHasBlink {
 			continue
 		}
 		if slot == SlotBlink {

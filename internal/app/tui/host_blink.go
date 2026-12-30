@@ -2,15 +2,20 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/blink"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/reminder"
+	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
@@ -25,7 +30,12 @@ func (h *Host) resolveBlinkTarget() (llm.ResolvedModel, bool) {
 	if h.settings == nil {
 		return llm.ResolvedModel{}, false
 	}
-	cfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotBlink)
+	var cfg setting.ModelConfig
+	if h.isDeskHost() {
+		cfg = setting.UserModelSlot(setting.SlotBlink)
+	} else {
+		cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotBlink)
+	}
 	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
 		return llm.ResolvedModel{}, false
 	}
@@ -52,6 +62,40 @@ func (h *Host) blinkBackend(target llm.ResolvedModel) blink.Backend {
 	}
 }
 
+func (h *Host) removeActiveSideNote(note *chat.SideNote) {
+	if note == nil {
+		return
+	}
+	if idx := slices.Index(h.activeSideNotes, note); idx >= 0 {
+		h.activeSideNotes = slices.Delete(h.activeSideNotes, idx, idx+1)
+	}
+}
+
+func (h *Host) hasPendingImages(text string) bool {
+	if len(h.pendingImages) == 0 {
+		return false
+	}
+	for _, m := range core.InlineImageTokenRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		if id, err := strconv.Atoi(m[1]); err == nil {
+			if _, ok := h.pendingImages[id]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Host) finishBlinkRecording(rec *session.Completion, annotationText string) {
+	if rec != nil {
+		_ = aside.FinishChange(context.Background(), rec, annotationText, nil)
+		return
+	}
+	h.persistAnnotation(annotationText)
+}
+
 func (h *Host) handleBlinkCommand(rawArgs string) {
 	arg := strings.ToLower(strings.TrimSpace(rawArgs))
 	switch arg {
@@ -64,7 +108,7 @@ func (h *Host) handleBlinkCommand(rawArgs string) {
 	case "model", "models":
 		h.openModelPicker()
 		if h.engine != nil {
-			h.showStatus("Configure Blink fast model in Auto → Routing (or settings.json models.blink)")
+			h.showStatus("Configure Fast model (System 1) in /models → Auto")
 		}
 	default:
 		h.addAnnotation(chat.AnnotationInfo, "Usage: /blink [on|off|model]")
@@ -74,7 +118,7 @@ func (h *Host) handleBlinkCommand(rawArgs string) {
 func (h *Host) setBlinkEnabled(enable bool) {
 	if enable {
 		if _, ok := h.resolveBlinkTarget(); !ok {
-			h.addAnnotation(chat.AnnotationWarning, "Blink needs a fast model. Pick a Router/Blink model in /models → Auto (or set models.blink).")
+			h.addAnnotation(chat.AnnotationWarning, "Blink needs a fast model. Configure Fast model (System 1) in /models → Auto (or set models.blink).")
 			h.openModelPicker()
 			return
 		}
@@ -207,7 +251,7 @@ func (h *Host) attachBlinkReminder() {
 }
 
 func (h *Host) handleBusyBlink(text string) bool {
-	if !h.blinkEnabled() {
+	if !h.blinkEnabled() || h.routing || h.hasPendingImages(text) {
 		return false
 	}
 	target, ok := h.resolveBlinkTarget()
@@ -219,8 +263,8 @@ func (h *Host) handleBusyBlink(text string) bool {
 		Input:    text,
 		Snapshot: h.buildBlinkSnapshot(true),
 	}
-	images := h.capturePendingImages(text)
 	owner := h.session
+	startTurnCount := h.routeState.TurnCount
 	h.blinkBusySeq++
 	seq := h.blinkBusySeq
 	h.recordInputHistory(text, false)
@@ -238,6 +282,13 @@ func (h *Host) handleBusyBlink(text string) bool {
 		}
 		return card
 	}
+	discardCard := func() {
+		if card != nil {
+			h.removeActiveSideNote(card)
+			h.removeDocumentNode(card)
+			card = nil
+		}
+	}
 
 	parentCtx := h.sessionBackgroundContext()
 	run := func() {
@@ -246,15 +297,16 @@ func (h *Host) handleBusyBlink(text string) bool {
 				if action != blink.ActionReply {
 					return
 				}
-				if h.engine != nil {
-					h.engine.Update(func() {
-						if h.session != owner || h.blinkBusySeq != seq {
-							return
-						}
-						ensureCard()
-					})
-				} else {
+				apply := func() {
+					if h.session != owner || h.blinkBusySeq != seq {
+						return
+					}
 					ensureCard()
+				}
+				if h.engine != nil {
+					h.engine.Update(apply)
+				} else {
+					apply()
 				}
 			},
 			OnDelta: func(delta string) {
@@ -277,14 +329,19 @@ func (h *Host) handleBusyBlink(text string) bool {
 			},
 		})
 		finish := func() {
-			if h.session != owner {
+			if h.session != owner || h.blinkBusySeq != seq {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardCard()
 				return
 			}
 			if err != nil || dec.Fallback {
-				if card != nil {
-					h.removeDocumentNode(card)
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
 				}
-				h.pendingQueue.push(text, images)
+				discardCard()
+				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.redraw()
 				return
@@ -293,29 +350,33 @@ func (h *Host) handleBusyBlink(text string) bool {
 			case blink.ActionReply:
 				c := ensureCard()
 				c.SetAnswer(dec.Text, false)
-				h.persistAnnotation(chat.BlinkAnnotation(text, dec.Text, ""))
+				h.removeActiveSideNote(c)
+				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(text, dec.Text, ""))
 				h.recordBlinkExchange(blink.Exchange{Question: text, Answer: dec.Text, Action: blink.ActionReply})
 				h.redraw()
 			case blink.ActionInterrupt:
-				if card != nil {
-					h.removeDocumentNode(card)
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
 				}
+				discardCard()
 				h.appendDocumentNode(chat.NewBlinkActionAnnotation("interrupted current turn"))
-				h.skipNextIdleBlink = true
-				if h.foregroundBusy() {
-					h.pendingQueue.push(text, images)
+				if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
+					h.pendingQueue.pushFront(text, nil, true)
 					h.refreshQueuePreview()
 					h.Interrupt()
+				} else if h.foregroundBusy() {
+					h.pendingQueue.push(text, nil)
+					h.refreshQueuePreview()
 				} else {
-					h.restoreQueuedImages(images)
-					h.executeSubmission(text, true)
+					h.executeSubmission(text, true, true)
 				}
 				h.redraw()
 			default: // ActionSteer
-				if card != nil {
-					h.removeDocumentNode(card)
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
 				}
-				h.pendingQueue.push(text, images)
+				discardCard()
+				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.appendDocumentNode(chat.NewBlinkActionAnnotation("queued for next step"))
 				h.redraw()
@@ -337,10 +398,6 @@ func (h *Host) handleBusyBlink(text string) bool {
 }
 
 func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachment, onDelegate func(preRouted *llm.ResolvedModel)) bool {
-	if h.skipNextIdleBlink {
-		h.skipNextIdleBlink = false
-		return false
-	}
 	if !h.blinkEnabled() {
 		return false
 	}
@@ -361,8 +418,12 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 	if h.activeRoute != "" {
 		prevMain = h.mainTarget()
 		autoOuterCfg = setting.ModelConfig{Model: h.activeRoute, Strict: true}
-		if h.settings != nil {
-			if mainCfg := h.settings.Snapshot().ResolveModelConfig(h.activeMainSlot()); setting.IsAutoModel(mainCfg.Model) {
+		if h.isDeskHost() {
+			if deskCfg := setting.UserModelSlot(setting.SlotDesk); setting.IsAutoModel(deskCfg.Model) {
+				autoOuterCfg = deskCfg
+			}
+		} else if h.settings != nil {
+			if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
 				autoOuterCfg = mainCfg
 			}
 		}
@@ -391,18 +452,26 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 		AutoPlan:  autoPlan,
 	}
 
+	var card *chat.SideNote
+	discardCard := func() {
+		if card != nil {
+			h.removeActiveSideNote(card)
+			h.removeDocumentNode(card)
+			card = nil
+		}
+	}
+
 	blinkCtx, blinkCancel := context.WithCancel(h.sessionBackgroundContext())
 	h.routeSeq++
 	seq := h.routeSeq
 	h.routing = true
 	h.routeCancel = blinkCancel
-	h.routeCleanup = nil
+	h.routeCleanup = discardCard
 	owner := h.session
 	h.streaming = true
 	h.view.Wait.Start("Blink…")
 	h.redraw()
 
-	var card *chat.SideNote
 	ensureCard := func(action blink.Action) *chat.SideNote {
 		badge := ""
 		if action == blink.ActionClarify {
@@ -460,37 +529,53 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 		})
 
 		var preRouted *llm.ResolvedModel
-		if (err == nil && dec.Action == blink.ActionDelegate) && autoPlan != nil {
+		willDelegate := err != nil || dec.Fallback || dec.Action == blink.ActionDelegate
+		if willDelegate && autoPlan != nil && !errors.Is(err, context.Canceled) {
 			desiredIdx := 0
 			classified := false
-			reason := dec.Reason
-			if dec.Choice >= 1 && dec.Choice <= len(autoPlan.Candidates) {
-				desiredIdx = dec.Choice - 1
-				classified = true
-				if reason == "" {
-					reason = "router"
+			reason := "fallback"
+			if err == nil && !dec.Fallback && dec.Action == blink.ActionDelegate {
+				reason = dec.Reason
+				if dec.Choice >= 1 && dec.Choice <= len(autoPlan.Candidates) {
+					desiredIdx = dec.Choice - 1
+					classified = true
+					if reason == "" {
+						reason = "router"
+					}
+				} else if len(autoPlan.Candidates) == 1 {
+					classified = true
+					if reason == "" {
+						reason = "default"
+					}
+				} else {
+					reason = "fallback"
 				}
-			} else if len(autoPlan.Candidates) == 1 {
-				classified = true
-				if reason == "" {
-					reason = "default"
-				}
-			} else {
-				reason = "fallback"
 			}
-			if resolved, rerr := h.modelRouter().ResolveAutoPoolChoice(blinkCtx, *autoPlan, autoOuterCfg, autoReq, prevMain, desiredIdx, reason, classified); rerr == nil {
+			resolveCtx := blinkCtx
+			if resolveCtx.Err() != nil {
+				resolveCtx = h.sessionBackgroundContext()
+			}
+			if resolved, rerr := h.modelRouter().ResolveAutoPoolChoice(resolveCtx, *autoPlan, autoOuterCfg, autoReq, prevMain, desiredIdx, reason, classified); rerr == nil {
 				preRouted = &resolved
 			}
 		}
 
 		finish := func() {
 			if h.routeSeq != seq {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardCard()
 				return
 			}
 			h.routeCancel = nil
 			h.routeCleanup = nil
 			h.routing = false
 			if h.session != owner || !h.streaming {
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardCard()
 				return
 			}
 			if err == nil && !dec.Fallback && (dec.Action == blink.ActionReply || dec.Action == blink.ActionClarify) {
@@ -500,9 +585,10 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				}
 				c := ensureCard(dec.Action)
 				c.SetAnswer(dec.Text, false)
+				h.removeActiveSideNote(c)
 				h.streaming = false
 				h.view.Wait.Stop()
-				h.persistAnnotation(chat.BlinkAnnotation(display, dec.Text, badge))
+				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(display, dec.Text, badge))
 				h.recordBlinkExchange(blink.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
 				h.syncDeskState()
 				h.refreshStatus()
@@ -510,9 +596,10 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				h.redraw()
 				return
 			}
-			if card != nil {
-				h.removeDocumentNode(card)
+			if dec.Recording != nil {
+				_ = dec.Recording.Close()
 			}
+			discardCard()
 			h.streaming = false
 			h.view.Wait.Stop()
 			onDelegate(preRouted)

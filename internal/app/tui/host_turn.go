@@ -94,7 +94,7 @@ func (h *Host) Submit(raw string) {
 
 // submitQueued executes a previously queued prompt when released in the
 // background, preserving any draft or history recall active in the composer.
-func (h *Host) submitQueued(raw string) {
+func (h *Host) submitQueued(raw string, skipIdleBlink bool) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return
@@ -103,10 +103,11 @@ func (h *Host) submitQueued(raw string) {
 		h.engine.Stop()
 		return
 	}
-	h.executeSubmission(text, true)
+	h.executeSubmission(text, true, skipIdleBlink)
 }
 
-func (h *Host) executeSubmission(text string, background bool) {
+func (h *Host) executeSubmission(text string, background bool, skipIdleBlink ...bool) {
+	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
 	if strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			h.recordInputHistory(text, background)
@@ -127,14 +128,15 @@ func (h *Host) executeSubmission(text string, background bool) {
 		return
 	}
 
-	if h.dispatchTurnWithDisplay(text, text) {
+	if h.dispatchTurnWithDisplay(text, text, skipBlink) {
 		h.recordInputHistory(text, background)
 	}
 }
 
 type queuedPrompt struct {
-	text   string
-	images map[int]core.Attachment
+	text          string
+	images        map[int]core.Attachment
+	skipIdleBlink bool
 }
 
 type promptQueue struct {
@@ -155,6 +157,11 @@ func (q *promptQueue) peek() (string, bool) {
 
 func (q *promptQueue) push(text string, images map[int]core.Attachment) {
 	q.items = append(q.items, queuedPrompt{text: text, images: images})
+	q.nonEmpty.Store(true)
+}
+
+func (q *promptQueue) pushFront(text string, images map[int]core.Attachment, skipIdleBlink bool) {
+	q.items = append([]queuedPrompt{{text: text, images: images, skipIdleBlink: skipIdleBlink}}, q.items...)
 	q.nonEmpty.Store(true)
 }
 
@@ -303,7 +310,8 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	return true
 }
 
-func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
+func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bool) bool {
+	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
@@ -438,7 +446,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 		})
 	}
 
-	if h.tryIdleBlink(content, display, attachments, launchMain) {
+	if !skipBlink && h.tryIdleBlink(content, display, attachments, launchMain) {
 		return true
 	}
 	launchMain(nil)
@@ -591,7 +599,7 @@ func (h *Host) Interrupt() {
 	if h.autopilotDeciding {
 		h.cancelAutopilot()
 		h.pauseMission()
-		h.engine.RequestRender()
+		h.redraw()
 		return
 	}
 	if !h.streaming {
@@ -630,7 +638,7 @@ func (h *Host) Interrupt() {
 	if receipt == nil {
 		h.drainPendingQueue()
 	}
-	h.engine.RequestRender()
+	h.redraw()
 }
 
 func (h *Host) ensureRuntime() error {
@@ -1346,7 +1354,7 @@ func (h *Host) drainPendingQueue() bool {
 	}
 	h.restoreQueuedImages(item.images)
 	h.refreshQueuePreview()
-	h.submitQueued(item.text)
+	h.submitQueued(item.text, item.skipIdleBlink)
 	return true
 }
 

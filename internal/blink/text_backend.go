@@ -73,6 +73,12 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 			admission = append(admission, adm)
 		}
 	}
+	handedOff := false
+	defer func() {
+		if recording != nil && !handedOff {
+			_ = recording.Close()
+		}
+	}()
 
 	parser := newStreamParser(mode, maxPool, cb)
 	_, err := b.Client.StreamCompleteUncached(
@@ -83,9 +89,6 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 		parser.Feed,
 		admission...,
 	)
-	if recording != nil {
-		_ = recording.Close()
-	}
 	if err != nil {
 		return Decision{
 			Action:   fallbackAction,
@@ -99,5 +102,9 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 	dec := parser.Finish()
 	dec.Elapsed = time.Since(start)
 	dec.ModelID = b.Client.ModelID()
+	if recording != nil && !dec.Fallback && (dec.Action == ActionReply || dec.Action == ActionClarify) {
+		dec.Recording = recording
+		handedOff = true
+	}
 	return dec, nil
 }

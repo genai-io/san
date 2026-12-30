@@ -65,6 +65,19 @@ func TestStreamParserIdleAndBusy(t *testing.T) {
 		}
 	})
 
+	t.Run("inline reply body preserves newline before second line", func(t *testing.T) {
+		var streamed strings.Builder
+		p := newStreamParser(modeIdle, 0, StreamCallbacks{
+			OnDelta: func(d string) { streamed.WriteString(d) },
+		})
+		p.Feed("REPLY Go 1.21\nadded sync.OnceFunc.")
+		dec := p.Finish()
+		want := "Go 1.21\nadded sync.OnceFunc."
+		if dec.Action != ActionReply || dec.Text != want || streamed.String() != want {
+			t.Fatalf("got dec=%+v streamed=%q, want %q", dec, streamed.String(), want)
+		}
+	})
+
 	t.Run("idle delegate parses pool choice and reason without streaming", func(t *testing.T) {
 		var dir Action
 		var dirChoice int

@@ -1,6 +1,11 @@
 package setting
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestBlinkSlotLegacyRouterAliasAndMerge(t *testing.T) {
 	t.Run("router falls back to blink and vice versa", func(t *testing.T) {
@@ -88,6 +93,55 @@ func TestBlinkSlotLegacyRouterAliasAndMerge(t *testing.T) {
 		d.Models[SlotBranchSummary] = ModelConfig{Model: "google/gemini-2.5-flash"}
 		if got := d.ResolveModelConfig(SlotBranchSummary); got.Model != "google/gemini-2.5-flash" {
 			t.Fatalf("explicit SlotBranchSummary = %+v, want flash", got)
+		}
+	})
+
+	t.Run("user model slot ignores project settings", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		if err := UpdateModelSlotAt(SlotDesk, ModelConfig{Model: "anthropic/claude-haiku-4-5"}, ScopeUser); err != nil {
+			t.Fatalf("save user desk: %v", err)
+		}
+		projDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(projDir, ".san"), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"models":{"desk":{"model":"openai/gpt-5"}}}`), 0o644); err != nil {
+			t.Fatalf("write project settings: %v", err)
+		}
+		t.Chdir(projDir)
+		if got := UserModelSlot(SlotDesk); got.Model != "anthropic/claude-haiku-4-5" {
+			t.Fatalf("UserModelSlot(SlotDesk) = %+v, want user haiku", got)
+		}
+	})
+
+	t.Run("overlay with both blink and router deterministically prefers blink", func(t *testing.T) {
+		for i := 0; i < 20; i++ {
+			base := NewData()
+			ov := NewData()
+			ov.Models = map[ModelSlot]ModelConfig{
+				SlotRouter: {Model: "anthropic/claude-haiku-4-5"},
+				SlotBlink:  {Model: "google/gemini-2.5-flash"},
+			}
+			merged := mergeSettings(base, ov)
+			if got := merged.ResolveModelConfig(SlotBlink).Model; got != "google/gemini-2.5-flash" {
+				t.Fatalf("iter %d: merged SlotBlink = %q, want flash", i, got)
+			}
+		}
+	})
+
+	t.Run("updating legacy router slot canonicalizes to blink on disk", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		if err := UpdateModelSlotAt(SlotRouter, ModelConfig{Model: "google/gemini-2.5-flash", Effort: "low"}, ScopeUser); err != nil {
+			t.Fatalf("UpdateModelSlotAt SlotRouter: %v", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(home, ".san", "settings.json"))
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, `"blink"`) || strings.Contains(text, `"router"`) {
+			t.Fatalf("expected canonical models.blink without legacy models.router, got:\n%s", text)
 		}
 	})
 }

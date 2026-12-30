@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"iter"
 	"reflect"
 	"sync"
 	"testing"
@@ -164,4 +165,63 @@ func TestCompletionRecordingRejectsMultipleAdmissions(t *testing.T) {
 	if _, err := c.Complete(context.Background(), "", nil, nil, 0, nil, nil); err == nil {
 		t.Fatal("accepted multiple admissions")
 	}
+}
+
+type textOnlyStreamDriver struct {
+	chunks []string
+}
+
+func (d *textOnlyStreamDriver) Stream(_ context.Context, _ *ai.Request) iter.Seq2[ai.Delta, error] {
+	return func(yield func(ai.Delta, error) bool) {
+		for _, ch := range d.chunks {
+			if !yield(ai.Delta{Block: ai.TextBlock(ch)}, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (d *textOnlyStreamDriver) Name() string                               { return "textonly" }
+func (d *textOnlyStreamDriver) Models(context.Context) ([]ai.Model, error) { return nil, nil }
+
+func TestStreamCompletePropagatesFinalErrAndSynthesizesResponse(t *testing.T) {
+	t.Run("finalResp.Err propagates to caller and finish", func(t *testing.T) {
+		boom := errors.New("stream final err")
+		driver := aitest.New(aitest.Replies(ai.Response{Content: ai.TextContent("partial"), Err: boom}))
+		p := &preparedCompletionProvider{client: ai.NewClientWithDriver(driver, ai.Model{ID: "m"})}
+		var finishErr error
+		resp, err := StreamComplete(t.Context(), p, CompletionOptions{
+			Model: "m",
+			Admission: func(context.Context, string, ai.Model, *ai.Request) (CompletionFinish, error) {
+				return func(_ context.Context, _ *ai.Response, callErr error) error {
+					finishErr = callErr
+					return nil
+				}, nil
+			},
+		}, nil)
+		if !errors.Is(err, boom) || !errors.Is(finishErr, boom) || resp.Content.Text() != "partial" {
+			t.Fatalf("resp=%+v err=%v finishErr=%v", resp, err, finishErr)
+		}
+	})
+
+	t.Run("synthesizes response when stream ends without EventDone", func(t *testing.T) {
+		p := &preparedCompletionProvider{client: ai.NewClientWithDriver(&textOnlyStreamDriver{chunks: []string{"hel", "lo"}}, ai.Model{ID: "m"})}
+		var finishResp *ai.Response
+		var streamed string
+		resp, err := StreamComplete(t.Context(), p, CompletionOptions{
+			Model: "m",
+			Admission: func(context.Context, string, ai.Model, *ai.Request) (CompletionFinish, error) {
+				return func(_ context.Context, r *ai.Response, callErr error) error {
+					finishResp = r
+					if callErr != nil {
+						t.Errorf("unexpected callErr: %v", callErr)
+					}
+					return nil
+				}, nil
+			},
+		}, func(s string) { streamed += s })
+		if err != nil || resp.Content.Text() != "hello" || streamed != "hello" || finishResp == nil || finishResp.Content.Text() != "hello" {
+			t.Fatalf("resp=%+v streamed=%q finishResp=%+v err=%v", resp, streamed, finishResp, err)
+		}
+	})
 }

@@ -163,7 +163,7 @@ func BlinkAnnotation(question, answer, badge string) string {
 	if strings.EqualFold(strings.TrimSpace(badge), "clarify") {
 		prefix = blinkClarifyAnnotationPrefix
 	}
-	return prefix + question + "\n\n" + answer
+	return prefix + sanitizeSideQuestion(question) + "\n\n" + answer
 }
 
 func ParseBlinkAnnotation(raw string) (question, answer, badge string, ok bool) {

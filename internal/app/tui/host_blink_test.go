@@ -3,12 +3,15 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/blink"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
@@ -117,8 +120,18 @@ func TestHostIdleBlinkReplyAndAntiAmnesiaBridge(t *testing.T) {
 	if h.streaming {
 		t.Fatal("host should return to idle after Blink REPLY")
 	}
-	if len(h.activeSideNotes) != 1 {
-		t.Fatalf("activeSideNotes = %d, want 1", len(h.activeSideNotes))
+	if len(h.activeSideNotes) != 0 {
+		t.Fatalf("activeSideNotes = %d, want 0 after settle", len(h.activeSideNotes))
+	}
+	hasCard := false
+	for _, child := range h.view.Document.Children() {
+		if _, ok := child.(*chat.SideNote); ok {
+			hasCard = true
+			break
+		}
+	}
+	if !hasCard {
+		t.Fatal("expected settled Blink SideNote in document")
 	}
 	if len(h.blinkExchanges) != 1 {
 		t.Fatalf("blinkExchanges = %d, want 1", len(h.blinkExchanges))
@@ -196,6 +209,67 @@ func TestHostIdleBlinkUnifiedAutoPoolDelegate(t *testing.T) {
 	}
 }
 
+func TestHostIdleBlinkInterruptCleansUpPendingCard(t *testing.T) {
+	var h *Host
+	backend := &stubBlinkBackend{
+		idleFn: func(ctx context.Context, _ blink.IdleRequest, cb blink.StreamCallbacks) (blink.Decision, error) {
+			if cb.OnDirective != nil {
+				cb.OnDirective(blink.ActionReply, 0, "")
+			}
+			if cb.OnDelta != nil {
+				cb.OnDelta("partial answer")
+			}
+			h.Interrupt()
+			return blink.Decision{Action: blink.ActionDelegate, Fallback: true}, context.Canceled
+		},
+	}
+	h = newBlinkTestHost(t, backend)
+
+	delegated := false
+	if !h.tryIdleBlink("What Go version added sync.OnceFunc?", "What Go version added sync.OnceFunc?", nil, func(*llm.ResolvedModel) {
+		delegated = true
+	}) {
+		t.Fatal("expected tryIdleBlink to claim idle question")
+	}
+	if delegated {
+		t.Fatal("interrupted Blink must not delegate")
+	}
+	if len(h.activeSideNotes) != 0 {
+		t.Fatalf("activeSideNotes = %d, want 0 after interrupt", len(h.activeSideNotes))
+	}
+	for _, child := range h.view.Document.Children() {
+		if _, ok := child.(*chat.SideNote); ok {
+			t.Fatal("expected interrupted Blink card to be removed from document")
+		}
+	}
+}
+
+func TestHostIdleBlinkErrorInAutoModePreRoutesFallback(t *testing.T) {
+	backend := &stubBlinkBackend{
+		idleFn: func(_ context.Context, _ blink.IdleRequest, _ blink.StreamCallbacks) (blink.Decision, error) {
+			return blink.Decision{Action: blink.ActionDelegate, Fallback: true}, errors.New("timeout")
+		},
+	}
+	h := newBlinkTestHost(t, backend)
+	snap := h.settings.Snapshot()
+	snap.Auto = []setting.AutoModelEntry{
+		{Model: "blinktest:api_key/fast-1"},
+		{Model: "blinktest:api_key/pro-1"},
+	}
+	h.settings = setting.New(snap)
+	h.activeRoute = setting.AutoRouteName
+
+	var gotResolved *llm.ResolvedModel
+	if !h.tryIdleBlink("Explain how the scheduler works", "Explain how the scheduler works", nil, func(pre *llm.ResolvedModel) {
+		gotResolved = pre
+	}) {
+		t.Fatal("expected tryIdleBlink to claim idle question")
+	}
+	if gotResolved == nil || gotResolved.ModelID != "fast-1" {
+		t.Fatalf("preRouted on error = %+v, want fast-1 fallback without second router call", gotResolved)
+	}
+}
+
 func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 	t.Run("busy reply does not enqueue", func(t *testing.T) {
 		backend := &stubBlinkBackend{
@@ -214,8 +288,18 @@ func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 		if !h.pendingQueue.empty() {
 			t.Fatal("busy REPLY must not enqueue prompt")
 		}
-		if len(h.activeSideNotes) != 1 {
-			t.Fatalf("expected 1 Blink SideNote, got %d", len(h.activeSideNotes))
+		if len(h.activeSideNotes) != 0 {
+			t.Fatalf("expected 0 activeSideNotes after settle, got %d", len(h.activeSideNotes))
+		}
+		hasCard := false
+		for _, child := range h.view.Document.Children() {
+			if _, ok := child.(*chat.SideNote); ok {
+				hasCard = true
+				break
+			}
+		}
+		if !hasCard {
+			t.Fatal("expected settled busy Blink SideNote in document")
 		}
 	})
 
@@ -251,11 +335,30 @@ func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("busy interrupt cancels routing and skips double blink", func(t *testing.T) {
-		idleCalls := 0
+	t.Run("busy blink skipped while routing or with pending images", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		h.streaming = true
+		h.routing = true
+		if h.handleBusyBlink("second message") {
+			t.Fatal("expected busy Blink to skip while routing is active")
+		}
+		h.routing = false
+		h.pendingImages = map[int]core.Attachment{
+			1: {},
+		}
+		if h.handleBusyBlink("look at [Image #1]") {
+			t.Fatal("expected busy Blink to skip prompts referencing pending images")
+		}
+		if len(h.pendingImages) != 1 {
+			t.Fatalf("pendingImages should remain intact, got %d", len(h.pendingImages))
+		}
+	})
+
+	t.Run("busy interrupt prepends queue and skips double blink", func(t *testing.T) {
+		var idleInputs []string
 		backend := &stubBlinkBackend{
-			idleFn: func(_ context.Context, _ blink.IdleRequest, _ blink.StreamCallbacks) (blink.Decision, error) {
-				idleCalls++
+			idleFn: func(_ context.Context, req blink.IdleRequest, _ blink.StreamCallbacks) (blink.Decision, error) {
+				idleInputs = append(idleInputs, req.Input)
 				return blink.Decision{Action: blink.ActionDelegate}, nil
 			},
 			busyFn: func(_ context.Context, _ blink.BusyRequest, _ blink.StreamCallbacks) (blink.Decision, error) {
@@ -263,19 +366,30 @@ func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 			},
 		}
 		h := newBlinkTestHost(t, backend)
-		h.activeRoute = setting.AutoRouteName
+		h.runtime = nil
 		h.streaming = true
-		h.routing = true
-		cancelled := false
-		h.routeCancel = func() { cancelled = true }
+		h.pendingQueue.push("earlier follow-up", nil)
 		if !h.handleBusyBlink("stop, switch to approach B") {
 			t.Fatal("expected busy Blink to handle input")
 		}
-		if !cancelled {
-			t.Fatal("expected active route to be cancelled on INTERRUPT")
+		if len(h.pendingQueue.items) != 2 ||
+			h.pendingQueue.items[0].text != "stop, switch to approach B" ||
+			!h.pendingQueue.items[0].skipIdleBlink ||
+			h.pendingQueue.items[1].text != "earlier follow-up" ||
+			h.pendingQueue.items[1].skipIdleBlink {
+			t.Fatalf("pendingQueue.items = %+v, want interrupt prompt first with skipIdleBlink=true", h.pendingQueue.items)
 		}
-		if idleCalls != 0 {
-			t.Fatalf("expected INTERRUPT replacement not to re-enter idle Blink, got %d calls", idleCalls)
+		// Releasing the interrupted prompt must skip idle Blink while keeping
+		// idle Blink active for the normal follow-up behind it.
+		h.streaming = false
+		h.activeRoute = setting.AutoRouteName
+		if !h.drainPendingQueue() {
+			t.Fatal("expected drainPendingQueue to dispatch interrupted prompt")
+		}
+		for _, in := range idleInputs {
+			if in == "stop, switch to approach B" {
+				t.Fatalf("interrupted prompt unexpectedly re-entered idle Blink: %v", idleInputs)
+			}
 		}
 		found := false
 		for _, child := range h.view.Document.Children() {
@@ -331,20 +445,48 @@ func TestDeskModelIsolationAndBlinkSupport(t *testing.T) {
 		t.Fatalf("SlotDesk = %+v, want desk-fast-model (low)", got)
 	}
 
-	// Desk startup in a new Host (same HOME) must resolve models.desk and ignore project models.main.
-	reloaded, err := setting.Load()
+	// Desk startup in a project directory with conflicting .san/settings.json
+	// and .san/providers.json must still resolve user-level models.desk and
+	// user-level models.blink.
+	if err := setting.UpdateModelSlotAt(setting.SlotBlink, setting.ModelConfig{Model: "blinktest:api_key/user-blink-model"}, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt SlotBlink: %v", err)
+	}
+	projDir := t.TempDir()
+	projSanDir := filepath.Join(projDir, ".san")
+	if err := os.MkdirAll(projSanDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	projSettings := `{"models":{"desk":{"model":"blinktest:api_key/project-hijack-desk"},"main":{"model":"blinktest:api_key/project-hijack-main"},"blink":{"model":"blinktest:api_key/project-hijack-blink"}}}`
+	if err := os.WriteFile(filepath.Join(projSanDir, "settings.json"), []byte(projSettings), 0o644); err != nil {
+		t.Fatalf("WriteFile settings.json: %v", err)
+	}
+	projProviders := `{"current_model":{"provider":"blinktest","auth_method":"api_key","model_id":"project-hijack-provider"}}`
+	if err := os.WriteFile(filepath.Join(projSanDir, "providers.json"), []byte(projProviders), 0o644); err != nil {
+		t.Fatalf("WriteFile providers.json: %v", err)
+	}
+	t.Chdir(projDir)
+
+	reloaded, err := setting.LoadForCwd(projDir)
 	if err != nil {
-		t.Fatalf("setting.Load: %v", err)
+		t.Fatalf("setting.LoadForCwd: %v", err)
+	}
+	projStore, err := llm.NewStore()
+	if err != nil {
+		t.Fatalf("NewStore in projDir: %v", err)
 	}
 	h2 := &Host{
+		cwd:       projDir,
 		view:      newView(nil, chat.ComposerOptions{}),
 		settings:  setting.New(reloaded),
-		store:     h.store,
+		store:     projStore,
 		reminders: reminder.NewQueue(),
 		runOpts:   setting.RunOptions{DeskMode: setting.DeskModeHost},
 	}
-	h2.resolveInitialModel(h.store)
+	h2.resolveInitialModel(projStore)
 	if h2.currentModel == nil || h2.currentModel.ModelID != "desk-fast-model" {
-		t.Fatalf("Desk resolveInitialModel = %+v, want desk-fast-model", h2.currentModel)
+		t.Fatalf("Desk resolveInitialModel = %+v, want desk-fast-model (ignoring project overlays)", h2.currentModel)
+	}
+	if blinkTarget, ok := h2.resolveBlinkTarget(); !ok || blinkTarget.ModelID != "user-blink-model" {
+		t.Fatalf("Desk resolveBlinkTarget = (%+v, %v), want user-blink-model", blinkTarget, ok)
 	}
 }

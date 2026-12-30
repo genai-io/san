@@ -133,7 +133,6 @@ type Host struct {
 	routeSeq                  uint64
 	blinkBusySeq              uint64
 	blinkExchanges            []blink.Exchange
-	skipNextIdleBlink         bool
 	blinkBackendFactory       func(llm.ResolvedModel) blink.Backend
 	contextTokens             int
 	cost                      llm.CostTotal
@@ -1057,19 +1056,34 @@ func (h *Host) persistThinkingEffort(effort string) {
 
 func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo) string {
 	if h.isDeskHost() && model != nil && model.ModelID != "" {
-		if cfg := setting.UserModelSlot(setting.SlotDesk); !cfg.IsZero() && cfg.Effort != "" {
+		if cfg := setting.UserModelSlot(setting.SlotDesk); !cfg.IsZero() && cfg.Effort != "" && modelConfigMatchesCurrent(cfg.Model, model) {
 			return cfg.Effort
-		}
-		if h.settings != nil {
-			if cfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotDesk); !cfg.IsZero() && cfg.Effort != "" {
-				return cfg.Effort
-			}
 		}
 	}
 	if store == nil || model == nil || model.ModelID == "" {
 		return ""
 	}
 	return store.ThinkingEffortFor(model.Provider, model.AuthMethod, model.ModelID)
+}
+
+func modelConfigMatchesCurrent(ref string, model *llm.CurrentModelInfo) bool {
+	if model == nil || strings.TrimSpace(ref) == "" {
+		return false
+	}
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.ModelID == "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.ModelID, model.ModelID) {
+		return false
+	}
+	if parsed.Provider != "" && parsed.Provider != model.Provider {
+		return false
+	}
+	if parsed.AuthMethod != "" && model.AuthMethod != "" && parsed.AuthMethod != model.AuthMethod {
+		return false
+	}
+	return true
 }
 
 func (h *Host) effectiveThinkingEffort() string {

@@ -483,7 +483,7 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 }
 
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
-	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+	if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
 		return m.handleSlotPickerKey(k)
 	}
 	if !m.autoPoolFocused {
@@ -925,7 +925,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	const splitMinW = 80
 	if w < splitMinW {
-		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+		if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
 			return m.renderSlotPickerPane(th, w, bodyBudget, &m.slotPicker, true, false)
 		}
 		if m.autoPoolFocused {
@@ -942,11 +942,11 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	routerFocused := m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
 		m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter
-	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter)
+	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter))
 
 	left := m.renderAutoConfigPane(th, leftW, bodyBudget, leftFocused)
 	var right []string
-	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+	if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
 		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &m.slotPicker, true, true)
 	} else if !m.autoPoolFocused && routerFocused {
 		rows, activeIdx := m.buildSlotPickerRowsFor(routerSlotMeta, "")
