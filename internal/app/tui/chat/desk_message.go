@@ -74,23 +74,18 @@ type DeskInbound struct {
 	from        string
 	subject     string
 	broadcastID string
-	md          *chatMarkdown
+	body        string
 	expanded    bool
 	foldable    bool
 }
 
 func NewDeskInbound(from, subject, broadcastID, body string) *DeskInbound {
-	r := &DeskInbound{
+	return &DeskInbound{
 		from:        sanitizeSingleLine(from),
 		subject:     sanitizeSingleLine(subject),
 		broadcastID: sanitizeSingleLine(broadcastID),
+		body:        strings.TrimSpace(sanitizeMultiline(body)),
 	}
-	trimmed := strings.TrimSpace(sanitizeMultiline(body))
-	if trimmed != "" {
-		r.md = newChatMarkdown()
-		r.md.SetText(trimmed)
-	}
-	return r
 }
 
 func (r *DeskInbound) SetExpanded(expanded bool) {
@@ -144,9 +139,11 @@ func (r *DeskInbound) Render(ctx tui.RenderContext, width int) []string {
 
 		out := []string{header}
 		r.foldable = false
-		if r.md != nil {
+		if r.body != "" {
 			bodyW := max(1, cols-4)
-			rendered := r.md.Render(ctx, bodyW)
+			md := newChatMarkdown()
+			md.SetText(r.body)
+			rendered := md.Render(ctx, bodyW)
 			for len(rendered) > 0 && rendered[len(rendered)-1] == "" {
 				rendered = rendered[:len(rendered)-1]
 			}

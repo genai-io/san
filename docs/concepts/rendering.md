@@ -78,10 +78,22 @@ remain visible above them.
 
 ## Virtualization, caching, resize, and live theme switching
 
-- **Virtualized `tui.List`**: `View.Document` only measures and renders nodes
-  intersecting the visible viewport (plus a small lookahead window). Long
-  sessions with thousands of rows stay O(viewport) per frame; streaming only
-  invalidates the active tail `AssistantMessage` or `ToolCall`.
+- **Virtualized `tui.List`, compaction boundaries & bounded transcript window**:
+  `View.Document` slices only rows intersecting the visible viewport, keeping
+  streaming O(log N + viewport) per frame. Compaction renders as a collapsible
+  horizontal chapter divider (`chat.CompactBoundary`, expandable via click or
+  `Ctrl+O` to inspect the cleaned summary): manual `/compact` clears
+  pre-compaction UI nodes cleanly, while auto-compaction keeps a short recent
+  tail for visual continuity. In `ModeFullscreen`, a hysteresis window also
+  trims oldest settled nodes in batches (preserving active nodes, scroll offset,
+  and active selection/search) while `ModeInline` avoids mid-turn scrollback
+  wipes. Full history always stays persisted in the session log; `/resume` and
+  Desk member pages replay only the tail window using stored tool-result
+  previews instead of loading offloaded disk blobs back into memory.
+- **Settled Markdown cache release**: Streaming `AssistantMessage` and `SideNote`
+  nodes keep block-level Markdown caches warm while tokens arrive, then release
+  those caches once settled so historical replies retain only their cached output
+  rows and rebuild on demand if width or theme changes.
 - **Live resize**: When the terminal resizes, `tui-go` passes the new width
   into every visible node. Because `Node.Cache` keys on `(width, theme.Version)`,
   Markdown tables, prose, code blocks, and diffs rewrap cleanly at the new width

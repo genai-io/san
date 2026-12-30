@@ -239,24 +239,46 @@ func (h *Host) handleCompactCommand(args string) {
 			h.compacting = false
 			h.view.Wait.Stop()
 			if owner != nil && res.Completion != nil {
-				if summary, info, err := runtime.RecordManualCompaction(owner, res); err == nil {
-					if h.runtime != nil {
-						h.runtime.SetMessages([]core.Message{summary})
-					}
-					runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, func() {
-						h.refreshMemoryContext(h.cwd, "post_compact")
-					})
-					h.contextTokens = 0
-					h.compressions++
-					h.routeState.Compacted = true
-					h.refreshStatus()
-					h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Compacted %d messages.", res.OriginalCount))
+				summary, info, err := runtime.RecordManualCompaction(owner, res)
+				if err != nil {
+					_ = res.Completion.Close()
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Compaction record failed: %v", err))
 					h.drainIdleQueues()
 					return
 				}
-				_ = res.Completion.Close()
+				if h.runtime != nil {
+					h.runtime.SetMessages([]core.Message{summary})
+				}
+				runtime.PostCompact(info, h.hooks, h.reminders, h.fileCache, func() {
+					h.refreshMemoryContext(h.cwd, "post_compact")
+				})
+				tokensBefore := res.TokensBefore
+				if tokensBefore <= 0 {
+					tokensBefore = h.contextTokens
+				}
+				h.contextTokens = 0
+				h.compressions++
+				h.routeState.Compacted = true
+				h.refreshStatus()
+				h.compactTranscript(chat.CompactBoundaryInfo{
+					OriginalCount: res.OriginalCount,
+					TokensBefore:  tokensBefore,
+					Trigger:       "manual",
+					Summary:       res.Summary,
+				})
+				h.drainIdleQueues()
+				return
 			}
-			h.addAnnotation(chat.AnnotationSuccess, fmt.Sprintf("Compacted %d messages:\n%s", res.OriginalCount, res.Summary))
+			tokensBefore := res.TokensBefore
+			if tokensBefore <= 0 {
+				tokensBefore = h.contextTokens
+			}
+			h.compactTranscript(chat.CompactBoundaryInfo{
+				OriginalCount: res.OriginalCount,
+				TokensBefore:  tokensBefore,
+				Trigger:       "manual",
+				Summary:       res.Summary,
+			})
 			h.drainIdleQueues()
 		})
 	}()
@@ -296,7 +318,7 @@ func (h *Host) handleBtwCommand(args string) {
 
 	note := chat.NewSideNote(question)
 	h.activeSideNotes = append(h.activeSideNotes, note)
-	h.view.Document.Append(note)
+	h.appendDocumentNode(note)
 	h.view.Transcript.ScrollToBottom()
 	h.engine.RequestRender()
 

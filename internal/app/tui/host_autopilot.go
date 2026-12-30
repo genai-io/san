@@ -771,7 +771,7 @@ func (h *Host) recentObservations(budget int) []judge.Observation {
 		return nil
 	}
 	snap := h.session.Snapshot()
-	messages := h.sessions.ChatRows(snap)
+	messages := snap.RecentChatRows(64)
 	const turnCap, toolCap = 600, 300
 	var rows []judge.Observation
 	for i := len(messages) - 1; i >= 0 && budget > 0; i-- {
@@ -782,7 +782,7 @@ func (h *Host) recentObservations(budget int) []judge.Observation {
 		case msg.ToolResult != nil:
 			result := msg.ToolResult
 			row.Source, row.Tool, row.IsError = "tool", clipAutopilotText(result.ToolName, 80), result.IsError
-			row.Text, limit = result.Content.Text(), toolCap
+			row.Text, limit = stripPersistedOutputFooter(result.Content.Text()), toolCap
 		case msg.Role == core.ChatUser && core.IsCompactSummary(msg.Content):
 			row.Source, row.Text = "summary", strings.TrimPrefix(msg.Content, core.CompactSummaryPrefix)
 		case msg.Role == core.ChatUser && core.IsOutputLimitResumePrompt(msg.Content):
@@ -832,6 +832,14 @@ func clipAutopilotText(s string, limit int) string {
 		j++
 	}
 	return s[:i] + ellipsis + s[j:]
+}
+
+func stripPersistedOutputFooter(s string) string {
+	const marker = "\n\n[Full output persisted to "
+	if idx := strings.LastIndex(s, marker); idx >= 0 {
+		return s[:idx]
+	}
+	return s
 }
 
 type autopilotInference struct {

@@ -69,9 +69,17 @@ Root (tui.VStack)
 
 ## 虚拟化、缓存、窗口缩放与实时换肤
 
-- **虚拟化 `tui.List`**：`View.Document` 仅测量和渲染当前视口可见范围（加少量预读
-  缓冲）内的节点，数千行长会话的单帧开销仍为 O(viewport)；流式输出期间只需失效尾部
-  活跃的 `AssistantMessage` 或 `ToolCall`。
+- **虚拟化 `tui.List`、压缩章节线与有界对话窗口**：`View.Document` 仅切片渲染当前
+  视口可见行，流式输出单帧开销为 O(log N + viewport)。上下文压缩以可折叠的水平章节
+  分割线（`chat.CompactBoundary`，点击或按 `Ctrl+O` 可展开查看清理后的摘要）呈现：
+  手动 `/compact` 直接清空压缩前的已落定节点开启新章节，自动压缩则保留一小段最近
+  上下文便于视觉衔接。`ModeFullscreen` 下还通过滞回窗口分批裁剪最老的已落定节点
+  （保护活跃节点、滚屏位置与活跃选区/搜索），`ModeInline` 则避免中途裁剪破坏原生
+  scrollback。完整历史始终保存在会话日志中；`/resume` 与 Desk 成员页仅重放尾部窗口，
+  并直接使用工具结果预览文本而不再将落盘大文件读回内存。
+- **落定消息释放 Markdown 缓存**：`AssistantMessage` 与 `SideNote` 仅在流式输出期间
+  保留块级 Markdown 缓存，消息落定后立即释放，历史消息仅保留 `tui.Node` 最终行缓存，
+  缩放或切换主题时按需临时重排。
 - **实时缩放重排**：终端尺寸变化时，`tui-go` 将新宽度传入可见节点。由于 `Node.Cache`
   以 `(width, theme.Version)` 为键，Markdown 表格、段落、代码块和 diff 均按新宽度
   就地重排，不再受不可变原生 scrollback 的历史换行残留困扰。

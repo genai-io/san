@@ -445,7 +445,7 @@ func (h *Host) closeRecapCard() {
 		return
 	}
 	if h.view != nil {
-		h.view.Document.Remove(h.recap.card)
+		h.removeDocumentNode(h.recap.card)
 	}
 	h.recap.card = nil
 	h.requestRender()
@@ -455,11 +455,7 @@ func (h *Host) addRecapComponent(c *chat.Recap) {
 	if h.view == nil {
 		return
 	}
-	h.view.Document.Append(c)
-	if h.view.Transcript.PinnedBottom() {
-		h.view.Transcript.ScrollToBottom()
-	}
-	h.requestRender()
+	h.appendDocumentNode(c)
 }
 
 func (h *Host) requestRender() {

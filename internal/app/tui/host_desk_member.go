@@ -732,7 +732,7 @@ func (h *Host) appendInboundMessageNode(msg desk.Message) string {
 		}
 		env.SetExpanded(h.expanded)
 		h.allEnvelopes = append(h.allEnvelopes, env)
-		h.view.Document.Append(env)
+		h.appendDocumentNode(env)
 	} else if msg.Origin == desk.OriginPeer {
 		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Message from @%s", msg.From))
 	} else {

@@ -90,7 +90,7 @@ func NewBlinkNoteSettled(question, answer, subBadge string) *SideNote {
 
 // AppendDelta streams text incrementally into a pending card.
 func (s *SideNote) AppendDelta(delta string) {
-	if delta == "" {
+	if !s.pending || delta == "" {
 		return
 	}
 	s.answer += normalizeNewlines(delta)
@@ -131,6 +131,9 @@ func (s *SideNote) SetAnswer(answer string, isErr bool) {
 	}
 	s.answer = cleaned
 	s.isErr = isErr
+	if isErr || cleaned == "" {
+		s.md = nil
+	}
 	if !s.started.IsZero() && s.elapsed == 0 {
 		s.elapsed = time.Since(s.started)
 	}
@@ -159,13 +162,6 @@ func (s *SideNote) TickClock() bool {
 	s.lastSec = tenths
 	s.Changed()
 	return true
-}
-
-func (s *SideNote) markdown() *chatMarkdown {
-	if s.md == nil {
-		s.md = newChatMarkdown()
-	}
-	return s.md
 }
 
 func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
@@ -303,9 +299,18 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 					bodyLines = append(bodyLines, wrapped...)
 				}
 			} else {
-				md := s.markdown()
+				md := s.md
+				if md == nil {
+					md = newChatMarkdown()
+					if s.pending {
+						s.md = md
+					}
+				}
 				md.SetText(s.answer)
 				bodyLines = md.Render(ctx, max(1, outRoom))
+				if !s.pending {
+					s.md = nil
+				}
 			}
 
 			for i, line := range bodyLines {

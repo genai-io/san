@@ -190,7 +190,6 @@ func NewAssistantMessage(thinkingMode ThinkingMode) *AssistantMessage {
 	return &AssistantMessage{
 		thinkingMode: thinkingMode,
 		streaming:    true,
-		md:           newChatMarkdown(),
 	}
 }
 
@@ -284,6 +283,9 @@ func (a *AssistantMessage) Finish(interrupted bool) {
 	if !a.thinkingStart.IsZero() && a.thinkingDuration == 0 {
 		a.thinkingDuration = time.Since(a.thinkingStart)
 	}
+	if !a.hasBodyText {
+		a.md = nil
+	}
 	a.Changed()
 }
 
@@ -371,11 +373,18 @@ func (a *AssistantMessage) Render(ctx tui.RenderContext, width int) []string {
 				if len(out) > 0 {
 					out = append(out, "")
 				}
-				if a.md == nil {
-					a.md = newChatMarkdown()
+				md := a.md
+				if md == nil {
+					md = newChatMarkdown()
+					if a.streaming {
+						a.md = md
+					}
 				}
-				a.md.SetText(body)
-				mdLines := a.md.Render(ctx, max(1, cols-4))
+				md.SetText(body)
+				mdLines := md.Render(ctx, max(1, cols-4))
+				if !a.streaming {
+					a.md = nil
+				}
 				bullet := th.Fg(th.Text, "● ")
 				for i, l := range mdLines {
 					if i == 0 {

@@ -237,7 +237,7 @@ func loadSessionPreview(store *session.Store, id string) overlay.SessionPreview 
 	if err != nil {
 		return overlay.SessionPreview{Err: "Preview unavailable: " + err.Error()}
 	}
-	rows := store.ChatRows(proj)
+	rows := store.ChatRowsPreview(proj)
 	turns := make([]overlay.SessionTurnPreview, 0, len(rows))
 	for _, msg := range rows {
 		switch msg.Role {

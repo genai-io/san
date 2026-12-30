@@ -345,3 +345,45 @@ func TestAssistantMessageMarkdownLinkInlineAndTableFormatting(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantMessageReleasesMarkdownCacheAfterSettling(t *testing.T) {
+	ctx := tui.RenderContext{Theme: DarkTheme(), Viewport: term.Size{Width: 80, Height: 24}}
+	am := NewAssistantMessage(ThinkingHidden)
+	if am.md != nil {
+		t.Fatal("expected lazy markdown cache allocation before first body render")
+	}
+
+	am.AppendText("Hello **world**\n\n```go\nreturn 1\n```")
+	_ = am.Render(ctx, 80)
+	if am.md == nil {
+		t.Fatal("expected markdown cache to stay warm while streaming")
+	}
+
+	am.Finish(false)
+	settled80 := am.Render(ctx, 80)
+	if am.md != nil {
+		t.Fatal("expected markdown cache to be released once settled")
+	}
+
+	// Resizing or switching theme after settling still re-renders cleanly without retaining md.
+	settled50 := am.Render(ctx, 50)
+	if am.md != nil {
+		t.Fatal("expected settled resize render not to retain markdown cache")
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(settled80, "\n")), "return 1") ||
+		!strings.Contains(ansi.Strip(strings.Join(settled50, "\n")), "return 1") {
+		t.Fatalf("unexpected settled renders: 80=%q 50=%q", settled80, settled50)
+	}
+
+	sn := NewBlinkNote("check?", "fast")
+	sn.AppendDelta("Part 1")
+	_ = sn.Render(ctx, 80)
+	if sn.md == nil {
+		t.Fatal("expected pending SideNote to keep markdown cache while streaming")
+	}
+	sn.SetAnswer("Part 1 and **Part 2**", false)
+	_ = sn.Render(ctx, 80)
+	if sn.md != nil {
+		t.Fatal("expected settled SideNote to release markdown cache")
+	}
+}

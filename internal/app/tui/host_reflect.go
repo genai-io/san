@@ -163,13 +163,7 @@ func (h *Host) finishMemoryUpdate(r *memoryUpdateReq, notice string, err error) 
 			h.addAnnotation(chat.AnnotationError, "Auto Memory could not finish: "+err.Error())
 		}
 	} else if notice != "" {
-		h.view.Document.Append(chat.NewMemoryUpdateAnnotation(notice))
-		if h.view.Transcript.PinnedBottom() {
-			h.view.Transcript.ScrollToBottom()
-		}
-		if h.engine != nil {
-			h.engine.RequestRender()
-		}
+		h.appendDocumentNode(chat.NewMemoryUpdateAnnotation(notice))
 	} else if r.manual {
 		h.addAnnotation(chat.AnnotationInfo, "No memory changes.")
 	}

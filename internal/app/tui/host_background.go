@@ -103,13 +103,7 @@ func (h *Host) assistantReplyCount() int {
 		return len(h.allAssistants)
 	}
 	snap := h.session.Snapshot()
-	n := 0
-	for _, msg := range h.sessions.ChatRows(snap) {
-		if msg.Role == core.ChatAssistant {
-			n++
-		}
-	}
-	return n
+	return snap.AssistantMessageCount()
 }
 
 func (h *Host) startPromptSuggestion() {
