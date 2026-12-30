@@ -440,7 +440,20 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
 			case strings.HasPrefix(msg.Content, "/blink"):
 				if q, a, badge, ok := chat.ParseBlinkAnnotation(msg.Content); ok {
-					h.view.Document.Append(chat.NewBlinkNoteSettled(q, a, badge))
+					um := chat.NewUserMessage(q)
+					reason := "fast"
+					if badge != "" {
+						reason = badge
+					}
+					um.SetAutoRoute(chat.AutoRouteTransition{Show: true, Model: "Fast model", Reason: reason})
+					am := chat.NewAssistantMessage(chat.ThinkingHidden)
+					am.AppendText(a)
+					am.Finish(false)
+					h.view.Document.Append(um)
+					h.view.Document.Append(am)
+					if trackLive {
+						h.allAssistants = append(h.allAssistants, am)
+					}
 				} else {
 					h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, msg.Content))
 				}

@@ -123,15 +123,17 @@ func TestHostIdleBlinkReplyAndAntiAmnesiaBridge(t *testing.T) {
 	if len(h.activeSideNotes) != 0 {
 		t.Fatalf("activeSideNotes = %d, want 0 after settle", len(h.activeSideNotes))
 	}
-	hasCard := false
+	hasUser, hasAssistant := false, false
 	for _, child := range h.view.Document.Children() {
-		if _, ok := child.(*chat.SideNote); ok {
-			hasCard = true
-			break
+		if _, ok := child.(*chat.UserMessage); ok {
+			hasUser = true
+		}
+		if _, ok := child.(*chat.AssistantMessage); ok {
+			hasAssistant = true
 		}
 	}
-	if !hasCard {
-		t.Fatal("expected settled Blink SideNote in document")
+	if !hasUser || !hasAssistant {
+		t.Fatalf("expected native UserMessage + AssistantMessage turn in document (user=%v assistant=%v)", hasUser, hasAssistant)
 	}
 	if len(h.blinkExchanges) != 1 {
 		t.Fatalf("blinkExchanges = %d, want 1", len(h.blinkExchanges))
@@ -262,8 +264,9 @@ func TestHostIdleBlinkInterruptCleansUpPendingCard(t *testing.T) {
 		t.Fatalf("activeSideNotes = %d, want 0 after interrupt", len(h.activeSideNotes))
 	}
 	for _, child := range h.view.Document.Children() {
-		if _, ok := child.(*chat.SideNote); ok {
-			t.Fatal("expected interrupted Blink card to be removed from document")
+		switch child.(type) {
+		case *chat.UserMessage, *chat.AssistantMessage, *chat.SideNote:
+			t.Fatal("expected interrupted Blink turn nodes to be removed from document")
 		}
 	}
 }
@@ -315,15 +318,17 @@ func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 		if len(h.activeSideNotes) != 0 {
 			t.Fatalf("expected 0 activeSideNotes after settle, got %d", len(h.activeSideNotes))
 		}
-		hasCard := false
+		hasUser, hasAssistant := false, false
 		for _, child := range h.view.Document.Children() {
-			if _, ok := child.(*chat.SideNote); ok {
-				hasCard = true
-				break
+			if _, ok := child.(*chat.UserMessage); ok {
+				hasUser = true
+			}
+			if _, ok := child.(*chat.AssistantMessage); ok {
+				hasAssistant = true
 			}
 		}
-		if !hasCard {
-			t.Fatal("expected settled busy Blink SideNote in document")
+		if !hasUser || !hasAssistant {
+			t.Fatalf("expected native UserMessage + AssistantMessage for busy Blink reply (user=%v assistant=%v)", hasUser, hasAssistant)
 		}
 	})
 

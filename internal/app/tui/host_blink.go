@@ -71,6 +71,18 @@ func (h *Host) blinkBackend(target llm.ResolvedModel) blink.Backend {
 	}
 }
 
+func (h *Host) fastModelDisplayName(target llm.ResolvedModel) string {
+	if target.ModelID == "" {
+		return "Fast model"
+	}
+	if h.store != nil {
+		if disp := h.store.CachedModelDisplayName(target.ModelID); disp != "" {
+			return disp
+		}
+	}
+	return target.ModelID
+}
+
 func (h *Host) removeActiveSideNote(note *chat.SideNote) {
 	if note == nil {
 		return
@@ -281,22 +293,38 @@ func (h *Host) handleBusyBlink(text string) bool {
 		h.showStatus("Blink…")
 	}
 
-	var card *chat.SideNote
-	ensureCard := func() *chat.SideNote {
-		if card == nil {
-			card = chat.NewBlinkNote(text, "")
-			h.activeSideNotes = append(h.activeSideNotes, card)
-			h.appendDocumentNode(card)
+	var (
+		um           *chat.UserMessage
+		am           *chat.AssistantMessage
+		streamedBody bool
+	)
+	fastModelName := h.fastModelDisplayName(target)
+	ensureTurn := func() *chat.AssistantMessage {
+		if um == nil {
+			um = chat.NewUserMessage(text)
+			um.SetAutoRoute(chat.AutoRouteTransition{
+				Show:   true,
+				Model:  fastModelName,
+				Effort: target.ThinkingEffort,
+				Reason: "fast",
+			})
+			am = chat.NewAssistantMessage(chat.ThinkingHidden)
+			h.appendDocumentNode(um)
+			h.appendDocumentNode(am)
 			h.redraw()
 		}
-		return card
+		return am
 	}
-	discardCard := func() {
-		if card != nil {
-			h.removeActiveSideNote(card)
-			h.removeDocumentNode(card)
-			card = nil
+	discardTurn := func() {
+		if am != nil {
+			h.removeDocumentNode(am)
+			am = nil
 		}
+		if um != nil {
+			h.removeDocumentNode(um)
+			um = nil
+		}
+		streamedBody = false
 	}
 
 	parentCtx := h.sessionBackgroundContext()
@@ -310,7 +338,7 @@ func (h *Host) handleBusyBlink(text string) bool {
 					if h.session != owner || h.blinkBusySeq != seq {
 						return
 					}
-					ensureCard()
+					ensureTurn()
 				}
 				if h.engine != nil {
 					h.engine.Update(apply)
@@ -323,8 +351,9 @@ func (h *Host) handleBusyBlink(text string) bool {
 					if h.session != owner || h.blinkBusySeq != seq {
 						return
 					}
-					c := ensureCard()
-					c.AppendDelta(delta)
+					msg := ensureTurn()
+					msg.AppendText(delta)
+					streamedBody = true
 					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
 						h.view.Transcript.ScrollToBottom()
 					}
@@ -342,14 +371,14 @@ func (h *Host) handleBusyBlink(text string) bool {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				return
 			}
 			if err != nil || dec.Fallback {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.redraw()
@@ -357,9 +386,12 @@ func (h *Host) handleBusyBlink(text string) bool {
 			}
 			switch dec.Action {
 			case blink.ActionReply:
-				c := ensureCard()
-				c.SetAnswer(dec.Text, false)
-				h.removeActiveSideNote(c)
+				msg := ensureTurn()
+				if !streamedBody && dec.Text != "" {
+					msg.AppendText(dec.Text)
+				}
+				msg.Finish(false)
+				h.allAssistants = append(h.allAssistants, msg)
 				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(text, dec.Text, ""))
 				h.recordBlinkExchange(blink.Exchange{Question: text, Answer: dec.Text, Action: blink.ActionReply})
 				h.redraw()
@@ -367,7 +399,7 @@ func (h *Host) handleBusyBlink(text string) bool {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				h.appendDocumentNode(chat.NewBlinkActionAnnotation("interrupted current turn"))
 				if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
 					h.pendingQueue.pushFront(text, nil, true)
@@ -384,7 +416,7 @@ func (h *Host) handleBusyBlink(text string) bool {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.appendDocumentNode(chat.NewBlinkActionAnnotation("queued for next step"))
@@ -462,13 +494,22 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 		SwitchInstruction: h.modelRouter().AutoRoutingInstruction(),
 	}
 
-	var card *chat.SideNote
-	discardCard := func() {
-		if card != nil {
-			h.removeActiveSideNote(card)
-			h.removeDocumentNode(card)
-			card = nil
+	var (
+		um           *chat.UserMessage
+		am           *chat.AssistantMessage
+		streamedBody bool
+	)
+	fastModelName := h.fastModelDisplayName(target)
+	discardTurn := func() {
+		if am != nil {
+			h.removeDocumentNode(am)
+			am = nil
 		}
+		if um != nil {
+			h.removeDocumentNode(um)
+			um = nil
+		}
+		streamedBody = false
 	}
 
 	blinkCtx, blinkCancel := context.WithCancel(h.sessionBackgroundContext())
@@ -476,27 +517,39 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 	seq := h.routeSeq
 	h.routing = true
 	h.routeCancel = blinkCancel
-	h.routeCleanup = discardCard
+	h.routeCleanup = discardTurn
 	owner := h.session
 	h.streaming = true
-	h.view.Wait.Start("Blink…")
+	h.view.Wait.Start("")
 	h.redraw()
 
-	ensureCard := func(action blink.Action) *chat.SideNote {
-		badge := ""
+	ensureTurn := func(action blink.Action) *chat.AssistantMessage {
+		reason := "fast"
 		if action == blink.ActionClarify {
-			badge = "clarify"
+			reason = "clarify"
 		}
-		if card == nil {
+		if um == nil {
 			h.view.Wait.Stop()
-			card = chat.NewBlinkNote(display, badge)
-			h.activeSideNotes = append(h.activeSideNotes, card)
-			h.appendDocumentNode(card)
+			um = chat.NewUserMessage(display)
+			um.SetAutoRoute(chat.AutoRouteTransition{
+				Show:   true,
+				Model:  fastModelName,
+				Effort: target.ThinkingEffort,
+				Reason: reason,
+			})
+			am = chat.NewAssistantMessage(chat.ThinkingHidden)
+			h.appendDocumentNode(um)
+			h.appendDocumentNode(am)
 			h.redraw()
-		} else if badge != "" {
-			card.SetSubBadge(badge)
+		} else if action == blink.ActionClarify {
+			um.SetAutoRoute(chat.AutoRouteTransition{
+				Show:   true,
+				Model:  fastModelName,
+				Effort: target.ThinkingEffort,
+				Reason: "clarify",
+			})
 		}
-		return card
+		return am
 	}
 
 	run := func() {
@@ -510,7 +563,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 					if h.session != owner || h.routeSeq != seq || !h.streaming {
 						return
 					}
-					ensureCard(action)
+					ensureTurn(action)
 				}
 				if h.engine != nil {
 					h.engine.Update(apply)
@@ -523,8 +576,9 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 					if h.session != owner || h.routeSeq != seq || !h.streaming {
 						return
 					}
-					c := ensureCard(blink.ActionReply)
-					c.AppendDelta(delta)
+					msg := ensureTurn(blink.ActionReply)
+					msg.AppendText(delta)
+					streamedBody = true
 					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
 						h.view.Transcript.ScrollToBottom()
 					}
@@ -575,7 +629,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				return
 			}
 			h.routeCancel = nil
@@ -585,7 +639,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
-				discardCard()
+				discardTurn()
 				return
 			}
 			if err == nil && !dec.Fallback && (dec.Action == blink.ActionReply || dec.Action == blink.ActionClarify) {
@@ -593,9 +647,12 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				if dec.Action == blink.ActionClarify {
 					badge = "clarify"
 				}
-				c := ensureCard(dec.Action)
-				c.SetAnswer(dec.Text, false)
-				h.removeActiveSideNote(c)
+				msg := ensureTurn(dec.Action)
+				if !streamedBody && dec.Text != "" {
+					msg.AppendText(dec.Text)
+				}
+				msg.Finish(false)
+				h.allAssistants = append(h.allAssistants, msg)
 				h.streaming = false
 				h.view.Wait.Stop()
 				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(display, dec.Text, badge))
@@ -609,7 +666,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 			if dec.Recording != nil {
 				_ = dec.Recording.Close()
 			}
-			discardCard()
+			discardTurn()
 			h.streaming = false
 			h.view.Wait.Stop()
 			onDelegate(preRouted)
