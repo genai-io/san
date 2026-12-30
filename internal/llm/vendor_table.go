@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -188,9 +189,11 @@ func (e vendorEntry) factory() Factory {
 			return nil, err
 		}
 
-		// A missing key is not fatal: the custom host may take none, and the
-		// vendor refuses the first request otherwise.
-		key, _ := vendor.KeyFromEnv(secret.Resolve)
+		// Prefer process env across all key aliases before falling back to secrets.json.
+		key, _ := vendor.KeyFromEnv(os.Getenv)
+		if key == "" {
+			key, _ = vendor.KeyFromEnv(secret.Resolve)
+		}
 		baseURL, err := vendor.BaseURLFromEnv(secret.Resolve)
 		if err != nil {
 			return nil, fmt.Errorf("llm: %w", err)

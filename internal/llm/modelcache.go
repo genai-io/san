@@ -44,6 +44,17 @@ func (s *Store) CacheModels(provider ProviderID, authMethod AuthMethod, models [
 	return s.save()
 }
 
+func (s *Store) setCachedModels(provider ProviderID, authMethod AuthMethod, models []ModelInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.initMaps()
+	s.data.Models[providerKey(provider, authMethod)] = modelCache{
+		CachedAt: time.Now(),
+		Models:   models,
+	}
+}
+
 // CachedModels returns cached models if they exist and are not expired
 func (s *Store) CachedModels(provider ProviderID, authMethod AuthMethod) ([]ModelInfo, bool) {
 	s.mu.RLock()

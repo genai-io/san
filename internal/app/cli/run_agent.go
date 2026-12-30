@@ -169,6 +169,7 @@ func RunAgent(opts AgentRunOptions) (runErr error) {
 			Slot:     setting.SlotSubagent,
 			Override: setting.ModelConfig{Model: overrideModel, Strict: true},
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: modelID},
+			AllowEnv: true,
 			Hints:    llm.RouteHints{Prompt: opts.Prompt},
 		})
 		if rerr != nil {

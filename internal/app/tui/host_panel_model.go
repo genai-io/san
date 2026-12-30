@@ -95,7 +95,12 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 	slot := h.activeMainSlot()
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
 		isAuto := setting.IsAutoModel(modelFlag)
-		if mainResolved, rerr := h.routeSlot(slot, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
+		if mainResolved, rerr := h.modelRouter().Route(context.Background(), llm.RouteRequest{
+			Slot:     slot,
+			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
+			Fallback: h.mainTarget(),
+			AllowEnv: true,
+		}); rerr != nil {
 			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
 			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
 			if isAuto {

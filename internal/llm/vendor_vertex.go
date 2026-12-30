@@ -42,23 +42,53 @@ func HasVertexADC() bool {
 }
 
 func ResolveVertexProject(primaryEnv string) string {
-	for _, env := range []string{primaryEnv, googleCloudProjectEnv, anthropicVertexProjectEnv} {
-		if env == "" {
-			continue
-		}
-		if v := strings.TrimSpace(secret.Resolve(env)); v != "" {
-			return v
-		}
+	if v := vertexProjectFromEnv(primaryEnv); v != "" {
+		return v
 	}
-	for _, env := range []string{"GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT"} {
-		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
-			return v
-		}
+	if v := envOrSecret(primaryEnv, googleCloudProjectEnv, anthropicVertexProjectEnv); v != "" {
+		return v
 	}
 	if v := projectFromADC(); v != "" {
 		return v
 	}
 	return projectFromGcloudConfig()
+}
+
+func vertexProjectFromEnv(primaryEnv string) string {
+	if v := firstEnv(primaryEnv, googleCloudProjectEnv, anthropicVertexProjectEnv, "GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT"); v != "" {
+		return v
+	}
+	if strings.TrimSpace(os.Getenv(googleADCPathEnv)) != "" {
+		return projectFromADC()
+	}
+	return ""
+}
+
+func firstEnv(names ...string) string {
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func envOrSecret(names ...string) string {
+	if v := firstEnv(names...); v != "" {
+		return v
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if v := strings.TrimSpace(secret.Resolve(name)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func VertexHint() string {
@@ -74,15 +104,9 @@ func vertexEnvResolver(primaryProjectEnv string) func(string) string {
 		case primaryProjectEnv, googleCloudProjectEnv, anthropicVertexProjectEnv:
 			return ResolveVertexProject(primaryProjectEnv)
 		case googleCloudLocationEnv:
-			if v := strings.TrimSpace(secret.Resolve(googleCloudLocationEnv)); v != "" {
-				return v
-			}
-			return strings.TrimSpace(secret.Resolve(cloudMLRegionEnv))
+			return envOrSecret(googleCloudLocationEnv, cloudMLRegionEnv)
 		case cloudMLRegionEnv:
-			if v := strings.TrimSpace(secret.Resolve(cloudMLRegionEnv)); v != "" {
-				return v
-			}
-			return strings.TrimSpace(secret.Resolve(googleCloudLocationEnv))
+			return envOrSecret(cloudMLRegionEnv, googleCloudLocationEnv)
 		default:
 			return secret.Resolve(name)
 		}

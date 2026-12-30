@@ -127,7 +127,7 @@ func ResolveProvider(ctx context.Context, store *Store) (ResolvedProvider, bool)
 		if authB == "" {
 			authB = conns[b].AuthMethod
 		}
-		if pa, pb := authMethodPriority(authA), authMethodPriority(authB); pa != pb {
+		if pa, pb := connectedAuthPriority(authA), connectedAuthPriority(authB); pa != pb {
 			return pa - pb
 		}
 		return strings.Compare(a, b)
@@ -170,23 +170,30 @@ func (p *ProviderPool) Reset() {
 }
 
 // Resolve returns a cached Provider for a connected vendor (and optional auth
-// method). When auth is explicit, that exact connection must be active. When
-// auth is empty and multiple auth methods are connected for the vendor,
-// modelID disambiguates via the cached model listings; ties and uncached models
-// prefer flat-rate subscriptions (subscription, coding) over metered api_key.
+// method), falling back in memory to process environment variables when
+// providers.json has no connections. When auth is empty and multiple auth
+// methods are connected for the vendor, modelID disambiguates via cached model
+// listings; ties and uncached models prefer flat-rate subscriptions
+// (subscription, coding) over metered api_key.
 func (p *ProviderPool) Resolve(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string) (Provider, error) {
-	if p == nil || p.store == nil {
+	return p.resolve(ctx, vendor, auth, modelID, false)
+}
+
+func (p *ProviderPool) resolve(ctx context.Context, vendor ProviderID, auth AuthMethod, modelID string, allowEnv bool) (Provider, error) {
+	if p == nil {
 		return nil, fmt.Errorf("provider pool is not configured")
 	}
 
+	useEnv := allowEnv || p.store == nil || len(p.store.Connections()) == 0
 	vendor, auth = NormalizeProviderAuth(vendor, auth)
 	if auth != "" {
-		if !p.store.IsConnected(vendor, auth) {
+		connected := p.store != nil && p.store.IsConnected(vendor, auth)
+		if !connected && !(useEnv && authEnvReady(vendor, auth)) {
 			return nil, fmt.Errorf("provider %q (%s) is not connected", vendor, auth)
 		}
 	} else {
 		var err error
-		auth, err = p.selectAuth(vendor, modelID)
+		auth, err = p.selectAuth(vendor, modelID, useEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -206,9 +213,17 @@ func (p *ProviderPool) Resolve(ctx context.Context, vendor ProviderID, auth Auth
 	return provider, nil
 }
 
-func (p *ProviderPool) selectAuth(vendor ProviderID, modelID string) (AuthMethod, error) {
-	conns := p.store.ProviderConnections(vendor)
+func (p *ProviderPool) selectAuth(vendor ProviderID, modelID string, useEnv bool) (AuthMethod, error) {
+	var conns []ConnectionInfo
+	if p.store != nil {
+		conns = p.store.ProviderConnections(vendor)
+	}
 	if len(conns) == 0 {
+		if useEnv {
+			if ready := envAuthMethods(vendor); len(ready) > 0 {
+				return pickAuth(ready, envAuthPriority), nil
+			}
+		}
 		return "", fmt.Errorf("provider %q is not connected", vendor)
 	}
 	if len(conns) == 1 {
@@ -222,19 +237,19 @@ func (p *ProviderPool) selectAuth(vendor ProviderID, modelID string) (AuthMethod
 			}
 		}
 		if len(matched) > 0 {
-			return preferredAuthMethod(matched), nil
+			return pickAuth(matched, connectedAuthPriority), nil
 		}
 	}
 	all := make([]AuthMethod, len(conns))
 	for i, conn := range conns {
 		all[i] = conn.AuthMethod
 	}
-	return preferredAuthMethod(all), nil
+	return pickAuth(all, connectedAuthPriority), nil
 }
 
-// authMethodPriority ranks flat-rate subscriptions ahead of metered API keys
+// connectedAuthPriority ranks flat-rate subscriptions ahead of metered API keys
 // so omitting :auth never silently bills an API key while a subscription is connected.
-func authMethodPriority(auth AuthMethod) int {
+func connectedAuthPriority(auth AuthMethod) int {
 	switch auth {
 	case AuthSubscription:
 		return 0
@@ -248,10 +263,29 @@ func authMethodPriority(auth AuthMethod) int {
 }
 
 func preferredAuthMethod(methods []AuthMethod) AuthMethod {
+	return pickAuth(methods, connectedAuthPriority)
+}
+
+func envAuthPriority(auth AuthMethod) int {
+	switch auth {
+	case AuthAPIKey:
+		return 0
+	case AuthVertex:
+		return 1
+	case AuthCoding:
+		return 2
+	case AuthSubscription:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func pickAuth(methods []AuthMethod, priority func(AuthMethod) int) AuthMethod {
 	best := methods[0]
-	bestPrio := authMethodPriority(best)
+	bestPrio := priority(best)
 	for _, m := range methods[1:] {
-		if p := authMethodPriority(m); p < bestPrio || (p == bestPrio && string(m) < string(best)) {
+		if p := priority(m); p < bestPrio || (p == bestPrio && string(m) < string(best)) {
 			best = m
 			bestPrio = p
 		}
