@@ -73,13 +73,16 @@ func (h *Host) Submit(raw string) {
 		return
 	}
 
-	// While a turn is streaming, compacting, or summarizing a branch, only side
-	// commands (/btw, /recap) execute immediately; all other slash commands
-	// and prompts queue until the boundary finishes.
+	// While a turn is streaming, compacting, or summarizing a branch, side
+	// commands (/btw, /recap) execute immediately; natural language routes
+	// through Blink when enabled; everything else queues until the boundary.
 	if h.foregroundBusy() {
 		if isSideCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
+			return
+		}
+		if !strings.HasPrefix(text, "/") && h.handleBusyBlink(text) {
 			return
 		}
 		h.enqueuePrompt(text)
@@ -314,110 +317,131 @@ func (h *Host) dispatchTurnWithDisplay(text, display string) bool {
 	if !h.runUserPromptSubmitHook(content) {
 		return false
 	}
-	if h.activeRoute == "" {
-		h.detectThinkingKeywords(content)
-	}
-	h.cancelAutopilot()
-	h.pauseMission()
-	h.autopilotOfferDismissed = false
-	h.setAutopilotUserRequest(display)
-	h.resetDeskAutoTurnOnHumanInput()
-
-	// Render the user turn immediately.
-	um := chat.NewUserMessage(display)
-	if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
-		um.SetImages(imgs)
-	}
-	h.appendDocumentNode(um)
-	h.streaming = true
-	h.syncDeskBar()
-	h.lastFailedAssistant = nil
-	if h.activeRoute != "" {
-		h.view.Wait.Start("Routing…")
-	} else {
-		h.view.Wait.Start("")
-	}
-	h.refreshTracker()
-	h.refreshMissionOffer()
-	h.syncDeskState()
-	if h.engine != nil {
-		h.engine.RequestRender()
-	}
-
-	startInput := func() {
-		h.lockMCPExposure()
-		if err := h.ensureRuntime(); err != nil {
-			h.streaming = false
-			h.restoreThinkingKeywordOverride()
-			h.view.Wait.Stop()
-			h.syncDeskState()
-			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			return
+	launchMain := func(preRouted *llm.ResolvedModel) {
+		if h.activeRoute == "" {
+			h.detectThinkingKeywords(content)
 		}
+		h.cancelAutopilot()
+		h.pauseMission()
+		h.autopilotOfferDismissed = false
+		h.setAutopilotUserRequest(display)
+		h.resetDeskAutoTurnOnHumanInput()
 
-		if h.reminders != nil {
-			h.reminders.RequeueProvider(reminder.ProviderEnvironment)
-			h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
-			h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
-			h.reminders.RequeueProvider(reminder.ProviderDesk)
+		// Render the user turn immediately.
+		um := chat.NewUserMessage(display)
+		if imgs := attachmentsToAIImages(attachments); len(imgs) > 0 {
+			um.SetImages(imgs)
 		}
-		msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
-		msg = h.attachWaitingDeskMessages(msg)
-		h.dsk.peerUnattended = 0
-		if err := h.runtime.SendInput(runtime.PendingInput{
-			Message:     msg,
-			FromUser:    true,
-			UserRequest: display,
-			RecallQuery: display,
-		}); err != nil {
-			h.streaming = false
-			h.restoreThinkingKeywordOverride()
-			h.view.Wait.Stop()
-			h.syncDeskState()
-			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
+		h.appendDocumentNode(um)
+		h.streaming = true
+		h.syncDeskBar()
+		h.lastFailedAssistant = nil
+		if h.activeRoute != "" && preRouted == nil {
+			h.view.Wait.Start("Routing…")
+		} else {
+			h.view.Wait.Start("")
 		}
-	}
-
-	if h.activeRoute == "" {
-		startInput()
-		return true
-	}
-
-	h.startTurnRoute(content, len(attachments) > 0, nil, func(routeTransition chat.AutoRouteTransition, err error) {
-		if err != nil {
-			h.streaming = false
-			h.clearDeskAutoTurnAdvisor()
-			h.view.Wait.Stop()
-			h.refreshTracker()
-			h.refreshMissionOffer()
-			h.syncDeskState()
-			if !errors.Is(err, context.Canceled) {
-				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
-			}
-			h.drainIdleQueues()
-			if h.engine != nil {
-				h.engine.RequestRender()
-			}
-			return
-		}
-		if routeTransition.Show {
-			um.SetAutoRoute(routeTransition)
-			if h.view.Transcript.PinnedBottom() {
-				h.view.Transcript.ScrollToBottom()
-			}
-		}
-		h.view.Wait.Start("")
+		h.refreshTracker()
+		h.refreshMissionOffer()
+		h.syncDeskState()
 		if h.engine != nil {
 			h.engine.RequestRender()
 		}
-		startInput()
-	})
+
+		startInput := func() {
+			h.lockMCPExposure()
+			if err := h.ensureRuntime(); err != nil {
+				h.streaming = false
+				h.restoreThinkingKeywordOverride()
+				h.view.Wait.Stop()
+				h.syncDeskState()
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+				return
+			}
+
+			if h.reminders != nil {
+				h.reminders.RequeueProvider(reminder.ProviderEnvironment)
+				h.reminders.RequeueProvider(reminder.ProviderSubagentModels)
+				h.reminders.RequeueProvider(reminder.ProviderDeferredTools)
+				h.reminders.RequeueProvider(reminder.ProviderDesk)
+				h.attachBlinkReminder()
+			}
+			msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
+			msg = h.attachWaitingDeskMessages(msg)
+			h.dsk.peerUnattended = 0
+			if err := h.runtime.SendInput(runtime.PendingInput{
+				Message:     msg,
+				FromUser:    true,
+				UserRequest: display,
+				RecallQuery: display,
+			}); err != nil {
+				h.streaming = false
+				h.restoreThinkingKeywordOverride()
+				h.view.Wait.Stop()
+				h.syncDeskState()
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+			}
+		}
+
+		if preRouted != nil {
+			prevMain := h.mainTarget()
+			prevTier := h.routeState.ActiveTier
+			if routeTransition := h.applyTurnRoute(prevMain, prevTier, *preRouted); routeTransition.Show {
+				um.SetAutoRoute(routeTransition)
+				if h.view.Transcript.PinnedBottom() {
+					h.view.Transcript.ScrollToBottom()
+				}
+			}
+			startInput()
+			return
+		}
+
+		if h.activeRoute == "" {
+			startInput()
+			return
+		}
+
+		h.startTurnRoute(content, len(attachments) > 0, nil, func(routeTransition chat.AutoRouteTransition, err error) {
+			if err != nil {
+				h.streaming = false
+				h.clearDeskAutoTurnAdvisor()
+				h.view.Wait.Stop()
+				h.refreshTracker()
+				h.refreshMissionOffer()
+				h.syncDeskState()
+				if !errors.Is(err, context.Canceled) {
+					h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Auto routing unavailable: %v", err))
+				}
+				h.drainIdleQueues()
+				if h.engine != nil {
+					h.engine.RequestRender()
+				}
+				return
+			}
+			if routeTransition.Show {
+				um.SetAutoRoute(routeTransition)
+				if h.view.Transcript.PinnedBottom() {
+					h.view.Transcript.ScrollToBottom()
+				}
+			}
+			h.view.Wait.Start("")
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			startInput()
+		})
+	}
+
+	if h.tryIdleBlink(content, display, attachments, launchMain) {
+		return true
+	}
+	launchMain(nil)
 	return true
 }
 
@@ -1119,10 +1143,8 @@ func (h *Host) recordInferenceUsage(resp *ai.Response) {
 		return
 	}
 	h.contextTokens = resp.Usage.Total()
-	if h.activeRoute != "" {
-		h.routeState.LastInferenceAt = time.Now()
-		h.routeState.PrefixTokens = h.contextTokens
-	}
+	h.routeState.LastInferenceAt = time.Now()
+	h.routeState.PrefixTokens = h.contextTokens
 	if h.currentModel != nil {
 		if c, ok := llm.EstimateCost(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, resp.Usage); ok {
 			h.cost = h.cost.Add(c)
@@ -1139,13 +1161,13 @@ func (h *Host) startTurnRoute(prompt string, hasImages bool, onCancel func(), do
 	prevTier := h.routeState.ActiveTier
 	override := setting.ModelConfig{Model: h.activeRoute, Strict: true}
 	if h.settings != nil {
-		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
+		if mainCfg := h.settings.Snapshot().ResolveModelConfig(h.activeMainSlot()); setting.IsAutoModel(mainCfg.Model) {
 			override = mainCfg
 		}
 	}
 	stateCopy := h.routeState
 	req := llm.RouteRequest{
-		Slot:     setting.SlotMain,
+		Slot:     h.activeMainSlot(),
 		Override: override,
 		Fallback: prevMain,
 		Hints: llm.RouteHints{

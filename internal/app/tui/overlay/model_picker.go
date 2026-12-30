@@ -1189,10 +1189,14 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
+		tagline := "main model, Auto pool, and role models"
+		if m.autoCfg.DeskMode {
+			tagline = "Desk model (independent of Main), Auto pool, and Desk roles"
+		}
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "main model, Auto pool, and role models",
+			Tagline:       tagline,
 			Tabs:          modelPickerTabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    searchable,

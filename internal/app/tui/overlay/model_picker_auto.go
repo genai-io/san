@@ -25,6 +25,7 @@ var modelPickerTabs = []string{"Models", "Auto", "Roles"}
 // summary, and per-slot assignments rendered across the /models tabs.
 type AutoPoolConfig struct {
 	Entries           []setting.AutoModelEntry
+	DeskMode          bool
 	MainActive        bool
 	MainSlotAuto      bool
 	SubagentAuto      bool
@@ -41,8 +42,8 @@ type autoRowKind int
 
 var routerSlotMeta = slotMeta{
 	slot:  setting.SlotRouter,
-	label: "Router",
-	desc:  "Fast classifier model for Auto routing (prefer low-latency).",
+	label: "Fast model (System 1)",
+	desc:  "Fast System 1 model for Blink quick replies, steering, and Auto routing.",
 }
 
 const (
@@ -435,15 +436,13 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 
 	m.autoConfigRows = m.autoConfigRows[:0]
 	m.autoConfigRows = append(m.autoConfigRows,
-		autoConfigRow{kind: autoConfigSection, title: "Routing"},
+		autoConfigRow{kind: autoConfigSection, title: "Fast model (System 1)"},
 		autoConfigRow{kind: autoConfigRouter, title: "Model"},
 	)
 
-	usedSub := m.autoUsedByChips()
 	m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
-		kind:     autoConfigSection,
-		title:    fmt.Sprintf("Pooling (%d)", len(m.autoCfg.Entries)),
-		subtitle: usedSub,
+		kind:  autoConfigSection,
+		title: fmt.Sprintf("Reasoning models (%d) · System 2", len(m.autoCfg.Entries)),
 	})
 	for _, entry := range m.autoCfg.Entries {
 		m.autoConfigRows = append(m.autoConfigRows, autoConfigRow{
@@ -481,22 +480,6 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 		target = 0
 	}
 	m.autoConfigSelected = target
-}
-
-func (m *ModelPicker) autoUsedByChips() string {
-	var used []string
-	if m.autoCfg.MainActive || m.autoCfg.MainSlotAuto {
-		used = append(used, "Main")
-	}
-	for _, meta := range configurableModelSlots {
-		if setting.IsAutoModel(m.slotConfig(meta.slot).Model) {
-			used = append(used, meta.displayName())
-		}
-	}
-	if len(used) == 0 {
-		return "unassigned"
-	}
-	return strings.Join(used, " · ")
 }
 
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {

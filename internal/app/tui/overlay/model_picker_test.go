@@ -305,8 +305,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Pooling (2)") || !strings.Contains(autoView, "Main · Subagents") || !strings.Contains(autoView, "│") {
-		t.Fatalf("expected split-pane Auto tab with compact Pooling summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (2)") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with Fast/Reasoning System 1/2 headers:\n%s", autoView)
+	}
+	if strings.Contains(autoView, "Main · Subagents") {
+		t.Fatalf("Auto tab should define the Auto model only and omit role assignments:\n%s", autoView)
 	}
 	if !strings.Contains(autoView, "Thinking →") || !strings.Contains(autoView, "✓ low") || !strings.Contains(autoView, "✓ high") {
 		t.Fatalf("expected dedicated Thinking sub-row under focused checked model:\n%s", autoView)
@@ -388,7 +391,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
 		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
 	}
-	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+	if !strings.Contains(rolesView, "General  Current (Main): Gemini 4 Neon") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
 	if !strings.Contains(rolesView, "│  Subagents") || !strings.Contains(rolesView, "●  Auto") || !strings.Contains(rolesView, "Gemini 4 Neon") {
@@ -485,8 +488,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Pooling (2)") || !strings.Contains(discView, "disconnec") {
-		t.Fatalf("expected disconnected pool entry and Pooling header in Auto tab:\n%s", discView)
+	if !strings.Contains(discView, "Reasoning models (2)") || !strings.Contains(discView, "disconnec") {
+		t.Fatalf("expected disconnected pool entry and Reasoning models header in Auto tab:\n%s", discView)
 	}
 	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigPoolModel || p.autoConfigRows[p.autoConfigSelected].entry.Model != "openai:subscription/removed-model" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
@@ -665,7 +668,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	}
 	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
-	if !strings.Contains(topPlain, "Main: GPT-5 (low)") {
+	if !strings.Contains(topPlain, "Current (Main): GPT-5 (low)") {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
 	}
 

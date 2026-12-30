@@ -71,7 +71,8 @@ func (r *Router) HasAutoPool() bool {
 	return len(expanded) > 0
 }
 
-// HasAutoRouter reports whether models.router is configured to a concrete model.
+// HasAutoRouter reports whether the fast-brain slot (models.blink / legacy
+// models.router) is configured to a concrete model.
 func (r *Router) HasAutoRouter() bool {
 	if r == nil || r.settings == nil {
 		return false
@@ -80,7 +81,7 @@ func (r *Router) HasAutoRouter() bool {
 	if data == nil {
 		return false
 	}
-	cfg := data.ResolveModelConfig(setting.SlotRouter)
+	cfg := data.ResolveModelConfig(setting.SlotBlink)
 	return !cfg.IsZero() && !cfg.IsInherit() && !setting.IsAutoModel(cfg.Model)
 }
 
@@ -296,9 +297,190 @@ func (r *Router) autoPoolEntries() []setting.AutoModelEntry {
 	return data.Auto
 }
 
-func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
+// AutoPoolCandidateInfo describes one expanded candidate in settings.auto for
+// unified fast-brain (Blink + Auto) routing.
+type AutoPoolCandidateInfo struct {
+	Index           int
+	Model           string
+	DisplayName     string
+	Effort          string
+	Price           string
+	Note            string
+	SameModelHigher []int
+}
+
+// AutoPoolPlan captures the expanded Auto candidate list and warm-cache state
+// so both Router.resolveAutoPool and Blink share one source of truth.
+type AutoPoolPlan struct {
+	RouteName          string
+	Candidates         []AutoPoolCandidateInfo
+	PoolOrdered        bool
+	Warm               bool
+	WarmActiveIdx      int
+	WarmPrefixTokens   int
+	WarmAtTopTier      bool
+	RoutingInstruction string
+
+	expanded  []autoPoolCandidate
+	estTokens int
+}
+
+// PrepareAutoPool builds the AutoPoolPlan for routeName/req without invoking
+// any LLM. Returns ok=false when the pool is empty or unconfigured.
+func (r *Router) PrepareAutoPool(routeName string, req RouteRequest) (AutoPoolPlan, bool) {
+	pool := r.autoPoolEntries()
 	expanded, poolOrdered := r.expandAutoPool(pool)
 	if len(expanded) == 0 {
+		return AutoPoolPlan{}, false
+	}
+	now := req.Hints.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	estTokens := req.Hints.PrefixTokens
+	if estTokens == 0 && req.Hints.Session != nil {
+		estTokens = req.Hints.Session.PrefixTokens
+	}
+	if req.Hints.Prompt != "" {
+		estTokens += len(req.Hints.Prompt) / 4
+	}
+
+	activeIdx := -1
+	warm := false
+	warmPrefix := 0
+	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
+		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
+		if idx := r.activeAutoPoolIndex(st, expanded); idx >= 0 && r.candidateFits(st.Active, req.Hints.HasImages, estTokens) {
+			activeIdx = idx
+			warmPrefix = max(st.PrefixTokens, req.Hints.PrefixTokens)
+			elapsed := now.Sub(st.LastInferenceAt)
+			warm = elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && warmPrefix >= setting.DefaultAutoCacheMinTokens
+		}
+	}
+
+	cands := make([]AutoPoolCandidateInfo, len(expanded))
+	for i, cand := range expanded {
+		info := AutoPoolCandidateInfo{
+			Index:       i + 1,
+			Model:       cand.cfg.Model,
+			DisplayName: cand.displayName,
+			Effort:      cand.cfg.Effort,
+			Note:        cand.note,
+		}
+		if cand.priceKnown {
+			info.Price = formatCandidatePrice(cand.inputPerM, cand.outputPerM, cand.currency)
+		}
+		cands[i] = info
+	}
+	if warm && activeIdx >= 0 && activeIdx < len(expanded) {
+		active := expanded[activeIdx]
+		for i, cand := range expanded {
+			if i != activeIdx && cand.canonicalModel != "" && cand.canonicalModel == active.canonicalModel && cand.effortRank > active.effortRank {
+				cands[activeIdx].SameModelHigher = append(cands[activeIdx].SameModelHigher, i+1)
+			}
+		}
+	}
+
+	return AutoPoolPlan{
+		RouteName:          routeName,
+		Candidates:         cands,
+		PoolOrdered:        poolOrdered,
+		Warm:               warm,
+		WarmActiveIdx:      activeIdx,
+		WarmPrefixTokens:   warmPrefix,
+		WarmAtTopTier:      warm && poolOrdered && expanded[activeIdx].tier >= expanded[len(expanded)-1].tier,
+		RoutingInstruction: r.AutoRoutingInstruction(),
+		expanded:           expanded,
+		estTokens:          estTokens,
+	}, true
+}
+
+// ResolveAutoPoolChoice applies warm-cache stickiness and fallback walking to
+// a 0-based desiredIdx chosen by either Auto router or Blink.
+func (r *Router) ResolveAutoPoolChoice(ctx context.Context, plan AutoPoolPlan, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel, desiredIdx int, matchedReason string, classified bool) (ResolvedModel, error) {
+	expanded := plan.expanded
+	if len(expanded) == 0 {
+		return ResolvedModel{}, fmt.Errorf("auto pool is empty")
+	}
+	if desiredIdx < 0 || desiredIdx >= len(expanded) {
+		desiredIdx = 0
+		classified = false
+		matchedReason = "fallback"
+	}
+	desiredTier := expanded[desiredIdx].tier
+
+	if plan.Warm && req.Hints.Session != nil && plan.WarmActiveIdx >= 0 && plan.WarmActiveIdx < len(expanded) {
+		st := req.Hints.Session
+		activeIdx := plan.WarmActiveIdx
+		keepSticky := !classified || desiredIdx == activeIdx
+		if !keepSticky && plan.PoolOrdered {
+			keepSticky = desiredTier <= expanded[activeIdx].tier
+		} else if !keepSticky {
+			if cmp, ok := compareComparableCandidates(expanded[desiredIdx], expanded[activeIdx]); ok && cmp <= 0 {
+				keepSticky = true
+			}
+		}
+		if keepSticky {
+			kept := st.Active
+			kept.RouteName = plan.RouteName
+			kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, plan.WarmPrefixTokens/1000))
+			kept.RouteTier = expanded[activeIdx].tier
+			kept.RouteCandidate = st.ActiveCandidate
+			return kept, nil
+		}
+		matchedReason = "escalate:" + matchedReason
+	}
+
+	order := autoPoolWalkOrder(len(expanded), desiredIdx, plan.PoolOrdered)
+	var lastErr error
+	for step, idx := range order {
+		cand := expanded[idx]
+		effectiveCand := cand.cfg
+		if effectiveCand.Effort == "" && outerCfg.Effort != "" {
+			effectiveCand.Effort = outerCfg.Effort
+		}
+		effectiveCand.Strict = true
+
+		res, err := r.resolveDirect(ctx, effectiveCand, req, fallback)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if !r.candidateFits(res, req.Hints.HasImages, plan.estTokens) {
+			lastErr = fmt.Errorf("candidate %s/%s cannot satisfy request capabilities or context window", res.ProviderID, res.ModelID)
+			continue
+		}
+		res.RouteName = plan.RouteName
+		res.RouteTier = cand.tier
+		res.RouteCandidate = cand.cfg
+		if step == 0 {
+			res.RouteReason = matchedReason
+		} else {
+			res.RouteReason = "fallback"
+		}
+		res.Strict = outerCfg.Strict
+		return res, nil
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("auto pool has no usable models")
+	}
+	if outerCfg.Strict || fallback.Provider == nil {
+		return ResolvedModel{}, lastErr
+	}
+	out := fallback
+	out.FellBack = true
+	out.FallbackReason = lastErr.Error()
+	out.RouteName = plan.RouteName
+	out.RouteReason = "fallback-main"
+	out.RouteTier = desiredTier
+	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
+	return out, nil
+}
+
+func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []setting.AutoModelEntry, outerCfg setting.ModelConfig, req RouteRequest, fallback ResolvedModel) (ResolvedModel, error) {
+	plan, ok := r.PrepareAutoPool(routeName, req)
+	if !ok {
 		err := fmt.Errorf("auto pool is empty")
 		if outerCfg.Strict || fallback.Provider == nil {
 			return ResolvedModel{}, err
@@ -325,39 +507,12 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 		return out, nil
 	}
 
-	now := req.Hints.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	estTokens := req.Hints.PrefixTokens
-	if estTokens == 0 && req.Hints.Session != nil {
-		estTokens = req.Hints.Session.PrefixTokens
-	}
-	if req.Hints.Prompt != "" {
-		estTokens += len(req.Hints.Prompt) / 4
-	}
-
-	activeIdx := -1
-	warm := false
-	warmPrefix := 0
-	if st := req.Hints.Session; st != nil && st.RouteName == routeName &&
-		st.Active.Provider != nil && st.Active.ModelID != "" && !st.Compacted && !st.LastInferenceAt.IsZero() {
-		if idx := r.activeAutoPoolIndex(st, expanded); idx >= 0 && r.candidateFits(st.Active, req.Hints.HasImages, estTokens) {
-			activeIdx = idx
-			warmPrefix = max(st.PrefixTokens, req.Hints.PrefixTokens)
-			elapsed := now.Sub(st.LastInferenceAt)
-			warm = elapsed >= 0 && elapsed < setting.DefaultAutoCacheTTL && warmPrefix >= setting.DefaultAutoCacheMinTokens
-		}
-	}
-
-	// Skip the router LLM call if a warm session is already at the top tier
-	// (no escalation is possible) and still fits the current request.
-	if warm && poolOrdered && expanded[activeIdx].tier >= expanded[len(expanded)-1].tier {
+	if plan.WarmAtTopTier {
 		st := req.Hints.Session
 		kept := st.Active
 		kept.RouteName = routeName
-		kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, warmPrefix/1000))
-		kept.RouteTier = expanded[activeIdx].tier
+		kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, plan.WarmPrefixTokens/1000))
+		kept.RouteTier = plan.expanded[plan.WarmActiveIdx].tier
 		kept.RouteCandidate = st.ActiveCandidate
 		return kept, nil
 	}
@@ -365,12 +520,12 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 	desiredIdx := 0
 	matchedReason := "default"
 	classified := false
-	if len(expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
+	if len(plan.expanded) > 1 && (strings.TrimSpace(req.Hints.Prompt) != "" || req.Hints.HasImages) {
 		warmPromptIdx := -1
-		if warm {
-			warmPromptIdx = activeIdx
+		if plan.Warm {
+			warmPromptIdx = plan.WarmActiveIdx
 		}
-		if idx, reason, ok := r.classifyWithRouter(ctx, expanded, poolOrdered, warmPromptIdx, warmPrefix, req.Hints, estTokens); ok {
+		if idx, reason, ok := r.classifyWithRouter(ctx, plan.expanded, plan.PoolOrdered, warmPromptIdx, plan.WarmPrefixTokens, req.Hints, plan.estTokens); ok {
 			desiredIdx = idx
 			matchedReason = reason
 			classified = true
@@ -378,74 +533,7 @@ func (r *Router) resolveAutoPool(ctx context.Context, routeName string, pool []s
 			matchedReason = "fallback"
 		}
 	}
-	desiredTier := expanded[desiredIdx].tier
-
-	if warm {
-		st := req.Hints.Session
-		keepSticky := !classified || desiredIdx == activeIdx
-		if !keepSticky && poolOrdered {
-			keepSticky = desiredTier <= expanded[activeIdx].tier
-		} else if !keepSticky {
-			if cmp, ok := compareComparableCandidates(expanded[desiredIdx], expanded[activeIdx]); ok && cmp <= 0 {
-				keepSticky = true
-			}
-		}
-		if keepSticky {
-			kept := st.Active
-			kept.RouteName = routeName
-			kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, warmPrefix/1000))
-			kept.RouteTier = expanded[activeIdx].tier
-			kept.RouteCandidate = st.ActiveCandidate
-			return kept, nil
-		}
-		matchedReason = "escalate:" + matchedReason
-	}
-
-	order := autoPoolWalkOrder(len(expanded), desiredIdx, poolOrdered)
-	var lastErr error
-	for step, idx := range order {
-		cand := expanded[idx]
-		effectiveCand := cand.cfg
-		if effectiveCand.Effort == "" && outerCfg.Effort != "" {
-			effectiveCand.Effort = outerCfg.Effort
-		}
-		effectiveCand.Strict = true
-
-		res, err := r.resolveDirect(ctx, effectiveCand, req, fallback)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !r.candidateFits(res, req.Hints.HasImages, estTokens) {
-			lastErr = fmt.Errorf("candidate %s/%s cannot satisfy request capabilities or context window", res.ProviderID, res.ModelID)
-			continue
-		}
-		res.RouteName = routeName
-		res.RouteTier = cand.tier
-		res.RouteCandidate = cand.cfg
-		if step == 0 {
-			res.RouteReason = matchedReason
-		} else {
-			res.RouteReason = "fallback"
-		}
-		res.Strict = outerCfg.Strict
-		return res, nil
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("auto pool has no usable models")
-	}
-	if outerCfg.Strict || fallback.Provider == nil {
-		return ResolvedModel{}, lastErr
-	}
-	out := fallback
-	out.FellBack = true
-	out.FallbackReason = lastErr.Error()
-	out.RouteName = routeName
-	out.RouteReason = "fallback-main"
-	out.RouteTier = desiredTier
-	out.ThinkingEffort = r.resolveEffort(out, fallback, "", req.DefaultLowestEffort)
-	return out, nil
+	return r.ResolveAutoPoolChoice(ctx, plan, outerCfg, req, fallback, desiredIdx, matchedReason, classified)
 }
 
 func (r *Router) candidateFits(target ResolvedModel, hasImages bool, estTokens int) bool {
@@ -758,7 +846,7 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	if data == nil {
 		return 0, "", false
 	}
-	routerCfg := data.ResolveModelConfig(setting.SlotRouter)
+	routerCfg := data.ResolveModelConfig(setting.SlotBlink)
 	if routerCfg.IsZero() || routerCfg.IsInherit() || setting.IsAutoModel(routerCfg.Model) {
 		return 0, "", false
 	}
@@ -767,7 +855,7 @@ func (r *Router) classifyWithRouter(ctx context.Context, expanded []autoPoolCand
 	defer cancel()
 
 	routerModel, err := r.resolveDirect(callCtx, routerCfg, RouteRequest{
-		Slot:                setting.SlotRouter,
+		Slot:                setting.SlotBlink,
 		DefaultLowestEffort: true,
 	}, ResolvedModel{})
 	if err != nil || routerModel.Provider == nil || routerModel.ModelID == "" {

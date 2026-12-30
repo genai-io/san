@@ -1,0 +1,86 @@
+package blink
+
+import (
+	"context"
+	"time"
+
+	"github.com/genai-io/san/internal/llm"
+)
+
+type Action string
+
+const (
+	ActionReply     Action = "reply"
+	ActionClarify   Action = "clarify"
+	ActionSteer     Action = "steer"
+	ActionInterrupt Action = "interrupt"
+	ActionDelegate  Action = "delegate"
+)
+
+type TaskSummary struct {
+	ID          string
+	Kind        string
+	Description string
+	Status      string
+}
+
+type TurnDigest struct {
+	User      string
+	Assistant string
+}
+
+type Snapshot struct {
+	Busy             bool
+	ActivePhase      string
+	ActiveTool       string
+	ActiveTasks      []TaskSummary
+	RecentTurns      []TurnDigest
+	WarmCache        bool
+	WarmPrefixTokens int
+	ActiveModel      string
+	RecentError      bool
+}
+
+type IdleRequest struct {
+	Input     string
+	HasImages bool
+	Snapshot  Snapshot
+	AutoPlan  *llm.AutoPoolPlan
+}
+
+type BusyRequest struct {
+	Input    string
+	Snapshot Snapshot
+}
+
+type Decision struct {
+	Action   Action
+	Text     string
+	Choice   int // 1-based Auto pool choice when Action == ActionDelegate and AutoPlan != nil
+	Reason   string
+	Elapsed  time.Duration
+	ModelID  string
+	Fallback bool
+}
+
+// Exchange records one completed Blink reply/clarify interaction so the next
+// System 2 turn can receive a compact reminder without polluting its prefix.
+type Exchange struct {
+	Question string
+	Answer   string
+	Action   Action
+}
+
+// StreamCallbacks lets hosts react as soon as line 1 resolves (~200ms) and
+// stream text deltas for REPLY/CLARIFY without flashing empty cards on DELEGATE.
+type StreamCallbacks struct {
+	OnDirective func(action Action, choice int, reason string)
+	OnDelta     func(delta string)
+}
+
+// Backend abstracts the System 1 fast-brain transport (Phase 1 text model,
+// Phase 2 voice pipeline, Phase 3 full-duplex realtime voice).
+type Backend interface {
+	DecideIdle(ctx context.Context, req IdleRequest, cb StreamCallbacks) (Decision, error)
+	DecideBusy(ctx context.Context, req BusyRequest, cb StreamCallbacks) (Decision, error)
+}

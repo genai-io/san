@@ -89,9 +89,10 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 			}
 		}
 	}
+	slot := h.activeMainSlot()
 	if modelFlag := strings.TrimSpace(h.runOpts.Model); modelFlag != "" {
 		isAuto := setting.IsAutoModel(modelFlag)
-		if mainResolved, rerr := h.routeSlot(setting.SlotMain, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
+		if mainResolved, rerr := h.routeSlot(slot, setting.ModelConfig{Model: modelFlag, Strict: true}); rerr != nil {
 			log.Logger().Warn("configured --model unavailable", zap.String("model", modelFlag), zap.Error(rerr))
 			h.statusMsg = fmt.Sprintf("--model %s unavailable: %v", modelFlag, rerr)
 			if isAuto {
@@ -115,6 +116,70 @@ func (h *Host) resolveInitialModel(store *llm.Store) {
 					Active:          mainResolved,
 					ActiveTier:      mainResolved.RouteTier,
 					ActiveCandidate: mainResolved.RouteCandidate,
+				}
+			}
+		}
+	} else if h.isDeskHost() {
+		// Desk model is strictly user-scoped (models.desk, falling back to
+		// models.blink) so project .san/settings.json or .san/providers.json
+		// never override san desk.
+		resolveSlot := setting.SlotDesk
+		cfg := setting.UserModelSlot(setting.SlotDesk)
+		if (cfg.IsZero() || cfg.IsInherit()) && h.settings != nil {
+			cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotDesk)
+		}
+		if cfg.IsZero() || cfg.IsInherit() {
+			if blinkCfg := setting.UserModelSlot(setting.SlotBlink); !blinkCfg.IsZero() && !blinkCfg.IsInherit() && !setting.IsAutoModel(blinkCfg.Model) {
+				resolveSlot = setting.SlotBlink
+				cfg = blinkCfg
+			} else if h.settings != nil {
+				if blinkCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotBlink); !blinkCfg.IsZero() && !blinkCfg.IsInherit() && !setting.IsAutoModel(blinkCfg.Model) {
+					resolveSlot = setting.SlotBlink
+					cfg = blinkCfg
+				}
+			}
+		}
+		if cfg.IsZero() || cfg.IsInherit() {
+			// Avoid inheriting a project-local providers.json override; prefer user default.
+			if store != nil {
+				if udef := store.UserDefaultModel(); udef != nil && udef.ModelID != "" && udef.Provider != "" {
+					auth := udef.AuthMethod
+					if auth == "" {
+						auth = store.ConnectionAuthMethod(udef.Provider)
+					}
+					cfg = setting.ModelConfig{Model: llm.FormatModelRef(udef.Provider, auth, udef.ModelID)}
+				}
+			}
+		}
+		if !cfg.IsZero() && !cfg.IsInherit() {
+			isAuto := setting.IsAutoModel(cfg.Model)
+			if mainResolved, rerr := h.routeSlot(resolveSlot, cfg); rerr != nil {
+				log.Logger().Warn("configured desk model unavailable", zap.String("slot", string(resolveSlot)), zap.Error(rerr))
+				h.statusMsg = fmt.Sprintf("models.%s unavailable: %v", resolveSlot, rerr)
+				if isAuto || cfg.Strict {
+					if isAuto {
+						h.activeRoute = setting.AutoRouteName
+					}
+					h.activeRouteReason = ""
+					h.routeState = llm.RouteSessionState{}
+					h.provider = nil
+					h.currentModel = nil
+				}
+			} else if mainResolved.Provider != nil && mainResolved.ModelID != "" {
+				h.provider = mainResolved.Provider
+				h.currentModel = mainResolved.CurrentModelInfo()
+				if mainResolved.ThinkingEffort != "" {
+					h.thinkingEffort = mainResolved.ThinkingEffort
+				}
+				if mainResolved.RouteName != "" {
+					h.activeRoute = mainResolved.RouteName
+					h.activeRouteReason = mainResolved.RouteReason
+					h.routeState = llm.RouteSessionState{
+						RouteName:       mainResolved.RouteName,
+						Active:          mainResolved,
+						ActiveTier:      mainResolved.RouteTier,
+						ActiveCandidate: mainResolved.RouteCandidate,
+					}
 				}
 			}
 		}
@@ -362,6 +427,18 @@ func directSlotConfig(snap *setting.Data, slot setting.ModelSlot) setting.ModelC
 		if m := strings.TrimSpace(snap.AutoPilot.Model); m != "" || strings.TrimSpace(snap.AutoPilot.ThinkingEffort) != "" {
 			return setting.ModelConfig{Model: m, Effort: strings.TrimSpace(snap.AutoPilot.ThinkingEffort)}
 		}
+	case setting.SlotRouter:
+		if snap.Models != nil {
+			if cfg, ok := snap.Models[setting.SlotBlink]; ok && !cfg.IsZero() {
+				return cfg
+			}
+		}
+	case setting.SlotBlink:
+		if snap.Models != nil {
+			if cfg, ok := snap.Models[setting.SlotRouter]; ok && !cfg.IsZero() {
+				return cfg
+			}
+		}
 	}
 	return setting.ModelConfig{}
 }
@@ -371,7 +448,7 @@ func effectiveSlotMap(snap *setting.Data) map[setting.ModelSlot]setting.ModelCon
 		return nil
 	}
 	slots := maps.Clone(snap.Models)
-	for _, slot := range []setting.ModelSlot{setting.SlotMain, setting.SlotSubagent, setting.SlotAutopilot} {
+	for _, slot := range []setting.ModelSlot{setting.SlotMain, setting.SlotSubagent, setting.SlotAutopilot, setting.SlotRouter, setting.SlotBlink} {
 		if cfg := directSlotConfig(snap, slot); !cfg.IsZero() {
 			if slots == nil {
 				slots = make(map[setting.ModelSlot]setting.ModelConfig)
@@ -389,7 +466,7 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	if h.settings != nil {
 		snap := h.settings.Snapshot()
 		cfg.Entries = snap.Auto
-		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotMain).Model)
+		cfg.MainSlotAuto = setting.IsAutoModel(snap.ResolveModelConfig(h.activeMainSlot()).Model)
 		cfg.SubagentAuto = setting.IsAutoModel(snap.ResolveModelConfig(setting.SlotSubagent).Model)
 		cfg.Slots = effectiveSlotMap(snap)
 		cfg.ImageModels = llm.AvailableImageModels(h.store, snap)
@@ -402,6 +479,7 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 			cfg.DefaultImageModel = defImg.Name
 		}
 	}
+	cfg.DeskMode = h.isDeskHost()
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
 	var curName string
 	if h.currentModel != nil {
@@ -502,7 +580,7 @@ func (h *Host) openModelPicker() {
 	picker = overlay.NewModelPicker(choices, providers, overlay.ModelPickerCallbacks{
 		OnPickModel: func(picked overlay.ModelChoice) {
 			h.dismissOverlay()
-			if h.settings != nil &&
+			if !h.isDeskHost() && h.settings != nil &&
 				!h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).IsZero() {
 				if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{}, setting.ScopeUser); err == nil {
 					h.reloadSettingsLive()
@@ -515,7 +593,7 @@ func (h *Host) openModelPicker() {
 				picker.SetStatus(fmt.Sprintf("Failed to activate Auto: %v", err), true)
 				return
 			}
-			if err := setting.UpdateModelSlotAt(setting.SlotMain, setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
+			if err := setting.UpdateModelSlotAt(h.activeMainSlot(), setting.ModelConfig{Model: setting.AutoRouteName}, setting.ScopeUser); err != nil {
 				h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Auto activated for this session, but saving settings failed: %v", err))
 			} else {
 				h.reloadSettingsLive()
@@ -550,7 +628,7 @@ func (h *Host) openModelPicker() {
 					h.autoAnnounced = false
 					h.refreshStatus()
 				}
-			} else if h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model) && len(effectivePool) > 0 {
+			} else if h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(h.activeMainSlot()).Model) && len(effectivePool) > 0 {
 				h.applyMainSlotLive()
 			}
 			h.reconfigureAgentTool()
@@ -600,10 +678,14 @@ func (h *Host) openModelPicker() {
 			}
 			switch slot {
 			case setting.SlotMain:
-				if !setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter()) {
+				if !h.isDeskHost() && (!setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter())) {
 					h.applyMainSlotLive()
 				}
-			case setting.SlotRouter:
+			case setting.SlotDesk:
+				if h.isDeskHost() && (!setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter())) {
+					h.applyMainSlotLive()
+				}
+			case setting.SlotRouter, setting.SlotBlink:
 				h.routeState = llm.RouteSessionState{}
 				if setting.IsAutoModel(h.activeRoute) && h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
 					_ = h.activateAutoMain()
@@ -650,15 +732,20 @@ func (h *Host) openModelPicker() {
 		OnChangeChoiceEffort: func(choice overlay.ModelChoice, effort string) {
 			pid := llm.ProviderID(choice.ProviderID)
 			auth := llm.AuthMethod(choice.AuthMethod)
-			if pid != "" {
-				_ = h.store.SetThinkingEffortFor(pid, auth, choice.ModelID, effort)
-			} else {
-				_ = h.store.SetThinkingEffort(choice.ModelID, effort)
+			if !h.isDeskHost() {
+				if pid != "" {
+					_ = h.store.SetThinkingEffortFor(pid, auth, choice.ModelID, effort)
+				} else {
+					_ = h.store.SetThinkingEffort(choice.ModelID, effort)
+				}
 			}
 			if h.currentModel != nil && h.currentModel.ModelID == choice.ModelID &&
 				(pid == "" || h.currentModel.Provider == pid) &&
 				(auth == "" || h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
 				h.applyThinkingEffort(effort, true)
+				if h.isDeskHost() {
+					h.persistThinkingEffort(effort)
+				}
 				picker.SetAutoConfig(h.buildAutoPoolConfig())
 			}
 		},
@@ -742,6 +829,35 @@ func (h *Host) applyMainSlotLive() {
 	if h.settings == nil {
 		return
 	}
+	if h.isDeskHost() {
+		cfg := setting.UserModelSlot(setting.SlotDesk)
+		if cfg.IsZero() {
+			cfg = h.settings.Snapshot().ResolveModelConfig(setting.SlotDesk)
+		}
+		if cfg.IsZero() || cfg.IsInherit() {
+			if h.activeRoute != "" {
+				h.activeRoute = ""
+				h.activeRouteReason = ""
+				h.autoAnnounced = false
+				h.routeState = llm.RouteSessionState{}
+				h.refreshStatus()
+				h.redraw()
+			}
+			return
+		}
+		if setting.IsAutoModel(cfg.Model) {
+			if err := h.activateAutoMain(); err != nil {
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to activate Auto: %v", err))
+			}
+			return
+		}
+		resolved, err := h.routeSlot(setting.SlotDesk, cfg)
+		if err != nil || resolved.Provider == nil || resolved.ModelID == "" {
+			return
+		}
+		h.applyResolvedMainLive(resolved)
+		return
+	}
 	cfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain)
 	if cfg.IsZero() || cfg.IsInherit() {
 		if h.activeRoute != "" {
@@ -764,6 +880,10 @@ func (h *Host) applyMainSlotLive() {
 	if err != nil || resolved.Provider == nil || resolved.ModelID == "" {
 		return
 	}
+	h.applyResolvedMainLive(resolved)
+}
+
+func (h *Host) applyResolvedMainLive(resolved llm.ResolvedModel) {
 	if h.runtime != nil && h.runtime.Active() {
 		h.stopPumps()
 		if err := h.runtime.Stop(context.Background()); err != nil {
@@ -798,7 +918,7 @@ func (h *Host) applyMainSlotLive() {
 
 func (h *Host) activateAutoMain() error {
 	resolved, err := h.modelRouter().Route(context.Background(), llm.RouteRequest{
-		Slot:     setting.SlotMain,
+		Slot:     h.activeMainSlot(),
 		Override: setting.ModelConfig{Model: setting.AutoRouteName, Strict: true},
 		Fallback: h.mainTarget(),
 	})
@@ -867,8 +987,19 @@ func (h *Host) switchModelErr(picked overlay.ModelChoice) error {
 		}
 	}
 
-	if err := h.store.SetCurrentModel(picked.ModelID, pid, auth); err != nil {
-		return fmt.Errorf("Failed to save model: %w", err)
+	if h.isDeskHost() {
+		// Desk keeps its own user-scoped models.desk slot so switching Desk's
+		// model never overwrites project or global coding-session models.
+		ref := llm.FormatModelRef(pid, auth, picked.ModelID)
+		effort := picked.Effort
+		if err := setting.UpdateModelSlotAt(setting.SlotDesk, setting.ModelConfig{Model: ref, Effort: effort}, setting.ScopeUser); err != nil {
+			return fmt.Errorf("Failed to save Desk model: %w", err)
+		}
+		h.reloadSettingsLive()
+	} else {
+		if err := h.store.SetCurrentModel(picked.ModelID, pid, auth); err != nil {
+			return fmt.Errorf("Failed to save model: %w", err)
+		}
 	}
 
 	h.activeRoute = ""

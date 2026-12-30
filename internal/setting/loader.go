@@ -307,6 +307,24 @@ func UpdateAutoPilotAt(cfg AutoPilotSettings, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) { d.AutoPilot = cfg })
 }
 
+// UserModelSlot reads one model slot strictly from user settings
+// (~/.san/settings.json), ignoring project/local overlays.
+func UserModelSlot(slot ModelSlot) ModelConfig {
+	d, err := Load()
+	if err != nil || d == nil {
+		return ModelConfig{}
+	}
+	return d.ResolveModelConfig(slot)
+}
+
+// UpdateBlinkEnabledAt persists blink.enabled at scope.
+func UpdateBlinkEnabledAt(enabled bool, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		v := enabled
+		d.Blink.Enabled = &v
+	})
+}
+
 // UpdateModelSlotAt persists one slot assignment under settings.models at scope.
 // Passing a zero ModelConfig deletes the slot override.
 func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
@@ -315,6 +333,11 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 		if n.IsZero() {
 			if d.Models != nil {
 				delete(d.Models, slot)
+				if slot == SlotBlink {
+					delete(d.Models, SlotRouter)
+				} else if slot == SlotRouter {
+					delete(d.Models, SlotBlink)
+				}
 				if len(d.Models) == 0 {
 					d.Models = nil
 				}
@@ -332,6 +355,11 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 		}
 		if d.Models == nil {
 			d.Models = make(map[ModelSlot]ModelConfig)
+		}
+		if slot == SlotBlink {
+			delete(d.Models, SlotRouter)
+		} else if slot == SlotRouter {
+			delete(d.Models, SlotBlink)
 		}
 		d.Models[slot] = n
 	})
