@@ -1150,11 +1150,11 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 		isSel := i == m.autoConfigSelected
 		switch r.kind {
 		case autoConfigActivate:
-			dot, dotStyle := "○", th.Style().Fg(th.Dim)
+			box, boxStyle := "[ ]", th.Style().Fg(th.Dim)
 			status := "Enter to enable"
 			statusStyle := th.Style().Fg(th.Dim)
 			if m.autoCfg.MainActive {
-				dot, dotStyle = "●", th.Style().Fg(th.Focus)
+				box, boxStyle = "[✓]", th.Style().Fg(th.Focus).Bold()
 				status = "active"
 				if m.autoCfg.ActiveModel != "" {
 					status = "active · " + m.autoCfg.ActiveModel
@@ -1172,19 +1172,19 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 			if isSel && paneFocused {
 				body = append(body, renderSurfaceRow(th, w,
 					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-					surfaceSpan{text: "  ", style: th.Style()},
-					surfaceSpan{text: dot, style: dotStyle},
-					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: box, style: boxStyle},
+					surfaceSpan{text: " ", style: th.Style()},
 					surfaceSpan{text: label, style: th.Style().Fg(th.TextBright).Bold()},
 					surfaceSpan{text: "  ", style: th.Style()},
 					surfaceSpan{text: statusText, style: statusStyle},
 				))
 			} else {
-				prefix := "   "
+				prefix := "  "
 				if isSel {
-					prefix = th.Fg(th.Dim, "▎") + "  "
+					prefix = th.Fg(th.Dim, "▎") + " "
 				}
-				line := prefix + dotStyle.Render(dot) + "  " + th.Fg(th.Text, label) + "  " + statusStyle.Render(statusText)
+				line := prefix + boxStyle.Render(box) + " " + th.Style().Fg(th.Text).Bold().Render(label) + "  " + statusStyle.Render(statusText)
 				body = append(body, ansi.Truncate(line, w, "…"))
 			}
 
