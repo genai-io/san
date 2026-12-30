@@ -446,6 +446,21 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	return cfg
 }
 
+func (h *Host) hasConfiguredAutoFast() bool {
+	if h.isDeskHost() {
+		cfg := setting.UserModelSlot(setting.SlotFast)
+		return !cfg.IsZero() && !cfg.IsInherit() && !setting.IsAutoModel(cfg.Model)
+	}
+	return h.modelRouter().HasAutoRouter()
+}
+
+func (h *Host) activeMainSlotIsAuto() bool {
+	if h.isDeskHost() {
+		return setting.IsAutoModel(setting.UserModelSlot(setting.SlotDesk).Model)
+	}
+	return h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(setting.SlotMain).Model)
+}
+
 func (h *Host) reloadSettingsLive() {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
@@ -542,7 +557,7 @@ func (h *Host) openModelPicker() {
 			if saveErr != nil {
 				picker.SetStatus(fmt.Sprintf("Auto active for session (saving failed: %v)", saveErr), true)
 			} else {
-				picker.SetStatus("✓ Auto enabled for this session", false)
+				picker.SetStatus("✓ Auto enabled", false)
 			}
 		},
 		OnDeactivateAuto: func() {
@@ -669,13 +684,15 @@ func (h *Host) openModelPicker() {
 					h.applyMainSlotLive()
 				}
 			case setting.SlotDesk:
-				if h.isDeskHost() && (!setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter())) {
+				if h.isDeskHost() && (!setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.hasConfiguredAutoFast())) {
 					h.applyMainSlotLive()
 				}
 			case setting.SlotFast:
 				h.routeState = llm.RouteSessionState{}
+				hasFast := h.hasConfiguredAutoFast()
+				hasPool := h.modelRouter().HasAutoPool()
 				if setting.IsAutoModel(h.activeRoute) {
-					if h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
+					if hasPool && hasFast {
 						_ = h.activateAutoMain()
 					} else {
 						h.activeRoute = ""
@@ -685,6 +702,8 @@ func (h *Host) openModelPicker() {
 						h.syncDeskState()
 						h.refreshStatus()
 					}
+				} else if hasPool && hasFast && h.activeMainSlotIsAuto() {
+					h.applyMainSlotLive()
 				}
 				h.syncVoiceCapability()
 			case setting.SlotSubagent:

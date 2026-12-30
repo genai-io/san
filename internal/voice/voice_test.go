@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOSRecorderBackendSelection(t *testing.T) {
@@ -208,5 +209,38 @@ func TestSanitizeForSpeech(t *testing.T) {
 	trunc := SanitizeForSpeech(long)
 	if !strings.HasSuffix(trunc, "…") {
 		t.Fatalf("expected ellipsis truncation, got len=%d", len([]rune(trunc)))
+	}
+}
+
+func TestOSRecorderExitedClosesOnImmediateCrash(t *testing.T) {
+	falsePath, err := exec.LookPath("false")
+	if err != nil {
+		t.Skip("no false binary available")
+	}
+	r := &OSRecorder{
+		GOOS: "darwin",
+		LookPath: func(bin string) (string, error) {
+			if bin == "rec" {
+				return falsePath, nil
+			}
+			return "", errors.New("not found")
+		},
+	}
+	sess, err := r.Start(context.Background())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	watcher, ok := sess.(interface{ Exited() <-chan struct{} })
+	if !ok {
+		t.Fatal("expected osRecordingSession to implement Exited()")
+	}
+	select {
+	case <-watcher.Exited():
+	case <-time.After(2 * time.Second):
+		_ = sess.Cancel()
+		t.Fatal("Exited() did not close promptly after immediate recorder crash")
+	}
+	if _, _, err := sess.Stop(); err == nil {
+		t.Fatal("expected Stop() error after empty recording crash")
 	}
 }

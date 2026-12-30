@@ -257,7 +257,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	p.switchToTab(modelTabAuto)
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if !activatedAuto {
-		t.Fatal("Enter on Use Auto for this session row should invoke OnActivateAuto")
+		t.Fatal("Enter on Use Auto row should invoke OnActivateAuto")
 	}
 
 	// When Auto is active, switchToAutoTab focuses the target model in the right-hand pool list.
@@ -495,7 +495,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	}
 	pActive.switchToTab(modelTabAuto)
 	activeAutoView := ansi.Strip(strings.Join(pActive.Render(ctx, 96), "\n"))
-	if !strings.Contains(activeAutoView, "Use Auto for this session") || !strings.Contains(activeAutoView, "active") {
+	if !strings.Contains(activeAutoView, "Use Auto") || !strings.Contains(activeAutoView, "active") {
 		t.Fatalf("expected active Auto status row in Auto tab:\n%s", activeAutoView)
 	}
 }
@@ -1123,5 +1123,23 @@ func TestAutoSwitchRuleEditorScrollUnchangedAndGuards(t *testing.T) {
 	}
 	if len(saved) != 0 {
 		t.Fatalf("unchanged Enter leaked default instruction to settings.json: %v", saved)
+	}
+
+	// Pressing Enter without changes on an existing custom rule must also be a no-op.
+	p.SetAutoConfig(AutoPoolConfig{
+		AutoInstruction:       "Keep quick Q&A on Fast.",
+		AutoInstructionCustom: "Keep quick Q&A on Fast.",
+		AutoInstructionSource: "settings.json",
+	})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.autoInstEditing {
+		t.Fatal("expected Switch rule editor to open for custom rule")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if p.autoInstEditing {
+		t.Fatal("Enter should exit edit mode for custom rule")
+	}
+	if len(saved) != 0 {
+		t.Fatalf("unchanged Enter on custom rule triggered redundant save: %v", saved)
 	}
 }

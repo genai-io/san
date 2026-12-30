@@ -154,31 +154,70 @@ func SideAnnotation(question, answer string) string {
 }
 
 const (
-	fastAnnotationPrefix        = "/fast "
-	fastClarifyAnnotationPrefix = "/fast[clarify] "
+	fastAnnotationPrefix = "/fast "
+	fastMetaPrefix       = "/fast["
 )
 
+func sanitizeFastMetaField(s string) string {
+	s = strings.NewReplacer("[", "", "]", "", "|", "", "\r", " ", "\n", " ").Replace(s)
+	return strings.TrimSpace(s)
+}
+
 func FastAnnotation(question, answer, badge string) string {
-	prefix := fastAnnotationPrefix
+	return FastAnnotationWithModel(question, answer, badge, "", "")
+}
+
+func FastAnnotationWithModel(question, answer, badge, model, effort string) string {
+	var meta []string
 	if strings.EqualFold(strings.TrimSpace(badge), "clarify") {
-		prefix = fastClarifyAnnotationPrefix
+		meta = append(meta, "clarify")
+	}
+	if m := sanitizeFastMetaField(model); m != "" {
+		meta = append(meta, "model="+m)
+	}
+	if e := sanitizeFastMetaField(effort); e != "" {
+		meta = append(meta, "effort="+e)
+	}
+	prefix := fastAnnotationPrefix
+	if len(meta) > 0 {
+		prefix = fastMetaPrefix + strings.Join(meta, "|") + "] "
 	}
 	return prefix + sanitizeSideQuestion(question) + "\n\n" + answer
 }
 
 func ParseFastAnnotation(raw string) (question, answer, badge string, ok bool) {
+	q, a, b, _, _, ok := ParseFastAnnotationWithModel(raw)
+	return q, a, b, ok
+}
+
+func ParseFastAnnotationWithModel(raw string) (question, answer, badge, model, effort string, ok bool) {
+	var rest string
 	switch {
-	case strings.HasPrefix(raw, fastClarifyAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, fastClarifyAnnotationPrefix)
-		q, a, _ := strings.Cut(rest, "\n\n")
-		return q, a, "clarify", true
+	case strings.HasPrefix(raw, fastMetaPrefix):
+		afterOpen := strings.TrimPrefix(raw, fastMetaPrefix)
+		metaStr, tail, found := strings.Cut(afterOpen, "] ")
+		if !found {
+			return "", "", "", "", "", false
+		}
+		for _, part := range strings.Split(metaStr, "|") {
+			part = strings.TrimSpace(part)
+			switch {
+			case strings.EqualFold(part, "clarify"):
+				badge = "clarify"
+			case strings.HasPrefix(part, "model="):
+				model = strings.TrimSpace(strings.TrimPrefix(part, "model="))
+			case strings.HasPrefix(part, "effort="):
+				effort = strings.TrimSpace(strings.TrimPrefix(part, "effort="))
+			}
+		}
+		rest = tail
 	case strings.HasPrefix(raw, fastAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, fastAnnotationPrefix)
-		q, a, _ := strings.Cut(rest, "\n\n")
-		return q, a, "", true
+		rest = strings.TrimPrefix(raw, fastAnnotationPrefix)
 	default:
-		return "", "", "", false
+		return "", "", "", "", "", false
 	}
+	q, a, _ := strings.Cut(rest, "\n\n")
+	return q, a, badge, model, effort, true
 }
 
 func NewFastActionAnnotation(note string) *Annotation {

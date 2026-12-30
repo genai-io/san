@@ -21,6 +21,12 @@ func TestFastAnnotationAndAction(t *testing.T) {
 		t.Fatalf("multiline ParseFastAnnotation = (%q, %q, %q, %v)", qm, am, bm, okm)
 	}
 
+	rawMeta := FastAnnotationWithModel("What is goroutine?", "A lightweight thread.", "clarify", "Gemini 2.5 Flash", "low")
+	qMeta, aMeta, bMeta, mMeta, eMeta, okMeta := ParseFastAnnotationWithModel(rawMeta)
+	if !okMeta || qMeta != "What is goroutine?" || aMeta != "A lightweight thread." || bMeta != "clarify" || mMeta != "Gemini 2.5 Flash" || eMeta != "low" {
+		t.Fatalf("ParseFastAnnotationWithModel = (%q, %q, %q, %q, %q, %v)", qMeta, aMeta, bMeta, mMeta, eMeta, okMeta)
+	}
+
 	ctx := tui.RenderContext{Theme: DarkTheme()}
 	act := NewFastActionAnnotation("queued for next step")
 	actOut := ansi.Strip(strings.Join(act.Render(ctx, 80), "\n"))

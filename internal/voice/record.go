@@ -202,20 +202,21 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 		_ = pr.Close()
 	}
 
-	done := make(chan error, 1)
-	go func() {
-		done <- cmd.Wait()
-	}()
-
-	return &osRecordingSession{
+	sess := &osRecordingSession{
 		backend: backend,
 		outPath: outPath,
 		cmd:     cmd,
 		stdin:   pw,
 		stderr:  &stderr,
 		cancel:  cancel,
-		done:    done,
-	}, nil
+		exited:  make(chan struct{}),
+	}
+	go func() {
+		sess.waitErr = cmd.Wait()
+		close(sess.exited)
+	}()
+
+	return sess, nil
 }
 
 type osRecordingSession struct {
@@ -227,8 +228,13 @@ type osRecordingSession struct {
 	stdin   *os.File
 	stderr  *bytes.Buffer
 	cancel  context.CancelFunc
-	done    chan error
+	exited  chan struct{}
+	waitErr error
 }
+
+// Exited returns a channel closed as soon as the recorder child process exits,
+// letting callers detect immediate startup crashes (e.g. denied mic permission).
+func (s *osRecordingSession) Exited() <-chan struct{} { return s.exited }
 
 func (s *osRecordingSession) stopProcess() error {
 	if s.backend == "ffmpeg" && s.stdin != nil {
@@ -242,15 +248,16 @@ func (s *osRecordingSession) stopProcess() error {
 	timer := time.NewTimer(1500 * time.Millisecond)
 	defer timer.Stop()
 	select {
-	case err := <-s.done:
+	case <-s.exited:
 		s.cancel()
-		return err
+		return s.waitErr
 	case <-timer.C:
 		s.cancel()
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}
-		return <-s.done
+		<-s.exited
+		return s.waitErr
 	}
 }
 
@@ -303,7 +310,7 @@ func (s *osRecordingSession) Cancel() error {
 		_ = s.cmd.Process.Kill()
 	}
 	go func() {
-		<-s.done
+		<-s.exited
 		_ = os.Remove(s.outPath)
 	}()
 	return nil

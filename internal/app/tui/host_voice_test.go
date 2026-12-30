@@ -423,4 +423,33 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 			t.Fatal("should not dispatch turn underneath active docked prompt")
 		}
 	})
+
+	t.Run("early recorder crash exits recording state and surfaces warning", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{})
+		sess := &stubVoiceSession{stopErr: errors.New("ffmpeg captured no audio: permission denied")}
+		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.voiceTranscriber = &stubVoiceTranscriber{text: "unused"}
+
+		h.toggleVoice()
+		if h.voiceState != voiceRecording {
+			t.Fatalf("state = %v, want recording", h.voiceState)
+		}
+		h.handleVoiceRecorderExit()
+		if h.voiceState != voiceIdle || !sess.stopped {
+			t.Fatalf("after early exit: state=%v stopped=%v", h.voiceState, sess.stopped)
+		}
+		foundWarn := false
+		for _, child := range h.view.Document.Children() {
+			if ann, ok := child.(*chat.Annotation); ok {
+				rendered := ansi.Strip(strings.Join(ann.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+				if strings.Contains(rendered, "permission denied") {
+					foundWarn = true
+					break
+				}
+			}
+		}
+		if !foundWarn {
+			t.Fatal("expected warning annotation containing recorder stderr error")
+		}
+	})
 }

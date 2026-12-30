@@ -337,6 +337,19 @@ func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive
 		memberColors = h.dsk.peerColors
 	}
 	lastReplayedModel := ""
+	fallbackFastResolved := false
+	fallbackFastModel := "Fast model"
+	fallbackFastEffort := ""
+	resolveFallbackFast := func() (string, string) {
+		if !fallbackFastResolved {
+			fallbackFastResolved = true
+			if target, ok := h.resolveFastTarget(); ok {
+				fallbackFastModel = h.fastModelDisplayName(target)
+				fallbackFastEffort = target.ThinkingEffort
+			}
+		}
+		return fallbackFastModel, fallbackFastEffort
+	}
 	for _, msg := range rows {
 		switch msg.Role {
 		case core.ChatUser:
@@ -490,22 +503,20 @@ func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
 			case strings.HasPrefix(msg.Content, "/fast"):
-				if q, a, badge, ok := chat.ParseFastAnnotation(msg.Content); ok {
+				if q, a, badge, modelName, effort, ok := chat.ParseFastAnnotationWithModel(msg.Content); ok {
+					if modelName == "" {
+						modelName, effort = resolveFallbackFast()
+					}
+					fastKey := "fast:" + modelName + "\x00" + effort
 					um := chat.NewUserMessage(q)
-					if lastReplayedModel != "fast" {
+					if lastReplayedModel != fastKey {
 						reason := "fast"
 						if badge != "" {
 							reason = badge
 						}
-						modelName := "Fast model"
-						effort := ""
-						if target, tok := h.resolveFastTarget(); tok {
-							modelName = h.fastModelDisplayName(target)
-							effort = target.ThinkingEffort
-						}
 						um.SetAutoRoute(chat.AutoRouteTransition{Show: true, Model: modelName, Effort: effort, Reason: reason})
 					}
-					lastReplayedModel = "fast"
+					lastReplayedModel = fastKey
 					am := chat.NewAssistantMessage(chat.ThinkingHidden)
 					am.AppendText(a)
 					am.Finish(false)

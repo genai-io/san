@@ -45,7 +45,7 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 	// and the System 1 → System 2 instruction section, with no role list.
 	p.switchToTab(modelTabAuto)
 	autoOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	for _, want := range []string{"[ ] Use Auto for this session", "Fast model (System 1)", "Reasoning models (System 2)", "1 selected", "Switch rule", "Fast → Reasoning · default"} {
+	for _, want := range []string{"[ ] Use Auto", "Fast model (System 1)", "Reasoning models (System 2)", "1 selected", "Switch rule", "Fast → Reasoning · default"} {
 		if !strings.Contains(autoOut, want) {
 			t.Fatalf("expected %q in Auto tab:\n%s", want, autoOut)
 		}
@@ -93,7 +93,7 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 	p.autoConfigSelected = 0
 	p.Changed()
 	activeOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	if !strings.Contains(activeOut, "[✓] Use Auto for this session") {
+	if !strings.Contains(activeOut, "[✓] Use Auto") {
 		t.Fatalf("expected checked Auto checkbox when active:\n%s", activeOut)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})

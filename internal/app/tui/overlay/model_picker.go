@@ -1055,9 +1055,9 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 					switch m.autoConfigRows[m.autoConfigSelected].kind {
 					case autoConfigActivate:
 						if m.autoCfg.MainActive {
-							searchHint = "Press Enter or Space to disable Auto for this session..."
+							searchHint = "Press Enter or Space to disable Auto..."
 						} else {
-							searchHint = "Press Enter or Space to enable Auto for this session..."
+							searchHint = "Press Enter or Space to enable Auto..."
 						}
 					case autoConfigRouter:
 						searchHint = "Press Enter to pick & filter models for Fast model..."

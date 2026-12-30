@@ -439,7 +439,7 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 
 	m.autoConfigRows = m.autoConfigRows[:0]
 	m.autoConfigRows = append(m.autoConfigRows,
-		autoConfigRow{kind: autoConfigActivate, title: "Use Auto for this session"},
+		autoConfigRow{kind: autoConfigActivate, title: "Use Auto"},
 		autoConfigRow{kind: autoConfigSection, title: "Fast model (System 1)"},
 		autoConfigRow{kind: autoConfigRouter, title: "Model"},
 	)
@@ -758,7 +758,7 @@ func (m *ModelPicker) handleAutoInstructionKey(k term.KeyEvent) bool {
 		m.autoInstBuf = nil
 		m.autoInstCursor = 0
 		m.autoInstOriginal = ""
-		if next == orig && strings.TrimSpace(m.autoCfg.AutoInstructionCustom) == "" {
+		if next == orig {
 			m.Changed()
 			return true
 		}
@@ -1236,7 +1236,7 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 				status = "set Fast & Reasoning models"
 				statusStyle = th.Style().Fg(th.Warning)
 			}
-			label := "Use Auto for this session"
+			label := "Use Auto"
 			if m.autoCfg.DeskMode {
 				label = "Use Auto for Desk"
 			}

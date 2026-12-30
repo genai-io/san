@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -53,21 +54,42 @@ var (
 	vertexTokenFunc  = defaultVertexAccessToken
 	hasVertexADCFunc = HasVertexADC
 
-	vertexTSMu sync.Mutex
-	vertexTS   oauth2.TokenSource
+	vertexTSMu  sync.Mutex
+	vertexTS    oauth2.TokenSource
+	vertexTSKey string
 )
 
-func cachedVertexTokenSource() (oauth2.TokenSource, error) {
-	vertexTSMu.Lock()
-	defer vertexTSMu.Unlock()
-	if vertexTS != nil {
-		return vertexTS, nil
+func vertexADCCacheKey() string {
+	meta := strings.TrimSpace(os.Getenv("GCE_METADATA_HOST"))
+	p := vertexADCPath()
+	if p == "" {
+		return meta
 	}
-	ts, err := google.DefaultTokenSource(context.Background(), vertexCloudScope)
+	fi, err := os.Stat(p)
+	if err != nil {
+		return fmt.Sprintf("%s\x00%s\x00missing", meta, p)
+	}
+	return fmt.Sprintf("%s\x00%s\x00%d\x00%d", meta, p, fi.Size(), fi.ModTime().UnixNano())
+}
+
+func cachedVertexTokenSource(ctx context.Context) (oauth2.TokenSource, error) {
+	key := vertexADCCacheKey()
+	vertexTSMu.Lock()
+	if vertexTS != nil && vertexTSKey == key {
+		ts := vertexTS
+		vertexTSMu.Unlock()
+		return ts, nil
+	}
+	vertexTSMu.Unlock()
+
+	ts, err := google.DefaultTokenSource(ctx, vertexCloudScope)
 	if err != nil {
 		return nil, fmt.Errorf("vertex ADC token source: %w", err)
 	}
+	vertexTSMu.Lock()
 	vertexTS = ts
+	vertexTSKey = key
+	vertexTSMu.Unlock()
 	return ts, nil
 }
 
@@ -81,7 +103,7 @@ func defaultVertexAccessToken(ctx context.Context) (string, error) {
 	}
 	ch := make(chan tokenResult, 1)
 	go func() {
-		ts, err := cachedVertexTokenSource()
+		ts, err := cachedVertexTokenSource(tokCtx)
 		if err != nil {
 			ch <- tokenResult{err: err}
 			return
@@ -103,6 +125,84 @@ func defaultVertexAccessToken(ctx context.Context) (string, error) {
 		return res.tok, res.err
 	case <-tokCtx.Done():
 		return "", fmt.Errorf("vertex ADC token: %w", tokCtx.Err())
+	}
+}
+
+// SupportsAudio reports whether a resolved Fast model supports native audio
+// input with active credentials.
+func SupportsAudio(target ResolvedModel) bool {
+	_, err := ResolveAudioTarget(target)
+	return err == nil
+}
+
+// ResolveAudioTarget resolves audio transcription strictly from an already-resolved
+// Fast model target (honoring its resolved ProviderID and AuthMethod).
+func ResolveAudioTarget(target ResolvedModel) (AudioTarget, error) {
+	modelID := strings.TrimSpace(target.ModelID)
+	if modelID == "" {
+		return AudioTarget{}, errors.New("Fast model (System 1) is not configured in /models → Auto")
+	}
+	pid, auth := NormalizeProviderAuth(target.ProviderID, target.AuthMethod)
+	if pid == "" && target.Provider != nil {
+		pid, auth = ParseProviderKey(target.Provider.Name())
+		pid, auth = NormalizeProviderAuth(pid, auth)
+	}
+	displayRef := modelID
+	if pid != "" {
+		displayRef = providerKey(pid, auth) + "/" + modelID
+	}
+	if pid != Google {
+		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable Gemini model in /models → Auto for voice", displayRef)
+	}
+	return resolveGoogleAudioTarget(auth, modelID, displayRef)
+}
+
+func resolveGoogleAudioTarget(auth AuthMethod, modelID, displayRef string) (AudioTarget, error) {
+	checkAPIKey := func() (AudioTarget, error) {
+		if !isAudioCapableGeminiModel("google", modelID) {
+			return AudioTarget{}, fmt.Errorf("Fast model %q does not support audio input", displayRef)
+		}
+		if cmp.Or(secret.Resolve("GOOGLE_API_KEY"), secret.Resolve("GEMINI_API_KEY")) == "" {
+			return AudioTarget{}, errors.New("GOOGLE_API_KEY (or GEMINI_API_KEY) is not set for Gemini voice input")
+		}
+		return AudioTarget{
+			Provider: providerKey(Google, AuthAPIKey),
+			ModelID:  modelID,
+			API:      ai.APIGoogleGenAI,
+		}, nil
+	}
+	checkVertex := func() (AudioTarget, error) {
+		if !isAudioCapableGeminiModel("google-vertex", modelID) {
+			return AudioTarget{}, fmt.Errorf("Fast model %q does not support audio input", displayRef)
+		}
+		if resolveVertexImageProject() == "" {
+			return AudioTarget{}, errors.New("GOOGLE_CLOUD_PROJECT is not set for Vertex Gemini voice input")
+		}
+		if !hasVertexADCFunc() {
+			return AudioTarget{}, errors.New("Google ADC credentials not found; run `gcloud auth application-default login` for Vertex voice input")
+		}
+		return AudioTarget{
+			Provider: providerKey(Google, AuthVertex),
+			ModelID:  modelID,
+			API:      ai.APIGoogleVertex,
+		}, nil
+	}
+
+	switch auth {
+	case AuthVertex:
+		return checkVertex()
+	case AuthAPIKey:
+		return checkAPIKey()
+	case "":
+		if target, err := checkAPIKey(); err == nil {
+			return target, nil
+		}
+		if target, err := checkVertex(); err == nil {
+			return target, nil
+		}
+		return checkAPIKey()
+	default:
+		return AudioTarget{}, fmt.Errorf("Fast model %q uses unsupported auth %q for voice input", displayRef, auth)
 	}
 }
 
@@ -134,35 +234,12 @@ func ResolveFastAudioTarget(cfg *setting.Data) (AudioTarget, error) {
 	modelID = strings.TrimSpace(modelID)
 
 	switch provPart {
-	case "google", "google:api_key":
-		if !isAudioCapableGeminiModel("google", modelID) {
-			return AudioTarget{}, fmt.Errorf("Fast model %q does not support audio input", slot.Model)
-		}
-		if cmp.Or(secret.Resolve("GOOGLE_API_KEY"), secret.Resolve("GEMINI_API_KEY")) == "" {
-			return AudioTarget{}, errors.New("GOOGLE_API_KEY (or GEMINI_API_KEY) is not set for Gemini voice input")
-		}
-		return AudioTarget{
-			Provider: providerKey(Google, AuthAPIKey),
-			ModelID:  modelID,
-			API:      ai.APIGoogleGenAI,
-		}, nil
-
+	case "google":
+		return resolveGoogleAudioTarget("", modelID, slot.Model)
+	case "google:api_key":
+		return resolveGoogleAudioTarget(AuthAPIKey, modelID, slot.Model)
 	case "google:vertex", "vertex":
-		if !isAudioCapableGeminiModel("google-vertex", modelID) {
-			return AudioTarget{}, fmt.Errorf("Fast model %q does not support audio input", slot.Model)
-		}
-		if resolveVertexImageProject() == "" {
-			return AudioTarget{}, errors.New("GOOGLE_CLOUD_PROJECT is not set for Vertex Gemini voice input")
-		}
-		if !hasVertexADCFunc() {
-			return AudioTarget{}, errors.New("Google ADC credentials not found; run `gcloud auth application-default login` for Vertex voice input")
-		}
-		return AudioTarget{
-			Provider: providerKey(Google, AuthVertex),
-			ModelID:  modelID,
-			API:      ai.APIGoogleVertex,
-		}, nil
-
+		return resolveGoogleAudioTarget(AuthVertex, modelID, slot.Model)
 	default:
 		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable Gemini model in /models → Auto for voice", slot.Model)
 	}
@@ -194,15 +271,21 @@ func geminiVendorIDForAPI(api ai.API) string {
 // TranscribeAudio sends raw audio bytes (e.g. audio/wav) to the audio-capable
 // models.fast Gemini endpoint and returns the verbatim transcript.
 func TranscribeAudio(ctx context.Context, cfg *setting.Data, audio []byte, mimeType string) (AudioTranscription, error) {
+	target, err := ResolveFastAudioTarget(cfg)
+	if err != nil {
+		return AudioTranscription{}, err
+	}
+	return TranscribeAudioWithTarget(ctx, target, audio, mimeType)
+}
+
+// TranscribeAudioWithTarget sends raw audio bytes to an already-resolved Gemini
+// audio endpoint and returns the verbatim transcript.
+func TranscribeAudioWithTarget(ctx context.Context, target AudioTarget, audio []byte, mimeType string) (AudioTranscription, error) {
 	if len(audio) == 0 {
 		return AudioTranscription{}, errors.New("empty audio payload")
 	}
 	if strings.TrimSpace(mimeType) == "" {
 		mimeType = "audio/wav"
-	}
-	target, err := ResolveFastAudioTarget(cfg)
-	if err != nil {
-		return AudioTranscription{}, err
 	}
 
 	start := time.Now()

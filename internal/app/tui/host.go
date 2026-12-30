@@ -134,6 +134,7 @@ type Host struct {
 	routeCleanup              func()
 	routeSeq                  uint64
 	fastBusySeq               uint64
+	fastBusyActive            bool
 	fastExchanges             []auto.Exchange
 	fastBackendFactory        func(llm.ResolvedModel) auto.Backend
 	voiceState                voiceState
@@ -1200,6 +1201,7 @@ func (h *Host) resetSessionScopedState() {
 	h.lastDisplayedModel = ""
 	h.fastExchanges = nil
 	h.fastBusySeq++
+	h.fastBusyActive = false
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil

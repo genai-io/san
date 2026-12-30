@@ -5,6 +5,7 @@ This file tracks structural follow-ups that are not tied to a single feature.
 ## Current Candidates
 
 - Continue reducing root `internal/app` file size by lifecycle responsibility.
+- Move Gemini/Vertex native audio input (`internal/llm/audio.go` direct `:generateContent` HTTP + `golang.org/x/oauth2` ADC handling) down into `genai-io/sdk-go` once `BlockAudio` is supported there, so vendor wire formatting is not maintained in two places.
 
 ## Resolved Contracts
 

@@ -96,6 +96,41 @@ func TestResolveFastAudioTarget(t *testing.T) {
 			t.Fatalf("target = %+v, want vertex gemini-2.5-flash", target)
 		}
 	})
+
+	t.Run("shorthand google/model falls back to Vertex when API key unset and ResolveAudioTarget honors ResolvedModel", func(t *testing.T) {
+		t.Setenv("GOOGLE_API_KEY", "")
+		t.Setenv("GEMINI_API_KEY", "")
+		t.Setenv("GOOGLE_CLOUD_PROJECT", "my-gcp-proj")
+
+		origADC := hasVertexADCFunc
+		t.Cleanup(func() { hasVertexADCFunc = origADC })
+		hasVertexADCFunc = func() bool { return true }
+
+		cfg := setting.NewData()
+		cfg.Models = map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotFast: {Model: "google/gemini-2.5-flash"},
+		}
+		target, err := ResolveFastAudioTarget(cfg)
+		if err != nil {
+			t.Fatalf("ResolveFastAudioTarget shorthand vertex: %v", err)
+		}
+		if target.API != ai.APIGoogleVertex || target.ModelID != "gemini-2.5-flash" {
+			t.Fatalf("shorthand target = %+v, want vertex gemini-2.5-flash", target)
+		}
+
+		resolved := ResolvedModel{
+			ProviderID: Google,
+			AuthMethod: AuthVertex,
+			ModelID:    "gemini-2.5-flash",
+		}
+		if !SupportsAudio(resolved) {
+			t.Fatal("SupportsAudio(google:vertex/gemini-2.5-flash) = false, want true")
+		}
+		rTarget, err := ResolveAudioTarget(resolved)
+		if err != nil || rTarget.API != ai.APIGoogleVertex {
+			t.Fatalf("ResolveAudioTarget = (%+v, %v), want vertex", rTarget, err)
+		}
+	})
 }
 
 func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {

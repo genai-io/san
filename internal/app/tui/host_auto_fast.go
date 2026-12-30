@@ -201,7 +201,7 @@ func (h *Host) attachFastReminder() {
 }
 
 func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
-	if !h.autoFastEnabled() || h.routing || h.hasPendingImages(text) {
+	if !h.autoFastEnabled() || h.routing || h.fastBusyActive || h.hasPendingImages(text) {
 		return false
 	}
 	target, ok := h.resolveFastTarget()
@@ -218,6 +218,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
 	h.fastBusySeq++
 	seq := h.fastBusySeq
+	h.fastBusyActive = true
 	h.recordInputHistory(text, speakReply)
 
 	var (
@@ -251,7 +252,9 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 	}
 	discardTurn := func() {
 		if updatedDisplay {
-			h.lastDisplayedModel = prevDisplayedModel
+			if h.lastDisplayedModel == fastKey {
+				h.lastDisplayedModel = prevDisplayedModel
+			}
 			updatedDisplay = false
 		}
 		if am != nil {
@@ -310,6 +313,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 				discardTurn()
 				return
 			}
+			h.fastBusyActive = false
 			if err != nil || dec.Fallback {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
@@ -328,7 +332,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 				}
 				msg.Finish(false)
 				h.allAssistants = append(h.allAssistants, msg)
-				h.finishFastRecording(dec.Recording, chat.FastAnnotation(text, dec.Text, ""))
+				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(text, dec.Text, "", fastModelName, target.ThinkingEffort))
 				h.recordFastExchange(auto.Exchange{Question: text, Answer: dec.Text, Action: auto.ActionReply})
 				if speakReply {
 					h.speakVoiceReply(dec.Text)
@@ -451,7 +455,9 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
 	discardTurn := func() {
 		if updatedDisplay {
-			h.lastDisplayedModel = prevDisplayedModel
+			if h.lastDisplayedModel == fastKey {
+				h.lastDisplayedModel = prevDisplayedModel
+			}
 			updatedDisplay = false
 		}
 		if am != nil {
@@ -473,8 +479,10 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 	h.routeCleanup = discardTurn
 	owner := h.session
 	h.streaming = true
-	h.view.Wait.SetModel(fastModelName)
-	h.view.Wait.Start("")
+	if !h.voiceWaitActive() {
+		h.view.Wait.SetModel(fastModelName)
+		h.view.Wait.Start("")
+	}
 	h.redraw()
 
 	ensureTurn := func(action auto.Action) *chat.AssistantMessage {
@@ -535,7 +543,9 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 					if h.session != owner || h.routeSeq != seq || !h.streaming {
 						return
 					}
-					h.view.Wait.Stop()
+					if !h.voiceWaitActive() {
+						h.view.Wait.Stop()
+					}
 					msg := ensureTurn(auto.ActionReply)
 					msg.AppendText(delta)
 					if h.view != nil && h.view.Transcript != nil && h.view.Transcript.PinnedBottom() {
@@ -609,8 +619,10 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 				msg.Finish(false)
 				h.allAssistants = append(h.allAssistants, msg)
 				h.streaming = false
-				h.view.Wait.Stop()
-				h.finishFastRecording(dec.Recording, chat.FastAnnotation(display, dec.Text, badge))
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
+				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(display, dec.Text, badge, fastModelName, target.ThinkingEffort))
 				h.recordFastExchange(auto.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
 				if speakReply {
 					h.speakVoiceReply(dec.Text)
@@ -626,7 +638,9 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 			}
 			discardTurn()
 			h.streaming = false
-			h.view.Wait.Stop()
+			if !h.voiceWaitActive() {
+				h.view.Wait.Stop()
+			}
 			h.refreshStatus()
 			onDelegate(preRouted)
 		}

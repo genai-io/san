@@ -353,10 +353,12 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 		h.streaming = true
 		h.syncDeskBar()
 		h.lastFailedAssistant = nil
-		if h.activeRoute != "" && preRouted == nil {
-			h.view.Wait.Start("Routing…")
-		} else {
-			h.view.Wait.Start("")
+		if !h.voiceWaitActive() {
+			if h.activeRoute != "" && preRouted == nil {
+				h.view.Wait.Start("Routing…")
+			} else {
+				h.view.Wait.Start("")
+			}
 		}
 		h.refreshTracker()
 		h.refreshMissionOffer()
@@ -370,7 +372,9 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 			if err := h.ensureRuntime(); err != nil {
 				h.streaming = false
 				h.restoreThinkingKeywordOverride()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.syncDeskState()
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to start agent: %v", err))
 				if h.engine != nil {
@@ -397,7 +401,9 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 			}); err != nil {
 				h.streaming = false
 				h.restoreThinkingKeywordOverride()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.syncDeskState()
 				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to send message: %v", err))
 				if h.engine != nil {
@@ -431,7 +437,9 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 			if err != nil {
 				h.streaming = false
 				h.clearDeskAutoTurnAdvisor()
-				h.view.Wait.Stop()
+				if !h.voiceWaitActive() {
+					h.view.Wait.Stop()
+				}
 				h.refreshTracker()
 				h.refreshMissionOffer()
 				h.syncDeskState()
@@ -450,7 +458,9 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 					h.view.Transcript.ScrollToBottom()
 				}
 			}
-			h.view.Wait.Start("")
+			if !h.voiceWaitActive() {
+				h.view.Wait.Start("")
+			}
 			if h.engine != nil {
 				h.engine.RequestRender()
 			}
@@ -577,6 +587,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
 	h.fastBusySeq++
+	h.fastBusyActive = false
 	h.stopVoiceSpeech()
 	if h.compacting {
 		h.cancelCompaction()
@@ -600,7 +611,9 @@ func (h *Host) Interrupt() {
 		h.cancelPendingRoute()
 		h.streaming = false
 		h.clearDeskAutoTurnAdvisor()
-		h.view.Wait.Stop()
+		if !h.voiceWaitActive() {
+			h.view.Wait.Stop()
+		}
 		h.refreshTracker()
 		h.refreshMissionOffer()
 		h.syncDeskState()

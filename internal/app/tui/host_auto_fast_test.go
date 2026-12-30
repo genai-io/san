@@ -522,3 +522,55 @@ func TestHostFastRouteBadgeOnlyOnModelSwitch(t *testing.T) {
 		t.Fatalf("turn 2 should omit repeated tag on same model, got:\n%s", turn2)
 	}
 }
+
+func TestHostBusyFastOverlapQueuesSafelyAndReplayPreservesModel(t *testing.T) {
+	t.Run("overlapping busy fast returns false so caller queues without dropping", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{})
+		h.streaming = true
+		h.fastBusyActive = true
+		if h.handleBusyFast("second message") {
+			t.Fatal("handleBusyFast should return false when another busy fast triage is already in flight")
+		}
+	})
+
+	t.Run("tryIdleFast preserves active voice wait indicator", func(t *testing.T) {
+		backend := &stubFastBackend{
+			idleFn: func(_ context.Context, _ auto.IdleRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
+				return auto.Decision{Action: auto.ActionReply, Text: "Done."}, nil
+			},
+		}
+		h := newFastTestHost(t, backend)
+		h.voiceState = voiceTranscribing
+		h.startVoiceWait(true)
+		if !h.tryIdleFast("hello", "hello", nil, func(*llm.ResolvedModel) {}) {
+			t.Fatal("expected tryIdleFast to run")
+		}
+		if !h.view.Wait.Active() || h.view.Wait.Label() != "Transcribing to input…" {
+			t.Fatalf("tryIdleFast clobbered voice wait: active=%v label=%q", h.view.Wait.Active(), h.view.Wait.Label())
+		}
+	})
+
+	t.Run("resume replay preserves historical fast model name even after models.fast changes", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{})
+		ctx := tui.RenderContext{Theme: chat.DarkTheme()}
+		h.appendReplayedChatRowsWithMeta([]core.ChatMessage{
+			{
+				Role:    core.ChatAnnotation,
+				Content: chat.FastAnnotationWithModel("hi", "hello from old flash", "", "Gemini 2.5 Flash", "low"),
+			},
+		}, true, nil)
+		var userMsgs []*chat.UserMessage
+		for _, child := range h.view.Document.Children() {
+			if um, ok := child.(*chat.UserMessage); ok {
+				userMsgs = append(userMsgs, um)
+			}
+		}
+		if len(userMsgs) != 1 {
+			t.Fatalf("userMsgs = %d, want 1", len(userMsgs))
+		}
+		out := ansi.Strip(strings.Join(userMsgs[0].Render(ctx, 80), "\n"))
+		if !strings.Contains(out, "Gemini 2.5 Flash") {
+			t.Fatalf("replayed fast turn lost historical model attribution, got:\n%s", out)
+		}
+	})
+}

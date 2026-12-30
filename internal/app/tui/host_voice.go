@@ -61,10 +61,11 @@ func (h *Host) voiceAvailable() bool {
 	if h.voiceTranscriber != nil {
 		return true
 	}
-	if _, ok := h.resolveFastTarget(); !ok {
+	target, ok := h.resolveFastTarget()
+	if !ok {
 		return false
 	}
-	return llm.SupportsFastVoice(h.voiceSettings())
+	return llm.SupportsAudio(target)
 }
 
 // voiceTranscriberInstance returns an injected test transcriber or constructs a
@@ -74,6 +75,7 @@ func (h *Host) voiceTranscriberInstance() voice.Transcriber {
 		return h.voiceTranscriber
 	}
 	return &voice.GeminiTranscriber{
+		Target:   h.resolveFastTarget,
 		Settings: h.voiceSettings,
 	}
 }
@@ -265,6 +267,10 @@ func (h *Host) startVoiceRecording() {
 		h.voiceTickStop = stopTick
 		owner := h.session
 		engineDone := h.engine.Done()
+		var recExited <-chan struct{}
+		if watcher, ok := sess.(interface{ Exited() <-chan struct{} }); ok {
+			recExited = watcher.Exited()
+		}
 		go func() {
 			ticker := time.NewTicker(500 * time.Millisecond)
 			defer ticker.Stop()
@@ -273,6 +279,14 @@ func (h *Host) startVoiceRecording() {
 				case <-stopTick:
 					return
 				case <-engineDone:
+					return
+				case <-recExited:
+					h.engine.Update(func() {
+						if h.session != owner || h.voiceSeq != seq || h.voiceState != voiceRecording {
+							return
+						}
+						h.handleVoiceRecorderExit()
+					})
 					return
 				case <-ticker.C:
 					h.engine.Update(func() {
@@ -291,6 +305,28 @@ func (h *Host) startVoiceRecording() {
 			}
 		}()
 	}
+}
+
+func (h *Host) handleVoiceRecorderExit() {
+	if h.voiceState != voiceRecording || h.voiceRec == nil {
+		return
+	}
+	h.stopVoiceTicker()
+	rec := h.voiceRec
+	h.voiceRec = nil
+	h.voiceSeq++
+	h.voiceState = voiceIdle
+	h.voiceFillDraft = false
+	h.syncVoiceComposer()
+	h.clearVoiceStatus()
+
+	_, _, err := rec.Stop()
+	if err != nil {
+		h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Voice recording failed: %v", err))
+	} else {
+		h.addAnnotation(chat.AnnotationWarning, "Voice recording stopped unexpectedly.")
+	}
+	h.redraw()
 }
 
 func (h *Host) stopVoiceTicker() {

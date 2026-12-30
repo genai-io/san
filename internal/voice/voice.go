@@ -43,10 +43,24 @@ type Speaker interface {
 // GeminiTranscriber adapts llm.TranscribeAudio (Gemini API / Vertex AI native audio)
 // to voice.Transcriber using the configured models.fast slot.
 type GeminiTranscriber struct {
+	Target   func() (llm.ResolvedModel, bool)
 	Settings func() *setting.Data
 }
 
 func (g *GeminiTranscriber) Transcribe(ctx context.Context, audio []byte, mimeType string) (string, string, error) {
+	if g.Target != nil {
+		if resolved, ok := g.Target(); ok {
+			target, err := llm.ResolveAudioTarget(resolved)
+			if err != nil {
+				return "", "", err
+			}
+			res, err := llm.TranscribeAudioWithTarget(ctx, target, audio, mimeType)
+			if err != nil {
+				return "", "", err
+			}
+			return res.Text, res.Target.ModelID, nil
+		}
+	}
 	var cfg *setting.Data
 	if g.Settings != nil {
 		cfg = g.Settings()
