@@ -64,6 +64,7 @@ func Print(userMessage string, opts PrintOptions) (err error) {
 			Slot:     setting.SlotMain,
 			Override: setting.ModelConfig{Model: modelFlag, Strict: true},
 			Fallback: fallback,
+			AllowEnv: true,
 			Hints:    llm.RouteHints{Prompt: userMessage},
 		})
 		if rerr != nil {

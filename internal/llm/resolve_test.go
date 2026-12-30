@@ -18,6 +18,7 @@ func (p effortSelectionProvider) DefaultThinkingEffort(string) string { return p
 
 func TestRouterSlotsMultiAuthEffortAndStrict(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "")
 
 	const vendor ProviderID = "resolver-test"
 	apiProv := effortSelectionProvider{

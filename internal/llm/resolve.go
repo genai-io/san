@@ -79,6 +79,7 @@ type RouteRequest struct {
 	Override            setting.ModelConfig
 	Fallback            ResolvedModel
 	DefaultLowestEffort bool
+	AllowEnv            bool
 	Hints               RouteHints
 }
 
@@ -190,7 +191,7 @@ func (r *Router) resolveDirect(ctx context.Context, cfg setting.ModelConfig, req
 		if r == nil || r.pool == nil {
 			return failOrFallback(fmt.Errorf("provider %q cannot be resolved: store unavailable", parsed.Provider))
 		}
-		p, err := r.pool.Resolve(ctx, parsed.Provider, parsed.AuthMethod, parsed.ModelID)
+		p, err := r.pool.resolve(ctx, parsed.Provider, parsed.AuthMethod, parsed.ModelID, req.AllowEnv)
 		if err != nil || p == nil {
 			if err == nil {
 				err = fmt.Errorf("provider %q is unavailable", parsed.Provider)

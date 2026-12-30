@@ -94,7 +94,11 @@ func resolveModelLimits(p Provider, model string) (contextWindow, maxOutput int,
 	// keeps it on the window compaction uses (issue #338).
 	if store := Default().Store(); store != nil {
 		provider, auth := storeIdentity(store, p)
-		_ = store.CacheModels(provider, auth, models)
+		if store.IsConnected(provider, auth) {
+			_ = store.CacheModels(provider, auth, models)
+		} else {
+			store.setCachedModels(provider, auth, models)
+		}
 	}
 	for _, m := range models {
 		if m.ID == model {

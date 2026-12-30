@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -223,6 +224,9 @@ func IsReady(meta Meta) bool {
 	if meta.AuthMethod == AuthVertex {
 		return len(meta.EnvVars) > 0 && HasVertexADC() && ResolveVertexProject(meta.EnvVars[0]) != ""
 	}
+	if meta.Provider == Google && meta.AuthMethod == AuthAPIKey {
+		return envOrSecret("GOOGLE_API_KEY", "GEMINI_API_KEY") != ""
+	}
 	// No env vars means the credential comes from an interactive sign-in (e.g.
 	// a ChatGPT subscription). Without stored credentials it is not ready —
 	// treat it as "not configured" rather than showing a misleading
@@ -232,6 +236,57 @@ func IsReady(meta Meta) bool {
 	}
 	for _, envVar := range meta.EnvVars {
 		if secret.Resolve(envVar) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func authEnvReady(provider ProviderID, authMethod AuthMethod) bool {
+	provider, authMethod = NormalizeProviderAuth(provider, authMethod)
+	globalRegistry.mu.RLock()
+	entry, ok := globalRegistry.entries[providerKey(provider, authMethod)]
+	globalRegistry.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	return metaEnvReady(entry.meta)
+}
+
+func envAuthMethods(provider ProviderID) []AuthMethod {
+	globalRegistry.mu.RLock()
+	var metas []Meta
+	for _, entry := range globalRegistry.entries {
+		if entry.meta.Provider == provider {
+			metas = append(metas, entry.meta)
+		}
+	}
+	globalRegistry.mu.RUnlock()
+
+	var ready []AuthMethod
+	for _, meta := range metas {
+		if metaEnvReady(meta) {
+			ready = append(ready, meta.AuthMethod)
+		}
+	}
+	return ready
+}
+
+// metaEnvReady checks process environment variables only (not secrets.json)
+// so a provider disconnected in /models is never silently re-enabled from a
+// previously saved secret.
+func metaEnvReady(meta Meta) bool {
+	if meta.AuthMethod == AuthVertex {
+		return len(meta.EnvVars) > 0 && HasVertexADC() && vertexProjectFromEnv(meta.EnvVars[0]) != ""
+	}
+	if meta.Provider == Google && meta.AuthMethod == AuthAPIKey {
+		return firstEnv("GOOGLE_API_KEY", "GEMINI_API_KEY") != ""
+	}
+	if len(meta.EnvVars) == 0 {
+		return false
+	}
+	for _, envVar := range meta.EnvVars {
+		if strings.TrimSpace(os.Getenv(envVar)) == "" {
 			return false
 		}
 	}

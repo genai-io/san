@@ -8,7 +8,7 @@
 
 ## Credentials
 
-Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscription sign-in there.
+Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscription sign-in there. For headless or CI runs, passing an explicit `<vendor>/<model>` (e.g. `san --model openrouter/<model> -p "..."`) works directly in memory whenever that provider's environment variables are set, without requiring or writing `~/.san/providers.json`.
 
 | Service | Environment variable |
 |---|---|

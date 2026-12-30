@@ -450,10 +450,8 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 	h.sessionPerms.AddWorkingDirectory(cwd)
 	h.applyOperationMode(opMode)
 
-	// Resolve saved provider/model if available.
-	if llmStore != nil {
-		h.resolveInitialModel(llmStore)
-	}
+	// Resolve saved provider/model or explicit env-only --model override.
+	h.resolveInitialModel(llmStore)
 
 	h.copyText = func(text string) {
 		seq := []byte(ansi.OSC52(text))

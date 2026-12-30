@@ -65,6 +65,7 @@ func Run(ctx context.Context, input io.ReadCloser, output io.WriteCloser, versio
 			Slot:     setting.SlotMain,
 			Override: setting.ModelConfig{Model: trimmedRef, Strict: true},
 			Fallback: llm.ResolvedModel{Provider: provider, ModelID: model},
+			AllowEnv: true,
 		})
 		if rerr != nil {
 			return rerr
