@@ -95,9 +95,9 @@
 
   `连接与模型选择 -> Fast (System 1) 快答与路由 -> Reasoning (System 2) 主运行时`
 
-- [按键语音输入（Voice）](guides/slash-commands.md) —— 在 Auto 模式且 `models.fast` 为支持原生音频的 Gemini 模型时，按 `Ctrl+Y`（或 `/voice`）即可录音（`Enter` 发送、`Tab` 填入输入框、`Esc` 取消）。发送走单跳多模态音频直出（一次完成转写与 System 1 决策）；回复默认安静文字输出，可按需用 `/voice speak on` 开启朗读。
+- [轻按语音输入（Tap-to-Talk Voice）](guides/slash-commands.md) —— 在 Auto 模式且 `models.fast` 为支持原生音频的 Gemini 模型时，运行 `/voice`（或 `/voice on`）开启语音模式。开启后，输入框为空时轻按 `Space`（或随时按 `Ctrl+Y` 保留草稿）开始录音，再按 `Space`/`Enter` 发送（`Tab` 填入输入框、`Esc` 取消）。发送走单跳多模态音频直出（一次完成转写与 System 1 决策）；回复默认安静文字输出，可按需用 `/voice speak on` 开启朗读。
 
-  `Ctrl+Y 录音 -> 单跳 Gemini 多模态分流 -> 快答或转交 System 2`
+  `/voice on -> 空格（空输入）或 Ctrl+Y 录音 -> 单跳 Gemini 多模态分流 -> 快答或转交 System 2`
 
 - [角色配置](concepts/persona.md) —— 不开启新对话也能切换代理的工作方式。角色提供提示词片段、技能和设置覆盖项。提示词和技能用于下一次推理，工具和权限变更则等代理重建后生效。
 

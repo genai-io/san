@@ -68,6 +68,15 @@ var builtinSubcommands = map[string][]Info{
 		{Name: "init local", Description: "Create local instructions"},
 		{Name: "init rules", Description: "Create the rules directory"},
 	},
+	"voice": {
+		{Name: "voice on", Description: "Enable voice mode (Space when empty, Ctrl+Y anytime)"},
+		{Name: "voice off", Description: "Disable voice mode"},
+		{Name: "voice speak", Description: "Toggle spoken voice replies"},
+	},
+	"voice speak": {
+		{Name: "voice speak on", Description: "Speak voice replies aloud"},
+		{Name: "voice speak off", Description: "Keep voice replies quiet text"},
+	},
 }
 
 // matchingSubcommands completes one path segment at a time. A trailing space

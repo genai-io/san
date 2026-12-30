@@ -3,7 +3,9 @@ package voice
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +62,67 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 		name, _, _, err := r.buildCommand("/tmp/out.wav")
 		if err != nil || name != "arecord" {
 			t.Fatalf("got (%q, %v), want arecord", name, err)
+		}
+	})
+
+	t.Run("linux ffmpeg falls back to alsa when pulse is absent and uses alsa for hw devices", func(t *testing.T) {
+		onlyFFmpeg := func(bin string) (string, error) {
+			if bin == "ffmpeg" {
+				return "/usr/bin/ffmpeg", nil
+			}
+			return "", errors.New("not found")
+		}
+		rAlsa := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return false }}
+		_, _, argsAlsa, err := rAlsa.buildCommand("/tmp/out.wav")
+		if err != nil || !strings.Contains(strings.Join(argsAlsa, " "), "-f alsa -i default") {
+			t.Fatalf("pure ALSA host should use -f alsa -i default, got args=%v err=%v", argsAlsa, err)
+		}
+
+		rPulse := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
+		_, _, argsPulse, err := rPulse.buildCommand("/tmp/out.wav")
+		if err != nil || !strings.Contains(strings.Join(argsPulse, " "), "-f pulse -i default") {
+			t.Fatalf("PulseAudio host should use -f pulse -i default, got args=%v err=%v", argsPulse, err)
+		}
+
+		rHw := &OSRecorder{GOOS: "linux", InputDev: "plughw:1,0", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
+		_, _, argsHw, err := rHw.buildCommand("/tmp/out.wav")
+		if err != nil || !strings.Contains(strings.Join(argsHw, " "), "-f alsa -i plughw:1,0") {
+			t.Fatalf("explicit ALSA device should use -f alsa, got args=%v err=%v", argsHw, err)
+		}
+
+		rDefaultCard := &OSRecorder{GOOS: "linux", InputDev: "default:CARD=USB", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
+		_, _, argsCard, err := rDefaultCard.buildCommand("/tmp/out.wav")
+		if err != nil || !strings.Contains(strings.Join(argsCard, " "), "-f alsa -i default:CARD=USB") {
+			t.Fatalf("default:CARD device should use -f alsa, got args=%v err=%v", argsCard, err)
+		}
+
+		rCustomNoPulse := &OSRecorder{GOOS: "linux", InputDev: "default", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return false }}
+		_, _, argsCustom, err := rCustomNoPulse.buildCommand("/tmp/out.wav")
+		if err != nil || !strings.Contains(strings.Join(argsCustom, " "), "-f alsa -i default") {
+			t.Fatalf("pure ALSA host with explicit InputDev should still use -f alsa, got args=%v err=%v", argsCustom, err)
+		}
+	})
+
+	t.Run("hasPulseAudio detects PULSE_SERVER and XDG_RUNTIME_DIR socket", func(t *testing.T) {
+		r := &OSRecorder{GOOS: "linux"}
+		t.Setenv("PULSE_SERVER", "unix:/tmp/pulse.sock")
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		if !r.hasPulseAudio() {
+			t.Fatal("expected PULSE_SERVER to report PulseAudio present")
+		}
+
+		t.Setenv("PULSE_SERVER", "")
+		xdg := t.TempDir()
+		t.Setenv("XDG_RUNTIME_DIR", xdg)
+		sockDir := filepath.Join(xdg, "pulse")
+		if err := os.MkdirAll(sockDir, 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(sockDir, "native"), nil, 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		if !r.hasPulseAudio() {
+			t.Fatal("expected XDG_RUNTIME_DIR/pulse/native to report PulseAudio present")
 		}
 	})
 
@@ -163,6 +226,29 @@ func TestOSSpeakerUsesStdinOnlyAndIsRaceSafe(t *testing.T) {
 		b2, _, a2, ok2 := sp2.resolveCommand()
 		if !ok2 || b2 != "spd-say" || !slices.Equal(a2, []string{"-w", "-e"}) {
 			t.Fatalf("got (%q, %v, %v)", b2, a2, ok2)
+		}
+	})
+
+	t.Run("windows powershell System.Speech reads UTF-8 stdin", func(t *testing.T) {
+		sp := &OSSpeaker{
+			GOOS: "windows",
+			LookPath: func(bin string) (string, error) {
+				if bin == "powershell" {
+					return `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, nil
+				}
+				return "", errors.New("not found")
+			},
+		}
+		backend, _, args, ok := sp.resolveCommand()
+		if !ok || backend != "powershell" {
+			t.Fatalf("got (%q, %v, %v), want powershell", backend, args, ok)
+		}
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "OpenStandardInput") || !strings.Contains(joined, "SpeechSynthesizer") {
+			t.Fatalf("unexpected powershell args: %s", joined)
+		}
+		if slices.Contains(args, "-WindowStyle") || slices.Contains(args, "Hidden") {
+			t.Fatalf("powershell must not pass -WindowStyle Hidden (would hide inherited conhost): %v", args)
 		}
 	})
 

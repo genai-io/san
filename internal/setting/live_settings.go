@@ -144,6 +144,13 @@ func (s *Settings) SubagentModel() string {
 	return s.data.ResolveModelConfig(SlotSubagent).Model
 }
 
+// VoiceEnabled reports whether /voice mode is enabled. Defaults to false.
+func (s *Settings) VoiceEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data != nil && s.data.Voice.IsEnabled()
+}
+
 // VoiceSpeak reports whether voice-triggered fast replies should be spoken aloud.
 func (s *Settings) VoiceSpeak() bool {
 	s.mu.RLock()
