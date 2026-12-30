@@ -27,7 +27,7 @@ func (h *Host) blinkSpeakEnabled() bool {
 	if h.isDeskHost() {
 		return setting.UserBlinkSettings().SpeakEnabled()
 	}
-	return h.settings == nil || h.settings.BlinkSpeak()
+	return h.settings != nil && h.settings.BlinkSpeak()
 }
 
 func (h *Host) voiceRecorderInstance() blink.Recorder {
@@ -107,7 +107,7 @@ func (h *Host) setBlinkSpeak(enable bool) {
 		h.stopBlinkSpeech()
 	}
 	if err := setting.UpdateBlinkSpeakAt(enable, setting.ScopeUser); err != nil {
-		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save Blink speak setting: %v", err))
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save voice reply setting: %v", err))
 		return
 	}
 	if h.settings != nil {
@@ -115,11 +115,11 @@ func (h *Host) setBlinkSpeak(enable bool) {
 	}
 	effective := h.blinkSpeakEnabled()
 	if effective != enable {
-		h.addAnnotation(chat.AnnotationWarning, "Saved Blink voice reply setting to user settings, but project settings currently override blink.speak.")
+		h.addAnnotation(chat.AnnotationWarning, "Saved voice reply setting to user settings, but project settings currently override it.")
 	} else if enable {
-		h.addAnnotation(chat.AnnotationSuccess, "Blink voice replies on")
+		h.addAnnotation(chat.AnnotationSuccess, "Voice replies on")
 	} else {
-		h.addAnnotation(chat.AnnotationInfo, "Blink voice replies off")
+		h.addAnnotation(chat.AnnotationInfo, "Voice replies off")
 	}
 	h.refreshStatus()
 	h.redraw()
@@ -224,7 +224,7 @@ func missingRecorderHint() string {
 
 func (h *Host) startVoiceRecording() {
 	if !h.blinkEnabled() {
-		h.addAnnotation(chat.AnnotationInfo, "Enable Blink first (/blink on) to use voice.")
+		h.addAnnotation(chat.AnnotationInfo, "Voice requires Auto mode (or /blink on) with an audio-capable Fast model.")
 		h.redraw()
 		return
 	}

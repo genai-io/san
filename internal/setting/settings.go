@@ -165,10 +165,10 @@ func (b BlinkSettings) IsEnabled() bool {
 	return b.Enabled != nil && *b.Enabled
 }
 
-// SpeakEnabled reports whether voice-triggered Blink replies should be spoken
-// aloud via OS TTS. Defaults to true when unset (text-typed Blink is always silent).
+// SpeakEnabled reports whether voice-triggered replies should be spoken aloud
+// via OS TTS. Defaults to false (silent text output) unless explicitly enabled.
 func (b BlinkSettings) SpeakEnabled() bool {
-	return b.Speak == nil || *b.Speak
+	return b.Speak != nil && *b.Speak
 }
 
 func (b BlinkSettings) Clone() BlinkSettings {

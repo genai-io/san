@@ -113,15 +113,15 @@ func TestHostBlinkVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		t.Fatal("stray rune while recording should be consumed")
 	}
 
-	// Second Ctrl+Y stops recording, transcribes, runs Blink REPLY, and speaks reply aloud.
+	// Second Ctrl+Y stops recording, transcribes, runs Blink REPLY; TTS stays silent by default.
 	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
 		t.Fatal("second Ctrl+Y should stop & send")
 	}
 	if !sess.stopped || tr.calls != 1 || h.voiceState != voiceIdle {
 		t.Fatalf("after stop: stopped=%v trCalls=%d state=%v", sess.stopped, tr.calls, h.voiceState)
 	}
-	if len(sp.spoken) != 1 || sp.spoken[0] != "Go 1.21 added sync.OnceFunc." {
-		t.Fatalf("spoken = %v, want Blink reply spoken once", sp.spoken)
+	if len(sp.spoken) != 0 {
+		t.Fatalf("spoken = %v, want silent by default when blink.speak is unset", sp.spoken)
 	}
 	if got := h.view.Composer.Text(); got != "draft text" {
 		t.Fatalf("composer draft = %q, want preserved", got)
@@ -131,7 +131,23 @@ func TestHostBlinkVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		t.Fatalf("expected composer to restore draft after voice ends, got %q", idleOut)
 	}
 
-	// Typed Blink reply must stay silent (no TTS).
+	// Opt-in via /voice speak on speaks voice-triggered replies, while typed replies stay silent.
+	if err := setting.UpdateBlinkEnabledAt(true, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateBlinkEnabledAt: %v", err)
+	}
+	if err := setting.UpdateModelSlotAt(setting.SlotBlink, setting.ModelConfig{Model: "blinktest:api_key/fast-1", Effort: "low"}, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt: %v", err)
+	}
+	h.handleVoiceCommand("speak on")
+	sess2 := &stubVoiceSession{audio: []byte("RIFF-fake-wav-data-123456789012345678901234567890"), mime: "audio/wav"}
+	rec.session = sess2
+	h.toggleBlinkVoice()
+	h.toggleBlinkVoice()
+	if len(sp.spoken) != 1 || sp.spoken[0] != "Go 1.21 added sync.OnceFunc." {
+		t.Fatalf("spoken = %v, want reply spoken once after /voice speak on", sp.spoken)
+	}
+
+	// Typed Blink reply must stay silent (no TTS) even when /voice speak is on.
 	h.Submit("What Go version added sync.OnceFunc?")
 	if len(sp.spoken) != 1 {
 		t.Fatalf("typed Blink reply should not speak aloud, spoken=%v", sp.spoken)
@@ -158,7 +174,7 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 	})
 
-	t.Run("busy voice reply speaks unless /blink speak off", func(t *testing.T) {
+	t.Run("busy voice reply stays silent by default and speaks after /voice speak on", func(t *testing.T) {
 		backend := &stubBlinkBackend{
 			busyFn: func(_ context.Context, _ blink.BusyRequest, _ blink.StreamCallbacks) (blink.Decision, error) {
 				return blink.Decision{Action: blink.ActionReply, Text: "Currently editing host_blink.go."}, nil
@@ -178,22 +194,21 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		sp := &stubVoiceSpeaker{avail: true}
 		h.voiceSpeaker = sp
 
-		h.handleBlinkCommand("speak off")
 		if h.blinkSpeakEnabled() {
-			t.Fatal("expected blink speak off")
+			t.Fatal("expected voice speak off by default")
 		}
 
-		// Enter stops recording & sends while recording.
+		// Enter stops recording & sends while recording (silent by default).
 		h.toggleBlinkVoice()
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEnter}) {
 			t.Fatal("Enter while recording should stop & send")
 		}
 		if len(sp.spoken) != 0 {
-			t.Fatalf("muted speaker should not speak, got %v", sp.spoken)
+			t.Fatalf("default muted speaker should not speak, got %v", sp.spoken)
 		}
 
-		// Turn speak back on and verify busy reply is spoken.
-		h.handleBlinkCommand("speak on")
+		// Turn speak on via /voice speak on and verify busy reply is spoken.
+		h.handleVoiceCommand("speak on")
 		sess2 := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess2}
 		h.toggleBlinkVoice()

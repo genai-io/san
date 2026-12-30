@@ -46,12 +46,13 @@ func TestBlinkSlotAndSettings(t *testing.T) {
 		if New(cloned).BlinkEnabled() != true {
 			t.Fatal("Settings.BlinkEnabled() should be true")
 		}
-		if !New(NewData()).BlinkSpeak() {
-			t.Fatal("Settings.BlinkSpeak() should default to true")
+		if New(NewData()).BlinkSpeak() {
+			t.Fatal("Settings.BlinkSpeak() should default to false")
 		}
-		ov.Blink.Speak = &fl
-		if mergeSettings(cloned, ov).Blink.SpeakEnabled() {
-			t.Fatal("overlay speak=false should override default true")
+		speakOn := true
+		ov.Blink.Speak = &speakOn
+		if !mergeSettings(cloned, ov).Blink.SpeakEnabled() {
+			t.Fatal("overlay speak=true should override default false")
 		}
 	})
 
