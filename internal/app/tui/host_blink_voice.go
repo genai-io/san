@@ -181,14 +181,11 @@ func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 			return true
 		}
 	case voiceTranscribing:
-		switch {
-		case e.Code == term.KeyEscape || key == "ctrl+c":
+		if e.Code == term.KeyEscape {
 			h.cancelBlinkVoice("Voice transcription cancelled")
 			return true
-		default:
-			// Block stray keys (e.g. double-Enter) from submitting or mutating the hidden draft.
-			return true
 		}
+		return false
 	}
 	return false
 }
@@ -315,24 +312,42 @@ func (h *Host) syncVoiceComposer() {
 			Label:     "Listening…",
 			Hint:      "Enter send · Tab fill · Esc cancel",
 		})
-	case voiceTranscribing:
-		label := "Transcribing…"
-		if h.voiceFillDraft {
-			label = "Transcribing to input…"
-		}
-		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
-			Active: true,
-			Badge:  "◐ Voice",
-			Label:  label,
-			Hint:   "Esc cancel",
-		})
 	default:
+		// Both idle and transcribing keep the normal composer unlocked; during
+		// transcription, progress spins above the separator in view.Wait.
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
 		if h.blinkVoiceAvailable() {
 			h.view.Composer.SetVoiceReadyHint("◎ Ctrl+Y voice")
 		} else {
 			h.view.Composer.SetVoiceReadyHint("")
 		}
+	}
+}
+
+func (h *Host) startVoiceWait(fillDraft bool) {
+	if h.view == nil || h.view.Wait == nil {
+		return
+	}
+	label := "Transcribing…"
+	if fillDraft {
+		label = "Transcribing to input…"
+	}
+	h.voiceWaitOwned = true
+	h.view.Wait.Start(label)
+}
+
+func (h *Host) clearVoiceWait() {
+	if !h.voiceWaitOwned {
+		return
+	}
+	h.voiceWaitOwned = false
+	if h.view == nil || h.view.Wait == nil {
+		return
+	}
+	if h.streaming && len(h.activeTools) == 0 {
+		h.view.Wait.Start("")
+	} else {
+		h.view.Wait.Stop()
 	}
 }
 
@@ -384,6 +399,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 	h.voiceFillDraft = fillDraft
 	h.voiceCancel = cancel
 	h.syncVoiceComposer()
+	h.startVoiceWait(fillDraft)
 	h.redraw()
 
 	transcriber := h.voiceTranscriberInstance()
@@ -408,6 +424,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			h.voiceState = voiceIdle
 			h.voiceFillDraft = false
 			h.voiceCancel = nil
+			h.clearVoiceWait()
 			h.syncVoiceComposer()
 			h.clearVoiceStatus()
 
@@ -501,6 +518,7 @@ func (h *Host) cancelBlinkVoice(statusMsg string) {
 	}
 	h.voiceState = voiceIdle
 	h.voiceFillDraft = false
+	h.clearVoiceWait()
 	h.syncVoiceComposer()
 	if statusMsg != "" {
 		h.showVoiceStatus(statusMsg)
@@ -524,5 +542,6 @@ func (h *Host) stopAllBlinkVoice() {
 	}
 	h.voiceState = voiceIdle
 	h.voiceFillDraft = false
+	h.clearVoiceWait()
 	h.syncVoiceComposer()
 }

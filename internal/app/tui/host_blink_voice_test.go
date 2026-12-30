@@ -310,31 +310,44 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 	})
 
-	t.Run("voiceTranscribing blocks double-Enter and paste/mouse cannot touch preserved draft", func(t *testing.T) {
+	t.Run("recording blocks paste/mouse while transcribing restores composer and spins Wait above", func(t *testing.T) {
 		h := newBlinkTestHost(t, &stubBlinkBackend{})
 		h.view.Composer.SetText("important draft")
-		h.voiceState = voiceTranscribing
+		h.voiceState = voiceRecording
 		h.syncVoiceComposer()
 
-		// Double-Enter during transcribing must be consumed without submitting draft.
-		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEnter}) {
-			t.Fatal("Enter during voiceTranscribing must be consumed")
-		}
-		if got := h.view.Composer.Text(); got != "important draft" {
-			t.Fatalf("draft mutated by Enter during transcribing: %q", got)
-		}
-		// Paste and mouse drag must be ignored while voiceIndicator is active.
+		// Paste and mouse drag must be ignored while recording indicator is active.
 		if !h.view.Composer.HandlePaste(term.PasteEvent{Text: "injected"}) {
-			t.Fatal("HandlePaste should consume paste while voice is active")
+			t.Fatal("HandlePaste should consume paste while recording is active")
 		}
 		if got := h.view.Composer.Text(); got != "important draft" {
-			t.Fatalf("draft mutated by paste during voice: %q", got)
+			t.Fatalf("draft mutated by paste during recording: %q", got)
 		}
 		_ = h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80)
 		h.view.Composer.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 0, Y: 0})
 		h.view.Composer.HandleMouse(term.MouseEvent{Type: term.MouseDrag, Button: term.MouseLeft, X: 10, Y: 0})
 		if sel := h.view.Composer.Selection(); sel != "" {
 			t.Fatalf("mouse drag selected voice indicator text: %q", sel)
+		}
+
+		// Transitioning to voiceTranscribing immediately restores the normal composer
+		// and shows the spinner in view.Wait above the separator.
+		h.voiceState = voiceTranscribing
+		h.syncVoiceComposer()
+		h.startVoiceWait(false)
+		compOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+		if strings.Contains(compOut, "Transcribing") || !strings.Contains(compOut, "important draft") {
+			t.Fatalf("composer should return to normal draft during transcribing, got %q", compOut)
+		}
+		if !h.view.Wait.Active() || !h.view.Wait.HasExplicitLabel() {
+			t.Fatal("expected view.Wait spinner active with Transcribing label")
+		}
+		// Esc cancels transcription and stops view.Wait cleanly.
+		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEscape}) {
+			t.Fatal("Esc during voiceTranscribing should cancel")
+		}
+		if h.voiceState != voiceIdle || h.view.Wait.Active() {
+			t.Fatalf("expected idle state and stopped Wait after Esc, state=%v waitActive=%v", h.voiceState, h.view.Wait.Active())
 		}
 	})
 
