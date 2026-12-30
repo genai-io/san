@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/auto"
@@ -79,6 +80,14 @@ func (sp *stubVoiceSpeaker) Speak(_ context.Context, text string) error {
 }
 func (sp *stubVoiceSpeaker) Stop() { sp.stops++ }
 
+func enableVoiceMode(h *Host) {
+	snap := h.settings.Snapshot()
+	on := true
+	snap.Voice.Enabled = &on
+	h.settings = setting.New(snap)
+	h.syncVoiceComposer()
+}
+
 func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 	backend := &stubFastBackend{
 		idleFn: func(_ context.Context, req auto.IdleRequest, cb auto.StreamCallbacks) (auto.Decision, error) {
@@ -89,6 +98,7 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		},
 	}
 	h := newFastTestHost(t, backend)
+	enableVoiceMode(h)
 	sess := &stubVoiceSession{audio: []byte("RIFF-fake-wav-data-123456789012345678901234567890"), mime: "audio/wav"}
 	rec := &stubVoiceRecorder{avail: true, session: sess}
 	tr := &stubVoiceTranscriber{text: "What Go version added sync.OnceFunc?"}
@@ -133,6 +143,9 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 	if err := setting.UpdateModelSlotAt(setting.SlotFast, setting.ModelConfig{Model: "fasttest:api_key/fast-1", Effort: "low"}, setting.ScopeUser); err != nil {
 		t.Fatalf("UpdateModelSlotAt: %v", err)
 	}
+	if err := setting.UpdateVoiceEnabledAt(true, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateVoiceEnabledAt: %v", err)
+	}
 	h.handleVoiceCommand("speak on")
 	sess2 := &stubVoiceSession{audio: []byte("RIFF-fake-wav-data-123456789012345678901234567890"), mime: "audio/wav"}
 	rec.session = sess2
@@ -151,6 +164,7 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 	t.Run("Esc cancels recording without interrupting busy System 2 turn", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
 		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hi"}
@@ -175,8 +189,12 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 			},
 		}
 		h := newFastTestHost(t, backend)
+		enableVoiceMode(h)
 		if err := setting.UpdateModelSlotAt(setting.SlotFast, setting.ModelConfig{Model: "fasttest:api_key/fast-1", Effort: "low"}, setting.ScopeUser); err != nil {
 			t.Fatalf("UpdateModelSlotAt: %v", err)
+		}
+		if err := setting.UpdateVoiceEnabledAt(true, setting.ScopeUser); err != nil {
+			t.Fatalf("UpdateVoiceEnabledAt: %v", err)
 		}
 		h.streaming = true
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
@@ -209,6 +227,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 	t.Run("transcription error surfaces warning annotation cleanly", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
 		h.autoVoice.transcriber = &stubVoiceTranscriber{err: errors.New("quota exceeded")}
 		h.toggleVoice()
@@ -227,6 +246,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 	t.Run("Close cancels active recording and stops speaker", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		sp := &stubVoiceSpeaker{avail: true}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
@@ -240,7 +260,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 	})
 
-	t.Run("text-only fast model hides voice mode while Gemini fast model enables it", func(t *testing.T) {
+	t.Run("text-only fast model hides voice mode while Gemini fast model requires /voice on", func(t *testing.T) {
 		t.Setenv("GOOGLE_API_KEY", "test-key")
 		h := newFastTestHost(t, &stubFastBackend{})
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
@@ -249,7 +269,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.syncVoiceComposer()
 		out := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if strings.Contains(out, "Ctrl+Y voice") {
+		if strings.Contains(out, "voice") {
 			t.Fatalf("text-only fast model should not show voice hint, got %q", out)
 		}
 		if h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
@@ -265,20 +285,28 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		if err := h.store.Connect(llm.ProviderID("google"), llm.AuthAPIKey); err != nil {
 			t.Fatalf("Connect google: %v", err)
 		}
+		if h.voiceAvailable() {
+			t.Fatal("voice mode must stay off by default until enabled via /voice")
+		}
+		enableVoiceMode(h)
 		if !h.voiceAvailable() {
-			t.Fatal("expected connected Gemini fast model to enable voice")
+			t.Fatal("expected connected Gemini fast model with voice mode on to enable voice")
 		}
-		h.syncVoiceComposer()
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if !strings.Contains(outVoice, "◎ Ctrl+Y voice") {
-			t.Fatalf("Gemini fast model should show right-aligned voice hint in composer, got %q", outVoice)
+		if !strings.Contains(outVoice, "◎ Space voice") {
+			t.Fatalf("empty composer should show ◎ Space voice hint, got %q", outVoice)
 		}
-		if idx := strings.Index(outVoice, "◎ Ctrl+Y voice"); idx < 50 {
-			t.Fatalf("expected ◎ Ctrl+Y voice right-aligned near right edge (width 80), got index %d in %q", idx, outVoice)
+		if idx := strings.Index(outVoice, "◎ Space voice"); idx < 50 {
+			t.Fatalf("expected ◎ Space voice right-aligned near right edge (width 80), got index %d in %q", idx, outVoice)
+		}
+		h.view.Composer.SetText("draft")
+		draftOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+		if !strings.Contains(draftOut, "◎ Ctrl+Y voice") {
+			t.Fatalf("non-empty composer should shift hint to ◎ Ctrl+Y voice, got %q", draftOut)
 		}
 		h.view.Composer.SetText(strings.Repeat("a", 70))
 		longOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if strings.Contains(longOut, "Ctrl+Y voice") {
+		if strings.Contains(longOut, "voice") {
 			t.Fatalf("expected right-aligned hint to yield when input nears right edge, got %q", longOut)
 		}
 		h.view.Composer.SetText("")
@@ -292,8 +320,9 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 	})
 
-	t.Run("Tab while recording fills transcript into composer and /voice toggles recording", func(t *testing.T) {
+	t.Run("Tab while recording fills transcript into composer and /voice start triggers recording", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
 		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "fix router nil pointer"}
@@ -302,9 +331,9 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		if !isSideCommand("/voice") {
 			t.Fatal("/voice should be registered as a side command")
 		}
-		h.handleVoiceCommand("")
+		h.handleVoiceCommand("start")
 		if h.autoVoice.phase != voiceRecording {
-			t.Fatalf("expected /voice to start recording, state=%v", h.autoVoice.phase)
+			t.Fatalf("expected /voice start to start recording, state=%v", h.autoVoice.phase)
 		}
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
 			t.Fatal("Tab while recording should be handled")
@@ -356,6 +385,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 	t.Run("docked prompt opening mid-recording cancels hot mic", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
 		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hi"}
@@ -373,9 +403,12 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 	})
 
-	t.Run("Desk isolates voice.speak from project settings", func(t *testing.T) {
+	t.Run("Desk isolates voice.enabled and voice.speak from project settings", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		h.runOpts.DeskMode = setting.DeskModeHost
+		if err := setting.UpdateVoiceEnabledAt(true, setting.ScopeUser); err != nil {
+			t.Fatalf("UpdateVoiceEnabledAt: %v", err)
+		}
 		if err := setting.UpdateVoiceSpeakAt(true, setting.ScopeUser); err != nil {
 			t.Fatalf("UpdateVoiceSpeakAt: %v", err)
 		}
@@ -383,15 +416,22 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(projDir, ".san"), 0o755); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"voice":{"speak":false}}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"voice":{"enabled":false,"speak":false}}`), 0o644); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
+		setting.TrustWorkspaceForSession(projDir)
 		t.Chdir(projDir)
 		reloaded, err := setting.LoadForCwd(projDir)
 		if err != nil {
 			t.Fatalf("LoadForCwd: %v", err)
 		}
+		if reloaded.Voice.IsEnabled() || reloaded.Voice.SpeakEnabled() {
+			t.Fatalf("expected trusted project override to disable voice in merged settings: %+v", reloaded.Voice)
+		}
 		h.settings = setting.New(reloaded)
+		if !h.voiceModeEnabled() {
+			t.Fatalf("Desk leaked project voice.enabled override: enabled=%v", h.voiceModeEnabled())
+		}
 		if !h.voiceSpeakEnabled() {
 			t.Fatalf("Desk leaked project voice.speak override: speak=%v", h.voiceSpeakEnabled())
 		}
@@ -428,6 +468,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 	t.Run("early recorder crash exits recording state and surfaces warning", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		sess := &stubVoiceSession{stopErr: errors.New("ffmpeg captured no audio: permission denied")}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
 		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "unused"}
@@ -478,6 +519,159 @@ func (s *stubAudioDecider) DecideBusyAudio(ctx context.Context, req auto.BusyReq
 	return auto.AudioDecision{Parsed: false}, nil
 }
 
+func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
+	backend := &stubFastBackend{
+		idleFn: func(_ context.Context, _ auto.IdleRequest, cb auto.StreamCallbacks) (auto.Decision, error) {
+			if cb.OnDirective != nil {
+				cb.OnDirective(auto.ActionReply, 0, "")
+			}
+			return auto.Decision{Action: auto.ActionReply, Text: "Done."}, nil
+		},
+	}
+	h := newFastTestHost(t, backend)
+	if err := setting.UpdateModelSlotAt(setting.SlotFast, setting.ModelConfig{Model: "fasttest:api_key/fast-1", Effort: "low"}, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateModelSlotAt: %v", err)
+	}
+	sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+	rec := &stubVoiceRecorder{avail: true, session: sess}
+	tr := &stubVoiceTranscriber{text: "hello space"}
+	h.autoVoice.recorder = rec
+	h.autoVoice.transcriber = tr
+
+	spaceKey := term.KeyEvent{Code: term.KeyRune, Rune: ' '}
+	ctrlY := term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}
+
+	// Default OFF: Space and Ctrl+Y are not intercepted and composer shows no voice hint.
+	if h.voiceModeEnabled() || h.voiceAvailable() {
+		t.Fatalf("expected voice mode off by default, enabled=%v avail=%v", h.voiceModeEnabled(), h.voiceAvailable())
+	}
+	if h.handleGlobalKey(spaceKey) || h.handleGlobalKey(ctrlY) {
+		t.Fatal("Space and Ctrl+Y should not be intercepted when voice mode is off")
+	}
+
+	// /voice toggles voice mode ON and shows Space hint when empty.
+	h.handleVoiceCommand("")
+	if !h.voiceModeEnabled() || !h.voiceAvailable() {
+		t.Fatalf("expected /voice to enable voice mode, enabled=%v avail=%v", h.voiceModeEnabled(), h.voiceAvailable())
+	}
+	emptyOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if !strings.Contains(emptyOut, "◎ Space voice") {
+		t.Fatalf("expected ◎ Space voice hint when empty, got %q", emptyOut)
+	}
+
+	// Empty composer + Space starts recording; immediate key-repeat Space is debounced,
+	// and Space after debounce stops & sends.
+	if !h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space on empty composer should start recording")
+	}
+	if h.autoVoice.phase != voiceRecording || rec.starts != 1 {
+		t.Fatalf("after first Space: phase=%v starts=%d", h.autoVoice.phase, rec.starts)
+	}
+	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if !strings.Contains(recOut, "Space/Enter send") {
+		t.Fatalf("expected recording hint to mention Space/Enter send, got %q", recOut)
+	}
+	if !h.handleGlobalKey(spaceKey) {
+		t.Fatal("debounced Space during recording should still be consumed")
+	}
+	if h.autoVoice.phase != voiceRecording || sess.stopped {
+		t.Fatalf("immediate repeat Space should not prematurely stop recording: phase=%v stopped=%v", h.autoVoice.phase, sess.stopped)
+	}
+	h.autoVoice.recordedAt = time.Now().Add(-time.Second)
+	if !h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space after debounce while recording should stop & send")
+	}
+	if !sess.stopped || tr.calls != 1 || h.autoVoice.phase != voiceIdle {
+		t.Fatalf("after second Space: stopped=%v trCalls=%d phase=%v", sess.stopped, tr.calls, h.autoVoice.phase)
+	}
+
+	// Modified Space (Shift/Ctrl/Alt) must never start recording even when empty.
+	for _, mod := range []term.Modifiers{term.ModShift, term.ModCtrl, term.ModAlt} {
+		if h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: ' ', Mod: mod}) {
+			t.Fatalf("Space with mod=%v should not start recording", mod)
+		}
+	}
+	if h.autoVoice.phase != voiceIdle {
+		t.Fatalf("modified Space unexpectedly changed phase=%v", h.autoVoice.phase)
+	}
+
+	// Docked prompt active must block Space from starting recording.
+	h.view.Prompt.Set(chat.NewAnnotation(chat.AnnotationInfo, "approve?"))
+	if h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space should not trigger recording while docked prompt is active")
+	}
+	h.view.Prompt.Clear()
+
+	// Non-empty composer: Space types normally (not intercepted), Ctrl+Y still records & preserves draft.
+	h.view.Composer.SetText("hello")
+	draftOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if !strings.Contains(draftOut, "◎ Ctrl+Y voice") {
+		t.Fatalf("expected ◎ Ctrl+Y voice hint when draft present, got %q", draftOut)
+	}
+	if h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space with non-empty composer must fall through for normal typing")
+	}
+	sess2 := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+	rec.session = sess2
+	if !h.handleGlobalKey(ctrlY) || h.autoVoice.phase != voiceRecording {
+		t.Fatalf("Ctrl+Y with draft should start recording, phase=%v", h.autoVoice.phase)
+	}
+
+	// /voice off stops active recording, disables voice mode, and clears composer hint.
+	h.handleVoiceCommand("off")
+	if h.voiceModeEnabled() || h.voiceAvailable() || h.autoVoice.phase != voiceIdle || !sess2.cancelled {
+		t.Fatalf("after /voice off: enabled=%v avail=%v phase=%v cancelled=%v", h.voiceModeEnabled(), h.voiceAvailable(), h.autoVoice.phase, sess2.cancelled)
+	}
+	if h.view.Composer.Text() != "hello" {
+		t.Fatalf("draft should remain intact after /voice off, got %q", h.view.Composer.Text())
+	}
+	h.view.Composer.SetText("")
+	offOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+	if strings.Contains(offOut, "voice") {
+		t.Fatalf("expected no voice hint when voice mode is off, got %q", offOut)
+	}
+	if h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space should not trigger recording after /voice off")
+	}
+
+	// /voice start is refused while voice mode is off.
+	h.handleVoiceCommand("start")
+	if h.autoVoice.phase != voiceIdle {
+		t.Fatalf("/voice start should not record while voice mode is off, phase=%v", h.autoVoice.phase)
+	}
+
+	// /voice on fails cleanly if recorder is unavailable.
+	rec.avail = false
+	h.handleVoiceCommand("on")
+	if h.voiceModeEnabled() {
+		t.Fatal("/voice on should stay off when recorder is unavailable")
+	}
+	rec.avail = true
+
+	// Re-enable with /voice on; visible suggestions popup prevents Space interception.
+	h.handleVoiceCommand("on")
+	h.view.Suggestions.SetItems([]chat.CommandSuggestion{{Name: "/help", Description: "Help"}})
+	if h.handleGlobalKey(spaceKey) {
+		t.Fatal("Space must not trigger recording while suggestions popup is visible")
+	}
+	h.view.Suggestions.Clear()
+
+	// Trusted project settings override warning when enabling /voice on.
+	projDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projDir, ".san"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"voice":{"enabled":false}}`), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	setting.TrustWorkspaceForSession(projDir)
+	h.cwd = projDir
+	h.handleVoiceCommand("on")
+	if h.voiceModeEnabled() {
+		t.Fatal("expected project settings override voice.enabled=false to keep mode off")
+	}
+}
+
 func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 	t.Run("idle single-hop REPLY avoids second text fast-model call", func(t *testing.T) {
 		textCalls := 0
@@ -487,6 +681,7 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 				return auto.Decision{Action: auto.ActionDelegate}, nil
 			},
 		})
+		enableVoiceMode(h)
 		decider := &stubAudioDecider{
 			idleFn: func(_ context.Context, _ auto.IdleRequest, _ []byte, _ string) (auto.AudioDecision, error) {
 				return auto.AudioDecision{
@@ -512,6 +707,7 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 	t.Run("busy single-hop receives recent files and prioritized active todos in snapshot", func(t *testing.T) {
 		var sawSnap auto.Snapshot
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		root := t.TempDir()
 		h.cwd = root
 		h.fileCache = filecache.New()
@@ -555,6 +751,7 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 
 	t.Run("Tab fill uses pure transcriber and /clear stops transcribing wait cleanly", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		decider := &stubAudioDecider{}
 		tr := &stubVoiceTranscriber{text: "draft via tab"}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
@@ -580,6 +777,7 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 
 	t.Run("ShouldBypassIdle overrides single-hop REPLY for explicit coding verbs", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
+		enableVoiceMode(h)
 		h.runtime = nil // ensures we observe delegation path without spawning runtime
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
 		h.autoVoice.audioDecider = &stubAudioDecider{
@@ -605,6 +803,7 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 				return auto.Decision{Action: auto.ActionReply, Text: "Fallback reply for: " + req.Input}, nil
 			},
 		})
+		enableVoiceMode(h)
 		tr := &stubVoiceTranscriber{text: "hello fallback"}
 		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
 		h.autoVoice.transcriber = tr

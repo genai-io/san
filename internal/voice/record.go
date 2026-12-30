@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -27,6 +28,8 @@ type OSRecorder struct {
 	InputDev string
 	// ProbeWindowsDevice optionally overrides dshow audio device discovery in tests.
 	ProbeWindowsDevice func(ffmpegBin string) (string, error)
+	// HasPulseAudio optionally overrides Linux PulseAudio socket detection in tests.
+	HasPulseAudio func() bool
 }
 
 func NewOSRecorder() *OSRecorder {
@@ -62,6 +65,39 @@ func (r *OSRecorder) BackendName() string {
 		return ""
 	}
 	return name
+}
+
+func (r *OSRecorder) hasPulseAudio() bool {
+	if r != nil && r.HasPulseAudio != nil {
+		return r.HasPulseAudio()
+	}
+	if strings.TrimSpace(os.Getenv("PULSE_SERVER")) != "" {
+		return true
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdg != "" {
+		if _, err := os.Stat(filepath.Join(xdg, "pulse", "native")); err == nil {
+			return true
+		}
+	} else if uid := os.Getuid(); uid >= 0 {
+		if _, err := os.Stat(filepath.Join("/run/user", fmt.Sprintf("%d", uid), "pulse", "native")); err == nil {
+			return true
+		}
+	}
+	if _, err := os.Stat("/run/pulse/native"); err == nil {
+		return true
+	}
+	return false
+}
+
+func isALSADeviceName(dev string) bool {
+	d := strings.ToLower(strings.TrimSpace(dev))
+	return strings.HasPrefix(d, "hw:") ||
+		strings.HasPrefix(d, "plughw:") ||
+		strings.HasPrefix(d, "plug:") ||
+		strings.HasPrefix(d, "default:") ||
+		strings.HasPrefix(d, "sysdefault") ||
+		strings.HasPrefix(d, "dsnoop") ||
+		strings.HasPrefix(d, "front:")
 }
 
 func (r *OSRecorder) probeWindowsAudioDevice(ffmpegBin string) (string, error) {
@@ -115,9 +151,13 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			if dev == "" {
 				dev = "default"
 			}
+			format := "pulse"
+			if isALSADeviceName(dev) || !r.hasPulseAudio() {
+				format = "alsa"
+			}
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", "pulse", "-i", dev,
+				"-f", format, "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
 			}, nil
 		}

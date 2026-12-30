@@ -99,9 +99,9 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Connections and model selection -> Fast (System 1) triage & routing -> Reasoning (System 2) runtime`
 
-- [Push-to-Talk voice](guides/slash-commands.md) — When Auto mode is active with an audio-capable `models.fast` (Gemini API or Vertex AI), press `Ctrl+Y` (or `/voice`) to record (`Enter` send, `Tab` fill input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice speak on`.
+- [Tap-to-Talk voice](guides/slash-commands.md) — Enable voice mode with `/voice` (or `/voice on`) when Auto mode uses an audio-capable `models.fast` (Gemini API or Vertex AI). Tap `Space` when the input is empty — or press `Ctrl+Y` anytime while preserving a draft — to record, then tap `Space`/`Enter` to send (`Tab` fill input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice speak on`.
 
-  `Ctrl+Y mic capture -> single-hop Gemini audio triage -> fast reply or System 2 turn`
+  `/voice on -> Space (empty) or Ctrl+Y capture -> single-hop Gemini audio triage -> fast reply or System 2 turn`
 
 - [Personas](concepts/persona.md) — Switches how the agent works without starting a new conversation. A persona supplies prompt parts, skills, and a settings overlay. Prompt and skill changes reach the next inference; tool and permission changes take effect when the agent is rebuilt.
 

@@ -26,27 +26,36 @@ func TestFastSlotAndVoiceSettings(t *testing.T) {
 		}
 	})
 
-	t.Run("voice speak clone and merge", func(t *testing.T) {
+	t.Run("voice enabled and speak clone and merge", func(t *testing.T) {
+		if New(NewData()).VoiceEnabled() {
+			t.Fatal("Settings.VoiceEnabled() should default to false")
+		}
 		if New(NewData()).VoiceSpeak() {
 			t.Fatal("Settings.VoiceSpeak() should default to false")
 		}
+		on := true
 		speakOn := true
 		base := NewData()
+		base.Voice.Enabled = &on
 		base.Voice.Speak = &speakOn
 		cloned := base.Clone()
+		*base.Voice.Enabled = false
 		*base.Voice.Speak = false
-		if !cloned.Voice.SpeakEnabled() {
-			t.Fatal("Clone shared Voice.Speak pointer")
+		if !cloned.Voice.IsEnabled() || !cloned.Voice.SpeakEnabled() {
+			t.Fatal("Clone shared Voice pointer")
 		}
-		if !New(cloned).VoiceSpeak() {
-			t.Fatal("Settings.VoiceSpeak() should be true")
+		if !New(cloned).VoiceEnabled() || !New(cloned).VoiceSpeak() {
+			t.Fatal("Settings.VoiceEnabled()/VoiceSpeak() should be true")
 		}
 
+		off := false
 		speakOff := false
 		ov := NewData()
+		ov.Voice.Enabled = &off
 		ov.Voice.Speak = &speakOff
-		if mergeSettings(cloned, ov).Voice.SpeakEnabled() {
-			t.Fatal("overlay speak=false should override base true")
+		merged := mergeSettings(cloned, ov)
+		if merged.Voice.IsEnabled() || merged.Voice.SpeakEnabled() {
+			t.Fatal("overlay false should override base true")
 		}
 	})
 

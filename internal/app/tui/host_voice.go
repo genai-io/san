@@ -24,6 +24,10 @@ const (
 	voiceTranscribing
 )
 
+// spaceStopDebounce ignores initial OS key-repeat events if a user holds Space
+// slightly too long when starting Tap-to-Talk; Enter/Ctrl+Y/Esc still act immediately.
+const spaceStopDebounce = 350 * time.Millisecond
+
 type autoVoiceState struct {
 	phase        voicePhase
 	seq          uint64
@@ -39,6 +43,13 @@ type autoVoiceState struct {
 	transcriber  voice.Transcriber
 	audioDecider auto.AudioDecider
 	speaker      voice.Speaker
+}
+
+func (h *Host) voiceModeEnabled() bool {
+	if h.isDeskHost() {
+		return setting.UserVoiceSettings().IsEnabled()
+	}
+	return h.settings != nil && h.settings.VoiceEnabled()
 }
 
 func (h *Host) voiceSpeakEnabled() bool {
@@ -69,10 +80,7 @@ func (h *Host) voiceSettings() *setting.Data {
 	return h.settings.Snapshot()
 }
 
-// voiceAvailable reports whether Auto mode is active AND the configured Fast
-// model (System 1, models.fast) supports native audio input. Text-only fast
-// models never expose voice mode.
-func (h *Host) voiceAvailable() bool {
+func (h *Host) voiceCapable() bool {
 	if !h.autoFastEnabled() {
 		return false
 	}
@@ -84,6 +92,10 @@ func (h *Host) voiceAvailable() bool {
 		return false
 	}
 	return llm.SupportsAudio(target)
+}
+
+func (h *Host) voiceAvailable() bool {
+	return h.voiceModeEnabled() && h.voiceCapable()
 }
 
 // voiceTranscriberInstance returns an injected test transcriber or constructs a
@@ -133,12 +145,62 @@ func (h *Host) speakVoiceReply(text string) {
 	_ = sp.Speak(h.sessionBackgroundContext(), text)
 }
 
+func (h *Host) voiceCapabilityHint() string {
+	if !h.autoFastEnabled() {
+		return "Voice requires Auto mode with an audio-capable Fast model (/models → Auto)."
+	}
+	if h.voiceCapable() {
+		return ""
+	}
+	if _, ok := h.resolveFastTarget(); !ok {
+		return "Voice requires an audio-capable Fast model (System 1). Configure one in /models → Auto."
+	}
+	return "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice."
+}
+
+func (h *Host) setVoiceEnabled(enable bool) {
+	if enable {
+		if msg := h.voiceCapabilityHint(); msg != "" {
+			h.addAnnotation(chat.AnnotationInfo, msg)
+			h.redraw()
+			return
+		}
+		if !h.voiceRecorderInstance().Available() {
+			h.addAnnotation(chat.AnnotationWarning, missingRecorderHint())
+			h.redraw()
+			return
+		}
+	} else {
+		h.stopAllVoice()
+	}
+	if err := setting.UpdateVoiceEnabledAt(enable, setting.ScopeUser); err != nil {
+		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save voice mode setting: %v", err))
+		h.redraw()
+		return
+	}
+	if h.settings != nil {
+		_ = h.settings.Reload(h.cwd)
+	}
+	effective := h.voiceModeEnabled()
+	if effective != enable {
+		h.addAnnotation(chat.AnnotationWarning, "Saved voice mode to user settings, but project settings currently override it.")
+	} else if enable {
+		h.addAnnotation(chat.AnnotationSuccess, "Voice mode on · Tap Space (empty input) or Ctrl+Y to talk")
+	} else {
+		h.addAnnotation(chat.AnnotationInfo, "Voice mode off")
+	}
+	h.syncVoiceCapability()
+	h.refreshStatus()
+	h.redraw()
+}
+
 func (h *Host) setVoiceSpeak(enable bool) {
 	if !enable {
 		h.stopVoiceSpeech()
 	}
 	if err := setting.UpdateVoiceSpeakAt(enable, setting.ScopeUser); err != nil {
 		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save voice reply setting: %v", err))
+		h.redraw()
 		return
 	}
 	if h.settings != nil {
@@ -166,13 +228,19 @@ func (h *Host) voiceCancelMessage() string {
 func (h *Host) handleVoiceCommand(rawArgs string) {
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(rawArgs)))
 	if len(fields) == 0 {
-		h.toggleVoice()
+		h.setVoiceEnabled(!h.voiceModeEnabled())
 		return
 	}
 	switch fields[0] {
-	case "start", "toggle", "on", "mic", "ptt":
+	case "toggle":
+		h.setVoiceEnabled(!h.voiceModeEnabled())
+	case "on", "enable":
+		h.setVoiceEnabled(true)
+	case "off", "disable":
+		h.setVoiceEnabled(false)
+	case "start", "mic", "ptt":
 		h.toggleVoice()
-	case "stop", "cancel", "off":
+	case "stop", "cancel":
 		if h.autoVoice.phase != voiceIdle {
 			h.cancelVoice(h.voiceCancelMessage())
 		} else {
@@ -192,8 +260,12 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 			h.addAnnotation(chat.AnnotationInfo, "Usage: /voice speak [on|off]")
 		}
 	default:
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [speak on|off]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [on|off|speak on|off]")
 	}
+}
+
+func isPlainSpaceKey(e term.KeyEvent) bool {
+	return e.Code == term.KeyRune && e.Rune == ' ' && e.Mod == 0
 }
 
 func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
@@ -206,8 +278,22 @@ func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 		return true
 	}
 	switch h.autoVoice.phase {
+	case voiceIdle:
+		if isPlainSpaceKey(e) &&
+			h.view != nil && h.view.Composer != nil && h.view.Composer.Text() == "" &&
+			(h.view.Suggestions == nil || !h.view.Suggestions.Visible()) &&
+			h.voiceAvailable() {
+			h.startVoiceRecording()
+			return true
+		}
 	case voiceRecording:
 		switch {
+		case isPlainSpaceKey(e):
+			if !h.autoVoice.recordedAt.IsZero() && time.Since(h.autoVoice.recordedAt) < spaceStopDebounce {
+				return true
+			}
+			h.stopAndTranscribeVoice(false)
+			return true
 		case e.Code == term.KeyEnter && !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt):
 			h.stopAndTranscribeVoice(false)
 			return true
@@ -254,13 +340,13 @@ func missingRecorderHint() string {
 }
 
 func (h *Host) startVoiceRecording() {
-	if !h.autoFastEnabled() {
-		h.addAnnotation(chat.AnnotationInfo, "Voice requires Auto mode with an audio-capable Fast model (/models → Auto).")
+	if msg := h.voiceCapabilityHint(); msg != "" {
+		h.addAnnotation(chat.AnnotationInfo, msg)
 		h.redraw()
 		return
 	}
-	if !h.voiceAvailable() {
-		h.addAnnotation(chat.AnnotationInfo, "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice.")
+	if !h.voiceModeEnabled() {
+		h.addAnnotation(chat.AnnotationInfo, "Voice mode is off. Run /voice on to enable.")
 		h.redraw()
 		return
 	}
@@ -384,14 +470,14 @@ func (h *Host) syncVoiceComposer() {
 			Active: true,
 			Badge:  fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
 			Label:  "Listening…",
-			Hint:   "Enter send · Tab fill · Esc cancel",
+			Hint:   "Space/Enter send · Tab fill · Esc cancel",
 		})
 	default:
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
 		if h.voiceAvailable() {
-			h.view.Composer.SetVoiceReadyHint("◎ Ctrl+Y voice")
+			h.view.Composer.SetVoiceReadyHints("◎ Space voice", "◎ Ctrl+Y voice")
 		} else {
-			h.view.Composer.SetVoiceReadyHint("")
+			h.view.Composer.SetVoiceReadyHints("", "")
 		}
 	}
 }

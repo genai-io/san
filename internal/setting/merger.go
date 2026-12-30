@@ -68,7 +68,8 @@ func mergeSettings(base, overlay *Data) *Data {
 // entire autoPilot block is dropped on every Load and every save.
 func mergeVoice(base, overlay VoiceSettings) VoiceSettings {
 	return VoiceSettings{
-		Speak: coalescePtr(overlay.Speak, base.Speak),
+		Enabled: coalescePtr(overlay.Enabled, base.Enabled),
+		Speak:   coalescePtr(overlay.Speak, base.Speak),
 	}
 }
 

@@ -155,9 +155,15 @@ type Data struct {
 	LastOperationMode string `json:"lastOperationMode,omitempty"`
 }
 
-// VoiceSettings configures Push-to-Talk voice output preferences.
+// VoiceSettings configures Push-to-Talk voice mode and output preferences.
 type VoiceSettings struct {
-	Speak *bool `json:"speak,omitempty" yaml:"speak,omitempty"`
+	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Speak   *bool `json:"speak,omitempty" yaml:"speak,omitempty"`
+}
+
+// IsEnabled reports whether /voice mode is enabled. Defaults to false.
+func (v VoiceSettings) IsEnabled() bool {
+	return v.Enabled != nil && *v.Enabled
 }
 
 // SpeakEnabled reports whether voice-triggered replies should be spoken aloud
@@ -167,6 +173,10 @@ func (v VoiceSettings) SpeakEnabled() bool {
 }
 
 func (v VoiceSettings) Clone() VoiceSettings {
+	if v.Enabled != nil {
+		cp := *v.Enabled
+		v.Enabled = &cp
+	}
 	if v.Speak != nil {
 		cp := *v.Speak
 		v.Speak = &cp

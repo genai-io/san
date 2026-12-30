@@ -68,6 +68,7 @@ type Composer struct {
 	missionOffer      string
 	promptTarget      string
 	voiceReadyHint    string
+	voiceDraftHint    string
 	voiceIndicator    VoiceIndicator
 
 	renderedLines []string
@@ -201,14 +202,14 @@ func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
 	c.editor.Changed()
 }
 
-// SetVoiceReadyHint displays a right-aligned idle hint on the input row when
-// Auto mode is active with an audio-capable Fast model (System 1).
-func (c *Composer) SetVoiceReadyHint(hint string) {
-	hint = strings.TrimSpace(hint)
-	if c.voiceReadyHint == hint {
+func (c *Composer) SetVoiceReadyHints(emptyHint, draftHint string) {
+	emptyHint = strings.TrimSpace(emptyHint)
+	draftHint = strings.TrimSpace(draftHint)
+	if c.voiceReadyHint == emptyHint && c.voiceDraftHint == draftHint {
 		return
 	}
-	c.voiceReadyHint = hint
+	c.voiceReadyHint = emptyHint
+	c.voiceDraftHint = draftHint
 	c.editor.Changed()
 }
 
@@ -597,14 +598,20 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	}
 	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
 	c.renderedLines = append(c.renderedLines[:0], lines...)
-	if !c.selection.active && c.voiceReadyHint != "" && len(lines) == 1 {
-		leftW := ansi.Width(lines[0])
-		hintW := ansi.Width(c.voiceReadyHint) + 1
-		if gap := width - leftW - hintW; gap >= 3 {
-			out := make([]string, len(lines))
-			copy(out, lines)
-			out[0] = lines[0] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, c.voiceReadyHint)
-			return out
+	if !c.selection.active && len(lines) == 1 {
+		hint := c.voiceReadyHint
+		if c.editor.Text() != "" {
+			hint = c.voiceDraftHint
+		}
+		if hint != "" {
+			leftW := ansi.Width(lines[0])
+			hintW := ansi.Width(hint) + 1
+			if gap := width - leftW - hintW; gap >= 3 {
+				out := make([]string, len(lines))
+				copy(out, lines)
+				out[0] = lines[0] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, hint)
+				return out
+			}
 		}
 	}
 	if !c.selection.active || len(lines) == 0 {

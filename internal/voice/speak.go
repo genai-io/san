@@ -40,8 +40,8 @@ func SanitizeForSpeech(raw string) string {
 }
 
 // OSSpeaker speaks concise replies via OS-native TTS (`say` on macOS,
-// `espeak-ng` / `spd-say` on Linux) passing text exclusively over stdin (never
-// argv) and supporting race-free instant barge-in cancellation.
+// `espeak-ng` / `spd-say` on Linux, PowerShell System.Speech on Windows)
+// passing text exclusively over stdin (never argv) with race-free barge-in.
 type OSSpeaker struct {
 	GOOS     string
 	LookPath func(string) (string, error)
@@ -89,6 +89,15 @@ func (s *OSSpeaker) resolveCommand() (backend, bin string, args []string, ok boo
 		}
 		if p, err := s.lookPath("spd-say"); err == nil {
 			return "spd-say", p, []string{"-w", "-e"}, true
+		}
+	case "windows":
+		if p, err := s.lookPath("powershell"); err == nil {
+			// Avoid -WindowStyle Hidden: powershell inherits the host console
+			// and ShowWindow(SW_HIDE) would hide the user's conhost window.
+			return "powershell", p, []string{
+				"-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+				"Add-Type -AssemblyName System.Speech; $r = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8); $t = $r.ReadToEnd(); if ($t) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($t); $s.Dispose() }",
+			}, true
 		}
 	}
 	return "", "", nil, false

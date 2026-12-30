@@ -337,6 +337,14 @@ func UserVoiceSettings() VoiceSettings {
 	return d.Voice
 }
 
+// UpdateVoiceEnabledAt persists voice.enabled at scope.
+func UpdateVoiceEnabledAt(enabled bool, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		v := enabled
+		d.Voice.Enabled = &v
+	})
+}
+
 // UpdateVoiceSpeakAt persists voice.speak at scope.
 func UpdateVoiceSpeakAt(speak bool, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) {
