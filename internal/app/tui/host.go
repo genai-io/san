@@ -134,6 +134,17 @@ type Host struct {
 	blinkBusySeq              uint64
 	blinkExchanges            []blink.Exchange
 	blinkBackendFactory       func(llm.ResolvedModel) blink.Backend
+	voiceState                voiceState
+	voiceRec                  blink.RecordingSession
+	voiceRecStart             time.Time
+	voicePulse                bool
+	voiceTickStop             chan struct{}
+	voiceCancel               context.CancelFunc
+	voiceSeq                  uint64
+	voiceOriginNext           bool
+	voiceRecorder             blink.Recorder
+	voiceTranscriber          blink.Transcriber
+	voiceSpeaker              blink.Speaker
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -550,6 +561,7 @@ func NewHost(cwd string, opts Options) (*Host, error) {
 			setting.TrustKey(cwd), strings.Join(untrustedFindings, "\n- ")))
 	}
 	h.refreshStatus()
+	h.syncVoiceComposer()
 	return h, nil
 }
 
@@ -661,6 +673,7 @@ func (h *Host) cancelSessionBackgroundContext() {
 }
 
 func (h *Host) cancelSessionBackground() {
+	h.stopAllBlinkVoice()
 	h.cancelSessionBackgroundContext()
 	h.cancelCompaction()
 	h.cancelBranchSummary()
@@ -747,6 +760,9 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 			return true
 		}
 		return false
+	}
+	if h.handleVoiceKey(e) {
+		return true
 	}
 	if h.handleDeskGlobalKey(e) {
 		return true

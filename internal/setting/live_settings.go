@@ -151,6 +151,13 @@ func (s *Settings) BlinkEnabled() bool {
 	return s.data != nil && s.data.Blink.IsEnabled()
 }
 
+// BlinkSpeak reports whether voice-triggered Blink replies should be spoken aloud.
+func (s *Settings) BlinkSpeak() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data == nil || s.data.Blink.SpeakEnabled()
+}
+
 // ModelConfigFor returns the effective ModelConfig for slot.
 func (s *Settings) ModelConfigFor(slot ModelSlot) ModelConfig {
 	s.mu.RLock()

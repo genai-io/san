@@ -1,0 +1,59 @@
+package blink
+
+import (
+	"context"
+	"time"
+
+	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/setting"
+)
+
+const (
+	// MaxVoiceRecordDuration bounds one Push-to-Talk clip so an unattended mic
+	// never fills disk or sends oversized audio payloads.
+	MaxVoiceRecordDuration = 60 * time.Second
+	minWAVSizeBytes        = 45
+)
+
+// RecordingSession represents an in-flight microphone capture.
+type RecordingSession interface {
+	Stop() (audio []byte, mimeType string, err error)
+	Cancel() error
+}
+
+// Recorder starts zero-cgo microphone capture sessions.
+type Recorder interface {
+	Start(ctx context.Context) (RecordingSession, error)
+	Available() bool
+	BackendName() string
+}
+
+// Transcriber converts recorded audio bytes into text.
+type Transcriber interface {
+	Transcribe(ctx context.Context, audio []byte, mimeType string) (text string, modelID string, err error)
+}
+
+// Speaker speaks concise Blink voice replies aloud and supports instant barge-in cancellation.
+type Speaker interface {
+	Speak(ctx context.Context, text string) error
+	Stop()
+	Available() bool
+}
+
+// GeminiTranscriber adapts llm.TranscribeAudio (Gemini API / Vertex AI native audio)
+// to blink.Transcriber using the configured models.blink slot.
+type GeminiTranscriber struct {
+	Settings func() *setting.Data
+}
+
+func (g *GeminiTranscriber) Transcribe(ctx context.Context, audio []byte, mimeType string) (string, string, error) {
+	var cfg *setting.Data
+	if g.Settings != nil {
+		cfg = g.Settings()
+	}
+	res, err := llm.TranscribeAudio(ctx, cfg, audio, mimeType)
+	if err != nil {
+		return "", "", err
+	}
+	return res.Text, res.Target.ModelID, nil
+}

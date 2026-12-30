@@ -58,6 +58,7 @@ func (h *Host) Submit(raw string) {
 	if text == "" {
 		return
 	}
+	h.stopBlinkSpeech()
 	h.lastCtrlC = h.lastCtrlC.Truncate(0)
 	h.clearPromptSuggestion()
 	h.view.Suggestions.Clear()
@@ -564,6 +565,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
+	h.stopBlinkSpeech()
 	if h.compacting {
 		h.cancelCompaction()
 		h.drainPendingQueue()

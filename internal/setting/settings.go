@@ -158,16 +158,27 @@ type Data struct {
 // BlinkSettings configures San's native System 1 fast-brain layer.
 type BlinkSettings struct {
 	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Speak   *bool `json:"speak,omitempty" yaml:"speak,omitempty"`
 }
 
 func (b BlinkSettings) IsEnabled() bool {
 	return b.Enabled != nil && *b.Enabled
 }
 
+// SpeakEnabled reports whether voice-triggered Blink replies should be spoken
+// aloud via OS TTS. Defaults to true when unset (text-typed Blink is always silent).
+func (b BlinkSettings) SpeakEnabled() bool {
+	return b.Speak == nil || *b.Speak
+}
+
 func (b BlinkSettings) Clone() BlinkSettings {
 	if b.Enabled != nil {
 		v := *b.Enabled
 		b.Enabled = &v
+	}
+	if b.Speak != nil {
+		v := *b.Speak
+		b.Speak = &v
 	}
 	return b
 }

@@ -69,6 +69,7 @@ func mergeSettings(base, overlay *Data) *Data {
 func mergeBlink(base, overlay BlinkSettings) BlinkSettings {
 	return BlinkSettings{
 		Enabled: coalescePtr(overlay.Enabled, base.Enabled),
+		Speak:   coalescePtr(overlay.Speak, base.Speak),
 	}
 }
 

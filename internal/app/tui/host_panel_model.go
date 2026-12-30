@@ -622,6 +622,11 @@ func (h *Host) openModelPicker() {
 				if setting.IsAutoModel(h.activeRoute) && h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
 					_ = h.activateAutoMain()
 				}
+				if !h.blinkVoiceAvailable() {
+					h.stopAllBlinkVoice()
+				} else {
+					h.syncVoiceComposer()
+				}
 			case setting.SlotSubagent:
 				h.reconfigureAgentTool()
 				if h.reminders != nil {

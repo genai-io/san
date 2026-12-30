@@ -97,21 +97,40 @@ func (h *Host) finishBlinkRecording(rec *session.Completion, annotationText stri
 }
 
 func (h *Host) handleBlinkCommand(rawArgs string) {
-	arg := strings.ToLower(strings.TrimSpace(rawArgs))
-	switch arg {
-	case "", "toggle":
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(rawArgs)))
+	if len(fields) == 0 {
+		h.setBlinkEnabled(!h.blinkEnabled())
+		return
+	}
+	switch fields[0] {
+	case "toggle":
 		h.setBlinkEnabled(!h.blinkEnabled())
 	case "on", "enable":
 		h.setBlinkEnabled(true)
 	case "off", "disable":
 		h.setBlinkEnabled(false)
+	case "voice", "mic", "ptt":
+		h.toggleBlinkVoice()
+	case "speak", "tts":
+		if len(fields) == 1 {
+			h.setBlinkSpeak(!h.blinkSpeakEnabled())
+			return
+		}
+		switch fields[1] {
+		case "on", "enable":
+			h.setBlinkSpeak(true)
+		case "off", "disable":
+			h.setBlinkSpeak(false)
+		default:
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /blink speak [on|off]")
+		}
 	case "model", "models":
 		h.openModelPicker()
 		if h.engine != nil {
 			h.showStatus("Configure Fast model (System 1) in /models → Auto")
 		}
 	default:
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /blink [on|off|model]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /blink [on|off|voice|speak|model]")
 	}
 }
 
@@ -139,14 +158,20 @@ func (h *Host) setBlinkEnabled(enable bool) {
 				label += " (" + target.ThinkingEffort + ")"
 			}
 		}
+		suffix := ""
+		if h.blinkVoiceAvailable() {
+			suffix = " · Ctrl+G voice"
+		}
 		if label != "" {
-			h.addAnnotation(chat.AnnotationSuccess, "Blink on · "+label)
+			h.addAnnotation(chat.AnnotationSuccess, "Blink on · "+label+suffix)
 		} else {
-			h.addAnnotation(chat.AnnotationSuccess, "Blink on")
+			h.addAnnotation(chat.AnnotationSuccess, "Blink on"+suffix)
 		}
 	} else {
+		h.stopAllBlinkVoice()
 		h.addAnnotation(chat.AnnotationInfo, "Blink off")
 	}
+	h.syncVoiceComposer()
 	h.refreshStatus()
 	h.redraw()
 }
@@ -265,6 +290,7 @@ func (h *Host) handleBusyBlink(text string) bool {
 	}
 	owner := h.session
 	startTurnCount := h.routeState.TurnCount
+	speakReply := h.voiceOriginNext
 	h.blinkBusySeq++
 	seq := h.blinkBusySeq
 	h.recordInputHistory(text, false)
@@ -353,6 +379,9 @@ func (h *Host) handleBusyBlink(text string) bool {
 				h.removeActiveSideNote(c)
 				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(text, dec.Text, ""))
 				h.recordBlinkExchange(blink.Exchange{Question: text, Answer: dec.Text, Action: blink.ActionReply})
+				if speakReply {
+					h.speakBlinkReply(dec.Text)
+				}
 				h.redraw()
 			case blink.ActionInterrupt:
 				if dec.Recording != nil {
@@ -464,6 +493,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 	blinkCtx, blinkCancel := context.WithCancel(h.sessionBackgroundContext())
 	h.routeSeq++
 	seq := h.routeSeq
+	speakReply := h.voiceOriginNext
 	h.routing = true
 	h.routeCancel = blinkCancel
 	h.routeCleanup = discardCard
@@ -590,6 +620,9 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 				h.view.Wait.Stop()
 				h.finishBlinkRecording(dec.Recording, chat.BlinkAnnotation(display, dec.Text, badge))
 				h.recordBlinkExchange(blink.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
+				if speakReply {
+					h.speakBlinkReply(dec.Text)
+				}
 				h.syncDeskState()
 				h.refreshStatus()
 				h.drainIdleQueues()

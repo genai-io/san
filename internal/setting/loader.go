@@ -330,6 +330,14 @@ func UpdateBlinkEnabledAt(enabled bool, scope Scope) error {
 	})
 }
 
+// UpdateBlinkSpeakAt persists blink.speak at scope.
+func UpdateBlinkSpeakAt(speak bool, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		v := speak
+		d.Blink.Speak = &v
+	})
+}
+
 // UpdateModelSlotAt persists one slot assignment under settings.models at scope.
 // Passing a zero ModelConfig deletes the slot override.
 func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {

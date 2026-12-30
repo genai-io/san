@@ -170,9 +170,10 @@ For full-duplex voice (Phase 3), an optional `LiveSession` extension interface a
 4. Wire into `internal/app/tui`: `/blink` toggle, busy-turn interception (`REPLY` / `STEER` / `INTERRUPT`), idle-turn unified Blink+Auto dispatch (`REPLY` / `CLARIFY` / `DELEGATE`), `⚡ blink` streaming card, anti-amnesia `<system-reminder>`, and `Aside` recording for `san inspector`.
 5. Update `docs/packages/package-map.md`, `docs/operations/dependency-rules.md`, and feature docs (`devtools/layercheck` + full test suite pass).
 
-### Phase 2 — Push-to-Talk Voice Prototype (`VoicePipeBackend`)
-- Add an optional push-to-talk shortcut in TUI + lightweight external/OS mic capture → fast STT → `internal/blink` → optional TTS playback.
-- Zero `cgo` added to `san`'s single binary; validates voice-to-agent ergonomics (`steer` / `interrupt` / status check while coding) before building full-duplex streaming.
+### Phase 2 — Push-to-Talk Voice Prototype (Implemented)
+- **Capability-gated by `models.blink` (`Fast model (System 1)`)**: voice mode activates only when Blink is enabled **and** the selected `models.blink` model supports native audio input (currently Gemini API / Google Vertex AI audio models, verified against model modalities). Choosing a text-only fast model keeps Blink strictly text-only with no voice UI or hidden fallback to another provider.
+- **Composer voice UI**: when voice is ready, the empty composer shows a subtle `Ctrl+G voice` hint; pressing `Ctrl+G` (or `/blink voice`) transforms the composer row into an animated `● REC 00:00  Listening…  ·  Ctrl+G / Enter send · Esc cancel` bar while preserving any underlying draft (`Esc`/`Ctrl+C` cancels without interrupting System 2).
+- **Zero-cgo audio + Gemini native transcription + OS TTS**: captures 16kHz mono PCM WAV via `sox rec` / `ffmpeg` / Linux `arecord` (60s cap), transcribes via `internal/llm/audio.go` using `models.blink`, dispatches through the Blink busy/idle pipeline, and optionally speaks voice-triggered `REPLY`/`CLARIFY` answers via OS-native TTS (`say` / `espeak-ng` / `spd-say`, toggleable via `/blink speak [on|off]`, instant barge-in).
 
 ### Phase 3 — Full-Duplex Real-Time Voice Jarvis (`RealtimeBackend`)
 - Add `RealtimeSession` (WebSocket bidirectional audio + tool calls) in `genai-io/sdk-go` (Gemini Live API, OpenAI Realtime API, Qwen-Omni Realtime).

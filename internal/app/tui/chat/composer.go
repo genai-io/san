@@ -67,10 +67,22 @@ type Composer struct {
 	ghostSuggestion   string
 	missionOffer      string
 	promptTarget      string
+	voiceReadyHint    string
+	voiceIndicator    VoiceIndicator
 
 	renderedLines []string
 	promptWidth   int
 	selection     composerSelection
+}
+
+// VoiceIndicator overrides the input row while Push-to-Talk voice capture or
+// transcription is active, preserving any underlying composer draft.
+type VoiceIndicator struct {
+	Active    bool
+	Recording bool
+	Badge     string
+	Label     string
+	Hint      string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -176,6 +188,25 @@ func (c *Composer) SetMissionOffer(s string) {
 		return
 	}
 	c.missionOffer = s
+	c.editor.Changed()
+}
+
+func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
+	if c.voiceIndicator == v {
+		return
+	}
+	c.voiceIndicator = v
+	c.editor.Changed()
+}
+
+// SetVoiceReadyHint displays a subtle idle hint in the empty composer only when
+// Blink is enabled with an audio-capable Fast model (System 1).
+func (c *Composer) SetVoiceReadyHint(hint string) {
+	hint = strings.TrimSpace(hint)
+	if c.voiceReadyHint == hint {
+		return
+	}
+	c.voiceReadyHint = hint
 	c.editor.Changed()
 }
 
@@ -489,6 +520,26 @@ func commandExpectsArgs(cmd string) bool {
 
 func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	th := ctx.ThemeOrDefault()
+	if c.voiceIndicator.Active {
+		badgeStyle := th.Style().Fg(th.Accent).Bold()
+		if c.voiceIndicator.Recording {
+			badgeStyle = th.Style().Fg(th.Error).Bold()
+		}
+		var b strings.Builder
+		b.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
+		if c.voiceIndicator.Label != "" {
+			b.WriteString("  ")
+			b.WriteString(th.Fg(th.TextBright, c.voiceIndicator.Label))
+		}
+		if c.voiceIndicator.Hint != "" {
+			b.WriteString("  ")
+			b.WriteString(th.Fg(th.Dim, "·  "+c.voiceIndicator.Hint))
+		}
+		row := ansi.Truncate(b.String(), max(1, width), "…")
+		c.promptWidth = 0
+		c.renderedLines = append(c.renderedLines[:0], row)
+		return []string{row}
+	}
 	prefix := ""
 	prefixW := 0
 	if c.promptTarget != "" {
@@ -506,6 +557,9 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		hint := c.missionOffer
 		if hint == "" && c.ghostSuggestion != "" {
 			hint = c.ghostSuggestion
+		}
+		if hint == "" && c.voiceReadyHint != "" {
+			hint = c.voiceReadyHint
 		}
 		if hint != "" && len(lines) > 0 {
 			promptW := ansi.Width(userPromptGlyph)
