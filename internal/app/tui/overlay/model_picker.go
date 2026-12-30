@@ -1012,7 +1012,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		if m.activeTab == modelTabAuto {
 			if m.autoInstEditing {
 				searchQuery = ""
-				searchHint = "Editing System 1 → System 2 instruction · Enter save · Esc cancel"
+				searchHint = "Editing Switch rule · Enter save · Esc cancel"
 			} else if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 				searchHint = "Type to filter models for Fast model..."
 				searchQuery = string(m.slotPicker.query)
@@ -1046,7 +1046,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 					case autoConfigRouter:
 						searchHint = "Press Enter to pick & filter models for Fast model..."
 					case autoConfigInstruction:
-						searchHint = "Press Enter to edit System 1 → System 2 instruction..."
+						searchHint = "Press Enter to edit Switch rule..."
 					default:
 						searchHint = "Press Enter to edit & filter Reasoning models..."
 					}

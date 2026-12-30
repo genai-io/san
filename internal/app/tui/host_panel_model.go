@@ -620,9 +620,9 @@ func (h *Host) openModelPicker() {
 			case autoCfg.AutoInstructionSource != "" && autoCfg.AutoInstructionSource != "settings.json":
 				picker.SetStatus(fmt.Sprintf("Saved to settings.json (overridden by %s)", autoCfg.AutoInstructionSource), true)
 			case strings.TrimSpace(instruction) == "":
-				picker.SetStatus("✓ Reset instruction to default", false)
+				picker.SetStatus("✓ Reset Switch rule to default", false)
 			default:
-				picker.SetStatus("✓ Updated System 1 → System 2 instruction", false)
+				picker.SetStatus("✓ Updated Switch rule", false)
 			}
 		},
 		OnUpdateModelSlot: func(slot setting.ModelSlot, cfg setting.ModelConfig) {

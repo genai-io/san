@@ -473,12 +473,12 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 	m.autoConfigRows = append(m.autoConfigRows,
 		autoConfigRow{
 			kind:     autoConfigSection,
-			title:    "System 1 → System 2 instruction",
-			subtitle: instSub,
+			title:    "Switch rule",
+			subtitle: "Fast → Reasoning · " + instSub,
 		},
 		autoConfigRow{
 			kind:  autoConfigInstruction,
-			title: "Switch instruction",
+			title: "Switch rule",
 		},
 	)
 
@@ -990,7 +990,7 @@ func (m *ModelPicker) autoFooterHints() string {
 				if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || m.autoCfg.AutoInstructionSource == "settings.json" {
 					return "Enter/→ edit · Bksp reset default · Tab · Esc"
 				}
-				return "Enter/→ edit instruction · Tab · Esc"
+				return "Enter/→ edit switch rule · Tab · Esc"
 			}
 		}
 		return "↑/↓ move · Enter/→ edit · Tab · Esc"
@@ -1702,7 +1702,7 @@ func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget i
 		lines = append(lines, "")
 	}
 	if len(lines) < bodyBudget {
-		hint := "Enter edit instruction · /auto-instruction edit to open Markdown file"
+		hint := "Enter edit switch rule · /auto-instruction edit to open Markdown file"
 		if strings.TrimSpace(m.autoCfg.AutoInstructionCustom) != "" || source == "settings.json" {
 			hint = "Enter edit · Backspace reset to default"
 		}
