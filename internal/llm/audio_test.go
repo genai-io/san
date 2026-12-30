@@ -194,7 +194,7 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 	})
 
 	t.Run("gemini-2.5-pro omits thinkingBudget:0 and raises maxOutputTokens", func(t *testing.T) {
-		body := buildGeminiAudioRequestBody("google", "gemini-2.5-pro", wav, "audio/wav")
+		body := buildGeminiAudioRequestBody("google", "gemini-2.5-pro", geminiAudioTranscribePrompt, "Transcribe this audio.", wav, "audio/wav", 512)
 		raw, _ := json.Marshal(body)
 		if strings.Contains(string(raw), `"thinkingBudget":0`) {
 			t.Fatalf("gemini-2.5-pro must not send thinkingBudget:0 (causes HTTP 400): %s", raw)
@@ -256,12 +256,16 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 		}
 	})
 
-	t.Run("promptFeedback block and UTF-8 safe error truncation", func(t *testing.T) {
-		if _, err := parseGeminiAudioTranscript([]byte(`{"promptFeedback":{"blockReason":"SAFETY"}}`)); err == nil || !strings.Contains(err.Error(), "SAFETY") {
+	t.Run("promptFeedback block, usageMetadata, and UTF-8 safe error truncation", func(t *testing.T) {
+		if _, _, err := parseGeminiAudioResponse([]byte(`{"promptFeedback":{"blockReason":"SAFETY"}}`)); err == nil || !strings.Contains(err.Error(), "SAFETY") {
 			t.Fatalf("expected SAFETY block error, got %v", err)
 		}
-		if _, err := parseGeminiAudioTranscript([]byte(`{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]}`)); err == nil || !strings.Contains(err.Error(), "MAX_TOKENS") {
+		if _, _, err := parseGeminiAudioResponse([]byte(`{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]}`)); err == nil || !strings.Contains(err.Error(), "MAX_TOKENS") {
 			t.Fatalf("expected MAX_TOKENS error on empty parts, got %v", err)
+		}
+		txt, usage, err := parseGeminiAudioResponse([]byte(`{"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":18},"candidates":[{"content":{"parts":[{"text":"TRANSCRIPT: hi\nREPLY\nHello!"}]}}]}`))
+		if err != nil || txt != "TRANSCRIPT: hi\nREPLY\nHello!" || usage.Input != 120 || usage.Output != 18 {
+			t.Fatalf("parseGeminiAudioResponse = (%q, %+v, %v)", txt, usage, err)
 		}
 		longUTF8 := []byte(strings.Repeat("错", 250))
 		msg := parseGeminiErrorMessage(longUTF8)

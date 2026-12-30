@@ -10,8 +10,10 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/auto"
+	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/voice"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -450,6 +452,174 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		if !foundWarn {
 			t.Fatal("expected warning annotation containing recorder stderr error")
+		}
+	})
+}
+
+type stubAudioDecider struct {
+	idleFn func(context.Context, auto.IdleRequest, []byte, string) (auto.AudioDecision, error)
+	busyFn func(context.Context, auto.BusyRequest, []byte, string) (auto.AudioDecision, error)
+	calls  int
+}
+
+func (s *stubAudioDecider) DecideIdleAudio(ctx context.Context, req auto.IdleRequest, audio []byte, mime string) (auto.AudioDecision, error) {
+	s.calls++
+	if s.idleFn != nil {
+		return s.idleFn(ctx, req, audio, mime)
+	}
+	return auto.AudioDecision{Parsed: false}, nil
+}
+
+func (s *stubAudioDecider) DecideBusyAudio(ctx context.Context, req auto.BusyRequest, audio []byte, mime string) (auto.AudioDecision, error) {
+	s.calls++
+	if s.busyFn != nil {
+		return s.busyFn(ctx, req, audio, mime)
+	}
+	return auto.AudioDecision{Parsed: false}, nil
+}
+
+func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
+	t.Run("idle single-hop REPLY avoids second text fast-model call", func(t *testing.T) {
+		textCalls := 0
+		h := newFastTestHost(t, &stubFastBackend{
+			idleFn: func(_ context.Context, _ auto.IdleRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
+				textCalls++
+				return auto.Decision{Action: auto.ActionDelegate}, nil
+			},
+		})
+		decider := &stubAudioDecider{
+			idleFn: func(_ context.Context, _ auto.IdleRequest, _ []byte, _ string) (auto.AudioDecision, error) {
+				return auto.AudioDecision{
+					Transcript: "What Go version added sync.OnceFunc?",
+					Decision:   auto.Decision{Action: auto.ActionReply, Text: "Go 1.21 introduced sync.OnceFunc."},
+					Parsed:     true,
+				}, nil
+			},
+		}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.audioDecider = decider
+
+		h.toggleVoice()
+		h.toggleVoice()
+		if decider.calls != 1 || textCalls != 0 {
+			t.Fatalf("decider.calls=%d textCalls=%d, want 1 and 0 (single hop)", decider.calls, textCalls)
+		}
+		if len(h.autoFast.exchanges) != 1 || h.autoFast.exchanges[0].Answer != "Go 1.21 introduced sync.OnceFunc." {
+			t.Fatalf("exchanges = %+v, want recorded single-hop reply", h.autoFast.exchanges)
+		}
+	})
+
+	t.Run("busy single-hop receives recent files and prioritized active todos in snapshot", func(t *testing.T) {
+		var sawSnap auto.Snapshot
+		h := newFastTestHost(t, &stubFastBackend{})
+		root := t.TempDir()
+		h.cwd = root
+		h.fileCache = filecache.New()
+		h.fileCache.Touch(filepath.Join(root, "internal/auto/audio.go"))
+		h.tracker = todo.NewStore()
+		for i := range 7 {
+			it := h.tracker.Create("Completed item", "", "", nil)
+			_ = h.tracker.Update(it.ID, todo.WithStatus(todo.StatusCompleted))
+			_ = i
+		}
+		active := h.tracker.Create("Active plan step", "", "", nil)
+		_ = h.tracker.Update(active.ID, todo.WithStatus(todo.StatusInProgress))
+		h.tracker.Create("Worker mirror", "", "", map[string]any{"background_task_id": "bg-1"})
+
+		h.streaming = true
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.audioDecider = &stubAudioDecider{
+			busyFn: func(_ context.Context, req auto.BusyRequest, _ []byte, _ string) (auto.AudioDecision, error) {
+				sawSnap = req.Snapshot
+				return auto.AudioDecision{
+					Transcript: "which step are you on?",
+					Decision:   auto.Decision{Action: auto.ActionReply, Text: "Working on Active plan step."},
+					Parsed:     true,
+				}, nil
+			},
+		}
+		h.toggleVoice()
+		h.toggleVoice()
+		if !sawSnap.Busy || len(sawSnap.RecentFiles) != 1 || sawSnap.RecentFiles[0] != filepath.Join("internal", "auto", "audio.go") {
+			t.Fatalf("busy single-hop RecentFiles = %v, want internal/auto/audio.go", sawSnap.RecentFiles)
+		}
+		if len(sawSnap.Todos) == 0 || sawSnap.Todos[0].Subject != "Active plan step" || sawSnap.Todos[0].Status != todo.StatusInProgress {
+			t.Fatalf("busy single-hop Todos = %+v, want Active plan step prioritized first", sawSnap.Todos)
+		}
+		for _, td := range sawSnap.Todos {
+			if td.Subject == "Worker mirror" {
+				t.Fatalf("background worker mirror should be excluded from Todos: %+v", sawSnap.Todos)
+			}
+		}
+	})
+
+	t.Run("Tab fill uses pure transcriber and /clear stops transcribing wait cleanly", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{})
+		decider := &stubAudioDecider{}
+		tr := &stubVoiceTranscriber{text: "draft via tab"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.transcriber = tr
+		h.autoVoice.audioDecider = decider
+
+		h.toggleVoice()
+		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
+			t.Fatal("Tab should fill composer")
+		}
+		if decider.calls != 0 || tr.calls != 1 || h.view.Composer.Text() != "draft via tab" {
+			t.Fatalf("Tab fill should bypass single-hop decider: decider=%d tr=%d text=%q", decider.calls, tr.calls, h.view.Composer.Text())
+		}
+
+		// Session reset mid-transcription clears voice phase and Wait indicator.
+		h.autoVoice.phase = voiceTranscribing
+		h.startVoiceWait(false)
+		h.resetSessionScopedState()
+		if h.autoVoice.phase != voiceIdle || h.view.Wait.Active() {
+			t.Fatalf("resetSessionScopedState stranded voice: phase=%v waitActive=%v", h.autoVoice.phase, h.view.Wait.Active())
+		}
+	})
+
+	t.Run("ShouldBypassIdle overrides single-hop REPLY for explicit coding verbs", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{})
+		h.runtime = nil // ensures we observe delegation path without spawning runtime
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.audioDecider = &stubAudioDecider{
+			idleFn: func(_ context.Context, _ auto.IdleRequest, _ []byte, _ string) (auto.AudioDecision, error) {
+				return auto.AudioDecision{
+					Transcript: "fix router nil pointer in router_auto.go",
+					Decision:   auto.Decision{Action: auto.ActionReply, Text: "Should be bypassed."},
+					Parsed:     true,
+				}, nil
+			},
+		}
+		h.toggleVoice()
+		// Trigger stop directly; bypass should NOT accept the fast REPLY into exchanges.
+		h.stopAndTranscribeVoice(false)
+		if len(h.autoFast.exchanges) != 0 {
+			t.Fatalf("explicit coding verb should bypass single-hop fast REPLY, got exchanges=%+v", h.autoFast.exchanges)
+		}
+	})
+
+	t.Run("unparseable single-hop falls back cleanly to transcriber", func(t *testing.T) {
+		h := newFastTestHost(t, &stubFastBackend{
+			idleFn: func(_ context.Context, req auto.IdleRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
+				return auto.Decision{Action: auto.ActionReply, Text: "Fallback reply for: " + req.Input}, nil
+			},
+		})
+		tr := &stubVoiceTranscriber{text: "hello fallback"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.transcriber = tr
+		h.autoVoice.audioDecider = &stubAudioDecider{
+			idleFn: func(_ context.Context, _ auto.IdleRequest, _ []byte, _ string) (auto.AudioDecision, error) {
+				return auto.AudioDecision{Parsed: false}, nil
+			},
+		}
+		h.toggleVoice()
+		h.toggleVoice()
+		if tr.calls != 1 {
+			t.Fatalf("expected fallback to pure transcriber, tr.calls=%d", tr.calls)
+		}
+		if len(h.autoFast.exchanges) != 1 || h.autoFast.exchanges[0].Question != "hello fallback" {
+			t.Fatalf("exchanges = %+v, want fallback transcript handled", h.autoFast.exchanges)
 		}
 	})
 }

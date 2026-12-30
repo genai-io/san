@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/sdk-go/pkg/ai"
 )
 
@@ -153,8 +155,213 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 			})
 		}
 	}
+	if h.fileCache != nil {
+		for _, p := range h.fileCache.RecentPaths(6) {
+			display := p
+			if h.cwd != "" {
+				if rel, err := filepath.Rel(h.cwd, p); err == nil && rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					display = rel
+				}
+			}
+			snap.RecentFiles = append(snap.RecentFiles, display)
+		}
+	}
+	if h.tracker != nil {
+		var inProg, pending, completed []auto.TodoSummary
+		for _, item := range h.tracker.List() {
+			if strings.TrimSpace(item.Subject) == "" || todo.BackgroundTaskID(item) != "" {
+				continue
+			}
+			ts := auto.TodoSummary{Subject: item.Subject, Status: item.Status}
+			switch item.Status {
+			case todo.StatusInProgress:
+				inProg = append(inProg, ts)
+			case todo.StatusCompleted:
+				completed = append(completed, ts)
+			default:
+				pending = append(pending, ts)
+			}
+		}
+		for _, group := range [][]auto.TodoSummary{inProg, pending, completed} {
+			for _, ts := range group {
+				if len(snap.Todos) >= 6 {
+					break
+				}
+				snap.Todos = append(snap.Todos, ts)
+			}
+			if len(snap.Todos) >= 6 {
+				break
+			}
+		}
+	}
 	snap.RecentTurns = extractRecentTurnDigests(h.activeMessages(), 3)
 	return snap
+}
+
+func (h *Host) customSwitchInstruction() string {
+	if h.settings == nil {
+		return ""
+	}
+	inst, _ := setting.ResolveAutoInstruction(h.cwd, h.settings.Snapshot().AutoInstruction)
+	return inst
+}
+
+func (h *Host) prepareAutoPoolForFast(content string, hasImages bool) (*llm.AutoPoolPlan, setting.ModelConfig, llm.RouteRequest, llm.ResolvedModel) {
+	if h.activeRoute == "" {
+		return nil, setting.ModelConfig{}, llm.RouteRequest{}, llm.ResolvedModel{}
+	}
+	prevMain := h.mainTarget()
+	autoOuterCfg := setting.ModelConfig{Model: h.activeRoute, Strict: true}
+	if h.isDeskHost() {
+		if deskCfg := setting.UserModelSlot(setting.SlotDesk); setting.IsAutoModel(deskCfg.Model) {
+			autoOuterCfg = deskCfg
+		}
+	} else if h.settings != nil {
+		if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
+			autoOuterCfg = mainCfg
+		}
+	}
+	stateCopy := h.routeState
+	autoReq := llm.RouteRequest{
+		Slot:     h.activeMainSlot(),
+		Override: autoOuterCfg,
+		Fallback: prevMain,
+		Hints: llm.RouteHints{
+			Prompt:       content,
+			HasImages:    hasImages,
+			PrefixTokens: h.contextTokens,
+			Session:      &stateCopy,
+		},
+	}
+	if plan, hasPlan := h.modelRouter().PrepareAutoPool(h.activeRoute, autoReq); hasPlan {
+		return &plan, autoOuterCfg, autoReq, prevMain
+	}
+	return nil, autoOuterCfg, autoReq, prevMain
+}
+
+func resolveFastDelegateChoice(ctx context.Context, router *llm.Router, autoPlan *llm.AutoPoolPlan, autoOuterCfg setting.ModelConfig, autoReq llm.RouteRequest, prevMain llm.ResolvedModel, dec auto.Decision, err error) *llm.ResolvedModel {
+	if autoPlan == nil || router == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return nil
+	}
+	desiredIdx := 0
+	classified := false
+	reason := "fallback"
+	if err == nil && !dec.Fallback && dec.Action == auto.ActionDelegate {
+		reason = dec.Reason
+		if dec.Choice >= 1 && dec.Choice <= len(autoPlan.Candidates) {
+			desiredIdx = dec.Choice - 1
+			classified = true
+			if reason == "" {
+				reason = "router"
+			}
+		} else if len(autoPlan.Candidates) == 1 {
+			classified = true
+			if reason == "" {
+				reason = "default"
+			}
+		} else {
+			reason = "fallback"
+		}
+	}
+	if resolved, rerr := router.ResolveAutoPoolChoice(ctx, *autoPlan, autoOuterCfg, autoReq, prevMain, desiredIdx, reason, classified); rerr == nil {
+		return &resolved
+	}
+	return nil
+}
+
+func (h *Host) applyFastIdleReply(display string, target llm.ResolvedModel, dec auto.Decision, voiceOrigin bool) {
+	badge := ""
+	reason := "fast"
+	if dec.Action == auto.ActionClarify {
+		badge = "clarify"
+		reason = "clarify"
+	}
+	fastModelName := h.fastModelDisplayName(target)
+	fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
+	um := chat.NewUserMessage(display)
+	if h.lastDisplayedModel != fastKey {
+		um.SetAutoRoute(chat.AutoRouteTransition{
+			Show:   true,
+			Model:  fastModelName,
+			Effort: target.ThinkingEffort,
+			Reason: reason,
+		})
+	}
+	h.lastDisplayedModel = fastKey
+	am := chat.NewAssistantMessage(chat.ThinkingHidden)
+	if dec.Text != "" {
+		am.SetText(dec.Text)
+	}
+	am.Finish(false)
+	h.appendDocumentNode(um)
+	h.appendDocumentNode(am)
+	h.allAssistants = append(h.allAssistants, am)
+	h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(display, dec.Text, badge, fastModelName, target.ThinkingEffort))
+	h.recordFastExchange(auto.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
+	if voiceOrigin {
+		h.speakVoiceReply(dec.Text)
+	}
+	h.syncDeskState()
+	h.refreshStatus()
+	h.drainIdleQueues()
+	h.redraw()
+}
+
+func (h *Host) applyFastBusyDecision(text string, target llm.ResolvedModel, startTurnCount int, dec auto.Decision, voiceOrigin bool) {
+	h.recordInputHistory(text, voiceOrigin)
+	switch dec.Action {
+	case auto.ActionReply:
+		fastModelName := h.fastModelDisplayName(target)
+		fastKey := displayModelKey(target.ModelID, target.ThinkingEffort)
+		um := chat.NewUserMessage(text)
+		if h.lastDisplayedModel != fastKey {
+			um.SetAutoRoute(chat.AutoRouteTransition{
+				Show:   true,
+				Model:  fastModelName,
+				Effort: target.ThinkingEffort,
+				Reason: "fast",
+			})
+		}
+		h.lastDisplayedModel = fastKey
+		am := chat.NewAssistantMessage(chat.ThinkingHidden)
+		if dec.Text != "" {
+			am.SetText(dec.Text)
+		}
+		am.Finish(false)
+		h.appendDocumentNode(um)
+		h.appendDocumentNode(am)
+		h.allAssistants = append(h.allAssistants, am)
+		h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(text, dec.Text, "", fastModelName, target.ThinkingEffort))
+		h.recordFastExchange(auto.Exchange{Question: text, Answer: dec.Text, Action: auto.ActionReply})
+		if voiceOrigin {
+			h.speakVoiceReply(dec.Text)
+		}
+		h.redraw()
+	case auto.ActionInterrupt:
+		if dec.Recording != nil {
+			_ = dec.Recording.Close()
+		}
+		h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
+		if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
+			h.pendingQueue.pushFront(text, nil, true)
+			h.refreshQueuePreview()
+			h.Interrupt()
+		} else if h.foregroundBusy() {
+			h.pendingQueue.push(text, nil)
+			h.refreshQueuePreview()
+		} else {
+			h.executeSubmission(text, true, true)
+		}
+		h.redraw()
+	default: // ActionSteer
+		if dec.Recording != nil {
+			_ = dec.Recording.Close()
+		}
+		h.pendingQueue.push(text, nil)
+		h.refreshQueuePreview()
+		h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
+		h.redraw()
+	}
 }
 
 func (h *Host) isMainCacheWarm() bool {
@@ -411,54 +618,14 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 		return false
 	}
 
-	var (
-		autoPlan     *llm.AutoPoolPlan
-		autoOuterCfg setting.ModelConfig
-		autoReq      llm.RouteRequest
-		prevMain     llm.ResolvedModel
-	)
-	if h.activeRoute != "" {
-		prevMain = h.mainTarget()
-		autoOuterCfg = setting.ModelConfig{Model: h.activeRoute, Strict: true}
-		if h.isDeskHost() {
-			if deskCfg := setting.UserModelSlot(setting.SlotDesk); setting.IsAutoModel(deskCfg.Model) {
-				autoOuterCfg = deskCfg
-			}
-		} else if h.settings != nil {
-			if mainCfg := h.settings.Snapshot().ResolveModelConfig(setting.SlotMain); setting.IsAutoModel(mainCfg.Model) {
-				autoOuterCfg = mainCfg
-			}
-		}
-		stateCopy := h.routeState
-		autoReq = llm.RouteRequest{
-			Slot:     h.activeMainSlot(),
-			Override: autoOuterCfg,
-			Fallback: prevMain,
-			Hints: llm.RouteHints{
-				Prompt:       content,
-				HasImages:    len(attachments) > 0,
-				PrefixTokens: h.contextTokens,
-				Session:      &stateCopy,
-			},
-		}
-		if plan, hasPlan := h.modelRouter().PrepareAutoPool(h.activeRoute, autoReq); hasPlan {
-			autoPlan = &plan
-		}
-	}
-
-	customSwitchInst := ""
-	if h.settings != nil {
-		if inst, _ := setting.ResolveAutoInstruction(h.cwd, h.settings.Snapshot().AutoInstruction); inst != "" {
-			customSwitchInst = inst
-		}
-	}
+	autoPlan, autoOuterCfg, autoReq, prevMain := h.prepareAutoPoolForFast(content, len(attachments) > 0)
 	backend := h.fastBackend(target)
 	req := auto.IdleRequest{
 		Input:             content,
 		HasImages:         len(attachments) > 0,
 		Snapshot:          h.buildFastSnapshot(false),
 		AutoPlan:          autoPlan,
-		SwitchInstruction: customSwitchInst,
+		SwitchInstruction: h.customSwitchInstruction(),
 	}
 
 	router := h.modelRouter()
@@ -581,30 +748,8 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 
 		var preRouted *llm.ResolvedModel
 		willDelegate := err != nil || dec.Fallback || dec.Action == auto.ActionDelegate
-		if willDelegate && autoPlan != nil && fastCtx.Err() == nil && !errors.Is(err, context.Canceled) {
-			desiredIdx := 0
-			classified := false
-			reason := "fallback"
-			if err == nil && !dec.Fallback && dec.Action == auto.ActionDelegate {
-				reason = dec.Reason
-				if dec.Choice >= 1 && dec.Choice <= len(autoPlan.Candidates) {
-					desiredIdx = dec.Choice - 1
-					classified = true
-					if reason == "" {
-						reason = "router"
-					}
-				} else if len(autoPlan.Candidates) == 1 {
-					classified = true
-					if reason == "" {
-						reason = "default"
-					}
-				} else {
-					reason = "fallback"
-				}
-			}
-			if resolved, rerr := router.ResolveAutoPoolChoice(fastCtx, *autoPlan, autoOuterCfg, autoReq, prevMain, desiredIdx, reason, classified); rerr == nil {
-				preRouted = &resolved
-			}
+		if willDelegate {
+			preRouted = resolveFastDelegateChoice(fastCtx, router, autoPlan, autoOuterCfg, autoReq, prevMain, dec, err)
 		}
 
 		finish := func() {

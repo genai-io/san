@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/voice"
@@ -34,9 +35,10 @@ type autoVoiceState struct {
 	tickerStop   chan struct{}
 	cancel       context.CancelFunc
 
-	recorder    voice.Recorder
-	transcriber voice.Transcriber
-	speaker     voice.Speaker
+	recorder     voice.Recorder
+	transcriber  voice.Transcriber
+	audioDecider auto.AudioDecider
+	speaker      voice.Speaker
 }
 
 func (h *Host) voiceSpeakEnabled() bool {
@@ -74,7 +76,7 @@ func (h *Host) voiceAvailable() bool {
 	if !h.autoFastEnabled() {
 		return false
 	}
-	if h.autoVoice.transcriber != nil {
+	if h.autoVoice.transcriber != nil || h.autoVoice.audioDecider != nil {
 		return true
 	}
 	target, ok := h.resolveFastTarget()
@@ -93,6 +95,17 @@ func (h *Host) voiceTranscriberInstance() voice.Transcriber {
 	return &voice.GeminiTranscriber{
 		Target:   h.resolveFastTarget,
 		Settings: h.voiceSettings,
+	}
+}
+
+func (h *Host) voiceAudioDeciderInstance() auto.AudioDecider {
+	if h.autoVoice.audioDecider != nil {
+		return h.autoVoice.audioDecider
+	}
+	return &auto.GeminiAudioBackend{
+		Target:   h.resolveFastTarget,
+		Settings: h.voiceSettings,
+		Session:  h.session,
 	}
 }
 
@@ -474,22 +487,78 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 	h.redraw()
 
 	transcriber := h.voiceTranscriberInstance()
+	fastTarget, hasFastTarget := h.resolveFastTarget()
+	useSingleHop := !fillDraft && !h.routing && hasFastTarget && (h.autoVoice.audioDecider != nil || h.autoVoice.transcriber == nil)
+
+	busyAtStop := h.foregroundBusy()
+	startTurnCount := h.routeState.TurnCount
+	var (
+		audioDecider auto.AudioDecider
+		snap         auto.Snapshot
+		switchInst   string
+		router       *llm.Router
+		autoPlan     *llm.AutoPoolPlan
+		autoOuterCfg setting.ModelConfig
+		autoReq      llm.RouteRequest
+		prevMain     llm.ResolvedModel
+	)
+	if useSingleHop {
+		audioDecider = h.voiceAudioDeciderInstance()
+		snap = h.buildFastSnapshot(busyAtStop)
+		router = h.modelRouter()
+		if !busyAtStop {
+			switchInst = h.customSwitchInstruction()
+			autoPlan, autoOuterCfg, autoReq, prevMain = h.prepareAutoPoolForFast("", false)
+		}
+	}
+
 	async := h.isRunning()
 	run := func() {
 		defer cancel()
 		audio, mimeType, stopErr := rec.Stop()
 		var (
-			text string
-			err  error
+			text      string
+			err       error
+			singleHop auto.AudioDecision
+			preRouted *llm.ResolvedModel
 		)
 		if stopErr != nil {
 			err = stopErr
+		} else if useSingleHop {
+			if busyAtStop {
+				singleHop, err = audioDecider.DecideBusyAudio(transCtx, auto.BusyRequest{
+					Snapshot: snap,
+				}, audio, mimeType)
+			} else {
+				singleHop, err = audioDecider.DecideIdleAudio(transCtx, auto.IdleRequest{
+					Snapshot:          snap,
+					AutoPlan:          autoPlan,
+					SwitchInstruction: switchInst,
+				}, audio, mimeType)
+			}
+			if err == nil {
+				text = singleHop.Transcript
+				if !singleHop.Parsed && text == "" {
+					// Malformed output without TRANSCRIPT header: fall back to pure STT.
+					text, _, err = transcriber.Transcribe(transCtx, audio, mimeType)
+				} else if singleHop.Parsed && text != "" && !busyAtStop && singleHop.Decision.Action == auto.ActionDelegate && autoPlan != nil {
+					autoReq.Hints.Prompt = text
+					preRouted = resolveFastDelegateChoice(transCtx, router, autoPlan, autoOuterCfg, autoReq, prevMain, singleHop.Decision, nil)
+				}
+			}
 		} else {
 			text, _, err = transcriber.Transcribe(transCtx, audio, mimeType)
 		}
 
 		finish := func() {
+			closeRec := func() {
+				if singleHop.Decision.Recording != nil {
+					_ = singleHop.Decision.Recording.Close()
+					singleHop.Decision.Recording = nil
+				}
+			}
 			if h.session != owner || h.autoVoice.seq != seq {
+				closeRec()
 				return
 			}
 			fill := h.autoVoice.fillComposer
@@ -501,6 +570,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			h.clearVoiceStatus()
 
 			if err != nil {
+				closeRec()
 				if !errors.Is(err, context.Canceled) {
 					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("Voice: %v", err))
 					h.redraw()
@@ -509,17 +579,27 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			}
 			text = strings.TrimSpace(text)
 			if text == "" {
+				closeRec()
 				h.showVoiceStatus("No speech detected")
 				return
 			}
 			if fill {
+				closeRec()
 				h.fillComposerWithVoiceTranscript(text)
 				return
 			}
+			if useSingleHop && singleHop.Parsed {
+				h.applySingleHopVoiceDecision(text, fastTarget, busyAtStop, startTurnCount, singleHop.Decision, preRouted)
+				return
+			}
+			closeRec()
 			h.submitVoiceTranscript(text)
 		}
 		if async {
 			if !h.isRunning() || h.engine == nil {
+				if singleHop.Decision.Recording != nil {
+					_ = singleHop.Decision.Recording.Close()
+				}
 				return
 			}
 			h.engine.Update(finish)
@@ -533,6 +613,51 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 		return
 	}
 	go run()
+}
+
+func (h *Host) applySingleHopVoiceDecision(text string, fastTarget llm.ResolvedModel, busyAtStop bool, startTurnCount int, dec auto.Decision, preRouted *llm.ResolvedModel) {
+	closeRec := func() {
+		if dec.Recording != nil {
+			_ = dec.Recording.Close()
+			dec.Recording = nil
+		}
+	}
+	h.stopVoiceSpeech()
+	h.clearPromptSuggestion()
+
+	if h.activeOverlay != nil || h.promptActive() {
+		closeRec()
+		h.fillComposerWithVoiceTranscript(text)
+		h.showVoiceStatus("Voice transcript added to input")
+		return
+	}
+	if strings.HasPrefix(text, "/") || h.foregroundBusy() != busyAtStop || h.routeState.TurnCount != startTurnCount {
+		closeRec()
+		h.submitVoiceTranscript(text)
+		return
+	}
+	if h.handleDeskDirectSubmission(text) {
+		closeRec()
+		h.recordInputHistory(text, true)
+		return
+	}
+	if !busyAtStop {
+		if dec.Action == auto.ActionReply || dec.Action == auto.ActionClarify {
+			if bypass, _ := auto.ShouldBypassIdle(text, false, h.isMainCacheWarm()); !bypass {
+				if !h.runUserPromptSubmitHook(text) {
+					closeRec()
+					return
+				}
+				h.recordInputHistory(text, true)
+				h.applyFastIdleReply(text, fastTarget, dec, true)
+				return
+			}
+		}
+		closeRec()
+		h.executeSubmissionWithVoice(text, true, true, true, preRouted)
+		return
+	}
+	h.applyFastBusyDecision(text, fastTarget, startTurnCount, dec, true)
 }
 
 func (h *Host) fillComposerWithVoiceTranscript(text string) {

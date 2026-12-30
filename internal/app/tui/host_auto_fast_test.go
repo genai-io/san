@@ -12,10 +12,12 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -575,4 +577,22 @@ func TestHostBusyFastOverlapQueuesSafelyAndReplayPreservesModel(t *testing.T) {
 			t.Fatalf("replayed fast turn lost historical model attribution, got:\n%s", out)
 		}
 	})
+}
+
+func TestBuildFastSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	root := t.TempDir()
+	h.cwd = root
+	h.fileCache = filecache.New()
+	h.fileCache.Touch(filepath.Join(root, "internal/auto/audio.go"))
+	h.tracker = todo.NewStore()
+	h.tracker.Create("Ship single-hop voice", "", "", nil)
+
+	snap := h.buildFastSnapshot(false)
+	if len(snap.RecentFiles) != 1 || snap.RecentFiles[0] != filepath.Join("internal", "auto", "audio.go") {
+		t.Fatalf("RecentFiles = %v, want relative internal/auto/audio.go", snap.RecentFiles)
+	}
+	if len(snap.Todos) != 1 || snap.Todos[0].Subject != "Ship single-hop voice" {
+		t.Fatalf("Todos = %+v, want todo subject", snap.Todos)
+	}
 }

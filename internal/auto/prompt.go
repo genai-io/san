@@ -12,13 +12,7 @@ const (
 	maxReminderExchanges  = 2
 )
 
-func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
-	var sb strings.Builder
-	sb.WriteString("You are San's fast System 1 triage and quick-response front-end.\n")
-	sb.WriteString("You have NO tools and NO direct repository access. Never fabricate file contents, line numbers, or command outputs.\n\n")
-	sb.WriteString("Choose exactly ONE action on line 1:\n")
-	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
-	sb.WriteString("- CLARIFY\n  Follow on line 2+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
+func appendIdlePoolSection(sb *strings.Builder, req IdleRequest) {
 	switchInst := strings.TrimSpace(req.SwitchInstruction)
 	if switchInst == "" && req.AutoPlan != nil {
 		switchInst = strings.TrimSpace(req.AutoPlan.RoutingInstruction)
@@ -36,42 +30,52 @@ func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 			sb.WriteString("\nCandidates:\n")
 		}
 		for _, c := range req.AutoPlan.Candidates {
-			fmt.Fprintf(&sb, "%d: %s", c.Index, c.Model)
+			fmt.Fprintf(sb, "%d: %s", c.Index, c.Model)
 			if c.DisplayName != "" && !strings.EqualFold(c.DisplayName, c.Model) {
-				fmt.Fprintf(&sb, " [%s]", c.DisplayName)
+				fmt.Fprintf(sb, " [%s]", c.DisplayName)
 			}
 			if c.Effort != "" {
-				fmt.Fprintf(&sb, " (effort: %s)", c.Effort)
+				fmt.Fprintf(sb, " (effort: %s)", c.Effort)
 			}
 			if c.Price != "" {
-				fmt.Fprintf(&sb, " (%s per 1M in/out)", c.Price)
+				fmt.Fprintf(sb, " (%s per 1M in/out)", c.Price)
 			}
 			if c.Note != "" {
-				fmt.Fprintf(&sb, " — %s", c.Note)
+				fmt.Fprintf(sb, " — %s", c.Note)
 			}
 			sb.WriteByte('\n')
 		}
 		if req.AutoPlan.Warm && req.AutoPlan.WarmActiveIdx >= 0 && req.AutoPlan.WarmActiveIdx < len(req.AutoPlan.Candidates) {
 			active := req.AutoPlan.Candidates[req.AutoPlan.WarmActiveIdx]
-			fmt.Fprintf(&sb, "\nWarm session context: currently using #%d with a warm prompt cache (~%dk tokens). Keep #%d unless stronger capability is clearly needed.",
+			fmt.Fprintf(sb, "\nWarm session context: currently using #%d with a warm prompt cache (~%dk tokens). Keep #%d unless stronger capability is clearly needed.",
 				active.Index, max(1, req.AutoPlan.WarmPrefixTokens/1000), active.Index)
 			if len(active.SameModelHigher) > 0 {
 				var nums []string
 				for _, n := range active.SameModelHigher {
 					nums = append(nums, fmt.Sprintf("#%d", n))
 				}
-				fmt.Fprintf(&sb, " Prefer raising effort on the same model (%s) before switching models.", strings.Join(nums, ", "))
+				fmt.Fprintf(sb, " Prefer raising effort on the same model (%s) before switching models.", strings.Join(nums, ", "))
 			}
 			sb.WriteByte('\n')
 		}
-	} else {
-		sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
-		if switchInst != "" {
-			sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
-			sb.WriteString(switchInst)
-			sb.WriteByte('\n')
-		}
+		return
 	}
+	sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
+	if switchInst != "" {
+		sb.WriteString("\nSystem 1 → System 2 switching instruction:\n")
+		sb.WriteString(switchInst)
+		sb.WriteByte('\n')
+	}
+}
+
+func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
+	var sb strings.Builder
+	sb.WriteString("You are San's fast System 1 triage and quick-response front-end.\n")
+	sb.WriteString("You have NO tools and NO direct repository access. Never fabricate file contents, line numbers, or command outputs.\n\n")
+	sb.WriteString("Choose exactly ONE action on line 1:\n")
+	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
+	sb.WriteString("- CLARIFY\n  Follow on line 2+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
+	appendIdlePoolSection(&sb, req)
 	sb.WriteString("\nWhen in doubt, ALWAYS choose DELEGATE. Output line 1 directive first with no markdown fences.")
 
 	var ub strings.Builder
@@ -136,6 +140,22 @@ func FormatSnapshot(snap Snapshot) string {
 				break
 			}
 			fmt.Fprintf(&sb, "  - [%s] %s (%s)\n", t.Kind, truncateRunes(t.Description, 80), t.Status)
+		}
+	}
+	if len(snap.RecentFiles) > 0 {
+		files := snap.RecentFiles
+		if len(files) > 6 {
+			files = files[:6]
+		}
+		fmt.Fprintf(&sb, "- Recent files in session: %s\n", strings.Join(files, ", "))
+	}
+	if len(snap.Todos) > 0 {
+		sb.WriteString("- Session todos:\n")
+		for i, td := range snap.Todos {
+			if i >= 6 {
+				break
+			}
+			fmt.Fprintf(&sb, "  - [%s] %s\n", td.Status, truncateRunes(td.Subject, 80))
 		}
 	}
 	if len(snap.RecentTurns) > 0 {
