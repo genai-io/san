@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"context"
@@ -43,10 +43,11 @@ type Snapshot struct {
 }
 
 type IdleRequest struct {
-	Input     string
-	HasImages bool
-	Snapshot  Snapshot
-	AutoPlan  *llm.AutoPoolPlan
+	Input             string
+	HasImages         bool
+	Snapshot          Snapshot
+	AutoPlan          *llm.AutoPoolPlan
+	SwitchInstruction string
 }
 
 type BusyRequest struct {
@@ -65,7 +66,7 @@ type Decision struct {
 	Recording *session.Completion
 }
 
-// Exchange records one completed Blink reply/clarify interaction so the next
+// Exchange records one completed fast reply/clarify interaction so the next
 // System 2 turn can receive a compact reminder without polluting its prefix.
 type Exchange struct {
 	Question string

@@ -154,26 +154,26 @@ func SideAnnotation(question, answer string) string {
 }
 
 const (
-	blinkAnnotationPrefix        = "/blink "
-	blinkClarifyAnnotationPrefix = "/blink[clarify] "
+	fastAnnotationPrefix        = "/fast "
+	fastClarifyAnnotationPrefix = "/fast[clarify] "
 )
 
-func BlinkAnnotation(question, answer, badge string) string {
-	prefix := blinkAnnotationPrefix
+func FastAnnotation(question, answer, badge string) string {
+	prefix := fastAnnotationPrefix
 	if strings.EqualFold(strings.TrimSpace(badge), "clarify") {
-		prefix = blinkClarifyAnnotationPrefix
+		prefix = fastClarifyAnnotationPrefix
 	}
 	return prefix + sanitizeSideQuestion(question) + "\n\n" + answer
 }
 
-func ParseBlinkAnnotation(raw string) (question, answer, badge string, ok bool) {
+func ParseFastAnnotation(raw string) (question, answer, badge string, ok bool) {
 	switch {
-	case strings.HasPrefix(raw, blinkClarifyAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, blinkClarifyAnnotationPrefix)
+	case strings.HasPrefix(raw, fastClarifyAnnotationPrefix):
+		rest := strings.TrimPrefix(raw, fastClarifyAnnotationPrefix)
 		q, a, _ := strings.Cut(rest, "\n\n")
 		return q, a, "clarify", true
-	case strings.HasPrefix(raw, blinkAnnotationPrefix):
-		rest := strings.TrimPrefix(raw, blinkAnnotationPrefix)
+	case strings.HasPrefix(raw, fastAnnotationPrefix):
+		rest := strings.TrimPrefix(raw, fastAnnotationPrefix)
 		q, a, _ := strings.Cut(rest, "\n\n")
 		return q, a, "", true
 	default:
@@ -181,11 +181,11 @@ func ParseBlinkAnnotation(raw string) (question, answer, badge string, ok bool) 
 	}
 }
 
-func NewBlinkActionAnnotation(note string) *Annotation {
+func NewFastActionAnnotation(note string) *Annotation {
 	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
 		th := ctx.ThemeOrDefault()
 		clean := strings.Join(strings.Fields(ansi.Strip(normalizeNewlines(note))), " ")
-		head := "  " + th.Fg(th.Focus, "↳  blink")
+		head := "  " + th.Fg(th.Focus, "↳  auto")
 		w := max(1, cols-1)
 		if clean == "" {
 			return []string{ansi.Truncate(head, w, "…"), ""}
@@ -194,7 +194,7 @@ func NewBlinkActionAnnotation(note string) *Annotation {
 		if ansi.Width(line) <= w {
 			return []string{line, ""}
 		}
-		wrapped := ansi.Wrap(th.Fg(th.Focus, "↳  blink")+th.Fg(th.Dim, " · "+clean), max(1, w-2))
+		wrapped := ansi.Wrap(th.Fg(th.Focus, "↳  auto")+th.Fg(th.Dim, " · "+clean), max(1, w-2))
 		rows := make([]string, 0, len(wrapped)+1)
 		for _, wl := range wrapped {
 			rows = append(rows, "  "+wl)

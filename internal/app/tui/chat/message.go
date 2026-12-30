@@ -293,6 +293,8 @@ func (a *AssistantMessage) Empty() bool {
 	return !a.hasThinkingText && !a.hasBodyText
 }
 
+func (a *AssistantMessage) HasBodyText() bool { return a.hasBodyText }
+
 // TickThinking refreshes live elapsed thinking time while the model is
 // reasoning between deltas, skipping invalidation when the formatted label
 // hasn't changed (e.g. sub-second ticks after 10s).

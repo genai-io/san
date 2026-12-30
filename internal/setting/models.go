@@ -15,7 +15,7 @@ type ModelSlot string
 const (
 	SlotMain           ModelSlot = "main"
 	SlotDesk           ModelSlot = "desk"
-	SlotBlink          ModelSlot = "blink"
+	SlotFast           ModelSlot = "fast"
 	SlotSubagent       ModelSlot = "subagent"
 	SlotAutopilot      ModelSlot = "autopilot"
 	SlotAutopilotJudge ModelSlot = "autopilot.judge"

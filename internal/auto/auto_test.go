@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"context"
@@ -131,6 +131,16 @@ func TestFormatReminderBounds(t *testing.T) {
 	}
 	if !strings.Contains(rem, "q2") || !strings.Contains(rem, "q3") {
 		t.Fatalf("missing recent exchanges: %s", rem)
+	}
+}
+
+func TestBuildIdlePromptsIncludesSwitchInstruction(t *testing.T) {
+	sys, _ := BuildIdlePrompts(IdleRequest{
+		Input:             "Explain Go slices",
+		SwitchInstruction: "Keep conceptual questions on Fast model; escalate refactors to System 2.",
+	})
+	if !strings.Contains(sys, "System 1 → System 2 switching instruction:") || !strings.Contains(sys, "Keep conceptual questions on Fast model") {
+		t.Fatalf("missing switch instruction in idle system prompt:\n%s", sys)
 	}
 }
 

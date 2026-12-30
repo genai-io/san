@@ -375,12 +375,7 @@ func TestAssistantMessageReleasesMarkdownCacheAfterSettling(t *testing.T) {
 		t.Fatalf("unexpected settled renders: 80=%q 50=%q", settled80, settled50)
 	}
 
-	sn := NewBlinkNote("check?", "fast")
-	sn.AppendDelta("Part 1")
-	_ = sn.Render(ctx, 80)
-	if sn.md == nil {
-		t.Fatal("expected pending SideNote to keep markdown cache while streaming")
-	}
+	sn := NewSideNote("check?")
 	sn.SetAnswer("Part 1 and **Part 2**", false)
 	_ = sn.Render(ctx, 80)
 	if sn.md != nil {

@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"context"
@@ -54,7 +54,7 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 		fallbackAction = ActionSteer
 	}
 	if b == nil || b.Client == nil {
-		return Decision{Action: fallbackAction, Reason: "fallback", Elapsed: time.Since(start), Fallback: true}, errors.New("blink: no client configured")
+		return Decision{Action: fallbackAction, Reason: "fallback", Elapsed: time.Since(start), Fallback: true}, errors.New("auto: no fast client configured")
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -68,7 +68,7 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 	var recording *session.Completion
 	var admission []llm.CompletionAdmission
 	if b.Session != nil {
-		recording = b.Session.Completion(session.PurposeBlink)
+		recording = b.Session.Completion(session.PurposeFast)
 		if adm := recording.Admission(); adm != nil {
 			admission = append(admission, adm)
 		}

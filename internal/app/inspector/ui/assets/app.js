@@ -259,7 +259,7 @@ const asides = new Map([
   ['memory-update', {name:'Auto Memory', operation:'Update'}],
   ['auto-skill', {name:'Auto Skill', operation:'Review'}],
   ['btw', {name:'By the Way'}], ['recap', {name:'Recap'}], ['suggest', {name:'Suggestion'}],
-  ['blink', {name:'Blink'}],
+  ['fast', {name:'Fast'}],
   ['flow', {name:'Flow Draft'}], // legacy: historical /flow sessions
   ['autopilot', {name:'AutoPilot'}],
 ]);

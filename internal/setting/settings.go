@@ -149,27 +149,29 @@ type Data struct {
 	// steers, how it drives (model + system prompt), and the mission it steers
 	// toward (JSON key "autoPilot").
 	AutoPilot AutoPilotSettings `json:"autoPilot,omitzero"`
-	Blink     BlinkSettings     `json:"blink,omitzero"`
+	Voice     VoiceSettings     `json:"voice,omitzero"`
 	Desk      DeskSettings      `json:"desk,omitzero"`
 	// LastOperationMode is the user-wide mode restored when starting a new session.
 	LastOperationMode string `json:"lastOperationMode,omitempty"`
 }
 
-// BlinkSettings configures San's native System 1 fast-brain layer.
-type BlinkSettings struct {
-	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+// VoiceSettings configures Push-to-Talk voice output preferences.
+type VoiceSettings struct {
+	Speak *bool `json:"speak,omitempty" yaml:"speak,omitempty"`
 }
 
-func (b BlinkSettings) IsEnabled() bool {
-	return b.Enabled != nil && *b.Enabled
+// SpeakEnabled reports whether voice-triggered replies should be spoken aloud
+// via OS TTS. Defaults to false (silent text output) unless explicitly enabled.
+func (v VoiceSettings) SpeakEnabled() bool {
+	return v.Speak != nil && *v.Speak
 }
 
-func (b BlinkSettings) Clone() BlinkSettings {
-	if b.Enabled != nil {
-		v := *b.Enabled
-		b.Enabled = &v
+func (v VoiceSettings) Clone() VoiceSettings {
+	if v.Speak != nil {
+		cp := *v.Speak
+		v.Speak = &cp
 	}
-	return b
+	return v
 }
 
 // AutoPilotSettings tunes the autopilot copilot. Every field is optional;
@@ -854,7 +856,7 @@ func (s *Data) Clone() *Data {
 	dst.Permissions.Deny = slices.Clone(s.Permissions.Deny)
 	dst.Permissions.Ask = slices.Clone(s.Permissions.Ask)
 	dst.AutoPilot = s.AutoPilot.Clone()
-	dst.Blink = s.Blink.Clone()
+	dst.Voice = s.Voice.Clone()
 	dst.Desk = s.Desk.Clone()
 	dst.Models = maps.Clone(s.Models)
 	dst.ImageModels = cloneImageModels(s.ImageModels)

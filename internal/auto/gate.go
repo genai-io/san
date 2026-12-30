@@ -1,4 +1,4 @@
-package blink
+package auto
 
 import (
 	"strings"
@@ -6,8 +6,8 @@ import (
 )
 
 const (
-	maxIdleBlinkRunes = 400
-	maxIdleBlinkLines = 3
+	maxIdleFastRunes = 400
+	maxIdleFastLines = 3
 )
 
 var warmContinuations = map[string]bool{
@@ -46,10 +46,10 @@ func ShouldBypassIdle(input string, hasImages bool, warmCache bool) (bool, strin
 	if strings.Contains(trimmed, "```") {
 		return true, "code-fence"
 	}
-	if strings.Count(trimmed, "\n") >= maxIdleBlinkLines {
+	if strings.Count(trimmed, "\n") >= maxIdleFastLines {
 		return true, "multiline"
 	}
-	if utf8.RuneCountInString(trimmed) > maxIdleBlinkRunes {
+	if utf8.RuneCountInString(trimmed) > maxIdleFastRunes {
 		return true, "long-input"
 	}
 	if hasFileRefToken(trimmed) {

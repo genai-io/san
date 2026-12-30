@@ -322,11 +322,26 @@ func UserModelSlot(slot ModelSlot) ModelConfig {
 	return d.ResolveModelConfig(slot)
 }
 
-// UpdateBlinkEnabledAt persists blink.enabled at scope.
-func UpdateBlinkEnabledAt(enabled bool, scope Scope) error {
+// UserVoiceSettings reads voice settings strictly from ~/.san/settings.json,
+// keeping san desk isolated from project-local .san/settings.json overrides.
+func UserVoiceSettings() VoiceSettings {
+	l := NewLoader()
+	dir := l.dir(ScopeUser)
+	if dir == "" {
+		return VoiceSettings{}
+	}
+	d, err := l.LoadFile(filepath.Join(dir, "settings.json"))
+	if err != nil || d == nil {
+		return VoiceSettings{}
+	}
+	return d.Voice
+}
+
+// UpdateVoiceSpeakAt persists voice.speak at scope.
+func UpdateVoiceSpeakAt(speak bool, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) {
-		v := enabled
-		d.Blink.Enabled = &v
+		v := speak
+		d.Voice.Speak = &v
 	})
 }
 

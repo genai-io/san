@@ -144,11 +144,11 @@ func (s *Settings) SubagentModel() string {
 	return s.data.ResolveModelConfig(SlotSubagent).Model
 }
 
-// BlinkEnabled reports whether Blink (System 1) is enabled. Defaults to false.
-func (s *Settings) BlinkEnabled() bool {
+// VoiceSpeak reports whether voice-triggered fast replies should be spoken aloud.
+func (s *Settings) VoiceSpeak() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data != nil && s.data.Blink.IsEnabled()
+	return s.data != nil && s.data.Voice.SpeakEnabled()
 }
 
 // ModelConfigFor returns the effective ModelConfig for slot.
