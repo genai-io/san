@@ -15,13 +15,29 @@ import (
 	"github.com/genai-io/tui-go/term"
 )
 
-type voiceState uint8
+type voicePhase uint8
 
 const (
-	voiceIdle voiceState = iota
+	voiceIdle voicePhase = iota
 	voiceRecording
 	voiceTranscribing
 )
+
+type autoVoiceState struct {
+	phase        voicePhase
+	seq          uint64
+	recording    voice.RecordingSession
+	recordedAt   time.Time
+	pulse        bool
+	fillComposer bool
+	waitLabel    string
+	tickerStop   chan struct{}
+	cancel       context.CancelFunc
+
+	recorder    voice.Recorder
+	transcriber voice.Transcriber
+	speaker     voice.Speaker
+}
 
 func (h *Host) voiceSpeakEnabled() bool {
 	if h.isDeskHost() {
@@ -31,10 +47,10 @@ func (h *Host) voiceSpeakEnabled() bool {
 }
 
 func (h *Host) voiceRecorderInstance() voice.Recorder {
-	if h.voiceRecorder == nil {
-		h.voiceRecorder = voice.NewOSRecorder()
+	if h.autoVoice.recorder == nil {
+		h.autoVoice.recorder = voice.NewOSRecorder()
 	}
-	return h.voiceRecorder
+	return h.autoVoice.recorder
 }
 
 func (h *Host) voiceSettings() *setting.Data {
@@ -58,7 +74,7 @@ func (h *Host) voiceAvailable() bool {
 	if !h.autoFastEnabled() {
 		return false
 	}
-	if h.voiceTranscriber != nil {
+	if h.autoVoice.transcriber != nil {
 		return true
 	}
 	target, ok := h.resolveFastTarget()
@@ -69,10 +85,10 @@ func (h *Host) voiceAvailable() bool {
 }
 
 // voiceTranscriberInstance returns an injected test transcriber or constructs a
-// fresh GeminiTranscriber on demand without latching h.voiceTranscriber non-nil.
+// fresh GeminiTranscriber on demand without latching h.autoVoice.transcriber non-nil.
 func (h *Host) voiceTranscriberInstance() voice.Transcriber {
-	if h.voiceTranscriber != nil {
-		return h.voiceTranscriber
+	if h.autoVoice.transcriber != nil {
+		return h.autoVoice.transcriber
 	}
 	return &voice.GeminiTranscriber{
 		Target:   h.resolveFastTarget,
@@ -81,15 +97,15 @@ func (h *Host) voiceTranscriberInstance() voice.Transcriber {
 }
 
 func (h *Host) voiceSpeakerInstance() voice.Speaker {
-	if h.voiceSpeaker == nil {
-		h.voiceSpeaker = voice.NewOSSpeaker()
+	if h.autoVoice.speaker == nil {
+		h.autoVoice.speaker = voice.NewOSSpeaker()
 	}
-	return h.voiceSpeaker
+	return h.autoVoice.speaker
 }
 
 func (h *Host) stopVoiceSpeech() {
-	if h.voiceSpeaker != nil {
-		h.voiceSpeaker.Stop()
+	if h.autoVoice.speaker != nil {
+		h.autoVoice.speaker.Stop()
 	}
 }
 
@@ -128,7 +144,7 @@ func (h *Host) setVoiceSpeak(enable bool) {
 }
 
 func (h *Host) voiceCancelMessage() string {
-	if h.voiceState == voiceTranscribing {
+	if h.autoVoice.phase == voiceTranscribing {
 		return "Voice transcription cancelled"
 	}
 	return "Recording cancelled"
@@ -144,7 +160,7 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 	case "start", "toggle", "on", "mic", "ptt":
 		h.toggleVoice()
 	case "stop", "cancel", "off":
-		if h.voiceState != voiceIdle {
+		if h.autoVoice.phase != voiceIdle {
 			h.cancelVoice(h.voiceCancelMessage())
 		} else {
 			h.stopVoiceSpeech()
@@ -170,13 +186,13 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 	key := strings.ToLower(e.String())
 	if key == "ctrl+y" {
-		if h.voiceState == voiceIdle && !h.voiceAvailable() {
+		if h.autoVoice.phase == voiceIdle && !h.voiceAvailable() {
 			return false
 		}
 		h.toggleVoice()
 		return true
 	}
-	switch h.voiceState {
+	switch h.autoVoice.phase {
 	case voiceRecording:
 		switch {
 		case e.Code == term.KeyEnter && !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt):
@@ -203,7 +219,7 @@ func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 }
 
 func (h *Host) toggleVoice() {
-	switch h.voiceState {
+	switch h.autoVoice.phase {
 	case voiceIdle:
 		h.startVoiceRecording()
 	case voiceRecording:
@@ -253,18 +269,18 @@ func (h *Host) startVoiceRecording() {
 		h.view.Suggestions.Clear()
 	}
 	h.stopVoiceTicker()
-	h.voiceSeq++
-	seq := h.voiceSeq
-	h.voiceState = voiceRecording
-	h.voiceRec = sess
-	h.voiceRecStart = time.Now()
-	h.voicePulse = false
+	h.autoVoice.seq++
+	seq := h.autoVoice.seq
+	h.autoVoice.phase = voiceRecording
+	h.autoVoice.recording = sess
+	h.autoVoice.recordedAt = time.Now()
+	h.autoVoice.pulse = false
 	h.syncVoiceComposer()
 	h.clearVoiceStatus()
 
 	if h.isRunning() {
 		stopTick := make(chan struct{})
-		h.voiceTickStop = stopTick
+		h.autoVoice.tickerStop = stopTick
 		owner := h.session
 		engineDone := h.engine.Done()
 		var recExited <-chan struct{}
@@ -282,7 +298,7 @@ func (h *Host) startVoiceRecording() {
 					return
 				case <-recExited:
 					h.engine.Update(func() {
-						if h.session != owner || h.voiceSeq != seq || h.voiceState != voiceRecording {
+						if h.session != owner || h.autoVoice.seq != seq || h.autoVoice.phase != voiceRecording {
 							return
 						}
 						h.handleVoiceRecorderExit()
@@ -290,14 +306,14 @@ func (h *Host) startVoiceRecording() {
 					return
 				case <-ticker.C:
 					h.engine.Update(func() {
-						if h.session != owner || h.voiceSeq != seq || h.voiceState != voiceRecording {
+						if h.session != owner || h.autoVoice.seq != seq || h.autoVoice.phase != voiceRecording {
 							return
 						}
-						if time.Since(h.voiceRecStart) >= voice.MaxVoiceRecordDuration {
+						if time.Since(h.autoVoice.recordedAt) >= voice.MaxVoiceRecordDuration {
 							h.stopAndTranscribeVoice(false)
 							return
 						}
-						h.voicePulse = !h.voicePulse
+						h.autoVoice.pulse = !h.autoVoice.pulse
 						h.syncVoiceComposer()
 						h.redraw()
 					})
@@ -308,15 +324,15 @@ func (h *Host) startVoiceRecording() {
 }
 
 func (h *Host) handleVoiceRecorderExit() {
-	if h.voiceState != voiceRecording || h.voiceRec == nil {
+	if h.autoVoice.phase != voiceRecording || h.autoVoice.recording == nil {
 		return
 	}
 	h.stopVoiceTicker()
-	rec := h.voiceRec
-	h.voiceRec = nil
-	h.voiceSeq++
-	h.voiceState = voiceIdle
-	h.voiceFillDraft = false
+	rec := h.autoVoice.recording
+	h.autoVoice.recording = nil
+	h.autoVoice.seq++
+	h.autoVoice.phase = voiceIdle
+	h.autoVoice.fillComposer = false
 	h.syncVoiceComposer()
 	h.clearVoiceStatus()
 
@@ -330,9 +346,9 @@ func (h *Host) handleVoiceRecorderExit() {
 }
 
 func (h *Host) stopVoiceTicker() {
-	if h.voiceTickStop != nil {
-		close(h.voiceTickStop)
-		h.voiceTickStop = nil
+	if h.autoVoice.tickerStop != nil {
+		close(h.autoVoice.tickerStop)
+		h.autoVoice.tickerStop = nil
 	}
 }
 
@@ -340,15 +356,15 @@ func (h *Host) syncVoiceComposer() {
 	if h.view == nil || h.view.Composer == nil {
 		return
 	}
-	switch h.voiceState {
+	switch h.autoVoice.phase {
 	case voiceRecording:
-		elapsed := time.Since(h.voiceRecStart)
+		elapsed := time.Since(h.autoVoice.recordedAt)
 		if elapsed < 0 {
 			elapsed = 0
 		}
 		secs := int(elapsed.Seconds())
 		dot := "●"
-		if h.voicePulse {
+		if h.autoVoice.pulse {
 			dot = "○"
 		}
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
@@ -374,27 +390,27 @@ func (h *Host) startVoiceWait(fillDraft bool) {
 	if h.compacting || h.branchSummarizing || h.routing {
 		return
 	}
-	if h.view.Wait.Active() && h.view.Wait.HasExplicitLabel() && h.view.Wait.Label() != h.voiceWaitLabel {
+	if h.view.Wait.Active() && h.view.Wait.HasExplicitLabel() && h.view.Wait.Label() != h.autoVoice.waitLabel {
 		return
 	}
 	label := "Transcribing…"
 	if fillDraft {
 		label = "Transcribing to input…"
 	}
-	h.voiceWaitLabel = label
+	h.autoVoice.waitLabel = label
 	h.view.Wait.Start(label)
 }
 
 func (h *Host) voiceWaitActive() bool {
-	return h.voiceWaitLabel != "" && h.view != nil && h.view.Wait != nil && h.view.Wait.Active() && h.view.Wait.Label() == h.voiceWaitLabel
+	return h.autoVoice.waitLabel != "" && h.view != nil && h.view.Wait != nil && h.view.Wait.Active() && h.view.Wait.Label() == h.autoVoice.waitLabel
 }
 
 func (h *Host) clearVoiceWait() {
-	expected := h.voiceWaitLabel
+	expected := h.autoVoice.waitLabel
 	if expected == "" {
 		return
 	}
-	h.voiceWaitLabel = ""
+	h.autoVoice.waitLabel = ""
 	if h.view == nil || h.view.Wait == nil {
 		return
 	}
@@ -439,20 +455,20 @@ func (h *Host) showVoiceStatus(msg string) {
 }
 
 func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
-	if h.voiceState != voiceRecording || h.voiceRec == nil {
+	if h.autoVoice.phase != voiceRecording || h.autoVoice.recording == nil {
 		return
 	}
 	h.stopVoiceTicker()
-	rec := h.voiceRec
-	h.voiceRec = nil
-	h.voiceSeq++
-	seq := h.voiceSeq
+	rec := h.autoVoice.recording
+	h.autoVoice.recording = nil
+	h.autoVoice.seq++
+	seq := h.autoVoice.seq
 	owner := h.session
 
 	transCtx, cancel := context.WithCancel(h.sessionBackgroundContext())
-	h.voiceState = voiceTranscribing
-	h.voiceFillDraft = fillDraft
-	h.voiceCancel = cancel
+	h.autoVoice.phase = voiceTranscribing
+	h.autoVoice.fillComposer = fillDraft
+	h.autoVoice.cancel = cancel
 	h.syncVoiceComposer()
 	h.startVoiceWait(fillDraft)
 	h.redraw()
@@ -473,13 +489,13 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 		}
 
 		finish := func() {
-			if h.session != owner || h.voiceSeq != seq {
+			if h.session != owner || h.autoVoice.seq != seq {
 				return
 			}
-			fill := h.voiceFillDraft
-			h.voiceState = voiceIdle
-			h.voiceFillDraft = false
-			h.voiceCancel = nil
+			fill := h.autoVoice.fillComposer
+			h.autoVoice.phase = voiceIdle
+			h.autoVoice.fillComposer = false
+			h.autoVoice.cancel = nil
 			h.clearVoiceWait()
 			h.syncVoiceComposer()
 			h.clearVoiceStatus()
@@ -569,22 +585,22 @@ func (h *Host) submitVoiceTranscript(text string) {
 }
 
 func (h *Host) cancelVoice(statusMsg string) {
-	if h.voiceState == voiceIdle && h.voiceRec == nil && h.voiceCancel == nil {
+	if h.autoVoice.phase == voiceIdle && h.autoVoice.recording == nil && h.autoVoice.cancel == nil {
 		return
 	}
 	h.stopVoiceTicker()
-	h.voiceSeq++
-	if h.voiceRec != nil {
-		rec := h.voiceRec
-		h.voiceRec = nil
+	h.autoVoice.seq++
+	if h.autoVoice.recording != nil {
+		rec := h.autoVoice.recording
+		h.autoVoice.recording = nil
 		_ = rec.Cancel()
 	}
-	if h.voiceCancel != nil {
-		h.voiceCancel()
-		h.voiceCancel = nil
+	if h.autoVoice.cancel != nil {
+		h.autoVoice.cancel()
+		h.autoVoice.cancel = nil
 	}
-	h.voiceState = voiceIdle
-	h.voiceFillDraft = false
+	h.autoVoice.phase = voiceIdle
+	h.autoVoice.fillComposer = false
 	h.clearVoiceWait()
 	h.syncVoiceComposer()
 	if statusMsg != "" {
@@ -597,18 +613,18 @@ func (h *Host) cancelVoice(statusMsg string) {
 func (h *Host) stopAllVoice() {
 	h.stopVoiceSpeech()
 	h.stopVoiceTicker()
-	h.voiceSeq++
-	if h.voiceRec != nil {
-		rec := h.voiceRec
-		h.voiceRec = nil
+	h.autoVoice.seq++
+	if h.autoVoice.recording != nil {
+		rec := h.autoVoice.recording
+		h.autoVoice.recording = nil
 		_ = rec.Cancel()
 	}
-	if h.voiceCancel != nil {
-		h.voiceCancel()
-		h.voiceCancel = nil
+	if h.autoVoice.cancel != nil {
+		h.autoVoice.cancel()
+		h.autoVoice.cancel = nil
 	}
-	h.voiceState = voiceIdle
-	h.voiceFillDraft = false
+	h.autoVoice.phase = voiceIdle
+	h.autoVoice.fillComposer = false
 	h.clearVoiceWait()
 	h.syncVoiceComposer()
 }

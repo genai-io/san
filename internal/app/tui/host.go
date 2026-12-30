@@ -17,7 +17,6 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
-	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -45,7 +44,6 @@ import (
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/fs"
 	_ "github.com/genai-io/san/internal/tool/register"
-	"github.com/genai-io/san/internal/voice"
 	"github.com/genai-io/sdk-go/pkg/ai/auth"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -133,22 +131,8 @@ type Host struct {
 	routeCancel               context.CancelFunc
 	routeCleanup              func()
 	routeSeq                  uint64
-	fastBusySeq               uint64
-	fastBusyActive            bool
-	fastExchanges             []auto.Exchange
-	fastBackendFactory        func(llm.ResolvedModel) auto.Backend
-	voiceState                voiceState
-	voiceRec                  voice.RecordingSession
-	voiceRecStart             time.Time
-	voicePulse                bool
-	voiceFillDraft            bool
-	voiceWaitLabel            string
-	voiceTickStop             chan struct{}
-	voiceCancel               context.CancelFunc
-	voiceSeq                  uint64
-	voiceRecorder             voice.Recorder
-	voiceTranscriber          voice.Transcriber
-	voiceSpeaker              voice.Speaker
+	autoFast                  autoFastState
+	autoVoice                 autoVoiceState
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -758,7 +742,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	// Still allow Ctrl+Y to cancel an active voice session as defense-in-depth.
-	if (h.promptActive() || h.activeOverlay != nil) && h.voiceState != voiceIdle && strings.EqualFold(e.String(), "ctrl+y") {
+	if (h.promptActive() || h.activeOverlay != nil) && h.autoVoice.phase != voiceIdle && strings.EqualFold(e.String(), "ctrl+y") {
 		h.cancelVoice(h.voiceCancelMessage())
 		return true
 	}
@@ -1199,9 +1183,7 @@ func (h *Host) resetSessionScopedState() {
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
 	h.lastDisplayedModel = ""
-	h.fastExchanges = nil
-	h.fastBusySeq++
-	h.fastBusyActive = false
+	h.autoFast.reset()
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil
@@ -1566,7 +1548,7 @@ func (h *Host) persistAnnotation(text string) {
 }
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
-	if h.voiceState == voiceRecording {
+	if h.autoVoice.phase == voiceRecording {
 		h.cancelVoice("")
 	}
 	h.dismissOverlay()
@@ -1651,7 +1633,7 @@ func (h *Host) promptActive() bool {
 }
 
 func (h *Host) showDockedPrompt(comp tui.Component) {
-	if h.voiceState == voiceRecording {
+	if h.autoVoice.phase == voiceRecording {
 		h.cancelVoice("Recording cancelled")
 	}
 	h.dismissOverlay()

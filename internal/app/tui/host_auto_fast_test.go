@@ -86,7 +86,9 @@ func newFastTestHost(t *testing.T, backend auto.Backend) *Host {
 			AuthMethod: llm.AuthAPIKey,
 			ModelID:    "main-1",
 		},
-		fastBackendFactory: func(llm.ResolvedModel) auto.Backend { return backend },
+		autoFast: autoFastState{
+			backendFactory: func(llm.ResolvedModel) auto.Backend { return backend },
+		},
 	}
 	return h
 }
@@ -133,13 +135,13 @@ func TestHostIdleFastReplyAndAntiAmnesiaBridge(t *testing.T) {
 	if !hasUser || !hasAssistant {
 		t.Fatalf("expected native UserMessage + AssistantMessage turn in document (user=%v assistant=%v)", hasUser, hasAssistant)
 	}
-	if len(h.fastExchanges) != 1 {
-		t.Fatalf("fastExchanges = %d, want 1", len(h.fastExchanges))
+	if len(h.autoFast.exchanges) != 1 {
+		t.Fatalf("autoFast.exchanges = %d, want 1", len(h.autoFast.exchanges))
 	}
 
 	h.attachFastReminder()
-	if len(h.fastExchanges) != 0 {
-		t.Fatalf("fastExchanges should drain after attachFastReminder")
+	if len(h.autoFast.exchanges) != 0 {
+		t.Fatalf("autoFast.exchanges should drain after attachFastReminder")
 	}
 	msg := h.reminders.PrepareInput(ai.UserMessage("now update a.go"))
 	if !strings.Contains(msg.Content.Text(), "sync.OnceFunc") || !strings.Contains(msg.Content.Text(), "<system-reminder>") {
@@ -527,7 +529,7 @@ func TestHostBusyFastOverlapQueuesSafelyAndReplayPreservesModel(t *testing.T) {
 	t.Run("overlapping busy fast returns false so caller queues without dropping", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		h.streaming = true
-		h.fastBusyActive = true
+		h.autoFast.busyActive = true
 		if h.handleBusyFast("second message") {
 			t.Fatal("handleBusyFast should return false when another busy fast triage is already in flight")
 		}
@@ -540,7 +542,7 @@ func TestHostBusyFastOverlapQueuesSafelyAndReplayPreservesModel(t *testing.T) {
 			},
 		}
 		h := newFastTestHost(t, backend)
-		h.voiceState = voiceTranscribing
+		h.autoVoice.phase = voiceTranscribing
 		h.startVoiceWait(true)
 		if !h.tryIdleFast("hello", "hello", nil, func(*llm.ResolvedModel) {}) {
 			t.Fatal("expected tryIdleFast to run")

@@ -20,6 +20,24 @@ import (
 
 const maxFastExchanges = 2
 
+type autoFastState struct {
+	busySeq        uint64
+	busyActive     bool
+	exchanges      []auto.Exchange
+	backendFactory func(llm.ResolvedModel) auto.Backend
+}
+
+func (s *autoFastState) reset() {
+	s.exchanges = nil
+	s.busySeq++
+	s.busyActive = false
+}
+
+func (s *autoFastState) cancelBusy() {
+	s.busySeq++
+	s.busyActive = false
+}
+
 func (h *Host) autoFastEnabled() bool {
 	return setting.IsAutoModel(h.activeRoute)
 }
@@ -51,8 +69,8 @@ func (h *Host) resolveFastTarget() (llm.ResolvedModel, bool) {
 }
 
 func (h *Host) fastBackend(target llm.ResolvedModel) auto.Backend {
-	if h.fastBackendFactory != nil {
-		return h.fastBackendFactory(target)
+	if h.autoFast.backendFactory != nil {
+		return h.autoFast.backendFactory(target)
 	}
 	return &auto.TextBackend{
 		Client:  target.Client(h.store, 512),
@@ -183,25 +201,25 @@ func (h *Host) recordFastExchange(ex auto.Exchange) {
 	if strings.TrimSpace(ex.Question) == "" || strings.TrimSpace(ex.Answer) == "" {
 		return
 	}
-	h.fastExchanges = append(h.fastExchanges, ex)
-	if len(h.fastExchanges) > maxFastExchanges {
-		h.fastExchanges = h.fastExchanges[len(h.fastExchanges)-maxFastExchanges:]
+	h.autoFast.exchanges = append(h.autoFast.exchanges, ex)
+	if len(h.autoFast.exchanges) > maxFastExchanges {
+		h.autoFast.exchanges = h.autoFast.exchanges[len(h.autoFast.exchanges)-maxFastExchanges:]
 	}
 }
 
 func (h *Host) attachFastReminder() {
-	if len(h.fastExchanges) == 0 || h.reminders == nil {
+	if len(h.autoFast.exchanges) == 0 || h.reminders == nil {
 		return
 	}
-	body := auto.FormatReminder(h.fastExchanges)
-	h.fastExchanges = nil
+	body := auto.FormatReminder(h.autoFast.exchanges)
+	h.autoFast.exchanges = nil
 	if body != "" {
 		h.reminders.Enqueue(reminder.Wrap(body))
 	}
 }
 
 func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
-	if !h.autoFastEnabled() || h.routing || h.fastBusyActive || h.hasPendingImages(text) {
+	if !h.autoFastEnabled() || h.routing || h.autoFast.busyActive || h.hasPendingImages(text) {
 		return false
 	}
 	target, ok := h.resolveFastTarget()
@@ -216,9 +234,9 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 	owner := h.session
 	startTurnCount := h.routeState.TurnCount
 	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
-	h.fastBusySeq++
-	seq := h.fastBusySeq
-	h.fastBusyActive = true
+	h.autoFast.busySeq++
+	seq := h.autoFast.busySeq
+	h.autoFast.busyActive = true
 	h.recordInputHistory(text, speakReply)
 
 	var (
@@ -275,7 +293,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 					return
 				}
 				apply := func() {
-					if h.session != owner || h.fastBusySeq != seq {
+					if h.session != owner || h.autoFast.busySeq != seq {
 						return
 					}
 					ensureTurn()
@@ -288,7 +306,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 			},
 			OnDelta: func(delta string) {
 				apply := func() {
-					if h.session != owner || h.fastBusySeq != seq {
+					if h.session != owner || h.autoFast.busySeq != seq {
 						return
 					}
 					msg := ensureTurn()
@@ -306,14 +324,14 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 			},
 		})
 		finish := func() {
-			if h.session != owner || h.fastBusySeq != seq {
+			if h.session != owner || h.autoFast.busySeq != seq {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
 				discardTurn()
 				return
 			}
-			h.fastBusyActive = false
+			h.autoFast.busyActive = false
 			if err != nil || dec.Fallback {
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()

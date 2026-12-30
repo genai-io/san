@@ -91,17 +91,17 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 	rec := &stubVoiceRecorder{avail: true, session: sess}
 	tr := &stubVoiceTranscriber{text: "What Go version added sync.OnceFunc?"}
 	sp := &stubVoiceSpeaker{avail: true}
-	h.voiceRecorder = rec
-	h.voiceTranscriber = tr
-	h.voiceSpeaker = sp
+	h.autoVoice.recorder = rec
+	h.autoVoice.transcriber = tr
+	h.autoVoice.speaker = sp
 
 	h.view.Composer.SetText("draft text")
 
 	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
 		t.Fatal("Ctrl+Y should be handled")
 	}
-	if h.voiceState != voiceRecording || rec.starts != 1 || sp.stops != 1 {
-		t.Fatalf("after start: state=%v starts=%d stops=%d", h.voiceState, rec.starts, sp.stops)
+	if h.autoVoice.phase != voiceRecording || rec.starts != 1 || sp.stops != 1 {
+		t.Fatalf("after start: state=%v starts=%d stops=%d", h.autoVoice.phase, rec.starts, sp.stops)
 	}
 	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
 	if !strings.Contains(recOut, "REC 00:") || !strings.Contains(recOut, "Listening…") {
@@ -114,8 +114,8 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
 		t.Fatal("second Ctrl+Y should stop & send")
 	}
-	if !sess.stopped || tr.calls != 1 || h.voiceState != voiceIdle {
-		t.Fatalf("after stop: stopped=%v trCalls=%d state=%v", sess.stopped, tr.calls, h.voiceState)
+	if !sess.stopped || tr.calls != 1 || h.autoVoice.phase != voiceIdle {
+		t.Fatalf("after stop: stopped=%v trCalls=%d state=%v", sess.stopped, tr.calls, h.autoVoice.phase)
 	}
 	if len(sp.spoken) != 0 {
 		t.Fatalf("spoken = %v, want silent by default when voice.speak is unset", sp.spoken)
@@ -150,19 +150,19 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 	t.Run("Esc cancels recording without interrupting busy System 2 turn", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "hi"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hi"}
 		h.streaming = true
 
 		h.toggleVoice()
-		if h.voiceState != voiceRecording {
-			t.Fatalf("state = %v, want recording", h.voiceState)
+		if h.autoVoice.phase != voiceRecording {
+			t.Fatalf("state = %v, want recording", h.autoVoice.phase)
 		}
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEscape}) {
 			t.Fatal("Esc while recording should be handled")
 		}
-		if !sess.cancelled || h.voiceState != voiceIdle || !h.streaming {
-			t.Fatalf("cancelled=%v state=%v streaming=%v", sess.cancelled, h.voiceState, h.streaming)
+		if !sess.cancelled || h.autoVoice.phase != voiceIdle || !h.streaming {
+			t.Fatalf("cancelled=%v state=%v streaming=%v", sess.cancelled, h.autoVoice.phase, h.streaming)
 		}
 	})
 
@@ -178,10 +178,10 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.streaming = true
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "which file are you editing?"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "which file are you editing?"}
 		sp := &stubVoiceSpeaker{avail: true}
-		h.voiceSpeaker = sp
+		h.autoVoice.speaker = sp
 
 		if h.voiceSpeakEnabled() {
 			t.Fatal("expected voice speak off by default")
@@ -197,7 +197,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 		h.handleVoiceCommand("speak on")
 		sess2 := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess2}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess2}
 		h.toggleVoice()
 		h.toggleVoice()
 		if len(sp.spoken) != 1 || sp.spoken[0] != "Currently editing host_auto_fast.go." {
@@ -207,8 +207,8 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 
 	t.Run("transcription error surfaces warning annotation cleanly", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
-		h.voiceTranscriber = &stubVoiceTranscriber{err: errors.New("quota exceeded")}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{err: errors.New("quota exceeded")}
 		h.toggleVoice()
 		h.toggleVoice()
 		found := false
@@ -218,8 +218,8 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 				break
 			}
 		}
-		if !found || h.voiceState != voiceIdle {
-			t.Fatalf("expected warning annotation and idle state, found=%v state=%v", found, h.voiceState)
+		if !found || h.autoVoice.phase != voiceIdle {
+			t.Fatalf("expected warning annotation and idle state, found=%v state=%v", found, h.autoVoice.phase)
 		}
 	})
 
@@ -227,21 +227,21 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
 		sp := &stubVoiceSpeaker{avail: true}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "hi"}
-		h.voiceSpeaker = sp
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hi"}
+		h.autoVoice.speaker = sp
 
 		h.toggleVoice()
 		h.stopAllVoice()
-		if !sess.cancelled || sp.stops < 2 || h.voiceState != voiceIdle {
-			t.Fatalf("cleanup failed: cancelled=%v stops=%d state=%v", sess.cancelled, sp.stops, h.voiceState)
+		if !sess.cancelled || sp.stops < 2 || h.autoVoice.phase != voiceIdle {
+			t.Fatalf("cleanup failed: cancelled=%v stops=%d state=%v", sess.cancelled, sp.stops, h.autoVoice.phase)
 		}
 	})
 
 	t.Run("text-only fast model hides voice mode while Gemini fast model enables it", func(t *testing.T) {
 		t.Setenv("GOOGLE_API_KEY", "test-key")
 		h := newFastTestHost(t, &stubFastBackend{})
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
 		if h.voiceAvailable() {
 			t.Fatal("expected text-only fast model not to enable voice")
 		}
@@ -293,22 +293,22 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 	t.Run("Tab while recording fills transcript into composer and /voice toggles recording", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "fix router nil pointer"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "fix router nil pointer"}
 		h.view.Composer.SetText("please")
 
 		if !isSideCommand("/voice") {
 			t.Fatal("/voice should be registered as a side command")
 		}
 		h.handleVoiceCommand("")
-		if h.voiceState != voiceRecording {
-			t.Fatalf("expected /voice to start recording, state=%v", h.voiceState)
+		if h.autoVoice.phase != voiceRecording {
+			t.Fatalf("expected /voice to start recording, state=%v", h.autoVoice.phase)
 		}
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
 			t.Fatal("Tab while recording should be handled")
 		}
-		if h.voiceState != voiceIdle {
-			t.Fatalf("state after Tab fill = %v, want idle", h.voiceState)
+		if h.autoVoice.phase != voiceIdle {
+			t.Fatalf("state after Tab fill = %v, want idle", h.autoVoice.phase)
 		}
 		if got := h.view.Composer.Text(); got != "please fix router nil pointer" {
 			t.Fatalf("composer text after Tab fill = %q, want %q", got, "please fix router nil pointer")
@@ -318,7 +318,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 	t.Run("recording blocks paste/mouse while transcribing restores composer and spins Wait above", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		h.view.Composer.SetText("important draft")
-		h.voiceState = voiceRecording
+		h.autoVoice.phase = voiceRecording
 		h.syncVoiceComposer()
 
 		if !h.view.Composer.HandlePaste(term.PasteEvent{Text: "injected"}) {
@@ -334,7 +334,7 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 			t.Fatalf("mouse drag selected voice indicator text: %q", sel)
 		}
 
-		h.voiceState = voiceTranscribing
+		h.autoVoice.phase = voiceTranscribing
 		h.syncVoiceComposer()
 		h.startVoiceWait(false)
 		compOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
@@ -347,27 +347,27 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEscape}) {
 			t.Fatal("Esc during voiceTranscribing should cancel")
 		}
-		if h.voiceState != voiceIdle || h.view.Wait.Active() {
-			t.Fatalf("expected idle state and stopped Wait after Esc, state=%v waitActive=%v", h.voiceState, h.view.Wait.Active())
+		if h.autoVoice.phase != voiceIdle || h.view.Wait.Active() {
+			t.Fatalf("expected idle state and stopped Wait after Esc, state=%v waitActive=%v", h.autoVoice.phase, h.view.Wait.Active())
 		}
 	})
 
 	t.Run("docked prompt opening mid-recording cancels hot mic", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "hi"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hi"}
 
 		h.toggleVoice()
-		if h.voiceState != voiceRecording {
-			t.Fatalf("state = %v, want recording", h.voiceState)
+		if h.autoVoice.phase != voiceRecording {
+			t.Fatalf("state = %v, want recording", h.autoVoice.phase)
 		}
 		h.view.Prompt.Set(chat.NewAnnotation(chat.AnnotationInfo, "approve?"))
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
 			t.Fatal("Ctrl+Y should cancel active recording even when docked prompt is active")
 		}
-		if !sess.cancelled || h.voiceState != voiceIdle {
-			t.Fatalf("expected hot mic cancelled: cancelled=%v state=%v", sess.cancelled, h.voiceState)
+		if !sess.cancelled || h.autoVoice.phase != voiceIdle {
+			t.Fatalf("expected hot mic cancelled: cancelled=%v state=%v", sess.cancelled, h.autoVoice.phase)
 		}
 	})
 
@@ -427,16 +427,16 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 	t.Run("early recorder crash exits recording state and surfaces warning", func(t *testing.T) {
 		h := newFastTestHost(t, &stubFastBackend{})
 		sess := &stubVoiceSession{stopErr: errors.New("ffmpeg captured no audio: permission denied")}
-		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
-		h.voiceTranscriber = &stubVoiceTranscriber{text: "unused"}
+		h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.autoVoice.transcriber = &stubVoiceTranscriber{text: "unused"}
 
 		h.toggleVoice()
-		if h.voiceState != voiceRecording {
-			t.Fatalf("state = %v, want recording", h.voiceState)
+		if h.autoVoice.phase != voiceRecording {
+			t.Fatalf("state = %v, want recording", h.autoVoice.phase)
 		}
 		h.handleVoiceRecorderExit()
-		if h.voiceState != voiceIdle || !sess.stopped {
-			t.Fatalf("after early exit: state=%v stopped=%v", h.voiceState, sess.stopped)
+		if h.autoVoice.phase != voiceIdle || !sess.stopped {
+			t.Fatalf("after early exit: state=%v stopped=%v", h.autoVoice.phase, sess.stopped)
 		}
 		foundWarn := false
 		for _, child := range h.view.Document.Children() {

@@ -586,8 +586,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 
 // Interrupt cancels the active turn, autopilot decision, branch summary, or manual compaction.
 func (h *Host) Interrupt() {
-	h.fastBusySeq++
-	h.fastBusyActive = false
+	h.autoFast.cancelBusy()
 	h.stopVoiceSpeech()
 	if h.compacting {
 		h.cancelCompaction()
