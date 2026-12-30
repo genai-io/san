@@ -540,6 +540,17 @@ func (h *Host) openModelPicker() {
 			}
 			h.dismissOverlay()
 		},
+		OnDeactivateAuto: func() {
+			h.deactivateAutoMain()
+			c, p := h.buildModelPickerData()
+			picker.Reload(c, p)
+			picker.SetAutoConfig(h.buildAutoPoolConfig())
+			if h.currentModel != nil && h.currentModel.ModelID != "" {
+				picker.SetStatus("✓ Auto disabled · pinned to "+h.physicalModelDisplayName(), false)
+			} else {
+				picker.SetStatus("✓ Auto disabled", false)
+			}
+		},
 		OnUpdateAutoPool: func(entries []setting.AutoModelEntry) {
 			if err := setting.UpdateAutoPoolAt(entries, setting.ScopeUser); err != nil {
 				picker.SetAutoConfig(h.buildAutoPoolConfig())
@@ -1005,6 +1016,44 @@ func (h *Host) activateAutoMain() error {
 	h.syncDeskState()
 	h.redraw()
 	return nil
+}
+
+func (h *Host) deactivateAutoMain() {
+	slot := h.activeMainSlot()
+	if err := setting.UpdateModelSlotAt(slot, setting.ModelConfig{}, setting.ScopeUser); err == nil {
+		h.reloadSettingsLive()
+	}
+	h.activeRoute = ""
+	h.activeRouteReason = ""
+	h.autoAnnounced = false
+	h.routeState = llm.RouteSessionState{}
+	// Restore the user's saved pinned model if available; otherwise stay on the
+	// current physical model so the session remains usable immediately.
+	if h.isDeskHost() {
+		resolveSlot, cfg := h.resolveDeskDefaultConfig(h.store)
+		if !cfg.IsZero() && !cfg.IsInherit() && !setting.IsAutoModel(cfg.Model) {
+			if resolved, err := h.routeSlot(resolveSlot, cfg); err == nil && resolved.Provider != nil && resolved.ModelID != "" {
+				h.applyResolvedMainLive(resolved)
+				return
+			}
+		}
+	} else if h.store != nil {
+		if cur := h.store.CurrentModel(); cur != nil && cur.Provider != "" && cur.ModelID != "" {
+			if prov, err := llm.GetProvider(context.Background(), cur.Provider, cur.AuthMethod); err == nil {
+				h.applyResolvedMainLive(llm.ResolvedModel{
+					Provider:       prov,
+					ProviderID:     cur.Provider,
+					AuthMethod:     cur.AuthMethod,
+					ModelID:        cur.ModelID,
+					ThinkingEffort: h.savedThinkingEffort(h.store, cur),
+				})
+				return
+			}
+		}
+	}
+	h.refreshStatus()
+	h.syncDeskState()
+	h.redraw()
 }
 
 func (h *Host) switchModel(picked overlay.ModelChoice) {

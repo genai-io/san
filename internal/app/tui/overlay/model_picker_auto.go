@@ -705,7 +705,11 @@ func (m *ModelPicker) activateAutoConfigRow() {
 	r := m.autoConfigRows[m.autoConfigSelected]
 	switch r.kind {
 	case autoConfigActivate:
-		if m.callbacks.OnActivateAuto != nil {
+		if m.autoCfg.MainActive {
+			if m.callbacks.OnDeactivateAuto != nil {
+				m.callbacks.OnDeactivateAuto()
+			}
+		} else if m.callbacks.OnActivateAuto != nil {
 			m.callbacks.OnActivateAuto()
 		}
 	case autoConfigRouter:
@@ -727,41 +731,91 @@ func (m *ModelPicker) activateAutoConfigRow() {
 			initial = strings.TrimSpace(m.autoCfg.AutoInstruction)
 		}
 		m.autoInstBuf = []rune(initial)
+		m.autoInstCursor = len(m.autoInstBuf)
 		m.Changed()
 	}
 }
 
 func (m *ModelPicker) handleAutoInstructionKey(k term.KeyEvent) bool {
+	pos := max(0, min(m.autoInstCursor, len(m.autoInstBuf)))
 	switch k.Code {
 	case term.KeyEscape:
 		m.autoInstEditing = false
 		m.autoInstBuf = nil
+		m.autoInstCursor = 0
 		m.Changed()
 		return true
 	case term.KeyEnter:
 		next := strings.TrimSpace(string(m.autoInstBuf))
 		m.autoInstEditing = false
 		m.autoInstBuf = nil
+		m.autoInstCursor = 0
 		m.applyAutoInstruction(next)
 		return true
+	case term.KeyLeft:
+		if pos > 0 {
+			m.autoInstCursor = pos - 1
+			m.Changed()
+		}
+		return true
+	case term.KeyRight:
+		if pos < len(m.autoInstBuf) {
+			m.autoInstCursor = pos + 1
+			m.Changed()
+		}
+		return true
+	case term.KeyHome:
+		m.autoInstCursor = 0
+		m.Changed()
+		return true
+	case term.KeyEnd:
+		m.autoInstCursor = len(m.autoInstBuf)
+		m.Changed()
+		return true
 	case term.KeyBackspace:
-		if len(m.autoInstBuf) > 0 {
-			m.autoInstBuf = m.autoInstBuf[:len(m.autoInstBuf)-1]
+		if pos > 0 {
+			m.autoInstBuf = slices.Delete(m.autoInstBuf, pos-1, pos)
+			m.autoInstCursor = pos - 1
+			m.Changed()
+		}
+		return true
+	case term.KeyDelete:
+		if pos < len(m.autoInstBuf) {
+			m.autoInstBuf = slices.Delete(m.autoInstBuf, pos, pos+1)
 			m.Changed()
 		}
 		return true
 	case term.KeyRune:
 		if k.Mod.Has(term.ModCtrl) {
-			if k.Rune == 'u' || k.Rune == 'U' {
-				m.autoInstBuf = nil
+			switch k.Rune {
+			case 'a', 'A':
+				m.autoInstCursor = 0
 				m.Changed()
+			case 'e', 'E':
+				m.autoInstCursor = len(m.autoInstBuf)
+				m.Changed()
+			case 'u', 'U':
+				if pos > 0 {
+					m.autoInstBuf = slices.Delete(m.autoInstBuf, 0, pos)
+					m.autoInstCursor = 0
+				} else {
+					m.autoInstBuf = nil
+					m.autoInstCursor = 0
+				}
+				m.Changed()
+			case 'k', 'K':
+				if pos < len(m.autoInstBuf) {
+					m.autoInstBuf = m.autoInstBuf[:pos]
+					m.Changed()
+				}
 			}
 			return true
 		}
 		if k.Mod.Has(term.ModAlt) {
 			return true
 		}
-		m.autoInstBuf = append(m.autoInstBuf, k.Rune)
+		m.autoInstBuf = slices.Insert(m.autoInstBuf, pos, k.Rune)
+		m.autoInstCursor = pos + 1
 		m.Changed()
 		return true
 	}
@@ -961,7 +1015,7 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 
 func (m *ModelPicker) autoFooterHints() string {
 	if m.autoInstEditing {
-		return "Enter save · Ctrl+U clear · Esc cancel"
+		return "←/→ move · Enter save · Ctrl+U clear · Esc cancel"
 	}
 	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		return m.slotsFooterHints()
@@ -971,9 +1025,9 @@ func (m *ModelPicker) autoFooterHints() string {
 			switch m.autoConfigRows[m.autoConfigSelected].kind {
 			case autoConfigActivate:
 				if m.autoCfg.MainActive {
-					return "Auto active · ↑/↓ configure · Tab · Esc"
+					return "Space/Enter disable Auto · ↑/↓ configure · Tab · Esc"
 				}
-				return "Enter activate Auto · ↑/↓ configure · Tab · Esc"
+				return "Space/Enter enable Auto · ↑/↓ configure · Tab · Esc"
 			case autoConfigRouter:
 				if !m.slotConfig(setting.SlotBlink).IsZero() {
 					if m.canStepRouterEffort() {
@@ -1657,30 +1711,32 @@ func (m *ModelPicker) renderAutoInstructionPane(th *theme.Theme, w, bodyBudget i
 
 	contentW := max(12, w-4)
 	if editing {
-		raw := string(m.autoInstBuf)
-		if raw == "" {
+		if len(m.autoInstBuf) == 0 {
 			lines = append(lines, "  "+th.Fg(th.Focus, "▏")+th.Fg(th.Dim, "Describe when to keep Fast model vs switch to Reasoning models…"))
 		} else {
-			wrapped := wrapProse(raw, contentW-1)
+			pos := max(0, min(m.autoInstCursor, len(m.autoInstBuf)))
+			const cursorSentinel = "\x00"
+			withMarker := string(m.autoInstBuf[:pos]) + cursorSentinel + string(m.autoInstBuf[pos:])
+			wrapped := wrapProse(withMarker, max(8, contentW-1))
 			if len(wrapped) == 0 {
-				wrapped = []string{raw}
+				wrapped = []string{withMarker}
 			}
-			for i, wl := range wrapped {
+			for _, wl := range wrapped {
 				if len(lines) >= bodyBudget-2 {
 					break
 				}
-				suffix := ""
-				if i == len(wrapped)-1 {
-					suffix = th.Fg(th.Focus, "▏")
+				if before, after, ok := strings.Cut(wl, cursorSentinel); ok {
+					lines = append(lines, "  "+th.Fg(th.TextBright, before)+th.Fg(th.Focus, "▏")+th.Fg(th.TextBright, after))
+				} else {
+					lines = append(lines, "  "+th.Fg(th.TextBright, wl))
 				}
-				lines = append(lines, "  "+th.Fg(th.TextBright, wl)+suffix)
 			}
 		}
 		if len(lines) < bodyBudget {
 			lines = append(lines, "")
 		}
 		if len(lines) < bodyBudget {
-			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, "Enter save · Ctrl+U clear · Esc cancel · empty resets default"), w, "…"))
+			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Dim, "←/→ move · Enter save · Ctrl+U clear · Esc cancel"), w, "…"))
 		}
 		if source != "built-in default" && source != "settings.json" && len(lines) < bodyBudget {
 			lines = append(lines, ansi.Truncate("  "+th.Fg(th.Warning, "Note: "+source+" currently takes precedence over settings.json"), w, "…"))

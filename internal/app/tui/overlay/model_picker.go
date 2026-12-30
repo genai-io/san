@@ -56,6 +56,7 @@ type ProviderEntry struct {
 type ModelPickerCallbacks struct {
 	OnPickModel             func(ModelChoice)
 	OnActivateAuto          func()
+	OnDeactivateAuto        func()
 	OnUpdateAutoPool        func(entries []setting.AutoModelEntry)
 	OnUpdateAutoInstruction func(instruction string)
 	OnUpdateModelSlot       func(slot setting.ModelSlot, cfg setting.ModelConfig)
@@ -172,6 +173,7 @@ type ModelPicker struct {
 	autoPoolFocused        bool
 	autoInstEditing        bool
 	autoInstBuf            []rune
+	autoInstCursor         int
 
 	slotRows           []slotListRow
 	slotSelected       int
@@ -548,6 +550,18 @@ func (m *ModelPicker) findRowByIdentity(id rowIdentity) int {
 
 func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 	m.interacted = true
+	if m.activeTab == modelTabAuto && m.autoInstEditing {
+		raw := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(p.Text)
+		if raw == "" {
+			return true
+		}
+		ins := []rune(raw)
+		pos := max(0, min(m.autoInstCursor, len(m.autoInstBuf)))
+		m.autoInstBuf = slices.Insert(m.autoInstBuf, pos, ins...)
+		m.autoInstCursor = pos + len(ins)
+		m.Changed()
+		return true
+	}
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(p.Text))
 	if clean == "" {
 		return true
@@ -559,10 +573,7 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		return true
 	}
 	if m.activeTab == modelTabAuto {
-		if m.autoInstEditing {
-			m.autoInstBuf = append(m.autoInstBuf, []rune(clean)...)
-			m.Changed()
-		} else if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
+		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 			m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
 			m.rebuildSlotPickerRows(false)
 			m.Changed()
@@ -1042,7 +1053,11 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
 					switch m.autoConfigRows[m.autoConfigSelected].kind {
 					case autoConfigActivate:
-						searchHint = "Press Enter to activate Auto for this session..."
+						if m.autoCfg.MainActive {
+							searchHint = "Press Enter or Space to disable Auto for this session..."
+						} else {
+							searchHint = "Press Enter or Space to enable Auto for this session..."
+						}
 					case autoConfigRouter:
 						searchHint = "Press Enter to pick & filter models for Fast model..."
 					case autoConfigInstruction:
