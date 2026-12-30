@@ -33,11 +33,17 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 
 	ctx := tui.RenderContext{}
 
-	// Auto tab shows uniform Fast model (System 1), Reasoning models (System 2),
+	// Models tab must only show real providers/models and omit Auto · Virtual Provider.
+	modelsOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
+	if strings.Contains(modelsOut, "Auto · Virtual Provider") {
+		t.Fatalf("Models tab should not show Auto · Virtual Provider:\n%s", modelsOut)
+	}
+
+	// Auto tab shows activation row, uniform Fast model (System 1), Reasoning models (System 2),
 	// and the System 1 → System 2 instruction section, with no role list.
 	p.switchToTab(modelTabAuto)
 	autoOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	for _, want := range []string{"Fast model (System 1)", "Reasoning models (System 2)", "1 selected", "System 1 → System 2 instruction"} {
+	for _, want := range []string{"Use Auto for this session", "Fast model (System 1)", "Reasoning models (System 2)", "1 selected", "System 1 → System 2 instruction"} {
 		if !strings.Contains(autoOut, want) {
 			t.Fatalf("expected %q in Auto tab:\n%s", want, autoOut)
 		}

@@ -60,6 +60,7 @@ type autoConfigRowKind int
 
 const (
 	autoConfigSection autoConfigRowKind = iota
+	autoConfigActivate
 	autoConfigRouter
 	autoConfigPoolModel
 	autoConfigAddModels
@@ -440,6 +441,7 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 
 	m.autoConfigRows = m.autoConfigRows[:0]
 	m.autoConfigRows = append(m.autoConfigRows,
+		autoConfigRow{kind: autoConfigActivate, title: "Use Auto for this session"},
 		autoConfigRow{kind: autoConfigSection, title: "Fast model (System 1)"},
 		autoConfigRow{kind: autoConfigRouter, title: "Model"},
 	)
@@ -702,6 +704,10 @@ func (m *ModelPicker) activateAutoConfigRow() {
 	}
 	r := m.autoConfigRows[m.autoConfigSelected]
 	switch r.kind {
+	case autoConfigActivate:
+		if m.callbacks.OnActivateAuto != nil {
+			m.callbacks.OnActivateAuto()
+		}
 	case autoConfigRouter:
 		m.openSlotPicker(routerSlotMeta)
 	case autoConfigPoolModel:
@@ -963,6 +969,11 @@ func (m *ModelPicker) autoFooterHints() string {
 	if !m.autoPoolFocused {
 		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
 			switch m.autoConfigRows[m.autoConfigSelected].kind {
+			case autoConfigActivate:
+				if m.autoCfg.MainActive {
+					return "Auto active · ↑/↓ configure · Tab · Esc"
+				}
+				return "Enter activate Auto · ↑/↓ configure · Tab · Esc"
 			case autoConfigRouter:
 				if !m.slotConfig(setting.SlotBlink).IsZero() {
 					if m.canStepRouterEffort() {
@@ -1138,6 +1149,45 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 		r := m.autoConfigRows[i]
 		isSel := i == m.autoConfigSelected
 		switch r.kind {
+		case autoConfigActivate:
+			dot, dotStyle := "○", th.Style().Fg(th.Dim)
+			status := "Enter to enable"
+			statusStyle := th.Style().Fg(th.Dim)
+			if m.autoCfg.MainActive {
+				dot, dotStyle = "●", th.Style().Fg(th.Focus)
+				status = "active"
+				if m.autoCfg.ActiveModel != "" {
+					status = "active · " + m.autoCfg.ActiveModel
+				}
+				statusStyle = th.Style().Fg(th.Focus)
+			} else if len(m.autoCfg.Entries) == 0 || m.slotConfig(setting.SlotBlink).IsZero() {
+				status = "set Fast & Reasoning models"
+				statusStyle = th.Style().Fg(th.Warning)
+			}
+			label := "Use Auto for this session"
+			if m.autoCfg.DeskMode {
+				label = "Use Auto for Desk"
+			}
+			statusText := ansi.Truncate(status, max(8, w-ansi.Width(label)-10), "…")
+			if isSel && paneFocused {
+				body = append(body, renderSurfaceRow(th, w,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: dot, style: dotStyle},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: label, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: statusText, style: statusStyle},
+				))
+			} else {
+				prefix := "   "
+				if isSel {
+					prefix = th.Fg(th.Dim, "▎") + "  "
+				}
+				line := prefix + dotStyle.Render(dot) + "  " + th.Fg(th.Text, label) + "  " + statusStyle.Render(statusText)
+				body = append(body, ansi.Truncate(line, w, "…"))
+			}
+
 		case autoConfigSection:
 			if len(body) > 0 && len(body)+2+reserveBelow <= bodyBudget {
 				body = append(body, "")

@@ -71,10 +71,7 @@ type ModelPickerCallbacks struct {
 type modelRowKind int
 
 const (
-	rowKindAutoHeader modelRowKind = iota
-	rowKindAutoConfigure
-	rowKindAutoPoolModel
-	rowKindProviderHeader
+	rowKindProviderHeader modelRowKind = iota
 	rowKindModel
 	rowKindConnectToggle
 	rowKindConnectAuth
@@ -86,8 +83,6 @@ type modelListRow struct {
 	vendor       string
 	authDisplay  string
 	choice       ModelChoice
-	autoEntry    setting.AutoModelEntry
-	autoMetaLbl  string
 	provider     ProviderEntry
 	auth         AuthMethodEntry
 	hasAuth      bool
@@ -107,10 +102,6 @@ type rowIdentity struct {
 
 func (r modelListRow) identity() rowIdentity {
 	switch r.kind {
-	case rowKindAutoHeader, rowKindAutoConfigure:
-		return rowIdentity{valid: true, kind: r.kind}
-	case rowKindAutoPoolModel:
-		return rowIdentity{valid: true, kind: rowKindAutoPoolModel, modelID: r.autoEntry.Model}
 	case rowKindModel:
 		return rowIdentity{
 			valid:      true,
@@ -371,65 +362,6 @@ func (m *ModelPicker) rebuildRows(selectCurrent bool) {
 
 	m.rows = m.rows[:0]
 	curIdx, firstModelIdx, firstAnyIdx := -1, -1, -1
-
-	// Auto · Virtual Provider section (shown once at least one provider is connected or pool is configured).
-	const autoProviderGroupKey = "auto:virtual"
-	if len(groupOrder) > 0 || len(m.autoCfg.Entries) > 0 {
-		headerMatches := q == "" || strings.Contains("auto virtual provider pool", q)
-		var matchedPool []modelListRow
-		for _, entry := range m.autoCfg.Entries {
-			choice, provLbl, found := m.resolveAutoEntryChoice(entry)
-			if !found {
-				choice = ModelChoice{ModelID: entry.Model, Display: entry.Model}
-			}
-			if q != "" && !headerMatches {
-				hay := strings.ToLower(entry.Model + " " + choice.Display + " " + provLbl + " " + strings.Join(entry.Efforts, " "))
-				if !strings.Contains(hay, q) {
-					continue
-				}
-			}
-			matchedPool = append(matchedPool, modelListRow{
-				kind:        rowKindAutoPoolModel,
-				choice:      choice,
-				autoEntry:   entry,
-				autoMetaLbl: provLbl,
-			})
-		}
-		if headerMatches || len(matchedPool) > 0 {
-			hdrIdx := len(m.rows)
-			if firstAnyIdx < 0 {
-				firstAnyIdx = hdrIdx
-			}
-			collapsed := q == "" && m.collapsedProviders[autoProviderGroupKey]
-			m.rows = append(m.rows, modelListRow{
-				kind:        rowKindAutoHeader,
-				groupKey:    autoProviderGroupKey,
-				vendor:      "Auto",
-				authDisplay: "Virtual Provider",
-				collapsed:   collapsed,
-			})
-			if collapsed {
-				if m.autoCfg.MainActive && curIdx < 0 {
-					curIdx = hdrIdx
-				}
-			} else if len(m.autoCfg.Entries) == 0 {
-				if m.autoCfg.MainActive && curIdx < 0 {
-					curIdx = hdrIdx
-				}
-				m.rows = append(m.rows, modelListRow{
-					kind: rowKindAutoConfigure,
-				})
-			} else {
-				for _, pr := range matchedPool {
-					idx := len(m.rows)
-					if m.autoCfg.MainActive && curIdx < 0 {
-						curIdx = idx
-					}
-					m.rows = append(m.rows, pr)
-				}
-			}
-		}
-	}
 
 	connectedCount := 0
 	for _, key := range groupOrder {
@@ -703,7 +635,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	case term.KeyLeft:
 		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
-			(m.rows[m.selected].kind == rowKindProviderHeader || m.rows[m.selected].kind == rowKindAutoHeader) &&
+			m.rows[m.selected].kind == rowKindProviderHeader &&
 			!m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, true)
 			return true
@@ -713,7 +645,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 
 	case term.KeyRight:
 		if strings.TrimSpace(string(m.query)) == "" && m.selected >= 0 && m.selected < len(m.rows) &&
-			(m.rows[m.selected].kind == rowKindProviderHeader || m.rows[m.selected].kind == rowKindAutoHeader) &&
+			m.rows[m.selected].kind == rowKindProviderHeader &&
 			m.rows[m.selected].collapsed {
 			m.setProviderCollapsed(m.rows[m.selected].groupKey, false)
 			return true
@@ -736,7 +668,7 @@ func (m *ModelPicker) HandleKey(k term.KeyEvent) bool {
 		if k.Rune == ' ' && strings.TrimSpace(string(m.query)) == "" {
 			if m.selected >= 0 && m.selected < len(m.rows) {
 				switch m.rows[m.selected].kind {
-				case rowKindProviderHeader, rowKindAutoHeader:
+				case rowKindProviderHeader:
 					m.toggleProviderCollapsed(m.rows[m.selected].groupKey)
 					return true
 				case rowKindConnectToggle:
@@ -760,13 +692,6 @@ func (m *ModelPicker) handleProviderCtrlKey(r rune) bool {
 		return false
 	}
 	row := m.rows[m.selected]
-	if row.kind == rowKindAutoHeader || row.kind == rowKindAutoConfigure || row.kind == rowKindAutoPoolModel {
-		if r == 'e' || r == 'E' {
-			m.switchToAutoTab(row.autoEntry.Model)
-			return true
-		}
-		return false
-	}
 	if (row.kind != rowKindProviderHeader && row.kind != rowKindConnectAuth) || !row.hasAuth {
 		return false
 	}
@@ -802,24 +727,6 @@ func (m *ModelPicker) activateFocusedRow() {
 	}
 	row := m.rows[m.selected]
 	switch row.kind {
-	case rowKindAutoHeader:
-		if len(m.autoCfg.Entries) == 0 || m.autoCfg.MainActive {
-			m.switchToAutoTab("")
-			return
-		}
-		if m.callbacks.OnActivateAuto != nil {
-			m.callbacks.OnActivateAuto()
-		}
-	case rowKindAutoConfigure:
-		m.switchToAutoTab("")
-	case rowKindAutoPoolModel:
-		if m.autoCfg.MainActive {
-			m.switchToAutoTab(row.autoEntry.Model)
-			return
-		}
-		if m.callbacks.OnActivateAuto != nil {
-			m.callbacks.OnActivateAuto()
-		}
 	case rowKindModel:
 		if m.callbacks.OnPickModel != nil {
 			m.callbacks.OnPickModel(row.choice)
@@ -1134,6 +1041,8 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				searchQuery = ""
 				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
 					switch m.autoConfigRows[m.autoConfigSelected].kind {
+					case autoConfigActivate:
+						searchHint = "Press Enter to activate Auto for this session..."
 					case autoConfigRouter:
 						searchHint = "Press Enter to pick & filter models for Fast model..."
 					case autoConfigInstruction:
@@ -1177,17 +1086,11 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				searchQuery = ""
 			}
 		} else if len(m.query) > 0 {
-			modelCnt, autoCnt, connCnt := 0, 0, 0
+			modelCnt, connCnt := 0, 0
 			for _, r := range m.rows {
 				switch r.kind {
 				case rowKindModel:
 					modelCnt++
-				case rowKindAutoPoolModel:
-					autoCnt++
-				case rowKindAutoHeader:
-					if len(m.autoCfg.Entries) == 0 {
-						autoCnt++
-					}
 				case rowKindConnectAuth:
 					connCnt++
 				}
@@ -1195,8 +1098,6 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			switch {
 			case modelCnt > 0:
 				searchCount = formatFilterCount(modelCnt, len(m.choices))
-			case autoCnt > 0:
-				searchCount = fmt.Sprintf("(%d auto)", autoCnt)
 			case connCnt > 0:
 				searchCount = fmt.Sprintf("(%d providers)", connCnt)
 			default:
@@ -1245,28 +1146,6 @@ func (m *ModelPicker) footerHints() string {
 	if m.selected >= 0 && m.selected < len(m.rows) {
 		row := m.rows[m.selected]
 		switch row.kind {
-		case rowKindAutoHeader:
-			var parts []string
-			if strings.TrimSpace(string(m.query)) == "" {
-				parts = append(parts, "Space fold")
-			}
-			switch {
-			case len(m.autoCfg.Entries) == 0:
-				parts = append(parts, "Enter configure")
-			case m.autoCfg.MainActive:
-				parts = append(parts, "Enter edit")
-			default:
-				parts = append(parts, "Enter activate", "Ctrl+E edit")
-			}
-			parts = append(parts, "Tab", "Esc")
-			return strings.Join(parts, " · ")
-		case rowKindAutoConfigure:
-			return "Enter configure · Tab · Esc"
-		case rowKindAutoPoolModel:
-			if m.autoCfg.MainActive {
-				return "Enter edit · Tab · Esc"
-			}
-			return "Enter activate · Ctrl+E edit · Tab · Esc"
 		case rowKindProviderHeader:
 			var parts []string
 			if strings.TrimSpace(string(m.query)) == "" {
@@ -1308,29 +1187,6 @@ func (m *ModelPicker) renderSelectionDesc(th *theme.Theme, w int) []string {
 	row := m.rows[m.selected]
 	var text string
 	switch row.kind {
-	case rowKindAutoHeader:
-		if len(m.autoCfg.Entries) == 0 {
-			text = "Auto routes each task across your chosen models & efforts while keeping warm KV caches hot. Press Enter to configure."
-		} else if m.autoCfg.MainActive && m.autoCfg.ActiveModel != "" {
-			extra := m.autoCfg.ActiveModel
-			if m.autoCfg.ActiveEffort != "" {
-				extra += " (" + m.autoCfg.ActiveEffort + ")"
-			}
-			if m.autoCfg.ActiveReason != "" {
-				extra += " · " + m.autoCfg.ActiveReason
-			}
-			text = "Auto active → " + extra + ". Press Enter to edit pool."
-		} else {
-			text = fmt.Sprintf("Auto pool (%s) — routes Main while protecting warm KV caches. Press Enter to activate for Main, or Ctrl+E to edit.", formatModelCount(len(m.autoCfg.Entries)))
-		}
-	case rowKindAutoConfigure:
-		text = "Open the Auto tab to pick models and thinking levels for automatic routing."
-	case rowKindAutoPoolModel:
-		if m.autoCfg.MainActive {
-			text = "Included in the active Auto pool. Press Enter to edit models & efforts in the Auto tab."
-		} else {
-			text = "Included in the Auto pool. Press Enter to activate Auto, or Ctrl+E to edit the pool."
-		}
 	case rowKindModel:
 		text = strings.TrimSpace(row.choice.Description)
 	case rowKindProviderHeader:
@@ -1383,7 +1239,7 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 			}
 			continue
 		}
-		if r.kind != rowKindModel && r.kind != rowKindAutoPoolModel {
+		if r.kind != rowKindModel {
 			continue
 		}
 		name := r.choice.Display
@@ -1393,11 +1249,9 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		if nw := ansi.Width(name); nw > nameColW {
 			nameColW = nw
 		}
-		if r.kind == rowKindModel {
-			for _, ef := range r.choice.Efforts {
-				if ew := ansi.Width(ef); ew > effortColW {
-					effortColW = ew
-				}
+		for _, ef := range r.choice.Efforts {
+			if ew := ansi.Width(ef); ew > effortColW {
+				effortColW = ew
 			}
 		}
 	}
@@ -1481,108 +1335,6 @@ func (m *ModelPicker) renderModelsBody(th *theme.Theme, w, bodyBudget int) []str
 		isSel := i == m.selected
 
 		switch row.kind {
-		case rowKindAutoHeader:
-			hdr := row.vendor + " · " + row.authDisplay
-			chev := "▾ "
-			if row.collapsed {
-				chev = "› "
-			}
-			var meta string
-			switch {
-			case len(m.autoCfg.Entries) == 0:
-				meta = "not configured"
-			case m.autoCfg.MainActive:
-				meta = "active · " + formatModelCount(len(m.autoCfg.Entries))
-			default:
-				meta = formatModelCount(len(m.autoCfg.Entries))
-			}
-			if isSel {
-				metaStyle := th.Style().Fg(th.Muted)
-				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
-					metaStyle = th.Style().Fg(th.Focus)
-				}
-				body = append(body, renderSurfaceRow(th, w,
-					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-					surfaceSpan{text: " ", style: th.Style()},
-					surfaceSpan{text: chev, style: th.Style().Fg(th.Focus)},
-					surfaceSpan{text: hdr, style: th.Style().Fg(th.TextBright).Bold()},
-					surfaceSpan{text: "  ", style: th.Style()},
-					surfaceSpan{text: meta, style: metaStyle},
-				))
-			} else {
-				metaStyled := th.Fg(th.Dim, meta)
-				if m.autoCfg.MainActive && len(m.autoCfg.Entries) > 0 {
-					metaStyled = th.Fg(th.Focus, meta)
-				}
-				line := "  " + th.Fg(th.Dim, chev) + th.Style().Fg(th.Muted).Bold().Render(hdr) + "  " + metaStyled
-				body = append(body, ansi.Truncate(line, w, "…"))
-			}
-
-		case rowKindAutoConfigure:
-			label := "+ Configure Auto pool"
-			if isSel {
-				body = append(body, renderSurfaceRow(th, w,
-					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-					surfaceSpan{text: "   ", style: th.Style()},
-					surfaceSpan{text: label, style: th.Style().Fg(th.Focus).Bold()},
-				))
-			} else {
-				body = append(body, ansi.Truncate("    "+th.Fg(th.Focus, label), w, "…"))
-			}
-
-		case rowKindAutoPoolModel:
-			c := row.choice
-			name := c.Display
-			if name == "" {
-				name = c.ModelID
-			}
-			paddedName := ansi.PadRight(ansi.Truncate(name, nameColW, "…"), nameColW)
-
-			winStr := fmt.Sprintf("%5s", formatWindowColumn(c.ContextWindow))
-
-			var metaParts []string
-			if len(row.autoEntry.Efforts) > 0 {
-				metaParts = append(metaParts, strings.Join(row.autoEntry.Efforts, " / "))
-			}
-			if row.autoMetaLbl != "" {
-				metaParts = append(metaParts, row.autoMetaLbl)
-			}
-			metaText := strings.Join(metaParts, " · ")
-
-			if isSel {
-				radioText, radioStyle := "○", th.Style().Fg(th.Dim)
-				if m.autoCfg.MainActive {
-					radioText, radioStyle = "●", th.Style().Fg(th.Focus)
-				}
-				spans := []surfaceSpan{
-					{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-					{text: "   ", style: th.Style()},
-					{text: radioText, style: radioStyle},
-					{text: "  ", style: th.Style()},
-					{text: paddedName, style: th.Style().Fg(th.TextBright).Bold()},
-					{text: "  ", style: th.Style()},
-					{text: winStr, style: th.Style().Fg(th.Dim)},
-				}
-				if metaText != "" {
-					spans = append(spans,
-						surfaceSpan{text: "  ", style: th.Style()},
-						surfaceSpan{text: metaText, style: th.Style().Fg(th.Dim)},
-					)
-				}
-				body = append(body, renderSurfaceRow(th, w, spans...))
-			} else {
-				radio := th.Fg(th.Dim, "○")
-				if m.autoCfg.MainActive {
-					radio = th.Fg(th.Focus, "●")
-				}
-				metaCell := ""
-				if metaText != "" {
-					metaCell = "  " + th.Fg(th.Dim, metaText)
-				}
-				line := "    " + radio + "  " + th.Fg(th.Text, paddedName) + "  " + th.Fg(th.Dim, winStr) + metaCell
-				body = append(body, ansi.Truncate(line, w, "…"))
-			}
-
 		case rowKindProviderHeader:
 			hdr := row.vendor
 			if row.authDisplay != "" {
