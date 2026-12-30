@@ -234,6 +234,9 @@ func (m *ModelPicker) rebuildSlotRows() {
 	}
 
 	for _, meta := range slots {
+		if !m.autoCfg.DeskMode && meta.slot == setting.SlotDesk {
+			continue
+		}
 		cfg := m.slotConfig(meta.slot)
 		if meta.onlyIfSet {
 			if !cfg.IsZero() {

@@ -39,15 +39,15 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 		t.Fatalf("Auto tab must not list roles:\n%s", autoOut)
 	}
 
-	// Roles tab in normal mode renders only the 6 core roles (plus Current (Main) row).
+	// Roles tab in normal mode renders only the 5 session roles (plus Current (Main) row) and omits Desk.
 	p.switchToTab(modelTabSlots)
 	rolesOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	for _, want := range []string{"Current (Main)  Claude Opus 5", "Subagents", "Compaction", "Reflect", "Autopilot", "Image", "Desk"} {
+	for _, want := range []string{"Current (Main)  Claude Opus 5", "Subagents", "Compaction", "Reflect", "Autopilot", "Image"} {
 		if !strings.Contains(rolesOut, want) {
 			t.Fatalf("expected %q in flat Roles tab:\n%s", want, rolesOut)
 		}
 	}
-	for _, hidden := range []string{"General", "System 1 (Blink)", "Branch summary", "Btw", "Suggest", "Recall", "Memory", "Skill", "Recap", "Judge", "Steer"} {
+	for _, hidden := range []string{"General", "Desk", "System 1 (Blink)", "Branch summary", "Btw", "Suggest", "Recall", "Memory", "Skill", "Recap", "Judge", "Steer"} {
 		if strings.Contains(rolesOut, hidden) {
 			t.Fatalf("Roles tab should omit %q by default:\n%s", hidden, rolesOut)
 		}
