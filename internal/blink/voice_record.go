@@ -8,11 +8,16 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
+
+const recordContextGrace = 5 * time.Second
+
+var dshowAudioDeviceRe = regexp.MustCompile(`"([^"]+)"\s*\(audio\)`)
 
 // OSRecorder captures 16kHz mono 16-bit PCM WAV using lightweight OS CLI tools
 // (sox `rec`, `ffmpeg`, or Linux `arecord`) without introducing cgo.
@@ -20,6 +25,8 @@ type OSRecorder struct {
 	GOOS     string
 	LookPath func(string) (string, error)
 	InputDev string
+	// ProbeWindowsDevice optionally overrides dshow audio device discovery in tests.
+	ProbeWindowsDevice func(ffmpegBin string) (string, error)
 }
 
 func NewOSRecorder() *OSRecorder {
@@ -57,24 +64,54 @@ func (r *OSRecorder) BackendName() string {
 	return name
 }
 
+func (r *OSRecorder) probeWindowsAudioDevice(ffmpegBin string) (string, error) {
+	if r != nil && r.ProbeWindowsDevice != nil {
+		return r.ProbeWindowsDevice(ffmpegBin)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy").CombinedOutput()
+	if m := dshowAudioDeviceRe.FindSubmatch(out); len(m) >= 2 && len(m[1]) > 0 {
+		return "audio=" + string(m[1]), nil
+	}
+	return "", errors.New("no Windows DirectShow microphone found; set SAN_VOICE_INPUT=\"audio=<device name>\"")
+}
+
 func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, args []string, err error) {
 	goos := r.goos()
-	if p, lerr := r.lookPath("rec"); lerr == nil {
-		return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
-	}
-	if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
-		dev := r.InputDev
-		switch goos {
-		case "darwin":
-			if dev == "" {
-				dev = ":default"
+	switch goos {
+	case "windows":
+		// On Windows, prefer ffmpeg because stdin "q\n" flushes WAV headers
+		// cleanly whereas os.Interrupt is unsupported for child processes.
+		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
+			dev := r.InputDev
+			if dev == "" && outPath != "" {
+				dev, err = r.probeWindowsAudioDevice(p)
+				if err != nil {
+					return "", "", nil, err
+				}
 			}
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", "avfoundation", "-i", dev,
+				"-f", "dshow", "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
 			}, nil
-		case "linux":
+		}
+		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
+
+	case "linux":
+		if p, lerr := r.lookPath("rec"); lerr == nil {
+			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+		}
+		// Prefer arecord when no custom ffmpeg device is requested because
+		// ALSA works on both PipeWire/PulseAudio and ALSA-only hosts.
+		if r.InputDev == "" {
+			if p, lerr := r.lookPath("arecord"); lerr == nil {
+				return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
+			}
+		}
+		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
+			dev := r.InputDev
 			if dev == "" {
 				dev = "default"
 			}
@@ -83,23 +120,29 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				"-f", "pulse", "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
 			}, nil
-		case "windows":
-			if dev == "" {
-				dev = "audio=default"
-			}
-			return "ffmpeg", p, []string{
-				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", "dshow", "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
-			}, nil
 		}
-	}
-	if goos == "linux" {
 		if p, lerr := r.lookPath("arecord"); lerr == nil {
 			return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
 		}
+		return "", "", nil, errors.New("no microphone recorder found; install sox, alsa-utils (arecord), or ffmpeg")
+
+	default: // darwin and other Unix
+		if p, lerr := r.lookPath("rec"); lerr == nil {
+			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+		}
+		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
+			dev := r.InputDev
+			if dev == "" {
+				dev = ":default"
+			}
+			return "ffmpeg", p, []string{
+				"-hide_banner", "-loglevel", "error", "-y",
+				"-f", "avfoundation", "-i", dev,
+				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
+			}, nil
+		}
+		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
 	}
-	return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
 }
 
 func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
@@ -116,26 +159,39 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 		return nil, err
 	}
 
-	recCtx, cancel := context.WithTimeout(ctx, MaxVoiceRecordDuration)
+	// Give recCtx a grace margin beyond MaxVoiceRecordDuration so the UI ticker
+	// can gracefully flush the WAV header ("q\n"/SIGINT) before recCtx SIGKILLs.
+	recCtx, cancel := context.WithTimeout(ctx, MaxVoiceRecordDuration+recordContextGrace)
 	cmd := exec.CommandContext(recCtx, bin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	var stdin io.WriteCloser
+
+	// Use an explicit os.Pipe for ffmpeg stdin instead of cmd.StdinPipe so
+	// concurrent cmd.Wait() never races with Stop()/Cancel() writing/closing pw.
+	var pr, pw *os.File
 	if backend == "ffmpeg" {
-		stdin, err = cmd.StdinPipe()
+		pr, pw, err = os.Pipe()
 		if err != nil {
 			cancel()
 			_ = os.Remove(outPath)
-			return nil, fmt.Errorf("open ffmpeg stdin: %w", err)
+			return nil, fmt.Errorf("open ffmpeg stdin pipe: %w", err)
 		}
+		cmd.Stdin = pr
 	}
+
 	if err := cmd.Start(); err != nil {
-		if stdin != nil {
-			_ = stdin.Close()
+		if pr != nil {
+			_ = pr.Close()
+		}
+		if pw != nil {
+			_ = pw.Close()
 		}
 		cancel()
 		_ = os.Remove(outPath)
 		return nil, fmt.Errorf("start %s recorder: %w", backend, err)
+	}
+	if pr != nil {
+		_ = pr.Close()
 	}
 
 	done := make(chan error, 1)
@@ -147,7 +203,7 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 		backend: backend,
 		outPath: outPath,
 		cmd:     cmd,
-		stdin:   stdin,
+		stdin:   pw,
 		stderr:  &stderr,
 		cancel:  cancel,
 		done:    done,
@@ -160,7 +216,7 @@ type osRecordingSession struct {
 	backend string
 	outPath string
 	cmd     *exec.Cmd
-	stdin   io.WriteCloser
+	stdin   *os.File
 	stderr  *bytes.Buffer
 	cancel  context.CancelFunc
 	done    chan error
@@ -218,6 +274,8 @@ func (s *osRecordingSession) Stop() ([]byte, string, error) {
 	return data, "audio/wav", nil
 }
 
+// Cancel terminates the capture immediately without blocking the UI thread and
+// removes the temp WAV file after the child process exits (required on Windows).
 func (s *osRecordingSession) Cancel() error {
 	s.mu.Lock()
 	if s.closed {
@@ -225,20 +283,20 @@ func (s *osRecordingSession) Cancel() error {
 		return nil
 	}
 	s.closed = true
+	stdin := s.stdin
+	s.stdin = nil
 	s.mu.Unlock()
 
-	defer os.Remove(s.outPath)
-	s.cancel()
-	if s.stdin != nil {
-		_ = s.stdin.Close()
-		s.stdin = nil
+	if stdin != nil {
+		_ = stdin.Close()
 	}
+	s.cancel()
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
 	}
-	select {
-	case <-s.done:
-	case <-time.After(500 * time.Millisecond):
-	}
+	go func() {
+		<-s.done
+		_ = os.Remove(s.outPath)
+	}()
 	return nil
 }

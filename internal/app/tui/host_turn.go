@@ -109,6 +109,10 @@ func (h *Host) submitQueued(raw string, skipIdleBlink bool) {
 
 func (h *Host) executeSubmission(text string, background bool, skipIdleBlink ...bool) {
 	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
+	h.executeSubmissionWithVoice(text, background, skipBlink, false)
+}
+
+func (h *Host) executeSubmissionWithVoice(text string, background, skipBlink, voiceOrigin bool) {
 	if strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			h.recordInputHistory(text, background)
@@ -129,7 +133,7 @@ func (h *Host) executeSubmission(text string, background bool, skipIdleBlink ...
 		return
 	}
 
-	if h.dispatchTurnWithDisplay(text, text, skipBlink) {
+	if h.dispatchTurnWithVoice(text, text, skipBlink, voiceOrigin) {
 		h.recordInputHistory(text, background)
 	}
 }
@@ -313,6 +317,10 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 
 func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bool) bool {
 	skipBlink := len(skipIdleBlink) > 0 && skipIdleBlink[0]
+	return h.dispatchTurnWithVoice(text, display, skipBlink, false)
+}
+
+func (h *Host) dispatchTurnWithVoice(text, display string, skipBlink, voiceOrigin bool) bool {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
@@ -447,7 +455,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleBlink ...bo
 		})
 	}
 
-	if !skipBlink && h.tryIdleBlink(content, display, attachments, launchMain) {
+	if !skipBlink && h.tryIdleBlink(content, display, attachments, launchMain, voiceOrigin) {
 		return true
 	}
 	launchMain(nil)

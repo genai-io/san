@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
@@ -56,14 +57,37 @@ func TestResolveBlinkAudioTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts Vertex Gemini models.blink slot", func(t *testing.T) {
+	t.Run("rejects non-audio Gemini models", func(t *testing.T) {
+		t.Setenv("GOOGLE_API_KEY", "test-key")
+		for _, id := range []string{"gemini-2.5-computer-use-preview-10-2025", "gemini-2.5-flash-image", "gemini-embedding-001"} {
+			cfg := setting.NewData()
+			cfg.Models = map[setting.ModelSlot]setting.ModelConfig{
+				setting.SlotBlink: {Model: "google:api_key/" + id},
+			}
+			if SupportsBlinkVoice(cfg) {
+				t.Fatalf("expected %s not to support voice", id)
+			}
+		}
+	})
+
+	t.Run("Vertex requires ADC credentials", func(t *testing.T) {
 		t.Setenv("GOOGLE_API_KEY", "")
 		t.Setenv("GOOGLE_CLOUD_PROJECT", "my-gcp-proj")
+
+		origADC := hasVertexADCFunc
+		t.Cleanup(func() { hasVertexADCFunc = origADC })
 
 		cfg := setting.NewData()
 		cfg.Models = map[setting.ModelSlot]setting.ModelConfig{
 			setting.SlotBlink: {Model: "google:vertex/gemini-2.5-flash"},
 		}
+
+		hasVertexADCFunc = func() bool { return false }
+		if SupportsBlinkVoice(cfg) {
+			t.Fatal("expected Vertex without ADC to report SupportsBlinkVoice=false")
+		}
+
+		hasVertexADCFunc = func() bool { return true }
 		target, err := ResolveBlinkAudioTarget(cfg)
 		if err != nil {
 			t.Fatalf("ResolveBlinkAudioTarget vertex: %v", err)
@@ -77,10 +101,10 @@ func TestResolveBlinkAudioTarget(t *testing.T) {
 func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 	wav := []byte("RIFFxxxxWAVEfmt payload")
 
-	t.Run("gemini API key request and response", func(t *testing.T) {
+	t.Run("gemini API key request, /v1beta dedup, and response", func(t *testing.T) {
 		t.Setenv("GOOGLE_API_KEY", "key-123")
 		t.Setenv("GEMINI_API_KEY", "")
-		t.Setenv("GOOGLE_BASE_URL", "https://example.test")
+		t.Setenv("GOOGLE_BASE_URL", "https://example.test/v1beta/")
 		t.Setenv("GOOGLE_CLOUD_PROJECT", "")
 
 		cfg := setting.NewData()
@@ -134,11 +158,23 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 		}
 	})
 
-	t.Run("vertex regional endpoint and silence cleanup", func(t *testing.T) {
+	t.Run("gemini-2.5-pro omits thinkingBudget:0 and raises maxOutputTokens", func(t *testing.T) {
+		body := buildGeminiAudioRequestBody("google", "gemini-2.5-pro", wav, "audio/wav")
+		raw, _ := json.Marshal(body)
+		if strings.Contains(string(raw), `"thinkingBudget":0`) {
+			t.Fatalf("gemini-2.5-pro must not send thinkingBudget:0 (causes HTTP 400): %s", raw)
+		}
+		genCfg, _ := body["generationConfig"].(map[string]any)
+		if maxTok, _ := genCfg["maxOutputTokens"].(int); maxTok < 2048 {
+			t.Fatalf("gemini-2.5-pro maxOutputTokens = %d, want >= 2048", maxTok)
+		}
+	})
+
+	t.Run("vertex GLOBAL uppercase region and silence cleanup", func(t *testing.T) {
 		t.Setenv("GOOGLE_API_KEY", "")
 		t.Setenv("GEMINI_API_KEY", "")
 		t.Setenv("GOOGLE_CLOUD_PROJECT", "proj-1")
-		t.Setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+		t.Setenv("GOOGLE_CLOUD_LOCATION", "GLOBAL")
 
 		cfg := setting.NewData()
 		cfg.Models = map[setting.ModelSlot]setting.ModelConfig{
@@ -147,10 +183,13 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 
 		origClient := audioHTTPClient
 		origTok := vertexTokenFunc
+		origADC := hasVertexADCFunc
 		t.Cleanup(func() {
 			audioHTTPClient = origClient
 			vertexTokenFunc = origTok
+			hasVertexADCFunc = origADC
 		})
+		hasVertexADCFunc = func() bool { return true }
 		vertexTokenFunc = func(context.Context) (string, error) { return "tok-abc", nil }
 
 		var gotURL, gotAuth string
@@ -160,7 +199,7 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 				gotAuth = req.Header.Get("Authorization")
 				return &http.Response{
 					StatusCode: http.StatusOK,
-					Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"[silence]"}]}}]}`)),
+					Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"\"\""}]}}]}`)),
 					Header:     make(http.Header),
 				}, nil
 			}),
@@ -170,7 +209,7 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("TranscribeAudio vertex: %v", err)
 		}
-		wantURL := "https://us-central1-aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent"
+		wantURL := "https://aiplatform.googleapis.com/v1/projects/proj-1/locations/global/publishers/google/models/gemini-2.5-flash:generateContent"
 		if gotURL != wantURL {
 			t.Fatalf("vertex url = %q, want %q", gotURL, wantURL)
 		}
@@ -178,7 +217,21 @@ func TestTranscribeAudioGeminiAPIAndVertex(t *testing.T) {
 			t.Fatalf("auth = %q", gotAuth)
 		}
 		if res.Text != "" {
-			t.Fatalf("expected silence marker cleaned to empty string, got %q", res.Text)
+			t.Fatalf("expected empty quotes cleaned to empty string, got %q", res.Text)
+		}
+	})
+
+	t.Run("promptFeedback block and UTF-8 safe error truncation", func(t *testing.T) {
+		if _, err := parseGeminiAudioTranscript([]byte(`{"promptFeedback":{"blockReason":"SAFETY"}}`)); err == nil || !strings.Contains(err.Error(), "SAFETY") {
+			t.Fatalf("expected SAFETY block error, got %v", err)
+		}
+		if _, err := parseGeminiAudioTranscript([]byte(`{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]}`)); err == nil || !strings.Contains(err.Error(), "MAX_TOKENS") {
+			t.Fatalf("expected MAX_TOKENS error on empty parts, got %v", err)
+		}
+		longUTF8 := []byte(strings.Repeat("错", 250))
+		msg := parseGeminiErrorMessage(longUTF8)
+		if !utf8.ValidString(msg) || !strings.HasSuffix(msg, "…") {
+			t.Fatalf("invalid UTF-8 truncation: valid=%v msg=%q", utf8.ValidString(msg), msg)
 		}
 	})
 }

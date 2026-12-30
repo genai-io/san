@@ -322,6 +322,21 @@ func UserModelSlot(slot ModelSlot) ModelConfig {
 	return d.ResolveModelConfig(slot)
 }
 
+// UserBlinkSettings reads Blink settings strictly from ~/.san/settings.json,
+// keeping san desk isolated from project-local .san/settings.json overrides.
+func UserBlinkSettings() BlinkSettings {
+	l := NewLoader()
+	dir := l.dir(ScopeUser)
+	if dir == "" {
+		return BlinkSettings{}
+	}
+	d, err := l.LoadFile(filepath.Join(dir, "settings.json"))
+	if err != nil || d == nil {
+		return BlinkSettings{}
+	}
+	return d.Blink
+}
+
 // UpdateBlinkEnabledAt persists blink.enabled at scope.
 func UpdateBlinkEnabledAt(enabled bool, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) {

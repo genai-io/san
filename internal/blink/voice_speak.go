@@ -7,23 +7,26 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
 const maxSpokenRunes = 400
 
 var (
-	mdCodeFenceRe = regexp.MustCompile("(?s)```.*?```")
-	mdLinkRe      = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
-	mdHeadingRe   = regexp.MustCompile(`(?m)^\s{0,3}#{1,6}\s+`)
-	mdBulletRe    = regexp.MustCompile(`(?m)^\s*[-*+]\s+`)
-	whitespaceRe  = regexp.MustCompile(`\s+`)
+	mdCodeFenceRe     = regexp.MustCompile("(?s)```.*?```")
+	mdOpenCodeFenceRe = regexp.MustCompile("(?s)```.*$")
+	mdLinkRe          = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+	mdHeadingRe       = regexp.MustCompile(`(?m)^\s{0,3}#{1,6}\s+`)
+	mdBulletRe        = regexp.MustCompile(`(?m)^\s*[-*+]\s+`)
+	whitespaceRe      = regexp.MustCompile(`\s+`)
 )
 
-// SanitizeForSpeech strips markdown noise and code fences so Blink voice
-// replies sound natural and concise when spoken aloud.
+// SanitizeForSpeech strips markdown noise and code fences (including unclosed
+// trailing fences) so Blink voice replies sound natural when spoken aloud.
 func SanitizeForSpeech(raw string) string {
 	s := mdCodeFenceRe.ReplaceAllString(raw, " ")
+	s = mdOpenCodeFenceRe.ReplaceAllString(s, " ")
 	s = mdLinkRe.ReplaceAllString(s, "$1")
 	s = mdHeadingRe.ReplaceAllString(s, "")
 	s = mdBulletRe.ReplaceAllString(s, "")
@@ -37,14 +40,18 @@ func SanitizeForSpeech(raw string) string {
 }
 
 // OSSpeaker speaks concise Blink replies via OS-native TTS (`say` on macOS,
-// `espeak-ng` / `spd-say` on Linux) with instant barge-in cancellation.
+// `espeak-ng` / `spd-say` on Linux) passing text exclusively over stdin (never
+// argv) and supporting race-free instant barge-in cancellation.
 type OSSpeaker struct {
 	GOOS     string
 	LookPath func(string) (string, error)
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
+	mu          sync.Mutex
+	gen         uint64
+	cmd         *exec.Cmd
+	cancel      context.CancelFunc
+	backendName string
+	spdSayBin   string
 }
 
 func NewOSSpeaker() *OSSpeaker {
@@ -68,51 +75,71 @@ func (s *OSSpeaker) lookPath(bin string) (string, error) {
 	return exec.LookPath(bin)
 }
 
-func (s *OSSpeaker) resolveCommand(text string) (string, []string, bool) {
+// resolveCommand returns the TTS binary, static flags that read text from stdin,
+// and backend name. Never places LLM output into argv to prevent CLI flag injection.
+func (s *OSSpeaker) resolveCommand() (backend, bin string, args []string, ok bool) {
 	switch s.goos() {
 	case "darwin":
 		if p, err := s.lookPath("say"); err == nil {
-			return p, []string{text}, true
+			return "say", p, []string{"-f", "-"}, true
 		}
 	case "linux":
 		if p, err := s.lookPath("espeak-ng"); err == nil {
-			return p, []string{text}, true
+			return "espeak-ng", p, []string{"--stdin"}, true
 		}
 		if p, err := s.lookPath("spd-say"); err == nil {
-			return p, []string{"-w", text}, true
+			return "spd-say", p, []string{"-w", "-e"}, true
 		}
 	}
-	return "", nil, false
+	return "", "", nil, false
 }
 
 func (s *OSSpeaker) Available() bool {
-	_, _, ok := s.resolveCommand("test")
+	_, _, _, ok := s.resolveCommand()
 	return ok
 }
 
-// Speak starts non-blocking TTS playback for text, cancelling any prior active utterance.
+// Speak starts non-blocking TTS playback for text, atomically cancelling any
+// prior utterance. Text is fed strictly via stdin.
 func (s *OSSpeaker) Speak(ctx context.Context, text string) error {
 	clean := SanitizeForSpeech(text)
 	if clean == "" {
 		return nil
 	}
-	s.Stop()
-
-	bin, args, ok := s.resolveCommand(clean)
+	backend, bin, args, ok := s.resolveCommand()
 	if !ok {
 		return nil
 	}
 
+	s.mu.Lock()
+	s.gen++
+	myGen := s.gen
+	prevCancel, prevCmd, prevBackend, prevSpd := s.detachLocked()
+	s.mu.Unlock()
+
+	stopTTSProcess(prevCancel, prevCmd, prevBackend, prevSpd)
+
 	speakCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(speakCtx, bin, args...)
+	cmd.Stdin = strings.NewReader(clean)
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return err
 	}
 
 	s.mu.Lock()
+	if s.gen != myGen {
+		s.mu.Unlock()
+		stopTTSProcess(cancel, cmd, backend, bin)
+		go func() { _ = cmd.Wait() }()
+		return nil
+	}
 	s.cmd = cmd
 	s.cancel = cancel
+	s.backendName = backend
+	if backend == "spd-say" {
+		s.spdSayBin = bin
+	}
 	s.mu.Unlock()
 
 	go func() {
@@ -121,6 +148,8 @@ func (s *OSSpeaker) Speak(ctx context.Context, text string) error {
 		if s.cmd == cmd {
 			s.cmd = nil
 			s.cancel = nil
+			s.backendName = ""
+			s.spdSayBin = ""
 		}
 		s.mu.Unlock()
 		cancel()
@@ -131,16 +160,37 @@ func (s *OSSpeaker) Speak(ctx context.Context, text string) error {
 // Stop immediately interrupts any in-flight spoken reply (barge-in).
 func (s *OSSpeaker) Stop() {
 	s.mu.Lock()
-	cancel := s.cancel
-	cmd := s.cmd
-	s.cancel = nil
-	s.cmd = nil
+	s.gen++
+	cancel, cmd, backend, spdBin := s.detachLocked()
 	s.mu.Unlock()
 
+	stopTTSProcess(cancel, cmd, backend, spdBin)
+}
+
+func (s *OSSpeaker) detachLocked() (context.CancelFunc, *exec.Cmd, string, string) {
+	cancel := s.cancel
+	cmd := s.cmd
+	backend := s.backendName
+	spdBin := s.spdSayBin
+	s.cancel = nil
+	s.cmd = nil
+	s.backendName = ""
+	s.spdSayBin = ""
+	return cancel, cmd, backend, spdBin
+}
+
+func stopTTSProcess(cancel context.CancelFunc, cmd *exec.Cmd, backend, spdBin string) {
 	if cancel != nil {
 		cancel()
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
+	}
+	if backend == "spd-say" && spdBin != "" {
+		go func() {
+			ctx, c := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer c()
+			_ = exec.CommandContext(ctx, spdBin, "-C").Run()
+		}()
 	}
 }

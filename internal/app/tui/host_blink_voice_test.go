@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -261,6 +263,91 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
 		if !strings.Contains(outVoice, "Ctrl+Y voice") {
 			t.Fatalf("Gemini fast model should show idle voice hint in composer, got %q", outVoice)
+		}
+
+		// Calling voiceTranscriberInstance must NOT latch capability true after switching back to text-only.
+		_ = h.voiceTranscriberInstance()
+		snap2 := h.settings.Snapshot()
+		snap2.Models[setting.SlotBlink] = setting.ModelConfig{Model: "anthropic:api_key/claude-haiku-4-5"}
+		h.settings = setting.New(snap2)
+		if h.blinkVoiceAvailable() {
+			t.Fatal("capability gating latched true after switching away from Gemini")
+		}
+	})
+
+	t.Run("voiceTranscribing blocks double-Enter and paste/mouse cannot touch preserved draft", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		h.view.Composer.SetText("important draft")
+		h.voiceState = voiceTranscribing
+		h.syncVoiceComposer()
+
+		// Double-Enter during transcribing must be consumed without submitting draft.
+		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEnter}) {
+			t.Fatal("Enter during voiceTranscribing must be consumed")
+		}
+		if got := h.view.Composer.Text(); got != "important draft" {
+			t.Fatalf("draft mutated by Enter during transcribing: %q", got)
+		}
+		// Paste and mouse drag must be ignored while voiceIndicator is active.
+		if !h.view.Composer.HandlePaste(term.PasteEvent{Text: "injected"}) {
+			t.Fatal("HandlePaste should consume paste while voice is active")
+		}
+		if got := h.view.Composer.Text(); got != "important draft" {
+			t.Fatalf("draft mutated by paste during voice: %q", got)
+		}
+		_ = h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80)
+		h.view.Composer.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 0, Y: 0})
+		h.view.Composer.HandleMouse(term.MouseEvent{Type: term.MouseDrag, Button: term.MouseLeft, X: 10, Y: 0})
+		if sel := h.view.Composer.Selection(); sel != "" {
+			t.Fatalf("mouse drag selected voice indicator text: %q", sel)
+		}
+	})
+
+	t.Run("docked prompt opening mid-recording cancels hot mic", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.voiceTranscriber = &stubVoiceTranscriber{text: "hi"}
+
+		h.toggleBlinkVoice()
+		if h.voiceState != voiceRecording {
+			t.Fatalf("state = %v, want recording", h.voiceState)
+		}
+		// Simulate opening a docked approval prompt (engine is nil in unit test so
+		// exercise the cancellation path directly via cancelBlinkVoice / overlay guard).
+		h.view.Prompt.Set(chat.NewAnnotation(chat.AnnotationInfo, "approve?"))
+		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
+			t.Fatal("Ctrl+Y should cancel active recording even when docked prompt is active")
+		}
+		if !sess.cancelled || h.voiceState != voiceIdle {
+			t.Fatalf("expected hot mic cancelled: cancelled=%v state=%v", sess.cancelled, h.voiceState)
+		}
+	})
+
+	t.Run("Desk isolates blink.enabled and blink.speak from project settings", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		h.runOpts.DeskMode = setting.DeskModeHost
+		if err := setting.UpdateBlinkEnabledAt(true, setting.ScopeUser); err != nil {
+			t.Fatalf("UpdateBlinkEnabledAt: %v", err)
+		}
+		if err := setting.UpdateBlinkSpeakAt(true, setting.ScopeUser); err != nil {
+			t.Fatalf("UpdateBlinkSpeakAt: %v", err)
+		}
+		projDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(projDir, ".san"), 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"blink":{"enabled":false,"speak":false}}`), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		t.Chdir(projDir)
+		reloaded, err := setting.LoadForCwd(projDir)
+		if err != nil {
+			t.Fatalf("LoadForCwd: %v", err)
+		}
+		h.settings = setting.New(reloaded)
+		if !h.blinkEnabled() || !h.blinkSpeakEnabled() {
+			t.Fatalf("Desk leaked project blink override: enabled=%v speak=%v", h.blinkEnabled(), h.blinkSpeakEnabled())
 		}
 	})
 }

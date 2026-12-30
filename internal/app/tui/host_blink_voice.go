@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -23,6 +24,9 @@ const (
 )
 
 func (h *Host) blinkSpeakEnabled() bool {
+	if h.isDeskHost() {
+		return setting.UserBlinkSettings().SpeakEnabled()
+	}
 	return h.settings == nil || h.settings.BlinkSpeak()
 }
 
@@ -60,13 +64,15 @@ func (h *Host) blinkVoiceAvailable() bool {
 	return llm.SupportsBlinkVoice(h.blinkVoiceSettings())
 }
 
+// voiceTranscriberInstance returns an injected test transcriber or constructs a
+// fresh GeminiTranscriber on demand without latching h.voiceTranscriber non-nil.
 func (h *Host) voiceTranscriberInstance() blink.Transcriber {
-	if h.voiceTranscriber == nil {
-		h.voiceTranscriber = &blink.GeminiTranscriber{
-			Settings: h.blinkVoiceSettings,
-		}
+	if h.voiceTranscriber != nil {
+		return h.voiceTranscriber
 	}
-	return h.voiceTranscriber
+	return &blink.GeminiTranscriber{
+		Settings: h.blinkVoiceSettings,
+	}
 }
 
 func (h *Host) voiceSpeakerInstance() blink.Speaker {
@@ -104,7 +110,10 @@ func (h *Host) setBlinkSpeak(enable bool) {
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
-	if enable {
+	effective := h.blinkSpeakEnabled()
+	if effective != enable {
+		h.addAnnotation(chat.AnnotationWarning, "Saved Blink voice reply setting to user settings, but project settings currently override blink.speak.")
+	} else if enable {
 		h.addAnnotation(chat.AnnotationSuccess, "Blink voice replies on")
 	} else {
 		h.addAnnotation(chat.AnnotationInfo, "Blink voice replies off")
@@ -136,8 +145,12 @@ func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 			return true
 		}
 	case voiceTranscribing:
-		if e.Code == term.KeyEscape || key == "ctrl+c" {
+		switch {
+		case e.Code == term.KeyEscape || key == "ctrl+c":
 			h.cancelBlinkVoice("Voice transcription cancelled")
+			return true
+		default:
+			// Block stray keys (e.g. double-Enter) from submitting or mutating the hidden draft.
 			return true
 		}
 	}
@@ -155,6 +168,17 @@ func (h *Host) toggleBlinkVoice() {
 	}
 }
 
+func missingRecorderHint() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Voice recording requires ffmpeg (`brew install ffmpeg`) or sox (`brew install sox`)."
+	case "windows":
+		return "Voice recording requires ffmpeg (`winget install Gyan.FFmpeg`)."
+	default:
+		return "Voice recording requires sox, alsa-utils (arecord), or ffmpeg."
+	}
+}
+
 func (h *Host) startVoiceRecording() {
 	if !h.blinkEnabled() {
 		h.addAnnotation(chat.AnnotationInfo, "Enable Blink first (/blink on) to use voice.")
@@ -169,7 +193,7 @@ func (h *Host) startVoiceRecording() {
 	h.stopBlinkSpeech()
 	rec := h.voiceRecorderInstance()
 	if !rec.Available() {
-		h.addAnnotation(chat.AnnotationWarning, "Voice recording requires ffmpeg (`brew install ffmpeg`) or sox (`brew install sox`).")
+		h.addAnnotation(chat.AnnotationWarning, missingRecorderHint())
 		h.redraw()
 		return
 	}
@@ -180,6 +204,10 @@ func (h *Host) startVoiceRecording() {
 		return
 	}
 
+	if h.view != nil && h.view.Suggestions != nil {
+		h.view.Suggestions.Clear()
+	}
+	h.stopVoiceTicker()
 	h.voiceSeq++
 	seq := h.voiceSeq
 	h.voiceState = voiceRecording
@@ -187,18 +215,21 @@ func (h *Host) startVoiceRecording() {
 	h.voiceRecStart = time.Now()
 	h.voicePulse = false
 	h.syncVoiceComposer()
-	h.setVoiceStatus("")
+	h.clearVoiceStatus()
 
-	if h.engine != nil {
+	if h.isRunning() {
 		stopTick := make(chan struct{})
 		h.voiceTickStop = stopTick
 		owner := h.session
+		engineDone := h.engine.Done()
 		go func() {
 			ticker := time.NewTicker(500 * time.Millisecond)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-stopTick:
+					return
+				case <-engineDone:
 					return
 				case <-ticker.C:
 					h.engine.Update(func() {
@@ -265,7 +296,33 @@ func (h *Host) syncVoiceComposer() {
 	}
 }
 
-func (h *Host) setVoiceStatus(msg string) {
+// syncVoiceCapability reconciles active voice state and composer hints after
+// model/provider/settings/workspace changes.
+func (h *Host) syncVoiceCapability() {
+	if !h.blinkVoiceAvailable() {
+		h.stopAllBlinkVoice()
+		return
+	}
+	h.syncVoiceComposer()
+}
+
+func (h *Host) clearVoiceStatus() {
+	h.statusSeq++
+	h.statusMsg = ""
+	h.refreshStatus()
+	h.redraw()
+}
+
+func (h *Host) showVoiceStatus(msg string) {
+	if msg == "" {
+		h.clearVoiceStatus()
+		return
+	}
+	if h.isRunning() {
+		h.showStatus(msg)
+		return
+	}
+	h.statusSeq++
 	h.statusMsg = msg
 	h.refreshStatus()
 	h.redraw()
@@ -309,7 +366,7 @@ func (h *Host) stopAndTranscribeVoice() {
 			h.voiceState = voiceIdle
 			h.voiceCancel = nil
 			h.syncVoiceComposer()
-			h.setVoiceStatus("")
+			h.clearVoiceStatus()
 
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
@@ -320,19 +377,19 @@ func (h *Host) stopAndTranscribeVoice() {
 			}
 			text = strings.TrimSpace(text)
 			if text == "" {
-				h.setVoiceStatus("No speech detected")
+				h.showVoiceStatus("No speech detected")
 				return
 			}
 			h.submitVoiceTranscript(text)
 		}
-		if h.engine != nil {
+		if h.isRunning() {
 			h.engine.Update(finish)
 		} else {
 			finish()
 		}
 	}
 
-	if h.engine == nil {
+	if !h.isRunning() {
 		run()
 		return
 	}
@@ -345,15 +402,14 @@ func (h *Host) submitVoiceTranscript(text string) {
 		return
 	}
 	h.stopBlinkSpeech()
-	h.voiceOriginNext = true
-	defer func() { h.voiceOriginNext = false }()
+	h.clearPromptSuggestion()
 
 	if h.handleDeskDirectSubmission(text) {
 		h.recordInputHistory(text, true)
 		return
 	}
 	if h.foregroundBusy() {
-		if !strings.HasPrefix(text, "/") && h.handleBusyBlink(text) {
+		if !strings.HasPrefix(text, "/") && h.handleBusyBlink(text, true) {
 			return
 		}
 		h.pendingQueue.push(text, nil)
@@ -361,10 +417,13 @@ func (h *Host) submitVoiceTranscript(text string) {
 		h.redraw()
 		return
 	}
-	h.executeSubmission(text, true)
+	h.executeSubmissionWithVoice(text, true, false, true)
 }
 
 func (h *Host) cancelBlinkVoice(statusMsg string) {
+	if h.voiceState == voiceIdle && h.voiceRec == nil && h.voiceCancel == nil {
+		return
+	}
 	h.stopVoiceTicker()
 	h.voiceSeq++
 	if h.voiceRec != nil {
@@ -378,7 +437,11 @@ func (h *Host) cancelBlinkVoice(statusMsg string) {
 	}
 	h.voiceState = voiceIdle
 	h.syncVoiceComposer()
-	h.setVoiceStatus(statusMsg)
+	if statusMsg != "" {
+		h.showVoiceStatus(statusMsg)
+	} else {
+		h.redraw()
+	}
 }
 
 func (h *Host) stopAllBlinkVoice() {

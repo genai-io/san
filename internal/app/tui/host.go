@@ -141,7 +141,6 @@ type Host struct {
 	voiceTickStop             chan struct{}
 	voiceCancel               context.CancelFunc
 	voiceSeq                  uint64
-	voiceOriginNext           bool
 	voiceRecorder             blink.Recorder
 	voiceTranscriber          blink.Transcriber
 	voiceSpeaker              blink.Speaker
@@ -747,6 +746,11 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// While a modal overlay or docked turn prompt is active, let it receive
 	// keys directly (including Ctrl+C on docked Approval/Question prompts so
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
+	// Still allow Ctrl+Y to cancel an active voice session as defense-in-depth.
+	if (h.promptActive() || h.activeOverlay != nil) && h.voiceState != voiceIdle && strings.EqualFold(e.String(), "ctrl+y") {
+		h.cancelBlinkVoice("Recording cancelled")
+		return true
+	}
 	if h.promptActive() {
 		if h.handleDeskPromptActiveKey(e) {
 			return true
@@ -1468,6 +1472,9 @@ func (h *Host) persistAnnotation(text string) {
 }
 
 func (h *Host) showOverlay(comp tui.Component, opts tui.OverlayOptions) {
+	if h.voiceState == voiceRecording {
+		h.cancelBlinkVoice("")
+	}
 	h.dismissOverlay()
 	if h.view != nil && h.view.Suggestions != nil {
 		h.view.Suggestions.Clear()
@@ -1550,6 +1557,9 @@ func (h *Host) promptActive() bool {
 }
 
 func (h *Host) showDockedPrompt(comp tui.Component) {
+	if h.voiceState == voiceRecording {
+		h.cancelBlinkVoice("Recording cancelled")
+	}
 	h.dismissOverlay()
 	if h.view == nil || h.view.Prompt == nil {
 		return

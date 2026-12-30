@@ -407,6 +407,9 @@ func TestHostBusyBlinkReplySteerAndFallback(t *testing.T) {
 func TestDeskModelIsolationAndBlinkSupport(t *testing.T) {
 	h := newBlinkTestHost(t, &stubBlinkBackend{})
 	h.runOpts.DeskMode = setting.DeskModeHost
+	if err := setting.UpdateBlinkEnabledAt(true, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateBlinkEnabledAt: %v", err)
+	}
 
 	if !h.blinkEnabled() {
 		t.Fatal("Blink should be enabled inside san desk")

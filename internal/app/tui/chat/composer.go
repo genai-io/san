@@ -195,6 +195,9 @@ func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
 	if c.voiceIndicator == v {
 		return
 	}
+	if v.Active {
+		c.ClearSelection()
+	}
 	c.voiceIndicator = v
 	c.editor.Changed()
 }
@@ -211,6 +214,9 @@ func (c *Composer) SetVoiceReadyHint(hint string) {
 }
 
 func (c *Composer) HandlePaste(e term.PasteEvent) bool {
+	if c.voiceIndicator.Active {
+		return true
+	}
 	c.ClearSelection()
 	c.ghostSuggestion = ""
 	if e.Text == "" {
@@ -266,6 +272,9 @@ func (c *Composer) ClearSelection() {
 }
 
 func (c *Composer) HandleMouse(e term.MouseEvent) tui.MouseResult {
+	if c.voiceIndicator.Active {
+		return tui.MouseResult{}
+	}
 	if len(c.renderedLines) == 0 || c.editor.Text() == "" {
 		if e.Type == term.MousePress && e.Button == term.MouseLeft {
 			c.ClearSelection()

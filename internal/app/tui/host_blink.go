@@ -23,6 +23,9 @@ import (
 const maxBlinkExchanges = 2
 
 func (h *Host) blinkEnabled() bool {
+	if h.isDeskHost() {
+		return setting.UserBlinkSettings().IsEnabled()
+	}
 	return h.settings != nil && h.settings.BlinkEnabled()
 }
 
@@ -275,7 +278,7 @@ func (h *Host) attachBlinkReminder() {
 	}
 }
 
-func (h *Host) handleBusyBlink(text string) bool {
+func (h *Host) handleBusyBlink(text string, voiceOrigin ...bool) bool {
 	if !h.blinkEnabled() || h.routing || h.hasPendingImages(text) {
 		return false
 	}
@@ -290,10 +293,10 @@ func (h *Host) handleBusyBlink(text string) bool {
 	}
 	owner := h.session
 	startTurnCount := h.routeState.TurnCount
-	speakReply := h.voiceOriginNext
+	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
 	h.blinkBusySeq++
 	seq := h.blinkBusySeq
-	h.recordInputHistory(text, false)
+	h.recordInputHistory(text, speakReply)
 	if h.engine != nil {
 		h.showStatus("Blink…")
 	}
@@ -426,7 +429,7 @@ func (h *Host) handleBusyBlink(text string) bool {
 	return true
 }
 
-func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachment, onDelegate func(preRouted *llm.ResolvedModel)) bool {
+func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachment, onDelegate func(preRouted *llm.ResolvedModel), voiceOrigin ...bool) bool {
 	if !h.blinkEnabled() {
 		return false
 	}
@@ -493,7 +496,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 	blinkCtx, blinkCancel := context.WithCancel(h.sessionBackgroundContext())
 	h.routeSeq++
 	seq := h.routeSeq
-	speakReply := h.voiceOriginNext
+	speakReply := len(voiceOrigin) > 0 && voiceOrigin[0]
 	h.routing = true
 	h.routeCancel = blinkCancel
 	h.routeCleanup = discardCard

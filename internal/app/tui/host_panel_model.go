@@ -475,6 +475,7 @@ func (h *Host) openModelPicker() {
 			picker.Reload(c, p)
 			picker.SetAutoConfig(h.buildAutoPoolConfig())
 			picker.SetStatus(status, isErr)
+			h.syncVoiceCapability()
 			h.refreshStatus()
 			h.engine.RequestRender()
 		})
@@ -622,11 +623,7 @@ func (h *Host) openModelPicker() {
 				if setting.IsAutoModel(h.activeRoute) && h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
 					_ = h.activateAutoMain()
 				}
-				if !h.blinkVoiceAvailable() {
-					h.stopAllBlinkVoice()
-				} else {
-					h.syncVoiceComposer()
-				}
+				h.syncVoiceCapability()
 			case setting.SlotSubagent:
 				h.reconfigureAgentTool()
 				if h.reminders != nil {
@@ -749,6 +746,7 @@ func (h *Host) openModelPicker() {
 					picker.Reload(c, p)
 					picker.SetAutoConfig(h.buildAutoPoolConfig())
 					picker.SetStatus(fmt.Sprintf("Disconnected %s", llm.ProviderDisplayName(pid)), false)
+					h.syncVoiceCapability()
 					h.refreshStatus()
 					h.engine.RequestRender()
 				})

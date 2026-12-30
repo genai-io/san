@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
 
@@ -30,7 +32,7 @@ const (
 const geminiAudioTranscribePrompt = `Transcribe the user's speech accurately.
 Preserve programming identifiers, CLI commands, file paths, and mixed Chinese/English technical terms verbatim.
 Output ONLY the transcript text with no markdown, timestamps, or commentary.
-If the audio contains only silence or background noise with no intelligible speech, output an empty string.`
+If the audio contains only silence or background noise with no intelligible speech, output nothing.`
 
 // AudioTarget identifies the resolved audio-capable fast model endpoint.
 type AudioTarget struct {
@@ -47,23 +49,61 @@ type AudioTranscription struct {
 }
 
 var (
-	audioHTTPClient = &http.Client{Timeout: audioTranscribeTimeout}
-	vertexTokenFunc = defaultVertexAccessToken
+	audioHTTPClient  = &http.Client{Timeout: audioTranscribeTimeout}
+	vertexTokenFunc  = defaultVertexAccessToken
+	hasVertexADCFunc = HasVertexADC
+
+	vertexTSMu sync.Mutex
+	vertexTS   oauth2.TokenSource
 )
 
+func cachedVertexTokenSource() (oauth2.TokenSource, error) {
+	vertexTSMu.Lock()
+	defer vertexTSMu.Unlock()
+	if vertexTS != nil {
+		return vertexTS, nil
+	}
+	ts, err := google.DefaultTokenSource(context.Background(), vertexCloudScope)
+	if err != nil {
+		return nil, fmt.Errorf("vertex ADC token source: %w", err)
+	}
+	vertexTS = ts
+	return ts, nil
+}
+
 func defaultVertexAccessToken(ctx context.Context) (string, error) {
-	ts, err := google.DefaultTokenSource(ctx, vertexCloudScope)
-	if err != nil {
-		return "", fmt.Errorf("vertex ADC token source: %w", err)
+	tokCtx, cancel := context.WithTimeout(ctx, audioTranscribeTimeout)
+	defer cancel()
+
+	type tokenResult struct {
+		tok string
+		err error
 	}
-	tok, err := ts.Token()
-	if err != nil {
-		return "", fmt.Errorf("vertex ADC token: %w", err)
+	ch := make(chan tokenResult, 1)
+	go func() {
+		ts, err := cachedVertexTokenSource()
+		if err != nil {
+			ch <- tokenResult{err: err}
+			return
+		}
+		tok, err := ts.Token()
+		if err != nil {
+			ch <- tokenResult{err: fmt.Errorf("vertex ADC token: %w", err)}
+			return
+		}
+		if strings.TrimSpace(tok.AccessToken) == "" {
+			ch <- tokenResult{err: errors.New("vertex ADC returned empty access token")}
+			return
+		}
+		ch <- tokenResult{tok: tok.AccessToken}
+	}()
+
+	select {
+	case res := <-ch:
+		return res.tok, res.err
+	case <-tokCtx.Done():
+		return "", fmt.Errorf("vertex ADC token: %w", tokCtx.Err())
 	}
-	if strings.TrimSpace(tok.AccessToken) == "" {
-		return "", errors.New("vertex ADC returned empty access token")
-	}
-	return tok.AccessToken, nil
 }
 
 // SupportsBlinkVoice reports whether the currently configured Fast model
@@ -114,6 +154,9 @@ func ResolveBlinkAudioTarget(cfg *setting.Data) (AudioTarget, error) {
 		if resolveVertexImageProject() == "" {
 			return AudioTarget{}, errors.New("GOOGLE_CLOUD_PROJECT is not set for Vertex Gemini voice input")
 		}
+		if !hasVertexADCFunc() {
+			return AudioTarget{}, errors.New("Google ADC credentials not found; run `gcloud auth application-default login` for Vertex voice input")
+		}
 		return AudioTarget{
 			Provider: providerKey(Google, AuthVertex),
 			ModelID:  modelID,
@@ -130,7 +173,7 @@ func isAudioCapableGeminiModel(vendorID, modelID string) bool {
 	if !strings.HasPrefix(lower, "gemini") {
 		return false
 	}
-	if strings.Contains(lower, "image") || strings.Contains(lower, "embedding") || strings.Contains(lower, "tts") {
+	if strings.Contains(lower, "image") || strings.Contains(lower, "embedding") || strings.Contains(lower, "tts") || strings.Contains(lower, "computer-use") {
 		return false
 	}
 	if l, ok := loadedModelData()[vendorID]; ok {
@@ -139,6 +182,13 @@ func isAudioCapableGeminiModel(vendorID, modelID string) bool {
 		}
 	}
 	return true
+}
+
+func geminiVendorIDForAPI(api ai.API) string {
+	if api == ai.APIGoogleVertex {
+		return "google-vertex"
+	}
+	return "google"
 }
 
 // TranscribeAudio sends raw audio bytes (e.g. audio/wav) to the audio-capable
@@ -161,7 +211,7 @@ func TranscribeAudio(ctx context.Context, cfg *setting.Data, audio []byte, mimeT
 		return AudioTranscription{}, err
 	}
 
-	reqBody := buildGeminiAudioRequestBody(target.ModelID, audio, mimeType)
+	reqBody := buildGeminiAudioRequestBody(geminiVendorIDForAPI(target.API), target.ModelID, audio, mimeType)
 	rawReq, err := json.Marshal(reqBody)
 	if err != nil {
 		return AudioTranscription{}, fmt.Errorf("marshal audio request: %w", err)
@@ -210,6 +260,7 @@ func buildGeminiAudioEndpoint(ctx context.Context, target AudioTarget) (string, 
 			return "", nil, errors.New("GOOGLE_API_KEY is not set")
 		}
 		base := strings.TrimRight(cmp.Or(secret.Resolve("GOOGLE_BASE_URL"), secret.Resolve("GEMINI_BASE_URL"), defaultGeminiBaseURL), "/")
+		base = strings.TrimSuffix(base, "/v1beta")
 		endpoint := fmt.Sprintf("%s/v1beta/models/%s:generateContent", base, escapedModel)
 		return endpoint, map[string]string{"x-goog-api-key": key}, nil
 
@@ -218,12 +269,12 @@ func buildGeminiAudioEndpoint(ctx context.Context, target AudioTarget) (string, 
 		if project == "" {
 			return "", nil, errors.New("GOOGLE_CLOUD_PROJECT is not set")
 		}
-		region := resolveVertexImageRegion()
+		region := strings.TrimSpace(resolveVertexImageRegion())
 		host := "https://aiplatform.googleapis.com"
-		if region != "" && region != "global" {
-			host = fmt.Sprintf("https://%s-aiplatform.googleapis.com", region)
-		} else {
+		if region == "" || strings.EqualFold(region, "global") {
 			region = "global"
+		} else {
+			host = fmt.Sprintf("https://%s-aiplatform.googleapis.com", region)
 		}
 		tok, err := vertexTokenFunc(ctx)
 		if err != nil {
@@ -238,14 +289,47 @@ func buildGeminiAudioEndpoint(ctx context.Context, target AudioTarget) (string, 
 	}
 }
 
-func buildGeminiAudioRequestBody(modelID string, audio []byte, mimeType string) map[string]any {
+func buildGeminiAudioRequestBody(vendorID, modelID string, audio []byte, mimeType string) map[string]any {
 	genCfg := map[string]any{
 		"temperature":     0,
 		"maxOutputTokens": 512,
 	}
-	if strings.Contains(strings.ToLower(modelID), "2.5") {
-		genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
+
+	canDisableThinking := false
+	supportsMinimalLevel := false
+	inCatalog := false
+	if l, ok := loadedModelData()[vendorID]; ok {
+		if spec, found := l.find(modelID); found {
+			inCatalog = true
+			for _, opt := range spec.ReasoningOptions {
+				switch strings.ToLower(strings.TrimSpace(opt.Type)) {
+				case "toggle":
+					canDisableThinking = true
+				case "level", "effort":
+					if slices.ContainsFunc(opt.Values, func(v string) bool { return strings.EqualFold(v, "minimal") }) {
+						supportsMinimalLevel = true
+					}
+				}
+			}
+		}
 	}
+	lower := strings.ToLower(modelID)
+	if !inCatalog && strings.Contains(lower, "2.5-flash") {
+		canDisableThinking = true
+	}
+
+	switch {
+	case canDisableThinking:
+		genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
+	case supportsMinimalLevel:
+		genCfg["thinkingConfig"] = map[string]any{"thinkingLevel": "minimal"}
+		genCfg["maxOutputTokens"] = 1024
+	case strings.Contains(lower, "2.5-pro") || strings.Contains(lower, "gemini-3"):
+		// Always-thinking models spend maxOutputTokens on reasoning first;
+		// give enough headroom so thinking does not starve the transcript.
+		genCfg["maxOutputTokens"] = 2048
+	}
+
 	return map[string]any{
 		"systemInstruction": map[string]any{
 			"parts": []map[string]any{{"text": geminiAudioTranscribePrompt}},
@@ -270,8 +354,12 @@ func buildGeminiAudioRequestBody(modelID string, audio []byte, mimeType string) 
 
 func parseGeminiAudioTranscript(body []byte) (string, error) {
 	var parsed struct {
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
 		Candidates []struct {
-			Content struct {
+			FinishReason string `json:"finishReason"`
+			Content      struct {
 				Parts []struct {
 					Text    string `json:"text"`
 					Thought bool   `json:"thought"`
@@ -282,15 +370,25 @@ func parseGeminiAudioTranscript(body []byte) (string, error) {
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", fmt.Errorf("parse gemini audio response: %w", err)
 	}
+	if reason := strings.TrimSpace(parsed.PromptFeedback.BlockReason); reason != "" {
+		return "", fmt.Errorf("gemini audio request blocked (%s)", reason)
+	}
 	if len(parsed.Candidates) == 0 {
 		return "", nil
 	}
+	cand := parsed.Candidates[0]
 	var sb strings.Builder
-	for _, p := range parsed.Candidates[0].Content.Parts {
+	for _, p := range cand.Content.Parts {
 		if p.Thought || p.Text == "" {
 			continue
 		}
 		sb.WriteString(p.Text)
+	}
+	if sb.Len() == 0 {
+		switch strings.ToUpper(strings.TrimSpace(cand.FinishReason)) {
+		case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MAX_TOKENS":
+			return "", fmt.Errorf("gemini audio transcription stopped (%s)", cand.FinishReason)
+		}
 	}
 	return sb.String(), nil
 }
@@ -305,8 +403,8 @@ func parseGeminiErrorMessage(body []byte) string {
 		return strings.TrimSpace(parsed.Error.Message)
 	}
 	msg := strings.TrimSpace(string(body))
-	if len(msg) > 200 {
-		msg = msg[:200] + "…"
+	if runes := []rune(msg); len(runes) > 200 {
+		msg = string(runes[:200]) + "…"
 	}
 	return msg
 }
@@ -314,7 +412,7 @@ func parseGeminiErrorMessage(body []byte) string {
 func cleanTranscript(raw string) string {
 	s := strings.TrimSpace(raw)
 	switch strings.ToLower(s) {
-	case "", "[silence]", "(silence)", "[no speech]", "(no speech)", "[inaudible]", "(inaudible)", "silence":
+	case "", `""`, `''`, "[silence]", "(silence)", "[no speech]", "(no speech)", "[inaudible]", "(inaudible)", "silence":
 		return ""
 	}
 	return s

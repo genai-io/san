@@ -731,6 +731,7 @@ func (h *Host) applyWorkspaceCwdChange(newCWD string) bool {
 	if h.settings != nil {
 		_ = h.settings.Reload(normalized)
 	}
+	h.syncVoiceCapability()
 	if h.plugins != nil {
 		_ = h.plugins.Load(context.Background(), normalized)
 	}
