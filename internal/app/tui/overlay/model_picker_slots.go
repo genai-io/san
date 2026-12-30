@@ -33,13 +33,13 @@ var configurableModelSlots = []slotMeta{
 	{slot: setting.SlotImage, label: "Image", desc: "Image generation & editing model (GenerateImage tool).", section: "General"},
 	{slot: setting.SlotDesk, label: "Desk", desc: "Independent model for san desk (Auto or specific model; never overwrites project Main).", section: "General"},
 
-	{slot: setting.SlotReflect, label: "Default", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
+	{slot: setting.SlotReflect, label: "Reflect", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
 	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true},
 	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true},
 
-	{slot: setting.SlotAutopilot, label: "Default", pickerName: "Autopilot", desc: "Default model for Judge and Steer.", section: "Autopilot"},
+	{slot: setting.SlotAutopilot, label: "Autopilot", pickerName: "Autopilot", desc: "Default model for Judge and Steer.", section: "Autopilot"},
 	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true},
 	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true},
 
@@ -215,10 +215,11 @@ func (m *ModelPicker) rebuildSlotRows() {
 	if m.autoCfg.DeskMode {
 		currentHeading = "Current (Desk)"
 	}
-	m.slotRows = append(m.slotRows,
-		slotListRow{kind: slotRowSection, title: currentHeading},
-		slotListRow{kind: slotRowCurrent, title: mainLabel},
-	)
+	m.slotRows = append(m.slotRows, slotListRow{
+		kind:     slotRowCurrent,
+		title:    currentHeading,
+		subtitle: mainLabel,
+	})
 
 	slots := configurableModelSlots
 	if m.autoCfg.DeskMode {
@@ -236,7 +237,6 @@ func (m *ModelPicker) rebuildSlotRows() {
 		slots = deskSlots
 	}
 
-	lastSection := ""
 	for _, meta := range slots {
 		cfg := m.slotConfig(meta.slot)
 		if meta.onlyIfSet {
@@ -248,13 +248,6 @@ func (m *ModelPicker) rebuildSlotRows() {
 			} else if !m.shownOptionalSlots[meta.slot] {
 				continue
 			}
-		}
-		if meta.section != lastSection {
-			m.slotRows = append(m.slotRows, slotListRow{
-				kind:  slotRowSection,
-				title: meta.section,
-			})
-			lastSection = meta.section
 		}
 		m.slotRows = append(m.slotRows, slotListRow{
 			kind: slotRowSlot,
@@ -1127,7 +1120,8 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 			body = append(body, ansi.Truncate(hdr, w, "…"))
 
 		case slotRowCurrent:
-			line := "    " + th.Fg(th.Text, r.title)
+			paddedTitle := ansi.PadRight(ansi.Truncate(r.title, labelColW, "…"), labelColW)
+			line := "    " + th.Fg(th.Focus, "◈") + "  " + th.Style().Fg(th.Muted).Bold().Render(paddedTitle) + "  " + th.Fg(th.Text, r.subtitle)
 			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case slotRowSlot:

@@ -391,8 +391,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
 		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
 	}
-	if !strings.Contains(rolesView, "Current (Main)") || !strings.Contains(rolesView, "Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "General") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
-		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
+	if !strings.Contains(rolesView, "Current (Main)  Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+		t.Fatalf("expected flat Roles tab with Current (Main) row and Subagents auto row:\n%s", rolesView)
 	}
 	if !strings.Contains(rolesView, "│  Subagents") || !strings.Contains(rolesView, "●  Auto") || !strings.Contains(rolesView, "Gemini 4 Neon") {
 		t.Fatalf("expected Roles right-hand live inline model picker pane:\n%s", rolesView)
