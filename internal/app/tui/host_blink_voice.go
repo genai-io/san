@@ -122,6 +122,39 @@ func (h *Host) setBlinkSpeak(enable bool) {
 	h.redraw()
 }
 
+func (h *Host) handleVoiceCommand(rawArgs string) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(rawArgs)))
+	if len(fields) == 0 {
+		h.toggleBlinkVoice()
+		return
+	}
+	switch fields[0] {
+	case "start", "toggle", "on", "mic", "ptt":
+		h.toggleBlinkVoice()
+	case "stop", "cancel", "off":
+		if h.voiceState != voiceIdle {
+			h.cancelBlinkVoice("Recording cancelled")
+		} else {
+			h.stopBlinkSpeech()
+		}
+	case "speak", "tts":
+		if len(fields) == 1 {
+			h.setBlinkSpeak(!h.blinkSpeakEnabled())
+			return
+		}
+		switch fields[1] {
+		case "on", "enable":
+			h.setBlinkSpeak(true)
+		case "off", "disable":
+			h.setBlinkSpeak(false)
+		default:
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /voice speak [on|off]")
+		}
+	default:
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [speak on|off]")
+	}
+}
+
 func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 	key := strings.ToLower(e.String())
 	if key == "ctrl+y" {
@@ -135,7 +168,10 @@ func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 	case voiceRecording:
 		switch {
 		case e.Code == term.KeyEnter && !e.Mod.Has(term.ModShift) && !e.Mod.Has(term.ModAlt):
-			h.stopAndTranscribeVoice()
+			h.stopAndTranscribeVoice(false)
+			return true
+		case e.Code == term.KeyTab && !e.Mod.Has(term.ModShift):
+			h.stopAndTranscribeVoice(true)
 			return true
 		case e.Code == term.KeyEscape || key == "ctrl+c":
 			h.cancelBlinkVoice("Recording cancelled")
@@ -162,7 +198,7 @@ func (h *Host) toggleBlinkVoice() {
 	case voiceIdle:
 		h.startVoiceRecording()
 	case voiceRecording:
-		h.stopAndTranscribeVoice()
+		h.stopAndTranscribeVoice(false)
 	case voiceTranscribing:
 		h.cancelBlinkVoice("Voice transcription cancelled")
 	}
@@ -237,7 +273,7 @@ func (h *Host) startVoiceRecording() {
 							return
 						}
 						if time.Since(h.voiceRecStart) >= blink.MaxVoiceRecordDuration {
-							h.stopAndTranscribeVoice()
+							h.stopAndTranscribeVoice(false)
 							return
 						}
 						h.voicePulse = !h.voicePulse
@@ -277,19 +313,23 @@ func (h *Host) syncVoiceComposer() {
 			Recording: true,
 			Badge:     fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
 			Label:     "Listening…",
-			Hint:      "Ctrl+Y / Enter send · Esc cancel",
+			Hint:      "Enter send · Tab fill · Esc cancel",
 		})
 	case voiceTranscribing:
+		label := "Transcribing…"
+		if h.voiceFillDraft {
+			label = "Transcribing to input…"
+		}
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
 			Active: true,
 			Badge:  "◐ Voice",
-			Label:  "Transcribing…",
+			Label:  label,
 			Hint:   "Esc cancel",
 		})
 	default:
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
 		if h.blinkVoiceAvailable() {
-			h.view.Composer.SetVoiceReadyHint("Ctrl+Y voice")
+			h.view.Composer.SetVoiceReadyHint("◎ Ctrl+Y voice")
 		} else {
 			h.view.Composer.SetVoiceReadyHint("")
 		}
@@ -328,7 +368,7 @@ func (h *Host) showVoiceStatus(msg string) {
 	h.redraw()
 }
 
-func (h *Host) stopAndTranscribeVoice() {
+func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 	if h.voiceState != voiceRecording || h.voiceRec == nil {
 		return
 	}
@@ -341,6 +381,7 @@ func (h *Host) stopAndTranscribeVoice() {
 
 	transCtx, cancel := context.WithCancel(h.sessionBackgroundContext())
 	h.voiceState = voiceTranscribing
+	h.voiceFillDraft = fillDraft
 	h.voiceCancel = cancel
 	h.syncVoiceComposer()
 	h.redraw()
@@ -363,7 +404,9 @@ func (h *Host) stopAndTranscribeVoice() {
 			if h.session != owner || h.voiceSeq != seq {
 				return
 			}
+			fill := h.voiceFillDraft
 			h.voiceState = voiceIdle
+			h.voiceFillDraft = false
 			h.voiceCancel = nil
 			h.syncVoiceComposer()
 			h.clearVoiceStatus()
@@ -380,6 +423,10 @@ func (h *Host) stopAndTranscribeVoice() {
 				h.showVoiceStatus("No speech detected")
 				return
 			}
+			if fill {
+				h.fillComposerWithVoiceTranscript(text)
+				return
+			}
 			h.submitVoiceTranscript(text)
 		}
 		if h.isRunning() {
@@ -394,6 +441,23 @@ func (h *Host) stopAndTranscribeVoice() {
 		return
 	}
 	go run()
+}
+
+func (h *Host) fillComposerWithVoiceTranscript(text string) {
+	if h.view == nil || h.view.Composer == nil {
+		return
+	}
+	existing := h.view.Composer.Text()
+	if strings.TrimSpace(existing) == "" {
+		h.view.Composer.SetText(text)
+	} else {
+		sep := " "
+		if strings.HasSuffix(existing, " ") || strings.HasSuffix(existing, "\n") {
+			sep = ""
+		}
+		h.view.Composer.SetText(existing + sep + text)
+	}
+	h.redraw()
 }
 
 func (h *Host) submitVoiceTranscript(text string) {
@@ -436,6 +500,7 @@ func (h *Host) cancelBlinkVoice(statusMsg string) {
 		h.voiceCancel = nil
 	}
 	h.voiceState = voiceIdle
+	h.voiceFillDraft = false
 	h.syncVoiceComposer()
 	if statusMsg != "" {
 		h.showVoiceStatus(statusMsg)
@@ -458,5 +523,6 @@ func (h *Host) stopAllBlinkVoice() {
 		h.voiceCancel = nil
 	}
 	h.voiceState = voiceIdle
+	h.voiceFillDraft = false
 	h.syncVoiceComposer()
 }

@@ -534,17 +534,26 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		if c.voiceIndicator.Recording {
 			badgeStyle = th.Style().Fg(th.Error).Bold()
 		}
-		var b strings.Builder
-		b.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
+		var left strings.Builder
+		left.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
 		if c.voiceIndicator.Label != "" {
-			b.WriteString("  ")
-			b.WriteString(th.Fg(th.TextBright, c.voiceIndicator.Label))
+			left.WriteString("  ")
+			left.WriteString(th.Fg(th.TextBright, c.voiceIndicator.Label))
 		}
+		leftStr := left.String()
+		row := leftStr
 		if c.voiceIndicator.Hint != "" {
-			b.WriteString("  ")
-			b.WriteString(th.Fg(th.Dim, "·  "+c.voiceIndicator.Hint))
+			hintPlain := c.voiceIndicator.Hint
+			hintStyled := th.Fg(th.Dim, hintPlain)
+			// Right-align controls with 1-col trailing margin when space allows,
+			// mirroring the idle ◎ Ctrl+Y voice right-edge placement.
+			if gap := width - ansi.Width(leftStr) - ansi.Width(hintPlain) - 1; gap >= 3 {
+				row = leftStr + strings.Repeat(" ", gap) + hintStyled
+			} else {
+				row = leftStr + "  " + th.Fg(th.Dim, "· "+hintPlain)
+			}
 		}
-		row := ansi.Truncate(b.String(), max(1, width), "…")
+		row = ansi.Truncate(row, max(1, width), "…")
 		c.promptWidth = 0
 		c.renderedLines = append(c.renderedLines[:0], row)
 		return []string{row}
@@ -566,9 +575,6 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		hint := c.missionOffer
 		if hint == "" && c.ghostSuggestion != "" {
 			hint = c.ghostSuggestion
-		}
-		if hint == "" && c.voiceReadyHint != "" {
-			hint = c.voiceReadyHint
 		}
 		if hint != "" && len(lines) > 0 {
 			promptW := ansi.Width(userPromptGlyph)
@@ -595,6 +601,16 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	}
 	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
 	c.renderedLines = append(c.renderedLines[:0], lines...)
+	if !c.selection.active && c.voiceReadyHint != "" && len(lines) == 1 {
+		leftW := ansi.Width(lines[0])
+		hintW := ansi.Width(c.voiceReadyHint) + 1
+		if gap := width - leftW - hintW; gap >= 3 {
+			out := make([]string, len(lines))
+			copy(out, lines)
+			out[0] = lines[0] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, c.voiceReadyHint)
+			return out
+		}
+	}
 	if !c.selection.active || len(lines) == 0 {
 		return lines
 	}
@@ -617,6 +633,14 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		}
 	}
 	return out
+}
+
+func styleVoiceReadyHint(th *theme.Theme, hint string) string {
+	// Style "◎ Ctrl+Y voice" with a subtle icon + muted shortcut key + dim label.
+	if before, after, ok := strings.Cut(hint, " voice"); ok {
+		return th.Fg(th.Muted, before) + th.Fg(th.Dim, " voice"+after)
+	}
+	return th.Fg(th.Dim, hint)
 }
 
 func composerSelectionPrefix(th *theme.Theme) string {

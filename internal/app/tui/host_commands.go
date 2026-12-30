@@ -373,6 +373,10 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleBlinkCommand(args)
 		return true
 
+	case "voice":
+		h.handleVoiceCommand(args)
+		return true
+
 	case "recap":
 		h.handleRecapCommand()
 		return true

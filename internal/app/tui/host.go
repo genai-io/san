@@ -138,6 +138,7 @@ type Host struct {
 	voiceRec                  blink.RecordingSession
 	voiceRecStart             time.Time
 	voicePulse                bool
+	voiceFillDraft            bool
 	voiceTickStop             chan struct{}
 	voiceCancel               context.CancelFunc
 	voiceSeq                  uint64

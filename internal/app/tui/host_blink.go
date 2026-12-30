@@ -24,9 +24,20 @@ const maxBlinkExchanges = 2
 
 func (h *Host) blinkEnabled() bool {
 	if h.isDeskHost() {
-		return setting.UserBlinkSettings().IsEnabled()
+		bs := setting.UserBlinkSettings()
+		if bs.Enabled != nil {
+			return *bs.Enabled
+		}
+		return setting.IsAutoModel(h.activeRoute)
 	}
-	return h.settings != nil && h.settings.BlinkEnabled()
+	if h.settings == nil {
+		return false
+	}
+	snap := h.settings.Snapshot()
+	if snap.Blink.Enabled != nil {
+		return *snap.Blink.Enabled
+	}
+	return setting.IsAutoModel(h.activeRoute)
 }
 
 func (h *Host) resolveBlinkTarget() (llm.ResolvedModel, bool) {

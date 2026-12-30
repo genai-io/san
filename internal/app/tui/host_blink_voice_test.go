@@ -261,9 +261,19 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.syncVoiceComposer()
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if !strings.Contains(outVoice, "Ctrl+Y voice") {
-			t.Fatalf("Gemini fast model should show idle voice hint in composer, got %q", outVoice)
+		if !strings.Contains(outVoice, "◎ Ctrl+Y voice") {
+			t.Fatalf("Gemini fast model should show right-aligned voice hint in composer, got %q", outVoice)
 		}
+		if idx := strings.Index(outVoice, "◎ Ctrl+Y voice"); idx < 50 {
+			t.Fatalf("expected ◎ Ctrl+Y voice right-aligned near right edge (width 80), got index %d in %q", idx, outVoice)
+		}
+		// Long user text gracefully hides the right-aligned badge to avoid collision.
+		h.view.Composer.SetText(strings.Repeat("a", 70))
+		longOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+		if strings.Contains(longOut, "Ctrl+Y voice") {
+			t.Fatalf("expected right-aligned hint to yield when input nears right edge, got %q", longOut)
+		}
+		h.view.Composer.SetText("")
 
 		// Calling voiceTranscriberInstance must NOT latch capability true after switching back to text-only.
 		_ = h.voiceTranscriberInstance()
@@ -272,6 +282,31 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		h.settings = setting.New(snap2)
 		if h.blinkVoiceAvailable() {
 			t.Fatal("capability gating latched true after switching away from Gemini")
+		}
+	})
+
+	t.Run("Tab while recording fills transcript into composer and /voice toggles recording", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+		h.voiceRecorder = &stubVoiceRecorder{avail: true, session: sess}
+		h.voiceTranscriber = &stubVoiceTranscriber{text: "fix router nil pointer"}
+		h.view.Composer.SetText("please")
+
+		if !isSideCommand("/voice") {
+			t.Fatal("/voice should be registered as a side command")
+		}
+		h.handleVoiceCommand("")
+		if h.voiceState != voiceRecording {
+			t.Fatalf("expected /voice to start recording, state=%v", h.voiceState)
+		}
+		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyTab}) {
+			t.Fatal("Tab while recording should be handled")
+		}
+		if h.voiceState != voiceIdle {
+			t.Fatalf("state after Tab fill = %v, want idle", h.voiceState)
+		}
+		if got := h.view.Composer.Text(); got != "please fix router nil pointer" {
+			t.Fatalf("composer text after Tab fill = %q, want %q", got, "please fix router nil pointer")
 		}
 	})
 
