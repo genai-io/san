@@ -1,0 +1,171 @@
+package blink
+
+import (
+	"fmt"
+	"strings"
+)
+
+const (
+	maxTurnUserRunes      = 240
+	maxTurnAssistantRunes = 320
+	maxSnapshotTurns      = 3
+	maxReminderExchanges  = 2
+)
+
+func BuildIdlePrompts(req IdleRequest) (sysPrompt, userPrompt string) {
+	var sb strings.Builder
+	sb.WriteString("You are Blink, San's fast System 1 triage and quick-response front-end.\n")
+	sb.WriteString("You have NO tools and NO direct repository access. Never fabricate file contents, line numbers, or command outputs.\n\n")
+	sb.WriteString("Choose exactly ONE action on line 1:\n")
+	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
+	sb.WriteString("- CLARIFY\n  Follow on line 2+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
+	if req.AutoPlan != nil && len(req.AutoPlan.Candidates) > 1 {
+		sb.WriteString("- DELEGATE <choice> <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning. Pick the best 1-based candidate from the Auto pool below.\n\n")
+		sb.WriteString("Auto routing policy:\n")
+		sb.WriteString(req.AutoPlan.RoutingInstruction)
+		if req.AutoPlan.PoolOrdered {
+			sb.WriteString("\n\nCandidates (lightest to strongest):\n")
+		} else {
+			sb.WriteString("\n\nCandidates:\n")
+		}
+		for _, c := range req.AutoPlan.Candidates {
+			fmt.Fprintf(&sb, "%d: %s", c.Index, c.Model)
+			if c.DisplayName != "" && !strings.EqualFold(c.DisplayName, c.Model) {
+				fmt.Fprintf(&sb, " [%s]", c.DisplayName)
+			}
+			if c.Effort != "" {
+				fmt.Fprintf(&sb, " (effort: %s)", c.Effort)
+			}
+			if c.Price != "" {
+				fmt.Fprintf(&sb, " (%s per 1M in/out)", c.Price)
+			}
+			if c.Note != "" {
+				fmt.Fprintf(&sb, " — %s", c.Note)
+			}
+			sb.WriteByte('\n')
+		}
+		if req.AutoPlan.Warm && req.AutoPlan.WarmActiveIdx >= 0 && req.AutoPlan.WarmActiveIdx < len(req.AutoPlan.Candidates) {
+			active := req.AutoPlan.Candidates[req.AutoPlan.WarmActiveIdx]
+			fmt.Fprintf(&sb, "\nWarm session context: currently using #%d with a warm prompt cache (~%dk tokens). Keep #%d unless stronger capability is clearly needed.",
+				active.Index, max(1, req.AutoPlan.WarmPrefixTokens/1000), active.Index)
+			if len(active.SameModelHigher) > 0 {
+				var nums []string
+				for _, n := range active.SameModelHigher {
+					nums = append(nums, fmt.Sprintf("#%d", n))
+				}
+				fmt.Fprintf(&sb, " Prefer raising effort on the same model (%s) before switching models.", strings.Join(nums, ", "))
+			}
+			sb.WriteByte('\n')
+		}
+	} else {
+		sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
+	}
+	sb.WriteString("\nWhen in doubt, ALWAYS choose DELEGATE. Output line 1 directive first with no markdown fences.")
+
+	var ub strings.Builder
+	if snap := FormatSnapshot(req.Snapshot); snap != "" {
+		ub.WriteString(snap)
+		ub.WriteString("\n\n")
+	}
+	ub.WriteString("User message:\n")
+	ub.WriteString(strings.TrimSpace(req.Input))
+	return sb.String(), ub.String()
+}
+
+func BuildBusyPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
+	var sb strings.Builder
+	sb.WriteString("You are Blink, San's fast System 1 front-end while the main coding agent (System 2) is currently busy.\n")
+	sb.WriteString("You have NO tools. Only state facts present in the live snapshot below.\n\n")
+	sb.WriteString("Choose exactly ONE action on line 1:\n")
+	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, a concept, or a side question.\n")
+	sb.WriteString("- STEER\n  Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, follow-up requirement, or mild course adjustment that builds on the current work.\n")
+	sb.WriteString("- INTERRUPT\n  Immediately cancel the current turn and restart with the user's message. Use ONLY when the user explicitly tells the agent to stop, abort, undo direction, or switch to a conflicting task.\n")
+	sb.WriteString("\nWhen unsure between STEER and INTERRUPT, choose STEER. Output line 1 directive first with no markdown fences.")
+
+	var ub strings.Builder
+	if snap := FormatSnapshot(req.Snapshot); snap != "" {
+		ub.WriteString(snap)
+		ub.WriteString("\n\n")
+	}
+	ub.WriteString("User message (sent while main agent is busy):\n")
+	ub.WriteString(strings.TrimSpace(req.Input))
+	return sb.String(), ub.String()
+}
+
+func FormatSnapshot(snap Snapshot) string {
+	var sb strings.Builder
+	sb.WriteString("Session snapshot:\n")
+	if snap.Busy {
+		sb.WriteString("- Main agent: BUSY")
+		if snap.ActivePhase != "" {
+			sb.WriteString(" (" + snap.ActivePhase + ")")
+		}
+		if snap.ActiveTool != "" {
+			sb.WriteString(" · running tool: " + snap.ActiveTool)
+		}
+		sb.WriteByte('\n')
+	} else {
+		sb.WriteString("- Main agent: IDLE\n")
+	}
+	if snap.ActiveModel != "" {
+		fmt.Fprintf(&sb, "- Active main model: %s", snap.ActiveModel)
+		if snap.WarmCache {
+			fmt.Fprintf(&sb, " (warm cache ~%dk tokens)", max(1, snap.WarmPrefixTokens/1000))
+		}
+		sb.WriteByte('\n')
+	}
+	if snap.RecentError {
+		sb.WriteString("- Note: previous turn had errors or tool failures.\n")
+	}
+	if len(snap.ActiveTasks) > 0 {
+		sb.WriteString("- Active background tasks:\n")
+		for i, t := range snap.ActiveTasks {
+			if i >= 5 {
+				break
+			}
+			fmt.Fprintf(&sb, "  - [%s] %s (%s)\n", t.Kind, truncateRunes(t.Description, 80), t.Status)
+		}
+	}
+	if len(snap.RecentTurns) > 0 {
+		turns := snap.RecentTurns
+		if len(turns) > maxSnapshotTurns {
+			turns = turns[len(turns)-maxSnapshotTurns:]
+		}
+		sb.WriteString("- Recent conversation:\n")
+		for _, turn := range turns {
+			if u := strings.TrimSpace(turn.User); u != "" {
+				fmt.Fprintf(&sb, "  User: %s\n", truncateRunes(compactWhitespace(u), maxTurnUserRunes))
+			}
+			if a := strings.TrimSpace(turn.Assistant); a != "" {
+				fmt.Fprintf(&sb, "  Assistant: %s\n", truncateRunes(compactWhitespace(a), maxTurnAssistantRunes))
+			}
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// FormatReminder renders up to two recent unconsumed Blink exchanges into a
+// compact reminder block attached to the tail of the next System 2 turn.
+func FormatReminder(exchanges []Exchange) string {
+	if len(exchanges) == 0 {
+		return ""
+	}
+	if len(exchanges) > maxReminderExchanges {
+		exchanges = exchanges[len(exchanges)-maxReminderExchanges:]
+	}
+	var sb strings.Builder
+	sb.WriteString("Recent quick exchanges handled by Blink (System 1) before this turn:\n")
+	for _, ex := range exchanges {
+		q := truncateRunes(compactWhitespace(ex.Question), 200)
+		a := truncateRunes(compactWhitespace(ex.Answer), 300)
+		if q == "" && a == "" {
+			continue
+		}
+		fmt.Fprintf(&sb, "- User: %s\n  Blink (%s): %s\n", q, ex.Action, a)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func compactWhitespace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}

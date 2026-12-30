@@ -307,6 +307,29 @@ func UpdateAutoPilotAt(cfg AutoPilotSettings, scope Scope) error {
 	return updateSettingsFile(scope, func(d *Data) { d.AutoPilot = cfg })
 }
 
+// UserModelSlot reads one model slot strictly from the user-level settings file
+// (~/.san/settings.json), never merging project or local overlays.
+func UserModelSlot(slot ModelSlot) ModelConfig {
+	l := NewLoader()
+	dir := l.dir(ScopeUser)
+	if dir == "" {
+		return ModelConfig{}
+	}
+	d, err := l.LoadFile(filepath.Join(dir, "settings.json"))
+	if err != nil || d == nil {
+		return ModelConfig{}
+	}
+	return d.ResolveModelConfig(slot)
+}
+
+// UpdateBlinkEnabledAt persists blink.enabled at scope.
+func UpdateBlinkEnabledAt(enabled bool, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		v := enabled
+		d.Blink.Enabled = &v
+	})
+}
+
 // UpdateModelSlotAt persists one slot assignment under settings.models at scope.
 // Passing a zero ModelConfig deletes the slot override.
 func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {

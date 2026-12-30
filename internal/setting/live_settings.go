@@ -144,6 +144,13 @@ func (s *Settings) SubagentModel() string {
 	return s.data.ResolveModelConfig(SlotSubagent).Model
 }
 
+// BlinkEnabled reports whether Blink (System 1) is enabled. Defaults to false.
+func (s *Settings) BlinkEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data != nil && s.data.Blink.IsEnabled()
+}
+
 // ModelConfigFor returns the effective ModelConfig for slot.
 func (s *Settings) ModelConfigFor(slot ModelSlot) ModelConfig {
 	s.mu.RLock()

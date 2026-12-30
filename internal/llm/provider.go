@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/genai-io/san/internal/core"
 )
@@ -186,6 +187,19 @@ type ModelInfo struct {
 // Complete sends one non-streaming call and returns the whole answer. The
 // collection it used to do by hand is ai.Client.Complete.
 func Complete(ctx context.Context, provider Provider, opts CompletionOptions) (CompletionResponse, error) {
+	callOpts := completionCallOptions(opts)
+	return complete(ctx, provider, opts.Model, opts.Messages, opts.Admission, opts.Schema, callOpts...)
+}
+
+// StreamComplete streams a one-shot call, invoking onText for incremental text
+// deltas while returning the aggregated CompletionResponse and honoring
+// CompletionAdmission recording.
+func StreamComplete(ctx context.Context, provider Provider, opts CompletionOptions, onText func(string)) (CompletionResponse, error) {
+	callOpts := completionCallOptions(opts)
+	return streamComplete(ctx, provider, opts.Model, opts.Messages, opts.Admission, opts.Schema, onText, callOpts...)
+}
+
+func completionCallOptions(opts CompletionOptions) []ai.Option {
 	callOpts := []ai.Option{ai.WithSystem(opts.SystemPrompt)}
 	if len(opts.Tools) > 0 {
 		callOpts = append(callOpts, ai.WithTools(opts.Tools...))
@@ -198,8 +212,7 @@ func Complete(ctx context.Context, provider Provider, opts CompletionOptions) (C
 	if opts.CacheRetention != "" {
 		callOpts = append(callOpts, ai.WithCacheRetention(opts.CacheRetention))
 	}
-	callOpts = append(callOpts, callOptions(opts.MaxTokens, opts.ThinkingEffort, opts.Temperature)...)
-	return complete(ctx, provider, opts.Model, opts.Messages, opts.Admission, opts.Schema, callOpts...)
+	return append(callOpts, callOptions(opts.MaxTokens, opts.ThinkingEffort, opts.Temperature)...)
 }
 
 // CompleteRequest makes an independent completion with a captured SDK request.
@@ -212,31 +225,35 @@ type contextClientProvider interface {
 	client(ctx context.Context, modelID string, headers map[string]string) (*ai.Client, error)
 }
 
-func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, callOpts ...ai.Option) (CompletionResponse, error) {
+func resolveAIClient(ctx context.Context, provider Provider, model string, messages []core.Message) (*ai.Client, error) {
 	headers := TurnHeaders(provider, messages)
-	var client *ai.Client
-	var err error
 	if cp, ok := provider.(contextClientProvider); ok {
-		client, err = cp.client(ctx, model, headers)
-	} else {
-		client, err = provider.Client(model, headers)
+		return cp.client(ctx, model, headers)
 	}
+	return provider.Client(model, headers)
+}
+
+func appendSchemaOption(client *ai.Client, schema *ai.Schema, callOpts []ai.Option) []ai.Option {
+	if schema == nil {
+		return callOpts
+	}
+	unsupported := client.Model().Unsupported
+	withSchema := ai.WithSchema(schema)
+	return append(callOpts, func(req *ai.Request) {
+		if unsupported.Schema || (unsupported.SchemaWithTools && len(req.Tools) > 0) {
+			req.Schema = nil
+			return
+		}
+		withSchema(req)
+	})
+}
+
+func complete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, callOpts ...ai.Option) (CompletionResponse, error) {
+	client, err := resolveAIClient(ctx, provider, model, messages)
 	if err != nil {
 		return CompletionResponse{}, err
 	}
-	if schema != nil {
-		unsupported := client.Model().Unsupported
-		withSchema := ai.WithSchema(schema)
-		callOpts = append(callOpts, func(req *ai.Request) {
-			// Use the schema by default. A tools conflict depends on the final
-			// tool set, including any client defaults.
-			if unsupported.Schema || (unsupported.SchemaWithTools && len(req.Tools) > 0) {
-				req.Schema = nil
-				return
-			}
-			withSchema(req)
-		})
-	}
+	callOpts = appendSchemaOption(client, schema, callOpts)
 	if admission != nil {
 		var finish CompletionFinish
 		resp, callErr := client.CompleteWithAdmission(ctx, messages, func(admitCtx context.Context, req *ai.Request) error {
@@ -265,6 +282,81 @@ func complete(ctx context.Context, provider Provider, model string, messages []c
 		return CompletionResponse{}, err
 	}
 	return *resp, nil
+}
+
+func streamComplete(ctx context.Context, provider Provider, model string, messages []core.Message, admission CompletionAdmission, schema *ai.Schema, onText func(string), callOpts ...ai.Option) (CompletionResponse, error) {
+	client, err := resolveAIClient(ctx, provider, model, messages)
+	if err != nil {
+		return CompletionResponse{}, err
+	}
+	callOpts = appendSchemaOption(client, schema, callOpts)
+
+	var (
+		finish CompletionFinish
+		seq    func(func(ai.Event, error) bool)
+	)
+	if admission != nil {
+		seq = client.StreamWithAdmission(ctx, messages, func(admitCtx context.Context, req *ai.Request) error {
+			var err error
+			finish, err = admission(admitCtx, provider.Name(), client.Model(), req)
+			if err == nil && finish == nil {
+				err = errors.New("llm: completion admission returned nil finish")
+			}
+			if err != nil {
+				finish = nil
+			}
+			return err
+		}, callOpts...)
+	} else {
+		seq = client.Stream(ctx, messages, callOpts...)
+	}
+
+	var (
+		finalResp *CompletionResponse
+		streamErr error
+		sb        strings.Builder
+	)
+	for ev, err := range seq {
+		if ev.Response != nil {
+			finalResp = ev.Response
+		}
+		if err != nil {
+			streamErr = err
+			break
+		}
+		switch ev.Type {
+		case ai.EventBlockDelta:
+			if ev.Block.Type == ai.BlockText && ev.Block.Text != "" {
+				sb.WriteString(ev.Block.Text)
+				if onText != nil {
+					onText(ev.Block.Text)
+				}
+			}
+		}
+	}
+
+	if streamErr == nil && finalResp != nil && finalResp.Err != nil {
+		streamErr = finalResp.Err
+	}
+	if finalResp == nil && sb.Len() > 0 {
+		finalResp = &CompletionResponse{Content: ai.Content{ai.TextBlock(sb.String())}}
+	}
+	if streamErr == nil && finalResp == nil {
+		streamErr = errors.New("llm: stream ended without response")
+	}
+
+	if finish != nil {
+		if err := finish(context.WithoutCancel(ctx), finalResp, streamErr); err != nil {
+			streamErr = errors.Join(streamErr, &RecordingError{Err: err})
+		}
+	}
+	if streamErr != nil {
+		if finalResp != nil {
+			return *finalResp, streamErr
+		}
+		return CompletionResponse{}, streamErr
+	}
+	return *finalResp, nil
 }
 
 // callOptions turns San's per-call settings into the SDK's options.

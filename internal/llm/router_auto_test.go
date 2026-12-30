@@ -28,7 +28,7 @@ func TestRouterAutoRequiresRouterModel(t *testing.T) {
 	}
 	router := NewRouter(nil, func() *setting.Data { return data })
 	if router.HasAutoRouter() {
-		t.Fatal("HasAutoRouter() = true, want false when models.router is unset")
+		t.Fatal("HasAutoRouter() = true, want false when models.blink is unset")
 	}
 	_, err := router.Route(context.Background(), RouteRequest{
 		Slot:     setting.SlotMain,
@@ -38,10 +38,10 @@ func TestRouterAutoRequiresRouterModel(t *testing.T) {
 		t.Fatalf("expected error requiring Router model, got %v", err)
 	}
 	data.Models = map[setting.ModelSlot]setting.ModelConfig{
-		setting.SlotRouter: {Model: "google:vertex/gemini-2.5-flash"},
+		setting.SlotBlink: {Model: "google:vertex/gemini-2.5-flash"},
 	}
 	if !router.HasAutoRouter() {
-		t.Fatal("HasAutoRouter() = false, want true when models.router is configured")
+		t.Fatal("HasAutoRouter() = false, want true when models.blink is configured")
 	}
 }
 
@@ -129,7 +129,7 @@ func TestRouterAutoPoolRoutingAndCacheStickiness(t *testing.T) {
 		Models: map[setting.ModelSlot]setting.ModelConfig{
 			setting.SlotMain:     {Model: setting.AutoRouteName},
 			setting.SlotSubagent: {Model: setting.AutoRouteName},
-			setting.SlotRouter:   {Model: routerRef},
+			setting.SlotBlink:    {Model: routerRef},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: flashRef},
@@ -315,8 +315,8 @@ func TestRouterAutoPoolTwoEffortSameModel(t *testing.T) {
 	})
 	data := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotMain:   {Model: setting.AutoRouteName},
-			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
+			setting.SlotMain:  {Model: setting.AutoRouteName},
+			setting.SlotBlink: {Model: string(routerVendor) + ":api_key/router-mini"},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: string(googleVendor) + ":vertex/gemini-4-neon", Efforts: []string{"low", "high"}},
@@ -654,8 +654,8 @@ func TestRouterAutoPoolPricingOrderAndUnpricedPrompt(t *testing.T) {
 	neonRef := string(unpricedVendor) + ":vertex/gemini-4-neon"
 	data := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotMain:   {Model: setting.AutoRouteName},
-			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
+			setting.SlotMain:  {Model: setting.AutoRouteName},
+			setting.SlotBlink: {Model: string(routerVendor) + ":api_key/router-mini"},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: carbonRef, Efforts: []string{"high", "low"}},
@@ -820,8 +820,8 @@ func TestRouterAutoPoolReviewRegressions(t *testing.T) {
 	modelBRef := string(unpricedVendor) + ":vertex/model-b"
 	data := &setting.Data{
 		Models: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotMain:   {Model: setting.AutoRouteName},
-			setting.SlotRouter: {Model: string(routerVendor) + ":api_key/router-mini"},
+			setting.SlotMain:  {Model: setting.AutoRouteName},
+			setting.SlotBlink: {Model: string(routerVendor) + ":api_key/router-mini"},
 		},
 		Auto: []setting.AutoModelEntry{
 			{Model: modelARef, Efforts: []string{"low"}},

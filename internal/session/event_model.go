@@ -230,6 +230,7 @@ const (
 	PurposeRecall        = "recall"
 	PurposeMemoryUpdate  = "memory-update"
 	PurposeAutoSkill     = "auto-skill"
+	PurposeBlink         = "blink"
 )
 
 // ConversationInput: the request is this session's own context, instructions and

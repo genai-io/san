@@ -20,6 +20,8 @@ import (
 //     San's classic │ / └ rail aligned at col 2 beneath the block
 type SideNote struct {
 	tui.Node
+	tag      string
+	subBadge string
 	question string
 	answer   string
 	pending  bool
@@ -35,6 +37,7 @@ type SideNote struct {
 // NewSideNote starts a pending /btw aside card with a live elapsed timer.
 func NewSideNote(question string) *SideNote {
 	return &SideNote{
+		tag:      "btw",
 		question: sanitizeSideQuestion(question),
 		pending:  true,
 		started:  time.Now(),
@@ -49,11 +52,59 @@ func NewSideNoteSettled(question, answer string) *SideNote {
 		trimmed = sanitizeSideError(trimmed)
 	}
 	return &SideNote{
+		tag:      "btw",
 		question: sanitizeSideQuestion(question),
 		answer:   trimmed,
 		pending:  false,
 		isErr:    isErr,
 	}
+}
+
+// NewBlinkNote starts a pending Blink fast-brain card that supports live streaming deltas.
+func NewBlinkNote(question, subBadge string) *SideNote {
+	return &SideNote{
+		tag:      "blink",
+		subBadge: strings.TrimSpace(subBadge),
+		question: sanitizeSideQuestion(question),
+		pending:  true,
+		started:  time.Now(),
+	}
+}
+
+// NewBlinkNoteSettled builds a completed Blink card (for resumed sessions).
+func NewBlinkNoteSettled(question, answer, subBadge string) *SideNote {
+	trimmed := strings.TrimSpace(normalizeNewlines(answer))
+	isErr := strings.HasPrefix(trimmed, "Error: ")
+	if isErr {
+		trimmed = sanitizeSideError(trimmed)
+	}
+	return &SideNote{
+		tag:      "blink",
+		subBadge: strings.TrimSpace(subBadge),
+		question: sanitizeSideQuestion(question),
+		answer:   trimmed,
+		pending:  false,
+		isErr:    isErr,
+	}
+}
+
+// AppendDelta streams text incrementally into a pending card.
+func (s *SideNote) AppendDelta(delta string) {
+	if delta == "" {
+		return
+	}
+	s.answer += normalizeNewlines(delta)
+	s.Changed()
+}
+
+// SetSubBadge updates the secondary badge (e.g. "clarify").
+func (s *SideNote) SetSubBadge(badge string) {
+	b := strings.TrimSpace(badge)
+	if s.subBadge == b {
+		return
+	}
+	s.subBadge = b
+	s.Changed()
 }
 
 func sanitizeSideQuestion(s string) string {
@@ -148,7 +199,10 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 		}
 		blockRoom := max(1, blockW-2*innerPad)
 
-		const tagText = "btw"
+		tagText := s.tag
+		if tagText == "" {
+			tagText = "btw"
+		}
 		const tagGap = "  "
 		tagW := len(tagText) + len(tagGap)
 		qRoom := max(1, blockRoom-tagW)
@@ -229,9 +283,9 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 			rows = append(rows, ansi.Truncate(row, cols, ""))
 		}
 
-		// Render settled answer body on the clean transparent canvas with San's
-		// classic │ / └ rail aligned at col 2 beneath the question block.
-		if !s.pending && s.answer != "" {
+		// Render answer body (streaming or settled) on the clean transparent canvas
+		// with San's classic │ / └ rail aligned at col 2 beneath the question block.
+		if s.answer != "" {
 			effectiveOutW := max(1, cols-rightMargin)
 			const outIndentW = 4 // "  │ " / "  └ "
 			outRoom := max(1, effectiveOutW-outIndentW)
@@ -273,22 +327,37 @@ func (s *SideNote) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func (s *SideNote) headerBadge(th *theme.Theme) (string, theme.Color) {
+	withSub := func(base string) string {
+		if s.subBadge == "" {
+			return base
+		}
+		if base == "" {
+			return s.subBadge
+		}
+		return s.subBadge + " · " + base
+	}
 	switch {
 	case s.pending:
 		if !s.started.IsZero() {
 			if dur := formatWaitElapsed(time.Since(s.started)); dur != "" {
-				return dur, th.Dim
+				return withSub(dur), th.Dim
 			}
 		}
-		return "thinking", th.Dim
+		return withSub("thinking"), th.Dim
 	case s.isErr:
 		if dur := formatWaitElapsed(s.elapsed); dur != "" {
-			return "error · " + dur, th.Error
+			return withSub("error · " + dur), th.Error
 		}
-		return "error", th.Error
+		return withSub("error"), th.Error
 	default:
 		if dur := formatWaitElapsed(s.elapsed); dur != "" {
-			return dur, th.Dim
+			return withSub(dur), th.Dim
+		}
+		if s.subBadge != "" {
+			return s.subBadge, th.Dim
+		}
+		if s.tag == "blink" {
+			return "", th.Dim
 		}
 		return "aside", th.Dim
 	}

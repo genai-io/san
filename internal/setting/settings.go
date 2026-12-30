@@ -149,9 +149,27 @@ type Data struct {
 	// steers, how it drives (model + system prompt), and the mission it steers
 	// toward (JSON key "autoPilot").
 	AutoPilot AutoPilotSettings `json:"autoPilot,omitzero"`
+	Blink     BlinkSettings     `json:"blink,omitzero"`
 	Desk      DeskSettings      `json:"desk,omitzero"`
 	// LastOperationMode is the user-wide mode restored when starting a new session.
 	LastOperationMode string `json:"lastOperationMode,omitempty"`
+}
+
+// BlinkSettings configures San's native System 1 fast-brain layer.
+type BlinkSettings struct {
+	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+}
+
+func (b BlinkSettings) IsEnabled() bool {
+	return b.Enabled != nil && *b.Enabled
+}
+
+func (b BlinkSettings) Clone() BlinkSettings {
+	if b.Enabled != nil {
+		v := *b.Enabled
+		b.Enabled = &v
+	}
+	return b
 }
 
 // AutoPilotSettings tunes the autopilot copilot. Every field is optional;
@@ -836,6 +854,7 @@ func (s *Data) Clone() *Data {
 	dst.Permissions.Deny = slices.Clone(s.Permissions.Deny)
 	dst.Permissions.Ask = slices.Clone(s.Permissions.Ask)
 	dst.AutoPilot = s.AutoPilot.Clone()
+	dst.Blink = s.Blink.Clone()
 	dst.Desk = s.Desk.Clone()
 	dst.Models = maps.Clone(s.Models)
 	dst.ImageModels = cloneImageModels(s.ImageModels)

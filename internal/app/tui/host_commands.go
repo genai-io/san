@@ -369,6 +369,10 @@ func (h *Host) handleSlashCommand(text string) bool {
 		h.handleBtwCommand(args)
 		return true
 
+	case "blink":
+		h.handleBlinkCommand(args)
+		return true
+
 	case "recap":
 		h.handleRecapCommand()
 		return true
@@ -861,7 +865,7 @@ func (h *Host) CycleThinkingEffort() {
 		return
 	}
 	h.applyThinkingEffort(next, true)
-	_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, next)
+	h.persistThinkingEffort(next)
 }
 
 func (h *Host) handleModelsCommand(rawArgs string) {

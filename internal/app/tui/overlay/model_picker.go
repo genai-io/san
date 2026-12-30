@@ -624,7 +624,7 @@ func (m *ModelPicker) HandlePaste(p term.PasteEvent) bool {
 		return true
 	}
 	if m.activeTab == modelTabAuto {
-		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 			m.slotPicker.query = append(m.slotPicker.query, []rune(clean)...)
 			m.rebuildSlotPickerRows(false)
 			m.Changed()
@@ -1028,7 +1028,7 @@ func (m *ModelPicker) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		switch m.activeTab {
 		case modelTabAuto:
-			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 				m.moveSlotPickerSelection(step)
 			} else if m.autoPoolFocused {
 				m.moveAutoSelection(step)
@@ -1097,8 +1097,8 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 		searchHint := "Type to filter models or providers..."
 		searchCount := ""
 		if m.activeTab == modelTabAuto {
-			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
-				searchHint = "Type to filter models for Router..."
+			if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
+				searchHint = "Type to filter models for Fast model..."
 				searchQuery = string(m.slotPicker.query)
 				if len(m.slotPicker.query) > 0 {
 					cnt := 0
@@ -1125,7 +1125,7 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 				searchQuery = ""
 				if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
 					m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter {
-					searchHint = "Press Enter to pick & filter models for Router..."
+					searchHint = "Press Enter to pick & filter models for Fast model..."
 				} else {
 					searchHint = "Press Enter to edit & filter models for Pooling..."
 				}
@@ -1189,10 +1189,14 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
+		tagline := "main model, Auto pool, and role models"
+		if m.autoCfg.DeskMode {
+			tagline = "Desk model (independent of Main), Auto pool, and Desk roles"
+		}
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         "◈",
 			Title:         "Models",
-			Tagline:       "main model, Auto pool, and role models",
+			Tagline:       tagline,
 			Tabs:          modelPickerTabs,
 			ActiveTab:     m.activeTab,
 			Searchable:    searchable,

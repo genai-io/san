@@ -167,6 +167,25 @@ func (l *Client) CompleteUncached(ctx context.Context,
 	return l.complete(ctx, sysPrompt, msgs, tools, maxTokens, ai.CacheNone, admission...)
 }
 
+// StreamCompleteUncached streams a one-shot tool-free completion with cache writes
+// disabled, invoking onText for incremental text deltas.
+func (l *Client) StreamCompleteUncached(ctx context.Context,
+	sysPrompt string, msgs []core.Message, maxTokens int, onText func(string), admission ...CompletionAdmission,
+) (CompletionResponse, error) {
+	if len(admission) > 1 {
+		return CompletionResponse{}, errors.New("llm: at most one completion admission is allowed")
+	}
+	opts := l.completionOpts(msgs, []ToolSchema{}, sysPrompt)
+	opts.CacheRetention = ai.CacheNone
+	if len(admission) == 1 {
+		opts.Admission = admission[0]
+	}
+	if maxTokens > 0 {
+		opts.MaxTokens = maxTokens
+	}
+	return StreamComplete(ctx, l.provider, opts, onText)
+}
+
 func (l *Client) complete(ctx context.Context,
 	sysPrompt string, msgs []core.Message, tools []ToolSchema, maxTokens int, cacheRetention ai.CacheRetention, admission ...CompletionAdmission,
 ) (CompletionResponse, error) {

@@ -305,8 +305,11 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("expected Enter on active Auto pool model to open Auto tab, activeTab = %d", p.activeTab)
 	}
 	autoView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(autoView, "Pooling (2)") || !strings.Contains(autoView, "Main · Subagents") || !strings.Contains(autoView, "│") {
-		t.Fatalf("expected split-pane Auto tab with compact Pooling summary:\n%s", autoView)
+	if !strings.Contains(autoView, "Fast model (System 1)") || !strings.Contains(autoView, "Reasoning models (2)") || !strings.Contains(autoView, "│") {
+		t.Fatalf("expected split-pane Auto tab with Fast/Reasoning System 1/2 headers:\n%s", autoView)
+	}
+	if strings.Contains(autoView, "Main · Subagents") {
+		t.Fatalf("Auto tab should define the Auto model only and omit role assignments:\n%s", autoView)
 	}
 	if !strings.Contains(autoView, "Thinking →") || !strings.Contains(autoView, "✓ low") || !strings.Contains(autoView, "✓ high") {
 		t.Fatalf("expected dedicated Thinking sub-row under focused checked model:\n%s", autoView)
@@ -388,8 +391,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
 		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
 	}
-	if !strings.Contains(rolesView, "General  Main: Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
-		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
+	if !strings.Contains(rolesView, "Current (Main)  Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+		t.Fatalf("expected flat Roles tab with Current (Main) row and Subagents auto row:\n%s", rolesView)
 	}
 	if !strings.Contains(rolesView, "│  Subagents") || !strings.Contains(rolesView, "●  Auto") || !strings.Contains(rolesView, "Gemini 4 Neon") {
 		t.Fatalf("expected Roles right-hand live inline model picker pane:\n%s", rolesView)
@@ -454,8 +457,10 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("Compaction after Backspace reset = %+v, want zero", got)
 	}
 
-	// Child slot (Reflect -> Memory) offers both "Inherit from Reflect" and "Follow Main session" when Reflect is set.
+	// Child slot (Reflect -> Memory), when explicitly configured in settings, offers both
+	// "Inherit from Reflect" and "Follow Main session" when Reflect is set.
 	p.applySlotConfig(setting.SlotReflect, setting.ModelConfig{Model: "google:vertex/gemini-2.5-flash"})
+	p.applySlotConfig(setting.SlotReflectMemory, setting.ModelConfig{Model: "google:vertex/gemini-4-neon"})
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotReflectMemory {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
@@ -464,8 +469,10 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(childPickView, "Inherit from Reflect") || !strings.Contains(childPickView, "Follow Main session") {
 		t.Fatalf("expected parent & main inheritance choices on reflect.memory:\n%s", childPickView)
 	}
-	// Pick "Follow Main session" (second row) -> writes explicit "inherit".
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	// Pick "Follow Main session" -> writes explicit "inherit".
+	for p.slotPicker.rows[p.slotPicker.selected].kind != slotPickFollowMain {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if got := updatedSlots[setting.SlotReflectMemory]; !got.IsInherit() {
 		t.Fatalf("reflect.memory after Follow Main = %+v, want inherit", got)
@@ -485,8 +492,8 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		},
 	})
 	discView := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(discView, "Pooling (2)") || !strings.Contains(discView, "disconnec") {
-		t.Fatalf("expected disconnected pool entry and Pooling header in Auto tab:\n%s", discView)
+	if !strings.Contains(discView, "Reasoning models (2)") || !strings.Contains(discView, "disconnec") {
+		t.Fatalf("expected disconnected pool entry and Reasoning models header in Auto tab:\n%s", discView)
 	}
 	for p.autoConfigRows[p.autoConfigSelected].kind != autoConfigPoolModel || p.autoConfigRows[p.autoConfigSelected].entry.Model != "openai:subscription/removed-model" {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
@@ -572,7 +579,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		Slots: map[setting.ModelSlot]setting.ModelConfig{
 			setting.SlotSubagent:      {Model: "openai/gpt-5", Effort: "low", Strict: true},
 			setting.SlotCompaction:    {Effort: "low"}, // effort-only override
-			setting.SlotBranchSummary: {Model: setting.AutoRouteName},
+			setting.SlotBtw:           {Model: setting.AutoRouteName},
 			setting.SlotReflect:       {Model: "inherit"},
 			setting.SlotReflectMemory: {Model: "inherit"},
 			setting.SlotAutopilot:     {Model: "openai:subscription/gpt-5", Effort: "max"}, // unknown effort preserved
@@ -665,7 +672,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	}
 	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
-	if !strings.Contains(topPlain, "Main: GPT-5 (low)") {
+	if !strings.Contains(topPlain, "Current (Main)") || !strings.Contains(topPlain, "GPT-5 (low)") {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
 	}
 
@@ -783,7 +790,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	// Roles tab: narrow fallback (w < 88) restores footer desc; wide split embeds live picker with strict indicator and parent override.
 	p.switchToTab(modelTabSlots)
 	narrowRoles := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
-	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Inherit from Main") || !strings.Contains(narrowRoles, "Spawned subagents") {
+	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Inherit from Main") || !strings.Contains(narrowRoles, "spawned subagents") {
 		t.Fatalf("expected narrow Roles single-column fallback with footer description:\n%s", narrowRoles)
 	}
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotAutopilotJudge {

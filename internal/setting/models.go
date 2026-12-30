@@ -14,7 +14,8 @@ type ModelSlot string
 
 const (
 	SlotMain           ModelSlot = "main"
-	SlotRouter         ModelSlot = "router"
+	SlotDesk           ModelSlot = "desk"
+	SlotBlink          ModelSlot = "blink"
 	SlotSubagent       ModelSlot = "subagent"
 	SlotAutopilot      ModelSlot = "autopilot"
 	SlotAutopilotJudge ModelSlot = "autopilot.judge"
@@ -76,6 +77,8 @@ func mergeImageModels(base, overlay map[string]ImageModelConfig) map[string]Imag
 // falling back to the active session model, or "" for top-level slots.
 func ParentModelSlot(slot ModelSlot) ModelSlot {
 	switch slot {
+	case SlotBranchSummary:
+		return SlotCompaction
 	case SlotAutopilotJudge, SlotAutopilotSteer:
 		return SlotAutopilot
 	case SlotReflectRecall, SlotReflectMemory, SlotReflectSkill, SlotReflectRecap:

@@ -153,6 +153,56 @@ func SideAnnotation(question, answer string) string {
 	return "/btw " + question + "\n\n" + answer
 }
 
+const (
+	blinkAnnotationPrefix        = "/blink "
+	blinkClarifyAnnotationPrefix = "/blink[clarify] "
+)
+
+func BlinkAnnotation(question, answer, badge string) string {
+	prefix := blinkAnnotationPrefix
+	if strings.EqualFold(strings.TrimSpace(badge), "clarify") {
+		prefix = blinkClarifyAnnotationPrefix
+	}
+	return prefix + sanitizeSideQuestion(question) + "\n\n" + answer
+}
+
+func ParseBlinkAnnotation(raw string) (question, answer, badge string, ok bool) {
+	switch {
+	case strings.HasPrefix(raw, blinkClarifyAnnotationPrefix):
+		rest := strings.TrimPrefix(raw, blinkClarifyAnnotationPrefix)
+		q, a, _ := strings.Cut(rest, "\n\n")
+		return q, a, "clarify", true
+	case strings.HasPrefix(raw, blinkAnnotationPrefix):
+		rest := strings.TrimPrefix(raw, blinkAnnotationPrefix)
+		q, a, _ := strings.Cut(rest, "\n\n")
+		return q, a, "", true
+	default:
+		return "", "", "", false
+	}
+}
+
+func NewBlinkActionAnnotation(note string) *Annotation {
+	return newCustomAnnotation(func(ctx tui.RenderContext, cols int) []string {
+		th := ctx.ThemeOrDefault()
+		clean := strings.Join(strings.Fields(ansi.Strip(normalizeNewlines(note))), " ")
+		head := "  " + th.Fg(th.Focus, "↳  blink")
+		w := max(1, cols-1)
+		if clean == "" {
+			return []string{ansi.Truncate(head, w, "…"), ""}
+		}
+		line := head + th.Fg(th.Dim, " · "+clean)
+		if ansi.Width(line) <= w {
+			return []string{line, ""}
+		}
+		wrapped := ansi.Wrap(th.Fg(th.Focus, "↳  blink")+th.Fg(th.Dim, " · "+clean), max(1, w-2))
+		rows := make([]string, 0, len(wrapped)+1)
+		for _, wl := range wrapped {
+			rows = append(rows, "  "+wl)
+		}
+		return append(rows, "")
+	})
+}
+
 // RenderAutopilotNote formats San's shared autopilot annotation without row
 // indentation or a trailing newline.
 func RenderAutopilotNote(th *theme.Theme, note string, warning bool) string {

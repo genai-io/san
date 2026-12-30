@@ -54,6 +54,7 @@ func mergeSettings(base, overlay *Data) *Data {
 	result.SkillUpdate = coalescePtr(overlay.SkillUpdate, base.SkillUpdate)
 	result.Recap = mergeRecap(base.Recap, overlay.Recap)
 	result.AutoPilot = mergeAutoPilot(base.AutoPilot, overlay.AutoPilot)
+	result.Blink = mergeBlink(base.Blink, overlay.Blink)
 	result.Desk = mergeDesk(base.Desk, overlay.Desk)
 	result.LastOperationMode = coalesce(overlay.LastOperationMode, base.LastOperationMode)
 
@@ -65,6 +66,12 @@ func mergeSettings(base, overlay *Data) *Data {
 // OR (enable-anywhere wins), and tri-state default-on steers coalesce (overlay's
 // explicit value wins, else base's, else nil = default on). Without this the
 // entire autoPilot block is dropped on every Load and every save.
+func mergeBlink(base, overlay BlinkSettings) BlinkSettings {
+	return BlinkSettings{
+		Enabled: coalescePtr(overlay.Enabled, base.Enabled),
+	}
+}
+
 func mergeAutoPilot(base, overlay AutoPilotSettings) AutoPilotSettings {
 	return AutoPilotSettings{
 		Model:             coalesce(overlay.Model, base.Model),

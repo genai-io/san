@@ -415,7 +415,7 @@ func (h *Host) setThinkingEffort(args string) error {
 	for _, allowed := range efforts {
 		if strings.EqualFold(arg, allowed) {
 			h.applyThinkingEffort(allowed, true)
-			_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, allowed)
+			h.persistThinkingEffort(allowed)
 			return nil
 		}
 	}

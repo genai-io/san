@@ -17,6 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/blink"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -130,6 +131,9 @@ type Host struct {
 	routeCancel               context.CancelFunc
 	routeCleanup              func()
 	routeSeq                  uint64
+	blinkBusySeq              uint64
+	blinkExchanges            []blink.Exchange
+	blinkBackendFactory       func(llm.ResolvedModel) blink.Backend
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -1024,11 +1028,62 @@ func (h *Host) routeSlot(slot setting.ModelSlot, override ...setting.ModelConfig
 	})
 }
 
+func (h *Host) activeMainSlot() setting.ModelSlot {
+	if h != nil && h.isDeskHost() {
+		return setting.SlotDesk
+	}
+	return setting.SlotMain
+}
+
+func (h *Host) persistThinkingEffort(effort string) {
+	if h.currentModel == nil {
+		return
+	}
+	if h.isDeskHost() {
+		ref := llm.FormatModelRef(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID)
+		if h.activeRoute != "" {
+			ref = h.activeRoute
+		}
+		if err := setting.UpdateModelSlotAt(setting.SlotDesk, setting.ModelConfig{Model: ref, Effort: effort}, setting.ScopeUser); err == nil {
+			h.reloadSettingsLive()
+		}
+		return
+	}
+	if h.store != nil {
+		_ = h.store.SetThinkingEffortFor(h.currentModel.Provider, h.currentModel.AuthMethod, h.currentModel.ModelID, effort)
+	}
+}
+
 func (h *Host) savedThinkingEffort(store *llm.Store, model *llm.CurrentModelInfo) string {
+	if h.isDeskHost() && model != nil && model.ModelID != "" {
+		if cfg := setting.UserModelSlot(setting.SlotDesk); !cfg.IsZero() && cfg.Effort != "" && modelConfigMatchesCurrent(cfg.Model, model) {
+			return cfg.Effort
+		}
+	}
 	if store == nil || model == nil || model.ModelID == "" {
 		return ""
 	}
 	return store.ThinkingEffortFor(model.Provider, model.AuthMethod, model.ModelID)
+}
+
+func modelConfigMatchesCurrent(ref string, model *llm.CurrentModelInfo) bool {
+	if model == nil || strings.TrimSpace(ref) == "" {
+		return false
+	}
+	parsed, err := llm.ParseModelRef(ref)
+	if err != nil || parsed.ModelID == "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.ModelID, model.ModelID) {
+		return false
+	}
+	if parsed.Provider != "" && parsed.Provider != model.Provider {
+		return false
+	}
+	if parsed.AuthMethod != "" && model.AuthMethod != "" && parsed.AuthMethod != model.AuthMethod {
+		return false
+	}
+	return true
 }
 
 func (h *Host) effectiveThinkingEffort() string {
@@ -1094,6 +1149,8 @@ func (h *Host) resetSessionScopedState() {
 	h.routeState = llm.RouteSessionState{}
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
+	h.blinkExchanges = nil
+	h.blinkBusySeq++
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil

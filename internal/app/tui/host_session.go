@@ -438,6 +438,12 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				rest := strings.TrimPrefix(msg.Content, "/btw ")
 				q, a, _ := strings.Cut(rest, "\n\n")
 				h.view.Document.Append(chat.NewSideNoteSettled(q, a))
+			case strings.HasPrefix(msg.Content, "/blink"):
+				if q, a, badge, ok := chat.ParseBlinkAnnotation(msg.Content); ok {
+					h.view.Document.Append(chat.NewBlinkNoteSettled(q, a, badge))
+				} else {
+					h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, msg.Content))
+				}
 			case strings.HasPrefix(msg.Content, chat.DeskInboundAnnotationPrefix):
 				raw := strings.TrimPrefix(msg.Content, chat.DeskInboundAnnotationPrefix)
 				if in, ok := chat.ParseDeskInboundAnnotation(raw); ok {

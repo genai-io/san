@@ -25,23 +25,20 @@ type slotMeta struct {
 }
 
 var configurableModelSlots = []slotMeta{
-	{slot: setting.SlotSubagent, label: "Subagents", desc: "Spawned subagents and workers — independent of Main.", section: "General"},
-	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation history summarization when context fills up.", section: "General"},
-	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches.", section: "General"},
-	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "General"},
-	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "General"},
+	{slot: setting.SlotSubagent, label: "Subagents", desc: "Default model for spawned subagents without their own model.", section: "General"},
+	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation compaction and forked-branch summaries.", section: "General"},
+	{slot: setting.SlotReflect, label: "Reflect", pickerName: "Reflect", desc: "Auto-memory recall/update, Auto Skill, and session Recap.", section: "Reflect"},
+	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotAutopilot, label: "Autopilot", pickerName: "Autopilot", desc: "Permission judge and turn-continuation steering.", section: "Autopilot"},
+	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true, onlyIfSet: true},
+	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true, onlyIfSet: true},
 	{slot: setting.SlotImage, label: "Image", desc: "Image generation & editing model (GenerateImage tool).", section: "General"},
-
-	{slot: setting.SlotReflect, label: "Default", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
-	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true},
-
-	{slot: setting.SlotAutopilot, label: "Default", pickerName: "Autopilot", desc: "Default model for Judge and Steer.", section: "Autopilot"},
-	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true},
-	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true},
-
+	{slot: setting.SlotDesk, label: "Desk", desc: "Independent model for san desk (Auto or specific model; never overwrites project Main).", section: "General"},
+	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions (inherits Main by default for prompt-cache reuse).", section: "General", onlyIfSet: true},
+	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions (inherits Main by default for prompt-cache reuse).", section: "General", onlyIfSet: true},
 	{slot: setting.SlotHook, label: "Hook", desc: "LLM-based prompt and agent hook evaluations.", section: "Extensions", onlyIfSet: true},
 }
 
@@ -56,6 +53,7 @@ type slotRowKind int
 
 const (
 	slotRowSection slotRowKind = iota
+	slotRowCurrent
 	slotRowSlot
 )
 
@@ -174,6 +172,15 @@ func (m *ModelPicker) setLocalSlotConfig(slot setting.ModelSlot, cfg setting.Mod
 	}
 }
 
+func isDeskRelevantSlot(slot setting.ModelSlot) bool {
+	switch slot {
+	case setting.SlotDesk, setting.SlotCompaction, setting.SlotBtw, setting.SlotHook:
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *ModelPicker) rebuildSlotRows() {
 	var prevSlot setting.ModelSlot
 	if m.slotSelected >= 0 && m.slotSelected < len(m.slotRows) && m.slotRows[m.slotSelected].kind == slotRowSlot {
@@ -190,8 +197,36 @@ func (m *ModelPicker) rebuildSlotRows() {
 		}
 	}
 
-	lastSection := ""
-	for _, meta := range configurableModelSlots {
+	currentHeading := "Current (Main)"
+	if m.autoCfg.DeskMode {
+		currentHeading = "Current (Desk)"
+	}
+	m.slotRows = append(m.slotRows, slotListRow{
+		kind:     slotRowCurrent,
+		title:    currentHeading,
+		subtitle: mainLabel,
+	})
+
+	slots := configurableModelSlots
+	if m.autoCfg.DeskMode {
+		deskSlots := make([]slotMeta, 0, 4)
+		for _, meta := range configurableModelSlots {
+			if meta.slot == setting.SlotDesk {
+				deskSlots = append(deskSlots, meta)
+			}
+		}
+		for _, meta := range configurableModelSlots {
+			if meta.slot != setting.SlotDesk && isDeskRelevantSlot(meta.slot) {
+				deskSlots = append(deskSlots, meta)
+			}
+		}
+		slots = deskSlots
+	}
+
+	for _, meta := range slots {
+		if !m.autoCfg.DeskMode && meta.slot == setting.SlotDesk {
+			continue
+		}
 		cfg := m.slotConfig(meta.slot)
 		if meta.onlyIfSet {
 			if !cfg.IsZero() {
@@ -202,18 +237,6 @@ func (m *ModelPicker) rebuildSlotRows() {
 			} else if !m.shownOptionalSlots[meta.slot] {
 				continue
 			}
-		}
-		if meta.section != lastSection {
-			sub := ""
-			if lastSection == "" {
-				sub = "Main: " + mainLabel
-			}
-			m.slotRows = append(m.slotRows, slotListRow{
-				kind:     slotRowSection,
-				title:    meta.section,
-				subtitle: sub,
-			})
-			lastSection = meta.section
 		}
 		m.slotRows = append(m.slotRows, slotListRow{
 			kind: slotRowSlot,
@@ -416,27 +439,40 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 				active:   curCfg.IsInherit(),
 			})
 		}
-	} else if meta.slot == setting.SlotRouter {
+	} else if meta.slot == setting.SlotBlink {
 		if matches("None", "clear", "unset", "reset") {
 			rows = append(rows, slotPickRow{
 				kind:     slotPickInheritParent,
 				title:    "None (unset)",
-				subtitle: "Auto mode requires a Router model",
+				subtitle: "Fast model for System 1 (Blink) & Auto routing",
+				active:   curCfg.IsZero() || curCfg.IsInherit(),
+			})
+		}
+	} else if meta.slot == setting.SlotDesk {
+		if matches("Default", "user default", "reset", "unset") {
+			rows = append(rows, slotPickRow{
+				kind:     slotPickInheritParent,
+				title:    "Default (user default)",
+				subtitle: "independent of project Main; pick Auto or any model below",
 				active:   curCfg.IsZero() || curCfg.IsInherit(),
 			})
 		}
 	} else {
-		if matches("Inherit from Main", "inherit", "default", "main", "reset") {
+		baseName := "Main"
+		if m.autoCfg.DeskMode {
+			baseName = "Desk"
+		}
+		if matches("Inherit from "+baseName, "inherit", "default", "main", "desk", "reset") {
 			rows = append(rows, slotPickRow{
 				kind:     slotPickInheritParent,
-				title:    "Inherit from Main",
+				title:    "Inherit from " + baseName,
 				subtitle: "follow active session model",
 				active:   curCfg.IsZero() || curCfg.IsInherit(),
 			})
 		}
 	}
 
-	if meta.slot != setting.SlotRouter {
+	if meta.slot != setting.SlotBlink {
 		autoSub := "empty pool — configure in Auto tab"
 		if len(m.autoCfg.Entries) > 0 {
 			autoSub = "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
@@ -663,7 +699,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 		}
 		switch k.Rune {
 		case 'a', 'A':
-			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage {
 				if setting.IsAutoModel(r.cfg.Model) {
 					m.applySlotConfig(r.meta.slot, setting.ModelConfig{})
 				} else {
@@ -885,7 +921,7 @@ func (m *ModelPicker) slotsFooterHints() string {
 		return "↑/↓ move · type filter · Space/Enter select · ←/Esc back · Tab"
 	}
 	if r, ok := m.focusedSlotRow(); ok {
-		allowAuto := r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage
+		allowAuto := r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage
 		parts := []string{"Enter/→ pick"}
 		if m.canStepSlotEffort() {
 			parts = []string{"Enter pick", "←/→ thinking"}
@@ -1072,6 +1108,11 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 			}
 			body = append(body, ansi.Truncate(hdr, w, "…"))
 
+		case slotRowCurrent:
+			paddedTitle := ansi.PadRight(ansi.Truncate(r.title, labelColW, "…"), labelColW)
+			line := "    " + th.Fg(th.Focus, "◈") + "  " + th.Style().Fg(th.Muted).Bold().Render(paddedTitle) + "  " + th.Fg(th.Text, r.subtitle)
+			body = append(body, ansi.Truncate(line, w, "…"))
+
 		case slotRowSlot:
 			label := r.meta.label
 			if r.meta.indent {
@@ -1158,7 +1199,14 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 			{text: "unverified", style: th.Style().Fg(th.Dim)},
 		}
 	}
+	baseLabel := "Main"
+	if m.autoCfg.DeskMode {
+		baseLabel = "Desk"
+	}
 	if cfg.IsZero() {
+		if r.meta.slot == setting.SlotDesk {
+			return []surfaceSpan{{text: "user default", style: th.Style().Fg(th.Dim)}}
+		}
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
@@ -1166,19 +1214,19 @@ func (m *ModelPicker) slotValueSpans(r slotListRow, isSel bool, th *theme.Theme)
 				return []surfaceSpan{{text: fmt.Sprintf("← %s (%s)", slotDisplayLabel(parentSlot), short), style: th.Style().Fg(th.Dim)}}
 			}
 		}
-		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
+		return []surfaceSpan{{text: baseLabel, style: th.Style().Fg(th.Dim)}}
 	}
 	if cfg.IsInherit() {
 		parentSlot := setting.ParentModelSlot(r.meta.slot)
 		if parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
-				return []surfaceSpan{{text: "Main (override)", style: th.Style().Fg(th.Muted)}}
+				return []surfaceSpan{{text: baseLabel + " (override)", style: th.Style().Fg(th.Muted)}}
 			}
 		}
-		return []surfaceSpan{{text: "Main", style: th.Style().Fg(th.Dim)}}
+		return []surfaceSpan{{text: baseLabel, style: th.Style().Fg(th.Dim)}}
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
-		base := "Main"
+		base := baseLabel
 		if parentSlot := setting.ParentModelSlot(r.meta.slot); parentSlot != "" {
 			if pcfg := m.slotConfig(parentSlot); !pcfg.IsZero() && !pcfg.IsInherit() {
 				base = fmt.Sprintf("← %s (%s)", slotDisplayLabel(parentSlot), m.formatSlotConfigShort(pcfg))
