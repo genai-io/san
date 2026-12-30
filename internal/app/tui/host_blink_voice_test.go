@@ -94,9 +94,9 @@ func TestHostBlinkVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 	// Preserve existing composer draft during voice side query.
 	h.view.Composer.SetText("draft text")
 
-	// First Ctrl+G starts recording and interrupts any active speech.
-	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'g', Mod: term.ModCtrl}) {
-		t.Fatal("Ctrl+G should be handled")
+	// First Ctrl+Y starts recording and interrupts any active speech.
+	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
+		t.Fatal("Ctrl+Y should be handled")
 	}
 	if h.voiceState != voiceRecording || rec.starts != 1 || sp.stops != 1 {
 		t.Fatalf("after start: state=%v starts=%d stops=%d", h.voiceState, rec.starts, sp.stops)
@@ -110,9 +110,9 @@ func TestHostBlinkVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		t.Fatal("stray rune while recording should be consumed")
 	}
 
-	// Second Ctrl+G stops recording, transcribes, runs Blink REPLY, and speaks reply aloud.
-	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'g', Mod: term.ModCtrl}) {
-		t.Fatal("second Ctrl+G should stop & send")
+	// Second Ctrl+Y stops recording, transcribes, runs Blink REPLY, and speaks reply aloud.
+	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
+		t.Fatal("second Ctrl+Y should stop & send")
 	}
 	if !sess.stopped || tr.calls != 1 || h.voiceState != voiceIdle {
 		t.Fatalf("after stop: stopped=%v trCalls=%d state=%v", sess.stopped, tr.calls, h.voiceState)
@@ -243,11 +243,11 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.syncVoiceComposer()
 		out := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if strings.Contains(out, "Ctrl+G voice") {
+		if strings.Contains(out, "Ctrl+Y voice") {
 			t.Fatalf("text-only fast model should not show voice hint, got %q", out)
 		}
-		if h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'g', Mod: term.ModCtrl}) {
-			t.Fatal("Ctrl+G should not trigger recording for a text-only fast model")
+		if h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
+			t.Fatal("Ctrl+Y should not trigger recording for a text-only fast model")
 		}
 
 		// Switch Fast model (System 1) to Gemini: voice becomes available and idle composer shows hint.
@@ -259,7 +259,7 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.syncVoiceComposer()
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if !strings.Contains(outVoice, "Ctrl+G voice") {
+		if !strings.Contains(outVoice, "Ctrl+Y voice") {
 			t.Fatalf("Gemini fast model should show idle voice hint in composer, got %q", outVoice)
 		}
 	})

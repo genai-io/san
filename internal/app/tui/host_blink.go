@@ -160,7 +160,7 @@ func (h *Host) setBlinkEnabled(enable bool) {
 		}
 		suffix := ""
 		if h.blinkVoiceAvailable() {
-			suffix = " · Ctrl+G voice"
+			suffix = " · Ctrl+Y voice"
 		}
 		if label != "" {
 			h.addAnnotation(chat.AnnotationSuccess, "Blink on · "+label+suffix)

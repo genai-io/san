@@ -115,7 +115,7 @@ func (h *Host) setBlinkSpeak(enable bool) {
 
 func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
 	key := strings.ToLower(e.String())
-	if key == "ctrl+g" {
+	if key == "ctrl+y" {
 		if h.voiceState == voiceIdle && !h.blinkVoiceAvailable() {
 			return false
 		}
@@ -246,7 +246,7 @@ func (h *Host) syncVoiceComposer() {
 			Recording: true,
 			Badge:     fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
 			Label:     "Listening…",
-			Hint:      "Ctrl+G / Enter send · Esc cancel",
+			Hint:      "Ctrl+Y / Enter send · Esc cancel",
 		})
 	case voiceTranscribing:
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
@@ -258,7 +258,7 @@ func (h *Host) syncVoiceComposer() {
 	default:
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
 		if h.blinkVoiceAvailable() {
-			h.view.Composer.SetVoiceReadyHint("Ctrl+G voice")
+			h.view.Composer.SetVoiceReadyHint("Ctrl+Y voice")
 		} else {
 			h.view.Composer.SetVoiceReadyHint("")
 		}
