@@ -161,18 +161,8 @@ func (m *ModelPicker) setLocalSlotConfig(slot setting.ModelSlot, cfg setting.Mod
 	}
 	if cfg.IsZero() {
 		delete(m.autoCfg.Slots, slot)
-		if slot == setting.SlotBlink {
-			delete(m.autoCfg.Slots, setting.SlotRouter)
-		} else if slot == setting.SlotRouter {
-			delete(m.autoCfg.Slots, setting.SlotBlink)
-		}
 	} else {
 		m.autoCfg.Slots[slot] = cfg
-		if slot == setting.SlotBlink {
-			m.autoCfg.Slots[setting.SlotRouter] = cfg
-		} else if slot == setting.SlotRouter {
-			m.autoCfg.Slots[setting.SlotBlink] = cfg
-		}
 	}
 	if slot == setting.SlotSubagent {
 		m.autoCfg.SubagentAuto = setting.IsAutoModel(cfg.Model)
@@ -449,7 +439,7 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 				active:   curCfg.IsInherit(),
 			})
 		}
-	} else if meta.slot == setting.SlotRouter || meta.slot == setting.SlotBlink {
+	} else if meta.slot == setting.SlotBlink {
 		if matches("None", "clear", "unset", "reset") {
 			rows = append(rows, slotPickRow{
 				kind:     slotPickInheritParent,
@@ -482,7 +472,7 @@ func (m *ModelPicker) buildSlotPickerRowsFor(meta slotMeta, rawQuery string) ([]
 		}
 	}
 
-	if meta.slot != setting.SlotRouter && meta.slot != setting.SlotBlink {
+	if meta.slot != setting.SlotBlink {
 		autoSub := "empty pool — configure in Auto tab"
 		if len(m.autoCfg.Entries) > 0 {
 			autoSub = "Auto pool · " + formatModelCount(len(m.autoCfg.Entries))
@@ -709,7 +699,7 @@ func (m *ModelPicker) handleSlotsTabKey(k term.KeyEvent) bool {
 		}
 		switch k.Rune {
 		case 'a', 'A':
-			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage {
+			if r, ok := m.focusedSlotRow(); ok && r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage {
 				if setting.IsAutoModel(r.cfg.Model) {
 					m.applySlotConfig(r.meta.slot, setting.ModelConfig{})
 				} else {
@@ -931,7 +921,7 @@ func (m *ModelPicker) slotsFooterHints() string {
 		return "↑/↓ move · type filter · Space/Enter select · ←/Esc back · Tab"
 	}
 	if r, ok := m.focusedSlotRow(); ok {
-		allowAuto := r.meta.slot != setting.SlotRouter && r.meta.slot != setting.SlotImage
+		allowAuto := r.meta.slot != setting.SlotBlink && r.meta.slot != setting.SlotImage
 		parts := []string{"Enter/→ pick"}
 		if m.canStepSlotEffort() {
 			parts = []string{"Enter pick", "←/→ thinking"}

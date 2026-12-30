@@ -16,7 +16,6 @@ const (
 	SlotMain           ModelSlot = "main"
 	SlotDesk           ModelSlot = "desk"
 	SlotBlink          ModelSlot = "blink"
-	SlotRouter         ModelSlot = "router"
 	SlotSubagent       ModelSlot = "subagent"
 	SlotAutopilot      ModelSlot = "autopilot"
 	SlotAutopilotJudge ModelSlot = "autopilot.judge"
@@ -291,14 +290,6 @@ func (d *Data) legacySlotConfig(slot ModelSlot) ModelConfig {
 		if m != "" || e != "" {
 			return ModelConfig{Model: m, Effort: e}
 		}
-	case SlotBlink:
-		if cfg, ok := d.Models[SlotRouter]; ok && !cfg.IsZero() {
-			return cfg.normalized()
-		}
-	case SlotRouter:
-		if cfg, ok := d.Models[SlotBlink]; ok && !cfg.IsZero() {
-			return cfg.normalized()
-		}
 	}
 	return ModelConfig{}
 }
@@ -309,20 +300,9 @@ func mergeModels(base, overlay map[ModelSlot]ModelConfig) map[ModelSlot]ModelCon
 	}
 	out := make(map[ModelSlot]ModelConfig, len(base)+len(overlay))
 	maps.Copy(out, base)
-	// Deterministic alias precedence: if overlay defines both SlotBlink and
-	// legacy SlotRouter, SlotBlink always wins regardless of map iteration order.
-	overlayHasBlink := !overlay[SlotBlink].IsZero()
 	for slot, cfg := range overlay {
 		if cfg.IsZero() {
 			continue
-		}
-		if slot == SlotRouter && overlayHasBlink {
-			continue
-		}
-		if slot == SlotBlink {
-			delete(out, SlotRouter)
-		} else if slot == SlotRouter {
-			delete(out, SlotBlink)
 		}
 		out[slot] = cfg.normalized()
 	}

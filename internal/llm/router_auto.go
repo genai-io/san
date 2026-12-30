@@ -71,8 +71,8 @@ func (r *Router) HasAutoPool() bool {
 	return len(expanded) > 0
 }
 
-// HasAutoRouter reports whether the fast-brain slot (models.blink / legacy
-// models.router) is configured to a concrete model.
+// HasAutoRouter reports whether the fast-brain slot (models.blink) is
+// configured to a concrete model.
 func (r *Router) HasAutoRouter() bool {
 	if r == nil || r.settings == nil {
 		return false

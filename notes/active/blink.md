@@ -39,8 +39,7 @@ One concept (**`Blink`**), one toggle, one fast-model slot (no `off / busy / aut
   }
   ```
 - **Single Fast-Model Slot (`SlotBlink`)**:
-  - `models.blink` is the **one and only** fast-brain slot in `san`, powering both `Auto` model-pool routing and `Blink` System 1 interaction (and future voice backends).
-  - **Backward compatibility**: existing `settings.json` files using `models.router` continue to work transparently as a legacy read alias for `models.blink` (normalized/migrated on write via `UpdateModelSlotAt`, matching existing legacy-field handling in `internal/setting`).
+  - `models.blink` is the **one and only** fast-brain slot in `san`, powering both `Auto` model-pool routing and `Blink` System 1 interaction (and future voice backends), configured under `/models → Auto → Fast model (System 1)`.
   - If `models.blink` is unset when enabling `/blink` or `Auto`, `/models` prompts the user to pick one fast model.
 - **Desk Integration & Independent Desk Model (`SlotDesk`)**:
   - `/blink` is available in both regular `san` sessions and `san desk`.
@@ -144,7 +143,7 @@ Follows [`docs/operations/dependency-rules.md`](../../docs/operations/dependency
 | Package | Layer | Responsibility |
 | --- | --- | --- |
 | `internal/blink` *(new)* | `feature` | `Gate` (0ms rules), `Snapshot`, `Decision`, `Action`, `Backend` interface, `TextBackend` (streaming line-1 parser), prompt builder, anti-amnesia reminder formatter. |
-| `internal/setting` | `feature` | Canonicalize `SlotBlink = "blink"` (with transparent legacy read alias from `"router"` and clean migration on write) + `BlinkSettings{Enabled bool}` (`blink.enabled`). |
+| `internal/setting` | `feature` | Single `SlotBlink = "blink"` fast-model slot + `SlotDesk = "desk"` + `BlinkSettings{Enabled bool}` (`blink.enabled`). |
 | `internal/llm` | `feature` | Expose shared Auto-pool candidate expansion & warm-stickiness resolution helper so `internal/blink` and `Router` share one source of truth (no duplicated pricing/sticky logic). |
 | `internal/app/tui` | `app` | Wire `/blink` command, status bar `⚡` badge, `Submit()` busy/idle hooks, `Snapshot` assembly, `Annotation` rendering, and `<system-reminder source="blink">` injection. |
 | `internal/app/acp` *(later)* | `app` | Reuse `internal/blink` with zero TUI coupling. |
@@ -165,7 +164,7 @@ For full-duplex voice (Phase 3), an optional `LiveSession` extension interface a
 ## 8. Phased Roadmap
 
 ### Phase 1 — Text `Blink` + Unified `Auto` Routing (MVP)
-1. Canonicalize `SlotBlink` (`models.blink`, with seamless legacy read alias for `models.router`) and add `blink.enabled` in `internal/setting` + update `/models` (unifying the Auto tab's fast-model row under `Blink`).
+1. Unify on a single `SlotBlink` (`models.blink`) fast-model slot and add `blink.enabled` in `internal/setting` + update `/models` (presenting `Fast model (System 1)` and `Reasoning models (System 2)` in the Auto tab).
 2. Refactor `internal/llm/router_auto.go` candidate expansion & warm-stickiness helpers for reuse without behavior regression when `blink.enabled == false`.
 3. Implement `internal/blink`: `Gate`, `Snapshot`, `TextBackend` (streaming directive parser), prompt templates, and table-driven tests.
 4. Wire into `internal/app/tui`: `/blink` toggle, busy-turn interception (`REPLY` / `STEER` / `INTERRUPT`), idle-turn unified Blink+Auto dispatch (`REPLY` / `CLARIFY` / `DELEGATE`), `⚡ blink` streaming card, anti-amnesia `<system-reminder>`, and `Aside` recording for `san inspector`.

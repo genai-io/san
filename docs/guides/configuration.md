@@ -226,7 +226,7 @@ as `"models": { "main": "auto", "subagent": "auto" }`) or `--model auto`:
   tasks, a primary coding model at `medium`/`high`, and a flagship at `high`)
   generally routes more reliably than enabling every effort on every model.
 - **Router classification & policy:** Auto routes each cold or non-top-tier turn
-  via `models.router` using the effective policy (`.san/autoInstruction.md` >
+  via `models.blink` using the effective policy (`.san/autoInstruction.md` >
   `~/.san/autoInstruction.md` > `autoInstruction` > built-in default), along
   with compact session signals (approximate context size, turn count, image
   attachments, and recent errors/tool failures). By default, simple tasks use a

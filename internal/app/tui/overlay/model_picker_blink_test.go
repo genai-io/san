@@ -21,7 +21,7 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 			{Model: "anthropic:api_key/claude-opus-5"},
 		},
 		Slots: map[setting.ModelSlot]setting.ModelConfig{
-			setting.SlotRouter:   {Model: "anthropic:api_key/claude-haiku-4-5", Effort: "low"},
+			setting.SlotBlink:    {Model: "anthropic:api_key/claude-haiku-4-5", Effort: "low"},
 			setting.SlotSubagent: {Model: setting.AutoRouteName},
 			setting.SlotDesk:     {Model: setting.AutoRouteName},
 		},

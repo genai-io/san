@@ -338,11 +338,6 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 		if n.IsZero() {
 			if d.Models != nil {
 				delete(d.Models, slot)
-				if slot == SlotBlink {
-					delete(d.Models, SlotRouter)
-				} else if slot == SlotRouter {
-					delete(d.Models, SlotBlink)
-				}
 				if len(d.Models) == 0 {
 					d.Models = nil
 				}
@@ -360,11 +355,6 @@ func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {
 		}
 		if d.Models == nil {
 			d.Models = make(map[ModelSlot]ModelConfig)
-		}
-		if slot == SlotBlink || slot == SlotRouter {
-			delete(d.Models, SlotRouter)
-			d.Models[SlotBlink] = n
-			return
 		}
 		d.Models[slot] = n
 	})

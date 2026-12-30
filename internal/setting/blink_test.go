@@ -3,44 +3,26 @@ package setting
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestBlinkSlotLegacyRouterAliasAndMerge(t *testing.T) {
-	t.Run("router falls back to blink and vice versa", func(t *testing.T) {
-		d1 := NewData()
-		d1.Models = map[ModelSlot]ModelConfig{
-			SlotRouter: {Model: "anthropic/claude-haiku-4-5", Effort: "low"},
+func TestBlinkSlotAndSettings(t *testing.T) {
+	t.Run("blink slot resolves and merges cleanly", func(t *testing.T) {
+		base := NewData()
+		base.Models = map[ModelSlot]ModelConfig{
+			SlotBlink: {Model: "anthropic/claude-haiku-4-5", Effort: "low"},
 		}
-		if got := d1.ResolveModelConfig(SlotBlink); got.Model != "anthropic/claude-haiku-4-5" || got.Effort != "low" {
+		if got := base.ResolveModelConfig(SlotBlink); got.Model != "anthropic/claude-haiku-4-5" || got.Effort != "low" {
 			t.Fatalf("SlotBlink = %+v, want haiku low", got)
 		}
 
-		d2 := NewData()
-		d2.Models = map[ModelSlot]ModelConfig{
-			SlotBlink: {Model: "google/gemini-2.5-flash", Effort: "minimal"},
-		}
-		if got := d2.ResolveModelConfig(SlotRouter); got.Model != "google/gemini-2.5-flash" || got.Effort != "minimal" {
-			t.Fatalf("SlotRouter = %+v, want flash minimal", got)
-		}
-	})
-
-	t.Run("overlay blink supersedes base router", func(t *testing.T) {
-		base := NewData()
-		base.Models = map[ModelSlot]ModelConfig{
-			SlotRouter: {Model: "anthropic/claude-haiku-4-5"},
-		}
 		ov := NewData()
 		ov.Models = map[ModelSlot]ModelConfig{
-			SlotBlink: {Model: "google/gemini-2.5-flash"},
+			SlotBlink: {Model: "google/gemini-2.5-flash", Effort: "minimal"},
 		}
 		merged := mergeSettings(base, ov)
-		if got := merged.ResolveModelConfig(SlotBlink).Model; got != "google/gemini-2.5-flash" {
-			t.Fatalf("merged SlotBlink = %q, want flash", got)
-		}
-		if got := merged.ResolveModelConfig(SlotRouter).Model; got != "google/gemini-2.5-flash" {
-			t.Fatalf("merged SlotRouter = %q, want flash", got)
+		if got := merged.ResolveModelConfig(SlotBlink); got.Model != "google/gemini-2.5-flash" || got.Effort != "minimal" {
+			t.Fatalf("merged SlotBlink = %+v, want flash minimal", got)
 		}
 	})
 
@@ -111,37 +93,6 @@ func TestBlinkSlotLegacyRouterAliasAndMerge(t *testing.T) {
 		t.Chdir(projDir)
 		if got := UserModelSlot(SlotDesk); got.Model != "anthropic/claude-haiku-4-5" {
 			t.Fatalf("UserModelSlot(SlotDesk) = %+v, want user haiku", got)
-		}
-	})
-
-	t.Run("overlay with both blink and router deterministically prefers blink", func(t *testing.T) {
-		for i := 0; i < 20; i++ {
-			base := NewData()
-			ov := NewData()
-			ov.Models = map[ModelSlot]ModelConfig{
-				SlotRouter: {Model: "anthropic/claude-haiku-4-5"},
-				SlotBlink:  {Model: "google/gemini-2.5-flash"},
-			}
-			merged := mergeSettings(base, ov)
-			if got := merged.ResolveModelConfig(SlotBlink).Model; got != "google/gemini-2.5-flash" {
-				t.Fatalf("iter %d: merged SlotBlink = %q, want flash", i, got)
-			}
-		}
-	})
-
-	t.Run("updating legacy router slot canonicalizes to blink on disk", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		if err := UpdateModelSlotAt(SlotRouter, ModelConfig{Model: "google/gemini-2.5-flash", Effort: "low"}, ScopeUser); err != nil {
-			t.Fatalf("UpdateModelSlotAt SlotRouter: %v", err)
-		}
-		raw, err := os.ReadFile(filepath.Join(home, ".san", "settings.json"))
-		if err != nil {
-			t.Fatalf("ReadFile: %v", err)
-		}
-		text := string(raw)
-		if !strings.Contains(text, `"blink"`) || strings.Contains(text, `"router"`) {
-			t.Fatalf("expected canonical models.blink without legacy models.router, got:\n%s", text)
 		}
 	})
 }

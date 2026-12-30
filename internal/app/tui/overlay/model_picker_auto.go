@@ -41,7 +41,7 @@ type AutoPoolConfig struct {
 type autoRowKind int
 
 var routerSlotMeta = slotMeta{
-	slot:  setting.SlotRouter,
+	slot:  setting.SlotBlink,
 	label: "Fast model (System 1)",
 	desc:  "Fast System 1 model for Blink quick replies, steering, and Auto routing.",
 }
@@ -483,7 +483,7 @@ func (m *ModelPicker) rebuildAutoConfigRows() {
 }
 
 func (m *ModelPicker) handleAutoTabKey(k term.KeyEvent) bool {
-	if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		return m.handleSlotPickerKey(k)
 	}
 	if !m.autoPoolFocused {
@@ -631,8 +631,8 @@ func (m *ModelPicker) handleAutoConfigKey(k term.KeyEvent) bool {
 			r := m.autoConfigRows[m.autoConfigSelected]
 			switch r.kind {
 			case autoConfigRouter:
-				if !m.slotConfig(setting.SlotRouter).IsZero() {
-					m.applySlotConfig(setting.SlotRouter, setting.ModelConfig{})
+				if !m.slotConfig(setting.SlotBlink).IsZero() {
+					m.applySlotConfig(setting.SlotBlink, setting.ModelConfig{})
 				}
 			case autoConfigPoolModel:
 				m.removeAutoPoolByRef(r.entry.Model)
@@ -686,7 +686,7 @@ func (m *ModelPicker) activateAutoConfigRow() {
 }
 
 func (m *ModelPicker) canStepRouterEffort() bool {
-	cfg := m.slotConfig(setting.SlotRouter)
+	cfg := m.slotConfig(setting.SlotBlink)
 	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
 		return false
 	}
@@ -695,7 +695,7 @@ func (m *ModelPicker) canStepRouterEffort() bool {
 }
 
 func (m *ModelPicker) stepRouterEffort(dir int) {
-	cfg := m.slotConfig(setting.SlotRouter)
+	cfg := m.slotConfig(setting.SlotBlink)
 	if cfg.IsZero() || cfg.IsInherit() || setting.IsAutoModel(cfg.Model) {
 		return
 	}
@@ -716,7 +716,7 @@ func (m *ModelPicker) stepRouterEffort(dir int) {
 	}
 	next := cfg
 	next.Effort = options[nextIdx]
-	m.applySlotConfig(setting.SlotRouter, next)
+	m.applySlotConfig(setting.SlotBlink, next)
 }
 
 func (m *ModelPicker) moveAutoSelection(step int) {
@@ -858,20 +858,20 @@ func (m *ModelPicker) toggleAutoModelEffort(c ModelChoice, eff string) {
 }
 
 func (m *ModelPicker) autoFooterHints() string {
-	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotRouter {
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		return m.slotsFooterHints()
 	}
 	if !m.autoPoolFocused {
 		if m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) {
 			switch m.autoConfigRows[m.autoConfigSelected].kind {
 			case autoConfigRouter:
-				if !m.slotConfig(setting.SlotRouter).IsZero() {
+				if !m.slotConfig(setting.SlotBlink).IsZero() {
 					if m.canStepRouterEffort() {
 						return "Enter pick · ←/→ thinking · Bksp clear · Tab · Esc"
 					}
 					return "Enter/→ pick · Bksp clear · Tab · Esc"
 				}
-				return "Enter/→ pick router · Tab · Esc"
+				return "Enter/→ pick fast model · Tab · Esc"
 			case autoConfigPoolModel:
 				return "Enter/→ edit efforts · Bksp remove · Tab · Esc"
 			case autoConfigAddModels:
@@ -925,7 +925,7 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	const splitMinW = 80
 	if w < splitMinW {
-		if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
+		if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 			return m.renderSlotPickerPane(th, w, bodyBudget, &m.slotPicker, true, false)
 		}
 		if m.autoPoolFocused {
@@ -942,11 +942,11 @@ func (m *ModelPicker) renderAutoBody(th *theme.Theme, w, bodyBudget int) []strin
 
 	routerFocused := m.autoConfigSelected >= 0 && m.autoConfigSelected < len(m.autoConfigRows) &&
 		m.autoConfigRows[m.autoConfigSelected].kind == autoConfigRouter
-	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter))
+	leftFocused := !m.autoPoolFocused && !(m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink)
 
 	left := m.renderAutoConfigPane(th, leftW, bodyBudget, leftFocused)
 	var right []string
-	if m.slotPicker.active && (m.slotPicker.meta.slot == setting.SlotBlink || m.slotPicker.meta.slot == setting.SlotRouter) {
+	if m.slotPicker.active && m.slotPicker.meta.slot == setting.SlotBlink {
 		right = m.renderSlotPickerPane(th, rightW, bodyBudget, &m.slotPicker, true, true)
 	} else if !m.autoPoolFocused && routerFocused {
 		rows, activeIdx := m.buildSlotPickerRowsFor(routerSlotMeta, "")
@@ -1036,7 +1036,7 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 			body = append(body, ansi.Truncate(hdr, w, "…"))
 
 		case autoConfigRouter:
-			rcfg := m.slotConfig(setting.SlotRouter)
+			rcfg := m.slotConfig(setting.SlotBlink)
 			if rcfg.IsZero() || rcfg.IsInherit() {
 				val := ansi.Truncate("Not set (required)", max(10, w-15), "…")
 				if isSel && paneFocused {

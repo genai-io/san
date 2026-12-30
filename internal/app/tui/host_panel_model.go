@@ -371,18 +371,6 @@ func directSlotConfig(snap *setting.Data, slot setting.ModelSlot) setting.ModelC
 		if m := strings.TrimSpace(snap.AutoPilot.Model); m != "" || strings.TrimSpace(snap.AutoPilot.ThinkingEffort) != "" {
 			return setting.ModelConfig{Model: m, Effort: strings.TrimSpace(snap.AutoPilot.ThinkingEffort)}
 		}
-	case setting.SlotRouter:
-		if snap.Models != nil {
-			if cfg, ok := snap.Models[setting.SlotBlink]; ok && !cfg.IsZero() {
-				return cfg
-			}
-		}
-	case setting.SlotBlink:
-		if snap.Models != nil {
-			if cfg, ok := snap.Models[setting.SlotRouter]; ok && !cfg.IsZero() {
-				return cfg
-			}
-		}
 	}
 	return setting.ModelConfig{}
 }
@@ -392,7 +380,7 @@ func effectiveSlotMap(snap *setting.Data) map[setting.ModelSlot]setting.ModelCon
 		return nil
 	}
 	slots := maps.Clone(snap.Models)
-	for _, slot := range []setting.ModelSlot{setting.SlotMain, setting.SlotSubagent, setting.SlotAutopilot, setting.SlotRouter, setting.SlotBlink} {
+	for _, slot := range []setting.ModelSlot{setting.SlotMain, setting.SlotSubagent, setting.SlotAutopilot} {
 		if cfg := directSlotConfig(snap, slot); !cfg.IsZero() {
 			if slots == nil {
 				slots = make(map[setting.ModelSlot]setting.ModelConfig)
@@ -629,7 +617,7 @@ func (h *Host) openModelPicker() {
 				if h.isDeskHost() && (!setting.IsAutoModel(cfg.Model) || (h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter())) {
 					h.applyMainSlotLive()
 				}
-			case setting.SlotRouter, setting.SlotBlink:
+			case setting.SlotBlink:
 				h.routeState = llm.RouteSessionState{}
 				if setting.IsAutoModel(h.activeRoute) && h.modelRouter().HasAutoPool() && h.modelRouter().HasAutoRouter() {
 					_ = h.activateAutoMain()
@@ -650,8 +638,8 @@ func (h *Host) openModelPicker() {
 			switch {
 			case shadowed:
 				picker.SetStatus(fmt.Sprintf("Saved %s to user settings (overridden by project settings)", slot), true)
-			case cfg.IsZero() && slot == setting.SlotRouter:
-				picker.SetStatus("Cleared Router model (required for Auto mode)", false)
+			case cfg.IsZero() && slot == setting.SlotBlink:
+				picker.SetStatus("Cleared Fast model (required for Auto mode & Blink)", false)
 			case cfg.IsZero() && slot == setting.SlotImage:
 				picker.SetStatus("✓ image → auto", false)
 			case cfg.IsZero():
@@ -659,7 +647,7 @@ func (h *Host) openModelPicker() {
 			case cfg.IsInherit():
 				picker.SetStatus(fmt.Sprintf("✓ %s → follow Main", slot), false)
 			case setting.IsAutoModel(cfg.Model) && (!h.modelRouter().HasAutoPool() || !h.modelRouter().HasAutoRouter()):
-				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — configure Router & Pooling in the Auto tab", slot), false)
+				picker.SetStatus(fmt.Sprintf("Enabled Auto for %s — configure Fast & Reasoning models in the Auto tab", slot), false)
 			case setting.IsAutoModel(cfg.Model):
 				picker.SetStatus(fmt.Sprintf("✓ %s → Auto", slot), false)
 			default:
