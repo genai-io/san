@@ -45,8 +45,8 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 	if !strings.Contains(rolesOut, "Current (Main)  Claude Opus 5") || !strings.Contains(rolesOut, "Desk") || !strings.Contains(rolesOut, "Reflect") {
 		t.Fatalf("expected flat Roles list with Current (Main), Desk, and Reflect:\n%s", rolesOut)
 	}
-	if strings.Contains(rolesOut, "General") || strings.Contains(rolesOut, "System 1 (Blink)") {
-		t.Fatalf("Roles tab should omit General section header and duplicate System 1 slot:\n%s", rolesOut)
+	if strings.Contains(rolesOut, "General") || strings.Contains(rolesOut, "System 1 (Blink)") || strings.Contains(rolesOut, "Branch summary") {
+		t.Fatalf("Roles tab should omit General header, duplicate System 1, and unset Branch summary:\n%s", rolesOut)
 	}
 
 	// Roles tab in Desk mode renders flat list starting with single-line Current (Desk) row and hides single-repo roles.

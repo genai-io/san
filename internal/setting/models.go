@@ -78,6 +78,8 @@ func mergeImageModels(base, overlay map[string]ImageModelConfig) map[string]Imag
 // falling back to the active session model, or "" for top-level slots.
 func ParentModelSlot(slot ModelSlot) ModelSlot {
 	switch slot {
+	case SlotBranchSummary:
+		return SlotCompaction
 	case SlotAutopilotJudge, SlotAutopilotSteer:
 		return SlotAutopilot
 	case SlotReflectRecall, SlotReflectMemory, SlotReflectSkill, SlotReflectRecap:

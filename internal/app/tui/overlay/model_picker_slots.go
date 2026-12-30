@@ -26,8 +26,8 @@ type slotMeta struct {
 
 var configurableModelSlots = []slotMeta{
 	{slot: setting.SlotSubagent, label: "Subagents", desc: "Spawned subagents and workers — independent of Main.", section: "General"},
-	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation history summarization when context fills up.", section: "General"},
-	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches.", section: "General"},
+	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation compaction and forked-branch summaries.", section: "General"},
+	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches (defaults to Compaction).", section: "General", onlyIfSet: true},
 	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "General"},
 	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "General"},
 	{slot: setting.SlotImage, label: "Image", desc: "Image generation & editing model (GenerateImage tool).", section: "General"},

@@ -76,4 +76,18 @@ func TestBlinkSlotLegacyRouterAliasAndMerge(t *testing.T) {
 			t.Fatalf("SlotDesk = %+v, want haiku low", got)
 		}
 	})
+
+	t.Run("branch summary inherits compaction by default", func(t *testing.T) {
+		d := NewData()
+		d.Models = map[ModelSlot]ModelConfig{
+			SlotCompaction: {Model: "anthropic/claude-haiku-4-5", Effort: "low"},
+		}
+		if got := d.ResolveModelConfig(SlotBranchSummary); got.Model != "anthropic/claude-haiku-4-5" || got.Effort != "low" {
+			t.Fatalf("SlotBranchSummary = %+v, want inherited compaction model", got)
+		}
+		d.Models[SlotBranchSummary] = ModelConfig{Model: "google/gemini-2.5-flash"}
+		if got := d.ResolveModelConfig(SlotBranchSummary); got.Model != "google/gemini-2.5-flash" {
+			t.Fatalf("explicit SlotBranchSummary = %+v, want flash", got)
+		}
+	})
 }
