@@ -39,17 +39,20 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 		t.Fatalf("Auto tab must not list roles:\n%s", autoOut)
 	}
 
-	// Roles tab in normal mode shows Current (Main), Desk, and omits duplicate System 1 row.
+	// Roles tab in normal mode shows top-level Current (Main) above General, Desk, and omits duplicate System 1 row.
 	p.switchToTab(modelTabSlots)
 	rolesOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	if !strings.Contains(rolesOut, "Current (Main): Claude Opus 5") || !strings.Contains(rolesOut, "Desk") {
-		t.Fatalf("expected Current (Main) and Desk row in Roles tab:\n%s", rolesOut)
+	if !strings.Contains(rolesOut, "Current (Main)") || !strings.Contains(rolesOut, "Claude Opus 5") || !strings.Contains(rolesOut, "General") || !strings.Contains(rolesOut, "Desk") {
+		t.Fatalf("expected Current (Main) section above General and Desk row in Roles tab:\n%s", rolesOut)
+	}
+	if strings.Contains(rolesOut, "General  Current") {
+		t.Fatalf("Current and General should be separate top-level sections:\n%s", rolesOut)
 	}
 	if strings.Contains(rolesOut, "System 1 (Blink)") {
 		t.Fatalf("Roles tab should not duplicate System 1 slot:\n%s", rolesOut)
 	}
 
-	// Roles tab in Desk mode shows Current (Desk) and hides single-repo roles.
+	// Roles tab in Desk mode shows top-level Current (Desk) above General and hides single-repo roles.
 	p.SetAutoConfig(AutoPoolConfig{
 		DeskMode:  true,
 		MainLabel: "Claude Haiku 4.5 (low)",
@@ -57,9 +60,12 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 			setting.SlotDesk: {Model: setting.AutoRouteName},
 		},
 	})
-	deskRolesOut := ansi.Strip(strings.Join(p.Render(ctx, 120), "\n"))
-	if !strings.Contains(deskRolesOut, "Current (Desk): Claude Haiku 4.5") || !strings.Contains(deskRolesOut, "Desk") || !strings.Contains(deskRolesOut, "Compaction") || !strings.Contains(deskRolesOut, "Btw") {
-		t.Fatalf("expected Current (Desk) and Desk-relevant roles:\n%s", deskRolesOut)
+	deskRolesOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
+	if !strings.Contains(deskRolesOut, "Current (Desk)") || !strings.Contains(deskRolesOut, "Claude Haiku 4.5 (low)") || !strings.Contains(deskRolesOut, "General") || !strings.Contains(deskRolesOut, "Desk") || !strings.Contains(deskRolesOut, "Compaction") || !strings.Contains(deskRolesOut, "Btw") {
+		t.Fatalf("expected Current (Desk) section above General and Desk-relevant roles:\n%s", deskRolesOut)
+	}
+	if strings.Contains(deskRolesOut, "General  Current") {
+		t.Fatalf("Current (Desk) and General should be separate top-level sections:\n%s", deskRolesOut)
 	}
 	for _, hidden := range []string{"Subagents", "Reflect", "Autopilot", "Branch summary", "Suggest", "Image"} {
 		if strings.Contains(deskRolesOut, hidden) {

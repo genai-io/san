@@ -391,7 +391,7 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(rolesView, "Press Enter to pick & filter models for Subagents...") {
 		t.Fatalf("expected unified top search bar with accurate Enter hint on Roles left pane:\n%s", rolesView)
 	}
-	if !strings.Contains(rolesView, "General  Current (Main): Gemini 4 Neon") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
+	if !strings.Contains(rolesView, "Current (Main)") || !strings.Contains(rolesView, "Gemini 4 Neon (medium)") || !strings.Contains(rolesView, "General") || !strings.Contains(rolesView, "●  Subagents") || !strings.Contains(rolesView, "auto  2 models") {
 		t.Fatalf("expected unified General Main header and Subagents auto row in Roles tab:\n%s", rolesView)
 	}
 	if !strings.Contains(rolesView, "│  Subagents") || !strings.Contains(rolesView, "●  Auto") || !strings.Contains(rolesView, "Gemini 4 Neon") {
@@ -668,7 +668,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		p.HandleKey(term.KeyEvent{Code: term.KeyUp})
 	}
 	topPlain := ansi.Strip(strings.Join(p.Render(shortCtx, 96), "\n"))
-	if !strings.Contains(topPlain, "Current (Main): GPT-5 (low)") {
+	if !strings.Contains(topPlain, "Current (Main)") || !strings.Contains(topPlain, "GPT-5 (low)") {
 		t.Fatalf("row 0 Main banner stuck off-screen after scrolling back up:\n%s", topPlain)
 	}
 

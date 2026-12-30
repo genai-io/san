@@ -57,6 +57,7 @@ type slotRowKind int
 
 const (
 	slotRowSection slotRowKind = iota
+	slotRowCurrent
 	slotRowSlot
 )
 
@@ -210,6 +211,15 @@ func (m *ModelPicker) rebuildSlotRows() {
 		}
 	}
 
+	currentHeading := "Current (Main)"
+	if m.autoCfg.DeskMode {
+		currentHeading = "Current (Desk)"
+	}
+	m.slotRows = append(m.slotRows,
+		slotListRow{kind: slotRowSection, title: currentHeading},
+		slotListRow{kind: slotRowCurrent, title: mainLabel},
+	)
+
 	slots := configurableModelSlots
 	if m.autoCfg.DeskMode {
 		deskSlots := make([]slotMeta, 0, 4)
@@ -240,18 +250,9 @@ func (m *ModelPicker) rebuildSlotRows() {
 			}
 		}
 		if meta.section != lastSection {
-			sub := ""
-			if lastSection == "" {
-				if m.autoCfg.DeskMode {
-					sub = "Current (Desk): " + mainLabel
-				} else {
-					sub = "Current (Main): " + mainLabel
-				}
-			}
 			m.slotRows = append(m.slotRows, slotListRow{
-				kind:     slotRowSection,
-				title:    meta.section,
-				subtitle: sub,
+				kind:  slotRowSection,
+				title: meta.section,
 			})
 			lastSection = meta.section
 		}
@@ -1124,6 +1125,10 @@ func (m *ModelPicker) renderSlotsListPane(th *theme.Theme, w, bodyBudget int, pa
 				hdr += "  " + th.Fg(th.Dim, r.subtitle)
 			}
 			body = append(body, ansi.Truncate(hdr, w, "…"))
+
+		case slotRowCurrent:
+			line := "    " + th.Fg(th.Text, r.title)
+			body = append(body, ansi.Truncate(line, w, "…"))
 
 		case slotRowSlot:
 			label := r.meta.label
