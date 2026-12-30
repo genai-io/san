@@ -559,6 +559,7 @@ func (h *Host) openModelPicker() {
 					h.activeRoute = ""
 					h.activeRouteReason = ""
 					h.autoAnnounced = false
+					h.syncVoiceCapability()
 					h.refreshStatus()
 				}
 			} else if h.settings != nil && setting.IsAutoModel(h.settings.Snapshot().ResolveModelConfig(h.activeMainSlot()).Model) && len(effectivePool) > 0 {
@@ -861,6 +862,7 @@ func (h *Host) applyMainSlotLive() {
 				h.activeRouteReason = ""
 				h.autoAnnounced = false
 				h.routeState = llm.RouteSessionState{}
+				h.syncVoiceCapability()
 				h.refreshStatus()
 				h.redraw()
 			}
@@ -886,6 +888,7 @@ func (h *Host) applyMainSlotLive() {
 			h.activeRouteReason = ""
 			h.autoAnnounced = false
 			h.routeState = llm.RouteSessionState{}
+			h.syncVoiceCapability()
 			h.refreshStatus()
 			h.redraw()
 		}

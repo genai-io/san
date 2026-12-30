@@ -100,12 +100,12 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
 
 	case "linux":
-		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
-		}
-		// Prefer arecord when no custom ffmpeg device is requested because
-		// ALSA works on both PipeWire/PulseAudio and ALSA-only hosts.
 		if r.InputDev == "" {
+			if p, lerr := r.lookPath("rec"); lerr == nil {
+				return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+			}
+			// Prefer arecord when no custom ffmpeg device is requested because
+			// ALSA works on both PipeWire/PulseAudio and ALSA-only hosts.
 			if p, lerr := r.lookPath("arecord"); lerr == nil {
 				return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
 			}
@@ -121,14 +121,19 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
 			}, nil
 		}
+		if p, lerr := r.lookPath("rec"); lerr == nil {
+			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+		}
 		if p, lerr := r.lookPath("arecord"); lerr == nil {
 			return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
 		}
 		return "", "", nil, errors.New("no microphone recorder found; install sox, alsa-utils (arecord), or ffmpeg")
 
 	default: // darwin and other Unix
-		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+		if r.InputDev == "" {
+			if p, lerr := r.lookPath("rec"); lerr == nil {
+				return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+			}
 		}
 		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
 			dev := r.InputDev
@@ -140,6 +145,9 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				"-f", "avfoundation", "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
 			}, nil
+		}
+		if p, lerr := r.lookPath("rec"); lerr == nil {
+			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
 		}
 		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
 	}

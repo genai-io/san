@@ -75,14 +75,13 @@ type Composer struct {
 	selection     composerSelection
 }
 
-// VoiceIndicator overrides the input row while Push-to-Talk voice capture or
-// transcription is active, preserving any underlying composer draft.
+// VoiceIndicator overrides the input row while Push-to-Talk voice recording is
+// active, preserving any underlying composer draft.
 type VoiceIndicator struct {
-	Active    bool
-	Recording bool
-	Badge     string
-	Label     string
-	Hint      string
+	Active bool
+	Badge  string
+	Label  string
+	Hint   string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -202,7 +201,7 @@ func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
 	c.editor.Changed()
 }
 
-// SetVoiceReadyHint displays a subtle idle hint in the empty composer only when
+// SetVoiceReadyHint displays a right-aligned idle hint on the input row when
 // Blink is enabled with an audio-capable Fast model (System 1).
 func (c *Composer) SetVoiceReadyHint(hint string) {
 	hint = strings.TrimSpace(hint)
@@ -530,10 +529,7 @@ func commandExpectsArgs(cmd string) bool {
 func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	th := ctx.ThemeOrDefault()
 	if c.voiceIndicator.Active {
-		badgeStyle := th.Style().Fg(th.Accent).Bold()
-		if c.voiceIndicator.Recording {
-			badgeStyle = th.Style().Fg(th.Error).Bold()
-		}
+		badgeStyle := th.Style().Fg(th.Error).Bold()
 		var left strings.Builder
 		left.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
 		if c.voiceIndicator.Label != "" {

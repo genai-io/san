@@ -10,6 +10,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/blink"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -252,12 +253,18 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 			t.Fatal("Ctrl+Y should not trigger recording for a text-only fast model")
 		}
 
-		// Switch Fast model (System 1) to Gemini: voice becomes available and idle composer shows hint.
+		// Switch Fast model (System 1) to Gemini: requires google connected in store.
 		snap := h.settings.Snapshot()
 		snap.Models[setting.SlotBlink] = setting.ModelConfig{Model: "google:api_key/gemini-2.5-flash"}
 		h.settings = setting.New(snap)
+		if h.blinkVoiceAvailable() {
+			t.Fatal("disconnected google provider must not advertise voice even when GOOGLE_API_KEY is set")
+		}
+		if err := h.store.Connect(llm.ProviderID("google"), llm.AuthAPIKey); err != nil {
+			t.Fatalf("Connect google: %v", err)
+		}
 		if !h.blinkVoiceAvailable() {
-			t.Fatal("expected Gemini fast model to enable voice")
+			t.Fatal("expected connected Gemini fast model to enable voice")
 		}
 		h.syncVoiceComposer()
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
@@ -396,6 +403,36 @@ func TestHostBlinkVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		h.settings = setting.New(reloaded)
 		if !h.blinkEnabled() || !h.blinkSpeakEnabled() {
 			t.Fatalf("Desk leaked project blink override: enabled=%v speak=%v", h.blinkEnabled(), h.blinkSpeakEnabled())
+		}
+	})
+
+	t.Run("voice wait does not clobber compaction and overlay deflects transcript to input", func(t *testing.T) {
+		h := newBlinkTestHost(t, &stubBlinkBackend{})
+		h.compacting = true
+		h.view.Wait.Start("Compacting context…")
+		h.startVoiceWait(false)
+		if got := h.view.Wait.Label(); got != "Compacting context…" {
+			t.Fatalf("startVoiceWait clobbered compaction label: %q", got)
+		}
+		h.clearVoiceWait()
+		if !h.view.Wait.Active() || h.view.Wait.Label() != "Compacting context…" {
+			t.Fatalf("clearVoiceWait clobbered active compaction wait: active=%v label=%q", h.view.Wait.Active(), h.view.Wait.Label())
+		}
+
+		// With an active docked prompt, voice transcript lands in composer instead of dispatching.
+		h.compacting = false
+		h.view.Wait.Stop()
+		h.view.Prompt.Set(chat.NewAnnotation(chat.AnnotationInfo, "approve?"))
+		h.updateSlashSuggestions("/mod")
+		h.submitVoiceTranscript("check the logs")
+		if got := h.view.Composer.Text(); got != "check the logs" {
+			t.Fatalf("composer = %q, want voice transcript placed in input", got)
+		}
+		if h.view.Suggestions.Visible() {
+			t.Fatal("stale slash suggestions should be cleared after filling voice transcript")
+		}
+		if h.streaming {
+			t.Fatal("should not dispatch turn underneath active docked prompt")
 		}
 	})
 }

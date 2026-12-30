@@ -49,6 +49,7 @@ func (w *WaitIndicator) currentTime() time.Time {
 const WaitQuietAfter = 4 * time.Second
 
 func (w *WaitIndicator) Active() bool           { return w.active }
+func (w *WaitIndicator) Label() string          { return w.label }
 func (w *WaitIndicator) HasExplicitLabel() bool { return w.active && w.label != "" }
 func (w *WaitIndicator) HasUpdateNotice() bool  { return w.updateNotice != "" }
 

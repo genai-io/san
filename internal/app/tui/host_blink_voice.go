@@ -61,6 +61,9 @@ func (h *Host) blinkVoiceAvailable() bool {
 	if h.voiceTranscriber != nil {
 		return true
 	}
+	if _, ok := h.resolveBlinkTarget(); !ok {
+		return false
+	}
 	return llm.SupportsBlinkVoice(h.blinkVoiceSettings())
 }
 
@@ -122,6 +125,13 @@ func (h *Host) setBlinkSpeak(enable bool) {
 	h.redraw()
 }
 
+func (h *Host) voiceCancelMessage() string {
+	if h.voiceState == voiceTranscribing {
+		return "Voice transcription cancelled"
+	}
+	return "Recording cancelled"
+}
+
 func (h *Host) handleVoiceCommand(rawArgs string) {
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(rawArgs)))
 	if len(fields) == 0 {
@@ -133,7 +143,7 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 		h.toggleBlinkVoice()
 	case "stop", "cancel", "off":
 		if h.voiceState != voiceIdle {
-			h.cancelBlinkVoice("Recording cancelled")
+			h.cancelBlinkVoice(h.voiceCancelMessage())
 		} else {
 			h.stopBlinkSpeech()
 		}
@@ -306,11 +316,10 @@ func (h *Host) syncVoiceComposer() {
 			dot = "○"
 		}
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
-			Active:    true,
-			Recording: true,
-			Badge:     fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
-			Label:     "Listening…",
-			Hint:      "Enter send · Tab fill · Esc cancel",
+			Active: true,
+			Badge:  fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
+			Label:  "Listening…",
+			Hint:   "Enter send · Tab fill · Esc cancel",
 		})
 	default:
 		// Both idle and transcribing keep the normal composer unlocked; during
@@ -328,23 +337,33 @@ func (h *Host) startVoiceWait(fillDraft bool) {
 	if h.view == nil || h.view.Wait == nil {
 		return
 	}
+	if h.compacting || h.branchSummarizing || h.routing {
+		return
+	}
+	if h.view.Wait.Active() && h.view.Wait.HasExplicitLabel() && h.view.Wait.Label() != h.voiceWaitLabel {
+		return
+	}
 	label := "Transcribing…"
 	if fillDraft {
 		label = "Transcribing to input…"
 	}
-	h.voiceWaitOwned = true
+	h.voiceWaitLabel = label
 	h.view.Wait.Start(label)
 }
 
 func (h *Host) clearVoiceWait() {
-	if !h.voiceWaitOwned {
+	expected := h.voiceWaitLabel
+	if expected == "" {
 		return
 	}
-	h.voiceWaitOwned = false
+	h.voiceWaitLabel = ""
 	if h.view == nil || h.view.Wait == nil {
 		return
 	}
-	if h.streaming && len(h.activeTools) == 0 {
+	if !h.view.Wait.Active() || h.view.Wait.Label() != expected {
+		return
+	}
+	if h.streaming && !h.routing && len(h.activeTools) == 0 && h.activeAssistant == nil {
 		h.view.Wait.Start("")
 	} else {
 		h.view.Wait.Stop()
@@ -464,6 +483,8 @@ func (h *Host) fillComposerWithVoiceTranscript(text string) {
 	if h.view == nil || h.view.Composer == nil {
 		return
 	}
+	h.clearPromptSuggestion()
+	h.view.Composer.ClearSelection()
 	existing := h.view.Composer.Text()
 	if strings.TrimSpace(existing) == "" {
 		h.view.Composer.SetText(text)
@@ -474,6 +495,7 @@ func (h *Host) fillComposerWithVoiceTranscript(text string) {
 		}
 		h.view.Composer.SetText(existing + sep + text)
 	}
+	h.updateSlashSuggestions(h.view.Composer.Text())
 	h.redraw()
 }
 
@@ -484,6 +506,12 @@ func (h *Host) submitVoiceTranscript(text string) {
 	}
 	h.stopBlinkSpeech()
 	h.clearPromptSuggestion()
+
+	if h.activeOverlay != nil || h.promptActive() {
+		h.fillComposerWithVoiceTranscript(text)
+		h.showVoiceStatus("Voice transcript added to input")
+		return
+	}
 
 	if h.handleDeskDirectSubmission(text) {
 		h.recordInputHistory(text, true)

@@ -1132,9 +1132,10 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			return false
 		}
 		changed := false
+		voiceWaitActive := h.voiceWaitLabel != "" && h.view.Wait.Active() && h.view.Wait.Label() == h.voiceWaitLabel
 		switch ev.Block.Type {
 		case ai.BlockThinking:
-			if h.view.Wait.HasExplicitLabel() {
+			if !voiceWaitActive && h.view.Wait.HasExplicitLabel() {
 				h.view.Wait.Start("")
 				changed = true
 			}
@@ -1143,7 +1144,9 @@ func (h *Host) applyStreamChunk(ev ai.Event) bool {
 			}
 			h.appendDeskLiveChunk("thinking", ev.Block.Text)
 		default:
-			h.view.Wait.Stop()
+			if !voiceWaitActive {
+				h.view.Wait.Stop()
+			}
 			h.activeAssistant.AppendText(ev.Block.Text)
 			h.appendDeskLiveChunk("text", ev.Block.Text)
 			changed = true

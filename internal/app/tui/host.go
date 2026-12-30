@@ -139,7 +139,7 @@ type Host struct {
 	voiceRecStart             time.Time
 	voicePulse                bool
 	voiceFillDraft            bool
-	voiceWaitOwned            bool
+	voiceWaitLabel            string
 	voiceTickStop             chan struct{}
 	voiceCancel               context.CancelFunc
 	voiceSeq                  uint64
@@ -750,7 +750,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 	// they reject/cancel cleanly instead of stranding a dead prompt on screen).
 	// Still allow Ctrl+Y to cancel an active voice session as defense-in-depth.
 	if (h.promptActive() || h.activeOverlay != nil) && h.voiceState != voiceIdle && strings.EqualFold(e.String(), "ctrl+y") {
-		h.cancelBlinkVoice("Recording cancelled")
+		h.cancelBlinkVoice(h.voiceCancelMessage())
 		return true
 	}
 	if h.promptActive() {
