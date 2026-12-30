@@ -16,6 +16,7 @@ Choose a provider in `/models`. OpenAI and GitHub Copilot also support subscript
 | OpenAI | `OPENAI_API_KEY` |
 | Google | `GOOGLE_API_KEY` |
 | DeepSeek | `DEEPSEEK_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
 | Moonshot | `MOONSHOT_API_KEY` |
 | Alibaba | `DASHSCOPE_API_KEY` |
 | MiniMax | `MINIMAX_API_KEY` |

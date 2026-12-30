@@ -29,6 +29,7 @@ const (
 	MinMax     ProviderID = "minmax"
 	BigModel   ProviderID = "bigmodel"
 	DeepSeek   ProviderID = "deepseek"
+	OpenRouter ProviderID = "openrouter"
 	SenseNova  ProviderID = "sensenova"
 	Ollama     ProviderID = "ollama"
 	Mimo       ProviderID = "mimo"
