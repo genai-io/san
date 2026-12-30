@@ -61,6 +61,7 @@ var vendorDisplays = map[ProviderID]ProviderDisplay{
 	Mimo:           {Name: "Xiaomi MiMo", Order: 110},
 	Volcengine:     {Name: "Volcengine Ark", Order: 120},
 	AgnesAI:        {Name: "Agnes-AI", Order: 130},
+	OpenRouter:     {Name: "OpenRouter", Order: 135},
 	CustomProvider: {Name: "Custom", Order: 140},
 }
 
@@ -102,6 +103,10 @@ var vendorEntries = []vendorEntry{
 	{
 		meta:     Meta{Provider: DeepSeek, AuthMethod: AuthAPIKey, EnvVars: []string{"DEEPSEEK_API_KEY"}, DisplayName: "Direct API"},
 		vendorID: "deepseek",
+	},
+	{
+		meta:     Meta{Provider: OpenRouter, AuthMethod: AuthAPIKey, EnvVars: []string{"OPENROUTER_API_KEY"}, DisplayName: "Direct API"},
+		vendorID: "openrouter",
 	},
 	{
 		meta:     Meta{Provider: SenseNova, AuthMethod: AuthAPIKey, EnvVars: []string{"SENSENOVA_API_KEY"}, DisplayName: "Bearer Token API"},
