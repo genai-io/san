@@ -138,9 +138,18 @@ type credFormState struct {
 	required   int
 	values     [][]rune
 	focus      int
-	masked     bool
 	hint       string
 	errMsg     string
+}
+
+func isSecretEnvVar(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	for _, marker := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD"} {
+		if strings.Contains(upper, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelPicker renders San's unified /models overlay inside a rounded card:
@@ -813,6 +822,16 @@ func (m *ModelPicker) handleCredFormKey(k term.KeyEvent) bool {
 				m.Changed()
 				return true
 			}
+			if name == llm.CustomBaseURLEnvVar {
+				normalized, err := llm.ValidateCustomBaseURL(val)
+				if err != nil {
+					m.credForm.errMsg = err.Error()
+					m.credForm.focus = i
+					m.Changed()
+					return true
+				}
+				val = normalized
+			}
 			if val != "" {
 				secrets[name] = val
 			}
@@ -926,7 +945,6 @@ func (m *ModelPicker) openCredentialForm(am AuthMethodEntry) {
 		vars:       vars,
 		required:   required,
 		values:     values,
-		masked:     am.AuthMethod != llm.AuthVertex,
 		hint:       am.Hint,
 	}
 	m.Changed()
@@ -1150,9 +1168,9 @@ func (m *ModelPicker) Render(ctx tui.RenderContext, width int) []string {
 
 func (m *ModelPicker) footerHints() string {
 	if m.credForm.active {
-		noun := "key"
-		if !m.credForm.masked {
-			noun = "value"
+		noun := "value"
+		if m.credForm.focus >= 0 && m.credForm.focus < len(m.credForm.vars) && isSecretEnvVar(m.credForm.vars[m.credForm.focus]) {
+			noun = "key"
 		}
 		if len(m.credForm.vars) > 1 {
 			return "Type or paste " + noun + " · Tab next field · Enter save & connect · Esc cancel"
@@ -1502,7 +1520,7 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 	for i, varName := range m.credForm.vars {
 		val := string(m.credForm.values[i])
 		display := val
-		if m.credForm.masked && len(m.credForm.values[i]) > 0 {
+		if isSecretEnvVar(varName) && len(m.credForm.values[i]) > 0 {
 			display = strings.Repeat("•", len(m.credForm.values[i]))
 		}
 		isFoc := i == m.credForm.focus
@@ -1519,7 +1537,11 @@ func (m *ModelPicker) renderCredForm(th *theme.Theme, w int) []string {
 				surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
 			)
 		} else if display == "" {
-			spans = append(spans, surfaceSpan{text: "(empty)", style: th.Style().Fg(th.Dim)})
+			placeholder := "(empty)"
+			if i >= m.credForm.required {
+				placeholder = "(optional · blank for none)"
+			}
+			spans = append(spans, surfaceSpan{text: placeholder, style: th.Style().Fg(th.Dim)})
 		} else {
 			spans = append(spans, surfaceSpan{text: clipInputTail(display, max(1, boxW-2)), style: th.Style().Fg(th.Muted)})
 		}

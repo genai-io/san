@@ -284,6 +284,13 @@ func (h *Host) buildModelPickerData() ([]overlay.ModelChoice, []overlay.Provider
 						}
 					}
 				}
+			} else if pid == llm.CustomProvider {
+				if baseURL := llm.ResolveCustomBaseURL(h.store); baseURL != "" {
+					envDefaults = map[string]string{llm.CustomBaseURLEnvVar: baseURL}
+					if am.Status == llm.StatusAvailable || am.Status == llm.StatusConnected {
+						statusDetail = compactBaseURL(baseURL)
+					}
+				}
 			}
 			entry.AuthMethods = append(entry.AuthMethods, overlay.AuthMethodEntry{
 				ProviderID:       string(pid),
@@ -509,29 +516,27 @@ func (h *Host) openModelPicker() {
 
 	connectAndFetch := func(providerID string, auth llm.AuthMethod, secrets map[string]string) {
 		go func() {
-			for k, v := range secrets {
-				if err := secret.Default().Set(k, v); err != nil {
-					reloadPicker(fmt.Sprintf("Save %s failed: %v", k, err), true)
-					return
-				}
-			}
 			pid := llm.ProviderID(providerID)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			prov, err := llm.GetProvider(ctx, pid, auth)
+			prov, models, err := h.connectProvider(ctx, pid, auth, secrets)
 			if err != nil {
-				reloadPicker(fmt.Sprintf("Connect failed: %v", err), true)
-				return
-			}
-			models, err := prov.ListModels(ctx)
-			if err != nil {
-				reloadPicker(fmt.Sprintf("List models failed: %v", err), true)
+				reloadPicker(err.Error(), true)
 				return
 			}
 			_ = h.store.Connect(pid, auth)
 			_ = h.store.CacheModels(pid, auth, models)
 			_, _ = llm.RefreshImageModelsForProvider(ctx, pid, auth)
 			router.Reset()
+			h.engine.Update(func() {
+				if h.currentModel != nil && h.currentModel.Provider == pid &&
+					(h.currentModel.AuthMethod == "" || h.currentModel.AuthMethod == auth) {
+					h.provider = prov
+					if h.llmConn != nil {
+						h.llmConn.SetProvider(prov)
+					}
+				}
+			})
 			reloadPicker(fmt.Sprintf("✓ Connected %s (%d models)", llm.ProviderDisplayName(pid), len(models)), false)
 		}()
 	}
@@ -1198,4 +1203,85 @@ func (h *Host) switchModelErr(picked overlay.ModelChoice) error {
 	h.syncDeskState()
 	h.redraw()
 	return nil
+}
+
+func compactBaseURL(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	runes := []rune(s)
+	if len(runes) > 28 {
+		return string(runes[:27]) + "…"
+	}
+	return s
+}
+
+func (h *Host) connectProvider(ctx context.Context, pid llm.ProviderID, auth llm.AuthMethod, secrets map[string]string) (llm.Provider, []llm.ModelInfo, error) {
+	var rollback func()
+	if pid == llm.CustomProvider && secrets != nil {
+		baseURL, err := llm.ValidateCustomBaseURL(secrets[llm.CustomBaseURLEnvVar])
+		if err != nil {
+			return nil, nil, err
+		}
+		prevCustom := h.store.CustomProvider()
+		var prevKey string
+		if sec := secret.Default(); sec != nil {
+			prevKey = sec.Get(llm.CustomAPIKeyEnvVar)
+		}
+		rollback = func() {
+			if prevCustom != nil {
+				_ = h.store.SetCustomProvider(*prevCustom)
+			} else {
+				_ = h.store.ClearCustomProvider()
+			}
+			if sec := secret.Default(); sec != nil {
+				if prevKey != "" {
+					_ = sec.Set(llm.CustomAPIKeyEnvVar, prevKey)
+				} else {
+					_ = sec.Delete(llm.CustomAPIKeyEnvVar)
+				}
+			}
+		}
+		if err := h.store.SetCustomProvider(llm.CustomProviderConfig{
+			ID:      string(llm.CustomProvider),
+			BaseURL: baseURL,
+		}); err != nil {
+			return nil, nil, fmt.Errorf("Save custom base URL failed: %v", err)
+		}
+		if sec := secret.Default(); sec != nil {
+			if key := strings.TrimSpace(secrets[llm.CustomAPIKeyEnvVar]); key != "" {
+				if err := sec.Set(llm.CustomAPIKeyEnvVar, key); err != nil {
+					rollback()
+					return nil, nil, fmt.Errorf("Save %s failed: %v", llm.CustomAPIKeyEnvVar, err)
+				}
+			} else if prevKey != "" {
+				if err := sec.Delete(llm.CustomAPIKeyEnvVar); err != nil {
+					rollback()
+					return nil, nil, fmt.Errorf("Clear %s failed: %v", llm.CustomAPIKeyEnvVar, err)
+				}
+			}
+		}
+	} else {
+		for k, v := range secrets {
+			if err := secret.Default().Set(k, v); err != nil {
+				return nil, nil, fmt.Errorf("Save %s failed: %v", k, err)
+			}
+		}
+	}
+
+	prov, err := llm.GetProvider(ctx, pid, auth)
+	if err != nil {
+		if rollback != nil {
+			rollback()
+		}
+		return nil, nil, fmt.Errorf("Connect failed: %v", err)
+	}
+	models, err := prov.ListModels(ctx)
+	if err != nil {
+		if rollback != nil {
+			rollback()
+		}
+		return nil, nil, fmt.Errorf("List models failed: %v", err)
+	}
+	return prov, models, nil
 }

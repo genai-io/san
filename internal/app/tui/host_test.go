@@ -9,6 +9,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1038,6 +1040,96 @@ func TestBuildModelPickerDataDetectsVertexADC(t *testing.T) {
 	}
 	if len(googleVertex.OptionalEnvVars) != 0 {
 		t.Fatalf("OptionalEnvVars = %v, want empty (region defaults to global)", googleVertex.OptionalEnvVars)
+	}
+}
+
+func TestBuildModelPickerDataCustomProviderAndConnectLifecycle(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	secret.ResetDefault()
+	t.Cleanup(secret.ResetDefault)
+	t.Setenv(llm.CustomBaseURLEnvVar, "")
+	t.Setenv(llm.CustomAPIKeyEnvVar, "")
+
+	var lastAuth string
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"local-model"}]}`))
+	}))
+	defer okSrv.Close()
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer failSrv.Close()
+
+	store, err := llm.NewStoreForCwd(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStoreForCwd: %v", err)
+	}
+	h := &Host{store: store}
+
+	// 1. Connect with base URL and API key: URL goes to providers.json, key to secrets.json.
+	_, models, err := h.connectProvider(context.Background(), llm.CustomProvider, llm.AuthAPIKey, map[string]string{
+		llm.CustomBaseURLEnvVar: okSrv.URL + "/",
+		llm.CustomAPIKeyEnvVar:  "sk-custom-1",
+	})
+	if err != nil || len(models) != 1 || models[0].ID != "local-model" {
+		t.Fatalf("connectProvider(auth) = (%v, %v), want 1 model", models, err)
+	}
+	if lastAuth != "Bearer sk-custom-1" {
+		t.Fatalf("Authorization = %q, want Bearer sk-custom-1", lastAuth)
+	}
+	if cp := store.CustomProvider(); cp == nil || cp.BaseURL != okSrv.URL {
+		t.Fatalf("store.CustomProvider() = %+v, want %q", cp, okSrv.URL)
+	}
+	if got := secret.Default().Get(llm.CustomBaseURLEnvVar); got != "" {
+		t.Fatalf("base URL leaked into secrets.json: %q", got)
+	}
+
+	// buildModelPickerData prefills full URL and compacts StatusDetail.
+	_, providers := h.buildModelPickerData()
+	var customAM *overlay.AuthMethodEntry
+	for i := range providers {
+		if providers[i].ID == string(llm.CustomProvider) && len(providers[i].AuthMethods) > 0 {
+			customAM = &providers[i].AuthMethods[0]
+		}
+	}
+	if customAM == nil {
+		t.Fatal("Custom provider missing from buildModelPickerData")
+	}
+	if customAM.Status != llm.StatusAvailable || customAM.EnvDefaults[llm.CustomBaseURLEnvVar] != okSrv.URL {
+		t.Fatalf("customAM = %+v, want StatusAvailable and EnvDefaults=%q", customAM, okSrv.URL)
+	}
+	if customAM.StatusDetail != compactBaseURL(okSrv.URL) {
+		t.Fatalf("StatusDetail = %q, want %q", customAM.StatusDetail, compactBaseURL(okSrv.URL))
+	}
+
+	// 2. Failed edit rolls back providers.json and preserves previous API key.
+	if _, _, err := h.connectProvider(context.Background(), llm.CustomProvider, llm.AuthAPIKey, map[string]string{
+		llm.CustomBaseURLEnvVar: failSrv.URL,
+	}); err == nil {
+		t.Fatal("expected error connecting to failing endpoint")
+	}
+	if cp := store.CustomProvider(); cp == nil || cp.BaseURL != okSrv.URL {
+		t.Fatalf("failed edit clobbered CustomProvider: %+v, want %q", cp, okSrv.URL)
+	}
+	if got := secret.Default().Get(llm.CustomAPIKeyEnvVar); got != "sk-custom-1" {
+		t.Fatalf("failed edit lost previous API key: %q", got)
+	}
+
+	// 3. Reconnecting with blank optional API key clears old key instead of leaking it.
+	if _, _, err := h.connectProvider(context.Background(), llm.CustomProvider, llm.AuthAPIKey, map[string]string{
+		llm.CustomBaseURLEnvVar: okSrv.URL,
+	}); err != nil {
+		t.Fatalf("connectProvider(no key): %v", err)
+	}
+	if lastAuth != "" {
+		t.Fatalf("old API key leaked on unauthenticated reconnect: Authorization=%q", lastAuth)
+	}
+	if got := secret.Default().Get(llm.CustomAPIKeyEnvVar); got != "" {
+		t.Fatalf("old API key was not cleared from secrets.json: %q", got)
 	}
 }
 
