@@ -240,7 +240,7 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 	}
 	if m.SessionPath == "" {
 		dm.memberCache = deskMemberViewCache{metaHash: metaHash}
-		h.applyMemberPageRows(m, nil, nil, scrollToBottom, prevCache)
+		h.applyMemberPageRows(m, nil, nil, nil, scrollToBottom, prevCache)
 		return
 	}
 	if !h.isRunning() {
@@ -249,10 +249,10 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 		if st, err := os.Stat(m.SessionPath); err == nil {
 			cache.path, cache.size, cache.modTime = m.SessionPath, st.Size(), st.ModTime()
 		}
-		_, rows, err := session.ReadDir(context.Background(), m.SessionPath)
+		proj, rows, err := session.ReadDirPreview(context.Background(), m.SessionPath)
 		cache.renderedRows = len(rows)
 		dm.memberCache = cache
-		h.applyMemberPageRows(m, rows, err, scrollToBottom, prevCache)
+		h.applyMemberPageRows(m, rows, compactionTokensBySummaryID(&proj), err, scrollToBottom, prevCache)
 		return
 	}
 	dm.memberLoadGen++
@@ -264,7 +264,8 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 		if st, err := os.Stat(sessPath); err == nil {
 			cache.path, cache.size, cache.modTime = sessPath, st.Size(), st.ModTime()
 		}
-		_, rows, err := session.ReadDir(context.Background(), sessPath)
+		proj, rows, err := session.ReadDirPreview(context.Background(), sessPath)
+		compactTokens := compactionTokensBySummaryID(&proj)
 		if h.engine == nil {
 			return
 		}
@@ -283,7 +284,7 @@ func (h *Host) loadMemberPage(name string, scrollToBottom bool) {
 			cache.metaHash = memberMetaHash(cur)
 			cache.renderedRows = len(rows)
 			h.deskMode.memberCache = cache
-			h.applyMemberPageRows(cur, rows, err, scrollToBottom, prior)
+			h.applyMemberPageRows(cur, rows, compactTokens, err, scrollToBottom, prior)
 			h.engine.RequestRender()
 		})
 	}()
@@ -379,7 +380,7 @@ func (h *Host) loadTerminalMemberPage(m desk.Member, metaHash string, prev deskM
 	}()
 }
 
-func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readErr error, scrollToBottom bool, prev deskMemberViewCache) {
+func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, compactTokens map[string]int, readErr error, scrollToBottom bool, prev deskMemberViewCache) {
 	dm := h.deskMode
 	pinned := scrollToBottom || h.view.Transcript.PinnedBottom()
 	prevScroll := h.view.Transcript.ScrollTop()
@@ -420,7 +421,7 @@ func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readE
 			if dm != nil {
 				dm.memberCache.pendingOutbound = nil
 			}
-			h.appendReadOnlyChatRows(rows[prev.renderedRows:])
+			h.appendReadOnlyChatRowsWithMeta(rows[prev.renderedRows:], compactTokens)
 		} else if dm != nil {
 			dm.memberCache.pendingOutbound = prev.pendingOutbound
 		}
@@ -443,7 +444,12 @@ func (h *Host) applyMemberPageRows(m desk.Member, rows []core.ChatMessage, readE
 		case len(rows) == 0:
 			h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, "Transcript is empty."))
 		default:
-			h.appendReadOnlyChatRows(rows)
+			maxKeep, _, _ := h.transcriptLimits()
+			if _, tail, omitted := sliceReplayedChatRows(rows, maxKeep, false); omitted > 0 {
+				h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, formatTrimmedNotice(omitted)))
+				rows = tail
+			}
+			h.appendReadOnlyChatRowsWithMeta(rows, compactTokens)
 		}
 		h.syncMemberLiveFooter(m)
 	}
@@ -550,7 +556,11 @@ func (h *Host) refreshActiveMemberPageIfChanged() {
 }
 
 func (h *Host) appendReadOnlyChatRows(rows []core.ChatMessage) {
-	h.appendReplayedChatRows(rows, false)
+	h.appendReplayedChatRowsWithMeta(rows, false, nil)
+}
+
+func (h *Host) appendReadOnlyChatRowsWithMeta(rows []core.ChatMessage, compactTokens map[string]int) {
+	h.appendReplayedChatRowsWithMeta(rows, false, compactTokens)
 }
 
 func (h *Host) deskActiveOrder() []string {

@@ -209,4 +209,17 @@ func TestNativeDisplayPreviewDetailsAndWriterFreeRead(t *testing.T) {
 	if store.ImagesDir("display") != filepath.Join(store.sessionDir("display"), "blobs", "images") || store.ImagesDir("../escape") != "" {
 		t.Fatal("image layout or validation")
 	}
+
+	// ChatRowsPreview preserves stored previews and tool details without reading
+	// persisted tool-result blobs off disk.
+	previewRows := store.ChatRowsPreview(p)
+	if len(previewRows) != 1 || previewRows[0].ToolResult == nil {
+		t.Fatalf("previewRows=%+v", previewRows)
+	}
+	if previewRows[0].ToolResult.Content[0].Text != preview {
+		t.Fatalf("ChatRowsPreview hydrated blob unexpectedly: got %q, want %q", previewRows[0].ToolResult.Content[0].Text, preview)
+	}
+	if details, ok := previewRows[0].ToolDetails.(toolresult.BashDetails); !ok || details.LineCount != 17 {
+		t.Fatalf("ChatRowsPreview details=%+v", previewRows[0].ToolDetails)
+	}
 }

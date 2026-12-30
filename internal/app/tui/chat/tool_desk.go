@@ -321,6 +321,8 @@ func NewDeskToolGroup(calls ...*ToolCall) *DeskToolGroup {
 	return g
 }
 
+func (g *DeskToolGroup) Calls() []*ToolCall { return g.calls }
+
 func (g *DeskToolGroup) Add(tc *ToolCall) {
 	if tc == nil {
 		return

@@ -856,18 +856,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		h.allEnvelopes = append(h.allEnvelopes, env)
 		// Keep an empty streaming assistant node below arrived notices so its
 		// forthcoming reply renders after the envelope it is responding to.
-		if h.activeAssistant != nil && h.activeAssistant.Empty() {
-			h.view.Document.Remove(h.activeAssistant)
-			h.view.Document.Append(env)
-			h.view.Document.Append(h.activeAssistant)
-		} else {
-			h.view.Document.Append(env)
-		}
-		if h.view.Transcript.PinnedBottom() {
-			h.view.Transcript.ScrollToBottom()
-		} else {
-			h.refreshStatus()
-		}
+		h.insertBeforeActiveAssistant(env)
 	} else if msg.Subject != "" {
 		h.addAnnotation(chat.AnnotationInfo, msg.Subject)
 	}

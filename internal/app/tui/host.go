@@ -146,6 +146,12 @@ type Host struct {
 	allEnvelopes              []*chat.Envelope
 	allDeskInbounds           []*chat.DeskInbound
 	allAssistants             []*chat.AssistantMessage
+	allCompacts               []*chat.CompactBoundary
+	maxTranscriptNodes        int
+	trimTranscriptTrigger     int
+	hardTranscriptNodes       int
+	trimmedNodes              int
+	trimNotice                *chat.Annotation
 	agentIdentities           map[string]chat.AgentDisplay
 	nextAgentColor            int
 	taskCompletionsShown      map[string]bool
@@ -802,7 +808,7 @@ func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
 		return true
 
 	case "ctrl+o":
-		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskInbounds) == 0 && !h.memberPageHasExpandables() {
+		if !h.streaming && len(h.allTools) == 0 && len(h.allEnvelopes) == 0 && len(h.allDeskInbounds) == 0 && !h.hasFoldableCompact() && !h.memberPageHasExpandables() {
 			h.openSessionPicker()
 			return true
 		}
@@ -848,14 +854,27 @@ func (h *Host) ToggleTUIMode() {
 	h.redraw()
 }
 
+func (h *Host) hasFoldableCompact() bool {
+	for _, cb := range h.allCompacts {
+		if cb.Foldable() {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Host) memberPageHasExpandables() bool {
 	if !h.deskViewingMemberPage() || h.view == nil || h.view.Document == nil {
 		return false
 	}
 	for _, c := range h.view.Document.Children() {
-		switch c.(type) {
+		switch node := c.(type) {
 		case *chat.ToolCall, *chat.Envelope, *chat.DeskInbound:
 			return true
+		case *chat.CompactBoundary:
+			if node.Foldable() {
+				return true
+			}
 		}
 	}
 	return false
@@ -877,6 +896,9 @@ func (h *Host) ToggleToolsExpanded() {
 	for _, msg := range h.allDeskInbounds {
 		msg.SetExpanded(h.expanded)
 	}
+	for _, cb := range h.allCompacts {
+		cb.SetExpanded(h.expanded)
+	}
 	if h.deskViewingMemberPage() && h.view != nil && h.view.Document != nil {
 		for _, c := range h.view.Document.Children() {
 			switch node := c.(type) {
@@ -885,6 +907,8 @@ func (h *Host) ToggleToolsExpanded() {
 			case *chat.Envelope:
 				node.SetExpanded(h.expanded)
 			case *chat.DeskInbound:
+				node.SetExpanded(h.expanded)
+			case *chat.CompactBoundary:
 				node.SetExpanded(h.expanded)
 			}
 		}
@@ -1376,6 +1400,7 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 		wasEmpty := len(dm.savedDeskNodes) == 0
 		dm.savedDeskNodes = append(dm.savedDeskNodes, c)
 		if h.deskViewingMemberPage() {
+			h.trimTranscript()
 			dm.unread[chat.DeskTargetDesk] = true
 			h.syncDeskBar()
 			if h.engine != nil {
@@ -1387,6 +1412,7 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 			h.view.Document.Remove(h.view.DeskLanding)
 		}
 		h.view.Document.Append(c)
+		h.trimTranscript()
 		if wasEmpty || h.view.Transcript.PinnedBottom() {
 			h.view.Transcript.ScrollToBottom()
 		} else {
@@ -1398,6 +1424,7 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 		return
 	}
 	h.view.Document.Append(c)
+	h.trimTranscript()
 	if h.view.Transcript.PinnedBottom() {
 		h.view.Transcript.ScrollToBottom()
 	} else {
@@ -1409,6 +1436,9 @@ func (h *Host) appendDocumentNode(c tui.Component) {
 }
 
 func (h *Host) removeDocumentNode(c tui.Component) {
+	var pruned prunedNodeSet
+	pruned.add(c)
+	h.pruneTrackedNodes(&pruned)
 	if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = slices.DeleteFunc(h.deskMode.savedDeskNodes, func(n tui.Component) bool { return n == c })
 		if !h.deskViewingMemberPage() {
@@ -1420,6 +1450,56 @@ func (h *Host) removeDocumentNode(c tui.Component) {
 		return
 	}
 	h.view.Document.Remove(c)
+}
+
+func (h *Host) insertBeforeActiveAssistant(c tui.Component) {
+	if h.activeAssistant == nil || !h.activeAssistant.Empty() {
+		h.appendDocumentNode(c)
+		return
+	}
+	active := h.activeAssistant
+	if h.isDeskHost() && h.deskMode != nil {
+		dm := h.deskMode
+		if idx := slices.IndexFunc(dm.savedDeskNodes, func(n tui.Component) bool { return n == active }); idx >= 0 {
+			dm.savedDeskNodes = slices.Insert(dm.savedDeskNodes, idx, c)
+		} else {
+			dm.savedDeskNodes = append(dm.savedDeskNodes, c)
+		}
+		if h.deskViewingMemberPage() {
+			h.trimTranscript()
+			dm.unread[chat.DeskTargetDesk] = true
+			h.syncDeskBar()
+			if h.engine != nil {
+				h.engine.RequestRender()
+			}
+			return
+		}
+		h.view.Document.Remove(active)
+		h.view.Document.Append(c)
+		h.view.Document.Append(active)
+		h.trimTranscript()
+		if h.view.Transcript.PinnedBottom() {
+			h.view.Transcript.ScrollToBottom()
+		} else {
+			h.refreshStatus()
+		}
+		if h.engine != nil {
+			h.engine.RequestRender()
+		}
+		return
+	}
+	h.view.Document.Remove(active)
+	h.view.Document.Append(c)
+	h.view.Document.Append(active)
+	h.trimTranscript()
+	if h.view.Transcript.PinnedBottom() {
+		h.view.Transcript.ScrollToBottom()
+	} else {
+		h.refreshStatus()
+	}
+	if h.engine != nil {
+		h.engine.RequestRender()
+	}
 }
 
 func (h *Host) addAnnotation(kind chat.AnnotationKind, text string) *chat.Annotation {
@@ -1619,8 +1699,10 @@ func (h *Host) startSpinnerLoop() {
 							}
 						}
 						for _, sn := range h.activeSideNotes {
-							sn.Tick()
-							changed = true
+							if sn.Active() {
+								sn.Tick()
+								changed = true
+							}
 						}
 						if h.recap.card != nil && h.recap.card.Tick() {
 							changed = true

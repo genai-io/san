@@ -1010,7 +1010,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			if tool.IsAgentToolName(effName) {
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
 			}
-			tc.SetResult(content, e.Err != nil, e.Result.Details)
+			tc.SetResult(capLiveToolDisplay(effName, content), e.Err != nil, e.Result.Details)
 			if imgs := chat.ExtractContentImages(resContent); len(imgs) > 0 {
 				tc.SetImages(imgs)
 			}
@@ -1058,12 +1058,18 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		runtime.PostCompact(e, h.hooks, h.reminders, h.fileCache, func() {
 			h.refreshMemoryContext(h.cwd, "post_compact")
 		})
+		prevTokens := h.contextTokens
 		h.contextTokens = 0
 		h.compressions++
 		h.routeState.Compacted = true
 		h.invalidateToolExposureOnCacheBoundary()
 		h.refreshStatus()
-		h.addAnnotation(chat.AnnotationInfo, "Conversation compacted.")
+		h.compactTranscript(chat.CompactBoundaryInfo{
+			OriginalCount: e.OriginalCount,
+			TokensBefore:  prevTokens,
+			Trigger:       e.Trigger,
+			Summary:       e.Summary,
+		})
 		h.drainIdleQueues()
 
 	case runtime.MemoryRecalled:

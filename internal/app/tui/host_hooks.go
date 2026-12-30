@@ -106,7 +106,7 @@ func (h *Host) lastAssistantText() string {
 		return ""
 	}
 	snap := h.session.Snapshot()
-	return core.LastAssistantChatContent(h.sessions.ChatRows(snap))
+	return snap.LastAssistantText()
 }
 
 func (h *Host) runTurnIdleHooks(result core.Result) {

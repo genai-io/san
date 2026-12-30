@@ -76,9 +76,56 @@ func imageSourceNote(text string, imageCount int) bool {
 	return true
 }
 
-// ChatRows renders full persisted history, including compacted messages and
-// display-only facts. It does not acquire a writer or change the projection.
+// ChatRows renders full persisted history, including compacted messages,
+// display-only facts, and hydrated tool-result blobs. It does not acquire a
+// writer or change the projection.
 func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
+	return s.chatRows(projection, true)
+}
+
+// ChatRowsPreview renders persisted history without reading persisted
+// tool-result blobs from disk, keeping oversized tool outputs bounded to their
+// stored previews.
+func (s *Store) ChatRowsPreview(projection Projection) []core.ChatMessage {
+	return s.chatRows(projection, false)
+}
+
+// AssistantMessageCount counts assistant messages on the branch without cloning history.
+func (p *Projection) AssistantMessageCount() int {
+	n := 0
+	for i := range p.data.Messages {
+		if p.data.Messages[i].Role == ai.RoleAssistant {
+			n++
+		}
+	}
+	return n
+}
+
+// LastAssistantText returns the most recent non-empty assistant reply text
+// without cloning the full conversation history.
+func (p *Projection) LastAssistantText() string {
+	for i := len(p.data.Messages) - 1; i >= 0; i-- {
+		if p.data.Messages[i].Role != ai.RoleAssistant {
+			continue
+		}
+		if text := core.LastAssistantChatContent(chatRows(p.data.Messages[i:i+1], false)); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// RecentChatRows projects only the trailing maxMessages native messages for
+// display without cloning earlier history or reading persisted tool blobs.
+func (p *Projection) RecentChatRows(maxMessages int) []core.ChatMessage {
+	msgs := p.data.Messages
+	if maxMessages > 0 && len(msgs) > maxMessages {
+		msgs = msgs[len(msgs)-maxMessages:]
+	}
+	return chatRows(msgs, true)
+}
+
+func (s *Store) chatRows(projection Projection, hydrate bool) []core.ChatMessage {
 	// Detach mutable content without serializing immutable text and image data.
 	rows := chatRows(projection.data.Messages, true)
 	annotationCount := 0
@@ -130,7 +177,9 @@ func (s *Store) ChatRows(projection Projection) []core.ChatMessage {
 			continue
 		}
 		rows[i].ToolDetails = displayToolDetails(details[result.ToolCallID])
-		s.hydrateToolResult(projection.SessionID(), result, nil)
+		if hydrate {
+			s.hydrateToolResult(projection.SessionID(), result, nil)
+		}
 	}
 	if annotationCount == 0 && rows != nil {
 		return rows

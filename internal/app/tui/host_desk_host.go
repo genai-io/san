@@ -180,7 +180,7 @@ func (h *Host) initDeskHost() error {
 	hasHistory := false
 	if h.session != nil {
 		snap := h.session.Snapshot()
-		hasHistory = snap.HasMessages() || (h.sessions != nil && len(h.sessions.ChatRows(snap)) > 0)
+		hasHistory = snap.HasMessages() || (h.sessions != nil && len(h.sessions.ChatRowsPreview(snap)) > 0)
 	}
 	if hasHistory {
 		dm.savedDeskNodes = slices.Clone(h.view.Document.Children())

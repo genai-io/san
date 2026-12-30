@@ -106,6 +106,16 @@ func (s *Store) requestReader(id string) func(string) (StandaloneRequest, error)
 // ReadDir projects a committed session directory (…/sessions/<id>) without
 // claiming a writer lock or touching disk caches.
 func ReadDir(ctx context.Context, sessionDir string) (Projection, []core.ChatMessage, error) {
+	return readDir(ctx, sessionDir, true)
+}
+
+// ReadDirPreview projects a committed session directory without hydrating
+// persisted tool-result blobs off disk.
+func ReadDirPreview(ctx context.Context, sessionDir string) (Projection, []core.ChatMessage, error) {
+	return readDir(ctx, sessionDir, false)
+}
+
+func readDir(ctx context.Context, sessionDir string, hydrate bool) (Projection, []core.ChatMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return Projection{}, nil, err
 	}
@@ -124,7 +134,10 @@ func ReadDir(ctx context.Context, sessionDir string) (Projection, []core.ChatMes
 	if err != nil {
 		return Projection{}, nil, err
 	}
-	return proj, store.ChatRows(proj), nil
+	if hydrate {
+		return proj, store.ChatRows(proj), nil
+	}
+	return proj, store.ChatRowsPreview(proj), nil
 }
 
 // CommittedBatches exposes checked SDK batches even when their application payload

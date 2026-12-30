@@ -193,6 +193,8 @@ func (h *Host) resetConversation() {
 	h.allEnvelopes = nil
 	h.allDeskInbounds = nil
 	h.allAssistants = nil
+	h.allCompacts = nil
+	h.resetTranscriptTrimState()
 	clear(h.agentIdentities)
 	h.nextAgentColor = 0
 	clear(h.taskCompletionsShown)
@@ -238,6 +240,8 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.allEnvelopes = nil
 	h.allDeskInbounds = nil
 	h.allAssistants = nil
+	h.allCompacts = nil
+	h.resetTranscriptTrimState()
 	h.activeSideNotes = nil
 	clear(h.activeTools)
 	clear(h.agentIdentities)
@@ -250,13 +254,14 @@ func (h *Host) rebuildTranscriptFromSession() {
 		return
 	}
 	snap := h.session.Snapshot()
-	rows := h.sessions.ChatRows(snap)
+	rows := h.sessions.ChatRowsPreview(snap)
+	compactTokens := compactionTokensBySummaryID(&snap)
 	h.contextTokens, h.cost, h.compressions = branchUsageStats(&snap, h.store)
 	if len(rows) == 0 && h.view.Welcome != nil {
 		h.view.Document.Append(h.view.Welcome)
 	}
 
-	h.appendReplayedChatRows(rows, true)
+	h.appendReplayedChatRowsWithMeta(rows, true, compactTokens)
 	if h.isDeskHost() && h.deskMode != nil {
 		h.deskMode.savedDeskNodes = slices.Clone(h.view.Document.Children())
 		h.syncDeskLanding()
@@ -268,7 +273,25 @@ func (h *Host) rebuildTranscriptFromSession() {
 	h.engine.RequestRender()
 }
 
-func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
+func compactionTokensBySummaryID(proj *session.Projection) map[string]int {
+	if proj == nil {
+		return nil
+	}
+	var out map[string]int
+	for _, ev := range proj.BranchEvents() {
+		p, ok := ev.Payload.(*session.ContextCompactPayload)
+		if !ok || p == nil || p.Summary.ID == "" || p.TokensBefore <= 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]int)
+		}
+		out[p.Summary.ID] = p.TokensBefore
+	}
+	return out
+}
+
+func (h *Host) appendReplayedChatRowsWithMeta(rows []core.ChatMessage, trackLive bool, compactTokens map[string]int) {
 	// Index tool results and typed ToolDetails by ToolCallID so settled ToolCalls
 	// replay with the exact same shell/agent layout as live turns.
 	results := make(map[string]core.ToolResult)
@@ -279,6 +302,28 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 			if msg.ToolDetails != nil {
 				toolDetails[msg.ToolResult.ToolCallID] = msg.ToolDetails
 			}
+		}
+	}
+
+	if trackLive {
+		maxKeep, _, _ := h.transcriptLimits()
+		if prefix, tail, omitted := sliceReplayedChatRows(rows, maxKeep, h.isDeskHost()); omitted > 0 {
+			for _, msg := range prefix {
+				if msg.Role != core.ChatAssistant {
+					continue
+				}
+				for _, call := range msg.ToolCalls {
+					effName, effInput := tool.ResolveToolCall(call.Name, call.Input)
+					h.reserveAgentCallIdentity(call.ID, effName, effInput)
+					if det, ok := toolDetails[call.ID]; ok {
+						h.bindAgentResultIdentity(call.ID, det)
+					}
+				}
+			}
+			h.trimmedNodes = omitted
+			h.trimNotice = chat.NewAnnotation(chat.AnnotationInfo, formatTrimmedNotice(omitted))
+			h.view.Document.Append(h.trimNotice)
+			rows = tail
 		}
 	}
 
@@ -310,11 +355,15 @@ func (h *Host) appendReplayedChatRows(rows []core.ChatMessage, trackLive bool) {
 				continue
 			}
 			if core.IsCompactSummary(msg.Content) {
-				summaryLabel := strings.TrimSpace(msg.DisplayContent)
-				if summaryLabel == "" {
-					summaryLabel = "≡ Conversation compacted."
+				cb := chat.NewCompactBoundary(chat.CompactBoundaryInfo{
+					TokensBefore: compactTokens[msg.ID],
+					Summary:      msg.Content,
+				})
+				cb.SetExpanded(h.expanded)
+				if trackLive {
+					h.allCompacts = append(h.allCompacts, cb)
 				}
-				h.view.Document.Append(chat.NewAnnotation(chat.AnnotationInfo, summaryLabel))
+				h.view.Document.Append(cb)
 				continue
 			}
 			if core.IsOutputLimitResumePrompt(msg.Content) {
