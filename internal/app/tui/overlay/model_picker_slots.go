@@ -25,24 +25,20 @@ type slotMeta struct {
 }
 
 var configurableModelSlots = []slotMeta{
-	{slot: setting.SlotSubagent, label: "Subagents", desc: "Spawned subagents and workers — independent of Main.", section: "General"},
+	{slot: setting.SlotSubagent, label: "Subagents", desc: "Default model for spawned subagents without their own model.", section: "General"},
 	{slot: setting.SlotCompaction, label: "Compaction", desc: "Conversation compaction and forked-branch summaries.", section: "General"},
-	{slot: setting.SlotBranchSummary, label: "Branch summary", desc: "Summaries generated for forked session branches (defaults to Compaction).", section: "General", onlyIfSet: true},
-	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions.", section: "General"},
-	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions.", section: "General"},
+	{slot: setting.SlotReflect, label: "Reflect", pickerName: "Reflect", desc: "Auto-memory recall/update, Auto Skill, and session Recap.", section: "Reflect"},
+	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true, onlyIfSet: true},
+	{slot: setting.SlotAutopilot, label: "Autopilot", pickerName: "Autopilot", desc: "Permission judge and turn-continuation steering.", section: "Autopilot"},
+	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true, onlyIfSet: true},
+	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true, onlyIfSet: true},
 	{slot: setting.SlotImage, label: "Image", desc: "Image generation & editing model (GenerateImage tool).", section: "General"},
 	{slot: setting.SlotDesk, label: "Desk", desc: "Independent model for san desk (Auto or specific model; never overwrites project Main).", section: "General"},
-
-	{slot: setting.SlotReflect, label: "Reflect", pickerName: "Reflect", desc: "Default model for Recall, Memory, Skill, and Recap.", section: "Reflect"},
-	{slot: setting.SlotReflectRecall, label: "Recall", desc: "Memory recall lookup before turns.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectMemory, label: "Memory", desc: "Auto-memory extraction after turns.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectSkill, label: "Skill", desc: "Auto-skill extraction from repeated workflows.", section: "Reflect", indent: true},
-	{slot: setting.SlotReflectRecap, label: "Recap", desc: "Session recap summary.", section: "Reflect", indent: true},
-
-	{slot: setting.SlotAutopilot, label: "Autopilot", pickerName: "Autopilot", desc: "Default model for Judge and Steer.", section: "Autopilot"},
-	{slot: setting.SlotAutopilotJudge, label: "Judge", desc: "Gray-zone tool permission evaluation.", section: "Autopilot", indent: true},
-	{slot: setting.SlotAutopilotSteer, label: "Steer", desc: "Autopilot turn continuation steering.", section: "Autopilot", indent: true},
-
+	{slot: setting.SlotBtw, label: "Btw", desc: "Quick /btw side questions (inherits Main by default for prompt-cache reuse).", section: "General", onlyIfSet: true},
+	{slot: setting.SlotSuggest, label: "Suggest", desc: "Next-prompt suggestions (inherits Main by default for prompt-cache reuse).", section: "General", onlyIfSet: true},
 	{slot: setting.SlotHook, label: "Hook", desc: "LLM-based prompt and agent hook evaluations.", section: "Extensions", onlyIfSet: true},
 }
 

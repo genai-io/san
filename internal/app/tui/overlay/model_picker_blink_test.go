@@ -39,17 +39,21 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 		t.Fatalf("Auto tab must not list roles:\n%s", autoOut)
 	}
 
-	// Roles tab in normal mode renders flat list starting with single-line Current (Main) row.
+	// Roles tab in normal mode renders only the 6 core roles (plus Current (Main) row).
 	p.switchToTab(modelTabSlots)
 	rolesOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	if !strings.Contains(rolesOut, "Current (Main)  Claude Opus 5") || !strings.Contains(rolesOut, "Desk") || !strings.Contains(rolesOut, "Reflect") {
-		t.Fatalf("expected flat Roles list with Current (Main), Desk, and Reflect:\n%s", rolesOut)
+	for _, want := range []string{"Current (Main)  Claude Opus 5", "Subagents", "Compaction", "Reflect", "Autopilot", "Image", "Desk"} {
+		if !strings.Contains(rolesOut, want) {
+			t.Fatalf("expected %q in flat Roles tab:\n%s", want, rolesOut)
+		}
 	}
-	if strings.Contains(rolesOut, "General") || strings.Contains(rolesOut, "System 1 (Blink)") || strings.Contains(rolesOut, "Branch summary") {
-		t.Fatalf("Roles tab should omit General header, duplicate System 1, and unset Branch summary:\n%s", rolesOut)
+	for _, hidden := range []string{"General", "System 1 (Blink)", "Branch summary", "Btw", "Suggest", "Recall", "Memory", "Skill", "Recap", "Judge", "Steer"} {
+		if strings.Contains(rolesOut, hidden) {
+			t.Fatalf("Roles tab should omit %q by default:\n%s", hidden, rolesOut)
+		}
 	}
 
-	// Roles tab in Desk mode renders flat list starting with single-line Current (Desk) row and hides single-repo roles.
+	// Roles tab in Desk mode shows Current (Desk) plus only Desk and Compaction by default.
 	p.SetAutoConfig(AutoPoolConfig{
 		DeskMode:  true,
 		MainLabel: "Claude Haiku 4.5 (low)",
@@ -58,15 +62,12 @@ func TestAutoTabSystem1AndSystem2AndRolesDeskSlot(t *testing.T) {
 		},
 	})
 	deskRolesOut := ansi.Strip(strings.Join(p.Render(ctx, 110), "\n"))
-	if !strings.Contains(deskRolesOut, "Current (Desk)  Claude Haiku 4.5 (low)") || !strings.Contains(deskRolesOut, "Desk") || !strings.Contains(deskRolesOut, "Compaction") || !strings.Contains(deskRolesOut, "Btw") {
-		t.Fatalf("expected flat Desk Roles list with Current (Desk) and Desk-relevant roles:\n%s", deskRolesOut)
+	if !strings.Contains(deskRolesOut, "Current (Desk)  Claude Haiku 4.5 (low)") || !strings.Contains(deskRolesOut, "Desk") || !strings.Contains(deskRolesOut, "Compaction") {
+		t.Fatalf("expected flat Desk Roles list with Current (Desk), Desk, and Compaction:\n%s", deskRolesOut)
 	}
-	if strings.Contains(deskRolesOut, "General") {
-		t.Fatalf("Desk Roles tab should omit General section header:\n%s", deskRolesOut)
-	}
-	for _, hidden := range []string{"Subagents", "Reflect", "Autopilot", "Branch summary", "Suggest", "Image"} {
+	for _, hidden := range []string{"General", "Btw", "Subagents", "Reflect", "Autopilot", "Branch summary", "Suggest", "Image"} {
 		if strings.Contains(deskRolesOut, hidden) {
-			t.Fatalf("Desk Roles tab should hide single-repo role %q:\n%s", hidden, deskRolesOut)
+			t.Fatalf("Desk Roles tab should omit %q by default:\n%s", hidden, deskRolesOut)
 		}
 	}
 }

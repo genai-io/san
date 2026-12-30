@@ -457,8 +457,10 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 		t.Fatalf("Compaction after Backspace reset = %+v, want zero", got)
 	}
 
-	// Child slot (Reflect -> Memory) offers both "Inherit from Reflect" and "Follow Main session" when Reflect is set.
+	// Child slot (Reflect -> Memory), when explicitly configured in settings, offers both
+	// "Inherit from Reflect" and "Follow Main session" when Reflect is set.
 	p.applySlotConfig(setting.SlotReflect, setting.ModelConfig{Model: "google:vertex/gemini-2.5-flash"})
+	p.applySlotConfig(setting.SlotReflectMemory, setting.ModelConfig{Model: "google:vertex/gemini-4-neon"})
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotReflectMemory {
 		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	}
@@ -467,8 +469,10 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	if !strings.Contains(childPickView, "Inherit from Reflect") || !strings.Contains(childPickView, "Follow Main session") {
 		t.Fatalf("expected parent & main inheritance choices on reflect.memory:\n%s", childPickView)
 	}
-	// Pick "Follow Main session" (second row) -> writes explicit "inherit".
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	// Pick "Follow Main session" -> writes explicit "inherit".
+	for p.slotPicker.rows[p.slotPicker.selected].kind != slotPickFollowMain {
+		p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if got := updatedSlots[setting.SlotReflectMemory]; !got.IsInherit() {
 		t.Fatalf("reflect.memory after Follow Main = %+v, want inherit", got)
@@ -575,7 +579,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 		Slots: map[setting.ModelSlot]setting.ModelConfig{
 			setting.SlotSubagent:      {Model: "openai/gpt-5", Effort: "low", Strict: true},
 			setting.SlotCompaction:    {Effort: "low"}, // effort-only override
-			setting.SlotBranchSummary: {Model: setting.AutoRouteName},
+			setting.SlotBtw:           {Model: setting.AutoRouteName},
 			setting.SlotReflect:       {Model: "inherit"},
 			setting.SlotReflectMemory: {Model: "inherit"},
 			setting.SlotAutopilot:     {Model: "openai:subscription/gpt-5", Effort: "max"}, // unknown effort preserved
@@ -786,7 +790,7 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	// Roles tab: narrow fallback (w < 88) restores footer desc; wide split embeds live picker with strict indicator and parent override.
 	p.switchToTab(modelTabSlots)
 	narrowRoles := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
-	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Inherit from Main") || !strings.Contains(narrowRoles, "Spawned subagents") {
+	if strings.Contains(narrowRoles, "  │  ") || strings.Contains(narrowRoles, "Inherit from Main") || !strings.Contains(narrowRoles, "spawned subagents") {
 		t.Fatalf("expected narrow Roles single-column fallback with footer description:\n%s", narrowRoles)
 	}
 	for p.slotRows[p.slotSelected].meta.slot != setting.SlotAutopilotJudge {
