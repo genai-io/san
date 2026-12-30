@@ -519,6 +519,9 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 	h.routeCleanup = discardTurn
 	owner := h.session
 	h.streaming = true
+	if setting.IsAutoModel(h.activeRoute) {
+		h.view.Wait.SetModel(fastModelName)
+	}
 	h.view.Wait.Start("")
 	h.redraw()
 
@@ -671,6 +674,7 @@ func (h *Host) tryIdleBlink(content, display string, attachments []core.Attachme
 			discardTurn()
 			h.streaming = false
 			h.view.Wait.Stop()
+			h.refreshStatus()
 			onDelegate(preRouted)
 		}
 		if h.engine != nil {

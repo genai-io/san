@@ -1285,6 +1285,13 @@ func (h *Host) refreshStatus() {
 		modelName = h.physicalModelDisplayName()
 	}
 	autoPending := autoActive && !h.autoAnnounced && h.contextTokens == 0 && modelName != ""
+	if h.view.Wait != nil && !h.routing {
+		if autoActive && !autoPending && modelName != "" {
+			h.view.Wait.SetModel(modelName)
+		} else {
+			h.view.Wait.SetModel("")
+		}
+	}
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
