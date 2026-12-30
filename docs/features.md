@@ -95,9 +95,13 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Models, behavior, and permissions
 
-- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections and model selection. At inference time, a shared client invokes the resolved provider and streams its response back to the runtime.
+- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, and **Auto** mode (`Fast model (System 1)` → `Reasoning models (System 2)` + editable `Switch rule`). In Auto mode, `models.fast` answers simple non-tool questions directly, triages mid-turn messages while System 2 is busy, and routes coding turns across `settings.auto` with warm-cache stickiness.
 
-  `Connections and model selection -> inference client -> provider stream`
+  `Connections and model selection -> Fast (System 1) triage & routing -> Reasoning (System 2) runtime`
+
+- [Push-to-Talk voice](guides/slash-commands.md) — When Auto mode is active with an audio-capable `models.fast` (Gemini API or Vertex AI), press `Ctrl+Y` (or `/voice`) to record (`Enter` send, `Tab` fill input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice speak on`.
+
+  `Ctrl+Y mic capture -> single-hop Gemini audio triage -> fast reply or System 2 turn`
 
 - [Personas](concepts/persona.md) — Switches how the agent works without starting a new conversation. A persona supplies prompt parts, skills, and a settings overlay. Prompt and skill changes reach the next inference; tool and permission changes take effect when the agent is rebuilt.
 

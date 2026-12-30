@@ -91,9 +91,13 @@
 
 ## 模型、行为与权限
 
-- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接和模型选择。推理时，统一客户端调用解析出的供应商，并把流式响应送回运行时。
+- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接、具体模型以及 **Auto** 模式（`Fast model (System 1)` → `Reasoning models (System 2)` + 可编辑 `Switch rule`）。在 Auto 模式下，`models.fast` 直接快答无需工具的简单问题、在 System 2 忙碌时分流插话，并按热缓存粘性在 `settings.auto` 池中路由编码任务。
 
-  `连接与模型选择 -> 推理客户端 -> 供应商响应流`
+  `连接与模型选择 -> Fast (System 1) 快答与路由 -> Reasoning (System 2) 主运行时`
+
+- [按键语音输入（Voice）](guides/slash-commands.md) —— 在 Auto 模式且 `models.fast` 为支持原生音频的 Gemini 模型时，按 `Ctrl+Y`（或 `/voice`）即可录音（`Enter` 发送、`Tab` 填入输入框、`Esc` 取消）。发送走单跳多模态音频直出（一次完成转写与 System 1 决策）；回复默认安静文字输出，可按需用 `/voice speak on` 开启朗读。
+
+  `Ctrl+Y 录音 -> 单跳 Gemini 多模态分流 -> 快答或转交 System 2`
 
 - [角色配置](concepts/persona.md) —— 不开启新对话也能切换代理的工作方式。角色提供提示词片段、技能和设置覆盖项。提示词和技能用于下一次推理，工具和权限变更则等代理重建后生效。
 

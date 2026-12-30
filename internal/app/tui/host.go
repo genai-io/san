@@ -1184,6 +1184,7 @@ func (h *Host) resetSessionScopedState() {
 	h.autoAnnounced = false
 	h.lastDisplayedModel = ""
 	h.autoFast.reset()
+	h.stopAllVoice()
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil

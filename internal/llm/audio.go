@@ -281,28 +281,95 @@ func TranscribeAudio(ctx context.Context, cfg *setting.Data, audio []byte, mimeT
 // TranscribeAudioWithTarget sends raw audio bytes to an already-resolved Gemini
 // audio endpoint and returns the verbatim transcript.
 func TranscribeAudioWithTarget(ctx context.Context, target AudioTarget, audio []byte, mimeType string) (AudioTranscription, error) {
+	res, err := CompleteAudioPromptWithTarget(ctx, target, geminiAudioTranscribePrompt, "Transcribe this audio.", audio, mimeType, 512)
+	if err != nil {
+		return AudioTranscription{}, err
+	}
+	res.Text = CleanTranscript(res.Text)
+	return res, nil
+}
+
+// CompleteAudioPrompt resolves models.fast and sends raw audio bytes alongside
+// a custom system prompt and user context in one multimodal round-trip.
+func CompleteAudioPrompt(ctx context.Context, cfg *setting.Data, systemPrompt, userPrompt string, audio []byte, mimeType string, maxOutputTokens int, admission ...CompletionAdmission) (AudioTranscription, error) {
+	target, err := ResolveFastAudioTarget(cfg)
+	if err != nil {
+		return AudioTranscription{}, err
+	}
+	return CompleteAudioPromptWithTarget(ctx, target, systemPrompt, userPrompt, audio, mimeType, maxOutputTokens, admission...)
+}
+
+// CompleteAudioPromptWithTarget sends raw audio bytes to an already-resolved
+// Gemini audio endpoint alongside a custom system prompt and user context in
+// one multimodal round-trip. Optional CompletionAdmission records the request
+// and token usage into the owning session for Inspector visibility.
+func CompleteAudioPromptWithTarget(ctx context.Context, target AudioTarget, systemPrompt, userPrompt string, audio []byte, mimeType string, maxOutputTokens int, admission ...CompletionAdmission) (AudioTranscription, error) {
 	if len(audio) == 0 {
 		return AudioTranscription{}, errors.New("empty audio payload")
 	}
 	if strings.TrimSpace(mimeType) == "" {
 		mimeType = "audio/wav"
 	}
+	if maxOutputTokens <= 0 {
+		maxOutputTokens = 512
+	}
+
+	var admit CompletionAdmission
+	for _, fn := range admission {
+		if fn != nil {
+			admit = fn
+			break
+		}
+	}
+	var finish CompletionFinish
+	if admit != nil {
+		reqModel := ai.Model{ID: target.ModelID, API: target.API}
+		reqPayload := &ai.Request{
+			System:    systemPrompt,
+			Messages:  []ai.Message{ai.UserMessage(strings.TrimSpace(userPrompt) + fmt.Sprintf("\n[%s · %d bytes]", mimeType, len(audio)))},
+			MaxTokens: maxOutputTokens,
+		}
+		f, aerr := admit(ctx, target.Provider, reqModel, reqPayload)
+		if aerr != nil {
+			return AudioTranscription{}, aerr
+		}
+		finish = f
+	}
+	recordOutcome := func(text string, usage ai.Usage, callErr error) {
+		if finish == nil {
+			return
+		}
+		var aiResp *ai.Response
+		if callErr == nil {
+			aiResp = &ai.Response{
+				Content:    []ai.Block{ai.TextBlock(text)},
+				Usage:      usage,
+				StopReason: ai.StopEndTurn,
+			}
+		}
+		_ = finish(ctx, aiResp, callErr)
+	}
 
 	start := time.Now()
 	endpointURL, headers, err := buildGeminiAudioEndpoint(ctx, target)
 	if err != nil {
+		recordOutcome("", ai.Usage{}, err)
 		return AudioTranscription{}, err
 	}
 
-	reqBody := buildGeminiAudioRequestBody(geminiVendorIDForAPI(target.API), target.ModelID, audio, mimeType)
+	reqBody := buildGeminiAudioRequestBody(geminiVendorIDForAPI(target.API), target.ModelID, systemPrompt, userPrompt, audio, mimeType, maxOutputTokens)
 	rawReq, err := json.Marshal(reqBody)
 	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("marshal audio request: %w", err)
+		err = fmt.Errorf("marshal audio request: %w", err)
+		recordOutcome("", ai.Usage{}, err)
+		return AudioTranscription{}, err
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(rawReq))
 	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("build audio request: %w", err)
+		err = fmt.Errorf("build audio request: %w", err)
+		recordOutcome("", ai.Usage{}, err)
+		return AudioTranscription{}, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
@@ -311,24 +378,33 @@ func TranscribeAudioWithTarget(ctx context.Context, target AudioTarget, audio []
 
 	resp, err := audioHTTPClient.Do(httpReq)
 	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("gemini audio request failed: %w", err)
+		err = fmt.Errorf("gemini audio request failed: %w", err)
+		recordOutcome("", ai.Usage{}, err)
+		return AudioTranscription{}, err
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return AudioTranscription{}, fmt.Errorf("read gemini audio response: %w", err)
-	}
-	if resp.StatusCode >= 400 {
-		return AudioTranscription{}, fmt.Errorf("gemini audio transcription failed (%d): %s", resp.StatusCode, parseGeminiErrorMessage(body))
-	}
-
-	text, err := parseGeminiAudioTranscript(body)
-	if err != nil {
+		err = fmt.Errorf("read gemini audio response: %w", err)
+		recordOutcome("", ai.Usage{}, err)
 		return AudioTranscription{}, err
 	}
+	if resp.StatusCode >= 400 {
+		err = fmt.Errorf("gemini audio request failed (%d): %s", resp.StatusCode, parseGeminiErrorMessage(body))
+		recordOutcome("", ai.Usage{}, err)
+		return AudioTranscription{}, err
+	}
+
+	text, usage, err := parseGeminiAudioResponse(body)
+	if err != nil {
+		recordOutcome("", usage, err)
+		return AudioTranscription{}, err
+	}
+	trimmed := strings.TrimSpace(text)
+	recordOutcome(trimmed, usage, nil)
 	return AudioTranscription{
-		Text:    cleanTranscript(text),
+		Text:    trimmed,
 		Target:  target,
 		Elapsed: time.Since(start),
 	}, nil
@@ -372,10 +448,13 @@ func buildGeminiAudioEndpoint(ctx context.Context, target AudioTarget) (string, 
 	}
 }
 
-func buildGeminiAudioRequestBody(vendorID, modelID string, audio []byte, mimeType string) map[string]any {
+func buildGeminiAudioRequestBody(vendorID, modelID, systemPrompt, userPrompt string, audio []byte, mimeType string, maxOutputTokens int) map[string]any {
+	if maxOutputTokens <= 0 {
+		maxOutputTokens = 512
+	}
 	genCfg := map[string]any{
 		"temperature":     0,
-		"maxOutputTokens": 512,
+		"maxOutputTokens": maxOutputTokens,
 	}
 
 	canDisableThinking := false
@@ -406,16 +485,17 @@ func buildGeminiAudioRequestBody(vendorID, modelID string, audio []byte, mimeTyp
 		genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
 	case supportsMinimalLevel:
 		genCfg["thinkingConfig"] = map[string]any{"thinkingLevel": "minimal"}
-		genCfg["maxOutputTokens"] = 1024
+		genCfg["maxOutputTokens"] = max(maxOutputTokens, 1024)
 	case strings.Contains(lower, "2.5-pro") || strings.Contains(lower, "gemini-3"):
-		// Always-thinking models spend maxOutputTokens on reasoning first;
-		// give enough headroom so thinking does not starve the transcript.
-		genCfg["maxOutputTokens"] = 2048
+		genCfg["maxOutputTokens"] = max(maxOutputTokens, 2048)
 	}
 
+	if strings.TrimSpace(userPrompt) == "" {
+		userPrompt = "Transcribe this audio."
+	}
 	return map[string]any{
 		"systemInstruction": map[string]any{
-			"parts": []map[string]any{{"text": geminiAudioTranscribePrompt}},
+			"parts": []map[string]any{{"text": systemPrompt}},
 		},
 		"contents": []map[string]any{
 			{
@@ -427,7 +507,7 @@ func buildGeminiAudioRequestBody(vendorID, modelID string, audio []byte, mimeTyp
 							"data":     base64.StdEncoding.EncodeToString(audio),
 						},
 					},
-					{"text": "Transcribe this audio."},
+					{"text": userPrompt},
 				},
 			},
 		},
@@ -435,11 +515,15 @@ func buildGeminiAudioRequestBody(vendorID, modelID string, audio []byte, mimeTyp
 	}
 }
 
-func parseGeminiAudioTranscript(body []byte) (string, error) {
+func parseGeminiAudioResponse(body []byte) (string, ai.Usage, error) {
 	var parsed struct {
 		PromptFeedback struct {
 			BlockReason string `json:"blockReason"`
 		} `json:"promptFeedback"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+		} `json:"usageMetadata"`
 		Candidates []struct {
 			FinishReason string `json:"finishReason"`
 			Content      struct {
@@ -451,13 +535,17 @@ func parseGeminiAudioTranscript(body []byte) (string, error) {
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", fmt.Errorf("parse gemini audio response: %w", err)
+		return "", ai.Usage{}, fmt.Errorf("parse gemini audio response: %w", err)
+	}
+	usage := ai.Usage{
+		Input:  parsed.UsageMetadata.PromptTokenCount,
+		Output: parsed.UsageMetadata.CandidatesTokenCount,
 	}
 	if reason := strings.TrimSpace(parsed.PromptFeedback.BlockReason); reason != "" {
-		return "", fmt.Errorf("gemini audio request blocked (%s)", reason)
+		return "", usage, fmt.Errorf("gemini audio request blocked (%s)", reason)
 	}
 	if len(parsed.Candidates) == 0 {
-		return "", nil
+		return "", usage, nil
 	}
 	cand := parsed.Candidates[0]
 	var sb strings.Builder
@@ -470,10 +558,10 @@ func parseGeminiAudioTranscript(body []byte) (string, error) {
 	if sb.Len() == 0 {
 		switch strings.ToUpper(strings.TrimSpace(cand.FinishReason)) {
 		case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MAX_TOKENS":
-			return "", fmt.Errorf("gemini audio transcription stopped (%s)", cand.FinishReason)
+			return "", usage, fmt.Errorf("gemini audio transcription stopped (%s)", cand.FinishReason)
 		}
 	}
-	return sb.String(), nil
+	return sb.String(), usage, nil
 }
 
 func parseGeminiErrorMessage(body []byte) string {
@@ -492,7 +580,8 @@ func parseGeminiErrorMessage(body []byte) string {
 	return msg
 }
 
-func cleanTranscript(raw string) string {
+// CleanTranscript trims whitespace and normalizes silence/noise markers to "".
+func CleanTranscript(raw string) string {
 	s := strings.TrimSpace(raw)
 	switch strings.ToLower(s) {
 	case "", `""`, `''`, "[silence]", "(silence)", "[no speech]", "(no speech)", "[inaudible]", "(inaudible)", "silence":

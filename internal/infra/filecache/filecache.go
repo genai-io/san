@@ -58,6 +58,19 @@ func (c *Cache) Recent(n int) []entry {
 	return entries
 }
 
+// RecentPaths returns up to n most recently touched file paths, newest first.
+func (c *Cache) RecentPaths(n int) []string {
+	entries := c.Recent(n)
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.FilePath
+	}
+	return out
+}
+
 func (c *Cache) evict() {
 	if len(c.entries) <= maxEntries {
 		return

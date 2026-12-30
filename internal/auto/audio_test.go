@@ -1,0 +1,98 @@
+package auto
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseAudioDecision(t *testing.T) {
+	t.Run("idle reply parses transcript and answer", func(t *testing.T) {
+		raw := "TRANSCRIPT: What Go version added sync.OnceFunc?\nREPLY\nGo 1.21 introduced sync.OnceFunc."
+		got := ParseAudioDecision(raw, modeIdle, 2)
+		if !got.Parsed || got.Transcript != "What Go version added sync.OnceFunc?" || got.Decision.Action != ActionReply || got.Decision.Text != "Go 1.21 introduced sync.OnceFunc." {
+			t.Fatalf("unexpected AudioDecision: %+v", got)
+		}
+	})
+
+	t.Run("idle delegate parses pool choice and reason", func(t *testing.T) {
+		raw := "```\nTRANSCRIPT: Refactor router_auto.go for clarity\nDELEGATE 2 refactor-router\n```"
+		got := ParseAudioDecision(raw, modeIdle, 3)
+		if !got.Parsed || got.Transcript != "Refactor router_auto.go for clarity" || got.Decision.Action != ActionDelegate || got.Decision.Choice != 2 || got.Decision.Reason != "refactor-router" {
+			t.Fatalf("unexpected delegate AudioDecision: %+v", got)
+		}
+	})
+
+	t.Run("busy steer parses cleanly", func(t *testing.T) {
+		raw := "TRANSCRIPT: Also add unit tests for edge cases\nSTEER add tests"
+		got := ParseAudioDecision(raw, modeBusy, 0)
+		if !got.Parsed || got.Transcript != "Also add unit tests for edge cases" || got.Decision.Action != ActionSteer {
+			t.Fatalf("unexpected busy AudioDecision: %+v", got)
+		}
+	})
+
+	t.Run("silence transcript stops cleanly", func(t *testing.T) {
+		for _, raw := range []string{"TRANSCRIPT:", "TRANSCRIPT: [silence]", "TRANSCRIPT: (no speech)\nREPLY\nignored"} {
+			got := ParseAudioDecision(raw, modeIdle, 2)
+			if !got.Parsed || got.Transcript != "" {
+				t.Fatalf("silence %q -> %+v, want empty transcript + Parsed=true", raw, got)
+			}
+		}
+	})
+
+	t.Run("malformed directive preserves transcript with Parsed=false", func(t *testing.T) {
+		raw := "TRANSCRIPT: check the build status\nINVALID_ACTION"
+		got := ParseAudioDecision(raw, modeIdle, 2)
+		if got.Parsed || got.Transcript != "check the build status" {
+			t.Fatalf("malformed directive -> %+v, want transcript preserved with Parsed=false", got)
+		}
+	})
+
+	t.Run("missing TRANSCRIPT prefix reports Parsed=false", func(t *testing.T) {
+		got := ParseAudioDecision("REPLY\nHello!", modeIdle, 2)
+		if got.Parsed || got.Transcript != "" {
+			t.Fatalf("missing TRANSCRIPT -> %+v, want Parsed=false", got)
+		}
+	})
+
+	t.Run("unfenced code block in REPLY keeps closing backticks intact", func(t *testing.T) {
+		raw := "TRANSCRIPT: show a quick Go print\nREPLY\nHere you go:\n```go\nfmt.Println(\"hi\")\n```"
+		got := ParseAudioDecision(raw, modeIdle, 2)
+		if !got.Parsed || !strings.HasSuffix(got.Decision.Text, "```") {
+			t.Fatalf("closing code fence stripped from unfenced REPLY: %+v", got)
+		}
+	})
+}
+
+func TestBuildAudioPromptsHaveModeSpecificNonConflictingDirectives(t *testing.T) {
+	idleSys, _ := BuildIdleAudioPrompts(IdleRequest{})
+	if strings.Contains(idleSys, "STEER") || strings.Contains(idleSys, "INTERRUPT") || strings.Contains(idleSys, "action on line 1") {
+		t.Fatalf("idle audio prompt has conflicting directives:\n%s", idleSys)
+	}
+	busySys, _ := BuildBusyAudioPrompts(BusyRequest{})
+	if strings.Contains(busySys, "DELEGATE") || strings.Contains(busySys, "CLARIFY") || strings.Contains(busySys, "action on line 1") {
+		t.Fatalf("busy audio prompt has conflicting directives:\n%s", busySys)
+	}
+}
+
+func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
+	snap := Snapshot{
+		Busy:        true,
+		ActivePhase: "tool",
+		ActiveTool:  "Edit",
+		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
+		Todos: []TodoSummary{
+			{Subject: "Add single-hop voice", Status: "in_progress"},
+			{Subject: "Update docs", Status: "pending"},
+		},
+	}
+	out := FormatSnapshot(snap)
+	for _, want := range []string{
+		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
+		"[in_progress] Add single-hop voice",
+		"[pending] Update docs",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("FormatSnapshot missing %q:\n%s", want, out)
+		}
+	}
+}

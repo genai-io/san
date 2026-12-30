@@ -112,7 +112,7 @@ func (h *Host) executeSubmission(text string, background bool, skipIdleFast ...b
 	h.executeSubmissionWithVoice(text, background, skipFast, false)
 }
 
-func (h *Host) executeSubmissionWithVoice(text string, background, skipFast, voiceOrigin bool) {
+func (h *Host) executeSubmissionWithVoice(text string, background, skipFast, voiceOrigin bool, preRouted ...*llm.ResolvedModel) {
 	if strings.HasPrefix(text, "/") && leadingImagePath(h.cwd, text) == "" {
 		if h.handleSlashCommand(text) {
 			h.recordInputHistory(text, background)
@@ -133,7 +133,11 @@ func (h *Host) executeSubmissionWithVoice(text string, background, skipFast, voi
 		return
 	}
 
-	if h.dispatchTurnWithVoice(text, text, skipFast, voiceOrigin) {
+	var pre *llm.ResolvedModel
+	if len(preRouted) > 0 {
+		pre = preRouted[0]
+	}
+	if h.dispatchTurnWithVoice(text, text, skipFast, voiceOrigin, pre) {
 		h.recordInputHistory(text, background)
 	}
 }
@@ -320,7 +324,7 @@ func (h *Host) dispatchTurnWithDisplay(text, display string, skipIdleFast ...boo
 	return h.dispatchTurnWithVoice(text, display, skipFast, false)
 }
 
-func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin bool) bool {
+func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin bool, preRouted ...*llm.ResolvedModel) bool {
 	if strings.TrimSpace(display) == "" {
 		display = text
 	}
@@ -468,10 +472,14 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 		})
 	}
 
-	if !skipFast && h.tryIdleFast(content, display, attachments, launchMain, voiceOrigin) {
+	var pre *llm.ResolvedModel
+	if len(preRouted) > 0 {
+		pre = preRouted[0]
+	}
+	if pre == nil && !skipFast && h.tryIdleFast(content, display, attachments, launchMain, voiceOrigin) {
 		return true
 	}
-	launchMain(nil)
+	launchMain(pre)
 	return true
 }
 

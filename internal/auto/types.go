@@ -25,6 +25,11 @@ type TaskSummary struct {
 	Status      string
 }
 
+type TodoSummary struct {
+	Subject string
+	Status  string
+}
+
 type TurnDigest struct {
 	User      string
 	Assistant string
@@ -35,6 +40,8 @@ type Snapshot struct {
 	ActivePhase      string
 	ActiveTool       string
 	ActiveTasks      []TaskSummary
+	RecentFiles      []string
+	Todos            []TodoSummary
 	RecentTurns      []TurnDigest
 	WarmCache        bool
 	WarmPrefixTokens int
