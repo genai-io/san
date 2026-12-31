@@ -78,6 +78,10 @@ type Data struct {
 	// allowed (bypass is in the Shift+Tab cycle by default); set false to
 	// lock it out. Read via Settings.AllowBypass().
 	AllowBypass *bool `json:"allowBypass,omitempty"`
+	// AllowImageInput gates visual image input (Read image files, pasted/attached
+	// images, and MCP image passthrough). Opt-out: nil/absent means allowed;
+	// set false (e.g. in managed-settings.json) to disable.
+	AllowImageInput *bool `json:"allowImageInput,omitempty"`
 	// AutoUpdate lets an installer-managed binary update itself in the
 	// background at startup. Opt-out: nil/absent means on. Read via
 	// Settings.AutoUpdate(); SAN_DISABLE_AUTOUPDATE overrides it.
@@ -872,6 +876,7 @@ func (s *Data) Clone() *Data {
 	dst.ImageModels = cloneImageModels(s.ImageModels)
 	dst.Auto = cloneAutoPool(s.Auto)
 	dst.AllowBypass = clonePtr(s.AllowBypass)
+	dst.AllowImageInput = clonePtr(s.AllowImageInput)
 	dst.AutoUpdate = clonePtr(s.AutoUpdate)
 	dst.AutoMemory = clonePtr(s.AutoMemory)
 	dst.MemoryUpdate = clonePtr(s.MemoryUpdate)

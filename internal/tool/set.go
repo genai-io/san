@@ -28,15 +28,16 @@ func IsParentOnlyTool(name string) bool {
 // If Static is non-nil, it is returned directly (for fixed agent tool sets).
 // Otherwise, tools are resolved dynamically using the config fields.
 type Set struct {
-	Static       []core.ToolSchema        // fixed tool list (overrides dynamic)
-	Disabled     map[string]bool          // excluded tools
-	MCP          func() []core.ToolSchema // MCP tools getter
-	AgentCatalog func() string            // predefined-agent summaries; main conversation only
-	ShellDirHelp string                   // host-specific cwd persistence guidance
-	Allow        []string                 // agent allow list (nil = all tools, non-nil = only these)
-	Disallow     []string                 // agent deny list (excluded after allow filtering)
-	IsAgent      bool                     // true for subagent tool sets (excludes parent-only tools)
-	disallowSet  map[string]bool          // eagerly-initialized normalized lookup cache for Disallow
+	Static        []core.ToolSchema        // fixed tool list (overrides dynamic)
+	Disabled      map[string]bool          // excluded tools
+	MCP           func() []core.ToolSchema // MCP tools getter
+	AgentCatalog  func() string            // predefined-agent summaries; main conversation only
+	ShellDirHelp  string                   // host-specific cwd persistence guidance
+	DisableImages bool                     // omit image-reading capability from tool schemas
+	Allow         []string                 // agent allow list (nil = all tools, non-nil = only these)
+	Disallow      []string                 // agent deny list (excluded after allow filtering)
+	IsAgent       bool                     // true for subagent tool sets (excludes parent-only tools)
+	disallowSet   map[string]bool          // eagerly-initialized normalized lookup cache for Disallow
 }
 
 // Tools returns the resolved tool set for a turn.
@@ -63,9 +64,10 @@ func (s *Set) Tools() []core.ToolSchema {
 // defaultTools returns the full tool set filtered by disabled tools.
 func (s *Set) defaultTools() []core.ToolSchema {
 	tools := GetToolSchemasWith(SchemaOptions{
-		MCPTools:     s.MCP,
-		AgentCatalog: s.AgentCatalog,
-		ShellDirHelp: s.ShellDirHelp,
+		MCPTools:      s.MCP,
+		AgentCatalog:  s.AgentCatalog,
+		ShellDirHelp:  s.ShellDirHelp,
+		DisableImages: s.DisableImages,
 	})
 
 	filtered := make([]core.ToolSchema, 0, len(tools))
@@ -82,8 +84,9 @@ func (s *Set) defaultTools() []core.ToolSchema {
 // Used for agents with nil Allow (= all tools).
 func (s *Set) agentAllTools() []core.ToolSchema {
 	allTools := GetToolSchemasWith(SchemaOptions{
-		MCPTools:     s.MCP,
-		ShellDirHelp: s.ShellDirHelp,
+		MCPTools:      s.MCP,
+		ShellDirHelp:  s.ShellDirHelp,
+		DisableImages: s.DisableImages,
 	})
 	filtered := make([]core.ToolSchema, 0, len(allTools))
 	for _, t := range allTools {
@@ -99,7 +102,10 @@ func (s *Set) agentAllTools() []core.ToolSchema {
 // even when listed). MCP tools matching the allow list (e.g.
 // "mcp__server__tool") are also included.
 func (s *Set) agentTools() []core.ToolSchema {
-	allTools := GetToolSchemasWith(SchemaOptions{ShellDirHelp: s.ShellDirHelp})
+	allTools := GetToolSchemasWith(SchemaOptions{
+		ShellDirHelp:  s.ShellDirHelp,
+		DisableImages: s.DisableImages,
+	})
 
 	// Build allow set for fast lookup + MCP server wildcards
 	allowSet := make(map[string]bool, len(s.Allow))

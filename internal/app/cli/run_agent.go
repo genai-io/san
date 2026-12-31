@@ -63,6 +63,7 @@ func newExecutor(provider llm.Provider, cwd, model string, settings *setting.Dat
 		}
 	}
 	executor.SetDisabledTools(disabled)
+	executor.SetDisableImages(!setting.New(settings).AllowImageInput())
 	executor.SetChildHooks(func(owner *session.Session, provider llm.Provider, model string) (hook.Handler, func(llm.Provider, string), func()) {
 		projection := owner.Snapshot()
 		engine := hook.NewEngine(settings, owner.ID(), projection.Identity().InitialCWD, owner.Path())

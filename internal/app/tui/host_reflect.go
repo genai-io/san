@@ -80,9 +80,13 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	}
 	mainTarget := h.mainTarget()
 	sameAsMain := target.SameTarget(mainTarget)
+	disableImages := !h.imagesAllowed()
 	var detachedClient *llm.Client
-	if !sameAsMain {
+	if !sameAsMain || disableImages {
 		detachedClient = target.Client(h.store, 0)
+		if detachedClient != nil {
+			detachedClient.SetDisableImages(disableImages)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	r := &memoryUpdateReq{owner: owner, store: store, manual: manual, ctx: ctx, cancel: cancel}
@@ -96,7 +100,7 @@ func (h *Host) startMemoryUpdate(manual bool) bool {
 	go func() {
 		req, err := prefix.Request(ctx, owner)
 		if err == nil && req != nil {
-			if !sameAsMain && detachedClient != nil {
+			if (!sameAsMain || disableImages) && detachedClient != nil {
 				req.Messages = detachedClient.RequestMessages(req.Messages)
 			}
 			if !sameAsMain || target.ThinkingEffort != mainTarget.ThinkingEffort {

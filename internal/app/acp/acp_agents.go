@@ -85,6 +85,7 @@ func (s *acpSession) configureAgents() error {
 		return err
 	}
 	e.SetDisabledTools(s.runtimeBuildParams.DisabledTools)
+	e.SetDisableImages(s.runtimeBuildParams.DisableImages)
 	e.SetParentTools(s.runtime.ParentToolSource(s.nativeSession.Session, s.runtimeBuildParams.ToolSchemas(), s.runtimeBuildParams.DeferredBuiltinNames(), s.runtimeBuildParams.DeferredMCP))
 	e.SetParentDeferredTools(s.runtime.ParentDeferredTools(s.nativeSession.Session, s.runtimeBuildParams.DeferredMCP))
 	e.SetMCPDependencies(s.mcp)

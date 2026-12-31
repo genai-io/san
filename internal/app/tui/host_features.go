@@ -46,7 +46,9 @@ func (h *Host) buildLLMClient() *llm.Client {
 			maxTokens = llm.OutputCap(maxOut)
 		}
 	}
-	return llm.NewClient(h.provider, h.currentModel.ModelID, maxTokens)
+	c := llm.NewClient(h.provider, h.currentModel.ModelID, maxTokens)
+	c.SetDisableImages(!h.imagesAllowed())
+	return c
 }
 
 // asidePrefix is the system prompt and tool schemas of the main agent. An
@@ -149,6 +151,8 @@ func (h *Host) handleCompactCommand(args string) {
 	client := resolved.Client(h.store, 0)
 	if client == nil {
 		client = h.buildLLMClient()
+	} else {
+		client.SetDisableImages(!h.imagesAllowed())
 	}
 	native := h.activeMessages()
 	msgs := client.RequestMessages(native)
@@ -305,6 +309,7 @@ func (h *Host) handleBtwCommand(args string) {
 		h.addAnnotation(chat.AnnotationWarning, noProviderMsg)
 		return
 	}
+	client.SetDisableImages(!h.imagesAllowed())
 	sysPrompt, schemas := h.asidePrefix()
 	owner := h.session
 	snap := aside.NewSnapshot(aside.SnapshotOptions{
@@ -486,6 +491,10 @@ func (h *Host) handleTrustCommand() {
 	setting.LoadWorkingDirEnv(h.cwd)
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
+	}
+	if !h.imagesAllowed() != h.agentDisableImages {
+		h.agentReloadPending = true
+		h.reconfigureAgentTool()
 	}
 	h.syncVoiceCapability()
 	if h.personas != nil {

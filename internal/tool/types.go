@@ -38,6 +38,12 @@ type ShellDirectoryAwareTool interface {
 	SchemaWithDirectoryHelp(help string) core.ToolSchema
 }
 
+// ImageAwareTool adjusts its schema when image input is unavailable.
+type ImageAwareTool interface {
+	Tool
+	SchemaWithImages(enabled bool) core.ToolSchema
+}
+
 // PermissionAwareTool is a tool that requires user permission before execution
 type PermissionAwareTool interface {
 	Tool

@@ -197,6 +197,7 @@ func buildPrintParams(cwd, personaName string) (runtime.BuildParams, *setting.Da
 		DocsDir:          runtime.EnsureDocsDir(),
 		Persona:          parts,
 		DisabledTools:    disabled,
+		DisableImages:    !setting.New(settings).AllowImageInput(),
 		DeferredTools:    deferredOverrides,
 		// Headless uses the same effective policy; prompts become refusals.
 		PermissionRules:  policy.Decide,

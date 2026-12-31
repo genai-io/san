@@ -39,6 +39,10 @@ func (h *Host) pasteImageFromClipboard() bool {
 		return true
 	}
 	if att != nil {
+		if !h.imagesAllowed() {
+			h.addAnnotation(chat.AnnotationWarning, "Image input is disabled by policy.")
+			return true
+		}
 		h.attachPendingImage(*att)
 		return true
 	}
@@ -56,6 +60,9 @@ func (h *Host) pasteImageFromClipboard() bool {
 // pasteImageFromPath intercepts a pasted/dragged single image file path (such
 // as a Windows or WSL path with quotes or spaces) and attaches it directly.
 func (h *Host) pasteImageFromPath(raw string) bool {
+	if !h.imagesAllowed() {
+		return false
+	}
 	path, ok := resolvePastedImagePath(raw, h.cwd, image.IsWSL())
 	if !ok {
 		return false
@@ -259,6 +266,10 @@ func (h *Host) extractInlinePendingImages(content string) (string, []core.Attach
 // resolveUserImages parses @path / bare image paths and inline clipboard tokens
 // into model content, display content, and ordered attachments.
 func (h *Host) resolveUserImages(raw string) (content, display string, attachments []core.Attachment, ok bool) {
+	if !h.imagesAllowed() {
+		h.clearPendingImages()
+		return raw, raw, nil, true
+	}
 	cleaned, fileImages, err := processImageRefs(h.cwd, raw)
 	if err != nil {
 		h.addAnnotation(chat.AnnotationError, "Image error: "+err.Error())

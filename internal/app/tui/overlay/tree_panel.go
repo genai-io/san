@@ -45,12 +45,16 @@ type TreeDetailSection struct {
 type TreeNodeItem struct {
 	Seq            uint64
 	Prefix         string // tree connector prefix (e.g. "├─ ", "└─ ", "│  ")
-	Kind           string // "root", "user", "ai", "tool", "compact", "branch"
+	Kind           string // "root", "user", "ai", "tool", "compact", "branch", "edit"
 	Label          string // optional bookmark label
 	Preview        string // single-line summary (with system-reminder stripped)
+	Meta           string // concise footer metadata (e.g. "10:42 · 2 tool calls")
+	Time           string // compact right-aligned HH:MM timestamp
 	FullText       string // fallback detail text when LoadDetail returns empty
 	OnActiveBranch bool   // true on the path from root to HEAD
 	IsHead         bool   // true for the current HEAD node
+	HasError       bool   // true when a tool result contains an error
+	IsToolCall     bool   // true when an ai node represents tool calls
 }
 
 // TreePanelOptions configures the dedicated /tree session branch overlay.
@@ -136,7 +140,7 @@ func (p *TreePanel) applyFilter(selectHead bool, preferSeq uint64) {
 	p.filtered = p.filtered[:0]
 	for _, item := range p.allRows {
 		if q != "" {
-			hay := strings.ToLower(fmt.Sprintf("#%d %s %s %s", item.Seq, item.Kind, item.Label, item.Preview))
+			hay := strings.ToLower(fmt.Sprintf("#%d %s %s %s %s", item.Seq, item.Kind, item.Label, item.Preview, item.FullText))
 			if !strings.Contains(hay, q) {
 				continue
 			}
@@ -665,11 +669,30 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		p.tabRowY = cardTabRowY
 
 		budget := CardBodyHeightFor(ctx.Viewport.Height, 96, 80, true, true)
-		listBudget := budget
+		var footer []string
+		if budget >= 7 && len(p.filtered) > 0 && p.selected >= 0 && p.selected < len(p.filtered) {
+			footer = p.renderSelectionFooter(p.filtered[p.selected], inner, th, p.statusText != "")
+		}
+		footerRows := len(footer)
 		if p.statusText != "" {
-			listBudget = max(1, budget-2)
+			footerRows++
+		}
+		listBudget := budget
+		if footerRows > 0 {
+			listBudget = max(1, budget-footerRows-1)
 		}
 		p.ensureVisible(listBudget)
+
+		seqWidth := 2
+		kindWidth := 4
+		for _, item := range p.allRows {
+			if w := len(fmt.Sprintf("#%d", item.Seq)); w > seqWidth {
+				seqWidth = w
+			}
+			if w := ansi.Width(item.Kind); w > kindWidth {
+				kindWidth = min(w, 7)
+			}
+		}
 
 		body := make([]string, 0, listBudget)
 		if len(p.filtered) == 0 {
@@ -679,7 +702,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			end := min(len(p.filtered), p.scrollTop+listBudget)
 			p.visibleEnd = end
 			for i := p.scrollTop; i < end; i++ {
-				body = append(body, p.renderRow(p.filtered[i], i == p.selected, inner, th))
+				body = append(body, p.renderRow(p.filtered[i], i == p.selected, inner, seqWidth, kindWidth, th))
 			}
 		}
 		p.firstListY = CardBodyStartY(true, true)
@@ -696,10 +719,19 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 		if p.opts.BranchCountFunc != nil {
 			branchCount = p.opts.BranchCountFunc()
 		}
-		tagline := fmt.Sprintf("%d branch(es) · ● active · ○ other", max(1, branchCount))
+		labeledCount := 0
+		for _, item := range p.allRows {
+			if item.Label != "" {
+				labeledCount++
+			}
+		}
+		tagline := fmt.Sprintf("%d branch(es) · %d nodes · ● active · ○ other", max(1, branchCount), len(p.allRows))
+		if labeledCount > 0 {
+			tagline += fmt.Sprintf(" · ⚑ %d", labeledCount)
+		}
 
 		searchQuery := string(p.query)
-		searchHint := "Filter nodes by text, #seq, or label..."
+		searchHint := "Filter by text, tool, #seq, or label..."
 		inspectHint := "Space inspect"
 		if len(p.query) > 0 {
 			inspectHint = "Ctrl+O inspect"
@@ -748,6 +780,7 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 			Body:          body,
 			MinBodyHeight: budget,
 			MaxBodyHeight: budget,
+			Footer:        footer,
 			Status:        p.statusText,
 			StatusErr:     p.statusErr,
 			Hints:         hints,
@@ -757,8 +790,70 @@ func (p *TreePanel) Render(ctx tui.RenderContext, width int) []string {
 	})
 }
 
+func (p *TreePanel) renderSelectionFooter(item TreeNodeItem, width int, th *theme.Theme, compact bool) []string {
+	var metaParts []string
+	metaParts = append(metaParts, fmt.Sprintf("#%d", item.Seq))
+	metaParts = append(metaParts, item.Kind)
+	if item.Label != "" {
+		metaParts = append(metaParts, "⚑ "+item.Label)
+	}
+	if item.Meta != "" {
+		metaParts = append(metaParts, item.Meta)
+	}
+	switch {
+	case item.IsHead:
+		metaParts = append(metaParts, "HEAD")
+	case item.OnActiveBranch:
+		metaParts = append(metaParts, "active branch")
+	default:
+		metaParts = append(metaParts, "other branch")
+	}
+	if !item.IsHead {
+		if item.Kind == "user" {
+			metaParts = append(metaParts, "Enter edits prompt")
+		} else {
+			metaParts = append(metaParts, "Enter switches here")
+		}
+	}
+
+	barColor := th.Border
+	switch {
+	case item.HasError:
+		barColor = th.Error
+	case item.IsHead:
+		barColor = th.Focus
+	case item.Kind == "user":
+		barColor = th.Accent
+	case item.OnActiveBranch:
+		barColor = th.Success
+	}
+	gutter := th.Fg(barColor, "▎ ")
+	textBudget := max(1, width-4)
+
+	metaLine := "  " + gutter + th.Fg(th.Muted, ansi.Truncate(strings.Join(metaParts, " · "), textBudget, "…"))
+	if compact {
+		return []string{metaLine}
+	}
+
+	preview := strings.TrimSpace(item.Preview)
+	if preview == "" {
+		preview = strings.TrimSpace(strings.Join(strings.Fields(item.FullText), " "))
+	}
+	if preview == "" {
+		preview = "(empty node)"
+	}
+	previewStyle := th.Style().Fg(th.Text)
+	if item.HasError {
+		previewStyle = th.Style().Fg(th.Error)
+	} else if item.Kind == "user" || item.IsHead {
+		previewStyle = th.Style().Fg(th.TextBright)
+	}
+	previewLine := "  " + gutter + previewStyle.Render(ansi.Truncate(preview, textBudget, "…"))
+	return []string{metaLine, previewLine}
+}
+
 func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
-	bodyW := max(1, inner-3)
+	bodyW := max(1, inner-4)
 	var out []string
 	for idx, sec := range p.detailSections {
 		if idx > 0 {
@@ -766,41 +861,51 @@ func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
 		}
 		var icon string
 		var hdrStyle, bodyStyle theme.Style
+		var railColor theme.Color
 		switch sec.Kind {
 		case TreeDetailMeta:
 			icon = "◈"
 			hdrStyle = th.Style().Fg(th.Focus).Bold()
 			bodyStyle = th.Style().Fg(th.Muted)
+			railColor = th.Focus
 		case TreeDetailThinking:
 			icon = "◇"
 			hdrStyle = th.Style().Fg(th.Muted).Bold()
 			bodyStyle = th.Style().Fg(th.Muted)
+			railColor = th.Border
 		case TreeDetailReminder:
 			icon = "⚡"
 			hdrStyle = th.Style().Fg(th.Warning).Bold()
 			bodyStyle = th.Style().Fg(th.Muted)
+			railColor = th.Warning
 		case TreeDetailToolCall:
 			icon = "⚙"
 			hdrStyle = th.Style().Fg(th.Focus).Bold()
 			bodyStyle = th.Style().Fg(th.Text)
+			railColor = th.Focus
 		case TreeDetailToolResult:
 			icon = "↩"
 			hdrStyle = th.Style().Fg(th.Success).Bold()
 			bodyStyle = th.Style().Fg(th.Text)
+			railColor = th.Success
 		case TreeDetailToolError:
 			icon = "✕"
 			hdrStyle = th.Style().Fg(th.Error).Bold()
 			bodyStyle = th.Style().Fg(th.Error)
+			railColor = th.Error
 		case TreeDetailSummary:
 			icon = "⎇"
 			hdrStyle = th.Style().Fg(th.Success).Bold()
 			bodyStyle = th.Style().Fg(th.Text)
+			railColor = th.Success
 		default:
 			icon = "▸"
 			hdrStyle = th.Style().Fg(th.TextBright).Bold()
 			bodyStyle = th.Style().Fg(th.Text)
+			railColor = th.Accent
 		}
 
+		rail := "  " + th.Fg(railColor, "│") + " "
 		if sec.Title != "" {
 			hdr := ansi.Truncate(icon+" "+sec.Title, max(1, inner-1), "…")
 			out = append(out, " "+hdrStyle.Render(hdr))
@@ -808,27 +913,188 @@ func (p *TreePanel) renderDetailLines(inner int, th *theme.Theme) []string {
 		normalized := strings.ReplaceAll(strings.ReplaceAll(sec.Body, "\r\n", "\n"), "\r", "\n")
 		trimmed := strings.TrimRight(normalized, "\n")
 		if strings.TrimSpace(trimmed) == "" {
-			out = append(out, "   "+th.Fg(th.Dim, "(empty)"))
+			out = append(out, rail+th.Fg(th.Dim, "(empty)"))
 			continue
 		}
 		rawLines := strings.Split(trimmed, "\n")
 		for _, rl := range rawLines {
 			clean := ansi.Strip(rl)
 			if clean == "" {
-				out = append(out, "")
+				out = append(out, rail)
 				continue
 			}
 			for _, wl := range wrapStyled(clean, bodyW, func(s string) string {
 				return bodyStyle.Render(s)
 			}) {
-				out = append(out, "   "+wl)
+				out = append(out, rail+wl)
 			}
 		}
 	}
 	return out
 }
 
-func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *theme.Theme) string {
+func treeRoleStyle(item TreeNodeItem, th *theme.Theme) (glyph string, style theme.Style) {
+	active := item.IsHead || item.OnActiveBranch
+	switch item.Kind {
+	case "user":
+		glyph = "❯"
+		if active {
+			return glyph, th.Style().Fg(th.Accent).Bold()
+		}
+	case "ai":
+		if item.IsToolCall {
+			glyph = "⚙"
+			if active {
+				return glyph, th.Style().Fg(th.Focus)
+			}
+		} else {
+			glyph = "✦"
+			if active {
+				return glyph, th.Style().Fg(th.TextBright)
+			}
+		}
+	case "tool":
+		glyph = "↩"
+		if item.HasError {
+			return "✕", th.Style().Fg(th.Error).Bold()
+		}
+		if active {
+			return glyph, th.Style().Fg(th.Muted)
+		}
+	case "compact":
+		glyph = "⊘"
+		if active {
+			return glyph, th.Style().Fg(th.Warning)
+		}
+	case "branch":
+		glyph = "⎇"
+		if active {
+			return glyph, th.Style().Fg(th.Success)
+		}
+	case "edit":
+		glyph = "✎"
+		if active {
+			return glyph, th.Style().Fg(th.Warning)
+		}
+	case "root":
+		glyph = "◎"
+		if active {
+			return glyph, th.Style().Fg(th.Muted)
+		}
+	default:
+		glyph = "·"
+	}
+	return glyph, th.Style().Fg(th.Dim)
+}
+
+func splitToolSegments(s string) []string {
+	parts := strings.Split(s, ", ")
+	if len(parts) <= 1 {
+		return parts
+	}
+	out := []string{parts[0]}
+	for _, p := range parts[1:] {
+		if isToolSegment(p) {
+			out = append(out, p)
+		} else {
+			out[len(out)-1] += ", " + p
+		}
+	}
+	return out
+}
+
+func isToolSegment(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	if idx := strings.Index(seg, " · "); idx > 0 && !strings.Contains(seg[:idx], " ") {
+		return true
+	}
+	r := seg[0]
+	return r >= 'A' && r <= 'Z'
+}
+
+func splitToolSegment(seg string) (name, rest string, ok bool) {
+	if idx := strings.Index(seg, " · "); idx > 0 && !strings.Contains(seg[:idx], " ") {
+		server := seg[:idx]
+		after := seg[idx+len(" · "):]
+		if toolName, arg, hasArg := strings.Cut(after, " "); hasArg {
+			return server + " · " + toolName, " " + arg, true
+		}
+		return seg, "", false
+	}
+	if head, tail, found := strings.Cut(seg, " "); found && head != "" {
+		return head, " " + tail, true
+	}
+	return seg, "", false
+}
+
+func appendErrSpans(spans []surfaceSpan, text string, baseStyle, errStyle theme.Style) []surfaceSpan {
+	const tag = " [err]"
+	for text != "" {
+		idx := strings.Index(text, tag)
+		if idx < 0 {
+			spans = append(spans, surfaceSpan{text: text, style: baseStyle})
+			break
+		}
+		if idx > 0 {
+			spans = append(spans, surfaceSpan{text: text[:idx], style: baseStyle})
+		}
+		spans = append(spans, surfaceSpan{text: tag, style: errStyle})
+		text = text[idx+len(tag):]
+	}
+	return spans
+}
+
+func appendPreviewSpans(spans []surfaceSpan, item TreeNodeItem, trunc string, baseStyle theme.Style, th *theme.Theme) []surfaceSpan {
+	if strings.HasPrefix(trunc, "[thinking]") {
+		rest := strings.TrimPrefix(trunc, "[thinking]")
+		spans = append(spans, surfaceSpan{text: "[thinking]", style: th.Style().Fg(th.Muted).Italic()})
+		if rest != "" {
+			spans = append(spans, surfaceSpan{text: rest, style: th.Style().Fg(th.Muted)})
+		}
+		return spans
+	}
+	if item.Kind == "tool" || item.IsToolCall {
+		toolNameStyle := th.Style().Fg(th.TextBright)
+		argStyle := th.Style().Fg(th.Muted)
+		errStyle := th.Style().Fg(th.Error).Bold()
+		if !item.IsHead && !item.OnActiveBranch {
+			toolNameStyle = th.Style().Fg(th.Dim)
+			argStyle = th.Style().Fg(th.Dim)
+		} else if item.IsHead {
+			toolNameStyle = th.Style().Fg(th.TextBright).Bold()
+			argStyle = th.Style().Fg(th.Text)
+		}
+		for idx, seg := range splitToolSegments(trunc) {
+			if idx > 0 {
+				spans = append(spans, surfaceSpan{text: ", ", style: th.Style().Fg(th.Dim)})
+			}
+			if head, tail, ok := splitToolSegment(seg); ok {
+				spans = append(spans, surfaceSpan{text: head, style: toolNameStyle})
+				spans = appendErrSpans(spans, tail, argStyle, errStyle)
+			} else {
+				spans = appendErrSpans(spans, seg, toolNameStyle, errStyle)
+			}
+		}
+		return spans
+	}
+	return append(spans, surfaceSpan{text: trunc, style: baseStyle})
+}
+
+func clipPreview(preview string, avail int, hasErr bool) string {
+	if ansi.Width(preview) <= avail {
+		return preview
+	}
+	const errTag = " [err]"
+	if hasErr && strings.Contains(preview, errTag) && avail > len(errTag)+4 {
+		base := strings.TrimSuffix(preview, errTag)
+		return ansi.Truncate(base, avail-len(errTag), "…") + errTag
+	}
+	return ansi.Truncate(preview, avail, "…")
+}
+
+func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width, seqWidth, kindWidth int, th *theme.Theme) string {
 	var markerChar string
 	var markerStyle, treeStyle, seqStyle, textStyle theme.Style
 	switch {
@@ -842,8 +1108,15 @@ func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *t
 		markerChar = "●"
 		markerStyle = th.Style().Fg(th.Success)
 		treeStyle = th.Style().Fg(th.Muted)
-		seqStyle = th.Style().Fg(th.Muted)
-		textStyle = th.Style().Fg(th.Text)
+		seqStyle = th.Style().Fg(th.Dim)
+		switch item.Kind {
+		case "user":
+			textStyle = th.Style().Fg(th.TextBright)
+		case "tool":
+			textStyle = th.Style().Fg(th.Muted)
+		default:
+			textStyle = th.Style().Fg(th.Text)
+		}
 	default:
 		markerChar = "○"
 		markerStyle = th.Style().Fg(th.Dim)
@@ -853,12 +1126,17 @@ func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *t
 	}
 
 	lead := "  "
-	leadStyle := th.Style().Fg(th.Focus)
+	leadStyle := th.Style().Fg(th.Focus).Bold()
 	if selected {
 		lead = "▸ "
 	}
 
-	seqLabel := fmt.Sprintf("#%d %-7s", item.Seq, item.Kind)
+	seqText := fmt.Sprintf("%-*s", seqWidth, fmt.Sprintf("#%d", item.Seq))
+	roleGlyph, roleStyle := treeRoleStyle(item, th)
+	kindClipped := ansi.Truncate(item.Kind, kindWidth, "…")
+	kindPad := strings.Repeat(" ", max(0, kindWidth-ansi.Width(kindClipped)))
+	kindText := roleGlyph + " " + kindClipped + kindPad
+
 	spans := []surfaceSpan{
 		{text: lead, style: leadStyle},
 	}
@@ -867,32 +1145,61 @@ func (p *TreePanel) renderRow(item TreeNodeItem, selected bool, width int, th *t
 	}
 	spans = append(spans,
 		surfaceSpan{text: markerChar + " ", style: markerStyle},
-		surfaceSpan{text: seqLabel, style: seqStyle},
+		surfaceSpan{text: seqText + " ", style: seqStyle},
+		surfaceSpan{text: kindText, style: roleStyle},
 	)
 	if item.Label != "" {
-		spans = append(spans, surfaceSpan{text: " [" + item.Label + "]", style: th.Style().Fg(th.Focus)})
+		labelStyle := th.Style().Fg(th.Warning).Bold()
+		if !item.IsHead && !item.OnActiveBranch {
+			labelStyle = th.Style().Fg(th.Dim)
+		}
+		maxLabelW := min(24, max(6, width/3))
+		clippedLabel := ansi.Truncate(item.Label, maxLabelW, "…")
+		spans = append(spans, surfaceSpan{text: "  ⚑ " + clippedLabel, style: labelStyle})
 	}
 
-	badgeWidth := 0
+	rightText := ""
+	rightStyle := th.Style().Fg(th.Dim)
 	if item.IsHead {
-		badgeWidth = 5 // " HEAD"
+		rightText = " ◆ HEAD"
+		rightStyle = th.Style().Fg(th.Focus).Bold()
+	} else if item.Time != "" {
+		rightText = " " + item.Time
 	}
+	rightWidth := ansi.Width(rightText)
+
 	used := 0
 	for _, sp := range spans {
 		used += ansi.Width(sp.text)
 	}
-
-	avail := width - used - badgeWidth - 1
-	if avail > 2 && item.Preview != "" {
-		trunc := ansi.Truncate(item.Preview, avail, "…")
-		spans = append(spans, surfaceSpan{text: " " + trunc, style: textStyle})
-		used += 1 + ansi.Width(trunc)
+	if !item.IsHead && rightWidth > 0 && width-used-rightWidth < 20 {
+		rightText = ""
+		rightWidth = 0
 	}
-	if item.IsHead && width-used >= badgeWidth {
-		if pad := width - used - badgeWidth; pad > 0 {
+
+	previewSep := "  "
+	if item.Label != "" {
+		previewSep = " · "
+	}
+	avail := width - used - rightWidth - ansi.Width(previewSep) - 1
+	if avail > 2 && item.Preview != "" {
+		trunc := clipPreview(item.Preview, avail, item.HasError)
+		sepStyle := th.Style()
+		if item.Label != "" {
+			sepStyle = th.Style().Fg(th.Dim)
+		}
+		spans = append(spans, surfaceSpan{text: previewSep, style: sepStyle})
+		spans = appendPreviewSpans(spans, item, trunc, textStyle, th)
+		used += ansi.Width(previewSep) + ansi.Width(trunc)
+	}
+	if rightText != "" && width-used-1 >= rightWidth {
+		if pad := width - used - rightWidth - 1; pad > 0 {
 			spans = append(spans, surfaceSpan{text: strings.Repeat(" ", pad), style: th.Style()})
 		}
-		spans = append(spans, surfaceSpan{text: " HEAD", style: th.Style().Fg(th.Focus).Bold()})
+		spans = append(spans,
+			surfaceSpan{text: rightText, style: rightStyle},
+			surfaceSpan{text: " ", style: th.Style()},
+		)
 	}
 
 	if selected {

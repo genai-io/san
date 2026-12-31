@@ -9,20 +9,31 @@ import (
 	"github.com/genai-io/san/internal/tool"
 )
 
+var _ tool.ImageAwareTool = (*ReadTool)(nil)
+
 // Schema returns the model-facing tool definition for Read. The limits and
 // the truncation marker are formatted from the same constants read.go
 // enforces, so the model's instructions can't drift from the behavior.
 func (t *ReadTool) Schema() core.ToolSchema {
-	return core.ToolSchema{
-		Name: "Read",
-		Description: fmt.Sprintf(`Reads a file from the local filesystem.
+	return t.SchemaWithImages(true)
+}
+
+// SchemaWithImages returns the Read schema with image-file support advertised
+// only when image input is enabled.
+func (t *ReadTool) SchemaWithImages(enabled bool) core.ToolSchema {
+	desc := fmt.Sprintf(`Reads a file from the local filesystem.
 
 - Prefer relative paths for files inside the session working directory; absolute for targets outside it
 - Reads up to %d lines from the start by default and caps every read at %dKB; when you already know which part of a large file you need, read just that part with offset/limit
 - Read output has a line-number and tab prefix; strip it for Edit and preserve the rest exactly
 - Lines over %d characters end with “%s” and cannot be copied into an Edit
-- Do not re-read a file to verify your own Edit/Write — a failed change errors, and successful results keep your view current
-- Supports image files (png, jpg, jpeg, gif, webp); images are returned directly as visual attachments`, maxReadLines, maxReadBytes/1024, maxLineLen, lineTruncationMarker),
+- Do not re-read a file to verify your own Edit/Write — a failed change errors, and successful results keep your view current`, maxReadLines, maxReadBytes/1024, maxLineLen, lineTruncationMarker)
+	if enabled {
+		desc += "\n- Supports image files (png, jpg, jpeg, gif, webp); images are returned directly as visual attachments"
+	}
+	return core.ToolSchema{
+		Name:        "Read",
+		Description: desc,
 		Definition: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

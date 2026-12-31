@@ -217,7 +217,12 @@ func (h *Host) mcpDirectTools() []core.Tool {
 	if h.mcp == nil {
 		return nil
 	}
-	return mcp.DirectTools(h.mcp, h.mcpExposureDecision().Mode, h.deferredOverrides(), h.effectiveDisabledTools())
+	direct := mcp.DirectTools(h.mcp, h.mcpExposureDecision().Mode, h.deferredOverrides(), h.effectiveDisabledTools())
+	var modelID string
+	if h.currentModel != nil {
+		modelID = h.currentModel.ModelID
+	}
+	return runtime.StripToolImages(direct, !h.imagesAllowed(), h.provider, modelID)
 }
 
 func (h *Host) mcpDeferredActive(mode mcp.ExposureMode, overrides, disabled map[string]bool) bool {
@@ -449,6 +454,13 @@ func (h *Host) effectiveDisabledTools() map[string]bool {
 	return disabled
 }
 
+func (h *Host) imagesAllowed() bool {
+	if h.settings == nil {
+		return !setting.ImageInputDisabledByEnv()
+	}
+	return h.settings.AllowImageInput()
+}
+
 // promptParams builds the side-effect-free system prompt and toolset inputs
 // shared by buildRuntimeParams and /context accounting.
 func (h *Host) promptParams() runtime.BuildParams {
@@ -473,11 +485,18 @@ func (h *Host) promptParams() runtime.BuildParams {
 	deferredDirFn := func() string {
 		return formatDeferredDirectory(servers, mode, overrides, disabled, staticDeferred)
 	}
+	var modelID string
+	if h.currentModel != nil {
+		modelID = h.currentModel.ModelID
+	}
 	return runtime.BuildParams{
+		Provider:          h.provider,
+		ModelID:           modelID,
 		CWD:               h.cwd,
 		Persona:           h.personaPrompt(),
 		AgentCatalog:      agentCatalog,
 		DisabledTools:     disabled,
+		DisableImages:     !h.imagesAllowed(),
 		DeferredTools:     overrides,
 		DeferredActive:    h.mcpDeferredActive(mode, overrides, disabled),
 		DeferredMCP:       deferredMCPFn,
@@ -622,6 +641,7 @@ func (h *Host) reconfigureAgentTool() {
 	}
 	executor.SetMCPDependencies(h.mcp)
 	executor.SetDisabledTools(h.effectiveDisabledTools())
+	executor.SetDisableImages(!h.imagesAllowed())
 	if h.runtime != nil {
 		params := h.promptParams()
 		executor.SetParentTools(h.runtime.ParentToolSource(h.session, params.ToolSchemas(), params.DeferredBuiltinNames(), params.DeferredMCP))

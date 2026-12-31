@@ -38,6 +38,7 @@ type Client struct {
 
 	mu             sync.RWMutex
 	thinkingEffort string
+	imagesDisabled bool
 
 	limits modelLimits
 }
@@ -359,7 +360,7 @@ func CompactionThreshold(policy core.CompactionPolicy, contextWindow, maxOutput,
 func (l *Client) completionOpts(msgs []core.Message, tools []ToolSchema, sysPrompt string) CompletionOptions {
 	return CompletionOptions{
 		Model:          l.model,
-		Messages:       msgs,
+		Messages:       l.RequestMessages(msgs),
 		MaxTokens:      l.effectiveMaxTokens(),
 		Tools:          tools,
 		SystemPrompt:   sysPrompt,

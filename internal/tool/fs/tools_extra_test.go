@@ -200,6 +200,25 @@ func TestReadImageFile(t *testing.T) {
 	if badRes.Success || !strings.Contains(badRes.Error, "failed to read image") {
 		t.Fatalf("corrupt image should fail cleanly, got %+v", badRes)
 	}
+
+	if !strings.Contains(readTool.SchemaWithImages(true).Description, "Supports image files") {
+		t.Fatal("Read schema with image input enabled should advertise image support")
+	}
+	if strings.Contains(readTool.SchemaWithImages(false).Description, "Supports image files") {
+		t.Fatal("Read schema with image input disabled must not advertise image support")
+	}
+
+	policyCtx := WithImageMode(context.Background(), ImagesBlockedByPolicy)
+	policyRes := readTool.Execute(policyCtx, map[string]any{"file_path": filePath}, tmpDir)
+	if policyRes.Success || len(policyRes.Images) != 0 || !strings.Contains(policyRes.Error, "disabled by policy") {
+		t.Fatalf("expected policy block without images, got %+v", policyRes)
+	}
+
+	modelCtx := WithImageMode(context.Background(), ImagesUnsupported)
+	modelRes := readTool.Execute(modelCtx, map[string]any{"file_path": filePath}, tmpDir)
+	if modelRes.Success || len(modelRes.Images) != 0 || !strings.Contains(modelRes.Error, "does not support image input") {
+		t.Fatalf("expected unsupported-model error without images, got %+v", modelRes)
+	}
 }
 
 func TestReadEmptyFileSaysSo(t *testing.T) {

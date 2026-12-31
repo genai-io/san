@@ -235,6 +235,7 @@ func (h *Host) writeRecap() {
 		h.closeRecapCard()
 		return
 	}
+	client.SetDisableImages(!h.imagesAllowed())
 	h.clearRecapDraft()
 	system, tools := h.asidePrefix()
 	msgs := h.activeMessages()
@@ -376,6 +377,7 @@ func (h *Host) runDeskRecapDiagnostic(req *desk.RecapControl) {
 	if client == nil || eng == nil {
 		return
 	}
+	client.SetDisableImages(!h.imagesAllowed())
 	system, tools := h.asidePrefix()
 	msgs := h.activeMessages()
 	owner := h.session

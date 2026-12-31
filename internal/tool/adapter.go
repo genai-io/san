@@ -274,3 +274,45 @@ func CheckPermission(ctx context.Context, name string, input map[string]any) (bo
 	}
 	return check(ctx, name, input)
 }
+
+type noImageTool struct {
+	inner  core.Tool
+	reason string
+}
+
+// StripImages wraps a tool so ai.BlockImage outputs are replaced with a concise
+// omission notice instead of being sent to the model or persisted.
+func StripImages(t core.Tool, reason string) core.Tool {
+	if t == nil {
+		return nil
+	}
+	if _, ok := t.(*noImageTool); ok {
+		return t
+	}
+	return &noImageTool{inner: t, reason: reason}
+}
+
+func (t *noImageTool) Schema() core.ToolSchema { return t.inner.Schema() }
+
+func (t *noImageTool) Run(ctx context.Context, call ai.ToolCall) (agent.Result, error) {
+	res, err := t.inner.Run(ctx, call)
+	if !res.Content.Has(ai.BlockImage) {
+		return res, err
+	}
+	filtered := make(ai.Content, 0, len(res.Content))
+	omitted := 0
+	for _, blk := range res.Content {
+		if blk.Type == ai.BlockImage {
+			omitted++
+			continue
+		}
+		filtered = append(filtered, blk)
+	}
+	notice := fmt.Sprintf("[image omitted: %s]", t.reason)
+	if omitted > 1 {
+		notice = fmt.Sprintf("[%d images omitted: %s]", omitted, t.reason)
+	}
+	filtered = append(filtered, ai.TextBlock(notice))
+	res.Content = filtered
+	return res, err
+}

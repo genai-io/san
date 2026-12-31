@@ -137,10 +137,9 @@ func (h *Host) startPromptSuggestion() {
 	if len(msgs) > 12 {
 		msgs = msgs[len(msgs)-12:]
 	}
-	if !resolved.SameTarget(h.mainTarget()) {
-		if c := resolved.Client(h.store, 0); c != nil {
-			msgs = c.RequestMessages(msgs)
-		}
+	if c := resolved.Client(h.store, 0); c != nil {
+		c.SetDisableImages(!h.imagesAllowed())
+		msgs = c.RequestMessages(msgs)
 	}
 	reqMsgs := make([]core.Message, 0, len(msgs)+1)
 	reqMsgs = append(reqMsgs, msgs...)
@@ -451,6 +450,9 @@ func (h *Host) runtimeNeedsReload() bool {
 		return true
 	}
 	if h.disabledToolsSignature() != h.agentDisabledToolsSig {
+		return true
+	}
+	if !h.imagesAllowed() != h.agentDisableImages {
 		return true
 	}
 	if h.currentAutoMemoryConfig() != h.agentAutoMemory {
