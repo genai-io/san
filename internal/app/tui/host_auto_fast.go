@@ -15,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/reminder"
@@ -66,7 +67,7 @@ type autoFastState struct {
 	busyActive           bool
 	exchanges            []auto.Exchange
 	liveTools            []liveToolEntry
-	lastToolError        string
+	lastError            string
 	hadToolErrorThisTurn bool
 	steeredThisTurn      bool
 	stats                autoRoutingStats
@@ -76,7 +77,7 @@ type autoFastState struct {
 func (s *autoFastState) reset() {
 	s.exchanges = nil
 	s.liveTools = nil
-	s.lastToolError = ""
+	s.lastError = ""
 	s.hadToolErrorThisTurn = false
 	s.steeredThisTurn = false
 	s.stats = autoRoutingStats{}
@@ -166,14 +167,14 @@ func (s *autoFastState) setLastError(name, content string, err error) {
 	}
 	name = strings.TrimSpace(name)
 	if name != "" {
-		s.lastToolError = name + ": " + summary
+		s.lastError = name + ": " + summary
 	} else {
-		s.lastToolError = summary
+		s.lastError = summary
 	}
 }
 
-func (s *autoFastState) clearLastToolError() {
-	s.lastToolError = ""
+func (s *autoFastState) clearLastError() {
+	s.lastError = ""
 }
 
 func compactSingleLine(s string) string {
@@ -291,6 +292,14 @@ func (h *Host) finishFastRecording(rec *session.Completion, annotationText strin
 }
 
 func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
+	peers := slices.Clone(h.dsk.cachedPeers)
+	if h.isDeskHost() && h.deskMode != nil && len(h.deskMode.members) > 0 {
+		members := make([]desk.Member, 0, len(h.deskMode.members))
+		for _, m := range h.deskMode.members {
+			members = append(members, m)
+		}
+		peers = summarizePeerMembers(members, desk.Member{}, false)
+	}
 	snap := auto.Snapshot{
 		Busy:              busy,
 		WarmCache:         h.isMainCacheWarm(),
@@ -298,11 +307,11 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 		ContextTokens:     h.contextTokens,
 		ContextWindow:     chat.GetContextWindow(h.store, h.currentModel),
 		SessionCost:       formatFastCost(h.cost),
-		LastToolError:     h.autoFast.lastToolError,
+		LastError:         h.autoFast.lastError,
 		RecentError:       h.routeState.RecentError,
 		ConsecutiveErrors: h.routeState.ConsecutiveErrors,
-		RecentSteered:     h.routeState.RecentSteered,
-		Peers:             slices.Clone(h.dsk.cachedPeers),
+		RecentSteer:       h.routeState.RecentSteer,
+		Peers:             peers,
 	}
 	if fastTarget, ok := h.resolveFastTarget(); ok {
 		snap.FastModel = fastTarget.ModelID
@@ -604,7 +613,7 @@ func (h *Host) applyFastBusyDecision(text string, target llm.ResolvedModel, star
 			_ = dec.Recording.Close()
 		}
 		h.autoFast.markSteered()
-		h.routeState.RecentSteered = true
+		h.routeState.RecentSteer = true
 		h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
 		if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
 			h.pendingQueue.pushFront(text, nil, true)
@@ -622,7 +631,7 @@ func (h *Host) applyFastBusyDecision(text string, target llm.ResolvedModel, star
 			_ = dec.Recording.Close()
 		}
 		h.autoFast.markSteered()
-		h.routeState.RecentSteered = true
+		h.routeState.RecentSteer = true
 		h.pendingQueue.push(text, nil)
 		h.refreshQueuePreview()
 		h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
@@ -836,7 +845,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 				}
 				discardTurn()
 				h.autoFast.markSteered()
-				h.routeState.RecentSteered = true
+				h.routeState.RecentSteer = true
 				h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
 				if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
 					h.pendingQueue.pushFront(text, nil, true)
@@ -855,7 +864,7 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 				}
 				discardTurn()
 				h.autoFast.markSteered()
-				h.routeState.RecentSteered = true
+				h.routeState.RecentSteer = true
 				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))

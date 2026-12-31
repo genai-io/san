@@ -50,7 +50,7 @@ type Snapshot struct {
 	ActiveToolDetail  string
 	ActiveToolOutput  string
 	BlockedPrompt     string
-	LastToolError     string
+	LastError         string
 	GitBranch         string
 	GitSummary        string
 	ContextTokens     int
@@ -67,7 +67,7 @@ type Snapshot struct {
 	ActiveModel       string
 	RecentError       bool
 	ConsecutiveErrors int
-	RecentSteered     bool
+	RecentSteer       bool
 }
 
 type IdleRequest struct {

@@ -40,7 +40,7 @@ type RouteSessionState struct {
 	TurnCount         int
 	RecentError       bool
 	ConsecutiveErrors int
-	RecentSteered     bool
+	RecentSteer       bool
 }
 
 // RouteHints carries per-request context used by Auto pool routing.
@@ -925,7 +925,7 @@ func buildAutoRouterUserMessage(trimmedPrompt string, hints RouteHints, estToken
 		} else if hints.Session.RecentError {
 			meta = append(meta, "previous turn had errors/tool failures")
 		}
-		if hints.Session.RecentSteered {
+		if hints.Session.RecentSteer {
 			meta = append(meta, "user recently steered/interrupted the previous turn")
 		}
 	}
@@ -966,11 +966,18 @@ func (r *Router) buildAutoRouterSystemPrompt(expanded []autoPoolCandidate, poolO
 	}
 	if warmActiveIdx >= 0 && warmActiveIdx < len(expanded) {
 		active := expanded[warmActiveIdx]
-		var sameModelHigher []string
+		var sameModelHigherIdx []int
 		for i, cand := range expanded {
 			if i != warmActiveIdx && cand.canonicalModel != "" && cand.canonicalModel == active.canonicalModel && cand.effortRank > active.effortRank {
-				sameModelHigher = append(sameModelHigher, fmt.Sprintf("#%d", i+1))
+				sameModelHigherIdx = append(sameModelHigherIdx, i)
 			}
+		}
+		sort.SliceStable(sameModelHigherIdx, func(i, j int) bool {
+			return expanded[sameModelHigherIdx[i]].effortRank < expanded[sameModelHigherIdx[j]].effortRank
+		})
+		sameModelHigher := make([]string, 0, len(sameModelHigherIdx))
+		for _, idx := range sameModelHigherIdx {
+			sameModelHigher = append(sameModelHigher, fmt.Sprintf("#%d", idx+1))
 		}
 		fmt.Fprintf(&sb, "\nWarm session context:\nThe conversation currently uses #%d with a warm prompt cache (~%dk tokens). Keep #%d unless the new request clearly requires stronger capability.",
 			warmActiveIdx+1, max(1, warmPrefixTokens/1000), warmActiveIdx+1)

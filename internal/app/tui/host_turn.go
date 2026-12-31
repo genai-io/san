@@ -1052,7 +1052,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
 		content := resContent.Text()
 		h.autoFast.clearLiveTool(e.ID)
-		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
+		if h.streaming && e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 			h.routeState.RecentError = true
 			h.autoFast.recordToolError(effName, content, e.Err)
 		}
@@ -1395,10 +1395,11 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	} else if wasStreaming && hadToolErr {
 		h.routeState.ConsecutiveErrors++
 	} else if wasStreaming && !hadToolErr && stopErr == nil && result.StopReason != core.StopCanceled {
-		h.autoFast.clearLastToolError()
+		h.autoFast.clearLastError()
+		h.routeState.RecentError = false
 		h.routeState.ConsecutiveErrors = 0
 		if !steered {
-			h.routeState.RecentSteered = false
+			h.routeState.RecentSteer = false
 		}
 	}
 	h.restoreThinkingKeywordOverride()

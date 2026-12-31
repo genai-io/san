@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/infra/git"
@@ -720,36 +722,37 @@ func TestBuildFastSnapshotLiveExecutionAndWorkspaceState(t *testing.T) {
 		Err:    errors.New("exit status 1"),
 	})
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
-	if got := h.buildFastSnapshot(false).LastToolError; !strings.Contains(got, "Bash:") || !strings.Contains(got, "undefined: foo") {
-		t.Fatalf("expected LastToolError retained after turn with tool failure, got %q", got)
+	if got := h.buildFastSnapshot(false).LastError; !strings.Contains(got, "Bash:") || !strings.Contains(got, "undefined: foo") {
+		t.Fatalf("expected LastError retained after turn with tool failure, got %q", got)
 	}
 
-	// A trailing non-streaming finishStreaming (e.g. outbox close) or canceled turn must not clear LastToolError.
+	// A trailing non-streaming finishStreaming (e.g. outbox close) or canceled turn must not clear LastError.
 	h.finishStreaming(nil, core.Result{})
 	h.streaming = true
 	h.finishStreaming(nil, core.Result{StopReason: core.StopCanceled})
-	if got := h.buildFastSnapshot(false).LastToolError; !strings.Contains(got, "undefined: foo") {
-		t.Fatalf("expected LastToolError preserved after canceled/idle finishStreaming, got %q", got)
+	if got := h.buildFastSnapshot(false).LastError; !strings.Contains(got, "undefined: foo") {
+		t.Fatalf("expected LastError preserved after canceled/idle finishStreaming, got %q", got)
 	}
 
-	// Next clean turn clears stale LastToolError even without calling startMainTurn explicitly.
+	// Next clean turn clears stale LastError, RecentError, and adaptive signals.
 	h.streaming = true
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
-	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
-		t.Fatalf("expected LastToolError cleared after clean turn, got %q", got)
+	if got := h.buildFastSnapshot(false).LastError; got != "" {
+		t.Fatalf("expected LastError cleared after clean turn, got %q", got)
 	}
-	if h.routeState.ConsecutiveErrors != 0 || h.routeState.RecentSteered {
-		t.Fatalf("expected clean turn to reset adaptive signals: errs=%d steered=%v", h.routeState.ConsecutiveErrors, h.routeState.RecentSteered)
+	if h.routeState.RecentError || h.routeState.ConsecutiveErrors != 0 || h.routeState.RecentSteer {
+		t.Fatalf("expected clean turn to reset error/adaptive signals: recentErr=%v errs=%d steer=%v", h.routeState.RecentError, h.routeState.ConsecutiveErrors, h.routeState.RecentSteer)
 	}
 }
 
 func TestBusyFastAdaptiveSignalsStatsAndPeers(t *testing.T) {
+	action := auto.ActionSteer
 	backend := &stubFastBackend{
 		busyFn: func(_ context.Context, req auto.BusyRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
 			if len(req.Snapshot.Peers) != 1 || req.Snapshot.Peers[0].Name != "backend" {
 				t.Fatalf("expected peer summary in busy snapshot, got %+v", req.Snapshot.Peers)
 			}
-			return auto.Decision{Action: auto.ActionSteer, Reason: "add test"}, nil
+			return auto.Decision{Action: action, Reason: "add test"}, nil
 		},
 	}
 	h := newFastTestHost(t, backend)
@@ -762,43 +765,138 @@ func TestBusyFastAdaptiveSignalsStatsAndPeers(t *testing.T) {
 	if !h.handleBusyFast("Also add a unit test") {
 		t.Fatal("expected handleBusyFast to handle STEER")
 	}
-	if h.pendingQueue.len() != 1 || !h.routeState.RecentSteered {
-		t.Fatalf("expected STEER queued and RecentSteered set: queue=%d steered=%v", h.pendingQueue.len(), h.routeState.RecentSteered)
+	if h.pendingQueue.len() != 1 || !h.routeState.RecentSteer {
+		t.Fatalf("expected STEER queued and RecentSteer set: queue=%d steer=%v", h.pendingQueue.len(), h.routeState.RecentSteer)
 	}
 
-	// RecentSteered survives the steered turn's clean finishStreaming so the next turn sees it,
+	// RecentSteer survives the steered turn's clean finishStreaming so the next turn sees it,
 	// then resets after a subsequent unsteered clean turn.
 	h.pendingQueue = promptQueue{}
 	h.streaming = true
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
-	if !h.routeState.RecentSteered {
-		t.Fatal("expected RecentSteered to survive the steered turn's finishStreaming")
+	if !h.routeState.RecentSteer {
+		t.Fatal("expected RecentSteer to survive the steered turn's finishStreaming")
 	}
 	h.streaming = true
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
-	if h.routeState.RecentSteered {
-		t.Fatal("expected RecentSteered to clear after subsequent clean unsteered turn")
+	if h.routeState.RecentSteer {
+		t.Fatal("expected RecentSteer to clear after subsequent clean unsteered turn")
+	}
+
+	// INTERRUPT cancels the running turn, preserves RecentSteer for the restarted turn,
+	// and ignores late non-context.Canceled ToolEnd arriving after streaming stopped.
+	action = auto.ActionInterrupt
+	h.streaming = true
+	if !h.handleBusyFast("Stop and switch to fix lint") {
+		t.Fatal("expected handleBusyFast to handle INTERRUPT")
+	}
+	if h.streaming || !h.routeState.RecentSteer {
+		t.Fatalf("expected INTERRUPT to stop streaming and set RecentSteer: streaming=%v steer=%v", h.streaming, h.routeState.RecentSteer)
+	}
+	h.applyOutboxEvent(sdkagent.ToolEnd{ID: "late-1", Name: "Bash", Err: errors.New("signal: killed")})
+	if h.routeState.RecentError || h.buildFastSnapshot(false).LastError != "" || h.autoFast.hadToolErrorThisTurn {
+		t.Fatalf("late post-interrupt ToolEnd must not pollute error state: recentErr=%v lastErr=%q hadToolErr=%v",
+			h.routeState.RecentError, h.buildFastSnapshot(false).LastError, h.autoFast.hadToolErrorThisTurn)
+	}
+	h.finishStreaming(nil, core.Result{StopReason: core.StopCanceled})
+	if !h.routeState.RecentSteer {
+		t.Fatal("expected RecentSteer preserved after interrupted StopCanceled turn")
+	}
+	h.pendingQueue = promptQueue{}
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if h.routeState.RecentSteer {
+		t.Fatal("expected RecentSteer cleared after restarted clean turn finishes")
 	}
 
 	// Turn-level failure must not re-arm hadToolErrorThisTurn for the next clean synthetic turn,
-	// and ToolEnd(context.Canceled) must not overwrite LastToolError.
+	// and ToolEnd(context.Canceled) must not overwrite LastError.
 	h.streaming = true
 	h.finishStreaming(errors.New("upstream 502"), core.Result{StopReason: core.StopError})
-	if !strings.Contains(h.buildFastSnapshot(false).LastToolError, "upstream 502") {
-		t.Fatalf("expected turn error captured, got %q", h.buildFastSnapshot(false).LastToolError)
-	}
-	h.applyOutboxEvent(sdkagent.ToolEnd{ID: "c-cancel", Name: "Bash", Err: context.Canceled})
-	if !strings.Contains(h.buildFastSnapshot(false).LastToolError, "upstream 502") {
-		t.Fatalf("context.Canceled clobbered LastToolError: %q", h.buildFastSnapshot(false).LastToolError)
+	if !strings.Contains(h.buildFastSnapshot(false).LastError, "upstream 502") {
+		t.Fatalf("expected turn error captured, got %q", h.buildFastSnapshot(false).LastError)
 	}
 	h.streaming = true
+	h.applyOutboxEvent(sdkagent.ToolEnd{ID: "c-cancel", Name: "Bash", Err: context.Canceled})
+	if !strings.Contains(h.buildFastSnapshot(false).LastError, "upstream 502") {
+		t.Fatalf("context.Canceled clobbered LastError: %q", h.buildFastSnapshot(false).LastError)
+	}
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
-	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
-		t.Fatalf("clean turn after turn-level error should clear LastToolError, got %q", got)
+	if got := h.buildFastSnapshot(false).LastError; got != "" || h.routeState.RecentError {
+		t.Fatalf("clean turn after turn-level error should clear LastError and RecentError, got err=%q recent=%v", got, h.routeState.RecentError)
 	}
 
-	h.autoFast.stats = autoRoutingStats{fastReplies: 2, stickyHits: 3, escalations: 1}
-	if got := h.autoFast.stats.summary(); got != "2 fast · 3 sticky · 1 escalated" {
+	// applyTurnRoute tracks delegates / stickyHits / escalations, and reset() clears them.
+	h.applyTurnRoute(llm.ResolvedModel{}, 0, llm.ResolvedModel{ModelID: "m1", RouteReason: "router"})
+	h.applyTurnRoute(llm.ResolvedModel{ModelID: "m1"}, 1, llm.ResolvedModel{ModelID: "m1", RouteReason: "sticky"})
+	h.applyTurnRoute(llm.ResolvedModel{ModelID: "m1"}, 1, llm.ResolvedModel{ModelID: "m1", RouteReason: "escalate:errors"})
+	h.autoFast.stats.fastReplies = 2
+	if got := h.autoFast.stats.summary(); got != "2 fast · 1 sticky · 1 escalated" {
 		t.Fatalf("stats.summary() = %q", got)
+	}
+	if h.autoFast.stats.delegates != 3 {
+		t.Fatalf("expected 3 delegates, got %d", h.autoFast.stats.delegates)
+	}
+	h.autoFast.reset()
+	if got := h.autoFast.stats.summary(); got != "" || h.autoFast.stats.delegates != 0 {
+		t.Fatalf("expected reset() to clear routing stats, got %+v", h.autoFast.stats)
+	}
+}
+
+func TestSummarizePeerMembersAndDeskHostSnapshot(t *testing.T) {
+	now := time.Now()
+	mkMember := func(m desk.Member, online bool) desk.Member {
+		m.Transport = desk.TransportTerminal
+		m.Terminal = &desk.TerminalRef{Backend: "rex", PaneID: m.Name}
+		m.TerminalAlive = online
+		return m
+	}
+	self := mkMember(desk.Member{Name: "self", SessionID: "s-self", RepoRoot: "/repo"}, true)
+	members := []desk.Member{
+		self,
+		mkMember(desk.Member{Name: "offline", SessionID: "s-off", RepoRoot: "/repo", State: desk.Working}, false),
+		mkMember(desk.Member{Name: "other-repo", SessionID: "s-other", RepoRoot: "/other", State: desk.Working}, true),
+		mkMember(desk.Member{Name: "alpha-idle", SessionID: "s-a", RepoRoot: "/repo", State: desk.Idle, StateSince: now.Add(-10 * time.Minute)}, true),
+		mkMember(desk.Member{Name: "beta-idle", SessionID: "s-b", RepoRoot: "/repo", State: desk.Idle, StateSince: now.Add(-5 * time.Minute)}, true),
+		mkMember(desk.Member{Name: "gamma-idle", SessionID: "s-g", RepoRoot: "/repo", State: desk.Idle, StateSince: now.Add(-2 * time.Minute)}, true),
+		mkMember(desk.Member{Name: "delta-idle", SessionID: "s-d", RepoRoot: "/repo", State: desk.Idle, StateSince: now.Add(-1 * time.Minute)}, true),
+		mkMember(desk.Member{Name: "zeta-work", SessionID: "s-z", RepoRoot: "/repo", State: desk.Working, StatusText: "running tests", Branch: "feat/z", StateSince: now.Add(-3 * time.Minute)}, true),
+		mkMember(desk.Member{Name: "omega-appr", SessionID: "s-o", RepoRoot: "/repo", State: desk.Approval, PendingApproval: &desk.PendingApproval{}, LastPrompt: "deploy", StateSince: now.Add(-4 * time.Minute)}, true),
+	}
+
+	got := summarizePeerMembers(members, self, true)
+	if len(got) != 5 {
+		t.Fatalf("expected 5 capped peers, got %d: %+v", len(got), got)
+	}
+	if got[0].Name != "omega-appr" || got[0].Status != "awaiting approval" || got[0].Detail != "deploy" {
+		t.Fatalf("expected awaiting-approval peer first, got %+v", got[0])
+	}
+	if got[1].Name != "zeta-work" || got[1].Status != string(desk.Working) || got[1].Detail != "running tests" {
+		t.Fatalf("expected working peer second, got %+v", got[1])
+	}
+	for _, p := range got {
+		if p.Name == "self" || p.Name == "offline" || p.Name == "other-repo" || p.Name == "alpha-idle" {
+			t.Fatalf("unexpected peer in top 5: %+v", got)
+		}
+	}
+
+	// Disconnect clears cachedPeers when desk.Current() is absent.
+	h := newFastTestHost(t, &stubFastBackend{})
+	h.dsk.cachedPeers = got
+	h.handleDeskWorkerPoll(0, deskWorkerPollResult{})
+	if len(h.dsk.cachedPeers) != 0 {
+		t.Fatalf("expected cachedPeers cleared on disconnect, got %+v", h.dsk.cachedPeers)
+	}
+
+	// Desk Host populates Snapshot.Peers from h.deskMode.members.
+	h.runOpts.DeskMode = setting.DeskModeHost
+	h.deskMode = &deskHostState{
+		members: map[string]desk.Member{
+			"api": mkMember(desk.Member{Name: "api", State: desk.Working, StatusText: "go test", Branch: "main"}, true),
+		},
+	}
+	snap := h.buildFastSnapshot(false)
+	if len(snap.Peers) != 1 || snap.Peers[0].Name != "api" {
+		t.Fatalf("expected Desk Host snapshot peers from deskMode.members, got %+v", snap.Peers)
 	}
 }

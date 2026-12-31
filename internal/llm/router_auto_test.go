@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -899,7 +900,7 @@ func TestRouterAutoPoolReviewRegressions(t *testing.T) {
 
 	userMsg := buildAutoRouterUserMessage("still failing, check again", RouteHints{
 		HasImages: true,
-		Session:   &RouteSessionState{TurnCount: 3, RecentError: true, ConsecutiveErrors: 2, RecentSteered: true},
+		Session:   &RouteSessionState{TurnCount: 3, RecentError: true, ConsecutiveErrors: 2, RecentSteer: true},
 	}, 24000)
 	for _, want := range []string{
 		"still failing, check again",
@@ -948,5 +949,27 @@ func TestRouterAutoPoolReviewRegressions(t *testing.T) {
 	}
 	if escalated.ModelID != "model-a" || escalated.ThinkingEffort != "high" || escalated.RouteReason != "escalate:errors" {
 		t.Fatalf("expected same-model effort bump to high (escalate:errors), got model=%q effort=%q reason=%q", escalated.ModelID, escalated.ThinkingEffort, escalated.RouteReason)
+	}
+
+	// Unordered pool with out-of-order efforts on the same model must sort SameModelHigher
+	// by ascending effort rank in both PrepareAutoPool and the router system prompt.
+	data.Auto = []setting.AutoModelEntry{
+		{Model: modelARef, Efforts: []string{"low"}},
+		{Model: modelARef, Efforts: []string{"high"}},
+		{Model: modelARef, Efforts: []string{"medium"}},
+		{Model: modelBRef, Efforts: []string{"high"}},
+	}
+	unpricedPlan, ok := router.PrepareAutoPool(setting.AutoRouteName, errReq)
+	if !ok {
+		t.Fatal("expected AutoPoolPlan for multi-entry effort pool")
+	}
+	gotHigher := unpricedPlan.Candidates[unpricedPlan.WarmActiveIdx].SameModelHigher
+	if len(gotHigher) != 2 || unpricedPlan.expanded[gotHigher[0]-1].cfg.Effort != "medium" || unpricedPlan.expanded[gotHigher[1]-1].cfg.Effort != "high" {
+		t.Fatalf("expected SameModelHigher ordered [medium, high], got %v", gotHigher)
+	}
+	sysPrompt := router.buildAutoRouterSystemPrompt(unpricedPlan.expanded, unpricedPlan.PoolOrdered, unpricedPlan.WarmActiveIdx, unpricedPlan.WarmPrefixTokens)
+	wantOrder := fmt.Sprintf("#%d, #%d", gotHigher[0], gotHigher[1])
+	if !strings.Contains(sysPrompt, wantOrder) {
+		t.Fatalf("router system prompt did not list SameModelHigher in ascending effort order (%s):\n%s", wantOrder, sysPrompt)
 	}
 }

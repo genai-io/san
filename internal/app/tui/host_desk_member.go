@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -281,23 +282,59 @@ func pollDeskWorkerOffUI() deskWorkerPollResult {
 	if ok {
 		res.memberName = self.Name
 		res.sessionID = self.SessionID
-		res.peers = collectOnlinePeerSummaries(self)
 	}
 	if status != desk.Joined {
 		return res
+	}
+	if ok {
+		res.peers = onlinePeerSummaries(self)
 	}
 	res.controls = desk.Controls()
 	res.inbox = desk.Inbox()
 	return res
 }
 
-func collectOnlinePeerSummaries(self desk.Member) []auto.PeerSummary {
-	members := desk.Members()
-	var peers []auto.PeerSummary
+func onlinePeerSummaries(self desk.Member) []auto.PeerSummary {
+	return summarizePeerMembers(desk.Members(), self, true)
+}
+
+func peerSummaryRank(m desk.Member) int {
+	if m.PendingApproval != nil || m.State == desk.Approval {
+		return 0
+	}
+	if m.State == desk.Working {
+		return 1
+	}
+	return 2
+}
+
+func summarizePeerMembers(members []desk.Member, self desk.Member, filterScope bool) []auto.PeerSummary {
+	var eligible []desk.Member
 	for _, m := range members {
-		if m.Name == "" || m.Name == self.Name || (self.SessionID != "" && m.SessionID == self.SessionID) || !m.Online() || !desk.SamePeerScope(self, m) {
+		if strings.TrimSpace(m.Name) == "" || !m.Online() {
 			continue
 		}
+		if filterScope {
+			if m.Name == self.Name || (self.SessionID != "" && m.SessionID == self.SessionID) || !desk.SamePeerScope(self, m) {
+				continue
+			}
+		}
+		eligible = append(eligible, m)
+	}
+	slices.SortFunc(eligible, func(a, b desk.Member) int {
+		if ap, bp := peerSummaryRank(a), peerSummaryRank(b); ap != bp {
+			return cmp.Compare(ap, bp)
+		}
+		if !a.StateSince.Equal(b.StateSince) {
+			return b.StateSince.Compare(a.StateSince)
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	if len(eligible) > 5 {
+		eligible = eligible[:5]
+	}
+	peers := make([]auto.PeerSummary, 0, len(eligible))
+	for _, m := range eligible {
 		status := string(m.State)
 		if m.PendingApproval != nil {
 			status = "awaiting approval"
@@ -312,9 +349,6 @@ func collectOnlinePeerSummaries(self desk.Member) []auto.PeerSummary {
 			Branch: m.Branch,
 			Detail: detail,
 		})
-		if len(peers) >= 5 {
-			break
-		}
 	}
 	return peers
 }
@@ -786,6 +820,7 @@ func (h *Host) deliverInboundTurnContent(content string) {
 			return
 		}
 		h.streaming = true
+		h.autoFast.startMainTurn()
 		h.view.Wait.Start("")
 		h.refreshTracker()
 		h.syncDeskState()

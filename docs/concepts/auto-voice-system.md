@@ -124,7 +124,7 @@ chords during voice input:
 
 ### 5. Adaptive Escalation & Routing Stats
 Consecutive failing turns (`>= 2`) or recent `STEER`/`INTERRUPT` signals nudge
-Auto routing to escalate—preferring a higher `reasoning_effort` on the **same
+Auto routing to escalate—preferring a higher thinking effort on the **same
 model** first so System 2's warm Prompt Cache stays intact. Clean completed turns
 clear those signals, and `/models → Auto` surfaces compact session routing stats
 (`fast` / `sticky` / `escalated`).

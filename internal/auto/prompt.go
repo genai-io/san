@@ -63,12 +63,12 @@ func appendIdlePoolSection(sb *strings.Builder, req IdleRequest) {
 			}
 			sb.WriteByte('\n')
 		}
-		if req.Snapshot.ConsecutiveErrors >= 2 || req.Snapshot.RecentSteered {
+		if req.Snapshot.ConsecutiveErrors >= 2 || req.Snapshot.RecentSteer {
 			sb.WriteString("Adaptive escalation signal: ")
 			if req.Snapshot.ConsecutiveErrors >= 2 {
 				fmt.Fprintf(sb, "%d consecutive turns had errors; ", req.Snapshot.ConsecutiveErrors)
 			}
-			if req.Snapshot.RecentSteered {
+			if req.Snapshot.RecentSteer {
 				sb.WriteString("user recently steered/interrupted the previous turn; ")
 			}
 			sb.WriteString("prefer raising effort on the same model (if listed) or escalating to a stronger candidate.\n")
@@ -163,15 +163,15 @@ func FormatSnapshot(snap Snapshot) string {
 	if gitLine := formatSnapshotGit(snap.GitBranch, snap.GitSummary); gitLine != "" {
 		fmt.Fprintf(&sb, "- Workspace git: %s\n", gitLine)
 	}
-	if toolErr := formatSnapshotToolError(snap.LastToolError, maxToolErrorRunes); toolErr != "" {
-		fmt.Fprintf(&sb, "- Last tool error: %s\n", toolErr)
+	if lastErr := formatSnapshotError(snap.LastError, maxToolErrorRunes); lastErr != "" {
+		fmt.Fprintf(&sb, "- Last error: %s\n", lastErr)
 	} else if snap.RecentError {
 		sb.WriteString("- Note: previous turn had errors or tool failures.\n")
 	}
 	if snap.ConsecutiveErrors >= 2 {
 		fmt.Fprintf(&sb, "- Consecutive failing turns: %d\n", snap.ConsecutiveErrors)
 	}
-	if snap.RecentSteered {
+	if snap.RecentSteer {
 		sb.WriteString("- Note: user recently steered or interrupted the active work.\n")
 	}
 	if len(snap.ActiveTasks) > 0 {
@@ -188,10 +188,11 @@ func FormatSnapshot(snap Snapshot) string {
 		}
 	}
 	if len(snap.Peers) > 0 {
-		sb.WriteString("- Online peer sessions:\n")
-		for i, p := range snap.Peers {
-			if i >= 5 {
-				break
+		var peerLines []string
+		for _, p := range snap.Peers {
+			name := strings.TrimPrefix(strings.TrimSpace(p.Name), "@")
+			if name == "" {
+				continue
 			}
 			var parts []string
 			if st := strings.TrimSpace(p.Status); st != "" {
@@ -204,9 +205,18 @@ func FormatSnapshot(snap Snapshot) string {
 				parts = append(parts, dt)
 			}
 			if len(parts) > 0 {
-				fmt.Fprintf(&sb, "  - @%s (%s)\n", strings.TrimPrefix(strings.TrimSpace(p.Name), "@"), strings.Join(parts, " · "))
+				peerLines = append(peerLines, fmt.Sprintf("  - @%s (%s)\n", name, strings.Join(parts, " · ")))
 			} else {
-				fmt.Fprintf(&sb, "  - @%s\n", strings.TrimPrefix(strings.TrimSpace(p.Name), "@"))
+				peerLines = append(peerLines, fmt.Sprintf("  - @%s\n", name))
+			}
+			if len(peerLines) >= 5 {
+				break
+			}
+		}
+		if len(peerLines) > 0 {
+			sb.WriteString("- Online peer sessions:\n")
+			for _, line := range peerLines {
+				sb.WriteString(line)
 			}
 		}
 	}
@@ -270,7 +280,7 @@ func compactWhitespace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func formatSnapshotToolError(raw string, maxRunes int) string {
+func formatSnapshotError(raw string, maxRunes int) string {
 	clean := compactWhitespace(raw)
 	if clean == "" {
 		return ""
