@@ -10,9 +10,8 @@ Browse by capability:
 - [Agent and session collaboration](#agent-and-session-collaboration) — delegate work and exchange messages across sessions.
 - [Sessions, tasks, and automation](#sessions-tasks-and-automation) — resume work, schedule prompts, and supervise jobs.
 - [Tools and extensions](#tools-and-extensions) — skills, plugins, MCP, hooks, and commands.
-- [Auto routing and voice](#auto-routing-and-voice) — Fast / Reasoning model routing, mid-turn steering, live context snapshots, and voice mode.
 - [Models, behavior, and permissions](#models-behavior-and-permissions) — configure the agent and its limits.
-- [Interaction and inspection](#interaction-and-inspection) — CLI, ACP, and Inspector.
+- [Interaction and inspection](#interaction-and-inspection) — CLI, voice mode, ACP, and Inspector.
 
 For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
@@ -94,25 +93,15 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Slash input -> registry lookup -> handler or expanded prompt`
 
-## Auto routing and voice
-
-- [Auto model routing](concepts/auto-voice-system.md) — Pairs a **Fast model (System 1)** (`models.fast`) with a **Reasoning models (System 2)** pool (`settings.auto`) and an editable `Switch rule` in `/models → Auto`. Supports three core workflows: **Fast path & cache-aware routing** (0ms gate sends coding/file/image prompts straight to System 2; simple questions are answered via `REPLY`/`CLARIFY` without mutating System 2's warm Prompt Cache and synced via a tail `<system-reminder>` on the next System 2 turn), **Mid-turn steering** (while System 2 is busy, incoming messages become a non-interrupting `REPLY` or a queued `STEER` injected after the current tool), and **Interrupt** (`INTERRUPT` cancels the active turn and restarts on a new direction).
-
-  `Input -> 0ms gate or Fast model (REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT) -> Reasoning model with warm Prompt Cache`
-
-- [Live context snapshot](concepts/auto-voice-system.md) — Feeds the Fast model a bounded, zero-blocking in-memory snapshot of live session state: active tool command and trailing output (`Bash`, `ToolScript`, foreground subagents), background subagent/task progress and approval waits, docked approval/question/secret prompt summaries, last tool/turn error, cached git branch and changed files, and session context/cost. Enables concise 1–3 sentence answers to progress, status, and error questions without waking or interrupting the Reasoning model.
-
-  `In-memory execution & git state -> bounded live snapshot -> concise status reply (zero main-context pollution)`
-
-- [Voice mode](guides/slash-commands.md) — Opt-in `/voice` card (`Input & Output` + async `Input Device` picker) when Auto mode uses an audio-capable `models.fast` (Gemini API/Vertex AI, Alibaba Qwen-Omni, or an audio-capable Custom OpenAI-compatible endpoint). Shows a persistent `◉ voice` badge and inline `Tap Space to speak, or type a message…` prompt; tap `Space` (empty) or `Ctrl+Y` (preserving drafts) to capture 16kHz WAV with a live breathing wave and `Opening mic…` indicator, then `Space`/`Enter` to send (`Tab` edit, `Esc` cancel) for single-hop multimodal transcription and routing. Quiet text replies by default, with opt-in OS TTS (`Voice output` / `/voice speak on`).
-
-  `/voice on -> Space / Ctrl+Y capture -> single-hop multimodal audio -> fast reply or Reasoning turn`
-
 ## Models, behavior, and permissions
 
-- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, role slots, and the **Auto** pool configuration.
+- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, role slots, and the Auto pool configuration.
 
   `Connections and credentials -> concrete models or Auto pool -> agent runtime`
+
+- [Model routing](concepts/auto-voice-system.md) — Pairs a **Fast model (System 1)** (`models.fast`) with a **Reasoning models (System 2)** pool (`settings.auto`) and an editable `Switch rule` in `/models → Auto`. Covers three standard behaviors: **Fast path & cache-aware routing** (0ms gate sends coding/file/image prompts straight to System 2; simple questions are answered via `REPLY`/`CLARIFY` without mutating System 2's warm Prompt Cache and synced via a tail `<system-reminder>` on the next System 2 turn), **Mid-turn steering** (while System 2 is running, incoming messages become a non-interrupting `REPLY` or a queued `STEER` injected after the current tool), and **Interrupt** (`INTERRUPT` cancels the active turn and restarts). To answer status and error questions without waking System 2, the Fast model reads a bounded in-memory live context snapshot (active tool command and trailing output, foreground/background subagent progress, blocked approval/question/secret prompt summaries, last error, cached git branch and changed files, and session context/cost).
+
+  `Input -> 0ms gate or Fast model with live snapshot (REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT) -> Reasoning model`
 
 - [Personas](concepts/persona.md) — Switches how the agent works without starting a new conversation. A persona supplies prompt parts, skills, and a settings overlay. Prompt and skill changes reach the next inference; tool and permission changes take effect when the agent is rebuilt.
 
@@ -138,6 +127,10 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 - [CLI](guides/getting-started.md) — Offers both interactive work and one-shot use from scripts. `san` opens the terminal UI, where turns can pause for input or approvals. `san -p` or piped input selects the headless path, which runs one request and writes the answer to stdout.
 
   `Input -> interactive UI or one-shot run -> stdout for print mode`
+
+- [Voice mode](guides/slash-commands.md) — Opt-in `/voice` card (`Input & Output` + async `Input Device` picker) when Auto mode uses an audio-capable `models.fast` (Gemini API/Vertex AI, Alibaba Qwen-Omni, or an audio-capable Custom OpenAI-compatible endpoint). Shows a persistent `◉ voice` badge and inline `Tap Space to speak, or type a message…` prompt; tap `Space` (empty) or `Ctrl+Y` (preserving drafts) to capture 16kHz WAV with a live breathing wave and `Opening mic…` indicator, then `Space`/`Enter` to send (`Tab` edit, `Esc` cancel) for single-hop multimodal transcription and routing. Quiet text replies by default, with opt-in OS TTS (`Voice output` / `/voice speak on`).
+
+  `/voice on -> Space / Ctrl+Y capture -> single-hop multimodal audio -> fast reply or Reasoning turn`
 
 - [ACP: Agent Client Protocol](blogs/acp.md) — Separates the client interface from San's native agent runtime. A compatible desktop client can start `san acp` over stdin/stdout to send prompts, receive streamed text and tool progress, and answer approval requests. A phone or other remote client can use the same integration if it provides a bridge to the machine running San. `san acp` itself does not expose a network endpoint or synchronize live sessions across devices.
 
