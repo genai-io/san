@@ -30,15 +30,17 @@ const (
 // RouteSessionState tracks the active physical model and KV-cache warmth for a
 // conversation so Auto routing avoids cache-busting downgrades across turns.
 type RouteSessionState struct {
-	RouteName       string
-	Active          ResolvedModel
-	ActiveTier      int
-	ActiveCandidate setting.ModelConfig
-	LastInferenceAt time.Time
-	PrefixTokens    int
-	Compacted       bool
-	TurnCount       int
-	RecentError     bool
+	RouteName         string
+	Active            ResolvedModel
+	ActiveTier        int
+	ActiveCandidate   setting.ModelConfig
+	LastInferenceAt   time.Time
+	PrefixTokens      int
+	Compacted         bool
+	TurnCount         int
+	RecentError       bool
+	ConsecutiveErrors int
+	RecentSteered     bool
 }
 
 // RouteHints carries per-request context used by Auto pool routing.
@@ -379,6 +381,11 @@ func (r *Router) PrepareAutoPool(routeName string, req RouteRequest) (AutoPoolPl
 				cands[activeIdx].SameModelHigher = append(cands[activeIdx].SameModelHigher, i+1)
 			}
 		}
+		sort.SliceStable(cands[activeIdx].SameModelHigher, func(i, j int) bool {
+			ai := cands[activeIdx].SameModelHigher[i] - 1
+			aj := cands[activeIdx].SameModelHigher[j] - 1
+			return expanded[ai].effortRank < expanded[aj].effortRank
+		})
 	}
 
 	return AutoPoolPlan{
@@ -421,6 +428,18 @@ func (r *Router) ResolveAutoPoolChoice(ctx context.Context, plan AutoPoolPlan, o
 			}
 		}
 		if keepSticky {
+			// When consecutive turns have failed, bump one effort step on the
+			// same model (preserving prompt cache) before giving up on escalation.
+			if st.ConsecutiveErrors >= 2 && activeIdx < len(plan.Candidates) && len(plan.Candidates[activeIdx].SameModelHigher) > 0 {
+				nextIdx := plan.Candidates[activeIdx].SameModelHigher[0] - 1
+				if nextIdx >= 0 && nextIdx < len(expanded) {
+					desiredIdx = nextIdx
+					matchedReason = "escalate:errors"
+					keepSticky = false
+				}
+			}
+		}
+		if keepSticky {
 			kept := st.Active
 			kept.RouteName = plan.RouteName
 			kept.RouteReason = fmt.Sprintf("sticky %dk", max(1, plan.WarmPrefixTokens/1000))
@@ -428,7 +447,9 @@ func (r *Router) ResolveAutoPoolChoice(ctx context.Context, plan AutoPoolPlan, o
 			kept.RouteCandidate = st.ActiveCandidate
 			return kept, nil
 		}
-		matchedReason = "escalate:" + matchedReason
+		if !strings.HasPrefix(matchedReason, "escalate:") {
+			matchedReason = "escalate:" + matchedReason
+		}
 	}
 
 	order := autoPoolWalkOrder(len(expanded), desiredIdx, plan.PoolOrdered)
@@ -899,8 +920,13 @@ func buildAutoRouterUserMessage(trimmedPrompt string, hints RouteHints, estToken
 		if hints.Session.TurnCount > 0 {
 			meta = append(meta, fmt.Sprintf("turn: %d", hints.Session.TurnCount+1))
 		}
-		if hints.Session.RecentError {
+		if hints.Session.ConsecutiveErrors >= 2 {
+			meta = append(meta, fmt.Sprintf("%d consecutive turns had errors/tool failures — consider escalating effort or model", hints.Session.ConsecutiveErrors))
+		} else if hints.Session.RecentError {
 			meta = append(meta, "previous turn had errors/tool failures")
+		}
+		if hints.Session.RecentSteered {
+			meta = append(meta, "user recently steered/interrupted the previous turn")
 		}
 	}
 	if len(meta) == 0 {

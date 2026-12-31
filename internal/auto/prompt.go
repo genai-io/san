@@ -63,6 +63,16 @@ func appendIdlePoolSection(sb *strings.Builder, req IdleRequest) {
 			}
 			sb.WriteByte('\n')
 		}
+		if req.Snapshot.ConsecutiveErrors >= 2 || req.Snapshot.RecentSteered {
+			sb.WriteString("Adaptive escalation signal: ")
+			if req.Snapshot.ConsecutiveErrors >= 2 {
+				fmt.Fprintf(sb, "%d consecutive turns had errors; ", req.Snapshot.ConsecutiveErrors)
+			}
+			if req.Snapshot.RecentSteered {
+				sb.WriteString("user recently steered/interrupted the previous turn; ")
+			}
+			sb.WriteString("prefer raising effort on the same model (if listed) or escalating to a stronger candidate.\n")
+		}
 		return
 	}
 	sb.WriteString("- DELEGATE <1-3 word reason>\n  Use for ANY coding, repo inspection, file edit, shell/test execution, debugging, or multi-step reasoning.\n")
@@ -98,10 +108,11 @@ func BuildBusyPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("You are San's fast System 1 front-end while the main coding agent (System 2) is currently busy.\n")
 	sb.WriteString("You have NO tools. Only state facts present in the live snapshot below.\n\n")
 	sb.WriteString("Choose exactly ONE action on line 1:\n")
-	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, a concept, or a side question.\n")
-	sb.WriteString("- STEER\n  Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, follow-up requirement, or mild course adjustment that builds on the current work.\n")
+	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the answer is already in the live snapshot below or is general knowledge.\n")
+	sb.WriteString("- INSPECT\n  Launch a read-only side lookup (no edits, no interruption to the running agent). Use ONLY when the user asks a pure read-only question about files, code, or symbols that is NOT in the snapshot. NEVER use for edits, running tests/commands, or course changes.\n")
+	sb.WriteString("- STEER\n  Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, edit request, follow-up requirement, or course adjustment that builds on the current work.\n")
 	sb.WriteString("- INTERRUPT\n  Immediately cancel the current turn and restart with the user's message. Use ONLY when the user explicitly tells the agent to stop, abort, undo direction, or switch to a conflicting task.\n")
-	sb.WriteString("\nWhen unsure between STEER and INTERRUPT, choose STEER. Output line 1 directive first with no markdown fences.")
+	sb.WriteString("\nWhen unsure between INSPECT, STEER, and INTERRUPT, choose STEER. Output line 1 directive first with no markdown fences.")
 
 	var ub strings.Builder
 	if snap := FormatSnapshot(req.Snapshot); snap != "" {
@@ -153,10 +164,16 @@ func FormatSnapshot(snap Snapshot) string {
 	if gitLine := formatSnapshotGit(snap.GitBranch, snap.GitSummary); gitLine != "" {
 		fmt.Fprintf(&sb, "- Workspace git: %s\n", gitLine)
 	}
-	if toolErr := truncateRunes(compactWhitespace(snap.LastToolError), maxToolErrorRunes); toolErr != "" {
+	if toolErr := formatSnapshotToolError(snap.LastToolError, maxToolErrorRunes); toolErr != "" {
 		fmt.Fprintf(&sb, "- Last tool error: %s\n", toolErr)
 	} else if snap.RecentError {
 		sb.WriteString("- Note: previous turn had errors or tool failures.\n")
+	}
+	if snap.ConsecutiveErrors >= 2 {
+		fmt.Fprintf(&sb, "- Consecutive failing turns: %d\n", snap.ConsecutiveErrors)
+	}
+	if snap.RecentSteered {
+		sb.WriteString("- Note: user recently steered or interrupted the active work.\n")
 	}
 	if len(snap.ActiveTasks) > 0 {
 		sb.WriteString("- Active background tasks:\n")
@@ -169,6 +186,29 @@ func FormatSnapshot(snap Snapshot) string {
 				line += " · " + prog
 			}
 			sb.WriteString(line + ")\n")
+		}
+	}
+	if len(snap.Peers) > 0 {
+		sb.WriteString("- Online peer sessions:\n")
+		for i, p := range snap.Peers {
+			if i >= 5 {
+				break
+			}
+			var parts []string
+			if st := strings.TrimSpace(p.Status); st != "" {
+				parts = append(parts, st)
+			}
+			if br := strings.TrimSpace(p.Branch); br != "" {
+				parts = append(parts, "branch "+br)
+			}
+			if dt := truncateRunes(compactWhitespace(p.Detail), 80); dt != "" {
+				parts = append(parts, dt)
+			}
+			if len(parts) > 0 {
+				fmt.Fprintf(&sb, "  - @%s (%s)\n", strings.TrimPrefix(strings.TrimSpace(p.Name), "@"), strings.Join(parts, " · "))
+			} else {
+				fmt.Fprintf(&sb, "  - @%s\n", strings.TrimPrefix(strings.TrimSpace(p.Name), "@"))
+			}
 		}
 	}
 	if len(snap.RecentFiles) > 0 {
@@ -229,6 +269,20 @@ func FormatReminder(exchanges []Exchange) string {
 
 func compactWhitespace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+func formatSnapshotToolError(raw string, maxRunes int) string {
+	clean := compactWhitespace(raw)
+	if clean == "" {
+		return ""
+	}
+	if prefix, rest, ok := strings.Cut(clean, ": "); ok && len([]rune(prefix)) <= 32 {
+		budget := maxRunes - len([]rune(prefix)) - 2
+		if budget >= 20 {
+			return prefix + ": " + truncateTailRunes(rest, budget)
+		}
+	}
+	return truncateTailRunes(clean, maxRunes)
 }
 
 func truncateTailRunes(s string, maxRunes int) string {

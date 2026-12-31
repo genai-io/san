@@ -492,6 +492,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 	um := chat.NewUserMessage(display)
 	h.appendDocumentNode(um)
 	h.streaming = true
+	h.autoFast.startMainTurn()
 	h.syncDeskBar()
 	h.lastFailedAssistant = nil
 	if h.activeRoute != "" {
@@ -663,6 +664,8 @@ func (h *Host) Interrupt() {
 		delete(h.activeTools, id)
 	}
 	h.streaming = false
+	h.autoFast.clearLiveTool("")
+	h.autoFast.startMainTurn()
 	h.restoreThinkingKeywordOverride()
 	if !h.voiceWaitActive() {
 		h.view.Wait.Stop()
@@ -1049,7 +1052,7 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
 		content := resContent.Text()
 		h.autoFast.clearLiveTool(e.ID)
-		if e.Err != nil {
+		if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
 			h.routeState.RecentError = true
 			h.autoFast.recordToolError(effName, content, e.Err)
 		}
@@ -1308,6 +1311,12 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 	h.routeState.ActiveCandidate = resolved.RouteCandidate
 	h.routeState.Compacted = false
 	h.routeState.RecentError = false
+	h.autoFast.stats.delegates++
+	if strings.HasPrefix(resolved.RouteReason, "sticky") {
+		h.autoFast.stats.stickyHits++
+	} else if strings.HasPrefix(resolved.RouteReason, "escalate:") {
+		h.autoFast.stats.escalations++
+	}
 	if h.llmConn != nil {
 		h.llmConn.SetProvider(h.provider)
 		h.llmConn.SetCurrentModel(h.currentModel)
@@ -1364,22 +1373,33 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		h.routeState.TurnCount++
 	}
 	hadToolErr := h.autoFast.hadToolErrorThisTurn
+	steered := h.autoFast.steeredThisTurn
 	if wasStreaming {
 		h.autoFast.hadToolErrorThisTurn = false
+		h.autoFast.steeredThisTurn = false
 	}
 	h.autoFast.clearLiveTool("")
 	turnFailed := (stopErr != nil && !errors.Is(stopErr, context.Canceled)) || result.StopReason == core.StopError
 	if turnFailed {
 		h.routeState.RecentError = true
+		if wasStreaming {
+			h.routeState.ConsecutiveErrors++
+		}
 		if !hadToolErr {
 			if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
-				h.autoFast.recordToolError("", "", stopErr)
+				h.autoFast.recordTurnError("", stopErr)
 			} else if result.StopDetail != "" {
-				h.autoFast.recordToolError("", result.StopDetail, nil)
+				h.autoFast.recordTurnError(result.StopDetail, nil)
 			}
 		}
+	} else if wasStreaming && hadToolErr {
+		h.routeState.ConsecutiveErrors++
 	} else if wasStreaming && !hadToolErr && stopErr == nil && result.StopReason != core.StopCanceled {
 		h.autoFast.clearLastToolError()
+		h.routeState.ConsecutiveErrors = 0
+		if !steered {
+			h.routeState.RecentSteered = false
+		}
 	}
 	h.restoreThinkingKeywordOverride()
 	if !h.voiceWaitActive() {

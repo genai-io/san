@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,9 @@ import (
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/subagent"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -27,7 +30,37 @@ import (
 const (
 	maxFastExchanges     = 2
 	maxToolTailScanBytes = 4096
+	fastInspectTimeout   = 45 * time.Second
+	fastInspectMaxSteps  = 6
 )
+
+type autoRoutingStats struct {
+	fastReplies  int
+	sideInspects int
+	delegates    int
+	stickyHits   int
+	escalations  int
+}
+
+func (st autoRoutingStats) summary() string {
+	var parts []string
+	if st.fastReplies > 0 {
+		parts = append(parts, fmt.Sprintf("%d fast", st.fastReplies))
+	}
+	if st.sideInspects > 0 {
+		parts = append(parts, fmt.Sprintf("%d inspect", st.sideInspects))
+	}
+	if st.stickyHits > 0 {
+		parts = append(parts, fmt.Sprintf("%d sticky", st.stickyHits))
+	}
+	if st.escalations > 0 {
+		parts = append(parts, fmt.Sprintf("%d escalated", st.escalations))
+	}
+	if len(parts) == 0 && st.delegates > 0 {
+		parts = append(parts, fmt.Sprintf("%d routed", st.delegates))
+	}
+	return strings.Join(parts, " · ")
+}
 
 type liveToolEntry struct {
 	id     string
@@ -43,7 +76,10 @@ type autoFastState struct {
 	liveTools            []liveToolEntry
 	lastToolError        string
 	hadToolErrorThisTurn bool
+	steeredThisTurn      bool
+	stats                autoRoutingStats
 	backendFactory       func(llm.ResolvedModel) auto.Backend
+	inspectFn            func(question string, speakReply bool) bool
 }
 
 func (s *autoFastState) reset() {
@@ -51,12 +87,19 @@ func (s *autoFastState) reset() {
 	s.liveTools = nil
 	s.lastToolError = ""
 	s.hadToolErrorThisTurn = false
+	s.steeredThisTurn = false
+	s.stats = autoRoutingStats{}
 	s.busySeq++
 	s.busyActive = false
 }
 
 func (s *autoFastState) startMainTurn() {
 	s.hadToolErrorThisTurn = false
+	s.steeredThisTurn = false
+}
+
+func (s *autoFastState) markSteered() {
+	s.steeredThisTurn = true
 }
 
 func (s *autoFastState) setLiveTool(id, name, detail string) {
@@ -115,6 +158,14 @@ func (s *autoFastState) latestLiveTool() (liveToolEntry, bool) {
 
 func (s *autoFastState) recordToolError(name, content string, err error) {
 	s.hadToolErrorThisTurn = true
+	s.setLastError(name, content, err)
+}
+
+func (s *autoFastState) recordTurnError(content string, err error) {
+	s.setLastError("", content, err)
+}
+
+func (s *autoFastState) setLastError(name, content string, err error) {
 	summary := compactToolTail(content)
 	if summary == "" && err != nil {
 		summary = compactSingleLine(err.Error())
@@ -250,14 +301,17 @@ func (h *Host) finishFastRecording(rec *session.Completion, annotationText strin
 
 func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 	snap := auto.Snapshot{
-		Busy:             busy,
-		WarmCache:        h.isMainCacheWarm(),
-		WarmPrefixTokens: h.contextTokens,
-		ContextTokens:    h.contextTokens,
-		ContextWindow:    chat.GetContextWindow(h.store, h.currentModel),
-		SessionCost:      formatFastCost(h.cost),
-		LastToolError:    h.autoFast.lastToolError,
-		RecentError:      h.routeState.RecentError,
+		Busy:              busy,
+		WarmCache:         h.isMainCacheWarm(),
+		WarmPrefixTokens:  h.contextTokens,
+		ContextTokens:     h.contextTokens,
+		ContextWindow:     chat.GetContextWindow(h.store, h.currentModel),
+		SessionCost:       formatFastCost(h.cost),
+		LastToolError:     h.autoFast.lastToolError,
+		RecentError:       h.routeState.RecentError,
+		ConsecutiveErrors: h.routeState.ConsecutiveErrors,
+		RecentSteered:     h.routeState.RecentSteered,
+		Peers:             slices.Clone(h.dsk.cachedPeers),
 	}
 	if fastTarget, ok := h.resolveFastTarget(); ok {
 		snap.FastModel = fastTarget.ModelID
@@ -512,6 +566,7 @@ func (h *Host) applyFastIdleReply(display string, target llm.ResolvedModel, dec 
 	h.appendDocumentNode(am)
 	h.allAssistants = append(h.allAssistants, am)
 	h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(display, dec.Text, badge, fastModelName, target.ThinkingEffort))
+	h.autoFast.stats.fastReplies++
 	h.recordFastExchange(auto.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
 	if voiceOrigin {
 		h.speakVoiceReply(dec.Text)
@@ -547,15 +602,31 @@ func (h *Host) applyFastBusyDecision(text string, target llm.ResolvedModel, star
 		h.appendDocumentNode(am)
 		h.allAssistants = append(h.allAssistants, am)
 		h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(text, dec.Text, "", fastModelName, target.ThinkingEffort))
+		h.autoFast.stats.fastReplies++
 		h.recordFastExchange(auto.Exchange{Question: text, Answer: dec.Text, Action: auto.ActionReply})
 		if voiceOrigin {
 			h.speakVoiceReply(dec.Text)
 		}
 		h.redraw()
+	case auto.ActionInspect:
+		if dec.Recording != nil {
+			_ = dec.Recording.Close()
+		}
+		if h.runFastSideInspect(text, voiceOrigin) {
+			return
+		}
+		h.autoFast.markSteered()
+		h.routeState.RecentSteered = true
+		h.pendingQueue.push(text, nil)
+		h.refreshQueuePreview()
+		h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
+		h.redraw()
 	case auto.ActionInterrupt:
 		if dec.Recording != nil {
 			_ = dec.Recording.Close()
 		}
+		h.autoFast.markSteered()
+		h.routeState.RecentSteered = true
 		h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
 		if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
 			h.pendingQueue.pushFront(text, nil, true)
@@ -572,11 +643,99 @@ func (h *Host) applyFastBusyDecision(text string, target llm.ResolvedModel, star
 		if dec.Recording != nil {
 			_ = dec.Recording.Close()
 		}
+		h.autoFast.markSteered()
+		h.routeState.RecentSteered = true
 		h.pendingQueue.push(text, nil)
 		h.refreshQueuePreview()
 		h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
 		h.redraw()
 	}
+}
+
+func (h *Host) runFastSideInspect(question string, speakReply bool) bool {
+	if h.autoFast.inspectFn != nil {
+		if h.autoFast.inspectFn(question, speakReply) {
+			h.autoFast.stats.sideInspects++
+			return true
+		}
+		return false
+	}
+	executor := h.newSubagentExecutor(false)
+	if executor == nil {
+		return false
+	}
+	h.autoFast.stats.sideInspects++
+
+	note := chat.NewSideNote(question)
+	h.activeSideNotes = append(h.activeSideNotes, note)
+	h.appendDocumentNode(note)
+	if h.view != nil && h.view.Transcript != nil {
+		h.view.Transcript.ScrollToBottom()
+	}
+	h.redraw()
+
+	owner := h.session
+	parentCtx := h.sessionBackgroundContext()
+	prompt := "Answer this read-only side question concisely (2-5 sentences, same language as the user) using read-only inspection tools only. Do not propose or perform edits.\n\nQuestion:\n" + strings.TrimSpace(question)
+	req := tool.AgentExecRequest{
+		Description: "Side inspect: " + compactSingleLine(question),
+		Prompt:      prompt,
+		Mode:        string(subagent.PermissionExplore),
+		DenyTools:   []string{tool.ToolAskUserQuestion},
+		MaxSteps:    fastInspectMaxSteps,
+	}
+	if target, ok := h.resolveFastTarget(); ok && target.ModelID != "" {
+		req.Model = llm.FormatModelRef(target.ProviderID, target.AuthMethod, target.ModelID)
+		req.Effort = target.ThinkingEffort
+	}
+
+	run := func() {
+		ctx, cancel := context.WithTimeout(parentCtx, fastInspectTimeout)
+		defer cancel()
+		res, err := executor.Run(ctx, req)
+		answer := ""
+		isErr := false
+		if err != nil {
+			answer = "Error: " + err.Error()
+			isErr = true
+		} else if res != nil && !res.Success && res.Error != "" {
+			answer = "Error: " + res.Error
+			isErr = true
+		} else if res != nil && strings.TrimSpace(res.Content) != "" {
+			answer = strings.TrimSpace(res.Content)
+		} else {
+			answer = "(No answer.)"
+		}
+		finish := func() {
+			if idx := slices.Index(h.activeSideNotes, note); idx >= 0 {
+				h.activeSideNotes = slices.Delete(h.activeSideNotes, idx, idx+1)
+			}
+			if owner != h.session {
+				return
+			}
+			note.SetAnswer(answer, isErr)
+			h.persistAnnotation(chat.SideAnnotation(question, answer))
+			if !isErr {
+				h.recordFastExchange(auto.Exchange{Question: question, Answer: answer, Action: auto.ActionInspect})
+				if speakReply {
+					h.speakVoiceReply(answer)
+				}
+			}
+			h.redraw()
+		}
+		if h.engine != nil {
+			h.engine.Update(finish)
+		} else {
+			finish()
+		}
+	}
+
+	if h.engine == nil {
+		run()
+		return true
+	}
+	go run()
+	return true
 }
 
 func (h *Host) isMainCacheWarm() bool {
@@ -773,16 +932,33 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 				msg.Finish(false)
 				h.allAssistants = append(h.allAssistants, msg)
 				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(text, dec.Text, "", fastModelName, target.ThinkingEffort))
+				h.autoFast.stats.fastReplies++
 				h.recordFastExchange(auto.Exchange{Question: text, Answer: dec.Text, Action: auto.ActionReply})
 				if speakReply {
 					h.speakVoiceReply(dec.Text)
 				}
+				h.redraw()
+			case auto.ActionInspect:
+				if dec.Recording != nil {
+					_ = dec.Recording.Close()
+				}
+				discardTurn()
+				if h.runFastSideInspect(text, speakReply) {
+					return
+				}
+				h.autoFast.markSteered()
+				h.routeState.RecentSteered = true
+				h.pendingQueue.push(text, nil)
+				h.refreshQueuePreview()
+				h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
 				h.redraw()
 			case auto.ActionInterrupt:
 				if dec.Recording != nil {
 					_ = dec.Recording.Close()
 				}
 				discardTurn()
+				h.autoFast.markSteered()
+				h.routeState.RecentSteered = true
 				h.appendDocumentNode(chat.NewFastActionAnnotation("interrupted current turn"))
 				if h.foregroundBusy() && h.routeState.TurnCount == startTurnCount {
 					h.pendingQueue.pushFront(text, nil, true)
@@ -800,6 +976,8 @@ func (h *Host) handleBusyFast(text string, voiceOrigin ...bool) bool {
 					_ = dec.Recording.Close()
 				}
 				discardTurn()
+				h.autoFast.markSteered()
+				h.routeState.RecentSteered = true
 				h.pendingQueue.push(text, nil)
 				h.refreshQueuePreview()
 				h.appendDocumentNode(chat.NewFastActionAnnotation("queued for next step"))
@@ -1001,6 +1179,7 @@ func (h *Host) tryIdleFast(content, display string, attachments []core.Attachmen
 					h.view.Wait.Stop()
 				}
 				h.finishFastRecording(dec.Recording, chat.FastAnnotationWithModel(display, dec.Text, badge, fastModelName, target.ThinkingEffort))
+				h.autoFast.stats.fastReplies++
 				h.recordFastExchange(auto.Exchange{Question: display, Answer: dec.Text, Action: dec.Action})
 				if speakReply {
 					h.speakVoiceReply(dec.Text)

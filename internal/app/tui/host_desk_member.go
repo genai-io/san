@@ -16,6 +16,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/infra/git"
@@ -53,6 +54,7 @@ type deskWorkerState struct {
 	announced              map[string]bool
 	peerUnattended         int
 	peerColors             map[string]int
+	cachedPeers            []auto.PeerSummary
 	turnSeq                uint64
 	lastOutcome            desk.Outcome
 	roleLocked             bool
@@ -78,6 +80,7 @@ type deskWorkerPollResult struct {
 	sessionID  string
 	controls   []desk.Control
 	inbox      []desk.Message
+	peers      []auto.PeerSummary
 	hostOnline bool
 }
 
@@ -278,6 +281,7 @@ func pollDeskWorkerOffUI() deskWorkerPollResult {
 	if ok {
 		res.memberName = self.Name
 		res.sessionID = self.SessionID
+		res.peers = collectOnlinePeerSummaries(self)
 	}
 	if status != desk.Joined {
 		return res
@@ -287,12 +291,41 @@ func pollDeskWorkerOffUI() deskWorkerPollResult {
 	return res
 }
 
+func collectOnlinePeerSummaries(self desk.Member) []auto.PeerSummary {
+	members := desk.Members()
+	var peers []auto.PeerSummary
+	for _, m := range members {
+		if m.Name == "" || m.Name == self.Name || (self.SessionID != "" && m.SessionID == self.SessionID) || !m.Online() || !desk.SamePeerScope(self, m) {
+			continue
+		}
+		status := string(m.State)
+		if m.PendingApproval != nil {
+			status = "awaiting approval"
+		}
+		detail := strings.TrimSpace(m.StatusText)
+		if detail == "" {
+			detail = strings.TrimSpace(m.LastPrompt)
+		}
+		peers = append(peers, auto.PeerSummary{
+			Name:   m.Name,
+			Status: status,
+			Branch: m.Branch,
+			Detail: detail,
+		})
+		if len(peers) >= 5 {
+			break
+		}
+	}
+	return peers
+}
+
 func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 	if gen != 0 && gen != h.dsk.pollGen {
 		return
 	}
 	self, ok := desk.Current()
 	if !ok {
+		h.dsk.cachedPeers = nil
 		h.stopDeskPolling()
 		h.refreshStatus()
 		return
@@ -300,6 +333,7 @@ func (h *Host) handleDeskWorkerPoll(gen uint64, res deskWorkerPollResult) {
 	if res.memberName != "" && (res.memberName != self.Name || res.sessionID != self.SessionID) {
 		return
 	}
+	h.dsk.cachedPeers = res.peers
 	prevOnline := h.dsk.hostOnline.Swap(res.hostOnline)
 	if prevOnline != res.hostOnline && !h.dsk.explicit.Load() {
 		h.syncDeskToolsReload()

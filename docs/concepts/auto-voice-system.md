@@ -9,10 +9,11 @@ The same front-end also drives single-hop multimodal `/voice` input.
 - **System 1 (Fast model)**: stateless sidecar with **no tools** and **no direct
   access to the full history**. Receives only a compact live context snapshot
   (agent state, active tool command & live output tail, blocked approval/question
-  prompt, last tool error, cached git branch & changed files, session context
-  usage & cost, active background tasks/subagent progress, up to 6 recent files,
-  up to 6 todos, and truncated digests of the last 3 turns) plus the System 2
-  candidate pool when idle.
+  prompt, last tool error, consecutive failure/steer escalation signals, cached
+  git branch & changed files, session context usage & cost, active background
+  tasks/subagent progress, online peer sessions in the same repo/group, up to 6
+  recent files, up to 6 todos, and truncated digests of the last 3 turns) plus
+  the System 2 candidate pool when idle.
 - **System 2 (Reasoning model)**: owns the canonical `messages[]` history, tool
   loop, and warm Prompt Cache.
 
@@ -61,18 +62,17 @@ The same front-end also drives single-hop multimodal `/voice` input.
        ▼
   ┌──────────────────────────────────────────────────────────────────────────┐
   │ System 1 · Fast Model (stateless, no tools)                              │
-  │ Reads: WAV/Text + Live Snapshot (tool tail, subagents, blocked prompt)   │
-  └─────────┬────────────────────────┬──────────────────────────┬────────────┘
-            │                        │                          │
-            ▼                        ▼                          ▼
-  ┌────────────────────┐  ┌──────────────────────┐  ┌────────────────────────┐
-  │ Action: REPLY      │  │ Action: STEER        │  │ Action: INTERRUPT      │
-  │ • Answer side Q    │  │ • Keep S2 running    │  │ • Cancel current turn  │
-  │ • Do NOT interrupt │  │ • Push to queue tail │  │ • Push to queue front  │
-  │ • Save Q&A to Fast │  │ • Inject as next     │  │ • Restart System 2 now │
-  │   Buffer           │  │   User msg after     │  │   with User msg +      │
-  │ ■ S2 keeps running │  │   current tool ends  │  │   optional reminder    │
-  └────────────────────┘  └──────────────────────┘  └────────────────────────┘
+  │ Reads: WAV/Text + Live Snapshot (tool tail, subagents, peers, prompt)    │
+  └──────┬──────────────────┬───────────────────┬──────────────────┬─────────┘
+         │                  │                   │                  │
+         ▼                  ▼                   ▼                  ▼
+  ┌──────────────┐  ┌──────────────────┐ ┌──────────────┐ ┌────────────────┐
+  │ REPLY        │  │ INSPECT          │ │ STEER        │ │ INTERRUPT      │
+  │ • From snap  │  │ • Read-only side │ │ • Queue tail │ │ • Cancel turn  │
+  │ • No tool    │  │   lookup (no     │ │ • Inject on  │ │ • Queue front  │
+  │ • Save to    │  │   edits/disrupt) │ │   next step  │ │ • Restart S2   │
+  │   Buffer     │  │ • Save to Buffer │ │ • Mark steer │ │ • Mark steer   │
+  └──────────────┘  └──────────────────┘ └──────────────┘ └────────────────┘
 ```
 
 ## Key Engineering Tradeoffs
@@ -111,12 +111,22 @@ System 1 uses a lightweight line-oriented directive protocol (`Line 1: ACTION`,
   migrate text-only triage to Function Calling / Structured Output while keeping
   the line protocol as the multimodal fallback.
 
-### 4. Busy-Turn Three-Way Split (`REPLY` / `STEER` / `INTERRUPT`)
-Mid-turn user input maps to three distinct intents without requiring manual key
+### 4. Busy-Turn Four-Way Split (`REPLY` / `INSPECT` / `STEER` / `INTERRUPT`)
+Mid-turn user input maps to four distinct intents without requiring manual key
 chords during voice input:
-- **`REPLY`**: answer status or side questions immediately without disturbing the
-  running tool loop.
-- **`STEER`**: queue follow-up constraints for the next LLM step once the current
-  tool finishes.
+- **`REPLY`**: answer status, peer, or side questions immediately from the live
+  snapshot without disturbing the running tool loop.
+- **`INSPECT`**: launch a bounded read-only side lookup (`PermissionExplore`, no
+  edits, zero main-context mutation) when the user asks a pure code/symbol
+  question not already in the snapshot; falls back to `STEER` if unavailable.
+- **`STEER`**: queue follow-up constraints or edits for the next LLM step once
+  the current tool finishes.
 - **`INTERRUPT`**: hard barge-in—cancel the running turn and restart immediately
   on explicit stop or direction changes.
+
+### 5. Adaptive Escalation & Routing Stats
+Consecutive failing turns (`>= 2`) or recent `STEER`/`INTERRUPT` signals nudge
+Auto routing to escalate—preferring a higher `reasoning_effort` on the **same
+model** first so System 2's warm Prompt Cache stays intact. Clean completed turns
+clear those signals, and `/models → Auto` surfaces compact session routing stats
+(`fast` / `inspect` / `sticky` / `escalated`).

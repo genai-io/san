@@ -738,4 +738,82 @@ func TestBuildFastSnapshotLiveExecutionAndWorkspaceState(t *testing.T) {
 	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
 		t.Fatalf("expected LastToolError cleared after clean turn, got %q", got)
 	}
+	if h.routeState.ConsecutiveErrors != 0 || h.routeState.RecentSteered {
+		t.Fatalf("expected clean turn to reset adaptive signals: errs=%d steered=%v", h.routeState.ConsecutiveErrors, h.routeState.RecentSteered)
+	}
+}
+
+func TestBusyFastInspectAdaptiveSignalsAndPeers(t *testing.T) {
+	var inspected string
+	backend := &stubFastBackend{
+		busyFn: func(_ context.Context, req auto.BusyRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
+			if len(req.Snapshot.Peers) != 1 || req.Snapshot.Peers[0].Name != "backend" {
+				t.Fatalf("expected peer summary in busy snapshot, got %+v", req.Snapshot.Peers)
+			}
+			return auto.Decision{Action: auto.ActionInspect, Reason: "read timeout"}, nil
+		},
+	}
+	h := newFastTestHost(t, backend)
+	h.hooks = hook.NewEngine(nil, "test-session", "", "")
+	h.streaming = true
+	h.dsk.cachedPeers = []auto.PeerSummary{
+		{Name: "backend", Status: "running", Branch: "feat/api", Detail: "go test ./..."},
+	}
+	h.autoFast.inspectFn = func(question string, _ bool) bool {
+		inspected = question
+		return true
+	}
+
+	if !h.handleBusyFast("What timeout does audio_openai.go use?") {
+		t.Fatal("expected handleBusyFast to handle INSPECT")
+	}
+	if inspected != "What timeout does audio_openai.go use?" {
+		t.Fatalf("expected side inspect for question, got %q", inspected)
+	}
+	if h.pendingQueue.len() != 0 {
+		t.Fatalf("INSPECT should not queue into pendingQueue, len=%d", h.pendingQueue.len())
+	}
+	if h.autoFast.stats.sideInspects != 1 || !strings.Contains(h.autoFast.stats.summary(), "1 inspect") {
+		t.Fatalf("unexpected stats: %+v (%q)", h.autoFast.stats, h.autoFast.stats.summary())
+	}
+
+	// If side inspect cannot run, safely fall back to STEER queue.
+	h.autoFast.inspectFn = func(string, bool) bool { return false }
+	if !h.handleBusyFast("Check fallback path") {
+		t.Fatal("expected handleBusyFast to handle fallback INSPECT")
+	}
+	if h.pendingQueue.len() != 1 || !h.routeState.RecentSteered {
+		t.Fatalf("expected fallback INSPECT to queue as STEER: queue=%d steered=%v", h.pendingQueue.len(), h.routeState.RecentSteered)
+	}
+
+	// RecentSteered survives the steered turn's clean finishStreaming so the next turn sees it,
+	// then resets after a subsequent unsteered clean turn.
+	h.pendingQueue = promptQueue{}
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if !h.routeState.RecentSteered {
+		t.Fatal("expected RecentSteered to survive the steered turn's finishStreaming")
+	}
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if h.routeState.RecentSteered {
+		t.Fatal("expected RecentSteered to clear after subsequent clean unsteered turn")
+	}
+
+	// Turn-level failure must not re-arm hadToolErrorThisTurn for the next clean synthetic turn,
+	// and ToolEnd(context.Canceled) must not overwrite LastToolError.
+	h.streaming = true
+	h.finishStreaming(errors.New("upstream 502"), core.Result{StopReason: core.StopError})
+	if !strings.Contains(h.buildFastSnapshot(false).LastToolError, "upstream 502") {
+		t.Fatalf("expected turn error captured, got %q", h.buildFastSnapshot(false).LastToolError)
+	}
+	h.applyOutboxEvent(sdkagent.ToolEnd{ID: "c-cancel", Name: "Bash", Err: context.Canceled})
+	if !strings.Contains(h.buildFastSnapshot(false).LastToolError, "upstream 502") {
+		t.Fatalf("context.Canceled clobbered LastToolError: %q", h.buildFastSnapshot(false).LastToolError)
+	}
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
+		t.Fatalf("clean turn after turn-level error should clear LastToolError, got %q", got)
+	}
 }

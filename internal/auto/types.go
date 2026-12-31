@@ -13,10 +13,18 @@ type Action string
 const (
 	ActionReply     Action = "reply"
 	ActionClarify   Action = "clarify"
+	ActionInspect   Action = "inspect"
 	ActionSteer     Action = "steer"
 	ActionInterrupt Action = "interrupt"
 	ActionDelegate  Action = "delegate"
 )
+
+type PeerSummary struct {
+	Name   string
+	Status string
+	Branch string
+	Detail string
+}
 
 type TaskSummary struct {
 	ID          string
@@ -37,27 +45,30 @@ type TurnDigest struct {
 }
 
 type Snapshot struct {
-	Busy             bool
-	ActivePhase      string
-	ActiveTool       string
-	ActiveToolDetail string
-	ActiveToolOutput string
-	BlockedPrompt    string
-	LastToolError    string
-	GitBranch        string
-	GitSummary       string
-	ContextTokens    int
-	ContextWindow    int
-	SessionCost      string
-	ActiveTasks      []TaskSummary
-	RecentFiles      []string
-	Todos            []TodoSummary
-	RecentTurns      []TurnDigest
-	WarmCache        bool
-	WarmPrefixTokens int
-	FastModel        string
-	ActiveModel      string
-	RecentError      bool
+	Busy              bool
+	ActivePhase       string
+	ActiveTool        string
+	ActiveToolDetail  string
+	ActiveToolOutput  string
+	BlockedPrompt     string
+	LastToolError     string
+	GitBranch         string
+	GitSummary        string
+	ContextTokens     int
+	ContextWindow     int
+	SessionCost       string
+	ActiveTasks       []TaskSummary
+	Peers             []PeerSummary
+	RecentFiles       []string
+	Todos             []TodoSummary
+	RecentTurns       []TurnDigest
+	WarmCache         bool
+	WarmPrefixTokens  int
+	FastModel         string
+	ActiveModel       string
+	RecentError       bool
+	ConsecutiveErrors int
+	RecentSteered     bool
 }
 
 type IdleRequest struct {

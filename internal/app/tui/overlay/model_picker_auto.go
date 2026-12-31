@@ -31,6 +31,7 @@ type AutoPoolConfig struct {
 	SubagentAuto          bool
 	MainLabel             string
 	ActiveModel           string
+	RoutingStats          string
 	AutoInstruction       string
 	AutoInstructionSource string
 	AutoInstructionCustom string
@@ -1234,6 +1235,9 @@ func (m *ModelPicker) renderAutoConfigPane(th *theme.Theme, w, bodyBudget int, p
 				status = "active"
 				if m.autoCfg.ActiveModel != "" {
 					status = "active · " + m.autoCfg.ActiveModel
+				}
+				if m.autoCfg.RoutingStats != "" {
+					status += " · " + m.autoCfg.RoutingStats
 				}
 				statusStyle = th.Style().Fg(th.Focus)
 			} else if len(m.autoCfg.Entries) == 0 || m.slotConfig(setting.SlotFast).IsZero() || m.slotConfig(setting.SlotFast).IsInherit() {

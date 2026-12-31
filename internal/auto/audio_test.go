@@ -77,6 +77,16 @@ func TestParseAudioDecision(t *testing.T) {
 		if !empty.Parsed || empty.Transcript != "" {
 			t.Fatalf("directive line must not be treated as transcript: %+v", empty)
 		}
+
+		inspectBusy := ParseAudioDecision("TRANSCRIPT: what timeout does audio_openai.go use?\nINSPECT check timeout", modeBusy, 0)
+		if !inspectBusy.Parsed || inspectBusy.Transcript != "what timeout does audio_openai.go use?" || inspectBusy.Decision.Action != ActionInspect {
+			t.Fatalf("busy INSPECT parse failed: %+v", inspectBusy)
+		}
+
+		inspectIdle := ParseAudioDecision("TRANSCRIPT: check timeout\nINSPECT check timeout", modeIdle, 2)
+		if inspectIdle.Parsed || inspectIdle.Decision.Action != ActionDelegate {
+			t.Fatalf("INSPECT must not be accepted in idle mode: %+v", inspectIdle)
+		}
 	})
 }
 
@@ -110,7 +120,12 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		ActiveTasks: []TaskSummary{
 			{ID: "t1", Kind: "agent", Description: "Review PR 1062", Status: "running", Progress: "Reading voice_panel.go"},
 		},
-		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
+		Peers: []PeerSummary{
+			{Name: "backend", Status: "running", Branch: "feat/api", Detail: "go test ./internal/api"},
+		},
+		ConsecutiveErrors: 2,
+		RecentSteered:     true,
+		RecentFiles:       []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
 		Todos: []TodoSummary{
 			{Subject: "Add single-hop voice", Status: "in_progress"},
 			{Subject: "Update docs", Status: "pending"},
@@ -127,6 +142,10 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		"Workspace git: branch feat/auto-live-snapshot · 2 modified (record.go, host_voice.go)",
 		"Last tool error: Bash: exit status 1 — undefined: foo",
 		"[agent] Review PR 1062 (running · Reading voice_panel.go)",
+		"Online peer sessions:",
+		"@backend (running · branch feat/api · go test ./internal/api)",
+		"Consecutive failing turns: 2",
+		"user recently steered or interrupted",
 		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
 		"[in_progress] Add single-hop voice",
 		"[pending] Update docs",

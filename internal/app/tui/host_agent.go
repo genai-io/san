@@ -583,15 +583,18 @@ func (h *Host) initTaskStorage(sessionID string) {
 	}
 }
 
-func (h *Host) reconfigureAgentTool() {
+func (h *Host) newSubagentExecutor(interactive bool) *subagent.Executor {
 	if h.provider == nil || h.currentModel == nil || h.session == nil {
-		return
+		return nil
 	}
 	h.ensureMemoryContextLoaded()
 
 	executor := subagent.NewExecutor(h.provider, h.cwd, h.currentModel.ModelID, h.hooks)
-	interactions := &hostInteractions{host: h}
-	executor.SetInteractions(interactions)
+	var interactions *hostInteractions
+	if interactive {
+		interactions = &hostInteractions{host: h}
+		executor.SetInteractions(interactions)
+	}
 	if h.settings != nil {
 		executor.SetDefaultModel(h.settings.SubagentModel())
 		executor.SetCompactionPolicy(h.settings.Compaction)
@@ -608,7 +611,7 @@ func (h *Host) reconfigureAgentTool() {
 	if h.sessions != nil {
 		if err := executor.SetSessions(h.sessions, h.session); err != nil {
 			log.Logger().Warn("failed to bind subagent sessions", zap.Error(err))
-			return
+			return nil
 		}
 	}
 	settings := h.settings
@@ -646,6 +649,14 @@ func (h *Host) reconfigureAgentTool() {
 		params := h.promptParams()
 		executor.SetParentTools(h.runtime.ParentToolSource(h.session, params.ToolSchemas(), params.DeferredBuiltinNames(), params.DeferredMCP))
 		executor.SetParentDeferredTools(h.runtime.ParentDeferredTools(h.session, params.DeferredMCP))
+	}
+	return executor
+}
+
+func (h *Host) reconfigureAgentTool() {
+	executor := h.newSubagentExecutor(true)
+	if executor == nil {
+		return
 	}
 
 	adapter := subagent.NewExecutorAdapter(executor)
@@ -908,6 +919,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 			return
 		}
 		h.streaming = true
+		h.autoFast.startMainTurn()
 		h.view.Wait.Start("")
 	}
 	if err := h.runtime.SendInput(pending); err != nil {
