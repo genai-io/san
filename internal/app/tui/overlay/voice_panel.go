@@ -23,6 +23,7 @@ type VoiceState struct {
 	RecorderBackend  string
 	RecorderAvail    bool
 	SpeakerAvail     bool
+	SpeakerBackend   string
 	InputDevice      string
 	InputDeviceLabel string
 	InputDeviceEnv   string
@@ -297,17 +298,33 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		p.rowY = make(map[int]int)
 		opts := p.deviceOptions()
 
-		voiceDesc := "Tap Space (empty) or Ctrl+Y to talk"
-		if !p.state.Ready {
-			if p.state.NeedsModels {
-				voiceDesc = "Requires Auto + audio-capable Fast model"
-			} else if !p.state.RecorderAvail {
-				voiceDesc = "Requires a local mic recorder (ffmpeg / sox)"
+		voiceDesc := "Not ready"
+		if p.state.Ready {
+			var parts []string
+			if p.state.FastModelLabel != "" {
+				parts = append(parts, p.state.FastModelLabel)
 			}
+			if p.state.RecorderBackend != "" {
+				parts = append(parts, p.state.RecorderBackend)
+			}
+			if len(parts) > 0 {
+				voiceDesc = strings.Join(parts, " · ")
+			} else {
+				voiceDesc = "Ready"
+			}
+		} else if p.state.NeedsModels {
+			voiceDesc = "Requires Auto + audio Fast model"
+		} else if !p.state.RecorderAvail {
+			voiceDesc = "Requires ffmpeg or sox"
 		}
-		speakDesc := "Speak fast replies aloud (OS voice)"
-		if !p.state.SpeakerAvail {
-			speakDesc = "No OS speech backend detected"
+
+		speakDesc := "No OS speech backend"
+		if p.state.SpeakerAvail {
+			if p.state.SpeakerBackend != "" {
+				speakDesc = "OS voice · " + p.state.SpeakerBackend
+			} else {
+				speakDesc = "OS voice"
+			}
 		}
 
 		type toggleSpec struct {
@@ -322,19 +339,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		var footer []string
-		if p.state.Ready {
-			var parts []string
-			if p.state.FastModelLabel != "" {
-				parts = append(parts, th.Fg(th.Muted, p.state.FastModelLabel))
-			}
-			if p.state.RecorderBackend != "" {
-				parts = append(parts, th.Fg(th.Dim, p.state.RecorderBackend))
-			}
-			if len(parts) > 0 {
-				line := th.Fg(th.Success, "● ") + strings.Join(parts, th.Fg(th.Dim, " · "))
-				footer = append(footer, ansi.Truncate(line, innerW, "…"))
-			}
-		} else if p.state.Issue != "" {
+		if !p.state.Ready && p.state.Issue != "" {
 			for _, wl := range wrapStyled("⚠ "+p.state.Issue, innerW, func(line string) string {
 				return th.Fg(th.Warning, line)
 			}) {
@@ -342,7 +347,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 		if p.state.InputDeviceEnv != "" {
-			for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved microphone.", innerW, func(line string) string {
+			for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved input device.", innerW, func(line string) string {
 				return th.Fg(th.Warning, line)
 			}) {
 				footer = append(footer, wl)
@@ -367,9 +372,40 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
-		const labelCol = 16
+		// Mirror RenderCard's exact vertical budget so device rows never clip into footer.
+		// Fixed non-device rows: Input & Output header (1) + 2 toggles (2) + spacer (1) + Input Device header (1) = 5.
+		footerNeed := len(footer)
+		if footerNeed > 0 {
+			footerNeed++
+		}
+		bodyBudget := max(1, CardBodyHeight(ctx.Viewport.Height, false, false)-footerNeed)
+		maxDevRows := min(6, max(0, bodyBudget-5))
+		end := 0
+		if maxDevRows > 0 {
+			p.visibleDevices = min(len(opts), maxDevRows)
+			p.clampDeviceScroll()
+			end = min(len(opts), p.deviceScroll+p.visibleDevices)
+		} else {
+			p.visibleDevices = 0
+		}
+
+		// Align the right-hand info column across both sections using one shared label width.
+		maxLabelCol := max(16, min(28, innerW/2-6))
+		labelCol := 16
+		for _, r := range toggles {
+			if w := ansi.Width(r.label) + 2; w > labelCol {
+				labelCol = w
+			}
+		}
+		for i := p.deviceScroll; i < end; i++ {
+			if w := ansi.Width(opts[i].Label) + 2; w > labelCol {
+				labelCol = w
+			}
+		}
+		labelCol = min(labelCol, maxLabelCol)
+
 		body := make([]string, 0, 11)
-		body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render("General"), innerW, "…"))
+		body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render("Input & Output"), innerW, "…"))
 		for i, r := range toggles {
 			isSel := i == p.selected
 			box := "[ ]"
@@ -381,10 +417,11 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			statusStyle := th.Style().Fg(th.Dim)
 			if r.warn {
 				statusStyle = th.Style().Fg(th.Warning)
-			} else if isSel {
+			} else if r.on || isSel {
 				statusStyle = th.Style().Fg(th.Muted)
 			}
-			pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(r.label)))
+			labelText := ansi.Truncate(r.label, max(1, labelCol-2), "…")
+			pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
 			p.rowY[bodyStartY+len(body)] = i
 			if isSel {
 				body = append(body, renderSurfaceRow(th, innerW,
@@ -392,12 +429,12 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 					surfaceSpan{text: " ", style: th.Style()},
 					surfaceSpan{text: box, style: boxStyle},
 					surfaceSpan{text: " ", style: th.Style()},
-					surfaceSpan{text: r.label, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
 					surfaceSpan{text: pad, style: th.Style()},
 					surfaceSpan{text: r.status, style: statusStyle},
 				))
 			} else {
-				left := "  " + boxStyle.Render(box) + " " + th.Fg(th.Text, r.label) + pad
+				left := "  " + boxStyle.Render(box) + " " + th.Fg(th.Text, labelText) + pad
 				line := left
 				if budget := innerW - ansi.Width(left); budget > 0 {
 					line += statusStyle.Render(ansi.Truncate(r.status, budget, "…"))
@@ -406,38 +443,26 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
-		// Mirror RenderCard's exact vertical budget so mic rows never clip into footer.
-		// Fixed non-device rows: General header (1) + 2 toggles (2) + spacer (1) + Microphone header (1) = 5.
-		footerNeed := len(footer)
-		if footerNeed > 0 {
-			footerNeed++
-		}
-		bodyBudget := max(1, CardBodyHeight(ctx.Viewport.Height, false, false)-footerNeed)
-		maxDevRows := min(6, max(0, bodyBudget-5))
 		if maxDevRows > 0 {
 			body = append(body, "")
 
-			p.visibleDevices = min(len(opts), maxDevRows)
-			p.clampDeviceScroll()
-			end := min(len(opts), p.deviceScroll+p.visibleDevices)
-
-			micHeader := "  " + th.Style().Fg(th.Muted).Bold().Render("Microphone")
+			devHeader := "  " + th.Style().Fg(th.Muted).Bold().Render("Input Device")
 			if p.state.DevicesLoading {
-				micHeader += "  " + th.Fg(th.Dim, "scanning…")
+				devHeader += "  " + th.Fg(th.Dim, "scanning…")
 			} else if len(opts) > p.visibleDevices {
-				micHeader += "  " + th.Fg(th.Dim, fmt.Sprintf("%d–%d of %d", p.deviceScroll+1, end, len(opts)))
+				devHeader += "  " + th.Fg(th.Dim, fmt.Sprintf("%d–%d of %d", p.deviceScroll+1, end, len(opts)))
 			}
-			body = append(body, ansi.Truncate(micHeader, innerW, "…"))
+			body = append(body, ansi.Truncate(devHeader, innerW, "…"))
 
 			for i := p.deviceScroll; i < end; i++ {
 				opt := opts[i]
 				rowIdx := voiceToggleCount + i
 				isSel := rowIdx == p.selected
 				isActive := opt.ID == p.state.InputDevice
-				radio := "○"
+				radio := "( )"
 				radioStyle := th.Style().Fg(th.Dim)
 				if isActive {
-					radio = "●"
+					radio = "(●)"
 					radioStyle = th.Style().Fg(th.Focus).Bold()
 				}
 				meta := opt.ID
@@ -447,19 +472,19 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 				if meta == opt.Label {
 					meta = ""
 				}
-				labelText := opt.Label
-				if meta != "" {
-					maxLabelW := max(labelCol, innerW-6-ansi.Width(meta)-2)
-					labelText = ansi.Truncate(labelText, maxLabelW, "…")
+				maxLabelW := max(1, labelCol-2)
+				if meta == "" {
+					maxLabelW = max(maxLabelW, innerW-6)
 				}
+				labelText := ansi.Truncate(opt.Label, maxLabelW, "…")
 				pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
 				p.rowY[bodyStartY+len(body)] = rowIdx
 				if isSel {
 					spans := []surfaceSpan{
 						{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-						{text: "  ", style: th.Style()},
+						{text: " ", style: th.Style()},
 						{text: radio, style: radioStyle},
-						{text: "  ", style: th.Style()},
+						{text: " ", style: th.Style()},
 						{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
 					}
 					if meta != "" {
@@ -470,7 +495,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 					}
 					body = append(body, renderSurfaceRow(th, innerW, spans...))
 				} else {
-					left := "   " + radioStyle.Render(radio) + "  " + th.Fg(th.Text, labelText)
+					left := "  " + radioStyle.Render(radio) + " " + th.Fg(th.Text, labelText)
 					line := left
 					if meta != "" {
 						line += pad
@@ -481,8 +506,6 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 					body = append(body, ansi.Truncate(line, innerW, "…"))
 				}
 			}
-		} else {
-			p.visibleDevices = 0
 		}
 
 		glyph := "○"
@@ -498,7 +521,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         glyph,
 			Title:         "Voice",
-			Tagline:       "Voice input, voice output & microphone",
+			Tagline:       "Input, output & device",
 			Focused:       p.focused,
 			Body:          body,
 			MinBodyHeight: len(body),

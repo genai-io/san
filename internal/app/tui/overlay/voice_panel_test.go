@@ -21,6 +21,7 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		RecorderBackend: "ffmpeg",
 		RecorderAvail:   true,
 		SpeakerAvail:    true,
+		SpeakerBackend:  "say",
 		DevicesLoaded:   true,
 		Devices: []VoiceDeviceOption{
 			{ID: ":0", Label: "MacBook Pro麦克风"},
@@ -53,10 +54,23 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 100, Height: 30}}
 
 	initial := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
-	for _, want := range []string{"Voice input", "Voice output", "Microphone", "System default", "MacBook Pro麦克风", "AirPods Pro", "● qwen3-omni-flash · ffmpeg"} {
+	for _, want := range []string{
+		"Input & Output",
+		"[ ] Voice input",
+		"qwen3-omni-flash · ffmpeg",
+		"[ ] Voice output",
+		"OS voice · say",
+		"Input Device",
+		"(●) System default",
+		"( ) MacBook Pro麦克风",
+		"( ) AirPods Pro",
+	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("expected %q in flat Voice card, got:\n%s", want, initial)
 		}
+	}
+	if strings.Contains(initial, "Tap Space") {
+		t.Fatalf("did not expect redundant hotkey instructions inside Voice card:\n%s", initial)
 	}
 
 	// Row 0 toggles Voice input.

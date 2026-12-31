@@ -108,6 +108,14 @@ func (s *OSSpeaker) Available() bool {
 	return ok
 }
 
+func (s *OSSpeaker) BackendName() string {
+	backend, _, _, ok := s.resolveCommand()
+	if !ok {
+		return ""
+	}
+	return backend
+}
+
 // Speak starts non-blocking TTS playback for text, atomically cancelling any
 // prior utterance. Text is fed strictly via stdin.
 func (s *OSSpeaker) Speak(ctx context.Context, text string) error {

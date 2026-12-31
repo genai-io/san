@@ -298,8 +298,12 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 		issue = missingRecorderHint()
 	}
 	spAvail := false
+	spBackend := ""
 	if sp := h.voiceSpeakerInstance(); sp != nil {
 		spAvail = sp.Available()
+		if named, ok := sp.(interface{ BackendName() string }); ok {
+			spBackend = named.BackendName()
+		}
 	}
 	devID := h.voiceInputDevice()
 	var opts []overlay.VoiceDeviceOption
@@ -315,6 +319,7 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 		RecorderBackend:  rec.BackendName(),
 		RecorderAvail:    recAvail,
 		SpeakerAvail:     spAvail,
+		SpeakerBackend:   spBackend,
 		InputDevice:      devID,
 		InputDeviceLabel: h.voiceInputDeviceLabel(devID),
 		InputDeviceEnv:   h.voiceInputDeviceEnv(),
