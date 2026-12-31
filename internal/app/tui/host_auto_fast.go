@@ -70,8 +70,17 @@ type autoFastState struct {
 	lastError            string
 	hadToolErrorThisTurn bool
 	steeredThisTurn      bool
+	turnStartedAt        time.Time
+	nowFn                func() time.Time
 	stats                autoRoutingStats
 	backendFactory       func(llm.ResolvedModel) auto.Backend
+}
+
+func (s *autoFastState) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
 }
 
 func (s *autoFastState) reset() {
@@ -80,14 +89,31 @@ func (s *autoFastState) reset() {
 	s.lastError = ""
 	s.hadToolErrorThisTurn = false
 	s.steeredThisTurn = false
+	s.turnStartedAt = time.Time{}
 	s.stats = autoRoutingStats{}
 	s.busySeq++
 	s.busyActive = false
 }
 
-func (s *autoFastState) startMainTurn() {
+func (s *autoFastState) clearTurnState() {
 	s.hadToolErrorThisTurn = false
 	s.steeredThisTurn = false
+	s.turnStartedAt = time.Time{}
+}
+
+func (s *autoFastState) startMainTurn() {
+	s.clearTurnState()
+	s.turnStartedAt = s.now()
+}
+
+func (s *autoFastState) turnElapsed() time.Duration {
+	if s.turnStartedAt.IsZero() {
+		return 0
+	}
+	if d := s.now().Sub(s.turnStartedAt); d > 0 {
+		return d
+	}
+	return 0
 }
 
 func (s *autoFastState) markSteered() {

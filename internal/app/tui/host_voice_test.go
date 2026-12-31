@@ -14,10 +14,13 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/command"
+	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/voice"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
@@ -1127,5 +1130,256 @@ func TestHostVoiceDeviceSelectionAndDeskIsolation(t *testing.T) {
 	msgEnv, isErrEnv := h.applyVoiceInputDevice(":1", false)
 	if !isErrEnv || !strings.Contains(msgEnv, "SAN_VOICE_INPUT=:3") {
 		t.Fatalf("expected SAN_VOICE_INPUT override warning, got (%q, %v)", msgEnv, isErrEnv)
+	}
+}
+
+type stubBriefer struct {
+	fn    func(context.Context, auto.BriefRequest) (string, error)
+	calls int
+}
+
+func (b *stubBriefer) Brief(ctx context.Context, req auto.BriefRequest) (string, error) {
+	b.calls++
+	if b.fn != nil {
+		return b.fn(ctx, req)
+	}
+	return "", nil
+}
+
+func enableVoiceSpeak(h *Host, on bool) {
+	snap := h.settings.Snapshot()
+	snap.Voice.Speak = &on
+	h.settings = setting.New(snap)
+}
+
+func TestHostProactiveVoiceBriefsAndBargeIn(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	sp := &stubVoiceSpeaker{avail: true}
+	h.autoVoice.speaker = sp
+
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	h.autoFast.nowFn = func() time.Time { return now }
+
+	var lastReq auto.BriefRequest
+	briefer := &stubBriefer{
+		fn: func(_ context.Context, req auto.BriefRequest) (string, error) {
+			lastReq = req
+			switch req.Kind {
+			case auto.BriefTurnDone:
+				return "Tests passed across 3 files.", nil
+			case auto.BriefTurnError:
+				return "Build failed on record.go.", nil
+			case auto.BriefPrompt:
+				return "Waiting for approval to run git push.", nil
+			default:
+				return "", nil
+			}
+		},
+	}
+	h.autoVoice.brieferFactory = func(llm.ResolvedModel) auto.Briefer { return briefer }
+
+	// Disabled by default (/voice speak off): zero briefer calls and zero speech.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(25 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if briefer.calls != 0 || len(sp.spoken) != 0 {
+		t.Fatalf("speak off must not fire proactive briefs: calls=%d spoken=%v", briefer.calls, sp.spoken)
+	}
+
+	enableVoiceSpeak(h, true)
+
+	// Short clean turn (<15s) does not fire a completion brief.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(5 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if briefer.calls != 0 || len(sp.spoken) != 0 {
+		t.Fatalf("short clean turn must not fire brief: calls=%d spoken=%v", briefer.calls, sp.spoken)
+	}
+
+	// Long clean turn (>=15s) fires BriefTurnDone via System 1 and speaks it.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(20 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if briefer.calls != 1 || lastReq.Kind != auto.BriefTurnDone || len(sp.spoken) != 1 || sp.spoken[0] != "Tests passed across 3 files." {
+		t.Fatalf("unexpected long-turn brief: calls=%d kind=%q spoken=%v", briefer.calls, lastReq.Kind, sp.spoken)
+	}
+
+	// Short failing turn still fires BriefTurnError immediately.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(2 * time.Second)
+	h.finishStreaming(errors.New("upstream 502"), core.Result{StopReason: core.StopError})
+	if briefer.calls != 2 || lastReq.Kind != auto.BriefTurnError || len(sp.spoken) != 2 || sp.spoken[1] != "Build failed on record.go." {
+		t.Fatalf("unexpected error brief: calls=%d kind=%q spoken=%v", briefer.calls, lastReq.Kind, sp.spoken)
+	}
+
+	// Canceled turn never fires a proactive brief.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(30 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopCanceled})
+	if briefer.calls != 2 || len(sp.spoken) != 2 {
+		t.Fatalf("canceled turn must not fire brief: calls=%d spoken=%v", briefer.calls, sp.spoken)
+	}
+
+	// Docked approval prompt fires BriefPrompt with PromptSummary.
+	approval := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName: "Bash",
+		BashMeta: &perm.BashMetadata{Command: "git push"},
+	}, func(overlay.ApprovalChoice) {})
+	h.showDockedPrompt(approval)
+	if briefer.calls != 3 || lastReq.Kind != auto.BriefPrompt || !strings.Contains(lastReq.PromptSummary, "git push") || len(sp.spoken) != 3 || sp.spoken[2] != "Waiting for approval to run git push." {
+		t.Fatalf("unexpected approval brief: calls=%d kind=%q summary=%q spoken=%v", briefer.calls, lastReq.Kind, lastReq.PromptSummary, sp.spoken)
+	}
+
+	// Any keypress triggers instant barge-in (stops playback and bumps briefSeq).
+	stopsBefore := sp.stops
+	seqBefore := h.autoVoice.briefSeq
+	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'a'})
+	if sp.stops <= stopsBefore || h.autoVoice.briefSeq == seqBefore {
+		t.Fatalf("keypress did not barge in: stops %d->%d, seq %d->%d", stopsBefore, sp.stops, seqBefore, h.autoVoice.briefSeq)
+	}
+
+	// Clearing the prompt dismisses it and falls back cleanly when briefer errors on a question prompt.
+	h.clearDockedPrompt()
+	briefer.fn = func(context.Context, auto.BriefRequest) (string, error) {
+		return "", errors.New("fast model unavailable")
+	}
+	question := overlay.NewQuestion(&tool.QuestionRequest{
+		Questions: []tool.Question{{Question: "Keep existing schema?"}},
+	}, func(*tool.QuestionResponse) {})
+	h.showDockedPrompt(question)
+	if len(sp.spoken) != 4 || sp.spoken[3] != "Waiting for user answer: Keep existing schema?" {
+		t.Fatalf("expected deterministic fallback brief on error, got spoken=%v", sp.spoken)
+	}
+	h.clearDockedPrompt()
+
+	// Voice recording active suppresses proactive briefs.
+	h.autoVoice.phase = voiceRecording
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(25 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if len(sp.spoken) != 4 {
+		t.Fatalf("recording active must suppress proactive briefs: spoken=%v", sp.spoken)
+	}
+	h.autoVoice.phase = voiceIdle
+
+	// Fixed-model (non-Auto) /voice speak on still speaks deterministic fallback with zero LLM calls.
+	h.autoVoice.brieferFactory = nil
+	h.activeRoute = ""
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(20 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if len(sp.spoken) != 5 || sp.spoken[4] != "Finished after 20 seconds." {
+		t.Fatalf("expected non-Auto deterministic fallback brief, got spoken=%v", sp.spoken)
+	}
+
+	// Empty StopReason (e.g. outbox close) never triggers BriefTurnDone.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(25 * time.Second)
+	h.finishStreaming(nil, core.Result{})
+	if len(sp.spoken) != 5 {
+		t.Fatalf("empty StopReason must not trigger BriefTurnDone: spoken=%v", sp.spoken)
+	}
+
+	// StopError with nil stopErr still triggers BriefTurnError.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(2 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopError, StopDetail: "rate limited"})
+	if len(sp.spoken) != 6 || sp.spoken[5] != "Turn failed: rate limited." {
+		t.Fatalf("expected StopError brief, got spoken=%v", sp.spoken)
+	}
+
+	// SecretPrompt fires safe BriefPrompt without exposing secret input, and programmatic
+	// clearDockedPrompt stops already-playing prompt TTS.
+	secret := overlay.NewSecretPrompt("Enter API token", func(string, bool) {})
+	h.showDockedPrompt(secret)
+	if len(sp.spoken) != 7 || !strings.Contains(sp.spoken[6], "secret input") {
+		t.Fatalf("expected safe secret prompt brief, got spoken=%v", sp.spoken)
+	}
+	stopsBeforeClear := sp.stops
+	h.clearDockedPrompt()
+	if sp.stops <= stopsBeforeClear || h.autoVoice.speechActive {
+		t.Fatalf("clearDockedPrompt must stop active prompt TTS: stops %d->%d active=%v", stopsBeforeClear, sp.stops, h.autoVoice.speechActive)
+	}
+
+	// Remote/worker approval includes CallerAgent in PromptSummary.
+	remoteApproval := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName:    "Bash",
+		CallerAgent: "api-worker",
+		BashMeta:    &perm.BashMetadata{Command: "deploy.sh"},
+	}, func(overlay.ApprovalChoice) {})
+	h.showDockedPrompt(remoteApproval)
+	if len(sp.spoken) != 8 || !strings.Contains(sp.spoken[7], "api-worker") {
+		t.Fatalf("expected remote approval brief with caller agent, got spoken=%v", sp.spoken)
+	}
+	h.clearDockedPrompt()
+
+	// Queued follow-up suppresses BriefTurnDone.
+	h.pendingQueue.push("next step", nil)
+	h.maybeSpeakProactiveBrief(auto.BriefRequest{Kind: auto.BriefTurnDone, Elapsed: 20 * time.Second})
+	if len(sp.spoken) != 8 {
+		t.Fatalf("queued follow-up must suppress BriefTurnDone: spoken=%v", sp.spoken)
+	}
+	h.pendingQueue = promptQueue{}
+
+	// Async engine path: keypress barge-in cancels in-flight Brief context before delivery,
+	// and direct speakVoiceReply preempts any in-flight proactive brief.
+	h.engine = tui.New(tui.Options{})
+	h.running.Store(true)
+	defer h.running.Store(false)
+	startedCh := make(chan struct{}, 2)
+	canceledCh := make(chan struct{}, 2)
+	h.autoVoice.brieferFactory = func(llm.ResolvedModel) auto.Briefer {
+		return &stubBriefer{
+			fn: func(ctx context.Context, _ auto.BriefRequest) (string, error) {
+				startedCh <- struct{}{}
+				<-ctx.Done()
+				canceledCh <- struct{}{}
+				return "", ctx.Err()
+			},
+		}
+	}
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(20 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	select {
+	case <-startedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async Brief to start")
+	}
+	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'x'})
+	select {
+	case <-canceledCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("keypress barge-in did not cancel in-flight async Brief context")
+	}
+
+	// Direct speakVoiceReply preempts an in-flight proactive brief.
+	h.streaming = true
+	h.autoFast.startMainTurn()
+	now = now.Add(20 * time.Second)
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	select {
+	case <-startedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for second async Brief to start")
+	}
+	h.speakVoiceReply("Direct fast answer.")
+	select {
+	case <-canceledCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("speakVoiceReply did not preempt in-flight async Brief")
+	}
+	if len(sp.spoken) != 9 || sp.spoken[8] != "Direct fast answer." {
+		t.Fatalf("expected direct voice reply spoken, got spoken=%v", sp.spoken)
 	}
 }

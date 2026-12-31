@@ -30,15 +30,16 @@ const (
 // spaceStopDebounce ignores initial OS key-repeat events if a user holds Space
 // slightly too long when starting Tap-to-Talk; Enter/Ctrl+Y/Esc still act immediately.
 const (
-	spaceStopDebounce     = 350 * time.Millisecond
-	voiceTickInterval     = 80 * time.Millisecond
-	voiceSpeechThreshold  = 0.12
-	voiceSilenceWarnAfter = 2500 * time.Millisecond
-	voiceCountdownWindow  = 10 * time.Second
-	voiceMeterAttack      = 0.55
-	voiceMeterRelease     = 0.35
-	voiceMeterDecay       = 0.78
-	voiceMeterFloor       = 0.02
+	spaceStopDebounce            = 350 * time.Millisecond
+	voiceTickInterval            = 80 * time.Millisecond
+	voiceSpeechThreshold         = 0.12
+	voiceSilenceWarnAfter        = 2500 * time.Millisecond
+	voiceCountdownWindow         = 10 * time.Second
+	voiceMeterAttack             = 0.55
+	voiceMeterRelease            = 0.35
+	voiceMeterDecay              = 0.78
+	voiceMeterFloor              = 0.02
+	defaultProactiveBriefMinTurn = 15 * time.Second
 )
 
 var (
@@ -61,10 +62,15 @@ type autoVoiceState struct {
 	tickerStop   chan struct{}
 	cancel       context.CancelFunc
 
-	recorder     voice.Recorder
-	transcriber  voice.Transcriber
-	audioDecider auto.AudioDecider
-	speaker      voice.Speaker
+	recorder       voice.Recorder
+	transcriber    voice.Transcriber
+	audioDecider   auto.AudioDecider
+	speaker        voice.Speaker
+	speechActive   bool
+	brieferFactory func(llm.ResolvedModel) auto.Briefer
+	briefMinTurn   time.Duration
+	briefSeq       uint64
+	briefCancel    context.CancelFunc
 
 	cachedDevices  []voice.InputDevice
 	devicesLoaded  bool
@@ -184,21 +190,158 @@ func (h *Host) voiceSpeakerInstance() voice.Speaker {
 	return h.autoVoice.speaker
 }
 
+func (h *Host) cancelProactiveBrief() {
+	h.autoVoice.briefSeq++
+	if h.autoVoice.briefCancel != nil {
+		h.autoVoice.briefCancel()
+		h.autoVoice.briefCancel = nil
+	}
+}
+
 func (h *Host) stopVoiceSpeech() {
+	h.cancelProactiveBrief()
+	h.autoVoice.speechActive = false
 	if h.autoVoice.speaker != nil {
 		h.autoVoice.speaker.Stop()
 	}
+}
+
+func (h *Host) bargeInVoiceSpeech() {
+	if h.autoVoice.speechActive {
+		h.stopVoiceSpeech()
+		return
+	}
+	if h.autoVoice.briefCancel != nil {
+		h.cancelProactiveBrief()
+	}
+}
+
+func (h *Host) proactiveBriefMinTurn() time.Duration {
+	if h.autoVoice.briefMinTurn > 0 {
+		return h.autoVoice.briefMinTurn
+	}
+	return defaultProactiveBriefMinTurn
+}
+
+func (h *Host) resolveVoiceBriefer() auto.Briefer {
+	if h.autoVoice.brieferFactory != nil {
+		target, _ := h.resolveFastTarget()
+		return h.autoVoice.brieferFactory(target)
+	}
+	if !h.autoFastEnabled() {
+		return nil
+	}
+	target, ok := h.resolveFastTarget()
+	if !ok {
+		return nil
+	}
+	if br, ok := h.fastBackend(target).(auto.Briefer); ok {
+		return br
+	}
+	return nil
+}
+
+func (h *Host) maybeSpeakProactiveBrief(req auto.BriefRequest) {
+	if !h.voiceSpeakEnabled() || h.autoVoice.phase != voiceIdle {
+		return
+	}
+	sp := h.voiceSpeakerInstance()
+	if sp == nil || !sp.Available() {
+		return
+	}
+	switch req.Kind {
+	case auto.BriefTurnDone:
+		if req.Elapsed < h.proactiveBriefMinTurn() || h.pendingQueue.len() > 0 || h.promptActive() {
+			return
+		}
+	case auto.BriefPrompt:
+		if strings.TrimSpace(req.PromptSummary) == "" {
+			return
+		}
+	case auto.BriefTurnError:
+		// Always eligible regardless of turn duration.
+	default:
+		return
+	}
+
+	h.cancelProactiveBrief()
+	seq := h.autoVoice.briefSeq
+	req.Snapshot = h.buildFastSnapshot(req.Kind == auto.BriefPrompt)
+	if req.Kind == auto.BriefPrompt && req.Snapshot.BlockedPrompt == "" {
+		req.Snapshot.BlockedPrompt = req.PromptSummary
+	}
+
+	briefer := h.resolveVoiceBriefer()
+	if briefer == nil {
+		h.speakVoiceReply(auto.FallbackBrief(req))
+		return
+	}
+
+	briefCtx, cancel := context.WithCancel(h.sessionBackgroundContext())
+	h.autoVoice.briefCancel = cancel
+	async := h.isRunning() && h.engine != nil
+	engine := h.engine
+	owner := h.session
+
+	deliver := func(text string) {
+		if seq != h.autoVoice.briefSeq || h.session != owner {
+			return
+		}
+		h.autoVoice.briefCancel = nil
+		if !h.voiceSpeakEnabled() || h.autoVoice.phase != voiceIdle {
+			return
+		}
+		switch req.Kind {
+		case auto.BriefPrompt:
+			if !h.promptActive() {
+				return
+			}
+		case auto.BriefTurnDone, auto.BriefTurnError:
+			if h.streaming || h.promptActive() {
+				return
+			}
+		}
+		h.speakVoiceReply(text)
+	}
+
+	run := func() {
+		defer cancel()
+		text, err := briefer.Brief(briefCtx, req)
+		if briefCtx.Err() != nil {
+			return
+		}
+		if err != nil || strings.TrimSpace(text) == "" {
+			text = auto.FallbackBrief(req)
+		}
+		if async {
+			if !h.isRunning() {
+				return
+			}
+			engine.Update(func() { deliver(text) })
+			return
+		}
+		deliver(text)
+	}
+
+	if !async {
+		run()
+		return
+	}
+	go run()
 }
 
 func (h *Host) speakVoiceReply(text string) {
 	if !h.voiceSpeakEnabled() || strings.TrimSpace(text) == "" {
 		return
 	}
+	h.cancelProactiveBrief()
 	sp := h.voiceSpeakerInstance()
 	if !sp.Available() {
 		return
 	}
-	_ = sp.Speak(h.sessionBackgroundContext(), text)
+	if err := sp.Speak(h.sessionBackgroundContext(), text); err == nil {
+		h.autoVoice.speechActive = true
+	}
 }
 
 func (h *Host) voiceUnavailableReason() string {

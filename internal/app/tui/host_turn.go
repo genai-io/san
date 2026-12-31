@@ -11,6 +11,7 @@ import (
 
 	apphook "github.com/genai-io/san/internal/app/hook"
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/persona"
@@ -665,7 +666,7 @@ func (h *Host) Interrupt() {
 	}
 	h.streaming = false
 	h.autoFast.clearLiveTool("")
-	h.autoFast.startMainTurn()
+	h.autoFast.clearTurnState()
 	h.restoreThinkingKeywordOverride()
 	if !h.voiceWaitActive() {
 		h.view.Wait.Stop()
@@ -1368,6 +1369,8 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 		}
 	}
 	wasStreaming := h.streaming
+	turnElapsed := h.autoFast.turnElapsed()
+	h.autoFast.turnStartedAt = time.Time{}
 	h.streaming = false
 	if wasStreaming {
 		h.routeState.TurnCount++
@@ -1435,10 +1438,32 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	if result.StopReason == core.StopCanceled && h.drainPendingQueue() {
 		return
 	}
+	if wasStreaming && turnFailed {
+		errDetail := result.StopDetail
+		if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
+			errDetail = stopErr.Error()
+		}
+		if errDetail == "" {
+			errDetail = h.autoFast.lastError
+		}
+		h.maybeSpeakProactiveBrief(auto.BriefRequest{
+			Kind:        auto.BriefTurnError,
+			Elapsed:     turnElapsed,
+			ErrorDetail: errDetail,
+		})
+	}
 	if stopErr == nil && result.StopReason != "" {
 		if h.autopilotContinue(result) {
 			return
 		}
+	}
+	if wasStreaming && !turnFailed && stopErr == nil && result.StopReason != "" && result.StopReason != core.StopCanceled {
+		h.maybeSpeakProactiveBrief(auto.BriefRequest{
+			Kind:    auto.BriefTurnDone,
+			Elapsed: turnElapsed,
+		})
+	}
+	if stopErr == nil && result.StopReason != "" {
 		h.runTurnIdleHooks(result)
 		return
 	}

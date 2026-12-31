@@ -3,6 +3,7 @@ package auto
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/genai-io/san/internal/core"
@@ -18,11 +19,12 @@ const (
 
 // TextBackend implements Backend over a low-latency text llm.Client.
 type TextBackend struct {
-	Client      *llm.Client
-	Session     *session.Session
-	IdleTimeout time.Duration
-	BusyTimeout time.Duration
-	MaxTokens   int
+	Client       *llm.Client
+	Session      *session.Session
+	IdleTimeout  time.Duration
+	BusyTimeout  time.Duration
+	BriefTimeout time.Duration
+	MaxTokens    int
 }
 
 func (b *TextBackend) DecideIdle(ctx context.Context, req IdleRequest, cb StreamCallbacks) (Decision, error) {
@@ -45,6 +47,45 @@ func (b *TextBackend) DecideBusy(ctx context.Context, req BusyRequest, cb Stream
 	}
 	sysPrompt, userPrompt := BuildBusyPrompts(req)
 	return b.run(ctx, modeBusy, 0, timeout, sysPrompt, userPrompt, cb)
+}
+
+func (b *TextBackend) Brief(ctx context.Context, req BriefRequest) (string, error) {
+	if b == nil || b.Client == nil {
+		return "", errors.New("auto: no fast client configured")
+	}
+	timeout := b.BriefTimeout
+	if timeout <= 0 {
+		timeout = DefaultBriefTimeout
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var recording *session.Completion
+	var admission []llm.CompletionAdmission
+	if b.Session != nil {
+		recording = b.Session.Completion(session.PurposeFast)
+		if adm := recording.Admission(); adm != nil {
+			admission = append(admission, adm)
+		}
+	}
+	if recording != nil {
+		defer func() { _ = recording.Close() }()
+	}
+
+	sysPrompt, userPrompt := BuildBriefPrompts(req)
+	var out strings.Builder
+	_, err := b.Client.StreamCompleteUncached(
+		callCtx,
+		sysPrompt,
+		[]core.Message{core.UserMessage(userPrompt, nil)},
+		briefMaxTokens,
+		func(delta string) { out.WriteString(delta) },
+		admission...,
+	)
+	if err != nil {
+		return "", err
+	}
+	return cleanBriefOutput(out.String()), nil
 }
 
 func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, timeout time.Duration, sysPrompt, userPrompt string, cb StreamCallbacks) (Decision, error) {
