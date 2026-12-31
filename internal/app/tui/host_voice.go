@@ -223,7 +223,7 @@ func (h *Host) voiceCapabilityHint() string {
 	if _, ok := h.resolveFastTarget(); !ok {
 		return "Voice requires an audio-capable Fast model (System 1). Configure one in /models → Auto."
 	}
-	return "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice."
+	return "Current Fast model (System 1) is text-only. Pick an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto to enable voice."
 }
 
 func (h *Host) loadVoiceDevicesAsync(panel *overlay.VoicePanel) {
