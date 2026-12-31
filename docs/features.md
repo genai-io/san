@@ -99,7 +99,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Connections and model selection -> Fast (System 1) triage & routing -> Reasoning (System 2) runtime`
 
-- [Tap-to-Talk voice](guides/slash-commands.md) — Open `/voice` (or run `/voice on`) when Auto mode uses an audio-capable `models.fast` (Gemini API or Vertex AI). When enabled, the status bar displays a persistent `◉ voice` badge and an empty input shows an inline `Tap Space to speak, or type a message…` prompt. Tap `Space` when empty — or press `Ctrl+Y` anytime while preserving a draft — to record, then tap `Space`/`Enter` to send (`Tab` edit in input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice` or `/voice speak on`.
+- [Tap-to-Talk voice](guides/slash-commands.md) — Open `/voice` (or run `/voice on`) when Auto mode uses an audio-capable `models.fast` (Gemini API or Vertex AI), and pick a microphone via `/voice device` (or inside `/voice`). When enabled, the status bar displays a persistent `◉ voice` badge and an empty input shows an inline `Tap Space to speak, or type a message…` prompt. Tap `Space` when empty — or press `Ctrl+Y` anytime while preserving a draft — to record, then tap `Space`/`Enter` to send (`Tab` edit in input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice` or `/voice speak on`.
 
   `/voice on -> Space (empty) or Ctrl+Y capture -> single-hop Gemini audio triage -> fast reply or System 2 turn`
 

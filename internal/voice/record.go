@@ -23,13 +23,30 @@ var dshowAudioDeviceRe = regexp.MustCompile(`"([^"]+)"\s*\(audio\)`)
 // OSRecorder captures 16kHz mono 16-bit PCM WAV using lightweight OS CLI tools
 // (sox `rec`, `ffmpeg`, or Linux `arecord`) without introducing cgo.
 type OSRecorder struct {
-	GOOS     string
-	LookPath func(string) (string, error)
-	InputDev string
+	GOOS            string
+	LookPath        func(string) (string, error)
+	InputDev        string
+	ConfiguredInput func() string
 	// ProbeWindowsDevice optionally overrides dshow audio device discovery in tests.
 	ProbeWindowsDevice func(ffmpegBin string) (string, error)
 	// HasPulseAudio optionally overrides Linux PulseAudio socket detection in tests.
 	HasPulseAudio func() bool
+	// RunProbe optionally overrides device-list command execution in tests.
+	RunProbe func(ctx context.Context, bin string, args ...string) ([]byte, error)
+}
+
+func (r *OSRecorder) effectiveInputDev() string {
+	if r != nil {
+		if dev := strings.TrimSpace(r.InputDev); dev != "" {
+			return dev
+		}
+		if r.ConfiguredInput != nil {
+			if dev := strings.TrimSpace(r.ConfiguredInput()); dev != "" {
+				return dev
+			}
+		}
+	}
+	return ""
 }
 
 func NewOSRecorder() *OSRecorder {
@@ -55,12 +72,12 @@ func (r *OSRecorder) lookPath(bin string) (string, error) {
 }
 
 func (r *OSRecorder) Available() bool {
-	_, _, _, err := r.buildCommand("")
+	_, _, _, _, err := r.buildCommand("")
 	return err == nil
 }
 
 func (r *OSRecorder) BackendName() string {
-	name, _, _, err := r.buildCommand("")
+	name, _, _, _, err := r.buildCommand("")
 	if err != nil {
 		return ""
 	}
@@ -107,24 +124,25 @@ func (r *OSRecorder) probeWindowsAudioDevice(ffmpegBin string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy").CombinedOutput()
-	if m := dshowAudioDeviceRe.FindSubmatch(out); len(m) >= 2 && len(m[1]) > 0 {
-		return "audio=" + string(m[1]), nil
+	if devs := ParseDShowAudioDevices(out); len(devs) > 0 {
+		return devs[0].ID, nil
 	}
 	return "", errors.New("no Windows DirectShow microphone found; set SAN_VOICE_INPUT=\"audio=<device name>\"")
 }
 
-func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, args []string, err error) {
+func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, args []string, extraEnv []string, err error) {
 	goos := r.goos()
+	inputDev := r.effectiveInputDev()
 	switch goos {
 	case "windows":
 		// On Windows, prefer ffmpeg because stdin "q\n" flushes WAV headers
 		// cleanly whereas os.Interrupt is unsupported for child processes.
 		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
-			dev := r.InputDev
+			dev := inputDev
 			if dev == "" && outPath != "" {
 				dev, err = r.probeWindowsAudioDevice(p)
 				if err != nil {
-					return "", "", nil, err
+					return "", "", nil, nil, err
 				}
 			}
 			return "ffmpeg", p, []string{
@@ -132,53 +150,83 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				"-f", "dshow", "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
 				"-flush_packets", "1", outPath,
-			}, nil
+			}, nil, nil
 		}
-		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
+		return "", "", nil, nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
 
 	case "linux":
-		if r.InputDev == "" {
+		if inputDev == "" {
 			if p, lerr := r.lookPath("rec"); lerr == nil {
-				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil, nil
 			}
-			// Prefer arecord when no custom ffmpeg device is requested because
+			// Prefer arecord when no custom device is requested because
 			// ALSA works on both PipeWire/PulseAudio and ALSA-only hosts.
 			if p, lerr := r.lookPath("arecord"); lerr == nil {
-				return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
+				return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil, nil
 			}
+			if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
+				format := "pulse"
+				if !r.hasPulseAudio() {
+					format = "alsa"
+				}
+				return "ffmpeg", p, []string{
+					"-hide_banner", "-loglevel", "error", "-y",
+					"-f", format, "-i", "default",
+					"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+					"-flush_packets", "1", outPath,
+				}, nil, nil
+			}
+			return "", "", nil, nil, errors.New("no microphone recorder found; install sox, alsa-utils (arecord), or ffmpeg")
 		}
-		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
-			dev := r.InputDev
-			if dev == "" {
-				dev = "default"
+
+		// Explicit ALSA device (e.g. plughw:1,0): prefer arecord -D or ffmpeg -f alsa.
+		if isALSADeviceName(inputDev) {
+			if p, lerr := r.lookPath("arecord"); lerr == nil {
+				return "arecord", p, []string{"-D", inputDev, "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil, nil
 			}
+			if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
+				return "ffmpeg", p, []string{
+					"-hide_banner", "-loglevel", "error", "-y",
+					"-f", "alsa", "-i", inputDev,
+					"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+					"-flush_packets", "1", outPath,
+				}, nil, nil
+			}
+			return "", "", nil, nil, errors.New("selecting an ALSA microphone requires arecord (alsa-utils) or ffmpeg")
+		}
+
+		// Explicit PulseAudio/PipeWire source name (or custom ffmpeg device).
+		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
 			format := "pulse"
-			if isALSADeviceName(dev) || !r.hasPulseAudio() {
+			if !r.hasPulseAudio() && strings.EqualFold(inputDev, "default") {
 				format = "alsa"
 			}
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", format, "-i", dev,
+				"-f", format, "-i", inputDev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
 				"-flush_packets", "1", outPath,
-			}, nil
+			}, nil, nil
 		}
-		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+		if r.hasPulseAudio() {
+			pulseEnv := []string{"PULSE_SOURCE=" + inputDev}
+			if p, lerr := r.lookPath("rec"); lerr == nil {
+				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, pulseEnv, nil
+			}
+			if p, lerr := r.lookPath("arecord"); lerr == nil {
+				return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, pulseEnv, nil
+			}
 		}
-		if p, lerr := r.lookPath("arecord"); lerr == nil {
-			return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
-		}
-		return "", "", nil, errors.New("no microphone recorder found; install sox, alsa-utils (arecord), or ffmpeg")
+		return "", "", nil, nil, errors.New("selecting a PulseAudio microphone requires ffmpeg or a running PulseAudio/PipeWire server")
 
 	default: // darwin and other Unix
-		if r.InputDev == "" {
+		if inputDev == "" {
 			if p, lerr := r.lookPath("rec"); lerr == nil {
-				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil, nil
 			}
 		}
 		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
-			dev := r.InputDev
+			dev := inputDev
 			if dev == "" {
 				dev = ":default"
 			}
@@ -187,12 +235,15 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				"-f", "avfoundation", "-i", dev,
 				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
 				"-flush_packets", "1", outPath,
-			}, nil
+			}, nil, nil
+		}
+		if inputDev != "" {
+			return "", "", nil, nil, errors.New("selecting a specific microphone on macOS requires ffmpeg (`brew install ffmpeg`); reset via `/voice device reset` to use sox with the system default")
 		}
 		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+			return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil, nil
 		}
-		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
+		return "", "", nil, nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
 	}
 }
 
@@ -204,7 +255,7 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 	outPath := tmp.Name()
 	_ = tmp.Close()
 
-	backend, bin, args, err := r.buildCommand(outPath)
+	backend, bin, args, extraEnv, err := r.buildCommand(outPath)
 	if err != nil {
 		_ = os.Remove(outPath)
 		return nil, err
@@ -214,6 +265,9 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 	// can gracefully flush the WAV header ("q\n"/SIGINT) before recCtx SIGKILLs.
 	recCtx, cancel := context.WithTimeout(ctx, MaxVoiceRecordDuration+recordContextGrace)
 	cmd := exec.CommandContext(recCtx, bin, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 

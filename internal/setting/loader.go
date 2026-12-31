@@ -353,6 +353,14 @@ func UpdateVoiceSpeakAt(speak bool, scope Scope) error {
 	})
 }
 
+// UpdateVoiceInputDeviceAt persists voice.inputDevice at scope. Passing empty
+// resets to the OS default microphone.
+func UpdateVoiceInputDeviceAt(device string, scope Scope) error {
+	return updateSettingsFile(scope, func(d *Data) {
+		d.Voice.InputDevice = strings.TrimSpace(device)
+	})
+}
+
 // UpdateModelSlotAt persists one slot assignment under settings.models at scope.
 // Passing a zero ModelConfig deletes the slot override.
 func UpdateModelSlotAt(slot ModelSlot, cfg ModelConfig, scope Scope) error {

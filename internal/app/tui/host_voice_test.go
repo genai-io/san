@@ -1024,3 +1024,99 @@ func TestHostVoiceLiveLevelMeterAndSilenceHint(t *testing.T) {
 		t.Fatal("session without LevelReader should stay Listening…")
 	}
 }
+
+type stubDeviceVoiceRecorder struct {
+	stubVoiceRecorder
+	devices []voice.InputDevice
+	listErr error
+	lists   int
+}
+
+func (r *stubDeviceVoiceRecorder) ListInputDevices(context.Context) ([]voice.InputDevice, error) {
+	r.lists++
+	return r.devices, r.listErr
+}
+
+func TestHostVoiceDeviceSelectionAndDeskIsolation(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	h.engine = tui.New(tui.Options{})
+	rec := &stubDeviceVoiceRecorder{
+		stubVoiceRecorder: stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}},
+		devices: []voice.InputDevice{
+			{ID: ":0", Label: "Built-in Mic"},
+			{ID: ":1", Label: "AirPods Pro"},
+		},
+	}
+	h.autoVoice.recorder = rec
+
+	// Startup / building panel state must not probe devices.
+	_ = h.buildVoicePanelState("", false)
+	if rec.lists != 0 {
+		t.Fatalf("buildVoicePanelState probed devices eagerly: lists=%d", rec.lists)
+	}
+
+	// /voice device :1 persists to user settings and updates suggestion description.
+	h.handleVoiceCommand("device :1")
+	if got := h.voiceInputDevice(); got != ":1" {
+		t.Fatalf("voiceInputDevice() = %q, want :1", got)
+	}
+	if desc := h.voiceSuggestionDescription("/voice device", ""); !strings.Contains(desc, ":1") {
+		t.Fatalf("/voice device suggestion desc = %q, want :1", desc)
+	}
+
+	// /voice device opens picker overlay and loads devices on demand.
+	h.handleVoiceCommand("device")
+	if rec.lists != 1 || h.activeOverlay == nil {
+		t.Fatalf("expected /voice device to probe once and open overlay, lists=%d overlay=%v", rec.lists, h.activeOverlay != nil)
+	}
+	if got := h.voiceInputDeviceLabel(":1"); got != "AirPods Pro" {
+		t.Fatalf("label after load = %q, want AirPods Pro", got)
+	}
+
+	// /voice device reset clears back to system default.
+	h.handleVoiceCommand("device reset")
+	if got := h.voiceInputDevice(); got != "" {
+		t.Fatalf("after reset voiceInputDevice() = %q, want empty", got)
+	}
+
+	// Desk isolates voice.inputDevice from trusted project settings.
+	h.runOpts.DeskMode = setting.DeskModeHost
+	if err := setting.UpdateVoiceInputDeviceAt(":0", setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateVoiceInputDeviceAt: %v", err)
+	}
+	projDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projDir, ".san"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, ".san", "settings.json"), []byte(`{"voice":{"inputDevice":":9"}}`), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	setting.TrustWorkspaceForSession(projDir)
+	reloaded, err := setting.LoadForCwd(projDir)
+	if err != nil {
+		t.Fatalf("LoadForCwd: %v", err)
+	}
+	if reloaded.Voice.InputDeviceID() != ":9" {
+		t.Fatalf("expected trusted project override :9 in merged settings, got %q", reloaded.Voice.InputDeviceID())
+	}
+	h.settings = setting.New(reloaded)
+	if got := h.voiceInputDevice(); got != ":0" {
+		t.Fatalf("Desk leaked project voice.inputDevice override: got %q, want :0", got)
+	}
+
+	// Non-Desk project override warning when resetting device back to default.
+	h.runOpts.DeskMode = ""
+	h.cwd = projDir
+	msgProj, isErrProj := h.applyVoiceInputDevice("", false)
+	if !isErrProj || !strings.Contains(msgProj, "project settings") {
+		t.Fatalf("expected project override warning on reset, got (%q, %v)", msgProj, isErrProj)
+	}
+
+	// SAN_VOICE_INPUT override warning when saving a device in user settings.
+	h.cwd = t.TempDir()
+	t.Setenv("SAN_VOICE_INPUT", ":3")
+	msgEnv, isErrEnv := h.applyVoiceInputDevice(":1", false)
+	if !isErrEnv || !strings.Contains(msgEnv, "SAN_VOICE_INPUT=:3") {
+		t.Fatalf("expected SAN_VOICE_INPUT override warning, got (%q, %v)", msgEnv, isErrEnv)
+	}
+}

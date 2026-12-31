@@ -177,6 +177,17 @@ func (s *Settings) VoiceSpeak() bool {
 	return s.data != nil && s.data.Voice.SpeakEnabled()
 }
 
+// VoiceInputDevice returns the configured microphone input device, or empty for
+// the OS default.
+func (s *Settings) VoiceInputDevice() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.data == nil {
+		return ""
+	}
+	return s.data.Voice.InputDeviceID()
+}
+
 // ModelConfigFor returns the effective ModelConfig for slot.
 func (s *Settings) ModelConfigFor(slot ModelSlot) ModelConfig {
 	s.mu.RLock()
