@@ -11,7 +11,7 @@
 - [会话、任务与自动化](#会话任务与自动化)：恢复会话、安排定时提示、查看后台任务。
 - [工具与扩展](#工具与扩展)：使用技能、插件、MCP、钩子和命令。
 - [模型、行为与权限](#模型行为与权限)：选择模型，配置代理能做什么。
-- [交互与检查](#交互与检查)：从终端或 ACP 客户端使用 San，用 Inspector 回看运行记录。
+- [交互与检查](#交互与检查)：通过终端、语音模式或 ACP 使用 San，用 Inspector 回看运行记录。
 
 尚未上线的想法单列在[设计构想](#设计构想)。
 
@@ -91,13 +91,13 @@
 
 ## 模型、行为与权限
 
-- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接、具体模型以及 **Auto** 模式（`Fast model (System 1)` → `Reasoning models (System 2)` + 可编辑 `Switch rule`）。在 Auto 模式下，`models.fast` 直接快答无需工具的简单问题、在 System 2 忙碌时分流插话，并按热缓存粘性在 `settings.auto` 池中路由编码任务。
+- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接、具体模型、角色槽位以及 Auto 池配置。
 
-  `连接与模型选择 -> Fast (System 1) 快答与路由 -> Reasoning (System 2) 主运行时`
+  `连接与凭据 -> 具体模型或 Auto 池 -> 代理运行时`
 
-- [轻按语音输入（Tap-to-Talk Voice）](guides/slash-commands.md) —— 在 Auto 模式且 `models.fast` 为支持原生音频的模型（Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）时，运行 `/voice` 打开语音面板（或直接运行 `/voice on`）开启语音模式，并可通过 `/voice device` 或面板内选择麦克风设备。开启后，底部状态栏常驻 `◉ voice` 状态徽章，空输入框在光标处直接内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（或随时按 `Ctrl+Y` 保留草稿）开始录音，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消）。发送走单跳多模态音频直出（一次完成转写与 System 1 决策）；回复默认安静文字输出，可在 `/voice` 面板或通过 `/voice speak on` 按需开启朗读。
+- [模型路由（Model routing）](concepts/auto-voice-system.md) —— 采用 **Talker-Reasoner（System 1 / System 2 双系统）** 架构，在 `/models → Auto` 下将 **Fast model（System 1）**（`models.fast`）与 **Reasoning models（System 2）** 推理池（`settings.auto`）及可编辑 `Switch rule` 协同使用，涵盖三种标准能力：**快路径与热缓存路由**（0ms 门控将明确编码/文件/图片请求直通 System 2；简单问题由 Fast 模型 `REPLY`/`CLARIFY` 直出，不修改 System 2 主上下文与热 Prompt Cache，并在下次进入 System 2 时通过末尾 `<system-reminder>` 同步近期问答）、**运行中纠偏（Mid-turn steering）**（System 2 运行期间将新消息处理为不打断的旁路 `REPLY`，或 `STEER` 排队等待当前工具结束后注入下一步），以及 **中断（Interrupt / barge-in）**（`INTERRUPT` 立即取消当前 turn 并重启）。Fast 模型同时读取限长的内存实时状态快照（运行中工具命令与最新输出尾部、前/后台子代理进度、阻塞中的审批/提问/密码弹窗摘要、最近报错、缓存的 git 分支与变更文件，以及上下文占比与费用），无需唤醒或打断 System 2 即可简短回答进度与状态问题。
 
-  `/voice on -> 空格（空输入）或 Ctrl+Y 录音 -> 单跳多模态分流 -> 快答或转交 System 2`
+  `输入 -> 0ms 门控或带实时快照的 Fast 模型（REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT）-> Reasoning 模型`
 
 - [角色配置](concepts/persona.md) —— 不开启新对话也能切换代理的工作方式。角色提供提示词片段、技能和设置覆盖项。提示词和技能用于下一次推理，工具和权限变更则等代理重建后生效。
 
@@ -124,6 +124,10 @@
 
   `输入 -> 交互界面或单次运行 -> 打印模式写到标准输出`
 
+- [语音模式（Voice mode）](guides/slash-commands.md) —— 按需开启的 **轻按半双工（Tap-to-Talk / half-duplex）** `/voice` 单页卡片（`Input & Output` + 异步 `Input Device` 选麦），直接基于原生音频模型（`models.fast`：Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）走单跳直出，省去传统多段级联管线（cascade）。开启后状态栏常驻 `◉ voice` 徽章，空输入框内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（空输入）或 `Ctrl+Y`（保留草稿）以 16kHz WAV 录音并显示实时呼吸波形与 `Opening mic…` 开麦提示，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消），单跳完成多模态转写与路由；默认安静文字回复，可按需开启 OS 语音朗读（`Voice output` / `/voice speak on`）。
+
+  `/voice on -> Space / Ctrl+Y 录音 -> 单跳多模态音频 -> 快答或 Reasoning 轮次`
+
 - [ACP：Agent Client Protocol](blogs/acp.zh.md) —— 把客户端界面和 San 原生运行时分开。兼容的桌面客户端可启动 `san acp`，通过标准输入和输出发送提示词、接收流式文本与工具进度，并回复审批请求。手机或其他远程客户端也可以接入，但需要额外的桥接层连到运行 San 的主机。`san acp` 本身不监听网络端口，也不提供跨设备的实时会话同步。
 
   ```text
@@ -143,4 +147,5 @@
 
 ## 设计构想
 
-[一个自治开发团队怎样交接工作？](blogs/autonomous-development.zh.md) 从一个 bug 的分诊、修复讲到发布，讨论每一步由谁负责。这是对工作方式的探索，不是已经可以启用的功能。
+- [一个自治开发团队怎样交接工作？](blogs/autonomous-development.zh.md) 从一个 bug 的分诊、修复讲到发布，讨论每一步由谁负责。这是对工作方式的探索，不是已经可以启用的功能。
+- **全双工原生语音（Full-duplex native speech-to-speech / S2S）与级联 STT** —— `/voice` 的后续规划方向（[Roadmap #1055](https://github.com/genai-io/san/issues/1055)、[可插拔 STT #1065](https://github.com/genai-io/san/issues/1065)）：基于 WebSocket 的连续**全双工**原生端到端语音（OpenAI Realtime / Gemini Live / Qwen-Omni-Realtime），支持自然打断（**barge-in**）与语义轮次切换（**turn-taking**），以及面向纯文本模型的可选**级联（cascade）**本地 STT 路径（`whisper-cli` / `Qwen3-ASR`）。尚未上线。

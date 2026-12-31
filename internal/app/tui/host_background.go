@@ -19,6 +19,7 @@ import (
 	"github.com/genai-io/san/internal/autopilot"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/hook"
+	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/infra/log"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
@@ -751,7 +752,8 @@ func (h *Host) applyWorkspaceCwdChange(newCWD string) bool {
 	}
 	h.agentReloadPending = true
 	h.reconfigureAgentTool()
-	if h.showGitBar {
+	h.gitStatus = git.GitStatus{}
+	if h.shouldPollGit() {
 		h.pollGitBarAsync()
 	}
 	return true

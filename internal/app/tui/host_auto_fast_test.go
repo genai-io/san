@@ -12,15 +12,22 @@ import (
 	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/hook"
 	"github.com/genai-io/san/internal/infra/filecache"
+	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
+	"github.com/genai-io/san/internal/tool"
+	"github.com/genai-io/san/internal/tool/perm"
+	"github.com/genai-io/san/internal/tool/toolresult"
+	sdkagent "github.com/genai-io/sdk-go/pkg/agent"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
+	"github.com/genai-io/tui-go/term"
 )
 
 type stubFastBackend struct {
@@ -594,5 +601,141 @@ func TestBuildFastSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	}
 	if len(snap.Todos) != 1 || snap.Todos[0].Subject != "Ship single-hop voice" {
 		t.Fatalf("Todos = %+v, want todo subject", snap.Todos)
+	}
+}
+
+func TestBuildFastSnapshotLiveExecutionAndWorkspaceState(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	h.hooks = hook.NewEngine(nil, "test-session", "", "")
+	h.streaming = true
+	h.contextTokens = 42000
+	h.currentModel = &llm.CurrentModelInfo{
+		Provider: "google",
+		ModelID:  "gemini-2.5-pro",
+	}
+	h.cost = h.cost.Add(llm.Money{Amount: 0.18, Currency: llm.CurrencyUSD})
+	h.gitStatus = git.GitStatus{
+		Branch:       "feat/auto-live-snapshot",
+		Modified:     2,
+		Untracked:    1,
+		ChangedFiles: []string{"record.go", "host_voice.go"},
+	}
+
+	// Simulate active Bash tool start + streaming output tail.
+	h.activeTools = map[string]*chat.ToolCall{
+		"call-1": chat.NewToolCall("call-1", "Bash", `{"command":"go test ./..."}`, 5, 5),
+	}
+	h.applyOutboxEvent(sdkagent.ToolStart{
+		ID:   "call-1",
+		Name: "Bash",
+		Args: `{"command":"go test ./..."}`,
+	})
+	h.applyOutboxEvent(sdkagent.ToolUpdate{
+		ID: "call-1",
+		Partial: sdkagent.Result{
+			Details: toolresult.BashDetails{
+				Tail: "ok internal/auto\n\x1b[31mFAIL internal/voice\x1b[0m\nTestRecord failed",
+			},
+		},
+	})
+
+	// Dock an approval prompt.
+	approval := overlay.NewApproval(&perm.PermissionRequest{
+		ToolName: "Bash",
+		BashMeta: &perm.BashMetadata{Command: "git push origin main"},
+	}, func(overlay.ApprovalChoice) {})
+	h.view.Prompt.Set(approval)
+
+	snap := h.buildFastSnapshot(true)
+	if snap.ActiveTool != "Bash" || !strings.Contains(snap.ActiveToolDetail, "go test ./...") {
+		t.Fatalf("unexpected active tool snapshot: tool=%q detail=%q", snap.ActiveTool, snap.ActiveToolDetail)
+	}
+	if !strings.Contains(snap.ActiveToolOutput, "FAIL internal/voice") || strings.Contains(snap.ActiveToolOutput, "\x1b[") {
+		t.Fatalf("expected ANSI-free live tool output tail, got %q", snap.ActiveToolOutput)
+	}
+	if !strings.Contains(snap.BlockedPrompt, "awaiting approval for Bash") || !strings.Contains(snap.BlockedPrompt, "git push origin main") {
+		t.Fatalf("unexpected blocked prompt: %q", snap.BlockedPrompt)
+	}
+	if snap.GitBranch != "feat/auto-live-snapshot" || !strings.Contains(snap.GitSummary, "2 modified, 1 untracked") || !strings.Contains(snap.GitSummary, "record.go") {
+		t.Fatalf("unexpected git snapshot: branch=%q summary=%q", snap.GitBranch, snap.GitSummary)
+	}
+	if snap.ContextTokens != 42000 || snap.SessionCost != "$0.18" {
+		t.Fatalf("unexpected usage snapshot: tokens=%d window=%d cost=%q", snap.ContextTokens, snap.ContextWindow, snap.SessionCost)
+	}
+
+	// Secret prompt must never leak typed secret bytes.
+	secretPrompt := overlay.NewSecretPrompt("API Token:", func(string, bool) {})
+	secretPrompt.HandlePaste(term.PasteEvent{Text: "super-secret-value"})
+	h.view.Prompt.Set(secretPrompt)
+	secretSnap := h.buildFastSnapshot(true)
+	if !strings.Contains(secretSnap.BlockedPrompt, "awaiting secret input") || strings.Contains(secretSnap.BlockedPrompt, "super-secret-value") {
+		t.Fatalf("secret prompt summary unsafe or missing: %q", secretSnap.BlockedPrompt)
+	}
+
+	// Question prompt summary.
+	question := overlay.NewQuestion(&tool.QuestionRequest{
+		Questions: []tool.Question{{Question: "Deploy to staging?"}},
+	}, func(*tool.QuestionResponse) {})
+	h.view.Prompt.Set(question)
+	if got := h.buildFastSnapshot(true).BlockedPrompt; !strings.Contains(got, "Deploy to staging?") {
+		t.Fatalf("unexpected question summary: %q", got)
+	}
+	h.view.Prompt.Clear()
+
+	// Foreground subagent activity updates liveToolTail.
+	h.activeTools["call-2"] = chat.NewToolCall("call-2", "Agent", `{"description":"Review PR"}`, 5, 5)
+	h.applyOutboxEvent(sdkagent.ToolStart{
+		ID:   "call-2",
+		Name: "Agent",
+		Args: `{"description":"Review PR"}`,
+	})
+	h.applyOutboxEvent(sdkagent.ToolUpdate{
+		ID: "call-2",
+		Partial: sdkagent.Result{
+			Details: toolresult.AgentDetails{
+				Activity: []string{"Reading voice_panel.go", "Checking hitboxes"},
+			},
+		},
+	})
+	if got := h.buildFastSnapshot(true).ActiveToolOutput; !strings.Contains(got, "Checking hitboxes") {
+		t.Fatalf("expected foreground subagent activity in ActiveToolOutput, got %q", got)
+	}
+
+	// Concurrent tools: finishing call-2 must not wipe call-1's detail or live output.
+	h.applyOutboxEvent(sdkagent.ToolEnd{
+		ID:     "call-2",
+		Name:   "Agent",
+		Result: sdkagent.Result{Content: ai.TextContent("ok")},
+	})
+	afterCall2 := h.buildFastSnapshot(true)
+	if afterCall2.ActiveTool != "Bash" || !strings.Contains(afterCall2.ActiveToolDetail, "go test ./...") || !strings.Contains(afterCall2.ActiveToolOutput, "FAIL internal/voice") {
+		t.Fatalf("finishing concurrent call-2 lost call-1 state: %+v", afterCall2)
+	}
+
+	// Tool error is captured and retained after turn ends, preserved across canceled turns, then cleared after a clean turn.
+	h.applyOutboxEvent(sdkagent.ToolEnd{
+		ID:     "call-1",
+		Name:   "Bash",
+		Result: sdkagent.Result{Content: ai.TextContent("exit status 1\nrecord.go:42: undefined: foo")},
+		Err:    errors.New("exit status 1"),
+	})
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if got := h.buildFastSnapshot(false).LastToolError; !strings.Contains(got, "Bash:") || !strings.Contains(got, "undefined: foo") {
+		t.Fatalf("expected LastToolError retained after turn with tool failure, got %q", got)
+	}
+
+	// A trailing non-streaming finishStreaming (e.g. outbox close) or canceled turn must not clear LastToolError.
+	h.finishStreaming(nil, core.Result{})
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopCanceled})
+	if got := h.buildFastSnapshot(false).LastToolError; !strings.Contains(got, "undefined: foo") {
+		t.Fatalf("expected LastToolError preserved after canceled/idle finishStreaming, got %q", got)
+	}
+
+	// Next clean turn clears stale LastToolError even without calling startMainTurn explicitly.
+	h.streaming = true
+	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
+	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
+		t.Fatalf("expected LastToolError cleared after clean turn, got %q", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,18 +19,28 @@ func TestParseGitStatus(t *testing.T) {
 		"# branch.upstream origin/feature/topic",
 		"# branch.ab +2 -3",
 		"1 M. N... 100644 100644 100644 abc abc staged",
-		"1 .M N... 100644 100644 100644 abc abc modified",
+		"1 .M N... 100644 100644 100644 abc abc dir/my file.go",
 		"1 MM N... 100644 100644 100644 abc abc both",
 		"2 R. N... 100644 100644 100644 abc abc R100 renamed",
 		"? original filename", // the rename's original path, not an untracked file
 		"? new\nfile.txt",
 		"u UU N... 100644 100644 100644 100644 abc abc abc conflict",
+		"? seventh_capped.txt",
 		"! ignored",
 		"",
 	}, "\x00")
 	got := parseGitStatus(output)
-	want := GitStatus{Branch: "feature/topic", Staged: 3, Modified: 2, Untracked: 1, Conflicts: 1, Ahead: 2, Behind: 3}
-	if got != want {
+	want := GitStatus{
+		Branch:       "feature/topic",
+		Staged:       3,
+		Modified:     2,
+		Untracked:    2,
+		Conflicts:    1,
+		Ahead:        2,
+		Behind:       3,
+		ChangedFiles: []string{"staged", "dir/my file.go", "both", "renamed", "newfile.txt", "conflict"},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("snapshot = %#v, want %#v", got, want)
 	}
 }
@@ -118,8 +129,15 @@ func TestReadGitStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := GitStatus{Branch: "main", Repository: "github.com/owner/repo", Staged: 1, Modified: 1, Untracked: 1}
-	if got != want {
+	want := GitStatus{
+		Branch:       "main",
+		Repository:   "github.com/owner/repo",
+		Staged:       1,
+		Modified:     1,
+		Untracked:    1,
+		ChangedFiles: []string{"staged.txt", "tracked.txt", "untracked.txt"},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("snapshot = %#v, want %#v", got, want)
 	}
 }
@@ -142,7 +160,7 @@ func TestReadGitStatusDetachedWorktree(t *testing.T) {
 func TestReadGitStatusUnavailable(t *testing.T) {
 	t.Run("outside repository", func(t *testing.T) {
 		got, err := ReadGitStatus(context.Background(), t.TempDir())
-		if err == nil || got != (GitStatus{}) {
+		if err == nil || !reflect.DeepEqual(got, GitStatus{}) {
 			t.Fatalf("non-repository = %#v, err = %v", got, err)
 		}
 	})
@@ -150,14 +168,14 @@ func TestReadGitStatusUnavailable(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		got, err := ReadGitStatus(ctx, t.TempDir())
-		if err == nil || got != (GitStatus{}) {
+		if err == nil || !reflect.DeepEqual(got, GitStatus{}) {
 			t.Fatalf("cancelled read = %#v, err = %v", got, err)
 		}
 	})
 	t.Run("missing git", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		got, err := ReadGitStatus(context.Background(), t.TempDir())
-		if err == nil || got != (GitStatus{}) {
+		if err == nil || !reflect.DeepEqual(got, GitStatus{}) {
 			t.Fatalf("missing git = %#v, err = %v", got, err)
 		}
 	})
@@ -182,7 +200,7 @@ func TestReadGitStatusTimeoutStopsCleanFilter(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("read exceeded its deadline: %s", elapsed)
 	}
-	if err == nil || got != (GitStatus{}) || ctx.Err() != context.DeadlineExceeded {
+	if err == nil || !reflect.DeepEqual(got, GitStatus{}) || ctx.Err() != context.DeadlineExceeded {
 		t.Fatalf("timed-out read = %#v, err = %v, context = %v", got, err, ctx.Err())
 	}
 	if _, err := os.Stat(filepath.Join(repo, "filter-started")); err != nil {

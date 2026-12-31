@@ -11,7 +11,7 @@ Browse by capability:
 - [Sessions, tasks, and automation](#sessions-tasks-and-automation) — resume work, schedule prompts, and supervise jobs.
 - [Tools and extensions](#tools-and-extensions) — skills, plugins, MCP, hooks, and commands.
 - [Models, behavior, and permissions](#models-behavior-and-permissions) — configure the agent and its limits.
-- [Interaction and inspection](#interaction-and-inspection) — CLI, ACP, and Inspector.
+- [Interaction and inspection](#interaction-and-inspection) — CLI, voice mode, ACP, and Inspector.
 
 For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
@@ -95,13 +95,13 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Models, behavior, and permissions
 
-- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, and **Auto** mode (`Fast model (System 1)` → `Reasoning models (System 2)` + editable `Switch rule`). In Auto mode, `models.fast` answers simple non-tool questions directly, triages mid-turn messages while System 2 is busy, and routes coding turns across `settings.auto` with warm-cache stickiness.
+- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, role slots, and the Auto pool configuration.
 
-  `Connections and model selection -> Fast (System 1) triage & routing -> Reasoning (System 2) runtime`
+  `Connections and credentials -> concrete models or Auto pool -> agent runtime`
 
-- [Tap-to-Talk voice](guides/slash-commands.md) — Open `/voice` (or run `/voice on`) when Auto mode uses an audio-capable `models.fast` (Gemini API/Vertex AI, Alibaba Qwen-Omni, or an audio-capable Custom OpenAI-compatible endpoint), and pick a microphone via `/voice device` (or inside `/voice`). When enabled, the status bar displays a persistent `◉ voice` badge and an empty input shows an inline `Tap Space to speak, or type a message…` prompt. Tap `Space` when empty — or press `Ctrl+Y` anytime while preserving a draft — to record, then tap `Space`/`Enter` to send (`Tab` edit in input, `Esc` cancel). Sending performs single-hop multimodal transcription and System 1 triage; replies stay quiet text by default with opt-in OS TTS via `/voice` or `/voice speak on`.
+- [Model routing](concepts/auto-voice-system.md) — Implements a **Talker-Reasoner (System 1 / System 2)** split pairing a **Fast model** (`models.fast`) with a **Reasoning pool** (`settings.auto`) and an editable `Switch rule` in `/models → Auto`. Covers three standard behaviors: **Fast path & cache-aware routing** (0ms gate sends coding/file/image prompts straight to System 2; simple questions are answered via `REPLY`/`CLARIFY` without mutating System 2's warm Prompt Cache and synced via a tail `<system-reminder>` on the next System 2 turn), **Mid-turn steering** (while System 2 is running, incoming messages become a non-interrupting `REPLY` or a queued `STEER` injected after the current tool), and **Interrupt / barge-in** (`INTERRUPT` cancels the active turn and restarts). To answer status and error questions without waking System 2, the Fast model reads a bounded in-memory live context snapshot (active tool command and trailing output, foreground/background subagent progress, blocked approval/question/secret prompt summaries, last error, cached git branch and changed files, and session context/cost).
 
-  `/voice on -> Space (empty) or Ctrl+Y capture -> single-hop multimodal audio triage -> fast reply or System 2 turn`
+  `Input -> 0ms gate or Fast model with live snapshot (REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT) -> Reasoning model`
 
 - [Personas](concepts/persona.md) — Switches how the agent works without starting a new conversation. A persona supplies prompt parts, skills, and a settings overlay. Prompt and skill changes reach the next inference; tool and permission changes take effect when the agent is rebuilt.
 
@@ -128,6 +128,10 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
   `Input -> interactive UI or one-shot run -> stdout for print mode`
 
+- [Voice mode](guides/slash-commands.md) — Opt-in **Tap-to-Talk (half-duplex)** `/voice` card (`Input & Output` + async `Input Device` picker) backed by single-hop native audio models (`models.fast`: Gemini API/Vertex AI, Alibaba Qwen-Omni, or an audio-capable Custom OpenAI-compatible endpoint) instead of a multi-hop cascade pipeline. Shows a persistent `◉ voice` badge and inline `Tap Space to speak, or type a message…` prompt; tap `Space` (empty) or `Ctrl+Y` (preserving drafts) to capture 16kHz WAV with a live breathing wave and `Opening mic…` indicator, then `Space`/`Enter` to send (`Tab` edit, `Esc` cancel) for single-hop multimodal transcription and routing. Quiet text replies by default, with opt-in OS TTS (`Voice output` / `/voice speak on`).
+
+  `/voice on -> Space / Ctrl+Y capture -> single-hop multimodal audio -> fast reply or Reasoning turn`
+
 - [ACP: Agent Client Protocol](blogs/acp.md) — Separates the client interface from San's native agent runtime. A compatible desktop client can start `san acp` over stdin/stdout to send prompts, receive streamed text and tool progress, and answer approval requests. A phone or other remote client can use the same integration if it provides a bridge to the machine running San. `san acp` itself does not expose a network endpoint or synchronize live sessions across devices.
 
   ```text
@@ -147,4 +151,5 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Design exploration
 
-[An autonomous development team](blogs/autonomous-development.md) follows a bug from triage through release and asks who owns each handoff. This is a proposed workflow, not a feature you can enable today.
+- [An autonomous development team](blogs/autonomous-development.md) follows a bug from triage through release and asks who owns each handoff. This is a proposed workflow, not a feature you can enable today.
+- **Full-duplex native speech-to-speech (S2S) & cascade STT** — Proposed next steps for `/voice` ([roadmap #1055](https://github.com/genai-io/san/issues/1055), [pluggable STT #1065](https://github.com/genai-io/san/issues/1065)): continuous **full-duplex** realtime S2S over WebSockets (OpenAI Realtime / Gemini Live / Qwen-Omni-Realtime) with natural **barge-in** and semantic **turn-taking**, plus an optional **cascade** local STT path (`whisper-cli` / `Qwen3-ASR`) for text-only models. Not shipped yet.

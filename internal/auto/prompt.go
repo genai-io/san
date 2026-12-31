@@ -10,6 +10,11 @@ const (
 	maxTurnAssistantRunes = 320
 	maxSnapshotTurns      = 3
 	maxReminderExchanges  = 2
+	maxToolDetailRunes    = 120
+	maxToolOutputRunes    = 220
+	maxToolErrorRunes     = 220
+	maxBlockedPromptRunes = 140
+	maxGitSummaryRunes    = 180
 )
 
 func appendIdlePoolSection(sb *strings.Builder, req IdleRequest) {
@@ -118,10 +123,19 @@ func FormatSnapshot(snap Snapshot) string {
 		}
 		if snap.ActiveTool != "" {
 			sb.WriteString(" · running tool: " + snap.ActiveTool)
+			if detail := truncateRunes(compactWhitespace(snap.ActiveToolDetail), maxToolDetailRunes); detail != "" {
+				sb.WriteString(" (" + detail + ")")
+			}
 		}
 		sb.WriteByte('\n')
+		if out := truncateTailRunes(compactWhitespace(snap.ActiveToolOutput), maxToolOutputRunes); out != "" {
+			fmt.Fprintf(&sb, "  Live tool output: %s\n", out)
+		}
 	} else {
 		sb.WriteString("- Main agent: IDLE\n")
+	}
+	if blocked := truncateRunes(compactWhitespace(snap.BlockedPrompt), maxBlockedPromptRunes); blocked != "" {
+		fmt.Fprintf(&sb, "- Blocked on: %s\n", blocked)
 	}
 	if snap.FastModel != "" {
 		fmt.Fprintf(&sb, "- Your model (Fast / System 1): %s\n", snap.FastModel)
@@ -133,7 +147,15 @@ func FormatSnapshot(snap Snapshot) string {
 		}
 		sb.WriteByte('\n')
 	}
-	if snap.RecentError {
+	if usageLine := formatSnapshotUsage(snap.ContextTokens, snap.ContextWindow, snap.SessionCost); usageLine != "" {
+		fmt.Fprintf(&sb, "- Session usage: %s\n", usageLine)
+	}
+	if gitLine := formatSnapshotGit(snap.GitBranch, snap.GitSummary); gitLine != "" {
+		fmt.Fprintf(&sb, "- Workspace git: %s\n", gitLine)
+	}
+	if toolErr := truncateRunes(compactWhitespace(snap.LastToolError), maxToolErrorRunes); toolErr != "" {
+		fmt.Fprintf(&sb, "- Last tool error: %s\n", toolErr)
+	} else if snap.RecentError {
 		sb.WriteString("- Note: previous turn had errors or tool failures.\n")
 	}
 	if len(snap.ActiveTasks) > 0 {
@@ -142,7 +164,11 @@ func FormatSnapshot(snap Snapshot) string {
 			if i >= 5 {
 				break
 			}
-			fmt.Fprintf(&sb, "  - [%s] %s (%s)\n", t.Kind, truncateRunes(t.Description, 80), t.Status)
+			line := fmt.Sprintf("  - [%s] %s (%s", t.Kind, truncateRunes(t.Description, 80), t.Status)
+			if prog := truncateRunes(compactWhitespace(t.Progress), 100); prog != "" {
+				line += " · " + prog
+			}
+			sb.WriteString(line + ")\n")
 		}
 	}
 	if len(snap.RecentFiles) > 0 {
@@ -203,4 +229,59 @@ func FormatReminder(exchanges []Exchange) string {
 
 func compactWhitespace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+func truncateTailRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return "…" + strings.TrimSpace(string(runes[len(runes)-(maxRunes-1):]))
+}
+
+func formatSnapshotUsage(tokens, window int, cost string) string {
+	var parts []string
+	if tokens > 0 {
+		if window > 0 {
+			pct := int(float64(tokens)*100/float64(window) + 0.5)
+			parts = append(parts, fmt.Sprintf("context %s / %s (%d%%)", formatCompactTokens(tokens), formatCompactTokens(window), pct))
+		} else {
+			parts = append(parts, fmt.Sprintf("context %s tokens", formatCompactTokens(tokens)))
+		}
+	}
+	if c := strings.TrimSpace(cost); c != "" {
+		parts = append(parts, "cost "+c)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatCompactTokens(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 1_000 {
+		return fmt.Sprintf("%dk", max(1, (n+500)/1_000))
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+func formatSnapshotGit(branch, summary string) string {
+	branch = strings.TrimSpace(branch)
+	summary = truncateRunes(compactWhitespace(summary), maxGitSummaryRunes)
+	if branch == "" && summary == "" {
+		return ""
+	}
+	if branch != "" && summary != "" {
+		return fmt.Sprintf("branch %s · %s", branch, summary)
+	}
+	if branch != "" {
+		return "branch " + branch
+	}
+	return summary
 }

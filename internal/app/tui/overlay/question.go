@@ -73,6 +73,26 @@ func (q *Question) SetCaller(caller string) {
 func (q *Question) Focused() bool     { return q.focused }
 func (q *Question) SetFocused(f bool) { q.focused = f; q.Changed() }
 
+// PromptSummary returns a compact description of the active question prompt.
+func (q *Question) PromptSummary() string {
+	if q == nil || q.req == nil || len(q.req.Questions) == 0 {
+		return "awaiting user answer"
+	}
+	idx := q.qIdx
+	if idx < 0 || idx >= len(q.req.Questions) {
+		idx = 0
+	}
+	cur := q.req.Questions[idx]
+	text := strings.TrimSpace(cur.Question)
+	if text == "" {
+		text = strings.TrimSpace(cur.Header)
+	}
+	if text == "" {
+		return "awaiting user answer"
+	}
+	return "awaiting user answer: " + text
+}
+
 func (q *Question) current() (tool.Question, bool) {
 	if q.req == nil || q.qIdx < 0 || q.qIdx >= len(q.req.Questions) {
 		return tool.Question{}, false

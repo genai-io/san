@@ -3,36 +3,163 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/aside"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/infra/git"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/runtime/reminder"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/tui-go/ansi"
 )
 
-const maxFastExchanges = 2
+const (
+	maxFastExchanges     = 2
+	maxToolTailScanBytes = 4096
+)
+
+type liveToolEntry struct {
+	id     string
+	name   string
+	detail string
+	tail   string
+}
 
 type autoFastState struct {
-	busySeq        uint64
-	busyActive     bool
-	exchanges      []auto.Exchange
-	backendFactory func(llm.ResolvedModel) auto.Backend
+	busySeq              uint64
+	busyActive           bool
+	exchanges            []auto.Exchange
+	liveTools            []liveToolEntry
+	lastToolError        string
+	hadToolErrorThisTurn bool
+	backendFactory       func(llm.ResolvedModel) auto.Backend
 }
 
 func (s *autoFastState) reset() {
 	s.exchanges = nil
+	s.liveTools = nil
+	s.lastToolError = ""
+	s.hadToolErrorThisTurn = false
 	s.busySeq++
 	s.busyActive = false
+}
+
+func (s *autoFastState) startMainTurn() {
+	s.hadToolErrorThisTurn = false
+}
+
+func (s *autoFastState) setLiveTool(id, name, detail string) {
+	entry := liveToolEntry{
+		id:     id,
+		name:   strings.TrimSpace(name),
+		detail: compactSingleLine(detail),
+	}
+	for i := range s.liveTools {
+		if id != "" && s.liveTools[i].id == id {
+			entry.tail = s.liveTools[i].tail
+			s.liveTools = append(append(s.liveTools[:i], s.liveTools[i+1:]...), entry)
+			return
+		}
+	}
+	s.liveTools = append(s.liveTools, entry)
+}
+
+func (s *autoFastState) updateLiveToolOutput(id, tail string) {
+	summary := compactToolTail(tail)
+	if summary == "" || len(s.liveTools) == 0 {
+		return
+	}
+	for i := range s.liveTools {
+		if id != "" && s.liveTools[i].id == id {
+			entry := s.liveTools[i]
+			entry.tail = summary
+			s.liveTools = append(append(s.liveTools[:i], s.liveTools[i+1:]...), entry)
+			return
+		}
+	}
+	if id == "" {
+		s.liveTools[len(s.liveTools)-1].tail = summary
+	}
+}
+
+func (s *autoFastState) clearLiveTool(id string) {
+	if id == "" {
+		s.liveTools = nil
+		return
+	}
+	for i := range s.liveTools {
+		if s.liveTools[i].id == id {
+			s.liveTools = append(s.liveTools[:i], s.liveTools[i+1:]...)
+			return
+		}
+	}
+}
+
+func (s *autoFastState) latestLiveTool() (liveToolEntry, bool) {
+	if len(s.liveTools) == 0 {
+		return liveToolEntry{}, false
+	}
+	return s.liveTools[len(s.liveTools)-1], true
+}
+
+func (s *autoFastState) recordToolError(name, content string, err error) {
+	s.hadToolErrorThisTurn = true
+	summary := compactToolTail(content)
+	if summary == "" && err != nil {
+		summary = compactSingleLine(err.Error())
+	}
+	if summary == "" {
+		return
+	}
+	name = strings.TrimSpace(name)
+	if name != "" {
+		s.lastToolError = name + ": " + summary
+	} else {
+		s.lastToolError = summary
+	}
+}
+
+func (s *autoFastState) clearLastToolError() {
+	s.lastToolError = ""
+}
+
+func compactSingleLine(s string) string {
+	return strings.Join(strings.Fields(ansi.Strip(s)), " ")
+}
+
+func compactToolTail(raw string) string {
+	if len(raw) > maxToolTailScanBytes {
+		start := len(raw) - maxToolTailScanBytes
+		for start < len(raw) && !utf8.RuneStart(raw[start]) {
+			start++
+		}
+		raw = raw[start:]
+	}
+	clean := ansi.Strip(strings.ReplaceAll(raw, "\r\n", "\n"))
+	var lines []string
+	for _, line := range strings.Split(clean, "\n") {
+		if trimmed := strings.Join(strings.Fields(line), " "); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if len(lines) > 3 {
+		lines = lines[len(lines)-3:]
+	}
+	return strings.Join(lines, " · ")
 }
 
 func (s *autoFastState) cancelBusy() {
@@ -126,6 +253,10 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 		Busy:             busy,
 		WarmCache:        h.isMainCacheWarm(),
 		WarmPrefixTokens: h.contextTokens,
+		ContextTokens:    h.contextTokens,
+		ContextWindow:    chat.GetContextWindow(h.store, h.currentModel),
+		SessionCost:      formatFastCost(h.cost),
+		LastToolError:    h.autoFast.lastToolError,
 		RecentError:      h.routeState.RecentError,
 	}
 	if fastTarget, ok := h.resolveFastTarget(); ok {
@@ -134,12 +265,29 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 	if h.currentModel != nil {
 		snap.ActiveModel = h.currentModel.ModelID
 	}
+	if h.gitStatus.Branch != "" || h.gitStatus.Staged > 0 || h.gitStatus.Modified > 0 || h.gitStatus.Untracked > 0 || h.gitStatus.Conflicts > 0 {
+		snap.GitBranch = h.gitStatus.Branch
+		snap.GitSummary = formatFastGitSummary(h.gitStatus)
+	}
+	if h.view != nil && h.view.Prompt != nil && h.view.Prompt.Active() {
+		if sp, ok := h.view.Prompt.Current().(interface{ PromptSummary() string }); ok {
+			snap.BlockedPrompt = sp.PromptSummary()
+		} else {
+			snap.BlockedPrompt = "awaiting user prompt response"
+		}
+	}
 	if busy {
 		if len(h.activeTools) > 0 {
 			snap.ActivePhase = "tool"
-			for _, tc := range h.activeTools {
-				snap.ActiveTool = tc.Name()
-				break
+			if cur, ok := h.autoFast.latestLiveTool(); ok && cur.name != "" {
+				snap.ActiveTool = cur.name
+				snap.ActiveToolDetail = cur.detail
+				snap.ActiveToolOutput = cur.tail
+			} else {
+				for _, tc := range h.activeTools {
+					snap.ActiveTool = tc.Name()
+					break
+				}
 			}
 		} else if h.streaming {
 			snap.ActivePhase = "streaming"
@@ -150,11 +298,26 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 	if h.tasks != nil {
 		for _, t := range h.tasks.ListRunning() {
 			info := t.GetStatus()
+			progress := strings.TrimSpace(info.Progress)
+			if progress == "" && len(info.Activity) > 0 {
+				progress = strings.TrimSpace(info.Activity[len(info.Activity)-1])
+			}
+			if progress == "" && info.Output != "" {
+				progress = compactToolTail(info.Output)
+			}
+			if h.awaitingTaskApprovals[info.ID] {
+				if progress != "" {
+					progress = "awaiting approval · " + progress
+				} else {
+					progress = "awaiting approval"
+				}
+			}
 			snap.ActiveTasks = append(snap.ActiveTasks, auto.TaskSummary{
 				ID:          info.ID,
 				Kind:        string(info.Type),
 				Description: info.Description,
 				Status:      string(info.Status),
+				Progress:    progress,
 			})
 		}
 	}
@@ -199,6 +362,55 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 	}
 	snap.RecentTurns = extractRecentTurnDigests(h.activeMessages(), 3)
 	return snap
+}
+
+func formatFastCost(cost llm.CostTotal) string {
+	if cost.IsZero() {
+		return ""
+	}
+	var parts []string
+	for _, m := range cost.Amounts() {
+		sym := "$"
+		if m.Currency == llm.CurrencyCNY {
+			sym = "¥"
+		}
+		if m.Amount >= 0.01 {
+			parts = append(parts, fmt.Sprintf("%s%.2f", sym, m.Amount))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s%.4f", sym, m.Amount))
+		}
+	}
+	return strings.Join(parts, " + ")
+}
+
+func formatFastGitSummary(st git.GitStatus) string {
+	var counts []string
+	if st.Conflicts > 0 {
+		counts = append(counts, fmt.Sprintf("%d conflicted", st.Conflicts))
+	}
+	if st.Staged > 0 {
+		counts = append(counts, fmt.Sprintf("%d staged", st.Staged))
+	}
+	if st.Modified > 0 {
+		counts = append(counts, fmt.Sprintf("%d modified", st.Modified))
+	}
+	if st.Untracked > 0 {
+		counts = append(counts, fmt.Sprintf("%d untracked", st.Untracked))
+	}
+	if st.Ahead > 0 {
+		counts = append(counts, fmt.Sprintf("ahead %d", st.Ahead))
+	}
+	if st.Behind > 0 {
+		counts = append(counts, fmt.Sprintf("behind %d", st.Behind))
+	}
+	summary := "clean"
+	if len(counts) > 0 {
+		summary = strings.Join(counts, ", ")
+	}
+	if len(st.ChangedFiles) > 0 {
+		summary += " (" + strings.Join(st.ChangedFiles, ", ") + ")"
+	}
+	return summary
 }
 
 func (h *Host) customSwitchInstruction() string {

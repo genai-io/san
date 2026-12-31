@@ -111,6 +111,35 @@ func (a *Approval) commitChoice(choice ApprovalChoice) bool {
 func (a *Approval) Focused() bool     { return a.focused }
 func (a *Approval) SetFocused(f bool) { a.focused = f; a.Changed() }
 
+// PromptSummary returns a compact, single-line description of what this
+// approval prompt is waiting on (safe for System 1 live context).
+func (a *Approval) PromptSummary() string {
+	if a == nil || a.req == nil {
+		return "awaiting tool approval"
+	}
+	name := strings.TrimSpace(a.req.ToolName)
+	if name == "" {
+		name = "tool"
+	}
+	detail := ""
+	switch {
+	case a.req.BashMeta != nil && strings.TrimSpace(a.req.BashMeta.Command) != "":
+		detail = strings.TrimSpace(a.req.BashMeta.Command)
+	case strings.TrimSpace(a.req.FilePath) != "":
+		detail = strings.TrimSpace(a.req.FilePath)
+	case strings.TrimSpace(a.req.Description) != "":
+		detail = strings.TrimSpace(a.req.Description)
+	}
+	prefix := "awaiting approval for " + name
+	if caller := strings.TrimSpace(a.req.CallerAgent); caller != "" {
+		prefix += " (" + caller + ")"
+	}
+	if detail != "" {
+		return prefix + ": " + detail
+	}
+	return prefix
+}
+
 func (a *Approval) HandleKey(k term.KeyEvent) bool {
 	switch k.Code {
 	case term.KeyUp:

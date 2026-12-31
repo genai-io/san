@@ -31,6 +31,14 @@ func (s *SecretPrompt) SetFocused(f bool) {
 	s.Changed()
 }
 
+// PromptSummary returns a safe summary without ever exposing the typed secret.
+func (s *SecretPrompt) PromptSummary() string {
+	if s != nil && s.prompt != "" {
+		return "awaiting secret input: " + s.prompt
+	}
+	return "awaiting secret input"
+}
+
 func (s *SecretPrompt) HandlePaste(e term.PasteEvent) bool {
 	clean := strings.ReplaceAll(strings.ReplaceAll(e.Text, "\r", ""), "\n", "")
 	if clean == "" {

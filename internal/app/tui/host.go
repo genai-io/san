@@ -133,6 +133,9 @@ type Host struct {
 	routeSeq                  uint64
 	autoFast                  autoFastState
 	autoVoice                 autoVoiceState
+	gitStatus                 git.GitStatus
+	gitPollInFlight           bool
+	gitPollPending            bool
 	contextTokens             int
 	cost                      llm.CostTotal
 	streaming                 bool
@@ -625,7 +628,7 @@ func (h *Host) Run(ctx context.Context) error {
 		}()
 	}
 	h.refreshStatus()
-	if h.showGitBar {
+	if h.shouldPollGit() {
 		h.pollGitBarAsync()
 	}
 	// Clear the transient startup mode hint after 5 seconds (matching original San).
@@ -1363,24 +1366,58 @@ func (h *Host) refreshStatus() {
 	})
 }
 
+func (h *Host) shouldPollGit() bool {
+	return h.showGitBar || (h.autoFastEnabled() && h.activeProfile().GitBar)
+}
+
 func (h *Host) pollGitBarAsync() {
+	if h.engine == nil {
+		return
+	}
+	if h.gitPollInFlight {
+		h.gitPollPending = true
+		return
+	}
+	h.gitPollInFlight = true
+	h.gitPollPending = false
 	cwd := h.cwd
 	go func() {
-		snap := readGitSnapshot(cwd)
+		st, err := readGitStatus(cwd)
 		h.engine.Update(func() {
-			h.view.GitBar.SetSnapshot(snap)
-			h.engine.RequestRender()
+			h.gitPollInFlight = false
+			if h.cwd != cwd {
+				h.gitPollPending = false
+				if h.shouldPollGit() {
+					h.pollGitBarAsync()
+				}
+				return
+			}
+			if err != nil {
+				h.gitStatus = git.GitStatus{}
+			} else {
+				h.gitStatus = st
+			}
+			if h.showGitBar && h.view != nil && h.view.GitBar != nil {
+				h.view.GitBar.SetSnapshot(gitSnapshotFromStatus(h.gitStatus))
+				h.engine.RequestRender()
+			}
+			if h.gitPollPending {
+				h.gitPollPending = false
+				if h.shouldPollGit() {
+					h.pollGitBarAsync()
+				}
+			}
 		})
 	}()
 }
 
-func readGitSnapshot(cwd string) chat.GitSnapshot {
+func readGitStatus(cwd string) (git.GitStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	st, err := git.ReadGitStatus(ctx, cwd)
-	if err != nil {
-		return chat.GitSnapshot{}
-	}
+	return git.ReadGitStatus(ctx, cwd)
+}
+
+func gitSnapshotFromStatus(st git.GitStatus) chat.GitSnapshot {
 	return chat.GitSnapshot{
 		Repository: st.Repository,
 		Branch:     st.Branch,

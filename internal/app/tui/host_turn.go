@@ -355,6 +355,7 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 		}
 		h.appendDocumentNode(um)
 		h.streaming = true
+		h.autoFast.startMainTurn()
 		h.syncDeskBar()
 		h.lastFailedAssistant = nil
 		if !h.voiceWaitActive() {
@@ -1000,10 +1001,12 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 		h.refreshStatus()
 
 	case sdkagent.ToolStart:
+		effName, effArgs := tool.ResolveToolCall(e.Name, e.Args)
 		if tc, ok := h.activeTools[e.ID]; ok && e.Args != "" {
-			_, effArgs := tool.ResolveToolCall(e.Name, e.Args)
 			tc.SetInput(effArgs)
 		}
+		detail := compactDeskToolDetail(effArgs)
+		h.autoFast.setLiveTool(e.ID, effName, detail)
 		h.updateDeskLiveTool(e.Name, e.Args, compactDeskToolDetail(e.Args), "", true)
 		h.syncDeskState()
 
@@ -1018,15 +1021,21 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 					LineCount:     details.LineCount,
 					TailTruncated: details.TailTruncated,
 				})
+				h.autoFast.updateLiveToolOutput(e.ID, details.Tail)
 				h.updateDeskLiveTool(tc.Name(), "", "", details.Tail, false)
 			case toolresult.AgentDetails:
 				h.bindAgentResultIdentity(e.ID, details)
 				tc.SetAgentContext(h.agentIdentities, h.agentColors())
+				if len(details.Activity) > 0 {
+					h.autoFast.updateLiveToolOutput(e.ID, strings.Join(details.Activity, "\n"))
+				}
 			case *toolscript.Progress:
+				tail := formatToolScriptProgressTail(details)
 				tc.SetProgress(chat.ToolProgress{
 					Counter: e.Partial.Content.Text(),
-					Tail:    formatToolScriptProgressTail(details),
+					Tail:    tail,
 				})
+				h.autoFast.updateLiveToolOutput(e.ID, tail)
 				h.updateDeskLiveTool(tc.Name(), "", e.Partial.Content.Text(), "", false)
 			}
 		}
@@ -1038,10 +1047,12 @@ func (h *Host) applyOutboxEvent(ev core.Event) bool {
 			h.skillUsedThisTurn = true
 		}
 		resContent := sdkagent.ResultContent(e.Result, e.Err)
+		content := resContent.Text()
+		h.autoFast.clearLiveTool(e.ID)
 		if e.Err != nil {
 			h.routeState.RecentError = true
+			h.autoFast.recordToolError(effName, content, e.Err)
 		}
-		content := resContent.Text()
 		h.bindAgentResultIdentity(e.ID, e.Result.Details)
 		if tc, ok := h.activeTools[e.ID]; ok {
 			if decision != nil {
@@ -1352,8 +1363,23 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	if wasStreaming {
 		h.routeState.TurnCount++
 	}
-	if (stopErr != nil && !errors.Is(stopErr, context.Canceled)) || result.StopReason == core.StopError {
+	hadToolErr := h.autoFast.hadToolErrorThisTurn
+	if wasStreaming {
+		h.autoFast.hadToolErrorThisTurn = false
+	}
+	h.autoFast.clearLiveTool("")
+	turnFailed := (stopErr != nil && !errors.Is(stopErr, context.Canceled)) || result.StopReason == core.StopError
+	if turnFailed {
 		h.routeState.RecentError = true
+		if !hadToolErr {
+			if stopErr != nil && !errors.Is(stopErr, context.Canceled) {
+				h.autoFast.recordToolError("", "", stopErr)
+			} else if result.StopDetail != "" {
+				h.autoFast.recordToolError("", result.StopDetail, nil)
+			}
+		}
+	} else if wasStreaming && !hadToolErr && stopErr == nil && result.StopReason != core.StopCanceled {
+		h.autoFast.clearLastToolError()
 	}
 	h.restoreThinkingKeywordOverride()
 	if !h.voiceWaitActive() {
@@ -1375,7 +1401,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result) {
 	h.syncDeskState()
 	h.refreshStatus()
 	h.refreshSubscriptionUsageAfterTurn()
-	if h.showGitBar {
+	if h.shouldPollGit() {
 		h.pollGitBarAsync()
 	}
 	if stopErr == nil {
